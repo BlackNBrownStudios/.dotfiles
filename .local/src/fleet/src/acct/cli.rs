@@ -348,7 +348,9 @@ fn source_op(c: &Call) -> Result<i32, String> {
             c.flags_in(&[])?;
             let refused = match c.words.first().map(|w| w.trim()).filter(|w| !w.is_empty()) {
                 None => Value::Null,
-                Some(w) => json::parse(w).ok_or_else(|| format!("budget-usage: {w} is not JSON"))?,
+                Some(w) => {
+                    json::parse(w).ok_or_else(|| format!("budget-usage: {w} is not JSON"))?
+                }
             };
             let docs = stdin_docs().unwrap_or_default();
             let [info] = docs.as_slice() else {
@@ -373,7 +375,10 @@ fn source_op(c: &Call) -> Result<i32, String> {
         "codex-refused-since" => {
             let w = c.words_of(&["a sessions dir", "a cache file"])?;
             c.flags_in(&[])?;
-            return Ok(i32::from(!read::refused_since(Path::new(w[0]), Path::new(w[1]))));
+            return Ok(i32::from(!read::refused_since(
+                Path::new(w[0]),
+                Path::new(w[1]),
+            )));
         }
         op => return Err(format!("no op {op}")),
     }
@@ -720,9 +725,19 @@ mod tests {
 
     #[test]
     fn a_codex_source_that_cannot_be_read_is_unread_and_its_cache_stale() {
-        let codex = ["read-codex", "/no/such/sessions", "--now", "1", "--week", "1"];
+        let codex = [
+            "read-codex",
+            "/no/such/sessions",
+            "--now",
+            "1",
+            "--week",
+            "1",
+        ];
         assert_eq!(run_args(&codex), 1);
-        assert_eq!(run_args(&["codex-refused-since", "/no/such", "/no/such.json"]), 0);
+        assert_eq!(
+            run_args(&["codex-refused-since", "/no/such", "/no/such.json"]),
+            0
+        );
     }
 
     #[test]
@@ -749,7 +764,16 @@ mod tests {
             &["budget-usage", "1", "2"],
             &["budget-usage", "{", "--now", "1"],
             &["read-codex", "--now", "1", "--week", "1"],
-            &["read-codex", "d", "--bogus", "1", "--now", "1", "--week", "1"],
+            &[
+                "read-codex",
+                "d",
+                "--bogus",
+                "1",
+                "--now",
+                "1",
+                "--week",
+                "1",
+            ],
             &["read-codex", "d", "--now", "x", "--week", "1"],
             &["codex-refused-since", "d"],
             &["codex-refused-since", "d", "c", "--now", "1"],

@@ -45,7 +45,10 @@ fn usage(plan: Value, five_hour: Value, seven_day: Value, reached: bool) -> Valu
 
 /// A window with nothing used and no reset known.
 fn unused() -> Value {
-    Value::obj(vec![("utilization", Value::Num(0.0)), ("resets_at", Value::Null)])
+    Value::obj(vec![
+        ("utilization", Value::Num(0.0)),
+        ("resets_at", Value::Null),
+    ])
 }
 
 /// jq's `todate` on a number: its whole seconds as `%Y-%m-%dT%H:%M:%SZ`.
@@ -79,7 +82,12 @@ pub fn ratelimit(headers: &str) -> Option<Value> {
             h.push((k.to_ascii_lowercase(), v.to_string()));
         }
     }
-    let get = |k: String| h.iter().rev().find(|(x, _)| *x == k).map(|(_, v)| v.as_str());
+    let get = |k: String| {
+        h.iter()
+            .rev()
+            .find(|(x, _)| *x == k)
+            .map(|(_, v)| v.as_str())
+    };
     let win = |w: &str| -> Option<Value> {
         let Some(u) = get(format!("{w}-utilization")) else {
             return Some(Value::Null);
@@ -89,7 +97,10 @@ pub fn ratelimit(headers: &str) -> Option<Value> {
             Some(r) => todate(tonumber(r)?),
         };
         let utilization = Value::Num((tonumber(u)? * 1000.0).round() / 10.0);
-        Some(Value::obj(vec![("utilization", utilization), ("resets_at", resets_at)]))
+        Some(Value::obj(vec![
+            ("utilization", utilization),
+            ("resets_at", resets_at),
+        ]))
     };
     let (five_hour, seven_day) = (win("5h")?, win("7d")?);
     if seven_day == Value::Null {
@@ -132,7 +143,10 @@ pub fn budget(info: &Value, refused: &Value) -> Option<Value> {
     Some(Value::obj(vec![
         (
             "seven_day",
-            Value::obj(vec![("utilization", Value::Num(utilization)), ("resets_at", resets_at)]),
+            Value::obj(vec![
+                ("utilization", Value::Num(utilization)),
+                ("resets_at", resets_at),
+            ]),
         ),
         ("five_hour", Value::Null),
         ("paced", Value::Bool(false)),
@@ -165,7 +179,10 @@ fn rollouts(dir: &Path, out: &mut Vec<Rollout>) -> std::io::Result<()> {
         let name = name.to_string_lossy();
         if name.len() >= 14 && name.starts_with("rollout-") && name.ends_with(".jsonl") {
             let mtime = e.metadata()?.modified()?;
-            out.push(Rollout { path: e.path(), mtime });
+            out.push(Rollout {
+                path: e.path(),
+                mtime,
+            });
         }
     }
     Ok(())
@@ -221,7 +238,10 @@ fn refusal<'a>(paths: impl Iterator<Item = &'a Path>) -> Refusal {
     for p in paths {
         let Ok(bytes) = fs::read(p) else { continue };
         let text = String::from_utf8_lossy(&bytes);
-        for line in text.lines().filter(|l| l.contains("\"usage_limit_exceeded\"")) {
+        for line in text
+            .lines()
+            .filter(|l| l.contains("\"usage_limit_exceeded\""))
+        {
             let Some(rec) = json::parse(line) else {
                 continue;
             };
@@ -294,11 +314,20 @@ fn windows(r: &Value, t: Option<f64>, now: f64, dir: &str) -> Result<Value, Stri
         .cloned()
         .collect();
     if ws.iter().any(|w| name(w).is_none()) {
-        let mins = Value::Arr(ws.iter().map(|w| w.at("window_minutes").clone()).collect()).to_json();
-        return Err(format!("a window of unknown length {mins} minutes in a rollout under {dir}"));
+        let mins =
+            Value::Arr(ws.iter().map(|w| w.at("window_minutes").clone()).collect()).to_json();
+        return Err(format!(
+            "a window of unknown length {mins} minutes in a rollout under {dir}"
+        ));
     }
     let afters: Vec<Option<f64>> = ws.iter().map(|w| t.map(|t| after(w, t))).collect();
-    let hold = t.map(|_| afters.iter().flatten().copied().fold(f64::INFINITY, f64::min));
+    let hold = t.map(|_| {
+        afters
+            .iter()
+            .flatten()
+            .copied()
+            .fold(f64::INFINITY, f64::min)
+    });
     let held: Vec<Value> = ws
         .iter()
         .zip(&afters)
@@ -321,7 +350,10 @@ fn windows(r: &Value, t: Option<f64>, now: f64, dir: &str) -> Result<Value, Stri
         .unwrap_or(0.0);
     let limited = *r.at("rate_limit_reached_type") != Value::Null && soonest > now;
     let reached = limited || hold.is_some_and(|h| h > now);
-    let (five, seven) = (win(named(&held, "five_hour"), now), win(named(&held, "seven_day"), now));
+    let (five, seven) = (
+        win(named(&held, "five_hour"), now),
+        win(named(&held, "seven_day"), now),
+    );
     Ok(usage(r.at("plan_type").clone(), five, seven, reached))
 }
 
@@ -392,7 +424,12 @@ mod tests {
 
     fn touch(p: &Path, t: f64) {
         let at = UNIX_EPOCH + Duration::from_secs(t as u64);
-        fs::File::options().write(true).open(p).unwrap().set_modified(at).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(p)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
     }
 
     fn log(p: &Path, body: &str, t: f64) {
@@ -432,14 +469,21 @@ mod tests {
             "{\"five_hour\":{\"utilization\":12.3,\"resets_at\":\"2027-01-15T09:00:00Z\"},\
              \"seven_day\":{\"utilization\":50,\"resets_at\":null},\"reached\":true}"
         );
-        assert_eq!(ratelimit("anthropic-ratelimit-unified-5h-utilization: 0.1\n"), None);
-        assert_eq!(ratelimit("anthropic-ratelimit-unified-7d-utilization: x\n"), None);
+        assert_eq!(
+            ratelimit("anthropic-ratelimit-unified-5h-utilization: 0.1\n"),
+            None
+        );
+        assert_eq!(
+            ratelimit("anthropic-ratelimit-unified-7d-utilization: x\n"),
+            None
+        );
         assert_eq!(ratelimit(""), None);
     }
 
     #[test]
     fn budget_is_percent_spent_and_a_refused_spend_wins() {
-        let info = json::parse(r#"{"spend":2.5,"max_budget":10,"budget_reset_at":"2026-12-20"}"#).unwrap();
+        let info =
+            json::parse(r#"{"spend":2.5,"max_budget":10,"budget_reset_at":"2026-12-20"}"#).unwrap();
         assert_eq!(
             budget(&info, &Value::Null).unwrap().to_json(),
             "{\"seven_day\":{\"utilization\":25,\"resets_at\":\"2026-12-20\"},\"five_hour\":null,\
@@ -448,7 +492,14 @@ mod tests {
         let out = budget(&info, &Value::Num(10.0)).unwrap();
         assert_eq!(out.at("seven_day").at("utilization").f(), 100.0);
         let free = json::parse(r#"{"spend":null,"max_budget":null}"#).unwrap();
-        assert_eq!(budget(&free, &Value::Null).unwrap().at("seven_day").at("utilization").f(), 0.0);
+        assert_eq!(
+            budget(&free, &Value::Null)
+                .unwrap()
+                .at("seven_day")
+                .at("utilization")
+                .f(),
+            0.0
+        );
         let unspent = json::parse(r#"{"spend":null,"max_budget":5}"#).unwrap();
         assert_eq!(budget(&unspent, &Value::Null), None);
         assert_eq!(budget(&Value::Arr(vec![]), &Value::Null), None);
@@ -457,11 +508,16 @@ mod tests {
     #[test]
     fn codex_reads_the_newest_windowed_record_from_the_end() {
         let s = Scratch::new("acct-read-codex");
-        let premium = "{\"payload\":{\"rate_limits\":{\"limit_id\":\"premium\",\"primary\":null}}}\n";
+        let premium =
+            "{\"payload\":{\"rate_limits\":{\"limit_id\":\"premium\",\"primary\":null}}}\n";
         let old = s.0.join("2026/11/rollout-a.jsonl");
         log(&old, &reading(90, 1, NOW + 7200.0), NOW - 600.0);
         let new = s.0.join("2026/12/rollout-b.jsonl");
-        log(&new, &format!("{}{}torn", reading(40, 10, NOW + 7200.0), premium), NOW - 60.0);
+        log(
+            &new,
+            &format!("{}{}torn", reading(40, 10, NOW + 7200.0), premium),
+            NOW - 60.0,
+        );
         assert_eq!(
             read(&s.0).unwrap(),
             "{\"plan\":\"plus\",\"five_hour\":{\"utilization\":10,\"resets_at\":\"2027-01-15T09:00:00Z\"},\
@@ -469,44 +525,81 @@ mod tests {
         );
         touch(&old, NOW - WEEK);
         touch(&new, NOW - WEEK - 1.0);
-        assert!(read(&s.0).unwrap().contains("\"seven_day\":{\"utilization\":0,\"resets_at\":null}"));
-        assert_eq!(read(&s.0.join("none")).unwrap_err(), format!("no sessions dir {}", s.0.join("none").display()));
+        assert!(read(&s.0)
+            .unwrap()
+            .contains("\"seven_day\":{\"utilization\":0,\"resets_at\":null}"));
+        assert_eq!(
+            read(&s.0.join("none")).unwrap_err(),
+            format!("no sessions dir {}", s.0.join("none").display())
+        );
     }
 
     #[test]
     fn codex_holds_the_window_a_later_refusal_hit() {
         let s = Scratch::new("acct-read-refused");
-        log(&s.0.join("rollout-a.jsonl"), &reading(40, 10, NOW + 7200.0), NOW - 600.0);
-        log(&s.0.join("rollout-b.jsonl"), &refused_at(NOW - 300.0), NOW - 300.0);
+        log(
+            &s.0.join("rollout-a.jsonl"),
+            &reading(40, 10, NOW + 7200.0),
+            NOW - 600.0,
+        );
+        log(
+            &s.0.join("rollout-b.jsonl"),
+            &refused_at(NOW - 300.0),
+            NOW - 300.0,
+        );
         let out = codex(s.0.to_str().unwrap(), NOW, WEEK).unwrap();
         assert_eq!(out.at("five_hour").at("utilization").f(), 100.0);
         assert_eq!(out.at("seven_day").at("utilization").f(), 40.0);
         assert_eq!(out.at("reached"), &Value::Bool(true));
         // a refusal before the reading is spent
         touch(&s.0.join("rollout-a.jsonl"), NOW - 100.0);
-        log(&s.0.join("rollout-b.jsonl"), &refused_at(NOW - 3000.0), NOW - 3000.0);
+        log(
+            &s.0.join("rollout-b.jsonl"),
+            &refused_at(NOW - 3000.0),
+            NOW - 3000.0,
+        );
         let mut a = reading(40, 10, NOW + 7200.0);
-        a.insert_str(1, &format!("\"timestamp\":\"{}\",", clock::utc_z(NOW as i64 - 100)));
+        a.insert_str(
+            1,
+            &format!("\"timestamp\":\"{}\",", clock::utc_z(NOW as i64 - 100)),
+        );
         log(&s.0.join("rollout-a.jsonl"), &a, NOW - 100.0);
-        assert_eq!(codex(s.0.to_str().unwrap(), NOW, WEEK).unwrap().at("reached"), &Value::Bool(false));
+        assert_eq!(
+            codex(s.0.to_str().unwrap(), NOW, WEEK)
+                .unwrap()
+                .at("reached"),
+            &Value::Bool(false)
+        );
     }
 
     #[test]
     fn codex_with_no_reading_lives_on_its_refusals() {
         let s = Scratch::new("acct-read-noreading");
-        log(&s.0.join("rollout-b.jsonl"), &refused_at(NOW - 600.0), NOW - 600.0);
+        log(
+            &s.0.join("rollout-b.jsonl"),
+            &refused_at(NOW - 600.0),
+            NOW - 600.0,
+        );
         assert_eq!(
             read(&s.0).unwrap(),
             "{\"plan\":null,\"five_hour\":null,\"seven_day\":null,\"paced\":true,\"reached\":true}"
         );
-        log(&s.0.join("rollout-b.jsonl"), &refused_at(NOW - 18060.0), NOW - 600.0);
+        log(
+            &s.0.join("rollout-b.jsonl"),
+            &refused_at(NOW - 18060.0),
+            NOW - 600.0,
+        );
         assert!(read(&s.0).unwrap().ends_with("\"reached\":false}"));
         let undated = "{\"payload\":{\"error\":{\"codex_error_info\":\"usage_limit_exceeded\"}}}\n";
         log(&s.0.join("rollout-c.jsonl"), undated, NOW - 60.0);
-        assert!(read(&s.0).unwrap_err().starts_with("a refusal with no time under "));
+        assert!(read(&s.0)
+            .unwrap_err()
+            .starts_with("a refusal with no time under "));
         fs::remove_file(s.0.join("rollout-c.jsonl")).unwrap();
         log(&s.0.join("rollout-b.jsonl"), "{}\n", NOW - 60.0);
-        assert!(read(&s.0).unwrap_err().starts_with("no reading or refusal in the rollouts"));
+        assert!(read(&s.0)
+            .unwrap_err()
+            .starts_with("no reading or refusal in the rollouts"));
     }
 
     #[test]
@@ -515,7 +608,9 @@ mod tests {
         let body = "{\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":1,\"window_minutes\":300},\
                     \"secondary\":{\"used_percent\":1}}}}\n";
         log(&s.0.join("rollout-a.jsonl"), body, NOW - 60.0);
-        assert!(read(&s.0).unwrap_err().starts_with("a window of unknown length [300,null] minutes"));
+        assert!(read(&s.0)
+            .unwrap_err()
+            .starts_with("a window of unknown length [300,null] minutes"));
     }
 
     #[test]
@@ -524,17 +619,49 @@ mod tests {
         let cache = s.0.join("codex.json");
         log(&cache, "{}", NOW - 600.0);
         let dir = s.0.join("sessions");
-        log(&dir.join("rollout-a.jsonl"), &reading(1, 1, NOW), NOW - 60.0);
+        log(
+            &dir.join("rollout-a.jsonl"),
+            &reading(1, 1, NOW),
+            NOW - 60.0,
+        );
         assert!(!refused_since(&dir, &cache), "no refusal");
-        log(&dir.join("rollout-b.jsonl"), &refused_at(NOW - 3600.0), NOW - 60.0);
-        assert!(!refused_since(&dir, &cache), "an older refusal in a newer file");
-        log(&dir.join("rollout-c.jsonl"), &refused_at(NOW - 600.0), NOW - 60.0);
+        log(
+            &dir.join("rollout-b.jsonl"),
+            &refused_at(NOW - 3600.0),
+            NOW - 60.0,
+        );
+        assert!(
+            !refused_since(&dir, &cache),
+            "an older refusal in a newer file"
+        );
+        log(
+            &dir.join("rollout-c.jsonl"),
+            &refused_at(NOW - 600.0),
+            NOW - 60.0,
+        );
         assert!(refused_since(&dir, &cache), "dated at the cache");
-        log(&dir.join("rollout-c.jsonl"), &refused_at(NOW - 100.5), NOW - 60.0);
-        assert!(refused_since(&dir, &cache), "a time that is no whole number");
+        log(
+            &dir.join("rollout-c.jsonl"),
+            &refused_at(NOW - 100.5),
+            NOW - 60.0,
+        );
+        assert!(
+            refused_since(&dir, &cache),
+            "a time that is no whole number"
+        );
         touch(&dir.join("rollout-c.jsonl"), NOW - 700.0);
-        log(&dir.join("rollout-b.jsonl"), &refused_at(NOW - 3600.0), NOW - 60.0);
-        assert!(!refused_since(&dir, &cache), "the refusal's file predates the cache");
-        assert!(refused_since(&s.0.join("none"), &cache), "an unreadable dir drops the cache");
+        log(
+            &dir.join("rollout-b.jsonl"),
+            &refused_at(NOW - 3600.0),
+            NOW - 60.0,
+        );
+        assert!(
+            !refused_since(&dir, &cache),
+            "the refusal's file predates the cache"
+        );
+        assert!(
+            refused_since(&s.0.join("none"), &cache),
+            "an unreadable dir drops the cache"
+        );
     }
 }
