@@ -166,7 +166,8 @@ trainee_file_ok() {
     *.sh | *.bash | *.zsh | *.bats) return 0 ;;
     *.*) return 1 ;;
   esac
-  head -n 1 "$1/$2" 2>/dev/null | grep -qE '^#!.*[/ ](ba|z)?sh([[:space:]]|$)'
+  # tr reads to EOF, and drops the NUL bytes of a binary's first line that a command substitution warns on
+  grep -qE '^#!.*[/ ](ba|z)?sh([[:space:]]|$)' <<<"$(head -n 1 "$1/$2" 2>/dev/null | tr -d '\0')"
 }
 
 # trainee_brief <item json> -- a trainee's run: the task, done in its worktree and left there. The

@@ -42,17 +42,6 @@ pub fn pane_takes_keys(ctx: &Ctx, host: &str, server: &str, pane: &str) -> bool 
     idle_prompt(&sys::capture(ctx, host, server, pane).unwrap_or_default())
 }
 
-/// The pane form of a row's ref: `<target's head>/<pane>`, else its target.
-fn say_ref(r: &Value) -> String {
-    match r.at("pane").as_str().filter(|p| !p.is_empty()) {
-        Some(p) => format!(
-            "{}/{p}",
-            rows::s(r.at("target")).split('/').next().unwrap_or("")
-        ),
-        None => rows::s(r.at("target")).to_string(),
-    }
-}
-
 /// A row field as say reads it: its text, tabs and newlines as spaces, `-` when empty.
 fn field(v: &Value) -> String {
     let t = match v {
@@ -73,7 +62,7 @@ fn match_row(doc: &Doc, rf: &str) -> Result<[String; 4], usize> {
         .iter()
         .filter(|r| {
             r.at("target").as_str().is_some_and(|t| t == rf)
-                || (r.at("target").as_str().is_some() && say_ref(r) == rf)
+                || (r.at("target").as_str().is_some() && rows::say_ref(r) == rf)
         })
         .collect();
     match hits[..] {

@@ -73,7 +73,7 @@ set -euo pipefail
 LAND_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "$0")")}
 # shellcheck source=../../lib/scratch.sh
 . "$LAND_BIN/../lib/scratch.sh"   # SCRATCH: the run's temp files, gone however it ends (lint.sh rule 10)
-scratch_open agent-land || SCRATCH=''
+scratch_open agent-land || { echo "agent-land: no scratch dir in ${TMPDIR:-/tmp}, so nothing was landed" >&2; exit 1; }
 # shellcheck source=../agent-queue/lib/row-parent.sh
 . "$SPLIT_DIR/../agent-queue/lib/row-parent.sh"   # row_parent_unstart: a parent waits on its children (agent-queue's, outside the block: not this tool's lib)
 

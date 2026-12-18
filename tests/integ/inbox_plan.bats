@@ -52,7 +52,8 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
 
 @test "a board whose open rows pass 128 KiB is still planned: the prompt goes on stdin" {
   # 2026-11-12: ask-sweep's call outgrew one argument (E2BIG, exit 126) on agent-runtime's 780 rows.
-  rows="$(for i in $(seq 1 3000); do printf -- '- [ ] fix(ui): row %s %s <!-- id:sc-%s -->\\n' "$i" "$(printf 'x%.0s' $(seq 1 90))" "$((i + 10))"; done)"
+  # One awk, not a subshell and a seq per row: with those 6000 forks this test took 10 s on a quiet runner and 239 s on a loaded one (ar-10327).
+  rows="$(awk -v pad="$(printf 'x%.0s' {1..90})" 'BEGIN { for (i = 1; i <= 3000; i++) printf "- [ ] fix(ui): row %d %s <!-- id:sc-%d -->\\n", i, pad, i + 10 }')"
   sheet "$rows" '- a brand kit for the studio\n'
   leave 'brand kit'
   answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "s", "split": []}'

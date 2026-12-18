@@ -6,6 +6,7 @@
 //! `lib/routes.sh`, which now calls it through `fleet-bench store` (cli).
 
 use super::watch::{is_stage_red, red_lines, Sed};
+use crate::board_keys::{key_watch, WATCH_KEY_ERE, WATCH_ROW_RESERVED_ERE};
 use crate::ere::{collate, Ere};
 use crate::json::Value;
 use std::collections::HashMap;
@@ -172,10 +173,6 @@ pub const SETTINGS: [(&str, &str); 6] = [
     ("BENCH_NOTES_CMD", "notes"),                 // the notes CLI watch_row_ok asks
 ];
 
-/// board-keys.sh's WATCH_KEY_ERE and WATCH_ROW_RESERVED_ERE, read from it at build time (build.rs).
-pub const WATCH_KEY_ERE: &str = env!("FLEET_WATCH_KEY_ERE");
-pub const WATCH_ROW_RESERVED_ERE: &str = env!("FLEET_WATCH_ROW_RESERVED_ERE");
-
 /// fleet-bench's `: "${NAME:=default}"` lines for SETTINGS, to eval.
 pub fn settings_sh() -> String {
     SETTINGS
@@ -304,15 +301,7 @@ impl Ctx {
 
     /// key_watch: the watch a row key or title names (WATCH_KEY_ERE group 2, else 3).
     pub fn key_watch(&self, key: &str) -> Option<String> {
-        let g = self.key_ere.captures(key)?;
-        let at = |i: usize| {
-            g.get(i)
-                .copied()
-                .flatten()
-                .and_then(|(a, b)| key.get(a..b))
-                .unwrap_or_default()
-        };
-        Some(if at(2).is_empty() { at(3) } else { at(2) }.to_string())
+        key_watch(&self.key_ere, key)
     }
 
     fn manifest(&self, watch: &str) -> String {
@@ -349,12 +338,13 @@ impl Ctx {
     /// watch_row_ok's `notes row parse` of `<row>: x`: whether it reads back as that row; `None` when
     /// notes could not answer.
     fn row_parse(&self, row: &str) -> Option<bool> {
-        let mut child = Command::new(&self.notes)
-            .args(["row", "parse"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .ok()?;
+        let mut child = crate::spawn(
+            Command::new(&self.notes)
+                .args(["row", "parse"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped()),
+        )
+        .ok()?;
         if let Some(mut i) = child.stdin.take() {
             let _ = writeln!(i, "{row}: x");
         }

@@ -155,7 +155,7 @@ own_merged() {
     [ "$ref" != "$pr_ref" ] && { [[ "$ref" == */*#* ]] || [ "$ref" != "$pr" ]; } || return 0
   done
   body=$(pr_view body .body 2>&1) || fail item-line "$api pr view: $(lastline "$body")"
-  ! tr -d '\r' <<<"$body" | grep -qxF "Item: $item" || return 0
+  ! grep -qxF "Item: $item" <<<"${body//$'\r'/}" || return 0
   ! git merge-base --is-ancestor "$head_oid" HEAD 2>/dev/null || return 0
   [ -z "$sup_ref" ] || return 0
   fail match "#$pr ($pr_ref, from $head_ref) is merged, and nothing ties it to $item: its body has no \"Item: $item\" line, its head ${head_oid:0:8} is not in this checkout's HEAD, and the item records ${it_pr:-no PR}. A PR in another repo: run from a checkout of it, with --repo <owner>/<repo>. If #$pr replaced $item's own PR and you closed that one: --supersedes <its number>"
@@ -250,7 +250,7 @@ other_session() {
 stamp_item() {
   local new out named
   [ -n "$body" ] || body=$(pr_view body .body 2>&1) || fail item-line "$api pr view: $(lastline "$body")"
-  if tr -d '\r' <<<"$body" | grep -qxF "Item: $item"; then
+  if grep -qxF "Item: $item" <<<"${body//$'\r'/}"; then
     echo "item-line: present"
     return 0
   fi

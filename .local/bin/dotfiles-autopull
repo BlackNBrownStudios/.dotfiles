@@ -68,16 +68,13 @@ LOG="$CACHE_DIR/autopull.log"
 DEPLOY="${DOTFILES_DEPLOY:-${REPOS[0]}/.local/bin/dotfiles-deploy}"
 SKILL_DEPLOY="${DOTFILES_SKILL_DEPLOY:-${REPOS[0]}/.local/bin/skill-deploy}"
 DEPLOY_SECS="${DOTFILES_AUTOPULL_DEPLOY_SECS:-120}" # mechanism: a guard on a hung deploy
+RECALL="${DOTFILES_RECALL:-${REPOS[0]}/.local/src/claude-recall/claude-recall}"
+RECALL_SECS="${DOTFILES_AUTOPULL_RECALL_SECS:-300}" # mechanism: a guard on a hung scan; a full rebuild measured 4.7 to 9.2s on razer-laptop
 FETCH_SECS="${DOTFILES_AUTOPULL_FETCH_SECS:-60}" # mechanism: a guard on a hung fetch
 MANAGER_SECS="${DOTFILES_AUTOPULL_MANAGER_SECS:-30}" # mechanism: a guard on a hung user bus; `show '*'` measured 0.4s
 BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # all builds of one pass; agent-web from clean takes minutes
-# Parallel jobs of an autopull build (cargo's CARGO_BUILD_JOBS); default half the CPUs this process may
-# use. Why: at cargo's default (every CPU) a cold build held ctl-hel1 at load 8.78 on 4 CPUs (hc-2223);
-# nice does not lower the load average, the job count does.
+# Parallel jobs of an autopull build (cargo's CARGO_BUILD_JOBS); default build_argv's (.local/lib/build-scope.sh).
 BUILD_JOBS="${DOTFILES_AUTOPULL_BUILD_JOBS:-}"
-# What one parallel job of a build holds at its peak, which caps the jobs by the build's memory budget
-# (build_mem_mb). measured: agent-web's rustc held 2.8 GB RSS at the 2026-12-17 21:15 OOM on ctl-hel1 (hc-2246).
-BUILD_JOB_MB=2800 # mechanism: a measured peak of agent-web's rustc, not an operator choice
 # One deadline for every build of a pass, the pre-merge one included, fixed when the pass takes the lock (pass_start).
 BUILD_DEADLINE=''
 CHECK_SECS="${DOTFILES_AUTOPULL_CHECK_SECS:-600}" # mechanism: a guard on a hung deploy check
@@ -89,6 +86,8 @@ BUILD_DIR="${DOTFILES_AUTOPULL_BUILD_DIR:-$CACHE_DIR/build}"
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/settings.sh"   # AGENTCTL_CONF_DIR
 # shellcheck source=../lib/unit-stop-reason.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/unit-stop-reason.sh"   # restart_stale's reason
+# shellcheck source=../lib/build-scope.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/build-scope.sh"   # building's scope, jobs and nice
 LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # a --now pass waits this long for the one before it
 [ "${1:-}" = --lock-secs ] && { echo "$LOCK_SECS"; exit 0; }
 
@@ -105,56 +104,14 @@ capped() {
   if command -v timeout >/dev/null 2>&1; then timeout "$@"; else shift && "$@"; fi
 }
 
-# build_mem_mb -> the memory a build may hold, in MiB: DOTFILES_AUTOPULL_BUILD_MEM_MB, else half of
-# MemTotal; empty where /proc/meminfo is missing (macOS), and the build then runs unbounded.
-build_mem_mb() {
-  local m=${DOTFILES_AUTOPULL_BUILD_MEM_MB:-}
-  case $m in '' | *[!0-9]* | 0)
-    m=$(awk '/^MemTotal:/ {print int($2 / 2048)}' /proc/meminfo 2>/dev/null) ;;
-  esac
-  case $m in *[!0-9]*) m='' ;; esac
-  echo "$m"
-}
-
-# building <secs> <cmd...>: a build under the pass's time cap, in its own transient scope with a MemoryMax,
-# at most BUILD_JOBS jobs (default half of nproc, which counts only the CPUs of this process's cpuset, at
-# least 1, and no more than the memory budget holds at BUILD_JOB_MB each), at nice 19 and in the idle IO
-# class, so it yields to the control units and the sessions sharing the host. ionice -t runs the build
-# even where the class cannot be set; macOS has no ionice, nproc, systemd-run or /proc/meminfo.
-# Why the scope: the build ran in the caller's session scope of the user slice, so rustc of agent-web at
-# 2.8 GB and 1.9 GB (two jobs) filled ctl-hel1's 6 GB user@1000 and the kernel killed hub, a bystander
-# (2026-12-17 21:15, hc-2246). In a scope of its own the kill is the build's (choom 1000 makes it the
-# victim), and a failed build is retried by the next pass.
-# scope_ok: a scope with these properties can start here (a user manager without memory delegation
-# refuses it); probed once per pass, so a refusing host builds unbounded instead of never building.
-scope_ok() {
-  [ -n "${SCOPE_OK:-}" ] || {
-    if capped 10 systemd-run --user --scope --quiet --collect -p MemorySwapMax=0 true >/dev/null 2>&1; then SCOPE_OK=yes; else SCOPE_OK=no; fi
-  }
-  [ "$SCOPE_OK" = yes ]
-}
-
+# building <secs> <cmd...>: a build under the pass's time cap, run the one way every local Rust tool
+# build runs (build_argv: its own memory-capped scope, at most BUILD_JOBS jobs, nice 19, idle IO). A
+# failed build, the OOM kill of its own scope included, is retried by the next pass.
 building() {
-  local secs=$1 jobs=$BUILD_JOBS n mem cap return_unscoped=''
+  local secs=$1
   shift
-  mem=$(build_mem_mb)
-  case $jobs in
-    '' | *[!0-9]* | 0)
-      n=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)
-      case $n in '' | *[!0-9]*) n=2 ;; esac
-      jobs=$((n / 2 < 1 ? 1 : n / 2))
-      if [ -n "$mem" ]; then
-        cap=$((mem / BUILD_JOB_MB < 1 ? 1 : mem / BUILD_JOB_MB))
-        [ "$jobs" -le "$cap" ] || jobs=$cap
-      fi ;;
-  esac
-  if command -v choom >/dev/null 2>&1; then set -- choom -n 1000 -- "$@"; fi
-  if command -v ionice >/dev/null 2>&1; then set -- ionice -c3 -t "$@"; fi
-  if [ -n "$mem" ] && [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/bus" ] && command -v systemd-run >/dev/null 2>&1; then
-    scope_ok || return_unscoped=1
-    [ -n "${return_unscoped:-}" ] || set -- systemd-run --user --scope --quiet --collect -p "MemoryMax=${mem}M" -p MemorySwapMax=0 "$@"
-  fi
-  capped "$secs" env CARGO_BUILD_JOBS="$jobs" nice -n 19 "$@"
+  build_argv "$BUILD_JOBS" "$@"
+  capped "$secs" "${BUILD_ARGV[@]}"
 }
 
 # phys <dir> -> its physical path (no realpath on older macOS)
@@ -280,6 +237,20 @@ attach_skills() {
   elif [ "$n" -gt 0 ]; then
     announce "~: updated $n skill link(s) in ~/.claude/skills (skill-deploy)"
   fi
+}
+
+# attach_recall -> one line when the warm-up failed, nothing otherwise. A pull that changed claude-recall's
+# code or the prefix confs it reads gives `claude-recall stats` a new event cache, and the first read
+# then scans the whole 30-day window: 9.2s on the lease holder at 2026-12-17 20:48, the first read after
+# #6150 (ar-10316). --warm builds that cache here, as a build, and returns at once when it exists.
+attach_recall() {
+  local out rc
+  [ -x "$RECALL" ] || return 0
+  out=$(building "$RECALL_SECS" "$RECALL" stats --warm 2>&1)
+  rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  log_report 'claude-recall stats --warm' "$rc" "$out"
+  announce "~: claude-recall stats --warm failed (exit $rc), the next stats read rebuilds its cache; report in ${LOG/#"$HOME"/\~}"
 }
 
 # shellcheck source=../lib/stat.sh
@@ -543,6 +514,7 @@ attach_all() {
   fi
   local REBUILT=''
   attach_missing
+  attach_recall
   attach_rust
   [ -z "$REBUILT" ] || attach_missing
   attach_wanted_timers

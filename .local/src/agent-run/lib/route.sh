@@ -106,7 +106,7 @@ so that combination cannot be honoured. Refusing to load it."
   # I2. Claude Code canonicalizes model ids and silently DROPS one it cannot
   # parse, so a parenthesised gateway id in this field is a trap that presents as
   # "the pin did nothing". Make it untypeable instead.
-  if [ -n "$ROUTE_MODEL_CLAUDE" ] && ! printf '%s' "$ROUTE_MODEL_CLAUDE" | grep -qE '^[a-z0-9][a-z0-9-]*$'; then
+  if [ -n "$ROUTE_MODEL_CLAUDE" ] && ! grep -qE '^[a-z0-9][a-z0-9-]*$' <<<"$ROUTE_MODEL_CLAUDE"; then
     route_die "route '$name': ROUTE_MODEL_CLAUDE='$ROUTE_MODEL_CLAUDE' is not a bare
 canonical id. Claude Code drops what it cannot parse, so this pin would silently
 do nothing. Use ROUTE_MODEL_RAW for ids with spaces or parentheses."
