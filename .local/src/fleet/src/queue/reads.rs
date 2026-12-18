@@ -27,10 +27,6 @@ fn locked<T>(s: &Setting, read: impl FnOnce() -> T) -> Result<T, i32> {
     }
 }
 
-fn head(f: &Path, key: &str) -> String {
-    store::header(f, key).unwrap_or_default()
-}
-
 fn print(lines: &[String]) {
     let mut out = std::io::stdout().lock();
     for l in lines {
@@ -103,9 +99,9 @@ pub fn ask_holds(args: &[String]) -> i32 {
         let mut out = Vec::new();
         for state in store::ACTIVE.iter().rev() {
             for f in store::items_in(&s.dir.join(state)) {
-                let slug = head(&f, "slug");
+                let slug = store::field(&f, "slug");
                 if !slug.is_empty() {
-                    out.extend(item_holds(&slug, &head(&f, "tags"), id));
+                    out.extend(item_holds(&slug, &store::field(&f, "tags"), id));
                 }
             }
         }
@@ -135,15 +131,15 @@ fn mine_items(s: &Setting) -> Result<Vec<Mine>, i32> {
         let mut out = Vec::new();
         for state in ["running", "review"] {
             for f in store::items_in(&s.dir.join(state)) {
-                let slug = head(&f, "slug");
+                let slug = store::field(&f, "slug");
                 if slug.is_empty() {
                     continue;
                 }
                 out.push(Mine {
                     slug,
                     running: state == "running",
-                    session: head(&f, "session"),
-                    sessions: head(&f, "sessions"),
+                    session: store::field(&f, "session"),
+                    sessions: store::field(&f, "sessions"),
                     file: f,
                 });
             }
