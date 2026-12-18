@@ -14,9 +14,12 @@ load 'fleet_dispatch_run_gates'
   [ ! -e "$FLEET_DISPATCH_DIR/headroom.json" ] || fail "a dry pass wrote the snapshot"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_equal "$(jq -r '[.could_start, .runnable] | @tsv' "$FLEET_DISPATCH_DIR/headroom.json")" $'1\t1'
+  # The pass started fix-game and held fix-app on pace (its under-used line), so could_start counts it out though the
+  # stub session leaves a slot free (ar-10156); held_by names that hold.
+  assert_equal "$(jq -r '[.could_start, .runnable] | @tsv' "$FLEET_DISPATCH_DIR/headroom.json")" $'0\t1'
+  assert_equal "$(jq -c '.held_by' "$FLEET_DISPATCH_DIR/headroom.json")" '[{"kind":"pace","cause":"pace","n":1}]'
   run dispatch_stats
-  assert_equal "$(jq -r .could_start <<<"$output")" 1
+  assert_equal "$(jq -r .could_start <<<"$output")" 0
   assert_equal "$(jq -c '[.room_live_runs, .room_max_live, .room_live_hand, .room_held_pace, .room_held_machine, .room_total_live, .room_load_at_hold]' <<<"$output")" '[0,1,0,0,0,0,null]'
   # stats --room is the slot count alone (ar-1737): the same number, with no queue or board read behind it
   run dispatch_stats --room
