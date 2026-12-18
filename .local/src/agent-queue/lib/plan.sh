@@ -378,10 +378,8 @@ add_plan_landed() {
 # and pend, the named phases this add filed, which a phase kept on a row or an item waits on too.
 plan_dep_wait() {
   pend=() wait=''; [ "$1" != base ] || { wait="$after"; return 0; }
-  for d in ${1//,/ }; do
-    wait+="${wait:+,}${key[$prefix-p$d]:-${holder[$prefix-p$d]:-${landed_as[$prefix-p$d]:-$prefix-p$d}}}"
-    [[ " ${filed[*]} " != *" $prefix-p$d "* ]] || pend+=("$prefix-p$d")
-  done
+  for d in ${1//,/ }; do wait+="${wait:+,}${key[$prefix-p$d]:-${holder[$prefix-p$d]:-${landed_as[$prefix-p$d]:-$prefix-p$d}}}"
+    [[ " ${filed[*]} " != *" $prefix-p$d "* ]] || pend+=("$prefix-p$d"); done
 }
 
 # add_plan's fourth step: each phase kept, skipped, shown or added through cmd_add_one, in checklist order.
