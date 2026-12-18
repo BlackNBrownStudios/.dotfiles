@@ -506,26 +506,20 @@ cause_final() {
 # (`check(alert): <name> `), so one alert on many hosts counts its closes as one red, as red_family asks
 # once for them; nothing for any other key, whose cause tag is its family.
 family_prefix() { [[ "$1" == 'check(alert): '* ]] || return 0; local w=${1#'check(alert): '}; printf 'check(alert): %s ' "${w%% *}"; }
-# family_args <key> [all]: sets the caller's fa to the jq arguments FAMILY_JQ reads: $fam (family_prefix), $own (the
-# key's own alert, `<name> <id>`) and $firing (each alert firing now, triage_alerts, in that form; null given all).
-# family_items is the cause's items ($c) plus the family's items of its own alert or of one firing now, every one
-# given all. An alert's other labels count only while they fire with it: one alert on many hosts at once is one red,
-# but a cronjob or workload whose fix held is not a close this one came back after. Why: HomelabCronJobFailed and
-# WorkloadMemoryOverRequest counted other cronjobs' and workloads' closes as loops, so each new label was spent
-# behind an ask and sat unqueued for days (immich-scenery, convergence-check, alloy, portfolio-web, 2026-12-16 to
-# 12-18, ar-10125). A host it fires on alone still loops on its own closes.
-family_args() {
-  local f=null
-  [ -n "${2:-}" ] || [[ "$1" != 'check(alert): '* ]] || f=$(triage_alerts | jq -Rnc '[inputs | split("\t") | .[0] + " " + .[1]]')
-  # bounded: one entry per alert firing now, tens
-  fa=(--arg fam "$(family_prefix "$1")" --arg own "$(cut -d' ' -f2,3 <<<"$1")" --argjson firing "$f")
-}
-FAMILY_JQ='def alert_of: (.title // .task // "") | (capture("^check\\(alert\\): (?<m>[^ ]+ [^ ]+)") | .m) // "";
-def family_items: [.[] | select(((" " + (.tags // "") + " ") | contains($c))
-  or ($fam != "" and ((.title // .task // "") | startswith($fam))
-    and (alert_of as $m | $firing == null or $m == $own or ($firing | index([$m]) != null))))];'
+# alerts_firing [all] -> each alert firing now (triage_alerts) as a JSON array of `<name> <id>`; null given all.
+# FAMILY_JQ's family_items is the cause's items ($c) plus, given an alert's $key, the items of its alert name whose
+# label is its own or one firing now ($firing), every label when $firing is null. An alert's other labels count
+# only while they fire with it: one alert on many hosts at once is one red, as red_family asks once for them, but a
+# cronjob or workload whose fix held is not a close this one came back after, and a host it fires on alone still
+# loops on its own closes. Why: HomelabCronJobFailed and WorkloadMemoryOverRequest counted other cronjobs' and
+# workloads' closes as loops, so each new label was spent behind an ask and sat unqueued for days (immich-scenery,
+# convergence-check, alloy, portfolio-web, 2026-12-16 to 12-18, ar-10125).
+alerts_firing() { if [ -n "${1:-}" ]; then echo null; else triage_alerts | jq -Rnc '[inputs | split("\t") | .[0] + " " + .[1]]'; fi; }
+FAMILY_JQ='def alert_of: capture("^check\\(alert\\): (?<n>[^ ]+) (?<i>[^ ]+)") // null;
+def family_items: ($key | alert_of) as $k | [.[] | select(((" " + (.tags // "") + " ") | contains($c)) or ($k != null
+  and ((.title // .task // "") | alert_of) as $m | $m != null and $m.n == $k.n and ($firing == null or $m.i == $k.i or ($firing | index(["\($m.n) \($m.i)"]) != null))))];'
 
-# cause_backs <items> <cause> <trip> [key [all]] -> the closes its red came back after: the family's items (family_args)
+# cause_backs <items> <cause> <trip> [key [all]] -> the closes its red came back after: the family's items (FAMILY_JQ)
 # that closed ok in the last TRIAGE_FIX_DAYS and finished before <trip>, oldest first, one `<slug> TAB <pr or ->
 # TAB <finished>` line each, a merged fix by its PR and one that closed with no merge (the red cleared on its own, or a fix
 # with no PR such as an ansible apply) by `-`. A PR several items record (one landing closing them all) is one fix, at its oldest. `triage --backs`
@@ -535,9 +529,8 @@ def family_items: [.[] | select(((" " + (.tags // "") + " ") | contains($c))
 # dotfiles-gate-budget 11 came-back fixes, 2026-11-27, ar-6018; fleet-bottleneck 9 and ConvergenceDrift 23
 # items in the 7 days to 2026-12-07, when a close with no merge did not count and a cause item a day was allowed).
 cause_backs() {
-  local -a fa; family_args "${4:-}" "${5:-}"
-  # bounded: an epoch
-  jq -r --arg c " cause:$2 " "${fa[@]}" --arg trip "$3" --argjson since "$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))" \
+  # bounded: an epoch; one firing alert a line, tens
+  jq -r --arg c " cause:$2 " --arg key "${4:-}" --argjson firing "$(alerts_firing "${5:-}")" --arg trip "$3" --argjson since "$(( $(now) - TRIAGE_FIX_DAYS * 86400 ))" \
     "$JQ_LIB$FAMILY_JQ"'family_items | map(((.finished | ep) // 0) as $f
       | select(.state == "done" and .status == "ok" and $f >= $since and $f < ($trip | tonumber)) | . + {f: $f})
     | sort_by(.f) | map(. + {fix: (if (.merged // "") != "" and (.pr // "") != "" then .pr else "-" end)})
@@ -545,12 +538,12 @@ cause_backs() {
     | .[] | [.slug, .fix, .finished] | @tsv' <<<"$1"
 }
 
-# loop_owner <items> <cause> [key] -> the newest item of the cause's family (family_args) tagged `cause` (the one
+# loop_owner <items> <cause> [key] -> the newest item of the cause's family (FAMILY_JQ) tagged `cause` (the one
 # item a looping red gets), as `<slug> TAB <state> TAB <what it found> TAB <status> TAB <how many the family has>`,
 # what it found its note or cancel reason on one line; rc 1 when the family has none in <items>.
 loop_owner() {
-  local -a fa; family_args "${3:-}"
-  jq -er --arg c " cause:$2 " "${fa[@]}" "$JQ_LIB$FAMILY_JQ"'family_items | map(select(tagged("cause")))
+  # bounded: one firing alert a line, tens
+  jq -er --arg c " cause:$2 " --arg key "${3:-}" --argjson firing "$(alerts_firing)" "$JQ_LIB$FAMILY_JQ"'family_items | map(select(tagged("cause")))
     | sort_by((.queued | ep) // 0) | length as $n | last // empty
     | [.slug, .state, ([.note, .cancel_why] | map(select(. != null and . != "")) | join(" ") | gsub("[\t\n\r]+"; " ") | .[0:600]),
        (.status // ""), $n]
@@ -649,7 +642,6 @@ triage_promote() {
       # its escalation did not hold: one final item, then spent; a loop's one owner is its cause item instead.
       if last=$(cause_final "$citems" "$cause" "$trip"); then
         [[ $'\n'"$spent" != *$'\n'"$cause"$'\t'* ]] || continue   # one line a cause, however many rows it has
-        ask=''
         hkey=$(triage_human_key "$(cut -f2 <<<"$last")") || hkey=''
         ask=$(triage_spent_ask "$cause" "$key" "$(cause_slugs "$citems" "$cause" "$trip")" "$items" "$hkey" "$(cut -f1 <<<"$last")" "$(cut -f3 <<<"$last")")
         spent+="$cause"$'\t'"$key"$'\t'"$ask"$'\n'
@@ -968,7 +960,7 @@ triage_retire() {
 }
 
 cmd_triage() {
-  local rows dry=0 causes="" q text re route skill fix tags key fam
+  local rows dry=0 causes="" q text re route skill fix tags key
   case "${1:-}" in
     "") ;;
     --dry-run) dry=1 ;;
@@ -985,13 +977,12 @@ cmd_triage() {
       # A cause item's earlier fixes, read from the queue at its start (fleet-dispatch item_brief): the
       # record, never a copy carried on the item.
       # Given its watch, a last `probe TAB <file>` line names the watch's probe output now, when it has one;
-      # given a firing alert's key, the closes are its alert's on every host (family_args all): a superset of those
+      # given a firing alert's key, the closes are its alert's on every host (alerts_firing all): a superset of those
       # triage counted, since the labels that fired with it may have cleared by the time its owner starts.
       [ -n "${2:-}" ] && [[ "${3:-}" =~ ^[0-9]+$ ]] || { say "usage: fleet-triage triage --backs <cause> <before epoch> [<watch> | <alert key>]"; return 2; }
       q=$(triage_items) || { say "triage --backs: cannot read the queue ($TRIAGE_ITEMS_CMD)"; return 1; }
-      fam=$(family_prefix "${4:-}")
       cause_backs "$q" "$2" "$3" "${4:-}" all
-      [ -z "${4:-}" ] || [ -n "$fam" ] || [ ! -s "$TRIAGE_WATCH_STATE/$4.out" ] || printf 'probe\t%s\n' "$TRIAGE_WATCH_STATE/$4.out"
+      [ -z "${4:-}" ] || [[ "$4" == 'check(alert): '* ]] || [ ! -s "$TRIAGE_WATCH_STATE/$4.out" ] || printf 'probe\t%s\n' "$TRIAGE_WATCH_STATE/$4.out"
       return 0
       ;;
     --coverage)
