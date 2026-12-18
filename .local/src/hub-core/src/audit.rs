@@ -179,7 +179,7 @@ pub fn past(verb: &str) -> String {
         "park-cancel-ci" => "parked-ci-canceled".into(),
         "spin-down" => "spun-down".into(),
         "spin-up" => "spun-up".into(),
-        // A row's lane change (`ptask lane`): `board.lane-moved`, not "laned".
+        // A row's owner change (`ptask owner`, the web's `lane` action): `board.lane-moved`, not "laned".
         "lane" => "lane-moved".into(),
         // A `<thing>-run` row's noun is the thing: `sentinel.ran`.
         v if v == "run" || v.ends_with("-run") => "ran".into(),

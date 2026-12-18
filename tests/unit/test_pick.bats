@@ -2,7 +2,7 @@
 # .local/lib/test-pick.sh: which fast-tier test files a change can affect. tests/pick.sh (the PR
 # gate) and fleet-bench's hold check both read it, so a miss here is a test that skips and a red
 # that reaches main. The two tests that walk the most files are in test_pick_part2.bats and test_pick_part3.bats,
-# split off to keep each file under 175 s (ar-9431).
+# split off to keep each file under 175 s (ar-9431); the real agent-queue lazy_lib pick is in test_pick_part4.bats.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -407,6 +407,21 @@ _lib_picks() {
   _TEST_PICK_REPO=$R
   run _lib_picks
   assert_output $'alpha-tool\nbeta-tool\ngamma-tool\ndelta-tool'
+}
+
+# agent-queue loads its libs with lazy_lib, in `{a,b}.sh` groups and on `\`-continued lines (ar-10305).
+@test "picker: a lib that lazy_lib loads, in a {a,b} group or on a continued line, is sourced by its tool (ar-10305)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  _lib_add .local/bin/iota-tool 'lazy_lib "$D"/../lib/{m,l}.sh' 'l_two'
+  _lib_add .local/bin/kappa-tool 'lazy_lib "$D/../lib/m.sh" \' '  "$D/../lib/l.sh"' 'l_two'
+  _lib_add .local/bin/lambda-tool 'lazy_lib "$D"/../lib/{m,l}.sh' 'l_one'
+  # A `\` line that sources nothing does not make its next line a source line.
+  _lib_add .local/bin/mu-tool 'echo \' '  "$D/../lib/l.sh"' 'l_two'
+  _lib_change 's/echo two/echo TWO/'
+  run _lib_picks iota-tool kappa-tool lambda-tool mu-tool
+  assert_output $'iota-tool\nkappa-tool'
 }
 
 @test "picker: a '#' line inside a heredoc is data, so changing it touches its function (ar-7129)" {

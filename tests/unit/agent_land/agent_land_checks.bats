@@ -705,6 +705,18 @@ pending_checks() {
   chmod +x "$SANDBOX/bin/timeout"
 }
 
+@test "a handoff note names a relative --plan by its absolute path, since the landing may have left that cwd for the PR's checkout (ar-10329)" {
+  item ship
+  handoff_stub 0
+  pending_checks
+  printf '%s\n' '- [ ] the phase' >"$PLAN"
+  cd "$(dirname "$PLAN")"
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 run "$LAND" 42 --item ship --plan "$(basename "$PLAN")" --phase 'the phase'
+  assert_failure 6
+  run cat "$HOME/.agent/handoffs/ship-land-o-r-42.md"
+  assert_output --partial "agent-land 42 --item ship --plan $(printf '%q' "$(realpath -m "$PLAN")") --phase"
+}
+
 @test "a dispatched session whose checks wait passes HANDOFF_AFTER hands its item off awaiting the PR and exits 6, with the landing command in the note (ar-6496)" {
   item ship
   handoff_stub 0

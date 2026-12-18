@@ -1,5 +1,4 @@
 use super::*;
-use crate::agent_sheet::Lane;
 
 struct Sandbox {
     root: PathBuf,
@@ -40,8 +39,10 @@ fn new_writes_the_whole_shape_and_one_index_line() {
         "{:?}",
         shape_findings(&dir, "demo", &Overlays::default())
     );
-    let board = fs::read_to_string(dir.join("agent/README.md")).unwrap();
-    assert!(board.contains("## Tasks"), "{board}");
+    let sheet = fs::read_to_string(dir.join("README.md")).unwrap();
+    assert!(sheet.contains("## Tasks"), "{sheet}");
+    // NEGATIVE CONTROL: the one sheet holds both owners' rows; no second board is scaffolded.
+    assert!(!dir.join("agent/README.md").exists());
     let index = fs::read_to_string(s.p.project_index.as_ref().unwrap()).unwrap();
     assert_eq!(index.matches("|demo]]").count(), 1, "{index}");
 }
@@ -207,11 +208,8 @@ fn new_on_an_existing_project_fills_gaps_and_overwrites_nothing() {
         fs::read_to_string(dir.join("ideas.md")).unwrap(),
         "my ideas\n"
     );
-    assert!(dir.join("agent/README.md").is_file());
     assert!(dir.join("summary.md").is_file());
-    // the agent board tracks the sheet's version, not a fresh project's
-    let board = fs::read_to_string(dir.join("agent/README.md")).unwrap();
-    assert!(board.contains("## Tasks"), "{board}");
+    assert!(!dir.join("agent/README.md").exists());
     // an existing project's index entry is not the scaffold's business
     let index = fs::read_to_string(s.p.project_index.as_ref().unwrap()).unwrap();
     assert!(!index.contains("|old]]"), "{index}");
@@ -306,47 +304,6 @@ fn a_summary_holds_only_its_two_blocks() {
     );
 }
 
-#[test]
-fn an_agent_board_over_budget_counts_only_done_rows_past_the_window() {
-    let s = sandbox("budget");
-    let dir = s.p.projects.as_ref().unwrap().join("demo");
-    fs::create_dir_all(dir.join("agent")).unwrap();
-    let mut board = String::from("# demo - agent board\nVersion: v0.0.1\n\n## Tasks\n");
-    let mut n = 0;
-    while board.len() <= AGENT_BOARD_BUDGET {
-        board.push_str(&format!("- [x] finished row number {n} with some words\n"));
-        n += 1;
-    }
-    board.push_str("- [ ] still open\n");
-    fs::write(dir.join("agent/README.md"), &board).unwrap();
-    let f = shape_findings(&dir, "demo", &Overlays::default());
-    let line = f
-        .iter()
-        .find(|l| l.starts_with("agent board is"))
-        .expect("budget finding");
-    assert!(
-        line.contains(&format!(
-            "{n} rows past the Done window: notes ptask demo --owner agent sweep"
-        )),
-        "{line}"
-    );
-
-    // Two closes from today sit inside the window: the board is over on its open rows.
-    let today = chrono::Local::now().date_naive();
-    let mut board = String::from("# demo - agent board\nVersion: v0.0.1\n\n## Tasks\n");
-    board.push_str(&format!("- [x] shipped today <!-- done:{today} -->\n").repeat(2));
-    while board.len() <= AGENT_BOARD_BUDGET {
-        board.push_str("- [ ] an open row with some words on it\n");
-    }
-    fs::write(dir.join("agent/README.md"), &board).unwrap();
-    let f = shape_findings(&dir, "demo", &Overlays::default());
-    let line = f
-        .iter()
-        .find(|l| l.starts_with("agent board is"))
-        .expect("budget finding");
-    assert!(line.ends_with("(the open rows need triage)"), "{line}");
-}
-
 /// A registry fixture beside the sandbox, and the shipped overlay tables
 /// (plus one `infra` table with a requirement nothing checks).
 fn overlays(s: &Sandbox) -> Overlays {
@@ -384,10 +341,7 @@ fn overlays(s: &Sandbox) -> Overlays {
 
 #[test]
 fn shape_is_the_lean_core() {
-    assert_eq!(
-        SHAPE[..],
-        ["README.md", "summary.md", "agent/README.md", "ideas.md"]
-    );
+    assert_eq!(SHAPE[..], ["README.md", "summary.md", "ideas.md"]);
     assert!(!SHAPE.contains(&"docs/idea.md") && !SHAPE.contains(&"docs/tech.md"));
 }
 
@@ -1127,6 +1081,7 @@ fn a_target_gives_a_never_cut_project_no_due_day() {
 // epic, a red row, an ask row, a closed row and a child row are not (the negative control).
 #[test]
 fn unbriefed_counts_open_rows_without_goal_and_check() {
+    use crate::agent_sheet::fixture::agent_rows;
     let sheet = "## Tasks\n\
         - [ ] fix(a): briefed #high <!-- id:t-1 -->\n\
         \x20 goal: it works\n\
@@ -1146,7 +1101,7 @@ fn unbriefed_counts_open_rows_without_goal_and_check() {
         - [ ] decide(a): ask row <!-- ask:abc id:t-9 -->\n\
         - [x] fix(a): closed <!-- pr:1 -->\n\
         \x20 - [ ] fix(a): a child row <!-- id:t-10 -->\n";
-    let f = unbriefed_finding(sheet, Lane::Agent).unwrap();
+    let f = unbriefed_finding(&agent_rows(sheet)).unwrap();
     assert!(
         f.starts_with(
             "3 open row(s) with no brief (a `goal:` and a `check:` detail line; first: line 5;"
@@ -1154,38 +1109,44 @@ fn unbriefed_counts_open_rows_without_goal_and_check() {
         "{f}"
     );
     let ok = "- [ ] fix(a): fine <!-- id:t-1 -->\n  goal: g\n  check: c\n";
-    assert_eq!(unbriefed_finding(ok, Lane::Agent), None);
+    assert_eq!(unbriefed_finding(&agent_rows(ok)), None);
+    // NEGATIVE CONTROL: the human's row needs no brief.
+    assert_eq!(
+        unbriefed_finding("- [ ] fix(a): mine <!-- id:t-1 -->\n"),
+        None
+    );
 }
 
 // A brief may hold a paragraph break; a nested child's brief is not the parent's; a title that
 // only mentions "flipped red" is an ordinary row (the controls the first test lacks).
 #[test]
 fn unbriefed_reads_the_whole_block_and_only_the_rows_own_lines() {
+    use crate::agent_sheet::fixture::agent_rows;
     let blank = "- [ ] fix(a): spaced <!-- id:t-1 -->\n  goal: g\n\n  check: c\n";
-    assert_eq!(unbriefed_finding(blank, Lane::Agent), None);
+    assert_eq!(unbriefed_finding(&agent_rows(blank)), None);
     let nested = "- [ ] fix(a): parent <!-- id:t-2 -->\n  - [ ] fix(a): child <!-- id:t-3 -->\n    goal: g\n    check: c\n";
-    assert!(unbriefed_finding(nested, Lane::Agent)
+    assert!(unbriefed_finding(&agent_rows(nested))
         .unwrap()
         .starts_with("1 open row(s)"));
     let mention = "- [ ] fix(sentinel): stop alerts that flipped red twice <!-- id:t-4 -->\n";
-    assert!(unbriefed_finding(mention, Lane::Agent)
+    assert!(unbriefed_finding(&agent_rows(mention))
         .unwrap()
         .starts_with("1 open row(s)"));
     let red = "- [ ] chore(a): sentinel flipped red Tue, expected: up <!-- id:t-5 -->\n";
-    assert_eq!(unbriefed_finding(red, Lane::Agent), None);
+    assert_eq!(unbriefed_finding(&agent_rows(red)), None);
 }
 
 /// The renumber of an open version a feature closed in, split out of this file for its length.
 #[path = "renumber_tests.rs"]
 mod renumber_tests;
 
-/// Doctor reads a row's owner (`#owner/`, else its sheet) for the brief and capability counts,
-/// lists a bad or second owner tag, and counts owners while any row is owned only by its sheet.
+/// Doctor reads a row's owner (`#owner/`, else the human) for the brief and capability counts,
+/// lists a bad or second owner tag, and counts owners while any row has no tag.
 #[test]
 fn doctor_reads_each_rows_owner_for_its_brief_capability_and_count() {
     let s = sandbox("owners");
     let dir = s.p.projects.as_ref().unwrap().join("demo");
-    fs::create_dir_all(dir.join("agent")).unwrap();
+    fs::create_dir_all(&dir).unwrap();
     fs::write(
         dir.join("README.md"),
         "# demo\nVersion: v0.1.0\n\n## Tasks\n\
@@ -1194,12 +1155,7 @@ fn doctor_reads_each_rows_owner_for_its_brief_capability_and_count() {
          \x20 capability: physical\n\
          - [ ] fix(a): no key #normal #of/dm-1 <!-- id:dm-3 -->\n\
          - [ ] decide(a): which one #normal #of/dm-1 <!-- id:dm-4 -->\n\
-         - [ ] fix(a): the agent's on the sheet #owner/agent #normal #of/dm-1 <!-- id:dm-5 -->\n",
-    )
-    .unwrap();
-    fs::write(
-        dir.join("agent/README.md"),
-        "# demo - agent board\nVersion: v0.1.0\n\n## Tasks\n\
+         - [ ] fix(a): the agent's #owner/agent #normal #of/dm-1 <!-- id:dm-5 -->\n\
          - [ ] fix(a): handed back #owner/human #normal #of/dm-1 <!-- id:dm-6 -->\n\
          - [ ] fix(a): briefed #owner/agent #owner/bob #normal #of/dm-1 <!-- id:dm-7 -->\n\
          \x20 goal: g\n\
@@ -1209,24 +1165,14 @@ fn doctor_reads_each_rows_owner_for_its_brief_capability_and_count() {
     let f = shape_findings(&dir, "demo", &Overlays::default());
     let has = |s: &str| f.iter().any(|l| l.starts_with(s));
     let no_key = "human-owned open row(s) with no `capability: <key>` line";
-    // dm-3 has no key; dm-2 has one, dm-1 is an epic and dm-4 a decision.
-    assert!(has(&format!("sheet 1 {no_key} (first: line 8;")), "{f:?}");
-    // The agent board's row handed to the human is the human's.
-    assert!(
-        has(&format!("agent board 1 {no_key} (first: line 5;")),
-        "{f:?}"
-    );
-    // dm-5 is the agent's though it sits on the sheet; dm-6 is the human's, dm-7 briefed.
+    // dm-3 and dm-6 have no key; dm-2 has one, dm-1 is an epic and dm-4 a decision.
+    assert!(has(&format!("sheet 2 {no_key} (first: line 8;")), "{f:?}");
+    // dm-5 is the agent's with no brief; dm-6 is the human's, dm-7 briefed.
     assert!(has("sheet 1 open row(s) with no brief (a `goal:` and a `check:` detail line; first: line 10;"), "{f:?}");
-    assert!(
-        !f.iter()
-            .any(|l| l.starts_with("agent board") && l.contains("no brief")),
-        "{f:?}"
-    );
     for want in [
-        "agent board line 6: 2 #owner/ tags, keep one",
-        "agent board line 6: #owner/bob names no owner (#owner/human or #owner/agent)",
-        "owners: 5 human, 2 agent, 3 of them by their sheet with no #owner/ tag (`notes ptask demo owner <id> human|agent` tags one)",
+        "sheet line 12: 2 #owner/ tags, keep one",
+        "sheet line 12: #owner/bob names no owner (#owner/human or #owner/agent)",
+        "owners: 5 human, 2 agent, 3 of them with no #owner/ tag (`notes ptask demo owner <id> human|agent` tags one)",
     ] {
         assert!(f.contains(&want.to_string()), "{want}: {f:?}");
     }
@@ -1234,21 +1180,18 @@ fn doctor_reads_each_rows_owner_for_its_brief_capability_and_count() {
     assert!(!f.iter().any(|l| l.contains("reach no epic")), "{f:?}");
 }
 
-/// The owner count is listed while any open row is owned only by its sheet, and goes quiet once
-/// every open row carries its tag.
+/// The owner count is listed while any open row has no owner tag, and goes quiet once every
+/// open row carries its tag.
 #[test]
 fn the_owner_count_goes_quiet_once_every_open_row_is_tagged() {
     let mut o = Owners::default();
-    o.count(
-        "## Tasks\n- [ ] fix(a): x #owner/agent\n- [x] fix(a): closed\n",
-        Lane::Human,
-    );
+    o.count("## Tasks\n- [ ] fix(a): x #owner/agent\n- [x] fix(a): closed\n");
     assert_eq!(o.finding("demo"), None);
-    o.count("## Tasks\n- [ ] fix(a): y\n", Lane::Agent);
+    o.count("## Tasks\n- [ ] fix(a): y\n");
     assert!(o
         .finding("demo")
         .unwrap()
-        .starts_with("owners: 0 human, 2 agent, 1 of them"));
+        .starts_with("owners: 1 human, 1 agent, 1 of them"));
 }
 
 #[test]
