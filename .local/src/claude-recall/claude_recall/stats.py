@@ -362,22 +362,41 @@ def stats_cache(kinds, names):
                       (harness_prefixes(), typed_prefixes()))
 
 
-def cmd_stats(a):
-    """Count slash commands, skills, subagents and repeated prompts. SESSIONS is the
-    headline: a /loop that re-fires a command 200 times in one session is one session."""
+def stats_kinds(a):
+    """The kinds a stats run counts, or None once it has named an unknown one."""
     kinds = set(a.kind.split(",")) if a.kind else set(DEFAULT_KINDS)
     bad = kinds - set(STATS_KINDS)
     if bad:
         print(f"claude-recall stats: unknown kind {','.join(sorted(bad))} "
               f"(one of {','.join(STATS_KINDS)})", file=sys.stderr)
+        return None
+    return kinds
+
+
+def warm(cache, since_epoch):
+    """stats --warm: build the event cache when this scan shape has none, and print nothing. A
+    change to the package or its rules is a new shape, whose first read scans the whole window
+    (9.2 s on the lease holder, ar-10316), so dotfiles-autopull runs this at deploy."""
+    if not cache.path.exists():
+        cache.save(transcripts(cache, since_epoch)[1])
+    return 0
+
+
+def cmd_stats(a):
+    """Count slash commands, skills, subagents and repeated prompts. SESSIONS is the
+    headline: a /loop that re-fires a command 200 times in one session is one session."""
+    kinds = stats_kinds(a)
+    if kinds is None:
         return 2
     since, since_epoch = window_bound(a.since or days_ago(a.days))
+    names = frozenset(skill_names()) if kinds & set(USE_KINDS) else frozenset()
+    if a.warm:  # the hand kinds have no cache
+        return 0 if set(HAND_KINDS) & kinds else warm(stats_cache(kinds, names), since_epoch)
 
     intents = load_intents() if "intent" in kinds else []
     if "intent" in kinds and not intents:
         print(f"claude-recall stats: no intents in {intents_path()}", file=sys.stderr)
     covers = {name: skills for name, skills, _ in intents}
-    names = frozenset(skill_names()) if kinds & set(USE_KINDS) else frozenset()
     hand = None
     if set(HAND_KINDS) & kinds:
         mod = hook_module("hand_methods")  # owns metadata.replaces
@@ -406,12 +425,6 @@ def cmd_stats(a):
     # its mtime is an upper bound on the root's reach; with none, the root's first event read.
     older, read = {}, {}
     cache = None if hand else stats_cache(kinds, names)
-    if a.warm:
-        # A code or rules change is a new cache shape, whose first read scans the whole window
-        # (9 s on the holder); autopull runs this on deploy so no reader pays for it.
-        if cache and not cache.path.exists():
-            cache.save(transcripts(cache, since_epoch)[1])
-        return 0
     found, live = transcripts(cache, since_epoch)
     for path, _, mtime in found:
         root = next((r for r in ROOTS if path.is_relative_to(r)), None)
