@@ -240,6 +240,23 @@ MD
   assert_output '[]'
 }
 
+@test "the store's plan-facts reads a plan as plan_phases and plan_phase_list do (items.rs plan_facts twins plan-phases.sh)" {
+  mkdir -p "$SANDBOX/c"
+  local f="$SANDBOX/plan.md" p done total next _word plist plj
+  for body in \
+    '## Phases\n\n- [x] P1 one (#5)\n- [X] 1b. sub\n- [-] P2b two: deferred\n- [ ] P3 three (o/r#5, #6)\n  - [ ] a step\n* [ ] four\n\n## Results\n- [ ] not one\n' \
+    '# A plan\n\nSuperseded by #9\n\n## Phases\n\n- [x] one (#1)\n- [ ] two\n' \
+    '## Phases\n\nprose, no checklist\n' \
+    '# A plan\n\n## Steps\n\n- [ ] one\n'; do
+    printf "$body" > "$f"
+    IFS=$'\037' read -r p done total next _word plist plj \
+      < <(sess_store plan-facts --store "$SANDBOX/s" --cache "$SANDBOX/c" -- lab - - "$f" 0)
+    assert_equal "$p $plist" "$f $f"
+    assert_equal "$(printf '%s\t%s\t%s' "$done" "$total" "$next")" "$(plan_phases "$f")"
+    assert_equal "$plj" "$(plan_phase_list "$f")"
+  done
+}
+
 @test "end to end: plan mode with no approval dialog open is not NEEDS plan awaiting approval" {
   landed_fixture
   PANEL_PLAN_MODE=true panel "$SANDBOX/wt" "$SANDBOX/plan.md"
