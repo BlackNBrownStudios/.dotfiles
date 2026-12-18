@@ -192,6 +192,7 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   lock_holders() { return 1; }
   run next_items
   assert_failure
+  assert_output --partial 'lock_holders could not read'
 }
 
 @test "runnable: the checks a merge leaves run one at a time on its own key, its steps after its apply, a project's applies one at a time, beside any code change (#6099)" {

@@ -702,8 +702,8 @@ runnable_held() { runnable_read held; }
 runnable_read() {
   local q
   local holders
-  q=$(agent-queue list --json ${2:+"$2"} --state queued 2>/dev/null) || return 1
-  holders=$(lock_holders) || return 1
+  q=$(agent-queue list --json ${2:+"$2"} --state queued 2>/dev/null) || { echo "runnable: agent-queue list failed" >&2; return 1; }
+  holders=$(lock_holders) || { echo "runnable: lock_holders could not read the active items" >&2; return 1; }
   # The holders go by --rawfile: an open PR's every file is a lock (ar-10415), so one 530-file PR put the list past the
   # kernel's 128 KB cap on one argv entry and every read failed with "Argument list too long" (2026-12-18).
   jq -sc --arg want "$1" --arg live " $(live_session_ids | paste -sd' ') " --rawfile holders <(printf '%s' "$holders") "$RUNNABLE_JQ$LOCK_JQ"'
