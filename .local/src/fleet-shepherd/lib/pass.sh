@@ -111,7 +111,7 @@ pass_cost() {
 lane_cols() {
   local id="$1" start="$2" model end k t nudges=0 survived=0 missed parks=0 wrong=0 now_keys p clear kinds
   model="$(head -n 1 "$LEDGER/.lane-$id" 2>/dev/null)"
-  now_keys="$(while IFS= read -r k; do [ -z "$k" ] || due_key "$k"; done <<<"${SCORE_DUE:-}")"
+  now_keys="$(due_keys <<<"${SCORE_DUE:-}")"
   while IFS= read -r k; do
     [[ "$k" =~ ^nudge\ STALLED:\ ([^ ]+) ]] || continue
     grep -qxF -- "$k" <<<"$now_keys" && continue
@@ -136,7 +136,7 @@ lane_cols() {
   done
   # the kind of each missed line (watch, overdue, escalate NEEDS, ...), comma-joined, so a week of
   # passes splits missed lines by kind and hour, not only by count
-  # One kind per missed line: the due_key prefix, else the line's first word.
+  # One kind per missed line: the due key's prefix, else the line's first word.
   kinds="$(sed -nE 's/^unhandled: (((nudge|escalate) )?[A-Za-z]+( red)?):.*/\1/p; t; s/^unhandled: ([^ :]+).*/\1/p' <<<"${SCORE_DUE:-}" | paste -sd, -)"
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s' "${model:--}" "$nudges" "$survived" "${missed:-0}" "$wrong" "$parks" "${kinds:--}"
 }
@@ -151,11 +151,8 @@ pass_skill() {
 
 # pass_prompt <skill> <due> [handover file]
 pass_prompt() {
-  local routes roles
-  routes="$(routes_for "$2")"
-  roles="$(roles_for "$routes")"
-  printf '/%s pass\n\nRoles due: %s\n' "$1" "$roles"
-  [ "$roles" = none ] || printf 'Read, per role:\n%s\n' "$(route_block "$routes")"
+  printf '/%s pass\n\n' "$1"
+  shep_store pass-roles -- "$2"
   printf '\nDue this pass (from fleet-shepherd due):\n%s\n' "${2:-nothing}"
   [ -z "${3:-}" ] || printf '\nHandover: %s\n' "$3"
 }
@@ -384,35 +381,11 @@ replace_pass() {
   sd+="${sd:+; }${scored#*$'\t'}"
 }
 
-# no_pass_why <due> -> why this run starts no pass; exit 1 when it should start one. Nothing due
-# starts none; something due starts one once FLEET_SHEPHERD_DEBOUNCE_MIN (less the tick slack) has
-# passed since the last pass started, or at once for a line FLEET_SHEPHERD_URGENT_RE matches.
-no_pass_why() {
-  local start="" age slack
-  [ -n "$1" ] || { echo "nothing due"; return 0; }
-  grep -qE -- "$FLEET_SHEPHERD_URGENT_RE" <<<"$1" && return 1
-  { read -r _ start _; } 2>/dev/null < "$PASS" || true
-  [ -n "$start" ] || return 1
-  age=$(( ($(date +%s) - start) / 60 ))
-  # the slack never exceeds half the debounce, so a short DEBOUNCE_MIN is not disabled by it
-  slack=$(( FLEET_SHEPHERD_TICK_SLACK_MIN < FLEET_SHEPHERD_DEBOUNCE_MIN / 2 ? FLEET_SHEPHERD_TICK_SLACK_MIN : FLEET_SHEPHERD_DEBOUNCE_MIN / 2 ))
-  [ $(( age + slack )) -lt "$FLEET_SHEPHERD_DEBOUNCE_MIN" ] || return 1
-  echo "$(grep -c . <<<"$1") due, none urgent, last pass ${age}m ago"
-}
-
-# hand_keys <keys>: record due keys as handed now; a key already handed keeps its first time.
-# The one writer of .handed rows (receipts prunes them).
-hand_keys() {
-  touch "$HANDED"
-  { cat "$HANDED"; awk -v t="$(date +%s)" 'NF { print $0 "\t" t }' <<<"$1"; } | awk -F'\t' '!s[$1]++' > "$HANDED.tmp" \
-    && mv -f "$HANDED.tmp" "$HANDED"
-}
-
 # hand_due <id> <due>: the lines pass <id> was started with are handed to it, so the next check can
 # hold the ones it leaves against it, and its lane file keeps them for its score (lane_cols).
 hand_due() {
-  local l keys
-  keys="$(while IFS= read -r l; do [ -z "$l" ] || due_key "$l"; done <<<"$2")"
+  local keys
+  keys="$(due_keys <<<"$2")"
   hand_keys "$keys"
   [ ! -e "$LEDGER/.lane-$1" ] || printf '%s\n' "$keys" >> "$LEDGER/.lane-$1"
 }

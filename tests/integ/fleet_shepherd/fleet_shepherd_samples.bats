@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-shepherd samples (src/shepherd/, lib/check.sh): the acting samples besides close: the shared-red owner item, budget, PR park, pace lines, sweep-cancel and ghost-runs.
+# fleet-shepherd samples (src/shepherd/): the acting samples besides close: the shared-red owner item, budget, PR park, pace lines, sweep-cancel and ghost-runs.
 # fleet-shepherd is the scheduled shepherd's gate; every collaborator is a stub. The setup and stubs every fleet_shepherd_*.bats loads are in fleet_shepherd/common.bash.
 # shard-seconds: 59 (share of fleet_shepherd.bats, 227.5 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 

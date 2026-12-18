@@ -1,11 +1,13 @@
 //! fleet-shepherd's core in Rust: the lease, the log, the say verb and the acting samples a check
 //! runs (budget, PR park, takeover, close, shared reds, settle), and the read verbs (stats, stuck,
-//! passes, budget) the front runs and hub-core calls in process (stats), and the due lines a check
-//! raises (due, checks, infra, ghost). The bash entry and its unported libs (check.sh, pass.sh)
-//! reach the core through `fleet-shepherd store <op>` (cli), one-line wrappers in the entry, until
-//! the check and the pass are ported.
+//! passes, budget) the front runs and hub-core calls in process (stats), the due lines a check
+//! raises (due, checks, infra, ghost), and the check itself with its receipts, skips and routing
+//! table (check, receipts, routes). The bash entry and its unported lib (pass.sh) reach the core
+//! through `fleet-shepherd store <op>` (cli), one-line wrappers in the entry, until the pass is
+//! ported.
 
 mod budget;
+mod check;
 mod checks;
 pub mod cli;
 mod close;
@@ -13,6 +15,8 @@ mod due;
 mod ghost;
 mod infra;
 mod ledger;
+mod receipts;
+mod routes;
 mod rows;
 mod say;
 mod screen;
@@ -53,6 +57,14 @@ pub struct Ctx {
     pub critical_min: i64,
     pub ghost_age_h: i64,
     pub parked_dir: PathBuf,
+    /// The receipts' minutes: UNHANDLED before an owed line pages, DEBOUNCE between passes (and
+    /// after UNHANDLED for a line that is not urgent), the tick slack the debounce allows, and how
+    /// long a skip lasts. The routing table the check routes its lines by.
+    pub unhandled_min: i64,
+    pub debounce_min: i64,
+    pub tick_slack_min: i64,
+    pub skip_max_min: i64,
+    pub functions: PathBuf,
     /// Whether fleet-hosts.sh loads and reads its roster, read once per call (pane_lib).
     hosts: std::cell::OnceCell<bool>,
 }

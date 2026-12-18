@@ -33,15 +33,32 @@ fn owners(r: &Value) -> String {
         .join(",")
 }
 
+/// `due`: the lines, exit 1 for none, 2 for a state document it cannot read.
 pub fn due(ctx: &Ctx) -> i32 {
+    match due_lines(ctx) {
+        Err(rc) => rc,
+        Ok(out) if out.is_empty() => 1,
+        Ok(out) => {
+            println!("{}", out.join("\n"));
+            0
+        }
+    }
+}
+
+/// The due lines, in the order a pass reads them; `Err(2)`, said, for a state document it cannot
+/// read.
+pub fn due_lines(ctx: &Ctx) -> Result<Vec<String>, i32> {
     if std::fs::File::open(&ctx.state).is_err() {
-        return ledger::die(&format!("no state document at {}", ctx.state.display()));
+        return Err(ledger::die(&format!(
+            "no state document at {}",
+            ctx.state.display()
+        )));
     }
     let Some(doc) = Doc::read(&ctx.state) else {
-        return ledger::die(&format!(
+        return Err(ledger::die(&format!(
             "unreadable state document {}",
             ctx.state.display()
-        ));
+        )));
     };
     let mut out = infra::infra_due(ctx);
     out.extend(checks::findings_due(ctx));
@@ -55,11 +72,7 @@ pub fn due(ctx: &Ctx) -> i32 {
     out.extend(checks::landing_due(ctx, &doc));
     out.extend(checks::critical_due(ctx, &doc));
     out.extend(checks::improve_due());
-    if out.is_empty() {
-        return 1;
-    }
-    println!("{}", out.join("\n"));
-    0
+    Ok(out)
 }
 
 /// A nightly red nobody owns, not escalated and past its wait.

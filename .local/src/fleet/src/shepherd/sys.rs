@@ -240,14 +240,14 @@ pub fn leave_mode(ctx: &Ctx, server: &str, pane: &str) -> bool {
 }
 
 /// Refresh the state document until it postdates `since` (fleet-state-doc.sh); its complaints go
-/// to stderr, and a failed refresh changes nothing here.
-pub fn state_refresh(ctx: &Ctx, since: i64) {
+/// to stderr. Whether the document is fresh after it: a sample goes on either way, a check stops.
+pub fn state_refresh(ctx: &Ctx, since: i64) -> bool {
     let state = ctx.state.to_string_lossy();
     bridge_run(
         &ctx.lib("fleet-state-doc.sh"),
         "state_refresh",
         &[&state, &since.to_string()],
-    );
+    )
 }
 
 /// The session ids of the live claudes in every account (live-sessions.sh).

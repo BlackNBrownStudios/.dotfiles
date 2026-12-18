@@ -96,18 +96,31 @@ impl Ere {
         Ere((rc == 0).then_some(re))
     }
 
-    /// The byte span of the first match in `text` from byte `from` on; past the start `^` does
-    /// not match (REG_NOTBOL), and `\b` reads `from` as a line start, so a pattern that opens on a
-    /// word boundary must not be resumed mid-word. One `text` serves every call of a `s///g`, so a
-    /// line with many matches is not copied once a match.
-    fn find_at(&self, text: &CStr, from: usize) -> Option<(usize, usize)> {
+    /// The byte span of each group (group 0 the whole match, `None` for one that took no part) of
+    /// the first match in `text` from byte `from` on; past the start `^` does not match
+    /// (REG_NOTBOL), and `\b` reads `from` as a line start, so a pattern that opens on a word
+    /// boundary must not be resumed mid-word. One `text` serves every call of a `s///g`, so a line
+    /// with many matches is not copied once a match.
+    fn find_at(&self, text: &CStr, from: usize) -> Option<Vec<Option<(usize, usize)>>> {
         let re = self.0.as_ref()?;
-        let mut m = [RegMatch { so: -1, eo: -1 }; 1];
+        let mut m = [RegMatch { so: -1, eo: -1 }; GROUPS];
         let flags = if from > 0 { REG_NOTBOL } else { 0 };
-        // SAFETY: re was compiled by regcomp; m holds one entry; from is at most the text's length,
-        // so the pointer stays inside the NUL-terminated buffer.
-        let rc = unsafe { regexec(&**re, text.as_ptr().add(from), 1, m.as_mut_ptr(), flags) };
-        (rc == 0 && m[0].so >= 0).then(|| (from + m[0].so as usize, from + m[0].eo as usize))
+        // SAFETY: re was compiled by regcomp; m holds GROUPS entries; from is at most the text's
+        // length, so the pointer stays inside the NUL-terminated buffer.
+        let rc = unsafe {
+            regexec(
+                &**re,
+                text.as_ptr().add(from),
+                GROUPS,
+                m.as_mut_ptr(),
+                flags,
+            )
+        };
+        (rc == 0 && m[0].so >= 0).then(|| {
+            m.iter()
+                .map(|g| (g.so >= 0).then(|| (from + g.so as usize, from + g.eo as usize)))
+                .collect()
+        })
     }
 
     /// sed's `s/<re>/<with>/` (`all`: `s///g`), `with` taken literally: each match, leftmost
@@ -115,6 +128,42 @@ impl Ere {
     /// bytes, since under the C locale a match may end inside a character. A text with a NUL is
     /// left as it is.
     pub fn replace(&self, text: &str, with: &str, all: bool) -> String {
+        self.sed(text, all, |out, _, _| {
+            out.extend_from_slice(with.as_bytes())
+        })
+    }
+
+    /// [`Ere::replace`] with `\1` to `\9` in `with` standing for the groups, as sed reads them.
+    pub fn substitute(&self, text: &str, with: &str, all: bool) -> String {
+        self.sed(text, all, |out, t, g| {
+            let w = with.as_bytes();
+            let mut i = 0;
+            while i < w.len() {
+                let d = w.get(i + 1).filter(|d| w[i] == b'\\' && d.is_ascii_digit());
+                match d {
+                    Some(d) => {
+                        if let Some(Some((x, y))) = g.get((d - b'0') as usize) {
+                            out.extend_from_slice(&t[*x..*y]);
+                        }
+                        i += 2;
+                    }
+                    None => {
+                        out.push(w[i]);
+                        i += 1;
+                    }
+                }
+            }
+        })
+    }
+
+    /// The match loop of [`Ere::replace`], `emit` writing each match's replacement from the text's
+    /// bytes and the match's groups.
+    fn sed(
+        &self,
+        text: &str,
+        all: bool,
+        emit: impl Fn(&mut Vec<u8>, &[u8], &[Option<(usize, usize)>]),
+    ) -> String {
         let Ok(c) = CString::new(text) else {
             return text.to_string();
         };
@@ -122,11 +171,12 @@ impl Ere {
         let mut out = Vec::with_capacity(t.len());
         let mut at = 0;
         while at <= t.len() {
-            let Some((a, b)) = self.find_at(&c, at) else {
+            let Some(g) = self.find_at(&c, at) else {
                 break;
             };
+            let Some((a, b)) = g[0] else { break };
             out.extend_from_slice(&t[at..a]);
-            out.extend_from_slice(with.as_bytes());
+            emit(&mut out, t, &g);
             at = b;
             if a == b {
                 out.extend_from_slice(t.get(b..=b).unwrap_or_default());
@@ -214,6 +264,16 @@ mod tests {
             Ordering::Less,
             "a NUL compares by bytes"
         );
+    }
+
+    #[test]
+    fn substitute_reads_group_references_and_keeps_the_rest() {
+        let re = Ere::new("(a+)(b)");
+        assert_eq!(re.substitute("xaabyab", r"\2\1", false), "xbaayab");
+        assert_eq!(re.substitute("xaabyab", r"\2\1", true), "xbaayba");
+        assert_eq!(re.substitute("none", r"\1", true), "none");
+        let start = Ere::new("^(x)");
+        assert_eq!(start.substitute("xxx", r"[\1]", true), "[x]xx");
     }
 
     #[test]
