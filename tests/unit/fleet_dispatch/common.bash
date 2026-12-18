@@ -268,8 +268,9 @@ case "${args[0]}" in
     # adds print none, so a filed row has no id and is not linked. Read as `row parse`, every add linked one made-up
     # row, and two items on it are refused (story_owner, ar-8037).
     [ "${args[1]:-}" != id ] || { sed -nE 's/.*<!--(.* )?id:([a-z0-9]+-[0-9]+)( [^>]*)?-->[[:space:]]*$/\2/p'; exit 0; }
-    # `row parse`: a stand-in for the grammar's home (notes-cli), enough for these fixtures: type(area): with a type in kinds.json
-    while IFS= read -r l; do
+    # `row parse`: a stand-in for the grammar's home (notes-cli), enough for these fixtures: type(area): with a type in kinds.json.
+    # A last line with no newline is a line too, as notes-cli reads it (add-run sends one bare).
+    while IFS= read -r l || [ -n "$l" ]; do
       t=$(sed -nE 's/^(- \[.\] )?([a-z]+)\([a-z0-9-]+\):.*/\2/p' <<<"$l")
       if [ -n "$t" ] && jq -e --arg t "$t" 'has($t)' "$DISPATCH_KINDS" >/dev/null 2>&1; then printf '%s\t-\t%s\t1\n' "$t" "$(sed -E 's/^(- \[.\] )?[a-z]+\([a-z0-9-]+\): *//' <<<"$l")"
       else printf -- '-\t-\t%s\t0\n' "$l"; fi

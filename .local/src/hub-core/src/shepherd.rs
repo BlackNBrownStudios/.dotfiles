@@ -1,5 +1,6 @@
-//! The shepherd's numbers: `fleet-shepherd stats`, the object the MQTT feed publishes, read once
-//! here. The capacity header's shepherd part ([`crate::capacity`]) and the Shepherd tab on both
+//! The shepherd's numbers: the object `fleet-shepherd stats` prints and the MQTT feed publishes,
+//! read here in process from the fleet crate's [`Reader`], never by running `fleet-shepherd`. The
+//! capacity header's shepherd part ([`crate::capacity`]) and the Shepherd tab on both
 //! surfaces (agent-web, the hub TUI) take it from [`read`], and the tab's pass card is worded once
 //! by [`Card::of`], so neither surface parses the object or words the pass itself.
 
@@ -7,18 +8,26 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::display::{Notes, Shown};
-use crate::session_actions::{argv, Runner};
 use agent_core::fmt::dur_secs;
+pub use fleet_tools::shepherd::stats::Reader;
 
-/// `fleet-shepherd stats`, or why there is none: it did not run, or printed no object. Only an
-/// object counts: an error line or empty output is no stats, not a page of nulls.
-pub fn read(runner: &dyn Runner) -> Result<Value, String> {
-    runner
-        .run(&argv(&["fleet-shepherd", "stats"]))
-        .and_then(|out| parse(&out))
+/// The shepherd's reader over the ledger at `ledger`, with the shared libs (settings.sh,
+/// live-sessions.sh) under `~/.local/lib`, where `fleet-shepherd` on PATH finds them too.
+pub fn reader(ledger: std::path::PathBuf) -> Reader {
+    Reader::new(agent_core::session::home().join(".local"), ledger)
 }
 
-/// The object in `out`.
+/// The stats of the ledger at `ledger` (the live one is [`crate::boards::shepherd_dir`]).
+pub fn read(ledger: &std::path::Path) -> Result<Value, String> {
+    of(&reader(ledger.to_path_buf()))
+}
+
+/// `r`'s stats, or why there are none: a setting or a registry it needs could not be read.
+pub fn of(r: &Reader) -> Result<Value, String> {
+    r.stats().and_then(|v| parse(&v.to_json()))
+}
+
+/// The object in `out`: only an object counts, so a stray value is no stats, not a page of nulls.
 fn parse(out: &str) -> Result<Value, String> {
     match serde_json::from_str::<Value>(out) {
         Ok(v) if v.is_object() => Ok(v),
@@ -121,27 +130,24 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    struct Said(Result<&'static str, &'static str>);
-
-    impl Runner for Said {
-        fn run(&self, argv: &[String]) -> Result<String, String> {
-            assert_eq!(argv, ["fleet-shepherd", "stats"]);
-            self.0.map(String::from).map_err(String::from)
-        }
+    #[test]
+    fn stats_are_an_object_and_nothing_else() {
+        let got = parse(r#"{"due":2,"pass_id":"sid","last_verdict":"WORKED"}"#).unwrap();
+        assert_eq!(got["due"], 2);
+        assert_eq!(got["last_verdict"], "WORKED");
+        assert!(parse("").is_err());
+        assert!(parse("fleet-shepherd: no ledger").is_err());
+        assert!(parse("[1,2]").is_err());
     }
 
     #[test]
-    fn stats_are_the_object_fleet_shepherd_prints_and_nothing_else() {
-        let got = read(&Said(Ok(
-            r#"{"due":2,"pass_id":"sid","last_verdict":"WORKED"}"#,
-        )))
-        .unwrap();
-        assert_eq!(got["due"], 2);
-        assert_eq!(got["last_verdict"], "WORKED");
-        assert!(read(&Said(Ok(""))).is_err());
-        assert!(read(&Said(Ok("fleet-shepherd: no ledger"))).is_err());
-        assert!(read(&Said(Ok("[1,2]"))).is_err());
-        assert_eq!(read(&Said(Err("exit 1"))), Err("exit 1".into()));
+    fn an_empty_ledger_reads_in_process_as_no_pass_yet() {
+        let d = std::env::temp_dir().join(format!("hub-shepherd-{}", std::process::id()));
+        let got = of(&Reader::new(d.join("local"), d.join("ledger"))).unwrap();
+        assert_eq!(got["due"], 0);
+        assert_eq!(got["pass_running"], false);
+        assert!(got["last_pass_epoch"].is_null());
+        assert_eq!(got["stuck"], false);
     }
 
     #[test]

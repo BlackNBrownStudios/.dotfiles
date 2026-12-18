@@ -76,6 +76,9 @@ BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # all builds of one pass; agen
 # use. Why: at cargo's default (every CPU) a cold build held ctl-hel1 at load 8.78 on 4 CPUs (hc-2223);
 # nice does not lower the load average, the job count does.
 BUILD_JOBS="${DOTFILES_AUTOPULL_BUILD_JOBS:-}"
+# What one parallel job of a build holds at its peak, which caps the jobs by the build's memory budget
+# (build_mem_mb). measured: agent-web's rustc held 2.8 GB RSS at the 2026-12-17 21:15 OOM on ctl-hel1 (hc-2246).
+BUILD_JOB_MB=2800 # mechanism: a measured peak of agent-web's rustc, not an operator choice
 # One deadline for every build of a pass, the pre-merge one included, fixed when the pass takes the lock (pass_start).
 BUILD_DEADLINE=''
 CHECK_SECS="${DOTFILES_AUTOPULL_CHECK_SECS:-600}" # mechanism: a guard on a hung deploy check
@@ -103,20 +106,55 @@ capped() {
   if command -v timeout >/dev/null 2>&1; then timeout "$@"; else shift && "$@"; fi
 }
 
-# building <secs> <cmd...>: a build under the pass's time cap, at most BUILD_JOBS jobs (default half of
-# nproc, which counts only the CPUs of this process's cpuset, at least 1), at nice 19 and in the idle IO
+# build_mem_mb -> the memory a build may hold, in MiB: DOTFILES_AUTOPULL_BUILD_MEM_MB, else half of
+# MemTotal; empty where /proc/meminfo is missing (macOS), and the build then runs unbounded.
+build_mem_mb() {
+  local m=${DOTFILES_AUTOPULL_BUILD_MEM_MB:-}
+  case $m in '' | *[!0-9]* | 0)
+    m=$(awk '/^MemTotal:/ {print int($2 / 2048)}' /proc/meminfo 2>/dev/null) ;;
+  esac
+  case $m in *[!0-9]*) m='' ;; esac
+  echo "$m"
+}
+
+# building <secs> <cmd...>: a build under the pass's time cap, in its own transient scope with a MemoryMax,
+# at most BUILD_JOBS jobs (default half of nproc, which counts only the CPUs of this process's cpuset, at
+# least 1, and no more than the memory budget holds at BUILD_JOB_MB each), at nice 19 and in the idle IO
 # class, so it yields to the control units and the sessions sharing the host. ionice -t runs the build
-# even where the class cannot be set; macOS has no ionice and no nproc.
+# even where the class cannot be set; macOS has no ionice, nproc, systemd-run or /proc/meminfo.
+# Why the scope: the build ran in the caller's session scope of the user slice, so rustc of agent-web at
+# 2.8 GB and 1.9 GB (two jobs) filled ctl-hel1's 6 GB user@1000 and the kernel killed hub, a bystander
+# (2026-12-17 21:15, hc-2246). In a scope of its own the kill is the build's (choom 1000 makes it the
+# victim), and a failed build is retried by the next pass.
+# scope_ok: a scope with these properties can start here (a user manager without memory delegation
+# refuses it); probed once per pass, so a refusing host builds unbounded instead of never building.
+scope_ok() {
+  [ -n "${SCOPE_OK:-}" ] || {
+    if capped 10 systemd-run --user --scope --quiet --collect -p MemorySwapMax=0 true >/dev/null 2>&1; then SCOPE_OK=yes; else SCOPE_OK=no; fi
+  }
+  [ "$SCOPE_OK" = yes ]
+}
+
 building() {
-  local secs=$1 jobs=$BUILD_JOBS n
+  local secs=$1 jobs=$BUILD_JOBS n mem cap return_unscoped=''
   shift
+  mem=$(build_mem_mb)
   case $jobs in
     '' | *[!0-9]* | 0)
       n=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)
       case $n in '' | *[!0-9]*) n=2 ;; esac
-      jobs=$((n / 2 < 1 ? 1 : n / 2)) ;;
+      jobs=$((n / 2 < 1 ? 1 : n / 2))
+      if [ -n "$mem" ]; then
+        cap=$((mem / BUILD_JOB_MB < 1 ? 1 : mem / BUILD_JOB_MB))
+        [ "$jobs" -le "$cap" ] || jobs=$cap
+      fi ;;
   esac
+  if command -v choom >/dev/null 2>&1; then set -- choom -n 1000 -- "$@"; fi
   if command -v ionice >/dev/null 2>&1; then set -- ionice -c3 -t "$@"; fi
+  if [ -n "$mem" ] && [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/bus" ] && command -v systemd-run >/dev/null 2>&1; then
+    scope_ok || return_unscoped=1
+    [ -n "${return_unscoped:-}" ] || set -- systemd-run --user --scope --quiet --collect -p "MemoryMax=${mem}M" -p MemorySwapMax=0 "$@"
+  fi
   capped "$secs" env CARGO_BUILD_JOBS="$jobs" nice -n 19 "$@"
 }
 
@@ -169,7 +207,7 @@ attach_missing() {
 attach_manager() {
   local why stale
   command -v systemctl >/dev/null 2>&1 || return 0
-  if printf '%s\n' "$1" | grep -qE '^  linked +~/\.config/(systemd/user|environment\.d)/'; then
+  if grep -qE '^  linked +~/\.config/(systemd/user|environment\.d)/' <<<"$1"; then
     why="linked a user unit or environment.d file"
   else
     stale=$(stale_units)
@@ -485,7 +523,7 @@ attach_runners() {
   local conf cmd script
   for conf in "$AGENTCTL_CONF_DIR"/*.conf; do
     [ -f "$conf" ] || continue
-    sed -n 's/^KIND=//p' "$conf" | tail -n 1 | grep -qE '^["'\'']?persistent["'\'']?([[:space:]]|$)' || continue
+    grep -qE '^["'\'']?persistent["'\'']?([[:space:]]|$)' <<<"$(sed -n 's/^KIND=//p' "$conf" | tail -n 1)" || continue
     cmd=$(sed -n 's/^COMMAND=//p' "$conf" | tail -n 1)
     # The first word before $HOME is expanded, so a $HOME with a space in it stays one path.
     cmd=${cmd#[\"\']}
@@ -652,11 +690,12 @@ unbare() {
 # skips the build of <rev>: attach_rust builds HEAD after a refusal, and building both heads in the
 # one build tree would rebuild every crate the move touches twice a pass, from the shared budget.
 in_the_way() {
-  local moved
+  local moved both
   moved=$(git -C "$1" diff --name-only HEAD "$2" 2>/dev/null | sort -u)
   [ -n "$moved" ] || return 1
-  { git -C "$1" diff --name-only HEAD; git -C "$1" ls-files --others --exclude-standard; } 2>/dev/null |
-    sort -u | comm -12 - <(printf '%s\n' "$moved") | grep -q .
+  both=$({ git -C "$1" diff --name-only HEAD; git -C "$1" ls-files --others --exclude-standard; } 2>/dev/null |
+    sort -u | comm -12 - <(printf '%s\n' "$moved"))
+  [ -n "$both" ]
 }
 
 # pull <checkout> -> one line on stdout saying what happened, after build_at's and install_built's
@@ -741,7 +780,18 @@ if [ "${1:-}" = --now ]; then
       exit 0
     fi
     set -- --now "$2"
+    # A detached pass waiting for the lock is the only one that waits for its repo: the pass after it pulls the
+    # head that is current when it takes the lock, so a further landing needs no pass of its own (7 stacked
+    # at 2026-12-17 21:15 on ctl-hel1, hc-2246). It gives the waiting place up (fd 8) the moment it holds the lock.
+    if [ -n "${DOTFILES_AUTOPULL_BG:-}" ] && [ -z "${DOTFILES_AUTOPULL_LOCKED:-}" ] && command -v flock >/dev/null 2>&1; then
+      mkdir -p "$CACHE_DIR" 2>/dev/null
+      if { exec 8>>"$CACHE_DIR/waiting-${main##*/}.lock"; } 2>/dev/null && ! flock -n 8; then
+        log "--now ${2} (background): merged into the pass already waiting"
+        exit 0
+      fi
+    fi
     run_locked -w "$LOCK_SECS" -- "$@"
+    [ -z "${DOTFILES_AUTOPULL_BG:-}" ] || flock -u 8 2>/dev/null
     pass_start
     line=$(pull "$repo")
     echo "$line"

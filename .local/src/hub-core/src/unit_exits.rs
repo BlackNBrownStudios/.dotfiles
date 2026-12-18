@@ -211,9 +211,14 @@ pub fn report(exits: &Path, cgroup: &Path, cgroup_root: &Path) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::LazyLock;
+
+    /// One clock read for every test: at() read Utc::now() per call, so a second boundary crossed
+    /// between building the lines and building the want failed the compare by one second.
+    static NOW: LazyLock<chrono::DateTime<Utc>> = LazyLock::new(Utc::now);
 
     fn at(h: i64) -> String {
-        (Utc::now() - chrono::TimeDelta::hours(h))
+        (*NOW - chrono::TimeDelta::hours(h))
             .format("%Y-%m-%dT%H:%M:%SZ")
             .to_string()
     }
@@ -234,7 +239,7 @@ mod tests {
             Some("{}".into()),
             Some(String::new()),
         ];
-        let h = summarize(lines.into_iter(), Utc::now());
+        let h = summarize(lines.into_iter(), *NOW);
         assert_eq!(
             (
                 &h["stops_7d"],
@@ -261,7 +266,7 @@ mod tests {
             ),
             format!(r#"{{"at":"{}","host":"a","event":"start"}}"#, at(1)),
         ];
-        let h = summarize(lines.into_iter().map(Some), Utc::now());
+        let h = summarize(lines.into_iter().map(Some), *NOW);
         assert_eq!(
             (&h["stops_7d"], &h["unplanned_7d"], &h["unrecorded_7d"]),
             (&20.into(), &20.into(), &0.into()),
@@ -293,7 +298,7 @@ mod tests {
             stop(5, 3),
             format!(r#"{{"at":"{}","host":"a","event":"start"}}"#, at(2)),
         ];
-        let h = summarize(lines.into_iter().map(Some), Utc::now());
+        let h = summarize(lines.into_iter().map(Some), *NOW);
         assert_eq!(
             (
                 &h["stops_7d"],
@@ -321,7 +326,7 @@ mod tests {
             ),
             format!(r#"{{"at":"{}","host":"a","event":"start"}}"#, at(1)),
         ];
-        let h = summarize(lines.into_iter().map(Some), Utc::now());
+        let h = summarize(lines.into_iter().map(Some), *NOW);
         assert_eq!(h["last_stop"]["planned"], true, "{h}");
         assert_eq!(
             (&h["last_unplanned"]["at"], &h["last_unplanned"]["result"]),

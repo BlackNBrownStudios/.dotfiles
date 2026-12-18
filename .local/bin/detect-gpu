@@ -61,13 +61,13 @@ detect_macos_gpu() {
         local gpu_info
         gpu_info=$(system_profiler SPDisplaysDataType 2>/dev/null || echo "")
 
-        if echo "$gpu_info" | grep -qi "AMD\|Radeon"; then
+        if grep -qi "AMD\|Radeon" <<<"$gpu_info"; then
             echo "CARD=none"
             echo "RENDER=videotoolbox"
             echo "VENDOR=amd"
             echo "TYPE=intel_mac_amd"
             echo "CONNECTOR=builtin"
-        elif echo "$gpu_info" | grep -qi "NVIDIA\|GeForce"; then
+        elif grep -qi "NVIDIA\|GeForce" <<<"$gpu_info"; then
             echo "CARD=none"
             echo "RENDER=videotoolbox"
             echo "VENDOR=nvidia"
