@@ -53,7 +53,7 @@ items=0
 if [ -d "$queue" ]; then
   exec 8>"$queue/.lock"
   flock -w 60 8 || { echo "lane-to-owner: the queue lock stayed busy 60 s; nothing changed, run it again" >&2; exit 1; }
-  items=$(perl -e "$HEAD_PL" "$queue")
+  items=$(perl -e "$HEAD_PL" "$(readlink -f "$queue")")   # resolved: find() does not descend a symlinked top dir
   exec 8>&-
 fi
 

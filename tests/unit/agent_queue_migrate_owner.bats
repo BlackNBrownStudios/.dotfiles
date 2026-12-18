@@ -65,3 +65,12 @@ setup() {
   assert_output 'lane-to-owner: 4 queue items, 0 verdict lines rewritten'
   [ ! -e "$BATS_TEST_TMPDIR/calls" ] || fail "the queue pass ran per-item tools: $(sort "$BATS_TEST_TMPDIR/calls" | uniq -c)"
 }
+
+@test "lane-to-owner follows a queue dir given as a symlink, as the store path may be one" {
+  ln -s "$Q" "$BATS_TEST_TMPDIR/qlink"
+  run "$MIG" --queue "$BATS_TEST_TMPDIR/qlink" --verdicts "$V"
+  assert_success
+  assert_output 'lane-to-owner: 4 queue items, 1 verdict lines rewritten'
+  run cat "$Q/queued/a.md"
+  assert_line 'owner: agent'
+}
