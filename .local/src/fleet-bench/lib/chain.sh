@@ -510,13 +510,16 @@ pipeline_src() {
   "$@" > "$d/${f#--}" 2>/dev/null && args+=("$f" "$d/${f#--}")
 }
 
-# pipeline_check <age|mix|held|owner|chain-lag> -- one line and exit 1 when the queue's flow is off: the queued
+# pipeline_check <age|mix|held|owner|ask-hold|chain-lag> -- one line and exit 1 when the queue's flow is off: the queued
 # step's age p90 past its bound (an empty step passes), or, while the mix
 # is on, a class of service starved (agent-queue mix; off, nothing balances the classes), or a queued item with a pending gate (hold_for, past a desk turn),
 # which belongs on its board row (QUEUE.md "Admission"), or an urgent or high chain whose handoff p90 over 24h is past chain_handoff_p90_max
 # (counting only handoffs whose successor started after the watch's fix watermark, FIX_SINCE, so a merged fix clears it at once; ar-9864), or an active item no session owns (ownerless, the
-# ownerless_running KPI, which reap flags). Exit 2 when
-# its source cannot be read. age, mix, owner and chain-lag are each one Sentinel watch (queue-age, queue-class-starved, queue-ownerless, chain-lag,
+# ownerless_running KPI, which reap flags), or a queued item a pending ask names as its task with no ask:<id> tag holding it
+# (ask-hold: a blocked item is queued and held on its ask, so the ask's answer resumes it; a running or review item with
+# a pending ask is a live session waiting, which is fine). Exit 2 when its source cannot be read; ask-hold prints an
+# `unreadable: <what>` line first, which Sentinel reads as "could not check". age, mix, owner, ask-hold and chain-lag are
+# each one Sentinel watch (queue-age, queue-class-starved, queue-ownerless, queue-ask-unheld, chain-lag,
 # in ~/.agent/watches), so one that stays red masks no other.
 pipeline_check() {
   local out
@@ -529,6 +532,17 @@ pipeline_check() {
     held) out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(jq -sr '[.[] | select(.state == "queued" and (.hold // "") != ""
            and (.hold | test("^hold:[^ ]+ \\((behind |desk:auth waits)") | not)) | "\(.slug) (\(.hold))"]
            | if length == 0 then "" else "\(length) queued with a pending gate, which belongs on its board row: \(.[:5] | join(", "))" end' <<<"$out") ;;
+    ask-hold) local asks
+      asks=$(bench_read $BENCH_ASKS_ALL_CMD 2>/dev/null) || { echo "unreadable: agent-ask list --all"; return 2; }
+      out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) || { echo "unreadable: the active queue items"; return 2; }
+      # agent-ask list columns, 1-based: 1 id, 4 status, 8 task
+      out=$(jq -sr --rawfile asks <(printf '%s\n' "$asks") '($asks | split("\n") | map(split("\t") | select(length >= 8 and .[3] == "pending" and .[7] != "")
+           | {id: .[0], task: .[7]})) as $a
+           | [.[] | select(.state == "queued") | . as $i | ((.tags // "") | split(" ")) as $t | $a[] as $k
+              | select($k.task == $i.slug and ([$t[] | select(. == "ask:\($k.id)" or startswith("ask:\($k.id)="))] | length == 0))
+              | "\($i.slug) (ask \($k.id))"]
+           | if length == 0 then "" else "\(length) queued that a pending ask names but no ask:<id> tag holds: \(.[:5] | join(", "))" end' <<<"$out") \
+        || { echo "unreadable: the active queue items"; return 2; } ;;
     owner) out=$(items_owned 2>/dev/null) && out=$(jq -sr "$JQ_LIB"'[.[] | ownerless | "\(.slug) (\(.state))"]
            | if length == 0 then "" else "\(length) running or review with no session: \(.[:5] | join(", "))" end' <<<"$out") ;;
     chain-lag) local lim; lim=$(kpi_limits)
@@ -538,12 +552,12 @@ pipeline_check() {
         | [.chain.h24 | to_entries[] | select(.key == "urgent" or .key == "high") | select(.value.p90 > $b)
            | "\(.key) p90 \(.value.p90)m over \(.value.n) handoffs"]
         | if length == 0 then "" else "chain handoff over 24h is past its bound of \($b)m: \(join(", "))" end') ;;
-    *) say "usage: fleet-bench pipeline --check age|mix|held|owner|chain-lag"; return 2 ;;
+    *) say "usage: fleet-bench pipeline --check age|mix|held|owner|ask-hold|chain-lag"; return 2 ;;
   esac || { say "pipeline --check $1: its source cannot be read"; return 2; }
   [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
 }
 
-# pipeline [--json | --check age|mix|held|owner|chain-lag] -- pipeline_json with the class mix
+# pipeline [--json | --check age|mix|held|owner|ask-hold|chain-lag] -- pipeline_json with the class mix
 # (agent-queue mix), or a table of it with the bottleneck, the steps taking in more than they let out
 # over 24h, the drift, the doors and the out line, and each class's starts against its share;
 # --check is pipeline_check.
@@ -552,7 +566,7 @@ cmd_pipeline() {
   case "${1:-}" in
     ""|--json) ;;
     --check) pipeline_check "${2:-}"; return ;;
-    *) say "usage: fleet-bench pipeline [--json | --check age|mix|held|owner|chain-lag]"; return 2 ;;
+    *) say "usage: fleet-bench pipeline [--json | --check age|mix|held|owner|ask-hold|chain-lag]"; return 2 ;;
   esac
   json=$(pipeline_json "$(now)") || return 1
   mix=$($BENCH_MIX_CMD 2>/dev/null | jq -ce 'objects') || mix=null

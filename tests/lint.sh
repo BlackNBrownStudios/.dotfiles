@@ -407,6 +407,35 @@ else
 fi
 ran+=("fork-loop")
 
+# RULE 14: no code writes the retired waiting/ queue state. The queue's states are queued, running, review and done; a
+# blocked item is queued and held on its ask by an ask:<id> tag (stateless-frog plan, epic ar-4072, ar-10134). A writer
+# that builds a waiting/ path, moves an item to waiting or lists waiting among the queue states loses its item where no
+# reader looks. `tests/lint-waiting-state.py` holds the match and its skips; the planted files are the controls.
+if command -v python3 >/dev/null 2>&1; then
+  ws_plant=$(mktemp -d)
+  printf '%s\n' 'mv -f "$tmp" "$Q/waiting/$slug.md"' >"$ws_plant/path"
+  printf '%s\n' 'for st in queued running waiting review; do ls "$Q/$st"; done' >"$ws_plant/states"
+  printf '%s\n' 'echo "waiting on a runner"' 'lock="$dir/waiting-$name.lock"' 'for st in queued running review; do :; done' \
+    '"queue/waiting": ["home", "needs"], // waiting-state: ok, an old link' >"$ws_plant/clean"
+  if tests/lint-waiting-state.py "$ws_plant/path" >/dev/null 2>&1 || tests/lint-waiting-state.py "$ws_plant/states" >/dev/null 2>&1 \
+    || ! tests/lint-waiting-state.py "$ws_plant/clean" >/dev/null 2>&1; then
+    echo "house-rules: FAILED - the waiting-state lint missed a planted waiting/ writer or took a clean line (tests/lint-waiting-state.py is broken)" >&2
+    rc=1
+  elif ! ws_hits=$(tests/lint-waiting-state.py); then
+    echo "house-rules: FAILED - code writes the retired waiting/ queue state, where no reader looks:" >&2
+    printf '%s\n' "$ws_hits" | sed 's/^/  /' >&2
+    echo "  Queue a blocked item and hold it on its ask (agent-ask post --task, an ask:<id> tag). See tests/lint.sh rule 14." >&2
+    rc=1
+  else
+    echo "house-rules: no code writes the retired waiting/ queue state"
+  fi
+  rm -rf "$ws_plant"
+  ran+=("waiting-state")
+else
+  echo "waiting-state: python3 NOT INSTALLED (skipped)"
+  skipped+=("waiting-state")
+fi
+
 # lint_stopped <files done>: the shellcheck pass ran into LINT_DEADLINE. It says how far it got and what CPU this
 # container had: cpu.weight 37 is the job pod's 950m share, 1 a request of 0 (a resize that never applied), and
 # cpu.stat's usage_usec against the wall says whether the pass was starved or busy. The pass needs about 250 CPU-s.
