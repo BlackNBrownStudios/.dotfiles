@@ -100,12 +100,10 @@ judge_once() {
 # area is the one day_picks starts. row_state_facts reads it to name the row ahead of each other one (ar-10337).
 # Status 1 when a read failed, with the rows the other reads gave still printed.
 day_ranked() {
-  local day t3 t3p rc=0
+  local day t3 rc=0
   day=$(picks_ranked "$1") || { day='[]'; rc=1; }
-  t3=$(t3_rows '') || rc=1
-  t3p=$(t3_picks "$t3") || rc=1
-  { printf '%s\n' "$day"; jq -sc . <<<"$t3p"; } | jq -sc "$RANK_JQ"'add | rank' || rc=1
-  return "$rc"
+  t3=$(t3_rows '') && t3=$(t3_picks "$t3") || rc=1
+  { printf '%s\n' "$day"; jq -sc . <<<"$t3"; } | jq -sc "$RANK_JQ"'add | rank' && return "$rc"
 }
 
 # day_picks <room> -> the rows a session may take: day_ranked over every open row, judged ones included (a row
@@ -113,8 +111,7 @@ day_ranked() {
 # from one queue read (ACTIVE_SNAP, active_items): picking moves no item. A failed read drops only its own rows.
 day_picks() {
   local ACTIVE_SNAP; ACTIVE_SNAP=$(active_items) || unset ACTIVE_SNAP
-  day_ranked "$(all_open)" |
-    jq -c --slurpfile room <(printf '%s\n' "$1") "$RANK_JQ"'unique_by([.project, area_key]) | rank | .[:$room[0]] | .[]'
+  day_ranked "$(all_open)" | jq -c --slurpfile room <(printf '%s\n' "$1") "$RANK_JQ"'unique_by([.project, area_key]) | rank | .[:$room[0]] | .[]'
 }
 
 # row_task <candidate row> -> the task promote gives its item: the row's own words, its checkbox and its leading
