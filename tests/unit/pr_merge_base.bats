@@ -82,6 +82,15 @@ checkout_pr() {
   [ "$(git -C "$C" rev-parse HEAD)" = "$before" ]
 }
 
+@test "queue-doc.yml merges a pull request's base into the private checkout before its first bats step" {
+  wf="$ROOT/.github/workflows/queue-doc.yml"
+  merge=$(grep -m1 -n 'pr-merge-base\.sh private' "$wf" | cut -d: -f1)
+  bats=$(grep -m1 -n 'bats-core/bin/bats' "$wf" | cut -d: -f1)
+  [ -n "$merge" ] || fail "queue-doc.yml never merges the base: a Forgejo PR head behind main is checked alone (ar-10552)"
+  [ "$merge" -lt "$bats" ] || fail "queue-doc.yml merges the base at line $merge, after its first bats step at line $bats"
+  grep -qE '^ +if: \$\{\{ github\.base_ref != .. \}\}$' "$wf" || fail "the merge step is not limited to a pull request run (github.base_ref)"
+}
+
 @test "a call without both arguments is a usage error" {
   run "$PMB" "$C"
   assert_failure 2
