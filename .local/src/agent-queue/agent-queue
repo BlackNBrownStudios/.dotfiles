@@ -90,6 +90,8 @@
 #   phases-resolve --all   each queued add --plan item follows its plan lines as they read now: phases: where its lines
 #       sit, phase_keys: their words, and a queued item's after: the wait its first line's marker gives (its plan's other phases only;
 #       a P<N> label finds a line whose words changed; an after: set by hand stays). show and the move to running do the same for one item; fleet-dispatch reap runs --all
+#   plan-drift   each phase a done item landed ok (plan:/phases:, or its task's "Phase N of the plan") whose box in its plan
+#       is still open: "<plan> P<n> <slug> <pr>" a line, exit 1 with any. Ticks nothing; reap logs it, the queue-plan-drift watch reds on it
 #   gate [--json] (--all | <tag>...)   each board gate tag clear, pending (why) or dead; exit 3 unless all clear.
 #       Board forms: after/<row-id> at/[<YYYY-MM-DD>/]<HHMM> rbw/<folder>/<name> ask/<id>[/<option>...] pr/<owner>/<repo>/<N>
 #       hold/<resource> nightly/<repo>[/<YYYY-MM-DD>]; an at/ in neither form (a date-only at/2026-12-31) is dead, so dispatch holds its row (ar-10069); any other tag is "none". --all: every gate tag on the board's open rows
@@ -682,7 +684,7 @@ OUTCOME_JQ='def outcome($exits; $unrated):
 # writer is never left unpushed.
 # `store` is the binary's own verb (the store core); reaching the bash means the binary predates it.
 [ "${1:-}" != store ] || { echo "agent-queue: store: the fleet build is older than this bash; rebuild it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit "$EX_CONFIG"; }
-AQ_READ_VERBS="list next show mine stats mix gate admission lock-miss drop-evidence credit-of overlaps owner-check grant-names ask-holds human-work glue"
+AQ_READ_VERBS="list next show mine stats mix gate admission lock-miss plan-drift drop-evidence credit-of overlaps owner-check grant-names ask-holds human-work glue"
 aq_read=''
 for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; break; }; done
 [ -n "$aq_read" ] || store_hook
@@ -719,6 +721,7 @@ case "${1:-}" in
   outbox-filed) shift; cmd_outbox_filed "$@" ;;
   settle-after) shift; cmd_settle_after "$@" ;;
   phases-resolve) shift; cmd_phases_resolve "$@" ;;
+  plan-drift) shift; cmd_plan_drift "$@" ;;
   backfill-briefs) shift; aq_store backfill-briefs --entry "$0" --map "$AQ_MAP" --in-session "$(caller_in_session && echo 1)" -- "$@" ;;
   backfill-outcome) shift; cmd_backfill_outcome "$@" ;;
   -h | --help | '') sed -n '2,/^# >>> tool libs/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;

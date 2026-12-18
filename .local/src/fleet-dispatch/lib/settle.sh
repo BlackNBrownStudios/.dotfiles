@@ -1287,13 +1287,16 @@ file_holders() {
 # move settles them as it closes the item, so this finds only a close from before that, or a settle that did not
 # finish. Idempotent: an item already returned or asked about is left as it is. First each queued plan item
 # follows its plan lines as they read now (agent-queue phases-resolve --all), so an edited wait marker moves
-# its after: by the next pass with no session reading it (ar-7789).
+# its after: by the next pass with no session reading it (ar-7789). Last, agent-queue plan-drift names each landed
+# phase whose plan box is still open (ar-10393).
 reap_settle_after() {
   local settled
   settled=$(agent-queue phases-resolve --all </dev/null 2>&1) || logline "reap: agent-queue phases-resolve --all failed: ${settled##*$'\n'}"
   [ -z "$settled" ] || logline "reap: phases-resolve: ${settled//$'\n'/; }"
   settled=$(agent-queue settle-after --all </dev/null 2>&1) || logline "reap: agent-queue settle-after --all failed: ${settled##*$'\n'}"
   [ -z "$settled" ] || logline "reap: settle-after: ${settled//$'\n'/; }"
+  # A landed phase whose plan box is still open: the queue-plan-drift watch is the red; this puts it in the pass log.
+  settled=$(agent-queue plan-drift </dev/null 2>&1) || logline "reap: plan-drift: ${settled//$'\n'/; }"
 }
 
 # reap_done_rows -- the row of a board item cancelled or failed with no session of its own (cancelled
