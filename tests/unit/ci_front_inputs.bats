@@ -199,3 +199,49 @@ fake_fronts() {
   assert_success
   assert_output "::warning::queue-bin-base did not copy: $("$FB" fronts | sed 's#.*/##' | paste -sd' ') (build build-out, match match-out)"
 }
+
+# base_cache <wf>: one line per way queue-bin-base fails to reuse the base tip's fleet-bin cache (ar-10062)
+base_cache() {
+  python3 -I - "$1" <<'PY'
+import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-bin-base"]["steps"]
+by = {s.get("id"): s for s in steps if s.get("id")}
+key = by.get("key", {}).get("run", "")
+if ".github/actions/fleet-bin/fleet-bin.sh key HEAD^1" not in key:
+    print("the key step does not key the base tip (fleet-bin.sh key HEAD^1)")
+if ".github/actions/fleet-bin/fleet-bin.sh fronts" not in key:
+    print("the key step does not list the fronts as the cache paths")
+bin_ = by.get("bin", {})
+w = bin_.get("with", {})
+if bin_.get("uses") != "./.github/actions/cargo-cache" or w.get("name") != "fleet-bin" or w.get("mode", "restore") != "restore":
+    print("no restore of the fleet-bin cache through cargo-cache")
+if w.get("key") != "${{ steps.key.outputs.key }}" or w.get("paths") != "${{ steps.key.outputs.paths }}":
+    print(f"the restore is not keyed by the key step: {w}")
+if "steps.bin.outputs.cache-hit != 'true'" not in str(by.get("build", {}).get("if")):
+    print("the build does not skip on a cache hit")
+if "steps.bin.outputs.cache-hit == 'true'" not in str(by.get("match", {}).get("if")):
+    print("the match step does not run on a cache hit")
+if "steps.build.outcome == 'success'" not in str(by.get("match", {}).get("if")):
+    print("the match step does not run on a cold build")
+PY
+}
+
+@test "queue-bin-base restores the base tip's fleet-bin cache and builds cold only on a miss (ar-10062)" {
+  run base_cache "$WF"
+  assert_success
+  assert_output ''
+  # Negative controls: keyed by this run's tree (the PR's fronts for the base), the build always on, a hit never matched.
+  sed 's#fleet-bin\.sh key HEAD^1#fleet-bin.sh key#' "$WF" >"$BATS_TEST_TMPDIR/k.yml"
+  run base_cache "$BATS_TEST_TMPDIR/k.yml"
+  assert_output --partial 'the key step does not key the base tip'
+  python3 -I - "$WF" >"$BATS_TEST_TMPDIR/b.yml" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+s = s.replace("        if: steps.bin.outputs.cache-hit != 'true'\n        continue-on-error: true", "        continue-on-error: true", 1)
+s = s.replace("if: steps.build.outcome == 'success' || steps.bin.outputs.cache-hit == 'true'", "if: steps.build.outcome == 'success'", 1)
+print(s, end="")
+PY
+  run base_cache "$BATS_TEST_TMPDIR/b.yml"
+  assert_output --partial 'the build does not skip on a cache hit'
+  assert_output --partial 'the match step does not run on a cache hit'
+}
