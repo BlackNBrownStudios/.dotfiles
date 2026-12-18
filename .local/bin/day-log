@@ -370,6 +370,10 @@ def spent: if . == null then "the fleet cost was unreadable"
   elif .burn == null then "\(.sessions) sessions spent \(.cost | money)"
   else "\(.sessions) sessions spent about \(.cost | money)" end;
 def clip($n): if length > $n then .[:$n - 3] + "..." else . end;
+# Done'\''s last part: each Retires guard: line a merged PR carried (tests/fail-before.sh --still-pass).
+def retired: [.merged[] | . as $p | (.retires // [])[] | {tag, why, repo: $p.repo, number: $p.number, url: $p.url}]
+  | if . == [] then empty else "### Retired guards (\(length))", "",
+    (.[] | "- (\(.tag)) \(.why | clip(140)), [\(.repo)#\(.number)](\(.url))"), "" end;
 def cap: (.[:1] | ascii_upcase) + .[1:];
 def pad($w): tostring | if length >= $w then . else . + " " * ($w - length) end;
 # The runner passes of the night, one row a runner in the order it first ran: its verdicts, the
@@ -420,11 +424,7 @@ markdown() {
             | (if $w then ", \($w)" else "" end) as $a
             | " (\(.merged_at | hm)\($a), \(.by // "" | clip(40)))\($l)" as $b
             | (if .by and ($b | length) <= 138 then $b else " (\(.merged_at | hm)\($a))\($l)" end) as $t
-            | "- \(subject | cap | clip([198 - ($t | length), 60] | max))\($t)"), "")),
-      # each Retires guard: line a merged PR carried (tests/fail-before.sh --still-pass, ci.md)
-      ([.merged[] | . as $p | (.retires // [])[] | {tag, why, repo: $p.repo, number: $p.number, url: $p.url}] as $r
-        | if $r == [] then empty else "### Retired guards (\($r | length))", "",
-          ($r[] | "- (\(.tag)) \(.why | clip(140)), [\(.repo)#\(.number)](\(.url))"), "" end),
+            | "- \(subject | cap | clip([198 - ($t | length), 60] | max))\($t)"), "")), retired,
       (if .open then "## Doing", "",
         ([.open[] | select(recent($now; $days))] | group_by(.area // .repo)[] | "### \(.[0].area // .[0].repo)", "",
           (.[] | "\(if .draft then " (draft)" else "" end) [\(.repo)#\(.number)](\(.url))" as $t

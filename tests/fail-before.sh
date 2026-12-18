@@ -61,7 +61,7 @@ mb=$(git -C "$ROOT" merge-base "$1" HEAD) || { echo "fail-before: no merge base 
 short=$(git -C "$ROOT" rev-parse --short "$mb")
 # A guard's tags: each ar-N or #N in a parenthesized list of them in its name (TAG_LIST, one ERE for awk and grep).
 TAG_LIST='\((ar-[0-9]+|#[0-9]+)([,;]? +(ar-[0-9]+|#[0-9]+))*\)'
-tags() { grep -oE "$TAG_LIST" | grep -oE 'ar-[0-9]+|#[0-9]+' || true; }
+guard_tags() { grep -oE "$TAG_LIST" | grep -oE 'ar-[0-9]+|#[0-9]+' || true; }
 
 # cases <file> <from> <to>: "<raw><TAB><name>" for each @test block of <to>'s <file> that the diff from <from> touches. A hunk that
 # only deletes lines touches the block it deleted from. When no block is touched but an added or changed
@@ -163,7 +163,7 @@ if [ -n "$still" ]; then
   crate_borrow "$ROOT" "$tmp/head" || echo "still-pass: HEAD's tree has no working build of the crate fronts named above" >&2
   # The retired tags, "<tag><TAB><why>", and every tag a @test at HEAD carries.
   retired=$(printf '%s\n' "${FAIL_BEFORE_BODY-}" | tr -d '\r' | sed -nE 's/^Retires guard: *\(?(ar-[0-9]+|#[0-9]+)\)? *: *([^ ].*)$/\1\t\2/p')
-  git -C "$ROOT" grep -h -E '^@test[ \t]' HEAD -- 'tests/unit/*.bats' 'tests/integ/*.bats' | tags | sort -u >"$tmp/head-tags"
+  git -C "$ROOT" grep -h -E '^@test[ \t]' HEAD -- 'tests/unit/*.bats' 'tests/integ/*.bats' | guard_tags | sort -u >"$tmp/head-tags"
   total=0 held=0 retires=0 broken=0
   while read -r f; do
     guards "$f" >"$tmp/names"
@@ -178,11 +178,11 @@ if [ -n "$still" ]; then
         structural) say="fails on HEAD: $why" ;;
         *) say="did not run on HEAD" ;;
       esac
-      gone=$(tags <<<"$name" | grep -vxF -f "$tmp/head-tags" | paste -sd' ' || true)
+      gone=$(guard_tags <<<"$name" | grep -vxF -f "$tmp/head-tags" | paste -sd' ' || true)
       [ -z "$gone" ] || { bad=1 say="$say, and no test at HEAD carries $gone"; }
       if [ -z "$bad" ]; then
         held=$((held + 1))
-      elif r=$(tags <<<"$name" | awk -F'\t' 'NR == FNR { why[$1] = $2; next } $0 in why { print "(" $0 "): " why[$0]; exit }' <(printf '%s\n' "$retired") -) && [ -n "$r" ]; then
+      elif r=$(guard_tags <<<"$name" | awk -F'\t' 'NR == FNR { why[$1] = $2; next } $0 in why { print "(" $0 "): " why[$0]; exit }' <(printf '%s\n' "$retired") -) && [ -n "$r" ]; then
         retires=$((retires + 1)) say="$say; the PR body retires it: $r"
       else
         broken=$((broken + 1))
