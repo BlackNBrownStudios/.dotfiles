@@ -79,7 +79,6 @@ fn tiles(v: &View, p: Palette) -> Line<'static> {
     Line::from(s)
 }
 
-/// `HEAD  n`, a blank line before it.
 /// The Rundowns inner tab: the strip, then the kept rundowns (`kept`, the board files' read with
 /// how many there are; None while it runs), newest first, when and its title, every one the
 /// read kept (at most `FOLD_ROWS`), then how many it left out; agent-web shows the body.
@@ -116,6 +115,7 @@ pub fn rundowns(
     out
 }
 
+/// `HEAD  n`, a blank line before it.
 fn head(title: &str, n: usize, p: Palette, w: usize) -> Vec<Line<'static>> {
     vec![
         Line::raw(""),

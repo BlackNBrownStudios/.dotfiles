@@ -1010,7 +1010,8 @@ impl App {
                 None => reading("the actions"),
                 Some(g) => logtab::actions(g, &self.actions_table, self.p, now, w),
             },
-            _ => fleet::changes(&b.watch, self.p, now, w),
+            "changes" => fleet::changes(&b.watch, self.p, now, w),
+            _ => vec![],
         });
         l
     }

@@ -152,23 +152,10 @@ pub struct Worker {
     pub cost_estimated: bool,
     /// Its lane's counted score from judge-eval; None when judge-eval lists no such lane.
     pub score: Option<RunnerScore>,
-    /// The extras block its page draws, the conf's `DETAIL=` (`runner::DETAILS`); empty for none.
-    /// The judge tiles link to the runner whose block they summarise.
-    #[serde(rename = "detail")]
-    pub extras_block: String,
     /// 1 for a supervisor (the conf's `TIER=1`), else 2.
     pub tier: u8,
     /// The live sessions a tier 1 runner counts: `sessions` or `dispatched` (the conf's `OVERSEES=`).
     pub oversees: String,
-}
-
-/// The runner whose page draws the `detail` extras block (`DETAIL=` in its conf), for a link
-/// from a summary of that block; None when no conf names it.
-pub fn page_for<'a>(workers: &'a [Worker], detail: &str) -> Option<&'a str> {
-    workers
-        .iter()
-        .find(|w| w.extras_block == detail)
-        .map(|w| w.runner.as_str())
 }
 
 /// Fewer finished runs than this in the week say nothing about a usual length.
@@ -1043,7 +1030,6 @@ pub fn workers(
                     .filter(|&n| n > 0),
                 why: activity.get(&c.runner).cloned(),
                 called_by: Some(c.caller).filter(|v| !v.is_empty()),
-                extras_block: c.extras_block,
                 tier: c.tier,
                 oversees: c.oversees,
                 runner: c.runner,

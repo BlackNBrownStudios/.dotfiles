@@ -8,7 +8,7 @@
 use hub_core::boards::Due;
 use hub_core::fleet::runner::{self, Extras, Runner, Totals};
 use hub_core::fleet::who::Who;
-use hub_core::fleet::{AskVerdict, Dispatch, Eval, Fleet, Judge, Registry, ASK_FILTERS};
+use hub_core::fleet::{AskVerdict, Dispatch, Eval, Fleet, Judge, Registry};
 use ratatui::text::{Line, Span};
 
 use crate::datatable::DataTable;
@@ -621,40 +621,21 @@ fn judge_cells(j: &Judge, p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
-/// The week's line, the filters, then what the judge said on each ask and why, at most `cap`.
-fn judge_list(
-    j: &Judge,
-    filter: &str,
-    cap: usize,
-    p: Palette,
-    now: i64,
-    w: usize,
-) -> Vec<Line<'static>> {
-    let filters = ASK_FILTERS
-        .map(|f| {
-            if f == filter {
-                format!("[{f}]")
-            } else {
-                f.to_string()
-            }
-        })
-        .join(" ");
-    let mut out = vec![
-        clip_line(
-            Line::styled(
-                format!(
-                    "  7d: {} answered, {} would answer, {} right",
-                    share(j.week.live_pct),
-                    share(j.week.coverage),
-                    share(j.week.precision)
-                ),
-                p.dim(),
+/// The week's line, then what the judge said on each ask and why, at most `cap`.
+fn judge_list(j: &Judge, cap: usize, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
+    let mut out = vec![clip_line(
+        Line::styled(
+            format!(
+                "  7d: {} answered, {} would answer, {} right",
+                share(j.week.live_pct),
+                share(j.week.coverage),
+                share(j.week.precision)
             ),
-            w,
+            p.dim(),
         ),
-        clip_line(Line::styled(format!("  V: {filters}"), p.dim()), w),
-    ];
-    let shown: Vec<&AskVerdict> = j.verdicts.iter().filter(|v| v.shown(filter)).collect();
+        w,
+    )];
+    let shown = &j.verdicts;
     if shown.is_empty() {
         out.push(Line::styled("No verdicts here.", p.dim()));
         return out;
@@ -1021,14 +1002,7 @@ fn extras(x: &Extras, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
         Extras::AskJudge { judge } => {
             out.push(judge_head(judge, p, w));
             out.extend(judge_cells(judge, p, w));
-            out.extend(judge_list(
-                judge,
-                ASK_FILTERS[0],
-                runner::PAGE_ROWS,
-                p,
-                now,
-                w,
-            ));
+            out.extend(judge_list(judge, runner::PAGE_ROWS, p, now, w));
         }
         Extras::Ingest {
             counts_7d,

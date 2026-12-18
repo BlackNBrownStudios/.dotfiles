@@ -41,7 +41,7 @@ const shown = (role, text) => ({ role, text });
 const call = (id, o = {}) => ({ id, at: 1793942659, ms: 3222, ok: true, model: "claude-sonnet-5-5", cost: 0.0871, tokens: 30457, link: `https://lf/project/P/sessions/${id}`, ...o });
 const worker = (name, registry) => ({
   name, lane: "observe", description: shown("note", ""), schedule: "", enabled: true, state: "idle", running_since: null, usual_s: null, overdue: false, last: null,
-  runs_24h: 0, failed_24h: 0, why: null, next: null, score: null, detail: "",
+  runs_24h: 0, failed_24h: 0, why: null, next: null, score: null,
   registry: {
     kind: "call", trigger: shown("sub", "called by its caller"), role: "distill", role_desc: shown("note", "reads and returns data"),
     caps: shown("note", "write no, task no, bash no, mcp none"), model: "claude-sonnet-5-5", effect: "acts",
@@ -521,7 +521,7 @@ test("an unknown runner shows the server's words, and a judge page carries the m
 
 test("a judge has no tile on the Runners table: its tiles are on its runner page", () => {
   const fs = vm.runInContext("fst", ctx);
-  const judges = { ...fleetData, workers: [{ ...data.workers[0], detail: "ask-judge" }, { ...worker("dispatch-judge"), detail: "dispatch-verdicts" }] };
+  const judges = { ...fleetData, workers: [data.workers[0], worker("dispatch-judge")] };
   onRunners();
   fs.data = judges;
   ctx.renderRunners();

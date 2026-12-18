@@ -44,7 +44,7 @@ impl App {
     }
 
     /// fleet-bench writes no file to watch, so the Sessions tab reads it on the tick, and only
-    /// while it is shown: each read is three jq passes over the progress history.
+    /// while it is shown: each read is a `fleet-bench forecast --json` over the progress history.
     pub fn read_forecast(&mut self) {
         if self.forecast_read.want() {
             let tx = self.tx.clone();

@@ -33,7 +33,7 @@ fn timestamps_with_and_without_a_colon_in_the_offset() {
 }
 
 #[test]
-fn a_judge_block_links_to_the_runner_whose_conf_names_it() {
+fn a_conf_names_the_extras_block_its_page_draws() {
     let c = parse_conf(
         "dj",
         "DETAIL=dispatch-verdicts\n",
@@ -41,18 +41,6 @@ fn a_judge_block_links_to_the_runner_whose_conf_names_it() {
         Path::new("/st"),
     );
     assert_eq!(c.extras_block, "dispatch-verdicts");
-    let w = |name: &str, detail: &str| Worker {
-        runner: name.into(),
-        extras_block: detail.into(),
-        ..Default::default()
-    };
-    let ws = [w("dream", ""), w("dispatch-judge", "dispatch-verdicts")];
-    assert_eq!(page_for(&ws, "dispatch-verdicts"), Some("dispatch-judge"));
-    assert_eq!(
-        page_for(&ws, "ask-judge"),
-        None,
-        "no conf names it, no link"
-    );
 }
 
 #[test]
