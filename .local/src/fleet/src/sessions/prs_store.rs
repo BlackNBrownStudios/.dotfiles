@@ -189,7 +189,7 @@ fn land(
 /// The rows of a repo's PR list (`text`, the store's JSON), with its files written beside `key`:
 /// trains, queued, slot, mq and items, each skipped when its label is empty. Err when the list
 /// is not the store's (then nothing is written); Ok carries the rows and the files it could not
-/// read, by the name `prs_store_fill` reports them.
+/// read, by the name `fills::store_fill` reports them.
 pub fn fill(key: &str, text: &str, l: &Labels) -> Result<(Vec<String>, Vec<&'static str>), String> {
     let vals = values(text)?;
     let mut rows = Vec::new();

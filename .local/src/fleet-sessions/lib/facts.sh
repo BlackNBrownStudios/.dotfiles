@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-sessions lib/facts.sh: Per-session facts collect reads that are not PRs: asks, panes, git checkout state, main health, queue item and plan, parked lines and remote panels.
+# fleet-sessions lib/facts.sh: Per-session facts collect reads: asks, panes, git checkout state, main health, queue item and plan, parked lines, remote panels, and the PR facts (pass_store and its wrappers over the Rust PR reads).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # has_commit <repo> <sha> -> 0 when the repo already holds that commit. GIT_NO_LAZY_FETCH=1: in a blob:none
@@ -737,3 +737,229 @@ wake_facts() { sess_store wake-facts --idle-min "$FLEET_IDLE_MIN" -- "${1:--}" "
 carried_by() { sess_store carried-by -- "$2" "$3" "$4" <<<"$1"; }
 # item_landers <queue lines: q_row> <own item slugs, comma list> -> those running items stamped pr_owner: land, or -.
 item_landers() { sess_store item-landers -- "$2" <<<"$1"; }
+
+# The PR facts per session. The reads are the Rust core's (src/sessions/: fills.rs the PR store and its fills,
+# own_prs.rs the PRs a session or its items hold, handed.rs the handed-on reads, runs.rs the run ledger, landing.rs
+# and prs.rs the landing reads), each with its whys there; these wrappers keep the names collect and the tests call.
+
+# pass_store <op> <args...>: a pass read with the pass's caches and settings (src/sessions/pass.rs).
+pass_store() {
+  local op="$1"; shift
+  sess_store "$op" --cache "${CACHE:-}" --main-cache "${MAIN_CACHE:-}" --shard "${ROW_SHARD:-}" --sync "$SCHEDULES_SYNC" \
+    --close-self "${CLOSE_SELF:-}" --gate-workflows "$FLEET_GATE_WORKFLOWS" --gate-steps "$FLEET_GATE_LINE_STEPS" \
+    --train-branch "$FLEET_TRAIN_BRANCH" --slot-label "$FLEET_SLOT_LABEL" --queue-label "$FLEET_QUEUE_LABEL" \
+    --urgent-label "$FLEET_URGENT_LABEL" --ci-lib "$SESSIONS_BIN/../lib/pr-ci.sh" \
+    --so-lib "$SESSIONS_BIN/../lib/session-outcomes.sh" --map "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" \
+    --merge-lib "$SESSIONS_BIN/../lib/agent-merge-proof.sh" --panel-lib "$SESSIONS_BIN/../lib/fleet-worker-panel.sh" \
+    --ttl "$FLEET_MAIN_TTL" --base-ttl "$FLEET_BASE_TTL" --idle-min "$FLEET_GREEN_IDLE_MIN" \
+    --gated-re "${BOARD_GATED_RE:?plan-phases.sh is not sourced}" -- "$@"
+}
+
+# FLEET_GREEN_IDLE_MIN: minutes a green PR out of the merge queue may sit untouched and still carry its item (item_open_prs).
+: "${FLEET_GREEN_IDLE_MIN:=240}"   # mechanism: a landing touches its PR inside the hour (agent-land edits the body, a train merges it); 4h is past any live one
+[[ "$FLEET_GREEN_IDLE_MIN" =~ ^[0-9]+$ ]] || FLEET_GREEN_IDLE_MIN=240
+
+# prs_key <dir> -> the pass cache file of <dir>'s PRs (prs_for, train_of, queued_in, landing_of). It names the
+# forge remote as well as origin: clones of one origin URL may not land on one forge.
+prs_key() {
+  local slug
+  slug="$(repo_slug "$1")" || return 1
+  printf '%s\n' "$CACHE/${slug}_$(canonical_remote "$1")"
+}
+
+# repo_prs <store key> -> the store's PR list of that repo with checks, read once a pass; its exit code is the store's
+# (3 for a repo it does not list). The read: fills.rs repo_prs.
+repo_prs() { pass_store repo-prs "$1"; }
+
+# prs_prefetch: every repo's PR list in one store read, so a pass makes one call, not one per repo (fills.rs).
+prs_prefetch() { pass_store prs-prefetch; }
+
+# prs_fill <dir> <key>: fill <key> (prs_key) and the store files beside it once a pass, printing nothing; a failed
+# read blinds the row (fills.rs prs_fill). A filled key skips the call.
+prs_fill() {
+  if [ -e "$2" ] && [ ! -e "$2.failed" ]; then return 0; fi
+  pass_store prs-fill "$1" "$2"
+}
+
+# prs_for <dir> -> the PR store rows of <dir>'s repo (the rows prs_fill writes to its key), or nothing.
+prs_for() {
+  local key
+  key="$(prs_key "$1")" || return 0
+  prs_fill "$1" "$key"
+  cat "$key"
+}
+
+# train_of <dir> <pr> <head oid> -> the number of the open landing train (FLEET_TRAIN_BRANCH) that names PR
+# #<pr> and whose head holds <head oid>, or nothing. The read: prs.rs train_of.
+train_of() {
+  local key
+  key="$(prs_key "$1")" || return 0
+  prs_fill "$1" "$key"
+  sess_store train-of --key "$key" --dir "$1" "$2" "$3"
+}
+
+# train_lapse <wait_on> <land_wait> <host> <queue gate minutes> <open job> <dir> -> <wait_on>, or "lapsed <wait_on>" for
+# a train wait with no gate of the session's own and nobody landing the train (ar-5089). The read: landing.rs train_lapse.
+train_lapse() {
+  [[ "$1" == "train #"* ]] || { printf '%s\n' "$1"; return 0; }
+  local key=""
+  key="$(prs_key "$6" 2>/dev/null)" || key=""
+  sess_store train-lapse --key "$key" --drivers "$FLEET_TRAIN_DRIVERS" -- "$@"
+}
+
+# queued_in <dir> <pr> -> true when PR #<pr> of <dir>'s repo carries FLEET_QUEUE_LABEL in the PR store.
+queued_in() {
+  local key
+  key="$(prs_key "$1")" || return 1
+  prs_fill "$1" "$key"
+  sess_store queued-in --key "$key" "$2"
+}
+
+# merge_queued <dir> <pr> -> true when PR #<pr> of <dir>'s repo sat in GitHub's merge queue at the PR store's last sync.
+merge_queued() {
+  local key
+  key="$(prs_key "$1")" || return 1
+  prs_fill "$1" "$key"
+  sess_store merge-queued --key "$key" "$2"
+}
+
+# landing_of <dir> <repo|-> -> "<depth>\t<slot>" of the landing line a gate waits in, each "-" when the store cannot say;
+# <repo> when the gate lands in a repo other than the checkout's (ar-10111). The read: fills.rs landing_of.
+landing_of() { pass_store landing-of "$1" "${2:--}"; }
+
+# queue_place <dir> <pr> -> where PR #<pr> stands for the landing slot. The read: prs.rs queue_place.
+queue_place() {
+  local key
+  key="$(prs_key "$1")" && prs_fill "$1" "$key"
+  sess_store queue-place --key "$key" "$2"
+}
+
+# board_feed -> `notes board --json`, read once a pass ($CACHE/board.json); empty when the board cannot be read.
+board_feed() { pass_store board-feed; }
+
+# gated_row_owner <project:id> <owner/repo, lowercased> <pr> -> row:<id> when that board row is open, waits on a gate
+# (BOARD_GATED_RE) and names the PR, else nothing (ar-8167). The read: handed.rs gated_row_owner.
+gated_row_owner() { pass_store gated-row-owner "${1:-}" "${2:-}" "${3:-}"; }
+
+# pr_item <dir> <pr> -> the slug on the first `Item:` line of PR #<pr>'s body, as the PR store reads it, or "-" (ar-8844).
+pr_item() {
+  local key
+  if [ "$2" != - ] && key="$(prs_key "$1")"; then
+    prs_fill "$1" "$key"
+    sess_store pr-item --key "$key" "$2"
+  else echo -; fi
+}
+
+# critical_of <wait_on> <item row> <dir> <pr> -> "<rows> TAB <place>", or "- TAB -": the board rows a PR held by the
+# landing slot keeps waiting (ar-3761). The read: landing.rs critical_of, over the pass's one board read.
+critical_of() {
+  { [ -z "$1" ] || [ "$2" = - ]; } && { printf -- '-\t-\n'; return 0; }
+  local key=""
+  key="$(prs_key "$3")" || key=""   # a set land_wait means pr_wait filled this store this pass
+  sess_store critical-of --cache "$CACHE" --key "$key" -- "$1" "$2" "$4"
+}
+
+# runs_all <dir> -> the file holding every branch's runs of the repo <dir> lands on, filled once a pass; rc 1 for no origin.
+runs_all() { pass_store runs-all "$@"; }
+
+# branch_runs <dir> <branch> -> <branch>'s main_runs in the repo <dir> lands on: rc 1 (row blind) for a ledger that
+# cannot answer for the repo, rc 4 for one down for every repo. The read: runs.rs branch_runs.
+branch_runs() { pass_store branch-runs "$@"; }
+
+# gate_ci <dir> <PR head branch> <head_oid> <ci> [<red job ids>] [<shell job>] -> <ci> with the branch's dispatched
+# gate runs folded in. The read: runs.rs gate_ci.
+gate_ci() { pass_store gate-ci "$@"; }
+
+# open_pr_ci <dir> <PR head branch> <pr> <head oid> <store ci> <red job ids> <shell job> [<chain>] -> an open PR's ci,
+# with the slot holder that refused it in <prs_key>.refused for pr_wait. The read: runs.rs open_pr_ci.
+open_pr_ci() { pass_store open-pr-ci "$@"; }
+
+# pr_made_here <dir> <N> <branch> <session_prs JSON> <transcript> <plan|-> [<other plans>] -> true when this session
+# made PR #N of <dir>'s repo (ar-492). The read: proof.rs.
+pr_made_here() { sess_store pr-made-here -- "$@"; }
+
+# landed_named <"#N,#M" | -> <plan files...> -> the PRs of that list that a plan's ## Phases section names, else -.
+landed_named() { sess_store landed-named -- "$@"; }
+
+# sibling_pr <dir> <session_prs JSON> -> "repo \t number \t ci \t head_oid" for the last OPEN PR this session opened in
+# a repo other than <dir>'s, or nothing (ar-349). The read: own_prs.rs sibling_pr.
+sibling_pr() { pass_store sibling-pr "$1" "$2"; }
+
+# pr_states <owner/repo or host/owner/repo> -> the repo's PRs as a JSON array of {number, state, mergedAt}; rc 1 for a
+# repo the store cannot answer for. The read: own_prs.rs pr_states.
+pr_states() { pass_store pr-states "$1"; }
+
+# inflight_done: the done items of this pass whose recorded PRs include one still OPEN, one JSON line each, read once
+# a run (ar-1429). The read: own_prs.rs inflight_done.
+inflight_done() { pass_store inflight-done; }
+
+# merged_prs <session_prs json> -> "#7,#9" for the PRs that merged, "-" for none (work_blockers' 23rd argument).
+merged_prs() { sess_store merged-prs <<<"$1"; }
+
+# session_prs <transcript> -> the PRs this session opened or merged, as a JSON array of {repo, number, state,
+# merged_at}; a PR its repo's list does not reach has a null state. A Forgejo alias host is read as the store's
+# (so_canon_claims; collect runs so_canon_init once). The join: own_prs.rs session_prs.
+session_prs() {
+  local f="$1" prs
+  [ -f "$f" ] || { echo '[]'; return; }
+  prs="$(so_session_prs "$f" | so_canon_claims "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null | jq -c '.prs // []')" \
+    || { unreadable "PR claims (project map or alias list)"; blind_row; echo '[]'; return; }
+  [ -n "$prs" ] || { echo '[]'; return; }
+  pass_store session-prs <<<"$prs"   # a pipe, never argv: a PR list outgrows an argument's 128 KB
+}
+
+# prs_cell: session_prs output on stdin -> "<merged>/<total>", with a ? while any state is unknown, or - with no PRs.
+prs_cell() { sess_store prs-cell; }
+
+# refused_wait <dir> <pr> -> the slot holder open_pr_ci found PR #<pr> waiting on this pass, or nothing.
+refused_wait() {
+  local key
+  key="$(prs_key "$1")" || return 0
+  [ -f "$key.refused" ] || return 0
+  sess_store refused-wait --key "$key" "$2"
+}
+
+# pr_not_here <host> <state> <queue lines: q_row> <item slugs, comma list|-> <pr_made_here's arguments...> -> true when
+# the row's branch PR is not this session's work (ar-5260). The read: landing.rs pr_not_here.
+pr_not_here() { sess_store pr-not-here -- "$1" "$2" "$4" "${@:5}" <<<"$3"; }
+
+# pr_wait <git> <pr state> <sibling repo> <clone> <ci> <pr> <head oid> <chain> [<queue lines: q_row> <item slugs> <base
+# health>] -> two lines: the landing-slot wait, then the wait the bucket reads (empty when none). The read: landing.rs
+# pr_wait. An open PR here was read by pr_of_head or pr_holding_head, so its fill is a pass-cache hit.
+pr_wait() {
+  [ "$1" = 1 ] && [ "$2" = OPEN ] && [ "$3" = - ] || { printf '\n\n'; return 0; }
+  local key=""
+  if [ "$4" != - ] && key="$(prs_key "$4")"; then prs_fill "$4" "$key"; fi
+  sess_store pr-wait --key "$key" --queue-label "$FLEET_QUEUE_LABEL" --cache "${CACHE:-}" --main-cache "$MAIN_CACHE" \
+    --ttl "$FLEET_BASE_TTL" --lib "$SESSIONS_BIN/../lib/agent-merge-proof.sh" -- "${@:1:8}" "${10:--}" "${11:--}" <<<"${9:-}"
+}
+
+# handed_item <item_of's answer> <its relation> <pr state> <queue lines: q_row> <clone|-> <sibling repo|-> <pr> <dirty>
+# <in_pr> <job> <session id> <server:tmux session> [<the item's board row, project:id|->] -> handed:<slug> pr <n> or
+# handed:row:<id> pr <n> when an open item or the item's gated board row owns the open PR, else the answer
+# (ar-5184, ar-9523, ar-8167). The read: handed.rs handed_item.
+handed_item() {
+  pass_store handed-item "$1" "$2" "$3" "${5:-}" "${6:-}" "${7:-}" "${8:-}" "${9:-}" "${10:-}" "${11:-}" "${12:-}" \
+    "${13:--}" <<<"$4"
+}
+
+# pr_owner <queue lines: q_row> <clone|-> <sibling repo|-> <pr> [<session id> <server:tmux session> [<fields: pr, '' for
+# none> [<own slugs, comma list|->]]] -> the slug of the first open item whose pr: lists the PR or that is a land step
+# of it, else nothing. The read: handed.rs pr_owner.
+pr_owner() { sess_store pr-owner --fields "${7-pr}" -- "${2:--}" "${3:--}" "${4:-}" "${8:--}" "${5:-}" "${6:-}" <<<"$1"; }
+
+# superseded_here <queue lines: q_row> <slug> <clone> <ahead paths> <head epoch> -> exit 0 when the item that moved on
+# from this session landed the work this branch only drafts (ar-5157). The read: handed.rs superseded_here.
+superseded_here() { pass_store superseded-here "$2" "$3" "$4" "${5:-}" <<<"$1"; }
+
+# handed_on <host|-> <queue lines: q_row> <slug> <cwd> <clone|-> <worker row> -> exit 0 when a clean, PR-less branch
+# whose item moved on holds nothing to land (ar-2777, ar-5157). The read: handed.rs handed_on.
+handed_on() { pass_store handed-on "$1" "$3" "$4" "$5" "$6" <<<"$2"; }
+
+# item_open_prs <queue lines: q_row> <own item slugs, comma list> -> the comma list of "<repo>#<n>" of the open PRs,
+# CI not red, recorded on those running items, or - (ar-3580, ar-9777). The read: own_prs.rs item_open_prs.
+item_open_prs() { pass_store item-open-prs "$2" <<<"$1"; }
+
+# session_carried <queue lines: q_row> <session id> <item_of's answer> <server:tmux session> <own item slugs> -> what
+# carries the session's own running items (carried_by, item_open_prs), one comma list, or -. The read: own_prs.rs.
+session_carried() { pass_store session-carried "$2" "$3" "$4" "$5" <<<"$1"; }

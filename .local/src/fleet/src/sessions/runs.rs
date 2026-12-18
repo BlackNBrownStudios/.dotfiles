@@ -3,49 +3,16 @@
 //! (gate_ci), the Actions job facts and slot refusals that decide a gate-line red, and the CI an
 //! open PR's row reads (open_pr_ci). The pass files are the bash libs' own (`runs_<slug>_<remote>`,
 //! its `.down` mark, `ledger_down`, `job_facts_<id>`, `job_refused_<id>`), so a pass a bash step
-//! started is read here, and `unreadable` and `blind_row<shard>` are core.sh's marks.
+//! started is read here; the pass itself is `pass::Pass`.
 
 use super::git::{self, land, nonempty, pass_fill};
+pub use super::pass::Pass;
 use super::prs;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-
-/// What a ledger read takes from the pass: its caches, the row shard's mark, the ledger's reader
-/// and the gate settings (the entry's FLEET_GATE_WORKFLOWS, FLEET_GATE_LINE_STEPS,
-/// FLEET_SLOT_LABEL, FLEET_QUEUE_LABEL), and pr-ci.sh, the one home of the unstarted-job rule.
-pub struct Pass<'a> {
-    pub cache: &'a str,
-    pub main_cache: &'a str,
-    pub shard: &'a str,
-    pub sync: &'a str,
-    pub gate_workflows: &'a str,
-    pub gate_steps: &'a str,
-    pub slot_label: &'a str,
-    pub queue_label: &'a str,
-    pub ci_lib: &'a str,
-}
-
-impl Pass<'_> {
-    /// This pass could not read `what`, so the state document names it (core.sh unreadable).
-    fn unreadable(&self, what: &str) {
-        let _ = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(Path::new(self.cache).join("unreadable"))
-            .and_then(|mut f| writeln!(f, "{what}"));
-    }
-
-    /// The row being built read a failed source, so tick keeps its last cells (core.sh blind_row).
-    fn blind_row(&self) {
-        let _ = std::fs::write(
-            Path::new(self.cache).join(format!("blind_row{}", self.shard)),
-            "",
-        );
-    }
-}
 
 fn base_name(dir: &str) -> &str {
     Path::new(dir)
@@ -54,7 +21,7 @@ fn base_name(dir: &str) -> &str {
         .unwrap_or(dir)
 }
 
-/// The pass cache file of `dir`'s PRs (prs.sh prs_key): it names the forge remote as well as
+/// The pass cache file of `dir`'s PRs (facts.sh prs_key): it names the forge remote as well as
 /// origin, since clones of one origin URL may not land on one forge. None for no origin.
 pub fn prs_key(dir: &str, cache: &str) -> Option<String> {
     let slug = git::repo_slug(dir, cache)?;

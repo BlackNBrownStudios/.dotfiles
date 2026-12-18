@@ -8,10 +8,9 @@
 use super::git::{self, Base};
 use super::proof::{self, Claim, Head};
 use super::prs;
-use crate::bench::prs::headline;
 use crate::json::{self, Value};
 use crate::queue::admit::land_step_refs;
-use crate::queue::store::ACTIVE;
+use crate::queue::store::headline;
 use agent_core::forge::remote;
 use std::path::Path;
 
@@ -149,8 +148,8 @@ pub fn critical_of(cache: &str, key: &str, land: &str, irow: &str, pr: &str) -> 
     format!("{crit}\t{place}")
 }
 
-/// Which item states may own a PR: any but done (a base red's owner), or an active one
-/// (`queue::store::ACTIVE`: a handed PR's).
+/// Which item states may own a PR: any but done (a base red's owner), or a live one (queued,
+/// running or review, `queue::store::ACTIVE`: a handed PR's).
 #[derive(Clone, Copy, PartialEq)]
 pub enum Keep {
     NotDone,
@@ -211,7 +210,7 @@ fn owns(item: &Value, a: &Ask) -> Result<bool, ()> {
     let state = or_text(item.at("state"));
     let kept = match a.keep {
         Keep::NotDone => state != "done",
-        Keep::Live => ACTIVE.contains(&state.as_str()),
+        Keep::Live => crate::queue::store::ACTIVE.contains(&state.as_str()),
     };
     if !kept {
         return Ok(false);
