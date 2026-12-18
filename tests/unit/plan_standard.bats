@@ -143,6 +143,22 @@ phases() { printf '\n## Phases\n\n- [x] P1 done (#1)\n'; for i in $(seq "$1"); d
   assert_output ''
 }
 
+@test "a chain over 3 open phases with an unmarked phase is denied, the same chain marked passes (swift-panda P4)" {
+  # NEGATIVE CONTROL: 4 open phases, one unmarked, is denied, naming that phase.
+  run gate untyped "$(base; printf '\n## Phases\n\n- [ ] P1 one (independent)\n- [ ] P2 two\n- [ ] P3 three (after 1; needs the parser)\n- [ ] P4 four (independent)\n')"
+  assert_output --partial 'plan-standard: 1 gap'
+  assert_output --partial '1 of 4 open phases declare no wait ("P2 two")'
+  # POSITIVE CONTROL: the same plan marked passes; (with N) counts, as it takes phase N's wait.
+  run gate untyped "$(base; printf '\n## Phases\n\n- [ ] P1 one (independent)\n- [ ] P2 two (with 1)\n- [ ] P3 three (after 1; needs the parser)\n- [ ] P4 four (independent)\n')"
+  assert_output ''
+  # 3 open phases unmarked pass, and so do landed or deferred ones above them.
+  run gate untyped "$(base; printf '\n## Phases\n\n- [x] P1 done (#1)\n- [-] P2 dropped: no, ar-1\n- [ ] P3 three\n- [ ] P4 four\n- [ ] P5 five\n')"
+  assert_output ''
+  # Many unmarked: the count and the first three, then an ellipsis.
+  run gate untyped "$(base; phases 5)"
+  assert_output --partial '5 of 5 open phases declare no wait ("P2 p", "P3 p", "P4 p", ...)'
+}
+
 edit() { # edit <file> <old> <new>: an Edit payload, as the tool sends it
   jq -nc --arg f "$1" --arg o "$2" --arg n "$3" \
     '{hook_event_name: "PreToolUse", tool_name: "Edit", tool_input: {file_path: $f, old_string: $o, new_string: $n}}' \
