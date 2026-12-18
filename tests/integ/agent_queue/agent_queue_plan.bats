@@ -131,7 +131,7 @@ load 'common'
 
 @test "add --plan --keep takes a joined first group by either number (ar-8289)" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
-  printf '# J\n\nepic: lv-1\n\n## Phases\n\n- [ ] P1 first\n- [ ] P2 second (with 1)\n- [ ] P3 third\n' > "$SANDBOX/j.md"
+  printf '# J\n\nepic: lv-1\n\n## Phases\n\n- [ ] P1 first\n- [ ] P2 second (with 1)\n- [ ] P3 third (after 1; needs first)\n' > "$SANDBOX/j.md"
   run "$AQ" add --plan "$SANDBOX/j.md" --project level --keep 1
   assert_success
   [ "$(field "$(item running j-p1)" phases)" = "1 2" ]
@@ -319,12 +319,12 @@ EOF2
   assert_success
   assert_line --regexp '^would queue loose-p10	phases 10	after -$'
   for i in 1 2 3 4; do assert_line --regexp "^would queue loose-p1$i	phases 1$i	after -	takes lv-$i	priority "; done
-  # NEGATIVE CONTROL: the same lines unmarked chain serially, the spine the row's own #after closed into a cycle.
+  # Unmarked, the same lines wait on --after alone too: a line's place gives no wait (ar-10422), so no spine forms.
   sed -i 's/ (independent)$//' "$SANDBOX/loose.md"
   run "$AQ" add --plan "$SANDBOX/loose.md" --project level --dry-run
   assert_success
-  assert_line --regexp '^would queue loose-p11	phases 11	after loose-p10	takes lv-1	priority '
-  assert_line --regexp '^would queue loose-p14	phases 14	after loose-p13	takes lv-4	priority '
+  assert_line --regexp '^would queue loose-p11	phases 11	after -	takes lv-1	priority '
+  assert_line --regexp '^would queue loose-p14	phases 14	after -	takes lv-4	priority '
 }
 
 @test "add --plan: a phase runs on the rows it takes and files no stand-in: the rest wait on its row, a closed one adds nothing (ar-6672)" {
@@ -432,7 +432,7 @@ EOF2
 - [ ] P7 Check a thing first (independent; queued elsewhere, ar-1)
 - [x] P9 Landed out of order (independent) (a note)
 - [ ] P8 Later thing (after 7; needs the check)
-- [ ] P10 Last thing
+- [ ] P10 Last thing (after 8; needs the later thing)
 EOF2
   "$AQ" add --project level --slug base "the work before the plan" >/dev/null
   run "$AQ" add --plan "$SANDBOX/labelled.md" --project level --after base --dry-run
@@ -456,7 +456,7 @@ EOF2
   assert_output --partial "two phases carry the same number"
   # A P0 phase is a phase like any other (it once read as an `(with 0)` on every later line), a
   # label's punctuation leaves the title, and a repeated number among landed phases is harmless.
-  printf '## Phases\n\n- [x] P2 Done once (#1)\n- [x] P2 Done twice (#2)\n- [ ] P0. Preflight\n- [ ] P3 Three\n' > "$SANDBOX/zero.md"
+  printf '## Phases\n\n- [x] P2 Done once (#1)\n- [x] P2 Done twice (#2)\n- [ ] P0. Preflight\n- [ ] P3 Three (after 0; needs the preflight)\n' > "$SANDBOX/zero.md"
   run "$AQ" add --plan "$SANDBOX/zero.md" --project level --slug zero --dry-run
   assert_success
   assert_line --index 0 --regexp '^would queue zero-p0	phases 0	after -$'
@@ -633,8 +633,8 @@ EOF
   own="$HOME/.claude/plans/split-p2.md"
   mkdir -p "${own%/*}"
   printf '# my part of %s\n\n## Phases\n\n- [ ] build P2\n' "$P" > "$own"
-  # The session splits P2: P4 and P5 go under its line, P3 still waits at the end.
-  printf '# S\n\n## Phases\n\n- [x] P1 one (#1)\n- [ ] P2 two\n- [ ] P4 the half P2 leaves\n- [ ] P5 after P4\n- [ ] P3 three\n' > "$P"
+  # The session splits P2: P4 and P5 go under its line, each naming the phase it needs, P3 still waits at the end.
+  printf '# S\n\n## Phases\n\n- [x] P1 one (#1)\n- [ ] P2 two\n- [ ] P4 the half P2 leaves (after 2; needs the split of P2)\n- [ ] P5 after P4 (after 4; needs the half)\n- [ ] P3 three\n' > "$P"
   run "$AQ" add --project level --phase P4 "a task"
   assert_failure; assert_output --partial "--phase goes with --plan"
   AGENT_QUEUE_ITEM=split-p2 run "$AQ" add --plan "$P" --project level --phase P9
@@ -764,7 +764,7 @@ EOF
   # A `P3a` / `P3b` label is a sub-phase too (ar-4970): by position the open P3b was 4, the same as
   # the P4 after it, and the add refused the whole plan with "two phases carry the same number".
   # NEGATIVE CONTROL: before the fix this list read [1,2,3,4,4] and the add below failed.
-  printf '## Phases\n\n- [x] P1 One (#1)\n- [ ] P2 Two\n- [x] P3a Three A (#2)\n- [ ] P3b Three B\n- [ ] P4 Four\n' > "$SANDBOX/letter.md"
+  printf '## Phases\n\n- [x] P1 One (#1)\n- [ ] P2 Two\n- [x] P3a Three A (#2)\n- [ ] P3b Three B\n- [ ] P4 Four (after 2; needs two)\n' > "$SANDBOX/letter.md"
   [ "$(plan_phase_list "$SANDBOX/letter.md" | jq -c 'map(.n)')" = '[1,2,"3a","3b",4]' ]
   run "$AQ" add --plan "$SANDBOX/letter.md" --project game --slug letter --dry-run
   assert_success
