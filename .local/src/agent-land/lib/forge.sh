@@ -158,63 +158,67 @@ pr_queued_id() {
 # entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red (queue_removed words it); with no such event and no merge_group run since SINCE it says the PR never entered the queue, and a removal for a conflict (reason merge_conflict) reads no run and says to merge <base> in. A PR whose mergeable reads CONFLICTING is never enqueued, though its auto-merge stays set (GitHub never enqueues a dirty PR, #6146 waited out CHECKS_WAIT_TIMEOUT on it): it reads as removed, and with no removal event it reads no run and says to merge <base> in (ar-10351).
 # That verdict needs a good read of the run list: a failed read (not the network's) exits 1 naming gh's error and the
 # removal reason if any, never "never entered".
-# A PR closed while queued says so. A read lost to the network is read again; the wait is capped by CHECKS_WAIT_TIMEOUT. Progress
+# A PR closed while queued says so. A read lost to the network is read again, and one GitHub answers with a rate limit (a
+# spent bucket, a secondary limit, a 429) after a QUEUE_POLL more, a minute in all, as GitHub asks after a secondary limit:
+# a `gh api graphql` read is no read to the gh wrapper, so its rate-limit wait never covers this one (ar-10568: #6320 and
+# #6339 failed their landings queued, 2026-12-18). The wait is capped by CHECKS_WAIT_TIMEOUT; one that ends on a rate limit
+# says so and stamps no queue stall, since the PR's state is unread. Progress
 # goes to fd 3, the caller's stderr, since pr_merge's own output is captured until it returns.
 # A removal by hand (reason manual) is no red when queue_by_hand reads it as one: it says who removed it and the run's state.
 pr_queue_wait() {
-  local nwo=${pr_ref%#*} since=${2:-} deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)) out st ev why who runs sel run rstatus rconc hand hrc jobs readerr gone=0 reads=0
+  local nwo=${pr_ref%#*} since=${2:-} deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)) out st ev why who runs sel run rstatus rconc hand hrc jobs readerr rated='' gone=0 reads=0
   [ "$nwo" != "$pr_ref" ] || nwo=$repo
   echo "merge: #$pr is in $base's merge queue at ${1:0:8}; waiting for its merge_group run" >&3
   while [ "$SECONDS" -lt "$deadline" ]; do
-    if out=$(gh api graphql -f o="${nwo%/*}" -f r="${nwo#*/}" -F n="$pr" -f query='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) {
+    out=$(gh api graphql -f o="${nwo%/*}" -f r="${nwo#*/}" -F n="$pr" -f query='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) {
         state mergeable isInMergeQueue autoMergeRequest { enabledAt }
-        timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { reason createdAt actor { login } } } } } } }' 2>&1); then
-      st=$(jq -r '.data.repository.pullRequest | if .state != "OPEN" then .state elif .isInMergeQueue then "QUEUED" elif .autoMergeRequest and .mergeable != "CONFLICTING" then "QUEUED" else "REMOVED" end' <<<"$out" 2>/dev/null) || st=''
-      case $st in
-      MERGED) return 0 ;;
-      CLOSED) echo "#$pr was closed while in $base's merge queue: reopen it and re-run agent-land, or drop the item" >&2; return 1 ;;
-      QUEUED) gone=0 reads=$((reads + 1))
-        [ $((reads % 10)) -ne 0 ] || echo "merge: #$pr still in $base's merge queue after $((reads * QUEUE_POLL))s" >&3 ;;
-      REMOVED) gone=$((gone + 1))
-        [ "$gone" -ge 2 ] || { sleep "$QUEUE_POLL"; continue; }
-        ev=$(jq -r --arg s "$since" '[.data.repository.pullRequest.timelineItems.nodes[] | select((.createdAt // $s) >= $s)]
-          | if length == 0 then "" else (.[-1] | [.reason // "no reason given", .actor.login // ""] | @tsv) end' <<<"$out")
-        why=${ev%%$'\t'*} who=${ev#*$'\t'}
-        [ -n "$why" ] || [ "$(jq -r .data.repository.pullRequest.mergeable <<<"$out")" != CONFLICTING ] || { echo "#$pr never entered $base's merge queue: its head conflicts with $base (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR, though its auto-merge stays set; merge origin/$base in, resolve, push, then re-run agent-land" >&2; return 1; }
-        jobs='its merge_group run is not found' run='' rstatus='' rconc='' red='' hand='' sel='' readerr=''
-        if [ "$why" = merge_conflict ]; then :
-        elif ! runs=$(gh run list "${R[@]}" --event merge_group --limit 200 --json databaseId,headBranch,status,conclusion,createdAt 2>&1); then
-          ! net_error "$runs" || { sleep "$QUEUE_POLL"; continue; }
-          readerr=$(lastline "$runs")
-        elif ! sel=$(jq -r --arg p "gh-readonly-queue/$base/pr-$pr-" --arg s "$since" '[.[] | select((.headBranch | startswith($p)) and (.createdAt // $s) >= $s)][0] // empty
-            | [.databaseId, .status // "", .conclusion // ""] | map(tostring) | join("|")' <<<"$runs" 2>&1); then
-          readerr="unreadable answer: $(lastline "$sel")" sel=''
-        else
-          # "|", not a tab: IFS whitespace collapses, so an empty status would shift the conclusion into it.
-          IFS='|' read -r run rstatus rconc <<<"$sel"
-          if [ "$why" = manual ] && [ -z "$run" ]; then hand='no merge_group run since the enqueue'; fi
+        timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { reason createdAt actor { login } } } } } } }' 2>&1) &&
+    st=$(jq -r '.data.repository.pullRequest | if .state != "OPEN" then .state elif .isInMergeQueue then "QUEUED" elif .autoMergeRequest and .mergeable != "CONFLICTING" then "QUEUED" else "REMOVED" end' <<<"$out" 2>/dev/null) || st=''
+    case $st in
+    MERGED) return 0 ;;
+    CLOSED) echo "#$pr was closed while in $base's merge queue: reopen it and re-run agent-land, or drop the item" >&2; return 1 ;;
+    QUEUED) gone=0 rated='' reads=$((reads + 1))
+      [ $((reads % 10)) -ne 0 ] || echo "merge: #$pr still in $base's merge queue after $((reads * QUEUE_POLL))s" >&3 ;;
+    REMOVED) gone=$((gone + 1)) rated=''
+      [ "$gone" -ge 2 ] || { sleep "$QUEUE_POLL"; continue; }
+      ev=$(jq -r --arg s "$since" '[.data.repository.pullRequest.timelineItems.nodes[] | select((.createdAt // $s) >= $s)]
+        | if length == 0 then "" else (.[-1] | [.reason // "no reason given", .actor.login // ""] | @tsv) end' <<<"$out")
+      why=${ev%%$'\t'*} who=${ev#*$'\t'}
+      [ -n "$why" ] || [ "$(jq -r .data.repository.pullRequest.mergeable <<<"$out")" != CONFLICTING ] || { echo "#$pr never entered $base's merge queue: its head conflicts with $base (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR, though its auto-merge stays set; merge origin/$base in, resolve, push, then re-run agent-land" >&2; return 1; }
+      jobs='its merge_group run is not found' run='' rstatus='' rconc='' red='' hand='' sel='' readerr=''
+      if [ "$why" = merge_conflict ]; then :
+      elif ! runs=$(gh run list "${R[@]}" --event merge_group --limit 200 --json databaseId,headBranch,status,conclusion,createdAt 2>&1); then
+        ! net_error "$runs" || { sleep "$QUEUE_POLL"; continue; }
+        readerr=$(lastline "$runs")
+      elif ! sel=$(jq -r --arg p "gh-readonly-queue/$base/pr-$pr-" --arg s "$since" '[.[] | select((.headBranch | startswith($p)) and (.createdAt // $s) >= $s)][0] // empty
+          | [.databaseId, .status // "", .conclusion // ""] | map(tostring) | join("|")' <<<"$runs" 2>&1); then
+        readerr="unreadable answer: $(lastline "$sel")" sel=''
+      else
+        # "|", not a tab: IFS whitespace collapses, so an empty status would shift the conclusion into it.
+        IFS='|' read -r run rstatus rconc <<<"$sel"
+        if [ "$why" = manual ] && [ -z "$run" ]; then hand='no merge_group run since the enqueue'; fi
+      fi
+      if [ -n "$run" ]; then
+        if [ "$why" = manual ]; then
+          hrc=0 hand=$(queue_by_hand "$run" "$rstatus" "$rconc") || hrc=$?
+          case $hrc in 1) hand='' ;; 2) sleep "$QUEUE_POLL"; continue ;; 3) readerr=$hand hand='' ;; esac
         fi
-        if [ -n "$run" ]; then
-          if [ "$why" = manual ]; then
-            hrc=0 hand=$(queue_by_hand "$run" "$rstatus" "$rconc") || hrc=$?
-            case $hrc in 1) hand='' ;; 2) sleep "$QUEUE_POLL"; continue ;; 3) readerr=$hand hand='' ;; esac
-          fi
-          if [ -z "$hand" ] && [ -z "$readerr" ]; then
-            jobs=$(gh run view "$run" "${R[@]}" --json jobs -q '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | .name] | join(", ")' 2>&1) || jobs=''
-            jobs="run $run, failed: ${jobs:-none listed}"
-          fi
+        if [ -z "$hand" ] && [ -z "$readerr" ]; then
+          jobs=$(gh run view "$run" "${R[@]}" --json jobs -q '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled") | .name] | join(", ")' 2>&1) || jobs=''
+          jobs="run $run, failed: ${jobs:-none listed}"
         fi
-        queue_removed "$why" "$who" "$run" "$hand" "$readerr" "$jobs" >&2
-        return 1 ;;
+      fi
+      queue_removed "$why" "$who" "$run" "$hand" "$readerr" "$jobs" >&2
+      return 1 ;;
+    *) case "$(lastline "$out")" in
+      *'rate limit'* | *'HTTP 429'*) echo "merge: GitHub rate limited the read of #$pr's queue entry ($(lastline "$out")); reading again in $((2 * QUEUE_POLL))s" >&3; rated="GitHub rate limited #$pr's last merge queue read, ${CHECKS_WAIT_TIMEOUT}s into the wait, so its state is unread"; sleep "$QUEUE_POLL" ;;
       *) net_error "$out" || { echo "reading #$pr's merge queue entry: $(lastline "$out")" >&2; return 1; } ;;
-      esac
-    else
-      net_error "$out" || { echo "reading #$pr's merge queue entry: $(lastline "$out")" >&2; return 1; }
-    fi
+      esac ;;
+    esac
     sleep "$QUEUE_POLL"
   done
-  queue_stall_stamp "$1"
-  echo "#$pr is still in $base's merge queue after ${CHECKS_WAIT_TIMEOUT}s: re-run agent-land to wait again, or read its merge_group run" >&2
+  [ -n "$rated" ] || { queue_stall_stamp "$1"; rated="#$pr is still in $base's merge queue after ${CHECKS_WAIT_TIMEOUT}s"; }
+  echo "$rated: re-run agent-land to wait again, or read its merge_group run" >&2
   return 1
 }
 

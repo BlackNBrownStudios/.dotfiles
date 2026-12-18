@@ -531,7 +531,7 @@ reaped_run() (
   . "$REPO_ROOT/.local/src/agent-land/lib/forge.sh"
   . "$REPO_ROOT/.local/src/agent-land/lib/checks.sh"
   . "$REPO_ROOT/.local/lib/scratch.sh"
-  pr=42 pr_ref=o/r#42 repo='' base=main R=() CHECKS_WAIT_TIMEOUT=60 QUEUE_POLL=0 LAND_T0=$SECONDS SCRATCH=$BATS_TEST_TMPDIR
+  pr=42 pr_ref=o/r#42 repo='' base=main R=() CHECKS_WAIT_TIMEOUT=${WAIT_S:-60} QUEUE_POLL=0 LAND_T0=$SECONDS SCRATCH=$BATS_TEST_TMPDIR
   mkdir "$BATS_TEST_TMPDIR/wt" && cd "$BATS_TEST_TMPDIR/wt" && rmdir "$BATS_TEST_TMPDIR/wt" || exit 9
   "$@" 3>/dev/null
 )
@@ -566,6 +566,30 @@ STUB
   run reaped_run pr_queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
   assert_failure 1
   assert_output "reading #42's merge queue entry: HTTP 401: Bad credentials (https://api.github.com/graphql)"
+}
+
+# ar-10568: a `gh api graphql` read is no read to the gh wrapper, so its rate-limit wait never covered the queue
+# read, and #6320 and #6339 failed their landings on a secondary limit while still queued (2026-12-18).
+@test "a queue read GitHub answers with a GraphQL rate limit waits and reads again: the next read's MERGED returns 0 (ar-10568)" {
+  gh_script <<'STUB'
+n=$(cat "$NOTES_FIXTURE/reads" 2>/dev/null || echo 0); echo $((n + 1)) >"$NOTES_FIXTURE/reads"
+if [ "$n" = 0 ]; then
+  echo '{"data":null,"errors":[{"type":"RATE_LIMITED","message":"API rate limit already exceeded for user ID 4242."}]}'
+  echo 'GraphQL: API rate limit already exceeded for user ID 4242.' >&2; exit 1
+fi
+echo '{"data":{"repository":{"pullRequest":{"state":"MERGED"}}}}'
+STUB
+  run reaped_run pr_queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
+  assert_success
+  assert_equal "$(cat "$NOTES_FIXTURE/reads")" 2
+  # A wait whose last read is still rate limited at the deadline says so, never "still in the merge queue", and stamps no
+  # queue stall: the PR's state is unread (code-review finding).
+  gh_script <<'STUB'
+echo 'GraphQL: API rate limit already exceeded for user ID 4242.' >&2; exit 1
+STUB
+  WAIT_S=1 run reaped_run pr_queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
+  assert_failure 1
+  assert_output "GitHub rate limited #42's last merge queue read, 1s into the wait, so its state is unread: re-run agent-land to wait again, or read its merge_group run"
 }
 
 # ar-10109: #5930 (ar-9054) failed its merge_group run on two pod-killed shards during a validate pass while
