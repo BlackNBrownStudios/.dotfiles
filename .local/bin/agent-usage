@@ -168,8 +168,12 @@ _session_peak() { # $1=metric $2=session id
 # so a series born in the window counts in full. Same form as the cc:claude_code_cost_24h_usd
 # rule in home-config.
 _spent() { # $1=metric $2=window
-  printf 'sum(max_over_time(%s[%s])) - (sum(last_over_time(%s[1d] offset %s) and max_over_time(%s[%s])) or vector(0))' \
-    "$1" "$2" "$1" "$2" "$1" "$2"
+  printf 'sum(max_over_time(%s[%s])) - (sum(%s) or vector(0))' "$1" "$2" "$(_spent_base "$1" "$2")"
+}
+# The baseline _spent subtracts: each series that ran in the window, at its last sample in the
+# day before it. A series with none counts in full, as a session born in the window should.
+_spent_base() { # $1=metric $2=window
+  printf 'last_over_time(%s[1d] offset %s) and max_over_time(%s[%s])' "$1" "$2" "$1" "$2"
 }
 
 # From Prometheus: tokens by type (all query_sources), models, real USD, and USD per model.
@@ -653,16 +657,15 @@ cmd_tokens() {
 # it holds the watch's state, then pages ERROR (low) if the read stays down. Without it a read
 # failure paged as an over-budget day (claude-spend-daily, ar-1943).
 # _spent subtracts each series' last sample before the window, so it needs the cost series'
-# own history from before the window: without it (a fresh TSDB, as when Prometheus moved node
-# on 2026-11-12 and the hourly check read $448 for an hour that cost $123), it counts each live
-# session's lifetime cost as window spend. So the cost metric must have a sample in the
-# SPEND_BASELINE_SPAN before the window starts, or it exits 2 too. Prometheus's own history is
-# no proof: on 2026-12-18 the TSDB held 3.5h and every scrape job reported, but the cost metric
-# (pushed over OTLP, no `up`) had no series from 23:00 until 04:16, and at 04:21 the hourly
-# check read $282 for an hour that cost $21.77. A live claude re-exports its counter every
-# interval, idle or not (150 to 220 series that night), so no sample means the cost path was
-# down, or no claude ran at all (a full spin-down); either holds the watch at UNKNOWN.
-SPEND_BASELINE_SPAN=300s  # a few scrape and OTel export intervals
+# own history from before the window: without it it counts each live session's lifetime cost
+# as window spend. Neither Prometheus's own history nor any old sample is proof. On 2026-12-18
+# the TSDB held 3.5h, but the cost metric (pushed over OTLP, no `up`) had no series from 23:00
+# until 04:16, and at 04:21 the hourly check read $282 for an hour that cost $21.77; a series
+# that died before such a gap has old samples but is not in the window, so it is no baseline
+# either. So the guard asks _spent's own baseline: when cost series ran in the window and not
+# one has a sample in the day before it, the read exits 2. Sessions run for hours, so a real
+# window always carries some that started before it (2026-11-12, a fresh TSDB after a node
+# move: $448 read for $123). A window with no series at all is $0, a full spin-down.
 cmd_spend() {
   local verb="${1:-}" win="${2:-}" max="${3:-}" v base
   if [ "$verb" != check ] || ! [[ "$max" =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! [[ "$win" =~ ^[0-9]+[smhdw]$ ]]; then
@@ -670,11 +673,11 @@ cmd_spend() {
   fi
   [ -n "${CC_PROM_URL:-}" ] || { echo "unreadable: no CC_PROM_URL (set it in ~/.config/command-center/env)" >&2; return 2; }
   local PROM_TIMEOUT=20
-  base="$(prom_q "count(last_over_time(claude_code_cost_usage_USD_total[$SPEND_BASELINE_SPAN] offset $win))" \
+  base="$(prom_q "count(max_over_time(claude_code_cost_usage_USD_total[$win])) unless count($(_spent_base claude_code_cost_usage_USD_total "$win"))" \
        | jq -er '.data.result | if type != "array" then error("not a vector") else length end' 2>/dev/null)" \
     || { echo "unreadable: Prometheus cost baseline (no answer, or not a vector)" >&2; return 2; }
-  if [ "$base" = 0 ]; then
-    echo "unreadable: claude_code_cost_usage_USD_total has no sample from $win ago, so no baseline for a $win window (a Prometheus gap or a fresh TSDB)" >&2; return 2
+  if [ "$base" != 0 ]; then
+    echo "unreadable: claude_code_cost_usage_USD_total ran in the last $win but no series has a sample in the day before it, so no baseline for a $win window (a Prometheus gap or a fresh TSDB)" >&2; return 2
   fi
   v="$(prom_q "$(_spent claude_code_cost_usage_USD_total "$win")" \
        | jq -er '.data.result | if type != "array" then error("not a vector") elif length == 0 then "0" else .[0].value[1] end' 2>/dev/null)" \
