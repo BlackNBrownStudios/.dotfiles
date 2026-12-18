@@ -5,6 +5,7 @@
 //! which collect calls per row.
 
 use super::facts::{lines, values};
+use super::handed::digits;
 use crate::json::Value;
 use std::fs;
 use std::path::Path;
@@ -92,8 +93,8 @@ impl Join {
 
 /// The queue item this session worked, from qitems (one line per item, `Join::read`'s fields):
 /// `own:<slug>[,<slug>...]` while any runs here (every one, so a merged side item never hides the
-/// one still open), else `review:<slug> pr <n|->` for one this session parked in review, else `moved:<slug> moved on (<where>)` once it is done, requeued or running
-/// elsewhere, else `-`. A done item cancelled or failed reads `(cancelled[ pr <n>])` or
+/// one still open), else `review:<slug> pr <n|->` for one this session parked in review, else
+/// `moved:<slug> moved on (<where>)` once it is done, requeued or running elsewhere, else `-`. A done item cancelled or failed reads `(cancelled[ pr <n>])` or
 /// `(failed[ pr <n>])`, and any other match outranks it.
 ///
 /// sessions: (Claude session ids) is the match for an item that records them; an item that
@@ -132,14 +133,13 @@ pub fn item_of(
     } else {
         local_host
     };
-    let digits = !start.is_empty() && start.bytes().all(|b| b.is_ascii_digit());
     let row = Row {
         sid,
         me,
         bare,
         rhost,
         solo: solo.trim().parse::<f64>().is_ok_and(|n| n == 1.0),
-        start: digits.then(|| awk_num(start)),
+        start: digits(start).then(|| awk_num(start)),
     };
     let mut j = Join::default();
     for l in lines(qitems) {
@@ -166,8 +166,8 @@ fn open(v: &Value) -> bool {
 /// stack_gate refuses to merge (exit 4) while any `after:` item has not closed ok, before any gate
 /// runs: a red Merge gate line is that refusal, not the PR's own red (ar-4314: unity-core-playground
 /// #3076 and #3083 read STALLED CI red, 2026-11-21), and a green PR is held, not stalled (ar-4420:
-/// %305 and %312 read STALLED green, not merged, 2026-11-21). A queued dependency holds it too. A dependency that is done, ok or
-/// not, is no wait: ok releases it, and any other close never does, which is the session's to
+/// %305 and %312 read STALLED green, not merged, 2026-11-21). A queued dependency holds it too. A
+/// dependency that is done, ok or not, is no wait: ok releases it, and any other close never does, which is the session's to
 /// resolve. One of the session's own slugs is no wait either. `q` is the row's queue lines (q_row).
 pub fn chain_hold(q: &str, own: &str, rel: &str) -> Option<String> {
     if !matches!(rel, "own" | "review") || matches!(own, "" | "-") {
@@ -250,7 +250,7 @@ fn mtime(p: &Path, follow: bool) -> Option<i64> {
 /// outranks the plan the transcript last landed against or ticked (collect), so a session that
 /// ticked a phase in another plan reads its own (ar-379).
 fn item_plan(slugs: &str, started: &str, fallback: &str, home: &str) -> String {
-    if let Some(t) = (!started.is_empty() && started.bytes().all(|b| b.is_ascii_digit()))
+    if let Some(t) = digits(started)
         .then(|| started.parse::<i64>().ok())
         .flatten()
     {
