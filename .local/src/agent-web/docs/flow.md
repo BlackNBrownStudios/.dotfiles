@@ -38,7 +38,7 @@ A node is a `flow.json` state with a `chip`: inbox, backlog, up next (`queued`),
 |---|---|---|---|---|
 | Inbox count | Where does a new line wait until intake routes it? | snapshot `wip`, one of `hub-core/src/tasks/join.rs:294 SNAPSHOT_COUNTED` | 10 min | A pile intake does not route |
 | Backlog count | Which filed rows wait on the agent board for promote to move them to up next? | snapshot `wip` | 10 min | Rows promote does not take. The 98 with no judge verdict show only as strip text |
-| Up next count | Which items are picked and wait for dispatch to start them? | the table total, `hub-core/src/tasks/join.rs:316 stage_counts` over the agent-queue items | 60 s | That items wait, with no cause. The 9 core-only and 3 memory holds of 2026-12-17 did not show here. P3 adds held by cause |
+| Up next count | Which items are picked and wait for dispatch to start them? | the table total, `hub-core/src/tasks/join.rs:316 stage_counts` over the agent-queue items | 60 s | Which ones a cause holds: the node's sublines are the last pass's `held` by cause, top `HELD_SUBS` (ar-10156; before it, the 9 core-only and 3 memory holds of 2026-12-17 did not show here) |
 | Running count | Which sessions are working now, and how old is the oldest? | `stage_counts` | 60 s | Volume only. ar-10121, 9 h with no PR, showed nowhere. P4 adds the oldest past its budget |
 | On a PR count | Which items wait for their PR to merge? | `stage_counts` | 60 s | Volume only; 20 waiting PRs read the same whether they land or fail |
 | Done count | What finished today, and how did each one end? | the queue's done today | 60 s | Output falling, if you know the usual |
