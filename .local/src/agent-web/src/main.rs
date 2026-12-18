@@ -83,7 +83,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use hub_core::home::{Home, Need};
-use hub_core::session_actions::{self as actions, Fail, Failure, Runner};
+use hub_core::session_actions::{self as actions, Fail, Failure};
 use hub_core::session_table::{self, Live};
 use hub_core::table::{self, Summary, View};
 use hub_core::{boards, transcript};
@@ -756,14 +756,16 @@ async fn send(Json(b): Json<SendBody>) -> ApiResult<StatusCode> {
     }
 }
 
-/// One `agent-ask` write through the one runner (`System`: answered at `RUN_MAX`, the session
-/// ids dropped); a failure is answered by its kind (`failed`).
-async fn ask_write(args: Vec<String>) -> ApiResult<StatusCode> {
-    tokio::task::spawn_blocking(move || actions::System.attempt(&args, &[]))
+/// One ask write, run in this process off the async threads (`boards::ask_answer`, `ask_park`): a
+/// verb that did not take is the tool behind this server's failure (502), in the words it said.
+async fn ask_write(
+    write: impl FnOnce() -> Result<String, String> + Send + 'static,
+) -> ApiResult<StatusCode> {
+    cache::off(write)
         .await
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?
         .map(|_| StatusCode::NO_CONTENT)
-        .map_err(failed)
+        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
 
 #[derive(Deserialize)]
@@ -780,8 +782,7 @@ async fn park(Json(b): Json<ParkBody>) -> ApiResult<StatusCode> {
     if !ask_id_ok(&b.id) {
         return Err(bad(StatusCode::BAD_REQUEST, "bad ask id"));
     }
-    let verb = if b.unpark { "unpark" } else { "park" };
-    ask_write(actions::argv(&["agent-ask", verb, &b.id])).await
+    ask_write(move || boards::ask_park(&b.id, b.unpark)).await
 }
 
 #[derive(Deserialize)]
@@ -805,7 +806,7 @@ async fn ask_trace(UrlPath(id): UrlPath<String>) -> ApiResult<Json<boards::AskTr
     if !ask_id_ok(&id) {
         return Err(bad(StatusCode::BAD_REQUEST, "bad ask id"));
     }
-    cache::off(move || boards::ask_trace(&actions::System, &id))
+    cache::off(move || boards::ask_trace(&id))
         .await
         .and_then(|r| r)
         .map(Json)
@@ -849,7 +850,7 @@ async fn answer(Json(b): Json<AnswerBody>) -> ApiResult<StatusCode> {
     if answer.is_empty() {
         return Err(bad(StatusCode::BAD_REQUEST, "empty answer"));
     }
-    ask_write(actions::argv(&["agent-ask", "answer", &b.id, &answer])).await
+    ask_write(move || boards::ask_answer(&b.id, &answer)).await
 }
 
 async fn watch_board(State(s): State<Shared>) -> ApiResult<Response> {
@@ -861,19 +862,16 @@ async fn watch_board(State(s): State<Shared>) -> ApiResult<Response> {
     Ok(([(header::CONTENT_TYPE, "application/json")], read.0.clone()).into_response())
 }
 
-/// `/api/watch`'s body, and whether it may be kept: a failed `agent-ask list` is named in the
-/// state's `unreadable` and served, never kept. Blocking: the fleet state read runs it.
+/// `/api/watch`'s body, and whether it may be kept: one that did not serialize is served, never
+/// kept. Blocking: the fleet state read runs it.
 fn read_watch() -> (Bytes, bool) {
     let watch = boards::watch(
         &boards::fleet_state(),
         &boards::shepherd_dir().join("watch.log"),
         &actions::System,
     );
-    let asks_read = !watch.state["unreadable"]
-        .as_array()
-        .is_some_and(|u| u.iter().any(|s| s == "agent-ask"));
     match serde_json::to_vec(&watch) {
-        Ok(b) => (Bytes::from(b), asks_read),
+        Ok(b) => (Bytes::from(b), true),
         Err(e) => {
             eprintln!("agent-web: watch: {e}");
             (

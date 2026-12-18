@@ -70,10 +70,10 @@ pub fn is_proposal_file(dir: &Path, p: &Path) -> bool {
 }
 
 /// `state.json` (null when missing or unreadable) with what must not lag read live over it: who
-/// is waiting on the human now (`live_waits`) and its `asks` from agent-ask. The file is a pass
-/// behind (fleet-state.timer: a minute after the last pass, and a pass takes most of a minute under
-/// load), and an ask's one home is agent-ask's store, so a board shows what the questions panel
-/// shows. A failed read leaves no asks and names agent-ask in `unreadable`, as fleet-sessions does. The sources only
+/// is waiting on the human now (`live_waits`) and its `asks` read from agent-ask's store in process
+/// (`ask_list`). The file is a pass behind (fleet-state.timer: a minute after the last pass, and a
+/// pass takes most of a minute under load), and an ask's one home is agent-ask's store, so a board
+/// shows what the questions panel shows. The sources only
 /// NEEDS YOU reads (janitor lines, budget stops, standing holds) join here too (`signals::join`).
 pub fn state(path: &Path, r: &dyn Runner) -> Value {
     state_with(
@@ -104,30 +104,18 @@ pub fn state_with(
     dialogs(&mut state, agent_core::session::jsonl_path);
     // One read of the open asks, split by whether the human parked them (`parked_until` is filled
     // only while parked): a pending ask and a parked one are two lists of one snapshot, so no ask
-    // falls between them as a park expires.
-    match ask_list(r, AskSet::Open) {
-        Ok(open) => {
-            let (parked, pending): (Vec<Ask>, Vec<Ask>) =
-                open.into_iter().partition(|a| !a.parked_until.is_empty());
-            state["asks"] = serde_json::to_value(pending).unwrap_or_else(|_| json!([]));
-            state["parked"] = serde_json::to_value(parked).unwrap_or_else(|_| json!([]));
-        }
-        Err(_) => {
-            state["asks"] = json!([]);
-            state["parked"] = json!([]);
-            unreadable(&mut state, "agent-ask");
-        }
-    }
+    // falls between them as a park expires. The read is in process and cannot fail, so the pass's
+    // own failed read of the asks, which these replace, is no longer one the board shows.
+    let (parked, pending): (Vec<Ask>, Vec<Ask>) = ask_list(r, AskSet::Open)
+        .into_iter()
+        .partition(|a| !a.parked_until.is_empty());
+    state["asks"] = serde_json::to_value(pending).unwrap_or_else(|_| json!([]));
+    state["parked"] = serde_json::to_value(parked).unwrap_or_else(|_| json!([]));
     // The answered ones, so an item an answer released leaves NEEDS YOU before its resume moves it.
-    match ask_list(r, AskSet::Answered)
-        .ok()
-        .and_then(|asks| serde_json::to_value(asks).ok())
-    {
-        Some(asks) => state["answered_asks"] = asks,
-        None => {
-            state["answered_asks"] = json!([]);
-            unreadable(&mut state, "agent-ask");
-        }
+    state["answered_asks"] =
+        serde_json::to_value(ask_list(r, AskSet::Answered)).unwrap_or_else(|_| json!([]));
+    if let Some(u) = state["unreadable"].as_array_mut() {
+        u.retain(|s| s != "agent-ask");
     }
     crate::signals::join(&mut state, signals, r, now);
     state
@@ -438,21 +426,42 @@ pub enum AskSet {
 /// as the human's.
 pub const ANSWERED_DAYS: u32 = 14;
 
-/// The asks of `set`, read through `agent-ask list`: the one reader of the store.
-pub fn ask_list(r: &dyn Runner, set: AskSet) -> Result<Vec<Ask>, String> {
-    let mut argv: Vec<String> = ["agent-ask", "list", "--all"].map(String::from).into();
-    match set {
-        AskSet::Pending => argv.push("--pending".into()),
-        AskSet::Open => argv.push("--open".into()),
-        AskSet::Parked => argv.push("--parked".into()),
-        AskSet::All => {}
-        AskSet::Answered => argv.extend([
-            "--answered".into(),
-            "--since".into(),
-            format!("{ANSWERED_DAYS}d"),
-        ]),
-    }
-    r.run(&argv).map(|tsv| parse_asks(&tsv))
+/// The asks of `set`, read in process through fleet's ask list (`fleet::ask::list::rows`, the rows
+/// `agent-ask list --all` prints): the one reader of the store. None read for a runner with no
+/// store (`Runner::asks`).
+pub fn ask_list(r: &dyn Runner, set: AskSet) -> Vec<Ask> {
+    use fleet_tools::ask::list::{cutoff, rows, Filter, Want};
+    let Some(root) = r.asks() else {
+        return Vec::new();
+    };
+    let now = agent_core::now();
+    let want = match set {
+        AskSet::Pending => Want::Pending,
+        AskSet::Open => Want::Open,
+        AskSet::Parked => Want::Parked,
+        AskSet::All => Want::Any,
+        AskSet::Answered => Want::Answered,
+    };
+    let f = Filter {
+        want,
+        undelivered: false,
+        cutoff: matches!(set, AskSet::Answered)
+            .then(|| cutoff(&format!("{ANSWERED_DAYS}d"), now))
+            .flatten(),
+    };
+    let rows = rows(&root, agent_core::asks::Scope::All, &f, now.max(0) as u64);
+    parse_asks(&rows.join("\n"))
+}
+
+/// The human's answer to ask `id` from a board, in process (`fleet::ask::hub::answer`): what it
+/// said, Ok when it took.
+pub fn ask_answer(id: &str, text: &str) -> Result<String, String> {
+    fleet_tools::ask::hub::answer(id, text)
+}
+
+/// Park ask `id` for its PARK_DAYS, or bring it back (`unpark`), in process.
+pub fn ask_park(id: &str, unpark: bool) -> Result<String, String> {
+    fleet_tools::ask::hub::park(id, unpark)
 }
 
 /// An ask's Full log as the card draws it: the timeline, the judge's call line and the Langfuse
@@ -468,11 +477,14 @@ pub struct AskTrace {
     pub call_json: String,
 }
 
-/// `agent-ask trace <id> --json` worded as an `AskTrace`.
-pub fn ask_trace(r: &dyn Runner, id: &str) -> Result<AskTrace, String> {
-    let argv = ["agent-ask", "trace", id, "--json"].map(String::from);
-    let t: Value =
-        serde_json::from_str(&r.run(&argv)?).map_err(|e| format!("agent-ask trace: {e}"))?;
+/// The ask's trace (`agent-ask trace <id> --json`, read in process) worded as an `AskTrace`.
+pub fn ask_trace(id: &str) -> Result<AskTrace, String> {
+    trace_of(&fleet_tools::ask::hub::trace_json(id)?)
+}
+
+/// A trace's JSON worded as an `AskTrace`.
+fn trace_of(json: &str) -> Result<AskTrace, String> {
+    let t: Value = serde_json::from_str(json).map_err(|e| format!("agent-ask trace: {e}"))?;
     let s = |v: &Value| match v {
         Value::Null => String::new(),
         Value::String(s) => s.clone(),
@@ -1451,6 +1463,54 @@ pub fn due(dir: &Path) -> Due {
         due,
         lease_holder: lease.next().map(String::from),
         lease_at: lease.next().and_then(|s| s.parse().ok()),
+    }
+}
+
+/// A throwaway ask store for tests: each line of `tsv` (an `agent-ask list` row) is one ask file,
+/// its cells named by fleet's `list::COLUMNS`. Removed on drop.
+#[cfg(test)]
+pub(crate) struct TestAsks(pub std::path::PathBuf);
+
+#[cfg(test)]
+impl TestAsks {
+    pub(crate) fn new(tag: &str, tsv: &str) -> Self {
+        // Tests run side by side in one process, so each store gets its own number.
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("hub-core-asks-{tag}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        for line in tsv.lines().filter(|l| !l.trim().is_empty()) {
+            let cells: Vec<&str> = line.split('\t').collect();
+            let cell = |k: &str| {
+                let i = fleet_tools::ask::list::COLUMNS
+                    .iter()
+                    .position(|c| *c == k)
+                    .unwrap();
+                cells.get(i).copied().unwrap_or("")
+            };
+            let project = match cell("project") {
+                "" => "none",
+                p => p,
+            };
+            let body: String = fleet_tools::ask::list::COLUMNS
+                .iter()
+                .zip(&cells)
+                .filter(|(_, v)| !v.is_empty())
+                .map(|(k, v)| format!("{k}: {v}\n"))
+                .collect();
+            std::fs::create_dir_all(root.join(project)).unwrap();
+            std::fs::write(root.join(project).join(format!("{}.md", cell("id"))), body).unwrap();
+        }
+        TestAsks(root)
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestAsks {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
