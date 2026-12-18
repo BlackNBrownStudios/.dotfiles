@@ -1,20 +1,10 @@
 #!/usr/bin/env bats
-# release-state: how a gitops file's pin is read, beside release_state.bats (which is at its size cap) and on its
+# release-state: how a gitops file's pin is read, beside release_state.bats and its _part2 and _part3, on their
 # sandbox (release_state/common.bash): a bare remote for the pins, a kubectl stub that prints $KUBE_IMAGE.
 
 bats_require_minimum_version 1.5.0
 
-setup() {
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  load '../helpers/sandbox'
-  load '../helpers/store'
-  sandbox_init basic
-  load 'release_state/common'
-  release_state_setup
-}
-
-field() { jq -c --arg id "$1" '.rows[] | select(.id == $id)' "$RELEASE_STATE_DIR/state.json" | jq -r "$2"; }
+load 'release_state/common'
 
 @test "a kustomize digest pin reads as the short digest the live probe reports, over a tag beside it" {
   local dg=sha256:6d2f5998ffb86869bd594f37b8f20bf7036ccfb5f9750e3ea5a49b3ce48d3cd2

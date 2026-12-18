@@ -66,7 +66,7 @@ Watch counts are one measurement on 2026-12-09: `project:` lines under `~/.agent
 
 ## Gaps filed
 
-Each gap is a fix row in the agent-runtime outbox, filed 2026-12-09 from ar-8634. The outbox gives a row no id until inbox triage, so the rows are named by title; find one with `notes ptask agent-runtime --agent list` and the tag `#from/ar-8634`.
+Each gap is a fix row in the agent-runtime outbox, filed 2026-12-09 from ar-8634. The outbox gives a row no id until inbox triage, so the rows are named by title; find one with `notes ptask agent-runtime --owner agent list` and the tag `#from/ar-8634`.
 
 - fix(gatus): trader's probe sits in the ingress group, so its status page reads no check
 - fix(gatus): the three <pmp> preview hosts sit in the ingress group and not in <pmp>-preview

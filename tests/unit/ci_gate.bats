@@ -1012,7 +1012,7 @@ run_gate_table() {
   python3 -I -c 'import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["gate"]["steps"]
 print([s for s in steps if s.get("id") == "table"][0]["run"])' "$1" >"$d/step.sh"
-  (cd "$d" && FULL=$2 RUNNER_TEMP=$d GITHUB_STEP_SUMMARY=$d/summary bash -e step.sh)
+  (cd "$d" && FULL=$2 SHARDS=${SHARDS:-} RUNNER_TEMP=$d GITHUB_STEP_SUMMARY=$d/summary bash -e step.sh)
 }
 
 @test "a main run lays its shard times over main's saved table, a full run starts it over, and a run with no JUnit saves nothing" {
@@ -1029,6 +1029,10 @@ print([s for s in steps if s.get("id") == "table"][0]["run"])' "$1" >"$d/step.sh
   assert_success
   run grep -v '^#' "$g/.shard-weights.tsv"
   assert_output "$(printf '9.0\tunit/b.bats\n3.0\tunit/n.bats')"
+  # A full run missing a shard's JUnit (its upload failed and did not gate, ar-8383) saves nothing.
+  SHARDS='[{"tier":"unit"},{"tier":"unit"}]' STUB_RUN='b.bats:9' run run_gate_table "$WF" true
+  assert_failure
+  assert_output --partial '::warning::1 of 2 fast shards uploaded JUnit'
   # No saved table: this run's times alone.
   STUB_TABLE='' STUB_RUN='n.bats:3' run run_gate_table "$WF" false
   assert_success

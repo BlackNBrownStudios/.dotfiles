@@ -151,7 +151,7 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw "- [ ] fix(game): the parent $T <!-- id:gm-1 -->"
   assert_failure
   assert_output --partial 'skip game: gm-1 is a parent: 1 open row(s) name it in #of/'
-  assert_not_called 'ptask game --agent --exact start -- - [ ] fix(game): the parent'
+  assert_not_called 'ptask game --owner agent --exact start -- - [ ] fix(game): the parent'
   [ -z "$(qitem queued gm-1)" ] || fail "a parent was queued"
   # negative control: a parent whose child closed is a row like any other
   run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --raw "- [ ] fix(game): a parent done with $T <!-- id:gm-3 -->"

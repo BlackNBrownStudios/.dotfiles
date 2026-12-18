@@ -106,7 +106,7 @@ load 'common'
   assert_success
   assert_output --partial 'settled game: gm-7 (closed)'
   grep -qF -- '- [x] fix y' "$NOTES_FIXTURE/rows.game.agent" || fail "row not closed"
-  grep -qF -- '--agent done gm-7 --proof item:gm-7' "$NOTES_FIXTURE/calls.log" || fail "not closed on the item"
+  grep -qF -- '--owner agent done gm-7 --proof item:gm-7' "$NOTES_FIXTURE/calls.log" || fail "not closed on the item"
   ! grep -q gm-7 "$FLEET_DISPATCH_DIR/verdicts.jsonl" 2>/dev/null || fail "a lost close was judged failed"
 }
 
@@ -173,7 +173,7 @@ load 'common'
   run unstart_orphans
   assert_success
   assert_output --partial 'un-started game: gm-4'
-  grep -qxF 'notes --profile extra ptask game --agent unstart gm-4' "$NOTES_FIXTURE/calls.log"
+  grep -qxF 'notes --profile extra ptask game --owner agent unstart gm-4' "$NOTES_FIXTURE/calls.log"
   [ ! -s "$FLEET_DISPATCH_DIR/orphans.tsv" ] || fail "settled orphan still tracked"
 }
 
@@ -188,7 +188,7 @@ load 'common'
   run unstart_orphans
   assert_success
   assert_output --partial 'un-started game: legacy fix'
-  grep -qxF 'notes --profile bnb ptask game --agent unstart legacy fix' "$NOTES_FIXTURE/calls.log"
+  grep -qxF 'notes --profile bnb ptask game --owner agent unstart legacy fix' "$NOTES_FIXTURE/calls.log"
 }
 
 @test "reap: unreadable or malformed board preserves orphan sightings and changes no rows" {
@@ -215,8 +215,8 @@ load 'common'
   assert_success
   assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .merged)" "$OID"
-  run grep -F 'ptask game --agent done fix crash' "$NOTES_FIXTURE/calls.log"
-  assert_output "notes --profile bnb ptask game --agent done fix crash --proof pr:o/game#12 commit:${OID:0:12}"
+  run grep -F 'ptask game --owner agent done fix crash' "$NOTES_FIXTURE/calls.log"
+  assert_output "notes --profile bnb ptask game --owner agent done fix crash --proof pr:o/game#12 commit:${OID:0:12}"
 }
 
 @test "reap: a done item with merged: recorded closes its row with no gh call" {

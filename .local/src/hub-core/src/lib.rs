@@ -85,6 +85,7 @@ pub mod quarantine;
 pub mod queue;
 pub mod queue_verdict;
 pub mod reading;
+pub mod red_main;
 pub mod reds;
 pub mod release_graph;
 pub mod release_lists;

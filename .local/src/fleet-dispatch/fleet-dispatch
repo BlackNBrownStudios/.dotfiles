@@ -585,6 +585,7 @@ declare -gA SCOPE_REPO=()
 # gap longer than DISPATCH_HOST_DEAD with no reap asking (no item there) starts the count again.
 # An answer of any kind, even a failed command, is a live host, and a miss counts only while this
 # machine reaches the store's origin (store-sync-age): a dispatcher cut off reads every worker as down.
+# A streak that long reads lost only when a second lease home cannot reach the worker either (peer_lost, lib/hosts.sh).
 declare -gA REAP_HOST=()
 
 # HUMAN_ASK_JQ (lib/human-ask.sh) holds the item tests: human_ask reads `asker:`, which dispatch stamps at promote from

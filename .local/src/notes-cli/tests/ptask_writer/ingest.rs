@@ -33,7 +33,8 @@ fn an_ingest_runners_name_from_another_unit_is_no_ingest_runner() {
     let mut c = h.cmd(&[
         "ptask",
         "demo",
-        "--agent",
+        "--owner",
+        "agent",
         "add",
         "fix(ci): claims triage #size/s",
     ]);

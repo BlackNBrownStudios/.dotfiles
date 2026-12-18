@@ -6,6 +6,7 @@
 pub mod addcheck;
 pub mod additem;
 pub mod addops;
+pub mod addrun;
 pub mod addstepops;
 pub mod addsteps;
 pub mod admission;
@@ -20,6 +21,7 @@ pub mod gate;
 pub mod gateops;
 pub mod glob;
 pub mod hold;
+pub mod itemevent;
 pub mod lock;
 pub mod miss;
 pub mod owners;
