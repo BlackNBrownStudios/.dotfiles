@@ -387,25 +387,6 @@ COMMENTS_AWK='function cm_split(b,  L, n, i, j) { CM = ""; CM_TASK = b; if (!ind
   CM_TASK = ""; for (j = 1; j < i; j++) CM_TASK = CM_TASK (j > 1 ? "\n" : "") L[j]
   sub(/\n+$/, "", CM_TASK); return 1 }'
 
-# SKIP_AWK: skip_headerless(f), the one answer for an item file with no `slug:` header (a stray file,
-# a truncated write): item_recs leaves it out of every read, so a listing never shows it as a queued
-# item with slug null at priority high for dispatch to start (ar-5848). It says so on stderr at every
-# read, and appends "<utc time>\t<file>\tno slug header" to AQ_HEADERLESS_LOG once per file (dispatch
-# reads with stderr dropped, so the log is the record a human finds); it is never deleted or moved.
-# The append goes through a shell so an unwritable log is silent, never an awk abort that truncates the listing:
-# when the redirect fails, the second cat drains awk's line, since a shell that exited first left awk a closed
-# pipe, and gawk dies on that write (Broken pipe), a race CI lost on a loaded pool (ar-5815).
-# Two concurrent readers can both miss a new file and both append: a duplicate line is harmless.
-# Only an active item is skipped: a done file with no slug keeps listing, as stats and outcomes read it.
-SKIP_AWK='function skip_headerless(f,  lg, line, seen, now, a, cmd) {
-  print "agent-queue: skipping " f ": no slug header (not listed; see " ENVIRON["AQ_HEADERLESS_LOG"] ")" > "/dev/stderr"
-  lg = ENVIRON["AQ_HEADERLESS_LOG"]
-  while ((getline line < lg) > 0) { split(line, a, "\t"); if (a[2] == f) seen = 1 }
-  close(lg)
-  if (seen) return
-  now = ENVIRON["AQ_NOW"]
-  cmd = "{ cat >> \"$AQ_HEADERLESS_LOG\"; } 2>/dev/null || cat >/dev/null"; printf "%s\t%s\tno slug header\n", now, f | cmd; close(cmd) }'
-
 # The side table (items_json, by file: hold, derived weight, the latest finish of its `after:` items), a \x1d,
 # then item_recs records -> a JSON array of items: every header key, plus state, file, task, ready
 # and, for a held queued item, hold. `ready` is when the item could first start: queued, or the finish of

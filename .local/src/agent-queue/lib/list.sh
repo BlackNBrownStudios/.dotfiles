@@ -466,8 +466,8 @@ index_rows() { # <queue_index active output>
   done <<<"$1"
 }
 
-# item_recs <file>... -> one record per item file for ITEM_JQ, all read by one awk: state, file,
-# task (its comment block cut, COMMENTS_AWK), the first weight in its header and the comment lines, then its header keys and values; fields end in \x1f and
+# item_recs <file>... -> one record per item file for ITEM_JQ, all read by one `store recs` call: state, file,
+# task (its comment block cut, as COMMENTS_AWK cuts it), the first weight in its header and the comment lines, then its header keys and values; fields end in \x1f and
 # the record in \x1e. Header keys by HDR_AWK; the object keeps the last of a repeated key and the
 # rules (after, tags, weight) read the first. A file gone by the time it is read (moved or finished
 # after the listing) is no item: read as one, it kept its listed state and lost every header, and
@@ -480,52 +480,12 @@ index_rows() { # <queue_index active output>
 # AQ_RECS_TO=<file>: the records are appended to that file, and each file's header_rows line (mtime 0) goes to
 # stdout instead, so a listing reads a done header once (done_side) and never holds a week's 8 MB of records in
 # a shell variable: each copy of it cost the shell about 0.07 s (ar-7868).
-# It runs in the C locale, as header_rows and queue_index do: they split on ASCII bytes, which no UTF-8
-# character holds, so the answer is the same at half the CPU of a UTF-8 locale (ar-7868).
-# Done files only (every argument under done/) are read by the fleet crate's `store recs` (recs.rs), the same bytes;
-# the awk below stays the reference, and the one for active files until they move too. AQ_RECS_AWK=1 forces it.
+# The fleet crate's `store recs` reads the files (recs.rs): the header, the comment split and the headerless skip,
+# which names the file on stderr and once in AQ_HEADERLESS_LOG (ar-5848). tests/unit/agent_queue/agent_queue_recs.bats
+# holds the byte-for-byte listings the retired awk printed (ar-7704 P2).
 item_recs() {
-  local f
-  if [ -z "${AQ_RECS_AWK-}" ]; then
-    for f in "$@"; do [[ "$f" == "$AQ_DIR"/done/* ]] || { f=""; break; }; done
-    if [ -n "$f" ]; then
-      printf '%s\n' "$@" | aq_store recs --keys "${AQ_KEYS-}" --brief "${AQ_BRIEF-}" --recs-to "${AQ_RECS_TO-}" \
-        --headerless-log "$AQ_HEADERLESS_LOG" --now "$(now_utc)"
-      return
-    fi
-  fi
-  printf '%s\n' "$@" | LC_ALL=C AQ_KEYS="${AQ_KEYS-}" AQ_BRIEF="${AQ_BRIEF-}" AQ_RECS_TO="${AQ_RECS_TO-}" AQ_DONE="$AQ_DIR/done/" AQ_HEADERLESS_LOG="$AQ_HEADERLESS_LOG" AQ_NOW="$(now_utc)" awk "$HDR_AWK$SKIP_AWK$COMMENTS_AWK"'
-  function brief(t,  L, n, i, last, out) {
-    n = split(t, L, "\n"); last = ""; out = L[1]
-    for (i = 2; i <= n; i++) {
-      if (L[i] ~ /(^|[ \t])Phases? [0-9]+( and [0-9]+)* of the plan \/[^:]+\.md:/) out = out "\n" L[i]
-      if (L[i] ~ /^## ([Uu]n)?[Bb]locked($|[^A-Za-z0-9_])/) last = L[i]
-    }
-    return last == "" ? out : out "\n" last
-  }
-  BEGIN { to = ENVIRON["AQ_RECS_TO"]; bf = ENVIRON["AQ_BRIEF"] != ""; nk = split(ENVIRON["AQ_KEYS"], ks, " "); for (i = 1; i <= nk; i++) keep[ks[i]] = 1 }
-  {
-    f = $0; task = ""; body = 0; w = ""; sw = 0; kv = ""; hs = 0; got = 0
-    if (to != "") delete h
-    while ((r = (getline line < f)) > 0) {
-      got = 1
-      if (body) { task = task line "\n"; continue }
-      if (line == "---") { if (nk) break; body = 1; continue }
-      if (hdr(line)) {
-        if (!nk || HK in keep) kv = kv HK "\037" HV "\037"
-        if (HK == "weight" && !sw++) w = HV; if (HK == "slug" && HV != "") hs = 1
-        if (to != "" && !(HK in h)) h[HK] = HV
-      }
-    }
-    close(f)
-    if (r < 0 && !got) next
-    if (index(f, ENVIRON["AQ_DONE"]) == 1) st = "done"; else { st = f; sub(/\/[^\/]*$/, "", st); sub(/.*\//, "", st) }
-    if (!hs && st != "done") { skip_headerless(f); next }
-    sub(/\n+$/, "", task)
-    cm_split(task); task = bf ? brief(CM_TASK) : CM_TASK
-    if (to == "") { printf "%s\037%s\037%s\037%s\037%s\037%s\036", st, f, task, w, CM, kv; next }
-    printf "%s\037%s\037%s\037%s\037%s\037%s\036", st, f, task, w, CM, kv >> to
-    hdr_row(f, 0) }'
+  printf '%s\n' "$@" | aq_store recs --keys "${AQ_KEYS-}" --brief "${AQ_BRIEF-}" --recs-to "${AQ_RECS_TO-}" \
+    --headerless-log "$AQ_HEADERLESS_LOG" --now "$(now_utc)"
 }
 
 # item_side <file> <after> <tags> <weight> <project> <mode> <phases> <after's finish> -> the file's

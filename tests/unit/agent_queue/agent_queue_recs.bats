@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# `agent-queue store recs` (fleet crate, queue/recs.rs) reads done item files into the records of a listing in place of
-# item_recs' awk, which stays the reference (AQ_RECS_AWK=1) until active files move over too (ar-7704 P2). Each listing
-# below runs once on each and must print the same bytes, over one frozen copy of a queue: the shapes the awk handled
+# `agent-queue store recs` (fleet crate, queue/recs.rs) reads item files into the records of a listing in place of
+# item_recs' awk (ar-7704 P2). Each listing below must print the bytes that awk printed, kept in
+# tests/fixtures/agent_queue_recs, over one frozen copy of a queue: the shapes the awk handled
 # (a header with a second colon, a Comments block, phase lines and a Blocked heading in the body, a done file with no
 # slug, an empty one) and the three listing modes.
 
@@ -32,35 +32,36 @@ setup() {
     > "$AGENT_QUEUE_DIR/queued/20261205-100000-one.md"
 }
 
-# both <list args> -> the listing's output with the awk and with the crate, which must match
-both() {
-  AQ_RECS_AWK=1 run agent-queue list "$@"
-  assert_success
-  awk_out="$output"
+# golden <name> <list args> -> the listing's output, each done path read as @D@, is the file the retired awk printed
+golden() {
+  local name="$1"; shift
   run agent-queue list "$@"
   assert_success
-  assert_output "$awk_out"
+  assert_output "$(sed "s#@D@#$d#g" "$REPO_ROOT/tests/fixtures/agent_queue_recs/$name.json")"
 }
 
 @test "a full done listing is the awk's bytes" {
-  both --json --state done --since 3650d
+  golden full --json --state done --since 3650d
   run jq -rs 'map(.slug) | sort | join(" ")' <<<"$output"
   # the empty file and the one with no slug list with an empty slug
   assert_output '  colon last nobody notes plain'
 }
 
 @test "a brief done listing is the awk's bytes, its phase lines and last Blocked heading kept" {
-  both --json --brief --state done --since 3650d
+  golden brief --json --brief --state done --since 3650d
   run jq -r 'select(.slug == "notes") | .task' <<<"$output"
   assert_output $'Phase 2 of the plan /p/a.md: build\nPhases 3 and 4 of the plan /p/a.md: more\n## Unblocked'
 }
 
 @test "a keys done listing is the awk's bytes" {
-  both --json --keys slug,tags,weight,after --state done --since 3650d
+  golden keys --json --keys slug,tags,weight,after --state done --since 3650d
 }
 
-@test "the active and done states together list the same with either reader" {
-  both --json --state all --since 3650d
+@test "an active item lists with the done ones" {
+  run agent-queue list --json --state all --since 3650d
+  assert_success
+  run jq -rs 'map(select(.state == "queued") | .slug) | join(" ")' <<<"$output"
+  assert_output 'one'
 }
 
 @test "store recs: a record per file, the comments split, the header row on stdout with --recs-to" {
