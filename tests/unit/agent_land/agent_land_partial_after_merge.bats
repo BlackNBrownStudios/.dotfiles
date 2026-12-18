@@ -353,7 +353,7 @@ step_cmds() {
   cat >"$NOTES_FIXTURE/tree/targets.sh" <<'EOS'
 sed -n 's|^ansible/roles/\([^/]*\)/.*|\1|p' | sort -u | while read -r r; do
   case "$r" in ghost) echo "# $r: no site.yml play applies it to an inventory host" ;;
-  *) echo "ansible-playbook playbooks/site.yml --limit h-$r --tags $r  # $r" ;; esac
+  *) echo "cd ansible && ansible-playbook playbooks/site.yml --limit h-$r --tags $r  # $r" ;; esac
 done
 EOS
   printf '%s\n' '# the targets command' 'bash targets.sh' >"$NOTES_FIXTURE/role-targets"
@@ -387,7 +387,7 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   for r in ci-host time-sync; do
     run grep -cx "Roles: $r" "$SANDBOX/aq.task"
     assert_output 1
-    run grep -cx "Command: ansible-playbook playbooks/site.yml --limit h-$r --tags $r" "$SANDBOX/aq.task"
+    run grep -cx "Command: cd ansible && ansible-playbook playbooks/site.yml --limit h-$r --tags $r" "$SANDBOX/aq.task"
     assert_output 1
   done
   # a second run on the same merge files nothing new
@@ -407,6 +407,16 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_line "after-merge: added $(s ci-host): apply ansible role ci-host"
   run grep -c '^Command:' "$SANDBOX/aq.task"
   assert_output 0
+  run cat "$SANDBOX/aq.add"
+  refute_output --partial -- '--mode job'
+  # NEGATIVE CONTROL: a command that does not read as one shell command line, or a role name that is not one word, stays a session with its Command: line
+  : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs" >"$SANDBOX/aq.task"
+  printf '%s\n' 'echo "then check the hosts by hand  # ci-host"' >"$NOTES_FIXTURE/role-targets"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: added $(s ci-host): apply ansible role ci-host"
+  run grep -cx 'Command: then check the hosts by hand' "$SANDBOX/aq.task"
+  assert_output 1
   run cat "$SANDBOX/aq.add"
   refute_output --partial -- '--mode job'
   # with no role-targets file the role items still go out, one each, with no command
