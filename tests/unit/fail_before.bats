@@ -433,11 +433,11 @@ for j in ("fail-before", "notes", "notes-bin", "rust"):
   assert_output --partial 'no test at HEAD carries #42'
 }
 
-@test "still-pass: only a touched guard runs, and one that still passes holds (ar-10452)" {
+@test "still-pass: only a touched guard runs, one that still passes holds, and a helper line counts each (ar-10452)" {
   guard_base
-  # An untagged case changed and a new case added touch no guard.
+  # An untagged case changed, a new case and a comment outside every case touch no guard.
   sed -i 's/^  true$/  true; true/' "$FIX/tests/unit/guard.bats"
-  printf '\n@test "a new case (ar-3)" {\n  true\n}\n' >>"$FIX/tests/unit/guard.bats"
+  printf '\n@test "a new case (ar-3)" {\n  true\n}\n# a note\n' >>"$FIX/tests/unit/guard.bats"
   commit untagged
   run fail_before --still-pass --files
   assert_success
@@ -445,8 +445,7 @@ for j in ("fail-before", "notes", "notes-bin", "rust"):
   run fail_before --still-pass
   assert_success
   assert_output --partial 'still-pass: no tagged test on base'
-  # A comment outside every case touches none; a changed guard that still passes holds.
-  printf '# a note\n' >>"$FIX/tests/unit/guard.bats"
+  # A changed guard that still passes holds.
   sed -i 's/= 2 \]/= 2 ] \&\& [ "$status" -eq 0 ]/' "$FIX/tests/unit/guard.bats"
   commit stronger
   run fail_before --still-pass --files
@@ -454,6 +453,15 @@ for j in ("fail-before", "notes", "notes-bin", "rust"):
   run fail_before --still-pass
   assert_success
   assert_output --partial '"sum subtracts (ar-1, #42)": passes on HEAD'
+  assert_output --partial 'still-pass: ok, 1 of 1 tagged tests'
+  # A line HEAD adds outside every case (a setup or helper every case may use) counts each guard.
+  git -C "$FIX" branch -f base
+  printf 'helper() { true; }\n' >>"$FIX/tests/unit/guard.bats"
+  commit helper
+  run fail_before --still-pass --files
+  assert_output 'tests/unit/guard.bats'
+  run fail_before --still-pass
+  assert_success
   assert_output --partial 'still-pass: ok, 1 of 1 tagged tests'
   # An unknown flag is a usage error.
   run fail_before --still-pass --bogus

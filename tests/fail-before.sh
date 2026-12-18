@@ -71,8 +71,10 @@ tags() { grep -oE "$TAG_LIST" | grep -oE 'ar-[0-9]+|#[0-9]+' || true; }
 # declaration edit counted every case of four heavy files, about 3,100 s on one pool pod, cut at the
 # job's 10-minute guard (PR #4896, ar-7879). raw is the description as written, what bats
 # --filter matches; name is it unescaped, as TAP prints it. A one-line block (@test "x" { true; }) counts.
+# [how] every prints every block of <to>'s <file>; probe prints nothing and succeeds when the diff adds
+# or changes a line outside every block as above, whatever it does inside them.
 cases() {
-  awk 'FILENAME == ARGV[1] { if ($2 > 0) for (i = $1; i < $1 + $2; i++) ch[i]; else del[$1]; next }
+  awk -v how="${4-}" 'FILENAME == ARGV[1] { if ($2 > 0) for (i = $1; i < $1 + $2; i++) ch[i]; else del[$1]; next }
     /^@test[ \t]/ { rest = $0; sub(/^@test[ \t]+/, "", rest); q = substr(rest, 1, 1)
       if (q == "\"" && match(rest, /^"([^"\\]|\\.)*"/)) name = substr(rest, 2, RLENGTH - 2)
       else if (q == "\047" && match(rest, /^\047[^\047]*\047/)) name = substr(rest, 2, RLENGTH - 2)
@@ -81,15 +83,21 @@ cases() {
       if (q == "\"") gsub(/\\"/, "\"", name)
       start = FNR; hit = 0; open = 1; one = /\}[ \t]*$/; all[++n] = raw "\t" name }
     !open && (FNR in ch) && (!/^[ \t]*#/ || /^[ \t]*#[ \t]*bats[ \t]/) { outside = 1 }
-    open && ((FNR in ch) || ((FNR - 1) in del && FNR > start)) { hit = 1 }
-    open && (/^\}/ || (one && FNR == start)) { open = 0; if (hit) { print all[n]; any = 1 } }
-    END { if (!any && outside) for (i = 1; i <= n; i++) print all[i] }' \
+    open && (how == "every" || (FNR in ch) || ((FNR - 1) in del && FNR > start)) { hit = 1 }
+    open && (/^\}/ || (one && FNR == start)) { open = 0; if (hit && how != "probe") { print all[n]; any = 1 } }
+    END { if (how == "probe") exit !outside; if (!any && outside) for (i = 1; i <= n; i++) print all[i] }' \
     <(git -C "$ROOT" diff -U0 "$2" "$3" -- "$1" | sed -nE 's/^@@ -[0-9,]+ \+([0-9]+)(,([0-9]+))? @@.*/\1 \3/p' | awk '{ print $1, ($2 == "" ? 1 : $2) }') \
     <(git -C "$ROOT" show "$3:$1")
 }
 
-# guards <file>: the merge base's guards in <file> that the change touches, as cases prints them
-guards() { cases "$1" HEAD "$mb" | TAG_LIST=$TAG_LIST awk -F'\t' '$1 ~ ENVIRON["TAG_LIST"]'; }
+# guards <file>: the merge base's guards in <file> that the change touches, as cases prints them; all of
+# them when the change adds, changes or deletes a line outside every block on either side (a setup or
+# helper the guards share), since HEAD's copy of the file runs every guard with it in the other tiers
+guards() {
+  local how=
+  if cases "$1" HEAD "$mb" probe || { git -C "$ROOT" cat-file -e "HEAD:$1" 2>/dev/null && cases "$1" "$mb" HEAD probe; }; then how=every; fi
+  cases "$1" HEAD "$mb" $how | TAG_LIST=$TAG_LIST awk -F'\t' '$1 ~ ENVIRON["TAG_LIST"]'
+}
 
 files=$(git -C "$ROOT" diff --no-renames --name-only --diff-filter="$([ -n "$still" ] && echo MD || echo AM)" "$mb" HEAD -- 'tests/unit/*.bats' 'tests/integ/*.bats') || exit 2
 if [ -n "$list" ]; then
