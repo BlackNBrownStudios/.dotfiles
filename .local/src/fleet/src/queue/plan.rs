@@ -468,6 +468,58 @@ impl Group {
 /// marker error: a bad marker per line in order, then two open phases with one number, then a line's
 /// contradictions. It depends on the checklist alone, so every caller reads the markers the same way.
 pub fn groups(list: &[Phase]) -> Result<Vec<Group>, String> {
+    let lines = lines_of(list)?;
+    let dup = lines
+        .iter()
+        .any(|l| l.p.state == "open" && lines.iter().filter(|o| o.p.n == l.p.n).count() > 1);
+    if dup {
+        return Err("two phases carry the same number; label each phase once".into());
+    }
+    let byn = |k: u64| lines.iter().find(|l| n_num(&l.p.n) == Some(k));
+    // of: a phase number -> the index of the item that carries it; items: each item's lines and dep.
+    let mut of: Vec<(u64, usize)> = Vec::new();
+    let mut items: Vec<(String, Vec<&Line>)> = Vec::new();
+    let item_of = |of: &[(u64, usize)], k: u64| of.iter().find(|(n, _)| *n == k).map(|(_, g)| *g);
+    for l in &lines {
+        let Some(n) = n_num(&l.p.n).filter(|_| l.p.state == "open") else {
+            continue;
+        };
+        line_check(l, n, &byn)?;
+        let w = l.with.and_then(byn);
+        if let Some(w) = w.filter(|w| w.idx < l.idx && w.p.state == "open") {
+            let wn = l.with.unwrap_or_default();
+            if l.indep || !l.after.is_empty() || l.at.is_some() {
+                return Err(format!("phase {n}: a (with {wn}) line takes the wait of phase {wn}'s item; mark that line"));
+            }
+            let g = item_of(&of, n_num(&w.p.n).unwrap_or(wn))
+                .ok_or(format!("phase {n}: (with {wn}) names a phase with no item"))?;
+            of.push((n, g));
+            items[g].1.push(l);
+            continue;
+        }
+        let deps: Vec<u64> = l
+            .after
+            .iter()
+            .filter(|&&k| byn(k).is_some_and(|t| t.p.state != "done"))
+            .filter_map(|&k| item_of(&of, k))
+            .filter_map(|g| items[g].1.first().and_then(|f| n_num(&f.p.n)))
+            .collect();
+        of.push((n, items.len()));
+        items.push((dep_of(l, deps), vec![l]));
+    }
+    Ok(items
+        .into_iter()
+        .map(|(dep, ls)| Group {
+            dep,
+            phases: ls.iter().filter_map(|l| n_num(&l.p.n)).collect(),
+            at: ls[0].at.clone().unwrap_or_default(),
+            names: ls.iter().map(|l| bare_name(&l.p.name)).collect(),
+        })
+        .collect())
+}
+
+/// Each checklist line with its markers read; an open numbered line's bad after-marker is the error.
+fn lines_of(list: &[Phase]) -> Result<Vec<Line<'_>>, String> {
     let mut lines = Vec::with_capacity(list.len());
     for (idx, p) in list.iter().enumerate() {
         let open_num = p.state == "open" && n_num(&p.n).is_some();
@@ -484,93 +536,61 @@ pub fn groups(list: &[Phase]) -> Result<Vec<Group>, String> {
             at: first(&p.name, at_at).map(|(_, t)| t),
         });
     }
-    let dup = lines
+    Ok(lines)
+}
+
+/// An open phase n's contradictions: (independent) beside (after), an after on no earlier phase, an
+/// after on a deferred one.
+fn line_check<'a>(
+    l: &Line,
+    n: u64,
+    byn: &dyn Fn(u64) -> Option<&'a Line<'a>>,
+) -> Result<(), String> {
+    let al = l
+        .after
         .iter()
-        .any(|l| l.p.state == "open" && lines.iter().filter(|o| o.p.n == l.p.n).count() > 1);
-    if dup {
-        return Err("two phases carry the same number; label each phase once".into());
+        .map(u64::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    if l.indep && !l.after.is_empty() {
+        return Err(format!(
+            "phase {n}: (independent) and (after {al}) contradict"
+        ));
     }
-    let byn = |k: u64| lines.iter().find(|l| n_num(&l.p.n) == Some(k));
-    // of: a phase number -> the index of the item that carries it; items: each item's lines and dep.
-    let mut of: Vec<(u64, usize)> = Vec::new();
-    let mut items: Vec<(String, Vec<&Line>)> = Vec::new();
-    let item_of = |of: &[(u64, usize)], k: u64| of.iter().find(|(n, _)| *n == k).map(|(_, g)| *g);
-    for l in &lines {
-        let Some(n) = n_num(&l.p.n).filter(|_| l.p.state == "open") else {
-            continue;
-        };
-        let al = l
-            .after
-            .iter()
+    if let Some(k) = l
+        .after
+        .iter()
+        .find(|&&k| byn(k).is_none_or(|t| t.idx >= l.idx))
+    {
+        return Err(format!("phase {n}: (after {k}) names no earlier phase"));
+    }
+    if let Some(k) = l
+        .after
+        .iter()
+        .find(|&&k| byn(k).is_some_and(|t| t.p.state == "deferred"))
+    {
+        return Err(format!(
+            "phase {n}: (after {k}) waits on a deferred phase; undefer it or drop the marker"
+        ));
+    }
+    Ok(())
+}
+
+/// A line's dep: base when independent or every after is done, chain with no after, else the first
+/// phases of the items it waits on, sorted and joined by commas.
+fn dep_of(l: &Line, mut deps: Vec<u64>) -> String {
+    deps.sort_unstable();
+    deps.dedup();
+    if l.indep || (!l.after.is_empty() && deps.is_empty()) {
+        "base".to_string()
+    } else if l.after.is_empty() {
+        "chain".to_string()
+    } else {
+        deps.iter()
             .map(u64::to_string)
             .collect::<Vec<_>>()
-            .join(", ");
-        let none = l
-            .after
-            .iter()
-            .find(|&&k| byn(k).is_none_or(|t| t.idx >= l.idx));
-        let deferred = l
-            .after
-            .iter()
-            .find(|&&k| byn(k).is_some_and(|t| t.p.state == "deferred"));
-        if l.indep && !l.after.is_empty() {
-            return Err(format!(
-                "phase {n}: (independent) and (after {al}) contradict"
-            ));
-        }
-        if let Some(k) = none {
-            return Err(format!("phase {n}: (after {k}) names no earlier phase"));
-        }
-        if let Some(k) = deferred {
-            return Err(format!(
-                "phase {n}: (after {k}) waits on a deferred phase; undefer it or drop the marker"
-            ));
-        }
-        let w = l.with.and_then(byn);
-        if let Some(w) = w.filter(|w| w.idx < l.idx && w.p.state == "open") {
-            let wn = l.with.unwrap_or_default();
-            if l.indep || !l.after.is_empty() || l.at.is_some() {
-                return Err(format!("phase {n}: a (with {wn}) line takes the wait of phase {wn}'s item; mark that line"));
-            }
-            let g = item_of(&of, n_num(&w.p.n).unwrap_or(wn))
-                .ok_or(format!("phase {n}: (with {wn}) names a phase with no item"))?;
-            of.push((n, g));
-            items[g].1.push(l);
-            continue;
-        }
-        let mut deps: Vec<u64> = l
-            .after
-            .iter()
-            .filter(|&&k| byn(k).is_some_and(|t| t.p.state != "done"))
-            .filter_map(|&k| item_of(&of, k))
-            .filter_map(|g| items[g].1.first().and_then(|f| n_num(&f.p.n)))
-            .collect();
-        deps.sort_unstable();
-        deps.dedup();
-        let dep = if l.indep {
-            "base".to_string()
-        } else if l.after.is_empty() {
-            "chain".to_string()
-        } else if deps.is_empty() {
-            "base".to_string()
-        } else {
-            deps.iter()
-                .map(u64::to_string)
-                .collect::<Vec<_>>()
-                .join(",")
-        };
-        of.push((n, items.len()));
-        items.push((dep, vec![l]));
+            .join(",")
     }
-    Ok(items
-        .into_iter()
-        .map(|(dep, ls)| Group {
-            dep,
-            phases: ls.iter().filter_map(|l| n_num(&l.p.n)).collect(),
-            at: ls[0].at.clone().unwrap_or_default(),
-            names: ls.iter().map(|l| bare_name(&l.p.name)).collect(),
-        })
-        .collect())
 }
 
 /// plan_item_rows: one TSV row per item of plan_groups' output: slug, dep, phases, brief, the full
