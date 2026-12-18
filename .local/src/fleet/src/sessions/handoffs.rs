@@ -87,10 +87,7 @@ pub fn carried_by(q: &str, sid: &str, answer: &str, me: &str, now: i64) -> Strin
 pub fn item_landers(q: &str, own: &str) -> String {
     let own = format!(",{own},");
     let mut slugs: Vec<&str> = Vec::new();
-    let vals: Vec<Value> = json::stream(q)
-        .map_while(Result::ok)
-        .map(|(v, _)| v)
-        .collect();
+    let vals = super::facts::values(q);
     for v in &vals {
         let slug = v.at("slug").as_str().unwrap_or("");
         if v.at("state").as_str() == Some("running")

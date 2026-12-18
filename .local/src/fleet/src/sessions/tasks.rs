@@ -38,7 +38,7 @@ pub fn bash_command(tx: &str, id: &str) -> String {
 /// `<kind> <text>` of the first `gate` or `test` line of agent-panel's time-use.conf (`conf`, its
 /// text) whose text is in `cmd`, or None (no command, no match). A line is a kind word, then its
 /// text with the blanks around it trimmed.
-pub fn gate_text(cmd: &str, conf: &str) -> Option<String> {
+fn gate_text(cmd: &str, conf: &str) -> Option<String> {
     if cmd.is_empty() {
         return None;
     }
@@ -88,13 +88,14 @@ pub fn open_tasks(tx: &str) -> Vec<(String, String)> {
                 }
             }
         }
-        let mut rest = v.to_json();
-        while let Some(m) = files.captures(&rest) {
-            let ((_, end), Some((a, b))) = (m[0].unwrap_or((0, rest.len())), m[1]) else {
+        let line = v.to_json();
+        let mut at = 0;
+        while let Some(m) = files.captures(&line[at..]) {
+            let ((_, end), Some((a, b))) = (m[0].unwrap_or((0, line.len() - at)), m[1]) else {
                 break;
             };
-            closed.insert(rest[a..b].to_string());
-            rest = rest[end.max(1)..].to_string();
+            closed.insert(line[at + a..at + b].to_string());
+            at += end.max(1);
         }
     }
     started.retain(|(_, p)| !closed.contains(p));

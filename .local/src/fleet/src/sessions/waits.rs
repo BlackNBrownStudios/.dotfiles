@@ -6,6 +6,7 @@
 //! (lib/facts.sh `wait_procs_raw`, from wp_procs' snapshot or a worker's wait) and hands them in.
 
 use super::facts::lines;
+use super::prs::re_quote;
 use super::tasks::{bash_command, open_tasks};
 use crate::ere::Ere;
 use crate::json::{self, Value};
@@ -43,7 +44,7 @@ const SHOWN_NOT_RUN: [&str; 19] = [
 /// `tail -f ci-gate.sh.log` or an editor on the script do not. A word needs a space or `=` after
 /// it, so the line's last word is not one: `bash ci-gate.sh` with no arguments reads as the gate
 /// time-use.conf names, not as a queue wait (ar-7461).
-pub fn queue_match(cmd: &str, gate: &str) -> bool {
+fn queue_match(cmd: &str, gate: &str) -> bool {
     let c = format!(" {cmd}");
     if SHOWN_NOT_RUN
         .iter()
@@ -69,7 +70,7 @@ fn gate_texts(gates: &str) -> impl Iterator<Item = &str> {
 }
 
 /// True when `cmd` is one of `gates` (`queue_match`).
-pub fn queue_gate(cmd: &str, gates: &str) -> bool {
+fn queue_gate(cmd: &str, gates: &str) -> bool {
     gate_texts(gates).any(|g| queue_match(cmd, g))
 }
 
@@ -81,7 +82,7 @@ const GIT_LFS: &str =
 
 /// True when `cmd` is a live Git checkout or LFS transfer (a clone, checkout, submodule update or
 /// LFS smudge), the wait a fresh worktree spends before its first command.
-pub fn git_checkout(cmd: &str) -> bool {
+fn git_checkout(cmd: &str) -> bool {
     Ere::new(&format!("{GIT_CMD}{CHECKOUT_VERBS}")).is_match(cmd) || Ere::new(GIT_LFS).is_match(cmd)
 }
 
@@ -118,13 +119,15 @@ pub fn wait_procs(procs: &str, wait: &str) -> Vec<(String, String)> {
         .iter()
         .map(|l| split_tab(l))
         .filter(|(_, cmd)| {
-            !cmd.is_empty()
-                && !cmd.starts_with("claude ")
-                && !cmd.contains("/claude ")
-                && (!cmd.contains(" -c ") || git_checkout(cmd))
+            !cmd.is_empty() && !is_claude(cmd) && (!cmd.contains(" -c ") || git_checkout(cmd))
         })
         .map(|(p, c)| (p.to_string(), c.to_string()))
         .collect()
+}
+
+/// True when `cmd` is a claude process, whose argv carries its prompt text.
+fn is_claude(cmd: &str) -> bool {
+    cmd.starts_with("claude ") || cmd.contains("/claude ")
 }
 
 /// What may stand before a command word in an argv: assignments, wrappers with their options,
@@ -144,16 +147,7 @@ fn argv_lines(conf: &str) -> Vec<(String, Ere)> {
             let (kind, text) = l.trim().split_once(char::is_whitespace)?;
             let text = text.trim_start();
             (["gate", "test", "build"].contains(&kind) && !text.is_empty()).then(|| {
-                let lit: String = text
-                    .chars()
-                    .map(|c| {
-                        if "\\.^$|?*+()[]{}".contains(c) {
-                            format!("\\{c}")
-                        } else {
-                            c.to_string()
-                        }
-                    })
-                    .collect();
+                let lit = re_quote(text);
                 let re = format!("{ARGV_START}{WRAP}([^[:space:]]*/)?{lit}($|[^[:alnum:]_.])");
                 (kind.to_string(), Ere::new(&re))
             })
@@ -212,7 +206,7 @@ pub fn queue_procs(procs: &[(String, String)], gates: &str) -> String {
 /// value, -u -U -g -G -P -s -t -n -o, is skipped with it), so `pgrep -f 'gate-and-land.sh 2200'`
 /// names one session's gate and not every gate's. None when the word is not literal text (a $var,
 /// $(...) or backtick the shell expanded) or no pattern parses: such a loop names no gate.
-pub fn pgrep_pattern(cmd: &str) -> Option<String> {
+fn pgrep_pattern(cmd: &str) -> Option<String> {
     let re = Ere::new(concat!(
         "pgrep(([[:space:]]+-[uUgGPstno][[:space:]]+[^[:space:]]+)|([[:space:]]+-[^[:space:]]+))*",
         "[[:space:]]+('([^']*)'|\"([^\"]*)\"|([^[:space:];|&)]+))"
@@ -287,7 +281,7 @@ fn toplevel(cwd: &str) -> String {
 /// True when process `pid` (`line` its args) runs gate text `g` and matches the loop's pattern,
 /// and, with `top`, runs inside that checkout. Not counted: a `-c` line and a claude.
 fn watched(pid: &str, line: &str, g: &str, re: &Ere, top: Option<&str>) -> bool {
-    if line.contains(" -c ") || line.starts_with("claude ") || line.contains("/claude ") {
+    if line.contains(" -c ") || is_claude(line) {
         return false;
     }
     if !queue_match(line, g) || !re.is_match(line) {
