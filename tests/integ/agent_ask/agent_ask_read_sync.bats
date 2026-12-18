@@ -1,8 +1,9 @@
 #!/usr/bin/env bats
-# agent-ask starts a store sync as it exits only for a verb that can write: a read verb (ASK_READ_VERBS) starts
-# none, since the hub and every board poll `list`, and a sync per read committed and merged the store the hub
-# watches, which started its next read (razer, 2026-12-07). store-sync is a stub that logs each call; agent-ask
-# is the real one on the sandbox store ($HOME/.agent), where the hook is armed. agent-queue's twin: agent_queue_read_sync.bats.
+# agent-ask starts a store sync as it exits only for a verb that can write: a read verb (READ_VERBS and the VERBS table
+# in src/ask/cli.rs) starts none, since the hub and every board poll `list`, and a sync per read committed and merged
+# the store the hub watches, which started its next read (razer, 2026-12-07). store-sync is a stub that logs each call;
+# agent-ask is the real one on the sandbox store ($HOME/.agent), where the hook is armed. agent-queue's twin:
+# agent_queue_read_sync.bats. That each READ_VERBS entry is a verb main serves is cli.rs's unit test.
 # shard-seconds: 3 (an estimate, never measured)
 
 load 'common'
@@ -15,20 +16,21 @@ sync_stub() {
   : > "$SYNC_LOG"
 }
 
-# The bash entry, which holds ASK_READ_VERBS and the dispatch; AGENT_ASK is the Rust front that serves the native verbs and execs it.
-ASK_ENTRY="$BATS_TEST_DIRNAME/../../../.local/src/agent-ask/agent-ask"
-# The verbs the front serves itself (no entry, so no sync hook to skip): still reads that must leave the asks as they were.
-NATIVE_READ_VERBS="list count show decision answer-names"
+# The read verbs main serves before any sync (its VERBS table) and the ones it skips the sync for (READ_VERBS).
+CLI_RS="$BATS_TEST_DIRNAME/../../../.local/src/fleet/src/ask/cli.rs"
+NATIVE_READ_VERBS="list count show decision answer-names resumable"
+read_verbs() { sed -n '/^const READ_VERBS/,/^];/p' "$CLI_RS" | grep -o '"[^"]*"' | tr -d '"'; }
 
 # asks_sum: one checksum over every ask file in the sandbox store.
 asks_sum() { find "$HOME/.agent/asks" -type f -exec md5sum {} + | sort | md5sum; }
 
 @test "no read verb starts a store sync, whether it succeeds or dies on its arguments" {
   sync_stub
+  [ -n "$(read_verbs)" ]
   local id before; id="$(post demo 'merge it?')"
   : > "$SYNC_LOG"
   before=$(asks_sum)
-  for v in $NATIVE_READ_VERBS $(sed -n 's/^ASK_READ_VERBS="\(.*\)"$/\1/p' "$ASK_ENTRY"); do
+  for v in $NATIVE_READ_VERBS $(read_verbs); do
     "$AGENT_ASK" "$v" </dev/null >/dev/null 2>&1 || true
     "$AGENT_ASK" "$v" "$id" </dev/null >/dev/null 2>&1 || true
   done
@@ -46,12 +48,4 @@ asks_sum() { find "$HOME/.agent/asks" -type f -exec md5sum {} + | sort | md5sum;
   post demo 'ship it?' >/dev/null
   run cat "$SYNC_LOG"
   assert_output 'store-sync --now --bg'
-}
-
-@test "every read verb is one the entry point dispatches, so a renamed verb cannot linger in the list" {
-  verbs=$(sed -n 's/^ASK_READ_VERBS="\(.*\)"$/\1/p' "$ASK_ENTRY")
-  [ -n "$verbs" ]
-  dispatched=$(sed -n '/^case "\$sub" in$/,/^esac/s/^  \([a-z|-]*\)).*/\1/p' "$ASK_ENTRY" | tr '|' '\n' | tr -d ' ')
-  for v in post answer; do grep -qx -- "$v" <<<"$dispatched" || fail "the dispatch read misses $v"; done
-  for v in $verbs; do grep -qx -- "$v" <<<"$dispatched" || fail "not dispatched: $v"; done
 }

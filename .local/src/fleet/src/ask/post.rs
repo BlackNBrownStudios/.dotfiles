@@ -8,7 +8,7 @@ use super::due::Out;
 use super::reply::oneline;
 use super::sys::{self, run, Env, Opt};
 use super::view::{render_ask, Facts, Look};
-use super::{check, delay, judge, options, route, scope, set, EX_BAD_CALL, EX_MISSING};
+use super::{check, delay, floor, judge, options, route, scope, set, EX_BAD_CALL, EX_MISSING};
 use agent_core::asks::{self, Ask, Scope};
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
@@ -373,7 +373,7 @@ fn derive_blocker(env: &Env, p: &Post, text: &str, floortext: &str) -> String {
         .collect();
     match keys.as_slice() {
         // A bridge that cannot say derives none: the ask stays its own.
-        [k] if sys::reads("human_floor \"$1\"", &[floortext]) == Ok(None) => (*k).to_string(),
+        [k] if floor::human_floor(env, floortext, None, None) == Ok(None) => (*k).to_string(),
         _ => String::new(),
     }
 }
@@ -442,7 +442,7 @@ fn stem(f: &Path) -> String {
 
 /// question, gate or approval; an ask that would take work the human asked for off the queue is
 /// an approval.
-fn kind_floor(kind: &str, text: &str) -> Res<String> {
+fn kind_floor(env: &Env, kind: &str, text: &str) -> Res<String> {
     let kind = if matches!(kind, "question" | "gate" | "approval") {
         kind
     } else {
@@ -451,7 +451,7 @@ fn kind_floor(kind: &str, text: &str) -> Res<String> {
     if kind == "approval" {
         return Ok(kind.into());
     }
-    match sys::reads("human_floor \"$1\"", &[text]) {
+    match floor::human_floor(env, text, None, None) {
         Ok(Some(floor)) => {
             eprintln!("agent-ask post: the ask {floor}, so it is an approval for the human");
             Ok("approval".into())
@@ -571,7 +571,13 @@ fn sets_check(p: &mut Post) -> Res<()> {
     }
     let named = format!("|{}|", p.sets);
     for k in settings_read(&p.check) {
-        if !sys::bash("settings_who_human \"$1\"", &[&k], &Opt::quiet()).ok()
+        if !sys::bash(
+            &["settings.sh"],
+            "settings_who_human \"$1\"",
+            &[&k],
+            &Opt::quiet(),
+        )
+        .ok()
             || named.contains(&format!("|{k}="))
         {
             continue;
@@ -602,14 +608,32 @@ fn apply_sets(p: &mut Post) -> Res<()> {
                 EX_BAD_CALL,
             );
         };
-        if sys::bash("settings_locked \"$1\"", &[k], &Opt::quiet()).ok() {
-            let words = sys::bash("settings_locked_words \"$1\"", &[k], &Opt::quiet()).out;
+        if sys::bash(
+            &["settings.sh"],
+            "settings_locked \"$1\"",
+            &[k],
+            &Opt::quiet(),
+        )
+        .ok()
+        {
+            let words = sys::bash(
+                &["settings.sh"],
+                "settings_locked_words \"$1\"",
+                &[k],
+                &Opt::quiet(),
+            )
+            .out;
             return no(
                 &format!("agent-ask post: --set: {}", words.trim_end_matches('\n')),
                 EX_BAD_CALL,
             );
         }
-        let r = sys::bash("settings_check \"$1\" \"$2\"", &[k, v], &Opt::quiet());
+        let r = sys::bash(
+            &["settings.sh"],
+            "settings_check \"$1\" \"$2\"",
+            &[k, v],
+            &Opt::quiet(),
+        );
         if !r.ok() {
             return no(
                 &format!("agent-ask post: --set: {}", r.out.trim_end_matches('\n')),
@@ -912,16 +936,8 @@ fn drops(options: &str) -> bool {
 /// cancel, so agent-queue drops it only on that answer: an approve/hold pair becomes drop/keep,
 /// other options refuse the post.
 fn human_work_options(env: &Env, file: &Path) -> Res<()> {
-    let floor = match sys::reads("human_cancel \"$1\"", &[&file.to_string_lossy()]) {
-        Ok(None) => return Ok(()),
-        Ok(Some(f)) => f,
-        // post.sh read a failed human_cancel as no floor (`|| return 0`).
-        Err(rc) => {
-            eprintln!(
-                "agent-ask post: the human_cancel check failed (exit {rc}), so the options stay"
-            );
-            return Ok(());
-        }
+    let Some(floor) = floor::human_cancel(env, file, None) else {
+        return Ok(());
     };
     drop_evidence_refusal(env, file, &floor)?;
     let a = env.ask(file);
@@ -1031,7 +1047,7 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
     p.owner = var("CLAUDE_CODE_SESSION_ID");
     p.session = session_name(&p.session);
     one_per_session(env, &p.owner, &p.blocker)?;
-    p.kind = kind_floor(&p.kind, &all)?;
+    p.kind = kind_floor(env, &p.kind, &all)?;
     if p.kind != "question" && p.options.is_empty() {
         p.options = "approve|hold".into();
     }

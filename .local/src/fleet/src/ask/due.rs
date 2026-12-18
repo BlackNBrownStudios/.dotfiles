@@ -4,7 +4,9 @@
 
 use super::reply::oneline;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
-use super::{answer, board, check, delay, judge, learn, list, options, relay, route, set};
+use super::{
+    answer, board, check, delay, floor, judge, learn, list, options, relay, route, session, set,
+};
 use crate::{clock, json};
 use agent_core::asks::{files, Ask, Scope};
 use std::collections::{HashMap, HashSet};
@@ -280,19 +282,6 @@ pub fn settle_released(env: &Env) {
     }
 }
 
-/// What an armed answer would take off the human's queue (`human_cancel`), `Err` when the bridge
-/// failed: a dead bridge cannot say the answer is safe, so the arm waits for the next pass.
-fn cancel_floor(id: &str, path: &str, ans: &str) -> Result<Option<String>, ()> {
-    match sys::probe("human_cancel \"$1\" \"$2\"", &[path, ans]) {
-        sys::Probe::Failed => {
-            eprintln!("agent-ask: {id} not assumed: the bash bridge failed, so it waits for the next pass");
-            Err(())
-        }
-        sys::Probe::Yes(f) if !f.is_empty() => Ok(Some(f)),
-        _ => Ok(None),
-    }
-}
-
 /// Fire every armed ask whose wait has passed. The verdict is read again first, and anything that
 /// moved it inside the window drops the arm; a session in a dialog stays armed for the next pass.
 pub fn assume_due(env: &Env) -> Out {
@@ -324,11 +313,7 @@ pub fn assume_due(env: &Env) -> Out {
         let ans = ans.unwrap_or_default();
         // An arm whose answer could take the human's work off the queue is theirs: the next judge
         // pass holds it for them, so it never fires in between.
-        let path = f.to_string_lossy();
-        let Ok(floor) = cancel_floor(&id, &path, &ans) else {
-            continue;
-        };
-        if let Some(floor) = floor {
+        if let Some(floor) = floor::human_cancel(env, &f, Some(&ans)) {
             drop_arm(&f, &[]);
             env.changed();
             eprintln!("agent-ask: {id} not assumed: it could take {floor} off the queue, work the human asked for, so it stays with the human");
@@ -348,27 +333,20 @@ pub fn assume_due(env: &Env) -> Out {
     (out, 0)
 }
 
-/// Whether the asker's session sits in a dialog, or the bridge could not say: either holds the arm.
-fn in_dialog_or_unknown(id: &str, session: &str) -> bool {
-    match sys::reads("live_row \"$1\"", &[session]) {
-        // live_row status 2: agent-panel list could not be read, so the session may sit in a dialog.
-        Err(2) => {
+/// Whether the asker's session sits in a dialog, or the panel could not say: either holds the arm.
+fn in_dialog_or_unknown(id: &str, sid: &str) -> bool {
+    match session::live_row(sid) {
+        // agent-panel list could not be read, so the session may sit in a dialog.
+        Err(session::UNSEEN) => {
             eprintln!("agent-ask: {id} not assumed yet: agent-panel list failed, so its session is unseen and may sit in a dialog");
             true
         }
         Err(_) => {
-            eprintln!("agent-ask: {id} held: the live_row bridge failed, so it cannot tell a dialog from none");
+            eprintln!("agent-ask: {id} held: the workers' panel read failed, so it cannot tell a dialog from none");
             true
         }
-        Ok(Some(row)) if !row.is_empty() => match sys::probe("in_dialog \"$1\"", &[&row]) {
-            sys::Probe::No => false,
-            sys::Probe::Yes(_) => true,
-            sys::Probe::Failed => {
-                eprintln!("agent-ask: {id} held: the in_dialog bridge failed");
-                true
-            }
-        },
-        _ => false,
+        Ok(Some(row)) => row.in_dialog(),
+        Ok(None) => false,
     }
 }
 
@@ -881,9 +859,8 @@ pub fn expire(env: &Env, dry: bool) -> Out {
 
 fn any_session(env: &Env, a: &Ask) -> bool {
     env.sessions(a).iter().any(|s| {
-        let r = sys::bash("session_alive \"$1\"", &[s], &Opt::quiet());
         // A dead bridge cannot say no session is alive: read it as one that is.
-        r.ok() || r.failed()
+        session::alive(s).unwrap_or(true)
     })
 }
 
@@ -947,13 +924,14 @@ impl Expiry {
             return Err(2);
         }
         let n = |s: &String| s.parse::<i64>().unwrap_or(0);
-        let codes: Vec<String> = sys::bash("project_codes", &[], &Opt::quiet())
-            .out
-            .trim()
-            .split('|')
-            .filter(|c| !c.is_empty())
-            .map(str::to_string)
-            .collect();
+        let codes: Vec<String> =
+            sys::bash(&["project-name.sh"], "project_codes", &[], &Opt::quiet())
+                .out
+                .trim()
+                .split('|')
+                .filter(|c| !c.is_empty())
+                .map(str::to_string)
+                .collect();
         let answers = if codes.is_empty() {
             HashMap::new()
         } else {

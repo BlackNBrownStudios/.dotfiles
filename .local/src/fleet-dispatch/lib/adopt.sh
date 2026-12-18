@@ -208,7 +208,7 @@ fix_human_escalated() {
 # human_merges_pr <item json> <owner> <color> -- rc 0 when own_parked_pr gives the PR no lander: a green one stamped
 # pr_owner human (a `legal-pr` or `auth-pr` item's start stamps it), or any one of such an item (a privacy or terms draft,
 # which the human approves before it merges, ask VrW5JU; an auth row of the human-merge list, hc-2205): its pr_owner reads fix after a fix-ci run, so the stamp alone would let a
-# lander merge it, green or in conflict. A red one still gets fix-ci, which merges nothing.
+# lander merge it, green or in conflict. A red one still gets fix-ci, which merges nothing, and so does one of such an item in conflict (own_parked_pr).
 human_merges_pr() {
   { [ "$3" = green ] && [ "$(jq -r '.pr_owner // ""' <<<"$1")" = human ]; } ||
     { [ "$2" = land ] && jq -e '(" " + (.tags // "") + " ") | contains(" legal-pr ") or contains(" auth-pr ")' <<<"$1" >/dev/null; }
@@ -368,14 +368,14 @@ own_parked_pr() {
   # cause: the requeue's cause on the run's outcome (MOVE_CAUSES): a green PR's lander merges the run's
   # diff unchanged, so that run is filed unrated (land); a red or conflicting PR rates as redo.
   case "${6:-}:$5" in
-  CONFLICTING:*) owner=land verb=land color='in conflict with its base' why=' conflict' cause=conflict ;;
+  CONFLICTING:*) owner=land verb=land color='in conflict with its base' why=' conflict' cause=conflict; ! human_merges_pr "$it" land "" || owner=fix verb=fix-ci ;;
   *:FAIL) owner=fix verb=fix-ci color=red cause=fix-ci ;;
   *:PASS) owner=land verb=land color=green cause=land ;;
   *) return 0 ;;
   esac
   # A green PR whose workflow change is a secret, permission or gate-guard edit is the human's to merge (agent-land workflow_gate stamps
-  # pr_owner: human); a red one still gets fix-ci and a conflicting one a lander, whose landing merges
-  # the base in and parks it here again.
+  # pr_owner: human); a red one still gets fix-ci and a conflicting one a lander, whose landing merges the base in and parks it here again, except a
+  # legal-pr or auth-pr one, whose conflict fix-ci owns above: it lands nothing, and the human cannot merge a conflict either (ar-9893: platform#1896 sat with no owner).
   ! human_merges_pr "$it" "$owner" "$color" || return 0
   # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
   [ "$color" != green ] || [ -z "$(live_validate "$slug" "$it")" ] || return 0

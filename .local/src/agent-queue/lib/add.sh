@@ -40,21 +40,6 @@ row_prio_write() {
   aq_story row-prio-write --file "$1" --priority "$2" || store_rc $?
 }
 
-# project_credit <project> <from> <epic> -> the project the item's own evidence names: the sheet its
-# row is on (`from: board:<p>:<key>`), else the sheet whose row code the epic id `<code>-<N>`
-# carries; when that project shares <project>'s checkout. Else <project>.
-project_credit() {
-  local p="" dir
-  case "$2" in board:*) p="${2#board:}"; p="${p%%:*}" ;; esac
-  [ -n "$p" ] || [ -z "$3" ] || p="$(project_of_code "${3%-*}")"
-  if [ -n "$p" ] && [ "$p" != "$1" ] && p="$(project_resolve "$p")" &&
-    dir="$(project_repo_path "$1")" && [ -n "$dir" ] && [ "$(project_repo_path "$p")" = "$dir" ]; then
-    printf '%s\n' "$p"
-  else
-    printf '%s\n' "$1"
-  fi
-}
-
 # row_brief <row words> <body> -> the brief a row holds for the task <body>: the body whole, markers
 # off (an unclosed one cut at its opener), less its first line when that line is the row's own
 # words, so a one-line task adds no brief and a long title the row was cut from stays whole. The
@@ -94,7 +79,7 @@ row_brief() { aq_store row-brief --words "$1" --body "$2" || store_rc $?; }
 # story_owed <running> <from>: prints 1 when an add continues work already on the ledger, so its story
 # row names agent-queue (file_story) and notes takes it as work already on the board: a --running record, agent-land's
 # merge-owed steps (kind land: deploy, after-merge), dispatch's validate or adopt of a PR
-# already open, a queue item's landing of an open PR (under_way, land_step). Nothing else:
+# already open, a queue item's landing of an open PR (under_way, admit.rs land_step). Nothing else:
 # new work meets the gate like any row (an add the board holds, a release promotion or a shepherd red, files a kept row, which names no origin either way).
 story_owed() {
   [ -n "$1" ] || [ -n "${under_way:-}" ] || caller_land || case "$2" in auto:validate | auto:adopt) ;; *) return 0 ;; esac
@@ -253,18 +238,6 @@ brief_to_row() {
   aq_story brief-to-row --project "$1" --profile "$2" --row "$3" --task "$4" || store_rc $?
 }
 
-# named_row <title> -> the one row id (`ucp-134`) the title names as its subject, else nothing and
-# rc 1: none, or two that differ. A subject is the first word (`ucp-134: ...`) or one id in brackets
-# that ends the title (`... (ucp-134)`, `... [ucp-134].`); an id in the sentence (`after ar-40 lands`,
-# `beside (ar-40) and more`) only mentions a row (ar-5461), and a first word followed by a phase (`ucp-2145 P3: ...`)
-# names one phase of that row's plan, not the row (ar-6522). fleet-bench board_links `subject` is the same rule, and
-# its orphan count also skips an epic subject, which closes on its leaves (src/queue/addcheck.rs named_row).
-# An item added for a row already filed then works that row (link_row, when it is open and no live
-# item has it) instead of filing a second one beside it, so the row the human reads closes when
-# the work lands (ucp-134 stayed open after its epic shipped, 2026-11-04). cmd_add_one skips it for a plan
-# phase (AQ_ITEM_PLAN): its title leads with the phase name, so an id the name starts with is no row it works.
-named_row() { aq_store named-row --title "$1" || store_rc $?; }
-
 # prior_story <slug> <project> -> "<board><TAB><profile><TAB><id>" of the row this slug's last item recorded,
 # when that row is still open on this project's board (started now if it was not), else nothing. A re-queue
 # keeps its row by its id, not by its words: on 2026-11-06 two re-queued trader phases got second rows
@@ -287,26 +260,6 @@ board_row_priority() {
 add_row_prio() {
   ! caller_in_session || return 0
   row_prio_write "$1" "$2"
-}
-
-# landing_after <item slug> <text> -> the blockers of <slug>'s own `after:` that would hold a new add, when
-# <text> says land and the item has a PR recorded (pr: or open_pr:, landing.md sets it first): the add is
-# that item's landing. A landing follow-up its session files without --after carries no trigger, so triage
-# files it #low, which ranks last (before ar-4626 the sweep put it on a backlog tier no pass took: ucp-2567, 2568
-# and 2569 sat there for 11 hours, 2026-11-21, ar-4451). Gated on what its item waited on, it is pinned
-# (gate_open) and pull-after starts it when that blocker closes ok. A blocker that closed or died is no
-# gate; one with an open PR still is, since a landing is no plan phase (src/queue/hold.rs stack_dependent). Nothing for any other follow-up.
-landing_after() {
-  local f s out=''
-  [ -n "$1" ] && ! caller_pull || return 0
-  f="$(find_item "$1")" && [ -n "$f" ] || return 0
-  [ -n "$(fm_get "$f" pr)$(fm_get "$f" open_pr)" ] || return 0
-  [[ "$2" =~ (^|[^A-Za-z])[Ll]and(ing)?([^A-Za-z]|$) ]] || return 0
-  for s in $(word_list "$(fm_get "$f" after)"); do
-    after_status "$s"
-    [ -n "$AST" ] || out+="${out:+ }$s"
-  done
-  printf '%s' "$out"
 }
 
 # add_parse_args <args>: cmd_add's options and task words, into its locals.
@@ -361,6 +314,7 @@ add_plan_cmd() {
   case "$from" in board:?*:?*) plan_row="${from##*:}" from=auto:plan-row ;; esac
   # The plan row is dispatch's to promote. Any caller's phases are queued (pull_ok): they chain by item
   # after:, which a board row cannot carry once it goes through intake, and each story row names its item.
+  # Once triage gives the rows ids, fleet-dispatch reap returns each held phase to its row gated #after/ (reap_after_rows).
   # No row stands for the whole plan. Why: 97 "run the open phases of plan X" rows sat beside their phase
   # rows or for plans nobody ran, and the ledger dropped 93 of them (ar-5605, plan delightful-leaf P4).
   if [ -z "$dry" ] && [ -n "$plan_row" ] && ! pull_ok "" "$from" "$from_given" && ! own_plan_item "$planf"; then
@@ -393,33 +347,25 @@ add_check_args() {
   check_tags "$tags"
 }
 
-# add_resolve: the session, project, epic, weight and slug of an add, into cmd_add's locals.
+# add_resolve: the session, project, epic, weight and slug of an add, into cmd_add's locals. The session is
+# a tmux and host probe and the epic a plan read, both bash; the rest is one store op (src/queue/addsteps.rs
+# resolve: the cwd's project, project_resolve, the credit, the row a title names, weight_of, the slug).
 add_resolve() {
   # A hand-started session records itself and its window, in a worktree session on any world, and host: on a worker with or without one.
+  local out
   window='' host=''
   [ -z "$running" ] || [ -n "$session" ] || { IFS=$'\t' read -r session window < <(hand_start); host="$(hand_host)"; }
   session="$(qualified "$session")" || exit 1
-  [ -n "$project" ] || project="$(project_of_cwd)"
-  [ -n "$project" ] || die "no --project, and this directory is not a repo project-map knows"
-  resolved="$(project_resolve "$project")" || die "unknown project: $project (no checkout for it in $AQ_MAP)"
   [ -n "$epic" ] || epic="$(plan_epic "${AQ_ITEM_PLAN:-}")"
-  project="$(project_credit "$resolved" "$from" "${row:-$epic}")"
-  # A title naming one row (named_row) is linked at the story step, after admission, on the
-  # board of the project that row's code credits; a link that fails keeps this project.
-  named='' named_project=''
-  if [ -z "$row$epic$want${AQ_ITEM_PLAN:-}" ] && named="$(named_row "${title:-$(head -1 <<<"$text")}")"; then
-    named_project="$(project_credit "$resolved" "$from" "$named")"
-  fi
-  [ -n "$weight" ] || { weight_of "$project" "$mode" "${AQ_ITEM_PHASES:-}"; weight="$WEIGHT"; }
-  slug_from_text=''
-  [ -n "$slug" ] || slug_from_text=1
-  slug="$(if [ -n "$slug" ]; then slugify "$slug" "$AQ_SLUG_MAX"; else slugify "$text"; fi)"
-  [ -n "$slug" ] || die "could not derive a slug; pass --slug"
+  out="$(printf '%s' "$text" | aq_store add-resolve --map "$AQ_MAP" --project "$project" --from "$from" --row "$row" \
+    --epic "$epic" --want "$want" --plan "${AQ_ITEM_PLAN:-}" --title "$title" --slug "$slug" --weight "$weight" \
+    --mode "$mode" --phases "${AQ_ITEM_PHASES:-}")" || exit 1
+  IFS=$'\x1f' read -r -d $'\x1e' project resolved named named_project weight slug slug_from_text <<<"$out"
 }
 
 # add_row_type: the add's `type(area): title` on the first line or --title, parsed by the grammar's one home
 # before the lock (ar-5606), into cmd_add's ctype, carea, line and ctitle. Its title (the line itself when it is
-# untyped) is what land_step reads, and its type whether it stacks (add_stacks: a check phase does not, ar-8044).
+# untyped) is what admit.rs land_step reads, and its type whether it stacks (add_stacks: a check phase does not, ar-8044).
 add_row_type() {
   line="$(head -1 <<<"${title:-$text}")"
   ctype='' carea='' ok='' ctitle="$line"
@@ -431,33 +377,26 @@ add_row_type() {
   [ "$ok" = 1 ] || ctype='' carea='' ctitle="$line"
 }
 
-# add_admit: whether an add may be filed at all: its gates, its type and area, and who it is from.
+# add_admit: whether an add may be filed at all: its gates and who it is from. One store op decides
+# (src/queue/addsteps.rs admit): a --running record is already started, so an --after it names must have
+# closed ok or the add is refused (ar-3260); any other add, but dispatch's pull of a board row (promote judged
+# that row's gates clear the moment before), waits on its own after: items and hold tags in queued/, and a wait
+# on a board row or an outbox line (ar-9763), or an add no pull_ok signal lets in, is filed as its row gated
+# (add_board_hold), its board gates probed here, before the lock (ar-5606). A queue item's landing of its open PR
+# is work under way (under_way, admit.rs land_step), and its session adding without --from is from the item. The caller
+# (pull_ok, caller_pull, caller_item) is bash (lib/caller.sh), read here and passed in.
 add_admit() {
-  # An add still waiting on its own after: items or hold tags (hold_for) is queued holding on them: dispatch
-  # starts no held item (cmd_next), and admission counts none as able to start, so the item needs no board
-  # row to wait on (QUEUE.md "Admission"). A wait on a board row (--after <row-id>) or on an outbox line
-  # (--after outbox/<slug>, ar-9763) has no form on an item, so that add is filed as its row gated #after/<id>
-  # or #outbox/<slug> (add_board_hold). A --running record is already
-  # started, so it waits on nothing: an --after it names must already have closed ok, or the add is refused
-  # (ar-3260). Dispatch's pull of a board row (promote) judged that row's gates clear the moment before, so
-  # none is read twice.
-  if [ -n "$running" ] && [ -n "$after" ]; then
-    check_after "$after" "$slug"
-    start_gate "$slug" "$after" "" "start --running" "add it without --running, and it starts once that clears"
-  fi
-  # A queue item's landing of its open PR is work under way, not a new idea (land_step).
+  local out pulled=''
   under_way=''
-  [ -n "$running" ] || ! land_step "$ctitle" "$line" "$pr" || under_way=1
+  [ -z "$running" ] || [ -n "$after" ] || return 0   # a plain --running record: nothing to decide
   if [ -z "$running" ] && { ! caller_pull || [[ "$from" != board:* ]]; }; then
-    add_gates "$slug" "${after:-$(landing_after "$(caller_item)" "$text")}" "$tags"; after="$AFTER_ITEMS"
-    job_keep_gates "$mode" "$running" "$from" "$from_given"
-    # The board gates of an add that will be filed as its row are probed here, before the lock: pending_gates
-    # runs rbw/gh/pr probes, which must not stall every queue reader (ar-5606).
-    if [ -n "$AFTER_ROWS" ] || ! pull_ok "$running" "$from" "$from_given"; then board_gates "$slug" "$tags"; fi
+    ! pull_ok "$running" "$from" "$from_given" || pulled=1
   fi
-  # A queue item's session adding without --from is recorded as from the item (a --running record takes
-  # running_from instead).
-  [ -n "$running" ] || [ -n "$from_given" ] || [ -z "$(caller_item)" ] || from="item:$(caller_item)"
+  out="$(printf '%s' "$text" | hold_run add-admit --slug "$slug" --running "$running" --after "$after" --tags "$tags" \
+    --mode "$mode" --from "$from" --from-given "$from_given" --title "$ctitle" --line "$line" --pr "$pr" \
+    --caller-item "$(caller_item)" --pull "$(caller_pull && echo 1)" --pulled "$pulled" \
+    --rows-filed "${AQ_ROWS_FILED-}" --keep-after "${AQ_KEEP_AFTER-}" --own-pr-set "${OWN_PR_SET-}")" || exit 1
+  IFS=$'\x1f' read -r -d $'\x1e' from after under_way AFTER_ROWS ADD_HOLD GATES <<<"$out"
 }
 
 # add_hold: under the lock, the add checked again for a twin, held at a gate, and the item's state and session.
@@ -637,7 +576,7 @@ cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
   local running="" session="" task=() tag planf="" picked="" keep="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run="" story_why=""
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
-  local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT ctype carea parsed ok line ctitle
+  local text resolved window host named named_project slug_from_text GATES AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT ctype carea parsed ok line ctitle
   local why hold_title state now sid story sboard sprof srow linked_row linked overlap='' intake='' shape_sig=''
   caller_load   # once here: a $(caller_item) below runs in a subshell, which would derive it again
   add_parse_args "$@"
@@ -657,7 +596,7 @@ cmd_add() {
   add_resolve
   add_row_type
   # The gates and the add under way (add_admit, add_gates and gates_stack read them).
-  GATES='' AFTER_ITEMS='' AFTER_ROWS='' ADD_HOLD='' AQ_ADD_STACKS="$(add_stacks "$text" "$tags" "$ctype")" AQ_ADD_REPEAT="$repeat" AQ_ADD_PROJECT="$project"
+  GATES='' AFTER_ROWS='' ADD_HOLD='' AQ_ADD_STACKS="$(add_stacks "$text" "$tags" "$ctype")" AQ_ADD_REPEAT="$repeat" AQ_ADD_PROJECT="$project"
   add_admit
   add_hold
   add_takes
@@ -696,23 +635,14 @@ cmd_start() {
   start_at_add "$f" "$slug" "$(fm_get "$f" priority)"
 }
 
-# weight_of <project> <mode> <phases> -> sets WEIGHT, heavy or light, for an item added without
-# --weight. Heavy: a plan session (it holds the whole plan), an item that carries two or more
-# phases, or a checkout that is a Unity project (a session there runs an editor and pool gates),
-# which a listing asks once per project. Else light.
+# weight_of <project> <mode> <phases> -> sets WEIGHT, heavy or light, for a listed item with no weight line
+# (src/queue/addsteps.rs weight_of, which add_resolve's op asks too). The memo key holds only what the op
+# reads (two phases or more, not which), so a listing asks once per project and mode.
 weight_of() {
-  local words MEMO_V
+  local MEMO_V words
   read -ra words <<<"$3"
-  [ "$2" != job ] || { WEIGHT=light; return; } # no session: a job item holds no run unit
-  if [ "$2" = plan ] || [ "${#words[@]}" -ge 2 ]; then WEIGHT=heavy; return; fi
-  memo "unity:$1" unity_weight "$1"
+  memo "weight:$1:$2:$((${#words[@]} >= 2))" aq_store add-weight --map "$AQ_MAP" --project "$1" --mode "$2" --phases "$3"
   WEIGHT="$MEMO_V"
-}
-
-unity_weight() {
-  local dir
-  dir="$(project_repo_path "$1" 2>/dev/null)" || dir=""
-  if [ -n "$dir" ] && [ -f "$dir/ProjectSettings/ProjectVersion.txt" ]; then echo heavy; else echo light; fi
 }
 
 # own_plan_pointer <plan>: a session that queued a plan at another path than its own (one-shot step 1's
