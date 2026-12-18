@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions CI facts (lib/facts.sh, src/sessions/runs.rs, bucket.rs): main_state and the nightly red, the run ledger, a red gate line, the landing train,
+# fleet-sessions CI facts (lib/core.sh, src/sessions/runs.rs, health.rs, bucket.rs): main_state and the nightly red, the run ledger, a red gate line, the landing train,
 # the landing queue and the slot holder, each read as a wait or a red.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 65 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
@@ -107,11 +107,11 @@ load 'common'
   run main_state <<<'[{"workflowName":"Multi","workflowPath":"multi.yml","status":"completed","conclusion":"failure","headSha":"m1","createdAt":null}]'
   assert_output "$(printf 'Multi\tm1\t-\t-')"
   # NEGATIVE CONTROL: inside the window the same red reads red
-  MAIN_STALE_HOURS=200; source "$REPO_ROOT/.local/lib/main-state.sh"
+  MAIN_STALE_HOURS=200
   run main_state <<<"[$old,$(r Tests success g1 1)]"
   assert_output "$(printf 'HD\th1\t-\t-')"
   # a window that is not a number fails loudly, which main_health reads as UNKNOWN, never OK
-  MAIN_STALE_HOURS=x; source "$REPO_ROOT/.local/lib/main-state.sh"
+  MAIN_STALE_HOURS=x
   run main_state <<<"[$old]"
   assert_failure
 }
@@ -426,7 +426,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
   panel "$SANDBOX/wt"
   gh_script 'exit 1'; printf 'feat/x\t875\tMERGED\tPASS\t%s\n' "$red" > "$LEDGER_DIR/prs.tsv"
   printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-assess"; chmod +x "$SANDBOX/bin/fleet-assess"
-  # the open run is dated as r dates its runs, so MAIN_LIVE keeps every one of them
+  # the open run is dated as r dates its runs, so src/streaks.rs live keeps every one of them
   local at=2026-10-25T10:05:00Z open
   open="{\"workflowName\":\"Image\",\"workflowPath\":\"Image.yml\",\"status\":\"in_progress\",\"conclusion\":null,\"headSha\":\"n1\",\"createdAt\":\"$at\"}"
 
@@ -743,7 +743,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .ci <<<"$output")" = PASS ]
 
-  # only a gate workflow counts, and a stale run decides nothing, as in MAIN_STREAKS
+  # only a gate workflow counts, and a stale run decides nothing, as in src/streaks.rs
   ledger feat/x "[$(gate 'Multi (named)' completed failure "$oid" 4),$(gate 'Tests (affected)' completed stale "$oid" 5)]"
   open_pr PASS
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
@@ -800,7 +800,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
   local oid; oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
   export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
   su() { jq -c '. + {setupOnly: true}'; }
-  # gate_ci: a red dispatched gate that failed only in setup is not CI red, as MAIN_STREAKS passes over it
+  # gate_ci: a red dispatched gate that failed only in setup is not CI red, as src/streaks.rs passes over it
   ledger feat/x "[$(gate 'Tests (affected)' completed failure "$oid" 5 | su)]"
   open_pr PASS
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json

@@ -21,7 +21,7 @@ fn base_name(dir: &str) -> &str {
         .unwrap_or(dir)
 }
 
-/// The pass cache file of `dir`'s PRs (facts.sh prs_key): it names the forge remote as well as
+/// The pass cache file of `dir`'s PRs (lib/core.sh prs_key): it names the forge remote as well as
 /// origin, since clones of one origin URL may not land on one forge. None for no origin.
 pub fn prs_key(dir: &str, cache: &str) -> Option<String> {
     let slug = git::repo_slug(dir, cache)?;
@@ -202,7 +202,7 @@ struct GateRun {
 }
 
 /// The branch's runs gate_ci reads, newest first: FLEET_GATE_WORKFLOWS workflow_dispatch runs, not
-/// stamped setupOnly, still running or finished with a conclusion that decides (MAIN_STREAKS').
+/// stamped setupOnly, still running or finished with a conclusion that decides (src/streaks.rs).
 fn gate_runs(runs: &str, gates: &str) -> Vec<GateRun> {
     let re = (!gates.is_empty()).then(|| Ere::new(gates));
     let decides = Ere::new("^(success|failure|timed_out|startup_failure)$");
@@ -279,11 +279,11 @@ fn fold_gates(dir: &str, oid: &str, runs: &[GateRun]) -> Gates {
 /// passed read green while its gate was queued or red (#1175, #1180). Each FLEET_GATE_WORKFLOWS
 /// workflow's newest dispatched run on a commit the PR head holds (a reused slot branch's old runs
 /// are on commits it does not) counts as a check, by CI_JQ's order: running is PENDING, else a red is
-/// FAIL. A run decides by MAIN_STREAKS' conclusions, so a cancelled, skipped or stale one decides
+/// FAIL. A run decides by src/streaks.rs's conclusions, so a cancelled, skipped or stale one decides
 /// nothing, as gate-line.py passes over a cancelled one, and so does a red the ledger stamped
 /// setupOnly (a checkout fetch or runner hook failed, no test did: ar-8046). Whether an older gate
 /// still covers the head is Checks' call (gate-line.py), so an older green adds nothing. A workflow
-/// is its file (workflowPath), as in MAIN_STREAKS: its title follows run-name, so a newer green
+/// is its file (workflowPath), as in src/streaks.rs: its title follows run-name, so a newer green
 /// `Tests (all)` supersedes an older red `Tests (affected)` (ar-1094).
 ///
 /// Only a PASS or NONE can change, and a FAIL whose red `jobs` failed only in FLEET_GATE_LINE_STEPS,

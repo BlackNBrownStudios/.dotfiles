@@ -81,6 +81,12 @@
 //!     `off-default-checkouts -- PUB PRIV` (one path a line);
 //! - and the git facts that read no pass (gitfacts): `dirty-names -- K PATHS`, `merged-inpr --
 //!   STATE AHEAD BASED` (1 or 0) and `worker-clone -- DIR URL`.
+//! - The CI health reads (health): over run ledger rows on stdin `main-state --partial RE
+//!   --stale-hours H` and `pr-stuck --runs N --stale-hours H`; with every `PASS_FLAGS` flag plus
+//!   `--partial --stale-hours --deploy-probes RE --settle-min M --suspects-max N --pr-stuck-runs N`,
+//!   `main-health -- DIR` and `main-blame -- DIR PR` (exit 1 for none); with them plus `--edit-re
+//!   RE`, `activity -- STATUS JOB DOING DIR BRANCH HEAD NOW`; and `phases-word -- PLAN INPLAN DONE
+//!   TOTAL`, `own-slugs -- OWNER` (no newline).
 //!
 //! A transcript that is `-`, empty or unreadable reads no task and no wake.
 
@@ -97,6 +103,8 @@ use std::io::Write;
 use std::path::Path;
 
 pub use crate::call::EX_USAGE;
+
+mod health_cmd;
 
 /// The op found nothing to say: the bash function it replaced returned 1.
 const NO_ANSWER: i32 = 1; // mechanism: the exit code the replaced bash functions returned for "no answer"
@@ -191,6 +199,8 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         | "git-facts"
         | "worker-git-facts"
         | "off-default-checkouts" => gitfacts_op(c),
+        "main-state" | "pr-stuck" | "main-health" | "main-blame" | "activity" | "phases-word"
+        | "own-slugs" => health_cmd::op(c),
         op => Err(format!("no op {op}")),
     }
 }
@@ -622,7 +632,13 @@ const PASS_FLAGS: &[&str] = &[
 
 /// The pass a pass op reads, from its flags.
 fn pass_of(c: &Call) -> Result<Pass<'_>, String> {
-    only(c, PASS_FLAGS)?;
+    pass_with(c, &[])
+}
+
+/// The pass, for an op that also takes the `extra` flags.
+fn pass_with<'a>(c: &'a Call, extra: &[&str]) -> Result<Pass<'a>, String> {
+    let allowed: Vec<&str> = PASS_FLAGS.iter().chain(extra).copied().collect();
+    only(c, &allowed)?;
     Ok(Pass {
         cache: need(c, "--cache")?,
         main_cache: need(c, "--main-cache")?,

@@ -206,6 +206,11 @@ impl Ere {
         })
     }
 
+    /// The pattern compiled: `is_match` reads a refused one as matching nothing.
+    pub fn ok(&self) -> bool {
+        self.0.is_some()
+    }
+
     pub fn is_match(&self, text: &str) -> bool {
         let (Some(re), Ok(c)) = (self.0.as_ref(), CString::new(text)) else {
             return false;
