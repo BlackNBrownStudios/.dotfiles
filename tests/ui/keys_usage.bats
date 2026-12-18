@@ -55,7 +55,7 @@ attach() {
   tmux -L "$OUT" -f /dev/null new-session -d -s o -x 130 -y 45 "TMUX= tmux -L $SRV attach -t s"
   wait_until '[ -n "$(tmux -L "$SRV" list-clients)" ]'
 }
-lines() { wc -l < "$LOG" 2>/dev/null || echo 0; }
+lines() { wc -l 2>/dev/null < "$LOG" || echo 0; }
 press() { local n; n="$(lines)"; tmux -L "$OUT" send-keys -t o "$@"; wait_until "[ \"\$(lines)\" -gt $n ]"; }
 
 @test "wrap-tmux wraps every counted bind once and keeps every note" {

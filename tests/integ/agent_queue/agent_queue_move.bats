@@ -19,8 +19,8 @@ load 'common'
   run "$AQ" return gt --why "back to the board"
   assert_success
   # The met at:11:00 stays behind; the live after: names its row; the follower waits on the returned row.
-  assert_called "ptask game --agent tag --add after/gm-9 --add rbw/infra/y --add at/1300 --add ask/a1/a gm-7"
-  assert_called "ptask game --agent tag --add after/gm-7 gm-8"
+  assert_called "ptask game --owner agent tag --add after/gm-9 --add rbw/infra/y --add at/1300 --add ask/a1/a gm-7"
+  assert_called "ptask game --owner agent tag --add after/gm-7 gm-8"
   # The gates go on while the row is still started.
   [ "$(grep -n 'tag --add after/gm-9' "$NOTES_FIXTURE/calls.log" | cut -d: -f1)" -lt "$(grep -n 'unstart gm-7' "$NOTES_FIXTURE/calls.log" | cut -d: -f1)" ]
   # An after: on an item with no row has no board form: the return is refused and nothing closes.
@@ -35,7 +35,7 @@ load 'common'
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" return norow --why "back"
   assert_success
-  assert_called "ptask game --agent unstart gm-6"
+  assert_called "ptask game --owner agent unstart gm-6"
   [ -z "$(grep "tag .*gm-6" "$NOTES_FIXTURE/calls.log")" ]
   # --drop closes the rows, so it writes no gate.
   : > "$NOTES_FIXTURE/calls.log"
@@ -75,7 +75,7 @@ load 'common'
   run "$AQ" return own --why "back"
   assert_success
   assert_output --partial "dropped pr:Org/game#5"
-  assert_called "ptask game --agent tag --add pr/Org/game/6 gm-3"
+  assert_called "ptask game --owner agent tag --add pr/Org/game/6 gm-3"
   refute grep -q 'pr/Org/game/5' "$NOTES_FIXTURE/calls.log"
 }
 
@@ -87,7 +87,7 @@ load 'common'
   chmod +x "$SANDBOX/bin/notes"
   run "$AQ" return gx --why "back"
   assert_failure
-  assert_output --partial "did not take its gates, so it stays started: notes ptask game --agent tag --add rbw/infra/y gm-4"
+  assert_output --partial "did not take its gates, so it stays started: notes ptask game --owner agent tag --add rbw/infra/y gm-4"
   refute grep -q 'unstart gm-4' "$NOTES_FIXTURE/calls.log"
 }
 
@@ -115,14 +115,14 @@ load 'common'
   refute grep -qE ' (tag|unstart) ' "$NOTES_FIXTURE/calls.log"
   AGENT_QUEUE_ITEM=blk run "$AQ" return blk --why "blocked: waits on p1" --gate '#ask/p1'
   assert_success
-  assert_called "ptask game --agent tag --add ask/p1 gm-7"
+  assert_called "ptask game --owner agent tag --add ask/p1 gm-7"
   [ "$(grep -n 'tag --add ask/p1' "$NOTES_FIXTURE/calls.log" | cut -d: -f1)" -lt "$(grep -n 'unstart gm-7' "$NOTES_FIXTURE/calls.log" | cut -d: -f1)" ]
   # NEGATIVE CONTROL: another caller's plain return (reap, the human) needs no gate.
   "$AQ" add --project game --running --from shepherd --slug other "other work" >/dev/null
   "$AQ" set other row=game:gm-8 >/dev/null
   AGENT_QUEUE_ITEM=blk run "$AQ" return other --why "back"
   assert_success
-  assert_called "ptask game --agent unstart gm-8"
+  assert_called "ptask game --owner agent unstart gm-8"
   # A gate needs a row to carry it, and --drop writes none.
   "$AQ" add --project game --running --from shepherd --slug norow "no row" >/dev/null
   run "$AQ" return norow --why "back" --gate ask/p1
@@ -155,8 +155,8 @@ load 'common'
   waiting BLK
   AGENT_QUEUE_ITEM=blk run "$AQ" return blk --why "blocked: waits on its follow-up" --gate outbox/blk
   assert_success
-  assert_called "ptask game --agent tag --add outbox/blk gm-7"
-  assert_called "ptask game --agent unstart gm-7"
+  assert_called "ptask game --owner agent tag --add outbox/blk gm-7"
+  assert_called "ptask game --owner agent unstart gm-7"
   run "$AQ" gate --json outbox/blk
   assert_failure 3; assert_output --partial '"state":"pending"'
   # Triage files one line as gm-9 while another from blk still waits: the row waits on gm-9 beside the gate.
@@ -164,14 +164,14 @@ load 'common'
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" outbox-filed blk game:gm-9 profile=p
   assert_success; assert_output "game:gm-7 after/gm-9"
-  assert_called "--profile p ptask game --agent tag --add after/gm-9 gm-7"
+  assert_called "--profile p ptask game --owner agent tag --add after/gm-9 gm-7"
   refute grep -q 'remove outbox/blk' "$NOTES_FIXTURE/calls.log"
   # The last line filed: the gate is swapped. The row itself is never gated on itself.
   printf '{"inbox":{"lines":[]},"rows":[{"project":"game","lane":"agent","id":"gm-7","state":"open","profile":"p","tags_cased":["outbox/blk"]}]}' > "$NOTES_FIXTURE/board.json"
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" outbox-filed blk game:gm-9 profile=p
   assert_success; assert_output "game:gm-7 after/gm-9"
-  assert_called "--profile p ptask game --agent tag --add after/gm-9 --remove outbox/blk gm-7"
+  assert_called "--profile p ptask game --owner agent tag --add after/gm-9 --remove outbox/blk gm-7"
   run "$AQ" outbox-filed blk game:gm-7
   assert_success; assert_output ""
   # A #from tag that ends a sentence still names its writer.
@@ -285,7 +285,7 @@ load 'common'
   # No board gate, and the model is not charged a redo.
   assert_not_called "tag --add hold/"
   # Its row goes back to Next up: the move runs in a subshell, and its mark still reaches the row.
-  assert_called "ptask game --agent start gm-4"
+  assert_called "ptask game --owner agent start gm-4"
   run grep '^model-lane' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
@@ -302,7 +302,7 @@ load 'common'
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" requeue hand --hold mac-desktop
   assert_success
-  assert_not_called "ptask level --agent add"
+  assert_not_called "ptask level --owner agent add"
   f="$(item queued hand)"
   [ -n "$f" ] || fail "hand is not queued"
   [ "$(field "$f" tags)" = hold:mac-desktop ]
@@ -398,7 +398,7 @@ load 'common'
   [ "$(field "$(item queued legal)" tags)" = "hold:mac-desktop desk:auth" ]
 }
 
-# ar-7309: a wait on the human is no queue hold; reap returns the item to its row behind the ask (ask_home).
+# ar-7309: a wait on the human is no requeue; reap holds the item on the ask (ask_home: its row, else queued/ on an ask: tag).
 @test "requeue --ask is gone: it prints usage and leaves the item running" {
   "$AQ" add --project game --running --slug codexrun "pick a palette" >/dev/null
   "$AQ" set codexrun row=game:gm-9 >/dev/null
@@ -429,7 +429,7 @@ load 'common'
   [ "$(field "$f" session)" = "lab:game-agent-1" ] || fail "session: was lost"
   [ "$(field "$f" sessions)" = e4347d61 ] || fail "sessions: was lost"
   [ "$(field "$f" note)" = "reopened from done (failed: session lab:game-agent-1 ended before it closed the item): reap read live e4347d61 as gone" ] || fail "note: $(field "$f" note)"
-  # A human-lane row, so no --agent: started again on its own board, and marked running.
+  # A human-lane row, so no --owner agent: started again on its own board, and marked running.
   run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output "notes --profile bnb ptask game start gm-7
 notes --profile bnb ptask game run gm-7"
@@ -441,8 +441,8 @@ notes --profile bnb ptask game run gm-7"
   "$AQ" reopen cut --to waiting >/dev/null
   [ -n "$(field "$(item waiting cut)" waiting)" ] || fail "--to waiting did not stamp waiting:"
   run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
-  assert_output "notes ptask game --agent start gm-7
-notes ptask game --agent run gm-7"
+  assert_output "notes ptask game --owner agent start gm-7
+notes ptask game --owner agent run gm-7"
   # A row that will not start again fails the reopen, after the item is back.
   "$AQ" move cut done --status failed >/dev/null
   printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/notes"
@@ -509,8 +509,8 @@ STUB
   [ "$(field "$f" sessions)" = c7cdc5f5 ] || fail "sessions: was lost"
   [[ "$(field "$f" note)" == "reopened from done (returned"*"): agent-land #3361 lands it" ]] || fail "note: $(field "$f" note)"
   run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
-  assert_output "notes ptask game --agent start gm-8
-notes ptask game --agent run gm-8"
+  assert_output "notes ptask game --owner agent start gm-8
+notes ptask game --owner agent run gm-8"
 }
 
 # ar-1031: agent-land closed shape-city-steam-console and its row on dotfiles-private#652, a side PR.
@@ -534,9 +534,9 @@ notes ptask game --agent run gm-8"
   [ -z "$(field "$f" closing_pr)" ] || fail "closing_pr: survived"
   [ "$(field "$f" note)" = "reopened from done (ok, unlanded O/Tools#652): a skill fix, not the store page" ] || fail "note: $(field "$f" note)"
   run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
-  assert_output "notes --profile bnb ptask game --agent reopen gm-9 --why closed on O/Tools#652, not its work: a skill fix, not the store page
-notes --profile bnb ptask game --agent start gm-9
-notes --profile bnb ptask game --agent run gm-9"
+  assert_output "notes --profile bnb ptask game --owner agent reopen gm-9 --why closed on O/Tools#652, not its work: a skill fix, not the store page
+notes --profile bnb ptask game --owner agent start gm-9
+notes --profile bnb ptask game --owner agent run gm-9"
   # A failed close takes no --unland: nothing landed to take off.
   "$AQ" move store done --status failed >/dev/null
   run "$AQ" reopen store --unland o/game#5

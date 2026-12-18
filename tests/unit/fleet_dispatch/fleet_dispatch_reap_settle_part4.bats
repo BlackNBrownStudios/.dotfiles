@@ -23,21 +23,6 @@ load 'common'
 }
 
 
-@test "reap moves nothing when it cannot read the sessions or the asks" {
-  project game beta "$SANDBOX/repos/game"
-  started_item p lab:game-agent-1 '' '' human waiting
-  printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  stub agent-panel 'exit 1'
-  stub agent-ask 'exit 0'
-  run cmd_reap
-  [ -n "$(qitem waiting p)" ] || fail "moved an item on an unreadable agent-panel"
-  stub agent-panel 'echo "{\"target\":\"lab/game-agent-1:1\",\"status\":\"busy\"}"'
-  stub agent-ask 'exit 1'
-  run cmd_reap
-  [ -n "$(qitem waiting p)" ] || fail "moved an item on an unreadable agent-ask"
-}
-
-
 @test "reap reads the server from the item: a live session on default is kept, one gone from it is settled" {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash' '- [/] fix crash'

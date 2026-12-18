@@ -14,13 +14,13 @@ taken_board() {
   : > "$NOTES_FIXTURE/calls.log"
 }
 
-@test "add --takes records the rows as <board>:<id> and starts each on its own lane: the human sheet takes no --agent" {
+@test "add --takes records the rows as <board>:<id> and starts each on its own lane: the human sheet takes no --owner agent" {
   taken_board
   run "$AQ" add --running --project arena --session hub:arena-agent-1 --slug works-two --takes ar-5324,ar-5325 "Work two rows"
   assert_success
   [ "$(field "$(item running works-two)" takes)" = "arena:ar-5324 arena:ar-5325" ]
   grep -qxF 'notes --profile bnb ptask arena run ar-5324' "$NOTES_FIXTURE/calls.log" || fail "human row not marked on its sheet: $(cat "$NOTES_FIXTURE/calls.log")"
-  grep -qxF 'notes --profile bnb ptask arena --agent run ar-5325' "$NOTES_FIXTURE/calls.log" || fail "agent row not marked on the agent lane"
+  grep -qxF 'notes --profile bnb ptask arena --owner agent run ar-5325' "$NOTES_FIXTURE/calls.log" || fail "agent row not marked on the agent lane"
 }
 
 @test "add --takes refuses a row no board holds open, and writes nothing" {
@@ -91,7 +91,7 @@ taken_board() {
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" return queued-two --why "test" --drop
   grep -qxF 'notes --profile bnb ptask arena unstart ar-5324' "$NOTES_FIXTURE/calls.log" || fail "human row not un-started: $output $(cat "$NOTES_FIXTURE/calls.log")"
-  grep -qxF 'notes --profile bnb ptask arena --agent unstart ar-5325' "$NOTES_FIXTURE/calls.log" || fail "agent row not un-started"
+  grep -qxF 'notes --profile bnb ptask arena --owner agent unstart ar-5325' "$NOTES_FIXTURE/calls.log" || fail "agent row not un-started"
   ! grep -q ' drop ' "$NOTES_FIXTURE/calls.log" || fail "a taken row was dropped"
 }
 
@@ -101,7 +101,7 @@ taken_board() {
   assert_success
   assert_output --partial "task names open row ar-5324; pass --takes ar-5324 if this work closes it"
   # NEGATIVE CONTROL: no --takes, so the row was never marked, and a linked row or a closed one draws no warning.
-  ! grep -qE 'ptask arena( --agent)? (run|start|unstart) ar-5324' "$NOTES_FIXTURE/calls.log" || fail "an unlinked row was marked: $(cat "$NOTES_FIXTURE/calls.log")"
+  ! grep -qE 'ptask arena( --owner agent)? (run|start|unstart) ar-5324' "$NOTES_FIXTURE/calls.log" || fail "an unlinked row was marked: $(cat "$NOTES_FIXTURE/calls.log")"
   run "$AQ" add --running --project arena --session hub:arena-agent-2 --slug linked --takes ar-5324 "Fix the thing ar-5324 asked about, not ar-5326"
   assert_success
   refute_output --partial "task names open row"
@@ -123,7 +123,7 @@ taken_board() {
   # NEGATIVE CONTROL: a closed row and one already started take nothing.
   [ -z "$(field "$(item queued tk-p3)" takes)" ]
   # A queued phase starts nothing: its extra rows stay open and gated until the phase runs.
-  ! grep -qE 'ptask level( --agent)? (run|start) lv-4' "$NOTES_FIXTURE/calls.log" || fail "a queued phase started its taken row: $(cat "$NOTES_FIXTURE/calls.log")"
+  ! grep -qE 'ptask level( --owner agent)? (run|start) lv-4' "$NOTES_FIXTURE/calls.log" || fail "a queued phase started its taken row: $(cat "$NOTES_FIXTURE/calls.log")"
 }
 
 @test "agent-land closes an item's takes: from the item, never from the plan line (item_taken_rows)" {
@@ -145,7 +145,7 @@ taken_board() {
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" link lander arena:ar-5325 profile=bnb >/dev/null
   # link marks the row taken by the item's state, so the board no longer reads it free.
-  grep -qxF 'notes --profile bnb ptask arena --agent run ar-5325' "$NOTES_FIXTURE/calls.log" || fail "linked row not marked: $(cat "$NOTES_FIXTURE/calls.log")"
+  grep -qxF 'notes --profile bnb ptask arena --owner agent run ar-5325' "$NOTES_FIXTURE/calls.log" || fail "linked row not marked: $(cat "$NOTES_FIXTURE/calls.log")"
   run "$AQ" add --project arena --from board:arena:ar-5325 --slug ar-5325 "fix(x): the row's own work"
   assert_failure 8
   assert_output --partial "row ar-5325: lander already works that row; its landing closes it"

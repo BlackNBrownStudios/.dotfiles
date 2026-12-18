@@ -18,9 +18,11 @@ matches a path sets that path's cap.
 
 Copy: only in a repo whose <base> has COPY_CONF, and over the code files of <head> (the same three
 languages, .bats left out). Prints `path:line copy <what>, also <path>:<line>` for each copy the
-change adds of code that already exists: a function name it defines that another file of its language defines; an
+change adds of code that already exists: a function name it defines that another file of its language defines (in Rust,
+where namesakes in two modules mostly do other jobs, only one whose body is 85% alike, the stock's rule, and
+that was not already that alike at <base>); an
 UPPER_CASE constant it assigns that another file assigns the same value; a run of `block-lines`
-significant lines it adds that exist elsewhere (blank, comment, import and keyword-only lines do
+significant lines it adds whole that stands elsewhere, or adds part of that stands in another file the change leaves that run alone in (an edit made alike in two files that shared a block adds no copy; blank, comment, import and keyword-only lines do
 not count; a constant a changed file stops defining was moved, and the constants in the `# >>> tool libs` block each tool entry carries are no copy; a Rust file stops at its `#[cfg(test)]` module, and a `tests.rs` or `tests/` file is that module split out, never indexed, a crate's `tests/` dir aside). The conf is read at <base>, so a change cannot loosen its own check. --conf reads it from a file instead, to tune a repo's conf against its
 history before it has one; CI and pre-push never pass it.
 
@@ -105,6 +107,7 @@ import os
 import re
 import subprocess
 import sys
+from difflib import SequenceMatcher
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'lib'))
 from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
@@ -120,6 +123,7 @@ MAX_BLOB = 1 << 20
 
 # Shell: "name() {", "function name {" or "function name() {", the brace on the line or the next.
 SH_DEF = re.compile(r'^(\s*)(?:function\s+([A-Za-z_][\w:.-]*)\s*(?:\(\))?|([A-Za-z_][\w:.-]*)\s*\(\))\s*(\{.*)?$')
+RS_FN_NAME = re.compile(r'\bfn\s+(\w+)')
 RS_DEF = re.compile(r'^(\s*)(?:pub(?:\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern\s+"[^"]*")\s+)*fn\s+(\w+)')
 
 # A constant: an UPPER_CASE name assigned at the top of a file.
@@ -499,9 +503,10 @@ def ignored(name, conf):
 
 
 def top_defs(path, text):
-    """name -> first line, for the functions a copy check compares (py_funcs/indent_funcs `top`).
+    """name -> first line, for the functions a copy check compares by name (py_funcs/indent_funcs `top`).
     Python and shell only: a Rust fn lives in a module's namespace, and 72 of 80 name hits over 200
-    merged PRs were Rust namesakes (`read`, `page`, `parse`) doing other jobs."""
+    merged PRs were Rust namesakes (`read`, `page`, `parse`) doing other jobs, so Rust goes by body
+    (rust_copies)."""
     out = {}
     if kind(path, text) == 'rs':
         return out
@@ -622,6 +627,35 @@ def func_copies(files, tree, moved, base, cwd, conf):
                           if p != path and lg == lang and name in t and name in (defs := defs_of(p, t))), None)
             if other:
                 hits.append(('Dup', name, f'{path}:{line} copy function {name}, also {other[0]}:{other[1]}'))
+    return hits + rust_copies(files, tree, moved, base, cwd, conf)
+
+
+def rust_copies(files, tree, moved, base, cwd, conf):
+    """A top Rust fn the change adds or edits whose body is alike (`alike`) to a namesake's in another .rs
+    file at <head>, and was not that alike at <base>: the stock's function rule, held per change."""
+    hits = []
+    if not any(tree.get(path, ('',))[0] == 'rs' for _, path in files):
+        return hits
+    bodies_of = cached(lambda p, t: top_bodies(p, 'rs', t, conf))
+    defined_in = {}  # fn name -> .rs paths whose text has `fn <name>`: one scan per file, not one per name
+    for p, (lg, t) in sorted(tree.items()):
+        if lg == 'rs':
+            for n in set(RS_FN_NAME.findall(t)):
+                defined_in.setdefault(n, []).append(p)
+    for was_path, path in files:
+        if path not in tree or tree[path][0] != 'rs':
+            continue
+        was = blob(base, was_path, cwd)
+        old = top_bodies(was_path, 'rs', was, conf) if kind(was_path, was) == 'rs' else {}
+        for name, (line, body) in sorted(top_bodies(path, 'rs', tree[path][1], conf).items(), key=lambda kv: kv[1][0]):
+            prev = old.get(name, (None, None))[1]
+            if name in moved or prev == body:
+                continue
+            other = next(((p, o[0]) for p in defined_in.get(name, ())
+                          if p != path and (o := bodies_of(p, tree[p][1]).get(name))
+                          and alike(body, o[1]) and not (prev and alike(prev, o[1]))), None)
+            if other:
+                hits.append(('Dup', name, f'{path}:{line} copy function {name}, also {other[0]}:{other[1]}'))
     return hits
 
 
@@ -650,13 +684,14 @@ def block_windows(sig, n):
 
 
 def block_copies(files, tree, added, base, cwd, conf):
-    """A run of `block-lines` significant lines, every one added by the change, that also stands
-    anywhere else at <head> (another file, or another place in this one). A run that stands in the
+    """A run of `block-lines` significant lines the change adds whole that also stands anywhere else at
+    <head>, or adds part of that stands in another file where the change adds no line to it (the same
+    edit to a block two files shared keeps one copy, it adds none). A run that stands in the
     files the change touches no more often than at <base> was moved or re-indented there, so it adds
     no copy: a file split in two, its own repeated block now in the new file, adds none, and a block
     that already stood in a file the change leaves alone stood there before too."""
     n = conf['block']
-    news = {}  # path -> (significant lines, [(start index, window)] the change adds)
+    news = {}  # path -> (significant lines, [(start index, window, moved, every line added)] per window it adds a line to)
     before, now = {}, {}  # window -> times it stands in the files the change touches, at base and at head
     for was_path, path in files:
         was = blob(base, was_path, cwd)
@@ -669,26 +704,32 @@ def block_copies(files, tree, added, base, cwd, conf):
         if not added.get(path):
             continue
         sig, adds = significant(*tree[path]), added[path]
-        news[path] = (sig, [(i, w, now[w] <= before.get(w, 0)) for i, w in block_windows(sig, n)
-                            if all(sig[j][0] in adds for j in range(i, i + n))])
-    wanted = {w for _, starts in news.values() for _, w, _ in starts}
+        flags = [ln in adds for ln, _ in sig]
+        news[path] = (sig, [(i, w, now[w] <= before.get(w, 0), all(flags[i:i + n]))
+                            for i, w in block_windows(sig, n) if any(flags[i:i + n])])
+    wanted = {w for _, starts in news.values() for _, w, _, _ in starts}
     if not wanted:
         return []
-    index = {}  # window -> [(path, first line, last line)]
+    keys = {max((t for s in w for t in s.split()), key=len) for w in wanted}  # a file without a window's longest word lacks the window
+    index = {}  # window -> [(path, first line, last line, the change adds a line to it)]
     for p, (lang, text) in tree.items():
+        if p not in news and keys.isdisjoint(text.split()):
+            continue
         sig = news[p][0] if p in news else significant(lang, text)
+        edited = {i for i, *_ in news[p][1]} if p in news else set()
         for i, w in block_windows(sig, n):
             if w in wanted:
-                index.setdefault(w, []).append((p, sig[i][0], sig[i + n - 1][0]))
+                index.setdefault(w, []).append((p, sig[i][0], sig[i + n - 1][0], i in edited))
     hits = []
     for path in sorted(news):
         sig, starts = news[path]
         run_start = prev = match = None
-        for i, w, moved in starts + [(None, None, None)]:
+        for i, w, moved, whole in starts + [(None, None, None, None)]:
             m = None
             if i is not None and not moved:
                 first, last = sig[i][0], sig[i + n - 1][0]
-                m = next(((p, a) for p, a, b in sorted(index[w]) if p != path or b < first or a > last), None)
+                m = next(((p, a) for p, a, b, ed in sorted(index[w])
+                          if ((p != path or b < first or a > last) if whole else (p != path and not ed))), None)
             if m and run_start is not None and i == prev + 1:
                 prev = i
                 continue
@@ -1107,31 +1148,41 @@ def stock_body(lang, text, line, length):
     return out
 
 
+def top_bodies(path, lang, text, conf):
+    """name -> (first line, body text cut to STOCK_CHARS) per top function whose first definition in the file
+    has a body (stock_body) of 2+ lines, conf names left out: the sites the stock and rust_copies compare."""
+    out, seen = {}, set()
+    for name, line, length, top in (indent_funcs(text, TS_DEF, 'x') if lang == 'x' else funcs(path, text)):
+        if not top or name in seen or ignored(name, conf):
+            continue
+        seen.add(name)
+        body = stock_body(lang, text, line, length)
+        if len(body) >= 2:
+            out[name] = (line, '\n'.join(body)[:STOCK_CHARS])
+    return out
+
+
+def alike(a, b):
+    """Whether two bodies are STOCK_SIM alike (difflib ratio, its two cheap upper bounds first)."""
+    sm = SequenceMatcher(None, a, b, autojunk=False)
+    return sm.real_quick_ratio() >= STOCK_SIM and sm.quick_ratio() >= STOCK_SIM and sm.ratio() >= STOCK_SIM
+
+
 def function_stock(tree, conf):
     """(names with a copy, sites to remove so one is left): per (language, name) defined in 2+ files,
-    the sites whose body (2+ lines) is STOCK_SIM alike to an earlier one."""
-    from difflib import SequenceMatcher
+    the sites whose body (2+ lines) is alike to an earlier one."""
     groups = {}
     for path, (lang, text) in sorted(tree.items()):
         if lang == 'x' and not path.endswith(('.ts', '.tsx', '.js', '.mjs')):
             continue
-        by_name = {}
-        for name, line, length, top in (indent_funcs(text, TS_DEF, 'x') if lang == 'x' else funcs(path, text)):
-            if top and not ignored(name, conf):
-                by_name.setdefault(name, (line, length))
-        for name, (line, length) in by_name.items():
-            body = stock_body(lang, text, line, length)
-            groups.setdefault((lang, name), []).append((len(body), '\n'.join(body)[:STOCK_CHARS]))
+        for name, (_, body) in top_bodies(path, lang, text, conf).items():
+            groups.setdefault((lang, name), []).append(body)
     names = extra = 0
     for sites in groups.values():
-        sites = [b for n, b in sites if n >= 2]
         reps, was = [], extra
         for b in sites:
-            for r in reps:
-                sm = SequenceMatcher(None, r, b, autojunk=False)
-                if sm.real_quick_ratio() >= STOCK_SIM and sm.quick_ratio() >= STOCK_SIM and sm.ratio() >= STOCK_SIM:
-                    extra += 1
-                    break
+            if any(alike(r, b) for r in reps):
+                extra += 1
             else:
                 reps.append(b)
         names += extra > was

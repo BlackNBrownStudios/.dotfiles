@@ -225,7 +225,7 @@ struct AddRow {
     writer: project_tasks::Writer,
 }
 
-fn add_row(add: &PtaskCmd) -> Result<Option<AddRow>> {
+fn add_row(add: &PtaskCmd, owner: Option<Lane>) -> Result<Option<AddRow>> {
     let PtaskCmd::Add {
         to,
         detail,
@@ -235,14 +235,13 @@ fn add_row(add: &PtaskCmd) -> Result<Option<AddRow>> {
         key,
         cause,
         pr,
-        owner,
         text,
     } = add
     else {
         return Ok(None);
     };
     Ok(Some(AddRow {
-        text: crate::agent_sheet::with_owner(&reasons::add_text(text, why.as_deref())?, *owner)?,
+        text: crate::agent_sheet::with_owner(&reasons::add_text(text, why.as_deref())?, owner)?,
         detail: detail.clone(),
         to: to.clone(),
         want: want.clone(),
@@ -260,9 +259,10 @@ pub(super) fn ptask_add(
     log: &Logger,
     name: &str,
     lane: Lane,
+    owner: Option<Lane>,
     add: PtaskCmd,
 ) -> Result<i32> {
-    let r = add_row(&add)?.expect("ptask_add takes the add verb only");
+    let r = add_row(&add, owner)?.expect("ptask_add takes the add verb only");
     let (to, want) = (r.to.as_deref(), r.want.as_deref());
     project_tasks::add(
         prof, log, name, &r.text, &r.detail, to, want, lane, &r.writer,
@@ -276,9 +276,15 @@ pub(super) fn ptask_decision(
     log: &Logger,
     name: &str,
     lane: Lane,
+    owner: Option<Lane>,
     sub: &Option<PtaskCmd>,
 ) -> Result<Option<i32>> {
-    let Some(r) = sub.as_ref().map(add_row).transpose()?.flatten() else {
+    let Some(r) = sub
+        .as_ref()
+        .map(|s| add_row(s, owner))
+        .transpose()?
+        .flatten()
+    else {
         return Ok(None);
     };
     let (to, want) = (r.to.as_deref(), r.want.as_deref());

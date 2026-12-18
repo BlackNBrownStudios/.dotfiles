@@ -83,7 +83,7 @@ owners_all() {
     chmod +x "$HOME/.local/bin/$name"
   done
   # The tracked links into the fleet crate's build: fronts whose --version passes.
-  for name in agent-queue claude-acct agent-ask fleet-bench fleet-sessions fleet-forge; do
+  for name in agent-queue claude-acct agent-ask fleet-bench fleet-sessions fleet-forge fleet-shepherd; do
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done
@@ -353,21 +353,35 @@ dot_origin() {
   assert_output --partial "agent-web's unit and env file are not stowed"
 }
 
-# homes_with_peer <ssh stderr> -> a roster of this node, the lease home node2 and the worker node3, and an
-# ssh that fails with that line.
+# homes_with_peer <ssh stderr> -> a roster of this node, the lease home node2 that takes no sessions (as ctl-hel1),
+# the placed worker node3 and the worker node4 placed nowhere, and an ssh that fails with that line.
 homes_with_peer() {
-  printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        node1:\n          ansible_host: 192.0.2.5\n        node2:\n          ansible_host: 192.0.2.6\n        node3:\n          ansible_host: 192.0.2.7\n' >"$FLEET_INVENTORY"
+  printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        node1:\n          ansible_host: 192.0.2.5\n        node2:\n          ansible_host: 192.0.2.6\n          fleet_place: false\n        node3:\n          ansible_host: 192.0.2.7\n        node4:\n          ansible_host: 192.0.2.8\n          fleet_place: false\n' >"$FLEET_INVENTORY"
   printf 'node1\nnode2\n' >"$SANDBOX/homes"
   printf '#!/bin/sh\necho "$*" >>"%s/ssh.log"\necho "%s" >&2\nexit 255\n' "$SANDBOX" "$1" >"$SANDBOX/bin/ssh"
   chmod +x "$SANDBOX/bin/ssh"
 }
 
-@test "a lease home that refuses this node's ssh login is named, and a worker that refuses is not" {
+@test "a lease home or a placed worker that refuses this node's ssh login is named, and a worker placed nowhere is not dialed" {
   lease_ready_all
   homes_with_peer 'kblack0610@host: Permission denied (publickey,password).'
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/ssh-add" && chmod +x "$SANDBOX/bin/ssh-add"
   run "$FLEET_NODE" ready
   assert_failure 1
-  assert_output "node2 refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra), so its sessions go uncounted here"
+  assert_output "node2 refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra), so its sessions go uncounted here
+node3 refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra), so holding the lease this machine places nothing there and counts none of its sessions"
+  run grep -c '192.0.2.8' "$SANDBOX/ssh.log"
+  assert_output 0
+}
+
+@test "a placed worker whose roster address does not resolve on this home is named (ctl-hel1 and pc-home-cachy-main.lan, 2026-12-17)" {
+  lease_ready_all
+  homes_with_peer 'ssh: Could not resolve hostname pc-home-cachy-main.lan: Name or service not known'
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_line "node3's roster address does not resolve on this machine (give it one every lease home resolves, its tailnet name: home-config fleet_ssh_host), so holding the lease this machine places nothing there and counts none of its sessions"
+  assert_line --partial "node2's roster address does not resolve on this machine"
+  refute_output --partial node4
 }
 
 @test "a lease home whose host key this node does not know is named" {
@@ -378,13 +392,16 @@ homes_with_peer() {
   assert_output --partial "node2's ssh host key is not the one this machine knows"
 }
 
-@test "a lease home that is down, or a local ssh fault, is no need of this node's (the negative control)" {
+@test "a lease home or placed worker that is down, or a local ssh fault, is no need of this node's (the negative control)" {
   lease_ready_all
   homes_with_peer 'open ~/.ssh/config: Permission denied; connect to host 192.0.2.6 port 22: Connection timed out'
   run "$FLEET_NODE" ready
   assert_success
   assert_output ''
   run grep -c '192.0.2.6' "$SANDBOX/ssh.log"
+  assert_output 1
+  # The placed worker was dialed too, and its timeout is no need either: every home sees a down worker alike.
+  run grep -c '192.0.2.7' "$SANDBOX/ssh.log"
   assert_output 1
 }
 
@@ -620,7 +637,7 @@ stub_store_sync() {
   peer_record hp false false 100 'notes is not installed'
   run "$FLEET_NODE" peers --homes
   assert_success
-  assert_output $'node1: lease-ready\nrazer: lease-ready'
+  assert_output $'OK  node1: lease-ready\nOK  razer: lease-ready'
 }
 
 @test "peers --homes trips on a home that lacks a need, naming every one, or that never published (the negative control)" {
@@ -628,8 +645,8 @@ stub_store_sync() {
   peer_record razer true false 100 '/k/litellm.key is missing or empty: model-lane' 'forgejo-token finds no Forgejo token'
   run "$FLEET_NODE" peers --homes
   assert_failure 1
-  assert_line 'node1: has published no lease readiness (fleet-node publish there)'
-  assert_line 'razer: not ready: /k/litellm.key is missing or empty: model-lane (+1 more)'
+  assert_line 'RED node1: has published no lease readiness (fleet-node publish there)'
+  assert_line 'RED razer: not ready: /k/litellm.key is missing or empty: model-lane (+1 more)'
   assert_line '  forgejo-token finds no Forgejo token'
   run "$FLEET_NODE" peers --homes --names
   assert_failure 2
@@ -660,18 +677,18 @@ oom_record() {
   # razer on 2026-12-17: one kill, then the leak's fix merged; resolve set the watermark after the kill.
   SENTINEL_SINCE=$((kill + 60)) run "$FLEET_NODE" peers --homes
   assert_success
-  assert_output $'node1: lease-ready\nrazer: lease-ready'
+  assert_output $'OK  node1: lease-ready\nOK  razer: lease-ready'
   # The negative control: no watermark, one that is no epoch, or a kill after the fix still trips.
   for since in '' 0 yesterday $((kill - 60)); do
     SENTINEL_SINCE=$since run "$FLEET_NODE" peers --homes
     assert_failure 1
-    assert_line "razer: not ready: $oom"
+    assert_line "RED razer: not ready: $oom"
   done
   # Only the OOM need goes: another need of the same home still trips, and is the one shown.
   oom_record razer "$kill" "$oom" 'forgejo-token finds no Forgejo token'
   SENTINEL_SINCE=$((kill + 60)) run "$FLEET_NODE" peers --homes
   assert_failure 1
-  assert_line 'razer: not ready: forgejo-token finds no Forgejo token'
+  assert_line 'RED razer: not ready: forgejo-token finds no Forgejo token'
   refute_output --partial 'OOM-killed'
   # A record from before oom_at existed keeps every need.
   peer_record razer true false 100 "$oom"

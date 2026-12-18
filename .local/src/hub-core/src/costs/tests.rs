@@ -201,7 +201,7 @@ fn a_hold_needs_a_kind_and_nothing_runnable_is_not_one() {
         crate::capacity::held(&p)
     };
     assert_eq!(
-        held(r#"{"held":"load 42 on 24 cores","held_kind":"load"}"#).as_deref(),
+        held(r#"{"held":"load 42 on 24 cores","held_kind":"machine"}"#).as_deref(),
         Some("load 42 on 24 cores")
     );
     assert_eq!(

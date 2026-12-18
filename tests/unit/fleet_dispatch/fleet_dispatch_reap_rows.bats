@@ -53,8 +53,8 @@ rerun_item() {
   agent-queue set fix-crash "merged=$OID 1111111111111111111111111111111111111111" >/dev/null
   run cmd_reap
   assert_output --partial 'closed game: fix crash'
-  run grep -F 'ptask game --agent done fix crash' "$NOTES_FIXTURE/calls.log"
-  assert_output "notes --profile bnb ptask game --agent done fix crash --proof pr:o/game#12 commit:${OID:0:12}"
+  run grep -F 'ptask game --owner agent done fix crash' "$NOTES_FIXTURE/calls.log"
+  assert_output "notes --profile bnb ptask game --owner agent done fix crash --proof pr:o/game#12 commit:${OID:0:12}"
 }
 
 @test "reap: an item whose PR is in another of the project's repos proves its commit in that repo's checkout" {
@@ -72,8 +72,8 @@ rerun_item() {
   agent-queue set fix-crash "merged=$TOID" >/dev/null
   run cmd_reap
   assert_output --partial 'closed game: fix crash'
-  run grep -F 'ptask game --agent done fix crash' "$NOTES_FIXTURE/calls.log"
-  assert_output "notes --profile bnb ptask game --agent done fix crash --proof pr:o/tools#9 commit:${TOID:0:12}"
+  run grep -F 'ptask game --owner agent done fix crash' "$NOTES_FIXTURE/calls.log"
+  assert_output "notes --profile bnb ptask game --owner agent done fix crash --proof pr:o/tools#9 commit:${TOID:0:12}"
 }
 
 @test "reap: an item whose PR names a repo with no checkout leaves its row started" {
@@ -276,32 +276,6 @@ rerun_item() {
   grep -q gm-3 "$FLEET_DISPATCH_DIR/orphans.tsv" || fail "first sighting lost"
 }
 
-@test "reap: a session several Claudes share says nothing about one item, so it never flips to waiting and a false waiting comes back" {
-  started_item shared-1 hub:dotfiles
-  started_item shared-2 hub:dotfiles '' '' human waiting
-  started_item alone lab:game-agent-1
-  printf 'dotfiles\n' > "$NOTES_FIXTURE/tmux.sessions.hub"
-  printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  stub agent-panel 'printf "%s\n" "{\"target\":\"hub/dotfiles:1\",\"status\":\"waiting\"}" "{\"target\":\"hub/dotfiles:2\",\"status\":\"busy\"}" "{\"target\":\"lab/game-agent-1:1\",\"status\":\"waiting\"}" "{\"target\":\"lab/game-agent-1:2\",\"status\":\"shell\"}"'
-  stub agent-ask 'exit 0'
-  run cmd_reap
-  assert_success
-  [ -n "$(qitem running shared-1)" ] || fail "a shared session flipped its item to waiting"
-  [ -n "$(qitem running shared-2)" ] || fail "a false waiting on a shared session stayed"
-  # Negative control: a shell window does not make a session shared, so its one Claude still counts.
-  [ -n "$(qitem waiting alone)" ] || fail "a session with one Claude stopped reading as waiting"
-}
-
-@test "reap: a codex or opencode row beside a Claude is no second Claude, so the session is not shared (ar-4125)" {
-  started_item alone lab:game-agent-1
-  printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  stub agent-panel 'printf "%s\n" "{\"target\":\"lab/game-agent-1:1\",\"harness\":\"claude\",\"status\":\"waiting\"}" "{\"target\":\"lab/game-agent-1:2\",\"harness\":\"codex\",\"status\":\"busy\"}"'
-  stub agent-ask 'exit 0'
-  run cmd_reap
-  assert_success
-  [ -n "$(qitem waiting alone)" ] || fail "a harness row beside the Claude made its session shared"
-}
-
 @test "reap: one reap at a time, so a reap beside a running one poses no cancelled ask again (ar-4798)" {
   settle_fixture
   row game agent gm-4 "- [ ] feat(game): cancelled ask $T #ask/gone1/a <!-- id:gm-4 -->"
@@ -397,7 +371,7 @@ rerun_item() {
   : > "$NOTES_FIXTURE/calls.log"
   run settle_answered_gates
   assert_success
-  run grep -E 'agent-hold set|agent-ask post|ptask game --agent (drop|tag)' "$NOTES_FIXTURE/calls.log"
+  run grep -E 'agent-hold set|agent-ask post|ptask game --owner agent (drop|tag)' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
 
@@ -569,7 +543,7 @@ STUB
   : > "$NOTES_FIXTURE/calls.log"
   run settle_answered_gates
   assert_success
-  run grep -E 'agent-ask post|ptask game --agent (drop|tag)' "$NOTES_FIXTURE/calls.log"
+  run grep -E 'agent-ask post|ptask game --owner agent (drop|tag)' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
 
@@ -623,7 +597,7 @@ STUB
   : > "$NOTES_FIXTURE/calls.log"
   run settle_answered_gates
   assert_success
-  run grep -E 'agent-ask (post|line)|ptask game (--agent )?(drop|tag|lane)' "$NOTES_FIXTURE/calls.log"
+  run grep -E 'agent-ask (post|line)|ptask game (--owner agent )?(drop|tag|lane)' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
 
@@ -770,7 +744,7 @@ STUB
   grep -q '^- \[ \] feat(game): waits on gm-11 .*#after/gm-11 <!-- id:gm-12 -->' <<<"$agent"
   # NEGATIVE CONTROL: before this the copy had to sit on the gated row's own profile, so tl-1 stayed #after/gm-13
   grep -q '^- \[ \] feat(tools): backfill versions .*#after/hm-14 <!-- id:tl-1 -->' <<<"$(cut -f2 "$NOTES_FIXTURE/rows.tools.agent")"
-  grep -qxF 'notes --profile personal ptask tools --agent tag --remove after/gm-13 --add after/hm-14 tl-1' "$NOTES_FIXTURE/calls.log"
+  grep -qxF 'notes --profile personal ptask tools --owner agent tag --remove after/gm-13 --add after/hm-14 tl-1' "$NOTES_FIXTURE/calls.log"
   kpi_bar 99; run row_state_write; assert_success
   run cmd_route --dry-run
   assert_line --regexp $'^ungate\tgame\tgm-3\t#after/gm-404 waits on a row dropped or never filed: '
@@ -841,7 +815,7 @@ STUB
   local agent; agent=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
   grep -q '^- \[ \] feat(game): session pull .*#after/gm-31 #after/gm-32 <!-- id:gm-34 -->' <<<"$agent"
   [[ $agent != *'#after/hm-30'* && $agent != *'#after/gm-33'* ]]
-  grep -qxF 'notes --profile bnb ptask game --agent tag --remove after/hm-30 --add after/gm-31 --add after/gm-32 gm-34' "$NOTES_FIXTURE/calls.log"
+  grep -qxF 'notes --profile bnb ptask game --owner agent tag --remove after/hm-30 --add after/gm-31 --add after/gm-32 gm-34' "$NOTES_FIXTURE/calls.log"
   grep -q 'moved game row gm-34 from #after/hm-30 to #after/gm-31 #after/gm-32: row hm-30 went there' "$FLEET_DISPATCH_JOURNAL"
   grep -q '^- \[ \] feat(game): pin bump for the clip .*#after/hm-35 <!-- id:gm-36 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): waits on its own move .*#after/hm-37 <!-- id:gm-38 -->' <<<"$agent"
@@ -901,8 +875,8 @@ STUB
   run settle_answered_gates
   assert_success
   assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
-  run grep -F 'ptask game --agent done fix crash' "$NOTES_FIXTURE/calls.log"
-  assert_output "notes --profile bnb ptask game --agent done fix crash --proof pr:o/game#12 commit:${OID:0:12}"
+  run grep -F 'ptask game --owner agent done fix crash' "$NOTES_FIXTURE/calls.log"
+  assert_output "notes --profile bnb ptask game --owner agent done fix crash --proof pr:o/game#12 commit:${OID:0:12}"
   run grep -E '^agent-(hold set|ask post) ' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
@@ -918,13 +892,13 @@ STUB
   : > "$NOTES_FIXTURE/pr.state"   # the forge does not answer: nothing changes this pass
   run settle_answered_gates
   assert_success
-  run grep -E '^agent-(hold set|ask post) |--agent (done|tag)' "$NOTES_FIXTURE/calls.log"
+  run grep -E '^agent-(hold set|ask post) |--owner agent (done|tag)' "$NOTES_FIXTURE/calls.log"
   assert_failure
   printf 'CLOSED -\n' > "$NOTES_FIXTURE/pr.state"
   run settle_answered_gates
   assert_success
   grep -q '^fix crash.- \[ \] fix crash #ask/rep1/a <!-- id:fix-crash -->' "$NOTES_FIXTURE/rows.game.agent"
-  run grep -E '^agent-hold set |--agent done' "$NOTES_FIXTURE/calls.log"
+  run grep -E '^agent-hold set |--owner agent done' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
 
@@ -991,7 +965,7 @@ ended_on_row() {
   assert_equal "$(grep -c 'un-started' <<<"$output")" 2
   # NEGATIVE CONTROL: the one read of the board, then settle_row's own for each started row; one settle_row per
   # done item read it six times.
-  assert_equal "$(grep -c 'ptask game --agent list' "$NOTES_FIXTURE/calls.log")" 3
+  assert_equal "$(grep -c 'ptask game --owner agent list' "$NOTES_FIXTURE/calls.log")" 3
   grep -qF -- '- [ ] fix a' "$NOTES_FIXTURE/rows.game.agent" || fail "fix a not un-started"
 }
 
@@ -1075,7 +1049,7 @@ ended_on_row() {
   settle_fixture
   row game agent gm-4 "- [ ] feat(game): cancelled ask $T #ask/gone1/a <!-- id:gm-4 -->"
   mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes.real"
-  stub notes '[[ " $* " == *" --agent tag "* ]] && exit 1; exec notes.real "$@"'
+  stub notes '[[ " $* " == *" --owner agent tag "* ]] && exit 1; exec notes.real "$@"'
   run settle_answered_gates
   assert_success
   assert_output --partial 'could not retag game row gm-4 from #ask/gone1/a to #ask/rep1'

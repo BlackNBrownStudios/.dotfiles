@@ -223,7 +223,7 @@ real_epic_board() {
   jq -n '{trackers: {game: {lab: "game"}}, paths: {}}' > "$DISPATCH_PROJECT_MAP"
   run reconcile_plans
   assert_success
-  grep -q "notes ptask game --agent add --why fault fix(plan): orphan: agent-queue refuses its Phases checklist (no  Phases); fix it, then agent-queue add --plan $SANDBOX/orphan.md" "$NOTES_FIXTURE/calls.log"
+  grep -q "notes ptask game --owner agent add --why fault fix(plan): orphan: agent-queue refuses its Phases checklist (no  Phases); fix it, then agent-queue add --plan $SANDBOX/orphan.md" "$NOTES_FIXTURE/calls.log"
   grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3" "$FLEET_DISPATCH_DIR/plans-filed"
   rm "$FLEET_DISPATCH_DIR/plans-filed"
   # with a board, agent-queue files each phase as its row (agent_queue_*.bats) and exits 5: filed once, then never again
@@ -593,7 +593,7 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3'
   # its story row is filed under the epic it checks (the real notes: "end to end: the verify row ...")
   # the brief is several lines, so the add is matched across them
-  tr '\n' ' ' <"$NOTES_FIXTURE/calls.log" | grep -q -- '--agent add --detail=Verify epic gm-5 .* -- .*#of/gm-5 ' || fail "the verify row names no epic: $(cat "$NOTES_FIXTURE/calls.log")"
+  tr '\n' ' ' <"$NOTES_FIXTURE/calls.log" | grep -q -- '--owner agent add --detail=Verify epic gm-5 .* -- .*#of/gm-5 ' || fail "the verify row names no epic: $(cat "$NOTES_FIXTURE/calls.log")"
   it=$(agent-queue show verify-gm-5-3 --json)
   assert_equal "$(jq -r '[.title, .tags, .from, .priority, .project] | join("|")' <<<"$it")" 'check(epics): verify gm-5 ranked matches|verify needs:lease|auto:epics|high|game'
   run jq -r .task <<<"$it"
@@ -606,7 +606,7 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   assert_output --partial "saved as ${AGENT_STORE_DIR:-$HOME/.agent}/evidence/gm-5-<what>-<date>-<time>.<ext>, its path named in the proof."
   assert [ -d "${AGENT_STORE_DIR:-$HOME/.agent}/evidence" ]
   # each gap row the verify files carries both brief lines, or the board's ready check keeps it in the Inbox (ar-8313)
-  assert_output --partial 'ptask game --agent add --detail "goal: <the outcome that gap must reach>" --detail "check: <a command or observable state that proves it>" -- "fix(<area>): <gap>'
+  assert_output --partial 'ptask game --owner agent add --detail "goal: <the outcome that gap must reach>" --detail "check: <a command or observable state that proves it>" -- "fix(<area>): <gap>'
   assert_output --partial 'Every gap row carries both the goal: and the check: line'
   # once: the next pass, and one after the item was cancelled, add nothing
   reconcile_epics
@@ -807,12 +807,12 @@ echo "agent-queue: something else broke" >&2; exit 1'
   grep -qE -- '^- \[/\] check\(epics\): verify gm-1 live menus .*#of/gm-1 .*id:gm-3' "$board" ||
     fail "the verify row does not link its epic: $(cat "$board")"
   # its row closing adds no leaf: the next pass files nothing
-  notes --profile personal ptask game --agent done gm-3 --proof run:1 >/dev/null
+  notes --profile personal ptask game --owner agent done gm-3 --proof run:1 >/dev/null
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-1-1'
   # NEGATIVE CONTROL: a gap row under the epic is a leaf, so its landing keys the next verify
-  notes --profile personal ptask game --agent add --detail 'goal: the menu returns to the screen before it' --detail 'check: the menu test passes' -- 'fix(menu): the back button #size/s #of/gm-1' >/dev/null
-  notes --profile personal ptask game --agent done gm-4 --proof pr:8 >/dev/null
+  notes --profile personal ptask game --owner agent add --detail 'goal: the menu returns to the screen before it' --detail 'check: the menu test passes' -- 'fix(menu): the back button #size/s #of/gm-1' >/dev/null
+  notes --profile personal ptask game --owner agent done gm-4 --proof pr:8 >/dev/null
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug | paste -sd,)" 'verify-gm-1-1,verify-gm-1-2'
   # and an open verify row never holds its epic: the check closes it on its proof

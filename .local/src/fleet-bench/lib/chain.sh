@@ -240,8 +240,8 @@ links_src() {
 links_read() { bench_read "$@" 2>/dev/null | jq -sc .; }
 
 # items_owned -> the active items, each waiting one whose ask: tag names a pending ask marked ask_pending: true. That ask is
-# its owner (it waits in waiting/ until the human answers), so ownerless skips it; a waiting item with no ask tag, or an
-# answered or cancelled ask, is not marked. Fails when the items or the asks cannot be read, so a caller reads ? and never
+# its owner, so ownerless skips it; a waiting item with no ask tag, or an answered or cancelled ask, is not marked. Only a
+# leftover in waiting/ needs the mark: an item held on its ask now waits in queued/ (ar-10131), which ownerless skips whole. Fails when the items or the asks cannot be read, so a caller reads ? and never
 # a false ownerless count off a transient ask-store fault.
 # A review item with a live validate item is marked validate_live: true: that review's session lands it on a pass or sends
 # it back on a fail, so it owns it. The playground train's runner, which has no session, parks its land-train item so

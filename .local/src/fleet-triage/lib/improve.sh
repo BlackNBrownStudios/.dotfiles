@@ -91,7 +91,7 @@ improve_add() {
   local out rc=0 why=() cause=() name=${AGENTCTL_NAME:-}
   [ -z "${3:-}" ] || why=(--why "$3")
   [ -z "${4:-}" ] || { cause=(--cause "$4"); name=$TRIAGE_WRITER; }
-  out=$(AGENTCTL_NAME=$name $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent add "$1" --detail "$2" "${why[@]}" --origin "$TRIAGE_WRITER" "${cause[@]}") || rc=$?
+  out=$(AGENTCTL_NAME=$name $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent add "$1" --detail "$2" "${why[@]}" --origin "$TRIAGE_WRITER" "${cause[@]}") || rc=$?
   [ "$rc" = 0 ] || return "$rc"
   grep -oE '<!-- id:[a-z]+-[0-9]+' <<<"$out" | awk 'NR==1' | sed 's/^<!-- id://' | grep . ||
     { say "improve: the row was added but notes printed no id, so nothing claims it"; return 1; }
@@ -277,7 +277,7 @@ retro_retire() {
   while IFS=$'\t' read -r k _; do
     [ -n "$k" ] && c=$(key_cause "$k") && keep+=("$c")
   done <<<"$1"
-  AGENTCTL_NAME=$TRIAGE_WRITER $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent retire --origin "$TRIAGE_WRITER" --within 'check.lesson:' --keep "${keep[@]}" >/dev/null ||
+  AGENTCTL_NAME=$TRIAGE_WRITER $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent retire --origin "$TRIAGE_WRITER" --within 'check.lesson:' --keep "${keep[@]}" >/dev/null ||
     say "retro: the cleared lesson rows were not all retired"
   json=$(kpi_now "$(now)") && verdicts=$(effect_lines | jq -sc '[.[] | select(.type == "verdict" and .verdict == "regressed")]') ||
     { say "retro: kpi or the effect ledger unreadable, so no kpi row retires"; return 0; }
@@ -286,7 +286,7 @@ retro_retire() {
     group_by(.kpi)[] | max_by(.at) | . as $v | (($k[$v.kpi] // {})["7d"]) as $a
     | select(move($v.from; $a; (if $v.bound == "max" then -1 else 1 end); $flat) | IN("flat", "improved") | not)
     | "kpi:\($v.kpi)"' <<<"$verdicts")
-  AGENTCTL_NAME=$TRIAGE_WRITER $BENCH_NOTES_CMD ptask "$KPI_BOARD" --agent retire --origin "$TRIAGE_WRITER" --within 'kpi:' --keep "${keep[@]}" >/dev/null ||
+  AGENTCTL_NAME=$TRIAGE_WRITER $BENCH_NOTES_CMD ptask "$KPI_BOARD" --owner agent retire --origin "$TRIAGE_WRITER" --within 'kpi:' --keep "${keep[@]}" >/dev/null ||
     say "retro: the cleared kpi rows were not all retired"
 }
 

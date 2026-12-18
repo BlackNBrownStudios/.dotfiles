@@ -391,7 +391,7 @@ route_board() {
   grep -q '^context: Decision sheet terms: .* - gr-2 (sheet, capability: physical): judge: needs-person: r (physical); fix(game): a device run' "$HOME/.agent/asks/game/sheet1.md" ||
     fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
   # gate: the row waits on the open row its skip named
-  grep -qxF 'notes --profile bnb ptask game --agent tag --add after/gm-1 gr-3' "$NOTES_FIXTURE/calls.log"
+  grep -qxF 'notes --profile bnb ptask game --owner agent tag --add after/gm-1 gr-3' "$NOTES_FIXTURE/calls.log"
   # NEGATIVE CONTROL: the ready row is untouched, no row goes to the human lane or an Inbox before the answer
   run grep -E 'ptask .* gm-1$|lane human|unfile' "$NOTES_FIXTURE/calls.log"
   assert_failure
@@ -478,7 +478,7 @@ lab_states() {
   run grep -E '^notes .*(unfile|lane human|drop|lb-3)' "$NOTES_FIXTURE/calls.log"
   assert_failure
   # NEGATIVE CONTROL: the listed project's row is untouched
-  run grep -E 'ptask game (--agent )?(tag|lane|drop|unfile|done) |gm-1' "$NOTES_FIXTURE/calls.log"
+  run grep -E 'ptask game (--owner agent )?(tag|lane|drop|unfile|done) |gm-1' "$NOTES_FIXTURE/calls.log"
   assert_failure
   # on the line, each row is the human's and live; a second route moves none again and posts nothing
   run lab_states
@@ -647,7 +647,7 @@ lab_states() {
   assert_success
   assert_output --partial 'routed 1 unowned row(s) to their owner'
   grep -q 'An open row gates #after/ on gr-4, so keep its id: rewrite the row in place' "$(qitem queued gr-4)" || fail "$(cat "$(qitem queued gr-4)")"
-  run grep -c -- '--agent split' "$(qitem queued gr-4)"
+  run grep -c -- '--owner agent split' "$(qitem queued gr-4)"
   assert_output 0
   # NEGATIVE CONTROL: the row behind it waits on it and is not moved.
   run grep -E 'ptask .* gm-2$' "$NOTES_FIXTURE/calls.log"
@@ -669,10 +669,10 @@ lab_states() {
   AGENT_QUEUE_ITEM=gr-4 run agent-queue return gr-4 --why "shaped in place"
   assert_success
   # the rewritten brief keeps every other detail line, the item: link included, and drops the paragraph
-  [[ "$(cat "$NOTES_FIXTURE/calls.log")" == *"ptask game --agent edit gr-4 --allow-unbriefed --brief=goal: the store front page lists the items"$'\n'"check: it renders"$'\n'"item: game-gr-4"$'\n'"notes "* ]] || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  [[ "$(cat "$NOTES_FIXTURE/calls.log")" == *"ptask game --owner agent edit gr-4 --allow-unbriefed --brief=goal: the store front page lists the items"$'\n'"check: it renders"$'\n'"item: game-gr-4"$'\n'"notes "* ]] || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   run grep -c 'Shape agent row' "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  grep -qF -- 'ptask game --agent tag --remove shaping gr-4' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  grep -qF -- 'ptask game --owner agent tag --remove shaping gr-4' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   # the row is un-started after it was cleaned, so no pass picks it with the paragraph on it
   [ "$(grep -nF -- 'edit gr-4 --allow-unbriefed --brief' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)" -lt "$(grep -nF -- 'unstart gr-4' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)" ] || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   grep -q '^gr-4	- \[ \] ' "$NOTES_FIXTURE/rows.game.agent" || fail "gr-4 not un-started: $(cat "$NOTES_FIXTURE/rows.game.agent")"
@@ -764,11 +764,11 @@ lab_states() {
   run cmd_route
   assert_success
   assert_output --partial 'routed 4 unowned row(s) to their owner'
-  grep -qxF 'notes --profile bnb ptask game --agent tag --remove after/gd-1 gu-1' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
-  grep -qxF 'notes --profile bnb ptask game --agent tag --remove after/gx-404 gu-2' "$NOTES_FIXTURE/calls.log"
-  grep -qxF 'notes --profile bnb ptask game --agent tag --remove after/gd-1 gu-6' "$NOTES_FIXTURE/calls.log"
+  grep -qxF 'notes --profile bnb ptask game --owner agent tag --remove after/gd-1 gu-1' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  grep -qxF 'notes --profile bnb ptask game --owner agent tag --remove after/gx-404 gu-2' "$NOTES_FIXTURE/calls.log"
+  grep -qxF 'notes --profile bnb ptask game --owner agent tag --remove after/gd-1 gu-6' "$NOTES_FIXTURE/calls.log"
   # A dropped row whose work moved to an open row: route follows it there, as reap's follow_moved_gates would.
-  grep -qxF 'notes --profile bnb ptask game --agent tag --remove after/gd-2 --add after/gm-5 gu-4' "$NOTES_FIXTURE/calls.log"
+  grep -qxF 'notes --profile bnb ptask game --owner agent tag --remove after/gd-2 --add after/gm-5 gu-4' "$NOTES_FIXTURE/calls.log"
   grep -q 'route: ungate game agent row gu-1 (#after/gd-1 waits on a row dropped or never filed' "$FLEET_DISPATCH_JOURNAL"
   # The judge reads each ungated row again: its line changed, so no verdict holds it, and it is ready.
   run moves_of gu-1 gu-2 gu-4 gu-6
@@ -801,9 +801,9 @@ lab_states() {
   run cmd_route
   assert_success
   assert_output --partial 'routed 3 unowned row(s) to their owner'
-  grep -qxF 'notes --profile bnb ptask game --agent tag --remove outbox/sess-a --add after/gf-1 gb-1' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
-  grep -qxF 'notes --profile bnb ptask game --agent tag --remove outbox/sess-b gb-2' "$NOTES_FIXTURE/calls.log"
-  grep -qxF 'notes --profile bnb ptask game --agent tag --remove outbox/sess-c gb-3' "$NOTES_FIXTURE/calls.log"
+  grep -qxF 'notes --profile bnb ptask game --owner agent tag --remove outbox/sess-a --add after/gf-1 gb-1' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  grep -qxF 'notes --profile bnb ptask game --owner agent tag --remove outbox/sess-b gb-2' "$NOTES_FIXTURE/calls.log"
+  grep -qxF 'notes --profile bnb ptask game --owner agent tag --remove outbox/sess-c gb-3' "$NOTES_FIXTURE/calls.log"
   run moves_of gb-1 gb-2
   assert_output $'gb-1 waits true -\ngb-2 waits true -'
   # NEGATIVE CONTROL: the open #after/ beside the dead gate stays, and the filed row is not gated on itself.
@@ -836,8 +836,8 @@ lab_states() {
   run cmd_route
   assert_success
   assert_output --partial 'routed 2 unowned row(s) to their owner'
-  grep -qxF 'notes --profile bnb ptask game --agent tag --remove pr/o/game/7 gp-1' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
-  grep -qxF 'notes --profile bnb ptask game --agent tag --remove pr/o/game/7 gp-3' "$NOTES_FIXTURE/calls.log"
+  grep -qxF 'notes --profile bnb ptask game --owner agent tag --remove pr/o/game/7 gp-1' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  grep -qxF 'notes --profile bnb ptask game --owner agent tag --remove pr/o/game/7 gp-3' "$NOTES_FIXTURE/calls.log"
   run moves_of gp-1 gp-3
   assert_output $'gp-1 ready true -\ngp-3 waits true -'
   # NEGATIVE CONTROL: the open, unreadable and malformed PR gates and the open #after/ beside the dead gate stay.
