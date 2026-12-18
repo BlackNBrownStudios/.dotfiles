@@ -497,17 +497,21 @@ _TEST_PICK_TOK_AWK='
 '
 
 # _test_pick_calls: status 0 when the text on stdin calls a function of _TEST_PICK_CALLS (one a line).
+# A word the line only carries as data (code(): a JSON string, a multi-word quote, a hyphenated
+# command's arguments) calls nothing. Why: ar-10059, the test text was read raw, so a test that
+# asserts '{"gate":""}' called gate for a change to fleet-dispatch.
 _test_pick_calls() {
   [ -n "$_TEST_PICK_CALLS" ] || return 1
-  PICK_CALLS=$_TEST_PICK_CALLS awk "$_TEST_PICK_TOK_AWK"'
+  PICK_CALLS=$_TEST_PICK_CALLS awk "$_TEST_PICK_TOK_AWK$_TEST_PICK_CODE_AWK"'
     BEGIN { k = split(ENVIRON["PICK_CALLS"], a, "\n"); for (i = 1; i <= k; i++) if (a[i] != "") { T[a[i]]; prefixes(a[i], P) } }
-    { split("", c); split("", b); scan($0, c, b)
+    { split("", c); split("", b); scan(code(nocomment($0)), c, b)
       for (t in c) if (t in T) { hit = 1; exit }
       for (t in b) if (t in P) { hit = 1; exit } }
     END { exit !hit }'
 }
 
-_TEST_PICK_CLOSE_AWK='
+# The awk that reads a shell line as code, shared by the close and _test_pick_calls.
+_TEST_PICK_CODE_AWK='
     # nocomment(s): the line without a trailing comment: a `#` after a blank or separator outside
     # quotes. A word in one is prose (`. session-outcomes.sh   # forge_canonical, so_forgejo_*`).
     function nocomment(s,   i, n, c, q) {
@@ -529,13 +533,15 @@ _TEST_PICK_CLOSE_AWK='
     function execs(s) { return s ~ /(^|[[:space:];&|(])(trap|eval)[[:space:]]/ || s ~ /(^|[^A-Za-z0-9_.-])((ba|z|da|k)?sh|flock|su|script)[[:space:]][^|;&]*-[A-Za-z]*c([[:space:]]|$)/ || s ~ /^[[:space:]]*-[A-Za-z]*c[[:space:]]+["\047]/ }
     # code(s): the line with the words that call nothing blanked (ar-9354). Those are: a word in a quote
     # that holds a blank (an open one to the end of the line), which is data (an assignment, an echo,
-    # a jq program); a name a declaration or read lists; and an argument of a command whose name holds
-    # a `-`, as no function here does, so it is another process (`agent-queue gate`). A quote of one
-    # word stays, as a callback name or a built one ("cmd_$verb") is; a `$(`, `<(` or `>(` starts a
-    # command of its own, in a quote too. A line with a backtick, trap, eval or -c is left whole.
-    function code(s,   n, i, c, o, q, qd, cp, md, iv, sp, Q, QB, M, P, pd, r, j, w, a) {
+    # a jq program), or a `"` (JSON: {"a":"b"} in a single quote, \"a\" in a double one); a name a declaration or read lists; an
+    # argument of a command whose name holds a `-`, as no function here does, so it is another process
+    # (`agent-queue gate`); and the rest of a line from a word led by `{` or `[` with no blank after it,
+    # which no shell brace group or test is (a JSON or jq object, js). A quote of one word stays, as a
+    # callback name or a built one ("cmd_$verb") is; a `$(`, `<(` or `>(` starts a command of its own,
+    # in a quote too. A line with a backtick, trap, eval or -c is left whole.
+    function code(s,   n, i, c, o, q, qd, cp, md, iv, sp, Q, QB, M, P, J, pd, r, j, w, a, js) {
       if (s ~ /`/ || execs(s)) return s
-      n = length(s); o = ""; q = ""; cp = 1; md = 0; iv = 0; sp = 0; pd = 0
+      n = length(s); o = ""; q = ""; cp = 1; md = 0; iv = 0; sp = 0; pd = 0; js = 0
       for (i = 1; i <= n; i++) {
         c = substr(s, i, 1)
         if (q == "\047") { if (c == q) q = ""; o = o ((qd || md == 2) && c != q && c ~ /[A-Za-z0-9_]/ ? " " : c); continue }
@@ -543,10 +549,10 @@ _TEST_PICK_CLOSE_AWK='
         if (q != "" && c == q) { q = ""; o = o c; continue }
         if (q == "" && (c == "\"" || c == "\047")) {
           r = substr(s, i + 1); for (j = 1; j <= length(r); j++) { a = substr(r, j, 1); if (a == "\\" && c == "\"") j++; else if (a == c || c == "\"" && substr(r, j, 2) == "$(") break }
-          q = c; qd = substr(r, 1, j - 1) ~ /[[:space:]]/; if (cp && !iv) { cp = 0; md = 0 }; o = o c; continue
+          q = c; qd = substr(r, 1, j - 1) ~ /[[:space:]"]/; if (cp && !iv) { cp = 0; md = 0 }; o = o c; continue
         }
         if ((c == "$" || q == "" && (c == "<" || c == ">")) && substr(s, i + 1, 1) == "(" && substr(s, i + 2, 1) != "(") {
-          sp++; Q[sp] = q; QB[sp] = qd; M[sp] = md; P[sp] = pd; q = ""; md = 0; cp = 1; iv = 0; pd = 0; o = o c "("; i++; continue
+          sp++; Q[sp] = q; QB[sp] = qd; M[sp] = md; P[sp] = pd; J[sp] = js; q = ""; md = 0; cp = 1; iv = 0; pd = 0; js = 0; o = o c "("; i++; continue
         }
         if (c == "$" && match(substr(s, i + 1), /^(\{[^}]*\}|[A-Za-z0-9_@*#?!-]+)/)) {
           w = substr(s, i, RLENGTH + 1); o = o (md == 2 || q != "" && qd ? "" : w); i += RLENGTH; if (cp && q == "" && !iv) { cp = 0; md = 0 }; continue
@@ -566,11 +572,13 @@ _TEST_PICK_CLOSE_AWK='
         }
         if (q == "") {
           if (c ~ /[[:space:]]/) iv = 0
-          else if (c ~ /[;&|{}]/) { cp = 1; md = 0; iv = 0 }
+          else if (js && c ~ /[{}]/) ;
+          else if (cp && !iv && (c == "{" || c == "[") && substr(s, i + 1, 1) ~ /[^[:space:]]/ && substr(s, i, 2) != "[[") { js = 1; cp = 0; md = 2 }
+          else if (c ~ /[;&|{}]/) { cp = 1; md = 0; iv = 0; js = 0 }
           else if (c == "(") { pd++; cp = 1; md = 0; iv = 0 }
           else if (c == ")") {
             if (pd) { pd--; md = 0 }
-            else if (sp) { q = Q[sp]; qd = QB[sp]; md = M[sp]; pd = P[sp]; sp--; iv = 0 }
+            else if (sp) { q = Q[sp]; qd = QB[sp]; md = M[sp]; pd = P[sp]; js = J[sp]; sp--; iv = 0 }
             cp = 0
           }
         }
@@ -578,6 +586,9 @@ _TEST_PICK_CLOSE_AWK='
       }
       return o
     }
+'
+
+_TEST_PICK_CLOSE_AWK='
     function index_line(k, s, data,   c, b, t) {
       if (!data) s = code(nocomment(s))
       split("", c); split("", b); scan(s, c, b)
@@ -744,7 +755,7 @@ _test_pick_close() {
   local f
   while read -r f; do [ -n "$f" ] && [ -f "$_TEST_PICK_REPO/$f" ] && libs+=("$f"); done <<<"$2"
   [ "${#libs[@]}" -gt 0 ] || libs=(/dev/null)
-  (cd "$_TEST_PICK_REPO" && PICK_TOUCHED=$1 PICK_DEPTH=${4-99} PICK_CHANGED_LIBS=${3-} PICK_EDGES=$(_test_pick_edges "$2") awk "$_TEST_PICK_SPAN_AWK$_TEST_PICK_TOK_AWK$_TEST_PICK_CLOSE_AWK" "${libs[@]}")
+  (cd "$_TEST_PICK_REPO" && PICK_TOUCHED=$1 PICK_DEPTH=${4-99} PICK_CHANGED_LIBS=${3-} PICK_EDGES=$(_test_pick_edges "$2") awk "$_TEST_PICK_SPAN_AWK$_TEST_PICK_TOK_AWK$_TEST_PICK_CODE_AWK$_TEST_PICK_CLOSE_AWK" "${libs[@]}")
 }
 
 # _test_pick_pkg_entries <changed paths>: the entry point `.local/src/<tool>/<tool>` of each tool folder
