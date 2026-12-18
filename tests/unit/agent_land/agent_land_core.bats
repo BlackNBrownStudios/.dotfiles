@@ -163,8 +163,9 @@ STUB
 # land_hold: a run in a linked worktree locks it until it exits (ar-9822). The run is a child that holds, says so on `ready`, and
 # waits in the tree on `go`: both are fifos, so the case waits on the run itself and never on a clock.
 land_hold_run() {
+  # A child that fails still writes `ready`, so a broken land_hold fails the assertions below and never hangs the read.
   mkfifo "$BATS_TEST_TMPDIR/ready" "$BATS_TEST_TMPDIR/go"
-  land "cd '$1' && pr=42 && . '$REPO_ROOT/.local/lib/scratch.sh' && land_hold && echo held >'$BATS_TEST_TMPDIR/ready' && read -r _ <'$BATS_TEST_TMPDIR/go'" &
+  land "cd '$1' && pr=42; . '$REPO_ROOT/.local/lib/scratch.sh'; land_hold; echo held >'$BATS_TEST_TMPDIR/ready'; read -r _ <'$BATS_TEST_TMPDIR/go'" &
   run_pid=$!
   read -r _ <"$BATS_TEST_TMPDIR/ready"
 }
@@ -192,6 +193,19 @@ land_hold_repo() {
   run git -C "$main" worktree remove "$wt"
   assert_success
   [ ! -e "$wt" ]
+}
+
+@test "land_hold: a run in a tree an earlier run locked takes the lock over, and the earlier run's exit leaves it held" {
+  land_hold_repo
+  git -C "$main" worktree lock --reason 'agent-land pid 1: #42 is landing in it' "$wt"
+  land_hold_run "$wt"
+  grep -q "^agent-land pid [0-9]*: #42 " "$main/.git/worktrees/repo-land-42/locked"
+  ! grep -q '^agent-land pid 1:' "$main/.git/worktrees/repo-land-42/locked"
+  run git -C "$main" worktree remove "$wt"
+  assert_failure
+  echo go >"$BATS_TEST_TMPDIR/go"
+  wait "$run_pid"
+  [ ! -e "$main/.git/worktrees/repo-land-42/locked" ]
 }
 
 @test "land_hold: a main checkout and a tree another tool locked are left as they are" {

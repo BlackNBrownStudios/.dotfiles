@@ -202,13 +202,17 @@ branch_worktree() {
 # ~/.worktrees/dotfiles-land-<N> trees it had cut took two a peer's agent-land was waiting in, and that run died on its
 # own getcwd with both PRs still queued (ar-9822). A lock is git's own refusal for `remove`, `remove --force` and `move`,
 # so it binds every caller and wt reap and gc read it as another tool's (wt_foreign_lock). Git itself refuses to lock a main
-# checkout (a clone of land_clone is one) and a tree already locked (wt's hold, another tool's), so those stay as they are
-# and only a lock made here is taken off. A run killed past its trap leaves the lock with its pid in the reason, which wt_foreign_lock reads as stale.
+# checkout (a clone of land_clone is one), so that stays as it is, and so does a lock that is not an agent-land run's (wt's
+# hold, another tool's). An earlier run's lock, or one a killed run left, is taken over: the exit trap takes off only a lock
+# that still names this pid, so an earlier run exiting first leaves the later one held. wt_foreign_lock reads a pid with no
+# /proc entry as gone, so this assumes wt and agent-land share a host and pid namespace, as the worktrees directory does.
 land_hold() {
-  local top
+  local top lk
   top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
+  lk=$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)/locked
+  case $(cat "$lk" 2>/dev/null) in 'agent-land pid '*) git worktree unlock "$top" 2>/dev/null ;; esac
   git worktree lock --reason "agent-land pid $$: #${pr:-?} is landing in it; wt reap and gc keep it, git worktree remove refuses it" "$top" 2>/dev/null || return 0
-  exit_trap_add "git -C $(printf %q "$top") worktree unlock $(printf %q "$top") >/dev/null 2>&1"
+  exit_trap_add "grep -q '^agent-land pid $$:' $(printf %q "$lk") 2>/dev/null && git -C $(printf %q "$top") worktree unlock $(printf %q "$top") >/dev/null 2>&1"
 }
 
 # land_clone_reap: remove the clone land_clone made, once the PR is landed and recorded.
