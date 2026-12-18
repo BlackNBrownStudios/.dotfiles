@@ -241,4 +241,9 @@ row() { jq -c --arg k "$1" --arg key "$2" '.rows[] | select(.kind==$k and .key==
   run row slash one-shot <<<"$(stats)"
   assert_output --partial '"calls":3,"sessions":2'
   [ "$(ls "$CLAUDE_RECALL_CACHE" | wc -l)" -eq 1 ]
+  rm "$CLAUDE_RECALL_CACHE"/stats-*.json && chmod 500 "$CLAUDE_RECALL_CACHE"
+  run "$RECALL" stats --since 2026-10-01 --warm
+  chmod 700 "$CLAUDE_RECALL_CACHE"
+  assert_failure 1
+  assert_output --partial 'cache not written'
 }

@@ -376,10 +376,11 @@ def stats_kinds(a):
 def warm(cache, since_epoch):
     """stats --warm: build the event cache when this scan shape has none, and print nothing. A
     change to the package or its rules is a new shape, whose first read scans the whole window
-    (9.2 s on the lease holder, ar-10316), so dotfiles-autopull runs this at deploy."""
+    (9.2 s on the lease holder, ar-10316), so dotfiles-autopull runs this at deploy. Exit 1 when
+    there was something to write and the file is still missing (save said why)."""
     if not cache.path.exists():
         cache.save(transcripts(cache, since_epoch)[1])
-    return 0
+    return 1 if cache.dirty and not cache.path.exists() else 0
 
 
 def cmd_stats(a):
