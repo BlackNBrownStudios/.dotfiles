@@ -339,6 +339,15 @@ plan_dialog() {
   [ ! -e "$QUESTIONS_STATE.send.$k" ]
 }
 
+@test "a background press whose snapshot is already gone does nothing and logs no missing file (ar-10234)" {
+  run --separate-stderr "$Q" key dsend 12345 ''
+  assert_success
+  assert_output ''
+  # A size, not the text: the bug's own line ends in the shell's missing-file error, which
+  # tests/fail-before.patterns reads as structural.
+  [ -z "$stderr" ] || fail "dsend wrote ${#stderr} bytes to stderr"
+}
+
 @test "a dialog row refuses what it cannot do: no option, no text field, drop, or no dialog to read" {
   printf '1\t0\tYes\n2\t0\tNo\n' >"$NOTES_FIXTURE/agent-panel.options"
   run "$Q" key 5 @hub/demo:2
