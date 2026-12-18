@@ -346,9 +346,9 @@ phase_picked() {
 
 # plan_kept_holder <slug> <holder> <phases>: add_plan_queue keeps a phase on the live item that holds it
 # (add_plan_scan's holder) and says which; a kept item queued by an earlier add counts as added while it is
-# queued (kept_queued). Reads and sets add_plan's added and pend.
+# queued (kept_queued), and its row is what a phase that names it waits on (plan_row_key). Reads and sets add_plan's added and pend.
 plan_kept_holder() {
-  local s="$1" by="$2" ph="$3"
+  local s="$1" by="$2" ph="$3"; plan_row_key "$s" "$by"
   if [ "$by" = "${AGENT_QUEUE_ITEM:-}" ]; then echo "agent-queue: kept $by, this session's own item" >&2
   elif [ "$by" = "$s" ]; then echo "agent-queue: kept $s, queued by an earlier add of $planf" >&2; ! kept_queued "$s" || added+=("$s")
   elif [[ "$ph" == *" "* ]]; then echo "agent-queue: kept $by, which holds phases ${ph// / and } of $planf under its own slug" >&2
@@ -378,10 +378,9 @@ add_plan_landed() {
 # and pend, the named phases this add filed, which a phase kept on a row or an item waits on too.
 plan_dep_wait() {
   pend=() wait=''; [ "$1" != base ] || { wait="$after"; return 0; }
-  for d in ${1//,/ }; do local k="${key[$prefix-p$d]:-}"
-    # A phase that takes a row waits on an item that has one (ar-6672): the taken row keeps its own brief,
-    # so gating it would leave no item to carry the plan phase.
-    [ -z "${2:-}" ] || [ -z "${item_key[$prefix-p$d]:-}" ] || k=''
+  # A phase that takes a row waits on an item that has one (ar-6672): the taken row keeps its own brief,
+  # so gating it would leave no item to carry the plan phase.
+  for d in ${1//,/ }; do local k="${key[$prefix-p$d]:-}"; [ -z "${2:-}" ] || [ -z "${item_key[$prefix-p$d]:-}" ] || k=''
     wait+="${wait:+,}${k:-${holder[$prefix-p$d]:-${landed_as[$prefix-p$d]:-$prefix-p$d}}}"
     [[ " ${filed[*]} " != *" $prefix-p$d "* ]] || pend+=("$prefix-p$d"); done
 }
@@ -389,11 +388,7 @@ plan_dep_wait() {
 # plan_row_key <phase slug> <item>: key[phase] = the item's board row id, what a phase that names it waits on
 # (plan_dep_wait), so that phase is filed as its own row gated #after/<row> and only startable work is queued
 # (ar-10518). An item whose row the outbox took has no id yet, so key stays unset and the wait is on the item.
-plan_row_key() {
-  local f r
-  f="$(find_item "$2")" && [ -n "$f" ] && r="$(item_row "$f")" && r="${r#*:}" && [ -n "$r" ] && key[$1]="$r" item_key[$1]=1
-  return 0
-}
+plan_row_key() { local f r; f="$(find_item "$2")" && [ -n "$f" ] && r="$(item_row "$f")" && [ -n "${r#*:}" ] && key[$1]="${r#*:}" item_key[$1]=1; return 0; }
 
 # add_plan's fourth step: each phase kept, skipped, shown or added through cmd_add_one, in checklist order.
 # A phase whose item, or another item that names it (plan_landed), already finished ok landed with its box left unticked: it is skipped, never run
@@ -418,9 +413,7 @@ add_plan_queue() {
     plan_dep_wait "$dep" "$(takes_field "$ranked" "$s" 2)"
     # A phase a live item holds is kept on it, ahead of a landed check: a phase queued again after a partial
     # landing is still that item's work, and a phase that names it waits on it.
-    if [ -n "${holder[$s]:-}" ]; then plan_kept_holder "$s" "${holder[$s]}" "$ph"; n=$((n + 1))
-      plan_row_key "$s" "${holder[$s]}"   # a session's own item holding a phase has a row too
-      continue; fi
+    if [ -n "${holder[$s]:-}" ]; then plan_kept_holder "$s" "${holder[$s]}" "$ph"; n=$((n + 1)); continue; fi
     why='' by=''
     [ -n "$repeat" ] || why="$(finished_ok "$s")"
     [ -n "$why$repeat" ] || ! by="$(phases_landed_by "$ph")" || { why="phase $ph of $(basename "$planf") already landed on item $by"; landed_as[$s]="$by"; }
@@ -446,11 +439,12 @@ add_plan_queue() {
         cmd_add_one ${project:+--project "$project"} ${keep:+$([[ " $ph " == *" $keep "* ]] && echo --running)} --priority "$pprio" ${pwhy:+--why "$pwhy"} ${ptags:+--tags "$ptags"} ${weight:+--weight "$weight"} \
           --from "$from" --agent "$agent" --slug "$s" --title "$ttl" ${pepic:+--epic "$pepic"} ${wait:+--after "$wait"} ${repeat:+--repeat} -- "$text")" || rc=$?
       [ -z "$out" ] || printf '%s\n' "$out"
-      if [ "$rc" = 0 ]; then [[ " $ph " == *" ${keep:-x} "* ]] || added+=("$s"); filed+=("$s")   # the kept phase runs already: start_at_add never starts it
-        plan_row_key "$s" "$s"
+      if [ "$rc" = 0 ]; then [[ " $ph " == *" ${keep:-x} "* ]] || added+=("$s"); filed+=("$s"); plan_row_key "$s" "$s"   # the kept phase runs already: start_at_add never starts it
       elif [ "$rc" = "$AQ_EX_HELD" ] && [[ "$out" =~ (^|$'\n')"held $s -> "[^:]+:([a-z0-9]+-[0-9]+) ]]; then
         key[$s]="${BASH_REMATCH[2]}" held=$((held + 1)) filed+=("$s")
-      elif [ "$rc" = "$AQ_EX_HELD" ] && [[ "$out" =~ (^|$'\n')"inboxed $s -> " ]]; then plan_inboxed_short "$n" "$total" "$planf" "$s"
+      # A phase that waits on a board row went to the outbox, which gives it no row id yet to chain on.
+      elif [ "$rc" = "$AQ_EX_HELD" ] && [[ "$out" =~ (^|$'\n')"inboxed $s -> " ]]; then
+        die "queued $n of $total items from $planf; $s waits on a board row and went to the outbox, so the phases after it have no row id to wait on: once inbox-triage files it, add each with a plain add --after that row id"
       elif [ "$rc" = "$LOCK_BUSY" ] && [ "$held" = 0 ]; then plan_lock_short "$n" "$total" "$planf"
       else plan_add_short "$rc" "$n" "$total" "$planf" "$s" "$held"
       fi
@@ -589,12 +583,6 @@ plan_add_short() {
   [ "$1" != "$AQ_EX_OWNED" ] || die "$head; $5 and the rest are not queued: its story row is one already started (above); reword the phase line or finish that work first"
   [ "$6" = 0 ] || die "$head ($6 of them wait on their board rows); $5 and the rest are not queued: add each with a plain add --after the phase before it (its slug or row id)"
   die "$head; $5 and the rest are not queued: run the same add again to queue them"
-}
-
-# plan_inboxed_short <n> <total> <plan> <slug>: a phase that waits on a board row went to the outbox, which gives
-# it no row id yet, so the phases after it have nothing to chain on.
-plan_inboxed_short() {
-  die "queued $1 of $2 items from $3; $4 waits on a board row and went to the outbox, so the phases after it have no row id to wait on: once inbox-triage files it, add each with a plain add --after that row id"
 }
 
 plan_add_waiting() {
