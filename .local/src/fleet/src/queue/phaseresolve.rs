@@ -93,17 +93,10 @@ impl Edit {
 }
 
 /// The phases group `i` waits on, each by its first phase, as add --plan reads its marker:
-/// (independent) none, (after N; ...) those, no marker the open group before it.
+/// (independent) none, (after N; ...) those.
 fn want_of(groups: &[plan::Group], i: usize) -> Vec<String> {
     match groups[i].dep.as_str() {
         "base" => vec![],
-        "chain" if i == 0 => vec![],
-        "chain" => groups[i - 1]
-            .phases
-            .first()
-            .map(u64::to_string)
-            .into_iter()
-            .collect(),
         dep => dep
             .split(|c: char| c == ',' || c.is_whitespace())
             .filter(|w| !w.is_empty())
@@ -217,7 +210,10 @@ impl Resolver {
     }
 
     /// The phases the line of phase `first` waits on now, none to follow when its plan's markers do
-    /// not parse (a reader is told why) or the phase is in no open group (ticked or deferred).
+    /// not parse (a reader is told why), the phase is in no open group (ticked or deferred), or its
+    /// line has no marker: an item filed while an unmarked line waited on the phase before it keeps
+    /// that wait, so an open chain is not released by the change that made unmarked lines wait on
+    /// --after alone (ar-10422).
     fn wanted(
         &self,
         plan: &str,
@@ -235,14 +231,15 @@ impl Resolver {
         };
         let i = groups
             .iter()
-            .position(|g| g.phases.iter().any(|p| p.to_string() == first))?;
+            .position(|g| g.phases.iter().any(|p| p.to_string() == first))
+            .filter(|&i| groups[i].marked)?;
         Some(want_of(&groups, i))
     }
 
     /// A queued plan item's `after:` entries that name its plan's other phases (`<prefix>-p<N>`, the
     /// slugs add --plan gave them) become the wait its line's marker gives now, read by plan::groups as
-    /// add --plan reads it: (independent) none, (after N; ...) phase N's item, no marker the open phase
-    /// before it. Entries outside the plan (--after, a board row) stay. A phase number names its slug
+    /// add --plan reads it: (independent) none, (after N; ...) phase N's item, no marker no change
+    /// ([`Self::wanted`]). Entries outside the plan (--after, a board row) stay. A phase number names its slug
     /// only on a P<N>-labelled line, since an unlabelled line's number moves when lines go in above it;
     /// a named phase on an unlabelled line, or with no item (kept on its row, landed by another item),
     /// leaves `after:` as it is, and so does an `after:` set by hand (`after_by_hand:`, set), which the
@@ -598,6 +595,22 @@ mod tests {
             .unwrap();
         assert_eq!(w.exit(&[g, "--held"]), 0);
         assert_eq!(w.field("queued", "mp-p4", "after"), "ext-1 mp-p3");
+    }
+
+    #[test]
+    fn an_unmarked_line_keeps_the_after_it_was_filed_with() {
+        // Filed while unmarked lines chained: the place of the line is no wait now, but the filed
+        // after: stays (ar-10422). NEGATIVE CONTROL: (independent) on the same line drops it.
+        let w = world("pr-unmarked");
+        w.item("queued", "mp-p3", "3", "P3: the return path", "");
+        let f = w.item("queued", "mp-p4", "4", "P4: wire the inbox", "mp-p3");
+        w.lines(&["P3: the return path", "P4: wire the inbox"]);
+        let f = f.to_str().unwrap();
+        assert_eq!(w.exit(&[f, "--held"]), super::EX_NO);
+        assert_eq!(w.field("queued", "mp-p4", "after"), "mp-p3");
+        w.lines(&["P3: the return path", "P4: wire the inbox (independent)"]);
+        assert_eq!(w.exit(&[f, "--held"]), 0);
+        assert_eq!(w.field("queued", "mp-p4", "after"), "");
     }
 
     #[test]
