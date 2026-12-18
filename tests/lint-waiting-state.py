@@ -5,7 +5,8 @@ The queue has four states, queued, running, review and done (fleet/src/queue/sto
 blocked item is queued and held on its ask by an `ask:<id>` tag, so the answer resumes it (the stateless-frog plan,
 epic ar-4072). A writer that still builds a `queue/waiting/` path, moves an item to waiting, or lists waiting among
 the queue states brings back a state that no reader, dispatcher or reap pass sees, so its item is lost. This flags:
-- a path ending in a waiting/ directory: `queue/waiting`, `$Q/waiting`, `${dir}/waiting`, `join("waiting")`;
+- a path ending in a waiting/ directory: `queue/waiting`, `$Q/waiting`, `${dir}/waiting`, `join("waiting")`; a quoted
+  `"queue/waiting":` key is an old dashboard address (agent-web's MOVED, generated from hub_core::layout), not a path;
 - a move to it: `move <slug> waiting`, `--to waiting`;
 - a state test or set: `state == "waiting"`, `state: waiting`, `state=waiting`;
 - waiting in a run of queue state names with review, or with both queued and running (`queued|running|waiting|review`).
@@ -31,7 +32,7 @@ STATE = r"(?:queued|running|waiting|review|done|backlog|inbox|active|all)"
 SEP = r"(?:[\s|,\"'\[\]()/`]+|\s+or\s+|\s+and\s+)"
 RUN = re.compile(r"\b" + STATE + r"(?:" + SEP + STATE + r")+" + END)
 PATS = [re.compile(p) for p in (
-    r"queue/waiting" + END,
+    r"queue/waiting" + END + r"(?!\"\s*:)",
     r"\$\{?\w+\}?/waiting" + END,
     r"join\(\s*[\"']waiting[\"']\s*\)",
     r"\bmove\s+\S+\s+waiting" + END,

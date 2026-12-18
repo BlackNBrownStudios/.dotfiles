@@ -416,7 +416,7 @@ if command -v python3 >/dev/null 2>&1; then
   printf '%s\n' 'mv -f "$tmp" "$Q/waiting/$slug.md"' >"$ws_plant/path"
   printf '%s\n' 'for st in queued running waiting review; do ls "$Q/$st"; done' >"$ws_plant/states"
   printf '%s\n' 'echo "waiting on a runner"' 'lock="$dir/waiting-$name.lock"' 'for st in queued running review; do :; done' \
-    '"queue/waiting": ["home", "needs"], // waiting-state: ok, an old link' >"$ws_plant/clean"
+    '"queue/waiting": ["home", "needs"],' 'echo "$Q/waiting" # waiting-state: ok, an old link' >"$ws_plant/clean"
   if tests/lint-waiting-state.py "$ws_plant/path" >/dev/null 2>&1 || tests/lint-waiting-state.py "$ws_plant/states" >/dev/null 2>&1 \
     || ! tests/lint-waiting-state.py "$ws_plant/clean" >/dev/null 2>&1; then
     echo "house-rules: FAILED - the waiting-state lint missed a planted waiting/ writer or took a clean line (tests/lint-waiting-state.py is broken)" >&2
