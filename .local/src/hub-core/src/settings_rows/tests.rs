@@ -1,6 +1,5 @@
 use super::*;
 use crate::display::Shown;
-use crate::settings_live::Quarantine;
 use crate::table::View;
 
 fn hold(resource: &str, kind: &str, by: &str, level: &'static str) -> HoldRow {
@@ -54,60 +53,6 @@ fn a_by_term_and_a_bare_word_find_holds() {
         names(&v, &holds(), res),
         ["gpu"],
         "a word finds a hold by its reason"
-    );
-}
-
-fn watch(name: &str, state: &str, system: &str, paused: bool, quarantined: bool) -> WatchRow {
-    WatchRow {
-        watch: name.into(),
-        state: state.into(),
-        severity: if state == "TRIP" { "high" } else { "low" }.into(),
-        system: system.into(),
-        what: Shown::note(&format!("{name} checks the {system} queue")),
-        paused,
-        quarantine: quarantined.then(|| Quarantine {
-            until: "12-08 10:00".into(),
-            owner: "human".into(),
-            why: Shown::note("waits on the runner fix"),
-        }),
-        ..WatchRow::default()
-    }
-}
-
-fn watches() -> Vec<WatchRow> {
-    vec![
-        watch("ci-red", "TRIP", "ci", false, true),
-        watch("disk-full", "ERROR", "infra", false, false),
-        watch("queue-age", "OK", "fleet", false, false),
-        watch("old-probe", "TRIP", "ci", true, false),
-    ]
-}
-
-#[test]
-fn red_is_a_live_watch_that_trips_and_paused_and_quarantined_keep_theirs() {
-    let name = |w: &WatchRow| w.watch.clone();
-    let v = View::new::<WatchRow>("", "red", "", "");
-    assert_eq!(
-        names(&v, &watches(), name),
-        ["ci-red", "disk-full"],
-        "a paused watch is not red"
-    );
-    let v = View::new::<WatchRow>("", "paused", "", "");
-    assert_eq!(names(&v, &watches(), name), ["old-probe"]);
-    let v = View::new::<WatchRow>("", "quarantined", "", "");
-    assert_eq!(names(&v, &watches(), name), ["ci-red"]);
-}
-
-#[test]
-fn a_system_term_and_a_bare_word_find_watches() {
-    let name = |w: &WatchRow| w.watch.clone();
-    let v = View::new::<WatchRow>("system:ci", "", "", "");
-    assert_eq!(names(&v, &watches(), name), ["ci-red", "old-probe"]);
-    let v = View::new::<WatchRow>("runner fix", "", "", "");
-    assert_eq!(
-        names(&v, &watches(), name),
-        ["ci-red"],
-        "a word finds a quarantine's why"
     );
 }
 

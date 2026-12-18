@@ -184,7 +184,7 @@ watch is gone on the next pass. (Removing a manifest does **not** notify.)
 
 `watch-companion-loop pause NAME` renames `<name>.yaml` -> `<name>.yaml.paused` (the loop's `*.yaml`
 glob skips it; state is preserved); `resume NAME` renames it back. Use it for muting a noisy watch
-without losing its definition. It is the one writer: the Settings tab's Watches group calls it, so
+without losing its definition. It is the one writer: each row of the Alerts tab's Watches calls it, so
 never rename by hand. A watch already in the asked state exits 0, an unknown name 2.
 
 ## How other agents register watches

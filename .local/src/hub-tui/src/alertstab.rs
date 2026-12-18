@@ -6,7 +6,8 @@
 //! pages of the week. A source that could not be read is an error line, never an empty (green)
 //! section.
 
-use hub_core::alerts::{Alert, Alerts};
+use hub_core::alerts::{Alert, Alerts, Counts};
+use hub_core::fleet::runner::Watch;
 use hub_core::home::{Chip, Level};
 use hub_core::layout::{self, FOLD_ROWS};
 use ratatui::style::Style;
@@ -223,20 +224,10 @@ impl AlertsView {
 }
 
 /// WATCHES: the watches needing a look, then the ok ones folded to their count until `w` shows
-/// them, as agent-web folds them.
+/// them, as agent-web folds them. A paused watch reads `paused (was STATE)`, a quarantined one
+/// `STATE/Q` (Settings' Watches until 2026-12-18); both are changed in agent-web's Alerts.
 fn watch_lines(a: &Alerts, ok: bool, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
-    let c = &a.counts;
-    let mut out = vec![clip_line(
-        heading(
-            "WATCHES",
-            format!(
-                "  {}: {} tripped, {} error, {} ok, {} new",
-                c.watches, c.watches_tripped, c.watches_error, c.watches_ok, c.watches_new
-            ),
-            p,
-        ),
-        w,
-    )];
+    let mut out = vec![clip_line(heading("WATCHES", watch_counts(&a.counts), p), w)];
     if a.watches.is_empty() {
         out.push(Line::styled("  No watch defined.", p.dim()));
         return out;
@@ -252,10 +243,9 @@ fn watch_lines(a: &Alerts, ok: bool, p: Palette, now: i64, w: usize) -> Vec<Line
         .iter()
         .filter(|x| ok || x.state != "OK")
         .map(|x| {
-            let style = p.hue(x.level);
             vec![
                 x.watch.clone().into(),
-                cell(x.state.clone(), style),
+                watch_state(x, p),
                 cell(x.severity.clone(), p.dim()),
                 cell(dash(&x.project), p.dim()),
                 cell(dash(&x.system), p.dim()),
@@ -287,6 +277,29 @@ fn watch_lines(a: &Alerts, ok: bool, p: Palette, now: i64, w: usize) -> Vec<Line
         ));
     }
     out
+}
+
+/// WATCHES' heading counts: every watch, then by state, then the held ones.
+fn watch_counts(c: &Counts) -> String {
+    format!(
+        "  {}: {} tripped, {} error, {} ok, {} new, {} paused, {} quarantined",
+        c.watches,
+        c.watches_tripped,
+        c.watches_error,
+        c.watches_ok,
+        c.watches_new,
+        c.watches_paused,
+        c.watches_quarantined
+    )
+}
+
+/// A watch's state cell: a paused one the state it froze at, a quarantined red marked `/Q`, both amber.
+fn watch_state(x: &Watch, p: Palette) -> Cell {
+    match (x.paused, &x.quarantine) {
+        (true, _) => cell(format!("paused (was {})", x.state), p.warn()),
+        (false, Some(_)) => cell(format!("{}/Q", x.state), p.warn()),
+        (false, None) => cell(x.state.clone(), p.hue(x.level)),
+    }
 }
 
 fn row(r: &Alert, p: Palette, now: i64) -> Vec<Cell> {

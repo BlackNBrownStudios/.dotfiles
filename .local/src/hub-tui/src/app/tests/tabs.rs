@@ -611,31 +611,26 @@ fn left_right_walk_the_list_all_rows_deliverables_coverage_and_ladder_and_board_
     assert_eq!(on(&a), Some("deliverables"));
     assert!(!a.coverage_read.busy, "Coverage reads only once it shows");
     a.handle(arrow(KeyCode::Right));
-    assert_eq!(on(&a), Some("coverage"));
-    assert!(a.coverage_read.busy, "showing Coverage did not read it");
-    assert!(screen(&mut a, 140, 30).contains("Coverage  reading the department stores"));
+    assert_eq!(on(&a), Some("ladder"));
+    assert!(a.coverage_read.busy, "the Ladder reads Coverage too");
+    assert!(screen(&mut a, 140, 60).contains("Coverage  reading the department stores"));
     a.handle(arrow(KeyCode::Left));
     a.handle(arrow(KeyCode::Right));
     a.handle(Msg::Coverage(Box::default()));
-    assert!(
-        !a.coverage_read.busy,
-        "showing Coverage again during its read queued a second one"
-    );
-    a.handle(arrow(KeyCode::Right));
-    assert_eq!(on(&a), Some("ladder"));
+    assert!(!a.coverage_read.busy, "a second show queued a 2nd read");
     a.handle(arrow(KeyCode::Left));
+    a.handle(arrow(KeyCode::Right));
     assert!(
         !a.coverage_read.busy,
         "Coverage shown again read a fresh answer"
     );
     a.coverage_at = std::time::Instant::now().checked_sub(COVERAGE_REFRESH);
-    a.handle(arrow(KeyCode::Right));
     a.handle(arrow(KeyCode::Left));
+    a.handle(arrow(KeyCode::Right));
     assert!(
         a.coverage_read.busy,
         "a stale Coverage shown again was not read"
     );
-    a.handle(arrow(KeyCode::Right));
     a.handle(arrow(KeyCode::Right));
     assert_eq!(on(&a), Some("list"));
     a.handle(arrow(KeyCode::Left));

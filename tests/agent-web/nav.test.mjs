@@ -77,7 +77,7 @@ test("a fold whose summary is a line, not a heading (the Overview's vitals tally
 test("a tab with inner tabs lists them by title in strip order, the open one marked with its own sections under it", () => {
   // Infra on Tests: Machines' and Runners' anchors are in hidden groups and drawn in another order.
   const other = (id, title) => hiddenIn(anchor(id, title), "data-in");
-  show("infra", [other("sec-ci", "Runners"), other("sec-pools", "Job kinds"), anchor("sec-tests", "Tests"), anchor("sec-quarantine", "Quarantine"), other("sec-machines", "Machines")], "tests");
+  show("infra", [other("sec-ci", "CI runners"), other("sec-pools", "Job kinds"), anchor("sec-tests", "Tests"), anchor("sec-quarantine", "Quarantine"), other("sec-machines", "Machines")], "tests");
   const inner = JSON.parse(vm.runInContext("JSON.stringify(INNER_TABS.infra.tabs.map((t) => t[1]))", ctx));
   const at = inner.indexOf("Tests");
   assert.deepEqual(entries().map((e) => e[2]), [...inner.slice(0, at + 1), "Tests", "Quarantine", ...inner.slice(at + 1)]);
@@ -91,10 +91,10 @@ test("Reports on Archive lists Today and Archive, never Today's sections", () =>
   assert.deepEqual(entries(), [["inner", "today", "Today", false], ["inner", "archive", "Archive", true]]);
 });
 
-test("an inner tab with no anchor of its own is still listed (Releases' Flow)", () => {
+test("an inner tab with no anchor of its own is still listed (Releases' Timeline)", () => {
   show("releases", [anchor("sec-releases", "Apps")]);
   const want = JSON.parse(vm.runInContext("JSON.stringify(INNER_TABS.releases.tabs.map((t) => t[1]))", ctx));
-  assert.ok(want.includes("Flow"));
+  assert.ok(want.includes("Timeline"));
   assert.deepEqual(entries().map((e) => e[2]), want);
 });
 

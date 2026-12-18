@@ -254,7 +254,7 @@ pub const ROUTES: &[Route] = &[
     ),
     route(
         "POST",
-        "/api/settings/watch",
+        "/api/alerts/watch",
         |f| {
             if f.get("paused") == Some(&Value::Bool(false)) {
                 "watch.resumed"
@@ -268,14 +268,14 @@ pub const ROUTES: &[Route] = &[
     ),
     route(
         "POST",
-        "/api/settings/quarantine",
+        "/api/alerts/quarantine",
         |_| "watch.quarantined".into(),
         &["name"],
         &["hours", "why"],
     ),
     route(
         "POST",
-        "/api/settings/unquarantine",
+        "/api/alerts/unquarantine",
         |_| "watch.unquarantined".into(),
         &["name"],
         &[],

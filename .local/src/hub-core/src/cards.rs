@@ -214,7 +214,7 @@ impl Card {
 
 /// The tab a card id opens, always on the card's own site (`an_overview_card_opens_a_tab_on_its_own_site`):
 /// Needs you is Home's own list, Done today is the queue's done items (the Flow tab), Health the
-/// Infra tab; CI and Main red are `ci`, the retired tab name that lands on Infra's Runners tab
+/// Infra tab; CI and Main red are `ci`, the retired tab name that lands on Infra's CI runners tab
 /// (`layout::RETIRED`, `layout::section`); every other card is its tab's.
 fn opens(id: &str) -> &str {
     match id {
@@ -799,7 +799,7 @@ fn done_deploys(
 /// CI: the jobs running now and the ones waiting, from the CI glance the bar's `CI run N wait N`
 /// and the phone's CI row read, the runners up of the roster, the queued jobs no runner takes
 /// and what is stuck. Red only on a runner down, a job no runner takes or a stuck run
-/// (`Glance::alert`'s rule plus Alerts' stuck runs), never queue depth. It opens Infra's Runners tab.
+/// (`Glance::alert`'s rule plus Alerts' stuck runs), never queue depth. It opens Infra's CI runners tab.
 pub fn ci(i: &crate::infra::Infra) -> Card {
     const COUNTED: &str = "CI running is the jobs on a runner now, Queued the jobs waiting and \
          Runners up the runners up of the roster, all from the CI glance; No runner is the \
