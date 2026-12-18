@@ -493,8 +493,6 @@ pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
             .map(String::from)
             .collect(),
         now: c.flag("--now").map(String::from),
-        add_stacks: false,
-        add_project: String::new(),
         glue: c.need("--glue")?.into(),
         map: c.need("--map")?.into(),
     })

@@ -4,7 +4,7 @@
 
 # hold_run <op> <arg>... -- a hold or gate op of the store core with the world it reads: the programs and
 # settings the entry names (AQ_HOLD, AQ_PRESENCE, AQ_SCHEDULES, the PR cache, the desk's start window,
-# the priority words, AGENT_QUEUE_NOW); add-run sets the add under way itself (hold.rs World add_stacks, add_project). Its glue is
+# the priority words, AGENT_QUEUE_NOW). Its glue is
 # this entry (cmd_glue). Fd 8 is closed: a probe it runs must not keep the queue lock held. The exit is the
 # op's: hold_store and gate_store read it.
 hold_run() {
@@ -42,8 +42,7 @@ after_status() {
 
 # holds_load <key>... -- one hold-for record a key on stdin (<after>\x1f<tags>\x1f<file>\x1f<item file>), and
 # sets HB_WHY[<key>], HB_DEAD[<key>] and HB_STACK[<key>] (the item's hold: why it cannot start, 1 when that
-# can never release, and "<slug>=<PR>" for an after: slug that is live with an open PR, when the item waiting
-# is a plan phase that is no check or a validate item: stacked, no hold) from
+# can never release, and "<slug>=<PR>" for a validate item stacked on the open PR it reviews: no hold) from
 # one hold-for call, which the caller declares. A listing asks every hold in one evaluation, so
 # a probe (presence, the rbw listing, a PR's state, an agent-hold check) runs once, never a fork per item (ar-7868).
 holds_load() {

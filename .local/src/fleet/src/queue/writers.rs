@@ -529,8 +529,6 @@ pub(crate) mod fixture {
                 .map(String::from)
                 .to_vec(),
             now: Some("2026-12-08T12:00".into()),
-            add_stacks: false,
-            add_project: String::new(),
             glue: script(
                 &d.join("bin/glue"),
                 "case $2 in pr-state) echo OPEN;; *) exit 0;; esac",

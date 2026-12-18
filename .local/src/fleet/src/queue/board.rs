@@ -4,7 +4,6 @@
 
 use crate::json::{self, Value};
 use std::collections::{BTreeSet, HashMap};
-use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// The program that reads the board: on the PATH, as the bash verbs call it.
@@ -286,21 +285,6 @@ pub fn rows_state(notes: &str, ids: &[String]) -> (HashMap<String, String>, bool
     (rs, false)
 }
 
-/// The `after/` tags of the open rows that are no plan phase's: a row whose brief names no plan file that
-/// exists, or whose type is check (it measures what is live, ar-8044). One of these is never cleared
-/// as stacked on its prerequisite's open PR.
-pub fn nophase(b: &Board) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    for r in b.rows.iter().filter(|r| r.open()) {
-        let phase = r.ty != "check"
-            && super::hold::phase_brief(&r.brief).is_some_and(|p| Path::new(p).is_file());
-        if !phase {
-            out.extend(r.tags.iter().filter(|t| t.starts_with("after/")).cloned());
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -379,18 +363,6 @@ mod tests {
         );
         assert_eq!(outbox_regate(&plain, "ar-1", false), Some(false));
         assert_eq!(outbox_regate(&board("", ""), "ar-1", false), Some(true));
-    }
-
-    #[test]
-    fn a_row_with_no_plan_phase_brief_or_a_check_type_is_no_phase() {
-        let b = board(
-            r#"{"id":"a","state":"open","tags":["after/x"],"text":"plain"},
-               {"id":"b","state":"open","tags":["after/y"],"text":"Phase 1 of the plan /nope/none.md: go"},
-               {"id":"c","state":"done","tags":["after/z"],"text":"plain"}"#,
-            "",
-        );
-        let n: Vec<_> = nophase(&b).into_iter().collect();
-        assert_eq!(n, ["after/x", "after/y"]);
     }
 
     #[test]
