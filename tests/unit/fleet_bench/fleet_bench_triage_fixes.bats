@@ -1065,7 +1065,7 @@ final_item() {
   run grep -E -- "--owner agent edit .* --text check\(watch\): links tripped since $(date -d "@$((T0 - 200000))" +%F) #size/s$" "$NLOG"
   assert_success
   # negative control: a title notes cuts short of the key cannot be found by its key, so it is a failed write
-  printf '#!/usr/bin/env bash\n[ "$4" = propose ] && { echo "check(watch): li"; exit 0; }\nexec notes "$@"\n' > "$SANDBOX/bin/notes-cut"
+  printf '#!/usr/bin/env bash\n[ "$5" = propose ] && { echo "check(watch): li"; exit 0; }\nexec notes "$@"\n' > "$SANDBOX/bin/notes-cut"
   chmod +x "$SANDBOX/bin/notes-cut"
   : > "$BOARD"; : > "$NLOG"
   BENCH_NOTES_CMD=notes-cut run "$SUBJECT_TRIAGE" triage
