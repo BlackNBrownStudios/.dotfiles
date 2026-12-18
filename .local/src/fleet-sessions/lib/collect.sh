@@ -146,6 +146,98 @@ collect_waits() {
   age=-; [[ "$started" =~ ^[0-9]+$ ]] && age=$(( (now - started) / 60 ))
 }
 
+# collect_asks: the session's queue item, its own asks, and a handed-off doc ask (row-asks, row.rs row_asks); item is
+# the caller's local.
+collect_asks() {
+  IFS=$'\x1f' read -r item ownask askids asks hv parkn < <(sess_store row-asks --cache "$CACHE" --asks "$ASK_ROOT" \
+    --host "${FLEET_HOST:-}" -- "$target" "$pane" "$host" "$sid" "${target%%/*}:$tsess" "$started")
+  [ -z "$qblind" ] || blind_row
+}
+
+# collect_item: the queue item's board row and starter, the session's carried asks, its landers and canary, and the
+# landed PRs (row-item, row.rs row_item). It sets qrow, the row's slice of the queue (q_row), which every later per-row
+# queue reader takes.
+collect_item() {
+  case "$item" in own:* | moved:* | review:*) islugs="${item#*:}"; islugs="${islugs%% *}" ;; esac
+  qrow="$(q_row "$islugs")"
+  IFS=$'\x1f' read -r irel islug irow iby carried landers icanary landed < <(pass_store row-item --canary "${CANARY_SLUG_RE:-}" \
+    --prs <(printf '%s\n' "$prs") "$item" "$islugs" "$sid" "${target%%/*}:$tsess" <<<"$qrow")
+}
+
+# collect_git: the clone's git facts (a worker's through its panel row), a checkout's, a handed-off item's and another session's PR dropped, and a sibling repo's PR.
+collect_git() {
+  # Its own PRs in the clone's repo (store own-prs): one holding HEAD is the row's PR, never another session's (ar-10315).
+  if [ "$host" = - ]; then read -r g dirty ahead pr state ci inpr branch behind conflicts fork oid names < <(git_facts "$cwd" "$edited" "$sjob" "$chain" '' "$(sess_store own-prs --dir "$cwd" --prs "$prs" -- "$islugs" <<<"$qrow")")
+  else
+    IFS=$'\x1f' read -r wmain worigin whead < <(jq -r '.git // {} | [.main // "", .origin // "", .head // ""] | join("\u001f")' <<<"$line" 2>/dev/null)
+    gd="$(worker_clone "${wmain:-}" "${worigin:-}")"; gd="${gd:--}"; whead="${whead:--}"
+    read -r g dirty ahead pr state ci inpr branch behind conflicts fork oid names < <(worker_git_facts "$line" "$gd" "$sjob" "$chain" "$([ "$gd" = - ] || sess_store own-prs --dir "$gd" --prs "$prs" -- "$islugs" <<<"$qrow")")
+  fi
+  # What a deployed checkout off its default branch holds is one fault, its CHECKOUT row, and no
+  # session's work: 2026-11-06 it read 9 files ahead on all 16 sessions there, each one STALLED.
+  if [ "$host" = - ] && [ "$g" = 1 ] && in_checkout "$cwd" "$off"; then ahead=0 pr=- state=- ci=- oid=- inpr=1; fi
+  # A run that handed its item off, or another run that landed it, left nothing here to land (handed_on).
+  if [ "$g" = 1 ] && [ "$irel" = moved ] && [ "$dirty" = 0 ] && [ "$ahead" -gt 0 ] && [ "$pr" = - ] \
+     && handed_on "$host" "$qrow" "$islug" "$cwd" "$gd" "$line"; then ahead=0; fi
+  # A branch PR this session did not make is another session's (pr_not_here): drop it,
+  # and the commits it holds with it. An open one stays unless a validate fail hands it back.
+  if [ "$g" = 1 ] && pr_not_here "$host" "$state" "$qrow" "$islugs" "$cwd" "$pr" "$branch" "$prs" "$transcript" "$planf" \
+            "$(jq -r --arg c "$cwd" --arg s "$sid" 'select(.cwd == $c and .session_id != $s and (.host // "-") == "-")
+                | .plan_file // empty' <<<"$panel" 2>/dev/null)"; then
+    [ "$inpr" = 1 ] && ahead=0
+    pr=- state=- ci=- oid=-
+  fi
+  # No PR for this branch here: an open PR of its own in another repo is the row's PR. Its
+  # conflict is not this clone's to measure, so it is unknown (-).
+  if [ "$host" = - ] && [ "$g" = 1 ] && [ "$pr" = - ]; then
+    IFS=$'\t' read -r xr xpr xci xoid < <(sibling_pr "$cwd" "$prs")
+    if [ -n "${xpr:-}" ]; then pr="$xpr" state=OPEN ci="$xci" oid="$xoid" conflicts=-; else xr=-; fi
+  fi
+}
+
+# collect_plan: the plan's phases and its copy under another file name (items.rs plan_facts, where the rule and its why live).
+collect_plan() {
+  IFS=$'\037' read -r planf pdone ptotal pnext phases plist plj \
+    < <(sess_store plan-facts --store "$PLANS_STORE" --cache "$CACHE" -- "$host" "$islugs" "$started" "$planf" "$inplan")
+}
+
+# collect_plan_items: which open phases the queue's items hold (the pq, prun and pwq the row shows; plan_items.rs,
+# where the rule and its whys live) and the landed list a phase names.
+collect_plan_items() {
+  dsp="$(dispatch_tag "$items" "$irel" "$islugs")"
+  pq="$pnext"
+  [[ "$phases" == */* ]] && [ "$pdone" -lt "$ptotal" ] || return 0
+  # With a phase open, a merged PR is a landed phase only when the plan names it: a side item's PR
+  # (2026-11-16 the chore #2118 of hub/dotfiles:1's own done item, named by no phase of its plan) is not
+  # the plan's, so the row never claims it (landed_named). A closed PR keeps its list: the PR that replaced
+  # it (a landing train's) is the one that closed it (ar-1324).
+  if [ "$landed" != - ] && [ "$state" != CLOSED ]; then
+    landed="$(landed_named "$landed" "$planf" "$plist" "$(plan_pointer "$planf" | cut -f1)")"
+  fi
+  local qd
+  qd="$(pass_store plan-items "$planf" "$plist" "${dsp#*: }" "$mine" "${sid:0:8}" "$target" <<<"$plj")"
+  [ -z "$qd" ] || IFS=$'\t' read -r pq prun pwq <<<"$qd"
+}
+
+# collect_main: the repo's main health, and its owner row when the session's merged PR left main red.
+collect_main() {
+  if [ "$g" = 1 ] && [ "$gd" != - ]; then
+    IFS=$'\t' read -r mh _ < <(main_health "$gd")
+    if [ "$state" = MERGED ] && [ "$mh" = RED ] && mwfs="$(main_blame "$gd" "$pr")"; then
+      red="$mwfs"
+      printf '%s\t%s\n' "$(repo_slug "$gd")" "$sid" >> "$CACHE/owners"
+    fi
+  fi
+  [ "$host" != - ] || printf '%s\t%s\n' "${cwd##*/}" "$sid" >> "$CACHE/cwds"   # SHARED rows' owners, by worktree
+}
+
+# collect_activity: CI on the row's branch, at its PR head, else at HEAD.
+collect_activity() {
+  if [ "$g" = 1 ] && [ "$branch" != - ] && [ "$gd" != - ]; then dbase="$(default_base "$gd")"; [ "$branch" = "${dbase#*/}" ] || act_dir="$gd"; fi
+  local act_sha="$oid"; [ "$oid" != - ] || act_sha="$whead"
+  act="$(activity_line "${status:--}" "$ojob" "$doing" "$act_dir" "$branch" "$act_sha" "$now")"
+}
+
 # collect_wait: what an open PR waits on, and the landing queue's wait and depth.
 collect_wait() {
   { IFS= read -r land_wait; IFS= read -r wait_on; } < <(pr_wait "$g" "$state" "$xr" "$gd" "$ci" "$pr" "$oid" "$chain" "$qrow" "$islugs" "$mh")
