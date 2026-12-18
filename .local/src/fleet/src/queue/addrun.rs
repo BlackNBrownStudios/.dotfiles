@@ -24,7 +24,7 @@ use super::storyfile::{self, Filing};
 use super::storyops::{file_with, row_owner, Unread};
 use super::storyprio::{self, Names};
 use super::takes::{self, Refusal};
-use super::{admission, admit, hold, owners, store, story, writers};
+use super::{admission, admit, hold, owners, store, story, tags, writers};
 use crate::call::Call;
 use crate::clock;
 use agent_core::admission::Table;
@@ -391,7 +391,7 @@ impl Add<'_> {
     /// overflow_row: the add's row kept on the board, gated by its gates; its lines as file_story said them.
     fn keep(&self) -> Step<String> {
         let want = match self.f("--want") {
-            "" if hold::requested(self.f("--tags")) => "human",
+            "" if tags::requested(self.f("--tags")) => "human",
             w => w,
         };
         let Some(reg) = &self.reg else {

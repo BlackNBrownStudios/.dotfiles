@@ -7,7 +7,7 @@
 //! The forge read (so_pr_view) and the rbw host hop (fleet_host_run) are shared bash: this runs the
 //! bash entry's `glue` verb for them, as one program, until the forge client is ported (P43).
 
-use super::{asks, gate, store};
+use super::{asks, gate, store, tags};
 use crate::clock;
 use project_map::Registry;
 use std::collections::HashMap;
@@ -258,14 +258,9 @@ pub fn item_grant_names(f: &str) -> String {
     grant_names(&id, &text, &head(f, "plan"))
 }
 
-/// requested: the tags of a row the human asked for (#requested).
-pub fn requested(tags: &str) -> bool {
-    has_word(tags, "requested") || has_word(tags, "#requested")
-}
-
 /// human_work: the human asked for this work: added --from human, or a #requested row.
 fn human_work(from: &str, tags: &str) -> bool {
-    from == "human" || requested(tags)
+    from == "human" || tags::requested(tags)
 }
 
 /// desk_class: the item's desk:<class>, other when it names none.
