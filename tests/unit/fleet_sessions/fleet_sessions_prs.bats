@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions PRs (lib/prs.sh): the PR store and its reads, session_prs, sibling_pr, pr_of_head, Forgejo hosts and the PR a session made.
+# fleet-sessions PRs (lib/facts.sh pass_store, src/sessions/fills.rs, own_prs.rs): the PR store and its reads, session_prs, sibling_pr, pr_of_head, Forgejo hosts and the PR a session made.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 32 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
@@ -163,21 +163,6 @@ load 'common'
   assert_output "$(printf -- '-\t-')"
   ! grep -q '^PR store' "$CACHE/unreadable" 2>/dev/null
   [ ! -e "$CACHE/blind_row" ]
-}
-
-@test "prs_store_fill: a prs-files exit other than 1 is named as the build's fault, not as an unreadable PR store (P97 review)" {
-  CACHE="$SANDBOX/PassCache"; mkdir -p "$CACHE"
-  repo_prs() { echo '[]'; }
-  sess_store() { return 64; }
-  prs_store_fill O/R "$CACHE/k" "$SANDBOX"
-  grep -qx 'fleet-sessions store prs-files exit 64 (O/R): rebuild the fleet crate' "$CACHE/unreadable"
-  [ -e "$CACHE/k.failed" ]
-  # negative control: exit 1, a list that is not the store's, is the store's fault
-  : > "$CACHE/unreadable"; rm "$CACHE/k.failed"
-  sess_store() { return 1; }
-  prs_store_fill O/R "$CACHE/k" "$SANDBOX"
-  grep -qx 'PR store (O/R)' "$CACHE/unreadable"
-  [ -e "$CACHE/k.failed" ]
 }
 
 @test "prs_prefetch: one prs all read a pass fills every repo's file, repo_prs takes it without a call, a repo it lacks reads its own (ar-7952)" {

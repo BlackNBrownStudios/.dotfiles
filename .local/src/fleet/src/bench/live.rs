@@ -14,7 +14,7 @@ use std::path::Path;
 /// fmt.sh JQ_EPOCH's `epoch` on a string: `fromdateiso8601` of its first 19 characters and a `Z`,
 /// less the first `+hh:mm` or `-hhmm` offset after them; `None` for "" or a head that does not
 /// parse. jq_epoch cuts a `.digits`, which `epoch` does not, so a head holding one is `None`.
-pub(super) fn epoch(s: &str) -> Option<i64> {
+pub(crate) fn epoch(s: &str) -> Option<i64> {
     if s.is_empty() {
         return None;
     }
