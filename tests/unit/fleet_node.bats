@@ -422,7 +422,7 @@ $HOME/.local/state/agentctl/langfuse-api.key"
   rm "$SO_LF_KEY_FILE"
   run "$FLEET_NODE" ready
   assert_failure 1
-  assert_line "$HOME/.local/state/model-lane/litellm.key is missing, unreadable or blank: model-lane classify reads it, and without it every dispatch falls back to Opus. Copy it from the workstation at the same path, mode 600 (fleet-node files lists each)"
+  assert_line "$HOME/.local/state/model-lane/litellm.key is missing, unreadable or blank: model-lane classify reads it, and without it classify exits 3 and every dispatch starts on Opus, unrated. Copy it from the workstation at the same path, mode 600 (fleet-node files lists each)"
   assert_line --partial "$HOME/.local/state/agentctl/eval-reader.key is missing, unreadable or blank: session-outcomes"
   assert_line --partial "$HOME/.local/state/agentctl/langfuse-api.key is missing, unreadable or blank: agent-usage langfuse"
   assert_equal "${#lines[@]}" 3

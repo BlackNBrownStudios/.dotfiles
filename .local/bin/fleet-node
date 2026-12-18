@@ -609,7 +609,7 @@ lease_files() {
   ml=$(PATH="$HOME/.local/bin:$PATH" command -v model-lane 2>/dev/null) || ml="$HOME/.local/bin/model-lane"
   au=$(PATH="$HOME/.local/bin:$PATH" command -v agent-usage 2>/dev/null) || au="$HOME/.local/bin/agent-usage"
   if p=$(PATH="$HOME/.local/bin:$PATH" "$ml" key-file 2>/dev/null) && [ -n "$p" ]; then
-    printf '%s|%s\n' "$p" "model-lane classify reads it, and without it every dispatch falls back to Opus"
+    printf '%s|%s\n' "$p" "model-lane classify reads it, and without it classify exits 3 and every dispatch starts on Opus, unrated"
   else
     printf '|%s\n' "model-lane cannot say where its gateway key is ($ml key-file): stow the private overlay at main"
   fi
