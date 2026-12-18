@@ -133,8 +133,9 @@ chain_counts() {
   par_go reds reds_counts "$t"
   par_go spent reds_spent
   par_go pipeline chain_pipeline "$t"
+  par_go epics chain_epics "$t"
   par_wait
-  cat "$PAR/links" "$PAR/rel"
+  cat "$PAR/links" "$PAR/epics" "$PAR/rel"
   if [ -n "$(lead_untrusted "$(cat "$PAR/links")")" ] || [ ! -s "$PAR/lead" ]; then echo "request_to_live_h=?"
   else jq -r '"request_to_live_h=\(.p50 // "-")"' "$PAR/lead"; fi
   for s in board prio local plans routes queue reds spent pipeline; do cat "$PAR/$s"; done

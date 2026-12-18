@@ -22,6 +22,7 @@ plan_store_ready 2>/dev/null || true
 # an unchecked phase is another plan's now: it counts as done, and lists as deferred.
 # With multi=1, list reads many files and leads each line with "file \t"; supf names a file listing the
 # superseded ones (sup per file), so one pass reads every plan (epic_plans).
+# Twin: .local/src/fleet/src/plans.rs reads the same checklist for fleet-sessions; change both together.
 _PLAN_PHASES_AWK='
   BEGIN { if (supf != "") while ((getline l < supf) > 0) S[l] = 1 }
   FNR == 1 { inp = 0; pre = (multi ? FILENAME "\t" : ""); if (supf != "") sup = (FILENAME in S) }
@@ -59,6 +60,7 @@ plan_has_open_phase() {
 # plan_superseded <plan file> -> succeeds when the first line under its `# ` title says `Superseded by`
 # (`~/.local/src/docs/planning.md`, Phases), in any case: its open phases are another plan's now.
 # _PLAN_SUP_AWK prints each superseded file of those it reads, so one pass judges many (epic_plans).
+# Twin: .local/src/fleet/src/plans.rs reads the same superseded line for fleet-sessions; change both together.
 _PLAN_SUP_AWK='FNR == 1 { t = 0; seen = 0 } seen { next } !t { t = /^# /; next } /^[[:space:]]*$/ { next }
   { seen = 1; if (tolower($0) ~ /^[>*_ ]*superseded by/) print FILENAME }'
 plan_superseded() {
@@ -94,6 +96,7 @@ plan_open() {
 # landed tick appends (` (#2651)`, ` (o/r#5, #6)`), so a copy and the plan it was copied from have one
 # key however far each is ticked; nothing for a plan with fewer than two phases, too little to tell
 # two plans apart.
+# Twin: .local/src/fleet/src/plans.rs reads the same phase key for fleet-sessions; change both together.
 plan_phase_key() {
   [ -f "$1" ] || return 0
   awk -v mode=list -v sup=0 "$_PLAN_PHASES_AWK" "$1" | cut -f2- \
@@ -142,8 +145,7 @@ ROW_OWNED_JQ="$PLAN_ITEMS_JQ"'def row_plan: (.details // []) | if type == "array
 # with no Rust copy: widen it with holds_plan.
 
 # A jq def, the one test of an urgent or high chain successor: a queue item with an `after:` key that is a plan
-# phase (a `plan:` line or a phase brief, agent-queue's PHASE_BRIEF_RE) or a `validate` item, the jq form of
-# agent-queue's stack_dependent (src/queue/hold.rs). It is the next step of work already started, and chain-lag times its handoff
+# phase (a `plan:` line or a phase brief, agent-queue's PHASE_BRIEF_RE) or a `validate` item. It is the next step of work already started, and chain-lag times its handoff
 # (chain_handoff_p90_max). Read by agent-queue's ORDER (first in its tier) and fleet-dispatch's SHARE_JQ (the
 # `chain` share door) and fleet-dispatch pass_order, so the order and the gates agree on which items they are (ar-4436).
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
@@ -877,6 +879,7 @@ _epic_line() {
 # Lowercase only: `P2P sync` is a phase with a place.
 # The phases below it keep their numbers, so adding a 1b to a plan whose phases are
 # queued shifts no item (lesson 2026-11-09, `phases: 6` read as the ticked "5").
+# Twin: .local/src/fleet/src/plans.rs reads the same phase list for fleet-sessions; change both together.
 # shellcheck disable=SC2016  # literal jq; epic_plans applies it to many plans in one jq
 PHASE_LIST_JQ='def phase_list: map(split("\t") | {state: .[0], name: (.[1:] | join(" "))})
       | reduce .[] as $p ({pos: 0, out: []};

@@ -1206,7 +1206,7 @@ nrun() {
   assert_failure 3; assert_output --partial '"state":"pending"'
 }
 
-@test "a hand add --after an item running with an open PR waits in the queue until that item closed ok; a plan phase's or validate item's add stacks; a landing follow-up waits on it too (ar-4537)" {
+@test "a hand add --after an item running with an open PR waits in the queue until that item closed ok; so do a plan phase's add and a validate item's with no --pr, and a landing follow-up (ar-4537, ar-10426)" {
   story_notes; stack_gh
   # The incident: base came from the board (no row: line), runs with an open PR recorded (a partial
   # landing leaves its other PRs so), and the human's own session adds a landing after it.
@@ -1222,11 +1222,11 @@ nrun() {
   assert_not_called '#after/'
   run grep -c "fleet-dispatch start" "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  # NEGATIVE CONTROL: a plan phase's add with the same after: builds on base's PR, so it queues stacked.
+  # A plan phase's add with the same after: waits too: base's open PR is no base to build on (ar-10426).
   printf '# P\n' > "$SANDBOX/p.md"
   run env CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --after base --slug phase "Phase 2 of the plan $SANDBOX/p.md: b"
   assert_success
-  assert_equal "$("$AQ" show phase --json | jq -r '"\(.hold // "")|\(.stacked_on)"')" "|base=Org/game#7"
+  assert_equal "$("$AQ" show phase --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "after base|"
   # A validate item names no PR to review here (no --pr), so it never stacks on base's: it waits (ar-7583).
   run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --slug validate-base --after base --tags validate --from auto:validate "review PR 7"
   assert_success
@@ -1238,7 +1238,7 @@ nrun() {
   assert_output --partial "(#after/lv-1)"
 }
 
-@test "the human's own high add --after a running item with an open PR starts no session; a plan phase also after a queued item waits on it, and one after the running item alone stacks (ar-8408)" {
+@test "the human's own high add --after a running item with an open PR starts no session, a plan phase's too; an add with no after: starts at once (ar-8408, ar-10426)" {
   story_notes; stack_gh
   "$AQ" add --project level --slug base --from board:level:lv-1 "a" >/dev/null
   "$AQ" move base running >/dev/null
@@ -1252,18 +1252,17 @@ nrun() {
   run "$AQ" add --project level --priority high --after base --slug hand "chore(x): follow base"
   assert_success
   assert_equal "$("$AQ" show hand --json | jq -r '"\(.state)|\(.hold)|\(.stacked_on // "")"')" "queued|after base|"
-  # Two live afters: one open PR to stack on is no base for the other, so the phase waits on both.
+  # A plan phase after base and a queued item waits on both: base's open PR is no base to build on (ar-10426).
   run "$AQ" add --project level --priority high --after "base other" --slug phase "Phase 2 of the plan $SANDBOX/p.md: b"
   assert_success
-  assert_equal "$("$AQ" show phase --json | jq -r '"\(.state)|\(.hold)|\(.stacked_on // "")"')" "queued|after other|base=Org/game#7"
+  assert_equal "$("$AQ" show phase --json | jq -r '"\(.state)|\(.hold)|\(.stacked_on // "")"')" "queued|after base other|"
   run grep -c "fleet-dispatch start" "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  # NEGATIVE CONTROL: the same phase after base alone builds on base's PR, so it starts at once (stack, ar-4537): the
-  # start path this test reaches.
-  run "$AQ" add --project level --priority high --after base --slug stacked "Phase 3 of the plan $SANDBOX/p.md: c"
+  # NEGATIVE CONTROL: the same add with no after: starts at once, the start path this test reaches.
+  run "$AQ" add --project level --priority high --slug free "chore(x): free of base"
   assert_success
-  assert_equal "$("$AQ" show stacked --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "|base=Org/game#7"
-  run grep -c "fleet-dispatch start --item stacked" "$NOTES_FIXTURE/calls.log"
+  assert_equal "$("$AQ" show free --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "|"
+  run grep -c "fleet-dispatch start --item free" "$NOTES_FIXTURE/calls.log"
   assert_output 1
 }
 

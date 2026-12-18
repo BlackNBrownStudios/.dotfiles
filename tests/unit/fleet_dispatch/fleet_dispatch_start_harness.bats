@@ -361,6 +361,29 @@ trainee_start_ready() {
   done
 }
 
+# ar-10061: harness_prep writes the srt settings before wt new, and only the pane's trap removed them, so a start whose
+# wt new failed left one behind for each try.
+@test "a sandboxed start whose wt new fails after its launch was built leaves no srt settings, and the item stays queued (ar-10061)" {
+  trainee_start_ready
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; exit 1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item t-one --harness paid --model glm
+  assert_failure
+  assert_output --partial 'wt new failed for queue item t-one; it stays queued'
+  [ -n "$(qitem queued t-one)" ] || fail "the failed start moved the item: $output"
+  # The launch was built past harness_prep, so its settings were written, and wt new was handed it.
+  line=$(grep -m1 'opencode run' "$NOTES_FIXTURE/calls.log") || fail "wt new was not reached: $output"
+  sid=$(sed -E 's/.*opencode run --standalone --auto --session (ses_eval[0-9]+) .*/\1/' <<<"$line")
+  [[ "$sid" == ses_eval* ]] || fail "no session id on the run: $line"
+  [[ "$line" == *"srt --settings $(printf %q "$SANDBOX/oc-public/run")/srt-$sid.json --"* ]] || fail "the launch names no srt settings: $line"
+  [ -d "$SANDBOX/oc-public/run/tmp" ] || fail "harness_prep did not run"
+  run ls "$SANDBOX/oc-public/run"; refute_output --partial "srt-"
+  # A wt new cut off by its deadline (124) may still open the pane, so its settings stay for the pane's trap.
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; exit 124'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item t-one --harness paid --model glm
+  assert_failure
+  run ls "$SANDBOX/oc-public/run"; assert_output --partial "srt-ses_eval"
+}
+
 @test "run-result: a patch by files and lines, else the item's PR, its note, or its state" {
   trainee_start_ready
   TRAINEE_DIR_T="$HOME/.local/state/agentctl/dispatch/trainee" && mkdir -p "$TRAINEE_DIR_T"

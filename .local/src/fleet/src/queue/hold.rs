@@ -1,5 +1,5 @@
 //! hold_for: whether a queued item may start yet, and why not. An `after:` slug still live or closed
-//! other than ok, a stacked PR, a time, a PR, a night set, an ask, an agent-hold resource and its desk
+//! other than ok, a validate item's reviewed PR, a time, a PR, a night set, an ask, an agent-hold resource and its desk
 //! turn, an rbw entry. One evaluator answers the listing, dispatch, a hand start and the gate verb
 //! (`agent-queue store hold-for`); every answer an external program gives is asked once per call, so
 //! a listing of every queued item reads agent-hold, the presence, rbw and each PR once.
@@ -9,7 +9,6 @@
 
 use super::{asks, gate, store, tags};
 use crate::clock;
-use project_map::Registry;
 use std::collections::HashMap;
 use std::fs;
 use std::os::unix::process::ExitStatusExt;
@@ -36,10 +35,6 @@ pub struct World {
     pub prio_words: Vec<String>,
     /// AGENT_QUEUE_NOW: `HH:MM` (today) or `YYYY-MM-DDTHH:MM`, local; none reads the wall clock.
     pub now: Option<String>,
-    /// The add under way may stack on its after: item's open PR (add_stacks).
-    pub add_stacks: bool,
-    /// The add under way's project.
-    pub add_project: String,
     /// The bash entry, whose `glue` verb reads a PR's state and rbw.
     pub glue: String,
     /// The project map (AQ_MAP): which checkout a PR's repo and an item's project map to.
@@ -47,7 +42,7 @@ pub struct World {
 }
 
 /// hold_for's answer: why the item waits (empty: it may start), whether that wait can never
-/// release, and `<slug>=<PR>` for an after: it starts stacked on.
+/// release, and `<author>=<PR>` for a validate item that starts stacked on the PR it reviews.
 #[derive(Debug, Default, PartialEq)]
 pub struct Hold {
     pub why: String,
@@ -64,8 +59,6 @@ pub struct Eval<'a> {
     now: i64,
     /// Read the rbw listing through the pr_cache dir's TTL file (cache_rbw).
     rbw_cached: bool,
-    /// The project map at `w.map`, read on the first same_checkout; None inside when it is unreadable.
-    reg: std::cell::OnceCell<Option<Registry>>,
     /// The gates of the rows queued items take, read on the first item that takes one (taken_wait).
     taken: Option<Box<gate::Taken<'a>>>,
 }
@@ -377,7 +370,6 @@ impl<'a> Eval<'a> {
             done: None,
             now: clock::now(),
             rbw_cached: false,
-            reg: std::cell::OnceCell::new(),
             taken: None,
         }
     }
@@ -514,38 +506,6 @@ impl<'a> Eval<'a> {
             }
         }
         String::new()
-    }
-
-    /// stack_dependent: the waiting item may stack on its after: item's open PR: a plan phase that
-    /// is no check (it builds on its dependency's code). No item: the add under way. Any other
-    /// after: means "once it lands" (ar-4537, ar-8044). A validate item never does: it stacks only
-    /// on the PR it reviews (review_stack); stacked on its author's other open PR it was cut in that
-    /// PR's repo, and 14 reviews went to the wrong checkout (2026-12-08).
-    fn stack_dependent(&self, dep: &str) -> bool {
-        if dep.is_empty() {
-            return self.w.add_stacks;
-        }
-        head(dep, "type") != "check" && plan_phase_item(Path::new(dep))
-    }
-
-    /// same_checkout: false when the PR lives in a repo whose checkout is not the project's own,
-    /// so the dependent's worktree holds no commit of it (ar-5124: hc-956 after hc-955's PR in
-    /// .dotfiles). The PR's repo is the project its name spells, and each side's checkout is the
-    /// path the project map gives its repo; unresolved on either side reads as the same. Read from
-    /// the map here, never a bash fork: one cost a queued listing 137 ms (ar-9524).
-    fn same_checkout(&mut self, r: &str, project: &str) -> bool {
-        if !whole_ref(r) || project.is_empty() {
-            return true;
-        }
-        let Some(reg) = self.reg.get_or_init(|| Registry::from_path(&self.w.map)) else {
-            return true;
-        };
-        let repo = r.split_once('#').map_or(r, |(repo, _)| repo);
-        let own = reg.canonical(repo.rsplit('/').next().unwrap_or(repo));
-        match (reg.repo_path(&own), reg.repo_path(project)) {
-            (Some(a), Some(b)) => a == b,
-            _ => true,
-        }
     }
 
     /// review_stack: `<author>=<PR>` when a validate item's review_pr: is open and its one after:
@@ -737,7 +697,7 @@ impl<'a> Eval<'a> {
     }
 
     /// hold_for: the hold of an item with these `after` and `tags` header values. `file` is the
-    /// item (it also names the human's work in a dead hold); `dep` names it for the stack check
+    /// item (it also names the human's work in a dead hold); `dep` names it for the review stack
     /// alone (empty: `file`, and with both empty the add under way). `desk_scan` skips the desk
     /// turn, as desk_head asks it of every waiter.
     pub fn hold(
@@ -794,34 +754,26 @@ impl<'a> Eval<'a> {
     }
 
     /// The `after:` half of hold_for: every slug in after: must have closed ok; a dead one wins,
-    /// since it never releases. A validate item stacked on the PR it reviews waits on none, and one
-    /// with no author is dead (no_author_hold).
+    /// since it never releases. A live one holds, open PR or not: a plan phase waits for its
+    /// dependency to merge, never building on its unmerged PR (ar-10426). Only a validate item stacks,
+    /// on the PR it reviews (review_stack), and one with no author is dead (no_author_hold).
     fn after_hold(&mut self, after: &str, tags: &str, file: &str, dep: &str) -> Hold {
         if let Some(h) = no_author_hold(after, tags, file) {
             return h;
         }
-        let mut h = Hold {
-            stack: self.review_stack(dep, tags, after),
-            ..Hold::default()
-        };
-        let afters: Vec<&str> = if h.stack.is_empty() {
-            after.split_whitespace().collect()
-        } else {
-            Vec::new()
-        };
-        let mut live: Vec<String> = Vec::new();
-        let mut stacks: Vec<String> = h.stack.split_whitespace().map(String::from).collect();
-        for s in afters {
+        let stack = self.review_stack(dep, tags, after);
+        if !stack.is_empty() {
+            return Hold {
+                stack,
+                ..Hold::default()
+            };
+        }
+        let mut h = Hold::default();
+        let mut live: Vec<&str> = Vec::new();
+        for s in after.split_whitespace() {
             match self.after_status(s).as_str() {
                 "ok" => {}
-                "" => {
-                    let stk = self.after_stack(s, dep);
-                    if stk.is_empty() {
-                        live.push(s.to_string());
-                    } else {
-                        stacks.push(format!("{s}={stk}"));
-                    }
-                }
+                "" => live.push(s),
                 st => {
                     h.dead = true;
                     h.why = format!("after {s} closed {st}, dead: it never releases (queue {s} again, or set after= without it); who closed it and why: agent-queue show {s}");
@@ -829,43 +781,14 @@ impl<'a> Eval<'a> {
                     if !file.is_empty() && human_work(&head(file, "from"), tags) {
                         h.why.push_str("; a cancel by hand takes --why and --ask <an ask naming it, answered cancel or drop>");
                     }
-                    h.stack = stacks.join(" ");
                     return h;
                 }
             }
         }
-        // One worktree has one base: two or more open PRs to stack on is a wait, not a start.
-        if stacks.len() > 1 {
-            live.extend(
-                stacks
-                    .drain(..)
-                    .map(|s| s.split('=').next().unwrap_or("").to_string()),
-            );
-        }
-        h.stack = stacks.join(" ");
         if !live.is_empty() {
             h.why = format!("after {}", live.join(" "));
         }
         h
-    }
-
-    /// The open PR the item `dep` stacks on for its live after: slug `s`, empty when it waits:
-    /// the slug has none, the item does not stack (stack_dependent), or the PR's repo is not the
-    /// item's checkout (same_checkout).
-    fn after_stack(&mut self, s: &str, dep: &str) -> String {
-        let stk = self.stack_pr(s);
-        if stk.is_empty() || !self.stack_dependent(dep) {
-            return String::new();
-        }
-        let project = if dep.is_empty() {
-            self.w.add_project.clone()
-        } else {
-            head(dep, "project")
-        };
-        if !self.same_checkout(&stk, &project) {
-            return String::new();
-        }
-        stk
     }
 
     /// The moment the tags are judged at: AGENT_QUEUE_NOW or now, local, and the night a
@@ -986,13 +909,6 @@ struct TagClock {
     nday: String,
 }
 
-/// plan_phase_item: the item is a plan phase: its `plan:` line, else a phase brief naming a plan
-/// file that exists (plan_phase_task).
-pub(crate) fn plan_phase_item(f: &Path) -> bool {
-    store::header(f, "plan").is_some_and(|p| !p.is_empty())
-        || phase_brief(&body(f)).is_some_and(|p| Path::new(p).is_file())
-}
-
 /// no_author_hold: a dead hold for a validate item whose after: names no author but itself: start
 /// refuses it (validate_self_why), so a pass that picked it failed a start every pass (2026-12-16: four
 /// with after: cleared, ar-10087). An add or return passes no file, so an empty after: is enough there.
@@ -1047,8 +963,6 @@ mod tests {
             desk_start_min: 10,
             prio_words: ["urgent", "high", "normal", "low"].map(String::from).to_vec(),
             now: Some("2026-12-08T12:00".into()),
-            add_stacks: false,
-            add_project: String::new(),
             glue: script(&d.join("bin/glue"), "case $2 in pr-state) echo OPEN;; rbw-listing) printf 'listed\\nf\\tk\\n';; *) exit 0;; esac"),
             map: d.join("map.json"),
         }
@@ -1145,46 +1059,27 @@ mod tests {
         assert_eq!(e.hold("", "", &x, "", false), Hold::default());
     }
 
+    // ar-10426: a serial chain ran in parallel, each phase stacked on the one before's open PR.
     #[test]
-    fn a_phase_stacks_on_its_after_items_open_pr_and_two_stacks_wait() {
+    fn a_phase_waits_for_its_after_items_merge_whatever_pr_it_has_open() {
         let s = Scratch::new("hold-stack");
         let w = world(&s);
-        item(&w, "running", "a", "open_pr: o/r#1\n");
+        let a = item(&w, "running", "a", "open_pr: o/r#1\n");
         item(&w, "review", "b", "pr: o/r#2\n");
         let phase = item(&w, "queued", "p", "plan: /x/plan.md\n");
         let plain = item(&w, "queued", "y", "");
         let mut e = Eval::new(&w);
-        let h = e.hold("a", "", &phase, "", false);
-        assert_eq!((h.why.as_str(), h.stack.as_str()), ("", "a=o/r#1"));
-        assert_eq!(e.hold("a", "", &plain, "", false).why, "after a");
-        let two = e.hold("a b", "", &phase, "", false);
-        assert_eq!((two.why.as_str(), two.stack.as_str()), ("after a b", ""));
-        let check = item(&w, "queued", "c", "plan: /x/plan.md\ntype: check\n");
-        assert_eq!(e.hold("a", "", &check, "", false).why, "after a");
-    }
-
-    #[test]
-    fn a_pr_stacks_only_in_its_own_projects_checkout_read_from_the_map() {
-        let s = Scratch::new("hold-same");
-        let w = world(&s);
-        // Neither checkout is cloned here: the map's paths decide, as the shell project_repo_path does.
-        write(
-            &w.map,
-            r#"{"paths": {"/x/game": "game", "/x/app": "app"},
-                "trackers": {"level": {"repo": "game"}, "app": {}}}"#,
-        );
-        item(&w, "running", "a", "open_pr: Org/game#1\n");
-        item(&w, "running", "b", "open_pr: Org/app#2\n");
-        item(&w, "running", "c", "open_pr: Org/unmapped#3\n");
-        let lv = |slug: &str| item(&w, "queued", slug, "plan: /x/plan.md\nproject: level\n");
+        let waits = |h: Hold| format!("{}|{}", h.why, h.stack);
+        assert_eq!(waits(e.hold("a", "", &phase, "", false)), "after a|");
+        assert_eq!(waits(e.hold("a b", "", &phase, "", false)), "after a b|");
+        assert_eq!(waits(e.hold("a", "", &plain, "", false)), "after a|");
+        // The add under way (no file) waits the same.
+        assert_eq!(waits(e.hold("b", "", "", "", false)), "after b|");
+        // NEGATIVE CONTROL: the landing releases it.
+        std::fs::remove_file(&a).unwrap();
+        done(&w, "a", "ok");
         let mut e = Eval::new(&w);
-        assert_eq!(e.hold("a", "", &lv("p1"), "", false).stack, "a=Org/game#1");
-        assert_eq!(e.hold("b", "", &lv("p2"), "", false).why, "after b");
-        assert_eq!(
-            e.hold("c", "", &lv("p3"), "", false).stack,
-            "c=Org/unmapped#3",
-            "an unresolved repo reads as the same checkout"
-        );
+        assert_eq!(e.hold("a", "", &phase, "", false), Hold::default());
     }
 
     #[test]

@@ -574,21 +574,20 @@ stall_reads() {
 # own #requested is not a want) that has sat 72 hours or longer since its board date with no active
 # queue item. A row dispatch holds on purpose is not a stall: a dispatch hold (agent-hold), an open gate or
 # child (gate_wait, gated, off), nor is a row of a project the human turned off (off_project, ar-7109). Everything else is: a verdict that never became a start, a project or tier
-# no worker takes (`nobody`), a row dispatch does not list, a row behind an item that holds its area. Each line names the reason and the row's last
+# no worker takes (`nobody`), a row dispatch does not list. Each line names the reason and the row's last
 # verdict, so the row is started or reported, never silent (ar-6888). A row candidates does not list has its gates read
 # from its board tags as candidates reads them (load_extras), and its project's reason (unlisted_projects): al-12 and
-# mkt-42 tripped on asks still pending, and five rows read only "dispatch does not list it" (ar-9843). A held area names
-# its holder (held_areas, area_holders), not "runnable". The age is the row's own
+# mkt-42 tripped on asks still pending, and five rows read only "dispatch does not list it" (ar-9843). The age is the row's own
 # date, so nothing is stored between runs. A failed read is rc 2 `unreadable:` (Sentinel's UNKNOWN). Event-free
 # by necessity: an unowned row has no event, so the watch requested-stalled samples it.
 cmd_requested_stalled() {
-  local linked board items facts stalled now n out='' max_h=72 project key h listed tags why w p r   # max_h: hours a human-asked row may sit unstarted before it is reported (priority.md: urgent means this week)
+  local linked board facts stalled now n out='' max_h=72 project key h listed tags why w p r   # max_h: hours a human-asked row may sit unstarted before it is reported (priority.md: urgent means this week)
   local -a rows=()
   local -A unl=()
   if stage_held promote >/dev/null || stage_held dispatch >/dev/null; then
     echo "promote or dispatch is held (agent-hold), so no requested row is stalled"; return 0
   fi
-  stall_reads linked board '' items || return 2
+  stall_reads linked board || return 2
   asker_map
   now=$(date +%s)
   # Only the profiles the candidates walk (DISPATCH_PROFILES); a malformed date is skipped, not fatal to the read.
@@ -608,20 +607,15 @@ requested_stalled_rows() {
   REQUESTED_ONLY=1 SUGGEST=1 VERDICTS=/dev/null cmd_candidates > "$facts/cands.jsonl" || { echo "unreadable: fleet-dispatch candidates failed"; return 2; }
   jq -sc 'map({key: "\(.project)\t\(.key)", value: {gate_wait, off, gated, gates, nobody, plan}}) | from_entries' "$facts/cands.jsonl" > "$facts/cands.json" ||
     { echo "unreadable: fleet-dispatch candidates did not parse"; return 2; }
-  # Each held area as "<project>/<area>" to its holders, "<slug> (<state>)", the holder's state from the queue read.
-  held_areas "$facts/cands.jsonl" > "$facts/held.json" && area_holder_map "$items" > "$facts/holders.json" ||
-    { echo "unreadable: the queue items holding an area could not be read"; return 2; }
   jq -c 'select(.owner == "agent") | {key: "\(.project)\t\(.key)", value: "\(.verdict)\(if (.reason // "") != "" then ": \(.reason)" else "" end)"}' \
     "$VERDICTS" 2>/dev/null | jq -sc 'from_entries' > "$facts/last.json" || echo '{}' > "$facts/last.json"
-  readarray -t rows < <(jq -r --arg pw "$(plan_wait)" --slurpfile c "$facts/cands.json" --slurpfile l "$facts/last.json" \
-      --slurpfile hd "$facts/held.json" --slurpfile ho "$facts/holders.json" '
-      "\(.project)\t\(.key)" as $k | ($c[0][$k] // null) as $r | ($hd[0][$k] // null) as $a
+  readarray -t rows < <(jq -r --arg pw "$(plan_wait)" --slurpfile c "$facts/cands.json" --slurpfile l "$facts/last.json" '
+      "\(.project)\t\(.key)" as $k | ($c[0][$k] // null) as $r
       | select($r == null or ((($r.gate_wait // "") == "") and ($r.off // "") == "" and (($r.gated // false) != true or (($r.gates // "") | test("hold/") | not))))
       # A unit separator, not a tab: a tab is IFS whitespace, and read folds an empty field into the next.
       | "\(.project)\u001f\(.key)\u001f\(.h)\u001f\(if $r == null then 0 else 1 end)\u001f\(.tags)\u001f"
         + (if $r == null then "" elif ($r.nobody // "") != "" then "no worker takes it: \($r.nobody)"
            elif $r.plan == true then $pw
-           elif $a != null then ("\(.project | ascii_downcase)/\($a)" as $pa | "waits on area \($pa), which \($ho[0][$pa] // "a queue item") holds")
            else "listed and runnable, no pass started it" end)
         + (if $l[0][$k] != null then "; last verdict \($l[0][$k])" else "; never judged" end)' <<<"$stalled")
   r=$(unlisted_reasons "${rows[@]}") || { echo "unreadable: notes projects failed, so which projects dispatch lists is unknown"; return 2; }
@@ -637,15 +631,6 @@ requested_stalled_rows() {
   [ "${n:-0}" -gt 0 ] || { echo "every requested row past ${max_h}h is started, queued, held on purpose or on an off project"; return 0; }
   echo "$n requested row(s) unstarted past ${max_h}h: $out (fleet-dispatch suggest says why each waits)"
   return 1
-}
-
-# area_holder_map <queue items, one JSON a line> -> {"<project>/<area>": "<slug> (<state>), ..."}, the area lower-cased
-# as held_areas names it, each holder's state from the queue read.
-area_holder_map() {
-  local h; h=$(area_holders) || return 1
-  jq -Rn --slurpfile st <(jq -sc 'map({key: .slug, value: .state}) | from_entries' <<<"$1") '
-    [inputs | select(. != "") | split("\t") | {a: (.[1] | ascii_downcase), h: "\(.[0]) (\($st[0][.[0]] // "active"))"}]
-    | group_by(.a) | map({key: .[0].a, value: (map(.h) | join(", "))}) | from_entries' <<<"$h"
 }
 
 # unlisted_reasons <row lines> -> "<project>\t<why dispatch does not list it>" for each project with a row candidates
@@ -686,8 +671,7 @@ unlisted_row_why() {
 # gate reads dead, route taking it off with nothing to follow: ar-8175 waited on .dotfiles#4872 for good, ar-8776), human (a row that needs shaping and already waits on an #ask/, since its answer decides the row), waits
 # (an #after/ on a row that can still clear, ahead of shaping: bk-315 read shaping while promote waited on bk-308),
 # human-merge (a gated one reads its gate), the judge's skip where it names the sheet or a gate, a kind off, shaping, waits (a gate or a scope
-# hold), human (a failed-run hold), the judge's other skips, waits on its area (an active item holds it, by picks' own
-# area_held: plan why-is-rest-of-floating-cascade P7, ar-7854), waits on the row ahead (`ahead`: another row of its free
+# hold), human (a failed-run hold), the judge's other skips, waits on the row ahead (`ahead`: another row of its free
 # area ranks first in the day_picks ranking, ar-8230; ar-10337 builds it over day_picks so tier-3 rows rank too)
 # and ready. A row no worker or judge reads (a DISPATCH_T3_SKIP
 # word, a kind off, no worker takes it) goes to the human by to_sheet; a row no state fits has state and owner none,
@@ -848,8 +832,6 @@ def row_state:
     elif $sm != null then $sm
     elif $skip != null and bench_keyed then st("skipped"; "fleet-triage triage, its route"; true; $skip.why) + {judge_rule: $skip.rule, judge_call: $skip.judge_call}
     elif $skip != null then st("skipped"; "none"; false; "\($skip.why), and no route moves an epic") + {judge_rule: $skip.rule, judge_call: $skip.judge_call}
-    elif ($r.held_area // "") != "" then
-      st("waits"; "the queue item on its area"; true; "a queue item at work holds area \(.project | ascii_downcase)/\($r.held_area), and fill starts one row an area")
     elif ($r.ahead // "") != "" then
       st("waits"; "the row ahead in its area"; true; "\($r.ahead) ranks ahead of it in area \(.project | ascii_downcase)/\($r.ahead_area), and fill starts one row an area")
       + {ahead: $r.ahead}
@@ -1072,7 +1054,7 @@ unowned_record() {
 
 # row_state_facts <dir> -- what cmd_row_state reads besides the board, as files (the candidate and verdict maps are too
 # big for an argument), beside the linked.txt, story.txt and offp.json its caller writes: cands.json ({"<project>\t<key>":
-# {off, nobody, plan, gated, line, dsig, held_area, ahead, ahead_area}}, every row suggest lists, verdicts aside but for the area), judged.json (per row, its latest
+# {off, nobody, plan, gated, line, dsig, ahead, ahead_area}}, every row suggest lists, verdicts aside but for the area), judged.json (per row, its latest
 # in-force verdict as latest_verdicts reads it, when that holds the row: failed runs held at DISPATCH_FIX_TRIES or by
 # hold, `failed: true`; or a judge's skip under a rule the policy still has, `skip: true` with its rule, the capability
 # it names when not agent-only (cap), whether the rest of it reads as one the judge would start (fits: S or M, clear,
@@ -1082,9 +1064,6 @@ unowned_record() {
 row_state_facts() {
   local t rbw='' pin ranked
   SUGGEST=1 VERDICTS=/dev/null cmd_candidates > "$1/cands.jsonl" || { echo "unreadable: fleet-dispatch candidates failed"; return 2; }
-  # held_area: the area an active item holds on a row a day worker takes, by picks' own test (ROW_JQ area_held, on the
-  # area row_area gives it from its latest verdict), so row_state calls ready only what fill would promote (P7, ar-7854).
-  # Only a row picks could take (gated, or judged): an unjudged row still reads as the judge's, whatever its area.
   # ahead: picks takes one row a free area, the first in rank, so each other row of it names that one (ar-8230:
   # two rows of one free area both read ready on 2026-12-06, and fill promoted only the first). It reads day_ranked,
   # the ranking day_picks cuts, tier-3 rows included, so the row day_picks starts heads its free area (ar-10337: two
@@ -1100,11 +1079,9 @@ row_state_facts() {
       | map(.[0] as $h | ($h | floors) as $hf | .[1:][] | select(floors - $hf == [])
           | {key: "\(.project)\t\(.key)", value: {ahead: $h.key, ahead_area: .area}}) | from_entries' <<<"$ranked" > "$1/ahead.json" ||
     { echo "unreadable: picks over the candidates did not parse"; return 2; }
-  held_areas "$1/cands.jsonl" > "$1/held.json" &&
-  jq -sc --slurpfile held "$1/held.json" --slurpfile ahead "$1/ahead.json" '
+  jq -sc --slurpfile ahead "$1/ahead.json" '
     map("\(.project)\t\(.key)" as $k
       | {key: $k, value: ({off, nobody, plan, gated, line, dsig}
-          + (if $held[0][$k] != null then {held_area: $held[0][$k]} else {} end)
           + ($ahead[0][$k] // {}))})
     | from_entries' "$1/cands.jsonl" > "$1/cands.json" ||
     { echo "unreadable: fleet-dispatch candidates did not parse"; return 2; }
@@ -1130,21 +1107,6 @@ row_state_facts() {
   jq -Rsc 'split("\n") | map(select(. != "") | split("\u001f") | {key: .[0], value: {st: .[1], why: .[2]}}) | from_entries' "$1/gates.tsv" > "$1/gates.json"
   : > "$1/asks.txt"
   [ -z "$rbw" ] || open_asks > "$1/asks.txt" || { echo "unreadable: agent-ask list --all --open failed"; return 2; }
-}
-
-# held_areas <candidate lines file> -> {"<project>\t<key>": "<area>"}: each candidate a day worker takes whose area an
-# active item holds, by picks' own test (ROW_JQ area_held, on the area row_area gives it from its latest verdict). Only
-# a row picks could take (gated, or judged): an unjudged row still reads as the judge's, whatever its area. A tier-3 row
-# (nobody "tier3 only:") is held too, as t3_picks holds it (#5857): before, row-state read 22 such rows ready on
-# 2026-12-17 while fill promoted none. row_state (held_area) and requested-stalled read it, so the two name the same hold.
-held_areas() {
-  # bounded: each project's game names and the active items' areas
-  jq -sc --argjson games "$(game_areas < "$1")" --argjson busy "$(busy_areas)" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
-    ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
-    | map($by[[.project, .owner, .key] | tostring] as $d | . + {area: row_area($d; $games)}
-      | select(((.nobody // "") == "" or (.nobody | startswith("tier3 only:"))) and (.gated == true or $d != null) and area_held($busy))
-      | {key: "\(.project)\t\(.key)", value: .area})
-    | from_entries' "$1"
 }
 
 # kept_read <snapshot> <minutes> [jq filter] -> a snapshot the last pass wrote, through the filter, while it is

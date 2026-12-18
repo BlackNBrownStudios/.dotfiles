@@ -329,7 +329,7 @@ rust_inputs_reached() {
     return 1
   fi
   added=$(git -C "$ROOT" diff -U0 --no-renames "$base" HEAD -- '*.rs') || return 0
-  grep -v '^+++ ' <<<"$added" | grep -qE '^\+.*"/?\.\./'
+  grep -qE '^\+.*"/?\.\./' <<<"$(grep -v '^+++ ' <<<"$added")"
 }
 
 [ -n "$base" ] || full "not a pull request"

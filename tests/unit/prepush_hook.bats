@@ -242,6 +242,24 @@ realrepo() {
   [[ "$stderr" == *"lint ok"* ]]
 }
 
+@test "a sourced file with no shebang is a library: a pipe into grep -q is refused, a here-string goes through (ar-10243)" {
+  realrepo
+  printf '# shellcheck shell=bash\nhas_x() { seq 1 9 | grep -q 3; }\n' >"$W/lib_like.sh"
+  git -C "$W" add lib_like.sh
+  PREPUSH_CHANGED=lib_like.sh run --separate-stderr hook
+  assert_failure 1
+  [[ "$stderr" == *"lint FAILED"* && "$stderr" == *"lib_like.sh:2:"* && "$stderr" == *"here-string"* ]]
+  printf '# shellcheck shell=bash\nhas_x() { grep -q 3 <<<"$(seq 1 9)"; }\n' >"$W/lib_like.sh"
+  PREPUSH_CHANGED=lib_like.sh run --separate-stderr hook
+  assert_success
+  [[ "$stderr" == *"lint ok"* ]]
+  # the same line in a script with a shebang and no pipefail is not flagged
+  printf '#!/usr/bin/env bash\nseq 1 9 | grep -q 3\n' >"$W/plain.sh"
+  git -C "$W" add plain.sh
+  PREPUSH_CHANGED=plain.sh run --separate-stderr hook
+  assert_success
+}
+
 @test "the hook requires shellcheck, and lint.sh fails on a missing one only when required" {
   mkrepo; stubs
   stub tests/lint.sh 'echo "lint req=${LINT_REQUIRE_SHELLCHECK-unset} $*" >>"$CALLS"'

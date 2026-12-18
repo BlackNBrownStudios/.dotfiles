@@ -44,9 +44,8 @@
 #                                   agentctl unit and each agent scope under it, recorded on
 #                                   the hold; release restores it
 #   agent-hold release <resource> [--by name] [--quote '<words>'] [--force]   ends the hold,
-#                                   restoring what lower slowed, and answers grant each open ask that
-#                                   asked only for a grant under it. A claim in force is released only
-#                                   by its holder (one of its names or its session id, from the caller
+#                                   restoring what lower slowed; it touches no ask. A claim in force
+#                                   is released only by its holder (one of its names or its session id, from the caller
 #                                   or given as --by, audited); --force frees one whose holder is gone.
 #                                   A hold by: human in force is released only --by human, and from an
 #                                   agent session with --quote, checked as set checks it
@@ -405,7 +404,7 @@ cmd_claim() {
     printf '%s\n' "$body" > "$f"; echo "claimed: $resource (refreshed)"; return 0
   fi
   # A hold past its until is over: its release, which restores what it lowered, makes way for the claim.
-  if [ -f "$f" ] && expired "$f"; then keep_asks=1 cmd_release "$resource" >/dev/null || return 1; fi
+  if [ -f "$f" ] && expired "$f"; then cmd_release "$resource" >/dev/null || return 1; fi
   if ( set -o noclobber; printf '%s\n' "$body" > "$f" ) 2>/dev/null; then
     echo "claimed: $resource"; return 0
   fi
@@ -454,7 +453,7 @@ cmd_grant() {
   if [ -n "$id" ]; then
     human_answer grant "$resource" "$id" "$f" "${clean[@]}" >/dev/null || exit 1
   elif [ "$(field "$f" by)" = human ]; then
-    echo "agent-hold grant: the human set $resource, so only the human grants on it: post an ask naming $resource and ${clean[*]} with a grant option (agent-ask post --options 'grant=...|hold=...'), then run grant $resource --ask <id> ${clean[*]} once they answer grant" >&2
+    echo "agent-hold grant: the human set $resource, so only the human grants on it (--ask <id>: an ask they answered grant, naming $resource and ${clean[*]}). A session it stops posts no grant ask: it puts its item behind the hold (agent-queue requeue <item> --hold $resource) and ends, and the release starts it again" >&2
     exit 1
   fi
   granted="$(field "$f" granted)" asks="$(field "$f" granted_ask)"
@@ -594,49 +593,8 @@ descendants() {
   done
 }
 
-# settle_grant_asks <resource>: answer `grant` to each open ask that asked only for a grant under
-# the hold just released: its options are grant plus only GRANT_ASK_HOLD_SIDE ones, and its
-# question or context names the resource and no hold still set (names_word, the match
-# human_answer applies to a grant ask). With the hold gone a grant is what the asker gets anyway,
-# and nothing else answered it: on 2026-11-25 the critical hold was released and 7 asks to grant
-# work under it stayed on Needs (ar-6045). The answer is the human's only from their own shell (a
-# terminal on stdin, no agent session); a session's or an unattended caller's (fleet-dispatch
-# releases with stdin on /dev/null) is the agent's, and one agent-ask refuses an agent (a
-# human-only ask) is cancelled instead, since what it asked about is gone, with a reason that opens
-# `moot:` so fleet-dispatch takes its row's gate off rather than posing it again (cancelled_moot;
-# hSxXoj was posed again as pNWnAJ and its row waited 7 days, ar-10142). Only that refusal
-# (ASK_REFUSED_EXIT) cancels: any other failure (a floor that could not be read, a store error)
-# leaves the ask pending, since a moot cancel takes its row's gate off. The release stands either way.
-GRANT_ASK_HOLD_SIDE="hold keep"
-ASK_REFUSED_EXIT=4 # mechanism: agent-ask answer's refusal exit (EX_REFUSED, .local/src/fleet/src/ask/mod.rs)
-settle_grant_asks() {
-  local resource="$1" id text h why rc by=agent answered="" cancelled="" others=()
-  [ -z "${CLAUDE_CODE_SESSION_ID:-}${AGENT_QUEUE_ITEM:-}" ] && [ -t 0 ] && by=human
-  for h in "$HOLD_ROOT"/*; do [ -f "$h" ] && others+=("${h##*/}"); done
-  while IFS=$'\t' read -r id text; do
-    names_word "$resource" "$text" || continue
-    for h in "${others[@]}"; do names_word "$h" "$text" && continue 2; done
-    rc=0; why="$("${AGENT_ASK:-agent-ask}" answer --by "$by" "$id" grant 2>&1 </dev/null)" || rc=$?
-    if [ "$rc" -eq 0 ]; then
-      answered="${answered:+$answered }$id"
-    elif [ "$rc" -eq "$ASK_REFUSED_EXIT" ] && "${AGENT_ASK:-agent-ask}" cancel "$id" "moot: hold $resource released, so there is no hold left to grant under" </dev/null 2>/dev/null; then
-      cancelled="${cancelled:+$cancelled }$id"
-    else
-      echo "agent-hold release: grant ask $id stays pending: $(oneline "$why")" >&2
-    fi
-  done < <("${AGENT_ASK:-agent-ask}" list --all --open 2>/dev/null | awk -F'\t' -v side="$GRANT_ASK_HOLD_SIDE" '
-    BEGIN { split(side, s, " "); for (i in s) keep[s[i]] = 1 }
-    # list columns: 1 id, 6 question, 7 options, 20 context (agent-ask list, `COLUMNS` in .local/src/fleet/src/ask/list.rs, which only appends).
-    { n = split(tolower($7), o, "|"); g = 0; ok = 1
-      for (i = 1; i <= n; i++) { gsub(/^ +| +$/, "", o[i]); if (o[i] == "grant") g = 1; else if (!(o[i] in keep)) ok = 0 }
-      if (g && ok && $1 != "") print $1 "\t" $6 " " $20 }')
-  [ -z "$answered" ] || echo "answered grant ($by): $answered"
-  [ -z "$cancelled" ] || echo "cancelled (no hold left to grant under): $cancelled"
-}
-
 # cmd_release <resource> [--by name] [--force]: exit 1 on a claim in force the caller does not
-# hold, unless --force. keep_asks=1 is the claim path's, which takes the resource again at
-# once, so no ask about it is settled as free.
+# hold, unless --force.
 # quote_is_human <verb> <resource> <quote> <now>: exit unless the quote, relayed by an agent session, names
 # <resource> and is words the human typed in this session in the last HUMAN_QUOTE_SECS (agent-ask said,
 # the relay's check). Set and release take the human's word the same way.
@@ -728,7 +686,6 @@ cmd_release() {
   echo "released: $resource"
   # Printed so the caller can send GO to exactly the sessions that were told to stop.
   [ -n "$roster" ] && echo "roster: $roster"
-  [ -n "${keep_asks:-}" ] || settle_grant_asks "$resource"
   return 0
 }
 

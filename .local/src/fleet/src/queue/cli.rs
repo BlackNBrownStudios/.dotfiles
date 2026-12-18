@@ -11,7 +11,7 @@
 
 use super::{
     addops, addstepops, admission, admitops, asks, briefops, gateops, hold, itemevent, lock, miss,
-    owners, phaseresolve, planops, rowparent, store, story, storyops, tags, takesops,
+    owners, phaseresolve, planops, rowparent, setops, store, story, storyops, tags, takesops,
 };
 use crate::call::Call;
 use crate::clock;
@@ -509,8 +509,6 @@ pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
             .map(String::from)
             .collect(),
         now: c.flag("--now").map(String::from),
-        add_stacks: false,
-        add_project: String::new(),
         glue: c.need("--glue")?.into(),
         map: c.need("--map")?.into(),
     })
@@ -712,6 +710,7 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| briefops::op(&c))
             .or_else(|| c.route(&planops::OPS, planops::run))
             .or_else(|| c.route(&phaseresolve::OPS, phaseresolve::run))
+            .or_else(|| setops::op(&c))
             .or_else(|| noted(&c, &rowparent::OPS, rowparent::run))
         {
             return r;

@@ -104,8 +104,12 @@ skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null ||
   started_item ar-9120 '' '' '' '' done/2026-11-03 agent-runtime
   sed -i '/^---$/i status: ok' "$AGENT_QUEUE_DIR"/done/2026-11-03/*-ar-9120.md
   sed -i '/^---$/i tags: validate\nreview_pr: o/x#5702\nafter: ar-9120' "$AGENT_QUEUE_DIR"/running/*-validate-ar-9120-fa7575d0.md "$AGENT_QUEUE_DIR"/queued/*-validate-ar-9120-19fe819e.md
+  # The holder's open PR lists the file the waiter names (the run below reads it through gh, as dispatch does).
+  stub gh 'case "$*" in "api repos/o/x/pulls/31/files "*) echo lib/views.sh ;; *) exit 1 ;; esac'
   started_item holder '' '' views '' running agent-runtime
+  sed -i '/^---$/i open_pr: o/x#31' "$AGENT_QUEUE_DIR"/running/*-holder.md
   started_item waiter '' '' views '' queued agent-runtime
+  sed -i '$s|.*|edit lib/views.sh|' "$AGENT_QUEUE_DIR"/queued/*-waiter.md
   started_item again '' '' '' '' queued agent-runtime
   sed -i '/^---$/i sessions: conv-live' "$AGENT_QUEUE_DIR"/queued/*-again.md
   mkdir -p "$HOME/.claude/sessions"
@@ -113,7 +117,10 @@ skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null ||
   # A client's project, hidden here: its held item is named by slug alone, never by headline or area.
   project game beta "$SANDBOX/repos/game"
   started_item game-holder '' '' play '' running game
+  sed -i '/^---$/i open_pr: o/x#32' "$AGENT_QUEUE_DIR"/running/*-game-holder.md
+  stub gh 'case "$*" in "api repos/o/x/pulls/31/files "*) echo lib/views.sh ;; "api repos/o/x/pulls/32/files "*) echo lib/play.sh ;; *) exit 1 ;; esac'
   started_item game-waiter '' '' play '' queued game
+  sed -i '$s|.*|edit lib/play.sh|' "$AGENT_QUEUE_DIR"/queued/*-game-waiter.md
   jq '. + {clients: {acme: {profile: "acmework"}}} | .trackers.game.client = "acme"' "$DISPATCH_PROJECT_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$DISPATCH_PROJECT_MAP"
   export PROJECT_MACHINE_PROFILE=personal
   run runnable
@@ -123,11 +130,11 @@ skipped() { grep -- '--action skipped' "$NOTES_FIXTURE/calls.log" 2>/dev/null ||
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   run skipped
-  assert_line 'notes ingest record --stage dispatch --action skipped --from agent-runtime --item waiter --why gate=area --by fleet-dispatch -- waiter (area agent-runtime/views is held by holder)'
+  assert_line 'notes ingest record --stage dispatch --action skipped --from agent-runtime --item waiter --why gate=files --by fleet-dispatch -- edit lib/views.sh (lock agent-runtime:lib/views.sh is held by holder)'
   assert_line 'notes ingest record --stage dispatch --action skipped --from agent-runtime --item again --why gate=live --by fleet-dispatch -- again (session conv-live is still live)'
   assert_line 'notes ingest record --stage dispatch --action skipped --from game --item game-waiter --why gate=hidden --by fleet-dispatch -- game-waiter'
   [ "${#lines[@]}" -eq 3 ] || fail "expected one event an item over two marks, got: $output"
-  refute_output --partial 'area game/play'
+  refute_output --partial 'game/play'
   # NEGATIVE CONTROL: the validate item runnable lists is not marked held.
   refute_output --partial validate-ar-9120
 }
