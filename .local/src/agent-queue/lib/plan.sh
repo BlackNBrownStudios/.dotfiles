@@ -62,9 +62,9 @@ plan_items_live() {
 # #needs/cluster row starts only where the cluster login is, as the row promoted alone would (row_item_tags;
 # hc-2240's phase ran on hp-victus, ar-10314). phase_takes reads the marker, and agent-land reads it again to close
 # the rows. The board is read once, before anything is written; a read that fails dies, and a taken row that is not
-# open is warned about and gives no priority and no tag.
+# open is warned about and gives no priority and no tag. A tag two rows share is kept once by add_plan_queue's merge.
 plan_takes_rank() {
-  local s0 nm tk board="" rid ro rp rn nt p0 needs i slugs=() ids=()
+  local s0 nm tk board="" rid ro rp rn p0 needs i slugs=() ids=()
   while IFS=$'\t' read -r s0 _ _ _ _ nm _; do
     tk="$(phase_takes "$nm" | paste -sd' ')"
     [ -z "$tk" ] || { slugs+=("$s0"); ids+=("$tk"); }
@@ -74,14 +74,11 @@ plan_takes_rank() {
   for i in "${!slugs[@]}"; do
     p0="$2" needs=''
     for rid in ${ids[$i]}; do
-      IFS='|' read -r ro rp rn < <(jq -r --arg id "$rid" "$ROW_TAGS_JQ"'[.rows[]? | select(.id == $id and (.state == "open" or .state == "doing"))] | first
-        | if . == null then "|" else ["open", .priority // "", (row_tags | map(select(startswith("needs/")) | "needs:" + .[6:]) | join(" "))] | join("|") end' <<<"$board") ||
-        die "--plan $3: notes board --json was not JSON (nothing was added)"
+      IFS='|' read -r ro rp rn < <(jq -r --arg id "$rid" "$ROW_TAGS_JQ"'[.rows[]? | select(.id == $id and (.state == "open" or .state == "doing"))] | first | if . == null then "|" else ["open", .priority // "", (row_tags | map(select(startswith("needs/")) | "needs:" + .[6:]) | join(" "))] | join("|") end' <<<"$board") || die "--plan $3: notes board --json was not JSON (nothing was added)"
       if [ -z "$ro" ]; then echo "agent-queue: ${slugs[$i]} takes $rid, which is not an open row on any board: no priority or tag to inherit from it" >&2; continue; fi
-      [ -z "$rp" ] || [ "$(prio_rank "$rp" || echo 9)" -ge "$(prio_rank "$p0" || echo 9)" ] || p0="$rp"
-      for nt in $rn; do [[ " $needs " == *" $nt "* ]] || needs="${needs:+$needs }$nt"; done
+      needs+="${rn:+ $rn}"; [ -z "$rp" ] || [ "$(prio_rank "$rp" || echo 9)" -ge "$(prio_rank "$p0" || echo 9)" ] || p0="$rp"
     done
-    printf '%s\t%s\t%s\t%s\n' "${slugs[$i]}" "${ids[$i]}" "$p0" "$needs"
+    printf '%s\t%s\t%s\t%s\n' "${slugs[$i]}" "${ids[$i]}" "$p0" "${needs# }"
   done
 }
 
