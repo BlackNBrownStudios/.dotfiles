@@ -211,10 +211,8 @@ skip_cut() { [ "$DISPATCH_SKIP_TTL_HOURS" = 0 ] || echo $(( $(date +%s) - DISPAT
 # policy_rules -> the policy's rule ids as a JSON array, for ROW_JQ's usable
 policy_rules() { judge_rules "$DISPATCH_POLICY" | jq -Rsc 'split("\n") | map(select(length > 0))'; }
 
-# detail_sig <details json> -> the dsig of a row's details; "none" for a row with none. detail_sig_set sets DSIG.
+# detail_sig_set <details json> -- sets DSIG, the dsig of a row's details; "none" for a row with none.
 detail_sig_set() { if [ "$1" = '""' ]; then DSIG=none; else sig_set "$1"; DSIG=$SIG; fi; }
-
-detail_sig() { detail_sig_set "$1"; echo "$DSIG"; }
 
 # load_gates -- SCOPE_HOLDS, `agent-hold scopes` (resource, repo, path, granted per --scope entry of a hold in
 # force, which scope_off_set reads), and GATE_ST, GATE_WHY, GATE_Q and GATE_STACK by board gate tag: its state (clear, pending or dead),
