@@ -445,7 +445,7 @@ test("a runner page's lists are tables paged by the server, each under its own k
   const d = await openPage("dispatch-judge", { "dispatch-judge": runnerPage("dispatch-judge", { shown: 1, extras: { kind: "dispatch-verdicts", dispatch: disp } }) });
   assert.match(d, /row one/);
   assert.doesNotMatch(d, /row two/);
-  // The judges' lists are the server's first rows: no +N more, and no link to a list Log no longer holds.
+  // The judges' lists are the server's first rows: no +N more, and no link to Log, which holds no judge list.
   assert.doesNotMatch(d, /data-more="dispatch"|on Log</);
   const step = base.extras.steps[0];
   const steps = await openPage("inbox-triage", { "inbox-triage": runnerPage("inbox-triage", { shown: 1, extras: { ...base.extras, steps: [step, { ...step, text: "the second step" }] } }) });

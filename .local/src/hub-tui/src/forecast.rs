@@ -1,7 +1,7 @@
 //! `fleet-bench forecast` on the Sessions tab (the retired Forecast tab's content): each
 //! session's schedule row is its ETA and its phase timeline is its detail pane. The band, the
-//! burn-up (`fleet-bench flow`) and the baseline (`fleet-bench vs`) were Log's Forecast section
-//! until P5 of after-teh-kblab-refafotdc-cached-teacup.md; the CLI prints them. Every number comes
+//! burn-up (`fleet-bench flow`) and the baseline (`fleet-bench vs`) the hub does not draw; the CLI
+//! prints them. Every number comes
 //! from fleet-bench; this only lays them out.
 
 use std::process::{Command, Stdio};

@@ -117,8 +117,7 @@ pub const TABS: [Tab; 18] = [
     // Today is one table, what needs the human first, then today's and the week's unread, the
     // day's digests and the human's own captures (its state chips pick one); Archive is every
     // other report, a table of its own with a `day:` filter. Rundowns are the shepherd's sum-ups
-    // (`fleet-shepherd log --rundown`): a report to the human too, so they left Log (P5 of
-    // after-teh-kblab-refafotdc-cached-teacup.md).
+    // (`fleet-shepherd log --rundown`): a report to the human too.
     Tab {
         id: "reports",
         site: "work",
@@ -231,7 +230,7 @@ pub const TABS: [Tab; 18] = [
         // chip), for the inbox every waiting line with its triage actions (`inbox`), for the
         // agent backlog the candidates, for the intake link its gates (`gates`: the daily
         // cap, the admission window, each board's intake and inbox, and the hours) and every
-        // line's trace through them (`intake`, Log's Intake until P5), or, for the
+        // line's trace through them (`intake`), or, for the
         // dispatch link, its controls (`controls`: the dispatch, class mix and row kind settings,
         // and each project's dispatch, share and focus).
         sections: &[

@@ -1,7 +1,7 @@
 //! The Reports tab: every report an agent filed for the human, from `hub_core::reports`, the
 //! reader agent-web's Reports tab uses. Today holds what needs the human, then the stream, then
 //! the day's digests and the human's own captures, one line each; Archive is every other day;
-//! Rundowns lists the shepherd's kept sum-ups (`hub_core::boards::rundowns`, Log's until P5).
+//! Rundowns lists the shepherd's kept sum-ups (`hub_core::boards::rundowns`).
 //! Read-only: `notes report read` is agent-web's open, so the terminal never marks a report read.
 
 use hub_core::boards::Rundown;

@@ -852,7 +852,7 @@ fn hub_tab_actions_opens_logs_actions_inner_tab() {
     let (t, q) = crate::tabreq::parse("history").unwrap();
     a.handle(Msg::Tab(t, q));
     assert!(a.log_days && a.log_inner == "day");
-    // What left Log (P5) opens its new home: Rundowns on Reports, Intake on Flow, the judges'
+    // What left Log opens its new home: Rundowns on Reports, Intake on Flow, the judges'
     // verdicts on their runner pages, Ranked on the Day.
     for (req, tab) in [
         ("log rundowns", Tab::Reports),

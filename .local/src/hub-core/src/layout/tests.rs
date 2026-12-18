@@ -431,7 +431,7 @@ fn log_is_one_inner_tab_per_record_and_old_links_open_theirs() {
     assert_eq!(at(None), Some("work"));
     assert_eq!(at(Some("history")), Some("day"));
     assert_eq!(at(Some("actions")), Some("actions"));
-    // What left Log (P5): each old link opens its new home.
+    // What left Log: each old link opens its new home.
     for (old, tab, sec) in [
         ("rundowns", "reports", "rundowns"),
         ("intake", "flow", "intake"),

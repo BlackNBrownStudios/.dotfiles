@@ -1,6 +1,6 @@
 //! Flow's intake trace: `GET /api/log/intake`, the chain event log grouped into lines
 //! (`hub_core::intake_trace`), each with the steps it took, drawn under the intake link's gates
-//! (Log's Intake until P5 of after-teh-kblab-refafotdc-cached-teacup.md; the path kept its name).
+//! (the path keeps the `log` of its first home, so old callers still read it).
 //! The last read is kept in the event cache, and the URL's view narrows it here, so a keystroke
 //! re-reads nothing. `GET /api/log/intake/hours` counts the same lines by hour for the same panel.
 
