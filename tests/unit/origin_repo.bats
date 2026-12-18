@@ -404,17 +404,47 @@ STUB
   assert_equal "$(git -C "$t/repo-b" rev-parse origin/main)" "$(git -C "$t/origin.git" rev-parse main)"
 }
 
-# The fix holds only while no agent-land fetch goes around repo_fetch: a raw `git fetch` in code
+# A turn held past REPO_FETCH_LOCK_WAIT, by a hung fetch elsewhere, is skipped: the fetch runs without it and the
+# landing goes on. The holder says it holds the lock through a fifo, so nothing waits on a timer but the bound.
+@test "repo_fetch: a turn held past REPO_FETCH_LOCK_WAIT is skipped with a note, and the fetch still lands (ar-9875)" {
+  command -v flock >/dev/null || skip 'no flock (macOS): nothing takes turns there'
+  local t=$BATS_TEST_TMPDIR line holder
+  git init -q --bare "$t/origin.git"
+  git clone -q "$t/origin.git" "$t/repo" 2>/dev/null
+  git -C "$t/repo" -c user.name=t -c user.email=t@t.invalid commit -q --allow-empty -m base
+  git -C "$t/repo" push -q origin HEAD:main
+  export WT_LOCK_DIR="$t/locks"
+  mkdir -p "$WT_LOCK_DIR" && mkfifo "$t/held" "$t/go"
+  exec 7<>"$t/held"
+  flock "$WT_LOCK_DIR/fetch-repo.lock" sh -c 'echo held >"$1"; read -r _ <"$2"' _ "$t/held" "$t/go" &
+  holder=$!
+  read -r -t 30 -u 7 line || true
+  assert_equal "$line" held
+  # a child bash under timeout, so a wait with no bound fails here rather than hanging the suite
+  REPO_FETCH_LOCK_WAIT=1 run timeout 30 bash -c '. "$1"; gh_has_token() { false; }; so_forgejo_git_env() { :; }; repo_fetch "$2" 0 origin' \
+    _ "$REPO_ROOT/.local/lib/origin-repo.sh" "$t/repo"
+  timeout 30 sh -c 'echo go >"$1"' _ "$t/go"
+  wait "$holder"
+  assert_success
+  assert_output "repo_fetch: no turn on fetch-repo.lock in 1s, so $t/repo fetches without one"
+  assert_equal "$(git -C "$t/repo" rev-parse origin/main)" "$(git -C "$t/origin.git" rev-parse main)"
+}
+
+# The fix holds only while no fetch in agent-land or a lib goes around repo_fetch: a raw `git fetch` in code
 # (not in a comment or a message) fails here.
-@test "every agent-land git fetch is repo_fetch (ar-9875)" {
-  local raw='(^|[;&|({]|\$\()[[:space:]]*(host_creds[[:space:]]+)?(timeout[[:space:]]+[^[:space:]]+[[:space:]]+)?git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+)*[[:space:]]+fetch([[:space:]]|$)'
-  run grep -rnE "$raw" "$REPO_ROOT/.local/src/agent-land"
-  assert_output ''
+@test "every git fetch of agent-land and the libs is repo_fetch (ar-9875)" {
+  local raw='(^|[;&|({]|\$\()[[:space:]]*([A-Z_]+=[^[:space:]]+[[:space:]]+)*(host_creds[[:space:]]+)?(timeout[[:space:]]+[^[:space:]]+[[:space:]]+)?git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+)*[[:space:]]+fetch([[:space:]]|$)'
+  # Left out: repo_fetch's own git run, and fleet_roster_fetch, a roster read whose failure keeps the last roster
+  # and never fails a landing (fleet-hosts.sh, which workers source alone).
+  run grep -rnE "$raw" "$REPO_ROOT/.local/src/agent-land" "$REPO_ROOT/.local/lib" --exclude=fleet-hosts.sh
+  assert_output --regexp '^[^[:space:]]*/\.local/lib/origin-repo\.sh:[0-9]+: +err=\$\(host_creds timeout "\$secs" git -C "\$dir" fetch '
+  assert_equal "${#lines[@]}" 1
   # NEGATIVE CONTROL: each shape the old code had matches; a message naming the command does not
   printf '%s\n' '  out=$(git fetch -q "$remote" 2>&1) || fail fetch' '  host_creds git fetch -q origin x' \
-    '  git -C "$d" fetch -q origin' '  git cat-file -e x || git fetch -q "$remote" "$oid"' >"$BATS_TEST_TMPDIR/old"
+    '  git -C "$d" fetch -q origin' '  git cat-file -e x || git fetch -q "$remote" "$oid"' \
+    '  has_commits x || GIT_TERMINAL_PROMPT=0 git -C "$sub" fetch -q 2>/dev/null || true' >"$BATS_TEST_TMPDIR/old"
   run grep -cE "$raw" "$BATS_TEST_TMPDIR/old"
-  assert_output 4
+  assert_output 5
   run grep -cE "$raw" <<<'  fail pin "Nothing merged: git fetch $remote, then re-run"'
   assert_output 0
 }

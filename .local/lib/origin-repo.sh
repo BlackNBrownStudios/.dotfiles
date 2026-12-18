@@ -262,9 +262,13 @@ host_creds() {
 # agent-land's raw fetches beside them failed a landing of #5917 on "cannot lock ref" (2026-12-15, ar-9875).
 # On a failure it prints git's cause, its first fatal: or error: line (else its last line: a refused key, a 401,
 # no route, a timeout), and returns 1. A fetch that succeeds prints nothing and passes any warning git printed
-# on to stderr. git gets fd 9 closed, so a detached auto-gc it spawns does not hold the turn.
+# on to stderr. git gets fd 9 closed, so a detached auto-gc it spawns does not hold the turn. A turn not had in
+# REPO_FETCH_LOCK_WAIT seconds (120, wt's own fetch bound, so only a fetch with no bound or a hung one holds it
+# longer) is skipped with a note on stderr, and the fetch runs as with no flock: a stalled fetch elsewhere never
+# stalls a landing.
 repo_fetch() {
   local dir="$1" secs="$2" err rc name lockdir
+  local wait=${REPO_FETCH_LOCK_WAIT:-120} # mechanism: past it the fetch runs anyway, so it rejects nothing
   shift 2
   name=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || name=$dir
   name=${name%/}
@@ -275,7 +279,8 @@ repo_fetch() {
   lockdir=${WT_LOCK_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/wt}
   mkdir -p "$lockdir" 2>/dev/null
   {
-    ! command -v flock >/dev/null 2>&1 || flock 9 # no flock (macOS): the retry below covers a race
+    ! command -v flock >/dev/null 2>&1 || flock -w "$wait" 9 ||
+      echo "repo_fetch: no turn on fetch-$name.lock in ${wait}s, so $dir fetches without one" >&2
     for _ in 1 2; do
       rc=0
       err=$(host_creds timeout "$secs" git -C "$dir" fetch -q "$@" 2>&1 >/dev/null 9>&-) || rc=$?
