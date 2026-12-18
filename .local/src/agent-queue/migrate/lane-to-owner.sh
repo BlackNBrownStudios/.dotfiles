@@ -22,25 +22,38 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# The head rewrite, one item at a time on stdin -> stdout.
-HEAD_AWK='
-  !done && $0 == "---" { done = 1 }
-  !done && /^owner: / { v = substr($0, 8); if (v != "agent" && v != "human") $0 = "owner_note: " v }
-  !done && /^lane: / { v = substr($0, 7); $0 = ((v == "agent" || v == "human") ? "owner: " : "lane_note: ") v }
-  { print }'
+# The head rewrite of every item under <queue> in one process, printing how many it rewrote. One process,
+# not a tool per item: queue writers give up on the lock after LOCK_WAIT (10 s), and a per-item awk, cmp,
+# touch and mv held it 36 s over the live queue (15128 items, measured 2026-12-18). A file's bytes are kept
+# outside the lines it renames (no newline added), and its mode and mtime are kept.
+# shellcheck disable=SC2016 # perl source, not shell
+HEAD_PL='use File::Find; my $n = 0;
+  find({ no_chdir => 1, wanted => sub {
+    my $f = $_;
+    return unless $f =~ /\.md\z/ && -f $f && !-l $f;
+    open(my $in, "<", $f) or return; my $s = do { local $/; <$in> }; close $in;
+    my @l = split /(?<=\n)/, $s;
+    for (@l) {
+      my ($b, $nl) = /\A(.*?)(\n?)\z/s;
+      last if $b eq "---";
+      if ($b =~ /\Aowner: (.*)\z/s) { $b = "owner_note: $1" if $1 ne "agent" && $1 ne "human" }
+      elsif ($b =~ /\Alane: (.*)\z/s) { $b = (($1 eq "agent" || $1 eq "human") ? "owner: " : "lane_note: ") . $1 }
+      $_ = $b . $nl;
+    }
+    my $t = join "", @l;
+    return if $t eq $s;
+    my @st = stat $f; my $tmp = "$f.owner.$$";
+    open(my $out, ">", $tmp) or die "lane-to-owner: $tmp: $!\n"; print $out $t; close $out or die "lane-to-owner: $tmp: $!\n";
+    chmod $st[2] & 07777, $tmp; utime $st[8], $st[9], $tmp; rename $tmp, $f or die "lane-to-owner: $f: $!\n";
+    $n++;
+  } }, $ARGV[0]);
+  print "$n\n";'
 
 items=0
 if [ -d "$queue" ]; then
   exec 8>"$queue/.lock"
   flock -w 60 8 || { echo "lane-to-owner: the queue lock stayed busy 60 s; nothing changed, run it again" >&2; exit 1; }
-  while IFS= read -r -d '' f; do
-    tmp="$f.owner.$$"
-    awk "$HEAD_AWK" "$f" >"$tmp"
-    if cmp -s "$f" "$tmp"; then rm -f "$tmp"; continue; fi
-    touch -r "$f" "$tmp"
-    mv "$tmp" "$f"
-    items=$((items + 1))
-  done < <(grep -rlZ --include='*.md' -E '^(lane|owner): ' "$queue" 2>/dev/null || true)
+  items=$(perl -e "$HEAD_PL" "$(readlink -f "$queue")")   # resolved: find() does not descend a symlinked top dir
   exec 8>&-
 fi
 
