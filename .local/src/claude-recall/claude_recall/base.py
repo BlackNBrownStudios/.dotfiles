@@ -85,7 +85,7 @@ def root_index(path):
     return len(ROOTS), s
 
 
-def root_of(path):
+def transcript_root(path):
     """The root in ROOTS that holds a transcript, or None."""
     i = root_index(path)[0]
     return ROOTS[i] if i < len(ROOTS) else None

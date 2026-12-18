@@ -24,7 +24,7 @@ from .base import (
     iter_files,
     parse_line,
     result_text,
-    root_of,
+    transcript_root,
     session_meta_project,
     window_bound,
 )
@@ -433,7 +433,7 @@ def cmd_stats(a):
     cache = None if hand else stats_cache(kinds, names)
     found, live = transcripts(cache, since_epoch)
     for path, _, mtime in found:
-        root = root_of(path)
+        root = transcript_root(path)
         if mtime < since_epoch:
             older[root] = min(older.get(root, mtime), mtime)
             continue
