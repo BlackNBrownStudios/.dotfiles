@@ -56,7 +56,9 @@
 //! - A row's item reads (items): `item-of [--host H] -- SID ME SOLO START` (collect's qitems on
 //!   stdin), `chain-hold -- SLUGS REL` (the row's queue lines on stdin), `dispatch-tag -- REL
 //!   SLUGS` (collect's items on stdin), `handoff-of --asks R -- ANSWER` (qhand on stdin) and
-//!   `row-plan --store S -- SLUGS STARTED FALLBACK`.
+//!   `row-plan --store S -- SLUGS STARTED FALLBACK`, and `plan-facts --store S --cache C -- HOST SLUGS
+//!   STARTED PLAN INPLAN` (the row's plan, its counts, phases word and phase list, merged with a
+//!   queued copy; `\x1f`-separated).
 //! - The pass ops, each taking every flag of `PASS_FLAGS` (the bash `pass_store` passes the
 //!   entry's caches, settings and lib paths; `pass::Pass` says which is which):
 //!   - the run ledger reads (runs): `runs-all -- DIR` (the runs file's path, exit 1 for no
@@ -183,7 +185,9 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "open-tasks" | "open-outputs" | "resume-killed-gate" => tasks_op(c),
         "pending-wakes" | "wake-phrase" | "wake-facts" => wakes_op(c),
         "carried-by" | "item-landers" => handoffs_op(c),
-        "item-of" | "chain-hold" | "dispatch-tag" | "handoff-of" | "row-plan" => items_op(c),
+        "item-of" | "chain-hold" | "dispatch-tag" | "handoff-of" | "row-plan" | "plan-facts" => {
+            items_op(c)
+        }
         "runs-all" | "branch-runs" | "gate-ci" | "open-pr-ci" => runs_op(c),
         "repo-prs" | "prs-prefetch" | "prs-fill" | "landing-of" | "board-feed" => fills_op(c),
         "pr-states" | "session-prs" | "sibling-pr" | "inflight-done" | "item-open-prs"
@@ -1148,7 +1152,7 @@ fn handoffs_op(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// A row's item reads (items), each over its input on stdin but `row-plan`.
+/// A row's item reads (items), each over its input on stdin but `row-plan` and `plan-facts`.
 fn items_op(c: &Call) -> Result<i32, String> {
     let home = std::env::var("HOME").unwrap_or_default();
     match c.op.as_str() {
@@ -1183,6 +1187,12 @@ fn items_op(c: &Call) -> Result<i32, String> {
             let [slugs, started, fallback] = words::<3>(c)?;
             let store = need(c, "--store")?;
             emit(items::row_plan(slugs, started, fallback, &home, store));
+        }
+        "plan-facts" => {
+            only(c, &["--store", "--cache"])?;
+            let w = words::<5>(c)?;
+            let (store, cache) = (need(c, "--store")?, path(c, "--cache")?);
+            emit(items::plan_facts(w, &home, store, cache));
         }
         op => return Err(format!("no op {op}")),
     }

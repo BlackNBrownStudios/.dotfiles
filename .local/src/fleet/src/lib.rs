@@ -12,6 +12,7 @@ pub mod ere;
 pub mod forge;
 pub mod hash;
 pub mod json;
+pub mod plans;
 pub mod queue;
 pub mod sessions;
 pub mod sha1;
