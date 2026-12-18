@@ -4,34 +4,22 @@
 
 # plan_landed <plan> -> "<phase>\t<slug>" for each phase of <plan> a done item closed ok, whatever its slug:
 # an item with a plan: field names its phases:, and one queued by hand (no --plan) names the phase in the
-# first line of its task, opening "P6 of <plan>" or "Phase 6 of the plan <plan>", or carrying "Plan:
-# <plan> phase P3", else a task line opening with add_plan's brief, "Phase 6 of the plan <plan>" (a phase
-# promoted from its row: owners.rs holds_phase); a follow-up that cites a phase inside a line is not that phase. The plan is the
+# task (task_plan_phases in lib/plan-phases.sh: a phase promoted from its row, owners.rs holds_phase, too). The plan is the
 # same file by realpath, never by name alone. finished_ok reads only the chain slug, so a phase landed
 # under another slug with its box left unticked ran again (ar-1613: snuggly-hamster P6, landed by
 # dup-flaky-p6-vocabulary in #1267, queued again by auto:plans on 2026-11-10).
 plan_landed() {
-  local canon f p line path ph bre re1 re2 re3
+  local canon f p path ph
   canon="$(realpath -m -- "$1")"
-  # The path runs up to the plan's own file name, so a directory with a space in it still reads.
-  bre="$(basename "$1")"; bre="${bre//./\\.}"
-  re1="^(Phase |P)([0-9]+) of (the plan )?((.*/)?$bre)([.,;:) ]|\$)" re2="Plan: ((.*/)?$bre) phase P?([0-9]+)"
-  re3="^Phases? ([0-9]+( and [0-9]+)*) of the plan ((.*/)?$bre)([.,;:) ]|\$)"
   grep -lF -- "/$(basename "$1")" "$AQ_DIR"/done/*/*.md 2>/dev/null | while IFS= read -r f; do
     [ "$(fm_get "$f" status)" = ok ] || continue
     p="$(fm_get "$f" plan)" ph=''
     if [ -n "$p" ]; then
       [ "$(realpath -m -- "$p")" = "$canon" ] && ph="$(fm_get "$f" phases)"
     else
-      line="$(fm_body "$f" | awk 'NR==1')" path=''
-      if [[ "$line" =~ $re1 ]]; then ph="${BASH_REMATCH[2]}" path="${BASH_REMATCH[4]}"
-      elif [[ "$line" =~ $re2 ]]; then ph="${BASH_REMATCH[3]}" path="${BASH_REMATCH[1]}"
-      else
-        while IFS= read -r line; do
-          [[ "$line" =~ $re3 ]] && { ph="${BASH_REMATCH[1]// and /,}" path="${BASH_REMATCH[3]}"; break; }
-        done < <(fm_body "$f")
-      fi
-      [ -n "$path" ] && [ "$(realpath -m -- "${path/#\~/$HOME}")" = "$canon" ] || ph=''
+      while IFS=$'\t' read -r path p; do
+        [ "$(realpath -m -- "${path/#\~/$HOME}")" != "$canon" ] || ph="$ph $p"
+      done < <(task_plan_phases "$(fm_body "$f")")
     fi
     for p in ${ph//,/ }; do [[ "$p" =~ ^[0-9]+$ ]] && printf '%s\t%s\n' "$p" "$(fm_get "$f" slug)"; done
   done

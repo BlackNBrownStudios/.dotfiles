@@ -640,6 +640,70 @@ hand_plan() {
   echo "plan: no plan named, $f is the approved plan for ${key:-$item}; its one open phase is ticked"
 }
 
+# landed_phases: land_phases <- "<plan> TAB <N>" for each plan phase this landing finishes, one a line, whether or not the
+# call names it: the item's plan: and phases:, else the phases its task names (task_plan_phases), and each phase its row
+# or a row it takes names in that row's brief (a "close out ar-N" item of one plan runs another plan's phase through
+# the row). Read before the merge, while the rows are open. Why: a phase item filed with no plan: (48 of the Rust port's,
+# refiled 2026-12-08) or run from its row merged with its box open, as the tick waited on a --plan the session had
+# to pass by hand, while plan_landed read it landed (2026-12-17, ar-10389).
+land_phases=''
+landed_phases() {
+  local p ph ids feed d n canon_p stub_n
+  [ -n "$it" ] && [ "$partial" -eq 0 ] && [ "$failing" -eq 0 ] || return 0
+  p=$(jq -r '.plan // ""' <<<"$it") ph=$(jq -r '.phases // ""' <<<"$it")
+  ids=$( { jq -r '.row // "" | split(":")[1:] | join(":")' <<<"$it"; jq -r '(.takes // "") | split(" ")[] | sub("^[^:]*:"; "")' <<<"$it"; } |
+    { grep -xE '[A-Za-z][A-Za-z0-9_-]*-[0-9]+' || true; } | sort -u)
+  feed=''
+  # shellcheck disable=SC2046,SC2086  # one --id per row id
+  [ -z "$ids" ] || feed=$(notes board --json $(printf -- '--id %s ' $ids) 2>/dev/null) || feed=''
+  land_phases=$(
+    { if [ -n "$p" ] && [ -n "$ph" ]; then printf '%s\t%s\n' "$p" "$ph"
+      else task_plan_phases "$(jq -r '.task // ""' <<<"$it")"; fi
+      [ -z "$feed" ] || while IFS= read -r -d '' d; do task_plan_phases "$d"; done < <(jq -j '.rows[]?
+        | ((.details // []) | if type == "array" then join("\n") else tostring end) + "\u0000"' <<<"$feed" 2>/dev/null)
+    } | while IFS=$'\t' read -r p ph; do
+      # A pointer stub is one phase of its canonical plan: that plan and the stub's N, whatever number named the stub.
+      p=$(realpath -m -- "${p/#\~/$HOME}") stub_n=''
+      IFS=$'\t' read -r canon_p stub_n < <(plan_pointer "$p") && p=$canon_p ph=$stub_n
+      for n in ${ph//,/ }; do printf '%s\t%s\n' "$p" "$n"; done
+    done | awk '!seen[$0]++') || land_phases=''
+}
+
+# plan_tick <plan> <phase text> [<tmp>]: "- [ ] <phase>..." becomes "- [x] <phase>... (#<pr>)", under a lock on the plan
+# file, the one plan_phase_append takes: a phase fleet-dispatch appends between the read and the write would be lost (ar-9122).
+plan_tick() {
+  local t
+  t=$(scratch_mktemp) || return 1
+  ( flock -w 10 9 || exit 1
+    P="- [ ] $2" PR="$pr" awk '
+      index($0, ENVIRON["P"]) == 1 { sub(/^- \[ \]/, "- [x]"); $0 = $0 " (#" ENVIRON["PR"] ")" }
+      { print }' "$1" >"$t" && cat "$t" >"$1" ) 9<"$1"
+  local rc=$?
+  rm -f "$t"
+  return "$rc"
+}
+
+# tick_landed_phases: each phase landed_phases found still open is ticked with this PR, and its plan's rows close when
+# that was its last phase (close_plan_rows). The PR is merged by now, so a phase it cannot find or tick is a line,
+# never a failed landing; one ticked already (by --plan, or by hand) is left.
+tick_landed_phases() {
+  local plan f n hit st name
+  [ -n "$land_phases" ] || return 0
+  while IFS=$'\t' read -r f n; do
+    [ -f "$f" ] || { echo "plan: $f, which the item names for phase $n, is gone"; continue; }
+    hit=$(plan_phase_list "$f" | jq -r --arg n "$n" '[.[] | select((.n | tostring) == $n)] | if length == 1 then .[0] | .state + "\t" + .name else "?" end' 2>/dev/null) || hit='?'
+    if [ "$hit" = '?' ]; then echo "plan: phase $n of $f is not one line there, left as is"; continue; fi
+    IFS=$'\t' read -r st name <<<"$hit"
+    [ "$st" = open ] || continue
+    if plan_tick "$f" "$name"; then
+      echo "plan: ticked phase $n of $f"
+      plan=$f close_plan_rows
+    else
+      echo "plan: could not tick phase $n of $f: agent-land $pr --plan $f --phase \"${name%% *}\""
+    fi
+  done <<<"$land_phases"
+}
+
 # phase_line <plan> <phase>: the whole unchecked line a --phase names (the tick matches it by prefix).
 phase_line() { P="- [ ] $2" awk 'index($0, ENVIRON["P"]) == 1 { print; exit }' "$1"; }
 
