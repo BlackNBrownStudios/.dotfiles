@@ -1226,13 +1226,14 @@ reap_jobs() {
 # Every start of an item comes through cmd_start (a pass, a hand start, a plan phase, an after: chain),
 # so this is the one place an item's model is picked.
 lane_pick() {
-  local it size kind
+  local it size kind out
   it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
   [ "$(jq -r .state <<<"$it")" = queued ] && [ "${2:-$(jq -r '.agent // "claude"' <<<"$it")}" = claude ] || return 0
   [ -z "$(claude_pin "$it")" ] || return 0   # a pinned model is the human's or a canary's pick, as --model is
   size=$(item_size "$it"); kind=$(item_kind "$it")
-  model-lane classify "$(item_headline "$it")" --floor "$DISPATCH_LANE_FLOOR" ${size:+--size "$size"} ${kind:+--kind "$kind"} 2>/dev/null |
-    jq -ce 'select(.lane and .dispatch_model)' 2>/dev/null || true
+  # Exit 3 is this host's missing gateway key, which writes no fallback row: say so, or the item starts unpicked unseen.
+  out=$(model-lane classify "$(item_headline "$it")" --floor "$DISPATCH_LANE_FLOOR" ${size:+--size "$size"} ${kind:+--kind "$kind"} 2>/dev/null) || { [ $? != 3 ] || logline "queue item $1 starts with no lane pick: model-lane classify has no gateway key on this host (fleet-node ready names it)"; }
+  jq -ce 'select(.lane and .dispatch_model)' <<<"$out" 2>/dev/null || true
 }
 
 # lane_log <slug> <task> <verdict json> <model ran> [harness] -- the started item's pick goes in model-lane's
