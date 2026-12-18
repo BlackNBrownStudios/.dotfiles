@@ -59,8 +59,7 @@
 //!   SLUGS` (collect's items on stdin), `handoff-of --asks R -- ANSWER` (qhand on stdin) and
 //!   `row-plan --store S -- SLUGS STARTED FALLBACK`, and `plan-facts --store S --cache C -- HOST SLUGS
 //!   STARTED PLAN INPLAN` (the row's plan, its counts, phases word and phase list, merged with a
-//!   queued copy; `\x1f`-separated), and `plan-pointer -- FILE` (a pointer stub's plan and phase
-//!   number, tab-separated; nothing for a plan that is its own).
+//!   queued copy; `\x1f`-separated).
 //! - The pass ops, each taking every flag of `PASS_FLAGS` (the bash `pass_store` passes the
 //!   entry's caches, settings and lib paths; `pass::Pass` says which is which):
 //!   - the run ledger reads (runs): `runs-all -- DIR` (the runs file's path, exit 1 for no
@@ -77,9 +76,7 @@
 //!     on stdin `handed-item -- ANSWER REL STATE CLONE XR PR DIRTY IN_PR JOB SID ME [ROW]`,
 //!     `superseded-here -- SLUG CLONE PATHS HEAD_AT` and `handed-on -- HOST SLUG CWD CLONE ROW`
 //!     (each exit 1 for no);
-//!   - the plan's held phases (plan_items): `plan-items -- PLAN LIST OWN MINE SID TARGET` (the
-//!     phase list on stdin; its next phase or `queued:<slugs>`, run and wq, tab-separated, nothing
-//!     when no item holds an open phase);
+//!   - the plan's held phases, `plan-items`, and the plain op `plan-pointer`: cli/plan_cmd.rs;
 //!   - the git facts of a row (gitfacts): `git-facts -- DIR EDITED SHELL CHAIN FOREIGN TOPS NAMES`
 //!     and, with the worker's row on stdin, `worker-git-facts -- CLONE SHELL CHAIN NAMES` (each the
 //!     line git_facts printed), `pr-of-head -- DIR BRANCH [HEAD UP]`, `pr-for-head -- DIR BRANCH
