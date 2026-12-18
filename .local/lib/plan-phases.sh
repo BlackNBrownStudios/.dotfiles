@@ -852,9 +852,6 @@ plan_row_plan() {
   [[ "$1" =~ $re ]] && printf '%s\n' "${BASH_REMATCH[2]}"
 }
 
-# brief_epic <brief file> -> the `<code>-<N>` of the brief's `Epic:` head line, or nothing.
-brief_epic() { _epic_line Epic "$1"; }
-
 # _epic_line <key> [<file>]: the one parse of an epic id after `<key>:`, outside code fences, so an
 # example in a fence is no epic. Reads stdin with no file: plan-standard.sh holds the plan as text.
 # With multi=1 it reads every file given and prints "file \t id" for each that has one (epic_plans).
