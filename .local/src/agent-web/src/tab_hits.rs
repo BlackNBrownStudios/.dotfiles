@@ -3,12 +3,15 @@
 //! is counted, not taste. The page's `tabHit` (static/app.js) is the one caller; only a tab and
 //! inner tab `hub_core::layout` names are kept, so a stray or hand-typed request writes nothing.
 //! A GET, not a POST: an open changes no ledger, so it skips the audit log and the cache clear
-//! every write takes (`audit::layer`, `main::wrote`). README "Tab opens" reads it.
+//! every write takes (`audit::layer`, `main::wrote`). Since `hosts::same_origin` passes a GET,
+//! the route keeps only a request the browser marks `Sec-Fetch-Site: same-origin`, so another
+//! page's `<img>` or link (a sibling `*.<domain>` host carries the cookie) counts nothing.
+//! README "Tab opens" reads it.
 
 use std::path::{Path, PathBuf};
 
 use axum::extract::Query;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::get;
 use axum::Router;
 use hub_core::layout::TABS;
@@ -35,6 +38,12 @@ fn known(tab: &str, inner: &str) -> bool {
         .is_some_and(|t| inner.is_empty() || t.inner.iter().any(|i| i.id == inner))
 }
 
+/// True when the browser says this server's own page sent the request: a cross-site or
+/// sibling-host fetch reads `cross-site` or `same-site`, and a request with no header is no page's.
+fn from_own_page(h: &HeaderMap) -> bool {
+    h.get("sec-fetch-site").is_some_and(|v| v == "same-origin")
+}
+
 /// Appends one open of `tab` (and `inner`, empty for a tab with none) to `f`, stamped now.
 fn record(f: &Path, tab: &str, inner: &str) -> std::io::Result<()> {
     let line = serde_json::json!({ "at": agent_core::now_secs(), "tab": tab, "inner": inner });
@@ -47,8 +56,11 @@ pub fn routes() -> Router<Shared> {
 }
 
 /// `GET /api/tab-hit?tab=<id>&inner=<id>`: 204 once the line is handed to the writer, 400 for a
-/// tab or inner tab the layout does not name.
-async fn hit(Query(h): Query<Hit>) -> StatusCode {
+/// tab or inner tab the layout does not name, 403 for a request no page of this server sent.
+async fn hit(headers: HeaderMap, Query(h): Query<Hit>) -> StatusCode {
+    if !from_own_page(&headers) {
+        return StatusCode::FORBIDDEN;
+    }
     if !known(&h.tab, &h.inner) {
         return StatusCode::BAD_REQUEST;
     }
@@ -64,6 +76,21 @@ async fn hit(Query(h): Query<Hit>) -> StatusCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_request_from_this_servers_own_page_counts() {
+        let with = |v: &str| {
+            let mut h = HeaderMap::new();
+            h.insert("sec-fetch-site", v.parse().unwrap());
+            h
+        };
+        assert!(from_own_page(&with("same-origin")));
+        // Negative controls: a sibling host, another site, a typed URL, and no header at all.
+        assert!(!from_own_page(&with("same-site")));
+        assert!(!from_own_page(&with("cross-site")));
+        assert!(!from_own_page(&with("none")));
+        assert!(!from_own_page(&HeaderMap::new()));
+    }
 
     #[test]
     fn only_a_layout_tab_and_its_own_inner_tabs_are_kept() {
