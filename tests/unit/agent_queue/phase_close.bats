@@ -111,7 +111,7 @@ board_rows() { printf '{"today":"2026-12-18","rows":%s}\n' "$1" > "$NOTES_FIXTUR
   run agent-queue move ucp-p5 done --status ok
   assert_success
   [ -z "$(ls "$AGENT_QUEUE_DIR"/running/*-ucp-p5.md 2>/dev/null)" ] || fail "the split item stayed running"
-  # A started child, and the tag as written in upper case, count too.
+  # A started child counts too.
   plan_item ucp2-p5 ''
   board_rows '[{"id":"ar-2","state":"doing","tags":["from/ucp2-p5"]}]'
   run agent-queue move ucp2-p5 done --status ok
