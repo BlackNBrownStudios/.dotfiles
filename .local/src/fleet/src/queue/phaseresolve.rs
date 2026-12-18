@@ -127,10 +127,6 @@ fn none_if_empty(s: &str) -> &str {
     }
 }
 
-fn head(f: &Path, k: &str) -> String {
-    store::header(f, k).unwrap_or_default()
-}
-
 impl Resolver {
     fn list(&mut self, plan: &str) -> Option<Rc<Vec<Phase>>> {
         let glue = &self.glue;
@@ -154,11 +150,11 @@ impl Resolver {
 
     /// One item: Ok(true) when it wrote.
     fn item(&mut self, f: &Path, keep_after: bool) -> Result<bool, i32> {
-        let (keys, plan) = (head(f, "phase_keys"), head(f, "plan"));
+        let (keys, plan) = (store::field(f, "phase_keys"), store::field(f, "plan"));
         if keys.is_empty() || !Path::new(&plan).is_file() {
             return Ok(false);
         }
-        let (cur, slug) = (head(f, "phases"), head(f, "slug"));
+        let (cur, slug) = (store::field(f, "phases"), store::field(f, "slug"));
         let (Some(kv), Some(list)) = (json::parse(&keys), self.list(&plan)) else {
             return Ok(false);
         };
@@ -256,14 +252,14 @@ impl Resolver {
         let Some((prefix, n)) = slug.rsplit_once("-p") else {
             return Ok(());
         };
-        if !digits(first) || !digits(n) || prefix.is_empty() || !head(f, "after_by_hand").is_empty()
-        {
+        let by_hand = !store::field(f, "after_by_hand").is_empty();
+        if !digits(first) || !digits(n) || prefix.is_empty() || by_hand {
             return Ok(());
         }
         let Some(want) = self.wanted(plan, list, first, slug, e) else {
             return Ok(());
         };
-        let cur = head(f, "after");
+        let cur = store::field(f, "after");
         let sib_of = format!("{prefix}-p");
         let (mut keep, sib) = split_sibs(&cur, &sib_of);
         // Already the wait its line gives: nothing to map, and nothing said on every reap pass.
@@ -331,8 +327,8 @@ impl Resolver {
         files.sort();
         let slugs: Vec<String> = files
             .iter()
-            .filter(|f| !head(f, "phase_keys").is_empty())
-            .map(|f| head(f, "slug"))
+            .filter(|f| !store::field(f, "phase_keys").is_empty())
+            .map(|f| store::field(f, "slug"))
             .filter(|s| !s.is_empty())
             .collect();
         for slug in slugs {
@@ -364,7 +360,7 @@ impl Resolver {
 /// `queued:`, or with no line for a phase its `after:` names. The item syncs on store-sync's --now
 /// write and the plan on its timer (ar-7949).
 fn behind(f: &Path, plan: &str, list: &[Phase], sib: &[&str]) -> Option<String> {
-    let queued = head(f, "queued");
+    let queued = store::field(f, "queued");
     let mtime = std::fs::metadata(plan)
         .and_then(|m| m.modified())
         .ok()
@@ -457,7 +453,7 @@ mod tests {
 
         fn field(&self, state: &str, slug: &str, k: &str) -> String {
             let f = self.q().join(format!("{state}/20261206-100000-{slug}.md"));
-            super::head(&f, k)
+            super::store::field(&f, k)
         }
 
         fn exit(&self, args: &[&str]) -> i32 {
