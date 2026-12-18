@@ -43,7 +43,7 @@ pub(crate) fn file(
     let want = want_arg.map(projects::want_channel).transpose()?;
     let proj_dir = projects::project_dir(p, name)?;
     let to = to_arg.map(parse_to).transpose()?;
-    let cur = open_version_for(&lane.dir(&proj_dir));
+    let cur = open_version_for(&proj_dir);
     if let Some(v) = to {
         refuse_behind(v, cur)?;
     }
@@ -54,7 +54,7 @@ pub(crate) fn file(
     if lane == Lane::Agent && !projects::is_typed(text) {
         bail!("'{text}' is not `type(area): title` (README \"The task row\"); the agent board takes typed rows only, so nothing was added");
     }
-    let path = ensure_lane_sheet(p, &proj_dir, name, lane)?;
+    let path = ensure_task_sheet(&proj_dir, name)?;
     let content = fs::read_to_string(&path)?;
     if lane == Lane::Human && !projects::is_typed(text) {
         return inbox_untyped(p, log, &proj_dir, name, typed, to, details, want);
@@ -157,7 +157,7 @@ fn propose(
     let texts = [d.text.to_string()];
     let mk: Vec<String> = writer.cause.iter().flat_map(Cause::tokens).collect();
     let block = new_rows(p, d.name, &d.proj_dir, &texts, d.to, d.cur, &mk, &d.details)?;
-    let mut block = crate::agent_sheet::stamp_lane(block, d.lane, &d.proj_dir);
+    let mut block = crate::agent_sheet::stamp_owner(block, d.lane);
     if d.want.is_some() && d.lane == Lane::Agent {
         block[0] = md::add_tag(&block[0], WANT_TAG);
     }

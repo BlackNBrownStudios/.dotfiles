@@ -24,7 +24,7 @@ const TMUX = ".local/src/tmux/";
 const BINS = [".local/bin/agent-mqtt-publish", ".local/bin/day-log", ".local/src/fleet-bench/fleet-bench", ".local/src/fleet-bench/board-links.sh", ".local/src/fleet-bench/canary-lanes.sh", ".local/src/fleet-bench/chain-plans.sh", ".local/src/fleet-bench/gates.sh", ".local/src/fleet-bench/prio-defaults.sh", ".local/src/fleet-bench/upsert-rows.sh", ".local/src/fleet-shepherd/lib/check.sh", ".local/src/fleet-shepherd/lib/pass.sh"];
 // A split tool's entry is .local/src/<tool>/<tool>, which its .local/bin link (or its Rust front) runs; its functions live in its lib/ folder.
 const LIBS = [".local/src/fleet-bench/lib/", ".local/src/fleet-triage/lib/"];
-const BOARD = process.env.AGENT_BOARD_FILE || `${homedir()}/.notes/lab/projects/current/agent-runtime/agent/README.md`;
+const BOARD = process.env.AGENT_BOARD_FILE || `${homedir()}/.notes/lab/projects/current/agent-runtime/README.md`;
 
 const SITE =
   /\bgroup_by\(|select\(.*\|\s*length\b|\]\s*\|\s*length\b|\|\s*add\b|\b[\w]+(?:\[[^\]]*\])?=\$\(\(\s*\$?\{?[\w]+(?:\[[^\]]*\])?(?::-0)?\}?\s*\+\s*1\s*\)\)|\(\(\s*\w+\+\+\s*\)\)|\b\w+(?:\[[^\]]*\])?\+\+\s*(?:$|[;}])|\bwc\s+-l\b|\bgrep\s+(?:-\w*c|--count\b)/;

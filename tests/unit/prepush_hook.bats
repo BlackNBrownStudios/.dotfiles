@@ -248,6 +248,39 @@ realrepo() {
   [[ "$stderr" == *"shellcheck: FAILED at severity=error (30 files)"* ]]
 }
 
+@test "lint.sh stops the shellcheck pass at LINT_DEADLINE, naming how far it got and the pod's CPU (ar-10331)" {
+  local sc="$BATS_TEST_TMPDIR/sc" calls="$BATS_TEST_TMPDIR/sc-calls" files=() i
+  printf '#!/bin/sh\necho called >>"%s"\n' "$calls" >"$sc"
+  chmod +x "$sc"
+  for i in $(seq 1 30); do files+=("$REPO/tests/lint.sh"); done
+  # only the shellcheck lines are asserted: the house rules scan the whole tree and may fail for their own reasons
+  LINT_DEADLINE=$(($(date +%s) - 1)) LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$REPO/tests/lint.sh" --only "${files[@]}"
+  [ ! -e "$calls" ]
+  [[ "$stderr" == *"shellcheck: STOPPED at the lint deadline, 0 of 30 files checked"* ]]
+  [[ "$stderr" == *"shellcheck: this container's cgroup: cpu.weight "* ]]
+  [[ "$stderr" == *"shellcheck: FAILED at severity=error (30 files)"* ]]
+  # Negative control: a deadline still ahead runs every batch, under its cap, and passes.
+  LINT_DEADLINE=$(($(date +%s) + 3600)) LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$REPO/tests/lint.sh" --only "${files[@]}"
+  [ "$(wc -l <"$calls")" -eq 2 ]
+  [[ "$output" == *"shellcheck: clean at severity=error (30 files)"* ]]
+  [[ "$stderr" != *"STOPPED"* ]]
+}
+
+@test "the lint job's LINT_GUARD is its timeout-minutes in seconds and its clock starts after the queue check (ar-10331)" {
+  run python3 -I - "$WF" <<'PY'
+import sys, yaml
+job = yaml.safe_load(open(sys.argv[1]))["jobs"]["lint"]
+steps = job["steps"]
+names = [s.get("name") or s.get("uses") for s in steps]
+clock, lint = names.index("Start the job's clock"), steps[names.index("lint")]
+env = lint["env"]
+print(int(env["LINT_GUARD"]) == 60 * int(job["timeout-minutes"]), 0 < int(env["LINT_STOP_MARGIN"]) < int(env["LINT_GUARD"]),
+      clock, "LINT_START_S=" in steps[clock]["run"], "LINT_DEADLINE=" in lint["run"])
+PY
+  assert_success
+  assert_output "True True 1 True True"
+}
+
 @test "lint.sh --changed checks only the shell files the branch changes, and a bare file list is refused before any lint (ar-7708)" {
   realrepo
   export CALLS

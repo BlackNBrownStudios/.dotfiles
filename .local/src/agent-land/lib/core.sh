@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-land lib/core.sh: Shared plumbing: usage, die and fail with the land_failed record, aq_retry, land_item_json, the clone it works from outside a checkout (land_clone, land_clone_reap), and the network-error retry (net_error, net_retry); the forge calls are in lib/forge.sh.
+# agent-land lib/core.sh: Shared plumbing: usage, die and fail with the land_failed record, aq_retry, land_item_json, the checkout it works from when this cwd is not one of the PR's repo (land_home, land_head_wt, land_clone, land_clone_reap), and the network-error retry (net_error, net_retry); the forge calls are in lib/forge.sh.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 usage() {
@@ -106,8 +106,8 @@ net_retry() {
 }
 
 # land_clone REPO PR WHY: run outside a checkout, agent-land works from its own clone of REPO, which a worker with
-# none of the PR's repo has (ar-8499: ar-7889's lander on hp-victus built one by hand). GitHub only: a repo the
-# project map puts on Forgejo is refused, since a GitHub clone of it is its mirror. Blobless and sparse (the
+# none of the PR's repo has (ar-8499: ar-7889's lander on hp-victus built one by hand). GitHub only: land_home
+# refuses a Forgejo repo first, since a GitHub clone of it is its mirror. Blobless and sparse (the
 # top-level files plus the dirs in AGENT_LAND_CONE, which the gates read: tests/pick.sh, the workflows, the repo's
 # CI docs), so unity-core-playground costs its history and no large files; its submodules stay unpopulated and
 # pin_gate initialises the one a PR moves (clone_dir set). One clone for each PR under AGENT_LAND_CLONES (default
@@ -122,7 +122,6 @@ land_clone() {
   . "$LAND_BIN/../lib/session-outcomes.sh"
   # shellcheck source=../../../../.config/shared-hooks/project-name.sh
   . "${PROJECT_NAME_LIB:-$LAND_BIN/../../.config/shared-hooks/project-name.sh}"
-  ! so_map_forgejo "$repo" >/dev/null 2>&1 || die "$why; and $repo lands on Forgejo, which agent-land does not clone: run it from a checkout of $repo"
   root=${AGENT_LAND_CLONES:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-land/clones}
   clone_dir=$root/${repo//\//--}-$pr
   cone=${AGENT_LAND_CONE:-.github .agent-land config docs scripts tests}
@@ -149,6 +148,52 @@ land_clone() {
   }
   out=$(git checkout -q -B "$ref" --track "origin/$ref" 2>&1) || die "$why; and entering $ref in the clone failed: $(lastline "$out")"
   echo "clone: no checkout of $repo here; working from $clone_dir on $ref"
+}
+
+# land_home REPO PR WHY: the PR's repo is known (--repo, or the item's pr:) and this cwd is no checkout of it
+# (WHY set: no checkout at all), so agent-land works from the repo's own clone, the one the project map names
+# (so_pr_dir, trusted only when a remote has the repo's name), and sets home_dir. --repo once redirected gh alone:
+# from a dotfiles worktree a Forgejo PR was read on its GitHub mirror, "Could not resolve PullRequest 2526"
+# (ar-10329). Returns 0 when this cwd is that repo or it entered the clone; 1 when no clone is named and the repo
+# is on GitHub (land_clone's case outside a checkout; inside one, own_repo refuses). A Forgejo repo with no clone
+# named is refused here, before any forge read. WHY, when set, leads the refusal.
+land_home() {
+  local repo=$1 pr=$2 why=${3:-} dir rc=0 name=${1##*/}
+  # shellcheck source=../../../lib/session-outcomes.sh
+  . "$LAND_BIN/../lib/session-outcomes.sh"
+  # shellcheck source=../../../../.config/shared-hooks/project-name.sh
+  . "${PROJECT_NAME_LIB:-$LAND_BIN/../../.config/shared-hooks/project-name.sh}"
+  # In a checkout, one whose remotes have no URL (rc 2) is left to own_repo, as before.
+  if [ -z "$why" ]; then
+    so_dir_repo . "${name,,}" || rc=$?
+    [ "$rc" -eq 1 ] || return 0
+  fi
+  dir=$(so_pr_dir "$repo#$pr") || dir=''
+  if [ -z "$dir" ]; then
+    ! so_map_forgejo "$repo" >/dev/null 2>&1 || die "${why:-$PWD is not a checkout of $repo}; and $repo lands on Forgejo, and the project map names no clone of it here, so nothing was read: run it from a checkout of $repo"
+    return 1
+  fi
+  cd "$dir" || die "${why:-$PWD is not a checkout of $repo}; and its clone $dir cannot be entered"
+  home_dir=$dir
+  echo "home: this is no checkout of $repo; working from its clone $dir (the project map)"
+}
+
+# land_head_wt: after land_home, the clone is seldom on the PR's branch, which an agent worktree of it holds:
+# enter that worktree, so HEAD is the PR head (own_head). A fork head, a merged PR or a branch no worktree holds
+# stays in the clone, where own_head names what is wrong.
+land_head_wt() {
+  local wt
+  [ -n "$home_dir" ] && [ "$state" != MERGED ] && [ "$cross" != true ] && [ "$(git rev-parse HEAD 2>/dev/null)" != "$head_oid" ] || return 0
+  wt=$(branch_worktree "$head_ref")
+  [ -n "$wt" ] || return 0
+  cd "$wt" || die "the worktree on $head_ref, $wt, cannot be entered"
+  echo "home: entered $wt, the worktree on $head_ref"
+}
+
+# branch_worktree BRANCH -> the first worktree of this repo on BRANCH; nothing when none is (own_head, land_head_wt).
+# awk reads to EOF: an early exit SIGPIPEs git and pipefail turns that into 141 with no line.
+branch_worktree() {
+  git worktree list --porcelain 2>/dev/null | awk -v b="branch refs/heads/$1" '/^worktree /{p = substr($0, 10)} $0 == b && !f { print p; f = 1 }'
 }
 
 # land_clone_reap: remove the clone land_clone made, once the PR is landed and recorded.

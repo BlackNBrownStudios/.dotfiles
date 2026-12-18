@@ -500,7 +500,7 @@ mod tests {
     }
 
     /// nc-160, read back: the item's `row:` (what `agent-queue link` writes) draws it on its task,
-    /// and a human row moved to the agent board (`notes ptask lane agent`) is in the AI backlog.
+    /// and a human row handed to the agent (`notes ptask owner <id> agent`) is in the AI backlog.
     #[test]
     fn an_item_wired_to_its_task_and_a_task_sent_to_the_ai_lane_read_back() {
         let human = Row {

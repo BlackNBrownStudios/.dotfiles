@@ -74,7 +74,7 @@ EOF
   printf '# shooter\n' > "$LAB/summary.md"
   declare_stage dev
   export STAGE_GATE_TODAY=2026-11-01
-  # The row a --file run adds on the agent sheet, as `notes ptask --owner agent add` prints it.
+  # The row a --file run adds as the agent's, as `notes ptask --owner agent add` prints it.
   printf -- '- [ ] chore(stage): meet the beta stage standard <!-- id:sh-7 -->\n' > "$NOTES_FIXTURE/ptask.agent.added"
 }
 
@@ -108,8 +108,16 @@ write_systems_doc() {
 DOC
 }
 
-# board <lines>: the agent sheet's Tasks; board_row <row> writes one row and its parse.
-board() { mkdir -p "$LAB/agent"; printf '# shooter agent\n\n## Tasks\n%s\n' "$1" > "$LAB/agent/README.md"; }
+# own <lines>: each row line in them the agent's: `#owner/agent` ahead of its marker, unless it names an owner.
+own() { sed -E '/^[ \t]*- \[.\] /{ /#owner\//!{ / <!--/s/ <!--/ #owner\/agent <!--/; / <!--/!s/$/ #owner\/agent/; }; }' <<<"$1"; }
+
+# board <lines>: the agent's rows on the project's sheet, owned (`own`), in place of the ones it had; the human's rows
+# stay. board_row <row> writes one row and its parse.
+board() {
+  local keep
+  keep=$(awk '/^- \[.\] / { skip = index($0, "#owner/agent") > 0 } /^[^ \t]/ && !/^- \[.\] / { skip = 0 } !skip' "$LAB/README.md")
+  { printf '%s\n' "$keep"; [ -z "$1" ] || own "$1"; } > "$LAB/README.md"
+}
 
 # from <check>: the from line a per-row filing left under its row.
 from() { printf '  from project-stage-check shooter --file, stages.md #beta, check: `%s`' "$1"; }
