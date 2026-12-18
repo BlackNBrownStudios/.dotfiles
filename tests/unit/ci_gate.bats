@@ -143,11 +143,13 @@ rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
 }
 
 @test "the ui job runs on its fast-disk set when LINUX_RUNNER_UI is set, else the &pool choice, fork rule included (hc-2270)" {
-  local ui
-  ui=$(set_runner "$WF" ui)
-  [[ "$ui" == *"vars.LINUX_RUNNER_LIGHT && (vars.LINUX_RUNNER_UI || vars.LINUX_RUNNER_LIGHT) || "* ]] || fail "no ui choice derived from the &pool anchor: $ui"
+  local pool ui
+  pool=$(sed -nE '/^    runs-on: &pool /{s///p;q}' "$WF")
+  ui=${pool/"&& vars.LINUX_RUNNER_LIGHT ||"/"&& vars.LINUX_RUNNER_LIGHT && (vars.LINUX_RUNNER_UI || vars.LINUX_RUNNER_LIGHT) ||"}
+  [ "$ui" != "$pool" ] || fail "the &pool anchor has no pool variable to extend: $pool"
   run runs_on "$WF"
   assert_line "ui $ui"
+  [ "$(set_runner "$WF" ui)" = "$ui" ] || fail "set_runner's ui choice is not the &pool choice with LINUX_RUNNER_UI"
   # Negative controls: the variable read with no pool fallback (unset would send ui hosted) is named
   # off the pool, as is a copy whose fork test drifted.
   sed '/^  ui:$/,/^  [a-z]/ s/(vars\.LINUX_RUNNER_UI || vars\.LINUX_RUNNER_LIGHT)/vars.LINUX_RUNNER_UI/' "$WF" >"$BATS_TEST_TMPDIR/nofallback.yml"
