@@ -28,6 +28,14 @@ setup() {
 
 commit() { git -C "$FIX" add -A && git -C "$FIX" -c user.name=t -c user.email=t@t commit -qm "$1"; }
 
+# guard_base: the base gains a guard (a case whose name carries a row and a PR tag) that pins sum.sh's
+# subtraction, and an untagged case beside it
+guard_base() {
+  printf '@test "sum subtracts (ar-1, #42)" {\n  run "$BATS_TEST_DIRNAME/../../bin/sum.sh" 3 1\n  [ "$output" = 2 ]\n}\n\n@test "an untagged case" {\n  true\n}\n' >"$FIX/tests/unit/guard.bats"
+  commit guard
+  git -C "$FIX" branch -f base
+}
+
 # fail_before: the fixture's copy against its base, with the outer bats run's own variables cleared
 fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME -u BATS_TMPDIR -u BATS_RUN_TMPDIR "$FIX/tests/fail-before.sh" "$@" base; }
 
@@ -202,7 +210,7 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
 # jobs_step <event> <title> <test files> <crates> [notes files]: tests.yml's picks step that decides
 # the rust, notes and fail-before jobs, run with the real fleet-bin.sh against stubs: curl serves <title> (or fails, with
 # STUB_CURL_FAIL set, so the step falls back to EVENT_TITLE), tests/fail-before.sh --files prints
-# <test files>, tests/pick.sh rust prints <crates>, tests/pick.sh notes prints [notes files]
+# <test files> and --still-pass --files prints STUB_GUARDS (default none), tests/pick.sh rust prints <crates>, tests/pick.sh notes prints [notes files]
 # (default: one file) and tests/pick.sh ui one file, and git diff exits STUB_DIFF_RC (default 0, the
 # fronts' inputs unchanged) only for diff --quiet HEAD^1 HEAD -- and what fleet-bin.sh inputs prints;
 # any other args exit 2 (ar-10177). The args, one a line, are in $BATS_TEST_TMPDIR/git-args. JOBS_SED,
@@ -222,7 +230,7 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
   fi
   printf '#!/bin/sh\n[ -z "$STUB_CURL_FAIL" ] || exit 22\nprintf "{\\"title\\": \\"%%s\\"}" "$STUB_TITLE"\n' >"$BATS_TEST_TMPDIR/bin/curl"
   printf '#!/bin/sh\necho "rust: the stub pick" >&2\ncase "$1" in notes) printf "%%s" "$STUB_NOTES";; ui) printf "%%s" ui/a.bats;; *) printf "%%s" "$STUB_CRATES";; esac\n' >"$w/tests/pick.sh"
-  printf '#!/bin/sh\n[ "$1" = --files ] || exit 2\nprintf "%%s" "$STUB_FILES"\n' >"$w/tests/fail-before.sh"
+  printf '#!/bin/sh\ncase "$*" in "--files HEAD^1") printf "%%s" "$STUB_FILES" ;; "--still-pass --files HEAD^1") printf "%%s" "$STUB_GUARDS" ;; *) exit 2 ;; esac\n' >"$w/tests/fail-before.sh"
   { printf '%s\n' diff --quiet 'HEAD^1' HEAD --; "$SRC/../.github/actions/fleet-bin/fleet-bin.sh" inputs; } >"$BATS_TEST_TMPDIR/git-want"
   rm -f "$BATS_TEST_TMPDIR/git-args"
   printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/git-args"\ncmp -s "%s/git-args" "%s/git-want" || { echo "git stub: not the fronts diff: $*" >&2; exit 2; }\nexit "${STUB_DIFF_RC:-0}"\n' \
@@ -362,8 +370,112 @@ jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 for j in ("fail-before", "notes", "notes-bin", "rust"):
     pick = "notes" if j == "notes-bin" else j
     gate = {"fail-before": " && (needs.queue-bin.result == \x27success\x27 || needs.picks.outputs.fail-before-base == \x27true\x27)", "notes": " && needs.queue-bin.result == \x27success\x27 && needs.notes-bin.result == \x27success\x27"}.get(j, "")
-    want = "${{ !cancelled() && needs.image.result == \x27success\x27%s && needs.picks.outputs.%s == \x27true\x27 }}" % (gate, pick)
+    flag = "needs.picks.outputs.%s == \x27true\x27" % pick
+    if j == "fail-before":
+        flag = "(%s || needs.picks.outputs.still-pass == \x27true\x27)" % flag
+    want = "${{ !cancelled() && needs.image.result == \x27success\x27%s && %s }}" % (gate, flag)
     more = {"fail-before": ["queue-bin", "queue-bin-base"], "notes": ["notes-bin", "queue-bin"]}.get(j, [])
     print(j, jobs[j]["if"] == want, sorted(jobs[j]["needs"]) == sorted(["image", "picks"] + more))' "$SRC/../.github/workflows/tests.yml"
   assert_output "$(printf '%s\n' 'fail-before True True' 'notes True True' 'notes-bin True True' 'rust True True')"
+}
+
+@test "still-pass: a change that rewrites a guard along with the code it pins fails, until the PR body retires it (ar-10452)" {
+  guard_base
+  printf '#!/bin/sh\necho $(($1 + $2))\n' >"$FIX/bin/sum.sh"
+  sed -i 's/= 2 \]/= 4 ]/' "$FIX/tests/unit/guard.bats"
+  commit change
+  # HEAD's own copy passes; the base's copy is the one that runs.
+  run fail_before --still-pass
+  assert_failure 1
+  assert_output --partial 'still-pass: tests/unit/guard.bats: "sum subtracts (ar-1, #42)": fails on HEAD'
+  assert_output --partial 'still-pass: 1 of 1 tagged tests'
+  assert_output --partial 'Retires guard: (<tag>): <why>'
+  refute_output --partial '"an untagged case"'
+  # Any one of its tags retires it, with or without the parentheses.
+  FAIL_BEFORE_BODY=$'Summary\r\nRetires guard: #42: sum adds now, on purpose\r\n' run fail_before --still-pass
+  assert_success
+  assert_output --partial '"sum subtracts (ar-1, #42)": fails on HEAD; the PR body retires it: (#42): sum adds now, on purpose'
+  assert_output --partial 'still-pass: ok, 0 of 1 tagged tests'
+  assert_output --partial ', 1 retired'
+  FAIL_BEFORE_BODY='Retires guard: (ar-1): sum adds now' run fail_before --still-pass
+  assert_success
+  # Negative controls: a line with no why, another tag, a tag that only starts like it.
+  local body
+  for body in 'Retires guard: (ar-1):' 'Retires guard: (ar-2): x' 'Retires guard: (ar-12): x' 'See Retires guard: (ar-1): x'; do
+    FAIL_BEFORE_BODY=$body run fail_before --still-pass
+    assert_failure 1
+  done
+  # The fixture's worktree of HEAD is gone.
+  run git -C "$FIX" worktree list
+  assert_equal "${#lines[@]}" 1
+}
+
+@test "still-pass: a deleted guard fails though it would pass, and one moved with its tags kept holds (ar-10452)" {
+  guard_base
+  git -C "$FIX" rm -q tests/unit/guard.bats
+  commit delete
+  run fail_before --still-pass --files
+  assert_output 'tests/unit/guard.bats'
+  run fail_before --still-pass
+  assert_failure 1
+  assert_output --partial '"sum subtracts (ar-1, #42)": passes on HEAD, and no test at HEAD carries ar-1 #42'
+  printf '@test "sum.sh subtracts, moved (#42, ar-1)" {\n  run "$BATS_TEST_DIRNAME/../../bin/sum.sh" 3 1\n  [ "$output" = 2 ]\n}\n' >"$FIX/tests/unit/moved.bats"
+  commit move
+  run fail_before --still-pass
+  assert_success
+  assert_output --partial '"sum subtracts (ar-1, #42)": passes on HEAD'
+  assert_output --partial 'still-pass: ok, 1 of 1 tagged tests'
+  # Negative control: one of its two tags kept is not enough.
+  sed -i 's/(#42, ar-1)/(ar-1)/' "$FIX/tests/unit/moved.bats"
+  commit drop-tag
+  run fail_before --still-pass
+  assert_failure 1
+  assert_output --partial 'no test at HEAD carries #42'
+}
+
+@test "still-pass: only a touched guard runs, and one that still passes holds (ar-10452)" {
+  guard_base
+  # An untagged case changed and a new case added touch no guard.
+  sed -i 's/^  true$/  true; true/' "$FIX/tests/unit/guard.bats"
+  printf '\n@test "a new case (ar-3)" {\n  true\n}\n' >>"$FIX/tests/unit/guard.bats"
+  commit untagged
+  run fail_before --still-pass --files
+  assert_success
+  assert_output ''
+  run fail_before --still-pass
+  assert_success
+  assert_output --partial 'still-pass: no tagged test on base'
+  # A comment outside every case touches none; a changed guard that still passes holds.
+  printf '# a note\n' >>"$FIX/tests/unit/guard.bats"
+  sed -i 's/= 2 \]/= 2 ] \&\& [ "$status" -eq 0 ]/' "$FIX/tests/unit/guard.bats"
+  commit stronger
+  run fail_before --still-pass --files
+  assert_output 'tests/unit/guard.bats'
+  run fail_before --still-pass
+  assert_success
+  assert_output --partial '"sum subtracts (ar-1, #42)": passes on HEAD'
+  assert_output --partial 'still-pass: ok, 1 of 1 tagged tests'
+  # An unknown flag is a usage error.
+  run fail_before --still-pass --bogus
+  assert_failure 2
+}
+
+@test "the picks job runs fail-before on any pull request whose change touches a tagged test (ar-10452)" {
+  local w=$BATS_TEST_TMPDIR/w
+  mkdir -p "$w/tests/integ"
+  printf 'setup() {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n}\n' >"$w/tests/integ/n.bats"
+  export JOBS_OUT='^(fail-before|fail-before-notes|still-pass|idle)='
+  STUB_GUARDS=tests/unit/x.bats run jobs_step pull_request 'feat: a' '' ''
+  assert_success
+  assert_output "$(printf '%s\n' fail-before= fail-before-notes= still-pass=true 'idle=["rust"]')"
+  STUB_GUARDS=tests/unit/x.bats run jobs_step pull_request 'fix: a' tests/unit/y.bats ''
+  assert_output "$(printf '%s\n' fail-before=true fail-before-notes= still-pass=true 'idle=["rust"]')"
+  # A guard file that reads NOTES_BIN gets the job a built notes, as a fix file does.
+  STUB_GUARDS=tests/integ/n.bats run jobs_step pull_request 'feat: a' '' ''
+  assert_output "$(printf '%s\n' fail-before= fail-before-notes=true still-pass=true 'idle=["rust"]')"
+  # Negative controls: no touched guard, and a run with no pull request (no body to read).
+  run jobs_step pull_request 'feat: a' '' ''
+  assert_output "$(printf '%s\n' fail-before= fail-before-notes= still-pass= 'idle=["rust","fail-before"]')"
+  STUB_GUARDS=tests/unit/x.bats run jobs_step push '' '' ''
+  assert_output "$(printf '%s\n' fail-before= fail-before-notes= still-pass= 'idle=["rust","fail-before"]')"
 }

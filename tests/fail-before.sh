@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# fail-before.sh - a fix's new or changed bats tests must fail on the merge base, for the bug's reason.
+# fail-before.sh - a fix's new or changed bats tests must fail on the merge base, for the bug's reason;
+# with --still-pass, an earlier fix's tagged tests that a change touches must still pass on it.
 #
-#   fail-before.sh <base>           run them on the merge base of <base> and HEAD; exit 0 when one fails there
-#   fail-before.sh --files <base>   the test files the check reads, one a line relative to the repo; none: nothing to check
+#   fail-before.sh <base>                      run them on the merge base of <base> and HEAD; exit 0 when one fails there
+#   fail-before.sh --still-pass <base>         run the merge base's tagged cases the change touches on HEAD; exit 0 when each holds
+#   fail-before.sh [--still-pass] --files <base>  the test files the check reads, one a line relative to the repo; none: nothing to check
 #
 # The files are tests/unit/*.bats and tests/integ/*.bats that HEAD adds or changes against the merge
 # base. The cases are the @test blocks whose lines the diff touches; a file whose diff touches no case
@@ -29,28 +31,39 @@
 # tests.yml's fail-before job runs it on a pull request whose title type is fix.
 # Why: a fix's regression test that never failed proves nothing about the fix (debug skill step 7,
 # ~/.local/src/docs/ci.md); borrowed from the Agentless reproduction-test filter (ar-6674).
+#
+# --still-pass is the mirror, run on every pull request. A guard is a @test whose name carries a row
+# or PR tag in parentheses, "(ar-7176)", "(ar-1, #42)". The files are tests/unit and tests/integ bats
+# files HEAD changes or deletes; the cases are the merge base's guards whose lines the diff touches,
+# found as above with the diff read from HEAD to the base (a helper change counts every guard). The
+# merge base's copy of each file runs in a worktree of HEAD, so a change that edits a guard along with
+# the code it checks is judged by the guard as it was, as gate-guard judges by the base's copy. A guard
+# fails the check when that run fails it or never runs it, and also when no @test at HEAD carries one
+# of its tags any more (a deleted guard; one moved or renamed with its tag kept holds). A failing guard
+# passes when the PR body, which FAIL_BEFORE_BODY holds, has a line `Retires guard: (<tag>): <why>`
+# for one of its tags; day-log lists those lines. A skip counts as held. The worktree of HEAD gets this
+# checkout's crate builds (crate_borrow from it). The limit: a helper file the guard loads is HEAD's.
+# Exit 0 when every guard holds or is retired, or none is touched, 1 when one does not, 2 on a usage
+# or git error. Why: CI proved the code passed its own tests, never that it still did what an earlier
+# fix decided; #3800 edited the queue cleanup's test along with its behavior, green (ar-10452).
 set -euo pipefail
 
 TESTS=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
-usage() { echo "usage: fail-before.sh [--files] <base rev>" >&2; exit 2; }
-list=
-[ "${1-}" != --files ] || { list=1; shift; }
+usage() { echo "usage: fail-before.sh [--still-pass] [--files] <base rev>" >&2; exit 2; }
+list='' still=''
+while [ $# -gt 1 ]; do
+  case $1 in --files) list=1 ;; --still-pass) still=1 ;; *) usage ;; esac
+  shift
+done
 [ $# -eq 1 ] && [ -n "$1" ] || usage
 ROOT=$(git -C "$TESTS" rev-parse --show-toplevel) || exit 2
 mb=$(git -C "$ROOT" merge-base "$1" HEAD) || { echo "fail-before: no merge base of $1 and HEAD" >&2; exit 2; }
 short=$(git -C "$ROOT" rev-parse --short "$mb")
-files=$(git -C "$ROOT" diff --no-renames --name-only --diff-filter=AM "$mb" HEAD -- 'tests/unit/*.bats' 'tests/integ/*.bats') || exit 2
-if [ -n "$list" ]; then
-  [ -z "$files" ] || printf '%s\n' "$files"
-  exit 0
-fi
-[ -n "$files" ] || { echo "fail-before: no new or changed test file under tests/unit or tests/integ"; exit 0; }
-PATTERNS="$TESTS/fail-before.patterns"
-grep -qvE '^(#|$)' "$PATTERNS" || { echo "fail-before: no pattern read from $PATTERNS" >&2; exit 2; }
-BATS="$TESTS/vendor/bats-core/bin/bats"
-[ -x "$BATS" ] || "$TESTS/bootstrap.sh" >&2
+# A guard's tags: each ar-N or #N in a parenthesized list of them in its name (TAG_LIST, one ERE for awk and grep).
+TAG_LIST='\((ar-[0-9]+|#[0-9]+)([,;]? +(ar-[0-9]+|#[0-9]+))*\)'
+tags() { grep -oE "$TAG_LIST" | grep -oE 'ar-[0-9]+|#[0-9]+' || true; }
 
-# cases <file>: "<raw><TAB><name>" for each @test block of HEAD's <file> that its diff touches. A hunk that
+# cases <file> <from> <to>: "<raw><TAB><name>" for each @test block of <to>'s <file> that the diff from <from> touches. A hunk that
 # only deletes lines touches the block it deleted from. When no block is touched but an added or changed
 # line sits outside every block (a setup or helper change), every block counts; a diff that only deletes
 # outside blocks, changes only comments there (a `# shard-seconds:` declaration), or changes only the
@@ -71,9 +84,31 @@ cases() {
     open && ((FNR in ch) || ((FNR - 1) in del && FNR > start)) { hit = 1 }
     open && (/^\}/ || (one && FNR == start)) { open = 0; if (hit) { print all[n]; any = 1 } }
     END { if (!any && outside) for (i = 1; i <= n; i++) print all[i] }' \
-    <(git -C "$ROOT" diff -U0 "$mb" HEAD -- "$1" | sed -nE 's/^@@ -[0-9,]+ \+([0-9]+)(,([0-9]+))? @@.*/\1 \3/p' | awk '{ print $1, ($2 == "" ? 1 : $2) }') \
-    <(git -C "$ROOT" show "HEAD:$1")
+    <(git -C "$ROOT" diff -U0 "$2" "$3" -- "$1" | sed -nE 's/^@@ -[0-9,]+ \+([0-9]+)(,([0-9]+))? @@.*/\1 \3/p' | awk '{ print $1, ($2 == "" ? 1 : $2) }') \
+    <(git -C "$ROOT" show "$3:$1")
 }
+
+# guards <file>: the merge base's guards in <file> that the change touches, as cases prints them
+guards() { cases "$1" HEAD "$mb" | TAG_LIST=$TAG_LIST awk -F'\t' '$1 ~ ENVIRON["TAG_LIST"]'; }
+
+files=$(git -C "$ROOT" diff --no-renames --name-only --diff-filter="$([ -n "$still" ] && echo MD || echo AM)" "$mb" HEAD -- 'tests/unit/*.bats' 'tests/integ/*.bats') || exit 2
+if [ -n "$list" ]; then
+  [ -n "$files" ] || exit 0
+  while read -r f; do
+    [ -z "$still" ] || [ -n "$(guards "$f")" ] || continue
+    printf '%s\n' "$f"
+  done <<<"$files"
+  exit 0
+fi
+if [ -z "$files" ]; then
+  [ -n "$still" ] && echo "still-pass: no changed or deleted test file under tests/unit or tests/integ" ||
+    echo "fail-before: no new or changed test file under tests/unit or tests/integ"
+  exit 0
+fi
+PATTERNS="$TESTS/fail-before.patterns"
+grep -qvE '^(#|$)' "$PATTERNS" || { echo "fail-before: no pattern read from $PATTERNS" >&2; exit 2; }
+BATS="$TESTS/vendor/bats-core/bin/bats"
+[ -x "$BATS" ] || "$TESTS/bootstrap.sh" >&2
 
 # case_verdicts <cases file> <tap file>: "<verdict><TAB><name>[<TAB><line>]" for each case, verdict real,
 # structural (with the line that matched), passed, skipped or absent (no result in the run)
@@ -91,37 +126,93 @@ case_verdicts() {
   ' "$1" "$2"
 }
 
-tree=$(mktemp -d)
-trap 'git -C "$ROOT" worktree remove --force "$tree/base" >/dev/null 2>&1; rm -rf "$tree"; git -C "$ROOT" worktree prune' EXIT
-git -C "$ROOT" worktree add -q --detach "$tree/base" "$mb" || exit 2
-# The vendored bats helpers are git-ignored, so the base tree has none: it borrows this one's.
-[ -e "$tree/base/tests/vendor" ] || [ ! -d "$TESTS/vendor" ] || ln -s "$TESTS/vendor" "$tree/base/tests/vendor"
+# run_file <tree> <rev> <file> <cases file>: <rev>'s copy of <file> into <tree>, then one bats run over
+# its cases, matched by exact name, its TAP in $tmp/tap and on stderr
+run_file() {
+  mkdir -p "$1/${3%/*}"
+  git -C "$ROOT" show "$2:$3" >"$1/$3"
+  local re
+  re=$(cut -f1 "$4" | sed 's/[][\.*^$+?(){}|]/\\&/g' | paste -sd'|')
+  (cd "$1/tests" && "$BATS" --tap --print-output-on-failure --filter "^($re)\$" "${3#tests/}") >"$tmp/tap" 2>&1 || true
+  echo "--- $3 on $(basename "$1")" >&2
+  cat "$tmp/tap" >&2
+}
+
+# worktree <name> <rev>: a detached worktree of <rev> at $tmp/<name>, with this checkout's vendored bats
+# helpers, which are git-ignored, so a fresh tree has none
+worktree() {
+  git -C "$ROOT" worktree add -q --detach "$tmp/$1" "$2" || exit 2
+  [ -e "$tmp/$1/tests/vendor" ] || [ ! -d "$TESTS/vendor" ] || ln -s "$TESTS/vendor" "$tmp/$1/tests/vendor"
+}
+
+tmp=$(mktemp -d)
+trap 'for t in base head; do [ ! -d "$tmp/$t" ] || git -C "$ROOT" worktree remove --force "$tmp/$t" >/dev/null 2>&1 || true; done; rm -rf "$tmp"; git -C "$ROOT" worktree prune' EXIT
+# shellcheck source=../.local/lib/crate-links.sh
+. "$ROOT/.local/lib/crate-links.sh"
+
+if [ -n "$still" ]; then
+  worktree head HEAD
+  crate_borrow "$ROOT" "$tmp/head" || echo "still-pass: HEAD's tree has no working build of the crate fronts named above" >&2
+  # The retired tags, "<tag><TAB><why>", and every tag a @test at HEAD carries.
+  retired=$(printf '%s\n' "${FAIL_BEFORE_BODY-}" | tr -d '\r' | sed -nE 's/^Retires guard: *\(?(ar-[0-9]+|#[0-9]+)\)? *: *([^ ].*)$/\1\t\2/p')
+  git -C "$ROOT" grep -h -E '^@test[ \t]' HEAD -- 'tests/unit/*.bats' 'tests/integ/*.bats' | tags | sort -u >"$tmp/head-tags"
+  total=0 held=0 retires=0 broken=0
+  while read -r f; do
+    guards "$f" >"$tmp/names"
+    [ -s "$tmp/names" ] || continue
+    run_file "$tmp/head" "$mb" "$f" "$tmp/names"
+    while IFS=$'\t' read -r verdict name why; do
+      total=$((total + 1)) bad=1
+      case $verdict in
+        passed) bad='' say="passes on HEAD" ;;
+        skipped) bad='' say="skipped on HEAD" ;;
+        real) say="fails on HEAD" ;;
+        structural) say="fails on HEAD: $why" ;;
+        *) say="did not run on HEAD" ;;
+      esac
+      gone=$(tags <<<"$name" | grep -vxF -f "$tmp/head-tags" | paste -sd' ' || true)
+      [ -z "$gone" ] || { bad=1 say="$say, and no test at HEAD carries $gone"; }
+      if [ -z "$bad" ]; then
+        held=$((held + 1))
+      elif r=$(tags <<<"$name" | awk -F'\t' 'NR == FNR { why[$1] = $2; next } $0 in why { print "(" $0 "): " why[$0]; exit }' <(printf '%s\n' "$retired") -) && [ -n "$r" ]; then
+        retires=$((retires + 1)) say="$say; the PR body retires it: $r"
+      else
+        broken=$((broken + 1))
+      fi
+      echo "still-pass: $f: \"$name\": $say"
+    done < <(case_verdicts "$tmp/names" "$tmp/tap")
+  done <<<"$files"
+  if [ "$total" -eq 0 ]; then
+    echo "still-pass: no tagged test on base $short that the change touches: nothing to check"
+    exit 0
+  fi
+  if [ "$broken" -eq 0 ]; then
+    echo "still-pass: ok, $held of $total tagged tests base $short has that the change touches hold on HEAD, $retires retired"
+    exit 0
+  fi
+  echo "still-pass: $broken of $total tagged tests base $short has that the change touches fail on HEAD or are gone: base's copy of an earlier fix's test is the one a change is judged by; keep its behavior, or retire it on purpose with a line in the PR body: Retires guard: (<tag>): <why> (tests/fail-before.sh --still-pass)"
+  exit 1
+fi
+
+worktree base "$mb"
 # A tracked link into a crate's build (.local/bin/agent-queue -> ../src/fleet/target/release/) dangles in
 # a fresh worktree. The base runs its own build of each, never this checkout's, which would run a fix
 # to the crate on the base: FAIL_BEFORE_BASE_BUILD names a directory laid out as a checkout that holds
 # the base's builds (tests.yml's fail-before job downloads them there, ar-8489), and crate_borrow copies
 # each in. A copy whose --version refuses still runs its exec'd verbs, so that only warns. Without a
 # base build the links dangle, the verdict says so, and a case that runs one fails from a missing piece.
-# shellcheck source=../.local/lib/crate-links.sh
-. "$ROOT/.local/lib/crate-links.sh"
 if [ -d "${FAIL_BEFORE_BASE_BUILD:-}" ]; then
-  crate_borrow "$FAIL_BEFORE_BASE_BUILD" "$tree/base" || echo "fail-before: the base tree's crate builds named above may not run there" >&2
-elif [ -n "$(crate_links "$tree/base")" ]; then
+  crate_borrow "$FAIL_BEFORE_BASE_BUILD" "$tmp/base" || echo "fail-before: the base tree's crate builds named above may not run there" >&2
+elif [ -n "$(crate_links "$tmp/base")" ]; then
   echo "fail-before: no base build at FAIL_BEFORE_BASE_BUILD (${FAIL_BEFORE_BASE_BUILD:-unset}), so the base's links into a crate's build dangle"
 fi
 
 total=0 real=0 ran=0
 while read -r f; do
   ran=$((ran + 1))
-  cases "$f" >"$tree/names"
-  [ -s "$tree/names" ] || { echo "fail-before: $f: no new or changed case"; continue; }
-  mkdir -p "$tree/base/${f%/*}"
-  git -C "$ROOT" show "HEAD:$f" >"$tree/base/$f"
-  # One bats run per file over its cases, matched by exact name.
-  re=$(cut -f1 "$tree/names" | sed 's/[][\.*^$+?(){}|]/\\&/g' | paste -sd'|')
-  (cd "$tree/base/tests" && "$BATS" --tap --print-output-on-failure --filter "^($re)\$" "${f#tests/}") >"$tree/tap" 2>&1 || true
-  echo "--- $f on $short" >&2
-  cat "$tree/tap" >&2
+  cases "$f" "$mb" HEAD >"$tmp/names"
+  [ -s "$tmp/names" ] || { echo "fail-before: $f: no new or changed case"; continue; }
+  run_file "$tmp/base" HEAD "$f" "$tmp/names"
   while IFS=$'\t' read -r verdict name why; do
     total=$((total + 1))
     case $verdict in
@@ -132,7 +223,7 @@ while read -r f; do
       *) say="did not run on base" ;;
     esac
     echo "fail-before: $f: \"$name\": $say"
-  done < <(case_verdicts "$tree/names" "$tree/tap")
+  done < <(case_verdicts "$tmp/names" "$tmp/tap")
   [ "$real" -eq 0 ] || { echo "fail-before: $f settles the check, so the files after it are not run"; break; }
 done <<<"$files"
 
