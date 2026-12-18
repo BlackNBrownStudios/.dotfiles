@@ -42,7 +42,7 @@ _codex_mcp_flags() {
 # shape calls_record reads: result (last agent message), structured_output when a schema was
 # asked, session_id (the thread), usage (input without its cached part, as claude counts it), model.
 _codex_result() {
-  "$CODEX_BIN" exec --json "$@" </dev/stdin 2>/dev/null | jq -cs --arg schema "${AGENT_SCHEMA:-}" --arg model "${CODEX_MODEL:-}" '
+  "$CODEX_BIN" exec --json "$@" 2>/dev/null </dev/stdin | jq -cs --arg schema "${AGENT_SCHEMA:-}" --arg model "${CODEX_MODEL:-}" '
     ([.[] | select(.type == "item.completed" and .item.type == "agent_message") | .item.text] | last) as $last
     | ([.[] | select(.type == "turn.completed") | .usage] | last // {}) as $u
     | {result: ($last // ""),
