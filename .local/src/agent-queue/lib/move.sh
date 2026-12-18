@@ -202,6 +202,13 @@ phase_is_check() {
       and (.[0].name | test("\\(no PR\\b|[-,;] no PR\\b|\\bno PR[:)]|\\bboard only\\b"; "i"))] | length > 0 and all' >/dev/null 2>&1
 }
 
+# split_children_open <slug> -- 0 when the item's own board row was split (`notes ptask split` stamps it `dropped: split -> <ids>`)
+# and one of those rows is still open or started with #from/<slug>: the phase's work lives there, so done ok is the right close
+# and phase_close_check lets it through (ar-10561: ucp-4706 was split as briefed, was refused, and closed cancelled as a
+# duplicate, which reads as dropped work). The stamp is what tells a split from an outbox follow-up, which carries #from/<slug>
+# too and must not excuse an open phase. An unreadable board is no children: the refusal stands.
+split_children_open() { local ids; ids=$(notes board --json --id "$1" 2>/dev/null | jq -r '.rows[]?.marker // "" | capture("dropped: split -> (?<i>[^<]*)")? | .i | gsub("\\s+$"; "") | split(", ") | map("--id " + .) | join(" ")') && [ -n "$ids" ] && notes board --json $ids 2>/dev/null | jq -e --arg t "from/${1,,}" "$ROW_TAGS_JQ"'any(.rows[]?; (.state == "open" or .state == "doing") and any(row_tags[]; ascii_downcase == $t))' >/dev/null 2>&1; }
+
 # phase_close_check <item file> <slug> -> returns when done ok may close the item as its plan reads, else refuses
 # with AQ_EX_PHASE_OPEN. A phase item (plan: and phases:, else a task carrying add_plan's brief, "Phase N of the plan
 # <path>:", plan_phase_task) closed ok with no pr: and no report: says its phase is done, so that phase's box must be
@@ -211,8 +218,7 @@ phase_is_check() {
 # from before its line moved or was reworded; a line not found, or a plan that is gone, is not judged.
 phase_close_check() {
   local f="$1" slug="$2" plan ph='' keys='' m open
-  [ -z "$(fm_get "$f" pr)" ] && [ -z "$(fm_get "$f" report)" ] || return 0
-  plan="$(fm_get "$f" plan)"
+  [ -z "$(fm_get "$f" pr)" ] && [ -z "$(fm_get "$f" report)" ] || return 0; plan="$(fm_get "$f" plan)"
   if [ -n "$plan" ]; then
     AQ_RESOLVE_QUIET=1 phases_resolve "$f" keep-after
     ph="$(fm_get "$f" phases)" keys="$(fm_get "$f" phase_keys)"
@@ -223,8 +229,8 @@ phase_close_check() {
   [ -n "$plan" ] && [ -n "$ph" ] && [ -f "$plan" ] || return 0
   # bounded: a number, flag or timestamp
   open="$(plan_phase_list "$plan" | aq_store plan-open --phases "${ph//,/ }" --keys "${keys:-}" 2>/dev/null)" || return 0
-  [ -n "$open" ] || return 0
-  echo "agent-queue: $slug is phase $open of $plan, still \"- [ ]\" there, and has no pr:, so done ok would close it with nothing left to run that phase. A stopped phase is held: agent-ask post --task $slug, which reap holds the item on once its session is gone, or an after: hold on the item that unblocks it (one-shot references/landing.md \"Blocked on another queue item\"). A phase that needed no change ticks its box \"(no PR: <why>)\" first; work no longer wanted closes done --status cancelled --why \"<why>\"" >&2
+  [ -n "$open" ] && ! split_children_open "$slug" || return 0
+  echo "agent-queue: $slug is phase $open of $plan, still \"- [ ]\" there, and has no pr:, so done ok would close it with nothing left to run that phase. A phase split into rows (notes ptask split <its row>) closes ok while one of them is open. A stopped phase is held: agent-ask post --task $slug, which reap holds the item on once its session is gone, or an after: hold on the item that unblocks it (one-shot references/landing.md \"Blocked on another queue item\"). A phase that needed no change ticks its box \"(no PR: <why>)\" first; work no longer wanted closes done --status cancelled --why \"<why>\"" >&2
   # gate: aq-phase-close
   exit "$AQ_EX_PHASE_OPEN"
 }
