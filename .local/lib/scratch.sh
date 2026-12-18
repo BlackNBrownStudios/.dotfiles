@@ -1,8 +1,9 @@
 # shellcheck shell=bash
 # scratch.sh: one scratch dir per process for the temp files a fleet tool makes, removed however the process ends.
-# A temp that only a trailing rm removes leaks when a timeout, a systemd stop or oomd's TERM ends the process first,
-# and where /tmp is tmpfs that leak is RAM the user slice cannot get back: razer's /tmp held 11 GiB and its slice took
-# 21 OOM kills (2026-12-11 to 12-17, ar-10135). Only SIGKILL skips the cleanup. Not a RETURN trap: a traced test run
+# A temp that only a trailing rm removes leaks when a timeout or a systemd stop ends the process first, and where /tmp
+# is tmpfs that leak is RAM the user slice cannot get back: razer's /tmp held 11 GiB and its slice took 21 OOM kills
+# (2026-12-11 to 12-17, ar-10135). Only a SIGKILL (oomd, the kernel OOM killer, systemd's final kill) skips the EXIT
+# trap; the tool's next scratch_open removes the dir it left (scratch_sweep). Not a RETURN trap: a traced test run
 # owns that one (tests/lint.sh rule 8). tests/lint.sh rule 10 holds every mktemp to an owner: this dir, a trap, or a
 # move into place.
 # Left to their default, TERM, INT and HUP run the EXIT trap for one signal only: a second one (coreutils timeout sends
@@ -43,11 +44,28 @@ exit_trap_add() {
   for sig in HUP INT TERM; do [ -n "$(trap -p "$sig")" ] || signal_exit "$sig"; done
 }
 
+# scratch_sweep <tool> -- remove the scratch dirs of <tool> that a SIGKILL left, no EXIT trap having run. Only this
+# user's dirs: a dir's pid file names the process that made it, and a live one (a concurrent run) keeps its dir. A dir
+# with no pid file yet is kept for its first minute, the gap between another run's mktemp and its pid write.
+scratch_sweep() {
+  local d pid
+  for d in "${TMPDIR:-/tmp}/$1."??????; do
+    [ -d "$d" ] && [ -O "$d" ] && [ "$d" != "${SCRATCH:-}" ] || continue
+    { read -r pid <"$d/pid"; } 2>/dev/null || pid=''
+    if [ -n "$pid" ]; then [ -d "/proc/$pid" ] && continue
+    elif [ -n "$(find "$d" -maxdepth 0 -mmin -1)" ]; then continue; fi
+    rm -rf -- "$d" || :
+  done
+}
+
 # scratch_open <tool> -- make SCRATCH, this process's scratch dir, removed on exit (exit_trap_add). The entry point
 # calls it once, in its own shell (a subshell's trap would remove the dir when the subshell ends) and before any
 # later plain `trap ... EXIT`, which would replace its trap: a later one goes through exit_trap_add.
+# It also removes the dirs a SIGKILL left this tool (scratch_sweep).
 scratch_open() {
   SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/$1.XXXXXX") || return 1
+  printf '%s\n' "$$" >"$SCRATCH/pid"
+  scratch_sweep "$1"
   exit_trap_add "(trap '' TERM INT HUP; exec rm -rf -- $(printf %q "$SCRATCH"))"
 }
 

@@ -71,3 +71,26 @@ setup() {
   run find "$TMPDIR" -mindepth 1
   assert_output ''
 }
+
+# SIGKILL skips every trap, so the scratch dir stays behind; the next run of the same tool sweeps it.
+@test "the next run sweeps the stale dir a SIGKILL left (ar-10210)" {
+  run bash -c '. "$1"; scratch_open sweep || exit 9; kill -KILL $$' _ "$LIB"
+  run bash -c 'for d in "$1"/sweep.??????; do [ -d "$d" ] && printf "%s\n" "$d"; done' _ "$TMPDIR"
+  stale="${lines[0]}"
+  [ -n "$stale" ] && [ -d "$stale" ]
+  run bash -c '. "$1"; scratch_open sweep || exit 9; [ -e "$2" ] && echo still-there || echo swept' _ "$LIB" "$stale"
+  assert_line swept
+  [ ! -e "$stale" ]
+}
+
+# A concurrent run keeps its dir: a live pid, or no pid file yet in the dir's first minute (mktemp before the pid write).
+@test "the sweep keeps a live run's dir and a new dir with no pid file yet (ar-10210)" {
+  mkdir "$TMPDIR/sweep.live01" "$TMPDIR/sweep.fresh1" "$TMPDIR/sweep.olddir"
+  echo "$$" > "$TMPDIR/sweep.live01/pid"
+  touch -d '-5 minutes' "$TMPDIR/sweep.olddir"
+  run bash -c '. "$1"; scratch_open sweep || exit 9; ls "$TMPDIR"' _ "$LIB"
+  assert_success
+  assert_line sweep.live01
+  assert_line sweep.fresh1
+  refute_line sweep.olddir
+}
