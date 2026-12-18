@@ -161,7 +161,7 @@ exec claude-acct-room "$@"'
   # Each of the five picks reads the room (the pending test above), and each round reads the inputs once: as many input
   # reads as rounds, fewer than the picks, and the starts step names both.
   local said reads rounds
-  said=$(grep -o 'starts (5, room inputs [0-9]* reads\? over [0-9]* rounds\? in [0-9.]*s)' <<<"$output") || fail "no reads in the starts step: $output"
+  said=$(grep -o 'starts (5) \[room inputs [0-9]* reads\? over [0-9]* rounds\? in [0-9.]*s\]' <<<"$output") || fail "no reads in the starts step: $output"
   read -r reads rounds < <(sed -E 's/.*inputs ([0-9]+) reads? over ([0-9]+) round.*/\1 \2/' <<<"$said")
   assert_equal "$reads" "$rounds"
   assert_equal "$(grep -c '^read ' "$NOTES_FIXTURE/inputs.log")" "$reads"

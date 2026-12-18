@@ -232,18 +232,18 @@ start_units() {
 # file for them (CLAUDE_ACCT_BASE), which its first room read writes and each later one reads, while every pick's
 # verdict still counts the round's earlier picks (CLAUDE_ACCT_PENDING), so the read stays fresh where a pick changes it.
 start_round_pick() {
-  local PICK_SHARE rc
+  local PICK_SHARE rc read_before=${acct_reads:-}
   PICK_SHARE=$(scratch_mktemp -d) || PICK_SHARE=''   # none made, each read runs live
   local -x CLAUDE_ACCT_BASE=${PICK_SHARE:+$PICK_SHARE/acct-base}
-  acct_reads+=' r'   # a round (pass_mark_reads)
   round_picks; rc=$?
   acct_base_take
+  [ "${acct_reads:-}" = "$read_before" ] || acct_reads+=' r'   # a round that read the inputs (pass_mark)
   [ -z "$PICK_SHARE" ] || rm -rf "$PICK_SHARE"
   return "$rc"
 }
 
 # acct_base_take -- count the room inputs claude-acct read into the round's base (CLAUDE_ACCT_BASE), its "read" line the
-# seconds they took, into acct_reads (main declares it per verb; pass_mark_reads says it), and remove the base, so the
+# seconds they took, into acct_reads (main declares it per verb; pass_mark says it), and remove the base, so the
 # next room read of the round reads them afresh: a park frees an account (round_picks), and a round's end drops it.
 acct_base_take() {
   local s

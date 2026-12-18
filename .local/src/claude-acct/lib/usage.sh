@@ -489,7 +489,7 @@ usage_base_wanted() {
 # row's name and its reads: rc, the usage JSON on one line, rate, read_at and email (its settings stay rows_in's). A live_of that
 # fails (the core is unbuilt) is not an idle fleet: it fails here too, so usage_json stops instead of counting 0.
 usage_inputs() {
-    local name kind dir json rc rate read_at email lives line t0=$EPOCHREALTIME
+    local name kind dir json rc rate read_at email lives line t0=${EPOCHREALTIME/[.,]/} us   # microseconds, any locale's radix
     [[ "${USAGE_SOURCES:-0}" == 1 ]] && printf 'agents\037%s\n' "$(running_agents)"   # mechanism: unset reads the accounts alone (all_json sets it)
     lives=$(live_of) || return
     while IFS= read -r line; do [[ -z "$line" ]] || printf 'live\037%s\n' "$line"; done <<< "$lives"
@@ -505,7 +505,8 @@ usage_inputs() {
         [[ "$kind" != claude ]] || email=$(acct_store email "$dir")
         printf 'row\037%s\037%s\037%s\037%s\037%s\037%s\n' "$name" "$rc" "${json//$'\n'/ }" "$rate" "$read_at" "$email"
     done < <(rows_in)
-    LC_ALL=C awk -v a="$t0" -v b="$EPOCHREALTIME" 'BEGIN { printf "read\037%.3f\n", b - a }'
+    us=$(( ${EPOCHREALTIME/[.,]/} - t0 ))
+    printf 'read\037%d.%03d\n' $(( us / 1000000 )) $(( us / 1000 % 1000 ))
 }
 
 # usage_base [nospend] -> usage_inputs, shared through the file CLAUDE_ACCT_BASE names (usage_base_wanted): a file
@@ -548,7 +549,8 @@ usage_json() {
     now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
     if [[ "${1:-}" == nospend ]]; then spend=null; else spend=$(spend_24h); fi
     while IFS=$'\037' read -r name kind dir own_reserve max_live parent alert _ run_usd basis rpd; do
-        IFS=$'\037' read -r rc json rate read_at email <<< "${reads[$name]-1}"
+        # a row the base lacks (the conf gained it mid-round) is unread this round, at the default pace
+        IFS=$'\037' read -r rc json rate read_at email <<< "${reads[$name]-1$'\037'$'\037'$SESSION_RATE}"
         if (( rc == 0 )); then state=ok; else state=unread json='{}'; fi
         if [[ "$kind" == claude ]]; then
             read -r live working cost < <(LC_ALL=C awk -F'\t' -v w="@$dir" -v i="~@$dir" '
