@@ -928,7 +928,9 @@ BODY
   assert_line '~: rebuilt hub (cargo build --release)'
   assert_line '~: restarted tmux pane hub/hub:board on the new hub'
   assert_called "tmux -L hub respawn-pane -k -t %1 -c $SANDBOX/hc"
-  assert_called "tmux -L hub send-keys -t %1 exec $HOME/.local/bin/hub --tab queue Enter"
+  # Typed into a shell, so the argv is shell-quoted (the sandbox path has a space in it).
+  printf -v typed 'exec %q --tab queue' "$HOME/.local/bin/hub"
+  assert_called "tmux -L hub send-keys -t %1 $typed Enter"
   for p in %2 %3 %4; do assert_not_called "respawn-pane -k -t $p "; done
   run cat "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
   assert_output --partial 'restarted tmux pane hub/hub:board on the new hub'
