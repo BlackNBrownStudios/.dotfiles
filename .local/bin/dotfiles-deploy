@@ -209,8 +209,8 @@ compile_ignore() {
   for pat in ${IGNORE_PATS[@]+"${IGNORE_PATS[@]}"}; do
     pat="${pat#^}"
     pat="${pat%\$}"
-    [[ '' =~ ^(${pat})$ ]]
-    [ $? -eq 2 ] && continue
+    # [[ =~ ]] returns 2 when the ERE does not compile; one list, so errexit never sees the 1.
+    [[ '' =~ ^(${pat})$ ]] || [ $? -ne 2 ] || continue
     case "$pat" in
       */*) path="${path:+$path|}(${pat})" ;;
       *)   comp="${comp:+$comp|}(${pat})" ;;
