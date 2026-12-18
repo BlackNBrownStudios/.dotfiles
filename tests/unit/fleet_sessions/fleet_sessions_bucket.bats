@@ -638,6 +638,25 @@ SH
   [ "$(verdict '{bucket: "CHAT", finished: false, idle_min: 2000, age_min: null}')" = "after: quiet 0m of 60m" ]
 }
 
+@test "close verdict: a STALLED-conflict row keeps while its PR is parked for review with its item (ar-10282)" {
+  # 2026-12-17 18:51 dotfiles-agent-14 read STALLED "PR #6116 conflicts with the default branch" with the PR parked for
+  # review (handed_off), quiet 60m, and its close verdict read "now: quiet 60m, nothing to land": the handoff gave no blocker.
+  local row=(idle 0 0 0 60 1 0 0 6116 OPEN PASS 1 - - - yes - - - 'review:what-coudl-we-cut-tidy-fairy-p10 pr 6116') b
+  run session_bucket "${row[@]}"
+  assert_output "STALLED PR #6116 conflicts with the default branch"
+  b="$(work_blockers '' "${row[@]}")"
+  [ "$b" = "PR #6116 open, conflicts with the default branch" ]
+  run verdict "$(jq -nc --arg b "$b" '{bucket: "STALLED", idle_min: 60, blockers: ($b | split("; "))}')"
+  assert_output "keep: land it: PR #6116 open, conflicts with the default branch"
+  # NEGATIVE CONTROL: the base merged in, the handoff holds nothing here and the row closes on the timer.
+  row[15]=no
+  run session_bucket "${row[@]}"
+  assert_output --partial "DONE PR #6116 parked for review"
+  [ -z "$(work_blockers '' "${row[@]}")" ]
+  run verdict '{bucket: "DONE", idle_min: 60, blockers: []}'
+  assert_output "now: quiet 60m, nothing to land"
+}
+
 @test "close verdict: an open PR in a sibling repo is unlanded work, as a same-repo one is (ar-3741)" {
   # work_blockers names a sibling repo's PR the way GitHub cross-references it (owner/repo#N); the
   # unlanded test matched only "PR #N", so 2026-11-19 a session read "now: nothing to land"
