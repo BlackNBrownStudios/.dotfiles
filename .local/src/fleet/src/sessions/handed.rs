@@ -251,14 +251,10 @@ fn own_of(answer: &str) -> &str {
     }
 }
 
-/// The item fields that list a PR another item holds: `pr:`, and `open_pr:`, which agent-land sets
-/// on a stacked item's base before its checks, so the phase stacked on it is not the PR's lander
-/// (ar-10339: dotfiles-agent-23 read keep "land it: PR #6205 open" after its item closed done).
-const HANDED_FIELDS: &str = "pr open_pr";
-
 /// The item the bucket reads: `handed:<slug> pr <n>` when the PR is open, pr_owner names an open
 /// item that owns it, and handed_off passes on it. With the relation - or moved, an item whose
-/// `pr:` or `open_pr:` lists it (a re-gate item, ar-5184; a stacked item's base) or a land step of it; with own, a land step
+/// `pr:` or `open_pr:` lists it (a re-gate item, ar-5184; a stacked item's base, ar-10339) or a land
+/// step of it; with own, a land step
 /// only (the follow-up the session filed to land its PR behind a blocker, ar-9523), and the
 /// session's own items never own it. `handed:row:<id> pr <n>` when no item does, the relation is
 /// moved and the item's own board row is gated and names the PR (gated_row_owner, ar-8167). Else
@@ -276,7 +272,7 @@ pub fn handed_item(p: &Pass, q: &str, h: &Handed) -> String {
         me: h.me,
     };
     let mut owner = match (open, h.rel) {
-        (true, "-" | "moved") => pr_owner(q, &ask(HANDED_FIELDS, "-")),
+        (true, "-" | "moved") => pr_owner(q, &ask(landing::PR_FIELDS, "-")),
         (true, "own") => pr_owner(q, &ask("", own_slugs)),
         _ => None,
     };
@@ -369,7 +365,7 @@ mod tests {
                     clone: "-",
                     xr: "o/r",
                     pr: "6205",
-                    fields: HANDED_FIELDS,
+                    fields: landing::PR_FIELDS,
                     own: "-",
                     sid: "sid-1",
                     me: "lab:s1"
@@ -388,6 +384,26 @@ mod tests {
             handed_item(&p, none, &h(moved)),
             moved,
             "no owner, no handoff"
+        );
+        let mut dash = h(moved);
+        dash.rel = "-";
+        assert_eq!(
+            handed_item(&p, q, &dash),
+            "handed:ar-10188 pr 6205",
+            "no item joined: the same read"
+        );
+        let mut own = h("own:ar-10188");
+        own.rel = "own";
+        assert_eq!(
+            handed_item(&p, q, &own),
+            "own:ar-10188",
+            "with own, open_pr: owns nothing"
+        );
+        let mine = r#"{"slug":"x","state":"running","session":"lab:s1","open_pr":"o/r#6205"}"#;
+        assert_eq!(
+            handed_item(&p, mine, &h(moved)),
+            moved,
+            "the session's own running item is not another's"
         );
         let landed = q.replace("running", "done");
         assert_eq!(
