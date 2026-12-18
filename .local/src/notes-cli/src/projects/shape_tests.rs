@@ -996,17 +996,13 @@ fn gated(tag: &str, code: i32) -> (Sandbox, PathBuf, String) {
     fs::write(&sheet, "# demo\nVersion: v0.1.0 #dev\n\n## Tasks\n").unwrap();
     let gate = s.root.join("gate");
     let calls = s.root.join("calls");
-    fs::write(
-            &gate,
-            format!(
-                "#!/bin/sh\n[ -n \"$GATE_PROBE\" ] && exit 0\necho \"$*\" >> '{}'\necho 'FAIL  draft  A brief'\nexit {code}\n",
-                calls.display()
-            ),
-        )
-        .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(&gate, fs::Permissions::from_mode(0o755)).unwrap();
-    crate::config::test_exec_ready(&gate, &[("GATE_PROBE", "1")]);
+    crate::exec_stub::write_exec(
+        &gate,
+        &format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\necho 'FAIL  draft  A brief'\nexit {code}\n",
+            calls.display()
+        ),
+    );
     let gate = gate.display().to_string();
     (s, sheet, gate)
 }
