@@ -12,6 +12,7 @@ pub mod ere;
 pub mod forge;
 pub mod hash;
 pub mod json;
+pub mod land;
 pub mod queue;
 pub mod sessions;
 pub mod sha1;
@@ -90,6 +91,7 @@ pub mod front {
     #[cfg(feature = "front")]
     pub fn bash_hash(tool: &str) -> Option<&'static str> {
         match tool {
+            "agent-land" => Some(env!("FLEET_BASH_HASH_AGENT_LAND")),
             "agent-queue" => Some(env!("FLEET_BASH_HASH_AGENT_QUEUE")),
             "claude-acct" => Some(env!("FLEET_BASH_HASH_CLAUDE_ACCT")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
@@ -508,10 +510,10 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        for other in ["claude-acct", "fleet-bench", "fleet-sessions"] {
+        for other in ["agent-land", "claude-acct", "fleet-bench", "fleet-sessions"] {
             assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
         }
-        assert_eq!(front::bash_hash("agent-land"), None);
+        assert_eq!(front::bash_hash("fleet-forge"), None);
         assert!(
             front::version_line("agent-ask").ends_with(" bash none"),
             "agent-ask is all Rust: no bash to be stale against"
