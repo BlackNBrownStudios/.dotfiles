@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # bash-callgraph: a tool's functions by call depth, a cycle folded into one unit, so a port phase that
 # takes depth N after depth N-1 needs no bridge back into bash. The fixture is a two-file tool: a leaf,
-# a two-function cycle over it, and a caller of the cycle; a name inside quotes or a comment is no call.
+# a two-function cycle over it, and a caller of the cycle; a name inside quotes or a comment is no call,
+# and neither is a top-level line after the last function.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -24,6 +25,7 @@ top() {
   ping
   bench_store kpi
 }
+leaf "$@"
 EOF
 }
 

@@ -24,6 +24,7 @@ import re
 import sys
 
 DEF = re.compile(r"^(?:function\s+)?([A-Za-z_][\w-]*)\s*\(\)\s*\{?")
+ONE_LINE_END = re.compile(r";\s*}\s*$")
 QUOTED = re.compile(r"\"[^\"$]*\"|'[^']*'")
 STORE = re.compile(r"\b(?:aq_store|bench_store|acct_store|sess_store)\b|\bstore\s+[a-z]")
 
@@ -45,6 +46,11 @@ def scan_functions(files):
                     continue
                 size[cur] += 1
                 body[cur] += QUOTED.sub("", line.split(" #", 1)[0])
+                # The body ends at a column-0 `}`, or on its def line for a one-liner (`f() { g; }`; a
+                # `|| { x; }` inside a body ends nothing): a top-level line after it (an entry's
+                # dispatch `case`) belongs to no function and is no call.
+                if line.startswith("}") or (m and ONE_LINE_END.search(line)):
+                    cur = None
     owner.pop("main", None)
     return owner, body, size
 
