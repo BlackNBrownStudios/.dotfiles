@@ -1151,10 +1151,25 @@ already"
   "$AQ" set gone open_pr=Org/game#9 >/dev/null
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move gone done --status cancelled --why "merged elsewhere"
   assert_success
+  # The retry after closing the PR reads it now, not the OPEN its refusal cached.
+  echo OPEN > "$SANDBOX/pr-10"
+  "$AQ" add --project game --running --from shepherd --slug again "again" >/dev/null
+  "$AQ" set again open_pr=Org/game#10 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel again --why "moot"
+  assert_failure; assert_output --partial "strands it"
+  echo CLOSED > "$SANDBOX/pr-10"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel again --why "PR closed"
+  assert_success
+  # A validate item lists the PR it reviews and owns none, so its cancel is not held.
+  "$AQ" set twin open_pr= >/dev/null
+  "$AQ" add --project game --from shepherd --slug base "base" >/dev/null
+  "$AQ" add --project game --from shepherd --slug rev --tags validate --after base "review PR 7" >/dev/null
+  "$AQ" set rev pr=Org/game#7 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel rev --why "its author closed"
+  assert_success
   # NEGATIVE CONTROL: the human at a terminal is not held.
   "$AQ" add --project game --running --from shepherd --slug term "term" >/dev/null
   "$AQ" set term open_pr=Org/game#7 >/dev/null
-  "$AQ" set twin open_pr= >/dev/null
   run "$AQ" cancel term
   assert_success
 }

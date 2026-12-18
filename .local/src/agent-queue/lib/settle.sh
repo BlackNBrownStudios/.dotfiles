@@ -922,17 +922,19 @@ ask_names() {
 # live item owns: nothing reads a closed item's PRs again, so the PR is stranded (ar-9849: private #302 and #453,
 # bnb-game-servers#67 and tilecast#47 sat so). Not landed is each open_pr: ref, and each pr: ref while merged: is
 # empty (agent-land empties it while any of them is open). A PR merged or closed passes, and so does one another live
-# item lists (live_owner pr), as the PR was handed to it; one its forge cannot read holds, since it may be open.
-# Under the writer's lock, as every caller holds it: pr_state answers from its cache for AQ_PR_TTL seconds, and only
-# an item with such a PR reads it. The human at a terminal or the Queue tab is not held, as in cancel_guard.
+# item lists (live_owner pr), as the PR was handed to it; one its forge cannot read holds, since it may be open. A
+# validate item lists the PR it reviews and owns none, so it is not held. Under the writer's lock, as every caller
+# holds it; the state is read now (a MERGED one stays cached), as the retry after closing or landing the PR must see
+# it, and only an item with such a PR asks. The human at a terminal or the Queue tab is not held, as in cancel_guard.
 cancel_pr_guard() {
   local slug refs ref st own
   [ -n "$(cancel_who)" ] || return 0
+  [[ " $(fm_get "$1" tags) " != *" validate "* ]] || return 0
   slug="$(fm_get "$1" slug)"
   refs="$(fm_get "$1" open_pr)"
   [ -n "$(fm_get "$1" merged)" ] || refs+=" $(fm_get "$1" pr)"
   for ref in $(tr ' ' '\n' <<<"$refs" | grep -E '^[^/[:space:]]+/[^#[:space:]]+#[0-9]+$' | sort -uf); do
-    st="$(pr_state "$ref" || true)"
+    st="$(pr_state "$ref" now || true)"
     case "$st" in MERGED | CLOSED) continue ;; esac
     own="$(live_owner pr "$ref" "$slug")" || die "$slug: could not check the queue for another item owning PR $ref"
     [ -z "$own" ] || continue
