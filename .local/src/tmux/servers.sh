@@ -130,7 +130,9 @@ _declared_world() {
 # A name written `?name` is ON DEMAND: declared (so Prefix+f still routes its directory to
 # this world) but not booted, so closing it sticks instead of coming back on the next hop
 # in. It is created only when asked for by name - the optional <session>, which is how
-# `land`/`goto` wake it.
+# `land`/`goto` wake it. A window line takes `?` too (`?hub:board`) and is built only when
+# <session> names that window (`tmx goto hub hub:board`): a bare ensure from a headless host
+# (fleet-shepherd's on the lease holder) must not start an app nobody is looking at.
 cmd_ensure() {
   local srv="${1:?ensure needs a server name}" want="${2:-}"
   [ -z "$want" ] || srv="$(_declared_world "$srv" "$want")"
@@ -149,6 +151,8 @@ cmd_ensure() {
   while read -r name dir cmd; do
     [ -n "$dir" ] || continue
     dir="${dir/#\~/$HOME}"           # manifests are written with ~
+    ondemand=0
+    [[ "$name" == '?'* ]] && { name="${name#\?}"; ondemand=1; }
     # `<session>:<window>` adds a named window to a session declared on an earlier line
     # (hub.conf's `hub:board`, the hub board beside the daily note). It never
     # creates the session: an undeclared or skipped session skips its windows too.
@@ -165,6 +169,9 @@ cmd_ensure() {
           grep -qxF -- "$win"; then
         kept=$((kept + 1)); continue
       fi
+      if [ "$ondemand" = 1 ] && [ "$name" != "$want" ]; then
+        deferred=$((deferred + 1)); continue
+      fi
       local wid
       wid="$(tmux -L "$srv" new-window -d -P -F '#{window_id}' -t "$sess:" -n "$win" -c "$dir" 2>/dev/null)" || continue
       # Before the startup command, so the shell's first prompt already sees it and the
@@ -174,13 +181,11 @@ cmd_ensure() {
       [ -n "$cmd" ] && tmux -L "$srv" send-keys -t "$wid" "$cmd" Enter
       continue
     fi
-    ondemand=0
-    [[ "$name" == '?'* ]] && { name="${name#\?}"; ondemand=1; }
     if tmux -L "$srv" has-session -t "=$name" 2>/dev/null; then
       kept=$((kept + 1))
       continue
     fi
-    if [ "$ondemand" = 1 ] && [ "$name" != "$want" ]; then
+    if [ "$ondemand" = 1 ] && [ "$name" != "${want%%:*}" ]; then
       deferred=$((deferred + 1)); continue
     fi
     # A declared dir that does not exist means "this session does not belong on this
@@ -656,11 +661,12 @@ cmd_land() {
     cmd_land "${back%%/*}" "${back#*/}"
   fi
 
-  # An explicit session is passed through so ensure wakes it if it is on demand
-  # (`?name`): that is how `goto` and Prefix+f reach one that is not running.
+  # An explicit session (and window) is passed through so ensure wakes it if it is on demand
+  # (`?name`, `?session:window`): that is how `goto`, Prefix+f and Prefix+i reach one that is
+  # not running.
   case "$mode" in
     last|root|page) ;;
-    *)         want="${mode%%:*}" ;;
+    *)         want="$mode" ;;
   esac
   cmd_ensure "$target" "$want" >/dev/null
 
@@ -1163,8 +1169,9 @@ cmd_pick() {
   command -v fzf >/dev/null 2>&1 || die "fzf not installed"
   local dir q choice srv sess win
   dir="$(mktemp -d)" || die "no temp dir"
+  trap 'rm -rf "$dir"' EXIT        # a killed picker (fzf's Ctrl-C, a closed popup) still frees it
   _all_rows > "$dir/rows"
-  [ -s "$dir/rows" ] || { rm -rf "$dir"; die "no tmux servers are running"; }
+  [ -s "$dir/rows" ] || die "no tmux servers are running"
   : > "$dir/open"
   q="$(printf '%q' "$SELF")"
   export TMX_PICK_DIR="$dir"
@@ -1180,7 +1187,7 @@ cmd_pick() {
     --bind "right-click:transform:$q tree-fold {5}" \
     --bind 'double-click:ignore' \
     --bind "change:reload:$q tree-rows {q}")"
-  rm -rf "$dir"                    # before the hop: _enter may exec tmux
+  rm -rf "$dir"; trap - EXIT      # before the hop: _enter may exec tmux, which skips the trap
   [ -n "$choice" ] || return 0
 
   # Cut by hand, not `IFS=$'\t' read`: a tab is IFS whitespace, so read folds a world row's
