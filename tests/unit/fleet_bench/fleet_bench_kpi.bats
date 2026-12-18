@@ -966,11 +966,11 @@ close_fixture() {
   export FLEET_LEASE=lease-tenure
   run "$SUBJECT" kpi --json
   assert_success
-  # Both windows start before a tenure of under an hour, so both read null (ar-10435); n still counts c alone.
+  # 7d counts the tenure's closes, c alone; 28d starts before a tenure of under an hour, so it reads null (ar-10435).
   run jq -c '.close_to_start_p90_s | [.["7d"], .["28d"], .n]' <<<"$output"
-  assert_output '[null,null,1]'
-  # A 10-day tenure holds the 7d window and not the 28d one: a and c count, 28d stays null.
-  printf '#!/usr/bin/env bash\ncase $1 in tenure) echo %s ;; *) exit 0 ;; esac\n' "$(( T0 - 10 * 86400 ))" > "$SANDBOX/bin/lease-tenure"
+  assert_output '[1000,null,1]'
+  # A 3-day tenure holds a and c: 7d reads them both, 28d stays null.
+  printf '#!/usr/bin/env bash\ncase $1 in tenure) echo %s ;; *) exit 0 ;; esac\n' "$(( T0 - 3 * 86400 ))" > "$SANDBOX/bin/lease-tenure"
   run "$SUBJECT" kpi --json
   run jq -c '.close_to_start_p90_s | [.["7d"], .["28d"], .n]' <<<"$output"
   assert_output '[5000,null,2]'
