@@ -1,5 +1,4 @@
-//! The source readers the entry's `fetch` and `fetch_source` call as `store` ops (cli.rs): each
-//! turns what one kind of source answers into the usage JSON `usage-row` reads. The Claude plan's
+//! What one kind of source answered, in the usage JSON `usage-row` reads: the Claude plan's
 //! rate-limit headers (`ratelimit`), a LiteLLM key or team budget (`budget`), and a Codex sessions
 //! dir's rollouts (`codex`, and `refused_since` for its cache).
 //!
@@ -192,16 +191,13 @@ fn newest_reading(files: &[Rollout]) -> Option<(Value, f64)> {
             if !line.contains("\"rate_limits\"") {
                 continue;
             }
-            let Some(rec @ Value::Obj(_)) = json::parse(line) else {
-                continue;
-            };
-            let Value::Obj(_) = rec.at("payload") else {
+            let Some(rec) = json::parse(line) else {
                 continue;
             };
             let r = rec.at("payload").at("rate_limits");
             let id = r.at("limit_id");
             let own = !id.truthy() || id.as_str() == Some("codex");
-            if matches!(r, Value::Obj(_)) && own && (r.at("primary").truthy() || r.at("secondary").truthy()) {
+            if own && (r.at("primary").truthy() || r.at("secondary").truthy()) {
                 return Some((r.clone(), stamp(rec.at("timestamp")).unwrap_or(at_file)));
             }
         }
@@ -210,7 +206,6 @@ fn newest_reading(files: &[Rollout]) -> Option<(Value, f64)> {
 }
 
 /// The newest usage_limit_exceeded refusal in a set of rollouts.
-#[derive(Debug, PartialEq)]
 enum Refusal {
     None,
     At(f64),
@@ -227,14 +222,11 @@ fn refusal<'a>(paths: impl Iterator<Item = &'a Path>) -> Refusal {
         let Ok(bytes) = fs::read(p) else { continue };
         let text = String::from_utf8_lossy(&bytes);
         for line in text.lines().filter(|l| l.contains("\"usage_limit_exceeded\"")) {
-            let Some(rec @ Value::Obj(_)) = json::parse(line) else {
+            let Some(rec) = json::parse(line) else {
                 continue;
             };
-            let (payload, error) = (rec.at("payload"), rec.at("payload").at("error"));
-            let refused = matches!(payload, Value::Obj(_))
-                && matches!(error, Value::Obj(_))
-                && error.at("codex_error_info").as_str() == Some("usage_limit_exceeded");
-            if !refused {
+            let payload = rec.at("payload");
+            if payload.at("error").at("codex_error_info").as_str() != Some("usage_limit_exceeded") {
                 continue;
             }
             let done = payload.at("completed_at");
@@ -302,15 +294,16 @@ fn windows(r: &Value, t: Option<f64>, now: f64, dir: &str) -> Result<Value, Stri
         .cloned()
         .collect();
     if ws.iter().any(|w| name(w).is_none()) {
-        let mins = Value::Arr(ws.iter().map(|w| w.at("window_minutes").clone()).collect());
-        let mins = mins.to_json();
+        let mins = Value::Arr(ws.iter().map(|w| w.at("window_minutes").clone()).collect()).to_json();
         return Err(format!("a window of unknown length {mins} minutes in a rollout under {dir}"));
     }
-    let hold = t.map(|t| ws.iter().map(|w| after(w, t)).fold(f64::INFINITY, f64::min));
+    let afters: Vec<Option<f64>> = ws.iter().map(|w| t.map(|t| after(w, t))).collect();
+    let hold = t.map(|_| afters.iter().flatten().copied().fold(f64::INFINITY, f64::min));
     let held: Vec<Value> = ws
         .iter()
-        .map(|w| match (t, hold) {
-            (Some(t), Some(h)) if after(w, t) == h => {
+        .zip(&afters)
+        .map(|(w, a)| match hold {
+            Some(h) if *a == Some(h) => {
                 let mut w = w.clone();
                 w.put("used_percent", Value::Num(100.0));
                 w.put("resets_at", Value::Num(h));

@@ -338,26 +338,26 @@ fn source_op(c: &Call) -> Result<i32, String> {
         "ratelimit-usage" => {
             c.words_at_most(0)?;
             c.flags_in(&[])?;
-            match read::ratelimit(&stdin_text()) {
-                Some(v) => line(v),
-                None => return Ok(1),
-            }
+            let Some(v) = read::ratelimit(&stdin_text()) else {
+                return Ok(1);
+            };
+            line(v);
         }
         "budget-usage" => {
             c.words_at_most(1)?;
             c.flags_in(&[])?;
             let refused = match c.words.first().map(|w| w.trim()).filter(|w| !w.is_empty()) {
                 None => Value::Null,
-                Some(w) => json::parse(w).ok_or(format!("budget-usage: {w} is not JSON"))?,
+                Some(w) => json::parse(w).ok_or_else(|| format!("budget-usage: {w} is not JSON"))?,
             };
             let docs = stdin_docs().unwrap_or_default();
-            match docs.as_slice() {
-                [info] => match read::budget(info, &refused) {
-                    Some(v) => line(v),
-                    None => return Ok(1),
-                },
-                _ => return Ok(1),
-            }
+            let [info] = docs.as_slice() else {
+                return Ok(1);
+            };
+            let Some(v) = read::budget(info, &refused) else {
+                return Ok(1);
+            };
+            line(v);
         }
         "read-codex" => {
             let w = c.words_of(&["a sessions dir"])?;
