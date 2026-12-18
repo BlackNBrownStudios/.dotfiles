@@ -9,7 +9,8 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-fn git_ok(dir: &str, args: &[&str]) -> bool {
+/// `git -C dir <args>` succeeded, its output dropped.
+pub(super) fn git_ok(dir: &str, args: &[&str]) -> bool {
     crate::status(
         Command::new("git")
             .arg("-C")

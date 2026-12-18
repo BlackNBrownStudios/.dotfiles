@@ -121,20 +121,6 @@ fn first_of(q: &str, slug: &str, also: impl Fn(&Value) -> bool, key: &str) -> Op
         .filter(|s| !s.is_empty())
 }
 
-/// `git -C dir <args>` succeeded.
-fn git_ok(dir: &str, args: &[&str]) -> bool {
-    crate::status(
-        Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null()),
-    )
-    .is_ok_and(|s| s.success())
-}
-
 /// The item that moved on from this session carries `dir`'s HEAD in its `salvage:`
 /// (`<branch>@<sha>`): that sha, or one built on it by a later run's handoff. agent-queue handoff
 /// writes it only once that head is on origin, so the branch is not this session's to land
@@ -144,7 +130,7 @@ pub fn salvaged_here(q: &str, slug: &str, dir: &str) -> bool {
         return false;
     };
     let sha = sv.rsplit_once('@').map_or(sv.as_str(), |(_, s)| s);
-    git_ok(dir, &["merge-base", "--is-ancestor", "HEAD", sha])
+    git::git_ok(dir, &["merge-base", "--is-ancestor", "HEAD", sha])
 }
 
 /// The item that moved on from this session landed (outcome landed) with merged commits, every
