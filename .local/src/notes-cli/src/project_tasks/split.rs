@@ -49,7 +49,8 @@ pub fn split(p: &Profile, log: &Logger, name: &str, a: &SplitArgs, lane: Lane) -
 /// per-project pause passes it by the admission row `notes-pause-split`, and with that row off it
 /// holds it as any new row. Refused before any write: a row with no id, an epic, and a row
 /// with open children (file or drop them first). A started row is split too, so its shaping item
-/// can split the row it owns.
+/// can split the row it owns. A row gated `#after/<id>` waits on the new rows instead
+/// ([`free_waiters`]).
 pub fn split_row(
     p: &Profile,
     log: &Logger,
@@ -84,8 +85,6 @@ pub fn split_row(
     let ids: Vec<String> = block.iter().filter_map(|l| md::row_id(l)).collect();
     let why = format!("split -> {}", ids.join(", "));
     let stamp = crate::board::id_rows::drop_stamp(p, Some(&why), None)?;
-    // Read before the write, so the report cannot fail once the row is closed.
-    let waiters = waiter_notes(name, &id, &live_rows_with_lane(p, name)?);
     let closed_parent = md::add_marker(&closed(&parent), &stamp);
     let new = md::insert_under_heading(
         &with_line(&content, n, &closed_parent),
@@ -99,9 +98,7 @@ pub fn split_row(
     ev.why = Some(why.clone());
     crate::ingest::record(p, &ev);
     log.info("ptask", &format!("{id} on {name}: {why}"));
-    for w in &waiters {
-        eprintln!("{w}");
-    }
+    free_waiters(p, log, name, &id, &ids);
     println!("{id}: {why}");
     for l in &block {
         println!("  {l}");
