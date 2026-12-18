@@ -74,18 +74,11 @@ pub fn split_row(
     let dir = projects::project_dir(p, name)?;
     refuse_parent(p, name, &dir, &id, &parent)?;
     let lines: Vec<&str> = content.lines().collect();
-    let phase = plan_phase(&md::brief_details(&lines, n - 1));
     let mut children = rows
         .iter()
         .map(|r| child_of(r, &parent, &id, details))
         .collect::<Result<Vec<_>>>()?;
-    if let Some(ph) = &phase {
-        let nums: Vec<Option<u32>> = children.iter().map(|c| title_phase(&c.text)).collect();
-        for (c, n) in children.iter_mut().zip(&nums) {
-            let twin = n.is_some() && nums.iter().filter(|m| *m == n).count() > 1;
-            phase_line(c, ph, rows.len() == 1, twin);
-        }
-    }
+    phase_lines(&mut children, plan_phase(&md::brief_details(&lines, n - 1)));
     let block = match checked_block(p, name, &dir, (&content, n), &children, lane)? {
         Ok(block) => block,
         Err(code) => return Ok(code),
@@ -306,6 +299,18 @@ fn title_phase(text: &str) -> Option<u32> {
             }
         })
         .last()
+}
+
+/// Gives each child of a split of a plan phase row its own phase line (`phase_line`); a parent
+/// with no phase line gives none.
+fn phase_lines(children: &mut [Child], phase: Option<PlanPhase>) {
+    let Some(ph) = phase else { return };
+    let alone = children.len() == 1;
+    let nums: Vec<Option<u32>> = children.iter().map(|c| title_phase(&c.text)).collect();
+    for (c, n) in children.iter_mut().zip(&nums) {
+        let twin = n.is_some() && nums.iter().filter(|m| *m == n).count() > 1;
+        phase_line(c, &ph, alone, twin);
+    }
 }
 
 /// The canonical "Phase N of the plan <plan>" line first in `c`'s brief, when the parent's brief
