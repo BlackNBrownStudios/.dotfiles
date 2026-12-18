@@ -861,6 +861,18 @@ EOF
   assert_success
   run grep -Fx "notes ptask level --owner agent edit lv-9 --text=two; three (P2, Split) #after/lv-5" "$NOTES_FIXTURE/calls.log"
   assert_success
+  # A joined brief split over two detail lines: the scan reads it, but no one line can be swapped, so the add
+  # refuses before it writes anything instead of rewriting the brief unchanged and calling it narrowed.
+  printf '# Split\n\n## Phases\n\n- [x] P1 one (#1)\n- [ ] P2 two\n- [ ] P3 three\n- [ ] P4 four\n' > "$P"
+  "$AQ" move split-p4 done --status cancelled >/dev/null
+  jq --arg p "$P" '.rows[0].details = ["Phases 2 and 3 of the plan", "\($p): two; three."]' "$NOTES_FIXTURE/board.json" > "$SANDBOX/b.json" && mv "$SANDBOX/b.json" "$NOTES_FIXTURE/board.json"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" add --plan "$P" --project level --priority normal
+  assert_failure
+  assert_output --partial "row lv-9 holds phases 2 3 of $P, which gives split-p2 phases 2 now, and no one detail line of the row names those phases"
+  refute_output --partial "narrowed row"
+  run grep -cE ' (add|edit) ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
 }
 
 @test "a plan phase after a live item with an open PR waits for it to close ok, a check or build phase alike; closed failed it is a dead hold (ar-10426)" {

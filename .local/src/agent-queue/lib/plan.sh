@@ -309,7 +309,7 @@ add_plan_scan() {
 # lacks, may be a renumbered line, so that refuses, naming the row and its fix. Why: ar-10460 kept P124-127
 # after P125-127 got their own rows, and every add --plan of that plan was refused (ar-10497).
 plan_row_split() {
-  local s=$1 id=$2 ph=$3 was=${rowph[$2]} d r own extra='' loose='' ticked proj prof lane
+  local s=$1 id=$2 ph=$3 was=${rowph[$2]} d r own extra='' loose='' ticked why proj prof lane
   for d in $ph; do [[ " $was " == *" $d "* ]] || extra+=" $d"; done
   if [ -z "$extra" ]; then
     ticked=" $(plan_phase_list "$planf" | jq -r '[.[] | select(.state == "done") | .n | tostring] | join(" ")') "
@@ -319,11 +319,20 @@ plan_row_split() {
       own="$(live_owner plan "$planf#$d" "")" || exit $?
       [ -n "${own%%$'\t'*}" ] || loose+=" $d"
     done
-    [ -n "$loose" ] || { narrow[$s]="$ph"; nbrief[$s]="$4"; return 0; }
+    # The row's details with its joined brief line (the one the scan read) swapped for <brief>; none when no line reads so.
+    if [ -z "$loose" ] && nbrief[$s]="$(jq -er --arg id "$id" --arg p "$(basename "$planf")" --arg b "$4" --arg re '(^|\s)Phases? [0-9]+( and [0-9]+)* of the plan ' '
+      first(.rows[]? | select(.id == $id)) | (.details // []) | (if type == "array" then . else [tostring] end)
+      | reduce .[] as $l ({o: [], hit: false}; if (.hit | not) and ($l | test($re)) and ($l | contains($p))
+          then .o += [$b] | .hit = true else .o += [$l] end) | select(.hit) | .o | join("\n")' <<<"$board")"; then
+      narrow[$s]="$ph"; return 0
+    fi
   fi
+  if [ -n "$extra" ]; then why="and phase(s)$extra are not on that row"
+  elif [ -n "$loose" ]; then why="and phase(s)$loose it would drop are on no other row or item"
+  else why="and no one detail line of the row names those phases and the plan's file, so it cannot be narrowed here"; fi
   IFS=$'\x1f' read -r proj prof lane < <(plan_row_where "$id") || true
   # gate: none
-  die "row $id holds phases $was of $planf, which gives $s phases $ph now, $([ -n "$extra" ] && echo "and phase(s)${extra} are not on that row" || echo "and phase(s)${loose} it would drop are on no other row or item") (nothing was added; keep each filed phase's P<N> label, or, if the plan split the row, narrow it: notes ${prof:+--profile $prof }ptask ${proj:-<project>} $([ "${lane:-agent}" = agent ] && echo '--owner agent ')edit $id --allow-unbriefed --brief '<the brief for phases $ph>')"
+  die "row $id holds phases $was of $planf, which gives $s phases $ph now, $why (nothing was added; keep each filed phase's P<N> label, or, if the plan split the row, narrow it: notes ${prof:+--profile $prof }ptask ${proj:-<project>} $([ "${lane:-agent}" = agent ] && echo '--owner agent ')edit $id --allow-unbriefed --brief '<the brief for phases $ph>')"
 }
 
 # plan_row_where <row id> -> "<project>\x1f<profile>\x1f<lane>" of that row on add_plan's board read. A unit
@@ -332,24 +341,20 @@ plan_row_where() {
   jq -r --arg id "$1" 'first(.rows[]? | select(.id == $id) | [.project, (.profile // ""), (.owner // "agent")]) | join("\u001f")' <<<"$board" 2>/dev/null || true
 }
 
-# add_plan_narrow: each row plan_row_split found split by the plan gets the brief the plan gives its phases now
-# in place of its joined one (its other detail lines stay), and its P label (`(P124+125` -> `(P124`) in its
+# add_plan_narrow: each row plan_row_split found split by the plan gets the brief it built (the plan's brief for
+# its phases now in place of the joined one, its other detail lines kept), and its P label (`(P124+125` -> `(P124`) in its
 # text, so the next add --plan reads it as the plan does. Runs after every check and before any phase is written.
 # A dry run prints the narrowing. A brief that cannot be written refuses the add; a label only warns, as the
 # scan reads the brief.
 add_plan_narrow() {
-  local s id was ph proj prof lane flag text new out
+  local s id was ph proj prof lane flag text out
   for s in "${!narrow[@]}"; do
     id="${rowof[$s]}" was="${rowph[${rowof[$s]}]}" ph="${narrow[$s]}"
     if [ -n "$dry" ]; then echo "would narrow row $id ($s) from phases ${was// / and } to ${ph// / and } of $planf"; continue; fi
     IFS=$'\x1f' read -r proj prof lane < <(plan_row_where "$id") || true
     flag=(); [ "${lane:-agent}" != agent ] || flag=(--owner agent)
-    new="$(jq -r --arg id "$id" --arg p "$planf" --arg b "${nbrief[$s]}" --arg re '(^|\s)Phases? [0-9]+( and [0-9]+)* of the plan ' '
-      first(.rows[]? | select(.id == $id)) | (.details // []) | (if type == "array" then . else [tostring] end)
-      | reduce .[] as $l ({o: [], hit: false}; if (.hit | not) and ($l | test($re)) and ($l | contains($p))
-          then .o += [$b] | .hit = true else .o += [$l] end) | .o | join("\n")' <<<"$board")"
     # gate: none
-    out="$(notes ${prof:+--profile "$prof"} ptask "${proj:-?}" "${flag[@]}" edit "$id" --allow-unbriefed "--brief=$new" 2>&1)" ||
+    out="$(notes ${prof:+--profile "$prof"} ptask "${proj:-?}" "${flag[@]}" edit "$id" --allow-unbriefed "--brief=${nbrief[$s]}" 2>&1)" ||
       die "row $id holds phases $was of $planf, which gives $s phases $ph now, and its brief was not narrowed: ${out##*$'\n'} (nothing was added)"
     rowph[$id]="$ph"
     text="$(jq -r --arg id "$id" 'first(.rows[]? | select(.id == $id) | .text) // ""' <<<"$board")"
