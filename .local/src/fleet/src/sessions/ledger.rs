@@ -360,7 +360,10 @@ impl Ledger<'_> {
         }
         let sid = match live.resolve(who) {
             Ok(s) => s,
-            Err(_) if self.gone_labelled(who) && ops.iter().all(|o| o.starts_with('-')) => {
+            Err(_) if self.gone_labelled(who) => {
+                if let Some(op) = ops.iter().find(|o| !o.starts_with('-')) {
+                    return Err(refused(2, format!("fleet-sessions: {who} left the fleet; a gone session takes only -name, got '{op}'")));
+                }
                 who.to_string()
             }
             Err(e) => return Err(e),
@@ -403,7 +406,10 @@ impl Ledger<'_> {
 
     /// `who` is the full id of a session with a label file: one no live row names still has labels.
     fn gone_labelled(&self, who: &str) -> bool {
-        who != "self" && valid_sid(who).is_ok() && under(self.labels, who).is_file()
+        who != "self"
+            && !who.starts_with('.')
+            && valid_sid(who).is_ok()
+            && under(self.labels, who).is_file()
     }
 
     /// Put one session's labels on its tmux window now, so a change made from agent-panel shows on

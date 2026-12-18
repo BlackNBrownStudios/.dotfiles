@@ -459,7 +459,8 @@ load 'common'
   # a gone session takes only removals: nothing labels a session that cannot run
   run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" label "$gone" +manual
   assert_failure 2
-  [[ "$stderr" == *"no live session matches '$gone'"* ]]
+  [[ "$stderr" == *"a gone session takes only -name, got '+manual'"* ]]
+  [ "$(cat "$FLEET_SHEPHERD_DIR/labels/$gone")" = "$(printf 'coordinator\nstay')" ]
   run "$REPO_ROOT/.local/bin/fleet-sessions" label "$gone" -coordinator
   assert_success; assert_output stay
   run "$REPO_ROOT/.local/bin/fleet-sessions" label "$gone" -stay
@@ -474,6 +475,11 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" label ffc503dc -coordinator
   assert_failure 2
   [ "$(cat "$FLEET_SHEPHERD_DIR/labels/$gone")" = coordinator ]
+  # a dot file in the store is a replace's temp, never a session
+  echo coordinator > "$FLEET_SHEPHERD_DIR/labels/.tmp-x"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" label .tmp-x -coordinator
+  assert_failure 2
+  [ -f "$FLEET_SHEPHERD_DIR/labels/.tmp-x" ]
 }
 
 @test "label ^name flips a label, and a change lands on the session's tmux window" {
