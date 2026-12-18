@@ -162,9 +162,15 @@ pub struct Quarantine {
 pub const REASON_CHARS: usize = 140;
 
 impl Watch {
-    /// A quarantine can be taken on it now: it reads red (TRIP or ERROR) and is not paused.
+    /// It is live and its state file says `state`: a paused watch's state is the one it froze at,
+    /// so it reads none.
+    pub fn reads(&self, state: &str) -> bool {
+        !self.paused && self.state.eq_ignore_ascii_case(state)
+    }
+
+    /// A quarantine can be taken on it now: it reads red (TRIP or ERROR).
     pub fn can_quarantine(&self) -> bool {
-        !self.paused && matches!(self.state.as_str(), "TRIP" | "ERROR")
+        self.reads("TRIP") || self.reads("ERROR")
     }
 
     /// The hue of a watch: `TRIP` red only at a red severity (`alerts::sev_hue`, urgent), else
@@ -234,9 +240,9 @@ impl Extras {
     }
 }
 
-/// The watches whose state file says TRIP: the one count of tripped watches.
+/// The live watches whose state file says TRIP: the one count of tripped watches.
 pub fn tripped(watches: &[Watch]) -> usize {
-    watches.iter().filter(|w| w.state == "TRIP").count()
+    watches.iter().filter(|w| w.reads("TRIP")).count()
 }
 
 /// The page for `name`, timers read from systemd.
@@ -768,8 +774,8 @@ fn quarantine_of(dir: &Path, name: &str, now: i64) -> Option<Quarantine> {
 /// Every `<dir>/<name><ext>` watch file with its `<state>/<name>.*` files, unordered.
 fn files(dir: &Path, state: &Path, ext: &str) -> Result<Vec<Watch>, String> {
     let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let read = |n: &str, ext: &str| {
-        std::fs::read_to_string(state.join(format!("{n}.{ext}")))
+    let read = |n: &str, kind: &str| {
+        std::fs::read_to_string(state.join(format!("{n}.{kind}")))
             .map(|s| s.trim().to_string())
             .unwrap_or_default()
     };

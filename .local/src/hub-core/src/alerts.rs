@@ -275,7 +275,7 @@ impl Row for Watch {
         match state {
             "paused" => self.paused,
             "quarantined" => self.quarantine.is_some(),
-            s => !self.paused && self.state.eq_ignore_ascii_case(s),
+            s => self.reads(s),
         }
     }
 
@@ -962,8 +962,7 @@ fn add_holds(
 
 /// The counts of the firing rows, the fixes and the watches; the history's are the caller's.
 fn counted(firing: &[Alert], fixes: Option<&Reds>, watches: &[Watch]) -> Counts {
-    // A paused watch's state is the one it froze at, so it counts as paused only.
-    let n = |s: &str| watches.iter().filter(|w| !w.paused && w.state == s).count();
+    let n = |s: &str| watches.iter().filter(|w| w.reads(s)).count();
     let am = || firing.iter().filter(|a| a.in_state(ALERTMANAGER));
     Counts {
         firing: firing.len(),
@@ -1145,10 +1144,7 @@ fn strip(c: &Counts) -> BTreeMap<&'static str, usize> {
 /// both cached), with the watches and the agent-notify ledger read now, since a file read is
 /// cheap and a trip must show on the push that announced it.
 pub fn read(infra: &Infra, fixes: Result<Reds, String>, now: i64) -> Alerts {
-    let (dir, state) = watch_dirs();
-    let home = std::env::var("HOME").unwrap_or_default();
-    let quarantine = runner::quarantine_dir(&home, |k| std::env::var(k).unwrap_or_default());
-    let watches = runner::every_watch(&dir, &state, &quarantine, now);
+    let watches = crate::settings_live::Paths::from_env().every_watch(now);
     let notify = crate::jobs::read_or_empty(&actions::Paths::from_env().notify_log);
     join(
         infra,

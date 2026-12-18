@@ -59,6 +59,11 @@ impl Paths {
             stages: agent_core::stages::file(),
         }
     }
+
+    /// Every watch these paths hold as of `now` (`runner::every_watch`).
+    pub fn every_watch(&self, now: i64) -> Result<Vec<Watch>, String> {
+        crate::fleet::runner::every_watch(&self.watches, &self.state, &self.quarantine, now)
+    }
 }
 
 /// One hold in force.
@@ -467,13 +472,7 @@ pub fn watch(runner: &dyn Runner, req: &WatchReq) -> Result<String, String> {
 
 /// Every watch now, paused and quarantined included: what a control checks its target against.
 fn watches_now() -> Result<Vec<Watch>, String> {
-    let p = Paths::from_env();
-    crate::fleet::runner::every_watch(
-        &p.watches,
-        &p.state,
-        &p.quarantine,
-        chrono::Utc::now().timestamp(),
-    )
+    Paths::from_env().every_watch(chrono::Utc::now().timestamp())
 }
 
 /// Park a red watch under its owner for a span.
