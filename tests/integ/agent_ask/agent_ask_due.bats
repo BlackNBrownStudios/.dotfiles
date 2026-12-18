@@ -88,7 +88,7 @@ load 'common'
   local a
   a="$("$AGENT_ASK" post --project demo --kind approval --audit-of q1 --options 'yes=keep|no=override' 'The judge answered "a?" with "yes"; your pick?')"
   aged "$a" '-25 hours'
-  "$AGENT_ASK" park "$a" --until '+2 days' 2>/dev/null
+  park_ask "$a" '+2 days'
   run "$AGENT_ASK" expire
   refute_output --partial "$a"
   grep -qx 'status: pending' "$(ask_file "$a")"
@@ -107,10 +107,10 @@ load 'common'
   "$AGENT_ASK" expire >/dev/null
   grep -qx 'parked_by: idle' "$(ask_file "$idle")"
   aged "$fresh" '-4 days'
-  for id in "$batch" "$hand" "$rehand"; do "$AGENT_ASK" park "$id" 2>/dev/null; done
+  for id in "$batch" "$hand" "$rehand"; do park_ask "$id"; done
   # The batch marks its park; a hand park on a batch-parked ask drops the mark.
   printf 'parked_by: batch\n' | tee -a "$(ask_file "$batch")" >> "$(ask_file "$rehand")"
-  "$AGENT_ASK" park "$rehand" 2>/dev/null
+  park_ask "$rehand"
   refute grep -q '^parked_by:' "$(ask_file "$rehand")"
   jq -cn --arg a "${idle,,}" --arg b "${batch,,}" --arg c "${hand,,}" --arg d "${rehand,,}" --arg e "${fresh,,}" \
     '{rows: [{id: "demo-1", state: "open", tags: ["ask/\($a)/go", "ask/\($b)"]}, {id: "demo-2", state: "doing", tags: ["ask/\($c)", "ask/\($d)"]}], later: [{id: "demo-3", tags: ["ask/\($e)"]}]}' > "$NOTES_FIXTURE/board.json"
@@ -310,7 +310,7 @@ FAKE
   printf 'x\t%s\t\n' "$held" > "$SANDBOX/holds"
   live="$(CLAUDE_CODE_SESSION_ID=sid-live tpost hc-1 'Still wanted?')"
   parked="$(tpost hc-1 'Retry the mount?')"
-  "$AGENT_ASK" park "$parked" --until '+2 days' 2>/dev/null
+  park_ask "$parked" '+2 days'
   checked="$(tpost hc-1 --options 'a=go|b=wait' --recommend a --check false 'Run once the tablet is up?')"
   # A closed row's leftover tag gates nothing: only an open row holds the ask.
   printf '{"rows":[{"id":"hc-20","state":"open","tags":["ask/%s/a"]},{"id":"hc-1","state":"done","tags":["ask/%s"]}]}\n' "${gated,,}" "${gone,,}" > "$SANDBOX/open.json"

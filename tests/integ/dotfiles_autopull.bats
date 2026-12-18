@@ -14,6 +14,10 @@ setup() {
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   unset DOTFILES DOTFILES_PRIVATE DOTFILES_AUTOPULL_INTERVAL CLAUDE_SKILLS
   PUB="$HOME/.dotfiles" PRIV="$HOME/.dotfiles-private"
+  # A --bg fork escapes a service's cgroup through systemd-run; a test reads this fixture, never the
+  # runner's own cgroup, which on CI is a service.
+  export DOTFILES_AUTOPULL_CGROUP="$SANDBOX/cgroup"
+  echo '0::/user.slice/user-1000.slice/user@1000.service/app.slice/tmux-spawn-1.scope' >"$DOTFILES_AUTOPULL_CGROUP"
   pair pub "$PUB"
   pair priv "$PRIV"
 }
@@ -87,6 +91,51 @@ head_of() { git -C "$1" rev-parse HEAD; }
   # A repo that is not a checkout forks nothing and prints nothing, as in the foreground.
   run "$PULL" --now "$SANDBOX" --bg
   assert_output ''
+}
+
+@test "--now --bg inside a service starts the pass in a scope of its own, so the unit's stop cannot kill it (ar-10347)" {
+  command -v setsid >/dev/null 2>&1 || skip 'no setsid here'
+  local c="$XDG_CACHE_HOME/dotfiles-autopull"
+  # The stub records the call and runs the command, as a scope does once the manager attaches it.
+  cat >"$SANDBOX/bin/systemd-run" <<STUB
+#!/usr/bin/env bash
+echo "systemd-run \$*" >>"$SANDBOX/systemd-run.log"
+[ ! -e "$SANDBOX/no-scope" ] || exit 1
+shift 4
+exec "\$@"
+STUB
+  chmod +x "$SANDBOX/bin/systemd-run"
+  : >"$SANDBOX/systemd-run.log"
+  echo '0::/user.slice/user-1000.slice/user@1000.service/app.slice/fleet-land-ar-1.service' >"$DOTFILES_AUTOPULL_CGROUP"
+  merge pub v2
+  run "$PULL" --now "$PUB" --bg
+  assert_success
+  assert_output '~: the pass runs in the background; its result is logged to ~/.cache/dotfiles-autopull/autopull.log'
+  timeout 60 flock -x "$c/bg.lock" true
+  run cat "$SANDBOX/systemd-run.log"
+  assert_output --regexp "^systemd-run --user --scope --quiet --collect setsid -f bash .*/dotfiles-autopull --now $PUB\$"
+  assert_equal "$(cat "$PUB/f")" v2
+  run grep -E '\] --now .+ \(background\): done; ~/\.dotfiles: fast-forwarded main' "$c/autopull.log"
+  assert_success
+
+  # No scope (no user manager): the pass still runs, and the log says it can die with the unit.
+  touch "$SANDBOX/no-scope"
+  merge pub v3
+  run "$PULL" --now "$PUB" --bg
+  assert_success
+  timeout 60 flock -x "$c/bg.lock" true
+  assert_equal "$(cat "$PUB/f")" v3
+  run grep -F "(background): systemd-run gave the pass no scope; it runs in /user.slice/user-1000.slice/user@1000.service/app.slice/fleet-land-ar-1.service, whose stop may kill it" "$c/autopull.log"
+  assert_success
+
+  # A session in a scope of its own (a unit's tmux spawned it) forks with setsid alone.
+  rm -f "$SANDBOX/no-scope" "$SANDBOX/systemd-run.log"
+  echo '0::/user.slice/user-1000.slice/user@1000.service/app.slice/tmux-spawn-1.scope' >"$DOTFILES_AUTOPULL_CGROUP"
+  merge pub v4
+  INVOCATION_ID=abc run "$PULL" --now "$PUB" --bg
+  timeout 60 flock -x "$c/bg.lock" true
+  assert_equal "$(cat "$PUB/f")" v4
+  [ ! -e "$SANDBOX/systemd-run.log" ]
 }
 
 @test "a fast-forward links the files it added into \$HOME and leaves a physical copy alone" {
@@ -840,6 +889,66 @@ deploy_check() {
   assert_success
   refute_line --partial 'rebuilt'
   assert_line '~: restarted agent-web.service on the new agent-web'
+}
+
+# fake_proc <pid> <exe> <cwd> <arg>... -> a /proc entry for restart_panes (DOTFILES_AUTOPULL_PROC): its
+# exe and cwd links and its NUL-separated cmdline
+fake_proc() {
+  local d="$SANDBOX/proc/$1"
+  mkdir -p "$d"
+  ln -sfn "$2" "$d/exe"
+  ln -sfn "$3" "$d/cwd"
+  shift 3
+  printf '%s\0' "$@" >"$d/cmdline"
+}
+
+@test "a tmux pane whose own process runs a replaced tool binary is respawned on the new one; a current one, a non-tool and a shell child are not (ar-10237)" {
+  rust_tool hub-tui hub 500
+  touch "$SANDBOX/cargo.builds"
+  export DOTFILES_AUTOPULL_PROC="$SANDBOX/proc"
+  hub_bin=$(readlink -f "$PUB/.local/src/hub-tui/target/release/hub")
+  mkdir -p "$SANDBOX/hc" "$TMUX_TMPDIR/tmux-$(id -u)"
+  unix_sock "$TMUX_TMPDIR/tmux-$(id -u)/hub"
+  # hub:board: the old hub, which install_built renames the build over, so its exe reads deleted.
+  fake_proc 101 "$hub_bin (deleted)" "$SANDBOX/hc" "$HOME/.local/bin/hub" --tab queue
+  # A current hub, an old nvim (not a tool) and a shell (whose child hub is not the pane's process).
+  fake_proc 102 "$hub_bin" "$SANDBOX/hc" "$HOME/.local/bin/hub"
+  fake_proc 103 "/usr/bin/nvim (deleted)" "$SANDBOX/hc" nvim
+  fake_proc 104 /usr/bin/zsh "$SANDBOX/hc" zsh
+  tmux_script <<'BODY'
+#!/usr/bin/env bash
+printf 'tmux %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
+case " $* " in
+  *' list-panes '*) printf '%s\n' '%1 101 hub:board' '%2 102 hub:spare' '%3 103 hub:hub' '%4 104 hub:shell' ;;
+esac
+exit 0
+BODY
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: rebuilt hub (cargo build --release)'
+  assert_line '~: restarted tmux pane hub/hub:board on the new hub'
+  assert_called "tmux -L hub respawn-pane -k -t %1 -c $SANDBOX/hc"
+  # Typed into a shell, so the argv is shell-quoted (the sandbox path has a space in it).
+  printf -v typed 'exec %q --tab queue' "$HOME/.local/bin/hub"
+  assert_called "tmux -L hub send-keys -t %1 $typed Enter"
+  for p in %2 %3 %4; do assert_not_called "respawn-pane -k -t $p "; done
+  run cat "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  assert_output --partial 'restarted tmux pane hub/hub:board on the new hub'
+  # A binary gone with nothing in its place (a cargo clean) leaves the pane running, and says so.
+  : >"$NOTES_FIXTURE/calls.log"
+  rm "$SANDBOX/cargo.builds" "$(build_dir)/target/.local/src/hub-tui/release/hub" "$hub_bin"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: tmux pane hub/hub:board runs a hub that is gone and nothing replaced it, left running'
+  assert_not_called 'respawn-pane'
+  touch "$hub_bin"
+  # Negative control: once the pane runs the new binary, the next pass respawns nothing.
+  : >"$NOTES_FIXTURE/calls.log"
+  fake_proc 101 "$hub_bin" "$SANDBOX/hc" "$HOME/.local/bin/hub" --tab queue
+  run "$PULL" --now "$PUB"
+  assert_success
+  refute_line --partial 'tmux pane'
+  assert_not_called 'respawn-pane'
 }
 
 @test "a unit that is not running is never started" {

@@ -33,10 +33,8 @@ _as_real() {
 _as_real "${BASH_SOURCE[0]}"
 _AGENT_STORE_LIB=${_AS_REAL%/*}
 
-# store_registry -> the registry's path: $AGENT_STORES_REGISTRY (tests), else the one in the repo
-# this file sits in, which is also what stow links at ~/.config/agent-stores/stores.json.
-store_registry() { _as_registry; printf '%s\n' "$_AS_REGPATH"; }
-# _as_registry -> _AS_REGPATH, the same path store_registry prints, with no fork for a caller inside a function
+# _as_registry -> _AS_REGPATH, the registry's path: $AGENT_STORES_REGISTRY (tests), else the one in the repo
+# this file sits in, which is also what stow links at ~/.config/agent-stores/stores.json. No fork.
 _as_registry() { _AS_REGPATH=${AGENT_STORES_REGISTRY:-$_AGENT_STORE_LIB/../../.config/agent-stores/stores.json}; }
 
 # store_prime -- read the registry once, in the shell that sources this file, so each store_dir inside a

@@ -16,7 +16,8 @@
 //!   PR`: the reads over a pass's PR-store files (K is `prs_key`, may be empty).
 //! - `merged-prs`, `prs-cell`: the cells of the `session_prs` JSON on stdin.
 //! - `landed-named -- LIST PLAN...`, `pr-made-here -- DIR N BRANCH PRS TRANSCRIPT PLAN [OTHERS]`
-//!   (exit 1 for no).
+//!   (exit 1 for no), `own-prs --dir DIR --prs JSON SLUGS`: the session's PR numbers in DIR's repo
+//!   from its items (queue lines on stdin) and its `session_prs` JSON.
 //! - The landing reads (landing): `train-lapse --key K --drivers D -- WAIT LAND HOST QWAIT JOB
 //!   DIR`, `critical-of --cache C --key K -- LAND IROW PR`, and over the queue lines on stdin
 //!   `pr-owner --fields F -- CLONE XR PR OWN SID ME`, `pr-wait --key K --queue-label L --cache C
@@ -56,8 +57,7 @@
 //!   `dispatch-tag -- REL SLUGS` (collect's items on stdin) and
 //!   `row-plan --store S -- SLUGS STARTED FALLBACK`, and `plan-facts --store S --cache C -- HOST SLUGS
 //!   STARTED PLAN INPLAN` (the row's plan, its counts, phases word and phase list, merged with a
-//!   queued copy; `\x1f`-separated), and `plan-pointer -- FILE` (a pointer stub's plan and phase
-//!   number, tab-separated; nothing for a plan that is its own).
+//!   queued copy; `\x1f`-separated).
 //! - The pass ops, each taking every flag of `PASS_FLAGS` (the bash `pass_store` passes the
 //!   entry's caches, settings and lib paths; `pass::Pass` says which is which):
 //!   - the run ledger reads (runs): `runs-all -- DIR` (the runs file's path, exit 1 for no
@@ -73,9 +73,7 @@
 //!     on stdin `handed-item -- ANSWER REL STATE CLONE XR PR DIRTY IN_PR JOB SID ME [ROW]`,
 //!     `superseded-here -- SLUG CLONE PATHS HEAD_AT` and `handed-on -- HOST SLUG CWD CLONE ROW`
 //!     (each exit 1 for no);
-//!   - the plan's held phases (plan_items): `plan-items -- PLAN LIST OWN MINE SID TARGET` (the
-//!     phase list on stdin; its next phase or `queued:<slugs>`, run and wq, tab-separated, nothing
-//!     when no item holds an open phase);
+//!   - the plan's held phases, `plan-items`, and the plain op `plan-pointer`: cli/plan_cmd.rs;
 //!   - the git facts of a row (gitfacts): `git-facts -- DIR EDITED SHELL CHAIN FOREIGN TOPS NAMES`
 //!     and, with the worker's row on stdin, `worker-git-facts -- CLONE SHELL CHAIN NAMES` (each the
 //!     line git_facts printed), `pr-of-head -- DIR BRANCH [HEAD UP]`, `pr-for-head -- DIR BRANCH
@@ -172,7 +170,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "train-of" | "queued-in" | "queue-place" | "landing" | "merge-queued" | "pr-item"
         | "refused-wait" => prs_op(c),
         "merged-prs" | "prs-cell" => store_op(c),
-        "landed-named" | "pr-made-here" => proof_op(c),
+        "landed-named" | "pr-made-here" | "own-prs" => proof_op(c),
         "train-lapse" | "critical-of" | "pr-owner" | "pr-wait" | "pr-not-here" => landing_op(c),
         "nudged" | "escalated" | "mark" | "mark-close" | "mark-release" | "escalate"
         | "release-left" | "labels-of" | "resolve-sid" | "label" | "prune-labels" => ledger_op(c),
@@ -252,13 +250,21 @@ fn gitfacts_pass_op(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "pr-of-head" => {
             let p = pass_of(c)?;
-            between(c, 2, 4)?;
-            row(gitfacts::pr_of_head(&p, w(0), w(1), w(2), w(3)));
+            between(c, 2, 5)?;
+            row(gitfacts::pr_of_head(&p, w(0), w(1), w(2), w(3), w(4)));
         }
         "pr-for-head" => {
             let p = pass_of(c)?;
-            between(c, 3, 5)?;
-            row(gitfacts::pr_for_head(&p, w(0), w(1), w(2), w(3), w(4)));
+            between(c, 3, 6)?;
+            row(gitfacts::pr_for_head(
+                &p,
+                w(0),
+                w(1),
+                w(2),
+                w(3),
+                w(4),
+                w(5),
+            ));
         }
         "pr-holding-head" => {
             let p = pass_of(c)?;
@@ -278,7 +284,7 @@ fn gitfacts_row_op(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "git-facts" => {
             let p = pass_of(c)?;
-            exactly(c, 7)?;
+            exactly(c, 8)?;
             emit(gitfacts::git_facts(
                 &p,
                 &gitfacts::Checkout {
@@ -287,14 +293,15 @@ fn gitfacts_row_op(c: &Call) -> Result<i32, String> {
                     shell: w(2),
                     chain: w(3),
                     foreign: w(4),
-                    tops: w(5),
-                    names: names(6)?,
+                    own: w(5),
+                    tops: w(6),
+                    names: names(7)?,
                 },
             ));
         }
         "worker-git-facts" => {
             let p = pass_of(c)?;
-            exactly(c, 4)?;
+            exactly(c, 5)?;
             let text = stdin_text(c)?;
             emit(gitfacts::worker_git_facts(
                 &p,
@@ -302,7 +309,8 @@ fn gitfacts_row_op(c: &Call) -> Result<i32, String> {
                 w(0),
                 w(1),
                 w(2),
-                names(3)?,
+                w(3),
+                names(4)?,
             ));
         }
         "off-default-checkouts" => {
@@ -456,6 +464,17 @@ fn proof_op(c: &Call) -> Result<i32, String> {
                 .split_first()
                 .ok_or("landed-named takes LIST PLAN...")?;
             emit(proof::landed_named(list, plans));
+            Ok(0)
+        }
+        "own-prs" => {
+            only(c, &["--dir", "--prs"])?;
+            exactly(c, 1)?;
+            let repo = git::origin_repo(need(c, "--dir")?);
+            let n = proof::own_prs(&stdin_text(c)?, &c.words[0], need(c, "--prs")?, &repo);
+            let n: Vec<String> = n.iter().map(u64::to_string).collect();
+            if !n.is_empty() {
+                emit(n.join(" "));
+            }
             Ok(0)
         }
         "pr-made-here" => {

@@ -1,5 +1,6 @@
 //! The due pass: judge the pending asks again, answer the armed ones whose wait is up, close what
-//! no one will answer, and the hand verbs that park, recommend or add a line to an ask. Each op
+//! no one will answer, and the hand verbs that recommend or add a line to an ask, plus the one park
+//! (the human's, from agent-web). Each op
 //! returns what it printed on stdout and its exit; what the bash printed on stderr goes to stderr.
 
 use super::reply::oneline;
@@ -515,38 +516,8 @@ fn date_local(spec: &str, fmt: &str) -> String {
     r.out.trim_end_matches('\n').to_string()
 }
 
-/// The id and the `--until` date of a park call, or what to say and the exit.
-fn park_args(words: &[String]) -> Result<(String, Option<String>), (String, i32)> {
-    let (mut id, mut until) = (String::new(), None::<String>);
-    let mut it = words.iter();
-    while let Some(w) = it.next() {
-        if w == "--until" {
-            match it.next().filter(|v| !v.is_empty()) {
-                Some(v) => until = Some(v.clone()),
-                None => return Err(("agent-ask park: --until needs a date".into(), 2)),
-            }
-        } else {
-            id = w.clone();
-        }
-    }
-    if id.is_empty() {
-        return Err(("usage: agent-ask park <id> [--until <date>]".into(), 2));
-    }
-    Ok((id, until))
-}
-
-/// When a park ends: the date given, which must be ahead, else PARK_DAYS for the ask's priority.
-fn park_end(env: &Env, ask: &Ask, until: Option<String>) -> Result<String, (String, i32)> {
-    let now_utc = sys::utc_z(env.now());
-    if let Some(u) = until {
-        let Some(at) = sys::utc_of(&u) else {
-            return Err((format!("agent-ask park: '{u}' is not a date"), 2));
-        };
-        if at <= now_utc {
-            return Err((format!("agent-ask park: {u} is not in the future"), 2));
-        }
-        return Ok(at);
-    }
+/// When a park ends: PARK_DAYS for the ask's priority.
+fn park_end(env: &Env, ask: &Ask) -> Result<String, (String, i32)> {
     let table = park_conf(env, &[("PARK_DAYS", "")]).remove(0);
     let days = park_days(&table, &ask_priority(env, ask));
     match days.parse::<u64>() {
@@ -554,26 +525,20 @@ fn park_end(env: &Env, ask: &Ask, until: Option<String>) -> Result<String, (Stri
         _ => {
             return Err((
                 format!(
-                    "agent-ask park: PARK_DAYS gives '{days}', not a whole number of days ({})",
+                    "park: PARK_DAYS gives '{days}', not a whole number of days ({})",
                     env.ctx.s("AGENT_ASK_PARK_CONF")
                 ),
                 2,
             ))
         }
     }
-    Ok(sys::utc_of(&format!("+{days} days")).unwrap_or(now_utc))
+    Ok(sys::utc_of(&format!("+{days} days")).unwrap_or_else(|| sys::utc_z(env.now())))
 }
 
-/// Park the pending ask for its PARK_DAYS, or until a date; the exit.
-pub(crate) fn park_with(env: &Env, words: &[String], say: Say) -> i32 {
-    let (id, until) = match park_args(words) {
-        Ok(a) => a,
-        Err((m, rc)) => {
-            say(m);
-            return rc;
-        }
-    };
-    let Some(f) = env.find(&id) else {
+/// Park the pending ask `id` for its PARK_DAYS: the human's park from agent-web (`hub::park`), no
+/// CLI verb; expire's idle park calls it too. The exit.
+pub(crate) fn park_with(env: &Env, id: &str, say: Say) -> i32 {
+    let Some(f) = env.find(id) else {
         say(format!("agent-ask: no ask '{id}'"));
         return 1;
     };
@@ -585,7 +550,7 @@ pub(crate) fn park_with(env: &Env, words: &[String], say: Say) -> i32 {
         ));
         return 1;
     }
-    let at = match park_end(env, &ask, until) {
+    let at = match park_end(env, &ask) {
         Ok(at) => at,
         Err((m, rc)) => {
             say(m);
@@ -602,10 +567,6 @@ pub(crate) fn park_with(env: &Env, words: &[String], say: Say) -> i32 {
         date_local(&at, "+%a %b %-d %H:%M")
     ));
     0
-}
-
-pub fn park(env: &Env, words: &[String]) -> Out {
-    (String::new(), park_with(env, words, &mut err))
 }
 
 pub fn unpark(env: &Env, words: &[String]) -> Out {
@@ -801,7 +762,7 @@ fn dated_word(question: &str) -> Option<String> {
 ///   - An audit unreviewed after AUDIT_HOURS is cancelled: it ends as silence.
 ///   - An ask past IDLE_DAYS that no live session, no queue item and no open board row waits on is
 ///     parked, marked `parked_by: idle`; back from that park and still idle, it is cancelled.
-///   - An ask the system parked (`parked_by: idle` or `batch`) that an open board row is now gated on
+///   - An ask the system parked (`parked_by: idle`, or `batch` on an ask parked before the batch park went) that an open board row is now gated on
 ///     is unparked; a hand park, which drops the mark, is left.
 ///
 /// A parked ask is otherwise left until it is back and an ask with a check is left to check_settle, unless its
@@ -856,7 +817,7 @@ pub fn expire(env: &Env, dry: bool) -> Out {
             continue;
         }
         if act == "park" {
-            if park_with(env, std::slice::from_ref(&id), &mut |_| {}) == 0 {
+            if park_with(env, &id, &mut |_| {}) == 0 {
                 fm_set(&f, &[("parked_by", "idle")]);
             }
         } else {
@@ -1025,7 +986,7 @@ impl Expiry {
 
     /// Unparks an ask the system parked that an open board row is now gated on, with its line in
     /// `out`: the row waits on an answer the park hides (vsxdd9, batch-parked to 12-20 under a gated
-    /// row, ar-10221). A system park carries `parked_by` (idle or batch); a hand park, the human's
+    /// row, ar-10221). A system park carries `parked_by` (idle; batch on an old one); a hand park, the human's
     /// own, drops it and is left.
     fn unpark_gated(
         &mut self,
@@ -1249,8 +1210,8 @@ fn rows_of(text: &str) -> String {
 }
 
 /// The day's batch of what is waiting on the human: the pending asks the judge could answer at
-/// self, repo or fleet reach. A batch from today prints as it is. Otherwise what the last one left
-/// open is parked once, and today's is cut. `--take` answers each pending pick with its
+/// self, repo or fleet reach. A batch from today prints as it is; otherwise today's is cut, and an
+/// ask stays in each day's batch until answered. `--take` answers each pending pick with its
 /// recommendation.
 pub fn batch(env: &Env, words: &[String]) -> Out {
     let file = env.ctx.s("AGENT_ASK_BATCH");
@@ -1279,7 +1240,6 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
         eprintln!("agent-ask batch: cannot read the asks; the last batch stands");
         return (String::new(), 1);
     }
-    batch_park_left(env, file);
     if let Some(dir) = Path::new(file).parent() {
         if std::fs::create_dir_all(dir).is_err() {
             return (String::new(), 1);
@@ -1294,7 +1254,7 @@ pub fn batch(env: &Env, words: &[String]) -> Out {
         let _ = std::fs::remove_file(&tmp);
         return (String::new(), 1);
     }
-    eprintln!("agent-ask batch: cut today's batch, parked what the last one left open that the batch had not parked before");
+    eprintln!("agent-ask batch: cut today's batch");
     (batch_rows(file), 0)
 }
 
@@ -1325,52 +1285,8 @@ fn batch_take(env: &Env, file: &str) {
     eprintln!("agent-ask batch: took the recommendation on each pending pick");
 }
 
-/// Park each ask the last batch left open, once: back from its batch park, an ask stays in each
-/// day's batch until answered. A decision sheet, or an ask an open board row is gated on
-/// (`#ask/<id>`), is never parked: the park would hide the rows that wait on it (ar-10075). A
-/// board that cannot be read parks nothing, so no gating ask is parked unseen.
-fn batch_park_left(env: &Env, file: &str) {
-    let mut gates: Option<Option<HashSet<String>>> = None;
-    for id in batch_ids(file) {
-        let Some(f) = env.find(&id) else { continue };
-        let a = env.ask(&f);
-        let now_utc = sys::utc_z(env.now());
-        if a.get("status") != "pending"
-            || a.get("parked_until") > now_utc.as_str()
-            || !a.get("batch_parked").is_empty()
-            || a.get("question").starts_with(SHEET_Q)
-        {
-            continue;
-        }
-        // The board is read once, and only when some ask is left to park.
-        match gates.get_or_insert_with(|| board::open_gates(env.ctx.s("AGENT_ASK_NOTES_CMD"))) {
-            None => {
-                eprintln!("agent-ask batch: the board could not be read; parked nothing, so no ask a row waits on is hidden");
-                return;
-            }
-            Some(g) if g.contains(&id.to_lowercase()) => continue,
-            Some(_) => {}
-        }
-        // The stamp goes first, so a run cut off between the two writes leaves it listed, never
-        // parked twice.
-        if !fm_set(&f, &[("batch_parked", &env.now_iso())]) {
-            continue;
-        }
-        // The park exits 0 without its write landing at times, so it is read back.
-        let parked = park_with(env, std::slice::from_ref(&id), &mut |_| {}) == 0
-            && env.ask(&f).get("parked_until") > sys::utc_z(env.now()).as_str();
-        if !parked {
-            fm_drop(&f, &["batch_parked"]);
-            eprintln!("agent-ask batch: could not park {id}; it stays in the batch");
-            continue;
-        }
-        // The park drops `parked_by` as a hand park's would; the mark says the system parked it.
-        fm_set(&f, &[("parked_by", "batch")]);
-    }
-}
-
 /// How a decision sheet's question opens: fleet-dispatch's `SHEET_Q` (lib/verdicts.sh) writes it.
-/// The batch's bats case posts its sheet with the question verdicts.sh sets, so it fails when the two drift.
+/// relay.rs reads an answer to one by it; agent_ask_standing_batch.bats fails when the two drift.
 pub(crate) const SHEET_Q: &str = "Decision sheet:";
 
 /// Today's batch rows, `<day> TAB id TAB project TAB recommend TAB question`: each pending ask the
@@ -1481,5 +1397,66 @@ mod tests {
         assert_eq!(park_days("high=2 normal=5", "low"), "5");
         assert_eq!(park_days("high=2", "low"), "7");
         assert_eq!(park_days("", ""), "7");
+    }
+
+    /// An env over a scratch store holding pending ask `id` in `demo`, PARK_DAYS from `conf`.
+    fn park_env(s: &crate::test_util::Scratch, conf: &str) -> Env {
+        use crate::test_util::{logging_stub, write};
+        write(
+            &s.0.join("asks/demo/A1.md"),
+            "id: A1\nproject: demo\nstatus: pending\nquestion: go?\n",
+        );
+        write(
+            &s.0.join("asks/demo/D1.md"),
+            "id: D1\nproject: demo\nstatus: answered\nquestion: done?\n",
+        );
+        write(&s.0.join("park.conf"), conf);
+        let (conf, queue) = (s.0.join("park.conf"), logging_stub(&s.0, 0, ""));
+        Env::for_test(
+            s.0.join("asks"),
+            &[
+                ("AGENT_ASK_PARK_CONF", conf.to_str().unwrap()),
+                ("AGENT_ASK_QUEUE_CMD", &queue),
+            ],
+        )
+    }
+
+    #[test]
+    fn park_with_parks_a_pending_ask_for_its_park_days_and_refuses_the_rest() {
+        let s = crate::test_util::Scratch::new("park");
+        let env = park_env(&s, "PARK_DAYS=\"normal=3\"\n");
+        let said = |id: &str, env: &Env| {
+            let mut lines = Vec::new();
+            let rc = park_with(env, id, &mut |l| lines.push(l));
+            (rc, lines.join("\n"))
+        };
+        // A park drops a judge arm: an arm would answer the ask while the human is away.
+        fm_set(
+            &s.0.join("asks/demo/A1.md"),
+            &[
+                ("assume_answer", "fix"),
+                ("assume_at", "2099-01-01T00:00:00-0800"),
+            ],
+        );
+        let (rc, _) = said("A1", &env);
+        assert_eq!(rc, 0);
+        let parked = Ask::parse(&std::fs::read_to_string(s.0.join("asks/demo/A1.md")).unwrap());
+        assert!(parked.parked(env.now() as u64));
+        assert_eq!(parked.get("status"), "pending");
+        assert!(parked.get("assume_answer").is_empty() && parked.get("assume_at").is_empty());
+        let days = (sys::epoch_of(parked.get("parked_until")).unwrap() - env.now() + DAY / 2) / DAY;
+        assert_eq!(days, 3);
+        let (rc, said_out) = said("D1", &env);
+        assert_eq!(rc, 1);
+        assert!(said_out.contains("only a pending ask parks"), "{said_out}");
+        assert_eq!(said("NOPE", &env).0, 1);
+        let s2 = crate::test_util::Scratch::new("park-bad");
+        let bad = park_env(&s2, "PARK_DAYS=\"normal=abc\"\n");
+        let (rc, said_out) = said("A1", &bad);
+        assert_eq!(rc, 2);
+        assert!(
+            said_out.contains("not a whole number of days"),
+            "{said_out}"
+        );
     }
 }

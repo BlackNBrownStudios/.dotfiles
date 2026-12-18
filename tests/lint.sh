@@ -130,32 +130,43 @@ else
   echo "house-rules: every tmux script has a source guard"
 fi
 
-# RULE 3: no command piped into head in a pipefail script. head exits after its count, the
-# producer's next write hits a closed pipe, and under pipefail its death is the pipeline's status:
-# jq prints "writing output failed: Broken pipe", and where a launcher leaves SIGPIPE ignored (agentctl runners did until ar-10085) grep and
-# sed print "write error: Broken pipe" per write (ar-1795: 311 lines from one release-state grep).
+# RULE 3: no command piped into head, or into grep -q, in a pipefail script. The reader leaves
+# early (head after its count, grep -q, --quiet or --silent on its first match), the producer's
+# next write hits a closed pipe, and under pipefail its death is the pipeline's status: jq prints
+# "writing output failed: Broken pipe", and where a launcher leaves SIGPIPE ignored (systemd does;
+# agentctl runners did until ar-10085) grep and sed print "write error: Broken pipe" per write, and
+# a match reads as none (ar-1795: 311 lines from one release-state grep; ar-9637, ar-8536).
 # Any producer can do it, a builtin (printf, compgen), git, rbw or a shell function alike, so the
-# match names none (ar-2499). Cap inside the producer when it can: jq `first(...)` or
-# `limit(n; ...)`, `grep -m N`, `sed -n '/re/{s///p;q;}'`, `find ... -print -quit`. A producer fed
-# by another process must read to EOF (jq `[inputs | ...] | .[:$max][]`), and one that cannot cap
-# pipes into a consumer that does, `awk 'NR<=N'`, so nothing upstream meets a closed pipe. A script
-# with no pipefail is not flagged; a library (a lib/ directory) is, as it runs under its caller's.
+# match names none (ar-2499). For grep -q use a here-string, never a pipe: `grep -q RE <<<"$v"`
+# for a variable, `grep -q RE <<<"$(cmd)"` for a command. For head cap inside the producer when it
+# can: jq `first(...)` or `limit(n; ...)`, `grep -m N`, `sed -n '/re/{s///p;q;}'`, `find ... -print
+# -quit`. A producer fed by another process must read to EOF (jq `[inputs | ...] | .[:$max][]`), and
+# one that cannot cap pipes into a consumer that does, `awk 'NR<=N'`, so nothing upstream meets a
+# closed pipe. A script with no pipefail is not flagged; a library is, as it runs under its caller's:
+# a file under a lib/ directory, or a .sh or .bash with no #! first line (fleet-dispatch/epics.sh,
+# tests/helpers/*.bash), which nothing runs and a caller sources.
 # The match, quote-aware and across continued lines, is tests/lint-head.awk.
 pipe_hits=()
 for f in "${FILES[@]}"; do
   case "$f" in
     */lib/*) ;;
-    *) grep -qE '^\s*set -[a-zA-Z]*o pipefail|^\s*set -[a-zA-Z]*[[:space:]]+-o pipefail' "$f" 2>/dev/null || continue ;;
+    *)
+      first=
+      IFS= read -r first <"$f" 2>/dev/null || true
+      case "$first" in
+        '#!'*) grep -qE '^\s*set -[a-zA-Z]*o pipefail|^\s*set -[a-zA-Z]*[[:space:]]+-o pipefail' "$f" 2>/dev/null || continue ;;
+      esac
+      ;;
   esac
   while IFS= read -r hit; do pipe_hits+=("$f:$hit"); done < <(awk -f tests/lint-head.awk "$f")
 done
 if [ "${#pipe_hits[@]}" -gt 0 ]; then
-  echo "house-rules: FAILED - command piped into head in a pipefail script (it dies of SIGPIPE):" >&2
+  echo "house-rules: FAILED - command piped into head or grep -q in a pipefail script (it dies of SIGPIPE):" >&2
   printf '  %s\n' "${pipe_hits[@]}" >&2
-  echo "  Cap inside the producer (jq first(...), grep -m N, sed '/re/{s///p;q;}', find -print -quit) or read to EOF (| awk 'NR<=N'). See tests/lint.sh." >&2
+  echo "  grep -q: a here-string, grep -q RE <<<\"\$v\" or <<<\"\$(cmd)\". head: cap inside the producer (jq first(...), grep -m N, sed '/re/{s///p;q;}', find -print -quit) or read to EOF (| awk 'NR<=N'). See tests/lint.sh." >&2
   rc=1
 else
-  echo "house-rules: no command piped into head under pipefail"
+  echo "house-rules: no command piped into head or grep -q under pipefail"
 fi
 # RULE 4: no bare `sleep N` in a bats @test body. A fixed delay is sleep-and-hope: it flakes when
 # the machine is slow and wastes the wait when it is fast. Wait on the real event (wait_until
@@ -406,6 +417,67 @@ else
   echo "house-rules: no bats fixture loop forks on each of 1000+ passes"
 fi
 ran+=("fork-loop")
+
+# RULE 14: no code writes the retired waiting/ queue state. The queue's states are queued, running, review and done; a
+# blocked item is queued and held on its ask by an ask:<id> tag (stateless-frog plan, epic ar-4072, ar-10134). A writer
+# that builds a waiting/ path, moves an item to waiting or lists waiting among the queue states loses its item where no
+# reader looks. `tests/lint-waiting-state.py` holds the match and its skips; the planted files are the controls.
+if command -v python3 >/dev/null 2>&1; then
+  ws_plant=$(mktemp -d)
+  printf '%s\n' 'mv -f "$tmp" "$Q/waiting/$slug.md"' >"$ws_plant/path"
+  printf '%s\n' 'for st in queued running waiting review; do ls "$Q/$st"; done' >"$ws_plant/states"
+  printf '%s\n' 'echo "waiting on a runner"' 'lock="$dir/waiting-$name.lock"' 'for st in queued running review; do :; done' \
+    '  "queue/waiting": ["home", "needs"],' >"$ws_plant/clean"
+  if tests/lint-waiting-state.py "$ws_plant/path" >/dev/null 2>&1 || tests/lint-waiting-state.py "$ws_plant/states" >/dev/null 2>&1 \
+    || ! tests/lint-waiting-state.py "$ws_plant/clean" >/dev/null 2>&1; then
+    echo "house-rules: FAILED - the waiting-state lint missed a planted waiting/ writer or took a clean line (tests/lint-waiting-state.py is broken)" >&2
+    rc=1
+  elif ! ws_hits=$(tests/lint-waiting-state.py); then
+    echo "house-rules: FAILED - code writes the retired waiting/ queue state, where no reader looks:" >&2
+    printf '%s\n' "$ws_hits" | sed 's/^/  /' >&2
+    echo "  Queue a blocked item and hold it on its ask (agent-ask post --task, an ask:<id> tag). See tests/lint.sh rule 14." >&2
+    rc=1
+  else
+    echo "house-rules: no code writes the retired waiting/ queue state"
+  fi
+  rm -rf "$ws_plant"
+  ran+=("waiting-state")
+else
+  echo "waiting-state: python3 NOT INSTALLED (skipped)"
+  skipped+=("waiting-state")
+fi
+
+# RULE 15: a .local/lib shell function has a caller outside tests/. Shell has no dead_code warning, so each port step and
+# refactor left its helpers behind until ten were found at once (ar-10441). tests/lint-dead-fn.py holds the match (a
+# comment line or a .md file is no caller); tests/dead-fn.baseline names the ones that stay, each with why, and only
+# shrinks. The planted repo is the control: its uncalled function must fail, its called one must pass.
+if command -v python3 >/dev/null 2>&1; then
+  df_plant=$(mktemp -d)
+  mkdir -p "$df_plant/.local/lib" "$df_plant/.local/bin" "$df_plant/tests"
+  printf '%s\n' 'dead_one() { :; }' 'live_one() { :; }' >"$df_plant/.local/lib/x.sh"
+  printf '%s\n' '# dead_one is named in a comment only' 'live_one' >"$df_plant/.local/bin/y"
+  printf '%s\n' 'dead_one' >"$df_plant/tests/t.bats"
+  : >"$df_plant/none.baseline"
+  git -C "$df_plant" init -q && git -C "$df_plant" add -A
+  df_out=$(tests/lint-dead-fn.py --root "$df_plant" --baseline "$df_plant/none.baseline" 2>&1)
+  if [ "$df_out" != "dead_one: defined in .local/lib, called nowhere outside tests/: delete it, or give it a caller" ]; then
+    echo "house-rules: FAILED - the dead-function lint missed its planted dead_one or took live_one (tests/lint-dead-fn.py is broken):" >&2
+    printf '%s\n' "$df_out" | sed 's/^/  /' >&2
+    rc=1
+  elif ! df_hits=$(tests/lint-dead-fn.py); then
+    echo "house-rules: FAILED - a .local/lib function nothing calls, or a stale tests/dead-fn.baseline line:" >&2
+    printf '%s\n' "$df_hits" | sed 's/^/  /' >&2
+    echo "  Delete the function (and its test-only cases), or the baseline line. See tests/lint.sh rule 15." >&2
+    rc=1
+  else
+    echo "house-rules: every .local/lib function has a caller or a baseline line"
+  fi
+  rm -rf "$df_plant"
+  ran+=("dead-fn")
+else
+  echo "dead-fn: python3 NOT INSTALLED (skipped)"
+  skipped+=("dead-fn")
+fi
 
 # lint_stopped <files done>: the shellcheck pass ran into LINT_DEADLINE. It says how far it got and what CPU this
 # container had: cpu.weight 37 is the job pod's 950m share, 1 a request of 0 (a resize that never applied), and

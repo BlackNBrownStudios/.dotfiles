@@ -361,7 +361,6 @@ const STORE_VERBS: &[&str] = &[
     "cancel",
     "released",
     "settle-session",
-    "park",
     "unpark",
     "recommend",
     "line",

@@ -117,12 +117,13 @@
 #                                sat stalled, unbroken, past stalled_session_hours_max (held, blind and
 #                                paged stalls not counted), naming each, 2 on a stale sampler or no bound
 #                                (the fleet-bottleneck watch)
-#   fleet-bench pipeline [--json | --check age|mix|held|owner|chain-lag]
+#   fleet-bench pipeline [--json | --check age|mix|held|owner|ask-hold|chain-lag]
 #                                where every item sits, inbox to done: WIP and age per step, in and out,
 #                                dwell, the bottleneck step and the record's drift from the queue folders,
 #                                and each class of service against its share;
 #                                --check exits 1 on queued age p90 past its
-#                                bound, a starved class while the mix is on, an item no session owns or an urgent or
+#                                bound, a starved class while the mix is on, an item no session owns, a queued item
+#                                a pending ask names with no ask:<id> hold tag (ask-hold), or an urgent or
 #                                high chain whose handoff p90 over 24h (agent-queue stats chain.h24, ready to
 #                                started) is past chain_handoff_p90_max, 2 when its source cannot be read (one
 #                                Sentinel watch each)
@@ -288,6 +289,8 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/findings.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/forecast.sh"
+# shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/epic-idle.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/canary.sh"
 # shellcheck source=/dev/null
@@ -754,7 +757,9 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # cause no reader can find (ar-5427).
 # landed_unverified: open epics whose every leaf is done, waiting on proof of the outcome; not a standing epic, which
 # stays open by design, nor one an open row in another project names as its #of/ parent, which a per-project
-# rollup cannot see (ar-6771: home-config's hc-913 under ar-4938). doctor_fail: FAIL lines in the last notes doctor, less the stage gate's.
+# rollup cannot see (ar-6771: home-config's hc-913 under ar-4938).
+# epic_idle_h: the most hours an open epic with an open agent row and no running item has gone without a move (row start,
+# merge or close, item move, ask answer; lib/epic-idle.sh), 0 with none; its RED lines name the epic, its head row and blocked_by. doctor_fail: FAIL lines in the last notes doctor, less the stage gate's.
 # dup_pairs: instructions two homes restate, counted now (BENCH_DUPS_CMD; no count read is ?), never the nightly dups.json, whose
 # pre-fix count kept a merged fix red and reopened its row (ar-6519); the bound is dup_pairs_max, as skill-drift --dups --check holds.
 # copy_stock_over: the repo copy counts (shape-grow --stock) above their line in copy-stock-baseline, the
@@ -793,7 +798,7 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # release_overdue and version_tag_drift are the release link (release_kpis): a project a day past its
 # target date with that version uncut, else a sheet-counter project, or a prod app its tag owns, a day past
 # its cadence due date with done rows and no cut; and a tagged project whose sheet is not its tag plus one patch.
-KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open_rows ownerless_running uncaused_close_share epic_linked_share landed_unverified release_overdue version_tag_drift doctor_fail dup_pairs copy_stock_over fn_over_cap plans_unqueued plan_rows_loose routes_unresolved reds_unfixed reds_spent requested_unstarted_h orphan_request_rows next_up_blocked stale_urgent_d urgent_per_board done_inline_old prio_default request_to_live_h wants_unstamped chain_drift chain_inbox_drift step_age_p90_backlog step_age_p90_queued step_age_p90_running step_age_p90_review queue_net_24h estimated_token_share"
+KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open_rows ownerless_running uncaused_close_share epic_linked_share landed_unverified epic_idle_h release_overdue version_tag_drift doctor_fail dup_pairs copy_stock_over fn_over_cap plans_unqueued plan_rows_loose routes_unresolved reds_unfixed reds_spent requested_unstarted_h orphan_request_rows next_up_blocked stale_urgent_d urgent_per_board done_inline_old prio_default request_to_live_h wants_unstamped chain_drift chain_inbox_drift step_age_p90_backlog step_age_p90_queued step_age_p90_running step_age_p90_review queue_net_24h estimated_token_share"
 
 # shellcheck source=../src/fleet-bench/gates.sh
 . "$BENCH_BIN/../src/fleet-bench/gates.sh"   # rules_new, cmd_gates

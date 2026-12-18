@@ -30,8 +30,9 @@ Not for PipeWire graph problems outside REAPER or for other house audio - read h
 1. Write a Lua script to the scratchpad. REAPER has no stdout for it, so the script writes its results to a file you name: `local f = io.open("<scratch>/out.txt", "w") ... f:close()`.
 2. Check REAPER is open (`pgrep -x reaper`): with none running, `-nonewinst` starts a new one with an empty project and does not return, so a session that saw it open minutes ago can end up reading the wrong project. Delete the result file, then run `/usr/lib/REAPER/reaper -nonewinst <script.lua>`. Several scripts can be passed in one call; they run in order.
 3. Wait for the file to appear (bounded loop on `[ -s file ]`), then read it. `-nonewinst` returns before the script runs; the script runs when REAPER is next idle.
-4. No file after a few seconds means REAPER is blocked: list its windows with `hyprctl clients -j | jq '.[]|select(.class|test("reaper";"i"))|.title'`. A file picker, "REAPER Query" (save changes?) or "ReaScript Error" dialog holds the whole queue. An error dialog can be closed with `hyprctl dispatch closewindow 'title:^(ReaScript Error)$'`; anything that asks the user a question, ask the user.
-5. An empty result file means the script died after opening it - check for a ReaScript Error window and read it (screenshot with `grim -g` if needed).
+4. A `-nonewinst` call still running while REAPER was already open has started a second, empty instance, and the script read that empty project (2026-12-18). Kill only that call's pid; the human's project was never reached. Exiting, that instance rewrites `reaper.ini` from its own memory. Ask the human to run the script from the action list instead.
+5. No file after a few seconds means REAPER is blocked: list its windows with `hyprctl clients -j | jq '.[]|select(.class|test("reaper";"i"))|.title'`. A file picker, "REAPER Query" (save changes?) or "ReaScript Error" dialog holds the whole queue. An error dialog can be closed with `hyprctl dispatch closewindow 'title:^(ReaScript Error)$'`; anything that asks the user a question, ask the user.
+6. An empty result file means the script died after opening it - check for a ReaScript Error window and read it (screenshot with `grim -g` if needed).
 
 ### Render a song
 
@@ -41,7 +42,7 @@ Render a scratch copy of the RPP so the human's project keeps its settings: make
 
 REAPER rewrites `reaper.ini` and `reaper-kb.ini` from memory on exit, so edits made while it runs are lost. `pgrep -f '/REAPER/reaper$'` first. The audio repo's `install.sh` already does this for the default template (`newprojtmpl`) and the script shortcuts (`reaper/actions.conf`); extend it rather than editing by hand. The section header in `reaper.ini` is lowercase `[reaper]`.
 
-Exception: `reaper.AddRemoveReaScript(true, 0, path, true)` registers a script in the action list of the running instance and persists it. Its command id (`RS<hash>`) is stable for the same path. Shortcuts have no API: `KEY <flags> <keycode> _RS<id> 0` in `reaper-kb.ini`, flags 1 + Shift 4 + Ctrl 8 + Alt 16.
+Exception: `reaper.AddRemoveReaScript(true, 0, path, true)` registers a script in the action list of the running instance and persists it. Its command id is `RS` plus the lowercase-hex sha1 of the upper-cased path under `Scripts/` (bash: `printf 'MUSIC-RIG/%s' "${script^^}" | sha1sum`), so it can be computed with REAPER closed. This matches every id REAPER wrote for the music-rig scripts, and the audio repo's `tests/actions.bats` checks it. Shortcuts have no API: `KEY <flags> <keycode> _RS<id> 0` in `reaper-kb.ini`, flags 1 + Shift 4 + Ctrl 8 + Alt 16.
 
 ### Templates
 

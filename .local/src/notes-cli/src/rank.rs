@@ -8,7 +8,7 @@
 //! One input is not the row's own: a row aimed at the project's targeted version ([`Aim`])
 //! takes the target day as its due date when that is sooner. It ranks; it never pins.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use chrono::NaiveDate;
@@ -91,6 +91,77 @@ impl Aim {
     pub(crate) fn due_of(&self, line: &str) -> Option<NaiveDate> {
         self.aims(sheet::target(line), epics::parent_of(line).as_deref())
             .then_some(self.on)
+    }
+}
+
+/// A row other open rows of its sheet wait on through `#after/<id>`, ranked at the most urgent of
+/// them, through any depth of the chain ([`Lifts`]): the priority the feed prints and the queue
+/// orders by. `by` is the waiting row that set it, so the lift explains itself.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Lift {
+    /// Index into [`md::PRIORITIES`], more urgent than the row's own.
+    pub prio: u8,
+    pub by: String,
+}
+
+/// The [`Lift`] of each open row of one sheet that a more urgent open row waits on. A blocker ranked
+/// below the work it holds starts last and holds that work: on 2026-12-17 ar-8625 (normal, size L)
+/// sat 168th of 202 queued while every phase of epic ar-8003 behind it waited (ar-10390 P1). It
+/// only lifts, never lowers, and never rewrites the row's own tag; a row that leaves the sheet's
+/// open rows (done, dropped) holds nothing, so its blocker falls back to its own priority.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct Lifts(HashMap<String, Lift>);
+
+impl Lifts {
+    /// The lifts over `open`, the sheet's open and started task lines.
+    pub(crate) fn of<'a>(open: impl IntoIterator<Item = &'a str>) -> Lifts {
+        let rows: Vec<(String, u8, Vec<String>)> = open
+            .into_iter()
+            .filter_map(|l| {
+                let id = md::row_id(l)?;
+                let head = l.split("<!--").next().unwrap_or(l);
+                let after = head
+                    .split_whitespace()
+                    .filter_map(|w| w.strip_prefix("#after/"))
+                    .map(str::to_ascii_lowercase)
+                    .collect();
+                let prio = md::priority_index(l).unwrap_or(md::DEFAULT_PRIORITY) as u8;
+                Some((id, prio, after))
+            })
+            .collect();
+        let own: HashMap<&str, u8> = rows.iter().map(|(id, p, _)| (id.as_str(), *p)).collect();
+        let mut lifts: HashMap<String, Lift> = HashMap::new();
+        // Each pass carries a lift one more step down a chain; every change makes a value more
+        // urgent, and there are four, so it ends, cycles included.
+        loop {
+            let mut changed = false;
+            for (id, _, after) in &rows {
+                let p = lifts.get(id).map_or(own[id.as_str()], |l| l.prio);
+                for a in after {
+                    let Some(&base) = own.get(a.as_str()) else {
+                        continue;
+                    };
+                    if p < lifts.get(a).map_or(base, |l| l.prio) {
+                        lifts.insert(
+                            a.clone(),
+                            Lift {
+                                prio: p,
+                                by: id.clone(),
+                            },
+                        );
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                return Lifts(lifts);
+            }
+        }
+    }
+
+    /// The lift of row `id`, `None` when nothing more urgent waits on it.
+    pub(crate) fn get(&self, id: &str) -> Option<&Lift> {
+        self.0.get(id)
     }
 }
 
@@ -211,6 +282,45 @@ mod tests {
     use crate::md::date as d;
 
     const TODAY: &str = "2026-11-09";
+
+    #[test]
+    fn a_blocker_ranks_at_the_most_urgent_open_row_waiting_on_it() {
+        // 2026-12-17: ar-8625 (normal) headed a chain whose later phases were high.
+        let rows = [
+            "- [/] feat(a): head #size/l #normal <!-- id:ar-1 -->",
+            "- [ ] feat(a): next #normal #after/ar-1 <!-- id:ar-2 -->",
+            "- [ ] feat(a): third #high #after/ar-2 <!-- id:ar-3 -->",
+            "- [ ] feat(b): other #low <!-- id:ar-4 -->",
+            "- [ ] feat(b): waits on low #normal #after/AR-4 <!-- id:ar-5 -->",
+        ];
+        let l = Lifts::of(rows);
+        let lift = |id| l.get(id).map(|l| (l.prio, l.by.as_str()));
+        assert_eq!(lift("ar-2"), Some((1, "ar-3")));
+        assert_eq!(lift("ar-1"), Some((1, "ar-2")), "through the chain");
+        assert_eq!(
+            lift("ar-4"),
+            Some((2, "ar-5")),
+            "a tag's case does not hide it"
+        );
+        // NEGATIVE CONTROLS: nothing waits on ar-3 or ar-5, a lift never lowers, and a row
+        // that waits on a row off the open rows (done, dropped) lifts nothing.
+        assert_eq!(lift("ar-3"), None);
+        assert_eq!(lift("ar-5"), None);
+        let l = Lifts::of([
+            "- [ ] feat(a): x #urgent <!-- id:ar-1 -->",
+            "- [ ] feat(a): y #low #after/ar-1 <!-- id:ar-2 -->",
+        ]);
+        assert_eq!(l.get("ar-1"), None);
+        let l = Lifts::of(["- [ ] feat(a): y #high #after/ar-9 <!-- id:ar-2 -->"]);
+        assert_eq!(l, Lifts::default());
+        // A cycle ends.
+        let l = Lifts::of([
+            "- [ ] feat(a): x #high #after/ar-2 <!-- id:ar-1 -->",
+            "- [ ] feat(a): y #low #after/ar-1 <!-- id:ar-2 -->",
+        ]);
+        assert_eq!(l.get("ar-2").map(|l| l.prio), Some(1));
+        assert_eq!(l.get("ar-1"), None);
+    }
 
     fn sorted(rows: &[&str]) -> Vec<String> {
         let mut v: Vec<&str> = rows.to_vec();
