@@ -168,7 +168,7 @@ fill_promote_held() {
 # row's item is tagged `cleanup` (the floor counts them), and every item `tier<N>` (item_tier). With
 # `cleanup`, `requested`, `gated`, `sprint`, `ask` or `project:<name>` (the floors: over the low water, and sprint_top_up's and ask_top_up's on every
 # pass) every scan under it, the judge's included when this pass has not judged yet, reads only those rows
-# (floor_row). A full project share leaves no row out: it holds starts, never the queue. FILL_DRAINED is
+# (floor_row). FILL_DRAINED is
 # set when a real fill with no floor took every pick day_picks offered, which top_up_fill reads.
 fill_day() {
   local picked c tags pl CLEANUP_ONLY=${CLEANUP_ONLY:-} REQUESTED_ONLY=${REQUESTED_ONLY:-}
@@ -465,7 +465,7 @@ promote_refused() {
 # with the cluster login and rbw; #needs/workflow-scope and #needs/lease give their needs: tags the same way.
 # An add writes each needs: tag on the row it files (agent-queue file_story), so a row inboxed through the
 # outbox keeps it (ar-9651). A `check(alert): ` row is a `red alert` item whichever path promotes it, as
-# triage_promote tags it: every red rule (pass_order, share_exempt, is_red, the red brief) reads the tag, and
+# triage_promote tags it: every red rule (pass_order, is_red, the red brief) reads the tag, and
 # alert rows promoted by a fill or by hand sat behind later plain items for hours untagged (ar-8873). A task (the row's
 # words and brief) that names .github/workflows may push a workflow change, which GitHub refuses from a gh token with no
 # workflow scope, so its item is needs:workflow-scope from its first start (workflow_scope_why): ar-9120 started on
