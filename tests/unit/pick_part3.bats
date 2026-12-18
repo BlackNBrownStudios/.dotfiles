@@ -150,6 +150,45 @@ load 'pick'
   [ -z "$missing" ] || fail "not in tests/rust-inputs.txt:$missing"
 }
 
+# The guard above runs only when picked: #6029 added an unlisted include_str! path, picked no part3,
+# merged green and reddened #5361 (ar-10088). A fixture repo, so the real committed diff is read.
+@test "a change that adds an outside path to a crate source, or deletes a listed one, picks the rust-inputs guard" {
+  local fix="$BATS_TEST_TMPDIR/repo" src
+  mkdir -p "$fix/tests/unit" "$fix/tests/fixtures" "$fix/.local/lib" "$fix/.local/src/c/src"
+  cp "$SUBJECT" "$fix/tests/pick.sh"
+  # crate-links.sh too: a .rs change reaches fronts, which sources it (no .local/bin link, no front).
+  cp "$BATS_TEST_DIRNAME/../../.local/lib/"{test-pick,uncomment,crate-links}.sh "$fix/.local/lib/"
+  : >"$fix/tests/broad.txt"
+  printf '.local/src/c tests/fixtures/listed.txt\n' >"$fix/tests/rust-inputs.txt"
+  printf '@test "a" {\n  run nothing\n}\n' | tee "$fix/tests/unit/a.bats" >"$fix/tests/unit/pick_part3.bats"
+  : >"$fix/tests/fixtures/listed.txt"
+  src="$fix/.local/src/c/src/lib.rs"
+  printf 'pub fn a() -> u8 { 1 }\n' >"$src"
+  git -C "$fix" init -q -b main
+  git -C "$fix" add -A
+  git -C "$fix" -c user.name=t -c user.email=t@t commit -qm base
+  # The negative control: a source change that names no outside path picks nothing.
+  sed -i 's/1 }/2 }/' "$src"
+  git -C "$fix" -c user.name=t -c user.email=t@t commit -qam plain
+  run --separate-stderr "$fix/tests/pick.sh" unit HEAD~1
+  assert_success
+  assert_output ''
+  printf 'const N: &str = include_str!("../../../../tests/fixtures/new.txt");\n' >>"$src"
+  git -C "$fix" -c user.name=t -c user.email=t@t commit -qam include
+  run --separate-stderr "$fix/tests/pick.sh" unit HEAD~1
+  assert_success
+  assert_output unit/pick_part3.bats
+  [[ "$stderr" == *"the rust-inputs guard (unit/pick_part3.bats) runs"* ]] || fail "stderr: $stderr"
+  # A change list with no diff (PICK_CHANGED) reads the source whole.
+  PICK_CHANGED=.local/src/c/src/lib.rs run --separate-stderr "$fix/tests/pick.sh" unit HEAD
+  assert_output unit/pick_part3.bats
+  git -C "$fix" rm -q tests/fixtures/listed.txt
+  git -C "$fix" -c user.name=t -c user.email=t@t commit -qm delete
+  run --separate-stderr "$fix/tests/pick.sh" unit HEAD~1
+  assert_success
+  assert_output unit/pick_part3.bats
+}
+
 
 # A test runs agent-queue, never src/queue/hold.rs: #5705's hold.rs change picked no agent_queue file
 # and went green while two agent_queue_holds.bats tests failed (ar-9382).

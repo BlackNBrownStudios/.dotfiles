@@ -64,7 +64,7 @@ fi
 # own, or every unattended sync fails auth. Repo-local, so the shared config is untouched.
 case "$NAS_REMOTE_URL" in
     https://*)
-        if [ "$(uname)" != Darwin ] && ! git config --local --get-all credential.helper | grep -qx store; then
+        if [ "$(uname)" != Darwin ] && ! grep -qx store <<<"$(git config --local --get-all credential.helper)"; then
             git config --local credential.helper ""
             git config --local --add credential.helper store
             echo "Enabled the file-based 'store' credential helper for this clone"

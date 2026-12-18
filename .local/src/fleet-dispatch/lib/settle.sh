@@ -175,7 +175,7 @@ process_run_live() {
   for p in $pids; do
     [ -e "$DISPATCH_PROC/$p" ] || continue
     [ -r "$DISPATCH_PROC/$p/environ" ] || { [ -e "$DISPATCH_PROC/$p" ] || continue; return 0; }
-    tr '\0' '\n' <"$DISPATCH_PROC/$p/environ" | grep -qxF "AGENT_QUEUE_ITEM=$1" && return 0
+    grep -qxF "AGENT_QUEUE_ITEM=$1" <<<"$(tr '\0' '\n' <"$DISPATCH_PROC/$p/environ")" && return 0
   done
   return 1
 }
@@ -402,7 +402,7 @@ cmd_row_tries() {
     | if any($n[]; .hold == true) then 0 else ([$tries - ($n | length), 0] | max) end' "$VERDICTS"
 }
 
-# item_ask <slug> <item json> -> the ask tag (`<id>[=<option>[+<option>]]`, ask_home) of the pending ask the item
+# item_ask <slug> <item json> [open asks] -> the ask tag (`<id>[=<option>[+<option>]]`, ask_home) of the pending ask the item
 # waits on: the newest one filed for it (`agent-ask post --task <slug>`, by created), else the one its
 # `ask:` names, else the newest one with no task that one of its runs asked (the ask's first
 # `claude_session:` is in the item's `sessions:`); nothing when no such ask is pending. An untagged ask
@@ -413,11 +413,11 @@ cmd_row_tries() {
 # is the decision the run stopped for, so a waiting item wakes on any of them (hold included, to hear it). The row it goes
 # back to is gated on the releasing options only: agent-queue board_tag drops a wait option like hold, so a row never
 # restarts on an answer of hold (ar-9073). Fails when the asks cannot be read, so the caller moves nothing
-# on a guess.
+# on a guess. A caller that has read open_asks for many items passes that read as [open asks].
 item_ask() {
   local own sids asks
   IFS=$'\x1f' read -r own sids < <(jq -r '[.ask // "", .sessions // ""] | join("\u001f")' <<<"$2")
-  asks=$(open_asks) || return 1
+  if [ $# -ge 3 ]; then asks=$3; else asks=$(open_asks) || return 1; fi
   awk -F'\t' -v s="$1" -v own="$own" -v sids=" $sids " '
     function tag(   n, o, i, t) {
       n = split($7, o, "|"); t = ""
@@ -1344,7 +1344,8 @@ reap_steps() {
   reap_done_rows; pass_mark "reap rows"
   reap_jobs; pass_mark "reap jobs"
   reap_settle_after; pass_mark "reap settle-after"
-  reap_after_rows; pass_mark "reap after-rows"
+  reap_held_rows; pass_mark "reap held-rows"
+  reap_ask_aged; pass_mark "reap ask-aged"
   reap_ask_held; pass_mark "reap ask-held"
   settle_landed; pass_mark "reap landed"
 }

@@ -65,7 +65,7 @@ cmd_drop() {
     [ "$twin" != "$slug" ] || die "$slug cannot duplicate itself"
     as=duplicate note="duplicate of $twin: $why"
   else
-    st="$(pr_state "$pr" || true)"
+    st="$(pr_state "$pr" now || true)"
     [ "$st" = MERGED ] || die "$slug: --done-by $pr: that PR is ${st:-not readable} here, not MERGED: drop it once the PR merged"
     as=done note="done by $pr: $why"
   fi
@@ -242,7 +242,7 @@ plan_row_last_done() {
   local -A has=()
   grep -H '^plan: ' "$AQ_DIR"/done/*/*.md 2>/dev/null | while IFS= read -r l; do
     f=${l%%:plan: *} p=$(plan_canon "${l#*:plan: }")
-    [ -n "${has[$p]+x}" ] || { has[$p]=0; plan_rows "$p" | grep -qxF -- "$1" && has[$p]=1; }
+    [ -n "${has[$p]+x}" ] || { has[$p]=0; grep -qxF -- "$1" <<<"$(plan_rows "$p")" && has[$p]=1; }
     [ "${has[$p]}" = 0 ] || printf '%s\n' "$f"
   done | newest_done
 }

@@ -181,39 +181,39 @@ case "$verb" in
     # with 1 field and toggle would read a server name as a session. The fourth is the
     # client tty, STUB_CLIENT_TTY, which keys the Prefix+L places file.
     # STUB_SOCKET empty is the "no current client" case: _current_loc must reject it.
-    if printf '%s ' "$@" | grep -q 'socket_path.*session_name.*window_index'; then
+    if grep -q 'socket_path.*session_name.*window_index' <<<"$*"; then
       printf '%s\t%s\t%s\t%s\n' "${STUB_SOCKET:-}" "${STUB_SESSION:-}" "${STUB_WINDOW_INDEX:-}" "${STUB_CLIENT_TTY:-}"
-    elif printf '%s ' "$@" | grep -q 'client_pid'; then
+    elif grep -q 'client_pid' <<<"$*"; then
       # servers.sh `_hop_client`: the client that pressed the key, whose /proc environ names a hop.
       printf '%s\t%s\n' "${STUB_CLIENT_PID:-}" "${STUB_CLIENT_TTY:-}"
-    elif printf '%s ' "$@" | grep -q 'window_activity'; then
+    elif grep -q 'window_activity' <<<"$*"; then
       f="$FIX/tmux.activity.$(target_key "$target")"
       [ -f "$f" ] && cat "$f"
-    elif printf '%s ' "$@" | grep -q 'session_name}:#{window_index'; then
+    elif grep -q 'session_name}:#{window_index' <<<"$*"; then
       echo "${STUB_LABEL:-cockpit:3}"
-    elif printf '%s ' "$@" | grep -q 'window_id'; then
+    elif grep -q 'window_id' <<<"$*"; then
       echo "${STUB_WINDOW_ID:-@7}"
-    elif printf '%s ' "$@" | grep -q 'pane_id'; then
+    elif grep -q 'pane_id' <<<"$*"; then
       echo "${STUB_PANE_ID:-%12}"
-    elif printf '%s ' "$@" | grep -q 'pane_in_mode'; then
+    elif grep -q 'pane_in_mode' <<<"$*"; then
       # tmux-pane.sh leave_mode reads it after `copy-mode -q`: only 0 is a pane out of every mode (it counts stacked modes).
       echo "${STUB_PANE_IN_MODE-0}"
-    elif printf '%s ' "$@" | grep -q 'pane_current_command'; then
+    elif grep -q 'pane_current_command' <<<"$*"; then
       # servers.sh `_refresh_landing` branches on this: a shell means re-run the
       # manifest's startup command, nvim means `:e` the world's page. Default is a shell,
       # the state a freshly-created session is in.
       echo "${STUB_PANE_CMD:-bash}"
-    elif printf '%s ' "$@" | grep -q 'pane_title'; then
+    elif grep -q 'pane_title' <<<"$*"; then
       echo "${STUB_PANE_TITLE:-}"
-    elif printf '%s ' "$@" | grep -q 'pane_current_path'; then
+    elif grep -q 'pane_current_path' <<<"$*"; then
       # wind-down.sh `arm` asks for this to decide whether the session sits in a `wt`
       # worktree. Empty by default, which is the ordinary-checkout case.
       echo "${STUB_PANE_PATH:-}"
-    elif printf '%s ' "$@" | grep -q 'session_windows'; then
+    elif grep -q 'session_windows' <<<"$*"; then
       echo "${STUB_SESSION_WINDOWS:-3}"
-    elif printf '%s ' "$@" | grep -q 'socket_path'; then
+    elif grep -q 'socket_path' <<<"$*"; then
       echo "${STUB_SOCKET:-}"
-    elif printf '%s ' "$@" | grep -q 'session_name'; then
+    elif grep -q 'session_name' <<<"$*"; then
       [ -f "$FIX/tmux.session" ] && cat "$FIX/tmux.session" || echo dotfiles
     fi
     ;;

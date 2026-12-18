@@ -42,19 +42,20 @@ pr_list_refresh_bg() {
 }
 
 # cmd_glue <probe> <arg>... -- the shared bash the hold evaluator runs as a program (hold_run passes it as --glue), until the forge client
-# is ported (plan P43): `pr-state <ref>` and `rbw-listing`. pr-state prints OPEN and the list file on a second line when the PR is in its repo's open
+# is ported (plan P43): `pr-state <ref> [--now]` and `rbw-listing`. pr-state prints OPEN and the list file on a second line when the PR is in its repo's open
 # list (pr_listed_open; hold.rs dates its cache entry by that file, as old as the list), else the state
-# so_pr_view reads (a Forgejo-canonical repo from Forgejo's API, else gh), empty when it cannot say.
+# so_pr_view reads (a Forgejo-canonical repo from Forgejo's API, else gh), empty when it cannot say. --now skips the list, which is as
+# old as its TTL: a proof of a merge (hold.rs pr_state_now) reads the PR itself (ar-10270).
 cmd_glue() {
   # gate: none
   local dir list
   case "${1-}" in
-    pr-state) [ $# -eq 2 ] || die "usage: agent-queue glue pr-state <ref>"
+    pr-state) [ $# -eq 2 ] || [ "$#:${3-}" = 3:--now ] || die "usage: agent-queue glue pr-state <ref> [--now]"
       dir="$(so_pr_dir "$2")"
-      if list="$(pr_listed_open "$2" "$dir")"; then printf 'OPEN\n%s\n' "$list"
+      if [ -z "${3-}" ] && list="$(pr_listed_open "$2" "$dir")"; then printf 'OPEN\n%s\n' "$list"
       else so_pr_view "$2" "$dir" state .state; fi ;;
     rbw-listing) [ $# -eq 1 ] && rbw_listing ;;
-    *) die "usage: agent-queue glue pr-state <ref> | rbw-listing" ;;
+    *) die "usage: agent-queue glue pr-state <ref> [--now] | rbw-listing" ;;
   esac
 }
 

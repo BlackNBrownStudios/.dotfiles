@@ -64,7 +64,7 @@ receipts() {
     [ -n "$line" ] || continue
     key="$(due_key "$line")"
     keys+="$key"$'\n'
-    cut -f1 "$SKIPPED" | grep -qxF -- "$key" && continue
+    grep -qxF -- "$key" <<<"$(cut -f1 "$SKIPPED")" && continue
     given+="$key"$'\n'
     seen="$(awk -F'\t' -v k="$key" '$1 == k { print $3; exit }' "$DUE_LAST")"
     owe=""

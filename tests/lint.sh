@@ -171,7 +171,7 @@ planted=$'@test "planted" {\n  sleep 1\n}'
 sleep_hits=$(find tests -name '*.bats' -not -path 'tests/vendor/*' -print0 \
   | xargs -0 awk -f tests/lint-bare-sleep.awk)
 sleep_rc=$?
-if ! awk -f tests/lint-bare-sleep.awk <<<"$planted" | grep -q .; then
+if ! grep -q . <<<"$(awk -f tests/lint-bare-sleep.awk <<<"$planted")"; then
   echo "house-rules: FAILED - the bare-sleep matcher missed its planted sleep (tests/lint-bare-sleep.awk is broken)" >&2
   rc=1
 elif [ "$sleep_rc" -ne 0 ]; then
