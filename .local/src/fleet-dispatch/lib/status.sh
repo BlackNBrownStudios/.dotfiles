@@ -1086,15 +1086,13 @@ row_state_facts() {
   # area row_area gives it from its latest verdict), so row_state calls ready only what fill would promote (P7, ar-7854).
   # Only a row picks could take (gated, or judged): an unjudged row still reads as the judge's, whatever its area.
   # ahead: picks takes one row a free area, the first in rank, so each other row of it names that one (ar-8230:
-  # two rows of one free area both read ready on 2026-12-06, and fill promoted only the first). Build it over the
-  # day_picks ranking (fill.sh day_picks): picks' ranked rows plus the tier-3 rows t3_picks merges behind the
-  # red-fix gate, ranked together, so the row day_picks starts is first of its free area and the rest of the area
-  # wait on it (ar-10337: two tier-3 rows, or a tier-3 row and a day row, of one area both read ready while
-  # day_picks starts only one). A floor's fill reads only its own rows (floor_row), so a row a floor takes that
+  # two rows of one free area both read ready on 2026-12-06, and fill promoted only the first). It reads day_ranked,
+  # the ranking day_picks cuts, tier-3 rows included, so the row day_picks starts heads its free area (ar-10337: two
+  # tier-3 rows of one area both read ready while day_picks starts only one). A floor's fill reads only its own rows (floor_row), so a row a floor takes that
   # its head is not taken by can start first and stays ready: the floors read here are gated, cleanup, sprint and
   # requested (an ask floor row is a #requested one).
   pin=$(jq -c 'select(.plan != true and (.off // "") == "" and (.gate_wait // "") == "" and (.nobody // "") == "")' "$1/cands.jsonl") &&
-    ranked=$( { picks_ranked "$pin" | jq -c '.[]'; t3_picks "$(t3_rows '')"; } | jq -sc "$RANK_JQ"'rank' ) ||
+    ranked=$(day_ranked "$pin") ||
     { echo "unreadable: picks over the candidates failed"; return 2; }
   jq -c "$RANK_JQ"'def floors: [if .gated == true then "gated" else empty end, if .cleanup == 0 then "cleanup" else empty end,
         if .sprint == 0 then "sprint" else empty end, if .req == 0 then "requested" else empty end];
