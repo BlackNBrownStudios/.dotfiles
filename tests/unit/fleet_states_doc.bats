@@ -311,10 +311,11 @@ check_owner_copies() { # <doc> <file>...
   run check_owner_cells "$t/skips.md"
   assert_failure
   assert_output --partial 'base_name does not take its lock take'
-  sed '/^| One shepherd pass/ s/`FLEET_SHEPHERD_RUN_LOCKED=`/`FLEET_SHEPHERD_RUN_LOCKED=(`/' "$DOC" > "$t/bad-re.md"
+  sed '/^| One shepherd pass/ s/cmd_run\\(ctx`/cmd_run(ctx`/' "$DOC" > "$t/bad-re.md"
   run check_owner_copies "$t/bad-re.md" "${files[@]}"
   assert_failure
-  assert_output --partial 'is not a valid regex: FLEET_SHEPHERD_RUN_LOCKED=('
+  assert_output --partial 'is not a valid regex: '
+  assert_output --partial 'cmd_run(ctx'
   sed '/^| One shepherd pass/ s/exits 75 having sampled nothing/exits 75/' "$DOC" > "$t/dead.md"
   run check_owner_pins "$t/dead.md"
   assert_failure
