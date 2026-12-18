@@ -743,9 +743,9 @@ mod tests {
         // phase's --all pass too: it waits for the row to close done (ar-10426).
         let open = ("pending", "after ar-4 (open)".to_string(), String::new());
         assert_eq!(line(&mut g, "after/ar-4"), open);
+        assert_eq!(g.line("outbox/").unwrap().state.word(), "none");
         g.all = true;
         assert_eq!(line(&mut g, "after/ar-4"), open);
-        assert_eq!(g.line("outbox/").unwrap().state.word(), "none");
     }
 
     // ar-10219: a plan phase item that took ar-10166 started past its open #after/ar-10159.
