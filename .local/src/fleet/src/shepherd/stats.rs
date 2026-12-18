@@ -5,6 +5,7 @@
 //! settings.sh, live-sessions.sh and the tmux server.
 
 use super::budget::size_of;
+use super::conf;
 use super::ledger::die;
 use super::sys::{self, cmd};
 use crate::acct::accounts::env_set;
@@ -19,8 +20,7 @@ use std::path::{Path, PathBuf};
 /// no line: ask-resume hands the answer to its session. A critical: line is urgent too: its #high
 /// row has already waited FLEET_SHEPHERD_CRITICAL_MIN (ar-3761). A pace: machine reads HOLD line is
 /// urgent too: an overloaded machine (fleet-assess HOLD) with no hold set should not wait the
-/// debounce for a pass to set one (ar-3285). FLEET_SHEPHERD_URGENT_RE overrides it; the bash entry
-/// reads this default through `store urgent-re`.
+/// debounce for a pass to set one (ar-3285). FLEET_SHEPHERD_URGENT_RE overrides it.
 pub const URGENT_RE: &str = "^(unhandled: )?(nightly red|shared red|infra:|watch:|limit:|nudge STALLED|critical:|pace: machine reads HOLD)";
 
 /// FLEET_SHEPHERD_URGENT_RE when set, else [`URGENT_RE`].
@@ -38,8 +38,8 @@ pub struct Reader {
 pub(super) struct Pass {
     pub(super) id: String,
     pub(super) start: String,
-    due: String,
-    pane: String,
+    pub(super) due: String,
+    pub(super) pane: String,
 }
 
 /// The ledger's `.pass`, its fields empty when it has none.
@@ -245,10 +245,9 @@ impl Reader {
 
     /// The command that attaches to the running pass: its pane's window, else the shepherd window.
     fn attach(&self, pass: &Pass) -> String {
-        let session = env_set("FLEET_SHEPHERD_SESSION").unwrap_or_else(|| "hub".into());
-        let window = env_set("FLEET_SHEPHERD_WINDOW").unwrap_or_else(|| "shepherd".into());
-        let server = env_set("FLEET_SHEPHERD_SERVER")
-            .unwrap_or_else(|| sys::run(cmd(&["tmux-world", "session", &session])).out);
+        let session = conf::value("FLEET_SHEPHERD_SESSION");
+        let window = conf::value("FLEET_SHEPHERD_WINDOW");
+        let server = conf::server(&session);
         let place = self.place(&server, &pass.id, &pass.pane);
         let target = place.unwrap_or_else(|| format!("{session}:{window}"));
         format!("tmux -L {server} attach -t {target}")

@@ -268,18 +268,6 @@ pub fn last_human_epoch(sid: &str, first: usize) -> Option<i64> {
     epoch_of(&last)
 }
 
-/// `last-human-epoch <sid> <first>`: last_human_epoch for pass.sh's `talking`.
-pub fn last_human_op(words: &[String]) -> i32 {
-    let first = words.get(1).and_then(|f| f.parse().ok()).unwrap_or(1);
-    match words.first().and_then(|sid| last_human_epoch(sid, first)) {
-        Some(at) => {
-            println!("{at}");
-            0
-        }
-        None => 1,
-    }
-}
-
 /// The pace lines: a hold the machine no longer needs, a machine over budget with no hold, a
 /// host over its mark, and a park nothing else resumes.
 fn pace_lines(ctx: &Ctx, doc: &Doc) -> Vec<String> {

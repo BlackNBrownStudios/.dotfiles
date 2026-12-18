@@ -4,7 +4,6 @@
 setup() {
   load '../../vendor/bats-support/load'
   load '../../vendor/bats-assert/load'
-  load '../../helpers/tool_text'
   load '../../helpers/sandbox'
   sandbox_init basic
   agent_conf_seed
