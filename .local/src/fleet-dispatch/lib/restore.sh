@@ -74,7 +74,7 @@ on_workers() {
   fleet_hosts >/dev/null
   mapfile -t names < <(fleet_peers)
   [ "${#names[@]}" -gt 0 ] || return 0
-  dir=$(mktemp -d) || return 1
+  dir=$(scratch_mktemp -d) || return 1
   for name in "${names[@]}"; do
     { fleet_host_run "$name" fleet-dispatch "$1" --here "${@:2}" >"$dir/$name" 2>&1; echo $? >"$dir/$name.rc"; } &
     pids+=("$!")
