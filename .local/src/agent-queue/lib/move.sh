@@ -353,7 +353,15 @@ cmd_move() {
         tags="$(tr ' ' '\n' <<<"$tags" | grep -v '^hold:' | paste -sd' ')"
         if [ -n "$tags" ]; then fm_set "$f" tags "$tags"; else header_del "$f" tags; fi ;;
       esac ;;
-    review) fm_set "$f" review "$(now_utc)" ;;
+    # In review the item waits on its PR, and reap reads that PR from pr: alone (reap_prs, settle_item, own_parked_pr):
+    # an item with no pr: takes the one its landing set in open_pr: (agent-land, before the checks), as handoff --await
+    # sets pr:. A validate item owns no PR. Why: agent-land's exit 5 parked p2, ar-10175 and ar-8095 here with open_pr:
+    # alone, and each needed pr= set by hand (2026-12-17, ar-10218).
+    review) fm_set "$f" review "$(now_utc)"
+      local op; op="$(fm_get "$f" open_pr)"
+      if [ -z "$(fm_get "$f" pr)" ] && [ -z "$(fm_get "$f" review_pr)" ] && [[ "$op" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]]; then
+        fm_set "$f" pr "$op"
+      fi ;;
     # A landed or cancelled run has no end to report (a reason left from a wait on its PR goes), but landed_by_other stays: settle_landed, or a session whose work another PR landed (ok_close_check).
     done) fm_set "$f" status "$status"; fm_set "$f" finished "$(now_utc)"
       close_stamp "$f" "$status" "$why" "$as" "$end"; dflt="$(close_default "$status" "$end" "$f")"
