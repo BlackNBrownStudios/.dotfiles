@@ -3,7 +3,7 @@
 //! line stays out while it is still due, and a line the last pass was given and left as it was
 //! comes back first, as `unhandled:`. That is the proof the shepherd handled what it saw. Only a
 //! line handed to a pass (`.handed`) can be owed: a run that starts no pass ([`no_pass_why`])
-//! checks with FLEET_SHEPHERD_HAND=0, so a line it held back comes to the next pass plain. While
+//! checks without handing them over, so a line it held back comes to the next pass plain. While
 //! the last pass is still working it may yet reach a line, so its lines come back plain and nothing
 //! is counted against it. A line owed `--unhandled-min` after it was handed (not after it was first
 //! due: the debounce may hold it first) pages the human high, once: on 2026-11-04 the passes

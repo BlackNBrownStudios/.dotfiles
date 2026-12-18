@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 /// The verdict and outcome lib every runner shares; a run without it scores and publishes nothing.
 pub fn proof_lib() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/lib/agent-proof.sh")
+    agent_core::session::home().join(".local/lib/agent-proof.sh")
 }
 
 /// `script` run by bash with agent-proof.sh sourced, `args` its `$1...`: its stdout, its stderr
@@ -112,10 +112,10 @@ fn tool_log(tp: &Path) -> String {
             continue;
         }
         for c in e.at("message").at("content").items() {
-            if !matches!(c.at("name"), Value::Null | Value::Bool(false)) {
+            if c.at("name").truthy() {
                 lines.push(format!("tool:{}", c.at("name").text()));
             }
-            if !matches!(c.at("text"), Value::Null | Value::Bool(false)) {
+            if c.at("text").truthy() {
                 last = Some(c.at("text").text());
             }
         }
@@ -189,11 +189,20 @@ pub fn score_pass(
     Some((verdict, detail))
 }
 
+/// A file's mtime in epoch seconds.
+fn mtime(m: &std::fs::Metadata) -> Option<i64> {
+    let at = m
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some(at.as_secs() as i64)
+}
+
 /// The transcript's mtime, else now: when the pass stopped writing.
 fn ended(tp: Option<&Path>) -> i64 {
-    tp.and_then(|t| std::fs::metadata(t).ok()?.modified().ok())
-        .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or_else(sys::now, |d| d.as_secs() as i64)
+    tp.and_then(|t| mtime(&std::fs::metadata(t).ok()?))
+        .unwrap_or_else(sys::now)
 }
 
 /// pass_cost: the pass's spend as one calls.jsonl line under the runner's name, measured by
@@ -218,10 +227,7 @@ fn pass_cost(ctx: &Ctx, id: &str, start: i64, tp: Option<&Path>) {
         String::new()
     };
     let v = crate::json::parse(&usage);
-    let cost = v.as_ref().map_or(0.0, |v| match v.at("cost_usd") {
-        Value::Num(n) => *n,
-        _ => 0.0,
-    });
+    let cost = v.as_ref().map_or(0.0, |v| v.at("cost_usd").f());
     if cost <= 0.0 {
         let src = match v.as_ref().map(|v| v.at("usage_source")) {
             None => "failed".to_string(),
@@ -243,18 +249,27 @@ fn pass_cost(ctx: &Ctx, id: &str, start: i64, tp: Option<&Path>) {
     sys::run(c);
 }
 
-/// The kind of a missed line (watch, overdue, escalate NEEDS, ...): the due key's prefix, else the
-/// line's first word; None for a line that is not owed.
-fn kind(line: &str) -> Option<String> {
-    let keyed = Ere::new("^unhandled: (((nudge|escalate) )?[A-Za-z]+( red)?):");
-    let word = Ere::new("^unhandled: ([^ :]+)");
-    [keyed, word].iter().find_map(|re| {
-        let g = re.captures(line)?;
-        g.get(1)
-            .copied()
-            .flatten()
-            .map(|(a, b)| line[a..b].to_string())
-    })
+/// The kind of each missed line (watch, overdue, escalate NEEDS, ...), comma joined, else `-`:
+/// the due key's prefix, else the line's first word; a line that is not owed has none.
+fn kinds(due: &str) -> String {
+    let res = [
+        Ere::new("^unhandled: (((nudge|escalate) )?[A-Za-z]+( red)?):"),
+        Ere::new("^unhandled: ([^ :]+)"),
+    ];
+    let kinds: Vec<&str> = due
+        .lines()
+        .filter_map(|line| {
+            res.iter().find_map(|re| {
+                let (a, b) = re.captures(line)?.get(1).copied().flatten()?;
+                Some(&line[a..b])
+            })
+        })
+        .collect();
+    if kinds.is_empty() {
+        "-".to_string()
+    } else {
+        kinds.join(",")
+    }
 }
 
 /// The targets (`<server>/<session>:<window>`, less the server) the pace line calls parked on a
@@ -292,11 +307,7 @@ fn parks(ctx: &Ctx, start: i64, end: i64, clear: &[String]) -> (usize, usize) {
     for p in rd.flatten() {
         let name = p.file_name().to_string_lossy().into_owned();
         let Ok(m) = p.metadata() else { continue };
-        let at = m
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_secs() as i64);
+        let at = mtime(&m).unwrap_or(0);
         if name.starts_with('.') || !m.is_file() || at < start || at > end {
             continue;
         }
@@ -353,12 +364,7 @@ pub fn lane_cols(ctx: &Ctx, id: &str, start: i64, tp: Option<&Path>, due: &str) 
     }
     let missed = due.lines().filter(|l| l.starts_with("unhandled: ")).count();
     let (parks, wrong) = parks(ctx, start, ended(tp), &clear_targets(due));
-    let kinds: Vec<String> = due.lines().filter_map(kind).collect();
-    let kinds = if kinds.is_empty() {
-        "-".to_string()
-    } else {
-        kinds.join(",")
-    };
+    let kinds = kinds(due);
     format!("{model}\t{nudges}\t{survived}\t{missed}\t{wrong}\t{parks}\t{kinds}")
 }
 
@@ -370,23 +376,13 @@ mod tests {
 
     #[test]
     fn a_missed_line_is_kinded_by_its_key_prefix_else_its_first_word() {
+        let due = "unhandled: nudge STALLED: a f\nunhandled: shared red: x\n\
+                   unhandled: escalate NEEDS: b\nunhandled: overdue lab/x:1\nwatch: x";
         assert_eq!(
-            kind("unhandled: nudge STALLED: a f").as_deref(),
-            Some("nudge STALLED")
+            kinds(due),
+            "nudge STALLED,shared red,escalate NEEDS,overdue"
         );
-        assert_eq!(
-            kind("unhandled: shared red: x").as_deref(),
-            Some("shared red")
-        );
-        assert_eq!(
-            kind("unhandled: escalate NEEDS: b").as_deref(),
-            Some("escalate NEEDS")
-        );
-        assert_eq!(
-            kind("unhandled: overdue lab/x:1").as_deref(),
-            Some("overdue")
-        );
-        assert_eq!(kind("watch: x"), None);
+        assert_eq!(kinds("watch: x"), "-");
     }
 
     #[test]

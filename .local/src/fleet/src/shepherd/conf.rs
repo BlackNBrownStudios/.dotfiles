@@ -78,7 +78,7 @@ printf '%s\0' "$FLEET_IDLE_CLOSE_MIN""#;
 
 /// The tmux server the pass session lives on: FLEET_SHEPHERD_SERVER, else the one tmux-world
 /// names for the session; empty when no world declares it (run refuses then).
-fn server(session: &str) -> String {
+pub(super) fn server(session: &str) -> String {
     env_set("FLEET_SHEPHERD_SERVER").unwrap_or_else(|| {
         super::sys::run(super::sys::cmd(&["tmux-world", "session", session])).out
     })
@@ -94,11 +94,12 @@ fn idle_min(idle: &str) -> Result<i64, i32> {
 
 /// The directory the pass pane starts in: FLEET_SHEPHERD_CWD, else the dotfiles checkout.
 fn pass_cwd() -> PathBuf {
-    PathBuf::from(
-        env_set("FLEET_SHEPHERD_CWD")
-            .or_else(|| env_set("DOTFILES"))
-            .unwrap_or_else(|| format!("{}/.dotfiles", env_set("HOME").unwrap_or_default())),
-    )
+    env_set("FLEET_SHEPHERD_CWD")
+        .or_else(|| env_set("DOTFILES"))
+        .map_or_else(
+            || agent_core::session::home().join(".dotfiles"),
+            PathBuf::from,
+        )
 }
 
 impl Ctx {

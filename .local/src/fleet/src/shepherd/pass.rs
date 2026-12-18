@@ -127,14 +127,7 @@ fn replace_pass(ctx: &Ctx, r: &Reader, pass: &stats::Pass, due: &str) -> Replace
             if row[1] == ctx.session {
                 out.reuse = row[0].clone();
             } else {
-                sys::quiet(sys::cmd(&[
-                    "tmux",
-                    "-L",
-                    &ctx.server,
-                    "kill-pane",
-                    "-t",
-                    &row[0],
-                ]));
+                sys::quiet(launch::tmux(ctx, &["kill-pane", "-t", &row[0]]));
             }
         }
     }

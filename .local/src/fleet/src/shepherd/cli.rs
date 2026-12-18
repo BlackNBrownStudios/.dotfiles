@@ -21,6 +21,7 @@ pub fn main(args: &[String]) -> i32 {
         "stuck" => return stats::stuck_verb(words),
         "passes" => return stats::passes_verb(words),
         "budget" => return stats::budget_verb(words),
+        "infra" => return infra::infra_op(),
         _ => {}
     }
     let ctx = match Ctx::load() {
@@ -32,7 +33,6 @@ pub fn main(args: &[String]) -> i32 {
         "check" => pass::run_locked(&ctx, false),
         "route" => routes::route_op(&ctx, words.first().map_or("", String::as_str)),
         "due" => due::due(&ctx),
-        "infra" => infra::infra_op(),
         "holds" => ledger::holds(&ctx),
         _ => held(&ctx, verb, words),
     }

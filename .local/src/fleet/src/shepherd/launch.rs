@@ -31,7 +31,7 @@ const CARRIED: [&str; 15] = [
     "MAX_CALLS_HOUR",
 ];
 
-fn tmux(ctx: &Ctx, args: &[&str]) -> Command {
+pub(super) fn tmux(ctx: &Ctx, args: &[&str]) -> Command {
     let mut c = sys::cmd(&["tmux", "-L", &ctx.server]);
     c.args(args);
     c

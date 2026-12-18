@@ -5,6 +5,7 @@
 //! settings.sh, live-sessions.sh and the tmux server.
 
 use super::budget::size_of;
+use super::conf;
 use super::ledger::die;
 use super::sys::{self, cmd};
 use crate::acct::accounts::env_set;
@@ -244,10 +245,9 @@ impl Reader {
 
     /// The command that attaches to the running pass: its pane's window, else the shepherd window.
     fn attach(&self, pass: &Pass) -> String {
-        let session = env_set("FLEET_SHEPHERD_SESSION").unwrap_or_else(|| "hub".into());
-        let window = env_set("FLEET_SHEPHERD_WINDOW").unwrap_or_else(|| "shepherd".into());
-        let server = env_set("FLEET_SHEPHERD_SERVER")
-            .unwrap_or_else(|| sys::run(cmd(&["tmux-world", "session", &session])).out);
+        let session = conf::value("FLEET_SHEPHERD_SESSION");
+        let window = conf::value("FLEET_SHEPHERD_WINDOW");
+        let server = conf::server(&session);
         let place = self.place(&server, &pass.id, &pass.pane);
         let target = place.unwrap_or_else(|| format!("{session}:{window}"));
         format!("tmux -L {server} attach -t {target}")
