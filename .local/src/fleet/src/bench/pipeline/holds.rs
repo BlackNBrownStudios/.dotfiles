@@ -32,12 +32,19 @@ fn desk_turn(hold: &str) -> bool {
     !gate.is_empty() && (rest.starts_with("(behind ") || rest.starts_with("(desk:auth waits"))
 }
 
+/// An `ask:<id>` hold on a live ask (queue/hold.rs `hold_for`): how a blocked item waits since
+/// stateless-frog, released by the ask's answer. A dead one never releases, so it still counts.
+fn ask_wait(hold: &str) -> bool {
+    hold.starts_with("ask:") && !hold.contains(", dead: ")
+}
+
 /// `held`: each queued item whose `hold` names a pending gate, which belongs on its board row.
 pub fn gate_held(items: &[Value]) -> R<Option<String>> {
     let mut hits = Vec::new();
     for it in items {
         let hold = text(it, "hold")?;
-        if text(it, "state")? == "queued" && !hold.is_empty() && !desk_turn(hold) {
+        if text(it, "state")? == "queued" && !hold.is_empty() && !desk_turn(hold) && !ask_wait(hold)
+        {
             hits.push(format!("{} ({hold})", text(it, "slug")?));
         }
     }
@@ -118,6 +125,20 @@ mod tests {
         );
         assert_eq!(gate_held(&it[1..]).unwrap(), None);
         assert!(gate_held(&items(&[r#"{"slug":"x","state":"queued","hold":3}"#])).is_err());
+    }
+
+    #[test]
+    fn held_passes_a_live_ask_hold_and_counts_a_dead_one() {
+        let it = items(&[
+            r#"{"slug":"k","state":"queued","hold":"ask:k1=yes+no (pending)"}"#,
+            r#"{"slug":"g","state":"queued","hold":"rbw:infra/key (not in rbw)"}"#,
+            r#"{"slug":"z","state":"queued","hold":"ask:k2 (answered), dead: that ask is closed"}"#,
+        ]);
+        assert_eq!(gate_held(&it[..1]).unwrap(), None);
+        assert_eq!(
+            gate_held(&it).unwrap().as_deref(),
+            Some("2 queued with a pending gate, which belongs on its board row: g (rbw:infra/key (not in rbw)), z (ask:k2 (answered), dead: that ask is closed)")
+        );
     }
 
     #[test]

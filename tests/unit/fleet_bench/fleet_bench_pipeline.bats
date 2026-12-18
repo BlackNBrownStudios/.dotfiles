@@ -530,10 +530,10 @@ pipeline_flow_fixture() {
   assert_failure 2
 }
 
-@test "pipeline --check held: a queued item with a pending gate trips it; a desk turn, a running hold and a clear queue pass; an unreadable list exits 2" {
+@test "pipeline --check held: a queued item with a pending gate trips it; a desk turn, a live ask hold, a running hold and a clear queue pass; an unreadable list exits 2" {
   items_stub "$(item a queued high human)" "$(item b queued high human '{"hold":"hold:unity (behind c, unity-build)"}')" \
     "$(item d queued high human '{"hold":"hold:unity (desk:auth waits for the human, away)"}')" \
-    "$(item e running high human '{"hold":"after x"}')"
+    "$(item e running high human '{"hold":"after x"}')" "$(item k queued high human '{"hold":"ask:k1=yes+no (pending)"}')"
   export BENCH_ITEMS_CMD=items-stub
   run "$SUBJECT" pipeline --check held
   assert_success
