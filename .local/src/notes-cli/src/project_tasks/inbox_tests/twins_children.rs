@@ -1174,6 +1174,9 @@ fn stub_queue(v: &Vault, script: &str) {
     let bin = v.root.join("agent-queue");
     fs::write(&bin, script).unwrap();
     fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    // Another test's fork can still hold the stub's write fd (ETXTBSY), and the close would read
+    // that as a queue that cannot say.
+    crate::config::test_exec_ready(&bin, &[]);
     super::super::QUEUE.with(|q| *q.borrow_mut() = bin.to_string_lossy().into_owned());
 }
 

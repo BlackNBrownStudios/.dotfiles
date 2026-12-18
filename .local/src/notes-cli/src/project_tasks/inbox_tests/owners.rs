@@ -15,6 +15,10 @@ fn queue(v: &Vault, rc: i32) -> String {
     );
     fs::write(&bin, script).unwrap();
     fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    // Another test's fork can still hold the stub's write fd (ETXTBSY): the owner check would
+    // warn "not checked" and file. Its warm-up run writes `asked`, so that file goes after it.
+    crate::config::test_exec_ready(&bin, &[]);
+    fs::remove_file(&asked).unwrap();
     bin.to_string_lossy().into_owned()
 }
 
