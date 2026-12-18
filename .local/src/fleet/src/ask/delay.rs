@@ -1,5 +1,6 @@
 //! The judge's live answers: which cells (`<type>@<level>`) it answers, how long each waits, and
-//! the answer it gives at post. The one reader of DELAY_RULES.
+//! the answer it gives at post. The one reader of DELAY_RULES and of GRACE_RULES, the wait after
+//! which an ask the judge sent to the human for a grace criterion takes the asker's recommendation.
 
 use super::state;
 use super::sys::{fm_set, Env};
@@ -7,24 +8,50 @@ use agent_core::asks::Ask;
 use std::collections::HashMap;
 use std::path::Path;
 
-/// One live cell: the judge answers `rule` at `level` after `wait` minutes.
+/// One live cell: the judge answers `rule` at `level` after `wait` minutes. A grace cell's rule is
+/// a human criterion (GRACE_RULES), a delay cell's an ask type (DELAY_RULES).
 #[derive(Debug, PartialEq)]
 pub struct Cell {
     pub rule: String,
     pub level: String,
     pub wait: i64,
+    pub grace: bool,
 }
 
-/// One DELAY_RULES row as `(type, level, minutes)`, or what is wrong with it. A hard stop is the
-/// human's and is checked first, on the text before the first `@` or `=`.
-fn parse_row<'a>(row: &'a str, hard_stops: &[&str]) -> Result<(&'a str, &'a str, i64), String> {
-    let kind = row.split(['@', '=']).next().unwrap_or("");
-    if hard_stops.contains(&kind) {
-        return Err(format!(
-            "DELAY_RULES refuses {kind}: a hard stop is the human's"
-        ));
+/// The live cells, and the policy's human criteria a grace answer reads an ask's `judge_met` by.
+#[derive(Debug, Default)]
+pub struct Live {
+    pub cells: Vec<Cell>,
+    pub human: Vec<String>,
+}
+
+impl std::ops::Deref for Live {
+    type Target = [Cell];
+    fn deref(&self) -> &[Cell] {
+        &self.cells
     }
-    let bad = || format!("DELAY_RULES refuses '{row}': a row is <type>@<level>=<minutes>");
+}
+
+/// The table a row came from: its conf key, whether its cells are grace cells, and why a row's
+/// rule is refused (None when the table takes it).
+struct Table<'a> {
+    key: &'static str,
+    grace: bool,
+    refuse: &'a dyn Fn(&str) -> Option<String>,
+}
+
+/// The human criterion no grace answers: judge_derive flags an ask that meets it human-only.
+const NEVER_GRACED: &[&str] = &["external"];
+
+/// One row as `(rule, level, minutes)`, or what is wrong with it. The table's refusal is checked
+/// first, on the text before the first `@` or `=`.
+fn parse_row<'a>(row: &'a str, t: &Table) -> Result<(&'a str, &'a str, i64), String> {
+    let key = t.key;
+    let kind = row.split(['@', '=']).next().unwrap_or("");
+    if let Some(why) = (t.refuse)(kind) {
+        return Err(format!("{key} refuses {kind}: {why}"));
+    }
+    let bad = || format!("{key} refuses '{row}': a row is <type>@<level>=<minutes>");
     let (kind, rest) = row.split_once('@').ok_or_else(bad)?;
     let (level, minutes) = rest.split_once('=').ok_or_else(bad)?;
     let whole = |s: &str, ok: fn(char) -> bool| !s.is_empty() && s.chars().all(ok);
@@ -35,7 +62,13 @@ fn parse_row<'a>(row: &'a str, hard_stops: &[&str]) -> Result<(&'a str, &'a str,
     {
         return Err(bad());
     }
-    Ok((kind, level, minutes.parse().map_err(|_| bad())?))
+    let wait: i64 = minutes.parse().map_err(|_| bad())?;
+    if t.grace && wait == 0 {
+        return Err(format!(
+            "{key} refuses '{row}': a grace of 0 would answer at post an ask the judge sent to the human"
+        ));
+    }
+    Ok((kind, level, wait))
 }
 
 /// The live cells of `rules` (DELAY_RULES, comma or space separated), one per level band a row
@@ -49,13 +82,64 @@ pub fn cells(
     demoted: &[String],
     say: &mut dyn FnMut(String),
 ) -> Vec<Cell> {
+    let refuse = |k: &str| {
+        hard_stops
+            .contains(&k)
+            .then(|| "a hard stop is the human's".to_string())
+    };
+    let t = Table {
+        key: "DELAY_RULES",
+        grace: false,
+        refuse: &refuse,
+    };
+    rows(&t, rules, levels, demoted, say)
+}
+
+/// The grace cells of `rules` (GRACE_RULES, read as DELAY_RULES is): a row names a human criterion
+/// of `human`, never `external`, with a wait above 0, and its cells answer an ask the judge sent
+/// to the human for it with the asker's recommendation once that wait passes with no reply.
+pub fn grace_cells(
+    rules: &str,
+    levels: &[&str],
+    human: &[&str],
+    demoted: &[String],
+    say: &mut dyn FnMut(String),
+) -> Vec<Cell> {
+    let refuse = |k: &str| {
+        if NEVER_GRACED.contains(&k) {
+            Some("a human-only criterion is never graced".to_string())
+        } else if !human.contains(&k) {
+            Some(format!(
+                "a grace row names a human criterion, one of {}",
+                human.join(" ")
+            ))
+        } else {
+            None
+        }
+    };
+    let t = Table {
+        key: "GRACE_RULES",
+        grace: true,
+        refuse: &refuse,
+    };
+    rows(&t, rules, levels, demoted, say)
+}
+
+fn rows(
+    t: &Table,
+    rules: &str,
+    levels: &[&str],
+    demoted: &[String],
+    say: &mut dyn FnMut(String),
+) -> Vec<Cell> {
+    let key = t.key;
     let mut ceil: HashMap<&str, usize> = HashMap::new();
     let mut out = Vec::new();
     for row in rules
         .split([',', ' ', '\t', '\n'])
         .filter(|r| !r.is_empty())
     {
-        let (kind, level, wait) = match parse_row(row, hard_stops) {
+        let (kind, level, wait) = match parse_row(row, t) {
             Ok(r) => r,
             Err(e) => {
                 say(e);
@@ -64,14 +148,14 @@ pub fn cells(
         };
         let Some(rank) = levels.iter().position(|l| *l == level).map(|i| i + 1) else {
             say(format!(
-                "DELAY_RULES refuses '{row}': the judge answers at {}, never {level}",
+                "{key} refuses '{row}': the judge answers at {}, never {level}",
                 levels.join(" ")
             ));
             continue;
         };
         let top = ceil.get(kind).copied().unwrap_or(0);
         if rank <= top {
-            say(format!("DELAY_RULES refuses '{row}': {kind} has a row at {level} or above already (rows for one type go up the levels)"));
+            say(format!("{key} refuses '{row}': {kind} has a row at {level} or above already (rows for one type go up the levels)"));
             continue;
         }
         ceil.insert(kind, rank);
@@ -81,6 +165,7 @@ pub fn cells(
                     rule: kind.to_string(),
                     level: l.to_string(),
                     wait,
+                    grace: t.grace,
                 });
             }
         }
@@ -88,8 +173,10 @@ pub fn cells(
     out
 }
 
-/// The cells the judge answers now, read from agent-ask's settings; each refusal on stderr.
-pub fn live(env: &Env) -> Vec<Cell> {
+/// The cells the judge answers now, DELAY_RULES' then GRACE_RULES', read from agent-ask's
+/// settings; each refusal on stderr. The two never share a rule: a delay row refuses every human
+/// criterion (a hard stop) and a grace row takes only those.
+pub fn live(env: &Env) -> Live {
     let words = |k: &str| {
         env.ctx
             .s(k)
@@ -98,18 +185,27 @@ pub fn live(env: &Env) -> Vec<Cell> {
             .collect::<Vec<_>>()
     };
     let (levels, stops) = (words("JUDGE_LEVELS"), words("JUDGE_HARD_STOPS"));
+    let human = words("JUDGE_HUMAN_CRITERIA");
     let demoted: Vec<String> = std::fs::read_to_string(env.ctx.s("AGENT_ASK_DEMOTED"))
         .unwrap_or_default()
         .lines()
         .map(|l| l.split('\t').next().unwrap_or("").to_string())
         .collect();
-    cells(
-        &env.ctx.conf("DELAY_RULES", ""),
-        &levels.iter().map(String::as_str).collect::<Vec<_>>(),
-        &stops.iter().map(String::as_str).collect::<Vec<_>>(),
+    let (lv, st, hu) = (strs(&levels), strs(&stops), strs(&human));
+    let say = &mut |e| eprintln!("agent-ask: {e}");
+    let mut out = cells(&env.ctx.conf("DELAY_RULES", ""), &lv, &st, &demoted, say);
+    out.extend(grace_cells(
+        &env.ctx.conf("GRACE_RULES", ""),
+        &lv,
+        &hu,
         &demoted,
-        &mut |e| eprintln!("agent-ask: {e}"),
-    )
+        say,
+    ));
+    Live { cells: out, human }
+}
+
+fn strs(v: &[String]) -> Vec<&str> {
+    v.iter().map(String::as_str).collect()
 }
 
 /// The minutes `rule` waits at `level`; None when the judge does not answer it there.
@@ -120,25 +216,58 @@ pub fn delay_of(cells: &[Cell], rule: &str, level: &str) -> Option<i64> {
         .map(|c| c.wait)
 }
 
+/// Whether `rule` at `level` is a live cell of the kind the verdict needs (grace or delay).
+fn cell_is(cells: &[Cell], rule: &str, level: &str, grace: bool) -> bool {
+    cells
+        .iter()
+        .any(|c| c.rule == rule && c.level == level && c.grace == grace)
+}
+
 /// The answer the judge gives this ask when its rule is live. None on anything else: an
-/// approval, a human-only ask, a human or error call, a shadow rule, and an ask with a check,
-/// which its check passing answers (`check::settle`) or the human does, so it holds as a gate
-/// (ar-9091). The one place that decides.
-pub fn live_answer(cells: &[Cell], ask: &Ask) -> Option<String> {
+/// approval, a human-only ask, an error call, a shadow rule, and an ask with a check, which its
+/// check passing answers (`check::settle`) or the human does, so it holds as a gate (ar-9091). A
+/// human call is answered only by its grace (`grace_answer`). The one place that decides.
+pub fn live_answer(live: &Live, ask: &Ask) -> Option<String> {
     if ask.get("kind") == "approval" || ask.get("judge_human_only") == "true" || has_check(ask) {
         return None;
     }
     let judge = ask.get("judge");
+    if judge == "human" {
+        return grace_answer(live, ask);
+    }
     let ans = match judge {
         "take-recommend" => ask.get("recommend"),
         _ => judge.strip_prefix("answer:")?,
     };
     let rule = ask.get("judge_rule");
-    if ans.is_empty() || rule.is_empty() {
+    if ans.is_empty() || rule.is_empty() || !cell_is(live, rule, ask.get("judge_level"), false) {
         return None;
     }
-    delay_of(cells, rule, ask.get("judge_level"))?;
     Some(ans.to_string())
+}
+
+/// The grace answer to an ask the judge sent to the human: the asker's recommendation, when every
+/// human criterion it met (`judge_rule` and each in `judge_met`) has a grace cell at its level, the
+/// judge held no answer of its own back for the human floor, and the option recommended is no act
+/// only a person can do (ar-7895: an answer nobody acts on records "answered" while the work stalls).
+fn grace_answer(live: &Live, ask: &Ask) -> Option<String> {
+    let (rule, level, rec) = (
+        ask.get("judge_rule"),
+        ask.get("judge_level"),
+        ask.get("recommend"),
+    );
+    if rule.is_empty() || rec.is_empty() || !ask.get("judge_held_answer").is_empty() {
+        return None;
+    }
+    let met = ask.get("judge_met").split_whitespace();
+    let held = std::iter::once(rule).chain(met.filter(|m| live.human.iter().any(|h| h == m)));
+    if !held.into_iter().all(|c| cell_is(live, c, level, true)) {
+        return None;
+    }
+    if super::judge::person_option_note(ask, rec).is_some() {
+        return None;
+    }
+    Some(rec.to_string())
 }
 
 /// Whether a live answer goes out now. A wait of 0 does. Any other wait arms the ask and says no:
@@ -280,10 +409,18 @@ mod tests {
     #[test]
     fn the_live_answer_is_the_recommendation_or_the_judges_text_in_a_live_cell() {
         let (c, _) = read("t@repo=0", &[]);
-        let cells: Vec<Cell> = c
-            .into_iter()
-            .map(|(rule, level, wait)| Cell { rule, level, wait })
-            .collect();
+        let cells = Live {
+            cells: c
+                .into_iter()
+                .map(|(rule, level, wait)| Cell {
+                    rule,
+                    level,
+                    wait,
+                    grace: false,
+                })
+                .collect(),
+            human: Vec::new(),
+        };
         let ask = |s: &str| Ask::parse(s);
         let live = |s: &str| live_answer(&cells, &ask(s));
         assert_eq!(
@@ -312,6 +449,103 @@ mod tests {
         );
         assert_eq!(
             live("judge: take-recommend\njudge_rule: t\njudge_level: repo\nrecommend: a\ncheck: false\n"),
+            None
+        );
+    }
+
+    const HUMAN: &[&str] = &["knowledge", "external", "taste", "unclear-ask"];
+
+    fn grace(rules: &str) -> (Live, Vec<String>) {
+        let mut said = Vec::new();
+        let mut cells = cells("t@repo=0", LEVELS, &["external"], &[], &mut |e| {
+            said.push(e)
+        });
+        cells.extend(grace_cells(rules, LEVELS, HUMAN, &[], &mut |e| {
+            said.push(e)
+        }));
+        let human = HUMAN.iter().map(|s| s.to_string()).collect();
+        (Live { cells, human }, said)
+    }
+
+    #[test]
+    fn a_grace_row_names_a_human_criterion_other_than_external_with_a_wait() {
+        let (live, said) =
+            grace("knowledge@fleet=240 external@repo=5 t@repo=5 taste@self=0 taste@repo=60");
+        let g: Vec<_> = live
+            .iter()
+            .filter(|c| c.grace)
+            .map(|c| (c.rule.as_str(), c.level.as_str(), c.wait))
+            .collect();
+        assert_eq!(
+            g,
+            [
+                ("knowledge", "self", 240),
+                ("knowledge", "repo", 240),
+                ("knowledge", "fleet", 240),
+                ("taste", "self", 60),
+                ("taste", "repo", 60),
+            ]
+        );
+        assert_eq!(
+            said,
+            [
+                "GRACE_RULES refuses external: a human-only criterion is never graced",
+                "GRACE_RULES refuses t: a grace row names a human criterion, one of knowledge external taste unclear-ask",
+                "GRACE_RULES refuses 'taste@self=0': a grace of 0 would answer at post an ask the judge sent to the human",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_human_call_takes_the_recommendation_only_in_its_grace_cell() {
+        let (live, _) = grace("knowledge@fleet=240");
+        let ask = |extra: &str| {
+            Ask::parse(&format!(
+                "judge: human\njudge_rule: knowledge\njudge_met: knowledge reversible\njudge_level: repo\nrecommend: a\noptions: a|b\n{extra}"
+            ))
+        };
+        assert_eq!(live_answer(&live, &ask("")), Some("a".into()));
+        assert_eq!(delay_of(&live, "knowledge", "repo"), Some(240));
+        // no recommendation, a criterion met with no grace row, human-only, an approval, a check
+        for extra in [
+            "judge_human_only: true\n",
+            "kind: approval\n",
+            "check: true\n",
+            "judge_held_answer: a\n",
+        ] {
+            assert_eq!(live_answer(&live, &ask(extra)), None, "{extra}");
+        }
+        let other = |s: &str| live_answer(&live, &Ask::parse(s));
+        assert_eq!(
+            other("judge: human\njudge_rule: knowledge\njudge_level: repo\n"),
+            None
+        );
+        assert_eq!(
+            other("judge: human\njudge_rule: knowledge\njudge_met: knowledge unclear-ask reversible\njudge_level: repo\nrecommend: a\n"),
+            None
+        );
+        assert_eq!(
+            other("judge: human\njudge_rule: taste\njudge_level: repo\nrecommend: a\n"),
+            None
+        );
+        assert_eq!(
+            other("judge: human\njudge_rule: knowledge\njudge_level: critical\nrecommend: a\n"),
+            None
+        );
+        // a recommendation only a person can carry out (ar-7895)
+        assert_eq!(
+            other("judge: human\njudge_rule: knowledge\njudge_level: repo\nrecommend: a\noptions: a|b\noption_notes: you merge it by hand|leave it\n"),
+            None
+        );
+        // a grace cell never answers a take-recommend verdict, nor a delay cell a human one
+        assert_eq!(
+            other(
+                "judge: take-recommend\njudge_rule: knowledge\njudge_level: repo\nrecommend: a\n"
+            ),
+            None
+        );
+        assert_eq!(
+            other("judge: human\njudge_rule: t\njudge_level: repo\nrecommend: a\n"),
             None
         );
     }

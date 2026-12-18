@@ -108,7 +108,7 @@ pub fn rejudge(env: &Env, file: &Path, guard: Option<&str>) -> String {
 /// Whether the pending ask `a` carries a verdict the judge answers now with no wait, yet no one
 /// answered it: its post died between the verdict and the answer, or `agent-ask judge` wrote it
 /// (that verb only records). An armed ask is the armed pass's.
-fn left_live(cells: &[delay::Cell], a: &Ask) -> bool {
+fn left_live(cells: &delay::Live, a: &Ask) -> bool {
     a.get("status") == "pending"
         && a.get("assume_at").is_empty()
         && delay::live_answer(cells, a).is_some()
@@ -120,7 +120,7 @@ fn left_live(cells: &[delay::Cell], a: &Ask) -> bool {
 const LIVE_RETRIED: &str = "judge_live_retried";
 
 /// A left-live ask `rejudge_missed` has not tried yet.
-fn live_untried(cells: &[delay::Cell], a: &Ask) -> bool {
+fn live_untried(cells: &delay::Live, a: &Ask) -> bool {
     a.get(LIVE_RETRIED).is_empty() && left_live(cells, a)
 }
 
@@ -191,7 +191,7 @@ pub fn rejudge_missed(env: &Env) {
 /// ended. Its answer is typed into the asker's pane, so a session in a dialog (or one the bridge
 /// cannot read) keeps it for the next pass: false then, with nothing called. A call the guard ends, or
 /// one that writes no verdict, puts the verdict the ask kept back, so it never reads as a timeout at post.
-fn rejudge_live(env: &Env, cells: &[delay::Cell], file: &Path, a: &Ask, reason: &str) -> bool {
+fn rejudge_live(env: &Env, cells: &delay::Live, file: &Path, a: &Ask, reason: &str) -> bool {
     let id = a.get("id");
     if in_dialog_or_unknown(id, a.get("claude_session")) {
         return false;
@@ -1362,8 +1362,12 @@ mod tests {
             rule: "t".into(),
             level: level.into(),
             wait,
+            grace: false,
         };
-        let cells = [cell("repo", 0), cell("fleet", 30)];
+        let cells = delay::Live {
+            cells: vec![cell("repo", 0), cell("fleet", 30)],
+            human: Vec::new(),
+        };
         let ask = |extra: &str| {
             Ask::parse(&format!(
                 "status: pending\njudge: take-recommend\njudge_rule: t\njudge_level: repo\nrecommend: a\n{extra}"

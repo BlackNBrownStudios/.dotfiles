@@ -178,7 +178,7 @@ pub fn judge_line(a: &Ask) -> String {
         )
     });
     let mut what = match j {
-        "human" => "deferred".to_string(),
+        "human" => assumes.map_or("deferred".into(), |a| format!("deferred, {a}")),
         "take-recommend" if live => "answered".into(),
         "take-recommend" => {
             assumes.unwrap_or_else(|| "would take the recommendation, type not proven".into())

@@ -724,7 +724,7 @@ fn person_act(text: &str) -> bool {
 /// label, a sentence that names one, or an option's meaning; each option it names is read by its
 /// `option_notes` meaning (its label with none), and any choice that is not exactly a label or a
 /// meaning is read as it stands too, so a sentence that names a short label ("a") is still read.
-fn person_option_note(ask: &Ask, choice: &str) -> Option<String> {
+pub(crate) fn person_option_note(ask: &Ask, choice: &str) -> Option<String> {
     if choice.is_empty() {
         return None;
     }
