@@ -11,10 +11,10 @@ use crate::fmt::Palette;
 fn state(r: &QueueRow, p: Palette) -> Cell {
     let i = r.item;
     match i.state {
-        State::Waiting => cell("needs you", p.warn()),
         State::Running | State::Review if r.stuck() => cell(r.state_word(), p.warn()),
         State::Running => cell("running", p.good()),
         State::Review => r.state_word().into(),
+        State::Queued if r.needs() => cell("needs you", p.warn()),
         State::Queued => "ready".into(),
         State::Done => {
             let st = i.status.clone().unwrap_or_else(|| "done".into());

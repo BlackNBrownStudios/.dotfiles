@@ -14,7 +14,7 @@ setup() {
   unset AGENT_STORE_DIR AGENT_STORE_HOOK AGENT_QUEUE_ITEM
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/store-sync"
   chmod +x "$SANDBOX/bin/store-sync"
-  mkdir -p "$AGENT_QUEUE_DIR"/{queued,running,waiting,review,done}
+  mkdir -p "$AGENT_QUEUE_DIR"/{queued,running,review,done}
   PLAN="$SANDBOX/ucp.md"
 }
 

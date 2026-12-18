@@ -16,7 +16,7 @@ setup() {
   unset AGENT_STORE_DIR AGENT_STORE_HOOK
   printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/store-sync"
   chmod +x "$SANDBOX/bin/store-sync"
-  mkdir -p "$AGENT_QUEUE_DIR"/{queued,running,waiting,review,done}
+  mkdir -p "$AGENT_QUEUE_DIR"/{queued,running,review,done}
   PLAN="$SANDBOX/mp.md"
   plan '- [ ] P4: wire the inbox (after P3; needs the return path P3 adds)' '- [ ] P5: docs (after P3; needs the return path P3 adds)'
   item queued mp-p3 3 'P3: the return path' ''

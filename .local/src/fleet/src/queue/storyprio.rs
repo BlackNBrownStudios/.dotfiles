@@ -73,7 +73,7 @@ fn worked_rows(dir: &Path, states: &[&str]) -> Vec<String> {
     let mut keys: Vec<String> = Vec::new();
     for st in states
         .iter()
-        .filter(|s| matches!(**s, "queued" | "running" | "waiting" | "review"))
+        .filter(|s| matches!(**s, "queued" | "running" | "review"))
     {
         for f in store::items_in(&dir.join(st)) {
             let Ok(text) = std::fs::read(&f) else {

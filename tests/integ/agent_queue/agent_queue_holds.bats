@@ -39,7 +39,7 @@ load 'common'
   "$AQ" move first running
   run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"second\") | .hold'"
   assert_output "after first"
-  "$AQ" move first waiting
+  "$AQ" move first review
   run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"second\") | .hold'"
   assert_output "after first"
   # It finishes ok again: now the hold lifts.
@@ -83,14 +83,14 @@ load 'common'
   run "$AQ" move second running
   assert_success
   assert_output "second: queued -> running"
-  # A tag gate holds a start the same way, and a resume from waiting reads no gate.
+  # A tag gate holds a start the same way, and a resume from review reads no gate.
   legacy clock "tags: at:13:00" --project game "c"
   run "$AQ" move clock running
   assert_failure
   assert_output --partial "clock waits on at:13:00, so it cannot start"
   AGENT_QUEUE_NOW=13:00 run "$AQ" move clock running
   assert_success
-  "$AQ" move clock waiting
+  "$AQ" move clock review
   "$AQ" set clock "tags=at:23:00"
   run "$AQ" move clock running
   assert_success

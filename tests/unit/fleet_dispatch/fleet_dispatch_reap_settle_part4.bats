@@ -5,12 +5,11 @@
 load 'common'
 
 
-# Confirmed gone stays gone: settle_item leaves an item whose PR is open waiting, and it must not
+# Confirmed gone stays gone: settle_item leaves an item whose PR is open parked in review, and it must not
 # re-enter the mark-then-confirm cycle, logging a fresh miss and settling half as often.
 @test "reap keeps a confirmed miss for an item it parks in review on its open PR" {
   pr_item OPEN
-  agent-queue move fix-crash waiting >/dev/null
-  sed -i 's/^agent: claude$/agent: claude\nsessions: old-1/' "$AGENT_QUEUE_DIR"/waiting/*-fix-crash.md
+  sed -i 's/^agent: claude$/agent: claude\nsessions: old-1/' "$AGENT_QUEUE_DIR"/running/*-fix-crash.md
   printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
   stub agent-panel 'echo "{\"target\":\"lab/game-agent-1:1\",\"status\":\"busy\",\"session_id\":\"new-1\"}"'
   stub agent-ask 'exit 0'
@@ -194,7 +193,7 @@ load 'common'
 
 
 # The exit that held about 20 of razer's 36 dotfiles trees (ar-9532): a run's session died mid-work, reap
-# settled its item and left the tree. Reap archives it once the item is out of running and waiting.
+# settled its item and left the tree. Reap archives it once the item is out of running.
 @test "reap archives a gone run's tree once its item leaves running, and keeps the note settle wrote" {
   project game beta "$SANDBOX/repos/game"
   started_item fix-crash lab:game-agent-1

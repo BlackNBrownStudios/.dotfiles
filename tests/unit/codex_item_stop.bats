@@ -48,7 +48,7 @@ stop() { run bash "$SUBJECT" <<<"{\"hook_event_name\": \"Stop\", \"session_id\":
 }
 
 @test "every other Stop goes through: a closed, parked or PR'd item, another thread, no item, an unreadable queue" {
-  for j in '{"state": "done", "sessions": "th-1"}' '{"state": "waiting", "sessions": "th-1"}' \
+  for j in '{"state": "done", "sessions": "th-1"}' '{"state": "queued", "sessions": "th-1"}' \
            '{"state": "running", "pr": "o/r#4", "sessions": "th-1"}'; do
     item "$j"; stop; assert_success; assert_output ''
   done

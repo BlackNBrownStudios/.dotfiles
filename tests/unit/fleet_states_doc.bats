@@ -551,7 +551,7 @@ PY
 @test "negative controls for the row-id, item-active, size-tag and priority rows: a fresh copy of each is found" {
   local t="$BATS_TEST_TMPDIR"
   printf '%s\n' "  id=\"\$(grep -o 'id:[a-z0-9]*-[0-9]*' <<<\"\$out\")\"" > "$t/marker"
-  printf '%s\n' "  jq 'select(.state == \"running\" or .state == \"review\" or .state == \"waiting\")'" > "$t/active"
+  printf '%s\n' "  jq 'select(.state == \"queued\" or .state == \"running\" or .state == \"review\")'" > "$t/active"
   printf '%s\n' '  [[ "$text" == *"#size/"* ]] || text+=" #size/s"' > "$t/size"
   printf '%s\n' '  case "$p" in urgent) echo 0 ;; high) echo 1 ;; low) echo 3 ;; esac' > "$t/prio"
   run check_owner_copies "$DOC" "$t/marker" "$t/active" "$t/size" "$t/prio"

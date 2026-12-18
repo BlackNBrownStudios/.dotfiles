@@ -11,7 +11,7 @@ pub struct FixOwner<'a> {
     pub fix: Option<&'a Red>,
     /// `<slug> <outcome>` of that row, else `-`.
     pub owner: String,
-    /// The tmux session (else the slug) working a fix in hand that is not waiting and is due
+    /// The tmux session (else the slug) working a fix in hand that is not in review and is due
     /// no later than now; empty otherwise.
     pub fixer: String,
     /// `fixing` (a fix in hand or one that needs merging), `queued`, `unfixed` (a fix row whose
@@ -20,7 +20,7 @@ pub struct FixOwner<'a> {
 }
 
 /// The owner of a red from the open fix rows `filed` picks out: the one in hand (queued or
-/// fixing), else the first (open rows are worst first). A fix in hand that is not waiting and has
+/// fixing), else the first (open rows are worst first). A fix in hand that is not in review and has
 /// a `due` not past at `now` sets `fixer`; no `due` (too few merged fixes to judge by) is not
 /// on time. A `needs merge` fix is not in hand: its session ended with the PR open, so someone
 /// has to land it.
@@ -36,11 +36,8 @@ pub fn fix_owner<'a>(fixes: &'a [Red], filed: impl Fn(&Red) -> bool, now: i64) -
             ..FixOwner::default()
         };
     };
-    // A waiting item waits on an ask or another item and one in review on a merge: either may
-    // be waiting on the human.
-    let on_time = in_hand(r)
-        && !matches!(r.state.as_str(), "waiting" | "review")
-        && r.due.is_some_and(|d| now <= d);
+    // An item in review waits on a merge, which may be waiting on the human.
+    let on_time = in_hand(r) && r.state != "review" && r.due.is_some_and(|d| now <= d);
     FixOwner {
         fix,
         owner: format!("{} {}", r.slug, r.result),
@@ -91,14 +88,14 @@ mod tests {
     }
 
     #[test]
-    fn fixing_by_needs_a_fix_in_hand_on_time_and_not_waiting() {
+    fn fixing_by_needs_a_fix_in_hand_on_time_and_not_in_review() {
         let mut r = red("s", "k", "fixing");
         r.due = Some(100);
         r.session = Some("lab:dotfiles-agent-9".into());
         let by = |r: &Red, now| fix_owner(std::slice::from_ref(r), |_| true, now).fixer;
         assert_eq!(by(&r, 100), crate::home::tmux_name("lab:dotfiles-agent-9"));
         assert_eq!(by(&r, 101), "");
-        r.state = "waiting".into();
+        r.state = "review".into();
         assert_eq!(by(&r, 50), "");
     }
 }

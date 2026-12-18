@@ -23,7 +23,7 @@ pub(crate) fn pipe(ratio: f64) -> Pipeline {
         ("promote", 0, 1.0, 0.1),
         ("queued", 3, 1.0, 0.1),
         ("dispatch", 21, 1.0, 0.1),
-        ("waiting", 2, 540.0, ratio),
+        ("running", 1, 540.0, ratio),
     ])
 }
 
@@ -36,12 +36,15 @@ pub(crate) fn queue() -> Queue {
     // A `hold` line from an older agent-queue rides in `extra` and splits nothing.
     let mut old_hold = item("c", State::Queued);
     old_hold.extra.insert("hold".into(), "after b".into());
+    // Held on an ask: queued, the human's answer due.
+    let mut asked = item("d", State::Queued);
+    asked.tags = "ask:a1".into();
     Queue {
         items: vec![
             item("a", State::Running),
             item("b", State::Queued),
             old_hold,
-            item("d", State::Waiting),
+            asked,
             item("e", State::Review),
         ],
         stats: Some(Stats {
@@ -163,14 +166,14 @@ fn six_states_and_four_links_in_flow_order_each_with_its_count() {
         ]
     );
     assert_eq!(r.order, walk, "the JSON carries the drawing order");
-    assert_eq!(r.nodes.len(), 6, "waiting is running's part, not a state");
+    assert_eq!(r.nodes.len(), 6);
     let counts: Vec<_> = r.nodes.iter().map(|n| n.count.as_deref()).collect();
     assert_eq!(
         counts,
         [
             Some("4"),
             Some("312"),
-            Some("2"),
+            Some("3"),
             Some("1"),
             Some("1"),
             Some("1")
@@ -209,14 +212,8 @@ fn each_state_opens_its_table_and_each_link_joins_two_states() {
             Some(("flow", "state"))
         ]
     );
-    let running = node_at(&r, "running");
-    assert_eq!(subs(running), ["1 waiting"]);
-    // The waiting part opens the running table's WAITING filter, never Home.
-    let to = running.subs[0].to.expect("waiting opens somewhere");
-    assert_eq!(
-        (to.tab, to.state, to.section, to.only),
-        ("flow", "running", "state", "waiting")
-    );
+    // An item an ask holds is up next, so running says no part of its own.
+    assert!(node_at(&r, "running").subs.is_empty());
     let paths: Vec<_> = r
         .links
         .iter()
@@ -391,8 +388,8 @@ fn a_loop_sits_on_the_state_it_leaves_only() {
         ),
         ("loop", Some(64), "running -> up next", Some("queued"))
     );
-    // The wait for the human leaves running, its parent; an exit from `want` sits on the inbox.
-    assert_eq!(on("resume"), ["running"]);
+    // An ask leaves the first state it names; an exit from `want` sits on the inbox.
+    assert_eq!(on("ask"), ["running"]);
     assert_eq!(on("refused"), ["inbox"]);
     let cancelled = r
         .nodes
@@ -401,11 +398,7 @@ fn a_loop_sits_on_the_state_it_leaves_only() {
         .find(|m| m.id == "cancelled");
     assert_eq!(
         cancelled.map(|m| (m.kind, m.path.as_str(), m.to.clone())),
-        Some((
-            "exit",
-            "leaves from up next or running or on a PR or waiting",
-            None
-        ))
+        Some(("exit", "leaves from up next or running or on a PR", None))
     );
     let all: usize = r.nodes.iter().map(|n| n.moves.len()).sum();
     let reg = agent_core::stages::fixture();
@@ -696,7 +689,7 @@ fn unread_holds_hold_every_link_and_an_unread_registry_says_why() {
     reg.states.iter_mut().for_each(|s| s.chip.clear());
     let bare = Stages::of(Ok(reg), &Holds::default());
     let r = build(Some(&queue()), None, &bare);
-    assert_eq!(r.nodes.len(), 7);
+    assert_eq!(r.nodes.len(), 6);
     assert_eq!(
         r.stages_error.as_ref().map(|s| s.full()),
         Some("no state in flow.json has a chip")
@@ -737,15 +730,6 @@ fn a_verdict_line_or_a_bound_is_said_on_its_entry_never_as_the_head() {
     });
     let r = build(Some(&q), Some(p), &stages());
     assert_eq!(r.head.map(|h| h.key), Some("review".into()));
-}
-
-#[test]
-fn waiting_past_its_bound_is_a_hot_part_of_running_and_no_head() {
-    let r = build(Some(&queue()), Some(pipe(2.25)), &stages());
-    let running = node_at(&r, "running");
-    assert_eq!(subs(running), ["1 waiting"]);
-    assert!(running.subs[0].hot);
-    assert_eq!(r.head, None);
 }
 
 #[test]
@@ -888,8 +872,19 @@ fn a_problem_says_when_what_and_why_and_only_an_item_opens() {
 
 #[test]
 fn a_parts_problems_are_its_parents() {
+    // A registry that gives `review` no chip makes it a part of the main state before it.
+    let mut reg = agent_core::stages::fixture();
+    reg.states
+        .iter_mut()
+        .filter(|s| s.id == "review")
+        .for_each(|s| s.chip.clear());
+    let parted = Stages::of(Ok(reg), &Holds::default());
     let mut p = pipe(0.5);
-    let w = p.steps.iter_mut().find(|s| s.stage == "waiting").unwrap();
+    p.steps.push(Step {
+        stage: "review".into(),
+        ..Step::default()
+    });
+    let w = p.steps.iter_mut().find(|s| s.stage == "review").unwrap();
     w.problems_n = Some(2);
     w.problems.push(Problem {
         ts: "2026-11-09T01:16:00-08:00".into(),
@@ -898,9 +893,10 @@ fn a_parts_problems_are_its_parents() {
         why: Shown::note("asked twice"),
         n: 1,
     });
-    let r = build(Some(&queue()), Some(p), &stages());
+    let r = build(Some(&queue()), Some(p), &parted);
     let running = node_at(&r, "running");
     assert_eq!(running.problems_n, 2);
+    assert_eq!(subs(running), ["1 on a PR"]);
     assert_eq!(running.problems[0].queue_item.as_deref(), Some("ucp-9"));
 }
 
@@ -919,7 +915,7 @@ fn negative_control_nothing_read_is_dash_never_zero() {
     let bad = Rail::build(Some(&queue()), Some(&Err("broken".into())), &stages(), now);
     assert_eq!(bad.error.as_ref().map(|s| s.full()), Some("broken"));
     assert_eq!(node_at(&bad, "inbox").count, None);
-    assert_eq!(node_at(&bad, "queued").count.as_deref(), Some("2"));
+    assert_eq!(node_at(&bad, "queued").count.as_deref(), Some("3"));
     assert!(Rail::build(None, Some(&Ok(None)), &stages(), now).absent);
 }
 
@@ -934,7 +930,7 @@ fn a_queue_that_could_not_be_listed_reads_dash_never_zero() {
         assert_eq!(node_at(&r, key).count, None, "{key}");
     }
     assert!(node_at(&r, "running").subs.is_empty());
-    // The control: the same empty queue, read, is a real zero, and no `0 waiting` is said.
+    // The control: the same empty queue, read, is a real zero, and no `0 stuck` is said.
     let read = build(Some(&Queue::default()), None, &stages());
     assert_eq!(node_at(&read, "running").count.as_deref(), Some("0"));
     assert!(node_at(&read, "running").subs.is_empty());
@@ -988,7 +984,7 @@ fn up_next_says_its_ready_part_and_running_its_stuck_part() {
         .unwrap()
         .timestamp();
     let at_rest = Rail::build(Some(&q), None, &stages(), now);
-    assert_eq!(subs(node_at(&at_rest, "running")), ["1 waiting"]);
+    assert!(node_at(&at_rest, "running").subs.is_empty());
     q.sessions = Some(std::collections::HashMap::from([(
         "a".to_string(),
         crate::queue::Health {
@@ -999,7 +995,7 @@ fn up_next_says_its_ready_part_and_running_its_stuck_part() {
     let r = Rail::build(Some(&q), None, &stages(), now);
     assert_eq!(subs(node_at(&r, "queued")), ["1 ready"]);
     let running = node_at(&r, "running");
-    assert_eq!(subs(running), ["1 stuck", "1 waiting"]);
+    assert_eq!(subs(running), ["1 stuck"]);
     assert!(running.subs[0].hot);
     // NEGATIVE CONTROL: a queue with no stats has no ready part to say.
     let r = build(Some(&queue()), None, &stages());
@@ -1028,7 +1024,7 @@ fn each_verdict_line_rides_its_node_or_link() {
                 "1 shepherd due line(s) unhandled",
                 "running",
             ),
-            line(crate::home::Level::Warn, "2 asks unanswered", "waiting"),
+            line(crate::home::Level::Warn, "2 asks unanswered", "queued"),
         ],
         ..Verdict::default()
     });
@@ -1038,8 +1034,9 @@ fn each_verdict_line_rides_its_node_or_link() {
     assert_eq!(said(&link_at(&r, "dispatch").said), ["Dispatch slow 10m."]);
     assert_eq!(
         said(&node_at(&r, "running").said),
-        ["1 shepherd due line(s) unhandled.", "2 asks unanswered."]
+        ["1 shepherd due line(s) unhandled."]
     );
+    assert_eq!(said(&node_at(&r, "queued").said), ["2 asks unanswered."]);
     assert_eq!(
         link_at(&r, "dispatch").said[0].to,
         crate::queue_verdict::UP_NEXT
@@ -1291,7 +1288,7 @@ fn intake_says_nothing_about_a_daily_cap() {
 }
 
 /// The rail's count of each state but done is the row count of the list that state opens: the
-/// task list under the stage's preset (`tasks::preset`), with the waiting part said under running.
+/// task list under the stage's preset (`tasks::preset`).
 /// Two agent backlog rows, a human one, one closed today and an item in each live queue state.
 fn listed_tasks(today: &str) -> (Vec<crate::tasks::Row>, Vec<Item>) {
     use crate::tasks::{self, Feed, Row, Sources};
@@ -1322,7 +1319,6 @@ fn listed_tasks(today: &str) -> (Vec<crate::tasks::Row>, Vec<Item>) {
     let items = [
         item("q", State::Queued),
         item("r", State::Running),
-        item("w", State::Waiting),
         item("v", State::Review),
     ];
     let rows = tasks::all(&Sources {
@@ -1372,13 +1368,6 @@ fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figur
     // The control: with the queue unread, done says it does not know, never the list's 217.
     let unread = Rail::build_counted(None, None, &stages(), 0, Some(&counts));
     assert_eq!(node_at(&unread, "done").count, None);
-    let running = rail.nodes.iter().find(|n| n.key == "running").unwrap();
-    let waiting = format!("{} waiting", listed("waiting"));
-    assert!(
-        running.subs.iter().any(|s| s.text.full() == waiting),
-        "{:?}",
-        running.subs
-    );
 }
 
 #[test]

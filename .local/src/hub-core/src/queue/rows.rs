@@ -158,13 +158,20 @@ impl QueueRow<'_> {
         if self.item.cancelled() {
             return "cancelled";
         }
+        if self.needs() {
+            return "needs";
+        }
         match self.item.state {
-            State::Waiting => "needs",
             State::Running => "running",
             State::Review => "on a PR",
             State::Queued => "ready",
             State::Done => "done",
         }
+    }
+
+    /// A queued item held on an ask (`ask:<id>` tag): the human's answer, not a slot, starts it.
+    pub fn needs(&self) -> bool {
+        self.item.waits_on() == Some(Wait::Ask)
     }
 
     /// True when the state cell names something stuck, which the table draws amber and sorts
@@ -192,8 +199,10 @@ impl QueueRow<'_> {
 
     /// Where the row sits in the table's own order.
     fn rank(&self) -> u8 {
+        if self.needs() {
+            return 0;
+        }
         match self.item.state {
-            State::Waiting => 0,
             State::Running => 1,
             State::Review => 2,
             State::Queued => 3,
@@ -212,7 +221,7 @@ impl QueueRow<'_> {
     fn within_state(&self, o: &QueueRow<'_>) -> std::cmp::Ordering {
         use std::cmp::Ordering::Equal;
         match self.item.state {
-            State::Waiting | State::Review => o.timing.in_state.cmp(&self.timing.in_state),
+            State::Review => o.timing.in_state.cmp(&self.timing.in_state),
             State::Running => o.timing.run.cmp(&self.timing.run),
             State::Done => {
                 // Newest finish first; a stamp that does not parse sorts last.
@@ -353,10 +362,10 @@ impl crate::table::Row for QueueRow<'_> {
     fn in_state(&self, s: &str) -> bool {
         let i = self.item;
         match s {
-            "needs you" => i.state == State::Waiting,
+            "needs you" => self.needs(),
             "running" => i.state == State::Running,
             "on a PR" => i.state == State::Review,
-            "ready" => i.state == State::Queued,
+            "ready" => i.state == State::Queued && !self.needs(),
             "stuck" => matches!(i.state, State::Running | State::Review) && self.stuck(),
             "done" => i.state == State::Done && self.today,
             "cancelled" => i.cancelled(),

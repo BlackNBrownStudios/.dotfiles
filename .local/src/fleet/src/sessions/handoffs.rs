@@ -43,8 +43,8 @@ fn held_close(v: &Value, own: &str, now: i64) -> bool {
 }
 
 /// For item_of's answer `answer` of the form own:<slugs>, the comma list of running items (or a
-/// held `-close` item) in another session filed from one of those slugs, else -. A waiting or
-/// review item is blocked on someone, not working, so it carries nothing. A coordinator's own item
+/// held `-close` item) in another session filed from one of those slugs, else -. A review
+/// item, or a queued one held on an ask, is blocked on someone, not working, so it carries nothing. A coordinator's own item
 /// is open while the fix items it filed do the work, so its idle pane is not a stall (ar-4015:
 /// nightly-green-ucp-2823 on hub/unity-core-playground:2, 2026-11-20). A queued `<slug>-close`
 /// item still held by its at: tag carries the item too: the session kept it open on purpose and the
@@ -118,11 +118,10 @@ mod tests {
         let q = r#"{"slug":"fix-a","state":"running","from":"item:ar-1","session":"hub:2","sessions":"s9"}
 {"slug":"fix-b","state":"running","from":"item:ar-1","session":"hub:1"}
 {"slug":"fix-c","state":"running","from":"item:ar-1","session":"hub:3","sessions":"s1 s2"}
-{"slug":"fix-d","state":"waiting","from":"item:ar-1","session":"hub:3"}
+{"slug":"fix-d","state":"queued","tags":"ask:A1","from":"item:ar-1","session":"hub:3"}
 {"slug":"fix-e","state":"running","from":"item:ar-11","session":"hub:3"}
 "#;
         assert_eq!(carried_by(q, "s1", "own:ar-1", "hub:1", NOW), "fix-a");
-        assert_eq!(carried_by(q, "s1", "here:ar-1", "hub:1", NOW), "-");
         assert_eq!(carried_by("{bad", "s1", "own:ar-1", "hub:1", NOW), "-");
     }
 

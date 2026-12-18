@@ -91,7 +91,7 @@ judge_work() {
        | select(length > 0)
        | "Row \($i + 1):\n" + (map("- \(.slug) (\(if .state == "done" then "landed" else .state end)\(if (.pr // "") != "" then ", " + .pr else "" end)): \(.title)") | join("\n"))]
     | select(length > 0)
-    | "\n\n## Queue items near each row (queued, running, waiting, in review, or landed in the last \($days) days)\n\n" + join("\n\n")' <<<"$items" ||
+    | "\n\n## Queue items near each row (queued, running, in review, or landed in the last \($days) days)\n\n" + join("\n\n")' <<<"$items" ||
     { say "judge: could not match the rows to the queue, so no row is shown the work near it"; return 0; }
 }
 

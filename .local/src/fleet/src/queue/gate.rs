@@ -348,12 +348,12 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// ROW_LIVE: the slugs of the running, waiting and review items working each row, in that order.
+    /// ROW_LIVE: the slugs of the running and review items working each row, in that order.
     fn live_items(&mut self) -> &HashMap<String, Vec<String>> {
         let dir = &self.w.dir;
         self.live.get_or_insert_with(|| {
             let mut m: HashMap<String, Vec<String>> = HashMap::new();
-            for d in ["running", "waiting", "review"] {
+            for d in ["running", "review"] {
                 for f in store::items_in(&dir.join(d)) {
                     let f = f.display().to_string();
                     let (slug, row) = (hold::head(&f, "slug"), hold::item_row(&f));

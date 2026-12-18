@@ -708,18 +708,18 @@ held_slot() {
   assert_success
 }
 
-@test "a waiting item claims its tree, a bare or padded session name included" {
+@test "a running item claims its tree, a bare or padded session name included" {
   make_repo
   git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-1" origin/main
   git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-2" origin/main
-  queue_item waiting parked repo-agent-1
-  queue_item waiting padded $'hub:repo-agent-2 \r'
+  queue_item running parked repo-agent-1
+  queue_item running padded $'hub:repo-agent-2 \r'
   run wt_occupied_reason "$WT_ROOT/repo-agent-1"
   assert_failure
-  assert_output 'queue item parked (waiting) names its session'
+  assert_output 'queue item parked (running) names its session'
   run wt_occupied_reason "$WT_ROOT/repo-agent-2"
   assert_failure
-  assert_output 'queue item padded (waiting) names its session'
+  assert_output 'queue item padded (running) names its session'
 }
 
 @test "a review item frees its tree: gc reaps it once its session is gone" {
@@ -743,7 +743,7 @@ held_slot() {
   git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-agent-3" origin/main
   queue_item running far lab:repo-agent-1 task far-host
   queue_item running near lab:repo-agent-2 task "$WT_HOST"
-  queue_item waiting padded lab:repo-agent-3 task "$WT_HOST"$' \r'
+  queue_item running padded lab:repo-agent-3 task "$WT_HOST"$' \r'
   run wt_occupied_reason "$WT_ROOT/repo-agent-1"
   assert_success
   run wt_occupied_reason "$WT_ROOT/repo-agent-2"
@@ -751,12 +751,12 @@ held_slot() {
   assert_output 'queue item near (running) names its session'
   run wt_occupied_reason "$WT_ROOT/repo-agent-3"
   assert_failure
-  assert_output 'queue item padded (waiting) names its session'
+  assert_output 'queue item padded (running) names its session'
   # The same name on this host as well as another: this host's item still claims it.
-  queue_item waiting here-too lab:repo-agent-1 task "$WT_HOST"
+  queue_item running here-too lab:repo-agent-1 task "$WT_HOST"
   run wt_occupied_reason "$WT_ROOT/repo-agent-1"
   assert_failure
-  assert_output 'queue item here-too (waiting) names its session'
+  assert_output 'queue item here-too (running) names its session'
 }
 
 @test "with all 99 slots held, the ones only another host's items name are freed for new and gc (ar-9173)" {

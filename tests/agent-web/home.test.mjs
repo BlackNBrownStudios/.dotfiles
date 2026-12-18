@@ -197,14 +197,13 @@ test("the opened record says what the row holds and how long it waited, exactly"
   assert.doesNotMatch(html, /stopped:fleet-dispatch<\/span>/);
 });
 
-test("a need whose session is gone has no Open button; a waiting queue item opens the queue", () => {
-  const needs = [
-    { kind: "session", need: "turn", project: "p", text: "Stalled", id: "lab/x:1", target: "lab/x:1" },
-    { kind: "queue", need: "blocked", project: "p", text: "Review the PR", id: "fix-it" },
-  ];
-  const html = draw(home({ needs }), [], ["session:lab/x:1", "queue:fix-it"]);
+test("a need whose session is gone has no Open button, and no queue item is a need of its own", () => {
+  const needs = [{ kind: "session", need: "turn", project: "p", text: "Stalled", id: "lab/x:1", target: "lab/x:1" }];
+  const html = draw(home({ needs }), [], ["session:lab/x:1"]);
   assert.doesNotMatch(html, /data-open/);
-  assert.match(html, /need k-turn.*need k-blocked.*<span class="nkind">Blocked<\/span>.*data-tab="flow">Open the queue/s);
+  assert.match(html, /need k-turn/);
+  // NEGATIVE CONTROL: a row of a kind Home no longer sends draws no Open-the-queue button.
+  assert.doesNotMatch(draw(home({ needs: [{ kind: "queue", need: "blocked", project: "p", text: "Review the PR", id: "fix-it" }] }), [], ["queue:fix-it"]), /Open the queue/);
 });
 
 // What the page does with an event on its board.

@@ -464,8 +464,8 @@ mod tests {
     }
 
     #[test]
-    fn a_waiting_or_review_item_still_has_its_origin() {
-        for state in ["waiting", "review"] {
+    fn a_queued_or_review_item_still_has_its_origin() {
+        for state in ["queued", "review"] {
             let f = Fx::new(state);
             f.add(
                 5,

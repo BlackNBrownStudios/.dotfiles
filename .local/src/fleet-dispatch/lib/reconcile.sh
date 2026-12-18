@@ -965,12 +965,12 @@ epic_verify_task() {
   echo "Only when no artifact can prove it (a look, a feel, a play only the human can judge) post one agent-ask naming what to try and what counts as yes, and once they answer yes close the epic with --proof \"human: <their words>\"."
 }
 
-# reap_archive <slug> <server> <tmux session> <host> <item json> -- <host> is the item's (empty: this machine); once settle_item has moved the item out of running and
-# waiting (into review, requeued, closed, or back on its row), the gone run's worktree is archived on its host with `wt archive`,
+# reap_archive <slug> <server> <tmux session> <host> <item json> -- <host> is the item's (empty: this machine); once settle_item has moved the item out of running
+# (into review, requeued, closed, or back on its row), the gone run's worktree is archived on its host with `wt archive`,
 # which keeps a landed, occupied or submodule-holding tree and removes one only after its bundle verifies; the journal
 # names the bundle. The note is left as settle_item wrote it: epics and the requeue guards match its head.
 # A dispatched session is named after its wt slot (`<repo>-agent-<n>`); any other name has no tree, and a slot
-# another open item now names (recycled) is that item's. Running and waiting keep the tree: restore and ask-resume
+# another open item now names (recycled) is that item's. A running item keeps the tree: restore and ask-resume
 # reopen the run in it. A review item's PR head is pushed and its lander works in `gh pr checkout`, so its tree goes
 # too, tried once per run: reap settles a review item every pass, and each try is an ssh and a fetch
 # ($DIR/archived/<slug>@<session>@<started>, pruned by reap_sweep). The mark is written once wt has answered (archived,
@@ -982,7 +982,7 @@ reap_archive() {
   local slug=$1 sess=$3 host=$4 out rc mark=''
   [[ "$sess" =~ -agent-[0-9]+$ ]] || return 0
   case $(item_state "$slug" "$5") in
-  running | waiting) return 0 ;;
+  running) return 0 ;;
   review)
     mark="$DIR/archived/${slug//\//_}@${host:+$host:}$sess@$(jq -r '.started // "" | gsub("[^0-9A-Za-z]"; "")' <<<"$5" 2>/dev/null)"
     [ ! -e "$mark" ] || return 0 ;;

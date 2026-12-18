@@ -840,7 +840,7 @@ alerts_readable() {
   if [ "$s" = OK ] || { [ "$s" = TRIP ] && [ -n "$(triage_alerts)" ]; }; then echo 1; else echo 0; fi
 }
 
-# row_in_hand <items json> <raw row> -> rc 0 when a live queue item (queued, running, waiting, review)
+# row_in_hand <items json> <raw row> -> rc 0 when a live queue item (queued, running, review)
 # holds the row its id names, when the row names no id, or when the items cannot be read. A `[/]` row
 # held by none is orphaned: its item closed (ok with no PR, cancelled) and nothing works it, so triage
 # treats it as a todo row (ar-4415, ar-4654: six such rows sat open on watches that read OK).

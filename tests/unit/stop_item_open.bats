@@ -71,9 +71,9 @@ passes() {
   grep -qxF "agent-queue show item-1 --json --sid $S" "$CALLS"
 }
 
-@test "an item done, in review or waiting passes" {
+@test "an item done, in review or queued passes" {
   local st
-  for st in done review waiting queued; do
+  for st in done review queued; do
     ITEM_STATE=$st run bash "$CHECK" <<<"$(stop_payload)"
     passes
   done
@@ -185,7 +185,7 @@ real_queue() {
   export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
   export AGENT_QUEUE_DIR="$HOME/.agent/queue" AGENT_QUEUE_START=0 AGENT_QUEUE_BIN="$SANDBOX/bin/agent-queue" PATH="$SANDBOX/bin:$PATH"
   unset AGENT_STORE_DIR AGENT_STORE_HOOK AGENT_QUEUE_SID
-  mkdir -p "$AGENT_QUEUE_DIR"/{queued,running,waiting,review,done/2026-12-11}
+  mkdir -p "$AGENT_QUEUE_DIR"/{queued,running,review,done/2026-12-11}
   printf 'slug: item-1\nproject: game\nmode: oneshot\npriority: high\nfrom: board:agent-runtime:ar-1\nagent: claude\nqueued: 2026-12-11T04:59:59Z\nsessions: old-sid\nsession: lab:game-agent-1\nstatus: ok\nfinished: 2026-12-11T10:00:00Z\n---\nfix the menu\n' \
     > "$AGENT_QUEUE_DIR/done/2026-12-11/20261211-045959-item-1.md"
   printf '#!/usr/bin/env bash\necho "store-sync $*" >> "%s"\n' "$CALLS" > "$SANDBOX/bin/store-sync"

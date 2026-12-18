@@ -33,7 +33,7 @@ gate_store() {
 }
 
 # after_status <slug> -> sets AST to what an `after:` waits on: empty while the slug has a live item
-# (queued, running or waiting), else its latest done status. A re-queued slug is work again, whatever
+# (queued, running or in review), else its latest done status. A re-queued slug is work again, whatever
 # done/ holds. The evaluator reads the same in Rust (src/queue/hold.rs after_status).
 after_status() {
   AST=""

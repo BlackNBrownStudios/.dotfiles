@@ -1141,7 +1141,7 @@ mod tests {
         with_items(
             &mut s,
             &queue::parse(
-                "{\"slug\":\"a\",\"session\":\"lab:dotfiles-agent-3\",\"state\":\"waiting\"}\n\
+                "{\"slug\":\"a\",\"session\":\"lab:dotfiles-agent-3\",\"state\":\"review\"}\n\
                  {\"slug\":\"b\",\"session\":\"lab:dotfiles-agent-3\",\"state\":\"running\"}\n",
             ),
         );
@@ -1157,8 +1157,8 @@ mod tests {
         with_items(
             &mut s,
             &queue::parse(
-                "{\"slug\":\"a\",\"session\":\"lab:dotfiles-agent-3\",\"window\":\"@8\",\"state\":\"waiting\"}\n\
-                 {\"slug\":\"b\",\"session\":\"lab:dotfiles-agent-3\",\"state\":\"waiting\"}\n",
+                "{\"slug\":\"a\",\"session\":\"lab:dotfiles-agent-3\",\"window\":\"@8\",\"state\":\"review\"}\n\
+                 {\"slug\":\"b\",\"session\":\"lab:dotfiles-agent-3\",\"state\":\"review\"}\n",
             ),
         );
         assert_eq!(

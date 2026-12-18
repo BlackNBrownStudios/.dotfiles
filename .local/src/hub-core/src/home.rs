@@ -4,12 +4,11 @@
 //! `state.json`, `queue::Queue`, `infra::Infra`, read by `gather`), and `build` reads nothing
 //! itself, so it is pure and both surfaces get the same rows in the same order.
 //!
-//! One row per thing that waits: a session with a pending ask shows the ask, not the session as
-//! well, and a queue item waiting on a session already shown adds nothing. A waiting item an ask
-//! holds (its `ask:<id>` tag, or the ask's Claude session last among its Claude `sessions`, a
-//! trainee's opencode session after it skipped) shows on the ask's row after that session ends, and
-//! one whose last session's ask was answered leaves the list. An audit ask (`audit_of`) and a
-//! trainee run's wait list nothing: the fleet answers both, no human waits. Sessions are matched
+//! One row per thing that waits, read from the asks: a session with a pending ask shows the ask, not
+//! the session as well, and a queued item an ask holds (its `ask:<id>` tag, or the ask's Claude
+//! session last among its Claude `sessions`, a trainee's opencode session after it skipped) shows on
+//! the ask's row and nowhere else. An item no pending ask holds is no row of its own. An audit ask
+//! (`audit_of`) lists nothing: the fleet answers it, no human waits. Sessions are matched
 //! to a queue item by their tmux session name, the one name an item and a state row carry; an ask
 //! finds its session by `claude_session` alone (the state row's `session_id`), never by name.
 //!
@@ -18,14 +17,13 @@
 //! from facts (who can act, whether it stops running work, what it holds, how long it waited, a
 //! sheet row's own priority), never a model's number.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::boards;
 use crate::display::{Notes, Shown};
-use crate::fleet::ts;
 use crate::infra::Infra;
 use crate::proposals::Proposal;
 use crate::queue::{Item, Queue, State};
@@ -113,10 +111,8 @@ pub enum Kind {
     Ask,
     /// A session fleet-sessions buckets NEEDS with no ask: a dialog, a permission or a stop.
     Session,
-    /// A queue item waiting with no session or ask shown for it.
-    Queue,
     /// An open `#urgent` or `#high` row of a project's human sheet that only the human can do
-    /// ([`human_only`]), with no ask, session or queue item shown for it.
+    /// ([`human_only`]), with no ask or session shown for it.
     Sheet,
     /// A hold the human set that has stood a day (`holds::Hold::standing`): it waits on their
     /// release. Alerts shows it red too, beside the holds an agent set.
@@ -232,7 +228,7 @@ impl Kind {
     pub fn owner(self) -> Owner {
         match self {
             // The human's alone: a wait on them, or a call only they make.
-            Kind::Ask | Kind::Session | Kind::Queue | Kind::Sheet => Owner::Human,
+            Kind::Ask | Kind::Session | Kind::Sheet => Owner::Human,
             // A raise is their call; the janitor is addressed to them. A critical mail is its
             // human-sheet row (`Kind::Sheet`), not a kind of its own.
             Kind::Budget | Kind::Janitor => Owner::Human,
@@ -255,7 +251,6 @@ impl Kind {
         match self {
             Kind::Stopped => "dispatch",
             Kind::Ask | Kind::Session => "",
-            Kind::Queue => "queue item",
             Kind::Sheet => "your sheet",
             Kind::Budget => "budget stop",
             Kind::Hold => "hold",
@@ -349,7 +344,6 @@ impl Need {
         use crate::links::{Kind as L, Link};
         match self.kind {
             Kind::Session => Link::to(L::Session, self.target.as_deref().unwrap_or(&self.id)),
-            Kind::Queue => Link::to(L::Queue, &self.id),
             Kind::Ask => Link::to(L::Ask, &self.id),
             _ => Link::to(L::Needs, self.need.label()),
         }
@@ -962,8 +956,8 @@ pub fn running(state: &Value, q: &Queue, board: Option<&Feed>) -> Vec<Running> {
         .collect()
 }
 
-/// One pending ask's row: its record rides along as `ask`, the card's source. The waiting queue
-/// item it holds (`item`) shows here, first in `holds`, and nowhere else.
+/// One pending ask's row: its record rides along as `ask`, the card's source. The queued item it
+/// holds (`item`) shows here, first in `holds`, and nowhere else.
 fn ask_need(
     a: &Value,
     item: Option<&Item>,
@@ -971,7 +965,7 @@ fn ask_need(
     since: Option<i64>,
     mut score: Score,
 ) -> Need {
-    if let Some(i) = item.filter(|i| i.state == State::Waiting) {
+    if let Some(i) = item.filter(|i| i.state == State::Queued) {
         score.holding(&i.slug);
     }
     let recommend = str_of(a, "recommend");
@@ -997,73 +991,19 @@ fn has_decision(a: &Value) -> bool {
     str_of(a, "audit_of").is_empty()
 }
 
-/// Whether waiting item `i` is a row of its own: no ask stands for it, no shown session owns it,
-/// and a trainee run did not end it, a wait the fleet answers.
-fn waits_alone(i: &Item, asked: &HashSet<String>, shown: &HashSet<String>) -> bool {
-    i.state == State::Waiting
-        && !i.ended_as_trainee()
-        && !asked.contains(&i.slug)
-        && !i
-            .session
-            .as_deref()
-            .is_some_and(|s| shown.contains(tmux_name(s)))
-}
-
-/// The waiting item ask `a` holds once its session is gone: the one tagged `ask:<id>`, or the one
+/// The queued item ask `a` holds once its session is gone: the one tagged `ask:<id>`, or the one
 /// whose last session is the ask's `claude_session`, unless an ask before it took that item (`asked`).
 fn held_item<'a>(items: &[&'a Item], a: &Value, asked: &HashSet<String>) -> Option<&'a Item> {
     let (id, owner) = (str_of(a, "id"), str_of(a, "claude_session"));
     items.iter().copied().find(|i| {
-        i.state == State::Waiting
+        i.state == State::Queued
             && !asked.contains(&i.slug)
             && (i.held_on(id) || (!owner.is_empty() && i.last_session() == Some(owner)))
     })
 }
 
-/// Each Claude session's latest answer time, from the state's `answered_asks`. An answer whose
-/// delivery failed decides nothing yet: a board shows the failed delivery.
-fn answered_by_session(state: &Value) -> HashMap<&str, i64> {
-    let mut by: HashMap<&str, i64> = HashMap::new();
-    for a in state["answered_asks"].as_array().into_iter().flatten() {
-        let sid = str_of(a, "claude_session");
-        let failed = str_of(a, "delivery") == "failed";
-        if let Some(at) = a["answered_at"]
-            .as_i64()
-            .filter(|_| !sid.is_empty() && !failed)
-        {
-            by.entry(sid)
-                .and_modify(|e| *e = (*e).max(at))
-                .or_insert(at);
-        }
-    }
-    by
-}
-
-/// The waiting items that have had their decision: each one's last session's ask was answered
-/// after its wait began (its `waiting:` stamp, else `started:`), so the resume moves it, not the
-/// human. One with no wait start at all is not taken as decided.
-fn decided(state: &Value, items: &[&Item]) -> HashSet<String> {
-    let answered = answered_by_session(state);
-    items
-        .iter()
-        .filter(|i| i.state == State::Waiting)
-        .filter(|i| {
-            i.last_session()
-                .and_then(|sid| answered.get(sid))
-                .is_some_and(|&at| {
-                    i.waiting
-                        .as_deref()
-                        .or(i.started.as_deref())
-                        .and_then(ts)
-                        .is_some_and(|w| w <= at)
-                })
-        })
-        .map(|i| i.slug.clone())
-        .collect()
-}
-
 /// NEEDS YOU from fleet-sessions' `state.json` (null when missing), the queue, the board feed and
-/// infra (None until read), ranked: the asks, sessions and queue items only the human can act on
+/// infra (None until read), ranked: the asks and sessions only the human can act on
 /// by what their wait costs (`Score::value`), then the `#urgent` sheet to-dos, then the `#high`
 /// ones, each by the same value, then those the judge said a machine could answer, then the conditions:
 /// budget stops, failed night items, janitor lines, nightly reds and red-now items. A Stopped row, when dispatch is stopped, comes before all of them.
@@ -1076,12 +1016,11 @@ pub fn needs(
 ) -> Vec<Need> {
     let items: Vec<&Item> = queue.map(|q| q.items.iter().collect()).unwrap_or_default();
     let ctx = gather_needs::Ctx::new(state, items);
-    let mut claimed = gather_needs::Claimed::new(state, ctx.items());
+    let mut claimed = gather_needs::Claimed::new(ctx.items());
     let mut out = hold_needs(state); // the first conditions: the sort keeps their push order
     out.extend(gather_needs::stopped_needs(state));
     out.extend(gather_needs::ask_needs(&ctx, state, &mut claimed));
     out.extend(gather_needs::session_needs(&ctx, &mut claimed));
-    out.extend(gather_needs::queue_needs(&ctx, &claimed));
     out.extend(gather_needs::sheet_needs(&ctx, board, &claimed));
     out.extend(gather_needs::budget_needs(state));
     out.extend(gather_needs::night_needs(&ctx));
@@ -1092,7 +1031,7 @@ pub fn needs(
 }
 
 /// `needs`' rows in their final order, each ranked from 1. Stable: equal waits keep their read
-/// order (asks, sessions, queue items, sheet rows); conditions last, but a Stopped row first.
+/// order (asks, sessions, sheet rows); conditions last, but a Stopped row first.
 fn rank_needs(mut out: Vec<Need>) -> Vec<Need> {
     out.sort_by_key(|n| {
         (

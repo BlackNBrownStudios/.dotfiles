@@ -9,7 +9,7 @@
 # stalest facet, weighted by recent churn, becomes one agent-queue add (`from: research:<id>`)
 # that runs `/rigor /stack-review research`. A script may not queue (QUEUE.md "Admission"), so the
 # add files a board row that fleet-dispatch promotes and starts when an account has room. While a
-# research item is still queued, running or waiting, or a picked row has started on its board, nothing
+# research item is still queued, running or in review, or a picked row has started on its board, nothing
 # new is filed. A picked row still open holds only its own facet, and the next stalest facet is filed
 # behind it (ar-4979): one row a night, at most one open row per facet, so the roster's size bounds how
 # many dispatch can start together. The roster grows by rows: a project-map project that no facet
@@ -39,7 +39,7 @@ SAY_PREFIX='research-pick'
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/say.sh"
 expand() { local p="$1"; printf '%s' "${p/#\~/$HOME}"; }
 
-# in_flight: "<slug> <from>" for each research item still queued, running or waiting, and for each
+# in_flight: "<slug> <from>" for each research item still queued, running or in review, and for each
 # picked board row dispatch has started (doing, under the item it promoted it to, whose slug and from
 # are the row's, not research-<id>); those hold the lane. A picked row still open is only filed, so
 # it prints "open<TAB><facet>" and holds that facet alone (ar-4979: ar-4274, open from 11-21, held

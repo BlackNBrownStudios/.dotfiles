@@ -444,14 +444,14 @@ held_pr_now_read() {
 # held_item_now <holder row> -> the row without an item blocker ("its item <slug> is running here", "is still
 # open with every phase done or queued", "waits until watch <w> reads OK, ...", "failed: its PR <refs> closed
 # without merging") whose item this worker's queue no longer reads running here. agent-land moves the item done
-# here, `agent-queue move <slug> queued` requeues it and `move <slug> waiting` parks it, while the holder reads the queue store only
-# once it has synced, so its row still held the session on the item it had just closed (hc-1550: hc-1547 after
-# home-config#1996), requeued (ar-8986: ar-8865) or parked waiting on an ask (ar-8936: verify-tr-605-3-t2 moved its
-# item to waiting and close --self still read it running here). Every one of those blockers comes from an item
+# here, `agent-queue move <slug> queued` requeues it (an item parked on an ask is queued with an ask: tag), while the holder
+# reads the queue store only once it has synced, so its row still held the session on the item it had just closed (hc-1550:
+# hc-1547 after home-config#1996), requeued (ar-8986: ar-8865) or parked on an ask (ar-8936: verify-tr-605-3-t2 moved its
+# item off running and close --self still read it running here). Every one of those blockers comes from an item
 # running in this session (item_of's own:), so only an item this worker's queue reads running keeps it, and only
 # while it is this run's: host: unset or FLEET_HOST, or this session the newest in its sessions: (a host: that
-# names a peer while this session still claims it last is a name that differs, never a hand-off). Waiting,
-# review, done, queued, or running on a peer host under a newer session drops it. The slug alone decides: slugs
+# names a peer while this session still claims it last is a name that differs, never a hand-off).
+# Review, done, queued, or running on a peer host under a newer session drops it. The slug alone decides: slugs
 # are unique queue ids. A read that fails keeps the blocker.
 held_item_now() {
   local row="$1" slug st host last
