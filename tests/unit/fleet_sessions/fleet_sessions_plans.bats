@@ -739,6 +739,19 @@ MD
   [ "$(plan_phase_title "$SANDBOX/bare.md" 2 "Intake gate")" = "Intake gate (P2)" ]
 }
 
+@test "plan_phase_title: a cut never leaves a paren or a backtick span open (ar-10402)" {
+  . "$REPO_ROOT/.local/lib/plan-phases.sh"
+  printf '## Phases\n' > "$SANDBOX/bare.md"
+  # The P3 name of ucp-readmit-extended.md as the Rust queue hands it over, already cut to 80.
+  n='Multi two-process proof runs (playground branch `readmit-multi-ucp-3444`, multi'
+  [ "$(plan_phase_title "$SANDBOX/bare.md" 3 "$n")" = "Multi two-process proof runs (P3)" ]
+  [ "$(plan_phase_title "$SANDBOX/bare.md" 3 'Run the gate on `scripts/ci-gate.sh --lane')" = "Run the gate on (P3)" ]
+  [ "$(title_cut 'Fix the (very long) parser' 15)" = "Fix the" ]
+  # NEGATIVE CONTROL: closed spans stay whole, and a name that is one open span stays as it is.
+  [ "$(plan_phase_title "$SANDBOX/bare.md" 3 'Gate (P2 first) on `ci-gate.sh`')" = 'Gate (P2 first) on `ci-gate.sh` (P3)' ]
+  [ "$(title_balance '(all of it')" = '(all of it' ]
+}
+
 @test "plan_pointer: a stub is short, takes a zero-padded N, and ends the path at .md" {
   . "$REPO_ROOT/.local/lib/plan-phases.sh"
   printf '# canon\n' > "$SANDBOX/canon.md"

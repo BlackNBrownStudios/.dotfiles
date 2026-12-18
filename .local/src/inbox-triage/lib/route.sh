@@ -70,13 +70,13 @@ file_instead() {
 # outbox_regate): a nice-to-have from the same item is never filed as the blocker (ar-9166).
 blocker_of() {
   local slug row l
-  slug="$(from_item "$1")"
+  slug="$(follow_up_of "$1")"
   [ -n "$slug" ] || return 1
   row="$(jq -er --arg g "outbox/$slug" \
     'first(.rows[]? | select(.id != null and .project != null and .state != "done" and any((.tags_cased // .tags // [])[]; ascii_downcase == $g)) | "\(.project) \(.id)")' <<<"$2" 2>/dev/null)" || return 1
   if ! blocker_line "$1"; then
     while IFS= read -r l; do
-      ! blocker_line "$l" || [ "$(from_item "$l")" != "$slug" ] || return 1
+      ! blocker_line "$l" || [ "$(follow_up_of "$l")" != "$slug" ] || return 1
     done < <(jq -r --arg f "#from/$slug" '.inbox.lines[]?.raw // empty | select(ascii_downcase | contains($f))' <<<"$2" 2>/dev/null)
   fi
   printf '%s\n' "$row"
@@ -184,6 +184,14 @@ own_parent_dup() {
 
 # from_item <text>: the item a session's line came from (its #from/<item>), lower-cased, or empty.
 from_item() { local re=' #from/([A-Za-z0-9_-]+)'; [[ " $1" =~ $re ]] && printf '%s\n' "${BASH_REMATCH[1],,}" || :; }
+
+# follow_up_of <text>: from_item, or empty when the line also waits on that item (#outbox/<item>): a plan phase a
+# session added --after outbox/<its own item> carries both, and is the row waiting on the follow-up, never the
+# follow-up (fleet src/queue/board.rs line_writers, ar-10402).
+follow_up_of() {
+  local slug; slug="$(from_item "$1")"
+  [ -n "$slug" ] && [[ " ${1,,} " != *[[:space:]]"#outbox/$slug"[[:space:]]* ]] && printf '%s\n' "$slug" || :
+}
 
 # sibling_dup <n> <action> <of> <id> <text> <board> -> the project to file on (may be empty) when
 # the model called line <n> a dup of a sibling: the batch line <of>, or the open row <id> whose own
