@@ -34,7 +34,7 @@ FIRST_READS=3           # a run `gh workflow run` just started can 404 for secon
 STARTED=0
 [ "${1:-}" != --started ] || { STARTED=1; shift; }
 case "${1:-}" in
-  '' | -h | --help) echo "usage: [GH_REPO=<owner>/<repo>|<host>/<owner>/<repo>] gh-run-wait [--started] <run-id> [label]" >&2; exit 2 ;;
+  '' | -h | --help) echo "usage: [GH_REPO=<owner>/<repo>|<host>/<owner>/<repo>] gh-run-wait [--started] <run-id: a run page number or API id> [label]" >&2; exit 2 ;;
 esac
 [[ "$1" =~ ^[0-9]+$ ]] || { echo "gh-run-wait: run id must be a number, got '$1'" >&2; exit 2; }
 id="$1" label="${2:-run $1}"
@@ -73,15 +73,24 @@ run_read() {
   fi
   # The reply must be for the run asked: the run_number filter is the server's, so index_in_repo (the
   # number in the URL) is checked, and so is the id of a by-id reply.
+  local list
   if [ "$FJ_MODE" != id ]; then
     # bounded: $id is digits only
-    out=$(so_forgejo_get "$FJ_REPO" "actions/runs?run_number=$id&limit=1" | jq -re --argjson n "$id" \
-      ".workflow_runs[0] // empty | select(.index_in_repo == \$n) | $fj_run_fmt") && { FJ_MODE=index; return 0; }
+    list=$(so_forgejo_get "$FJ_REPO" "actions/runs?run_number=$id&limit=1") || return 1   # a failed read is not "no such run"
+    # bounded: $id is digits only
+    out=$(jq -re --argjson n "$id" ".workflow_runs[0] // empty | select(.index_in_repo == \$n) | $fj_run_fmt" <<<"$list") && { FJ_MODE=index; return 0; }
+    # Only a list that answered, with no run of that number, can mean the number is an id: a 502 or a timeout above never gets here.
+    jq -e '.workflow_runs | type == "array"' <<<"$list" >/dev/null || return 1
   fi
   [ "$FJ_MODE" != index ] || return 1
   # bounded: $id is digits only
   out=$(so_forgejo_get "$FJ_REPO" "actions/runs/$id" | jq -re --argjson n "$id" \
-    "select(.id == \$n) | $fj_run_fmt") && { FJ_MODE=id; return 0; }
+    "select(.id == \$n) | $fj_run_fmt") && {
+    FJ_MODE=id
+    read -r _ list _ <<<"$out"
+    echo "gh-run-wait: $id is no run's page number here, so it is read as the run's API id (its page is ${list##*/})" >&2
+    return 0
+  }
   out=
   return 1
 }
@@ -106,7 +115,7 @@ while :; do
     [ "$?" != 75 ] || { echo "gh-run-wait: gh deferred the read of run $id (exit 75, its message above)" >&2; exit 75; }
     errors=$((errors + 1))
     if [ -z "$read_ok" ] && [ "$errors" -ge "$FIRST_READS" ]; then
-      echo "gh-run-wait: cannot read run $id (the forge's error above; another repo, or a GitHub run of a Forgejo checkout, needs GH_REPO=<owner>/<repo>)" >&2; exit 3
+      echo "gh-run-wait: cannot read run $id (the forge's error above; another repo, or a GitHub run of a Forgejo checkout, needs GH_REPO=<owner>/<repo>; a Forgejo repo's HOST/OWNER/REPO; the run id is its page number or API id)" >&2; exit 3
     fi
     if [ "$errors" -ge "$MAX_ERRORS" ]; then
       echo "gh-run-wait: $MAX_ERRORS reads of run $id failed in a row (the forge's errors above)" >&2

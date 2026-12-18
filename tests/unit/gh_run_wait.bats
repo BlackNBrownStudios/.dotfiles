@@ -191,6 +191,16 @@ fj_id_json() { printf '{"id":26766,"index_in_repo":389,"status":"%s","html_url":
   assert [ ! -e "$BATS_TEST_TMPDIR/gh.log" ]
 }
 
+@test "a failed list read is retried by list, never read as an id; an empty list then answered by id is (ar-9859)" {
+  replies fail '{"workflow_runs":[],"total_count":0}' "$(fj_id_json success)"
+  GH_REPO=git.example/o/r run "$WAIT" 26766
+  assert_success
+  assert_output --partial 'read as the run'"'"'s API id (its page is 389)'
+  # Poll 1: the list read failed and went no further. Poll 2: an empty list, so one by-id read.
+  assert_equal "$(grep -c 'runs/26766$' "$BATS_TEST_TMPDIR/curl.log")" 1
+  assert_equal "$(grep -c 'runs?run_number=26766' "$BATS_TEST_TMPDIR/curl.log")" 2
+}
+
 @test "a by-id reply for another run is a failed read, and a page number wins over an id" {
   replies '{"workflow_runs":[],"total_count":0}' "$(fj_id_json success | sed 's/"id":26766/"id":26767/')"
   GH_REPO=git.example/o/r run "$WAIT" 26766
