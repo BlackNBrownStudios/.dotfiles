@@ -619,7 +619,13 @@ EOF
   run "$SUBJECT" prs o/work
   assert_success
   assert_equal "$(jq -c 'map(.number)' <<<"$output")" '[5]'
-  run "$SUBJECT" sync --local --fill-since 2025-11-06T00:00:00Z
+  # a machine off the lease refills its own ledger with both, in either order, still without the PR store (ar-10373)
+  : > "$GHD/calls"
+  run "$SUBJECT" sync --fill-since 2025-11-06T00:00:00Z --local
+  assert_success
+  run grep -c '/pulls?' "$GHD/calls"
+  assert_output 0
+  run "$SUBJECT" sync --local --local
   assert_failure 2
 }
 

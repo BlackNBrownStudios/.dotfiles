@@ -205,6 +205,25 @@ night_file() {
   assert_output '[[20,"completed"],[21,"in_progress"]]'
 }
 
+@test "feed runs (ar-10373): a fed run reaches the ledger though its repo's GitHub reads fail in a pass that saves the cursor past it" {
+  game_files
+  # run 20 is held open since before the feed's window, so the next pass lists in_progress runs for o/game
+  feed 0 e1 1 false '' "$(gh_run 20 .github/workflows/test.yml 2025-11-04T10:00:00Z in_progress null)"
+  run "$SUBJECT"
+  assert_success
+  # the feed serves merge_group red 41 once; that listing fails, o/empty passes and saves the cursor at 2
+  feed 1 e1 2 false '' "$(gh_run 41 .github/workflows/test.yml 2025-11-06T11:50:00Z completed failure 1 merge_group)"
+  touch "$GHD/fail-o_game"
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_output --partial 'o/game: '
+  run jq -c '[.exporter.cursor, (.repos["github:o/game"].error != null)]' "$XDG_STATE_HOME/ci/sync.json"
+  assert_output '[2,true]'
+  run "$SUBJECT" runs o/game --since 2025-11-06T11:00:00Z
+  assert_success
+  run jq -c 'map([.id, .event, .conclusion])' <<<"$output"
+  assert_output '[[41,"merge_group","failure"]]'
+}
+
 @test "feed runs: stale open runs cost one status listing per pass, not a read each; a rerun's old attempt is read once and closes" {
   game_files
   # 20 and 22 stay queued, 23 is in progress; 24's and 25's attempt 1 were superseded by a finished attempt 2
