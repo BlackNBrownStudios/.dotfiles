@@ -1352,7 +1352,12 @@ jobs:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
       CARGO_INCREMENTAL: 0
     steps:
+      # A stalled checkout fails at this step in 2 minutes instead of holding the pod until the job's
+      # 10-minute cap cancels it with no output (run 49605918967, job 152763339601, ar-10235). No retry:
+      # a red is never retried (ci.md). measured: 212 checkouts of the job-pod jobs outside fast (this,
+      # the merge base's fronts, notes binary, notes bats, lint) in 50 runs, 2026-12-18: p99 17 s, max 32 s.
       - uses: actions/checkout@v4
+        timeout-minutes: 2
       # Keyed by fleet-bin.sh on the git ids of the crates, the toolchain and each file outside them
       # that an include_str! or build.rs reads (unit/ci_bin_keys.bats checks the list), so the
       # private repo's jobs find the same fronts from a sparse checkout (.github/actions/fleet-bin).
@@ -1440,7 +1445,9 @@ jobs:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
       CARGO_INCREMENTAL: 0
     steps:
+      # A stalled checkout fails here, as in queue-bin. measured: p99 17 s, max 32 s (queue-bin's note).
       - uses: actions/checkout@v4
+        timeout-minutes: 2
         with:
           # The merge commit and its first parent, the base tip fail-before runs against.
           fetch-depth: 2
@@ -1525,7 +1532,9 @@ jobs:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
     steps:
       - *group-alive
+      # A stalled checkout fails here, as in queue-bin. measured: p99 17 s, max 32 s (queue-bin's note).
       - uses: actions/checkout@v4
+        timeout-minutes: 2
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
@@ -1597,7 +1606,9 @@ jobs:
       TEST_IMAGE_KIND: rust   # the pre-push case's clippy needs the toolchain, nothing else heavy
     steps:
       - *group-alive
+      # A stalled checkout fails here, as in queue-bin. measured: p99 17 s, max 32 s (queue-bin's note).
       - uses: actions/checkout@v4
+        timeout-minutes: 2
       # The picks job picked (its line, "picked N of M files" or "full: <why>", is on the Summary
       # page); with no file picked this job skips and takes no pod.
       - if: needs.image.outputs.rust-image == ''
@@ -1661,7 +1672,9 @@ jobs:
       # The job's clock, as in the fast job: the lint step's deadline counts from here.
       - name: Start the job's clock
         run: echo "LINT_START_S=$(date +%s)" >>"$GITHUB_ENV"
+      # A stalled checkout fails here, as in queue-bin. measured: p99 17 s, max 32 s (queue-bin's note).
       - uses: actions/checkout@v4
+        timeout-minutes: 2
         with:
           # The copy and shape step diffs the PR merge commit against its first parent, the base tip.
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
