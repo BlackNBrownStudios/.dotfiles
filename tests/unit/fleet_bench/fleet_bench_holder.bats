@@ -145,7 +145,8 @@ churn_holder_fixture() {
   off_holder
   day() { date -d "@$((T0 - $1 * 86400))" +%F; }
   ev() { jq -cn --arg a "$1" --arg id "$2" --arg day "$3" '{action: $a, id: $id, from: "agent-runtime", lane: "agent", ts: "\($day)T10:00:00-08:00", by: "s1", origin: "plan"}'; }
-  { ev added a1 "$(day 1)"; ev added a2 "$(day 1)"; ev done a1 "$(day 1)"; } > "$HOLDER_RECORD"
+  # a moved event on day 7 starts the record there, so the 7d window lies inside it (ar-10435) and counts nothing more
+  { ev moved a0 "$(day 7)"; ev added a1 "$(day 1)"; ev added a2 "$(day 1)"; ev done a1 "$(day 1)"; } > "$HOLDER_RECORD"
 }
 
 @test "holder: the churn rows of kpi and churn read the holder's record (kpi-live, churn, ar-9017)" {
