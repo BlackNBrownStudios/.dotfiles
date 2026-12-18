@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# .github/workflows/tests.yml's binary caches, the notes job's and queue-bin's: each key hashes every
-# file outside its crates that the build reads, so a change to one cannot restore a stale binary
-# (ar-8588). The crate list and the notes-bin action's copy of the key: unit/ci_gate.bats.
+# CI's binary caches, the notes-bin action's (the notes-bin job builds the notes binary through it) and
+# tests.yml's queue-bin job's: each key hashes every file outside its crates that the build reads, so a
+# change to one cannot restore a stale binary (ar-8588). The notes crate list: unit/ci_gate.bats.
 
 bats_require_minimum_version 1.5.0
 
@@ -11,8 +11,9 @@ setup() {
   WF="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
 }
 
-# embed_misses <wf> <job> <crate> [fleet-bin.sh]: each file that <crate> or a path dependency of it,
-# at any depth, reads at build time and the job's binary key (its step with id bin) does not hash, one
+# embed_misses <yml> <job> <crate> [fleet-bin.sh]: each file that <crate> or a path dependency of it,
+# at any depth, reads at build time and the binary key (the step with id bin of job <job> in workflow
+# <yml>, or of the composite action <yml>, where <job> is -) does not hash, one
 # a line (ar-8588): a change to such a file would restore a stale binary. Read at build time is the
 # literal path of an include_str! or include_bytes!, resolved from its source file as rustc does, or a
 # literal "../" path in a build.rs naming a file, resolved from the crate (fleet's board-keys.sh). A
@@ -23,8 +24,9 @@ embed_misses() {
   local fb=${4:-$BATS_TEST_DIRNAME/../../.github/actions/fleet-bin/fleet-bin.sh}
   python3 -I - "$1" "$2" "$3" "$BATS_TEST_DIRNAME/../.." <<<"$("$fb" inputs)" 3<&0 <<'PY'
 import os, re, sys, yaml
-wf, job, crate, root = sys.argv[1:]
-steps = yaml.safe_load(open(wf))["jobs"][job]["steps"]
+yml, job, crate, root = sys.argv[1:]
+doc = yaml.safe_load(open(yml))
+steps = doc["runs"]["steps"] if job == "-" else doc["jobs"][job]["steps"]
 key = next(s["with"]["key"] for s in steps if s.get("id") == "bin")
 def rx(p):
     g = re.escape(p).replace(r"\*\*", "\0").replace(r"\*", "[^/]*").replace("\0", ".*").replace(r"\?", "[^/]")
@@ -66,7 +68,8 @@ PY
 }
 
 @test "the notes and front binary keys hash every file their crates read at build time" {
-  run embed_misses "$WF" notes .local/src/notes-cli
+  local act=$BATS_TEST_DIRNAME/../../.github/actions/notes-bin/action.yml
+  run embed_misses "$act" - .local/src/notes-cli
   assert_success
   assert_output ''
   run embed_misses "$WF" queue-bin .local/src/fleet
@@ -75,12 +78,12 @@ PY
   # Negative controls: an embedded conf dropped from the notes key, the target of a multi-line
   # include dropped from it, the agent-panel folder dropped from fleet-bin.sh inputs (the front
   # key), and the file fleet's build.rs reads dropped from it.
-  sed "/^  notes:\$/,/^  [a-z]/ s#, '.config/priority/priorities.json'##" "$WF" >"$BATS_TEST_TMPDIR/conf.yml"
-  run embed_misses "$BATS_TEST_TMPDIR/conf.yml" notes .local/src/notes-cli
+  sed "s#, '.config/priority/priorities.json'##" "$act" >"$BATS_TEST_TMPDIR/conf.yml"
+  run embed_misses "$BATS_TEST_TMPDIR/conf.yml" - .local/src/notes-cli
   assert_success
   assert_output '.config/priority/priorities.json'
-  sed "/^  notes:\$/,/^  [a-z]/ s#, '.config/inbox-triage/rules/priority-reasons.tsv'##" "$WF" >"$BATS_TEST_TMPDIR/multi.yml"
-  run embed_misses "$BATS_TEST_TMPDIR/multi.yml" notes .local/src/notes-cli
+  sed "s#, '.config/inbox-triage/rules/priority-reasons.tsv'##" "$act" >"$BATS_TEST_TMPDIR/multi.yml"
+  run embed_misses "$BATS_TEST_TMPDIR/multi.yml" - .local/src/notes-cli
   assert_output '.config/inbox-triage/rules/priority-reasons.tsv'
   local fb=$BATS_TEST_DIRNAME/../../.github/actions/fleet-bin/fleet-bin.sh
   sed 's# \.config/agent-panel # #' "$fb" >"$BATS_TEST_TMPDIR/panel.sh"
