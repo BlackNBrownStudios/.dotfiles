@@ -1,18 +1,25 @@
 #!/usr/bin/env bash
-# agentctl-deploy-step - run one After deploy: step agent-land filed as a job item, with no Claude session.
+# agentctl-deploy-step - run one After deploy: or after-merge command step agent-land filed as a job item, with no
+# Claude session.
 #
 #   agentctl-deploy-step <item slug>     agent-land's `--run "deploy-step <slug>"`; under an agentctl start
 #                                        the slug is the start's argument (proof_start_args)
 #
-# The step is the item's task line "<owner/repo>#<N> (merge <sha>) left this step for once its change is live:
-# <step>" (agent-land deploy_steps; only a step deploy_step_is_cmd reads as one command line is filed so). It runs
-# on the tools host (fleet_tools_host: rbw, the cluster login and the checkouts are there, ar-7584), in the repo's
-# checkout (project_repo_path), once that checkout holds the merge after one dotfiles-autopull --now (agent-land
-# files a job only for the two stowed repos, where the checkout moving is the deploy).
+# Two task shapes, both run on the tools host (fleet_tools_host: rbw, the cluster login and the checkouts are there,
+# ar-7584) in the repo's checkout (project_repo_path):
+# - After deploy: the line "<owner/repo>#<N> (merge <sha>) left this step for once its change is live: <step>"
+#   (agent-land deploy_steps; only a step deploy_step_is_cmd reads as one command line is filed so). The step runs
+#   once the checkout holds the merge after one dotfiles-autopull --now (agent-land files one only for the two
+#   stowed repos, where the checkout moving is the deploy).
+# - after-merge: the line "<owner/repo>#<N> (merge <sha>) changed ... leaves this step for every merge that
+#   changes ...", with its "Command: <command>" line (agent-land after_merge_add; only a role the repo's role-targets
+#   gave a command is filed so, ar-10524). The checkout is fast-forwarded to its upstream, the base's tip, so the run
+#   carries every merge since; then "<command> --check --diff" runs, and only when it exits 0 the command itself.
 # Its output goes to stdout, which the agentctl run ledger keeps, and to $INBOX/<slug>.log.
-# WORKED when the step exits 0; FAILED when it exits non-zero, the checkout lacks the merge, or the item, its
-# step or the tools host cannot be read. reap_jobs closes the item on that word, and a FAILED one files one
-# session carrying this run's output (the conf's JOB_FAIL=session; QUEUE.md "Job items").
+# WORKED when the step exits 0; FAILED when a run exits non-zero (a failed check run applies nothing), the checkout
+# lacks the merge or does not fast-forward, or the item, its step or the tools host cannot be read. reap_jobs closes
+# the item on that word, and a FAILED one files one session carrying this run's output (the conf's JOB_FAIL=session;
+# QUEUE.md "Job items").
 set -uo pipefail
 
 NAME=deploy-step
@@ -40,36 +47,55 @@ slug=${args[0]:-}
 [[ "$slug" =~ ^[a-z0-9][a-z0-9-]*$ ]] || step_fail "no item slug given (agentctl start $NAME -- <slug>)"
 task=$(agent-queue show "$slug" --json 2>/dev/null | jq -r '.task // empty') || task=''
 [ -n "$task" ] || step_fail "queue item $slug has no task to read"
-line=$(grep -m1 -E '^[^ ]+#[0-9]+ \(merge [0-9a-f]+\) left this step for once its change is live: ' <<<"$task") ||
-  step_fail "queue item $slug names no After deploy: step (no '<repo>#<N> (merge <sha>) left this step' line)"
-[[ "$line" =~ ^([^ ]+)#([0-9]+)\ \(merge\ ([0-9a-f]+)\)\ left\ this\ step\ for\ once\ its\ change\ is\ live:\ (.+)$ ]] || step_fail "unreadable step line: $line"
-repo=${BASH_REMATCH[1]} sha=${BASH_REMATCH[3]} step=${BASH_REMATCH[4]}
+# runs: the command lines to run in order, each only once the one before exited 0.
+if line=$(grep -m1 -E '^[^ ]+#[0-9]+ \(merge [0-9a-f]+\) left this step for once its change is live: ' <<<"$task"); then
+  [[ "$line" =~ ^([^ ]+)#([0-9]+)\ \(merge\ ([0-9a-f]+)\)\ left\ this\ step\ for\ once\ its\ change\ is\ live:\ (.+)$ ]] || step_fail "unreadable step line: $line"
+  repo=${BASH_REMATCH[1]} sha=${BASH_REMATCH[3]} step=${BASH_REMATCH[4]} tip=''
+  runs=("$step")
+elif line=$(grep -m1 -E '^[^ ]+#[0-9]+ \(merge [0-9a-f]+\) changed .* leaves this step for every merge that changes ' <<<"$task"); then
+  [[ "$line" =~ ^([^ ]+)#[0-9]+\ \(merge\ ([0-9a-f]+)\) ]] || step_fail "unreadable step line: $line"
+  repo=${BASH_REMATCH[1]} sha=${BASH_REMATCH[2]} tip=1
+  step=$(grep -m1 '^Command: ' <<<"$task") && step=${step#Command: }
+  [ -n "$step" ] || step_fail "after-merge item $slug has no Command: line, so it needs a session to work out what to apply"
+  runs=("$step --check --diff" "$step")
+else
+  step_fail "queue item $slug names no After deploy: or after-merge step (no '<repo>#<N> (merge <sha>) left this step' or '... leaves this step for every merge' line)"
+fi
 
 host=$(fleet_tools_host) || step_fail "no tools lease holder is known, so there is no host with rbw and the cluster login to run on"
 host=${host:-$FLEET_HOST}
 dir=$(project_repo_path "$(project_canonical "${repo##*/}")")
 [ -n "$dir" ] || step_fail "${repo##*/} has no checkout in project-map.json"
-pull="dotfiles-autopull --now $(printf '%q' "$dir") >/dev/null"
-
+# The pull that makes the change live: a stowed checkout's own pull, or for an after-merge step a fast-forward to the
+# upstream, whose failure is said (a checkout off its base or with a diverged branch is a session's to sort out).
+if [ -n "$tip" ]; then
+  pull='GIT_TERMINAL_PROMPT=0 git pull -q --ff-only 2>&1 || { echo "$1 does not fast-forward to its upstream"; exit 1; }'
+else
+  pull="dotfiles-autopull --now $(printf '%q' "$dir") >/dev/null"
+fi
 mkdir -p "$INBOX" || step_fail "cannot create $INBOX"
 log="$INBOX/$slug.log"
 echo "deploy-step: $slug on $host in $dir: $step" | tee "$log"
 
-# Live first: the checkout holds the merge, after one pull of a stowed checkout. Its own call, so the step's exit
-# code is never mistaken for this check's.
+# Live first: the checkout holds the merge, after one pull of a stowed checkout, or after the fast-forward to the
+# base's tip an after-merge step always takes. Its own call, so the step's exit code is never mistaken for this check's.
 # shellcheck disable=SC2016 # the host's shell expands these
 live='cd "$1" || { echo "no checkout at $1"; exit 1; }
-git merge-base --is-ancestor "$2" HEAD 2>/dev/null && exit 0
+[ -n "$4" ] || ! git merge-base --is-ancestor "$2" HEAD 2>/dev/null || exit 0
 eval "$3"
 git merge-base --is-ancestor "$2" HEAD 2>/dev/null || { echo "$1 is at $(git rev-parse --short HEAD 2>/dev/null), not at or past merge $2"; exit 1; }'
-out=$(fleet_host_run "$host" bash -c "$live" deploy-step "$dir" "$sha" "$pull" 2>&1) || {
+out=$(fleet_host_run "$host" bash -c "$live" deploy-step "$dir" "$sha" "$pull" "$tip" 2>&1) || {
   printf '%s\n' "$out" | tee -a "$log"
   step_fail "the change is not live on $host: ${out//$'\n'/ }"
 }
 
-fleet_host_run "$host" bash -c 'cd "$1" && eval "$2"' deploy-step "$dir" "$step" 2>&1 | tee -a "$log"
-rc=${PIPESTATUS[0]}
-[ "$rc" -eq 0 ] || step_fail "exit $rc on $host: $step (output: $log)"
+for run in "${runs[@]}"; do
+  fleet_host_run "$host" bash -c 'cd "$1" && eval "$2"' deploy-step "$dir" "$run" 2>&1 | tee -a "$log"
+  rc=${PIPESTATUS[0]}
+  [ "$rc" -eq 0 ] && continue
+  [ "$run" = "$step" ] && step_fail "exit $rc on $host: $step (output: $log)"
+  step_fail "the check run exited $rc on $host, so nothing was applied: $run (output: $log)"
+done
 echo "deploy-step: WORKED: $step"
 [ "${AGENTCTL_NAME:-}" != "$NAME" ] || proof_report "$NAME" WORKED "$slug: $step"
 exit 0
