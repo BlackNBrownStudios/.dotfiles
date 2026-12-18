@@ -298,6 +298,16 @@ project_of_cwd() { aq_store cwd-project --map "$AQ_MAP" || store_rc $?; }
 # Profile and code are empty when that board has no sheet. The store op project-board is the one reader (fleet src/queue/story.rs).
 aq_project_board() { aq_store project-board --project "$1" --map "$AQ_MAP" || store_rc $?; }
 
+# has_board <project> -> rc 0 when <project>'s rows go on a lab sheet (aq_project_board names a profile), so a
+# row can be filed for it. An item with no row there is filed one when it is returned (return_chain), so its
+# work waits on the board and is not lost (ar-10197); with none it is the cancel guard's (human-work too).
+has_board() {
+  local b
+  b="$(aq_project_board "$1")" || return 1
+  b=${b#*$'\t'}
+  [ -n "${b%%$'\t'*}" ]
+}
+
 # notes runs with 8>&- wherever it is called, since much of it runs under a queue lock (item_event, mark_row,
 # the row edits): a board write spawns a detached lab-refresh (notes-cli lab_refresh::kick) that would hold .lock
 # through an inherited fd 8 after its holder let go (take_lock, ar-5532). Defined only with notes on PATH, so
