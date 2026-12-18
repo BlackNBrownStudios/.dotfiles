@@ -6,11 +6,9 @@
 //! The entry's `acct_store` passes `--proc` (the proc dir) and `--home` to every op, whichever it
 //! reads of them; the main account's dir is `--home`'s `.claude`:
 //! - `config-dir PID`, `gateway PID`: one process's value, empty for none.
-//! - `norm-dir DIR`: DIR as `accounts` spells it.
+//! - `norm-dir DIR`: DIR as the accounts file spells it.
 //! - `email [DIR]`: the address DIR (else home) is logged in as.
-//! - `accounts`: `name US dir` a line per account in the accounts file (agent-core's account.rs, the
-//!   one reader), dir empty for the main one and `~` made `--home`.
-//! - `accounts-file`: that file's path.
+//! - `accounts-file`: the accounts file's path (agent-core's account.rs is its one reader).
 //! - `fleet --now N`: the Claude fleet sum of the usage rows on stdin (usage.rs).
 //! - The gateway and route probes (route.rs), each told where to read and write by the entry's
 //!   `acct_route` flags (`ROUTE_FLAGS`): `source-host NAME` (the host that reads a source, none
@@ -42,7 +40,7 @@ use super::textfile;
 use super::usage;
 use crate::call::{emit, front, Call};
 use crate::json::{self, Value};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::Path;
 
 pub use crate::call::EX_USAGE;
@@ -267,14 +265,10 @@ const USAGE_FLAGS: [&str; 14] = [
     "--all",
 ];
 
-/// The usage readers (fetch.rs): the rows, the sources file, one source's reading, the session rate.
-fn usage_op(c: &Call) -> Result<i32, String> {
-    c.refuse_unless(|k| {
-        COMMON.contains(&k) || ROUTE_FLAGS.contains(&k) || USAGE_FLAGS.contains(&k)
-    })?;
-    let probe = c.probe()?;
-    let r = Reader {
-        probe: &probe,
+/// The usage reader the entry's flags describe (fetch.rs).
+fn reader_of<'a>(c: &Call, probe: &'a Probe) -> Result<Reader<'a>, String> {
+    Ok(Reader {
+        probe,
         sources: c.need("--sources")?.into(),
         me: c.need("--me")?.into(),
         proc: c.need("--proc")?.into(),
@@ -291,26 +285,32 @@ fn usage_op(c: &Call) -> Result<i32, String> {
         overrides: c.text("--overrides"),
         alert: c.text("--alert"),
         rate_ttl: c.number("--rate-ttl")? as i64,
-    };
+    })
+}
+
+/// The usage readers (fetch.rs): the rows, the sources file, one source's reading, the session rate.
+fn usage_op(c: &Call) -> Result<i32, String> {
+    c.refuse_unless(|k| {
+        COMMON.contains(&k) || ROUTE_FLAGS.contains(&k) || USAGE_FLAGS.contains(&k)
+    })?;
+    let probe = c.probe()?;
+    let r = reader_of(c, &probe)?;
     let on = |s: &str| c.flag(s).is_some();
-    let mut out = std::io::stdout().lock();
+    let line = |s: String| emit(format!("{s}\n").as_bytes());
+    if c.op == "fetch-source" {
+        return fetch_source_op(c, &r);
+    }
+    c.words_at_most(0)?;
     match c.op.as_str() {
-        "usage" => {
-            c.words_at_most(0)?;
-            for row in r.usage(on("--nospend"), on("--all"), &c.text("--only"))? {
-                let _ = writeln!(out, "{}", row.to_json());
-            }
-        }
+        "usage" => (r.usage(on("--nospend"), on("--all"), &c.text("--only"))?)
+            .iter()
+            .for_each(|row| line(row.to_json())),
         "sources" => {
-            c.words_at_most(0)?;
             let (rows, warn) = r.source_rows();
             warn.iter().for_each(|w| eprintln!("{w}"));
-            for s in rows {
-                let _ = writeln!(out, "{}", s.line());
-            }
+            rows.iter().for_each(|s| line(s.line()));
         }
         "alert-ready" => {
-            c.words_at_most(0)?;
             let (rows, _) = r.source_rows();
             match super::sources::alert_ready(&r.alert, &r.sources, &rows) {
                 Ok(warn) => warn.iter().for_each(|w| eprintln!("{w}")),
@@ -320,28 +320,28 @@ fn usage_op(c: &Call) -> Result<i32, String> {
                 }
             }
         }
-        "fetch-source" => {
-            let w = c.words_of(&["a source name"])?;
-            let (rows, _) = r.source_rows();
-            let Some(s) = rows.iter().find(|s| s.name == w[0]) else {
-                eprintln!("claude-acct: no source '{}' in {}", w[0], r.sources);
-                return Ok(3);
-            };
-            match r.fetch_source(s) {
-                Some(t) => {
-                    let _ = write!(out, "{t}");
-                }
-                None => return Ok(1),
-            }
-        }
-        "session-rate" => {
-            c.words_at_most(0)?;
-            let rate = r.session_rate(on("--nospend"), c.flag("--source"));
-            let _ = writeln!(out, "{rate}");
-        }
+        "session-rate" => line(r.session_rate(on("--nospend"), c.flag("--source"))),
         op => return Err(format!("no op {op}")),
     }
     Ok(0)
+}
+
+/// `fetch-source NAME`: one source's reading, 3 when the sources file has no such row and 1
+/// when it cannot be read.
+fn fetch_source_op(c: &Call, r: &Reader) -> Result<i32, String> {
+    let w = c.words_of(&["a source name"])?;
+    let (rows, _) = r.source_rows();
+    let Some(s) = rows.iter().find(|s| s.name == w[0]) else {
+        eprintln!("claude-acct: no source '{}' in {}", w[0], r.sources);
+        return Ok(3);
+    };
+    match r.fetch_source(s) {
+        Some(t) => {
+            emit(t.as_bytes());
+            Ok(0)
+        }
+        None => Ok(1),
+    }
 }
 
 /// The room ops: where an automatic start may go, and one source row's room.
@@ -508,13 +508,6 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             let f = Path::new(dir.unwrap_or(home)).join(".claude.json");
             emit(core::email_of(&f).as_bytes());
         }
-        "accounts" => {
-            c.words_at_most(0)?;
-            let home = Path::new(c.take("--home")?);
-            let text = std::fs::read(agent_core::account::accounts_file()).unwrap_or_default();
-            let list = agent_core::account::parse(&String::from_utf8_lossy(&text), home);
-            print!("{}", super::accounts::accounts_lines(&list));
-        }
         "accounts-file" => {
             c.words_at_most(0)?;
             emit(
@@ -575,8 +568,6 @@ mod tests {
             "a flag without its value"
         );
         assert_eq!(run_args(&["norm-dir", "a", "b", "--home", "/h"]), EX_USAGE);
-        assert_eq!(run_args(&["accounts"]), EX_USAGE, "needs --home");
-        assert_eq!(run_args(&["accounts", "x", "--home", "/h"]), EX_USAGE);
         assert_eq!(run_args(&["accounts-file", "x"]), EX_USAGE);
         assert_eq!(
             run_args(&["route-rpd", "m", "--now", "1"]),
@@ -650,7 +641,6 @@ mod tests {
             run_args(&["email", "/no/such/dir", "--home", "/no/such"]),
             0
         );
-        assert_eq!(run_args(&["accounts", "--home", "/no/such"]), 0);
         assert_eq!(run_args(&["accounts-file", "--proc", "/p"]), 0);
     }
 
