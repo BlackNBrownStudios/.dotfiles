@@ -243,7 +243,7 @@ stock_remote() {
   [ ! -e "$HOME/stock.args" ]
 }
 
-@test "the copy stock is published whole to the bench store as stock.last, which a scan that cannot run removes" {
+@test "the copy stock is published whole to the bench store as stock.last, which a scan that cannot run leaves as it is" {
   gate_queue
   stock_remote alpha
   mkdir -p "$HOME/.config/agentctl"
@@ -255,8 +255,19 @@ stock_remote() {
   assert_output 1
   run head -1 "$HOME/.agent/bench/stock.last"
   assert_output --regexp "^# scanned [0-9]+ night [0-9]{8} on $(uname -n)\$"
-  # a scan that cannot run leaves no stale count behind: the KPI reads ?
-  STOCK_RC=2 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup"
+  # Another host published tonight's good scan (ar-10225); a fetch that fails here leaves it unchanged, since
+  # fleet-bench dates it by its scanned line and reads ? only past BENCH_STOCK_MAX_AGE_H.
+  printf '# scanned %s night %s on other-host\nalpha_sites=7\n' "$(date +%s)" "$(date +%Y%m%d)" > "$HOME/.agent/bench/stock.last"
+  cp "$HOME/.agent/bench/stock.last" "$BATS_TEST_TMPDIR/published"
+  printf 'gone file://%s/remotes/gone.git\n' "$BATS_TEST_TMPDIR" > "$HOME/.config/agentctl/copy-stock-repos"
+  STOCK_OUT='alpha_sites=1' DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup"
   assert_success
-  [ ! -e "$HOME/.agent/bench/stock.last" ]
+  run cat "$AGENTCTL_INBOX"/*/stock.err
+  assert_output --partial 'fetch of gone'
+  cmp "$BATS_TEST_TMPDIR/published" "$HOME/.agent/bench/stock.last"
+  # so does a scan that exits 2 after the fetch
+  printf 'alpha file://%s/remotes/alpha.git\n' "$BATS_TEST_TMPDIR" > "$HOME/.config/agentctl/copy-stock-repos"
+  STOCK_OUT='alpha_sites=1' STOCK_RC=2 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  cmp "$BATS_TEST_TMPDIR/published" "$HOME/.agent/bench/stock.last"
 }
