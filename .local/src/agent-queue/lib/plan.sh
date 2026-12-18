@@ -282,11 +282,12 @@ add_plan_scan() {
   fresh=()
   while IFS=$'\t' read -r s dep ph text _; do
     by="$(phases_holder "$ph")" || exit $?
-    [ -n "$by" ] || [ -z "${rowup[$s]:-}" ] || by="$(promoted_holder "$s" "$ph")" || exit $?
+    r="${rowof[$s]:-${rowup[$s]:-}}" r="${r##*:}"
+    # gate: none
+    [ -n "$by" ] || [ -z "$r" ] || [ "${rowph[$r]}" = "$ph" ] || die "row $r holds phases ${rowph[$r]} of $planf, which gives $s phases $ph now (nothing was added; keep each filed phase's P<N> label)"
+    [ -n "$by" ] || [ -z "${rowup[$s]:-}" ] || by="$(promoted_holder "${rowup[$s]}" "$ph")" || exit $?
     if [ -n "$by" ]; then holder[$s]="$by"
-    elif [ -n "${rowof[$s]:-}" ]; then
-      # gate: none
-      [ "${rowph[${rowof[$s]}]}" = "$ph" ] || die "row ${rowof[$s]} holds phases ${rowph[${rowof[$s]}]} of $planf, which gives $s phases $ph now (nothing was added; keep each filed phase's P<N> label)"
+    elif [ -n "${rowof[$s]:-}" ]; then :
     elif [[ " $taken " == *" $s "* ]]; then
       plan_claimless_holder "$s" "$ph" || die "$s is queued with other phases than $planf gives it now (nothing was added)"
       holder[$s]="$s"
@@ -314,28 +315,26 @@ add_plan_scan() {
 # none, or a bare "(P4)" label, matches by brief alone. A row whose brief names the plan with no phase number prints
 # none. Nothing when the board was not read.
 plan_phase_rows() {
-  jq -r --arg b "/$(basename "$2")" --arg e "${3,,}" --arg h "$(plan_heading "$2")" "$BOARD_GATED_JQ"'.rows[]? | select(.id != null and (.state == "open" or .state == "doing")) | . as $row
+  jq -r --arg p "$2" --arg e "${3,,}" --arg h "$(plan_heading "$2")" "$PLAN_ITEMS_JQ $BOARD_GATED_JQ"'.rows[]? | select(.id != null and (.state == "open" or .state == "doing"))
     | ((.details // []) | if type == "array" then join(" ") else tostring end | gsub("[\t\n]"; " ")) as $d
-    | if ($d | contains($b)) then (first($d | capture("(^|\\s)Phases? (?<n>[0-9]+( and [0-9]+)*) of the plan ").n | gsub(" and "; " ")) // "")
+    | (if ({task: $d} | names_plan($p)) then (first($d | capture("(^|\\s)Phases? (?<n>[0-9]+( and [0-9]+)*) of the plan ").n | gsub(" and "; " ")) // "")
       elif $e != "" and $h != "" and ($d | contains(" of the plan ") | not) and any(.tags[]?; ascii_downcase == "of/" + $e)
       then first(.text // "" | capture("\\(P(?<n>[0-9]+([+][0-9]+)*), (?<h>[^)]+)\\)") | select(.h as $t | $h | startswith($t)) | .n | gsub("[+]"; " "))
-      else empty end
-    | . as $ph | $row | [.id, .state, (if gated then "1" else "" end), $ph, (.project // "")] | join("\u001f")' <<<"$1" 2>/dev/null || true
+      else empty end) as $ph
+    | [.id, .state, (if gated then "1" else "" end), $ph, (.project // "")] | join("\u001f")' <<<"$1" 2>/dev/null || true
 }
 
-# promoted_holder <slug> <phases> -> the item that works the started board row add_plan_scan read as <phases> of the plan
-# (rowup): the live item on that row (live_owner row: one promoted from it is named after it, from: board:<row>; a hand
-# session's carries row:), else the row's item that closed ok. Refuses the add when the row holds other phases, or when
-# no item here works it: a row promoted on another host reaches this queue when store-sync pulls its item. Why: ar-10172,
+# promoted_holder <project>:<row id> <phases> -> the item that works the started board row add_plan_scan read as <phases>
+# of the plan (rowup): the live item on that row (live_owner row: one promoted from it is named after it, from:
+# board:<row>; a hand session's carries row:), else the row's item that closed ok. Refuses the add when no item here
+# works it: a row promoted on another host reaches this queue when store-sync pulls its item. Why: ar-10172,
 # promoted on razer-laptop, was pulled here 20 s after an add --plan that queued its phase 1 again and gated phase 3 on
 # the copy (ar-10444).
 promoted_holder() {
-  local r="${rowup[$1]}" own
-  local id="${r##*:}"
-  [ "${rowph[$id]}" = "$2" ] || die "row $id holds phases ${rowph[$id]} of $planf, which gives $1 phases $2 now (nothing was added; keep each filed phase's P<N> label)"
-  own="$(live_owner row "$r" "")" || exit $?
+  local id="${1##*:}" own
+  own="$(live_owner row "$1" "")" || exit $?
   own="${own%%$'\t'*}"
-  [ -n "$own" ] || [ -z "$(finished_ok "$id")" ] || own="$id"
+  [ -n "$own" ] || [ -z "$(finished_ok "$id" "" "board:$1")" ] || own="$id"
   [ -n "$own" ] || die "row $id stands for phases $2 of $planf and is started, but no item in this queue works it: an item promoted on another host is here once store-sync pulls it, so run the same add again then (nothing was added)"
   printf '%s\n' "$own"
 }
@@ -493,7 +492,7 @@ add_plan_start() {
 
 # add_plan: add --plan (cmd_add_plan), reading its locals (the markers: plan_groups, above).
 add_plan() {
-  local groups taken subs prefix rows ranked board plain s d dep ph text wait fresh ln lsl s0 ph0 open
+  local groups taken subs prefix rows ranked board plain r s d dep ph text wait fresh ln lsl s0 ph0 open
   local n total why by skipped added out rc held pend filed at ptags pprio pwhy f pepic
   # each starts empty, not unset: `local -A x` leaves x unset, and bash 5.3 under set -u calls ${#x[@]} of it unbound (add_plan_scan's refusal reads ${#holder[@]})
   local -A rowof=() rowph=() rowup=() landed=() key=() landed_as=() holder=() unpicked=()
