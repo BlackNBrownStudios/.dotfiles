@@ -720,26 +720,23 @@ J
 }
 
 # 2026-12-15 (ar-9843): the probe read gates only from candidates, which omits a draft project's rows, so it named rows
-# on a pending ask and called an area-held row "listed and runnable".
-@test "requested-stalled: an unlisted project's row on a pending ask is not named, one with no gate names why its project is unlisted, and an area-held row names its holder (ar-9843)" {
+# on a pending ask. A row waits on no queue item now (ar-10415), so a listed row there is runnable.
+@test "requested-stalled: an unlisted project's row on a pending ask is not named, and one with no gate names why its project is unlisted (ar-9843)" {
   mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/sketch"
   project game beta "$SANDBOX/repos/game"
   project sketch draft "$SANDBOX/repos/sketch"
   local old; old=$(date -u -d '-4 days' +%F)
   row sketch agent sk-1 "- [ ] fix(sketch): old ask on an open ask #requested since:$old $T #ask/a1 <!-- id:sk-1 -->"
   row sketch agent sk-2 "- [ ] fix(sketch): old ask, no gate #requested since:$old $T <!-- id:sk-2 -->"
-  row game agent gm-1 "- [ ] fix(game): old ask, area held #requested since:$old $T <!-- id:gm-1 -->"
+  row game agent gm-1 "- [ ] fix(game): old ask, listed #requested since:$old $T <!-- id:gm-1 -->"
   gate_ask a1 pending
   verdict game agent gm-1 dispatch S 1 jump
-  started_item other-1 lab:other-1 run jump
   run cmd_requested_stalled
   assert_failure 1
   refute_output --partial '  sk-1 ('
   assert_output --regexp '  sk-2 \(sketch, [0-9]+h\): dispatch does not list project sketch: it is a draft \(stage draft\)[^;]*; never judged'
-  assert_output --regexp '  gm-1 \(game, [0-9]+h\): waits on area game/jump, which other-1 \(running\) holds; last verdict dispatch'
-  # NEGATIVE CONTROL: the ask answered, sk-1 is named like sk-2; the area free, gm-1 is listed and runnable.
+  # NEGATIVE CONTROL: the ask answered, sk-1 is named like sk-2.
   gate_ask a1 answered judge
-  rm "$AGENT_QUEUE_DIR"/running/*-other-1.md
   run cmd_requested_stalled
   assert_failure 1
   assert_output --regexp '  sk-1 \(sketch, [0-9]+h\): dispatch does not list project sketch: '

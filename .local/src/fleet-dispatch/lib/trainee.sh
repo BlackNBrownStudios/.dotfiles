@@ -648,8 +648,7 @@ trainee_reason_key() {
 # item_tier and trainee_public_why. The judged rows alone (day_picks) were about 9 a day of 653 open
 # #pts/1-3 rows (2026-11-19). A verdict still holds a row as picks and t3_ready read it: `failed` (its
 # session died), and a `skip` the policy still defines for the row's current text, unless the row is
-# gated; an area a verdict
-# named and a queue item holds (queue_areas) is skipped, a tier-3 row's too (t3_picks).
+# gated.
 # A triage_queued red is triage_promote's, as in picks.
 trainee_rows() {
   local d prof w projects=() walks=() order
@@ -679,7 +678,6 @@ trainee_rows() {
   fan_out "$w" trainee_walk -- "${walks[@]}" >"$d/rows" || { echo "fleet-dispatch: trainee_rows: a board walk failed" >&2; rm -rf "$d"; return 1; }
   # bounded: one line per dispatch policy rule; project area names, one per project
   jq -sc --slurpfile triage_queued <(triage_queued_json "$(cat "$d/rows")") --arg today "${DISPATCH_TODAY:-$(date +%F)}" --argjson prules "$(policy_rules)" --argjson games "$(game_areas <"$d/rows")" \
-    --argjson busy "$(busy_areas)" \
     --slurpfile v <(latest_verdicts) --slurpfile b "$d/board" "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
     | ($b[0].rows // [] | map(select(.id != null) | {key: ([.project, .owner, .id] | tostring), value: ((.details // []) | join("\n"))}) | from_entries) as $briefs
@@ -687,7 +685,6 @@ trainee_rows() {
       | select($d == null or ($d.verdict != "failed" and ($c.gated == true or $d.verdict != "skip"
           or (($d | usable($prules)) and ($d | holds($c))) == false)))
       | . + {area: row_area($d; $games), brief: ($briefs[[.project, .owner, .key] | tostring] // "")}
-      | select(area_held($busy) | not)
       | if .why == null then rank_fields($today) else . end)
     | unique_by([.project, .key]) | rank | .[]' "$d/rows"
   rm -rf "$d"

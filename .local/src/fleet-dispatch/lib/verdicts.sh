@@ -542,9 +542,8 @@ shape_brief() {
 # suggest [--json] -- the Candidates list: every open agent-lane row (and every row a worker takes)
 # of each project from dev up with a repo, in each DISPATCH_PROFILES profile (the list `run` reads), in RANK_JQ order. Each
 # carries `why`; `auto`, whether a worker in workers.json takes it (widening one is a line there);
-# `verdict`, the latest under this policy for this text, or `unjudged`; `held`, whether an active
-# queue item holds its area (ROW_JQ area_held, as picks and t3_picks read it); and `blocked`, every counted reason it would not start (nobody_why,
-# a gate not yet clear (gate_wait), size, the judge's skip, a held area; a row whose gates cleared
+# `verdict`, the latest under this policy for this text, or `unjudged`; and `blocked`, every counted reason it would not start (nobody_why,
+# a gate not yet clear (gate_wait), size, the judge's skip; a row whose gates cleared
 # reads neither size nor skip, as picks does not), with `active` on a row no worker takes when its repo moved
 # in the last day. Display only: it never judges, claims or queues. `--write` stores it for the hub
 # Candidates fold (candidates_write); each real `run` does that.
@@ -554,21 +553,18 @@ cmd_suggest() {
   cands=$(SUGGEST=1 VERDICTS=/dev/null cmd_candidates)
   [ -n "$cands" ] || { [ "${1:-}" = --json ] || echo "suggest: no open agent row"; return 0; }
   # bounded: project area names, one per project; one line per dispatch policy rule
-  jq -sc --slurpfile triage_queued <(triage_queued_json "$cands") --arg sig "$(policy_sig)" --argjson games "$(game_areas <<<"$cands")" --argjson prules "$(policy_rules)" --slurpfile v <(latest_verdicts) \
-    --argjson busy "$(busy_areas)" "$RANK_JQ$ROW_JQ"'
+  jq -sc --slurpfile triage_queued <(triage_queued_json "$cands") --arg sig "$(policy_sig)" --argjson games "$(game_areas <<<"$cands")" --argjson prules "$(policy_rules)" --slurpfile v <(latest_verdicts) "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
     | map(. as $c | $by[[.project, .owner, .key] | tostring] as $d
       | . + {auto: (.worker != ""), area: row_area($d; $games), stale: ($d != null and $d.verdict != "failed" and $d.policy != $sig),
              verdict: (if $d == null then "unjudged" elif $d.verdict == "failed" then "failed"
                        elif ($d | usable($prules) | not) or ($d | holds($c) | not) then "unjudged"
                        elif ($d | red_unclear($c)) then "dispatch" else $d.verdict end)}
-      | . + {held: area_held($busy),
-             size: eff_size($d), reason: ($d.reason // "")})
+      | . + {size: eff_size($d), reason: ($d.reason // "")})
     | map(. + {blocked: [(.off // empty), (.nobody // empty), (if .plan then "waits on a plan" else empty end), (.gate_wait // empty),
         (if triage_queued then "fleet-bench triage queues it" else empty end),
         (if (.gated | not) and (.size | IN("L", "XL")) then "size/l: too big for a pick" else empty end),
-        (if ((.gated | not) and .verdict == "skip") or .verdict == "failed" then "judge: \(.verdict)\(if .reason != "" then ", \(.reason)" else "" end)" else empty end),
-        (if .held then "area held by a queue item" else empty end)]})
+        (if ((.gated | not) and .verdict == "skip") or .verdict == "failed" then "judge: \(.verdict)\(if .reason != "" then ", \(.reason)" else "" end)" else empty end)]})
     | rank | .[]' <<<"$cands" |
     if [ "${1:-}" = --json ]; then cat; else
       jq -r '"\(if .auto then "auto" else "man " end)  \(.verdict | .[0:8] | . + " " * (8 - length))  \(.project) \(.key)  [\(.why)]\(if (.blocked | length) > 0 then "  blocked: \(.blocked | join("; "))" else "" end)"'
