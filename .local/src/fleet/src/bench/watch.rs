@@ -184,21 +184,13 @@ pub fn is_stage_red(l: &str) -> bool {
         .is_some_and(is_space)
 }
 
-/// The subjects of a probe that prints one `FAIL <subject> ...` line a failing subject (llm-probe
-/// admit: `FAIL free-step (step-5-preview): chat`), each as Sed::red_key reads it (a trailing `:` or
-/// `,` dropped), sorted with no repeats. An indented stage line (`  chat    FAIL: ...`) is not one.
-pub fn fail_subjects(lines: &[String]) -> Vec<String> {
-    let key = Sed::red_key();
-    let mut subjects: Vec<String> = lines
-        .iter()
-        .filter_map(|l| l.strip_prefix("FAIL").filter(|r| r.starts_with(is_space)))
-        .filter_map(|r| r.split_whitespace().next())
-        .map(|w| key.run(w.trim_end_matches([':', ','])))
-        .filter(|w| !w.is_empty())
-        .collect();
-    subjects.sort();
-    subjects.dedup();
-    subjects
+/// The subject of the first `FAIL <subject>[ (<label>)]: <stages>` line, the line llm-probe prints a
+/// failing route (`FAIL free-step (step-5-preview): chat`), as written: a number in it is part of the
+/// name (`free-llama-3` is not `free-llama-4`). An indented stage line (`  chat    FAIL: ...`) or a
+/// free-text line (`FAIL  jq is not installed`) is not one. None when no line is one.
+pub fn fail_subject(lines: &[String]) -> Option<String> {
+    let re = Ere::new(r"^FAIL ([^[:space:]:]+)( \([^)]*\))?: ");
+    lines.iter().map(|l| re.group(l, 1)).find(|s| !s.is_empty())
 }
 
 /// watch_red_lines: the red lines a watch's evidence (`<name>.out`) names, as written, in order:

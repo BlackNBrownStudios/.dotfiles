@@ -5,7 +5,7 @@
 //! matched them (crate::ere). Each fn keeps the name of the bash function it replaced in
 //! `lib/routes.sh`, which now calls it through `fleet-bench store` (cli).
 
-use super::watch::{fail_subjects, is_stage_red, red_lines, Sed};
+use super::watch::{fail_subject, is_stage_red, red_lines, Sed};
 use crate::board_keys::{key_watch, WATCH_KEY_ERE, WATCH_ROW_RESERVED_ERE};
 use crate::ere::{collate, Ere};
 use crate::json::Value;
@@ -399,10 +399,12 @@ impl Ctx {
     /// a new cause; the open row its item holds keeps that from queueing a second item at once.
     /// Why: playground-nightly's stale run, a quarantine and two budget failures were one cause,
     /// and the loop owner of the first answered the last (ar-9099).
-    /// With no `RED` line, a probe that prints one `FAIL <subject>` line a failing subject is keyed
-    /// on those subjects (watch::fail_subjects), `FAIL <a> <b>`, so another route failing after a
-    /// fix is a new cause, not that fix come back. Why: free-routes keyed every route on its name,
-    /// so four different NIM routes in a week read as one fix that kept coming back (ar-9891).
+    /// With no `RED` line, a probe that prints llm-probe's `FAIL <route>[ (<label>)]: <stages>` line
+    /// is keyed on the first such line's route as written (watch::fail_subject), `FAIL <route>`, so
+    /// another route failing after a fix is a new cause, not that fix come back; the first line, as
+    /// with `RED`, so a second route failing beside it does not hide its loop. Why: free-routes keyed
+    /// every route on its name, so four different NIM routes in a week read as one fix that kept
+    /// coming back (ar-9891).
     pub fn watch_red_sig(&self, watch: &str) -> String {
         if manifest_value(&self.manifest(watch), "fault").is_some() {
             return String::new();
@@ -411,10 +413,9 @@ impl Ctx {
         if let Some(l) = lines.iter().find(|l| is_stage_red(l)) {
             return Sed::red_key().run(l);
         }
-        match fail_subjects(&lines) {
-            s if s.is_empty() => String::new(),
-            s => format!("FAIL {}", s.join(" ")),
-        }
+        fail_subject(&lines)
+            .map(|s| format!("FAIL {s}"))
+            .unwrap_or_default()
     }
 
     /// watch_title: its red row's title up to the expected state: with a `row:`,
@@ -1236,7 +1237,7 @@ mod tests {
     }
 
     #[test]
-    fn a_watch_with_no_red_line_is_keyed_on_its_failing_subjects() {
+    fn a_watch_with_no_red_line_is_keyed_on_its_failing_route() {
         let s = Scratch::new("routes-fail-sig");
         write(&s.0.join("watches/free-routes.yaml"), "name: free-routes\n");
         routes(&s, &[]);
@@ -1262,11 +1263,16 @@ mod tests {
         );
         let other = cause(&mut c, &admit("free-other", "120.001302"));
         assert_ne!(mistral, other, "another route failing is another cause");
-        let both = "FAIL free-other (m): chat\nFAIL free-glm: cost\nFAIL free-other (m): tools\n";
+        assert_ne!(
+            cause(&mut c, &admit("free-llama-3", "1")),
+            cause(&mut c, &admit("free-llama-4", "1")),
+            "a number in the route is part of its name"
+        );
+        let both = "FAIL free-glm: chat, cost\nFAIL free-other (m): tools\n";
         assert_eq!(
             cause(&mut c, both),
-            short_sha("check(watch):free-routes red:FAIL free-glm free-other"),
-            "the failing subjects sorted, each once, a trailing colon dropped"
+            short_sha("check(watch):free-routes red:FAIL free-glm"),
+            "the first FAIL line's route, in either llm-probe form"
         );
         assert_eq!(
             cause(&mut c, "RED stage b\nFAIL free-other (m): chat\n"),
@@ -1276,10 +1282,10 @@ mod tests {
         assert_eq!(
             cause(
                 &mut c,
-                "TRIP exit 1 (want 0)\n  chat    FAIL: 000\nFAILED free-x\n"
+                "TRIP exit 1 (want 0)\n  chat    FAIL: 000\nFAILED free-x: y\nFAIL  jq is not installed\nFAIL 3 maps drifted\n"
             ),
             short_sha("check(watch):free-routes"),
-            "no FAIL line a subject keys on the name, as before"
+            "no llm-probe FAIL line keys on the name, as before"
         );
         write(
             &s.0.join("watches/free-routes.yaml"),
