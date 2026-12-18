@@ -291,9 +291,11 @@ pub fn mark_row(n: &dyn Notes, f: &str, verb: &str) -> Vec<String> {
     warn
 }
 
-/// The tags a row keeps in shape_sig: the ones shaping adds that change how dispatch judges the row
-/// (fleet-dispatch policy.md), so a shaping fix that is only such a tag reads as a reshape (ar-10107).
-const SHAPE_TAGS: [&str; 4] = ["size/", "needs/", "tier/", "after/"];
+/// The tags a row keeps in shape_sig: the ones a shaper writes that change how dispatch judges the
+/// row (fleet-dispatch policy.md), so a shaping fix that is only such a tag reads as a reshape
+/// (ar-10107). Gate tags (`#after/`, `#at/`, `#ask/`) stay out: fleet code adds and clears them while
+/// an item runs, and a shaper that gates a row returns it with `--gate`, which skips this check.
+const SHAPE_TAGS: [&str; 3] = ["size/", "needs/", "tier/"];
 
 /// The text of a row with its tags dropped but SHAPE_TAGS: each tag at the start, or one whitespace
 /// char and the tag after it, is cut, then runs of whitespace go to one space and the ends are trimmed.
@@ -526,8 +528,10 @@ mod tests {
         assert_eq!(shape_words(""), "");
         assert_eq!(
             shape_words("#a fix #needs/cluster #tier/2 #after/ar-9 #why/x"),
-            "fix #needs/cluster #tier/2 #after/ar-9"
+            "fix #needs/cluster #tier/2"
         );
+        // NEGATIVE CONTROL: a tag that only starts like a kept one is dropped
+        assert_eq!(shape_words("fix #sizes/x #needsmore #tiering"), "fix");
     }
 
     #[test]
@@ -548,8 +552,8 @@ mod tests {
         assert!(was.is_some());
         assert_ne!(sig("Fix the hub #size/s #why/x #needs/cluster"), was);
         assert_ne!(sig("Fix the hub #size/s #why/x #tier/2"), was);
-        assert_ne!(sig("Fix the hub #size/s #why/x #after/ar-9"), was);
-        // NEGATIVE CONTROL: a tag dispatch does not judge by still leaves the sig as it was
+        // NEGATIVE CONTROL: a gate tag fleet code moves, or one dispatch does not judge by, leaves it
+        assert_eq!(sig("Fix the hub #size/s #why/x #after/ar-9"), was);
         assert_eq!(sig("Fix the hub #size/s #why/x #area/hub"), was);
     }
 
