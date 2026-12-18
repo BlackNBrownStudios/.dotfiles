@@ -30,7 +30,9 @@ allowed() { assert_success; assert_output ''; }
     'cp -t /tmp/x -r "$UNSET"/' 'cp -r --target-directory=/tmp/x "$UNSET"/.' \
     'X=; rm -rf "$X"/' 'export X=; cp -r "$X"/ /tmp/x' 'rm -rf "$(pwd_of x)"/' 'rm -rf "${UNSET:+/a}"/' \
     'sudo rm -rf "$UNSET"/' 'bash -c '"'"'rm -rf "$UNSET"/'"'"'' 'eval rm -rf "$UNSET"/' \
-    'X=/tmp/x; (X=; rm -rf "$X"/)' 'for d in a b; do rm -rf "$d"/; done' 'rm -rf /tmp/$UNSET'; do
+    'X=/tmp/x; (X=; rm -rf "$X"/)' 'rm -rf /tmp/$UNSET' 'cp -r $(store_dir queue)/. "$T"/' \
+    'cp -r `store_dir queue`/. /tmp/x' 'rm -rf $(dirname $(f))/' 'echo $(rm -rf "$UNSET"/)' \
+    'while read -r d; do cp -r "$d"/. /tmp/x; done'; do
     echo "case: $c"; run at "$c"
     denied
   done
@@ -41,7 +43,9 @@ allowed() { assert_success; assert_output ''; }
   for c in 'cp -r "$SET"/ /tmp/x' 'rm -rf "$SET"/*' 'X=/tmp/x; rm -rf "$X"/' 'export X=/tmp/x; cp -r "$X"/. /tmp/y' \
     'rm -rf "${UNSET:?}"/' 'cp -r "${UNSET:-/tmp/x}"/ /tmp/y' 'rm -rf "$UNSET"' 'rm -rf "$UNSET"/tmp/a/b' \
     'cp -r src/ "$UNSET"/' 'rsync -a src/ "$UNSET"/' 'cp -r /tmp/a /tmp/b' 'echo "$UNSET"/' \
-    'X=/tmp/x bash -c '"'"'rm -rf "$X"/'"'"'' '(X=; true); X=/tmp/x; rm -rf "$X"/' 'rm -rf /tmp/a/$UNSET'; do
+    'X=/tmp/x bash -c '"'"'rm -rf "$X"/'"'"'' '(X=; true); X=/tmp/x; rm -rf "$X"/' 'rm -rf /tmp/a/$UNSET' \
+    'for d in /tmp/a /tmp/b; do rm -rf "$d"/*; done' 'rm -rf /tmp/$$' 'rm -rf /tmp/$RANDOM' 'rm -rf "/tmp/${$}"' \
+    'rm -rf /tmp/$((n + 1))' 'cp -r "$(mktemp -d)"/a /tmp/x' 'D=$(mktemp -d); rm -rf "${D:?}"/'; do
     echo "case: $c"; run at "$c"
     allowed
   done

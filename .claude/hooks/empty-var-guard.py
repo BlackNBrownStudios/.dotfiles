@@ -9,11 +9,13 @@ Denied: a cp or rsync source (every operand but the last, or every one with cp -
 operand, that holds a variable expansion and is / or what `/*` expands to (scratch-rm-guard's
 roots) once each expansion the hook cannot see as set and non-empty is read as empty. A value
 counts as seen when the command assigns it a literal earlier (`Q=/x; ...`, `export Q=/x`, scoped to
-a subshell) or this hook's environment, which the Bash tool's shell inherits, holds it. `${Q:?}`
-(the shell stops on an empty Q) and `${Q:-word}` with a word pass, and a word that only lands on /
-through a variable set to / is scratch-rm-guard's. Walked like forge-guard: heredocs stripped,
-`bash -c` and `eval` payloads read as code. Not covered: find -exec, xargs, a path built in a script
-file. Fail-open: any error allows the command.
+a subshell), names it as a `for` variable, the shell sets it ($$, $#, $RANDOM) or this hook's
+environment, which the Bash tool's shell inherits, holds it. A `read` variable is not seen: a blank
+line sets it empty. A $(...) or backtick output is unknown, so it reads as empty too. `${Q:?}` (the
+shell stops on an empty Q) and `${Q:-word}` with a word pass, and a word that only lands on / through
+a variable set to / is scratch-rm-guard's. Walked like forge-guard: heredocs stripped, `bash -c`,
+`eval` and substituted commands read as code. Not covered: find -exec, xargs, a path built in a
+script file. Fail-open: any error allows the command.
 """
 import glob
 import os
@@ -22,6 +24,10 @@ import re
 import hooklib
 
 HEADS = {"cp", "rsync", "rm"}
+# Set by the shell itself and never empty, so not in this hook's environment: $$, $#, $RANDOM, ...
+SHELL_SET = {"$", "#", "?", "-", "0", "RANDOM", "BASHPID", "PPID", "UID", "EUID", "SECONDS", "EPOCHSECONDS",
+             "EPOCHREALTIME", "LINENO", "HOSTNAME", "HOSTTYPE", "OSTYPE", "MACHTYPE", "BASH", "BASH_VERSION"}
+CMDSUB = "__cmdsub__"  # the word a $(...) or backtick substitution stands as: its output is unknown
 DECLARE = {"export", "local", "declare", "typeset", "readonly"}
 # Short options whose value is the rest of the cluster or the next word, and long ones that take the
 # next word; a value read as an operand would only ever add a source, never drop one.
@@ -55,7 +61,45 @@ def roots():
 
 def lookup(name, scope):
     """name's value: an assignment the walk saw, else the environment; None when unknown."""
-    return scope[name] if name in scope else os.environ.get(name)
+    if name in scope:
+        return scope[name]
+    return "1" if name in SHELL_SET else os.environ.get(name)
+
+
+def flatten(cmd):
+    """(cmd with each $(...) and backtick substitution as the word $__cmdsub__ and each $((...)) as 1,
+    the substituted commands). Unflattened, the walker splits an unquoted `$(f)/.` at its paren."""
+    out, inner, i, dq = [], [], 0, False
+    while i < len(cmd):
+        ch = cmd[i]
+        if ch == "\\" or (ch == "'" and not dq):  # an escaped char, or single-quoted text: literal
+            j = i + 2 if ch == "\\" else cmd.find("'", i + 1) + 1 or len(cmd)
+            out.append(cmd[i:j])
+            i = j
+            continue
+        if ch == '"':
+            dq = not dq
+        if cmd.startswith("$(", i) or ch == "`":
+            arith = cmd.startswith("$((", i)
+            if cmd[i] == "`":
+                j = cmd.find("`", i + 1)
+                j = len(cmd) if j < 0 else j
+                body, i = cmd[i + 1:j], j + 1
+            else:
+                depth, j = 0, i + 1
+                while j < len(cmd):
+                    depth += {"(": 1, ")": -1}.get(cmd[j], 0)
+                    if depth == 0:
+                        break
+                    j += 1
+                body, i = cmd[i + 2:j], j + 1
+            if not arith:
+                inner.append(body)
+            out.append("1" if arith else "$" + CMDSUB)
+            continue
+        out.append(cmd[i])
+        i += 1
+    return "".join(out), inner
 
 
 def expand(word, scope):
@@ -67,7 +111,7 @@ def expand(word, scope):
         if m.group(1) is None:
             name = m.group(2)
             if name is None:  # $(...): its output is unknown
-                empty.append(m.group(0))
+                empty.append(CMDSUB)
                 return ""
             v = lookup(name, scope)
             if not v:
@@ -141,16 +185,22 @@ def check(head, argv, scope):
         text, empty = expand(word, scope)
         path = empty and root_reached(text)
         if path:
-            names = ", ".join(empty)
-            first = next((n for n in empty if re.fullmatch(r"\w+", n)), "VAR")
-            return MSG.format(head=head, word=word, path=path, names=names, fix="`${%s:?}`" % first)
+            names = ", ".join("the $(...) output" if n == CMDSUB else n for n in dict.fromkeys(empty))
+            first = next((n for n in empty if re.fullmatch(r"\w+", n) and n != CMDSUB), None)
+            fix = "`${%s:?}`" % first if first else "`X=$(...)` then `${X:?}`"
+            return MSG.format(head=head, word=word.replace("$" + CMDSUB, "$(...)"), path=path, names=names, fix=fix)
     return None
 
 
 def walk(cmd, scope):
     """The first refusal in cmd, its assignments tracked in order and scoped to subshells."""
     stack = []
-    for seg in FORGE.segments(FORGE._strip_heredocs()(cmd)):
+    cmd, inner = flatten(FORGE._strip_heredocs()(cmd))
+    for sub in inner:
+        r = walk(sub, dict(scope))
+        if r:
+            return r
+    for seg in FORGE.segments(cmd):
         if isinstance(seg, str):
             for ch in seg:
                 if ch == "(":
@@ -166,7 +216,10 @@ def walk(cmd, scope):
             continue
         head = os.path.basename(argv[0])
         r = None
-        if head in DECLARE:
+        if head == "for" and len(argv) > 2 and argv[2] == "in":
+            # each item is a word of the list after splitting, so never empty unless written as ""
+            scope[argv[1]] = None if "" in argv[3:] else "_"
+        elif head in DECLARE:
             for a in argv[1:]:
                 k, eq, v = a.partition("=")
                 if eq and k.isidentifier():
@@ -189,7 +242,7 @@ def decide(data):
     # gate: hook-empty-var-guard
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
     cmd = hooklib.bash_command(data, ("cp", "rsync", "rm"))
-    if cmd is None or "$" not in cmd or not re.search(r"(?<![\w.-])(cp|rsync|rm)(?![\w.-])", cmd):
+    if cmd is None or not ("$" in cmd or "`" in cmd) or not re.search(r"(?<![\w.-])(cp|rsync|rm)(?![\w.-])", cmd):
         return None
     global FORGE
     FORGE = FORGE or hooklib.load("forge-guard")
