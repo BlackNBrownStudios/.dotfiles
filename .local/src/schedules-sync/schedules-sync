@@ -346,6 +346,23 @@ def _sync_one_repo(forge, repo, base, host, entry, p, rows, last, jlast, jn, jto
         return jn, jtorn, e_bad
 
 
+def write_feed(classes, exporter, last, n, torn, jlast, jn, jtorn, t, redo):
+    """The exporter feed's records into the job archive and its runs into the run ledger, now, before
+    any repo is read: the cursor past them is saved once the loop finishes its first repo, so the runs
+    of a repo it never reached (the pass budget, a kill) or whose GitHub reads failed first were never
+    served again (ar-10373). A run goes under its repo's spelling in the feed's list, the one the loop
+    writes. -> ({lowered repo: [GitHub run]}, n, torn, jn, jtorn, {run key: its status before}, which
+    the loop's red-head wake reads)."""
+    fed_jobs, fed_runs = import_feed(exporter, t)
+    slug = {r.lower(): r for r in exporter.get("repos") or []}
+    rows = [gh_row(slug.get(repo, repo), r) for repo, rs in fed_runs.items() for r in rs]
+    jn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, classes.stamp_jobs(fed_jobs, [*last.values(), *rows], job_key, jlast)), t,
+                      JOBS_LEDGER, job_key, JOBS_KEEP, rewrite=redo)
+    was = {run_key(r): (last.get(run_key(r)) or {}).get("status") for r in rows}
+    n = write_ledger(last, n, torn, classes.price_runs([r for r in rows if r["repo"].lower() in slug], jlast, job_key), t, rewrite=redo)
+    return fed_runs, n, False, jn, False, was
+
+
 def pass_repos(exporter, sync, t):
     """The repos this pass reads, or None once it printed why and wrote the sync state it holds."""
     try:
@@ -445,18 +462,7 @@ def main(argv):
     jlast, jn, jtorn, redo = read_archive(classes, last)  # redo: rows older than the rules, or an edit of them
     exporter = read_sync("exporter") if jlast is not None else {}  # no archive: read the window again
     jlast = jlast or {}
-    fed_jobs, fed_runs = import_feed(exporter, t)
-    slug = {r.lower(): r for r in exporter.get("repos") or []}  # the spelling the loop writes a repo's rows under
-    fed_rows = [gh_row(slug.get(repo, repo), r) for repo, rs in fed_runs.items() for r in rs]
-    jn, jtorn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, classes.stamp_jobs(fed_jobs, [*last.values(), *fed_rows], job_key, jlast)), t,
-                             JOBS_LEDGER, job_key, JOBS_KEEP, rewrite=redo), False
-    # The feed's runs go to the ledger now, beside its jobs: the cursor past them is saved once the loop
-    # finishes its first repo, so the runs of a repo it never reached (the pass budget, a kill) or whose
-    # GitHub reads failed first were never served again (ar-10373). `was` keeps each one's status from
-    # before, for the loop's red-head wake.
-    was = {run_key(r): (last.get(run_key(r)) or {}).get("status") for r in fed_rows}
-    n, torn = write_ledger(last, n, torn, classes.price_runs([r for r in fed_rows if r["repo"].lower() in slug], jlast, job_key),
-                           t, rewrite=redo), False
+    fed_runs, n, torn, jn, jtorn, was = write_feed(classes, exporter, last, n, torn, jlast, jn, jtorn, t, redo)
     redo = False
     repos = pass_repos(exporter, sync, t)
     if repos is None:
