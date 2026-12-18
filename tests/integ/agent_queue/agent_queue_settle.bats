@@ -508,28 +508,50 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
 
 # 2026-12-07..18: validate-land-train-3788 and three more, and a port phase, waited for good on items that closed failed.
 # Their chains had no rows, so the ask recommended keep ("they start only if X is queued again"), the judge answered
-# keep in 13 s, and nobody queued X again (ar-10081). Release replaces keep, drop is recommended, and a validate
-# chain on a failed item that left no PR closes with no ask.
-@test "a rowless chain after a failed item asks release or drop, recommends drop, and a legacy keep asks again (ar-10081)" {
+# keep in 13 s, and nobody queued X again (ar-10081). Retry, which queues X again itself, replaces keep, and a validate
+# chain on a failed item closes with no ask.
+@test "a rowless chain after a failed item asks retry or drop, a retry queues it again, and a legacy keep asks again (ar-10081)" {
   settle_fd 2
   "$AQ" add --project game --from shepherd --slug ra "a"
   legacy rb "after: ra" --project game --from shepherd "b"
   "$AQ" set ra row=game:gm-1
+  "$AQ" move ra running >/dev/null
   "$AQ" move ra done --status failed >/dev/null
   a="$(asks)"; id="$(basename "$a" .md)"
-  grep -q "^recommend: drop" "$a"
-  grep -q "^options: .*release" "$a"
+  grep -q "^recommend: retry" "$a"
+  grep -qx "options: retry|drop" "$a"
   run grep -c "keep" "$a"
   assert_output 0
   [ "$(field "$(item queued rb)" dead_ask)" = "$id" ]
-  env -u AGENT_CALLER_FAKE "$SANDBOX/bin/agent-ask" answer "$id" release >/dev/null
+  env -u AGENT_CALLER_FAKE "$SANDBOX/bin/agent-ask" answer "$id" retry >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" settle-after ra "$id"
   assert_success
-  assert_output --partial "released rb from failed ra"
-  [ -z "$(field "$(item queued rb)" after)" ]
+  assert_output --partial "ra: done -> queued"
+  f="$(item queued ra)"
+  [ -n "$f" ]
+  [ "$(field "$f" settle_retry)" = "$id" ]
+  [ -z "$(field "$f" started)" ]
+  [ -n "$(field "$f" first_started)" ]
+  [ -z "$(field "$f" status)" ]
+  assert_called "ptask game --owner agent start gm-1"
+  [ "$(field "$(item queued rb)" after)" = ra ]
   [ -z "$(field "$(item queued rb)" dead_ask)" ]
-  run bash -c "'$AQ' show rb --json | jq -r '.hold // \"\"'"
-  assert_output ""
+  # It failed again after the retry: the next ask recommends drop and says so.
+  "$AQ" move ra done --status failed >/dev/null
+  a2="$(grep -rl "failed again after the retry ask $id" "$HOME/.agent/asks" | head -n1)"
+  [ -n "$a2" ]
+  grep -q "^recommend: drop" "$a2"
+  [ "$(field "$(item queued rb)" dead_ask)" = "$(basename "$a2" .md)" ]
+  # NEGATIVE CONTROL: a row with no tries left gets drop recommended, retry still offered.
+  settle_fd 0
+  "$AQ" add --project game --from shepherd --slug za "a"
+  legacy zb "after: za" --project game --from shepherd "b"
+  "$AQ" set za row=game:gm-5
+  "$AQ" move za done --status failed >/dev/null
+  z="$(grep -rl "za (a) closed failed" "$HOME/.agent/asks" | head -n1)"
+  grep -q "^recommend: drop" "$z"
+  grep -qx "options: retry|drop" "$z"
   # An ask filed before ar-10081 and answered keep leaves the waits and takes the stamp off, so the next settle asks again.
   "$AQ" add --project game --from shepherd --slug ka "a"
   "$AQ" add --project game --from shepherd --slug ko "other"
@@ -569,21 +591,21 @@ tags: validate" --project game --from shepherd "validate a"
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-vb.md 2>/dev/null)" ]
   [ -n "$(done_item vb)" ]
   grep -q "nothing left to validate" "$(done_item vb)"
-  # NEGATIVE CONTROL: a failed item that left a PR, whose review may still be wanted, asks.
+  # A failed item that left an open PR closes its validate chain too: a later landing files its own (land-train-3788).
   "$AQ" add --project game --from shepherd --slug pa "a"
   legacy pb "after: pa
 tags: validate" --project game --from shepherd "validate a"
   "$AQ" set pa pr=o/game#8
   "$AQ" move pa done --status failed >/dev/null
-  [ "$(asks | wc -l)" = 1 ]
-  [ -n "$(item queued pb)" ]
+  [ -z "$(asks)" ]
+  [ "$(field "$(done_item pb)" status)" = cancelled ]
   # NEGATIVE CONTROL: a chain with one item that is no validate item still asks.
   "$AQ" add --project game --from shepherd --slug wa "a"
   legacy wb "after: wa
 tags: validate" --project game --from shepherd "validate a"
   legacy wc "after: wb" --project game --from shepherd "c"
   "$AQ" move wa done --status failed >/dev/null
-  [ "$(asks | wc -l)" = 2 ]
+  [ "$(asks | wc -l)" = 1 ]
   [ -n "$(item queued wb)" ]
 }
 
