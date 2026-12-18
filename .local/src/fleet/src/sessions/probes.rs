@@ -826,53 +826,13 @@ mod tests {
             now: now + 5 * 60,
             ..knobs("/no/panel", "/home/nobody")
         };
-        let r = row("shell", "gate", &w, 50, "");
-        assert_eq!(
-            gate_log_idle(
-                &Row {
-                    status: "shell",
-                    ojob: "gate",
-                    ..r
-                },
-                &k
-            ),
-            5
-        );
-        assert_eq!(
-            gate_log_idle(
-                &Row {
-                    status: "detached",
-                    ojob: "test",
-                    ..r
-                },
-                &k
-            ),
-            5
-        );
+        let idle = |status, ojob, idle| gate_log_idle(&row(status, ojob, &w, idle, ""), &k);
+        assert_eq!(idle("shell", "gate", 50), 5);
+        assert_eq!(idle("detached", "test", 50), 5);
         // a log older than the idle, a shell that is no gate (no task output to read), a busy row
-        assert_eq!(gate_log_idle(&row("shell", "gate", &w, 3, ""), &k), 3);
-        assert_eq!(
-            gate_log_idle(
-                &Row {
-                    status: "shell",
-                    ojob: "jobs",
-                    ..r
-                },
-                &k
-            ),
-            50
-        );
-        assert_eq!(
-            gate_log_idle(
-                &Row {
-                    status: "busy",
-                    ojob: "gate",
-                    ..r
-                },
-                &k
-            ),
-            50
-        );
+        assert_eq!(idle("shell", "gate", 3), 3);
+        assert_eq!(idle("shell", "jobs", 50), 50);
+        assert_eq!(idle("busy", "gate", 50), 50);
         // a write stamped a minute in the future is none
         assert_eq!(gate_log_min(&w, "Logs/gate.txt", &[], now - 60), None);
         assert_eq!(
