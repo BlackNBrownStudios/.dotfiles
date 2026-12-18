@@ -715,6 +715,14 @@ archived_bundle() { # <branch> -> archives repo-agent-1 holding one local commit
   run cmd_archive repo-agent-9
   assert_failure 1
   assert_output --partial "nothing to archive: no tree at $SANDBOX/repo-agent-9"
+  run cmd_archive "$WT_ROOT/repo-agent-9"
+  assert_failure 1
+  # A root that is not there (unmounted, another WT_ROOT) proves nothing: rc 2, tried again.
+  WT_ROOT="$SANDBOX/gone" run cmd_archive repo-agent-9
+  assert_failure 2
+  assert_output --partial "its root $SANDBOX/gone is not there"
+  run cmd_archive "$SANDBOX/gone/repo-agent-9"
+  assert_failure 2
   [ ! -e "$SANDBOX/archive" ]
 }
 
