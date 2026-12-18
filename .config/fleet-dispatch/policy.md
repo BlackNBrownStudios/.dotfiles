@@ -24,10 +24,10 @@ This section is the one definition of the tiers. Humans tagging rows, agents fil
 
 Judge the tier from what the change touches, not from the tag. A row tagged `#tier/1` that changes a test gate is tier 3.
 
-Each row comes with its project's stage, its lane and its tagged tier:
+Each row comes with its project's stage, its owner and its tagged tier:
 
-- `human` lane: the human's own sheet. Many rows there are only for the human.
-- `agent` lane: follow-ups agents filed for agents. Not always concrete or agent-sized.
+- `human` owner: the human's row (no `#owner/agent` tag). Many of these are only for the human.
+- `agent` owner: follow-ups agents filed for agents (`#owner/agent`). Not always concrete or agent-sized.
 
 ## Stage
 

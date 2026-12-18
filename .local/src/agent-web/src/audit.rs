@@ -779,7 +779,7 @@ mod tests {
             "ken",
             &Method::POST,
             "/api/board",
-            br#"{"verb":"move","profile":"home","project":"demo","lane":"agent","raw":"- [ ] tidy","dest":"garden"}"#,
+            br#"{"verb":"move","profile":"home","project":"demo","owner":"agent","raw":"- [ ] tidy","dest":"garden"}"#,
         );
         assert_eq!(
             (e.verb.as_str(), e.target.as_str()),

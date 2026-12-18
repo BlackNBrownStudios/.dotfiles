@@ -17,7 +17,7 @@ impl FeedRow {
     /// hub's AGENTS chip lists the same rows (hub-core `tasks::Row::in_state("agents")`); hub-core
     /// cannot link this crate, so `tests/fixtures/agent-board.tsv` pins both rules to one table.
     pub(super) fn on_agent_board(&self) -> bool {
-        self.lane == "agent"
+        self.owner == Some("agent")
             && self.state != "done"
             && self.section != Some("epics")
             && !self.held()
@@ -28,11 +28,11 @@ impl FeedRow {
     /// epic nor held, or an agent-lane row [`Self::on_agent_board`] passes, so `open` is
     /// `agent + human` by these two rules and no row is in one count and not the other.
     pub(super) fn on_board(&self) -> bool {
-        match self.lane {
-            "human" => {
+        match self.owner {
+            Some("human") => {
                 self.state != "done" && self.r#type.as_deref() != Some("epic") && !self.held()
             }
-            "agent" => self.on_agent_board(),
+            Some("agent") => self.on_agent_board(),
             _ => false,
         }
     }
@@ -48,20 +48,16 @@ mod tests {
     #[test]
     fn on_agent_board_matches_the_shared_agent_board_fixture() {
         let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
-        let sheet = std::path::Path::new("agent/README.md");
+        let sheet = std::path::Path::new("README.md");
         let mut n = 0;
         let rows = include_str!("../../../../../tests/fixtures/agent-board.tsv")
             .lines()
             .filter(|l| !l.starts_with('#') && !l.trim().is_empty());
         for l in rows {
-            let [lane, state, ty, gate, want] = l.split('\t').collect::<Vec<_>>()[..] else {
+            let [owner, state, ty, gate, want] = l.split('\t').collect::<Vec<_>>()[..] else {
                 panic!("five columns: {l}")
             };
-            let lane = match lane {
-                "agent" => "agent",
-                "human" => "human",
-                _ => panic!("lane: {l}"),
-            };
+            let owner = Some(Lane::parse(owner).unwrap_or_else(|| panic!("owner: {l}")));
             let mark = match state {
                 "open" => " ",
                 "doing" => "/",
@@ -76,7 +72,7 @@ mod tests {
             let o = Origin {
                 profile: "p",
                 project: Some("demo"),
-                lane,
+                owner,
                 version: Some("v0.3.0"),
                 sheet,
                 sheet_row: true,
@@ -108,8 +104,7 @@ mod tests {
         );
         write_agent_sheet(
             &dir,
-            "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n\
-             - [ ] fix(ui): an agent row #at/2026-11-20/0900 <!-- id:dm-3 -->\n\
+            "- [ ] fix(ui): an agent row #at/2026-11-20/0900 <!-- id:dm-3 -->\n\
              - [/] fix(ui): started early #at/2026-11-20/0900 <!-- id:dm-4 -->\n\
              - [ ] fix(ui): an agent row ready <!-- id:dm-5 -->\n",
         );

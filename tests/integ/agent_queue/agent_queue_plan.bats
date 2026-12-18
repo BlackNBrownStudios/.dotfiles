@@ -54,7 +54,7 @@ load 'common'
 @test "add --plan --after takes an open board row id as add does, and refuses an id no row or item has (ar-8388)" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   plan_fixture
-  jq -n '{rows: [{project: "level", profile: "bnb", lane: "agent", id: "lv-7", state: "open", tags: [], details: ["the blocker"]}], done: []}' > "$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{project: "level", profile: "bnb", owner: "agent", id: "lv-7", state: "open", tags: [], details: ["the blocker"]}], done: []}' > "$NOTES_FIXTURE/board.json"
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --after lv-7 --dry-run
   assert_success
   assert_line --index 0 --regexp '^would queue my-plan-p2	phases 2	after lv-7$'
@@ -156,7 +156,7 @@ load 'common'
   plan_fixture
   # the phase waits on its board row behind an at/ gate (plan_gated_rows), as a phase whose first run cancelled for no data does
   jq -n --arg d "Phase 2 of the plan $SANDBOX/my-plan.md: Second thing." \
-    '{rows: [{project: "level", profile: "bnb", lane: "agent", id: "lv-9", state: "open", tags: ["at/2099-12-23/0900"], details: [$d]}], done: []}' > "$NOTES_FIXTURE/board.json"
+    '{rows: [{project: "level", profile: "bnb", owner: "agent", id: "lv-9", state: "open", tags: ["at/2099-12-23/0900"], details: [$d]}], done: []}' > "$NOTES_FIXTURE/board.json"
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --phase 2
   assert_failure
   assert_output --partial "named by --phase are already queued or filed: rows lv-9"
@@ -787,8 +787,8 @@ EOF
   "$AQ" add --running --project level --row lv-5 --slug mid-p2 "Phase 2 of the plan $P: two." >/dev/null
   "$AQ" set mid-p2 "plan=$P" phases=2 origin=run >/dev/null
   board() {
-    jq -n --arg p "$P" '{rows: ([{project: "level", lane: "agent", id: "lv-9", state: "open", tags: ["after/lv-5"],
-      details: ["Phase 3 of the plan \($p): three."]}, {project: "level", profile: "bnb", lane: "agent", id: "lv-50", state: "open", tags: [], details: ["the blocker"]}] + $ARGS.positional), done: []}' \
+    jq -n --arg p "$P" '{rows: ([{project: "level", owner: "agent", id: "lv-9", state: "open", tags: ["after/lv-5"],
+      details: ["Phase 3 of the plan \($p): three."]}, {project: "level", profile: "bnb", owner: "agent", id: "lv-50", state: "open", tags: [], details: ["the blocker"]}] + $ARGS.positional), done: []}' \
       --jsonargs "$@" > "$NOTES_FIXTURE/board.json"
   }
   board
@@ -812,7 +812,7 @@ EOF
   assert_output 0
   # Run again with lv-50 held on the board: it files nothing twice (the taken row keeps its own brief, so
   # the rerun puts the same gate on it again, which changes nothing).
-  board "$(jq -nc '{project: "level", profile: "bnb", lane: "agent", id: "lv-50", state: "open", tags: ["after/lv-5"], details: ["the blocker"]}')"
+  board "$(jq -nc '{project: "level", profile: "bnb", owner: "agent", id: "lv-50", state: "open", tags: ["after/lv-5"], details: ["the blocker"]}')"
   : > "$NOTES_FIXTURE/calls.log"
   AGENT_QUEUE_ITEM=mid-p2 run "$AQ" add --plan "$P" --project level --priority normal
   run grep -c ' add ' "$NOTES_FIXTURE/calls.log"

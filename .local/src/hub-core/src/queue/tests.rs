@@ -69,10 +69,10 @@ fn slugs(items: &[Item]) -> Vec<&str> {
 }
 
 const SUGGEST: &str = concat!(
-    r##"{"profile":"bnb","project":"shape-city","stage":"beta","lane":"agent","key":"bar-17","text":"- [ ] fix the jump arc #high #size/s <!-- id:bar-17 -->","repo":"/r","prio":1,"priority":"high","tier":2,"line":"f508","worker":"requested","wrank":0,"due":0,"due_in":0,"age":5,"why":"due today, #high, beta","auto":true,"area":"","verdict":"dispatch","held":false}"##,
+    r##"{"profile":"bnb","project":"shape-city","stage":"beta","owner":"agent","key":"bar-17","text":"- [ ] fix the jump arc #high #size/s <!-- id:bar-17 -->","repo":"/r","prio":1,"priority":"high","tier":2,"line":"f508","worker":"requested","wrank":0,"due":0,"due_in":0,"age":5,"why":"due today, #high, beta","auto":true,"area":"","verdict":"dispatch","held":false}"##,
     "\n",
     "not json\n",
-    r##"{"profile":"personal","project":"trader","stage":"alpha","lane":"human","key":"backtest report","text":"- [ ] backtest report","why":"#high, alpha, 9d old","auto":false,"verdict":"unjudged","held":true,"area":"unity"}"##,
+    r##"{"profile":"personal","project":"trader","stage":"alpha","owner":"human","key":"backtest report","text":"- [ ] backtest report","why":"#high, alpha, 9d old","auto":false,"verdict":"unjudged","held":true,"area":"unity"}"##,
     "\n",
 );
 
@@ -172,7 +172,7 @@ impl Rig {
         ] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
-        std::fs::create_dir_all(root.join("boards/game/agent")).unwrap();
+        std::fs::create_dir_all(root.join("boards/game")).unwrap();
         let memo = Memo::new(
             root.join("queue"),
             vec![root.join("boards")],

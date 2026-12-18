@@ -24,6 +24,8 @@ use crate::pass_health::{Held, Pass};
 use crate::prom::Series;
 use agent_core::fmt::{dur_min, dur_secs};
 
+mod feed_probe;
+
 /// fleet-dispatch runs every 15 minutes; three missed passes is a stopped timer, not a slow one, and
 /// a stopped pass no newer line followed in that time is stale (`Pass::at`).
 pub(crate) const PASS_LATE_SECS: i64 = 2700;
@@ -86,9 +88,12 @@ fn fold_item(exceptions: &[Line], gate: Option<&str>, item: Option<&str>) -> (Ve
 /// (`failing`: run passes failed more starts than they made) is dispatch's and leads its line: it is
 /// the cause an item or hold trip would otherwise only show the effect of. Stalled (`stalled`: at the
 /// pace target with most live dispatch sessions STALLED) rides its own line on the running sessions,
-/// beside the slots pause it explains: only closing those sessions frees the slots.
+/// beside the slots pause it explains: only closing those sessions frees the slots. Held (`held`: a queue
+/// item with a board row held over an hour on what that row could carry) rides its own line too: no start
+/// clears it, only reap returning the item to its row.
 const TRIPS: &[&str] = &[
-    "failing", "stalled", "hold", "item", "twin", "rows", "rowstate", "unjudged", "low", "fill",
+    "failing", "stalled", "hold", "item", "twin", "held", "rows", "rowstate", "unjudged", "low",
+    "fill",
 ];
 
 /// A branch whose line rides dispatch's starve sentence; the rest each say their own line. `unnamed`
@@ -134,6 +139,7 @@ fn promote_says(trip: &str, rows: i64) -> String {
         "twin" => "A queue item sits in two active files, so no pass can start it".into(),
         "rowstate" => "The row-state record failed to write on every pass, so no stuck row can be named".into(),
         "fill" => "The fill held pass after pass on a board behind origin, with rows to pick".into(),
+        "held" => "Queue items sat held over an hour on a gate their board row could carry".into(),
         _ => "Up next ran low with rows to pick and no start".into(),
     }
 }
@@ -159,7 +165,7 @@ fn act(key: &str) -> &'static str {
         "rows" | "rowstate" => "Run fleet-dispatch row-state --dry-run",
         "unjudged" => "Run agentctl logs fleet-dispatch",
         "fill" => "Run store-sync, which says why the store cannot reach origin",
-        "unnamed" | "twin" => "Run fleet-dispatch starved",
+        "unnamed" | "twin" | "held" => "Run fleet-dispatch starved",
         "machine" => "See the fleet-pace skill",
         "github" => "Run fleet-assess --github",
         "room" | "usage" => "Run claude-acct status",
@@ -171,6 +177,12 @@ fn act(key: &str) -> &'static str {
         "shepherd" => "Use the shepherd skill, triage",
         "stalled" => "Run fleet-sessions close",
         "nofeed" => "Run systemctl --user status agent-mqtt-publish.timer",
+        "noexporter" => {
+            "Run kubectl -n mqtt2prom get pods, then see home-config apps/monitoring/README.md for how its series reach Prometheus"
+        }
+        "norule" => {
+            "Load home-config apps/monitoring/prometheus-rules-command-center.yaml on Prometheus"
+        }
         _ => "",
     }
 }
@@ -195,7 +207,7 @@ pub const BACKLOG: &str = "#flow/candidates";
 fn to(key: &str) -> &'static str {
     match key {
         "pace" | "units" | "machine" | "room" | "usage" | "github" | "hold" | "restore"
-        | "state" | "cut" | "blocked" | "starved" | "unnamed" | "twin" => UP_NEXT,
+        | "state" | "cut" | "blocked" | "starved" | "unnamed" | "twin" | "held" => UP_NEXT,
         "rows" | "rowstate" | "unjudged" | "low" | "fill" => BACKLOG,
         "flapping" | "failed" | "failing" | "stopped" | "late" | "nofeed" => "#sessions/runners",
         "shepherd" | "stalled" => "#sessions/shepherd",
@@ -214,14 +226,20 @@ fn node(key: &str) -> &'static str {
     }
 }
 
-/// The one instant query: the live topics' series, and the accounts' room reasons from a textfile
-/// written in the last `ROOM_LATE_SECS`.
+/// The one instant query: the live topics' series, the accounts' room reasons from a textfile
+/// written in the last `ROOM_LATE_SECS`, and each `PROBES` count labelled `probe`.
 pub fn query() -> String {
     let topics = KINDS.iter().map(|(t, _)| *t).collect::<Vec<_>>().join("|");
+    let probes: String = feed_probe::PROBES
+        .iter()
+        .map(|(id, q)| {
+            format!(" or label_replace({q} or vector(0), \"probe\", \"{id}\", \"\", \"\")")
+        })
+        .collect();
     format!(
         "({{__name__=~\"mqtt_.+\", topic=~\"agents_.+_({topics})\"}} and on (topic) cc:agents_topic_live) \
          or (claude_account_room_reason and on (instance) \
-         (time() - node_textfile_mtime_seconds{{file=~\".*/claude_acct.prom\"}} < {ROOM_LATE_SECS}))"
+         (time() - node_textfile_mtime_seconds{{file=~\".*/claude_acct.prom\"}} < {ROOM_LATE_SECS})){probes}"
     )
 }
 
@@ -479,11 +497,8 @@ impl Verdict {
         let (starved, blocked, held) = (v.starved_dispatch(), v.blocked(), v.held());
         let mut gate = None;
         if d("runnable").is_none() {
-            flag(
-                Level::Warn,
-                "No dispatch numbers on the feed".into(),
-                "nofeed",
-            );
+            let (what, key) = feed_probe::nofeed_says(series);
+            flag(Level::Warn, what, key);
         } else {
             // The gate that stopped the last pass, in words with its numbers.
             if let Some(k) = v.held_gate() {
@@ -756,6 +771,9 @@ fn accounts(series: &[Series]) -> Vec<(String, String)> {
         .map(|(a, r)| (a, r.into_iter().collect::<Vec<_>>().join("+")))
         .collect()
 }
+
+#[cfg(test)]
+mod held_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -1258,11 +1276,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn no_dispatch_numbers_is_one_amber_line_with_the_publisher_to_check() {
+    fn no_dispatch_numbers_with_no_link_down_is_one_amber_line_with_the_publisher_to_check() {
         let v = judge(&["summary_dispatch.runnable=-"]);
         assert_eq!(
             texts(&v, &Ready::default()),
-            ["No dispatch numbers on the feed | Run systemctl --user status agent-mqtt-publish.timer"]
+            ["No dispatch numbers on the feed: no host sent summary_dispatch in 20 min | Run systemctl --user status agent-mqtt-publish.timer"]
         );
         assert_eq!(v.level(), Level::Warn);
     }
@@ -1321,6 +1339,9 @@ pub(crate) mod tests {
             "cc:agents_topic_live",
             "claude_account_room_reason",
             "< 2700",
+            "count(mqtt_message_total) or vector(0), \"probe\", \"mqtt\"",
+            "\"probe\", \"fresh\"",
+            "count(cc:agents_topic_live) or vector(0), \"probe\", \"live\"",
         ] {
             assert!(q.contains(t), "{t} not in {q}");
         }

@@ -121,13 +121,13 @@ LIB
   sed -i 's|o/other#9|9|' "$DONE"
   check "$(printf '%s\n' 'ledger_coverage 0.5 (min 0.95)' 'untracked_merged_prs 1 (max 0)')"
   # a started row no active item names
-  jq -c '.rows += [{project: "game", lane: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  jq -c '.rows += [{project: "game", owner: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   check 'board_orphan_started 1 (max 0)'
   # under the orphan pass's DISPATCH_REAP_GRACE a row counts only once seen orphaned on every count for the grace, the
   # pass's own first-sighting rule: one read of the queue and the board can catch a row between two writes (an item done
   # before agent-land closes its row, a start before its add, a gated owner missing from one board read; ar-6517, 8 fixes
   # that each carved out one window). With no grace in the conf it is the strict count, as above.
-  g5() { jq -c '.rows += [{project: "game", lane: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"; }
+  g5() { jq -c '.rows += [{project: "game", owner: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"; }
   seen="$FLEET_BENCH_DIR/chain.orphans.tsv"
   printf 'DISPATCH_REAP_GRACE=600\n' > "$BENCH_DISPATCH_CONF"
   rm -f "$seen"; g5
@@ -162,7 +162,7 @@ LIB
   rm -f "$BENCH_INGEST"
   # while a store sync is behind (store-sync-fresh's probe fails), a row closed on another host reads as an orphan here,
   # so the KPI is unreadable, never a trip, and says which sync (ar-6517: razer-laptop's notes stalled 11:08 to 16:54)
-  jq -c '.rows += [{project: "game", lane: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  jq -c '.rows += [{project: "game", owner: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   printf '#!/usr/bin/env bash\necho "this machine: store sync current: last COMPLETE 0 min ago (limit 30)"\necho "notes store sync stuck: a merge conflict"\nexit 1\n' > "$SANDBOX/bin/sync-stub"
   chmod +x "$SANDBOX/bin/sync-stub"
   BENCH_SYNC_CMD=sync-stub run "$SUBJECT" chain --check
@@ -184,15 +184,15 @@ LIB
   check 'board_orphan_started 1 (max 0)'
   # a plan row an active item's plan owns (dispatch queued it as the plan's chain) and a row an item takes are
   # owned, as the orphan pass reads them (row_owned); the same plan row with no item on its plan is an orphan (ar-6517)
-  plan_row='{project: "game", lane: "agent", state: "doing", id: "g-6", type: "feat", tags: ["of/g-0"],
+  plan_row='{project: "game", owner: "agent", state: "doing", id: "g-6", type: "feat", tags: ["of/g-0"],
              details: ["Run the open phases of the approved plan /p/x.md in order, one PR each."]}'
-  jq -c ".rows += [$plan_row, {project: \"game\", lane: \"agent\", state: \"doing\", id: \"g-7\", type: \"fix\", tags: [\"of/g-0\"]}]" "$BJSON.ok" > "$BJSON"
+  jq -c ".rows += [$plan_row, {project: \"game\", owner: \"agent\", state: \"doing\", id: \"g-7\", type: \"fix\", tags: [\"of/g-0\"]}]" "$BJSON.ok" > "$BJSON"
   item x-p2 queued normal auto:plan-row '{"plan": "/p/x.md", "row": "game:g-8", "takes": "game:g-7"}' >> "$SANDBOX/items.jsonl"
   run "$SUBJECT" chain --check
   assert_success
   restore
   # a gated board row holding a phase of that plan (plan_gated_rows) owns it too
-  jq -c ".rows += [$plan_row, {project: \"game\", lane: \"agent\", state: \"open\", id: \"g-9\", type: \"fix\", tags: [\"of/g-0\", \"after/g-6\"],
+  jq -c ".rows += [$plan_row, {project: \"game\", owner: \"agent\", state: \"open\", id: \"g-9\", type: \"fix\", tags: [\"of/g-0\", \"after/g-6\"],
                    details: [\"Phase 3 of the plan /p/x.md: the last step.\"]}]" "$BJSON.ok" > "$BJSON"
   run "$SUBJECT" chain --check
   assert_success
@@ -200,11 +200,11 @@ LIB
   jq -c ".rows += [$plan_row]" "$BJSON.ok" > "$BJSON"
   check 'board_orphan_started 1 (max 0)'
   # a merged item whose row is still open
-  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   check 'merged_open_rows 1 (max 0)'
   # that row reopened after the item finished is a new open (a watch row's next trip), not a lost close;
   # one reopened before it still counts, and a cancelled item never closes its row (ar-6521)
-  open_g2() { jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"; }
+  open_g2() { jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"; }
   reopened() { printf '{"ts":"%s","action":"reopened","from":"game","lane":"agent","id":"g-2"}\n' "$1" > "$BENCH_INGEST"; }
   open_g2; jq -c '.finished = "2026-10-27T12:00:00Z"' "$DONE.ok" > "$DONE"; reopened 2026-10-27T05:00:00.25-08:00
   run "$SUBJECT" chain --check
@@ -214,7 +214,7 @@ LIB
   rm -f "$BENCH_INGEST"
   # a reopen another host wrote is not in this host's record: the row's reopened: marker token says it (ar-6521:
   # the workstation reopened ar-4272, razer-laptop's count read a lost close); one stamped before the finish counts
-  stamped() { jq -c --arg m "id:g-2 reopened:$1" '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"], marker: $m}]' "$BJSON.ok" > "$BJSON"; }
+  stamped() { jq -c --arg m "id:g-2 reopened:$1" '.rows += [{project: "game", owner: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"], marker: $m}]' "$BJSON.ok" > "$BJSON"; }
   stamped 2026-10-27T12:00:30Z; jq -c '.finished = "2026-10-27T12:00:00Z"' "$DONE.ok" > "$DONE"
   run "$SUBJECT" chain --check
   assert_success
@@ -268,14 +268,14 @@ LIB
   # a row an open child names as its #of/ parent waits on that child: ptask done refuses its close (ar-6771).
   # The feed's open_of counts the child in any release, while .rows holds only the open one (ar-6521: ar-5600 in
   # #v0.3.1 held ar-1836 open); a child of another row frees nothing
-  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}] | .open_of = {"g-2": 1}' "$BJSON.ok" > "$BJSON"
+  jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}] | .open_of = {"g-2": 1}' "$BJSON.ok" > "$BJSON"
   run "$SUBJECT" chain --check
   assert_success
-  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}] | .open_of = {"g-3": 1}' "$BJSON.ok" > "$BJSON"
+  jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}] | .open_of = {"g-3": 1}' "$BJSON.ok" > "$BJSON"
   check 'merged_open_rows 1 (max 0)'
   # a feed with no open_of (a notes built before it) knows no parent: unreadable, never a guess either way
-  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]},
-    {project: "game", lane: "agent", state: "open", id: "g-9", type: "fix", tags: ["of/g-2"]}] | del(.open_of)' "$BJSON.ok" > "$BJSON"
+  jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]},
+    {project: "game", owner: "agent", state: "open", id: "g-9", type: "fix", tags: ["of/g-2"]}] | del(.open_of)' "$BJSON.ok" > "$BJSON"
   run "$SUBJECT" chain --check
   assert_failure 2
   assert_output 'unreadable: merged_open_rows could not be counted'
@@ -290,10 +290,10 @@ LIB
   check 'ownerless_running 1 (max 0)'
   # agent rows filed under no epic, in a project with an open epic or in one with none yet;
   # a project automation does not manage is left out
-  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-6", type: "fix", tags: []},
-                   {project: "new", lane: "agent", state: "open", id: "n-1", type: "fix", tags: []},
-                   {project: "new", lane: "agent", state: "open", id: "n-2", type: "fix", tags: []},
-                   {project: "off", lane: "agent", state: "open", id: "o-1", type: "fix", tags: [], automation: false}]' "$BJSON.ok" > "$BJSON"
+  jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "g-6", type: "fix", tags: []},
+                   {project: "new", owner: "agent", state: "open", id: "n-1", type: "fix", tags: []},
+                   {project: "new", owner: "agent", state: "open", id: "n-2", type: "fix", tags: []},
+                   {project: "off", owner: "agent", state: "open", id: "o-1", type: "fix", tags: [], automation: false}]' "$BJSON.ok" > "$BJSON"
   check 'epic_linked_share 0.4 (min 0.5)'
   # an open epic whose every leaf is done, waiting on proof of its outcome
   jq -c '.[0].epics[0].open = 0' "$PJSON.ok" > "$PJSON"
@@ -307,7 +307,7 @@ LIB
   run "$SUBJECT" chain --check
   assert_success
   jq -c '.[0].epics[0].open = 0' "$PJSON.ok" > "$PJSON"
-  jq -c '.rows += [{project: "tools", lane: "agent", state: "open", id: "t-8", parent: "g-0", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  jq -c '.rows += [{project: "tools", owner: "agent", state: "open", id: "t-8", parent: "g-0", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   run "$SUBJECT" chain --check
   assert_success
   restore
@@ -315,15 +315,15 @@ LIB
   printf 'PASS  map is valid JSON\nFAIL  line 4: an epic belongs on the human sheet\n' > "$BENCH_DOCTOR_LAST"
   check "$(printf '%s\n' 'doctor_fail 1 (max 0)' 'RED  line 4: an epic belongs on the human sheet')"
   # an open row whose #of/ parent is no open row
-  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-8", parent: "g-9", tags: ["of/g-9"]}]' "$BJSON.ok" > "$BJSON"
+  jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "g-8", parent: "g-9", tags: ["of/g-9"]}]' "$BJSON.ok" > "$BJSON"
   check 'orphan_request_rows 1 (max 0)'
   # negative control: a parent open in another project is a link, ptask keeps it as written (ar-6771: ar-2487)
-  jq -c '.rows += [{project: "tools", lane: "agent", state: "open", id: "t-8", parent: "g-0", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  jq -c '.rows += [{project: "tools", owner: "agent", state: "open", id: "t-8", parent: "g-0", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   run "$SUBJECT" chain --check
   assert_success
   restore
   # negative control: a parent the open-version feed lacks but a later release holds open is a link (ar-6747)
-  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-8", parent: "g-9", tags: ["of/g-9"]}]' "$BJSON.ok" > "$BJSON"
+  jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "g-8", parent: "g-9", tags: ["of/g-9"]}]' "$BJSON.ok" > "$BJSON"
   printf '{"rows":[{"project":"game","id":"g-9","state":"open","version":"v9.0.0"}]}\n' > "$SANDBOX/ids.json"
   run "$SUBJECT" chain --check
   assert_success
@@ -334,49 +334,49 @@ LIB
   printf '{"rows":[]}\n' > "$SANDBOX/ids.json"
   restore
   # an open row a merged item names as its subject while it worked another row
-  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   item fin3 done high board:game:g-4 '{"title":"ga-3: the fix","merged":"def456"}' >> "$DONE"
   run "$SUBJECT" chain
   assert_line 'orphan_request_rows: game:ga-3 (fin3 landed it)'
   check 'orphan_request_rows 1 (max 0)'
   # negative control: an id the title only mentions is no subject
-  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   item fin3 done high board:game:g-4 '{"title":"fix: the part after ga-3","merged":"def456"}' >> "$DONE"
   run "$SUBJECT" chain --check
   assert_success
   restore
   # negative control: an id in brackets mid-title only mentions it too, as agent-queue named_row reads it (ar-5461)
-  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   item fin3 done high board:game:g-4 '{"title":"fix: move (ga-3) aside and more","merged":"def456"}' >> "$DONE"
   run "$SUBJECT" chain --check
   assert_success
   restore
   # and one that ends the title is its subject
-  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   item fin3 done high board:game:g-4 '{"title":"fix: the part [ga-3].","merged":"def456"}' >> "$DONE"
   run "$SUBJECT" chain
   assert_line 'orphan_request_rows: game:ga-3 (fin3 landed it)'
   restore
   # negative control: an epic named in brackets closes on its leaves, and `<id> P<n>:` is one phase
   # of that row's plan, so neither is a row the item landed (ar-6522: hc-183, ucp-2145)
-  jq -c '.rows += [{project: "game", lane: "human", state: "open", id: "ga-5", type: "epic", tags: []}]' "$BJSON.ok" > "$BJSON"
+  jq -c '.rows += [{project: "game", owner: "human", state: "open", id: "ga-5", type: "epic", tags: []}]' "$BJSON.ok" > "$BJSON"
   item fin3 done high board:game:g-4 '{"title":"fix: the part (ga-5)","merged":"def456"}' >> "$DONE"
   run "$SUBJECT" chain --check
   assert_success
   restore
-  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   item fin4 done high board:game:g-4 '{"title":"ga-3 P3: one phase","merged":"def456"}' >> "$DONE"
   run "$SUBJECT" chain --check
   assert_success
   restore
   # and a first word with no phase colon after it is still the subject
-  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   item fin4 done high board:game:g-4 '{"title":"ga-3 p95 latency fix","merged":"def456"}' >> "$DONE"
   run "$SUBJECT" chain
   assert_line 'orphan_request_rows: game:ga-3 (fin4 landed it)'
   restore
   # an empty title falls through to the task's first line, as agent-queue named_row does
-  jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  jq -c '.rows += [{project: "game", owner: "agent", state: "open", id: "ga-3", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   item fin3 done high board:game:g-4 '{"title":"","task":"ga-3: the fix\nthe rest","merged":"def456"}' >> "$DONE"
   run "$SUBJECT" chain
   assert_line 'orphan_request_rows: game:ga-3 (fin3 landed it)'
@@ -386,12 +386,12 @@ LIB
   assert_success
   restore
   # the judge skipped an open row for a split over 24h ago, and nothing split it
-  jq -cn --arg at "$(date -d "@$((T0 - 90000))" +%FT%T%:z)" '{project: "tools", lane: "agent", key: "t-1", verdict: "skip", rule: "too-big", plan: true, at: $at}' > "$VERDICTS"
+  jq -cn --arg at "$(date -d "@$((T0 - 90000))" +%FT%T%:z)" '{project: "tools", owner: "agent", key: "t-1", verdict: "skip", rule: "too-big", plan: true, at: $at}' > "$VERDICTS"
   run "$SUBJECT" chain
   assert_line --partial 'next_up_blocked: skipped for a split over 24h ago, oldest first: tools:t-1 (too-big '
   check 'next_up_blocked 1 (max 0)'
   # negative control: a skip that waits on the human is no split dispatch could take
-  jq -cn --arg at "$(date -d "@$((T0 - 90000))" +%FT%T%:z)" '{project: "tools", lane: "agent", key: "t-1", verdict: "skip", rule: "needs-person", plan: false, at: $at}' > "$VERDICTS"
+  jq -cn --arg at "$(date -d "@$((T0 - 90000))" +%FT%T%:z)" '{project: "tools", owner: "agent", key: "t-1", verdict: "skip", rule: "needs-person", plan: false, at: $at}' > "$VERDICTS"
   run "$SUBJECT" chain --check
   assert_success
   # and verdicts that cannot be read are ?, never 0
@@ -399,21 +399,21 @@ LIB
   run jq -c '.next_up_blocked["7d"]' <<<"$output"
   assert_output 'null'
   # a triaged #urgent agent row filed five days ago and not yet started
-  jq -c --arg d "$(date -u -d "@$((T0 - 5 * 86400))" +%F)" '.rows += [{project: "tools", lane: "agent", state: "open", id: "t-2", priority: "urgent", since: $d, tags: []},
-     {project: "tools", lane: "agent", state: "open", id: "t-3", priority: "urgent", untriaged: true, since: "2026-01-01", tags: []}]' "$BJSON.ok" > "$BJSON"
+  jq -c --arg d "$(date -u -d "@$((T0 - 5 * 86400))" +%F)" '.rows += [{project: "tools", owner: "agent", state: "open", id: "t-2", priority: "urgent", since: $d, tags: []},
+     {project: "tools", owner: "agent", state: "open", id: "t-3", priority: "urgent", untriaged: true, since: "2026-01-01", tags: []}]' "$BJSON.ok" > "$BJSON"
   run "$SUBJECT" chain
   assert_line --partial 'stale_urgent_d: oldest is tools:t-2, filed '
   check 'stale_urgent_d 5 (max 3)'
   # six triaged #urgent rows live on one board, past the cap of five (ar-2943)
-  jq -c '.rows += [range(1; 7) | {project: "tools", lane: "agent", state: "open", id: "u-\(.)", priority: "urgent", tags: ["of/t-0"]}]
-     + [{project: "game", lane: "agent", state: "open", id: "gu-1", priority: "urgent", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  jq -c '.rows += [range(1; 7) | {project: "tools", owner: "agent", state: "open", id: "u-\(.)", priority: "urgent", tags: ["of/t-0"]}]
+     + [{project: "game", owner: "agent", state: "open", id: "gu-1", priority: "urgent", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   run "$SUBJECT" chain
   assert_line 'urgent_per_board: tools 6, game 1'
   check 'urgent_per_board 6 (max 5)'
   # negative control: five on a board is the cap, and an untriaged or a closed row is not counted
-  jq -c '.rows += [range(1; 6) | {project: "tools", lane: "agent", state: "open", id: "u-\(.)", priority: "urgent", tags: ["of/t-0"]}]
-     + [{project: "tools", lane: "agent", state: "open", id: "u-6", priority: "urgent", untriaged: true, tags: ["of/t-0"]},
-        {project: "tools", lane: "agent", state: "done", id: "u-7", priority: "urgent", tags: []}]' "$BJSON.ok" > "$BJSON"
+  jq -c '.rows += [range(1; 6) | {project: "tools", owner: "agent", state: "open", id: "u-\(.)", priority: "urgent", tags: ["of/t-0"]}]
+     + [{project: "tools", owner: "agent", state: "open", id: "u-6", priority: "urgent", untriaged: true, tags: ["of/t-0"]},
+        {project: "tools", owner: "agent", state: "done", id: "u-7", priority: "urgent", tags: []}]' "$BJSON.ok" > "$BJSON"
   run "$SUBJECT" chain --check
   assert_success
   restore

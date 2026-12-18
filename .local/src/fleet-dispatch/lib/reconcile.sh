@@ -122,7 +122,7 @@ orphan_settle() {
 # row early), or when the row is still started.
 orphan_item_ended() {
   local slug
-  slug=$(jq -rs --arg r "$2:$3" 'map(select(.row == $r and (.lane // "agent") == "agent" and .status != "ok")) | sort_by(.finished // "") | last | .slug // empty' <<<"$4") || return 1
+  slug=$(jq -rs --arg r "$2:$3" 'map(select(.row == $r and (.owner // "agent") == "agent" and .status != "ok")) | sort_by(.finished // "") | last | .slug // empty' <<<"$4") || return 1
   [ -n "$slug" ] || return 1
   ! grep -qsF "\"reason\":\"queue item $slug ended" "$VERDICTS" || return 1
   settle_row "$slug"
@@ -152,7 +152,7 @@ unstart_orphans() {
   owners=$({ printf '%s\n' "$items"; plan_gated_rows "$feed"; } | jq -cs .) || return 0
   done_list=$(agent-queue list --json --state done --since "$(date -d "-$((DISPATCH_ORPHAN_HOURS / 24 + 1)) days" +%F)" 2>/dev/null) || return 0
   landed=$(jq -rs 'map(select(.outcome == "landed" and (.row // "") != "")) | sort_by(.finished)
-    | .[] | "\(.lane // "agent")\t\(.row | sub(":"; "\t"))\t\(.slug)"' <<<"$done_list")
+    | .[] | "\(.owner // "agent")\t\(.row | sub(":"; "\t"))\t\(.slug)"' <<<"$done_list")
   mkdir -p "$DIR"
   now=$(date +%s)
   # \x1f, not a tab: tab is IFS whitespace, so an empty field would take the next one's place.
@@ -179,13 +179,13 @@ unstart_orphans() {
     np "$prof" ptask "$name" "${flag[@]}" unstart "$key" >/dev/null 2>&1 ||
       { logline "orphan $name $lane row $key: un-start failed"; continue; }
     jq -cn --arg p "$name" --arg l "$lane" --arg k "$key" --arg at "$(date -Iseconds)" --arg h "$DISPATCH_ORPHAN_ROW_HOURS" \
-      '{project: $p, lane: $l, key: $k, verdict: "failed", reason: "started \($h)h with no queue item", at: $at}' >> "$VERDICTS"
+      '{project: $p, owner: $l, key: $k, verdict: "failed", reason: "started \($h)h with no queue item", at: $at}' >> "$VERDICTS"
     logline "un-started orphan $name $lane row (started ${DISPATCH_ORPHAN_ROW_HOURS}h with no queue item): $key"
     settle_event "$name" "orphan row un-started: ${DISPATCH_ORPHAN_ROW_HOURS}h with no queue item" --id "$key"
     echo "un-started $name: $key (started with no queue item)"
-  done < <(jq -r --slurpfile own <(printf '%s' "$owners") "$ROW_OWNED_JQ"'$own[0] as $own | .[] | select(.state == "doing" and (.lane == "agent" or (.lane == "human" and .automation != false)))
+  done < <(jq -r --slurpfile own <(printf '%s' "$owners") "$ROW_OWNED_JQ"'$own[0] as $own | .[] | select(.state == "doing" and (.owner == "agent" or (.owner == "human" and .automation != false)))
     | select(row_owned($own) | not)
-    | [(if (.profile // "") == "" then "-" else .profile end), .lane, .project, (.id // (.text | ascii_downcase)),
+    | [(if (.profile // "") == "" then "-" else .profile end), .owner, .project, (.id // (.text | ascii_downcase)),
        (((.raw // "") | capture("<!--(?<m>[^>]*)-->") | .m) // "")] | map(tostring | gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$board")
   printf '%s' "$seen" > "$DIR/orphans.tsv.new" && mv "$DIR/orphans.tsv.new" "$DIR/orphans.tsv"
 }
@@ -254,7 +254,7 @@ ask_failed_rows() {
     [ "$rc" != 0 ] || continue
     # The failures since the row's last `cleared`: their count, whether one holds at once, and their reasons.
     fails=$(jq -rRn --arg p "$p" --arg k "$key" \
-      '[inputs | fromjson? | objects | select(.project == $p and .lane == "agent" and .key == $k and (.verdict == "failed" or .verdict == "cleared"))]
+      '[inputs | fromjson? | objects | select(.project == $p and .owner == "agent" and .key == $k and (.verdict == "failed" or .verdict == "cleared"))]
        | (to_entries | map(select(.value.verdict == "cleared") | .key) | max // -1) as $c | .[$c + 1:]
        | "\(length)\t\(any(.[]; .hold == true))\t\(map(.reason // "no reason recorded") | join("; "))"' "$VERDICTS" 2>/dev/null | tr -cd '\t -~')
     IFS=$'\t' read -r n hold why <<<"$fails"
@@ -264,11 +264,11 @@ ask_failed_rows() {
       { logline "ask_failed_rows: $p agent row $key did not join its board's decision sheet"; continue; }
     aid=${sheet_of[$prof/$p]}
     jq -cn --arg p "$p" --arg k "$key" --arg a "$aid" --arg at "$(date -Iseconds)" \
-      '{project: $p, lane: "agent", key: $k, verdict: "cleared", reason: "asked the human: decision sheet \($a)", ask: $a, at: $at}' >> "$VERDICTS" ||
+      '{project: $p, owner: "agent", key: $k, verdict: "cleared", reason: "asked the human: decision sheet \($a)", ask: $a, at: $at}' >> "$VERDICTS" ||
       { logline "ask_failed_rows: could not record $p agent row $key's move to sheet $aid, so its hold stays"; continue; }
     logline "put $p agent row $key on decision sheet $aid after $n failures"
     echo "asked about $p: $key (failed $n times, decision sheet $aid)"
-  done < <(jq -r '.rows[]? | select(.state == "open" and .lane == "agent" and (.owner // "agent") == "agent" and .id != null)
+  done < <(jq -r '.rows[]? | select(.state == "open" and .owner == "agent" and .id != null)
     | [.profile // "", .project, .id, ((.text // .raw // "") | gsub("[^ -~]|[#\"]"; ""))[0:120]]
     | join("\u001f")' <<<"$board")
   return 0
@@ -471,7 +471,7 @@ settle_answered_gates() {
     done
   # Open rows only: a started row's item already passed its gates. A unit separator, not a tab: read
   # folds an empty profile into the next field across a tab.
-  done < <(jq -r '.rows[]? | select(.state == "open" and .lane == "agent" and .id != null)
+  done < <(jq -r '.rows[]? | select(.state == "open" and .owner == "agent" and .id != null)
     | "\(.profile // "")\u001f\(.project)\u001f\(.id)\u001f\((.tags_cased // .tags // []) | join(" "))"' <<<"$board")
   return 0
 }
@@ -539,7 +539,7 @@ moved_copy() {
       return 0
     fi
     to=$(jq -r --arg m "(agent row $n)" --arg self "$2" 'first(.rows[]?
-      | select(.lane == "human" and .state == "open" and .id != null and .id != $self
+      | select(.owner == "human" and .state == "open" and .id != null and .id != $self
           and ((.raw // "") | contains($m)))) | .id' <<<"$board")
     [ -z "$to" ] || return 0
   done
@@ -548,7 +548,7 @@ moved_copy() {
 # follow_moved_gates -- each open agent- or human-lane row gated #after/<id> on a row that reads dead
 # (dropped, or gone from the board) follows that row to where its work went: the open human-sheet row,
 # of any profile and on any project's sheet, whose text says "(agent row <id>)", which the retired skip exits filed
-# on the dropped row's own sheet until it moved the row itself (`notes ptask lane`, id kept, so a gate on it
+# on the dropped row's own sheet until it handed the row over itself (`notes ptask owner`, id kept, so a gate on it
 # stays live; ar-7495) (a row id is unique across profiles: its code is project-map's, which
 # project-map-doctor keeps unique, and notes never reuses an id; a gate may cross projects and
 # profiles: apo-181 waits on ucp-2631, ar-4768; personal ar-1298 on bnb ucp-1443, ar-3172). The gate
@@ -596,8 +596,8 @@ follow_moved_gates() {
         say "follow_moved_gates: could not retag $p row $id from #$g to #after/${to// / #after/}"
       fi
     done
-  done < <(jq -r '.rows[]? | select(.state == "open" and (.lane | IN("agent", "human")) and .id != null)
-    | "\(.profile // "")\u001f\(.project)\u001f\(.lane)\u001f\(.id)\u001f\((.tags_cased // .tags // []) | join(" "))"' <<<"$board")
+  done < <(jq -r '.rows[]? | select(.state == "open" and (.owner | IN("agent", "human")) and .id != null)
+    | "\(.profile // "")\u001f\(.project)\u001f\(.owner)\u001f\(.id)\u001f\((.tags_cased // .tags // []) | join(" "))"' <<<"$board")
   return 0
 }
 

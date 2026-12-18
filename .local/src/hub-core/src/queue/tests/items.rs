@@ -543,7 +543,7 @@ fn candidates_type_the_snapshot_lines_in_rank_order() {
     assert_eq!((c[0].rank, c[1].rank), (1, 2), "a bad line takes no rank");
     let keys: Vec<&str> = c.iter().map(|c| c.key.as_str()).collect();
     assert_eq!(keys, ["bar-17", "backtest report"], "a bad line is skipped");
-    assert!(c[1].lane == "human");
+    assert!(c[1].owner == "human");
     assert_eq!(c[0].title(), "fix the jump arc");
     assert_eq!(c[1].title(), "backtest report");
     assert_eq!(c[0].start_label(), "auto dispatch");
@@ -660,7 +660,7 @@ fn candidates_count_every_row_and_list_the_first_shown() {
 
 #[test]
 fn the_backlog_leads_and_is_what_the_heading_the_fold_and_the_table_count() {
-    let row = |k: &str, lane: &str| format!(r#"{{"key":"{k}","lane":"{lane}"}}"#);
+    let row = |k: &str, owner: &str| format!(r#"{{"key":"{k}","owner":"{owner}"}}"#);
     let mut lines = vec![row("h-1", "human")];
     lines.extend((0..CANDIDATES_SHOWN + 2).map(|i| row(&format!("a-{i}"), "agent")));
     lines.push(row("h-2", "human"));
@@ -696,7 +696,7 @@ fn a_candidate_starts_through_the_boards_start() {
             "- [ ] fix the jump arc #high #size/s <!-- id:bar-17 -->"
         ]
     );
-    // NEGATIVE CONTROL: a human-lane row is promoted without --agent.
+    // NEGATIVE CONTROL: a human-owned row is promoted without --agent.
     let human = crate::tasks::argv(&c[1].start()).unwrap();
     assert!(!human.contains(&"--agent".to_string()), "{human:?}");
     assert_eq!(

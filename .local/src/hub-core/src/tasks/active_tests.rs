@@ -11,7 +11,7 @@ fn the_active_preset_lists_every_in_progress_stage_and_counts_their_sum() {
         day: today.into(),
         rows: vec![Row {
             project: Some("dotfiles".into()),
-            lane: "agent".into(),
+            owner: Some("agent".into()),
             state: "open".into(),
             id: Some("ar-1".into()),
             ..Row::default()

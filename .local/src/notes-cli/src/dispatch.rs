@@ -223,8 +223,7 @@ fn write_lock(prof: &Prof, sub: &Option<PtaskCmd>) -> Result<Option<crate::md::F
             | PtaskCmd::Similar { .. }
             | PtaskCmd::Propose { .. }
             | PtaskCmd::Redate { dry_run: true, .. }
-            | PtaskCmd::Retire(project_tasks::RetireArgs { dry_run: true, .. })
-            | PtaskCmd::OneSheet { apply: false },
+            | PtaskCmd::Retire(project_tasks::RetireArgs { dry_run: true, .. }),
         ) => None,
         Some(_) => Some(prof.lock(project_tasks::LOCK)?),
     })
@@ -241,7 +240,7 @@ fn cmd_ptask(
 ) -> Result<i32> {
     let name = project_map::canonical(name);
     let lane = owner.unwrap_or(Lane::Human);
-    let sheet = project_tasks::sheet_of(prof, &name, lane)?;
+    let sheet = project_tasks::sheet_of(prof, &name)?;
     let pick = |query: &[String]| -> anyhow::Result<Pick> {
         let pick = Pick::new(&query.join(" "), exact)?;
         match &sheet {
@@ -271,13 +270,9 @@ fn cmd_ptask(
     match sub {
         PtaskCmd::File { .. } => cmd_ptask_file(&ctx, sub),
         PtaskCmd::Edit { .. } => cmd_ptask_edit(&ctx, sub),
-        PtaskCmd::Lane { to, details, id } => {
-            project_tasks::move_lane(prof, log, &name, &id, to, &details)
+        PtaskCmd::Owner { id, who, details } => {
+            project_tasks::set_owner(prof, log, &name, &id, who, &details)
         }
-        PtaskCmd::Owner { id, who } => {
-            project_tasks::set_owner(prof, log, &name, &id, who, &writer)
-        }
-        PtaskCmd::OneSheet { apply } => crate::one_sheet::run(prof, log, &name, apply),
         // Vouched as `ptask add --origin` is: the runner's own name, or its script's.
         PtaskCmd::Retire(a) => {
             let by = project_tasks::Writer::from_env(Some(&a.origin));
@@ -324,7 +319,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             ptask_close(prof, log, name, pick, cmd, lane)
         }
         PtaskCmd::Redate { on, dry_run, id } => {
-            project_tasks::redate(prof, log, name, &id, &on, dry_run, lane)
+            project_tasks::redate(prof, log, name, &id, &on, dry_run)
         }
         PtaskCmd::Reopen { why, id } => project_tasks::reopen(prof, log, name, &id, &why, lane),
         PtaskCmd::Unfile { why, query } => {
@@ -335,13 +330,13 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         PtaskCmd::Unstart { query } => {
             project_tasks::unstart(prof, log, name, &pick(&query)?, lane)
         }
-        PtaskCmd::Inbox { json } => project_tasks::inbox(prof, name, json, lane),
+        PtaskCmd::Inbox { json } => project_tasks::inbox(prof, name, json),
         PtaskCmd::Split(a) => project_tasks::split(prof, log, name, &a, lane),
         PtaskCmd::Propose { text } => {
             println!("{}", propose::proposed_row(&text.join(" "), name));
             Ok(0)
         }
-        PtaskCmd::Similar(a) => project_tasks::similar_rows(prof, name, &a, lane),
+        PtaskCmd::Similar(a) => project_tasks::similar_rows(prof, name, &a),
         PtaskCmd::Tag(t) => ptask_tag(prof, log, name, &pick(&t.query)?, t, lane, writer),
         PtaskCmd::Promote { query } => {
             project_tasks::step(prof, log, name, &pick(&query)?, -1, lane, writer)
@@ -350,10 +345,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             project_tasks::step(prof, log, name, &pick(&query)?, 1, lane, writer)
         }
         PtaskCmd::Sweep { dry_run } => project_tasks::sweep(prof, log, name, dry_run, lane),
-        PtaskCmd::Archive { dry_run, rehome } => {
-            project_tasks::archive_verb(prof, log, name, dry_run, rehome, lane)
-        }
-        // File, Edit, Lane, Owner and OneSheet each have their own route in `cmd_ptask`.
+        // File, Edit and Owner each have their own route in `cmd_ptask`.
         _ => unreachable!("routed by cmd_ptask"),
     }
 }
@@ -397,7 +389,7 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
     } else {
         Pick::new(&q, false)?
     };
-    project_tasks::file(ctx.prof, ctx.log, ctx.name, &pick, &how, Lane::Human)
+    project_tasks::file(ctx.prof, ctx.log, ctx.name, &pick, &how)
 }
 
 /// `notes ptask <name> edit`: rewrite a row's text, or its brief.
@@ -487,7 +479,6 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
     let Cmd::Board {
         json,
         done_days,
-        agent,
         version,
         projects,
         ids,
@@ -506,8 +497,6 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         board::print_epics()
     } else if json {
         board::print_json(done_days, later)
-    } else if agent {
-        board::print_agent(&projects)
     } else {
         board::run(log)
     }

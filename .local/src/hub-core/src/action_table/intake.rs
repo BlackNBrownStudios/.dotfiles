@@ -10,9 +10,10 @@
 use super::{one, Args, Build, Confirm, Ctx, Def, Kind, Param, Record};
 use crate::intake_review::{self, TRIAGE};
 use crate::session_actions::{self as sa, Step};
-// The lanes a filed line goes to: the human's sheet (QUEUE.md's `to-sheet` exit) or the agent
-// board (lib/route.sh files `--owner agent` only for `agent`).
-use crate::tasks::LANES;
+// The owners a filed line goes to: the human's sheet (QUEUE.md's `to-sheet` exit) or the agent
+// board (lib/route.sh files `--owner agent` only for `agent`). The triager's answer still names it
+// `lane` (lib/intake.sh `intake_change`); the inbox line's sheet is its `owner`.
+use crate::tasks::OWNERS;
 
 /// The actions `--change` takes (lib/intake.sh `intake_change`).
 const ANSWERS: [&str; 4] = ["file", "dup", "skip", "improvement"];
@@ -48,12 +49,12 @@ const APPLY: &[Param] = &[req("only", Kind::Hashes)];
 /// An outbox line by its raw words, as `notes outbox list` printed them.
 const MOVE: &[Param] = &[req("target", Kind::Line), req("project", Kind::Word)];
 const DROP: &[Param] = &[req("target", Kind::Line), opt("why", Kind::Line)];
-/// A project's `## Inbox` line by its raw words, its project and the sheet's lane (`human`, the
+/// A project's `## Inbox` line by its raw words, its project and the sheet's owner (`human`, the
 /// default, or `agent`), as the review names them.
 const INBOX_DROP: &[Param] = &[
     req("target", Kind::Line),
     req("project", Kind::Word),
-    opt("lane", Kind::Word),
+    opt("owner", Kind::Word),
     opt("why", Kind::Line),
 ];
 
@@ -81,8 +82,8 @@ fn answer(a: &Args) -> Result<serde_json::Value, String> {
     if action == "skip" && !a.contains_key("why") {
         return Err("a skip says why".into());
     }
-    if let Some(l) = a.get("lane").filter(|l| !LANES.contains(&l.as_str())) {
-        return Err(format!("lane is one of {}, not '{l}'", LANES.join(", ")));
+    if let Some(l) = a.get("lane").filter(|l| !OWNERS.contains(&l.as_str())) {
+        return Err(format!("lane is one of {}, not '{l}'", OWNERS.join(", ")));
     }
     let mut m = serde_json::Map::new();
     m.insert("action".into(), action.into());
@@ -138,10 +139,10 @@ fn drop_line(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
 /// asks for no row: it leaves `## Inbox` byte for byte, recorded `dropped` with the why.
 fn inbox_drop(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     let mut argv = sa::argv(&["notes", "ptask", &a["project"]]);
-    match a.get("lane").map(String::as_str) {
+    match a.get("owner").map(String::as_str) {
         None | Some("human") => {}
         Some("agent") => argv.extend(sa::argv(&["--owner", "agent"])),
-        Some(l) => return Err(format!("lane is one of {}, not '{l}'", LANES.join(", "))),
+        Some(o) => return Err(format!("owner is one of {}, not '{o}'", OWNERS.join(", "))),
     }
     argv.extend(sa::argv(&["--exact", "file", "--skip"]));
     if let Some(w) = a.get("why") {
@@ -412,7 +413,7 @@ mod tests {
     }
 
     #[test]
-    fn inbox_drop_skips_the_project_line_from_its_lanes_sheet() {
+    fn inbox_drop_skips_the_project_line_from_its_owners_sheet() {
         assert_eq!(
             ran(
                 "inbox-drop",
@@ -441,7 +442,7 @@ mod tests {
                 &[
                     ("target", "- a note"),
                     ("project", "game"),
-                    ("lane", "agent")
+                    ("owner", "agent")
                 ]
             )
             .unwrap(),
@@ -457,7 +458,7 @@ mod tests {
         assert!(ran("inbox-drop", &[("target", "- x"), ("project", "--all")]).is_err());
         assert!(ran(
             "inbox-drop",
-            &[("target", "- x"), ("project", "p"), ("lane", "sideways")]
+            &[("target", "- x"), ("project", "p"), ("owner", "sideways")]
         )
         .is_err());
     }

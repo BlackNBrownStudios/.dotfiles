@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions CI facts (lib/prs.sh, lib/bucket.sh): main_state and the nightly red, the run ledger, a red gate line, the landing train,
+# fleet-sessions CI facts (lib/prs.sh, src/sessions/bucket.rs): main_state and the nightly red, the run ledger, a red gate line, the landing train,
 # the landing queue and the slot holder, each read as a wait or a red.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 65 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
@@ -168,8 +168,12 @@ load 'common'
   assert_output 'STALLED PR #9 green, not merged'
   run b idle 0 0 0 30 1 0 1 9 OPEN PASS 0 - - - - - - - 'moved:s moved on (cancelled)'
   assert_output 'STALLED PR #9 green, not merged'
-  for j in gate queue; do run pr_left 'moved:s moved on (cancelled)' 9 PASS 0 1 "$j"; assert_failure; done
-  run pr_left 'own:s' 9 PASS 0 1 -; assert_failure
+  for j in gate queue; do
+    run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - "$j" - - 'moved:s moved on (cancelled)'
+    assert_output 'STALLED PR #9 green, not merged'
+  done
+  run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - - - - 'own:s'
+  assert_output 'STALLED PR #9 green, not merged'
   # a wait the facts name outranks it
   run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - - - - 'moved:s moved on (cancelled)' 'train #12'
   assert_output 'WORKING PR #9 waiting on train #12'

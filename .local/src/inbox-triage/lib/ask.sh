@@ -350,21 +350,20 @@ apply_proposal() {
 }
 
 # similar_rows <n> <project> <text>: the open rows closest to a project's inbox line, as
-# `n<TAB>id<TAB>percent<TAB>lane<TAB>text`, best first, from both boards of the project (a line
-# may repeat a row on either lane). A failed read fails the call: a line shown no candidates
-# would be filed with no dedupe.
+# `n<TAB>id<TAB>percent<TAB>lane<TAB>text`, best first, from the project's sheet; the lane is the
+# row's owner (`#owner/agent` in its text, else the human). A failed read fails the call: a line
+# shown no candidates would be filed with no dedupe.
 similar_rows() {
-  local n="$1" p="$2" text="$3" out="" got lane
-  local -a on
-  for lane in human agent; do
-    on=(); [ "$lane" = agent ] && on=(--owner agent)
-    got="$(notes ptask "$p" "${on[@]}" similar --top "$INBOX_SIMILAR_TOP" -- "$text" 2>&1)" || {
-      say "$p: notes ptask similar failed (an old notes? notes-bootstrap --build-only): $(tail -n 1 <<<"$got")"
-      return 1
-    }
-    [ -z "$got" ] || out+="$(awk -F'\t' -v n="$n" -v l="$lane" '$1 != "-" { printf "%s\t%s\t%s\t%s\t%s\n", n, $1, $2, l, $3 }' <<<"$got")"$'\n'
-  done
-  sort -s -t $'\t' -k3,3nr <<<"$out" | awk -v top="$INBOX_SIMILAR_TOP" 'NF && ++k <= top'
+  local n="$1" p="$2" text="$3" got
+  got="$(notes ptask "$p" similar --top "$INBOX_SIMILAR_TOP" -- "$text" 2>&1)" || {
+    say "$p: notes ptask similar failed (an old notes? notes-bootstrap --build-only): $(tail -n 1 <<<"$got")"
+    return 1
+  }
+  [ -n "$got" ] || return 0
+  awk -F'\t' -v n="$n" '$1 != "-" {
+    l = ($3 ~ /(^| )#owner\/agent( |$)/) ? "agent" : "human"
+    printf "%s\t%s\t%s\t%s\t%s\n", n, $1, $2, l, $3 }' <<<"$got" |
+    sort -s -t $'\t' -k3,3nr | awk -v top="$INBOX_SIMILAR_TOP" 'NF && ++k <= top'
 }
 
 # remove_line <from> <raw> <text> <why>: a session line leaves its outbox or inbox, recorded
@@ -470,8 +469,8 @@ improve_line() {
 # as the row's `was:` line), and a decide row is closed by it. No open row is `left`, with why.
 answer() {
   local id="$1" raw="$2" text="$3" row p lane ty how="id answer: $1"
-  row="$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id and (.lane == "human" or .lane == "agent"))
-    | [.project, .lane, (.type // "-")] | join("\u001f")) // ""' <<<"$4")"
+  row="$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id and .owner != null)
+    | [.project, .owner, (.type // "-")] | join("\u001f")) // ""' <<<"$4")"
   [ -n "$row" ] || { left outbox "$text" "no open row $id"; return 0; }
   IFS=$'\x1f' read -r p lane ty <<<"$row"
   move_out "$p" "$raw" "$text" "$how" || return 1

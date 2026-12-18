@@ -11,7 +11,7 @@
 // (`intake-change` with lane human, QUEUE.md's `to-sheet` exit), Apply files the approved ones
 // (`intake-apply`), Move routes an outbox line (`outbox-move`, `notes outbox move`), and Drop takes
 // any line out filing nothing: an outbox line by `outbox-drop` (`notes outbox drop`), a project's
-// line by `inbox-drop` (`notes ptask <p> --exact file --skip`, from its sheet's lane). Each project with lines or switched off carries its `#inbox/off`
+// line by `inbox-drop` (`notes ptask <p> --exact file --skip`, from its sheet's owner). Each project with lines or switched off carries its `#inbox/off`
 // switch, posted to /api/settings/project, the writer Settings uses. A line with no kept answer
 // changes only after Propose keeps one; a line no dry run or apply reads (its project switched off,
 // or on an agent sheet) shows with Drop alone and says why.
@@ -21,7 +21,7 @@
 // the server's copy (outbox.rs REVIEW_KINDS); change both together. A resync reads at once (flowQ).
 const TRI_EVENT_IDLE_MS = 5000;
 // The columns drawn, by the tasks row's keys (hub_core::tasks::Row): `title` is the line, `since`
-// its day, `hold` why it is held and `answer` the kept answer; `lane` is not drawn, so its facet
+// its day, `hold` why it is held and `answer` the kept answer; `owner` is not drawn, so its facet
 // sits in the bar. The approve box leads the line, the buttons follow the answer.
 const TRI_COLS = { title: ["line"], project: ["project"], source: ["source"], since: ["age", "n"], hold: ["why held"], answer: ["kept answer"] };
 const TRI_API = "/api/tasks/inbox";
@@ -34,7 +34,7 @@ const TRI_API = "/api/tasks/inbox";
 // while one is pending (triPend), and only the clicked one spins.
 const tri = tblTab({
   tab: "flow", id: "qi", el: "q-inbox", on: "flow", pre: "i", api: TRI_API,
-  hint: "search, or project:dotfiles source:red -lane:agent",
+  hint: "search, or project:dotfiles source:red -owner:agent",
   shown: () => st.tab === "flow" && !!$("q-inbox"),
   state: { approved: new Set(), said: null, built: false, timer: null },
   got: () => triKeep(),
@@ -54,9 +54,9 @@ const triRead = () => tri.refresh();
 // Each row's line (hub_core::intake_review `Line`) is its `detail`.
 const triRows = () => (tri.data?.rows || []).map((r) => r.detail).filter(Boolean);
 
-// An outbox line has no sheet lane; a project's line names the sheet it waits on (hub_core
-// intake_review `lane`), so a project that happens to be named `outbox` is still a project.
-const triOutbox = (l) => l.lane == null;
+// An outbox line has no owner; a project's line names the owner of the sheet it waits on
+// (hub_core intake_review `owner`), so a project that happens to be named `outbox` is still a project.
+const triOutbox = (l) => l.owner == null;
 const triPend = (id, off = false) => pendingAttrs(`tri:${id}`, { lock: "tri", off });
 const triFrom = (l) => (triOutbox(l) ? `<span class="muted">outbox</span>` : `<a class="wl" href="${hrefTo("project", l.from)}">${esc(l.from)}</a>`);
 
@@ -182,7 +182,7 @@ const TRI_ACTS = {
     const why = prompt(`Drop "${shownFull(l.text)}" from ${where}? Why (optional):`, "");
     if (why == null) return null;
     if (triOutbox(l)) return ["outbox-drop", { target: l.raw, why: why.trim(), confirm: true }];
-    return ["inbox-drop", { target: l.raw, project: l.from, lane: l.lane || "", why: why.trim(), confirm: true }];
+    return ["inbox-drop", { target: l.raw, project: l.from, owner: l.owner || "", why: why.trim(), confirm: true }];
   },
 };
 

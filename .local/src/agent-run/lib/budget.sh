@@ -138,7 +138,7 @@ budget_page() {
 # stop is recorded as budget_stop records it, once: a later skip for the same cap finds it already
 # the newest outcome line (the hub's budget signal and the hold read that line). It pages too.
 budget_skip() {
-  if ! tail -n 1 "$(budget_state "$1")/activity.log" 2>/dev/null | grep -qF "outcome=BLOCKED budget: ${2%%:*}:"; then
+  if ! grep -qF "outcome=BLOCKED budget: ${2%%:*}:" <<<"$(tail -n 1 "$(budget_state "$1")/activity.log" 2>/dev/null)"; then
     proof_why "$BUDGET_HELD_WHY"
     proof_report "$1" BLOCKED "budget: $2" || true
   fi

@@ -217,7 +217,7 @@ mod tests {
         fn run(&self, argv: &[String]) -> Result<String, String> {
             self.0.borrow_mut().push(argv.join(" "));
             match argv.get(1).map(String::as_str) {
-                Some("board") => Ok(r#"{"today":"2026-11-09","rows":[{"profile":"personal","project":"db","lane":"agent","id":"db-2","text":"t","sheet":"/s","line":1,"raw":"- t"}]}"#.into()),
+                Some("board") => Ok(r#"{"today":"2026-11-09","rows":[{"profile":"personal","project":"db","owner":"agent","id":"db-2","text":"t","sheet":"/s","line":1,"raw":"- t"}]}"#.into()),
                 Some("projects") => Ok("[]".into()),
                 _ => Err("not answered".into()),
             }
@@ -279,13 +279,13 @@ mod tests {
         Row {
             profile: "personal".into(),
             project: Some("db".into()),
-            lane: "agent".into(),
+            owner: Some("agent".into()),
             id: Some(id.into()),
             row_text: format!("row {id} #size/s"),
             section_id: Some(section.into()),
             rank,
             weight,
-            sheet: "/n/db/agent/README.md".into(),
+            sheet: "/n/db/README.md".into(),
             line: rank as usize,
             ..Row::default()
         }

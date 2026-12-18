@@ -517,7 +517,7 @@ pr_made_here() {
 # phases_name <plan|-> <N> -> true when the plan's ## Phases section names #N (bare, not <repo>#N).
 phases_name() {
   [ "$1" != - ] && [ -f "$1" ] \
-    && sed -n '/^## Phases/,/^## /p' "$1" | grep -qE "(^|[^A-Za-z0-9_./-])#$2([^0-9]|$)"
+    && grep -qE "(^|[^A-Za-z0-9_./-])#$2([^0-9]|$)" <<<"$(sed -n '/^## Phases/,/^## /p' "$1")"
 }
 
 # landed_named <"#N,#M" | -> <plan files...> -> the PRs of that list that a plan's ## Phases section names
@@ -785,4 +785,145 @@ pr_wait() {
   if [ -z "$w" ] && [ "$ci" = FAIL ] && [ "${11:--}" = RED ] && [ "$gd" != - ] && h="$(base_red_owner "$gd" "$pr" "${9:-}" "${10:--}")" &&
     [ -n "$h" ]; then w="base red, owned by $h"; fi
   printf '%s\n%s\n' "$land" "$w"
+}
+
+# handed_item <item_of's answer> <its relation> <pr state> <queue lines: q_row> <clone|-> <sibling repo|-> <pr> <dirty>
+# <in_pr> <job> <session id> <server:tmux session> [<the item's board row, project:id|->] -> the item the bucket reads:
+# handed:<slug> pr <n> when the PR is open, pr_owner names an open item that owns it, and handed_off passes on it, so the
+# row reads the PR as that item's: with the answer - or moved:, an item whose pr: lists it (a re-gate item it was handed
+# to, ar-5184) or a land step of it; with own: or here:, a land step of it only, the follow-up the session filed to land
+# its item's PR behind a blocker (agent-land <N> --item <slug>, held after: it; landing.md "Blocked on another queue
+# item"), while a re-gate item beside a running item is still that item's work, and the session's own items are never their
+# own owner (a land step requeued while its session holds it). agent-33 sat keep on #5733 with
+# ar-9360 waiting here and land-ar-9360-once-git-kblab-me-answers queued behind hold:forgejo (ar-9523);
+# handed:row:<id> pr <n> when no item does, the answer is moved: and the item's own board row is gated and names the PR
+# (gated_row_owner: the item was returned to its row with the PR, ar-8167); else the answer, so a moved: one keeps its
+# relation everywhere the PR is still this session's (validate_failed_bucket, work_blockers).
+handed_item() {
+  local h="" repo o
+  if [ "$3" = OPEN ]; then
+    case "$2" in
+      - | moved) h="$(pr_owner "$4" "$5" "$6" "$7" "${11}" "${12}")" ;;
+      own | here) o="${1#*:}"; h="$(pr_owner "$4" "$5" "$6" "$7" "${11}" "${12}" '' "${o%% *}")" ;;
+    esac
+  fi
+  if [ -z "$h" ] && [ "$3" = OPEN ] && [ "$2" = moved ] && [ "${13:--}" != - ] && repo="$(pr_repo "$5" "$6")"; then h="$(gated_row_owner "${13}" "$repo" "$7")"; fi
+  if [ -n "$h" ] && handed_off "handed:$h pr $7" "$7" "$8" "$9" "${10}"; then echo "handed:$h pr $7"; else echo "$1"; fi
+}
+
+# pr_owner <queue lines: q_row> <clone|-> <sibling repo|-> <pr> [<session id> <server:tmux session> [<fields: pr, '' for
+# none> [<own slugs, comma list|->]]] -> the slug of the first open item (queued, running, waiting or review) whose pr: lists <repo>#<pr> (<repo>:
+# pr_repo), or that is a land step of it (its title, lands_pr), else nothing. A bare pr:
+# number names no repo and so no PR here. An item running, waiting or parked in this session (item_of's here rule: its
+# session:, or its sessions: with no session:) is this session's own even when item_of could not join it, so it owns nothing here.
+# A fleet worker's item records the bare <server>:<session> of its <host>@ row: with its sessions: id it is the row's own (ar-5878).
+pr_owner() {
+  local repo
+  [[ "${4:-}" =~ ^[0-9]+$ ]] && repo="$(pr_repo "$2" "$3")" || return 0
+  open_pr_owner "$repo#$4" '^(queued|running|waiting|review)$' "${7-pr}" "${8:--}" "${5:-}" "${6:-}" "$1" 1
+}
+
+# pr_repo <clone|-> <sibling repo|-> -> the PR's <owner>/<repo>, lowercased: the sibling repo of a PR sibling_pr found, else
+# the clone's origin; exit 1 with neither.
+pr_repo() {
+  local r="${2:--}"
+  if [ "$r" = - ]; then [ "${1:--}" != - ] && r="$(origin_repo "$1")" || return 1; fi
+  printf '%s\n' "${r,,}"
+}
+
+# salvaged_here <queue lines: q_row> <slug> <dir> -> exit 0 when the item that moved on from this session carries this
+# checkout's HEAD in its `salvage:` (`<branch>@<sha>`): that sha, or one built on it by a later run's handoff.
+# agent-queue handoff writes it only once that head is on origin, and the item's next start begins from it,
+# so the branch is not this session's to land (ar-2777). A sha this clone lacks holds nothing.
+salvaged_here() {
+  local sv
+  sv="$(jq -nr --arg s "$2" 'first(inputs | select(.slug == $s) | .salvage // empty)' <<<"$1" 2>/dev/null)"
+  [ -n "$sv" ] && git -C "$3" merge-base --is-ancestor HEAD "${sv##*@}" 2>/dev/null
+}
+
+# superseded_here <queue lines: q_row> <slug> <clone> <ahead paths> <head epoch> -> exit 0 when the item that moved on from
+# this session landed (outcome landed, agent-queue's one rule) with merged commits (another run of it landed the work), every file this branch
+# holds ahead of the base is one those commits changed, and HEAD (committer time) is no newer than the newest
+# of them: the commits here were a draft the landing came after, so nothing is left to land. An edit made
+# after the merge, a merged commit <clone> lacks, or a path no merge changed holds the branch. Each merge
+# counts by its first-parent diff, so a rebase-merged PR shows only its last commit's files: that fails
+# closed, never open. ar-5157: razer-laptop dotfiles-agent-20 kept two unpushed commits of ar-2751 after
+# #3349 landed it from another session, read STALLED four days, and takeover refused it ("its commits are
+# not pushed").
+superseded_here() {
+  local d="$3" paths="$4" head_at="${5:-}" m c t newest=0 changed=""
+  [ -n "$paths" ] && [ "$d" != - ] && [[ "$head_at" =~ ^[0-9]+$ ]] || return 1
+  m="$(jq -nr --arg s "$2" 'first(inputs | select(.slug == $s and .outcome == "landed")
+    | .merged // empty)' <<<"$1" 2>/dev/null)"
+  [ -n "$m" ] || return 1
+  for c in $m; do
+    t="$(git -C "$d" log -1 --format=%ct "$c^{commit}" 2>/dev/null)" && [ -n "$t" ] || return 1
+    [ "$t" -gt "$newest" ] && newest="$t"
+    changed+="$(git -C "$d" diff --name-only "$c^1" "$c" 2>/dev/null)"$'\n'
+  done
+  [ "$head_at" -le "$newest" ] || return 1
+  [ -z "$(grep -vxFf <(grep . <<<"$changed") <<<"$paths")" ]
+}
+
+# handed_on <host|-> <queue lines: q_row> <slug> <cwd> <clone|-> <worker row> -> exit 0 when a clean, PR-less branch whose item
+# moved on holds nothing to land: on this machine its HEAD is the item's salvage (salvaged_here), or here or
+# on a worker it only drafts what the item's merged commits landed (superseded_here; a worker's row carries
+# ahead_paths and head_at, read against this machine's clone of its repo).
+handed_on() {
+  local host="$1" q="$2" slug="$3" cwd="$4" gd="$5" row="$6"
+  if [ "$host" = - ]; then
+    salvaged_here "$q" "$slug" "$cwd" \
+      || superseded_here "$q" "$slug" "$cwd" "$(ahead_paths "$cwd" "$(default_base "$cwd")")" \
+           "$(git -C "$cwd" log -1 --format=%ct HEAD 2>/dev/null)"
+  else
+    [ "$gd" != - ] || return 1
+    fetch_once "$gd" || :
+    superseded_here "$q" "$slug" "$gd" "$(jq -r '.git.ahead_paths // [] | .[]' <<<"$row" 2>/dev/null)" \
+      "$(jq -r '.git.head_at // empty' <<<"$row" 2>/dev/null)"
+  fi
+}
+
+# item_open_prs <queue lines: q_row> <comma list of a session's own item slugs> -> the comma list of "<repo>#<n>" for each
+# PR recorded on one of those running items (`open_pr:`, which agent-land sets before its checks, or `pr:`) that is OPEN
+# in the PR store with CI not red. The PR rides another session's branch or a landing train's gate, so its owner lands it
+# and the item's idle session has nothing to do: carried like a filed item, never STALLED (ar-3580: ucp-671 PR #2506 on
+# agent-37's branch, in train #2919, read STALLED on agent-15). A red PR is nobody's landing, so the row stays STALLED.
+# The store is read with its checks, once per repo per pass (repo_prs): a PR merged since the last poll reads open for
+# at most one poll. A repo the store cannot answer for carries nothing. A green PR untouched for FLEET_GREEN_IDLE_MIN
+# and not in the merge queue carries nothing either: a lander or train that holds it pushes, edits or merges it well inside that, so no one is
+# landing it and its session reads STALLED, which the shepherd nudges (2026-12-15: 17 green PRs sat 2 days after
+# agent-land died on the private forge's 403, their sessions read WORKING and nothing re-ran a landing).
+# A lander's item (item_landers) records the PR its own session lands, so it carries nothing: a live agent-land
+# reads WORKING already (ar-9777).
+: "${FLEET_GREEN_IDLE_MIN:=240}"   # mechanism: a landing touches its PR inside the hour (agent-land edits the body, a train merges it); 4h is past any live one
+[[ "$FLEET_GREEN_IDLE_MIN" =~ ^[0-9]+$ ]] || FLEET_GREEN_IDLE_MIN=240
+# shellcheck source=../../../lib/fmt.sh
+[ -n "${JQ_EPOCH:-}" ] || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/fmt.sh"   # JQ_EPOCH: the iso-time owner
+item_open_prs() {
+  local refs repo out=""
+  refs="$(jq -r --arg own ",$2," 'select(.state == "running" and (.pr_owner // "") != "land" and (.slug // "") != "" and (.slug as $s | $own | contains("," + $s + ",")))
+      | ((.open_pr // "") + " " + (.pr // "" | tostring)) | split(" ")[] | select(test("^[^#]+#[0-9]+$"))' <<<"$1" 2>/dev/null | sort -u)"
+  [ -n "$refs" ] || { printf -- -; return; }
+  while IFS= read -r repo; do
+    out+="$(repo_prs "$repo" | jq -r --arg r "$repo" --argjson idle "$((FLEET_GREEN_IDLE_MIN * 60))" "$JQ_EPOCH"'.[]   # bounded: one integer
+      | select(.state == "OPEN" and (.ci // "") != "FAIL")
+      | select(.ci != "PASS" or .merge_queue == true
+          or ((.updated_at // "") | epoch // now) > now - $idle)
+      | "\($r)#\(.number)"')"$'\n'
+  done < <(sed 's/#[0-9]*$//' <<<"$refs" | sort -u)
+  out="$(grep -xFf <(printf '%s\n' "$out") <<<"$refs" | paste -sd, -)"
+  printf '%s' "${out:--}"
+}
+
+# session_carried <queue lines: q_row> <session id> <item_of's answer> <server:tmux session> <own item slugs> -> what carries
+# the session's own running items: the live items filed from them (carried_by) and the open PRs they record
+# (item_open_prs), one comma list, or -.
+session_carried() {
+  local out
+  out="$(carried_by "$1" "$2" "$3" "$4")"; out="${out#-}"
+  if [[ "$3" == own:* ]]; then
+    local prs; prs="$(item_open_prs "$1" "$5")"
+    [ "$prs" = - ] || out="${out:+$out,}$prs"
+  fi
+  printf '%s' "${out:--}"
 }

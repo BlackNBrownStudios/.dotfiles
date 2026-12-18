@@ -1,4 +1,4 @@
-//! `notes board` - every project's open version: the queue and the agent sheets, one file each.
+//! `notes board` - every project's open version: the queue and its agent-owned rows, one file each.
 //!
 //! WHY THIS IS A FILE AND NOT A SECTION
 //!
@@ -14,9 +14,8 @@
 //! It reads each project's `## Tasks` through `project_tasks::current_rows_for_dir` - the same
 //! sheet, the same heading resolution and the same open-task predicate that `notes ptask
 //! list` uses. There is one list, rendered twice, rather than two
-//! lists that drift. The two boards read two SHEETS through that one parser: the project's
-//! own `README.md` and its `agent/README.md`. Neither filters the other, so no board can
-//! hide a row from the list it belongs to.
+//! lists that drift. Both boards read the one sheet, the project's `README.md`, through that
+//! parser; the agent board is its rows tagged `#owner/agent`.
 //!
 //! CROSS-PROFILE ON PURPOSE
 //!
@@ -118,19 +117,16 @@ fn link_for(name: &str, vault: &std::path::Path, sheet: Option<&std::path::Path>
 
 /// The open version's rows of `lane` for this project.
 ///
-/// The lane names a DIRECTORY, so this is one parser pointed at one of two sheets rather
-/// than one sheet split by a tag. A board can no longer hide a row from the human's own
-/// list, which is what a filtered human lane did.
+/// Both lanes read the one sheet, each keeping the rows its owner tag gives it
+/// ([`crate::agent_sheet::owner`]).
 /// Tasks only: an epic is a deliverable, listed by `notes ptask <p> epics` and the web's epics chip.
-/// On one sheet both lanes read the one file, each keeping the rows it owns.
 fn lane_tasks(dir: &std::path::Path, lane: Lane) -> Option<(String, Vec<String>)> {
-    let one = crate::agent_sheet::one_sheet(dir);
-    let w = project_tasks::current_rows_for_dir(&lane.dir(dir))?;
+    let w = project_tasks::current_rows_for_dir(dir)?;
     let rows = w.rows.into_iter().map(|r| r.text);
     Some((
         w.version,
         rows.filter(|t| !crate::epics::is_epic(t))
-            .filter(|t| !one || crate::agent_sheet::owner_or(t, Lane::Human) == lane)
+            .filter(|t| crate::agent_sheet::owner(t) == lane)
             .collect(),
     ))
 }
@@ -198,7 +194,7 @@ fn urgent_findings(
 ) -> Vec<String> {
     let mut by_board: std::collections::BTreeMap<&str, (usize, usize)> = Default::default();
     for r in rows {
-        if r.lane != "agent"
+        if r.owner != Some("agent")
             || r.r#type.as_deref() == Some("epic")
             || r.priority != "urgent"
             || r.untriaged
@@ -246,14 +242,14 @@ fn project_block(name: &str, dir: &std::path::Path, lane: Lane) -> Option<String
 
     let mut s = format!(
         "## {} · {version} — {}\n",
-        linked_name(name, &lane.dir(dir)),
+        linked_name(name, dir),
         counts(&open, lane, name, dir)
     );
     if open.is_empty() {
         // On the HUMAN board an idle project is a fact worth rendering: omitting it would
         // read as "not set up" rather than "nothing queued". On the agent board it is noise -
-        // every project is scaffolded with an empty agent sheet, so rendering the idle ones
-        // buries the working ones under sixteen empty stanzas.
+        // most projects hold no agent rows, so rendering the idle ones buries the working
+        // ones under sixteen empty stanzas.
         if lane == Lane::Agent {
             return None;
         }
@@ -274,11 +270,11 @@ fn project_block(name: &str, dir: &std::path::Path, lane: Lane) -> Option<String
 fn project_rollup_line(name: &str, dir: &std::path::Path, lane: Lane) -> Option<String> {
     let (version, open) = lane_tasks(dir, lane)?;
     if open.is_empty() && lane == Lane::Agent {
-        return None; // same rule folded: an idle agent sheet is not worth a row
+        return None; // same rule folded: a project with no agent rows is not worth a row
     }
     let mut s = format!(
         "- {} {version} - {}",
-        linked_name(name, &lane.dir(dir)),
+        linked_name(name, dir),
         counts(&open, lane, name, dir)
     );
     let next = open.first().map(|l| render(l));
@@ -322,8 +318,9 @@ fn truncate_words(s: &str, max: usize) -> String {
 /// is; `notes doctor` reports it.
 fn render(line: &str) -> String {
     // `task_text`, not `task_key`: the latter lower-cases because it is a de-duplication
-    // key, which turned every board row into `pr #423`.
-    md::task_text(line)
+    // key, which turned every board row into `pr #423`. The owner tag goes: the agent board
+    // is the agent's rows, and the release view says `(agent)`.
+    crate::agent_sheet::without_owner(&md::task_text(line))
 }
 
 /// Render + write the board across every configured profile. Returns its path.
@@ -333,11 +330,9 @@ fn render(line: &str) -> String {
 /// rule `focus::list_all` follows.
 pub fn write(log: &Logger) -> Result<Option<PathBuf>> {
     let active = config::resolve(None)?;
-    // Before rendering: every project has an agent sheet, and its human sheet links there.
-    // Here rather than in `write_one` because that runs once per LANE and this is per
-    // project - and because a board that renders a link to a file nobody created is the
-    // dangling-wikilink failure `link_for` exists to prevent.
-    let _ = crate::agent_sheet::ensure_all(log);
+    // Before rendering: every project sheet links its docs. Here rather than in `write_one`
+    // because that runs once per LANE and this is per project.
+    let _ = crate::agent_sheet::link_all(log);
     let human = board_path(&active);
     if let Some(p) = agent_board_path(&active) {
         write_one(log, &p, Lane::Agent)?;
@@ -394,10 +389,10 @@ fn write_one(log: &Logger, path: &std::path::Path, lane: Lane) -> Result<PathBuf
         Lane::Agent => (
             "agent-board",
             "Agent board",
-            "_Each project's `agent/README.md` — the agents' working board: the subtasks and \
+            "_Each project's `#owner/agent` rows - the agents' working board: the subtasks and \
              state under a queue row, so interrupted work can be picked up. The queue \
              itself is on the [[lab/projects/board|board]]. Generated by `notes board`; edit \
-             a task on its agent sheet, never here._",
+             a task on its project sheet, never here._",
         ),
     };
     let mut s = format!(
@@ -483,54 +478,13 @@ fn write_one(log: &Logger, path: &std::path::Path, lane: Lane) -> Result<PathBuf
     Ok(path.to_path_buf())
 }
 
-/// `notes board --agent [--project N]...` — print the agent lane as `<project>\t<text>`.
-///
-/// The READ side of the board, for the session preflight: what an agent left unfinished on
-/// this project, so a fresh session can pick the work up rather than restart it.
-///
-/// Three properties this must hold, all of them because a hook calls it at turn 1:
-///
-/// 1. NEVER writes. `run` regenerates board.md; this does not touch it. A preflight that
-///    rewrites the human's board as a side effect of being asked a question is a
-///    surprise, and it would fight `notes today` for the file.
-/// 2. ALWAYS exits 0. No projects, no matches, no sheets, no `projects` dir configured --
-///    all are ordinary answers meaning "nothing queued". Only a hard I/O error is an
-///    error, and even then the caller guards with `|| true`.
-/// 3. Reuses `lane_tasks` + `render`, so it cannot drift from what `agent-board.md` shows.
-///    One resolver, not a second opinion about where a lane lives.
-///
-/// An empty `projects` filter means every project, so a caller that cannot resolve the
-/// join still gets the whole lane rather than silence.
-pub fn print_agent(projects: &[String]) -> Result<i32> {
-    for (_, proj, dir) in project_dirs(projects)? {
-        for row in agent_rows_for_dir(&proj, &dir) {
-            println!("{row}");
-        }
-    }
-    Ok(0)
-}
-
 /// Every project of every profile as `(profile, project, dir)`, in profile order, kept to the
-/// names in `projects` (any case) unless it is empty: what `--agent` and `--version` walk.
+/// names in `projects` (any case) unless it is empty: what `--version` walks.
 fn project_dirs(projects: &[String]) -> Result<Vec<(String, String, std::path::PathBuf)>> {
     let wanted: Vec<String> = projects.iter().map(|p| p.to_lowercase()).collect();
     let mut all = daily::profile_project_dirs()?;
     all.retain(|(_, proj, _)| wanted.is_empty() || wanted.contains(&proj.to_lowercase()));
     Ok(all)
-}
-
-/// The per-project half of `print_agent`, split out so it is testable without a configured
-/// profile tree. Returns `<project>\t<text>` rows from the agent sheet's open version.
-///
-/// WIRE FORMAT, not a display: `session-preflight.sh` splits these positionally on the tab.
-/// Adding a column or a prefix breaks turn-1 injection in a hook that cannot report it.
-fn agent_rows_for_dir(proj: &str, dir: &std::path::Path) -> Vec<String> {
-    let Some((_version, open)) = lane_tasks(dir, Lane::Agent) else {
-        return Vec::new();
-    };
-    open.iter()
-        .map(|line| format!("{proj}\t{}", render(line)))
-        .collect()
 }
 
 /// One row of the task feed: `notes board --json`, the one shape every board UI reads. Open
@@ -544,11 +498,8 @@ struct FeedRow {
     profile: String,
     /// None for a Focus row: the daily cockpit belongs to the profile, not a project.
     project: Option<String>,
-    /// The sheet the row sits on, `human` or `agent`. Readers still write back through it
-    /// (`ptask --owner`, verdict keys), so it stays the file until the lane retires (ar-7683 P4).
-    lane: &'static str,
-    /// The row's `#owner/<human|agent>` tag, `None` on a row with none, which its sheet owns:
-    /// who does the row is `owner // lane` (README "The task row", owner).
+    /// Who does the row, `human` or `agent`: its `#owner/` tag, else the human (README "The task
+    /// row", owner). `None` on a Focus row, which belongs to the profile's day, not a sheet.
     owner: Option<&'static str>,
     version: Option<String>,
     state: &'static str,
@@ -652,7 +603,7 @@ struct FeedRow {
 struct FeedProject {
     #[serde(flatten)]
     wire: board_feed::Project,
-    /// Closed rows past the Done window on both sheets, which the next sweep rolls off:
+    /// Closed rows past the Done window on the sheet, which the next sweep rolls off:
     /// `fleet-bench chain`'s `done_inline_old`.
     done_old: usize,
     /// The profile's `automation` key (see [`FeedRow::automation`]).
@@ -668,7 +619,7 @@ struct FeedProject {
 }
 
 /// The board's one count ([`Totals`], agent-core's, which hub-core reads), counted here: every
-/// open task (open or doing) on the human and agent sheets of every profile, never an epic, a
+/// open task (open or doing) on the project sheets of every profile, never an epic, a
 /// Focus or a closed row, nor a held or parked one ([`FeedRow::on_board`]); `agent` is the agent
 /// board dispatch pulls from ([`FeedRow::on_agent_board`]), and `sprint` the windows of the
 /// projects that run sprints summed ([`tiers`]: `Sprint O/C | Today N | Release epics E | Epic
@@ -694,7 +645,7 @@ fn totals_of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals {
     // future `#at/` date, a parked one and an epic are in the feed (their chips list them)
     // and in no count.
     for r in rows.iter().filter(|r| r.on_board()) {
-        if r.lane == "human" {
+        if r.owner == Some("human") {
             t.human += 1;
             profile_total(&mut t, &r.profile).human += 1;
         }
@@ -957,7 +908,9 @@ fn feed_sprint(
 struct Origin<'a> {
     profile: &'a str,
     project: Option<&'a str>,
-    lane: &'static str,
+    /// Who does a row read here when its own `#owner/` tag names nobody; `None` off a sheet (a
+    /// Focus row).
+    owner: Option<Lane>,
     version: Option<&'a str>,
     sheet: &'a std::path::Path,
     /// A project sheet's row, which the sweep lays out in a section; false for a Focus row.
@@ -968,21 +921,15 @@ struct Origin<'a> {
 }
 
 impl Origin<'_> {
-    /// This origin for one `line` of its sheet: on one sheet a row's lane is its owner, so
-    /// `lane` reads the same as on two sheets. An origin off a lane (a Focus row) stays.
-    fn owned(&self, line: &str, one: bool) -> Self {
-        let lane = Lane::parse(self.lane).map_or(self.lane, |s| {
-            crate::agent_sheet::row_lane(line, s, one).name()
-        });
-        Origin { lane, ..*self }
+    /// This origin for one `line`: its owner is the row's `#owner/` tag, else the origin's own
+    /// (the human's on a sheet, the agents' under a note's `## Done rows`). An origin off a sheet
+    /// (a Focus row) has none.
+    fn owned(&self, line: &str) -> Self {
+        let owner = self
+            .owner
+            .map(|s| crate::agent_sheet::owner_of(line).unwrap_or(s));
+        Origin { owner, ..*self }
     }
-}
-
-/// The open rows a sheet holds for its own lane: all of them, or on one sheet the human-owned.
-fn own_open(rows: &[project_tasks::OpenRow], sheet: Lane, one: bool) -> usize {
-    let own =
-        |r: &&project_tasks::OpenRow| crate::agent_sheet::row_lane(&r.text, sheet, one) == sheet;
-    rows.iter().filter(own).count()
 }
 
 /// `done`, `doing` or `open`, by the line's checkbox.
@@ -1016,20 +963,20 @@ fn is_field_tag(t: &str) -> bool {
         || t == "requested"
 }
 
-/// An open agent-owned row (`#owner/agent`, else one on the agent sheet) that needs a brief. The
-/// backfill writes it through the row's `lane`, the sheet that holds it. A focus row has no owner.
-fn unbriefed(lane: &str, line: &str, details: &[String]) -> bool {
-    Lane::parse(lane).is_some_and(|sheet| crate::agent_sheet::owner_or(line, sheet) == Lane::Agent)
+/// An open agent-owned row (its owner, [`Origin::owned`]) that needs a brief. A focus row has
+/// no owner.
+fn unbriefed(owner: Option<Lane>, line: &str, details: &[String]) -> bool {
+    owner == Some(Lane::Agent)
         && md::is_open_task(line)
         && crate::projects::needs_brief(line, details)
 }
 
-/// The sheet section a sheet row sits in: `done` once checked, else its open section on that lane.
-fn sheet_section(lane: &str, line: &str) -> &'static str {
+/// The sheet section a sheet row sits in: `done` once checked, else its open section.
+fn sheet_section(line: &str) -> &'static str {
     if md::is_checked(line) {
         "done"
     } else {
-        project_sweep::section_of(line, lane == "agent").name()
+        project_sweep::section_of(line).name()
     }
 }
 
@@ -1068,8 +1015,7 @@ fn feed_row(
     FeedRow {
         profile: o.profile.to_string(),
         project: o.project.map(str::to_string),
-        lane: o.lane,
-        owner: crate::agent_sheet::owner_of(line).map(Lane::name),
+        owner: o.owner.map(Lane::name),
         version: o.version.map(str::to_string),
         state: row_state(line),
         priority,
@@ -1096,12 +1042,12 @@ fn feed_row(
         sheet: o.sheet.display().to_string(),
         line: line_no,
         raw: line.trim_end().to_string(),
-        unbriefed: unbriefed(o.lane, line, &details),
+        unbriefed: unbriefed(o.owner, line, &details),
         details,
         automation: true,
         untriaged: md::task_priority(line).is_none(),
         prio_why: crate::reasons::slug_of(line),
-        section: o.sheet_row.then(|| sheet_section(o.lane, line)),
+        section: o.sheet_row.then(|| sheet_section(line)),
         rank: rank.key(),
         fault: rank.fault == 0,
         due: md::find_due(line, today).map(|d| d.format("%Y-%m-%d").to_string()),
@@ -1142,7 +1088,7 @@ fn epic_ranked(
 }
 
 /// One project dir's open rows as [`open_rows_for_dir`] reads them, with what its sheets
-/// count: the human sheet's open version and own open rows, both sheets' inbox and old Done.
+/// count: the sheet's open version, open rows, inbox and old Done.
 #[derive(Default)]
 struct OpenRows {
     rows: Vec<FeedRow>,
@@ -1152,8 +1098,8 @@ struct OpenRows {
     done_old: usize,
 }
 
-/// Every open row of one project dir: its sheet's open version, then its agent sheet's, an epic
-/// ranked as [`epic_ranked`] ranks it. With `epics_only`, only the epic rows become feed rows
+/// Every open row of one project dir: its sheet's open version, an epic ranked as
+/// [`epic_ranked`] ranks it. With `epics_only`, only the epic rows become feed rows
 /// (`notes board --json --epics`).
 fn open_rows_for_dir(
     profile: &str,
@@ -1166,21 +1112,19 @@ fn open_rows_for_dir(
     let aim = crate::rank::Aim::of(dir);
     // Built on the first epic row only: most projects have none.
     let tree = std::cell::OnceCell::new();
-    let one = crate::agent_sheet::one_sheet(dir);
-    for &lane in Lane::sheets(dir) {
-        let Some(w) = project_tasks::current_rows_for_dir(&lane.dir(dir)) else {
-            continue;
-        };
-        if lane == Lane::Human {
-            out.version = Some(w.version.clone());
-            out.open = own_open(&w.rows, lane, one);
-        }
-        out.inbox += w.inbox;
-        out.done_old += w.done_old;
+    if let Some(w) = project_tasks::current_rows_for_dir(dir) {
+        out.version = Some(w.version.clone());
+        out.open = w
+            .rows
+            .iter()
+            .filter(|r| crate::agent_sheet::owner(&r.text) == Lane::Human)
+            .count();
+        out.inbox = w.inbox;
+        out.done_old = w.done_old;
         let o = Origin {
             profile,
             project: Some(project),
-            lane: lane.name(),
+            owner: Some(Lane::Human),
             version: Some(&w.version),
             sheet: &w.sheet,
             sheet_row: true,
@@ -1190,7 +1134,7 @@ fn open_rows_for_dir(
             if epics_only && !is_epic(&r.text) {
                 continue;
             }
-            let o = o.owned(&r.text, one);
+            let o = o.owned(&r.text);
             let row = feed_row(&o, (r.line, &r.text), r.details, today);
             if row.r#type.as_deref() != Some("epic") {
                 out.rows.push(row);
@@ -1274,7 +1218,7 @@ pub(crate) fn shipped_weight(
 ) -> u32 {
     done_for_dir("", project, dir, today, Closed::Last(days))
         .iter()
-        .filter(|r| r.lane == "agent" && !r.prs.is_empty())
+        .filter(|r| r.owner == Some("agent") && !r.prs.is_empty())
         .map(|r| r.weight)
         .sum()
 }
@@ -1320,7 +1264,7 @@ fn read_sheet(ldir: &std::path::Path) -> Option<(PathBuf, String, Option<V>)> {
     Some((path, content, project_tasks::open_version_for(ldir)))
 }
 
-/// The closed rows of one project dir, both lanes, newest first: each sheet's `### Done` rows
+/// The closed rows of one project dir, both owners', newest first: the sheet's `### Done` rows
 /// (one aimed at a later version filed under that version), and with `days`, also the rows
 /// rolled into `agent/versions/*.md`, all closed in the last `days` days. Dropped rows never:
 /// Done is finished work.
@@ -1333,7 +1277,6 @@ fn done_for_dir(
 ) -> Vec<FeedRow> {
     let recent = |line: &str| days.keeps(line, today);
     let mut out = Vec::new();
-    let one = crate::agent_sheet::one_sheet(dir);
     let mut take = |o: &Origin, content: &str, ranges: Vec<std::ops::Range<usize>>| {
         let lines: Vec<&str> = content.lines().collect();
         for r in ranges {
@@ -1341,7 +1284,7 @@ fn done_for_dir(
             if md::is_dropped(line) || !recent(line) {
                 continue;
             }
-            let o = &o.owned(line, one);
+            let o = &o.owned(line);
             let details = lines[r.start + 1..r.end]
                 .iter()
                 .map(|l| l.trim().to_string())
@@ -1349,20 +1292,16 @@ fn done_for_dir(
             out.push(feed_row(o, (r.start + 1, line), details, today));
         }
     };
-    let sheets: &[Lane] = match days {
-        Closed::Rolled => &[],
-        _ => Lane::sheets(dir),
+    let sheet = match days {
+        Closed::Rolled => None,
+        _ => read_sheet(dir),
     };
-    for &lane in sheets {
-        let name = lane.name();
-        let Some((path, content, cur)) = read_sheet(&lane.dir(dir)) else {
-            continue;
-        };
+    if let Some((path, content, cur)) = sheet {
         let version = crate::projects::version_or_default(cur);
         let o = Origin {
             profile,
             project: Some(project),
-            lane: name,
+            owner: Some(Lane::Human),
             version: Some(&version),
             sheet: &path,
             sheet_row: true,
@@ -1391,7 +1330,7 @@ fn done_for_dir(
     let notes = match days {
         Closed::Sheet | Closed::SheetEpics => Vec::new(),
         Closed::Last(_) | Closed::Rolled => {
-            crate::projects::version_notes(&crate::projects::agent_dir(dir).join("versions"))
+            crate::projects::version_notes(&crate::projects::agent_versions_dir(dir))
         }
     };
     for (v, note) in notes {
@@ -1407,7 +1346,7 @@ fn done_for_dir(
             let o = Origin {
                 profile,
                 project: Some(project),
-                lane: lane.name(),
+                owner: Some(lane),
                 version: version.as_deref(),
                 sheet: &note,
                 sheet_row: true,

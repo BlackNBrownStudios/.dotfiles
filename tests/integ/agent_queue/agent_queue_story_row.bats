@@ -44,7 +44,7 @@ load 'common'
   f="$(item queued menus)"
   [ "$(field "$f" project)" = level ]
   [ "$(field "$f" row)" = level:lv-9 ]
-  [ "$(field "$f" lane)" = agent ]
+  [ "$(field "$f" owner)" = agent ]
   [ "$(field "$f" profile)" = bnb ]
   [ "$(jq -r .row <<<"$("$AQ" show menus --json)")" = level:lv-9 ]
 }
@@ -121,7 +121,7 @@ notes --profile bnb ptask level --owner agent start lv-9'
   story_notes
   "$AQ" add --project game --from board:level:lv-4 --slug promoted "fix(menu): promoted" >/dev/null
   [ -z "$(field "$(item queued promoted)" row)" ] || fail "the fixture needs an item with no row: line"
-  "$AQ" set promoted profile=bnb lane=agent >/dev/null
+  "$AQ" set promoted profile=bnb owner=agent >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   "$AQ" move promoted running >/dev/null
   "$AQ" move promoted queued >/dev/null
@@ -139,12 +139,12 @@ notes --profile bnb ptask level --owner agent start lv-4'
   "$AQ" set bystander row=level:lv-5 >/dev/null
   [ "$(field "$(item queued mover)" row)" = level:lv-9 ]
   : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" rehome lv-9 --from level --board arena --profile work --lane human
+  run "$AQ" rehome lv-9 --from level --board arena --profile work --owner human
   assert_success; assert_output --partial "mover: row arena:lv-9"
   f="$(item queued mover)"
   [ "$(field "$f" row)" = arena:lv-9 ]
   [ "$(field "$f" profile)" = work ]
-  [ "$(field "$f" lane)" = human ]
+  [ "$(field "$f" owner)" = human ]
   [ "$(field "$(item queued bystander)" row)" = level:lv-5 ]
   run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
@@ -173,7 +173,7 @@ notes --profile bnb ptask level --owner agent start lv-4'
   assert_failure; assert_output --partial "needs --from"
   run "$AQ" rehome nope --from level --board arena
   assert_failure; assert_output --partial "usage: agent-queue rehome"
-  run "$AQ" rehome lv-9 --from level --board arena --lane both
+  run "$AQ" rehome lv-9 --from level --board arena --owner both
   assert_failure; assert_output --partial "agent or human"
 }
 
@@ -222,7 +222,7 @@ notes --profile bnb ptask level --owner agent start lv-2'
   # The left row is un-started on the profile and lane it was on, even when the set moves both.
   "$AQ" move repoint running >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
-  "$AQ" set repoint row=level:lv-8 profile=work lane=human >/dev/null
+  "$AQ" set repoint row=level:lv-8 profile=work owner=human >/dev/null
   run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output 'notes --profile bnb ptask level --owner agent unstart lv-2
 notes --profile work ptask level run lv-8'
@@ -301,7 +301,7 @@ notes --profile work ptask level run lv-8'
   # agent-land and credit-backfill write the row's state themselves before they record it.
   "$AQ" add --project level --from canary --tags canary --running --slug plain "check(canary): plain" >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
-  "$AQ" set plain row=level:lv-8 lane=agent profile=bnb >/dev/null
+  "$AQ" set plain row=level:lv-8 owner=agent profile=bnb >/dev/null
   run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
 }
@@ -332,27 +332,27 @@ notes --profile work ptask level run lv-8'
 @test "an item closed ok leaves its row open once the row moved to the human lane, and closes it while it is on the agent lane (ar-8755)" {
   story_notes
   "$AQ" add --project game --from board:game:gm-7 --running --slug handed "fix(x): y" >/dev/null
-  printf '{"rows":[{"project":"game","lane":"human","id":"gm-7","state":"open"}]}' > "$NOTES_FIXTURE/board.json"
+  printf '{"rows":[{"project":"game","owner":"human","id":"gm-7","state":"open"}]}' > "$NOTES_FIXTURE/board.json"
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" move handed done --status ok
   assert_success
-  assert_line 'handed: board row gm-7 left open, it moved to the human lane'
+  assert_line 'handed: board row gm-7 left open, the human owns it now'
   run grep -c ' ptask .* done ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # NEGATIVE CONTROL: the same row still on the agent lane closes on the item
   "$AQ" add --project game --from board:game:gm-8 --running --slug kept "fix(x): z" >/dev/null
-  printf '{"rows":[{"project":"game","lane":"agent","id":"gm-8","state":"open"}]}' > "$NOTES_FIXTURE/board.json"
+  printf '{"rows":[{"project":"game","owner":"agent","id":"gm-8","state":"open"}]}' > "$NOTES_FIXTURE/board.json"
   run "$AQ" move kept done --status ok
   assert_success
   assert_line 'kept: board row gm-8 closed'
   grep -q -- '--owner agent done gm-8 --proof item:kept' "$NOTES_FIXTURE/calls.log"
   # the row's own profile is the one read: a human-lane row on profile bnb stays open too
   "$AQ" add --project level --epic lv-3 --running --slug bnbrow "feat(menu): d" >/dev/null
-  printf '{"rows":[{"project":"level","profile":"bnb","lane":"human","id":"lv-9","state":"open"}]}' > "$NOTES_FIXTURE/board.json"
+  printf '{"rows":[{"project":"level","profile":"bnb","owner":"human","id":"lv-9","state":"open"}]}' > "$NOTES_FIXTURE/board.json"
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" move bnbrow done --status ok
   assert_success
-  assert_line 'bnbrow: board row lv-9 left open, it moved to the human lane'
+  assert_line 'bnbrow: board row lv-9 left open, the human owns it now'
   grep -q -- '--profile bnb board --json' "$NOTES_FIXTURE/calls.log" || fail "the feed was not read on the row's profile"
   run grep -c ' ptask .* done ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
@@ -429,7 +429,7 @@ notes ptask game --owner agent unstart gm-5'
   story_notes
   plan="$SANDBOX/plan-x.md"
   printf '%s\n' '# plan' 'rows: gm-20 gm-19' '' '## Phases' '' '- [x] 1. first (#1)' '- [ ] 2. last' > "$plan"
-  jq -n '{rows: [{project: "game", lane: "agent", id: "gm-20", state: "doing"}, {project: "game", lane: "agent", id: "gm-19", state: "open"}]}' > "$NOTES_FIXTURE/board.json"
+  jq -n '{rows: [{project: "game", owner: "agent", id: "gm-20", state: "doing"}, {project: "game", owner: "agent", id: "gm-19", state: "open"}]}' > "$NOTES_FIXTURE/board.json"
   "$AQ" add --project game --from board:game:gm-21 --running --slug p2 "feat(x): last phase" >/dev/null
   "$AQ" set p2 plan="$plan" >/dev/null
   # NEGATIVE CONTROL: with a phase still open the plan's row stays
@@ -599,13 +599,13 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
 @test "an open twin row is linked, and started only when no item has started it" {
   story_notes
   echo 3 > "$NOTES_FIXTURE/story.rc"
-  echo 'already open on /x/agent/README.md: - [ ] feat(menu): twin #size/s <!-- id:lv-4 -->' > "$NOTES_FIXTURE/story.out"
+  echo 'already open on /x/README.md: - [ ] feat(menu): twin #size/s <!-- id:lv-4 -->' > "$NOTES_FIXTURE/story.out"
   run "$AQ" add --project level --slug twin "feat(menu): twin"
   assert_success
   [ "$(field "$(item queued twin)" row)" = level:lv-4 ]
   run grep -c -- '--owner agent start lv-4' "$NOTES_FIXTURE/calls.log"
   assert_output 1
-  echo 'already open on /x/agent/README.md: - [/] feat(menu): taken <!-- id:lv-5 -->' > "$NOTES_FIXTURE/story.out"
+  echo 'already open on /x/README.md: - [/] feat(menu): taken <!-- id:lv-5 -->' > "$NOTES_FIXTURE/story.out"
   "$AQ" add --project level --slug taken "feat(menu): taken"
   [ "$(field "$(item queued taken)" row)" = level:lv-5 ]
   run grep -c -- '--owner agent start lv-5' "$NOTES_FIXTURE/calls.log"
@@ -616,7 +616,7 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   # 2026-12-06: two verify adds for one epic both got the open twin bar-258 back from notes and both linked it.
   story_notes
   echo 3 > "$NOTES_FIXTURE/story.rc"
-  echo 'already open on /x/agent/README.md: - [ ] check(epics): verify gm-5 <!-- id:lv-4 -->' > "$NOTES_FIXTURE/story.out"
+  echo 'already open on /x/README.md: - [ ] check(epics): verify gm-5 <!-- id:lv-4 -->' > "$NOTES_FIXTURE/story.out"
   "$AQ" add --project level --slug verify-gm-5-4 --from auto:epics "check(epics): verify gm-5" >/dev/null
   [ "$(field "$(item queued verify-gm-5-4)" row)" = level:lv-4 ]
   run "$AQ" add --project level --slug verify-gm-5-1 --from auto:epics "check(epics): verify gm-5"
@@ -643,7 +643,7 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   run grep -c -- '-- feat(menu): hot #high #interrupt$' "$NOTES_FIXTURE/calls.log"
   assert_output 1
   echo 3 > "$NOTES_FIXTURE/story.rc"
-  echo 'already open on /x/agent/README.md: - [ ] feat(menu): twin <!-- id:lv-4 -->' > "$NOTES_FIXTURE/story.out"
+  echo 'already open on /x/README.md: - [ ] feat(menu): twin <!-- id:lv-4 -->' > "$NOTES_FIXTURE/story.out"
   "$AQ" add --project level --slug twin --tags "#interrupt" "feat(menu): twin" >/dev/null
   run grep -c -- '--owner agent tag --add interrupt lv-4' "$NOTES_FIXTURE/calls.log"
   assert_output 1
@@ -658,7 +658,7 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
 @test "a --repeat add that links an open twin brings its brief, priority and tags up to date; without --repeat it is left as it was (ar-5138)" {
   story_notes
   echo 3 > "$NOTES_FIXTURE/story.rc"
-  echo 'already open on /x/agent/README.md: - [ ] feat(menu): nightly pass <!-- id:lv-4 -->' > "$NOTES_FIXTURE/story.out"
+  echo 'already open on /x/README.md: - [ ] feat(menu): nightly pass <!-- id:lv-4 -->' > "$NOTES_FIXTURE/story.out"
   "$AQ" add --project level --slug pass --repeat --priority high --tags "cleanup cause:menu" -- $'feat(menu): nightly pass\ntonight: area docs' >/dev/null
   [ "$(field "$(item queued pass)" row)" = level:lv-4 ]
   run cat "$NOTES_FIXTURE/calls.log"
@@ -668,14 +668,14 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   refute_output --partial 'cause:menu'
   # NEGATIVE CONTROL: the same add without --repeat links its twin and leaves its brief and tags
   : > "$NOTES_FIXTURE/calls.log"
-  echo 'already open on /x/agent/README.md: - [ ] feat(menu): nightly pass <!-- id:lv-5 -->' > "$NOTES_FIXTURE/story.out"
+  echo 'already open on /x/README.md: - [ ] feat(menu): nightly pass <!-- id:lv-5 -->' > "$NOTES_FIXTURE/story.out"
   "$AQ" add --project level --slug pass2 --priority high --tags cleanup -- $'feat(menu): nightly pass\ntonight: area skills' >/dev/null
   [ "$(field "$(item queued pass2)" row)" = level:lv-5 ]
   run grep -c -e '--owner agent edit' -e '--owner agent tag' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # NEGATIVE CONTROL: a twin an item already started keeps its brief, since its session has it
   : > "$NOTES_FIXTURE/calls.log"
-  echo 'already open on /x/agent/README.md: - [/] feat(menu): nightly pass <!-- id:lv-6 -->' > "$NOTES_FIXTURE/story.out"
+  echo 'already open on /x/README.md: - [/] feat(menu): nightly pass <!-- id:lv-6 -->' > "$NOTES_FIXTURE/story.out"
   "$AQ" add --project level --slug pass3 --repeat --priority high --tags cleanup -- $'feat(menu): nightly pass\ntonight: area dups' >/dev/null
   [ "$(field "$(item queued pass3)" row)" = level:lv-6 ]
   run grep -c -e '--owner agent edit' -e '--owner agent tag' "$NOTES_FIXTURE/calls.log"
@@ -683,7 +683,7 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   # NEGATIVE CONTROL: a session's --repeat add leaves an untouched twin as it is, so its "low" never
   # demotes the human's row and its words never replace the human's brief (ar-2943)
   : > "$NOTES_FIXTURE/calls.log"
-  echo 'already open on /x/agent/README.md: - [ ] feat(menu): nightly pass <!-- id:lv-7 -->' > "$NOTES_FIXTURE/story.out"
+  echo 'already open on /x/README.md: - [ ] feat(menu): nightly pass <!-- id:lv-7 -->' > "$NOTES_FIXTURE/story.out"
   CLAUDE_CODE_SESSION_ID=hand-sess "$AQ" add --project level --slug pass4 --repeat --priority low --tags cleanup -- $'feat(menu): nightly pass\ntonight: area chains' >/dev/null
   [ "$(field "$(item queued pass4)" row)" = level:lv-7 ]
   run grep -c -e '--owner agent edit' -e '--owner agent tag' "$NOTES_FIXTURE/calls.log"
@@ -821,7 +821,7 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   f="$(item running by-hand)"
   [ "$(field "$f" project)" = level ]
   [ "$(field "$f" row)" = level:lv-2 ]
-  [ "$(field "$f" lane)" = agent ]
+  [ "$(field "$f" owner)" = agent ]
   [ "$(field "$f" profile)" = bnb ]
   [ "$(field "$f" from)" = human ]
   run grep '^notes --profile' "$NOTES_FIXTURE/calls.log"
@@ -1081,7 +1081,7 @@ OUT
   [ -n "$(item running sturdy)" ]
 }
 
-# real_notes_game -- the real notes (NOTES_BIN, built by CI's notes bats job) on a sandbox vault with an empty
+# real_notes_game -- the real notes (NOTES_BIN, built by CI's notes-bin job for the notes bats job) on a sandbox vault with an empty
 # game board (code gm, profile personal); skips when there is no built notes.
 real_notes_game() {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
@@ -1104,7 +1104,7 @@ gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -
 # The row is the task's record (ar-2927), against the real notes and a sandbox vault: an item's body
 # is its row's brief, so a return loses nothing, the next promote briefs the new item from the row,
 # and a retask rewrites the row first. NEGATIVE CONTROL: before ar-2927 the re-promoted body was the
-# row line alone. CI's notes bats job builds notes and sets NOTES_BIN (ci_gate.bats checks it is listed).
+# row line alone. CI's notes bats job runs the notes the notes-bin job built, as NOTES_BIN (ci_gate.bats checks it is listed).
 @test "end to end: a returned item's brief comes back from its row on the next promote, and retask rewrites the row" {
   real_notes_game
   tail=$'goal: one record per task\n\n- a list\n  - nested\n\n```sh\n    echo hi\n```\n## Phases\n- [ ] P1 one'
@@ -1130,7 +1130,7 @@ gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -
   run "$AQ" retask gm-1 $'feat(menu): the title screen\nnew brief'
   assert_success
   [ "$(notes board --json | jq -r '.rows[] | select(.id == "gm-1") | .details | join("\n")')" = "new brief" ] ||
-    fail "row not rewritten: $(cat "$dir/agent/README.md")"
+    fail "row not rewritten: $(cat "$dir/README.md")"
   [ "$(awk 'f { print } $0 == "---" { f = 1 }' "$f")" = $'feat(menu): the title screen\nnew brief' ]
 }
 

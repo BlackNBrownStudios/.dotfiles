@@ -892,7 +892,7 @@ stage_facts() {
 
 # workflow_code <dir> <ref> <file>: the file at the fetched branch ref without its comments (uncomment),
 # a trailing one included: gungan's `runs-on: [...]  # ... home-config ...` names no deploy marker.
-# Match it as a here-string, never piped into `grep -q`: the runner ignores SIGPIPE (systemd), so a
+# Match it as a here-string, never piped into `grep -q`: under a launcher that ignores SIGPIPE a
 # matcher that exits on the first hit leaves the writer a write error on stderr.
 workflow_code() { git -C "$1" show "$2:$3" 2>/dev/null | uncomment; }
 

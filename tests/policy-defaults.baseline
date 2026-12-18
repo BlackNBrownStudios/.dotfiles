@@ -163,7 +163,6 @@
 .local/src/agent-queue/agent-queue AGENT_QUEUE_AGE_STEP
 .local/src/agent-queue/agent-queue AGENT_QUEUE_LOCK_WAIT
 .local/src/agent-queue/agent-queue AGENT_QUEUE_PR_TTL
-.local/src/agent-queue/lib/add.sh AGENT_QUEUE_START
 .local/src/agent-queue/lib/move.sh AGENT_HANDOFF_MAX
 .local/src/agent-queue/lib/move.sh AGENT_QUEUE_START
 .local/src/agent-queue/lib/plan.sh AGENT_QUEUE_START
@@ -729,7 +728,6 @@
 .local/src/notes-cli/src/projects/fields.rs FOCUS_HOURS
 .local/src/notes-cli/src/projects/fields.rs FOCUS_MAX_HOURS
 .local/src/notes-cli/src/projects/release.rs STALE_CARRIES
-.local/src/notes-cli/src/projects/shape.rs AGENT_BOARD_BUDGET
 .local/src/notes-cli/src/projects/shape.rs TITLE_MAX
 .local/src/notes-cli/src/projects/stats.rs BACKLOG_FLOOR_DAYS
 .local/src/notes-cli/src/projects/stats.rs CADENCE_WINDOW

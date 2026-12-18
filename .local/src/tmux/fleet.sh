@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # fleet.sh - the HEADLESS half of agent-panel: what is running that has no terminal.
 #
-# agent-panel (Prefix+S) can only see agents that OWN A PANE: it joins tmux panes against
+# agent-panel (Prefix+g) can only see agents that OWN A PANE: it joins tmux panes against
 # ~/.claude/sessions/<pid>.json, so anything without a pane is structurally invisible to it.
 # That is most of the fleet — the agentctl units, their timers, and the sentinel watches all
 # run under `systemd --user` with no terminal attached. This is the surface that answers
@@ -300,7 +300,7 @@ agents() {
   while IFS=$'\t' read -r target glyph project summary; do
     [ -n "$target" ] || continue
     # "Outside" is the point of this section — an agent in the session you are already
-    # attached to is one Prefix+S away and does not need a cockpit row.
+    # attached to is one Prefix+g away and does not need a cockpit row.
     [ -n "$here" ] && [ "${target%%:*}" = "$here" ] && continue
     any=1
     case "$glyph" in

@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-queue lib/holds.sh: the one-line wrappers of the Rust hold, gate, gate-writer and admission ops (src/queue/hold.rs, gate.rs, writers.rs, admit.rs: start_gate, pending_gates, add_gates, cmd_gate, check_tags, pull_ok, row_door ...), and the ask and PR reads the verbs share.
+# agent-queue lib/holds.sh: the one-line wrappers of the Rust hold, gate, gate-writer and admission ops (src/queue/hold.rs, gate.rs, writers.rs, admit.rs: start_gate, pending_gates, add_gates, cmd_gate, check_tags, pull_ok ...), and the ask and PR reads the verbs share.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # hold_run <op> <arg>... -- a hold or gate op of the store core with the world it reads: the programs and
@@ -15,7 +15,7 @@ hold_run() {
 }
 
 # hold_store <op> <arg>... -- a hold op of the store core (src/queue/hold.rs: hold-for, pr-state,
-# hold-pending, stack-pr). No hold op answers no, so exit 1 is fatal too: a failed evaluation must never
+# pr-state-now, hold-pending, stack-pr). No hold op answers no, so exit 1 is fatal too: a failed evaluation must never
 # read as no hold.
 hold_store() {
   hold_run "$@" || { local rc=$?; store_rc "$((rc == 1 ? 2 : rc))"; }
@@ -139,9 +139,11 @@ dead_ask_tag() {
 # ask_options <id> -> the ask's answer vocabulary, one option per line; nothing when it has none.
 ask_options() { aq_store ask-options "$1" --asks "$AQ_ASKS" || store_rc $?; }
 
-# pr_state <owner/repo#N> -> the PR's state (MERGED, OPEN, CLOSED), or nothing when its forge cannot say,
-# cached as src/queue/hold.rs pr_state says (MERGED for good, any other answer AQ_PR_TTL seconds).
-pr_state() { hold_store pr-state "$1"; }
+# pr_state <owner/repo#N> [now] -> the PR's state (MERGED, OPEN, CLOSED), or nothing when its forge cannot say,
+# cached as src/queue/hold.rs pr_state says (MERGED for good, any other answer AQ_PR_TTL seconds). With `now`, for a proof that
+# it merged (landed_pr, drop --done-by), only a cached MERGED answers and any other state is read from its forge now
+# (pr_state_now). Why: a cached OPEN from just before the merge refused every close for its TTL (ar-10270).
+pr_state() { hold_store "pr-state${2:+-now}" "$1"; }
 
 # gate_row <row> <profile> <lane> <tag>... -- add those gate tags to the board row through notes
 # (`ptask tag --add`), as unstart_row writes it. Fails when notes does, with the command in GATE_HINT.
@@ -163,7 +165,7 @@ gate_row() {
 return_gates() { pending_gates "$(fm_get "$1" slug)" "$(fm_get "$1" after)" "$(fm_get "$1" tags)" "$2" return; }
 
 # pending_gates <slug> <after> <tags> <chain> <verb> -> return_gates for these header values; <verb> is
-# the act a refusal names (`return`, or `hold` for an add, cmd_add). An add passes no chain. AQ_KEEP_AFTER
+# the act a refusal names (`return`, or `hold` for an add, add.rs). An add passes no chain. AQ_KEEP_AFTER
 # and OWN_PR_SET ride along (writers.rs Pending).
 pending_gates() {
   gate_store pending-gates "$1" "$2" "$3" "$4" "$5" --keep-after "${AQ_KEEP_AFTER-}" --own-pr-set "${OWN_PR_SET-}"
@@ -233,24 +235,11 @@ admit_run() {
 # else queue.AQ_HELD_DAYS. The op checks it is a whole number above 0 (admit.rs held_days).
 held_days_setting() { printf '%s' "${AGENT_QUEUE_HELD_DAYS:-$(settings_get queue.AQ_HELD_DAYS)}"; }
 
-# running_from -> the `from` of a --running record that names no --from or --want: a session's record of its own
-# work is the session's, item:<slug> in a queue item's session, and `from: human` stays for what the human typed
-# (a terminal add, --want, the hub's Add) (ar-4154).
-running_from() {
-  if [ -n "$(caller_item)" ]; then echo "item:$(caller_item)"
-  elif [ -n "$(caller_session)" ]; then echo session
-  else echo human; fi
-}
-
-# Only the board fills the queue (the human, 2026-11-18, after three filers' 225 `night` items took the
-# runnable count from 205 to 362 when the night window opened): dispatch's pull (kind dispatch: fleet-dispatch's
-# promote, trainee and epic-verify adds), agent-land's merge-owed steps (kind land, ar-5865), a session's own
-# --running record, the human, at a terminal or in a session they started (caller_hand), and a plan's phases
 # (AQ_ITEM_PLAN, set by add --plan alone: the entry point unsets it): the plan is work already given, and its
 # phases chain by item after:, which a board row cannot carry once the row goes through intake. The kind is what
 # `agent-panel caller` derives from the cgroup and the claude ancestor (lib/caller.sh), never a variable the
 # caller sets: before ar-6691 any shell passed with AGENT_QUEUE_PULL=dispatch. Any other add, a dispatch-run
-# agent's or a filer's, is filed on the board instead and exits AQ_EX_HELD (add_board_hold).
+# agent's or a filer's, is filed on the board instead and exits AQ_EX_HELD (admit.rs board_hold).
 # Provisional (rules.jsonl, anchor "Only the board fills the queue"): hand sessions add straight in;
 # the human, 2026-11-19, made their want start at add there (start_at_add).
 # pull_ok <running> <from> <from_given> -> true when this add may go into the queue at all: one of the
@@ -274,27 +263,3 @@ pull_ok() {
 # a job item cannot run (admit.rs job_check, the runner confs in AGENTCTL_CONF_DIR). add and `set run=` check.
 job_check() { admit_run job-check --run "$1" --running "$2"; }
 
-# job_admit <mode> <run> <running> -- the --mode and --run of an add must agree (die). A job item's own words are its
-# command, so it needs no task beside it: sets the caller's `text` when it has none.
-job_admit() {
-  local t
-  case "$1" in oneshot | plan) [ -n "$2" ] || return 0 ;; esac   # the usual add: nothing to agree
-  t="$(admit_run job-admit --mode "$1" --run "$2" --running "$3" --text "${text:-}")" || exit 1
-  [ -z "$t" ] || text="$t"
-}
-
-# row_door <row> <running> <project> -- --row is a session recording the row it works (--running), a link and
-# not a promotion. Any other add naming a row would start it, which is promote's alone (fleet-dispatch promote,
-# the Board's Start), so it queues nothing and exits AQ_EX_HELD, naming that command on the agent board the
-# row's code names, else <project>'s, with that board's notes profile (ar-7240, one door from board to queue).
-row_door() {
-  local p board='' prof=''
-  [ -n "$1" ] && [ -z "$2" ] || return 0   # no row, or a --running link: no promote to name
-  p="$(project_of_code "${1%-*}")"
-  IFS=$'\t' read -r board prof _ < <(aq_project_board "${p:-$3}")
-  admit_run row-door --row "$1" --running "$2" --board "${board:-$3}" --profile "$prof"
-}
-
-# row_guard <row> <epic and want> <from> -- --row links a row already filed, so it shapes no new story and is no
-# board pull (admit.rs row_guard).
-row_guard() { [ -z "$1" ] || admit_run row-guard --row "$1" --shaped "$2" --from "$3"; }

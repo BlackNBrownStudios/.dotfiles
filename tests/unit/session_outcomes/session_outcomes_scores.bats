@@ -99,9 +99,9 @@ judge_fixture() {
   printf '%s\n' 'id: ask-2' 'project: demo' 'judge: human' 'judge_rule: gate' \
     'judged_at: 2026-10-19T10:00:00-07:00' > "$AGENT_ASK_ROOT/demo/ask-2.md"
   printf '%s\n' \
-    '{"project":"p","lane":"agent","key":"k1","verdict":"skip","rule":"tier3","reason":"tier 3","tier":3,"judge_call":"c2","at":"2026-10-19T11:00:00-07:00"}' \
-    '{"project":"p","lane":"agent","key":"k2","verdict":"error","reason":"call failed (exit 7): x","judge_call":"c3","at":"2026-10-19T11:00:00-07:00"}' \
-    '{"project":"p","lane":"agent","key":"k3","verdict":"dispatch","reason":"old, no call","at":"2026-10-19T11:00:00-07:00"}' \
+    '{"project":"p","owner":"agent","key":"k1","verdict":"skip","rule":"tier3","reason":"tier 3","tier":3,"judge_call":"c2","at":"2026-10-19T11:00:00-07:00"}' \
+    '{"project":"p","owner":"agent","key":"k2","verdict":"error","reason":"call failed (exit 7): x","judge_call":"c3","at":"2026-10-19T11:00:00-07:00"}' \
+    '{"project":"p","owner":"agent","key":"k3","verdict":"dispatch","reason":"old, no call","at":"2026-10-19T11:00:00-07:00"}' \
     > "$SO_VERDICTS"
   # c3 failed before it had a session: nothing to hang a score on
   printf '%s\n' '{"id":"c1","session_id":"js-1"}' '{"id":"c2","session_id":"js-2"}' '{"id":"c3"}' > "$AGENTCTL_CALLS"
@@ -462,7 +462,7 @@ langfuse: batch 3: 1 of 1 event(s) rejected (HTTP 200), first: e5 400 Invalid re
   "$SUBJECT" run
   report | grep -q 'langfuse: nothing new$'
   [ ! -s "$BATS_TEST_TMPDIR/lf.posted" ]
-  printf '%s\n' '{"project":"p","lane":"agent","key":"k4","verdict":"dispatch","rule":"fits","reason":"small","judge_call":"c4","at":"2026-10-19T12:00:00-07:00"}' >> "$SO_VERDICTS"
+  printf '%s\n' '{"project":"p","owner":"agent","key":"k4","verdict":"dispatch","rule":"fits","reason":"small","judge_call":"c4","at":"2026-10-19T12:00:00-07:00"}' >> "$SO_VERDICTS"
   printf '%s\n' '{"id":"c4","session_id":"js-4"}' >> "$AGENTCTL_CALLS"
   "$SUBJECT" run
   report | grep -q 'langfuse: nothing new; judge: 1 score(s)'
@@ -474,7 +474,7 @@ langfuse: batch 3: 1 of 1 event(s) rejected (HTTP 200), first: e5 400 Invalid re
 @test "langfuse: a failed judge push keeps its mark and says FAILED" {
   lf_setup; judge_fixture
   "$SUBJECT" run
-  printf '%s\n' '{"project":"p","lane":"agent","key":"k4","verdict":"dispatch","rule":"fits","reason":"small","judge_call":"c4","at":"2026-10-19T12:00:00-07:00"}' >> "$SO_VERDICTS"
+  printf '%s\n' '{"project":"p","owner":"agent","key":"k4","verdict":"dispatch","rule":"fits","reason":"small","judge_call":"c4","at":"2026-10-19T12:00:00-07:00"}' >> "$SO_VERDICTS"
   printf '%s\n' '{"id":"c4","session_id":"js-4"}' >> "$AGENTCTL_CALLS"
   local before; before="$(cat "$SO_OUT/.langfuse/judge-mark")"
   LF_CODE=500 "$SUBJECT" run

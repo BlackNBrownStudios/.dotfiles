@@ -108,7 +108,7 @@ fn on(r: &Row, verb: Verb) -> Option<Write> {
     Some(Write {
         profile: r.profile.clone(),
         project: r.project.clone()?,
-        lane: r.lane.clone(),
+        owner: r.who().to_string(),
         verb,
     })
 }
@@ -163,7 +163,7 @@ impl TaskView {
         let (at, raw) = (group(&r), &r.raw_line);
         let (label, verb) = match p.kind {
             Kind::Add => (
-                format!("add to {at} ({})", r.lane),
+                format!("add to {at} ({})", r.who()),
                 Verb::Add {
                     text: p.text,
                     priority: agent_core::priority::row_default().into(),
@@ -561,7 +561,7 @@ pub fn preview(r: &Row, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut head = vec![
         r.id.clone().unwrap_or_else(|| "no id".into()),
         group(r),
-        r.lane.clone(),
+        r.who().to_string(),
     ];
     head.extend(r.version.iter().cloned());
     head.push(r.state.clone());
@@ -629,7 +629,7 @@ fn status_line(v: &TaskView, p: Palette, w: usize) -> Line<'static> {
             Kind::Add => format!(
                 "Add to {} ({}), #urgent, #high, #normal or #low to set it: ",
                 group(&pr.row),
-                pr.row.lane
+                pr.row.who()
             ),
             Kind::Proof => "Done, the proof (pr:N or a URL): ".into(),
             Kind::Unverified => "Done unverified, because: ".into(),
@@ -654,7 +654,7 @@ pub(crate) mod tests {
     use crate::fit::plain;
 
     pub fn fixture() -> Feed {
-        let row = |profile: &str, project: Option<&str>, lane: &str, prio: &str, text: &str| Row {
+        let row = |profile: &str, project: Option<&str>, owner: &str, prio: &str, text: &str| Row {
             section_id: Some(
                 match prio {
                     "urgent" => "now",
@@ -665,13 +665,13 @@ pub(crate) mod tests {
             ),
             profile: profile.into(),
             project: project.map(String::from),
-            lane: lane.into(),
+            owner: Some(owner.into()),
             version: Some("v0.1.0".into()),
             state: "open".into(),
             priority: prio.into(),
             row_text: text.into(),
             title: hub_core::display::Shown::title(text),
-            sheet: format!("/v/{profile}/{}/{lane}.md", project.unwrap_or_default()),
+            sheet: format!("/v/{profile}/{}/{owner}.md", project.unwrap_or_default()),
             raw_line: format!("- [ ] {text}"),
             ..Default::default()
         };
@@ -741,9 +741,9 @@ pub(crate) mod tests {
         v.key(KeyEvent::from(KeyCode::Enter), Some(f), 10)
     }
 
-    /// Board on its `all` chip, every lane's rows: the keys these tests drive are the same on any
-    /// chip, and the fixture's rows span the lanes.
-    fn every_lane() -> TaskView {
+    /// Board on its `all` chip, every owner's rows: the keys these tests drive are the same on any
+    /// chip, and the fixture's rows span both owners.
+    fn every_owner() -> TaskView {
         let mut v = TaskView::default();
         v.table.view.state = "all".into();
         v
@@ -814,7 +814,7 @@ pub(crate) mod tests {
     #[test]
     fn the_view_keys_go_through_the_table_and_the_row_keys_stay_the_rows() {
         let f = fixture();
-        let mut v = every_lane();
+        let mut v = every_owner();
         v.key(key('/'), Some(&f), 10);
         assert!(v.typing());
         typed(&mut v, &f, "GARDEN");
@@ -877,7 +877,7 @@ pub(crate) mod tests {
     #[test]
     fn a_write_after_a_search_lands_on_the_row_on_screen() {
         let f = fixture();
-        let mut v = every_lane();
+        let mut v = every_owner();
         v.table.view.q = "garden".into();
         let Ask::Write(label, w) = v.key(key('s'), Some(&f), 10) else {
             panic!("start runs")
@@ -889,7 +889,7 @@ pub(crate) mod tests {
     #[test]
     fn writes_carry_the_rows_raw_line() {
         let f = fixture();
-        let mut v = every_lane();
+        let mut v = every_owner();
         let Ask::Write(label, w) = v.key(key('s'), Some(&f), 10) else {
             panic!("start runs")
         };
@@ -970,7 +970,7 @@ pub(crate) mod tests {
     #[test]
     fn move_edit_and_the_version_keys_carry_the_rows_raw_line() {
         let f = fixture();
-        let mut v = every_lane();
+        let mut v = every_owner();
         assert_eq!(v.selected(&f).unwrap().row_text, "fix the menu");
 
         v.key(key('m'), Some(&f), 10);
@@ -1058,9 +1058,9 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn add_goes_to_the_selected_rows_project_and_lane() {
+    fn add_goes_to_the_selected_rows_project_and_owner() {
         let f = fixture();
-        let mut v = every_lane();
+        let mut v = every_owner();
         v.key(key('j'), Some(&f), 10);
         let sel = v.selected(&f).unwrap().clone();
         v.key(key('a'), Some(&f), 10);
@@ -1069,7 +1069,7 @@ pub(crate) mod tests {
         let Ask::Write(label, w) = enter(&mut v, &f) else {
             panic!("add runs")
         };
-        assert_eq!(label, format!("add to {} ({})", group(&sel), sel.lane));
+        assert_eq!(label, format!("add to {} ({})", group(&sel), sel.who()));
         let a = tasks::argv(&w).unwrap();
         assert!(
             a.ends_with(&["--".into(), "q1 menu sticks #urgent".into()]),
@@ -1086,7 +1086,7 @@ pub(crate) mod tests {
     #[test]
     fn a_new_read_keeps_the_selection_on_its_line() {
         let f = fixture();
-        let mut v = every_lane();
+        let mut v = every_owner();
         v.table.sel = 1;
         let was = v.selected(&f).cloned();
         let mut fewer = fixture();

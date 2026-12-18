@@ -54,18 +54,18 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   assert_success
   grep -q '#ask/sheet1/line <!-- id:gc-2 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
   grep -q ' - gc-2 (sheet, capability: physical): ' "$HOME/.agent/asks/game/sheet1.md"
-  run grep 'lane human' "$NOTES_FIXTURE/calls.log"
+  run grep 'owner gc-2 human' "$NOTES_FIXTURE/calls.log"
   assert_failure
-  # the human takes the recommendation: the row itself moves to the human lane, id kept, saying which step is the
+  # the human takes the recommendation: the row itself becomes the human's (ptask owner), id kept, saying which step is the
   # person's (ar-7495): no copy, no drop
   sheet_answer sheet1 recs
   run settle_answered_gates
   assert_success
-  grep -qxF 'notes --profile bnb ptask game lane human --detail capability: physical gc-2' "$NOTES_FIXTURE/calls.log" ||
+  grep -qxF 'notes --profile bnb ptask game owner gc-2 human --detail capability: physical' "$NOTES_FIXTURE/calls.log" ||
     fail "$(grep 'ptask game' "$NOTES_FIXTURE/calls.log")"
   # its #worker/ tag comes off on the human lane, after the move, so a refused move leaves the agent row as it was
-  run grep -nE 'ptask game (lane human|tag --remove worker/razer gc-2)' "$NOTES_FIXTURE/calls.log"
-  [[ ${lines[0]} == *'lane human'* && ${lines[1]} == *'tag --remove worker/razer gc-2' ]] || fail "order: $output"
+  run grep -nE 'ptask game (owner gc-2 human|tag --remove worker/razer gc-2)' "$NOTES_FIXTURE/calls.log"
+  [[ ${lines[0]} == *'owner gc-2 human'* && ${lines[1]} == *'tag --remove worker/razer gc-2' ]] || fail "order: $output"
   grep -q 'id:gc-2 ' "$NOTES_FIXTURE/rows.game.human" || fail "gc-2 not on the human lane"
   run grep -E 'ptask game (add|--owner agent drop|--owner agent unfile)' "$NOTES_FIXTURE/calls.log"
   assert_failure
@@ -113,8 +113,8 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   run grep -c 'which is an ask' "$(qitem queued gc-3)"
   assert_output 0
   grep -q 'Split it into agent rows' "$(qitem queued gc-3)"
-  # nothing moves lanes or drops
-  run grep -E 'lane human|ptask game .*drop' "$NOTES_FIXTURE/calls.log"
+  # nothing changes owner or drops
+  run grep -E 'owner [^ ]+ human|ptask game .*drop' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
 
@@ -124,10 +124,10 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
     '## Agents' '| `ssh` | not the human'"'"'s |' > "$SANDBOX/caps.md"
   DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
   assert_equal "$(capability_names)" '["","external","knowledge","pay","physical","taste"]'
-  v() { printf '{"project":"game","lane":"agent","key":"%s","verdict":"skip","rule":"unclear","area":"a","agent_only":false,"capability":"%s"}' "$1" "$2"; }
+  v() { printf '{"project":"game","owner":"agent","key":"%s","verdict":"skip","rule":"unclear","area":"a","agent_only":false,"capability":"%s"}' "$1" "$2"; }
   printf '{"verdicts":[%s,%s,%s]}\n' "$(v a physical)" "$(v b wizard)" "$(v c ssh)" > "$NOTES_FIXTURE/reply"
   stub judge-stub '[ "$1" = --schema ] && cp "$2" "$NOTES_FIXTURE/schema.json"; cat "$NOTES_FIXTURE/reply"'
-  c() { jq -cn --arg k "$1" '{project: "game", stage: "beta", lane: "agent", key: $k, text: "- [ ] \($k)", tier: 1, line: $k}'; }
+  c() { jq -cn --arg k "$1" '{project: "game", stage: "beta", owner: "agent", key: $k, text: "- [ ] \($k)", tier: 1, line: $k}'; }
   run judge "$(c a; c b; c c)"
   assert_success
   assert_equal "$(jq -r '"\(.key)=\(.capability)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | paste -sd,)" 'a=physical,b=,c='
@@ -162,12 +162,12 @@ approved_fixture() {
   mkdir -p "$FLEET_DISPATCH_DIR"
 }
 
-@test "take_approved_rows: a human row whose #ask/<id>/<option> the human answered that way moves to the agent board, id kept (ar-7495)" {
+@test "take_approved_rows: a human row whose #ask/<id>/<option> the human answered that way becomes the agent's, id kept (ar-7495)" {
   approved_fixture
   GATES_LOADED=''; load_gates
   run take_approved_rows
   assert_success
-  grep -q 'take_approved_rows: human row gh-1 is answered, moved to the game agent board' "$FLEET_DISPATCH_JOURNAL" || fail "no log line: $(cat "$FLEET_DISPATCH_JOURNAL")"
+  grep -q 'take_approved_rows: human row gh-1 is answered, now #owner/agent on game' "$FLEET_DISPATCH_JOURNAL" || fail "no log line: $(cat "$FLEET_DISPATCH_JOURNAL")"
   grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.agent" || fail "gh-1 not on the agent board"
   run grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.human"
   assert_failure
@@ -180,21 +180,18 @@ approved_fixture() {
   grep -q 'id:gi-1 ' "$NOTES_FIXTURE/rows.idea.human" || fail "gi-1 left the sheet"
 }
 
-@test "take_approved_rows: an answered #owner/human row on the agent board is retagged #owner/agent in place, never moved or copied; an #owner/agent row on the sheet is not the human's (ar-7683)" {
+@test "take_approved_rows: an answered #owner/human row is handed to the agent by ptask owner; a row the agent owns already is left as it is (ar-7683)" {
   approved_fixture
-  row game agent ga-7 "- [ ] feat(game): the gate #owner/human #ask/ok1/a <!-- id:ga-7 -->"
-  row game human gh-8 "- [ ] feat(game): the fence #owner/agent #ask/ok1/a <!-- id:gh-8 -->"
+  row game human ga-7 "- [ ] feat(game): the gate #owner/human #ask/ok1/a <!-- id:ga-7 -->"
+  row game agent gh-8 "- [ ] feat(game): the fence #owner/agent #ask/ok1/a <!-- id:gh-8 -->"
   GATES_LOADED=''; load_gates
   run take_approved_rows
   assert_success
-  # notes retags it in place (ptask owner, its own tests); it is never moved, so no copy lands on the sheet
-  grep -q 'notes .*ptask game owner ga-7 agent' "$NOTES_FIXTURE/calls.log" || fail "no ptask owner call: $(cat "$NOTES_FIXTURE/calls.log")"
-  run grep -q 'ptask game lane .* ga-7' "$NOTES_FIXTURE/calls.log"
-  assert_failure
-  assert_equal "$(grep -c 'id:ga-7 ' "$NOTES_FIXTURE/rows.game.agent") $(grep -c 'id:ga-7 ' "$NOTES_FIXTURE/rows.game.human")" '1 0'
-  # NEGATIVE CONTROL: the agent's row on the sheet is not moved by this step (dispatch takes it as committed work)
-  grep -q 'id:gh-8 ' "$NOTES_FIXTURE/rows.game.human" || fail "gh-8 left the sheet"
-  run grep -q 'ptask game lane agent gh-8' "$NOTES_FIXTURE/calls.log"
+  grep -qxF 'notes --profile bnb ptask game owner ga-7 agent' "$NOTES_FIXTURE/calls.log" || fail "no ptask owner call: $(cat "$NOTES_FIXTURE/calls.log")"
+  grep -q '#owner/agent .*id:ga-7 ' "$NOTES_FIXTURE/rows.game.agent" || fail "ga-7 kept #owner/human"
+  # NEGATIVE CONTROL: the agent's own row is not handed over again (dispatch takes it as committed work)
+  grep -q 'id:gh-8 ' "$NOTES_FIXTURE/rows.game.agent" || fail "gh-8 moved"
+  run grep -q 'ptask game owner gh-8' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
 

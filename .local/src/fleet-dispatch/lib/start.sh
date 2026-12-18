@@ -256,7 +256,7 @@ start_brief_row() {
   # every session. The item's brief adds /one-shot and how to close the row, so a brief that opens with
   # /one-shot is not run through it twice. A row an item closed not ok left started gets a fresh item (row_restart).
   promote "$(jq -cn --arg profile "$prof" --arg project "$project" --arg lane "$lane" --arg key "$key" --arg area "$area" \
-    '{profile: $profile, project: $project, lane: $lane, key: $key, area: $area}')" "" "${brief#/one-shot }" "" "$qmode" >/dev/null || return 1
+    '{profile: $profile, project: $project, owner: $lane, key: $key, area: $area}')" "" "${brief#/one-shot }" "" "$qmode" >/dev/null || return 1
   return 0
 }
 

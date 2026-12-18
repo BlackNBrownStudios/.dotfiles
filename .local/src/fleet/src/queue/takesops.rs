@@ -1,5 +1,5 @@
 //! The store ops of an item's taken rows and its board row's state (takes.rs), and slugify: what the
-//! wrappers in lib/core.sh, add.sh and settle.sh call. Each takes its values as flags.
+//! wrappers in lib/core.sh and settle.sh call. Each takes its values as flags.
 //!
 //! slugify reads its text on stdin: add passes a whole task text, which can pass the 128 KiB a single
 //! argument may hold (add-item reads it on stdin for the same reason).

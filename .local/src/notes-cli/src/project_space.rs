@@ -325,7 +325,7 @@ fn registry_part(reg: Option<&project_map::Registry>, name: &str) -> Value {
 
 /// The lab dir's own docs: the core files at its root, then everything under `docs/`.
 fn lab_part(dir: &Path) -> Value {
-    let core: Vec<Doc> = ["README.md", "summary.md", "ideas.md", "agent/README.md"]
+    let core: Vec<Doc> = ["README.md", "summary.md", "ideas.md"]
         .iter()
         .map(|f| dir.join(f))
         .filter(|f| f.is_file())

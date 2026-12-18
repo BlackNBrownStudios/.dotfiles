@@ -229,9 +229,8 @@ edit() { # edit <file> <old> <new>: an Edit payload, as the tool sends it
 labbed() {
   jq '.trackers.labbed = {"lab": "personal"}' "$HOME/.config/shared-hooks/project-map.json" > "$BATS_TEST_TMPDIR/m.json"
   mv "$BATS_TEST_TMPDIR/m.json" "$HOME/.config/shared-hooks/project-map.json"
-  mkdir -p "$HOME/work/labbed" "$HOME/.notes/lab/projects/current/labbed/agent"
-  printf -- '- [ ] epic(ci): ci to standard #high <!-- id:lb-1 -->\n' > "$HOME/.notes/lab/projects/current/labbed/README.md"
-  printf -- '- [ ] fix(ci): a story #of/lb-1 <!-- id:lb-2 -->\n' > "$HOME/.notes/lab/projects/current/labbed/agent/README.md"
+  mkdir -p "$HOME/work/labbed" "$HOME/.notes/lab/projects/current/labbed"
+  printf -- '- [ ] epic(ci): ci to standard #high <!-- id:lb-1 -->\n- [ ] fix(ci): a story #of/lb-1 #owner/agent <!-- id:lb-2 -->\n' > "$HOME/.notes/lab/projects/current/labbed/README.md"
 }
 
 @test "a project with a board needs an epic: line naming an epic row" {
@@ -343,7 +342,7 @@ owned() {
 }
 
 @test "an Owners: line with a real row key, writer file or store passes, and so does none: rg <query>" {
-  run gate untyped "$(owned '`.local/bin/foo`.' '`kinds`, .local/src/agent-queue/lib/add.sh')"
+  run gate untyped "$(owned '`.local/bin/foo`.' '`kinds`, .local/src/agent-queue/lib/holds.sh')"
   assert_success
   assert_output ''
   run gate untyped "$(owned '`.local/bin/foo`.' 'none: rg -n "my_fact" .local/bin')"
@@ -380,7 +379,7 @@ owned() {
   run gate untyped "$(owned 'a helper in .local/bin (30 lines).' '')"
   assert_output --partial 'names .local/bin but'
   run gate untyped "$(owned '`.local/bin/foo`.' 'kinds
-  .local/src/agent-queue/lib/add.sh.')"
+  .local/src/agent-queue/lib/holds.sh.')"
   assert_output ''
   run gate untyped "$(owned '`.local/bin/foo`.' 'kinds landed
 ')"
@@ -404,18 +403,18 @@ proposal() {
 }
 
 @test "an epic: new proposal passes once its shortlist is named on Overlap:" {
-  epic_new '[{"id":"lb-1","percent":40,"text":"x","kind":"row","lane":"human"},{"id":"","percent":30,"text":"y","kind":"row","lane":"human"},{"id":"lb-2","percent":35,"text":"z","kind":"row","lane":"agent"}]'
+  epic_new '[{"id":"lb-1","percent":40,"text":"x","kind":"row","owner":"human"},{"id":"","percent":30,"text":"y","kind":"row","owner":"human"},{"id":"lb-2","percent":35,"text":"z","kind":"row","owner":"agent"}]'
   run gate labbed "$(proposal 'epic(ui): a lobby the player can open' 'lb-1 is the ci standing epic, lb-2 a ci story.')"
   assert_success
   assert_output ''
 }
 
 @test "an epic: new proposal is denied for each shortlist id Overlap: does not name" {
-  epic_new '[{"id":"lb-1","percent":40,"text":"x","kind":"row","lane":"human"},{"id":"lb-2","percent":35,"text":"z","kind":"row","lane":"agent"}]'
+  epic_new '[{"id":"lb-1","percent":40,"text":"x","kind":"row","owner":"human"},{"id":"lb-2","percent":35,"text":"z","kind":"row","owner":"agent"}]'
   run gate labbed "$(proposal 'epic(ui): a lobby the player can open' 'lb-1 is other work.'; echo; echo '- Existing: lb-2 is read here, not on Overlap.')"
   assert_output --partial 'plan-standard: 1 gap'
   assert_output --partial 'Overlap: under ## Reviewed does not name these rows'
-  # Each missing row is printed inline with its lane, percent and text, so Overlap: needs no lookup.
+  # Each missing row is printed inline with its owner, percent and text, so Overlap: needs no lookup.
   assert_output --partial 'lb-2 (agent, 35%): z'
   refute_output --partial 'lb-1 (human'
   refute_output --partial 'read each'
@@ -423,7 +422,7 @@ proposal() {
 
 @test "an Overlap: line above ## Reviewed is not read, and the denial says where it goes; under ## Reviewed it passes" {
   long=$(printf 'w%.0s' {1..130})
-  epic_new '[{"id":"lb-2","percent":35,"text":"'"$long"'","kind":"row","lane":"agent"}]'
+  epic_new '[{"id":"lb-2","percent":35,"text":"'"$long"'","kind":"row","owner":"agent"}]'
   run gate labbed "$(printf 'epic: new epic(ui): a lobby the player can open\n\nOverlap: lb-2 is other work.\n\n'; base)"
   assert_output --partial 'plan-standard: 1 gap'
   assert_output --partial 'Overlap: under ## Reviewed does not name'
@@ -541,7 +540,7 @@ SH
 }
 
 @test "plan mode on a board shows the Overlap shortlist before any denial, and says nothing when there is none (ar-8073)" {
-  epic_new '[{"id":"lb-1","percent":90,"kind":"row","lane":"agent","text":"fix a lobby"},{"id":"lb-7","percent":12,"kind":"epic"}]'
+  epic_new '[{"id":"lb-1","percent":90,"kind":"row","owner":"agent","text":"fix a lobby"},{"id":"lb-7","percent":12,"kind":"epic"}]'
   prompt_text() { jq -nc --arg c "$HOME/work/labbed" --arg p "$1" '{hook_event_name: "UserPromptSubmit", permission_mode: "plan", cwd: $c, prompt: $p}' | bash "$HOOK"; }
   run prompt_text 'build a lobby the player can open'
   assert_output --partial 'closest to this prompt'

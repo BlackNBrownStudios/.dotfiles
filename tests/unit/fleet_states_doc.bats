@@ -23,6 +23,7 @@ setup() {
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   DOC="$REPO_ROOT/.local/src/docs/fleet-states.md"
   SESSIONS="$(tool_file fleet-sessions)"
+  SESSIONS_RS="$(rust_text sessions/bucket.rs)"   # the classifier, ported to the fleet crate (ar-8094)
   SHEPHERD="$REPO_ROOT/.local/src/fleet/src/shepherd"   # the due lines: due.rs and checks.rs
   SVG="$REPO_ROOT/.local/src/docs/fleet-close-flow.svg"
   GEN="$REPO_ROOT/.local/bin/close-flow-svg"
@@ -38,15 +39,16 @@ rows() {
     t { for (i = 2; i <= 7; i++) gsub(/^ +| +$/, "", $i); print $2 "\037" $5 "\037" $6 "\037" $7 }' "$1"
 }
 
-# emitted <fleet-sessions> -> each bucket word it prints: `echo "WORD ...` in session_bucket and its
-# helpers, and `printf 'NIGHTLY\t...`, `printf 'CHECKOUT\t...` and `printf 'SHARED\t...` for the rows that are not sessions
-# (its other printf lines are caches)
+# emitted <fleet-sessions> <its Rust> -> each bucket word it prints: `printf 'NIGHTLY\t...`, `printf 'CHECKOUT\t...` and
+# `printf 'SHARED\t...` for the rows that are not sessions (its other printf lines are caches), any `echo "WORD ...` left
+# in the bash, and each Rust string that opens with a bucket word (`"WORKING busy"`, `format!("STALLED ...`): session_bucket
+# and its helpers
 emitted() {
-  grep -oE "echo \"[A-Z]{4,} |printf '(NIGHTLY|CHECKOUT|SHARED)" "$1" | grep -oE '[A-Z]{4,}' | sort -u
+  { grep -oE "echo \"[A-Z]{4,} |printf '(NIGHTLY|CHECKOUT|SHARED)" "$1"; grep -oE '"[A-Z]{4,} ' "$2"; } | grep -oE '[A-Z]{4,}' | sort -u
 }
 
-check_words() { # <doc> <fleet-sessions>
-  diff <(rows "$1" | cut -d$'\037' -f1 | sort -u) <(emitted "$2") || { echo "table (<) and fleet-sessions (>) differ"; return 1; }
+check_words() { # <doc> <fleet-sessions> <its Rust>
+  diff <(rows "$1" | cut -d$'\037' -f1 | sort -u) <(emitted "$2" "$3") || { echo "table (<) and fleet-sessions (>) differ"; return 1; }
 }
 
 check_cells() { # <doc>
@@ -141,7 +143,7 @@ check_owner_copies() { # <doc> <file>...
 }
 
 @test "the bucket table names exactly the buckets fleet-sessions emits" {
-  run check_words "$DOC" "$SESSIONS"
+  run check_words "$DOC" "$SESSIONS" "$SESSIONS_RS"
   assert_success
   assert_equal "$(rows "$DOC" | cut -d$'\037' -f1 | paste -sd' ')" "PARKED NEEDS STALLED WORKING LANDED DONE CHAT NIGHTLY SHARED CHECKOUT"
 }
@@ -161,11 +163,11 @@ check_owner_copies() { # <doc> <file>...
 @test "negative controls: a stray bucket word, a missing row, an empty cell, a dead test name, an unread bucket and an unread finished set all fail" {
   local t="$BATS_TEST_TMPDIR"
   { cat "$SESSIONS"; echo '  echo "UNCLEAR stray"'; } > "$t/sessions"
-  run check_words "$DOC" "$t/sessions"
+  run check_words "$DOC" "$t/sessions" "$SESSIONS_RS"
   assert_failure
   assert_output --partial '> UNCLEAR'
   grep -v '^| CHAT |' "$DOC" > "$t/no-chat.md"
-  run check_words "$t/no-chat.md" "$SESSIONS"
+  run check_words "$t/no-chat.md" "$SESSIONS" "$SESSIONS_RS"
   assert_failure
   assert_output --partial '> CHAT'
   sed '/^| LANDED |/ s/| The quiet timer, then fleet-dispatch reap |/| |/' "$DOC" > "$t/no-actor.md"

@@ -701,18 +701,19 @@ mod tests {
     use super::*;
 
     fn fold(s: &str, w: usize) -> String {
-        std::process::Command::new("fold")
-            .args(["-s", "-w", &w.to_string()])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .and_then(|mut c| {
-                use std::io::Write;
-                c.stdin.take().unwrap().write_all(s.as_bytes())?;
-                c.wait_with_output()
-            })
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-            .unwrap_or_default()
+        crate::spawn(
+            std::process::Command::new("fold")
+                .args(["-s", "-w", &w.to_string()])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped()),
+        )
+        .and_then(|mut c| {
+            use std::io::Write;
+            c.stdin.take().unwrap().write_all(s.as_bytes())?;
+            c.wait_with_output()
+        })
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
     }
 
     #[test]

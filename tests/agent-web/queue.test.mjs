@@ -312,7 +312,7 @@ test("Flow is said once: the rail's head is a line over it in its tone, and a ra
 
 // hub_core::tasks::Row's COLUMNS, in its order. The server sends them all; the page draws the
 // ones its state labels (queue.js Q_COLS, CAND_COLS; triage.js TRI_COLS), in this order.
-const QCOLS = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "lane", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck", "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished"];
+const QCOLS = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck", "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished"];
 const col = (key, sort = null, next = [key, "desc"]) => ({ key, sort, next_sort: next[0], next_dir: next[1] });
 // The shape hub_core::table::Summary serializes to for the one table: no chips (the rail picks the
 // state), the two facets, every column.
@@ -670,7 +670,7 @@ test("a link to a finished item opens it alone over the table, and keeps the URL
 // (`order`, `start`, `why`, `blocked`), with its pager.
 // The backlog's row 1 by its address (queue.js qCandId), as its verbs name it; and as a pattern.
 const K2 = "home:agent:trader:- [ ] cand 2 #id/ar-2", K2RE = K2.replace(/[[\]]/g, "\\$&");
-const cand = (n, o = {}) => ({ key: `ar-${n}`, stage: "backlog", order: n, id: `ar-${n}`, title: { role: "title", text: `cand ${n}` }, project: "p", profile: "home", lane: "agent", raw: `- [ ] cand ${n} #id/ar-${n}`, why: sh("note", "focus"), start: "auto", held: false, priority: "normal", blocked: [], ...o });
+const cand = (n, o = {}) => ({ key: `ar-${n}`, stage: "backlog", order: n, id: `ar-${n}`, title: { role: "title", text: `cand ${n}` }, project: "p", profile: "home", owner: "agent", raw: `- [ ] cand ${n} #id/ar-${n}`, why: sh("note", "focus"), start: "auto", held: false, priority: "normal", blocked: [], ...o });
 const cands = (o = {}) => ({
   stage: "backlog",
   rows: [cand(1), cand(2, { project: "trader", priority: "urgent", blocked: [sh("note", "no worker covers trader"), sh("note", "judge: skip, too big")] })],
@@ -780,7 +780,7 @@ test("a board verb posts for the row its board address names, when another row s
   run("qfl.node = 'backlog'");
   posted = []; asked = [];
   reply = (url) => (url.startsWith("/api/board") ? { out: "ok" } : url.startsWith("/api/tasks/backlog") ? cands() : data);
-  const where = { profile: "home", project: "trader", lane: "agent", raw: "- [ ] cand 2 #id/ar-2" };
+  const where = { profile: "home", project: "trader", owner: "agent", raw: "- [ ] cand 2 #id/ar-2" };
   const body = (p) => JSON.parse(p.slice(p.indexOf(" ") + 1));
   try {
     // Negative control: two rows can share a rank and an id (one board's row on two sheets), so
@@ -831,7 +831,7 @@ test("a priority picked on a candidate shows at once, holds over re-reads from b
       assert.equal(shown().priority, to, `${from} -> ${to} shows in the click`);
       await settle(); await settle();
       const sent = JSON.parse(posted.at(-1).slice(posted.at(-1).indexOf(" ") + 1));
-      assert.deepEqual(sent, { verb: "priority", priority: to, profile: "home", project: "trader", lane: "agent", raw: raw(from) }, "sent for the row as the last write left it");
+      assert.deepEqual(sent, { verb: "priority", priority: to, profile: "home", project: "trader", owner: "agent", raw: raw(from) }, "sent for the row as the last write left it");
       assert.ok(asked.filter((u) => u.startsWith("/api/tasks/backlog")).length > 1, "the rows were read again after the write");
       assert.equal(shown().priority, to, `the re-read from before the write still shows ${to}`);
       assert.equal(selected(), to);
@@ -868,7 +868,7 @@ test("Drop asks why before it posts, and posts nothing without one", async () =>
     assert.doesNotMatch(run("qCandRow(qcd.data.rows[1], {})"), /data-cdropwhy/, "a re-read that re-ranks the rows leaves the drop box on its own row");
     go();
     await settle();
-    assert.deepEqual(JSON.parse(posted[0].slice(posted[0].indexOf(" ") + 1)), { verb: "drop", why: "stale", profile: "home", project: "trader", lane: "agent", raw: "- [ ] cand 2 #id/ar-2" });
+    assert.deepEqual(JSON.parse(posted[0].slice(posted[0].indexOf(" ") + 1)), { verb: "drop", why: "stale", profile: "home", project: "trader", owner: "agent", raw: "- [ ] cand 2 #id/ar-2" });
     assert.equal(run("qcd.dropping"), null);
   } finally { reply = {}; run("qcd.data = null; qcd.msg = ''; qcd.dropping = null; qfl.node = null"); }
 });
@@ -1355,25 +1355,34 @@ test("a failed read of the projects says so in the add dialog, and Add says it t
   assert.doesNotMatch(run("qFields()"), /not read/);
 });
 
-test("the rail's head says its verdict line once, with that line's links; a stage's question heads its panel", () => {
+test("the rail's head is its own sentence; a verdict line is said under its entry with its links; a stage's question heads its panel", () => {
   const LINE = "An urgent item sat ready too long.";
   const said = [{ line: sh("note", LINE), tone: "bad", to: "#fleet/dispatch", run: "fleet-dispatch" }, { line: sh("note", "22 more could start."), tone: "warn", to: "", run: "" }];
-  const r = rail({ links: { dispatch: { said, question: sh("note", "What starts a session on a ready item?") } }, head: { text: sh("note", `Bottleneck: dispatch, ${LINE}`), tone: "bad", key: "dispatch", said: 0 } });
+  const HEAD = "Bottleneck: on a PR, 24h in 20, out 2: land failed, checks: fast tier (19). Owner: agent-land.";
+  const r = rail({ links: { dispatch: { said, question: sh("note", "What starts a session on a ready item?") } }, head: { text: sh("note", HEAD), tone: "warn", key: "review" } });
   const h = drawStrip(r, null, "dispatch");
-  assert.equal(h.split(LINE).length - 1, 1, "the head's line is said once");
-  assert.match(h, /Bottleneck: dispatch, An urgent item sat ready too long\. <a class="glink" href="#fleet\/dispatch">open<\/a>/, "the head carries the line's open link");
+  assert.match(h, /<div class="cline warn">Bottleneck: on a PR, 24h in 20, out 2: land failed, checks: fast tier \(19\)\. Owner: agent-land\.<\/div>/, "the head, in its tone, with no links");
+  assert.equal(h.split(LINE).length - 1, 1, "the verdict line is said once");
+  assert.match(h, /<b>dispatch<\/b> An urgent item sat ready too long\. <a class="glink" href="#fleet\/dispatch">open<\/a>/, "under its entry, with its open link");
   assert.equal((h.match(/data-abar="flow:fleet-dispatch"/g) || []).length, 1, "and its Run now, once");
   assert.match(h, /<b>dispatch<\/b> 22 more could start\./, "the other lines stay");
   assert.match(h, /<div class="muted fq">What starts a session on a ready item\?<\/div>/);
-  // NEGATIVE CONTROL: the same head text with no said index matches nothing, so both lines show
-  // and the head has no links: the match is hub-core's index, never the sentence.
-  const bare = drawStrip(rail({ links: { dispatch: { said } }, head: { text: sh("note", `Bottleneck: dispatch, ${LINE}`), tone: "bad", key: "dispatch" } }), null, "dispatch");
-  assert.equal(bare.split(LINE).length - 1, 2);
-  // NEGATIVE CONTROL: a head built from no said line (a held link) leaves every said line in place.
-  const held = drawStrip(rail({ links: { dispatch: { said } } }), null, "dispatch");
-  assert.equal(held.split(LINE).length - 1, 1);
-  assert.match(held, /<b>dispatch<\/b> An urgent item/);
+  // NEGATIVE CONTROL: with no head every said line is still in place, and no head line is drawn.
+  const bare = drawStrip(rail({ links: { dispatch: { said } }, head: null }), null, "dispatch");
+  assert.equal(bare.split(LINE).length - 1, 1);
+  assert.doesNotMatch(bare, /Bottleneck/);
   assert.doesNotMatch(drawStrip(rail(), null, "dispatch"), /class="muted fq"/, "no question, no empty line");
+});
+
+test("on a PR's panel links its oldest PR off the page and leaves its land failures as sublines", () => {
+  const URL = "https://github.com/o/r/pull/7";
+  const subs = [{ text: sh("note", "failed checks: fast tier 19"), to: null, hot: false },
+    { text: sh("note", "oldest r#7, 2.0d"), to: null, href: URL, hot: false }];
+  const h = drawStrip(rail({ nodes: { review: { subs } } }), null, "review");
+  assert.match(h, /<span class="rsub">failed checks: fast tier 19<\/span><span class="rsub">oldest r#7, 2\.0d<\/span>/, "both under the node");
+  assert.match(h, /<div class="ract"><a class="glink" href="https:\/\/github\.com\/o\/r\/pull\/7">oldest r#7, 2\.0d<\/a>/, "the oldest PR is a link in the panel");
+  // NEGATIVE CONTROL: a subline with no href and no view is no link.
+  assert.doesNotMatch(h, /<a class="glink"[^>]*>failed checks/);
 });
 
 // agent-web-shot waits on #main's data-drawn. A page opened on `#flow/inbox` learns the inbox is the

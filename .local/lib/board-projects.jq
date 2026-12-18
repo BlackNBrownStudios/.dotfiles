@@ -8,7 +8,7 @@
 #   closed_7d     the same over the done feed, so days_left follows board_days' rule
 #   days_left     open divided by the 7-day closed average, one decimal; null with nothing closed in 7 days
 def board_projects:
-  def agent: select(.lane == "agent") | . + {p: ((.project | strings) // "-")};
+  def agent: select(.owner == "agent") | . + {p: ((.project | strings) // "-")};
   def sum(f): map(f) | add // 0;
   def shipped: if (.prs // [] | length) > 0 then 1 else 0 end;
   .today as $ts

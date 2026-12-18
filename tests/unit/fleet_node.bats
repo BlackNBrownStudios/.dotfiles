@@ -15,13 +15,14 @@ setup() {
   export CLAUDE_ACCT_TOKEN_DIR="$SANDBOX/tokens"
   # rbw is locked here, so claude-acct reads the copy `token push` leaves in the token dir.
   printf '#!/bin/sh\nexit 1\n' >"$SANDBOX/bin/rbw" && chmod +x "$SANDBOX/bin/rbw"
-  export DOTFILES="$HOME/.dotfiles" DOTFILES_PRIVATE="$HOME/.dotfiles-private" DOTFILES_AUTOPULL_LOCK_SECS=0
+  export DOTFILES="$HOME/.dotfiles" DOTFILES_PRIVATE="$HOME/.dotfiles-private" DOTFILES_AUTOPULL_LOCK_SECS=0 DOTFILES_AUTOPULL_BUILD_SECS=0
   export STORE_SYNC_CONF="$SANDBOX/store.env" FLEET_KUBECONFIG_SCOPED="$SANDBOX/scoped-kubeconfig"
   # No roster unless a test writes one, so this node reads as the workstation, never a fleet worker.
   export FLEET_INVENTORY="$SANDBOX/inventory.yml" FLEET_HOST=node1
-  # fleet-lease homes prints $SANDBOX/homes; held exits $SANDBOX/held-rc (2, no holder known, unless a test writes one).
+  # fleet-lease homes prints $SANDBOX/homes, singletons --lease L $SANDBOX/singletons-L (none: rc 1); held exits
+  # $SANDBOX/held-rc (2, no holder known, unless a test writes one).
   export FLEET_NODE_LEASE="$SANDBOX/lease-stub"
-  printf '#!/bin/sh\n[ "$1" != homes ] || exec cat "%s/homes"\nexit "$(cat "%s/held-rc" 2>/dev/null || echo 2)"\n' "$SANDBOX" "$SANDBOX" >"$FLEET_NODE_LEASE"
+  printf '#!/bin/sh\n[ "$1" != homes ] || exec cat "%s/homes"\n[ "$1" != singletons ] || exec cat "%s/singletons-$3" 2>/dev/null\nexit "$(cat "%s/held-rc" 2>/dev/null || echo 2)"\n' "$SANDBOX" "$SANDBOX" "$SANDBOX" >"$FLEET_NODE_LEASE"
   chmod +x "$FLEET_NODE_LEASE"
 }
 
@@ -982,4 +983,102 @@ slice_fixture() {
   run "$FLEET_NODE" ready
   assert_failure 1
   assert_output --partial 'the Sentinel watches are not here'
+}
+
+# cpu_fixture <sentinel CPU-s> <fleet-state CPU-s> -> the fleet lease's singletons, sentinel and fleet-state, a 4-core
+# nproc, and a user journal (FLEET_NODE_ULOG) in which fleet-state's run used the given CPU-s in the 15 minutes from
+# $B and sentinel, still running, the given CPU-s over the hour to $B + 900; an unlisted unit and a run older than
+# the window add nothing.
+cpu_fixture() {
+  local now
+  now=$(date +%s)
+  B=$(((now / 900 - 4) * 900))
+  printf 'agentctl@sentinel.service\nfleet-state.service\n' >"$SANDBOX/singletons-fleet"
+  printf '#!/bin/sh\necho "$(cat "%s/nproc" 2>/dev/null || echo 4)"\n' "$SANDBOX" >"$SANDBOX/bin/nproc"
+  chmod +x "$SANDBOX/bin/nproc"
+  export FLEET_NODE_ULOG="$SANDBOX/ulog"
+  {
+    echo "$((B + 900)).000001 node1 systemd[1500]: fleet-state.service: Consumed $(($2 / 60 - 1))min 60s CPU time over 15min wall clock time, 1.2G memory peak."
+    echo "$((B + 900)) live systemd[0]: agentctl@sentinel.service: Consumed $1.000s CPU time over 3600s wall clock time"
+    echo "$((B + 900)).000002 node1 systemd[1500]: other.service: Consumed 5h CPU time over 15min wall clock time."
+    echo "$((now - 2 * 86400)).000003 node1 systemd[1500]: fleet-state.service: Consumed 5h CPU time over 15min wall clock time."
+  } >"$FLEET_NODE_ULOG"
+}
+
+@test "size prints each singleton's CPU-s, the busiest 15 minutes and the holder's cores, with each home's beside it" {
+  cpu_fixture 900 1800
+  printf 'node1\nnode2\nnode3\n' >"$SANDBOX/homes"
+  peer_record node2 true true 60
+  jq -c '.cores = 8' "$HOME/.agent/lease-ready/node2" >"$SANDBOX/rec" && mv "$SANDBOX/rec" "$HOME/.agent/lease-ready/node2"
+  run "$FLEET_NODE" size
+  assert_success
+  # sentinel's hour spreads 225 CPU-s into each quarter, so the busiest one holds 1800 + 225: 2.25 cores, 5 at margin 2.
+  assert_line --partial "fleet lease, measured on node1 over 24 h: 2700 CPU-s, 0.0 cores on average; the busiest 15 min from $(date -d "@$B" '+%m-%d %H:%M') used 2025 CPU-s"
+  assert_line '        1800         1800  fleet-state.service'
+  assert_line '         900          225  agentctl@sentinel.service'
+  refute_output --partial other.service
+  assert_line --partial "fleet lease holder: 5 cores (2025 CPU-s in the busiest 15 min, on node1 from $(date -d "@$B" '+%m-%d %H:%M')"
+  assert_line '  node1: 4 cores, under it: not ready to hold the lease'
+  assert_line '  node2: 8 cores'
+  assert_line '  node3: has published no core count (fleet-node publish there)'
+  assert_line 'tools lease holder: no machine has measured its singletons yet (fleet-node publish on the holder)'
+}
+
+@test "size counts a running singleton from its live CPUUsageNSec and skips one whose accounting is off" {
+  cpu_fixture 0 1800
+  unset FLEET_NODE_ULOG
+  t=$(($(date +%s) - 900))
+  printf '#!/bin/sh\n' >"$SANDBOX/bin/journalctl"
+  printf '#!/bin/sh\nprintf "Id=agentctl@sentinel.service\\nActiveState=active\\nSubState=running\\nCPUUsageNSec=450000000000\\nInactiveExitTimestamp=@%s\\n\\nId=fleet-state.service\\nActiveState=active\\nSubState=running\\nCPUUsageNSec=18446744073709551615\\nInactiveExitTimestamp=@%s\\n"\n' "$t" "$t" >"$SANDBOX/bin/systemctl"
+  chmod +x "$SANDBOX/bin/journalctl" "$SANDBOX/bin/systemctl"
+  run "$FLEET_NODE" size
+  assert_success
+  assert_line --partial 'measured on node1 over 24 h: 450 CPU-s'
+  refute_output --partial fleet-state.service
+}
+
+@test "ready refuses a machine with fewer cores than the largest published peak needs, and only then" {
+  lease_ready_all
+  cpu_fixture 900 1800
+  peer_record node2 true true 60
+  jq -c --argjson b "$B" '.lease_cpu = {fleet: {peak_cpu_s: 3600, peak_at: $b, window_cpu_s: 90000}}' "$HOME/.agent/lease-ready/node2" >"$SANDBOX/rec" &&
+    mv "$SANDBOX/rec" "$HOME/.agent/lease-ready/node2"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "this machine has 4 cores and the fleet lease holder needs 8: its singletons used 3600 CPU-s in the 15 min from $(date -d "@$B" '+%m-%d %H:%M') on node2, 4.0 cores busy, times FLEET_READY_CPU_MARGIN (2)"
+  echo 8 >"$SANDBOX/nproc"
+  run "$FLEET_NODE" ready
+  assert_success
+  # A peak published before the window is no measure, and an unknown size is never a need.
+  echo 4 >"$SANDBOX/nproc"
+  FLEET_SIZE_WINDOW_S=30 run "$FLEET_NODE" ready
+  assert_success
+  FLEET_READY_CPU_MARGIN=two run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "FLEET_READY_CPU_MARGIN is 'two', not a number"
+}
+
+@test "publish records this machine's cores and each lease's busiest 15 minutes, and a peak in the same whole core rewrites nothing" {
+  lease_ready_all
+  stub_store_sync
+  mkdir -p "$HOME/.agent/.sync" && touch "$HOME/.agent/.sync/peer"
+  cpu_fixture 900 1800
+  # 8 cores, over the 5 this peak needs, so the second publish's ready (which reads the first's peak) stays the same.
+  echo 8 >"$SANDBOX/nproc"
+  run "$FLEET_NODE" publish
+  assert_success
+  run jq -c '[.cores, .lease_cpu]' "$HOME/.agent/lease-ready/node1"
+  assert_output "[8,{\"fleet\":{\"peak_cpu_s\":2025,\"peak_at\":$B,\"window_cpu_s\":2700}}]"
+  # 2026 CPU-s is still 3 whole cores busy: unchanged inside the refresh window.
+  cpu_fixture 904 1800
+  "$FLEET_NODE" publish
+  run jq -c '.lease_cpu.fleet.peak_cpu_s' "$HOME/.agent/lease-ready/node1"
+  assert_output 2025
+  assert_equal "$(wc -l <"$SANDBOX/store-sync.log")" 1
+  # 3825 CPU-s is 5: rewritten at once.
+  cpu_fixture 900 3600
+  "$FLEET_NODE" publish
+  run jq -c '.lease_cpu.fleet.peak_cpu_s' "$HOME/.agent/lease-ready/node1"
+  assert_output 3825
+  assert_equal "$(wc -l <"$SANDBOX/store-sync.log")" 2
 }

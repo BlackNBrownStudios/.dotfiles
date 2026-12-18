@@ -10,15 +10,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 fn git_ok(dir: &str, args: &[&str]) -> bool {
-    Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+    crate::status(
+        Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .is_ok_and(|s| s.success())
 }
 
 /// A pass cache file of `dir`: `<cache>/<prefix><dir with / as %>`; None with no cache dir.
@@ -172,27 +173,28 @@ pub fn default_base(dir: &str, b: &Base) -> String {
 
 /// `default_base`'s one read a pass, with its trailing newline (the pass file's content).
 fn default_base_fill(dir: &str, rem: &str, key: &Path, lib: &str) -> String {
-    let gh = Command::new("gh")
-        .args([
-            "repo",
-            "view",
-            "--json",
-            "defaultBranchRef",
-            "-q",
-            ".defaultBranchRef.name",
-        ])
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .trim_end_matches('\n')
-                .to_string()
-        })
-        .unwrap_or_default();
+    let gh = crate::output(
+        Command::new("gh")
+            .args([
+                "repo",
+                "view",
+                "--json",
+                "defaultBranchRef",
+                "-q",
+                ".defaultBranchRef.name",
+            ])
+            .current_dir(dir)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .ok()
+    .filter(|o| o.status.success())
+    .map(|o| {
+        String::from_utf8_lossy(&o.stdout)
+            .trim_end_matches('\n')
+            .to_string()
+    })
+    .unwrap_or_default();
     let confirmed = !gh.is_empty()
         && git_ok(
             dir,
@@ -224,25 +226,26 @@ fn default_base_fill(dir: &str, rem: &str, key: &Path, lib: &str) -> String {
 /// the remote, else its develop, main or master. A bridge until that lib is ported; the rule stays
 /// in the one place every bash tool reads it from.
 fn merge_proof_branch(lib: &str, rem: &str, dir: &str) -> String {
-    Command::new("bash")
-        .args([
-            "-c",
-            r#". "$1" && MERGE_PROOF_REMOTE="$2" merge_proof_branch "$3""#,
-            "_",
-            lib,
-            rem,
-            dir,
-        ])
-        .stdin(Stdio::null())
-        .stderr(Stdio::inherit())
-        .output()
-        .ok()
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .trim_end_matches('\n')
-                .to_string()
-        })
-        .unwrap_or_default()
+    crate::output(
+        Command::new("bash")
+            .args([
+                "-c",
+                r#". "$1" && MERGE_PROOF_REMOTE="$2" merge_proof_branch "$3""#,
+                "_",
+                lib,
+                rem,
+                dir,
+            ])
+            .stdin(Stdio::null())
+            .stderr(Stdio::inherit()),
+    )
+    .ok()
+    .map(|o| {
+        String::from_utf8_lossy(&o.stdout)
+            .trim_end_matches('\n')
+            .to_string()
+    })
+    .unwrap_or_default()
 }
 
 /// One fetch of `dir`'s canonical remote per pass (`fetched_<slug>` marks it), so behind and
@@ -271,14 +274,12 @@ mod tests {
 
     fn init(dir: &Path, origin: &str) {
         let run = |a: &[&str]| {
-            assert!(Command::new("git")
-                .arg("-C")
-                .arg(dir)
-                .args(a)
-                .output()
-                .unwrap()
-                .status
-                .success())
+            assert!(
+                crate::output(Command::new("git").arg("-C").arg(dir).args(a))
+                    .unwrap()
+                    .status
+                    .success()
+            )
         };
         std::fs::create_dir_all(dir).unwrap();
         run(&["init", "-q"]);
@@ -299,17 +300,15 @@ mod tests {
             repo_slug(ab, c).as_deref(),
             Some("git_github_com_o_r_1_git")
         );
-        let set = Command::new("git")
-            .args([
-                "-C",
-                ab,
-                "remote",
-                "set-url",
-                "origin",
-                "git@github.com:o/changed.git",
-            ])
-            .status()
-            .unwrap();
+        let set = crate::status(Command::new("git").args([
+            "-C",
+            ab,
+            "remote",
+            "set-url",
+            "origin",
+            "git@github.com:o/changed.git",
+        ]))
+        .unwrap();
         assert!(set.success());
         assert_eq!(
             repo_slug(ab, c).as_deref(),

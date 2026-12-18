@@ -873,7 +873,7 @@ epics_fixture() {
   assert_line --regexp '^  gm-1  Menus  \[landed\]  5/5  landed .*, ratio 0.11, ahead'
   assert_line --partial 'ETAs scored 1, median ratio 0.11, 1 on time'
   # the scorecard section: the project's score and the epic scored in the window
-  run bash -c '. "$1"; epics_section "$2"' _ "$SUBJECT_SRC" $((T0 + 3000))
+  run bash -c '. "$1"; scratch_open fleet-bench || exit 1; epics_section "$2"' _ "$SUBJECT_SRC" $((T0 + 3000))
   assert_line '- game: 1 scored, median ratio 0.11, 1 on time, 1 within the slow end, 0 open behind, 0 on track'
   assert_line --regexp '^  - game gm-1 Menus: landed .*, ratio 0.11, ahead$'
 }
@@ -884,7 +884,7 @@ epics_fixture() {
   BENCH_NOW=$((T0 + 4 * 3600)) run "$SUBJECT" epics --json
   run jq -c '.projects[0].epics[0].track' <<<"$output"
   assert_output '"behind"'
-  run bash -c '. "$1"; epics_section "$2"' _ "$SUBJECT_SRC" $((T0 + 4 * 3600))
+  run bash -c '. "$1"; scratch_open fleet-bench || exit 1; epics_section "$2"' _ "$SUBJECT_SRC" $((T0 + 4 * 3600))
   assert_line --partial '- game: 0 scored, 1 open behind, 0 on track'
   assert_line --regexp '^  - game gm-1 Menus: behind, frozen '
 }
@@ -933,4 +933,56 @@ epics_fixture() {
   assert_success
   run jq -c '[.schedule[] | [.target, [.phases[].name]]]' <<<"$output"
   assert_output '[["lab/game-agent-1:1",["three"]]]'
+}
+
+# done_items <status> <mode> <seconds before T0>...: one done item a line, in the shape `agent-queue list --keys` prints
+done_items() {
+  local st=$1 mode=$2 s; shift 2
+  for s in "$@"; do
+    jq -nc --arg st "$st" --arg m "$mode" --arg f "$(date -u -d "@$((T0 - s))" +%FT%TZ)" '{status: $st, mode: $m, finished: $f, state: "done"}'
+  done
+}
+
+throughput_items() {
+  export BENCH_DONE_ITEMS_CMD=done-stub
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/done.jsonl" > "$SANDBOX/bin/done-stub"
+  chmod +x "$SANDBOX/bin/done-stub"
+  { done_items ok oneshot 1800 7200; done_items cancelled oneshot 600; done_items failed oneshot 900
+    done_items ok job 1200; done_items ok oneshot 88200 -600; } > "$SANDBOX/done.jsonl"
+}
+
+@test "throughput --check: items closed ok in the 24h count against the bar; cancels, failures, jobs and closes outside it do not (ar-10067)" {
+  throughput_items
+  echo finished_items_day_min=3 >> "$KPI_THRESHOLDS"
+  BENCH_NOW=$T0 run "$SUBJECT" throughput --check
+  assert_failure 1
+  assert_output --regexp '^finished 2 queue items ok in the 24h to .*, under the bar of 3 \(finished_items_day_min\)$'
+  # NEGATIVE CONTROL: at the bar it passes.
+  sed -i "s/^finished_items_day_min=.*/finished_items_day_min=2/" "$KPI_THRESHOLDS"
+  BENCH_NOW=$T0 run "$SUBJECT" throughput --check
+  assert_success
+  assert_output --partial 'finished 2 queue items ok'
+}
+
+@test "throughput --check --to replays the 24h to that time: the stall of 2026-12-12 is read after the fact (ar-10067)" {
+  throughput_items
+  # to T0 - 1h: the close 2h before T0 and the one 24.5h before it are in, the 30 min one is not
+  echo finished_items_day_min=3 >> "$KPI_THRESHOLDS"
+  BENCH_NOW=$T0 run "$SUBJECT" throughput --check --to $((T0 - 3600))
+  assert_failure 1
+  assert_output --partial 'finished 2 queue items ok'
+  BENCH_NOW=$T0 run "$SUBJECT" throughput --check --from $((T0 - 7200))
+  assert_failure 2
+}
+
+@test "throughput --check: an unreadable done read or an unset bar is unknown (2), never a fall or a pass (ar-10067)" {
+  echo finished_items_day_min=3 >> "$KPI_THRESHOLDS"
+  BENCH_NOW=$T0 BENCH_DONE_ITEMS_CMD=false run "$SUBJECT" throughput --check
+  assert_failure 2
+  assert_output --partial 'unreadable: the agent queue'
+  throughput_items
+  : > "$KPI_THRESHOLDS"
+  BENCH_NOW=$T0 run "$SUBJECT" throughput --check
+  assert_failure 2
+  assert_output --partial 'unreadable: no finished_items_day_min'
 }

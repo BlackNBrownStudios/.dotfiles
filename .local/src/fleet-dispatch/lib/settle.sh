@@ -175,7 +175,7 @@ process_run_live() {
   for p in $pids; do
     [ -e "$DISPATCH_PROC/$p" ] || continue
     [ -r "$DISPATCH_PROC/$p/environ" ] || { [ -e "$DISPATCH_PROC/$p" ] || continue; return 0; }
-    tr '\0' '\n' <"$DISPATCH_PROC/$p/environ" | grep -qxF "AGENT_QUEUE_ITEM=$1" && return 0
+    grep -qxF "AGENT_QUEUE_ITEM=$1" <<<"$(tr '\0' '\n' <"$DISPATCH_PROC/$p/environ")" && return 0
   done
   return 1
 }
@@ -384,17 +384,17 @@ restoring() {
   fi
 }
 
-# cmd_row_tries <project> <lane> <key> [<item>] -> the failed runs one row has left before its failures hold
+# cmd_row_tries <project> <owner> <key> [<item>] -> the failed runs one row has left before its failures hold
 # it (in_force): DISPATCH_FIX_TRIES less the `failed` records since its last `cleared`, 0 once one with
 # hold: true is among them. The records <item> left (settle_row's "queue item <item> ended") are not
 # counted, so the caller counts that item's failure itself whether reap has recorded it yet or not.
 # agent-queue settle-after reads it to tell a failed phase that runs again from one that asks (ar-6144).
 cmd_row_tries() {
-  [ $# -ge 3 ] || { say "usage: fleet-dispatch row-tries <project> <lane> <key> [<item>]"; return 2; }
+  [ $# -ge 3 ] || { say "usage: fleet-dispatch row-tries <project> <owner> <key> [<item>]"; return 2; }
   [ -f "$VERDICTS" ] || { echo "$DISPATCH_FIX_TRIES"; return 0; }
   # bounded: a numeric setting
   jq -rRn --arg p "$1" --arg l "$2" --arg k "$3" --arg it "${4:-}" --argjson tries "$DISPATCH_FIX_TRIES" '
-    [inputs | fromjson? | objects | select(.project == $p and .lane == $l and .key == $k)
+    [inputs | fromjson? | objects | select(.project == $p and .owner == $l and .key == $k)
       | select(.verdict == "failed" or .verdict == "cleared")]
     | ([to_entries[] | select(.value.verdict == "cleared") | .key] | max // -1) as $c
     | [to_entries[] | select(.key > $c and .value.verdict == "failed") | .value
@@ -402,7 +402,7 @@ cmd_row_tries() {
     | if any($n[]; .hold == true) then 0 else ([$tries - ($n | length), 0] | max) end' "$VERDICTS"
 }
 
-# item_ask <slug> <item json> -> the ask tag (`<id>[=<option>[+<option>]]`, ask_home) of the pending ask the item
+# item_ask <slug> <item json> [open asks] -> the ask tag (`<id>[=<option>[+<option>]]`, ask_home) of the pending ask the item
 # waits on: the newest one filed for it (`agent-ask post --task <slug>`, by created), else the one its
 # `ask:` names, else the newest one with no task that one of its runs asked (the ask's first
 # `claude_session:` is in the item's `sessions:`); nothing when no such ask is pending. An untagged ask
@@ -413,11 +413,11 @@ cmd_row_tries() {
 # is the decision the run stopped for, so a waiting item wakes on any of them (hold included, to hear it). The row it goes
 # back to is gated on the releasing options only: agent-queue board_tag drops a wait option like hold, so a row never
 # restarts on an answer of hold (ar-9073). Fails when the asks cannot be read, so the caller moves nothing
-# on a guess.
+# on a guess. A caller that has read open_asks for many items passes that read as [open asks].
 item_ask() {
   local own sids asks
   IFS=$'\x1f' read -r own sids < <(jq -r '[.ask // "", .sessions // ""] | join("\u001f")' <<<"$2")
-  asks=$(open_asks) || return 1
+  if [ $# -ge 3 ]; then asks=$3; else asks=$(open_asks) || return 1; fi
   awk -F'\t' -v s="$1" -v own="$own" -v sids=" $sids " '
     function tag(   n, o, i, t) {
       n = split($7, o, "|"); t = ""
@@ -527,7 +527,7 @@ settle_row() {
   unrated_end "$end" || [ -n "$gated" ] ||
     jq -cn --arg p "$project" --arg l "$lane" --arg k "$key" --arg at "$(date -Iseconds)" --arg st "$(jq -r .status <<<"$it")" \
       --arg s "$1" --arg e "$end" \
-      '{project: $p, lane: $l, key: $k, verdict: "failed", reason: "queue item \($s) ended \($st)\(if $e != "" then ", \($e)" else "" end)", at: $at}' >> "$VERDICTS"
+      '{project: $p, owner: $l, key: $k, verdict: "failed", reason: "queue item \($s) ended \($st)\(if $e != "" then ", \($e)" else "" end)", at: $at}' >> "$VERDICTS"
   logline "settled queue item $1: $project $lane row un-started: $key"
   settle_event "$project" "row un-started: item ended $(jq -r .status <<<"$it")" --item "$1" --id "$key"
   echo "un-started $project: $key (queue item $1 ended $(jq -r .status <<<"$it")${end:+, $end})"
@@ -1344,7 +1344,8 @@ reap_steps() {
   reap_done_rows; pass_mark "reap rows"
   reap_jobs; pass_mark "reap jobs"
   reap_settle_after; pass_mark "reap settle-after"
-  reap_after_rows; pass_mark "reap after-rows"
+  reap_held_rows; pass_mark "reap held-rows"
+  reap_ask_aged; pass_mark "reap ask-aged"
   reap_ask_held; pass_mark "reap ask-held"
   settle_landed; pass_mark "reap landed"
 }
@@ -1363,6 +1364,19 @@ reap_sweep() {
 # reap_items -- item_sessions over the reap's one read of the queue (REAP_SNAP), when it has one. Set here,
 # never as a prefix: a prefix exports it, and 600 KB in jq's environment fails its exec (E2BIG).
 reap_items() { [ -z "${REAP_SNAP+x}" ] || local ACTIVE_SNAP=$REAP_SNAP; item_sessions; }
+
+# session_reused <state> <server> <tmux session> <host> <started> <claude sessions> -- exit 0 for a review item whose
+# tmux session an active item started after it now holds (REAP_SNAP), run by none of its Claude sessions: a session
+# name is a worktree slot's (dotfiles-agent-17), and a later item reuses it once the slot is free, so its live pane
+# is another item's and the item has ended. Read as live, its PR got no owner: has-our-agent-dr-iridescent-spin-p3
+# and giggly-beaming-pixel-p12 parked .dotfiles#6148 and #6169 on hp-victus, a canary took lab:dotfiles-agent-17
+# there, and both PRs sat in conflict 6h (ar-9893). A later item that names one of its Claude sessions (add records
+# the caller's) is one the same live session filed itself, and still owns the PR. Only a review item.
+session_reused() {
+  [ "$1" = review ] && [ -n "$5" ] && [ -n "${REAP_SNAP:-}" ] && jq -n -e --arg s "$2:$3" --arg h "$4" --arg t "$5" --arg me "${FLEET_HOST:-}" \
+    --arg ids "${6:-}" '($ids | [splits(" +")] - [""]) as $mine | any(inputs; .session == $s and (.host // "" | if . == $me then "" else . end) == $h
+      and (.started // "") > $t and ([(.sessions // "") | splits(" +")] | any(IN($mine[])) | not))' <<<"$REAP_SNAP" >/dev/null 2>&1
+}
 
 # reap_once reads the active queue once for its loop, as pass_room reads one for its counts (ar-7539): the items
 # listed (reap_items), their worker sessions asked one ssh a host (SESSION_SNAP), and the candidates live_validate
@@ -1393,7 +1407,7 @@ reap_once() {
     # A conversation a lost pane record still holds (by the item's Claude first: restoring) is owed a
     # reopen by restore, so its absence is no witness, and clears any miss, until restore consumes the
     # record (ar-2140). One whose tmux session is back is read as usual.
-    gone='' lost='' live=0; [ -z "$sess" ] || { host_session_live "$slug" "$sess" "$server" "$host"; live=$?; }
+    gone='' lost='' live=0; [ -z "$sess" ] || if session_reused "$state" "$server" "$sess" "$host" "$started" "$sids"; then live=1; else host_session_live "$slug" "$sess" "$server" "$host"; live=$?; fi
     if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live"; then gone=1
     elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "${sids##* }"; then reap_seen "$slug"; continue
     elif [ "$live" = 1 ]; then gone=1; [ "$state" = review ] || ! host_down "$host" "$slug" "$started" || lost=$host

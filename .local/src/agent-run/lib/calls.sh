@@ -53,7 +53,7 @@ calls_kill() {
 # error result with no result key (error_max_budget_usd, error_during_execution) prints its
 # `errors`, one line, and keeps its subtype on the call line. A capped call returns CALLS_RC_CAPPED.
 calls_record() {
-  local harness="$1" id t0 t1 out rc=0 text tmp pid="" killed=""
+  local harness="$1" id t0 t1 out rc=0 text tmp pid="" killed="" traps wfd rfd
   shift
   id="${AGENTCTL_CALL_ID:-$(calls_new_id)}"
   t0="$(date +%s%3N)"
@@ -61,16 +61,22 @@ calls_record() {
   # exit code: killed inside a command substitution it left none, so three hung ask-judge calls on
   # 2026-11-07 read as "0 failed" with no account or duration to tell why (ar-782).
   tmp="$(mktemp)"
+  # The reply file has no name past here, so a kill of this run leaves nothing in TMPDIR (tests/lint.sh rule 10).
+  exec {wfd}>"$tmp" {rfd}<"$tmp"; rm -f -- "$tmp"
+  # The caller's own traps come back after the call, never the default: a scratch_open tool traps these to an exit,
+  # and a default TERM or HUP can end bash with no EXIT trap run (scratch.sh, ar-10335).
+  traps="$(trap -p TERM INT HUP)"
   trap 'killed=1; calls_kill "$pid"' TERM INT HUP
-  "$@" <&0 >"$tmp" &
+  "$@" <&0 >&"$wfd" {wfd}>&- {rfd}<&- &
   pid=$!
   [ -z "$killed" ] || calls_kill "$pid"
   wait "$pid" || rc=$?
   # A trapped signal ends the first wait early; the second is the call's own exit.
   # A killed call never reads as a success, even from a harness that exits 0 on TERM.
   if [ -n "$killed" ]; then rc=0; wait "$pid" || rc=$?; [ "$rc" -gt 128 ] || rc=143; fi
-  trap - TERM INT HUP
-  out="$(cat "$tmp")"; rm -f -- "$tmp"
+  trap - TERM INT HUP; eval "$traps"
+  exec {wfd}>&-
+  out="$(cat <&"$rfd")"; exec {rfd}<&-
   t1="$(date +%s%3N)"
   # A non-JSON reply (a crash before the result object) is still the call's output.
   if text="$(jq -cer 'if type != "object" then error

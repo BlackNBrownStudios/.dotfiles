@@ -108,7 +108,7 @@ triage_spent_write() {
   while IFS=$'\t' read -r _ id kept; do
     [ -n "$id" ] && [ -z "$kept" ] && [[ "$done" != *" $id "* ]] || continue
     done+="$id "
-    $TRIAGE_ASK_CMD show "$id" 2>/dev/null | grep -q '^status: pending' || continue
+    grep -q '^status: pending' <<<"$($TRIAGE_ASK_CMD show "$id" 2>/dev/null)" || continue
     $TRIAGE_ASK_CMD cancel "$id" "$TRIAGE_CANCEL_WHY" >/dev/null 2>&1 ||
       say "triage: could not cancel the ask $id of a red that left"
   done <<<"$left"

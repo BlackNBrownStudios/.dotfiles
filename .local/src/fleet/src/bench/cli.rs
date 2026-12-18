@@ -7,7 +7,7 @@
 //!   values in FILE name.
 //! - `board-json --cache DIR --oldest N --now EPOCH`: board's report over board_reads' files in DIR.
 //! - `board-table --oldest N` and `board-vs --before FILE`: that report, read on stdin, as text.
-//! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both lanes as epic trees.
+//! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both owners as epic trees.
 //! - `skills-json`, `landed-json`, `skills-table`, `landed-table`: cli/report.rs.
 //! - The red routes (routes.rs), each taking the settings routes.sh passes (`--routes --watches
 //!   --state --skills --system-skills --alert-watch --notes --key-ere --reserved-ere`):
@@ -42,8 +42,9 @@
 //! - `review-sections --dir DIR --ci FILE --now EPOCH --days N`: the sections report; on stdin,
 //!   `review-sections-table --top N` renders it.
 //! - `review-pr-repos`: the repo names of the PRs on stdin; `review-prs --now EPOCH --prs FILE
-//!   --items FILE --branches FILE --lim JSON --off FILE --forgejo FILE` classes them and the idle
-//!   branches (`--forgejo`: the Forgejo repos as host/owner/repo, one a line).
+//!   --items FILE --branches FILE --lim JSON --off FILE --forgejo FILE [--mergeable FILE]` classes
+//!   them and the idle branches (`--forgejo`: the Forgejo repos as host/owner/repo, one a line;
+//!   `--mergeable`: `ref verdict` lines, each unread PR's own REST read of mergeable).
 //! - The scorecard's sections and the verbs that print one (`scorecard::OPS`): each op's flags are
 //!   in `scorecard::show_op`, its inputs the files scorecard.sh gathers.
 //!
@@ -71,7 +72,7 @@
 //!   lines, starts the SessionStart log, calls calls.jsonl, pool the 7d then the 28d
 //!   VictoriaMetrics answer (nothing with no pool knob).
 //! - `startup --now EPOCH --limits FILE --starts FILE [--json|--check]`: startup's line, or its
-//!   JSON; `--check` exits 1 past the threshold, 2 stale or blind.
+//!   JSON; `--check` exits 1 past the threshold, 2 stale or blind. `finished`: cli/finished_cmd.rs.
 //! - The models report's ops (`models-json`, `models-table`, `trainee-pool`, `trainee-pairs`,
 //!   `parity-kpi`): their flags and inputs are in `cli/models_cmd.rs`.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
@@ -112,8 +113,8 @@
 mod eta;
 
 use super::{
-    board, churn, findings, flow, forecast, kpi, live, outcomes, pipeline, prom, queue, requests,
-    review, routes, sample, startup,
+    board, churn, findings, flow, forecast, kpi, live, outcomes, pipeline, prom, prs, queue,
+    requests, review, routes, sample, startup,
 };
 use crate::call::Call;
 use crate::json;
@@ -122,6 +123,7 @@ use std::path::Path;
 
 mod chain;
 mod events_cmd;
+mod finished_cmd;
 mod leadops;
 mod models_cmd;
 mod report;
@@ -350,6 +352,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         op if op.starts_with("review-") => review_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
+        "finished" => return finished_cmd::op(c),
         "churn" | "inflow" => return events_cmd::op(c),
         "source-attr" | "sources-brief" | "sources-table" | "sizes" => return sources_cmd::op(c),
         _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
@@ -664,6 +667,7 @@ fn review_prs(c: &Call) -> Result<String, Fail> {
             "--lim",
             "--off",
             "--forgejo",
+            "--mergeable",
         ],
     )?;
     let t = whole::<i64>(c, "--now")?;
@@ -675,15 +679,19 @@ fn review_prs(c: &Call) -> Result<String, Fail> {
             .collect()
     };
     let forgejo = text_of(Some(need(c, "--forgejo")?))?;
-    let r = review::PrsIn {
+    let r = prs::PrsIn {
         prs: values_of(c, "--prs")?,
         items: values_of(c, "--items")?,
         branches: values_of(c, "--branches")?,
         lim: json_flag(c, "--lim")?,
         off: lines(&off),
         forgejo: lines(&forgejo),
+        mergeable: match c.flag("--mergeable") {
+            Some(f) => lines(&text_of(Some(f))?),
+            None => Vec::new(),
+        },
     };
-    Ok(review::prs(t, &r).map_err(Fail::Read)?.to_json() + "\n")
+    Ok(prs::prs(t, &r).map_err(Fail::Read)?.to_json() + "\n")
 }
 
 /// The review ops: lib/review.sh's jq, its gh, Forgejo and ledger reads left to it.
@@ -717,7 +725,7 @@ fn review_op(c: &Call) -> Result<(), Fail> {
         }
         "review-pr-repos" => {
             flags_only(c, &[])?;
-            let names = review::pr_repos(&stdin_values()?).map_err(Fail::Read)?;
+            let names = prs::pr_repos(&stdin_values()?).map_err(Fail::Read)?;
             names.iter().map(|n| format!("{n}\n")).collect()
         }
         "review-prs" => review_prs(c)?,

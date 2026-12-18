@@ -10,8 +10,8 @@
 //! coupling): `name US dir` a line, and the name of DIR (the dir itself, `default` for none).
 
 use super::{
-    addops, addrun, addstepops, admission, admitops, asks, briefops, gateops, hold, itemevent,
-    lock, miss, owners, store, story, storyops, tags, takesops,
+    addops, addstepops, admission, admitops, asks, briefops, gateops, hold, itemevent, lock, miss,
+    owners, store, story, storyops, tags, takesops,
 };
 use crate::call::Call;
 use crate::clock;
@@ -27,7 +27,7 @@ pub const EX_DATAERR: i32 = 65; // mechanism: sysexits
 pub const EX_IOERR: i32 = 74; // mechanism: sysexits
 pub use crate::call::EX_TEMPFAIL; // LOCK_BUSY in the bash entry
 
-const SWITCHES: [&str; 5] = ["--shared", "--held", "--board-gate", "--json", "--all"];
+pub(crate) const SWITCHES: [&str; 5] = ["--shared", "--held", "--board-gate", "--json", "--all"];
 /// The flags every wrapper passes, whatever the op reads of them.
 const COMMON: [&str; 6] = [
     "--dir",
@@ -214,7 +214,9 @@ pub(super) fn twins(slug: &str, copies: &[PathBuf]) -> String {
     )
 }
 
-/// `find <slug> [any] [--held]`: the active item, or with `any` the latest done one. Two active
+/// `find <slug> [any [--sid <id>]] [--held]`: the active item, or with `any` the latest done one.
+/// With `--sid`, an active copy that does not name `<id>` on `sessions:` gives way to the latest done
+/// copy that does: the session's run landed and the item was promoted again (ar-10353). Two active
 /// copies seen with no lock held may be one move caught mid-rename, so it looks again under the
 /// shared lock before it calls them twins.
 fn op_find(c: &Call) -> Result<i32, String> {
@@ -228,7 +230,18 @@ fn op_find(c: &Call) -> Result<i32, String> {
         eprintln!("agent-queue: {}", twins(slug, &copies));
         return Ok(EX_DATAERR);
     }
-    if copies.is_empty() && c.words.get(1).map(String::as_str) == Some("any") {
+    let any = c.words.get(1).map(String::as_str) == Some("any");
+    if let Some(sid) = c.flag("--sid") {
+        if !any {
+            return Err("find: --sid is for find <slug> any".into());
+        }
+        if !copies.first().is_some_and(|f| store::names_sid(f, sid)) {
+            if let Some(f) = store::latest_done_of(&dir, slug, sid) {
+                return Ok(paths([f]));
+            }
+        }
+    }
+    if copies.is_empty() && any {
         return Ok(paths(store::latest_done(&dir, slug)));
     }
     Ok(paths(copies))
@@ -506,10 +519,18 @@ fn op_hold_for(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// `pr-state <ref>`: the PR's state (pr_state), empty when its forge cannot say.
-fn op_pr_state(c: &Call) -> Result<i32, String> {
+/// `pr-state <ref>`: the PR's state (pr_state), empty when its forge cannot say. `pr-state-now
+/// <ref>`: the same for a proof of a merge, read past a cached OPEN (pr_state_now).
+fn op_pr_state(c: &Call, now: bool) -> Result<i32, String> {
     let w = hold_world(c)?;
-    println!("{}", hold::Eval::new(&w).pr_state(c.word(0, "a PR ref")?));
+    let r = c.word(0, "a PR ref")?;
+    let mut e = hold::Eval::new(&w);
+    let state = if now {
+        e.pr_state_now(r)
+    } else {
+        e.pr_state(r)
+    };
+    println!("{state}");
     Ok(0)
 }
 
@@ -555,14 +576,14 @@ fn op_stack_pr(c: &Call) -> Result<i32, String> {
 fn own_flags(op: &str) -> &'static [&'static str] {
     match op {
         "lock" => &["--fd", "--shared"],
-        "find" => &["--held"],
+        "find" => &["--held", "--sid"],
         "ask-pending" => &["--asks", "--ask-bin"],
         "ask-options" | "gate-queue-tag" => &["--asks"],
         "gate-board-tag" => &["--day"],
         "pull-ok" => &["--signals"],
         "owners" => &["--kind", "--value", "--self", "--own-plan", "--held"],
         "overlaps" => &["--self", "--own-plan", "--held"],
-        "hold-for" | "pr-state" | "hold-pending" | "stack-pr" => &HOLD_WORLD,
+        "hold-for" | "pr-state" | "pr-state-now" | "hold-pending" | "stack-pr" => &HOLD_WORLD,
         "row-last-done" => &["--row"],
         _ => &[],
     }
@@ -629,7 +650,8 @@ fn gate_op(c: &Call) -> Option<Result<i32, String>> {
     Some(match c.op.as_str() {
         "ask-pending" => op_ask_pending(c),
         "hold-for" => op_hold_for(c),
-        "pr-state" => op_pr_state(c),
+        "pr-state" => op_pr_state(c, false),
+        "pr-state-now" => op_pr_state(c, true),
         "hold-pending" => op_hold_pending(c),
         "grant-names" => op_grant_names(c),
         "stack-pr" => op_stack_pr(c),
@@ -668,7 +690,6 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| admitops::op(&c))
             .or_else(|| addops::op(&c))
             .or_else(|| addstepops::op(&c))
-            .or_else(|| addrun::op(&c))
             .or_else(|| itemevent::op(&c))
             .or_else(|| noted(&c, &storyops::OPS, storyops::run))
             .or_else(|| noted(&c, &takesops::OPS, takesops::run))

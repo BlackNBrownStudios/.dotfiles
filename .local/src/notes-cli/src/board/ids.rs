@@ -5,29 +5,28 @@ use super::*;
 /// A sheet row as [`row_of`] takes it: its 1-based line, text and details.
 pub(super) type Row<'a> = (usize, &'a str, Vec<String>);
 
-/// One sheet row (1-based line, text, details) as a feed row of `sheet`, read from the lane
-/// `o.2`; with `one`, that sheet is the one sheet and the row's lane is its owner.
+/// One sheet row (1-based line, text, details) as a feed row of `sheet`, its owner the row's
+/// `#owner/` tag with `o.2` the default ([`Origin::owned`]).
 pub(super) fn row_of(
     o: (&str, &str, Lane, &str, &std::path::Path),
     (n, line, details): Row,
-    one: bool,
     today: chrono::NaiveDate,
 ) -> FeedRow {
-    let (profile, project, lane, version, sheet) = o;
+    let (profile, project, owner, version, sheet) = o;
     let o = Origin {
         profile,
         project: Some(project),
-        lane: lane.name(),
+        owner: Some(owner),
         version: Some(version),
         sheet,
         sheet_row: true,
         aim: None,
     };
-    feed_row(&o.owned(line, one), (n, line), details, today)
+    feed_row(&o.owned(line), (n, line), details, today)
 }
 
 /// The rows of one project dir whose id is in `ids`, wherever they sit: open in any version or
-/// closed (dropped and dup-closed too) on either lane's sheet, then rolled into
+/// closed (dropped and dup-closed too) on the sheet, then rolled into
 /// `agent/versions/` or frozen into `versions/`. Live sheets come first, so a reader taking the
 /// first match per id sees the row as it stands now.
 pub(super) fn rows_by_id(
@@ -46,12 +45,9 @@ pub(super) fn rows_by_id(
             .collect()
     };
     let mut out = Vec::new();
-    let one = crate::agent_sheet::one_sheet(dir);
-    let feed = |o: (&str, &str, Lane, &str, &std::path::Path), r: Row| row_of(o, r, one, today);
-    for &sheet in Lane::sheets(dir) {
-        let Some((path, content, cur)) = read_sheet(&sheet.dir(dir)) else {
-            continue;
-        };
+    let feed = |o: (&str, &str, Lane, &str, &std::path::Path), r: Row| row_of(o, r, today);
+    let sheet = Lane::Human;
+    if let Some((path, content, cur)) = read_sheet(dir) {
         let lines: Vec<&str> = content.lines().collect();
         let open = crate::sheet::open_rows(&content)
             .into_iter()
@@ -69,7 +65,7 @@ pub(super) fn rows_by_id(
     // The agent note holds both lanes' rolled-off rows, the human sheet's under its own
     // section; a frozen release note holds the human sheet as it shipped.
     let notes = [
-        (crate::projects::agent_dir(dir).join("versions"), true),
+        (crate::projects::agent_versions_dir(dir), true),
         (dir.join("versions"), false),
     ];
     for (vdir, agent_note) in notes {
@@ -158,7 +154,7 @@ pub fn print_epics() -> Result<i32> {
     Ok(0)
 }
 
-/// A profile's open Focus rows from today's daily note, lane `focus`, no project. Read-only
+/// A profile's open Focus rows from today's daily note, no owner and no project. Read-only
 /// here: `notes focus` stays their one writer.
 pub(super) fn focus_rows(
     profile: &str,
@@ -171,7 +167,7 @@ pub(super) fn focus_rows(
     let o = Origin {
         profile,
         project: None,
-        lane: "focus",
+        owner: None,
         version: None,
         sheet: note,
         sheet_row: false,
@@ -263,7 +259,7 @@ pub fn print_json(done_days: Option<i64>, with_later: bool) -> Result<i32> {
 }
 
 /// What waits on the human across `projects`: the outbox (one file every profile resolves, so each
-/// text once), then each project's two sheet inboxes. The one count `board --json` carries as
+/// text once), then each project's sheet inbox. The one count `board --json` carries as
 /// `.inbox` ([`crate::waiting`]).
 fn waiting_of(projects: &[FeedProject]) -> crate::waiting::Waiting {
     let mut w = crate::waiting::Waiting::default();
@@ -274,10 +270,8 @@ fn waiting_of(projects: &[FeedProject]) -> crate::waiting::Waiting {
     }
     for fp in projects {
         let dir = std::path::Path::new(&fp.wire.dir);
-        for &lane in Lane::sheets(dir) {
-            let lines = crate::waiting::sheet_lines(dir, lane);
-            w.add_sheet((&fp.wire.profile, &fp.wire.project), lane, lines);
-        }
+        let lines = crate::waiting::sheet_lines(dir);
+        w.add_sheet((&fp.wire.profile, &fp.wire.project), Lane::Human, lines);
     }
     w
 }

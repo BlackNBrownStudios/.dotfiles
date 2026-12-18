@@ -3,7 +3,7 @@
 # Functions only, sourced by .local/bin/agentctl-inbox-triage, which owns the globals they read and the
 # passes that call them. No top-level side effect, so the sourcing order does not matter.
 
-# link_cache <project>: the answers a --link --dry-run got, one `{lane, raw, system, of, epic}`
+# link_cache <project>: the answers a --link --dry-run got, one `{owner, raw, system, of, epic}`
 # per line. The next run reuses each whose row is still byte for byte the same, so the apply
 # writes what the dry run printed and a dry run stopped at its budget resumes; only rows changed
 # since go to the model. The apply removes the file after.
@@ -80,7 +80,7 @@ link_batch() {
     seen[n]=1
     sys="$(clean 40 <<<"$sys")" of="$(clean 40 <<<"$of")"
     [ "$DRY" = 1 ] && jq -cn --arg l "$lane" --arg r "${raws[n - 1]}" --arg s "$sys" --arg o "$of" --arg e "$epic" \
-      '{lane: $l, raw: $r, system: $s, of: $o, epic: $e}' >>"$cache"
+      '{owner: $l, raw: $r, system: $s, of: $o, epic: $e}' >>"$cache"
     link_row "$p" "$lane" "${raws[n - 1]}" "$sys" "$of" "$epic" "$epics" "$tsv"
   done <"$feed"
   rm -f -- "$feed"
@@ -99,7 +99,7 @@ link_pass() {
   epics="$(epics_open "$board")"
   # shellcheck disable=SC2016 # jq source, not shell
   rows="$(jq -c --arg only "$ONLY" '[.rows[]
-    | select((.lane == "human" or .lane == "agent") and .id != null and (.state == "open" or .state == "doing")
+    | select(.owner != null and .id != null and (.state == "open" or .state == "doing")
              and .type != null and .type != "epic" and (.tags | any(startswith("of/")) | not)
              and (.raw | test("^\\s") | not)
              and ($only == "" or .project == $only))]' <<<"$board")" || { feed_failed "the link rows"; return 1; }
@@ -112,7 +112,7 @@ link_pass() {
     cache="$(link_cache "$p")" failed="$FAILED"
     kept="$(answers_kept "$cache" "$p" <<<"$rows")" || { feed_failed "$p's cached link answers"; rc=1; continue; }
     if [ -n "$kept" ]; then
-      feed="$(jq_feed -r '[.lane, .raw, .system, .of, .epic] | join("\u001f")' <<<"$kept")" || { feed_failed "$p's cached link answers"; rc=1; continue; }
+      feed="$(jq_feed -r '[.owner, .raw, .system, .of, .epic] | join("\u001f")' <<<"$kept")" || { feed_failed "$p's cached link answers"; rc=1; continue; }
       while IFS=$'\x1f' read -r lane raw sys of epic; do
         link_row "$p" "$lane" "$raw" "$sys" "$of" "$epic" "$epics" "$tsv"
       done <"$feed"
@@ -121,8 +121,8 @@ link_pass() {
     for lane in human agent; do
       # shellcheck disable=SC2016 # jq source, not shell
       mine="$(jq -c --arg p "$p" --arg l "$lane" --slurpfile have <(printf '%s\n' "$kept") \
-        '($have | map("\(.lane)\u0000\(.raw)") | INDEX(.)) as $h
-        | [.[] | select(.project == $p and .lane == $l and ($h["\(.lane)\u0000\(.raw)"] | not))] | sort_by(.line)' <<<"$rows")" \
+        '($have | map("\(.owner)\u0000\(.raw)") | INDEX(.)) as $h
+        | [.[] | select(.project == $p and .owner == $l and ($h["\(.owner)\u0000\(.raw)"] | not))] | sort_by(.line)' <<<"$rows")" \
         && total="$(jq length <<<"$mine")" || { feed_failed "$p ($lane) rows"; rc=1; continue; }
       off=0
       answers_left "$cache" "$p" "$lane" "$total" && continue
