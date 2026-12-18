@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_reap_ended.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 198 (main run 48349454627's per-test JUnit times for these tests, plus about 15 for the ar-8628 test, 5 for the ar-10097 one and 10 for the two ar-10186 ones; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 203 (main run 48349454627's per-test JUnit times for these tests, plus about 15 for the ar-8628 test, 5 for the ar-10097 one and 15 for the three ar-10186 ones; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 load 'fleet_dispatch_reap_ended'
@@ -99,6 +99,17 @@ load 'fleet_dispatch_reap_ended'
   refute_output --partial 'requeued queue item fix-crash'
   [ -n "$(qitem running fix-crash)" ] || fail "re-queued an item with no second witness that its host is down"
   grep -q 'no other lease home answered to confirm it is down' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the missing second witness'
+}
+
+
+@test "reap takes no second lease home's miss as a witness when that home cannot resolve the worker's name either (ar-10186 review)" {
+  lost_host_item
+  stub fleet-host-run 'echo "ssh: Could not resolve hostname pc-home.lan: Name or service not known" >&2; exit 255'
+  mkdir -p "${MISS%/*}"; echo $(( $(date +%s) - 700 )) > "$MISS"; touch -d '-100 seconds' "$MISS"
+  run cmd_reap
+  assert_success
+  [ -n "$(qitem running fix-crash)" ] || fail "a home that shares this machine's resolver fault confirmed a live worker lost"
+  grep -q 'no other lease home answered to confirm it is down' "$FLEET_DISPATCH_JOURNAL" || fail 'counted a resolver fault as a witness'
 }
 
 
