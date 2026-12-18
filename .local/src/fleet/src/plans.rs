@@ -4,7 +4,7 @@
 //! as done, `- [ ]` does not; only unindented items are phases. A superseded plan's open phases
 //! are another plan's now: they count as done and list as deferred.
 
-use crate::ere::Ere;
+use crate::ere::{self, Ere};
 use crate::json::{self, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -126,7 +126,7 @@ pub fn counts(file: &str) -> [String; 3] {
 }
 
 /// The leading run of ASCII digits in `s`, by its length.
-fn digits(s: &str) -> usize {
+fn digit_run(s: &str) -> usize {
     s.bytes().take_while(u8::is_ascii_digit).count()
 }
 
@@ -140,7 +140,7 @@ fn ends_word(s: &str, at: usize) -> bool {
 /// A sub-phase label: `3b.`, `3b:` or `3b)` leading the name, or `P3b` as a word.
 fn sub_label(name: &str) -> Option<&str> {
     let b = name.as_bytes();
-    let d = digits(name);
+    let d = digit_run(name);
     if d > 0
         && b.get(d).is_some_and(u8::is_ascii_lowercase)
         && b.get(d + 1).is_some_and(|c| b".:)".contains(c))
@@ -148,7 +148,7 @@ fn sub_label(name: &str) -> Option<&str> {
         return Some(&name[..=d]);
     }
     let rest = name.strip_prefix(['P', 'p'])?;
-    let d = digits(rest);
+    let d = digit_run(rest);
     let lettered = d > 0 && rest.as_bytes().get(d).is_some_and(u8::is_ascii_lowercase);
     (lettered && ends_word(rest, d + 1)).then(|| &rest[..=d])
 }
@@ -156,7 +156,7 @@ fn sub_label(name: &str) -> Option<&str> {
 /// A numbered label, `P3` as a word.
 fn number_label(name: &str) -> Option<f64> {
     let rest = name.strip_prefix(['P', 'p'])?;
-    let d = digits(rest);
+    let d = digit_run(rest);
     (d > 0 && ends_word(rest, d)).then(|| rest[..d].parse().ok())?
 }
 
@@ -304,7 +304,7 @@ pub fn epic_id(text: &str) -> Option<String> {
             .bytes()
             .take_while(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
             .count();
-        let n = r[code..].strip_prefix('-').map_or(0, digits);
+        let n = r[code..].strip_prefix('-').map_or(0, digit_run);
         if code > 0 && n > 0 {
             return Some(r[..code + 1 + n].to_string());
         }
@@ -326,7 +326,7 @@ pub fn is_epic_id(s: &str) -> bool {
             && code
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-            && digits(n) == n.len()
+            && ere::digits(n)
             && !n.is_empty()
     })
 }
@@ -338,6 +338,7 @@ pub fn is_epic_id(s: &str) -> bool {
 /// order. The board is the synced vault: a plan approved on one machine reads the epic inbox-triage
 /// filed on another (ar-8334). A feed that stops parsing gives what came before it.
 pub fn board_epics(feed: &str, tags: &[String]) -> HashMap<String, String> {
+    let want: BTreeSet<&str> = tags.iter().map(String::as_str).collect();
     let mut hit = HashMap::new();
     for v in json::stream(feed) {
         let Ok((v, _)) = v else { break };
@@ -354,7 +355,7 @@ pub fn board_epics(feed: &str, tags: &[String]) -> HashMap<String, String> {
                 .filter(|d| d.starts_with("was: "));
             let words = r.at("text").as_str().into_iter().chain(was);
             for w in words.flat_map(str::split_whitespace) {
-                if tags.iter().any(|t| t == w) {
+                if want.contains(w) {
                     hit.insert(w.to_string(), id.text());
                 }
             }
@@ -436,10 +437,7 @@ pub fn settle_text(text: &str, id: &str) -> String {
 /// A `rows:` token that is a row id, any case (`grep -xiE '[a-z0-9]+-[0-9]+'`).
 fn row_id(t: &str) -> bool {
     t.split_once('-').is_some_and(|(c, n)| {
-        !c.is_empty()
-            && c.bytes().all(|b| b.is_ascii_alphanumeric())
-            && !n.is_empty()
-            && digits(n) == n.len()
+        !c.is_empty() && c.bytes().all(|b| b.is_ascii_alphanumeric()) && ere::digits(n)
     })
 }
 
@@ -554,21 +552,17 @@ pub fn phase_title(heading: Option<&str>, phases: &str, name: &str) -> String {
 /// order. agent-queue add --plan ranks the phase by those rows, and agent-land closes them when it
 /// merges. A bare `takes <row-id>` in prose names no row (an id needs digits), so a plan that
 /// documents the marker is safe.
-pub fn phase_takes(text: &str) -> Vec<Vec<String>> {
+pub fn phase_takes(line: &str) -> Vec<String> {
     let marker = Ere::icase("(^|[^a-z])takes (board )?(row )?[a-z]{2,4}-[0-9]+");
-    let row = Ere::icase("[a-z]{2,4}-[0-9]+$");
-    records(text)
-        .map(|l| {
-            let mut ids: Vec<String> = Vec::new();
-            for m in marker.each(l) {
-                let id = row.group(&m, 0).to_ascii_lowercase();
-                if !id.is_empty() && !ids.contains(&id) {
-                    ids.push(id);
-                }
-            }
-            ids
-        })
-        .collect()
+    let mut ids: Vec<String> = Vec::new();
+    // a match ends in its id, the one word of it with no space
+    for m in marker.each(line) {
+        let id = m.rsplit(' ').next().unwrap_or("").to_ascii_lowercase();
+        if !id.is_empty() && !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    ids
 }
 
 #[cfg(test)]
@@ -839,16 +833,13 @@ mod tests {
     }
 
     #[test]
-    fn phase_takes_reads_the_marker_a_list_a_line() {
-        let got = phase_takes("takes ar-12 and takes board row UCP-2701, takes ar-12\nnothing\nRetakes ab-1 (Takes row ab-3) takes abcde-1 takes row-5\n");
-        assert_eq!(
-            got,
-            [vec!["ar-12", "ucp-2701"], vec![], vec!["ab-3", "row-5"]]
-        );
+    fn phase_takes_reads_the_marker_once_each_in_order() {
+        let got = phase_takes("takes ar-12 and takes board row UCP-2701, takes ar-12");
+        assert_eq!(got, ["ar-12", "ucp-2701"]);
+        assert!(phase_takes("nothing").is_empty());
+        let got = phase_takes("Retakes ab-1 (Takes row ab-3) takes abcde-1 takes row-5");
+        assert_eq!(got, ["ab-3", "row-5"]);
         // NEGATIVE CONTROL: the marker documented in prose names no row
-        assert_eq!(
-            phase_takes("a phase `takes <row-id>` closes it"),
-            [Vec::<String>::new()]
-        );
+        assert!(phase_takes("a phase `takes <row-id>` closes it").is_empty());
     }
 }

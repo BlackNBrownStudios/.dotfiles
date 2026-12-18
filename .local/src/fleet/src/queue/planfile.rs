@@ -13,7 +13,6 @@ use super::story::{Extra, Notes};
 use crate::call::{emit, Call};
 use crate::json::{self, Value};
 use crate::plans;
-use std::path::Path;
 
 pub(crate) const OPS: [(&str, &[&str]); 10] = [
     ("plan-epic", &[]),
@@ -28,7 +27,8 @@ pub(crate) const OPS: [(&str, &[&str]); 10] = [
     ("phase-takes", &[]),
 ];
 
-/// A file's text as `cat` gives it: nothing for one that cannot be read.
+/// A file's text as `cat` gives it: nothing for one that cannot be read. Not plans::read, which takes
+/// a regular file alone: a caller's `--board` may be a pipe or /dev/null.
 fn cat(file: &str) -> String {
     std::fs::read(file).map_or(String::new(), |b| String::from_utf8_lossy(&b).into_owned())
 }
@@ -74,7 +74,7 @@ pub(crate) fn verdicts(
     }
     let trace = if rest.len() == 1 { rest[0].1 } else { "#plan/" };
     let record = match log {
-        Some(l) => Path::new(l).is_file().then(|| cat(l)),
+        Some(l) => plans::read(l),
         None => match n.call("", &["log", "--trace", trace, "--json"], &Extra::default()) {
             (0, o) => Some(o),
             _ => None,
@@ -164,7 +164,7 @@ fn lines(out: impl IntoIterator<Item = String>) -> i32 {
 
 /// phase-takes' answer for one phase name: the rows it takes, space-separated, or none.
 fn takes(name: &str) -> Option<String> {
-    let ids = plans::phase_takes(name).concat();
+    let ids = plans::phase_takes(name);
     (!ids.is_empty()).then(|| ids.join(" "))
 }
 
