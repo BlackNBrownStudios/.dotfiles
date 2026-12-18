@@ -98,6 +98,8 @@ fn with_tx(tab: Tab, tx: Sender<Msg>) -> App {
     a.runner = Arc::new(Fake::default());
     a.seams.gather = no_sessions;
     a.seams.stats = no_stats;
+    // One instant for the whole test, so two renders match when a minute turns between them.
+    a.seams.now = Some(jobs::now());
     // No test reaches Prometheus: a read in flight is never started again.
     a.pipeline_read.busy = true;
     a.night_read.busy = true;
