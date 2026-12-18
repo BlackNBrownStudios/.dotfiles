@@ -1377,6 +1377,7 @@ jobs:
           tests/docker.sh --run .local/src/fleet/target/release/fleet-bench --version
           tests/docker.sh --run .local/src/fleet/target/release/fleet-sessions --version
           tests/docker.sh --run .local/src/fleet/target/release/fleet-forge --version
+          tests/docker.sh --run .local/src/fleet/target/release/fleet-shepherd --version
       - uses: actions/upload-artifact@v4
         with:
           name: fleet-bin
