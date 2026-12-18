@@ -468,6 +468,28 @@ for j in ("fail-before", "notes", "notes-bin", "rust"):
   assert_failure 2
 }
 
+@test "still-pass: a guard does not see the script's own FAIL_BEFORE_* inputs (ar-10452)" {
+  # The job hands both to the script; a guard that reads one (fail_before.bats's own ar-8489 case
+  # does) must see what it sees in any other run, not the job's values.
+  printf '@test "inputs are unset (ar-2)" {\n  [ -z "${FAIL_BEFORE_BASE_BUILD-}${FAIL_BEFORE_BODY-}" ]\n}\n' >"$FIX/tests/unit/env.bats"
+  commit guard
+  git -C "$FIX" branch -f base
+  printf '\n# a helper line, so the guard counts as touched\nx=1\n' >>"$FIX/tests/unit/env.bats"
+  commit change
+  FAIL_BEFORE_BASE_BUILD=$BATS_TEST_TMPDIR FAIL_BEFORE_BODY=x run fail_before --still-pass
+  assert_success
+  assert_output --partial 'still-pass: tests/unit/env.bats: "inputs are unset (ar-2)": passes on HEAD'
+  # Negative control: the same guard fails when the run hands it one
+  printf '@test "an input is set (ar-3)" {\n  [ -n "${GUARD_PROBE-}" ]\n}\n' >>"$FIX/tests/unit/env.bats"
+  commit probe
+  git -C "$FIX" branch -f base
+  printf 'y=1\n' >>"$FIX/tests/unit/env.bats"
+  commit change2
+  run fail_before --still-pass
+  assert_failure 1
+  assert_output --partial '"an input is set (ar-3)": fails on HEAD'
+}
+
 @test "the picks job runs fail-before on any pull request whose change touches a tagged test (ar-10452)" {
   local w=$BATS_TEST_TMPDIR/w
   mkdir -p "$w/tests/integ"

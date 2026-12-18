@@ -135,13 +135,15 @@ case_verdicts() {
 }
 
 # run_file <tree> <rev> <file> <cases file>: <rev>'s copy of <file> into <tree>, then one bats run over
-# its cases, matched by exact name, its TAP in $tmp/tap and on stderr
+# its cases, matched by exact name, its TAP in $tmp/tap and on stderr. The run gets none of this
+# script's own FAIL_BEFORE_* inputs: fail_before.bats reads them, so a case would see the job's values
+# (the CI run of #6287 failed an ar-8489 guard on FAIL_BEFORE_BASE_BUILD).
 run_file() {
   mkdir -p "$1/${3%/*}"
   git -C "$ROOT" show "$2:$3" >"$1/$3"
   local re
   re=$(cut -f1 "$4" | sed 's/[][\.*^$+?(){}|]/\\&/g' | paste -sd'|')
-  (cd "$1/tests" && "$BATS" --tap --print-output-on-failure --filter "^($re)\$" "${3#tests/}") >"$tmp/tap" 2>&1 || true
+  (cd "$1/tests" && exec env -u FAIL_BEFORE_BASE_BUILD -u FAIL_BEFORE_BODY "$BATS" --tap --print-output-on-failure --filter "^($re)\$" "${3#tests/}") >"$tmp/tap" 2>&1 || true
   echo "--- $3 on $(basename "$1")" >&2
   cat "$tmp/tap" >&2
 }
