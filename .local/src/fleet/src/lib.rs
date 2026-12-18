@@ -489,8 +489,8 @@ mod tests {
         let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude-acct");
         assert_eq!(front::skew(&here).unwrap(), None);
         let s = Scratch::new("stranger");
-        let dir = s.0.join("agent-land");
-        write(&dir.join("agent-land"), "");
+        let dir = s.0.join("agent-stranger");
+        write(&dir.join("agent-stranger"), "");
         write(&dir.join("lib/a.sh"), "");
         assert!(front::skew(&dir).unwrap_err().contains("not a fleet tool"));
     }
