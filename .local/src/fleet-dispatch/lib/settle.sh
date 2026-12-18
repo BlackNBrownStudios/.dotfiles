@@ -1153,7 +1153,8 @@ settle_sessionless() {
 # Why: 591 of about 6000 ticked lines read that way, and a done phase item sat queued 8.5h, the oldest
 # item when queue-age tripped on 2026-12-01 (ar-4554).
 # A line ticked with a PR not merged, or one its forge cannot read, closes nothing and is logged once a verdict
-# ($DIR/landed-wait/<slug>); so is an item recording a PR of its own, which settle_item and agent-land settle.
+# ($DIR/landed-wait/<slug>); so is an item recording a PR of its own, which settle_item, agent-land and, queued,
+# settle_queued_merged settle.
 # Why: "done by other work" was no way to close, so a session cancelled the item and the cancel guard asked the
 # human "drop the duplicate?", 7 of 11 asks on 2026-12-01 (ar-7266).
 settle_landed() {
