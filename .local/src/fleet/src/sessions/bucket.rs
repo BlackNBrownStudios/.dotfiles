@@ -8,6 +8,7 @@
 //! number that is not one compares false both ways, as `[ x -gt 0 ]` does in bash.
 
 use crate::ere::Ere;
+use std::ops::ControlFlow::{self, Break, Continue};
 
 /// The settings the classifier reads: the entry's FLEET_IDLE_MIN, FLEET_SHELL_STALE_MIN,
 /// HUNG_REASON, ENDED_REASON and CANARY_SLUG_RE.
@@ -275,67 +276,45 @@ fn plan_done(why: &str, own: &str, tail: &str, held: bool, carried: &str) -> Str
     }
 }
 
-/// The bucket a landed or clean tree reads from its plan's phases and its item.
-fn plan_bucket(
-    why: &str,
-    phases: &str,
-    next: &str,
-    merged: bool,
-    item: &str,
-    cron: &str,
-    carried: &str,
-) -> String {
+/// The bucket a tree with no plan file reads from its item alone.
+fn no_plan(why: &str, item: &str, own: &str, carried: &str) -> String {
+    if let Some(m) = item.strip_prefix("moved:") {
+        format!("DONE {why}, no plan file, its item {m}")
+    } else if !item.starts_with("own:") {
+        format!("CHAT {why}, no plan file, no queue item: the human's conversation")
+    } else if carried == "-" {
+        format!("STALLED {why}, no plan file, its item {own} is running here")
+    } else {
+        format!("WORKING {why}, no plan file, its item {own} is carried by live items: {carried}")
+    }
+}
+
+/// The bucket a landed or clean tree reads from its plan's phases and `item` (the row's item, or
+/// what is left of it past its landers).
+fn plan_bucket(f: &Facts, why: &str, merged: bool, item: &str) -> String {
+    let (phases, next, carried) = (f.phases(), f.next(), f.carried());
     // The first running item names the row, so a side item starting or ending is not a new fact.
     let own = item
         .strip_prefix("own:")
         .map_or("-", |o| before_first(o, ","));
+    let done = |tail: &str, held: bool| plan_done(why, own, tail, held, carried);
     match phases {
-        "-" if merged => plan_done(why, own, ", no plan file, its PR landed", false, carried),
-        "-" => {
-            if let Some(m) = item.strip_prefix("moved:") {
-                format!("DONE {why}, no plan file, its item {m}")
-            } else if item.starts_with("own:") {
-                if carried == "-" {
-                    format!("STALLED {why}, no plan file, its item {own} is running here")
-                } else {
-                    format!("WORKING {why}, no plan file, its item {own} is carried by live items: {carried}")
-                }
-            } else {
-                format!("CHAT {why}, no plan file, no queue item: the human's conversation")
-            }
-        }
-        "none" if merged => plan_done(
-            why,
-            own,
-            ", single-phase plan, its PR landed",
-            false,
-            carried,
-        ),
+        "-" if merged => done(", no plan file, its PR landed", false),
+        "-" => no_plan(why, item, own, carried),
+        "none" if merged => done(", single-phase plan, its PR landed", false),
         "none" => format!("LANDED {why}, plan has no ## Phases checklist"),
         // A recorded plan that is nowhere is never finished, unless its item moved on (ar-2368).
         "missing" => match item.strip_prefix("moved:") {
             Some(m) => format!("DONE {why}, its plan file is missing, its item {m}"),
             None => format!("STALLED {why}, its plan file is missing"),
         },
-        _ if all_done(phases) => {
-            let total = after_first(phases, "/");
-            plan_done(
-                why,
-                own,
-                &format!(", all {total} phases done"),
-                true,
-                carried,
-            )
-        }
+        _ if all_done(phases) => done(
+            &format!(", all {} phases done", after_first(phases, "/")),
+            true,
+        ),
         _ => match next.strip_prefix("queued:") {
-            Some(q) => plan_done(
-                why,
-                own,
-                &format!(", its next phases are queue items: {q}"),
-                true,
-                carried,
-            ),
-            None if cron == "yes" => {
+            Some(q) => done(&format!(", its next phases are queue items: {q}"), true),
+            None if f.cron() == "yes" => {
                 format!("WORKING {why}, a live cron runs its next phase: {next}")
             }
             None => format!("LANDED {why}, next phase: {next}"),
@@ -347,22 +326,14 @@ fn plan_bucket(
 /// ended its turn, else the plan's answer.
 fn clean_bucket(f: &Facts) -> String {
     let rest = lander_rest(f.item(), f.landers(), f.job());
-    let (landed, phases, next) = (f.landed(), f.phases(), f.next());
+    let landed = f.landed();
     if let (Some(own), "-") = (f.item().strip_prefix("own:"), rest.as_str()) {
         format!("DONE clean, nothing on the branch, its lander item {own} ended its turn: reap hands it back to own_parked_pr")
     } else if landed != "-" {
         let why = format!("clean, nothing on the branch, its PRs {landed} merged");
-        plan_bucket(&why, phases, next, true, &rest, f.cron(), f.carried())
+        plan_bucket(f, &why, true, &rest)
     } else {
-        plan_bucket(
-            "clean, nothing on the branch",
-            phases,
-            next,
-            false,
-            &rest,
-            f.cron(),
-            f.carried(),
-        )
+        plan_bucket(f, "clean, nothing on the branch", false, &rest)
     }
 }
 
@@ -396,16 +367,7 @@ pub fn bucket_facts(f: &Facts, rule: &Rule) -> String {
             } else if in_pr != "1" {
                 format!("STALLED commits after merged PR #{pr}")
             } else {
-                let why = format!("PR #{pr} merged, tree clean");
-                plan_bucket(
-                    &why,
-                    f.phases(),
-                    f.next(),
-                    true,
-                    item,
-                    f.cron(),
-                    f.carried(),
-                )
+                plan_bucket(f, &format!("PR #{pr} merged, tree clean"), true, item)
             }
         }
         "OPEN" => open_bucket(f),
@@ -413,37 +375,29 @@ pub fn bucket_facts(f: &Facts, rule: &Rule) -> String {
             // Closed beside a merged PR of its own was replaced; alone it is the session's to explain.
             if f.landed() != "-" {
                 let why = format!("PR #{pr} closed, its PRs {} merged", f.landed());
-                plan_bucket(
-                    &why,
-                    f.phases(),
-                    f.next(),
-                    true,
-                    item,
-                    f.cron(),
-                    f.carried(),
-                )
+                plan_bucket(f, &why, true, item)
             } else {
                 format!("STALLED PR #{pr} closed without merging")
             }
         }
-        _ => {
-            let cs = canary_open(item, rule);
-            let ahead = f.ahead();
-            match cs {
-                Some(cs) if gt(dirty, 0) => {
-                    format!("STALLED {dirty} dirty file(s){nm}, {}", canary_step(&cs))
-                }
-                Some(cs) if gt(ahead, 0) => format!(
-                    "STALLED {ahead} file(s) not on the default branch, {}",
-                    canary_step(&cs)
-                ),
-                _ if gt(dirty, 0) => format!("STALLED {dirty} dirty file(s){nm}, no PR"),
-                _ if gt(ahead, 0) => {
-                    format!("STALLED {ahead} file(s) not on the default branch, no PR")
-                }
-                _ => clean_bucket(f),
-            }
+        _ => no_pr_bucket(f, rule),
+    }
+}
+
+/// bucket_facts with no PR: the work left in the tree, else the plan's answer.
+fn no_pr_bucket(f: &Facts, rule: &Rule) -> String {
+    let (dirty, ahead, nm) = (f.dirty(), f.ahead(), f.names());
+    match canary_open(f.item(), rule) {
+        Some(cs) if gt(dirty, 0) => {
+            format!("STALLED {dirty} dirty file(s){nm}, {}", canary_step(&cs))
         }
+        Some(cs) if gt(ahead, 0) => format!(
+            "STALLED {ahead} file(s) not on the default branch, {}",
+            canary_step(&cs)
+        ),
+        _ if gt(dirty, 0) => format!("STALLED {dirty} dirty file(s){nm}, no PR"),
+        _ if gt(ahead, 0) => format!("STALLED {ahead} file(s) not on the default branch, no PR"),
+        _ => clean_bucket(f),
     }
 }
 
@@ -526,237 +480,285 @@ pub fn session_bucket(f: &Facts, rule: &Rule) -> String {
             "NEEDS waiting on a prompt or permission".into()
         };
     }
-    // A session with an open question carries on with what does not depend on the answer: the
-    // bucket stays NEEDS, but one whose activity alone would read working says so.
     if gt(f.asks(), 0) {
-        let alone = session_bucket(&f.with(3, "0"), rule);
-        let busy = ["WORKING busy", "WORKING shell", "WORKING subagent"]
-            .iter()
-            .any(|p| alone.starts_with(p))
-            || alone
-                .strip_prefix("WORKING ")
-                .is_some_and(|r| r.contains(" running detached"));
-        return if busy {
-            format!("NEEDS {} pending ask(s), carrying on", f.asks())
-        } else {
-            format!("NEEDS {} pending ask(s)", f.asks())
-        };
+        return ask_bucket(f, rule);
     }
-    let (idle, pr) = (f.idle(), f.pr());
-    let mut cn = "";
-    if f.state() == "OPEN" && f.or_dash(16) == "yes" {
-        let ready = match f.ci() {
-            "PASS" => true,
-            "FAIL" | "NOSTART" | "PENDING" => false,
-            _ => st == "idle" && ge(idle, rule.idle_min),
-        };
-        if ready {
-            return format!("STALLED PR #{pr} conflicts with the default branch");
-        }
-        cn = ", conflicts with the default branch";
-    }
+    let cn = match conflicts(f, rule) {
+        Break(b) => return b,
+        Continue(cn) => cn,
+    };
     // A background subagent's work lands in its own worktree, so this tree's facts say nothing
     // about it until it ends (2026-11-03 agent-10 read DONE mid-phase).
-    let job = f.job();
-    let stale = rule.stale_min;
-    let mut note = String::new();
-    match st {
+    let note = match st {
         "busy" => return format!("WORKING busy{cn}"),
-        "idle" => {
-            // Claude writes shell only for a background Bash; a background subagent leaves it idle.
-            if job == "agent" && ge(idle, rule.idle_min) {
-                if lt(idle, stale) {
-                    return format!("WORKING subagent running{cn}");
-                }
-                note = format!(", subagent running over {stale}m");
-            }
-            // A gate started with & runs on after its Bash call returned, so Claude reads idle
-            // (ar-1085): the reason says what wakes the session when the gate ends.
-            let detached = f.or_dash(25);
-            if detached != "-" && job != "agent" {
-                let what = if job == "test" { "test" } else { "gate" };
-                let wakes = if detached == "none" {
-                    "nothing wakes the session when it ends".to_string()
-                } else {
-                    format!("its next wake-up is {detached}")
-                };
-                if ge(idle, rule.idle_min) && session_finished(f, rule) {
-                    note = format!(", detached {what} still running");
-                } else if lt(idle, stale) || job == "queue" {
-                    // A wait the facts name (CI running, a train, the landing queue) says more.
-                    let facts = bucket_facts(f, rule);
-                    if facts.starts_with("WORKING") && !facts.starts_with("WORKING idle ") {
-                        return format!("{facts}{cn}");
-                    }
-                    return format!("WORKING {what} running detached, {wakes}{cn}");
-                } else {
-                    note = format!(", detached {what} idle over {stale}m");
-                }
-            }
-        }
-        "shell" => {
-            let quiet = ge(idle, rule.idle_min);
-            if quiet && job != "agent" && session_finished(f, rule) {
-                // A finished plan is not waiting on its shell: DONE tells it to stop the shell first.
-                note = ", background shell still running".into();
-            } else if quiet && job == "hung" {
-                // 2026-11-09 agent-51 read WORKING 100m on a shell waiting for its own parent.
-                note = format!(", {}", rule.hung);
-            } else if quiet && job == "ended" {
-                // A pgrep loop on a gate that exited never ends (ar-5157).
-                note = format!(", {}", rule.ended);
-            } else if quiet && (job == "jobs" || job == "none") {
-                // Only a gate, test, build, checkout, subagent or event wait is work worth 120m.
-                note = ", background shell is not a gate or test".into();
-            } else if lt(idle, stale) || job == "queue" {
-                // queue: a live landing-queue gate outlasts the threshold by design (ar-2346).
-                return format!("WORKING shell{cn}");
-            } else {
-                // The threshold, not the minutes: a reason that changed every pass would re-nudge.
-                note = format!(", background shell idle over {stale}m");
-            }
-        }
-        _ => {}
+        "idle" => idle_note(f, rule, cn),
+        "shell" => shell_note(f, rule, cn),
+        _ => Continue(String::new()),
+    };
+    match note {
+        Break(b) => b,
+        Continue(note) => format!("{}{cn}{note}", bucket_facts(f, rule)),
     }
-    format!("{}{cn}{note}", bucket_facts(f, rule))
+}
+
+/// A session with an open question carries on with what does not depend on the answer: the
+/// bucket stays NEEDS, but one whose activity alone would read working says so.
+fn ask_bucket(f: &Facts, rule: &Rule) -> String {
+    let alone = session_bucket(&f.with(3, "0"), rule);
+    let busy = ["WORKING busy", "WORKING shell", "WORKING subagent"]
+        .iter()
+        .any(|p| alone.starts_with(p))
+        || alone
+            .strip_prefix("WORKING ")
+            .is_some_and(|r| r.contains(" running detached"));
+    if busy {
+        format!("NEEDS {} pending ask(s), carrying on", f.asks())
+    } else {
+        format!("NEEDS {} pending ask(s)", f.asks())
+    }
+}
+
+/// An open PR that conflicts with its base: the bucket when nothing else holds it (its CI green, or
+/// unknown on a quiet session), else the clause every other reason carries.
+fn conflicts(f: &Facts, rule: &Rule) -> ControlFlow<String, &'static str> {
+    if f.state() != "OPEN" || f.or_dash(16) != "yes" {
+        return Continue("");
+    }
+    let ready = match f.ci() {
+        "PASS" => true,
+        "FAIL" | "NOSTART" | "PENDING" => false,
+        _ => f.status() == "idle" && ge(f.idle(), rule.idle_min),
+    };
+    if ready {
+        return Break(format!(
+            "STALLED PR #{} conflicts with the default branch",
+            f.pr()
+        ));
+    }
+    Continue(", conflicts with the default branch")
+}
+
+/// An idle session's bucket when a subagent or a detached gate holds it, else the note its work
+/// facts carry.
+fn idle_note(f: &Facts, rule: &Rule, cn: &str) -> ControlFlow<String, String> {
+    let (idle, job, stale) = (f.idle(), f.job(), rule.stale_min);
+    let mut note = String::new();
+    // Claude writes shell only for a background Bash; a background subagent leaves it idle.
+    if job == "agent" && ge(idle, rule.idle_min) {
+        if lt(idle, stale) {
+            return Break(format!("WORKING subagent running{cn}"));
+        }
+        note = format!(", subagent running over {stale}m");
+    }
+    // A gate started with & runs on after its Bash call returned, so Claude reads idle (ar-1085):
+    // the reason says what wakes the session when the gate ends.
+    let detached = f.or_dash(25);
+    if detached == "-" || job == "agent" {
+        return Continue(note);
+    }
+    let what = if job == "test" { "test" } else { "gate" };
+    if ge(idle, rule.idle_min) && session_finished(f, rule) {
+        return Continue(format!(", detached {what} still running"));
+    }
+    if !(lt(idle, stale) || job == "queue") {
+        return Continue(format!(", detached {what} idle over {stale}m"));
+    }
+    // A wait the facts name (CI running, a train, the landing queue) says more.
+    let facts = bucket_facts(f, rule);
+    if facts.starts_with("WORKING") && !facts.starts_with("WORKING idle ") {
+        return Break(format!("{facts}{cn}"));
+    }
+    let wakes = if detached == "none" {
+        "nothing wakes the session when it ends".to_string()
+    } else {
+        format!("its next wake-up is {detached}")
+    };
+    Break(format!("WORKING {what} running detached, {wakes}{cn}"))
+}
+
+/// A session in a background shell: WORKING while the shell is young or a landing-queue gate,
+/// else the note that says why the shell is not the work.
+fn shell_note(f: &Facts, rule: &Rule, cn: &str) -> ControlFlow<String, String> {
+    let (idle, job, stale) = (f.idle(), f.job(), rule.stale_min);
+    let quiet = ge(idle, rule.idle_min);
+    Continue(if quiet && job != "agent" && session_finished(f, rule) {
+        // A finished plan is not waiting on its shell: DONE tells it to stop the shell first.
+        ", background shell still running".into()
+    } else if quiet && job == "hung" {
+        // 2026-11-09 agent-51 read WORKING 100m on a shell waiting for its own parent.
+        format!(", {}", rule.hung)
+    } else if quiet && job == "ended" {
+        // A pgrep loop on a gate that exited never ends (ar-5157).
+        format!(", {}", rule.ended)
+    } else if quiet && (job == "jobs" || job == "none") {
+        // Only a gate, test, build, checkout, subagent or event wait is work worth 120m.
+        ", background shell is not a gate or test".into()
+    } else if lt(idle, stale) || job == "queue" {
+        // queue: a live landing-queue gate outlasts the threshold by design (ar-2346).
+        return Break(format!("WORKING shell{cn}"));
+    } else {
+        // The threshold, not the minutes: a reason that changed every pass would re-nudge.
+        format!(", background shell idle over {stale}m")
+    })
 }
 
 /// Every reason session_finished is false, `; `-separated, empty when it is true. `ids` are the
 /// open ask ids, comma-separated; bucket_facts names only the first reason, and a session told it
 /// is unfinished needs all of them.
 pub fn work_blockers(ids: &str, f: &Facts, rule: &Rule) -> String {
-    let (pr, state, dirty, ahead, in_pr) = (f.pr(), f.state(), f.dirty(), f.ahead(), f.in_pr());
-    let (phases, next, item20) = (f.phases(), f.next(), f.item());
-    let nm = f.names();
-    let mut item = item20.to_string();
-    let mut b: Vec<String> = Vec::new();
-    let (mut merged, mut left) = (false, false);
-    // A PR of its own merged while another is open: nothing is landed until every PR settles, but
-    // "nothing merged" would deny the PR the transcript names (ar-165).
-    let mwhy = match f.or_dash(23) {
-        "-" => "nothing merged".to_string(),
-        m => format!("only {m} merged"),
+    let mut w = Blockers {
+        b: Vec::new(),
+        // A closed or absent PR beside a merged PR of its own was replaced.
+        merged: matches!(f.state(), "-" | "CLOSED") && f.landed() != "-",
+        left: false,
+        item: f.item().to_string(),
     };
-    if (state == "-" || state == "CLOSED") && f.landed() != "-" {
-        merged = true;
-    }
-    let ids: Vec<&str> = ids
-        .split([',', ' ', '\t', '\n'])
-        .filter(|s| !s.is_empty())
-        .collect();
+    let ids: Vec<&str> = words(ids).collect();
     if !ids.is_empty() {
-        b.extend(ids.iter().map(|id| format!("open ask {id}")));
+        w.b.extend(ids.iter().map(|id| format!("open ask {id}")));
     } else if gt(f.asks(), 0) {
-        b.push(format!("{} open ask(s)", f.asks()));
+        w.b.push(format!("{} open ask(s)", f.asks()));
     }
     match f.git() {
         "gone" => {}
         "1" => {
-            match state {
-                "MERGED" => {
-                    merged = true;
-                    if f.red() != "-" {
-                        b.push(format!("nightly red after PR #{pr}: {}", f.red()));
-                    }
-                    if gt(dirty, 0) {
-                        b.push(format!("{dirty} dirty file(s){nm}"));
-                    }
-                    if in_pr != "1" {
-                        b.push(format!("commits after merged PR #{pr}"));
-                    }
-                }
-                "OPEN" => {
-                    let wait = f.wait_on();
-                    if handed_off(item20, pr, dirty, in_pr, f.job()) {
-                        merged = true;
-                    } else if let Some(v) = wait.strip_prefix("failed ") {
-                        if validate_failed_done(item20, dirty, in_pr) {
-                            (merged, left) = (true, true);
-                        } else {
-                            b.push(format!("PR #{pr} failed validation ({v})"));
-                        }
-                    } else if let Some(t) = wait.strip_prefix("lapsed ") {
-                        b.push(format!("PR #{pr} open, {t} has nobody landing it"));
-                    } else if wait != "-" {
-                        b.push(format!("PR #{pr} open, waiting on {wait}"));
-                    } else if pr_left(item20, pr, f.ci(), dirty, in_pr, f.job()) {
-                        (merged, left) = (true, true);
-                    } else {
-                        let ci = match f.ci() {
-                            "" => "-",
-                            c => c,
-                        };
-                        b.push(format!("PR #{pr} open, CI {ci}"));
-                    }
-                }
-                "CLOSED" => {
-                    if !merged {
-                        b.push(format!("PR #{pr} closed without merging"));
-                    }
-                }
-                _ => {
-                    let cs = canary_open(item20, rule);
-                    if num(dirty).unwrap_or(0) + num(ahead).unwrap_or(0) <= 0 {
-                        item = lander_rest(&item, f.landers(), f.job());
-                    }
-                    match cs {
-                        Some(cs) if gt(dirty, 0) => {
-                            b.push(format!("{dirty} dirty file(s){nm}, {}", canary_step(&cs)))
-                        }
-                        Some(cs) if gt(ahead, 0) => b.push(format!(
-                            "{ahead} file(s) not on the default branch, {}",
-                            canary_step(&cs)
-                        )),
-                        _ => {
-                            if gt(dirty, 0) {
-                                b.push(format!("{dirty} dirty file(s){nm}, no PR"));
-                            }
-                            if gt(ahead, 0) {
-                                b.push(format!("{ahead} file(s) not on the default branch, no PR"));
-                            }
-                        }
-                    }
-                }
+            match f.state() {
+                "MERGED" => merged_blockers(f, &mut w),
+                "OPEN" => open_blockers(f, &mut w),
+                "CLOSED" if !w.merged => w.b.push(format!("PR #{} closed without merging", f.pr())),
+                "CLOSED" => {}
+                _ => no_pr_blockers(f, rule, &mut w),
             }
-            // A failed validation, an item that moved on with the PR, or a lander that ended its
-            // turn took its phases along.
-            let moved = item20.starts_with("moved:");
-            let finished = all_done(phases) || next.starts_with("queued:");
-            if !(left || (item20.starts_with("own:") && item == "-")) {
-                match phases {
-                    // An item that moved on took the work with it.
-                    "-" if !(merged || moved) => b.push(format!("no plan file and {mwhy}")),
-                    "none" if !merged => {
-                        b.push(format!("plan has no ## Phases checklist and {mwhy}"))
-                    }
-                    "missing" if !moved => b.push("its plan file is missing".into()),
-                    "-" | "none" | "missing" => {}
-                    _ if !finished => b.push(format!("next phase: {next}")),
-                    _ => {}
-                }
-            }
-            if let Some(own) = item.strip_prefix("own:") {
-                // Every phase ticked or held by another item leaves only the item to close, so its
-                // close verdict is after, not keep (ucp-agent-82 2026-11-11).
-                let held = !matches!(phases, "-" | "none" | "missing") && finished;
-                for id in own.split([',', ' ', '\t', '\n']).filter(|s| !s.is_empty()) {
-                    b.push(if held {
-                        format!("its item {id} is still open with every phase done or queued")
-                    } else {
-                        format!("its item {id} is running here")
-                    });
-                }
-            }
+            plan_blockers(f, &mut w);
         }
-        _ => b.push("not in a git repo".into()),
+        _ => w.b.push("not in a git repo".into()),
     }
-    let mut out = b.join("; ");
+    let mut out = w.b.join("; ");
     // A finished session is told to stop its shell; any other one is held up by it.
     if !out.is_empty() && f.status() == "shell" && f.job() == "hung" && ge(f.idle(), rule.idle_min)
     {
         out = format!("{out}; {}", rule.hung);
     }
     out
+}
+
+/// work_blockers' running answer: the reasons so far, whether the work counts as merged, whether
+/// an item took the PR along (`left`), and the row's item less its landers.
+struct Blockers {
+    b: Vec<String>,
+    merged: bool,
+    left: bool,
+    item: String,
+}
+
+/// The words of a comma- or blank-separated list.
+fn words(s: &str) -> impl Iterator<Item = &str> {
+    s.split([',', ' ', '\t', '\n']).filter(|s| !s.is_empty())
+}
+
+fn merged_blockers(f: &Facts, w: &mut Blockers) {
+    let (pr, dirty) = (f.pr(), f.dirty());
+    w.merged = true;
+    if f.red() != "-" {
+        w.b.push(format!("nightly red after PR #{pr}: {}", f.red()));
+    }
+    if gt(dirty, 0) {
+        w.b.push(format!("{dirty} dirty file(s){}", f.names()));
+    }
+    if f.in_pr() != "1" {
+        w.b.push(format!("commits after merged PR #{pr}"));
+    }
+}
+
+fn open_blockers(f: &Facts, w: &mut Blockers) {
+    let (pr, dirty, in_pr, item, wait) = (f.pr(), f.dirty(), f.in_pr(), f.item(), f.wait_on());
+    if handed_off(item, pr, dirty, in_pr, f.job()) {
+        w.merged = true;
+    } else if let Some(v) = wait.strip_prefix("failed ") {
+        if validate_failed_done(item, dirty, in_pr) {
+            (w.merged, w.left) = (true, true);
+        } else {
+            w.b.push(format!("PR #{pr} failed validation ({v})"));
+        }
+    } else if let Some(t) = wait.strip_prefix("lapsed ") {
+        w.b.push(format!("PR #{pr} open, {t} has nobody landing it"));
+    } else if wait != "-" {
+        w.b.push(format!("PR #{pr} open, waiting on {wait}"));
+    } else if pr_left(item, pr, f.ci(), dirty, in_pr, f.job()) {
+        (w.merged, w.left) = (true, true);
+    } else {
+        let ci = match f.ci() {
+            "" => "-",
+            c => c,
+        };
+        w.b.push(format!("PR #{pr} open, CI {ci}"));
+    }
+}
+
+fn no_pr_blockers(f: &Facts, rule: &Rule, w: &mut Blockers) {
+    let (dirty, ahead, nm) = (f.dirty(), f.ahead(), f.names());
+    if num(dirty).unwrap_or(0) + num(ahead).unwrap_or(0) <= 0 {
+        w.item = lander_rest(&w.item, f.landers(), f.job());
+    }
+    match canary_open(f.item(), rule) {
+        Some(cs) if gt(dirty, 0) => {
+            w.b.push(format!("{dirty} dirty file(s){nm}, {}", canary_step(&cs)))
+        }
+        Some(cs) if gt(ahead, 0) => w.b.push(format!(
+            "{ahead} file(s) not on the default branch, {}",
+            canary_step(&cs)
+        )),
+        _ => {
+            if gt(dirty, 0) {
+                w.b.push(format!("{dirty} dirty file(s){nm}, no PR"));
+            }
+            if gt(ahead, 0) {
+                w.b.push(format!("{ahead} file(s) not on the default branch, no PR"));
+            }
+        }
+    }
+}
+
+/// The plan's phases and the row's own items. A failed validation, an item that moved on with the
+/// PR, or a lander that ended its turn took its phases along.
+fn plan_blockers(f: &Facts, w: &mut Blockers) {
+    let (phases, next, item20) = (f.phases(), f.next(), f.item());
+    // A PR of its own merged while another is open: nothing is landed until every PR settles, but
+    // "nothing merged" would deny the PR the transcript names (ar-165).
+    let mwhy = match f.or_dash(23) {
+        "-" => "nothing merged".to_string(),
+        m => format!("only {m} merged"),
+    };
+    let moved = item20.starts_with("moved:");
+    let finished = all_done(phases) || next.starts_with("queued:");
+    if !(w.left || (item20.starts_with("own:") && w.item == "-")) {
+        match phases {
+            // An item that moved on took the work with it.
+            "-" if !(w.merged || moved) => w.b.push(format!("no plan file and {mwhy}")),
+            "none" if !w.merged => {
+                w.b.push(format!("plan has no ## Phases checklist and {mwhy}"))
+            }
+            "missing" if !moved => w.b.push("its plan file is missing".into()),
+            "-" | "none" | "missing" => {}
+            _ if !finished => w.b.push(format!("next phase: {next}")),
+            _ => {}
+        }
+    }
+    if let Some(own) = w.item.strip_prefix("own:") {
+        // Every phase ticked or held by another item leaves only the item to close, so its close
+        // verdict is after, not keep (ucp-agent-82 2026-11-11).
+        let held = !matches!(phases, "-" | "none" | "missing") && finished;
+        let lines: Vec<String> = words(own)
+            .map(|id| {
+                if held {
+                    format!("its item {id} is still open with every phase done or queued")
+                } else {
+                    format!("its item {id} is running here")
+                }
+            })
+            .collect();
+        w.b.extend(lines);
+    }
 }
 
 #[cfg(test)]
@@ -846,72 +848,31 @@ mod tests {
     #[test]
     fn bucket_facts_reads_the_tree_then_the_pr_then_the_plan() {
         let r = rule();
-        let b = |w: &str| session_bucket(&f(w), &r);
-        assert_eq!(b("idle 0 0 1 30 1 0 0"), "WORKING heavy child process");
-        assert_eq!(b("idle 0 0 0 3 1 0 0"), "WORKING idle 3m");
-        assert_eq!(b("idle 0 0 0 30 gone 0 0"), "DONE its worktree was removed");
-        assert_eq!(b("idle 0 0 0 30 0 0 0"), "CHAT not in a git repo");
-        assert_eq!(
-            b("idle 0 0 0 30 1 0 0 875 MERGED PASS 1 Tests"),
-            "STALLED nightly red after PR #875: Tests"
-        );
-        assert_eq!(
-            b("idle 0 0 0 30 1 2 0 875 MERGED PASS 1 - - - - - a,b"),
-            "STALLED PR #875 merged, 2 dirty file(s) left (a,b)"
-        );
-        assert_eq!(
-            b("idle 0 0 0 30 1 0 0 875 MERGED PASS 0"),
-            "STALLED commits after merged PR #875"
-        );
-        assert_eq!(
-            b("idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 3/3"),
-            "DONE PR #875 merged, tree clean, all 3 phases done"
-        );
-        assert_eq!(
-            b("idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 1/3 Phase-2"),
-            "LANDED PR #875 merged, tree clean, next phase: Phase-2"
-        );
-        assert_eq!(
-            b("idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 1/3 queued:x-p2"),
-            "DONE PR #875 merged, tree clean, its next phases are queue items: x-p2"
-        );
-        assert_eq!(
-            b("idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - none"),
-            "DONE PR #875 merged, tree clean, single-phase plan, its PR landed"
-        );
-        assert_eq!(
-            b("idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - missing"),
-            "STALLED PR #875 merged, tree clean, its plan file is missing"
-        );
-        assert_eq!(
-            b("idle 0 0 0 30 1 0 0 9 OPEN FAIL 1"),
-            "STALLED PR #9 CI red"
-        );
-        assert_eq!(
-            b("idle 0 0 0 30 1 0 0 9 OPEN PENDING 1"),
-            "WORKING PR #9 CI running"
-        );
-        assert_eq!(
-            b("idle 0 0 0 30 1 0 0 9 OPEN - 1"),
-            "STALLED PR #9 open, CI unknown, not merged"
-        );
-        assert_eq!(
-            b("idle 0 0 0 30 1 0 0 9 OPEN PASS 1"),
-            "STALLED PR #9 green, not merged"
-        );
-        assert_eq!(
-            b("idle 0 0 0 30 1 0 0 9 CLOSED - 1"),
-            "STALLED PR #9 closed without merging"
-        );
-        assert_eq!(
-            b("idle 0 0 0 30 1 3 0 - - - 1"),
-            "STALLED 3 dirty file(s), no PR"
-        );
-        assert_eq!(
-            b("idle 0 0 0 30 1 0 2 - - - 1"),
-            "STALLED 2 file(s) not on the default branch, no PR"
-        );
-        assert_eq!(b("idle 0 0 0 30 1 0 0 - - - 1"), "CHAT clean, nothing on the branch, no plan file, no queue item: the human's conversation");
+        let table = [
+            ("idle 0 0 1 30 1 0 0", "WORKING heavy child process"),
+            ("idle 0 0 0 3 1 0 0", "WORKING idle 3m"),
+            ("idle 0 0 0 30 gone 0 0", "DONE its worktree was removed"),
+            ("idle 0 0 0 30 0 0 0", "CHAT not in a git repo"),
+            ("idle 0 0 0 30 1 0 0 875 MERGED PASS 1 Tests", "STALLED nightly red after PR #875: Tests"),
+            ("idle 0 0 0 30 1 2 0 875 MERGED PASS 1 - - - - - a,b", "STALLED PR #875 merged, 2 dirty file(s) left (a,b)"),
+            ("idle 0 0 0 30 1 0 0 875 MERGED PASS 0", "STALLED commits after merged PR #875"),
+            ("idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 3/3", "DONE PR #875 merged, tree clean, all 3 phases done"),
+            ("idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 1/3 Phase-2", "LANDED PR #875 merged, tree clean, next phase: Phase-2"),
+            ("idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 1/3 queued:x-p2", "DONE PR #875 merged, tree clean, its next phases are queue items: x-p2"),
+            ("idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - none", "DONE PR #875 merged, tree clean, single-phase plan, its PR landed"),
+            ("idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - missing", "STALLED PR #875 merged, tree clean, its plan file is missing"),
+            ("idle 0 0 0 30 1 0 0 9 OPEN FAIL 1", "STALLED PR #9 CI red"),
+            ("idle 0 0 0 30 1 0 0 9 OPEN PENDING 1", "WORKING PR #9 CI running"),
+            ("idle 0 0 0 30 1 0 0 9 OPEN - 1", "STALLED PR #9 open, CI unknown, not merged"),
+            ("idle 0 0 0 30 1 0 0 9 OPEN PASS 1", "STALLED PR #9 green, not merged"),
+            ("idle 0 0 0 30 1 0 0 9 CLOSED - 1", "STALLED PR #9 closed without merging"),
+            ("idle 0 0 0 30 1 3 0 - - - 1", "STALLED 3 dirty file(s), no PR"),
+            ("idle 0 0 0 30 1 0 2 - - - 1", "STALLED 2 file(s) not on the default branch, no PR"),
+            ("idle 0 0 0 30 1 0 0 - - - 1", "CHAT clean, nothing on the branch, no plan file, no queue item: the human's conversation"),
+        ];
+        for (words, want) in table {
+            assert_eq!(session_bucket(&f(words), &r), want, "{words}");
+        }
     }
 
     #[test]
@@ -1010,67 +971,41 @@ mod tests {
     #[test]
     fn a_detached_gate_or_shell_reads_by_what_it_is_and_how_long() {
         let r = rule();
-        let det = at(
-            "idle 0 0 0 30 1 0 0 9 OPEN PASS 1",
-            &[(17, "gate"), (25, "none")],
-        );
-        assert_eq!(
-            session_bucket(&det, &r),
-            "WORKING gate running detached, nothing wakes the session when it ends"
-        );
-        let ci = at(
+        let b = |words: &str, set: &[(usize, &str)]| session_bucket(&at(words, set), &r);
+        let det = [(17, "gate"), (25, "none")];
+        let wakes = "WORKING gate running detached, nothing wakes the session when it ends";
+        assert_eq!(b("idle 0 0 0 30 1 0 0 9 OPEN PASS 1", &det), wakes);
+        let ci = b(
             "idle 0 0 0 30 1 0 0 9 OPEN PENDING 1",
             &[(17, "test"), (25, "in 5m")],
         );
-        assert_eq!(session_bucket(&ci, &r), "WORKING PR #9 CI running");
-        let old = at(
-            "idle 0 0 0 200 1 0 0 9 OPEN PASS 1",
-            &[(17, "gate"), (25, "none")],
-        );
+        assert_eq!(ci, "WORKING PR #9 CI running");
+        let old = "STALLED PR #9 green, not merged, detached gate idle over 120m";
+        assert_eq!(b("idle 0 0 0 200 1 0 0 9 OPEN PASS 1", &det), old);
         assert_eq!(
-            session_bucket(&old, &r),
-            "STALLED PR #9 green, not merged, detached gate idle over 120m"
-        );
-        assert_eq!(
-            session_bucket(&at("idle 0 0 0 30 1", &[(17, "agent")]), &r),
+            b("idle 0 0 0 30 1", &[(17, "agent")]),
             "WORKING subagent running"
         );
-        assert_eq!(
-            session_bucket(
-                &at("shell 0 0 0 30 1 0 0 9 OPEN PASS 1", &[(17, "hung")]),
-                &r
+    }
+
+    #[test]
+    fn a_background_shell_reads_by_its_job() {
+        let r = rule();
+        let sh = |words: &str, job: &str| session_bucket(&at(words, &[(17, job)]), &r);
+        let table = [
+            ("hung", "STALLED PR #9 green, not merged, HUNG"),
+            ("ended", "STALLED PR #9 green, not merged, ENDED"),
+            (
+                "none",
+                "STALLED PR #9 green, not merged, background shell is not a gate or test",
             ),
-            "STALLED PR #9 green, not merged, HUNG"
-        );
+            ("test", "WORKING shell"),
+        ];
+        for (job, want) in table {
+            assert_eq!(sh("shell 0 0 0 30 1 0 0 9 OPEN PASS 1", job), want, "{job}");
+        }
         assert_eq!(
-            session_bucket(
-                &at("shell 0 0 0 30 1 0 0 9 OPEN PASS 1", &[(17, "ended")]),
-                &r
-            ),
-            "STALLED PR #9 green, not merged, ENDED"
-        );
-        assert_eq!(
-            session_bucket(
-                &at("shell 0 0 0 30 1 0 0 9 OPEN PASS 1", &[(17, "none")]),
-                &r
-            ),
-            "STALLED PR #9 green, not merged, background shell is not a gate or test"
-        );
-        assert_eq!(
-            session_bucket(
-                &at("shell 0 0 0 30 1 0 0 9 OPEN PASS 1", &[(17, "test")]),
-                &r
-            ),
-            "WORKING shell"
-        );
-        assert_eq!(
-            session_bucket(
-                &at(
-                    "shell 0 0 0 30 1 0 0 875 MERGED PASS 1 - 3/3",
-                    &[(17, "test")]
-                ),
-                &r
-            ),
+            sh("shell 0 0 0 30 1 0 0 875 MERGED PASS 1 - 3/3", "test"),
             "DONE PR #875 merged, tree clean, all 3 phases done, background shell still running"
         );
     }
