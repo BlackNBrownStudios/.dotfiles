@@ -566,14 +566,12 @@ item_board_row() { jq -r "select((.row // \"\") != \"\") | $BOARD_ROW_JQ" <<<"$1
 # A failed read fails with runnable's error on stderr: a kick that hid it read every pass as "nothing queued to start" for hours.
 next_items() { runnable "$@"; }
 # pass_queue -- the pass's one checked read of the runnable queue (next_items --points) into NEXT_QUEUED, read again only
-# once the queue changed under it: a start (STARTED moved) or a top-up or promote (each unsets NEXT_QUEUED). rc 1 on a
-# failed read, runnable's error on stderr and NEXT_QUEUED unset, so no caller reads a failed read as an empty queue.
-# Why: each caller read the queue again unchecked, so one failed read held nothing and started nothing in silence (ar-10502).
+# once the queue changed under it: a start, a top-up or a promote each unsets NEXT_QUEUED. rc 1 on a failed read,
+# runnable's error on stderr and NEXT_QUEUED unset, so no caller reads a failed read as an empty queue.
 pass_queue() {
-  local n=${STARTED:-0} q  # mechanism: the pass's start count, unset before its first start
-  [ -n "${NEXT_QUEUED+x}" ] && [ "${NEXT_QUEUED_AT:-}" = "$n" ] && return 0
-  q=$(next_items --points) || { unset NEXT_QUEUED; return 1; }
-  NEXT_QUEUED=$q NEXT_QUEUED_AT=$n
+  [ -z "${NEXT_QUEUED+x}" ] || return 0
+  local q; q=$(next_items --points) || { unset NEXT_QUEUED; return 1; }
+  NEXT_QUEUED=$q
 }
 # queued_items -> the pass's runnable queue (pass_queue), one JSON object a line; rc 1 when it cannot be read.
 queued_items() { pass_queue || return 1; [ -z "$NEXT_QUEUED" ] || printf '%s\n' "$NEXT_QUEUED"; }

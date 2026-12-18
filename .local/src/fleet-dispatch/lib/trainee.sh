@@ -516,8 +516,7 @@ trainee_floor_start() {
   fi
   # A batch that could not be filed or started is logged, never the end of the pass (the queue may be locked).
   case "$rc" in 0 | "$FLOOR_SHUT") ;; *) say "trainee floor: the batch review did not file or start (rc $rc); the trainee slots still fill" ;; esac
-  pass_queue || { trainee_floor_log "the queue's runnable items could not be read"; settle FAILED "trainee floor: the queue's runnable items could not be read"; return 1; }
-  queued=$NEXT_QUEUED
+  pass_queue && queued=$NEXT_QUEUED || { trainee_floor_log "the queue's runnable items could not be read"; settle FAILED "trainee floor: the queue's runnable items could not be read"; return 1; }
   local nb refused; refused=$(scratch_mktemp) || return 1
   for h in "${hs[@]}"; do
     why=$(trainee_pass_why "$h") || { shut+=("$why"); continue; }

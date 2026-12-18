@@ -17,23 +17,23 @@ queue_wrap() {
 }
 list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
 
-@test "pass_queue: one read serves the pass until a start moves STARTED, and a failed read leaves nothing cached" {
+@test "pass_queue: one read serves the pass until a start drops it, and a failed read leaves nothing cached" {
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug fix-menu --priority high --tags requested "Fix the menu" >/dev/null
   queue_wrap 0
-  STARTED=0; unset NEXT_QUEUED
+  unset NEXT_QUEUED
   queued_items >/dev/null
   assert_equal "$(queue_depth)" 1
   assert_equal "$(item_tag_depth requested)" 1
   assert_equal "$(list_calls)" 1
-  # A start moves STARTED: the next reader reads the queue again.
-  STARTED=1
+  # A start drops the read (start_round_one): the next reader reads the queue again.
+  unset NEXT_QUEUED
   assert_equal "$(queue_depth)" 1
   pass_queue
   assert_equal "$(list_calls)" 3
   # A read that fails drops the cache, so no later reader takes the old read or an empty one for the queue.
   queue_wrap 1
-  STARTED=2
+  unset NEXT_QUEUED
   run pass_queue
   assert_failure
   run queued_items
@@ -48,7 +48,7 @@ list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
   run queue_depth
   assert_success
   assert_output 1
-  STARTED=0 TARGET=2 DISPATCH_PREEMPT=1 run preempt_items
+  TARGET=2 DISPATCH_PREEMPT=1 run preempt_items
   assert_success
   assert_output --partial now-one
   queue_wrap 1

@@ -708,10 +708,7 @@ cmd_run() {
   ask_top_up || JUDGE_RC=$ASK_JUDGE_RC JUDGE_WHY=$ASK_JUDGE_WHY; pass_mark asks
   # A full fleet is working, not blocked: NOOP, unless an urgent item or fresh ask may preempt a runner session
   # (preempt_pick); then the pass, past the gate, picks among those (preempt_items) and starts at most one.
-  local urgent=''
-  if [ "$room" -le 0 ]; then
-    pass_queue && urgent=$(preempt_items) || { settle FAILED "the queue's runnable items could not be read, so no urgent item may preempt"; return 1; }
-  fi
+  local urgent=''; [ "$room" -gt 0 ] || { pass_queue && urgent=$(preempt_items); } || { settle FAILED "the queue's runnable items could not be read, so no urgent item may preempt"; return 1; }
   # An urgent item or fresh ask that waits on run units alone, with no runner session to park for it, goes on
   # through the pass: returning there held every red for a day behind three heavy urgent items (11-13).
   # A start, a park, a hold or an error ends the pass here as before.
@@ -741,14 +738,12 @@ cmd_run() {
     local queued='' before=${STARTED:-0} prc
     # The pace target is Claude's: an item that routes to another source with room starts past it.
     if [ "$gap" -le 0 ]; then
-      pass_queue || { settle FAILED "at $full, and the queue's runnable items could not be read"; return 1; }
-      queued=$NEXT_QUEUED
+      pass_queue && queued=$NEXT_QUEUED || { settle FAILED "at $full, and the queue's runnable items could not be read"; return 1; }
       other_source_start "$queued" "pace target: $full"; prc=$?
       case "$prc" in 0 | "$FLOOR_SHUT") ;; *) return "$prc" ;; esac
       [ "${STARTED:-0}" -eq "$before" ] || return 0
     fi
-    full_skip "$queued" "$gap" || { settle FAILED "at $full, and the queue's runnable items could not be read"; return 1; }
-    PROOF_HELD_KEEP=1 settle_board NOOP "at $full, starting nothing"; return 0
+    full_skip "$queued" "$gap" || { settle FAILED "at $full, and the queue's runnable items could not be read"; return 1; }; PROOF_HELD_KEEP=1 settle_board NOOP "at $full, starting nothing"; return 0
   fi
   # The queue comes first; the board tops it up while fewer than DISPATCH_LOW_WATER items are
   # runnable, so the next pass has work before this one runs dry. An item a hold keeps is
@@ -757,9 +752,7 @@ cmd_run() {
   # unity items kept every pass off the board for 7h: the rows filed to fix the hold never started,
   # and 220 rows sat unjudged. Above the low water, a floor still reads the board for its own rows
   # only (low_water_floors).
-  local items rc depth want cgap rgap pgaps lw=$DISPATCH_LOW_WATER only='' wake_loop=''
-  pass_queue || { settle FAILED "the queue's runnable items could not be read"; return 1; }
-  items=$NEXT_QUEUED
+  local items rc depth want cgap rgap pgaps lw=$DISPATCH_LOW_WATER only='' wake_loop=''; pass_queue && items=$NEXT_QUEUED || { settle FAILED "the queue's runnable items could not be read"; return 1; }
   if [ -n "$items" ]; then
     HELD_FALLS_THROUGH=1 wake_loop=1; run_queue "$items" "$room"; rc=$?; HELD_FALLS_THROUGH=0 wake_loop=''; pass_mark "queue (${STARTED:-0} started)"
     if [ -z "$QUEUE_HELD$CHECKOUT_HELD" ]; then
@@ -768,9 +761,7 @@ cmd_run() {
       if [ "$depth" -lt "$lw" ]; then
         say "runnable $depth is under the low water $lw, topping the queue up from the board"
       else
-        { rgap=$(class_gap requested requested) && cgap=$(class_gap cleanup cleanup); } ||
-          { settle FAILED "after its starts, the queue's runnable items could not be read to count the class floors"; return 1; }
-        pgaps=$(project_gaps)
+        { rgap=$(class_gap requested requested) && cgap=$(class_gap cleanup cleanup); } || { settle FAILED "after its starts, the queue's runnable items could not be read to count the class floors"; return 1; }; pgaps=$(project_gaps)
         only=$(low_water_floors "$rgap" "$cgap" "$pgaps"); [ -n "$only" ] || return 0
       fi
     fi
@@ -796,8 +787,7 @@ cmd_run() {
   [ "$room" -gt 0 ] || return 0
   fill_brought "$only" "$FILLED" || return 0
   # Past the gates already: what fill promoted starts now, through the same start as any item.
-  unset NEXT_QUEUED; pass_queue || { settle FAILED "the queue's runnable items could not be read"; return 1; }
-  items=$NEXT_QUEUED
+  unset NEXT_QUEUED; pass_queue && items=$NEXT_QUEUED || { settle FAILED "the queue's runnable items could not be read"; return 1; }
   [ -n "$items" ] || { settle_board NOOP "no row qualifies this pass${FILL_HELD:+; the fill held: $FILL_HELD}${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; }
   wake_loop=1; start_items "$(pass_order "$items")" "$room"
 }

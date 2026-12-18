@@ -564,7 +564,7 @@ start_round_one() {
     [ "${STARTED:-0}" -eq 0 ] || settle WORKED "started ${STARTED} queue item(s), then one launch failed: $START_FAILED_WHY"
     [ "$fails" -lt "$fail_run" ]; return
   fi
-  fails=0 STARTED=$(( ${STARTED:-0} + 1 )) n=$((n + 1))
+  fails=0 STARTED=$(( ${STARTED:-0} + 1 )) n=$((n + 1)); unset NEXT_QUEUED   # the start changed the queue (pass_queue)
   [ -z "${KICK_SERVING:-}" ] || serve_started+=" ${r_slug[i]}"   # round_wait's: the round it serves beside skips these
   if [ "${HUMAN_PASS:-0}" = 1 ]; then
     local plan; plan=$(jq -r '.plan // ""' <<<"$PICKED")
