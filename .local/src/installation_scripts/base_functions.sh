@@ -482,7 +482,7 @@ install_rust() {
 # builds, and what readers outside the installer (home-config's fleet-worker install key) read.
 local_rust_tools() {
     printf '%s\n' agent-panel:.local/src/agent-panel agent-web:.local/src/agent-web hub:.local/src/hub-tui \
-        hub-cases:.local/src/hub-core agent-action:.local/src/hub-core timebox:.local/src/timebox
+        hub-cases:.local/src/hub-core kblab:.local/src/kblab timebox:.local/src/timebox
 }
 
 # Build local Rust tools that live in the dotfiles and symlink them onto PATH.
@@ -748,7 +748,7 @@ install_gitleaks_release() {
 }
 
 # Every local Rust tool, not a subset: a node may hold the fleet lease, and the holder runs them all
-# (agent-action for agentctl's fall-through, hub for hub-needs-page.service's `hub needs --page`; ar-7433).
+# (kblab for the action table's rows, hub for hub-needs-page.service's `hub needs --page`; ar-7433).
 build_fleet_tools() {
     build_local_rust_tools
 }
