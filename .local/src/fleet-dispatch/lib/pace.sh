@@ -283,24 +283,28 @@ outside_mark() {
 
 # active_items -> the active queue items, one JSON object a line (`agent-queue list --json --state active`); rc the
 # read's. Every read of them in fleet-dispatch goes through it. A step that moves no item may keep its one read in a
-# local ACTIVE_SNAP (each agent-queue start is about 50 ms, ar-9956), unset again when that read failed. Otherwise a
-# run pass keeps its read in ACTIVE_SHARE (main), a file so a $( ) step shares it too, under a stamp of the
-# mtimes of the queue dir and its active state dirs taken before the read: every item write is a rename into or out of one
-# of them, so a start, a move or another session's add makes the next read live, and a pass with none lists the
-# queue once (ar-10255; a read is 0.6 to 0.85 s, and one pass listed 3 times). With no stamp it reads live.
+# local ACTIVE_SNAP (each agent-queue start is about 50 ms, ar-9956), unset again when that read failed. Otherwise one
+# command keeps one read in SCRATCH (scratch.sh), as record_read keeps the chain record, keyed by the mtimes of the
+# queue dir and its active state dirs: every item write is a rename into or out of one of them, so a start, a move or
+# another session's add keys a fresh read, and a pass that writes none lists the queue once. A failed read is not
+# kept. With no scratch dir or no stat it reads now. Why: a read is 0.6 to 0.85 s, and on razer one run pass listed
+# it 7 times and one kick 15 (2026-12-18, ar-10255).
 active_items() {
   if [ -n "${ACTIVE_SNAP+x}" ]; then [ -z "$ACTIVE_SNAP" ] || printf '%s\n' "$ACTIVE_SNAP"; return 0; fi
-  local q=${ACTIVE_QDIR:-} stamp kept='' out
-  # The root too: a state dir not made yet (a fresh store has no review/) is no stat, and making it moves the root.
-  [ -z "${ACTIVE_SHARE:-}" ] || stamp=$(stat -c %y "$q" "$q/queued" "$q/running" "$q/review" 2>/dev/null)
-  [ -n "${stamp:-}" ] || { agent-queue list --json --state active 2>/dev/null; return; }
-  stamp=${stamp//$'\n'/ }
-  [ ! -s "$ACTIVE_SHARE" ] || IFS= read -r kept <"$ACTIVE_SHARE"
-  [ "$kept" != "$stamp" ] || { tail -n +2 "$ACTIVE_SHARE"; return 0; }
-  out=$(agent-queue list --json --state active 2>/dev/null) || return
-  { printf '%s\n' "$stamp"; [ -z "$out" ] || printf '%s\n' "$out"; } >"$ACTIVE_SHARE.$BASHPID" &&
-    mv -f "$ACTIVE_SHARE.$BASHPID" "$ACTIVE_SHARE" || rm -f "$ACTIVE_SHARE.$BASHPID"
-  [ -z "$out" ] || printf '%s\n' "$out"
+  local q key f t old rc
+  # Keyed before the read, so a write during it leaves this copy under a key the dirs no longer have. The root
+  # too: a state dir not made yet (a fresh store has no review/) gives no stat, and making it moves the root.
+  [ -n "${SCRATCH:-}" ] && [ -d "$SCRATCH" ] && q=${AGENT_QUEUE_DIR:-$(store_dir queue 2>/dev/null)} &&
+    key=$(stat -c %.9Y "$q" "$q/queued" "$q/running" "$q/review" 2>/dev/null; :) && [ -n "$key" ] ||
+    { agent-queue list --json --state active 2>/dev/null; return; }
+  f=$SCRATCH/active.${key//$'\n'/.}
+  [ ! -e "$f" ] || ! cat "$f" 2>/dev/null || return 0
+  t=$SCRATCH/part.${f##*/}.$BASHPID
+  agent-queue list --json --state active >"$t" 2>/dev/null; rc=$?
+  [ "$rc" = 0 ] || { rm -f "$t"; return "$rc"; }
+  mv -f "$t" "$f" || return 1
+  for old in "$SCRATCH"/active.*; do [ "$old" = "$f" ] || rm -f "$old"; done   # one copy a command, as record_read
+  cat "$f"
 }
 
 # room_sessions <active items> -> "<host>|<server>|<session> <rc>" for each worker session the items name, rc

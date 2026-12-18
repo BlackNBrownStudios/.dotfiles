@@ -222,13 +222,12 @@ load 'run'
 }
 
 
-# A pass lists the active queue once and shares it, re-reading only after an item write (active_items, ar-10255:
-# one pass listed it 3 times, each read 0.6 to 0.85 s).
-@test "active_items: a pass's share answers from one read until an item write, a failed read keeps nothing" {
+# A command lists the active queue once and shares it, re-reading only after an item write (active_items, ar-10255:
+# one run pass listed it 7 times, each read 0.6 to 0.85 s).
+@test "active_items: a command answers from one read until an item write, a failed read keeps nothing" {
   mkdir -p "$AGENT_QUEUE_DIR"/{queued,running,review}
   touch -d '2026-01-01' "$AGENT_QUEUE_DIR"/{queued,running,review}   # so the write below moves the stamp whatever the clock's grain
-  ACTIVE_QDIR=$AGENT_QUEUE_DIR ACTIVE_SHARE=$BATS_TEST_TMPDIR/active
-  : >"$ACTIVE_SHARE"
+  SCRATCH=$BATS_TEST_TMPDIR/scratch; mkdir -p "$SCRATCH"
   agent-queue() { echo read >>"$BATS_TEST_TMPDIR/reads"; [ ! -e "$BATS_TEST_TMPDIR/down" ] || return 1; echo '{"slug":"a"}'; }
   reads() { wc -l <"$BATS_TEST_TMPDIR/reads"; }
   assert_equal "$(active_items)" '{"slug":"a"}'
@@ -244,7 +243,9 @@ load 'run'
   rm "$BATS_TEST_TMPDIR/down"
   assert_equal "$(active_items)" '{"slug":"a"}'
   assert_equal "$(reads)" 4
-  ACTIVE_SHARE=''
+  run ls "$SCRATCH"
+  assert_output --regexp '^active\.[0-9.]+$'   # one copy a command, and no part file left
+  SCRATCH=''
   active_items >/dev/null
   assert_equal "$(reads)" 5
 }
