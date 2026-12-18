@@ -77,6 +77,10 @@ load 'common'
   agent-queue set base open_pr=o/game#4 >/dev/null
   q stacked gm-5
   agent-queue set stacked after=base >/dev/null
+  # An item with a PR waits queued on its pending ask by design (ar-10131): no reap step moves it, so it is no trip.
+  ask=$(agent-ask post --project game --task asked --options 'a=go|b=stop' "which way for asked?")
+  q asked gm-6 "ask:$ask=a+b"
+  agent-queue set asked open_pr=o/game#6 >/dev/null
   cut=$(date +%s)
   run held_queued "$cut"
   assert_success
@@ -84,6 +88,10 @@ load 'common'
   q later gm-2 "at:2099-01-01T09:00"
   run held_queued "$cut"
   assert_output 'later (at:2099-01-01T09:00, queued 2026-11-01T10:00:00Z)'
+  # One whose row can carry the ask is what reap_ask_held returns, so it trips once over the window.
+  agent-queue set asked open_pr= >/dev/null
+  run held_queued "$cut"
+  assert_output --partial "asked (ask:$ask=a+b (pending)"
   starve_marks="$SANDBOX/marks"; : > "$starve_marks"
   run starved_side ''
   assert_failure
