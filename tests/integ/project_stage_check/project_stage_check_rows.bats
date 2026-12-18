@@ -330,7 +330,7 @@ EOF2
   { sed -n '1,/^## Criteria/p' "$REPO_ROOT/.local/src/docs/systems.md"; printf '\n| System | Applies | Criterion | Check | Why |\n| --- | --- | --- | --- | --- |\n'
     for r in 'The deploy doc says how to roll back' 'A secret scan gates' 'The dedicated server image is named'; do
       grep -F "$r" "$REPO_ROOT/.local/src/docs/systems.md"; done; } > "$SYSTEMS_DOC.new" && mv "$SYSTEMS_DOC.new" "$SYSTEMS_DOC"
-  mkdir -p "$REPO/docs/operations" "$REPO/.githooks" "$REPO/scripts/build/games"
+  mkdir -p "$REPO/docs/operations" "$REPO/.githooks" "$REPO/config/games"
   run "$CHECK" shooter --systems
   # NEGATIVE CONTROL: with none of the files, every row fails.
   assert_line --regexp '^FAIL +deploy +The deploy doc says how to roll back'
@@ -343,7 +343,7 @@ EOF2
   # Two words, as a doc usually writes it, pass the same as "rollback".
   printf '## Roll back\n' > "$REPO/docs/operations/deploy.md"
   printf 'gitleaks protect\n' > "$REPO/.githooks/pre-commit"
-  printf '{"image":"x"}\n' > "$REPO/scripts/build/games/shooter.json"
+  printf '{"image":"x"}\n' > "$REPO/config/games/shooter.json"
   run "$CHECK" shooter --systems
   assert_line --regexp '^PASS +deploy +The deploy doc says how to roll back'
   assert_line --regexp '^PASS +security +A secret scan gates'
