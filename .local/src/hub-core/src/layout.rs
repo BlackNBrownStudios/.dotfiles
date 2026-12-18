@@ -404,16 +404,17 @@ pub const TABS: [Tab; 18] = [
     // the `settings` CLI is the one writer). Fleet is one shared table of every key whose
     // `settings_page::inner_of` is `fleet` (`settings_rows::SettingRow`, its section a column and a
     // facet); Bars is the KPI bars the same way; intake's and dispatch's are Flow's link
-    // panels (`gates`, `controls`), and home-config's app flags are Releases' Flags. Switches and
-    // Watches are the live state that has a writer of its own (holds, the pause, the machine mode, a
-    // Sentinel watch's pause: `hub_core::settings_live`), which the page reads and calls.
+    // panels (`gates`, `controls`), and home-config's app flags are Releases' Flags. Switches is
+    // the live state that has a writer of its own (holds, the machine mode:
+    // `hub_core::settings_live`), which the page reads and calls; a Sentinel watch's pause and
+    // quarantine are on Alerts' Watches.
     Tab {
         id: "settings",
         site: "agents",
         group: "Setup",
         title: "Settings",
         question: "What can I change on the fleet, and what is changed from its default?",
-        sections: &["settings", "bars", "switches", "watches"],
+        sections: &["settings", "bars", "switches"],
         inner: &[
             Inner {
                 id: "fleet",
@@ -429,11 +430,6 @@ pub const TABS: [Tab; 18] = [
                 id: "switches",
                 title: "Switches",
                 sections: &["switches"],
-            },
-            Inner {
-                id: "watches",
-                title: "Watches",
-                sections: &["watches"],
             },
         ],
     },
@@ -726,6 +722,10 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     // Fleet's KPI section: the scorecard's bars are targets, not controls, so they have their own
     // inner tab and Fleet reads as its systems (2026-12-08, the human: "seems like giant list").
     ("settings", "settings-kpi", "settings", "bars"),
+    // Settings' Watches inner tab: one Watches table, Alerts', with each watch's pause and
+    // quarantine on its row (2026-12-18, P3 of after-teh-kblab-refafotdc-cached-teacup.md).
+    ("settings", "watches", "alerts", "watches"),
+    ("settings", "settings-watches", "alerts", "watches"),
     // Home's Running list: Flow's one table under the running chip holds every running item,
     // with its session (2026-11-23, p1 of waht-noise-would-you-jolly-cosmos.md).
     ("home", "running", "flow", "state"),
@@ -808,6 +808,8 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("#settings/settings-kinds", "#flow/controls"),
     ("#settings/settings-apps", "#releases/flags"),
     ("#settings/settings-kpi", "#settings/bars"),
+    ("#settings/watches", "#alerts/watches"),
+    ("#settings/settings-watches", "#alerts/watches"),
     ("#settings/set-apps", "#releases/flags"),
     ("#settings/apps", "#releases/flags"),
     ("#home/vitals", "#agents/vitals"),

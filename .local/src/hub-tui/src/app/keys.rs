@@ -101,8 +101,7 @@ impl App {
                 }
                 return true;
             }
-            // The Ladder's Coverage table (`t` moved the keys there) before its read says it is
-            // reading; Esc goes back.
+            // The Ladder's Coverage table (`t` moved the keys there) before its read says it is reading; Esc goes back.
             if self.pv.lfocus && self.pv.cfocus {
                 if let Some(c) = &self.coverage {
                     return self.pv.ckey(&mut self.tv, k, &cards, c, self.page);

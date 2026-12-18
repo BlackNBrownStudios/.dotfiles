@@ -223,15 +223,22 @@ impl AlertsView {
 }
 
 /// WATCHES: the watches needing a look, then the ok ones folded to their count until `w` shows
-/// them, as agent-web folds them.
+/// them, as agent-web folds them. A paused watch reads `paused (was STATE)`, a quarantined one
+/// `STATE/Q` (Settings' Watches until 2026-12-18); both are changed in agent-web's Alerts.
 fn watch_lines(a: &Alerts, ok: bool, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
     let c = &a.counts;
     let mut out = vec![clip_line(
         heading(
             "WATCHES",
             format!(
-                "  {}: {} tripped, {} error, {} ok, {} new",
-                c.watches, c.watches_tripped, c.watches_error, c.watches_ok, c.watches_new
+                "  {}: {} tripped, {} error, {} ok, {} new, {} paused, {} quarantined",
+                c.watches,
+                c.watches_tripped,
+                c.watches_error,
+                c.watches_ok,
+                c.watches_new,
+                c.watches_paused,
+                c.watches_quarantined
             ),
             p,
         ),
@@ -252,10 +259,14 @@ fn watch_lines(a: &Alerts, ok: bool, p: Palette, now: i64, w: usize) -> Vec<Line
         .iter()
         .filter(|x| ok || x.state != "OK")
         .map(|x| {
-            let style = p.hue(x.level);
+            let state = match (x.paused, &x.quarantine) {
+                (true, _) => cell(format!("paused (was {})", x.state), p.warn()),
+                (false, Some(_)) => cell(format!("{}/Q", x.state), p.warn()),
+                (false, None) => cell(x.state.clone(), p.hue(x.level)),
+            };
             vec![
                 x.watch.clone().into(),
-                cell(x.state.clone(), style),
+                state,
                 cell(x.severity.clone(), p.dim()),
                 cell(dash(&x.project), p.dim()),
                 cell(dash(&x.system), p.dim()),

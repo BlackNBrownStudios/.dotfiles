@@ -22,9 +22,7 @@ use hub_core::projects;
 use hub_core::release_lists;
 use hub_core::session_actions::{Runner, System};
 use hub_core::settings::{End, Set};
-use hub_core::settings_live::{
-    self, Live, ModeReq, QuarantineReq, UnquarantineReq, WatchReq, WatchRow,
-};
+use hub_core::settings_live::{self, Live, ModeReq};
 use hub_core::settings_page::{self, Event, Item, Page, ProjectsGroup};
 use hub_core::settings_rows::{setting_rows, DispatchSwitches, IntakeSwitches};
 use hub_core::table::{Keys, Row};
@@ -51,7 +49,7 @@ const PROJECTS_SECS: u64 = 60; // mechanism: a freshness bound on one read, as S
 pub(crate) static PROJECTS: ReadCache<ProjectsGroup, PROJECTS_SECS> =
     ReadCache::new("settings-projects");
 
-/// The live switches (holds, the machine mode, the watches) are files and a CLI no event
+/// The live switches (holds, the machine mode) are files and a CLI no event
 /// follows, so they are read again after this long, and at once after any write made here. The Settings
 /// tab polls at the same pace.
 const LIVE_SECS: u64 = 15;
@@ -75,9 +73,6 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/settings/project", routing::post(set_project))
         .route("/api/settings/live", routing::get(live))
         .route("/api/settings/mode", routing::post(mode))
-        .route("/api/settings/watch", routing::post(watch))
-        .route("/api/settings/quarantine", routing::post(quarantine))
-        .route("/api/settings/unquarantine", routing::post(unquarantine))
         .route("/api/settings/apps", routing::get(apps))
         .route("/api/settings/apps/counts", routing::get(counts))
         .route("/api/settings/apps/set", routing::post(flip))
@@ -97,14 +92,13 @@ pub async fn projects_read() -> Result<Arc<ProjectsGroup>, String> {
 
 /// The view keys' prefixes of the registry, switch and history tables, the same in each page's URL
 /// and here: Settings' Fleet and Bars (settings.js), Flow's intake link (flow-intake.js) and dispatch
-/// link (flow-dispatch.js), Settings' Holds and Watches (settings-live.js) and Recent changes
+/// link (flow-dispatch.js), Settings' Holds (settings-live.js) and Recent changes
 /// (settings.js).
 const FLEET_PRE: &str = "f";
 const BARS_PRE: &str = "k";
 const INTAKE_PRE: &str = "gb";
 const DISPATCH_PRE: &str = "dp";
 const HOLDS_PRE: &str = "h";
-const WATCHES_PRE: &str = "w";
 const RECENT_PRE: &str = "ch";
 
 /// One switch table cut to the view `pre`'s keys ask for and paged at `section`'s size: the rows
@@ -228,7 +222,7 @@ pub async fn live_read() -> Result<Arc<Live>, String> {
     LIVE.get((), off(|| settings_live::read(&System))).await
 }
 
-/// The switches, the holds and the watches each cut to the view the query asks for. `held` names
+/// The switches and the holds cut to the view the query asks for. `held` names
 /// every hold in force whatever the view shows, so a hold's toast says what it replaced and a
 /// standing hold warns the Switches head even when a search hides it.
 fn live_shown(l: &Live, q: &HashMap<String, String>) -> Result<Value, String> {
@@ -240,12 +234,9 @@ fn live_shown(l: &Live, q: &HashMap<String, String>) -> Result<Value, String> {
         .map(|r| json!({ "resource": r.resource, "by": r.by, "until": r.until, "level": r.level }))
         .collect();
     let holds = cut(&l.holds.rows, q, HOLDS_PRE, "settings/holds");
-    let watches = cut::<WatchRow>(&l.watches.rows, q, WATCHES_PRE, "settings/watches");
     v["holds"]["rows"] = holds["rows"].clone();
     v["holds"]["table"] = holds["table"].clone();
     v["holds"]["held"] = held.into();
-    v["watches"]["rows"] = watches["rows"].clone();
-    v["watches"]["table"] = watches["table"].clone();
     Ok(v)
 }
 
@@ -261,21 +252,6 @@ pub async fn live(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Va
 /// Switch the machine mode, or `auto` to give it back to the clock.
 pub async fn mode(Json(b): Json<ModeReq>) -> ApiResult<StatusCode> {
     live_act(move |r| settings_live::mode(r, &b)).await
-}
-
-/// Pause or resume one Sentinel watch.
-pub async fn watch(Json(b): Json<WatchReq>) -> ApiResult<StatusCode> {
-    live_act(move |r| settings_live::watch(r, &b)).await
-}
-
-/// Park a red watch under its owner for a span (`watch-companion-loop quarantine`).
-pub async fn quarantine(Json(b): Json<QuarantineReq>) -> ApiResult<StatusCode> {
-    live_act(move |r| settings_live::quarantine(r, &b)).await
-}
-
-/// End a quarantine early (`watch-companion-loop unquarantine`).
-pub async fn unquarantine(Json(b): Json<UnquarantineReq>) -> ApiResult<StatusCode> {
-    live_act(move |r| settings_live::unquarantine(r, &b)).await
 }
 
 /// A live write; the switches are read afresh whether it worked or not, since a refusal can come from
@@ -378,7 +354,7 @@ pub async fn flip(Json(b): Json<FlagSet>) -> ApiResult<StatusCode> {
 mod tests {
     use super::*;
     use hub_core::display::Shown;
-    use hub_core::settings_live::{HoldRow, WatchRow};
+    use hub_core::settings_live::HoldRow;
     use hub_core::settings_page::ProjectRow;
 
     fn q(pairs: &[(&str, &str)]) -> HashMap<String, String> {
@@ -407,24 +383,14 @@ mod tests {
             level: "ok",
             ..HoldRow::default()
         };
-        let watch = |name: &str, state: &str| WatchRow {
-            watch: name.into(),
-            state: state.into(),
-            system: "fleet".into(),
-            ..WatchRow::default()
-        };
         let mut l = Live::default();
         l.holds.rows = vec![hold("dispatch", "human"), hold("gpu", "agent-3")];
-        l.watches.rows = vec![
-            watch("disk-pressure", "TRIP"),
-            watch("gateway-latency", "OK"),
-        ];
         l
     }
 
     #[test]
-    fn each_live_table_takes_its_own_view_and_held_keeps_every_hold() {
-        let v = live_shown(&live(), &q(&[("hq", "by:agent-3"), ("ws", "red")])).unwrap();
+    fn the_holds_take_their_own_view_and_held_keeps_every_hold() {
+        let v = live_shown(&live(), &q(&[("hq", "by:agent-3")])).unwrap();
         assert_eq!(names(&v["holds"], "resource"), ["gpu"]);
         assert_eq!(v["holds"]["table"]["total"], 2);
         assert_eq!(
@@ -432,8 +398,6 @@ mod tests {
             2,
             "a search must not hide what a hold replaces"
         );
-        assert_eq!(names(&v["watches"], "name"), ["disk-pressure"]);
-        assert_eq!(v["watches"]["table"]["state"], "red");
     }
 
     #[test]

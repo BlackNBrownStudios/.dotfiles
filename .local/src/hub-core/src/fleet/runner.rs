@@ -142,12 +142,31 @@ pub struct Watch {
     /// `EVIDENCE_LINES` lines.
     #[serde(rename = "evidence")]
     pub probe_output: String,
+    /// Paused (`<name>.yaml.paused`, `watch-companion-loop pause`): its state is the one frozen at
+    /// the pause and its hue grey. Only `every_watch` lists the paused.
+    pub paused: bool,
+    /// The quarantine in force on it; only `every_watch` reads them.
+    pub quarantine: Option<Quarantine>,
+}
+
+/// A red its owner has taken on: `<quarantine>/<name>.quarantine`, one line `UNTIL OWNER AT WHY` that
+/// `watch-companion-loop quarantine` writes, in force while UNTIL (epoch) is ahead.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Quarantine {
+    pub until: String,
+    pub owner: String,
+    pub why: Shown,
 }
 
 /// The longest a watch's reason runs on one hover or table cell, in characters.
 pub const REASON_CHARS: usize = 140;
 
 impl Watch {
+    /// A quarantine can be taken on it now: it reads red (TRIP or ERROR) and is not paused.
+    pub fn can_quarantine(&self) -> bool {
+        !self.paused && matches!(self.state.as_str(), "TRIP" | "ERROR")
+    }
+
     /// The hue of a watch: `TRIP` red only at a red severity (`alerts::sev_hue`, urgent), else
     /// amber; `ERROR` (it could not check) amber; `OK` green; anything else (`new`) grey.
     pub fn level_of(state: &str, severity: &str) -> crate::vocab::Level {
@@ -697,17 +716,68 @@ pub(crate) fn field(yaml: &str, key: &str) -> String {
 
 /// Every `<watches>/*.yaml` with its `<state>/<name>.*` files, TRIP and ERROR first, then by name.
 pub fn watches(dir: &Path, state: &Path) -> Result<Vec<Watch>, String> {
+    let mut out = files(dir, state, ".yaml")?;
+    let rank = |w: &Watch| match w.state.as_str() {
+        "TRIP" => 0,
+        "ERROR" => 1,
+        _ => 2,
+    };
+    out.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.watch.cmp(&b.watch)));
+    Ok(out)
+}
+
+/// Every watch, as Alerts' Watches lists them: the live ones as `watches` orders them, each with
+/// the quarantine in force at `now` in `quarantine` (`quarantine_dir`), then the paused by name.
+pub fn every_watch(
+    dir: &Path,
+    state: &Path,
+    quarantine: &Path,
+    now: i64,
+) -> Result<Vec<Watch>, String> {
+    let mut out = watches(dir, state)?;
+    for w in &mut out {
+        w.quarantine = quarantine_of(quarantine, &w.watch, now);
+    }
+    let mut paused = files(dir, state, ".yaml.paused")?;
+    paused.sort_by(|a, b| a.watch.cmp(&b.watch));
+    for w in &mut paused {
+        w.paused = true;
+        w.level = crate::vocab::Level::Neutral;
+    }
+    out.extend(paused);
+    Ok(out)
+}
+
+/// The quarantine on `name` still in force at `now`, or none: a missing or empty file is none (the
+/// loop empties it when the quarantine ends), a past UNTIL is none, and a file that does not parse is
+/// none too, so the watch reads as the loop reads it (fleet-bench's `watch::quarantine_open`).
+fn quarantine_of(dir: &Path, name: &str, now: i64) -> Option<Quarantine> {
+    let text = std::fs::read_to_string(dir.join(format!("{name}.quarantine"))).ok()?;
+    let mut f = text.lines().next()?.splitn(4, ' ');
+    let until: i64 = f.next()?.parse().ok()?;
+    let owner = f.next()?.to_string();
+    let _at = f.next()?;
+    let why = f.next().unwrap_or("").trim();
+    (until > now).then(|| Quarantine {
+        until: crate::settings::at(until),
+        owner,
+        why: Shown::note(why),
+    })
+}
+
+/// Every `<dir>/<name><ext>` watch file with its `<state>/<name>.*` files, unordered.
+fn files(dir: &Path, state: &Path, ext: &str) -> Result<Vec<Watch>, String> {
     let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let read = |n: &str, ext: &str| {
         std::fs::read_to_string(state.join(format!("{n}.{ext}")))
             .map(|s| s.trim().to_string())
             .unwrap_or_default()
     };
-    let mut out: Vec<Watch> = rd
+    let out: Vec<Watch> = rd
         .flatten()
         .filter_map(|e| {
             let p = e.path();
-            let name = p.file_name()?.to_str()?.strip_suffix(".yaml")?.to_string();
+            let name = p.file_name()?.to_str()?.strip_suffix(ext)?.to_string();
             let yaml = std::fs::read_to_string(&p).unwrap_or_default();
             let severity = yaml
                 .lines()
@@ -735,15 +805,10 @@ pub fn watches(dir: &Path, state: &Path) -> Result<Vec<Watch>, String> {
                     .collect::<Vec<_>>()
                     .join("\n"),
                 watch: name,
+                ..Watch::default()
             })
         })
         .collect();
-    let rank = |w: &Watch| match w.state.as_str() {
-        "TRIP" => 0,
-        "ERROR" => 1,
-        _ => 2,
-    };
-    out.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.watch.cmp(&b.watch)));
     Ok(out)
 }
 
@@ -1333,6 +1398,137 @@ mod tests {
             errors(&r)[0].starts_with(&format!("instructions: {}: ", paths.judge_eval)),
             "{:?}",
             r.errors
+        );
+    }
+}
+
+/// `every_watch`: the list Alerts' Watches draws, paused and quarantined included (Settings'
+/// Watches read it until 2026-12-18).
+#[cfg(test)]
+mod every_watch_tests {
+    use super::*;
+
+    const NOW: i64 = 1_800_000_000;
+
+    /// A watches, state and quarantine tree under the system temp dir, removed on drop.
+    struct Tree(PathBuf);
+    impl Drop for Tree {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    impl Tree {
+        fn new(tag: &str) -> Tree {
+            let root = std::env::temp_dir().join(format!(
+                "hub-core-every-watch-{tag}-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            for d in ["watches", "state", "quarantine"] {
+                std::fs::create_dir_all(root.join(d)).unwrap();
+            }
+            Tree(root)
+        }
+        fn put(&self, path: &str, body: &str) {
+            std::fs::write(self.0.join(path), body).unwrap();
+        }
+        fn read(&self) -> Vec<Watch> {
+            let d = |s: &str| self.0.join(s);
+            every_watch(&d("watches"), &d("state"), &d("quarantine"), NOW).unwrap()
+        }
+    }
+
+    #[test]
+    fn the_paused_come_last_keeping_the_state_they_froze_at() {
+        let t = Tree::new("paused");
+        t.put(
+            "watches/b-live.yaml",
+            "name: b-live\nseverity: high\nwhat: checks b\n",
+        );
+        t.put("state/b-live.state", "TRIP\n");
+        t.put("watches/c-calm.yaml", "name: c-calm\n");
+        t.put("state/c-calm.state", "OK\n");
+        t.put(
+            "watches/a-off.yaml.paused",
+            "name: a-off\nseverity: low\nsystem: fleet\nwhat: checks a\n",
+        );
+        t.put("state/a-off.state", "TRIP\n");
+        let w = t.read();
+        let rows: Vec<(&str, &str, bool)> = w
+            .iter()
+            .map(|r| (r.watch.as_str(), r.state.as_str(), r.paused))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("b-live", "TRIP", false),
+                ("c-calm", "OK", false),
+                ("a-off", "TRIP", true)
+            ]
+        );
+        assert_eq!(w[2].system, "fleet");
+        assert_eq!(w[2].what.full(), "checks a");
+        assert_eq!(
+            w[2].level,
+            crate::vocab::Level::Neutral,
+            "a paused watch is grey"
+        );
+        // Only a red, unpaused watch can be quarantined; the live reader lists no paused one.
+        assert_eq!(
+            w.iter().map(Watch::can_quarantine).collect::<Vec<_>>(),
+            [true, false, false]
+        );
+        let d = |s: &str| t.0.join(s);
+        assert_eq!(watches(&d("watches"), &d("state")).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_quarantine_in_force_is_read_from_its_file_and_one_past_its_until_is_not() {
+        let t = Tree::new("quarantine");
+        for n in ["a-red", "b-old", "c-none", "d-bad", "e-ended"] {
+            t.put(&format!("watches/{n}.yaml"), &format!("name: {n}\n"));
+            t.put(&format!("state/{n}.state"), "TRIP\n");
+        }
+        t.put(
+            "quarantine/a-red.quarantine",
+            &format!("{} ar-9 {} waits on the vendor fix\n", NOW + 3600, NOW - 60),
+        );
+        t.put(
+            "quarantine/b-old.quarantine",
+            &format!("{} ar-9 {} was parked\n", NOW - 1, NOW - 90_000),
+        );
+        t.put("quarantine/d-bad.quarantine", "soon nobody\n");
+        // an ended quarantine is an empty file, so a renewal elsewhere never meets a delete in the store
+        t.put("quarantine/e-ended.quarantine", "");
+        // the machine-local state dir is not where a quarantine lives: a copy left there is not read
+        t.put(
+            "state/c-none.quarantine",
+            &format!("{} ar-9 {} a stale local copy\n", NOW + 3600, NOW - 60),
+        );
+        let w = t.read();
+        let got: Vec<(&str, Option<&str>)> = w
+            .iter()
+            .map(|r| {
+                (
+                    r.watch.as_str(),
+                    r.quarantine.as_ref().map(|q| q.owner.as_str()),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("a-red", Some("ar-9")),
+                ("b-old", None),
+                ("c-none", None),
+                ("d-bad", None),
+                ("e-ended", None)
+            ]
+        );
+        assert_eq!(
+            w[0].quarantine.as_ref().unwrap().why.full(),
+            "waits on the vendor fix"
         );
     }
 }

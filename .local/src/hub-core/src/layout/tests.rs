@@ -538,13 +538,7 @@ fn the_board_is_projects_all_rows_and_its_old_name_lands_there() {
     let titles: Vec<&str> = projects.inner.iter().map(|i| i.title).collect();
     assert_eq!(
         titles,
-        [
-            "Projects",
-            "Board",
-            "Sprints",
-            "Deliverables",
-            "Ladder"
-        ]
+        ["Projects", "Board", "Sprints", "Deliverables", "Ladder"]
     );
     // Coverage was its own inner tab until 2026-12-18; its old links open the Ladder.
     assert_eq!(at(Some("coverage")), Some("ladder"));
@@ -783,7 +777,7 @@ fn intakes_gates_are_flows_and_settings_has_no_intake() {
 fn dispatchs_controls_are_flows_and_settings_has_no_projects() {
     let set = resolve("settings").unwrap();
     let ids: Vec<&str> = set.inner.iter().map(|i| i.id).collect();
-    assert_eq!(ids, ["fleet", "bars", "switches", "watches"]);
+    assert_eq!(ids, ["fleet", "bars", "switches"]);
     assert!(
         !set.sections.contains(&"set-projects"),
         "{:?}",
@@ -812,6 +806,22 @@ fn dispatchs_controls_are_flows_and_settings_has_no_projects() {
     // the control: Fleet's other groups stay on Settings
     assert_eq!(moved("settings", "settings-pace"), None);
     assert_eq!(moved("settings", "settings-ci"), None);
+}
+
+#[test]
+fn watches_have_one_table_alerts_and_settings_has_none() {
+    let set = resolve("settings").unwrap();
+    assert!(!set.sections.contains(&"watches"));
+    assert!(set.inner.iter().all(|i| i.id != "watches"));
+    for old in ["watches", "settings-watches"] {
+        assert_eq!(
+            moved("settings", old).map(|(t, s)| (t.id, s)),
+            Some(("alerts", "watches")),
+            "{old}"
+        );
+    }
+    // the control: Settings' Switches stays
+    assert_eq!(moved("settings", "switches"), None);
 }
 
 #[test]

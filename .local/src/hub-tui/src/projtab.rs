@@ -1194,7 +1194,11 @@ pub fn page(
     } else if pv.lfocus {
         let (mut l, lat) = crate::laddertab::page(ladder, pv, p, w);
         let (mut c, cat) = crate::coveragetab::page(cov, pv, p, w);
-        let at = if pv.cfocus { cat.map(|a| a + l.len()) } else { lat };
+        let at = if pv.cfocus {
+            cat.map(|a| a + l.len())
+        } else {
+            lat
+        };
         l.append(&mut c);
         (l, at)
     } else if pv.dfocus {

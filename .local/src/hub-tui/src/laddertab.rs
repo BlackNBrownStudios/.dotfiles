@@ -1,8 +1,9 @@
 //! Projects' Ladder inner tab (stages.md at a glance), built by `hub_core::stages` with the same
 //! rows and words as agent-web's: the Gate, Filer and Kinds lines, Projects by stage (each staged
 //! project against its target stage, failing first) and the Requirements of every stage, then
-//! Coverage (coveragetab.rs) under them. `t` moves the keys from table to table, which take the shared table keys; Enter on a project opens
-//! its Stage page, Esc clears the view and then goes back to the list. This file reads nothing.
+//! Coverage (coveragetab.rs) under them. `t` moves the keys from table to table, which take the
+//! shared table keys; Enter on a project opens its Stage page, Esc clears the view and then goes
+//! back to the list. This file reads nothing.
 
 use hub_core::reading::NOT_READ;
 use hub_core::stages::{Ladder, Project, Requirement};
@@ -25,9 +26,9 @@ const PHEADER: [&str; 7] = [
 ];
 const RHEADER: [&str; 5] = ["STAGE", "APPLIES", "REQUIREMENT", "CHECK", "BY"];
 
-/// The keys of the Ladder: `t` moves them to the next table (Coverage's are `ckey`), the shared table keys and moves
-/// go to the one that has them, Enter opens a project's Stage page, Esc clears the view and then
-/// goes back to the list. False for a key it does not take.
+/// The keys of the Ladder: `t` moves them to the next table (Coverage's are `ckey`), the shared
+/// table keys and moves go to the one that has them, Enter opens a project's Stage page, Esc
+/// clears the view and then goes back to the list. False for a key it does not take.
 impl ProjView {
     pub fn lkey(
         &mut self,
@@ -81,6 +82,10 @@ pub(crate) fn tone(l: Level, p: Palette) -> Style {
     }
 }
 
+const TITLE: &str = "Projects by stage";
+/// The head's words before the first read; the blank under it keeps Coverage a table below.
+const READING: &str = "  reading the nightly stage pass";
+
 /// The Ladder: Projects by stage's head, its three lines and the doc, its table, then the
 /// Requirements; and the line the selected row is on.
 pub fn page(
@@ -90,25 +95,15 @@ pub fn page(
     w: usize,
 ) -> (Vec<Line<'static>>, Option<usize>) {
     let Some(l) = l else {
-        return (
-            vec![head(
-                "Projects by stage",
-                "  reading the nightly stage pass",
-                p,
-                w,
-            ), Line::raw("")],
-            None,
-        );
+        return (vec![head(TITLE, READING, p, w), Line::raw("")], None);
     };
-    let hint = if pv.lreqs {
-        "  t coverage"
-    } else if pv.cfocus {
-        "  t projects"
-    } else {
-        "  Enter opens its Stage page, t requirements"
+    let hint = match (pv.lreqs, pv.cfocus) {
+        (true, _) => "  t coverage",
+        (_, true) => "  t projects",
+        _ => "  Enter opens its Stage page, t requirements",
     };
     let mut out = vec![head(
-        "Projects by stage",
+        TITLE,
         &format!(
             "  {}{hint}",
             count(pv.lv.view.apply(&l.projects).len(), l.projects.len())
@@ -435,7 +430,10 @@ mod tests {
         );
         // From Requirements `t` hands the keys to Coverage, whose `t` (`ckey`) hands them back.
         assert!(pv.lkey(&mut tv, KeyEvent::from(KeyCode::Char('t')), &cards, &l, 10));
-        assert!(pv.cfocus && !pv.lreqs, "Requirements hands the keys to Coverage");
+        assert!(
+            pv.cfocus && !pv.lreqs,
+            "Requirements hands the keys to Coverage"
+        );
         pv.cfocus = false;
         assert!(pv.lkey(&mut tv, KeyEvent::from(KeyCode::Enter), &cards, &l, 10));
         assert!(!pv.lfocus, "Enter leaves the Ladder for the project");

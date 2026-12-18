@@ -619,7 +619,10 @@ pub(crate) mod tests {
         }];
         assert!(pv.ckey(&mut tv, KeyEvent::from(KeyCode::Char('j')), &cards, &c, 10));
         assert!(pv.ckey(&mut tv, KeyEvent::from(KeyCode::Enter), &cards, &c, 10));
-        assert!(!pv.cfocus && !pv.lfocus, "Enter leaves the Ladder for the product");
+        assert!(
+            !pv.cfocus && !pv.lfocus,
+            "Enter leaves the Ladder for the product"
+        );
         assert_eq!(tv.project, Some(("bnb".into(), "demo".into())));
         assert_eq!(
             (pv.inner, pv.tabs.clone()),

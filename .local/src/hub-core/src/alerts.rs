@@ -3,7 +3,7 @@
 //!
 //! - `infra::gather` (the caller's, already cached): the health chips, `cc:red_now` and the
 //!   machinery's own reds (down runners, stuck runs, the exporter and GitHub);
-//! - `fleet::runner::watches`: every Sentinel watch and its state files;
+//! - `fleet::runner::every_watch`: every Sentinel watch, its state files, pause and quarantine;
 //! - `reds::read` (`fleet-bench reds --json`, the caller's, cached): the fix item queued for
 //!   each red;
 //! - the agent-notify ledger (`actions::parse_notify`): the pages the alert senders wrote;
@@ -222,14 +222,27 @@ impl Row for Alert {
     }
 }
 
-/// Watches, the Alerts tab's table of every one. The reader's order (tripped and failing first)
-/// is the default; the state tiles split it, so no fold hides the ok ones.
+/// Watches, the Alerts tab's table of every one, the paused too (Settings' Watches until
+/// 2026-12-18). The reader's order (live worst first, then the paused) is the default; the state
+/// tiles split it, so no fold hides the ok ones. A paused watch keeps the state it froze at but is
+/// under `paused` only, so `trip` counts what still fires.
 impl Row for Watch {
     const COLUMNS: &'static [&'static str] = &[
-        "name", "state", "severity", "project", "system", "since", "lastrun", "place",
+        "name",
+        "state",
+        "severity",
+        "project",
+        "system",
+        "since",
+        "lastrun",
+        "place",
+        "quarantine",
     ];
-    // Each a word `vocab::tone` hues: trip and error red, ok green, new plain.
-    const STATES: &'static [&'static str] = &["all", "trip", "error", "new", "ok"];
+    // trip and error red, ok green, new plain (`vocab::tone`); paused and quarantined warn.
+    const STATES: &'static [&'static str] =
+        &["all", "trip", "error", "new", "ok", "quarantined", "paused"];
+    const TONES: &'static [(&'static str, Tone)] =
+        &[("quarantined", Tone::Warn), ("paused", Tone::Warn)];
     const FACETS: &'static [&'static str] = &["severity", "project", "system"];
     const LEAD: &'static str = "name";
     const GLANCE: &'static [&'static str] = &["state", "since"];
@@ -249,13 +262,21 @@ impl Row for Watch {
             "since" => num(self.since),
             "lastrun" => num(self.lastrun),
             "place" => text(self.place.full()),
+            "quarantine" => self
+                .quarantine
+                .as_ref()
+                .map_or(Val::None, |q| text(&q.until)),
             _ => Val::None,
         }
     }
 
-    /// The state file says TRIP, OK, ERROR, or `new`; a chip is its word.
+    /// The state file says TRIP, OK, ERROR, or `new`; a chip is its word, for a live watch.
     fn in_state(&self, state: &str) -> bool {
-        self.state.eq_ignore_ascii_case(state)
+        match state {
+            "paused" => self.paused,
+            "quarantined" => self.quarantine.is_some(),
+            s => !self.paused && self.state.eq_ignore_ascii_case(s),
+        }
     }
 
     fn rank(&self, col: &str) -> Val {
@@ -273,6 +294,8 @@ impl Row for Watch {
             self.place.full(),
             &self.severity,
             self.what.full(),
+            self.quarantine.as_ref().map_or("", |q| q.owner.as_str()),
+            self.quarantine.as_ref().map_or("", |q| q.why.full()),
         ]
         .join("\n")
         .to_lowercase()
@@ -312,6 +335,9 @@ pub struct Counts {
     pub watches_error: usize,
     pub watches_ok: usize,
     pub watches_new: usize,
+    /// Paused watches (their state counts in none of the four above) and quarantined ones.
+    pub watches_paused: usize,
+    pub watches_quarantined: usize,
     /// Alertmanager's rows, one a rule, and the alerts under them, one a place a rule fires in.
     pub alertmanager: usize,
     pub alertmanager_alerts: usize,
@@ -335,7 +361,8 @@ pub struct Alerts {
     pub fixes: Reds,
     /// The alert senders' pages of the last `DAYS`, newest first, the first `FOLD_ROWS`.
     pub history: Vec<Action>,
-    /// Every watch, tripped and errors first.
+    /// Every watch (`runner::every_watch`), tripped and errors first, the paused last, each with
+    /// its pause and quarantine: Settings' Watches until 2026-12-18.
     pub watches: Vec<Watch>,
     pub counts: Counts,
     /// The count each inner tab's label carries (`layout`'s Alerts strip), from `counts`: every
@@ -935,7 +962,8 @@ fn add_holds(
 
 /// The counts of the firing rows, the fixes and the watches; the history's are the caller's.
 fn counted(firing: &[Alert], fixes: Option<&Reds>, watches: &[Watch]) -> Counts {
-    let n = |s: &str| watches.iter().filter(|w| w.state == s).count();
+    // A paused watch's state is the one it froze at, so it counts as paused only.
+    let n = |s: &str| watches.iter().filter(|w| !w.paused && w.state == s).count();
     let am = || firing.iter().filter(|a| a.in_state(ALERTMANAGER));
     Counts {
         firing: firing.len(),
@@ -947,10 +975,12 @@ fn counted(firing: &[Alert], fixes: Option<&Reds>, watches: &[Watch]) -> Counts 
         fixes_open: fixes.map_or(0, |r| r.open.len()),
         fixes_settled: fixes.map_or(0, |r| r.settled.len()),
         watches: watches.len(),
-        watches_tripped: runner::tripped(watches),
+        watches_tripped: n("TRIP"),
         watches_error: n("ERROR"),
         watches_ok: n("OK"),
         watches_new: n("new"),
+        watches_paused: watches.iter().filter(|w| w.paused).count(),
+        watches_quarantined: watches.iter().filter(|w| w.quarantine.is_some()).count(),
         alertmanager: am().count(),
         alertmanager_alerts: am().map(|a| a.pages.len()).sum(),
         ..Default::default()
@@ -981,7 +1011,7 @@ pub fn join(
     let open = fixes.as_ref().map(|r| r.open.as_slice());
 
     let mut firing: Vec<Alert> = vec![];
-    for w in watches.iter().flatten() {
+    for w in watches.iter().flatten().filter(|w| !w.paused) {
         let error = match w.state.as_str() {
             "TRIP" => false,
             "ERROR" => true,
@@ -1116,7 +1146,9 @@ fn strip(c: &Counts) -> BTreeMap<&'static str, usize> {
 /// cheap and a trip must show on the push that announced it.
 pub fn read(infra: &Infra, fixes: Result<Reds, String>, now: i64) -> Alerts {
     let (dir, state) = watch_dirs();
-    let watches = runner::watches(&dir, &state);
+    let home = std::env::var("HOME").unwrap_or_default();
+    let quarantine = runner::quarantine_dir(&home, |k| std::env::var(k).unwrap_or_default());
+    let watches = runner::every_watch(&dir, &state, &quarantine, now);
     let notify = crate::jobs::read_or_empty(&actions::Paths::from_env().notify_log);
     join(
         infra,

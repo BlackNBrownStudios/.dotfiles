@@ -613,7 +613,10 @@ fn left_right_walk_the_list_all_rows_deliverables_coverage_and_ladder_and_board_
     // Coverage is the Ladder's last table, so showing the Ladder reads it
     a.handle(arrow(KeyCode::Right));
     assert_eq!(on(&a), Some("ladder"));
-    assert!(a.coverage_read.busy, "showing the Ladder did not read Coverage");
+    assert!(
+        a.coverage_read.busy,
+        "showing the Ladder did not read Coverage"
+    );
     assert!(screen(&mut a, 140, 60).contains("Coverage  reading the department stores"));
     a.handle(arrow(KeyCode::Left));
     a.handle(arrow(KeyCode::Right));
