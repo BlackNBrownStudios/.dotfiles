@@ -65,7 +65,7 @@ tags() { grep -oE "$TAG_LIST" | grep -oE 'ar-[0-9]+|#[0-9]+' || true; }
 
 # cases <file> <from> <to>: "<raw><TAB><name>" for each @test block of <to>'s <file> that the diff from <from> touches. A hunk that
 # only deletes lines touches the block it deleted from. When no block is touched but an added or changed
-# line sits outside every block (a setup or helper change), every block counts; a diff that only deletes
+# line other than a blank one sits outside every block (a setup or helper change), every block counts; a diff that only deletes
 # outside blocks, changes only comments there (a `# shard-seconds:` declaration), or changes only the
 # mode, counts none. A `# bats ...` directive is not a comment: it changes which cases run. Why: a
 # declaration edit counted every case of four heavy files, about 3,100 s on one pool pod, cut at the
@@ -82,7 +82,7 @@ cases() {
       raw = name
       if (q == "\"") gsub(/\\"/, "\"", name)
       start = FNR; hit = 0; open = 1; one = /\}[ \t]*$/; all[++n] = raw "\t" name }
-    !open && (FNR in ch) && (!/^[ \t]*#/ || /^[ \t]*#[ \t]*bats[ \t]/) { outside = 1 }
+    !open && (FNR in ch) && !/^[ \t]*$/ && (!/^[ \t]*#/ || /^[ \t]*#[ \t]*bats[ \t]/) { outside = 1 }
     open && (how == "every" || (FNR in ch) || ((FNR - 1) in del && FNR > start)) { hit = 1 }
     open && (/^\}/ || (one && FNR == start)) { open = 0; if (hit && how != "probe") { print all[n]; any = 1 } }
     END { if (how == "probe") exit !outside; if (!any && outside) for (i = 1; i <= n; i++) print all[i] }' \
