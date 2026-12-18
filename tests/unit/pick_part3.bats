@@ -156,7 +156,8 @@ load 'pick'
   local fix="$BATS_TEST_TMPDIR/repo" src
   mkdir -p "$fix/tests/unit" "$fix/tests/fixtures" "$fix/.local/lib" "$fix/.local/src/c/src"
   cp "$SUBJECT" "$fix/tests/pick.sh"
-  cp "$BATS_TEST_DIRNAME/../../.local/lib/test-pick.sh" "$BATS_TEST_DIRNAME/../../.local/lib/uncomment.sh" "$fix/.local/lib/"
+  # crate-links.sh too: a .rs change reaches fronts, which sources it (no .local/bin link, no front).
+  cp "$BATS_TEST_DIRNAME/../../.local/lib/"{test-pick,uncomment,crate-links}.sh "$fix/.local/lib/"
   : >"$fix/tests/broad.txt"
   printf '.local/src/c tests/fixtures/listed.txt\n' >"$fix/tests/rust-inputs.txt"
   printf '@test "a" {\n  run nothing\n}\n' | tee "$fix/tests/unit/a.bats" >"$fix/tests/unit/pick_part3.bats"
