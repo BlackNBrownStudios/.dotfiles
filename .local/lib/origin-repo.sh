@@ -10,7 +10,7 @@
 # one with its bot token (so_forgejo_git_env: wt, agentctl-wave-roll), both at once for one command
 # (host_creds: wt, dotfiles-autopull), and the remote a
 # checkout lands on, so_forge_remote (agent-land, project-map, fleet-dispatch, project-stage-check).
-# The forge rules (forge_*, so_forgejo_hosts, so_forgejo_remote, so_forge_remote) are one-line calls of
+# The forge rules (forge_*, so_forgejo_hosts, so_forge_remote) are one-line calls of
 # fleet-forge (fleet_forge), found beside this file, so they answer only where it is sourced from disk,
 # never from text sent to a worker.
 # And the one rule for where a moved GitHub repo lives now, repo_moved (fleet-bench, session-outcomes).
@@ -196,10 +196,6 @@ forge_canonical() { fleet_forge canonical "$1"; }
 # SO_FORGEJO_HOSTS when set (even empty), else the private nightly-measure runner conf's. A host
 # comes from transcript text, so one not listed is never called.
 so_forgejo_hosts() { fleet_forge hosts; }
-
-# so_forgejo_remote CHECKOUT [REMOTE...] - "<remote> HOST/OWNER/REPO" of the first REMOTE (default:
-# each of the checkout's remotes) whose URL is on a host so_forgejo_hosts lists; rc 1 when none is.
-so_forgejo_remote() { fleet_forge forgejo-remote "$@"; }
 
 # so_forge_remote CHECKOUT - the forge CHECKOUT lands on, the one rule agent-land and `project-map
 # forges` share: "<remote> HOST/OWNER/REPO" when it is Forgejo (its checkout commits the mirror

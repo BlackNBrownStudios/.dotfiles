@@ -5,8 +5,8 @@
 //! keeps one-line wrappers under the old names, which collect calls per row.
 
 use super::facts::{lines, values};
-use super::handed::digits;
 use super::{git, health};
+use crate::ere::digits;
 use crate::json::{self, Value};
 use crate::plans;
 use std::collections::BTreeSet;
