@@ -389,7 +389,7 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
     } else {
         Pick::new(&q, false)?
     };
-    project_tasks::file(ctx.prof, ctx.log, ctx.name, &pick, &how, Lane::Human)
+    project_tasks::file(ctx.prof, ctx.log, ctx.name, &pick, &how)
 }
 
 /// `notes ptask <name> edit`: rewrite a row's text, or its brief.

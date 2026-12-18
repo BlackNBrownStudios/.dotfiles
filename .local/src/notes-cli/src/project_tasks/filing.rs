@@ -922,7 +922,6 @@ pub(crate) fn file(
     name: &str,
     pick: &Pick,
     how: &Filing,
-    lane: Lane,
 ) -> Result<i32> {
     file_via(
         p,
@@ -930,7 +929,6 @@ pub(crate) fn file(
         name,
         pick,
         how,
-        lane,
         FilePass::Fresh(crate::standing::SYSTEMS_BIN),
     )
 }
@@ -961,7 +959,6 @@ pub(super) fn file_via(
     name: &str,
     pick: &Pick,
     how: &Filing,
-    lane: Lane,
     pass: FilePass,
 ) -> Result<i32> {
     let Some((src, content)) = sheet_and_content(p, name)? else {
@@ -985,9 +982,7 @@ pub(super) fn file_via(
         (Some(id), _) => join_row(&dest.base, &dest.path, id, &details)?,
         (None, Some(spec)) => match build_rows(p, log, &dest, &line, how, spec, &pass)? {
             Step::Ready { new_dest, written } => (new_dest, written),
-            Step::Relink(rows) => {
-                return file_via(p, log, name, pick, how, lane, FilePass::Linked(rows))
-            }
+            Step::Relink(rows) => return file_via(p, log, name, pick, how, FilePass::Linked(rows)),
             Step::Gated(why) => {
                 eprintln!("{why}");
                 return Ok(crate::gate::EXIT_GATED);

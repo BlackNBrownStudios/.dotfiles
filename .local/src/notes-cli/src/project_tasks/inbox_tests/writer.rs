@@ -683,7 +683,7 @@ fn triage_files_a_carried_origin_plan_line_with_the_origin_on_its_event_never_on
     ] {
         let pick = Pick::new(pick, false).unwrap();
         assert_eq!(
-            file(&v.p, &v.log, "scratch", &pick, &rows(&[row]), Lane::Human).unwrap(),
+            file(&v.p, &v.log, "scratch", &pick, &rows(&[row])).unwrap(),
             0
         );
     }

@@ -144,18 +144,10 @@ fn an_untyped_filing_and_a_dup_of_no_row_write_nothing() {
     );
     let before = v.read();
     let pick = Pick::new("gun", false).unwrap();
-    assert!(file(
-        &v.p,
-        &v.log,
-        "scratch",
-        &pick,
-        &rows(&["gun sound"]),
-        Lane::Human
-    )
-    .is_err());
+    assert!(file(&v.p, &v.log, "scratch", &pick, &rows(&["gun sound"])).is_err());
     // a retired priority, and no --as on a line that is not typed yet
     for bad in [&["fix(audio): gun sound #medium"][..], &[]] {
-        assert!(file(&v.p, &v.log, "scratch", &pick, &rows(bad), Lane::Human).is_err());
+        assert!(file(&v.p, &v.log, "scratch", &pick, &rows(bad)).is_err());
     }
     let dup = |id: &str| Filing {
         project: None,
@@ -164,10 +156,10 @@ fn an_untyped_filing_and_a_dup_of_no_row_write_nothing() {
         why: None,
         how: How::Dup(id.into()),
     };
-    assert!(file(&v.p, &v.log, "scratch", &pick, &dup("sc-9"), Lane::Human).is_err());
+    assert!(file(&v.p, &v.log, "scratch", &pick, &dup("sc-9")).is_err());
     assert_eq!(v.read(), before);
 
-    file(&v.p, &v.log, "scratch", &pick, &dup("sc-4"), Lane::Human).unwrap();
+    file(&v.p, &v.log, "scratch", &pick, &dup("sc-4")).unwrap();
     let s = v.read();
     assert!(
         s.contains("- [ ] fix(ui): menu <!-- id:sc-4 -->\n  was: the gun sound is off\n"),
@@ -196,7 +188,6 @@ fn a_filed_row_that_twins_an_open_row_joins_it_and_files_nothing() {
         "scratch",
         &pick,
         &rows(&["fix(audio): gun sound plays late on the second shot #low"]),
-        Lane::Human,
     )
     .unwrap();
     assert_eq!(rc, 0);
@@ -225,7 +216,6 @@ fn a_filed_row_that_twins_an_open_row_joins_it_and_files_nothing() {
         "scratch",
         &pick,
         &rows(&["feat(ui): a pause menu with resume and quit #low"]),
-        Lane::Human,
     )
     .unwrap();
     assert_eq!(open_rows(&v.read()), 2, "{}", v.read());
@@ -336,7 +326,7 @@ fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
     let pick = Pick::new("gun sound", false).unwrap();
     let mut how = briefed_rows(&["fix(audio): d #size/s", "fix(audio): e #size/s"]);
     how.want = Some("outbox");
-    file(&v.p, &v.log, "scratch", &pick, &how, Lane::Human).unwrap();
+    file(&v.p, &v.log, "scratch", &pick, &how).unwrap();
     let s = agent();
     for w in ["audio): d", "audio): e"] {
         assert!(
@@ -356,18 +346,10 @@ fn an_agent_tag_files_a_row_owned_by_the_agent_without_the_tag() {
         "",
     );
     let pick = Pick::new("old cache", false).unwrap();
-    file(
-        &v.p,
-        &v.log,
-        "scratch",
-        &pick,
-        &briefed_rows(&[]),
-        Lane::Human,
-    )
-    .unwrap();
+    file(&v.p, &v.log, "scratch", &pick, &briefed_rows(&[])).unwrap();
     let pick = Pick::new("ci is slow", false).unwrap();
     let as_rows = briefed_rows(&["perf(ci): the mac runs are slow #agent #size/s"]);
-    file(&v.p, &v.log, "scratch", &pick, &as_rows, Lane::Human).unwrap();
+    file(&v.p, &v.log, "scratch", &pick, &as_rows).unwrap();
     let agent = v.read();
     let inbox = agent.split("## Tasks").next().unwrap();
     assert!(
@@ -404,7 +386,7 @@ fn a_typed_line_with_no_as_is_filed_as_written() {
         "",
     );
     let pick = Pick::new("old cache", false).unwrap();
-    file(&v.p, &v.log, "scratch", &pick, &rows(&[]), Lane::Human).unwrap();
+    file(&v.p, &v.log, "scratch", &pick, &rows(&[])).unwrap();
     let s = v.read();
     let (inbox, tasks) = s.split_once("## Tasks").unwrap();
     assert!(!inbox.contains("old cache"), "{s}");
