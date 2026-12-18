@@ -1,4 +1,4 @@
-//! fleet-sessions' leaves: the agent browsers a tick closes, the git facts a pass caches per
+//! fleet-sessions' leaves: the bucket a row reads from its facts (bucket), the agent browsers a tick closes, the git facts a pass caches per
 //! checkout (slug, forge remote, default base, fetch), the PR-queue reads over the files a pass
 //! writes beside its PR cache, the shepherd ledger and session labels (mark, escalate, label), and
 //! the fact reads that call nothing back (the pending asks, heavy, restored and parked panes, the
@@ -7,6 +7,7 @@
 //! until the passes that call them are ported.
 
 pub mod browsers;
+pub mod bucket;
 pub mod cli;
 pub mod facts;
 pub mod git;
