@@ -464,18 +464,20 @@ echo game-agent-1'
 
 # 2026-12-12: hc-1553, "Run kubectl on the workstation", was a hand-filed row with no #needs/cluster; promoted, it
 # started on hp-victus, which has no cluster login, as the word match needed kubectl --context (ar-9392).
-@test "promote: a #needs/cluster row and a row with a bare kubectl both need the cluster login, and neither may start on a worker" {
+@test "promote: a #needs/cluster row and a row with a bare kubectl or rbw get all need the cluster login, and neither may start on a worker" {
   project app beta "$SANDBOX/repos/app"
   row app agent 'login one' '- [ ] login one #needs/cluster <!-- id:gm-7 -->'
   row app agent 'Run kubectl on the workstation' '- [ ] Run kubectl on the workstation <!-- id:gm-8 -->'
   row app agent 'plain one' '- [ ] plain one <!-- id:gm-9 -->'
-  for k in 7 8 9; do
+  # ucp-4655 (2026-12-18): a task that runs rbw started on razer-laptop, which has no rbw.
+  row app agent 'Set the secret' '- [ ] Set the secret: rbw get github/x | gh secret set X <!-- id:gm-10 -->'
+  for k in 7 8 9 10; do
     run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", owner: "agent", key: $k}')" "" task
     assert_success
   done
   assert_equal "$(qfield "$(qitem queued gm-7)" tags)" needs:cluster
   local it
-  for k in 7 8; do
+  for k in 7 8 10; do
     it=$(agent-queue list --json --state queued | jq -c --arg s "gm-$k" 'select(.slug == $s)')
     [ -n "$it" ] || fail "gm-$k was not queued"
     cluster_login_item "$it" || fail "gm-$k does not read as needing the cluster login: $it"
