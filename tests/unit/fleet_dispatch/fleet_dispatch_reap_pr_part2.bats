@@ -22,7 +22,7 @@ load 'fleet_dispatch_reap_pr'
   ask=$(agent-ask show "$id")
   grep -qx 'status: pending' <<<"$ask" || fail "ask $id is not pending: $ask"
   grep -qx 'blocker: fleet-dispatch/game:cause-ab12cd34' <<<"$ask" || fail "ask $id is not keyed by the cause: $ask"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "waiting|$h1 fix"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "queued|$h1 fix"
   # asked once: the stamp holds, so the next pass posts nothing more
   run cmd_reap
   refute_output --partial 'asked about queue item fix-crash'
@@ -44,7 +44,7 @@ load 'fleet_dispatch_reap_pr'
 
 
 # ar-4229 (2026-11-23): its green PR got a lander while ask yaEAMh, which an earlier run of it posted with no --task, held the merge.
-@test "reap: a green parked PR whose run posted an untagged ask gets no lander: the item waits in waiting/ behind that ask (ar-4892, ar-7309)" {
+@test "reap: a green parked PR whose run posted an untagged ask gets no lander: the item waits queued on that ask (ar-4892, ar-7309, ar-10131)" {
   local h1=1111111111111111111111111111111111111111 it id x
   pr_item OPEN
   agent-queue claim fix-crash --sid run-2 >/dev/null
@@ -71,7 +71,7 @@ load 'fleet_dispatch_reap_pr'
   fix_ended "$h1" PASS
   run cmd_reap
   assert_success
-  assert_output --partial "queue item fix-crash waiting on ask $id"
+  assert_output --partial "queue item fix-crash queued on ask $id"
   refute_output --partial 'land queue item fix-crash'
 }
 
@@ -85,10 +85,13 @@ load 'fleet_dispatch_reap_pr'
   for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; done
   assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h1:0:12} after 2 fix-ci tries"
   id=$(agent-queue show fix-crash --json | jq -r .ask)
-  fix_ended "$h1" PASS
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .tags] | join("|")')" "queued|ask:$id=retry+close"
+  # held queued on the ask, its head going green starts nothing: no run, no lander (ar-10131)
+  printf 'OPEN - %s PASS\n' "$h1" > "$NOTES_FIXTURE/pr.state"
   run cmd_reap
-  assert_output --partial "queue item fix-crash waiting on ask $id"
   refute_output --partial 'land queue item fix-crash'
+  run agent-queue next
+  assert_failure
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
   # the answered run ended with the PR open and green: the lander's count is its own
@@ -102,7 +105,7 @@ load 'fleet_dispatch_reap_pr'
   fix_ended "$h1" PASS; run cmd_reap
   fix_ended "$h1" PASS; run cmd_reap
   assert_output --partial "asked about queue item fix-crash (PR o/game#12 is green at ${h1:0:12} after 2 land tries"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "waiting|$h1 fix land"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "queued|$h1 fix land"
   for ci in PASS FAIL; do
     printf 'OPEN - %s %s\n' "$h1" "$ci" > "$NOTES_FIXTURE/pr.state"; run cmd_reap
     refute_output --partial 'fix-crash'
@@ -128,7 +131,7 @@ load 'fleet_dispatch_reap_pr'
   fix_ended "$h2" PASS; run cmd_reap
   assert_output --partial "asked about queue item fix-crash (PR o/game#12 is green at ${h2:0:12} after 2 land tries"
   refute_output --partial "asked about queue item fix-crash (PR o/game#12 is green at ${h2:0:12} after 2 land tries, ask $id"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "waiting|$h2 fix land"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "queued|$h2 fix land"
 }
 
 
@@ -186,7 +189,7 @@ load 'fleet_dispatch_reap_pr'
   assert_not_called 'ptask game --owner agent add'
   run cmd_reap
   refute_output --partial 'fix-crash'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" waiting
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
   # answered, a pushed red head: both counts start again, so its green after fix-ci gets a lander, not a second ask
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$(agent-queue show fix-crash --json | jq -r .ask)" retry && agent-ask deliver --all ) >/dev/null 2>&1
   fix_ended 3333333333333333333333333333333333333333 FAIL
