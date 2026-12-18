@@ -4,8 +4,8 @@
 // `stage:running project:dotfiles type:fix` is the same query on every list that reads it. A row
 // opens under itself with the facts its stage gives it and, when a queue item works it, the
 // actions flow.json names for that stage (the server's `actions`), each on the item's slug. The
-// board's own verbs (start, move, edit, done) and the inbox's stay on Projects > Board until the
-// Tasks table carries them by stage.
+// board's own verbs (start, move, edit, done) and the inbox's stay on an opened project's Rows
+// (board.js) until the Tasks table carries them by stage.
 
 // The board feed behind the list is kept 30 s (agent-web board.rs KEPT_SECS) and `notes` pushes
 // no event, so a read on a timer is the freshness bound; the queue's and the inbox's events and

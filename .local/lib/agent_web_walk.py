@@ -603,10 +603,10 @@ class Walk:
         return r, self.shoot("bump")
 
     def tag(self):
-        rid = self.rec.row.partition(":")[2]
-        # The row link's pinned term (hub-core links::Kind::Row): Board opens on `mine`, the human's
-        # rows, and lists an agent's row there only when an exact `id:=` names it (table.rs on_chip).
-        if not self.seen(f"projects/all?q=id:={rid}", SEEN_ROW, rid, self.prio):
+        board, _, rid = self.rec.row.partition(":")
+        # The row on its project's Rows, where Board's verbs are: they open on `mine`, the human's
+        # rows, and list an agent's row there only when an exact `id:=` names it (table.rs on_chip).
+        if not self.seen(f"projects/{board}/rows?q=id:={rid}", SEEN_ROW, rid, self.prio):
             at = f" at priority {self.prio}" if self.prio else ""
             return {"fail": f"row {rid} never showed on the Board{at}"}, self.shoot("tag")
         r = self.js(TAG, rid, WALK_TAG)

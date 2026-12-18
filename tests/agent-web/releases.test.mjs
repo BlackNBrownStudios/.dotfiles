@@ -705,8 +705,8 @@ test("a version's page draws its status, the rows bar and table, then each app's
     bar: { done: 1, doing: 1, open: 0, dropped: 0 }, rows_note: { role: "note", text: "" }, errors: ["notes: slow"], project_href: "#projects/ucp",
   } };
   const rows = [
-      { id: "ucp-3", title: { role: "title", text: "wip" }, priority: "low", state: "doing", level: "ok", assignee: "agent-28", assignee_state: "running", assignee_href: "#flow/ar-10", prs: [], href: "#projects/all?q=id:=ucp-3" },
-      { id: "ucp-1", title: { role: "title", text: "ship menu" }, priority: "high", state: "done", level: "ok", assignee: "", assignee_state: "", assignee_href: "", prs: [{ text: "#12", state: "merged", url: "https://github.com/o/ucp/pull/12" }], href: "#projects/all?q=id:=ucp-1" },
+      { id: "ucp-3", title: { role: "title", text: "wip" }, priority: "low", state: "doing", level: "ok", assignee: "agent-28", assignee_state: "running", assignee_href: "#flow/ar-10", prs: [], href: "#tasks?q=id:=ucp-3" },
+      { id: "ucp-1", title: { role: "title", text: "ship menu" }, priority: "high", state: "done", level: "ok", assignee: "", assignee_state: "", assignee_href: "", prs: [{ text: "#12", state: "merged", url: "https://github.com/o/ucp/pull/12" }], href: "#tasks?q=id:=ucp-1" },
   ];
   verpage.page.apps = [
       { app: "ucp", state: "no cut", level: "neutral", tag: "", reached_text: { role: "note", text: "" }, fixing: "", href: "", page: null },

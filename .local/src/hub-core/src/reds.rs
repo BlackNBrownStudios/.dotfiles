@@ -609,7 +609,7 @@ mod tests {
                 (
                     "row",
                     "ar-5133".into(),
-                    "#projects/all?q=id:=ar-5133".into()
+                    "#tasks?q=id:=ar-5133".into()
                 ),
                 (
                     "item",

@@ -516,7 +516,7 @@ fn enter() -> KeyEvent {
 }
 
 #[test]
-fn enter_opens_the_selected_project_a_opens_every_row_and_a_name_opens_its_project() {
+fn enter_opens_the_selected_project_a_search_opens_every_row_and_a_name_opens_its_project() {
     let pr = fixture();
     let (mut pv, mut tv) = (ProjView::default(), TaskView::default());
     for _ in 0..3 {
@@ -529,9 +529,27 @@ fn enter_opens_the_selected_project_a_opens_every_row_and_a_name_opens_its_proje
     pv.close(&mut tv);
     assert!(!pv.open);
     assert_eq!(pv.table.sel, 1, "back on the row it opened");
-    pv.key(&mut tv, key('a'), &pr.cards, 10);
+    assert!(!pv.key(&mut tv, key('a'), &pr.cards, 10), "every row is Tasks'");
+    pv.open_rows(&mut tv, "table");
+    assert!(!pv.open, "the bare tab is no search");
+    pv.open_rows(&mut tv, "id:=ar-1");
     assert!(pv.open && tv.project.is_none());
-    assert_eq!(pv.table.sel, 1, "All leaves the selection where it was");
+    assert_eq!(
+        (tv.table.view.state.as_str(), tv.table.view.q.as_str()),
+        ("", "id:=ar-1")
+    );
+    assert_eq!(pv.table.sel, 1, "every row leaves the selection where it was");
+    pv.open_rows(&mut tv, "Agents");
+    assert_eq!(
+        (tv.table.view.state.as_str(), tv.table.view.q.as_str()),
+        ("agents", "")
+    );
+    pv.open_rows(&mut tv, "water");
+    assert_eq!(
+        (tv.table.view.state.as_str(), tv.table.view.q.as_str()),
+        ("all", "water")
+    );
+    pv.close(&mut tv);
     assert!(!pv.key(&mut tv, key('z'), &pr.cards, 10));
 
     pv.go(&mut tv, &pr.cards, "personal/Garden");
@@ -673,7 +691,7 @@ fn the_list_is_one_row_a_project_and_names_what_no_card_claims() {
     // The strip is on top, nothing counted before its read; the list follows it.
     assert_eq!(
         s[0],
-        "[Projects] Board  Sprints  Deliverables  Coverage  Ladder   <- -> switch"
+        "[Projects] Sprints  Deliverables  Coverage  Ladder   <- -> switch"
     );
     let s = s[2..].to_vec();
     assert!(
@@ -779,7 +797,7 @@ fn deliverables_is_its_own_inner_tab_with_the_webs_words() {
     );
     let s = lines(&l);
     assert_eq!(
-        s[0], " Projects  Board  Sprints [Deliverables 2] Coverage  Ladder   <- -> switch",
+        s[0], " Projects  Sprints [Deliverables 2] Coverage  Ladder   <- -> switch",
         "{s:?}"
     );
     let s = s[2..].to_vec();
@@ -1080,7 +1098,7 @@ fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80
     );
     assert!(!t.iter().any(|s| s.contains("departments")), "{t:#?}");
     // A typed Overview reads Coverage, and until it arrives says so instead of a clean list.
-    assert!(pv.coverage_shown(&tv));
+    assert!(pv.coverage_shown());
     let t = lines(&open_lines(&pr.cards[0], Some(&pg), None, None, &pv, p, 80).0);
     assert!(
         t.iter().any(|s| s.starts_with("NEEDS YOU  nothing")),
@@ -1102,7 +1120,7 @@ fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80
     );
     // Negative control: Rows does not read Coverage.
     pv.inner = ROWS;
-    assert!(!pv.coverage_shown(&tv));
+    assert!(!pv.coverage_shown());
 
     // An infra project: only engineering and ops; a department word it lacks opens the first chip, as the web does.
     let (mut pv, mut tv) = (ProjView::default(), TaskView::default());
@@ -1181,7 +1199,7 @@ fn the_sprints_tab_lists_every_open_and_queued_window_then_each_projects_last_sc
         sfocus: true,
         ..Default::default()
     };
-    assert_eq!(pv.top(&TaskView::default()), Some(SPRINTS));
+    assert_eq!(pv.top(), Some(SPRINTS));
     let p = Palette { no_color: true };
     let f = windowed();
     let t = lines(&page(&pr, Some(&f), None, None, None, &pv, p, 100).0).join("\n");

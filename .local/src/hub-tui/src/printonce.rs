@@ -5,7 +5,7 @@ use std::io::Write;
 use crate::app::{self, App, Msg, Tab};
 use crate::fit::plain;
 use crate::{
-    forecast, print_releases, print_stack, read_projects_once, read_runs, reportstab, settingstab,
+    forecast, print_releases, read_projects_once, read_runs, reportstab, settingstab,
 };
 
 /// What `hub --once` was asked for: the tab, its section and the columns to print at.
@@ -134,8 +134,8 @@ pub(crate) fn print_own_tab(a: &mut App, o: Once, out: &mut impl Write) -> Optio
             write_page(a, w, out);
             0
         }
-        (Some(Tab::Projects), _) => {
-            read_projects_once(a, owned);
+        (Some(t @ (Tab::Projects | Tab::Tasks)), _) => {
+            read_projects_once(a, t, owned);
             write_page(a, w, out);
             0
         }
@@ -149,7 +149,6 @@ pub(crate) fn print_own_tab(a: &mut App, o: Once, out: &mut impl Write) -> Optio
         // `--tab jobs` prints the whole jobs table, as the Jobs tab did.
         (Some(Tab::Infra), Some("jobs")) => once_jobs(a, w, out),
         (Some(Tab::Releases), _) => print_releases(a, owned, w, out),
-        (Some(Tab::Stack), _) => print_stack(a, owned, w, out),
         (Some(Tab::Settings), _) => settingstab::print(section, a.p, w, out),
         (Some(Tab::Schedules), _) => once_schedules(a, w, out),
         _ => return None,

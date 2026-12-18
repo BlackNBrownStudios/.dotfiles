@@ -106,7 +106,7 @@ impl App {
             self.read_log_tab();
         }
         self.read_dated();
-        if self.tab == Tab::Projects {
+        if self.tab.rows() {
             self.read_projects();
         }
         if home {
@@ -118,12 +118,6 @@ impl App {
     /// The polled reads: the result lands, and the next read starts while its tab is open.
     fn handle_polled(&mut self, m: Msg) {
         match m {
-            Msg::Stack(s) => {
-                self.stv.clamp(self.polls.stack.got(*s));
-                if self.polls.stack.read.done() && self.tab == Tab::Stack {
-                    self.read_stack();
-                }
-            }
             Msg::Settings(s) => {
                 self.polls.settings.got(*s);
                 if self.polls.settings.read.done() && self.tab == Tab::Settings {
@@ -140,7 +134,7 @@ impl App {
         }
     }
 
-    /// The board, forecast, ranked, costs, stack, settings and schedules reads; the rest go on to
+    /// The board, forecast, ranked, costs, settings and schedules reads; the rest go on to
     /// `handle_alerts`.
     fn handle_boards(&mut self, m: Msg) {
         match m {
@@ -171,7 +165,7 @@ impl App {
                     self.read_costs();
                 }
             }
-            m @ (Msg::Stack(_) | Msg::Settings(_) | Msg::Trader(_)) => self.handle_polled(m),
+            m @ (Msg::Settings(_) | Msg::Trader(_)) => self.handle_polled(m),
             Msg::Schedules(s) => {
                 let id = self.selected_schedule().map(schedules::row_id);
                 self.schedules = Some(*s);
@@ -272,7 +266,7 @@ impl App {
                 self.deliverables_at = Some(std::time::Instant::now());
                 if self.deliverables_read.done()
                     && self.tab == Tab::Projects
-                    && self.pv.deliverables_shown(&self.tv)
+                    && self.pv.deliverables_shown()
                 {
                     self.read_deliverables();
                 }
@@ -620,6 +614,9 @@ impl App {
                 return true;
             }
         }
+        if self.tab == Tab::Tasks && self.tasks_key(k) {
+            return true;
+        }
         if self.tab == Tab::Projects && self.projects_key(k) {
             self.want_proj_page();
             self.read_deliverables_due();
@@ -628,9 +625,6 @@ impl App {
             return true;
         }
         if self.tab == Tab::Schedules && self.schedules_key(k) {
-            return true;
-        }
-        if self.tab == Tab::Stack && self.stv.key(k, self.polls.stack.data.as_ref(), self.page) {
             return true;
         }
         self.tab == Tab::Releases && self.releases_key(k)
@@ -705,7 +699,7 @@ impl App {
             self.read_reds();
             self.read_alerts();
         }
-        if self.tab == Tab::Projects && self.pv.deliverables_shown(&self.tv) {
+        if self.tab == Tab::Projects && self.pv.deliverables_shown() {
             self.read_deliverables();
         }
         if self.ladder_shown() {
@@ -745,8 +739,10 @@ impl App {
             self.read_home_cards();
         }
         self.read_dated();
-        if self.tab == Tab::Projects {
+        if self.tab.rows() {
             self.read_projects();
+        }
+        if self.tab == Tab::Projects {
             self.read_proj_page();
         }
     }
@@ -947,18 +943,6 @@ impl App {
                     self.seek = Some(sec);
                 }
             }
-            // An inner tab's name (`hooks`, `rules`) shows it; words after it are that table's query
-            // (`skills skill:=one-shot`).
-            (Tab::Stack, Some(q)) => {
-                let q = q.trim();
-                let (name, rest) = q.split_once(char::is_whitespace).unwrap_or((q, ""));
-                if let Some(id) = innertabs::named(innertabs::of("stack"), name) {
-                    match rest.trim() {
-                        "" => self.stv.inner = id,
-                        words => self.stv.open_query(id, words),
-                    }
-                }
-            }
             (Tab::Flow, Some(q)) => self.open_queue(&q),
             // An inner tab's or a section's name (`runners`, `fleet`, `shepherd`) shows that inner
             // tab; any other word is a session to open.
@@ -979,6 +963,8 @@ impl App {
                     _ => self.rv.open_view(q),
                 },
             },
+            // `hub tab 'tasks id:=ar-1'`, a row's link, or `tasks agents`, a flow target's chip.
+            (Tab::Tasks, q) => self.pv.open_rows(&mut self.tv, q.as_deref().unwrap_or("")),
             (_, q) => self.open_project(q),
         }
     }

@@ -301,7 +301,7 @@ fn a_link_opens_the_tab_and_the_word_its_tab_args_name() {
     a.follow(&Link::to(Kind::Queue, "the-item"));
     assert_eq!(a.tab, Tab::Flow);
     a.follow(&Link::to(Kind::Row, "ar-1"));
-    assert_eq!(a.tab, Tab::Projects, "the Board is the Projects tab's rows");
+    assert_eq!(a.tab, Tab::Tasks, "a row opens on Tasks, every project's rows");
     a.follow(&Link::to(Kind::CiRun, "4412"));
     assert_eq!(
         (a.tab, a.ci.table.view.q.as_str()),

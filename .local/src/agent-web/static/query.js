@@ -238,7 +238,6 @@ const QUERY_READY = {
   "/api/alerts": ["alerts", "infra"],
   "/api/costs": ["costs"],
   "/api/schedules": ["schedules", "alerts", "infra"],
-  "/api/stack": ["stack"],
   "/api/jobs": ["jobs"],
   "/api/infra": ["infra", "providers"],
   "/api/infra/machine": ["machine-page"],

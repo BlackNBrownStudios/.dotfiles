@@ -31,7 +31,6 @@ pub(crate) fn kept(s: &AppState) -> Vec<&dyn Keep> {
         &stages::READ,
         s.jobs.keep(),
         &builds::READ,
-        s.stack.keep(),
         s.fleet.keep(),
         s.briefing.keep(),
     ]
@@ -73,8 +72,8 @@ async fn bounded<T>(name: &str, max: Duration, read: impl std::future::Future<Ou
 }
 
 /// How long the warm waits on one read before it starts the next, the slow one going on behind
-/// it, so a hung CLI cannot keep every read after it cold. Stack's cold read, the slowest
-/// (`fleet-bench rules`), took 34 s on razer on 2026-12-07.
+/// it, so a hung CLI cannot keep every read after it cold. The slowest it has had, the Stack
+/// tab's (`fleet-bench rules`, the tab gone 2026-12-18), took 34 s on razer on 2026-12-07.
 const STEP_MAX: Duration = Duration::from_secs(60);
 
 /// One warm read as its own task, waited on at most `STEP_MAX`; `read` uses its own clone of `s`.
@@ -135,7 +134,6 @@ pub(crate) async fn rest(s: Shared) {
         suites::keep_newest(s.queue.items().await).await
     });
     step!(s, "providers", infra::providers());
-    step!(s, "stack", s.stack.read());
     step!(s, "board", board::joined(s.queue.reads().await));
     // After the slow reads it would hold up: a cold Coverage probes each URL up to 5 s.
     step!(s, "departments", departments::current());
@@ -183,7 +181,6 @@ mod tests {
                 "settings",
                 "settings-apps",
                 "settings-projects",
-                "stack",
                 "stages",
             ]
         );

@@ -60,7 +60,6 @@ mod shepherd;
 mod signin;
 mod sites;
 mod sprints;
-mod stack;
 mod stages;
 mod suites;
 mod tasks;
@@ -145,7 +144,6 @@ struct AppState {
     /// Log Day's sessions with a time record (`logbench::get`).
     bench: logbench::Cache,
     schedules: schedules::Cache,
-    stack: stack::Cache,
     session_table: sessions::Cache,
     briefing: briefing::Cache,
     queue: queue::Cache,
@@ -243,7 +241,6 @@ fn new_state(
         apps: infra::Pages::new("app-page"),
         jobs: jobs::Cache::default(),
         schedules: schedules::Cache::default(),
-        stack: stack::Cache::default(),
         session_table: sessions::Cache::default(),
         briefing: briefing::Cache::default(),
         push: push::Pusher::default(),
@@ -380,9 +377,6 @@ fn router(state: Shared) -> Router {
         .route("/api/jobs", get(jobs_list))
         .route("/api/jobs/log", get(job_log))
         .route("/api/schedules", get(schedules_list))
-        .route("/api/stack", get(stack_list))
-        .route("/api/stack/flow", get(stack_flow))
-        .route("/api/stack/flow.svg", get(stack_flow_svg))
         .route("/api/releases", get(releases_list))
         .route("/api/releases/changelog", get(releases::changelog))
         .route("/api/releases/app", get(releases_app))
@@ -1278,52 +1272,6 @@ async fn schedules_list(State(s): State<Shared>, Query(q): Query<schedules::Quer
         s.schedules.get(&s.alerts, q).await,
     )
         .into_response()
-}
-
-async fn stack_list(State(s): State<Shared>, Query(q): Query<stack::Query>) -> Response {
-    (
-        [(header::CONTENT_TYPE, "application/json")],
-        stack::list(s, q).await,
-    )
-        .into_response()
-}
-
-#[derive(Deserialize)]
-struct FlowQuery {
-    name: String,
-}
-
-/// A Flows row opened: its doc section as markdown, and whether it has a picture.
-async fn stack_flow(State(s): State<Shared>, Query(q): Query<FlowQuery>) -> ApiResult<Response> {
-    let body = s
-        .stack
-        .flow(q.name)
-        .await
-        .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
-    Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
-}
-
-/// A flow's picture, served here because the page's CSP is `img-src 'self'`. The page draws it as
-/// an `<img>`; opened on its own, the sandbox CSP keeps any script in it from running here.
-async fn stack_flow_svg(
-    State(s): State<Shared>,
-    Query(q): Query<FlowQuery>,
-) -> ApiResult<Response> {
-    let bytes = s
-        .stack
-        .picture(q.name)
-        .await
-        .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
-    Ok((
-        [
-            (header::CONTENT_TYPE, "image/svg+xml"),
-            (header::CONTENT_SECURITY_POLICY, "sandbox"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::CACHE_CONTROL, "no-cache"),
-        ],
-        bytes,
-    )
-        .into_response())
 }
 
 async fn sessions_table(

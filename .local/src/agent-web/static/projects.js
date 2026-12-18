@@ -5,11 +5,11 @@
 // the project: its header, then its page (/api/projects/{name}/page, hub_core::page, read only
 // then) as inner tabs (PROJECT_PAGE, `#projects/<profile>/<name>/<inner>`): Overview, a product's
 // department tabs (departments.js), its Rows with every row action board.js has, Deliverables
-// (scoped to it), Releases (its versions, apps and Legacy fold), Stage and Activity. Its inner tabs (INNER_TABS.projects) are this list, Board
-// (every project's rows, board.js scoped to all), Deliverables, Coverage (departments.js) and
+// (scoped to it), Releases (its versions, apps and Legacy fold), Stage and Activity. Its inner tabs (INNER_TABS.projects) are this list,
+// Sprints, Deliverables, Coverage (departments.js) and
 // Ladder (ladder.js), each read only while it shows; an opened
 // project's page sits under the list's. The numbers are counted, never judged: every line is hub_core's, word for
-// word. The list and the rows (Board, or an opened project's) share st.views.projects, one at
+// word. The list and an opened project's rows share st.views.projects, one at
 // a time, so a move between them leaves the view behind.
 
 // page: the opened card's page by project name, {data} or {err}; folds: which of its folds are open;
@@ -135,7 +135,6 @@ function dBody(d) {
 const pPath = () => { const q = (pProj() ? new URLSearchParams() : tblParams(st.views.projects)).toString(); return "/api/projects" + (q ? "?" + q : ""); };
 function pTake(p, path) {
   const d = p.data, cardless = d !== undefined && !Array.isArray(d?.cards);
-  if (d !== undefined && !cardless) pCountSet("all", d.board_open);
   pst.err = p.err || (cardless ? `Projects ${NOT_READ}: the answer has no cards` : null);
   // An answer read under another view is not this one's list (Back drops a filtered one).
   if (path && p.path !== path) return;
@@ -161,15 +160,11 @@ const projQ = queryTab("projects", {
 const P_TABS = INNER_TABS.projects.tabs.map((t) => t[0]);
 const pTab = () => (P_TABS.includes(st.arg) ? st.arg : "list");
 const pProj = () => (P_TABS.includes(st.arg) ? "" : st.arg);
-// Each inner tab's total, its table's once read (Board's is the agent board, `totals.agent`, from any read that carries
-// it): a count, not a flag, so it is never amber.
-const pCount = { all: null, sprints: null, deliverables: null, coverage: null, ladder: null };
-// A count names what it counts where its tab's own page counts something else: Board opens on the
-// human's rows (its MINE tile), and this count is the agent board's.
-const P_COUNT_OF = { all: " agent" };
+// Each inner tab's total, its table's once read: a count, not a flag, so it is never amber.
+const pCount = { sprints: null, deliverables: null, coverage: null, ladder: null };
 function pStrip() {
   const tabs = INNER_TABS.projects.tabs.map(([id, title, secs]) =>
-    [id, title + (pCount[id] == null ? "" : ` <span class="muted">${pCount[id]}${P_COUNT_OF[id] || ""}</span>`), secs]);
+    [id, title + (pCount[id] == null ? "" : ` <span class="muted">${pCount[id]}</span>`), secs]);
   return stripHtml(tabs, pTab(), "itab");
 }
 // The strip's words as last drawn ("" while hidden): it is rebuilt only when a count changes,
@@ -191,7 +186,7 @@ function pCountSet(id, n) {
   pCount[id] = n;
   pStripPaint();
 }
-// Each inner tab's own view (its URL query), kept while another shows, so a filter set on Board
+// Each inner tab's own view (its URL query), kept while another shows, so a filter set on Sprints
 // is still there after a look at Deliverables. pOn is the inner tab last drawn; pOpenQ the
 // opened project's view as last drawn, which closing it drops (pClose).
 const pViews = {};
@@ -820,10 +815,9 @@ function dMount() {
 // The strip, then the inner tab that shows; an opened project's page replaces all of it.
 function renderProjects() {
   dMount();
-  bMount(pst.open ? "p-board" : "p-all");
+  if (pst.open) bMount("p-board");
   pStripPaint();
   innerHide("projects", "cards", $("p-cards"));
-  innerHide("projects", "board", $("p-all"));
   innerHide("projects", "sprints", $("p-sprints"));
   innerHide("projects", "deliverables", $("p-dtop"));
   innerHide("projects", "coverage", $("p-cov"));
@@ -832,7 +826,6 @@ function renderProjects() {
   $("p-rows").hidden = !pst.open;
   if (!pst.open) {
     const top = pOn = pTab();
-    if (top === "all") renderBoard();
     if (top === "sprints") {
       paint($("p-sprints"), sprData() ? pSprints(sprData()) : readPanel(sprst.err, "Reading the sprints..."), pst.folds);
       sprRender();
@@ -924,8 +917,8 @@ $("projects").addEventListener("toggle", (e) => {
 }, true);
 
 TABS.projects = {
-  // Back on the tab, what was open stays open and the URL names it again; a link to Board or
-  // Deliverables (`#board`) leaves it.
+  // Back on the tab, what was open stays open and the URL names it again; a link to an inner tab
+  // (`#projects/deliverables`) leaves it.
   show() {
     if (pst.open && P_TABS.includes(st.arg)) pClose();
     if (pst.open && !st.arg) st.arg = pArg();
