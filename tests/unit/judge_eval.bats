@@ -1145,14 +1145,28 @@ m.bounded = broke'
   assert_equal "$(jq -c '[.review_precision["28d"], .review_recall["28d"]]' <<<"$output")" '[null,null]'
 }
 
-@test "a run killed by TERM mid-read leaves no scratch dir (ar-10138: killed runs' eval dirs stayed in /tmp)" {
+# held_run: start `judge-eval --json` in its own session under TMPDIR=$SANDBOX/scratch, held at its queue read,
+# its eval dir made; sets $pid, the session's leader. Waits for whichever comes first, the stub saying held or
+# judge-eval exiting, so a run that dies before the read (a stale agent-ask build: "no op setting") fails here
+# with its stderr instead of blocking forever on the fifo's open.
+held_run() {
   mkdir -p "$SANDBOX/scratch"
   mkfifo "$SANDBOX/held" "$SANDBOX/go"
-  # The queue read holds the run, its eval dir made, and says so on a fifo, so the kill lands mid-run.
   printf '#!/usr/bin/env bash\necho held > "%s"\nread -r _ < "%s"\n' "$SANDBOX/held" "$SANDBOX/go" > "$SANDBOX/bin/queue-stub"
-  TMPDIR="$SANDBOX/scratch" setsid "$JUDGE_EVAL" --json >/dev/null 2>&1 &
-  local pid=$!
-  read -r _ < "$SANDBOX/held"
+  TMPDIR="$SANDBOX/scratch" setsid "$JUDGE_EVAL" --json >/dev/null 2>"$SANDBOX/held.err" &
+  pid=$!
+  { read -r _ < "$SANDBOX/held"; } 3>&- &
+  local reader=$!
+  wait -n "$pid" "$reader" || true
+  if ! kill -0 "$pid" 2>/dev/null; then
+    kill "$reader" 2>/dev/null; wait "$reader" 2>/dev/null || true
+    fail "judge-eval exited before its queue read: $(cat "$SANDBOX/held.err")"
+  fi
+}
+
+@test "a run killed by TERM mid-read leaves no scratch dir (ar-10138: killed runs' eval dirs stayed in /tmp)" {
+  local pid
+  held_run
   run ls -A "$SANDBOX/scratch"
   refute_output ''
   kill -TERM -- "-$pid"
@@ -1162,12 +1176,8 @@ m.bounded = broke'
 }
 
 @test "a run removes the scratch of a run KILLed mid-read, and keeps a live run's (ar-10035: KILLed runs filled tmpfs)" {
-  mkdir -p "$SANDBOX/scratch"
-  mkfifo "$SANDBOX/held" "$SANDBOX/go"
-  printf '#!/usr/bin/env bash\necho held > "%s"\nread -r _ < "%s"\n' "$SANDBOX/held" "$SANDBOX/go" > "$SANDBOX/bin/queue-stub"
-  TMPDIR="$SANDBOX/scratch" setsid "$JUDGE_EVAL" --json >/dev/null 2>&1 &
-  local pid=$!
-  read -r _ < "$SANDBOX/held"
+  local pid
+  held_run
   kill -KILL -- "-$pid"
   wait "$pid" || true
   # A live run's dir, named as judge-eval names its own: this shell's pid is running.
