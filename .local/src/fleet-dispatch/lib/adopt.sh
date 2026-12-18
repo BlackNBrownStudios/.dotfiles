@@ -223,15 +223,16 @@ human_merges_pr() {
 # DISPATCH_FIX_TRIES and asked the human (ar-10115). A red of its own still gets fix-ci, so it is green when
 # that item lands. Says it once on the item's note. Fails when no after: item is live.
 stack_held() {
-  local a on='' note base
+  local a on='' pr note base
   for a in $(jq -r '.after // ""' <<<"$2"); do
     [[ ! "$(item_state "$a")" =~ ^(queued|running|review)$ ]] || { on=$a; break; }
   done
   [ -n "$on" ] || return 1
-  note="PR $(jq -r '.pr // ""' <<<"$2") $3, stacked: its lander starts once $on closes ok"
+  pr=$(jq -r '.pr // ""' <<<"$2")
+  note="PR $pr $3, stacked: its lander starts once $on closes ok"
   if [ "$4" = fix-ci ]; then
     base=$(base_red_only "$2") || return 1
-    note="PR $(jq -r '.pr // ""' <<<"$2") red only on checks red on $base too, stacked: its fix-ci starts once $on closes ok"
+    note="PR $pr red only on checks red on $base too, stacked: its fix-ci starts once $on closes ok"
   fi
   [ "$(jq -r '.note // ""' <<<"$2")" = "$note" ] || { agent-queue set "$1" "note=$note" >/dev/null; logline "queue item $1: $note"; }
   return 0
