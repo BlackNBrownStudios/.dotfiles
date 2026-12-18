@@ -24,6 +24,8 @@ use crate::pass_health::{Held, Pass};
 use crate::prom::Series;
 use agent_core::fmt::{dur_min, dur_secs};
 
+mod feed_probe;
+
 /// fleet-dispatch runs every 15 minutes; three missed passes is a stopped timer, not a slow one, and
 /// a stopped pass no newer line followed in that time is stale (`Pass::at`).
 pub(crate) const PASS_LATE_SECS: i64 = 2700;
@@ -220,24 +222,11 @@ fn node(key: &str) -> &'static str {
     }
 }
 
-/// Each link of the feed's chain into Prometheus as a count, 0 when the link is down, so a missing
-/// summary names the link that broke (ar-10348): `mqtt`, the series mqtt2prom exports; `fresh`, the
-/// agents topics that changed in 20 min (`cc:agents_topic_live`'s own expression); `live`, that
-/// rule's series. Content, so a renamed series is one edit here.
-const PROBES: &[(&str, &str)] = &[
-    ("mqtt", "count(mqtt_message_total)"),
-    (
-        "fresh",
-        "count(changes(mqtt_message_total{topic=~\"agents_.+\"}[20m]) > 0)",
-    ),
-    ("live", "count(cc:agents_topic_live)"),
-];
-
 /// The one instant query: the live topics' series, the accounts' room reasons from a textfile
 /// written in the last `ROOM_LATE_SECS`, and each `PROBES` count labelled `probe`.
 pub fn query() -> String {
     let topics = KINDS.iter().map(|(t, _)| *t).collect::<Vec<_>>().join("|");
-    let probes: String = PROBES
+    let probes: String = feed_probe::PROBES
         .iter()
         .map(|(id, q)| {
             format!(" or label_replace({q} or vector(0), \"probe\", \"{id}\", \"\", \"\")")
@@ -248,33 +237,6 @@ pub fn query() -> String {
          or (claude_account_room_reason and on (instance) \
          (time() - node_textfile_mtime_seconds{{file=~\".*/claude_acct.prom\"}} < {ROOM_LATE_SECS})){probes}"
     )
-}
-
-/// The probe `id`'s count from the query's answer; None when the answer carries none.
-fn probe(series: &[Series], id: &str) -> Option<f64> {
-    series
-        .iter()
-        .find(|s| s.label("probe") == id && s.label("__name__").is_empty())
-        .and_then(|s| s.value)
-}
-
-/// Why the feed carries no dispatch summary, as the first `PROBES` link that reads 0: its words
-/// and the key whose Do fixes it. With every link up, the lease holder sent none.
-fn nofeed_says(series: &[Series]) -> (String, &'static str) {
-    let down = |id| probe(series, id) == Some(0.0);
-    let (why, key) = if down("mqtt") {
-        ("Prometheus holds no mqtt_* series", "noexporter")
-    } else if down("fresh") {
-        ("no agents topic reached Prometheus in 20 min", "nofeed")
-    } else if down("live") {
-        (
-            "Prometheus records no cc:agents_topic_live, so its rule is not loaded",
-            "norule",
-        )
-    } else {
-        ("no host sent summary_dispatch in 20 min", "nofeed")
-    };
-    (format!("No dispatch numbers on the feed: {why}"), key)
 }
 
 /// The verdict of one read.
@@ -531,7 +493,7 @@ impl Verdict {
         let (starved, blocked, held) = (v.starved_dispatch(), v.blocked(), v.held());
         let mut gate = None;
         if d("runnable").is_none() {
-            let (what, key) = nofeed_says(series);
+            let (what, key) = feed_probe::nofeed_says(series);
             flag(Level::Warn, what, key);
         } else {
             // The gate that stopped the last pass, in words with its numbers.
@@ -815,7 +777,7 @@ pub(crate) mod tests {
 
     /// A healthy queue on h1 (39 ready, last pass 3m ago), with `kv` applied: `topic.key=value`,
     /// a `<host>:` prefix for another host, `dup:` for a second scrape of h1, `-` drops it, and
-    /// `acct:<name>.<reason>` an account's room reason, `probe:<id>` a `PROBES` count.
+    /// `acct:<name>.<reason>` an account's room reason.
     fn feed(kv: &[&str]) -> Vec<Series> {
         let mut m: BTreeMap<String, f64> = [
             ("summary_dispatch.runnable", 39.0),
@@ -848,14 +810,6 @@ pub(crate) mod tests {
                     l.insert("__name__".into(), "claude_account_room_reason".into());
                     l.insert("account".into(), name.into());
                     l.insert("reason".into(), reason.into());
-                    return Series {
-                        labels: l,
-                        value: Some(v),
-                        points: vec![],
-                    };
-                }
-                if let Some(id) = k.strip_prefix("probe:") {
-                    l.insert("probe".into(), id.into());
                     return Series {
                         labels: l,
                         value: Some(v),
@@ -1315,56 +1269,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn no_dispatch_numbers_with_every_link_up_is_one_amber_line_with_the_publisher_to_check() {
-        let v = judge(&[
-            "summary_dispatch.runnable=-",
-            "probe:mqtt=900",
-            "probe:fresh=40",
-            "probe:live=40",
-        ]);
+    fn no_dispatch_numbers_with_no_link_down_is_one_amber_line_with_the_publisher_to_check() {
+        let v = judge(&["summary_dispatch.runnable=-"]);
         assert_eq!(
             texts(&v, &Ready::default()),
             ["No dispatch numbers on the feed: no host sent summary_dispatch in 20 min | Run systemctl --user status agent-mqtt-publish.timer"]
         );
         assert_eq!(v.level(), Level::Warn);
-    }
-
-    /// 2026-12-18 00:50 (ar-10348): Prometheus held no mqtt_* series while agent-mqtt-publish sent
-    /// 381 messages, and the line sent the reader to the healthy publisher. Each broken link of the
-    /// chain is named instead, the first one down winning.
-    #[test]
-    fn no_dispatch_numbers_names_the_first_link_into_prometheus_that_is_down() {
-        let said = |kv: &[&str]| {
-            let v = judge(&[&["summary_dispatch.runnable=-"], kv].concat());
-            assert_eq!(v.exceptions.len(), 1, "{:?}", v.exceptions);
-            texts(&v, &Ready::default()).remove(0)
-        };
-        let exporter = said(&["probe:mqtt=0", "probe:fresh=0", "probe:live=0"]);
-        assert_eq!(
-            exporter,
-            "No dispatch numbers on the feed: Prometheus holds no mqtt_* series | Run kubectl -n mqtt2prom get pods, then see home-config apps/monitoring/README.md for how its series reach Prometheus"
-        );
-        assert!(!exporter.contains("agent-mqtt-publish"), "{exporter}");
-        let publisher = said(&["probe:mqtt=900", "probe:fresh=0", "probe:live=0"]);
-        assert!(
-            publisher.starts_with("No dispatch numbers on the feed: no agents topic reached Prometheus in 20 min | Run systemctl --user status agent-mqtt-publish.timer"),
-            "{publisher}"
-        );
-        let rule = said(&["probe:mqtt=900", "probe:fresh=40", "probe:live=0"]);
-        assert!(
-            rule.contains("no cc:agents_topic_live")
-                && rule.contains("prometheus-rules-command-center.yaml"),
-            "{rule}"
-        );
-        // NEGATIVE CONTROL: with the numbers on the feed no probe is read, even one that is down.
-        let v = judge(&["probe:mqtt=0"]);
-        assert!(
-            v.exceptions
-                .iter()
-                .all(|e| !e.text.full().starts_with("No dispatch numbers")),
-            "{:?}",
-            v.exceptions
-        );
     }
 
     #[test]
