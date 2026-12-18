@@ -19,6 +19,8 @@ setup() {
   export QUESTIONS_NEEDS="$BATS_TEST_TMPDIR/hub-figure"
   printf '#!/bin/sh\n[ "$1" = needs_headline ] && cat "$NOTES_FIXTURE/hub-figure" 2>/dev/null || { echo "?"; exit 1; }\n' >"$QUESTIONS_NEEDS"
   chmod +x "$QUESTIONS_NEEDS"
+  # A park reads the board for work the ask blocks and refuses on a board it cannot read (swift-panda P3).
+  printf '{"rows":[]}\n' >"$NOTES_FIXTURE/board.json"
 }
 
 ask() { "$AGENT_ASK" post --project "$1" --session "$2" --options "$3" "$4"; }
