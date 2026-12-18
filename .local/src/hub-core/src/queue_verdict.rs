@@ -762,6 +762,9 @@ fn accounts(series: &[Series]) -> Vec<(String, String)> {
 }
 
 #[cfg(test)]
+mod held_tests;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::bar::{BarItem, Ready};
@@ -999,34 +1002,6 @@ pub(crate) mod tests {
                 "13 board row(s) stuck: unowned two passes with no route move, or on a gate that never clears | Run fleet-dispatch row-state --dry-run",
                 "Paused: the fleet is at its session target of 24",
             ]
-        );
-    }
-
-    #[test]
-    fn a_held_trip_is_its_own_red_dispatch_line() {
-        // ar-10197: a held queue item is named on its own line, never as "unnamed".
-        let l = judge(&[
-            "watch_queue_starved.tripped=1",
-            "summary_dispatch.starve_held=1",
-        ])
-        .lines(Ready::default);
-        let t = l
-            .iter()
-            .find(|l| l.text.full().contains("board row could carry"))
-            .unwrap_or_else(|| panic!("{l:?}"));
-        assert_eq!(
-            (t.level, t.act.full(), t.node, t.to.as_str()),
-            (
-                Level::Red,
-                "Run fleet-dispatch starved",
-                "dispatch",
-                UP_NEXT
-            )
-        );
-        assert!(
-            !l.iter()
-                .any(|l| l.text.full().contains("does not say on what")),
-            "{l:?}"
         );
     }
 

@@ -20,7 +20,10 @@ ASK_AGED_H=48
 #   gates: over every active item, slug -> it has a row and no PR, so an #after/ gate on its row can stand in for it.
 #   far_at: its hold is an `at:YYYY-MM-DDTHH:MM` more than $h hours out; local times both, so string order is time order.
 #   core_held: dispatch's outside_mark recorded the core-only policy on it and it has no hold of its own.
-#   returnable($g): row_kind, and held after items $g gates, core-only, or far_at; returnable_why says which.
+#   shared: over every active item, row -> two or more items name it. return un-starts the row with no owner check,
+#     so an item whose row another live item works (an ask-resume item on its asker's row) is never returned.
+#   returnable($g; $sh): row_kind, its row in no $sh, and held after items $g gates, core-only, or far_at;
+#     returnable_why says which.
 #   keep($q): of a set of queued items, to a fixed point, those no queued item of $q outside the set waits after:
 #     agent-queue return takes an item's queued followers with it, so returning one would move that one too.
 #   ask_carried($q): held on a pending ask, and its row can carry that wait as row_carries reads it (a row, no PR,
@@ -34,9 +37,10 @@ HELD_JQ='
     and ((.tags | words) - ["red", "validate", "shaping"]) == (.tags | words);
   def deps: hold | capture("^after (?<d>[A-Za-z0-9._-]+( [A-Za-z0-9._-]+)*)$").d // null | if . == null then null else split(" ") end;
   def gates: map({key: .slug, value: ((.row // "") != "" and (has_pr | not))}) | from_entries;
+  def shared: [.[] | (.row // "") | select(. != "")] | group_by(.) | map(select(length > 1) | {key: .[0], value: true}) | from_entries;
   def far_at: hold | test("^at:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$") and .[3:] > (now + $h * 3600 | strflocaltime("%Y-%m-%dT%H:%M"));
   def core_held: hold == "" and ((.outside_hold // "") | startswith("core-only:"));
-  def returnable($g): row_kind and (deps as $d | if $d != null then all($d[]; $g[.] == true) else core_held or far_at end);
+  def returnable($g; $sh): row_kind and ($sh[.row] | not) and (deps as $d | if $d != null then all($d[]; $g[.] == true) else core_held or far_at end);
   def returnable_why: if deps != null then "waits after \(deps | join(" "))" elif core_held then .outside_hold | split(",")[0]
     else "held until \(hold[3:])" end;
   def keep($q): . as $s | ($s | map(.slug)) as $in
@@ -71,8 +75,8 @@ reap_held_rows() {
   # A fresh read: reap_settle_after has just moved items. Brief: the steps read no item's task.
   # bounded: an hour count
   if ! roots=$(agent-queue list --json --brief --state active 2>/dev/null | jq -rs --argjson h "$HELD_AT_NEAR_H" "$HELD_JQ"'
-    gates as $g | map(select(.state == "queued")) as $q
-    | [$q[] | select(returnable($g)) | {slug, deps: (deps // []), why: returnable_why}] | keep($q) as $c
+    gates as $g | shared as $sh | map(select(.state == "queued")) as $q
+    | [$q[] | select(returnable($g; $sh)) | {slug, deps: (deps // []), why: returnable_why}] | keep($q) as $c
     | ($c | map(.slug)) as $cs
     | $c[] | select(any(.deps[]; IN($cs[])) | not) | [.slug, .why] | @tsv' 2>"$err"); then
     logline "reap: held queue items were not read: $(tail -n 1 "$err")"
@@ -103,7 +107,8 @@ reap_held_rows() {
 # that wait (row_carries: a row, no PR, pushed branch, salvage or queued follower), goes where ask_home puts a wait on
 # the human: its row, gated #ask/<id>. The return closes the window dispatch opened for it (agent-queue cancel_close),
 # and the answer starts the row again, or reopens the item (agent-queue reopen, returned_open). Only an item dispatch
-# started (`origin:`): a session the human opened by hand is theirs to close. One its row cannot carry stays in
+# started (`origin:`): a session the human opened by hand is theirs to close. One with an `open_pr:` stays (row_carries
+# reads only `pr:`, and a return would strand it). One its row cannot carry stays in
 # waiting/, ask_home's rule: a return would strand its PR, and adopt-prs would land it past the ask (ar-7309, ar-8774).
 # Why: on 2026-12-17, 5 of the 13 waiting items had waited on an ask for over a week, each holding a session while
 # nothing could move it (ar-10197); those with a PR still wait in waiting/.
@@ -126,7 +131,7 @@ reap_ask_aged() {
       continue
     fi
     [ -e "$stamp" ] || { mkdir -p "$d" && : > "$stamp"; logline "reap: waiting item $slug stays in waiting/ on ask $id, over ${ASK_AGED_H}h old: its row did not take it"; }
-  done < <(agent-queue list --json --state waiting 2>/dev/null | jq -c 'select(.state == "waiting" and (.origin // "") != "")' 2>/dev/null)
+  done < <(agent-queue list --json --state waiting 2>/dev/null | jq -c 'select(.state == "waiting" and (.origin // "") != "" and (.open_pr // "") == "")' 2>/dev/null)
 }
 
 # held_queued <cut epoch> -> one line for each queued item reap_held_rows would return (returnable, keep), or one
@@ -137,8 +142,8 @@ reap_ask_aged() {
 held_queued() {
   # bounded: an epoch second; an hour count
   agent-queue list --json --brief --state active 2>/dev/null | jq -rs --argjson h "$HELD_AT_NEAR_H" --argjson cut "$1" "$HELD_JQ"'
-    gates as $g | map(select(.state == "queued")) as $q
-    | ([$q[] | select(returnable($g))] | keep($q)) + [$q[] | select(ask_carried($q))]
+    gates as $g | shared as $sh | map(select(.state == "queued")) as $q
+    | ([$q[] | select(returnable($g; $sh))] | keep($q)) + [$q[] | select(ask_carried($q))]
     | .[] | ([.queued, .requeued] | map(select(type == "string") | try fromdateiso8601 catch null) | max) as $t
     | select($t != null and $t < $cut)
     | "\(.slug) (\(if hold != "" then hold else .outside_hold | split(",")[0] end), queued \(.requeued // .queued))"' 2>/dev/null

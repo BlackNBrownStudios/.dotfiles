@@ -6,8 +6,8 @@ load 'common'
 
 
 # ar-10197: on 2026-12-17, 11 queued items were held by the core-only policy and 20 more on an at: days out.
-# NEGATIVE CONTROLS: an at: within a day, an item with no row, one with its own PR, a red item and an
-# after-deploy step another item filed stay queued.
+# NEGATIVE CONTROLS: an at: within a day, an item with no row, one with its own PR, a red item, an
+# after-deploy step another item filed, and one whose row another live item shares stay queued.
 @test "reap: a queued item held core-only or on an at: over a day out goes back to its board row; a near at:, no row, a PR, red or a filed step keeps it (ar-10197)" {
   project game beta "$SANDBOX/repos/game"
   # q <slug> <row id or -> [tags]
@@ -27,6 +27,10 @@ load 'common'
   q redi gm-5 "red at:$far"
   q step gm-6 "at:$far"
   agent-queue set step from=item:core >/dev/null
+  # return un-starts the row with no owner check, so a row another live item works stays (an ask-resume item on its asker's row).
+  q shared gm-7 "at:$far"
+  q sharer -
+  agent-queue set sharer row=game:gm-7 >/dev/null || fail "the second item did not take the shared row"
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
   assert_success
@@ -34,11 +38,12 @@ load 'common'
   grep -q "reap: held item later returned to its board row (held until $far)" "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the at: return"
   grep -q "tag --add at/.* gm-2" "$NOTES_FIXTURE/calls.log" || fail "the at: row was not gated #at/"
   for s in core later; do assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$s".md)" end_reason)" returned; done
-  for s in soon norow owned redi step; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
+  for s in soon norow owned redi step shared; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
 }
 
 # ar-10197: on 2026-12-17 five of 13 waiting items had asked over a week before, each holding a session.
-# NEGATIVE CONTROLS: a fresh ask, an item the human started (no origin) and one with a PR stay open.
+# NEGATIVE CONTROLS: a fresh ask, an item the human started (no origin), one with a PR and one with only an
+# open_pr: (row_carries reads pr: alone) stay open.
 @test "reap: a waiting item whose ask is over 48h old goes back to its row gated #ask/; a fresh ask, a hand-started item or a PR keeps it (ar-10197)" {
   project game beta "$SANDBOX/repos/game"
   # Each runs on a live session, so only the ask's age moves one (a gone session settles by its own path).
@@ -49,9 +54,10 @@ load 'common'
     agent-queue set "$1" "row=game:$2" >/dev/null
     agent-ask post --project game --task "$1" --options 'a=go|b=stop' "which way for $1?"
   }
-  old=$(w aged gm-20 run) fresh=$(w newer gm-21 run) mine=$(w hand gm-22 '') prd=$(w withpr gm-23 run)
+  old=$(w aged gm-20 run) fresh=$(w newer gm-21 run) mine=$(w hand gm-22 '') prd=$(w withpr gm-23 run) opr=$(w withopen gm-24 run)
   agent-queue set withpr pr=o/game#9 >/dev/null
-  for id in "$old" "$mine" "$prd"; do sed -i 's/^created: .*/created: 2026-11-01T10:00:00-0800/' "$HOME"/.agent/asks/*/"$id".md; done
+  agent-queue set withopen open_pr=o/game#10 >/dev/null
+  for id in "$old" "$mine" "$prd" "$opr"; do sed -i 's/^created: .*/created: 2026-11-01T10:00:00-0800/' "$HOME"/.agent/asks/*/"$id".md; done
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
   assert_success
@@ -59,7 +65,7 @@ load 'common'
   grep -q "tag --add ask/$old.* gm-20" "$NOTES_FIXTURE/calls.log" || fail "the row was not gated #ask/"
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-aged.md)" end_reason)" returned
   # Their live session reads them back to running/ (reap_sessions); none was returned.
-  for s in newer hand withpr; do [ -z "$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$s".md 2>/dev/null)" ] || fail "$s was returned"; done
+  for s in newer hand withpr withopen; do [ -z "$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$s".md 2>/dev/null)" ] || fail "$s was returned"; done
 }
 
 # ar-10197: the queue holds only work that can start now, so starved trips on a held item a row could carry.
