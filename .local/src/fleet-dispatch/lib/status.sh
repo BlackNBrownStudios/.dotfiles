@@ -687,8 +687,9 @@ unlisted_row_why() {
 # (an #after/ on a row that can still clear, ahead of shaping: bk-315 read shaping while promote waited on bk-308),
 # human-merge (a gated one reads its gate), the judge's skip where it names the sheet or a gate, a kind off, shaping, waits (a gate or a scope
 # hold), human (a failed-run hold), the judge's other skips, waits on its area (an active item holds it, by picks' own
-# area_held: plan why-is-rest-of-floating-cascade P7, ar-7854), waits on the row ahead (`ahead`: picks takes another row
-# of its free area first, picks_ranked, ar-8230) and ready. A row no worker or judge reads (a DISPATCH_T3_SKIP
+# area_held: plan why-is-rest-of-floating-cascade P7, ar-7854), waits on the row ahead (`ahead`: another row of its free
+# area ranks first in the day_picks ranking, ar-8230; ar-10337 builds it over day_picks so tier-3 rows rank too)
+# and ready. A row no worker or judge reads (a DISPATCH_T3_SKIP
 # word, a kind off, no worker takes it) goes to the human by to_sheet; a row no state fits has state and owner none,
 # and a tier-3 row (t3_rows) is dispatch's, never "no worker". The judge's skip is a raw fact here: its latest
 # in-force verdict, mapped by its rule (skip_move), and nothing reads an exit stamp. A row route_rows moves carries
@@ -1084,13 +1085,16 @@ row_state_facts() {
   # held_area: the area an active item holds on a row a day worker takes, by picks' own test (ROW_JQ area_held, on the
   # area row_area gives it from its latest verdict), so row_state calls ready only what fill would promote (P7, ar-7854).
   # Only a row picks could take (gated, or judged): an unjudged row still reads as the judge's, whatever its area.
-  # ahead: picks takes one row a free area, the first in rank (picks_ranked, over the rows all_open lists: none
-  # off, planned, gate-waiting or that no worker takes), so each other row of it names that one (ar-8230: two rows
-  # of one free area both read ready on 2026-12-06, and fill promoted only the first). A floor's fill reads only its
-  # own rows (floor_row), so a row a floor takes that its head is not taken by can start first and stays ready: the
-  # floors read here are gated, cleanup, sprint and requested (an ask floor row is a #requested one).
+  # ahead: picks takes one row a free area, the first in rank, so each other row of it names that one (ar-8230:
+  # two rows of one free area both read ready on 2026-12-06, and fill promoted only the first). Build it over the
+  # day_picks ranking (fill.sh day_picks): picks' ranked rows plus the tier-3 rows t3_picks merges behind the
+  # red-fix gate, ranked together, so the row day_picks starts is first of its free area and the rest of the area
+  # wait on it (ar-10337: two tier-3 rows, or a tier-3 row and a day row, of one area both read ready while
+  # day_picks starts only one). A floor's fill reads only its own rows (floor_row), so a row a floor takes that
+  # its head is not taken by can start first and stays ready: the floors read here are gated, cleanup, sprint and
+  # requested (an ask floor row is a #requested one).
   pin=$(jq -c 'select(.plan != true and (.off // "") == "" and (.gate_wait // "") == "" and (.nobody // "") == "")' "$1/cands.jsonl") &&
-    ranked=$(picks_ranked "$pin") ||
+    ranked=$( { picks_ranked "$pin" | jq -c '.[]'; t3_picks "$(t3_rows '')"; } | jq -sc "$RANK_JQ"'rank' ) ||
     { echo "unreadable: picks over the candidates failed"; return 2; }
   jq -c "$RANK_JQ"'def floors: [if .gated == true then "gated" else empty end, if .cleanup == 0 then "cleanup" else empty end,
         if .sprint == 0 then "sprint" else empty end, if .req == 0 then "requested" else empty end];
