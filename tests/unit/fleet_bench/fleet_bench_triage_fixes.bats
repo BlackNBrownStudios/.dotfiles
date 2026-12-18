@@ -940,6 +940,104 @@ final_item() {
   assert_output "$(printf 'ar-1\t-\t%s\nar-3\to/r#6\t%s' "$older" "$old")"
 }
 
+# ar-9099: playground-nightly's stale run (11-29), a quarantine (12-09) and two budget failures (12-11) were one
+# cause keyed on the watch name, so the stale spell's loop owner answered the 12-11 failure and no fix was filed.
+@test "triage: a watch red is keyed on its RED lines less their numbers, so a new failure files a fix item" {
+  log_triage_setup
+  watch nightly TRIP -25200 high
+  route 'watch.: (nightly) tripped' agent fix-red 'fix the failed run'
+  local u='https://github.com/o/r/actions/runs' stale failed old older
+  # cause_of <RED line>: the cause triage keys that evidence on, a hex id H and each number N (Sed::red_key)
+  cause_of() { printf '%s' "check(watch):nightly red:$(sed -E 's/\b[0-9a-f]{7,}\b/H/g; s/[0-9]+/N/g' <<<"$1")" | sha256sum | cut -c1-8; }
+  stale=$(cause_of "RED Tests (all) on main: green 31 h ago $u/46231564823")
+  failed=$(cause_of "RED Tests (all) on main: failure (last green 2026-12-10, 1 red since) $u/48724962381")
+  [ "$stale" != "$failed" ]
+  old=$(date -u -d "@$((T0 - 90000))" +%FT%TZ); older=$(date -u -d "@$((T0 - 180000))" +%FT%TZ)
+  fix_item() { jq -cn --arg t "red watch cause:$stale${4:+ $4}" --arg slug "$1" --arg q "$2" --arg pr "$3" \
+    '{slug: $slug, tags: $t, state: "done", status: "ok", queued: $q, finished: $q, pr: $pr, merged: "abc"}' >> "$ITEMS"; }
+  # the stale red came back after two merged fixes and its cause item: spent, one ask, no item
+  fix_item ar-1 "$older" o/r#5; fix_item ar-3 "$old" o/r#6
+  fix_item ar-4 "$(date -u -d "@$((T0 - 86400))" +%FT%TZ)" o/r#7 cause
+  printf 'TRIP exit 1 (want 0)\nRED Tests (all) on main: green 31 h ago %s/46231564823\n' "$u" > "$TRIAGE_WATCH_STATE/nightly.out"
+  run "$SUBJECT_TRIAGE" triage --causes
+  assert_output --partial "cause:$stale"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  [ ! -s "$PLOG" ]
+  run grep -c '^post ' "$ASKLOG"
+  assert_output 1
+  run cut -f1 "$XDG_STATE_HOME/agentctl/triage-spent"
+  assert_output "$stale"
+  # the same RED line with a new run id and age is the same red: one key, still spent, no post, no item
+  : > "$ASKLOG"
+  printf 'TRIP exit 1 (want 0)\nRED Tests (all) on main: green 55 h ago %s/46239999999\n' "$u" > "$TRIAGE_WATCH_STATE/nightly.out"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  [ ! -s "$PLOG" ]
+  [ ! -s "$ASKLOG" ]
+  run cut -f1 "$XDG_STATE_HOME/agentctl/triage-spent"
+  assert_output "$stale"
+  # a failed run is another RED line: a new cause with no tries and no closes, so it files a fix item
+  printf 'TRIP exit 1 (want 0)\nRED Tests (all) on main: failure (last green 2026-12-10, 1 red since) %s/48724962381\nOK  Soak (all) on main: green 9 h ago %s/48738337172\n' "$u" "$u" > "$TRIAGE_WATCH_STATE/nightly.out"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_output --partial '1 queued as red fixes'
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --project agent-runtime --tags red watch cause:$failed --raw "
+  refute_output --partial 'retry:'
+  run grep -c '^post ' "$ASKLOG"
+  assert_failure
+}
+
+# 2026-12-17 (ar-10035, ar-10222): fleet-homes-ready tripped on three homes with three unrelated faults, each fix
+# held, and its probe printed plain `<home>: not ready:` lines, so all three were one cause "coming back" and its
+# loop asked the human. Its probe (fleet-node peers --homes) prints OK/RED stage lines, keyed one cause a RED line.
+@test "triage: an aggregate watch's homes are separate causes: three homes each fixed once ask no one; a repeat on one home is one cause" {
+  log_triage_setup
+  watch homes TRIP -25200 high
+  route 'watch.: (homes) tripped' agent fix-red 'fix the home each RED line names'
+  local older old
+  older=$(date -u -d "@$((T0 - 180000))" +%FT%TZ); old=$(date -u -d "@$((T0 - 90000))" +%FT%TZ)
+  # trips <line>...: the probe's evidence, one OK or RED stage line a home
+  trips() { { echo 'TRIP exit 1 (want 0)'; printf '%s\n' "$@"; } > "$TRIAGE_WATCH_STATE/homes.out"; }
+  # cause_now: the cause tag a pass with no items queues the red under (fleet-bench's own key, not a copy of it)
+  cause_now() { : > "$PLOG"; : > "$ITEMS"; "$SUBJECT_TRIAGE" triage >/dev/null 2>&1; sed -nE 's/.* cause:([0-9a-f]{8}) .*/\1/p' "$PLOG"; }
+  local ctl main razer
+  # the row says which home is red, not the last line, a lease-ready one
+  trips 'OK  ctl: lease-ready' 'RED razer: not ready: the kernel OOM-killed in this user slice 1 time(s) in the last 24 h' 'OK  main: lease-ready'
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_output --partial 'why: RED razer: not ready'
+  trips 'RED ctl: has published no lease readiness (fleet-node publish there)' 'OK  main: lease-ready' 'OK  razer: lease-ready'
+  ctl=$(cause_now)
+  trips 'OK  ctl: lease-ready' 'RED main: not ready: forge fetch and store ls-remote failed' 'OK  razer: lease-ready'
+  main=$(cause_now)
+  trips 'OK  ctl: lease-ready' 'OK  main: lease-ready' 'RED razer: not ready: the kernel OOM-killed in this user slice 1 time(s) in the last 24 h, the newest at 12-16 20:10'
+  razer=$(cause_now)
+  [ -n "$ctl" ] && [ -n "$main" ] && [ -n "$razer" ]
+  [ "$ctl" != "$main" ] && [ "$main" != "$razer" ] && [ "$ctl" != "$razer" ]
+  # done_item <slug> <queued and finished> <pr> <cause>: a fix that held, closed ok and merged
+  done_item() { jq -cn --arg t "red watch cause:$4" --arg slug "$1" --arg q "$2" --arg pr "$3" \
+    '{slug: $slug, tags: $t, state: "done", status: "ok", queued: $q, finished: $q, pr: $pr, merged: "abc"}' >> "$ITEMS"; }
+  # ctl and main each tripped once and were fixed; razer trips now: a first try of its own, no loop, no ask
+  : > "$PLOG"; : > "$ITEMS"; : > "$ASKLOG"
+  done_item ar-1 "$older" o/r#5 "$ctl"; done_item ar-2 "$old" o/r#6 "$main"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --project agent-runtime --tags red watch cause:$razer --raw "
+  refute_output --partial ' cause retry:'
+  [ ! -s "$ASKLOG" ]
+  # NEGATIVE CONTROL: razer itself came back after two fixes, with another count and time: one cause, a loop
+  : > "$PLOG"; : > "$ITEMS"
+  done_item ar-1 "$older" o/r#5 "$razer"; done_item ar-2 "$old" o/r#6 "$razer"
+  trips 'OK  ctl: lease-ready' 'OK  main: lease-ready' 'RED razer: not ready: the kernel OOM-killed in this user slice 3 time(s) in the last 24 h, the newest at 12-17 04:10'
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$razer cause retry:ar-1,ar-2 --raw "
+}
+
 # ar-4064: one row whose board add failed returned from board_upsert, so the pass queued no red fix.
 @test "triage: a row whose board write fails is skipped alone, and the pass still queues its red fixes" {
   log_triage_setup

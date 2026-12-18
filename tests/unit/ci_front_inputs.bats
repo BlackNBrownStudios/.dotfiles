@@ -129,7 +129,7 @@ PY
   sed 's#fronts=\$(\.github/actions/fleet-bin/fleet-bin\.sh fronts)#fronts="agent-queue"#' "$WF" >"$BATS_TEST_TMPDIR/drop.yml"
   run fronts_named "$BATS_TEST_TMPDIR/drop.yml" "$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml" "$FB"
   [ "${lines[0]}" != "${lines[2]}" ] || fail "a match step off fleet-bin.sh went unseen: $output"
-  sed 's# fleet-forge;#;#' "$FB" >"$BATS_TEST_TMPDIR/fleet-bin.sh"
+  sed 's# fleet-forge\([ ;]\)#\1#' "$FB" >"$BATS_TEST_TMPDIR/fleet-bin.sh"
   chmod +x "$BATS_TEST_TMPDIR/fleet-bin.sh"
   run fronts_named "$WF" "$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml" "$BATS_TEST_TMPDIR/fleet-bin.sh"
   [ "${lines[0]}" != "${lines[3]}" ] || fail "a front dropped from fleet-bin.sh went unseen: $output"

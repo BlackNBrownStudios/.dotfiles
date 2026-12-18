@@ -228,8 +228,8 @@ load 'fleet_dispatch_reap_pr'
   rm "$NOTES_FIXTURE/ask.refuse"
   fix_ended "$h1" FAIL; run cmd_reap
   id=$(agent-queue show fix-crash --json | jq -r .ask)
-  assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h1:0:12} after 2 fix-ci tries, ask $id, waiting on ask $id)"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "waiting|$h1 fix"
+  assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h1:0:12} after 2 fix-ci tries, ask $id, queued on ask $id)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "queued|$h1 fix"
   run cmd_reap
   refute_output --partial 'fix-crash'
   assert_not_called 'ptask game --agent add'
@@ -365,19 +365,19 @@ load 'fleet_dispatch_reap_pr'
   refute_output --partial 'left in review'
   assert_equal "$(agent-queue show fix-crash --json | jq -r --arg t "ask:$id=retry+close" '[.state, .fix_human, (.tags | split(" ") | index($t) != null)] | join("|")')" "queued|$h1 fix|true"
   # its retry fails at the same head after the session rewrote its tags: the answer is not delivered again, and the
-  # ask goes to the human as an approval the judge leaves alone, parking the item on it
+  # ask goes to the human as an approval the judge leaves alone, holding the item queued on it
   old=$id
   agent-queue set fix-crash tags=cleanup >/dev/null
   fix_ended "$h1" FAIL; run cmd_reap
   id=$(agent-queue show fix-crash --json | jq -r .ask)
   refute_output --partial "requeued with ask $old"
-  assert_output --partial "ask $id, waiting on ask $id)"
-  assert_equal "$(agent-ask show "$id" | sed -n 's/^\(kind\|status\): //p' | paste -sd'|')|$(agent-queue show fix-crash --json | jq -r .state)" "approval|pending|waiting"
+  assert_output --partial "ask $id, queued on ask $id)"
+  assert_equal "$(agent-ask show "$id" | sed -n 's/^\(kind\|status\): //p' | paste -sd'|')|$(agent-queue show fix-crash --json | jq -r .state)" "approval|pending|queued"
   # an answered ask the item was requeued after is delivered already: park_on_ask delivers it no second time
   # (answered long before its delivery: the test runs both within one second)
   sed -i 's/^answered_at: .*/answered_at: 2026-01-01T00:00:00Z/' "$HOME"/.agent/asks/*/"$old".md
   agent-queue set fix-crash "ask=$old" >/dev/null
-  run ask_answered_requeue fix-crash "$(agent-queue show fix-crash --json)" waiting
+  run ask_answered_requeue fix-crash "$(agent-queue show fix-crash --json)" queued
   assert_failure
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .tags] | join("|")')" "waiting|cleanup"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.tags | split(" ") | first)] | join("|")')" "queued|cleanup"
 }
