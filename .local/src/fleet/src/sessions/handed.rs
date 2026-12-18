@@ -14,7 +14,8 @@ use agent_core::forge::remote;
 use std::collections::BTreeSet;
 use std::process::{Command, Stdio};
 
-fn digits(s: &str) -> bool {
+/// Whether `s` is a non-empty run of ASCII digits, as a bash `[[ $s =~ ^[0-9]+$ ]]` reads it.
+pub(super) fn digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
