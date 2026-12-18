@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# pr-land - land one GitHub PR without the fleet: wait for its checks, squash-merge it pinned to the
+# head that passed (a base with a merge queue takes it into the queue), and wait until it reads MERGED.
+#
+#   pr-land <pr> [--repo OWNER/NAME] [--dry-run]
+#
+# Prints `landed #<pr> <merge sha>`. Exit 0 landed or already merged; 1 a red check, a draft, a closed
+# PR, a queue that removed it, or the wait timed out; 2 usage; 3 it conflicts with its base.
+# The work-machine landing (one-shot references/job-mode.md); the fleet lands a queue item with agent-land.
+
+set -euo pipefail
+
+usage() { sed -n '4,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+
+pr='' repo='' dry=''
+while [ $# -gt 0 ]; do
+  case $1 in
+    --repo) [ $# -ge 2 ] || { echo "pr-land: --repo needs OWNER/NAME" >&2; exit 2; }; repo=$2; shift 2 ;;
+    --dry-run) dry=1; shift ;;
+    -h | --help) usage; exit 0 ;;
+    -*) echo "pr-land: unknown option $1" >&2; usage >&2; exit 2 ;;
+    *) [ -z "$pr" ] || { echo "pr-land: one PR at a time" >&2; exit 2; }; pr=$1; shift ;;
+  esac
+done
+[[ "$pr" =~ ^[0-9]+$ ]] || { usage >&2; exit 2; }
+
+POLL=${PR_LAND_POLL:-30}        # mechanism: GitHub sends no event a CLI can await for a queued merge, so its state is read on this cadence
+TIMEOUT=${PR_LAND_TIMEOUT:-3600} # mechanism: a bound on one wait, which a re-run resumes
+
+[ -n "$repo" ] || repo=$(gh repo view --json nameWithOwner -q .nameWithOwner)
+R=(--repo "$repo")
+
+view=$(gh pr view "$pr" "${R[@]}" --json state,isDraft,headRefOid,baseRefName,mergeable,mergeCommit)
+field() { jq -r "$1" <<<"$view"; }
+case $(field .state) in
+  MERGED) echo "landed #$pr $(field '.mergeCommit.oid')"; exit 0 ;;
+  CLOSED) echo "pr-land: #$pr is closed: reopen it (gh pr reopen $pr) or drop it" >&2; exit 1 ;;
+esac
+head=$(field .headRefOid) base=$(field .baseRefName)
+[ "$(field .isDraft)" != true ] || { echo "pr-land: #$pr is a draft: gh pr ready $pr, then re-run" >&2; exit 1; }
+[ "$(field .mergeable)" != CONFLICTING ] || { echo "pr-land: #$pr conflicts with $base: merge $base into its branch, push, then re-run" >&2; exit 3; }
+
+if [ -n "$dry" ]; then
+  echo "would wait for the checks on #$pr at ${head:0:8}"
+  echo "would run: gh pr merge $pr --repo $repo --squash --match-head-commit $head"
+  echo "would wait until #$pr reads MERGED (through $base's merge queue if it has one)"
+  exit 0
+fi
+
+echo "pr-land: waiting for the checks on #$pr at ${head:0:8}" >&2
+rc=0
+out=$(gh pr checks "$pr" "${R[@]}" --watch --fail-fast 2>&1) || rc=$?
+if [ "$rc" -ne 0 ]; then
+  case $out in
+    *"no checks reported"*) ;;
+    *) printf '%s\n' "$out" >&2; echo "pr-land: #$pr has a red check: fix it, push, then re-run" >&2; exit 1 ;;
+  esac
+fi
+
+out=$(gh pr merge "$pr" "${R[@]}" --squash --match-head-commit "$head" 2>&1) || {
+  printf '%s\n' "$out" >&2
+  echo "pr-land: the merge of #$pr at ${head:0:8} was refused (a push after the checks moves the head: re-run)" >&2
+  exit 1
+}
+
+# A queue entry can read neither queued nor merged for a moment as GitHub moves it, so a removal
+# counts only on two reads in a row.
+deadline=$((SECONDS + TIMEOUT)) gone=0
+while :; do
+  q=$(gh api graphql -f o="${repo%/*}" -f r="${repo#*/}" -F n="$pr" -f query='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) { state isInMergeQueue autoMergeRequest { enabledAt } mergeCommit { oid } } } }')
+  st=$(jq -r '.data.repository.pullRequest | if .state != "OPEN" then .state elif .isInMergeQueue or .autoMergeRequest then "QUEUED" else "REMOVED" end' <<<"$q")
+  case $st in
+    MERGED) echo "landed #$pr $(jq -r '.data.repository.pullRequest.mergeCommit.oid' <<<"$q")"; exit 0 ;;
+    CLOSED) echo "pr-land: #$pr was closed before it merged" >&2; exit 1 ;;
+    QUEUED) gone=0 ;;
+    REMOVED)
+      gone=$((gone + 1))
+      [ "$gone" -lt 2 ] || { echo "pr-land: $base's merge queue removed #$pr unmerged: read its run (gh run list --event merge_group --repo $repo), fix, then re-run" >&2; exit 1; } ;;
+    *) echo "pr-land: unreadable state for #$pr: $q" >&2; exit 1 ;;
+  esac
+  [ "$SECONDS" -lt "$deadline" ] || { echo "pr-land: #$pr not merged after ${TIMEOUT}s: re-run to wait again" >&2; exit 1; }
+  sleep "$POLL"
+done

@@ -24,6 +24,8 @@ Not for a pile of tasks (`fleet-queue`), a release (the system cuts it; `release
 
 ## Steps
 
+On a work machine (`machine-role` prints `work`), the steps that use the fleet run as `references/job-mode.md` says; read it first.
+
 1. **Posture.** Follow the `go` skill (`~/.claude/skills/go/SKILL.md`) in standing mode for the whole run: decide every reversible fork yourself, log each non-obvious one as `assumed: <X> because <Y>`, and stop only at its hard-stop boundary. Do not enter plan mode and wait: only a row held for review (a plan item `agentctl-inbox-plan` started) waits on approval, then keeps its approved plan file. Otherwise write a short plan to `~/.claude/plans/<slug>.md`, however small the task, ending in a `## Phases` checklist (one `- [ ] <task>` line for a one-step task), and proceed. Why: `fleet-sessions` and wind-down's step 0 read that file; with none the row reads CHAT and the session can never close itself.
 
    1a. **A plan with phases is a chain.** When the task is a whole plan with more than one open `- [ ]` phase, build none of it: file it with `agent-queue add --plan <plan> --dry-run`, then again without `--dry-run` (the `fleet-queue` skill, step 3), close this session's own item with `agent-queue move <slug> done --status ok --why "chain queued from <plan>, each phase its own item"`, and go to step 7. Each phase then starts in its own session, each held on the one before by `after:`; a plan queued from another file turns this session's plan into a pointer at it, so the session reads finished. A brief that names one phase of a plan ("Phase 2 of the plan ...") is that one phase: do it from step 2 on.
