@@ -46,7 +46,7 @@ pub(crate) fn s(t: &str) -> Value {
 }
 
 /// A string field of a row or item, else "" (`.k // ""` on null or absent).
-pub(crate) fn str_at<'a>(v: &'a Value, k: &str) -> &'a str {
+pub(crate) fn str_or_empty<'a>(v: &'a Value, k: &str) -> &'a str {
     v.at(k).as_str().unwrap_or("")
 }
 

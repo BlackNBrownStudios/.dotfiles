@@ -3,7 +3,7 @@
 //! render that report, `tree` lists every open row of both lanes as epic trees. Each prints what
 //! the jq it replaced printed, byte for byte.
 
-use super::vals::{cnt, str_at};
+use super::vals::{cnt, str_or_empty};
 use crate::acct::park::text::cut;
 use crate::clock;
 use crate::json::{self, Value};
@@ -97,7 +97,11 @@ pub fn uncomment(s: &str) -> String {
 
 /// `.profile + "/" + .project`: the board a row sits on.
 fn board_of(row: &Value) -> String {
-    format!("{}/{}", str_at(row, "profile"), str_at(row, "project"))
+    format!(
+        "{}/{}",
+        str_or_empty(row, "profile"),
+        str_or_empty(row, "project")
+    )
 }
 
 /// A row's age in whole calendar days, from its `since` to `today`; none without a dated since.
@@ -315,7 +319,7 @@ fn oldest_rows(set: &[(usize, &Value)], today: i64, oldest: usize) -> Result<Val
                 ("age_d".into(), Value::Num(a as f64)),
                 (
                     "text".into(),
-                    Value::Str(cut(&untag(str_at(x, "text")), 90)),
+                    Value::Str(cut(&untag(str_or_empty(x, "text")), 90)),
                 ),
             ])
         })
@@ -628,7 +632,11 @@ impl<'a> Tree<'a> {
                 None => "you".into(),
             };
         }
-        let key = format!("{}:{}", str_at(row, "project"), str_at(row, "id"));
+        let key = format!(
+            "{}:{}",
+            str_or_empty(row, "project"),
+            str_or_empty(row, "id")
+        );
         match self.item.get(&key).filter(|v| v.truthy()) {
             Some(slug) => format!("agent: {}", show(slug)),
             None => "agent".into(),
@@ -636,7 +644,8 @@ impl<'a> Tree<'a> {
     }
 
     fn line(&self, row: &Value, depth: usize, board: &str) -> String {
-        let mut title = "+ ".repeat(depth) + &cut(&uncomment(&untag(str_at(row, "text"))), 100);
+        let mut title =
+            "+ ".repeat(depth) + &cut(&uncomment(&untag(str_or_empty(row, "text"))), 100);
         let own = board_of(row);
         if own != board {
             let _ = write!(title, " [{own}]");

@@ -6,7 +6,7 @@
 //! `keep_newest` keeps each line as written where `jq -c` re-wrote it: the same bytes for a line
 //! `jq -c` or this crate wrote, the only kind pr-ci.jsonl holds.
 
-use super::vals::{each, n, str_at};
+use super::vals::{each, n, str_or_empty};
 use crate::clock;
 use crate::json::{self, Value};
 use crate::queue::admit::land_step_refs;
@@ -598,7 +598,7 @@ fn item_refs(i: &Value) -> Vec<String> {
     };
     let mut refs: Vec<String> = fields
         .iter()
-        .flat_map(|f| str_at(i, f).split([' ', ',']))
+        .flat_map(|f| str_or_empty(i, f).split([' ', ',']))
         .filter(|r| !r.is_empty())
         .map(str::to_owned)
         .collect();
@@ -637,8 +637,8 @@ fn owners(
         ]);
         // the human merges it: stamped pr_owner human, or a legal-pr or auth-pr item whatever its pr_owner, as
         // fleet-dispatch's human_merges_pr (adopt.sh) reads it, so no watch asks an agent to land it
-        if str_at(i, "pr_owner") == "human"
-            || str_at(i, "tags")
+        if str_or_empty(i, "pr_owner") == "human"
+            || str_or_empty(i, "tags")
                 .split_whitespace()
                 .any(|t| t == "legal-pr" || t == "auth-pr")
         {
@@ -660,11 +660,11 @@ fn owners(
 /// An item's headline as fleet-dispatch item_headline reads it: its title, else the first
 /// non-blank line of its task (`agent-queue add "<task>"` stores no title).
 fn headline(i: &Value) -> String {
-    let title = str_at(i, "title");
+    let title = str_or_empty(i, "title");
     if !title.trim().is_empty() {
         return title.to_owned();
     }
-    str_at(i, "task")
+    str_or_empty(i, "task")
         .lines()
         .find(|l| !l.trim().is_empty())
         .unwrap_or("")
@@ -681,13 +681,13 @@ fn stacked_on(i: &Value, items: &[Value], forgejo: &[String], open: &[String]) -
     if i.at("state").as_str() != Some("review") {
         return None;
     }
-    str_at(i, "after").split_whitespace().find_map(|a| {
+    str_or_empty(i, "after").split_whitespace().find_map(|a| {
         let b = items.iter().find(|x| x.at("slug").as_str() == Some(a))?;
         let live = match b.at("state").as_str()? {
             "queued" | "running" | "waiting" => true,
             "review" => ["pr", "open_pr"]
                 .iter()
-                .flat_map(|f| str_at(b, f).split([' ', ',']))
+                .flat_map(|f| str_or_empty(b, f).split([' ', ',']))
                 .filter(|r| !r.is_empty())
                 .any(|r| open.contains(&canon_ref(r, forgejo).to_ascii_lowercase())),
             _ => false,
