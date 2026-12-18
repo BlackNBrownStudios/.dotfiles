@@ -17,42 +17,41 @@ set -uo pipefail
 
 NAME=deploy-step
 INBOX="${AGENTCTL_INBOX:-$HOME/.local/state/agentctl/$NAME}"
-LIB="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib"
 
 case "${1:-}" in -h | --help) sed -n '2,/^set /{/^set /d;s/^# \{0,1\}//;p}' "$0"; exit 0 ;; esac
-# shellcheck source=../lib/agent-proof.sh
-. "$LIB/agent-proof.sh" || { echo "agentctl-deploy-step: agent-proof.sh not found; cannot publish an outcome" >&2; exit 1; }
-# shellcheck source=../lib/fleet-hosts.sh
-. "$LIB/fleet-hosts.sh" || { echo "agentctl-deploy-step: fleet-hosts.sh not found" >&2; exit 1; }
-# shellcheck source=../../.config/shared-hooks/project-name.sh
-. "${PROJECT_NAME_LIB:-$LIB/../../.config/shared-hooks/project-name.sh}" || { echo "agentctl-deploy-step: project-name.sh not found" >&2; exit 1; }
+# shellcheck disable=SC1090,SC1091 # the stowed libs
+. "$HOME/.local/lib/agent-proof.sh" || { echo "agentctl-deploy-step: agent-proof.sh not found; cannot publish an outcome" >&2; exit 1; }
+# shellcheck disable=SC1090,SC1091 # the stowed libs
+. "${FLEET_HOSTS_LIB:-$HOME/.local/lib/fleet-hosts.sh}" || { echo "agentctl-deploy-step: fleet-hosts.sh not found" >&2; exit 1; }
+# shellcheck disable=SC1090,SC1091 # the stowed libs
+. "${PROJECT_NAME_LIB:-$HOME/.config/shared-hooks/project-name.sh}" || { echo "agentctl-deploy-step: project-name.sh not found" >&2; exit 1; }
 
 args=("$@")
 if [ "${#args[@]}" -eq 0 ] && [ "${AGENTCTL_NAME:-}" = "$NAME" ]; then mapfile -t args < <(proof_start_args "$NAME"); fi
 
-# fail <words> -- FAILED with its reason, said on stdout too so the ledger's output range carries it.
-fail() {
+# step_fail <words> -- FAILED with its reason, said on stdout too so the ledger's output range carries it.
+step_fail() {
   echo "deploy-step: FAILED: $1"
   [ "${AGENTCTL_NAME:-}" != "$NAME" ] || proof_outcome "$NAME" FAILED "$1"
   exit 1
 }
 
 slug=${args[0]:-}
-[[ "$slug" =~ ^[a-z0-9][a-z0-9-]*$ ]] || fail "no item slug given (agentctl start $NAME -- <slug>)"
+[[ "$slug" =~ ^[a-z0-9][a-z0-9-]*$ ]] || step_fail "no item slug given (agentctl start $NAME -- <slug>)"
 task=$(agent-queue show "$slug" --json 2>/dev/null | jq -r '.task // empty') || task=''
-[ -n "$task" ] || fail "queue item $slug has no task to read"
+[ -n "$task" ] || step_fail "queue item $slug has no task to read"
 line=$(grep -m1 -E '^[^ ]+#[0-9]+ \(merge [0-9a-f]+\) left this step for once its change is live: ' <<<"$task") ||
-  fail "queue item $slug names no After deploy: step (no '<repo>#<N> (merge <sha>) left this step' line)"
-[[ "$line" =~ ^([^ ]+)#([0-9]+)\ \(merge\ ([0-9a-f]+)\)\ left\ this\ step\ for\ once\ its\ change\ is\ live:\ (.+)$ ]] || fail "unreadable step line: $line"
+  step_fail "queue item $slug names no After deploy: step (no '<repo>#<N> (merge <sha>) left this step' line)"
+[[ "$line" =~ ^([^ ]+)#([0-9]+)\ \(merge\ ([0-9a-f]+)\)\ left\ this\ step\ for\ once\ its\ change\ is\ live:\ (.+)$ ]] || step_fail "unreadable step line: $line"
 repo=${BASH_REMATCH[1]} sha=${BASH_REMATCH[3]} step=${BASH_REMATCH[4]}
 
-host=$(fleet_tools_host) || fail "no tools lease holder is known, so there is no host with rbw and the cluster login to run on"
+host=$(fleet_tools_host) || step_fail "no tools lease holder is known, so there is no host with rbw and the cluster login to run on"
 host=${host:-$FLEET_HOST}
 dir=$(project_repo_path "$(project_canonical "${repo##*/}")")
-[ -n "$dir" ] || fail "${repo##*/} has no checkout in project-map.json"
+[ -n "$dir" ] || step_fail "${repo##*/} has no checkout in project-map.json"
 case "${repo##*/}" in .dotfiles | .dotfiles-private) pull="dotfiles-autopull --now $(printf '%q' "$dir") >/dev/null" ;; *) pull='false' ;; esac
 
-mkdir -p "$INBOX" || fail "cannot create $INBOX"
+mkdir -p "$INBOX" || step_fail "cannot create $INBOX"
 log="$INBOX/$slug.log"
 echo "deploy-step: $slug on $host in $dir: $step" | tee "$log"
 
@@ -65,12 +64,12 @@ eval "$3"
 git merge-base --is-ancestor "$2" HEAD 2>/dev/null || { echo "$1 is at $(git rev-parse --short HEAD 2>/dev/null), not at or past merge $2"; exit 1; }'
 out=$(fleet_host_run "$host" bash -c "$live" deploy-step "$dir" "$sha" "$pull" 2>&1) || {
   printf '%s\n' "$out" | tee -a "$log"
-  fail "the change is not live on $host: ${out//$'\n'/ }"
+  step_fail "the change is not live on $host: ${out//$'\n'/ }"
 }
 
 fleet_host_run "$host" bash -c 'cd "$1" && eval "$2"' deploy-step "$dir" "$step" 2>&1 | tee -a "$log"
 rc=${PIPESTATUS[0]}
-[ "$rc" -eq 0 ] || fail "exit $rc on $host: $step (output: $log)"
+[ "$rc" -eq 0 ] || step_fail "exit $rc on $host: $step (output: $log)"
 echo "deploy-step: WORKED: $step"
 [ "${AGENTCTL_NAME:-}" != "$NAME" ] || proof_report "$NAME" WORKED "$slug: $step"
 exit 0
