@@ -263,6 +263,25 @@ row() { jq -c --arg k "$1" --arg key "$2" '.rows[] | select(.kind==$k and .key==
   [ "$(ls "$CLAUDE_RECALL_CACHE" | wc -l)" -eq 1 ]
 }
 
+@test "--warm: keeps each transcript's project label, so a read after it opens no transcript for one and writes nothing (ar-10404)" {
+  run "$RECALL" stats --since 2026-10-01 --warm
+  assert_success
+  cache=$(echo "$CLAUDE_RECALL_CACHE"/stats-*.json)
+  run jq -r '[.[] | select(length > 3 and (.[3] | length) > 0) | .[5]] | map(select(. == null)) | length' "$cache"
+  assert_output 0
+  run jq -r '[.[] | .[5]] | map(select(. == "proj-agent-3")) | length' "$cache"
+  [ "$output" -ge 1 ]
+  # a read after the warm needs no transcript open: with every transcript unreadable it still answers
+  touch -d '2 hours ago' "$cache"
+  stamp=$(stat -c %Y "$cache")
+  chmod 000 "$P"/*.jsonl
+  run bash -c "'$RECALL' stats --since 2026-10-01 --json --by project | jq -r '[.rows[].bucket] | unique | join(\",\")'"
+  chmod 644 "$P"/*.jsonl
+  assert_success
+  assert_output --partial proj
+  [ "$(stat -c %Y "$cache")" = "$stamp" ]
+}
+
 @test "warm.sh, the recall-warm runner: warms the cache and declares WORKED; a failed warm is FAILED with its reason (ar-10360)" {
   local warm="$REPO_ROOT/.local/src/claude-recall/warm.sh" state="$AGENTCTL_STATE_DIR/recall-warm/last-outcome"
   AGENTCTL_NAME=recall-warm run "$warm"

@@ -73,13 +73,24 @@ def c(code, s):
 DIM, BOLD, CYAN, YEL, GRN, MAG = "2", "1", "36", "33", "32", "35"
 
 
+def root_index(path):
+    """(index in ROOTS, the path under that root) of a transcript, by its string: a stats run asks
+    this of every transcript on disk (tens of thousands), where Path.is_relative_to cost 1.5 s.
+    (len(ROOTS), the path) when no root holds it."""
+    s = os.fspath(path)
+    for i, r in enumerate(ROOTS):
+        pre = os.fspath(r).rstrip("/") + "/"
+        if s.startswith(pre):
+            return i, s[len(pre):]
+    return len(ROOTS), s
+
+
 def first_copies(paths):
     """Drop a transcript whose path under its root an earlier root already has: a session left in
     a parked .pre-share copy as well as in main's dir is read once, from the earlier root."""
     seen = set()
     for f in paths:
-        root = next((r for r in ROOTS if f.is_relative_to(r)), None)
-        rel = f.relative_to(root) if root else f
+        rel = root_index(f)[1]
         if rel not in seen:
             seen.add(rel)
             yield f

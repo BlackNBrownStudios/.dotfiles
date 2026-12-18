@@ -24,6 +24,7 @@ from .base import (
     iter_files,
     parse_line,
     result_text,
+    root_index,
     ROOTS,
     session_meta_project,
     window_bound,
@@ -378,9 +379,14 @@ def warm(cache, since_epoch):
     to the package or its rules is a new shape, whose first read scans the whole window (9.2 s on
     the lease holder, ar-10316), so dotfiles-autopull runs this at deploy; a current file still
     goes stale as transcripts grow (2 h of growth read 10.5 s at load 17.8, ar-10360), so the
-    recall-warm runner runs it every 15 minutes. Nothing grew: nothing is written. Exit 1 when
-    the write failed (save said why)."""
-    return 0 if cache.save(transcripts(cache, since_epoch)[1]) else 1
+    recall-warm runner runs it every 15 minutes. It also keeps each transcript's project label, which
+    a read otherwise opens every transcript's head for: 1.5 s of the first read after a gap, cold, on
+    the holder (ar-10404). Nothing grew: nothing is written. Exit 1 when the write failed (save said why)."""
+    found, live = transcripts(cache, since_epoch)
+    for path, _, mtime in found:   # the label a read buckets by, so no read opens a transcript for it
+        if mtime >= since_epoch and cache.events(path):
+            cache.project(path, session_meta_project)
+    return 0 if cache.save(live) else 1
 
 
 def cmd_stats(a):
@@ -428,7 +434,8 @@ def cmd_stats(a):
     cache = None if hand else stats_cache(kinds, names)
     found, live = transcripts(cache, since_epoch)
     for path, _, mtime in found:
-        root = next((r for r in ROOTS if path.is_relative_to(r)), None)
+        i = root_index(path)[0]
+        root = ROOTS[i] if i < len(ROOTS) else None
         if mtime < since_epoch:
             older[root] = min(older.get(root, mtime), mtime)
             continue
@@ -446,7 +453,7 @@ def cmd_stats(a):
                 if a.origin != "all" and origin != a.origin:
                     continue
                 if project is None:
-                    project = stats_repo(session_meta_project(path))
+                    project = stats_repo(cache.project(path, session_meta_project) if cache else session_meta_project(path))
                 if a.project and a.project not in project:
                     continue
                 bucket = bucket_of(a.by, day, project)

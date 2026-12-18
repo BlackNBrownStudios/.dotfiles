@@ -93,7 +93,7 @@ def _scan(job):
 
 
 class EventCache:
-    """Per transcript: [size, offset, session origin, events, head], kept in one file per scan shape
+    """Per transcript: [size, offset, session origin, events, head, project label], kept in one file per scan shape
     (the use kinds asked for and the skill names they match), so a different shape never reads
     another's events, and so does a change to the code or to rules, the config tables the scan reads.
     scan is stats.stats_events; cli_heads the names a `mention` matches."""
@@ -136,8 +136,22 @@ class EventCache:
             done = [_scan(j) for j in jobs]
         for path, size, events, offset, auto, head, whole in filter(None, done):
             ent = self.entry(path, size)
-            self.files[str(path)] = [size, offset, auto, events if whole else ent[3] + events, head]
+            label = None if whole or len(ent) < 6 else ent[5]   # the first records, and so the label, stay in an append
+            self.files[str(path)] = [size, offset, auto, events if whole else ent[3] + events, head, label]
             self.dirty = True
+
+    def project(self, path, label_of):
+        """The project label of a transcript, read from the file once by label_of(path) and kept,
+        so a read after a warm run opens none (a cold open is milliseconds, thousands of them)."""
+        ent = self.files.get(str(path))
+        if ent is None:
+            return label_of(path)
+        if len(ent) < 6 or ent[5] is None:
+            label = label_of(path)
+            ent[5:] = [label]
+            self.dirty = True
+            return label
+        return ent[5]
 
     def events(self, path):
         return self.files.get(str(path), (0, 0, None, []))[3]
