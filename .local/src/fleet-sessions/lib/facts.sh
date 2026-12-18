@@ -232,11 +232,11 @@ in_checkout() {
   return 1
 }
 
-# pr_of_head <dir> <branch> [<head> <upstream branch>] -> prs_for's row for the PR that holds this clone's HEAD, or nothing (gitfacts.rs pr_of_head: the order and its why).
-pr_of_head() { pass_store pr-of-head "$1" "$2" "${3:-}" "${4:-}"; }
+# pr_of_head <dir> <branch> [<head> <upstream branch> <own PR numbers>] -> prs_for's row for the PR that holds this clone's HEAD, or nothing (gitfacts.rs pr_of_head: the order and its why; <own>: `store own-prs`, space-separated).
+pr_of_head() { pass_store pr-of-head "$1" "$2" "${3:-}" "${4:-}" "${5:-}"; }
 
-# pr_for_head <dir> <branch> <ahead> [<head> <upstream branch>] -> the PR row git_facts reads (gitfacts.rs pr_for_head).
-pr_for_head() { pass_store pr-for-head "$1" "$2" "$3" "${4:-}" "${5:-}"; }
+# pr_for_head <dir> <branch> <ahead> [<head> <upstream branch> <own PR numbers>] -> the PR row git_facts reads (gitfacts.rs pr_for_head).
+pr_for_head() { pass_store pr-for-head "$1" "$2" "$3" "${4:-}" "${5:-}" "${6:-}"; }
 
 # pr_holding_head <dir> [<head>] -> prs_for's row for the oldest OPEN PR whose head holds HEAD, or nothing (gitfacts.rs pr_holding_head).
 pr_holding_head() { pass_store pr-holding-head "$1" "${2:-}"; }
@@ -244,15 +244,15 @@ pr_holding_head() { pass_store pr-holding-head "$1" "${2:-}"; }
 # merged_inpr <state> <ahead> <based> -> 1 when a HEAD past its PR head is still nothing new, else 0 (gitfacts.rs merged_inpr).
 merged_inpr() { sess_store merged-inpr -- "$1" "$2" "$3"; }
 
-# git_facts <dir> [<edited> <shell job> <chain> <foreign>] -> one session's facts as the session_bucket arguments after
+# git_facts <dir> [<edited> <shell job> <chain> <foreign> <own PR numbers>] -> one session's facts as the session_bucket arguments after
 # status/plan/asks/heavy/idle: "git dirty ahead pr state ci in_pr branch behind conflicts fork oid names" (gitfacts.rs git_facts).
-git_facts() { store_tops; pass_store git-facts "$1" "${2:-}" "${3:--}" "${4:-}" "${5:-}" "$STORE_TOPS" "$FLEET_DIRTY_NAMES"; }
+git_facts() { store_tops; pass_store git-facts "$1" "${2:-}" "${3:--}" "${4:-}" "${5:-}" "${6:-}" "$STORE_TOPS" "$FLEET_DIRTY_NAMES"; }
 
 # worker_clone <main checkout> <origin url> -> this machine's clone of the repo a worker's checkout is in, or nothing (gitfacts.rs worker_clone).
 worker_clone() { sess_store worker-clone -- "$1" "$2"; }
 
-# worker_git_facts <worker row> <clone here|-> <shell job> [<chain>] -> git_facts' line for a session on a fleet worker (gitfacts.rs worker_git_facts).
-worker_git_facts() { pass_store worker-git-facts "$2" "${3:--}" "${4:-}" "$FLEET_DIRTY_NAMES" <<<"$1"; }
+# worker_git_facts <worker row> <clone here|-> <shell job> [<chain> <own PR numbers>] -> git_facts' line for a session on a fleet worker (gitfacts.rs worker_git_facts).
+worker_git_facts() { pass_store worker-git-facts "$2" "${3:--}" "${4:-}" "${5:-}" "$FLEET_DIRTY_NAMES" <<<"$1"; }
 
 # activity_line <status> <open job> <doing> <dir|-> <branch> <head sha|-> <now epoch> -> what the
 # session is doing now, for the ACTIVITY column on Sessions (nc-41), first match wins:
