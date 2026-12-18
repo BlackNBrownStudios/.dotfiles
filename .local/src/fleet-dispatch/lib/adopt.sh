@@ -724,37 +724,40 @@ partial_rest_merged() {
   echo "$refs"
 }
 
-# partial_rest_void <item json> -> partial_waits_on's refs, space-joined, when none is left to land: each is unmerged
-# with no change against its base (additions and deletions 0), its content landed through another PR. Fails when
-# one is merged or has a change, its forge cannot be read (so_pr_view), or a ref names no repo. Why: p18r's rest
-# was kblack0610/.dotfiles-private#338, whose rows #495 had landed, so both its lander tries had nothing to merge
-# and it sat parked in review after its own .dotfiles#5230 merged (12-16 to 12-17, ar-10147).
+# partial_rest_void <item json> -> partial_waits_on's refs, space-joined, when none is left to land: each was closed
+# unmerged with no change against its base (no changed file, additions and deletions 0), so its content landed
+# through another PR. An open one never counts: gh can read 0/0 before it has computed a new PR's diff. Fails when
+# one is open, merged or has a change, its forge cannot be read (so_pr_view) or gives no changedFiles (a fleet-forge
+# older than ar-10147), or a ref names no repo. Why: p18r's rest kblack0610/.dotfiles-private#338 held only rows
+# #495 had landed, so both its lander tries had nothing to merge, and it sat parked in review after its own
+# .dotfiles#5230 merged (12-16 to 12-17, ar-10147).
 partial_rest_void() {
-  local refs ref line st add del project
+  local refs ref line st files add del project
   project=$(jq -r '.project // ""' <<<"$1")
   refs=$(partial_waits_on "$1") || return 1
   for ref in $refs; do
     [[ "$ref" == */*#* ]] || return 1
-    line=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$project")" state,additions,deletions '[.state, (.additions // "-"), (.deletions // "-")] | join(" ")') || return 1
-    read -r st add del _ <<<"$line"
-    [ "$st" != MERGED ] && [ "$add" = 0 ] && [ "$del" = 0 ] || return 1
+    line=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$project")" state,changedFiles,additions,deletions \
+      '[.state, (.changedFiles // "-"), (.additions // "-"), (.deletions // "-")] | map(tostring) | join(" ")') || return 1
+    read -r st files add del _ <<<"$line"
+    [ "$st" = CLOSED ] && [ "$files" = 0 ] && [ "$add" = 0 ] && [ "$del" = 0 ] || return 1
   done
   echo "$refs"
 }
 
 # partial_void <slug> <session> -- settle_item's partial whose rest is void (partial_rest_void) is no partial: those refs
 # leave pr: and open_pr:, partial: clears, and settle_item goes on with the PRs left, which landed, so it closes on
-# them (merged: names only merged PRs, so it stands). Rewrites settle_item's it. Fails when the rest is not void, no
-# PR is left, or the item cannot be rewritten or read back.
+# them; merged: goes, as agent-queue set drops it on a new pr:, and settle_item reads the merge again. Rewrites
+# settle_item's it to match the item. Fails, the item untouched, when the
+# rest is not void, no PR is left, or the item cannot be rewritten.
 partial_void() {
   local void pr open
   void=$(partial_rest_void "$it") || return 1
   IFS=$'\x1f' read -r pr open < <(jq -r --arg v " ${void,,} " 'def keep: [split(" ")[] | select(. != "") | . as $r
     | select($v | contains(" " + ($r | ascii_downcase) + " ") | not)] | join(" ");
     [(.pr // "" | keep), (.open_pr // "" | keep)] | join("\u001f")' <<<"$it")
-  [ -n "$pr" ] || return 1
-  AQ_PR_PROVEN=1 agent-queue set "$1" "pr=$pr" "open_pr=$open" partial= >/dev/null &&
-    it=$(agent-queue show "$1" --json 2>/dev/null) && [ -n "$it" ] || return 1
-  note_add "$1" "$it" "session $2 ended; $void had no change left to land, so it settles on $pr"
-  logline "reaped $2: queue item $1: its partial rest $void has no change left to land; it settles on $pr"
+  [ -n "$pr" ] && AQ_PR_PROVEN=1 agent-queue set "$1" "pr=$pr" "open_pr=$open" partial= >/dev/null || return 1
+  it=$(jq -c --arg p "$pr" --arg o "$open" '.pr = $p | .open_pr = $o | .partial = "" | del(.merged)' <<<"$it")
+  note_add "$1" "$it" "session $2 ended; $void closed with no change left to land, so it settles on $pr"
+  logline "reaped $2: queue item $1: its partial rest $void closed with no change left to land; it settles on $pr"
 }
