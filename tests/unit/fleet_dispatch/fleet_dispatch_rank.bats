@@ -116,13 +116,21 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -r .key <<<"$output")" k
 }
 
-@test "picks: a queued item with no work in flight holds no area, so its sibling starts at once; started, or requeued with a PR, it holds (ar-8361)" {
+@test "picks: a queued item with no work in flight holds no area, so its sibling starts at once; started, or requeued with a PR, it holds, unless a gate holds it (ar-8361, ar-10408)" {
   verdict game agent k dispatch S 1 wilds
   started_item queued-work '' '' wilds '' queued
   started_item requeued-pr '' '' combat '' queued
   sed -i '/^---$/i open_pr: o/game#21' "$AGENT_QUEUE_DIR"/queued/*-requeued-pr.md
+  # ar-10103's shape: requeued with its PR, then parked on a gate (here an after: that never closed): it holds nothing.
+  started_item parked-pr '' '' audio '' queued
+  sed -i -e '/^---$/i pr: o/game#22' -e '/^---$/i after: never-done' "$AGENT_QUEUE_DIR"/queued/*-parked-pr.md
   run busy_areas
   assert_equal "$output" '["game/combat"]'
+  # Its gate gone, it holds its area again.
+  sed -i '/^after: never-done$/d' "$AGENT_QUEUE_DIR"/queued/*-parked-pr.md
+  run busy_areas
+  assert_equal "$(jq -c sort <<<"$output")" '["game/audio","game/combat"]'
+  sed -i '/^---$/i after: never-done' "$AGENT_QUEUE_DIR"/queued/*-parked-pr.md
   run picks "$(c_area k 1)" 1
   assert_equal "$(jq -r .key <<<"$output")" k
   agent-queue move queued-work running >/dev/null
@@ -318,12 +326,13 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   # The parked-partial marker frees only a partial: a non-partial item it names still holds.
   parked whole-landed vfx 'o/game#20' '' 's1=o/game#20' "$land"
   sed -i 's/^partial: yes$/partial: /' "$AGENT_QUEUE_DIR"/review/*-whole-landed.md
-  # ar-9811: one that sat DISPATCH_ORPHAN_HOURS is held queued on reap's ask (its ask: tag), its marker gone; landed, it holds none.
+  # ar-9811: one that sat DISPATCH_ORPHAN_HOURS is held queued on reap's ask (its ask: tag), its marker gone: while that ask
+  # holds it, it holds none, landed or not (ar-10408).
   parked asked-landed sfx 'o/game#21' '' 's1=o/game#21' '' queued
   parked asked-rest hud 'o/game#22 o/game#23' '' 's1=o/game#22' '' queued
   run busy_areas
   assert_success
-  assert_equal "$(jq -c sort <<<"$output")" '["game/anim","game/audio","game/combat","game/fx","game/hud","game/net","game/perf","game/ui","game/vfx"]'
+  assert_equal "$(jq -c sort <<<"$output")" '["game/anim","game/audio","game/combat","game/fx","game/net","game/perf","game/ui","game/vfx"]'
 }
 
 @test "busy_areas: a parked partial whose rest the PR store reads closed unmerged holds no area; a rest still open, or a store that cannot be read, holds (ar-9835)" {
@@ -347,11 +356,11 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_success
   assert_equal "$(jq -c sort <<<"$output")" '["game/combat"]'
   assert_called 'schedules-sync prs all --state closed'
-  # The store cannot say: every one holds, as before.
+  # The store cannot say: every one in review holds, as before; the one queued on its ask holds none either way (ar-10408).
   ss_answer prs.all.rc 3
   run busy_areas
   assert_success
-  assert_equal "$(jq -c sort <<<"$output")" '["game/combat","game/hud","game/model"]'
+  assert_equal "$(jq -c sort <<<"$output")" '["game/combat","game/model"]'
 }
 
 @test "busy_areas: with no parked partial waiting on a PR the PR store is not read (ar-9835)" {

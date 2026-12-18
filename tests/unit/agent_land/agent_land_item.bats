@@ -27,7 +27,7 @@ EOF
   assert_output 'notes --profile bnb ptask game done fix crash: on load --proof pr:o/r#42 commit:fedcba987654'
 }
 
-@test "a row notes refuses for open children is un-started, and the landing passes (row_parent_unstart)" {
+@test "a row notes refuses for open children is un-started, and the landing passes (store row-parent-unstart)" {
   item crasher 'board:game:fix it' human
   mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"
   # done is refused for open children; unstart and every other call succeed.

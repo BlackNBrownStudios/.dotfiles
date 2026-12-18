@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions waits (lib/facts.sh): what a session is waiting on, so its idle reads WORKING: background shells and gates,
+# fleet-sessions waits (lib/core.sh): what a session is waiting on, so its idle reads WORKING: background shells and gates,
 # live_wait, self_wait, detached gates, the landing-queue gate and the wakes a cron or Monitor holds.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 
@@ -1046,30 +1046,34 @@ load 'common'
   run_row() { printf '{"workflowName":"%s","workflowPath":"%s.yml","status":"%s","conclusion":%s,"headSha":"%s","createdAt":"2026-10-29T10:%02d:00Z"}' "$1" "${1%% *}" "${@:2}"; }
   open="[$(run_row Tests in_progress null h 10),$(run_row Lint queued null h 20),$(run_row Tests completed '"failure"' old 5)]"
   red="[$(run_row Tests completed '"failure"' h 1),$(run_row Tests completed '"success"' h 2),$(run_row Lint completed '"failure"' h 3),$(run_row Docs completed '"cancelled"' h 4)]"
-  # branch_runs is asked only once CI decides the line
-  branch_runs() { echo x >> "$SANDBOX/asked"; cat "$SANDBOX/runs"; }
-  echo "$open" > "$SANDBOX/runs"
-  [ "$(activity_line parked test - "$SANDBOX" feat/x h "$now")" = parked ]
-  [ "$(activity_line busy test Edit:x "$SANDBOX" feat/x h "$now")" = testing ]
-  [ "$(activity_line busy build Edit:x "$SANDBOX" feat/x h "$now")" = building ]
-  [ "$(activity_line busy agent 'Edit: fleet-sessions' "$SANDBOX" feat/x h "$now")" = editing ]
-  [ ! -e "$SANDBOX/asked" ]
-  [ "$(activity_line busy agent 'Bash: make' "$SANDBOX" feat/x h "$now")" = 'waiting on Tests 20m +1' ]
+  # the runs are the ledger's rows on feat/x (src/sessions/runs.rs branch_runs); a new set clears the pass cache
+  git init -q "$SANDBOX/one"; git -C "$SANDBOX/one" remote add origin git@github.com:o/one.git
+  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/main"; CACHE="$SANDBOX/pass"
+  runs() { ledger feat/x "$1"; rm -rf "$CACHE"; mkdir -p "$CACHE"; }
+  runs "$open"
+  # the ledger is asked only once CI decides the line
+  [ "$(activity_line parked test - "$SANDBOX/one" feat/x h "$now")" = parked ]
+  [ "$(activity_line busy test Edit:x "$SANDBOX/one" feat/x h "$now")" = testing ]
+  [ "$(activity_line busy build Edit:x "$SANDBOX/one" feat/x h "$now")" = building ]
+  [ "$(activity_line busy agent 'Edit: fleet-sessions' "$SANDBOX/one" feat/x h "$now")" = editing ]
+  [ -z "$(grep '^runs ' "$LEDGER_DIR/calls" 2>/dev/null)" ]
+  [ "$(activity_line busy agent 'Bash: make' "$SANDBOX/one" feat/x h "$now")" = 'waiting on Tests 20m +1' ]
   # runs of another head say nothing about this one
-  [ "$(activity_line idle gate - "$SANDBOX" feat/x other "$now")" = gating ]
+  [ "$(activity_line idle gate - "$SANDBOX/one" feat/x other "$now")" = gating ]
   # Tests went green on a re-run, Lint is red, a cancelled run decides nothing
-  echo "$red" > "$SANDBOX/runs"
-  [ "$(activity_line idle gate - "$SANDBOX" feat/x h "$now")" = 'red on Lint' ]
+  runs "$red"
+  [ "$(activity_line idle gate - "$SANDBOX/one" feat/x h "$now")" = 'red on Lint' ]
   # a workflow is its file: a green under another title clears the red (ar-1048)
-  echo "[$(run_row 'Tests (affected)' completed '"failure"' h 1),$(run_row 'Tests (all)' completed '"success"' h 2)]" > "$SANDBOX/runs"
-  [ "$(activity_line idle gate - "$SANDBOX" feat/x h "$now")" = gating ]
+  runs "[$(run_row 'Tests (affected)' completed '"failure"' h 1),$(run_row 'Tests (all)' completed '"success"' h 2)]"
+  [ "$(activity_line idle gate - "$SANDBOX/one" feat/x h "$now")" = gating ]
   # on a branch a partial run is the gate, so its red counts: FLEET_PARTIAL_RUNS is main_state's alone
-  echo "[$(run_row 'Tests (affected)' completed '"failure"' h 1)]" > "$SANDBOX/runs"
-  [ "$(activity_line idle gate - "$SANDBOX" feat/x h "$now")" = 'red on Tests (affected)' ]
+  runs "[$(run_row 'Tests (affected)' completed '"failure"' h 1)]"
+  [ "$(activity_line idle gate - "$SANDBOX/one" feat/x h "$now")" = 'red on Tests (affected)' ]
   # no dir (the default branch, or no git) reads no CI
+  : > "$LEDGER_DIR/calls"
   [ "$(activity_line idle none - - feat/x h "$now")" = idle ]
   [ "$(activity_line '' - - - - - "$now")" = - ]
-  [ "$(wc -l < "$SANDBOX/asked")" -eq 5 ]
+  [ ! -s "$LEDGER_DIR/calls" ]
 }
 
 @test "a resume that killed its background gate is STALLED with its own fact until the gate runs again (ar-1902)" {
