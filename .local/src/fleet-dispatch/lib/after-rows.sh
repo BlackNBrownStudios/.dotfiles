@@ -14,7 +14,7 @@
 # again and the next pass return it, every pass (hold.rs after_hold holds one it cannot stack, such as two open PRs).
 # Why: 49 of 194 queued items were later phases nothing could start (2026-12-17, ar-10196).
 reap_after_rows() {
-  local slug out roots err stamp d="$FLEET_DISPATCH_DIR/after-rows-failed"
+  local slug out roots err stamp d="$DIR/after-rows-failed"
   err=$(mktemp) || return 0
   if ! roots=$(active_items | jq -rs '
     # A returnable phase: queued, no red, validate or shaping item, a plan and a row, held only on live items that each

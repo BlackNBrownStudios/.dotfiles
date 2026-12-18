@@ -304,6 +304,20 @@ else
 fi
 ran+=("untraced-source")
 
+# RULE 10: fleet-dispatch's lib reads its store as $DIR, never $FLEET_DISPATCH_DIR. That name is only the entry's
+# override (`DIR="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}"`), unset on the timer, so under set -u a lib read of it
+# kills the pass; the test harness exports it (tests/unit/fleet_dispatch/common.bash), so no unit test sees it
+# (#6109: every reap died at after-rows until the fix).
+if fd_hits=$(git grep -n 'FLEET_DISPATCH_DIR' -- .local/src/fleet-dispatch/lib); then
+  echo "house-rules: FAILED - fleet-dispatch's lib reads \$FLEET_DISPATCH_DIR, unset on the timer:" >&2
+  printf '%s\n' "$fd_hits" | sed 's/^/  /' >&2
+  echo "  Read \$DIR, which the entry resolves from it. See tests/lint.sh rule 10." >&2
+  rc=1
+else
+  echo "house-rules: fleet-dispatch's lib reads its store as \$DIR"
+fi
+ran+=("dispatch-dir")
+
 if [ "${#FILES[@]}" -eq 0 ]; then
   echo "shellcheck: no shell file to check (--only or --changed named none)"
 elif command -v "$SHELLCHECK" >/dev/null 2>&1; then
