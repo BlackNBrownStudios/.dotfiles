@@ -63,9 +63,14 @@ first_prompt_lessons() {
   if [ -n "${AGENT_QUEUE_ITEM:-}" ]; then
     on="its queue item's title"
     query=$(item_title "$(AGENT_QUEUE_LOCK_WAIT=1 agent-queue show "$AGENT_QUEUE_ITEM" --json 2>/dev/null || true)")
+    # A missed lookup (the queue lock is busy) leaves this prompt unspent, so the next one tries again.
+    if [ -z "$query" ]; then
+      trap - EXIT
+      rm -f "$SHOWN_DIR/$sid.done"
+      return 0
+    fi
   fi
-  pick=""
-  [ -z "$query" ] || pick=$(lessons pick -n 3 --matched "$file" "$query" 2>/dev/null || true)
+  pick=$(lessons pick -n 3 --matched "$file" "$query" 2>/dev/null || true)
   # `lessons log` counts the lines after the header, so the header says how many are left.
   pick=$(awk -v sf="$SHOWN_DIR/$sid" -v on="$on" 'BEGIN { while ((getline l < sf) > 0) seen[l] = 1 }
     NR == 1 { next }

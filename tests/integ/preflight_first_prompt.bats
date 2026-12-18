@@ -105,10 +105,15 @@ prompt() { # SID PROMPT
   run prompt s9 "$brief"
   assert_success
   assert_output ""
-  # Startup's lookup missed: the first prompt adds the title's lessons, still none from the brief.
+  # Startup's lookup missed, and so did the first prompt's: that prompt adds nothing and the next
+  # one tries again, with the title's lessons and still none from the brief.
   rm "$SANDBOX/up"
   bash "$HOOK" <<<'{"source":"startup","session_id":"s10"}' >/dev/null
   [ ! -e "$SANDBOX/run/lessons-shown/s10" ] || fail "a missed lookup recorded lessons"
+  run prompt s10 "$brief"
+  assert_success
+  assert_output ""
+  [ ! -e "$SANDBOX/run/lessons-shown/s10.done" ] || fail "a missed lookup spent the first prompt"
   touch "$SANDBOX/up"
   run prompt s10 "$brief"
   assert_success
