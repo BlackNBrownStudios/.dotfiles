@@ -12,12 +12,11 @@
 # for a `flows:` name that is no part (a renamed Flows row, or a part left out of the list).
 health_rows() {
   local parts tags w p s lastrun err rc
-  err=$(mktemp) || return 1
+  err=$(scratch_mktemp) || return 1
   # stderr stays out of the data and is shown only when the command fails
   parts=$($HEALTH_MANIFEST_CMD parts 2>"$err") || { say "health: cannot read the parts list: $(cat "$err")"; rm -f "$err"; return 1; }
   [ -n "$parts" ] || { rm -f "$err"; say "health: the parts list is empty"; return 1; }
   tags=$($HEALTH_MANIFEST_CMD tags "$TRIAGE_WATCHES" 2>"$err") || { say "health: cannot read the watch tags: $(cat "$err")"; rm -f "$err"; return 1; }
-  rm -f "$err"
   # A dead Sentinel leaves every .state frozen, so a reading older than the watch's poll window
   # (sentinel-watch.sh, the rule every reader of a watch shares) is STALE, and counts as ERROR; so does an UNKNOWN one (below).
   tags=$(while IFS=$'\t' read -r w p; do

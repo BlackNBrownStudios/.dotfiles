@@ -645,6 +645,40 @@ stub_store_sync() {
   assert_line '  forgejo-token finds no Forgejo token'
 }
 
+# oom_record <host> <oom_at> [need...] -> a not-ready record whose newest counted OOM kill is oom_at, as publish writes it.
+oom_record() {
+  local host=$1 at=$2; shift 2
+  peer_record "$host" true false 100 "$@"
+  jq -c --argjson o "$at" '.oom_at = $o' "$HOME/.agent/lease-ready/$host" >"$SANDBOX/rec" && mv "$SANDBOX/rec" "$HOME/.agent/lease-ready/$host"
+}
+
+@test "peers --homes drops an OOM need the fix watermark answered, and keeps a kill after it or any other need (ar-10035)" {
+  printf 'node1\nrazer\n' >"$SANDBOX/homes"
+  peer_record node1 true true 100
+  local kill=$(($(date +%s) - 3600)) oom='the kernel OOM-killed in this user slice 1 time(s) in the last 24 h, the newest at 12-16 20:10: what runs here dies at its MemoryMax'
+  oom_record razer "$kill" "$oom"
+  # razer on 2026-12-17: one kill, then the leak's fix merged; resolve set the watermark after the kill.
+  SENTINEL_SINCE=$((kill + 60)) run "$FLEET_NODE" peers --homes
+  assert_success
+  assert_output $'node1: lease-ready\nrazer: lease-ready'
+  # The negative control: no watermark, one that is no epoch, or a kill after the fix still trips.
+  for since in '' 0 yesterday $((kill - 60)); do
+    SENTINEL_SINCE=$since run "$FLEET_NODE" peers --homes
+    assert_failure 1
+    assert_line "razer: not ready: $oom"
+  done
+  # Only the OOM need goes: another need of the same home still trips, and is the one shown.
+  oom_record razer "$kill" "$oom" 'forgejo-token finds no Forgejo token'
+  SENTINEL_SINCE=$((kill + 60)) run "$FLEET_NODE" peers --homes
+  assert_failure 1
+  assert_line 'razer: not ready: forgejo-token finds no Forgejo token'
+  refute_output --partial 'OOM-killed'
+  # A record from before oom_at existed keeps every need.
+  peer_record razer true false 100 "$oom"
+  SENTINEL_SINCE=$((kill + 60)) run "$FLEET_NODE" peers --homes
+  assert_failure 1
+}
+
 @test "peers does not count a silent peer or one that never holds the lease" {
   peer_record node1 true true 100
   peer_record razer true true 7000
@@ -884,6 +918,25 @@ slice_fixture() {
   FLEET_READY_OOM_WINDOW_S=1d run "$FLEET_NODE" ready
   assert_failure 1
   assert_output --partial "FLEET_READY_OOM_WINDOW_S is '1d', not a number of seconds"
+}
+
+@test "publish records the newest OOM kill it counts as oom_at, 0 with none" {
+  lease_ready_all
+  stub_store_sync
+  mkdir -p "$HOME/.agent/.sync" && touch "$HOME/.agent/.sync/peer"
+  local now uid
+  now=$(date +%s) uid=$(id -u)
+  for t in $((now - 7200)) $((now - 600)); do
+    echo "$t.123456 razer-laptop kernel: oom-kill:constraint=CONSTRAINT_MEMCG,nodemask=(null),cpuset=user.slice,mems_allowed=0,oom_memcg=/user.slice/user-$uid.slice,task_memcg=/user.slice/user-$uid.slice/session-3.scope,task=tmux,pid=4242,uid=$uid"
+  done >"$FLEET_NODE_KLOG"
+  run "$FLEET_NODE" publish
+  assert_success
+  run jq -c '[.ready, .oom_at]' "$HOME/.agent/lease-ready/node1"
+  assert_output "[false,$((now - 600))]"
+  : >"$FLEET_NODE_KLOG"
+  run "$FLEET_NODE" publish
+  run jq -c '[.ready, .oom_at]' "$HOME/.agent/lease-ready/node1"
+  assert_output '[true,0]'
 }
 
 @test "a home whose roster row says fleet_place: false needs only the no-place floor" {

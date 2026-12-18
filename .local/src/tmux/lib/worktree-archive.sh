@@ -36,15 +36,23 @@ bundle_rooted() {
 # $WT_ARCHIVE_DIR/<repo>/<name>@<UTC stamp>.bundle, which stays on this machine: the agent
 # store's .gitignore keeps bundles out of its git (ar-9646). `wt revive <bundle>` puts it back.
 # The tree goes only once `git bundle verify` passes. rc 1 when the policy keeps the tree (landed,
-# claimed, a submodule holds work, a nested repo is no submodule, the bundle holds a foreign history), 2 when its state cannot be read or the bundle could not be
+# claimed, a submodule holds work, a nested repo is no submodule, the bundle holds a foreign history) or no tree is there, 2 when its state cannot be read or the bundle could not be
 # written or verified. A bare name (no `/`, not . or ..) that names a tree under $WT_ROOT is that tree wherever wt
 # runs, so a caller on another host passes the slot name and that host resolves its own root (fleet-dispatch reap_archive).
 cmd_archive() {
   local path name work rc occ main repo out sub lock
   [[ "${1:?usage: wt archive <path|name>}" == */* || "$1" == . || "$1" == .. || ! -e "$WT_ROOT/$1" ]] || set -- "$WT_ROOT/$1"
   [ ! -L "$1" ] || panel_die "not a worktree: $1 is a symlink"
-  path="$(realpath "$1" 2>/dev/null)" || panel_die "no such path: $1"
+  path="$(realpath "$1" 2>/dev/null)" || { panel_fail "no such path: $1"; return 2; }
   name=${path##*/}
+  # A slot missing from a root that is there is a final answer: the reap marks rc 1 and stops trying (ar-9749).
+  # A root that is not there (unmounted, another WT_ROOT) proves nothing, so that stays rc 2 and is tried again.
+  if [ ! -d "$path" ]; then
+    local root=${path%/*}
+    [[ "$1" == */* ]] || root=$WT_ROOT
+    [ -d "$root" ] || { panel_fail "kept $name: no such directory, and its root $root is not there either"; return 2; }
+    panel_fail "nothing to archive: no tree at $path"; return 1
+  fi
   work=$(wt_work_reason_fetched "$path")
   case $? in
   0) panel_fail "kept $name: its work has landed, so wt reap removes it"; return 1 ;;

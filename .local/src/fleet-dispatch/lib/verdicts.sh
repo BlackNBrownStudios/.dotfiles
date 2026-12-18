@@ -121,7 +121,7 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
   # The call runs in an empty directory: from inside a repo, that repo's Stop hook runs its
   # tests after the answer, and the model's last message becomes a reply to the hook instead
   # of the verdicts (2026-10-27, run from ~/.dotfiles: every pass failed on one row).
-  wd=$(mktemp -d)
+  wd=$(scratch_mktemp -d)
   # Claude Code checks the reply against this schema and hands a short one back to the model in
   # the same call, so a dropped row is usually answered there; judge asks once more for the rest.
   if [ -n "$DISPATCH_SCHEMA" ]; then
@@ -362,7 +362,7 @@ cmd_route() {
   case "${1:-}" in '') ;; --dry-run) dry=1 ;; *) say "usage: fleet-dispatch route [--dry-run]"; return 2 ;; esac
   out=$(cmd_row_state --dry-run --json) || rc=$?
   [ "$rc" != 2 ] || { echo "$out"; return 2; }
-  f=$(mktemp) || return 2
+  f=$(scratch_mktemp) || return 2
   printf '%s\n' "$out" > "$f"
   route_rows "$f" ${dry:+--dry-run}; rc=$?
   rm -f "$f"

@@ -1,11 +1,13 @@
 //! agent-queue's store core: the lock and its miss report, finding an item, its state, moving it.
 //! The bash verbs reach it through `agent-queue store <op>` (cli) until they are ported. Beside
 //! it, the pure decisions the gates and intake make: an ask's state (asks), the hold tags and their
-//! board gates (tags, glob), whether a queued item may start (hold), who may add (admission) and the rest of intake admission (admit, its ops admitops), and who already holds a piece of work (owners), with the checks an add makes of it (addcheck, its ops addops) and the steps of an add that need no other bash (additem: guards, cwd project, priority, the item write; its ops addops), and the story row an add files or links (story, storyfile, storyprio, its ops storyops), with the rows an item takes, its board row's run or start mark, a row's shape signature and slugify (takes, its ops takesops), and backfill-briefs, which gives a row its item's brief and a row-less item its row (brief, its verb briefops). The gate verb and the writers that put a hold on a row or an item (board, gate, writers) reach bash through gateops.
+//! board gates (tags, glob), whether a queued item may start (hold), who may add (admission) and the rest of intake admission (admit, its ops admitops), and who already holds a piece of work (owners), with the checks an add makes of it (addcheck, its ops addops) and the steps of an add that need no other bash (additem: guards, cwd project, priority, the item write; its ops addops) and the resolve and admit steps of an add (addsteps: the project, credit, weight and slug, and its gates; its ops addstepops), and the story row an add files or links (story, storyfile, storyprio, its ops storyops), with the rows an item takes, its board row's run or start mark, a row's shape signature and slugify (takes, its ops takesops), and backfill-briefs, which gives a row its item's brief and a row-less item its row (brief, its verb briefops). The gate verb and the writers that put a hold on a row or an item (board, gate, writers) reach bash through gateops.
 
 pub mod addcheck;
 pub mod additem;
 pub mod addops;
+pub mod addstepops;
+pub mod addsteps;
 pub mod admission;
 pub mod admit;
 pub mod admitops;

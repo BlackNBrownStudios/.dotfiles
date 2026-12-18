@@ -10,119 +10,42 @@ has_commit() { GIT_NO_LAZY_FETCH=1 git -C "$1" cat-file -e "$2^{commit}" 2>/dev/
 is_ancestor() { GIT_NO_LAZY_FETCH=1 git -C "$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null; }
 
 # --- facts ------------------------------------------------------------------------------
-# asks_for <claude session id> -> the ids of its pending asks, one per line. Only the
-# asking session owns an ask. The tmux session name is not a fallback: every window in it
-# and every later session that reuses the name share it, and a 10-24 ask held a 10-28
-# session open that way. An ask with no owner blocks nobody; the state document still
-# lists it under `asks`.
-asks_for() {
-  [ -n "$1" ] || return 0
-  # The store keeps every ask ever filed, so collect reads it once for its whole pass.
-  awk -F'\t' -v s="$1" '$1 == s { print $2 }' <<<"${PENDING_ASKS-$(pending_asks)}"
-}
+# The fact reads that call nothing back are store ops (the fleet crate's src/sessions/facts.rs, where each
+# rule and its why live), one-line wrappers here under the names collect calls.
 
-# item_asks <live items, jsonl> <item_of's answer> <this session id> <panel rows, jsonl> -> the pending asks the item's
-# earlier sessions filed (sessions: order), one id per line, skipping any a panel row shows live: it owns its ask (ar-4650).
-item_asks() {
-  case "${2:-}" in own:* | here:*) ;; *) return 0 ;; esac
-  local slugs="${2#*:}" sib x
-  slugs="${slugs%% *}"
-  sib="$(jq -rn --arg own ",$slugs," --arg me "$3" --slurpfile pan <(printf '%s\n' "${4:-}") '
-    ([$pan[] | .session_id // empty | tostring]) as $live
-    | [inputs | select(.slug as $s | $own | contains("," + $s + ","))
-      | (.sessions // "" | split(" ") | map(select(. != ""))) as $l | ($l | index($me)) as $i
-      | ($l | if $i == null then . else .[:$i] end)[] | select(. as $x | $live | index($x) | not)]
-    | unique[]' <<<"$1" 2>/dev/null)"
-  while IFS= read -r x; do [ -z "$x" ] || asks_for "$x"; done <<<"$sib"
-  return 0
-}
+# asks_store <op> [flag value]... [-- word...] -> sess_store <op> over the pending asks, as collect read them once
+# for its whole pass (PENDING_ASKS; the store keeps every ask ever filed), else read now.
+asks_store() { local op="$1"; shift; sess_store "$op" --pending <(printf '%s\n' "${PENDING_ASKS-$(pending_asks)}") "$@"; }
 
-# held_asks <live items, jsonl> <item_of's answer> -> the pending asks an item running here (own:, never a waiting here:) holds through an
-# ask:<id>[=<option>] tag, one id per line. They are this session's to wait on, whoever posted them: the qheld hand-over
-# (ar-764) takes such an ask from its poster, and gave it to nobody, so the holder read STALLED (ar-5878: agent-39, OtPvmy, 9h).
-held_asks() {
-  case "${2:-}" in own:*) ;; *) return 0 ;; esac
-  local ids slugs="${2#*:}"
-  slugs="${slugs%% *}"
-  ids="$(jq -r --arg own ",$slugs," 'select(.slug as $s | $own | contains("," + $s + ","))
-    | (.tags // "") | splits("\\s+") | select(startswith("ask:")) | .[4:] | sub("=.*"; "")' <<<"$1" 2>/dev/null)"
-  [ -n "$ids" ] || return 0
-  grep -xF -f <(cut -f2 <<<"${PENDING_ASKS-$(pending_asks)}" | grep .) <<<"$ids" | sort -u || true
-}
+# pending_asks -> "<claude session>\t<ask id>\t<parked_until while parked>" per pending ask and owner line; 1 when
+# the store cannot be read, and collect marks its pass blind.
+pending_asks() { sess_store pending-asks --root "$ASK_ROOT"; }
 
-# handed_asks <qheld: "<ask id>\t<the holding item's sessions>" lines> <this session id> -> the asks a live item took
-# over from this session (ar-764), one id per line: every held ask but one this session joined after its poster
-# (a later claude_session line, agent-ask attach_session) without running the holding item. That joiner still waits
-# on it: 2026-12-02 razer ucp-3993 joined Qk1a5F, a queued home-config item held it, and the session read STALLED
-# 4.5h on a pending ask (ar-5878). A sibling's or an earlier run's ask (item_asks), or a row with no id, hands over.
-handed_asks() {
-  [ -n "$1" ] || return 0
-  awk -F'\t' -v me="$2" '
-    FNR == NR { if ($2 == "") next; seen[$2]++; if (me != "" && $1 == me && seen[$2] > 1) joined[$2] = 1; next }
-    $1 != "" { ran = 0; n = split($2, s, " "); for (i = 1; i <= n; i++) if (s[i] == me) ran = 1; if (ran || !($1 in joined)) print $1 }' \
-    <(printf '%s\n' "${PENDING_ASKS-$(pending_asks)}") <(printf '%s\n' "$1") | sort -u
-}
+# asks_for <claude session id> -> the ids of the pending asks it owns, one per line.
+asks_for() { asks_store asks-for -- "$1"; }
 
-# pending_asks -> "<claude session>\t<ask id>\t<parked_until>" per pending ask, per owner line (a blocker ask
-# names every session it stops). agent-ask decides which asks are pending and which of them are parked
-# (`list --open`, its parked_until column filled only while the date is ahead). A parked ask still holds its
-# session: it waits on the human's later step, so the session is NEEDS with a reason that says parked, which
-# the shepherd neither escalates nor nudges (ar-7872: with parked asks dropped here, the 11-29 parks moved three
-# sessions with work left to STALLED and into the fleet-bottleneck KPI). The third column is empty for an
-# unparked ask. A failed read returns 1 with nothing, and collect marks its pass blind (tick keeps every
-# last cell, as for a failed panel read) rather than drop every NEEDS.
-pending_asks() {
-  local l
-  l="$(AGENT_ASK_ROOT="$ASK_ROOT" agent-ask list --all --open 2>/dev/null)" || return 1
-  [ -n "$l" ] || return 0
-  awk -v ids="$(cut -f1,27 <<<"$l")" '
-    BEGIN { n = split(ids, a, "\n"); for (i = 1; i <= n; i++) { split(a[i], c, "\t"); want[c[1]] = c[2] } }
-    function flush(   i, id) {
-      id = file; sub(/.*\//, "", id); sub(/\.md$/, "", id)
-      if (id in want) for (i = 1; i <= k; i++) print owner[i] "\t" id "\t" want[id]
-      k = 0
-    }
-    FNR == 1 { if (file != "") flush(); file = FILENAME }
-    /^claude_session: ./ { owner[++k] = substr($0, 17) }
-    END { if (file != "") flush() }' "$ASK_ROOT"/*/*.md 2>/dev/null
-}
+# item_asks <live items, jsonl> <item_of's answer> <this session id> <panel rows, jsonl> -> the pending asks
+# the item's earlier sessions filed, skipping one a panel row shows live (ar-4650).
+item_asks() { asks_store item-asks --panel <(printf '%s\n' "${4:-}") -- "${2:-}" "${3:-}" <<<"$1"; }
+
+# held_asks <live items, jsonl> <item_of's answer> -> the pending asks an item running here holds by an ask: tag (ar-5878).
+held_asks() { asks_store held-asks -- "$2" <<<"$1"; }
+
+# handed_asks <qheld: "<ask id>\t<the holding item's sessions>" lines> <this session id> -> the asks a live item
+# took over from this session (ar-764), but one it joined after its poster without running the holder.
+handed_asks() { asks_store handed-asks -- "$2" <<<"$1"; }
 
 # parked_of <ask ids, comma-separated> -> how many of them pending_asks reads as parked.
-parked_of() {
-  [ -n "$1" ] || { echo 0; return; }
-  awk -F'\t' -v ids=",$1," '$3 != "" && index(ids, "," $2 ",") && !seen[$2]++ { n++ } END { print n + 0 }' \
-    <<<"${PENDING_ASKS-$(pending_asks)}"
-}
+parked_of() { asks_store parked-of -- "$1"; }
 
-# Panes (<server>/<pane id>, agent-panel's .pane) holding a heavy process, one per line, from
-# fleet-assess's PANE column. Keyed on the pane, not the tmux session: one session's windows
-# are separate agents, and a build in one is not work in the others (ar-290).
-heavy_panes() {
-  local fa
-  fa="$(command -v fleet-assess || echo "$SESSIONS_BIN/fleet-assess")"
-  "$fa" 2>/dev/null | awk 'f && NF == 0 { exit } f && $8 != "" && $8 != "-" { print $8 } /^PID /{ f = 1 }' | sort -u
-}
+# heavy_panes -> the panes (<server>/<pane id>) fleet-assess names as holding a heavy process, one per line (ar-290).
+heavy_panes() { sess_store heavy-panes --assess "$(command -v fleet-assess || echo "$SESSIONS_BIN/fleet-assess")"; }
 
-# restored_panes <agent-panel rows> -> "<server>/<pane id> <epoch>" of each pane fleet-dispatch restore
-# reopened, the epoch its @fleet_restored option holds (when its server was last seen alive), one per
-# line, one tmux call per server the local rows name. The option dies with the pane, so a later hand
-# resume of the same conversation is a new pane without it.
-restored_panes() {
-  local srv
-  for srv in $(jq -r 'select((.host // "") == "") | .pane // "" | select(contains("/")) | sub("/.*"; "")' <<<"$1" 2>/dev/null | sort -u); do
-    tmux -L "$srv" list-panes -a -f '#{@fleet_restored}' -F '#{pane_id} #{@fleet_restored}' 2>/dev/null | sed "s|^|$srv/|"
-  done
-}
+# restored_panes <agent-panel rows> -> "<server>/<pane id> <epoch>" of each pane fleet-dispatch restore reopened.
+restored_panes() { sess_store restored-panes <<<"$1"; }
 
-# quiet_before <restored_panes lines> <host> <server>/<pane id> <since epoch> -> quiet_before_min, the
-# minutes a restored pane's conversation had been quiet when its server was last seen alive (its last
-# entry to its @fleet_restored epoch), or - for a remote row or a pane restore did not reopen. CLOSE_JQ
-# adds it to the age: the pane's claude is new, its conversation is not (ar-4141).
-quiet_before() {
-  [ "$2" = - ] || { echo -; return; }
-  awk -v p="$3" -v s="$4" '$1 == p && $2 ~ /^[0-9]+$/ && s > 0 { q = int(($2 - s) / 60); r = q > 0 ? q : 0; exit }
-    END { print (r == "" ? "-" : r) }' <<<"$1"
-}
+# quiet_before <restored_panes lines> <host> <server>/<pane id> <since epoch> -> quiet_before_min, or - (ar-4141).
+quiet_before() { sess_store quiet-before -- "$2" "$3" "$4" <<<"$1"; }
 
 # main_state: main_runs JSON (any order) on stdin -> one line per workflow whose latest
 # decided run failed: "workflow \t first_red_sha \t last_green_sha|- \t open_epoch|-". The red sha is the
@@ -245,22 +168,17 @@ main_blame() {
     "$CACHE/blame_$(repo_slug "$1")" 2>/dev/null
 }
 
+# store_landed <toplevel> -> exit 0 when <toplevel> is the root of the agent store or the notes vault, which
+# store-sync lands on its own (#2719, ar-3883).
 store_landed() {
   [ -n "$1" ] || return 1
   store_tops
   [[ "$STORE_TOPS" == *":$1:"* ]]
 }
 
-# store_tops: read the stores' roots into STORE_TOPS once. collect calls it before its row loop, since
-# store_landed runs inside each row's subshells, where a value it set would be lost with the subshell.
-store_tops() {
-  local s t
-  [ -z "$STORE_TOPS" ] || return 0
-  STORE_TOPS=:
-  for s in "$AGENT_STORE" "$NOTES_STORE"; do
-    t="$(git -C "$s" rev-parse --show-toplevel 2>/dev/null)" && [ "$t" = "$(cd "$s" && pwd -P)" ] && STORE_TOPS="$STORE_TOPS$t:"
-  done
-}
+# store_tops: read the stores' roots (":<root>:<root>:") into STORE_TOPS once. collect calls it before its row
+# loop, since store_landed runs inside each row's subshells, where a value it set would be lost with the subshell.
+store_tops() { [ -z "$STORE_TOPS" ] || return 0; STORE_TOPS="$(sess_store store-tops -- "$AGENT_STORE" "$NOTES_STORE")"; }
 
 # edited_work_blockers <cwd> <edited paths>: unlanded work in other repositories this
 # session edited. Never scan unrelated sibling worktrees or count their work as ours, nor a
@@ -555,44 +473,9 @@ activity_line() {
   echo "${status:--}"
 }
 
-park_pane_gone() {
-  local srv="" pane="" parked="" k v created
-  while IFS='=' read -r k v; do
-    case "$k" in server) srv="$v" ;; pane) pane="$v" ;; parked) parked="$v" ;; esac
-  done <"$1"
-  [ -n "$srv" ] && [ -n "$pane" ] || return 1
-  [ -n "${PARK_PANES[$srv]+x}" ] || PARK_PANES[$srv]="$(tmux -L "$srv" list-panes -a -F '#{pane_id} #{session_created}' 2>/dev/null)" || return 1
-  [ -n "${PARK_PANES[$srv]}" ] || return 1
-  created="$(awk -v p="$pane" '$1 == p { print $2; exit }' <<<"${PARK_PANES[$srv]}")"
-  [ -n "$created" ] || return 0
-  [[ "$parked" =~ ^[0-9]+$ && "$created" =~ ^[0-9]+$ ]] && [ "$created" -gt "$parked" ]
-}
-
-# parked_lines <agent-panel lines> -> one agent-panel-shaped line, status parked, per park
-# ledger whose tmux session (a session:%pane ledger: whose pane) has no live claude again, so a
-# parked session's git, PR and main facts are read like any other's. A ledger beside a live claude
-# is stale: the live row wins. A window ledger is one claude of a shared session (hub/dotfiles),
-# whose other windows stay live; it is stale only when a claude lives in its own pane, since the
-# window index its target recorded renumbers.
-parked_lines() {
-  local f live panes
-  PARK_PANES=()
-  live="$(jq -r '.target' <<<"$1" 2>/dev/null)"
-  panes="$(jq -r '.pane' <<<"$1" 2>/dev/null)"
-  for f in "$PARKED_DIR"/*; do
-    [ -f "$f" ] || continue
-    park_pane_gone "$f" && continue
-    jq -cn --rawfile l "$f" --arg live "$live" --arg panes "$panes" --arg key "${f##*/}" '
-      ([$l | split("\n")[] | capture("^(?<key>[a-z_]+)=(?<value>.*)$")] | from_entries) as $p
-      | ($p.target // "\($p.server)/\($p.session)") as $t
-      | (if ($key | contains(":%")) then ["\($p.server)/\($p.pane)", ($panes | split("\n"))]
-         else [($t | sub(":[^:]*$"; "")), ($live | split("\n") | map(sub(":[^:]*$"; "")))] end) as [$me, $all]
-      | select($all | index($me) | not)
-      | {target: $t, pane: "\($p.server)/\($p.pane)", status: "parked", plan_mode: false,
-         session_id: $p.session_id, cwd: $p.cwd, idle_since: ($p.parked | tonumber? // 0),
-         context_tokens: 0, plan_file: ""}' 2>/dev/null
-  done
-}
+# parked_lines <agent-panel lines> -> one agent-panel-shaped line, status parked, per park ledger in PARKED_DIR
+# whose place no live claude holds again, unless its tmux pane is gone (park_pane_gone in facts.rs).
+parked_lines() { sess_store parked-lines --dir "$PARKED_DIR" <<<"$1"; }
 
 # item_of <qitems> <session id> <server:tmux session> <claudes in that tmux session> <claude start epoch|->
 # -> the queue item this session worked: own:<slug>[,<slug>...] while any runs here (every one,
