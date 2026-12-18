@@ -300,7 +300,7 @@ pass_room() {
   # room 0 would end the closes the earlier read owed, their starts still to land (ar-9918: 63 of 270 closes).
   took=$room; room=$(( room - ${LAUNCHING_N:-0} )); [ "$room" -ge 0 ] || room=0   # mechanism: no serve is none launching
   [ "$DRY" = 1 ] || [ -z "${ACTIVE_SNAP:-}" ] || [ -z "${TOTAL_LIVE:-}" ] || [ -z "${TARGET:-}" ] ||
-    room_record "$ACTIVE_SNAP" "$(room_fits "$ACTIVE_SNAP" "$room")" "$(( ${LAUNCHING_N:-0} > 0 ? took : 0 ))"
+    room_record "$ACTIVE_SNAP" "$(room_fits "$ACTIVE_SNAP" "$room")" "$(( ${LAUNCHING_N:-0} > 0 ? took : 0 ))"   # mechanism: the null check runs only beside launches
   return 0
 }
 
