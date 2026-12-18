@@ -71,6 +71,15 @@ impl Call {
         Some(self.only(own))
     }
 
+    /// `owned`, then `run` once the flags pass: the whole entry of a module whose ops share one runner.
+    pub(crate) fn route(
+        &self,
+        ops: &[(&str, &[&str])],
+        run: fn(&Call) -> Result<i32, String>,
+    ) -> Option<Result<i32, String>> {
+        Some(self.owned(ops)?.and_then(|()| run(self)))
+    }
+
     /// `owned` for ops that each say whether they read the hold world: its flags allowed too.
     pub(crate) fn owned_world(&self, ops: &[(&str, bool, &[&str])]) -> Option<Result<(), String>> {
         let (_, world, own) = ops.iter().find(|(o, _, _)| *o == self.op)?;
@@ -701,8 +710,8 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| noted(&c, &storyops::OPS, storyops::run))
             .or_else(|| noted(&c, &takesops::OPS, takesops::run))
             .or_else(|| briefops::op(&c))
-            .or_else(|| planops::op(&c))
-            .or_else(|| phaseresolve::op(&c))
+            .or_else(|| c.route(&planops::OPS, planops::run))
+            .or_else(|| c.route(&phaseresolve::OPS, phaseresolve::run))
             .or_else(|| noted(&c, &rowparent::OPS, rowparent::run))
         {
             return r;

@@ -24,6 +24,7 @@ use super::plan::{self, Phase};
 use super::store;
 use crate::ask::set::write_header;
 use crate::call::Call;
+use crate::ere::digits;
 use crate::json;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -32,14 +33,7 @@ use std::rc::Rc;
 pub(crate) const OPS: [(&str, &[&str]); 1] =
     [("phases-resolve", &["--glue", "--held", "--quiet", "--all"])];
 
-pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    if let Err(e) = c.owned(&OPS)? {
-        return Some(Err(e));
-    }
-    Some(run(c))
-}
-
-fn run(c: &Call) -> Result<i32, String> {
+pub(crate) fn run(c: &Call) -> Result<i32, String> {
     let mut r = Resolver {
         dir: c.need("--dir")?.into(),
         glue: c.need("--glue")?.to_string(),
@@ -98,8 +92,46 @@ impl Edit {
     }
 }
 
-fn digits(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+/// The phases group `i` waits on, each by its first phase, as add --plan reads its marker:
+/// (independent) none, (after N; ...) those, no marker the open group before it.
+fn want_of(groups: &[plan::Group], i: usize) -> Vec<String> {
+    match groups[i].dep.as_str() {
+        "base" => vec![],
+        "chain" if i == 0 => vec![],
+        "chain" => groups[i - 1]
+            .phases
+            .first()
+            .map(u64::to_string)
+            .into_iter()
+            .collect(),
+        dep => dep
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect(),
+    }
+}
+
+/// `after:` split into the entries outside the plan, kept as they are, and the phase numbers of the
+/// plan's own siblings (`<sib_of><N>`).
+fn split_sibs<'a>(after: &'a str, sib_of: &str) -> (Vec<String>, Vec<&'a str>) {
+    let (mut keep, mut sib) = (Vec::new(), Vec::new());
+    for s in after.split_whitespace() {
+        match s.strip_prefix(sib_of) {
+            Some(n) if digits(n) => sib.push(n),
+            _ => keep.push(s.to_string()),
+        }
+    }
+    (keep, sib)
+}
+
+/// An `after:` as a message shows it: `none` when empty.
+fn none_if_empty(s: &str) -> &str {
+    if s.is_empty() {
+        "none"
+    } else {
+        s
+    }
 }
 
 fn head(f: &Path, k: &str) -> String {
@@ -223,37 +255,16 @@ impl Resolver {
         else {
             return Ok(());
         };
-        let want: Vec<String> = match groups[i].dep.as_str() {
-            "base" => vec![],
-            "chain" if i == 0 => vec![],
-            "chain" => groups[i - 1]
-                .phases
-                .first()
-                .map(u64::to_string)
-                .into_iter()
-                .collect(),
-            dep => dep
-                .split(|c: char| c == ',' || c.is_whitespace())
-                .filter(|w| !w.is_empty())
-                .map(str::to_string)
-                .collect(),
-        };
+        let want = want_of(&groups, i);
         let cur = head(f, "after");
         let sib_of = format!("{prefix}-p");
-        let (mut keep, mut sib) = (Vec::new(), Vec::new());
-        for s in cur.split_whitespace() {
-            match s.strip_prefix(&sib_of) {
-                Some(n) if digits(n) => sib.push(n),
-                _ => keep.push(s.to_string()),
-            }
-        }
+        let (mut keep, sib) = split_sibs(&cur, &sib_of);
         // Already the wait its line gives: nothing to map, and nothing said on every reap pass.
-        let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
-        let want_refs: Vec<&str> = want.iter().map(String::as_str).collect();
-        if set(&want_refs) == set(&sib) {
+        let want_set: BTreeSet<&str> = want.iter().map(String::as_str).collect();
+        if want_set == sib.iter().copied().collect() {
             return Ok(());
         }
-        let shown = if cur.is_empty() { "none" } else { cur.as_str() };
+        let shown = none_if_empty(&cur);
         if let Some(why) = behind(f, plan, list, &sib) {
             self.note(
                 e,
@@ -274,15 +285,15 @@ impl Resolver {
         }
         keep.extend(sibs);
         let new = keep.join(" ");
+        e.said.push(format!(
+            "agent-queue: {slug}: after: {shown} -> {}, as its line in {plan} reads now",
+            none_if_empty(&new)
+        ));
         if new.is_empty() {
             e.drop.push("after");
         } else {
-            e.set("after", new.clone());
+            e.set("after", new);
         }
-        let new_shown = if new.is_empty() { "none" } else { new.as_str() };
-        e.said.push(format!(
-            "agent-queue: {slug}: after: {shown} -> {new_shown}, as its line in {plan} reads now"
-        ));
         Ok(())
     }
 

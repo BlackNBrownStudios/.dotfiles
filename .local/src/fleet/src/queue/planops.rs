@@ -18,13 +18,6 @@ pub(crate) const OPS: [(&str, &[&str]); 4] = [
     ("plan-open", &["--phases", "--keys"]),
 ];
 
-pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    if let Err(e) = c.owned(&OPS)? {
-        return Some(Err(e));
-    }
-    Some(run(c))
-}
-
 /// The JSON of a flag, null when it is empty.
 fn json_flag(c: &Call, name: &str) -> Result<Value, String> {
     match v(c, name) {
@@ -44,7 +37,7 @@ fn answer(out: Option<String>) -> i32 {
     }
 }
 
-fn run(c: &Call) -> Result<i32, String> {
+pub(crate) fn run(c: &Call) -> Result<i32, String> {
     let input = super::addops::stdin_text(&c.op)?;
     if c.op == "plan-item-rows" {
         let groups =

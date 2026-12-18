@@ -5,7 +5,7 @@
 //! which collect calls per row.
 
 use super::facts::{lines, values};
-use super::handed::digits;
+use crate::ere::digits;
 use crate::json::Value;
 use std::fs;
 use std::path::Path;
