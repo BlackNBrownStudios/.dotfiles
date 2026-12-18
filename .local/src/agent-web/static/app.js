@@ -531,6 +531,7 @@ function innerGo(tab, id) {
   st.arg = lastInner[tab] = id;
   st.page = "";
   showUrl();
+  if (st.tab === tab) tabHit(tab, id);
   // Leaving a record's page (`#infra/ci/<run>`) shows the inner tab's own sections again.
   if (page && st.tab === tab && TABS[tab]) TABS[tab].show();
   const board = $(tab);
@@ -626,6 +627,15 @@ function setTab(t, arg, query, page) {
   if (TABS[t]) TABS[t].show();
   drawnCheck();
   showUrl();
+  tabHit(t, INNER_TABS[t] ? innerOf(t, st.arg)[0] : "");
+}
+// The tab-open counter (src/tab_hits.rs, README "Tab opens"): one line per tab or inner tab shown,
+// not again for a view change on the one already open. A lost hit costs one count, so no retry.
+let lastHit = "";
+function tabHit(tab, inner) {
+  if (tab + "/" + inner === lastHit) return;
+  lastHit = tab + "/" + inner;
+  Promise.resolve(fetch(`/api/tab-hit?tab=${encodeURIComponent(tab)}&inner=${encodeURIComponent(inner)}`, { cache: "no-store" })).catch(() => {});
 }
 function urlFrag() {
   const t = st.tab, q = st.views[t];

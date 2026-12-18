@@ -63,6 +63,7 @@ mod sprints;
 mod stack;
 mod stages;
 mod suites;
+mod tab_hits;
 mod tasks;
 mod widget;
 mod worklog;
@@ -419,6 +420,7 @@ fn router(state: Shared) -> Router {
         .route("/api/outcomes/card", get(outcomes::card))
         .route("/api/costs", get(costs::get))
         .route("/api/actions", get(feed::get))
+        .route("/api/tab-hit", get(tab_hits::hit))
         .merge(log_routes())
         .route("/api/events", get(events_stream))
         .layer(middleware::from_fn_with_state(state.clone(), wrote))
