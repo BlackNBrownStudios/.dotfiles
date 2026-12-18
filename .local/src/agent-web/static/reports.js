@@ -75,15 +75,20 @@ function reportRow(r) {
 // tab's group. A read with focus in either table's bar repaints around the control only.
 function renderReports() {
   const el = $("reports"), d = rps.data;
-  const head = pageHead("", "Reports");
-  if (!d) { paint(el, innerStrip("reports") + head + readPanel(rps.err, "reading the reports"), rps.open); return; }
+  const head = pageHead("", "Reports"), rundowns = innerWrap("reports", "rundowns", rundownsHtml());
+  // The rundowns are the shepherd's read, so they draw while the reports' is out or failed.
+  if (!d) {
+    const wait = readPanel(rps.err, "reading the reports");
+    paint(el, innerStrip("reports") + head + innerWrap("reports", "reports", wait) + innerWrap("reports", "archive", wait) + rundowns, rps.open);
+    return;
+  }
   if (rptToday.repaint() || rptArchive.repaint()) return;
   const said = shownFull(d.moved), moved = said ? `<div class="muted">${esc(said)}</div>` : "";
   // A table not yet read says so (or why it could not be), in its own inner tab's group.
   const part = (t) => (t.data?.table ? t.html() : t.err ? errPanel(t.err, { card: true }) : `<div class="empty">Loading...</div>`);
   paint(el, innerStrip("reports") + head + (rps.err ? readPanel(rps.err) : "") +
     innerWrap("reports", "reports", moved + part(rptToday)) + innerWrap("reports", "archive", part(rptArchive)) +
-    innerWrap("reports", "rundowns", rundownsHtml()), rps.open);
+    rundowns, rps.open);
   seekSection();
 }
 

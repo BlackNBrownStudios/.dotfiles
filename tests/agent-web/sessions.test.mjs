@@ -639,6 +639,14 @@ test("Reports' Rundowns draw the page the server sent under its pager, every car
   assert.match(h, /33 newest/);
   assert.match(h, /data-tbl="rd"[\s\S]*class="tpager"[\s\S]*rows 31-33 of 33/);
   assert.doesNotMatch(h, /data-all|older</);
+  // The reports' read out or failed: the rundowns still draw, the "reading" sits in Today's and Archive's groups.
+  const rps = vm.runInContext("rps", ctx), rps0 = { data: rps.data, err: rps.err };
+  Object.assign(rps, { data: null, err: "502 from /api/reports" });
+  run("renderReports()");
+  const page = boxes.reports.innerHTML;
+  assert.equal((page.match(/<details class="kb-card rd"/g) || []).length, 3, "the rundowns draw without the reports' read");
+  assert.match(page, /<div data-in="today" hidden><div class="kb-card err">502 from \/api\/reports/, "the read's error is in Today's group, hidden on Rundowns");
+  Object.assign(rps, rps0);
   Object.assign(shst, { data: null });
   run('st.tab = "sessions"; st.arg = ""; st.views.reports = ""');
 });
