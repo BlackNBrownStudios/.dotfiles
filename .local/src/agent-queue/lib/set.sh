@@ -114,6 +114,8 @@ check_set_enum() {
     # verdict, verdict_head: a validate item's review of its PR, set by agent-land --verdict beside the `review` status the gate reads.
     verdict) [[ "$2" =~ ^(pass|fail)?$ ]] || die "verdict is pass or fail, not $2" ;;
     verdict_head) [[ "$2" =~ ^([0-9a-f]{7,40})?$ ]] || die "verdict_head is the commit sha the verdict reviewed, not $2" ;;
+    # owner: a board item's row owner (ar-7683), which fleet-dispatch and agent-land read as agent work or the human's.
+    owner) [[ "$2" =~ ^(agent|human)?$ ]] || die "owner is agent or human, not $2" ;;
     effort) [[ "$2" =~ ^[a-z]*$ ]] || die "effort is a word such as medium or high, not $2" ;;
     # overlaps: the live item whose row this one's is like (add_overlap), which dispatch skips it behind; empty clears it.
     overlaps) [[ "$2" =~ ^([a-z0-9][a-z0-9.-]*)?$ ]] || die "overlaps is one item slug, or empty to clear it, not $2" ;;

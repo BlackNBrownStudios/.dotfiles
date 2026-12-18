@@ -59,7 +59,7 @@ if [ -f "$verdicts" ]; then
   head -c "$n" "$verdicts" | jq -rR "$VERDICT_JQ" >"$tmp"
   # Lines appended during the pass, converted the same way, until no whole line is left unread.
   while m=$(whole_upto "$verdicts" "$(stat -c %s "$verdicts")"); [ "$m" -gt "$n" ]; do
-    tail -c +"$((n + 1))" "$verdicts" | head -c "$((m - n))" | jq -rR "$VERDICT_JQ" >>"$tmp"
+    dd if="$verdicts" iflag=skip_bytes,count_bytes skip="$n" count="$((m - n))" status=none | jq -rR "$VERDICT_JQ" >>"$tmp"
     n=$m
   done
   tail -c +"$((n + 1))" "$verdicts" >>"$tmp"   # a torn last line stays as it was
