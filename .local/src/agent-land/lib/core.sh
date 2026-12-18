@@ -173,8 +173,6 @@ land_home() {
     ! so_map_forgejo "$repo" >/dev/null 2>&1 || die "${why:-$PWD is not a checkout of $repo}; and $repo lands on Forgejo, and the project map names no clone of it here, so nothing was read: run it from a checkout of $repo"
     return 1
   fi
-  # A relative --plan is read from the cwd it was given in.
-  case ${plan:-/} in /*) ;; *) plan=$PWD/$plan ;; esac
   cd "$dir" || die "${why:-$PWD is not a checkout of $repo}; and its clone $dir cannot be entered"
   home_dir=$dir
   echo "home: this is no checkout of $repo; working from its clone $dir (the project map)"

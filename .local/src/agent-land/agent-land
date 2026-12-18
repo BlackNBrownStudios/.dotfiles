@@ -228,6 +228,12 @@ while [ $# -gt 0 ]; do
   shift
 done
 [[ "$pr" =~ ^[0-9]+$ ]] || die "a PR number is required (try --help)"
+# A relative --plan names a file from this cwd, which land_home, land_head_wt and land_clone leave: made absolute
+# here, in LAND_ARGV too, so the handoff's re-run (handoff_note) finds it from the PR's checkout.
+if [ -n "$plan" ]; then
+  for ai in "${!LAND_ARGV[@]}"; do [ "${LAND_ARGV[ai]}" != --plan ] || LAND_ARGV[ai + 1]=$(realpath -m -- "${LAND_ARGV[ai + 1]}"); done
+  plan=$(realpath -m -- "$plan")
+fi
 [ -z "$sup" ] || { [[ "$sup" =~ ^[0-9]+$ ]] && [ "$sup" != "$pr" ]; } || die "--supersedes takes the number of the closed PR #$pr replaced, in its repo, not $sup"
 [ -z "$repo" ] || [[ "$repo" =~ ^[^/[:space:]]+/[^/#[:space:]]+$ ]] || die "--repo takes <owner>/<repo>, not $repo"
 [ "$partial" -eq 0 ] || [ -z "$plan$phase" ] || die "--partial cannot finish a plan phase; pass --plan and --phase on the final landing"
@@ -323,8 +329,6 @@ if [ "$dry" -eq 0 ]; then
   else
     why="$PWD is not a usable git checkout ($(lastline "$git_err")): agent-land reads the checkout for the head, the forge remote and the merge proof"
     [ -n "$repo" ] || die "$why, and --repo only picks the repo gh reads. Run it from a checkout of the PR repo"
-    # A relative --plan is read from here: make it absolute before land_clone enters its clone (land_home does its own).
-    [ -z "$plan" ] || plan=$(realpath -m -- "$plan")
     land_home "$repo" "$pr" "$why" || land_clone "$repo" "$pr" "$why"
   fi
 fi
