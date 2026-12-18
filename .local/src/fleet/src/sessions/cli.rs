@@ -234,7 +234,6 @@ fn gitfacts_op(c: &Call) -> Result<i32, String> {
 /// The git facts that read a pass (its flags, its fetch, its PR store).
 fn gitfacts_pass_op(c: &Call) -> Result<i32, String> {
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
-    let names = |i: usize| names_of(c, w(i));
     let row = |r: Option<String>| {
         if let Some(r) = r {
             emit(r);
