@@ -72,6 +72,10 @@ DEPLOY_SECS="${DOTFILES_AUTOPULL_DEPLOY_SECS:-120}" # mechanism: a guard on a hu
 FETCH_SECS="${DOTFILES_AUTOPULL_FETCH_SECS:-60}" # mechanism: a guard on a hung fetch
 MANAGER_SECS="${DOTFILES_AUTOPULL_MANAGER_SECS:-30}" # mechanism: a guard on a hung user bus; `show '*'` measured 0.4s
 BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # all builds of one pass; agent-web from clean takes minutes
+# Parallel jobs of an autopull build (cargo's CARGO_BUILD_JOBS); default half the CPUs this process may
+# use. Why: at cargo's default (every CPU) a cold build held ctl-hel1 at load 8.78 on 4 CPUs (hc-2223);
+# nice does not lower the load average, the job count does.
+BUILD_JOBS="${DOTFILES_AUTOPULL_BUILD_JOBS:-}"
 # One deadline for every build of a pass, the pre-merge one included, fixed when the pass takes the lock (pass_start).
 BUILD_DEADLINE=''
 CHECK_SECS="${DOTFILES_AUTOPULL_CHECK_SECS:-600}" # mechanism: a guard on a hung deploy check
@@ -97,6 +101,23 @@ log() {
 # shell start; macOS ships no timeout, and there the call runs uncapped.
 capped() {
   if command -v timeout >/dev/null 2>&1; then timeout "$@"; else shift && "$@"; fi
+}
+
+# building <secs> <cmd...>: a build under the pass's time cap, at most BUILD_JOBS jobs (default half of
+# nproc, which counts only the CPUs of this process's cpuset, at least 1), at nice 19 and in the idle IO
+# class, so it yields to the control units and the sessions sharing the host. ionice -t runs the build
+# even where the class cannot be set; macOS has no ionice and no nproc.
+building() {
+  local secs=$1 jobs=$BUILD_JOBS n
+  shift
+  case $jobs in
+    '' | *[!0-9]* | 0)
+      n=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)
+      case $n in '' | *[!0-9]*) n=2 ;; esac
+      jobs=$((n / 2 < 1 ? 1 : n / 2)) ;;
+  esac
+  if command -v ionice >/dev/null 2>&1; then set -- ionice -c3 -t "$@"; fi
+  capped "$secs" env CARGO_BUILD_JOBS="$jobs" nice -n 19 "$@"
 }
 
 # phys <dir> -> its physical path (no realpath on older macOS)
@@ -343,7 +364,7 @@ build_at() {
     }
     # A crate <rev> does not track (a hand-built tool in an untracked dir) has no source to build.
     [ -f "$BUILD_DIR/src/$rel/Cargo.toml" ] || { log "$rel is not tracked at ${rev:0:8}, $bins not rebuilt"; continue; }
-    out=$(cd "$BUILD_DIR/src/$rel" && capped "$left" env CARGO_TARGET_DIR="$BUILD_DIR/target/$rel" cargo build --release --quiet 2>&1)
+    out=$(cd "$BUILD_DIR/src/$rel" && building "$left" env CARGO_TARGET_DIR="$BUILD_DIR/target/$rel" cargo build --release --quiet 2>&1)
     rc=$?
     if [ "$rc" -eq 0 ]; then
       BUILT+="$crate"$'\n'
@@ -429,7 +450,7 @@ attach_notes() {
     announce "~: build budget of ${BUILD_SECS}s spent, notes not rebuilt"
     return 0
   fi
-  out=$(cd "$crate" && capped "$left" cargo build --release --quiet 2>&1)
+  out=$(cd "$crate" && building "$left" cargo build --release --quiet 2>&1)
   rc=$?
   if [ "$rc" -ne 0 ]; then
     log_report "cargo build --release (notes)" "$rc" "$out"
@@ -440,7 +461,7 @@ attach_notes() {
   cmp -s "$crate/target/release/notes" "$live" && return 0
   left=$(($1 - $(date +%s)))
   [ "$left" -gt 0 ] || left=1
-  out=$(capped "$left" "$BIN_DIR/notes-bootstrap" --build-only 2>&1)
+  out=$(building "$left" "$BIN_DIR/notes-bootstrap" --build-only 2>&1)
   rc=$?
   if [ "$rc" -ne 0 ]; then log_report "notes-bootstrap --build-only" "$rc" "$out"; fi
   if cmp -s "$crate/target/release/notes" "$live"; then

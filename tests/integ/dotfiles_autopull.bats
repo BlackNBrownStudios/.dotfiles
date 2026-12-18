@@ -651,6 +651,22 @@ unit() {
   refute_output --partial 'rebuilt'
 }
 
+@test "an autopull build runs half the CPUs nproc gives as cargo jobs, at least 1, at nice 19, and DOTFILES_AUTOPULL_BUILD_JOBS overrides it (hc-2223)" {
+  rust_tool fleet agent-queue 500
+  printf '#!/bin/sh\nprintf "jobs=%%s nice=%%s\\n" "$CARGO_BUILD_JOBS" "$(nice)" >>"%s/cargo.env"\n' "$SANDBOX" >"$SANDBOX/bin/cargo"
+  printf '#!/bin/sh\ncat "%s/nproc.out"\n' "$SANDBOX" >"$SANDBOX/bin/nproc"
+  chmod +x "$SANDBOX/bin/cargo" "$SANDBOX/bin/nproc"
+  for n in 4 1; do
+    echo "$n" >"$SANDBOX/nproc.out"
+    run "$PULL" --now "$PUB"
+    assert_success
+  done
+  DOTFILES_AUTOPULL_BUILD_JOBS=3 run "$PULL" --now "$PUB"
+  assert_success
+  run cat "$SANDBOX/cargo.env"
+  assert_output "$(printf '%s\n' 'jobs=2 nice=19' 'jobs=1 nice=19' 'jobs=3 nice=19')"
+}
+
 # deploy_check <crate> <exit> <last line> -> an executable deploy-check in the crate that logs its run
 # and prints the line, then exits <exit>.
 deploy_check() {
