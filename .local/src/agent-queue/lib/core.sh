@@ -99,11 +99,11 @@ item_write_ok() {
   [ "${AQ_HELD-}" = excl ] || die "$1 was to be written without the queue lock (${FUNCNAME[*]:1}): nothing was written"
 }
 
-# find_item <slug> [any] -> the active item with that slug; `any` falls back to the latest finished
-# one, so `show` and `set` reach a done item. A slug with more than one active file is one item written
-# twice: store_rc stops the command. With no lock held, the op looks again under the shared lock before
+# find_item <slug> [any [<sid>]] -> the active item with that slug; `any` falls back to the latest finished
+# one, so `show` and `set` reach a done item; <sid> prefers the latest finished one naming that session when
+# the active copy does not. A slug with more than one active file is one item written twice: store_rc stops the command. With no lock held, the op looks again under the shared lock before
 # it calls two copies twins, since a move renames a file from one state to another (store.rs).
-find_item() { aq_store find "$1" ${2:+"$2"} ${AQ_HELD:+--held} || store_rc $?; }
+find_item() { aq_store find "$1" ${2:+"$2"} ${3:+--sid "$3"} ${AQ_HELD:+--held} || store_rc $?; }
 
 # latest_done <slug> -> the most recently finished item with this slug (by finished, then mtime, then
 # path), empty when there is none. newest_done -> of the done item files on stdin, one a line, the one

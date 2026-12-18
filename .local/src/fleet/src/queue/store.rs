@@ -101,6 +101,20 @@ pub fn latest_done(dir: &Path, slug: &str) -> Option<PathBuf> {
     newest_done(slug_files(slug, &done_days(dir)))
 }
 
+/// Whether item file `f`'s `sessions:` header names `sid` (names_sid).
+pub fn names_sid(f: &Path, sid: &str) -> bool {
+    header(f, "sessions").is_some_and(|s| s.split_whitespace().any(|x| x == sid))
+}
+
+/// The most recently finished item with this slug whose `sessions:` names `sid`.
+pub fn latest_done_of(dir: &Path, slug: &str, sid: &str) -> Option<PathBuf> {
+    newest_done(
+        slug_files(slug, &done_days(dir))
+            .into_iter()
+            .filter(|f| names_sid(f, sid)),
+    )
+}
+
 /// The `status:` of the most recently finished item with this slug.
 pub fn done_status(dir: &Path, slug: &str) -> Option<String> {
     header(&latest_done(dir, slug)?, "status")
@@ -219,6 +233,28 @@ mod tests {
         assert_eq!(done_status(d, "a").as_deref(), Some("failed"));
         assert_eq!(latest_done(d, "b"), None);
         assert_eq!(done_status(d, "b"), None);
+    }
+
+    #[test]
+    fn latest_done_of_is_the_last_finished_copy_naming_the_session() {
+        let s = Scratch::new("done-of");
+        let d = &s.0;
+        let mine = item(
+            d,
+            "done/2026-12-05/a.md",
+            "a",
+            "finished: 2026-12-05T10:00:00Z\nsessions: old sid-1\n",
+        );
+        item(
+            d,
+            "done/2026-12-06/a.md",
+            "a",
+            "finished: 2026-12-06T10:00:00Z\nsessions: sid-10\n",
+        );
+        assert_eq!(latest_done_of(d, "a", "sid-1"), Some(mine.clone()));
+        assert!(names_sid(&mine, "old") && !names_sid(&mine, "sid"));
+        assert_eq!(latest_done_of(d, "a", "sid-2"), None);
+        assert_eq!(latest_done_of(d, "b", "sid-1"), None);
     }
 
     #[test]
