@@ -433,7 +433,7 @@ rules_states() {
       rules_measure "$cmd"; rc=$?
       # A counting measure prints 0 when GitHub did not answer, so its number goes too.
       if grep -qiE 'rate limit.*HTTP (403|429)' "$err" \
-        || grep -i 'github\.com' "$err" | grep -qiE "$RULES_UNANSWERED_RE"; then
+        || grep -qiE "$RULES_UNANSWERED_RE" <<<"$(grep -i 'github\.com' "$err")"; then
         limited=true value=
       fi
       if [ "$rc" = 124 ]; then why="timed out after ${RULES_MEASURE_TIMEOUT}s"
@@ -657,7 +657,7 @@ rules_gates() {
   for f in "${files[@]}"; do
     while IFS=: read -r n line; do
       id=$(sed -nE "s/${GATE_MARKER_ERE}/\\1/p" <<<"$line" | awk 'NR==1')
-      [ "$n" -le 1 ] || ! sed -n "$((n - 1))p" "$root/$f" | grep -qE '\\$' ||
+      [ "$n" -le 1 ] || ! grep -qE '\\$' <<<"$(sed -n "$((n - 1))p" "$root/$f")" ||
         out+="misplaced gate: $f:$n: the marker sits inside a continued command, which it would swallow; put it above the command"$'\n'
       [ "$id" = none ] || grep -qxF -- "$id" <<<"$ids" || out+="unregistered gate: $f:$n: gate: $id has no row in the register"$'\n'
     done < <(grep -nE "$GATE_MARKER_ERE" "$root/$f")
@@ -671,7 +671,7 @@ rules_gates() {
     local d dfile=""
     while IFS=$'\t' read -r dfile n line; do
       [ -n "$dfile" ] || continue
-      sed -n "$(( n > GATE_NEAR ? n - GATE_NEAR : 1 )),${n}p" "$root/$dfile" | grep -qE "$GATE_MARKER_ERE" ||
+      grep -qE "$GATE_MARKER_ERE" <<<"$(sed -n "$(( n > GATE_NEAR ? n - GATE_NEAR : 1 )),${n}p" "$root/$dfile")" ||
         out+="unmarked refusal: $dfile:$n: an added refusal names no register row; add # gate: <id> (or # gate: none for a usage error) above it: ${line:0:90}"$'\n'
     done < <(git -C "$root" diff --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -U0 "$mb" -- "${files[@]}" "${legacy[@]}" | awk -v re="$GATE_REFUSE_ERE" -f "$BENCH_BIN/../src/fleet-bench/gate-refusals.awk")
   fi

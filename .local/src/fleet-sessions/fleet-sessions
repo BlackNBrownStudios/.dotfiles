@@ -99,7 +99,7 @@ sess_store() { "$SESSIONS_BIN/fleet-sessions" store "$@"; }
 EDIT_TOOLS_RE="$(edit_tools_re)"
 # CANARY_SLUG_RE: a weekly canary eval item's slug (fleet-triage canary_slug): canary-<id>-<ISO week>, then the
 # lane for any lane but the baseline: -<harness>[-<model>], or -<model> alone for a claude lane with a model, each
-# with an effort's first two letters. canary_open (lib/bucket.sh) tests it, for the bucket's wording and the item's
+# with an effort's first two letters. canary_open (src/sessions/bucket.rs, the fleet crate) tests it, for the bucket's wording and the item's
 # `canary` in the state doc (collect_item), which the shepherd's takeover reads.
 CANARY_SLUG_RE='^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$'
 # LAND_STEP_JQ: lands_pr, a queued land step that owns an open PR's landing (.local/lib/land-step.jq), for pr_owner.

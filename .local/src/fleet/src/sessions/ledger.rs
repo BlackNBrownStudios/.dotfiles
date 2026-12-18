@@ -288,12 +288,13 @@ impl Ledger<'_> {
             .strip_suffix(" human")
             .filter(|_| sid.starts_with("finding-"))
         {
-            let _ = Command::new(bench)
-                .args(["respond", key, "shepherd", "paged"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+            let _ = crate::status(
+                Command::new(bench)
+                    .args(["respond", key, "shepherd", "paged"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null()),
+            );
         }
         Ok(())
     }
@@ -418,11 +419,11 @@ impl Ledger<'_> {
         } else {
             cmd.args(["set-option", "-wq", "-t", &t, "@fleet_labels", &l]);
         }
-        let _ = cmd
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let _ = crate::status(
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        );
     }
 
     /// The tick's label sweep: a session with a row in `cells` (its first tab field) has its label
@@ -486,13 +487,14 @@ impl Live {
     /// The rows from `panel list --json` and the identity from the environment. A list that does
     /// not parse whole reads as none, as jq's `[inputs]` did.
     pub fn read(panel: &str) -> Live {
-        let out = Command::new(panel)
-            .args(["list", "--json"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-            .unwrap_or_default();
+        let out = crate::output(
+            Command::new(panel)
+                .args(["list", "--json"])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
         let rows = json::stream(&out)
             .map(|r| r.map(|(v, _)| v))
             .collect::<Result<Vec<_>, _>>()
@@ -803,11 +805,7 @@ mod tests {
             &bench,
             &format!("#!/bin/sh\necho \"$*\" >> {}\n", calls.display()),
         );
-        Command::new("chmod")
-            .args(["+x"])
-            .arg(&bench)
-            .status()
-            .unwrap();
+        crate::status(Command::new("chmod").args(["+x"]).arg(&bench)).unwrap();
         with(&f, |l| {
             let b = bench.to_str().unwrap();
             l.escalate("finding-starved", "starved pool:other @1 human", b, T)

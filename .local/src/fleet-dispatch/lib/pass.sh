@@ -219,7 +219,7 @@ pass_steps_cut() {
 # pass_steps_end <ran> [held] -- the end of a pass: the TERM trap off, so a stop now records no finished pass as stopped, and for a
 # pass that ran (<ran> non-empty) the pass steps line said and, unless dry, recorded.
 pass_steps_end() {
-  trap - TERM
+  signal_exit TERM
   [ -n "$1" ] || return 0
   say "pass steps: $PASS_TIMES; ${SECONDS}s in all"
   [ "$DRY" = 1 ] || pass_steps_record 0 "${2:-}"
@@ -229,7 +229,7 @@ pass_steps_end() {
 # pass that runs past it, and the pass steps line is said only at the end, so a stopped pass named no step. It says how far
 # it got, records it, exits 143.
 pass_stopped() {
-  trap - TERM
+  signal_exit TERM
   room_flush 143   # stopped mid-read: what its picks would have done is unknown, so what fit stays owed
   [ -z "${PICK_SHARE:-}" ] || rm -rf "$PICK_SHARE"   # stopped in a round's picks: its share (start_round_pick)
   say "pass stopped after ${SECONDS}s, $(( SECONDS - PASS_MARK ))s into the step after: ${PASS_TIMES:-no step done}"

@@ -62,7 +62,7 @@ wt_row() {
 
   # A live session is the loudest fact about a worktree you are choosing between, so it wins
   # the glyph -- but not the state, which is about whether the work is safe to throw away.
-  if printf '%s\n' "$sessions" | grep -qxF "$name"; then
+  if grep -qxF "$name" <<<"$sessions"; then
     glyph="$G_BUSY"
     note="$note, session live"
   fi

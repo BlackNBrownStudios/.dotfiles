@@ -34,11 +34,14 @@ fi
 # the prompt, less the lines turn 1 already carried, logged as delivered. A later prompt, or one
 # nothing matches, adds nothing. State is per session under $XDG_RUNTIME_DIR (tmpfs, gone at
 # reboot): <sid> holds turn 1's lessons until the first prompt reads it, <sid>.done marks that
-# the first prompt was seen, so a resume or compaction after it records nothing.
+# the first prompt was seen, so a resume or compaction after it records nothing, and <sid>.retry
+# marks that a dispatched session's item lookup already missed once.
 SHOWN_DIR="${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/lessons-shown}"
 valid_sid() { [ -n "$1" ] && [ "${1//[^A-Za-z0-9_-]/}" = "$1" ]; }
+# A queue item's title from its `agent-queue show --json`, less the "<plan> P<n>: " prefix.
+item_title() { jq -r '.title // empty' <<<"$1" 2>/dev/null | sed -E 's/^[a-z0-9-]+ P[0-9]+: //' || true; }
 first_prompt_lessons() {
-  local sid="$EVENT_SID" prompt project file pick
+  local sid="$EVENT_SID" prompt project file pick query on="the first prompt"
   [ -n "$SHOWN_DIR" ] || return 0
   valid_sid "$sid" && [ ! -e "$SHOWN_DIR/$sid.done" ] || return 0
   # The ranker reads the first 12 distinct words, so 2000 chars is plenty and keeps a pasted log
@@ -52,12 +55,31 @@ first_prompt_lessons() {
   command -v lessons >/dev/null 2>&1 || return 0
   project=$(resolve_project_name "$PROJECT_DIR")
   file="$(store lessons)/$project.md"
-  pick=$(lessons pick -n 3 --matched "$file" "$prompt" 2>/dev/null || true)
+  # A dispatched session's lessons match its item's title, as SessionStart's do: its first prompt is
+  # the brief, and the ranker reads only its first words, the boilerplate and the plan path, so every
+  # lesson it matched was chance (a preflight fix got the playground-cancel, Forgejo PR and git-login
+  # lessons, 2026-12-17, ar-10246). Turn 1's lessons are left out below, so this adds only what a
+  # missed lookup at startup cost.
+  query="$prompt"
+  if [ -n "${AGENT_QUEUE_ITEM:-}" ] && command -v agent-queue >/dev/null 2>&1; then
+    on="its queue item's title"
+    query=$(item_title "$(AGENT_QUEUE_LOCK_WAIT=1 agent-queue show "$AGENT_QUEUE_ITEM" --json 2>/dev/null || true)")
+    # A missed lookup (the queue lock is busy) leaves this prompt unspent, so the next one tries
+    # once more; an item that never resolves (reaped, no title) then gets none, not the brief's.
+    if [ -z "$query" ]; then
+      [ ! -e "$SHOWN_DIR/$sid.retry" ] || return 0
+      : > "$SHOWN_DIR/$sid.retry"
+      trap - EXIT
+      rm -f "$SHOWN_DIR/$sid.done"
+      return 0
+    fi
+  fi
+  pick=$(lessons pick -n 3 --matched "$file" "$query" 2>/dev/null || true)
   # `lessons log` counts the lines after the header, so the header says how many are left.
-  pick=$(awk -v sf="$SHOWN_DIR/$sid" 'BEGIN { while ((getline l < sf) > 0) seen[l] = 1 }
+  pick=$(awk -v sf="$SHOWN_DIR/$sid" -v on="$on" 'BEGIN { while ((getline l < sf) > 0) seen[l] = 1 }
     NR == 1 { next }
     !($0 in seen) { body = body $0 "\n"; k++ }
-    END { if (k) printf "## Lessons for this work (%d matched on the first prompt)\n%s", k, body }' <<<"$pick")
+    END { if (k) printf "## Lessons for this work (%d matched on %s)\n%s", k, on, body }' <<<"$pick")
   [ -z "$pick" ] || printf '%s\n' "$pick" | lessons log "$project" "$file" 2>/dev/null || true
   # The plans whose titles match the prompt, from any project: a status question ("did we finish
   # the board cleanup") is answered from the plans that did the work, and the session never looked
@@ -371,9 +393,9 @@ if [ -n "${AGENT_QUEUE_ITEM:-}" ] && command -v agent-queue >/dev/null 2>&1; the
   # A 1 s wait on the queue lock (about 2 s worst case: the gate and the lock each get it),
   # not 10: `show` queues behind writers, and a dispatched start under load spent about
   # 10 s here (48 of 300 starts, 2026-11-17, ar-2756). A miss
-  # leaves WORK_TEXT to the branch, and the first prompt adds the matched lessons.
+  # leaves WORK_TEXT to the branch, and the first prompt adds the lessons the title matches.
   ITEM_JSON=$(AGENT_QUEUE_LOCK_WAIT=1 agent-queue show "$AGENT_QUEUE_ITEM" --json 2>/dev/null || true)
-  ITEM_TITLE=$(jq -r '.title // empty' <<<"$ITEM_JSON" 2>/dev/null | sed -E 's/^[a-z0-9-]+ P[0-9]+: //' || true)
+  ITEM_TITLE=$(item_title "$ITEM_JSON")
   # The item's own row, and only that one: its slug, its board row, its title.
   if [ -n "$ITEM_TITLE" ]; then
     ITEM_ROW=$(jq -r '.row // empty' <<<"$ITEM_JSON" 2>/dev/null || true)
