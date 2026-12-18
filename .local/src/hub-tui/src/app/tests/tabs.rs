@@ -612,18 +612,12 @@ fn left_right_walk_the_list_all_rows_deliverables_coverage_and_ladder_and_board_
     assert!(!a.coverage_read.busy, "Coverage reads only once it shows");
     a.handle(arrow(KeyCode::Right));
     assert_eq!(on(&a), Some("ladder"));
-    assert!(
-        a.coverage_read.busy,
-        "the Ladder holds Coverage: it reads it"
-    );
+    assert!(a.coverage_read.busy, "the Ladder reads Coverage too");
     assert!(screen(&mut a, 140, 60).contains("Coverage  reading the department stores"));
     a.handle(arrow(KeyCode::Left));
     a.handle(arrow(KeyCode::Right));
     a.handle(Msg::Coverage(Box::default()));
-    assert!(
-        !a.coverage_read.busy,
-        "a show during the read queued a second"
-    );
+    assert!(!a.coverage_read.busy, "a second show queued a 2nd read");
     a.handle(arrow(KeyCode::Left));
     a.handle(arrow(KeyCode::Right));
     assert!(
