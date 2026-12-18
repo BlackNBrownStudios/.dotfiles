@@ -622,7 +622,7 @@ fn left_right_walk_the_list_all_rows_deliverables_coverage_and_ladder_and_board_
     a.handle(Msg::Coverage(Box::default()));
     assert!(
         !a.coverage_read.busy,
-        "showing the Ladder again during Coverage's read queued a second one"
+        "a show during the read queued a second"
     );
     a.handle(arrow(KeyCode::Left));
     a.handle(arrow(KeyCode::Right));
