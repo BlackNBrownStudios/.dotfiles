@@ -26,11 +26,6 @@ names() { grep -ohE '^[a-z_0-9]+\(\)' "$@" | sort -u; }
   assert_output 'project_board()'
 }
 
-# slugify is Rust (fleet src/queue/takes.rs, whose test holds the 40 and 200 cuts); this pins the caller.
-@test "an explicit --slug keeps its whole name: add cuts it at AQ_SLUG_MAX, not slugify's 40" {
-  grep -qF 'slugify "$slug" "$AQ_SLUG_MAX"' "$PUB/.local/src/agent-queue/lib/add.sh"
-}
-
 # slugify through its lib/core.sh wrapper and the built binary: the cut, the first line, and a task text past the
 # 128 KiB one argument may hold, which goes on stdin (an argv that size fails the exec with E2BIG).
 @test "slugify's wrapper: a title, its first line, an explicit 200 cut and a 200 KB text" {

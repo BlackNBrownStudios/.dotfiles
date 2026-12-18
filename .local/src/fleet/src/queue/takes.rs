@@ -8,6 +8,12 @@ use super::hold;
 use super::story::{self, Notes};
 use crate::json::{self, Value};
 
+/// The cap on a slug derived from a title, slugify's default.
+pub const SLUG_TEXT_MAX: usize = 40; // mechanism: the slug length every queue tool and test reads back
+/// The cap on an explicit --slug, a join key a caller looks up by (fleet-dispatch validate's
+/// validate-<item>-<head8>), so it comes back whole: only a filename-safe length.
+pub const SLUG_MAX: usize = 200; // mechanism: a filename-safe cap, not a tuning
+
 /// slugify: the first line as a slug, ASCII lowercase, each other byte a `-`, runs of `-` squeezed
 /// and one cut from each end, then cut to `max` bytes with a trailing `-` dropped.
 pub fn slugify(text: &str, max: usize) -> String {
@@ -377,7 +383,7 @@ mod tests {
             slugify(long, 40),
             "validate-fix-hub-core-an-ask-read-back-f"
         );
-        // an explicit --slug is cut only at AQ_SLUG_MAX: a computed name comes back whole
+        // an explicit --slug is cut only at SLUG_MAX: a computed name comes back whole
         let name = "validate-fix-hub-core-an-ask-read-back-from-the-h-cdd2fc80";
         assert_eq!(slugify(name, 200), name);
     }

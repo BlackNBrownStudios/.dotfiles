@@ -253,12 +253,8 @@ item_event() {
   return "$rc"
 }
 
-# An explicit --slug is a join key a caller looks up by, so it is cut only at a filename-safe length.
-AQ_SLUG_MAX=200
-
 # slugify <text> [max]: the first line of text as a slug, cut to max characters (default 40, the cap on a slug
-# derived from a title). add passes AQ_SLUG_MAX for an explicit --slug: a name a caller computes (fleet-dispatch
-# validate's validate-<item>-<head8>, which agent-land stores on the author item) must come back whole.
+# derived from a title). add's own slug is cut in its store op (src/queue/takes.rs SLUG_MAX and SLUG_TEXT_MAX).
 # Rust: fleet src/queue/takes.rs. The text goes on stdin: a task text can pass the 128 KiB one argument may hold.
 slugify() { printf '%s' "$1" | aq_store slugify --max "${2:-40}" || store_rc $?; }
 
@@ -304,16 +300,9 @@ header_del() {
 # project_resolve <name> -> the project an item is filed under, or nothing when dispatch could not
 # start it: another spelling becomes its project (project_lookup; an unknown name stays as given), a repo key with an `owner` in
 # the registry becomes that lab project (dotfiles has no sheet; its work counts on agent-runtime's),
-# and the project must reach a checkout through the registry (project-name.sh's project_repo_path).
-# A game inside a repo is runnable; a notes-only project is not. With no map there is nothing to ask.
-project_resolve() {
-  [ -f "$AQ_MAP" ] || { printf '%s\n' "$1"; return 0; }
-  local name owner
-  name="$(project_lookup "$1")" || name="$1"
-  owner="$(project_field "$name" owner)"
-  name="${owner:-$name}"
-  [ -n "$name" ] && [ -n "$(project_repo_path "$name")" ] && printf '%s\n' "$name"
-}
+# and the project must reach a checkout through the registry. A game inside a repo is runnable; a notes-only
+# project is not. With no map there is nothing to ask (src/queue/addsteps.rs project_resolve).
+project_resolve() { aq_store project-resolve "$1" --map "$AQ_MAP" || store_rc $?; }
 
 # project_of_cwd -> the project the map registers the working directory's main checkout under, else nothing
 # (src/queue/additem.rs cwd_project).
