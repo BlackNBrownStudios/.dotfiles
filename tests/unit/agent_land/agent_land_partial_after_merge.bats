@@ -289,6 +289,24 @@ step_cmds() {
   refute_output --partial -- '--mode job'
 }
 
+# ar-10258: home-config#2514's `ssh <host> <cmd> '<arg>'` check lost its quotes on the remote shell, whose glob then
+# exited 1 with "no matches found" on a healthy host.
+@test "deploy: an ssh step with a quoted arg after the host draws a warning naming the safe form, on the landing and in its item (ar-10258)" {
+  aq_add_stub; step_cmds ssh
+  printf '%s\n' 'The change.' '' "After deploy: ssh hp-victus systemctl --user is-active 'agent-*'" \
+    "After deploy: ssh hp-victus \"systemctl --user is-active 'agent-*'\"" "After deploy: ssh -p 22 hp-victus 'ls \"/x?\"'" \
+    'After deploy: ssh hp-victus ls | grep -c "x?"' 'After deploy: notes doctor --tag "a b"' '' 'Item: ship' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "deploy: warning: ssh hp-victus systemctl --user is-active 'agent-*': It passes a quoted arg after ssh <host>: ssh joins its args into one string the remote shell parses again, so the quotes are lost and a ? * [ or {} in it globs (no matches found on a healthy host, home-config#2514). Safe form: the whole remote command as one quoted word, ssh <host> \"<cmd with inner 'quotes'>\"."
+  assert_line 'landed #42'
+  # NEGATIVE CONTROL: the whole remote command quoted (with an option before the host), a quote only in a local pipe and a step with no ssh draw none
+  assert_equal "$(grep -c '^deploy: warning:' <<<"$output")" 1
+  # the step's item carries it too, so whoever runs or retries the step reads the safe form
+  run awk '/It passes a quoted arg after ssh/ { print n } /^---$/ { n++ }' "$SANDBOX/aq.task"
+  assert_output 0
+}
+
 # ar-5861: home-config merged 23 ansible role changes that reached no host until ConvergenceDrift fired on five.
 @test "after-merge: a step the repo's after-merge file names for a changed path is added once; one still queued carries the next merge (ar-5861)" {
   local step='apply ansible to the drifted hosts' sha s

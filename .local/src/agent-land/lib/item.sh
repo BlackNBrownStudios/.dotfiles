@@ -365,6 +365,13 @@ record_closed_row() {
   echo "item-row: recorded $proj:$1 from the body's Task: line, a row already closed"
 }
 
+# DEPLOY_SSH_QUOTE: a step `ssh [opts] <host> <cmd> ... '<arg>'`, a quote in its remote command after the first word,
+# before any | & ; < or > (from there it is local). ssh joins its args into one string that the remote shell parses
+# again, so the quotes are lost and a ? * [ or {} globs: zsh exits 1 "no matches found" on a healthy host
+# (home-config#2368, #2514; ar-10258). An option letter of ssh(1) that takes a value takes the next word when
+# not attached. The remote command as one quoted word is safe; a heredoc is not, since a step is one line.
+DEPLOY_SSH_QUOTE="^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*ssh([[:space:]]+-([BbcDEeFIiJLlmOoPpQRSWw]([[:space:]]+[^[:space:]]+|[^[:space:]]+)|[^BbcDEeFIiJLlmOoPpQRSWw[:space:]][^[:space:]]*))*[[:space:]]+[^-[:space:]][^[:space:]]*[[:space:]]+[^[:space:]'\"|&;<>][^[:space:]|&;<>]*[[:space:]][^|&;<>]*['\"]"
+
 # deploy_steps: each "After deploy: <step>" line of the merged PR's body is a step the PR leaves for
 # once its change is live (a migration of the live store, a restart, a re-seed). Each is added as its
 # own item on the landed item's project, so the step has an owner: #3249 left `notes projects --migrate
@@ -386,28 +393,27 @@ record_closed_row() {
 # runner can see it is live; a service's step waits on a rollout no checkout shows, so it stays a session.
 # Why: each step was a full session, about half of them one command (ar-10195).
 deploy_steps() {
-  local text step slug project tags at run steps=() repo=${pr_ref%#*}
+  local text step slug project tags at run warn steps=() repo=${pr_ref%#*}
   text=$(pr_view body .body 2>&1) || { echo "deploy: no After deploy: step read ($api pr view: $(lastline "$text")); re-run agent-land $pr to add them" >&2; return 0; }
   mapfile -t steps < <(tr -d '\r' <<<"$text" | awk '
     /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
     fence || !sub(/^After deploy:[[:space:]]*/, "") { next }
     { sub(/[[:space:]]+$/, "") }
     $0 != "" && $0 !~ /^</ && tolower($0) !~ /^(none|n\/a|nothing|-)\.?$/')
-  [ "${#steps[@]}" -gt 0 ] || return 0
   project=$(jq -r '.project // empty' <<<"$it")
   for step in "${steps[@]}"; do
     # needs:cluster, as after_merge_add: a live step reaches this machine's services or applies with rbw, SOPS
     # and the fleet ssh, which no worker has; hc-1300 ran an ansible apply on razer-laptop and failed (ar-7354).
-    tags=needs:cluster
+    tags=needs:cluster run='' warn=''
     # the at: shape agent-queue's check_tags takes (src/queue/gate.rs check_tags): one it would refuse stays in the step, ungated, so the step is never lost
     if [[ "$step" =~ ^(at:([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T)?([01][0-9]|2[0-3]):[0-5][0-9])[[:space:]]+(.+)$ ]]; then
       at=${BASH_REMATCH[1]} step=${BASH_REMATCH[6]} tags+=" $at"
     fi
     slug=$(deploy_item_slug "$pr" "$step" "$repo")
-    run=''
     case "${repo##*/}" in .dotfiles | .dotfiles-private) ! deploy_step_is_cmd "$step" || run="deploy-step $slug" ;; esac
+    [[ ! "$step" =~ $DEPLOY_SSH_QUOTE ]] || { warn="It passes a quoted arg after ssh <host>: ssh joins its args into one string the remote shell parses again, so the quotes are lost and a ? * [ or {} in it globs (no matches found on a healthy host, home-config#2514). Safe form: the whole remote command as one quoted word, ssh <host> \"<cmd with inner 'quotes'>\"."; echo "deploy: warning: $step: $warn" >&2; }
     merge_step_add deploy "$slug" "$tags" "$step" '' \
-      "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed." "$run"
+      "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed.${warn:+$'\n'$warn}" "$run"
   done
 }
 
