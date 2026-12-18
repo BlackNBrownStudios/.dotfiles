@@ -427,8 +427,8 @@ file_planned() {
   [ "$hold" = true ] || return 0
   local i; local -a dv=()
   for ((i = 1; i < ${#dets[@]}; i += 2)); do dv+=("${dets[i]}"); done
-  hold_row "$(jq -c --arg p "$p" --arg id "$id" --arg l "$lane" --arg t "$as" \
-    '{project: $p, id: $id, owner: $l, text: $t, details: $ARGS.positional, profile: (first(.projects[]? | select(.project == $p) | .profile) // "")}' --args "${dv[@]}" <<<"$board")"
+  hold_row "$(jq -c --arg p "$p" --arg id "$id" --arg t "$as" \
+    '{project: $p, id: $id, text: $t, details: $ARGS.positional, profile: (first(.projects[]? | select(.project == $p) | .profile) // "")}' --args "${dv[@]}" <<<"$board")"
 }
 
 # door_refused <from> <text> <stderr>: a filing that left the line in the Inbox (exit INBOXED_RC).
@@ -474,20 +474,19 @@ gate_kept() {
 }
 
 # hold_row <row json>: start the row as a plan item, for the person to review its plan. Returns 3
-# when the row waits on a gate, so its slot goes to the next row.
+# when the row waits on a gate, so its slot goes to the next row. The row is always the human's: a held
+# row carries #plan, which the agent board's door refuses (notes-cli ready.rs).
 hold_row() {
-  local row="$1" p id lane prof text details f out rc
-  p="$(jq -r .project <<<"$row")"; id="$(jq -r .id <<<"$row")"; lane="$(jq -r .owner <<<"$row")"
+  local row="$1" p id prof text details f out rc
+  p="$(jq -r .project <<<"$row")"; id="$(jq -r .id <<<"$row")"
   prof="$(jq -r '.profile // ""' <<<"$row")"; text="$(jq -r .text <<<"$row")"
   details="$(jq -r '.details[]?' <<<"$row")"
   if [ "$DRY" = 1 ]; then printf 'would hold [%s] %s in a plan session: %s\n' "$p" "$id" "$text"; HELD=$((HELD + 1)); return 0; fi
-  local -a lanes=()   # fleet-dispatch start's own lane flag, not notes ptask's --owner
-  [ "$lane" = agent ] && lanes=(--agent)
   f="$(scratch_mktemp)"
   printf '%s\n' "Plan this board row before anything is built. The person asked for it and reviews the plan: $text" \
     ${details:+"Its detail lines:" "$details"} "" \
     "Read the code you need, then write a phased plan to ~/.claude/plans/ that meets ~/.local/src/docs/planning.md, with what only the person can decide asked in it, and call ExitPlanMode: it waits there for their approval. Once approved, build it as ~/.claude/skills/one-shot/SKILL.md does; a plan of more than one phase queues its later phases with agent-queue add --plan." >"$f"
-  out="$(fleet-dispatch start ${prof:+--profile "$prof"} --project "$p" "${lanes[@]}" --row "$id" --brief "$f" --mode plan 2>&1)"; rc=$?
+  out="$(fleet-dispatch start ${prof:+--profile "$prof"} --project "$p" --row "$id" --brief "$f" --mode plan 2>&1)"; rc=$?
   rm -f -- "$f"
   # Promoted but not started (a busy start lock, no worktree): the plan item is queued and a
   # dispatch pass starts it, so the row is held all the same.

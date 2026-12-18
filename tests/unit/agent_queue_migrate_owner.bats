@@ -3,9 +3,9 @@
 # `lane:` to `owner:` and a dispatch verdict's `lane` key to `owner`, run once by the PR's After deploy line.
 
 setup() {
-  load '../../vendor/bats-support/load'
-  load '../../vendor/bats-assert/load'
-  MIG="$BATS_TEST_DIRNAME/../../../.local/src/agent-queue/migrate/lane-to-owner.sh"
+  load '../vendor/bats-support/load'
+  load '../vendor/bats-assert/load'
+  MIG="$BATS_TEST_DIRNAME/../../.local/src/agent-queue/migrate/lane-to-owner.sh"
   Q="$BATS_TEST_TMPDIR/queue" V="$BATS_TEST_TMPDIR/verdicts.jsonl"
   mkdir -p "$Q/queued" "$Q/done/2026-12-05"
   printf 'slug: a\nlane: agent\nprofile: bnb\n---\nlane: a body line is left alone\n' > "$Q/queued/a.md"
