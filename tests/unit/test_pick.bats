@@ -651,6 +651,29 @@ _file_change() {
   assert_output "$(printf '%s\n' "${code[@]}")"
 }
 
+# The test text is read through code() too (ar-10059): a touched name a test only carries as data (a
+# JSON object in a single quote with no blank, escaped quotes, a heredoc line led by `{"`, a
+# multi-word string) calls nothing; the same name run, in a `$(` inside JSON, as a one-word quote or
+# after a glob case arm (`[nN]*)`, no JSON lead) is still a call. delta-tool sources l.sh and calls nothing, so only the test's own call picks it.
+@test "picker: a touched name in a test's JSON or string is no call; the same name as code is (ar-10059)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R TEST_PICK_BASE=$BASE
+  _lib_change 's/echo two/echo TWO/'
+  local t
+  for t in "assert_equal \"\$out\" '{\"l_two\":\"\",\"n\":1}'" 'echo "{\"k\":\"l_two\"}"' '  {"name":"l_two","n":1}]},' \
+    'echo "then l_two runs"'; do
+    echo "data: $t"
+    run test_picked .local/lib/l.sh tests/x.bats <<<"run delta-tool"$'\n'"$t"
+    assert_failure
+  done
+  for t in 'l_two' 'x=$(l_two)' '"l_two"' 'echo "{\"k\":\"$(l_two)\"}"' '  [nN]*) l_two ;;'; do
+    echo "code: $t"
+    run test_picked .local/lib/l.sh tests/x.bats <<<"run delta-tool"$'\n'"$t"
+    assert_success
+  done
+}
+
 # A lib in the change that few files source keeps the whole closure, even next to a hot one.
 @test "picker: one small lib among the changed libs keeps every depth (ar-8039)" {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
