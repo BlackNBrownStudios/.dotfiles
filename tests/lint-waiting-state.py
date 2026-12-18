@@ -5,14 +5,14 @@ The queue has four states, queued, running, review and done (fleet/src/queue/sto
 blocked item is queued and held on its ask by an `ask:<id>` tag, so the answer resumes it (the stateless-frog plan,
 epic ar-4072). A writer that still builds a `queue/waiting/` path, moves an item to waiting, or lists waiting among
 the queue states brings back a state that no reader, dispatcher or reap pass sees, so its item is lost. This flags:
-- a path ending in a waiting/ directory: `queue/waiting`, `$Q/waiting`, `${dir}/waiting`, `join("waiting")`; a quoted
-  `"queue/waiting":` key is an old dashboard address (agent-web's MOVED, generated from hub_core::layout), not a path;
+- a path ending in a waiting/ directory: `queue/waiting`, `$Q/waiting`, `${dir}/waiting`, `join("waiting")`;
 - a move to it: `move <slug> waiting`, `--to waiting`;
 - a state test or set: `state == "waiting"`, `state: waiting`, `state=waiting`;
 - waiting in a run of queue state names with review, or with both queued and running (`queued|running|waiting|review`).
 The bare word is everywhere in English and in CI-job names (a job waiting on a runner), so it is never flagged alone.
 
-Skipped: comment lines, a line marked `waiting-state: ok` (an old link or alias that only names the state), Markdown, tests/ (a test may plant or refuse a waiting write), Rust test modules (by
+Skipped: comment lines, an old hub address in agent-web's MOVED (`"queue/waiting": ["home", "needs"]`, generated from
+hub_core::layout::MOVED: a link, not a path), Markdown, tests/ (a test may plant or refuse a waiting write), Rust test modules (by
 .local/lib/rust_tests.py: a split-out tests.rs or *_tests.rs, and a file from the `#[cfg(test)]` heading its test mod), symlinks and binary files.
 
 Usage: lint-waiting-state.py [FILE...]   (no FILE: every tracked file under the scanned trees; prints file:line: text
@@ -32,7 +32,7 @@ STATE = r"(?:queued|running|waiting|review|done|backlog|inbox|active|all)"
 SEP = r"(?:[\s|,\"'\[\]()/`]+|\s+or\s+|\s+and\s+)"
 RUN = re.compile(r"\b" + STATE + r"(?:" + SEP + STATE + r")+" + END)
 PATS = [re.compile(p) for p in (
-    r"queue/waiting" + END + r"(?!\"\s*:)",
+    r"queue/waiting" + END,
     r"\$\{?\w+\}?/waiting" + END,
     r"join\(\s*[\"']waiting[\"']\s*\)",
     r"\bmove\s+\S+\s+waiting" + END,
@@ -40,10 +40,11 @@ PATS = [re.compile(p) for p in (
     r"\bstate[\"']?\s*(?:==?=?|:|!=)\s*[\"']?waiting" + END,
 )]
 COMMENT = re.compile(r"^\s*(?:#(?!\[)|//|/?\*|--\s)")
+ADDRESS = re.compile(r"^\s*\"[\w-]+/[\w-]+\":\s*\[")  # a MOVED entry: "tab/section": [to, section, view?]
 
 
 def writes_waiting(line):
-    if COMMENT.match(line) or "waiting-state: ok" in line:
+    if COMMENT.match(line) or ADDRESS.match(line):
         return False
     if any(p.search(line) for p in PATS):
         return True

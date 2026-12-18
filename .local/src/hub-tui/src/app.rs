@@ -898,6 +898,9 @@ pub struct Seams {
     pub gather: fn(&dyn Runner) -> Snapshot,
     /// Reads the shepherd's stats from its ledger, in process.
     pub stats: fn(&Path) -> Result<serde_json::Value, String>,
+    /// The one instant every draw and handler reads, when pinned; `None` reads the wall clock.
+    /// A test pins it so two renders of one screen match across a turning minute.
+    pub now: Option<i64>,
 }
 
 impl Default for Seams {
@@ -905,11 +908,17 @@ impl Default for Seams {
         Seams {
             gather: actions::gather,
             stats: hub_core::shepherd::read,
+            now: None,
         }
     }
 }
 
 impl App {
+    /// Epoch seconds now: the pinned instant (`Seams::now`) or the wall clock.
+    pub fn now(&self) -> i64 {
+        self.seams.now.unwrap_or_else(jobs::now)
+    }
+
     /// The Flow tab's rail over the queue `q` at `now`.
     pub fn rail(&self, q: &hub_core::queue::Queue, now: i64) -> hub_core::flow::Rail {
         let l = &self.line;

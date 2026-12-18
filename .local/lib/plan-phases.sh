@@ -153,8 +153,11 @@ CHAIN_JQ='def chain_high: (.after // "") != "" and ((.priority // "") | test("^(
 
 # A jq def, the one test of a board row that waits on a gate (a `notes board --json` row with an after/, at/, ask/, pr/,
 # hold/, rbw/, nightly/ or outbox/ tag), read by plan_gated_rows and fleet-sessions' gated_row_owner.
+# BOARD_GATED_RE is the tag ERE itself, which fleet-sessions' Rust core (src/sessions/handed.rs) is handed.
+# shellcheck disable=SC2034  # read by the scripts that source this file
+BOARD_GATED_RE='^(after|at|ask|pr|hold|rbw|nightly|outbox)/'
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
-BOARD_GATED_JQ='def gated: any(.tags[]?; test("^(after|at|ask|pr|hold|rbw|nightly|outbox)/"));'
+BOARD_GATED_JQ='def gated: any(.tags[]?; test("'"$BOARD_GATED_RE"'"));'
 
 # plan_gated_rows -> each open board row that waits on a gate (BOARD_GATED_JQ), one
 # queue-item-shaped JSON line ({slug: the row id, task: its brief}) for PLAN_ITEMS_JQ: agent-queue add --plan

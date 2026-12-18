@@ -60,7 +60,6 @@ default_base() {
 # so behind and conflicts are measured against the remote tip, not the last manual fetch.
 # Worktrees of one repo share its refs, so one fetch covers them all.
 fetch_once() {
-  [ "${FLEET_FETCH:-0}" = 1 ] || return 0
   sess_store fetch-once --cache "${CACHE:-}" "$1"
 }
 

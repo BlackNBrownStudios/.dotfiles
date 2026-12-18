@@ -154,6 +154,28 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   [ ! -s "$CALLS" ]
 }
 
+@test "a tracked file that differs from HEAD, staged or not, refuses the push before any step; untracked files do not (#6170)" {
+  mkrepo; stubs
+  printf 'y\n' >"$W/a.sh" && git -C "$W" add a.sh && git -C "$W" commit -qm a
+  sha=$(git -C "$W" rev-parse HEAD) zero=0000000000000000000000000000000000000000
+  push() { run --separate-stderr bash -c "cd '$W' && printf 'refs/heads/b $sha refs/heads/b $zero\n' | .githooks/pre-push"; }
+  printf 'formatted\n' >"$W/a.sh"
+  push
+  assert_failure 1
+  [[ "$stderr" == *"tracked files differ from HEAD"* && "$stderr" == *"a.sh"* ]]
+  [ ! -s "$CALLS" ]
+  git -C "$W" add a.sh
+  push
+  assert_failure 1
+  [ ! -s "$CALLS" ]
+  git -C "$W" reset -q --hard
+  printf 'scratch\n' >"$W/untracked.txt"
+  push
+  assert_success
+  run cat "$CALLS"
+  assert_line "lint --only a.sh"
+}
+
 @test "a push of a bare slot branch named agent-N is refused, while a stamped branch is allowed" {
   mkrepo; stubs
   printf 'y\n' >"$W/a.sh" && git -C "$W" add a.sh && git -C "$W" commit -qm a
@@ -192,7 +214,7 @@ realrepo() {
   done
   cp "$REPO/.shellcheckrc" "$W/"
   # the tree files the real lint reads: test-pick's libs, and skill-drift with its retired list (RULE 6)
-  local lib=(.local/lib/test-pick.sh .local/lib/rust_tests.py .local/lib/uncomment.sh .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/settings.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired)
+  local lib=(.local/lib/test-pick.sh .local/lib/uncomment.sh .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/settings.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired)
   for f in "${lib[@]}"; do mkdir -p "$W/$(dirname "$f")"; cp "$REPO/$f" "$W/$f"; done
   # the real baseline's lines for the files copied in, so the policy-default lint passes them as the tree does
   printf '%s\n' "${lib[@]}" | awk 'NR == FNR { keep[$1]; next } $1 in keep' - "$REPO/tests/policy-defaults.baseline" >"$W/tests/policy-defaults.baseline"

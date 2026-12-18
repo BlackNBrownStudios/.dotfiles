@@ -118,7 +118,7 @@ impl App {
                 Span::raw(label)
             });
         }
-        let now = jobs::now();
+        let now = self.now();
         if let Some(i) = &self.infra {
             s.push(Span::raw("   "));
             if i.ok {
@@ -447,7 +447,7 @@ impl App {
                 Line::styled("Reading runs...", self.p.dim()),
             ];
         };
-        let now = jobs::now();
+        let now = self.now();
         let mut out = self.ci.status("RUNS", b, self.p, now);
         let (table, rows) = self.ci.preview(b, JOBS_SHOWN, self.p, w, now);
         out.extend(table);
@@ -469,7 +469,7 @@ impl App {
         w: usize,
         win: Option<(usize, usize)>,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
-        let now = jobs::now();
+        let now = self.now();
         let (lines, sections) = match (self.tab, &self.boards, &self.infra) {
             // What needs you; the machinery is Infra's.
             (Tab::Overview | Tab::Agents | Tab::Ops, _, i) => self.root_page(i.as_ref(), w),
@@ -879,7 +879,11 @@ impl App {
             l.push(Line::styled("  Reading the work...", self.p.dim()));
             return l;
         };
-        let today = chrono::Local::now().date_naive();
+        // An epoch second is always in chrono's range, so the default never shows.
+        let today = chrono::DateTime::from_timestamp(self.now(), 0)
+            .unwrap_or_default()
+            .with_timezone(&chrono::Local)
+            .date_naive();
         let cap = if self.log_work {
             WORK_FOCUSED_ROWS
         } else {
@@ -1120,7 +1124,7 @@ impl App {
             );
             return;
         };
-        let on = self.rv.on();
+        let (on, now) = (self.rv.on(), self.now());
         let w = area.width as usize;
         let flagged = releases::flagged(s);
         let strip = innertabs::strip(innertabs::of("releases"), on, &flagged, self.p, w);
@@ -1130,8 +1134,8 @@ impl App {
             return;
         }
         if on == "flow" {
-            let (lines, h) =
-                releases_flow(&mut self.rv, self.builds.as_ref(), s, strip, self.p, area);
+            let b = self.builds.as_ref();
+            let (lines, h) = releases_flow(&mut self.rv, b, s, strip, self.p, area, now);
             self.page = h;
             f.render_widget(Paragraph::new(lines), area);
             return;
@@ -1144,7 +1148,6 @@ impl App {
         } else {
             (area, None)
         };
-        let now = jobs::now();
         let mut lines = vec![strip];
         let head = self.rv.status(s, self.p, now);
         let table = self.rv.table(s, self.p, w, true);
@@ -1211,6 +1214,7 @@ impl App {
     /// Infra's runs table (`runs`) under its `title`, with the opened run's detail and log in a
     /// pane under it.
     pub(super) fn draw_runs(&mut self, f: &mut Frame, area: Rect, title: &str) {
+        let now = self.now();
         let v = &mut self.ci;
         let b = self.builds.as_ref();
         let Some(b) = b else {
@@ -1228,7 +1232,6 @@ impl App {
         } else {
             (area, None)
         };
-        let now = jobs::now();
         let w = list.width as usize;
         let head = v.status(title, b, self.p, now);
         let table = v.table(b, self.p, w, true, now);
@@ -1264,7 +1267,7 @@ impl App {
         } else {
             vec![]
         };
-        let table = self.prv.lines(rows, self.p, jobs::now(), w);
+        let table = self.prv.lines(rows, self.p, self.now(), w);
         let h = (area.height as usize)
             .saturating_sub(lines.len() + 1 + record.len())
             .max(1);
@@ -1313,12 +1316,12 @@ fn releases_flow(
     strip: Line<'static>,
     p: Palette,
     area: Rect,
+    now: i64,
 ) -> (Vec<Line<'static>>, usize) {
     let mut lines = vec![strip];
     match builds {
         None => lines.push(Line::styled("Reading runs...", p.dim())),
         Some(b) => {
-            let now = jobs::now();
             let flow = rv.flow(b, s, now);
             lines.extend(releases::flow_lines(&flow, p, now, area.width as usize));
         }

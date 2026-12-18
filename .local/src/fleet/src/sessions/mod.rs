@@ -5,7 +5,13 @@
 //! the fact reads that call nothing back (the pending asks, heavy, restored and parked panes, the
 //! stores' roots), the views over the state document (explain, close, the list, a worker's copy),
 //! the wait reads over a session's processes (waits) and its transcript's background tasks (tasks),
-//! the wakes it scheduled (wakes) and the queue items that carry it (handoffs).
+//! the wakes it scheduled (wakes), the queue items that carry it (handoffs), a row's own item, its
+//! chain hold, dispatch tag, hand-over and plan (items), and the landing reads
+//! of its open PR: a lapsed train wait, the critical path, the PR's owner and its wait (landing),
+//! and the run ledger reads: a branch's runs, its gate runs folded into a PR's CI, the CI an open
+//! PR's row reads (runs), the pass they read through (pass), the PR-store fills once a pass
+//! (fills), the PRs a session or its items hold (own_prs) and whether its branch or PR was handed
+//! on (handed), and the git facts a row reads (gitfacts).
 //! The bash reaches them through `fleet-sessions store <op>` (cli), one-line wrappers in its libs,
 //! until the passes that call them are ported.
 
@@ -13,12 +19,20 @@ pub mod browsers;
 pub mod bucket;
 pub mod cli;
 pub mod facts;
+pub mod fills;
 pub mod git;
+pub mod gitfacts;
+pub mod handed;
 pub mod handoffs;
+pub mod items;
+pub mod landing;
 pub mod ledger;
+pub mod own_prs;
+pub mod pass;
 pub mod proof;
 pub mod prs;
 pub mod prs_store;
+pub mod runs;
 pub mod tasks;
 pub mod views;
 pub mod waits;

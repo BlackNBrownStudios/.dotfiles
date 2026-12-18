@@ -63,8 +63,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/core.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/prs.sh"
-# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/collect.sh"
 # <<< tool libs
 
@@ -79,7 +77,7 @@ SESSIONS_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 
 # sess_store <op> [flag value | word]... -> `fleet-sessions store <op>`, the Rust core (the fleet crate's src/sessions/):
 # the git and forge helpers (repo_slug, forge_of, default_base, fetch_once), the PR-queue reads (train_of, queued_in,
-# landing_of, queue_place, merge_queued, pr_item, refused_wait), the PR store files (prs_store_fill), PR proof (landed_named, phases_name, validate_hold), the agent browsers' reap, the shepherd ledger and labels (lib/state.sh ledger_store), the fact reads that call nothing back (lib/facts.sh: the asks, heavy,
+# landing_of, queue_place, merge_queued, pr_item, refused_wait), the PR store and its fills, the PRs a session or its items hold and the handed-on reads (lib/facts.sh pass_store: repo_prs, prs_fill, session_prs, sibling_pr, handed_item, handed_on and the rest), PR proof (landed_named, phases_name), the landing reads of an open PR (lib/facts.sh train_lapse, critical_of, pr_owner, pr_wait, pr_not_here), the run ledger reads (lib/facts.sh pass_store: runs_all, branch_runs, gate_ci, open_pr_ci), the agent browsers' reap, the shepherd ledger and labels (lib/state.sh ledger_store), the fact reads that call nothing back (lib/facts.sh: the asks, heavy,
 # restored and parked panes, store_tops), the bucket classifier (lib/facts.sh session_bucket), the gate, wait, wake and handoff reads (lib/facts.sh live_wait and the wrappers below it) and the views over the state document (lib/state.sh explain, close_view, list_view, worker_view, close_self_held). The front serves it natively and never checks
 # skew; its failure is the caller's (the unbuilt front: cargo build --release --locked --manifest-path
 # .local/src/fleet/Cargo.toml). The pass cache dirs and the settings are shell variables, so each call carries them as flags.
@@ -100,8 +98,6 @@ EDIT_TOOLS_RE="$(edit_tools_re)"
 # with an effort's first two letters. canary_open (src/sessions/bucket.rs, the fleet crate) tests it, for the bucket's wording and the item's
 # `canary` in the state doc (collect_item), which the shepherd's takeover reads.
 CANARY_SLUG_RE='^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$'
-# LAND_STEP_JQ: lands_pr, a queued land step that owns an open PR's landing (.local/lib/land-step.jq), for pr_owner.
-LAND_STEP_JQ="$(grep -v '^#' "$SESSIONS_BIN/../lib/land-step.jq")" || exit 1
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/plan-phases.sh"
 # shellcheck source=/dev/null
@@ -213,7 +209,7 @@ done
 : "${FLEET_TRAIN_BRANCH=train/}"
 # Directory where train.py land records its lander's pid, driver-<sha1 of the clone's origin URL, 10 chars>-<train
 # number> (unity-core-playground train.py drive, under gate-line.py's CACHE_DIR). A train wait is the session's only
-# while something lands the train (train_landing): its own gate, the train's own CI, or that live lander. Train #3222
+# while something lands the train (src/sessions/landing.rs train_lapse): its own gate, the train's own CI, or that live lander. Train #3222
 # sat green with no lander 02:21Z-04:47Z on 2026-11-24 while every member's gate-and-land had exited, and agent-8
 # (#3214) read WORKING idle 120m (ar-5089).
 : "${FLEET_TRAIN_DRIVERS:=${GATE_LINE_CACHE:-$HOME/.cache/gate-line}}"
@@ -268,7 +264,7 @@ ASK_ROOT="$(ask_root)" || exit 2
 # there (a lesson, a plan, its wind-down note) is never unlanded work. Counting it held finished
 # sessions STALLED and kept them on the pace target (2026-11-19).
 AGENT_STORE="$(store_root)"
-PLANS_STORE="$(store_dir plans)" || exit 2   # canonical_plan: the home of every plan a session copy points at
+PLANS_STORE="$(store_dir plans)" || exit 2   # row_plan: the home of every plan a session copy points at
 # The notes vault is the second store-sync store (`store-sync --store notes`), landed the same way.
 NOTES_STORE="$(notes_root)"
 # The kind registry fleet-dispatch routes by: a kind whose `exit` is doc+ask finishes on a doc and an

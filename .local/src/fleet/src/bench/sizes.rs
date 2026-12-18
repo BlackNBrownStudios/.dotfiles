@@ -12,7 +12,7 @@
 //! provisional on that order. Each prints what the jq it replaced printed, byte for byte.
 
 use super::kpi::{dash, round_to, string};
-use super::live::epoch;
+use crate::clock::epoch;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};

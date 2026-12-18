@@ -4,14 +4,25 @@
 //! main cache (`$MAIN_CACHE`) for a TTL. The file names are the bash libs' own (`slug_`, `canon_`,
 //! `base_`, `fetched_` and the `.lock` of a fill), so a pass cache a bash step started is read here.
 
-use agent_core::forge::remote::{forge_remote, state_dir, Hosts};
+use agent_core::forge::remote::{self, forge_remote, state_dir, Hosts};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-fn git_ok(dir: &str, args: &[&str]) -> bool {
+/// `git -C dir <args>` succeeded, its output dropped.
+pub(super) fn git_ok(dir: &str, args: &[&str]) -> bool {
+    git_ok_env(dir, args, &[])
+}
+
+/// The env that reads a commit a blob:none clone lacks as absent (see `git_ok_env`).
+pub(super) const NO_LAZY_FETCH: &[(&str, &str)] = &[("GIT_NO_LAZY_FETCH", "1")];
+
+/// `git_ok` with `env` set: `GIT_NO_LAZY_FETCH=1` reads a commit a blob:none clone lacks as
+/// absent instead of lazy-fetching a pack (ar-8487).
+pub(super) fn git_ok_env(dir: &str, args: &[&str], env: &[(&str, &str)]) -> bool {
     crate::status(
         Command::new("git")
+            .envs(env.iter().copied())
             .arg("-C")
             .arg(dir)
             .args(args)
@@ -27,13 +38,13 @@ fn keyed(cache: &str, prefix: &str, dir: &str) -> Option<PathBuf> {
     (!cache.is_empty()).then(|| Path::new(cache).join(format!("{prefix}{}", dir.replace('/', "%"))))
 }
 
-fn nonempty(p: &Path) -> bool {
+pub(super) fn nonempty(p: &Path) -> bool {
     std::fs::metadata(p).is_ok_and(|m| m.len() > 0)
 }
 
 /// `body` lands at `file` whole or not at all: written beside it, then renamed. A failed write
 /// leaves no file, so the next call asks again.
-fn land(file: &Path, body: &str) {
+pub(super) fn land(file: &Path, body: &str) {
     let tmp = file.with_file_name(format!(
         "{}.{}",
         file.file_name().unwrap_or_default().to_string_lossy(),
@@ -73,6 +84,17 @@ pub fn pass_fill(file: &Path, fill: impl FnOnce() -> String) -> String {
 }
 
 /// The origin URL of `dir` as a file-name-safe key: each byte outside `[A-Za-z0-9]` is one `_`. One
+/// `owner/repo` of `dir`'s origin, empty for no dir or no origin (origin-repo.sh's origin_repo).
+pub fn origin_repo(dir: &str) -> String {
+    if dir.is_empty() {
+        return String::new();
+    }
+    match remote::git(dir, &["remote", "get-url", "origin"]) {
+        Some(url) if !url.is_empty() => remote::url_repo(&url),
+        _ => String::new(),
+    }
+}
+
 /// answer per directory per pass (`cache`), because a pass asks 700 times. None for no origin.
 pub fn repo_slug(dir: &str, cache: &str) -> Option<String> {
     let f = keyed(cache, "slug_", dir);
@@ -134,7 +156,7 @@ pub struct Base<'a> {
     pub merge_proof_lib: &'a str,
 }
 
-fn age_secs(p: &Path) -> Option<u64> {
+pub(super) fn age_secs(p: &Path) -> Option<u64> {
     std::fs::metadata(p)
         .ok()?
         .modified()
@@ -225,7 +247,7 @@ fn default_base_fill(dir: &str, rem: &str, key: &Path, lib: &str) -> String {
 /// `merge_proof_branch` of the shared bash lib `lib` for `dir` on remote `rem`: the HEAD symref of
 /// the remote, else its develop, main or master. A bridge until that lib is ported; the rule stays
 /// in the one place every bash tool reads it from.
-fn merge_proof_branch(lib: &str, rem: &str, dir: &str) -> String {
+pub(super) fn merge_proof_branch(lib: &str, rem: &str, dir: &str) -> String {
     crate::output(
         Command::new("bash")
             .args([
@@ -246,6 +268,22 @@ fn merge_proof_branch(lib: &str, rem: &str, dir: &str) -> String {
             .to_string()
     })
     .unwrap_or_default()
+}
+
+/// `dir`'s origin may be a GitHub repo (origin-repo.sh origin_on_github): its host is one
+/// `host_is_github` names. False for any other host, or no origin.
+pub fn origin_on_github(dir: &str) -> bool {
+    remote::git(dir, &["remote", "get-url", "origin"])
+        .filter(|u| !u.is_empty())
+        .is_some_and(|u| remote::host_is_github(&remote::url_host(&u)))
+}
+
+/// `fetch_once` for the facts a tick reads: only with `FLEET_FETCH=1` (tick sets it), so a
+/// hand-run `fleet-sessions` never reaches the network. The one home of that gate.
+pub fn tick_fetch(dir: &str, cache: &str) {
+    if std::env::var("FLEET_FETCH").as_deref() == Ok("1") {
+        fetch_once(dir, cache);
+    }
 }
 
 /// One fetch of `dir`'s canonical remote per pass (`fetched_<slug>` marks it), so behind and
