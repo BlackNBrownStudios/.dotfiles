@@ -1374,3 +1374,52 @@ fn a_window_reads_its_build_off_its_cut_row() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// A blocker ranks at the most urgent open row waiting on it (ar-10390 P1): the open feed and the
+// id lookup agent-queue's order reads (row_prios) print the same lifted priority and rank.
+#[test]
+fn a_blocker_prints_the_priority_of_the_rows_waiting_on_it() {
+    let dir = sheet(
+        "lift",
+        "# demo\nVersion: v0.5.5\n\n## Tasks\n- [ ] fix(a): human row <!-- id:dm-9 -->\n",
+    );
+    write_agent_sheet(
+        &dir,
+        "- [/] feat(a): head #size/m #normal #c1209 <!-- id:dm-1 -->\n\
+             - [ ] feat(a): next #normal #after/dm-1 #c1209 <!-- id:dm-2 -->\n\
+             - [ ] feat(a): third #high #after/dm-2 #c1209 <!-- id:dm-3 -->\n\
+             - [ ] feat(b): plain #normal #c1209 <!-- id:dm-4 -->\n\
+             - [x] feat(c): closed #urgent #after/dm-4 <!-- id:dm-5 -->\n",
+    );
+    let today = Local::now().date_naive();
+    let (_, rows) = feed_for_dir("bnb", "demo", &dir, today);
+    let of = |rows: &[FeedRow], id: &str| {
+        rows.iter()
+            .find(|r| r.id.as_deref() == Some(id))
+            .map(|r| (r.priority, r.lifted_by.clone(), r.rank))
+            .unwrap()
+    };
+    let (p, by, head) = of(&rows, "dm-1");
+    assert_eq!((p, by.as_deref()), ("high", Some("dm-2")));
+    let (_, _, third) = of(&rows, "dm-3");
+    assert_eq!(
+        head / 1_000_000,
+        third / 1_000_000,
+        "it ranks with the high rows"
+    );
+    let ids: Vec<String> = ["dm-1", "dm-4"].map(String::from).to_vec();
+    let by_id = rows_by_id("bnb", "demo", &dir, today, &ids);
+    assert_eq!(
+        of(&by_id, "dm-1"),
+        of(&rows, "dm-1"),
+        "the id lookup agrees"
+    );
+    // NEGATIVE CONTROLS: a row nothing open waits on keeps its own tag (a closed row waiting on
+    // it holds nothing), and the row's own line is never rewritten.
+    assert_eq!(of(&rows, "dm-4").0, "normal");
+    assert_eq!(of(&rows, "dm-4").1, None);
+    assert_eq!(of(&by_id, "dm-4").0, "normal");
+    let sheet_text = std::fs::read_to_string(dir.join("README.md")).unwrap();
+    assert!(sheet_text.contains("head #size/m #normal"), "{sheet_text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

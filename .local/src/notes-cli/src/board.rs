@@ -504,7 +504,8 @@ struct FeedRow {
     version: Option<String>,
     state: &'static str,
     /// The row's tag as its word; an epic's is its most urgent open row's, or `empty` with none
-    /// ([`epic_ranked`]).
+    /// ([`epic_ranked`]); an open row a more urgent open row waits on through `#after/` takes
+    /// that row's ([`lifted`], `lifted_by`).
     priority: &'static str,
     /// `#tier/N`: how hard the row is, which `fleet-dispatch` matches against a worker's max.
     tier: Option<u8>,
@@ -569,6 +570,9 @@ struct FeedRow {
     /// The slug of the row's `#why/<slug>`: why it has its priority, one of
     /// `priority-reasons.tsv`. None for a row with no reason.
     prio_why: Option<String>,
+    /// The id of the open row whose priority `priority` and `rank` carry, as it waits on this one
+    /// through `#after/` ([`crate::rank::Lifts`]); `None` when the row ranks by its own tag.
+    lifted_by: Option<String>,
     /// The sheet section the sweep lays the row out in: `epics`, `now`, `next`, `board` (an
     /// agent-board row inside the budget), `backlog`, or `done` for a closed row
     /// ([`project_sweep::section_of`]). `None` on a Focus row, which no sheet section
@@ -1047,6 +1051,7 @@ fn feed_row(
         automation: true,
         untriaged: md::task_priority(line).is_none(),
         prio_why: crate::reasons::slug_of(line),
+        lifted_by: None,
         section: o.sheet_row.then(|| sheet_section(line)),
         rank: rank.key(),
         fault: rank.fault == 0,
@@ -1084,6 +1089,26 @@ fn epic_ranked(
     rank.prio = prio.unwrap_or(md::PRIORITIES.len() - 1) as u8;
     row.rank = rank.key();
     row.fault = rank.fault == 0;
+    row
+}
+
+/// `row` ranked at its [`crate::rank::Lift`] when a more urgent open row of its sheet waits on it
+/// (`lifts`), as [`epic_ranked`] ranks an epic: its priority and rank only, never its tag.
+fn lifted(
+    mut row: FeedRow,
+    line: &str,
+    lifts: &crate::rank::Lifts,
+    today: chrono::NaiveDate,
+    aim: Option<&crate::rank::Aim>,
+) -> FeedRow {
+    let Some(l) = row.id.as_deref().and_then(|id| lifts.get(id)) else {
+        return row;
+    };
+    row.priority = md::PRIORITIES[usize::from(l.prio)].0;
+    row.lifted_by = Some(l.by.clone());
+    let mut rank = crate::rank::aimed(line, today, aim);
+    rank.prio = l.prio;
+    row.rank = rank.key();
     row
 }
 
@@ -1130,6 +1155,7 @@ fn open_rows_for_dir(
             sheet_row: true,
             aim: aim.as_ref(),
         };
+        let lifts = crate::rank::Lifts::of(w.rows.iter().map(|r| r.text.as_str()));
         for r in w.rows {
             if epics_only && !is_epic(&r.text) {
                 continue;
@@ -1137,7 +1163,7 @@ fn open_rows_for_dir(
             let o = o.owned(&r.text);
             let row = feed_row(&o, (r.line, &r.text), r.details, today);
             if row.r#type.as_deref() != Some("epic") {
-                out.rows.push(row);
+                out.rows.push(lifted(row, &r.text, &lifts, today, o.aim));
                 continue;
             }
             let tree = tree

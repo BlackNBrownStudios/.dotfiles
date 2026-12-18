@@ -49,15 +49,26 @@ pub(super) fn rows_by_id(
     let sheet = Lane::Human;
     if let Some((path, content, cur)) = read_sheet(dir) {
         let lines: Vec<&str> = content.lines().collect();
-        let open = crate::sheet::open_rows(&content)
+        let all_open = crate::sheet::open_rows(&content);
+        // Over every open row of the sheet, as the open feed ranks it: the rows waiting on a
+        // wanted row are rarely wanted themselves.
+        let lifts = crate::rank::Lifts::of(all_open.iter().map(|(_, l)| *l));
+        let open: Vec<_> = all_open
             .into_iter()
             .filter(|(_, l)| wanted(l))
-            .map(|(n, l)| (n, l, md::brief_details(&lines, n - 1)));
+            .map(|(n, l)| (n, l, md::brief_details(&lines, n - 1)))
+            .collect();
+        for row in open {
+            let v = crate::projects::version_or_default(crate::sheet::version_of(row.1, cur));
+            let line = row.1;
+            let fed = feed((profile, project, sheet, &v, &path), row);
+            out.push(lifted(fed, line, &lifts, today, None));
+        }
         let done = project_tasks::done_rows(&content)
             .into_iter()
             .filter(|r| wanted(lines[r.start]))
             .map(|r| (r.start + 1, lines[r.start], block(&lines, &r)));
-        for row in open.chain(done).collect::<Vec<_>>() {
+        for row in done.collect::<Vec<_>>() {
             let v = crate::projects::version_or_default(crate::sheet::version_of(row.1, cur));
             out.push(feed((profile, project, sheet, &v, &path), row));
         }
