@@ -105,7 +105,8 @@ fn the_queue_tab_leads_with_the_line_and_its_keys_walk_it() {
         Ok(agent_core::stages::fixture()),
         &Default::default(),
     ))));
-    // The six states on one row, the links on theirs, the head's entry (dispatch) open.
+    // The six states on one row, the links on theirs. An amber verdict line heads nothing
+    // (ar-10157): it is said under the links, and the first state opens.
     let top = |a: &mut App| {
         a.page_lines(180)
             .iter()
@@ -116,14 +117,25 @@ fn the_queue_tab_leads_with_the_line_and_its_keys_walk_it() {
     let has = |t: &[String], s: &str| t.iter().any(|l| l.contains(s));
     let t = top(&mut a);
     assert!(t[0].starts_with("FLOW  reading"), "{t:?}");
-    assert!(t[1].starts_with("Bottleneck: dispatch, "), "{t:?}");
     assert!(
-        has(&t, "inbox -> agent backlog -> up next -> running"),
+        t[1].starts_with("INBOX -> agent backlog -> up next -> running"),
         "{t:?}"
     );
+    assert!(!has(&t, "Bottleneck"), "{t:?}");
+    // `]` walks entry by entry: intake, agent backlog (with dispatch's line), promote, up next.
+    for _ in 0..2 {
+        press(&mut a, KeyCode::Char(']'));
+    }
+    let t = top(&mut a);
+    assert!(has(&t, "-> AGENT BACKLOG ->"), "{t:?}");
+    assert!(has(&t, "dispatch: Dispatch paused 2h00m"), "{t:?}");
+    for _ in 0..3 {
+        press(&mut a, KeyCode::Char(']'));
+    }
     assert!(
-        has(&t, "links 24h  intake -  promote -  DISPATCH -"),
-        "{t:?}"
+        has(&top(&mut a), "links 24h  intake -  promote -  DISPATCH -"),
+        "{:?}",
+        top(&mut a)
     );
     a.handle(Msg::Pipeline(Ok(None)));
     assert!(has(&top(&mut a), "no snapshot"), "{:?}", top(&mut a));
