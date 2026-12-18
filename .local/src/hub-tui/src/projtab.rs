@@ -436,7 +436,7 @@ impl ProjView {
             if innertabs::named(innertabs::of("projects"), first) == Some(ALL) {
                 self.set_top(tv, ALL);
                 // A row's link opens on the default chip, which lists the row an `id:=` term names
-                // (hub-core `Row::PIN`); any other search spans every lane, as `Kind::Children`'s
+                // (hub-core `Row::PIN`); any other search spans every owner, as `Kind::Children`'s
                 // `&s=all` does on the web.
                 tv.table.view.state = if q.contains("id:=") {
                     String::new()

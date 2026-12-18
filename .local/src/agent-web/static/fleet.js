@@ -126,14 +126,14 @@ function dispatchTiles(d) {
 // A runner page list's first `cap` rows, or all of them when cap is null (its "+N more" was pressed).
 const firstRows = (list, cap) => (cap == null ? list : list.slice(0, cap));
 
-const DISPATCH_COLS = { when: ["when", "n"], project: ["project"], lane: ["lane"], row: ["row"], verdict: ["verdict"], tier: ["tier", "n"], defined: ["defined"], reason: ["reason"] };
+const DISPATCH_COLS = { when: ["when", "n"], project: ["project"], owner: ["owner"], row: ["row"], verdict: ["verdict"], tier: ["tier", "n"], defined: ["defined"], reason: ["reason"] };
 
 // The dispatch judge's verdicts the server kept (Dispatch::view), newest first. Log's tblTab draws
 // the pager under it; the runner page's first few end in a link to Log, and their head is fixed
 // (`fixed`): it has no view to change there.
 function dispatchList(d, fixed = false) {
   const t = d.table;
-  const rows = d.recent.map((v) => `<tr><td class="n">${when(v.ts)}</td><td>${esc(v.project)}</td><td>${esc(v.lane || "-")}</td><td>${cut(v.key)}</td>` +
+  const rows = d.recent.map((v) => `<tr><td class="n">${when(v.ts)}</td><td>${esc(v.project)}</td><td>${esc(v.owner || "-")}</td><td>${cut(v.key)}</td>` +
     `<td><span class="chip sm" style="--c:${verdictColor(v.verdict)}">${esc(v.verdict)}</span></td><td class="n">${v.tier ?? "-"}</td>` +
     `<td>${v.clear == null ? "-" : v.clear ? "yes" : "no"}</td><td class="wrap muted">${clamp2(esc(v.reason.text), shownFull(v.reason))}</td></tr>`).join("");
   return rows ? tblPanel(tblHead(t, DISPATCH_COLS, fixed), rows, "", { data: { list: "dispatch" } })

@@ -1047,7 +1047,7 @@ enum PtaskCmd {
         json: bool,
     },
     /// The open rows closest to a text, best first (TSV `id<TAB>percent<TAB>text`, with
-    /// `--epic` `id<TAB>percent<TAB>lane<TAB>text`), by the scoring a near-duplicate is refused
+    /// `--epic` `id<TAB>percent<TAB>owner<TAB>text`), by the scoring a near-duplicate is refused
     /// by. Reads only. The triager's shortlist of the rows a line may repeat
     Similar(project_tasks::SimilarArgs),
     /// Take the first inbox line matching the query off `## Inbox` and onto the board as

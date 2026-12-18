@@ -56,7 +56,7 @@ async function reach(path, opts) {
 // cards: each verb's kinds with their labels, what an empty field is told, and the row a write names.
 const CLOSE_HOW = { done: [["proof", "proof"], ["unverified", "unverified, because"]], drop: [["why", "why"], ["dup", "duplicate of id"]] };
 const CLOSE_NEED = { proof: "Give the proof (pr:N or a URL).", unverified: "Say why it is unverified.", why: "Say why it is dropped.", dup: "Give the id of the row it duplicates." };
-const rowTarget = (r) => ({ profile: r.profile, project: r.project, lane: r.lane, raw: r.raw });
+const rowTarget = (r) => ({ profile: r.profile, project: r.project, owner: r.owner, raw: r.raw });
 
 // Whether the shown tab has drawn: #main carries data-drawn="<tab>" once the stream is open (its
 // reads, the sessions and asks, have started) and every path read since the tab was shown has

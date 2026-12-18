@@ -43,11 +43,11 @@ NOTES
   # ucp-1 is open with no note, ucp-2 open and already noted for 11-24, ucp-3 on no sheet
   cat > "$SANDBOX/board.json" <<'JSON'
 {"rows":[
- {"id":"ucp-1","profile":"bnb","project":"unity-core-playground","lane":"agent","details":["Fix it."],
+ {"id":"ucp-1","profile":"bnb","project":"unity-core-playground","owner":"agent","details":["Fix it."],
   "raw":"- [ ] fix(tests): BossPlayTests fails #of/ucp-9 <!-- id:ucp-1 -->"},
- {"id":"ucp-2","profile":"bnb","project":"unity-core-playground","lane":"agent",
+ {"id":"ucp-2","profile":"bnb","project":"unity-core-playground","owner":"agent",
   "details":["quarantine ends 2026-11-24: 2 entries of this row stop"],"raw":"- [ ] fix(tests): two <!-- id:ucp-2 -->"},
- {"id":"ucp-10","profile":"bnb","project":"unity-core-playground","lane":"agent","details":[],
+ {"id":"ucp-10","profile":"bnb","project":"unity-core-playground","owner":"agent","details":[],
   "raw":"- [ ] fix(tests): child #of/ucp-1 <!-- id:ucp-10 -->"}]}
 JSON
 }
@@ -116,15 +116,15 @@ soon() { printf '%s\n' "$@" > "$SANDBOX/soon.tsv"; }
   # ucp-60 was dropped to the sheet as ucp-61; ucp-62 closed into ucp-63, which went to the sheet as
   # ucp-64; ucp-65 was dropped and its sheet copy is closed, so no open row owns it
   jq '.rows += [
-    {id:"ucp-60",state:"done",dup:null,lane:"agent",project:"unity-core-playground",details:[],raw:"- [x] a <!-- id:ucp-60 dropped: sent -->"},
-    {id:"ucp-61",state:"open",lane:"human",profile:"bnb",project:"unity-core-playground",details:[],
+    {id:"ucp-60",state:"done",dup:null,owner:"agent",project:"unity-core-playground",details:[],raw:"- [x] a <!-- id:ucp-60 dropped: sent -->"},
+    {id:"ucp-61",state:"open",owner:"human",profile:"bnb",project:"unity-core-playground",details:[],
      raw:"- [ ] fix(tests): a (agent row ucp-60) <!-- id:ucp-61 -->"},
-    {id:"ucp-62",state:"done",dup:"ucp-63",lane:"agent",details:[],raw:"- [x] b <!-- id:ucp-62 dup:ucp-63 -->"},
-    {id:"ucp-63",state:"done",dup:null,lane:"agent",project:"unity-core-playground",details:[],raw:"- [x] c <!-- id:ucp-63 dropped: sent -->"},
-    {id:"ucp-64",state:"open",lane:"human",profile:"bnb",project:"unity-core-playground",details:[],
+    {id:"ucp-62",state:"done",dup:"ucp-63",owner:"agent",details:[],raw:"- [x] b <!-- id:ucp-62 dup:ucp-63 -->"},
+    {id:"ucp-63",state:"done",dup:null,owner:"agent",project:"unity-core-playground",details:[],raw:"- [x] c <!-- id:ucp-63 dropped: sent -->"},
+    {id:"ucp-64",state:"open",owner:"human",profile:"bnb",project:"unity-core-playground",details:[],
      raw:"- [ ] fix(tests): c (agent row ucp-63) <!-- id:ucp-64 -->"},
-    {id:"ucp-65",state:"done",dup:null,lane:"agent",project:"unity-core-playground",details:[],raw:"- [x] d <!-- id:ucp-65 dropped: sent -->"},
-    {id:"ucp-66",state:"done",lane:"human",details:[],raw:"- [x] d (agent row ucp-65) <!-- id:ucp-66 -->"}]' \
+    {id:"ucp-65",state:"done",dup:null,owner:"agent",project:"unity-core-playground",details:[],raw:"- [x] d <!-- id:ucp-65 dropped: sent -->"},
+    {id:"ucp-66",state:"done",owner:"human",details:[],raw:"- [x] d (agent row ucp-65) <!-- id:ucp-66 -->"}]' \
     "$SANDBOX/board.json" > "$SANDBOX/b" && mv "$SANDBOX/b" "$SANDBOX/board.json"
   soon $'Org/play\tucp-60\t2\t2026-11-24\t3' $'Org/play\tucp-62\t1\t2026-11-24\t3' $'Org/play\tucp-65\t1\t2026-11-24\t3'
   run "$REPO_ROOT/.local/bin/quarantine-expiry"
@@ -143,17 +143,17 @@ soon() { printf '%s\n' "$@" > "$SANDBOX/soon.tsv"; }
   # is closed, and the open ucp-1 in its later ask: stamp is no target; ucp-85's reason only cites the
   # open ucp-82 and is no move, so its sheet copy ucp-86 owns it
   jq '.rows += [
-    {id:"ucp-80",state:"done",dup:null,lane:"human",project:"unity-core-playground",details:[],
+    {id:"ucp-80",state:"done",dup:null,owner:"human",project:"unity-core-playground",details:[],
      marker:"id:ucp-80 dropped: moved: agent rows ucp-81, ucp-82",raw:"- [x] a <!-- id:ucp-80 dropped: moved: agent rows ucp-81, ucp-82 -->"},
-    {id:"ucp-81",state:"done",dup:null,lane:"agent",details:[],marker:"id:ucp-81 done:2026-11-30",raw:"- [x] b <!-- id:ucp-81 done:2026-11-30 -->"},
-    {id:"ucp-82",state:"open",lane:"agent",profile:"bnb",project:"unity-core-playground",details:[],
+    {id:"ucp-81",state:"done",dup:null,owner:"agent",details:[],marker:"id:ucp-81 done:2026-11-30",raw:"- [x] b <!-- id:ucp-81 done:2026-11-30 -->"},
+    {id:"ucp-82",state:"open",owner:"agent",profile:"bnb",project:"unity-core-playground",details:[],
      raw:"- [ ] fix(tests): c <!-- id:ucp-82 -->"},
-    {id:"ucp-83",state:"done",dup:null,lane:"human",project:"unity-core-playground",details:[],
+    {id:"ucp-83",state:"done",dup:null,owner:"human",project:"unity-core-playground",details:[],
      marker:"id:ucp-83 dropped: moved: agent rows ucp-84 ask:ucp-1",raw:"- [x] d <!-- id:ucp-83 dropped: moved: agent rows ucp-84 ask:ucp-1 -->"},
-    {id:"ucp-84",state:"done",dup:null,lane:"agent",details:[],marker:"id:ucp-84 done:2026-11-30",raw:"- [x] e <!-- id:ucp-84 done:2026-11-30 -->"},
-    {id:"ucp-85",state:"done",dup:null,lane:"agent",project:"unity-core-playground",details:[],
+    {id:"ucp-84",state:"done",dup:null,owner:"agent",details:[],marker:"id:ucp-84 done:2026-11-30",raw:"- [x] e <!-- id:ucp-84 done:2026-11-30 -->"},
+    {id:"ucp-85",state:"done",dup:null,owner:"agent",project:"unity-core-playground",details:[],
      marker:"id:ucp-85 dropped: stale, see ucp-82",raw:"- [x] f <!-- id:ucp-85 dropped: stale, see ucp-82 -->"},
-    {id:"ucp-86",state:"open",lane:"human",profile:"bnb",project:"unity-core-playground",details:[],
+    {id:"ucp-86",state:"open",owner:"human",profile:"bnb",project:"unity-core-playground",details:[],
      raw:"- [ ] fix(tests): f (agent row ucp-85) <!-- id:ucp-86 -->"}]' \
     "$SANDBOX/board.json" > "$SANDBOX/b" && mv "$SANDBOX/b" "$SANDBOX/board.json"
   soon $'Org/play\tucp-80\t2\t2026-12-02\t2' $'Org/play\tucp-83\t1\t2026-12-02\t2' $'Org/play\tucp-85\t1\t2026-12-02\t2'
@@ -177,8 +177,8 @@ soon() { printf '%s\n' "$@" > "$SANDBOX/soon.tsv"; }
 @test "a moved owner's link is read only on its own project's sheet, and a board that will not read is unreadable" {
   # ucp-70 was dropped; the only row naming it sits on another project's sheet
   jq '.rows += [
-    {id:"ucp-70",state:"done",dup:null,lane:"agent",project:"unity-core-playground",details:[],raw:"- [x] a <!-- id:ucp-70 dropped: sent -->"},
-    {id:"apo-1",state:"open",lane:"human",profile:"bnb",project:"other",details:[],raw:"- [ ] quotes (agent row ucp-70) <!-- id:apo-1 -->"}]' \
+    {id:"ucp-70",state:"done",dup:null,owner:"agent",project:"unity-core-playground",details:[],raw:"- [x] a <!-- id:ucp-70 dropped: sent -->"},
+    {id:"apo-1",state:"open",owner:"human",profile:"bnb",project:"other",details:[],raw:"- [ ] quotes (agent row ucp-70) <!-- id:apo-1 -->"}]' \
     "$SANDBOX/board.json" > "$SANDBOX/b" && mv "$SANDBOX/b" "$SANDBOX/board.json"
   soon $'Org/play\tucp-70\t1\t2026-11-24\t3'
   run "$REPO_ROOT/.local/bin/quarantine-expiry" --dry-run
@@ -207,7 +207,7 @@ soon() { printf '%s\n' "$@" > "$SANDBOX/soon.tsv"; }
 }
 
 @test "an owner row aimed at a later version is noted like an open-version one" {
-  jq '.rows += [{id:"ucp-60",profile:"bnb",project:"unity-core-playground",lane:"agent",state:"open",version:"v0.5.6",
+  jq '.rows += [{id:"ucp-60",profile:"bnb",project:"unity-core-playground",owner:"agent",state:"open",version:"v0.5.6",
     details:[],raw:"- [ ] fix(tests): later #v0.5.6 <!-- id:ucp-60 -->"}]' "$SANDBOX/board.json" > "$SANDBOX/b" \
     && mv "$SANDBOX/b" "$SANDBOX/board.json"
   soon $'Org/play\tucp-60\t1\t2026-11-24\t3'

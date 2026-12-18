@@ -15,7 +15,7 @@ setup() {
   chmod +x "$SANDBOX/bin/model-stub"
   export MODEL_OUT="$SANDBOX/model.out"
   # An Inbox line left for the planner (waiting_lines), not a board row: it has no id yet.
-  ROW='{"from":"scratch","project":"scratch","lane":"agent","text":"a brand kit for the studio","raw":"- [ ] a brand kit for the studio","details":[],"hold":false,"requested":false}'
+  ROW='{"from":"scratch","project":"scratch","owner":"agent","text":"a brand kit for the studio","raw":"- [ ] a brand kit for the studio","details":[],"hold":false,"requested":false}'
   BOARD='{"rows":[]}'
 }
 
@@ -77,7 +77,7 @@ plan() {
 @test "a fleet-bench keyed red keeps its own title, key first, so the next red of its runner finds the row (ar-9308)" {
   # 2026-12-12: the model retitled three playground-train reds, so board_upsert's key prefix found no
   # row and each red filed a twin (ar-9290, ar-9301, ar-9306).
-  ROW='{"from":"scratch","project":"scratch","lane":"agent","text":"#agent #from/fleet-bench fix(runner): playground-train is FAILED: 2026-12-12 why: conduct exit 1 #size/s #high #why/runtime-fault","raw":"- [ ] red","details":[],"hold":false,"requested":false}'
+  ROW='{"from":"scratch","project":"scratch","owner":"agent","text":"#agent #from/fleet-bench fix(runner): playground-train is FAILED: 2026-12-12 why: conduct exit 1 #size/s #high #why/runtime-fault","raw":"- [ ] red","details":[],"hold":false,"requested":false}'
   plan '{"row": "fix(train): the shape gate stops on #3835", "goal": "g", "approach": ["a"], "checks": ["c"], "size": "m", "split": []}'
   assert_output --partial '-> --as fix\(runner\):\ playground-train\ is\ FAILED:\ 2026-12-12\ why:\ conduct\ exit\ 1\ #high\ #why/runtime-fault\ #agent\ #from/fleet-bench\ #size/m '
   refute_output --partial 'shape gate'
@@ -90,14 +90,14 @@ plan() {
 @test "a keyed red over 150 characters keeps its trailing #why/ whole and its leading priority (ar-9308 review)" {
   local why; why="$(printf 'the reason %.0s' {1..12})"
   ROW="$(jq -cn --arg t "#urgent #from/fleet-bench fix(runner): playground-train is FAILED: 2026-12-12 why: $why#size/s #why/runtime-fault" \
-    '{from: "scratch", project: "scratch", lane: "agent", text: $t, raw: "- [ ] red", details: [], hold: false, requested: false}')"
+    '{from: "scratch", project: "scratch", owner: "agent", text: $t, raw: "- [ ] red", details: [], hold: false, requested: false}')"
   plan '{"goal": "g", "approach": ["a"], "checks": ["c"], "size": "s", "split": []}'
   assert_output --partial 'the\ reason\ #why/runtime-fault\ #urgent\ #from/fleet-bench\ #size/s '
   refute_output --partial 'REFUSED'
 }
 
 @test "negative control: a line with no key takes the model's row" {
-  ROW='{"from":"scratch","project":"scratch","lane":"agent","text":"#agent fix(runner): the train is slow","raw":"- [ ] slow","details":[],"hold":false,"requested":false}'
+  ROW='{"from":"scratch","project":"scratch","owner":"agent","text":"#agent fix(runner): the train is slow","raw":"- [ ] slow","details":[],"hold":false,"requested":false}'
   plan '{"row": "fix(train): cache the shape gate", "goal": "g", "approach": ["a"], "checks": ["c"], "size": "m", "split": []}'
   assert_output --partial '-> --as fix\(train\):\ cache\ the\ shape\ gate\ #size/m '
 }

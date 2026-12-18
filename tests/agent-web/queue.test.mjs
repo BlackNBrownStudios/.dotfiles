@@ -312,7 +312,7 @@ test("Flow is said once: the rail's head is a line over it in its tone, and a ra
 
 // hub_core::tasks::Row's COLUMNS, in its order. The server sends them all; the page draws the
 // ones its state labels (queue.js Q_COLS, CAND_COLS; triage.js TRI_COLS), in this order.
-const QCOLS = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "lane", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck", "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished"];
+const QCOLS = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows", "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck", "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished"];
 const col = (key, sort = null, next = [key, "desc"]) => ({ key, sort, next_sort: next[0], next_dir: next[1] });
 // The shape hub_core::table::Summary serializes to for the one table: no chips (the rail picks the
 // state), the two facets, every column.
@@ -670,7 +670,7 @@ test("a link to a finished item opens it alone over the table, and keeps the URL
 // (`order`, `start`, `why`, `blocked`), with its pager.
 // The backlog's row 1 by its address (queue.js qCandId), as its verbs name it; and as a pattern.
 const K2 = "home:agent:trader:- [ ] cand 2 #id/ar-2", K2RE = K2.replace(/[[\]]/g, "\\$&");
-const cand = (n, o = {}) => ({ key: `ar-${n}`, stage: "backlog", order: n, id: `ar-${n}`, title: { role: "title", text: `cand ${n}` }, project: "p", profile: "home", lane: "agent", raw: `- [ ] cand ${n} #id/ar-${n}`, why: sh("note", "focus"), start: "auto", held: false, priority: "normal", blocked: [], ...o });
+const cand = (n, o = {}) => ({ key: `ar-${n}`, stage: "backlog", order: n, id: `ar-${n}`, title: { role: "title", text: `cand ${n}` }, project: "p", profile: "home", owner: "agent", raw: `- [ ] cand ${n} #id/ar-${n}`, why: sh("note", "focus"), start: "auto", held: false, priority: "normal", blocked: [], ...o });
 const cands = (o = {}) => ({
   stage: "backlog",
   rows: [cand(1), cand(2, { project: "trader", priority: "urgent", blocked: [sh("note", "no worker covers trader"), sh("note", "judge: skip, too big")] })],
@@ -780,7 +780,7 @@ test("a board verb posts for the row its board address names, when another row s
   run("qfl.node = 'backlog'");
   posted = []; asked = [];
   reply = (url) => (url.startsWith("/api/board") ? { out: "ok" } : url.startsWith("/api/tasks/backlog") ? cands() : data);
-  const where = { profile: "home", project: "trader", lane: "agent", raw: "- [ ] cand 2 #id/ar-2" };
+  const where = { profile: "home", project: "trader", owner: "agent", raw: "- [ ] cand 2 #id/ar-2" };
   const body = (p) => JSON.parse(p.slice(p.indexOf(" ") + 1));
   try {
     // Negative control: two rows can share a rank and an id (one board's row on two sheets), so
@@ -831,7 +831,7 @@ test("a priority picked on a candidate shows at once, holds over re-reads from b
       assert.equal(shown().priority, to, `${from} -> ${to} shows in the click`);
       await settle(); await settle();
       const sent = JSON.parse(posted.at(-1).slice(posted.at(-1).indexOf(" ") + 1));
-      assert.deepEqual(sent, { verb: "priority", priority: to, profile: "home", project: "trader", lane: "agent", raw: raw(from) }, "sent for the row as the last write left it");
+      assert.deepEqual(sent, { verb: "priority", priority: to, profile: "home", project: "trader", owner: "agent", raw: raw(from) }, "sent for the row as the last write left it");
       assert.ok(asked.filter((u) => u.startsWith("/api/tasks/backlog")).length > 1, "the rows were read again after the write");
       assert.equal(shown().priority, to, `the re-read from before the write still shows ${to}`);
       assert.equal(selected(), to);
@@ -868,7 +868,7 @@ test("Drop asks why before it posts, and posts nothing without one", async () =>
     assert.doesNotMatch(run("qCandRow(qcd.data.rows[1], {})"), /data-cdropwhy/, "a re-read that re-ranks the rows leaves the drop box on its own row");
     go();
     await settle();
-    assert.deepEqual(JSON.parse(posted[0].slice(posted[0].indexOf(" ") + 1)), { verb: "drop", why: "stale", profile: "home", project: "trader", lane: "agent", raw: "- [ ] cand 2 #id/ar-2" });
+    assert.deepEqual(JSON.parse(posted[0].slice(posted[0].indexOf(" ") + 1)), { verb: "drop", why: "stale", profile: "home", project: "trader", owner: "agent", raw: "- [ ] cand 2 #id/ar-2" });
     assert.equal(run("qcd.dropping"), null);
   } finally { reply = {}; run("qcd.data = null; qcd.msg = ''; qcd.dropping = null; qfl.node = null"); }
 });

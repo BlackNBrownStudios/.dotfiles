@@ -477,7 +477,7 @@ x
             .unwrap()
             .path();
         let t = std::fs::read_to_string(&f).unwrap();
-        assert!(t.contains("\nsessions: id\naccount: acct\nrow: ar:ar-1\nlane: agent\nprofile: p\n---\n-- a task\n"), "{t}");
+        assert!(t.contains("\nsessions: id\naccount: acct\nrow: ar:ar-1\nowner: agent\nprofile: p\n---\n-- a task\n"), "{t}");
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(
             std::fs::metadata(&f).unwrap().permissions().mode() & 0o777,

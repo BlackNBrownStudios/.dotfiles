@@ -19,7 +19,7 @@ load 'run'
   mkdir -p "$FLEET_DISPATCH_DIR"
   for k in 'ci: suite.sh retries a batch that dies before any class starts' \
            'main rebuild drift: buildall moves prefabs, commit a rebuild on main'; do
-    jq -cn --arg k "$k" '{project: "game", lane: "agent", key: $k, verdict: "dispatch", size: "S",
+    jq -cn --arg k "$k" '{project: "game", owner: "agent", key: $k, verdict: "dispatch", size: "S",
       clear: true, agent_only: true}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   done
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
@@ -53,7 +53,7 @@ load 'run'
   f=$(qitem running gm-1)
   [ -n "$f" ] || fail "the promoted item is not running"
   assert_equal "$(qfield "$f" from)" 'board:game:gm-1'
-  assert_equal "$(qfield "$f" priority) $(qfield "$f" lane) $(qfield "$f" profile) $(qfield "$f" area)" 'high agent bnb fix crash on load'
+  assert_equal "$(qfield "$f" priority) $(qfield "$f" owner) $(qfield "$f" profile) $(qfield "$f" area)" 'high agent bnb fix crash on load'
   assert_equal "$(qfield "$f" session) $(qfield "$f" origin) $(qfield "$f" model)" 'lab:game-agent-1 run opus'
   assert_called "wt new --server lab --detach -c $SANDBOX/repos/game"
   # The session lands through agent-land, which closes the item and its row: the brief names no ptask.

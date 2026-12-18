@@ -496,7 +496,7 @@ plan_gate_kept() {
   local proj prof lane
   # A unit separator, not a tab: read collapses an empty whitespace field, so no profile would shift the lane.
   IFS=$'\x1f' read -r proj prof lane < <(jq -r --arg id "$id" 'first(.rows[]? | select(.id == $id)
-    | [.project, (.profile // ""), (.lane // "agent")]) | join("\u001f")' <<<"$board" 2>/dev/null) || true
+    | [.project, (.profile // ""), (.owner // "agent")]) | join("\u001f")' <<<"$board" 2>/dev/null) || true
   # gate: none
   gate_row "${proj:-?}:$id" "${prof:-}" "${lane:-agent}" "${tags[@]}" ||
     die "the phases above $s are filed, but its row $id is not gated on them: $GATE_HINT"

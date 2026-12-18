@@ -40,9 +40,9 @@ NS
   # the board feed (notes board --json): an open and a started agent row count; a human-lane row,
   # a row in a project with automation off and a row in another profile do not
   # board_days: their weight 3 over the 14 shipped with a PR in 7 days, 2 a day
-  jq -cn '{rows: [{profile: "personal", lane: "agent", state: "open", weight: 1}, {profile: "personal", lane: "agent", state: "doing", weight: 2}, {profile: "personal", lane: "human", state: "open", weight: 5},
-                   {profile: "personal", lane: "agent", state: "open", automation: false, weight: 5}, {profile: "work", lane: "agent", state: "open", weight: 5}],
-           done: [{profile: "personal", lane: "agent", prs: ["o/r#1"], weight: 14}]}' > "$SANDBOX/board.json"
+  jq -cn '{rows: [{profile: "personal", owner: "agent", state: "open", weight: 1}, {profile: "personal", owner: "agent", state: "doing", weight: 2}, {profile: "personal", owner: "human", state: "open", weight: 5},
+                   {profile: "personal", owner: "agent", state: "open", automation: false, weight: 5}, {profile: "work", owner: "agent", state: "open", weight: 5}],
+           done: [{profile: "personal", owner: "agent", prs: ["o/r#1"], weight: 14}]}' > "$SANDBOX/board.json"
   printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/board.json" > "$SANDBOX/bin/board-stub"
   chmod +x "$SANDBOX/bin/board-stub"
 }

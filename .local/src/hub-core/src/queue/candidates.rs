@@ -16,8 +16,8 @@ pub struct Candidate {
     pub rank: usize,
     pub profile: String,
     pub project: String,
-    /// `agent` or `human`.
-    pub lane: String,
+    /// `agent` or `human`: who owns the row.
+    pub owner: String,
     /// The row's id (`ucp-408`), or its text when it has none.
     pub key: String,
     /// The board line as it stands, what a promote passes back; sent as `text`.
@@ -46,10 +46,10 @@ pub struct Candidate {
 }
 
 impl Candidate {
-    /// On the agent backlog: every row but the human's own lane. The one rule `Candidates::backlog`,
+    /// On the agent backlog: every row but the human's own. The one rule `Candidates::backlog`,
     /// the fold and the table's first chip all count by.
     pub fn in_backlog(&self) -> bool {
-        self.lane != "human"
+        self.owner != "human"
     }
 
     /// The row's words, [`crate::text::clean`] and capped.
@@ -96,7 +96,7 @@ impl Candidate {
         crate::tasks::Write {
             profile: self.profile.clone(),
             project: self.project.clone(),
-            lane: self.lane.clone(),
+            owner: self.owner.clone(),
             verb: crate::tasks::Verb::Start {
                 raw: self.raw_line.clone(),
             },

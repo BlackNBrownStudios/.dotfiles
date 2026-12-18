@@ -482,7 +482,7 @@ pub fn outbox_filed(
         if last {
             args.extend(["--remove".to_string(), format!("outbox/{slug}")]);
         }
-        let agent = r.lane == "agent";
+        let agent = r.owner == "agent";
         if ptask_tag(&r.profile, &r.project, agent, &args, id) {
             out.moved.push(format!("{}:{id} after/{rid}", r.project));
         } else {

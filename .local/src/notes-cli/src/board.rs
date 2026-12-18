@@ -194,7 +194,7 @@ fn urgent_findings(
 ) -> Vec<String> {
     let mut by_board: std::collections::BTreeMap<&str, (usize, usize)> = Default::default();
     for r in rows {
-        if r.lane != "agent"
+        if r.owner != Some("agent")
             || r.r#type.as_deref() == Some("epic")
             || r.priority != "urgent"
             || r.untriaged
@@ -498,12 +498,8 @@ struct FeedRow {
     profile: String,
     /// None for a Focus row: the daily cockpit belongs to the profile, not a project.
     project: Option<String>,
-    /// The row's owner, `human` or `agent`: its `#owner/` tag, the human's with none. Readers
-    /// still key on it (verdict keys, the queue item), so it stays until `owner` replaces it
-    /// (ar-7683 P7).
-    lane: &'static str,
-    /// The row's `#owner/<human|agent>` tag, `None` on a row with none, which is the human's
-    /// (README "The task row", owner).
+    /// Who does the row, `human` or `agent`: its `#owner/` tag, else the human (README "The task
+    /// row", owner). `None` on a Focus row, which belongs to the profile's day, not a sheet.
     owner: Option<&'static str>,
     version: Option<String>,
     state: &'static str,
@@ -649,7 +645,7 @@ fn totals_of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals {
     // future `#at/` date, a parked one and an epic are in the feed (their chips list them)
     // and in no count.
     for r in rows.iter().filter(|r| r.on_board()) {
-        if r.lane == "human" {
+        if r.owner == Some("human") {
             t.human += 1;
             profile_total(&mut t, &r.profile).human += 1;
         }
@@ -912,7 +908,9 @@ fn feed_sprint(
 struct Origin<'a> {
     profile: &'a str,
     project: Option<&'a str>,
-    lane: &'static str,
+    /// Who does a row read here when its own `#owner/` tag names nobody; `None` off a sheet (a
+    /// Focus row).
+    owner: Option<Lane>,
     version: Option<&'a str>,
     sheet: &'a std::path::Path,
     /// A project sheet's row, which the sweep lays out in a section; false for a Focus row.
@@ -923,14 +921,14 @@ struct Origin<'a> {
 }
 
 impl Origin<'_> {
-    /// This origin for one `line`: its lane is the row's `#owner/` tag, else the origin's own
-    /// (the human's on a sheet, the agents' under a note's `## Done rows`). An origin off a lane
-    /// (a Focus row) stays.
+    /// This origin for one `line`: its owner is the row's `#owner/` tag, else the origin's own
+    /// (the human's on a sheet, the agents' under a note's `## Done rows`). An origin off a sheet
+    /// (a Focus row) has none.
     fn owned(&self, line: &str) -> Self {
-        let lane = Lane::parse(self.lane).map_or(self.lane, |s| {
-            crate::agent_sheet::owner_of(line).unwrap_or(s).name()
-        });
-        Origin { lane, ..*self }
+        let owner = self
+            .owner
+            .map(|s| crate::agent_sheet::owner_of(line).unwrap_or(s));
+        Origin { owner, ..*self }
     }
 }
 
@@ -965,10 +963,10 @@ fn is_field_tag(t: &str) -> bool {
         || t == "requested"
 }
 
-/// An open agent-owned row (its `lane`, [`Origin::owned`]) that needs a brief. A focus row has
+/// An open agent-owned row (its owner, [`Origin::owned`]) that needs a brief. A focus row has
 /// no owner.
-fn unbriefed(lane: &str, line: &str, details: &[String]) -> bool {
-    Lane::parse(lane) == Some(Lane::Agent)
+fn unbriefed(owner: Option<Lane>, line: &str, details: &[String]) -> bool {
+    owner == Some(Lane::Agent)
         && md::is_open_task(line)
         && crate::projects::needs_brief(line, details)
 }
@@ -1017,8 +1015,7 @@ fn feed_row(
     FeedRow {
         profile: o.profile.to_string(),
         project: o.project.map(str::to_string),
-        lane: o.lane,
-        owner: crate::agent_sheet::owner_of(line).map(Lane::name),
+        owner: o.owner.map(Lane::name),
         version: o.version.map(str::to_string),
         state: row_state(line),
         priority,
@@ -1045,7 +1042,7 @@ fn feed_row(
         sheet: o.sheet.display().to_string(),
         line: line_no,
         raw: line.trim_end().to_string(),
-        unbriefed: unbriefed(o.lane, line, &details),
+        unbriefed: unbriefed(o.owner, line, &details),
         details,
         automation: true,
         untriaged: md::task_priority(line).is_none(),
@@ -1127,7 +1124,7 @@ fn open_rows_for_dir(
         let o = Origin {
             profile,
             project: Some(project),
-            lane: Lane::Human.name(),
+            owner: Some(Lane::Human),
             version: Some(&w.version),
             sheet: &w.sheet,
             sheet_row: true,
@@ -1221,7 +1218,7 @@ pub(crate) fn shipped_weight(
 ) -> u32 {
     done_for_dir("", project, dir, today, Closed::Last(days))
         .iter()
-        .filter(|r| r.lane == "agent" && !r.prs.is_empty())
+        .filter(|r| r.owner == Some("agent") && !r.prs.is_empty())
         .map(|r| r.weight)
         .sum()
 }
@@ -1300,12 +1297,11 @@ fn done_for_dir(
         _ => read_sheet(dir),
     };
     if let Some((path, content, cur)) = sheet {
-        let name = Lane::Human.name();
         let version = crate::projects::version_or_default(cur);
         let o = Origin {
             profile,
             project: Some(project),
-            lane: name,
+            owner: Some(Lane::Human),
             version: Some(&version),
             sheet: &path,
             sheet_row: true,
@@ -1350,7 +1346,7 @@ fn done_for_dir(
             let o = Origin {
                 profile,
                 project: Some(project),
-                lane: lane.name(),
+                owner: Some(lane),
                 version: version.as_deref(),
                 sheet: &note,
                 sheet_row: true,

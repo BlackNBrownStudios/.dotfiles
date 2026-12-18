@@ -228,7 +228,7 @@ fn ptask(n: &dyn Notes, prof: &str, board: &str, agent: bool, verb: &str, id: &s
     story::call(n, prof, &args).0 == 0
 }
 
-/// takes_do: each taken row `<board>:<id>` gets `notes ptask <verb> <id>` on its own sheet and lane
+/// takes_do: each taken row `<board>:<id>` gets `notes ptask <verb> <id>` on its own sheet and owner
 /// (the human sheet for a human row: no --owner agent), found in one `notes board --json` read. A row no
 /// longer open is skipped, and one a write cannot reach warns: the item is the state. The warnings.
 pub fn takes_do(n: &dyn Notes, verb: &str, rows: &[String]) -> Vec<String> {
@@ -254,7 +254,7 @@ pub fn takes_do(n: &dyn Notes, verb: &str, rows: &[String]) -> Vec<String> {
             continue;
         };
         let prof = row.at("profile").as_str().unwrap_or("");
-        let agent = row.at("lane").as_str().unwrap_or("agent") == "agent";
+        let agent = row.at("owner").as_str().unwrap_or("agent") == "agent";
         if !ptask(n, prof, board, agent, verb, id) {
             warn.push(format!(
                 "agent-queue: taken row {id} on {board} not marked {verb}: {}",
@@ -280,7 +280,7 @@ pub fn mark_row(n: &dyn Notes, f: &str, verb: &str) -> Vec<String> {
         return warn;
     }
     let prof = hold::head(f, "profile");
-    let agent = matches!(hold::head(f, "lane").as_str(), "" | "agent");
+    let agent = matches!(hold::head(f, "owner").as_str(), "" | "agent");
     let (board, id) = row.split_once(':').unwrap_or((&row, &row));
     if !ptask(n, &prof, board, agent, verb, id) {
         warn.push(format!(
@@ -361,8 +361,8 @@ mod tests {
     use crate::test_util::{write, Scratch};
 
     const FEED: &str = r#"{"rows":[
-        {"project":"ar","id":"ar-1","state":"open","lane":"agent"},
-        {"project":"ar","id":"ar-2","state":"doing","profile":"work","lane":"human"},
+        {"project":"ar","id":"ar-1","state":"open","owner":"agent"},
+        {"project":"ar","id":"ar-2","state":"doing","profile":"work","owner":"human"},
         {"project":"lab","id":"ar-3","state":"open"},
         {"project":"ar","id":"ar-3","state":"open"},
         {"project":"ar","id":"ar-4","state":"done"}]}"#;
