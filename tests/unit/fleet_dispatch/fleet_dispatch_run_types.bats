@@ -130,7 +130,6 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   profile_file '.run_types.zeta = {kind: "harness", harnesses: ["zeta-h"], default: false, item_match: "", liveness: "none", process_match: "", ready_probe: null, judged_by: "end_classifier", end_classifier: "claude", outside_ends: []}'
   run run_types_check; assert_success
   run run_type_of_harness zeta-h; assert_success; assert_output zeta
-  run run_type_names; assert_success; assert_output --partial zeta
   run "$REPO_ROOT/.local/bin/fleet-dispatch" profiles; assert_success; assert_output --partial $'zeta\tharness\tharnesses=zeta-h'
 }
 

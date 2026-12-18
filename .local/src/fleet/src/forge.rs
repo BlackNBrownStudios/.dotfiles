@@ -3,7 +3,7 @@
 //! output are the functions' own:
 //!
 //! - `hosts`: so_forgejo_hosts, the listed hosts as one line with no newline.
-//! - `forgejo-remote CHECKOUT [REMOTE...]`, `forge-remote CHECKOUT`: `<remote> HOST/OWNER/REPO`;
+//! - `forge-remote CHECKOUT`: `<remote> HOST/OWNER/REPO`;
 //!   forge-remote fails 1 for GitHub, 2 for Forgejo-canonical with no remote on a listed host.
 //! - `marked`, `canonical`, `failover-on CHECKOUT`: exit 0 or 1. `repo-name`, `failover-file CHECKOUT`.
 //! - `auth REPO`: the token on stdout; rc 1 no token, rc 2 a host not listed, why on stderr.
@@ -26,7 +26,7 @@ use agent_core::forge::remote::{self, Hosts, NotForgejo};
 const EX_USAGE: i32 = 64; // mechanism: the sysexits code, an exit contract
 
 fn usage(msg: &str) -> i32 {
-    eprintln!("fleet-forge: {msg} (verbs: hosts, forgejo-remote, forge-remote, marked, canonical, repo-name, failover-file, failover-on, auth, get, pages, statuses, pr, checks)");
+    eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, marked, canonical, repo-name, failover-file, failover-on, auth, get, pages, statuses, pr, checks)");
     EX_USAGE
 }
 
@@ -128,11 +128,6 @@ fn local_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
         "hosts" => {
             print!("{}", Hosts::from_env().0);
             Ok(0)
-        }
-        "forgejo-remote" => {
-            one()?;
-            let found = remote::forgejo_remote(&rest[0], &rest[1..], &Hosts::from_env());
-            Ok(named(found, 1))
         }
         "forge-remote" => {
             one()?;
