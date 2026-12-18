@@ -280,7 +280,7 @@ fn ghost_record(ctx: &Ctx, url: &str, verdict: &str, why: &str, out: &str, last:
     };
     let _ = sys::append(
         &ctx.ledger.join("ghost-runs.tsv"),
-        &format!("{}\t{verdict}\t{url}\t{note}", sys::now()),
+        &format!("{}\t{verdict}\t{url}\t{note}\n", sys::now()),
     );
     println!("ghost-runs: {verdict} {url} ({note})");
 }

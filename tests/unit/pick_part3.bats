@@ -175,7 +175,8 @@ load 'pick'
 
 @test "a change to the fleet crate's own modules rebuilds only the fronts whose module closure reaches it" {
   local c want
-  # module -> the fronts that name it, directly or through another module; lib.rs, build.rs and
+  # module -> the fronts that name it, directly or through another module (the shepherd reads a
+  # session transcript through ask::session, ar-10306); lib.rs, build.rs and
   # a dependency rebuild every front, and so does a crate-only change mixed with a dependency's.
   while IFS='|' read -r c want; do
     PICK_CHANGED=$(tr ' ' '\n' <<<"$c") run --separate-stderr "$SUBJECT" integ HEAD
@@ -183,7 +184,7 @@ load 'pick'
     [[ "$stderr" == *"rebuilds $want,"* ]] || fail "$c: stderr: $stderr"
   done <<'EOF2'
 .local/src/fleet/src/bench/reds.rs|.local/bin/fleet-bench
-.local/src/fleet/src/ask/due.rs|.local/bin/agent-ask .local/bin/fleet-bench
+.local/src/fleet/src/ask/due.rs|.local/bin/agent-ask .local/bin/fleet-bench .local/bin/fleet-shepherd
 .local/src/fleet/src/bin/agent-ask.rs|.local/bin/agent-ask
 .local/src/fleet/src/acct/core.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-sessions .local/bin/fleet-shepherd
 .local/src/fleet/src/forge.rs|.local/bin/fleet-forge
