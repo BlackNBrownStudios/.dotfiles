@@ -282,6 +282,36 @@ STUB
   [ "$(wc -l < "$SANDBOX/aq.log")" = 2 ]
 }
 
+# ar-10171: plan_epic_propose filed ar-10161 for the kblab plan, razer took ar-10161 the same second, and the
+# merge moved ours to ar-10162, leaving the plan's epic: line on razer's telemetry row. The epic row's
+# #plan/<slug> tag names its plan, so that plan follows; another plan naming the old id stays.
+@test "a renumbered epic's plan names the new id on its epic: line, and another plan on the old id stays" {
+  sync_on b >/dev/null
+  mkdir -p "$SANDBOX/bin"
+  printf '#!/usr/bin/env bash\n:\n' > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  local plans="$SANDBOX/home-b/.agent/plans"
+  mkdir -p "$plans/_live" "$plans/agent-runtime"
+  printf '# kblab\n\nepic: ar-6819\n\n```\nepic: ar-6819\n```\n\n## Phases\n\n- [ ] P1 one\n' > "$plans/_live/kblab-front.md"
+  printf '# telemetry\n\nepic: ar-6819\n\n## Phases\n\n- [ ] P1 one\n' > "$plans/agent-runtime/telemetry.md"
+  add_rows a $BOARD '- [ ] fix(telemetry): ablation survives the rollover #plan/telemetry <!-- id:ar-6819 -->'
+  add_rows b $BOARD '- [ ] epic(views): one kblab command fronts every lab domain #plan/kblab-front #c1 <!-- id:ar-6819 -->'
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file "$BOARD"
+  assert_line --partial "one kblab command fronts every lab domain #plan/kblab-front #c1 <!-- id:ar-6820 -->"
+  run cat "$plans/_live/kblab-front.md"
+  assert_output "$(printf '# kblab\n\nepic: ar-6820\n\n```\nepic: ar-6819\n```\n\n## Phases\n\n- [ ] P1 one')"
+  run cat "$plans/agent-runtime/telemetry.md"
+  assert_line "epic: ar-6819"
+  grep -q "renumber: plan kblab-front follows its epic agent-runtime:ar-6819 to ar-6820" "$SANDBOX/home-b/.local/state/notes-sync/sync.log"
+  # Once followed, no merge is read twice.
+  run sync_on b
+  assert_success
+  [ "$(grep -c 'renumber: plan kblab-front' "$SANDBOX/home-b/.local/state/notes-sync/sync.log")" = 1 ]
+}
+
 # seed <path> <content>: one file both hosts start from, committed on a and pulled on b.
 seed() {
   mkdir -p "$(dirname "$SANDBOX/a/$1")" && printf '%b' "$2" > "$SANDBOX/a/$1"

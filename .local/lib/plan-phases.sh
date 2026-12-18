@@ -371,16 +371,37 @@ plan_epic_verdicts() {
     || for f in "${rest[@]}"; do printf '%s\tunknown\n' "$f"; done
 }
 
-# plan_epic_settle <plan file> <id>: the plan's `epic: new` line becomes `epic: <id>`, so the epic reads
-# from the plan itself once settled, not from a log that keeps a week (notes log --trace).
+# plan_epic_settle <plan file> <id> [<old id>]: the plan's `epic: new` line becomes `epic: <id>`, so the epic
+# reads from the plan itself once settled, not from a log that keeps a week (notes log --trace). With <old id>,
+# its `epic: <old id>` line does instead (plan_epic_follow), status 3 and the file untouched when it has none.
 plan_epic_settle() {
   local tmp
-  [ -f "$1" ] && [[ "$2" =~ ^[a-z][a-z0-9]*-[0-9]+$ ]] || return 1
+  [ -f "$1" ] && [[ "$2" =~ ^[a-z][a-z0-9]*-[0-9]+$ && "${3-}" =~ ^([a-z][a-z0-9]*-[0-9]+)?$ ]] || return 1
   tmp=$(mktemp "$1.XXXXXX") || return 1
-  awk -v id="$2" '/^```/ { f = !f } !f && !done && /^epic:[[:space:]]*new[[:space:]]+epic\(/ { print "epic: " id; done = 1; next } { print }' "$1" >"$tmp" &&
+  awk -v id="$2" -v old="${3-}" '/^```/ { f = !f }
+    !f && !done && (old == "" ? $0 ~ /^epic:[[:space:]]*new[[:space:]]+epic\(/ : $0 ~ ("^epic:[[:space:]]*" old "[[:space:]]*$")) {
+      print "epic: " id; done = 1; next }
+    { print }
+    END { exit (old != "" && !done) ? 3 : 0 }' "$1" >"$tmp" &&
     cat "$tmp" >"$1"
   local rc=$?
   rm -f "$tmp"
+  return "$rc"
+}
+
+# plan_epic_follow <old id> <new id> <slug>: each plan of the store named <slug>.md (the `#plan/<slug>` tag
+# plan_epic_propose puts on the epic row it files) whose `epic:` line names <old id> names <new id> instead,
+# one rewritten file printed a line. store-sync runs it when a merge renumbered that epic row, since the
+# other host's row keeps the old id (ar-10171: the kblab plan pointed at a telemetry row). Status 1 when
+# the store is unknown or a rewrite failed.
+plan_epic_follow() {
+  local f rc=0
+  [[ "$3" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || return 1
+  plan_store_ready || return 1
+  while IFS= read -r -d '' f; do
+    plan_epic_settle "$f" "$2" "$1"
+    case $? in 0) printf '%s\n' "$f" ;; 3) ;; *) rc=1 ;; esac
+  done < <(find "$PLAN_STORE" -type f -name "$3.md" -print0 2>/dev/null)
   return "$rc"
 }
 
