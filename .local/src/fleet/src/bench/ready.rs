@@ -48,11 +48,11 @@ fn ready_rows(i: &Inputs) -> Option<Vec<String>> {
         .items()
         .iter()
         .filter(|r| r.at("state").as_str() == Some("ready"));
-    Some(ready.map(row_key).collect())
+    Some(ready.map(dispatch_key).collect())
 }
 
 /// A board row's `project:key`, as row-state and candidates both name it.
-fn row_key(r: &Value) -> String {
+fn dispatch_key(r: &Value) -> String {
     format!("{}:{}", r.at("project").text(), r.at("key").text())
 }
 
@@ -96,7 +96,7 @@ pub fn chain_line(i: &Inputs, wait: u64) -> Result<String, String> {
 
 /// The reason the last pass gave for skipping the row: its first `blocked` reason in candidates.
 fn reason(i: &Inputs, row: &str) -> String {
-    let c = i.candidates.iter().find(|c| row_key(c) == row);
+    let c = i.candidates.iter().find(|c| dispatch_key(c) == row);
     match c.map(|c| c.at("blocked").items().first().map(Value::text)) {
         None => "not in the last pass's candidates".into(),
         Some(None) => "eligible but ranked out (area, rank or share)".into(),
