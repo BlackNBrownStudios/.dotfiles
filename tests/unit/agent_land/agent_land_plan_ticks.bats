@@ -99,3 +99,14 @@ phase_item() {
   assert_success
   assert_line "plan: ticked phase 3 of $TP"
 }
+
+@test "landed_phases: a row brief ending in a phase line with no .md path ticks nothing and the landing goes on (ar-10393 review)" {
+  tick_fixture
+  jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-89", state: "doing", details: ["close it out", "Phase 3 of the plan foo"]}]}' >"$NOTES_FIXTURE/board.json"
+  phase_item pathless "Phase 2 of the plan $TP" 'takes: agent-runtime:ar-89'
+  run "$LAND" 42 --item pathless
+  assert_success
+  assert_line "plan: ticked phase 2 of $TP"
+  run grep -cF -- '- [ ] P3 third' "$TP"
+  assert_output 1
+}
