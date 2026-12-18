@@ -35,7 +35,7 @@ def tracked(root):
     return [p for p in out.decode().split("\0") if p]
 
 
-def text_lines(root, rel):
+def lib_or_caller_lines(root, rel):
     path = os.path.join(root, rel)
     if os.path.islink(path) or not os.path.isfile(path):
         return None
@@ -50,13 +50,13 @@ def is_lib(rel):
     return rel.startswith(".local/lib/") and rel.endswith(".sh")
 
 
-def dead(root):
+def uncalled(root):
     """Sorted names defined in a lib that no line outside tests/, a comment or a .md names, bar its definitions."""
     files = tracked(root)
     defined = {}
     for rel in files:
         if is_lib(rel):
-            for line in text_lines(root, rel) or []:
+            for line in lib_or_caller_lines(root, rel) or []:
                 m = DEF.match(line)
                 if m:
                     defined.setdefault(m.group(1), 0)
@@ -64,7 +64,7 @@ def dead(root):
     for rel in files:
         if rel.startswith("tests/") or rel.endswith(".md"):
             continue
-        for line in text_lines(root, rel) or []:
+        for line in lib_or_caller_lines(root, rel) or []:
             if COMMENT.match(line):
                 continue
             m = DEF.match(line)
@@ -105,7 +105,7 @@ def main(argv):
             print(f"usage: lint-dead-fn.py [--root DIR] [--baseline FILE] [--write-baseline] (got {a})", file=sys.stderr)
             return 2
     baseline = baseline or os.path.join(root, "tests", "dead-fn.baseline")
-    found, defined = dead(root)
+    found, defined = uncalled(root)
     if write:
         print("\n".join(found))
         return 0
