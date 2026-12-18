@@ -220,7 +220,7 @@ load 'fleet_dispatch_reap_pr'
 }
 
 
-@test "reap: a stacked PR parked in review gets no lander while its after: item is live, a red one still gets fix-ci, and the lander starts once that item closes ok (ar-5878)" {
+@test "reap: a stacked green PR parked in review gets no lander while its after: item is live, a red one still gets fix-ci, and the lander starts once that item closes ok (ar-5878)" {
   local h1=1111111111111111111111111111111111111111
   pr_item OPEN
   run cmd_reap
@@ -231,10 +231,6 @@ load 'fleet_dispatch_reap_pr'
   assert_success
   refute_output --partial 'land queue item fix-crash'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '"\(.state) \(.note)"')" 'review PR o/game#12 green, stacked: its lander starts once dep closes ok'
-  # in conflict with its base: still no lander, since agent-land would exit 4 all the same
-  fix_ended "$h1" PASS CONFLICTING
-  run cmd_reap
-  refute_output --partial 'land queue item fix-crash'
   # red: fix-ci owns it while it waits, so it is green when dep lands
   fix_ended "$h1" FAIL
   run cmd_reap
@@ -247,6 +243,40 @@ load 'fleet_dispatch_reap_pr'
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
 }
 
+
+# ar-9876: P3 of plan abstract-llama sat 1h in review, its PR conflicted and its session gone, held there on its live after:
+# item with only a note (item-set, which coord-watch drops), so its coordinator never woke. A conflict needs a lander
+# whatever its after: item does, so it is requeued at once and waits queued on the queue's after: hold.
+@test "reap: a stacked PR in conflict with its base, its session gone, is requeued to wait queued on its after: item, and coord-watch wakes on it (ar-9876)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  started_item dep lab:game-agent-2 "" "" human review
+  agent-queue set fix-crash after=dep row=game:gm-9 >/dev/null
+  printf '# plan\n## Follow-through\n- [ ] gm-9 the crash fix lands\n' > "$SANDBOX/coord.md"
+  # NEGATIVE CONTROL: green, it stays in review, held by stack_held, and the reap writes no event coord-watch prints.
+  fix_ended "$h1" PASS
+  : > "$NOTES_FIXTURE/log.jsonl"
+  run cmd_reap
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID "$REPO_ROOT/.local/bin/coord-watch" filter "$SANDBOX/coord.md" < "$NOTES_FIXTURE/log.jsonl"
+  assert_success
+  assert_output ''
+  # In conflict with its base: a lander now, queued and held there until dep closes ok.
+  fix_ended "$h1" PASS CONFLICTING
+  : > "$NOTES_FIXTURE/log.jsonl"
+  run cmd_reap
+  assert_success
+  assert_output --partial "land queue item fix-crash (PR o/game#12 in conflict with its base at ${h1:0:12}, try 1 of 2)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '"\(.state)|\(.land_tries)|\(.note)"')" \
+    "queued|1 $h1 conflict|PR o/game#12 in conflict with its base at ${h1:0:12}; land try 1 of 2; it starts once dep closes ok"
+  assert_equal "$(agent-queue list --json --brief --state queued | jq -r 'select(.slug == "fix-crash") | .hold')" 'after dep'
+  # The ledger names the item's row, and the move to queued wakes it with no session or item of its own.
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID "$REPO_ROOT/.local/bin/coord-watch" filter "$SANDBOX/coord.md" < "$NOTES_FIXTURE/log.jsonl"
+  assert_success
+  assert_line --regexp '^item-moved gm-9 item=fix-crash .*to=queued'
+}
 
 # base_gh -- pr_item's gh, plus the PR's base and rollup ($NOTES_FIXTURE/pr.json, `pr view --json baseRefName,statusCheckRollup`)
 # and main's tip: its check runs ($NOTES_FIXTURE/main.runs) and commit statuses ($NOTES_FIXTURE/main.status), each read through the call's own -q/--jq.
