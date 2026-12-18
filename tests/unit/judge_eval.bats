@@ -953,6 +953,18 @@ review_fixture() {
   assert_equal "$(jq -r '.[] | select(.outcome == "fn") | .question' <<<"$("$REPO_ROOT/.local/bin/review-findings" label)")" 'fix(c): c 15'
 }
 
+@test "review-fixed: a run scoring no review lane never reads the review rows (inbox-triage --json took 32s of label, ar-10248)" {
+  local stub="$SANDBOX/bin/review-stub"
+  printf '#!/usr/bin/env bash\ncase "$1" in lanes) echo code-review ;; label) echo called >> "%s"; echo "[]" ;; esac\n' "$HOME/label.log" > "$stub"
+  chmod +x "$stub"
+  export JUDGE_EVAL_REVIEW_CMD="$stub"
+  run -0 "$JUDGE_EVAL" inbox-triage --json
+  assert_equal "$(jq -r '.agents | map(.agent) | join(" ")' <<<"$output")" inbox-triage
+  [ ! -e "$HOME/label.log" ]
+  run -0 "$JUDGE_EVAL" code-review --json
+  assert_equal "$(cat "$HOME/label.log")" called
+}
+
 # rf_label <python>: review-findings label over the fixture after <python> ran with the module as m
 # (to make a git read fail or run out of time), as [id, outcome, unscorable] sorted.
 rf_label() {
