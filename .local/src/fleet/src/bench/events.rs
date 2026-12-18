@@ -316,75 +316,18 @@ mod tests {
 
     #[test]
     fn a_line_triage_files_keeps_the_session_that_wrote_it_to_the_outbox() {
-        // (action, id, writer, session_id, text): a `filed` event is triage's or a hand session's.
+        // action|id|writer|session_id|text: a `filed` event is triage's or a hand session's.
         let log = [
-            (
-                "added",
-                "",
-                "ar-7",
-                "5dee",
-                "#from/ar-7 fix(x): an item's line",
-            ),
-            (
-                "filed",
-                "ar-1",
-                "inbox-triage",
-                "",
-                "#from/ar-7 fix(x): an item's line",
-            ),
-            (
-                "added",
-                "",
-                "5dee01b6",
-                "5dee",
-                "#from/5dee01b6 fix(x): a hand session's",
-            ),
-            (
-                "filed",
-                "ar-2",
-                "c4f3ea78",
-                "c4f3",
-                "#from/5dee01b6 fix(x): a hand session's",
-            ),
-            (
-                "added",
-                "",
-                "fleet-bench",
-                "",
-                "#from/fleet-bench fix(x): a runner's line",
-            ),
-            (
-                "filed",
-                "ar-3",
-                "inbox-triage",
-                "",
-                "#from/fleet-bench fix(x): a runner's line",
-            ),
-            (
-                "filed",
-                "ar-4",
-                "c4f3ea78",
-                "c4f3",
-                "fix(x): no outbox line in the record",
-            ),
-            (
-                "added",
-                "",
-                "ar-8",
-                "5dee",
-                "#from/ar-8 fix(x): still in the outbox",
-            ),
+            "added||ar-7|5dee|#from/ar-7 fix(x): an item's line",
+            "filed|ar-1|inbox-triage||#from/ar-7 fix(x): an item's line",
+            "added||5dee01b6|5dee|#from/5dee01b6 fix(x): a hand session's",
+            "filed|ar-2|c4f3ea78|c4f3|#from/5dee01b6 fix(x): a hand session's",
+            "added||fleet-bench||#from/fleet-bench fix(x): a runner's line",
+            "filed|ar-3|inbox-triage||#from/fleet-bench fix(x): a runner's line",
+            "filed|ar-4|c4f3ea78|c4f3|fix(x): no outbox line in the record",
+            "added||ar-8|5dee|#from/ar-8 fix(x): still in the outbox",
         ];
-        let log: Vec<String> = (log.iter())
-            .map(|(a, id, by, sid, text)| {
-                let (to, lane) = if *a == "filed" { ("agent-runtime", "agent") } else { ("", "") };
-                let sid = if sid.is_empty() { String::new() } else { format!(r#","session_id":"{sid}""#) };
-                format!(
-                    r##"{{"action":"{a}","from":"outbox","to":"{to}","lane":"{lane}","id":"{id}","text":"#agent #p:agent-runtime {text}","by":"{by}"{sid}}}"##
-                )
-            })
-            .collect();
-        let got: Vec<String> = (parse(&log.join("\n"), "agent-runtime").iter())
+        let got: Vec<String> = (parse(&log.map(event).join("\n"), "agent-runtime").iter())
             .map(|v| format!("{} {}", v.at("id").text(), v.at("session").text()))
             .collect();
         let want = [
@@ -395,6 +338,26 @@ mod tests {
             "line:fix x still in the outbox ar-8",
         ];
         assert_eq!(got, want, "the outbox writer, never the triager");
+    }
+
+    /// An outbox event from `action|id|writer|session_id|text`; a `filed` one lands on agent-runtime.
+    fn event(f: &str) -> String {
+        let [a, id, by, sid, text] = f.splitn(5, '|').collect::<Vec<_>>()[..] else {
+            panic!("{f}")
+        };
+        let (to, lane) = if a == "filed" {
+            ("agent-runtime", "agent")
+        } else {
+            ("", "")
+        };
+        let sid = if sid.is_empty() {
+            String::new()
+        } else {
+            format!(r#","session_id":"{sid}""#)
+        };
+        format!(
+            r##"{{"action":"{a}","from":"outbox","to":"{to}","lane":"{lane}","id":"{id}","text":"#agent #p:agent-runtime {text}","by":"{by}"{sid}}}"##
+        )
     }
 
     #[test]
