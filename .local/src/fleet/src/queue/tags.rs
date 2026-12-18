@@ -326,7 +326,7 @@ fn check_desk(tag: &str, ctx: &Ctx) -> Result<(), String> {
 fn ask_standing(tag: &str, why: &str) -> Result<bool, String> {
     match why {
         "" | "pending" => Ok(false),
-        asks::ROUTED => Ok(true),
+        w if asks::is_routed(w) => Ok(true),
         "no such ask" => Err(format!(
             "{tag}: no agent-ask has that id; post the ask first"
         )),
@@ -539,6 +539,7 @@ mod tests {
             "Off" => "asks unreadable".into(),
             "Dead" => "cancelled".into(),
             "Routed" => asks::ROUTED.into(),
+            "RoutedRow" => format!("{} ar-8847", asks::ROUTED),
             "Hm" => "answered x, its option unreadable".into(),
             _ => "no such ask".into(),
         };
@@ -665,6 +666,8 @@ mod tests {
         // The human's act releases it, not an option (ar-8849).
         check_with("ask:Routed", &Ctx::default()).unwrap();
         check_with("ask:Routed=go+stop", &Ctx::default()).unwrap();
+        // one whose row a sheet has names it, and stands all the same (ar-10523)
+        check_with("ask:RoutedRow", &Ctx::default()).unwrap();
         assert!(refuse("ask:Routed=bogus").ends_with("those are what an answer can match"));
     }
 

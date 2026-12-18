@@ -334,7 +334,12 @@ fn op_ask_pending(c: &Call) -> Result<i32, String> {
     let names = |id: &str| asks::answer_names(&bin, &root, id);
     println!(
         "{}",
-        asks::pending(Some(&root), c.word(0, "an ask spec")?, &names)
+        asks::pending(
+            Some(&root),
+            &agent_core::sheet_rows::notes_dir(),
+            c.word(0, "an ask spec")?,
+            &names
+        )
     );
     Ok(0)
 }

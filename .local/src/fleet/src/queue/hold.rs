@@ -693,7 +693,12 @@ impl<'a> Eval<'a> {
     pub(crate) fn ask_pending(&self, spec: &str) -> String {
         let (bin, root) = (&self.w.ask_bin, &self.w.asks);
         let names = |id: &str| asks::answer_names(bin, root, id);
-        asks::pending(Some(root), spec, &names)
+        asks::pending(
+            Some(root),
+            &agent_core::sheet_rows::notes_dir(),
+            spec,
+            &names,
+        )
     }
 
     /// hold_for: the hold of an item with these `after` and `tags` header values. `file` is the
