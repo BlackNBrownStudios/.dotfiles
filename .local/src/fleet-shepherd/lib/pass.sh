@@ -126,7 +126,7 @@ score_pass() {
   # shellcheck source=/dev/null
   . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || return 0
   proof_restore "$LEDGER/.proof-$id" || proof_watch "$LEDGER/log.md"
-  log="$(scratch_mktemp)"
+  log="$(scratch_mktemp)" || return 0
   tp="$(session_transcript "$id")"
   # The log is the pass's tool calls, each written tool:<name>, then its last text block alone: a
   # report quoting another session ("would you like me to proceed?") is not the pass asking.
