@@ -3,7 +3,7 @@
 use super::*;
 
 /// 2026-12-17's queue: the pass held 9 items core-only and 3 on razer-laptop's memory.
-fn held_on_razer() -> Queue {
+fn queue_held_on_razer() -> Queue {
     let feed = [
         "summary_dispatch.passes_cut=4",
         "summary_dispatch.runnable=12",
@@ -60,7 +60,7 @@ fn with_prs(mut q: Queue) -> Queue {
 
 #[test]
 fn the_head_names_the_most_held_cause_with_its_owner() {
-    let r = build(Some(&held_on_razer()), Some(pipe(0.5)), &stages());
+    let r = build(Some(&queue_held_on_razer()), Some(pipe(0.5)), &stages());
     let h = r.head.as_ref().unwrap();
     assert_eq!(
         (h.text.full(), h.tone, h.key.as_str()),
@@ -78,7 +78,7 @@ fn the_head_names_the_most_held_cause_with_its_owner() {
 
 #[test]
 fn the_head_names_on_a_pr_when_more_piled_there_and_it_lists_land_failures_by_cause() {
-    let q = with_prs(held_on_razer());
+    let q = with_prs(queue_held_on_razer());
     let r = build(Some(&q), Some(prs_piled(pipe(0.5))), &stages());
     let h = r.head.as_ref().unwrap();
     assert_eq!(
