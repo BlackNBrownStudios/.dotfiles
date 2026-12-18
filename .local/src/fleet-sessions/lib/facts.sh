@@ -314,11 +314,11 @@ pr_of_head() {
 # unless HEAD has files the base lacks and that PR is missing, or finished without holding HEAD; then the
 # open PR whose head holds HEAD (pr_holding_head) when there is one. Work that went out on another head
 # branch is found by HEAD, not by the slot name's old PR (ar-1582). A finished PR whose head this clone
-# lacks stays: nothing says it does not hold HEAD. A HEAD this clone lacks (a worker's unpushed one)
+# lacks stays: nothing says it does not hold HEAD. <own> counts only with files ahead, as pr_holding_head. A HEAD this clone lacks (a worker's unpushed one)
 # is held by no PR here, so it scans none. A worker's checkout passes <head> and <upstream>.
 pr_for_head() {
   local d="$1" branch="$2" ahead="$3" head="${4:-HEAD}" up="${5:-}" row s o held
-  row="$(pr_of_head "$d" "$branch" "${4:-}" "$up" "${6:-}")"
+  row="$(pr_of_head "$d" "$branch" "${4:-}" "$up" "$([ "$ahead" -gt 0 ] && printf '%s' "${6:-}")")"   # a HEAD on the base is held by every later PR
   IFS=$'\t' read -r _ _ s _ o _ <<<"$row"
   [ "$ahead" -gt 0 ] && has_commit "$d" "$head" || { [ -z "$row" ] || printf '%s\n' "$row"; return 0; }
   if [ -z "$row" ] || { [ "$s" != OPEN ] && has_commit "$d" "$o" \

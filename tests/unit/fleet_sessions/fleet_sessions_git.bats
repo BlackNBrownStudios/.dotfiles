@@ -1258,6 +1258,9 @@ SS
   assert_output --partial $'agent-15\t10\t'
   run pr_for_head "$SANDBOX/c" agent-20 1 "$shared" ''
   assert_output --partial $'agent-15\t10\t'
+  # nothing ahead of the base: every later PR holds such a HEAD, so an owned one is not read as its PR
+  run pr_for_head "$SANDBOX/c" agent-20 0 "$shared" '' 11
+  assert_output ''
 }
 
 @test "the tick's commit probes run with GIT_NO_LAZY_FETCH=1, so a commit missing from a blob:none clone reads absent, not a lazy pack fetch (ar-8487)" {
