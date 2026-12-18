@@ -963,6 +963,9 @@ review_fixture() {
   [ ! -e "$HOME/label.log" ]
   run -0 "$JUDGE_EVAL" code-review --json
   assert_equal "$(cat "$HOME/label.log")" called
+  rm -f "$HOME/label.log"
+  run -0 "$JUDGE_EVAL" --all --json
+  assert_equal "$(cat "$HOME/label.log")" called
 }
 
 # rf_label <python>: review-findings label over the fixture after <python> ran with the module as m

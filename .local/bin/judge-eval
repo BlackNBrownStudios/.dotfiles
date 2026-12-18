@@ -132,8 +132,8 @@ AGENTS="$(jq -r 'keys | join(" ")' <<<"$SCORES")"
 
 # eval_collect <dir> <agents>: every source the scoring reads, one file each in <dir>, read once per run
 # however many windows it scores. The reads are independent, so they run side by side. <agents> are the
-# lanes the run scores: the review rows, 30s of git and PR store reads once the record spans a window, are
-# read only when one of them is review-fixed (inbox-triage --json took 32s of it, past notes-cli's 20s, ar-10248).
+# lanes the run scores: the review rows (git and PR store reads, up to 30s) are read only when one of
+# them is review-fixed.
 eval_collect() {
   local d="$1" want="$2" f
   judge_ask_docs "$ASKS_ROOT" | jq -sc 'map(select((.judge // "") != ""))' > "$d/asks" &
