@@ -42,7 +42,7 @@ Render a scratch copy of the RPP so the human's project keeps its settings: make
 
 REAPER rewrites `reaper.ini` and `reaper-kb.ini` from memory on exit, so edits made while it runs are lost. `pgrep -f '/REAPER/reaper$'` first. The audio repo's `install.sh` already does this for the default template (`newprojtmpl`) and the script shortcuts (`reaper/actions.conf`); extend it rather than editing by hand. The section header in `reaper.ini` is lowercase `[reaper]`.
 
-Exception: `reaper.AddRemoveReaScript(true, 0, path, true)` registers a script in the action list of the running instance and persists it. Its command id is `RS` plus the sha1 of the path under `Scripts/` in upper case (bash: `printf 'MUSIC-RIG/%s' "${script^^}" | sha1sum`), so it can be computed with REAPER closed. Shortcuts have no API: `KEY <flags> <keycode> _RS<id> 0` in `reaper-kb.ini`, flags 1 + Shift 4 + Ctrl 8 + Alt 16.
+Exception: `reaper.AddRemoveReaScript(true, 0, path, true)` registers a script in the action list of the running instance and persists it. Its command id is `RS` plus the lowercase-hex sha1 of the upper-cased path under `Scripts/` (bash: `printf 'MUSIC-RIG/%s' "${script^^}" | sha1sum`), so it can be computed with REAPER closed. This matches every id REAPER wrote for the music-rig scripts, and the audio repo's `tests/actions.bats` checks it. Shortcuts have no API: `KEY <flags> <keycode> _RS<id> 0` in `reaper-kb.ini`, flags 1 + Shift 4 + Ctrl 8 + Alt 16.
 
 ### Templates
 
