@@ -245,21 +245,22 @@ add_plan_load() {
 # add_plan's second step: the phases an earlier add left on a board row or in the queue, checked against the chain, and --after
 # read as add reads it (add_gates: an item slug, a finished item or an open board row id).
 add_plan_scan() {
-  # A phase an earlier add filed on its board row behind a gate (plan_gated_rows) waits there: a second add keeps
-  # it on that row (rowof: its slug -> row id) and files only the phases on no row and in no item, so a line
-  # added to a filed chain mid-flight is filed once. A gated row naming the plan with no phase number on it
+  # A phase an earlier add filed on its board row (plan_phase_rows), open behind a gate or with its gate taken off,
+  # waits there: a second add keeps it on that row (rowof: its slug -> row id) and files only the phases on no row
+  # and in no item, so a line added to a filed chain mid-flight is filed once. A started row's phase is its item's
+  # (rowup: its slug -> <project>:<row id>, promoted_holder). A gated row naming the plan with no phase number on it
   # (the plan's own row) refuses the add, as the chain is not filed yet.
-  rowof=() rowph=()
+  rowof=() rowph=() rowup=()
   board="$(notes board --json 2>/dev/null)" || board=''
-  mid="$(plan_gated_rows "$board" | jq -rs --arg p "$planf" "$PLAN_ITEMS_JQ"' .[] | select(names_plan($p)) | [.slug, (.task | gsub("[\t\n]"; " "))] | @tsv')"
-  local mid_id mid_task mid_ph re='(^|[[:space:]])Phases? ([0-9]+( and [0-9]+)*) of the plan ' plain=''
-  while IFS=$'\t' read -r mid_id mid_task; do
+  # The epic the plan names, which a phase row is a child of: put on each phase too (add_plan_queue).
+  pepic="$(plan_epic "$planf")"
+  local mid_id mid_state mid_gated mid_ph mid_proj plain=''
+  while IFS=$'\x1f' read -r mid_id mid_state mid_gated mid_ph mid_proj; do
     [ -n "$mid_id" ] || continue
-    if [[ "$mid_task" =~ $re ]]; then
-      mid_ph="${BASH_REMATCH[2]// and / }"
-      rowof["$prefix-p${mid_ph%% *}"]="$mid_id" rowph["$mid_id"]="$mid_ph"
-    else plain+="${plain:+ }$mid_id"; fi
-  done <<<"$mid"
+    if [ -z "$mid_ph" ]; then [ -z "$mid_gated" ] || plain+="${plain:+ }$mid_id"
+    elif [ "$mid_state" = open ]; then rowof["$prefix-p${mid_ph%% *}"]="$mid_id" rowph["$mid_id"]="$mid_ph"
+    else rowup["$prefix-p${mid_ph%% *}"]="$mid_proj:$mid_id" rowph["$mid_id"]="$mid_ph"; fi
+  done < <(plan_phase_rows "$board" "$planf" "$pepic")
   # gate: none
   [ -z "$plain" ] || die "phases of $planf already wait on the board: rows $plain (nothing was added; queue a phase that is not on one with a plain add)"
   # Each open phase a live item already holds, under any slug (phases_holder), is kept on that item and the
@@ -281,6 +282,7 @@ add_plan_scan() {
   fresh=()
   while IFS=$'\t' read -r s dep ph text _; do
     by="$(phases_holder "$ph")" || exit $?
+    [ -n "$by" ] || [ -z "${rowup[$s]:-}" ] || by="$(promoted_holder "$s" "$ph")" || exit $?
     if [ -n "$by" ]; then holder[$s]="$by"
     elif [ -n "${rowof[$s]:-}" ]; then
       # gate: none
@@ -301,6 +303,41 @@ add_plan_scan() {
   # gate: none
   [ ${#fresh[@]} -gt 0 ] || die "the phases of $planf${picked:+ named by --phase} are already queued or filed:$( [ ${#holder[@]} = 0 ] || printf ' %s' "$(printf '%s\n' "${holder[@]}" | sort -u | paste -sd' ')")${rowof[*]:+$([ ${#holder[@]} = 0 ] || echo ,) rows $(printf '%s\n' "${rowof[@]}" | sort -V | paste -sd' ')} (nothing was added)"
   for s in "${fresh[@]}"; do [ -z "$(find_item "$s")" ] || die "already in the queue: $s (nothing was added)"; done
+}
+
+# plan_phase_rows <board json> <plan> <epic> -> "<id> US <state> US <1 when gated> US <phases> US <project>" (US the unit
+# separator: read collapses an empty tab field) for each open or started board row that stands for phases of <plan>:
+# its details carry add_plan's brief naming the plan's file ("Phases 4 and 5 of the plan <path>/<file>": "4 5"), or,
+# with a brief naming no plan, it is a child of the plan's epic (#of/<epic>) whose title carries plan_phase_title's
+# label with the plan's heading ("(P4, <heading>)", "(P4+5, <heading cut short>)"), as a row triage retitled keeps
+# it. The heading is what tells this plan's P1 from another's under one epic (48 plans share ar-1282), so a plan with
+# none, or a bare "(P4)" label, matches by brief alone. A row whose brief names the plan with no phase number prints
+# none. Nothing when the board was not read.
+plan_phase_rows() {
+  jq -r --arg b "/$(basename "$2")" --arg e "${3,,}" --arg h "$(plan_heading "$2")" "$BOARD_GATED_JQ"'.rows[]? | select(.id != null and (.state == "open" or .state == "doing")) | . as $row
+    | ((.details // []) | if type == "array" then join(" ") else tostring end | gsub("[\t\n]"; " ")) as $d
+    | if ($d | contains($b)) then (first($d | capture("(^|\\s)Phases? (?<n>[0-9]+( and [0-9]+)*) of the plan ").n | gsub(" and "; " ")) // "")
+      elif $e != "" and $h != "" and ($d | contains(" of the plan ") | not) and any(.tags[]?; ascii_downcase == "of/" + $e)
+      then first(.text // "" | capture("\\(P(?<n>[0-9]+([+][0-9]+)*), (?<h>[^)]+)\\)") | select(.h as $t | $h | startswith($t)) | .n | gsub("[+]"; " "))
+      else empty end
+    | . as $ph | $row | [.id, .state, (if gated then "1" else "" end), $ph, (.project // "")] | join("\u001f")' <<<"$1" 2>/dev/null || true
+}
+
+# promoted_holder <slug> <phases> -> the item that works the started board row add_plan_scan read as <phases> of the plan
+# (rowup): the live item on that row (live_owner row: one promoted from it is named after it, from: board:<row>; a hand
+# session's carries row:), else the row's item that closed ok. Refuses the add when the row holds other phases, or when
+# no item here works it: a row promoted on another host reaches this queue when store-sync pulls its item. Why: ar-10172,
+# promoted on razer-laptop, was pulled here 20 s after an add --plan that queued its phase 1 again and gated phase 3 on
+# the copy (ar-10444).
+promoted_holder() {
+  local r="${rowup[$1]}" own
+  local id="${r##*:}"
+  [ "${rowph[$id]}" = "$2" ] || die "row $id holds phases ${rowph[$id]} of $planf, which gives $1 phases $2 now (nothing was added; keep each filed phase's P<N> label)"
+  own="$(live_owner row "$r" "")" || exit $?
+  own="${own%%$'\t'*}"
+  [ -n "$own" ] || [ -z "$(finished_ok "$id")" ] || own="$id"
+  [ -n "$own" ] || die "row $id stands for phases $2 of $planf and is started, but no item in this queue works it: an item promoted on another host is here once store-sync pulls it, so run the same add again then (nothing was added)"
+  printf '%s\n' "$own"
 }
 
 # plan_claimless_holder <slug> <phases>: the live item <slug> of add_plan's plan holds the one phase <phases> its slug
@@ -397,8 +434,6 @@ add_plan_queue() {
   # releases at once), since its chain slug has no item to wait on.
   key=() landed_as=()
   total="$(wc -l <<<"$rows")"
-  # The epic the plan names goes on each phase (plan_epic): the add reads no plan file.
-  pepic="$(plan_epic "$planf")"
   while IFS=$'\t' read -r s dep ph text ttl _ at; do
     ptags="$tags"; for nt in $(takes_field "$ranked" "$s" 4); do [[ " $ptags " == *" $nt "* ]] || ptags="${ptags:+$ptags }$nt"; done
     IFS=$'\t' read -r pprio ptags < <(phase_hold "$(takes_field "$ranked" "$s" 3 "$priority")" "$ptags" "$at")
@@ -458,10 +493,10 @@ add_plan_start() {
 
 # add_plan: add --plan (cmd_add_plan), reading its locals (the markers: plan_groups, above).
 add_plan() {
-  local groups taken subs prefix rows ranked board mid mid_id mid_task re plain s d dep ph text wait fresh ln lsl s0 ph0 open
+  local groups taken subs prefix rows ranked board plain s d dep ph text wait fresh ln lsl s0 ph0 open
   local n total why by skipped added out rc held pend filed at ptags pprio pwhy f pepic
   # each starts empty, not unset: `local -A x` leaves x unset, and bash 5.3 under set -u calls ${#x[@]} of it unbound (add_plan_scan's refusal reads ${#holder[@]})
-  local -A rowof=() rowph=() landed=() key=() landed_as=() holder=() unpicked=()
+  local -A rowof=() rowph=() rowup=() landed=() key=() landed_as=() holder=() unpicked=()
   local kph kat
   add_plan_load
   add_plan_scan

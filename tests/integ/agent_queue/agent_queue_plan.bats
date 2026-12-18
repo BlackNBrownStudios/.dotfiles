@@ -151,6 +151,33 @@ load 'common'
   [ "$(field "$(item queued my-plan-p6)" after)" = my-plan-p4 ]
 }
 
+@test "add --plan keeps a phase whose row was promoted by hand on that row's item, read by its #of/<epic> and label, and refuses until the item is here (ar-10444)" {
+  story_notes; echo 20 > "$NOTES_FIXTURE/story.seq"
+  P="$SANDBOX/kb.md"
+  printf '# K\n\nepic: lv-1\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two (after 1; needs one)\n- [ ] P3 three (after 2; needs two)\n' > "$P"
+  # P1's row, retitled by triage down to its label and epic, was promoted on another host: started, its item not pulled here yet.
+  jq -n '{rows: [{project: "level", profile: "bnb", owner: "agent", id: "lv-7", state: "doing", tags: ["of/lv-1"],
+    text: "feat(x): the first thing, reworded (P1, K)", details: []},
+    {project: "level", profile: "bnb", owner: "agent", id: "lv-8", state: "doing", tags: ["of/lv-1"],
+    text: "another plan of the epic (P2, Other)", details: []}], done: []}' > "$NOTES_FIXTURE/board.json"
+  run "$AQ" add --plan "$P" --project level --priority normal
+  assert_failure
+  assert_output --partial "row lv-7 stands for phases 1 of $P and is started, but no item in this queue works it"
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/ 2>/dev/null)" ]
+  # store-sync pulls it: the item is named after the row and came from it, with no plan: field and no brief.
+  mkdir -p "$AGENT_QUEUE_DIR/queued"
+  printf '%s\n' 'slug: lv-7' 'project: level' 'mode: oneshot' 'priority: normal' 'from: board:level:lv-7' 'agent: claude' \
+    'queued: 2026-12-18T18:16:47Z' --- 'feat(x): the first thing, reworded (P1, K)' > "$AGENT_QUEUE_DIR/queued/20261218-101647-lv-7.md"
+  run "$AQ" add --plan "$P" --project level --priority normal
+  assert_success
+  assert_output --partial "kept lv-7, which holds phase 1 of"
+  # NEGATIVE CONTROL: no second item for phase 1, and phase 2 waits on the real one; lv-8, another plan's P2 under the
+  # same epic, holds nothing of this one.
+  [ -z "$(find "$AGENT_QUEUE_DIR" -name '*-kb-p1.md')" ]
+  [ "$(field "$(item queued kb-p2)" after)" = lv-7 ]
+  [ "$(field "$(item queued kb-p3)" after)" = kb-p2 ]
+}
+
 @test "add --plan --phase on a phase whose gated row holds it and no item does refuses naming the row, with no shell error" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   plan_fixture
