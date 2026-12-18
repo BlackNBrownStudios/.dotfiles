@@ -6,11 +6,14 @@
 //! when it failed on the queue runs of two different PRs built on one base sha, and clears when a
 //! later run on the base branch (a queue run, a push or the schedule) passed it. Any later run, not
 //! only one on a newer base: the fix PR's own queue run sits on the red base, and nothing else
-//! enqueues meanwhile. A pair of entries that fail together because the one ahead broke the test
-//! also reads red, and clears when the rebuilt entry passes. A red the ledger never sees cleared
-//! ends with the window.
+//! enqueues meanwhile; the schedule's full suite, every three hours, passes a test no queue run
+//! picks. A queue entry is built on the group ahead of it, so the entries a broken head takes
+//! down each have their own base: two PRs on one base are two heads, each built on main itself
+//! (the ledger of 2026-12-17). A red the ledger never sees cleared ends with the window.
 //!
-//! A PR that changes the red test's file or its subject is the fix and is not held (`fixes`).
+//! A PR is the fix and is not held when it changes the red test's file or its subject (`fixes`), or
+//! when its own pull_request run passed the test after the red began: that run tested the PR on a
+//! main that held the red (`passed_since`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -36,6 +39,8 @@ pub struct Red {
     pub base: String,
     /// The PRs whose queue runs failed it there, ascending.
     pub prs: Vec<u64>,
+    /// The start of the first failing run, unix seconds.
+    pub from: i64,
     /// The start of the last failing run, unix seconds.
     pub at: i64,
 }
@@ -85,10 +90,12 @@ fn on_base(r: &Row, base: &str) -> bool {
     }
 }
 
+/// One test's failures on one base sha: PR -> its first and last failing start.
+type Failures = BTreeMap<u64, (i64, i64)>;
+
 /// The tests red on `base` in `rows` started at or after `since`.
 pub fn reds(rows: &[Row], base: &str, since: i64) -> Vec<Red> {
-    // (file, name, base sha) -> PR -> its last failing start
-    let mut failed: BTreeMap<(String, String, String), BTreeMap<u64, i64>> = BTreeMap::new();
+    let mut failed: BTreeMap<(String, String, String), Failures> = BTreeMap::new();
     for r in rows
         .iter()
         .filter(|r| r.started >= since && r.result == "failed")
@@ -103,18 +110,19 @@ pub fn reds(rows: &[Row], base: &str, since: i64) -> Vec<Red> {
         if name == SHARD_DEADLINE {
             continue;
         }
-        let at = failed
+        let span = failed
             .entry((file, name, sha.to_string()))
             .or_default()
             .entry(pr)
-            .or_insert(r.started);
-        *at = (*at).max(r.started);
+            .or_insert((r.started, r.started));
+        *span = (span.0.min(r.started), span.1.max(r.started));
     }
     let mut out: Vec<Red> = failed
         .into_iter()
         .filter(|(_, prs)| prs.len() >= 2)
         .map(|((file, name, sha), prs)| Red {
-            at: prs.values().copied().max().unwrap_or(0),
+            from: prs.values().map(|s| s.0).min().unwrap_or(0),
+            at: prs.values().map(|s| s.1).max().unwrap_or(0),
             prs: prs.into_keys().collect(),
             file,
             name,
@@ -171,11 +179,30 @@ pub fn recent_rows(root: &Path, repo: &str, hours: i64) -> Result<Vec<Row>, Stri
     Ok(rows)
 }
 
-/// The reds of `repo`'s main that none of `files` fixes.
-pub fn held(rows: &[Row], base: &str, since: i64, files: &BTreeSet<String>) -> Vec<Red> {
+/// Whether a pull_request run of the PR branch `head` passed the red's test at or after the red
+/// began: the run tested the PR merged onto a main that already held the red.
+pub fn passed_since(rows: &[Row], red: &Red, head: &str) -> bool {
+    !head.is_empty()
+        && rows.iter().any(|r| {
+            r.event == "pull_request"
+                && r.branch == head
+                && r.result == "passed"
+                && r.started >= red.from
+                && test_of(r) == (red.file.clone(), red.name.clone())
+        })
+}
+
+/// The reds of `repo`'s main that none of `files` fixes and the PR branch `head` has not passed.
+pub fn held(
+    rows: &[Row],
+    base: &str,
+    since: i64,
+    files: &BTreeSet<String>,
+    head: &str,
+) -> Vec<Red> {
     reds(rows, base, since)
         .into_iter()
-        .filter(|red| !files.iter().any(|p| fixes(red, p)))
+        .filter(|red| !files.iter().any(|p| fixes(red, p)) && !passed_since(rows, red, head))
         .collect()
 }
 
@@ -328,7 +355,8 @@ mod tests {
                 &rows,
                 "main",
                 0,
-                &set(&["docs/x.md", ".local/bin/agent-land"])
+                &set(&["docs/x.md", ".local/bin/agent-land"]),
+                ""
             )
             .len(),
             1
@@ -337,22 +365,24 @@ mod tests {
             &rows,
             "main",
             0,
-            &set(&["tests/unit/fleet_bench/fleet_bench_kpi.bats"])
+            &set(&["tests/unit/fleet_bench/fleet_bench_kpi.bats"]),
+            ""
         )
         .is_empty());
         assert!(held(
             &rows,
             "main",
             0,
-            &set(&[".local/src/fleet-bench/fleet-bench"])
+            &set(&[".local/src/fleet-bench/fleet-bench"]),
+            ""
         )
         .is_empty());
         assert_eq!(
-            held(&rows, "main", 0, &set(&[".local/src/fleet/src/lib.rs"])).len(),
+            held(&rows, "main", 0, &set(&[".local/src/fleet/src/lib.rs"]), "").len(),
             1
         );
         assert_eq!(
-            held(&rows, "main", 0, &set(&[".local/bin/fleet-benchmark"])).len(),
+            held(&rows, "main", 0, &set(&[".local/bin/fleet-benchmark"]), "").len(),
             1
         );
         let named = Red {
@@ -360,10 +390,76 @@ mod tests {
             name: "rust-inputs.txt lists every outside path a crate reads".into(),
             base: BASE.into(),
             prs: vec![6030, 6032],
+            from: 1,
             at: 1,
         };
         assert!(fixes(&named, "tests/rust-inputs.txt"));
-        assert!(!fixes(&named, "tests/pick.sh"));
+        assert!(fixes(&named, "tests/pick.sh"));
+        assert!(!fixes(&named, "tests/shard.sh"));
+    }
+
+    #[test]
+    fn a_pr_whose_own_run_passed_the_test_after_the_red_began_is_not_held() {
+        let pr_run = |branch: &str, t: i64, result: &str| Row {
+            event: "pull_request".into(),
+            branch: branch.into(),
+            ..kpi(0, BASE, t, "/work/tests/unit/fleet_bench_kpi.bats", result)
+        };
+        let fix = ".local/src/fleet/src/lib.rs";
+        let none = BTreeSet::new();
+        let red = vec![
+            kpi(6060, BASE, 100, "fleet_bench_kpi.bats", "failed"),
+            kpi(5930, BASE, 200, "fleet_bench_kpi.bats", "failed"),
+        ];
+        let with = |extra: Row| [red.clone(), vec![extra]].concat();
+        // the fix lives in a file no name matches; its own run on the red main passed the test
+        assert!(held(
+            &with(pr_run("agent-3-fix", 150, "passed")),
+            "main",
+            0,
+            &none,
+            "agent-3-fix"
+        )
+        .is_empty());
+        // controls: a pass before the red began, another branch's pass, a failed run, no head
+        assert_eq!(
+            held(
+                &with(pr_run("agent-3-fix", 50, "passed")),
+                "main",
+                0,
+                &none,
+                "agent-3-fix"
+            )
+            .len(),
+            1
+        );
+        assert_eq!(
+            held(
+                &with(pr_run("agent-9-x", 150, "passed")),
+                "main",
+                0,
+                &none,
+                "agent-3-fix"
+            )
+            .len(),
+            1
+        );
+        assert_eq!(
+            held(
+                &with(pr_run("agent-3-fix", 150, "failed")),
+                "main",
+                0,
+                &none,
+                "agent-3-fix"
+            )
+            .len(),
+            1
+        );
+        assert_eq!(
+            held(&with(pr_run("", 150, "passed")), "main", 0, &none, "").len(),
+            1
+        );
+        assert!(!fixes(&reds(&red, "main", 0)[0], fix));
     }
 
     #[test]

@@ -11,7 +11,7 @@ RED_LINE='fleet_bench_kpi.bats: kpi thresholds read failed on the merge queue ru
 QUEUE_RULES='[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":false,"required_status_checks":[{"context":"gate"}]}},{"type":"merge_queue","parameters":{"merge_method":"SQUASH","grouping_strategy":"ALLGREEN","max_entries_to_merge":5}}]'
 
 # red_base: the base has a merge queue (its rules list a merge_queue rule; the queue's graphql read answers MERGED at once,
-# on top of common.bash's gh stub) and a hub-cases stub on the sandbox PATH:
+# on top of common.bash's gh stub; with a queued file, its first read answers OPEN and in the queue) and a hub-cases stub on the sandbox PATH:
 # hub.rc, its exit codes one a line, popped as read (0 when empty); each call logs its argv, and its
 # stdin lands in hub.stdin. On exit 1 it prints RED_LINE.
 red_base() {
@@ -32,6 +32,8 @@ EOF
   gh_script <<'EOF2'
 case "$1 $2" in
 'api graphql') printf 'gh %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
+  if [ -e "$NOTES_FIXTURE/queued" ]; then rm "$NOTES_FIXTURE/queued"
+    echo '{"data":{"repository":{"pullRequest":{"id":"PR_q","state":"OPEN","isInMergeQueue":true}}}}'; exit 0; fi
   echo '{"data":{"repository":{"pullRequest":{"state":"MERGED"}}}}'; exit 0 ;;
 esac
 . "$NOTES_FIXTURE/gh.main"
@@ -49,7 +51,7 @@ EOF2
   run grep '^gh pr merge' "$LOG"
   assert_failure
   run grep '^hub-cases' "$LOG"
-  assert_output 'hub-cases red-main --repo o/r --base main --files -'
+  assert_output 'hub-cases red-main --repo o/r --base main --head pr-42 --files -'
   run cat "$NOTES_FIXTURE/hub.stdin"
   assert_output 'docs/x.md'
 }
@@ -79,6 +81,23 @@ EOF2
   refute_output --partial 'red-main:'
   run cat "$NOTES_FIXTURE/hub.stdin"
   assert_output 'tests/unit/fleet_bench/fleet_bench_kpi.bats'
+}
+
+@test "a PR already in the merge queue (a re-run) is not held on a red: a line says so and the land goes on" {
+  red_base 1
+  touch "$NOTES_FIXTURE/queued"
+  AGENT_LAND_RED_MAIN_WAIT=0 run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'red-main: main reads red, but #42 is already in its merge queue, so nothing is held'
+  assert_line 'landed #42'
+}
+
+@test "a fork's PR reads the ledger with no --head: its branch name is not this repo's" {
+  red_base 0
+  echo true >"$NOTES_FIXTURE/head.cross"
+  run "$LAND" 42 --item ship
+  run grep '^hub-cases' "$LOG"
+  assert_output 'hub-cases red-main --repo o/r --base main --files -'
 }
 
 @test "an unreadable ledger (or a hub-cases with no red-main) holds nothing: a line says so and the PR enqueues" {

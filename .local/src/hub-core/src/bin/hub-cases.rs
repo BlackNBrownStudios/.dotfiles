@@ -10,11 +10,12 @@
 //! hub-cases causes [--repo NAME] [--since DAY] [--until DAY]
 //! hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]
 //! hub-cases check false-red|stale
-//! hub-cases red-main --repo OWNER/NAME [--base BRANCH] [--hours N] [--files FILE|-]
+//! hub-cases red-main --repo OWNER/NAME [--base BRANCH] [--hours N] [--files FILE|-] [--head BRANCH]
 //! ```
 //!
 //! `red-main` prints each test red on the base (main by default) that none of `--files` (one changed
-//! path a line, `-` for stdin) fixes, one a line, and exits 1; with none it exits 0, and 2 when the
+//! path a line, `-` for stdin) fixes and no passing pull_request run of the PR branch `--head` since
+//! the red began clears, one a line, and exits 1; with none it exits 0, and 2 when the
 //! ledger cannot be read (`hub_core::red_main`). agent-land asks it before a merge-queue enqueue.
 //!
 //! `check` is what Sentinel's `flake-false-red` and `flake-json-stale` watches run: it prints each
@@ -50,7 +51,7 @@ use hub_core::session_actions::System;
 /// timeout, which `schedules-sync` has used some of.
 const BUDGET_SECS: u64 = 240;
 
-const USAGE: &str = "usage: hub-cases ingest [--repo OWNER/NAME] [--days N] [--cap N] [--budget-secs N] [--backfill [--bundle GLOB]...]\n       hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE]\n       hub-cases causes [--repo NAME] [--since DAY] [--until DAY]\n       hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]\n       hub-cases check false-red|stale\n       hub-cases red-main --repo OWNER/NAME [--base BRANCH] [--hours N] [--files FILE|-]";
+const USAGE: &str = "usage: hub-cases ingest [--repo OWNER/NAME] [--days N] [--cap N] [--budget-secs N] [--backfill [--bundle GLOB]...]\n       hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE]\n       hub-cases causes [--repo NAME] [--since DAY] [--until DAY]\n       hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]\n       hub-cases check false-red|stale\n       hub-cases red-main --repo OWNER/NAME [--base BRANCH] [--hours N] [--files FILE|-] [--head BRANCH]";
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts::default();
@@ -369,8 +370,13 @@ fn check_main(args: &[String]) -> ExitCode {
 /// `hub-cases red-main`: the tests red on a repo's base branch that the given changed files do not
 /// fix, one a line; exit 1 when there is one, 2 on a bad argument or an unreadable ledger.
 fn red_main_main(args: &[String]) -> ExitCode {
-    let (mut repo, mut base, mut hours, mut files) =
-        (None, "main".to_string(), red_main::WINDOW_HOURS, None);
+    let (mut repo, mut base, mut hours, mut files, mut head) = (
+        None,
+        "main".to_string(),
+        red_main::WINDOW_HOURS,
+        None,
+        String::new(),
+    );
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let Some(v) = it.next() else {
@@ -388,6 +394,7 @@ fn red_main_main(args: &[String]) -> ExitCode {
                 }
             },
             "--files" => files = Some(v.clone()),
+            "--head" => head = v.clone(),
             _ => {
                 eprintln!("hub-cases: unknown argument {a}\n{USAGE}");
                 return ExitCode::from(2);
@@ -422,7 +429,7 @@ fn red_main_main(args: &[String]) -> ExitCode {
         }
     };
     let since = hub_core::jobs::now() - hours * 3600;
-    let held = red_main::held(&rows, &base, since, &changed);
+    let held = red_main::held(&rows, &base, since, &changed, &head);
     for red in &held {
         println!("{}", red.line());
     }
