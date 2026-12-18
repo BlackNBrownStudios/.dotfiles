@@ -140,7 +140,7 @@ landed_pr() {
   local ref st
   [[ "$2" =~ ^landed\ by\ ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+|https?://[^/\ ]+/[^/\ ]+/[^/\ ]+/pull/[0-9]+) ]] && ref="${BASH_REMATCH[1]}" || die "$1: --end landed_by_other --why names the PR that landed the work: --why \"landed by <owner>/<repo>#N\""
   ref="$(drop_pr "$ref")" || exit 1
-  st="$(pr_state "$ref" || true)"
+  st="$(pr_state_now "$ref" || true)"
   [ "$st" = MERGED ] || die "$1: --why names $ref, which is ${st:-not readable} here, not MERGED: close it landed_by_other once that PR merged"
 }
 
