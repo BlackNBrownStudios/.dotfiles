@@ -1278,15 +1278,15 @@ hold_lock() {
   assert_equal "$(cat "$PUB/f")" v2
 }
 
-@test "a staged build runs under the pass lock and any other after it, under the after lock, and the shell pass skips silently while another holds the pass lock, stamp unwritten (ar-7, ar-10369)" {
+@test "a staged build runs under the pass lock and any other after it, under the after lock, each holding the one build slot, and the shell pass skips silently while another holds the pass lock, stamp unwritten (ar-7, ar-10369)" {
   command -v flock >/dev/null 2>&1 || skip 'no flock here'
   rust_tool fleet agent-queue 500 front
   rust_tool agent-web agent-web 500
-  sed -i '2i c="$XDG_CACHE_HOME/dotfiles-autopull"; flock -n "$c/pass.lock" true && p=free || p=held; flock -n "$c/after.lock" true && a=free || a=held; echo "cargo in ${PWD##*/}: pass lock $p, after lock $a" >>"$NOTES_FIXTURE/calls.log"' "$SANDBOX/bin/cargo"
+  sed -i '2i c="$XDG_CACHE_HOME/dotfiles-autopull"; flock -n "$c/pass.lock" true && p=free || p=held; flock -n "$c/after.lock" true && a=free || a=held; flock -n "$c/build/build.lock" true && b=free || b=held; echo "cargo in ${PWD##*/}: pass lock $p, after lock $a, build slot $b" >>"$NOTES_FIXTURE/calls.log"' "$SANDBOX/bin/cargo"
   run "$PULL" --now "$PUB"
   assert_success
-  assert_called 'cargo in fleet: pass lock held, after lock free'
-  assert_called 'cargo in agent-web: pass lock free, after lock held'
+  assert_called 'cargo in fleet: pass lock held, after lock free, build slot held'
+  assert_called 'cargo in agent-web: pass lock free, after lock held, build slot held'
   assert_not_called 'cargo in agent-web: pass lock held'
   run grep -E '\] --now .+: the pass held the pass lock [0-9]+s$' "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
   assert_success
