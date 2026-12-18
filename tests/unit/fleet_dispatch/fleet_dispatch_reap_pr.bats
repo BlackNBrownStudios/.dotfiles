@@ -40,7 +40,7 @@ load 'fleet_dispatch_reap_pr'
 
 
 # ar-10133: waiting/ is no queue state any more. The first reap after the change moves what an older pass left there
-# to queued/ (agent-queue migrate-waiting) and parks each on its pending ask, so the answer still reaches it.
+# to queued/ (agent-queue migrate-waiting) and parks each on its pending ask, so the answer still reaches it; its journal line says which.
 @test "reap: an item left in the retired waiting/ moves to queued/ held on its pending ask, and the log names it (ar-10133)" {
   project game beta "$SANDBOX/repos/game"
   started_item blocked lab:game-agent-1 run '' human waiting
@@ -50,14 +50,14 @@ load 'fleet_dispatch_reap_pr'
 
   run cmd_reap
   assert_success
-  assert_output --partial "reap: queue item blocked left the retired waiting/: "
+  grep -qF "reap: queue item blocked left the retired waiting/: " "$FLEET_DISPATCH_JOURNAL" || fail "the move is not in the journal"
   assert_equal "$(agent-queue show blocked --json | jq -r '[.state, .tags] | join("|")')" "queued|ask:$id=a+b"
   assert [ ! -e "$AGENT_QUEUE_DIR/waiting" ]
   # The item holds no session of the old run, and a second pass has nothing left to move.
   assert_equal "$(qfield "$(qitem queued blocked)" session)" ''
   run cmd_reap
   assert_success
-  refute_output --partial 'left the retired waiting/'
+  assert_equal "$(grep -c 'left the retired waiting/' "$FLEET_DISPATCH_JOURNAL")" 1
   assert_equal "$(agent-queue show blocked --json | jq -r '[.state, .tags] | join("|")')" "queued|ask:$id=a+b"
 }
 
@@ -68,7 +68,7 @@ load 'fleet_dispatch_reap_pr'
 
   run cmd_reap
   assert_success
-  assert_output --partial "reap: queue item idle left the retired waiting/ for queued/, on no pending ask"
+  grep -qF "reap: queue item idle left the retired waiting/ for queued/, on no pending ask" "$FLEET_DISPATCH_JOURNAL" || fail "the move is not in the journal"
   assert_equal "$(agent-queue show idle --json | jq -r .state)" queued
   assert [ ! -e "$AGENT_QUEUE_DIR/waiting" ]
 }
