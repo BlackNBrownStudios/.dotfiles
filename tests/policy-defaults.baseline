@@ -411,7 +411,6 @@
 .local/src/fleet-shepherd/fleet-shepherd FLEET_SHEPHERD_TAKEOVER_TRIES
 .local/src/fleet-shepherd/fleet-shepherd FLEET_SHEPHERD_TICK_SLACK_MIN
 .local/src/fleet-shepherd/fleet-shepherd FLEET_SHEPHERD_USAGE_WAIT
-.local/src/fleet-shepherd/lib/check.sh FLEET_SHEPHERD_HAND
 .local/src/fleet-shepherd/lib/pass.sh CANARY_EVERY
 .local/src/fleet-triage/lib/triage.sh UPSERT_CAPPED
 .local/src/fleet-triage/lib/triage.sh UPSERT_CAPPED

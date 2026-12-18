@@ -232,20 +232,25 @@ pub fn tag_pane(ctx: &Ctx, expires: i64, pane: Option<&str>) -> i32 {
 /// pass to another pane and keeps its id. The pass the runner just started holds it before its
 /// claude registers, for a lease window, so the pass it replaced cannot act in those seconds.
 pub fn holds(ctx: &Ctx) -> i32 {
-    let Some(me) = env_set("CLAUDE_CODE_SESSION_ID") else {
-        return 0;
-    };
-    let Ok(lease) = std::fs::read_to_string(ctx.ledger.join(".lease")) else {
-        return 0;
-    };
-    let Some(first) = lease.lines().next() else {
-        return 0;
-    };
+    match refusal(ctx) {
+        None => 0,
+        Some(why) => {
+            eprintln!("{why}");
+            3
+        }
+    }
+}
+
+/// Why the calling session may not act for the shepherd ([`holds`]), `None` when it may.
+pub(super) fn refusal(ctx: &Ctx) -> Option<String> {
+    let me = env_set("CLAUDE_CODE_SESSION_ID")?;
+    let lease = std::fs::read_to_string(ctx.ledger.join(".lease")).ok()?;
+    let first = lease.lines().next()?;
     let f: Vec<&str> = first.split_whitespace().collect();
     let at: i64 = f.get(1).and_then(|a| a.parse().ok()).unwrap_or(0);
     let id = f.get(2).copied().unwrap_or("");
     if id.is_empty() || id == "-" || id == me {
-        return 0;
+        return None;
     }
     if !sys::live_sids(ctx).iter().any(|s| s == id) {
         let pass = sys::slurp(&ctx.ledger.join(".pass"));
@@ -255,17 +260,16 @@ pub fn holds(ctx: &Ctx) -> i32 {
             .and_then(|l| l.split_whitespace().next())
             .unwrap_or("");
         if !(id == cur && now() - at < ctx.lease_min * 60) {
-            return 0;
+            return None;
         }
     }
-    eprintln!(
+    Some(format!(
         "fleet-shepherd: refused: pass {} holds the shepherd lease, not this session ({}), and only the holder acts. The pass running now is in window {} of session {} (Prefix P, its shepherd row); do nothing more here.",
         head8(id),
         head8(&me),
         ctx.window,
         ctx.session
-    );
-    3
+    ))
 }
 
 fn head8(s: &str) -> &str {
