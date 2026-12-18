@@ -20,8 +20,13 @@
 //!   PR`: the reads over a pass's PR-store files (K is `prs_key`, may be empty).
 //! - `merged-prs`, `prs-cell`: the cells of the `session_prs` JSON on stdin.
 //! - `landed-named -- LIST PLAN...`, `pr-made-here -- DIR N BRANCH PRS TRANSCRIPT PLAN [OTHERS]`
-//!   (exit 1 for no), and over the queue lines on stdin `validate-failed-here -- SLUGS` (exit 1
-//!   for no) and `validate-hold --cache C --main-cache M --ttl S --lib L -- SLUGS OID CLONE`.
+//!   (exit 1 for no).
+//! - The landing reads (landing): `train-lapse --key K --drivers D -- WAIT LAND HOST QWAIT JOB
+//!   DIR`, `critical-of --cache C --key K -- LAND IROW PR`, and over the queue lines on stdin
+//!   `pr-owner --fields F -- REF OWN SID ME`, `pr-wait --key K --queue-label L --cache C
+//!   --main-cache M --ttl S --lib LIB -- G STATE XR DIR CI PR OID CHAIN SLUGS HEALTH` (two lines:
+//!   the landing wait, then the wait) and `pr-not-here -- HOST STATE SLUGS DIR N BRANCH PRS
+//!   TRANSCRIPT PLAN [OTHERS]` (exit 1 for no). K is `prs_key`, empty for none.
 //! - The shepherd ledger and the labels (ledger), each taking `--ledger L --closed C --nudges N
 //!   --labels B --state S` (the entry's LEDGER, CLOSED, NUDGES, LABELS, STATE_FILE) and reading the
 //!   ones it needs: `nudged SID FACT` and `escalated SID FACT` (exit 1 for no), `mark SID FACT`,
@@ -56,6 +61,7 @@
 //! A transcript that is `-`, empty or unreadable reads no task and no wake.
 
 use super::bucket::{self, Facts, Rule};
+use super::landing::{self, Keep, OpenPr, TrainWait};
 use super::ledger::{Ledger, Live, Refused};
 use super::views::{self, Shown};
 use super::{browsers, facts, git, handoffs, proof, prs, prs_store, tasks, waits, wakes};
@@ -110,7 +116,8 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "train-of" | "queued-in" | "queue-place" | "landing" | "merge-queued" | "pr-item"
         | "refused-wait" => prs_op(c),
         "prs-files" | "merged-prs" | "prs-cell" => store_op(c),
-        "landed-named" | "pr-made-here" | "validate-failed-here" | "validate-hold" => proof_op(c),
+        "landed-named" | "pr-made-here" => proof_op(c),
+        "train-lapse" | "critical-of" | "pr-owner" | "pr-wait" | "pr-not-here" => landing_op(c),
         "nudged" | "escalated" | "mark" | "mark-close" | "mark-release" | "escalate"
         | "release-left" | "labels-of" | "resolve-sid" | "label" | "prune-labels" => ledger_op(c),
         "pending-asks" | "asks-for" | "parked-of" | "handed-asks" | "held-asks" | "item-asks" => {
@@ -301,7 +308,6 @@ fn store_op(c: &Call) -> Result<i32, String> {
 }
 
 fn proof_op(c: &Call) -> Result<i32, String> {
-    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
     let yes = |b: bool| if b { 0 } else { NO_ANSWER };
     match c.op.as_str() {
         "landed-named" => {
@@ -315,49 +321,133 @@ fn proof_op(c: &Call) -> Result<i32, String> {
         }
         "pr-made-here" => {
             only(c, &[])?;
-            if !(6..=7).contains(&c.words.len()) {
-                return Err(format!(
-                    "pr-made-here takes 6 or 7 words, got {}",
-                    c.words.len()
-                ));
-            }
-            let claim = proof::Claim {
-                dir: w(0),
-                n: w(1),
-                branch: w(2),
-                prs: w(3),
-                transcript: w(4),
-                plan: w(5),
-                others: w(6),
-            };
+            let claim = claim_of(c, 0)?;
             Ok(yes(proof::pr_made_here(&claim)))
-        }
-        "validate-failed-here" => {
-            only(c, &[])?;
-            exactly(c, 1)?;
-            Ok(yes(proof::validate_failed_here(&stdin_text(c)?, w(0))))
-        }
-        "validate-hold" => {
-            only(c, &["--cache", "--main-cache", "--ttl", "--lib"])?;
-            exactly(c, 3)?;
-            let base = git::Base {
-                cache: need(c, "--cache")?,
-                main_cache: need(c, "--main-cache")?,
-                ttl: whole(c, "--ttl")? as u64,
-                merge_proof_lib: need(c, "--lib")?,
-            };
-            let head = proof::Head {
-                oid: w(1),
-                clone: w(2),
-                base: &base,
-            };
-            if let Some(h) = proof::validate_hold(&stdin_text(c)?, w(0), &head) {
-                emit(&h);
-            }
-            Ok(0)
         }
         op => Err(format!("no op {op}")),
     }
+}
+
+/// The claim `pr-made-here` and `pr-not-here` read from their words, word `at` on.
+fn claim_of(c: &Call, at: usize) -> Result<proof::Claim<'_>, String> {
+    let n = c.words.len().saturating_sub(at);
+    if !(6..=7).contains(&n) {
+        return Err(format!(
+            "{} takes {} or {} words, got {}",
+            c.op,
+            at + 6,
+            at + 7,
+            c.words.len()
+        ));
+    }
+    let w = |i: usize| c.words.get(at + i).map_or("", String::as_str);
+    Ok(proof::Claim {
+        dir: w(0),
+        n: w(1),
+        branch: w(2),
+        prs: w(3),
+        transcript: w(4),
+        plan: w(5),
+        others: w(6),
+    })
+}
+
+fn landing_op(c: &Call) -> Result<i32, String> {
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    match c.op.as_str() {
+        "train-lapse" => {
+            only(c, &["--key", "--drivers"])?;
+            exactly(c, 6)?;
+            let (key, drivers) = (need(c, "--key")?, need(c, "--drivers")?);
+            let t = TrainWait {
+                wait: w(0),
+                land: w(1),
+                host: w(2),
+                qwait: w(3),
+                job: w(4),
+                dir: w(5),
+                key,
+                drivers,
+            };
+            emit(landing::train_lapse(&t));
+        }
+        "critical-of" => {
+            only(c, &["--cache", "--key"])?;
+            exactly(c, 3)?;
+            emit(landing::critical_of(
+                need(c, "--cache")?,
+                need(c, "--key")?,
+                w(0),
+                w(1),
+                w(2),
+            ));
+        }
+        "pr-owner" => {
+            only(c, &["--fields"])?;
+            exactly(c, 4)?;
+            let fields = need(c, "--fields")?;
+            let ask = landing::Ask {
+                pr: w(0),
+                keep: Keep::Live,
+                fields,
+                own: w(1),
+                sid: w(2),
+                me: w(3),
+                land: true,
+            };
+            if let Some(slug) = landing::open_pr_owner(&stdin_text(c)?, &ask) {
+                emit(slug);
+            }
+        }
+        "pr-wait" => return pr_wait_op(c),
+        "pr-not-here" => {
+            only(c, &[])?;
+            let claim = claim_of(c, 3)?;
+            let no = !landing::pr_not_here(&stdin_text(c)?, w(0), w(1), w(2), &claim);
+            return Ok(if no { NO_ANSWER } else { 0 });
+        }
+        op => return Err(format!("no op {op}")),
+    }
+    Ok(0)
+}
+
+fn pr_wait_op(c: &Call) -> Result<i32, String> {
+    only(
+        c,
+        &[
+            "--key",
+            "--queue-label",
+            "--cache",
+            "--main-cache",
+            "--ttl",
+            "--lib",
+        ],
+    )?;
+    exactly(c, 10)?;
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    let base = git::Base {
+        cache: need(c, "--cache")?,
+        main_cache: need(c, "--main-cache")?,
+        ttl: whole(c, "--ttl")? as u64,
+        merge_proof_lib: need(c, "--lib")?,
+    };
+    let p = OpenPr {
+        g: w(0),
+        state: w(1),
+        xr: w(2),
+        gd: w(3),
+        ci: w(4),
+        pr: w(5),
+        oid: w(6),
+        chain: w(7),
+        islugs: w(8),
+        health: w(9),
+    };
+    let q = stdin_text(c)?;
+    let [land, wait] =
+        landing::pr_wait(&q, &p, need(c, "--key")?, need(c, "--queue-label")?, &base);
+    emit(format!("{land}\n{wait}"));
+    Ok(0)
 }
 
 /// The flags every ledger op takes, whichever it reads: `ledger_store` passes them all.

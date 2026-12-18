@@ -137,30 +137,14 @@ train_of() {
   sess_store train-of --key "$key" --dir "$1" "$2" "$3"
 }
 
-# train_landing <dir> <train number>: true when something lands open train #<n> of <dir>'s repo: its own CI is not
-# finished in the PR store (PENDING is its gate, NOSTART a billing wait, unknown a train its gate has not reported on
-# yet), or the pid train.py land recorded for it (FLEET_TRAIN_DRIVERS, train.py driver_file: gate-line's CACHE_DIR,
-# sha1 of `git config remote.origin.url`) is alive and still a train.py (a recycled pid is not). A member's
-# gate-and-land exits 7 by design while another process gates or lands its train, so that wait is no stall; a
-# finished train nobody lands is (ar-5089), and the member's gate-and-land lands or leaves it (train.py adopt).
-train_landing() {
-  local key url pid
-  key="$(prs_key "$1")" || return 1
-  case "$(awk -F'\t' -v n="$2" '$2 == n { print $4; exit }' "$key" 2>/dev/null)" in PASS | FAIL) ;; *) return 0 ;; esac
-  url="$(git -C "$1" config remote.origin.url 2>/dev/null)" && [ -n "$url" ] || return 1
-  pid="$(cat "$FLEET_TRAIN_DRIVERS/driver-$(printf %s "$url" | sha1sum | cut -c1-10)-$2" 2>/dev/null)" || return 1
-  [[ "$pid" =~ ^[0-9]+$ ]] && grep -qaF train.py "/proc/$pid/cmdline" 2>/dev/null
-}
-
 # train_lapse <wait_on> <land_wait> <host> <queue gate minutes> <open job> <dir> -> <wait_on>, or "lapsed <wait_on>" for
-# a train wait with no gate of the session's own and nobody landing the train (train_landing): its gate-and-land
-# exited and the train sits, so the session restarts it (ar-5089). Any live gate, test or build of its own keeps the
-# wait. A host row's processes and train.py's lander are not readable here, so it keeps the wait too.
+# a train wait with no gate of the session's own and nobody landing the train (ar-5089). A member's gate-and-land exits
+# 7 by design while another process gates or lands its train, so that wait is no stall; a finished train nobody lands
+# is, and the member's gate-and-land lands or leaves it (train.py adopt). The read: landing.rs train_lapse.
 train_lapse() {
-  if [[ "$1" == "train #"* ]] && [ "$1" = "$2" ] && [ "$3" = - ] && [ "$4" = - ] \
-     && ! [[ "$5" =~ ^(queue|gate|test|build)$ ]] && ! train_landing "$6" "${1#train #}"; then
-    printf 'lapsed %s\n' "$1"
-  else printf '%s\n' "$1"; fi
+  local key=""
+  [[ "$1" == "train #"* ]] && key="$(prs_key "$6" 2>/dev/null)"
+  sess_store train-lapse --key "$key" --drivers "$FLEET_TRAIN_DRIVERS" -- "$@"
 }
 
 # queued_in <dir> <pr> -> true when PR #<pr> of <dir>'s repo carries FLEET_QUEUE_LABEL in the PR store.
@@ -231,21 +215,6 @@ gated_row_owner() {
         | ascii_downcase | test($re)) | "row:" + .id) // empty' 2>/dev/null
 }
 
-# after_high_rows -> "<gating row id> TAB <id> TAB <priority>" of each open #high or #urgent board row gated #after/<row id>.
-after_high_rows() {
-  board_feed | jq -r '.rows[]? | select(.state == "open" and (.priority == "high" or .priority == "urgent"))
-    | .id as $id | .priority as $p | .tags[]? | select(startswith("after/")) | [ltrimstr("after/"), $id, $p] | @tsv' 2>/dev/null
-}
-
-# critical_rows <row id> -> the open #high and #urgent board rows gated #after/<row id>, as "<id> #<priority>"
-# joined by commas, or nothing: the rows a session's held PR keeps waiting, so a green PR held by the landing slot
-# reads as their critical path (ar-3761: on 2026-11-19 P1 #2935 read WORKING in the slot while ucp-2712 waited 5h).
-# One board read a pass (board_feed); a board it cannot read names no rows, as plan_gated_rows does.
-critical_rows() {
-  pass_fill "$CACHE/after_high" after_high_rows
-  awk -F'\t' -v r="$1" '$1 == r { s = s (s == "" ? "" : ",") $2 " #" $3 } END { if (s != "") print s }' "$CACHE/after_high"
-}
-
 # pr_item <dir> <pr> -> the slug on the first `Item:` line of PR #<pr>'s body, as the PR store reads it (open PRs only), or "-": the item
 # gate-line.py seats the PR by, so the critical line's `agent-queue bump` names it, not the session's own item, which
 # can differ (ar-8844: PR #3799 said Item: ucp-4607, the line bumped ucp-3998, already urgent).
@@ -258,19 +227,17 @@ pr_item() {
 }
 
 # critical_of <wait_on> <item row> <dir> <pr> -> "<rows> TAB <place>", or "- TAB -": a PR held by the landing slot
-# (collect's wait_on) whose item came from a board row is the critical path of the #high and #urgent rows gated
-# #after/ on that row (critical_rows), and where it stands (queue_place, the train it rides, or the slot holder that
-# refused it), so the shepherd
-# names the wait (critical_due) instead of reading it as plain WORKING (ar-3761). One printf argument, two row columns.
+# (collect's wait_on) whose item came from a board row is the critical path of the open #high and #urgent rows gated
+# #after/ on that row, and where it stands, so the shepherd names the wait (critical_due) instead of reading it as
+# plain WORKING (ar-3761: on 2026-11-19 P1 #2935 read WORKING in the slot while ucp-2712 waited 5h). One board read a
+# pass (board_feed's board.json); a board it cannot read names no rows. The read: landing.rs critical_of.
 critical_of() {
-  local crit=- place=-
+  local key=""
   if [ -n "$1" ] && [ "$2" != - ]; then
-    crit="$(critical_rows "${2#*:}")"; crit="${crit:--}"
-    if [ "$crit" != - ]; then
-      case "$1" in "train #"*) place="rides $1" ;; "slot holder #"*) place="behind the $1" ;; *) place="$(queue_place "$3" "$4")" ;; esac
-    fi
+    pass_fill "$CACHE/board.json" board_read
+    key="$(prs_key "$3")" && prs_fill "$3" "$key"
   fi
-  printf '%s\t%s\n' "$crit" "$place"
+  sess_store critical-of --cache "$CACHE" --key "$key" -- "$1" "$2" "$4"
 }
 
 # ledger_repo <dir> -> the run ledger's key of the repo <dir> lands on (forge_of): `forgejo:owner/repo` for a clone
@@ -615,93 +582,20 @@ refused_wait() {
   sess_store refused-wait --key "$key" "$2"
 }
 
-# open_pr_owner <owner/repo#n, lowercased> <state regex> <fields, space list> <own slugs, comma list|-> <sid> <me>
-# <queue lines: q_row> [<land: 1 also takes a land step of the PR>] -> the slug of the first item whose state matches, that
-# is not one of the own slugs, not this session's own (pr_owner's <sid> and <server:tmux session>; empty for none) unless
-# it is queued, and whose <fields> (pr, open_pr) list the PR, or with <land> 1 whose title makes it a land step of the PR
-# (.local/lib/land-step.jq lands_pr, ar-9523), else nothing. The one lookup pr_owner (ar-5184) and base_red_owner (ar-1513) share.
-open_pr_owner() {
-  jq -rn --arg ref "$1" --arg keep "$2" --arg fields "$3" --arg own ",$4," --arg sid "$5" --arg me "$6" --arg land "${8:-0}" "${LAND_STEP_JQ:?land-step.jq not loaded}"'first(inputs
-    | select(.state // "" | tostring | test($keep))
-    | select(.slug as $s | $own | contains("," + $s + ",") | not)
-    | select((.state == "queued") or ((((.session // "") == $me and $me != "")
-        or (((.session // "") | . == "" or . == ($me | sub("^[^@:]*@"; ""))) and $sid != "" and ((.sessions // "") | split(" ") | any(. == $sid)))) | not))
-    | select(([.[$fields | split(" ")[]]] | map(. // "" | tostring | ascii_downcase | split(" ")[]) | any(. == $ref))
-        or ($land == "1" and lands_pr($ref))) | .slug) // empty' <<<"$7" 2>/dev/null
-}
-
-# base_red_owner <dir> <pr> <queue lines: q_row> <the row's item slugs, comma list|-> -> the slug of an item that is not done, is not
-# one of the row's own, and records PR #<pr> of <dir>'s repo in its pr: or open_pr: list (owner/repo#N, forge names case-blind),
-# else nothing. An item lists only a PR whose body names it (agent-queue check_pr_claim, bk-306), so this reads a PR that is
-# that item's work too: its red is the base's until that item lands, so its session waits on the item and is not STALLED CI red. Why: platform#1493 sat red behind develop's
-# Android E2E red while fix-ci-android-mobile-e2e-red-on-develop worked it, and its session was nudged once per head (ar-1513).
-base_red_owner() {
-  local repo
-  [[ "$2" =~ ^[0-9]+$ ]] && repo="$(origin_repo "$1" 2>/dev/null)" && [ -n "$repo" ] || return 0
-  open_pr_owner "${repo,,}#$2" '^(?!done$)' 'pr open_pr' "${4:--}" '' '' "$3"
-}
-
-# pr_not_here <host> <state> <queue lines: q_row> <item slugs, comma list|-> <pr_made_here's arguments...> -> true when the row's branch
-# PR is not this session's work. A finished one (MERGED or CLOSED) on this machine is not when pr_made_here
-# says another session made it. An open one is unlanded work in this tree, except on a validate item's
-# session: it reviews the author item's PR from a worktree cut at its head (cmd_validate in fleet-dispatch),
-# and once it records a fail verdict (validate_failed_here) the PR is the author item's to fix.
-# validate-ar-5194-3edd08df read keep "land it: PR #3435 open" after failing it (ar-5260). A pass keeps
-# it: the validate session lands it itself. With no verdict yet the review is still left here, so a
-# session that died mid-review is not closed as done.
-pr_not_here() {
-  local host="$1" state="$2" q="$3" islugs="$4"; shift 4
-  case "$state" in
-    MERGED | CLOSED) [ "$host" = - ] && [ -s "$5" ] && ! pr_made_here "$@" ;;
-    OPEN) validate_failed_here "$q" "$islugs" ;;
-    *) return 1 ;;
-  esac
-}
-
-# validate_failed_here <queue lines: q_row> <item slugs, comma list|-> -> true when one of the items is a validate
-# item (tagged validate) that records a fail verdict, as the validate brief has it set before it runs agent-land.
-# Its verdict_head is not compared: a push after the fail is a new head, reviewed by a new validate item.
-validate_failed_here() { [ "$2" != - ] && sess_store validate-failed-here -- "$2" <<<"$1"; }
-
-# validate_hold <queue lines: q_row> <the row's item slugs, comma list> <PR head oid> <clone|-> -> what agent-land's validate_gate
-# would say of this head (it reads the item's record; the gate reads the `review` status agent-land --verdict posts beside it):
-# "failed <validate slug>" when an item's validate item (its `validate:`) records a fail verdict that
-# covers it, "<validate slug>, a second agent's review" while that item is live on it (queued, running, waiting or review,
-# filed under validate_item_slug in pr-slug.sh) and has not landed it, a pass included, else nothing. agent-land merges critical work (and a
-# gate-change PR or a sampled tier-3 item) only on a pass, so neither PR is the session's to land: 2026-11-24 #3435 read STALLED green, not merged after
-# validate-ar-5194-3edd08df failed it, and the shepherd nudged agent-13 to land it (ar-5286). The live states follow
-# validate_gate's; change them together.
-validate_hold() {
-  [ "${2:--}" != - ] && [ "${3:--}" != - ] || return 0
-  sess_store validate-hold --cache "${CACHE:-}" --main-cache "$MAIN_CACHE" --ttl "$FLEET_BASE_TTL" \
-    --lib "$SESSIONS_BIN/../lib/agent-merge-proof.sh" -- "${2:--}" "${3:--}" "${4:--}" <<<"$1"
-}
+# pr_not_here <host> <state> <queue lines: q_row> <item slugs, comma list|-> <pr_made_here's arguments...> -> true when the
+# row's branch PR is not this session's work: a finished one another session made, or an open one its validate item
+# here failed (ar-5260), which is the author item's to fix. The read: landing.rs pr_not_here.
+pr_not_here() { sess_store pr-not-here -- "$1" "$2" "$4" "${@:5}" <<<"$3"; }
 
 # pr_wait <git> <pr state> <sibling repo> <clone> <ci> <pr> <head oid> <chain> [<queue lines: q_row> <item slugs> <base health>] -> two lines: the landing-slot wait, then
-# the wait the bucket reads (empty when none). A PR of this clone's repo riding an open landing train waits on that
-# train's gate, one queued for the landing slot waits its turn, and one the slot holder refused waits on that holder
-# (slot_refuser), unless its own Checks are red past the slot's refusal (git_facts left ci FAIL). Past that, a green or unknown-CI PR whose item is `after:` an item that is not done (<chain>,
-# chain_hold) waits on it, not STALLED green, not merged (ar-4420); its red gate line is open_pr_ci's. Past those, a green
-# or unknown-CI PR carries its item's validate verdict (validate_hold): a live validate item on its head is a wait, and a
-# fail on its head is "failed <slug>", never landable (ar-5286). The fail's `review` status is no CI (pr-ci.sh). Past all
-# of those, one in GitHub's merge queue (merge_queued) waits on that queue, which merges it unless its merge_group run fails (ar-9157). A red PR whose base reads RED
-# (main_health) and that another live item claims (base_red_owner) waits on that item (ar-1513).
+# the wait the bucket reads (empty when none): its train, the landing queue, the slot holder that refused it (slot_refuser),
+# its chain (ar-4420), its validate verdict (ar-5286), GitHub's merge queue (ar-9157), or a base red another item owns
+# (ar-1513). The read: landing.rs pr_wait. An open PR here was read by pr_of_head or pr_holding_head, so its fill is a pass-cache hit.
 pr_wait() {
-  local g="$1" state="$2" xr="$3" gd="$4" ci="$5" pr="$6" oid="$7" chain="$8" tn="" land="" w h
-  [ "$g" = 1 ] && [ "$state" = OPEN ] && [ "$xr" = - ] || { printf '\n\n'; return 0; }
-  if [ "$gd" != - ]; then
-    [ "$oid" = - ] || tn="$(train_of "$gd" "$pr" "$oid")"
-    if [ -n "$tn" ]; then land="train #$tn"
-    elif [ "$ci" != FAIL ] && [ -n "$FLEET_QUEUE_LABEL" ] && queued_in "$gd" "$pr"; then land="the landing queue"
-    elif [ "$ci" = PENDING ] && h="$(refused_wait "$gd" "$pr")" && [ -n "$h" ]; then land="slot holder #$h"; fi
-  fi
-  w="$land"
-  if [ -z "$w" ]; then case "$ci" in FAIL | PENDING | NOSTART) ;; *)
-    if [ -n "$chain" ]; then w="after: $chain"; else w="$(validate_hold "${9:-}" "${10:--}" "$oid" "$gd")"; fi
-    if [ -z "$w" ] && [ "$gd" != - ] && merge_queued "$gd" "$pr"; then w="GitHub's merge queue"; fi ;; esac; fi
-  if [ -z "$w" ] && [ "$ci" = FAIL ] && [ "${11:--}" = RED ] && [ "$gd" != - ] && h="$(base_red_owner "$gd" "$pr" "${9:-}" "${10:--}")" &&
-    [ -n "$h" ]; then w="base red, owned by $h"; fi
-  printf '%s\n%s\n' "$land" "$w"
+  local key=""
+  if [ "$1" = 1 ] && [ "$2" = OPEN ] && [ "$3" = - ] && [ "$4" != - ] && key="$(prs_key "$4")"; then prs_fill "$4" "$key"; fi
+  sess_store pr-wait --key "$key" --queue-label "$FLEET_QUEUE_LABEL" --cache "${CACHE:-}" --main-cache "$MAIN_CACHE" \
+    --ttl "$FLEET_BASE_TTL" --lib "$SESSIONS_BIN/../lib/agent-merge-proof.sh" -- "${@:1:8}" "${10:--}" "${11:--}" <<<"${9:-}"
 }
 
 # handed_item <item_of's answer> <its relation> <pr state> <queue lines: q_row> <clone|-> <sibling repo|-> <pr> <dirty>
@@ -730,14 +624,14 @@ handed_item() {
 
 # pr_owner <queue lines: q_row> <clone|-> <sibling repo|-> <pr> [<session id> <server:tmux session> [<fields: pr, '' for
 # none> [<own slugs, comma list|->]]] -> the slug of the first open item (queued, running, waiting or review) whose pr: lists <repo>#<pr> (<repo>:
-# pr_repo), or that is a land step of it (its title, lands_pr), else nothing. A bare pr:
+# pr_repo), or that is a land step of it (its title, landing.rs open_pr_owner), else nothing. A bare pr:
 # number names no repo and so no PR here. An item running, waiting or parked in this session (item_of's here rule: its
 # session:, or its sessions: with no session:) is this session's own even when item_of could not join it, so it owns nothing here.
 # A fleet worker's item records the bare <server>:<session> of its <host>@ row: with its sessions: id it is the row's own (ar-5878).
 pr_owner() {
   local repo
   [[ "${4:-}" =~ ^[0-9]+$ ]] && repo="$(pr_repo "$2" "$3")" || return 0
-  open_pr_owner "$repo#$4" '^(queued|running|waiting|review)$' "${7-pr}" "${8:--}" "${5:-}" "${6:-}" "$1" 1
+  sess_store pr-owner --fields "${7-pr}" -- "$repo#$4" "${8:--}" "${5:-}" "${6:-}" <<<"$1"
 }
 
 # pr_repo <clone|-> <sibling repo|-> -> the PR's <owner>/<repo>, lowercased: the sibling repo of a PR sibling_pr found, else

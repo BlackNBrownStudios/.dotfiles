@@ -72,7 +72,7 @@ pub fn landed_named(list: &str, plans: &[String]) -> String {
 }
 
 /// `owner/repo` of `dir`'s origin, empty for no dir or no origin (origin-repo.sh's origin_repo).
-fn origin_repo(dir: &str) -> String {
+pub(super) fn origin_repo(dir: &str) -> String {
     if dir.is_empty() {
         return String::new();
     }

@@ -619,7 +619,7 @@ seed_live() {
   [ "$(q_row - | jq -r .slug | paste -sd' ')" = "live b" ]
   [ "$(q_row a | jq -r .slug | paste -sd' ')" = "a live validate-a-1 a b" ]
   # what each reader would pick in the whole queue, it picks in the slice
-  [ "$(validate_hold "$(q_row a)" a abc - )" = "failed validate-a-1" ]
+  [ "$(pr_wait 1 OPEN - - PASS 9 abc '' "$(q_row a)" a GREEN | tail -n1)" = "failed validate-a-1" ]
   [ "$(q_items a | jq -sc 'map(.project)')" = '[null,"other"]' ]
   # a validate slug with no item, an empty slug and an unknown one add nothing
   printf '%s\n' '{"slug":"c","state":"done","validate":"gone"}' > "$CACHE/qall"
