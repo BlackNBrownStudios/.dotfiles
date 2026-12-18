@@ -207,8 +207,16 @@ import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-bin-base"]["steps"]
 by = {s.get("id"): s for s in steps if s.get("id")}
 key = by.get("key", {}).get("run", "")
-if ".github/actions/fleet-bin/fleet-bin.sh key HEAD^1" not in key:
-    print("the key step does not key the base tip (fleet-bin.sh key HEAD^1)")
+if "git show HEAD^1:.github/actions/fleet-bin/fleet-bin.sh" not in key or 'fleet-bin-base.sh" key HEAD^1' not in key:
+    print("the key step does not key the base tip with the base's own fleet-bin.sh (key HEAD^1)")
+if "key=$(" not in key or 'echo "key=$key"' not in key:
+    print("the key step echoes the key from inside a substitution, which hides a failure")
+order = [s.get("id") for s in steps if s.get("id") in ("key", "bin", "build", "match")]
+if order != ["key", "bin", "build", "match"]:
+    print(f"the steps run out of order: {order}")
+if bin_ := by.get("bin", {}):
+    if bin_.get("continue-on-error"):
+        print("the restore may fail without failing the job")
 if ".github/actions/fleet-bin/fleet-bin.sh fronts" not in key:
     print("the key step does not list the fronts as the cache paths")
 bin_ = by.get("bin", {})
@@ -217,12 +225,10 @@ if bin_.get("uses") != "./.github/actions/cargo-cache" or w.get("name") != "flee
     print("no restore of the fleet-bin cache through cargo-cache")
 if w.get("key") != "${{ steps.key.outputs.key }}" or w.get("paths") != "${{ steps.key.outputs.paths }}":
     print(f"the restore is not keyed by the key step: {w}")
-if "steps.bin.outputs.cache-hit != 'true'" not in str(by.get("build", {}).get("if")):
+if str(by.get("build", {}).get("if")) != "steps.bin.outputs.cache-hit != 'true'":
     print("the build does not skip on a cache hit")
-if "steps.bin.outputs.cache-hit == 'true'" not in str(by.get("match", {}).get("if")):
-    print("the match step does not run on a cache hit")
-if "steps.build.outcome == 'success'" not in str(by.get("match", {}).get("if")):
-    print("the match step does not run on a cold build")
+if str(by.get("match", {}).get("if")) != "steps.build.outcome == 'success' || steps.bin.outputs.cache-hit == 'true'":
+    print("the match step does not run on a cache hit or a cold build, and only then")
 PY
 }
 
@@ -231,9 +237,9 @@ PY
   assert_success
   assert_output ''
   # Negative controls: keyed by this run's tree (the PR's fronts for the base), the build always on, a hit never matched.
-  sed 's#fleet-bin\.sh key HEAD^1#fleet-bin.sh key#' "$WF" >"$BATS_TEST_TMPDIR/k.yml"
+  sed 's#fleet-bin-base\.sh" key HEAD^1#fleet-bin-base.sh" key#' "$WF" >"$BATS_TEST_TMPDIR/k.yml"
   run base_cache "$BATS_TEST_TMPDIR/k.yml"
-  assert_output --partial 'the key step does not key the base tip'
+  assert_output --partial 'the key step does not key the base tip with the base'"'"'s own'
   python3 -I - "$WF" >"$BATS_TEST_TMPDIR/b.yml" <<'PY'
 import sys
 s = open(sys.argv[1]).read()
@@ -243,5 +249,5 @@ print(s, end="")
 PY
   run base_cache "$BATS_TEST_TMPDIR/b.yml"
   assert_output --partial 'the build does not skip on a cache hit'
-  assert_output --partial 'the match step does not run on a cache hit'
+  assert_output --partial 'the match step does not run on a cache hit or a cold build'
 }

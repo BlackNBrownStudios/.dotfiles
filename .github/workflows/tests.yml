@@ -1459,13 +1459,16 @@ jobs:
       - name: The merge base's tree
         shell: bash -eo pipefail {0}
         run: mkdir base && git archive HEAD^1 | tar -x -C base
-      # The key of the base tip's fronts, as queue-bin keys them over its own tree: the git ids of
-      # the inputs at HEAD^1. An input list this pull request changes keys the base's tree by the
-      # new list, which finds nothing and builds cold, never another tree's fronts.
+      # The key of the base tip's fronts, from the base's own fleet-bin.sh over its own tree, as
+      # queue-bin keyed and saved them when that commit ran: a pull request that edits the input
+      # list still finds the base's copy. The key is assigned before it is echoed, so a HEAD^1 that
+      # does not resolve fails here with fleet-bin.sh's message, not as an empty key in the restore.
       - name: The base's fronts' key
         id: key
         run: |
-          echo "key=$(.github/actions/fleet-bin/fleet-bin.sh key HEAD^1)" >>"$GITHUB_OUTPUT"
+          git show HEAD^1:.github/actions/fleet-bin/fleet-bin.sh >"$RUNNER_TEMP/fleet-bin-base.sh"
+          key=$(bash "$RUNNER_TEMP/fleet-bin-base.sh" key HEAD^1)
+          echo "key=$key" >>"$GITHUB_OUTPUT"
           { echo 'paths<<EOF'; .github/actions/fleet-bin/fleet-bin.sh fronts; echo EOF; } >>"$GITHUB_OUTPUT"
       - name: Restore the base's front binaries
         id: bin
@@ -1477,7 +1480,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Say whether the base's fronts came from the cache
-        run: echo "queue-bin-base - the base's fronts ${{ steps.bin.outputs.cache-hit == 'true' && 'came from the registry (cache hit)' || 'were built cold (cache miss)' }}, key ${{ steps.key.outputs.key }}" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: echo "queue-bin-base - the base's fronts ${{ steps.bin.outputs.cache-hit == 'true' && 'came from the registry (cache hit)' || 'are not in the registry (cache miss), so the build below makes them' }}, key ${{ steps.key.outputs.key }}" | tee -a "$GITHUB_STEP_SUMMARY"
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
