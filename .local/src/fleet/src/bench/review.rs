@@ -720,9 +720,11 @@ fn class_pr(
             .map_or(Value::Null, |(_, w)| w.clone()),
     );
     let state = p.at("owner").at("state").as_str().unwrap_or("");
-    let stacked = p.at("owner").at("stacked").truthy();
-    let orphan = *p.at("owner") == Value::Null || state == "review" && !stacked;
-    let worked = matches!(state, "running" | "queued") || stacked;
+    let enqueued = p.at("merge_queue").truthy();
+    let orphan = !enqueued
+        && (*p.at("owner") == Value::Null
+            || state == "review" && !p.at("owner").at("stacked").truthy());
+    let worked = worked(&p);
     let checks = p.at("checks").as_str();
     // A green PR whose running item has not landed it past blocked_h is stuck too: a live item is no
     // proof of progress. On 2026-12-15, 30 such PRs sat 1 to 6 days after a forge outage while every
@@ -760,16 +762,24 @@ fn class_pr(
     Ok(p)
 }
 
-/// A GitHub PR nobody works, idle past blocked_h and classed none, whose mergeable reads UNKNOWN: GitHub
-/// reads that for minutes after a push to the base while it recomputes, so it may conflict (blocked) or
-/// not. `--check blocked` reads it unreadable, never clear: on 2026-12-17 a platform main push read two
-/// conflicting PRs clear and that one green lifted pr-blocked's quarantine. A Forgejo PR's ref keeps its
-/// host and always reads UNKNOWN, so it is left out.
-fn unread_conflict(p: &Value, b: &Value) -> bool {
+/// A PR someone works: its item runs or is queued, its review item is stacked on a live one, or it sits
+/// in GitHub's merge queue, which lands it with no session and reads its mergeable UNKNOWN until then.
+fn worked(p: &Value) -> bool {
     let state = p.at("owner").at("state").as_str().unwrap_or("");
-    let worked = matches!(state, "running" | "queued") || p.at("owner").at("stacked").truthy();
+    matches!(state, "running" | "queued")
+        || p.at("owner").at("stacked").truthy()
+        || p.at("merge_queue").truthy()
+}
+
+/// A GitHub PR nobody works, idle past blocked_h and classed none, whose mergeable reads UNKNOWN: the
+/// search never makes GitHub compute it, so it may conflict (blocked) or not. prs_json reads each one
+/// on its own, which computes it, and classes again; one still UNKNOWN makes `--check blocked`
+/// unreadable, never clear: on 2026-12-17 a platform main push read two conflicting PRs clear and that
+/// one green lifted pr-blocked's quarantine. A Forgejo PR's ref keeps its host and always reads
+/// UNKNOWN, so it is left out.
+fn unread_conflict(p: &Value, b: &Value) -> bool {
     p.at("class").as_str() == Some("none")
-        && !worked
+        && !worked(p)
         && json::cmp(p.at("idle_h"), b.at("blocked_h")) != Ordering::Less
         && p.at("mergeable").as_str() == Some("UNKNOWN")
         && p.at("ref")
@@ -1189,6 +1199,39 @@ mod tests {
             r#"{"slug":"i","state":"review","pr":"git.example/o/a#1"}"#,
             1_796_688_000
         ));
+    }
+
+    #[test]
+    fn a_pr_in_the_merge_queue_is_worked_never_stranded_blocked_or_unread() {
+        // (class, unread) of an ownerless PR idle 5h past its commit
+        let class = |mergeable: &str, queue: bool, at: i64| {
+            let pr = format!(
+                r#"{{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"{mergeable}","merge_queue":{queue},"checks":"SUCCESS"}}"#
+            );
+            let r = PrsIn {
+                prs: vals(&pr),
+                items: Vec::new(),
+                branches: Vec::new(),
+                lim: one("{}"),
+                off: Vec::new(),
+                forgejo: Vec::new(),
+            };
+            let out = prs(at, &r).unwrap();
+            let c = out.at("prs").items()[0]
+                .at("class")
+                .as_str()
+                .unwrap()
+                .to_string();
+            (c, !out.at("unread").items().is_empty())
+        };
+        let (h5, h30) = (1_796_688_000, 1_796_688_000 + 25 * 3_600);
+        assert_eq!(class("UNKNOWN", true, h5), ("none".into(), false));
+        assert_eq!(class("UNKNOWN", true, h30), ("none".into(), false));
+        assert_eq!(class("CONFLICTING", true, h5), ("none".into(), false));
+        // NEGATIVE CONTROLS: the same PR out of the queue is unread, blocked or stranded
+        assert_eq!(class("UNKNOWN", false, h5), ("none".into(), true));
+        assert_eq!(class("CONFLICTING", false, h5), ("blocked".into(), false));
+        assert_eq!(class("MERGEABLE", false, h30), ("stranded".into(), false));
     }
 
     #[test]

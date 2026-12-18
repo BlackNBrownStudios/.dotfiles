@@ -223,8 +223,39 @@ cmd_sections() {
 prs_search() {
   timeout 60 gh api graphql --paginate -F q="$BENCH_PRS_QUERY" -f query="$PRS_GRAPHQL" \
     --jq '.data.search.nodes[] | select(.number) | {ref: "\(.repository.nameWithOwner)#\(.number)", branch: .headRefName, title, draft: .isDraft,
-      created: .createdAt, updated: .updatedAt, commit: .commits.nodes[0].commit.committedDate, mergeable, url,
+      created: .createdAt, updated: .updatedAt, commit: .commits.nodes[0].commit.committedDate, mergeable, merge_queue: .isInMergeQueue, url,
       checks: (.commits.nodes[0].commit.statusCheckRollup.state // "NONE")}'
+}
+
+# prs_mergeable <owner/repo#N> -> MERGEABLE, CONFLICTING or UNKNOWN: one REST read of the PR, which
+# makes GitHub compute the verdict the search only reports (the search never starts it: 21 dotfiles PRs
+# read UNKNOWN for hours on 2026-12-18 while this read answered at once). null is still computing.
+prs_mergeable() {
+  local v
+  v=$(timeout 20 gh api "repos/${1%#*}/pulls/${1##*#}" --jq '.mergeable') || return 1
+  case $v in true) echo MERGEABLE ;; false) echo CONFLICTING ;; *) echo UNKNOWN ;; esac
+}
+
+# prs_resolve <prs file> <ref>... -- rewrites each named PR's mergeable in the file with its own read
+# ($BENCH_MERGEABLE_CMD). The first read starts GitHub's compute; one still UNKNOWN is read again after
+# each wait in BENCH_MERGEABLE_WAITS (seconds): GitHub sends no event when the compute finishes, and
+# one still UNKNOWN after the last stays unread, so --check blocked says unreadable, never clear.
+prs_resolve() {
+  local f=$1 r v w m='{}' left=()
+  shift
+  for w in 0 $BENCH_MERGEABLE_WAITS; do
+    [ "$w" = 0 ] || sleep "$w"
+    left=()
+    for r in "$@"; do
+      v=$($BENCH_MERGEABLE_CMD "$r") || return 1
+      m=$(jq -c --arg r "$r" --arg v "$v" '.[$r] = $v' <<<"$m")
+      [ "$v" != UNKNOWN ] || left+=("$r")
+    done
+    [ "${#left[@]}" -gt 0 ] || break
+    set -- "${left[@]}"
+  done
+  # bounded: one ref and verdict per unread PR, a handful a probe
+  jq -c --argjson m "$m" '.mergeable = ($m[.ref] // .mergeable)' "$f" > "$f.new" && mv "$f.new" "$f"
 }
 
 # prs_forgejo -> prs_search's shape for every open PR of each Forgejo repo in the repo list, read from
@@ -307,7 +338,7 @@ prs_branches() {
 # pr_idle_h_max, each one to land, open a PR for or delete.
 prs_json() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads prs_json "$@"; return; }
-  local d names=() off mapped repo p lim='{}'
+  local d names=() off mapped repo p lim='{}' out unread=()
   d=$(mktemp -d "$BENCH_READ_CACHE/review.XXXXXX") || return 1
   $BENCH_PRS_CMD > "$d/prs" || return 1
   : > "$d/off"
@@ -325,7 +356,14 @@ prs_json() {
   $BENCH_FORGEJO_CMD > "$d/forgejo" || return 1
   bench_read $BENCH_ITEMS_CMD > "$d/items" 2>/dev/null || return 1
   [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
-  bench_store review-prs --now "$1" --prs "$d/prs" --items "$d/items" --branches "$d/branches" --lim "$lim" --off "$d/off" --forgejo "$d/forgejo"
+  out=$(bench_store review-prs --now "$1" --prs "$d/prs" --items "$d/items" --branches "$d/branches" --lim "$lim" --off "$d/off" --forgejo "$d/forgejo") || return 1
+  # A PR the search read UNKNOWN that would be blocked on a conflict: read it on its own and class again.
+  mapfile -t unread < <(jq -r '.unread[]?' <<<"$out")
+  [ "${#unread[@]}" -eq 0 ] || {
+    prs_resolve "$d/prs" "${unread[@]}" || return 1
+    out=$(bench_store review-prs --now "$1" --prs "$d/prs" --items "$d/items" --branches "$d/branches" --lim "$lim" --off "$d/off" --forgejo "$d/forgejo") || return 1
+  }
+  printf '%s\n' "$out"
 }
 
 # cmd_prs [--json | --check stranded|blocked|aged|branches] -- the fleet's open PRs and which ones stall:
@@ -336,7 +374,7 @@ prs_json() {
 # each one, not only the last line (sentinel-watch.sh watch_uncovered, ar-9657), and exits 1 when any is (stranded and
 # blocked are Sentinel watches, pr-stranded and pr-blocked, so one that stays red masks no other); 2 when
 # GitHub, Forgejo or the queue cannot be read, or (blocked) GitHub has not yet computed whether a PR that would
-# be blocked on a conflict conflicts (mergeable UNKNOWN after a push to its base: review.rs unread_conflict) and no PR is RED; with a RED it names them.
+# be blocked on a conflict conflicts (mergeable still UNKNOWN after prs_json read it on its own: review.rs unread_conflict) and no PR is RED; with a RED it names them.
 cmd_prs() {
   local json out usage="usage: fleet-bench prs [--json | --check stranded|blocked|aged|branches]"
   case "${1:-}" in

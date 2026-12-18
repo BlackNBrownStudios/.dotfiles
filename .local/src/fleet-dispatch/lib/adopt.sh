@@ -488,32 +488,37 @@ dispatch_land() {
   "${run[@]}" agent-land "$@"
 }
 
-# adopt_due -- the stranded-PR watch reads TRIP and has probed since the last adoption ($DIR/adopt-prs).
+# adopt_due -- a watch of ADOPT_WATCHES reads TRIP and has probed since the last adoption ($DIR/adopt-prs).
 # A session that ends without landing its PR emits nothing, so the watch's probe is the one signal, and
 # one adoption a probe keeps this to the watch's cadence with no timer of its own. agent-land's recheck after it lands an
 # adopted PR (watch_gate_adopt) counts as a probe: a pass then adopts only PRs no item names yet.
 adopt_due() {
-  local w="$ADOPT_WATCH_DIR/$ADOPT_WATCH"
-  [ "$(cat "$w.state" 2>/dev/null)" = TRIP ] && [ "$w.lastrun" -nt "$DIR/adopt-prs" ]
+  local w
+  for w in $ADOPT_WATCHES; do
+    w="$ADOPT_WATCH_DIR/$w"
+    [ "$(cat "$w.state" 2>/dev/null)" = TRIP ] && [ "$w.lastrun" -nt "$DIR/adopt-prs" ] && return 0
+  done
+  return 1
 }
 
 # adopt_task <ref> <title> -> the task of an item cmd_adopt_prs files: what land_brief and fix_ci_brief
 # say, in one line, for the row it files and for a start that reads it before its stamps are set.
 adopt_task() {
   printf 'chore(review): land or close stranded PR %s\n\n' "$1"
-  printf 'PR %s (%s) sat idle past a day with no queue item, and its session has ended. Land it (fix-ci on a red or a conflict, then agent-land), or close it with a one-line comment naming what superseded it. Never close one whose branch holds work not on its base.\n' "$1" "$2"
+  printf 'PR %s (%s) sat idle with no queue item, and its session has ended. Land it (fix-ci on a red or a conflict, then agent-land), or close it with a one-line comment naming what superseded it. Never close one whose branch holds work not on its base.\n' "$1" "$2"
 }
 
-# cmd_adopt_prs [--dry-run] -- give each stranded PR that no queue item names the owner own_parked_pr
+# cmd_adopt_prs [--dry-run] -- give each stranded or blocked PR that no queue item names the owner own_parked_pr
 # gives a parked one: a queued oneshot item stamped pr:, pr_owner and `<owner>_tries: 1 <head>[ conflict]`,
 # so item_brief hands its session land_brief (green, or in conflict with its base) or fix_ci_brief (red),
 # and once that session parks it in review/, own_parked_pr's tries and escalation carry it. On 2026-11-28
 # 34 of the 43 stranded PRs had no item, and only a red session working the whole pile by hand ever
-# owned one, so the pile grew back after each (ar-4011). GitHub PRs only, since
+# owned one, so the pile grew back after each (ar-4011). A blocked PR (idle past pr_blocked_h_max on a conflict or a
+# red) is the same PR sooner, and pr-blocked tripped on it with nobody to own it (ar-9893). GitHub PRs only, since
 # both briefs read and land through gh. A PR whose item (pr-<owner>-<repo>-<N>) exists in any state has had
 # its owner: it stays on the watch for a red session, never adopted twice.
 cmd_adopt_prs() {
-  local dry='' prs ref url checks mergeable title repo project slug owner why head it out rc as=()
+  local dry='' prs ref url checks mergeable title class repo project slug owner why head it out rc as=()
   case "$*" in
   '') ;;
   --dry-run) dry=1 ;;
@@ -521,10 +526,10 @@ cmd_adopt_prs() {
   esac
   # Before the read, so a read that fails waits for the next probe too, never every pass.
   [ -n "$dry" ] || { mkdir -p "$DIR" && touch "$DIR/adopt-prs"; }
-  prs=$(fleet-bench prs --json 2>/dev/null | jq -r '.prs[] | select(.class == "stranded" and .owner == null)
-      | [.ref, .url // "", .checks // "", .mergeable // "", (.title // "" | gsub("[\r\n\u001f]+"; " "))] | join("\u001f")') ||
+  prs=$(fleet-bench prs --json 2>/dev/null | jq -r '.prs[] | select((.class == "stranded" or .class == "blocked") and .owner == null)
+      | [.ref, .url // "", .checks // "", .mergeable // "", (.title // "" | gsub("[\r\n\u001f]+"; " ")), .class] | join("\u001f")') ||
     { say "adopt-prs: fleet-bench prs could not be read, so no PR was adopted"; return 1; }
-  while IFS=$'\x1f' read -r ref url checks mergeable title; do
+  while IFS=$'\x1f' read -r ref url checks mergeable title class; do
     [ -n "$ref" ] || continue
     [[ "$url" == https://github.com/* ]] || continue
     # The same choice as own_parked_pr: a conflict needs its base merged in first, whatever its checks read.
@@ -538,16 +543,16 @@ cmd_adopt_prs() {
     repo=${ref%#*}
     project=$(project_of_repos_json "${repo#*/}" 2>/dev/null | jq -r '.[]' 2>/dev/null)
     # The resolver hands back the bare name when no project claims it: a project with no checkout here has no session to own it.
-    [ -n "$project" ] && [ -n "$(project_repo_path "$project")" ] || { logline "adopt-prs: PR $ref is stranded, but no project here maps its repo"; continue; }
+    [ -n "$project" ] && [ -n "$(project_repo_path "$project")" ] || { logline "adopt-prs: PR $ref is $class, but no project here maps its repo"; continue; }
     # An off project gets no session from a probe either: its PR waits for the human or the project's return. A
     # backfill project's PR is adopted (BACKFILL_OPEN): its work already started, and only new rows wait.
-    [ -z "$(BACKFILL_OPEN=1 off_project "$project")" ] || { logline "adopt-prs: PR $ref is stranded, but $(off_project "$project")"; continue; }
+    [ -z "$(BACKFILL_OPEN=1 off_project "$project")" ] || { logline "adopt-prs: PR $ref is $class, but $(off_project "$project")"; continue; }
     slug=$(pr_item_slug "$repo" "${ref##*#}"); [ -z "$(item_state "$slug")" ] || continue
     if [ -n "$dry" ]; then
       echo "would adopt $ref as $slug (${owner/fix/fix-ci}$why)"; continue
     fi
     head=$(gh pr view "${ref##*#}" -R "$repo" --json headRefOid -q .headRefOid 2>/dev/null) && [ -n "$head" ] ||
-      { logline "adopt-prs: PR $ref is stranded, but gh did not read its head; the next probe tries again"; continue; }
+      { logline "adopt-prs: PR $ref is $class, but gh did not read its head; the next probe tries again"; continue; }
     rc=0
     out=$(adopt_task "$ref" "$title" | AGENT_QUEUE_START=0 agent-queue add \
       --project "$project" --slug "$slug" --tags adopt --from auto:adopt 2>&1) || rc=$?
@@ -559,11 +564,11 @@ cmd_adopt_prs() {
     [ "$owner" != land ] || [ "$(item_tier "$it")" != 3 ] || as=(agent=claude)
     stamp_workflow_scope "$it" "$ref" as
     AQ_PR_PROVEN=1 agent-queue set "$slug" "pr=$ref" "pr_owner=$owner" "${owner}_tries=1 $head$why" mode=oneshot "${as[@]}" \
-      "note=PR $ref stranded with no item; ${owner/fix/fix-ci} try 1 of $DISPATCH_FIX_TRIES" >/dev/null ||
+      "note=PR $ref $class with no item; ${owner/fix/fix-ci} try 1 of $DISPATCH_FIX_TRIES" >/dev/null ||
       { say "adopt-prs: queued $slug but could not stamp its PR $ref, so it is cancelled"
         agent-queue move "$slug" done --status cancelled --why "adopt-prs could not stamp its PR $ref" >/dev/null; continue; }
-    logline "adopt-prs: queued $slug to ${owner/fix/fix-ci} stranded PR $ref"
-    dispatch_event requeued "$project" "stranded PR with no item: ${owner/fix/fix-ci} try 1" --item "$slug" --pr "$ref" --sha "$head"
+    logline "adopt-prs: queued $slug to ${owner/fix/fix-ci} $class PR $ref"
+    dispatch_event requeued "$project" "$class PR with no item: ${owner/fix/fix-ci} try 1" --item "$slug" --pr "$ref" --sha "$head"
     echo "adopted $ref as $slug (${owner/fix/fix-ci})"
   done <<<"$prs"
 }
