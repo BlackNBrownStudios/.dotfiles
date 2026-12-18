@@ -31,14 +31,14 @@ TIMEOUT=${PR_LAND_TIMEOUT:-3600} # mechanism: a bound on one wait, which a re-ru
 R=(--repo "$repo")
 
 view=$(gh pr view "$pr" "${R[@]}" --json state,isDraft,headRefOid,baseRefName,mergeable,mergeCommit)
-field() { jq -r "$1" <<<"$view"; }
-case $(field .state) in
-  MERGED) echo "landed #$pr $(field '.mergeCommit.oid')"; exit 0 ;;
+view_field() { jq -r "$1" <<<"$view"; }
+case $(view_field .state) in
+  MERGED) echo "landed #$pr $(view_field '.mergeCommit.oid')"; exit 0 ;;
   CLOSED) echo "pr-land: #$pr is closed: reopen it (gh pr reopen $pr) or drop it" >&2; exit 1 ;;
 esac
-head=$(field .headRefOid) base=$(field .baseRefName)
-[ "$(field .isDraft)" != true ] || { echo "pr-land: #$pr is a draft: gh pr ready $pr, then re-run" >&2; exit 1; }
-[ "$(field .mergeable)" != CONFLICTING ] || { echo "pr-land: #$pr conflicts with $base: merge $base into its branch, push, then re-run" >&2; exit 3; }
+head=$(view_field .headRefOid) base=$(view_field .baseRefName)
+[ "$(view_field .isDraft)" != true ] || { echo "pr-land: #$pr is a draft: gh pr ready $pr, then re-run" >&2; exit 1; }
+[ "$(view_field .mergeable)" != CONFLICTING ] || { echo "pr-land: #$pr conflicts with $base: merge $base into its branch, push, then re-run" >&2; exit 3; }
 
 if [ -n "$dry" ]; then
   echo "would wait for the checks on #$pr at ${head:0:8}"
