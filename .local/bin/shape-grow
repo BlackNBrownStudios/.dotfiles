@@ -22,7 +22,7 @@ change adds of code that already exists: a function name it defines that another
 where namesakes in two modules mostly do other jobs, only one whose body is 85% alike, the stock's rule, and
 that was not already that alike at <base>); an
 UPPER_CASE constant it assigns that another file assigns the same value; a run of `block-lines`
-significant lines it adds one or more of that stands in another file, or that it adds whole and stands elsewhere in its own (blank, comment, import and keyword-only lines do
+significant lines, one or more of them added, that stands in another file, or, every one added, that stands elsewhere in its own (blank, comment, import and keyword-only lines do
 not count; a constant a changed file stops defining was moved, and the constants in the `# >>> tool libs` block each tool entry carries are no copy; a Rust file stops at its `#[cfg(test)]` module, and a `tests.rs` or `tests/` file is that module split out, never indexed, a crate's `tests/` dir aside). The conf is read at <base>, so a change cannot loosen its own check. --conf reads it from a file instead, to tune a repo's conf against its
 history before it has one; CI and pre-push never pass it.
 
