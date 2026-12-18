@@ -95,7 +95,7 @@ pub(super) fn read_blocks(notes: &str) -> Option<Blocks> {
                 .map(|a| a.split('=').next().unwrap_or(a))
                 .collect();
             let after: Vec<&str> = after.split([' ', ',']).collect();
-            let row = h("row");
+            let row = crate::queue::hold::item_row(&f.to_string_lossy());
             b.item(&h("slug"), Some(row.as_str()), &holds, &after);
         }
     }

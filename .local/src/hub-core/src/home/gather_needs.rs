@@ -67,7 +67,9 @@ impl<'a> Ctx<'a> {
         for i in items.iter().filter(|i| i.state != State::Done) {
             let holds: Vec<&str> = i.ask_holds().collect();
             let after: Vec<&str> = i.after_slugs().collect();
-            blocks.item(&i.slug, i.board_row().map(|(_, id)| id), &holds, &after);
+            // agent-queue's `item_row`: `row:` (a bare id too), else `from: board:<project>:<id>`.
+            let row = i.board_row().map(|(_, id)| id).or(i.row_id.as_deref());
+            blocks.item(&i.slug, row, &holds, &after);
         }
         Ctx {
             blocks,

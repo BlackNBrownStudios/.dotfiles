@@ -883,25 +883,35 @@ fn body(env: &Env, p: &Post, id: &str) -> String {
     rows.iter().map(|(k, v)| format!("{k}: {v}\n")).collect()
 }
 
-/// When a cancelled ask of the same project asked this same question: its first time
-/// (`first_asked`, else `created`), so a re-ask after a cancel shows its true age. `created` stays
-/// this ask's own birth, which expiry, the judge and routing time from (plan swift-panda P3).
+/// A re-ask's first time: the newest cancelled ask of this project and question (and task, when
+/// both name one) gives its `first_asked`, else its `created`, so a re-ask after a cancel shows the
+/// whole wait and a chain of re-asks keeps the first. A decision sheet is none: one question text
+/// serves every sheet of a project, each a new decision. `created` stays this ask's own birth,
+/// which expiry, the judge and routing time from (plan swift-panda P3).
 fn first_asked(env: &Env, p: &Post) -> String {
+    if p.question.starts_with(super::due::SHEET_Q) {
+        return String::new();
+    }
+    let task = if p.task.is_empty() {
+        var("AGENT_QUEUE_ITEM")
+    } else {
+        p.task.clone()
+    };
     files_with(env, &format!("question: {}", oneline(&p.question)))
         .into_iter()
         .map(|f| env.ask(&f))
         .filter(|a| a.get("status") == "cancelled" && a.get("project") == p.project)
-        .filter_map(|a| {
+        .filter(|a| task.is_empty() || a.get("task").is_empty() || a.get("task") == task)
+        .max_by(|a, b| a.get("created").cmp(b.get("created")))
+        .map(|a| {
             let first = a.get("first_asked");
-            Some(if first.is_empty() {
+            (if first.is_empty() {
                 a.get("created")
             } else {
                 first
             })
-            .filter(|t| !t.is_empty())
-            .map(str::to_string)
+            .to_string()
         })
-        .min()
         .unwrap_or_default()
 }
 

@@ -199,6 +199,11 @@ load 'common'
   # Another project's ask of the same words is another wait.
   third="$(post other 'grant P83 on the hold?')"
   refute grep -q '^first_asked:' "$(ask_file "$third")"
+  # Every decision sheet of a project asks the same words, each a new decision: none carries a time over.
+  first="$(post demo 'Decision sheet: start or leave?')"
+  "$AGENT_ASK" cancel "$first" 2>/dev/null
+  second="$(post demo 'Decision sheet: start or leave?')"
+  refute grep -q '^first_asked:' "$(ask_file "$second")"
 }
 
 # row_map: a registry whose trackers give the row-id codes ar and hc.
