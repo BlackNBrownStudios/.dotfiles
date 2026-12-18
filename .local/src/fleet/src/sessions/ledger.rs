@@ -344,7 +344,10 @@ impl Ledger<'_> {
 
     /// Add (`+name`), remove (`-name`) or flip (`^name`) labels, then the session's labels. `manual`
     /// is the human's and never expires, so `label self` may not add it: a session held open on the
-    /// human's order takes `stay` (ar-4124). Ops before a bad one stay applied.
+    /// human's order takes `stay` (ar-4124). A session that left the fleet is named by its full id
+    /// and takes only `-name`: the shepherd lets a gone coordinator go by removing its label, so
+    /// the coordinator-gone watch clears on that decision, not at the 24h prune (ar-10529). Ops
+    /// before a bad one stay applied.
     pub fn label(&self, who: &str, ops: &[String], live: &Live) -> Result<String, Refused> {
         if who.is_empty() {
             return Err(refused(
@@ -355,7 +358,13 @@ impl Ledger<'_> {
         if who == "self" && ops.iter().any(|o| o == "+manual" || o == "^manual") {
             return Err(refused(2, "fleet-sessions: manual is the human's label; a session held open on the human's order takes +stay"));
         }
-        let sid = live.resolve(who)?;
+        let sid = match live.resolve(who) {
+            Ok(s) => s,
+            Err(_) if self.gone_labelled(who) && ops.iter().all(|o| o.starts_with('-')) => {
+                who.to_string()
+            }
+            Err(e) => return Err(e),
+        };
         valid_sid(&sid)?;
         let io = |e: std::io::Error| {
             refused(1, format!("fleet-sessions: {}: {e}", self.labels.display()))
@@ -390,6 +399,11 @@ impl Ledger<'_> {
             self.tmux_labels(&sid);
         }
         Ok(self.labels_of(&sid))
+    }
+
+    /// `who` is the full id of a session with a label file: one no live row names still has labels.
+    fn gone_labelled(&self, who: &str) -> bool {
+        who != "self" && valid_sid(who).is_ok() && under(self.labels, who).is_file()
     }
 
     /// Put one session's labels on its tmux window now, so a change made from agent-panel shows on
