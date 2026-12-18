@@ -332,7 +332,7 @@ const MOVED = {
   "settings/settings-kpi": ["settings", "bars"],
   "home/running": ["flow", "state", "s=running"],
   "queue/table": ["flow", "state"],
-  "queue/waiting": ["home", "needs"], // waiting-state: ok, an old link, not the queue state
+  "queue/waiting": ["home", "needs"],
   "queue/review": ["flow", "state", "s=on%20a%20PR"],
   "queue/queued": ["flow", "state", "s=ready"],
   "queue/done": ["log", "work"],

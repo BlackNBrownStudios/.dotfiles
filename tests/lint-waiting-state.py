@@ -11,7 +11,8 @@ the queue states brings back a state that no reader, dispatcher or reap pass see
 - waiting in a run of queue state names with review, or with both queued and running (`queued|running|waiting|review`).
 The bare word is everywhere in English and in CI-job names (a job waiting on a runner), so it is never flagged alone.
 
-Skipped: comment lines, a line marked `waiting-state: ok` (an old link or alias that only names the state), Markdown, tests/ (a test may plant or refuse a waiting write), Rust test modules (by
+Skipped: comment lines, an old hub address in agent-web's MOVED (`"queue/waiting": ["home", "needs"]`, generated from
+hub_core::layout::MOVED: a link, not a path), Markdown, tests/ (a test may plant or refuse a waiting write), Rust test modules (by
 .local/lib/rust_tests.py: a split-out tests.rs or *_tests.rs, and a file from the `#[cfg(test)]` heading its test mod), symlinks and binary files.
 
 Usage: lint-waiting-state.py [FILE...]   (no FILE: every tracked file under the scanned trees; prints file:line: text
@@ -39,10 +40,11 @@ PATS = [re.compile(p) for p in (
     r"\bstate[\"']?\s*(?:==?=?|:|!=)\s*[\"']?waiting" + END,
 )]
 COMMENT = re.compile(r"^\s*(?:#(?!\[)|//|/?\*|--\s)")
+ADDRESS = re.compile(r"^\s*\"[\w-]+/[\w-]+\":\s*\[")  # a MOVED entry: "tab/section": [to, section, view?]
 
 
 def writes_waiting(line):
-    if COMMENT.match(line) or "waiting-state: ok" in line:
+    if COMMENT.match(line) or ADDRESS.match(line):
         return False
     if any(p.search(line) for p in PATS):
         return True
