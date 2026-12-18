@@ -216,6 +216,29 @@ impl Resolver {
         Ok(wrote)
     }
 
+    /// The phases the line of phase `first` waits on now, none to follow when its plan's markers do
+    /// not parse (a reader is told why) or the phase is in no open group (ticked or deferred).
+    fn wanted(
+        &self,
+        plan: &str,
+        list: &[Phase],
+        first: &str,
+        slug: &str,
+        e: &mut Edit,
+    ) -> Option<Vec<String>> {
+        let groups = match plan::groups(list) {
+            Ok(g) => g,
+            Err(why) => {
+                self.note(e, format!("agent-queue: {slug}: after: is kept, as the markers of {plan} do not parse: --plan {plan}: could not read its Phases checklist: {why}"));
+                return None;
+            }
+        };
+        let i = groups
+            .iter()
+            .position(|g| g.phases.iter().any(|p| p.to_string() == first))?;
+        Some(want_of(&groups, i))
+    }
+
     /// A queued plan item's `after:` entries that name its plan's other phases (`<prefix>-p<N>`, the
     /// slugs add --plan gave them) become the wait its line's marker gives now, read by plan::groups as
     /// add --plan reads it: (independent) none, (after N; ...) phase N's item, no marker the open phase
@@ -240,22 +263,9 @@ impl Resolver {
         {
             return Ok(());
         }
-        // A plan whose markers do not parse gives no wait to follow: after: stays, and a reader is told why.
-        let groups = match plan::groups(list) {
-            Ok(g) => g,
-            Err(why) => {
-                self.note(e, format!("agent-queue: {slug}: after: is kept, as the markers of {plan} do not parse: --plan {plan}: could not read its Phases checklist: {why}"));
-                return Ok(());
-            }
-        };
-        // Its first phase in no open group (ticked or deferred): there is no wait to follow.
-        let Some(i) = groups
-            .iter()
-            .position(|g| g.phases.iter().any(|p| p.to_string() == first))
-        else {
+        let Some(want) = self.wanted(plan, list, first, slug, e) else {
             return Ok(());
         };
-        let want = want_of(&groups, i);
         let cur = head(f, "after");
         let sib_of = format!("{prefix}-p");
         let (mut keep, sib) = split_sibs(&cur, &sib_of);
