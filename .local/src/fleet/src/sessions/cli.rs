@@ -29,10 +29,8 @@
 //!   `mark-close SID`, `mark-release SID`, `escalate --bench B SID FACT`, `release-left` (rows on
 //!   stdin), `labels-of SID`, `resolve-sid --panel P WHO`, `label --panel P WHO OP...`,
 //!   `prune-labels --grace-h H CELLS`. A refusal exits with the bash function's own code and line.
-//! - The fact reads (facts): `pending-asks --root R` (exit 1 when the store cannot be read), and
-//!   over its lines in the file P: `asks-for --pending P SID`, `parked-of --pending P IDS`,
-//!   `handed-asks --pending P SID` (qheld on stdin), `held-asks --pending P REL` and
-//!   `item-asks --pending P --panel F REL SID` (items on stdin); `heavy-panes --assess A`,
+//! - The fact reads (facts): `pending-asks --root R` (exit 1 when the store cannot be read);
+//!   `heavy-panes --assess A`,
 //!   `restored-panes` and `parked-lines --dir D` (panel rows on stdin), `quiet-before HOST PANE
 //!   SINCE` (restored panes on stdin), `store-tops STORE...`.
 //! - The state-document views (views), each reading `--state S` (the entry's STATE_FILE) and
@@ -44,18 +42,18 @@
 //!   CANARY_SLUG_RE) and session_bucket's arguments as words: `bucket -- ARGS` prints the bucket,
 //!   `finished -- ARGS` exits 1 when the work half of DONE does not hold, `blockers -- IDS ARGS`
 //!   prints every reason it does not (no newline, empty for none), `handed-off -- ITEM PR DIRTY
-//!   IN_PR [JOB]` exits 1 for no, and `canary-open -- ITEM` prints the open canary's slug or nothing.
+//!   IN_PR [JOB]` exits 1 for no.
 //! - The wait reads (waits, tasks), a session's processes on stdin as `pid<TAB>args` lines (or with
 //!   `--wait J` a worker's wait): `live-wait --gates G --conf F` and `queue-procs --gates G`;
 //!   over transcript TX: `watched-gate --gates G [--cwd D] -- TX`, `open-tasks -- TX`,
 //!   `open-outputs --conf F -- TX`, `resume-killed-gate --conf F -- TX`; `self-wait -- PID`.
 //! - The wakes (wakes): `pending-wakes -- TX SINCE NOW`, `wake-phrase` (pending-wakes lines on
 //!   stdin), `wake-facts --idle-min N -- TX SINCE NOW IDLE PHASES DONE TOTAL PQ`.
-//! - The handoffs (handoffs), queue lines on stdin: `carried-by -- SID ANSWER ME`,
-//!   `item-landers -- OWN`.
-//! - A row's item reads (items): `item-of [--host H] -- SID ME SOLO START` (collect's qitems on
-//!   stdin), `chain-hold -- SLUGS REL` (the row's queue lines on stdin), `dispatch-tag -- REL
-//!   SLUGS` (collect's items on stdin), `handoff-of --asks R -- ANSWER` (qhand on stdin) and
+//! - The handoffs (handoffs), queue lines on stdin: `carried-by -- SID ANSWER ME`.
+//! - A row's first reads (row, in cli/row_cmd.rs): `row-waits`, `row-asks` and the pass op
+//!   `row-item`, its wait, its item and asks, and that item's facts.
+//! - A row's item reads (items): `chain-hold -- SLUGS REL` (the row's queue lines on stdin),
+//!   `dispatch-tag -- REL SLUGS` (collect's items on stdin) and
 //!   `row-plan --store S -- SLUGS STARTED FALLBACK`, and `plan-facts --store S --cache C -- HOST SLUGS
 //!   STARTED PLAN INPLAN` (the row's plan, its counts, phases word and phase list, merged with a
 //!   queued copy; `\x1f`-separated), and `plan-pointer -- FILE` (a pointer stub's plan and phase
@@ -70,8 +68,7 @@
 //!     `prs-prefetch`, `prs-fill -- DIR KEY`, `landing-of -- DIR REPO`, `board-feed`;
 //!   - the PRs a session or its items hold (own_prs): `pr-states -- REPO` (exit 1 for a repo the
 //!     store cannot answer for), `session-prs` (claims on stdin), `sibling-pr -- DIR PRS`,
-//!     `inflight-done`, and over the queue lines on stdin `item-open-prs -- OWN` and
-//!     `session-carried -- SID ANSWER ME OWN`;
+//!     `inflight-done`, and over the queue lines on stdin `item-open-prs -- OWN`;
 //!   - the handed-on reads (handed): `gated-row-owner -- ROW REPO PR`, and over the queue lines
 //!     on stdin `handed-item -- ANSWER REL STATE CLONE XR PR DIRTY IN_PR JOB SID ME [ROW]`,
 //!     `superseded-here -- SLUG CLONE PATHS HEAD_AT` and `handed-on -- HOST SLUG CWD CLONE ROW`
@@ -111,6 +108,7 @@ pub use crate::call::EX_USAGE;
 
 mod health_cmd;
 mod plan_cmd;
+mod row_cmd;
 
 /// The op found nothing to say: the bash function it replaced returned 1.
 const NO_ANSWER: i32 = 1; // mechanism: the exit code the replaced bash functions returned for "no answer"
@@ -178,26 +176,24 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "train-lapse" | "critical-of" | "pr-owner" | "pr-wait" | "pr-not-here" => landing_op(c),
         "nudged" | "escalated" | "mark" | "mark-close" | "mark-release" | "escalate"
         | "release-left" | "labels-of" | "resolve-sid" | "label" | "prune-labels" => ledger_op(c),
-        "pending-asks" | "asks-for" | "parked-of" | "handed-asks" | "held-asks" | "item-asks" => {
-            asks_op(c)
-        }
+        "pending-asks" => asks_op(c),
         "heavy-panes" | "restored-panes" | "quiet-before" | "parked-lines" | "store-tops" => {
             panes_op(c)
         }
         "explain" | "close-view" | "list-view" | "holder-row" | "worker-view" => view_op(c),
-        "bucket" | "finished" | "blockers" | "handed-off" | "canary-open" => bucket_op(c),
+        "bucket" | "finished" | "blockers" | "handed-off" => bucket_op(c),
         "live-wait" | "queue-procs" | "watched-gate" | "self-wait" => waits_op(c),
         "open-tasks" | "open-outputs" | "resume-killed-gate" => tasks_op(c),
         "pending-wakes" | "wake-phrase" | "wake-facts" => wakes_op(c),
-        "carried-by" | "item-landers" => handoffs_op(c),
-        "item-of" | "chain-hold" | "dispatch-tag" | "handoff-of" | "row-plan" | "plan-facts" => {
-            items_op(c)
-        }
+        "carried-by" => handoffs_op(c),
+        "chain-hold" | "dispatch-tag" | "row-plan" | "plan-facts" => items_op(c),
         "plan-pointer" | "plan-items" => plan_cmd::op(c),
+        "row-waits" | "row-asks" | "row-item" => row_cmd::op(c),
         "runs-all" | "branch-runs" | "gate-ci" | "open-pr-ci" => runs_op(c),
         "repo-prs" | "prs-prefetch" | "prs-fill" | "landing-of" | "board-feed" => fills_op(c),
-        "pr-states" | "session-prs" | "sibling-pr" | "inflight-done" | "item-open-prs"
-        | "session-carried" => own_prs_op(c),
+        "pr-states" | "session-prs" | "sibling-pr" | "inflight-done" | "item-open-prs" => {
+            own_prs_op(c)
+        }
         "gated-row-owner" | "handed-item" | "superseded-here" | "handed-on" => handed_op(c),
         "dirty-names"
         | "merged-inpr"
@@ -810,46 +806,14 @@ fn file_text(c: &Call, name: &str) -> Result<String, String> {
         .map_err(|e| format!("{}: {name} {f}: {e}", c.op))
 }
 
-/// The ask reads of `facts`: the pending asks, then which of them a session waits on.
+/// The pending asks (`facts`); which of them a row holds is row_asks'.
 fn asks_op(c: &Call) -> Result<i32, String> {
-    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
-    if c.op == "pending-asks" {
-        only(c, &["--root"])?;
-        exactly(c, 0)?;
-        let Some(text) = facts::pending_asks(Path::new(need(c, "--root")?), now() as u64) else {
-            return Ok(NO_ANSWER);
-        };
-        put(&text);
-        return Ok(0);
-    }
-    let item = c.op == "item-asks";
-    only(
-        c,
-        if item {
-            &["--pending", "--panel"]
-        } else {
-            &["--pending"]
-        },
-    )?;
-    exactly(c, if item { 2 } else { 1 })?;
-    let pending = file_text(c, "--pending")?;
-    match c.op.as_str() {
-        "asks-for" => put(&facts::asks_for(&pending, w(0))),
-        "parked-of" => emit(facts::parked_of(&pending, w(0)).to_string()),
-        "handed-asks" => put(&facts::handed_asks(&pending, &stdin_text(c)?, w(0))),
-        "held-asks" => put(&facts::held_asks(&pending, &stdin_text(c)?, w(0))),
-        "item-asks" => {
-            let panel = file_text(c, "--panel")?;
-            put(&facts::item_asks(
-                &pending,
-                &stdin_text(c)?,
-                w(0),
-                w(1),
-                &panel,
-            ))
-        }
-        op => return Err(format!("no op {op}")),
-    }
+    only(c, &["--root"])?;
+    exactly(c, 0)?;
+    let Some(text) = facts::pending_asks(Path::new(need(c, "--root")?), now() as u64) else {
+        return Ok(NO_ANSWER);
+    };
+    put(&text);
     Ok(0)
 }
 
@@ -982,13 +946,6 @@ fn bucket_op(c: &Call) -> Result<i32, String> {
                 j => j,
             };
             yes(bucket::handed_off(w(0), w(1), w(2), w(3), job))
-        }
-        "canary-open" => {
-            exactly(c, 1)?;
-            if let Some(s) = bucket::canary_open(w(0), &rule) {
-                emit(&s);
-            }
-            0
         }
         op => return Err(format!("no op {op}")),
     })
@@ -1149,10 +1106,6 @@ fn handoffs_op(c: &Call) -> Result<i32, String> {
                 now(),
             ));
         }
-        "item-landers" => {
-            exactly(c, 1)?;
-            emit(handoffs::item_landers(&stdin_text(c)?, w(0)));
-        }
         op => return Err(format!("no op {op}")),
     }
     Ok(0)
@@ -1162,12 +1115,6 @@ fn handoffs_op(c: &Call) -> Result<i32, String> {
 fn items_op(c: &Call) -> Result<i32, String> {
     let home = std::env::var("HOME").unwrap_or_default();
     match c.op.as_str() {
-        "item-of" => {
-            only(c, &["--host"])?;
-            let [sid, me, solo, start] = words::<4>(c)?;
-            let host = c.flag("--host").unwrap_or("");
-            emit(items::item_of(&stdin_text(c)?, sid, me, solo, start, host));
-        }
         "chain-hold" => {
             only(c, &[])?;
             let [own, rel] = words::<2>(c)?;
@@ -1179,14 +1126,6 @@ fn items_op(c: &Call) -> Result<i32, String> {
             only(c, &[])?;
             let [rel, slugs] = words::<2>(c)?;
             emit(items::dispatch_tag(&stdin_text(c)?, rel, slugs));
-        }
-        "handoff-of" => {
-            only(c, &["--asks"])?;
-            let [answer] = words::<1>(c)?;
-            let asks = Path::new(need(c, "--asks")?);
-            if let Some(line) = items::handoff_of(&stdin_text(c)?, answer, asks, &home) {
-                emit(line);
-            }
         }
         "row-plan" => {
             only(c, &["--store"])?;
@@ -1272,10 +1211,6 @@ fn own_prs_op(c: &Call) -> Result<i32, String> {
         "item-open-prs" => {
             let [own] = words(c)?;
             emit(own_prs::item_open_prs(&p, &stdin_text(c)?, own, now()));
-        }
-        "session-carried" => {
-            let w = words::<4>(c)?;
-            emit(own_prs::session_carried(&p, &stdin_text(c)?, w, now()));
         }
         op => return Err(format!("no op {op}")),
     }
