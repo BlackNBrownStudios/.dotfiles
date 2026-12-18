@@ -108,9 +108,15 @@ takes_raised() { awk -F'\t' -v p="$2" '$1 != "" && $3 != p { r = 1 } END { exit 
 # (which files only a board row, so it checks here before filing it) and `add --plan --check`, which
 # plan-standard.sh runs on a plan at ExitPlanMode.
 plan_groups() {
-  local planf="$1" groups
-  groups="$(plan_phase_list "$planf" | aq_store plan-groups 2>&1)" ||
-    die "--plan $planf: could not read its Phases checklist: $groups"
+  local planf="$1" groups rc=0
+  groups="$(plan_phase_list "$planf" | aq_store plan-groups 2>&1)" || rc=$?
+  # Exit 1 alone is a marker error; plan_fix_row and plan-standard.sh read this prefix as a broken plan,
+  # so a failed call (64: a binary without the op, a bad list) says so instead.
+  case $rc in
+    0) ;;
+    1) die "--plan $planf: could not read its Phases checklist: $groups" ;;
+    *) die "--plan $planf: store plan-groups failed (exit $rc): $groups" ;;
+  esac
   printf '%s\n' "$groups"
 }
 
