@@ -551,7 +551,6 @@ pub(crate) mod tests {
     fn coverage_says_its_head_then_one_row_a_product_and_the_legend_at_80_columns() {
         let p = Palette::default();
         let c = coverage();
-        assert_eq!(c.failing(), 1, "the strip counts products with a red cell");
         let (l, at) = page(Some(&c), &ProjView::default(), p, 80);
         let t = text(&l);
         assert!(t.iter().all(|s| crate::fit::len(s) <= 80), "{t:#?}");

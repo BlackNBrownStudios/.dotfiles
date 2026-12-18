@@ -183,7 +183,6 @@ struct WatchRow<'a> {
     quarantine: Option<&'a runner::Quarantine>,
     /// A live red: the row offers a quarantine (`settings_live::quarantine_argv`).
     can_quarantine: bool,
-    what: &'a Shown,
 }
 
 impl<'a> WatchRow<'a> {
@@ -201,7 +200,6 @@ impl<'a> WatchRow<'a> {
             paused: w.paused,
             quarantine: w.quarantine.as_ref(),
             can_quarantine: w.can_quarantine(),
-            what: &w.what,
         }
     }
 }

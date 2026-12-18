@@ -324,12 +324,12 @@ function alertsSentinel() {
 
 // The watch whose quarantine form is open with its drafts, the pause waiting on its "Sure?", and each watch's last refusal.
 const alHold = { qopen: "", qHours: "24", qWhy: "", ask: "", msg: {} };
-const AL_HOLD_ROUTES = { pause: "watch", resume: "watch", quarantine: "quarantine", unquarantine: "unquarantine" };
+// Each control's route under /api/alerts and its body.
 const alHoldReq = (kind, name) => ({
-  pause: () => ({ name, paused: true }),
-  resume: () => ({ name, paused: false }),
-  quarantine: () => ({ name, hours: Number(alHold.qHours), why: alHold.qWhy.trim() }),
-  unquarantine: () => ({ name }),
+  pause: () => ["watch", { name, paused: true }],
+  resume: () => ["watch", { name, paused: false }],
+  quarantine: () => ["quarantine", { name, hours: Number(alHold.qHours), why: alHold.qWhy.trim() }],
+  unquarantine: () => ["unquarantine", { name }],
 })[kind]();
 const alHoldPend = (kind, name) => `alw:${kind}:${name}`;
 
@@ -364,11 +364,11 @@ function alWatchHold(w, hours) {
 async function alHoldGo(kind, name) {
   const pending = alHoldPend(kind, name);
   if (mutating(pending)) return;
-  const params = alHoldReq(kind, name);
+  const [route, params] = alHoldReq(kind, name);
   alHold.ask = ""; delete alHold.msg[name];
   alst.render();
   try {
-    await mutate({ route: `/api/alerts/${AL_HOLD_ROUTES[kind]}`, params, pending, invalidates: ["/api/alerts"], throws: true });
+    await mutate({ route: `/api/alerts/${route}`, params, pending, invalidates: ["/api/alerts"], throws: true });
     if (kind === "quarantine") { alHold.qopen = ""; alHold.qWhy = ""; }
   } catch (e) { alHold.msg[name] = e.message; }
   alst.render();
@@ -378,7 +378,7 @@ function alHoldClick(b) {
   if (b.hasAttribute("data-wkeep")) { alHold.ask = ""; alst.render(); return; }
   if (b.dataset.wq !== undefined) { alHold.qopen = b.dataset.wq; alHold.qWhy = ""; delete alHold.msg[b.dataset.wq]; alst.render(); return; }
   const kind = b.dataset.wk, name = b.dataset.wn || "";
-  if (kind === "quarantine" && !alHoldReq(kind, name).why) { alHold.msg[name] = "Say what the red waits on."; alst.render(); return; }
+  if (kind === "quarantine" && !alHold.qWhy.trim()) { alHold.msg[name] = "Say what the red waits on."; alst.render(); return; }
   if (kind === "pause" && b.dataset.yes === undefined) { alHold.ask = name; alst.render(); return; }
   alHoldGo(kind, name);
 }
@@ -427,7 +427,6 @@ $("alerts").addEventListener("input", (e) => {
   if (t?.hasAttribute?.("data-al-pr")) alAct.pr = t.value;
   else if (t?.dataset?.wf) alHold[t.dataset.wf] = t.value;
 });
-$("alerts").addEventListener("change", (e) => { const t = e.target; if (t?.dataset?.wf) alHold[t.dataset.wf] = t.value; });
 $("alerts").addEventListener("click", (e) => {
   const t = e.target;
   const act = t.closest?.("[data-act], [data-al-keep], [data-al-open]");

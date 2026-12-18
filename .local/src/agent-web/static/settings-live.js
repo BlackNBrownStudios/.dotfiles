@@ -50,7 +50,6 @@ const liveHoldT = liveTable("set-holds", LIVE_HOLDS_PRE, "holds", "search, or ki
 // A hold and its release are rows of the typed action table (hub_core::action_table), not routes of
 // their own: `/api/action/<LIVE_ACTIONS[kind]>`.
 const LIVE_ACTIONS = { hold: "hold-set", release: "hold-release" };
-const LIVE_ROUTES = { mode: "mode" };
 // What stops work asks twice.
 const LIVE_ASKS = new Set(["release"]);
 const liveReq = (kind, arg) => ({
@@ -205,7 +204,7 @@ async function settingsLiveAct(kind, arg, undo = null) {
     const body = undo ? undo.body : liveReq(kind, arg);
     const action = LIVE_ACTIONS[undo ? undo.kind : kind];
     const reread = ["/api/settings/live"];
-    await mutate(action ? { action, params: body, ask: true, pending, invalidates: reread, throws: true } : { route: `/api/settings/${LIVE_ROUTES[kind]}`, params: body, pending, invalidates: reread, throws: true });
+    await mutate(action ? { action, params: body, ask: true, pending, invalidates: reread, throws: true } : { route: "/api/settings/mode", params: body, pending, invalidates: reread, throws: true });
     const toast = undo ? null : LIVE_TOAST[kind]?.(was, arg, body) ?? null;
     // The Undo of a mode names the switch it was shown for, which only the machine mode knows once the write is done.
     if (toast && kind === "mode") {
