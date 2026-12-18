@@ -351,6 +351,22 @@ ask_stub() {
   grep -qx "$HOME/.notes" "$NOTES_FIXTURE/watch.args" || fail "$(cat "$NOTES_FIXTURE/watch.args")"
   grep -qx "$PROJ/scratch" "$NOTES_FIXTURE/watch.args" || fail "$(cat "$NOTES_FIXTURE/watch.args")"
   [ ! -f "$NOTES_FIXTURE/model.log" ] || fail "an empty sweep called the model"
+  # The negative control for the next test: an outbox save is no board save, so fleet-promote.path is not woken.
+  [ ! -e "$(notes config | sed -n 's/^state  *//p')/board.changed" ] || fail "an outbox save touched board.changed"
+}
+
+@test "--watch: a project sheet save touches board.changed once its burst settles, which wakes fleet-promote.path" {
+  sheet '' ''
+  outbox ''
+  printf '#!/usr/bin/env bash\necho "$HOME/.notes/lab/projects/current/scratch/README.md"\necho "$HOME/.notes/outbox.md"\n' >"$SANDBOX/bin/inotifywait"
+  chmod +x "$SANDBOX/bin/inotifywait"
+  agent_conf_set inbox-triage INBOX_SWEEP_QUIET 1
+  run "$TRIAGE" --watch
+  assert_failure 1
+  [ -e "$(notes config | sed -n 's/^state  *//p')/board.changed" ] || fail "a sheet save did not touch board.changed: $output"
+  grep -qx 'PathChanged=%h/.local/state/notes/board.changed' "$REPO_ROOT/.config/systemd/user/fleet-promote.path" || fail "fleet-promote.path watches another file"
+  grep -qx 'Unit=agentctl@fleet-promote.service' "$REPO_ROOT/.config/systemd/user/fleet-promote.path"
+  [ "$(readlink "$REPO_ROOT/.config/systemd/user/default.target.wants/fleet-promote.path")" = ../fleet-promote.path ] || fail "the .path is not wanted by default.target"
 }
 
 @test "--watch: a budget stop is not a failed sweep; it runs again on the backoff, which notices a raise" {
