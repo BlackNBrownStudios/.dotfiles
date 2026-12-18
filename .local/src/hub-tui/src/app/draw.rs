@@ -1124,7 +1124,7 @@ impl App {
             );
             return;
         };
-        let on = self.rv.on();
+        let (on, now) = (self.rv.on(), self.now());
         let w = area.width as usize;
         let flagged = releases::flagged(s);
         let strip = innertabs::strip(innertabs::of("releases"), on, &flagged, self.p, w);
@@ -1134,16 +1134,8 @@ impl App {
             return;
         }
         if on == "flow" {
-            let now = self.now();
-            let (lines, h) = releases_flow(
-                &mut self.rv,
-                self.builds.as_ref(),
-                s,
-                strip,
-                self.p,
-                area,
-                now,
-            );
+            let b = self.builds.as_ref();
+            let (lines, h) = releases_flow(&mut self.rv, b, s, strip, self.p, area, now);
             self.page = h;
             f.render_widget(Paragraph::new(lines), area);
             return;
@@ -1156,7 +1148,6 @@ impl App {
         } else {
             (area, None)
         };
-        let now = self.now();
         let mut lines = vec![strip];
         let head = self.rv.status(s, self.p, now);
         let table = self.rv.table(s, self.p, w, true);
