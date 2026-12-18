@@ -88,6 +88,11 @@
 //!   `main-health -- DIR` and `main-blame -- DIR PR` (exit 1 for none); with them plus `--edit-re
 //!   RE`, `activity -- STATUS JOB DOING DIR BRANCH HEAD NOW`; and `phases-word -- PLAN INPLAN DONE
 //!   TOTAL`, `own-slugs -- OWNER` (no newline).
+//! - The tick reads (tick): `transitions -- PREV CUR`, `keep-blind -- PREV CUR BLIND` (the cell
+//!   files), `eta-cells` (fleet-bench's `eta --json` lines on stdin), `overdue --now T --floor N --
+//!   ROWS ETA` (one compact line) and `state-doc --now T --host H --order O --finished F
+//!   --progress P --idle-min N -- UNREADABLE SILENT ASKS ROWS STOPPED ETA OVERDUE` (the state
+//!   document, pretty; a missing UNREADABLE or SILENT file is empty).
 //!
 //! A transcript that is `-`, empty or unreadable reads no task and no wake.
 
@@ -106,6 +111,7 @@ use std::path::Path;
 pub use crate::call::EX_USAGE;
 
 mod health_cmd;
+mod tick_cmd;
 
 /// The op found nothing to say: the bash function it replaced returned 1.
 const NO_ANSWER: i32 = 1; // mechanism: the exit code the replaced bash functions returned for "no answer"
@@ -204,6 +210,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         | "off-default-checkouts" => gitfacts_op(c),
         "main-state" | "pr-stuck" | "main-health" | "main-blame" | "activity" | "phases-word"
         | "own-slugs" => health_cmd::op(c),
+        "transitions" | "keep-blind" | "eta-cells" | "overdue" | "state-doc" => tick_cmd::op(c),
         op => Err(format!("no op {op}")),
     }
 }
