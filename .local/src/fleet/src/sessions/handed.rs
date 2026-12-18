@@ -241,6 +241,16 @@ pub struct Handed<'a> {
     pub row: &'a str,
 }
 
+/// The own slugs of an `own:` or `here:` answer (its text after the first `:`, to the first
+/// space), `-` for none: an empty list would read a slugless item as the session's own.
+fn own_of(answer: &str) -> &str {
+    let rest = answer.split_once(':').map_or(answer, |(_, r)| r);
+    match rest.split(' ').next() {
+        Some(s) if !s.is_empty() => s,
+        _ => "-",
+    }
+}
+
 /// The item the bucket reads: `handed:<slug> pr <n>` when the PR is open, pr_owner names an open
 /// item that owns it, and handed_off passes on it. With the relation - or moved, an item whose
 /// `pr:` lists it (a re-gate item, ar-5184) or a land step of it; with own or here, a land step
@@ -250,8 +260,7 @@ pub struct Handed<'a> {
 /// the answer, so a moved one keeps its relation wherever the PR is still this session's.
 pub fn handed_item(p: &Pass, q: &str, h: &Handed) -> String {
     let open = h.state == "OPEN";
-    let own_slugs = h.answer.split_once(':').map_or(h.answer, |(_, r)| r);
-    let own_slugs = own_slugs.split(' ').next().unwrap_or("");
+    let own_slugs = own_of(h.answer);
     let ask = |fields, own| Owner {
         clone: h.clone,
         xr: h.xr,
@@ -321,6 +330,14 @@ mod tests {
             "a dot is a dot, a longer number is another PR"
         );
         assert_eq!(gated_row_owner(&c, RE, "p:p-1", "o/r.x", "x"), None);
+    }
+
+    #[test]
+    fn an_answer_with_no_own_slugs_names_none() {
+        assert_eq!(own_of("own:a,b moved on"), "a,b");
+        assert_eq!(own_of("here:land-a"), "land-a");
+        assert_eq!(own_of("own:"), "-");
+        assert_eq!(own_of("own: x"), "-");
     }
 
     #[test]
