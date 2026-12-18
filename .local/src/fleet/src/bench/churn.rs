@@ -164,16 +164,21 @@ fn utc_day(t: i64) -> String {
 }
 
 /// CHURN_JQ's churn_kpis: the `d` complete days before the day of `at` (a rate is never read from
-/// a part day), clipped to the record's first day; every KPI null with no record.
+/// a part day); every KPI null with no record, or when the window starts before the record's first
+/// day, so a 28d column over a 7-day record reads `-`, never the 7d mean again (ar-10435).
 pub fn kpis(ch: Option<&Churn>, at: i64, d: i64) -> Obj {
+    let null = || KPIS.iter().map(|k| (k.to_string(), Value::Null)).collect();
     let Some(ch) = ch else {
-        return KPIS.iter().map(|k| (k.to_string(), Value::Null)).collect();
+        return null();
     };
     let n0 = noon(at);
-    let ds: Vec<String> = (1..=d)
-        .map(|k| utc_day(n0 - k * 86400))
-        .filter(|s| s.as_str() >= ch.began.as_str())
-        .collect();
+    let ds: Vec<String> = (1..=d).map(|k| utc_day(n0 - k * 86400)).collect();
+    if ds
+        .last()
+        .is_some_and(|first| first.as_str() < ch.began.as_str())
+    {
+        return null();
+    }
     let n = ds.len() as f64;
     let sum = |k: &str| {
         (ds.iter())
@@ -288,4 +293,43 @@ pub fn table(rows: &[Value]) -> String {
         ));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A record that began `began` complete days before `at`, filed 3 and closed 2 on the day before.
+    fn record(at: i64, began: i64) -> Churn {
+        let day = |k: i64| utc_day(noon(at) - k * 86400);
+        let counts = [("filed", 3.0), ("closed", 2.0)];
+        let row = counts
+            .iter()
+            .map(|(k, n)| (k.to_string(), Value::Num(*n)))
+            .collect();
+        Churn {
+            began: day(began),
+            merges_known: false,
+            days: BTreeMap::from([(day(1), row)]),
+        }
+    }
+
+    /// churn_filed_per_closed over the `d` days before `at`.
+    fn filed(ch: &Churn, at: i64, d: i64) -> Value {
+        let mut kv = kpis(Some(ch), at, d).into_iter();
+        kv.find(|(k, _)| k == "churn_filed_per_closed").unwrap().1
+    }
+
+    #[test]
+    fn a_window_longer_than_the_record_reads_null() {
+        let at = 1_800_000_000;
+        let ch = record(at, 10);
+        assert_eq!(filed(&ch, at, 7).as_f64(), Some(1.5));
+        assert!(
+            matches!(filed(&ch, at, 28), Value::Null),
+            "28d over a 10-day record"
+        );
+        // NEGATIVE CONTROL: a record as long as the window reads it.
+        assert_eq!(filed(&record(at, 28), at, 28).as_f64(), Some(1.5));
+    }
 }

@@ -75,8 +75,9 @@ churn_reads() {
 # beside its round's launches, which took all its room: pass_room) is no read of the room, so it ends no close and
 # owes none: the starts it left to land are the ones the earlier line owed. The log is the lease holder's, so
 # the KPI covers its tenure: lines and closes from before it began are a past tenure's, whose last line may still
-# owe a start the next holder made elsewhere (the 2026-12-15 razer -> cachyos handoff, ar-9899); {} when the log or
-# the queue is unreadable, or off the holder (close_tenure).
+# owe a start the next holder made elsewhere (the 2026-12-15 razer -> cachyos handoff, ar-9899). A window that
+# starts before the tenure reads null, so 28d over a 3-day tenure is never the 3-day p90 again (ar-10435); {} when
+# the log or the queue is unreadable, or off the holder (close_tenure).
 close_start_kpi() {
   local since done act ten
   [ -s "$BENCH_ROOM_LOG" ] && ten=$(close_tenure) || { echo '{}'; return 0; }
@@ -84,8 +85,8 @@ close_start_kpi() {
   [ -n "$ten" ] && [ "$ten" -gt "$since" ] && since=$ten
   done=$(bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_CLOSE" --since "$(date -d "@$(( since - 86400 ))" +%F)" 2>/dev/null) || { echo '{}'; return 0; }
   act=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) || { echo '{}'; return 0; }
-  # bounded: t, s and look are numbers; the items go by --slurpfile
-  jq -nc --argjson t "$1" --argjson s "$since" --argjson look "$BENCH_CLOSE_LOOK_S" --slurpfile rl "$BENCH_ROOM_LOG" \
+  # bounded: t, s, ten and look are numbers; the items go by --slurpfile
+  jq -nc --argjson t "$1" --argjson s "$since" --argjson ten "${ten:-null}" --argjson look "$BENCH_CLOSE_LOOK_S" --slurpfile rl "$BENCH_ROOM_LOG" \
      --slurpfile d <(printf '%s\n' "$done") --slurpfile a <(printf '%s\n' "$act") "$JQ_LIB"'
     def lb($x): . as $v | [0, length] | until(.[0] >= .[1]; ((.[0] + .[1]) / 2 | floor) as $m
       | if $v[$m] < $x then [$m + 1, .[1]] else [.[0], $m] end) | .[0];
@@ -109,7 +110,8 @@ close_start_kpi() {
           else .out += [{f: $c.f, gap: ($end - $c.t0), u: ($end < $t)}] end)
     | .out as $g
     | def w($x): [$g[] | select(.f > $t - $x * 86400)];
-      w(7) as $a | {close_to_start_p90_s: {"7d": ($a | map(.gap) | p90), "28d": (w(28) | map(.gap) | p90), n: ($a | length), unserved: ($a | map(select(.u)) | length)}}' 2>/dev/null || echo '{}'
+      def p($x): if $ten != null and $ten > $t - $x * 86400 then null else w($x) | map(.gap) | p90 end;
+      w(7) as $a | {close_to_start_p90_s: {"7d": p(7), "28d": p(28), n: ($a | length), unserved: ($a | map(select(.u)) | length)}}' 2>/dev/null || echo '{}'
 }
 
 # close_tenure -- rc 0 when this machine's BENCH_ROOM_LOG is the one close_to_start_p90_s counts: it holds the

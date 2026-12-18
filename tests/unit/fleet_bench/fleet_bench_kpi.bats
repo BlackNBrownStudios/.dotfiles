@@ -713,7 +713,7 @@ churn_fixture() {
   chmod +x "$SANDBOX/bin/merges-stub"
 }
 
-@test "kpi: the churn rows are agent-runtime's filed against closed, reopens and session follow-ups over the complete days, clipped to the record" {
+@test "kpi: the churn rows are agent-runtime's filed against closed, reopens and session follow-ups over the complete days, null for a window longer than the record" {
   churn_fixture
   {
     ev added a1 "$(day 1)" s1 '{"origin": "plan"}'
@@ -738,10 +738,10 @@ churn_fixture() {
   # 7d is days 1 to 7: filed a1 a2 a3 a4 b1 (a1's re-file and today's x1 do not count), closed a1 a2, merges 6, one reopen, one follow-up (a2)
   run jq -c '[.churn_filed_per_closed, .churn_merges_per_day, .churn_reopens_per_day, .churn_followups_per_pr] | map(.["7d"])' <<<"$output"
   assert_output '[2.5,0.857,0.143,0.167]'
-  # 28d reads from the record's first day (day 10, 10 days), not 28: filed 7, closed 3, merges 7
+  # the record began on day 10, so 28d has no month to read: null, never the 10-day mean again (ar-10435)
   run "$SUBJECT" kpi --json
   run jq -c '[.churn_filed_per_closed, .churn_merges_per_day, .churn_reopens_per_day, .churn_followups_per_pr] | map(.["28d"])' <<<"$output"
-  assert_output '[2.333,0.7,0.1,0.143]'
+  assert_output '[null,null,null,null]'
   # a threshold turns the row past
   echo churn_filed_per_closed_max=1 >> "$KPI_THRESHOLDS"
   run "$SUBJECT" kpi --check '^churn_'
@@ -966,8 +966,14 @@ close_fixture() {
   export FLEET_LEASE=lease-tenure
   run "$SUBJECT" kpi --json
   assert_success
+  # Both windows start before a tenure of under an hour, so both read null (ar-10435); n still counts c alone.
   run jq -c '.close_to_start_p90_s | [.["7d"], .["28d"], .n]' <<<"$output"
-  assert_output '[1000,1000,1]'
+  assert_output '[null,null,1]'
+  # A 10-day tenure holds the 7d window and not the 28d one: a and c count, 28d stays null.
+  printf '#!/usr/bin/env bash\ncase $1 in tenure) echo %s ;; *) exit 0 ;; esac\n' "$(( T0 - 10 * 86400 ))" > "$SANDBOX/bin/lease-tenure"
+  run "$SUBJECT" kpi --json
+  run jq -c '.close_to_start_p90_s | [.["7d"], .["28d"], .n]' <<<"$output"
+  assert_output '[5000,null,2]'
   # NEGATIVE CONTROL: with no tenure read (a holder that never wrote since-fleet) both closes count, a's to now.
   export FLEET_LEASE=true
   run "$SUBJECT" kpi --json
