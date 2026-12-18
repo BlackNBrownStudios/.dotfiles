@@ -837,6 +837,10 @@ YAML
   run fleet_ssh_why cachyos-x8664-main 'ssh: Could not resolve hostname pc-home-cachy-main.lan: Name or service not known'
   assert_success
   assert_output "cachyos-x8664-main's roster address does not resolve on this machine (give it one every lease home resolves, its tailnet name: home-config fleet_ssh_host)"
+  # A resolver blip is no roster fault: the same name may resolve on the next pass.
+  run fleet_ssh_why cachyos-x8664-main 'ssh: Could not resolve hostname pc-home-cachy-main.lan: Temporary failure in name resolution'
+  assert_failure 1
+  assert_output 'cachyos-x8664-main did not answer ssh'
   run fleet_ssh_why hp-victus 'fleet-hosts: kb@192.0.2.30 did not finish in 1s'
   assert_failure 1
   assert_output 'hp-victus did not finish within the ssh deadline (FLEET_SSH_DEADLINE)'

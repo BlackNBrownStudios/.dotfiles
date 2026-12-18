@@ -277,10 +277,11 @@ fleet_ssh_why() {
     *"Permission denied ("*) echo "$1 refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra)" ;;
     *"Host key verification failed"*) echo "$1's ssh host key is not the one this machine knows (home-config docs/host-access.md)" ;;
     # A house-only name (pc-home-cachy-main.lan) does not resolve on a lease home off the house (ctl-hel1, 2026-12-17).
-    *"Could not resolve hostname"*) echo "$1's roster address does not resolve on this machine (give it one every lease home resolves, its tailnet name: home-config fleet_ssh_host)" ;;
+    # Only a name the resolver answered for: "Temporary failure in name resolution" is a resolver blip, left to rc 1.
+    *"Could not resolve hostname"*": Name or service not known"* | *"Could not resolve hostname"*": No address associated with hostname"* | *"Could not resolve hostname"*": nodename nor servname"*) echo "$1's roster address does not resolve on this machine (give it one every lease home resolves, its tailnet name: home-config fleet_ssh_host)" ;;
     *"fleet-hosts: "*" did not finish in "* | *"fleet-hosts: "*"a call to it ran past "*) echo "$1 did not finish within the ssh deadline (FLEET_SSH_DEADLINE)"; return 1 ;;
     *"is not in $FLEET_HOSTS_GROUP"*) echo "$1 is not on the fleet roster ($FLEET_HOSTS_GROUP)"; return 1 ;;
-    *"Connection timed out"* | *"Connection refused"* | *"No route to host"*) echo "$1 did not answer ssh"; return 1 ;;
+    *"Connection timed out"* | *"Connection refused"* | *"No route to host"* | *"Could not resolve"*) echo "$1 did not answer ssh"; return 1 ;;
     *) echo "$1 failed over ssh, and no ssh line says why"; return 1 ;;
   esac
 }
