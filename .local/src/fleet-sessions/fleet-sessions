@@ -151,6 +151,7 @@ CANARY_SLUG_RE='^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$'
 : "${FLEET_CHAT_CLOSE_H:=24}"
 # session.KEEP_HAND_OPEN (who: human, default false): false releases a stay or chat label once the row is DONE
 # (every plan phase ticked or queued, or its work landed) with no open ask, so the quiet timer closes it.
+# A `coordinator` row is never released: its ledger outlives its own item (2026-12-18, the human).
 # Any failed read stops the tool, as for the thresholds.
 : "${FLEET_KEEP_HAND_OPEN:=$(settings_get session.KEEP_HAND_OPEN 2>&1)}"
 case "$FLEET_KEEP_HAND_OPEN" in
@@ -367,7 +368,8 @@ CLOSE_JQ='
     | (($open_items | length) > 0 and ($open_items | length) == ($other | length)) as $only_item
     | (if .bucket == "PARKED" then (.idle_min // 0) else $quiet end) as $quiet
     | (($ARGS.named.keep_hand_open // "false") == "false" and .bucket == "DONE" and ((.own_asks // 0) == 0)
-        and ((.blockers // []) | any(test("^(open ask |[0-9]+ open ask)")) | not)) as $hand_released
+        and ((.blockers // []) | any(test("^(open ask |[0-9]+ open ask)")) | not)
+        and ((.labels // []) | index("coordinator") | not)) as $hand_released
     | if .bucket == "PARKED" and ($unlanded or $held or ((.blockers // []) | any(test("^(open ask |[0-9]+ open ask)")))) then {verdict: "keep", why: "parked: its claude is gone, work is left here"} # step:parked
       elif .activity == "done" then {verdict: "keep", why: "headless run: fleet-dispatch reap closes its replay once its item leaves review"} # step:headless
       elif ((.labels // []) | index("manual")) or .in_manual_mode then {verdict: "keep", why: "manual: the human keeps it"} # step:manual
