@@ -936,7 +936,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   # worker reads as one that did not answer instead of holding the pass (ar-8767).
   case "${1:-}" in run | kick | hosts | record) fleet_ssh_bound "$SSH_DEADLINE" ;; esac
   # The command's scratch dir (scratch.sh), which also keeps its one read of the chain record (record_read); none
-  # made, each read runs live and each temp goes in the system temp dir. Its trap keeps fleet_ssh_bound's.
+  # made, each read runs live and each temp it needs fails (scratch_mktemp). Its trap keeps fleet_ssh_bound's.
   scratch_open fleet-dispatch || SCRATCH=''
   main "$@"
 fi

@@ -26,8 +26,10 @@ scratch_open() {
   exit_trap_add "rm -rf -- $(printf %q "$SCRATCH")"
 }
 
-# scratch_mktemp [-d] -- a temp file (a dir with -d) under SCRATCH. Sourced without its entry point (a test) there is
-# no SCRATCH, and it goes in the system temp dir for the caller's own rm.
+# scratch_mktemp [-d] -- a temp file (a dir with -d) under SCRATCH. With no SCRATCH (a separate process that never
+# ran scratch_open, or one whose scratch_open failed) it fails and makes nothing: a fallback to a bare
+# TMPDIR/tmp.XXXXXX was a temp only the caller's trailing rm removed, which a kill skips (#6089 review, ar-10220).
 scratch_mktemp() {
-  mktemp "$@" "${SCRATCH:-${TMPDIR:-/tmp}}/tmp.XXXXXX"
+  [ -n "${SCRATCH:-}" ] || { echo "scratch_mktemp: no SCRATCH; the entry point calls scratch_open first (scratch.sh)" >&2; return 1; }
+  mktemp "$@" "$SCRATCH/tmp.XXXXXX"
 }

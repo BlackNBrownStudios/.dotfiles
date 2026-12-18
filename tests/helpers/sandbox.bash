@@ -177,6 +177,10 @@ sandbox_home() {
   # recycle fixture's submodule update failed there and the test passed by accident.
   export GIT_CONFIG_NOSYSTEM=1
   export TMPDIR="$SANDBOX/tmp"
+  # A lib a test sources in-process runs with no entry point's scratch_open, and scratch_mktemp fails with no SCRATCH
+  # (.local/lib/scratch.sh). Not exported: a tool a test runs as a process opens its own, as it does live.
+  SCRATCH="$SANDBOX/scratch"
+  mkdir -p "$SCRATCH"
   export XDG_CONFIG_HOME="$HOME/.config"
   export XDG_CACHE_HOME="$HOME/.cache"
   export XDG_DATA_HOME="$HOME/.local/share"

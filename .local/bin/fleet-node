@@ -669,7 +669,7 @@ peers_homes() {
   return "$bad"
 }
 
-# A scratch dir it cannot make warns and goes on: scratch_mktemp then falls back to TMPDIR, as agent-queue does (#6111).
+# A scratch dir it cannot make warns and goes on, as agent-queue does (#6111): a verb that needs a temp then fails at scratch_mktemp.
 scratch_open fleet-node || echo "fleet-node: no scratch dir under ${TMPDIR:-/tmp}" >&2
 case "${1:-}" in
   publish) publish ;;

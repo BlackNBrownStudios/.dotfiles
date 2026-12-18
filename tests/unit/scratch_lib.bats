@@ -27,10 +27,16 @@ setup() {
   [ ! -e "${lines[-1]}" ]
 }
 
-@test "with no SCRATCH (sourced without its entry point) a temp goes in TMPDIR" {
+@test "with no SCRATCH scratch_mktemp fails and leaves no bare temp in TMPDIR (ar-10220)" {
   . "$LIB"
   unset SCRATCH
-  f=$(scratch_mktemp)
-  assert_equal "${f%/*}" "$BATS_TEST_TMPDIR"
-  rm -f "$f"
+  export TMPDIR="$BATS_TEST_TMPDIR/tmp"
+  mkdir -p "$TMPDIR"
+  run scratch_mktemp
+  assert_failure
+  assert_output --partial "no SCRATCH"
+  run scratch_mktemp -d
+  assert_failure
+  run find "$TMPDIR" -mindepth 1
+  assert_output ''
 }
