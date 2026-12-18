@@ -891,6 +891,64 @@ deploy_check() {
   assert_line '~: restarted agent-web.service on the new agent-web'
 }
 
+# fake_proc <pid> <exe> <cwd> <arg>... -> a /proc entry for restart_panes (DOTFILES_AUTOPULL_PROC): its
+# exe and cwd links and its NUL-separated cmdline
+fake_proc() {
+  local d="$SANDBOX/proc/$1"
+  mkdir -p "$d"
+  ln -sfn "$2" "$d/exe"
+  ln -sfn "$3" "$d/cwd"
+  shift 3
+  printf '%s\0' "$@" >"$d/cmdline"
+}
+
+@test "a tmux pane whose own process runs a replaced tool binary is respawned on the new one; a current one, a non-tool and a shell child are not (ar-10237)" {
+  rust_tool hub-tui hub 500
+  touch "$SANDBOX/cargo.builds"
+  export DOTFILES_AUTOPULL_PROC="$SANDBOX/proc"
+  hub_bin=$(readlink -f "$PUB/.local/src/hub-tui/target/release/hub")
+  mkdir -p "$SANDBOX/hc" "$TMUX_TMPDIR/tmux-$(id -u)"
+  unix_sock "$TMUX_TMPDIR/tmux-$(id -u)/hub"
+  # hub:board: the old hub, which install_built renames the build over, so its exe reads deleted.
+  fake_proc 101 "$hub_bin (deleted)" "$SANDBOX/hc" "$HOME/.local/bin/hub" --tab queue
+  # A current hub, an old nvim (not a tool) and a shell (whose child hub is not the pane's process).
+  fake_proc 102 "$hub_bin" "$SANDBOX/hc" "$HOME/.local/bin/hub"
+  fake_proc 103 "/usr/bin/nvim (deleted)" "$SANDBOX/hc" nvim
+  fake_proc 104 /usr/bin/zsh "$SANDBOX/hc" zsh
+  tmux_script <<'BODY'
+#!/usr/bin/env bash
+printf 'tmux %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
+case " $* " in
+  *' list-panes '*) printf '%s\n' '%1 101 hub:board' '%2 102 hub:spare' '%3 103 hub:hub' '%4 104 hub:shell' ;;
+esac
+exit 0
+BODY
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: rebuilt hub (cargo build --release)'
+  assert_line '~: restarted tmux pane hub/hub:board on the new hub'
+  assert_called "tmux -L hub respawn-pane -k -t %1 -c $SANDBOX/hc"
+  assert_called "tmux -L hub send-keys -t %1 exec $HOME/.local/bin/hub --tab queue Enter"
+  for p in %2 %3 %4; do assert_not_called "respawn-pane -k -t $p "; done
+  run cat "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  assert_output --partial 'restarted tmux pane hub/hub:board on the new hub'
+  # A binary gone with nothing in its place (a cargo clean) leaves the pane running, and says so.
+  : >"$NOTES_FIXTURE/calls.log"
+  rm "$SANDBOX/cargo.builds" "$(build_dir)/target/.local/src/hub-tui/release/hub" "$hub_bin"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: tmux pane hub/hub:board runs a hub that is gone and nothing replaced it, left running'
+  assert_not_called 'respawn-pane'
+  touch "$hub_bin"
+  # Negative control: once the pane runs the new binary, the next pass respawns nothing.
+  : >"$NOTES_FIXTURE/calls.log"
+  fake_proc 101 "$hub_bin" "$SANDBOX/hc" "$HOME/.local/bin/hub" --tab queue
+  run "$PULL" --now "$PUB"
+  assert_success
+  refute_line --partial 'tmux pane'
+  assert_not_called 'respawn-pane'
+}
+
 @test "a unit that is not running is never started" {
   rust_tool agent-web agent-web 500
   unit agent-web inactive 1000
