@@ -191,7 +191,11 @@ pub fn live(env: &Env) -> Live {
         .lines()
         .map(|l| l.split('\t').next().unwrap_or("").to_string())
         .collect();
-    let (lv, st, hu) = (strs(&levels), strs(&stops), strs(&human));
+    let (lv, st, hu) = (
+        super::judge::strs(&levels),
+        super::judge::strs(&stops),
+        super::judge::strs(&human),
+    );
     let say = &mut |e| eprintln!("agent-ask: {e}");
     let mut out = cells(&env.ctx.conf("DELAY_RULES", ""), &lv, &st, &demoted, say);
     out.extend(grace_cells(
@@ -202,10 +206,6 @@ pub fn live(env: &Env) -> Live {
         say,
     ));
     Live { cells: out, human }
-}
-
-fn strs(v: &[String]) -> Vec<&str> {
-    v.iter().map(String::as_str).collect()
 }
 
 /// The minutes `rule` waits at `level`; None when the judge does not answer it there.

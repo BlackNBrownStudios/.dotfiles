@@ -22,7 +22,7 @@ fn list(env: &Env, key: &str) -> Vec<String> {
         .collect()
 }
 
-fn strs(v: &[String]) -> Vec<&str> {
+pub(crate) fn strs(v: &[String]) -> Vec<&str> {
     v.iter().map(String::as_str).collect()
 }
 
