@@ -462,6 +462,7 @@ pub struct Env {
     pub ctx: Ctx,
     pub root: PathBuf,
     queue: OnceCell<Queue>,
+    blocks: OnceCell<Option<agent_core::ask_blocks::Blocks>>,
 }
 
 impl Env {
@@ -470,6 +471,7 @@ impl Env {
             ctx: Ctx::load(conf)?,
             root: agent_core::asks::root(),
             queue: OnceCell::new(),
+            blocks: OnceCell::new(),
         })
     }
 
@@ -497,6 +499,20 @@ impl Env {
     pub fn queue(&self) -> &Queue {
         self.queue
             .get_or_init(|| Queue::load(self.ctx.s("AGENT_ASK_QUEUE_CMD")))
+    }
+
+    /// What each ask blocks, read once per run (`board::read_blocks`); None when the board could not
+    /// be read.
+    pub fn blocks(&self) -> Option<&agent_core::ask_blocks::Blocks> {
+        self.blocks
+            .get_or_init(|| super::board::read_blocks(self.ctx.s("AGENT_ASK_NOTES_CMD")))
+            .as_ref()
+    }
+
+    /// The work ask `a` blocks (`ask_blocks::Blocks::on`, its own task left out); None when the
+    /// board could not be read.
+    pub fn blocked_by(&self, a: &Ask) -> Option<Vec<String>> {
+        Some(self.blocks()?.on(a.get("id"), a.get("task")))
     }
 
     /// The ask in `file`; an empty one when it cannot be read.

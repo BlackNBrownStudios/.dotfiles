@@ -1,11 +1,12 @@
 //! What the board says of an ask's task row, for `expire` (due.rs): the row the task works, whether
-//! it was dropped with its work handed to no other row, and the asks open rows are still gated on.
+//! it was dropped with its work handed to no other row, and what each ask blocks (`read_blocks`).
 
 use super::due::{queue_item, row_named, rows_named};
 use super::reply::oneline;
 use super::sys::{self, Env, Opt};
 use crate::json;
-use std::collections::HashSet;
+use crate::queue::store;
+use agent_core::ask_blocks::Blocks;
 
 /// The board row an ask's task works: the task itself when it is a row id, else its queue item's
 /// `row:` (`<project>:<id>`). None for no task, or an item the queue does not show.
@@ -69,10 +70,11 @@ fn drop_words(marker: &str) -> Option<String> {
     Some(oneline(marker[at + "dropped:".len()..].trim()))
 }
 
-/// The asks an open board row is gated on (`#ask/<id>[/<option>...]`, lower case, as the feed's
-/// `tags` read), from `<notes> board --json --later`: both owners, every profile, a later release's
-/// rows too. None when it could not be read.
-pub(super) fn open_gates(notes: &str) -> Option<HashSet<String>> {
+/// What each ask blocks (agent-core `ask_blocks`): the open rows of `<notes> board --json --later`
+/// (both owners, every profile, a later release's rows too) and the active items under the queue
+/// dir (`AGENT_QUEUE_DIR`, else the store's). None when the board could not be read, so a caller
+/// parks and closes nothing on a failed read.
+pub(super) fn read_blocks(notes: &str) -> Option<Blocks> {
     let r = sys::run(
         &sys::with(notes, &["board", "--json", "--later"]),
         &Opt::quiet(),
@@ -80,47 +82,70 @@ pub(super) fn open_gates(notes: &str) -> Option<HashSet<String>> {
     if !r.ok() {
         return None;
     }
-    gates_of(&r.out)
+    let mut b = blocks_of(&r.out)?;
+    let dir = agent_core::store::env_dir("AGENT_QUEUE_DIR", "queue");
+    for state in store::ACTIVE {
+        for f in store::items_in(&dir.join(state)) {
+            let h = |k: &str| store::header(&f, k).unwrap_or_default();
+            let (tags, after) = (h("tags"), h("after"));
+            let holds: Vec<&str> = tags
+                .split_whitespace()
+                .filter_map(|t| t.strip_prefix("ask:"))
+                .map(|a| a.split('=').next().unwrap_or(a))
+                .collect();
+            let after: Vec<&str> = after.split([' ', ',']).collect();
+            let row = h("row");
+            b.item(&h("slug"), Some(row.as_str()), &holds, &after);
+        }
+    }
+    Some(b)
 }
 
-/// `open_gates` of the feed's text; None when it is no feed (no `rows` array).
-fn gates_of(feed: &str) -> Option<HashSet<String>> {
+/// The rows of the board feed's text in a `Blocks`; None when it is no feed (no `rows` array).
+fn blocks_of(feed: &str) -> Option<Blocks> {
     let v = json::parse(feed)?;
     if !matches!(v.at("rows"), json::Value::Arr(_)) {
         return None;
     }
-    let mut gated = HashSet::new();
+    let mut b = Blocks::default();
     for row in v.at("rows").items().iter().chain(v.at("later").items()) {
         // The feed holds open and doing rows today; a closed row's leftover tag gates nothing.
         if row.get("state").and_then(json::Value::as_str) == Some("done") {
             continue;
         }
-        for t in row.at("tags").items() {
-            if let Some(id) = t.as_str().and_then(|t| t.strip_prefix("ask/")) {
-                let id = id.split('/').next().unwrap_or("");
-                if !id.is_empty() {
-                    gated.insert(id.to_lowercase());
-                }
-            }
-        }
+        let tags: Vec<&str> = row
+            .at("tags")
+            .items()
+            .iter()
+            .filter_map(|t| t.as_str())
+            .collect();
+        b.row(
+            row.get("id").and_then(json::Value::as_str).unwrap_or(""),
+            &tags,
+        );
     }
-    Some(gated)
+    Some(b)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::gates_of;
+    use super::blocks_of;
 
     #[test]
     fn a_rows_ask_gate_names_its_ask_whatever_option_follows() {
-        let feed = r#"{"rows":[{"tags":["of/al-14","ask/vu0t9l/project"]},{"tags":["ask/ab1"]},{"tags":["askew/x","after/ask-1"]},{"state":"done","tags":["ask/gone"]}],"later":[{"tags":["ask/LaT3r/a/b"]}]}"#;
-        let g = gates_of(feed).unwrap();
-        let mut ids: Vec<&str> = g.iter().map(String::as_str).collect();
-        ids.sort_unstable();
-        assert_eq!(ids, ["ab1", "lat3r", "vu0t9l"]);
-        assert_eq!(gates_of(r#"{"rows":[]}"#).map(|g| g.len()), Some(0));
+        let feed = r#"{"rows":[{"id":"al-1","tags":["of/al-14","ask/vu0t9l/project"]},{"id":"al-2","tags":["ask/ab1"]},{"id":"al-3","tags":["askew/x","after/al-2"]},{"id":"al-4","state":"done","tags":["ask/gone"]}],"later":[{"id":"al-5","tags":["ask/LaT3r/a/b"]}]}"#;
+        let b = blocks_of(feed).unwrap();
+        assert_eq!(b.on("vu0t9l", ""), ["al-1"]);
+        assert_eq!(
+            b.on("AB1", ""),
+            ["al-2", "al-3"],
+            "a row after a gated row waits too"
+        );
+        assert_eq!(b.on("lat3r", ""), ["al-5"]);
+        assert!(b.on("gone", "").is_empty(), "a done row waits on nothing");
+        assert!(blocks_of(r#"{"rows":[]}"#).is_some());
         // No feed is no proof that no row waits: the caller parks and closes nothing.
-        assert!(gates_of("").is_none());
-        assert!(gates_of(r#"{"today":"x"}"#).is_none());
+        assert!(blocks_of("").is_none());
+        assert!(blocks_of(r#"{"today":"x"}"#).is_none());
     }
 }

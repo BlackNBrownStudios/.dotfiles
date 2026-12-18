@@ -1015,7 +1015,7 @@ pub fn needs(
     infra: Option<&Infra>,
 ) -> Vec<Need> {
     let items: Vec<&Item> = queue.map(|q| q.items.iter().collect()).unwrap_or_default();
-    let ctx = gather_needs::Ctx::new(state, items);
+    let ctx = gather_needs::Ctx::new(state, items, board);
     let mut claimed = gather_needs::Claimed::new(ctx.items());
     let mut out = hold_needs(state); // the first conditions: the sort keeps their push order
     out.extend(gather_needs::stopped_needs(state));
@@ -1030,16 +1030,22 @@ pub fn needs(
     rank_needs(out)
 }
 
-/// `needs`' rows in their final order, each ranked from 1. Stable: equal waits keep their read
-/// order (asks, sessions, sheet rows); conditions last, but a Stopped row first.
+/// `needs`' rows in their final order, each ranked from 1: within one `human` and tier, the most
+/// work blocked first, then the costliest wait. Stable: equal waits keep their read order (asks,
+/// sessions, sheet rows); conditions last, but a Stopped row first.
 fn rank_needs(mut out: Vec<Need>) -> Vec<Need> {
     out.sort_by_key(|n| {
         (
             n.kind != Kind::Stopped,
             n.score.is_none(),
-            n.score
-                .as_ref()
-                .map(|s| (!s.human, s.tier(), std::cmp::Reverse(s.value))),
+            n.score.as_ref().map(|s| {
+                (
+                    !s.human,
+                    s.tier(),
+                    std::cmp::Reverse(s.blocks),
+                    std::cmp::Reverse(s.value),
+                )
+            }),
         )
     });
     for (i, n) in out.iter_mut().enumerate() {

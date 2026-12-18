@@ -687,7 +687,7 @@ write_state() {
                      | {test: .target, id: .session_id, reason, fact, nudged, escalated, owners})),
          asks: [$asks | split("\n")[] | select(length > 0) | split("\t") | . as $c
                 | {id: .[0], project: .[1], kind: .[4], question: (.[5] // "" | .[0:160]),
-                   task: (if (.[7] // "") == "" then null else .[7] end), created: .[11],
+                   task: (if (.[7] // "") == "" then null else .[7] end), created: (if (.[34] // "") != "" then .[34] else .[11] end),
                    session: (if (.[12] // "") == "" then null else .[12] end),
                    claude_session: (if (.[15] // "") == "" then null else .[15] end),
                    recommend: (if (.[10] // "") == "" then null else .[10] end),

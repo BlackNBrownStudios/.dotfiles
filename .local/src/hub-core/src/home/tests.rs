@@ -678,9 +678,11 @@ fn needs_rank_by_what_they_hold_times_how_long_they_waited() {
     // left to a machine, so no reader filters the rows itself.
     assert_eq!((h.waiting().count, h.waiting().human), (6, 4));
     assert!(h.parts().contains(&(ONLY_YOU, 4)));
-    // (1 + 2 queued after the item it holds) * 60 min.
-    assert_eq!(score(&h.needs[0]), (true, false, 0, 2, 60, 180));
-    assert_eq!(h.needs[0].score.as_ref().unwrap().holds, "parent, 2 queued");
+    // It blocks the item it holds and the 2 queued after it: (1 + 3) * 60 min, one count, so
+    // the 2 queued are not added twice.
+    assert_eq!(score(&h.needs[0]), (true, false, 0, 2, 60, 240));
+    assert_eq!(h.needs[0].score.as_ref().unwrap().blocks, 3);
+    assert_eq!(h.needs[0].score.as_ref().unwrap().holds, "parent, blocks 3");
     // The project is the one the row carries: a freqtrade_trading_attempt worktree is trader.
     assert_eq!(h.needs[1].project, "trader");
     // (1 + session + 3 phases left) * 30 min.
@@ -825,6 +827,51 @@ fn needs_you_lists_only_what_the_human_owns_and_ranks_from_one() {
             .needs
             .len()
             > h.needs.len()
+    );
+}
+
+#[test]
+fn an_ask_that_blocks_more_work_ranks_above_an_older_one_of_its_tier() {
+    let mut st = state();
+    st["sessions"] = json!([]);
+    st["main"] = json!([]);
+    st["asks"] = json!([
+        // Ten days old and nothing waits on it.
+        {"id": "lone", "question": "q", "created": 1793034000},
+        // An hour old, but a row is gated on it and another row and an item wait after that.
+        {"id": "gating", "question": "q", "created": 1793894400},
+    ]);
+    let mut gated = sheet("ar-1", "agent", "fix", "high", "2026-11-01");
+    gated.tags = vec!["ask/gating/yes".into()];
+    let mut after = sheet("ar-2", "agent", "fix", "high", "2026-11-01");
+    after.tags = vec!["after/ar-1".into()];
+    let mut closed = sheet("ar-3", "agent", "fix", "high", "2026-11-01");
+    closed.tags = vec!["ask/lone".into()];
+    closed.state = "done".into();
+    let feed: Result<Feed, String> = Ok(Feed {
+        rows: vec![gated, after, closed],
+        ..Feed::default()
+    });
+    // ar-2's item is ar-2's work, so it counts once; an item after it counts again.
+    let mut works = item("w2", State::Queued, None);
+    works.row_id = Some("agent-runtime:ar-2".into());
+    let mut chained = item("p4", State::Queued, None);
+    chained.deps = Some("w2".into());
+    let q = Queue {
+        items: vec![works, chained],
+        ..Default::default()
+    };
+    let h = build(Some(&st), Some(&q), Some(&feed), None, NOW);
+    let asks: Vec<(&str, u64)> = h
+        .needs
+        .iter()
+        .filter_map(|n| Some((n.id.as_str(), n.score.as_ref()?.blocks)))
+        .filter(|(id, _)| ["lone", "gating"].contains(id))
+        .collect();
+    assert_eq!(
+        asks,
+        [("gating", 3), ("lone", 0)],
+        "a done row blocks nothing"
     );
 }
 

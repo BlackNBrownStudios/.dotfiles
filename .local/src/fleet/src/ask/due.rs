@@ -9,8 +9,9 @@ use super::{
     set, Say,
 };
 use crate::{clock, json};
+use agent_core::ask_blocks;
 use agent_core::asks::{files, Ask, Scope};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// What an op printed on stdout, and its exit.
@@ -585,6 +586,12 @@ pub(crate) fn park_with(env: &Env, words: &[String], say: Say) -> i32 {
         ));
         return 1;
     }
+    // A park hides the ask from Needs you, so an ask work waits on is never parked: it is answered
+    // or cancelled (plan swift-panda P3). A board that cannot be read parks nothing.
+    if let Some(why) = park_refusal(env, &ask) {
+        say(format!("agent-ask park: {why}"));
+        return 1;
+    }
     let at = match park_end(env, &ask, until) {
         Ok(at) => at,
         Err((m, rc)) => {
@@ -602,6 +609,23 @@ pub(crate) fn park_with(env: &Env, words: &[String], say: Say) -> i32 {
         date_local(&at, "+%a %b %-d %H:%M")
     ));
     0
+}
+
+/// Why ask `a` must not be parked: the work that waits on it, or a board that could not be read;
+/// None when nothing waits on it.
+fn park_refusal(env: &Env, a: &Ask) -> Option<String> {
+    let id = a.get("id");
+    match env.blocked_by(a) {
+        None => Some(format!(
+            "the board could not be read, so {id} stays unparked: no park hides work that waits on it"
+        )),
+        Some(w) if w.is_empty() => None,
+        Some(w) => Some(format!(
+            "{id} blocks {} ({}); a park would hide it from Needs you, so answer or cancel it",
+            w.len(),
+            ask_blocks::named(&w, 5)
+        )),
+    }
 }
 
 pub fn park(env: &Env, words: &[String]) -> Out {
@@ -794,15 +818,15 @@ fn dated_word(question: &str) -> Option<String> {
 ///   - A question that names a board row the human answered an ask on after it was posted is
 ///     cancelled as a duplicate of that answer, when no live session waits on it.
 ///   - An audit whose row's queue item landed after it was posted is cancelled as moot.
-///   - An ask whose task row was dropped, with no hand-off and no open row gated on it, is
+///   - An ask whose task row was dropped, with no hand-off and no work waiting on it, is
 ///     cancelled as moot, the drop's words its evidence.
 ///   - An ask that says today or tonight is cancelled once that day has ended and DATED_HOURS have
 ///     passed since it was posted, unless a live session waits on it or it has a resume of its own.
 ///   - An audit unreviewed after AUDIT_HOURS is cancelled: it ends as silence.
-///   - An ask past IDLE_DAYS that no live session, no queue item and no open board row waits on is
-///     parked, marked `parked_by: idle`; back from that park and still idle, it is cancelled.
-///   - An ask the system parked (`parked_by: idle` or `batch`) that an open board row is now gated on
-///     is unparked; a hand park, which drops the mark, is left.
+///   - An ask past IDLE_DAYS that no live session, no queue item and no work (`Env::blocked_by`)
+///     waits on is parked, marked `parked_by: idle`; back from that park and still idle, it is
+///     cancelled.
+///   - A parked ask that work now waits on is unparked, a hand park too (plan swift-panda P3).
 ///
 /// A parked ask is otherwise left until it is back and an ask with a check is left to check_settle, unless its
 /// task row was dropped; one with a resume command of its own is never idle: the answer starts work.
@@ -903,9 +927,6 @@ struct Expiry {
     landed_rows: HashMap<String, Option<(i64, String)>>,
     /// Each task row read this pass: the drop's words when it is dropped with no hand-off.
     dropped_rows: HashMap<String, Option<String>>,
-    /// The asks an open board row is gated on, read once a pass when a drop needs it; None inside
-    /// when the board could not be read.
-    open_gates: Option<Option<HashSet<String>>>,
     reopen: String,
 }
 
@@ -954,7 +975,6 @@ impl Expiry {
             answers,
             landed_rows: HashMap::new(),
             dropped_rows: HashMap::new(),
-            open_gates: None,
             reopen: env.ctx.s("REOPEN_RESUME").to_string(),
         })
     }
@@ -1006,8 +1026,8 @@ impl Expiry {
     }
 
     /// The row the ask's task works and the drop's words, when the human or a review dropped that
-    /// row, the drop handed its work to no other row, and no open row is gated on the ask: no one
-    /// waits on the answer. A done row is no such proof: an asker that landed its part may still
+    /// row, the drop handed its work to no other row, and no work waits on the ask: no one waits on
+    /// the answer. A done row is no such proof: an asker that landed its part may still
     /// wait on the rest (one-shot's blocked mode), so only a drop counts.
     fn dropped(&mut self, env: &Env, ask: &Ask) -> Option<(String, String)> {
         if self.codes.is_empty() {
@@ -1020,44 +1040,28 @@ impl Expiry {
             .entry(row.clone())
             .or_insert_with(|| board::row_dropped(notes, codes, &row))
             .clone()?;
-        (!self.gated(env, ask)?).then_some((row, why))
+        (!blocks_any(env, ask)?).then_some((row, why))
     }
 
-    /// Unparks an ask the system parked that an open board row is now gated on, with its line in
-    /// `out`: the row waits on an answer the park hides (vsxdd9, batch-parked to 12-20 under a gated
-    /// row, ar-10221). A system park carries `parked_by` (idle or batch); a hand park, the human's
-    /// own, drops it and is left.
-    fn unpark_gated(
-        &mut self,
-        env: &Env,
-        ask: &Ask,
-        f: &Path,
-        dry: bool,
-        out: &mut String,
-    ) -> bool {
-        if ask.get("parked_by").is_empty() || self.gated(env, ask) != Some(true) {
+    /// Unparks a parked ask that work now waits on, with its line in `out`: the work waits on an
+    /// answer the park hides (vsxdd9, batch-parked to 12-20 under a gated row, ar-10221). A hand
+    /// park too: `park` refuses one while work waits, so work that came to wait since ends it (plan
+    /// swift-panda P3).
+    fn unpark_gated(&self, env: &Env, ask: &Ask, f: &Path, dry: bool, out: &mut String) -> bool {
+        let Some(w) = env.blocked_by(ask).filter(|w| !w.is_empty()) else {
             return false;
-        }
+        };
         *out += &format!(
-            "{}\t{}\tunpark\tan open board row is gated on it, so the park would hide that row's blocker\n",
+            "{}\t{}\tunpark\tblocks {} ({}), so the park would hide it\n",
             ask.get("project"),
-            ask.get("id")
+            ask.get("id"),
+            w.len(),
+            ask_blocks::named(&w, 5)
         );
         if !dry {
             unpark_file(env, f);
         }
         true
-    }
-
-    /// Whether an open board row is gated on the ask; None when the board could not be read. The
-    /// board is read once a pass, and only when some ask needs it.
-    fn gated(&mut self, env: &Env, ask: &Ask) -> Option<bool> {
-        let notes = env.ctx.s("AGENT_ASK_NOTES_CMD");
-        let gates = self
-            .open_gates
-            .get_or_insert_with(|| board::open_gates(notes))
-            .as_ref()?;
-        Some(gates.contains(&ask.get("id").to_lowercase()))
     }
 
     /// What to do with the ask, and why: `cancel` or `park`; None to leave it. `(born, now)`.
@@ -1092,9 +1096,9 @@ impl Expiry {
         if !(resume.is_empty() || resume == self.reopen) || !free || any_session(env, ask) {
             return None;
         }
-        // A row gated on it waits on the answer: a park would hide the row's blocker and a cancel
-        // leave the row waiting on nothing. A board that cannot be read parks and closes nothing.
-        if self.gated(env, ask) != Some(false) {
+        // Work waiting on it waits on the answer: a park would hide its blocker and a cancel leave
+        // it waiting on nothing. A board that cannot be read parks and closes nothing.
+        if blocks_any(env, ask) != Some(false) {
             return None;
         }
         Some(if ask.get("parked_by") == "idle" {
@@ -1112,6 +1116,11 @@ impl Expiry {
             )
         })
     }
+}
+
+/// Whether any work waits on the ask (`Env::blocked_by`); None when the board could not be read.
+fn blocks_any(env: &Env, ask: &Ask) -> Option<bool> {
+    Some(!env.blocked_by(ask)?.is_empty())
 }
 
 /// Why an ask is moot, when the sheet row or the landed work it asked about already settled it.
@@ -1186,7 +1195,9 @@ pub fn recommend(env: &Env, words: &[String]) -> Out {
 
 /// Append one line to a pending ask's context, " - <text>", under the ask's lock, so a later item
 /// joins an open ask; `--options` adds that line's answers in the same write (ar-10079). Exit 1,
-/// nothing written, when the ask is gone or not pending; 2 on a bad call; 3 when the write failed.
+/// nothing written, when the ask is gone or not pending, or is a decision sheet a line of which
+/// other work waits behind (`sheet_shut`); 2 on a bad call; 3 when the write failed or the board
+/// could not be read for a sheet.
 pub fn line(env: &Env, words: &[String]) -> Out {
     let (spec, id, text) = match options::line_args(words) {
         Ok(args) => args,
@@ -1199,6 +1210,9 @@ pub fn line(env: &Env, words: &[String]) -> Out {
         eprintln!("agent-ask: no ask '{id}'");
         return (String::new(), 1);
     };
+    if let Some(rc) = sheet_shut(env, &env.ask(&f)) {
+        return (String::new(), rc);
+    }
     let rc = set::locked(&f, false, || {
         let a = env.ask(&f);
         if a.get("status") != "pending" {
@@ -1220,6 +1234,34 @@ pub fn line(env: &Env, words: &[String]) -> Out {
         _ => eprintln!("agent-ask: {id} is not pending; nothing added"),
     }
     (String::new(), rc)
+}
+
+/// The exit `line` gives a decision sheet that takes no line: 1 when other work waits behind a row
+/// on it (`Blocks::behind`), 3 when the board could not be read; None for an ask that is no sheet,
+/// or a sheet no work waits behind. Such a row keeps a sheet to itself, so its ask stays one decision
+/// that names what waits on it and sorts first in Needs you, never one line among many (ar-8625 sat
+/// on a shared sheet with 29 rows behind it; plan swift-panda P3). fleet-dispatch's `sheet_put`
+/// gates the row before it adds the line, so the row's own wait counts, and on 1 it tries the next
+/// sheet or opens one.
+fn sheet_shut(env: &Env, a: &Ask) -> Option<i32> {
+    // A closed sheet is refused under the lock; it needs no board read.
+    if !a.get("question").starts_with(SHEET_Q) || a.get("status") != "pending" {
+        return None;
+    }
+    let id = a.get("id");
+    let Some(b) = env.blocks() else {
+        eprintln!("agent-ask line: the board could not be read, so nothing added to sheet {id}");
+        return Some(3);
+    };
+    let w = b.behind(id);
+    if w.is_empty() {
+        return None;
+    }
+    eprintln!(
+        "agent-ask line: other work waits behind a row on sheet {id} ({}), so it takes no other line",
+        ask_blocks::named(&w, 5)
+    );
+    Some(1)
 }
 
 /// The ids in the batch file's second column.
@@ -1326,11 +1368,10 @@ fn batch_take(env: &Env, file: &str) {
 }
 
 /// Park each ask the last batch left open, once: back from its batch park, an ask stays in each
-/// day's batch until answered. A decision sheet, or an ask an open board row is gated on
-/// (`#ask/<id>`), is never parked: the park would hide the rows that wait on it (ar-10075). A
-/// board that cannot be read parks nothing, so no gating ask is parked unseen.
+/// day's batch until answered. A decision sheet, or an ask work waits on (`Env::blocked_by`), is
+/// never parked: the park would hide the work that waits on it (ar-10075, plan swift-panda P3). A
+/// board that cannot be read parks nothing, so no ask work waits on is parked unseen.
 fn batch_park_left(env: &Env, file: &str) {
-    let mut gates: Option<Option<HashSet<String>>> = None;
     for id in batch_ids(file) {
         let Some(f) = env.find(&id) else { continue };
         let a = env.ask(&f);
@@ -1343,13 +1384,13 @@ fn batch_park_left(env: &Env, file: &str) {
             continue;
         }
         // The board is read once, and only when some ask is left to park.
-        match gates.get_or_insert_with(|| board::open_gates(env.ctx.s("AGENT_ASK_NOTES_CMD"))) {
+        match blocks_any(env, &a) {
             None => {
-                eprintln!("agent-ask batch: the board could not be read; parked nothing, so no ask a row waits on is hidden");
+                eprintln!("agent-ask batch: the board could not be read; parked nothing, so no ask work waits on is hidden");
                 return;
             }
-            Some(g) if g.contains(&id.to_lowercase()) => continue,
-            Some(_) => {}
+            Some(true) => continue,
+            Some(false) => {}
         }
         // The stamp goes first, so a run cut off between the two writes leaves it listed, never
         // parked twice.

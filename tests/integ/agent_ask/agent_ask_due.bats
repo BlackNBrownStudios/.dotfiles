@@ -94,7 +94,7 @@ load 'common'
   grep -qx 'status: pending' "$(ask_file "$a")"
 }
 
-@test "expire unparks an ask the system parked once a board row is gated on it, never parks or closes a gated one, and leaves a hand park (ar-10221)" {
+@test "expire unparks any parked ask once work waits on it, a hand park too, and never parks or closes one that blocks work (ar-10221, swift-panda P3)" {
   # 2026-12-17: vsxdd9 sat batch-parked to 12-20 under a row gated on it, so the row's blocker was hidden.
   export AGENT_ASK_QUEUE_CMD="$REPO_ROOT/.local/bin/agent-queue"
   local idle batch hand rehand fresh id
@@ -116,16 +116,15 @@ load 'common'
     '{rows: [{id: "demo-1", state: "open", tags: ["ask/\($a)/go", "ask/\($b)"]}, {id: "demo-2", state: "doing", tags: ["ask/\($c)", "ask/\($d)"]}], later: [{id: "demo-3", tags: ["ask/\($e)"]}]}' > "$NOTES_FIXTURE/board.json"
   run "$AGENT_ASK" expire --dry-run
   assert_success
-  assert_line "demo	$idle	unpark	an open board row is gated on it, so the park would hide that row's blocker"
-  assert_line --regexp "^demo	$batch	unpark	"
-  for id in "$hand" "$rehand" "$fresh"; do refute_output --partial "$id"; done
+  assert_line "demo	$idle	unpark	blocks 1 (demo-1), so the park would hide it"
+  for id in "$batch" "$hand" "$rehand"; do assert_line --regexp "^demo	$id	unpark	blocks 1 "; done
+  refute_output --partial "$fresh"
   grep -q '^parked_until:' "$(ask_file "$idle")"
   run "$AGENT_ASK" expire
   assert_success
-  for id in "$idle" "$batch" "$fresh"; do refute grep -q '^parked_until:' "$(ask_file "$id")"; done
+  for id in "$idle" "$batch" "$hand" "$rehand" "$fresh"; do refute grep -q '^parked_until:' "$(ask_file "$id")"; done
   refute grep -q '^parked_by:' "$(ask_file "$idle")"
-  for id in "$hand" "$rehand"; do grep -q '^parked_until:' "$(ask_file "$id")"; done
-  # Gated, the idle ask is neither parked again nor cancelled on the next pass.
+  # Blocking work, the idle ask is neither parked again nor cancelled on the next pass.
   run "$AGENT_ASK" expire
   assert_output ''
   for id in "$idle" "$batch" "$hand" "$rehand" "$fresh"; do grep -qx 'status: pending' "$(ask_file "$id")"; done
@@ -135,6 +134,71 @@ load 'common'
   assert_success
   assert_output ''
   refute grep -q '^parked_until:' "$(ask_file "$fresh")"
+}
+
+@test "park refuses an ask work waits on, naming what it blocks, rows after it and held items too (swift-panda P3)" {
+  # 2026-12-11: pNWnAJ, which P83's row was gated on and 29 rows sat behind, was batch-parked out of sight.
+  local gated held free
+  gated="$(post demo 'grant it?')"
+  held="$(post demo 'merge it?')"
+  free="$(post demo 'rename it?')"
+  export AGENT_QUEUE_DIR="$BATS_TEST_TMPDIR/queue"
+  mkdir -p "$AGENT_QUEUE_DIR/queued"
+  printf 'slug: p9\ntags: ask:%s=yes\n---\nwait\n' "$held" > "$AGENT_QUEUE_DIR/queued/20261218-p9.md"
+  printf 'slug: p10\nafter: p9\n---\nnext\n' > "$AGENT_QUEUE_DIR/queued/20261218-p10.md"
+  jq -cn --arg a "${gated,,}" '{rows: [{id: "demo-1", state: "open", tags: ["ask/\($a)/yes"]}, {id: "demo-2", state: "open", tags: ["after/demo-1"]}, {id: "demo-0", state: "done", tags: ["after/demo-1"]}]}' > "$NOTES_FIXTURE/board.json"
+  run "$AGENT_ASK" park "$gated"
+  assert_failure
+  assert_output --partial "$gated blocks 2 (demo-1, demo-2)"
+  run "$AGENT_ASK" park "$held"
+  assert_failure
+  assert_output --partial "$held blocks 2 (p10, p9)"
+  for id in "$gated" "$held"; do refute grep -q '^parked_until:' "$(ask_file "$id")"; done
+  run "$AGENT_ASK" park "$free"
+  assert_success
+  grep -q '^parked_until:' "$(ask_file "$free")"
+  # An unread board parks nothing: it cannot show the ask blocks no work.
+  rm "$NOTES_FIXTURE/board.json"
+  run "$AGENT_ASK" park "$gated"
+  assert_failure
+  assert_output --partial 'could not be read'
+}
+
+@test "a decision sheet takes no line once other work waits behind a row on it (swift-panda P3)" {
+  local id
+  id="$("$AGENT_ASK" post --project demo --kind approval --options 'recs=each line|leave-all=leave' --context 'Lines: - demo-1 (start): a' 'Decision sheet: start or leave?')"
+  jq -cn --arg a "${id,,}" '{rows: [{id: "demo-1", state: "open", tags: ["ask/\($a)/demo-1"]}]}' > "$NOTES_FIXTURE/board.json"
+  run "$AGENT_ASK" line "$id" 'demo-2 (start): b'
+  assert_success
+  # demo-3 waits after demo-1: the sheet's answer now gates more than its own lines, so it is shut.
+  jq -cn --arg a "${id,,}" '{rows: [{id: "demo-1", state: "open", tags: ["ask/\($a)/demo-1"]}, {id: "demo-3", state: "open", tags: ["after/demo-1"]}]}' > "$NOTES_FIXTURE/board.json"
+  run "$AGENT_ASK" line "$id" 'demo-4 (start): c'
+  assert_failure 1
+  assert_output --partial 'demo-3'
+  refute grep -q 'demo-4' "$(ask_file "$id")"
+  rm "$NOTES_FIXTURE/board.json"
+  run "$AGENT_ASK" line "$id" 'demo-4 (start): c'
+  assert_failure 3
+}
+
+@test "a re-ask after a cancel keeps the first ask's time, and created stays its own (swift-panda P3)" {
+  local first second third first_at
+  first="$(post demo 'grant P83 on the hold?')"
+  aged "$first" '-8 days'
+  first_at="$(sed -n 's/^created: //p' "$(ask_file "$first")")"
+  "$AGENT_ASK" cancel "$first" 2>/dev/null
+  second="$(post demo 'grant P83 on the hold?')"
+  grep -qx "first_asked: $first_at" "$(ask_file "$second")"
+  refute grep -qx "created: $first_at" "$(ask_file "$second")"
+  run "$AGENT_ASK" list --all --pending
+  assert_line --regexp "^$second	.*	$first_at\$"
+  # A third ask after the second is cancelled still goes back to the first.
+  "$AGENT_ASK" cancel "$second" 2>/dev/null
+  third="$(post demo 'grant P83 on the hold?')"
+  grep -qx "first_asked: $first_at" "$(ask_file "$third")"
+  # Another project's ask of the same words is another wait.
+  third="$(post other 'grant P83 on the hold?')"
+  refute grep -q '^first_asked:' "$(ask_file "$third")"
 }
 
 # row_map: a registry whose trackers give the row-id codes ar and hc.

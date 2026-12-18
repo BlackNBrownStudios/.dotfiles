@@ -290,7 +290,15 @@ fn title(env: &Env, a: &Ask, k: &Look, slug: &str) -> String {
     let st = a.get("status");
     let kind = a.get("kind");
     let mut whr = where_of(a, slug);
-    let age = age_of(env, a.get("created"));
+    let first = a.get("first_asked");
+    let age = age_of(
+        env,
+        if first.is_empty() {
+            a.get("created")
+        } else {
+            first
+        },
+    );
     if !age.is_empty() {
         whr.push_str(&format!(" . {age} ago"));
     }

@@ -7,7 +7,7 @@ use std::path::Path;
 
 /// The row's columns, in order (append new ones at the end only). `parked_until` is filled only
 /// while the ask is parked, so no reader compares it with the clock.
-pub const COLUMNS: [&str; 34] = [
+pub const COLUMNS: [&str; 35] = [
     "id",
     "project",
     "profile",
@@ -42,6 +42,7 @@ pub const COLUMNS: [&str; 34] = [
     "previews",
     "audit_of",
     "judge_level",
+    "first_asked",
 ];
 
 /// Which asks a listing keeps.

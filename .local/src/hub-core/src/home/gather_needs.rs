@@ -17,13 +17,16 @@ use crate::fleet::ts;
 use crate::infra::Infra;
 use crate::queue::{Item, State};
 use crate::tasks::Feed;
+use agent_core::ask_blocks::Blocks;
 
-/// What `needs` reads once: the state's clock, its session rows, plan progress and live queue items.
+/// What `needs` reads once: the state's clock, its session rows, plan progress, live queue items
+/// and what each ask blocks, from the board's open rows and the active items.
 pub(super) struct Ctx<'a> {
     now: Option<i64>,
     sessions: Vec<&'a Value>,
     phases: HashMap<String, boards::Phases>,
     items: Vec<&'a Item>,
+    blocks: Blocks,
 }
 
 /// What the rows read so far already stand for, so one decision is one row: the tmux names of the
@@ -53,9 +56,21 @@ impl Claimed {
 }
 
 impl<'a> Ctx<'a> {
-    /// The state's clock and rows with the queue's items.
-    pub(super) fn new(state: &'a Value, items: Vec<&'a Item>) -> Ctx<'a> {
+    /// The state's clock and rows with the queue's items and the board's rows.
+    pub(super) fn new(state: &'a Value, items: Vec<&'a Item>, board: Option<&Feed>) -> Ctx<'a> {
+        let mut blocks = Blocks::default();
+        for r in board.into_iter().flat_map(|f| &f.rows) {
+            if r.state != "done" {
+                blocks.row(r.id.as_deref().unwrap_or(""), &r.tags);
+            }
+        }
+        for i in items.iter().filter(|i| i.state != State::Done) {
+            let holds: Vec<&str> = i.ask_holds().collect();
+            let after: Vec<&str> = i.after_slugs().collect();
+            blocks.item(&i.slug, i.board_row().map(|(_, id)| id), &holds, &after);
+        }
         Ctx {
+            blocks,
             now: state["generated_epoch"].as_i64(),
             sessions: state["sessions"]
                 .as_array()
@@ -158,13 +173,14 @@ pub(super) fn ask_needs(ctx: &Ctx, state: &Value, claimed: &mut Claimed) -> Vec<
             .or(by_task)
             .or_else(|| held_item(&ctx.items, a, &claimed.asked));
         claimed.asked.extend(item.map(|i| i.slug.clone()));
-        let score = Score::new(
+        let mut score = Score::new(
             !machine_can_answer(str_of(a, "kind"), str_of(a, "judge")),
             target.is_some(),
             ctx.left(target.as_deref()),
             ctx.dependents(item.map(|i| i.slug.as_str())),
             ctx.age_min(since),
         );
+        score.blocking(ctx.blocks.on(str_of(a, "id"), task).len() as u64);
         out.extend(has_decision(a).then(|| ask_need(a, item, target, since, score)));
     }
     out

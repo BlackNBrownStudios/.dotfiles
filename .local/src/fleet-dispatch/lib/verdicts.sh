@@ -311,7 +311,8 @@ sheet_put() {
     gate=ask/$a/$kind rc=0
     agent-ask line ${lo:+--options "$lo"} "$a" "$line" </dev/null >/dev/null 2>&1 || rc=$?
     [ "$rc" != 0 ] || { sheet_of[$prof/$p]=$a; return 0; }
-    # 1: that sheet is closed, so try the next; any other: the sheet is open and the write failed, so open no second one.
+    # 1: that sheet is closed, or other work waits behind a row on it (agent-ask line keeps such a row on a sheet of its
+    # own, plan swift-panda P3), so try the next; any other: the sheet is open and the write failed, so open no second one.
     [ "$rc" = 1 ] || return 1
   done
   aid=$(env -u CLAUDE_CODE_SESSION_ID -u TMUX -u TMUX_PANE -u AGENTCTL_NAME agent-ask post --kind approval --project "$p" ${prof:+--profile "$prof"} \

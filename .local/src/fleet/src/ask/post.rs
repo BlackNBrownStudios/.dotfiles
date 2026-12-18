@@ -864,6 +864,7 @@ fn body(env: &Env, p: &Post, id: &str) -> String {
         ("resumed_at", String::new()),
     ];
     for (k, v) in [
+        ("first_asked", first_asked(env, p)),
         ("audit_of", oneline(&p.audit_of)),
         ("previews", oneline(&p.previews)),
         ("blocker", p.blocker.clone()),
@@ -880,6 +881,28 @@ fn body(env: &Env, p: &Post, id: &str) -> String {
         rows.push(("set", p.sets.clone()));
     }
     rows.iter().map(|(k, v)| format!("{k}: {v}\n")).collect()
+}
+
+/// When a cancelled ask of the same project asked this same question: its first time
+/// (`first_asked`, else `created`), so a re-ask after a cancel shows its true age. `created` stays
+/// this ask's own birth, which expiry, the judge and routing time from (plan swift-panda P3).
+fn first_asked(env: &Env, p: &Post) -> String {
+    files_with(env, &format!("question: {}", oneline(&p.question)))
+        .into_iter()
+        .map(|f| env.ask(&f))
+        .filter(|a| a.get("status") == "cancelled" && a.get("project") == p.project)
+        .filter_map(|a| {
+            let first = a.get("first_asked");
+            Some(if first.is_empty() {
+                a.get("created")
+            } else {
+                first
+            })
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+        })
+        .min()
+        .unwrap_or_default()
 }
 
 /// An ask whose `--text` hit work with evidence it needs no run (a duplicate, already done) is

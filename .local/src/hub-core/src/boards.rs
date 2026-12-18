@@ -235,7 +235,7 @@ pub struct Ask {
     /// The answer judge's shadow call: human, take-recommend or answer:<text>; empty until judged.
     #[serde(rename = "judge")]
     pub judge_call: String,
-    /// When it was filed, unix seconds.
+    /// When it was first asked, unix seconds: a re-ask after a cancel keeps the first time.
     pub created: Option<i64>,
     /// When it was answered, unix seconds; None while it waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -373,7 +373,9 @@ pub fn parse_asks(tsv: &str) -> Vec<Ask> {
                 choices: list(f[6]),
                 queue_item: col(7),
                 recommended: col(10),
-                created: crate::fleet::ts(at(11)),
+                // A re-ask after a cancel carries the first ask's time (`first_asked`), so its
+                // age is the whole wait.
+                created: crate::fleet::ts(if at(34).is_empty() { at(11) } else { at(34) }),
                 answered_at: crate::fleet::ts(at(8)),
                 delivery: col(27),
                 session: col(12),

@@ -58,7 +58,9 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       keep a pending ask off the boards until <date>: it stays
                                       pending, so its queue hold and answer are unchanged.
                                       Without --until, the days for the held item's priority
-                                      (park.conf PARK_DAYS)
+                                      (park.conf PARK_DAYS). Refused (rc 1, naming them) while any
+                                      open board row or active queue item waits on it, or when the
+                                      board cannot be read
   agent-ask unpark <id>               put a parked ask back on the boards now
   agent-ask show <id>                 print the ask file
   agent-ask answer [--by who] [--quote words] <id> <answer...>
@@ -98,7 +100,8 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       set/replace the recommended option and its why
   agent-ask line [--options 'slug=meaning|...'] <id> <text...>
                                       append " - <text>" to a pending ask's context, so a later item
-                                      joins it (fleet-dispatch's decision sheet), --options adding the answers it offers; rc 1 when not pending
+                                      joins it (fleet-dispatch's decision sheet), --options adding the answers it offers; rc 1 when not pending,
+                                      or for a decision sheet that other work waits behind a row of; rc 3 for a sheet when the board cannot be read
   agent-ask settle-session <sid> answered [text...]
                                       close every pending ask a Claude session owns (the
                                       UserPromptSubmit hook): answered when the text picks an
@@ -130,8 +133,8 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       task row was dropped with no hand-off (AGENT_ASK_NOTES_CMD); park
                                       each ask older than IDLE_DAYS no live session, queue item or
                                       open board row waits on (`parked_by: idle`), and cancel one back
-                                      from that park still idle (park.conf); unpark an idle- or
-                                      batch-parked ask an open row is now gated on. One line per ask it acts on
+                                      from that park still idle (park.conf); unpark any parked ask
+                                      (a hand park too) that a row or item now waits on. One line per ask it acts on
   agent-ask precedents <before>       the human's latest disagreements answered before an ISO
                                       time, newest first: what the judge reads with an ask
   agent-ask standing [--propose]      the ask shapes the human answered the same way STANDING_BAR
