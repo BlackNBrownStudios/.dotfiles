@@ -218,12 +218,14 @@ pub fn item_asks(pending: &str, items: &str, rel: &str, me: &str, panel: &str) -
 /// agents, and a build in one is not work in the others (ar-290).
 pub fn heavy_panes(assess: &str) -> String {
     // Whatever its exit: fleet-assess's table is its answer, as the bash piped it on regardless.
-    let table = Command::new(assess)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
+    // crate::output retries ETXTBSY: a raw exec read a stub another test thread's fork held busy as no table.
+    let table = crate::output(
+        Command::new(assess)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    .unwrap_or_default();
     let mut out = BTreeSet::new();
     let mut on = false;
     for l in table.split('\n') {
