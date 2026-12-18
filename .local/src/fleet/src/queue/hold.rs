@@ -513,7 +513,7 @@ impl<'a> Eval<'a> {
         // 2026-12-08). That answer is as old as the list, so its entry takes the list's mtime and a
         // merge shows within one TTL, not two.
         let args: &[&str] = if now {
-            &["glue", "pr-state", "--now", r]
+            &["glue", "pr-state", r, "--now"]
         } else {
             &["glue", "pr-state", r]
         };
@@ -1232,7 +1232,7 @@ mod tests {
         assert_eq!(e.pr_state_now("o/r#7"), "MERGED");
         assert_eq!(
             fs::read_to_string(&log).unwrap(),
-            "glue pr-state --now o/r#7\n"
+            "glue pr-state o/r#7 --now\n"
         );
         assert_eq!(
             fs::read_to_string(w.pr_cache.join("o_r_7")).unwrap(),
