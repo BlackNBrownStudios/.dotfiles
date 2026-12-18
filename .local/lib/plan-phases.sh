@@ -796,7 +796,32 @@ title_cut() {
   local h="$1" room="$2"
   [ "${#h}" -gt "$room" ] || { printf '%s\n' "$h"; return 0; }
   if [ "${h:room:1}" = ' ' ]; then h="${h:0:room}"; else h="${h:0:room}"; h="${h% *}"; fi
-  sed 's/[ :,;-]*$//' <<<"$h"
+  title_balance "$(sed 's/[ :,;-]*$//' <<<"$h")"
+}
+
+# title_balance <text> -> the text, or when a cut left a `(` or a backtick span open, the text before
+# the first one left open, trailing separators dropped; the text whole when nothing would be left. Why: a
+# phase name cut to 80 read 'runs (playground branch `readmit-multi-ucp-3444` (P3)' (ar-10402).
+title_balance() {
+  local t="$1" i c depth=0 open=-1 tick=-1 cut=-1 s
+  for ((i = 0; i < ${#t}; i++)); do
+    c=${t:i:1}
+    if [ "$c" = '`' ]; then
+      if [ "$tick" -lt 0 ]; then tick=$i; else tick=-1; fi
+    elif [ "$tick" -ge 0 ]; then
+      continue
+    elif [ "$c" = '(' ]; then
+      if [ "$depth" = 0 ]; then open=$i; fi
+      depth=$((depth + 1))
+    elif [ "$c" = ')' ] && [ "$depth" -gt 0 ]; then
+      depth=$((depth - 1))
+    fi
+  done
+  if [ "$depth" -gt 0 ]; then cut=$open; fi
+  if [ "$tick" -ge 0 ] && { [ "$cut" -lt 0 ] || [ "$tick" -lt "$cut" ]; }; then cut=$tick; fi
+  if [ "$cut" -lt 0 ]; then printf '%s\n' "$t"; return 0; fi
+  s=$(sed 's/[ :,;-]*$//' <<<"${t:0:cut}")
+  if [ -n "$s" ]; then printf '%s\n' "$s"; else printf '%s\n' "$t"; fi
 }
 
 # plan_phase_title <plan file> <phases> <phase name> -> the title of a phase's story row: the phase
@@ -806,7 +831,7 @@ title_cut() {
 # gate" and the human could not tell the plan from the slug (2026-11-24, ar-5462).
 plan_phase_title() {
   local tag h room name
-  name=$(title_clean <<<"$3")
+  name=$(title_balance "$(title_clean <<<"$3")")
   tag="P${2// /+}"
   h=$(plan_heading "$1")
   room=$((80 - ${#name} - ${#tag} - 5))
