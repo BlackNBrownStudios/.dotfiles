@@ -182,10 +182,7 @@ impl Reader {
         let n = |w: &str| num(verbs.iter().filter(|v| *v == w).count());
         let due_text = sys::slurp(&self.file(".due"));
         let due = lines(&due_text);
-        let due_rows: Vec<(f64, &str)> = split_lines(&due_text)
-            .filter(|l| !l.is_empty())
-            .map(|l| (l.split('\t').nth(2).map_or(0.0, awk_num), cut4(l)))
-            .collect();
+        let due_rows = due_rows(&due_text);
         let unhandled = due_rows
             .iter()
             .filter(|(_, l)| l.starts_with("unhandled: "))
@@ -406,6 +403,14 @@ pub(super) fn cut4(l: &str) -> &str {
     } else {
         l
     }
+}
+
+/// Each `.due` row with something on it as its first-seen epoch (0 when it has none) and its line.
+fn due_rows(text: &str) -> Vec<(f64, &str)> {
+    split_lines(text)
+        .filter(|l| !l.is_empty())
+        .map(|l| (l.split('\t').nth(2).map_or(0.0, awk_num), cut4(l)))
+        .collect()
 }
 
 /// The longest any due line has waited for its pass, in seconds: from the later of the time a
@@ -638,6 +643,10 @@ mod tests {
         assert_eq!(cut4("a\tb\tc\td\te"), "d");
         assert_eq!(cut4("a\tb"), "");
         assert_eq!(cut4("plain"), "plain");
+        assert_eq!(
+            due_rows("k\tr\t7\tx\n\nplain\n"),
+            [(7.0, "x"), (0.0, "plain")]
+        );
     }
 
     #[test]
