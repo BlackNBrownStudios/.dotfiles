@@ -90,7 +90,7 @@ pub fn findings_due(ctx: &Ctx) -> Vec<String> {
 
 /// The KPI furthest past its threshold that no live row owns (`fleet-triage improve`), so a pass
 /// files a defined row with a check, or claims the row or plan that owns it. No measured value is
-/// on the line, so its due_key holds while the number moves. Silent when fleet-triage fails:
+/// on the line, so its due key (receipts.rs) holds while the number moves. Silent when fleet-triage fails:
 /// findings_due already names fleet-bench unreadable.
 pub fn improve_due() -> Vec<String> {
     let out = sys::run(sys::cmd(&["fleet-triage", "improve", "--json"]));
@@ -201,7 +201,7 @@ fn overdue_row(r: &Value) -> bool {
 /// A line per project whose longest landing wait (fleet-sessions' wait_min) is
 /// `--landing-wait-min` or more, with how many wait and who holds the slot: overdue_due leaves
 /// these rows out, so a multi-hour wait behind a stuck slot holder had no line (ar-2525). Keyed by
-/// the project (due_key), the project of the worktree the gate runs in (ar-9013, ar-10111).
+/// the project (its due key), the project of the worktree the gate runs in (ar-9013, ar-10111).
 pub fn landing_due(ctx: &Ctx, doc: &Doc) -> Vec<String> {
     let rows: Vec<&Value> = doc
         .sessions()

@@ -5,6 +5,7 @@
 //! settings.sh, live-sessions.sh and the tmux server.
 
 use super::budget::size_of;
+use super::conf;
 use super::ledger::die;
 use super::sys::{self, cmd};
 use crate::acct::accounts::env_set;
@@ -19,8 +20,7 @@ use std::path::{Path, PathBuf};
 /// no line: ask-resume hands the answer to its session. A critical: line is urgent too: its #high
 /// row has already waited FLEET_SHEPHERD_CRITICAL_MIN (ar-3761). A pace: machine reads HOLD line is
 /// urgent too: an overloaded machine (fleet-assess HOLD) with no hold set should not wait the
-/// debounce for a pass to set one (ar-3285). FLEET_SHEPHERD_URGENT_RE overrides it; the bash entry
-/// reads this default through `store urgent-re`.
+/// debounce for a pass to set one (ar-3285). FLEET_SHEPHERD_URGENT_RE overrides it.
 pub const URGENT_RE: &str = "^(unhandled: )?(nightly red|shared red|infra:|watch:|limit:|nudge STALLED|critical:|pace: machine reads HOLD)";
 
 /// FLEET_SHEPHERD_URGENT_RE when set, else [`URGENT_RE`].
@@ -35,11 +35,24 @@ pub struct Reader {
 }
 
 /// `.pass`: `<id> <start epoch> <due count> <pane>`, split as `read -r` splits it.
-struct Pass {
-    id: String,
-    start: String,
-    due: String,
-    pane: String,
+pub(super) struct Pass {
+    pub(super) id: String,
+    pub(super) start: String,
+    pub(super) due: String,
+    pub(super) pane: String,
+}
+
+/// The ledger's `.pass`, its fields empty when it has none.
+pub(super) fn read_pass(ledger: &Path) -> Pass {
+    let text = sys::slurp(&ledger.join(".pass"));
+    let mut w = text.lines().next().unwrap_or("").split_whitespace();
+    let mut next = || w.next().unwrap_or("").to_string();
+    Pass {
+        id: next(),
+        start: next(),
+        due: next(),
+        pane: next(),
+    }
 }
 
 impl Reader {
@@ -81,15 +94,7 @@ impl Reader {
     }
 
     fn pass(&self) -> Pass {
-        let text = sys::slurp(&self.file(".pass"));
-        let mut w = text.lines().next().unwrap_or("").split_whitespace();
-        let mut next = || w.next().unwrap_or("").to_string();
-        Pass {
-            id: next(),
-            start: next(),
-            due: next(),
-            pane: next(),
-        }
+        read_pass(&self.ledger)
     }
 
     /// The registry file of the live claude holding session `id`, in any account.
@@ -240,10 +245,9 @@ impl Reader {
 
     /// The command that attaches to the running pass: its pane's window, else the shepherd window.
     fn attach(&self, pass: &Pass) -> String {
-        let session = env_set("FLEET_SHEPHERD_SESSION").unwrap_or_else(|| "hub".into());
-        let window = env_set("FLEET_SHEPHERD_WINDOW").unwrap_or_else(|| "shepherd".into());
-        let server = env_set("FLEET_SHEPHERD_SERVER")
-            .unwrap_or_else(|| sys::run(cmd(&["tmux-world", "session", &session])).out);
+        let session = conf::value("FLEET_SHEPHERD_SESSION");
+        let window = conf::value("FLEET_SHEPHERD_WINDOW");
+        let server = conf::server(&session);
         let place = self.place(&server, &pass.id, &pass.pane);
         let target = place.unwrap_or_else(|| format!("{session}:{window}"));
         format!("tmux -L {server} attach -t {target}")
@@ -391,7 +395,7 @@ fn last_line(text: &str) -> &str {
 }
 
 /// `cut -f4`: the fourth tab field, the whole line when it has no tab.
-fn cut4(l: &str) -> &str {
+pub(super) fn cut4(l: &str) -> &str {
     if l.contains('\t') {
         l.split('\t').nth(3).unwrap_or("")
     } else {

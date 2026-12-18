@@ -1,4 +1,4 @@
-# Fleet function routing: the one table. fleet-shepherd reads it (line_role, roles_for, pass_prompt, check) and
+# Fleet function routing: the one table. fleet-shepherd reads it (its store's routes.rs: a check line's role, a pass prompt's roles) and
 # tests/unit/fleet_roles.bats pins every row to a real skill and heading. Add a function by adding its row here.
 # Columns, tab separated: function, skill, due-line prefixes, section, invoked.
 #   prefixes   |-separated; a due line goes to the first row, in file order, with a prefix it starts with (after
