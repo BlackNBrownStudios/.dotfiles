@@ -262,7 +262,7 @@ attach_recall() {
 # from a kept result that only the sampler or a read refreshed, and the sampler runs on the lease holder alone,
 # so off it the first read of the day ran now: rules --json 17.9s, ledger 8.5s on cachyos-x8664-main at
 # 2026-12-17 20:49 (ar-10317). `fleet-bench kept-step` refreshes the one kept read most due, as each sample
-# does; after attach_rust, so it runs the binary this pass built.
+# does. It runs last, after attach_rust's build, so a due read (up to BENCH_SECS) holds up no link, runner or timer.
 attach_bench() {
   local out rc
   [ -x "$BENCH" ] || return 0
@@ -537,11 +537,11 @@ attach_all() {
   attach_recall
   attach_rust
   [ -z "$REBUILT" ] || attach_missing
-  attach_bench
   attach_wanted_timers
   attach_skills
   attach_runners
   attach_timers
+  attach_bench
 }
 
 # attach_work -> what work-deploy --apply --quiet printed: nothing unless it changed a link, met a

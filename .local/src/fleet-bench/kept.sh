@@ -117,22 +117,20 @@ kept_refresh() {
 # `fleet-bench kept-step` (dotfiles-autopull's pass, on every machine): the one tried longest ago, once that is
 # BENCH_KEPT_KEEP_S or it was never tried. Otherwise only a read refreshes a read, so one made once a day found its
 # file past BENCH_KEPT_MAX_S and ran now: kpi 37 s, ledger 18 s on the holder (ar-10065), rules --json 18 s and
-# ledger 8.5 s off it, where no sampler runs (ar-10317). Off the holder a BENCH_HOP_VERBS read is the holder's answer
-# (kept_hop), so none is kept here. A failed refresh counts as a try (its .err), so a read that keeps failing waits
+# ledger 8.5 s off it, where no sampler runs (ar-10317). A BENCH_HOP_VERBS read is kept only on the lease holder
+# (fleet-lease held): off it the read is the holder's answer (kept_hop), and with no holder known a local one prints
+# nulls (ar-10106). A failed refresh counts as a try (its .err), so a read that keeps failing waits
 # its turn and does not hold the others. Not detached as kept_behind is: the runner's unit ends with the pass and
 # takes its processes with it. No timeout of its own: its caller bounds it (the runner's MAX_RUNTIME, the autopull
 # pass's cap), as nothing bounds the same read run by hand.
 kept_step() {
   local v o f t pick='' pick_o='' pick_t=-1 hop=''
   [ "$BENCH_KEPT_MAX_S" != 0 ] && mkdir -p "$BENCH_KEPT_DIR" 2>/dev/null || return 0
-  ! holder_remote >/dev/null || hop=$BENCH_HOP_VERBS
+  "${FLEET_LEASE:-fleet-lease}" held >/dev/null 2>&1 || hop=" $BENCH_HOP_VERBS "
   for v in $BENCH_KEPT_VERBS; do
-    [[ " $hop " != *" $v "* ]] || continue
     for o in '' --json; do
-      f="$BENCH_KEPT_DIR/$v${o:+_json}.out"
-      t=$(kept_tried "$f")
-      [ -n "$t" ] || t=$BENCH_KEPT_MAX_S   # never tried, or dated ahead of now: as due as a read can be
-      [ "$t" -ge "$BENCH_KEPT_KEEP_S" ] && [ "$t" -gt "$pick_t" ] || continue
+      t=$(kept_tried "$BENCH_KEPT_DIR/$v${o:+_json}.out")
+      [[ $hop != *" $v "* ]] && [ "$t" -ge "$BENCH_KEPT_KEEP_S" ] && [ "$t" -gt "$pick_t" ] || continue
       pick=$v pick_o=$o pick_t=$t
     done
   done
@@ -146,11 +144,12 @@ kept_step() {
   return 0
 }
 
-# kept_tried <file> -> seconds since the newer of the kept read and its failed refresh; nothing when neither has an age
+# kept_tried <file> -> seconds since the newer of the kept read and its failed refresh; BENCH_KEPT_MAX_S when neither
+# has an age (never tried, or dated ahead of now): as due as a read can be
 kept_tried() {
   local a e
   a=$(kept_age "$1"); e=$(kept_age "$1.err")
-  if [ -n "$a" ] && [ -n "$e" ]; then echo $(( a < e ? a : e )); else echo "${a:-$e}"; fi
+  if [ -n "$a" ] && [ -n "$e" ]; then echo $(( a < e ? a : e )); else echo "${a:-${e:-$BENCH_KEPT_MAX_S}}"; fi
 }
 
 # kept_behind <file> <verb> [option] -> one refresh of the kept read, detached so this read returns now (setsid: a

@@ -5,7 +5,8 @@
 # foreground, so the test reads its result with no wait; `step` runs kept_step, the sampler's refresh (ar-10065).
 # The wiring in fleet-bench's main: consolidation_ledger.bats.
 # Off the lease holder, kpi plain or --json is the holder's answer over ssh (kept_hop, ar-10106): holder_remote and
-# fleet_host_run are stubs here, the holder named by $SANDBOX/holder and ssh refused while $SANDBOX/refused exists.
+# fleet_host_run are stubs here, the holder named by $SANDBOX/holder and ssh refused while $SANDBOX/refused exists;
+# fleet-lease held (kept_step) agrees, and says no holder is known while $SANDBOX/lease-unknown exists.
 # shard-seconds: 12 (an estimate: thirteen stub cases, about 1 s a test)
 
 bats_require_minimum_version 1.5.0
@@ -38,7 +39,9 @@ cmd_rules() { echo rules; }
 if [ "\$1" = step ]; then kept_step; else verb=\$1; shift; kept "\$verb" "\$@"; fi
 EOF
   printf '#!/usr/bin/env bash\necho "$*" >> "%s"\n[ "$1" != -f ] || shift\nexec "$@"\n' "$SANDBOX/setsid.log" > "$SANDBOX/bin/setsid"
-  chmod +x "$SUBJECT" "$SANDBOX/bin/setsid"
+  printf '#!/bin/sh\n[ "$1" = held ] || exit 9\n[ ! -e "%s/lease-unknown" ] || exit 2\n[ ! -s "%s/holder" ]\n' "$SANDBOX" "$SANDBOX" > "$SANDBOX/bin/lease-stub"
+  export FLEET_LEASE=lease-stub
+  chmod +x "$SUBJECT" "$SANDBOX/bin/setsid" "$SANDBOX/bin/lease-stub"
   echo one > "$KEPT_SRC"
 }
 
@@ -231,7 +234,7 @@ hops() { grep -c '' "$SANDBOX/hop.log" 2>/dev/null || echo 0; }
   assert_equal "$(hops)" 0
 }
 
-@test "off the lease holder kept_step keeps ledger and rules and never kpi, whose read is the holder's (ar-10317)" {
+@test "off the lease holder, or with none known, kept_step keeps ledger and rules and never kpi (ar-10317)" {
   echo holder > "$SANDBOX/holder"
   run "$SUBJECT" step
   assert_success
@@ -242,8 +245,12 @@ hops() { grep -c '' "$SANDBOX/hop.log" 2>/dev/null || echo 0; }
   assert_output ''
   assert_equal "$(runs)" 0
   assert_equal "$(hops)" 0
-  # NEGATIVE CONTROL: on the holder the same step keeps kpi
   rm "$SANDBOX/holder"
+  touch "$SANDBOX/lease-unknown"
+  run "$SUBJECT" step
+  assert_output ''
+  # NEGATIVE CONTROL: on the holder the same step keeps kpi
+  rm "$SANDBOX/lease-unknown"
   run "$SUBJECT" step
   assert_output 'kept: kpi refreshed'
   assert_equal "$(runs)" 1
