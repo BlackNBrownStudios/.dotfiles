@@ -48,7 +48,7 @@ fn is_ancestor(dir: &str, a: &str, b: &str) -> bool {
 
 /// `dir`'s default base after this pass's fetch of it: the base reader a pass hands `unlanded_files`.
 fn pass_base(p: &Pass, dir: &str) -> String {
-    git::fetch_once(dir, p.cache);
+    git::tick_fetch(dir, p.cache);
     git::default_base(dir, &p.base())
         .trim_end_matches('\n')
         .to_string()
@@ -477,7 +477,7 @@ pub fn git_facts(p: &Pass, c: &Checkout) -> String {
     if !top.is_empty() && c.tops.contains(&format!(":{top}:")) {
         return format!("1 0 0 - - - 1 {} 0 no - - -", dash(&branch));
     }
-    git::fetch_once(d, p.cache);
+    git::tick_fetch(d, p.cache);
     let base = git::default_base(d, &p.base())
         .trim_end_matches('\n')
         .to_string();
@@ -647,7 +647,7 @@ pub fn worker_git_facts(
 pub fn off_default_checkouts(p: &Pass, checkouts: &[&str]) -> Vec<String> {
     let mut off = Vec::new();
     for d in checkouts {
-        if !Path::new(d).join(".git").exists() {
+        if d.is_empty() || !Path::new(d).join(".git").exists() {
             continue;
         }
         let cur = git_out(d, &["symbolic-ref", "-q", "--short", "HEAD"]).unwrap_or_default();

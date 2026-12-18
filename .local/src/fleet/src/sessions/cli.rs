@@ -79,7 +79,7 @@
 //!     AHEAD [HEAD UP]` and `pr-holding-head -- DIR [HEAD]` (a PR-store row, nothing for none), and
 //!     `off-default-checkouts -- PUB PRIV` (one path a line);
 //! - and the git facts that read no pass (gitfacts): `dirty-names -- K PATHS`, `merged-inpr --
-//!   STATE AHEAD BASED` (1 or 0), `sync-facts -- DIR BASE` and `worker-clone -- DIR URL`.
+//!   STATE AHEAD BASED` (1 or 0) and `worker-clone -- DIR URL`.
 //!
 //! A transcript that is `-`, empty or unreadable reads no task and no wake.
 
@@ -183,7 +183,6 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "gated-row-owner" | "handed-item" | "superseded-here" | "handed-on" => handed_op(c),
         "dirty-names"
         | "merged-inpr"
-        | "sync-facts"
         | "worker-clone"
         | "pr-of-head"
         | "pr-for-head"
@@ -213,11 +212,6 @@ fn gitfacts_op(c: &Call) -> Result<i32, String> {
             } else {
                 "0"
             });
-        }
-        "sync-facts" => {
-            only(c, &[])?;
-            exactly(c, 2)?;
-            emit(gitfacts::sync_facts(w(0), w(1)));
         }
         "worker-clone" => {
             only(c, &[])?;
@@ -367,7 +361,7 @@ fn git_op(c: &Call) -> Result<i32, String> {
         "fetch-once" => {
             only(c, &["--cache"])?;
             exactly(c, 1)?;
-            git::fetch_once(&c.words[0], cache);
+            git::tick_fetch(&c.words[0], cache);
         }
         _ => return Err(format!("no op {}", c.op)),
     }

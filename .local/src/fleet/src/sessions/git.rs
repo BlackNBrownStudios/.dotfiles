@@ -278,14 +278,19 @@ pub fn origin_on_github(dir: &str) -> bool {
         .is_some_and(|u| remote::host_is_github(&remote::url_host(&u)))
 }
 
+/// `fetch_once` for the facts a tick reads: only with `FLEET_FETCH=1` (tick sets it), so a
+/// hand-run `fleet-sessions` never reaches the network. The one home of that gate.
+pub fn tick_fetch(dir: &str, cache: &str) {
+    if std::env::var("FLEET_FETCH").as_deref() == Ok("1") {
+        fetch_once(dir, cache);
+    }
+}
+
 /// One fetch of `dir`'s canonical remote per pass (`fetched_<slug>` marks it), so behind and
 /// conflicts are measured against the remote tip, not the last manual fetch. Worktrees of one
 /// repo share its refs, so one fetch covers them all. Nothing is fetched for a directory with no
-/// origin, or with no pass dir to mark it in, or unless `FLEET_FETCH=1` (tick sets it).
+/// origin, or with no pass dir to mark it in.
 pub fn fetch_once(dir: &str, cache: &str) {
-    if std::env::var("FLEET_FETCH").as_deref() != Ok("1") {
-        return;
-    }
     let Some(slug) = repo_slug(dir, cache) else {
         return;
     };

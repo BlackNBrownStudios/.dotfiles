@@ -219,9 +219,6 @@ edited_work_blockers() {
 # dirty_names <paths, one per line>: the first FLEET_DIRTY_NAMES for a reason, "+N more" past that, - for none (gitfacts.rs dirty_names).
 dirty_names() { sess_store dirty-names -- "$FLEET_DIRTY_NAMES" "$1"; }
 
-# sync_facts <dir> <base> -> "behind conflicts fork" (gitfacts.rs sync_facts).
-sync_facts() { sess_store sync-facts -- "$1" "$2"; }
-
 # off_default_checkouts -> each checkout stow deploys that is not on its default branch, one per line (gitfacts.rs off_default_checkouts).
 off_default_checkouts() { pass_store off-default-checkouts "$PUB" "$PRIV"; }
 
