@@ -154,6 +154,28 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   [ ! -s "$CALLS" ]
 }
 
+@test "a tracked file that differs from HEAD, staged or not, refuses the push before any step; untracked files do not (#6170)" {
+  mkrepo; stubs
+  printf 'y\n' >"$W/a.sh" && git -C "$W" add a.sh && git -C "$W" commit -qm a
+  sha=$(git -C "$W" rev-parse HEAD) zero=0000000000000000000000000000000000000000
+  push() { run --separate-stderr bash -c "cd '$W' && printf 'refs/heads/b $sha refs/heads/b $zero\n' | .githooks/pre-push"; }
+  printf 'formatted\n' >"$W/a.sh"
+  push
+  assert_failure 1
+  [[ "$stderr" == *"tracked files differ from HEAD"* && "$stderr" == *"a.sh"* ]]
+  [ ! -s "$CALLS" ]
+  git -C "$W" add a.sh
+  push
+  assert_failure 1
+  [ ! -s "$CALLS" ]
+  git -C "$W" reset -q --hard
+  printf 'scratch\n' >"$W/untracked.txt"
+  push
+  assert_success
+  run cat "$CALLS"
+  assert_line "lint --only a.sh"
+}
+
 @test "a push of a bare slot branch named agent-N is refused, while a stamped branch is allowed" {
   mkrepo; stubs
   printf 'y\n' >"$W/a.sh" && git -C "$W" add a.sh && git -C "$W" commit -qm a
