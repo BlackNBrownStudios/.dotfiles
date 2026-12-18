@@ -43,16 +43,16 @@ add_upstream() {
 
 head_of() { git -C "$1" rev-parse HEAD; }
 
-@test "--now from a worktree of the public repo fast-forwards ~/.dotfiles, and only it" {
+@test "--now from a worktree of the public repo fast-forwards ~/.dotfiles first, then ~/.dotfiles-private (ar-10035)" {
   git -C "$PUB" worktree add -q "$SANDBOX/pub-wt" -b feat
   merge pub v2
   merge priv v2
-  priv_before=$(head_of "$PRIV")
   run "$PULL" --now "$SANDBOX/pub-wt"
   assert_success
-  assert_output --regexp '^~/\.dotfiles: fast-forwarded main [0-9a-f]{8}\.\.[0-9a-f]{8}$'
+  assert_line --index 0 --regexp '^~/\.dotfiles: fast-forwarded main [0-9a-f]{8}\.\.[0-9a-f]{8}$'
+  assert_line --index 1 --regexp '^~/\.dotfiles-private: fast-forwarded main [0-9a-f]{8}\.\.[0-9a-f]{8}$'
   assert_equal "$(cat "$PUB/f")" v2
-  assert_equal "$(head_of "$PRIV")" "$priv_before"
+  assert_equal "$(cat "$PRIV/f")" v2
   run cat "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
   assert_output --partial '~/.dotfiles: fast-forwarded main'
 }
@@ -374,11 +374,11 @@ wanted() {
   assert_equal "$(readlink -f "$HOME/.claude/skills/priv-skill")" "$(readlink -f "$PRIV/.claude/skills/ops/priv-skill")"
 }
 
-@test "--now from the private repo fast-forwards ~/.dotfiles-private" {
+@test "--now from the private repo fast-forwards ~/.dotfiles-private, and the current public one adds no line" {
   merge priv v2
   run "$PULL" --now "$PRIV"
   assert_success
-  assert_output --regexp '^~/\.dotfiles-private: fast-forwarded main '
+  assert_output --regexp '^~/\.dotfiles-private: fast-forwarded main [0-9a-f]{8}\.\.[0-9a-f]{8}$'
   assert_equal "$(cat "$PRIV/f")" v2
 }
 
@@ -774,6 +774,19 @@ logged() {
   assert_equal "$(cat "$PUB/f")" v2
   run logged
   assert_line --regexp "^--now $PUB \(background\): done; ~/\.dotfiles: fast-forwarded main "
+}
+
+@test "a detached request for the private checkout that a public pass fetched after runs no pass of its own: no landing starves behind the other repo's passes (ar-10035)" {
+  merge priv v2
+  asked=$(date +%s%N)
+  run "$PULL" --now "$PUB"
+  assert_line --index 1 --partial '~/.dotfiles-private: fast-forwarded main'
+  merge priv v3
+  DOTFILES_AUTOPULL_BG=1 DOTFILES_AUTOPULL_ASKED=$asked run "$PULL" --now "$PRIV"
+  assert_success
+  run cat "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  assert_line --partial "--now $PRIV (background): done; pulled by the pass before it, which fetched after this request"
+  assert_equal "$(cat "$PRIV/f")" v2
 }
 
 # deploy_check <crate> <exit> <last line> -> an executable deploy-check in the crate that logs its run

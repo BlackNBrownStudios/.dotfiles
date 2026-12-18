@@ -5,9 +5,10 @@
 #   dotfiles-autopull               the shell-start pass (~/.zshrc): every checkout, at most once
 #                                   per DOTFILES_AUTOPULL_INTERVAL (6h), silent unless it moves one
 #                                   while attached to a terminal
-#   dotfiles-autopull --now <path>  agent-land's post-merge step: no throttle, only the checkout whose
-#                                   repo holds <path> (a worktree of it counts), one line saying what
-#                                   happened; nothing for a repo that is not one of the checkouts
+#   dotfiles-autopull --now <path>  agent-land's post-merge step: no throttle, the checkout whose
+#                                   repo holds <path> (a worktree of it counts) first, one line saying
+#                                   what happened, then every other checkout, a line only when it moved
+#                                   or could not; nothing for a repo that is not one of the checkouts
 #   dotfiles-autopull --now <path> --bg   the same pass detached, one line logged when it ends; the
 #                                   lease holder's `fleet-dispatch record` runs it on every host for any landing.
 #                                   It counts as done once a pass that fetched after it asked has pulled
@@ -794,12 +795,22 @@ if [ "${1:-}" = --now ]; then
       exit 0
     fi
     pass_start
-    fetched=$(date +%s%N)
-    line=$(pull "$repo")
-    echo "$line"
+    # Every checkout, the asked one first: a pass that pulled only its own let a private landing starve
+    # behind public passes that held the lock back to back (ctl-hel1 2026-12-18, #531 still behind after
+    # 55 min, ar-10035). Any pass now covers a landing in either repo, so its wait is the flight bound.
+    order=("$repo")
+    for r in "${REPOS[@]}"; do [ "$r" = "$repo" ] || [ ! -d "$r/.git" ] || order+=("$r"); done
+    fetched=() lines=()
+    for r in "${order[@]}"; do
+      fetched+=("$(date +%s%N)")
+      line=$(pull "$r")
+      lines+=("$line")
+      # Another checkout speaks only when it moved or could not.
+      if [ "$r" = "$repo" ]; then echo "$line"; else printf '%s\n' "$line" | grep -v ' already current at [0-9a-f]*$' || :; fi
+    done
     attach_all
-    proved "$main" "$fetched" "$line"
-    [ -z "${DOTFILES_AUTOPULL_BG:-}" ] || log "--now $2 (background): done; ${line##*$'\n'}"
+    for i in "${!order[@]}"; do proved "$(phys "${order[$i]}")" "${fetched[$i]}" "${lines[$i]}"; done
+    [ -z "${DOTFILES_AUTOPULL_BG:-}" ] || log "--now $2 (background): done; ${lines[0]##*$'\n'}"
     exit 0
   done
   exit 0
