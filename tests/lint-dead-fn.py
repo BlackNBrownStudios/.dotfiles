@@ -35,7 +35,7 @@ def tracked(root):
     return [p for p in out.decode().split("\0") if p]
 
 
-def read(root, rel):
+def text_lines(root, rel):
     path = os.path.join(root, rel)
     if os.path.islink(path) or not os.path.isfile(path):
         return None
@@ -56,7 +56,7 @@ def dead(root):
     defined = {}
     for rel in files:
         if is_lib(rel):
-            for line in read(root, rel) or []:
+            for line in text_lines(root, rel) or []:
                 m = DEF.match(line)
                 if m:
                     defined.setdefault(m.group(1), 0)
@@ -64,7 +64,7 @@ def dead(root):
     for rel in files:
         if rel.startswith("tests/") or rel.endswith(".md"):
             continue
-        for line in read(root, rel) or []:
+        for line in text_lines(root, rel) or []:
             if COMMENT.match(line):
                 continue
             m = DEF.match(line)
