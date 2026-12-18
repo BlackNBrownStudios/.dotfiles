@@ -489,7 +489,7 @@ local_rust_tools() {
 # Single static binaries, identical on macOS and Linux. Failures are non-fatal so
 # the rest of the install proceeds. Mirrors notes-bootstrap's build_notes_cli.
 # With names (build_local_rust_tools agent-panel agent-web) it builds just those.
-# shellcheck disable=SC2120 # names are passed by hand (agentctl's hint), not by a caller here
+# shellcheck disable=SC2120 # names are passed by hand (a PR's After deploy line), not by a caller here
 build_local_rust_tools() {
     log_section "Building local Rust tools${*:+: $*}"
 
