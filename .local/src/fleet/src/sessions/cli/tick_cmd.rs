@@ -7,6 +7,17 @@ use crate::call::Call;
 use crate::clock;
 use crate::json;
 
+/// Output written to the file write_state renames into place: unlike `put`, a failed write is an
+/// error, so a full disk exits non-zero as jq's redirect did and never ships a truncated document.
+fn put_whole(c: &Call, text: &str) -> Result<(), String> {
+    write_whole(&mut std::io::stdout().lock(), text).map_err(|e| format!("{}: stdout: {e}", c.op))
+}
+
+fn write_whole(out: &mut impl std::io::Write, text: &str) -> std::io::Result<()> {
+    out.write_all(text.as_bytes())?;
+    out.flush()
+}
+
 /// A file the op reads, which must be there.
 fn read(c: &Call, path: &str) -> Result<String, String> {
     read_path(c, path, path)
@@ -62,11 +73,8 @@ fn state_doc(c: &Call) -> Result<(), String> {
         eta: &eta,
         overdue: &od,
     };
-    put(&(tick::state_doc(&d)
-        .map_err(|e| format!("{}: {e}", c.op))?
-        .to_pretty()
-        + "\n"));
-    Ok(())
+    let doc = tick::state_doc(&d).map_err(|e| format!("{}: {e}", c.op))?;
+    put_whole(c, &(doc.to_pretty() + "\n"))
 }
 
 /// The tick ops: transitions, keep-blind, eta-cells, overdue, state-doc.
@@ -95,10 +103,44 @@ pub(super) fn op(c: &Call) -> Result<i32, String> {
             let (rows, eta) = (read(c, rows)?, read(c, eta)?);
             let v = tick::overdue(now.f(), &floor, &rows, &eta)
                 .map_err(|e| format!("{}: {e}", c.op))?;
-            put(&(v.to_json() + "\n"));
+            put_whole(c, &(v.to_json() + "\n"))?;
         }
         "state-doc" => state_doc(c)?,
         op => return Err(format!("no op {op}")),
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_whole;
+    use std::io::{Error, ErrorKind, Write};
+
+    /// A disk that takes `room` bytes, then reports itself full.
+    struct Full {
+        room: usize,
+    }
+    impl Write for Full {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            if self.room == 0 {
+                return Err(Error::new(
+                    ErrorKind::StorageFull,
+                    "no space left on device",
+                ));
+            }
+            let n = b.len().min(self.room);
+            self.room -= n;
+            Ok(n)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_write_cut_short_is_an_error_so_write_state_never_renames_half_a_document() {
+        assert!(write_whole(&mut Full { room: 4 }, "{\"schema\": 2}\n").is_err());
+        // negative control: a write with room for the whole text succeeds
+        assert!(write_whole(&mut Full { room: 64 }, "{\"schema\": 2}\n").is_ok());
+    }
 }
