@@ -78,6 +78,8 @@ cmd_drop() {
     [ "$(fm_get "$tf" project)" = "$(fm_get "$f" project)" ] \
       || die "$slug: --dup-of $twin: $twin is a $(fm_get "$tf" project) item and $slug a $(fm_get "$f" project) one, so it is no duplicate"
   fi
+  # The evidence proves the item needs no run, never that its own open PR has an owner.
+  cancel_pr_guard "$f"
   cancel_close "$f" "$note" "$(cancel_who)" "$(dead_cause "$f")" "" "$as"
   unlock
 }
@@ -916,6 +918,29 @@ ask_names() {
   grep -qE -- "(^|[^A-Za-z0-9_.-])$sl([^A-Za-z0-9_.-]|\$|\.([^A-Za-z0-9_-]|\$))" "$1"
 }
 
+# cancel_pr_guard <file> -> die when a session or script cancels an item that lists a PR still open which no other
+# live item owns: nothing reads a closed item's PRs again, so the PR is stranded (ar-9849: private #302 and #453,
+# bnb-game-servers#67 and tilecast#47 sat so). Not landed is each open_pr: ref, and each pr: ref while merged: is
+# empty (agent-land empties it while any of them is open). A PR merged or closed passes, and so does one another live
+# item lists (live_owner pr), as the PR was handed to it; one its forge cannot read holds, since it may be open.
+# Under the writer's lock, as every caller holds it: pr_state answers from its cache for AQ_PR_TTL seconds, and only
+# an item with such a PR reads it. The human at a terminal or the Queue tab is not held, as in cancel_guard.
+cancel_pr_guard() {
+  local slug refs ref st own
+  [ -n "$(cancel_who)" ] || return 0
+  slug="$(fm_get "$1" slug)"
+  refs="$(fm_get "$1" open_pr)"
+  [ -n "$(fm_get "$1" merged)" ] || refs+=" $(fm_get "$1" pr)"
+  for ref in $(tr ' ' '\n' <<<"$refs" | grep -E '^[^/[:space:]]+/[^#[:space:]]+#[0-9]+$' | sort -uf); do
+    st="$(pr_state "$ref" || true)"
+    case "$st" in MERGED | CLOSED) continue ;; esac
+    own="$(live_owner pr "$ref" "$slug")" || die "$slug: could not check the queue for another item owning PR $ref"
+    [ -z "$own" ] || continue
+    # gate: aq-cancel-guard
+    die "$slug lists PR $ref, ${st:-unreadable} here, and no other live item owns it, so closing $slug strands it: land it (agent-land ${ref##*#} --item $slug), close it (gh pr close ${ref##*#} -R ${ref%#*}) and cancel again, hand it to the live item that takes it over (agent-queue set <that item> open_pr=$ref, its PR body naming that item), or move $slug to review until it merges (fleet-dispatch reap closes it then)"
+  done
+}
+
 # cancel_guard <file> <ask> -> die when a session or script cancels work the human asked for (human_work)
 # without an answered ask that names the item: an answer about other work is not one about this. Any
 # --ask is checked so, since the item records it as the decision. The judge never gives such an ask a
@@ -926,6 +951,7 @@ ask_names() {
 # items, one by looping a dead chain.
 cancel_guard() {
   local slug pend f by ans names
+  cancel_pr_guard "$1"
   slug="$(fm_get "$1" slug)"
   if [ -n "$2" ]; then
     [[ "$2" =~ ^[A-Za-z0-9_-]+$ ]] || die "--ask takes an ask id, not $2"
