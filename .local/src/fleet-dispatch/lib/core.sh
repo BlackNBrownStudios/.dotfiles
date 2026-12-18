@@ -761,13 +761,13 @@ main() {
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; top_up_fill; judge_once; } || true
       pass_mark judge
       # After the pass, so it counts what the pass left: stats reads this, never the gates itself.
-      [ "$DRY" = 1 ] || headroom_write
+      local held=''; [ "$DRY" = 1 ] || ! headroom_write || held=$(jq -c '.held_by // null' "$HEADROOM" 2>/dev/null)   # the pass steps line's held
       # The candidates (when its early write did not land or the judge wrote verdicts since) and hosts snapshots too, and whether its fill held (fill_held_record), only from the pass that holds
       # the lock: a skipped pass would read every board a second time beside the one running, and filled nothing.
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then candidates_end_write || true; hosts_end_write || true; fill_held_record; fi
       pass_mark "headroom, candidates and hosts"
       [ -z "$past" ] || rm -f "$DIR/.beside-open"
-      pass_steps_end "$ran"
+      pass_steps_end "$ran" "$held"
       return "$rc" ;;
     kick) local room_line='' room_picks=0 krc; trap 'room_flush 143; exit 143' TERM; cmd_kick; krc=$?; trap - TERM; room_flush "$krc"; return "$krc" ;;   # as run: the round's last room read; a stopped kick (its unit's stop) writes it too, owing what fit
     candidates) load_pool_idle; OFF_SAY=1 cmd_candidates ;;

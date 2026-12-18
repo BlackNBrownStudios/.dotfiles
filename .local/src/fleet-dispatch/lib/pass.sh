@@ -191,19 +191,19 @@ triage_pass() {
 # whole line when the pass ends, so a slow pass names its slow step (ar-4911: 6 to 16 min a pass).
 pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s"; PASS_MARK=$SECONDS; }
 
-# pass_steps_record <stopped 0|1> -- one {ts, host, secs, stopped, steps, open, outcome, gate, started} line for a real
+# pass_steps_record <stopped 0|1> [held] -- one {ts, host, secs, stopped, steps, open, outcome, gate, started, held} line for a real
 # pass in PASS_STEPS_LOG, the last PASS_STEPS_KEEP kept: its pass_mark steps, and `open` the seconds since the last mark,
 # the step still running when systemd stopped it. outcome and gate are those of the pass's last passes.jsonl line
 # (pass_record), null for a stopped pass or one that settled nothing (a run is one pass a process, so SETTLED set says this
-# pass wrote that line), started its starts, held its headroom held_by (what it held among the runnable items, by gate id and
-# cause; null for a stopped pass or one whose headroom did not write). The journal holds the same words, but only on the lease holder; this file
+# pass wrote that line), started its starts, held <held>, its headroom's held_by (what it held among the runnable items, by
+# gate id and cause; null for a stopped pass or one whose headroom did not write). The journal holds the same words, but only on the lease holder; this file
 # syncs with the store, so any machine reads why a pass ran long (ar-8757: passes hit the unit's 30 min, and no worker
 # could read which step) and how the holder's last pass ended (the dispatch node, hub-core pass_health, ar-10155).
 pass_steps_record() {
   local line last='' n=${STARTED:-0}   # mechanism: no start counted yet is none
   [ "$1" = 1 ] || [ -z "${SETTLED:-}" ] || last=$(tail -n 1 "$(proof_state_dir)/fleet-dispatch/passes.jsonl" 2>/dev/null)
   # bounded: a 0 or 1 flag, three counts and one passes.jsonl line
-  line=$(jq -cn --arg ts "$(date -Is)" --arg h "${FLEET_HOST:-}" --argjson s "$SECONDS" --argjson k "$1" --arg st "$PASS_TIMES" --argjson o "$(( SECONDS - PASS_MARK ))" --arg last "$last" --argjson n "$n" --arg held "$([ "$1" = 1 ] || echo "${HELD_BY:-}")" \
+  line=$(jq -cn --arg ts "$(date -Is)" --arg h "${FLEET_HOST:-}" --argjson s "$SECONDS" --argjson k "$1" --arg st "$PASS_TIMES" --argjson o "$(( SECONDS - PASS_MARK ))" --arg last "$last" --argjson n "$n" --arg held "${2:-}" \
     '(($last | fromjson? | objects) // {}) as $p | {ts: $ts, host: $h, secs: $s, stopped: ($k == 1), steps: $st, open: $o, outcome: $p.outcome, gate: $p.gate, started: $n, held: (($held | fromjson? | arrays) // null)}') || return 0
   { tail -n "$(( PASS_STEPS_KEEP - 1 ))" "$PASS_STEPS_LOG" 2>/dev/null; printf '%s\n' "$line"; } > "$PASS_STEPS_LOG.$$" && mv -f "$PASS_STEPS_LOG.$$" "$PASS_STEPS_LOG" || rm -f "$PASS_STEPS_LOG.$$"
 }
@@ -216,13 +216,13 @@ pass_steps_cut() {
     | first(range(length) as $i | select(.[$i] | not) | $i) // length' "$PASS_STEPS_LOG" 2>/dev/null || echo 0
 }
 
-# pass_steps_end <ran> -- the end of a pass: the TERM trap off, so a stop now records no finished pass as stopped, and for a
+# pass_steps_end <ran> [held] -- the end of a pass: the TERM trap off, so a stop now records no finished pass as stopped, and for a
 # pass that ran (<ran> non-empty) the pass steps line said and, unless dry, recorded.
 pass_steps_end() {
   trap - TERM
   [ -n "$1" ] || return 0
   say "pass steps: $PASS_TIMES; ${SECONDS}s in all"
-  [ "$DRY" = 1 ] || pass_steps_record 0
+  [ "$DRY" = 1 ] || pass_steps_record 0 "${2:-}"
 }
 
 # pass_stopped -- a real pass's TERM trap (main; cmd_run arms it once it holds the lock): the unit's RuntimeMaxSec stops a
@@ -664,8 +664,7 @@ cmd_run() {
   [ "$DRY" = 1 ] || { pull_closed_after; take_approved_rows; pass_mark pulled; }
   start_jobs; pass_mark jobs
   pass_reset
-  HELD_BY=""; [ "$DRY" = 1 ] || : > "$PASS_HELD" 2>/dev/null || true   # this pass counts its own holds (pass_held), and a serve's next pass carries no held_by of the last; kick shares pass_reset, so not there
-  [ "$DRY" = 1 ] || { triage_pass; pass_mark triage; }
+  [ "$DRY" = 1 ] || { : 2>/dev/null > "$PASS_HELD"; triage_pass; pass_mark triage; }   # this pass counts its own holds (pass_held); kick shares pass_reset, so not there
   beside_shut || { PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside this pass"; return 0; }
   # Again: a kick's start beside the reap moved the load and the holds the gates read (ar-6547 /code-review high).
   GATES_LOADED=''; load_gates; pass_mark beside

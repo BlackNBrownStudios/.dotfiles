@@ -42,17 +42,15 @@ headroom_now() {
   local items; items=$(next_items)
   runnable=$(grep -c . <<<"$items" || true)
   why=$(gate)
-  # What the last pass held among these runnable items, by its own gate ids and causes (pass_held), and how many.
-  local held_rec nrec; held_rec=$(pass_held_now "$items"); nrec=$(jq '[.[].n] | add // 0' <<<"$held_rec")
-  # The count pick_item would start: the room, over the runnable items the pass did not hold.
-  if [ -z "$why" ]; then could=$(( runnable - nrec )); [ "$slots" -ge "$could" ] || could=$slots; [ "$could" -gt 0 ] || could=0; fi
+  local held_rec; held_rec=$(pass_held_now "$items")
+  [ -n "$why" ] || could=$(could_start "$slots" "$runnable" "$held_rec")
   local focus_runnable=0; load_focus; share_state
   [ -z "$FOCUS_PROJECTS" ] || focus_runnable=$(jq -s <<<"$items" --arg f " $FOCUS_PROJECTS " '[.[] | select(.project as $p | $f | contains(" \($p) "))] | length')
   # bounded: every --argjson here is one count, flag or number
   jq -cn --argjson runnable "$runnable" --argjson live "$live" --argjson hand "$hand" --argjson max_live "$TARGET" --argjson units_max "$units_max" --argjson workers_free "$remote" --argjson own_free "$UNITS_FREE" --arg room_why "${room#* }" --argjson hosts "$(host_sizes)" \
     --arg total_live "${TOTAL_LIVE:-}" --arg needs "${NEEDS_LIVE:-}" --arg working "${WORKING_LIVE:-}" \
     --arg level "$LEVEL" --argjson could "$could" --argjson cores "$cores" \
-    --arg load "${load:-}" --arg load1 "${load1#-}" --arg busy "${busy#-}" --argjson starts "$starts" --argjson pend "$pend" --arg max_load "$MAX_LOAD" --arg held "$why" --arg gid "$([ -z "$why" ] || gate_id "$why")" --argjson held_rec "$held_rec" --argjson nrec "$nrec" \
+    --arg load "${load:-}" --arg load1 "${load1#-}" --arg busy "${busy#-}" --argjson starts "$starts" --argjson pend "$pend" --arg max_load "$MAX_LOAD" --arg held "$why" --arg gid "$([ -z "$why" ] || gate_id "$why")" \
     --arg focus "$FOCUS_PROJECTS" --argjson focus_runnable "${focus_runnable:-0}" --argjson share "$SHARE_STATE" --argjson share_h "$DISPATCH_PROJECT_SHARE_H" \
     --argjson starved_min "$DISPATCH_STARVED_MIN" '
     def num: if . == "" then null else tonumber end;
@@ -78,11 +76,22 @@ headroom_now() {
         elif startswith("run units") then "units" else null end end)
     # The load the gate judged when it held on load (over_pace: the pace reading plus what the
     # recent starts will add), so the pause line never prints a lower live reading beside it.
-    | .load_at_hold = (if .held_kind == "machine" and (.held | startswith("load ")) and .load != null and .load_pending != null then (.load + .load_pending) * 100 | round / 100 else null end)
-    # The runnable items held, by gate id and cause, most first: what the pass held each for, and those it never
-    # reached counted under the pass-wide hold. could_start plus these is every runnable item.
-    | .held_kind as $k | ($runnable - $nrec - .could_start) as $rest
-    | .held_by = ($held_rec + (if $k != null and $rest > 0 then [{kind: $k, cause: $k, n: $rest}] else [] end)
+    | .load_at_hold = (if .held_kind == "machine" and (.held | startswith("load ")) and .load != null and .load_pending != null then (.load + .load_pending) * 100 | round / 100 else null end)' | held_by_join "$held_rec"
+}
+
+# could_start <slots> <runnable> <pass held> -> the count pick_item would start: the room, over the runnable items the
+# last pass did not hold (pass_held_now).
+could_start() {
+  local n; n=$(jq '[.[].n] | add // 0' <<<"$3") || n=0
+  n=$(( $2 - n )); [ "$1" -ge "$n" ] || n=$1; echo $(( n > 0 ? n : 0 ))
+}
+
+# held_by_join <pass held> -- the headroom JSON on stdin with held_by: the runnable items held, by gate id and cause, most
+# first: what the pass held each for (pass_held_now), and those it never reached counted under the pass-wide hold
+# (held_kind). could_start plus these is every runnable item.
+held_by_join() {
+  jq -c --argjson rec "$1" '.held_kind as $k | (.runnable - ([$rec[].n] | add // 0) - .could_start) as $rest
+    | .held_by = ($rec + (if $k != null and $rest > 0 then [{kind: $k, cause: $k, n: $rest}] else [] end)
         | group_by([.kind, .cause]) | map(.[0] + {n: (map(.n) | add)}) | sort_by(-.n, .kind, .cause))'
 }
 
@@ -137,12 +146,12 @@ headroom_last() {
 
 # headroom_write -- the pass's end (holder only, never --dry-run): HEADROOM read now, renamed into place, then
 # pushed to every peer (headroom_push) by the pass that holds the lock alone, so two passes never write one peer's
-# copy at once. An unreadable headroom leaves the last file and pushes nothing. HELD_BY keeps its held_by for the pass steps line.
+# copy at once. An unreadable headroom leaves the last file, pushes nothing and returns 1, so the pass steps line carries no
+# held of an older pass (main).
 headroom_write() {
   if headroom_now > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM"; then
-    HELD_BY=$(jq -c '.held_by // null' "$HEADROOM" 2>/dev/null) || HELD_BY=''
-    ! flock -n 9 2>/dev/null || headroom_push
-  else rm -f "$HEADROOM.$$"; fi
+    ! flock -n 9 2>/dev/null || headroom_push || true
+  else rm -f "$HEADROOM.$$"; return 1; fi
 }
 
 # room_snapshot -> the headroom file stats --room reads: HEADROOM on the holder (reads_here), else the copy the
