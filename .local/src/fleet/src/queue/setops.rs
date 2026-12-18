@@ -461,92 +461,41 @@ mod tests {
 
     #[test]
     fn fields_fail_with_the_words_cmd_set_said() {
-        for (k, v, why) in [
-            (
-                "phases",
-                "3 x",
-                "phases is plan checklist numbers such as 3 4, not 3 x",
-            ),
-            (
-                "merged",
-                "ABC",
-                "merged is the merge commit sha of each PR in pr:, not ABC",
-            ),
-            (
-                "merged",
-                "o/r#1",
-                "merged is the merge commit sha of each PR in pr:, not o/r#1",
-            ),
-            (
-                "landed_by",
-                "s=o#1",
-                "landed_by is <session id>=<owner>/<repo>#<N> per PR, not s=o#1",
-            ),
-            (
-                "landed_by",
-                "s=o/#1",
-                "landed_by is <session id>=<owner>/<repo>#<N> per PR, not s=o/#1",
-            ),
-            (
-                "landed_by",
-                "=o/r#1",
-                "landed_by is <session id>=<owner>/<repo>#<N> per PR, not =o/r#1",
-            ),
-            (
-                "landed_by",
-                "s=o/r#x",
-                "landed_by is <session id>=<owner>/<repo>#<N> per PR, not s=o/r#x",
-            ),
-            (
-                "landed_by",
-                "s=o/r#1 junk",
-                "landed_by is <session id>=<owner>/<repo>#<N> per PR, not s=o/r#1 junk",
-            ),
-            (
-                "proves_at",
-                "2026-11-31T00:00:00Z",
-                "proves_at is a UTC time such as 2026-11-22T12:00:00Z, not 2026-11-31T00:00:00Z",
-            ),
-            (
-                "proves_at",
-                "2027-02-29T00:00:00Z",
-                "proves_at is a UTC time such as 2026-11-22T12:00:00Z, not 2027-02-29T00:00:00Z",
-            ),
-            (
-                "proves_at",
-                "2026-11-22 12:00",
-                "proves_at is a UTC time such as 2026-11-22T12:00:00Z, not 2026-11-22 12:00",
-            ),
-            (
-                "proves_at",
-                "2026-11-22T24:00:00Z",
-                "proves_at is a UTC time such as 2026-11-22T12:00:00Z, not 2026-11-22T24:00:00Z",
-            ),
-            ("review_fix", "big", "review_fix is none or small, not big"),
-            ("verdict", "maybe", "verdict is pass or fail, not maybe"),
-            (
-                "verdict_head",
-                "abc",
-                "verdict_head is the commit sha the verdict reviewed, not abc",
-            ),
-            ("owner", "bot", "owner is agent or human, not bot"),
-            (
-                "effort",
-                "High",
-                "effort is a word such as medium or high, not High",
-            ),
-            (
-                "overlaps",
-                "A",
-                "overlaps is one item slug, or empty to clear it, not A",
-            ),
-            (
-                "overlaps",
-                "-a",
-                "overlaps is one item slug, or empty to clear it, not -a",
-            ),
+        let said = |k: &str| match k {
+            "phases" => "phases is plan checklist numbers such as 3 4, not ",
+            "merged" => "merged is the merge commit sha of each PR in pr:, not ",
+            "landed_by" => "landed_by is <session id>=<owner>/<repo>#<N> per PR, not ",
+            "proves_at" => "proves_at is a UTC time such as 2026-11-22T12:00:00Z, not ",
+            "review_fix" => "review_fix is none or small, not ",
+            "verdict" => "verdict is pass or fail, not ",
+            "verdict_head" => "verdict_head is the commit sha the verdict reviewed, not ",
+            "owner" => "owner is agent or human, not ",
+            "effort" => "effort is a word such as medium or high, not ",
+            _ => "overlaps is one item slug, or empty to clear it, not ",
+        };
+        for (k, v) in [
+            ("phases", "3 x"),
+            ("merged", "ABC"),
+            ("merged", "o/r#1"),
+            ("landed_by", "s=o#1"),
+            ("landed_by", "s=o/#1"),
+            ("landed_by", "=o/r#1"),
+            ("landed_by", "s=o/r#x"),
+            ("landed_by", "s=o/r#1 junk"),
+            ("proves_at", "2026-11-31T00:00:00Z"),
+            ("proves_at", "2027-02-29T00:00:00Z"),
+            ("proves_at", "2026-11-22 12:00"),
+            ("proves_at", "2026-11-22T24:00:00Z"),
+            ("review_fix", "big"),
+            ("verdict", "maybe"),
+            ("verdict_head", "abc"),
+            ("owner", "bot"),
+            ("effort", "High"),
+            ("overlaps", "A"),
+            ("overlaps", "-a"),
         ] {
-            assert_eq!(check_field(k, v).as_deref(), Some(why), "{k}={v}");
+            let why = format!("{}{v}", said(k));
+            assert_eq!(check_field(k, v).as_deref(), Some(why.as_str()), "{k}={v}");
         }
         // 41 hex characters is no sha, 40 is.
         assert!(check_field("verdict_head", &"a".repeat(40)).is_none());
