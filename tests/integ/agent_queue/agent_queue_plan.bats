@@ -397,7 +397,7 @@ EOF2
   plan "Four (after outreach Phase 2)"
   run "$AQ" add --plan "$SANDBOX/m.md" --project level --slug m --dry-run
   assert_success
-  assert_line --regexp '^would queue m-p4	phases 4	after m-p3$'
+  assert_line --regexp '^would queue m-p4	phases 4	after -$'
   printf '## Phases\n\n- [ ] 1. One\n- [ ] 1b. Tidy (after the release)\n- [ ] 2. Two\n' > "$SANDBOX/m.md"
   run "$AQ" add --plan "$SANDBOX/m.md" --project level --slug m --dry-run
   assert_success
@@ -780,12 +780,12 @@ EOF
 }
 
 # A phase session finds work its plan needs and adds it as a phase line (planning.md, Found work:): the add
-# again keeps what is filed, files the new line once and gates the phase below it on that line's row.
+# again keeps what is filed, files the new line once and gates the phase that names it on that line's row.
 @test "add --plan on a filed chain, from a dispatched phase's own session: the new phase line is queued on the row it takes, held on its item, and the later phase's row waits on it (ar-6672)" {
   story_notes
   echo 20 > "$NOTES_FIXTURE/story.seq"
   P="$SANDBOX/mid.md"
-  printf '# M\n\n## Phases\n\n- [x] P1 one (#1)\n- [ ] P2 two\n- [ ] P4 fix what P2 found, takes lv-50 (after 2; needs what P2 found)\n- [ ] P3 three\n' > "$P"
+  printf '# M\n\n## Phases\n\n- [x] P1 one (#1)\n- [ ] P2 two\n- [ ] P4 fix what P2 found, takes lv-50 (after 2; needs what P2 found)\n- [ ] P3 three (after 4; needs the fix P4 lands)\n' > "$P"
   "$AQ" add --running --project level --row lv-5 --slug mid-p2 "Phase 2 of the plan $P: two." >/dev/null
   "$AQ" set mid-p2 "plan=$P" phases=2 origin=run >/dev/null
   board() {
