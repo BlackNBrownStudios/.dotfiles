@@ -35,7 +35,7 @@ plan_item() { item "$1" "plan: $PLAN"$'\n'"phases: 5"$'\n''phase_keys: ["P5: ext
   run agent-queue move ucp-p5 done --status ok
   assert_failure 9
   assert_output --partial "ucp-p5 is phase 5 of $PLAN, still \"- [ ]\" there, and has no pr:"
-  assert_output --partial "agent-queue move ucp-p5 waiting"
+  assert_output --partial "agent-ask post --task ucp-p5"
   assert_output --partial 'done --status cancelled --why'
   [ -n "$(ls "$AGENT_QUEUE_DIR"/running/*-ucp-p5.md)" ] || fail "the refused item left running"
   # NEGATIVE CONTROL: a failed close is left alone
