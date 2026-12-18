@@ -25,8 +25,8 @@ Pain is the stall the element can show when it is working; "none" marks a remova
 
 | Element | Question | Field and writer | Refresh | Pain it shows |
 |---|---|---|---|---|
-| Head line | Where does work stop or pile up now, why, and who owns the move out? | `Rail.head`, picked by `hub-core/src/flow.rs:941 worst`: a held link or stopped state (red), then a paused link (amber), then the pile, `hub-core/src/flow.rs:1126 pile_rank`: the most up-next items the last pass held on one cause against the largest 24h in-out gap of an in-flight state past its bound (a day's ordinary growth is no pile), worded "Bottleneck: on a PR, 24h in 20, out 2: land failed, checks: fast tier (19). Owner: agent-land." The owner is the `flow.json` `owner` of the arrow out of that state. A verdict line or a past-bound state is said on its own node or link, never as the head; drawn by `agent-web/static/flow.js:225 railHeadLine` | 60 s poll over the snapshot and the feed | The stage where work piles up, its top cause and the move that drains it (P4). Running and waiting have no arrow owner, so their head names none |
-| "as of" age | How old are the snapshot figures? | `Rail.as_of` and `Rail.stale` from `hub-core/src/pipeline.rs:285 as_of_label` and `hub-core/src/flow.rs:119 snapshot_age`; drawn by `agent-web/static/flow.js:246 railAge` | 10 min snapshot | A dead `fleet-bench sample`. It says nothing about the feed or the queue, which have their own clocks |
+| Head line | Where does work stop or pile up now, why, and who owns the move out? | `Rail.head`, picked by `hub-core/src/flow.rs:941 worst`: a held link or stopped state (red), then a paused link (amber), then the pile, `hub-core/src/flow.rs:1126 pile_rank`: the most up-next items the last pass held on one cause against the largest 24h in-out gap of an in-flight state past its bound (a day's ordinary growth is no pile), worded "Bottleneck: on a PR, 24h in 20, out 2: land failed, checks: fast tier (19). Owner: agent-land." The owner is the `flow.json` `owner` of the arrow out of that state. A verdict line or a past-bound state is said on its own node or link, never as the head; drawn by `agent-web/static/flow.js:231 railHeadLine` | 60 s poll over the snapshot and the feed | The stage where work piles up, its top cause and the move that drains it (P4). Running and waiting have no arrow owner, so their head names none |
+| "as of" age | How old are the snapshot figures? | `Rail.as_of` and `Rail.stale` from `hub-core/src/pipeline.rs:285 as_of_label` and `hub-core/src/flow.rs:119 snapshot_age`; drawn by `agent-web/static/flow.js:252 railAge` | 10 min snapshot | A dead `fleet-bench sample`. It says nothing about the feed or the queue, which have their own clocks |
 | "human in loop" pill | Does a human gate every promote? | `Rail.human_in_loop` (`hub-core/src/flow.rs:371 Rail`), from the stage switch `hub-core/src/stage_switch.rs:17 HUMAN_IN_LOOP_STOP` | per request | That promote waits on the human |
 | Grafana link | Where is the trend? | `agent-web/src/tasks.rs:195 rail` | none | none; a link to the trend |
 
@@ -48,7 +48,7 @@ A node is a `flow.json` state with a `chip`: inbox, backlog, up next (`queued`),
 
 ### Links (arrows)
 
-A link is a `flow.json` arrow: intake, promote, dispatch, land. Built by `hub-core/src/flow.rs:1197 link`, drawn by `agent-web/static/flow.js:53 railLink`.
+A link is a `flow.json` arrow: intake, promote, dispatch, land. Built by `hub-core/src/flow.rs:1197 link`, drawn by `agent-web/static/flow.js:58 railLink`.
 
 | Element | Question (flow.json) | Field and writer | Refresh | Pain it shows |
 |---|---|---|---|---|
@@ -56,12 +56,12 @@ A link is a `flow.json` arrow: intake, promote, dispatch, land. Built by `hub-co
 | Promote pill and count | Do board rows pass admission and move to up next as fast as there is room? | count from the snapshot; hold from the `promote` agent-hold resource | 10 min, hold per request | Promote held or slow |
 | Dispatch pill and count | What starts an up-next item in a session, and what holds it back? | count from the snapshot; hold from the `dispatch` resource (`#dispatch/off`) | 10 min, hold per request | Only the switch. It read "on" while no pass on ctl-hel1 finished. P2 adds the holder's pass health |
 | Land pill and count | Do finished items merge and close, or stall on a red gate? | count from the snapshot; hold from the `land` resource | 10 min, hold per request | Land held. Not why PRs fail to land |
-| Hold and Release click | Can I stop this move? | `agent-web/static/flow.js:88 railClick` writes a 4 h hold (`agent-web/static/flow.js:61 RAIL_HOLD`) | on click | none; a control |
+| Hold and Release click | Can I stop this move? | `agent-web/static/flow.js:93 railClick` writes a 4 h hold (`agent-web/static/flow.js:66 RAIL_HOLD`) | on click | none; a control |
 | Tone | Is this move held or paused? | `hub-core/src/flow.rs:910 link_head`: "Bottleneck: X held." red, "Bottleneck: X paused." amber, the head over any pile | 60 s | A held or paused switch, nothing else |
 
 ### Verdict lines
 
-Read from the lease holder's MQTT topics (`summary_dispatch`, `runner_fleet_dispatch`, `watch_queue_starved`, `summary_shepherd`, the account room reason) in one Prometheus query, `hub-core/src/queue_verdict.rs:231 query`, and judged by `hub-core/src/queue_verdict.rs:487 from_series`. Placed on their node or link by `hub-core/src/flow.rs:1250 seat_said`, drawn by `agent-web/static/flow.js:221 saidRow`.
+Read from the lease holder's MQTT topics (`summary_dispatch`, `runner_fleet_dispatch`, `watch_queue_starved`, `summary_shepherd`, the account room reason) in one Prometheus query, `hub-core/src/queue_verdict.rs:231 query`, and judged by `hub-core/src/queue_verdict.rs:487 from_series`. Placed on their node or link by `hub-core/src/flow.rs:1250 seat_said`, drawn by `agent-web/static/flow.js:227 saidRow`.
 
 | Element | Question | Field and writer | Refresh | Pain it shows |
 |---|---|---|---|---|
@@ -74,15 +74,15 @@ Read from the lease holder's MQTT topics (`summary_dispatch`, `runner_fleet_disp
 
 ### Panels
 
-A panel opens under the rail when a node or link is picked, `agent-web/static/flow.js:177 railPanel`, with the snapshot's age on top (`agent-web/static/flow.js:197 railSnap`).
+A panel opens under the rail when a node or link is picked, `agent-web/static/flow.js:183 railPanel`, with the snapshot's age on top (`agent-web/static/flow.js:203 railSnap`).
 
 | Element | Question | Field and writer | Refresh | Pain it shows |
 |---|---|---|---|---|
 | Facts grid | What does this stage hold and why? | `hub-core/src/flow.rs:669 state_facts`, `hub-core/src/flow.rs:727 link_facts`, from the snapshot's `why` tallies (`fleet/src/bench/pipeline/steps.rs:58 pass_why`) | 10 min | Held and failed counts with their reasons, the clearest cause text on the page today |
 | Held at gates now, Gate waits 24h | Which gates hold work, and for how long? | Held at gates now: `hub-core/src/flow.rs:760 gate_lines` over the last ended pass's `held` (`hub-core/src/pass_health.rs:132 held`), each `pick_item` kind with its cause and count ("core-only 9, memory on razer-laptop 3"), written per item by `fleet-dispatch/lib/core.sh:203 pass_held` to `pass-held.tsv` and folded into the pass-steps line. Gate waits 24h: `fleet/src/bench/pipeline/gates.rs:80 gate_rows` over the chain log's `skipped` events | 30 s held, 10 min waits | Only on the dispatch link's panel; the same `held` gives the up-next node its top 3 sublines (`hub-core/src/flow.rs:116 CAUSE_SUBS`) |
 | Promote lines | Is promote keeping up? | `hub-core/src/flow.rs:805 promote_lines` | 10 min | Promote behind low water |
-| Moves grid | Where does work leave or loop back? | `hub-core/src/flow.rs:1159 seat_moves` over `flow.json`'s loops and exits; drawn by `agent-web/static/flow.js:145 railMoves` | 10 min | Rework and drops. The `capped` exit has no writer left (intake has no daily cap), so it counts 0: a removal candidate in `flow.json` |
-| Problems fold | What went wrong in 24h? | `hub-core/src/flow.rs:861 problems`, 5 shown (`agent-web/static/flow.js:135 railProblems`) | 10 min | Failures by item |
+| Moves grid | Where does work leave or loop back? | `hub-core/src/flow.rs:1159 seat_moves` over `flow.json`'s loops and exits; drawn by `agent-web/static/flow.js:150 railMoves` | 10 min | Rework and drops. The `capped` exit has no writer left (intake has no daily cap), so it counts 0: a removal candidate in `flow.json` |
+| Problems fold | What went wrong in 24h? | `hub-core/src/flow.rs:861 problems`, 5 shown (`agent-web/static/flow.js:140 railProblems`) | 10 min | Failures by item |
 | Stopped line | Is this runner stopped? | `hub-core/src/flow.rs:105 stop_text`, from `fleet-dispatch stopped --json` in the snapshot | 10 min | A runner stopped by hand |
 | Dispatch now (`#flow/controls`) | What did the last pass do, under which limits? | `hub-core/src/pass_health.rs:152 last` over the synced `pass-steps.jsonl` (host, run time, outcome and gate, starts, slowest step, stops in a row); limits from `headroom.json`; drawn by `agent-web/static/flow-dispatch.js:99 dispatchNow` | read while the panel is open; capacity cached 60 s | A pass the unit stopped before it ended, and on which host, on every machine |
 | Intake panel | What came in and what intake did with it, per hour? | `hub-core/src/intake_trace.rs:696 hours` via `agent-web/src/intake.rs:84 hours`; drawn by `agent-web/static/flow-intake.js:19 intakeHours` | 60 s cache | Intake refusing or not starting work |
