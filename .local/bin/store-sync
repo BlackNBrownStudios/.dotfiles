@@ -1404,7 +1404,7 @@ cmd_sync() {
   fi
 }
 
-scratch_open store-sync || SCRATCH=''   # no scratch dir: scratch_mktemp falls back to the system temp dir
+scratch_open store-sync || { echo "store-sync: no scratch dir in ${TMPDIR:-/tmp}, so nothing was synced" >&2; exit 1; }
 case "${1:-}" in
   join | fresh | merge-hold | merge-ask) v="cmd_${1//-/_}"; . "$(dirname "$(realpath "$0")")/../src/store-sync/$1.sh"; shift; "$v" "$@" ;;   # verbs kept in their own file
   merge-derived) shift; cmd_merge_derived "$@" ;;
