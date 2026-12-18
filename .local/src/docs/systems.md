@@ -65,7 +65,7 @@ A row's `Applies` narrows it inside its system: a `ui` row for `game` only skips
 | ui | game, app | Player-facing text comes from one table, ready to localise | not yet | Strings spread through code cannot be translated or proofread |
 | input | game | Every action works on keyboard and mouse and on a gamepad | human | Players use whichever they have |
 | input | game | Bindings can be changed in settings and are kept | not yet | Fixed bindings shut out players with other layouts or needs |
-| netcode | game | The dedicated server image is named in the build profile | `repo_text "scripts/build/games/$(basename "$ROOT" \| tr '[:upper:]' '[:lower:]').json" \| jq -e '.image'` | Hosting on a player's machine does not scale past friends |
+| netcode | game | The dedicated server image is named in the build profile | `repo_text "config/games/$(basename "$ROOT" \| tr '[:upper:]' '[:lower:]').json" \| jq -e '.image'` | Hosting on a player's machine does not scale past friends |
 | netcode | game | Plays at 150 ms latency and 2% loss without visible rubber-banding | human | Real players are not on a LAN |
 | save | game | Saved data carries a version, and an old save loads after an update | not yet | An update that wipes progress loses the player |
 | save | game | A crash mid-save never corrupts the save | not yet | A corrupt save loses more than the session did |
