@@ -275,6 +275,8 @@ row() { jq -c --arg k "$1" --arg key "$2" '.rows[] | select(.kind==$k and .key==
   chmod 700 "$CLAUDE_RECALL_CACHE"
   assert_failure 1
   run cat "$state"
-  assert_output --partial FAILED
+  assert_output FAILED
+  run tail -n 1 "$AGENTCTL_STATE_DIR/recall-warm/activity.log"
+  assert_output --partial 'outcome=FAILED'
   assert_output --partial 'cache not written'
 }
