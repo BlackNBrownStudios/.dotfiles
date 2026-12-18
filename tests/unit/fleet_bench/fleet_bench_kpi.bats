@@ -731,13 +731,16 @@ churn_fixture() {
     ev added c1 "$(day 10)" s1 '{"origin": "plan"}'
     ev added c2 "$(day 10)" s1 '{"origin": "plan"}'
     ev done c1 "$(day 10)" s1 '{}'
+    # an item session's outbox line that inbox-triage files is that session's follow-up, never triage's (ar-10530)
+    ev added "" "$(day 1)" ar-7 '{"from": "outbox", "to": "", "lane": "", "session_id": "aaaa-0", "key": "fix x one", "text": "#agent #p:agent-runtime #from/ar-7 fix(x): one"}'
+    ev filed a5 "$(day 1)" inbox-triage '{"from": "outbox", "to": "agent-runtime", "text": "#agent #p:agent-runtime #from/ar-7 fix(x): one"}'
   } > "$BENCH_INGEST"
   { for n in 1 1 1 1 2 2 10 0 0 0 0 0; do day $n; done; } > "$SANDBOX/merges"
   run "$SUBJECT" kpi --json
   assert_success
-  # 7d is days 1 to 7: filed a1 a2 a3 a4 b1 (a1's re-file and today's x1 do not count), closed a1 a2, merges 6, one reopen, one follow-up (a2)
+  # 7d is days 1 to 7: filed a1 a2 a3 a4 b1 a5 (a1's re-file and today's x1 do not count), closed a1 a2, merges 6, one reopen, two follow-ups (a2, and a5 by its outbox line's session)
   run jq -c '[.churn_filed_per_closed, .churn_merges_per_day, .churn_reopens_per_day, .churn_followups_per_pr] | map(.["7d"])' <<<"$output"
-  assert_output '[2.5,0.857,0.143,0.167]'
+  assert_output '[3,0.857,0.143,0.333]'
   # the record began on day 10, so 28d has no month to read: null, never the 10-day mean again (ar-10435)
   run "$SUBJECT" kpi --json
   run jq -c '[.churn_filed_per_closed, .churn_merges_per_day, .churn_reopens_per_day, .churn_followups_per_pr] | map(.["28d"])' <<<"$output"
@@ -746,15 +749,15 @@ churn_fixture() {
   echo churn_filed_per_closed_max=1 >> "$KPI_THRESHOLDS"
   run "$SUBJECT" kpi --check '^churn_'
   assert_failure 1
-  assert_output 'churn_filed_per_closed 2.5 (max 1)'
+  assert_output 'churn_filed_per_closed 3 (max 1)'
   # the trend carries the columns, dated like the other rows
   run "$SUBJECT" kpi --trend 2 --json
   run jq -sc 'map(.churn_filed_per_closed)' <<<"$output"
-  assert_output '[null,2.5]'
+  assert_output '[null,3]'
   # a merge log that cannot be read leaves the merge rows null and the rest as they were (negative control)
   BENCH_CHURN_MERGES_CMD=false run "$SUBJECT" kpi --json
   run jq -c '[.churn_merges_per_day["7d"], .churn_followups_per_pr["7d"], .churn_filed_per_closed["7d"]]' <<<"$output"
-  assert_output '[null,null,2.5]'
+  assert_output '[null,null,3]'
   # no chain event log reads none, never 0
   BENCH_INGEST="$SANDBOX/none" run "$SUBJECT" kpi --json
   run jq -c '.churn_filed_per_closed["7d"]' <<<"$output"
