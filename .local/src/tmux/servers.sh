@@ -165,8 +165,8 @@ cmd_ensure() {
       # renames windows to the git branch, and while that hook renamed the ACTIVE window
       # rather than its own, a just-selected declared window became `main` and the next
       # ensure built a second one. The name is the fallback for windows made before the tag.
-      if tmux -L "$srv" list-windows -t "=$sess" -F '#{?@tmx_window,#{@tmx_window},#{window_name}}' 2>/dev/null |
-          grep -qxF -- "$win"; then
+      if grep -qxF -- "$win" <<<"$(tmux -L "$srv" list-windows -t "=$sess" \
+          -F '#{?@tmx_window,#{@tmx_window},#{window_name}}' 2>/dev/null)"; then
         kept=$((kept + 1)); continue
       fi
       [ "$ondemand" = 1 ] && [ "$name" != "$want" ] && { deferred=$((deferred + 1)); continue; }
@@ -417,7 +417,7 @@ cmd_back() {
     tmux display-message "tmx: no last place"
     return 0
   fi
-  tmux -L "$srv" list-windows -t "=$sess" -F '#{window_id}' 2>/dev/null | grep -qxF -- "$win" || win=""
+  grep -qxF -- "$win" <<<"$(tmux -L "$srv" list-windows -t "=$sess" -F '#{window_id}' 2>/dev/null)" || win=""
   _enter "$srv" "$sess${win:+:$win}"
 }
 
@@ -1167,7 +1167,7 @@ cmd_pick() {
   # A kill or a closed popup skips the rm below; exec (the hop) skips this trap, so that rm stays.
   trap "rm -rf $(printf '%q' "$dir")" EXIT; trap 'exit 143' TERM HUP INT
   _all_rows > "$dir/rows"
-  [ -s "$dir/rows" ] || { rm -rf "$dir"; die "no tmux servers are running"; }
+  [ -s "$dir/rows" ] || die "no tmux servers are running"
   : > "$dir/open"
   q="$(printf '%q' "$SELF")"
   export TMX_PICK_DIR="$dir"

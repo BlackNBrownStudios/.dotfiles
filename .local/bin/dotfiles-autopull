@@ -169,7 +169,7 @@ attach_missing() {
 attach_manager() {
   local why stale
   command -v systemctl >/dev/null 2>&1 || return 0
-  if printf '%s\n' "$1" | grep -qE '^  linked +~/\.config/(systemd/user|environment\.d)/'; then
+  if grep -qE '^  linked +~/\.config/(systemd/user|environment\.d)/' <<<"$1"; then
     why="linked a user unit or environment.d file"
   else
     stale=$(stale_units)
@@ -485,7 +485,7 @@ attach_runners() {
   local conf cmd script
   for conf in "$AGENTCTL_CONF_DIR"/*.conf; do
     [ -f "$conf" ] || continue
-    sed -n 's/^KIND=//p' "$conf" | tail -n 1 | grep -qE '^["'\'']?persistent["'\'']?([[:space:]]|$)' || continue
+    grep -qE '^["'\'']?persistent["'\'']?([[:space:]]|$)' <<<"$(sed -n 's/^KIND=//p' "$conf" | tail -n 1)" || continue
     cmd=$(sed -n 's/^COMMAND=//p' "$conf" | tail -n 1)
     # The first word before $HOME is expanded, so a $HOME with a space in it stays one path.
     cmd=${cmd#[\"\']}
@@ -652,11 +652,12 @@ unbare() {
 # skips the build of <rev>: attach_rust builds HEAD after a refusal, and building both heads in the
 # one build tree would rebuild every crate the move touches twice a pass, from the shared budget.
 in_the_way() {
-  local moved
+  local moved both
   moved=$(git -C "$1" diff --name-only HEAD "$2" 2>/dev/null | sort -u)
   [ -n "$moved" ] || return 1
-  { git -C "$1" diff --name-only HEAD; git -C "$1" ls-files --others --exclude-standard; } 2>/dev/null |
-    sort -u | comm -12 - <(printf '%s\n' "$moved") | grep -q .
+  both=$({ git -C "$1" diff --name-only HEAD; git -C "$1" ls-files --others --exclude-standard; } 2>/dev/null |
+    sort -u | comm -12 - <(printf '%s\n' "$moved"))
+  [ -n "$both" ]
 }
 
 # pull <checkout> -> one line on stdout saying what happened, after build_at's and install_built's

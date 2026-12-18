@@ -18,7 +18,7 @@ log() { printf '\033[1;34m[freerdp-avd-build]\033[0m %s\n' "$*"; }
 
 # Already a webview build? Nothing to do.
 if command -v sdl-freerdp3 >/dev/null 2>&1 \
-   && sdl-freerdp3 /buildconfig 2>/dev/null | grep -q 'WITH_WEBVIEW=ON'; then
+   && grep -q 'WITH_WEBVIEW=ON' <<<"$(sdl-freerdp3 /buildconfig 2>/dev/null)"; then
     log "freerdp already built WITH_WEBVIEW=ON - nothing to do."
     exit 0
 fi

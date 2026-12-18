@@ -617,7 +617,7 @@ while IFS=$'\037' read -r name lab type; do
   [ -n "$profiles" ] || continue
   # A work project this machine does not list has its profile hidden too; its own machine checks it.
   grep -qxF -- "$name" <<<"$LISTED" || continue
-  if ! printf '%s\n' "$profiles" | grep -qxF -- "$lab"; then
+  if ! grep -qxF -- "$lab" <<<"$profiles"; then
     fail "trackers.$name has lab \"$lab\", which is not a notes profile ($(printf '%s' "$profiles" | tr '\n' ' '))"
     bad=$((bad + 1))
     continue

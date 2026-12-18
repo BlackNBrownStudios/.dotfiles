@@ -102,14 +102,14 @@ Every `.local/src/*/lib/*.sh` has one verdict here and an owner (ar-8548). The r
 
 | Tool | Libs | Verdict | Carried by | System |
 | --- | --- | --- | --- | --- |
-| `agent-queue` | `add.sh` | Rust, `fleet` crate `src/queue/` | ar-10136 (P88), ar-10137 (P89), then ar-8627 (P85) | dispatch |
-| `agent-queue` | `holds.sh` | Rust, `src/queue/` | ar-10136 (P88) for the helpers add reads, ar-8029 (P9) the rest | dispatch |
+| `agent-queue` | `add.sh` | Rust, `fleet` crate `src/queue/` (its steps are `addrun.rs`) | ar-8627 (P85) | dispatch |
+| `agent-queue` | `holds.sh` | Rust, `src/queue/` | ar-8029 (P9) | dispatch |
 | `agent-queue` | `plan.sh`, `row-parent.sh` | Rust, `src/queue/` | ar-8027 (P7) | dispatch |
 | `agent-queue` | `set.sh`, `settle.sh` | Rust, `src/queue/` | ar-8028 (P8) | dispatch |
 | `agent-queue` | `move.sh` | Rust, `src/queue/` | ar-8806 (P42) | dispatch |
 | `agent-queue` | `core.sh`, `list.sh`, `flow.sh` | Rust, `src/queue/` | ar-8029 (P9) | dispatch |
 | `agent-queue` | `glue.sh` | Bash, run by the Rust hold evaluator as a program: the rbw listing. Its forge read moves onto agent-core's `forge` client | ar-8029 (P9) | dispatch |
-| `agent-land` | `core.sh`, `forge.sh`, `gates.sh`, `outage.sh` | Rust, `fleet` crate, new `src/land/`; forge calls through agent-core `forge` | ar-8090 (P16) | dispatch |
+| `agent-land` | `core.sh`, `forge.sh`, `gates.sh`, `outage.sh`, `redmain.sh` | Rust, `fleet` crate, new `src/land/`; forge calls through agent-core `forge` | ar-8090 (P16) | dispatch |
 | `agent-land` | `checks.sh`, `item.sh` | Rust, `src/land/` | ar-8091 (P17) | dispatch |
 | `agent-land` | `overlay.sh` | Bash: git glue for the private overlay (fetch, worktree, push), run as a program once the entry goes | ar-8091 (P17) | dispatch |
 | `claude-acct` | `usage.sh`, `report.sh` | Rust, `src/acct/`; the usage probe and the Prometheus and gateway reads run curl as a program, as `src/acct/route.rs` does | outbox P90 | dispatch |
