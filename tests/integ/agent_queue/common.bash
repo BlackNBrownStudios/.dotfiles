@@ -166,7 +166,7 @@ printf ' caller=[%s] locks=[%s] fds=[' "$(tr '\0' ' ' < "/proc/$1/cmdline" | cut
 for fd in /proc/[0-9]*/fd/*; do
   [ "$(stat -L -c %i "$fd" 2>/dev/null)" = "$ino" ] || continue
   p=${fd#/proc/}; p=${p%%/*}
-  printf ' %s:%s' "$p" "$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | cut -c1-120)"
+  printf ' %s:%s' "$p" "$(tr '\0' ' ' 2>/dev/null < "/proc/$p/cmdline" | cut -c1-120)"
 done
 printf ']'
 EOS

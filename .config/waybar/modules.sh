@@ -45,7 +45,7 @@ if [[ "${1:-}" == "gate" ]]; then
     if [[ -z "${WAYBAR_PIN:-}" && -r "$PIN_SHOWN" ]]; then
         { read -r pid; mapfile -t shown; } < "$PIN_SHOWN"
         comm=""
-        [[ "$pid" =~ ^[0-9]+$ ]] && read -r comm < "/proc/$pid/comm" 2>/dev/null
+        [[ "$pid" =~ ^[0-9]+$ ]] && read -r comm 2>/dev/null < "/proc/$pid/comm"
         if [[ "$comm" == waybar ]]; then
             for id in "${shown[@]}"; do [[ "$id" == "$mod" ]] && exit 0; done
         fi
