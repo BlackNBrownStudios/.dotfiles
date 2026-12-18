@@ -562,15 +562,27 @@ settle_rewait() {
     if [ -n "$taker" ]; then echo "re-gated ${chain[i]} onto $taker, which took over the PR of failed $slug"
     else echo "released ${chain[i]} from failed $slug"; fi
   done
-  for i in "${!files[@]}"; do [ -z "$(fm_get "${files[i]}" dead_ask)" ] || header_del "${files[i]}" dead_ask || rc=1; done
+  settle_unstamp || rc=1
   return "$rc"
 }
 
-# settle_validates -- every item in the caller's chain is a validate item (tag validate). The caller holds the lock
-# and has settled the chain (settle_chain).
+# settle_unstamp -- every item in the caller's chain loses its dead_ask:, so the next settle-after asks afresh. The
+# caller holds the lock and has settled the chain (settle_chain); returns 1 when a write did not take.
+settle_unstamp() {
+  local g rc=0
+  for g in "${files[@]}"; do [ -z "$(fm_get "$g" dead_ask)" ] || header_del "$g" dead_ask || rc=1; done
+  return "$rc"
+}
+
+# settle_validates -- the failed item ($SF) left no PR, and every item in the caller's chain is a validate item (tag
+# validate) that is not the human's work, so a drop needs no ask: a PR it left may still land and want its review,
+# and cancel_guard refuses to drop the human's work with no ask. The caller holds the lock and has settled the chain.
 settle_validates() {
   local g
-  for g in "${files[@]}"; do [[ " $(fm_get "$g" tags) " == *" validate "* ]] || return 1; done
+  [ -z "$(fm_get "$SF" pr)$(fm_get "$SF" open_pr)" ] || return 1
+  for g in "${files[@]}"; do
+    [[ " $(fm_get "$g" tags) " == *" validate "* ]] && ! human_work "$(fm_get "$g" from)" "$(fm_get "$g" tags)" || return 1
+  done
 }
 
 # settle_validates_drop <slug> -- drop the validate chain after the failed <slug> with no ask: a validate item reviews
@@ -633,7 +645,8 @@ settle_tries() {
 # settle_ask <slug> <why> <row> <rowless> <end> -- file the chain's one ask: return (every item after it has a
 # row) or release, and drop. Its resume runs settle-after with the ask id; settle_stamp marks the items. There is no
 # keep: an item kept behind a failed one waited until someone queued that one again, which nobody did, and the judge
-# answered keep because it was recommended (ar-10081).
+# answered keep because it was recommended (ar-10081). Drop is recommended over release: a released item starts
+# without the failed one's work, which a later plan phase builds on.
 settle_ask() {
   local slug=$1 why=$2 row=$3 rowless=$4 end=$5 SF title note list n opts rec ctx q aid
   local -a chain=() files=()
@@ -650,8 +663,8 @@ settle_ask() {
     opts="return=send $list back to their board rows, $wait, to be judged and started again"
     rec=return
   else
-    opts="release=stop waiting on $slug, so $list start once nothing else holds them"
-    rec=release
+    opts="release=stop waiting on $slug and start $list without its work: only when they do not need what $slug was to build"
+    rec=drop
   fi
   opts+="|drop=drop $list from the queue and close their board rows undelivered"
   ctx="A queue item is one task an agent session works; a board row is that task's line on the board, which dispatch turns into an item. $slug (${title:0:120}) closed failed${end:+ (end $end)}${note:+: ${note:0:200}}. The $n queued items after it ($list) start only once it lands, so as they are they never start. They were not sent back on their own because $why."
@@ -696,8 +709,9 @@ settle_stamp() {
 
 # settle_answer <slug> <ask id> -- act on the answered ask of the chain after the failed <slug>: return sends
 # the items back to their rows, drop closes them and their rows (cancel_guard reads the ask), release takes the
-# failed slug out of their after: (settle_rewait). keep, the option asks offered before ar-10081, reads as release:
-# kept, they waited for good. An answer that picks no option is said, and leaves them.
+# failed slug out of their after: (settle_rewait). keep, the option asks offered before ar-10081, which left them
+# waiting for good, takes their dead_ask: off so the next settle-after asks again with these options. An answer that
+# picks no option is said, and leaves them.
 settle_answer() {
   local slug=$1 aid=$2 pick ans SF
   local -a chain=() files=()
@@ -706,7 +720,7 @@ settle_answer() {
   case "$pick" in
     release | keep)
       ( lock; settle_chain "$slug" || { unlock; exit 0; }
-        settle_rewait "$slug" ""; rc=$?; unlock; exit "$rc" ) ;;
+        if [ "$pick" = keep ]; then settle_unstamp; else settle_rewait "$slug" ""; fi; rc=$?; unlock; exit "$rc" ) ;;
     return | drop)
       ( lock; settle_chain "$slug" || { unlock; exit 0; }
         return_chain "$slug" "$slug failed" "$aid" "$([ "$pick" = return ] || echo 1)" "$slug" "$(settle_cause "$slug" "$(fm_get "$SF" end_reason)")" ) ;;

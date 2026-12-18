@@ -508,15 +508,17 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
 
 # 2026-12-07..18: validate-land-train-3788 and three more, and a port phase, waited for good on items that closed failed.
 # Their chains had no rows, so the ask recommended keep ("they start only if X is queued again"), the judge answered
-# keep in 13 s, and nobody queued X again (ar-10081). Release replaces keep; a validate chain closes with no ask.
-@test "a rowless chain after a failed item asks release or drop, and release or a legacy keep lets the items start (ar-10081)" {
+# keep in 13 s, and nobody queued X again (ar-10081). Release replaces keep, drop is recommended, and a validate
+# chain on a failed item that left no PR closes with no ask.
+@test "a rowless chain after a failed item asks release or drop, recommends drop, and a legacy keep asks again (ar-10081)" {
   settle_fd 2
   "$AQ" add --project game --from shepherd --slug ra "a"
   legacy rb "after: ra" --project game --from shepherd "b"
   "$AQ" set ra row=game:gm-1
   "$AQ" move ra done --status failed >/dev/null
   a="$(asks)"; id="$(basename "$a" .md)"
-  grep -q "^recommend: release" "$a"
+  grep -q "^recommend: drop" "$a"
+  grep -q "^options: .*release" "$a"
   run grep -c "keep" "$a"
   assert_output 0
   [ "$(field "$(item queued rb)" dead_ask)" = "$id" ]
@@ -528,7 +530,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   [ -z "$(field "$(item queued rb)" dead_ask)" ]
   run bash -c "'$AQ' show rb --json | jq -r '.hold // \"\"'"
   assert_output ""
-  # An ask filed before ar-10081 and answered keep releases the same way, keeping any other wait.
+  # An ask filed before ar-10081 and answered keep leaves the waits and takes the stamp off, so the next settle asks again.
   "$AQ" add --project game --from shepherd --slug ka "a"
   "$AQ" add --project game --from shepherd --slug ko "other"
   legacy kb "after: ka ko" --project game --from shepherd "b"
@@ -538,7 +540,13 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   grep -q "^answer: keep" "$k" || printf 'answer: keep\n' >> "$k"
   run "$AQ" settle-after ka "$kid"
   assert_success
-  [ "$(field "$(item queued kb)" after)" = ko ]
+  [ "$(field "$(item queued kb)" after)" = "ka ko" ]
+  [ -z "$(field "$(item queued kb)" dead_ask)" ]
+  n="$(asks | wc -l)"
+  run "$AQ" settle-after ka
+  assert_success
+  [ "$(asks | wc -l)" = $((n + 1)) ]
+  [ -n "$(field "$(item queued kb)" dead_ask)" ]
   # NEGATIVE CONTROL: an answer that picks no option leaves the item waiting.
   "$AQ" add --project game --from shepherd --slug xa "a"
   legacy xb "after: xa" --project game --from shepherd "b"
@@ -561,13 +569,21 @@ tags: validate" --project game --from shepherd "validate a"
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-vb.md 2>/dev/null)" ]
   [ -n "$(done_item vb)" ]
   grep -q "nothing left to validate" "$(done_item vb)"
+  # NEGATIVE CONTROL: a failed item that left a PR, whose review may still be wanted, asks.
+  "$AQ" add --project game --from shepherd --slug pa "a"
+  legacy pb "after: pa
+tags: validate" --project game --from shepherd "validate a"
+  "$AQ" set pa pr=o/game#8
+  "$AQ" move pa done --status failed >/dev/null
+  [ "$(asks | wc -l)" = 1 ]
+  [ -n "$(item queued pb)" ]
   # NEGATIVE CONTROL: a chain with one item that is no validate item still asks.
   "$AQ" add --project game --from shepherd --slug wa "a"
   legacy wb "after: wa
 tags: validate" --project game --from shepherd "validate a"
   legacy wc "after: wb" --project game --from shepherd "c"
   "$AQ" move wa done --status failed >/dev/null
-  [ "$(asks | wc -l)" = 1 ]
+  [ "$(asks | wc -l)" = 2 ]
   [ -n "$(item queued wb)" ]
 }
 
