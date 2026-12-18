@@ -32,12 +32,18 @@ fn desk_turn(hold: &str) -> bool {
     !gate.is_empty() && (rest.starts_with("(behind ") || rest.starts_with("(desk:auth waits"))
 }
 
-/// `held`: each queued item whose `hold` names a pending gate, which belongs on its board row.
+/// `held`: each queued item whose `hold` names a pending gate, which belongs on its board row. A job
+/// item is not one: its command is its record, which no row can carry, so it waits queued on its
+/// gate (agent-queue add admits it held; agent-land's timed After deploy: steps are jobs).
 pub fn gate_held(items: &[Value]) -> R<Option<String>> {
     let mut hits = Vec::new();
     for it in items {
         let hold = text(it, "hold")?;
-        if text(it, "state")? == "queued" && !hold.is_empty() && !desk_turn(hold) {
+        if text(it, "state")? == "queued"
+            && !hold.is_empty()
+            && !desk_turn(hold)
+            && text(it, "mode")? != "job"
+        {
             hits.push(format!("{} ({hold})", text(it, "slug")?));
         }
     }
@@ -104,13 +110,14 @@ mod tests {
     }
 
     #[test]
-    fn held_names_a_pending_gate_and_passes_a_desk_turn() {
+    fn held_names_a_pending_gate_and_passes_a_desk_turn_and_a_job() {
         let it = items(&[
             r#"{"slug":"f","state":"queued","hold":"after up"}"#,
             r#"{"slug":"d","state":"queued","hold":"hold:pr (behind x)"}"#,
             r#"{"slug":"a","state":"queued","hold":"hold:pr (desk:auth waits on y)"}"#,
             r#"{"slug":"r","state":"running","hold":"after up"}"#,
             r#"{"slug":"c","state":"queued"}"#,
+            r#"{"slug":"j","state":"queued","mode":"job","hold":"at:2099-01-01T00:00"}"#,
         ]);
         assert_eq!(
             gate_held(&it).unwrap().as_deref(),

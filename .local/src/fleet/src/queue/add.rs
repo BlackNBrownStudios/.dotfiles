@@ -741,6 +741,11 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         ("--land", flag(caller.land())),
         ("--pull", flag(caller.pull())),
         ("--pull-ok", flag(x.pull_ok)),
+        // Dispatch's own adds and a plan's phases may wait in queued/ (addsteps::Admit queue_holds).
+        (
+            "--queue-holds",
+            flag(caller.kind == "dispatch" || !phase.plan.is_empty()),
+        ),
         ("--caller-item", caller.item.clone()),
         ("--me", env("AGENT_QUEUE_ITEM").unwrap_or_default()),
         ("--plan", phase.plan.clone()),
