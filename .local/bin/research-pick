@@ -142,7 +142,7 @@ roster_cause() { local c=${1//[^A-Za-z0-9._@-]/_}; printf 'roster:%s\n' "${c//--
 # is open (whatever the board or cleanup made of its title), 4 sent to the outbox, else failed.
 add() {
   if [ "$DRY" = 1 ]; then printf 'would file [%s] %s\n' "$1" "$2"; return 0; fi
-  notes ptask "$1" --agent add "$2" --origin research-pick --cause "$3" >/dev/null 2>&1
+  notes ptask "$1" --owner agent add "$2" --origin research-pick --cause "$3" >/dev/null 2>&1
 }
 
 # uncovered: project-map projects on disk that no facet's repo lies in or under and the roster
@@ -213,7 +213,7 @@ cmd_run() {
   gap="$(uncovered)" || { say "coverage: the roster or the project map is unread, nothing filed or retired"; return 0; }
   while IFS=$'\t' read -r name _; do [ -n "$name" ] && keep+=("$(roster_cause "$name")"); done <<<"$gap"
   local dry=(); [ "$DRY" != 1 ] || dry=(--dry-run)
-  notes ptask agent-runtime --agent retire --origin research-pick --within roster: --keep "${keep[@]}" "${dry[@]}" >/dev/null ||
+  notes ptask agent-runtime --owner agent retire --origin research-pick --within roster: --keep "${keep[@]}" "${dry[@]}" >/dev/null ||
     say "coverage: the roster rows of covered projects were not all retired"
   [ -n "$gap" ] || return 0
   IFS=$'\t' read -r name path <<<"${gap%%$'\n'*}"

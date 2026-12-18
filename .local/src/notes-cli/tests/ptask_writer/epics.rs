@@ -33,11 +33,11 @@ fn list_is_tasks_and_epics_lists_the_epics() {
         ["dm-1", "dm-2"],
         "every open epic, whichever release it aims at"
     );
-    let agent = h.run(&["ptask", "demo", "--agent", "epics"]);
+    let agent = h.run(&["ptask", "demo", "--owner", "agent", "epics"]);
     assert!(
         !agent.status.success()
             && String::from_utf8_lossy(&agent.stderr).contains("human sheet only"),
-        "the agent board holds no epic, so --agent epics is refused, not the human's printed"
+        "the agent board holds no epic, so --owner agent epics is refused, not the human's printed"
     );
 }
 
@@ -86,7 +86,8 @@ fn edit_and_move_never_make_an_epic() {
     let o = h.run(&[
         "ptask",
         "demo",
-        "--agent",
+        "--owner",
+        "agent",
         "move",
         "hand-written",
         "--project",

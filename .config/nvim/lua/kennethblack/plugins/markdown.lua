@@ -811,7 +811,7 @@ return {
       -- closed release cannot take work), later MINTS the next patch past the end of the
       -- roadmap. The rungs are the releases open rows are aimed at. Mirrors
       -- project_sweep::step_version. A board has no `Version:` line; a step there goes through
-      -- `notes ptask --agent promote|demote`, which reads the human sheet's.
+      -- `notes ptask --owner agent promote|demote`, which reads the human sheet's.
       local function cycle_version(line1, line2, dir)
         local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
         local cur = sheet_version(lines)

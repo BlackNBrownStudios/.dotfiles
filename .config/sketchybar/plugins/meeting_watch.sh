@@ -43,7 +43,7 @@ NOW="$(date +%s)"
 
 read_meeting() {                          # → sets S, E, RSVP, TITLE (S/E empty if none)
   S=""; E=""; RSVP=""; TITLE=""
-  [ -r "$CAL_FILE" ] && read -r S E RSVP TITLE < "$CAL_FILE" 2>/dev/null
+  [ -r "$CAL_FILE" ] && read -r S E RSVP TITLE 2>/dev/null < "$CAL_FILE"
   case "$S" in ''|*[!0-9]*) S=""; E="" ;; esac
 }
 

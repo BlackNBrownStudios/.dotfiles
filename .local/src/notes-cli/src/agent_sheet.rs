@@ -45,6 +45,14 @@ pub(crate) enum Lane {
 }
 
 impl Lane {
+    /// The words a printed `notes ptask` command needs for this lane: none for the human's, the default.
+    pub(crate) fn flag(self) -> &'static str {
+        match self {
+            Lane::Agent => " --owner agent",
+            Lane::Human => "",
+        }
+    }
+
     /// The directory whose task sheet this lane reads and writes.
     ///
     /// One parser, two paths: `project_tasks::task_sheet` resolves any dir carrying a
@@ -77,7 +85,7 @@ impl Lane {
         }
     }
 
-    /// `human` or `agent`, the word `--lane` takes and the chain event log writes.
+    /// `human` or `agent`, the word `--owner` takes and the chain event log writes.
     pub(crate) fn name(self) -> &'static str {
         match self {
             Lane::Human => "human",
@@ -203,7 +211,11 @@ pub(crate) fn with_owner(text: &str, who: Option<Lane>) -> Result<String> {
         return Ok(text.to_string());
     };
     match owner_words(text).first() {
-        None => Ok(md::add_tag(text, &who.owner_tag())),
+        // the row's own line takes the tag: a multi-line text's rest are its details
+        None => Ok(match text.split_once('\n') {
+            Some((row, rest)) => format!("{}\n{rest}", md::add_tag(row, &who.owner_tag())),
+            None => md::add_tag(text, &who.owner_tag()),
+        }),
         Some(w) if Lane::parse(w) == Some(who) => Ok(text.to_string()),
         Some(w) => anyhow::bail!(
             "the text says #{OWNER}{w} and --owner says {}: give one owner, so nothing was added",
@@ -746,7 +758,7 @@ fn vault_rel(vault: &Path, file: &Path) -> String {
 /// One project's agent sheet, created if absent, with the home link `ensure_all` would give
 /// it; a [`one_sheet`] project's own sheet.
 ///
-/// The on-demand path for `ptask --agent`, and it goes through `ensure` rather than
+/// The on-demand path for `ptask --owner agent`, and it goes through `ensure` rather than
 /// `project_tasks::ensure_task_sheet`: that one scaffolds a bare sheet with no link home.
 pub fn ensure_for(p: &crate::config::Profile, dir: &Path, project: &str) -> Result<PathBuf> {
     if one_sheet(dir) {
@@ -810,7 +822,7 @@ mod tests {
         let p = Path::new("/v/projects/current/demo");
         assert_eq!(Lane::Human.dir(p), p);
         assert_eq!(Lane::Agent.dir(p), p.join("agent"));
-        // The agent sheet sits where `sheet_path` puts it, so the board and `ptask --agent`
+        // The agent sheet sits where `sheet_path` puts it, so the board and `ptask --owner agent`
         // cannot disagree about which file the lane is.
         assert_eq!(Lane::Agent.dir(p).join("README.md"), sheet_path(p));
     }

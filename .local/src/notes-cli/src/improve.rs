@@ -6,7 +6,7 @@
 //!
 //! `ideas.md` is the person's own file: this writer targets `improvements.md` only
 //! ([`IMPROVEMENTS`]) and refuses any other name ([`append`]), so no agent path can write it.
-//! Promoting a line to work stays `notes ptask <project> --agent add`, which leaves the line in
+//! Promoting a line to work stays `notes ptask <project> --owner agent add`, which leaves the line in
 //! place; `--close "<text>" --proof <ref>` ([`close`]) is the one way a line leaves the file.
 
 use crate::admission;

@@ -36,7 +36,7 @@ E
   printf '#!/usr/bin/env bash\ncat "$BATS_TEST_TMPDIR/listed"\n' > "$LADDER_SCOUT_MODEL_LANE"
   cat > "$LADDER_SCOUT_NOTES" <<'E'
 #!/usr/bin/env bash
-[[ "$*" != *" --agent retire "* ]] || { printf '%s\n' "$*" >> "$BATS_TEST_TMPDIR/retire.log"; exit "${FAKE_RETIRE_RC:-0}"; }
+[[ "$*" != *" --owner agent retire "* ]] || { printf '%s\n' "$*" >> "$BATS_TEST_TMPDIR/retire.log"; exit "${FAKE_RETIRE_RC:-0}"; }
 printf '%s\n' "$*" >> "$BATS_TEST_TMPDIR/notes.log"
 [[ "$1" == improve ]] && exit "${FAKE_IMPROVE_RC:-0}"
 [[ -z "${FAKE_OPEN:-}" || "$*" != *" --cause $FAKE_OPEN" ]] || exit 3   # that cause's row is open
@@ -69,7 +69,7 @@ E
   assert_output --partial "free-gpt-oss (gpt-oss-120b): missing a models entry in harnesses.json, a line in canary-lanes, a lanes.yaml trainee candidate"
   [ "$(wc -l < "$BATS_TEST_TMPDIR/notes.log")" = 1 ]
   run cat "$BATS_TEST_TMPDIR/notes.log"
-  assert_output --partial "ptask agent-runtime --agent add"
+  assert_output --partial "ptask agent-runtime --owner agent add"
   assert_output --partial "onboard nim gpt-oss-120b as a trainee candidate"
   assert_output --partial "Key: ladder-scout:nim:free-gpt-oss (gpt-oss-120b)"
 }
@@ -309,14 +309,14 @@ PAUSE_ERR="agent-runtime is paused for intake (#intake/paused on its project pag
   run "$SCOUT"
   assert_success
   run cat "$BATS_TEST_TMPDIR/retire.log"
-  assert_output "ptask agent-runtime --agent retire --origin ladder-scout --within ladder-scout:nim: --keep ladder-scout:nim:free-gpt-oss=20=28gpt-oss-120b=29"
+  assert_output "ptask agent-runtime --owner agent retire --origin ladder-scout --within ladder-scout:nim: --keep ladder-scout:nim:free-gpt-oss=20=28gpt-oss-120b=29"
   # the gap is gone: the same read keeps no cause, so its row closes
   sed -i '/gpt-oss/d' "$BATS_TEST_TMPDIR/catalog.nim"
   : > "$BATS_TEST_TMPDIR/retire.log"
   run "$SCOUT"
   assert_success
   run cat "$BATS_TEST_TMPDIR/retire.log"
-  assert_output "ptask agent-runtime --agent retire --origin ladder-scout --within ladder-scout:nim: --keep"
+  assert_output "ptask agent-runtime --owner agent retire --origin ladder-scout --within ladder-scout:nim: --keep"
   # negative control: an unread catalog retires nothing, and a refused retire fails the pass
   : > "$BATS_TEST_TMPDIR/retire.log"
   mv "$BATS_TEST_TMPDIR/catalog.nim" "$BATS_TEST_TMPDIR/catalog.off"

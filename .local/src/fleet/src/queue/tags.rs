@@ -6,6 +6,11 @@
 use super::asks;
 use super::glob::matches as glob;
 
+/// requested: the tags of a row the human asked for (#requested).
+pub fn requested(tags: &str) -> bool {
+    super::hold::has_word(tags, "requested") || super::hold::has_word(tags, "#requested")
+}
+
 /// What a tag check reads of the asks: the why of `ask_pending` for a spec, and an ask's options.
 pub struct Asks<'a> {
     pub pending: &'a dyn Fn(&str) -> String,

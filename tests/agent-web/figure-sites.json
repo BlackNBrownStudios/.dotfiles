@@ -16,7 +16,7 @@
   {"file":".local/src/tmux/questions.sh","by":"keeps: checks its epoch and back-link columns line up with the row list and numbers the files of a merge, no figure","fns":{"cmd_rows":3}},
   {"file":".local/src/tmux/questions.sh","by":"keeps: the panel header counts the rows the panel itself lists and answers (asks, plans, questions, prompts, parked, sending, failed), not the fleet's Needs you figure, which cmd_count reads from hub-figure","fns":{"rows_count":3}},
   {"file":".local/src/tmux/servers.sh","by":"keeps: tmux sessions on one server, not agent sessions","fns":{"session_count":1}},
-  {"file":".local/src/tmux/servers.sh","by":"keeps: made, kept and skipped servers for its own log line","fns":{"cmd_ensure":7}},
+  {"file":".local/src/tmux/servers.sh","by":"keeps: made, kept, skipped and on-demand sessions and windows for its own log line","fns":{"cmd_ensure":8}},
   {"file":".local/src/tmux/servers.sh","by":"keeps: tmux sessions on one remote host, not agent sessions","fns":{"_remote_rows":1}},
   {"file":".local/src/tmux/servers.sh","by":"keeps: windows per server on the list it draws, not a fleet figure","fns":{"_all_rows":2}},
   {"file":".local/bin/day-log","by":"keeps: counts its own hold rows, the session counts read the Sessions figure through hub-figure","fns":{"gather":1}},

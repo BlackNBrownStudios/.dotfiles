@@ -750,7 +750,7 @@ game low: fleet, #low, beta, 4d old"
   echo '{"verdicts":[{"project":"game","lane":"agent","key":"gm-1","tier":1,"size":"S","clear":true,"agent_only":true,"area":"a","verdict":"dispatch","rule":"fits","reason":"r"},{"project":"game","lane":"agent","key":"gm-2","tier":1,"size":"S","clear":true,"agent_only":true,"area":"b","verdict":"dispatch","rule":"fits","reason":"r"},{"project":"game","lane":"agent","key":"no id","tier":1,"size":"M","clear":true,"agent_only":true,"area":"c","verdict":"dispatch","rule":"fits","reason":"r"}]}' > "$NOTES_FIXTURE/judge.out"
   judge "$(cmd_candidates)"
   run grep -F ' tag --add ' "$NOTES_FIXTURE/calls.log"
-  assert_output --partial 'ptask game --agent tag --add size/s gm-1'
+  assert_output --partial 'ptask game --owner agent tag --add size/s gm-1'
   refute_output --partial 'gm-2'
   refute_output --partial 'no id'
   run awk -F'\t' '$1 == "gm-1" { print $2 }' "$NOTES_FIXTURE/rows.game.agent"
@@ -874,7 +874,7 @@ game low: fleet, #low, beta, 4d old"
   run item_brief "$it"
   assert_line --index 0 '/deep-research-code research(game): which engine'
   assert_output --partial 'a research row: it ends on a doc and an ask, never a PR'
-  assert_output --partial 'agent-queue set r report=<doc path> ask=<ask id>; notes ptask game --agent done "ar-9" --proof doc:<doc path>; agent-queue move r done --status ok'
+  assert_output --partial 'agent-queue set r report=<doc path> ask=<ask id>; notes ptask game --owner agent done "ar-9" --proof doc:<doc path>; agent-queue move r done --status ok'
   refute_output --partial 'Run agent-land in the foreground'
   refute_output --partial 'Item: r'
   # a code kind still lands a PR (negative control)
@@ -890,7 +890,7 @@ game low: fleet, #low, beta, 4d old"
   run item_brief "$it"
   assert_line --index 0 '/release release(steam): cut all 3pm, upload beta'
   assert_output --partial 'a release row: it ends on live proof, never a PR or agent-land'
-  assert_output --partial 'agent-queue set rel note="<proof>"; notes ptask game --agent done "ar-7" --proof "<proof>"; agent-queue move rel done --status ok'
+  assert_output --partial 'agent-queue set rel note="<proof>"; notes ptask game --owner agent done "ar-7" --proof "<proof>"; agent-queue move rel done --status ok'
   assert_output --partial 'If a step needs a decision from the human'
   refute_output --partial 'Merge with agent-land'
   refute_output --partial 'Item: rel'
