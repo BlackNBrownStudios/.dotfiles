@@ -433,16 +433,17 @@ EOF
 # ar-10305's 5fed2195, in no host's runs.jsonl and no commit of its git history), and every `model-lane outcome` on
 # one, this and the requeue's own in agent-queue move, fails "no run". The item is the evidence the run happened
 # (its `trainee:` pair, its lane_run), so a run model-lane answers "no run" for is logged again under its id (lane
-# trainee, class kind/size) and the outcome filed on that; the log line names the lost id. Any other failure fails.
+# trainee, class kind/size when the item has both) and the outcome filed on that, for a redo or failed outcome only (an
+# unrated one needs no run to count); the log line names the lost id. Any other failure fails.
 trainee_run_outcome() {
   local run=$1 it=$2 err slug h m cls
   shift 2
   err=$(model-lane outcome "$run" "$@" 2>&1 >/dev/null) && return 0
-  [[ $err == *"no run $run"* ]] || return 1
-  IFS=$'\t' read -r slug h m cls < <(jq -r '[.slug, (.trainee // ":" | split(":")[0]), (.trainee // ":" | sub("^[^:]*:"; "")), "\(.type // "untyped")/\(.size // "-")"] | @tsv' <<<"$it")
+  [[ $err == *"no run $run"* && ( $1 == redo || $1 == failed ) ]] || return 1
+  IFS='|' read -r slug h m cls < <(jq -r '[.slug, (.trainee // ":" | split(":")[0]), (.trainee // ":" | sub("^[^:]*:"; "")), (if .type and .size then "\(.type)/\(.size)" else "" end)] | join("|")' <<<"$it")
   [ -n "$h" ] && [ -n "$m" ] || return 1
   logline "model-lane has no run $run for $slug; logging it again as trainee $h:$m, then filing the outcome"
-  model-lane log --id "$run" --item "$slug" --task "$(item_headline "$it")" --lane trainee --by rule --picked "$m" --ran "$m" --harness "$h" --class "$cls" >/dev/null 2>&1 &&
+  model-lane log --id "$run" --item "$slug" --task "$(item_headline "$it")" --lane trainee --by rule --picked "$m" --ran "$m" --harness "$h" ${cls:+--class "$cls"} >/dev/null 2>&1 &&
     model-lane outcome "$run" "$@" >/dev/null 2>&1
 }
 
