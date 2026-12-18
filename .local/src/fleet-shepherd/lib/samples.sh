@@ -576,9 +576,9 @@ shared_class_owned() {
   local c o t
   c="$(shared_class "$2")"
   [ -n "$c" ] || return 1
-  shared_class_owners "$c" | grep -qxF -- "$1" && return 0
+  grep -qxF -- "$1" <<<"$(shared_class_owners "$c")" && return 0
   while IFS=$'\t' read -r o t; do
-    [ "$o" = "$1" ] && shared_owners "$t" | grep -qxF -- "$1" && return 0
+    [ "$o" = "$1" ] && grep -qxF -- "$1" <<<"$(shared_owners "$t")" && return 0
   done < <(shared_sibling_owners "$c" "$3")
   return 1
 }
@@ -683,7 +683,7 @@ shared_sample() {
       case "$slug" in board:*) now="$(shared_board_owner "$slug")" ;; esac
       if [ -n "$now" ] && [ "$now" = "$slug" ] && [ "${slug#board:}" != "$slug" ]; then
         printf '%s\t%s\n' "$fact" "$slug"
-      elif [ -n "$now" ] && { shared_owners "$test" | grep -qxF -- "$now" || shared_class_owned "$now" "$test" "$fact"; }; then
+      elif [ -n "$now" ] && { grep -qxF -- "$now" <<<"$(shared_owners "$test")" || shared_class_owned "$now" "$test" "$fact"; }; then
         [ "$now" = "$slug" ] || cmd_log "shared red: $test is owned by queue item $now, started from $(shared_owner_name "$slug")" >/dev/null
         printf '%s\t%s\n' "$fact" "$now"
       else
@@ -718,7 +718,7 @@ shared_sample() {
       if [ -z "$slug" ]; then
         # taken, slugs being cut to 40 characters: another test's item, or this one's at low
         slug="$(sed -n '/.*already in the queue: /{s///p;q;}' <<<"$out")"
-        [ -z "$slug" ] || shared_owners "$test" | grep -qxF -- "$slug" || slug=""
+        [ -z "$slug" ] || grep -qxF -- "$slug" <<<"$(shared_owners "$test")" || slug=""
       fi
     fi
     [ -n "$slug" ] || { cmd_log "shared red: could not file an owner for $test: $why" >/dev/null; continue; }

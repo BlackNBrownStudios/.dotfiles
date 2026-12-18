@@ -548,7 +548,7 @@ first_run_wait() {
 # head_has_workflows [<dir>...]: whether HEAD has any of these workflow dirs (default: every forge's).
 head_has_workflows() {
   [ $# -gt 0 ] || set -- .github/workflows .forgejo/workflows .gitea/workflows
-  git ls-tree -d --name-only HEAD "$@" 2>/dev/null | grep -q .
+  grep -q . <<<"$(git ls-tree -d --name-only HEAD "$@" 2>/dev/null)"
 }
 
 # fj_wait_checks: Forgejo has no watch, and no event a script can await, so the head's statuses are
@@ -716,7 +716,7 @@ own_files() {
 }
 
 # landing_marked <rev>: <rev> is a merge-up catch_up pushed for a base that changed lines near the head's own (LANDING_TRAILER).
-landing_marked() { git log -1 --format=%B "$1" 2>/dev/null | grep -qxF "$LANDING_TRAILER"; }
+landing_marked() { grep -qxF "$LANDING_TRAILER" <<<"$(git log -1 --format=%B "$1" 2>/dev/null)"; }
 
 # landing_blocker <merge-up|land> <strict yes|no>: prints the landing in flight on <base> that this
 # step would make stale ("#<n>, <why>"), or fails when there is none. Strict: an open PR up to date

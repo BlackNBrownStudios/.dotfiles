@@ -245,7 +245,7 @@ check_pr_claim() {
     [[ "$ref" == */*#* ]] || die "pr=$ref: $me cannot add a PR to $slug without its <owner>/<repo>, so its body cannot be read"
     body="$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$(fm_get "$f" project)")" body .body 2>/dev/null)" ||
       die "pr=$ref: $me adds a PR to $slug, and its body could not be read to find an \"Item: $slug\" line; check the <owner>/<repo> (gh repo view) and retry, or land it with agent-land --item $slug$drop"
-    tr -d '\r' <<<"$body" | sed 's/[[:space:]]*$//' | grep -qxF -e "Item: $slug" ${row:+-e "Task: $row"} && continue
+    grep -qxF -e "Item: $slug" ${row:+-e "Task: $row"} <<<"$(tr -d '\r' <<<"$body" | sed 's/[[:space:]]*$//')" && continue
     [ "$me" != "$slug" ] ||
       die "pr=$ref: its body has no \"Item: $slug\"${row:+ or \"Task: $row\"} line, so it is not $slug's work. Your own PR: add the line to its body, then set it again. Another item's merged PR that did this work: agent-queue drop $slug --done-by $ref --why \"<what it did>\""
     die "pr=$ref: its body has no \"Item: $slug\"${row:+ or \"Task: $row\"} line, so it is not $slug's work. A PR that waits on $slug stays on its own item: queue its landing with agent-queue add --after $slug"

@@ -155,7 +155,7 @@ own_merged() {
     [ "$ref" != "$pr_ref" ] && { [[ "$ref" == */*#* ]] || [ "$ref" != "$pr" ]; } || return 0
   done
   body=$(pr_view body .body 2>&1) || fail item-line "$api pr view: $(lastline "$body")"
-  ! tr -d '\r' <<<"$body" | grep -qxF "Item: $item" || return 0
+  ! grep -qxF "Item: $item" <<<"${body//$'\r'/}" || return 0
   ! git merge-base --is-ancestor "$head_oid" HEAD 2>/dev/null || return 0
   [ -z "$sup_ref" ] || return 0
   fail match "#$pr ($pr_ref, from $head_ref) is merged, and nothing ties it to $item: its body has no \"Item: $item\" line, its head ${head_oid:0:8} is not in this checkout's HEAD, and the item records ${it_pr:-no PR}. A PR in another repo: run from a checkout of it, with --repo <owner>/<repo>. If #$pr replaced $item's own PR and you closed that one: --supersedes <its number>"
@@ -250,7 +250,7 @@ other_session() {
 stamp_item() {
   local new out named
   [ -n "$body" ] || body=$(pr_view body .body 2>&1) || fail item-line "$api pr view: $(lastline "$body")"
-  if tr -d '\r' <<<"$body" | grep -qxF "Item: $item"; then
+  if grep -qxF "Item: $item" <<<"${body//$'\r'/}"; then
     echo "item-line: present"
     return 0
   fi
@@ -466,21 +466,22 @@ merge_step_add() {
 # "# <role>: <why>" for one no host runs. home-config names scripts/hosts/role-apply-targets.py, so
 # its items say the hosts and tags, read from that merge's site.yml (hc-1185). Nothing when the repo
 # has no such file; a failed run, or one past ROLE_TARGETS_TIMEOUT, is said, and its roles' items go out with no command.
-role_targets() {
+# A subshell body, so the EXIT trap that removes its archive dir however it ends is its own, not agent-land's.
+role_targets() (
   local cmd dir out rc=0
   cmd=$(git show "$merged:$ROLE_TARGETS_FILE" 2>/dev/null | grep -v -m1 -E '^[[:space:]]*(#|$)') || return 0
   dir=$(mktemp -d) || return 0
+  trap 'rm -rf -- "$dir"' EXIT
   if git archive "$merged" | tar -x -C "$dir" 2>/dev/null; then
     out=$(cd "$dir" && printf '%s\n' "$1" | timeout "$ROLE_TARGETS_TIMEOUT" bash -c "$cmd" 2>"$dir/.role-targets.err") || rc=$?
     [ "$rc" -eq 0 ] || echo "after-merge: $ROLE_TARGETS_FILE exited $rc ($(lastline "$(cat "$dir/.role-targets.err")")), so its roles' items carry no command" >&2
   else
     rc=1; echo "after-merge: could not unpack ${merged:0:12} for $ROLE_TARGETS_FILE, so its roles' items carry no command" >&2
   fi
-  rm -rf "$dir"
   [ "$rc" -eq 0 ] || return 0
   awk '/^# [^:]+: / { r = substr($0, 3); sub(/: .*/, "", r); w = $0; sub(/^# [^:]+: /, "", w); print r "\tnone\t" w; next }
        match($0, /  # [^ ]+$/) { print substr($0, RSTART + 4) "\tcmd\t" substr($0, 1, RSTART - 1) }' <<<"$out"
-}
+)
 
 # role_doc <path> <file>: a directory line's file is a role's own markdown (roles/<role>/README.md, or
 # one directly under roles/), which no play reads; files/ and templates/ markdown a task may copy still

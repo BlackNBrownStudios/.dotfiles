@@ -279,8 +279,8 @@ limit_due() {
     # <host>@<server> names no tmux server here, so the read failed and the row got no line (ar-8762).
     host="$(pane_host "$target")"; server="$(pane_server "$target")"
     [ "$host" = - ] || pane_lib || continue
-    pane_run "$host" tmux ${server:+-L "$server"} capture-pane -p -t "$pane" 2>/dev/null \
-      | grep -v '^[[:space:]]*$' | tail -n 6 | grep -qiE "$re" || continue
+    grep -qiE "$re" <<<"$(pane_run "$host" tmux ${server:+-L "$server"} capture-pane -p -t "$pane" 2>/dev/null \
+      | grep -v '^[[:space:]]*$' | tail -n 6)" || continue
     if [ "$account" = gateway ] && [ -n "$room_name" ]; then
       echo "limit: $target [$pane] stopped on its gateway budget; then: $move --to $room_name"
     else
@@ -604,7 +604,7 @@ receipts() {
     [ -n "$line" ] || continue
     key="$(due_key "$line")"
     keys+="$key"$'\n'
-    cut -f1 "$SKIPPED" | grep -qxF -- "$key" && continue
+    grep -qxF -- "$key" <<<"$(cut -f1 "$SKIPPED")" && continue
     given+="$key"$'\n'
     seen="$(awk -F'\t' -v k="$key" '$1 == k { print $3; exit }' "$DUE_LAST")"
     owe=""
