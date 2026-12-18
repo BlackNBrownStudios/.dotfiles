@@ -429,9 +429,7 @@ pub(crate) fn shape_findings(dir: &Path, name: &str, o: &Overlays) -> Vec<String
             );
             let old = crate::project_sweep::old_done(&content, &ctx).len();
             let fix = if old > 0 {
-                format!(
-                    "{old} done rows past the Done window: notes ptask {name} --owner agent sweep"
-                )
+                format!("{old} rows past the Done window: notes ptask {name} --owner agent sweep")
             } else {
                 "the open rows need triage".to_string()
             };

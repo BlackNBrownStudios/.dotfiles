@@ -294,7 +294,6 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         log,
         name,
         lane,
-        owner,
         pick,
         writer,
         ..
@@ -304,7 +303,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             project_tasks::list(prof, name, version.as_deref(), all, lane)
         }
         PtaskCmd::Epics => project_tasks::list_epics(prof, name, lane),
-        add @ PtaskCmd::Add { .. } => ptask_add(prof, log, name, lane, owner, add),
+        add @ PtaskCmd::Add { .. } => ptask_add(prof, log, name, lane, ctx.owner, add),
         PtaskCmd::Move {
             to,
             project,

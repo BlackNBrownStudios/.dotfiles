@@ -117,11 +117,7 @@ pub fn move_to_project(
         bail!("'{src}' has no task sheet yet - nothing to move");
     };
     let Some(dest_sheet) = task_sheet(&dest_dir) else {
-        let flag = if lane == Lane::Agent {
-            " --owner agent"
-        } else {
-            ""
-        };
+        let flag = lane.flag();
         bail!("'{dest}' has no task sheet with a `## Tasks` to move into - add one with `notes ptask {dest}{flag} add \"...\"`");
     };
     // A move writes a row on DEST as an add would, so it is refused an epic on the board too,

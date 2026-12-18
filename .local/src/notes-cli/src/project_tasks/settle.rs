@@ -30,7 +30,7 @@ pub(super) fn waiter_notes(name: &str, id: &str, rows: &[(String, Lane)]) -> Vec
         .filter(|(l, _)| md::find_hashtags(l).contains(&gate))
         .map(|(l, lane)| {
             let wid = md::row_id(l).unwrap_or_else(|| md::task_text(l));
-            let flag = if *lane == Lane::Agent { " --owner agent" } else { "" };
+            let flag = lane.flag();
             format!(
                 "{wid} waits on {id} with #{gate}, which never clears now that {id} is dropped: \
                  notes ptask {name}{flag} tag --remove {gate} {wid}, or drop {wid} if its work went with {id}"

@@ -284,14 +284,14 @@ cmd_run() {
 }
 
 main() {
-  # Every temp goes under SCRATCH, removed however the run ends (tests/lint.sh rule 10).
-  scratch_open ask-sweep || say "no scratch dir under ${TMPDIR:-/tmp}"
   case "${1:-}" in
     run) shift; cmd_run "$@" ;;
     *) sed -n '2,5p' "$0" >&2; return 2 ;;
   esac
 }
 
+# Every temp goes under SCRATCH, removed however the run ends (tests/lint.sh rule 10).
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  scratch_open ask-sweep || say "no scratch dir under ${TMPDIR:-/tmp}"
   main "$@"
 fi

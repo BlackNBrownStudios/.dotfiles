@@ -45,6 +45,14 @@ pub(crate) enum Lane {
 }
 
 impl Lane {
+    /// The words a printed `notes ptask` command needs for this lane: none for the human's, the default.
+    pub(crate) fn flag(self) -> &'static str {
+        match self {
+            Lane::Agent => " --owner agent",
+            Lane::Human => "",
+        }
+    }
+
     /// The directory whose task sheet this lane reads and writes.
     ///
     /// One parser, two paths: `project_tasks::task_sheet` resolves any dir carrying a

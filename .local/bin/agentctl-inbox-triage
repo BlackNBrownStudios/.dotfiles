@@ -561,8 +561,6 @@ pass_done() {
 
 main() {
   ARGV=("$@")
-  # Every temp goes under SCRATCH, removed however the run ends (tests/lint.sh rule 10).
-  scratch_open inbox-triage || say "no scratch dir under ${TMPDIR:-/tmp}"
   while [ $# -gt 0 ]; do
     case "$1" in
       --dry-run) DRY=1; shift ;;
@@ -617,6 +615,8 @@ main() {
   sweep
 }
 
+# Every temp goes under SCRATCH, removed however the run ends (tests/lint.sh rule 10).
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  scratch_open inbox-triage || say "no scratch dir under ${TMPDIR:-/tmp}"
   main "$@"
 fi

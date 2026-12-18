@@ -83,9 +83,8 @@ plan_store_ready || exit 2
 # shellcheck source=../lib/caller.sh
 . "$LAND_BIN/../lib/caller.sh"
 # shellcheck source=../../lib/scratch.sh
-. "$LAND_BIN/../lib/scratch.sh"
 # Every temp goes under SCRATCH, removed however the run ends (tests/lint.sh rule 10).
-scratch_open agent-land || echo "agent-land: no scratch dir under ${TMPDIR:-/tmp}" >&2
+. "$LAND_BIN/../lib/scratch.sh" && { scratch_open agent-land || echo "agent-land: no scratch dir under ${TMPDIR:-/tmp}" >&2; }
 # shellcheck source=../lib/settings.sh
 . "$LAND_BIN/../lib/settings.sh"
 # shellcheck source=../lib/watch-item.sh

@@ -589,8 +589,6 @@ parse_args() {
 
 main() {
   parse_args "$@"; case $? in 0) ;; 1) return 0 ;; *) return 2 ;; esac
-  # Every temp goes under SCRATCH, removed however the run ends (tests/lint.sh rule 10).
-  scratch_open inbox-plan || say "no scratch dir under ${TMPDIR:-/tmp}"
   local dir board rows rc=0 r row hold summary verdict open slots=0 tries=0 holds=0 blind='' want=''
   dir="$(notes config 2>/dev/null | sed -n 's/^state  *//p')"
   [ -n "$dir" ] && RECORD="$dir/ingest.jsonl"
@@ -682,6 +680,8 @@ main() {
   return "$rc"
 }
 
+# Every temp goes under SCRATCH, removed however the run ends (tests/lint.sh rule 10).
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  scratch_open inbox-plan || say "no scratch dir under ${TMPDIR:-/tmp}"
   main "$@"
 fi
