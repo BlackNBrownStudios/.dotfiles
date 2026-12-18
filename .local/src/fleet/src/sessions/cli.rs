@@ -57,12 +57,20 @@
 //!   stdin), `wake-facts --idle-min N -- TX SINCE NOW IDLE PHASES DONE TOTAL PQ`.
 //! - The handoffs (handoffs), queue lines on stdin: `carried-by -- SID ANSWER ME`,
 //!   `item-landers -- OWN`.
+//! - The run ledger reads (runs), each taking the pass flags `--cache C --main-cache M --shard S
+//!   --sync X --gate-workflows W --gate-steps T --slot-label L --queue-label Q --ci-lib F` (the
+//!   entry's CACHE, MAIN_CACHE, ROW_SHARD, SCHEDULES_SYNC, FLEET_GATE_WORKFLOWS,
+//!   FLEET_GATE_LINE_STEPS, FLEET_SLOT_LABEL, FLEET_QUEUE_LABEL and pr-ci.sh): `runs-all -- DIR`
+//!   (the runs file's path, exit 1 for no origin), `branch-runs -- DIR BRANCH` (exit 1 for a read
+//!   that failed, 4 for a ledger down), `gate-ci -- DIR BRANCH OID CI [JOBS [SHELL]]` and
+//!   `open-pr-ci -- DIR BRANCH PR OID CI RED SHELL [CHAIN]`.
 //!
 //! A transcript that is `-`, empty or unreadable reads no task and no wake.
 
 use super::bucket::{self, Facts, Rule};
 use super::landing::{self, Keep, OpenPr, TrainWait};
 use super::ledger::{Ledger, Live, Refused};
+use super::runs::{self, OpenCi, Pass};
 use super::views::{self, Shown};
 use super::{browsers, facts, git, handoffs, proof, prs, prs_store, tasks, waits, wakes};
 use crate::call::{emit, front, Call};
@@ -132,6 +140,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "open-tasks" | "open-outputs" | "resume-killed-gate" => tasks_op(c),
         "pending-wakes" | "wake-phrase" | "wake-facts" => wakes_op(c),
         "carried-by" | "item-landers" => handoffs_op(c),
+        "runs-all" | "branch-runs" | "gate-ci" | "open-pr-ci" => runs_op(c),
         op => Err(format!("no op {op}")),
     }
 }
@@ -446,6 +455,88 @@ fn pr_wait_op(c: &Call) -> Result<i32, String> {
     let [land, wait] =
         landing::pr_wait(&q, &p, need(c, "--key")?, need(c, "--queue-label")?, &base);
     emit(format!("{land}\n{wait}"));
+    Ok(0)
+}
+
+/// The flags every run ledger op takes, whichever it reads: `runs_store` passes them all.
+const RUNS_FLAGS: &[&str] = &[
+    "--cache",
+    "--main-cache",
+    "--shard",
+    "--sync",
+    "--gate-workflows",
+    "--gate-steps",
+    "--slot-label",
+    "--queue-label",
+    "--ci-lib",
+];
+
+/// The pass a run ledger op reads, from its flags.
+fn pass_of(c: &Call) -> Result<Pass<'_>, String> {
+    only(c, RUNS_FLAGS)?;
+    Ok(Pass {
+        cache: need(c, "--cache")?,
+        main_cache: need(c, "--main-cache")?,
+        shard: need(c, "--shard")?,
+        sync: need(c, "--sync")?,
+        gate_workflows: need(c, "--gate-workflows")?,
+        gate_steps: need(c, "--gate-steps")?,
+        slot_label: need(c, "--slot-label")?,
+        queue_label: need(c, "--queue-label")?,
+        ci_lib: need(c, "--ci-lib")?,
+    })
+}
+
+fn runs_op(c: &Call) -> Result<i32, String> {
+    let p = pass_of(c)?;
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    let between = |lo: usize, hi: usize| {
+        if (lo..=hi).contains(&c.words.len()) {
+            Ok(())
+        } else {
+            Err(format!(
+                "{} takes {lo} to {hi} words, got {}",
+                c.op,
+                c.words.len()
+            ))
+        }
+    };
+    match c.op.as_str() {
+        "runs-all" => {
+            exactly(c, 1)?;
+            let Some(all) = runs::runs_all(&p, w(0)) else {
+                return Ok(NO_ANSWER);
+            };
+            emit(all.to_string_lossy().as_bytes());
+        }
+        "branch-runs" => {
+            exactly(c, 2)?;
+            match runs::branch_runs(&p, w(0), w(1)) {
+                Ok(text) => emit(text.trim_end()),
+                Err(rc) => return Ok(rc),
+            }
+        }
+        "gate-ci" => {
+            between(4, 6)?;
+            let opt = |i: usize| c.words.get(i).map_or("-", String::as_str);
+            emit(runs::gate_ci(&p, w(0), w(1), w(2), w(3), opt(4), opt(5)));
+        }
+        "open-pr-ci" => {
+            between(7, 8)?;
+            let o = OpenCi {
+                dir: w(0),
+                branch: w(1),
+                pr: w(2),
+                oid: w(3),
+                ci: w(4),
+                red: w(5),
+                shell: w(6),
+                chain: w(7),
+            };
+            emit(runs::open_pr_ci(&p, &o));
+        }
+        op => return Err(format!("no op {op}")),
+    }
     Ok(0)
 }
 

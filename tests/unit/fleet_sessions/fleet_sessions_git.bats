@@ -366,7 +366,6 @@ SH
   git init -q --bare "$SANDBOX/origin.git"
   git clone -q "$SANDBOX/origin.git" "$SANDBOX/wt" 2>/dev/null
   printf 'feat/x\t9\tOPEN\tPASS\toid-pr\n' > "$LEDGER_DIR/prs.tsv"
-  gate_ci() { echo "$4"; }
   # The PR head moved on and nothing on HEAD is unpushed: HEAD is in the PR.
   run worker_git_facts "$(printf "$row" "$SANDBOX/wt" "$SANDBOX/origin.git" oid-old 0)" "$SANDBOX/wt" -
   assert_output '1 0 2 9 OPEN PASS 1 feat/x - - - oid-pr -'

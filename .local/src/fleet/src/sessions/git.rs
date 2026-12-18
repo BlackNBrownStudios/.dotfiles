@@ -27,13 +27,13 @@ fn keyed(cache: &str, prefix: &str, dir: &str) -> Option<PathBuf> {
     (!cache.is_empty()).then(|| Path::new(cache).join(format!("{prefix}{}", dir.replace('/', "%"))))
 }
 
-fn nonempty(p: &Path) -> bool {
+pub(super) fn nonempty(p: &Path) -> bool {
     std::fs::metadata(p).is_ok_and(|m| m.len() > 0)
 }
 
 /// `body` lands at `file` whole or not at all: written beside it, then renamed. A failed write
 /// leaves no file, so the next call asks again.
-fn land(file: &Path, body: &str) {
+pub(super) fn land(file: &Path, body: &str) {
     let tmp = file.with_file_name(format!(
         "{}.{}",
         file.file_name().unwrap_or_default().to_string_lossy(),
