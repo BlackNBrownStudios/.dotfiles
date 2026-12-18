@@ -36,6 +36,13 @@ setup() {
   [ ! -e "${lines[0]}" ]
 }
 
+# An ignored signal stays ignored across exec: a cleanup child that inherited one could not be stopped but by SIGKILL.
+@test "a command the cleanup starts keeps TERM, INT and HUP at their default" {
+  run bash -c '. "$1"; scratch_open t || exit 9; exit_trap_add "bash -c \"trap -p TERM INT HUP; echo child\""; kill -TERM $$' _ "$LIB"
+  assert_equal "$status" 143
+  assert_output child
+}
+
 @test "signal_exit puts back the exit a tool's own TERM trap replaced" {
   run bash -c '. "$1"; scratch_open t || exit 9; trap "echo tmp" TERM; signal_exit TERM; echo "$SCRATCH"; kill -TERM $$' _ "$LIB"
   assert_equal "$status" 143

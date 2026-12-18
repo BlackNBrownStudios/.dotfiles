@@ -8,8 +8,10 @@
 # Left to their default, TERM, INT and HUP run the EXIT trap for one signal only: a second one (coreutils timeout sends
 # TERM to the child and then to its group) or a HUP often ended bash with no EXIT trap run, and killed listings left
 # 9 of 15 agent-queue scratch dirs full (ar-10335). So exit_trap_add traps each one to an exit (signal_exit): a
-# trapped signal only marks a trap pending, never ends bash at once, and the EXIT trap ignores all three before it
-# runs, so neither a later signal nor a group kill of its rm cuts the cleanup short.
+# trapped signal only marks a trap pending, never ends bash at once. The EXIT trap catches all three with a no-op, so a
+# later signal does not cut the cleanup short, while each command the cleanup starts gets their default back: one
+# that hangs (store-sync's git or ssh) still stops on a TERM. Only the rm of the scratch dir ignores them, so a group
+# kill does not stop it halfway.
 
 # signal_exit [sig...] -- trap each of HUP, INT and TERM (all three by default) to `exit 128+n`, which runs the EXIT
 # trap. A tool that traps one of them for a while puts it back with this, never `trap - <sig>`, which brings back the
@@ -37,7 +39,7 @@ exit_trap_add() {
   [ "$BASHPID" = "$$" ] || { trap "$1" EXIT; return; }
   was=$(trap -p EXIT); was=${was#"trap -- "}; was=${was%" EXIT"}
   # shellcheck disable=SC2064 # the command and the kept trap are fixed now
-  trap "trap '' TERM INT HUP; $1${was:+; eval $was}" EXIT
+  trap "trap : TERM INT HUP; $1${was:+; eval $was}" EXIT
   for sig in HUP INT TERM; do [ -n "$(trap -p "$sig")" ] || signal_exit "$sig"; done
 }
 
@@ -46,7 +48,7 @@ exit_trap_add() {
 # later plain `trap ... EXIT`, which would replace its trap: a later one goes through exit_trap_add.
 scratch_open() {
   SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/$1.XXXXXX") || return 1
-  exit_trap_add "rm -rf -- $(printf %q "$SCRATCH")"
+  exit_trap_add "(trap '' TERM INT HUP; exec rm -rf -- $(printf %q "$SCRATCH"))"
 }
 
 # scratch_mktemp [-d] -- a temp file (a dir with -d) under SCRATCH. Sourced without its entry point (a test) there is
