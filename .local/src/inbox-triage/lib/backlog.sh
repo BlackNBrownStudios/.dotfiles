@@ -7,7 +7,7 @@
 pt() {
   local p="$1" lane="$2"; shift 2
   local -a on=()
-  [ "$lane" = agent ] && on=(--agent)
+  [ "$lane" = agent ] && on=(--owner agent)
   if [ "$DRY" = 1 ]; then printf 'would run: notes ptask'; printf ' %q' "$p" "${on[@]}" "$@"; echo; return 0; fi
   notes ptask "$p" "${on[@]}" "$@" >/dev/null || { say "$p ($lane): refused: $*"; proof_why "$p ($lane): ptask refused an edit"; FAILED=$((FAILED + 1)); return 1; }
 }

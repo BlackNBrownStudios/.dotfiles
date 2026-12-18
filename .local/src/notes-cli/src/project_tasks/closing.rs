@@ -92,7 +92,7 @@ pub(super) fn find_open(content: &str, pick: &Pick) -> Option<String> {
 /// How a catch-all sheet gets split into per-project ones without hand-editing.
 ///
 /// DEST resolves through `projects::project_dir` like every other name here, so it may live
-/// in another profile. `--agent` works because both ends go through the same `lane_dir`:
+/// in another profile. `--owner agent` works because both ends go through the same `lane_dir`:
 /// agent sheet to agent sheet.
 ///
 /// The row's open children (`#of/<its id>`) stay on SRC, where no row may name a parent on
@@ -117,7 +117,7 @@ pub fn move_to_project(
         bail!("'{src}' has no task sheet yet - nothing to move");
     };
     let Some(dest_sheet) = task_sheet(&dest_dir) else {
-        let flag = if lane == Lane::Agent { " --agent" } else { "" };
+        let flag = lane.flag();
         bail!("'{dest}' has no task sheet with a `## Tasks` to move into - add one with `notes ptask {dest}{flag} add \"...\"`");
     };
     // A move writes a row on DEST as an add would, so it is refused an epic on the board too,
@@ -782,7 +782,7 @@ pub fn redate(
 /// into its version note moves back onto its sheet. The why goes to the log, and the row's marker
 /// takes a `reopened:<UTC second>` token ([`reopened_token`]). An id names one row
 /// across both lanes (`next_id` never reuses one), so a row the other lane holds reopens there:
-/// on 2026-11-12 `reopen ucp-1978` without `--agent` read only the human sheet and found nothing.
+/// on 2026-11-12 `reopen ucp-1978` without `--owner agent` read only the human sheet and found nothing.
 pub fn reopen(
     p: &Profile,
     log: &Logger,

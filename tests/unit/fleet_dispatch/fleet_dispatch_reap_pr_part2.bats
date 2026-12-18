@@ -15,7 +15,7 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; done
   assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h1:0:12} after 2 fix-ci tries, ask "
-  assert_not_called 'ptask game --agent add'
+  assert_not_called 'ptask game --owner agent add'
   assert_not_called 'ptask game add'
   id=$(agent-queue show fix-crash --json | jq -r '.ask // ""')
   [ -n "$id" ] || fail "the item records no ask"
@@ -34,7 +34,7 @@ load 'fleet_dispatch_reap_pr'
   assert_output "queue item fix-crash-p2 (ask $id, returned to its board row behind ask $id)"
   assert_equal "$(agent-queue show fix-crash-p2 --json | jq -r '.ask // ""')" "$id"
   assert_equal "$(grep -c '^blocker: fleet-dispatch/game:cause-ab12cd34$' "$HOME"/.agent/asks/*/*.md)" 1
-  assert_not_called 'ptask game --agent add'
+  assert_not_called 'ptask game --owner agent add'
   # NEGATIVE CONTROL: an item with no cause keys the ask on itself, so it posts its own
   started_item lone lab:game-agent-3 run '' 'board:game:lone'
   run reap_stuck lone "$(agent-queue show lone --json)" 0 "queue item lone: probe" "chore(review): probe"
@@ -186,7 +186,7 @@ load 'fleet_dispatch_reap_pr'
   fix_ended "$h2" PASS
   run cmd_reap
   assert_output --partial "asked about queue item fix-crash (PR o/game#12 is green at ${h2:0:12} after 2 land tries, ask "
-  assert_not_called 'ptask game --agent add'
+  assert_not_called 'ptask game --owner agent add'
   run cmd_reap
   refute_output --partial 'fix-crash'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued

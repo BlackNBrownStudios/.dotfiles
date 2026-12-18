@@ -639,7 +639,7 @@ ledger_cause() {
 # is done: retire it (notes keeps a row in hand). Never fails the landing.
 listed_repo() {
   local board=${AGENT_LAND_LEDGER_BOARD:-agent-runtime} out
-  out=$(notes ptask "$board" --agent retire --origin agent-land --within "$(ledger_cause "$1")" --keep 2>&1 </dev/null) ||
+  out=$(notes ptask "$board" --owner agent retire --origin agent-land --within "$(ledger_cause "$1")" --keep 2>&1 </dev/null) ||
     echo "prs: the $board fix(ledger) row for $1 was not retired ($(lastline "$out"))" >&2
 }
 
@@ -659,7 +659,7 @@ unlisted_repo() {
   fi
   echo "prs: $1 is in no schedules-sync repos list, so the run ledger never reads it and fleet-bench's cleanup hold reads it as unread: add it to the exporter's FEED_REPOS or FORGEJO_REPOS (home-config apps/github-runner-exporter/deployment.yaml) if it runs CI, else to a prsOnly tracker in project-map.json" >&2
   local row="fix(ledger): $1 is in no schedules-sync repos list, so nothing guards its main after a cleanup merge: add it to the exporter's repo list (home-config apps/github-runner-exporter/deployment.yaml) if it runs CI, else a prsOnly tracker in project-map.json #high #size/s"
-  out=$(notes ptask "$board" --agent add --why runtime-fault "$row" --origin agent-land --cause "$(ledger_cause "$1")" 2>&1 </dev/null) || rc=$?
+  out=$(notes ptask "$board" --owner agent add --why runtime-fault "$row" --origin agent-land --cause "$(ledger_cause "$1")" 2>&1 </dev/null) || rc=$?
   case "$rc" in
     0 | 4) echo "prs: filed on the $board outbox" >&2 ;;
     3) echo "prs: its row is already open on $board, or the item that owns it holds it" >&2 ;;

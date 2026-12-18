@@ -356,7 +356,7 @@ load 'common'
   run "$AQ" reclose game:g-1
   assert_success
   assert_output "g-1: board row g-1 closed"
-  grep -qF -- '--agent done g-1 --proof item:g-1' "$NOTES_FIXTURE/calls.log" || fail "not closed on the item"
+  grep -qF -- '--owner agent done g-1 --proof item:g-1' "$NOTES_FIXTURE/calls.log" || fail "not closed on the item"
   # negative controls: an item with a PR waits for its merge, and a later failed item is a retry
   "$AQ" add --project game --from board:game:g-2 --slug g-2 "y" >/dev/null
   "$AQ" move g-2 done --status ok >/dev/null

@@ -214,22 +214,22 @@ fn ptask_line(prof: &str, board: &str, agent: bool, verb: &str, id: &str) -> Str
     } else {
         format!("--profile {prof} ")
     };
-    let f = if agent { "--agent" } else { "" };
+    let f = if agent { "--owner agent" } else { "" };
     format!("notes {p}ptask {board} {f} {verb} {id}")
 }
 
-/// One `notes ptask <board> [--agent] <verb> <id>`; whether it went through.
+/// One `notes ptask <board> [--owner agent] <verb> <id>`; whether it went through.
 fn ptask(n: &dyn Notes, prof: &str, board: &str, agent: bool, verb: &str, id: &str) -> bool {
     let mut args = vec!["ptask", board];
     if agent {
-        args.push("--agent");
+        args.extend(["--owner", "agent"]);
     }
     args.extend([verb, id]);
     story::call(n, prof, &args).0 == 0
 }
 
 /// takes_do: each taken row `<board>:<id>` gets `notes ptask <verb> <id>` on its own sheet and lane
-/// (the human sheet for a human row: no --agent), found in one `notes board --json` read. A row no
+/// (the human sheet for a human row: no --owner agent), found in one `notes board --json` read. A row no
 /// longer open is skipped, and one a write cannot reach warns: the item is the state. The warnings.
 pub fn takes_do(n: &dyn Notes, verb: &str, rows: &[String]) -> Vec<String> {
     let mut warn = Vec::new();
@@ -485,9 +485,9 @@ mod tests {
             *n.calls.borrow(),
             [
                 "|board --json",
-                "|ptask ar --agent run ar-1",
+                "|ptask ar --owner agent run ar-1",
                 "work|ptask ar run ar-2",
-                "home|ptask ar --agent run ar-7",
+                "home|ptask ar --owner agent run ar-7",
             ]
         );
         assert!(warn.is_empty(), "{warn:?}");
@@ -500,7 +500,7 @@ mod tests {
             mark_row(&n, f, "start"),
             [
                 "agent-queue: taken row ar-2 on ar not marked start: notes --profile work ptask ar  start ar-2",
-                "agent-queue: board row ar-7 on ar not marked start: notes --profile home ptask ar --agent start ar-7",
+                "agent-queue: board row ar-7 on ar not marked start: notes --profile home ptask ar --owner agent start ar-7",
             ]
         );
         // NEGATIVE CONTROL: a failed feed warns once and the item's own row is still marked
@@ -509,7 +509,7 @@ mod tests {
             mark_row(&n, f, "run"),
             ["agent-queue: taken rows not marked run: notes board --json failed"]
         );
-        assert!(n.saw("home|ptask ar --agent run ar-7"));
+        assert!(n.saw("home|ptask ar --owner agent run ar-7"));
     }
 
     #[test]

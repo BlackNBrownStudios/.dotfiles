@@ -94,10 +94,10 @@ impl Home {
         c.output().unwrap()
     }
 
-    /// `ptask demo --agent add` of a ready row: its brief passes the board's door, so only the
+    /// `ptask demo --owner agent add` of a ready row: its brief passes the board's door, so only the
     /// intake switch holds it.
     fn add(&self, env: &[(&str, &str)], flags: &[&str], text: &str) -> Output {
-        let mut args = vec!["ptask", "demo", "--agent", "add"];
+        let mut args = vec!["ptask", "demo", "--owner", "agent", "add"];
         args.extend_from_slice(flags);
         args.extend([
             "--detail",
@@ -351,7 +351,7 @@ impl Home {
     }
 
     fn split(&self, env: &[(&str, &str)], rows: &[&str]) -> Output {
-        let mut args = vec!["ptask", "demo", "--agent", "split", "dm-2"];
+        let mut args = vec!["ptask", "demo", "--owner", "agent", "split", "dm-2"];
         for r in rows {
             args.extend(["--as", r]);
         }

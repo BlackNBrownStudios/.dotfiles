@@ -526,7 +526,7 @@ fn template_carries_the_load_bearing_markers() {
     // widened the trap: a section that says "type a want" and is read by nothing is
     // worse than no section. Points at the board instead.
     assert!(!t.contains("For the agents"));
-    assert!(t.contains("ptask my-app --agent add"));
+    assert!(t.contains("ptask my-app --owner agent add"));
     assert!(!t.contains("#ai"));
 }
 

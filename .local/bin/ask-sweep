@@ -55,6 +55,8 @@ declare -A NO_BOARD=()
 SAY_PREFIX='ask-sweep'
 # shellcheck source=../lib/say.sh
 . "$HERE/../lib/say.sh"
+# shellcheck source=../lib/scratch.sh
+. "$HERE/../lib/scratch.sh"   # scratch_open, scratch_mktemp
 ascii() { tr -cd ' -~' | tr -d '#' | cut -c1-"${1:-200}"; }
 
 # file_row [--sheet] <board> <text>: one row within the run's cap. Returns 1 when not filed;
@@ -62,7 +64,7 @@ ascii() { tr -cd ' -~' | tr -d '#' | cut -c1-"${1:-200}"; }
 # the `ask` channel, so the notes writer stamps #requested and no caller composes the tag.
 # A third argument is the priority reason (priority-reasons.tsv) for a row whose text names its own #low.
 file_row() {
-  local lane=(--agent) why=(); [ "$1" = --sheet ] && { lane=(); shift; }
+  local lane=(--owner agent) why=(); [ "$1" = --sheet ] && { lane=(); shift; }
   local board="$1" text="$2"
   [ -z "${3:-}" ] || why=(--why "$3")
   if [ "$FILED" -ge "$ASK_SWEEP_MAX" ]; then OVER=$((OVER + 1)); return 1; fi
@@ -174,7 +176,7 @@ sweep_board() {
     proof_why "$board: notes row types failed"; return 1; }
   ASKED=$((ASKED + 1))
   text="$(cut -f3 <<<"$msgs" | awk '!seen[$0]++')"
-  open_rows="$({ notes ptask "$board" --agent list 2>/dev/null; notes ptask "$board" list 2>/dev/null; notes ptask "$board" epics 2>/dev/null; } | cut -f4 | cut -c1-90)"
+  open_rows="$({ notes ptask "$board" --owner agent list 2>/dev/null; notes ptask "$board" list 2>/dev/null; notes ptask "$board" epics 2>/dev/null; } | cut -f4 | cut -c1-90)"
   floor="$(cut -f2 <<<"$msgs" | sort | awk 'NR==1')"
   prs="$(merged_titles "$repos" "${floor:0:10}T00:00:00Z")"
   # The instructions are the ask-sweep agent's PROMPT file; agentctl-run puts them ahead of this.
@@ -192,7 +194,7 @@ $TYPES
 
 ## Systems
 $(systems_of "$board")"
-  wd="$(mktemp -d)"
+  wd="$(scratch_mktemp -d)"
   # shellcheck disable=SC2086 # a word list by design, overridable in tests
   # An empty directory, so no repo's Stop hook answers in place of the model. The prompt goes on
   # stdin: a board's open rows outgrow the kernel's 128 KiB cap on one argument (E2BIG, exit 126).
@@ -238,7 +240,7 @@ sweep_asks() {
   local rc=0 board repo file files list
   local -A by=() repos=()
   # Into a file, not a pipe: transcripts counts into this shell's NO_BOARD and FAULT.
-  list="$(mktemp)"; transcripts > "$list"
+  list="$(scratch_mktemp)"; transcripts > "$list"
   while IFS=$'\t' read -r board repo file; do
     [ -n "$file" ] || continue
     [ -r "$file" ] || { UNREAD=$((UNREAD + 1)); continue; }
@@ -288,6 +290,8 @@ main() {
   esac
 }
 
+# Every temp goes under SCRATCH, removed however the run ends (tests/lint.sh rule 10).
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  scratch_open ask-sweep || say "no scratch dir under ${TMPDIR:-/tmp}"
   main "$@"
 fi

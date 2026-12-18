@@ -28,7 +28,7 @@ Not for filing an ask, reading one answer, or unsticking one answered ask that w
 2. **Name what each ask defers on.** Read `agent-ask card <id>`: the question, option meanings, the recommendation and its why, `answer releases:` (the queue items and rows an answer starts) and last the judge line (its call, rule and reason). Then list each fact the call turns on: the judge's `judge_rule` and `judge_evidence` from `agent-ask show <id>`, since the card leaves the evidence out (the criterion it found met, and the words it quoted), and every premise the context states (a PR is open or red, an item waits, a file says X, the human said Y).
 3. **Fetch each fact now.** The state as filed may be stale; one source per kind:
    - A PR or check: `schedules-sync prs <owner/repo> --state all --checks | jq '.[] | select(.number == <N>) | {state, merged_at, ci, red}'` (the PR store, which trails GitHub by up to 10 minutes; empty output or a non-zero exit, 1 for a stale store and 3 for a repo it does not list, reads the PR unchecked, never absent).
-   - A queue item or board row: `agent-queue show <slug>`, `notes ptask <project> --agent list`.
+   - A queue item or board row: `agent-queue show <slug>`, `notes ptask <project> --owner agent list`.
    - Code or a doc: `git log origin/main --since <posted>` in the repo it cites, the file:line at `origin/main`.
    - Live state: `systemctl --user`, `kubectl` with the target cluster named first, never assumed to be prod.
    - What the human decided before: `agent-ask precedents <posted>` (their disagreements with the judge), `agent-ask list --all --answered --since 30d` for the same decision, `agent-hold list` for holds, and `~/.agent/lessons/<project>.md`.
