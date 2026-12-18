@@ -1,0 +1,396 @@
+//! Main read red from the merge queue's own runs in the case ledger (`cases`): `hub-cases
+//! red-main`, which agent-land's red-main gate asks before it enqueues a PR (ar-10273).
+//!
+//! With main red, every queue head fails in turn and each failure cancels and rebuilds the entries
+//! behind it (2026-12-17: two red mains made all 17 failed queue runs of the day). A test reads red
+//! when it failed on the queue runs of two different PRs built on one base sha, and clears when a
+//! later run on the base branch (a queue run, a push or the schedule) passed it. Any later run, not
+//! only one on a newer base: the fix PR's own queue run sits on the red base, and nothing else
+//! enqueues meanwhile. A pair of entries that fail together because the one ahead broke the test
+//! also reads red, and clears when the rebuilt entry passes. A red the ledger never sees cleared
+//! ends with the window.
+//!
+//! A PR that changes the red test's file or its subject is the fix and is not held (`fixes`).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::time::{Duration, SystemTime};
+
+use crate::cases::{self, Row};
+
+/// How far back a red is read, hours: a backstop on a hold no pass in the ledger clears. The two red
+/// mains of 2026-12-17 lasted 45 and 43 minutes.
+pub const WINDOW_HOURS: i64 = 6; // mechanism: a stale-ledger backstop 8x the longest red seen, not a tuning knob (--hours)
+
+/// The pseudo-test `tests/shard.sh` writes for a file a shard's deadline cut off: a slow pool, not
+/// a red main.
+const SHARD_DEADLINE: &str = "unfinished at the shard deadline";
+
+/// One test red on main.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Red {
+    /// The test file's name, without the shard's path (`fleet_bench_kpi.bats`).
+    pub file: String,
+    pub name: String,
+    /// The base sha its failures were built on.
+    pub base: String,
+    /// The PRs whose queue runs failed it there, ascending.
+    pub prs: Vec<u64>,
+    /// The start of the last failing run, unix seconds.
+    pub at: i64,
+}
+
+impl Red {
+    pub fn line(&self) -> String {
+        let prs: Vec<String> = self.prs.iter().map(|p| format!("#{p}")).collect();
+        format!(
+            "{}: {} failed on the merge queue runs of {} built on {}",
+            self.file,
+            self.name,
+            prs.join(", "),
+            &self.base[..self.base.len().min(8)]
+        )
+    }
+}
+
+/// The PR and base sha of a queue run's branch `gh-readonly-queue/<base>/pr-<n>-<sha>`.
+fn queue_ref<'a>(branch: &'a str, base: &str) -> Option<(u64, &'a str)> {
+    let rest = branch
+        .strip_prefix("gh-readonly-queue/")?
+        .strip_prefix(base)?
+        .strip_prefix("/pr-")?;
+    let (n, sha) = rest.split_once('-')?;
+    Some((n.parse().ok()?, sha))
+}
+
+/// A row's test: its file's name and the test's name. A shard writes the class as the path it ran
+/// the file from (`/work/tests/unit/x/y.bats`, `x/y.bats`, `y.bats`), so only the name is kept.
+fn test_of(r: &Row) -> (String, String) {
+    let file = r.class.rsplit('/').next().unwrap_or(&r.class).to_string();
+    let name = r
+        .fullname
+        .strip_prefix(r.class.as_str())
+        .and_then(|n| n.strip_prefix('.'))
+        .unwrap_or(&r.fullname)
+        .to_string();
+    (file, name)
+}
+
+/// Whether a run on `base` tested main: a queue run, or a push or schedule run of the branch itself.
+fn on_base(r: &Row, base: &str) -> bool {
+    match r.event.as_str() {
+        "merge_group" => queue_ref(&r.branch, base).is_some(),
+        "push" | "schedule" | "workflow_dispatch" => r.branch == base,
+        _ => false,
+    }
+}
+
+/// The tests red on `base` in `rows` started at or after `since`.
+pub fn reds(rows: &[Row], base: &str, since: i64) -> Vec<Red> {
+    // (file, name, base sha) -> PR -> its last failing start
+    let mut failed: BTreeMap<(String, String, String), BTreeMap<u64, i64>> = BTreeMap::new();
+    for r in rows
+        .iter()
+        .filter(|r| r.started >= since && r.result == "failed")
+    {
+        let Some((pr, sha)) = (r.event == "merge_group")
+            .then(|| queue_ref(&r.branch, base))
+            .flatten()
+        else {
+            continue;
+        };
+        let (file, name) = test_of(r);
+        if name == SHARD_DEADLINE {
+            continue;
+        }
+        let at = failed
+            .entry((file, name, sha.to_string()))
+            .or_default()
+            .entry(pr)
+            .or_insert(r.started);
+        *at = (*at).max(r.started);
+    }
+    let mut out: Vec<Red> = failed
+        .into_iter()
+        .filter(|(_, prs)| prs.len() >= 2)
+        .map(|((file, name, sha), prs)| Red {
+            at: prs.values().copied().max().unwrap_or(0),
+            prs: prs.into_keys().collect(),
+            file,
+            name,
+            base: sha,
+        })
+        .filter(|red| {
+            !rows.iter().any(|r| {
+                r.started > red.at
+                    && r.result == "passed"
+                    && on_base(r, base)
+                    && test_of(r) == (red.file.clone(), red.name.clone())
+            })
+        })
+        .collect();
+    // one red a test: the newest base's
+    out.sort_by(|a, b| (&a.file, &a.name, b.at).cmp(&(&b.file, &b.name, a.at)));
+    out.dedup_by(|b, a| a.file == b.file && a.name == b.name);
+    out
+}
+
+fn stem(file: &str) -> String {
+    let f = file.rsplit('/').next().unwrap_or(file);
+    let s = f.split_once('.').map_or(f, |(s, _)| s);
+    s.to_ascii_lowercase().replace('-', "_")
+}
+
+/// Whether a PR changing `path` is the red's fix: it changes the test file, or its subject, a file
+/// whose stem the test file's stem starts with (`fleet-bench` for `fleet_bench_kpi.bats`) or one the
+/// test's name mentions (`rust-inputs.txt`).
+pub fn fixes(red: &Red, path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if name.is_empty() {
+        return false;
+    }
+    let (test, subject) = (stem(&red.file), stem(name));
+    name == red.file
+        || (subject.len() >= 3 && (test == subject || test.starts_with(&format!("{subject}_"))))
+        || (name.contains('.') && red.name.contains(name))
+}
+
+/// The rows of `repo`'s ledger files written in the last `hours`: a run's file is written once it
+/// finished, so an older file holds only older runs.
+pub fn recent_rows(root: &Path, repo: &str, hours: i64) -> Result<Vec<Row>, String> {
+    let cut = SystemTime::now() - Duration::from_secs(hours.max(0) as u64 * 3600);
+    let mut rows = Vec::new();
+    for f in cases::files(root, repo) {
+        let fresh = std::fs::metadata(&f)
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t >= cut);
+        if fresh {
+            rows.extend(cases::read_file(&f)?);
+        }
+    }
+    Ok(rows)
+}
+
+/// The reds of `repo`'s main that none of `files` fixes.
+pub fn held(rows: &[Row], base: &str, since: i64, files: &BTreeSet<String>) -> Vec<Red> {
+    reds(rows, base, since)
+        .into_iter()
+        .filter(|red| !files.iter().any(|p| fixes(red, p)))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BASE: &str = "d72bc04c8e9d8f960d77018ed9896c1abae34750";
+    const NEWER: &str = "5e0ca85605181871e7c8ba7b42dfff1e1f196b34";
+    const KPI: &str = "kpi: off the lease holder close_to_start_p90_s reads null";
+
+    /// A queue run's row of PR `pr` on base `sha`, started at `t`, the class given as `class`.
+    fn queue(pr: u64, sha: &str, t: i64, class: &str, name: &str, result: &str) -> Row {
+        Row {
+            run: t as u64,
+            attempt: 1,
+            started: t,
+            event: "merge_group".into(),
+            branch: format!("gh-readonly-queue/main/pr-{pr}-{sha}"),
+            class: class.into(),
+            fullname: format!("{class}.{name}"),
+            result: result.into(),
+            ..Row::default()
+        }
+    }
+
+    fn kpi(pr: u64, sha: &str, t: i64, class: &str, result: &str) -> Row {
+        queue(pr, sha, t, class, KPI, result)
+    }
+
+    #[test]
+    fn two_queue_heads_failing_one_test_on_one_base_read_red_and_name_it() {
+        // the class path differs by shard, as in the ledger of 2026-12-17
+        let rows = [
+            kpi(
+                6060,
+                BASE,
+                100,
+                "/work/tests/unit/fleet_bench/fleet_bench_kpi.bats",
+                "failed",
+            ),
+            kpi(5930, BASE, 200, "fleet_bench_kpi.bats", "failed"),
+        ];
+        let red = reds(&rows, "main", 0);
+        assert_eq!(red.len(), 1, "{red:?}");
+        assert_eq!(red[0].file, "fleet_bench_kpi.bats");
+        assert_eq!(red[0].name, KPI);
+        assert_eq!(red[0].prs, vec![5930, 6060]);
+        assert_eq!(red[0].at, 200);
+        assert!(red[0].line().contains(KPI), "{}", red[0].line());
+        assert!(red[0].line().contains("#5930, #6060"), "{}", red[0].line());
+    }
+
+    #[test]
+    fn a_single_failure_or_one_pr_failing_twice_does_not_read_red() {
+        let one = [kpi(6060, BASE, 100, "fleet_bench_kpi.bats", "failed")];
+        assert!(reds(&one, "main", 0).is_empty());
+        let same_pr = [
+            kpi(6060, BASE, 100, "fleet_bench_kpi.bats", "failed"),
+            kpi(6060, BASE, 300, "fleet_bench_kpi.bats", "failed"),
+        ];
+        assert!(reds(&same_pr, "main", 0).is_empty());
+    }
+
+    #[test]
+    fn failures_on_two_bases_or_another_branch_do_not_read_red() {
+        let bases = [
+            kpi(6060, BASE, 100, "fleet_bench_kpi.bats", "failed"),
+            kpi(5930, NEWER, 200, "fleet_bench_kpi.bats", "failed"),
+        ];
+        assert!(reds(&bases, "main", 0).is_empty());
+        assert!(reds(
+            &[bases[0].clone(), kpi(5930, BASE, 200, "x.bats", "failed")],
+            "main",
+            0
+        )
+        .is_empty());
+        let mut pr_run = kpi(5930, BASE, 200, "fleet_bench_kpi.bats", "failed");
+        pr_run.event = "pull_request".into();
+        assert!(reds(&[bases[0].clone(), pr_run], "main", 0).is_empty());
+        assert!(reds(
+            &[
+                bases[0].clone(),
+                kpi(5930, BASE, 200, "fleet_bench_kpi.bats", "failed")
+            ],
+            "release",
+            0
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn a_later_pass_clears_the_red_and_an_earlier_one_does_not() {
+        let mut rows = vec![
+            kpi(6060, BASE, 100, "fleet_bench_kpi.bats", "failed"),
+            kpi(5930, BASE, 200, "fleet_bench_kpi.bats", "failed"),
+            kpi(6020, BASE, 50, "fleet_bench_kpi.bats", "passed"),
+        ];
+        assert_eq!(
+            reds(&rows, "main", 0).len(),
+            1,
+            "a pass before the failures is no clear"
+        );
+        rows.push(kpi(
+            6061,
+            NEWER,
+            300,
+            "/work/tests/unit/fleet_bench/fleet_bench_kpi.bats",
+            "passed",
+        ));
+        assert!(
+            reds(&rows, "main", 0).is_empty(),
+            "a pass on a newer base clears it"
+        );
+        // the fix PR's own queue run, on the red base, clears it too
+        rows.pop();
+        rows.push(kpi(6057, BASE, 300, "fleet_bench_kpi.bats", "passed"));
+        assert!(reds(&rows, "main", 0).is_empty());
+        // a pull_request run's pass is not main's
+        rows.pop();
+        let mut pr_run = kpi(6057, BASE, 300, "fleet_bench_kpi.bats", "passed");
+        pr_run.event = "pull_request".into();
+        rows.push(pr_run);
+        assert_eq!(reds(&rows, "main", 0).len(), 1);
+    }
+
+    #[test]
+    fn failures_before_the_window_and_shard_deadlines_do_not_read_red() {
+        let rows = [
+            kpi(6060, BASE, 100, "fleet_bench_kpi.bats", "failed"),
+            kpi(5930, BASE, 200, "fleet_bench_kpi.bats", "failed"),
+        ];
+        assert!(reds(&rows, "main", 150).is_empty());
+        let cut = [
+            queue(6060, BASE, 100, "a.bats", SHARD_DEADLINE, "failed"),
+            queue(5930, BASE, 200, "a.bats", SHARD_DEADLINE, "failed"),
+        ];
+        assert!(reds(&cut, "main", 0).is_empty());
+    }
+
+    #[test]
+    fn a_pr_changing_the_test_file_or_its_subject_is_not_held() {
+        let rows = [
+            kpi(6060, BASE, 100, "fleet_bench_kpi.bats", "failed"),
+            kpi(5930, BASE, 200, "fleet_bench_kpi.bats", "failed"),
+        ];
+        let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+        assert_eq!(
+            held(
+                &rows,
+                "main",
+                0,
+                &set(&["docs/x.md", ".local/bin/agent-land"])
+            )
+            .len(),
+            1
+        );
+        assert!(held(
+            &rows,
+            "main",
+            0,
+            &set(&["tests/unit/fleet_bench/fleet_bench_kpi.bats"])
+        )
+        .is_empty());
+        assert!(held(
+            &rows,
+            "main",
+            0,
+            &set(&[".local/src/fleet-bench/fleet-bench"])
+        )
+        .is_empty());
+        assert_eq!(
+            held(&rows, "main", 0, &set(&[".local/src/fleet/src/lib.rs"])).len(),
+            1
+        );
+        assert_eq!(
+            held(&rows, "main", 0, &set(&[".local/bin/fleet-benchmark"])).len(),
+            1
+        );
+        let named = Red {
+            file: "pick_part3.bats".into(),
+            name: "rust-inputs.txt lists every outside path a crate reads".into(),
+            base: BASE.into(),
+            prs: vec![6030, 6032],
+            at: 1,
+        };
+        assert!(fixes(&named, "tests/rust-inputs.txt"));
+        assert!(!fixes(&named, "tests/pick.sh"));
+    }
+
+    #[test]
+    fn recent_rows_reads_the_ledger_written_in_the_window() {
+        let root = std::env::temp_dir().join(format!("red-main-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = cases::repo_dir(&root, "o/r");
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = format!("{}\n", kpi(6060, BASE, 100, "a.bats", "failed").to_line());
+        let gz = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("gzip -c > '{}'", dir.join("1-1.tsv.gz").display()))
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut c| {
+                use std::io::Write;
+                c.stdin.take().unwrap().write_all(text.as_bytes())?;
+                c.wait()
+            })
+            .unwrap();
+        assert!(gz.success());
+        let rows = recent_rows(&root, "o/r", WINDOW_HOURS).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(test_of(&rows[0]), ("a.bats".to_string(), KPI.to_string()));
+        assert!(recent_rows(&root, "o/none", WINDOW_HOURS)
+            .unwrap()
+            .is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
