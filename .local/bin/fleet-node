@@ -450,15 +450,15 @@ ulog() {
   [ $# -gt 0 ] || return 0
   timeout 30 systemctl --user show -p Id -p ActiveState -p SubState -p CPUUsageNSec -p InactiveExitTimestamp --timestamp=unix "$@" 2>/dev/null |
     awk -F= -v now="$(date +%s)" '
-      function flush() {
+      function live_line() {
         if (id != "" && st ~ /^(active|activating|deactivating|reloading)$/ && ss != "exited" && ns ~ /^[0-9]+$/ && t > 0 && now > t)
           printf "%d live systemd[0]: %s: Consumed %.3fs CPU time over %ds wall clock time\n", now, id, ns / 1e9, now - t
         id = st = ss = ns = ""; t = 0
       }
-      /^$/ { flush(); next }
+      /^$/ { live_line(); next }
       $1 == "Id" { id = $2 } $1 == "ActiveState" { st = $2 } $1 == "SubState" { ss = $2 } $1 == "CPUUsageNSec" { ns = $2 }
       $1 == "InactiveExitTimestamp" { t = $2; sub(/^@/, "", t); t += 0 }
-      END { flush() }' || true
+      END { live_line() }' || true
 }
 
 # CPU_AWK: the listed units (the first file, one a line) and their Consumed lines (the second, ulog's) -> "peak
@@ -550,10 +550,10 @@ cpu_needs() {
       have, c, p, at, h, p / 900, m }'
 }
 
-# size -> per lease: what its singletons used here (this machine's journal), unit by unit, then the holder size
+# holder_size -> per lease: what its singletons used here (this machine's journal), unit by unit, then the holder size
 # holder_need gives from every machine's published measure and this one, and for the fleet lease each home's cores
 # (fleet-lease homes) beside it.
-size() {
+holder_size() {
   local lease out peak at total hn cores p host pat h rec
   holder_need fleet >/dev/null || { echo "fleet-node: FLEET_READY_CPU_MARGIN is '$FLEET_READY_CPU_MARGIN', not a number" >&2; return 2; }
   for lease in $LEASE_NAMES; do
@@ -866,7 +866,7 @@ peers_homes() {
 scratch_open fleet-node || echo "fleet-node: no scratch dir under ${TMPDIR:-/tmp}" >&2
 case "${1:-}" in
   publish) publish ;;
-  size) [ $# -eq 1 ] || { echo "usage: fleet-node size" >&2; exit 2; }; size ;;
+  size) [ $# -eq 1 ] || { echo "usage: fleet-node size" >&2; exit 2; }; holder_size ;;
   files)
     lease_files | while IFS='|' read -r path _; do [ -z "$path" ] || printf '%s\n' "$path"; done
     ;;
