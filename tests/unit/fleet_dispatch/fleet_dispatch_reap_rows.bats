@@ -515,15 +515,16 @@ STUB
   grep -q '^- \[ \] feat(game): superseded .*#ask/rep1 <!-- id:gm-43 -->' <<<"$rows" || fail "$rows"
 }
 
-@test "reap: an ask routed to the human's sheet is never posed again; its row keeps its #ask gate whether the ask was routed to a hold or a sheet row and joins no hold, and a cancel after routing puts it on the decision sheet (ar-8410, ar-8574, ar-8874)" {
+@test "reap: an ask routed to the human's sheet is never posed again; its row keeps its #ask gate and joins no hold, and a cancel after routing puts it on the decision sheet (ar-8410, ar-8574, ar-8874)" {
   settle_fixture
   local d="$HOME/.agent/asks/game"
-  routed() { printf 'id: %s\nstatus: cancelled\nproject: game\nkind: question\nquestion: Plug in the drive?\nrouted_hold: %s\nclosed_reason: %s\n' "$@" > "$d/$1.md"; }
+  routed() { printf 'id: %s\nstatus: cancelled\nproject: game\nkind: question\nquestion: Plug in the drive?\nrouted_row: %s\nclosed_reason: %s\n' "$@" > "$d/$1.md"; }
   routed rt1 human-Held 'routed at sweep: an action, not a decision: sheet row sh-1, hold human-Held'
   routed rt2 human-rt2 'routed at post: an action, not a decision: sheet row sh-2, hold human-rt2'
   routed rt3 human-rt3 'human 2026-12-08: close it, a duplicate of sh-1'
   printf 'routed_cancelled: 2026-12-08T20:00:00-0800\n' >> "$d/rt3.md"
   routed rt4 human-rt4 'dropped by the human'
+  printf 'routed_cancelled: 2026-12-08T20:00:00-0800\n' >> "$d/rt4.md"
   routed rt5 human-Held 'human 2026-12-08: close it, not needed now'
   printf 'routed_cancelled: 2026-12-08T20:00:00-0800\n' >> "$d/rt5.md"
   # routed to a sheet row (ar-8573): no hold to follow, the row stands for the act whatever agent-hold says
@@ -569,33 +570,6 @@ STUB
   run settle_answered_gates
   assert_success
   run grep -E 'agent-ask post|ptask game --agent (drop|tag)' "$NOTES_FIXTURE/calls.log"
-  assert_failure
-}
-
-@test "reap: a row an earlier pass put on #hold/human-<id> goes back to #ask/<id>, once; a hold naming no ask on file, and any other hold, stay (ar-8574)" {
-  settle_fixture
-  local d="$HOME/.agent/asks/game"
-  printf 'id: rt1\nstatus: cancelled\nproject: game\nkind: question\nquestion: Plug in the drive?\nrouted_hold: human-rt1\nclosed_reason: routed at post: an action, not a decision: sheet row sh-1, hold human-rt1\n' > "$d/rt1.md"
-  row game agent gm-51 "- [ ] feat(game): on the hold agent-ask set $T #hold/human-rt1 <!-- id:gm-51 -->"
-  row game agent gm-52 "- [ ] feat(game): on a hold of no ask $T #hold/human-nope <!-- id:gm-52 -->"
-  row game agent gm-53 "- [ ] feat(game): on a resource hold $T #hold/release-cut <!-- id:gm-53 -->"
-  # an ask of that id that never set the hold (pending, no routed_hold) leaves a hand-set human-<id> hold alone
-  printf 'id: pend1\nstatus: pending\nproject: game\nkind: question\nquestion: q?\n' > "$d/pend1.md"
-  row game agent gm-54 "- [ ] feat(game): on a hand-set hold $T #hold/human-pend1 <!-- id:gm-54 -->"
-  run settle_answered_gates
-  assert_success
-  local rows; rows=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
-  grep -q '^- \[ \] feat(game): on the hold agent-ask set .*#ask/rt1 <!-- id:gm-51 -->' <<<"$rows" || fail "$rows"
-  ! grep -q 'on the hold agent-ask set .*#hold/' <<<"$rows" || fail "$rows"
-  grep -q '#hold/human-nope <!-- id:gm-52 -->' <<<"$rows" || fail "$rows"
-  grep -q '#hold/release-cut <!-- id:gm-53 -->' <<<"$rows" || fail "$rows"
-  grep -q '#hold/human-pend1 <!-- id:gm-54 -->' <<<"$rows" || fail "$rows"
-  grep -q 'moved game row gm-51 from #hold/human-rt1 back to #ask/rt1' "$FLEET_DISPATCH_JOURNAL" || fail "$(cat "$FLEET_DISPATCH_JOURNAL")"
-  # once: the next pass retags nothing
-  : > "$NOTES_FIXTURE/calls.log"
-  run settle_answered_gates
-  assert_success
-  run grep -E 'ptask game --agent tag' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
 

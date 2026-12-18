@@ -119,6 +119,7 @@ load 'run'
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
+  settled=$(tail -n 1 "$HOME/.local/state/agentctl/fleet-dispatch/passes.jsonl" | jq -r '[.outcome, .gate] | @tsv')
   # A stub the pass calls TERMs the pass's main shell, as systemd does at RuntimeMaxSec; the trap runs once the stub returns.
   # The main shell is the topmost ancestor running fleet-dispatch below bats, which the walk never passes.
   stub wt 'p=$PPID; top=; while [ "$p" -gt 1 ] && ! tr "\0" " " < /proc/$p/cmdline | grep -q bats-exec; do tr "\0" " " < /proc/$p/cmdline | grep -q "fleet-dispatch run" && top=$p; p=$(awk "{print \$4}" /proc/$p/stat); done; kill -TERM "${top:?no pass found}"; echo game-agent-2'
@@ -131,4 +132,6 @@ load 'run'
   log="$FLEET_DISPATCH_DIR/pass-steps.jsonl"
   # The finished pass, then the stopped one, stopped inside its starts: its steps end before the rest of the pass.
   assert_equal "$(jq -r '[.stopped, (.steps | test("reap wait [0-9]+s")), (.steps | test("rest \\(")), (.open >= 0 and .open <= .secs)] | @tsv' "$log")" $'false\ttrue\ttrue\ttrue\ntrue\ttrue\tfalse\ttrue'
+  # The finished pass carries its last passes.jsonl outcome and gate, and its starts; the stopped one settled none (ar-10155).
+  assert_equal "$(jq -r '[.outcome, (.gate // ""), .started] | @tsv' "$log")" "$settled"$'\t1\n\t\t0'
 }

@@ -133,11 +133,6 @@
 .local/lib/store-auth.sh PROBE_TIMEOUT
 .local/lib/store-auth.sh PROBE_TIMEOUT
 .local/lib/test-pick.sh _TEST_PICK_HOP_MAX
-.local/src/agent-ask/agent-ask AGENT_ASK_DEMOTE_MIN
-.local/src/agent-ask/agent-ask AGENT_ASK_DEMOTE_PRECISION
-.local/src/agent-ask/agent-ask AGENT_ASK_JUDGE_TIMEOUT
-.local/src/agent-ask/agent-ask AGENT_ASK_LIVE_BAR
-.local/src/agent-ask/agent-ask AGENT_ASK_QUESTION_MAX
 .local/src/agent-core/src/agent.rs HARNESS_IDLE_SECS
 .local/src/agent-core/src/agent.rs USER_HZ
 .local/src/agent-core/src/caller.rs MAX_HOPS

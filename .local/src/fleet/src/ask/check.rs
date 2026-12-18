@@ -6,6 +6,7 @@
 
 use super::answer;
 use super::due::Out;
+use super::floor;
 use super::judge;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
 use super::{EX_BAD_CALL, EX_MISSING};
@@ -32,6 +33,7 @@ pub(super) fn passes(env: &Env, host: &str, cmd: &str) -> bool {
     }
     let secs = env.ctx.n("AGENT_ASK_CHECK_TIMEOUT", 10).to_string();
     let ok = sys::bash(
+        &["fleet-hosts.sh"],
         "fleet_host_run \"$@\"",
         &[host, "timeout", &secs, "bash", "-c", cmd],
         &Opt::silent(),
@@ -67,18 +69,12 @@ fn answer_of(env: &Env, a: &Ask) -> Option<String> {
     releases.then_some(ans)
 }
 
-/// The floor the ask's words name, with the answer when there is one (`human_floor`); a bridge that
-/// failed reads as a floor, so the ask stays with the human.
-fn floor(a: &Ask, file: &Path, ans: Option<&str>) -> Option<String> {
+/// The floor the ask's words name, and with an answer the floor that answer meets
+/// (floor.rs `human_floor`); a floor that could not be read holds the ask for the human.
+fn floor(env: &Env, a: &Ask, file: &Path, ans: Option<&str>) -> Option<String> {
     let text = format!("{} {}", a.get("question"), a.get("options"));
-    let path = file.to_string_lossy();
-    let r = match ans {
-        Some(ans) => sys::reads("human_floor \"$1\" \"$2\" \"$3\"", &[&text, &path, ans]),
-        None => sys::reads("human_floor \"$1\"", &[&text]),
-    };
-    match r {
-        Ok(Some(f)) => Some(f.trim_end().to_string()),
-        Ok(None) => None,
+    match floor::human_floor(env, &text, ans.map(|_| file), ans) {
+        Ok(f) => f,
         Err(_) => Some("names a check that could not run (the bash bridge failed)".into()),
     }
 }
@@ -103,7 +99,7 @@ pub fn settle(env: &Env, file: &Path, keep_err: bool) -> bool {
     let Some(ans) = answer_of(env, &a) else {
         return false;
     };
-    if !passes(env, host, cmd) || floor(&a, file, Some(&ans)).is_some() {
+    if !passes(env, host, cmd) || floor(env, &a, file, Some(&ans)).is_some() {
         return false;
     }
     let fields = env.ctx.s("VERDICT_FIELDS");
@@ -156,7 +152,7 @@ pub fn check(env: &Env, words: &[String]) -> Out {
             EX_BAD_CALL,
         );
     }
-    if let Some(floor) = floor(&a, &f, None) {
+    if let Some(floor) = floor(env, &a, &f, None) {
         return bad(
             &format!("agent-ask check: {id} {floor}, so only the human answers it"),
             EX_BAD_CALL,

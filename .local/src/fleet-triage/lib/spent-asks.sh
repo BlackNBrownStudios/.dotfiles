@@ -65,7 +65,7 @@ triage_spent_ask() {
     # A red with no family of its own (red_family gave its cause hash) is named by its key, not the hash.
     q=${2#*: }
     if [ "$fam" = "$1" ]; then q="Red \"${q:0:56}\" needs"; else q="Reds of \"${fam:0:50}\" need"; fi
-    err=$(mktemp) || return 0
+    err=$(scratch_mktemp) || return 0
     # No session owns it: a triage run by hand from a session would otherwise tie it to that session.
     if [ -n "${8:-}" ]; then
       # A loop: every close held for a while and the red came back, owner pass included. What is left is the
@@ -88,7 +88,6 @@ What the watch says now: $(triage_watch_now "$2")" \
         "$q a step only you can take ($5): do it, wait or drop?" 2>"$err" </dev/null | tail -n 1)
     fi
     [[ "$id" =~ ^[A-Za-z0-9]+$ ]] || id=$(sed -nE '/[Aa]sk [A-Za-z0-9]+ stands for it/{s/.*[Aa]sk ([A-Za-z0-9]+) stands for it.*/\1/p;q;}' "$err")
-    rm -f "$err"
     [[ "$id" =~ ^[A-Za-z0-9]+$ ]] || { say "triage: could not ask about the spent red $2"; id=''; }
   fi
   printf '%s' "$id"

@@ -47,7 +47,6 @@
 .local/src/hub-core    .config/spend-work/classes
 .local/src/fleet       .local/src/agent-queue/
 .local/src/fleet       .local/src/claude-acct/
-.local/src/fleet       .local/src/agent-ask/
 .local/src/fleet       .local/src/fleet-bench/
 .local/src/fleet       .local/src/fleet-sessions/
 .local/src/fleet       .local/src/fleet-shepherd/

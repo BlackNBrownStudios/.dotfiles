@@ -75,7 +75,6 @@ pub mod front {
         match tool {
             "agent-queue" => Some(env!("FLEET_BASH_HASH_AGENT_QUEUE")),
             "claude-acct" => Some(env!("FLEET_BASH_HASH_CLAUDE_ACCT")),
-            "agent-ask" => Some(env!("FLEET_BASH_HASH_AGENT_ASK")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-sessions" => Some(env!("FLEET_BASH_HASH_FLEET_SESSIONS")),
             "fleet-shepherd" => Some(env!("FLEET_BASH_HASH_FLEET_SHEPHERD")),
@@ -261,6 +260,28 @@ pub(crate) mod test_util {
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, body).unwrap();
     }
+
+    /// A command at `<dir>/stub` that appends its words to `<dir>/stub.log`, prints `out` and exits
+    /// `rc`; its path, for a setting that names a command (`AGENT_ASK_QUEUE_CMD`).
+    pub fn logging_stub(dir: &Path, rc: i32, out: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let (cmd, log, body) = (dir.join("stub"), dir.join("stub.log"), dir.join("stub.out"));
+        write(&body, out);
+        let script = format!(
+            "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >>'{}'\ncat '{}'\nexit {rc}\n",
+            log.display(),
+            body.display()
+        );
+        write(&cmd, &script);
+        fs::set_permissions(&cmd, fs::Permissions::from_mode(0o755)).unwrap();
+        cmd.to_string_lossy().into_owned()
+    }
+
+    /// The words of the last call to [`logging_stub`] in `dir`.
+    pub fn stub_last_call(dir: &Path) -> String {
+        let log = fs::read_to_string(dir.join("stub.log")).unwrap_or_default();
+        log.lines().last().unwrap_or_default().to_string()
+    }
 }
 
 #[cfg(test)]
@@ -422,12 +443,6 @@ mod tests {
     }
 
     #[test]
-    fn skew_is_none_for_the_agent_ask_it_was_built_against() {
-        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../agent-ask");
-        assert_eq!(front::skew(&here).unwrap(), None);
-    }
-
-    #[test]
     fn skew_is_none_for_the_fleet_sessions_it_was_built_against() {
         let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fleet-sessions");
         assert_eq!(front::skew(&here).unwrap(), None);
@@ -450,7 +465,6 @@ mod tests {
         assert_eq!(bash.len(), 16);
         for other in [
             "claude-acct",
-            "agent-ask",
             "fleet-bench",
             "fleet-sessions",
             "fleet-shepherd",
@@ -458,5 +472,9 @@ mod tests {
             assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
         }
         assert_eq!(front::bash_hash("agent-land"), None);
+        assert!(
+            front::version_line("agent-ask").ends_with(" bash none"),
+            "agent-ask is all Rust: no bash to be stale against"
+        );
     }
 }

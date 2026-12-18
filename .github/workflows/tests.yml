@@ -357,7 +357,18 @@ jobs:
       # pods, with a run's jobs fetching at once, the full fetch ran past this job's timeout
       # (ar-5643). The weights step warns when the objects pass 20 MB, the sign that a new binary
       # type needs a line here. The fast job checks out the same way (&text-only, here).
-      - uses: actions/checkout@v4
+      # A checkout that stalls in `git checkout` (the blob:none fetch of the files the sparse list keeps)
+      # sat 10 minutes with no output until the job cap cancelled it (run 49654230471, job 152940770088,
+      # ar-9857), and the action does not retry a stalled fetch. 68 fast-tier checkouts in runs
+      # 50188345231, 50188607742 and 50188747257 took p99 7 s, max 8 s, so an attempt is capped at 2
+      # minutes (the retry too: the worst case is 4 of the job's 10) and a step after it runs the same
+      # checkout once more only when the first failed, with a warning so a stall that the retry
+      # rescues still shows. The action deletes the workspace's contents before it starts ("Deleting the
+      # contents of", clean: true), so the retry does not reuse the killed attempt's .git.
+      - id: checkout
+        uses: actions/checkout@v4
+        timeout-minutes: 2
+        continue-on-error: true
         with: &text-only
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           filter: blob:none
@@ -372,6 +383,14 @@ jobs:
             !*.webp
             !*.wav
             !*.pb
+      - name: Say the first checkout failed
+        if: steps.checkout.outcome != 'success'
+        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a stall is cut at 2 minutes); checking out once more"
+      - name: Check out again after a stalled checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@v4
+        timeout-minutes: 2
+        with: *text-only
       # The table is the `shard-weights` artifact the newest main gate job uploaded, read through the
       # API from any runner kind. It was an Actions cache entry, whose version hashes the compression
       # method: a pool pod (gzip) and a hosted runner (zstd) never saw each other's entry, and a hosted
@@ -558,7 +577,19 @@ jobs:
       idle: ${{ steps.jobs.outputs.idle }}
     steps:
       # Text only and depth 2, as weights (&text-only): the picks read path names, text and HEAD^1.
-      - uses: actions/checkout@v4
+      # A stalled checkout is capped and run once more, as in weights.
+      - id: checkout
+        uses: actions/checkout@v4
+        timeout-minutes: 2
+        continue-on-error: true
+        with: *text-only
+      - name: Say the first checkout failed
+        if: steps.checkout.outcome != 'success'
+        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a stall is cut at 2 minutes); checking out once more"
+      - name: Check out again after a stalled checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@v4
+        timeout-minutes: 2
         with: *text-only
       - *pick-base
       # The rust, notes, ui and fail-before jobs take a pod only when they have work (ar-7070). At the
@@ -801,7 +832,19 @@ jobs:
       # Text only, as the weights job: a shard's start waits on its node's disk (see the note
       # above the weights job), and the fonts and wallpapers were about 150 MB of each pod's
       # writes that no fast file reads.
-      - uses: actions/checkout@v4
+      # A stalled checkout is capped and run once more, as in weights.
+      - id: checkout
+        uses: actions/checkout@v4
+        timeout-minutes: 2
+        continue-on-error: true
+        with: *text-only
+      - name: Say the first checkout failed
+        if: steps.checkout.outcome != 'success'
+        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a stall is cut at 2 minutes); checking out once more"
+      - name: Check out again after a stalled checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@v4
+        timeout-minutes: 2
         with: *text-only
       - uses: ./.github/actions/bats-vendor
       - uses: ./.github/actions/queue-bin

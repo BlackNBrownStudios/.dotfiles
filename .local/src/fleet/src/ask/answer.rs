@@ -4,6 +4,7 @@
 //! the relay are relay.rs's; `settle-session` and `return` are settle.rs's.
 
 use super::due;
+use super::floor;
 use super::reply::{oneline, picked_option};
 use super::route;
 use super::set::{pair, Pair};
@@ -89,16 +90,35 @@ pub(crate) fn pending_set(ask: &Ask) -> Option<String> {
 /// it as STALLED, its only ask answered. Err when the human floor could not be read: `answer`
 /// refuses on it and `return` reopens nothing on it.
 pub(crate) fn agent_refused(
+    env: &Env,
     ask: &Ask,
     file: &Path,
     answer: &str,
 ) -> Result<Option<String>, String> {
+    if let Some(why) = judges_word(ask) {
+        return Ok(Some(why));
+    }
+    let text = format!("{} {}", ask.get("question"), ask.get("options"));
+    // A floor that could not be read is an Err, never a no, so a broken bridge never lets an agent
+    // answer for the human.
+    match floor::human_floor(env, &text, Some(file), Some(answer)) {
+        Ok(Some(why)) => Ok(Some(format!("it {why}"))),
+        Ok(None) => Ok(floor::sets_words_of(file).map(|why| format!("it {why}"))),
+        Err(rc) => Err(format!(
+            "it could not be checked against the human floor (exit {rc})"
+        )),
+    }
+}
+
+/// What the ask itself and the judge's verdict say against an agent's answer: an approval, an ask
+/// the judge marked human-only, or one it sent to the human.
+fn judges_word(ask: &Ask) -> Option<String> {
     if ask.get("kind") == "approval" {
-        return Ok(Some("it is an approval".into()));
+        return Some("it is an approval".into());
     }
     // gate: aa-human-only
     if ask.get("judge_human_only") == "true" {
-        return Ok(Some("the judge marked it human-only".into()));
+        return Some("the judge marked it human-only".into());
     }
     // A verdict held only for the answer it would give (judge_held_answer) leaves other answers to
     // the human floor.
@@ -107,29 +127,16 @@ pub(crate) fn agent_refused(
         && ask.get("judge_held_answer").is_empty()
     {
         let why = ask.get("judge_reason");
-        return Ok(Some(if why.is_empty() {
+        return Some(if why.is_empty() {
             "the judge sent it to the human".into()
         } else {
             format!(
                 "the judge sent it to the human: {}",
                 why.strip_suffix('.').unwrap_or(why)
             )
-        }));
+        });
     }
-    let text = format!("{} {}", ask.get("question"), ask.get("options"));
-    let f = file.to_string_lossy();
-    // One shell for both readers: each sources the whole entry. A reader that could not answer is
-    // an Err, never a no, so a broken bridge never lets an agent answer for the human.
-    let both = r#"w=$(human_floor "$1" "$2" "$3"); r=$?
-[ "$r" -ne 0 ] || { printf '%s\n' "$w"; exit 0; }
-[ "$r" -eq 1 ] || exit "$r"
-ask_sets_words "$2""#;
-    match sys::reads(both, &[&text, &f, answer]) {
-        Ok(why) => Ok(why.map(|why| format!("it {why}"))),
-        Err(rc) => Err(format!(
-            "it could not be checked against the human floor (exit {rc})"
-        )),
-    }
+    None
 }
 
 /// Record `by`'s answer with `extra` fields in one locked rewrite (state.rs); whether it took. A
@@ -155,7 +162,7 @@ fn say(quiet: bool, msg: &str) {
 /// only a pending ask, and only one `agent_refused` lets through. A refusal exits EX_REFUSED, so a
 /// caller can tell it from a floor that could not be read (EX_MISSING): agent-hold cancels a
 /// refused grant ask as moot, and must never cancel one only because the check broke (ar-10142).
-fn agent_may_not(ask: &Ask, f: &Path, id: &str, said: &str) -> Option<(i32, String)> {
+fn agent_may_not(env: &Env, ask: &Ask, f: &Path, id: &str, said: &str) -> Option<(i32, String)> {
     let st = ask.get("status");
     if st != "pending" {
         return Some((
@@ -163,7 +170,7 @@ fn agent_may_not(ask: &Ask, f: &Path, id: &str, said: &str) -> Option<(i32, Stri
             format!("agent-ask: {id} is {st}; an agent answer does not replace one"),
         ));
     }
-    let (rc, mine) = match agent_refused(ask, f, said) {
+    let (rc, mine) = match agent_refused(env, ask, f, said) {
         Ok(why) => (EX_REFUSED, why?),
         Err(why) => (EX_MISSING, why),
     };
@@ -232,7 +239,7 @@ pub fn answer(env: &Env, by: &str, id: &str, words: &[String], quiet: bool) -> i
         return audit(env, &f, of, &said, by);
     }
     if by == "agent" {
-        if let Some((rc, why)) = agent_may_not(&ask, &f, id, &said) {
+        if let Some((rc, why)) = agent_may_not(env, &ask, &f, id, &said) {
             say(quiet, &why);
             return rc;
         }
@@ -395,8 +402,8 @@ pub fn released(env: &Env, id: &str) -> Said {
     Ok(format!("answered {id}: done ({said})"))
 }
 
-/// Whether this process runs on agent-web's audited route: AGENT_AUDITED names its parent, which the
-/// bash entry set to itself when agent-web started it.
+/// Whether this process runs on agent-web's audited route: AGENT_AUDITED names its parent, which
+/// set it to itself when it started agent-ask (hub-core `audit::AUDITED_ENV`).
 fn audited() -> bool {
     std::env::var("AGENT_AUDITED")
         .is_ok_and(|v| v == std::os::unix::process::parent_id().to_string())
@@ -470,29 +477,20 @@ mod tests {
 
     #[test]
     fn the_judges_word_refuses_an_agent_answer() {
-        let p = Path::new("/nonexistent");
         assert_eq!(
-            agent_refused(&ask("kind: approval\n"), p, "")
-                .unwrap()
-                .unwrap(),
+            judges_word(&ask("kind: approval\n")).unwrap(),
             "it is an approval"
         );
         assert_eq!(
-            agent_refused(&ask("judge_human_only: true\n"), p, "")
-                .unwrap()
-                .unwrap(),
+            judges_word(&ask("judge_human_only: true\n")).unwrap(),
             "the judge marked it human-only"
         );
         assert_eq!(
-            agent_refused(&ask("judge: human\njudge_reason: money.\n"), p, "")
-                .unwrap()
-                .unwrap(),
+            judges_word(&ask("judge: human\njudge_reason: money.\n")).unwrap(),
             "the judge sent it to the human: money"
         );
         assert_eq!(
-            agent_refused(&ask("judge: human\n"), p, "")
-                .unwrap()
-                .unwrap(),
+            judges_word(&ask("judge: human\n")).unwrap(),
             "the judge sent it to the human"
         );
     }

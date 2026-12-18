@@ -1,13 +1,14 @@
 //! Getting an answer back to its session: `deliver` (typed into each live session waiting on the ask,
 //! a board row when nothing else takes it, its resume, the queue items held on it, the waiting items
-//! it names back in the queue) and `wait-delivered`. The claim and its finish are state.rs's. The glue
-//! that stays bash runs as a child: session.sh's `live_row` and `in_dialog`, fleet-hosts.sh's
-//! `fleet_host_run` for a session on a fleet worker, dispatch-wake.sh's `dispatch_wake`, and the
-//! `agent-panel`, `notes`, `ask-resume` and queue commands.
+//! it names back in the queue) and `wait-delivered`. The claim and its finish are state.rs's; a
+//! session's live row is session.rs's. The shared libs it calls through the bridge: fleet-hosts.sh's
+//! `fleet_host_run` for a session on a fleet worker and dispatch-wake.sh's `dispatch_wake`; it runs
+//! the `agent-panel`, `notes`, `ask-resume` and queue commands.
 
 use super::answer::first;
 use super::reply::oneline;
 use super::route::board_of;
+pub(crate) use super::session::{live_row, Live};
 use super::state;
 use super::sys::{self, Env, Opt};
 use crate::json::{self, Value};
@@ -26,43 +27,6 @@ const SIGTERM: i32 = 15; // mechanism: the signal number, the same on Linux and 
 
 extern "C" {
     fn kill(pid: i32, sig: i32) -> i32;
-}
-
-/// A session's agent-panel row while it lives: the JSON line `live_row` printed, and it read.
-pub(crate) struct Live {
-    pub raw: String,
-    pub row: Value,
-}
-
-impl Live {
-    fn s(&self, key: &str) -> &str {
-        self.row.at(key).as_str().unwrap_or("")
-    }
-
-    /// The worker the session runs on, empty when it runs here.
-    pub fn host(&self) -> &str {
-        self.s("host")
-    }
-
-    /// ` on <host>` for a session on a worker, else nothing.
-    fn on_host(&self) -> String {
-        match self.host() {
-            "" => String::new(),
-            h => format!(" on {h}"),
-        }
-    }
-}
-
-/// The agent-panel row of session `sid` while it lives, here or on a worker (session.sh `live_row`).
-/// Err with the exit code when the session is unseen, not gone: agent-panel list could not be read
-/// (live_row status 2) or the bridge failed. A caller that acts on "gone" waits for a read that works.
-pub(crate) fn live_row(sid: &str) -> Result<Option<Live>, i32> {
-    let r = sys::bash_fn("live_row \"$1\"", &[sid]);
-    if !r.ok() {
-        return Err(r.code);
-    }
-    let raw = r.out.lines().next().unwrap_or("").to_string();
-    Ok(json::parse(&raw).map(|row| Live { raw, row }))
 }
 
 /// The answer as the asking session is told it; a judge's names its rule and that the human can
@@ -164,7 +128,7 @@ fn file_board_row(ask: &Ask, text: &str, want: &str) -> Result<(), String> {
     }
 }
 
-/// Answering IS starting (the entry's header). Only the model resume obeys runner.ask-resume.ENABLED:
+/// Answering IS starting (usage.txt, "ANSWERING IS STARTING"). Only the model resume obeys runner.ask-resume.ENABLED:
 /// typing the answer into a live session and waking dispatch for held items are deliveries, not
 /// calls, and run with the runner off. ask-resume marks before it runs and detaches the long work, so
 /// this returns promptly; its failure must not fail the answer. A prompt resume carries on the asker's
@@ -221,6 +185,7 @@ fn released_by(env: &Env, id: &str, answer: &str) -> Vec<String> {
 /// timer's next fire. The wake file coalesces: a kick or pass already running takes the items itself.
 fn start_held() {
     sys::bash(
+        &["dispatch-wake.sh"],
         "dispatch_wake \"$1\"",
         &["agent-ask answer released held items"],
         &Opt::silent(),
@@ -387,7 +352,7 @@ fn requeue_one(env: &Env, ask: &Ask, slug: &str, tags: &str) -> bool {
 /// Enter was not taken. A fleet worker's row is typed in by that worker's agent-panel, over ssh
 /// (fleet_host_run). None when the answer went in, else why not, the failed delivery's note.
 fn deliver_to_session(ask: &Ask, said: &str, live: &Live) -> Option<String> {
-    if sys::bash("in_dialog \"$1\"", &[&live.raw], &Opt::quiet()).ok() {
+    if live.in_dialog() {
         return Some("its session is in a dialog, so the answer was not typed into it".into());
     }
     let msg = format!("Answer to ask {}: {said}", ask.get("id"));
@@ -402,7 +367,13 @@ fn deliver_to_session(ask: &Ask, said: &str, live: &Live) -> Option<String> {
     } else {
         let mut words = vec![host];
         words.extend(send);
-        sys::bash("fleet_host_run \"$@\"", &words, &to_err).code
+        sys::bash(
+            &["fleet-hosts.sh"],
+            "fleet_host_run \"$@\"",
+            &words,
+            &to_err,
+        )
+        .code
     };
     let session = ask.get("session");
     match rc {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # tests/pick.sh: the files one CI run of the fast tier tests. A pull request gets the picked set
 # plus tests/broad.txt; anything the picker cannot judge gets the whole tier, and says why.
-# The lib and tool-folder picks are in pick_part2.bats and pick_part3.bats, split off to keep each file under a pool shard's guard.
+# The lib and tool-folder picks are in pick_part2.bats to pick_part5.bats, split off to keep each file under a pool shard's guard and 175 s.
 
 bats_require_minimum_version 1.5.0
 load 'pick'

@@ -10,8 +10,8 @@
 //! coupling): `name US dir` a line, and the name of DIR (the dir itself, `default` for none).
 
 use super::{
-    addops, admission, admitops, asks, briefops, gateops, hold, lock, miss, owners, store, story,
-    storyops, tags, takesops,
+    addops, addstepops, admission, admitops, asks, briefops, gateops, hold, lock, miss, owners,
+    store, story, storyops, tags, takesops,
 };
 use crate::call::Call;
 use crate::clock;
@@ -69,6 +69,16 @@ impl Call {
     pub(crate) fn owned(&self, ops: &[(&str, &[&str])]) -> Option<Result<(), String>> {
         let (_, own) = ops.iter().find(|(o, _)| *o == self.op)?;
         Some(self.only(own))
+    }
+
+    /// `owned` for ops that each say whether they read the hold world: its flags allowed too.
+    pub(crate) fn owned_world(&self, ops: &[(&str, bool, &[&str])]) -> Option<Result<(), String>> {
+        let (_, world, own) = ops.iter().find(|(o, _, _)| *o == self.op)?;
+        Some(if *world {
+            only_world(self, own)
+        } else {
+            self.only(own)
+        })
     }
 
     pub(crate) fn need(&self, name: &str) -> Result<&str, String> {
@@ -649,6 +659,7 @@ pub fn run(args: &[String]) -> i32 {
         if let Some(r) = gateops::op(&c)
             .or_else(|| admitops::op(&c))
             .or_else(|| addops::op(&c))
+            .or_else(|| addstepops::op(&c))
             .or_else(|| noted(&c, &storyops::OPS, storyops::run))
             .or_else(|| noted(&c, &takesops::OPS, takesops::run))
             .or_else(|| briefops::op(&c))

@@ -798,34 +798,82 @@ echo "$2: room"; exit 0
   assert_output --partial '--context takes full, domain or minimal'
 }
 
-@test "canary ablate: queues each task under full, domain and minimal, a rep a cell, as claude lanes at low priority; a second pass queues nothing, a bad set is refused" {
-  canary_fixture
+# The after-deploy run of #5869's queue verb (a session) was sent to the board: only dispatch's pull adds a canary, so its top-up is the ablation's door.
+@test "canary ablate: dispatch's top-up queues each due cell under full, domain and minimal as one lane after the baseline, a cell a round, at low priority; a cell with its graded runs is not due" {
+  kpi_setup; kpi_fixture; canary_fixture
   week=$(date -d "@$T0" +%Gw%V)
-  export BENCH_CANARY_ABLATION="$SANDBOX/ablation.json"
-  run "$SUBJECT_TRIAGE" canary ablate
-  assert_failure 2
-  assert_output --partial 'no task set'
+  export BENCH_CANARY_ABLATION="$SANDBOX/ablation.json" BENCH_CANARY_LANES="$SANDBOX/no-lanes" BENCH_ROOM_CMD=room-stub
+  printf '#!/usr/bin/env bash\necho room\n' > "$SANDBOX/bin/room-stub"; chmod +x "$SANDBOX/bin/room-stub"
   echo '{"tasks":["greet"],"reps":2,"min_gain_pts":10}' > "$BENCH_CANARY_ABLATION"
-  run "$SUBJECT_TRIAGE" canary ablate --dry-run
+  run "$SUBJECT_TRIAGE" canary queue --max 2
   assert_success
-  assert_output --partial 'would queue 6 runs: greet x full domain minimal x 2'
-  assert_equal "$(ls "$CQ" | grep -c '^canary-')" 0
-  run "$SUBJECT_TRIAGE" canary ablate
-  assert_success
-  assert_output "fleet-bench: canary ablate: 6 queued for $week (the rest already queued)"
+  assert_line "fleet-bench: canary: 1 queued for $week"
+  assert_line "fleet-bench: canary: 1 queued for $week (ablation)"
   assert_equal "$(jq -c '[.context, .priority]' "$CQ/canary-greet-$week-claude-ful.json")" '["full","low"]'
+  run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  assert_line "fleet-bench: canary: 5 queued for $week (ablation)"
+  assert_equal "$(ls "$CQ"/*.json | wc -l)" 7
   assert_equal "$(jq -c '.context' "$CQ/canary-greet-$week-claude-dom.json")" '"domain"'
   assert_equal "$(jq -c '.context' "$CQ/canary-greet-$week-claude-min-r2.json")" '"minimal"'
   assert_equal "$(jq -r '.title' "$CQ/canary-greet-$week-claude-ful-r2.json")" "check(canary): greet $week claude#full~2"
-  run "$SUBJECT_TRIAGE" canary ablate
+  run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success; assert_output ''
+  # Due by graded runs: domain has its 2, minimal 1 of 2 (a fail is a run), and full only a fault (not run), so it owes both.
+  rm "$CQ"/*.json
+  ablate_rows domain 1 2 100; ablate_rows minimal 0 1 200
+  jq -cn '{epoch: 300, run: "f", id: "greet", harness: "claude", pass: false, rc: 127, context: "full"}' >> "$FLEET_BENCH_DIR/canary.jsonl"
+  run "$SUBJECT_TRIAGE" canary queue --max 9
   assert_success
-  assert_output "fleet-bench: canary ablate: 0 queued for $week (the rest already queued)"
-  run "$SUBJECT_TRIAGE" canary ablate --bogus
-  assert_failure 2
+  assert_equal "$(cd "$CQ" && ls *.json | LC_ALL=C sort | tr '\n' ' ')" "canary-greet-$week-claude-ful-r2.json canary-greet-$week-claude-ful.json canary-greet-$week-claude-min-r2.json canary-greet-$week.json "
+  # The ablation is one lane: a cell a round, so a configured lane still gets its share of a small top-up.
+  rm "$CQ"/*.json; : > "$FLEET_BENCH_DIR/canary.jsonl"
+  export BENCH_HARNESSES="$SANDBOX/harnesses.json"; printf 'codex sol\n' > "$BENCH_CANARY_LANES"
+  echo '{"harnesses":{"codex":{"source":"codex"}}}' > "$BENCH_HARNESSES"
+  run "$SUBJECT_TRIAGE" canary queue --max 3
+  assert_success
+  assert_equal "$(cd "$CQ" && ls *.json | LC_ALL=C sort | tr '\n' ' ')" "canary-greet-$week-claude-ful.json canary-greet-$week-codex-sol.json canary-greet-$week.json "
+  rm "$BENCH_CANARY_LANES"
+  # No Claude room: the cells wait and the baseline still queues; a malformed set is said and fails no other lane, so
+  # dispatch's idle stamp still holds (a failed top-up is asked again every pass).
+  rm "$CQ"/*.json
+  BENCH_ROOM_CMD=false run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  assert_line "fleet-bench: canary: the ablation not queued, no Claude account has room"
+  assert_equal "$(ls "$CQ"/*.json | wc -l)" 1
   echo '{"tasks":["a b"],"reps":2}' > "$BENCH_CANARY_ABLATION"
+  run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  assert_output --partial 'needs tasks (ids) and reps (a whole number), so no ablation cell is queued'
+  # The queue verb is gone: a session's add would go to the board.
   run "$SUBJECT_TRIAGE" canary ablate
   assert_failure 2
-  assert_output --partial 'needs tasks (ids) and reps'
+}
+
+@test "canary ablate: a queued cell survives the week rollover and a later week's top-up queues only still-missing cells" {
+  canary_fixture
+  week=$(date -d "@$T0" +%Gw%V)
+  later=$(date -d "@$((T0 + 7 * 86400))" +%Gw%V)
+  export BENCH_CANARY_ABLATION="$SANDBOX/ablation.json" BENCH_CANARY_LANES="$SANDBOX/no-lanes" BENCH_ROOM_CMD=room-stub
+  printf '#!/usr/bin/env bash\necho room\n' > "$SANDBOX/bin/room-stub"; chmod +x "$SANDBOX/bin/room-stub"
+  echo '{"tasks":["greet"],"reps":1,"min_gain_pts":10}' > "$BENCH_CANARY_ABLATION"
+  # Week W: the baseline and one cell per condition.
+  BENCH_NOW=$T0 run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  assert_line "fleet-bench: canary: 3 queued for $week (ablation)"
+  assert_equal "$(ls "$CQ" | grep -c -- '-claude-')" 3
+  # Roll canary_week on: a top-up retires earlier weeks, but not the context cells, so they stay queued and
+  # none is queued again for the later week. The stub keeps no from:, which the real queue stamps and canary_retire selects on.
+  for f in "$CQ"/canary-greet-$week*.json; do jq '.from = "canary"' "$f" > "$f.t" && mv "$f.t" "$f"; done
+  BENCH_NOW=$((T0 + 7 * 86400)) run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  assert_line "fleet-bench: canary: retired 1 queued item(s) of an earlier week than $later"
+  refute_output --partial '(ablation)'
+  run jq -r '.title' "$CQ"/canary-greet-$week-*.json
+  assert_line "check(canary): greet $week claude#full"
+  assert_line "check(canary): greet $week claude#domain"
+  assert_line "check(canary): greet $week claude#minimal"
+  [ -z "$(ls "$CQ"/canary-greet-$later-claude-*.json 2>/dev/null)" ] || fail "a later-week ablation cell was queued"
 }
 
 # ablate_rows <condition> <passes> <runs> <epoch0>: score rows of the task greet under a context condition

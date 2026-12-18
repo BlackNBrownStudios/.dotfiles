@@ -1,7 +1,9 @@
-//! agent-ask's native surface. The read verbs (`list`, `count`, `show`, `decision`,
-//! `answer-names`, `resumable`) run here on agent-core's `Ask`, the one reader of an ask file; `store <op>` is
-//! the core the bash libs call (the entry's `ask_store`) until the verbs that call it are ported.
-//! `store` is not a user verb; its ops (a bare `--` before the words ends the flags):
+//! agent-ask, all of it: `main` is the tool. The read verbs (`list`, `count`, `show`, `decision`,
+//! `answer-names`, `resumable`) run here on agent-core's `Ask`, the one reader of an ask file; every
+//! other verb is a `store` op of the same name (`STORE_VERBS`), so a verb and its op are one code
+//! path. `--help` prints `usage.txt`; the design behind the verbs is `.config/agent-ask/README.md`.
+//! `store` is also callable by name (`agent-ask store <op> [-- words]`, what judge-eval and the
+//! tests read); its ops beyond the verbs (a bare `--` before the words ends the flags):
 //! - `parked FILE`: exit 0 when FILE's `parked_until` is still ahead, else 1.
 //! - `named-options OPTIONS TEXT`: each option of `a|b|c` the text names, one a line.
 //! - `picks`: `id TAB options TAB answer` rows on stdin -> `id TAB option` for each answer that
@@ -9,13 +11,11 @@
 //! - `drop [--held] FILE KEY...`: remove those keys' lines in one locked rewrite; `--held`: the
 //!   caller holds the project's lock already.
 //! - `queue-changed`: touch the store's `.changed` marker.
-//! - the judge, the due pass and the park verbs (ops.rs, which lists them): `judge`, `precedents`,
-//!   `standing`, `batch`, `sweep`, `assume-due`, `expire`, `park`, `unpark`, `recommend`, `line`.
-//! - the verbs the entry routes here whole (ops.rs): `post`, `check`, `card`, `trace`, `answer`,
-//!   `said`, `return`, `cancel`, `released`, `settle-session`, `deliver`, `wait-delivered`,
-//!   `target`, `reopen`, `reopen-on-answer`.
+//! - `live-rules`: the live judge cells (ops.rs).
+//! - `setting KEY...`: each `AGENT_ASK_*` setting's value, one a line (`sys::Ctx`, their one home),
+//!   for a bash reader of the same numbers (judge-eval's live bar and demote list).
 //!
-//! A call the op does not know exits EX_USAGE; a verb's usage error exits 2, as the bash did.
+//! A call the op does not know exits EX_USAGE; a verb's usage error exits 2 (EX_BAD_CALL).
 
 use super::{drop, list, state, EX_BAD_CALL, EX_MISSING};
 use crate::call::{Call, EX_USAGE};
@@ -25,8 +25,8 @@ use agent_core::now_secs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-/// The verbs that run natively; every other goes to the bash entry.
-pub const VERBS: &[(&str, crate::front::Verb)] = &[
+/// The read verbs that run here, not through a `store` op.
+const VERBS: &[(&str, crate::front::Verb)] = &[
     ("list", list_verb),
     ("count", count_verb),
     ("show", show_verb),
@@ -286,6 +286,13 @@ fn dispatch(c: &Call) -> Result<Out, String> {
                 i32::from(!ask.is_some_and(|a| a.parked(now_secs()))),
             ))
         }
+        "setting" => {
+            let ctx = super::sys::Ctx::load(&[])?;
+            Ok((
+                lines(c.words.iter().map(|k| ctx.s(k).to_string()).collect()),
+                0,
+            ))
+        }
         "named-options" => {
             let (options, text) = (c.word(0, "options")?, c.word(1, "text")?);
             Ok((lines(named_options(options, text)), 0))
@@ -335,6 +342,169 @@ fn state_op(c: &Call) -> Result<Out, String> {
             Ok((String::new(), 0))
         }
         _ => super::ops::table(c),
+    }
+}
+
+/// The verbs that are a `store` op of the same name, given the words after the verb as the op's
+/// words (`store <verb> -- <words>`), so a word that opens with `--` stays the op's to read.
+const STORE_VERBS: &[&str] = &[
+    "post",
+    "card",
+    "check",
+    "trace",
+    "target",
+    "reopen-on-answer",
+    "reopen",
+    "answer",
+    "return",
+    "said",
+    "cancel",
+    "released",
+    "settle-session",
+    "park",
+    "unpark",
+    "recommend",
+    "line",
+    "judge",
+    "precedents",
+    "standing",
+    "batch",
+    "sweep",
+    "assume-due",
+    "expire",
+    "deliver",
+    "wait-delivered",
+    "delivery-seen",
+    "mark-resumed",
+];
+
+/// The verbs that write nothing, so they start no store sync (`sync_after`); the native read
+/// verbs start none either.
+const READ_VERBS: &[&str] = &[
+    "card",
+    "capability-keys",
+    "live-sessions",
+    "titles",
+    "trace",
+    "precedents",
+    "-h",
+    "--help",
+    "help",
+];
+
+const USAGE: &str = include_str!("usage.txt");
+
+/// agent-ask's `main`: `--version`, `store`, the read verbs, the verbs that are `store` ops, the
+/// three that call a shared lib or the registry, and help. A bare call lists.
+pub fn main(args: &[String]) -> i32 {
+    let Some((verb, rest)) = args.split_first() else {
+        return list_verb(&[]);
+    };
+    if verb == "store" {
+        return store(rest);
+    }
+    if let Some((_, f)) = VERBS.iter().find(|(name, _)| name == verb) {
+        return f(rest);
+    }
+    let known = STORE_VERBS.contains(&verb.as_str()) || READ_VERBS.contains(&verb.as_str());
+    if !known {
+        eprintln!("agent-ask: unknown command '{verb}'");
+        eprint!("{USAGE}");
+        return 1;
+    }
+    let code = match verb.as_str() {
+        "-h" | "--help" | "help" => {
+            print(USAGE);
+            0
+        }
+        "capability-keys" => capability_keys(),
+        "live-sessions" => live_sessions(),
+        "titles" => titles(),
+        _ => {
+            let mut op = vec![verb.clone(), "--".to_string()];
+            op.extend_from_slice(rest);
+            store(&op)
+        }
+    };
+    if !READ_VERBS.contains(&verb.as_str()) {
+        sync_after();
+    }
+    code
+}
+
+/// A write reaches the other machines at once: store-sync pushes the queue and asks (it does
+/// nothing when they are clean). Only when these asks are the store's, and never under the hook's
+/// own sync (AGENT_STORE_HOOK, as in agent-queue). A read verb starts none: the hub reads `list`
+/// twice per board read, and each read's sync committed and merged the store it watches, whose
+/// merge started the next read (razer, 2026-12-07: about 1800 lists and 187 store-sync commits an
+/// hour). A read sees the store as of the last sync, the trade agent-queue made in ar-7705.
+fn sync_after() {
+    if std::env::var_os("AGENT_STORE_HOOK").is_some_and(|v| !v.is_empty())
+        || !asks::root().starts_with(agent_core::store::root())
+    {
+        return;
+    }
+    let _ = std::process::Command::new("store-sync")
+        .args(["--now", "--bg"])
+        .env("AGENT_STORE_HOOK", "1")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+/// The keys of capabilities.md's human-only table, one a line (fleet-bench triage reads them).
+fn capability_keys() -> i32 {
+    let ctx = match super::sys::Ctx::load(&[]) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("agent-ask: {e}");
+            return EX_BAD_CALL;
+        }
+    };
+    let r = super::sys::bash(
+        &["capabilities.sh"],
+        "capability_keys \"$1\"",
+        &[ctx.s("AGENT_ASK_CAPABILITIES_DOC")],
+        &super::sys::Opt::default(),
+    );
+    print(&r.out);
+    r.code
+}
+
+/// The Claude session ids running now, one a line: the questions panel marks the rest dead.
+fn live_sessions() -> i32 {
+    let r = super::sys::bash(
+        &["live-sessions.sh"],
+        "live_session_ids",
+        &[],
+        &super::sys::Opt::default(),
+    );
+    print(&r.out);
+    r.code
+}
+
+/// Claude session ids on stdin -> `id TAB title` for each the session registry has a title for.
+fn titles() -> i32 {
+    let mut ids = String::new();
+    if let Err(e) = std::io::stdin().read_to_string(&mut ids) {
+        eprintln!("agent-ask: titles: stdin: {e}");
+        return EX_BAD_CALL;
+    }
+    let ids: Vec<&str> = ids.lines().filter(|l| !l.is_empty()).collect();
+    match super::session::titles(&ids) {
+        Ok(rows) => {
+            print(
+                &rows
+                    .iter()
+                    .map(|(id, t)| format!("{id}\t{t}\n"))
+                    .collect::<String>(),
+            );
+            0
+        }
+        Err(e) => {
+            eprintln!("agent-ask: titles: {e}");
+            EX_BAD_CALL
+        }
     }
 }
 
@@ -456,6 +626,30 @@ mod tests {
 
     fn run(a: &[&str]) -> Result<Out, String> {
         Call::parse(&args(a), SWITCHES).and_then(|c| dispatch(&c))
+    }
+
+    #[test]
+    fn every_read_verb_is_one_main_serves_so_a_renamed_verb_cannot_linger() {
+        const SELF_SERVED: &[&str] = &[
+            "capability-keys",
+            "live-sessions",
+            "titles",
+            "-h",
+            "--help",
+            "help",
+        ];
+        for v in READ_VERBS {
+            assert!(
+                STORE_VERBS.contains(v) || SELF_SERVED.contains(v),
+                "not served: {v}"
+            );
+            assert!(
+                !VERBS.iter().any(|(n, _)| n == v),
+                "{v} is in VERBS, which never syncs"
+            );
+        }
+        // NEGATIVE CONTROL: a write verb is served and is no read verb.
+        assert!(STORE_VERBS.contains(&"post") && !READ_VERBS.contains(&"post"));
     }
 
     #[test]
