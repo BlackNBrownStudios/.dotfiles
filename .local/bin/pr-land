@@ -7,6 +7,8 @@
 # Prints `landed #<pr> <merge sha>`. Exit 0 landed or already merged; 1 a red check, a draft, a closed
 # PR, a queue that removed it, or the wait timed out; 2 usage; 3 it conflicts with its base.
 # The work-machine landing (one-shot references/job-mode.md); the fleet lands a queue item with agent-land.
+# GitHub only: every read is GitHub's GraphQL. It does not read through so_pr_view (forge-pr.sh), whose
+# forge pick runs fleet-forge, which a work machine does not build; a Forgejo repo fails its first read.
 
 set -euo pipefail
 
@@ -30,15 +32,22 @@ TIMEOUT=${PR_LAND_TIMEOUT:-3600} # mechanism: a bound on one wait, which a re-ru
 [ -n "$repo" ] || repo=$(gh repo view --json nameWithOwner -q .nameWithOwner)
 R=(--repo "$repo")
 
-view=$(gh pr view "$pr" "${R[@]}" --json state,isDraft,headRefOid,baseRefName,mergeable,mergeCommit)
-view_field() { jq -r "$1" <<<"$view"; }
-case $(view_field .state) in
-  MERGED) echo "landed #$pr $(view_field '.mergeCommit.oid')"; exit 0 ;;
+# pr_read: the PR as GitHub has it now, every field a step below reads, into $q.
+pr_read() {
+  q=$(gh api graphql -f o="${repo%/*}" -f r="${repo#*/}" -F n="$pr" -f query='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) {
+    state isDraft headRefOid baseRefName mergeable isInMergeQueue autoMergeRequest { enabledAt } mergeCommit { oid } } } }') &&
+    jq -e '.data.repository.pullRequest.state' <<<"$q" >/dev/null 2>&1 || { echo "pr-land: could not read #$pr in $repo: $q" >&2; exit 1; }
+}
+pr_field() { jq -r ".data.repository.pullRequest | $1" <<<"$q"; }
+
+pr_read
+case $(pr_field .state) in
+  MERGED) echo "landed #$pr $(pr_field .mergeCommit.oid)"; exit 0 ;;
   CLOSED) echo "pr-land: #$pr is closed: reopen it (gh pr reopen $pr) or drop it" >&2; exit 1 ;;
 esac
-head=$(view_field .headRefOid) base=$(view_field .baseRefName)
-[ "$(view_field .isDraft)" != true ] || { echo "pr-land: #$pr is a draft: gh pr ready $pr, then re-run" >&2; exit 1; }
-[ "$(view_field .mergeable)" != CONFLICTING ] || { echo "pr-land: #$pr conflicts with $base: merge $base into its branch, push, then re-run" >&2; exit 3; }
+head=$(pr_field .headRefOid) base=$(pr_field .baseRefName)
+[ "$(pr_field .isDraft)" != true ] || { echo "pr-land: #$pr is a draft: gh pr ready $pr, then re-run" >&2; exit 1; }
+[ "$(pr_field .mergeable)" != CONFLICTING ] || { echo "pr-land: #$pr conflicts with $base: merge $base into its branch, push, then re-run" >&2; exit 3; }
 
 if [ -n "$dry" ]; then
   echo "would wait for the checks on #$pr at ${head:0:8}"
@@ -67,16 +76,14 @@ out=$(gh pr merge "$pr" "${R[@]}" --squash --match-head-commit "$head" 2>&1) || 
 # counts only on two reads in a row.
 deadline=$((SECONDS + TIMEOUT)) gone=0
 while :; do
-  q=$(gh api graphql -f o="${repo%/*}" -f r="${repo#*/}" -F n="$pr" -f query='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) { state isInMergeQueue autoMergeRequest { enabledAt } mergeCommit { oid } } } }')
-  st=$(jq -r '.data.repository.pullRequest | if .state != "OPEN" then .state elif .isInMergeQueue or .autoMergeRequest then "QUEUED" else "REMOVED" end' <<<"$q")
-  case $st in
-    MERGED) echo "landed #$pr $(jq -r '.data.repository.pullRequest.mergeCommit.oid' <<<"$q")"; exit 0 ;;
+  pr_read
+  case $(pr_field 'if .state != "OPEN" then .state elif .isInMergeQueue or .autoMergeRequest then "QUEUED" else "REMOVED" end') in
+    MERGED) echo "landed #$pr $(pr_field .mergeCommit.oid)"; exit 0 ;;
     CLOSED) echo "pr-land: #$pr was closed before it merged" >&2; exit 1 ;;
     QUEUED) gone=0 ;;
     REMOVED)
       gone=$((gone + 1))
       [ "$gone" -lt 2 ] || { echo "pr-land: $base's merge queue removed #$pr unmerged: read its run (gh run list --event merge_group --repo $repo), fix, then re-run" >&2; exit 1; } ;;
-    *) echo "pr-land: unreadable state for #$pr: $q" >&2; exit 1 ;;
   esac
   [ "$SECONDS" -lt "$deadline" ] || { echo "pr-land: #$pr not merged after ${TIMEOUT}s: re-run to wait again" >&2; exit 1; }
   sleep "$POLL"

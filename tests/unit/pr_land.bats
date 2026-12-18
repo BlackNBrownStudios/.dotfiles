@@ -9,18 +9,18 @@ setup() {
   S="$BATS_TEST_TMPDIR"
   mkdir -p "$S/bin"
   : >"$S/calls"
-  # gh: pr view prints $S/view; pr checks prints $S/checks and exits with $S/checks.rc; pr merge
-  # exits with $S/merge.rc; api graphql prints the first line of $S/states and drops it.
+  # gh: pr checks prints $S/checks and exits with $S/checks.rc; pr merge exits with $S/merge.rc; api
+  # graphql prints $S/view on its first call (the read before the merge), then the first line of
+  # $S/states, dropping it.
   cat >"$S/bin/gh" <<EOF
 #!/usr/bin/env bash
 S="$S"
 printf '%s\n' "\$*" >>"\$S/calls"
 case "\$1 \$2" in
   "repo view") echo own/repo ;;
-  "pr view") cat "\$S/view" ;;
   "pr checks") cat "\$S/checks" 2>/dev/null; exit "\$(cat "\$S/checks.rc" 2>/dev/null || echo 0)" ;;
   "pr merge") exit "\$(cat "\$S/merge.rc" 2>/dev/null || echo 0)" ;;
-  "api graphql") head -1 "\$S/states"; sed -i.bak 1d "\$S/states" ;;
+  "api graphql") if [ ! -e "\$S/viewed" ]; then touch "\$S/viewed"; cat "\$S/view"; else head -1 "\$S/states"; sed -i.bak 1d "\$S/states"; fi ;;
   *) echo "gh stub: unexpected \$*" >&2; exit 9 ;;
 esac
 EOF
@@ -29,10 +29,14 @@ EOF
   open_pr
 }
 
-# open_pr [MERGEABLE] [DRAFT]: the PR as gh pr view reads it.
+# open_pr [MERGEABLE] [DRAFT]: the PR as the read before the merge sees it.
 open_pr() {
-  printf '{"state":"OPEN","isDraft":%s,"headRefOid":"abc123def456","baseRefName":"main","mergeable":"%s","mergeCommit":null}\n' "${2:-false}" "${1:-MERGEABLE}" >"$S/view"
+  rm -f "$S/viewed"
+  pr_json '{"state":"OPEN","isDraft":'"${2:-false}"',"headRefOid":"abc123def456","baseRefName":"main","mergeable":"'"${1:-MERGEABLE}"'","mergeCommit":null}' >"$S/view"
 }
+
+# pr_json PR: PR wrapped as GitHub's GraphQL answers it.
+pr_json() { printf '{"data":{"repository":{"pullRequest":%s}}}\n' "$1"; }
 
 # state STATE QUEUED [AUTO]: one graphql answer for the wait.
 state() {
@@ -59,7 +63,7 @@ state() {
   assert_success
   assert_output --partial 'landed #42 m3rg3d'
   run grep -c '^api graphql' "$S/calls"
-  assert_output 3
+  assert_output 4
   run grep -c '^repo view' "$S/calls"
   assert_output 0
 }
@@ -101,7 +105,14 @@ state() {
   assert_failure 1
   assert_output --partial 'merge queue removed #42'
   run grep -c '^api graphql' "$S/calls"
-  assert_output 4
+  assert_output 5
+}
+
+@test "an unreadable PR exits 1 and names it" {
+  echo 'Could not resolve to a PullRequest' >"$S/view"
+  run "$PL" 42
+  assert_failure 1
+  assert_output --partial 'could not read #42 in own/repo'
 }
 
 @test "a refused merge exits 1 and says why" {
@@ -112,11 +123,12 @@ state() {
 }
 
 @test "already merged, draft, closed and --dry-run" {
-  echo '{"state":"MERGED","mergeCommit":{"oid":"old"}}' >"$S/view"
+  pr_json '{"state":"MERGED","mergeCommit":{"oid":"old"}}' >"$S/view"
   run "$PL" 42
   assert_success
   assert_output 'landed #42 old'
-  echo '{"state":"CLOSED"}' >"$S/view"
+  rm -f "$S/viewed"
+  pr_json '{"state":"CLOSED"}' >"$S/view"
   run "$PL" 42
   assert_failure 1
   open_pr MERGEABLE true
