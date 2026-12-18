@@ -410,6 +410,9 @@ rules_measure() {
 }
 
 # rules_states -> each register row, one JSON object a line, with form, anchored, value, limited, err, holds, moved, dead, restates, state.
+# A source not on this machine is absent whatever its measure would print, so the measure is not run: it reads that same
+# missing checkout, and a count over it prints 0 (a failed git left to wc -l) or a syntax error, which moved the row or
+# left a dead probe on every machine without the checkout (ar-10318).
 rules_states() {
   [ -s "$RULES_REGISTER" ] || return 0
   local src anchor cmd enf value anchored limited err enforcer why rc text srcs shared_read=
@@ -429,9 +432,6 @@ rules_states() {
     else anchored=false
     fi
     value="" limited=false why=""
-    # A source not on this machine is absent whatever its measure would print: the measure reads that
-    # same missing checkout, and a count over it prints 0 (a failed git left to wc -l) or a syntax error,
-    # which moved the row or left a dead probe on every machine without the checkout (ar-10318).
     if [ -n "$cmd" ] && [ "$anchored" != null ]; then
       rules_measure "$cmd"; rc=$?
       # A counting measure prints 0 when GitHub did not answer, so its number goes too.
