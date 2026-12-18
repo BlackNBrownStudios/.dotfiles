@@ -62,7 +62,7 @@ _calendar_scan_icalbuddy() {
   raw="$("$buddy" -npn -nc -nrd -b "@EVT@" -ps "|@P@|" -iep "datetime,title" \
           -po "datetime,title" -df "%Y-%m-%d" -tf "%H:%M" eventsToday+1 2>&1)"
 
-  if printf '%s' "$raw" | grep -qi "no calendars"; then
+  if grep -qi "no calendars" <<<"$raw"; then
     printf 'ERR\tno cal access\n'; return 0
   fi
 
@@ -89,7 +89,7 @@ _calendar_scan_icalbuddy() {
     # dt is "<sdate> <stime> - <etime>" or "<sdate> <stime> - <edate> <etime>".
     start="${dt%% - *}"; end="${dt#* - }"
     sdate="${start%% *}"; stime="${start##* }"
-    if printf '%s' "$end" | grep -q ' '; then
+    if grep -q ' ' <<<"$end"; then
       edate="${end%% *}"; etime="${end##* }"
     else
       edate="$sdate"; etime="$end"
