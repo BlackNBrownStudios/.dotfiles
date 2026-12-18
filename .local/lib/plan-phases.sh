@@ -238,6 +238,7 @@ task_plan_phases() {
     n=${BASH_REMATCH[1]// and / }
     p=$(_md_path "${BASH_REMATCH[3]}" "$end") && printf '%s\t%s\n' "$p" "$n"
   done <<<"$1"
+  return 0   # a brief line with no .md path is no phase, never a failed parse (set -e callers)
 }
 
 # plan_session_phases <plan file> -> plan_phase_list of the phases the session on this plan works: the

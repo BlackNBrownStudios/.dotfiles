@@ -648,7 +648,7 @@ hand_plan() {
 # to pass by hand, while plan_landed read it landed (2026-12-17, ar-10389).
 land_phases=''
 landed_phases() {
-  local p ph ids feed d n
+  local p ph ids feed d n canon_p stub_n
   [ -n "$it" ] && [ "$partial" -eq 0 ] && [ "$failing" -eq 0 ] || return 0
   p=$(jq -r '.plan // ""' <<<"$it") ph=$(jq -r '.phases // ""' <<<"$it")
   ids=$( { jq -r '.row // "" | split(":")[1:] | join(":")' <<<"$it"; jq -r '(.takes // "") | split(" ")[] | sub("^[^:]*:"; "")' <<<"$it"; } |
@@ -662,9 +662,11 @@ landed_phases() {
       [ -z "$feed" ] || while IFS= read -r -d '' d; do task_plan_phases "$d"; done < <(jq -j '.rows[]?
         | ((.details // []) | if type == "array" then join("\n") else tostring end) + "\u0000"' <<<"$feed" 2>/dev/null)
     } | while IFS=$'\t' read -r p ph; do
-      p=$(plan_canon "$(realpath -m -- "${p/#\~/$HOME}")")
+      # A pointer stub is one phase of its canonical plan: that plan and the stub's N, whatever number named the stub.
+      p=$(realpath -m -- "${p/#\~/$HOME}") stub_n=''
+      IFS=$'\t' read -r canon_p stub_n < <(plan_pointer "$p") && p=$canon_p ph=$stub_n
       for n in ${ph//,/ }; do printf '%s\t%s\n' "$p" "$n"; done
-    done | awk '!seen[$0]++')
+    done | awk '!seen[$0]++') || land_phases=''
 }
 
 # plan_tick <plan> <phase text> [<tmp>]: "- [ ] <phase>..." becomes "- [x] <phase>... (#<pr>)", under a lock on the plan

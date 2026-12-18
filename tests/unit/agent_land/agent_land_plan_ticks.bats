@@ -99,3 +99,28 @@ phase_item() {
   assert_success
   assert_line "plan: ticked phase 3 of $TP"
 }
+
+@test "landed_phases: a pointer stub ticks its canonical plan's phase, by the stub's own N (ar-10389)" {
+  tick_fixture
+  STUB="$HOME/.claude/plans/stub.md"
+  mkdir -p "${STUB%/*}"
+  printf '%s\n' '# stub' '' "Phase 5 of $TP: the fifth" >"$STUB"
+  phase_item viastub "Phase 1 of the plan $STUB"
+  run "$LAND" 42 --item viastub
+  assert_success
+  assert_line "plan: ticked phase 5 of $TP"
+  run grep -cF -- '- [x] P5 fifth (#42)' "$TP"
+  assert_output 1
+  run grep -cF -- '- [x] P1 first (#7)' "$TP"
+  assert_output 1
+}
+
+@test "landed_phases: a taken row whose last brief names no .md file still lands (ar-10389)" {
+  tick_fixture
+  jq -n --arg d "Phase 3 of the plan $TP" '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-89", state: "doing", details: ["close it out", $d, "Phase 4 of the plan ~/notes/plan-without-extension"]}]}' >"$NOTES_FIXTURE/board.json"
+  phase_item taker 'close out ar-89' 'takes: agent-runtime:ar-89'
+  run "$LAND" 42 --item taker
+  assert_success
+  assert_line "plan: ticked phase 3 of $TP"
+  assert_line --index -1 'landed #42'
+}
