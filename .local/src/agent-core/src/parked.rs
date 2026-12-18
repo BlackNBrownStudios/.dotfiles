@@ -60,6 +60,15 @@ pub fn get<'a>(text: &'a str, key: &str) -> &'a str {
         .unwrap_or("")
 }
 
+/// Whether a pane whose tmux session was created at `created` (epoch seconds, as tmux prints
+/// `#{session_created}`) came after a park at `parked`, so it cannot be the parked pane: the server
+/// restarted, and pane ids restart with it (ar-2679). A park with no time decides nothing.
+pub fn made_after(created: &str, parked: u64) -> bool {
+    created
+        .parse::<u64>()
+        .is_ok_and(|m| parked != 0 && m > parked)
+}
+
 /// Parse one ledger; None when it names no server (not a ledger claude-acct would resume).
 pub fn parse(session: &str, text: &str) -> Option<Parked> {
     let server = get(text, "server");
@@ -190,6 +199,17 @@ pub fn load(root: &Path) -> Vec<Parked> {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_pane_made_after_its_park_is_not_the_parked_one() {
+        assert!(made_after("1700000100", 1700000000));
+        assert!(!made_after("1700000000", 1700000000));
+        assert!(
+            !made_after("1700000100", 0),
+            "a park with no time decides nothing"
+        );
+        assert!(!made_after("", 1700000000));
+    }
 
     #[test]
     fn reads_the_ledgers_and_skips_one_being_written() {
