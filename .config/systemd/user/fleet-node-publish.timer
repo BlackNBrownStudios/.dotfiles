@@ -1,7 +1,8 @@
 [Unit]
 Description=Publish this machine's fleet-lease readiness every 10 minutes
-# Only an agent-store peer runs it: store-sync join writes this file and starts the timer. A CI-only
-# host never joined, and there each run failed or wrote a stray ~/.agent (ar-10533).
+# Only an agent-store peer runs it (store-sync join writes this file; dotfiles-autopull starts a unit
+# skipped here once it exists). A CI-only host never joined, and there each run failed or wrote a stray
+# ~/.agent (ar-10533).
 ConditionPathExists=%h/.agent/.sync/peer
 
 # Whether a peer is ready has no event to await (a token, a checkout, a cluster grant, a remote), so this

@@ -1,7 +1,8 @@
 [Unit]
 Description=Push fleet-pulse heartbeat every minute
 # Only a machine with a push token arms it: push.sh skips without one, so a host gatus polls instead
-# (a CI-only host) ran it every minute for nothing (ar-10533). enroll.sh writes the token, then starts it.
+# (a CI-only host) ran it every minute for nothing (ar-10533). enroll.sh starts it after writing the token;
+# a token stowed after boot is started by dotfiles-autopull.
 ConditionPathExists=%h/.config/fleet-pulse/token
 
 [Timer]

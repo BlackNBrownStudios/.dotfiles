@@ -151,25 +151,6 @@ SH
   assert_equal "$(git -C "$SANDBOX/new" remote get-url backup)" "$BACKUP"
 }
 
-@test "a join starts the wanted timers its peer-file condition skipped, and no other (ar-10533)" {
-  local wants="$HOME/.config/systemd/user/timers.target.wants"
-  mkdir -p "$wants" "$SANDBOX/bin"
-  touch "$wants/day-log.timer" "$wants/theme-day.timer" "$wants/stopped.timer"
-  # day-log was skipped at boot (unjoined), theme-day runs, stopped passed its check and was stopped on purpose.
-  cat > "$SANDBOX/bin/systemctl" <<EOF
-#!/usr/bin/env bash
-case " \$* " in
-  *" show "*) printf 'Id=day-log.timer\nActiveState=inactive\nConditionResult=no\n\nActiveState=active\nId=theme-day.timer\nConditionResult=yes\n\nId=stopped.timer\nActiveState=inactive\nConditionResult=yes\n' ;;
-  *" start "*) echo "\$*" >> "$SANDBOX/started" ;;
-esac
-EOF
-  chmod +x "$SANDBOX/bin/systemctl"
-  PATH="$SANDBOX/bin:$PATH" run on new join
-  assert_success
-  assert_output --partial "started day-log.timer, skipped until this machine joined"
-  assert_equal "$(cat "$SANDBOX/started")" "--user start -- day-log.timer"
-}
-
 @test "an unjoined clone never pushes: the timer says so and the write hook stays quiet" {
   git clone -q "$ORIGIN" "$SANDBOX/a"
   local before; before=$(tip "$ORIGIN")
