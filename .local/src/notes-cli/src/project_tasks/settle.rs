@@ -435,18 +435,14 @@ pub(super) fn rows_elsewhere(
                     .map(|(i, l)| (i + 1, l))
                     .collect()
             };
-            out.extend(
-                rows.into_iter()
-                    .filter(|(_, l)| named(l))
-                    .map(|(n, l)| {
-                        let at = if live {
-                            format!("{at} {}", crate::agent_sheet::owner(l).name())
-                        } else {
-                            at.clone()
-                        };
-                        (format!("{at} line {n}"), l.to_string())
-                    }),
-            );
+            out.extend(rows.into_iter().filter(|(_, l)| named(l)).map(|(n, l)| {
+                let at = if live {
+                    format!("{at} {}", crate::agent_sheet::owner(l).name())
+                } else {
+                    at.clone()
+                };
+                (format!("{at} line {n}"), l.to_string())
+            }));
         }
     }
     Ok(out)
