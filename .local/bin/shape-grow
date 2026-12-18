@@ -123,6 +123,7 @@ MAX_BLOB = 1 << 20
 
 # Shell: "name() {", "function name {" or "function name() {", the brace on the line or the next.
 SH_DEF = re.compile(r'^(\s*)(?:function\s+([A-Za-z_][\w:.-]*)\s*(?:\(\))?|([A-Za-z_][\w:.-]*)\s*\(\))\s*(\{.*)?$')
+RS_FN_NAME = re.compile(r'\bfn\s+(\w+)')
 RS_DEF = re.compile(r'^(\s*)(?:pub(?:\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern\s+"[^"]*")\s+)*fn\s+(\w+)')
 
 # A constant: an UPPER_CASE name assigned at the top of a file.
@@ -633,7 +634,14 @@ def rust_copies(files, tree, moved, base, cwd, conf):
     """A top Rust fn the change adds or edits whose body is alike (`alike`) to a namesake's in another .rs
     file at <head>, and was not that alike at <base>: the stock's function rule, held per change."""
     hits = []
+    if not any(tree.get(path, ('',))[0] == 'rs' for _, path in files):
+        return hits
     bodies_of = cached(lambda p, t: top_bodies(p, 'rs', t, conf))
+    defined_in = {}  # fn name -> .rs paths whose text has `fn <name>`: one scan per file, not one per name
+    for p, (lg, t) in sorted(tree.items()):
+        if lg == 'rs':
+            for n in set(RS_FN_NAME.findall(t)):
+                defined_in.setdefault(n, []).append(p)
     for was_path, path in files:
         if path not in tree or tree[path][0] != 'rs':
             continue
@@ -643,9 +651,8 @@ def rust_copies(files, tree, moved, base, cwd, conf):
             prev = old.get(name, (None, None))[1]
             if name in moved or prev == body:
                 continue
-            defines = re.compile(rf'\bfn\s+{re.escape(name)}\b')
-            other = next(((p, o[0]) for p, (lg, t) in sorted(tree.items())
-                          if p != path and lg == 'rs' and defines.search(t) and (o := bodies_of(p, t).get(name))
+            other = next(((p, o[0]) for p in defined_in.get(name, ())
+                          if p != path and (o := bodies_of(p, tree[p][1]).get(name))
                           and alike(body, o[1]) and not (prev and alike(prev, o[1]))), None)
             if other:
                 hits.append(('Dup', name, f'{path}:{line} copy function {name}, also {other[0]}:{other[1]}'))
