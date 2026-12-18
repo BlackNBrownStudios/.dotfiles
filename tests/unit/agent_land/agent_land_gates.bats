@@ -165,7 +165,7 @@ EOF
   grep -q '^watch-companion-loop resolve free-routes --pr o/r#42$' "$LOG"
 }
 
-@test "an item adopt-prs filed rechecks the stranded-PR watch once its PR merges; one still tripping lands with a line (ar-9842)" {
+@test "an item adopt-prs filed rechecks the stranded-PR and blocked-PR watches once its PR merges; one still tripping lands with a line (ar-9842, ar-9893)" {
   cat >"$SANDBOX/bin/watch-companion-loop" <<'EOF'
 #!/usr/bin/env bash
 [ "$1" != quarantined ] || exit 0
@@ -195,10 +195,12 @@ EOF
   run "$LAND" 42 --item pr-o-r-42
   assert_success
   assert_line "watch: pr-stranded OK (this adopted PR's watch)"
+  assert_line "watch: pr-blocked OK (this adopted PR's watch)"
   assert_line 'landed #42'
   # A recheck, never a resolve: the merge is no fix of the watch.
-  [ "$(grep -c '^watch-companion-loop ' "$LOG")" -eq 1 ]
+  [ "$(grep -c '^watch-companion-loop ' "$LOG")" -eq 2 ]
   grep -q '^watch-companion-loop recheck pr-stranded$' "$LOG"
+  grep -q '^watch-companion-loop recheck pr-blocked$' "$LOG"
 
   # Another stranded PR keeps the watch red: the adopted item still closes ok.
   printf '1\n' >"$NOTES_FIXTURE/watch.rc"
