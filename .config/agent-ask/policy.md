@@ -21,6 +21,7 @@ Any one of these, on any decision, makes the ask the human's.
 - (taste) It turns on how something looks, feels, plays or reads: visuals, game feel, wording and names a user sees. Which work comes next, what to keep and what to drop is not taste unless that is what it turns on. Approving as written an agent's own plan, mockup or definitions is not taste either, when that approval is reversible.
 - (unclear-ask) The ask cannot be judged as written: its options are bare labels with no meanings, or the question does not say what is being decided. This counts against the ask, not against you.
 - (against-precedent) A listed past disagreement covers this same decision, so the human would likely go against this recommendation again. Quote its id and the words that match. A disagreement on a different decision does not count, however close its topic.
+- (fleet-scope) Acting on the answer adds a machine, host or role to the fleet (a fleet worker, `fleet_place`, a CI or runner host taking agent sessions), or breaks or bends a rule the human set (the ask's `question`, `context` or a line under `## What the human already said` calls it their rule, their wish or their earlier answer). Quote the words that show it. A recommendation that is itself sound does not make this unmet: the human's own words are what widen the fleet or lift their rule, and a judge's answer is not their word (ar-10173: z9Hnm7, StyO0c and e6MuQx put agents on tuf-b550 against the human's wish). Keeping a host out, holding, or leaving a rule as it stands is not this.
 
 ## Needed for any answer
 
