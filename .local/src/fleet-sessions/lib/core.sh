@@ -326,10 +326,6 @@ live_wait() { sess_store live-wait --gates "$FLEET_QUEUE_GATES" --conf "$FLEET_T
 watched_gate() { sess_store watched-gate --gates "$FLEET_QUEUE_GATES" --cwd "${2:-}" -- "${1:--}"; }
 # self_wait <claude pid> -> hung or wait for a tail --pid or gh event listen under that claude, else nothing.
 self_wait() { sess_store self-wait -- "${1:-0}"; }
-# open_tasks <transcript> -> "<tool_use id><TAB><output file>" of each open background Bash task.
-open_tasks() { sess_store open-tasks -- "${1:--}"; }
-# open_outputs <transcript> -> the output file of each open background task that runs a time-use.conf gate or test.
-open_outputs() { sess_store open-outputs --conf "$FLEET_TIME_USE_CONF" -- "${1:--}"; }
 # resume_killed_gate <transcript> -> "<kind> <text>\t<minute>" when a resume killed a background gate or test.
 resume_killed_gate() { sess_store resume-killed-gate --conf "$FLEET_TIME_USE_CONF" -- "${1:--}"; }
 # pending_wakes <transcript> <claude start epoch|-> <now epoch> -> "<kind>\t<id>\t<at epoch|->" of each live wake, soonest first.

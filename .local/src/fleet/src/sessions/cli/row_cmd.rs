@@ -115,7 +115,15 @@ fn gate_cells(
     };
     let detached = probes::detached_gate(&p, &k, live);
     let ojob = detached.unwrap_or(ojob);
-    let bidle = probes::gate_log_idle(&p, detached.map_or(status, |_| "detached"), ojob, &k);
+    let p = match detached {
+        Some(_) => probes::Row {
+            status: "detached",
+            ojob,
+            ..p
+        },
+        None => p,
+    };
+    let bidle = probes::gate_log_idle(&p, &k);
     Ok([
         ojob.to_string(),
         detached.unwrap_or("").to_string(),

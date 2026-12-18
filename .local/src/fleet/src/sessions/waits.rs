@@ -272,8 +272,12 @@ pub fn watched_gate(tx: &str, gates: &str, cwd: Option<&str>) -> Option<&'static
 
 /// `cwd`'s checkout root, or `cwd` itself outside one.
 pub(super) fn toplevel(cwd: &str) -> String {
+    top_of(cwd).unwrap_or_else(|| cwd.to_string())
+}
+
+/// The top of the git checkout `cwd` is in, None outside one.
+pub(super) fn top_of(cwd: &str) -> Option<String> {
     stdout_of(Command::new("git").args(["-C", cwd, "rev-parse", "--show-toplevel"]))
-        .unwrap_or_else(|| cwd.to_string())
 }
 
 /// True when process `pid` (`line` its args) runs gate text `g` and matches the loop's pattern,

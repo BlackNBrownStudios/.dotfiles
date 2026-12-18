@@ -636,8 +636,6 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
   [ "$(jq -r .bucket <<<"$output")" = "LANDED" ]
-  run open_outputs "$SANDBOX/t.jsonl"
-  assert_output "$out"
   # a gate that redirects into Logs/gate-and-land.out (a FLEET_GATE_LOGS default) counts the same way
   mkdir -p "$SANDBOX/wt/Logs"; : > "$SANDBOX/wt/Logs/gate-and-land.out"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json

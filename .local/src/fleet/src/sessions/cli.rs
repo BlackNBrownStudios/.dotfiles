@@ -48,8 +48,8 @@
 //!   CPID (the pass's /proc snapshot at prefix S, or with `--wait J` a worker's wait),
 //!   `live-wait --gates G --conf F --snap S --wait J -- CWD CPID` and `queue-wait --gates G
 //!   --snap S --queue Q --wait J -- CWD CPID GITDIR` (minutes, repo, PR and dir of its oldest
-//!   queue gate, Q the pass's queue lines); over transcript TX: `watched-gate --gates G [--cwd D] -- TX`, `open-tasks -- TX`,
-//!   `open-outputs --conf F -- TX`, `resume-killed-gate --conf F -- TX`; `self-wait -- PID`.
+//!   queue gate, Q the pass's queue lines); over transcript TX: `watched-gate --gates G [--cwd D] -- TX`,
+//!   `resume-killed-gate --conf F -- TX`; `self-wait -- PID`.
 //! - The wakes (wakes): `pending-wakes -- TX SINCE NOW`, `wake-phrase` (pending-wakes lines on
 //!   stdin), `wake-facts --idle-min N -- TX SINCE NOW IDLE PHASES DONE TOTAL PQ`.
 //! - The handoffs (handoffs), queue lines on stdin: `carried-by -- SID ANSWER ME`.
@@ -183,7 +183,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "explain" | "close-view" | "list-view" | "holder-row" | "worker-view" => view_op(c),
         "bucket" | "finished" | "blockers" | "handed-off" => bucket_op(c),
         "live-wait" | "queue-wait" | "watched-gate" | "self-wait" => waits_op(c),
-        "open-tasks" | "open-outputs" | "resume-killed-gate" => tasks_op(c),
+        "resume-killed-gate" => tasks_op(c),
         "pending-wakes" | "wake-phrase" | "wake-facts" => wakes_op(c),
         "carried-by" => handoffs_op(c),
         "chain-hold" | "dispatch-tag" | "row-plan" | "plan-facts" => items_op(c),
@@ -972,14 +972,6 @@ fn bucket_op(c: &Call) -> Result<i32, String> {
     })
 }
 
-/// The text of transcript `tx`, or None for `-`, an empty name or a file that cannot be read.
-fn transcript(tx: &str) -> Option<String> {
-    (!tx.is_empty() && tx != "-")
-        .then(|| std::fs::read(tx).ok())
-        .flatten()
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-}
-
 /// The process reads: the processes of the session in CWD (word 0) under claude CPID (word 1).
 fn waits_op(c: &Call) -> Result<i32, String> {
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
@@ -1036,7 +1028,7 @@ fn waits_op(c: &Call) -> Result<i32, String> {
 /// cannot be read (no task is then a gate or test).
 fn tasks_op(c: &Call) -> Result<i32, String> {
     exactly(c, 1)?;
-    let Some(tx) = transcript(&c.words[0]) else {
+    let Some(tx) = probes::transcript(&c.words[0]) else {
         return Ok(0);
     };
     let conf = || -> Result<Option<String>, String> {
@@ -1045,21 +1037,6 @@ fn tasks_op(c: &Call) -> Result<i32, String> {
             .map(|b| String::from_utf8_lossy(&b).into_owned()))
     };
     match c.op.as_str() {
-        "open-tasks" => {
-            only(c, &[])?;
-            for (id, p) in tasks::open_tasks(&tx) {
-                emit(format!("{id}\t{p}"));
-            }
-        }
-        "open-outputs" => {
-            only(c, &["--conf"])?;
-            for p in conf()?
-                .map(|f| tasks::open_outputs(&tx, &f))
-                .unwrap_or_default()
-            {
-                emit(&p);
-            }
-        }
         "resume-killed-gate" => {
             only(c, &["--conf"])?;
             if let Some((g, at)) = conf()?.and_then(|f| tasks::resume_killed_gate(&tx, &f)) {
@@ -1079,7 +1056,7 @@ fn wakes_op(c: &Call) -> Result<i32, String> {
         "pending-wakes" => {
             only(c, &[])?;
             exactly(c, 3)?;
-            if let (Some(tx), Some(now)) = (transcript(w(0)), now()) {
+            if let (Some(tx), Some(now)) = (probes::transcript(w(0)), now()) {
                 for l in wakes::pending_wakes(&tx, w(1), now) {
                     emit(&l);
                 }
@@ -1103,7 +1080,7 @@ fn wakes_op(c: &Call) -> Result<i32, String> {
                 total: w(6),
                 pq: w(7),
             };
-            let tx = transcript(w(0)).unwrap_or_default();
+            let tx = probes::transcript(w(0)).unwrap_or_default();
             emit(wakes::wake_facts(
                 &tx,
                 w(1),

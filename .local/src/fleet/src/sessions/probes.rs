@@ -10,9 +10,10 @@
 use super::facts::lines;
 use super::{git, tasks, waits};
 use crate::json::{self, Value};
-use agent_core::cmd::stdout_of;
+
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::path::Path;
 use std::process::Command;
 
 /// A pass's /proc snapshot: each process's parent, and each readable cwd in pid order.
@@ -50,12 +51,8 @@ impl Snap {
         }
         let (p, c) = take();
         if !prefix.is_empty() {
-            let tmp = format!("{prefix}.{}", std::process::id());
             for (text, ext) in [(&p, "ppid"), (&c, "cwd")] {
-                let t = format!("{tmp}.{ext}");
-                if fs::write(&t, text).is_ok() {
-                    let _ = fs::rename(&t, format!("{prefix}.{ext}"));
-                }
+                git::land(Path::new(&format!("{prefix}.{ext}")), text);
             }
         }
         Snap::parse(&p, &c)
@@ -153,7 +150,7 @@ fn procs_of(
     let mut out = String::new();
     for (p, c) in &snap.cwds {
         let picked =
-            root.is_some_and(|r| below(&snap.up, p, r)) || c == cwd || c.starts_with(&under);
+            c == cwd || c.starts_with(&under) || root.is_some_and(|r| below(&snap.up, p, r));
         if !picked || skip.contains(p) {
             continue;
         }
@@ -190,21 +187,19 @@ pub fn checkout_alone(cwd: &str, target: &str, panel: &str, home: &str) -> bool 
     if cwd.is_empty() {
         return false; // git -C "" reads the current directory
     }
-    let Some(top) =
-        stdout_of(Command::new("git").args(["-C", cwd, "rev-parse", "--show-toplevel"]))
-    else {
+    let Some(top) = waits::top_of(cwd) else {
         return false;
     };
     if top == home {
         return false;
     }
-    let (inside, above) = (format!("{top}/"), top.clone());
+    let inside = format!("{top}/");
     !lines(panel).filter_map(json::parse).any(|r| {
         if !matches!(r, Value::Obj(_)) || r.get("target").and_then(Value::as_str) == Some(target) {
             return false;
         }
         let c = r.get("cwd").and_then(Value::as_str).unwrap_or("");
-        c == top || c.starts_with(&inside) || above.starts_with(&format!("{c}/"))
+        c == top || c.starts_with(&inside) || top.starts_with(&format!("{c}/"))
     })
 }
 
@@ -222,6 +217,7 @@ pub fn gate_log_min(root: &str, logs: &str, files: &[String], now: i64) -> Optio
 }
 
 /// One row's facts the probes read.
+#[derive(Clone, Copy)]
 pub struct Row<'a> {
     /// The row is this machine's (host `-`).
     pub local: bool,
@@ -259,7 +255,7 @@ fn text_of(path: &str) -> Option<String> {
 }
 
 /// The text of transcript `tx`, None for `-`, an empty name or a file that cannot be read.
-fn transcript(tx: &str) -> Option<String> {
+pub(super) fn transcript(tx: &str) -> Option<String> {
     (!tx.is_empty() && tx != "-").then(|| text_of(tx)).flatten()
 }
 
@@ -268,7 +264,7 @@ fn wait_field(wait: &str, key: &str) -> Option<String> {
     json::parse(wait).map(|w| w.at(key).text())
 }
 
-/// The idle minutes the bucket reads. For a session whose shell, or `status` `detached` process,
+/// The idle minutes the bucket reads. For a session whose shell, or status `detached` process,
 /// is a gate or test (`ojob`), the minutes since the newest write to a FLEET_GATE_LOGS file under
 /// the worktree or to an open background task's output file (tasks::open_outputs), when under its
 /// idle minutes; otherwise its idle minutes. A worker's row reads its wait's `log_min`, read
@@ -281,8 +277,8 @@ fn wait_field(wait: &str, key: &str) -> Option<String> {
 /// it is idle past FLEET_IDLE_MIN (tasks::open_tasks, ar-9004: a paced purge printing as it went
 /// read STALLED); a worker's row has no output file to read. idle_min and the wake and close
 /// reads keep the transcript's own idle.
-pub fn gate_log_idle(r: &Row, status: &str, ojob: &str, k: &Knobs) -> i64 {
-    let idle = r.idle;
+pub fn gate_log_idle(r: &Row, k: &Knobs) -> i64 {
+    let (idle, status, ojob) = (r.idle, r.status, r.ojob);
     let (files, logs): (Vec<String>, &str) =
         if r.local && status == "shell" && matches!(ojob, "jobs" | "none") {
             if r.tx.is_empty() || idle < k.idle_min {
@@ -308,7 +304,7 @@ pub fn gate_log_idle(r: &Row, status: &str, ojob: &str, k: &Knobs) -> i64 {
             .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
             .and_then(|t| t.parse().ok())
     };
-    age.filter(|a| *a < idle).unwrap_or(idle)
+    age.map_or(idle, |a| a.min(idle))
 }
 
 /// gate, test or queue (`live`, waits::live_wait over the row's processes) when an idle session
@@ -478,7 +474,7 @@ fn lander(cmd: &str, dir: &str, queue: &str) -> (String, String) {
         None => {
             let item = pr.as_deref().zip(flag_value(cmd, "--item"));
             let r = item.map_or(String::new(), |(n, s)| item_repo(queue, s, n));
-            if r.is_empty() && !dir.is_empty() {
+            if r.is_empty() {
                 git::origin_repo(dir)
             } else {
                 r
@@ -809,26 +805,11 @@ mod tests {
         let own = || panic!("no repo to compare");
         assert_eq!(queue_wait(g, own), ["21", "-", "77", "-"].map(String::from));
         // its log_min, under the idle minutes; none, a stale one or a shell that is no gate keep them
-        assert_eq!(
-            gate_log_idle(&wrow("detached", "gate", 50, W), "detached", "gate", &k),
-            3
-        );
-        assert_eq!(
-            gate_log_idle(&wrow("shell", "gate", 2, W), "shell", "gate", &k),
-            2
-        );
-        assert_eq!(
-            gate_log_idle(&wrow("shell", "gate", 50, CI), "shell", "gate", &k),
-            50
-        );
-        assert_eq!(
-            gate_log_idle(&wrow("shell", "gate", 50, ""), "shell", "gate", &k),
-            50
-        );
-        assert_eq!(
-            gate_log_idle(&wrow("shell", "jobs", 50, W), "shell", "jobs", &k),
-            50
-        );
+        assert_eq!(gate_log_idle(&wrow("detached", "gate", 50, W), &k), 3);
+        assert_eq!(gate_log_idle(&wrow("shell", "gate", 2, W), &k), 2);
+        assert_eq!(gate_log_idle(&wrow("shell", "gate", 50, CI), &k), 50);
+        assert_eq!(gate_log_idle(&wrow("shell", "gate", 50, ""), &k), 50);
+        assert_eq!(gate_log_idle(&wrow("shell", "jobs", 50, W), &k), 50);
     }
 
     #[test]
@@ -846,15 +827,52 @@ mod tests {
             ..knobs("/no/panel", "/home/nobody")
         };
         let r = row("shell", "gate", &w, 50, "");
-        assert_eq!(gate_log_idle(&r, "shell", "gate", &k), 5);
-        assert_eq!(gate_log_idle(&r, "detached", "test", &k), 5);
-        // a log older than the idle, a shell that is no gate (no task output to read), a busy row
         assert_eq!(
-            gate_log_idle(&row("shell", "gate", &w, 3, ""), "shell", "gate", &k),
-            3
+            gate_log_idle(
+                &Row {
+                    status: "shell",
+                    ojob: "gate",
+                    ..r
+                },
+                &k
+            ),
+            5
         );
-        assert_eq!(gate_log_idle(&r, "shell", "jobs", &k), 50);
-        assert_eq!(gate_log_idle(&r, "busy", "gate", &k), 50);
+        assert_eq!(
+            gate_log_idle(
+                &Row {
+                    status: "detached",
+                    ojob: "test",
+                    ..r
+                },
+                &k
+            ),
+            5
+        );
+        // a log older than the idle, a shell that is no gate (no task output to read), a busy row
+        assert_eq!(gate_log_idle(&row("shell", "gate", &w, 3, ""), &k), 3);
+        assert_eq!(
+            gate_log_idle(
+                &Row {
+                    status: "shell",
+                    ojob: "jobs",
+                    ..r
+                },
+                &k
+            ),
+            50
+        );
+        assert_eq!(
+            gate_log_idle(
+                &Row {
+                    status: "busy",
+                    ojob: "gate",
+                    ..r
+                },
+                &k
+            ),
+            50
+        );
         // a write stamped a minute in the future is none
         assert_eq!(gate_log_min(&w, "Logs/gate.txt", &[], now - 60), None);
         assert_eq!(
