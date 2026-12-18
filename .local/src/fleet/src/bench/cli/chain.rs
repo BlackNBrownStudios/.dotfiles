@@ -11,7 +11,9 @@
 //! - `orphan-held --dir DIR --now EPOCH --gap SECS --grace SECS --rows JSON [--wait SECS] [--count]`:
 //!   the rows of the JSON array first seen orphaned `grace` or more before now, one a line, or with
 //!   `--count` how many, from `DIR/chain.orphans.tsv`; with `--wait` the file is rewritten to hold just
-//!   these rows, under its lock, waiting that long for it. Exits 1 when it cannot be.
+//!   these rows, under its lock, waiting that long for it. Exits 1 when it cannot be. With `--from-links`
+//!   in place of `--rows`, chain-links' lines on stdin go through with the `board_orphan_started=`
+//!   array turned into that count, `?` when the sightings cannot be kept (chain_links).
 //! - `chain-notes --days N --lead-days N --ingest-path FILE [--orphans FILE] [--behind TEXT]
 //!   [--oldest FILE] [--links FILE] [--plans-old FILE] [--loose FILE] [--prio FILE] [--release FILE]
 //!   [--held TEXT] [--lead FILE] [--stats FILE]`: the lines under the chain table; a source with no
@@ -32,7 +34,7 @@
 //!   its room.jsonl (the last line is read), `--candidates` its candidates.jsonl; a source with no
 //!   flag or no readable file is one that could not be read.
 
-use super::{flags_only, need, print, stdin_value, stdin_values, whole, Fail};
+use super::{flags_only, need, print, stdin_value, stdin_values, text_of, whole, Fail};
 use crate::bench::pipeline::holds;
 use crate::bench::{board, chain, epic_idle, epics_view, notes, orphans, outcomes, ready};
 use crate::call::Call;
@@ -173,20 +175,16 @@ fn orphan_cmd(c: &Call) -> Result<(), Fail> {
     flags_only(
         c,
         &[
-            "--dir", "--now", "--gap", "--grace", "--rows", "--wait", "--count",
+            "--dir",
+            "--now",
+            "--gap",
+            "--grace",
+            "--rows",
+            "--from-links",
+            "--wait",
+            "--count",
         ],
     )?;
-    let rows = json::parse(need(c, "--rows")?)
-        .ok_or_else(|| "orphan-held: --rows is a JSON array".to_string())?;
-    if !matches!(rows, json::Value::Arr(_)) {
-        return Err("orphan-held: --rows is a JSON array".to_string().into());
-    }
-    let rows: Option<Vec<String>> = rows
-        .items()
-        .iter()
-        .map(|r| r.as_str().map(String::from))
-        .collect();
-    let rows = rows.ok_or_else(|| "orphan-held: --rows holds strings".to_string())?;
     let s = orphans::Sight {
         dir: Path::new(need(c, "--dir")?),
         name: "orphans",
@@ -198,11 +196,46 @@ fn orphan_cmd(c: &Call) -> Result<(), Fail> {
         Some(_) => Some(whole::<u64>(c, "--wait")?),
         None => None,
     };
-    let held = orphans::held(&s, &rows, wait).map_err(Fail::Read)?;
+    if c.flag("--from-links").is_some() {
+        let held = |rows: &str| -> Result<usize, String> {
+            Ok(orphans::held(&s, &orphan_rows(rows)?, wait)?.len())
+        };
+        let out = orphan_lines(&text_of(None)?, held);
+        return print(&out);
+    }
+    let held = orphans::held(&s, &orphan_rows(need(c, "--rows")?)?, wait).map_err(Fail::Read)?;
     if c.flag("--count").is_some() {
         return print(&format!("{}\n", held.len()));
     }
     print(&held.iter().map(|r| format!("{r}\n")).collect::<String>())
+}
+
+/// chain-links' line whose JSON array of rows `orphan-held --from-links` turns into their held count.
+const ORPHAN_KEY: &str = "board_orphan_started=";
+
+/// chain-links' lines with the `board_orphan_started=` array replaced by `held`'s count of it, `?` on its error.
+fn orphan_lines(text: &str, held: impl Fn(&str) -> Result<usize, String>) -> String {
+    text.lines()
+        .map(|l| match l.strip_prefix(ORPHAN_KEY) {
+            Some(rows) if rows.starts_with('[') => match held(rows) {
+                Ok(n) => format!("{ORPHAN_KEY}{n}\n"),
+                Err(_) => format!("{ORPHAN_KEY}?\n"),
+            },
+            _ => format!("{l}\n"),
+        })
+        .collect()
+}
+
+/// The "<project>:<id>" rows of a JSON array of strings.
+fn orphan_rows(text: &str) -> Result<Vec<String>, String> {
+    let rows = json::parse(text)
+        .filter(|r| matches!(r, json::Value::Arr(_)))
+        .ok_or_else(|| "orphan-held: --rows is a JSON array".to_string())?;
+    rows.items()
+        .iter()
+        .map(|r| r.as_str().map(String::from))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| "orphan-held: --rows holds strings".to_string())
 }
 
 /// ready-unstarted: the ready_unstarted_h line, or its RED lines past a bound.
@@ -292,4 +325,29 @@ fn notes_cmd(c: &Call) -> Result<(), Fail> {
         lead_days: need(c, "--lead-days")?,
     };
     print(&notes::lines(&n))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn orphan_lines_count_the_array_and_pass_the_rest() {
+        let held = |r: &str| Ok(orphan_rows(r)?.len());
+        let text =
+            "ledger_coverage=1\nboard_orphan_started=[\"a:1\",\"b:2\"]\nmerged_open_rows=0\n";
+        assert_eq!(
+            orphan_lines(text, held),
+            "ledger_coverage=1\nboard_orphan_started=2\nmerged_open_rows=0\n"
+        );
+        assert_eq!(
+            orphan_lines("board_orphan_started=?\n", held),
+            "board_orphan_started=?\n"
+        );
+        assert_eq!(
+            orphan_lines("board_orphan_started=[1]\n", held),
+            "board_orphan_started=?\n"
+        );
+        assert!(orphan_rows("{}").is_err());
+    }
 }
