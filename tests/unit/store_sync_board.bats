@@ -166,7 +166,7 @@ notes_append() {
   printf '%s\n' '#!/usr/bin/env bash' \
     'a=("$@"); i=0' \
     'while [ "$i" -lt "${#a[@]}" ]; do case "${a[$i]}" in -C|-c) i=$((i + 2)) ;; *) break ;; esac; done' \
-    'if [ "${a[$i]:-}" = merge ]; then for l in $MERGE_LOCKS; do if flock -n "$l" true; then echo "free $l"; else echo "held $l"; fi; done >> "$MERGE_REC"; fi' \
+    'if [ "${a[$i]:-}" = merge ]; then while IFS= read -r l; do if flock -n "$l" true; then echo "free $l"; else echo "held $l"; fi; done <<< "$MERGE_LOCKS" >> "$MERGE_REC"; fi' \
     "exec $real \"\$@\"" > "$shim/git"
   chmod +x "$shim/git"
   export MERGE_REC="$rec"
@@ -176,8 +176,9 @@ notes_append() {
   # b merges a's line beside its own; then a, with no edit of its own, fast-forwards to b's merge.
   for m in b a; do
     mkdir -p "$SANDBOX/home-$m/.local/state/notes"
-    MERGE_LOCKS="$SANDBOX/$m/.outbox.lock $SANDBOX/$m/.captures.lock"
-    for n in ptask backlog report phone improvements; do MERGE_LOCKS+=" $SANDBOX/home-$m/.local/state/notes/$n.lock"; done
+    # One a line: the sandbox path has a space in it.
+    MERGE_LOCKS="$SANDBOX/$m/.outbox.lock"$'\n'"$SANDBOX/$m/.captures.lock"
+    for n in ptask backlog report phone improvements; do MERGE_LOCKS+=$'\n'"$SANDBOX/home-$m/.local/state/notes/$n.lock"; done
     export MERGE_LOCKS
     PATH="$shim:$PATH" run sync_on "$m"
     assert_success
