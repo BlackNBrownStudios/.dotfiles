@@ -826,13 +826,21 @@ YAML
   assert_failure 1
 }
 
-@test "fleet_ssh_why names a refused login or an unknown host key with rc 0, and a host down, slow or off the roster with rc 1" {
+@test "fleet_ssh_why names a refused login, an unknown host key or an unresolved address with rc 0, and a host down, slow or off the roster with rc 1" {
   run fleet_ssh_why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
   assert_success
   assert_output "hp-victus refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra)"
   run fleet_ssh_why hp-victus 'Host key verification failed.'
   assert_success
   assert_output "hp-victus's ssh host key is not the one this machine knows (home-config docs/host-access.md)"
+  # A house-only name a lease home off the house cannot resolve is that home's fault, not the worker's (ctl-hel1, 2026-12-17).
+  run fleet_ssh_why cachyos-x8664-main 'ssh: Could not resolve hostname pc-home-cachy-main.lan: Name or service not known'
+  assert_success
+  assert_output "cachyos-x8664-main's roster address does not resolve on this machine (give it one every lease home resolves, its tailnet name: home-config fleet_ssh_host)"
+  # A resolver blip is no roster fault: the same name may resolve on the next pass.
+  run fleet_ssh_why cachyos-x8664-main 'ssh: Could not resolve hostname pc-home-cachy-main.lan: Temporary failure in name resolution'
+  assert_failure 1
+  assert_output 'cachyos-x8664-main did not answer ssh'
   run fleet_ssh_why hp-victus 'fleet-hosts: kb@192.0.2.30 did not finish in 1s'
   assert_failure 1
   assert_output 'hp-victus did not finish within the ssh deadline (FLEET_SSH_DEADLINE)'
