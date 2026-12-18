@@ -24,6 +24,14 @@ post() { "$AGENT_ASK" post --project "${1:-demo}" "${2:-is this a question?}"; }
 # days_ahead <utc stamp>: whole days from now to the stamp, rounded.
 days_ahead() { echo $(( ($(date -d "$1" +%s) - $(date +%s) + 43200) / 86400 )); }
 
+# park_ask <id> [date offset]: the ask parked until then, as agent-web's Park button leaves it (no
+# agent-ask verb parks one): parked_until set, any system park's parked_by dropped.
+park_ask() {
+  local f; f="$(ask_file "$1")"
+  sed -i '/^parked_until:/d;/^parked_by:/d' "$f"
+  printf 'parked_until: %s\n' "$(date -u -d "${2:-+7 days}" +%Y-%m-%dT%H:%M:%SZ)" >> "$f"
+}
+
 # queue_stub: AGENT_ASK_QUEUE_CMD as a logging agent-queue: no live item records a session (mine
 # fails, unless AQ_MINE names one), an add prints its slug running (AQ_REFUSE: it files nothing), a show
 # prints state AQ_SHOW, tags AQ_TAGS and after AQ_AFTER (no AQ_SHOW: it fails), a move fails under

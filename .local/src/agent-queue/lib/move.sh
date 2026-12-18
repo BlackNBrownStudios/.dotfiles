@@ -222,11 +222,7 @@ phase_close_check() {
   fi
   [ -n "$plan" ] && [ -n "$ph" ] && [ -f "$plan" ] || return 0
   # bounded: a number, flag or timestamp
-  open="$(plan_phase_list "$plan" | jq -r --arg ph "${ph//,/ }" --argjson k "${keys:-null}" "$PHASE_KEY_JQ"'
-    ($ph | split(" ") | map(select(. != ""))) as $w
-    | [.[] | select(.state == "open")
-       | select(if $k != null then (.name | phase_key) as $nk | any($k[]; . == $nk) else (.n | tostring) as $n | any($w[]; . == $n) end)
-       | .n | tostring] | join(" ")' 2>/dev/null)" || return 0
+  open="$(plan_phase_list "$plan" | aq_store plan-open --phases "${ph//,/ }" --keys "${keys:-}" 2>/dev/null)" || return 0
   [ -n "$open" ] || return 0
   echo "agent-queue: $slug is phase $open of $plan, still \"- [ ]\" there, and has no pr:, so done ok would close it with nothing left to run that phase. A stopped phase is held: agent-ask post --task $slug, which reap holds the item on once its session is gone, or an after: hold on the item that unblocks it (one-shot references/landing.md \"Blocked on another queue item\"). A phase that needed no change ticks its box \"(no PR: <why>)\" first; work no longer wanted closes done --status cancelled --why \"<why>\"" >&2
   # gate: aq-phase-close
@@ -443,7 +439,7 @@ row_live_owner() {
 # close_row_on_item <slug> <file> -- an item closed ok with no PR closes its row, the item as proof: its
 # session's close is the claim, as the merge is for an item with a PR (agent-land, or fleet-dispatch close_row
 # when its session died first), and a row left started reads as an orphan. A row already closed (a doc kind
-# closes its own with doc: proof) is left as it is; a parent with open children is un-started (row_parent_unstart);
+# closes its own with doc: proof) is left as it is; a parent with open children is un-started (`store row-parent-unstart`);
 # any other failed close warns unless the board shows the row closed. A row another active item names closes with the
 # last of them, as agent-land's row_worker and fleet-dispatch's close_row leave it (ar-1793; ar-6417: two after-merge
 # applies shared hc-1258, the first closed it under the second). Before pull_after; cmd_move let the lock go first.
@@ -479,7 +475,7 @@ close_row_on_item() {
     echo "$slug: board row $key closed"
     return 0
   fi
-  row_parent_unstart "$slug" "$key" "$out" ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" && return 0
+  aq_story row-parent-unstart --slug "$slug" --key "$key" --error "$out" -- ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" && return 0
   # Quiet only when the board reads and its open rows no longer hold this one (by id: lv-9 is not lv-90).
   # Every release: a row aimed past the open one is still open, and promote queues one (ar-7282).
   [[ "$key" =~ ^[a-z]{2,4}-[0-9]+$ ]] && key="id:$key"
@@ -644,24 +640,29 @@ cmd_handoff() {
 # ask_home for a session that ended on one) is reopened too once the ask is answered: its resume lands under
 # the item (agent-land --item, ar-8222). It is refused unless its row is open with every gate clear
 # (returned_open) and no other live item works it, the caller's own aside (an ask-resume run's item shares
-# the row, returned_free); its cancel stamps come off.
+# the row, returned_free); its cancel stamps come off. --queue puts a failed close back in queued/ instead, as a
+# new run of the same item (settle-after's retry answer, ar-10081): its session, window, host and the other launch
+# stamps go as a move to queued drops them, so the next start launches it fresh, and the items after: it wait on
+# it again; its row is started as a queued item's is.
 cmd_reopen() {
-  local usage="usage: agent-queue reopen <slug> [--why text] [--unland <owner>/<repo>#<N>]"
-  local slug="${1:?$usage}" to=running why="" unland="" f dest status note row prof flag=()
+  local usage="usage: agent-queue reopen <slug> [--why text] [--unland <owner>/<repo>#<N>] [--queue]"
+  local slug="${1:?$usage}" to=running why="" unland="" f dest status note row prof st mark=run flag=()
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --why) why="${2:?--why needs a reason}"; shift 2 ;;
       --unland) unland="${2:?--unland needs <owner>/<repo>#<N>}"; shift 2 ;;
+      --queue) to=queued mark=start; shift ;;
       *) die "$usage" ;;
     esac
   done
   case "$why" in *$'\n'*) die "--why is one line" ;; esac
   [ -z "$unland" ] || [[ "$unland" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || die "--unland takes <owner>/<repo>#<N>, not $unland"
+  [ "$to" = running ] || [ -z "$unland" ] || die "--queue runs a failed close again; --unland puts back an ok one: not both"
   # The row is read before the lock: notes may call agent-queue (cmd_move lets the lock go for it too).
   local returned=''
   f="$(latest_done "$slug")"
-  if [ -z "$unland" ] && [ -n "$f" ] && is_returned "$f" && [ -z "$(find_item "$slug")" ]; then returned_open "$f"; returned=1; fi
+  if [ -z "$unland" ] && [ "$to" = running ] && [ -n "$f" ] && is_returned "$f" && [ -z "$(find_item "$slug")" ]; then returned_open "$f"; returned=1; fi
   lock
   [ -z "$(find_item "$slug")" ] || die "$slug is still active: nothing to reopen"
   f="$(latest_done "$slug")"; [ -n "$f" ] || die "no finished item: $slug"
@@ -675,6 +676,11 @@ cmd_reopen() {
   fi
   header_del "$f" status finished outcome close_why
   [ -z "$returned" ] || { header_del "$f" end_reason cancelled_by cancel_why cancel_as cancel_cause; status=returned; }
+  if [ "$to" = queued ]; then
+    st="$(fm_get "$f" started)"
+    [ -z "$st" ] || { fm_set "$f" requeued "$(now_utc)"; [ -n "$(fm_get "$f" first_started)" ] || fm_set "$f" first_started "$st"; }
+    header_del "$f" end_reason session window started review origin lane_run host desk_start share_door compact_window pos
+  fi
   fm_set "$f" note "reopened from done ($status${unland:+, unlanded $unland}${note:+: $note})${why:+: $why}"
   dest="$(move_to "$f" "$to")" || die "could not move $f"
   item_event item-moved "$dest" --to "$to" --why "done ($status) -> $to: reopened${why:+: $why}"
@@ -693,7 +699,7 @@ cmd_reopen() {
   fi
   notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" start "${row#*:}" >/dev/null 2>&1 ||
     die "$slug is $to, but its board row ${row#*:} on ${row%%:*} could not be started again: notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} start ${row#*:}"
-  mark_row "$dest" run
+  mark_row "$dest" "$mark"
   echo "$slug: board row ${row#*:} started again"
 }
 

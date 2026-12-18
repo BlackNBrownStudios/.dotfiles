@@ -1218,6 +1218,52 @@ SS
   assert_output ''
 }
 
+@test "two sessions on one HEAD under stacked PRs each read the PR their own item records, and STALLED names it (ar-10315)" {
+  # 2026-12-17: dotfiles-agent-20 sat at 52577d3b, held by its own #6164 and by agent-31's older #6145,
+  # read STALLED "PR #6145 CI red, conflicts", and the shepherd nudged it for agent-31's PR.
+  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:o/c.git'
+  local g=(git -C "$SANDBOX/c" -c user.name=t -c user.email=t@t) shared one two q n s c
+  "${g[@]}" commit -q --allow-empty -m base; "${g[@]}" commit -q --allow-empty -m shared; shared="$("${g[@]}" rev-parse HEAD)"
+  one="$("${g[@]}" commit-tree "$shared^{tree}" -p "$shared" -m one)"; two="$("${g[@]}" commit-tree "$shared^{tree}" -p "$shared" -m two)"
+  CACHE="$SANDBOX/pass$RANDOM"; mkdir -p "$CACHE"
+  # newest first: session 1's #11 on its head, session 2's older #10 on its own; both stack on the shared commit
+  printf 'agent-22\t11\tOPEN\tFAIL\t%s\t-\nagent-15\t10\tOPEN\tFAIL\t%s\t-\n' "$one" "$two" > "$LEDGER_DIR/prs_o_c.tsv"
+  q="$(printf '%s\n' '{"slug":"s1","pr":"O/C#11"}' '{"slug":"s2","open_pr":"o/c#10","pr":"other/r#11"}' '{"slug":"x","pr":"o/c#12"}')"
+  # own-prs: the clone's repo only, case-blind, from the session's own items and its transcript
+  run sess_store own-prs --dir "$SANDBOX/c" --prs '[]' -- s1 <<<"$q"
+  assert_output '11'
+  run sess_store own-prs --dir "$SANDBOX/c" --prs '[{"repo":"o/c","number":13},{"repo":"other/r","number":14}]' -- s2 <<<"$q"
+  assert_output '10 13'
+  run sess_store own-prs --dir "$SANDBOX/c" --prs '[]' -- - <<<"$q"
+  assert_output ''
+  # each session reads its own PR, and its STALLED verdict names that PR
+  run pr_for_head "$SANDBOX/c" agent-20 1 "$shared" '' 11
+  assert_output "$(printf 'agent-22\t11\tOPEN\tFAIL\t%s\t-' "$one")"
+  IFS=$'\t' read -r _ n s c _ <<<"$output"
+  run b idle 0 0 0 30 1 0 0 "$n" "$s" "$c" 1
+  assert_output 'STALLED PR #11 CI red'
+  run pr_for_head "$SANDBOX/c" agent-31 1 "$shared" '' 10
+  assert_output "$(printf 'agent-15\t10\tOPEN\tFAIL\t%s\t-' "$two")"
+  IFS=$'\t' read -r _ n s c _ <<<"$output"
+  run b idle 0 0 0 30 1 0 0 "$n" "$s" "$c" 1
+  assert_output 'STALLED PR #10 CI red'
+  # a local checkout reads HEAD from the clone: the same answer
+  run pr_of_head "$SANDBOX/c" agent-20 '' '' 11
+  assert_output --partial $'agent-22\t11\t'
+  # a worker's facts carry the owned PR through
+  local row='{"host":"w1","git":{"in":1,"main":"%s","origin":"%s","branch":"agent-20","head":"%s","upstream":"","unpushed":0,"ahead":2,"dirty":[]}}'
+  run worker_git_facts "$(printf "$row" "$SANDBOX/c" git@github.com:o/c.git "$shared")" "$SANDBOX/c" - '' 11
+  assert_equal "$(cut -d' ' -f4 <<<"$output")" 11
+  # negative controls: an owned PR that does not hold HEAD, or no owned PR, falls back to the oldest holder
+  run pr_for_head "$SANDBOX/c" agent-20 1 "$shared" '' 12
+  assert_output --partial $'agent-15\t10\t'
+  run pr_for_head "$SANDBOX/c" agent-20 1 "$shared" ''
+  assert_output --partial $'agent-15\t10\t'
+  # nothing ahead of the base: every later PR holds such a HEAD, so an owned one is not read as its PR
+  run pr_for_head "$SANDBOX/c" agent-20 0 "$shared" '' 11
+  assert_output ''
+}
+
 @test "the tick's commit probes run with GIT_NO_LAZY_FETCH=1, so a commit missing from a blob:none clone reads absent, not a lazy pack fetch (ar-8487)" {
   # 2026-12-07 razer-laptop: the tick's cat-file -e fetched a 56802-object pack and fleet-state.service timed out.
   git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:o/c.git'

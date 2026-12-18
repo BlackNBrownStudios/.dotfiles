@@ -127,44 +127,6 @@ contract_board() {
     '[13,25,25,["cap","key","live","move","owner","profile","project","rec","rule","state","text","why"]]'
 }
 
-# 2026-12-06 (plan why-is-rest-of-floating-cascade P7, ar-7854): row-state read 13 rows ready while fill promoted none, since
-# an active item held each one's area; picks, suggest and row-state now read one area_held.
-@test "row-state: a row whose area an active item holds waits on that item, tier 3 too, and fill does not list it; a row in a free area is ready and fill lists it" {
-  kpi_bar 0
-  project game beta "$SANDBOX/repos/game"
-  stub agentctl 'exit 0'
-  row game agent gh-1 "- [ ] fix(game): the combat fix $T <!-- id:gh-1 -->"
-  row game agent gh-2 "- [ ] fix(game): the jump fix $T <!-- id:gh-2 -->"
-  # gh-3 is the human's start from a sheet (its ask cleared) on a row the judge once skipped as tier 3: picks takes a
-  # gated row by its own tier, so its area holds it as well.
-  row game agent gh-3 "- [ ] fix(game): the jump start $T #ask/a2 <!-- id:gh-3 -->"
-  # gh-4 is tier 3, which t3_picks holds by its area as picks does (#5857): row-state said ready for it (2026-12-17).
-  row game agent gh-4 "- [ ] fix(game): the jump sound #tier/3 <!-- id:gh-4 -->"
-  gate_ask a2 answered judge
-  verdict game agent gh-1 dispatch S 1 combat
-  verdict game agent gh-2 dispatch S 1 jump
-  verdict game agent gh-3 skip M 3 jump
-  verdict game agent gh-4 dispatch S 3 jump
-  started_item other lab:other-1 run jump
-  run cmd_row_state --dry-run
-  assert_success
-  assert_line '  gh-2 (game): waits, owner the queue item on its area: a queue item at work holds area game/jump, and fill starts one row an area'
-  assert_line '  gh-3 (game): waits, owner the queue item on its area: a queue item at work holds area game/jump, and fill starts one row an area'
-  assert_line '  gh-4 (game): waits, owner the queue item on its area: a queue item at work holds area game/jump, and fill starts one row an area'
-  # NEGATIVE CONTROL: the same fixture, a row in an area no item holds, is ready.
-  assert_line '  gh-1 (game): ready, owner dispatch'
-  assert_line --index -1 'board_unowned_rows=0'
-  run cmd_fill --dry-run
-  assert_success
-  assert_line --regexp '^ready +game \(beta\) agent, .*, combat, .*: gh-1 '
-  refute_output --partial 'gh-2'
-  refute_output --partial 'gh-3'
-  refute_output --partial 'gh-4'
-  # suggest reads the same rule: every held row says so, the free one does not.
-  run cmd_suggest --json
-  assert_equal "$(jq -r 'select(.held) | .key' <<<"$output" | sort | paste -sd' ')" 'gh-2 gh-3 gh-4'
-}
-
 # 2026-12-06 (ar-8230): with no item on their area, two rows of it both read ready while fill, which starts one row an
 # area (picks), promoted only the first. row-state now reads picks' ranked rows and names the row ahead.
 @test "row-state: of two ready rows in one free area the second waits and names the row ahead, as fill lists only the first; a row alone in its area is ready" {

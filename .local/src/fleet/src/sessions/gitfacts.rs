@@ -136,16 +136,24 @@ fn is_open(row: &str) -> bool {
 /// The PR-store rows of `dir`'s repo, newest first, after this pass's fill; None for no origin or
 /// an empty list.
 fn store_rows(p: &Pass, dir: &str) -> Option<Vec<String>> {
+    store_key(p, dir).map(|(_, rows)| rows)
+}
+
+/// `store_rows` with the store file's key, which `prs::head_row` reads again.
+fn store_key(p: &Pass, dir: &str) -> Option<(String, Vec<String>)> {
     let key = runs::prs_key(dir, p.cache)?;
     super::fills::prs_fill(p, dir, &key);
     if !nonempty(Path::new(&key)) {
         return None;
     }
     let text = String::from_utf8_lossy(&std::fs::read(&key).ok()?).into_owned();
-    Some(text.lines().map(str::to_string).collect())
+    Some((key, text.lines().map(str::to_string).collect()))
 }
 
-/// The PR-store row of the PR that holds this clone's HEAD, or None. A PR whose head commit is
+/// The PR-store row of the PR that holds this clone's HEAD, or None. A PR the session owns (`own`: its
+/// items record it or its transcript opened it, `own-prs`) whose head holds HEAD wins first:
+/// stacked PRs of two sessions share commits, and only ownership says whose a shared HEAD is
+/// (ar-10315, `prs::head_row`). Else a PR whose head commit is
 /// HEAD wins whatever its head branch is: a slot branch is reused and its work can go out on
 /// another branch (2026-11-07: agent-20 landed as #1500 via all-sources-p5-scoring, and the older
 /// closed #1490 of the same name was named the blocker). Else an open PR of the local or upstream
@@ -154,7 +162,14 @@ fn store_rows(p: &Pass, dir: &str) -> Option<Vec<String>> {
 /// refactor/ar-88-delete-batch-rerun read the bare name's old merged #2125, not the open #2014 its
 /// upstream heads, and its row "no PR" (ar-1582). A worker's checkout passes its `head` and
 /// `up`stream branch; `dir` is then this machine's clone of its repo, which may not have that head.
-pub fn pr_of_head(p: &Pass, dir: &str, branch: &str, head: &str, up: &str) -> Option<String> {
+pub fn pr_of_head(
+    p: &Pass,
+    dir: &str,
+    branch: &str,
+    head: &str,
+    up: &str,
+    own: &str,
+) -> Option<String> {
     let (head, up) = if head.is_empty() {
         let head = git_out(dir, &["rev-parse", "HEAD"])?;
         let up = git_out(
@@ -171,9 +186,10 @@ pub fn pr_of_head(p: &Pass, dir: &str, branch: &str, head: &str, up: &str) -> Op
     } else {
         (head.to_string(), up.to_string())
     };
-    let rows = store_rows(p, dir)?;
-    if let Some(hit) = rows.iter().find(|r| field(r, 4) == head) {
-        return Some(hit.clone());
+    let (key, rows) = store_key(p, dir)?;
+    let own: Vec<String> = own.split_whitespace().map(str::to_string).collect();
+    if let Some(hit) = prs::head_row(&key, dir, &head, &own) {
+        return Some(hit);
     }
     // A branch cut from the default branch tracks it: that name is no PR of its own.
     let mut up = up;
@@ -209,13 +225,16 @@ pub fn pr_for_head(
     ahead: &str,
     head: &str,
     up: &str,
+    own: &str,
 ) -> Option<String> {
     let at = if head.is_empty() { "HEAD" } else { head };
-    let row = pr_of_head(p, dir, branch, head, up);
+    let ahead_n = ahead.parse::<i64>().unwrap_or(0);
+    // A HEAD on the base is held by every later PR, so ownership counts only with files ahead.
+    let row = pr_of_head(p, dir, branch, head, up, if ahead_n > 0 { own } else { "" });
     let (s, o) = row
         .as_deref()
         .map_or(("", ""), |r| (field(r, 2), field(r, 4)));
-    if !(ahead.parse::<i64>().is_ok_and(|n| n > 0) && has_commit(dir, at)) {
+    if !(ahead_n > 0 && has_commit(dir, at)) {
         return row;
     }
     if row.is_none() || (s != "OPEN" && has_commit(dir, o) && !is_ancestor(dir, at, o)) {
@@ -429,6 +448,8 @@ pub struct Checkout<'a> {
     pub chain: &'a str,
     /// 1 for a repo the session edited that is not its cwd (dirty_paths).
     pub foreign: &'a str,
+    /// The session's own PR numbers, space-separated (`own-prs`): pr_of_head reads them first.
+    pub own: &'a str,
     /// The stores' roots, ":<root>:<root>:" (store_tops): work in one lands on its own.
     pub tops: &'a str,
     /// How many dirty names a reason lists (FLEET_DIRTY_NAMES).
@@ -487,7 +508,7 @@ pub fn git_facts(p: &Pass, c: &Checkout) -> String {
     } else {
         paths.lines().count()
     };
-    let pr = Pr::of(pr_for_head(p, d, &branch, &ahead, "", "").as_deref());
+    let pr = Pr::of(pr_for_head(p, d, &branch, &ahead, "", "", c.own).as_deref());
     let ci = pr.ci_cell(p, d, c.shell, c.chain);
     let inpr = head_in_pr(d, &pr, &base) || merged_inpr(&pr.state, &ahead, &based_on(d, &base));
     format!(
@@ -589,6 +610,7 @@ pub fn worker_git_facts(
     clone: &str,
     shell: &str,
     chain: &str,
+    own: &str,
     names: usize,
 ) -> String {
     let f = worker_cells(row).unwrap_or_default();
@@ -623,7 +645,7 @@ pub fn worker_git_facts(
         p.unreadable(&format!("PR store for {} (no clone here)", cell(2)));
         p.blind_row();
     } else if !head.is_empty() {
-        pr = Pr::of(pr_for_head(p, clone, branch, ahead, head, up).as_deref());
+        pr = Pr::of(pr_for_head(p, clone, branch, ahead, head, up, own).as_deref());
         ci = pr.ci_cell(p, clone, shell, chain);
     }
     let inpr =
@@ -860,17 +882,33 @@ mod tests {
         let s = stack("gf-of", rows);
         let p = pass(&s);
         // HEAD is b: no PR heads on it, so the named PR that holds it is found by name.
-        let by_name = pr_of_head(&p, &s.dir, "feat-mid", "", "").unwrap();
+        let by_name = pr_of_head(&p, &s.dir, "feat-mid", "", "", "").unwrap();
         assert_eq!(field(&by_name, 1), "2");
         // HEAD is a PR's head: it wins whatever the branch is called.
-        let by_head = pr_of_head(&p, &s.dir, "whatever", &s.shas[2], "").unwrap();
+        let by_head = pr_of_head(&p, &s.dir, "whatever", &s.shas[2], "", "").unwrap();
         assert_eq!(field(&by_head, 1), "3");
         // A closed PR that does not hold HEAD is an old one; no other row is named.
-        assert_eq!(pr_of_head(&p, &s.dir, "old", "", ""), None);
-        assert_eq!(pr_of_head(&p, &s.dir, "nobody", "", ""), None);
+        assert_eq!(pr_of_head(&p, &s.dir, "old", "", "", ""), None);
+        assert_eq!(pr_of_head(&p, &s.dir, "nobody", "", "", ""), None);
         // The upstream name is looked up too.
-        let by_up = pr_of_head(&p, &s.dir, "nobody", &s.shas[0], "feat-top").unwrap();
+        let by_up = pr_of_head(&p, &s.dir, "nobody", &s.shas[0], "feat-top", "").unwrap();
         assert_eq!(field(&by_up, 1), "3");
+    }
+
+    #[test]
+    fn pr_of_head_reads_the_sessions_own_pr_first_and_only_with_files_ahead() {
+        let s = stack("gf-own", rows);
+        let p = pass(&s);
+        // HEAD is b, which both open PRs hold: the name says #2, ownership says #3 (ar-10315).
+        let named = pr_of_head(&p, &s.dir, "feat-mid", "", "", "").unwrap();
+        assert_eq!(field(&named, 1), "2");
+        let owned = pr_of_head(&p, &s.dir, "feat-mid", "", "", "7 3").unwrap();
+        assert_eq!(field(&owned, 1), "3");
+        // pr_for_head hands the owned numbers on only for a HEAD with files ahead of the base.
+        let ahead = pr_for_head(&p, &s.dir, "feat-mid", "2", "", "", "3").unwrap();
+        assert_eq!(field(&ahead, 1), "3");
+        let on_base = pr_for_head(&p, &s.dir, "feat-mid", "0", "", "", "3").unwrap();
+        assert_eq!(field(&on_base, 1), "2");
     }
 
     #[test]
@@ -879,7 +917,7 @@ mod tests {
         let c = Scratch::new("gf-of-none-c");
         let cache = c.0.to_string_lossy().into_owned();
         let p = super::super::fills::tests::pass(&cache, "");
-        assert_eq!(pr_of_head(&p, &dir, "topic", "", ""), None);
+        assert_eq!(pr_of_head(&p, &dir, "topic", "", "", ""), None);
     }
 
     #[test]
@@ -900,7 +938,7 @@ mod tests {
         let s = stack("gf-for", rows);
         let p = pass(&s);
         let n = |branch: &str, ahead: &str| {
-            pr_for_head(&p, &s.dir, branch, ahead, "", "").map(|r| field(&r, 1).to_string())
+            pr_for_head(&p, &s.dir, branch, ahead, "", "", "").map(|r| field(&r, 1).to_string())
         };
         // No PR of its own and files ahead: the open PR whose head holds HEAD.
         assert_eq!(n("slot", "1").as_deref(), Some("2"));
@@ -913,7 +951,7 @@ mod tests {
         assert_eq!(n("old", "1").as_deref(), Some("2"));
         // A worker's head this clone lacks is held by no PR here.
         let gone = "0".repeat(40);
-        assert_eq!(pr_for_head(&p, &s.dir, "slot", "5", &gone, ""), None);
+        assert_eq!(pr_for_head(&p, &s.dir, "slot", "5", &gone, "", ""), None);
     }
 
     #[test]

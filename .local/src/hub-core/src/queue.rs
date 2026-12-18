@@ -379,16 +379,6 @@ impl Item {
         self.extra_str("trainee").is_some()
     }
 
-    /// Whether a trainee run ended it: the header, and the last session it ran in is the trainee's.
-    /// The fleet answers that wait (the gate, then a Claude retry); a Claude retry's wait is its own.
-    pub fn ended_as_trainee(&self) -> bool {
-        self.is_trainee()
-            && self
-                .session_ids()
-                .last()
-                .is_some_and(|s| s.starts_with(TRAINEE_SESSION_PREFIX))
-    }
-
     /// The ids of the asks it is held on: its `ask:<id>` and `ask:<id>=<options>` tags,
     /// agent-queue's hold.
     pub fn ask_holds(&self) -> impl Iterator<Item = &str> {

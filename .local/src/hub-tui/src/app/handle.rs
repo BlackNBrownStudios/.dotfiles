@@ -494,7 +494,7 @@ impl App {
     fn handle_queue(&mut self, m: Msg) {
         match m {
             Msg::Queue(q) => {
-                let now = jobs::now();
+                let now = self.now();
                 let was = self
                     .queue
                     .as_ref()
@@ -519,7 +519,7 @@ impl App {
             Msg::Candidates(c) => {
                 self.candidates = Some(c);
                 if let Some(q) = &self.queue {
-                    let now = jobs::now();
+                    let now = self.now();
                     let was = self.qv.selected(q, now).map(|i| i.slug.clone());
                     self.qv.reselect(was, q, cands_of(&self.candidates), now);
                 }
@@ -810,7 +810,7 @@ impl App {
         let slug = q.trim();
         let at = self.queue.as_ref().and_then(|queue| {
             self.qv
-                .shown(queue, jobs::now())
+                .shown(queue, self.now())
                 .iter()
                 .position(|r| r.item.slug == slug)
         });

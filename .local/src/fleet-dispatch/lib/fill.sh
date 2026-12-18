@@ -32,9 +32,8 @@ picks() {
 # picks_ranked <candidates> -> one JSON array: every row picks may take, its area set, in RANK_JQ order, before
 # its one-row-an-area cut, so the first of an area is the one picks takes; day_ranked adds the tier-3 rows to it.
 picks_ranked() {
-  # bounded: each project's game names, the policy's rule names, one integer and the active items' areas
+  # bounded: each project's game names, the policy's rule names and one integer
   jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson games "$(game_areas <<<"$1")" --argjson prules "$(policy_rules)" --argjson max "$UNATTENDED_TIER_CEILING" \
-    --argjson busy "$(busy_areas)" \
     --slurpfile v <(latest_verdicts) "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
     | map(select(triage_queued | not) | . as $c | $by[[.project, .owner, .key] | tostring] as $d
@@ -48,7 +47,6 @@ picks_ranked() {
               and ($d.tier | type) == "number" and $d.tier <= $c.tier and $c.tier <= $max
               and ($d.area | type) == "string" and ($d.area != "" or $red))
           | . + {area: row_area($d; $games)} end)
-    | map(select(area_held($busy) | not))
     | rank' <<<"$1"
 }
 
@@ -1026,10 +1024,9 @@ t3_ready() {
 # t3_picks <rows> -> the t3_ready rows a session may take, in RANK_JQ order, as picks ranks the day
 # rows they merge with (cleanup first). Each (worker
 # tier3) merges behind the red-fix gate (policy.md "Tier"), which item_brief names and agent-land
-# enforces. An area a queue item holds holds a tier-3 row too (area_held): one change an area at a time.
+# enforces.
 t3_picks() {
-  # bounded: the active items' areas
-  t3_ready "$1" | jq -sc --arg today "${DISPATCH_TODAY:-$(date +%F)}" --argjson busy "$(busy_areas)" "$RANK_JQ$ROW_JQ"'
-    map(select(area_held($busy) | not) | . + {worker: "tier3", t3rank: [.rank, .prio, (0 - .order)]} | rank_fields($today))
+  t3_ready "$1" | jq -sc --arg today "${DISPATCH_TODAY:-$(date +%F)}" "$RANK_JQ$ROW_JQ"'
+    map(. + {worker: "tier3", t3rank: [.rank, .prio, (0 - .order)]} | rank_fields($today))
     | rank | .[]'
 }

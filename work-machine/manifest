@@ -42,7 +42,7 @@
 .local/bin/dotfiles-autopull
 .local/bin/work-deploy
 
-# Claude Code: the core rules and settings (whose only hook is large-read-guard), and the generic skills
+# Claude Code: the core rules and settings (hooks: large-read-guard and the wind-down teardown), and the generic skills
 .claude/core/CLAUDE.md -> .claude/CLAUDE.md
 .claude/core/settings.json -> .claude/settings.json
 # The hooks this repo's own .claude/settings.json calls when Claude works in ~/.dotfiles
@@ -61,3 +61,10 @@
 .claude/skills/authoring/one-pager -> .claude/skills/one-pager
 .claude/skills/authoring/figma-use -> .claude/skills/figma-use
 .claude/skills/messaging/work-comms -> .claude/skills/work-comms
+# Delivery: one-shot, go and wind-down run in job mode here (their references/job-mode.md),
+# landing with pr-land and writing to the job's notes profile
+.claude/skills/workstreams/one-shot -> .claude/skills/one-shot
+.claude/skills/workstreams/go -> .claude/skills/go
+.claude/skills/memory/wind-down -> .claude/skills/wind-down
+.local/bin/machine-role
+.local/bin/pr-land

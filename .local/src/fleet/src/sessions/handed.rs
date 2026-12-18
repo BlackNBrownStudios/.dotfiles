@@ -8,16 +8,11 @@ use super::fills::board_feed;
 use super::git;
 use super::landing::{self, Ask, Keep};
 use super::pass::Pass;
-use crate::ere::Ere;
+use crate::ere::{digits, Ere};
 use crate::json::{self, Value};
 use agent_core::forge::remote;
 use std::collections::BTreeSet;
 use std::process::{Command, Stdio};
-
-/// Whether `s` is a non-empty run of ASCII digits, as a bash `[[ $s =~ ^[0-9]+$ ]]` reads it.
-pub(super) fn digits(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
-}
 
 /// A row field as jq's `. // ""` reads it, joined by `sep` when it is an array.
 pub(super) fn joined(v: &Value, sep: &str) -> String {

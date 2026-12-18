@@ -684,37 +684,40 @@ item_pinned() {
 # An item a Claude conversation of its own still runs is left out: a requeue keeps its `sessions:`, and a pass started
 # a second session on one whose first sat idle (ar-8533). cmd_start refuses one too (item_live_why), which a hand start meets.
 # Each carries t, the epoch it became runnable: its queued epoch. Fails when the queue is unreadable.
-# One change an area at a time: an item with no work in flight (no branch:, pr: or open_pr:) and an area is left out
-# while another item holds that area (area_holders), and of several such items of one free area only the first in
-# agent-queue's order (the start order next_items keeps) is listed, as picks lists the first row of an area: one a
-# start refuses holds its siblings until it starts or leaves the queue, as a day row's head does (row-state `ahead`). A red (the red tag) is never held, so work that waits on its fix is never stuck behind it, and a validate item works no area (AREA_JQ, which area_holders reads too), so validate items never wait on each other (ar-9852). Nor does an item whose kind opens no PR, a check, while it has none in flight (area_jq, ar-10135). Each item it leaves out is named with its gate once a pass (runnable_held, held_mark; ar-9880).
-# Why: items that enter the queue directly (plan phases, reds, triage) skipped the fill-time area rule, and 9 dispatch
-# fixes ran at once on 2026-12-14 (plan plsea-look-at-all-composed-chipmunk P4).
+# Work waits only on work that changes the same files: an item with no work in flight (no branch:, pr: or open_pr:) that names a
+# repo path (LOCK_JQ named_paths) is left out while another item holds one of them (lock_holders), and of several such items naming
+# one path only the first in agent-queue's order (the start order next_items keeps) is listed: one a start refuses holds its
+# siblings until it starts or leaves the queue, as a day row's head does (row-state `ahead`). An item that names no path starts. A
+# red (the red tag) is never held, so work that waits on its fix is never stuck behind it. Each item it leaves out is named with
+# its gate once a pass (runnable_held, held_mark; ar-9880).
+# Why: items that enter the queue directly (plan phases, reds, triage) skipped the fill-time rule, and 9 dispatch fixes ran at
+# once on 2026-12-14 (plan plsea-look-at-all-composed-chipmunk P4). It was one change an area at a time from #5857, and one
+# parked item then held its area against 11 queued items and about 72 rows (ar-10103); what two changes need apart is the files.
 # A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
 # RUNNABLE_JQ is that rule once, for a queued item: runnable and room_record read it.
 RUNNABLE_JQ='def runnable: .hold == null and (.mode // "") != "job";'
 runnable() { runnable_read kept "$@"; }
 # runnable_held -> the queued items runnable leaves out, one JSON object a line, each with held: {gate, by}: gate live
-# (by: its live session) or area (by: the item that holds its area, and area: that project/area). held_mark names each.
+# (by: its live session) or files (by: the item that holds a lock it names, and lock: that key). held_mark names each.
 runnable_held() { runnable_read held; }
 # runnable_read kept|held [--points] -- runnable's rule, once: kept lists what runnable lists, held the rest with why.
 runnable_read() {
   local q
   local holders
   q=$(agent-queue list --json ${2:+"$2"} --state queued 2>/dev/null) || return 1
-  holders=$(area_holders) || return 1
-  # bounded: one line per active item that holds an area
+  holders=$(lock_holders) || return 1
+  # bounded: one line per lock an active item holds
   jq -sc --arg want "$1" --arg live " $(live_session_ids | paste -sd' ') " \
-    --argjson held "$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {slug: .[0], area: (.[1] | ascii_downcase)})' <<<"$holders")" "$RUNNABLE_JQ$(area_jq)"'
-    def area_bound: (area_keys | length > 0) and (in_flight | not) and (.tags | words | index("red")) == null;
+    --argjson held "$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {slug: .[0], key: .[1]})' <<<"$holders")" "$RUNNABLE_JQ$LOCK_JQ"'
+    def lock_bound: (lock_keys | length > 0) and (in_flight | not) and (.tags | words | index("red")) == null;
     def live_run: first((.sessions // "") | split(" ")[] | select(. != "") | . as $s | select($live | contains(" " + $s + " "))) // null;
     map(select(runnable))
-    | reduce .[] as $i ({taken: ($held | map({key: .area, value: .slug}) | from_entries), out: [], hold: []};
+    | reduce .[] as $i ({taken: ($held | map({key: .key, value: .slug}) | from_entries), out: [], hold: []};
         ($i | live_run) as $s
         | if $s != null then .hold += [$i + {held: {gate: "live", by: $s}}]
-        elif ($i | area_bound) then ($i | area_keys) as $ks
+        elif ($i | lock_bound) then ($i | lock_keys) as $ks
           | ([$ks[] as $k | select((.taken[$k] // $i.slug) != $i.slug) | $k][0]) as $a
-          | if $a != null then .hold += [$i + {held: {gate: "area", by: .taken[$a], area: $a}}]
+          | if $a != null then .hold += [$i + {held: {gate: "files", by: .taken[$a], lock: $a}}]
             else .taken += ($ks | map({key: ., value: $i.slug}) | from_entries) | .out += [$i] end
         else .out += [$i] end)
     | (if $want == "held" then .hold else .out end)[] | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"

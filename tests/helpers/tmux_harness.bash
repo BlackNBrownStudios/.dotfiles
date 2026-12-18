@@ -131,9 +131,11 @@ screen() {
   printf '%s\n' "$TM_LAST_SCREEN" | strip_ansi
 }
 
-screen_has()     { screen | grep -qF -- "$1"; }
-screen_lacks()   { ! screen | grep -qF -- "$1"; }
-screen_matches() { screen | grep -qE -- "$1"; }
+# A here-string, not `screen | grep -q`: grep -q leaves on its first match and the writer meets a
+# closed pipe (tests/lint.sh rule 3).
+screen_has()     { grep -qF -- "$1" <<<"$(screen)"; }
+screen_lacks()   { ! grep -qF -- "$1" <<<"$(screen)"; }
+screen_matches() { grep -qE -- "$1" <<<"$(screen)"; }
 
 # tmux_keys <key...> -- key names (Enter, Escape, C-a, Up) go through tmux's lookup.
 tmux_keys() { _tm send-keys -t "$TM_TARGET" "$@"; }

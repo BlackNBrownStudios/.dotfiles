@@ -1,4 +1,4 @@
-//! The `store` ops for the judge, the due pass, the park verbs, the answer verbs and the delivery
+//! The `store` ops for the judge, the due pass, the unpark verb, the answer verbs and the delivery
 //! verbs (`judge`, `due`, `route`, `learn`, `answer`, `relay`, `settle`, `deliver`, `reopen`), with
 //! `post`, `check`, `card` and `trace`, and the one step judge-eval calls (`live-rules`). Each op
 //! loads agent-ask's settings once (`Env::load`), then runs its step.
@@ -61,7 +61,6 @@ pub fn table(c: &crate::call::Call) -> Result<Out, String> {
             &env()?,
             c.words.first().map(String::as_str) == Some("--dry-run"),
         )),
-        "park" => Ok(due::park(&env()?, &rest(c))),
         "unpark" => Ok(due::unpark(&env()?, &rest(c))),
         "recommend" => Ok(due::recommend(&env()?, &rest(c))),
         "line" => Ok(due::line(&env()?, &rest(c))),

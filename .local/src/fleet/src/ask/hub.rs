@@ -55,7 +55,7 @@ pub fn park(id: &str, unpark: bool) -> Result<String, String> {
         if unpark {
             due::unpark_to(env, &words, say)
         } else {
-            due::park_with(env, &words, say)
+            due::park_with(env, id, say)
         }
     })
 }

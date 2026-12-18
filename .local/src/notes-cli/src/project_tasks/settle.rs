@@ -155,7 +155,7 @@ pub(super) fn settle_children(
     match how {
         None => {
             // One line: agent-land reports only a failure's last line. agent-queue
-            // row_parent_unstart (src/agent-queue/lib/row-parent.sh) matches " open child row(s) (".
+            // `agent-queue store row-parent-unstart` (fleet src/queue/rowparent.rs) matches " open child row(s) (".
             bail!(
                 "{id} has {} open child row(s) ({}); pass --children drop to close them with it, \
                  or --children <id> to move them under another row",
@@ -236,7 +236,7 @@ fn refuse_elsewhere(
     if elsewhere.is_empty() {
         return Ok(());
     }
-    // Keeps the " open child row(s) (" phrase agent-queue's row_parent_unstart matches.
+    // Keeps the " open child row(s) (" phrase `agent-queue store row-parent-unstart` matches.
     let all: Vec<String> = open.iter().chain(&elsewhere).cloned().collect();
     bail!(
         "{id} has {} open child row(s) ({}), {} of them in another project, where --children does \
@@ -367,7 +367,7 @@ fn tree_holding(
 }
 
 /// The open rows of other projects whose `#of/` names one of `ids`, each as `<id> at <project>
-/// <owner> line N` (no parentheses: agent-queue's row_parent_unstart cuts the id list at the first
+/// <owner> line N` (no parentheses: `agent-queue store row-parent-unstart` cuts the id list at the first
 /// `)`). A row may sit under another project's row ([`crate::epics::Parents`]), which the project's
 /// own tree ([`crate::epics::Index::open_under`]) never reads, so a close of its parent left it
 /// open under a closed row.

@@ -353,10 +353,10 @@ start_resumed() {
   fi
   if [ -n "$joined" ]; then
     target=$(tmux -L "$server" new-window -d -P -F '#{pane_id}' -t "=$session:" -n "$window" -c "$cwd" "$cmd") && START_PANE=$target ||
-      { say "could not open window $window in $session on $server"; return 1; }
+      { start_srt_drop; say "could not open window $window in $session on $server"; return 1; }
   else
     START_PANE=$(new_session "$server" "$session" "$window" "$cwd" "$cmd") ||
-      { say "could not create session $session on $server"; return 1; }
+      { start_srt_drop; say "could not create session $session on $server"; return 1; }
   fi
   # A window joined into a live session is one Claude among others there, so the item does not
   # take that session: reap goes by its `sessions:` ids instead (claude_gone).
@@ -463,6 +463,11 @@ start_wt_new() {
   { [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit "${lim[@]}" wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1
 }
 
+# start_srt_drop [wt exit] -- remove the srt settings gateway_launch wrote (srt_out) for a start that opens no pane, here or on
+# its host: only the pane's trap removes them otherwise, so each failed sandboxed start left one (ar-10061). A wt new cut off
+# (124 or 137 here, 255 a worker past its ssh deadline) may still open the pane, so its settings stay for that pane's trap.
+start_srt_drop() { case "${1:-0}:$srt_out" in 124:* | 137:* | 255:* | *:) ;; *) ${host:+fleet_host_run "$host"} rm -f -- "$srt_out" >/dev/null 2>&1 || say "start: could not remove $srt_out${host:+ on $host}" ;; esac; }
+
 # start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason, 8 when wt new found no free slot of the repo where it starts
 start_fresh() {
   [ -n "$cwd" ] || cwd=$(project_repo_path "$project")
@@ -495,10 +500,10 @@ start_fresh() {
   # origin only with worker_store_pull, a minute after its pane opened (2026-12-06, ar-8035). A round's start
   # (START_PULL) leaves it to the round's one push before its launches (start_round_run).
   [ -z "$host" ] || [ -n "${START_PULL:-}" ] || { store_push || say "start: this store's sync before the pane on $host did not confirm (exit or timeout), so origin may not hold $item yet; its session reads it once a sync carries it"; start_mark sync; }
-  [ -z "$host" ] || worker_plan_ready "$host" "$it" || { exec 8>&-; return 1; }
+  [ -z "$host" ] || worker_plan_ready "$host" "$it" || { exec 8>&-; start_srt_drop; return 1; }
   local wrc=0
   session=$(start_wt_new) || wrc=$?
-  [ -n "$session" ] && { [ "$wrc" -eq 0 ] || session_live "$session" "$server" "$host"; } || { exec 7>&- 8>&-; start_wt_failed "$item" "$cwd" "$host" "$wrc"; return; }
+  [ -n "$session" ] && { [ "$wrc" -eq 0 ] || session_live "$session" "$server" "$host"; } || { exec 7>&- 8>&-; start_srt_drop "$wrc"; start_wt_failed "$item" "$cwd" "$host" "$wrc"; return; }
   start_mark wt
   size=$(item_size "$it")
   # A sandboxed run of anything but a canary or a direct one is a trainee's (sandbox_item_why): `trainee:`
@@ -558,7 +563,7 @@ start_mark() { st_times+="${st_times:+, }$1 $(( SECONDS - ${st_mark:-$SECONDS} )
 #                           It leaves the pane it opened in START_PANE, which its caller clears (restore_world tags it).
 cmd_start() {
   local base='' start_now='' START_NOW='' PROMOTE_RESTART='' PROMOTE_HAND=1 project='' prof='' lane=human agent_work=1 key='' server='' model='' brief_file='' trn='' drc='' \
-    resume='' cwd='' session='' window='' joined='' target='' area='' item='' it='' st='' flags='' ready='' harness='' prompt='' sid='' carm='' on='' verdict='' sbx_env='' sbx_flags='' host='' hjson='' hwhy='' rh='' qmode='' eff='' ctx='' hold='' brief cmd label origin acct mode rec size
+    resume='' cwd='' session='' window='' joined='' target='' area='' item='' it='' st='' flags='' ready='' harness='' prompt='' sid='' srt_out='' carm='' on='' verdict='' sbx_env='' sbx_flags='' host='' hjson='' hwhy='' rh='' qmode='' eff='' ctx='' hold='' brief cmd label origin acct mode rec size
   local st_times='' st_mark=$SECONDS st_t0=$SECONDS
   start_parse_args "$@" || return
   START_NOW=$start_now   # the parse sets the lowercase local: START_NOW is a global others read
@@ -1056,6 +1061,42 @@ job_ledger() {
     "$d/runs.jsonl" 2>/dev/null || :   # no ledger yet (jq exits 2) is no finished run
 }
 
+# job_run_output <runner> <since epoch> [lines] -> the last [lines] (40) of what that run (job_ledger's) wrote to stdout and
+# stderr, from the byte ranges its ledger line names in agentctl's appended logs; nothing when none reads.
+job_run_output() {
+  local d r so eo se ee
+  d=$( . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null && proof_state_dir) || return 0
+  # bounded: one since-epoch, as in job_ledger
+  r=$(jq -rn --arg n "$1" --argjson s "$2" \
+    'first(inputs | select(.name == $n and (.started // 0) >= $s) | [.out[0], .out[1], .err[0], .err[1]] | map(. // 0 | tostring) | join(" "))' \
+    "$d/runs.jsonl" 2>/dev/null) || return 0
+  read -r so eo se ee <<<"$r"
+  { [ "${eo:-0}" -le "${so:-0}" ] || dd if="$d/$1.stdout.log" iflag=skip_bytes,count_bytes skip="$so" count="$((eo - so))" status=none 2>/dev/null
+    [ "${ee:-0}" -le "${se:-0}" ] || dd if="$d/$1.stderr.log" iflag=skip_bytes,count_bytes skip="$se" count="$((ee - se))" status=none 2>/dev/null; } | tail -n "${3:-40}"
+}
+
+# job_fail_session <item json> <runner> <since epoch> <why> -- a failed job of a runner whose conf sets JOB_FAIL=session
+# files one oneshot item from it: the job's own title and task, its tags less at: (that hold was the job's), and the
+# run's output, queued for a session (AGENT_QUEUE_START=0: the pass starts it under its gates). Only a close that moved
+# the item calls it, so a later pass files none again. Why: an After deploy: step runs as a job with no session, and only
+# a failed one needs a model to read why (deploy-step, ar-10195).
+job_fail_session() {
+  local conf slug tags out task
+  conf="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/$2.conf"
+  grep -qsxE "JOB_FAIL=[\"']?session[\"']?" "$conf" || return 0
+  slug=$(jq -r .slug <<<"$1")
+  tags=$(jq -r '.tags // "" | split(" ") | map(select(. != "" and (startswith("at:") | not))) | join(" ")' <<<"$1")
+  out=$(job_run_output "$2" "$3")
+  task=$(jq -r '.task // ""' <<<"$1")$'\n\n'"Its job item $slug (runner $2) ended $4, so it is yours: find why, fix it, run the step and prove what it changed."
+  [ -z "$out" ] || task+=$'\n'"The run's output, last 40 lines:"$'\n'"$out"
+  if AGENT_QUEUE_START=0 agent-queue add --project "$(jq -r .project <<<"$1")" --priority "$(jq -r '.priority // "high"' <<<"$1")" \
+    --from "item:$slug" --slug "${slug:0:36}-fix" ${tags:+--tags "$tags"} -- "$task" >/dev/null 2>&1; then
+    logline "reaped job $slug: failed, filed ${slug:0:36}-fix for a session with its output"
+  else
+    logline "reaped job $slug: failed, and filing its session item ${slug:0:36}-fix was refused; file it by hand"
+  fi
+}
+
 # job_unit_live <runner> -- the runner's unit is active, starting or stopping (its stop report still runs).
 job_unit_live() {
   case "$(systemctl --user show -p ActiveState --value "agentctl@$1.service" 2>/dev/null)" in active | activating | reloading | deactivating) return 0 ;; *) return 1 ;; esac
@@ -1154,6 +1195,7 @@ start_job_item() {
 # reap_jobs -- close each running job item whose runner has a finished run since the item started (job_ledger), by
 # that run's outcome word; one with none past DISPATCH_REAP_GRACE and no live unit is closed failed (the run
 # was skipped by a pause or the stop switch, or the unit failed before it wrote a record), never left running.
+# A failed one may file a session (job_fail_session).
 reap_jobs() {
   local it slug name started t word st
   while IFS= read -r it; do
@@ -1165,9 +1207,11 @@ reap_jobs() {
     word=$(job_ledger "$name" "$t")
     if [ -n "$word" ]; then
       case "$word" in WORKED | NOOP) st=ok ;; *) st=failed ;; esac
-      job_close "$slug" "$st" "runner $name ended $word" running "$name"
+      job_close "$slug" "$st" "runner $name ended $word" running "$name" &&
+        { [ "$st" = ok ] || job_fail_session "$it" "$name" "$t" "$word"; }
     elif past_reap_grace "$started" && ! job_unit_live "$name"; then
-      job_close "$slug" failed "runner $name left no run record $DISPATCH_REAP_GRACE s after the start: its start was skipped (a runners hold) or the unit failed; agentctl status $name" running "$name"
+      job_close "$slug" failed "runner $name left no run record $DISPATCH_REAP_GRACE s after the start: its start was skipped (a runners hold) or the unit failed; agentctl status $name" running "$name" &&
+        job_fail_session "$it" "$name" "$t" "with no run record"
     fi
   done < <(agent-queue list --json --state active 2>/dev/null | jq -c 'select(.state == "running" and .mode == "job")')
   return 0
