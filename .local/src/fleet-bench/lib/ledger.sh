@@ -429,7 +429,10 @@ rules_states() {
     else anchored=false
     fi
     value="" limited=false why=""
-    if [ -n "$cmd" ]; then
+    # A source not on this machine is absent whatever its measure would print: the measure reads that
+    # same missing checkout, and a count over it prints 0 (a failed git left to wc -l) or a syntax error,
+    # which moved the row or left a dead probe on every machine without the checkout (ar-10318).
+    if [ -n "$cmd" ] && [ "$anchored" != null ]; then
       rules_measure "$cmd"; rc=$?
       # A counting measure prints 0 when GitHub did not answer, so its number goes too.
       if grep -qiE 'rate limit.*HTTP (403|429)' "$err" \
