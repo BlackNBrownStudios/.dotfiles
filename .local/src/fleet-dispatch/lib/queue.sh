@@ -228,12 +228,29 @@ start_units() {
 # 9-pick round's 31 s (2026-12-14, ar-9668). The read is taken with the round's earlier picks pending, as theirs were.
 # The round's picks share one read each of what no pick of it changes (PICK_SHARE, shared_read): the github budget,
 # the queue's ladder rows and each route's own room; the started events are the command's one record read (record_read).
+# claude-acct's room inputs (usage reads, live sessions, running items) are one of those: the round names claude-acct a
+# file for them (CLAUDE_ACCT_BASE), which its first room read writes and each later one reads, while every pick's
+# verdict still counts the round's earlier picks (CLAUDE_ACCT_PENDING), so the read stays fresh where a pick changes it.
 start_round_pick() {
   local PICK_SHARE rc
   PICK_SHARE=$(scratch_mktemp -d) || PICK_SHARE=''   # none made, each read runs live
+  local -x CLAUDE_ACCT_BASE=${PICK_SHARE:+$PICK_SHARE/acct-base}
+  acct_reads+=' r'   # a round (pass_mark_reads)
   round_picks; rc=$?
+  acct_base_take
   [ -z "$PICK_SHARE" ] || rm -rf "$PICK_SHARE"
   return "$rc"
+}
+
+# acct_base_take -- count the room inputs claude-acct read into the round's base (CLAUDE_ACCT_BASE), its "read" line the
+# seconds they took, into acct_reads (main declares it per verb; pass_mark_reads says it), and remove the base, so the
+# next room read of the round reads them afresh: a park frees an account (round_picks), and a round's end drops it.
+acct_base_take() {
+  local s
+  [ -n "${CLAUDE_ACCT_BASE:-}" ] && [ -s "$CLAUDE_ACCT_BASE" ] || return 0
+  s=$(awk -F'\037' '$1 == "read" { print $2 }' "$CLAUDE_ACCT_BASE")
+  acct_reads+=" ${s:-0}"
+  rm -f "$CLAUDE_ACCT_BASE"
 }
 
 # round_picks -- start_round_pick's picks, in the round it opened.
@@ -259,7 +276,7 @@ round_picks() {
         [ "$START_PENDING" -gt 0 ] || say "kick: $PICK_WHY beside the $LAUNCHING_N launching, the next round reads it with them done"
         return 0
       fi
-      PICK_ACCT_ROWS=''   # a park frees an account: its pick reads the room afresh
+      PICK_ACCT_ROWS=''; acct_base_take   # a park frees an account: its pick reads the room afresh, its inputs too
       preempt_pick || { pick_stop; return 1; }
     fi
     items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")

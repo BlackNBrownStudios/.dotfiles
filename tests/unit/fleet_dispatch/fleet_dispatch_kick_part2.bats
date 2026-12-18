@@ -140,3 +140,32 @@ exec claude-acct-room "$@"'
   # Each round removes its share when its picks end.
   assert_equal "$(find "$SANDBOX/share" -mindepth 1 -maxdepth 1 -name 'fleet-dispatch.*' | wc -l)" 0
 }
+
+# ar-10060: claude-acct reads its room inputs (usage, live sessions, running items; 0.5 s on razer) once a round, into
+# the file CLAUDE_ACCT_BASE names, and each later pick's room read takes them from it beside its own pending picks.
+@test "a round's picks share one claude-acct room input read (CLAUDE_ACCT_BASE), and the starts step says it (ar-10060)" {
+  five_items
+  acct main:ok
+  # The room stub keeps the base as claude-acct does: missing, it is an input read (logged) and written; present, it is read.
+  mv "$SANDBOX/bin/claude-acct" "$SANDBOX/bin/claude-acct-room"
+  stub claude-acct 'if [ "$1 ${2:-}" = "room --json" ]; then
+  if [ -n "${CLAUDE_ACCT_BASE:-}" ] && [ ! -e "$CLAUDE_ACCT_BASE" ]; then
+    echo "read $CLAUDE_ACCT_BASE" >> "$NOTES_FIXTURE/inputs.log"; printf "read\0370.4\n" > "$CLAUDE_ACCT_BASE"
+  fi
+fi
+exec claude-acct-room "$@"'
+  mkdir "$SANDBOX/share"
+  TMPDIR=$SANDBOX/share run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_equal "$(running_n)" 5
+  # Each of the five picks reads the room (the pending test above), and each round reads the inputs once: as many input
+  # reads as rounds, fewer than the picks, and the starts step names both.
+  local said reads rounds
+  said=$(grep -o 'starts (5, room inputs [0-9]* reads\? over [0-9]* rounds\? in [0-9.]*s)' <<<"$output") || fail "no reads in the starts step: $output"
+  read -r reads rounds < <(sed -E 's/.*inputs ([0-9]+) reads? over ([0-9]+) round.*/\1 \2/' <<<"$said")
+  assert_equal "$reads" "$rounds"
+  assert_equal "$(grep -c '^read ' "$NOTES_FIXTURE/inputs.log")" "$reads"
+  [ "$reads" -lt 5 ] || fail "$reads input reads for 5 picks: one a pick, not one a round"
+  # The base dies with the round's share.
+  assert_equal "$(find "$SANDBOX/share" -name acct-base | wc -l)" 0
+}

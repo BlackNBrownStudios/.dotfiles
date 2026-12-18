@@ -866,6 +866,41 @@ EOS
   assert_equal "$(field main '[.live, .working]' <<<"$output" | jq -c .) $(field alt '[.live, .working]' <<<"$output" | jq -c .)" '[1,1] [2,2]'
 }
 
+# ar-10060: a dispatch round's picks share the room inputs (CLAUDE_ACCT_BASE): the first room read writes them, each later
+# one reads them, and each still lays the round's earlier picks (CLAUDE_ACCT_PENDING) on them, so none overcommits.
+@test "room shares its inputs through CLAUDE_ACCT_BASE, and the second of two pending picks is still refused on a one-slot source (ar-10060)" {
+  src_setup
+  echo sk-nim > "$SRC/nim.key"
+  printf 'nim litellm-key %s/nim.key rpm=20 run_rpm=20\n' "$SRC" >> "$SANDBOX/sources"
+  budget sk-nim key 0 100
+  echo '{"gateway":{"url":"http://gw.test"},"harnesses":{"nim":{"source":"nim"}}}' > "$CLAUDE_ACCT_HARNESSES"
+  week main 30 84
+  week alt 30 84
+  local base="$SANDBOX/round/acct-base" nim='.sources[] | select(.name == "nim") | [.live, .max_live, .room.reason]'
+  mkdir -p "$SANDBOX/round"
+  # A room --source reads two rows: it neither writes the base nor reads one.
+  CLAUDE_ACCT_BASE=$base run --separate-stderr "$ACCT" room --source nim --json
+  assert_success
+  [ ! -e "$base" ] || fail "room --source wrote the base"
+  # The round's first pick: nothing pending, one free slot. Its read writes the base, the seconds it took on its read line.
+  CLAUDE_ACCT_BASE=$base run --separate-stderr "$ACCT" room --json
+  assert_equal "$(jq -c "$nim" <<<"$output")" '[0,1,"ok"]'
+  grep -qE $'^read\037[0-9]+\\.[0-9]{3}$' "$base" || fail "no read line: $(cat -v "$base")"
+  # A nim item starts outside the round: the base, read seconds ago, still answers, so the read was shared.
+  queue_items "$(item n1 nim running)"
+  CLAUDE_ACCT_BASE=$base run --separate-stderr "$ACCT" room --json
+  assert_equal "$(jq -c "$nim" <<<"$output")" '[0,1,"ok"]'
+  # The second pick: the first pending on nim takes its one slot, read from the shared inputs.
+  CLAUDE_ACCT_BASE=$base CLAUDE_ACCT_PENDING=$'nim\t\n' run --separate-stderr "$ACCT" room --json
+  assert_equal "$(jq -c "$nim" <<<"$output")" '[1,1,"max_live"]'
+  # Claude picks pending are live and working on their account over the shared inputs too.
+  CLAUDE_ACCT_BASE=$base CLAUDE_ACCT_PENDING="claude"$'\t'"$ALT"$'\n' run --separate-stderr "$ACCT" room --json
+  assert_equal "$(jq -c '.accounts[] | select(.name == "alt") | [.live, .working]' <<<"$output")" '[1,1]'
+  # Negative control: with no base the inputs are read live, and the running nim item fills the slot.
+  run --separate-stderr "$ACCT" room --json
+  assert_equal "$(jq -c "$nim" <<<"$output")" '[1,1,"max_live"]'
+}
+
 # 2026-11-19: the go canary lane started 8 runs into one $2.85 window, each refused at its first message (ar-3902).
 @test "sources: room --source --model paces a priced route at its budget over run_usd, counting the runs started on it in its window, canaries too" {
   src_setup

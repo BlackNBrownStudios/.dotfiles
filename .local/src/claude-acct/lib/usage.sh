@@ -345,14 +345,20 @@ fetch_source() {
     printf '%s\n' "$out"
 }
 
-# source_live -> {"<source>": running queue items whose harness maps to it (harnesses.json source), plus the
-# pending starts (CLAUDE_ACCT_PENDING) on that harness}
+# running_agents -> the harness of each running queue item, a JSON array on one line (agent-queue list, 0.33 s)
+running_agents() {
+    local agents
+    agents=$(agent-queue list --json --state running 2>/dev/null | jq -sc '[flatten[] | .agent // "claude"]' 2>/dev/null) || agents='[]'
+    printf '%s\n' "${agents:-[]}"
+}
+
+# source_live <agents> -> {"<source>": the running queue items (<agents>, running_agents) whose harness maps to it
+# (harnesses.json source), plus the pending starts (CLAUDE_ACCT_PENDING) on that harness}
 source_live() {
-    local agents pend
-    agents=$(agent-queue list --json --state running 2>/dev/null | jq -s '[flatten[] | .agent // "claude"]' 2>/dev/null) || agents='[]'
+    local pend
     pend=$(cut -f1 <<< "${CLAUDE_ACCT_PENDING:-}" | jq -Rsc 'split("\n") | map(select(. != ""))')
     # bounded: the harness names of the running and pending queue items, a few dozen short words
-    jq -c --slurpfile a <(printf '%s\n' "${agents:-[]}") --argjson p "${pend:-[]}" '[($a[0] + $p)[] as $x | .harnesses[$x].source // empty] | group_by(.) | map({key: .[0], value: length}) | from_entries' \
+    jq -c --slurpfile a <(printf '%s\n' "${1:-[]}") --argjson p "${pend:-[]}" '[($a[0] + $p)[] as $x | .harnesses[$x].source // empty] | group_by(.) | map({key: .[0], value: length}) | from_entries' \
         "$HARNESSES" 2>/dev/null || echo '{}'
 }
 
@@ -413,13 +419,6 @@ live_of() {
     done <<< "$rows"
 }
 
-# all_lives -> every live session's line, then the pending ones. A live_of that fails (the core is
-# unbuilt) is not an idle fleet: it fails here too, so usage_json stops instead of counting 0 sessions.
-all_lives() {
-    live_of || return
-    pending_lives
-}
-
 # weight_of <pid> <var> -- sets var to what an hour of that claude spends against an hour of Opus,
 # by the --model on its command line (pace.conf MODEL_WEIGHT_*): a Sonnet or Haiku session uses less
 # of the week, so burn and the rate count Opus-equivalents (ar-3230). No --model, or one it does not
@@ -477,38 +476,85 @@ session_rate() {
     printf '%s\n' "$r"
 }
 
-# usage_json [nospend] -> one JSON object per Claude account; with USAGE_SOURCES=1 (all_json) also
-# one per source, in the same shape. state: ok or unread. The row is the Rust core's (`store usage-row`,
-# acct/usage.rs: sustain, on_pace, run_out, rank, room and its why, the week gone, the reset times);
-# this reads each source and hands it the numbers the settings and the lives give.
-# nospend skips Prometheus, so a `cl` off the LAN does not wait out its timeout.
-usage_json() {
-    local name kind dir json rc state now live spend lives rate slack reserve
-    local own_reserve max_live parent srclive row_reserve email working cost read_at run_usd basis rpd alert
-    srclive='{}'; [[ "${USAGE_SOURCES:-0}" == 1 ]] && srclive=$(source_live)
-    # The room verdict is for automatic starts, so the machine-mode level scales its slack and reserve;
-    # pick's rank, which `cl` uses, keeps the conf's own reserve.
-    read -r slack reserve < <(level_scale CLAUDE_ACCT_PACE_SLACK_PCT "$PACE_SLACK_PCT" CLAUDE_ACCT_RESERVE_PCT "$RESERVE_PCT")
-    now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
-    if [[ "${1:-}" == nospend ]]; then spend=null; else spend=$(spend_24h); fi
-    lives=$(all_lives) || return
-    while IFS=$'\037' read -r name kind dir own_reserve max_live parent alert _ run_usd basis rpd; do
+# usage_base_wanted [nospend] -> 0 when this read may share its inputs through CLAUDE_ACCT_BASE: the file is named and
+# the read is a whole nospend one (all_json nospend, what `room --json` reads), so a `room --source` (USAGE_ONLY, two
+# rows) or a spend read (live Prometheus rates) neither writes a base the next whole read would take nor reads one.
+usage_base_wanted() {
+    [[ -n "${CLAUDE_ACCT_BASE:-}" && -z "${USAGE_ONLY:-}" && "${USAGE_SOURCES:-0}" == 1 && "${1:-}" == nospend ]]   # mechanism: unset reads the accounts alone (all_json sets it)
+}
+
+# usage_inputs [nospend] -> what usage_json reads that no pending start changes, one US-separated line each, its
+# first field the tag: "read" and the seconds the read took (last, so a reader sees it whole), "agents" and the
+# running queue items' harnesses (running_agents, with USAGE_SOURCES=1), "live" and a live_of line, and "row" and a
+# line of rows_in followed by its read: rc, the usage JSON on one line, rate, read_at and email. A live_of that
+# fails (the core is unbuilt) is not an idle fleet: it fails here too, so usage_json stops instead of counting 0.
+usage_inputs() {
+    local name kind dir own_reserve max_live parent alert priority run_usd basis rpd json rc rate read_at email lives line t0=$EPOCHREALTIME
+    [[ "${USAGE_SOURCES:-0}" == 1 ]] && printf 'agents\037%s\n' "$(running_agents)"   # mechanism: unset reads the accounts alone (all_json sets it)
+    lives=$(live_of) || return
+    while IFS= read -r line; do [[ -z "$line" ]] || printf 'live\037%s\n' "$line"; done <<< "$lives"
+    while IFS=$'\037' read -r name kind dir own_reserve max_live parent alert priority run_usd basis rpd; do
         case "$kind" in
             claude) json=$(fetch "$name"); rc=$?; rate=$(session_rate "${1:-}") ;;
             litellm-*) json=$(fetch_source "$name" "$kind" "$dir"); rc=$?; rate=$SESSION_RATE ;; # a dollar budget has no pace
             *) json=$(fetch_source "$name" "$kind" "$dir"); rc=$?; rate=$(session_rate "${1:-}" "$name") ;;
         esac
-        read_at=""
-        if (( rc == 0 )); then state=ok; else
-            state=unread; json='{}'
-            # the cache file outlives its TTL, so its age is when the account was last read
-            [[ "$kind" == claude ]] && read_at=$(stat -c %Y "$CACHE/$name.json" 2>/dev/null)
-        fi
+        read_at="" email=""
+        # the cache file outlives its TTL, so its age is when the account was last read
+        (( rc == 0 )) || [[ "$kind" != claude ]] || read_at=$(stat -c %Y "$CACHE/$name.json" 2>/dev/null)
+        [[ "$kind" != claude ]] || email=$(acct_store email "$dir")
+        printf 'row\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\n' \
+            "$name" "$kind" "$dir" "$own_reserve" "$max_live" "$parent" "$alert" "$priority" "$run_usd" "$basis" "$rpd" \
+            "$rc" "${json//$'\n'/ }" "$rate" "$read_at" "$email"
+    done < <(rows_in)
+    LC_ALL=C awk -v a="$t0" -v b="$EPOCHREALTIME" 'BEGIN { printf "read\037%.3f\n", b - a }'
+}
+
+# usage_base [nospend] -> usage_inputs, shared through the file CLAUDE_ACCT_BASE names (usage_base_wanted): a file
+# there is read in their place, and with none they are read live and written there (a temp file and a rename, so a
+# reader never takes half). fleet-dispatch names one for a round of picks, which share these reads, while each
+# pick's verdict counts the round's earlier picks (CLAUDE_ACCT_PENDING, usage_json): a pick changes no input.
+usage_base() {
+    local base=${CLAUDE_ACCT_BASE:-} inputs tmp
+    usage_base_wanted "${1:-}" || { usage_inputs "${1:-}"; return; }
+    if [[ -s "$base" ]]; then cat "$base"; return; fi
+    inputs=$(usage_inputs "${1:-}") || return
+    tmp=$(mktemp "$base.XXXXXX" 2>/dev/null) && printf '%s\n' "$inputs" > "$tmp" && mv -f "$tmp" "$base" ||
+        { [[ -z "$tmp" ]] || rm -f "$tmp"; echo "claude-acct: the inputs could not be shared in $base; this read was live" >&2; }
+    printf '%s\n' "$inputs"
+}
+
+# usage_json [nospend] -> one JSON object per Claude account; with USAGE_SOURCES=1 (all_json) also
+# one per source, in the same shape. state: ok or unread. The row is the Rust core's (`store usage-row`,
+# acct/usage.rs: sustain, on_pace, run_out, rank, room and its why, the week gone, the reset times);
+# this reads each source (usage_base) and hands it the numbers the settings and the lives give, the pending
+# starts (CLAUDE_ACCT_PENDING: pending_lives, source_live) laid on the lives here, never in the inputs.
+# nospend skips Prometheus, so a `cl` off the LAN does not wait out its timeout.
+usage_json() {
+    local name kind dir json rc state now live spend lives='' rate slack reserve inputs line agents='[]' rows=''
+    local own_reserve max_live parent srclive row_reserve email working cost read_at run_usd basis rpd alert
+    inputs=$(usage_base "${1:-}") || return
+    while IFS= read -r line; do
+        case "${line%%$'\037'*}" in
+            agents) agents=${line#*$'\037'} ;;
+            live) lives+=${line#*$'\037'}$'\n' ;;
+            row) rows+=${line#*$'\037'}$'\n' ;;
+        esac
+    done <<< "$inputs"
+    lives+=$(pending_lives)
+    srclive='{}'; [[ "${USAGE_SOURCES:-0}" == 1 ]] && srclive=$(source_live "$agents")
+    # The room verdict is for automatic starts, so the machine-mode level scales its slack and reserve;
+    # pick's rank, which `cl` uses, keeps the conf's own reserve.
+    read -r slack reserve < <(level_scale CLAUDE_ACCT_PACE_SLACK_PCT "$PACE_SLACK_PCT" CLAUDE_ACCT_RESERVE_PCT "$RESERVE_PCT")
+    now="${CLAUDE_ACCT_NOW:-$(date +%s)}"
+    if [[ "${1:-}" == nospend ]]; then spend=null; else spend=$(spend_24h); fi
+    while IFS=$'\037' read -r name kind dir own_reserve max_live parent alert _ run_usd basis rpd rc json rate read_at email; do
+        [[ -n "$name" ]] || continue
+        if (( rc == 0 )); then state=ok; else state=unread json='{}'; fi
         if [[ "$kind" == claude ]]; then
             read -r live working cost < <(LC_ALL=C awk -F'\t' -v w="@$dir" -v i="~@$dir" '
                 $1 == w { n++; c += $2 } $1 == i { l++ } END { printf "%d %d %s\n", n + l, n, c + 0 }' <<< "$lives")
-            email=$(acct_store email "$dir")
-        else live=$(jq -r --arg n "$name" '.[$n] // 0' <<< "$srclive"); working=$live cost=$live; email=""; fi
+        else live=$(jq -r --arg n "$name" '.[$n] // 0' <<< "$srclive"); working=$live cost=$live; fi
         # A source's own reserve is scaled by the machine-mode level like the default one.
         row_reserve=$reserve
         [[ -z "$own_reserve" ]] || read -r _ row_reserve < <(level_scale CLAUDE_ACCT_PACE_SLACK_PCT "$PACE_SLACK_PCT" CLAUDE_ACCT_RESERVE_PCT "$own_reserve")
@@ -517,7 +563,7 @@ usage_json() {
             --read-at "$read_at" --live "${live:-0}" --working "${working:-0}" --cost "${cost:-0}" --spend "$spend" \
             --now "$now" --reserve "${own_reserve:-$RESERVE_PCT}" --rate "$rate" --slack "$slack" --room-reserve "$row_reserve" \
             --week "$WEEK" <<< "$json"
-    done < <(rows_in)
+    done <<< "$rows"
 }
 
 # all_json [nospend] -> usage_json over the Claude accounts and the sources, a source whose parent

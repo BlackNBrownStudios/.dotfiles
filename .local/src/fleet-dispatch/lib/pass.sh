@@ -194,6 +194,18 @@ triage_pass() {
 # whole line when the pass ends, so a slow pass names its slow step (ar-4911: 6 to 16 min a pass).
 pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s"; PASS_MARK=$SECONDS; }
 
+# pass_mark_reads <step> [note] -- pass_mark "<step> (<note>, room inputs <n> reads over <r> rounds in <s>s)": the claude-acct
+# room input reads its rounds of picks made (acct_reads: start_round_pick, acct_base_take), then none, so a later step
+# says only its own. One a round, more only where a park freed an account (ar-10060: a read a pick was 0.5 s on razer).
+pass_mark_reads() {
+  local reads
+  reads=$(awk '{ for (i = 1; i <= NF; i++) if ($i == "r") r++; else { n++; s += $i } }
+    END { if (r) printf "room inputs %d read%s over %d round%s in %.1fs", n, n == 1 ? "" : "s", r, r == 1 ? "" : "s", s }' <<<"${acct_reads:-}")
+  acct_reads=''
+  local note=${2:-}${2:+${reads:+, }}$reads
+  pass_mark "$1${note:+ ($note)}"
+}
+
 # pass_steps_record <stopped 0|1> [held] -- one {ts, host, secs, stopped, steps, open, outcome, gate, started, held} line for a real
 # pass in PASS_STEPS_LOG, the last PASS_STEPS_KEEP kept: its pass_mark steps, and `open` the seconds since the last mark,
 # the step still running when systemd stopped it. outcome and gate are those of the pass's last passes.jsonl line
@@ -537,7 +549,7 @@ kick_start() {
   local items; items=$(next_items --points) || { settle FAILED "kick: the queue's runnable items could not be read"; return 1; }; pass_mark queue
   [ -n "$items" ] || { settle NOOP "kick: nothing queued to start"; return 0; }
   SETTLED=''; run_queue "$items" "$room"; local rc=$?
-  pass_mark "starts (${STARTED:-0})"
+  pass_mark_reads starts "${STARTED:-0}"
   # The round's outcome lines are run_queue's: a start settles one naming its item, a stop its reason. Only a
   # clean end with neither is settled here, so the unit declares an outcome and agentctl does not read the
   # silent run as STALLED; a summary line after a start or a stop was a second outcome for one round (ar-6548).
@@ -615,7 +627,7 @@ kick_serve() {
   why=$(gate)
   [ -z "$why" ] || { say "kick: $why beside the $LAUNCHING_N launching, the next round reads it with them done"; return 0; }
   start_items "$(pass_order "$items")" "$room" || return 2
-  pass_mark "${KICK_ROUND}starts"
+  pass_mark_reads "${KICK_ROUND}starts"
   return 0
 }
 
@@ -753,7 +765,7 @@ cmd_run() {
   # only (low_water_floors).
   local items rc depth want cgap rgap pgaps lw=$DISPATCH_LOW_WATER only='' wake_loop=''; items=${NEXT_QUEUED-$(next_items --points)}
   if [ -n "$items" ]; then
-    HELD_FALLS_THROUGH=1 wake_loop=1; run_queue "$items" "$room"; rc=$?; HELD_FALLS_THROUGH=0 wake_loop=''; pass_mark "queue (${STARTED:-0} started)"
+    HELD_FALLS_THROUGH=1 wake_loop=1; run_queue "$items" "$room"; rc=$?; HELD_FALLS_THROUGH=0 wake_loop=''; pass_mark_reads queue "${STARTED:-0} started"
     if [ -z "$QUEUE_HELD$SHARE_HELD" ]; then
       [ "$rc" -eq 0 ] && [ "$RUN_GATED" = 0 ] || return "$rc"
       depth=$(queue_depth)
