@@ -208,16 +208,23 @@ skip_event() {
   dispatch_event skipped "$1" "$2" "$3" "$4" --why "gate=$gate${call:+ judge_call=$call}"
 }
 
-# item_skip <item json> <gate id> [text] -- the queued item waits on <gate id>: a skipped event when that is not the gate its
-# last one named (ITEM_SKIPS), so an item held pass after pass writes one event a gate. A dry run writes nothing.
+# item_skip <item json> <gate id> [text] [cause] -- the queued item waits on <gate id>: recorded in PASS_HELD with <cause>
+# (default the gate id) on every call, and a skipped event when that is not the gate its last one named (ITEM_SKIPS), so
+# an item held pass after pass writes one event a gate. A dry run writes nothing.
 # The file is read at each call, not cached: a start (item_skip_clear) runs in its own process.
 item_skip() {
   [ "${DRY:-0}" != 1 ] || return 0   # mechanism: DRY is a dry run's own mark, never a setting
   local slug; slug=$(jq -r '.slug // ""' <<<"$1")
   [ -n "$slug" ] || return 0
+  pass_held "$slug" "$2" "${4:-$2}"
   [ "$(awk -F'\t' -v s="$slug" '$1 == s { print $2 }' "$ITEM_SKIPS" 2>/dev/null)" != "$2" ] || return 0
   skip_event "$(jq -r '.project // ""' <<<"$1")" "${3:-$(item_headline "$1")}" --item "$slug" "$2" || return 0
   item_skips_put "$slug" "$2"
+}
+# pass_held <slug> <gate id> <cause> -- one line in PASS_HELD: the pass's own count of what it held and why, which headroom
+# reads as held_by. An append of one short line, so the round's launch subshells write beside each other.
+pass_held() {
+  mkdir -p "${PASS_HELD%/*}" 2>/dev/null && printf '%s\t%s\t%s\n' "$1" "$2" "${3//$'\t'/ }" >> "$PASS_HELD" || true
 }
 # head_skip <gate id> [queued items] -- a pass-wide stop: the queue head waits on <gate id>.
 head_skip() {
@@ -754,13 +761,13 @@ main() {
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; top_up_fill; judge_once; } || true
       pass_mark judge
       # After the pass, so it counts what the pass left: stats reads this, never the gates itself.
-      [ "$DRY" = 1 ] || headroom_write
+      local held=''; [ "$DRY" = 1 ] || ! headroom_write || held=$(jq -c '.held_by // null' "$HEADROOM" 2>/dev/null)   # the pass steps line's held
       # The candidates (when its early write did not land or the judge wrote verdicts since) and hosts snapshots too, and whether its fill held (fill_held_record), only from the pass that holds
       # the lock: a skipped pass would read every board a second time beside the one running, and filled nothing.
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then candidates_end_write || true; hosts_end_write || true; fill_held_record; fi
       pass_mark "headroom, candidates and hosts"
       [ -z "$past" ] || rm -f "$DIR/.beside-open"
-      pass_steps_end "$ran"
+      pass_steps_end "$ran" "$held"
       return "$rc" ;;
     kick) local room_line='' room_picks=0 krc; trap 'room_flush 143; exit 143' TERM; cmd_kick; krc=$?; trap - TERM; room_flush "$krc"; return "$krc" ;;   # as run: the round's last room read; a stopped kick (its unit's stop) writes it too, owing what fit
     candidates) load_pool_idle; OFF_SAY=1 cmd_candidates ;;
