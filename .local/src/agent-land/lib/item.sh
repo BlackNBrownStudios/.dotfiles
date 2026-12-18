@@ -278,21 +278,75 @@ stamp_item() {
 # dropped rows with no row, and `hub releases check` named each (ar-5591). An id that is no row
 # (mistyped, a text key) links nothing and says so. An item already done (done_as more or again)
 # links nothing: its board step leaves the row to its closing PR.
+# The stranded-PR sweep's item (adopt-prs, from: auto:adopt, with an outbox row of its own or none) never
+# links an open row whose last item was returned unfinished: the PR it lands is only part of that goal, so the
+# row goes back to open with the PR noted once it merges (part_row, reopen_part_row), not closed nor left
+# started (ar-10399). Any other item lands its Task: row as above: its session chose to finish that goal.
 link_task_row() {
-  local task_id feed hit prof proj lane out
-  [ -z "$row" ] && [ -z "$done_as" ] || return 0
+  local task_id feed hit prof proj lane noted back='' out sweep=''
+  [ -z "$done_as" ] || return 0
+  [ "$(jq -r '.from // ""' <<<"$it")" != auto:adopt ] || sweep=1
+  [ -z "$row" ] || [ -n "$sweep" ] || return 0
   task_id=$(tr -d '\r' <<<"$body" | sed -n '/^[[:space:]]*Task:/{s/^[[:space:]]*Task:[[:space:]]*\([^[:space:]]*\).*/\1/p;q;}')
   [ -n "$task_id" ] || return 0
-  feed=$(notes board --json 2>/dev/null) || { echo "item-row: notes board --json failed, so Task: $task_id is not linked"; return 0; }
-  hit=$(jq -r --arg id "$task_id" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project // "", .owner // ""] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null) || hit=''
-  [ -n "$hit" ] || { record_closed_row "$task_id"; return 0; }
-  IFS=$'\x1f' read -r prof proj lane <<<"$hit"
+  [ "$task_id" != "$(jq -r '.row // "" | sub("^[^:]*:"; "")' <<<"$it")" ] || return 0
+  feed=$(notes board --json 2>/dev/null) || { [ -n "$row" ] || echo "item-row: notes board --json failed, so Task: $task_id is not linked"; return 0; }
+  hit=$(jq -r --arg id "$task_id" --arg n "$(part_note)" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project // "", .owner // "", (if any(.details[]?; . == $n) then "1" else "" end)] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null) || hit=''
+  if [ -z "$hit" ]; then [ -n "$row" ] || record_closed_row "$task_id"; return 0; fi
+  IFS=$'\x1f' read -r prof proj lane noted <<<"$hit"
+  [ -z "$sweep" ] || back=$(returned_last "$proj:$task_id")
+  if [ -n "$back" ]; then
+    part_row=$(printf '%s\x1f' "$prof" "$proj" "$lane" "$task_id" "$back" "$noted")
+    echo "item-row: Task: $task_id is the row of $back, returned unfinished, so it is not linked: once #$pr merges it goes back to open with \"$(part_note)\""
+    return 0
+  fi
+  [ -z "$row" ] || return 0
   # link, not set row=: it marks the row taken now, so a landing that stops short (a conflict) leaves no open row
   # for a promote to queue a second item on (ar-6521).
   out=$(aq_retry link "$item" "$proj:$task_id" ${lane:+"owner=$lane"} ${prof:+"profile=$prof"} 2>&1) || fail item "linking row $proj:$task_id: $(lastline "$out")"
   it=$(land_item_json) || exit 1
   set_row
   echo "item-row: linked $proj:$task_id from the body's Task: line"
+}
+
+# part_note: the detail a returned row gets when this PR lands part of its goal (reopen_part_row).
+part_note() { echo "PR $pr_ref landed part of this; check the goal"; }
+
+# returned_last <board>:<id> -> the slug of the newest done item of the last RETURNED_DAYS naming that row
+# when it was returned unfinished (agent-queue return: cancelled, end_reason returned) and is not this item,
+# else nothing. A read that fails is nothing: the row is linked as before.
+returned_last() {
+  aq_retry list --json --keys slug,row,status,end_reason,finished --state done --since "${RETURNED_DAYS}d" 2>/dev/null |
+    jq -rs --arg r "${1,,}" --arg s "$item" '[.[] | select((.row // "" | ascii_downcase) == $r)] | sort_by(.finished // "") | last
+      | select(. != null and .slug != $s and .status == "cancelled" and .end_reason == "returned") | .slug' 2>/dev/null || true
+}
+
+# reopen_part_row: the post-merge half of link_task_row's returned case. The row is un-started ([/] -> [ ];
+# notes leaves an open row as it is) unless another open item works it now (row_worker), and gets the
+# part_note detail once, so dispatch takes it again for the rest of its goal and keeps its id (ar-10399).
+# The PR is merged, so a step that fails is a line with the command, never a failed landing.
+reopen_part_row() {
+  [ -n "$part_row" ] || return 0
+  local prof proj lane id back noted w out other
+  IFS=$'\x1f' read -r prof proj lane id back noted <<<"$part_row"
+  w=(); [ -z "$prof" ] || w=(--profile "$prof")
+  w+=(ptask "$proj"); [ "$lane" != agent ] || w+=(--owner agent)
+  if ! read_open; then
+    echo "board: agent-queue list failed, so \"$id\" is not known free of another open item; reopen by hand: notes ${w[*]} unstart $id"
+  elif other=$(row_worker "$proj:$id") && [ -n "$other" ]; then
+    echo "board: \"$id\" left as is, $other works it now"
+  elif out=$(notes "${w[@]}" unstart "$id" 2>&1); then
+    echo "board: \"$id\" back to open, its item $back was returned unfinished"
+  else
+    echo "board: \"$id\" not un-started ($(lastline "$out")); by hand: notes ${w[*]} unstart $id"
+  fi
+  if [ -n "$noted" ]; then
+    echo "board: \"$id\" already notes #$pr"
+  elif out=$(notes "${w[@]}" edit "$id" --detail "$(part_note)" 2>&1); then
+    echo "board: \"$id\" noted \"$(part_note)\""
+  else
+    echo "board: \"$id\" not noted ($(lastline "$out")); by hand: notes ${w[*]} edit $id --detail \"$(part_note)\""
+  fi
 }
 
 # record_closed_row <id>: link_task_row's closed case, a done or dropped row; a dup-closed one is a row nobody
