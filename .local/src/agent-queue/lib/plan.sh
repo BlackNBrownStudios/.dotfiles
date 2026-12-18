@@ -92,7 +92,7 @@ takes_suffix() { local t; t="$(takes_field "$1" "$2" 2)"; [ -z "$t" ] || printf 
 # that phase starts at its own priority, even in a low plan.
 takes_raised() { awk -F'\t' -v p="$2" '$1 != "" && $3 != p { r = 1 } END { exit !r }' <<<"$1"; }
 
-# add_plan: cmd_add --plan, reading its locals. One item per unchecked phase, in checklist
+# add_plan: add --plan (cmd_add_plan), reading its locals. One item per unchecked phase, in checklist
 # order, each `after:` the one before (the first after --after), carrying `plan:` and
 # `phases:` (its checklist numbers). A phase line with `(with N)` joins phase N's item when
 # phase N is open too, for phases that share a branch; the item runs where its first phase is.
@@ -170,7 +170,7 @@ plan_groups() {
   printf '%s\n' "$groups"
 }
 
-# plan_check_markers <plan> <check>: cmd_add --plan reads the plan's markers before anything else. A session's
+# plan_check_markers <plan> <check>: add --plan reads the plan's markers before anything else. A session's
 # add files only a board row, and a marker the parser refuses would otherwise surface at dispatch's promote,
 # long after the plan was written. With <check> that is all: exit 0 when they parse.
 plan_check_markers() {
@@ -399,6 +399,8 @@ add_plan_queue() {
   # releases at once), since its chain slug has no item to wait on.
   key=() landed_as=()
   total="$(wc -l <<<"$rows")"
+  # The epic the plan names goes on each phase (plan_epic): the add reads no plan file.
+  pepic="$(plan_epic "$planf")"
   while IFS=$'\t' read -r s dep ph text ttl _ at; do
     ptags="$tags"; for nt in $(takes_field "$ranked" "$s" 4); do [[ " $ptags " == *" $nt "* ]] || ptags="${ptags:+$ptags }$nt"; done
     IFS=$'\t' read -r pprio ptags < <(phase_hold "$(takes_field "$ranked" "$s" 3 "$priority")" "$ptags" "$at")
@@ -434,7 +436,7 @@ add_plan_queue() {
       pwhy="$(phase_why "$pprio" "$priority" "$story_why")"
       out="$(AQ_ITEM_PLAN="$planf" AQ_ITEM_PHASES="$ph" AQ_ITEM_PHASE_KEYS="$(phase_keys_of "$planf" "$ph")" AQ_ROWS_FILED="${key[*]}" AQ_ITEM_TAKES="$(takes_field "$ranked" "$s" 2)" \
         cmd_add_one ${project:+--project "$project"} ${keep:+$([[ " $ph " == *" $keep "* ]] && echo --running)} --priority "$pprio" ${pwhy:+--why "$pwhy"} ${ptags:+--tags "$ptags"} ${weight:+--weight "$weight"} \
-          --from "$from" --agent "$agent" --slug "$s" --title "$ttl" ${wait:+--after "$wait"} ${repeat:+--repeat} -- "$text")" || rc=$?
+          --from "$from" --agent "$agent" --slug "$s" --title "$ttl" ${pepic:+--epic "$pepic"} ${wait:+--after "$wait"} ${repeat:+--repeat} -- "$text")" || rc=$?
       [ -z "$out" ] || printf '%s\n' "$out"
       if [ "$rc" = 0 ]; then [[ " $ph " == *" ${keep:-x} "* ]] || added+=("$s"); pend+=("$s")   # the kept phase runs already: start_at_add never starts it
       elif [ "$rc" = "$AQ_EX_HELD" ] && [[ "$out" =~ (^|$'\n')"held $s -> "[^:]+:([a-z0-9]+-[0-9]+) ]]; then
@@ -461,10 +463,10 @@ add_plan_start() {
   for s in "${added[@]}"; do f="$(find_item "$s")" && [ -n "$f" ] && start_at_add "$f" "$s" "$(takes_field "$ranked" "$s" 3 "$priority")"; done
 }
 
-# add_plan: cmd_add --plan, reading its locals (the markers: plan_groups, above).
+# add_plan: add --plan (cmd_add_plan), reading its locals (the markers: plan_groups, above).
 add_plan() {
   local groups taken subs prefix rows ranked board mid mid_id mid_task re plain s d dep ph text prev wait fresh ln lsl s0 ph0 open
-  local n total why by skipped added out rc held pend at ptags pprio pwhy f
+  local n total why by skipped added out rc held pend at ptags pprio pwhy f pepic
   # each starts empty, not unset: `local -A x` leaves x unset, and bash 5.3 under set -u calls ${#x[@]} of it unbound (add_plan_scan's refusal reads ${#holder[@]})
   local -A rowof=() rowph=() landed=() key=() landed_as=() holder=() unpicked=()
   local kph kat
@@ -675,7 +677,7 @@ phase_hold() {
 kept_queued() { case "$(find_item "$1")" in */queued/*) ;; *) return 1 ;; esac; }
 
 # plan_lock_short <n> <total> <plan>: a phase add missed the lock, so nothing of that phase was written
-# (cmd_add takes the lock first); plan_add_waiting reruns, and the rerun keeps the n before it.
+# (the add takes the lock first); plan_add_waiting reruns, and the rerun keeps the n before it.
 plan_lock_short() {
   echo "agent-queue: the queue stayed locked; queued $1 of $2 items from $3" >&2
   exit "$LOCK_BUSY"
@@ -710,5 +712,148 @@ plan_add_waiting() {
   exit "$LOCK_BUSY"
 }
 
-# One item through cmd_add, in a subshell so its die stops only that item.
-cmd_add_one() { (cmd_add "$@"); }
+# One item through the native add (fleet src/queue/add.rs), its own process, so its refusal stops only that item.
+# The plan context goes in as AQ_ITEM_* env, which the add honours only from this entry (add.rs phase_context).
+cmd_add_one() { "$AQ_BIN/agent-queue" add "$@" 8>&-; }
+
+# finished_ok <slug> [<text>] [<from>] -> why an add is refused as work that already finished ok, or nothing:
+# the slug's newest item closed ok (with <text>, one whose task opens with the same line), or a promote's
+# board row's newest item did, and the row was not reopened since (src/queue/addcheck.rs finished).
+# gate: aq-finished-ok
+finished_ok() { aq_store finished-ok --slug "$1" --text "${2-}" --from "${3-}" || store_rc $?; }
+
+# plan_flags_ok <task words> <want> <row> <pr> <mode> <running>: the flags `add --plan` refuses, each one naming a
+# single item's work or a human's channel, which a plan's agent-made phases carry on their own.
+plan_flags_ok() {
+  [ "$1" -eq 0 ] || die "--plan writes its own tasks; pass no task with it"
+  [ -z "$2" ] || die "--want names a human's channel; --plan items are agent-made and carry none"
+  [ -z "$3" ] || die "--row links one item; a plan's phases each file a story under its epic: line"
+  [ -z "$4" ] || die "--pr names the PR one item works; a plan's phases each record their own"
+  [ "$5" = oneshot ] && [ -z "$6" ] || die "--plan items are queued oneshot items: no --mode plan or --running"
+}
+
+# add_parse_args <args>: cmd_add_plan's options and task words, into its locals.
+add_parse_args() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --project) project="${2:?}"; shift 2 ;;
+      --mode) mode="${2:?}"; shift 2 ;;
+      --run) job_run="$(oneline "${2:?}")"; shift 2 ;;
+      --priority) priority="${2:?}"; priority_given=1; shift 2 ;;
+      --weight) weight="${2:?}"; shift 2 ;;
+      --tags) tags="$(word_list "${2:?}")"; shift 2 ;;
+      --after) after="$after ${2:?}"; shift 2 ;;
+      --from) from="${2:?}"; from_given=1; shift 2 ;;
+      --agent) agent="${2:?}"; shift 2 ;;
+      --slug) slug="${2:?}"; shift 2 ;;
+      --title) title="$(oneline "${2:?}")"; shift 2 ;;
+      --epic) epic="${2:?}"; shift 2 ;;
+      --want) want="${2:?}"; ! caller_headless || die "--want names a human's channel; a headless Claude run has no human at hand, so its add carries none"; shift 2 ;;
+      --row) row="${2:?}"; shift 2 ;;
+      --why) story_why="${2:?}"; shift 2 ;;   # add-run files it with every row it files (addrun.rs story, board_hold)
+      --takes) takes="$takes ${2:?}"; shift 2 ;;
+      --pr) pr="$(pr_list "${2:?}")"; [[ "$pr" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || die "--pr is <owner>/<repo>#<N> or its PR URL, not $2"; check_pr_known "$pr"; shift 2 ;;
+      --running) running=1; shift ;;
+      --session) session="${2:?}"; shift 2 ;;
+      --plan) planf="${2:?}"; shift 2 ;;
+      --phase) picked+=" ${2:?}"; shift 2 ;;
+      --keep) keep="${2:?}"; [[ "$keep" =~ ^[0-9]+$ ]] || die "--keep is a phase number, not $keep"; shift 2 ;;
+      --dry-run|--check) dry=1; [ "$1" = --dry-run ] || check=1; shift ;;
+      --repeat) repeat=1; shift ;;
+      --) shift; task+=("$@"); break ;;
+      -*) die "unknown option: $1" ;;
+      *) task+=("$1"); shift ;;
+    esac
+  done
+}
+
+# add_plan_cmd: add --plan, reading cmd_add_plan's locals: the plan's open phases as queue items, from any caller.
+add_plan_cmd() {
+  plan_flags_ok "${#task[@]}" "$want" "$row" "$pr" "$mode" "$running"
+  [ -z "$job_run" ] || die "--plan items are queued oneshot items: no --run"
+  plan_check_markers "$planf" "$check"
+  # --phase P<n>[,P<m>]: the phases a session split off its own, queued alone (add_plan_scan picks them).
+  local p
+  picked="$(tr ',' ' ' <<<"$picked" | sed -E 's/(^| )[Pp]([0-9])/\1\2/g')"
+  for p in $picked; do [[ "$p" =~ ^[0-9]+$ ]] || die "--phase is a phase number, P<N> or <N>, not $p"; done
+  picked="$(printf '%s\n' $picked | paste -sd' ')"
+  # --from board:<project>:<id> is dispatch's promote of a plan row filed before ar-5605 (its brief is
+  # plan_row_task's): that row goes on the plan's `rows:` line (add_plan), which agent-land closes with
+  # the last phase, so no phase item names it.
+  local plan_row=''
+  case "$from" in board:?*:?*) plan_row="${from##*:}" from=auto:plan-row ;; esac
+  # The plan row is dispatch's to promote. Any caller's phases are queued (pull_ok): they chain by item
+  # after:, which a board row cannot carry once it goes through intake, and each story row names its item.
+  # Once triage gives the rows ids, fleet-dispatch reap returns each held phase to its row gated #after/ (reap_held_rows).
+  # No row stands for the whole plan. Why: 97 "run the open phases of plan X" rows sat beside their phase
+  # rows or for plans nobody ran, and the ledger dropped 93 of them (ar-5605, plan delightful-leaf P4).
+  if [ -z "$dry" ] && [ -n "$plan_row" ] && ! pull_ok "" "$from" "$from_given" && ! own_plan_item "$planf"; then
+    echo "agent-queue: its row $plan_row is left where it is: dispatch promotes it" >&2; exit "$AQ_EX_HELD"
+  fi
+  plan_add_waiting || return
+  # A --phase add from a session that works a phase of this plan is that session splitting its own phase,
+  # which it still works: its plan stays its own.
+  [ -n "$dry" ] || { [ -n "$picked" ] && own_phase_session "$planf"; } || own_plan_pointer "$(realpath "$planf")"
+}
+
+# cmd_add_plan: `agent-queue add --plan`, which the native add (fleet src/queue/add.rs) hands to the bash entry: its
+# call parsed, the priority and its reason decided (`store add-priority`, `add-why`), then add_plan_cmd. Each phase
+# is queued through the native add again (cmd_add_one); every add without --plan is the native verb's.
+cmd_add_plan() {
+  local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
+  local running="" session="" task=() planf="" picked="" keep="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run="" story_why=""
+  caller_load   # once here: a $(caller_item) below runs in a subshell, which would derive it again
+  add_parse_args "$@"
+  [ -n "$planf" ] || die "add without --plan is the native verb: $AQ_BIN/agent-queue add"
+  after="$(word_list "$after")"
+  priority="$(aq_store add-priority --priority "$priority" --named "$priority_given$running$want$dry" --plan "$planf" \
+    --tags "$tags" --from "$from" --in-session "$(caller_in_session && echo 1)")" || exit 1
+  # --why names one priority (priority-reasons.tsv): checked before anything is written, since notes refuses a row of
+  # another priority and the item was written anyway, row-less (ar-9974); an add that named no priority takes the reason's.
+  [ -z "$story_why" ] || priority="$(aq_store add-why --why "$story_why" --priority "$priority" --named "$priority_given")" || exit 1
+  add_plan_cmd
+}
+
+# own_plan_pointer <plan>: a session that queued a plan at another path than its own (one-shot step 1's
+# ~/.claude/plans/$AGENT_QUEUE_ITEM.md, the file fleet-sessions reads for it, item_plan) left its own
+# open phases behind, so it read WORKING and shepherd never closed it (ar-5445, 2026-11-24). Its file
+# becomes a pointer stub, Phase N of <plan> (plan_pointer), N the plan's first open phase, which the
+# queued items or the plan's board row hold; the text it had is kept beside it as <file>.queued. Only
+# when the queued plan is the session's task (one-shot step 1a): its task names the plan's file, or the
+# session wrote the plan after its item started. A session that queues some older plan on the way keeps
+# its own phases. Nothing when the session has no plan of its own, it is this plan, it is a stub
+# already, or it has no open phase.
+own_plan_pointer() {
+  local own="$HOME/.claude/plans/${AGENT_QUEUE_ITEM:-}.md" n name f body started
+  [ -n "${AGENT_QUEUE_ITEM:-}" ] && [ -f "$own" ] || return 0
+  [ "$(realpath -q -- "$own")" != "$1" ] || return 0
+  f="$(find_item "$AGENT_QUEUE_ITEM")" && [ -n "$f" ] || return 0
+  body="$(fm_body "$f")" started="$(fm_get "$f" started)"
+  [[ "$body" == *"$(basename "$1")"* ]] || { [ -n "$started" ] && [ -n "$(find "$1" -newermt "$started" 2>/dev/null)" ]; } || return 0
+  [ -z "$(plan_pointer "$own")" ] || return 0
+  plan_phase_list "$own" | jq -e 'any(.[]; .state == "open")' >/dev/null 2>&1 || return 0
+  IFS=$'\t' read -r n name < <(plan_phase_list "$1" | jq -r 'first(.[] | select(.state == "open" and (.n | type) == "number")) | [.n, .name] | @tsv' 2>/dev/null) || true
+  [ -n "${n:-}" ] || return 0
+  cp -p -- "$own" "$own.queued" || { echo "agent-queue: $own still lists its own open phases: it could not be kept as $own.queued" >&2; return 0; }
+  printf '# %s: queued as %s\n\nPhase %s of %s\n\nagent-queue add --plan queued this work there (ar-5445): its phases are queue items or its board row. The plan this session wrote is kept as %s.queued.\n\n## Phases\n- [ ] queued: %s\n' \
+    "$AGENT_QUEUE_ITEM" "$(basename "$1")" "$n" "$1" "$(basename "$own")" "$name" > "$own"
+  echo "agent-queue: $own now points at phase $n of $1 (its text is in $own.queued)" >&2
+}
+
+# own_phase_session <plan>: the calling session's item works a phase of <plan>: its plan: field (own_plan_item),
+# else a task line with add_plan's brief naming that file (a phase promoted from its row, plan_phase_task); running, as own_plan_item.
+own_phase_session() {
+  local f
+  own_plan_item "$1" && return 0
+  [ -n "${AGENT_QUEUE_ITEM:-}" ] && f="$(find_item "$AGENT_QUEUE_ITEM")" && [[ "$f" == */running/* ]] && plan_phase_task "$(fm_body "$f")" &&
+    [ "$(realpath -m -- "${BASH_REMATCH[3]}")" = "$(realpath -m -- "$1")" ]
+}
+
+# own_plan_item <plan>: the calling session's item ($AGENT_QUEUE_ITEM) is running and a phase of that plan (its plan:).
+# add --plan lets such a session add a line to its own plan (add_plan keeps the filed phases) and file
+# the new phase itself: through overflow_row it is a board row all the same, as a dispatched caller's add is.
+own_plan_item() {
+  local f
+  [ -n "${AGENT_QUEUE_ITEM:-}" ] && f="$(find_item "$AGENT_QUEUE_ITEM")" && [[ "$f" == */running/* ]] && [ -n "$(fm_get "$f" plan)" ] &&
+    [ "$(realpath -m "$(fm_get "$f" plan)")" = "$(realpath -m "$1")" ]
+}

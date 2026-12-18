@@ -1,5 +1,5 @@
 //! The store ops of an add's queue checks (addcheck.rs) and of its self-contained steps (additem.rs:
-//! the guards, the cwd project, the priority, the item write): what the entry and lib/add.sh call.
+//! the guards, the cwd project, the priority, the item write): what the entry and lib/plan.sh call.
 //! Each takes its values as flags (a title may start with `-`).
 //!
 //! Exit: 0 done (an answer on stdout, a warning on stderr); 1 the op's own no, or a refusal as die
@@ -122,19 +122,19 @@ pub(super) fn sh(prog: &str, args: &[&str]) -> (i32, String) {
 }
 
 /// This machine, its profile from PROJECT_MACHINE_PROFILE or notes.
-fn machine() -> Machine<'static> {
+pub(super) fn machine() -> Machine<'static> {
     Machine::new(std::env::var("PROJECT_MACHINE_PROFILE").ok(), &sh)
 }
 
 /// A refusal as die said it: on stderr, exit 1.
+pub(super) fn die(why: impl std::fmt::Display) -> i32 {
+    eprintln!("agent-queue: {why}");
+    EX_NO
+}
+
+/// A result as its exit: 0, or the refusal said by die.
 pub(super) fn refuse(r: Result<(), String>) -> i32 {
-    r.map_or_else(
-        |why| {
-            eprintln!("agent-queue: {why}");
-            EX_NO
-        },
-        |()| 0,
-    )
+    r.map_or_else(die, |()| 0)
 }
 
 /// `add-priority`: the priority to file at on stdout, a cap's warning on stderr; a session that
@@ -160,24 +160,28 @@ fn op_add_priority(c: &Call) -> i32 {
     }
 }
 
-/// `add-why`: the priority an add with `--why` files at on stdout (additem::why_priority), read from the reason
-/// list notes reads (NOTES_PRIORITY_REASONS, else ~/.config/inbox-triage/rules/priority-reasons.tsv); a reason
-/// unknown, of another priority than the named one, or a list that cannot be read is refused.
-fn op_add_why(c: &Call) -> i32 {
+/// The reason list notes reads: NOTES_PRIORITY_REASONS, else ~/.config/inbox-triage/rules/priority-reasons.tsv.
+pub(super) fn why_reasons() -> Result<String, String> {
     let path = std::env::var_os("NOTES_PRIORITY_REASONS").map_or_else(
         || agent_core::session::home().join(".config/inbox-triage/rules/priority-reasons.tsv"),
         std::path::PathBuf::from,
     );
-    let checked = std::fs::read_to_string(&path)
+    std::fs::read_to_string(&path)
         .map_err(|e| format!("--why: the reason list {}: {e}", path.display()))
-        .and_then(|tsv| {
-            additem::why_priority(
-                &tsv,
-                v(c, "--why"),
-                v(c, "--priority"),
-                !v(c, "--named").is_empty(),
-            )
-        });
+}
+
+/// `add-why`: the priority an add with `--why` files at on stdout (additem::why_priority), read from
+/// why_reasons; a reason unknown, of another priority than the named one, or a list that cannot be
+/// read is refused.
+fn op_add_why(c: &Call) -> i32 {
+    let checked = why_reasons().and_then(|tsv| {
+        additem::why_priority(
+            &tsv,
+            v(c, "--why"),
+            v(c, "--priority"),
+            !v(c, "--named").is_empty(),
+        )
+    });
     match checked {
         Ok(p) => {
             println!("{p}");

@@ -7,7 +7,7 @@ the walk adds by who calls it (`agent-panel caller`): the human's add is held be
 (WALK_HOLD), so dispatch never starts it; a session's is `--running --session <its own tmux session>`
 with the same hold, pulled as a session's own record, then moved back to queued, where agent-web
 draws Return to board (flow.json's actions) and the hold keeps it. With the session named, agent-queue
-records no window (add.sh add_resolve), and the move to queued drops the session, so neither the walk's cancel nor
+records no window (add.rs session), and the move to queued drops the session, so neither the walk's cancel nor
 agent-web's Return closes anything of the caller's (settle.sh cancel_close). Any other caller is
 refused, writing nothing. On every exit path (an error, Ctrl-C, SIGTERM or SIGHUP) the item is
 cancelled if still active and its row, when it has one, dropped.

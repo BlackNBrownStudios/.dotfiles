@@ -855,3 +855,22 @@ cmd_backfill_outcome() {
   done
   echo "$([ -n "$dry" ] && echo would stamp || echo stamped) $n of ${#files[@]} done items since $since"
 }
+
+# area_held <project> <area> [<slug>] -- warn when another active item of the project already holds the area.
+# Dispatch never picks a row on a held area (fleet-dispatch queue_areas); a start by hand (add --running, a
+# session's own claim) is the human's call, so it is told who holds it and goes ahead.
+area_held() { [ -n "$2" ] || return 0; owner_check --project "$1" --area "$2" --self "${3:-}"; }
+
+# start_at_add <file> <slug> <priority> -- start a just-queued item now, unless it waits its turn, a desk resource
+# goes to a better-ranked waiter first, or dispatch is held (the store op start-at-add, fleet src/queue/writers.rs).
+# The starter writes this item back through this script: the lock is let go first.
+start_at_add() { unlock; gate_store start-at-add "$1" "$2" "$3"; }
+
+# start <slug> -- start a queued item now through start_at_add, with its guards (a low one, a desk
+# wait and the dispatch hold keep it queued). fleet-dispatch reap calls it for a requeued item of the human's.
+cmd_start() {
+  local slug="${1:?usage: agent-queue start <slug>}" f
+  f="$(find_item "$slug")" && [ "$(state_of "$f")" = queued ] || die "$slug is not queued"
+  [ "$(fm_get "$f" from)" = human ] || die "$slug is not the human's: only a pass starts it"
+  start_at_add "$f" "$slug" "$(fm_get "$f" priority)"
+}

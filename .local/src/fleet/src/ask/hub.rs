@@ -30,7 +30,7 @@ fn env() -> Result<Env, String> {
 /// A write, then the store sync it starts.
 fn write(verb: impl FnOnce(&Env, &mut dyn FnMut(String)) -> i32) -> Result<String, String> {
     let r = kept(&env()?, verb);
-    cli::sync_after();
+    cli::sync_after(&agent_core::asks::root());
     r
 }
 
