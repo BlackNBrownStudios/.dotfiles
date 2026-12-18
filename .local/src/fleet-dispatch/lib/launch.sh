@@ -436,9 +436,8 @@ gateway_launch() {
         [ -n "$cdir" ] || { say "start: $harness names lane sandbox '$sbx' but no config_dir to keep its runs in; nothing started"; return 2; }
         if [ -n "${host:-}" ]; then prep=$(fleet_host_run "$host" fleet-dispatch harness-prep "$harness" "$sid" "$cwd")
         else prep=$(harness_prep "$harness" "$sid" "$cwd"); fi &&
-          IFS=$'\t' read -r cfg run cdir <<<"$prep" && [ -n "$cdir" ] ||
+          IFS=$'\t' read -r cfg run cdir <<<"$prep" && [ -n "$cdir" ] && srt_out="$run/srt-$sid.json" ||
           { say "start: lane sandbox '$sbx' cannot be applied to $harness${host:+ on $host}; nothing started"; return 1; }
-        srt_out="$run/srt-$sid.json"
         { read -r jail; read -r srtc; } < <(gateway_jail "$run" "$sid")
         runenv=$(gateway_runenv "$jail" "$slug" "$cfg" "$cdir" "$run" "$harness:$model")
         cmd="$runenv $srtc"
@@ -455,9 +454,8 @@ gateway_launch() {
       [ -n "$sbx" ] || { say "start: $harness runs agy, which runs only in a lane sandbox (sandbox: in $HARNESSES); nothing started"; return 2; }
       sid="agy_$(date +%s%N)"
       if [ -n "${host:-}" ]; then prep=$(fleet_host_run "$host" fleet-dispatch harness-prep "$harness" "$sid" "$cwd")
-      else prep=$(harness_prep "$harness" "$sid" "$cwd"); fi && run=$prep && [ -n "$run" ] ||
+      else prep=$(harness_prep "$harness" "$sid" "$cwd"); fi && run=$prep && [ -n "$run" ] && srt_out="$run/srt-$sid.json" ||
         { say "start: lane sandbox '$sbx' cannot be applied to $harness${host:+ on $host}; nothing started"; return 1; }
-      srt_out="$run/srt-$sid.json"
       { read -r jail; read -r srtc; read -r runenv; read -r argv; read -r viewer; } < <(agy_parts "$run" "$sid" "$slug" "$harness:$model" "$id" "$brief")
       cmd="agent-agy run --log $(printf '%q' "$run/$sid.jsonl") -- $runenv $srtc"
       sandbox_wrap "$harness" "$it" "$sid" "$jail $srtc" "$drc" "$model"

@@ -463,18 +463,13 @@ start_wt_new() {
   { [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit "${lim[@]}" wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1
 }
 
-# start_srt_drop -- remove the srt settings gateway_launch wrote (srt_out) for a start that opens no pane, here or on
-# start_fresh's host: only the pane's trap removes them otherwise, so each failed sandboxed start left one (ar-10061).
+# start_srt_drop [wt exit] -- remove the srt settings gateway_launch wrote (srt_out) for a start that opens no pane, here or on
+# its host: only the pane's trap removes them otherwise, so each failed sandboxed start left one (ar-10061). A wt new cut off
+# (124 or 137 here, 255 a worker past its ssh deadline) may still open the pane, so its settings stay for that pane's trap.
 start_srt_drop() {
-  [ -n "$srt_out" ] || return 0
-  if [ -n "$host" ]; then fleet_host_run "$host" rm -f -- "$srt_out" >/dev/null 2>&1 || say "start: could not remove $srt_out on $host"
-  else rm -f -- "$srt_out"; fi
-  srt_out=''
+  case "${1:-0}:$srt_out" in 124:* | 137:* | 255:* | *:) return 0 ;; esac
+  if [ -n "$host" ]; then fleet_host_run "$host" rm -f -- "$srt_out" >/dev/null 2>&1 || say "start: could not remove $srt_out on $host"; else rm -f -- "$srt_out"; fi
 }
-
-# start_wt_srt_drop <wt exit> -- start_srt_drop for a wt new that opened no session, unless it was cut off (124 or 137 here,
-# 255 a worker past its ssh deadline): that wt may still open the pane, whose trap removes the settings once srt read them.
-start_wt_srt_drop() { case $1 in 124 | 137 | 255) ;; *) start_srt_drop ;; esac; }
 
 # start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason, 8 when wt new found no free slot of the repo where it starts
 start_fresh() {
@@ -511,7 +506,7 @@ start_fresh() {
   [ -z "$host" ] || worker_plan_ready "$host" "$it" || { exec 8>&-; start_srt_drop; return 1; }
   local wrc=0
   session=$(start_wt_new) || wrc=$?
-  [ -n "$session" ] && { [ "$wrc" -eq 0 ] || session_live "$session" "$server" "$host"; } || { exec 7>&- 8>&-; start_wt_srt_drop "$wrc"; start_wt_failed "$item" "$cwd" "$host" "$wrc"; return; }
+  [ -n "$session" ] && { [ "$wrc" -eq 0 ] || session_live "$session" "$server" "$host"; } || { exec 7>&- 8>&-; start_srt_drop "$wrc"; start_wt_failed "$item" "$cwd" "$host" "$wrc"; return; }
   start_mark wt
   size=$(item_size "$it")
   # A sandboxed run of anything but a canary or a direct one is a trainee's (sandbox_item_why): `trainee:`
