@@ -974,7 +974,7 @@ epic_verify_task() {
 # reopen the run in it. A review item's PR head is pushed and its lander works in `gh pr checkout`, so its tree goes
 # too, tried once per run: reap settles a review item every pass, and each try is an ssh and a fetch
 # ($DIR/archived/<slug>@<session>@<started>, pruned by reap_sweep). The mark is written once wt has answered (archived,
-# or kept on purpose: landed, occupied) or another item holds the slot; an ssh or state-read failure tries again next pass.
+# kept on purpose: landed, occupied, or no tree left) or another item holds the slot; an ssh or state-read failure tries again next pass.
 # Why: a run that died mid-work was requeued, a later run in another slot closed it ok, and the dead run's tree sat
 # held with no owner (razer 2026-12-12: about 20 of 36 held dotfiles slots, ar-9532); review items held 13 of
 # hp-victus's 66 dotfiles trees with no session (2026-12-15, dispatch-stall-after-thursday P2).

@@ -165,6 +165,8 @@ DISPATCH_CONF_KEYS=(
 # EX_CONFIG and EX_TEMPFAIL: dispatch_conf_load below exits with the first, so this loads before it.
 # shellcheck source=../lib/exit-codes.sh
 . "${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}/../lib/exit-codes.sh"
+# shellcheck source=../lib/scratch.sh
+. "${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}/../lib/scratch.sh"   # SCRATCH: the command's temp files, gone however it ends
 # The verbs a worker runs for the dispatching machine (probe_hosts, start --host, on_workers) are
 # mechanism, and a worker carries no private overlay, so they load no conf. One that read a tuning key
 # would still stop loud: an unbound variable under set -u.
@@ -933,12 +935,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   # The unattended verbs and the hosts read end every worker call by a deadline (fleet_ssh_bound), so a wedged
   # worker reads as one that did not answer instead of holding the pass (ar-8767).
   case "${1:-}" in run | kick | hosts | record) fleet_ssh_bound "$SSH_DEADLINE" ;; esac
-  # One read of the chain record a command (record_read); none made, each read runs live. Its removal runs ahead of
-  # the EXIT trap already set (fleet_ssh_bound's wedged dir), which it keeps: a second trap replaces the first.
-  if RECORD_SHARE=$(mktemp -d "${TMPDIR:-/tmp}/fleet-dispatch-record.XXXXXX"); then
-    exit_was=$(trap -p EXIT); exit_was=${exit_was#"trap -- "}; exit_was=${exit_was%" EXIT"}
-    # shellcheck disable=SC2064 # the path and the kept trap are fixed now
-    trap "rm -rf '$RECORD_SHARE'; ${exit_was:+eval $exit_was}" EXIT
-  else RECORD_SHARE=''; fi
+  # The command's scratch dir (scratch.sh), which also keeps its one read of the chain record (record_read); none
+  # made, each read runs live and each temp goes in the system temp dir. Its trap keeps fleet_ssh_bound's.
+  scratch_open fleet-dispatch || SCRATCH=''
   main "$@"
 fi

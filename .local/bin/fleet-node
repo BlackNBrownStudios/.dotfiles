@@ -51,7 +51,8 @@
 #       --tools counts only the machines that are also tools-ready (the tools lease's candidates), and
 #       exits 1 when there are none. --homes prints only each lease home (fleet-lease homes) and exits 1 when
 #       any is not lease-ready or published nothing: the Sentinel watch fleet-homes-ready, so a home that lacks a
-#       need pages now rather than when the human pins the lease to it.
+#       need pages now rather than when the human pins the lease to it. Under a Sentinel fix watermark
+#       (SENTINEL_SINCE, set by `watch-companion-loop resolve`) both drop an OOM need whose kills all predate it.
 #
 # Logins are never copied by this script (Auth-State Safety): the human pushes each token.
 set -euo pipefail
@@ -371,32 +372,42 @@ memory_needs() {
   return 0
 }
 
-# slice_needs -> one line per way this user's slice starves what runs in it: a kernel OOM kill at the slice's own
-# MemoryMax in the last FLEET_READY_OOM_WINDOW_S, and shared memory over FLEET_READY_SHMEM_MAX_PCT of that MemoryMax.
-# razer-laptop, 2026-12-11 to 12-17: 21 kills at its 20 GiB slice took tmux servers, fleet-bench and schedules-sync
-# while leaked /tmp files held 8 to 10.6 GiB of it, tmpfs cannot swap out, and nothing said so (ar-10135). A kill in a
-# unit with its own cap (agent-web) is that unit's, not the slice's. No slice, no MemoryMax, or a kernel log this user
-# cannot read (a fleet-agent container, a host without systemd-journal access) is unknown, never a need.
+# OOM_NEED opens slice_needs' kill line; peers matches it to drop a kill the fix watermark already answered.
+OOM_NEED='the kernel OOM-killed in this user slice'
+
+# oom_kills -> "<count> <newest epoch>" of the kernel OOM kills at this user's slice's own MemoryMax in the last
+# FLEET_READY_OOM_WINDOW_S, nothing when there are none or the kernel log cannot be read here; rc 2 when the window
+# is not a number. A kill in a unit with its own cap (agent-web) is that unit's, not the slice's.
 # FLEET_NODE_KLOG names a file of kernel lines in journalctl's short-unix form, read in place of journalctl -k (tests).
-slice_needs() {
-  local uid slice since log rc=0 hit n t max shmem
+oom_kills() {
+  local uid since log rc=0
+  [[ "$FLEET_READY_OOM_WINDOW_S" =~ ^[0-9]+$ ]] || return 2
   uid=$(id -u)
-  slice="$FLEET_NODE_CGROUP/user.slice/user-$uid.slice"
-  if ! [[ "$FLEET_READY_OOM_WINDOW_S" =~ ^[0-9]+$ ]]; then
+  since=$(($(date +%s) - FLEET_READY_OOM_WINDOW_S))
+  if [ -n "${FLEET_NODE_KLOG-}" ]; then log=$(cat -- "$FLEET_NODE_KLOG" 2>/dev/null) || rc=$?
+  # A day of kernel log is megabytes of firewall lines on a home (1.7 MB on the workstation, 2026-12-17): keep the kills.
+  else log=$(timeout 30 journalctl -k -q --no-pager -o short-unix --since "@$since" 2>/dev/null | { grep -F 'oom-kill:constraint' || true; }) || rc=$?
+  fi
+  [ "$rc" -eq 0 ] || return 0
+  awk -v since="$since" -v cg="oom_memcg=/user.slice/user-$uid.slice," '
+    index($0, "oom-kill:constraint") && index($0, cg) && $1 + 0 >= since { n++; if ($1 + 0 > t) t = $1 + 0 }
+    END { if (n) printf "%d %d\n", n, t }' <<<"$log"
+}
+
+# slice_needs -> one line per way this user's slice starves what runs in it: a kernel OOM kill at the slice's own
+# MemoryMax in the last FLEET_READY_OOM_WINDOW_S (oom_kills), and shared memory over FLEET_READY_SHMEM_MAX_PCT of that
+# MemoryMax. razer-laptop, 2026-12-11 to 12-17: 21 kills at its 20 GiB slice took tmux servers, fleet-bench and
+# schedules-sync while leaked /tmp files held 8 to 10.6 GiB of it, tmpfs cannot swap out, and nothing said so
+# (ar-10135). No slice, no MemoryMax, or a kernel log this user cannot read (a fleet-agent container, a host without
+# systemd-journal access) is unknown, never a need.
+slice_needs() {
+  local slice hit n t max shmem
+  slice="$FLEET_NODE_CGROUP/user.slice/user-$(id -u).slice"
+  if ! hit=$(oom_kills); then
     echo "FLEET_READY_OOM_WINDOW_S is '$FLEET_READY_OOM_WINDOW_S', not a number of seconds"
-  else
-    since=$(($(date +%s) - FLEET_READY_OOM_WINDOW_S))
-    if [ -n "${FLEET_NODE_KLOG-}" ]; then log=$(cat -- "$FLEET_NODE_KLOG" 2>/dev/null) || rc=$?
-    # A day of kernel log is megabytes of firewall lines on a home (1.7 MB on the workstation, 2026-12-17): keep the kills.
-    else log=$(timeout 30 journalctl -k -q --no-pager -o short-unix --since "@$since" 2>/dev/null | { grep -F 'oom-kill:constraint' || true; }) || rc=$?
-    fi
-    [ "$rc" -ne 0 ] || hit=$(awk -v since="$since" -v cg="oom_memcg=/user.slice/user-$uid.slice," '
-      index($0, "oom-kill:constraint") && index($0, cg) && $1 + 0 >= since { n++; if ($1 + 0 > t) t = $1 + 0 }
-      END { if (n) printf "%d %d\n", n, t }' <<<"$log")
-    if [ -n "${hit-}" ]; then
-      read -r n t <<<"$hit"
-      echo "the kernel OOM-killed in this user slice $n time(s) in the last $((FLEET_READY_OOM_WINDOW_S / 3600)) h, the newest at $(date -d "@$t" '+%m-%d %H:%M'): what runs here dies at its MemoryMax (journalctl -k -g oom_memcg names what died; memory.stat what held the slice)"
-    fi
+  elif [ -n "$hit" ]; then
+    read -r n t <<<"$hit"
+    echo "$OOM_NEED $n time(s) in the last $((FLEET_READY_OOM_WINDOW_S / 3600)) h, the newest at $(date -d "@$t" '+%m-%d %H:%M'): what runs here dies at its MemoryMax (journalctl -k -g oom_memcg names what died; memory.stat what held the slice)"
   fi
   { read -r max <"$slice/memory.max"; } 2>/dev/null && [[ "$max" =~ ^[0-9]+$ ]] && [ "$max" -gt 0 ] || return 0
   shmem=$(awk '$1 == "shmem" { print $2 }' "$slice/memory.stat" 2>/dev/null) && [[ "$shmem" =~ ^[0-9]+$ ]] || return 0
@@ -559,17 +570,19 @@ publish() {
   command -v jq >/dev/null 2>&1 || { echo "fleet-node: jq is not installed, so nothing was published" >&2; return 2; }
   [ -d "$SYNC" ] || { echo "fleet-node: there is no $SYNC, so this is no store peer and nothing was published" >&2; return 2; }
   need_ready_dir || return 2
-  local needs tneeds board cand=true f="$READY_DIR/$FLEET_HOST" now rec
+  local needs tneeds board cand=true f="$READY_DIR/$FLEET_HOST" now rec oom oom_at=0
   board=$(board_needs)
   mark_board "$board"
   # fleet-lease renew takes the lease only on a joined clone (.sync/peer) with no no-lease marker.
   [ -f "$SYNC/peer" ] && [ ! -e "$NOLEASE" ] || cand=false
   needs=$(lease_needs "$board")
   tneeds=$(tools_needs)
+  # oom_at: the newest kill the OOM need counts, so peers can tell one a fix watermark already answered (live_needs).
+  oom=$(oom_kills) && [ -n "$oom" ] && oom_at=${oom#* }
   now=$(date +%s)
   # bounded: a number, flag or timestamp
-  rec=$(jq -cn --arg host "$FLEET_HOST" --slurpfile cand <(printf '%s\n' "$cand") --arg needs "$needs" --arg tneeds "$tneeds" --argjson at "$now" \
-    '{host: $host, at: $at, candidate: $cand[0], ready: ($needs == ""), needs: ($needs | split("\n") | map(select(. != ""))),
+  rec=$(jq -cn --arg host "$FLEET_HOST" --slurpfile cand <(printf '%s\n' "$cand") --arg needs "$needs" --arg tneeds "$tneeds" --argjson at "$now" --argjson oom_at "$oom_at" \
+    '{host: $host, at: $at, candidate: $cand[0], ready: ($needs == ""), needs: ($needs | split("\n") | map(select(. != ""))), oom_at: $oom_at,
       tools_ready: ($tneeds == ""), tools_needs: ($tneeds | split("\n") | map(select(. != "")))}')
   # bounded: a number, flag or timestamp; a numeric setting
   if [ -f "$f" ] && jq -e --argjson n "$rec" --argjson now "$now" --argjson refresh "$FLEET_READY_REFRESH_S" '
@@ -581,26 +594,38 @@ publish() {
   store-sync --now --bg || echo "fleet-node: store-sync did not start, so $f reaches the other machines on its next sync" >&2
 }
 
+# LIVE_NEEDS_JQ defines live_needs($since; $oom): a record's needs without its OOM need ($oom opens it) when every
+# kill it counts (oom_at, its newest) is at or before $since, the watch's fix watermark (SENTINEL_SINCE): a kill the
+# fix answered stays in the record's FLEET_READY_OOM_WINDOW_S, so without this a fixed slice reads red until the window rolls past
+# and `watch-companion-loop resolve` cannot clear it (ar-10035). A kill after the fix still counts. Every other need,
+# and `ready` itself, stand.
+LIVE_NEEDS_JQ='def live_needs($since; $oom): (.oom_at // 0) as $at | (.needs // [])
+  | if $since > 0 and $at > 0 and $at <= $since then map(select(startswith($oom) | not)) else . end;'
+
+# fix_since -> SENTINEL_SINCE when it is an epoch, else 0 (no watermark: every need counts).
+fix_since() { if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]]; then echo "$SENTINEL_SINCE"; else echo 0; fi; }
+
 # peers [--names] [--tools] -> each published record read as the others see it; rc 1 under
 # FLEET_LEASE_MIN_READY, or with --tools when no machine is lease-ready and tools-ready.
 peers() {
   command -v jq >/dev/null 2>&1 || { echo "fleet-node: jq is not installed, so the peers cannot be counted" >&2; return 2; }
   need_ready_dir || return 2
-  local f now line ready=0 total=0 names=() names_only=0 tools=0 min=$FLEET_LEASE_MIN_READY a
+  local f now line ready=0 total=0 names=() names_only=0 tools=0 min=$FLEET_LEASE_MIN_READY a since
   for a in "$@"; do
     case "$a" in --names) names_only=1 ;; --tools) tools=1 min=1 ;; esac
   done
-  now=$(date +%s)
+  now=$(date +%s) since=$(fix_since)
   for f in "$READY_DIR"/*; do
     [ -f "$f" ] || continue
     total=$((total + 1))
     # "<host>|<yes or no>|<the line shown>"
     # bounded: tool names, a handful; a number, flag or timestamp; a numeric setting
-    line=$(jq -r --argjson tools "$tools" --argjson now "$now" --argjson stale "$FLEET_READY_STALE_S" '
-      (.host // "?") as $h | (($now - (.at // 0)) | if . < 0 then 0 else . end) as $age |
+    line=$(jq -r --argjson tools "$tools" --argjson now "$now" --argjson stale "$FLEET_READY_STALE_S" --argjson since "$since" --arg oom "$OOM_NEED" "$LIVE_NEEDS_JQ"'
+      (.host // "?") as $h | (($now - (.at // 0)) | if . < 0 then 0 else . end) as $age | live_needs($since; $oom) as $needs |
+      ((.ready | not) and (((.needs // []) | length) == 0 or ($needs | length) > 0)) as $unready |
       if $age > $stale then "\($h)|no|\($h): no report for \($age / 60 | floor) minutes, so it is not counted"
       elif (.candidate | not) then "\($h)|no|\($h): never holds the lease (its no-lease marker)"
-      elif (.ready | not) then "\($h)|no|\($h): not ready: \(.needs[0] // "no reason given")\(if (.needs | length) > 1 then " (+\((.needs | length) - 1) more)" else "" end)"
+      elif $unready then "\($h)|no|\($h): not ready: \($needs[0] // "no reason given")\(if ($needs | length) > 1 then " (+\(($needs | length) - 1) more)" else "" end)"
       elif $tools == 1 and (.tools_ready | not) then "\($h)|no|\($h): lease-ready, not tools-ready: \(.tools_needs[0] // "no reason given")"
       elif $tools == 1 then "\($h)|yes|\($h): lease-ready and tools-ready"
       else "\($h)|yes|\($h): lease-ready" end' "$f" 2>/dev/null) || line="${f##*/}|no|${f##*/}: its record does not parse"
@@ -619,11 +644,12 @@ peers() {
 }
 
 # peers_homes -> peers' line for each lease home (fleet-lease homes), every need of one that is not ready
-# after it; rc 1 when any home is not lease-ready or never published. A record's own needs, so this reads
-# the same from any machine.
+# after it; rc 1 when any home is not lease-ready or never published. A record's own needs, less an OOM need
+# the fix watermark answered (live_needs), so this reads the same from any machine.
 peers_homes() {
-  local h f lines line from bad=0 n=0
+  local h f lines line from bad=0 n=0 since
   need_ready_dir || return 2
+  since=$(fix_since)
   lines=$(peers) || true
   for h in $("$LEASE" homes 2>/dev/null); do
     n=$((n + 1))
@@ -635,7 +661,9 @@ peers_homes() {
     bad=1
     # Only a "not ready:" line already shows needs[0]; a stale or no-lease line shows none.
     from=0; [[ "$line" != "$h: not ready: "* ]] || from=1
-    [ ! -f "$READY_DIR/$h" ] || jq -r --slurpfile f <(printf '%s\n' "$from") '.needs[$f[0]:][]? | "  " + .' "$READY_DIR/$h" 2>/dev/null || true
+    # bounded: a number, flag or timestamp
+    [ ! -f "$READY_DIR/$h" ] || jq -r --argjson from "$from" --argjson since "$since" --arg oom "$OOM_NEED" "$LIVE_NEEDS_JQ"'
+      live_needs($since; $oom)[$from:][]? | "  " + .' "$READY_DIR/$h" 2>/dev/null || true
   done
   [ "$n" -gt 0 ] || { echo "fleet-lease names no lease homes"; return 1; }
   return "$bad"
