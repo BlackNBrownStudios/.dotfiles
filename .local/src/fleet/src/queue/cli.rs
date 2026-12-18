@@ -8,12 +8,11 @@
 //! `accounts` and `account-name [DIR]` are the Claude accounts file (agent-core's account.rs) for
 //! agent-queue's and fleet-dispatch's bash, which may call no tool but this one (shape-grow
 //! coupling): `name US dir` a line, and the name of DIR (the dir itself, `default` for none).
-//! `own-stamps FILE SID` is what an own claim stamps on item FILE (addops::own_stamps): the
-//! caller's account and session SID's model where the header has none, as `key value` words.
 
 use super::{
     addops, addstepops, admission, admitops, asks, briefops, gateops, hold, itemevent, lock, miss,
-    owners, phaseresolve, planops, rowparent, setops, store, story, storyops, tags, takesops,
+    owners, ownstamps, phaseresolve, planops, rowparent, setops, store, story, storyops, tags,
+    takesops,
 };
 use crate::call::Call;
 use crate::clock;
@@ -656,14 +655,6 @@ fn queue_op(c: &Call) -> Result<i32, String> {
             );
             Ok(0)
         }
-        "own-stamps" if c.words.len() == 2 => {
-            let words = addops::own_stamps(Path::new(&c.words[0]), &c.words[1]);
-            println!("{}", words.join(" "));
-            Ok(0)
-        }
-        "own-stamps" => {
-            Err("store: own-stamps: two words, the item file and the session id".into())
-        }
         op @ ("accounts" | "account-name") => Err(format!("store: {op}: too many words")),
         op => Err(format!("store: no op {op}")),
     }
@@ -720,6 +711,7 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| briefops::op(&c))
             .or_else(|| c.route(&planops::OPS, planops::run))
             .or_else(|| c.route(&phaseresolve::OPS, phaseresolve::run))
+            .or_else(|| c.route(&ownstamps::OPS, ownstamps::run))
             .or_else(|| setops::op(&c))
             .or_else(|| noted(&c, &rowparent::OPS, rowparent::run))
         {
