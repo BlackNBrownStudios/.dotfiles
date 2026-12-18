@@ -470,7 +470,7 @@ STUB
   printf 'id: moot2\nstatus: cancelled\nproject: game\nkind: question\nquestion: Wait for the PR?\nclosed_reason: Premise gone: the PR merged\n' > "$d/moot2.md"
   row game agent gm-41 "- [ ] feat(game): drain it $T #ask/moot1/a <!-- id:gm-41 -->"
   row game agent gm-42 "- [ ] feat(game): after the PR $T #ask/moot2 #now <!-- id:gm-42 -->"
-  # agent-hold release's cancel of a grant ask it could not answer (ar-10142: hSxXoj on ar-8625)
+  # a grant ask cancelled moot when its hold was released (ar-10142: hSxXoj on ar-8625; agent-hold wrote these until plan P4)
   printf 'id: moot3\nstatus: cancelled\nproject: game\nkind: approval\nquestion: Grant gm-44 on the landings hold?\noptions: grant|hold\nclosed_reason: moot: hold landings released, so there is no hold left to grant under\n' > "$d/moot3.md"
   row game agent gm-43 "- [ ] feat(game): superseded $T #ask/gone1 <!-- id:gm-43 -->"
   row game agent gm-44 "- [ ] feat(game): land under the hold $T #ask/moot3/grant <!-- id:gm-44 -->"

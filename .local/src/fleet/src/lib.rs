@@ -13,6 +13,7 @@ pub mod forge;
 pub mod hash;
 pub mod json;
 pub mod land;
+pub mod plans;
 pub mod queue;
 pub mod sessions;
 pub mod sha1;

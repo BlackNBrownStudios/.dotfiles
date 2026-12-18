@@ -933,7 +933,7 @@ inbox_plan_items() {
 # inbox_shape_plan <line json> -> the one-phase plan inbox_plan_items queues for an Inbox line: the line, its details,
 # and what its session does (write a plan of S or M phases, queue it, and take the line off the Inbox, that plan its record).
 # Its phase is typed check(inbox-shape): check's kinds.json exit is report, not pr, so a close reads unrated, not no-pr
-# (OUTCOME_JQ; ar-8837). The area is its own, so it holds no row of a real inbox area (area_held).
+# (OUTCOME_JQ; ar-8837). The area is its own, so it names no file a row of a real inbox area could share.
 inbox_shape_plan() {
   jq -r "$INBOX_SHAPE_PLAN_JQ" <<<"$1"
 }

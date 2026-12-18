@@ -337,7 +337,7 @@ SH
   assert_line 'status: pending'
   # A parked ask is answered too: what it waits on is done. The post-time judge's cell goes, so an
   # override of this answer counts against no type.
-  "$AGENT_ASK" park "$id" --until 2099-01-01 >/dev/null 2>&1
+  park_ask "$id" 2099-01-01
   grep -q '^parked_until: 2099' "$HOME/.agent/asks/demo/$id.md"
   printf 'judge_type: engineering_design\njudge_level: repo\n' >> "$HOME/.agent/asks/demo/$id.md"
   FLEET_HOST=ws "$AGENT_ASK" assume-due 2>/dev/null

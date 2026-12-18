@@ -15,7 +15,8 @@ stacked_pair() {
   echo 0123456789abcdef0123456789abcdef01234567 > "$NOTES_FIXTURE/pr7.head"
   agent-queue add --project game --slug base --running "first phase"
   agent-queue set base open_pr=Org/game#7
-  # Only a plan phase stacks (ar-4537): second's brief names its plan.
+  # Only a validate item stacks, on the PR it reviews (ar-7583); a plan phase waits for the merge (ar-10426).
+  legacy review "after: base\ntags: validate\nreview_pr: Org/game#7" --project game "check(validate): base, Org/game#7"
   printf '# P\n' > "$SANDBOX/p.md"
   legacy second "after: base" --project game "Phase 2 of the plan $SANDBOX/p.md: second phase"
 }
@@ -92,13 +93,19 @@ lane_event() {
   assert_not_called 'CLAUDE_CONFIG_DIR=/acct/bnb'
 }
 
-@test "start --item of a phase stacked on an open PR cuts its worktree from that PR's head; no stack, no --base (ar-3852)" {
+@test "start --item of a validate item stacked on the open PR it reviews cuts its worktree from that PR's head; a plan phase after the same item waits; no stack, no --base (ar-3852, ar-10426)" {
   stacked_pair
   stub wt 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item second
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item review
   assert_success
   assert_called "new --base 0123456789abcdef0123456789abcdef01234567 --server lab --detach -c $SANDBOX/repos/game"
   assert_output --partial "stacked on base's open PR Org/game#7"
+  # A plan phase after base waits for base to merge: no worktree is cut from the open PR (ar-10426).
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item second
+  assert_failure
+  assert_output --partial "second waits on after base"
+  assert_not_called 'wt new'
   # NEGATIVE CONTROL: an item with no dependency gets no --base.
   agent-queue add --project game --slug plain "plain"
   : > "$NOTES_FIXTURE/calls.log"
@@ -175,14 +182,14 @@ lane_event() {
   assert_called "new --base 0123456789abcdef0123456789abcdef01234567 --server lab --detach -c $SANDBOX/repos/game"
 }
 
-@test "start --item of a stacked phase whose PR head cannot be read starts nothing and stays queued (ar-3852)" {
+@test "start --item of a stacked validate item whose PR head cannot be read starts nothing and stays queued (ar-3852)" {
   stacked_pair
   gh_script 'case "$*" in *headRefOid*) exit 1 ;; *state*) echo OPEN ;; esac'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item second
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item review
   assert_failure
   assert_output --partial "could not read the head of Org/game#7"
   assert_not_called 'wt new'
-  [ -n "$(qitem queued second)" ] || fail "second left the queue"
+  [ -n "$(qitem queued review)" ] || fail "review left the queue"
 }
 
 @test "rollup: three no-diff-or-marker rejects on one pair file one row naming the pair, and the old 'left no diff' text counts as the same cause; the next night files none" {

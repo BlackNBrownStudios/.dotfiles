@@ -106,114 +106,81 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -r .key <<<"$output" | paste -sd' ')" 'top other'
 }
 
-@test "picks: skips an area an active item holds, and takes it once that item is closed" {
+@test "picks: a row waits on no queue item: an item on its area does not hold it, the file rule decides at the queue (ar-10415)" {
   verdict game agent k dispatch S 1 wilds
   started_item other-work lab:game-agent-3 run wilds
   run picks "$(c_area k 1)" 1
-  assert_output ''
-  agent-queue move other-work done --status ok >/dev/null
-  run picks "$(c_area k 1)" 1
   assert_equal "$(jq -r .key <<<"$output")" k
 }
 
-@test "picks: a queued item with no work in flight holds no area, so its sibling starts at once; started, or requeued with a PR, it holds, unless a gate holds it (ar-8361, ar-10408)" {
-  verdict game agent k dispatch S 1 wilds
-  started_item queued-work '' '' wilds '' queued
-  started_item requeued-pr '' '' combat '' queued
-  sed -i '/^---$/i open_pr: o/game#21' "$AGENT_QUEUE_DIR"/queued/*-requeued-pr.md
-  # ar-10103's shape: requeued with its PR, then parked on a gate (here an after: that never closed): it holds nothing.
-  started_item parked-pr '' '' audio '' queued
-  sed -i -e '/^---$/i pr: o/game#22' -e '/^---$/i after: never-done' "$AGENT_QUEUE_DIR"/queued/*-parked-pr.md
-  run busy_areas
-  assert_equal "$output" '["game/combat"]'
-  # Its gate gone, it holds its area again.
-  sed -i '/^after: never-done$/d' "$AGENT_QUEUE_DIR"/queued/*-parked-pr.md
-  run busy_areas
-  assert_equal "$(jq -c sort <<<"$output")" '["game/audio","game/combat"]'
-  sed -i '/^---$/i after: never-done' "$AGENT_QUEUE_DIR"/queued/*-parked-pr.md
-  run picks "$(c_area k 1)" 1
-  assert_equal "$(jq -r .key <<<"$output")" k
-  agent-queue move queued-work running >/dev/null
-  run busy_areas
-  assert_equal "$(jq -c sort <<<"$output")" '["game/combat","game/wilds"]'
-  run picks "$(c_area k 1)" 1
-  assert_output ''
-}
-
-@test "runnable: an item with no work in flight waits while another holds its area, one an area of the rest; a red, one with a PR and one with no area ("-") never wait (plan plsea-look-at-all-composed-chipmunk P4)" {
-  started_item live '' '' dispatch '' running agent-runtime
-  started_item fresh '' '' dispatch '' queued agent-runtime
-  started_item views1 '' '' views '' queued agent-runtime
-  started_item views2 '' '' views '' queued agent-runtime
-  sed -i 's/^priority: high$/priority: normal/' "$AGENT_QUEUE_DIR"/queued/*-views1.md
-  started_item fix '' '' dispatch '' queued agent-runtime
-  sed -i '/^---$/i tags: red' "$AGENT_QUEUE_DIR"/queued/*-fix.md
-  started_item withpr '' '' dispatch '' queued agent-runtime
-  sed -i '/^---$/i open_pr: o/x#2' "$AGENT_QUEUE_DIR"/queued/*-withpr.md
-  started_item noarea '' '' '' '' queued agent-runtime
-  # "-" is what agent-queue stores for no area: a running one holds nothing, and two queued ones both start.
-  started_item dashlive '' '' - '' running agent-runtime
-  started_item dash1 '' '' - '' queued agent-runtime
-  started_item dash2 '' '' - '' queued agent-runtime
+@test "runnable: an item waits while another holds a file its task names; one that names no path, a red, and one on another file or project start (ar-10415)" {
+  worktree_changing live-wt lib/a.sh docs/b.md
+  task_item live lab:live-wt running agent-runtime 'fix lib/a.sh'
+  task_item hit '' queued agent-runtime 'edit lib/a.sh to drop x'
+  task_item other '' queued agent-runtime 'edit lib/other.sh'
+  task_item nopath '' queued agent-runtime 'tidy the docs'
+  task_item red '' queued agent-runtime 'fix lib/a.sh'
+  sed -i '/^---$/i tags: red' "$AGENT_QUEUE_DIR"/queued/*-red.md
+  task_item sibling '' queued game 'edit lib/a.sh'
+  task_item case '' queued agent-runtime 'edit Docs/B.md'
+  run lock_holders
+  assert_success
+  assert_equal "$(sort <<<"$output" | paste -sd' ')" "$(printf 'live\tagent-runtime:docs/b.md live\tagent-runtime:lib/a.sh')"
   run runnable
   assert_success
-  assert_equal "$(jq -r .slug <<<"$output" | grep -v '^views' | sort | paste -sd,)" 'dash1,dash2,fix,noarea,withpr'
-  # The first of the free area in agent-queue's order is listed: views2, high, ahead of views1, normal.
-  assert_equal "$(jq -r .slug <<<"$output" | grep '^views')" views2
-  # The live one done and the one with a PR gone, the area is free and the waiting one is listed.
-  rm "$AGENT_QUEUE_DIR"/running/*-live.md "$AGENT_QUEUE_DIR"/queued/*-withpr.md
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'nopath,other,red,sibling'
+  run runnable_held
+  assert_equal "$(jq -r '"\(.slug) \(.held.gate) \(.held.by) \(.held.lock)"' <<<"$output" | sort)" "$(printf 'case files live agent-runtime:docs/b.md\nhit files live agent-runtime:lib/a.sh')"
+  # The live one done, the file is free.
+  agent-queue move live done --status ok >/dev/null
   run runnable
-  assert_equal "$(jq -r .slug <<<"$output" | grep -v '^views' | sort | paste -sd,)" 'dash1,dash2,fix,fresh,noarea'
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'case,hit,nopath,other,red,sibling'
 }
 
-@test "runnable: a validate item works no area, so a running one holds none and queued ones never wait on each other (ar-9852)" {
-  started_item vlive '' '' validate '' running agent-runtime
-  started_item v1 '' '' validate '' queued agent-runtime
-  started_item v2 '' '' validate '' queued agent-runtime
-  # Each validate item names its author, closed ok: one with no after: is dead (ar-10087).
+@test "runnable: of two queued items naming one file the first goes and the second waits on it; items on disjoint files both start (ar-10415)" {
+  task_item first '' queued agent-runtime 'edit lib/a.sh'
+  task_item second '' queued agent-runtime 'edit lib/a.sh and lib/b.sh'
+  task_item third '' queued agent-runtime 'edit lib/c.sh'
+  run runnable
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'first,third'
+  run runnable_held
+  assert_equal "$(jq -r '"\(.slug) by \(.held.by)"' <<<"$output")" 'second by first'
+}
+
+@test "runnable: a started item holds the paths its own task names before it has changed a file, an extensionless script under two directories among them; a validate item names none (ar-10415)" {
+  task_item early '' running agent-runtime 'edit .local/bin/agent-land and lib/a.sh'
+  task_item dup '' queued agent-runtime 'fix .local/bin/agent-land'
+  task_item same '' queued agent-runtime 'fix lib/a.sh'
+  task_item val '' queued agent-runtime 'validate fix lib/a.sh'
+  # A validate item names its author, closed ok: one with no after: is dead (ar-10087).
   started_item author '' '' '' '' done/2026-11-03 agent-runtime
   sed -i '/^---$/i status: ok' "$AGENT_QUEUE_DIR"/done/2026-11-03/*-author.md
-  sed -i '/^---$/i tags: validate\nreview_pr: o/x#3\nafter: author' "$AGENT_QUEUE_DIR"/running/*-vlive.md "$AGENT_QUEUE_DIR"/queued/*-v[12].md
-  # An item that changes code in that area is neither held by the validate items nor holds them.
-  started_item fix '' '' validate '' queued agent-runtime
-  run area_holders
-  assert_success
-  assert_output ''
+  sed -i '/^---$/i tags: validate\nreview_pr: o/x#3\nafter: author' "$AGENT_QUEUE_DIR"/queued/*-val.md
+  task_item shallow '' queued agent-runtime 'fix agent-runtime/deploy and/or lib/b'
   run runnable
-  assert_success
-  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'fix,v1,v2'
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'shallow,val'
+  run runnable_held
+  assert_equal "$(jq -r '"\(.slug) \(.held.by) \(.held.lock)"' <<<"$output" | sort)" "$(printf 'dup early agent-runtime:.local/bin/agent-land\nsame early agent-runtime:lib/a.sh')"
 }
 
-@test "runnable: an item whose kind opens no PR works no area until it opens one; an untyped item keeps the rule (ar-10135)" {
-  started_item clive '' '' deploy '' running agent-runtime
-  started_item c1 '' '' deploy '' queued agent-runtime
-  started_item c2 '' '' deploy '' queued agent-runtime
-  sed -i '/^---$/i type: check' "$AGENT_QUEUE_DIR"/running/*-clive.md "$AGENT_QUEUE_DIR"/queued/*-c[12].md
-  started_item fix '' '' deploy '' queued agent-runtime
-  sed -i '/^---$/i type: fix' "$AGENT_QUEUE_DIR"/queued/*-fix.md
-  # A running check holds nothing, so the checks and a fix of its area all start.
-  run area_holders
+@test "lock_holders: an item with a PR open holds the PR's files, read once for the cache lifetime; an unreadable list holds nothing (ar-10415)" {
+  so_gh_pr_files() { printf '%s\n' "$1 $2" >> "$SANDBOX/prfiles.calls"; case $2 in 4) printf 'lib/a.sh\nlib/Z.sh\n' ;; *) return 1 ;; esac; }
+  started_item prlive '' '' '' '' running agent-runtime
+  sed -i '/^---$/i open_pr: o/x#4' "$AGENT_QUEUE_DIR"/running/*-prlive.md
+  started_item prbad '' '' '' '' running agent-runtime
+  sed -i '/^---$/i open_pr: o/x#5' "$AGENT_QUEUE_DIR"/running/*-prbad.md
+  run lock_holders
   assert_success
-  assert_output ''
-  run runnable
-  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'c1,c2,fix'
-  # A check that opened a PR of its own changes code: it holds the area against the fix, never the other checks.
-  sed -i '/^---$/i pr: o/x#4' "$AGENT_QUEUE_DIR"/running/*-clive.md
-  run area_holders
-  assert_output "$(printf 'clive\tagent-runtime/deploy')"
-  run runnable
-  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'c1,c2'
-  # An item with no type is held as before.
-  sed -i '/^type: check$/d' "$AGENT_QUEUE_DIR"/queued/*-c2.md
-  run runnable
-  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'c1'
+  assert_equal "$(sort <<<"$output" | paste -sd' ')" "$(printf 'prlive\tagent-runtime:lib/a.sh prlive\tagent-runtime:lib/z.sh')"
+  run lock_holders
+  assert_equal "$(wc -l < "$SANDBOX/prfiles.calls")" 2
 }
 
 @test "runnable: the checks a merge leaves run one at a time on its own key, its steps after its apply, a project's applies one at a time, beside any code change (#6099)" {
   # merge 1: one step running, its second step waits on it
   started_item after-deploy-1-aaaaaaa-dotfiles '' '' deploy '' running agent-runtime
   started_item after-deploy-1-bbbbbbb-dotfiles '' '' deploy '' queued agent-runtime
-  # merge 2: its step starts though a code change holds agent-runtime/deploy
+  # merge 2: its step starts though a code change is running
   started_item change '' '' deploy '' running agent-runtime
   started_item after-deploy-2-ccccccc-dotfiles '' '' deploy '' queued agent-runtime
   # merge 3: its apply runs, so its step waits, and merge 4's apply waits on the project's applies
@@ -222,40 +189,26 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   started_item after-merge-abc1234-4-dotfiles '' '' deploy '' queued agent-runtime
   sed -i '/^---$/i type: check' "$AGENT_QUEUE_DIR"/{running,queued}/*-after-*.md
   sed -i '/^---$/i type: fix' "$AGENT_QUEUE_DIR"/running/*-change.md
-  run area_holders
+  run lock_holders
   assert_success
-  assert_equal "$(sort <<<"$output" | paste -sd' ')" "$(printf '%s\t%s ' after-deploy-1-aaaaaaa-dotfiles agent-runtime/deploy-pr-1 after-merge-abc1234-3-dotfiles agent-runtime/after-merge after-merge-abc1234-3-dotfiles agent-runtime/deploy-pr-3 change agent-runtime/deploy | sed 's/ $//')"
+  assert_equal "$(sort <<<"$output" | paste -sd' ')" "$(printf '%s\t%s ' after-deploy-1-aaaaaaa-dotfiles agent-runtime/deploy-pr-1 after-merge-abc1234-3-dotfiles agent-runtime/after-merge after-merge-abc1234-3-dotfiles agent-runtime/deploy-pr-3 | sed 's/ $//')"
   run runnable
   assert_success
   assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'after-deploy-2-ccccccc-dotfiles'
   run runnable_held
   assert_success
-  assert_equal "$(jq -r '"\(.slug) \(.held.area)"' <<<"$output" | sort | paste -sd,)" 'after-deploy-1-bbbbbbb-dotfiles agent-runtime/deploy-pr-1,after-deploy-3-ddddddd-dotfiles agent-runtime/deploy-pr-3,after-merge-abc1234-4-dotfiles agent-runtime/after-merge'
+  assert_equal "$(jq -r '"\(.slug) \(.held.lock)"' <<<"$output" | sort | paste -sd,)" 'after-deploy-1-bbbbbbb-dotfiles agent-runtime/deploy-pr-1,after-deploy-3-ddddddd-dotfiles agent-runtime/deploy-pr-3,after-merge-abc1234-4-dotfiles agent-runtime/after-merge'
 }
 
-@test "picks: a row that names a game holds that game, not the system word of its prefix" {
+@test "picks: a row that names a game starts, stamped with that game, not the system word of its prefix" {
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$SANDBOX/repos/game/Assets/Games/ShapeCity" "$SANDBOX/repos/game/Assets/Games/DodginBalls" "$SANDBOX/repos/game/Assets/Games/Vehicles3D"
   ct() { jq -cn --arg k "$1" --arg t "$2" --arg r "$SANDBOX/repos/game" '{profile: "bnb", project: "game", repo: $r, stage: "beta", owner: "agent", key: $k, frank: 1, tier: 2, line: "", text: $t}'; }
   local k
-  for k in dodge shape cars plain; do verdict game agent "$k" dispatch S 1 gameplay; done
-  # An item in ShapeCity holds ShapeCity alone; two other games start side by side, stamped with their game.
-  started_item other-work lab:game-agent-3 run shapecity
+  for k in dodge shape cars; do verdict game agent "$k" dispatch S 1 gameplay; done
   run picks "$(ct dodge '- [ ] fix(gameplay): DodginBalls bots miss'; ct shape '- [ ] fix(gameplay): ShapeCity bots throw'; ct cars '- [ ] fix(gameplay): vehicles3d wheels <!-- id:x -->')" 3
-  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd' ')" 'cars dodge'
-  assert_equal "$(jq -r .area <<<"$output" | sort | paste -sd' ')" 'dodginballs vehicles3d'
-  # A row that names no game keeps the verdict's area, and an item on that area holds it.
-  started_item gp-work lab:game-agent-4 run gameplay
-  run picks "$(ct plain '- [ ] fix(gameplay): shared ball physics'; ct dodge '- [ ] fix(gameplay): DodginBalls bots miss')" 2
-  assert_equal "$(jq -r .key <<<"$output")" dodge
-}
-
-@test "picks: the same area name in another project is not busy" {
-  verdict other agent k dispatch S 1 wilds
-  started_item other-work lab:game-agent-3 run wilds
-  printf 'game-agent-3\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  run picks '{"project":"other","stage":"beta","owner":"agent","key":"k","prio":1,"tier":2,"line":""}' 1
-  assert_equal "$(jq -r .key <<<"$output")" k
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd' ')" 'cars dodge shape'
+  assert_equal "$(jq -r .area <<<"$output" | sort | paste -sd' ')" 'dodginballs shapecity vehicles3d'
 }
 
 @test "picks: a verdict naming no area does not launch" {
@@ -278,101 +231,127 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(jq -r .key <<<"$output" | paste -sd' ')" theask
 }
 
-@test "busy_areas: a red item reap holds in review for its watch, every PR merged, holds no area; any other still does (ar-8064)" {
-  # review_item <slug> <area> <pr> <merged> [partial] [marker title] [state] [marker date] -- the marker is reap's $DIR/stuck/<slug>
+# pr_files_stub -- every PR lists one file of its own, src/<repo>_<N>.c, so the item holding it is the one a test names.
+pr_files_stub() { so_gh_pr_files() { printf 'src/%s_%s.c\n' "${1#*/}" "$2"; }; }
+holders() { lock_holders | cut -f1 | sort -u | paste -sd' '; }
+
+@test "lock_holders: a red item reap holds in review for its watch, every PR merged, holds nothing; any other still does (ar-8064)" {
+  pr_files_stub
+  # review_item <slug> <pr> <merged> [partial] [marker title] [state] [marker date] -- the marker is reap's $DIR/stuck/<slug>
   review_item() {
-    started_item "$1" "lab:game-$1" run "$2" '' "${7:-review}"
-    sed -i -e "/^---\$/i pr: $3" -e "/^---\$/i merged: $4" -e "/^---\$/i partial: ${5:-}" "$AGENT_QUEUE_DIR/${7:-review}"/*-"$1".md
-    [ "${7:-review}" != queued ] || sed -i '/^---$/i tags: ask:a1' "$AGENT_QUEUE_DIR/queued"/*-"$1".md
-    [ -z "${6:-}" ] || { mkdir -p "$FLEET_DISPATCH_DIR/stuck"; printf '1 0\n%s\n' "$6" > "$FLEET_DISPATCH_DIR/stuck/$1"; }
-    [ -z "${8:-}" ] || touch -d "$8" "$FLEET_DISPATCH_DIR/stuck/$1"
+    started_item "$1" "lab:game-$1" run '' '' "${6:-review}"
+    # open_pr: names the PRs a worktree-less item still holds files in (the file rule reads an open PR's list)
+    sed -i -e "/^---\$/i pr: $2" -e "/^---\$/i open_pr: $2" -e "/^---\$/i merged: $3" -e "/^---\$/i partial: ${4:-}" "$AGENT_QUEUE_DIR/${6:-review}"/*-"$1".md
+    [ "${6:-review}" != queued ] || sed -i '/^---$/i tags: ask:a1' "$AGENT_QUEUE_DIR/queued"/*-"$1".md
+    [ -z "${5:-}" ] || { mkdir -p "$FLEET_DISPATCH_DIR/stuck"; printf '1 0\n%s\n' "$5" > "$FLEET_DISPATCH_DIR/stuck/$1"; }
+    [ -z "${7:-}" ] || touch -d "$7" "$FLEET_DISPATCH_DIR/stuck/$1"
   }
   local red='fix(red): PR o/game#12 merged but the watch of red item still trips after 72h'
-  review_item gone-merged watch 'o/game#12 o/core#3' 'aaa111 bbb222' '' "$red"
-  review_item gone-half combat 'o/game#13 o/core#4' 'ccc333' '' "$red"
-  review_item gone-partial tests 'o/game#14' 'ddd444' yes "$red"
-  review_item live-merged audio 'o/game#15' 'eee555'
-  review_item gone-nopr ui '' '' '' "$red"
-  review_item other-marker net 'o/game#16' 'fff666' '' 'chore(review): reap has not read agent-ask for 72h'
-  review_item running-red anim 'o/game#17' 'abc777' '' "$red" running
+  review_item gone-merged 'o/game#12 o/core#3' 'aaa111 bbb222' '' "$red"
+  review_item gone-half 'o/game#13 o/core#4' 'ccc333' '' "$red"
+  review_item gone-partial 'o/game#14' 'ddd444' yes "$red"
+  review_item live-merged 'o/game#15' 'eee555'
+  review_item gone-nopr '' '' '' "$red"
+  review_item other-marker 'o/game#16' 'fff666' '' 'chore(review): reap has not read agent-ask for 72h'
+  review_item running-red 'o/game#17' 'abc777' '' "$red" running
   # A --repeat rerun keeps its slug: the old run's marker, older than this run's start, says nothing of it.
-  review_item rerun-red perf 'o/game#18' 'abc888' '' "$red" review 2026-11-01
-  run busy_areas
+  review_item rerun-red 'o/game#18' 'abc888' '' "$red" review 2026-11-01
+  run holders
   assert_success
-  assert_equal "$(jq -c sort <<<"$output")" '["game/anim","game/audio","game/combat","game/net","game/perf","game/tests","game/ui"]'
+  assert_equal "$output" 'gone-half gone-partial live-merged other-marker rerun-red running-red'
 }
 
-@test "busy_areas: a partial reap parked in review, its session gone and every PR landed, holds no area, nor once it waits on its ask; any other still does (ar-9022, ar-9811)" {
-  # parked <slug> <area> <pr> <open_pr> <landed_by> [marker title] [state] [marker date] -- the marker is reap's $DIR/stuck/<slug>
+@test "lock_holders: a partial reap parked in review, its session gone and every PR landed, holds nothing, nor once it waits on its ask; any other still does (ar-9022, ar-9811)" {
+  pr_files_stub
+  # parked <slug> <pr> <open_pr> <landed_by> [marker title] [state] [marker date] -- the marker is reap's $DIR/stuck/<slug>
   parked() {
-    started_item "$1" "lab:game-$1" run "$2" '' "${7:-review}"
-    sed -i -e "/^---\$/i pr: $3" -e "/^---\$/i open_pr: $4" -e "/^---\$/i landed_by: $5" -e "/^---\$/i partial: yes" \
-      "$AGENT_QUEUE_DIR/${7:-review}"/*-"$1".md
-    [ "${7:-review}" != queued ] || sed -i '/^---$/i tags: ask:a1' "$AGENT_QUEUE_DIR/queued"/*-"$1".md
-    [ -z "${6:-}" ] || { mkdir -p "$FLEET_DISPATCH_DIR/stuck"; printf '1 0\n%s\n' "$6" > "$FLEET_DISPATCH_DIR/stuck/$1"; }
-    [ -z "${8:-}" ] || touch -d "$8" "$FLEET_DISPATCH_DIR/stuck/$1"
+    started_item "$1" "lab:game-$1" run '' '' "${6:-review}"
+    sed -i -e "/^---\$/i pr: $2" -e "/^---\$/i open_pr: $3" -e "/^---\$/i landed_by: $4" -e "/^---\$/i partial: yes" \
+      "$AGENT_QUEUE_DIR/${6:-review}"/*-"$1".md
+    [ "${6:-review}" != queued ] || sed -i '/^---$/i tags: ask:a1' "$AGENT_QUEUE_DIR/queued"/*-"$1".md
+    [ -z "${5:-}" ] || { mkdir -p "$FLEET_DISPATCH_DIR/stuck"; printf '1 0\n%s\n' "$5" > "$FLEET_DISPATCH_DIR/stuck/$1"; }
+    [ -z "${7:-}" ] || touch -d "$7" "$FLEET_DISPATCH_DIR/stuck/$1"
   }
   local land='chore(land): o/core#3 o/game#12 merged as a partial and two runs ended without the final landing; land the rest or close it'
   # ucp-4319's shape: both PRs landed, one still named in open_pr:, refs in another case.
-  parked gone-landed tests 'o/core#3 o/game#12' 'o/game#12' 's1=O/Core#3 s1=o/game#12' "$land"
-  parked gone-rest combat 'o/core#4 o/game#13' '' 's1=o/core#4' "$land"
-  parked gone-open audio 'o/game#14' 'o/game#15' 's1=o/game#14' "$land"
-  parked live-landed ui 'o/game#16' '' 's1=o/game#16'
-  parked gone-nopr net '' '' '' "$land"
-  parked red-marker anim 'o/game#17' '' 's1=o/game#17' 'fix(red): PR o/game#17 merged but the watch of red item still trips after 72h'
-  parked running-landed perf 'o/game#18' '' 's1=o/game#18' "$land" running
+  parked gone-landed 'o/core#3 o/game#12' 'o/game#12' 's1=O/Core#3 s1=o/game#12' "$land"
+  parked gone-rest 'o/core#4 o/game#13' '' 's1=o/core#4' "$land"
+  parked gone-open 'o/game#14' 'o/game#15' 's1=o/game#14' "$land"
+  parked live-landed 'o/game#16' '' 's1=o/game#16'
+  parked gone-nopr '' '' '' "$land"
+  parked red-marker 'o/game#17' '' 's1=o/game#17' 'fix(red): PR o/game#17 merged but the watch of red item still trips after 72h'
+  parked running-landed 'o/game#18' '' 's1=o/game#18' "$land" running
   # A rerun keeps its slug: the old run's marker, older than this run's start, says nothing of it.
-  parked rerun-landed fx 'o/game#19' '' 's1=o/game#19' "$land" review 2026-11-01
+  parked rerun-landed 'o/game#19' '' 's1=o/game#19' "$land" review 2026-11-01
   # The parked-partial marker frees only a partial: a non-partial item it names still holds.
-  parked whole-landed vfx 'o/game#20' '' 's1=o/game#20' "$land"
+  parked whole-landed 'o/game#20' '' 's1=o/game#20' "$land"
   sed -i 's/^partial: yes$/partial: /' "$AGENT_QUEUE_DIR"/review/*-whole-landed.md
   # ar-9811: one that sat DISPATCH_ORPHAN_HOURS is held queued on reap's ask (its ask: tag), its marker gone: while that ask
   # holds it, it holds none, landed or not (ar-10408).
-  parked asked-landed sfx 'o/game#21' '' 's1=o/game#21' '' queued
-  parked asked-rest hud 'o/game#22 o/game#23' '' 's1=o/game#22' '' queued
-  run busy_areas
+  parked asked-landed 'o/game#21' '' 's1=o/game#21' '' queued
+  parked asked-rest 'o/game#22 o/game#23' '' 's1=o/game#22' '' queued
+  run holders
   assert_success
-  assert_equal "$(jq -c sort <<<"$output")" '["game/anim","game/audio","game/combat","game/fx","game/net","game/perf","game/ui","game/vfx"]'
+  assert_equal "$output" 'gone-open gone-rest live-landed red-marker rerun-landed running-landed whole-landed'
 }
 
-@test "busy_areas: a parked partial whose rest the PR store reads closed unmerged holds no area; a rest still open, or a store that cannot be read, holds (ar-9835)" {
-  # parked <slug> <area> <pr> <open_pr> <landed_by> [state] -- review ones carry reap's land marker, as in the ar-9022 case
+@test "lock_holders: a parked partial whose rest the PR store reads closed unmerged holds nothing; a rest still open, or a store that cannot be read, holds (ar-9835)" {
+  pr_files_stub
+  # parked <slug> <pr> <open_pr> <landed_by> [state] -- review ones carry reap's land marker, as in the ar-9022 case
   parked() {
-    started_item "$1" "lab:game-$1" run "$2" '' "${6:-review}"
-    sed -i -e "/^---\$/i pr: $3" -e "/^---\$/i open_pr: $4" -e "/^---\$/i landed_by: $5" -e "/^---\$/i partial: yes" \
-      "$AGENT_QUEUE_DIR/${6:-review}"/*-"$1".md
-    [ "${6:-review}" != queued ] || sed -i '/^---$/i tags: ask:a1' "$AGENT_QUEUE_DIR/queued"/*-"$1".md
-    [ "${6:-review}" != review ] || { mkdir -p "$FLEET_DISPATCH_DIR/stuck"
+    started_item "$1" "lab:game-$1" run '' '' "${5:-review}"
+    sed -i -e "/^---\$/i pr: $2" -e "/^---\$/i open_pr: $3" -e "/^---\$/i landed_by: $4" -e "/^---\$/i partial: yes" \
+      "$AGENT_QUEUE_DIR/${5:-review}"/*-"$1".md
+    [ "${5:-review}" != queued ] || sed -i '/^---$/i tags: ask:a1' "$AGENT_QUEUE_DIR/queued"/*-"$1".md
+    [ "${5:-review}" != review ] || { mkdir -p "$FLEET_DISPATCH_DIR/stuck"
       printf '1 0\n%s\n' 'chore(land): o/core#3 merged as a partial and two runs ended without the final landing; land the rest or close it' \
         > "$FLEET_DISPATCH_DIR/stuck/$1"; }
   }
   # ar-9068's shape: the private half landed, the public half (open_pr:) closed unmerged; refs in another case.
-  parked closed-rest model 'o/core#3' 'O/Game#12' 's1=o/core#3'
-  parked half-closed combat 'o/core#4 o/game#13 o/game#14' '' 's1=o/core#4'
-  parked asked-closed hud 'o/core#5 o/game#15' '' 's1=o/core#5' queued
+  parked closed-rest 'o/core#3' 'O/Game#12' 's1=o/core#3'
+  parked half-closed 'o/core#4 o/game#13 o/game#14' '' 's1=o/core#4'
+  parked asked-closed 'o/core#5 o/game#15' '' 's1=o/core#5' queued
   ss_answer prs.all.out '[{"repo": "o/game", "number": 12, "state": "CLOSED"}, {"repo": "o/game", "number": 13, "state": "CLOSED"},
     {"repo": "o/game", "number": 15, "state": "CLOSED"}]'
-  run busy_areas
+  run holders
   assert_success
-  assert_equal "$(jq -c sort <<<"$output")" '["game/combat"]'
+  assert_equal "$output" 'half-closed'
   assert_called 'schedules-sync prs all --state closed'
   # The store cannot say: every one in review holds, as before; the one queued on its ask holds none either way (ar-10408).
   ss_answer prs.all.rc 3
-  run busy_areas
+  run holders
   assert_success
-  assert_equal "$(jq -c sort <<<"$output")" '["game/combat","game/model"]'
+  assert_equal "$output" 'closed-rest half-closed'
 }
 
-@test "busy_areas: with no parked partial waiting on a PR the PR store is not read (ar-9835)" {
-  started_item busy-one lab:game-1 run combat
+@test "lock_holders: with no parked partial waiting on a PR the PR store is not read (ar-9835)" {
+  pr_files_stub
+  started_item busy-one lab:game-1 run
+  sed -i '/^---$/i open_pr: o/game#9' "$AGENT_QUEUE_DIR"/running/*-busy-one.md
   ss_answer prs.all.out '[]'
-  run busy_areas
+  run lock_holders
   assert_success
-  assert_equal "$output" '["game/combat"]'
+  assert_equal "$output" "$(printf 'busy-one\tgame:src/game_9.c')"
   assert_not_called 'schedules-sync prs'
 }
 
-@test "suggest: every open agent row and each human row a worker takes, auto or not, with its verdict and held area; it never judges" {
+@test "lock_holders: a queued item holds its files once a PR is open on it, unless a gate holds it; with none it holds nothing (ar-8361, ar-10408)" {
+  pr_files_stub
+  started_item queued-work '' '' '' '' queued
+  started_item requeued-pr '' '' '' '' queued
+  sed -i '/^---$/i open_pr: o/game#21' "$AGENT_QUEUE_DIR"/queued/*-requeued-pr.md
+  # ar-10103's shape: requeued with its PR, then parked on a gate (here an after: that never closed): it holds nothing.
+  started_item parked-pr '' '' '' '' queued
+  sed -i -e '/^---$/i pr: o/game#22' -e '/^---$/i after: never-done' "$AGENT_QUEUE_DIR"/queued/*-parked-pr.md
+  run holders
+  assert_equal "$output" 'requeued-pr'
+  # Its gate gone, it holds its files again.
+  sed -i '/^after: never-done$/d' "$AGENT_QUEUE_DIR"/queued/*-parked-pr.md
+  run holders
+  assert_equal "$output" 'parked-pr requeued-pr'
+}
+
+@test "suggest: every open agent row and each human row a worker takes, auto or not, with its verdict; it never judges" {
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   export DISPATCH_OFF_PROJECTS=app
   project game beta "$SANDBOX/repos/game"
@@ -388,12 +367,11 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   row sketch agent 'sketch row' "- [ ] sketch row $T"
   verdict game agent 'game judged' dispatch
   verdict game agent 'game busy' dispatch S 1 combat
-  started_item other lab:other-1 run combat
   run cmd_suggest
   assert_success
   assert_output "auto  unjudged  game game human  [fleet, #normal, beta]
 auto  dispatch  game game judged  [fleet, #high, beta]
-auto  dispatch  game game busy  [fleet, #normal, beta]  blocked: area held by a queue item
+auto  dispatch  game game busy  [fleet, #normal, beta]
 auto  unjudged  game game new  [fleet, #normal, beta]
 man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"
   refute_output --partial 'app human'

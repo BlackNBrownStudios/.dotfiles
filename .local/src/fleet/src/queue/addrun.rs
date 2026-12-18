@@ -889,13 +889,8 @@ pub(super) struct Record {
 pub(super) fn run(c: &Call, text: String, n: &dyn story::Notes) -> Step<Record> {
     only_world(c, &FLAGS)?;
     let dir = Path::new(c.need("--dir")?);
-    let mut w = hold_world(c)?;
+    let w = hold_world(c)?;
     let mut a = Add::new(c, dir, n, text)?;
-    // add_stacks: a --plan phase or a phase brief whose plan is a file may stack on its after: item's
-    // open PR; a check never does.
-    w.add_stacks = a.ctype != "check"
-        && (on(c, "--plan") || hold::phase_brief(&a.text).is_some_and(|p| Path::new(p).is_file()));
-    w.add_project = a.r.project.clone();
     // Read at most once: admit and the hold both ask it of an under-way add.
     let pulls = std::cell::OnceCell::new();
     let land_pull = || {

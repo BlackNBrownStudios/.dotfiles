@@ -34,9 +34,9 @@ load 'common'
 }
 
 
-# A queued item with no work in flight holds no area, so a sibling waits a pass at most, not behind a
-# held item for hours (ar-8361); requeued with an open PR, it holds the area again.
-@test "a pass promotes one row an area; a queued board item with no work in flight frees the sibling for the next fill, one with an open PR holds it" {
+# A row waits on no queue item (the file rule decides at the queue, ar-10415), so the sibling of a queued item is ready
+# for the next fill, its PR or none; a pass still promotes one row an area.
+@test "a pass promotes one row an area; the sibling of a queued board item is ready for the next fill, whether or not that item has an open PR" {
   game_ready
   row game human 'fix crash on save' "- [ ] fix crash on save $T"
   verdict game human 'fix crash on save' dispatch S 1 'fix crash on load'
@@ -48,7 +48,7 @@ load 'common'
   assert_output --partial 'ready'
   sed -i '0,/^---$/s//open_pr: o\/game#7\n---/' "$AGENT_QUEUE_DIR"/queued/*.md
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill --dry-run
-  refute_output --partial 'ready'
+  assert_output --partial 'ready'
 }
 
 

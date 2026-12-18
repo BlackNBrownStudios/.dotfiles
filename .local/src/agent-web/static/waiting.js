@@ -124,7 +124,7 @@ function askOptions(a) {
     const why = rec ? `<span class="aow">recommended${whyText ? ": " + esc(whyText) : ""}</span>` : "";
     return `<button class="aopt${rec ? " rec" : ""}" data-a="${esc(o)}"><span class="aok">${esc(o)}</span>${note}${why}</button>`;
   }).join("");
-  // Park takes it off Needs you until its revisit date (agent-ask park, by its item's priority).
+  // Park takes it off Needs you until its revisit date (by its item's priority, PARK_DAYS).
   return `<div class="aopts">${rows}</div><div class="opts"><input placeholder="or type an answer" data-free><button class="btn" data-send>Answer</button>` +
     `<button class="btn" data-park title="off Needs you until its revisit date, set by its item's priority">Park</button></div>`;
 }

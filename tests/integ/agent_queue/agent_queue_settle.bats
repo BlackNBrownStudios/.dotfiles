@@ -495,7 +495,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   [ -n "$(item queued tb)" ]
   grep -q "its row gm-1 has no tries left" "$(asks)"
   grep -q "^recommend: return" "$(asks)"
-  # No row to run again: the items keep or drop, nothing is returned.
+  # No row to run again: the items go back or drop, nothing is returned yet.
   "$AQ" add --project game --from shepherd --slug na "a"
   legacy nb "after: na" --project game --from shepherd "b"
   "$AQ" set nb row=game:gm-3
@@ -504,6 +504,109 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   [ "$(asks | wc -l)" = 2 ]
   # The sandbox path has a space: grep the directory, never an unquoted list of files.
   grep -rlq "na has no board row to run again" "$HOME/.agent/asks"
+}
+
+# 2026-12-07..18: validate-land-train-3788 and three more, and a port phase, waited for good on items that closed failed.
+# Their chains had no rows, so the ask recommended keep ("they start only if X is queued again"), the judge answered
+# keep in 13 s, and nobody queued X again (ar-10081). Retry, which queues X again itself, replaces keep, and a validate
+# chain on a failed item closes with no ask.
+@test "a rowless chain after a failed item asks retry or drop, a retry queues it again, and a legacy keep asks again (ar-10081)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug ra "a"
+  legacy rb "after: ra" --project game --from shepherd "b"
+  "$AQ" set ra row=game:gm-1
+  "$AQ" move ra running >/dev/null
+  "$AQ" move ra done --status failed >/dev/null
+  a="$(asks)"; id="$(basename "$a" .md)"
+  grep -q "^recommend: retry" "$a"
+  grep -qx "options: retry|drop" "$a"
+  run grep -c "keep" "$a"
+  assert_output 0
+  [ "$(field "$(item queued rb)" dead_ask)" = "$id" ]
+  env -u AGENT_CALLER_FAKE "$SANDBOX/bin/agent-ask" answer "$id" retry >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" settle-after ra "$id"
+  assert_success
+  assert_output --partial "ra: done -> queued"
+  f="$(item queued ra)"
+  [ -n "$f" ]
+  [ "$(field "$f" settle_retry)" = "$id" ]
+  [ -z "$(field "$f" started)" ]
+  [ -n "$(field "$f" first_started)" ]
+  [ -z "$(field "$f" status)" ]
+  assert_called "ptask game --owner agent start gm-1"
+  [ "$(field "$(item queued rb)" after)" = ra ]
+  [ -z "$(field "$(item queued rb)" dead_ask)" ]
+  # It failed again after the retry: the next ask recommends drop and says so.
+  "$AQ" move ra done --status failed >/dev/null
+  a2="$(grep -rl "failed again after the retry ask $id" "$HOME/.agent/asks" | head -n1)"
+  [ -n "$a2" ]
+  grep -q "^recommend: drop" "$a2"
+  [ "$(field "$(item queued rb)" dead_ask)" = "$(basename "$a2" .md)" ]
+  # NEGATIVE CONTROL: a row with no tries left gets drop recommended, retry still offered.
+  settle_fd 0
+  "$AQ" add --project game --from shepherd --slug za "a"
+  legacy zb "after: za" --project game --from shepherd "b"
+  "$AQ" set za row=game:gm-5
+  "$AQ" move za done --status failed >/dev/null
+  z="$(grep -rl "za (a) closed failed" "$HOME/.agent/asks" | head -n1)"
+  grep -q "^recommend: drop" "$z"
+  grep -qx "options: retry|drop" "$z"
+  # An ask filed before ar-10081 and answered keep leaves the waits and takes the stamp off, so the next settle asks again.
+  "$AQ" add --project game --from shepherd --slug ka "a"
+  "$AQ" add --project game --from shepherd --slug ko "other"
+  legacy kb "after: ka ko" --project game --from shepherd "b"
+  "$AQ" move ka done --status failed >/dev/null
+  k="$(grep -rl "ka failed" "$HOME/.agent/asks" | head -n1)"; kid="$(basename "$k" .md)"
+  sed -i 's/^status: .*/status: answered/; s/^answer: .*/answer: keep/' "$k"
+  grep -q "^answer: keep" "$k" || printf 'answer: keep\n' >> "$k"
+  run "$AQ" settle-after ka "$kid"
+  assert_success
+  [ "$(field "$(item queued kb)" after)" = "ka ko" ]
+  [ -z "$(field "$(item queued kb)" dead_ask)" ]
+  n="$(asks | wc -l)"
+  run "$AQ" settle-after ka
+  assert_success
+  [ "$(asks | wc -l)" = $((n + 1)) ]
+  [ -n "$(field "$(item queued kb)" dead_ask)" ]
+  # NEGATIVE CONTROL: an answer that picks no option leaves the item waiting.
+  "$AQ" add --project game --from shepherd --slug xa "a"
+  legacy xb "after: xa" --project game --from shepherd "b"
+  "$AQ" move xa done --status failed >/dev/null
+  x="$(grep -rl "xa failed" "$HOME/.agent/asks" | head -n1)"; xid="$(basename "$x" .md)"
+  sed -i 's/^status: .*/status: answered/; s/^answer: .*/answer: maybe/' "$x"
+  grep -q "^answer: maybe" "$x" || printf 'answer: maybe\n' >> "$x"
+  run "$AQ" settle-after xa "$xid"
+  [ "$(field "$(item queued xb)" after)" = xa ]
+}
+
+@test "a validate chain after a failed item closes with no ask: nothing is left to review (ar-10081)" {
+  settle_fd 2
+  "$AQ" add --project game --from shepherd --slug va "a"
+  legacy vb "after: va
+tags: validate" --project game --from shepherd "validate a"
+  run "$AQ" move va done --status failed
+  assert_success
+  [ -z "$(asks)" ]
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-vb.md 2>/dev/null)" ]
+  [ -n "$(done_item vb)" ]
+  grep -q "nothing left to validate" "$(done_item vb)"
+  # A failed item that left an open PR closes its validate chain too: a later landing files its own (land-train-3788).
+  "$AQ" add --project game --from shepherd --slug pa "a"
+  legacy pb "after: pa
+tags: validate" --project game --from shepherd "validate a"
+  "$AQ" set pa pr=o/game#8
+  "$AQ" move pa done --status failed >/dev/null
+  [ -z "$(asks)" ]
+  [ "$(field "$(done_item pb)" status)" = cancelled ]
+  # NEGATIVE CONTROL: a chain with one item that is no validate item still asks.
+  "$AQ" add --project game --from shepherd --slug wa "a"
+  legacy wb "after: wa
+tags: validate" --project game --from shepherd "validate a"
+  legacy wc "after: wb" --project game --from shepherd "c"
+  "$AQ" move wa done --status failed >/dev/null
+  [ "$(asks | wc -l)" = 1 ]
+  [ -n "$(item queued wb)" ]
 }
 
 @test "the reap guard settles an item already in a dead hold in one pass, and a second pass changes nothing (ar-6144)" {
