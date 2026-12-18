@@ -367,9 +367,17 @@ fn check_main(args: &[String]) -> ExitCode {
     ExitCode::from(!problems.is_empty() as u8)
 }
 
-/// `hub-cases red-main`: the tests red on a repo's base branch that the given changed files do not
-/// fix, one a line; exit 1 when there is one, 2 on a bad argument or an unreadable ledger.
-fn red_main_main(args: &[String]) -> ExitCode {
+/// The flags of `hub-cases red-main`.
+struct RedMainArgs {
+    repo: String,
+    base: String,
+    hours: i64,
+    files: Option<String>,
+    head: String,
+}
+
+/// Parses `hub-cases red-main`'s flags; Err is the message to print before USAGE.
+fn red_main_args(args: &[String]) -> Result<RedMainArgs, String> {
     let (mut repo, mut base, mut hours, mut files, mut head) = (
         None,
         "main".to_string(),
@@ -379,57 +387,66 @@ fn red_main_main(args: &[String]) -> ExitCode {
     );
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        let Some(v) = it.next() else {
-            eprintln!("hub-cases: {a} needs a value\n{USAGE}");
-            return ExitCode::from(2);
-        };
+        let v = it.next().ok_or(format!("{a} needs a value"))?;
         match a.as_str() {
             "--repo" => repo = Some(v.clone()),
             "--base" => base = v.clone(),
-            "--hours" => match v.parse() {
-                Ok(h) => hours = h,
-                Err(e) => {
-                    eprintln!("hub-cases: --hours: {e}");
-                    return ExitCode::from(2);
-                }
-            },
+            "--hours" => hours = v.parse().map_err(|e| format!("--hours: {e}"))?,
             "--files" => files = Some(v.clone()),
             "--head" => head = v.clone(),
-            _ => {
-                eprintln!("hub-cases: unknown argument {a}\n{USAGE}");
-                return ExitCode::from(2);
-            }
+            _ => return Err(format!("unknown argument {a}")),
         }
     }
-    let Some(repo) = repo else {
-        eprintln!("hub-cases: red-main needs --repo\n{USAGE}");
-        return ExitCode::from(2);
+    let repo = repo.ok_or("red-main needs --repo")?;
+    Ok(RedMainArgs {
+        repo,
+        base,
+        hours,
+        files,
+        head,
+    })
+}
+
+/// The changed paths `--files` names, one a line: a file, `-` for stdin, or none.
+fn changed_files(files: Option<&str>) -> std::io::Result<std::collections::BTreeSet<String>> {
+    let text = match files {
+        None => String::new(),
+        Some("-") => std::io::read_to_string(std::io::stdin())?,
+        Some(f) => std::fs::read_to_string(f)?,
     };
-    let changed = match files.as_deref() {
-        None => Ok(String::new()),
-        Some("-") => std::io::read_to_string(std::io::stdin()),
-        Some(f) => std::fs::read_to_string(f),
+    Ok(text
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
+/// `hub-cases red-main`: the tests red on a repo's base branch that the given changed files do not
+/// fix, one a line; exit 1 when there is one, 2 on a bad argument or an unreadable ledger.
+fn red_main_main(args: &[String]) -> ExitCode {
+    let a = match red_main_args(args) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("hub-cases: {e}\n{USAGE}");
+            return ExitCode::from(2);
+        }
     };
-    let changed: std::collections::BTreeSet<String> = match changed {
-        Ok(t) => t
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(str::to_string)
-            .collect(),
+    let changed = match changed_files(a.files.as_deref()) {
+        Ok(c) => c,
         Err(e) => {
             eprintln!("hub-cases: --files: {e}");
             return ExitCode::from(2);
         }
     };
-    let rows = match red_main::recent_rows(&cases::root(), &repo, hours) {
+    let rows = match red_main::recent_rows(&cases::root(), &a.repo, a.hours) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("hub-cases: {e}");
             return ExitCode::from(2);
         }
     };
-    let since = hub_core::jobs::now() - hours * 3600;
-    let held = red_main::held(&rows, &base, since, &changed, &head);
+    let since = hub_core::jobs::now() - a.hours * 3600;
+    let held = red_main::held(&rows, &a.base, since, &changed, &a.head);
     for red in &held {
         println!("{}", red.line());
     }

@@ -411,54 +411,18 @@ mod tests {
             kpi(6060, BASE, 100, "fleet_bench_kpi.bats", "failed"),
             kpi(5930, BASE, 200, "fleet_bench_kpi.bats", "failed"),
         ];
-        let with = |extra: Row| [red.clone(), vec![extra]].concat();
+        // the reds still held with one pull_request run on BRANCH at T, asked for HEAD
+        let n = |branch: &str, t: i64, result: &str, head: &str| {
+            let rows = [red.clone(), vec![pr_run(branch, t, result)]].concat();
+            held(&rows, "main", 0, &none, head).len()
+        };
         // the fix lives in a file no name matches; its own run on the red main passed the test
-        assert!(held(
-            &with(pr_run("agent-3-fix", 150, "passed")),
-            "main",
-            0,
-            &none,
-            "agent-3-fix"
-        )
-        .is_empty());
+        assert_eq!(n("agent-3-fix", 150, "passed", "agent-3-fix"), 0);
         // controls: a pass before the red began, another branch's pass, a failed run, no head
-        assert_eq!(
-            held(
-                &with(pr_run("agent-3-fix", 50, "passed")),
-                "main",
-                0,
-                &none,
-                "agent-3-fix"
-            )
-            .len(),
-            1
-        );
-        assert_eq!(
-            held(
-                &with(pr_run("agent-9-x", 150, "passed")),
-                "main",
-                0,
-                &none,
-                "agent-3-fix"
-            )
-            .len(),
-            1
-        );
-        assert_eq!(
-            held(
-                &with(pr_run("agent-3-fix", 150, "failed")),
-                "main",
-                0,
-                &none,
-                "agent-3-fix"
-            )
-            .len(),
-            1
-        );
-        assert_eq!(
-            held(&with(pr_run("", 150, "passed")), "main", 0, &none, "").len(),
-            1
-        );
+        assert_eq!(n("agent-3-fix", 50, "passed", "agent-3-fix"), 1);
+        assert_eq!(n("agent-9-x", 150, "passed", "agent-3-fix"), 1);
+        assert_eq!(n("agent-3-fix", 150, "failed", "agent-3-fix"), 1);
+        assert_eq!(n("", 150, "passed", ""), 1);
         assert!(!fixes(&reds(&red, "main", 0)[0], fix));
     }
 
