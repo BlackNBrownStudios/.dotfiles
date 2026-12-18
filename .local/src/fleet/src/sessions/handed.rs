@@ -8,21 +8,16 @@ use super::fills::board_feed;
 use super::git;
 use super::landing::{self, Ask, Keep};
 use super::pass::Pass;
-use crate::ere::Ere;
+use crate::ere::{digits, Ere};
 use crate::json::{self, Value};
 use agent_core::forge::remote;
 use std::collections::BTreeSet;
 use std::process::{Command, Stdio};
 
-/// Whether `s` is a non-empty run of ASCII digits, as a bash `[[ $s =~ ^[0-9]+$ ]]` reads it.
-pub(super) fn digits(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
-}
-
-/// A row field as jq's `. // ""` reads it, joined by newlines when it is an array.
-fn joined(v: &Value) -> String {
+/// A row field as jq's `. // ""` reads it, joined by `sep` when it is an array.
+pub(super) fn joined(v: &Value, sep: &str) -> String {
     match v {
-        Value::Arr(a) => a.iter().map(Value::text).collect::<Vec<_>>().join("\n"),
+        Value::Arr(a) => a.iter().map(Value::text).collect::<Vec<_>>().join(sep),
         v if v.truthy() => v.text(),
         _ => String::new(),
     }
@@ -62,7 +57,11 @@ pub fn gated_row_owner(
             && tags.iter().map(|t| tag(&t)).any(|t| gated.is_match(&t))
             && !tags.iter().map(|t| tag(&t)).any(|t| t == own_gate)
     })?;
-    let text = format!("{}\n{}", joined(r.at("text")), joined(r.at("details")));
+    let text = format!(
+        "{}\n{}",
+        joined(r.at("text"), "\n"),
+        joined(r.at("details"), "\n")
+    );
     names
         .is_match(&text.to_lowercase())
         .then(|| format!("row:{id}"))

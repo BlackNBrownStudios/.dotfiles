@@ -202,7 +202,8 @@ real_epic_board() {
   # A plan's phases are the queue's from any caller (agent-queue pull_ok): they need no board row (ar-3628 P3).
   unset AGENT_CALLER_FAKE
   stub agent-ask 'echo other-session'
-  approved_plan orphan gone-session
+  # phase three names two, so it waits on it; an unmarked line would wait on nothing (ar-10422)
+  approved_plan orphan gone-session '- [x] one\n- [ ] two\n- [ ] three (after 2; needs two)'
   run reconcile_plans
   assert_success
   assert_equal "$(agent-queue list --json --state queued | jq -r '.slug + " " + (.after // "")' | paste -sd,)" 'orphan-p2 ,orphan-p3 orphan-p2'

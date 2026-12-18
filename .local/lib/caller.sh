@@ -47,10 +47,8 @@ caller_in_session() { caller_load; [ "$CALLER_CLAUDE" = true ] || [ -n "$CALLER_
 # caller_human_session -> the caller is the human, in an interactive Claude session (not a terminal).
 caller_human_session() { caller_load; [ "$CALLER_KIND" = human ] && [ "$CALLER_CLAUDE" = true ] && [ "$CALLER_HEADLESS" != true ]; }
 
-# caller_item / caller_session / caller_tool -> the field, on stdout, empty when there is none.
+# caller_item -> the item, on stdout, empty when there is none.
 caller_item() { caller_load; printf '%s' "$CALLER_ITEM"; }
-caller_session() { caller_load; printf '%s' "$CALLER_SESSION"; }
-caller_tool() { caller_load; printf '%s' "$CALLER_TOOL"; }
 
 # caller_land -> agent-land's own add (kind land), or the human running agent-land by hand (kind human, tool agent-land:
 # the derivation never turns a human into a tool's kind).

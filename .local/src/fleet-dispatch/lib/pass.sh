@@ -534,7 +534,7 @@ kick_start() {
   fi
   # The wake file as this queue read finds it: round_wait serves only a wake after it (ar-8458).
   local queue_seen; queue_seen=$(dispatch_wake_mtime "$DIR")
-  local items; items=$(next_items --points); pass_mark queue
+  local items; items=$(next_items --points) || { settle FAILED "kick: the queue's runnable items could not be read"; return 1; }; pass_mark queue
   [ -n "$items" ] || { settle NOOP "kick: nothing queued to start"; return 0; }
   SETTLED=''; run_queue "$items" "$room"; local rc=$?
   pass_mark "starts (${STARTED:-0})"
@@ -786,7 +786,7 @@ cmd_run() {
   [ "$room" -gt 0 ] || return 0
   local let_go; let_go=$(share_let_go "$only" "$FILLED") || return 0
   # Past the gates already: what fill promoted starts now, through the same start as any item.
-  items=$(next_items --points)
+  items=$(next_items --points) || { settle FAILED "the queue's runnable items could not be read"; return 1; }
   [ -n "$items" ] || { settle_board NOOP "no row qualifies this pass${FILL_HELD:+; the fill held: $FILL_HELD}${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; }
   wake_loop=1; SHARE_LET_GO=$let_go start_items "$(pass_order "$items")" "$room"   # the one unfiltered start the project share cap may let go in
 }

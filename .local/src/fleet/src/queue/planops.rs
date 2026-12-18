@@ -11,21 +11,12 @@ use super::plan::{self, Group};
 use crate::call::{emit, Call};
 use crate::json::{self, Value};
 
-pub(crate) const OPS: [(&str, &[&str]); 6] = [
+pub(crate) const OPS: [(&str, &[&str]); 4] = [
     ("plan-groups", &[]),
     ("plan-item-rows", &["--prefix", "--plan"]),
     ("plan-keys", &["--phases"]),
-    ("plan-resolve", &["--keys"]),
-    ("plan-labelled", &[]),
     ("plan-open", &["--phases", "--keys"]),
 ];
-
-pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    if let Err(e) = c.owned(&OPS)? {
-        return Some(Err(e));
-    }
-    Some(run(c))
-}
 
 /// The JSON of a flag, null when it is empty.
 fn json_flag(c: &Call, name: &str) -> Result<Value, String> {
@@ -46,7 +37,7 @@ fn answer(out: Option<String>) -> i32 {
     }
 }
 
-fn run(c: &Call) -> Result<i32, String> {
+pub(crate) fn run(c: &Call) -> Result<i32, String> {
     let input = super::addops::stdin_text(&c.op)?;
     if c.op == "plan-item-rows" {
         let groups =
@@ -71,8 +62,6 @@ fn run(c: &Call) -> Result<i32, String> {
             plan::keys_of(&list, v(c, "--phases"))
                 .map(|ks| Value::Arr(ks.into_iter().map(Value::Str).collect()).to_json()),
         ),
-        "plan-resolve" => answer(plan::resolve(&list, &json_flag(c, "--keys")?)),
-        "plan-labelled" => answer(Some(plan::labelled(&list))),
         "plan-open" => answer(plan::open_of(
             &list,
             v(c, "--phases"),

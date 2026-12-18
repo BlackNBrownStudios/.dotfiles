@@ -92,41 +92,25 @@ plan_open() {
   esac
 }
 
-# plan_phase_key <plan file> -> its checklist's phase names, one line each, without the PR numbers a
-# landed tick appends (` (#2651)`, ` (o/r#5, #6)`), so a copy and the plan it was copied from have one
-# key however far each is ticked; nothing for a plan with fewer than two phases, too little to tell
-# two plans apart.
-# Twin: .local/src/fleet/src/plans.rs reads the same phase key for fleet-sessions; change both together.
-plan_phase_key() {
-  [ -f "$1" ] || return 0
-  awk -v mode=list -v sup=0 "$_PLAN_PHASES_AWK" "$1" | cut -f2- \
-    | sed -E 's/([[:space:]]*\([^()]*#[0-9]+[^()]*\))+[[:space:]]*$//' | awk '{ k[NR] = $0 } END { if (NR >= 2) for (i = 1; i <= NR; i++) print k[i] }'
-}
-
 # A jq def: does this queue item (agent-queue list --json) carry phases of plan $p? By file name,
 # since a plan is read from ~/.claude*/plans/ and its cache in ~/.agent/plans/<project>/: its
 # `plan:` field (agent-queue add --plan), or a task that names the plan's file (queued by hand). A canary
 # replays a landed phase's task word for word and owns no phase, so its task never names the plan
 # (a canary is filed with no `plan:` field, so that branch needs no guard).
-# names_plan and holds_plan have a Rust copy in .local/src/fleet/src/queue/owners.rs (Item::names_plan, holds_phase) until
-# P7 and P47 of plesa-wlak-me-through-expressive-hamster port these readers: change both together.
+# names_plan has a Rust copy in .local/src/fleet/src/queue/owners.rs (Item::names_plan) until P7 and P47 of
+# plesa-wlak-me-through-expressive-hamster port these readers: change both together. Whether an item holds a
+# plan's phases (fleet-sessions' read) lives only there (Item::holds_plan, holds_any_plan).
 # plan_names and names_base split names_plan in two, so a caller that tests many plans against many items makes
 # each item's keys once (epics_json's join, ar-8853).
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
 PLAN_ITEMS_JQ='def replay: (.from // "") == "canary";
   def plan_names: {b: ((.plan // "") | split("/") | last), t: (if replay then "" else (.task // "") end)};
   def names_base($b): .b == $b or (.t | contains("/" + $b));
-  def names_plan($p): plan_names | names_base($p | split("/") | last);
-  def holds_plan($p): ($p | split("/") | last) as $b
-  | (((.plan // "") | split("/") | last) == $b)
-    or ((replay | not) and ([(.task // "") | match("(?i)\\bphases? [^\\s:,]+(?: and [^\\s:,]+)* of (the plan )?([~/][^\\n]*)"; "g").captures[1].string
-         | (index("/" + $b)) as $i | select($i != null and (.[:$i] | test("[:;] |\\.md ") | not))] | length > 0));
-  def holds_any_plan: ((.plan // "") != "")
-    or ((replay | not) and ((.task // "") | test("(?i)\\bphases? [^\\s:,]+(?: and [^\\s:,]+)* of (the plan )?[~/]")));'
+  def names_plan($p): plan_names | names_base($p | split("/") | last);'
 # A jq def, the one rule for who owns a started board row, read by fleet-dispatch's orphan pass and fleet-bench's
 # board_orphan_started so the two agree (ar-6517): an item of $items (active items plus plan_gated_rows) of its owner
 # names it as its `row` or the board:<project>:<id> it came from, or in its `takes` (either owner); or it is a plan
-# row (row_plan, the jq form of plan_row_plan) whose plan an item names, closed by agent-land with the last phase.
+# row (row_plan, the jq form of plan_row_plan; fleet-sessions' copy is row_plan in src/sessions/plan_items.rs) whose plan an item names, closed by agent-land with the last phase.
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
 ROW_OWNED_JQ="$PLAN_ITEMS_JQ"'def row_plan: (.details // []) | if type == "array" then join(" ") else tostring end
   | capture("Run the open phases of the approved plan (?<p>/.+?[.]md) in order") | .p;
@@ -134,15 +118,6 @@ ROW_OWNED_JQ="$PLAN_ITEMS_JQ"'def row_plan: (.details // []) | if type == "array
   | any($items[]; ((.owner // "agent") == $l and ((.row // ((.from // "") | select(startswith("board:")) | ltrimstr("board:"))) // "") == $k)
       or any(.takes // "" | if type == "array" then .[] else tostring | split(" ")[] end; . == $k)
       or ($p != null and names_plan($p)));'
-# holds_plan (above): does the item hold phases of plan $p for a session reading its own plan's open
-# phases? Its `plan:` field, or a task whose "Phase N of <plan path>" names a phase of this plan. A task
-# that only cites the path (a bug report quoting it, "Execute <plan>", "start from the running plan"), or
-# mentions a phase elsewhere in its text, holds none: 2026-11-05 hub/dotfiles:5 read DONE with P7a and
-# P7c open because such an item cited its plan (ar-288). The plural ("Phases 2 and 3 of
-# the plan ...") is a phase promoted from its row, add_plan's brief under the row title (owners.rs holds_phase).
-# holds_any_plan: true of every item holds_plan is true of for some plan (its test without the file name), so
-# fleet-sessions keeps only those once a pass and runs holds_plan per row on them alone (ar-8333). A prefilter
-# with no Rust copy: widen it with holds_plan.
 
 # A jq def, the one test of an urgent or high chain successor: a queue item with an `after:` key that is a plan
 # phase (a `plan:` line or a phase brief, agent-queue's PHASE_BRIEF_RE) or a `validate` item. It is the next step of work already started, and chain-lag times its handoff
@@ -165,6 +140,7 @@ BOARD_GATED_JQ='def gated: any(.tags[]?; test("'"$BOARD_GATED_RE"'"));'
 # queue-item-shaped JSON line ({slug: the row id, task: its brief}) for PLAN_ITEMS_JQ: agent-queue add --plan
 # files a phase whose wait is not met on its row, its brief naming the plan, so the row holds that phase as
 # a queued item did. Nothing when the board cannot be read. Why: a phase that waits on a row id is a row, not an item (ar-3121).
+# fleet-sessions reads the same rows in Rust (gated_rows in .local/src/fleet/src/sessions/plan_items.rs): change both together.
 # [<board json>]: a `notes board --json` feed the caller already read, instead of reading it again.
 plan_gated_rows() {
   { if [ $# -gt 0 ]; then printf '%s\n' "$1"; else notes board --json 2>/dev/null; fi; } | jq -c "$BOARD_GATED_JQ"'.rows[]? | select(.state == "open")
@@ -172,21 +148,12 @@ plan_gated_rows() {
     | {slug: .id, task: ((.details // []) | if type == "array" then join("\n") else tostring end)}' 2>/dev/null || true
 }
 
-# plan_whole_rows [<board json>] -> each open board row agent-queue add --plan filed for a whole plan (its brief
-# is the plan_row_task sentence), one {slug: the row id, plan: the path} line for PLAN_ITEMS_JQ: dispatch
-# promotes the row into the plan's chain, so until then the row holds every open phase of that plan, as
-# the chain's items will. A session that queued its plan from a dispatched run (one-shot step 1a) read
-# WORKING while its row waited (ar-5445). Nothing when the board cannot be read.
-plan_whole_rows() {
-  { if [ $# -gt 0 ]; then printf '%s\n' "$1"; else notes board --json 2>/dev/null; fi; } | jq -c "$ROW_OWNED_JQ"'.rows[]? | select(.state == "open")
-    | {slug: .id, plan: first(row_plan)}' 2>/dev/null || true
-}
-
 # plan_pointer <plan file> -> "<canonical plan path> TAB <N>" when the file is a pointer stub, whose
 # opening lines say `Phase N of <path>.md` (a phase plan agent-queue wrote into ~/.claude*/plans/),
 # and that plan exists; else nothing. The queue items name the canonical plan, not the stub, and
 # hold its phase numbers, so a stub's open phase is the canonical's phase N. 2026-11-14: three
 # sessions with a stub read LANDED, next phase, while their phases were queue items.
+# fleet-sessions reads stubs in Rust (pointer in .local/src/fleet/src/plans.rs): change both together.
 plan_pointer() {
   [ -f "$1" ] || return 0
   local path n
@@ -853,9 +820,6 @@ plan_row_plan() {
   local re='(^|[[:space:]])Run the open phases of the approved plan (/.+\.md) in order, one PR each'
   [[ "$1" =~ $re ]] && printf '%s\n' "${BASH_REMATCH[2]}"
 }
-
-# brief_epic <brief file> -> the `<code>-<N>` of the brief's `Epic:` head line, or nothing.
-brief_epic() { _epic_line Epic "$1"; }
 
 # _epic_line <key> [<file>]: the one parse of an epic id after `<key>:`, outside code fences, so an
 # example in a fence is no epic. Reads stdin with no file: plan-standard.sh holds the plan as text.

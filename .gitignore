@@ -265,7 +265,6 @@ test_notifications.sh
 .config/rulesync-global/
 .config/opencode/
 .config/shared-hooks/project-map.json
-.config/shared-hooks/knowledge-bases.json
 .config/firefox/bookmarks/
 .config/firefox/simpletabgroups/
 .config/firefox/policies.vdi.json
