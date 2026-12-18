@@ -1213,7 +1213,7 @@ reap_jobs() {
       job_close "$slug" failed "runner $name left no run record $DISPATCH_REAP_GRACE s after the start: its start was skipped (a runners hold) or the unit failed; agentctl status $name" running "$name" &&
         job_fail_session "$it" "$name" "$t" "with no run record"
     fi
-  done < <(agent-queue list --json --state active 2>/dev/null | jq -c 'select(.state == "running" and .mode == "job")')
+  done < <(active_items | jq -c 'select(.state == "running" and .mode == "job")')
   return 0
 }
 
@@ -1274,7 +1274,7 @@ row_restart() {
   [ -n "$id" ] || return 1
   it=$(agent-queue show "$id" --json 2>/dev/null) || return 1
   st=$(jq -r '.state + (if (.status // "") != "" then " " + .status else "" end)' <<<"$it")
-  active=$(agent-queue list --json --state active 2>/dev/null) ||
+  active=$(active_items) ||
     { echo "row $id is started and its queue item $id is $st, but the queue could not be read to see what works the row"; return 1; }
   live=$(jq -r --arg r "$1:$id" --arg s "$id" 'select(.row == $r and .slug != $s) | .slug' <<<"$active" | paste -sd' ')
   [ -z "$live" ] || { echo "row $id is started, its queue item $id is $st, and queue item $live works it: fleet-dispatch start --item $live"; return 1; }

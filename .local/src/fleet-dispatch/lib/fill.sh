@@ -230,7 +230,7 @@ item_tag_depth() { runnable 2>/dev/null | jq -c --arg t " $1 " 'select((" " + (.
 # the mix is off or either read fails.
 project_gaps() {
   local mix active
-  mix=$(agent-queue mix --json 2>/dev/null) && active=$(agent-queue list --json --state active 2>/dev/null) || return 0
+  mix=$(agent-queue mix --json 2>/dev/null) && active=$(active_items) || return 0
   jq -rs --slurpfile m <(printf '%s\n' "$mix") 'if $m[0].on != true then empty else . as $it
     | $m[0].classes[] | select(.min_live > 0 and ((.projects // []) | length) > 0) | .projects as $ps
     | ([$it[] | select((.project // "") as $p | any($ps[]; . == $p)) | select((.mode // "") != "job")
@@ -332,7 +332,7 @@ take_epic() {
   plans=$(epic_plans | jq -r --arg e "$id" 'select(.epic == $e and any(.phases[]; .state == "open")) | .file')
   if [ -n "$plans" ]; then
     # In flight: an active item names the plan, or a phase it filed waits on its board row (plan_gated_rows).
-    orphans=$(plans_orphaned) && active=$(agent-queue list --json --state active 2>/dev/null) ||
+    orphans=$(plans_orphaned) && active=$(active_items) ||
       { say "skip $project: epic $id: the plan ledger, sessions or queue cannot be read, so its plans' chains cannot be"; return 1; }
     items=$({ printf '%s\n' "$active"; plan_gated_rows "$board" 2>/dev/null; } | jq -sc .)
     while IFS= read -r f; do
