@@ -78,7 +78,7 @@ BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # all builds of one pass; agen
 BUILD_JOBS="${DOTFILES_AUTOPULL_BUILD_JOBS:-}"
 # What one parallel job of a build holds at its peak, which caps the jobs by the build's memory budget
 # (build_mem_mb). measured: agent-web's rustc held 2.8 GB RSS at the 2026-12-17 21:15 OOM on ctl-hel1 (hc-2246).
-BUILD_JOB_MB="${DOTFILES_AUTOPULL_BUILD_JOB_MB:-2800}"
+BUILD_JOB_MB="${DOTFILES_AUTOPULL_BUILD_JOB_MB:-2800}" # mechanism: a measured peak of agent-web's rustc, not an operator choice
 # One deadline for every build of a pass, the pre-merge one included, fixed when the pass takes the lock (pass_start).
 BUILD_DEADLINE=''
 CHECK_SECS="${DOTFILES_AUTOPULL_CHECK_SECS:-600}" # mechanism: a guard on a hung deploy check
