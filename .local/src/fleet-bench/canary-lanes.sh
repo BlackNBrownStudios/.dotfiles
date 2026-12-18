@@ -23,7 +23,8 @@ canary_source_why() {
 # canary_retire -- cancel the queued canary items of an earlier week than canary_week: a week's set
 # replays the same tasks, so a leftover only spends a slot on last week's lane beside this week's
 # (22 week-46 codex items still queued on 2026-11-17). A running one is left to finish. canary_queue_top_up runs it
-# first. Returns 1 when one could not be cancelled.
+# first. Returns 1 when one could not be cancelled. An item with a context: (canary ablate's task x condition x rep cells) is never
+# retired: a cell holds across weeks (canary_ablate_queue), so cancelling it would only drop a run the ablation still needs (ar-10161).
 canary_retire() {
   local week items slug out rc=0 n=0
   week=$(canary_week)
@@ -32,7 +33,7 @@ canary_retire() {
     [ -n "$slug" ] || continue
     if out=$($BENCH_CANARY_QUEUE_CMD cancel "$slug" --why "canary: superseded by the $week set" 2>&1); then n=$((n + 1))
     else say "canary: could not cancel $slug: ${out##*$'\n'}"; rc=1; fi
-  done < <(jq -r --arg w "$week" 'select(.from == "canary")
+  done < <(jq -r --arg w "$week" 'select(.from == "canary" and ((.context // "") == ""))
     | ((.title // "") | capture("^check\\(canary\\): [^ ]+ (?<w>[0-9]{4}w[0-9]{2})( |$)").w) as $iw
     | select($iw < $w) | .slug' <<<"$items" 2>/dev/null)
   [ "$n" = 0 ] || say "canary: retired $n queued item(s) of an earlier week than $week"

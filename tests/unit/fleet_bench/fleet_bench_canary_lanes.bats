@@ -808,7 +808,7 @@ echo "$2: room"; exit 0
   echo '{"tasks":["greet"],"reps":2,"min_gain_pts":10}' > "$BENCH_CANARY_ABLATION"
   run "$SUBJECT_TRIAGE" canary ablate --dry-run
   assert_success
-  assert_output --partial 'would queue 6 runs: greet x full domain minimal x 2'
+  assert_output --partial 'would queue 6 runs: greet full r1, greet domain r1, greet minimal r1, greet full r2, greet domain r2, greet minimal r2'
   assert_equal "$(ls "$CQ" | grep -c '^canary-')" 0
   run "$SUBJECT_TRIAGE" canary ablate
   assert_success
@@ -826,6 +826,39 @@ echo "$2: room"; exit 0
   run "$SUBJECT_TRIAGE" canary ablate
   assert_failure 2
   assert_output --partial 'needs tasks (ids) and reps'
+}
+
+@test "canary ablate: a queued cell survives the week rollover and a later week queues only still-missing cells" {
+  canary_fixture
+  week=$(date -d "@$T0" +%Gw%V)
+  later=$(date -d "@$((T0 + 7 * 86400))" +%Gw%V)
+  export BENCH_CANARY_ABLATION="$SANDBOX/ablation.json"
+  echo '{"tasks":["greet"],"reps":1,"min_gain_pts":10}' > "$BENCH_CANARY_ABLATION"
+  # Queue the ablation in week W: one cell per condition.
+  BENCH_NOW=$T0 run "$SUBJECT_TRIAGE" canary ablate
+  assert_success
+  assert_output "fleet-bench: canary ablate: 3 queued for $week (the rest already queued)"
+  assert_equal "$(ls "$CQ" | grep -c '^canary-')" 3
+  # Roll canary_week on: a top-up retires earlier weeks, but the context cells are not retired,
+  # so the earlier items stay queued (the top-up may add a baseline item of its own). The stub
+  # keeps no from:, which the real queue stamps and canary_retire selects on.
+  for f in "$CQ"/canary-greet-$week-*.json; do jq '.from = "canary"' "$f" > "$f.t" && mv "$f.t" "$f"; done
+  BENCH_NOW=$((T0 + 7 * 86400)) run "$SUBJECT_TRIAGE" canary queue --max 1
+  assert_success
+  refute_output --partial 'retired'
+  run jq -r '.title' "$CQ"/canary-greet-$week-*.json
+  assert_line "check(canary): greet $week claude#full"
+  assert_line "check(canary): greet $week claude#domain"
+  assert_line "check(canary): greet $week claude#minimal"
+  # Re-queue in the later week: every cell already has a run, so 0 new ablation items.
+  BENCH_NOW=$((T0 + 7 * 86400)) run "$SUBJECT_TRIAGE" canary ablate
+  assert_success
+  assert_output "fleet-bench: canary ablate: 0 queued for $later (the rest already queued)"
+  [ -z "$(ls "$CQ"/canary-greet-$later-claude-*.json 2>/dev/null)" ] || fail "a later-week ablation cell was queued"
+  # --dry-run names the cells it would queue (none now), not a flat count.
+  BENCH_NOW=$((T0 + 7 * 86400)) run "$SUBJECT_TRIAGE" canary ablate --dry-run
+  assert_success
+  assert_output --partial 'would queue 0 runs:'
 }
 
 # ablate_rows <condition> <passes> <runs> <epoch0>: score rows of the task greet under a context condition
