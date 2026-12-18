@@ -101,7 +101,7 @@ pub fn ask_holds(args: &[String]) -> i32 {
     };
     let lines = locked(&s, || {
         let mut out = Vec::new();
-        for state in ["review", "running", "queued"] {
+        for state in store::ACTIVE.iter().rev() {
             for f in store::items_in(&s.dir.join(state)) {
                 let slug = head(&f, "slug");
                 if !slug.is_empty() {
