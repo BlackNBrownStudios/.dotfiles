@@ -21,7 +21,9 @@ setup() {
   blob="$(git -C "$REPO_ROOT" show "HEAD:$mv" | sed '/^phase_close_check() {$/a\  :' | git -C "$REPO_ROOT" hash-object -w --stdin)"
   GIT_INDEX_FILE="$BATS_TEST_TMPDIR/index" git -C "$REPO_ROOT" read-tree HEAD
   GIT_INDEX_FILE="$BATS_TEST_TMPDIR/index" git -C "$REPO_ROOT" update-index --cacheinfo "100644,$blob,$mv"
-  tree="$(GIT_INDEX_FILE="$BATS_TEST_TMPDIR/index" git -C "$REPO_ROOT" write-tree)"
+  # --missing-ok: CI's partial clone leaves out the binary blobs (tests.yml's sparse-checkout), and write-tree
+  # would fetch them from a remote the test has no network for.
+  tree="$(GIT_INDEX_FILE="$BATS_TEST_TMPDIR/index" git -C "$REPO_ROOT" write-tree --missing-ok)"
   TEST_PICK_BASE="$(git -C "$REPO_ROOT" -c user.name=t -c user.email=t@t commit-tree -p HEAD -m base "$tree")"
   run _test_pick_touched "$mv"
   assert_success
