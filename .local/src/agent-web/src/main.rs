@@ -757,13 +757,23 @@ async fn send(Json(b): Json<SendBody>) -> ApiResult<StatusCode> {
 }
 
 /// One ask write, run in this process off the async threads (`boards::ask_answer`, `ask_park`): a
-/// verb that did not take is the tool behind this server's failure (502), in the words it said.
+/// verb that did not take is the tool behind this server's failure (502), in the words it said,
+/// and one still running at `RUN_MAX` (a `set:` option's settings command that hangs) is a timeout
+/// (504), left to finish as `System` leaves a command, since a write stopped halfway is half a
+/// change.
 async fn ask_write(
     write: impl FnOnce() -> Result<String, String> + Send + 'static,
 ) -> ApiResult<StatusCode> {
-    cache::off(write)
-        .await
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?
+    let Ok(done) = tokio::time::timeout(actions::RUN_MAX, cache::off(write)).await else {
+        return Err(bad(
+            StatusCode::GATEWAY_TIMEOUT,
+            format!(
+                "agent-ask: no answer in {} s; it was left running, so read again for its result",
+                actions::RUN_MAX.as_secs()
+            ),
+        ));
+    };
+    done.map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?
         .map(|_| StatusCode::NO_CONTENT)
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
