@@ -84,7 +84,7 @@ reg() { printf '%s' "$3" >"$HOME/$1/sessions/$2.json"; }
   assert_output "aaaa-1111"
 }
 
-@test "live_session_rows stops quietly when its reader has closed the pipe: no write error reaches stderr under SIGPIPE ignored, as systemd runs it (ar-6991)" {
+@test "live_session_rows stops quietly when its reader has closed the pipe: no write error reaches stderr under SIGPIPE ignored, as some launchers leave it (ar-6991)" {
   reg .claude "$LIVE" "{\"pid\":$LIVE,\"sessionId\":\"aaaa-1111\"}"
   reg .claude-personal "$LIVE2" "{\"pid\":$LIVE2,\"sessionId\":\"bbbb-2222\"}"
   mkfifo "$BATS_TEST_TMPDIR/ff"

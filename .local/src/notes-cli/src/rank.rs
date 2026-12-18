@@ -21,7 +21,7 @@ use crate::{epics, md, project_tasks, projects, sheet};
 /// at any depth). Such a row ranks as if due on the target day, through the same due bucket a
 /// `#due` tag uses, so it only moves once the day is within [`DUE_SOON_DAYS`]. A row's own tag
 /// wins over its parent's: a row aimed at another release does not inherit. Parents are read
-/// from the project's own two sheets only, so a child whose `#of/` names another project's
+/// from the project's own sheet only, so a child whose `#of/` names another project's
 /// row does not inherit. A target day already past ranks the aimed rows overdue, as a past
 /// `#due` would: the release is late, and P3's `release-late` watch pages for a new date.
 #[derive(Debug, Clone, PartialEq)]
@@ -40,26 +40,17 @@ fn sheet_text(dir: &Path) -> String {
 }
 
 impl Aim {
-    /// The aim of the project whose human sheet sits in `dir`, from both sheets on disk; `None`
-    /// when the head carries no target.
+    /// The aim of the project whose sheet sits in `dir`, read from disk; `None` when the head
+    /// carries no target.
     pub(crate) fn of(dir: &Path) -> Option<Aim> {
-        Aim::of_sheets(&sheet_text(dir), &sheet_text(&projects::agent_dir(dir)))
+        Aim::of_sheet(&sheet_text(dir))
     }
 
-    /// [`Aim::of`] with one lane's text in hand (an editor buffer being swept, `agent` true for
-    /// the agent board) and the other lane's read from disk.
-    pub(crate) fn of_swept(dir: &Path, agent: bool, content: &str) -> Option<Aim> {
-        if agent {
-            Aim::of_sheets(&sheet_text(dir), content)
-        } else {
-            Aim::of_sheets(content, &sheet_text(&projects::agent_dir(dir)))
-        }
-    }
-
-    /// The aim the human sheet's head sets over both sheets' rows; `None` with no target.
-    fn of_sheets(human: &str, agent: &str) -> Option<Aim> {
-        let target = projects::target_of(human)?;
-        Some(Aim::from_sheets(target, &[human, agent]))
+    /// The aim the sheet text `content` sets over its own rows (an editor buffer being swept,
+    /// read in hand); `None` with no target.
+    pub(crate) fn of_sheet(content: &str) -> Option<Aim> {
+        let target = projects::target_of(content)?;
+        Some(Aim::from_sheets(target, &[content]))
     }
 
     /// The aim at `target` over the rows of `sheets`: the ids grow from the rows tagged with

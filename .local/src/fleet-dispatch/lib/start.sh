@@ -963,7 +963,7 @@ land_brief() {
 
 # ask_rule [<row>] -- a question blocks only the step that needs it. Reap (settle_item, ask_home) returns a
 # session's item to its board row behind the ask once the session is gone, so the session never moves it
-# itself; an item with no row, an open PR or pushed work parks in waiting/ instead, so with no <row> the window stays
+# itself; an item with no row, an open PR or pushed work waits queued/ held on the ask instead, so with no <row> the window stays
 # open. With a row the session ends with /wind-down auto, whose teardown reopens it on the answer
 # (agent-ask reopen-on-answer).
 # no_human <slug> -- the same for a headless harness, whose run ends when it stops: reap puts the item
@@ -986,7 +986,7 @@ proof_brief() {
   local slug="$1" kind="$2" prof project lane key flag='' pf='' wd=''
   IFS=$'\x1f' read -r prof project lane key <<<"$3"
   project=${project:-$4}
-  [ "${lane:-agent}" = agent ] && flag=' --agent'
+  [ "${lane:-agent}" = agent ] && flag=' --owner agent'
   [ -z "$prof" ] || pf=" --profile $prof"
   echo "This is agent-queue item $slug${key:+, promoted from the board row \"$key\"}, a $kind row: it ends on live proof, never a PR or agent-land."
   headless "$5" || wd='; then /wind-down auto'
@@ -1004,7 +1004,7 @@ doc_ask_brief() {
   project=${project:-$4}
   docs=$(np "$prof" projects 2>/dev/null | awk -F'\t' -v p="$project" '$1 == p { print $2; exit }')
   docs=${docs:+${docs%/*}/docs}
-  [ "${lane:-agent}" = agent ] && flag=' --agent'
+  [ "${lane:-agent}" = agent ] && flag=' --owner agent'
   [ -z "$prof" ] || pf=" --profile $prof"
   echo "This is agent-queue item $slug${key:+, promoted from the board row \"$key\"}, a $kind row: it ends on a doc and an ask, never a PR, a merge or a publish."
   echo "Write the doc under ${docs:-the docs/ dir beside the project summary.md}, then file one agent-ask post for the decision it leads to, with --options, --recommend and a --context that names the doc."

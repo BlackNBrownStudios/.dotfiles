@@ -855,8 +855,8 @@ struct InboxDay {
     waiting: Vec<crate::sheet::InboxLine>,
     /// Today's quick-captures, as page heads.
     captures: Vec<String>,
-    /// Each sheet's `## Inbox` that holds lines: (project, agent lane, count).
-    inboxes: Vec<(String, bool, usize)>,
+    /// Each sheet's `## Inbox` that holds lines: (project, count).
+    inboxes: Vec<(String, usize)>,
     links: InboxLinks,
     reports: Vec<String>,
     decisions: Vec<String>,
@@ -866,7 +866,7 @@ impl InboxDay {
     /// What waits (the outbox plus every sheet's `## Inbox`, the count `board --json` carries as
     /// `.inbox`) and how much of it is the outbox, for the page's stat line.
     fn waiting_words(&self) -> String {
-        let sheets: usize = self.inboxes.iter().map(|(_, _, n)| n).sum();
+        let sheets: usize = self.inboxes.iter().map(|(_, n)| n).sum();
         format!(
             "{} waiting ({} in the outbox)",
             self.waiting.len() + sheets,
@@ -875,8 +875,8 @@ impl InboxDay {
     }
 }
 
-/// Each project's sheet on a lane (project, agent lane), as the wikilink target.
-type InboxLinks = std::collections::HashMap<(String, bool), String>;
+/// Each project's sheet, as the wikilink target.
+type InboxLinks = std::collections::HashMap<String, String>;
 
 /// One ask intake made of the human: `i` is the event's place in the record.
 struct InboxAsk {
@@ -888,25 +888,21 @@ struct InboxAsk {
     id: String,
 }
 
-/// Project `n` as a link to its sheet on the agent or the human lane; as written when it has none.
-fn inbox_name(links: &InboxLinks, n: &str, agent: bool) -> String {
-    match links.get(&(n.to_string(), agent)) {
+/// Project `n` as a link to its sheet; as written when it has none.
+fn inbox_name(links: &InboxLinks, n: &str) -> String {
+    match links.get(n) {
         Some(s) => format!("[[{s}|{n}]]"),
         None => n.to_string(),
     }
 }
 
-/// Each project's sheet on each lane, keyed (project, agent lane). A name that two dirs share
-/// is read from the first.
-fn inbox_sheets(dirs: &[(String, PathBuf)]) -> std::collections::HashMap<(String, bool), PathBuf> {
-    use crate::agent_sheet::Lane;
+/// Each project's sheet, keyed by project. A name that two dirs share is read from the first.
+fn inbox_sheets(dirs: &[(String, PathBuf)]) -> std::collections::HashMap<String, PathBuf> {
     let mut sheets = std::collections::HashMap::new();
     let mut seen = std::collections::HashSet::new();
     for (n, d) in dirs.iter().filter(|(n, _)| seen.insert(n.as_str())) {
-        for &lane in Lane::sheets(d) {
-            if let Some(s) = crate::project_tasks::task_sheet(&lane.dir(d)) {
-                sheets.insert((n.clone(), lane == Lane::Agent), s);
-            }
+        if let Some(s) = crate::project_tasks::task_sheet(d) {
+            sheets.insert(n.clone(), s);
         }
     }
     sheets
@@ -993,7 +989,6 @@ fn inbox_captures(p: &Profile, today: &str) -> Vec<String> {
 /// Every read the inbox page needs for today: the record, the outbox, the captures, the
 /// sheets, the reports and the open decisions. Each project is found in `dirs` (name, dir).
 fn collect_inbox(p: &Profile, dirs: &[(String, PathBuf)]) -> InboxDay {
-    use crate::agent_sheet::Lane;
     let today_date = Local::now().date_naive();
     let today = today_date.format("%Y-%m-%d").to_string();
     // The queue, dispatch and land steps share the record but are not intake.
@@ -1006,20 +1001,16 @@ fn collect_inbox(p: &Profile, dirs: &[(String, PathBuf)]) -> InboxDay {
         .map(|(k, s)| (k.clone(), config::wikilink(&p.vault, s)))
         .collect();
     let waiting = crate::waiting::outbox(p);
-    // Each sheet's `## Inbox` that holds lines, both lanes.
-    let mut inboxes: Vec<(String, bool, usize)> = Vec::new();
-    for (n, d) in dirs {
-        for &lane in Lane::sheets(d) {
-            let count = crate::waiting::sheet_lines(d, lane).len();
-            if count > 0 {
-                inboxes.push((n.clone(), lane == Lane::Agent, count));
-            }
-        }
-    }
+    // Each sheet's `## Inbox` that holds lines.
+    let inboxes: Vec<(String, usize)> = dirs
+        .iter()
+        .map(|(n, d)| (n.clone(), crate::waiting::sheet_lines(d).len()))
+        .filter(|(_, count)| *count > 0)
+        .collect();
     let mut day = InboxDay {
         captures: inbox_captures(p, &today),
         reports: crate::report::inbox_lines(p, today_date),
-        decisions: decisions(dirs, &|n, lane| inbox_name(&links, n, lane == "agent")),
+        decisions: decisions(dirs, &|n| inbox_name(&links, n)),
         today,
         events,
         filed: 0,
@@ -1087,7 +1078,7 @@ fn outbox_rows(day: &InboxDay) -> Vec<status::Row> {
 fn render_inbox(day: &InboxDay, score: Option<&str>) -> status::Page {
     let mut rows: Vec<status::Row> = Vec::new();
     for ask in &day.asks {
-        let from = inbox_name(&day.links, &ask.from, false);
+        let from = inbox_name(&day.links, &ask.from);
         rows.push(row(
             true,
             ask.i,
@@ -1127,7 +1118,7 @@ fn render_inbox(day: &InboxDay, score: Option<&str>) -> status::Page {
     let mut inboxes: Vec<String> = day
         .inboxes
         .iter()
-        .map(|(n, agent, count)| format!("{}: {count} waiting", inbox_name(&day.links, n, *agent)))
+        .map(|(n, count)| format!("{}: {count} waiting", inbox_name(&day.links, n)))
         .collect();
     inboxes.sort();
     inboxes.dedup();
@@ -1165,56 +1156,54 @@ fn render_inbox(day: &InboxDay, score: Option<&str>) -> status::Page {
 /// Decisions listed by name; past this many the rest are counted per project.
 const DECISIONS_SHOWN: usize = 10;
 
-/// Every open `decide(...)` row of every project, both lanes, as page lines
-/// `<id> <project>[ (agent board)]: <words> (<priority>, <age>d)`: the highest priority first,
+/// Every open `decide(...)` row of every project, either owner's, as page lines
+/// `<id> <project>[ (agent)]: <words> (<priority>, <age>d)`: the highest priority first,
 /// then the oldest. Past [`DECISIONS_SHOWN`] one line counts the rest per project. The rows are
 /// read where `notes board` reads them; the page is the one place that lists them all.
-fn decisions(dirs: &[(String, PathBuf)], name: &dyn Fn(&str, &str) -> String) -> Vec<String> {
-    use crate::agent_sheet::Lane;
+fn decisions(dirs: &[(String, PathBuf)], name: &dyn Fn(&str) -> String) -> Vec<String> {
+    use crate::agent_sheet::{owner, Lane};
     let today = Local::now().date_naive();
     // (priority rank, since, id, project, line)
     let mut found: Vec<(usize, NaiveDate, String, &str, String)> = Vec::new();
     for (n, d) in dirs {
-        for &lane in Lane::sheets(d) {
-            let Some(open) = crate::project_tasks::current_rows_for_dir(&lane.dir(d)) else {
+        let Some(open) = crate::project_tasks::current_rows_for_dir(d) else {
+            continue;
+        };
+        for l in open.rows.iter().map(|r| &r.text) {
+            if crate::projects::row_type_area(l).is_none_or(|(t, _)| t != "decide") {
                 continue;
-            };
-            for l in open.rows.iter().map(|r| &r.text) {
-                if crate::projects::row_type_area(l).is_none_or(|(t, _)| t != "decide") {
-                    continue;
-                }
-                let Some(id) = md::row_id(l) else { continue };
-                let tag = md::task_priority(l).unwrap_or(md::default_priority());
-                let rank = md::PRIORITIES
-                    .iter()
-                    .position(|(_, t, _)| *t == tag)
-                    .unwrap_or(md::DEFAULT_PRIORITY);
-                let since = md::find_since(l, today).unwrap_or(today);
-                let tags: Vec<String> = md::find_hashtags(l)
-                    .into_iter()
-                    .map(|t| format!("#{t}"))
-                    .collect();
-                let text = md::task_text(l);
-                let words: Vec<&str> = text
-                    .split_once("): ")
-                    .map_or(text.as_str(), |(_, r)| r)
-                    .split_whitespace()
-                    .filter(|w| !tags.contains(&w.to_lowercase()))
-                    .collect();
-                let board = if crate::agent_sheet::lane_at(l, lane, d) == Lane::Agent {
-                    " (agent board)"
-                } else {
-                    ""
-                };
-                let line = format!(
-                    "{id} {}{board}: {} ({}, {}d)",
-                    name(n, lane.name()),
-                    words.join(" "),
-                    md::PRIORITIES[rank].0,
-                    (today - since).num_days()
-                );
-                found.push((rank, since, id, n.as_str(), line));
             }
+            let Some(id) = md::row_id(l) else { continue };
+            let tag = md::task_priority(l).unwrap_or(md::default_priority());
+            let rank = md::PRIORITIES
+                .iter()
+                .position(|(_, t, _)| *t == tag)
+                .unwrap_or(md::DEFAULT_PRIORITY);
+            let since = md::find_since(l, today).unwrap_or(today);
+            let tags: Vec<String> = md::find_hashtags(l)
+                .into_iter()
+                .map(|t| format!("#{t}"))
+                .collect();
+            let text = md::task_text(l);
+            let words: Vec<&str> = text
+                .split_once("): ")
+                .map_or(text.as_str(), |(_, r)| r)
+                .split_whitespace()
+                .filter(|w| !tags.contains(&w.to_lowercase()))
+                .collect();
+            let board = if owner(l) == Lane::Agent {
+                " (agent)"
+            } else {
+                ""
+            };
+            let line = format!(
+                "{id} {}{board}: {} ({}, {}d)",
+                name(n),
+                words.join(" "),
+                md::PRIORITIES[rank].0,
+                (today - since).num_days()
+            );
+            found.push((rank, since, id, n.as_str(), line));
         }
     }
     found.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));

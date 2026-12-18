@@ -220,10 +220,13 @@ batch_ask() {
   "$AGENT_ASK" batch >/dev/null 2>&1
   local stamp; stamp="$("$AGENT_ASK" show "$back" | sed -n 's/^batch_parked: //p')"
   [ -n "$stamp" ]
+  # the batch marks its park, so expire can unpark it once a row is gated on it (ar-10221)
+  assert_equal "$("$AGENT_ASK" show "$back" | sed -n 's/^parked_by: //p')" batch
   # an unpark and a park by hand leave the stamp: the batch's one park is spent
   "$AGENT_ASK" unpark "$back" 2>/dev/null
   "$AGENT_ASK" park "$back" 2>/dev/null
   assert_equal "$("$AGENT_ASK" show "$back" | sed -n 's/^batch_parked: //p')" "$stamp"
+  assert_equal "$("$AGENT_ASK" show "$back" | sed -n 's/^parked_by: //p')" ''
   # its park runs out, and a later batch still lists it from yesterday
   sed -i 's/^parked_until: .*/parked_until: 2000-01-02T00:00:00Z/' "$(ask_file "$back")"
   # negative control: an ask parked by hand, now back, has its one batch park still to come
@@ -250,7 +253,7 @@ batch_ask() {
   printf 'judge_level: repo\n' >> "$(ask_file "$sheet")"
   gated="$(batch_ask demo repo 'gated?' yes)"
   plain="$(batch_ask demo repo 'plain?' yes)"
-  jq -cn --arg g "$gated" '{rows: [{id: "demo-1", tags_cased: ["ask/\($g)/line"]}], later: []}' > "$NOTES_FIXTURE/board.json"
+  jq -cn --arg g "${gated,,}" '{rows: [{id: "demo-1", tags: ["ask/\($g)/line"]}], later: []}' > "$NOTES_FIXTURE/board.json"
   printf '2000-01-01\t%s\tdemo\t\tsheet\n2000-01-01\t%s\tdemo\tyes\tgated?\n2000-01-01\t%s\tdemo\tyes\tplain?\n' "$sheet" "$gated" "$plain" > "$AGENT_ASK_BATCH"
   # a board that cannot be read parks nothing: no row's ask is hidden on a failed read
   rm "$NOTES_FIXTURE/board.json"
@@ -262,7 +265,7 @@ batch_ask() {
     assert_equal "$("$AGENT_ASK" show "$id" | sed -n 's/^parked_until: //p')" ''
   done
   # read, it parks the plain ask and leaves the sheet and the gated ask in the batch
-  jq -cn --arg g "$gated" '{rows: [], later: [{id: "demo-1", tags_cased: ["ask/\($g)/line"]}]}' > "$NOTES_FIXTURE/board.json"
+  jq -cn --arg g "${gated,,}" '{rows: [], later: [{id: "demo-1", tags: ["ask/\($g)/line"]}]}' > "$NOTES_FIXTURE/board.json"
   printf '2000-01-01\t%s\tdemo\t\tsheet\n2000-01-01\t%s\tdemo\tyes\tgated?\n2000-01-01\t%s\tdemo\tyes\tplain?\n' "$sheet" "$gated" "$plain" > "$AGENT_ASK_BATCH"
   run bash -c '"$AGENT_ASK" batch 2>/dev/null | cut -f1 | sort'
   assert_success

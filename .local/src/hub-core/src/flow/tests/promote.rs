@@ -100,23 +100,25 @@ fn promote_quiet_day_says_none() {
     );
 }
 
+/// A starve line is said on its own entry, which starts open while nothing piles up; it is not
+/// the head (ar-10157).
 #[test]
-fn a_rows_starve_heads_the_rail_on_promote_and_an_item_starve_on_dispatch() {
+fn a_rows_starve_is_said_on_promote_and_an_item_starve_on_dispatch() {
     use crate::queue_verdict::tests::judge;
+    let said = |r: &Rail, k: &str| -> Vec<String> {
+        let l = link_at(r, k);
+        l.said.iter().map(|s| s.line.full().to_string()).collect()
+    };
     let mut q = queue();
     q.verdict = Some(judge(&[
         "watch_queue_starved.tripped=1",
         "summary_dispatch.starve_rows=13",
     ]));
     let r = build(Some(&q), Some(pipe(0.5)), &stages());
-    let h = r.head.as_ref().unwrap();
+    assert_eq!(r.head, None);
     assert_eq!(
-        (h.text.full(), h.tone, h.key.as_str()),
-        (
-            "Bottleneck: promote, 13 board row(s) stuck: unowned two passes with no route move, or on a gate that never clears. Run fleet-dispatch row-state --dry-run.",
-            Level::Bad,
-            "promote"
-        )
+        said(&r, "promote"),
+        ["13 board row(s) stuck: unowned two passes with no route move, or on a gate that never clears. Run fleet-dispatch row-state --dry-run."]
     );
     assert_eq!(r.open_key, "promote");
     assert!(link_at(&r, "dispatch").said.is_empty());
@@ -126,13 +128,10 @@ fn a_rows_starve_heads_the_rail_on_promote_and_an_item_starve_on_dispatch() {
         "summary_dispatch.starve_item=1",
     ]));
     let r = build(Some(&q), Some(pipe(0.5)), &stages());
-    let h = r.head.as_ref().unwrap();
     assert_eq!(
-        (h.text.full(), h.key.as_str()),
-        (
-            "Bottleneck: dispatch, An urgent or high item sat ready too long, and nothing started it. Run agentctl start fleet-dispatch, then read its verdicts.",
-            "dispatch"
-        )
+        said(&r, "dispatch")[0],
+        "An urgent or high item sat ready too long, and nothing started it. Run agentctl start fleet-dispatch, then read its verdicts."
     );
+    assert_eq!(r.open_key, "dispatch");
     assert!(link_at(&r, "promote").said.is_empty());
 }

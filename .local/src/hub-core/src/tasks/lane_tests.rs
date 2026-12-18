@@ -7,7 +7,7 @@ fn a_human_row_goes_to_the_ai_lane_by_its_id() {
     let lane = |id: &str| Verb::Lane { id: id.into() };
     assert_eq!(
         argv(&w("human", lane(" nc-160 "))).unwrap()[5..],
-        ["lane", "agent", "--", "nc-160"]
+        ["owner", "--", "nc-160", "agent"]
     );
     assert!(
         argv(&w("agent", lane("nc-160"))).is_err(),

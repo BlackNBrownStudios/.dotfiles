@@ -21,7 +21,7 @@
 # red -> the red checks' Actions job ids, comma-separated, - for one that is not a job (fleet-sessions'
 # gate_ci reads their steps for a gate-line-only red).
 # infra -> true for a FAIL that is the runners' and not the code's: every red check concluded CANCELLED
-# or TIMED_OUT (a job cut at its timeout-minutes on a starved node), apart from a FAILURE that started
+# or TIMED_OUT (a job cut at its timeout-minutes on a starved node) or is a cut below, apart from a FAILURE that started
 # only after every such check of its own run had finished, which is an aggregate reading its cancelled
 # needs (dotfiles `gate`, needs: all). One other red beside them is a code red. On 2026-11-25 #3516,
 # #3538 and #3576 read red with every job cancelled at ~617s on starved ARC runners, spent two fix-ci
@@ -33,7 +33,9 @@
 # ({conclusion, steps}, as fleet-sessions' job_facts keeps them), which carry no rollup stepCount.
 # A FAILURE that carries pullCut (pr_ci_steps adds it) is a cut too: every failure annotation of the job is
 # PR_CI_PULL_CUT's, the test image the registry did not serve, so the job stopped before any test ran (PR 5268
-# run 48233639630 spent fix-ci tries on it, ar-8724). pull_cut is that reading.
+# run 48233639630 spent fix-ci tries on it, ar-8724), or the fast shard's test step cut at its own
+# timeout-minutes, its tests' guard since the job's stopped counting the pod's start and stop (ar-10263).
+# pull_cut is that reading.
 # red_runs -> the Actions run ids of the red checks, comma-separated, - for none (what a rerun reruns).
 # PR_CI_NO_VERDICT: an ERE over workflow names whose checks say nothing about the PR's own branch, left
 # out of ci and red; empty: off. unity-core-playground's Drop closed gates runs on a PR's close or
@@ -52,9 +54,11 @@ export REVIEW_CONTEXT=review
 # playground heads fleet-dispatch gave a fix-ci try, 21 were red on that line alone (#3227 spent 7, 2026-11-29, ar-6427).
 export PR_CI_REGATE="${PR_CI_REGATE-^re-gate: }"
 # PR_CI_PULL_CUT: an ERE over a red job's failure annotations that marks the red as the runners': the
-# test-image action's (.github/actions/test-image) line when a pool pod's pull of the image ran out its cap.
-# Empty: off.
-export PR_CI_PULL_CUT="${PR_CI_PULL_CUT-^registry did not serve .* [(]cap [0-9]+ s[)]}"
+# test-image action's (.github/actions/test-image) line when a pool pod's pull of the image ran out its cap,
+# or the runner's line (actions/runner StepsRunner.cs) for tests.yml's `Fast tier shard` step cut at its
+# timeout-minutes, that step alone: a checkout stall's line stays beside a bats red, which adds no line of
+# its own (unit/pr_ci.bats pins the name). Empty: off.
+export PR_CI_PULL_CUT="${PR_CI_PULL_CUT-^(registry did not serve .* [(]cap [0-9]+ s[)]|The action 'Fast tier shard' has timed out after [0-9]+ minutes[.]\$)}"
 # pr_ci_regate <owner/repo> <red job ids> -> true when every red check is an Actions job whose failure
 # annotations, less the runner's own "Process completed with exit code" line, are all PR_CI_REGATE's: a
 # re-gate red and nothing else. A check that is not a job (-), a job with no such annotation, any other

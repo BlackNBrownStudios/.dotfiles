@@ -128,9 +128,10 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       (DATED_HOURS), and each audit older than AUDIT_HOURS or on a
                                       row whose item landed since it was posted, and each ask whose
                                       task row was dropped with no hand-off (AGENT_ASK_NOTES_CMD); park
-                                      each ask older than IDLE_DAYS no live session or queue item
-                                      waits on (`parked_by: idle`), and cancel one back from that
-                                      park still idle (park.conf). One line per ask it acts on
+                                      each ask older than IDLE_DAYS no live session, queue item or
+                                      open board row waits on (`parked_by: idle`), and cancel one back
+                                      from that park still idle (park.conf); unpark an idle- or
+                                      batch-parked ask an open row is now gated on. One line per ask it acts on
   agent-ask precedents <before>       the human's latest disagreements answered before an ISO
                                       time, newest first: what the judge reads with an ask
   agent-ask standing [--propose]      the ask shapes the human answered the same way STANDING_BAR
@@ -167,8 +168,8 @@ secondary convenience for an attended agent.
 
 ANSWERING IS STARTING. `answer` records the decision (no page: only the human answers) and
 queues its delivery, which `deliver` runs in the background (agent-ask-deliver.path): it types
-the answer into a live session, puts each waiting queue item the ask names whose session ended back
-in the queue with the decision in its next brief, and hands the id to `ask-resume`, which runs the ask's `resume`
+the answer into a live session, releases each queue item held on the ask (an `ask:<id>` tag: a run
+that stopped on the ask waits queued on one) with the decision in its next brief, and hands the id to `ask-resume`, which runs the ask's `resume`
 command (detached, through agentctl-run) and exits silently for an ask that has none. A prompt
 `resume` runs only when no live session has the answer (ask/deliver.rs start_resume): a live asker carries on. Every
 surface that answers - agent-web, fleet.sh, a bare CLI call - gets that for free, so no surface

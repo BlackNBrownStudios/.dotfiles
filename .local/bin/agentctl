@@ -459,10 +459,13 @@ _outcome_promote() {
     [ "$(cat "$f" 2>/dev/null)" = PENDING ] || return 0
     # Through proof_report, so the activity.log line has a reason for a reader (fleet-bench
     # triage's row, fleet-runners step 3; ar-6922) and the pass counts toward the bad streak.
-    # An OOM kill (systemd-oomd or the kernel) is a failed run, not a silent one: STALLED means the
+    # An OOM kill (systemd-oomd or the kernel) or a SIGPIPE is a failed run, not a silent one: STALLED means the
     # runner itself said nothing, and a kill gave it no chance to (ar-9313).
-    if [ "${SERVICE_RESULT:-}" = oom-kill ]; then
-        proof_why "killed by the OOM killer (result=oom-kill exit=${EXIT_STATUS:-?})"
+    local by=
+    [ "${SERVICE_RESULT:-}" = oom-kill ] && by="the OOM killer"
+    _sigpipe_kill && by=SIGPIPE
+    if [ -n "$by" ]; then
+        proof_why "killed by $by (result=${SERVICE_RESULT:-unknown} exit=${EXIT_STATUS:-?})"
         proof_report "$1" FAILED
         return 0
     fi
@@ -509,6 +512,8 @@ _ledger_stop() {
     rm -f "$d/run"
 }
 
+# systemd calls a death by SIGPIPE clean (result=success), and runners get it at its default (ar-10085): read EXIT_*.
+_sigpipe_kill() { [ "${EXIT_CODE:-}" = killed ] && [ "${EXIT_STATUS:-}" = PIPE ]; }
 # _report_stop NAME: the stop lifecycle, appending to cmd_report's kvs.
 _report_stop() {
     local name="$1"
@@ -518,6 +523,8 @@ _report_stop() {
     # not hold the fleet lease (fleet-lease), which is no fault and writes no status (_skip_kvs).
     if [ "${SERVICE_RESULT:-}" = exec-condition ]; then
         mapfile -t -O "${#kvs[@]}" kvs < <(_skip_kvs "$name")
+    elif _sigpipe_kill; then
+        kvs+=(state=error "detail=result=${SERVICE_RESULT:-success} exit=PIPE (killed by SIGPIPE)")
     elif [ -n "${SERVICE_RESULT:-}" ] && [ "${SERVICE_RESULT}" != success ]; then
         kvs+=(state=error "detail=result=${SERVICE_RESULT} exit=${EXIT_STATUS:-?}")
     else

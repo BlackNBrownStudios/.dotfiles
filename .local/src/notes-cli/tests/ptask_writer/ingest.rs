@@ -17,14 +17,14 @@ fn a_former_direct_filers_row_goes_to_the_outbox_and_an_ingest_runners_files() {
             String::from_utf8_lossy(&o.stderr)
         );
     }
-    assert!(ids(&h.board()).is_empty(), "{}", h.board());
+    assert!(ids(&h.sheet()).is_empty(), "{}", h.sheet());
     assert!(outbox(&h).contains("#from/fleet-bench fix(ci): a fault fleet-bench saw"));
     ok(&run("inbox-triage", "fix(ci): a line triage filed #size/s"));
     ok(&run(
         "inbox-plan",
         "feat(ui): a row of the human's plan #size/s",
     ));
-    assert_eq!(ids(&h.board()).len(), 2, "{}", h.board());
+    assert_eq!(ids(&h.sheet()).len(), 2, "{}", h.sheet());
 }
 
 #[test]
@@ -33,7 +33,8 @@ fn an_ingest_runners_name_from_another_unit_is_no_ingest_runner() {
     let mut c = h.cmd(&[
         "ptask",
         "demo",
-        "--agent",
+        "--owner",
+        "agent",
         "add",
         "fix(ci): claims triage #size/s",
     ]);
@@ -48,7 +49,7 @@ fn an_ingest_runners_name_from_another_unit_is_no_ingest_runner() {
         "{}",
         String::from_utf8_lossy(&o.stderr)
     );
-    assert!(ids(&h.board()).is_empty(), "{}", h.board());
+    assert!(ids(&h.sheet()).is_empty(), "{}", h.sheet());
 }
 
 #[test]
@@ -95,5 +96,5 @@ fn a_red_that_says_ingest_is_stuck_waits_in_the_outbox_like_any_runner_row() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(outbox(&h).matches(key).count(), 1, "{}", outbox(&h));
-    assert!(ids(&h.board()).is_empty(), "{}", h.board());
+    assert!(ids(&h.sheet()).is_empty(), "{}", h.sheet());
 }

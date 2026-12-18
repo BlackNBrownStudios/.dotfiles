@@ -1002,7 +1002,7 @@ def fleet_cost(start, end, acc, reg_last, by_sid, by_tmux, passes, env, home):
         for b in cut.values():
             b["usd"] = round(b["measured"] + b["estimated"], 2)
             b["measured"], b["estimated"] = round(b["measured"], 2), round(b["estimated"], 2)
-        return dict(sorted(cut.items(), key=lambda kv: -kv[1]["usd"]))
+        return dict(sorted(cut.items(), key=lambda kv: (-kv[1]["usd"], kv[0])))
     return {
         "schema": 1,
         "window": {"start": dt.datetime.fromtimestamp(start).astimezone().isoformat(timespec="seconds"),
@@ -1221,8 +1221,8 @@ def burn_report_head(start, end, acc, d, cost_error, src, ctx_all):
         "by_account": fleet_cut(src.by_acct, (d or {}).get("by_account") or {}, d is not None),
         "by_project": fleet_cut(src.by_proj, (d or {}).get("by_project") or {}, d is not None),
         "by_kind": {k: {**v, "sessions": len(acc["kind_files"][k])}
-                    for k, v in sorted(acc["kind"].items(), key=lambda x: -x[1]["cache_read"])},
-        "by_model": {k: dict(v) for k, v in sorted(acc["model"].items(), key=lambda x: -x[1]["turns"])},
+                    for k, v in sorted(acc["kind"].items(), key=lambda x: (-x[1]["cache_read"], x[0]))},
+        "by_model": {k: dict(v) for k, v in sorted(acc["model"].items(), key=lambda x: (-x[1]["turns"], x[0]))},
         "context_tokens": ctx_all,
         "merged_prs": src.prs,
         "per_merged_pr": {"context": ctx_all // src.prs if src.prs else None,
@@ -1237,7 +1237,7 @@ def first_turn_summary(fc, first_by_origin):
     return {"sessions": len(fc), "p10": q(0.1),
             "median": int(statistics.median(fc)) if fc else None, "p90": q(0.9),
             "by_origin": {k: {"sessions": len(v), "median": int(statistics.median(v))}
-                          for k, v in sorted(first_by_origin.items(), key=lambda x: -len(x[1]))}}
+                          for k, v in sorted(first_by_origin.items(), key=lambda x: (-len(x[1]), x[0]))}}
 
 
 def burn_report_tail(start, end, acc, d, roll, ctx_all, env, home):
@@ -1257,11 +1257,11 @@ def burn_report_tail(start, end, acc, d, roll, ctx_all, env, home):
                          "share": round(acc["mix"][k]["turns"] / turns_all, 3) if turns_all else None}
                      for k in MIX},
         "by_origin": {k: {**v, "cost_usd": round(v["cost_usd"], 2) if d else None} if k != "subagent" else dict(v)
-                      for k, v in sorted(roll.by_origin.items(), key=lambda x: (-x[1]["cost_usd"], -x[1]["context"]))},
+                      for k, v in sorted(roll.by_origin.items(), key=lambda x: (-x[1]["cost_usd"], -x[1]["context"], x[0]))},
         "by_session": roll.sessions,
-        "cache_write_by_cause": {k: dict(v) for k, v in sorted(acc["cw_cause"].items(), key=lambda x: -x[1]["cache_write"])},
-        "idle_wakes_by_trigger": {k: dict(v) for k, v in sorted(acc["idle_wakes"].items(), key=lambda x: -x[1]["wakes"])},
-        "turns_by_trigger": {k: dict(v) for k, v in sorted(acc["trigger"].items(), key=lambda x: -x[1]["context"])},
+        "cache_write_by_cause": {k: dict(v) for k, v in sorted(acc["cw_cause"].items(), key=lambda x: (-x[1]["cache_write"], x[0]))},
+        "idle_wakes_by_trigger": {k: dict(v) for k, v in sorted(acc["idle_wakes"].items(), key=lambda x: (-x[1]["wakes"], x[0]))},
+        "turns_by_trigger": {k: dict(v) for k, v in sorted(acc["trigger"].items(), key=lambda x: (-x[1]["context"], x[0]))},
         "compactions": acc["compactions"], "hand_to_compact": hand_to_compact(acc["h2c"], acc["meta"], start, end),
         "dream_runs_by_night": dream_runs(start, end, env.get("DREAM_LOG", f"{home}/.local/log/dream.log")),
     }

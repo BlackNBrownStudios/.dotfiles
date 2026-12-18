@@ -1,24 +1,19 @@
-//! The ready check at the agent board's door (plan mighty-dawn P2, ar-7752): every writer that puts
-//! a row on the board refuses one with no brief, sized L or tagged `#plan`, and takes a ready one.
+//! The ready check at the agent rows' door (plan mighty-dawn P2, ar-7752): every writer that makes
+//! an agent row refuses one with no brief, sized L or tagged `#plan`, and takes a ready one.
 
 use super::{agent, ok, Home, CHECK, GOAL};
 use std::fs;
 use std::process::Output;
 
 impl Home {
-    /// A second project, `other` (tracker code `ot`), beside `demo`, with an empty agent board.
+    /// A second project, `other` (tracker code `ot`), beside `demo`, with an empty sheet.
     fn other(&self) {
         let proj = self.0.join("notes/projects/current/other");
-        fs::create_dir_all(proj.join("agent")).unwrap();
+        fs::create_dir_all(&proj).unwrap();
         fs::write(proj.join("summary.md"), "# other\n").unwrap();
         fs::write(
             proj.join("README.md"),
             "# other\nVersion: v0.1.0\n\n## Tasks\n",
-        )
-        .unwrap();
-        fs::write(
-            proj.join("agent/README.md"),
-            "# other - agent board\nVersion: v0.1.0\n\n## Tasks\n",
         )
         .unwrap();
         fs::write(
@@ -38,10 +33,10 @@ impl Home {
         self.stub("agent-queue", &format!("#!/bin/sh\nprintf '{holds}'\n"));
     }
 
-    fn write_board(&self, rows: &str) {
+    fn write_sheet(&self, rows: &str) {
         fs::write(
-            self.board_path(),
-            format!("# demo - agent board\nVersion: v0.1.0\n\n## Tasks\n{rows}"),
+            self.sheet_path(),
+            format!("# demo\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n{rows}"),
         )
         .unwrap();
     }
@@ -74,25 +69,21 @@ fn add_sends_an_unready_row_to_the_inbox_and_files_a_ready_one() {
         ("feat(ui): a new menu #plan #size/m", "#plan"),
     ] {
         // `bare_cmd`, which gives the row no brief of its own.
-        let mut args = vec!["ptask", "demo", "--agent", "add", text];
+        let mut args = vec!["ptask", "demo", "--owner", "agent", "add", text];
         if why != "no brief" {
             args.extend(["--detail", GOAL, "--detail", CHECK]);
         }
         let o = h.bare_cmd(&args).output().unwrap();
         assert_eq!(o.status.code(), Some(4), "{text}: {}", err(&o));
         assert!(err(&o).contains(why), "{text}: {}", err(&o));
-        assert!(
-            h.board().lines().all(|l| !l.starts_with("- [")),
-            "{}",
-            h.board()
-        );
         let title = text.split(" #").next().unwrap();
         let sheet = h.sheet();
-        let inbox = &sheet[..sheet.find("## Tasks").unwrap()];
+        let (inbox, tasks) = sheet.split_once("## Tasks").unwrap();
+        assert!(!tasks.contains("(ui):"), "no row is filed: {sheet}");
         assert!(inbox.contains(title) && inbox.contains("#agent"), "{sheet}");
     }
     assert_eq!(h.refused(), 3);
-    // NEGATIVE CONTROL: the same row with its brief is filed on the board.
+    // NEGATIVE CONTROL: the same row with its brief is filed.
     ok(&agent(
         &h,
         &[
@@ -105,11 +96,11 @@ fn add_sends_an_unready_row_to_the_inbox_and_files_a_ready_one() {
         ],
     ));
     assert!(
-        h.board().contains("fix(ui): the menu is slow"),
+        h.sheet().contains("fix(ui): the menu is slow"),
         "{}",
-        h.board()
+        h.sheet()
     );
-    assert!(h.board().contains(GOAL), "{}", h.board());
+    assert!(h.sheet().contains(GOAL), "{}", h.sheet());
 }
 
 #[test]
@@ -127,7 +118,7 @@ fn file_leaves_an_unready_line_in_the_inbox_and_files_a_ready_one() {
             "demo",
             "file",
             "pause menu",
-            "--lane",
+            "--owner",
             "agent",
             "--as",
             "fix(ui): the pause menu opens slowly #size/s",
@@ -146,10 +137,10 @@ fn file_leaves_an_unready_line_in_the_inbox_and_files_a_ready_one() {
         "{}",
         h.sheet()
     );
-    assert!(!h.board().contains("opens slowly"), "{}", h.board());
+    assert!(!h.sheet().contains("opens slowly"), "{}", h.sheet());
     // NEGATIVE CONTROL: with a brief it is filed.
     ok(&file(&[GOAL, CHECK]));
-    assert!(h.board().contains("opens slowly"), "{}", h.board());
+    assert!(h.sheet().contains("opens slowly"), "{}", h.sheet());
     assert!(
         !h.sheet().contains("- the pause menu feels slow"),
         "{}",
@@ -161,28 +152,28 @@ fn file_leaves_an_unready_line_in_the_inbox_and_files_a_ready_one() {
 fn reopen_refuses_an_unready_row_unless_a_live_item_works_it() {
     let h = Home::new("ready-reopen");
     h.queue("");
-    h.write_board(&format!(
-        "- [x] fix(ui): bare #size/s <!-- id:dm-1 done:2026-12-01 pr:1 -->\n\
-         - [x] fix(ui): planned #plan #size/s <!-- id:dm-2 done:2026-12-01 pr:2 -->\n  {GOAL}\n  {CHECK}\n\
-         - [x] fix(ui): ready #size/s <!-- id:dm-3 done:2026-12-01 pr:3 -->\n  {GOAL}\n  {CHECK}\n"
+    h.write_sheet(&format!(
+        "- [x] fix(ui): bare #size/s #owner/agent <!-- id:dm-1 done:2026-12-01 pr:1 -->\n\
+         - [x] fix(ui): planned #plan #size/s #owner/agent <!-- id:dm-2 done:2026-12-01 pr:2 -->\n  {GOAL}\n  {CHECK}\n\
+         - [x] fix(ui): ready #size/s #owner/agent <!-- id:dm-3 done:2026-12-01 pr:3 -->\n  {GOAL}\n  {CHECK}\n"
     ));
     let reopen = |id: &str| agent(&h, &["reopen", "--why", "false close", id]);
-    let before = h.board();
+    let before = h.sheet();
     for id in ["dm-1", "dm-2"] {
         refused_as_unready(&reopen(id));
-        assert_eq!(h.board(), before, "{id} was written");
+        assert_eq!(h.sheet(), before, "{id} was written");
     }
     // NEGATIVE CONTROLS: a ready row reopens, and so does one a live item holds.
     ok(&reopen("dm-3"));
-    assert!(h.board().contains("- [ ] fix(ui): ready"), "{}", h.board());
+    assert!(h.sheet().contains("- [ ] fix(ui): ready"), "{}", h.sheet());
     h.queue("dm-1\\tsome-item\\n");
     ok(&reopen("dm-1"));
-    assert!(h.board().contains("- [ ] fix(ui): bare"), "{}", h.board());
+    assert!(h.sheet().contains("- [ ] fix(ui): bare"), "{}", h.sheet());
 }
 
 #[test]
-fn lane_agent_refuses_an_unready_row_and_moves_a_ready_one() {
-    let h = Home::new("ready-lane");
+fn owner_agent_refuses_an_unready_row_and_hands_over_a_ready_one() {
+    let h = Home::new("ready-owner");
     h.queue("");
     let readme = h.0.join("notes/projects/current/demo/README.md");
     fs::write(
@@ -194,36 +185,43 @@ fn lane_agent_refuses_an_unready_row_and_moves_a_ready_one() {
         ),
     )
     .unwrap();
-    let lane = |id: &str, details: &[&str]| {
-        let mut args = vec!["ptask", "demo", "lane", "agent", id];
+    let to_agent = |id: &str, details: &[&str]| {
+        let mut args = vec!["ptask", "demo", "owner", id, "agent"];
         for d in details {
             args.extend(["--detail", d]);
         }
         h.run(&args)
     };
     let before = h.sheet();
-    refused_as_unready(&lane("dm-1", &[]));
-    refused_as_unready(&lane("dm-2", &[]));
+    refused_as_unready(&to_agent("dm-1", &[]));
+    refused_as_unready(&to_agent("dm-2", &[]));
     assert_eq!(h.sheet(), before);
-    assert!(!h.board().contains("fix(ui):"), "{}", h.board());
-    // NEGATIVE CONTROL: the brief given with the move makes the row ready.
-    ok(&lane("dm-1", &[GOAL, CHECK]));
-    assert!(h.board().contains("fix(ui): bare"), "{}", h.board());
+    assert!(!h.sheet().contains("#owner/agent"), "{}", h.sheet());
+    // NEGATIVE CONTROL: the brief given with the handover makes the row ready.
+    ok(&to_agent("dm-1", &[GOAL, CHECK]));
+    let sheet = h.sheet();
+    assert!(
+        sheet
+            .lines()
+            .any(|l| l.contains("fix(ui): bare") && l.contains("#owner/agent")),
+        "{sheet}"
+    );
+    assert!(sheet.contains(GOAL), "{sheet}");
 }
 
 #[test]
-fn move_to_another_projects_board_refuses_an_unready_row() {
+fn move_to_another_projects_sheet_refuses_an_unready_row() {
     let h = Home::new("ready-move");
     h.queue("");
     h.other();
-    h.write_board(&format!(
-        "- [ ] fix(ui): bare #size/s <!-- id:dm-1 -->\n\
-         - [ ] fix(ui): ready #size/s <!-- id:dm-2 -->\n  {GOAL}\n  {CHECK}\n"
+    h.write_sheet(&format!(
+        "- [ ] fix(ui): bare #size/s #owner/agent <!-- id:dm-1 -->\n\
+         - [ ] fix(ui): ready #size/s #owner/agent <!-- id:dm-2 -->\n  {GOAL}\n  {CHECK}\n"
     ));
-    let other = h.0.join("notes/projects/current/other/agent/README.md");
+    let other = h.0.join("notes/projects/current/other/README.md");
     let to_other = |q: &str| agent(&h, &["move", q, "--project", "other"]);
     refused_as_unready(&to_other("bare"));
-    assert!(h.board().contains("fix(ui): bare"), "{}", h.board());
+    assert!(h.sheet().contains("fix(ui): bare"), "{}", h.sheet());
     // NEGATIVE CONTROL: a ready row moves.
     ok(&to_other("ready"));
     let moved = fs::read_to_string(other).unwrap();

@@ -60,20 +60,19 @@ pub(super) fn unready_block(lane: Lane, block: &[String]) -> Option<(String, Str
 }
 
 /// The first row of `content`'s `## Tasks` that `hits`, as `edit --brief` just rewrote it, when
-/// it is an open row the agent owns (on `lane`, [`crate::agent_sheet::owner_or`]) and its new brief
+/// it is an open row the agent owns ([`crate::agent_sheet::owner`]) and its new brief
 /// leaves it unbriefed ([`projects::needs_brief`]): its text and why, so the edit writes nothing
 /// (ar-9989). The brief alone is checked, as the doctor's `no brief` count does: a row already on
 /// the board is not refused for its size or tags.
 pub(super) fn left_unbriefed(
     content: &str,
-    lane: Lane,
     hits: impl Fn(&str) -> bool,
 ) -> Option<(String, &'static str)> {
     let lines: Vec<&str> = content.lines().collect();
     let i = md::section_span(&lines, sheet::TASKS)?.find(|&i| hits(lines[i]))?;
     let l = lines[i].trim_start();
     (md::is_open_task(l)
-        && crate::agent_sheet::owner_or(l, lane) == Lane::Agent
+        && crate::agent_sheet::owner(l) == Lane::Agent
         && projects::needs_brief(l, &md::brief_details(&lines, i)))
     .then(|| (md::task_text(l), NO_BRIEF))
 }
