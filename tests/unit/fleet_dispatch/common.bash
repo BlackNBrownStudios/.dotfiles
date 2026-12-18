@@ -95,6 +95,10 @@ setup() {
   load "$tests_dir/helpers/sandbox"
   sandbox_init basic
   agent_conf_seed
+  # This machine is state, as in sandbox_fleet and fleet_sessions/common.bash, never the host it runs on: unpinned,
+  # fleet-hosts.sh sets FLEET_HOST to the hostname, so on razer-laptop the fixture's worker of that name read as this
+  # machine and `hosts` listed none (ar-10174). A test that plays the worker exports FLEET_HOST=razer-laptop itself.
+  export FLEET_HOST=state
   export FLEET_DISPATCH_DIR="$HOME/.agent/dispatch"
   export PLAN_CUTOVER_EPOCH=0   # every approval is after the cutover unless a test is about it, so no test reads the wall clock against the shipped moment (merry-wondering-gizmo P9)
   sandbox_worlds
