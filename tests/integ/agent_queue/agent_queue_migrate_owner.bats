@@ -36,3 +36,13 @@ setup() {
   assert_success
   assert_output 'lane-to-owner: 0 queue items, 0 verdict lines rewritten'
 }
+
+@test "lane-to-owner leaves a torn last verdict line as it was, so a cut append is neither split nor lost" {
+  printf '%s' '{"project":"p","lane":"hu' >> "$V"
+  run "$MIG" --queue "$Q" --verdicts "$V"
+  assert_success
+  assert_output 'lane-to-owner: 3 queue items, 1 verdict lines rewritten'
+  run tail -c 25 "$V"
+  assert_output '{"project":"p","lane":"hu'
+  [ "$(wc -l < "$V")" = 3 ] || fail "the torn line was split or a newline was added: $(cat "$V")"
+}

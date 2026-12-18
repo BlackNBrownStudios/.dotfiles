@@ -7,7 +7,7 @@
 #   - each fleet-dispatch verdict line: its `lane` key becomes `owner`, in place in the object.
 # Idempotent: a second run changes nothing. The queue rewrite holds the queue lock (.lock, as agent-queue
 # writers take it). The verdicts file has no lock of its own (every writer appends), so the rewrite reads
-# to a byte count, converts, and re-reads any bytes appended meanwhile before the swap.
+# to its last whole line, converts, and re-reads any lines appended meanwhile before the swap.
 set -euo pipefail
 
 queue="${AGENT_QUEUE_DIR:-$HOME/.agent/queue}"
@@ -48,16 +48,21 @@ VERDICT_JQ='. as $l | (fromjson? // null) as $o
     then $o | with_entries(if .key == "lane" then .key = "owner" else . end) | tojson
     else $l end'
 
+# whole_upto <file> <bytes> -> the byte count of its lines that end within the first <bytes>, so a read
+# never cuts a line a writer is still appending.
+whole_upto() { head -c "$2" "$1" | perl -e 'local $/; my $s = <STDIN> // ""; print rindex($s, "\n") + 1'; }
+
 lines=0
 if [ -f "$verdicts" ]; then
   tmp="$verdicts.owner.$$"
-  n=$(stat -c %s "$verdicts")
+  n=$(whole_upto "$verdicts" "$(stat -c %s "$verdicts")")
   head -c "$n" "$verdicts" | jq -rR "$VERDICT_JQ" >"$tmp"
-  # Appends that landed during the pass, converted the same way, until the size holds still.
-  while m=$(stat -c %s "$verdicts"); [ "$m" -gt "$n" ]; do
+  # Lines appended during the pass, converted the same way, until no whole line is left unread.
+  while m=$(whole_upto "$verdicts" "$(stat -c %s "$verdicts")"); [ "$m" -gt "$n" ]; do
     tail -c +"$((n + 1))" "$verdicts" | head -c "$((m - n))" | jq -rR "$VERDICT_JQ" >>"$tmp"
     n=$m
   done
+  tail -c +"$((n + 1))" "$verdicts" >>"$tmp"   # a torn last line stays as it was
   if cmp -s "$verdicts" "$tmp"; then rm -f "$tmp"
   else
     lines=$(diff "$verdicts" "$tmp" | grep -c '^>' || true)
