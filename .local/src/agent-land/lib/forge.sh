@@ -447,7 +447,47 @@ pr_open_listed() {
 # A private Forgejo org reads 404 there too (assumed: none shares a GitHub owner's name).
 # Any other failure, including an unanswered lookup, goes on to the search, which refuses loudly, never passes on an empty list.
 # One host: the listed hosts are one instance under its LAN and public names, and a Forgejo landing asks the host it already holds a token for.
+# A live read that fails falls back to the PR store's last snapshot (fj_store_open_prs), so a landing goes through while Forgejo is down.
 fj_open_prs() {
+  local live
+  live=$(fj_open_prs_live "$1") && { printf '%s' "$live"; return 0; }
+  fj_store_open_prs "$1" "$(lastline "$live")"
+}
+
+# fj_store_open_prs OWNER WHY: OWNER's open PRs in each Forgejo repo the PR store syncs, in fj_open_prs's shape, from the
+# store's last snapshot (schedules-sync prs --stale-ok), each body the store's first Item: line, as first_item reads a
+# body. WHY is the failed live read; stderr says the store answered for it and how old the snapshot is. While Forgejo
+# is down nothing can open a PR on it, so the snapshot lags only by what changed since the store's last sync (every 10
+# minutes on the lease holder; the line names its age). One of OWNER's repos with no store file, or a store that cannot
+# be read, fails with WHY first, and the caller refuses as before. Why: a public dotfiles landing stopped at this read
+# whenever the private forge was down; #5973 made the overlay gate read its cached main, and this read had no cache
+# (ar-9975, from ar-9726).
+fj_store_open_prs() {
+  local out err rc=0 gone aged rows
+  err=$(scratch_mktemp) || { echo "$2; the PR store was not read: no scratch file"; return 1; }
+  out=$("${SCHEDULES_SYNC:-schedules-sync}" prs all --state open --stale-ok --by-repo 2>"$err") || rc=$?
+  # stderr names a repo per line, "<host>/<owner>/<repo>: ...": one of OWNER's not read fails, one read stale is said.
+  gone=$(awk -v o="${1,,}" '{ n = tolower($1); sub(/:$/, "", n) } split(n, p, "/") == 3 && p[2] == o && !/\(--stale-ok\)$/' "$err")
+  aged=$(awk -v o="${1,,}" '{ n = tolower($1); sub(/:$/, "", n) } split(n, p, "/") == 3 && p[2] == o && /\(--stale-ok\)$/' "$err")
+  # No answer is no snapshot, never an empty one.
+  if [ "$rc" -gt 1 ] || [ -z "$out" ]; then
+    gone=${gone:-$(lastline "$(<"$err")")}
+    gone=${gone:-schedules-sync prs exited $rc with no answer}
+  fi
+  rm -f "$err"
+  [ -z "$gone" ] || { echo "$2; the PR store cannot stand in for it: $(lastline "$gone")"; return 1; }
+  # bounded: the store's open PRs, one row each
+  rows=$(jq -c --arg o "${1,,}" 'if type != "object" then error("not a repo map") else [to_entries[].value[]
+    | select(.forge == "forgejo" and ((.repo | split("/"))[1] // "" | ascii_downcase) == $o)
+    | {number, repository: {nameWithOwner: (.repo | split("/")[1:] | join("/"))},
+       body: (((.items // [])[0] // "") | if . == "" then "" else "Item: " + . end)}] end' <<<"$out" 2>&1) ||
+    { echo "$2; the PR store cannot stand in for it: schedules-sync prs: $(lastline "$rows")"; return 1; }
+  echo "agent-land: $2; read $1's open Forgejo PRs from the PR store's last snapshot instead${aged:+ (${aged//$'\n'/; })}" >&2
+  printf '%s' "$rows"
+}
+
+# fj_open_prs_live OWNER: fj_open_prs's read of Forgejo itself.
+fj_open_prs_live() {
   local host hosts out rows all='' page=1
   host=${fj%%/*}
   if [ -z "$host" ]; then hosts=$(so_forgejo_hosts) || { echo "the Forgejo host list could not be read (fleet-forge, above)"; return 1; }; read -r host _ <<<"$hosts"; fi

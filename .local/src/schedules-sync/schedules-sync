@@ -54,7 +54,7 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           the `paths` entry of a tracker with `ciCost`, else null. day-log and
                           fleet-bench read the list here. Exit 1 when the map is unreadable or no
                           feed has ever named its repos
-  schedules-sync prs <repo|all> [--state open|merged|closed|all] [--since T] [--branch B] [--checks] [--by-repo]
+  schedules-sync prs <repo|all> [--state open|merged|closed|all] [--since T] [--branch B] [--checks] [--by-repo] [--stale-ok]
                           the PR store's PRs of one repo (owner/repo on GitHub, host/owner/repo
                           on Forgejo; a bare repo name when one listed repo has it, else exit 3 naming each)
                           or of every repo, a JSON array, newest number first, one
@@ -72,7 +72,9 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           credit-backfill and git_open_prs read PRs here, never from gh pr list.
                           Exit 1 when a repo's PRs last synced over 30 minutes ago (with all,
                           the others still print and stderr names it), 3 when the list does not
-                          sync the repo
+                          sync the repo. --stale-ok prints such a repo's last rows and names its
+                          age on stderr, exit 0: agent-land's split gates read the snapshot from
+                          before a forge went down (ar-9975); a repo with no store file still exits 1
   schedules-sync sync-prs [--wait] <repo>...
                           refresh those repos' PR stores now: agent-land runs it after a merge, so
                           a reader never waits a pass to see it. A pass holding the store is an

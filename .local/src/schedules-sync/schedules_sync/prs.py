@@ -434,15 +434,17 @@ def store_miss(arg, want, names):
 
 
 def prs(argv, t):
-    """`prs <repo|all> [--state S] [--since T] [--branch B] [--checks] [--by-repo]` -> (exit code, JSON, reason).
+    """`prs <repo|all> [--state S] [--since T] [--branch B] [--checks] [--by-repo] [--stale-ok]` -> (exit code, JSON, reason).
     With all, a stale repo is named in the reason (exit 1) and the rest still print, so one broken repo never
     hides every other. With --by-repo the JSON is an object, each repo's store name -> its rows, so a caller
     that wants several repos reads the run ledger once (pr_checks_all) and splits the answer. An OPEN row in
-    its repo's GitHub merge queue at the last sync (sync.json's merge_queue) carries merge_queue true."""
-    checks, by_repo = "--checks" in argv, "--by-repo" in argv
-    argv = [a for a in argv if a not in ("--checks", "--by-repo")]
+    its repo's GitHub merge queue at the last sync (sync.json's merge_queue) carries merge_queue true.
+    With --stale-ok a repo past STALE prints its last rows, its age on stderr, and counts as read (exit 0): a gate
+    whose forge is down reads the snapshot taken before it went down (agent-land's split gates, ar-9975)."""
+    checks, by_repo, stale_ok = "--checks" in argv, "--by-repo" in argv, "--stale-ok" in argv
+    argv = [a for a in argv if a not in ("--checks", "--by-repo", "--stale-ok")]
     usage = ("prs <owner/repo|host/owner/repo|bare repo name|all> [--state open|merged|closed|all] [--since T] [--branch B] "
-             "[--checks] [--by-repo]")
+             "[--checks] [--by-repo] [--stale-ok]")
     if not argv or argv[0].startswith("-") or len(argv) % 2 != 1:
         return 2, "", usage
     opts = dict(zip(argv[1::2], argv[2::2]))
@@ -465,16 +467,18 @@ def prs(argv, t):
     miss = store_miss(argv[0], want, names)
     if miss:
         return 3, "", miss
-    out, stale, groups = [], [], []
+    out, stale, aged, groups = [], [], [], []
     for name in names:
         entry, at = synced[name], when(synced[name].get("synced_at"))
-        last = None
-        if at and at >= t - STALE:
+        fresh, last = bool(at and at >= t - STALE), None
+        if fresh or stale_ok:
             last, _, _ = read_ledger(path=pr_file(name), key=pr_key, stale=[])
         if last is None:
-            stale.append(stale_why(f"{name}: PRs", entry) if not at or at < t - STALE
-                         else f"{name}: no PR store at {pr_file(name)}")
+            stale.append(f"{name}: no PR store at {pr_file(name)}" if fresh or stale_ok
+                         else stale_why(f"{name}: PRs", entry))
             continue
+        if not fresh:
+            aged.append(stale_why(f"{name}: PRs", entry) + ", read as last synced (--stale-ok)")
         rows = [r for r in last.values()
                 if (state == "all" or r.get("state") == state.upper())
                 and ("--branch" not in opts or r.get("branch") == opts["--branch"])
@@ -489,7 +493,7 @@ def prs(argv, t):
     if stale and want != "all":
         return 1, "", stale[0]
     body = {name: rows for name, rows in out} if by_repo else [r for _, rows in out for r in rows]
-    return (1 if stale else 0), json.dumps(body, separators=(",", ":")), "\n".join(stale)
+    return (1 if stale else 0), json.dumps(body, separators=(",", ":")), "\n".join(stale + aged)
 
 
 def sync_prs_cmd(argv, t):

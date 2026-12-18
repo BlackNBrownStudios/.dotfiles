@@ -271,6 +271,24 @@ label = "ubuntu-*"'
   assert_output 'o/game: PRs last synced 2025-11-06T12:00:00Z, older than 30m'
 }
 
+@test "prs --stale-ok: a repo past 30 minutes prints its last rows and its age on stderr, exit 0; no store file still fails (ar-9975)" {
+  prs_page o/game "$(gh_pr 9 open null feat-z)" "$(gh_pr 7 closed 2025-11-06T10:00:00Z feat-x)"
+  "$SUBJECT"
+  export SCHEDULES_NOW=$((1762430400 + 3600))
+  run sh -c '"$1" prs o/game --state open --stale-ok 2>"$2"' _ "$SUBJECT" "$SANDBOX/err"
+  assert_success
+  assert_equal "$(jq -c 'map(.number)' <<<"$output")" '[9]'
+  run cat "$SANDBOX/err"
+  assert_output 'o/game: PRs last synced 2025-11-06T12:00:00Z, older than 30m, read as last synced (--stale-ok)'
+  run sh -c '"$1" prs all --stale-ok --by-repo 2>/dev/null' _ "$SUBJECT"
+  assert_success
+  assert_equal "$(jq -c '.["o/game"] | map(.number)' <<<"$output")" '[9,7]'
+  rm "$PRS"/o__game.jsonl
+  run "$SUBJECT" prs o/game --stale-ok
+  assert_failure 1
+  assert_output --partial 'o/game: no PR store at '
+}
+
 @test "prs: a bare repo name reads the one listed repo it names; two listed repos with it fail 3 and list both (ar-10114)" {
   prs_page o/game "$(gh_pr 9 open null feat-z)"
   "$SUBJECT"
