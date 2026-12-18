@@ -269,7 +269,9 @@ gh_stub() { gh_script "echo $(printf %q "$1") >&2; exit 1"; }
   jq -nc --arg m 'echo $(( $(git -C /nonexistent/co rev-list --count a..b) + $(git -C /nonexistent/co rev-list --count c..d) ))' \
     '{source: "/nonexistent/x.md", anchor: "b", kind: "provisional", enforced_by: env.ENF, confidence: "low", measure: $m, max: 0}' >> "$RULES_REGISTER"
   run "$SUBJECT" rules --json
-  assert_equal "$(jq -c '[.[] | [.state, .value, .moved, .dead, .err == ""]]' <<<"$output")" '[["absent",null,false,false,true],["absent",null,false,false,true]]'
+  # The probe error is not quoted in a failure: fail-before reads a shell error line as a missing piece.
+  got=$(jq -c '[.[] | [.state, .value, .moved, .dead, .err == ""]]' <<<"$output") output=
+  assert_equal "$got" '[["absent",null,false,false,true],["absent",null,false,false,true]]'
 }
 
 @test "rules: a ~ source resolves under HOME" {
