@@ -552,7 +552,7 @@ impl Ctx {
     /// decides; no match, or a route it does not know, is route `-` and cause `-`, or for a watch
     /// `check(watch):<name>` hashed. The cause is that line's ERE hashed, or with a capture group the
     /// row's kind plus the value, so one line names one cause per runner or watch; a watch's
-    /// `fault:`, else its failing signature (watch_red_sig), joins it. A row whose producer names
+    /// `fault:`, else its failing signature (watch_red_sig, on any route but alert), joins it. A row whose producer names
     /// the fault it is a symptom of (the key of that fault's row: a runner's unit names the runner)
     /// takes that fault's cause, so fleet-triage files one row for both; its route stays its own.
     /// The fault's cause is that of the row in `rows` it names (the same key, or a row of the same
@@ -595,18 +595,23 @@ impl Ctx {
     /// rule, and the cause a symptom's named fault gives it).
     fn cause_of(&mut self, key: &str, text: &str) -> String {
         let watch = self.key_watch(key);
-        // A declared `fault:` names the signature; else its `RED` lines do (watch_red_sig).
+        let hit = self
+            .triage_line(text)
+            .filter(|&i| route_known(&self.line(i).route));
+        // A declared `fault:` names the signature; else its `RED` lines do (watch_red_sig), except
+        // on an alert route: its owner is one ask about the watch (triage_ask_stands), and its RED
+        // lines list what that ask decides, so a line that moves is the same decision. Why: the
+        // human's answer to one ask moved chain-epic_idle_h's first RED line, and triage queued a
+        // new item a minute after the last closed on its pending ask (ar-10498).
+        let alert = hit.is_some_and(|i| self.line(i).route == "alert");
         let sig = match watch.as_deref() {
             Some(n) => match (self.watch_fault(n), self.watch_red_sig(n)) {
                 (f, _) if !f.is_empty() => format!(" fault:{f}"),
-                (_, r) if !r.is_empty() => format!(" red:{r}"),
+                (_, r) if !r.is_empty() && !alert => format!(" red:{r}"),
                 _ => String::new(),
             },
             None => String::new(),
         };
-        let hit = self
-            .triage_line(text)
-            .filter(|&i| route_known(&self.line(i).route));
         let Some(i) = hit else {
             return match watch {
                 Some(n) => short_sha(&format!("check(watch):{n}{sig}")),
@@ -1095,6 +1100,64 @@ mod tests {
         assert!(
             out.contains(&short_sha("check(watch):q fault:a_b")),
             "a declared fault: wins over the RED line: {out}"
+        );
+    }
+
+    // Negative control (ar-10498): an alert route's RED lines list what its one ask decides, so a
+    // first line that moves keeps the cause and the standing ask owns the trip. At HEAD the human's
+    // answer moved chain-epic_idle_h's first line and triage queued a new item for the new cause.
+    #[test]
+    fn an_alert_route_keeps_one_cause_as_its_red_lines_move() {
+        let s = Scratch::new("routes-alert-red");
+        routes(
+            &s,
+            &[
+                "^check.watch.: idle tripped\talert\t-\tpages",
+                "^check.watch.: nightly tripped\tagent\tfix-red\tfix it",
+            ],
+        );
+        let mut c = ctx(&s);
+        let cause = |c: &mut Ctx, row: &str| {
+            c.triage_route(row)
+                .split('\t')
+                .nth(4)
+                .unwrap_or("")
+                .to_string()
+        };
+        let idle = "check(watch): idle tripped since d\tcheck(watch): idle tripped\t-";
+        write(
+            &s.0.join("state/idle.out"),
+            "TRIP exit 1\nRED epic a/a-1: head a-2, blocked by ask Ab12Cd\n",
+        );
+        let before = cause(&mut c, idle);
+        assert_eq!(
+            before,
+            short_sha("^check.watch.: idle tripped"),
+            "the watch alone"
+        );
+        write(
+            &s.0.join("state/idle.out"),
+            "TRIP exit 1\nRED epic a/a-1: head a-2, blocked by no owner\n",
+        );
+        assert_eq!(
+            cause(&mut c, idle),
+            before,
+            "a moved RED line is the same decision"
+        );
+        let nightly = "check(watch): nightly tripped since d\tcheck(watch): nightly tripped\t-";
+        write(
+            &s.0.join("state/nightly.out"),
+            "TRIP exit 1\nRED a: failure\n",
+        );
+        let first = cause(&mut c, nightly);
+        write(
+            &s.0.join("state/nightly.out"),
+            "TRIP exit 1\nRED b: failure\n",
+        );
+        assert_ne!(
+            cause(&mut c, nightly),
+            first,
+            "an agent route still keys each fault apart"
         );
     }
 
