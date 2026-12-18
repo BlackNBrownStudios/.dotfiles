@@ -271,15 +271,21 @@ label = "ubuntu-*"'
   assert_output 'o/game: PRs last synced 2025-11-06T12:00:00Z, older than 30m'
 }
 
-@test "prs --stale-ok: a repo past 30 minutes prints its last rows and its age on stderr, exit 0; no store file still fails (ar-9975)" {
+@test "prs --stale-ok: a repo past 30 minutes prints its last rows and its age on stderr, exit 0, while a pass runs; no pass or no store file still fails (ar-9975)" {
   prs_page o/game "$(gh_pr 9 open null feat-z)" "$(gh_pr 7 closed 2025-11-06T10:00:00Z feat-x)"
   "$SUBJECT"
   export SCHEDULES_NOW=$((1762430400 + 3600))
+  # no pass since the repo's last sync: its rows date from when the store stopped, not when its forge did
+  run "$SUBJECT" prs o/game --stale-ok
+  assert_failure 1
+  assert_output 'o/game: PRs last synced 2025-11-06T12:00:00Z, older than 30m, not read: no PR sync pass since 2025-11-06T12:00:00Z'
+  # passes still run and fail to read the repo (its forge down): its last rows stand in
+  jq '.generated_at = "2025-11-06T12:55:00Z" | .repos["o/game"].error = "HTTP 502"' "$PRS/sync.json" >"$PRS/s" && mv "$PRS/s" "$PRS/sync.json"
   run sh -c '"$1" prs o/game --state open --stale-ok 2>"$2"' _ "$SUBJECT" "$SANDBOX/err"
   assert_success
   assert_equal "$(jq -c 'map(.number)' <<<"$output")" '[9]'
   run cat "$SANDBOX/err"
-  assert_output 'o/game: PRs last synced 2025-11-06T12:00:00Z, older than 30m, read as last synced (--stale-ok)'
+  assert_output 'o/game: PRs last synced 2025-11-06T12:00:00Z, older than 30m: HTTP 502, read as last synced (--stale-ok)'
   run sh -c '"$1" prs all --stale-ok --by-repo 2>/dev/null' _ "$SUBJECT"
   assert_success
   assert_equal "$(jq -c '.["o/game"] | map(.number)' <<<"$output")" '[9,7]'

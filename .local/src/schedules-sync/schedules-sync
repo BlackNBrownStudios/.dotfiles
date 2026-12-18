@@ -73,8 +73,9 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           Exit 1 when a repo's PRs last synced over 30 minutes ago (with all,
                           the others still print and stderr names it), 3 when the list does not
                           sync the repo. --stale-ok prints such a repo's last rows and names its
-                          age on stderr, exit 0: agent-land's split gates read the snapshot from
-                          before a forge went down (ar-9975); a repo with no store file still exits 1
+                          age on stderr, exit 0, while a sync pass still runs (one in 30 minutes):
+                          agent-land's split gates read the snapshot from before a forge went down
+                          (ar-9975); with no pass, or no store file, it still exits 1
   schedules-sync sync-prs [--wait] <repo>...
                           refresh those repos' PR stores now: agent-land runs it after a merge, so
                           a reader never waits a pass to see it. A pass holding the store is an

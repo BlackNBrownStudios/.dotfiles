@@ -447,19 +447,24 @@ pr_open_listed() {
 # A private Forgejo org reads 404 there too (assumed: none shares a GitHub owner's name).
 # Any other failure, including an unanswered lookup, goes on to the search, which refuses loudly, never passes on an empty list.
 # One host: the listed hosts are one instance under its LAN and public names, and a Forgejo landing asks the host it already holds a token for.
-# A live read that fails falls back to the PR store's last snapshot (fj_store_open_prs), so a landing goes through while Forgejo is down.
+# A live read that fails while the forgejo hold stands for the item (PAIR_HOLD, the fleet's word that the forge is down)
+# falls back to the PR store's last snapshot (fj_store_open_prs), so a landing goes through while Forgejo is down. With
+# no hold it fails as before: a missing token or this machine's network is a fault to fix, and the forge, up for
+# everyone else, may hold a PR opened since the snapshot.
 fj_open_prs() {
   local live
   live=$(fj_open_prs_live "$1") && { printf '%s' "$live"; return 0; }
+  held_for_item "$PAIR_HOLD" || { printf '%s' "$live"; return 1; }
   fj_store_open_prs "$1" "$(lastline "$live")"
 }
 
 # fj_store_open_prs OWNER WHY: OWNER's open PRs in each Forgejo repo the PR store syncs, in fj_open_prs's shape, from the
 # store's last snapshot (schedules-sync prs --stale-ok), each body the store's first Item: line, as first_item reads a
 # body. WHY is the failed live read; stderr says the store answered for it and how old the snapshot is. While Forgejo
-# is down nothing can open a PR on it, so the snapshot lags only by what changed since the store's last sync (every 10
-# minutes on the lease holder; the line names its age). One of OWNER's repos with no store file, or a store that cannot
-# be read, fails with WHY first, and the caller refuses as before. Why: a public dotfiles landing stopped at this read
+# is down nothing can open a PR on it, so the snapshot lags only by what changed since the store's last good sync (its
+# passes run every 10 minutes; --stale-ok refuses once none has run in 30, as its rows would then predate the outage by
+# however long the store was stopped). One of OWNER's repos with no store file, or a store that cannot be read, fails
+# with WHY first, and the caller refuses as before. An OWNER none of whose repos the store syncs reads none open. Why: a public dotfiles landing stopped at this read
 # whenever the private forge was down; #5973 made the overlay gate read its cached main, and this read had no cache
 # (ar-9975, from ar-9726).
 fj_store_open_prs() {

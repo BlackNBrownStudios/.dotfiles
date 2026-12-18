@@ -433,17 +433,26 @@ def store_miss(arg, want, names):
         return f"{arg} is ambiguous in the PR store: {', '.join(sorted(names))}"
 
 
-def read_store(name, entry, t, stale_ok):
+def read_store(name, entry, t, stale_ok, down):
     """-> ({key: last row} or None, [why it is unread], [how old it is]) for one stored repo: one past STALE is unread,
-    unless stale_ok, which reads it and says its age (prs --stale-ok)."""
+    unless stale_ok, which reads it and says its age (prs --stale-ok). DOWN (pass_down) keeps even stale_ok from it:
+    with no pass running, its rows date from when the store stopped, which may be long before its forge failed."""
     at = when(entry.get("synced_at"))
     fresh = bool(at and at >= t - STALE)
-    if not (fresh or stale_ok):
-        return None, [stale_why(f"{name}: PRs", entry)], []
+    if not (fresh or stale_ok) or (not fresh and down):
+        return None, [stale_why(f"{name}: PRs", entry) + (f", not read: {down}" if stale_ok and down else "")], []
     last, _, _ = read_ledger(path=pr_file(name), key=pr_key, stale=[])
     if last is None:
         return None, [f"{name}: no PR store at {pr_file(name)}"], []
     return last, [], [] if fresh else [stale_why(f"{name}: PRs", entry) + ", read as last synced (--stale-ok)"]
+
+
+def pass_down(t):
+    """`no PR sync pass since <T>` when no pass wrote the store's sync.json in STALE (the timer or the lease holder
+    is down), else None. A pass that runs while a forge fails keeps writing it, so --stale-ok trusts that repo's
+    rows as the last read before the failure (ar-9975)."""
+    gen = when(read_sync("generated_at", path=PRS_SYNC) or None)
+    return None if gen and gen >= t - STALE else f"no PR sync pass since {iso(gen) if gen else 'ever'}"
 
 
 def prs(argv, t):
@@ -481,9 +490,10 @@ def prs(argv, t):
     if miss:
         return 3, "", miss
     out, stale, aged, groups = [], [], [], []
+    down = pass_down(t) if stale_ok else None
     for name in names:
         entry = synced[name]
-        last, why, age = read_store(name, entry, t, stale_ok)
+        last, why, age = read_store(name, entry, t, stale_ok, down)
         stale += why
         aged += age
         if last is None:
