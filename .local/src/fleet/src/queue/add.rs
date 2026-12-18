@@ -302,6 +302,10 @@ fn phase_context(entry: &Path) -> Phase {
     if p.plan.is_empty() || parent_runs(entry) {
         return p;
     }
+    // Only add --plan sets it, so a drop is a spoof or a missed vouch: either is said, never silent.
+    eprintln!(
+        "agent-queue: AQ_ITEM_PLAN ignored: only add --plan (the bash entry, its parent) sets a plan context; this add files as a plain add"
+    );
     for k in PHASE_ENV {
         std::env::remove_var(k);
     }
