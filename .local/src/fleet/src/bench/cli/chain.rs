@@ -11,8 +11,8 @@
 //! - `orphan-held --dir DIR --now EPOCH --gap SECS --grace SECS --rows JSON [--wait SECS] [--count]`:
 //!   the rows of the JSON array first seen orphaned `grace` or more before now, one a line, or with
 //!   `--count` how many, from `DIR/chain.orphans.tsv`; with `--wait` the file is rewritten to hold just
-//!   these rows, under its lock, waiting that long for it. Exits 1 when it cannot be. With `--from-links`
-//!   in place of `--rows`, chain-links' lines on stdin go through with the `board_orphan_started=`
+//!   these rows, under its lock, waiting that long for it. Exits 1 when it cannot be. With no
+//!   `--rows`, chain-links' lines on stdin go through with the `board_orphan_started=`
 //!   array turned into that count, `?` when the sightings cannot be kept (chain_links).
 //! - `chain-notes --days N --lead-days N --ingest-path FILE [--orphans FILE] [--behind TEXT]
 //!   [--oldest FILE] [--links FILE] [--plans-old FILE] [--loose FILE] [--prio FILE] [--release FILE]
@@ -175,14 +175,7 @@ fn orphan_cmd(c: &Call) -> Result<(), Fail> {
     flags_only(
         c,
         &[
-            "--dir",
-            "--now",
-            "--gap",
-            "--grace",
-            "--rows",
-            "--from-links",
-            "--wait",
-            "--count",
+            "--dir", "--now", "--gap", "--grace", "--rows", "--wait", "--count",
         ],
     )?;
     let s = orphans::Sight {
@@ -196,7 +189,7 @@ fn orphan_cmd(c: &Call) -> Result<(), Fail> {
         Some(_) => Some(whole::<u64>(c, "--wait")?),
         None => None,
     };
-    if c.flag("--from-links").is_some() {
+    if c.flag("--rows").is_none() {
         let held = |rows: &str| -> Result<usize, String> {
             Ok(orphans::held(&s, &orphan_rows(rows)?, wait)?.len())
         };
@@ -210,7 +203,7 @@ fn orphan_cmd(c: &Call) -> Result<(), Fail> {
     print(&held.iter().map(|r| format!("{r}\n")).collect::<String>())
 }
 
-/// chain-links' line whose JSON array of rows `orphan-held --from-links` turns into their held count.
+/// chain-links' line whose JSON array of rows `orphan-held` with no `--rows` turns into their held count.
 const ORPHAN_KEY: &str = "board_orphan_started=";
 
 /// chain-links' lines with the `board_orphan_started=` array replaced by `held`'s count of it, `?` on its error.

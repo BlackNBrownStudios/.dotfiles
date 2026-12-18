@@ -169,7 +169,7 @@ ORPHAN_STARTED_JQ='
 
 # orphan_held <now> --rows <json array> [flags] -> the rows seen orphaned for reap_grace or longer, one a line (`store orphan-held`:
 # the first-sighting file $DIR/chain.orphans.tsv, which --wait <s> rewrites under its own lock, so two counts at once lose no
-# sighting; --count prints their number; --from-links in place of --rows turns chain-links' lines on stdin). A file written CHAIN_ORPHAN_GAP_S or more before <now> holds none, since the counts
+# sighting; --count prints their number; with no --rows it turns chain-links' lines on stdin). A file written CHAIN_ORPHAN_GAP_S or more before <now> holds none, since the counts
 # between say nothing of whether a row stayed an orphan.
 orphan_held() {
   local t=$1; shift
@@ -294,7 +294,7 @@ chain_links() {
   # catch a row between two writes (a close after its item's move to done, a start before its add, a gated owner missing from
   # one read of a board a sync is rewriting); each such window got its own grace (ar-6517, 8 fixes) and the next one tripped
   # the watch again, while an orphan the reap would act on stays one.
-  [ -n "$links" ] && orphan_held "$t" --from-links --wait "$CHAIN_LOCK_WAIT_S" <<<"$links" | orphans_unless_behind
+  [ -n "$links" ] && orphan_held "$t" --wait "$CHAIN_LOCK_WAIT_S" <<<"$links" | orphans_unless_behind
 }
 
 # chain_release <now> -> release_overdue and version_tag_drift
