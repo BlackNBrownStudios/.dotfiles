@@ -296,7 +296,8 @@ pub fn board_gates(w: &World, p: &Pending, held: bool, rows: &str) -> Result<Str
     Ok(gates)
 }
 
-/// Refuse an `after:` slug no item has, or one naming the item itself, since neither ever releases.
+/// Refuse an `after:` slug no item has, one naming the item itself, or one that waits on the item through
+/// other active items (a cycle), since none of these ever releases. An empty `own` skips the item checks.
 pub fn check_after(dir: &Path, slugs: &str, own: &str) -> Result<(), String> {
     for s in slugs.split_whitespace() {
         if s == own {
