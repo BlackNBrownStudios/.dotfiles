@@ -414,8 +414,8 @@ rules_states() {
   [ -s "$RULES_REGISTER" ] || return 0
   local src anchor cmd enf value anchored limited err enforcer why rc text srcs shared_read=
   local -A RULES_SRC_REF=() texts=() shared=() heads=()
-  err=$(mktemp) || return 1
-  srcs=$(mktemp -d) || { rm -f "$err"; return 1; }
+  err=$(scratch_mktemp) || return 1
+  srcs=$(scratch_mktemp -d) || { rm -f "$err"; return 1; }
   while IFS=$'\x1f' read -r src anchor cmd enf; do
     src="${src/#\~/$HOME}"
     # Keyed with a leading @, so a row with no source is a key too.

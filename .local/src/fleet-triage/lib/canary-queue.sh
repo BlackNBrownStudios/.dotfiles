@@ -193,9 +193,7 @@ canary_lane_queue() {
   while IFS= read -r t; do
     { read -r id; read -r tproject; } < <(jq -r '.id, (.project // "")' <<<"$t")
     # A claude lane (the baseline has no harness) leaves out a task of a project whose share is full (--off-claude).
-    if [ -n "${off_claude:-}" ] && { [ -z "$harness" ] || [ "$harness" = claude ]; } && [[ ",$off_claude," == *",$tproject,"* ]]; then
-      continue
-    fi
+    if [ -n "${off_claude:-}" ] && { [ -z "$harness" ] || [ "$harness" = claude ]; } && [[ ",$off_claude," == *",$tproject,"* ]]; then continue; fi
     [ -z "$held" ] || harness_project_why "$BENCH_HARNESSES" "$harness" "$tproject" >/dev/null ||
       { off=$((off + 1)); continue; }
     slug=$(canary_slug "$id" "$week" "$lane") || { say "canary: lane '$lane' leaves no room for $id in a 40-char slug"; return 1; }
@@ -272,25 +270,29 @@ canary_queue_top_up() {
 
 # canary_ablate_queue [--dry-run] -> queues the context ablation of plan pasted-content-id-454e-post-lauren-memoized-sky P4: each task
 # of BENCH_CANARY_ABLATION under each condition (full, domain, minimal), `reps` runs a cell, as claude lanes at low priority (the
-# lane queue's own). A cell already queued is kept (canary_known), so a second pass queues only what is missing. The scorer is
+# lane queue's own). A cell with a queued, running or graded run in any week of the last 10d is kept, so a pass in a later week queues only what is missing. The scorer is
 # `fleet-bench canary ablate`; a cell that fails is said and the rest still queue (rc 1). The full arm runs the same brief as the two others
 # (it ends the session, no wind-down) and pools into the baseline lane: a full-context run is the baseline condition. The file holds the task set, the reps and the pre-registered gain, which it also reads.
 canary_ablate_queue() {
-  local dry='' reps rep ctx n=0 rc=0 only_ids="" only_pts=""   # only_*: read by canary_lane_queue (dynamic scope)
+  local dry='' reps rep ctx n=0 rc=0 only_ids="" only_pts="" missing="" id cells="" w=0   # only_*: read by canary_lane_queue (dynamic scope)
   case "${1:-}" in '') ;; --dry-run) dry=1 ;; *) say "usage: fleet-triage canary ablate [--dry-run]"; return 2 ;; esac
   [ -r "$BENCH_CANARY_ABLATION" ] || { say "canary ablate: no task set at $BENCH_CANARY_ABLATION"; return 2; }
   only_ids=$(jq -r '.tasks | join(",")' "$BENCH_CANARY_ABLATION") reps=$(jq -r '.reps' "$BENCH_CANARY_ABLATION") || return 2
   [[ "$reps" =~ ^[1-9][0-9]*$ ]] && [[ "$only_ids" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*(,[A-Za-z0-9][A-Za-z0-9_-]*)*$ ]] ||
     { say "canary ablate: $BENCH_CANARY_ABLATION needs tasks (ids) and reps (a whole number)"; return 2; }
-  if [ -n "$dry" ]; then
-    say "canary ablate: would queue $(( $(tr ',' '\n' <<<"$only_ids" | wc -l) * 3 * reps )) runs: ${only_ids//,/ } x full domain minimal x $reps"; return 0
-  fi
+  # A cell holds across weeks: its title names it in any week (rep 1 has no ~r suffix), so a cell with a queued, running
+  # or graded run in the 10d canary_known_load reads is not queued again.
+  canary_known_load || { say "canary ablate: the queue is unreadable, so no cell is known"; return 1; }
   for rep in $(seq 1 "$reps"); do
     for ctx in full domain minimal; do
-      CANARY_QUIET=1 canary_lane_queue claude "" "" 0 "$ctx" "$([ "$rep" -lt 2 ] || echo "$rep")" || { rc=1; say "canary ablate: rep $rep of $ctx could not be queued"; }
-      n=$((n + CANARY_ADDED))
+      missing=''; for id in ${only_ids//,/ }; do
+        grep -qE "^check\(canary\): $id [0-9]{4}w[0-9]{2} claude#$ctx$([ "$rep" -lt 2 ] || echo "~$rep")\$" <<<"$CANARY_KNOWN" || { missing+="${missing:+,}$id"; cells+="${cells:+, }$id $ctx r$rep"; w=$((w + 1)); }
+      done
+      [ -n "$missing" ] && [ -z "$dry" ] || continue   # a dry run, or every task of this cell already has a run
+      CANARY_QUIET=1 only_ids=$missing canary_lane_queue claude "" "" 0 "$ctx" "$([ "$rep" -lt 2 ] || echo "$rep")" && n=$((n + CANARY_ADDED)) || { rc=1; say "canary ablate: rep $rep of $ctx could not be queued"; }
     done
   done
+  [ -z "$dry" ] || { say "canary ablate: would queue $w runs: $cells"; return 0; }
   say "canary ablate: $n queued for $(canary_week) (the rest already queued)"
   return $rc
 }

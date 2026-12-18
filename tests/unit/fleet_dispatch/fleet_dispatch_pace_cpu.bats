@@ -199,7 +199,7 @@ export DISPATCH_CPUS_ALLOWED=0-3
   assert_equal "$(reads)" 1
   # In one command's share: a start it writes changes the record, so its next gate reads it afresh and counts it.
   : > "$NOTES_FIXTURE/calls.log"
-  RECORD_SHARE=$(mktemp -d "$BATS_TEST_TMPDIR/record.XXXXXX")
+  SCRATCH=$(mktemp -d "$BATS_TEST_TMPDIR/scratch.XXXXXX")
   run pending_load 4
   assert_output "1 4.0"
   run pending_load 4
@@ -214,7 +214,7 @@ export DISPATCH_CPUS_ALLOWED=0-3
   assert_output "3 12.0"
   assert_equal "$(reads)" 3
   # Three record changes keep one copy, the newest, and no part file: a long kick never fills tmpfs /tmp.
-  run bash -c 'ls "$1" | wc -l' _ "$RECORD_SHARE"
+  run bash -c 'ls "$1" | wc -l' _ "$SCRATCH"
   assert_output 1
   # A failed read is not kept: the next reader tries again and counts the starts once it reads.
   dispatch_started now d
