@@ -7,6 +7,7 @@ use super::prs::{is_ancestor, re_quote};
 use super::prs_store::{each, field, values};
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use crate::queue::store::ACTIVE;
 use agent_core::forge::remote;
 use std::io::{BufRead, BufReader};
 
@@ -262,7 +263,7 @@ pub fn validate_hold(q: &str, slugs: &str, h: &Head) -> Option<String> {
     if vd == "fail" && head_covers(h, &vh) && merges_clean(h, &vh) {
         return Some(format!("failed {v}"));
     }
-    let live = ["queued", "running", "review"].contains(&st.as_str());
+    let live = ACTIVE.contains(&st.as_str());
     let sha = v.rsplit('-').next().unwrap_or_default();
     (live && vd != "fail" && head_covers(h, sha)).then(|| format!("{v}, a second agent's review"))
 }
