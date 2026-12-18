@@ -2,7 +2,7 @@
 # One row per bridge (a bash lib the fleet crate sources, by basename, or the crate file of a sourcing script)
 # and per file of bash that calls a Rust store op: kind, lib or file, count, and what retires it (the phase,
 # else `keep: <why>`). It only shrinks: the PR that retires a site lowers its row (--write-baseline prints it).
-# P153 holds every shared-lib bridge until it splits them by lib into ports or `keep:` glue rows.
+# P157 holds every shared-lib bridge until it splits them by lib into ports or `keep:` glue rows.
 bridge	.local/src/fleet/src/acct/launch.rs	1	P157
 bridge	.local/src/fleet/src/acct/link.rs	1	P157
 bridge	.local/src/fleet/src/acct/park/sys.rs	2	P157
