@@ -1008,7 +1008,6 @@ fn feed_row(
     let mode = all.iter().any(|t| t == "plan").then_some("plan");
     let go = all.iter().any(|t| t == "go");
     let ask = all.iter().any(|t| t.starts_with("ask/"));
-    let size = crate::projects::size_name(line);
     let (ty, area) = crate::projects::row_type_area(line).unzip();
     let (tags, tags_cased): (Vec<String>, Vec<String>) = all
         .into_iter()
@@ -1035,7 +1034,7 @@ fn feed_row(
         id: md::row_id(line),
         r#type: ty,
         area,
-        size,
+        size: crate::projects::size_name(line),
         points: crate::projects::points_of(line),
         text: md::task_text(line),
         tags,
@@ -1093,10 +1092,10 @@ fn epic_ranked(
 }
 
 /// `row` ranked at its [`crate::rank::Lift`] when a more urgent open row of its sheet waits on it
-/// (`lifts`), as [`epic_ranked`] ranks an epic: its priority and rank only, never its tag.
+/// (`lifts`), as [`epic_ranked`] ranks an epic: its priority and rank only, never its tag. A
+/// closed row has no lift, so it passes through as it came.
 fn lifted(
     mut row: FeedRow,
-    line: &str,
     lifts: &crate::rank::Lifts,
     today: chrono::NaiveDate,
     aim: Option<&crate::rank::Aim>,
@@ -1104,9 +1103,9 @@ fn lifted(
     let Some(l) = row.id.as_deref().and_then(|id| lifts.get(id)) else {
         return row;
     };
+    let mut rank = crate::rank::aimed(&row.raw, today, aim);
     row.priority = md::PRIORITIES[usize::from(l.prio)].0;
     row.lifted_by = Some(l.by.clone());
-    let mut rank = crate::rank::aimed(line, today, aim);
     rank.prio = l.prio;
     row.rank = rank.key();
     row
@@ -1163,7 +1162,7 @@ fn open_rows_for_dir(
             let o = o.owned(&r.text);
             let row = feed_row(&o, (r.line, &r.text), r.details, today);
             if row.r#type.as_deref() != Some("epic") {
-                out.rows.push(lifted(row, &r.text, &lifts, today, o.aim));
+                out.rows.push(lifted(row, &lifts, today, o.aim));
                 continue;
             }
             let tree = tree

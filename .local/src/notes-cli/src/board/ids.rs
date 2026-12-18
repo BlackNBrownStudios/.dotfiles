@@ -46,31 +46,23 @@ pub(super) fn rows_by_id(
     };
     let mut out = Vec::new();
     let feed = |o: (&str, &str, Lane, &str, &std::path::Path), r: Row| row_of(o, r, today);
-    let sheet = Lane::Human;
     if let Some((path, content, cur)) = read_sheet(dir) {
         let lines: Vec<&str> = content.lines().collect();
         let all_open = crate::sheet::open_rows(&content);
-        // Over every open row of the sheet, as the open feed ranks it: the rows waiting on a
-        // wanted row are rarely wanted themselves.
+        // Over every open row, as the open feed ranks it: what waits on a wanted row is rarely wanted.
         let lifts = crate::rank::Lifts::of(all_open.iter().map(|(_, l)| *l));
-        let open: Vec<_> = all_open
+        let open = all_open
             .into_iter()
             .filter(|(_, l)| wanted(l))
-            .map(|(n, l)| (n, l, md::brief_details(&lines, n - 1)))
-            .collect();
-        for row in open {
-            let v = crate::projects::version_or_default(crate::sheet::version_of(row.1, cur));
-            let line = row.1;
-            let fed = feed((profile, project, sheet, &v, &path), row);
-            out.push(lifted(fed, line, &lifts, today, None));
-        }
+            .map(|(n, l)| (n, l, md::brief_details(&lines, n - 1)));
         let done = project_tasks::done_rows(&content)
             .into_iter()
             .filter(|r| wanted(lines[r.start]))
             .map(|r| (r.start + 1, lines[r.start], block(&lines, &r)));
-        for row in done.collect::<Vec<_>>() {
+        for row in open.chain(done).collect::<Vec<_>>() {
             let v = crate::projects::version_or_default(crate::sheet::version_of(row.1, cur));
-            out.push(feed((profile, project, sheet, &v, &path), row));
+            let fed = feed((profile, project, Lane::Human, &v, &path), row);
+            out.push(lifted(fed, &lifts, today, None));
         }
     }
     // The agent note holds both lanes' rolled-off rows, the human sheet's under its own
