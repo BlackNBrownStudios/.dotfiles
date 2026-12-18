@@ -958,7 +958,7 @@ throughput_items() {
   assert_failure 1
   assert_output --regexp '^finished 2 queue items ok in the 24h to .*, under the bar of 3 \(finished_items_day_min\)$'
   # NEGATIVE CONTROL: at the bar it passes.
-  echo finished_items_day_min=2 >> "$KPI_THRESHOLDS"
+  sed -i "s/^finished_items_day_min=.*/finished_items_day_min=2/" "$KPI_THRESHOLDS"
   BENCH_NOW=$T0 run "$SUBJECT" throughput --check
   assert_success
   assert_output --partial 'finished 2 queue items ok'

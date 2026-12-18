@@ -165,11 +165,10 @@ kpi_store() { bench_store "$@" --outcomes <(outcomes_newest) --ci <(ci_claimed) 
 # counted-now KPIs read null: nothing records them as of a past time. chain gives {}: it keeps only
 # counted-now rows.
 kpi_json() {
-  local lim='{}' cm=${3:-}
-  [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
+  local cm=${3:-}
   [ -n "$cm" ] || cm=$(kpi_live "$1")
   kpi_store kpi-json --at "$1" \
-    --counts <(kv_json <<<"$2") --limits <(printf '%s\n' "$lim") --live <(printf '%s\n' "$cm") --counted-keys "$KPI_NOW" \
+    --counts <(kv_json <<<"$2") --limits <(kpi_limits) --live <(printf '%s\n' "$cm") --counted-keys "$KPI_NOW" \
     --live-keys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_STARTUP $KPI_SANDBOX $KPI_POOL $KPI_CLOSE $KPI_CHURN" --owner-keys "$KPI_OWNERS"
 }
 
@@ -714,10 +713,8 @@ cmd_churn() {
 # SessionStart row (a resume counts) is newer than startup_stale_h (48) or the newest start has no
 # ready time: a quiet or blind recorder trips too.
 cmd_startup() {
-  local lim='{}'
   case "${1:-}" in ""|--json|--check) ;; *) say "usage: fleet-bench startup [--json|--check]"; return 2 ;; esac
-  [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
-  bench_store startup --now "$(now)" --limits <(printf '%s\n' "$lim") --starts "$CLAUDE_STARTUP_LOG" ${1:+"$1"}
+  bench_store startup --now "$(now)" --limits <(kpi_limits) --starts "$CLAUDE_STARTUP_LOG" ${1:+"$1"}
 }
 
 # effect <T | owner/repo#N> [--days N] [--compare C] [--json] -- what changed after a change landed:

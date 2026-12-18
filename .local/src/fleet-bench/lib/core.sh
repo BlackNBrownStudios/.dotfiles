@@ -204,6 +204,9 @@ kpi_lines() { settings_kpi_lines "$KPI_THRESHOLDS"; }
 # kv_json -> key=value lines on stdin as one object; a value that is not a number is null
 kv_json() { jq -Rn '[inputs | select(length > 0) | split("=") | {key: .[0], value: (.[1] | tonumber? // null)}] | from_entries'; }
 
+# kpi_limits -> the bars as one object (kpi_lines | kv_json), {} when KPI_THRESHOLDS is unreadable: what each store op's --limits reads
+kpi_limits() { if [ -r "$KPI_THRESHOLDS" ]; then kpi_lines | kv_json; else echo '{}'; fi; }
+
 effect_lines() { cat "$EFFECT" 2>/dev/null || true; }
 
 # prom_match_rows -> cc:pool_match_{slots,busy,runners} per pool and cc:pool_match_labels "<pool>/<label sets>":
@@ -351,7 +354,7 @@ main() {
     findings) shift; cmd_findings "$@" ;;
     respond) shift; cmd_respond "$@" ;;
     loop) shift; cmd_loop "$@" ;;
-    throughput) shift; cmd_throughput "$@" ;;
+    throughput) shift; if [ "${1:-}" = --check ]; then shift; throughput_check "$@"; else cmd_throughput "$@"; fi ;;
     waits) shift; cmd_waits "$@" ;;
     flow) shift; cmd_flow "$@" ;;
     forecast) shift; cmd_forecast "$@" ;;
