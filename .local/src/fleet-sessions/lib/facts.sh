@@ -677,7 +677,7 @@ phases_word() {
 #                 when the item was returned to its gated board row and the row names the PR (handed back), or ->
 #                [<landing wait: "train #T", the open landing train the OPEN PR rides (train_of), "the landing queue" (queued_in),
 #                 "slot holder #H", the PR whose slot refused it (slot_refuser), "lapsed train #T" when nothing lands
-#                 that train (train_landing), the item's validate wait or "failed <validate slug>" (validate_hold), or ->]
+#                 that train (train_lapse), the item's validate wait or "failed <validate slug>" (pr_wait), or ->]
 #                [<cron: yes when a recurring cron the session scheduled is still live (wake_facts), or ->]
 #                [<merged PRs: work_blockers' 23rd, - here>]
 #                [<carried: the live items its own running items filed (carried_by) and the open PRs they record (item_open_prs, "<repo>#<n>"), comma-separated, or ->]

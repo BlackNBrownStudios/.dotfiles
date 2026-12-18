@@ -5,7 +5,8 @@
 //! the fact reads that call nothing back (the pending asks, heavy, restored and parked panes, the
 //! stores' roots), the views over the state document (explain, close, the list, a worker's copy),
 //! the wait reads over a session's processes (waits) and its transcript's background tasks (tasks),
-//! the wakes it scheduled (wakes) and the queue items that carry it (handoffs).
+//! the wakes it scheduled (wakes), the queue items that carry it (handoffs), and the landing reads
+//! of its open PR: a lapsed train wait, the critical path, the PR's owner and its wait (landing).
 //! The bash reaches them through `fleet-sessions store <op>` (cli), one-line wrappers in its libs,
 //! until the passes that call them are ported.
 
@@ -15,6 +16,7 @@ pub mod cli;
 pub mod facts;
 pub mod git;
 pub mod handoffs;
+pub mod landing;
 pub mod ledger;
 pub mod proof;
 pub mod prs;

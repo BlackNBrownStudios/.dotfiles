@@ -332,7 +332,7 @@ review_verdict() {
   [ $((${#vslug} + 3)) -le 140 ] || die "$vslug is too long for the $REVIEW_CONTEXT status's 140-character description"
   desc="$vslug: $vnote"; desc=${desc:0:140}
   out=$(pr_post_status "$sha" "$state" "$REVIEW_CONTEXT" "$desc" 2>&1) || fail validate "could not post the $REVIEW_CONTEXT status on ${sha:0:8}: $(lastline "$out")"
-  # The item keeps the verdict too, the record fleet-sessions' validate_hold reads; the gate reads only the status.
+  # The item keeps the verdict too, the record fleet-sessions' pr_wait reads (src/sessions/proof.rs validate_hold); the gate reads only the status.
   aq_retry set "$vslug" "verdict=$verdict" "verdict_head=$sha" "note=$vnote" >/dev/null 2>&1 || echo "validate: could not record the verdict on $vslug" >&2
   echo "validate: posted $REVIEW_CONTEXT $verdict on ${sha:0:8} for $vslug"
   [ "$verdict" = fail ] || return 0

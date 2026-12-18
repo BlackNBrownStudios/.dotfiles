@@ -4,7 +4,7 @@
 //! main cache (`$MAIN_CACHE`) for a TTL. The file names are the bash libs' own (`slug_`, `canon_`,
 //! `base_`, `fetched_` and the `.lock` of a fill), so a pass cache a bash step started is read here.
 
-use agent_core::forge::remote::{forge_remote, state_dir, Hosts};
+use agent_core::forge::remote::{self, forge_remote, state_dir, Hosts};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -73,6 +73,17 @@ pub fn pass_fill(file: &Path, fill: impl FnOnce() -> String) -> String {
 }
 
 /// The origin URL of `dir` as a file-name-safe key: each byte outside `[A-Za-z0-9]` is one `_`. One
+/// `owner/repo` of `dir`'s origin, empty for no dir or no origin (origin-repo.sh's origin_repo).
+pub fn origin_repo(dir: &str) -> String {
+    if dir.is_empty() {
+        return String::new();
+    }
+    match remote::git(dir, &["remote", "get-url", "origin"]) {
+        Some(url) if !url.is_empty() => remote::url_repo(&url),
+        _ => String::new(),
+    }
+}
+
 /// answer per directory per pass (`cache`), because a pass asks 700 times. None for no origin.
 pub fn repo_slug(dir: &str, cache: &str) -> Option<String> {
     let f = keyed(cache, "slug_", dir);

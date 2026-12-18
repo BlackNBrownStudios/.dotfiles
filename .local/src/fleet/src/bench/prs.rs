@@ -158,7 +158,7 @@ fn owners(
 
 /// An item's headline as fleet-dispatch item_headline reads it: its title, else the first
 /// non-blank line of its task (`agent-queue add "<task>"` stores no title).
-fn headline(i: &Value) -> String {
+pub(crate) fn headline(i: &Value) -> String {
     let title = str_or_empty(i, "title");
     if !title.trim().is_empty() {
         return title.to_owned();
