@@ -701,9 +701,10 @@ settle_stamp() {
 }
 
 # settle_answer <slug> <ask id> -- act on the answered ask of the chain after the failed <slug>: return sends
-# the items back to their rows, drop closes them and their rows (cancel_guard reads the ask), retry stamps the failed
-# item settle_retry: <ask id> and queues it again (reopen --queue), the items keeping their after: on it. Each item
-# loses its dead_ask: first, so a retry that does not take, or fails again, is asked afresh. keep, the option asks
+# the items back to their rows, drop closes them and their rows (cancel_guard reads the ask), retry queues the failed
+# item again (reopen --queue), the items keeping their after: on it, then stamps it settle_retry: <ask id>
+# once it is queued, so a reopen that refused leaves no stamp for a retry that never ran. Each item loses its dead_ask:
+# first, so a retry that does not take, or fails again, is asked afresh. keep, the option asks
 # offered before ar-10081, which left them waiting for good, only takes their dead_ask: off, so the next settle-after
 # asks again with these options. An answer that picks no option is said, and leaves them.
 settle_answer() {
@@ -716,9 +717,10 @@ settle_answer() {
       ( lock; settle_chain "$slug" || { unlock; exit 0; }; settle_unstamp; rc=$?; unlock; exit "$rc" ) ;;
     retry)
       ( lock; settle_chain "$slug" || { unlock; exit 0; }
-        settle_unstamp && fm_set "$SF" settle_retry "$aid" || { unlock; exit 1; }
+        settle_unstamp || { unlock; exit 1; }
         unlock
-        cmd_reopen "$slug" --queue --why "retry: ask $aid on the ${#chain[@]} items after it" ) ;;
+        ( cmd_reopen "$slug" --queue --why "retry: ask $aid on the ${#chain[@]} items after it" ); rc=$?
+        lock; f="$(find_item "$slug")"; [ -z "$f" ] || fm_set "$f" settle_retry "$aid" || rc=1; unlock; exit "$rc" ) ;;
     return | drop)
       ( lock; settle_chain "$slug" || { unlock; exit 0; }
         return_chain "$slug" "$slug failed" "$aid" "$([ "$pick" = return ] || echo 1)" "$slug" "$(settle_cause "$slug" "$(fm_get "$SF" end_reason)")" ) ;;
