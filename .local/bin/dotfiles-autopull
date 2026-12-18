@@ -10,7 +10,8 @@
 #                                   happened; nothing for a repo that is not one of the checkouts
 #   dotfiles-autopull --now <path> --bg   the same pass detached, one line logged when it ends; the
 #                                   lease holder's `fleet-dispatch record` runs it on every host for any landing
-#   dotfiles-autopull --lock-secs   print how long a --now pass waits for the pass before it, the
+#   dotfiles-autopull --flight-secs print the longest a fetched merge waits for a pass to check it out:
+#                                   the lock wait, then that pass's builds before its fast-forward; the
 #                                   grace dotfiles-drift gives a merge before it counts it as BEHIND
 #
 # Stow serves the main checkouts, so a merged change is live only once its checkout moves, and a
@@ -89,7 +90,10 @@ BUILD_DIR="${DOTFILES_AUTOPULL_BUILD_DIR:-$CACHE_DIR/build}"
 # shellcheck source=../lib/build-scope.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/build-scope.sh"   # building's scope, jobs and nice
 LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # a --now pass waits this long for the one before it
-[ "${1:-}" = --lock-secs ] && { echo "$LOCK_SECS"; exit 0; }
+# A merge fetched while a pass holds the lock waits up to LOCK_SECS for it, then up to BUILD_SECS for its own
+# pass's pre-merge builds (the deadline pass_start fixes). ctl-hel1, 2026-12-18: agent-web spent the budget
+# each pass, and merges reached the checkout 1150 to 1889s after they were fetched, past LOCK_SECS (ar-10035).
+[ "${1:-}" = --flight-secs ] && { echo "$((LOCK_SECS + BUILD_SECS))"; exit 0; }
 
 command -v git >/dev/null 2>&1 || exit 0
 
