@@ -1658,6 +1658,9 @@ jobs:
       TEST_IMAGE_KIND: lean   # shellcheck and the house rules
     steps:
       - *group-alive
+      # The job's clock, as in the fast job: the lint step's deadline counts from here.
+      - name: Start the job's clock
+        run: echo "LINT_START_S=$(date +%s)" >>"$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           # The copy and shape step diffs the PR merge commit against its first parent, the base tip.
@@ -1673,8 +1676,21 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - uses: ./.github/actions/bats-vendor
+      # The shellcheck pass stops LINT_STOP_MARGIN seconds before the job's timeout (tests/lint.sh shellcheck_pass)
+      # and says how far it got and what CPU the pod had. Why: a pass stalled on a starved job pod ran 13 minutes
+      # with no output until the timeout cancelled the job, which left no lint result and nothing to trace the
+      # stall by (merge_group run 50238186535, ar-10331). measured: a green lint job runs p99 523 s, max 601 s over
+      # 418 jobs (2026-12-17 06:17Z to 12-18 07:10Z), so the stop at 780 s never cuts a healthy pass.
       - name: lint
-        run: tests/docker.sh lint
+        env:
+          LINT_GUARD: 900         # the job's timeout-minutes, in seconds
+          LINT_STOP_MARGIN: 120   # the stop's report and the steps after it
+        run: |
+          now=$(date +%s)
+          began=${LINT_START_S:?the clock step did not run}
+          ((began <= now && began > now - LINT_GUARD)) || began=$now
+          export LINT_DEADLINE=$((began + LINT_GUARD - LINT_STOP_MARGIN))
+          tests/docker.sh lint
       # No long function or file grows and no copy is added (.local/bin/shape-grow, whose header holds
       # the rules; .config/shape-grow/copy.conf and size.conf at the base tune them). A pull request
       # only: it measures what the merge adds to the base tip. The body comes from the API when the
