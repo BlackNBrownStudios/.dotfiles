@@ -10,14 +10,10 @@ use crate::call::Call;
 use std::io::Write;
 
 /// The gate ops, each with the flags it reads beyond the hold world.
-const OPS: [(&str, &[&str]); 13] = [
+const OPS: [(&str, &[&str]); 12] = [
     ("gate", &["--json", "--all"]),
     ("pending-gates", &["--keep-after", "--own-pr-set"]),
     ("add-gates", &["--rows-filed"]),
-    (
-        "board-gates",
-        &["--keep-after", "--own-pr-set", "--hold-why", "--rows"],
-    ),
     ("start-gate", &[]),
     ("hold-reason", &[]),
     ("dispatch-held", &[]),
@@ -102,27 +98,6 @@ fn op_add_gates(c: &Call) -> Result<i32, String> {
         c.flag("--rows-filed").unwrap_or(""),
     )?;
     out(&format!("{}\x1f{}\x1f{}\x1e", g.items, g.rows, g.hold));
-    Ok(0)
-}
-
-/// `board-gates <slug> <after items> <tags> --hold-why <what the add is held on> --rows <rows>`.
-fn op_board_gates(c: &Call) -> Result<i32, String> {
-    let w = hold_world(c)?;
-    let p = pending(
-        c,
-        word(c, 0, "a slug")?,
-        word(c, 1, "after")?,
-        word(c, 2, "tags")?,
-        "",
-        "hold",
-    );
-    let held = !c.flag("--hold-why").unwrap_or("").is_empty();
-    out(&writers::board_gates(
-        &w,
-        &p,
-        held,
-        c.flag("--rows").unwrap_or(""),
-    )?);
     Ok(0)
 }
 
@@ -273,7 +248,6 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
         "gate" => op_gate(c),
         "pending-gates" => op_pending_gates(c),
         "add-gates" => op_add_gates(c),
-        "board-gates" => op_board_gates(c),
         "start-gate" => op_start_gate(c),
         "hold-reason" => op_hold_reason(c),
         "dispatch-held" => op_dispatch_held(c),

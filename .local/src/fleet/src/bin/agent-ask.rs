@@ -1,8 +1,14 @@
-//! agent-ask's front. `--version`, `store` (the core the bash libs call: the ask files, the
-//! option naming, the field drop) and the read verbs `list`, `count`, `show`, `decision`,
-//! `answer-names` and `resumable` are native; every other verb is the bash entry's, exec'd with the same
-//! arguments, so the bash tool runs exactly as it did when the link pointed at it.
+//! agent-ask: the human<->agent ask queue, all Rust ([`fleet::ask::cli`]). There is no bash tool
+//! behind it, so `--version` says `bash none`.
 
 fn main() {
-    fleet::front::main_with("agent-ask", fleet::ask::cli::store, fleet::ask::cli::VERBS)
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    if args.len() == 1 && args[0] == "--version" {
+        println!("{}", fleet::front::version_line("agent-ask"));
+        std::process::exit(0);
+    }
+    std::process::exit(fleet::ask::cli::main(&args))
 }

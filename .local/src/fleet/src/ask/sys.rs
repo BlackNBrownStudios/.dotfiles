@@ -1,6 +1,6 @@
-//! What the judge, due and park ports reach outside the ask files: a child process, the bash entry
-//! as a library (the functions that stay bash until their own ports), and the entry's own
-//! configuration, read once from it so no default has a second home here.
+//! What the verbs reach outside the ask files: a child process, a shared bash lib as a library (the
+//! functions that stay bash in `.local/lib`), and agent-ask's settings: each default's one home is
+//! `Ctx::defaults` here, and a lib's own values are read from that lib.
 
 use super::{drop, set, state};
 use crate::clock;
@@ -30,7 +30,7 @@ impl Ran {
     }
 
     /// The bridge itself failed, not the function it called: the shell could not start (127), the
-    /// entry would not load so the function was not found (127), the script was not runnable
+    /// lib would not load so the function was not found (127), the script was not runnable
     /// (126), or a signal ended it (128 and up). A bridged function answers 0 or 1.
     pub fn failed(&self) -> bool {
         self.code >= EX_BRIDGE
@@ -160,39 +160,66 @@ pub fn plain(words: &[&str]) -> Ran {
     run(words, &Opt::default())
 }
 
-/// The bash entry this binary sits beside (`<checkout>/.local/src/agent-ask/agent-ask`), resolved
-/// from the binary itself as the front resolves it.
-fn entry() -> Result<PathBuf, String> {
+/// `<checkout>/.local`, from this binary at `<checkout>/.local/src/fleet/target/release/<bin>`:
+/// the shared bash libs sit in its `lib/`. Resolved from the binary, as the front resolves a tool.
+pub fn local() -> Result<PathBuf, String> {
     let exe = crate::front::own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?;
-    crate::front::bash_dir(&exe, "agent-ask").map(|d| d.join("agent-ask"))
+    match exe.ancestors().nth(5) {
+        Some(l) if l.join("lib").is_dir() => Ok(l.to_path_buf()),
+        _ => Err(format!(
+            "{} is not under <checkout>/.local/src/fleet/target/release, so no shared lib can be found",
+            exe.display()
+        )),
+    }
 }
 
-/// Run `script` in a bash that has sourced the agent-ask entry, which defines every function it
-/// has without running a verb. `args` are `$1`... of the script. A function that stays bash (the
-/// answer, the session reads, the shared libs) is called this way, so it keeps one home.
-pub fn bash(script: &str, args: &[&str], o: &Opt) -> Ran {
-    let entry = match entry() {
-        Ok(e) => e,
-        Err(e) => {
-            eprintln!("agent-ask: {e}");
-            return Ran::none(EX_NO_RUN);
-        }
+/// The shared bash lib `name`: `.local/lib/<name>`, the two that live elsewhere by their own
+/// paths, and the override a test gives fleet-hosts.sh and project-name.sh.
+fn lib_path(name: &str) -> Result<PathBuf, String> {
+    let over = match name {
+        "fleet-hosts.sh" => "FLEET_HOSTS_LIB",
+        "project-name.sh" => "PROJECT_NAME_LIB",
+        _ => "",
     };
-    let entry = entry.to_string_lossy().into_owned();
-    let body = format!(". \"$1\"; shift; {script}");
-    let mut words = vec!["bash", "-c", body.as_str(), "bash", entry.as_str()];
+    if let Some(p) = std::env::var_os(over).filter(|p| !over.is_empty() && !p.is_empty()) {
+        return Ok(PathBuf::from(p));
+    }
+    let l = local()?;
+    Ok(match name {
+        "project-name.sh" => l.join("../.config/shared-hooks/project-name.sh"),
+        "panel-palette.sh" => l.join("src/tmux/panel-palette.sh"),
+        _ => l.join("lib").join(name),
+    })
+}
+
+/// Run `script` in a bash that has sourced the shared libs `libs` (`.local/lib` names) and nothing
+/// else, under the `set -uo pipefail` the libs were written for. `args` are `$1`... of the script.
+/// A function that stays bash in a shared lib (the judge's policy reads, settings, the hosts,
+/// project names) is called this way, so it keeps one home.
+pub fn bash(libs: &[&str], script: &str, args: &[&str], o: &Opt) -> Ran {
+    let mut paths = Vec::with_capacity(libs.len());
+    for l in libs {
+        match lib_path(l) {
+            Ok(p) => paths.push(p.to_string_lossy().into_owned()),
+            Err(e) => {
+                eprintln!("agent-ask: {e}");
+                return Ran::none(EX_NO_RUN);
+            }
+        }
+    }
+    let body = format!(
+        "set -uo pipefail; {}{script}",
+        ". \"$1\"; shift; ".repeat(paths.len())
+    );
+    let mut words = vec!["bash", "-c", body.as_str(), "bash"];
+    words.extend(paths.iter().map(String::as_str));
     words.extend_from_slice(args);
     run(&words, o)
 }
 
-/// `bash` with the stderr kept and nothing on stdin.
-pub fn bash_fn(script: &str, args: &[&str]) -> Ran {
-    bash(script, args, &Opt::default())
-}
-
 /// What a bridged function printed, trimmed of its trailing newline, when it succeeded.
-pub fn ok(script: &str, args: &[&str]) -> Option<String> {
-    let r = bash(script, args, &Opt::default());
+pub fn ok(libs: &[&str], script: &str, args: &[&str]) -> Option<String> {
+    let r = bash(libs, script, args, &Opt::default());
     r.ok().then(|| r.out.trim_end_matches('\n').to_string())
 }
 
@@ -206,26 +233,14 @@ pub enum Probe {
 }
 
 /// `ok`, with the three outcomes kept apart.
-pub fn probe(script: &str, args: &[&str]) -> Probe {
-    let r = bash(script, args, &Opt::default());
+pub fn probe(libs: &[&str], script: &str, args: &[&str]) -> Probe {
+    let r = bash(libs, script, args, &Opt::default());
     if r.ok() {
         Probe::Yes(r.out.trim_end_matches('\n').to_string())
     } else if r.failed() {
         Probe::Failed
     } else {
         Probe::No
-    }
-}
-
-/// A bash yes-or-no reader (exit 0 with its words, 1 for no): Ok(Some(words)), Ok(None), or the
-/// exit code when it could not answer, which a guard must read as a refusal, never as a no. Stricter
-/// than `probe`, which reads any exit under the bridge's as a no: the human-floor guards need this one.
-pub fn reads(script: &str, args: &[&str]) -> Result<Option<String>, i32> {
-    let r = bash(script, args, &Opt::default());
-    match r.code {
-        0 => Ok(Some(r.out.trim_end_matches('\n').to_string())),
-        1 => Ok(None),
-        c => Err(c),
     }
 }
 
@@ -268,7 +283,7 @@ pub fn utc_of(spec: &str) -> Option<String> {
     r.ok().then(|| r.out.trim().to_string())
 }
 
-/// The conf keys the ports read from the entry: ask-judge.conf's, by `judge_conf`.
+/// The conf keys the verbs read: ask-judge.conf's, by `judge_conf`.
 pub const CONF: &[&str] = &["DELAY_RULES", "PROMPT", "STANDING_BAR", "STANDING_DAYS"];
 
 /// A command line a conf holds (`AGENT_ASK_QUEUE_CMD=agent-queue`, a word list) as its words.
@@ -293,30 +308,82 @@ pub fn epoch_of(s: &str) -> Option<i64> {
     r.ok().then(|| r.out.trim().parse().ok()).flatten()
 }
 
-/// The entry's variables the ports read, and the conf keys asked for, taken in one bash. A default
-/// lives in the entry (`: "${AGENT_ASK_X:=...}"`), never here.
+/// agent-ask's settings: each `AGENT_ASK_*` from the environment when set and not empty, else its
+/// default in `defaults.conf`, the constants the verbs share, and what the shared libs own (the
+/// judge's levels and hard stops, the call ledger, this host, the panel palette, ask-judge.conf's
+/// keys), read from those libs in one bash.
 pub struct Ctx {
     vars: HashMap<String, String>,
 }
 
 impl Ctx {
+    /// The shared libs' values, and the conf keys asked for (`judge_conf`, which reads
+    /// AGENT_ASK_<key> in the environment first).
     const DUMP: &'static str = r#"
-for v in ASKS_ROOT ASK_SELF ASK_BIN EX_BUDGET JUDGE_KILL_WAIT VERDICT_FIELDS VERDICT_KEYS TIMED_OUT AGAIN REOPEN_RESUME JUDGE_HARD_STOPS JUDGE_LEVELS FLEET_HOST GH_CHECK AGENTCTL_CALLS C_BOLD C_DIM C_INP C_SEL C_ERR C_OFF $(compgen -A variable -- AGENT_ASK_); do
+for v in EX_BUDGET JUDGE_HARD_STOPS JUDGE_LEVELS FLEET_HOST AGENTCTL_CALLS C_BOLD C_DIM C_INP C_SEL C_ERR C_OFF; do
   printf '%s\0%s\0' "$v" "${!v-}"
 done
 for k in "$@"; do printf '%s\0%s\0' "conf:$k" "$(judge_conf "$k" "")"; done"#;
 
-    /// The entry's variables, and ask-judge.conf's `conf` keys (AGENT_ASK_<key> in the
-    /// environment first, as `judge_conf` reads them).
+    /// Each setting's default, from `defaults.conf` with its `{name}` paths filled in. `bin` is
+    /// `.local/bin`.
+    fn defaults(bin: &Path) -> Vec<(String, String)> {
+        let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        let home = env("HOME").unwrap_or_default();
+        let local = bin.parent().unwrap_or(bin).to_string_lossy().into_owned();
+        let paths = vec![
+            (
+                "state".to_string(),
+                format!("{home}/.local/state/agent-ask"),
+            ),
+            ("local".to_string(), local),
+            ("bin".to_string(), bin.to_string_lossy().into_owned()),
+            (
+                "agents".to_string(),
+                env("AGENTCTL_CONF_DIR")
+                    .unwrap_or_else(|| format!("{home}/.config/agentctl/agents")),
+            ),
+            (
+                "dispatch".to_string(),
+                env("FLEET_DISPATCH_STATE")
+                    .unwrap_or_else(|| format!("{home}/.local/state/agentctl/dispatch")),
+            ),
+            (
+                "home_config".to_string(),
+                env("HOME_CONFIG").unwrap_or_else(|| format!("{home}/dev/home/home-config")),
+            ),
+            (
+                "lessons".to_string(),
+                agent_core::store::path("lessons")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            ("home".to_string(), home),
+        ];
+        parse_defaults(DEFAULTS, paths)
+    }
+
+    /// The settings, and ask-judge.conf's `conf` keys.
     pub fn load(conf: &[&str]) -> Result<Ctx, String> {
-        let r = bash(Self::DUMP, conf, &Opt::quiet());
+        let bin = local()?.join("bin");
+        let r = bash(
+            &["judge.sh", "panel-palette.sh", "fleet-hosts.sh"],
+            Self::DUMP,
+            conf,
+            &Opt::quiet(),
+        );
         if !r.ok() {
             return Err(format!(
-                "could not read the bash entry's settings (exit {})",
+                "could not read the shared libs' settings (exit {})",
                 r.code
             ));
         }
-        let mut vars = HashMap::new();
+        let mut vars: HashMap<String, String> = Self::defaults(&bin).into_iter().collect();
+        for (k, v) in std::env::vars() {
+            if k.starts_with("AGENT_ASK_") && (!v.is_empty() || !vars.contains_key(&k)) {
+                vars.insert(k, v);
+            }
+        }
         let mut it = r.out.split('\0');
         while let (Some(k), Some(v)) = (it.next(), it.next()) {
             vars.insert(k.to_string(), v.to_string());
@@ -324,7 +391,7 @@ for k in "$@"; do printf '%s\0%s\0' "conf:$k" "$(judge_conf "$k" "")"; done"#;
         Ok(Ctx { vars })
     }
 
-    /// A variable, empty when the entry sets none.
+    /// A variable, empty when none is set.
     pub fn s(&self, k: &str) -> &str {
         self.vars.get(k).map_or("", String::as_str)
     }
@@ -339,6 +406,34 @@ for k in "$@"; do printf '%s\0%s\0' "conf:$k" "$(judge_conf "$k" "")"; done"#;
         let v = self.s(&format!("conf:{k}"));
         if v.is_empty() { default } else { v }.to_string()
     }
+}
+
+/// Every setting's default, the content of agent-ask's tuning: data, not code.
+const DEFAULTS: &str = include_str!("defaults.conf");
+
+/// `KEY=value` lines (`#` comments and blank lines skipped; a value in double quotes keeps its
+/// edge spaces), each `{name}` filled from `known`, which starts as the paths and gains each key
+/// as it is read. An unknown `{name}` stays as written.
+fn parse_defaults(text: &str, mut known: Vec<(String, String)>) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for line in text
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let v = v
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .unwrap_or(v);
+        let v = known
+            .iter()
+            .fold(v.to_string(), |v, (n, x)| v.replace(&format!("{{{n}}}"), x));
+        known.push((k.to_string(), v.clone()));
+        out.push((k.to_string(), v));
+    }
+    out
 }
 
 /// The `agent-queue ask-holds` read: the items held behind an ask, and whether the read worked.
@@ -428,8 +523,33 @@ impl Env {
     }
 
     /// Whether the runner switch `runner.<id>.ENABLED` is no (agentctl disable <id>).
+    /// A malformed override row counts as off, as agentctl-run refuses the call on one; a bridge
+    /// that could not run says nothing about the switch, so it counts as on and says so.
     pub fn runner_off(&self, id: &str) -> bool {
-        bash_fn("ask_runner_off \"$1\"", &[id]).ok()
+        let agents = std::env::var("AGENTCTL_CONF_DIR")
+            .ok()
+            .filter(|d| !d.is_empty())
+            .unwrap_or_else(|| {
+                format!(
+                    "{}/.config/agentctl/agents",
+                    agent_core::session::home().display()
+                )
+            });
+        let conf = format!("{agents}/{id}.conf");
+        let r = bash(
+            &["settings.sh"],
+            "settings_runner_enabled \"$1\" \"$2\"",
+            &[id, &conf],
+            &Opt::default(),
+        );
+        if r.failed() {
+            eprintln!(
+                "agent-ask: could not read runner.{id}.ENABLED (exit {}), so it counts as on",
+                r.code
+            );
+            return false;
+        }
+        r.out.trim_end_matches('\n') != "yes"
     }
 
     /// The sessions waiting on the ask, the asker first.
@@ -441,6 +561,62 @@ impl Env {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn defaults_fill_paths_and_earlier_keys_and_keep_quoted_edge_spaces() {
+        let paths = vec![("home".to_string(), "/h".to_string())];
+        let got = parse_defaults(
+            "# a comment\n\nA=x y\nB={A} z\nC={home}/c\nD=\" t \"\nE={nope}\nno equals\n",
+            paths,
+        );
+        let want = [
+            ("A", "x y"),
+            ("B", "x y z"),
+            ("C", "/h/c"),
+            ("D", " t "),
+            ("E", "{nope}"),
+        ];
+        assert_eq!(got, want.map(|(k, v)| (k.to_string(), v.to_string())));
+        // The shipped file: every key once, each `{name}` filled.
+        let real = Ctx::defaults(Path::new("/l/bin"));
+        let mut keys: Vec<&str> = real.iter().map(|(k, _)| k.as_str()).collect();
+        let n = keys.len();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), n, "a key twice in defaults.conf");
+        for (k, v) in &real {
+            assert!(!v.contains('{'), "{k} keeps an unfilled name: {v}");
+        }
+        let get = |k: &str| real.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("TIMED_OUT"), Some("the judge call timed out after "));
+        assert_eq!(
+            get("AGENT_ASK_CAPABILITIES_DOC"),
+            Some("/l/src/docs/capabilities.md")
+        );
+        assert!(
+            get("VERDICT_KEYS").unwrap().starts_with("judge_rule ")
+                && get("VERDICT_KEYS").unwrap().ends_with(" judge_human_said")
+        );
+    }
+
+    #[test]
+    fn the_queue_holds_by_whole_id_from_one_read_and_an_unread_queue_holds_nothing() {
+        use crate::test_util::{logging_stub, Scratch};
+        let s = Scratch::new("holds");
+        let q = Queue::load(&logging_stub(
+            &s.0,
+            0,
+            "fix-menu\tK1\tyes|go\nship\tK1\t\nother\tK12\tok\n",
+        ));
+        assert!(q.read);
+        assert!(q.waits("K1") && q.waits("K12"));
+        assert!(!q.waits("K") && !q.waits("fix-menu"));
+        assert_eq!(q.holds[1], ("ship".into(), "K1".into(), String::new()));
+        let log = std::fs::read_to_string(s.0.join("stub.log")).unwrap();
+        assert_eq!(log, "ask-holds\n");
+        let dead = Queue::load(&logging_stub(&s.0, 1, ""));
+        assert!(!dead.read && !dead.waits("K1"));
+    }
 
     #[test]
     fn a_bridge_that_could_not_run_is_not_a_no() {

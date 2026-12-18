@@ -149,14 +149,13 @@ if [ ! -e "$CFG_DIR/env" ]; then
 elif grep -q "GATUS_BASE:=${GATUS}}" "$CFG_DIR/env" 2>/dev/null; then
     ok "env already points at $GATUS - left untouched"
 else
-    tmp="$(mktemp "${TMPDIR:-/tmp}/fleet-env.XXXXXX")"
+    # Read whole before the write: no temp file to leak if the run is killed between them.
     if grep -q 'GATUS_BASE' "$CFG_DIR/env"; then
-        sed "s|GATUS_BASE:=[^}]*|GATUS_BASE:=${GATUS}|" "$CFG_DIR/env" > "$tmp"
+        env_new=$(sed "s|GATUS_BASE:=[^}]*|GATUS_BASE:=${GATUS}|" "$CFG_DIR/env")
     else
-        { cat "$CFG_DIR/env"; printf '\n: "${GATUS_BASE:=%s}"\n' "$GATUS"; } > "$tmp"
+        env_new=$(cat "$CFG_DIR/env"; printf '\n: "${GATUS_BASE:=%s}"\n' "$GATUS")
     fi
-    cat "$tmp" > "$CFG_DIR/env"   # cat, not mv: preserve the stow symlink
-    rm -f "$tmp"
+    printf '%s\n' "$env_new" > "$CFG_DIR/env"   # written in place, not moved: preserve the stow symlink
     ok "updated GATUS_BASE=$GATUS (other settings preserved)"
 fi
 

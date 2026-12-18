@@ -343,7 +343,7 @@ probe_hosts() {
   fleet_hosts >/dev/null
   # A kick's later rounds keep the first round's read too: it is two Prometheus queries.
   [ "${KICK:-0}" = 1 ] && [ -n "$HOST_BOOKED" ] || HOST_BOOKED=$(read_booked)   # mechanism: KICK is cmd_kick's own mark, never a setting
-  d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-probe.XXXXXX") && { bot_grants > "$d/grants" & gpid=$!; } || d=''   # the forge bot's grants beside the ssh (bot_grants_keep)
+  d=$(scratch_mktemp -d) && { bot_grants > "$d/grants" & gpid=$!; } || d=''   # the forge bot's grants beside the ssh (bot_grants_keep)
   while IFS='|' read -r name place listed bad repos; do
     [ -z "${1:-}" ] || [ "$name" = "$1" ] || continue
     [ "$place" = true ] || [ -n "${1:-}" ] || continue

@@ -792,7 +792,7 @@ cmd_pull_after() {
   board=$(notes board --json 2>/dev/null) || { say "pull-after $id: notes board --json failed, so a pass promotes the rows after it"; return 1; }
   load_gates
   GATE_ST[after/$id]=clear
-  err=$(mktemp) || return 1
+  err=$(scratch_mktemp) || return 1
   # The rows come on fd 3, so nothing the body runs can read them: on stdin, the first start ate every
   # row after it (2026-11-20: ar-4071 behind ar-4069, chain-after-stuck). The start also gets
   # </dev/null, as in restore_world, so it never reads the closing session's stdin, and 3<&-, so the

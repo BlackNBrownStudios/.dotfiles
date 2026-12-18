@@ -21,11 +21,11 @@ fn has_line(file: &Path, line: &str) -> bool {
 }
 
 /// Whether the tables of prefixes say a prompt is not the human typing (`harness_text`, then
-/// `fleet_typed`, in one shell since each sources the whole entry): 0 one says so, 1 neither does,
-/// else a table could not be read.
+/// `fleet_typed`, typed-prefixes.sh, in one shell): 0 one says so, 1 neither does, else a table
+/// could not be read.
 fn typed_by_fleet(text: &str) -> i32 {
     let both = r#"harness_text "$1"; r=$?; [ "$r" -eq 1 ] || exit "$r"; fleet_typed "$1""#;
-    sys::bash(both, &[text], &Opt::default()).code
+    sys::bash(&["typed-prefixes.sh"], both, &[text], &Opt::default()).code
 }
 
 /// `settle-session <claude_session> answered [text...]`: the human typed into the session (the
@@ -327,7 +327,7 @@ fn return_one(env: &Env, f: &Path, all: bool, dry: bool) -> Result<Option<String
             "agent-ask: {id} is not an agent's answer ({st}, by {by})"
         ));
     }
-    let refused = agent_refused(&a, f, a.get("answer"))
+    let refused = agent_refused(env, &a, f, a.get("answer"))
         .map_err(|e| format!("agent-ask: {id} stays answered: {e}"))?;
     let Some(why) = refused else {
         return quiet(format!(

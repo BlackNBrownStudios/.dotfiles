@@ -59,5 +59,6 @@ TRIAGE_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 
 # Sourceable for tests; runs main only when executed.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  scratch_open fleet-triage || exit 1   # scratch.sh, sourced with fleet-bench
   triage_main "$@"
 fi

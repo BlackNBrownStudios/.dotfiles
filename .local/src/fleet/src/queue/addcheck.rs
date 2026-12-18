@@ -395,6 +395,8 @@ fn phase_ref(rest: &str) -> bool {
 /// named_row: the one board row id a title names, lower case: a line that opens with it (`ar-12:`,
 /// `ar-12 fix`, `ar-12`), a phase line (`ar-12 p3: ...`) aside, or one it ends with in brackets
 /// (`... (ar-12).`). `None` for no id or two different ones.
+/// An id inside the sentence only mentions a row (ar-5461), and an add for a row already filed works
+/// that row instead of filing a second one (ucp-134 stayed open after its epic shipped).
 pub fn named_row(title: &str) -> Option<String> {
     let mut ids: Vec<String> = Vec::new();
     for line in title.split('\n') {

@@ -1,8 +1,7 @@
 //! The `store` ops for the judge, the due pass, the park verbs, the answer verbs and the delivery
-//! verbs (`judge`, `due`, `route`, `learn`, `answer`, `relay`, `settle`, `deliver`, `reopen`): the
-//! verbs the bash entry hands over whole (with `post`, `check`, `card` and `trace`), and the one
-//! step the bash libs still call (`live-rules`). Each op loads the entry's settings once
-//! (`Env::load`), then runs the ported step.
+//! verbs (`judge`, `due`, `route`, `learn`, `answer`, `relay`, `settle`, `deliver`, `reopen`), with
+//! `post`, `check`, `card` and `trace`, and the one step judge-eval calls (`live-rules`). Each op
+//! loads agent-ask's settings once (`Env::load`), then runs its step.
 
 use super::due::{self, Out};
 use super::sys::{Env, CONF};
@@ -23,7 +22,7 @@ fn rest(c: &crate::call::Call) -> Vec<String> {
     c.words.clone()
 }
 
-/// The verbs the entry hands over whole, then the steps (`steps`); the last table owns the error.
+/// The verbs, then the steps (`steps`); the last table owns the error.
 pub fn table(c: &crate::call::Call) -> Result<Out, String> {
     match c.op.as_str() {
         "judge" => {
@@ -36,8 +35,12 @@ pub fn table(c: &crate::call::Call) -> Result<Out, String> {
         "precedents" => {
             let before = c.word(0, "a time")?;
             let env = env()?;
-            let cap = super::sys::ok("settings_require runner.ask-judge.PRECEDENTS", &[])
-                .and_then(|v| v.trim().parse::<usize>().ok());
+            let cap = super::sys::ok(
+                &["settings.sh"],
+                "settings_require runner.ask-judge.PRECEDENTS",
+                &[],
+            )
+            .and_then(|v| v.trim().parse::<usize>().ok());
             let Some(cap) = cap else {
                 eprintln!(
                     "agent-ask: the precedents could not be read (runner.ask-judge.PRECEDENTS)"
@@ -75,7 +78,7 @@ fn told(r: super::state::Said) -> Out {
     (String::new(), super::cli::said(r))
 }
 
-/// The answer and delivery verbs the entry hands over whole (answer.rs, relay.rs, settle.rs,
+/// The answer and delivery verbs (answer.rs, relay.rs, settle.rs,
 /// deliver.rs, reopen.rs).
 fn answers(c: &crate::call::Call) -> Result<Out, String> {
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
@@ -99,7 +102,7 @@ fn answers(c: &crate::call::Call) -> Result<Out, String> {
     }
 }
 
-/// The step the bash libs still call: the live rules.
+/// The step judge-eval calls: the live rules.
 fn steps(c: &crate::call::Call) -> Result<Out, String> {
     match c.op.as_str() {
         "live-rules" => {

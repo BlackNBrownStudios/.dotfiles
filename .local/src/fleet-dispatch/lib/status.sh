@@ -201,8 +201,8 @@ cmd_starved() {
 # branches (starve_record), which stats publishes for the hub's starve line.
 starved_run() {
   local rc=0 out starve_marks
-  out=$(mktemp) || { echo "unreadable: no temp file for the probe's output"; return 2; }
-  starve_marks=$(mktemp) || { rm -f "$out"; echo "unreadable: no temp file for the probe's marks"; return 2; }
+  out=$(scratch_mktemp) || { echo "unreadable: no temp file for the probe's output"; return 2; }
+  starve_marks=$(scratch_mktemp) || { rm -f "$out"; echo "unreadable: no temp file for the probe's marks"; return 2; }
   cmd_starved >"$out" || rc=$?
   # A pass clears every branch; a probe that failed (rc 2 and up) leaves the last record as it was.
   [ "$rc" = 1 ] || : >"$starve_marks"
@@ -593,7 +593,7 @@ cmd_requested_stalled() {
       | {project, key: .id, since, tags: ((.tags_cased // .tags // []) | join(" ")), h: (($now - (.since + "T00:00:00Z" | try fromdate catch $now)) / 3600 | floor)} | select(.h >= $max)' <<<"$board") || { echo "unreadable: the board feed could not be read for requested rows"; return 2; }
   [ -n "$stalled" ] || { echo "no open requested row has sat ${max_h}h unstarted"; return 0; }
   # The candidate and verdict maps are too big for an argument (the verdict cache is tens of thousands of lines), so they go in files.
-  facts=$(mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
+  facts=$(scratch_mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
   scratch_run "$facts" requested_stalled_rows
 }
 
@@ -910,7 +910,7 @@ cmd_row_state() {
   stall_reads linked board story items || return 2
   jq -e 'has("open_of")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json has no open_of, so no parent row is known"; return 2; }
   bar=$(unowned_bar) || { echo "$bar"; return 2; }
-  facts=$(mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
+  facts=$(scratch_mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
   scratch_run "$facts" row_state_report
 }
 
@@ -1200,7 +1200,7 @@ kick_lag() {
   case "$days:$#" in *:[2-9]* | *[!0-9:]* | 0:*) echo "usage: fleet-dispatch stats --kick [days]" >&2; return 2 ;; esac
   # shellcheck source=/dev/null
   . "$HERE/../lib/agent-proof.sh" 2>/dev/null || { echo "fleet-dispatch: agent-proof.sh unreadable" >&2; return 1; }
-  dir=$(mktemp -d) || return 1
+  dir=$(scratch_mktemp -d) || return 1
   scratch_run "$dir" kick_lag_read
 }
 

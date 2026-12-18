@@ -27,7 +27,7 @@ inputs() {
   # them (unit/ci_front_inputs.bats).
   printf '%s\n' tests/rust-toolchain tests/Dockerfile \
     .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-queue \
-    .local/src/claude-acct .local/src/agent-ask .local/src/fleet-bench .local/src/fleet-sessions \
+    .local/src/claude-acct .local/src/fleet-bench .local/src/fleet-sessions \
     .config/agent-stores/stores.json .local/lib/board-keys.sh .config/agent-panel \
     .config/priority/priorities.json tests/fixtures/flow/flow.json \
     tests/fixtures/time-use-commands.tsv tests/fixtures/typed-prompts.tsv
