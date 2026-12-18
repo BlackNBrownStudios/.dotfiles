@@ -17,6 +17,7 @@ from .base import (
     CYAN,
     DIM,
     first_copies,
+    root_index,
     iter_files,
     MAG,
     parse_line,
@@ -90,8 +91,7 @@ def cmd_search(a):
     words = [] if a.regex else raw_words(a.term, a.ignore_case)
 
     candidates = rg_prefilter(a.term, a.regex, a.ignore_case)
-    files = (sorted(first_copies(sorted(candidates, key=lambda f: next(
-        (i for i, r in enumerate(ROOTS) if f.is_relative_to(r)), len(ROOTS)))))
+    files = (sorted(first_copies(sorted(candidates, key=lambda f: root_index(f)[0])))
         if candidates is not None else list(iter_files()))
 
     # Newest file first: with --since a file last written before it holds no hit, and with
