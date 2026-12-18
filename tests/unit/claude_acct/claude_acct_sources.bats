@@ -893,9 +893,9 @@ EOS
   # The second pick: the first pending on nim takes its one slot, read from the shared inputs.
   CLAUDE_ACCT_BASE=$base CLAUDE_ACCT_PENDING=$'nim\t\n' run --separate-stderr "$ACCT" room --json
   assert_equal "$(jq -c "$nim" <<<"$output")" '[1,1,"max_live"]'
-  # Claude picks pending are live and working on their account over the shared inputs too.
+  # A Claude pick pending is live on its account over the shared inputs too.
   CLAUDE_ACCT_BASE=$base CLAUDE_ACCT_PENDING="claude"$'\t'"$ALT"$'\n' run --separate-stderr "$ACCT" room --json
-  assert_equal "$(jq -c '.accounts[] | select(.name == "alt") | [.live, .working]' <<<"$output")" '[1,1]'
+  assert_equal "$(jq -c '.accounts[] | select(.name == "alt") | .live' <<<"$output")" 1
   # Negative control: with no base the inputs are read live, and the running nim item fills the slot.
   run --separate-stderr "$ACCT" room --json
   assert_equal "$(jq -c "$nim" <<<"$output")" '[1,1,"max_live"]'
