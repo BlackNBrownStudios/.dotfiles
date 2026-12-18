@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# session-preflight.sh on UserPromptSubmit: a hand session's first prompt gets the project's lessons
-# that match it, less the ones turn 1 already carried, logged as delivered; a later prompt and a
-# prompt nothing matches get nothing.
+# session-preflight.sh on UserPromptSubmit: the first prompt of a session gets the project's lessons
+# that match it (a dispatched session's: its item title), less the ones turn 1 already carried,
+# logged as delivered; a later prompt and a prompt nothing matches get nothing.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -74,8 +74,12 @@ prompt() { # SID PROMPT
 }
 
 @test "the preflight records its lessons for the session, and nothing once the first prompt is past" {
-  # The preflight hands out only the lessons that match the work, which for a hand session is its branch.
-  git -C "$REPO" init -q -b waybar-chip-click-target .
+  git -C "$REPO" init -q .
+  # The preflight hands out only the lessons that match the work, which for a dispatched session is its item's title.
+  printf '#!/usr/bin/env bash\n[ "$1" = show ] && echo %s\n' \
+    "'{\"title\":\"x P2: waybar chip click target\"}'" > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  export AGENT_QUEUE_ITEM=x-p2
   bash "$HOOK" <<<'{"source":"startup","session_id":"s5"}' >/dev/null
   run cat "$SANDBOX/run/lessons-shown/s5"
   assert_success
@@ -85,21 +89,32 @@ prompt() { # SID PROMPT
   [ ! -e "$SANDBOX/run/lessons-shown/s5" ] || fail "a resume after the first prompt left a file"
 }
 
-@test "a dispatched session gets the lessons its item title matches at startup, and its brief adds none" {
+@test "a dispatched session's first prompt matches its item title, not its brief" {
   git -C "$REPO" init -q .
-  printf '#!/usr/bin/env bash\n[ "$1" = show ] && echo %s\n' \
+  # The queue answers once $SANDBOX/up exists, so a test can make the startup lookup miss.
+  printf '#!/usr/bin/env bash\n[ -e %s ] && [ "$1" = show ] && echo %s\n' "$SANDBOX/up" \
     "'{\"title\":\"x P2: waybar chip click target\"}'" > "$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-queue"
   export AGENT_QUEUE_ITEM=x-p2
+  # The brief's words match the nightly lesson; the item title does not.
+  brief="Phase 2 of the plan /home/x/nightly.md: give the nightly test run one owner, then fix it"
+  # Startup got the title: what it matched is left out, and the brief adds nothing.
+  touch "$SANDBOX/up"
   run bash "$HOOK" <<<'{"source":"startup","session_id":"s9"}'
-  assert_success
-  [[ "$output" == *"click target"* ]] || fail "the item title's lesson: $output"
-  [[ "$output" != *"Nightly reds"* ]] || fail "a lesson the title does not match: $output"
-  [ ! -e "$SANDBOX/run/lessons-shown/s9" ] || fail "recorded lessons a dispatched first prompt never reads"
-  # The brief's boilerplate shares words with the other lessons; none of them comes in.
-  run prompt s9 "Phase 2 of the plan /home/x/waybar-chip.md: make the waybar chip width smaller, then fix the nightly test run"
+  [[ "$output" == *"click target"* ]] || fail "startup matched the title: $output"
+  run prompt s9 "$brief"
   assert_success
   assert_output ""
+  # Startup's lookup missed: the first prompt adds the title's lessons, still none from the brief.
+  rm "$SANDBOX/up"
+  bash "$HOOK" <<<'{"source":"startup","session_id":"s10"}' >/dev/null
+  [ ! -e "$SANDBOX/run/lessons-shown/s10" ] || fail "a missed lookup recorded lessons"
+  touch "$SANDBOX/up"
+  run prompt s10 "$brief"
+  assert_success
+  ctx=$(jq -r .hookSpecificOutput.additionalContext <<<"$output")
+  [[ "$ctx" == "## Lessons for this work ("*" matched on its queue item's title)"$'\n'* ]] || fail "header: $ctx"
+  [[ "$ctx" == *"click target"* && "$ctx" != *"Nightly reds"* ]] || fail "lessons: $ctx"
 }
 
 @test "a prompt far past the argument size limit is cut, not dropped" {
@@ -112,8 +127,11 @@ prompt() { # SID PROMPT
 @test "a session id that is not a plain token writes nothing" {
   run prompt "../x" "make the waybar chip width smaller"
   assert_output ""
-  git -C "$REPO" init -q -b waybar-chip-click-target .
-  bash "$HOOK" <<<'{"source":"startup","session_id":"../x"}' >/dev/null
+  git -C "$REPO" init -q .
+  printf '#!/usr/bin/env bash\n[ "$1" = show ] && echo %s\n' \
+    "'{\"title\":\"x P2: waybar chip click target\"}'" > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  AGENT_QUEUE_ITEM=x-p2 bash "$HOOK" <<<'{"source":"startup","session_id":"../x"}' >/dev/null
   [ ! -e "$SANDBOX/x" ] && [ ! -e "$SANDBOX/run/x" ]
   [ -z "$(ls -A "$SANDBOX/run/lessons-shown" 2>/dev/null)" ] || fail "an unsafe id wrote: $(ls "$SANDBOX/run/lessons-shown")"
 }
