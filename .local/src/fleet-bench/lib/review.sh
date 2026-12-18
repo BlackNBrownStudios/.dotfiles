@@ -296,8 +296,8 @@ prs_branches() {
 # else its last update: a comment, a label or CI churn never resets it), its owner (the live queue item
 # naming it in pr: or open_pr:, where agent-land records a PR until it merges, or a validate item's review_pr:, which lands it on a pass, a bare owner/repo#N of a
 # Forgejo repo naming its Forgejo PR and never the GitHub mirror's; of several, the one
-# furthest along: running, queued, waiting), and its class, at most one each: stranded (no running,
-# waiting or queued item owns it, so nobody will land it; a review item's session has ended, so review
+# furthest along: running, queued), and its class, at most one each: stranded (no running
+# or queued item owns it, so nobody will land it; a review item's session has ended, so review
 # counts as no owner) once idle past pr_idle_h_max; else blocked once idle past pr_blocked_h_max: checks
 # still pending (CI that never started or hung, whoever owns it), green with a running item that has not
 # landed it (a live item is no proof of progress: 30 such PRs sat 1 to 6 days after the 2026-12-13 forge
@@ -313,7 +313,7 @@ prs_branches() {
 # pr_idle_h_max, each one to land, open a PR for or delete.
 prs_json() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads prs_json "$@"; return; }
-  local d names=() off mapped repo p lim='{}' a=() end
+  local d names=() off mapped repo p lim a=() end
   d=$(mktemp -d "$BENCH_READ_CACHE/review.XXXXXX") || return 1
   $BENCH_PRS_CMD > "$d/prs" || return 1
   : > "$d/off"
@@ -330,7 +330,7 @@ prs_json() {
   $BENCH_BRANCHES_CMD > "$d/branches" || return 1
   $BENCH_FORGEJO_CMD > "$d/forgejo" || return 1
   bench_read $BENCH_ITEMS_CMD > "$d/items" 2>/dev/null || return 1
-  [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
+  lim=$(kpi_limits)
   a=(review-prs --now "$1" --prs "$d/prs" --items "$d/items" --branches "$d/branches" --lim "$lim" --off "$d/off" --forgejo "$d/forgejo")
   # Each PR the search read UNKNOWN that would be blocked on a conflict is read on its own, starting none past BENCH_MERGEABLE_BUDGET_S (30s; measured: one read's p99 0.7s, 15 reads 2026-12-18), then all are classed
   # again with those reads. A failed or unstarted read leaves it unread, so --check blocked says unreadable, never clear.
@@ -339,7 +339,7 @@ prs_json() {
 }
 
 # cmd_prs [--json | --check stranded|blocked|aged|branches] -- the fleet's open PRs and which ones stall:
-# stranded (no running, queued or waiting item names it in pr:/open_pr:/review_pr: or lands it as a land step, and no review item
+# stranded (no running or queued item names it in pr:/open_pr:/review_pr: or lands it as a land step, and no review item
 # is stacked on a live one: prs.rs owners), blocked (cannot land and nobody pushed, or green and its running item has not landed it), aged (a draft or a PR past the window
 # that no live item works), off (its project is turned off, or a client's this machine hides), mirror (a GitHub mirror PR of a Forgejo repo), and the pushed branches no PR owns (salvage/* included): land, open a PR or
 # delete. --check prints one `RED <line>` per PR or branch in that class, so a Sentinel quarantine covers

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-shepherd check (lib/check.sh): what is due and the check pass: due lines, skip, stuck, stats, findings, overdue phases, usage limits and trips.
+# fleet-shepherd check (src/shepherd/ check.rs, receipts.rs, routes.rs): what is due and the check pass: due lines, skip, stuck, stats, findings, overdue phases, usage limits and trips.
 # fleet-shepherd is the scheduled shepherd's gate; every collaborator is a stub. The setup and stubs every fleet_shepherd_*.bats loads are in fleet_shepherd/common.bash.
 # shard-seconds: 59 (share of fleet_shepherd.bats, 227.5 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
@@ -787,7 +787,7 @@ limit: hub/dotfiles:2 [%27] idle on main, out of usage; then: claude-acct move h
   STUB_ACCTS="$(accts true 40 40)" run "$SH" due
   assert_success
   assert_output 'limit: hub/dotfiles:2 [%27] idle on main, out of usage; then: claude-acct move hub/dotfiles:2 --to alt'
-  run grep -nE 'week_used // 0\) >= 100|five_hour // 0\) >= 100' "$(tool_file fleet-shepherd)"
+  run grep -rnE 'week_used // 0\) >= 100|five_hour // 0\) >= 100' "$REPO_ROOT/.local/src/fleet/src/shepherd"
   assert_failure
 }
 
@@ -995,18 +995,11 @@ limit: hub/dotfiles:2 [%27] idle on main, out of usage; then: claude-acct move h
 @test "skip does not rebuild the due lines: it validates against the last check's .due" {
   doc "[$(row a STALLED false false)]"
   "$SH" check >/dev/null
-  # a copy whose cmd_due fails loudly: skip must not call it
-  # (a copy of the tool folder whose ../../bin is the repo's: the script sources ../lib/tmux-servers.sh)
-  local c="$BATS_TEST_TMPDIR/copy"
-  mkdir -p "$c/src"
-  cp -r "$REPO_ROOT/.local/src/fleet-shepherd" "$c/src/fleet-shepherd"
-  ln -s "$REPO_ROOT/.local/bin" "$c/bin"
-  sed -i 's/^cmd_due() { shep_store due; }$/cmd_due() { echo "cmd_due called" >\&2; return 9; }/' "$c/src/fleet-shepherd/fleet-shepherd"
-  grep -q 'cmd_due called' "$c/src/fleet-shepherd/fleet-shepherd"   # the sed matched
-  FLEET_LEAD_FUNCTIONS="$REPO_ROOT/.config/fleet-lead/functions.tsv" \
-    run "$c/src/fleet-shepherd/fleet-shepherd" skip 'nudge STALLED: a f-a' 'why'
+  # with no state document a rebuild of the due lines dies: skip must not need one
+  rm -f "$FLEET_STATE_FILE"
+  run "$SH" skip 'nudge STALLED: a f-a' 'why'
   assert_success
-  refute_output --partial 'cmd_due called'
+  refute_output --partial 'no state document'
 }
 
 @test "skip names every due line tied for nearest, and matches an elided line by both its ends" {

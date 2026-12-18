@@ -866,11 +866,11 @@ esac'
 }
 
 # close_fixture <done lines> <room lines>: the done items BENCH_DONE_ITEMS_CMD serves and the room log, times as offsets from T0;
-# a room line's room (m) is target - live unless it names one.
+# a room line's room (m) is target - live unless it names one; "n":true makes it null (a serve read beside launches, ar-9918).
 close_fixture() {
   local iso='def iso: (. + $t) | todate;'
   jq -c --argjson t "$T0" "$iso"'{slug, mode: "oneshot", started: (.s | iso), finished: (.f | iso)}' <<<"$1" > "$SANDBOX/done.jsonl"
-  jq -c --argjson t "$T0" "$iso"'{ts: (.ts | iso), runnable: .r, room: (.m // ([.g - .l, 0] | max)), live: .l, target: .g, wake: (if .w then .w + $t else null end)}' <<<"$2" > "$SANDBOX/room.jsonl"
+  jq -c --argjson t "$T0" "$iso"'{ts: (.ts | iso), runnable: .r, room: (if .n then null else (.m // ([.g - .l, 0] | max)) end), live: .l, target: .g, wake: (if .w then .w + $t else null end)}' <<<"$2" > "$SANDBOX/room.jsonl"
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/done.jsonl" > "$SANDBOX/bin/done-stub"; chmod +x "$SANDBOX/bin/done-stub"
   export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROOM_LOG="$SANDBOX/room.jsonl" FLEET_LEASE=true   # the room log is the lease holder's
 }
@@ -901,13 +901,33 @@ close_fixture() {
     '{"ts":-2990,"r":1,"l":2,"g":5} {"ts":-1490,"r":1,"l":4,"g":5} {"ts":-1200,"r":0,"l":4,"g":5} {"ts":-790,"r":1,"l":2,"g":5,"m":0}'
   run "$SUBJECT" kpi --json
   assert_success
-  run jq -c '.close_to_start_p90_s | [.["7d"], .["28d"], .n]' <<<"$output"
-  assert_output '[300,300,2]'
+  run jq -c '.close_to_start_p90_s | [.["7d"], .["28d"], .n, .unserved]' <<<"$output"
+  assert_output '[300,300,2,1]'
   # No room log: the KPI reads null, never 0.
   rm "$SANDBOX/room.jsonl"
   run "$SUBJECT" kpi --json
   run jq -c '.close_to_start_p90_s | [.["7d"], .n]' <<<"$output"
   assert_output '[null,null]'
+}
+
+# ar-9918: a serve read beside a round's launches, whose room they took whole, is no read of the room (room null). It ended
+# the closes the round's own read owed 39 s on average after it, 63 of 270 on 2026-12-18, each a start about 109 s later.
+@test "kpi: close_to_start_p90_s counts a close to the start that serves it past a read whose launches took its room, and unserved counts the ones a read ended" {
+  kpi_setup
+  # a closed at -3000 and the read at -2990 owes it (room 3, 3 runnable); a read at -2950 with live under target has
+  # room null, the launches taking it; x starts at -2850 (ran 50 s, no close of its own): 150 s from the close.
+  close_fixture '{"slug":"a","s":-4000,"f":-3000} {"slug":"x","s":-2850,"f":-2800}' \
+    '{"ts":-2990,"r":3,"l":4,"g":7,"m":3} {"ts":-2950,"r":3,"l":4,"g":7,"n":true} {"ts":-2700,"r":0,"l":6,"g":7}'
+  run "$SUBJECT" kpi --json
+  assert_success
+  run jq -c '.close_to_start_p90_s | [.["7d"], .["28d"], .n, .unserved]' <<<"$output"
+  assert_output '[150,150,1,0]'
+  # NEGATIVE CONTROL: the same read with room 0 ends the close there, 50 s, and it is unserved.
+  close_fixture '{"slug":"a","s":-4000,"f":-3000} {"slug":"x","s":-2850,"f":-2800}' \
+    '{"ts":-2990,"r":3,"l":4,"g":7,"m":3} {"ts":-2950,"r":3,"l":4,"g":7,"m":0} {"ts":-2700,"r":0,"l":6,"g":7}'
+  run "$SUBJECT" kpi --json
+  run jq -c '.close_to_start_p90_s | [.["7d"], .["28d"], .n, .unserved]' <<<"$output"
+  assert_output '[50,50,1,1]'
 }
 
 @test "kpi: off the lease holder close_to_start_p90_s reads null, and --check names it unreadable with rc 2, never clear" {

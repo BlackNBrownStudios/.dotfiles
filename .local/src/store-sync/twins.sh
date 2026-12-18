@@ -3,21 +3,21 @@
 # leaves in two places, found (open_twins, slug_twins) and dropped from the merge commit (drop_twins). sync_one
 # calls merge_settle; they use its g, log, settle_lease and settle_closes.
 
-# open_twins <tree> -> the paths in <tree> of an item open (queued, running, waiting, review) that
+# open_twins <tree> -> the paths in <tree> of an item open (queued, running, review) that
 # queue/done/ also holds, one a line. A close on one side and a move on the other that git does not pair
 # as renames (a short item, or one under 50% alike) merge clean as two deletes and two adds, leaving both
 # copies: the open one is a ghost agent-queue lists with no page (ar-3439 /code-review high, ar-4262).
 open_twins() {
   g ls-tree -r --name-only "$1" -- queue | awk '
     /^queue\/done\/[^\/]+\/[^\/]+\.md$/ { n = $0; sub(/.*\//, "", n); closed[n] = 1; next }
-    /^queue\/(queued|running|waiting|review)\/[^\/]+\.md$/ { n = $0; sub(/.*\//, "", n); open[$0] = n }
+    /^queue\/(queued|running|review)\/[^\/]+\.md$/ { n = $0; sub(/.*\//, "", n); open[$0] = n }
     END { for (p in open) if (open[p] in closed) print p }'
 }
 
 # slug_twins <tree> <ref> -> the paths in <tree> to drop of a queue item two hosts each added: one slug
 # in two or more active files under different names (agent-queue add names one <yyyymmdd-hhmmss>-<slug>.md),
 # when neither HEAD nor <ref> held two of them, so this merge made the twin. One copy stays: the one past
-# queued (running, waiting or review) when there is exactly one, else, all queued, the oldest name. Two
+# queued (running or review) when there is exactly one, else, all queued, the oldest name. Two
 # copies past queued are two runs, left for a person: nothing goes, and fleet-dispatch starved names it.
 # Each host's add refuses a slug its own queue holds, under its own lock, but the lock is per host: two
 # adds inside one sync gap both pass. Why: validate-ar-8107-225b6ad6 was added on razer-laptop at 07:55:29
@@ -30,7 +30,7 @@ slug_twins() {
     n=${p##*/} n=${n%.md}
     [[ "$n" =~ ^[0-9]{8}-[0-9]{6}-(.+)$ ]] && n=${BASH_REMATCH[1]}
     by[$n]+="$p"$'\n'
-  done < <(g ls-tree -r --name-only "$tree" -- queue | grep -E '^queue/(queued|running|waiting|review)/[^/]+\.md$')
+  done < <(g ls-tree -r --name-only "$tree" -- queue | grep -E '^queue/(queued|running|review)/[^/]+\.md$')
   for key in "${!by[@]}"; do
     mapfile -t paths < <(printf '%s' "${by[$key]}" | sort)
     [ "${#paths[@]}" -gt 1 ] || continue
@@ -64,7 +64,7 @@ slug_twins() {
 drop_twins() {
   local idx t rc=0 paths=()
   mapfile -t paths <<<"$3"
-  idx=$(mktemp) && rm -f "$idx" || return 1
+  idx=$(scratch_mktemp) && rm -f "$idx" || return 1   # under SCRATCH, which store-sync's EXIT trap removes
   GIT_INDEX_FILE=$idx g read-tree "$2" &&
     GIT_INDEX_FILE=$idx g update-index --force-remove -- "${paths[@]}" &&
     t=$(GIT_INDEX_FILE=$idx g write-tree) || rc=1

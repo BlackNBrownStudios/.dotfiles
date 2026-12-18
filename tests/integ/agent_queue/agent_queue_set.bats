@@ -5,14 +5,14 @@
 
 load 'common'
 
-@test "an item that waited with an end reason and then landed, or was cancelled, keeps none" {
+@test "an item that went to review with an end reason and then landed, or was cancelled, keeps none" {
   "$AQ" add --project game --running --slug w "w" >/dev/null
-  "$AQ" move w waiting --end cut >/dev/null
-  [ "$(field "$(item waiting w)" end_reason)" = cut ]
+  "$AQ" move w review --end cut >/dev/null
+  [ "$(field "$(item review w)" end_reason)" = cut ]
   "$AQ" move w done --status ok >/dev/null
   [ -z "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-w.md)" end_reason)" ]
   "$AQ" add --project game --running --slug x "x" >/dev/null
-  "$AQ" move x waiting --end limit >/dev/null
+  "$AQ" move x review --end limit >/dev/null
   "$AQ" cancel x >/dev/null
   [ -z "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-x.md)" end_reason)" ]
 }

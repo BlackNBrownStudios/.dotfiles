@@ -149,7 +149,7 @@ pub fn critical_of(cache: &str, key: &str, land: &str, irow: &str, pr: &str) -> 
 }
 
 /// Which item states may own a PR: any but done (a base red's owner), or a live one (queued,
-/// running, waiting or review: a handed PR's).
+/// running or review: a handed PR's).
 #[derive(Clone, Copy, PartialEq)]
 pub enum Keep {
     NotDone,
@@ -210,7 +210,7 @@ fn owns(item: &Value, a: &Ask) -> Result<bool, ()> {
     let state = or_text(item.at("state"));
     let kept = match a.keep {
         Keep::NotDone => state != "done",
-        Keep::Live => matches!(state.as_str(), "queued" | "running" | "waiting" | "review"),
+        Keep::Live => matches!(state.as_str(), "queued" | "running" | "review"),
     };
     if !kept {
         return Ok(false);
@@ -440,7 +440,7 @@ mod tests {
         let q = concat!(
             r#"{"slug":"mine","state":"running","pr":"o/c#9","session":"w:agent-1","sessions":"s2"}"#,
             "\n",
-            r#"{"slug":"held","state":"waiting","pr":"o/c#9","sessions":"s1 s2"}"#,
+            r#"{"slug":"held","state":"review","pr":"o/c#9","sessions":"s1 s2"}"#,
             "\n",
             r#"{"slug":"next","state":"queued","pr":"o/c#9","session":"w:agent-1"}"#,
             "\n",

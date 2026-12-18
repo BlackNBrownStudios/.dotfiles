@@ -208,7 +208,7 @@ fi
 # does, so the first night after the split files nothing beside it.
 legacy="$(agent-queue show "$SLUG" --json 2>/dev/null | jq -r '.state // empty' 2>/dev/null)"
 case "$legacy" in
-    queued|running|waiting|review)
+    queued|running|review)
         report NOOP "pass $SLUG (every area) still $legacy ($summary)"
         echo "docs-cleanup: pass $SLUG (every area) still $legacy, not queuing another ($summary)"
         exit 0 ;;
@@ -239,7 +239,7 @@ for a in $AREAS; do
             || { bad+=("pass $slug starved: queued since $queued_at, never started"); continue; }
     fi
     case "$state" in
-        queued|running|waiting|review)
+        queued|running|review)
             open+=("$slug $state")
             echo "docs-cleanup: pass $slug still $state, not queuing another"
             continue ;;

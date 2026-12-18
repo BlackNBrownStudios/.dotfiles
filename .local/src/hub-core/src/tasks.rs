@@ -785,7 +785,6 @@ impl Feed {
             let word = match i.state {
                 crate::queue::State::Queued => "queued",
                 crate::queue::State::Running => "running",
-                crate::queue::State::Waiting => "waiting",
                 crate::queue::State::Review => "review",
                 crate::queue::State::Done => continue,
             };

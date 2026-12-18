@@ -75,9 +75,9 @@ queue_view() {
     esac
   done
   case "$state" in
-    active) states="waiting review running queued" ;;
-    all) states="waiting review running queued done" ;;
-    queued | running | waiting | review | done) states=$state ;;
+    active) states="review running queued" ;;
+    all) states="review running queued done" ;;
+    queued | running | review | done) states=$state ;;
     *) states="" ;;
   esac
   if [ $# -gt 0 ] || [ -z "$states" ] || { [ -n "$since" ] && { [[ ! "$since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || [[ "$since" < "$share" ]]; }; }; then
@@ -203,6 +203,9 @@ kpi_lines() { settings_kpi_lines "$KPI_THRESHOLDS"; }
 
 # kv_json -> key=value lines on stdin as one object; a value that is not a number is null
 kv_json() { jq -Rn '[inputs | select(length > 0) | split("=") | {key: .[0], value: (.[1] | tonumber? // null)}] | from_entries'; }
+
+# kpi_limits -> the bars as one object (kpi_lines | kv_json), {} when KPI_THRESHOLDS is unreadable: what each store op's --limits reads
+kpi_limits() { if [ -r "$KPI_THRESHOLDS" ]; then kpi_lines | kv_json; else echo '{}'; fi; }
 
 effect_lines() { cat "$EFFECT" 2>/dev/null || true; }
 
@@ -332,6 +335,7 @@ main() {
     asks) shift; cmd_asks "$@" ;;
     ledger) shift; kept ledger "$@" ;;
     rules) shift; kept rules "$@" ;;
+    kept-step) kept_step ;;
     gates) shift; cmd_gates "$@" ;;
     kpi) shift; kept kpi "$@" ;;
     chain) shift; cmd_chain "$@" ;;
@@ -351,7 +355,7 @@ main() {
     findings) shift; cmd_findings "$@" ;;
     respond) shift; cmd_respond "$@" ;;
     loop) shift; cmd_loop "$@" ;;
-    throughput) shift; cmd_throughput "$@" ;;
+    throughput) shift; if [ "${1:-}" = --check ]; then shift; throughput_check "$@"; else cmd_throughput "$@"; fi ;;
     waits) shift; cmd_waits "$@" ;;
     flow) shift; cmd_flow "$@" ;;
     forecast) shift; cmd_forecast "$@" ;;

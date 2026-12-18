@@ -86,7 +86,7 @@ other_checkout() {
 @test "the item's own pr:<owner>/<repo>#N names the repo for a bare number, and makes a MERGED PR its own" {
   item wait1
   agent-queue set wait1 pr=o/p#42 >/dev/null
-  agent-queue move wait1 waiting >/dev/null
+  agent-queue move wait1 review >/dev/null
   printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   echo https://github.com/o/p/pull/42 >"$NOTES_FIXTURE/url"
   echo git@github.com:o/p.git >"$NOTES_FIXTURE/origin.url"

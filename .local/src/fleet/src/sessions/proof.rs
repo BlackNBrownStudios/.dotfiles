@@ -262,7 +262,7 @@ pub fn validate_hold(q: &str, slugs: &str, h: &Head) -> Option<String> {
     if vd == "fail" && head_covers(h, &vh) && merges_clean(h, &vh) {
         return Some(format!("failed {v}"));
     }
-    let live = ["queued", "running", "waiting", "review"].contains(&st.as_str());
+    let live = ["queued", "running", "review"].contains(&st.as_str());
     let sha = v.rsplit('-').next().unwrap_or_default();
     (live && vd != "fail" && head_covers(h, sha)).then(|| format!("{v}, a second agent's review"))
 }

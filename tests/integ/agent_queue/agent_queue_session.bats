@@ -150,25 +150,22 @@ load 'common'
   assert_failure 1
 }
 
-@test "mine: a waiting item of the same tmux session is not this one's; only a running one is" {
+@test "mine: a review item of the same tmux session is not this one's; only a running one is" {
   printf 'dotfiles\n' > "$NOTES_FIXTURE/tmux.session"
   export TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0"
   "$AQ" add --project game --running --session lab:dotfiles --slug earlier "an earlier conversation"
-  "$AQ" move earlier waiting
+  "$AQ" move earlier review
   run "$AQ" mine
   assert_failure 1
 }
 
-@test "mine: the Claude session decides first, across tmux sessions and in waiting or review; none with a session id exits 1" {
+@test "mine: the Claude session decides first, across tmux sessions and in review; none with a session id exits 1" {
   printf 'dotfiles\n' > "$NOTES_FIXTURE/tmux.session"
   export TMUX="$SANDBOX/tmp/tmux-1000/lab,123,0"
   "$AQ" add --project game --running --session lab:dotfiles --slug tmux-only "an item of the same tmux session"
   CLAUDE_CODE_SESSION_ID=sid-a "$AQ" add --project game --running --slug ours "this conversation's item"
   CLAUDE_CODE_SESSION_ID=sid-a run "$AQ" mine
   assert_success
-  assert_output ours
-  "$AQ" move ours waiting
-  CLAUDE_CODE_SESSION_ID=sid-a run "$AQ" mine
   assert_output ours
   "$AQ" move ours review
   CLAUDE_CODE_SESSION_ID=sid-a run "$AQ" mine

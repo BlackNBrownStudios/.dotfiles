@@ -604,7 +604,7 @@ mod tests {
     fn the_steps_are_the_registrys_states_and_every_step_the_tables_name_is_one() {
         assert_eq!(
             steps(),
-            ["inbox", "backlog", "queued", "running", "review", "waiting", "done"]
+            ["inbox", "backlog", "queued", "running", "review", "done"]
         );
         // moves, problem and the done row name these by hand: each must be a registry state, done last.
         for s in ["inbox", "backlog", "running", "done"] {
@@ -866,10 +866,10 @@ mod tests {
             ev("15:00", "item-moved", "x", "done", "t"),
             None,
             Some("old"),
-            Some("waiting -> done (ok)"),
+            Some("review -> done (ok)"),
         )];
         let rows = run(&events);
-        let w = get(&rows, "waiting");
+        let w = get(&rows, "review");
         assert_eq!((w.out_24h, w.dwell_n, w.open), (1, 0, 0));
     }
 

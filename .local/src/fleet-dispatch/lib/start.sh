@@ -281,7 +281,7 @@ start_lock_item() {
 
 # start_resume_check: a --resume of a queue item re-attaches one already started; sets cmd_start's rh. Returns 1 or 2 with the reason
 start_resume_check() {
-  case "$st" in running | waiting | review) ;; *) say "start: $item is $st; --resume re-attaches an item already started"; return 1 ;; esac
+  case "$st" in running | review) ;; *) say "start: $item is $st; --resume re-attaches an item already started"; return 1 ;; esac
   rh=$(jq -r '.agent // "claude"' <<<"$it")
   if [ "$rh" = claude ]; then
     rh=''
@@ -549,7 +549,7 @@ start_mark() { st_times+="${st_times:+, }$1 $(( SECONDS - ${st_mark:-$SECONDS} )
 #                           item on a harness that resumes (codex), agent-codex resume on its last thread.
 #                           The sheet is not touched: the row was claimed before the reboot.
 #                           --item SLUG re-attaches the started item that session was working;
-#                           without it, the running, waiting or review item that lists ID, the newest when several do (`agent-queue mine --sid --newest`).
+#                           without it, the running or review item that lists ID, the newest when several do (`agent-queue mine --sid --newest`).
 #                           --window NAME opens it as a window of --session instead, which may
 #                           already hold others: a world session like hub:dotfiles.
 #                           It reopens in the mode its transcript last shows; with none, plan for

@@ -314,7 +314,6 @@ pub(super) fn steps_now(r: &Reads) -> HashMap<&'static str, Step> {
         ("dispatch", dispatch_step(r)),
         ("running", running_step(r)),
         ("review", review_step(r, &g)),
-        ("waiting", held(r, "waiting", "waiting")),
         ("intake", Some(intake)),
         ("done", done),
     ]

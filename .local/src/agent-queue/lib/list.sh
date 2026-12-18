@@ -47,10 +47,10 @@ cmd_list() {
   done
   local states
   case "$state" in
-    active) states="waiting review running queued" ;;
-    all) states="waiting review running queued done" ;;
-    queued | running | waiting | review | done) states="$state" ;;
-    *) die "--state is queued, running, waiting, review, done, active or all" ;;
+    active) states="review running queued" ;;
+    all) states="review running queued done" ;;
+    queued | running | review | done) states="$state" ;;
+    *) die "--state is queued, running, review, done, active or all" ;;
   esac
   # shellcheck disable=SC2206 # states is a word list
   local sel=($states ${date:+--date "$date"} ${since:+--since "$since"}) items
@@ -80,9 +80,9 @@ cmd_list() {
     jq -c '.[]' <<<"$items"
     return 0
   fi
-  [ "$(jq length <<<"$items")" -gt 0 ] || { echo "queue: nothing ${state/active/queued, running, waiting or review}"; return 0; }
+  [ "$(jq length <<<"$items")" -gt 0 ] || { echo "queue: nothing ${state/active/queued, running or review}"; return 0; }
   # Grouped by state in this order, queue order inside each group.
-  jq -r '(["waiting","review","running","queued","done"]) as $o
+  jq -r '(["review","running","queued","done"]) as $o
     | sort_by(.state as $s | $o | index($s)) | .[]
     | [.state, .priority, .slug, .project, .mode,
        (.hold // .status // .session // ""), (.tags // ""), .from,
@@ -163,8 +163,8 @@ show_print() {
 # The item this session is working, so agent-land can close it with no slug: exit 1 when none,
 # 2 when more than one (pass the slug). The Claude session id decides first: an item lists every
 # session that worked it (`sessions:`), whatever window it ran in. Without one, the tmux session,
-# and only a running item: a hub session hosts many conversations, and a waiting item of an
-# earlier one is not this one's (2026-11-05 a land closed c1103's waiting item that way).
+# and only a running item: a hub session hosts many conversations, and a review item of an
+# earlier one is not this one's (2026-11-05 a land closed c1103's parked item that way).
 # --sid asks of that Claude session alone, with no tmux fallback.
 cmd_mine() {
   local session='' sid only=0 newest=0 slugs files last
@@ -180,14 +180,14 @@ cmd_mine() {
   # One read answers both asks, so they see the queue at one moment; none when neither is asked.
   local items=""
   if [ -z "$session" ] && [ -n "$sid" ]; then
-    items="$(collect running waiting review)" || die "could not read the queue"
+    items="$(collect running review)" || die "could not read the queue"
     slugs="$(jq -r --arg s "$sid" '.[] | select((.sessions // "") | split(" ") | index($s)) | .slug' <<<"$items")" ||
       die "could not read the queue"
   fi
   [ "$only" -eq 0 ] || [ -n "${slugs:-}" ] || return 1
   if [ -z "${slugs:-}" ]; then
     [ -n "$session" ] || session="$(own_session)" || { [ -n "$sid" ] && return 1; die "not in tmux: pass --session <server>:<session>"; }
-    [ -n "$items" ] || items="$(collect running waiting review)" || die "could not read the queue"
+    [ -n "$items" ] || items="$(collect running review)" || die "could not read the queue"
     slugs="$(jq -r --arg s "$session" '.[] | select(.state == "running" and .session == $s) | .slug' <<<"$items")" || die "could not read the queue"
   fi
   [ -n "$slugs" ] || return 1
@@ -196,7 +196,7 @@ cmd_mine() {
       echo "agent-queue: more than one item is this session's: $(tr '\n' ' ' <<<"$slugs")" >&2
       return 2
     fi
-    # --newest (a resume): a running item before a waiting or review one, whose header a PR poller
+    # --newest (a resume): a running item before a review one, whose header a PR poller
     # may rewrite; among those, the one updated last, since every header write rewrites its file.
     files="$(jq -r --arg l "$slugs" '[.[] | select(.slug as $x | $l | split("\n") | index([$x]))] |
       (map(select(.state == "running")) | select(length > 0)) // . | .[].file' <<<"$items")" ||
@@ -223,7 +223,7 @@ cmd_ask_holds() {
       | [$r, .[0], (.[1:] | join("+"))] | @tsv' 2>/dev/null
   fi
   lock_read
-  list_files waiting review running queued
+  list_files review running queued
   ((${#FILES[@]})) || return 0
   awk -v id="$id" -v OFS='\t' '
     function flush(  n, i, t, a) {
@@ -314,7 +314,7 @@ cmd_human_work() {
       esac
     done < <(resume_takes "$(sed -n '/^resume: */{s///p;q;}' "$f")") |
       while IFS=$'\t' read -r s g; do human_work "$(fm_get "$g" from)" "$(fm_get "$g" tags)" && printf '%s\n' "$s"; done
-    [ -n "$named" ] && ask_offers_cancel "$id" && list_files waiting review running queued
+    [ -n "$named" ] && ask_offers_cancel "$id" && list_files review running queued
     if ((${#FILES[@]})); then
       # The header's slug, from and tags lines alone, in one pass, as ask-holds reads them. A tab is IFS
       # whitespace, so an empty from would hand the tags to read as from.
@@ -744,13 +744,13 @@ class_cfg() {
 }
 
 # class_started <cfg> -> started_counts (STARTED_JQ) over each class's started items that closed in the last
-# window_days or are still running, waiting or in review (the mix's count, so a class that just started one
+# window_days or are still running or in review (the mix's count, so a class that just started one
 # is not picked again as if it had not). It reads without the lock: an item moves between states by a rename
 # and a write rewrites it by one, so a race miscounts one item at worst, and a second lock wait per listing
 # would double every list's wait under load (a held lock made each 10 s on 2026-11-18).
 class_started() {
   local cfg=$1 FILES=()
-  list_files done --since "$(window_day "$cfg")" running waiting review
+  list_files done --since "$(window_day "$cfg")" running review
   items_json --heads "$CLASS_KEYS $STARTED_KEYS" "$CLASS_JQ $STARTED_JQ $cfg"' as $cfg | started_counts($cfg)' "${FILES[@]}"
 }
 
@@ -760,7 +760,7 @@ window_day() { since_day "$(($(jq -r '.window_days // 7' <<<"$1") - 1))"; }
 # mix_json [<states...> [--date D] [--since D]] -> a jq expression for the class config plus `done` and
 # `live`, class_started's window and live counts (MIX_JQ's base); null when AQ_CLASSES is not `on` or
 # class_cfg refuses it. Given the listing's own states and days, a listing that holds the whole window
-# (running, waiting, review and done since its first day) counts its own rows, read once: the expression
+# (running, review and done since its first day) counts its own rows, read once: the expression
 # then reads the listed array, kept to the window. Reading done/ a second time cost a hub listing
 # 0.7 s of its 5 (ar-7706).
 mix_json() {
@@ -769,9 +769,9 @@ mix_json() {
   while [ $# -gt 0 ]; do
     case "$1" in --since) since="$2"; shift 2 ;; --date) shift 2 ;; *) st+="$1 "; shift ;; esac
   done
-  if [ -n "$since" ] && [[ "$st" == *" running "* && "$st" == *" waiting "* && "$st" == *" review "* && "$st" == *" done "* ]] &&
+  if [ -n "$since" ] && [[ "$st" == *" running "* && "$st" == *" review "* && "$st" == *" done "* ]] &&
     w="$(window_day "$cfg")" && [[ ! "$since" > "$w" ]]; then
-    printf '(%s as $cfg | [.[] | select(.state == "running" or .state == "waiting" or .state == "review"
+    printf '(%s as $cfg | [.[] | select(.state == "running" or .state == "review"
       or (.state == "done" and (.file | split("/") | .[-2]) >= "%s"))] | started_counts($cfg) | $cfg + {done: .window, live: .live})' "$cfg" "$w"
     return 0
   fi
@@ -781,7 +781,7 @@ mix_json() {
 # class_window <cfg> -> mix_json's base: the config plus `done` and `live`, class_started's window and live counts,
 # each done day of the window read from its count file in AQ_MIX_CACHE while that file's key holds: AQ_DIR, the
 # day, its directory's mtime (ns) and file count, and the config. Every item write is a rename, so a day's
-# directory changes whenever its items do. A day whose key changed, and running, waiting and review, are read
+# directory changes whenever its items do. A day whose key changed, and running and review, are read
 # live, in one read. Window counts are sums over items, so the days' counts plus the live read's give
 # class_started's answer; its `recent` reads the clock, so `mix` reads every item live. A day changed in the last
 # second is counted and not kept: a write later in the same timestamp tick would leave its key as it was (git's
@@ -809,7 +809,7 @@ class_window() {
     fi
     FILES+=("${fs[@]}")
   done < <(find "$AQ_DIR/done" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -printf '%f\t%T@\n' 2>/dev/null)
-  list_files running waiting review
+  list_files running review
   # The first line is the answer; each day to keep follows as [<day>, <its window counts>].
   out="$(items_json --heads "$CLASS_KEYS $STARTED_KEYS" "$CLASS_JQ $STARTED_JQ $cfg as \$cfg | [$kept] as \$kept | [$keep] as \$keep
     | started_counts(\$cfg) as \$all

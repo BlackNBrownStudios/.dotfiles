@@ -318,7 +318,7 @@ case "$*" in
   "log --steps --from 2026-11-03 --to 2026-11-04 --json") jq -nc '{items_since: "2026-11-03T12:00:00Z", steps: [
     {step: "queued", in_24h: 2, dwell_n: 2, dwell_p50_min: 30, dwell_p90_min: 40},
     {step: "running", in_24h: 3, dwell_n: 1, dwell_p50_min: 60, dwell_p90_min: 60},
-    {step: "waiting", in_24h: 1}, {step: "review", in_24h: 4},
+    {step: "review", in_24h: 4},
     {step: "done", in_24h: 5, done_ok: 2, done_failed: 1, done_cancelled: 2, lead_n: 5, lead_p50_min: 90, lead_p90_min: 120}]}' ;;
   "log --steps --from "*) jq -nc '{items_since: "2026-11-03T12:00:00Z", steps: [{step: "done", in_24h: 0, done_ok: 0, done_failed: 0, done_cancelled: 0}]}' ;;
 esac
@@ -326,7 +326,7 @@ EOF
   chmod +x "$SANDBOX/bin/notes"
   run "$AQ" stats --json --flow --since 2026-11-02
   assert_success
-  assert_equal "$(jq -c '.flow["2026-11-03"] | [.queued, .started, .waiting, .review, .done, .ok, .failed, .cancelled]' <<<"$output")" '[2,3,1,4,5,2,1,2]'
+  assert_equal "$(jq -c '.flow["2026-11-03"] | [.queued, .started, .review, .done, .ok, .failed, .cancelled]' <<<"$output")" '[2,3,4,5,2,1,2]'
   assert_equal "$(jq -c '.flow["2026-11-03"] | [.lead_minutes, .wait_minutes, .run_minutes]' <<<"$output")" \
     '[{"n":5,"p50":90,"p90":120},{"n":2,"p50":30,"p90":40},{"n":1,"p50":60,"p90":60}]'
   # 2026-11-02 ended before the record's first event, so it has no figures rather than zeros; today is the last day.

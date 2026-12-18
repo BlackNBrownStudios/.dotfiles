@@ -30,7 +30,7 @@
 #                                holding a live session listed first; --write also writes
 #                                asks.md and prints one line (hub needs --page pages them)
 #   fleet-bench ledger [--json|--check|--launches DIR...|--unlisted] [--live]
-#                                ledger, rules and kpi: the plain and --json reads answer from the last run (kept.sh, a refresh behind past 10 min, each sample refreshes one past 6 h); --live reads now
+#                                ledger, rules and kpi: the plain and --json reads answer from the last run (kept.sh, a refresh behind past 10 min, each sample and kept-step refreshes one past 6 h); --live reads now
 #                                runners, timers, direct headless launches, verdict words,
 #                                asks, open board rows; --check fails when one may only shrink grew,
 #                                or on --unlisted's lines: a launch file with no row in the PIPELINES.md
@@ -55,6 +55,8 @@
 #                                the gate changes merged in the last N days (7), each with what passed it (the human's label,
 #                                an agent review, neither), its revert command and the PR that reverted it; reviewer fails and
 #                                reverts counted; a reverted one is flagged for the root class. --file files the inbox report
+#   fleet-bench kept-step        refresh the one kept read most due, as each sample does (kept.sh kept_step); off the lease
+#                                holder kpi is skipped, its read being the holder's. dotfiles-autopull runs it on every machine
 #   fleet-bench kpi [--json] [--vitals | --at T | --trend DAYS | --check [ERE]] [--live]
 #                                KPIs over 7d and 28d of human sessions (the token ones from the
 #                                nightly token-usage snapshots, sandboxed_lane_pct from BENCH_CALLS, pool_busy_share from Prometheus,
@@ -127,7 +129,7 @@
 #   fleet-bench prs [--json | --check stranded|blocked|aged|branches]
 #                                the fleet's open PRs (one gh GraphQL search, plus every open PR of the
 #                                Forgejo repos in the PR store) joined to the queue items that own them,
-#                                idle counted from the last commit: stranded (no running, waiting or
+#                                idle counted from the last commit: stranded (no running or
 #                                queued item, idle past pr_idle_h_max), blocked (red, conflicting or
 #                                pending checks, or green with a running item that never lands it, idle
 #                                past pr_blocked_h_max) and aged (a draft, or one
@@ -199,6 +201,10 @@
 #   fleet-bench throughput [--from T] [--to T]
 #                                runs/h, failures, merges/h, pool wait and load on every host, and a
 #                                `wait <pool>:` line for each exporter wait with no slots (unity-gate)
+#   fleet-bench throughput --check [--to T]
+#                                the fleet-throughput watch's probe: exit 1 when fewer than
+#                                finished_items_day_min (kpi-thresholds) queue items closed ok in the 24h
+#                                to T, 2 when the items or the bound are unreadable
 #   fleet-bench waits [--repo R] [--job PREFIX] [--from T] [--to T] [--json]
 #                                per run created in the window (default 2h), the jobs whose name starts with
 #                                PREFIX: per runner kind how many a runner took, the longest created->started
@@ -603,7 +609,7 @@ def round2: . * 100 | round / 100;
 # A step reasons as {reason, n}, the 3 most common first (the why of fleet-bench pipeline); tally counts bare reason strings.
 def top: group_by(.reason) | map({reason: .[0].reason, n: (map(.n) | add)}) | sort_by(-.n, .reason) | .[:3];
 def tally: map({reason: ., n: 1}) | top;
-def ownerless: select(.mode != "job" and .state != "queued" and (.session // "") == "" and (.sessions // "") == "" and .ask_pending != true and .validate_live != true);   # on items_owned items (lib/chain.sh): ask_pending marks a waiting item whose ask: tag names a pending ask, validate_live a review item with an active validate item (its validate: or one after: it)
+def ownerless: select(.mode != "job" and .state != "queued" and (.session // "") == "" and (.sessions // "") == "" and .validate_live != true);   # on items_owned items (lib/chain.sh): validate_live marks a review item with an active validate item (its validate: or one after: it)
 def ep: if . == null or . == "" then null else (sub("\\.[0-9]+"; "") | fromdateiso8601? // null) end;   # a queue or gh time
 def tagged($t): (" " + (.tags // "") + " ") | contains(" \($t) ");
 # A canary score on the claude baseline: claude as dispatch runs it. A claude lane pins an effort (canary queue), so it is never pooled in,
@@ -740,7 +746,7 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # each fix's residue stayed counted until the window aged it out, and re-tripped the watch when the lease moved host.
 # Nor is an item finished within the reap's grace (reap_grace): its landing closes the row just after the move to done.
 # A finish a host with a clock ahead stamped after the count waits the same, a few minutes late, never hidden for good.
-# ownerless_running: running or waiting items with no session (reap flags them), less a waiting item whose ask: tag names a pending ask (items_owned, lib/chain.sh); reap does not skip those.
+# ownerless_running: running items with no session (reap flags them).
 # epic_linked_share: the agent rows filed under an epic (#of/), over every project automation manages;
 # a project with no epic yet counts, all its rows unlinked, since the link pass gives each row one.
 # uncaused_close_share: the done items finished in the window that closed failed with no end_reason, over every one
@@ -787,7 +793,7 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # release_overdue and version_tag_drift are the release link (release_kpis): a project a day past its
 # target date with that version uncut, else a sheet-counter project, or a prod app its tag owns, a day past
 # its cadence due date with done rows and no cut; and a tagged project whose sheet is not its tag plus one patch.
-KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open_rows ownerless_running uncaused_close_share epic_linked_share landed_unverified release_overdue version_tag_drift doctor_fail dup_pairs copy_stock_over fn_over_cap plans_unqueued plan_rows_loose routes_unresolved reds_unfixed reds_spent requested_unstarted_h orphan_request_rows next_up_blocked stale_urgent_d urgent_per_board done_inline_old prio_default request_to_live_h wants_unstamped chain_drift chain_inbox_drift step_age_p90_backlog step_age_p90_queued step_age_p90_running step_age_p90_review step_age_p90_waiting queue_net_24h estimated_token_share"
+KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open_rows ownerless_running uncaused_close_share epic_linked_share landed_unverified release_overdue version_tag_drift doctor_fail dup_pairs copy_stock_over fn_over_cap plans_unqueued plan_rows_loose routes_unresolved reds_unfixed reds_spent requested_unstarted_h orphan_request_rows next_up_blocked stale_urgent_d urgent_per_board done_inline_old prio_default request_to_live_h wants_unstamped chain_drift chain_inbox_drift step_age_p90_backlog step_age_p90_queued step_age_p90_running step_age_p90_review queue_net_24h estimated_token_share"
 
 # shellcheck source=../src/fleet-bench/gates.sh
 . "$BENCH_BIN/../src/fleet-bench/gates.sh"   # rules_new, cmd_gates
@@ -918,7 +924,7 @@ def gap: (.threshold | fabs | if . == 0 then 1 else . end) as $d
 '
 
 # cause_tries <items> <cause> [trip] [route] [verdict] -> -1 while an item stands for the cause:
-# - queued, running, waiting, or in review (its PR waits on a merge, and a second session would only repeat it);
+# - queued, running, or in review (its PR waits on a merge, and a second session would only repeat it);
 # - merged and closed under TRIAGE_WATCH_AFTER ago (the patience a low red gets before it is filed,
 #   given to a merge to deploy and age out of the probe's window);
 # - merged and closed after <verdict>, the epoch a runner red's runner recorded the verdict triage reads

@@ -28,10 +28,8 @@ fn each_state_carries_the_registrys_row_actions() {
             "item-link"
         ]
     );
-    // Waiting is running's part, not a node, and still carries its own (P6, ar-7774): every state
-    // `agent-queue cancel` takes (the `cancelled` exit) is cancelled from its opened row.
-    assert!(r.node("waiting").is_none());
-    assert_eq!(at("waiting"), ["item-comment", "item-cancel", "item-link"]);
+    // Every state `agent-queue cancel` takes (the `cancelled` exit) is cancelled from its opened
+    // row (P6, ar-7774).
     let reg = agent_core::stages::fixture();
     let exit = reg.exits.iter().find(|e| e.id == "cancelled").unwrap();
     for st in &exit.from {

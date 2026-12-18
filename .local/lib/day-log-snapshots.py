@@ -640,7 +640,7 @@ def ci(a):
 
 # --- the week --------------------------------------------------------------
 
-SUM = {"queue.queued": "work.queue.queued", "queue.started": "work.queue.started", "queue.waiting": "work.queue.waiting",
+SUM = {"queue.queued": "work.queue.queued", "queue.started": "work.queue.started",
        "queue.done": "work.queue.done", "queue.failed": "work.queue.failed", "board.opened": "work.board.opened",
        "board.closed": "work.board.closed", "board.done": "work.board.done", "board.dropped": "work.board.dropped",
        "board.opened_pts": "work.board.opened_pts", "board.done_pts": "work.board.done_pts",

@@ -72,7 +72,7 @@
 //!   lines, starts the SessionStart log, calls calls.jsonl, pool the 7d then the 28d
 //!   VictoriaMetrics answer (nothing with no pool knob).
 //! - `startup --now EPOCH --limits FILE --starts FILE [--json|--check]`: startup's line, or its
-//!   JSON; `--check` exits 1 past the threshold, 2 stale or blind.
+//!   JSON; `--check` exits 1 past the threshold, 2 stale or blind. `finished`: cli/finished_cmd.rs.
 //! - The models report's ops (`models-json`, `models-table`, `trainee-pool`, `trainee-pairs`,
 //!   `parity-kpi`): their flags and inputs are in `cli/models_cmd.rs`.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
@@ -123,6 +123,7 @@ use std::path::Path;
 
 mod chain;
 mod events_cmd;
+mod finished_cmd;
 mod leadops;
 mod models_cmd;
 mod report;
@@ -351,6 +352,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         op if op.starts_with("review-") => review_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
+        "finished" => return finished_cmd::op(c),
         "churn" | "inflow" => return events_cmd::op(c),
         "source-attr" | "sources-brief" | "sources-table" | "sizes" => return sources_cmd::op(c),
         _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}

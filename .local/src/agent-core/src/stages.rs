@@ -11,13 +11,13 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// Where work sits, with the words a chip shows for it (`waiting` reads "waiting").
+/// Where work sits, with the words a chip shows for it (`queued` reads "up next").
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct StateDef {
     pub id: String,
     pub label: String,
-    /// The short word a bar chip shows for the state (`Q`, `Done`). A state with none is not on the
-    /// chain: `waiting` is Needs', so it has no chip.
+    /// The short word a bar chip shows for the state (`Q`, `Done`). A state with none is drawn
+    /// off the chain.
     #[serde(default)]
     pub chip: String,
     /// The action rows a row in this state offers (hub-core `action_table`, or the Board's row
@@ -177,7 +177,7 @@ mod tests {
             .arrows
             .iter()
             .all(|s| s.hold.is_empty() == (s.id == "intake")));
-        assert_eq!(r.label("waiting"), "waiting");
+        assert_eq!(r.label("queued"), "up next");
         assert_eq!(r.label("want"), "want");
     }
 

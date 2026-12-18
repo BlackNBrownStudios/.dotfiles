@@ -619,7 +619,7 @@ plan_copy_behind() {
   return 1
 }
 
-# phases-resolve --all -- phases_resolve on every queued and waiting plan item, each under the lock:
+# phases-resolve --all -- phases_resolve on every queued plan item, each under the lock:
 # fleet-dispatch reap runs it once a pass, so an edited plan line reaches its item with no reader (ar-7789).
 # It says only what it changed: a line it cannot follow is said by show and the start, not on every pass.
 cmd_phases_resolve() {
@@ -630,9 +630,9 @@ cmd_phases_resolve() {
     [ -n "$slug" ] || continue
     lock
     f="$(find_item "$slug")" || f=''
-    case "$f" in */queued/* | */waiting/*) phases_resolve "$f" ;; esac
+    case "$f" in */queued/*) phases_resolve "$f" ;; esac
     unlock
-  done < <(grep -l '^phase_keys: ' "$AQ_DIR"/queued/*.md "$AQ_DIR"/waiting/*.md 2>/dev/null | while IFS= read -r f; do fm_get "$f" slug; done)
+  done < <(grep -l '^phase_keys: ' "$AQ_DIR"/queued/*.md 2>/dev/null | while IFS= read -r f; do fm_get "$f" slug; done)
 }
 
 # plan_item_rows <prefix> <plan> < groups -> one TSV row per queue item of add_plan's phase groups:

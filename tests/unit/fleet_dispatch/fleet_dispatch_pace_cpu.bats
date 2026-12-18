@@ -147,9 +147,9 @@ export DISPATCH_CPUS_ALLOWED=0-3
   export DISPATCH_START_LOAD=4
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   dispatch_started now a
-  queue_moved '-5 min' b running waiting
+  queue_moved '-5 min' b running queued
   # another step of a fleet-dispatch runner moved this one: not a reap move (#4915 review)
-  jq -nc --arg ts "$(date -d '-4 min' --iso-8601=seconds)" '{ts: $ts, stage: "queue", action: "item-moved", from: "game", item: "c", to: "waiting", why: "running -> waiting", by: "fleet-dispatch", text: "c"}' >> "$NOTES_FIXTURE/log.jsonl"
+  jq -nc --arg ts "$(date -d '-4 min' --iso-8601=seconds)" '{ts: $ts, stage: "queue", action: "item-moved", from: "game", item: "c", to: "queued", why: "running -> queued: on ask x", by: "fleet-dispatch", text: "c"}' >> "$NOTES_FIXTURE/log.jsonl"
   mkdir -p "$FLEET_DISPATCH_DIR"
   touch "$NOTES_FIXTURE/log.fail"
   run pending_load 4

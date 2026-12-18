@@ -258,6 +258,11 @@ load 'common'
   "$AQ" add --running --project game --from session --slug w6 "w6" >/dev/null
   run "$AQ" move w6 review --why "nope"
   assert_failure; assert_output --partial "--as and --ask record a cancel"
+  # A move back to queued takes one line of why for its item-moved event (queue_on_ask's "on ask <id>"), never --ask.
+  run "$AQ" move w6 queued --cause blocked --why "on ask A1" --ask A1
+  assert_failure; assert_output --partial "--as and --ask record a cancel"
+  run "$AQ" move w6 queued --cause blocked --why "on ask A1"
+  assert_success
 }
 
 @test "requeue --hold puts a started item back in queued/ behind the resource, row or none, and is not a model redo (ar-613)" {
@@ -434,12 +439,11 @@ load 'common'
   assert_output "notes --profile bnb ptask game start gm-7
 notes --profile bnb ptask game run gm-7"
   [ -z "$(ls "$AGENT_QUEUE_DIR"/done/*/*-cut.md 2>/dev/null)" ] || fail "a done copy was left behind"
-  # --to waiting stamps waiting:; no lane is the agent lane, and no profile is notes' default.
+  # No lane is the agent lane, and no profile is notes' default.
   "$AQ" move cut done --status failed >/dev/null
   sed -i '/^owner: /d; /^profile: /d' "$AGENT_QUEUE_DIR"/done/*/*-cut.md
   : > "$NOTES_FIXTURE/calls.log"
-  "$AQ" reopen cut --to waiting >/dev/null
-  [ -n "$(field "$(item waiting cut)" waiting)" ] || fail "--to waiting did not stamp waiting:"
+  "$AQ" reopen cut >/dev/null
   run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output "notes ptask game --owner agent start gm-7
 notes ptask game --owner agent run gm-7"
@@ -586,14 +590,10 @@ notes --profile bnb ptask game --owner agent run gm-9"
   f="$(item running w)"
   [ -n "$(field "$f" started)" ]
   [ "$(field "$f" session)" = lab:game-agent-1 ]
-  "$AQ" move w waiting
-  [ -n "$(field "$(item waiting w)" waiting)" ]
   "$AQ" move w review
   [ -n "$(field "$(item review w)" review)" ]
   run "$AQ" list --state active
   assert_output --partial $'review\t'
-  run "$AQ" list --state waiting
-  assert_output 'queue: nothing waiting'
   run "$AQ" list --state review --json
   [ "$(jq -r .slug <<<"$output")" = w ]
   run "$AQ" move w done
@@ -820,8 +820,8 @@ notes --profile bnb ptask game --owner agent run gm-9"
   [ -f "$(item running p)" ]
   [ -f "$(item queued next)" ]
   ! grep -q '^fleet-dispatch' "$NOTES_FIXTURE/calls.log" 2>/dev/null || fail "started next on an unmerged close"
-  # The ways out: waiting until it merges, or a close that is not ok.
-  "$AQ" move p waiting
+  # The ways out: review until it merges, or a close that is not ok.
+  "$AQ" move p review
   "$AQ" move p done --status failed
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-p.md)" status)" = failed ]
 }
@@ -968,31 +968,78 @@ notes --profile bnb ptask game --owner agent run gm-9"
 @test "move --if moves only while the item is still in the state the caller read" {
   "$AQ" add --project game --slug cas "cas" >/dev/null
   "$AQ" move cas running >/dev/null
-  run "$AQ" move cas waiting --if queued
+  run "$AQ" move cas review --if queued
   [ "$status" -eq 3 ]
   assert_output --partial "cas is running, not queued: left as it is"
   [ -f "$(item running cas)" ]
   run "$AQ" move cas done --status failed --if queued
   [ "$status" -eq 3 ]
   [ -f "$(item running cas)" ]
-  run "$AQ" move cas waiting --if running
+  run "$AQ" move cas review --if running
   assert_success
-  [ -f "$(item waiting cas)" ]
+  [ -f "$(item review cas)" ]
 }
 
 @test "move back to queued drops where the item ran and keeps who worked it" {
   "$AQ" add --project game --running --session game-agent-1 --slug b "b"
   "$AQ" set b origin=run account=main
   "$AQ" claim b --sid s1 && "$AQ" claim b --sid s2
-  "$AQ" move b waiting
+  "$AQ" move b review
   run "$AQ" move b queued
   assert_success
   f="$(item queued b)"
-  for k in session window started waiting origin; do [ -z "$(field "$f" "$k")" ] || { echo "$k left"; return 1; }; done
+  for k in session window started review origin; do [ -z "$(field "$f" "$k")" ] || { echo "$k left"; return 1; }; done
   [ "$(field "$f" sessions)" = "s1 s2" ]
   [ "$(field "$f" account)" = main ]
   [ "$(field "$f" slug)" = b ]
   [ -n "$(sed -n '/^---$/,$p' "$f" | sed 1d)" ]
+}
+
+@test "move to waiting is refused: waiting is no state any more" {
+  "$AQ" add --project game --running --slug nw "nw" >/dev/null
+  run "$AQ" move nw waiting
+  assert_failure
+  assert_output --partial "state is queued, running, review or done, not waiting"
+  [ -f "$(item running nw)" ]
+}
+
+# ar-10133: an item left in the retired waiting/ goes to queued/, its requeued: the time it began to wait.
+@test "migrate-waiting moves an item left in waiting/ to queued, its requeued: the old waiting stamp, its session gone, and prints its slug" {
+  "$AQ" add --project game --running --session game-agent-1 --slug mw "mw" >/dev/null
+  f="$(item running mw)"
+  [ -n "$(field "$f" session)" ] || fail "the fixture has no session:"
+  started="$(field "$f" started)"
+  mkdir -p "$AGENT_QUEUE_DIR/waiting"
+  sed -i '0,/^started: .*/s//&\nwaiting: 2026-12-01T10:00:00Z/' "$f"
+  mv "$f" "$AGENT_QUEUE_DIR/waiting/"
+  run "$AQ" migrate-waiting
+  assert_success
+  assert_output mw
+  [ ! -e "$AGENT_QUEUE_DIR/waiting" ] || fail "waiting/ was left behind"
+  f="$(item queued mw)"
+  [ "$(field "$f" requeued)" = 2026-12-01T10:00:00Z ] || fail "requeued: $(field "$f" requeued)"
+  [ "$(field "$f" first_started)" = "$started" ] || fail "first_started: $(field "$f" first_started)"
+  for k in session window started waiting; do [ -z "$(field "$f" "$k")" ] || fail "$k: survived the move"; done
+  # With no waiting/ left it does nothing, and prints nothing.
+  run "$AQ" migrate-waiting
+  assert_success
+  assert_output ''
+}
+
+@test "migrate-waiting closes a waiting/ copy of a slug live elsewhere cancelled, and prints nothing for it" {
+  "$AQ" add --project game --running --slug tw "tw" >/dev/null
+  twin="$(item running tw)"
+  mkdir -p "$AGENT_QUEUE_DIR/waiting"
+  cp "$twin" "$AGENT_QUEUE_DIR/waiting/20261201-100000-tw.md"
+  run "$AQ" migrate-waiting
+  assert_success
+  assert_output ''
+  [ ! -e "$AGENT_QUEUE_DIR/waiting" ] || fail "waiting/ was left behind"
+  [ -f "$twin" ] || fail "the live copy was touched"
+  f="$(done_item tw)"
+  [ "$(field "$f" status)" = cancelled ] || fail "status: $(field "$f" status)"
+  [ -n "$(field "$f" finished)" ]
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-tw.md 2>/dev/null)" ] || fail "the stale copy was queued"
 }
 
 # plan dispatch-event-wake: the wake file is what fleet-dispatch-kick.path watches. One write in item_event
@@ -1005,9 +1052,8 @@ notes --profile bnb ptask game --owner agent run gm-9"
   rm -f "$wake"
   "$AQ" set w1 session=game-agent-1 account=main
   "$AQ" move w1 running
-  "$AQ" move w1 waiting
   "$AQ" move w1 review
-  [ ! -e "$wake" ] || fail "a set or a move to running, waiting or review wrote a wake"
+  [ ! -e "$wake" ] || fail "a set or a move to running or review wrote a wake"
   "$AQ" move w1 done --status ok
   grep -q 'item-moved w1' "$wake" || fail "a close wrote no wake"
   rm -f "$wake"

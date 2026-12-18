@@ -38,7 +38,7 @@ cmd_cancel() {
 }
 
 # drop <slug> (--dup-of <twin> | --done-by <PR>) --why <text> -- close an item whose evidence says it needs no run:
-# <twin> is another live item (queued, running, waiting or in review) of the same project, or <PR> (owner/repo#N or a
+# <twin> is another live item (queued, running or in review) of the same project, or <PR> (owner/repo#N or a
 # GitHub pull URL) is merged. The check is the proof, so work the human asked for closes with no ask and no --quote,
 # which cancel_guard asks of any other cancel: 14 of 43 approvals in 7 days asked only whether to drop such an item
 # (ar-8459). --why is required and names what is the same or what the PR did: the evidence proves the twin is live or
@@ -74,7 +74,7 @@ cmd_drop() {
   if [ -n "$twin" ]; then
     # Under the lock, so a twin that closed since the argument was read is not the proof.
     tf="$(find_item "$twin" || true)"
-    [ -n "$tf" ] || die "$slug: --dup-of $twin: $twin is not a live item (queued, running, waiting or in review), so it proves nothing: another item's PR that merged is --done-by"
+    [ -n "$tf" ] || die "$slug: --dup-of $twin: $twin is not a live item (queued, running or in review), so it proves nothing: another item's PR that merged is --done-by"
     [ "$(fm_get "$tf" project)" = "$(fm_get "$f" project)" ] \
       || die "$slug: --dup-of $twin: $twin is a $(fm_get "$tf" project) item and $slug a $(fm_get "$f" project) one, so it is no duplicate"
   fi
@@ -334,7 +334,7 @@ cmd_return() {
   f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
   local row; row="$(item_row "$f")"
   if [ -n "$AQ_RETURN_GATES" ] && [ -z "$row" ]; then
-    die "cannot return $slug behind $AQ_RETURN_GATES: it has no board row to carry a gate; a wait on a resource is agent-queue requeue $slug --hold <resource>, and on the human, post the ask with --task $slug and stop (fleet-dispatch reap parks it in waiting/)"
+    die "cannot return $slug behind $AQ_RETURN_GATES: it has no board row to carry a gate; a wait on a resource is agent-queue requeue $slug --hold <resource>, and on the human, post the ask with --task $slug and stop (fleet-dispatch reap holds it in queued/ on the ask)"
   fi
   # A shaping item (fleet-dispatch route_rows tags it `shaping`) that rewrote its row in place waits on nothing: its
   # return hands dispatch a new row to judge, so it needs no gate (ar-8042: sessions gated it at/ a few minutes out).
@@ -504,7 +504,7 @@ settle_taker() {
   proj="$(fm_get "$SF" project)"
   prs=" $(fm_get "$SF" pr) $(fm_get "$SF" open_pr) "
   [ -z "$(fm_get "$SF" partial)" ] || prs=" "
-  for st in queued running waiting review; do mapfile -t -O "${#fl[@]}" fl < <(items_in "$AQ_DIR/$st"); done
+  for st in queued running review; do mapfile -t -O "${#fl[@]}" fl < <(items_in "$AQ_DIR/$st"); done
   while IFS=$'\x1f' read -r s p tp part of; do
     [ "$s" != "$slug" ] && [ "$p" = "$proj" ] || continue
     case " ${chain[*]} " in *" $s "*) continue ;; esac
