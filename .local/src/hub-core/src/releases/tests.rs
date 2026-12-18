@@ -621,10 +621,17 @@ fn released_says_what_waits_to_be_cut_past_the_newest_tag() {
     let (_, waiting) =
         released(r#"{"head": "ab12", "commits": 2, "cut_workflow": null, "version": "v1.1.2"}"#);
     assert_eq!(waiting, "2 commits not cut, no cut workflow");
-    // Nothing past the tag, a branch not fetched, or a snapshot from before `ahead`: the cell is as it was.
+    // A count that failed says so: a shallow clone read as "v1.1.1 prod ok" for days (2026-12-18).
+    let (text, waiting) =
+        released(r#"{"ref": "origin/develop", "error": "/repo is a shallow clone"}"#);
+    assert_eq!(waiting, "next cut not counted: /repo is a shallow clone");
+    assert!(
+        text.ends_with("; next cut not counted: /repo is a shallow clone"),
+        "{text}"
+    );
+    // Nothing past the tag, or a snapshot from before `ahead`: the cell is as it was.
     for ahead in [
         r#"{"head": "ab12", "commits": 0, "cut_workflow": "c.yml"}"#,
-        r#"{"ref": "origin/develop", "error": "branch not fetched"}"#,
         "null",
     ] {
         let (text, waiting) = released(ahead);
