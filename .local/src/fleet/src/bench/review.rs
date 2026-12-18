@@ -761,6 +761,20 @@ fn class_pr(
     } else {
         "none"
     };
+    // GitHub reads mergeable UNKNOWN for minutes after a push to the base while it recomputes, so a PR
+    // nobody works, idle past blocked_h, may conflict or not: `--check blocked` reads it unreadable,
+    // never clear. On 2026-12-17 a platform main push read two conflicting PRs clear, and that one
+    // green lifted pr-blocked's quarantine. A Forgejo PR's ref keeps its host and always reads UNKNOWN.
+    if class == "none"
+        && !worked
+        && past("blocked_h")
+        && p.at("mergeable").as_str() == Some("UNKNOWN")
+        && r_ref
+            .split_once('#')
+            .is_some_and(|(repo, _)| repo.matches('/').count() == 1)
+    {
+        p.put("mergeable_unread", Value::Bool(true));
+    }
     p.put("class", Value::Str(class.into()));
     Ok(p)
 }
@@ -1132,6 +1146,41 @@ mod tests {
             ),
             Value::Str("none".into())
         );
+    }
+
+    #[test]
+    fn a_github_pr_nobody_works_whose_mergeable_reads_unknown_is_unread_not_clear() {
+        let unread = |r: &str, items: &str, at: i64| {
+            let pr = format!(
+                r#"{{"ref":"{r}","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"UNKNOWN","checks":"SUCCESS"}}"#
+            );
+            let r = PrsIn {
+                prs: vals(&pr),
+                items: vals(items),
+                branches: Vec::new(),
+                lim: one("{}"),
+                off: Vec::new(),
+                forgejo: Vec::new(),
+            };
+            let p = prs(at, &r).unwrap().at("prs").items()[0].clone();
+            assert_eq!(p.at("class"), &Value::Str("none".into()));
+            p.at("mergeable_unread").truthy()
+        };
+        let review = r#"{"slug":"i","state":"review","pr":"o/a#1"}"#;
+        // idle 5h, its review item's session gone: blocked if it conflicts, so unknown is unread
+        assert!(unread("o/a#1", review, 1_796_688_000));
+        // NEGATIVE CONTROLS: under blocked_h, a queued fix, and a Forgejo PR (always UNKNOWN) are not
+        assert!(!unread("o/a#1", review, 1_796_688_000 - 7_200));
+        assert!(!unread(
+            "o/a#1",
+            r#"{"slug":"i","state":"queued","pr":"o/a#1"}"#,
+            1_796_688_000
+        ));
+        assert!(!unread(
+            "git.example/o/a#1",
+            r#"{"slug":"i","state":"review","pr":"git.example/o/a#1"}"#,
+            1_796_688_000
+        ));
     }
 
     #[test]
