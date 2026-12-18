@@ -613,8 +613,8 @@ cmd_epics() {
     esac
   done
   # --json streams the 1.4 MB, not held in a variable first (ar-10008)
-  if [ "$json" = 1 ]; then epics_json "$(now)" "$proj"; return; fi
-  ej=$(epics_json "$(now)" "$proj") || return 1
+  if [ "$json" = 1 ]; then epics_idle_json "$(now)" "$proj"; return; fi
+  ej=$(epics_idle_json "$(now)" "$proj") || return 1
   jq -r "$JQ_LIB"'
     def cut($n): if length > $n then .[:$n - 3] + "..." else . end;
     def when: if .eta == null then "no ETA: \(.no_eta // "-")"
@@ -629,7 +629,8 @@ cmd_epics() {
          (.epics | sort_by(.state != "open", .step == "landed", -(.eta.p50 // 0)) | .[]
           | "  \(.id)  \(.title | cut(48))  [\(.step)]  \(.done)/\(.open + .done)"
             + (if .state == "open" and .step != "landed" then "  \(when)\(if .track != null then ", \(.track)" else "" end)"
-               elif .score != null then "  landed \(.score.landed_epoch | hm), ratio \(.score.ratio // "-"), \(.score.verdict)" else "" end)),
+               elif .score != null then "  landed \(.score.landed_epoch | hm), ratio \(.score.ratio // "-"), \(.score.verdict)" else "" end)
+            + (if .idle_counts then ", idle \(.idle_h // "-")h, blocked by \(.blocked_by | join(" -> "))" else "" end)),
          (if (.unlinked.rows | length) > 0 then "  \(.unlinked.rows | length) open rows with no epic" else empty end),
          (if (.unlinked.plans | length) > 0 then "  plans with no epic: " + (.unlinked.plans | map(split("/") | last) | join(", ")) else empty end))' <<<"$ej"
 }
