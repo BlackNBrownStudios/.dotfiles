@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::md;
 use crate::project_tasks;
@@ -97,33 +97,18 @@ impl Parents {
             .collect();
         let mut trees = vec![own];
         let mut seen = HashSet::from([dir.to_path_buf()]);
-        for every in [false, true] {
-            if lost.is_empty() {
-                break;
+        // Checked before each step, never after: the next dir read may be every profile's list.
+        let mut dirs = project_dirs(p);
+        while !lost.is_empty() {
+            let Some((_, d)) = dirs.next() else { break };
+            if !seen.insert(d.clone()) {
+                continue;
             }
-            let dirs: Vec<_> = match every {
-                false => crate::daily::discover_project_dirs(p)
-                    .into_iter()
-                    .filter_map(|(_, s)| s.parent().map(Path::to_path_buf))
-                    .collect(),
-                true => crate::daily::all_project_dirs()
-                    .into_iter()
-                    .map(|(_, d)| d)
-                    .collect(),
-            };
-            for d in dirs {
-                if lost.is_empty() {
-                    break;
-                }
-                if !seen.insert(d.clone()) {
-                    continue;
-                }
-                let ix = Index::naming(&d, projects::open_version(&d), &lost);
-                let before = lost.len();
-                lost.retain(|q| ix.node(q).is_none());
-                if lost.len() < before {
-                    trees.push(ix);
-                }
+            let ix = Index::naming(&d, projects::open_version(&d), &lost);
+            let before = lost.len();
+            lost.retain(|q| ix.node(q).is_none());
+            if lost.len() < before {
+                trees.push(ix);
             }
         }
         Parents(trees)
@@ -136,6 +121,33 @@ impl Parents {
             .find(|ix| ix.node(parent).is_some())?
             .relink(parent)
     }
+}
+
+/// The project dirs a row of another project is looked for in, by name: `p`'s, then every
+/// profile's (a row id is unique across them), the second list read only when the first runs out.
+fn project_dirs(p: &crate::config::Profile) -> impl Iterator<Item = (String, PathBuf)> {
+    let own = crate::daily::discover_project_dirs(p)
+        .into_iter()
+        .filter_map(|(n, s)| Some((n, s.parent()?.to_path_buf())));
+    own.chain(std::iter::once(()).flat_map(|()| crate::daily::all_project_dirs()))
+}
+
+/// The project holding row `id`, other than the one at `from`, as (name, dir, its tree naming
+/// `id`), looked for as [`Parents::of`] looks. Why: a row's parent may sit in another project,
+/// and a close judged only in the child's tree never found it, so the parent stayed open after
+/// its last child closed (ar-10233).
+pub(crate) fn holder(
+    p: &crate::config::Profile,
+    from: &Path,
+    id: &str,
+) -> Option<(String, PathBuf, Index)> {
+    let want = [id.to_string()];
+    project_dirs(p)
+        .filter(|(_, d)| d != from)
+        .find_map(|(n, d)| {
+            let ix = Index::naming(&d, projects::open_version(&d), &want);
+            ix.holds(id).then_some((n, d, ix))
+        })
 }
 
 /// The texts of the project tree at `dir`, as (text, the note's version or None for a live
@@ -486,6 +498,29 @@ impl Index {
 
     fn node(&self, id: &str) -> Option<&Node> {
         self.by_id.get(id).map(|&i| &self.nodes[i])
+    }
+
+    /// Whether row `id` is in this tree.
+    pub(crate) fn holds(&self, id: &str) -> bool {
+        self.by_id.contains_key(id)
+    }
+
+    /// Add rows of other projects' live sheets, each as (where it sits, line), so a parent here
+    /// is weighed with its children wherever they sit ([`Index::spent`]): the tree reads only its
+    /// own project's sheets.
+    pub(crate) fn adopt(&mut self, rows: Vec<(String, String)>) {
+        for (at, line) in rows {
+            let i = self.nodes.len();
+            self.add(&line, None, true, at, false);
+            if let Some(Node {
+                parent: Some(q),
+                dropped: false,
+                ..
+            }) = self.nodes.get(i)
+            {
+                self.kids.entry(q.clone()).or_default().push(i);
+            }
+        }
     }
 
     /// Where a child of `id` belongs once `id` has closed: `Some(Some(q))`, the nearest open row
