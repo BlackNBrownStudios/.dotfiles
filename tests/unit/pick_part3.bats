@@ -1,10 +1,8 @@
 #!/usr/bin/env bats
 # A part of pick.bats (see its header), split so each part fits one pool shard, under tests/shard.sh's SHARD_POOL_SECONDS (ar-8486).
-# shard-seconds: 153 (main run 48349454627's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
 
 bats_require_minimum_version 1.5.0
 load 'pick'
-
 
 @test "a shard.sh change picks the tests that name it, not the whole tier; ui and notes keep the whole tier" {
   PICK_CHANGED=tests/shard.sh run --separate-stderr "$SUBJECT" unit HEAD
@@ -15,7 +13,6 @@ load 'pick'
   PICK_CHANGED=tests/shard.sh run --separate-stderr "$SUBJECT" ui HEAD
   [[ "$stderr" == *"full: the change touches the test harness"* ]]
 }
-
 
 # The real read of the diff and of tests.yml, with no seam: a fixture repo whose workflow has three
 # jobs, one of them the gate's.
@@ -51,7 +48,6 @@ load 'pick'
   [[ "$stderr" == *"full: the change touches the jobs that run the fast tier"* ]]
 }
 
-
 # A moved file's old path must reach the picker: the diff runs without rename detection (ar-5655).
 @test "a pull request's change list is read with rename detection off" {
   # The diff is stubbed; every other git call (the picker's ls-files and grep) is the real git.
@@ -65,7 +61,6 @@ load 'pick'
   run grep -c -- ' diff --no-renames --name-only HEAD HEAD$' "$BATS_TEST_TMPDIR/git_args"
   assert_output 1
 }
-
 
 @test "rust: main runs every crate; a pull request runs the crates it touches and their path dependents" {
   local all n
@@ -103,7 +98,6 @@ load 'pick'
   [[ "$stderr" == *"rust: picked 0 of $n crates for 2 changed"* ]]
 }
 
-
 @test "rust: a change to the rust gate runs every crate" {
   local c all
   all=$(cd "$BATS_TEST_DIRNAME/../.." && tests/rust-crates.sh)
@@ -115,7 +109,6 @@ load 'pick'
     [[ "$stderr" == *"(full: the change touches the rust gate)"* ]]
   done
 }
-
 
 # A path a crate source names outside its own directory: include_str!/include_bytes! resolve
 # from the source file, a CARGO_MANIFEST_DIR path from the crate. A literal that lands on the
@@ -189,53 +182,6 @@ load 'pick'
   assert_output unit/pick_part3.bats
 }
 
-
-# A test runs agent-queue, never src/queue/hold.rs: #5705's hold.rs change picked no agent_queue file
-# and went green while two agent_queue_holds.bats tests failed (ar-9382).
-@test "a change the fleet crate compiles in picks the tests that run its fronts; a bash tool tree it only hashes does not" {
-  local f
-  PICK_CHANGED=.local/src/fleet/src/queue/hold.rs run --separate-stderr "$SUBJECT" integ HEAD
-  assert_success
-  # agent-ask too: queue adds methods to call::Call, which ask uses (crate_bins, impl_edges).
-  [[ "$stderr" == *"rebuilds .local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-sessions .local/bin/fleet-shepherd,"* ]] || fail "stderr: $stderr"
-  [[ "$stderr" == *"for 1 changed"* ]]
-  for f in "$BATS_TEST_DIRNAME"/../integ/agent_queue/*.bats; do assert_line "integ/agent_queue/${f##*/}"; done
-  # A path dependency (agent-core), an input fleet's build.rs embeds (board-keys.sh) and one its
-  # dependency embeds (agent-core's priorities.json) rebuild the fronts too.
-  for f in .local/src/agent-core/src/lib.rs .local/lib/board-keys.sh .config/priority/priorities.json; do
-    PICK_CHANGED=$f run --separate-stderr "$SUBJECT" integ HEAD
-    [[ "$stderr" == *"rebuilds .local/bin/agent-ask .local/bin/agent-queue"* ]] || fail "$f: stderr: $stderr"
-    assert_line integ/agent_queue/agent_queue_holds.bats
-  done
-  PICK_CHANGED=.local/src/agent-queue/agent-queue run --separate-stderr "$SUBJECT" integ HEAD
-  assert_success
-  [[ "$stderr" != *rebuilds* ]] || fail "stderr: $stderr"
-}
-
-@test "a change to the fleet crate's own modules rebuilds only the fronts whose module closure reaches it" {
-  local c want
-  # module -> the fronts that name it, directly or through another module (the shepherd reads a
-  # session transcript through ask::session, ar-10306); lib.rs, build.rs and
-  # a dependency rebuild every front, and so does a crate-only change mixed with a dependency's.
-  while IFS='|' read -r c want; do
-    PICK_CHANGED=$(tr ' ' '\n' <<<"$c") run --separate-stderr "$SUBJECT" integ HEAD
-    assert_success
-    [[ "$stderr" == *"rebuilds $want,"* ]] || fail "$c: stderr: $stderr"
-  done <<'EOF2'
-.local/src/fleet/src/bench/reds.rs|.local/bin/fleet-bench
-.local/src/fleet/src/ask/due.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-sessions .local/bin/fleet-shepherd
-.local/src/fleet/src/bin/agent-ask.rs|.local/bin/agent-ask
-.local/src/fleet/src/acct/core.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-sessions .local/bin/fleet-shepherd
-.local/src/fleet/src/forge.rs|.local/bin/fleet-forge
-.local/src/fleet/src/lib.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
-.local/src/fleet/build.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
-.local/src/fleet/src/bench/reds.rs .local/src/agent-core/src/lib.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
-.local/src/fleet/src/sessions/git.rs|.local/bin/fleet-sessions
-.local/src/fleet/src/shepherd/close.rs|.local/bin/fleet-shepherd
-EOF2
-}
-
-
 @test "every broad.txt entry is a real fast-tier file" {
   local f n=0
   while read -r f; do
@@ -244,7 +190,6 @@ EOF2
   done < <(sed -n 's#^\([a-z]*/[^[:space:]#]*\.bats\).*#\1#p' "$BATS_TEST_DIRNAME/../broad.txt")
   [ "$n" -gt 0 ]
 }
-
 
 # The ui job runs its whole tier when this picks any file, and skips when it picks none (plan ar-7120 P5).
 @test "ui: main runs the whole tier; a docs-only change picks none; the image, the suite setup or what agent-panel builds from picks all" {
@@ -269,7 +214,6 @@ EOF2
   [ -n "$output" ] || fail "fleet-shepherd picked no ui file"
   [ "$output" != "$all" ] || fail "fleet-shepherd picked the whole ui tier"
 }
-
 
 # The notes job's files, the FILES of its steps in tests.yml (ar-5836).
 @test "notes: main runs the whole job; a docs-only change runs none; the notes binary or the image runs all" {
@@ -305,7 +249,6 @@ EOF2
   refute_line unit/agent_land/agent_land_plan_rows.bats
   [[ "$stderr" != *"(full:"* ]]
 }
-
 
 @test "notes: a script the job tests picks its file, not the rest" {
   PICK_CHANGED=.local/bin/agent-land run --separate-stderr "$SUBJECT" notes HEAD

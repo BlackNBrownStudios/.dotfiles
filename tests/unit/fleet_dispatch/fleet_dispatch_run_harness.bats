@@ -2,11 +2,10 @@
 # fleet-dispatch, a `run` pass routed past the claude accounts: free harnesses, workers, trainees and the fleet lease.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them;
 # the fixtures and setup they share are in common.bash beside it.
-# One of ten files (fleet_dispatch_run_harness.bats, then _part2 to _part10), split so CI shards can spread them: as one file it was
+# One of eleven files (fleet_dispatch_run_harness.bats, then _part2 to _part11), split so CI shards can spread them: as one file it was
 # a shard by itself (ar-5740, ar-8486). The setup and fixtures all use are in fleet_dispatch_run_harness.bash beside it.
 
 load 'fleet_dispatch_run_harness'
-
 
 @test "negative control: a private-project item never picks ocfree, pinned or routed, though ocfree has room and ranks first" {
   route_ready; ocfree_ready
@@ -40,7 +39,6 @@ case "$1" in log) echo run-9 ;; classify)
   assert_called 'srt --settings'
 }
 
-
 # 2026-11-19: a spent 5h budget refused eight runs in one burst (ar-3778); a held source takes no canary start.
 @test "provider hold: a canary pinned to a source whose run ended on a provider refusal waits until the window passes, then starts" {
   route_ready; ocfree_ready
@@ -60,7 +58,6 @@ case "$1" in log) echo run-9 ;; classify)
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item pin-free on ocfree (beam)'
 }
-
 
 # 2026-11-29 (ar-4554): three agy-claude canaries sat queued 14-19.5h while agy-3p ran over its weekly pace, and
 # the queued age p90 read 850-1130m against its 420m bound (watch queue-age): held_return sent back board items only.
@@ -100,7 +97,6 @@ case "$1" in log) echo run-9 ;; classify)
   assert_output --partial 'on ocfree (beam), the harness it is pinned to'
 }
 
-
 # ar-5893: fleet-bench sources reads the hold through this verb, not the ledger.
 @test "provider-holds: names each source whose hold stands with its why, and nothing for a lapsed one" {
   route_ready; ocfree_ready
@@ -115,41 +111,4 @@ case "$1" in log) echo run-9 ;; classify)
   printf 'earlier-run\tocfree\t%s\n' "$(( $(date +%s) - 60 ))" > "$FLEET_DISPATCH_STATE/provider-ends.tsv"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" provider-holds
   assert_output '{}'
-}
-
-
-# 2026-11-18: three nim canaries waited behind a 96 C workstation while razer-laptop sat idle (ar-3222).
-@test "fleet_harnesses: a free-harness canary starts on a worker that runs it ready while this machine is hot, and waits while the worker cannot" {
-  route_ready; ocfree_ready
-  harness_set '.harnesses.ocfree.projects = ["game"]'
-  srcs ocfree:ok:0.1
-  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  worker '2.0 16 1 50' true '[]' '[ocfree]'
-  stub fleet-dispatch "exec $(printf %q "$REPO_ROOT/.local/bin/fleet-dispatch") \"\$@\""   # the worker's own copy, over ssh
-  agent-queue add --project game --slug pin-free --agent ocfree --priority urgent "Canary eval c-1" >/dev/null
-  agent-queue set pin-free model=beam >/dev/null
-  canary_item pin-free c-1
-  # Negative controls: a worker that says it cannot run ocfree, or an older one that says nothing, takes no ocfree item.
-  printf 'harnesses\nocfree: its key file /k is not readable\n' >> "$NOTES_FIXTURE/ssh.probe"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  [ -n "$(qitem queued pin-free)" ] || fail "an item started though the worker cannot run ocfree: $output"
-  assert_not_called 'wt new'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_output --partial 'cannot run ocfree: its key file /k is not readable'
-  sed -i '/^harnesses$/,$d' "$NOTES_FIXTURE/ssh.probe"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  [ -n "$(qitem queued pin-free)" ] || fail "an item started on a worker that answered no harnesses: $output"
-  assert_not_called 'wt new'
-  # The worker runs it: the start goes there, its srt settings are made there (harness-prep over ssh).
-  printf 'harnesses\nocfree\n' >> "$NOTES_FIXTURE/ssh.probe"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_output --partial 'runs ocfree'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started queue item pin-free on razer-laptop'
-  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: "
-  assert_called "exec env 'fleet-dispatch' 'harness-prep' 'ocfree' 'ses_"
-  ls "$SANDBOX"/oc-ocfree/run/srt-ses_*.json >/dev/null || fail 'harness-prep wrote no srt settings'
-  assert_called 'srt --settings'
-  assert_not_called 'claude-acct link'
 }
