@@ -38,16 +38,16 @@ pr_read() {
     state isDraft headRefOid baseRefName mergeable isInMergeQueue autoMergeRequest { enabledAt } mergeCommit { oid } } } }') &&
     jq -e '.data.repository.pullRequest.state' <<<"$q" >/dev/null 2>&1 || { echo "pr-land: could not read #$pr in $repo: $q" >&2; exit 1; }
 }
-pr_field() { jq -r ".data.repository.pullRequest | $1" <<<"$q"; }
+land_field() { jq -r ".data.repository.pullRequest | $1" <<<"$q"; }
 
 pr_read
-case $(pr_field .state) in
-  MERGED) echo "landed #$pr $(pr_field .mergeCommit.oid)"; exit 0 ;;
+case $(land_field .state) in
+  MERGED) echo "landed #$pr $(land_field .mergeCommit.oid)"; exit 0 ;;
   CLOSED) echo "pr-land: #$pr is closed: reopen it (gh pr reopen $pr) or drop it" >&2; exit 1 ;;
 esac
-head=$(pr_field .headRefOid) base=$(pr_field .baseRefName)
-[ "$(pr_field .isDraft)" != true ] || { echo "pr-land: #$pr is a draft: gh pr ready $pr, then re-run" >&2; exit 1; }
-[ "$(pr_field .mergeable)" != CONFLICTING ] || { echo "pr-land: #$pr conflicts with $base: merge $base into its branch, push, then re-run" >&2; exit 3; }
+head=$(land_field .headRefOid) base=$(land_field .baseRefName)
+[ "$(land_field .isDraft)" != true ] || { echo "pr-land: #$pr is a draft: gh pr ready $pr, then re-run" >&2; exit 1; }
+[ "$(land_field .mergeable)" != CONFLICTING ] || { echo "pr-land: #$pr conflicts with $base: merge $base into its branch, push, then re-run" >&2; exit 3; }
 
 if [ -n "$dry" ]; then
   echo "would wait for the checks on #$pr at ${head:0:8}"
@@ -77,8 +77,8 @@ out=$(gh pr merge "$pr" "${R[@]}" --squash --match-head-commit "$head" 2>&1) || 
 deadline=$((SECONDS + TIMEOUT)) gone=0
 while :; do
   pr_read
-  case $(pr_field 'if .state != "OPEN" then .state elif .isInMergeQueue or .autoMergeRequest then "QUEUED" else "REMOVED" end') in
-    MERGED) echo "landed #$pr $(pr_field .mergeCommit.oid)"; exit 0 ;;
+  case $(land_field 'if .state != "OPEN" then .state elif .isInMergeQueue or .autoMergeRequest then "QUEUED" else "REMOVED" end') in
+    MERGED) echo "landed #$pr $(land_field .mergeCommit.oid)"; exit 0 ;;
     CLOSED) echo "pr-land: #$pr was closed before it merged" >&2; exit 1 ;;
     QUEUED) gone=0 ;;
     REMOVED)
