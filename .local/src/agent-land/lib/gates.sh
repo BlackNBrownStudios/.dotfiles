@@ -356,6 +356,16 @@ merge_failed() {
   fail merge "$1"
 }
 
+# merge_conflicted MSG: the merge queue read the PR conflicting with <base> (pr_queue_wait status 3: mergeable
+# CONFLICTING with auto-merge set, which GitHub never enqueues, or a merge_conflict removal). It exits 3 as
+# queue_conflict does, so the session merges <base> in and re-runs, never a re-run of an exit 1 (#6095, ar-10224).
+merge_conflicted() {
+  validate_merge_handoff "$1"
+  printf 'agent-land: %s\n' "$1" >&2
+  land_failed conflict "$1"
+  exit 3
+}
+
 validate_merge_handoff() {
   [ "$verdict" = pass ] || return 0
   [[ "$1" != *"was closed while in"* ]] || return 0
