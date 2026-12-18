@@ -254,17 +254,15 @@ host_creds() {
 
 # repo_fetch <dir> <secs> <fetch-arg>... -- the one git fetch of wt and agent-land: `git fetch <fetch-arg>...`
 # in <dir> over the host's own credentials (host_creds), killed after <secs> (0: no bound, as `timeout` reads it).
-# Fetches of one repo take turns on fetch-<repo>.lock in wt's lock dir (WT_LOCK_DIR), <repo> named from the git
-# dir every worktree of it shares (its main checkout's name, as wt names a repo), so a fetch in a linked worktree
-# waits on one in its main checkout or in another worktree; one git call, so a landing's fetch costs little more. A fetch that still lost a ref-lock race ("cannot lock ref ... is at X but expected Y":
-# another fetch in the same repo moved the ref while this one ran; with no flock, macOS, nothing takes turns)
-# runs once more, which reads the new value and fetches the rest (ar-3220). Why: `wt new` lets the repo lock go
-# at its slot claim, so a dispatch round runs several fetches at once and four lost the race twice (ar-4935),
-# and agent-land fetched with raw git beside them: a landing of #5917 failed on "cannot lock ref
-# refs/remotes/origin/agent-96-..." (2026-12-15, ar-9875). On a failure it prints git's cause, its first fatal:
-# or error: line (else its last line: a refused key, a 401, no route, a timeout), and returns 1, so the
-# caller's message tells an auth fault from a network one. A fetch that succeeds passes any warning git printed
-# on to stderr and prints nothing. git gets fd 9 closed, so a detached auto-gc it spawns does not hold the turn.
+# Fetches of one repo take turns on fetch-<repo>.lock in wt's lock dir, <repo> named from the git dir all its
+# worktrees share, as wt names a repo, so a fetch in one worktree waits on any other. A fetch that still lost a
+# ref-lock race ("cannot lock ref ... is at X but expected Y"; with no flock, macOS, nothing takes turns) runs
+# once more, which reads the new value and fetches the rest (ar-3220). Why: `wt new` lets the repo lock go at its
+# slot claim, so a dispatch round runs several fetches at once and four lost the race twice (ar-4935), and
+# agent-land's raw fetches beside them failed a landing of #5917 on "cannot lock ref" (2026-12-15, ar-9875).
+# On a failure it prints git's cause, its first fatal: or error: line (else its last line: a refused key, a 401,
+# no route, a timeout), and returns 1. A fetch that succeeds prints nothing and passes any warning git printed
+# on to stderr. git gets fd 9 closed, so a detached auto-gc it spawns does not hold the turn.
 repo_fetch() {
   local dir="$1" secs="$2" err rc name lockdir
   shift 2
