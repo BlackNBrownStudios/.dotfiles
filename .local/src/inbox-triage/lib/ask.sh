@@ -469,8 +469,8 @@ improve_line() {
 # as the row's `was:` line), and a decide row is closed by it. No open row is `left`, with why.
 answer() {
   local id="$1" raw="$2" text="$3" row p lane ty how="id answer: $1"
-  row="$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id and (.lane == "human" or .lane == "agent"))
-    | [.project, .lane, (.type // "-")] | join("\u001f")) // ""' <<<"$4")"
+  row="$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id and .owner != null)
+    | [.project, .owner, (.type // "-")] | join("\u001f")) // ""' <<<"$4")"
   [ -n "$row" ] || { left outbox "$text" "no open row $id"; return 0; }
   IFS=$'\x1f' read -r p lane ty <<<"$row"
   move_out "$p" "$raw" "$text" "$how" || return 1

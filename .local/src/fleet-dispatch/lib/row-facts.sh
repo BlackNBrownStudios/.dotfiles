@@ -311,7 +311,7 @@ load_extras() {
   # bounded: a numeric setting
   done < <(jq -r --argjson n "$DISPATCH_DETAIL_CHARS" "$ROW_JQ"'
     .rows[]? | select(.id != null)
-    | "\(.project)\t\(.lane)\t\(.id)\t\(.rank // "-")\t\(if .fault == true then 1 else 0 end)\t\(.release_due // "-")\t\(if plan_tagged then 1 else 0 end)\t\(if planned then 1 else 0 end)\t\(details_json($n))"' <<<"$board")
+    | "\(.project)\t\(.owner)\t\(.id)\t\(.rank // "-")\t\(if .fault == true then 1 else 0 end)\t\(.release_due // "-")\t\(if plan_tagged then 1 else 0 end)\t\(if planned then 1 else 0 end)\t\(details_json($n))"' <<<"$board")
   # Every row's dsig in one batch, so a walk hashes no details row by row (ar-4512).
   local -a ds=()
   for d in "${DET[@]}"; do d=${d#*$'\t'}; [ "$d" = '""' ] || ds+=("$d"); done
@@ -329,7 +329,7 @@ load_extras() {
       [ -z "${GATE_ST[$g]+x}" ] || GAT["$p"$'\t'"$l"$'\t'"$i"]+="${GAT["$p"$'\t'"$l"$'\t'"$i"]:+ }$g"
     done
   # tags_cased: a gate's value keeps its case (an ask id), as agent-queue gate --all keys it.
-  done < <(jq -r '.rows[]? | select(.id != null) | (.tags_cased // .tags // []) as $t | select($t | length > 0) | "\(.project)\t\(.lane)\t\(.id)\t\($t | join(" "))"' <<<"$board")
+  done < <(jq -r '.rows[]? | select(.id != null) | (.tags_cased // .tags // []) as $t | select($t | length > 0) | "\(.project)\t\(.owner)\t\(.id)\t\($t | join(" "))"' <<<"$board")
 }
 
 load_sprints() {
@@ -693,10 +693,10 @@ judged_keys() {
   [ -f "$VERDICTS" ] || return 0
   # bounded: one line per policy rule; a numeric setting
   jq -rRn --arg sig "$(policy_sig)" --argjson rules "$(policy_rules)" --argjson tries "$DISPATCH_FIX_TRIES" --arg cut "$(skip_cut)" "$ROW_JQ$IN_FORCE_JQ"'
-    [inputs | fromjson? | objects] | group_by([.project, .lane, .key])[] | in_force($tries; $cut)[]
-    | if .verdict == "failed" then [.project, .lane, .key, "*", "*"]
+    [inputs | fromjson? | objects] | group_by([.project, .owner, .key])[] | in_force($tries; $cut)[]
+    | if .verdict == "failed" then [.project, .owner, .key, "*", "*"]
     elif .verdict == "error" then empty
-    elif .policy == $sig or usable($rules) then [.project, .lane, .key, (.line // ""), (.dsig // "*")]
+    elif .policy == $sig or usable($rules) then [.project, .owner, .key, (.line // ""), (.dsig // "*")]
     else empty end | @tsv' "$VERDICTS" 2>/dev/null
 }
 
@@ -705,8 +705,8 @@ judged_keys() {
 # shows it as blocked, and so a row with a gate not yet clear (gate_wait), shown as its `gate_wait`;
 # an agent-owned row (`owner`: its #owner/ tag, else its sheet) whose gates all cleared is `gated`: committed
 # work, which picks takes with no verdict (a human-owned row is still judged, since only the verdict says the
-# human's row is agent work). `owner` also picks the worker (ar-7683); `lane` is the sheet the row sits on, the
-# verdict key and where every write goes. When the
+# human's row is agent work). `owner` also picks the worker and is the verdict key (ar-7683); `lane` is the owner the
+# list was read by, where every write goes. When the
 # gates could not be read (GATES_FAILED) it lists no row but under suggest. CLEANUP_ONLY,
 # REQUESTED_ONLY, GATED_ONLY, SPRINT_ONLY, ASK_ONLY and FLOOR_PROJECTS (fill_day's floors) read only their rows (floor_row), in the projects
 # that can hold one (floor_project); ONLY_PROJECT reads that one project alone (trainee_rows' split). A project off_project names is no candidate: it says why under OFF_SAY (the `candidates`
@@ -786,7 +786,7 @@ cmd_candidates() {
           recs+="${RNK["$name"$'\t'"$lane"$'\t'"$key"]:-null}$ROW_US$gates$ROW_US$gwait$ROW_US${RLD["$name"$'\t'"$lane"$'\t'"$key"]:-}$ROW_US$own$ROW_RS"
         done <<<"$board"
         [ -z "$recs" ] || jq -Rsc --arg profile "$prof" --arg project "$name" --arg stage "$stage" \
-          --arg lane "$lane" --arg repo "$repo" --arg today "$today" \
+          --arg repo "$repo" --arg today "$today" \
           --slurpfile active <(printf '%s\n' "$active") --arg pidle "$pidle" "$RANK_JQ$ROW_RECS_JQ"'rows_recs(
             .[0] as $key | .[1] as $text | (.[2] | fromjson) as $details | .[3] as $dsig
             | (.[4] | fromjson) as $planned | (.[5] | fromjson) as $plan | .[6] as $line | (.[7] | fromjson) as $prio
@@ -794,7 +794,7 @@ cmd_candidates() {
             | (.[12] | fromjson) as $cleanup | (.[13] | fromjson) as $sprint | (.[14] | fromjson) as $uncommitted
             | .[15] as $nobody | .[16] as $kind | (.[17] | fromjson) as $krank | (.[18] | fromjson) as $fault | .[19] as $rsize
             | .[20] as $off | (.[21] | fromjson) as $frank | .[22] as $gates | .[23] as $gwait | .[24] as $rdue | .[25] as $owner
-            | {profile: $profile, project: $project, stage: $stage, lane: $lane, owner: $owner, key: $key,
+            | {profile: $profile, project: $project, stage: $stage, owner: $owner, key: $key,
               text: $text, repo: $repo, prio: $prio, priority: $priority, tier: $tier, line: $line,
               worker: $worker, wrank: $wrank, frank: $frank, cleanup: $cleanup, sprint: $sprint, uncommitted: $uncommitted, details: $details, dsig: $dsig, planned: ($planned == 1),
               kind: $kind, krank: $krank, fault: ($fault == 1), row_size: $rsize}

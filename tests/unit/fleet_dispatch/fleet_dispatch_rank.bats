@@ -77,7 +77,7 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
 
 @test "picks: only S or M, clear, agent-only dispatch verdicts, several per project, sooner feed rank then prod first" {
   c() { jq -cn --arg p "$1" --arg s "$2" --arg k "$3" --argjson fr "$4" \
-        '{profile: "bnb", project: $p, stage: $s, lane: "human", key: $k, frank: $fr, tier: 1, line: ""}'; }
+        '{profile: "bnb", project: $p, stage: $s, owner: "human", key: $k, frank: $fr, tier: 1, line: ""}'; }
   cands=$(c alpha1 alpha a 0; c beta1 beta b 1; c beta1 beta b2 1; c prod1 prod p 1; c skipme prod s 0; c big prod L 0)
   verdict alpha1 human a dispatch
   verdict beta1 human b dispatch
@@ -93,7 +93,7 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
 
 @test "picks: a medium row launches" {
   verdict game human k dispatch M
-  run picks '{"project":"game","stage":"beta","lane":"human","key":"k","prio":1,"tier":1,"line":""}' 1
+  run picks '{"project":"game","stage":"beta","owner":"human","key":"k","prio":1,"tier":1,"line":""}' 1
   assert_equal "$(jq -r .key <<<"$output")" k
 }
 
@@ -228,7 +228,7 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
 @test "picks: a row that names a game holds that game, not the system word of its prefix" {
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$SANDBOX/repos/game/Assets/Games/ShapeCity" "$SANDBOX/repos/game/Assets/Games/DodginBalls" "$SANDBOX/repos/game/Assets/Games/Vehicles3D"
-  ct() { jq -cn --arg k "$1" --arg t "$2" --arg r "$SANDBOX/repos/game" '{profile: "bnb", project: "game", repo: $r, stage: "beta", lane: "agent", key: $k, frank: 1, tier: 2, line: "", text: $t}'; }
+  ct() { jq -cn --arg k "$1" --arg t "$2" --arg r "$SANDBOX/repos/game" '{profile: "bnb", project: "game", repo: $r, stage: "beta", owner: "agent", key: $k, frank: 1, tier: 2, line: "", text: $t}'; }
   local k
   for k in dodge shape cars plain; do verdict game agent "$k" dispatch S 1 gameplay; done
   # An item in ShapeCity holds ShapeCity alone; two other games start side by side, stamped with their game.
@@ -246,7 +246,7 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   verdict other agent k dispatch S 1 wilds
   started_item other-work lab:game-agent-3 run wilds
   printf 'game-agent-3\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  run picks '{"project":"other","stage":"beta","lane":"agent","key":"k","prio":1,"tier":2,"line":""}' 1
+  run picks '{"project":"other","stage":"beta","owner":"agent","key":"k","prio":1,"tier":2,"line":""}' 1
   assert_equal "$(jq -r .key <<<"$output")" k
 }
 
@@ -257,7 +257,7 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
 }
 
 @test "picks: at one feed rank, an ask outranks a row of a later worker" {
-  c() { jq -cn --arg k "$1" --argjson w "$2" --argjson fr "$3" '{project: "game", stage: "beta", lane: "agent", key: $k, wrank: $w, frank: $fr, tier: 2, line: ""}'; }
+  c() { jq -cn --arg k "$1" --argjson w "$2" --argjson fr "$3" '{project: "game", stage: "beta", owner: "agent", key: $k, wrank: $w, frank: $fr, tier: 2, line: ""}'; }
   cands=$(c urgent 2 5; c theask 0 5)
   verdict game agent urgent dispatch
   verdict game agent theask dispatch
@@ -747,7 +747,7 @@ game low: fleet, #low, beta, 4d old"
   row game agent gm-1 "- [ ] unsized $T <!-- id:gm-1 -->"
   row game agent gm-2 "- [ ] sized #size/m $T <!-- id:gm-2 -->"
   row game agent 'no id' "- [ ] no id yet $T"
-  echo '{"verdicts":[{"project":"game","lane":"agent","key":"gm-1","tier":1,"size":"S","clear":true,"agent_only":true,"area":"a","verdict":"dispatch","rule":"fits","reason":"r"},{"project":"game","lane":"agent","key":"gm-2","tier":1,"size":"S","clear":true,"agent_only":true,"area":"b","verdict":"dispatch","rule":"fits","reason":"r"},{"project":"game","lane":"agent","key":"no id","tier":1,"size":"M","clear":true,"agent_only":true,"area":"c","verdict":"dispatch","rule":"fits","reason":"r"}]}' > "$NOTES_FIXTURE/judge.out"
+  echo '{"verdicts":[{"project":"game","owner":"agent","key":"gm-1","tier":1,"size":"S","clear":true,"agent_only":true,"area":"a","verdict":"dispatch","rule":"fits","reason":"r"},{"project":"game","owner":"agent","key":"gm-2","tier":1,"size":"S","clear":true,"agent_only":true,"area":"b","verdict":"dispatch","rule":"fits","reason":"r"},{"project":"game","owner":"agent","key":"no id","tier":1,"size":"M","clear":true,"agent_only":true,"area":"c","verdict":"dispatch","rule":"fits","reason":"r"}]}' > "$NOTES_FIXTURE/judge.out"
   judge "$(cmd_candidates)"
   run grep -F ' tag --add ' "$NOTES_FIXTURE/calls.log"
   assert_output --partial 'ptask game --owner agent tag --add size/s gm-1'
@@ -855,7 +855,7 @@ game low: fleet, #low, beta, 4d old"
     '{"slug": "s", "mode": "oneshot", "project": "game", "title": "plain task", "task": "plain task", "tags": "ui"}' \
     '{"slug": "s", "mode": "oneshot", "project": "game", "title": "x", "task": "x", "pr": "o/r#1", "fix_tries": "1 abc"}' \
     '{"slug": "s", "mode": "oneshot", "project": "game", "title": "x", "task": "x", "pr": "o/r#1", "pr_owner": "land", "land_tries": "1 abc"}' \
-    '{"slug": "r", "mode": "oneshot", "project": "game", "title": "research(game): which", "task": "research(game): which", "type": "research", "row": "game:ar-9", "lane": "agent"}' \
+    '{"slug": "r", "mode": "oneshot", "project": "game", "title": "research(game): which", "task": "research(game): which", "type": "research", "row": "game:ar-9", "owner": "agent"}' \
     '{"slug": "rel", "mode": "oneshot", "project": "game", "title": "ship the games", "task": "ship the games", "type": "release"}'; do
     marked "$(item_brief "$b")"
   done
@@ -870,7 +870,7 @@ game low: fleet, #low, beta, 4d old"
 @test "item_brief: a doc+ask kind ends on a doc in the lab docs and an ask recorded on the item, never a PR" {
   export DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json"
   project game beta "$SANDBOX/repos/game"
-  it='{"slug": "r", "mode": "oneshot", "project": "game", "title": "research(game): which engine", "task": "research(game): which engine", "type": "research", "row": "game:ar-9", "lane": "agent"}'
+  it='{"slug": "r", "mode": "oneshot", "project": "game", "title": "research(game): which engine", "task": "research(game): which engine", "type": "research", "row": "game:ar-9", "owner": "agent"}'
   run item_brief "$it"
   assert_line --index 0 '/deep-research-code research(game): which engine'
   assert_output --partial 'a research row: it ends on a doc and an ask, never a PR'
@@ -886,7 +886,7 @@ game low: fleet, #low, beta, 4d old"
 @test "item_brief: a proof kind (release) starts its skill and ends on live proof on the item and its row, never agent-land; its board rows dispatch by default" {
   export DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json"
   project game beta "$SANDBOX/repos/game"
-  it='{"slug": "rel", "mode": "oneshot", "project": "game", "title": "release(steam): cut all 3pm, upload beta", "task": "release(steam): cut all 3pm, upload beta", "row": "game:ar-7", "lane": "agent"}'
+  it='{"slug": "rel", "mode": "oneshot", "project": "game", "title": "release(steam): cut all 3pm, upload beta", "task": "release(steam): cut all 3pm, upload beta", "row": "game:ar-7", "owner": "agent"}'
   run item_brief "$it"
   assert_line --index 0 '/release release(steam): cut all 3pm, upload beta'
   assert_output --partial 'a release row: it ends on live proof, never a PR or agent-land'

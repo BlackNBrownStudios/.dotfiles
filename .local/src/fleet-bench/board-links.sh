@@ -59,17 +59,17 @@ board_links() {
              | {project: $o.project, id: $s, why: "\(.slug) landed it"})]
          | unique_by([.project, .id]) end),
        blocked: (if $v == null then null else
-         ($v | map(select(.lane == "agent" and .plan == true))
+         ($v | map(select(.owner == "agent" and .plan == true))
               | map({key: "\(.project)\t\(.key)", value: .}) | from_entries) as $by
-         | [$rows[] | select(.lane == "agent" and .state == "open" and .id != null)
+         | [$rows[] | select(.owner == "agent" and .state == "open" and .id != null)
              | $by["\(.project)\t\(.id)"] as $x | select($x != null)
              | ($x.at | epoch) as $at | select($at != null and $at < $t - 86400)
              | {project, id, rule: $x.rule, at: $x.at}] end),
-       urgent: ([$rows[] | select(.lane == "agent" and .priority == "urgent" and .untriaged != true
+       urgent: ([$rows[] | select(.owner == "agent" and .priority == "urgent" and .untriaged != true
                    and (.state == "open" or .section == "next") and ((.since // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")))
                  | {project, id, since, days: (($t - (.since + "T00:00:00Z" | fromdate)) / 86400 | floor)}]
                 | sort_by(-.days) | first),
-       urgent_boards: ([$rows[] | select(.lane == "agent" and .priority == "urgent" and .untriaged != true
+       urgent_boards: ([$rows[] | select(.owner == "agent" and .priority == "urgent" and .untriaged != true
                          and (.state == "open" or .section == "next"))]
                        | group_by(.project) | map({project: .[0].project, n: length}) | sort_by(-.n)),
        done_old: (.projects // null | if . == null then null

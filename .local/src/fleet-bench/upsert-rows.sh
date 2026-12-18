@@ -12,7 +12,7 @@ upsert_closed() {
   bench_profile
   bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -r --arg p "$KPI_BOARD" --arg prof "$BENCH_PROFILE" '
     def tok($k): (.marker // "") | [scan("(?:^| )" + $k + ":([^ ]+)")[0]] | first // "";
-    [(.done // []) | .[] | select(.project == $p and .lane == "agent" and .profile == $prof and (.id // "") != "")
+    [(.done // []) | .[] | select(.project == $p and .owner == "agent" and .profile == $prof and (.id // "") != "")
       | {id, closed, cause: tok("cause"), origin: tok("origin")} | select(.cause != "")]
     | sort_by(.closed // "") | reverse | .[] | [.id, .cause, .origin] | @tsv' 2>/dev/null
 }
@@ -22,7 +22,7 @@ upsert_closed() {
 upsert_unreasoned() {
   bench_profile
   bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -r --arg p "$KPI_BOARD" --arg prof "$BENCH_PROFILE" '(.rows // []) + (.done // []) | .[]
-    | select(.project == $p and .lane == "agent" and .profile == $prof and (.id // "") != "")
+    | select(.project == $p and .owner == "agent" and .profile == $prof and (.id // "") != "")
     | select(.untriaged == false and .prio_why == null and (.priority // "") != "") | [.id, .priority] | @tsv' 2>/dev/null
 }
 

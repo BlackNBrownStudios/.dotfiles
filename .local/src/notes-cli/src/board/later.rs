@@ -55,14 +55,14 @@ mod tests {
         assert!(rows.iter().all(|r| r.id.as_deref() != Some("dm-2")));
         let later = later_rows("bnb", "demo", &dir, today);
         let got: Vec<_> = (later.iter())
-            .map(|r| (r.id.as_deref(), r.lane, r.version.as_deref()))
+            .map(|r| (r.id.as_deref(), r.owner, r.version.as_deref()))
             .collect();
         // NEGATIVE CONTROL: dm-1 (open version), dm-3 (epic) and dm-4 (closed) stay out.
         assert_eq!(
             got,
             [
-                (Some("dm-8"), "human", Some("v0.4.0")),
-                (Some("dm-2"), "agent", Some("v0.3.1"))
+                (Some("dm-8"), Some("human"), Some("v0.4.0")),
+                (Some("dm-2"), Some("agent"), Some("v0.3.1"))
             ],
             "{got:?}"
         );

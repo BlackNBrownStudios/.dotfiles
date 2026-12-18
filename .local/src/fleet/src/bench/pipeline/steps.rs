@@ -156,7 +156,7 @@ fn backlog_why(r: &Reads, open: &[&Value]) -> Value {
     r.verdicts.as_ref().map_or(Value::Null, |v| {
         let vk: HashMap<String, &Value> = v
             .iter()
-            .filter(|x| x.at("lane").as_str() == Some("agent"))
+            .filter(|x| x.at("owner").as_str() == Some("agent"))
             .map(|x| (key2(x, "project", "key"), x))
             .collect();
         tally(
@@ -185,7 +185,7 @@ fn backlog_step(r: &Reads) -> Option<Step> {
         .iter()
         .filter(|x| {
             x.at("profile").as_str() == Some(r.profile.as_str())
-                && x.at("lane").as_str() == Some("agent")
+                && x.at("owner").as_str() == Some("agent")
                 && x.at("automation") != &Value::Bool(false)
                 && matches!(x.at("state").as_str(), Some("open" | "doing"))
                 && !live.contains(&key2(x, "project", "id"))

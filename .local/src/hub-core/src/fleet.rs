@@ -298,9 +298,10 @@ pub struct Verdict {
     pub verdict: String,
     #[serde(default, deserialize_with = "read::note")]
     pub reason: Shown,
-    /// `agent` or `human`: whose board lane the row sat in, so a held human-lane skip reads as one.
+    /// `agent` or `human`: who owned the row, so a held human row's skip reads as one. Empty on a
+    /// record written before the field was `owner`.
     #[serde(default)]
-    pub lane: String,
+    pub owner: String,
     pub tier: Option<f64>,
     pub clear: Option<bool>,
     /// RFC 3339 as written; `ts` is it in unix seconds.
@@ -314,10 +315,10 @@ pub struct Verdict {
 /// the chips are the verdict words dispatch writes, and `when` sorts on the verdict's time.
 impl Row for Verdict {
     const COLUMNS: &'static [&'static str] = &[
-        "when", "project", "lane", "row", "verdict", "tier", "defined", "reason",
+        "when", "project", "owner", "row", "verdict", "tier", "defined", "reason",
     ];
     const STATES: &'static [&'static str] = &["all", "dispatch", "skip", "failed", "error"];
-    const FACETS: &'static [&'static str] = &["project", "lane", "verdict"];
+    const FACETS: &'static [&'static str] = &["project", "owner", "verdict"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "row";
     const GLANCE: &'static [&'static str] = &["when", "verdict", "reason"];
@@ -335,7 +336,7 @@ impl Row for Verdict {
         match col {
             "when" => Val::Num(self.ts as f64),
             "project" => Val::word(&self.project),
-            "lane" => Val::word(&self.lane),
+            "owner" => Val::word(&self.owner),
             "row" => Val::word(&self.key),
             "verdict" => Val::word(&self.verdict),
             "tier" => self.tier.into(),

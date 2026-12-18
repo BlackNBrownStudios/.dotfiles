@@ -184,7 +184,7 @@ pub fn move_to_project(
 /// exit). The row stays where it is and keeps its id, tags and children. It is not intake or a
 /// sprint change: the row is already filed and stays in its release, so the per-project pause, a
 /// frozen sprint and the twin check do not apply; the agent's ready door does. An active queue
-/// item on the row is re-pointed to its new owner (`agent-queue rehome --lane`).
+/// item on the row is re-pointed to its new owner (`agent-queue rehome --owner`).
 pub fn set_owner(
     p: &Profile,
     log: &Logger,
@@ -292,7 +292,7 @@ pub(super) fn settle_left_children(
 
 pub(super) const REHOME_BIN: &str = "agent-queue";
 
-/// Run `agent-queue rehome <id> --from <src> --board <dest> [--profile <org>] --lane <lane>` after a move:
+/// Run `agent-queue rehome <id> --from <src> --board <dest> --owner <owner> [--profile <org>]` after a move:
 /// the row keeps its id, so an active queue item working it still names the board it left, and
 /// its close, mark and un-start acted there (ar-5938). The move already landed, so a run that
 /// fails only says so, with the command to run by hand.
@@ -302,7 +302,7 @@ pub(super) fn rehome_items(
     src: &str,
     dest: &str,
     org: Option<&str>,
-    lane: Lane,
+    owner: Lane,
 ) {
     let mut args = vec![
         "rehome".to_string(),
@@ -311,8 +311,8 @@ pub(super) fn rehome_items(
         src.to_string(),
         "--board".to_string(),
         dest.to_string(),
-        "--lane".to_string(),
-        lane.name().to_string(),
+        "--owner".to_string(),
+        owner.name().to_string(),
     ];
     if let Some(org) = org {
         args.extend(["--profile".to_string(), org.to_string()]);

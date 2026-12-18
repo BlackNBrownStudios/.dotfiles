@@ -21,6 +21,10 @@ pub struct Caller {
     pub item: String,
     pub session: String,
     pub claude: bool,
+    /// The claude is headless (`claude -p`): no human sits at it.
+    pub headless: bool,
+    /// The fleet tool between the caller and its claude (fleet-dispatch, agent-land), else empty.
+    pub tool: String,
 }
 
 impl Caller {
@@ -29,7 +33,7 @@ impl Caller {
         Caller::parse(if r.ok() { &r.out } else { "" })
     }
 
-    fn parse(out: &str) -> Caller {
+    pub fn parse(out: &str) -> Caller {
         let v = json::parse(out.trim()).unwrap_or(json::Value::Null);
         let s = |k: &str| v.at(k).as_str().unwrap_or("").to_string();
         let kind = Some(s("kind"))
@@ -40,15 +44,17 @@ impl Caller {
             item: s("item"),
             session: s("session"),
             claude: matches!(v.get("claude"), Some(json::Value::Bool(true))),
+            headless: matches!(v.get("headless"), Some(json::Value::Bool(true))),
+            tool: s("tool"),
         }
     }
 
-    fn human(&self) -> bool {
+    pub fn human(&self) -> bool {
         self.kind == "human"
     }
 
     /// Some Claude session runs this, the human's own or an agent's, or the caller works a queue item.
-    fn in_session(&self) -> bool {
+    pub fn in_session(&self) -> bool {
         self.claude || !self.item.is_empty()
     }
 }

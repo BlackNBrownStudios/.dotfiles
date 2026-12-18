@@ -141,7 +141,7 @@ fn ownerless(item: &Value) -> bool {
 fn agent_rows(feed: &Value) -> Vec<&Value> {
     let rows = feed.at("rows").items();
     rows.iter()
-        .filter(|r| r.at("lane").as_str() == Some("agent"))
+        .filter(|r| r.at("owner").as_str() == Some("agent"))
         .collect()
 }
 
@@ -351,7 +351,7 @@ fn requested_h(l: &Links) -> Result<Option<String>, String> {
         .items()
         .iter()
         .filter(|r| {
-            r.at("lane").as_str() == Some("agent")
+            r.at("owner").as_str() == Some("agent")
                 && r.at("requested").truthy()
                 && r.at("state").as_str() == Some("open")
         })
@@ -570,7 +570,7 @@ mod tests {
             r#"[{{"outcome":"landed","row":"p:r1","finished":"{f}"}},{{"outcome":"landed","row":"p:r2","finished":"{f}"}},{{"outcome":"cancelled","row":"p:r1","finished":"{f}"}}]"#
         )));
         l.feed = Some(v(
-            r#"{"rows":[{"project":"p","id":"r1","lane":"agent","state":"open"},{"project":"p","id":"r2","lane":"agent","state":"open"}],"open_of":{"r2":1},"done":[]}"#,
+            r#"{"rows":[{"project":"p","id":"r1","owner":"agent","state":"open"},{"project":"p","id":"r2","owner":"agent","state":"open"}],"open_of":{"r2":1},"done":[]}"#,
         ));
         assert_eq!(at(&l, "merged_open_rows"), "1");
         // an item that works the row, or a reopen after the finish, is no lost close
@@ -600,7 +600,7 @@ mod tests {
             r#"[{{"outcome":"landed","row":"p:r1","finished":"{f}"}}]"#
         )));
         let day = clock::local_day(T - 3600);
-        let rows = r#"[{"project":"p","id":"r1","lane":"agent","state":"open","requested":true}]"#;
+        let rows = r#"[{"project":"p","id":"r1","owner":"agent","state":"open","requested":true}]"#;
         l.feed = Some(v(&format!(
             r#"{{"rows":{rows},"open_of":{{}},"done":[{{"state":"done","closed":"{day}","tags":["of/R1"]}}]}}"#
         )));
@@ -631,7 +631,7 @@ mod tests {
         assert_eq!(at(&l, "requested_unstarted_h"), "0");
         let day = clock::utc_z(T - 90_000)[..10].to_string();
         l.feed = Some(v(&format!(
-            r#"{{"rows":[{{"lane":"agent","requested":true,"state":"open","since":"2999-01-01","project":"a","id":"1"}},{{"lane":"agent","requested":true,"state":"open","since":"{day}","project":"b","id":"2"}},{{"lane":"agent","requested":true,"state":"doing","since":"2000-01-01"}},{{"lane":"human","requested":true,"state":"open","since":"2000-01-01"}}]}}"#
+            r#"{{"rows":[{{"owner":"agent","requested":true,"state":"open","since":"2999-01-01","project":"a","id":"1"}},{{"owner":"agent","requested":true,"state":"open","since":"{day}","project":"b","id":"2"}},{{"owner":"agent","requested":true,"state":"doing","since":"2000-01-01"}},{{"owner":"human","requested":true,"state":"open","since":"2000-01-01"}}]}}"#
         )));
         let e = fromdate(&format!("{day}T00:00:00Z")).unwrap();
         assert_eq!(
@@ -685,7 +685,7 @@ mod tests {
     fn the_epic_link_share_and_the_landed_count_come_from_the_feed_and_the_jq_home() {
         let mut l = links();
         l.feed = Some(v(
-            r#"{"rows":[{"lane":"agent","tags":["of/e1"]},{"lane":"agent","tags":[]},{"lane":"agent","type":"epic","tags":[]},{"lane":"agent","automation":false,"tags":[]},{"lane":"human","tags":[]}]}"#,
+            r#"{"rows":[{"owner":"agent","tags":["of/e1"]},{"owner":"agent","tags":[]},{"owner":"agent","type":"epic","tags":[]},{"owner":"agent","automation":false,"tags":[]},{"owner":"human","tags":[]}]}"#,
         ));
         assert_eq!(at(&l, "epic_linked_share"), "0.5");
         l.epics = Some(v(r#"["a","b","c"]"#));

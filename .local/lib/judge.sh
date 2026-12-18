@@ -156,7 +156,7 @@ judge_verdicts() {
     | {agent: "ask-judge", subject: .id, project, value: (.judge | sub(":.*"; "")),
        rule: (.judge_rule // ""), reason: (.judge_reason // ""), level: (.judge_level // ""), judge_call, at: .judged_at}'
   [ -f "$verdicts" ] && jq -c 'select(.judge_call // "" | length > 0)
-    | {agent: "dispatch-judge", subject: "\(.project)/\(.lane)/\(.key)", project, value: .verdict,
+    | {agent: "dispatch-judge", subject: "\(.project)/\(.owner)/\(.key)", project, value: .verdict,
        rule: (.rule // ""), reason: (.reason // ""), level: (if (.tier // "") == "" then "" else "tier \(.tier)" end), judge_call, at}' "$verdicts" 2>/dev/null
   return 0
 }

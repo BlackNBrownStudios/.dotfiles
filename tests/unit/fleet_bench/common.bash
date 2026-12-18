@@ -294,7 +294,7 @@ log_triage_setup() {
 closed_feed() {
   local l a
   for l in "$@"; do a=${l#* * }; printf '%s\t%s\n' "$l" "$(caused "${a#* * }" "${a%% *}")"; done |
-    jq -Rnc '{rows: [], done: [inputs | split("\t") | (.[0] | capture("^(?<profile>[^ ]+) (?<project>[^ ]+) (?<id>[^ ]+) (?<closed>[^ ]+) (?<text>.*)$")) + {marker: .[1], lane: "agent"}]}' > "$SANDBOX/board.json"
+    jq -Rnc '{rows: [], done: [inputs | split("\t") | (.[0] | capture("^(?<profile>[^ ]+) (?<project>[^ ]+) (?<id>[^ ]+) (?<closed>[^ ]+) (?<text>.*)$")) + {marker: .[1], owner: "agent"}]}' > "$SANDBOX/board.json"
   printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/board.json" > "$SANDBOX/bin/board-stub"
   chmod +x "$SANDBOX/bin/board-stub"
   export BENCH_BOARD_CMD=board-stub
@@ -336,8 +336,8 @@ failed() {
 # board_days reads the row count; served by board-stub
 agent_feed() {
   BJSON="$SANDBOX/board.json"
-  printf '%s\n' "$@" | jq -Rnc '{rows: [inputs | {profile: "personal", project: "game", lane: "agent", state: ., weight: 1}],
-    done: [{profile: "personal", project: "game", lane: "agent", prs: ["o/r#1"], weight: 7}]}' > "$BJSON"
+  printf '%s\n' "$@" | jq -Rnc '{rows: [inputs | {profile: "personal", project: "game", owner: "agent", state: ., weight: 1}],
+    done: [{profile: "personal", project: "game", owner: "agent", prs: ["o/r#1"], weight: 7}]}' > "$BJSON"
   printf '#!/usr/bin/env bash\ncat %q\n' "$BJSON" > "$SANDBOX/bin/board-stub"
   chmod +x "$SANDBOX/bin/board-stub"
   export BENCH_BOARD_CMD=board-stub
@@ -364,15 +364,15 @@ chain_fixture() {
   item fin done high board:game:g-2 '{"pr":"o/other#9","merged":"abc123","outcome":"landed"}' > "$DONE"
   printf '#!/usr/bin/env bash\necho "$*" >> "%s.calls"\ncat "%s"\n' "$DONE" "$DONE" > "$SANDBOX/bin/done-stub"
   BJSON="$SANDBOX/board.json" PJSON="$SANDBOX/projects.json"
-  jq -cn '{totals: {backlog: 0}, rows: [{project: "game", lane: "agent", state: "doing", id: "g-1", type: "fix", tags: ["of/g-0"]},
-                   {project: "game", lane: "human", state: "open", id: "g-0", type: "epic", tags: []},
-                   {project: "tools", lane: "human", state: "open", id: "t-0", type: "epic", tags: []},
-                   {project: "tools", lane: "agent", state: "open", id: "t-1", type: "fix", tags: ["of/t-0"]}],
+  jq -cn '{totals: {backlog: 0}, rows: [{project: "game", owner: "agent", state: "doing", id: "g-1", type: "fix", tags: ["of/g-0"]},
+                   {project: "game", owner: "human", state: "open", id: "g-0", type: "epic", tags: []},
+                   {project: "tools", owner: "human", state: "open", id: "t-0", type: "epic", tags: []},
+                   {project: "tools", owner: "agent", state: "open", id: "t-1", type: "fix", tags: ["of/t-0"]}],
             projects: [{project: "game", done_old: 0}, {project: "tools", done_old: 0},
                        {project: "off", automation: false, done_old: 5}], open_of: {"g-0": 1, "t-0": 1}}' > "$BJSON"
   # the dispatch judge skipped t-1 for its size a day before T0, under one hour short of next_up_blocked
   VERDICTS="$SANDBOX/verdicts.jsonl"
-  jq -cn --arg at "$(date -d "@$((T0 - 82800))" +%FT%T%:z)" '{project: "tools", lane: "agent", key: "t-1", verdict: "skip", rule: "too-big", plan: true, at: $at}' > "$VERDICTS"
+  jq -cn --arg at "$(date -d "@$((T0 - 82800))" +%FT%T%:z)" '{project: "tools", owner: "agent", key: "t-1", verdict: "skip", rule: "too-big", plan: true, at: $at}' > "$VERDICTS"
   printf '#!/usr/bin/env bash\ncat %q\n' "$VERDICTS" > "$SANDBOX/bin/verdicts-stub"
   chmod +x "$SANDBOX/bin/verdicts-stub"
   export BENCH_VERDICTS_CMD=verdicts-stub
@@ -403,12 +403,12 @@ pipeline_fixture() {
   { item d1 done high human "{\"finished\":\"$(at 1800)\"}"; item d0 done high human "{\"finished\":\"$(at 90000)\"}"; } > "$DONE"
   jq -cn --arg d "$(date -u -d "@$((T0 - 3 * 86400))" +%F)" '{inbox: {total: 3, outbox: 3, sheets: 0, projects: [], lines: [{source: "outbox", text: "one"}, {source: "outbox", text: "two"}, {source: "outbox", text: "three"}]},
     totals: {backlog: 2}, rows: [
-    {profile: "personal", project: "game", lane: "agent", state: "open", id: "g-1", since: $d},
-    {profile: "personal", project: "game", lane: "agent", state: "open", id: "g-2", since: $d},
-    {profile: "personal", project: "game", lane: "agent", state: "doing", id: "g-3", since: $d},
-    {profile: "personal", project: "game", lane: "human", state: "open", id: "g-4", since: $d},
-    {profile: "personal", project: "off", lane: "agent", state: "open", id: "o-1", since: $d, automation: false},
-    {profile: "work", project: "client", lane: "agent", state: "open", id: "c-1", since: $d}]}' > "$BJSON"
+    {profile: "personal", project: "game", owner: "agent", state: "open", id: "g-1", since: $d},
+    {profile: "personal", project: "game", owner: "agent", state: "open", id: "g-2", since: $d},
+    {profile: "personal", project: "game", owner: "agent", state: "doing", id: "g-3", since: $d},
+    {profile: "personal", project: "game", owner: "human", state: "open", id: "g-4", since: $d},
+    {profile: "personal", project: "off", owner: "agent", state: "open", id: "o-1", since: $d, automation: false},
+    {profile: "work", project: "client", owner: "agent", state: "open", id: "c-1", since: $d}]}' > "$BJSON"
   jq -cn --arg s "$(at 172800)" --arg i "$(at 86400)" '{since: $s, items_since: $i, steps: [
     {step: "inbox", open: 3, in_1h: 2, out_1h: 1, in_24h: 5, out_24h: 4, dwell_p50_min: 0, dwell_p90_min: 3, items: []},
     {step: "backlog", in_1h: 0, out_1h: 1, in_24h: 3, out_24h: 1, items: []},

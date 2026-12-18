@@ -108,7 +108,7 @@ judge_ask() {
   # each dropping one row whole (hc-122, ar-269), and a dropped row is asked for again.
   # The count is of the numbered lines themselves, so the two never disagree. Asking was not
   # enough (2026-11-11, ucp-469 dropped from 41), so the call's schema holds the reply to it too.
-  rows=$(jq -c '{project, stage, lane, key, text, tier} + (if (.row_size // "") != "" then {size: .row_size} else {} end)
+  rows=$(jq -c '{project, stage, owner, key, text, tier} + (if (.row_size // "") != "" then {size: .row_size} else {} end)
     + (if (.details // "") != "" then {details} else {} end)' <<<"$1" | awk '{ print NR ". " $0 }')
   n=$(grep -c . <<<"$rows")
   prompt="## Rows to judge
@@ -117,7 +117,7 @@ $rows$(judge_acts)$(judge_work "$1")
 
 ## Answer
 
-There are $n rows above. Return exactly $n verdicts in the structured output, one per numbered row, in the same order. Copy project, lane and key exactly as given."
+There are $n rows above. Return exactly $n verdicts in the structured output, one per numbered row, in the same order. Copy project, owner and key exactly as given."
   # The call runs in an empty directory: from inside a repo, that repo's Stop hook runs its
   # tests after the answer, and the model's last message becomes a reply to the hook instead
   # of the verdicts (2026-10-27, run from ~/.dotfiles: every pass failed on one row).
@@ -140,16 +140,16 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
   JUDGE_VERDICTS=$(jq -c '.verdicts[]?' <<<"$out" 2>/dev/null |
     # bounded: one line per policy rule; one cap per rule
     jq -c --arg at "$(date -Iseconds)" --arg sig "$(policy_sig)" --arg call "$2" --argjson rules "$3" --argjson caps "$4" \
-      --slurpfile c <(printf '%s\n' "$(jq -sc 'map({k: ([.project, .lane, .key] | tostring), line, dsig})' <<<"$1")") '
+      --slurpfile c <(printf '%s\n' "$(jq -sc 'map({k: ([.project, .owner, .key] | tostring), line, dsig})' <<<"$1")") '
       select(type == "object"
-        and (.project | type) == "string" and (.lane | type) == "string"
+        and (.project | type) == "string" and (.owner | type) == "string"
         and (.key | type) == "string" and (.verdict == "dispatch" or .verdict == "skip"))
-      | ([.project, .lane, .key] | tostring) as $k | select(any($c[0][]; .k == $k))
-      | {project, lane, key, tier, size, area, clear, agent_only, capability: ((.capability // "") as $cap | if any($caps[]; . == $cap) then $cap else "" end), verdict, rule, reason, at: $at,
+      | ([.project, .owner, .key] | tostring) as $k | select(any($c[0][]; .k == $k))
+      | {project, owner, key, tier, size, area, clear, agent_only, capability: ((.capability // "") as $cap | if any($caps[]; . == $cap) then $cap else "" end), verdict, rule, reason, at: $at,
          policy: $sig, line: ([$c[0][] | select(.k == $k) | .line] | first),
          dsig: ([$c[0][] | select(.k == $k) | .dsig] | first), judge_call: $call}
       | . as $v | if any($rules[]; . == $v.rule) then $v
-        else {project, lane, key, verdict: "error", reason: "rule \(.rule // "" | tojson) is not in the policy",
+        else {project, owner, key, verdict: "error", reason: "rule \(.rule // "" | tojson) is not in the policy",
               at, policy, line, judge_call} end')
   [ -n "$JUDGE_VERDICTS" ] || { JUDGE_WHY="the reply had no verdicts"; JUDGE_REPLY=${out:0:200}; }
 }
@@ -174,8 +174,8 @@ capability_names() {
 
 # judge_missing <rows> <verdicts> -> each of <rows> no verdict line names.
 judge_missing() {
-  jq -c --slurpfile got <(printf '%s\n' "$(jq -sc 'map([.project, .lane, .key] | tostring)' <<<"$2")") \
-    'select(([.project, .lane, .key] | tostring) as $k | any($got[0][]; . == $k) | not)' <<<"$1"
+  jq -c --slurpfile got <(printf '%s\n' "$(jq -sc 'map([.project, .owner, .key] | tostring)' <<<"$2")") \
+    'select(([.project, .owner, .key] | tostring) as $k | any($got[0][]; . == $k) | not)' <<<"$1"
 }
 
 # size_back <candidates> <verdicts> -- tag each unsized row (with an id) the judge sized with that
@@ -189,13 +189,13 @@ size_back() {
     raw=$(row_line "$prof" "$p" "$lane" "$key")
     [ -n "$raw" ] || continue
     jq -c --arg p "$p" --arg l "$lane" --arg k "$key" --arg line "$(row_sig "$raw")" \
-      'select(.project == $p and .lane == $l and .key == $k) | . + {line: $line}' <<<"$2" >> "$VERDICTS"
+      'select(.project == $p and .owner == $l and .key == $k) | . + {line: $line}' <<<"$2" >> "$VERDICTS"
   done < <(jq -r --slurpfile c <(printf '%s\n' "$1") '
-    ($c | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
-    | $by[[.project, .lane, .key] | tostring] as $r
+    ($c | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
+    | $by[[.project, .owner, .key] | tostring] as $r
     | select($r != null and ($r.row_size // "") == "" and .verdict != "error"
         and ((.size // "") | IN("S", "M", "L")) and (.key | test("^[a-z]{2,4}-[0-9]+$")))
-    | [$r.profile, .project, .lane, .key, (.size | ascii_downcase)] | @tsv' <<<"$2")
+    | [$r.profile, .project, .owner, .key, (.size | ascii_downcase)] | @tsv' <<<"$2")
 }
 
 # verdict_errors <rows> <reason> <call id> -- an `error` verdict line for each row. judged_keys
@@ -203,7 +203,7 @@ size_back() {
 verdict_errors() {
   [ -n "$1" ] || return 0
   jq -c --arg r "$2" --arg call "$3" --arg at "$(date -Iseconds)" --arg sig "$(policy_sig)" \
-    '{project, lane, key, verdict: "error", reason: $r, at: $at, policy: $sig, line, judge_call: $call}' <<<"$1"
+    '{project, owner, key, verdict: "error", reason: $r, at: $at, policy: $sig, line, judge_call: $call}' <<<"$1"
 }
 
 # exits_eligible -> JSON array of the projects the judge covers (cmd_candidates: a stage from dev on; a draft is left out on purpose, so its plain rows keep their rows and its rollup row, sized m, takes no size exit; not on
@@ -251,7 +251,7 @@ SHEET_CTX='Decision sheet terms: a line is one agent-board row only you can deci
 # agent-ask line refuses an ask that is no longer pending, so sheet_put tries each in turn. The rows' gates are the
 # record; there is no store of its own.
 sheet_open() {
-  jq -r --arg p "$2" --arg pf "$1" '[.rows[]? | select(.project == $p and (.profile // "") == $pf and .lane == "agent" and .state == "open")
+  jq -r --arg p "$2" --arg pf "$1" '[.rows[]? | select(.project == $p and (.profile // "") == $pf and .owner == "agent" and .state == "open")
     | (.tags_cased // .tags // [])[] | select(test("^ask/[A-Za-z0-9_-]+/(line|project)$")) | split("/")[1]] | unique[]' <<<"$3" 2>/dev/null
 }
 
@@ -422,7 +422,7 @@ route_rows() {
     raw=${raw#- \[?\] }; raw=${raw%%<!--*}; raw=${raw%"${raw##*[![:space:]]}"}
     case "$mv" in
       shape)
-        PROMOTE_TYPE=check promote "$(jq -cn --arg profile "$prof" --arg project "$p" --arg key "$id" '{profile: $profile, project: $project, lane: "agent", key: $key}')" \
+        PROMOTE_TYPE=check promote "$(jq -cn --arg profile "$prof" --arg project "$p" --arg key "$id" '{profile: $profile, project: $project, owner: "agent", key: $key}')" \
           shaping "$(shape_brief "$p" "$id" "$gated" "$why" "$raw" "$rec")" </dev/null >/dev/null 2>&1 ||
           { say "route: could not start $p $id as a shaping item"; continue; } ;;
       sheet)
@@ -469,7 +469,7 @@ route_rows() {
 # (a live row has no why, so a link's says what it links).
 route_records() {
   jq -r --slurpfile b <(printf '%s\n' "$1") '
-    ($b[0].rows // [] | map(select(.id != null and .lane == "agent" and (.owner // "agent") == "agent" and (.state == "open" or .state == "doing")))
+    ($b[0].rows // [] | map(select(.id != null and .owner == "agent" and (.state == "open" or .state == "doing")))
       | map({key: "\(.project)\t\(.id)", value: .}) | from_entries) as $by
     | ([$b[0].rows[]? | select(.state == "open" or .state == "doing") | (.tags_cased // .tags // [])[] | select(startswith("after/"))
         | {key: .[6:], value: true}] | from_entries) as $gated
@@ -556,8 +556,8 @@ cmd_suggest() {
   # bounded: project area names, one per project; one line per dispatch policy rule
   jq -sc --slurpfile triage_queued <(triage_queued_json "$cands") --arg sig "$(policy_sig)" --argjson games "$(game_areas <<<"$cands")" --argjson prules "$(policy_rules)" --slurpfile v <(latest_verdicts) \
     --argjson busy "$(busy_areas)" "$RANK_JQ$ROW_JQ"'
-    ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
-    | map(. as $c | $by[[.project, .lane, .key] | tostring] as $d
+    ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
+    | map(. as $c | $by[[.project, .owner, .key] | tostring] as $d
       | . + {auto: (.worker != ""), area: row_area($d; $games), stale: ($d != null and $d.verdict != "failed" and $d.policy != $sig),
              verdict: (if $d == null then "unjudged" elif $d.verdict == "failed" then "failed"
                        elif ($d | usable($prules) | not) or ($d | holds($c) | not) then "unjudged"
@@ -609,7 +609,7 @@ candidates_end_write() {
 latest_verdicts() {
   [ -f "$VERDICTS" ] || return 0
   # bounded: a numeric setting
-  jq -cRn --argjson tries "$DISPATCH_FIX_TRIES" --arg cut "$(skip_cut)" "$IN_FORCE_JQ"'[inputs | fromjson? | objects] | group_by([.project, .lane, .key])[]
+  jq -cRn --argjson tries "$DISPATCH_FIX_TRIES" --arg cut "$(skip_cut)" "$IN_FORCE_JQ"'[inputs | fromjson? | objects] | group_by([.project, .owner, .key])[]
     | in_force($tries; $cut) | ((map(select(.verdict != "error")) | last) // last) | values' "$VERDICTS" 2>/dev/null
 }
 
@@ -621,7 +621,7 @@ latest_verdicts() {
 pr_rule_verdict() {
   agent-queue show "$4" --json 2>/dev/null | jq -e --arg r " $1 " '(" " + (.tags // "") + " ") | contains($r)' >/dev/null 2>&1 ||
     latest_verdicts | jq -e --arg r "$1" --arg p "$2" --arg l "$3" --arg k "$4" \
-      'select(.project == $p and .lane == $l and .key == $k and .verdict == "dispatch" and .rule == $r)' >/dev/null
+      'select(.project == $p and .owner == $l and .key == $k and .verdict == "dispatch" and .rule == $r)' >/dev/null
 }
 
 # pr_rule_tags <project> <lane> <key> <tags> -> the tags plus each PR-only rule (legal-pr, auth-pr) the row's
@@ -661,7 +661,7 @@ judge_failed() { printf 'could not judge the new rows%s' "${JUDGE_WHY:+ ($JUDGE_
 
 cmd_report() {
   latest_verdicts | jq -r --arg sig "$(policy_sig)" '[.verdict, .size // "-", (.tier // "-" | tostring),
-      .project, .lane, .area // "-", .key, (.reason // "") + (if .verdict != "failed" and .policy != $sig then " (stale: policy changed)" else "" end)] | @tsv' |
+      .project, .owner, .area // "-", .key, (.reason // "") + (if .verdict != "failed" and .policy != $sig then " (stale: policy changed)" else "" end)] | @tsv' |
     sort | awk -F'\t' '{ printf "%-9s %-2s t%-2s %-16s %-6s %-12s %s\n           %s\n", $1, $2, $3, $4, $5, $6, substr($7, 1, 90), $8 }'
 }
 

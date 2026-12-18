@@ -219,13 +219,13 @@ bats_require_minimum_version 1.5.0
   # refuses it a priority: it ranks as its most urgent open row, ar-6525) never count
   jq -c '.rows |= map(. + {priority: "normal", prio_why: "upkeep"})' "$BJSON" > "$BJSON.reasoned"
   jq -c '.rows += [
-    {project: "game", id: "d-2", lane: "agent", state: "open", priority: "high", tags: ["of/t-0"]},
-    {project: "game", id: "d-3", lane: "agent", state: "open", untriaged: true, prio_why: "upkeep", tags: ["of/t-0"]},
-    {project: "game", id: "d-4", lane: "human", state: "open", priority: "normal", tags: []},
-    {project: "game", id: "d-5", lane: "agent", state: "open", priority: "low", tags: ["of/t-0"]},
-    {project: "game", id: "d-6", lane: "agent", state: "done", tags: []},
-    {project: "off", id: "o-1", lane: "agent", state: "open", automation: false, tags: []},
-    {project: "game", id: "e-9", lane: "agent", state: "open", type: "epic", untriaged: true, tags: []}]' "$BJSON.reasoned" > "$BJSON"
+    {project: "game", id: "d-2", owner: "agent", state: "open", priority: "high", tags: ["of/t-0"]},
+    {project: "game", id: "d-3", owner: "agent", state: "open", untriaged: true, prio_why: "upkeep", tags: ["of/t-0"]},
+    {project: "game", id: "d-4", owner: "human", state: "open", priority: "normal", tags: []},
+    {project: "game", id: "d-5", owner: "agent", state: "open", priority: "low", tags: ["of/t-0"]},
+    {project: "game", id: "d-6", owner: "agent", state: "done", tags: []},
+    {project: "off", id: "o-1", owner: "agent", state: "open", automation: false, tags: []},
+    {project: "game", id: "e-9", owner: "agent", state: "open", type: "epic", untriaged: true, tags: []}]' "$BJSON.reasoned" > "$BJSON"
   {
     jq -cn '{action: "added", id: "d-2", by: "s1", origin: "agent-queue"}'
     jq -cn '{action: "added", id: "d-3", by: "s1", origin: "agent-queue"}'
@@ -287,12 +287,12 @@ bats_require_minimum_version 1.5.0
   # with no added event and their parent's since day, d-11 split after the pass, d-12 before it, by ar-7000 (ar-6525);
   # d-13 was added before the pass and is also named by the split: its first filing event wins (the guard)
   jq -c '.rows |= map(. + {priority: "normal", prio_why: "upkeep"}) | .rows += [
-    {project: "game", id: "d-2", lane: "agent", state: "open", priority: "high", tags: []},
-    {project: "game", id: "d-3", lane: "agent", state: "open", priority: "high", tags: []},
-    {project: "game", id: "d-4", lane: "human", state: "open", priority: "normal", since: "2026-11-29", tags: []},
-    {project: "game", id: "d-5", lane: "human", state: "open", priority: "normal", since: "2026-11-30", tags: []},
-    ("d-6", "d-7", "d-8", "d-9", "d-10" | {project: "game", id: ., lane: "agent", state: "open", untriaged: true, tags: []}),
-    ("d-11", "d-12", "d-13" | {project: "game", id: ., lane: "agent", state: "open", untriaged: true, since: "2026-11-27", tags: []})]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
+    {project: "game", id: "d-2", owner: "agent", state: "open", priority: "high", tags: []},
+    {project: "game", id: "d-3", owner: "agent", state: "open", priority: "high", tags: []},
+    {project: "game", id: "d-4", owner: "human", state: "open", priority: "normal", since: "2026-11-29", tags: []},
+    {project: "game", id: "d-5", owner: "human", state: "open", priority: "normal", since: "2026-11-30", tags: []},
+    ("d-6", "d-7", "d-8", "d-9", "d-10" | {project: "game", id: ., owner: "agent", state: "open", untriaged: true, tags: []}),
+    ("d-11", "d-12", "d-13" | {project: "game", id: ., owner: "agent", state: "open", untriaged: true, since: "2026-11-27", tags: []})]' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   {
     jq -cn '{ts: "2026-11-29T10:00:00.5Z", action: "added", id: "d-2", by: "s1", origin: "agent-queue"}'
     jq -cn '{ts: "2026-11-30T04:33:00Z", action: "added", id: "d-3", by: "s1", origin: "agent-queue"}'
@@ -356,14 +356,14 @@ bats_require_minimum_version 1.5.0
   # reason; ar-94: a reason, refreshed, then current; ar-77: closed at #low with no reason; another
   # profile's ar-91 shares nothing
   jq -n '{rows: [
-      {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-91", priority: "high", untriaged: false, prio_why: null},
-      {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-92", priority: "normal", untriaged: false, prio_why: "fault"},
-      {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-93", priority: "urgent", untriaged: false, prio_why: null},
-      {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-94", priority: "normal", untriaged: false, prio_why: "fault"}],
+      {profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-91", priority: "high", untriaged: false, prio_why: null},
+      {profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-92", priority: "normal", untriaged: false, prio_why: "fault"},
+      {profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-93", priority: "urgent", untriaged: false, prio_why: null},
+      {profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-94", priority: "normal", untriaged: false, prio_why: "fault"}],
     done: [
-      {profile: "personal", project: "agent-runtime", lane: "agent", id: "ar-77", closed: "2026-11-14", priority: "low", untriaged: false, prio_why: null,
+      {profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-77", closed: "2026-11-14", priority: "low", untriaged: false, prio_why: null,
        text: "check(watch): spend tripped since 2026-11-13, expected: old", marker: "id:ar-77 cause:check.watch:spend+tripped+since origin:fleet-bench"},
-      {profile: "bnb", project: "agent-runtime", lane: "agent", id: "ar-91", closed: "2026-11-14", priority: "normal", untriaged: false, prio_why: null,
+      {profile: "bnb", project: "agent-runtime", owner: "agent", id: "ar-91", closed: "2026-11-14", priority: "normal", untriaged: false, prio_why: null,
        text: "other"}]}' > "$SANDBOX/board.json"
   printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/board.json" > "$SANDBOX/bin/board-stub"
   chmod +x "$SANDBOX/bin/board-stub"
@@ -396,14 +396,14 @@ bats_require_minimum_version 1.5.0
   local today d2 d3 ev
   today=$(date -d "@$T0" +%F); d2=$(date -d "@$((T0 - 86400))" +%F); d3=$(date -d "@$((T0 - 2 * 86400))" +%F)
   jq -c '.rows = [
-    {project: "game", lane: "agent", state: "open", id: "g-5000", since: "'"$d2"'"},
-    {project: "game", lane: "agent", state: "open", id: "g-5001", since: "'"$d3"'"},
-    {project: "game", lane: "agent", state: "doing", id: "g-5002", since: "'"$today"'"},
-    {project: "game", lane: "agent", state: "open", id: "g-100", since: "'"$d3"'"},
-    {project: "game", lane: "agent", state: "open", id: "g-5004", since: ""},
-    {project: "game", lane: "agent", state: "open", id: "g-5008", since: "'"$today"'"},
-    {project: "other", lane: "agent", state: "open", id: "o-1", since: "'"$today"'"},
-    {project: "game", lane: "human", state: "open", id: "g-5003", since: "'"$today"'"}]' <<<'{}' > "$SANDBOX/board.json"
+    {project: "game", owner: "agent", state: "open", id: "g-5000", since: "'"$d2"'"},
+    {project: "game", owner: "agent", state: "open", id: "g-5001", since: "'"$d3"'"},
+    {project: "game", owner: "agent", state: "doing", id: "g-5002", since: "'"$today"'"},
+    {project: "game", owner: "agent", state: "open", id: "g-100", since: "'"$d3"'"},
+    {project: "game", owner: "agent", state: "open", id: "g-5004", since: ""},
+    {project: "game", owner: "agent", state: "open", id: "g-5008", since: "'"$today"'"},
+    {project: "other", owner: "agent", state: "open", id: "o-1", since: "'"$today"'"},
+    {project: "game", owner: "human", state: "open", id: "g-5003", since: "'"$today"'"}]' <<<'{}' > "$SANDBOX/board.json"
   printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/board.json" > "$SANDBOX/bin/board-stub"
   chmod +x "$SANDBOX/bin/board-stub"
   export BENCH_BOARD_CMD=board-stub
@@ -675,8 +675,8 @@ lead_fixture() {
 # 2026-10-27, g-2 is open (#requested unless the third word is false), and one child row is done in the window
 kid_closed() {
   jq -c --arg of "$1" --arg day "$2" --argjson req "${3:-true}" --argjson dup "${4:-null}" '
-    .rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"], requested: $req}]
-    | .done = [{project: "game", lane: "agent", state: "done", id: "g-7", closed: $day, tags: ["of/\($of)"], dup: $dup}]' "$BJSON.ok" > "$BJSON"
+    .rows += [{project: "game", owner: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"], requested: $req}]
+    | .done = [{project: "game", owner: "agent", state: "done", id: "g-7", closed: $day, tags: ["of/\($of)"], dup: $dup}]' "$BJSON.ok" > "$BJSON"
   jq -c '.finished = "2026-10-27T12:00:00Z"' "$DONE.ok" > "$DONE"
 }
 

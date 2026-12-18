@@ -393,7 +393,7 @@ BENCH_OUTCOMES_DIR="${BENCH_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
 # one names its register row beside the refusal with `# gate: <id>`; `# gate: none` says an added
 # refusal is a usage error, not a gate. GATE_ROOT is the repo they live in.
 : "${GATE_ROOT:=$(cd "$BENCH_BIN/../.." && pwd)}"
-: "${GATE_TOOLS:=.local/bin/agent-propose .local/src/agent-queue/agent-queue .local/src/agent-queue/lib/add.sh .local/src/agent-queue/lib/core.sh .local/src/agent-queue/lib/holds.sh .local/src/agent-queue/lib/glue.sh .local/src/agent-queue/lib/item.sh .local/src/agent-queue/lib/list.sh .local/src/agent-queue/lib/move.sh .local/src/agent-queue/lib/plan.sh .local/src/agent-queue/lib/set.sh .local/src/agent-queue/lib/settle.sh .local/bin/agent-hold .local/src/agent-land/agent-land .local/src/agent-land/lib/core.sh .local/src/agent-land/lib/checks.sh .local/src/agent-land/lib/gates.sh .local/src/agent-land/lib/item.sh .local/bin/fleet-dispatch}"
+: "${GATE_TOOLS:=.local/bin/agent-propose .local/src/agent-queue/agent-queue .local/src/agent-queue/lib/core.sh .local/src/agent-queue/lib/holds.sh .local/src/agent-queue/lib/glue.sh .local/src/agent-queue/lib/item.sh .local/src/agent-queue/lib/list.sh .local/src/agent-queue/lib/move.sh .local/src/agent-queue/lib/plan.sh .local/src/agent-queue/lib/set.sh .local/src/agent-queue/lib/settle.sh .local/bin/agent-hold .local/src/agent-land/agent-land .local/src/agent-land/lib/core.sh .local/src/agent-land/lib/checks.sh .local/src/agent-land/lib/gates.sh .local/src/agent-land/lib/item.sh .local/bin/fleet-dispatch}"
 : "${GATE_HOOKS_DIR:=.claude/hooks}"
 : "${GATE_MARKER_ERE:=^[[:space:]]*#[[:space:]]*gate:[[:space:]]*([a-z0-9][a-z0-9-]*)[[:space:]]*$}"   # a line of its own
 : "${GATE_DENY_ERE:=permissionDecision.+deny|\"?decision\"?[: ]+\"block\"|exit 2}"   # a hook file that holds one needs a marker
@@ -673,7 +673,7 @@ def rowkey: .row // ((.from // "") | select(startswith("board:")) | ltrimstr("bo
 # a board feed row on the agent boards of profile $p in a project with automation on: the unit
 # dispatch pulls from. on_board is the open or started one. board_open (board_reading) and the pipeline
 # backlog step (pipeline/steps.rs steps_now, the same rule in Rust until board_reading is ported) both count these.
-def agent_row($p): .profile == $p and .lane == "agent" and .automation != false;
+def agent_row($p): .profile == $p and .owner == "agent" and .automation != false;
 def on_board($p): agent_row($p) and (.state == "open" or .state == "doing");
 # an ingest.jsonl event the human wrote by hand (writer "human" or none); pipeline/ingest.rs `door` reads the same rule
 def human_writer: (.by // "") | IN("", "human");
@@ -697,7 +697,7 @@ def row_source($first; $text; $logged; $id):
       else $first.by end) end;
 # board rows -> the oldest open #requested agent row as {project, id, since, h}, ties by key so the
 # named row is stable; the one source of requested_unstarted_h and the row it names
-def oldest_request($t): [.[] | select(.lane == "agent" and .requested and .state == "open" and ((.since // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")))]
+def oldest_request($t): [.[] | select(.owner == "agent" and .requested and .state == "open" and ((.since // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")))]
   | sort_by([.since, .project, .id]) | first // empty
   | {project, id, since, h: (($t - (.since + "T00:00:00Z" | fromdate)) / 3600 | floor)};
 def claimed: (.session_id // "") != "";

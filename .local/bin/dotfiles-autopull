@@ -9,7 +9,8 @@
 #                                   repo holds <path> (a worktree of it counts), one line saying what
 #                                   happened; nothing for a repo that is not one of the checkouts
 #   dotfiles-autopull --now <path> --bg   the same pass detached, one line logged when it ends; the
-#                                   lease holder's `fleet-dispatch record` runs it on every host for any landing
+#                                   lease holder's `fleet-dispatch record` runs it on every host for any landing.
+#                                   It counts as done once a pass that fetched after it asked has pulled
 #   dotfiles-autopull --flight-secs print the longest a fetched merge waits for a pass to check it out:
 #                                   the lock wait, then that pass's builds before its fast-forward; the
 #                                   grace dotfiles-drift gives a merge before it counts it as BEHIND
@@ -716,6 +717,21 @@ pull() {
   fi
 }
 
+# proved <checkout> <fetch start, ns> <pull's lines>: a --now pass that fast-forwarded its checkout or
+# found it current, then attached, has every landing before its fetch live, so it stamps
+# $CACHE_DIR/pulled-<checkout> with that start. pulled_since <checkout> <asked, ns> succeeds when the
+# stamp is later than the request, so a detached request that pass covered runs no pass of its own.
+proved() {
+  local f="$CACHE_DIR/pulled-${1##*/}"
+  case "$3" in *": fast-forwarded "* | *" already current at "*) ;; *) return 0 ;; esac
+  { printf '%s\n' "$2" >"$f.$$" && mv -f "$f.$$" "$f"; } 2>/dev/null || rm -f "$f.$$"
+}
+pulled_since() {
+  local at
+  [[ "$2" =~ ^[0-9]+$ ]] || return 1
+  at=$(cat "$CACHE_DIR/pulled-${1##*/}" 2>/dev/null) && [[ "$at" =~ ^[0-9]+$ ]] && [ "$at" -gt "$2" ]
+}
+
 if [ "${1:-}" = --now ]; then
   set -- --now "${2:-.}" "${3:-}"
   main=$(main_checkout "$2") || exit 0
@@ -730,7 +746,7 @@ if [ "${1:-}" = --now ]; then
       mkdir -p "$CACHE_DIR" 2>/dev/null
       exec 9>>"$CACHE_DIR/bg.lock" && { flock -s 9 2>/dev/null || :; }
       ( for a in /dev/fd/*; do a="${a##*/}"; [ "$a" -gt 2 ] && [ "$a" != 9 ] && eval "exec $a>&-"; done
-        DOTFILES_AUTOPULL_BG=1 exec setsid -f bash "${BASH_SOURCE[0]}" --now "$2" </dev/null >/dev/null 2>&1 ) 2>/dev/null
+        DOTFILES_AUTOPULL_BG=1 DOTFILES_AUTOPULL_ASKED=$(date +%s%N) exec setsid -f bash "${BASH_SOURCE[0]}" --now "$2" </dev/null >/dev/null 2>&1 ) 2>/dev/null
       echo "~: the pass runs in the background; its result is logged to ${LOG/#"$HOME"/\~}"
       exit 0
     fi
@@ -738,19 +754,31 @@ if [ "${1:-}" = --now ]; then
     # A detached pass waiting for the lock is the only one that waits for its repo: the pass after it pulls the
     # head that is current when it takes the lock, so a further landing needs no pass of its own (7 stacked
     # at 2026-12-17 21:15 on ctl-hel1, hc-2246). It gives the waiting place up (fd 8) the moment it holds the lock.
+    # A request that finds the place taken merges into that pass, but the waiter can die before it pulls
+    # (razer-laptop 2026-12-18 00:02, ar-10344), so the request waits for the place itself and, holding the
+    # lock, runs no pass only when the pulled stamp proves a pass fetched after it asked.
     if [ -n "${DOTFILES_AUTOPULL_BG:-}" ] && [ -z "${DOTFILES_AUTOPULL_LOCKED:-}" ] && command -v flock >/dev/null 2>&1; then
       mkdir -p "$CACHE_DIR" 2>/dev/null
       if { exec 8>>"$CACHE_DIR/waiting-${main##*/}.lock"; } 2>/dev/null && ! flock -n 8; then
         log "--now ${2} (background): merged into the pass already waiting"
-        exit 0
+        flock -w "$LOCK_SECS" 8 || {
+          log "--now ${2} (background): the pass already waiting held its place past ${LOCK_SECS}s, nothing done; rerun: dotfiles-autopull --now $2"
+          exit 0
+        }
       fi
     fi
     run_locked -w "$LOCK_SECS" -- "$@"
     [ -z "${DOTFILES_AUTOPULL_BG:-}" ] || flock -u 8 2>/dev/null
+    if pulled_since "$main" "${DOTFILES_AUTOPULL_ASKED:-}"; then
+      log "--now $2 (background): done; pulled by the pass before it, which fetched after this request"
+      exit 0
+    fi
     pass_start
+    fetched=$(date +%s%N)
     line=$(pull "$repo")
     echo "$line"
     attach_all
+    proved "$main" "$fetched" "$line"
     [ -z "${DOTFILES_AUTOPULL_BG:-}" ] || log "--now $2 (background): done; ${line##*$'\n'}"
     exit 0
   done

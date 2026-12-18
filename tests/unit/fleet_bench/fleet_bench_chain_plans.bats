@@ -11,10 +11,10 @@ bats_require_minimum_version 1.5.0
   local old new
   old=$(date -u -d "@$((T0 - 3 * 86400))" +%F) new=$(date -u -d "@$((T0 - 86400))" +%F)
   jq -cn --arg old "$old" --arg new "$new" '{rows: [
-    {project: "game", id: "g-2", lane: "agent", state: "open", requested: true, since: $new, tags: []},
-    {project: "game", id: "g-3", lane: "agent", state: "doing", requested: true, since: "2020-01-01", tags: []},
-    {project: "game", id: "g-4", lane: "agent", state: "open", requested: false, since: "2020-01-01", tags: []},
-    {project: "game", id: "g-5", lane: "agent", state: "open", requested: true, since: $old, tags: []}]}' > "$BJSON"
+    {project: "game", id: "g-2", owner: "agent", state: "open", requested: true, since: $new, tags: []},
+    {project: "game", id: "g-3", owner: "agent", state: "doing", requested: true, since: "2020-01-01", tags: []},
+    {project: "game", id: "g-4", owner: "agent", state: "open", requested: false, since: "2020-01-01", tags: []},
+    {project: "game", id: "g-5", owner: "agent", state: "open", requested: true, since: $old, tags: []}]}' > "$BJSON"
   run "$SUBJECT" chain --json
   assert_success
   local h; h=$(jq -r '.requested_unstarted_h["7d"]' <<<"$output")
@@ -70,9 +70,9 @@ bats_require_minimum_version 1.5.0
 @test "chain: the table names the oldest open #requested row behind requested_unstarted_h" {
   chain_fixture
   jq -cn '{rows: [
-    {project: "game", id: "g-2", lane: "agent", state: "open", requested: true, since: "2026-10-30", tags: []},
-    {project: "game", id: "g-5", lane: "agent", state: "open", requested: true, since: "2026-10-20", tags: []},
-    {project: "game", id: "g-6", lane: "agent", state: "doing", requested: true, since: "2020-01-01", tags: []}]}' > "$BJSON"
+    {project: "game", id: "g-2", owner: "agent", state: "open", requested: true, since: "2026-10-30", tags: []},
+    {project: "game", id: "g-5", owner: "agent", state: "open", requested: true, since: "2026-10-20", tags: []},
+    {project: "game", id: "g-6", owner: "agent", state: "doing", requested: true, since: "2020-01-01", tags: []}]}' > "$BJSON"
   run "$SUBJECT" chain
   assert_success
   assert_line --regexp '^requested_unstarted_h: oldest is game:g-5, open since 2026-10-20 \([0-9]+h\)$'
@@ -206,8 +206,8 @@ loose_fixture() {
   printf '#!/usr/bin/env bash\n[ "$1" != log ] || { [ ! -e %q ] || exit 2; cat %q 2>/dev/null; exit 0; }\nexec %q "$@"\n' \
     "$SANDBOX/log.fail" "$SANDBOX/notes.log.jsonl" "$SANDBOX/bin/notes.orig" > "$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/notes"
-  jq -cn '{rows: [{project: "game", lane: "agent", state: "open", id: "ar-91", type: "fix", parent: "ar-9", text: "fix(x): nothing takes this", details: []},
-                  {project: "game", lane: "agent", state: "open", id: "ar-92", type: "fix", parent: "ar-9", text: "fix(x): a phase takes this", details: []}]}' > "$BOARD.feed"
+  jq -cn '{rows: [{project: "game", owner: "agent", state: "open", id: "ar-91", type: "fix", parent: "ar-9", text: "fix(x): nothing takes this", details: []},
+                  {project: "game", owner: "agent", state: "open", id: "ar-92", type: "fix", parent: "ar-9", text: "fix(x): a phase takes this", details: []}]}' > "$BOARD.feed"
   : > "$SANDBOX/notes.log.jsonl"
   printf '%s\n' plan_rows_loose_max=0 >> "$KPI_THRESHOLDS"
 }
@@ -253,7 +253,7 @@ loose_fixture() {
 
 @test "chain: plan_rows_loose counts no row of a standing epic a plan names, only the rows its items filed" {
   loose_fixture
-  jq -c '.rows += [{project: "game", lane: "human", state: "open", id: "ar-9", type: "epic", parent: null, text: "epic(x): X to standard #c1109", details: []}]' \
+  jq -c '.rows += [{project: "game", owner: "human", state: "open", id: "ar-9", type: "epic", parent: null, text: "epic(x): X to standard #c1109", details: []}]' \
     "$BOARD.feed" > "$BOARD.feed.new" && mv "$BOARD.feed.new" "$BOARD.feed"
   run "$SUBJECT" chain --check --kpi plan_rows_loose
   assert_success

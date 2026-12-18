@@ -367,3 +367,42 @@ fresh_item() {
   [[ "$AQ_DIR/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] || [[ "${1:-}" != [A-Za-z0-9]* ]] ||
     AGENT_STORE_HOOK=1 store-sync fresh "$1" 8>&- </dev/null >/dev/null 2>&1 || true
 }
+
+# row_reopened <board>:<key> <finished> [<profile>] -> 0 when the notes log shows the row reopened at or
+# after <finished> (an item's ISO time): new work since that item. 1 when it shows none, 2 when the log
+# cannot be read, the op fails, or <finished> is empty. A `done` event is no proof of a close (ar-6517); a row flipped
+# open by hand in nvim writes no event, so it reads 1 (src/queue/addcheck.rs reopened).
+row_reopened() { aq_store row-reopened --row "$1" --since "$2" --profile "${3-}" || { local rc=$?; [ "$rc" -le 2 ] || rc=2; return "$rc"; }; }
+
+# live_owner <kind> <value> [<self slug>] -> the active items that own <value>, one `<slug><TAB><state><TAB><session>`
+# a line (none when it is free), <self slug> not counted. The one reader of the queue for "who has this
+# already", read once under whatever lock the caller holds; each caller decides what an owner means (warn,
+# refuse, keep). Kinds, by value:
+#   area  <project>:<area>      another item of the project on the same `area:`
+#   cause cause:<id>            a `cause:` tag; a later phase of AQ_ITEM_PLAN (add --plan) is the same work
+#   row   <board>:<row id>      the row it works (`row:`) or takes (`takes:`)
+#   pr    <owner>/<repo>#<N>    a PR in its `pr:` or `open_pr:`; a `validate` item reviews its author's PR and owns none
+#   plan  <file>[#<phase>]      an item of the plan (its `plan:` field, or a task naming the file, never a canary's replay:
+#                               PLAN_ITEMS_JQ); with a phase, the item
+#         holding that phase: `phases:` of its `plan:`, else its task's first line ("P4 of <plan>", "Plan: <plan> phase 4")
+#         or a task line opening with add_plan's brief ("Phase 4 of the plan <plan>", a phase promoted from its row)
+# The store op `owners` reads it (fleet src/queue/owners.rs), under the shared lock unless this process holds one.
+# The op never answers no with exit 1, so any failure (a locked queue, a build older than the op, a lock it cannot
+# open) stops the whole command through store_rc, with the op's why on stderr: a check that could not run never
+# reads as no owner, or an add would file a second item on owned work.
+live_owner() {
+  aq_store owners --kind "$1" --value "$2" --self "${3:-}" --own-plan "${AQ_ITEM_PLAN:-}" ${AQ_HELD:+--held} || store_rc $?
+}
+
+# owner_check <flag> <value>... -- the owner checks of src/queue/addcheck.rs over the live items, under the lock
+# this process holds (AQ_HELD) or a shared one taken for the read: one red, one PR, one plan phase and one board
+# row each have one live item. A refusal exits as die did (1), or AQ_EX_OWNED for a row; a warning goes on.
+owner_check() {
+  local rc=0
+  aq_store owner-check ${AQ_HELD:+--held} --me "${AGENT_QUEUE_ITEM:-}" --own-plan "${AQ_ITEM_PLAN:-}" "$@" || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    1 | "$AQ_EX_OWNED") exit "$rc" ;;
+  esac
+  store_rc "$rc"
+}

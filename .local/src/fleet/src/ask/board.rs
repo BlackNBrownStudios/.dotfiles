@@ -70,7 +70,7 @@ fn drop_words(marker: &str) -> Option<String> {
 }
 
 /// The asks an open board row is gated on (`#ask/<id>[/<option>...]`, lower case, as the feed's
-/// `tags` read), from `<notes> board --json --later`: both lanes, every profile, a later release's
+/// `tags` read), from `<notes> board --json --later`: both owners, every profile, a later release's
 /// rows too. None when it could not be read.
 pub(super) fn open_gates(notes: &str) -> Option<HashSet<String>> {
     let r = sys::run(

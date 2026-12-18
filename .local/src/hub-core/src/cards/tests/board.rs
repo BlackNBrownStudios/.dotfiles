@@ -6,7 +6,7 @@ fn board_counts_open_rows_and_puts_late_then_requested_then_up_next_first() {
     let r = |id: &str, section: &str, rank: u64| Row {
         profile: "personal".into(),
         project: Some("db".into()),
-        lane: "agent".into(),
+        owner: Some("agent".into()),
         state: "open".into(),
         id: Some(id.into()),
         title: crate::display::Shown::name(&format!("row {id}")),
@@ -119,7 +119,7 @@ fn board_leaves_a_held_row_out_of_the_places_to_look() {
     let r = |id: &str| Row {
         profile: "bnb".into(),
         project: Some("db".into()),
-        lane: "agent".into(),
+        owner: Some("agent".into()),
         state: "open".into(),
         id: Some(id.into()),
         title: crate::display::Shown::name(&format!("row {id}")),

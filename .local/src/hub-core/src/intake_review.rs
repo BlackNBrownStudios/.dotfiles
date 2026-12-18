@@ -62,7 +62,7 @@ struct Feed {
     lines: Vec<FeedLine>,
 }
 
-/// One waiting line of the feed (notes-cli `waiting::Line`); an outbox line has no project or lane.
+/// One waiting line of the feed (notes-cli `waiting::Line`); an outbox line has no project or owner.
 #[derive(Deserialize)]
 struct FeedLine {
     #[serde(default)]
@@ -70,23 +70,23 @@ struct FeedLine {
     #[serde(default)]
     project: Option<String>,
     #[serde(default)]
-    lane: Option<String>,
+    owner: Option<String>,
     text: String,
     raw: String,
 }
 
-/// The lane of a sheet's `## Inbox` that no triage reads: `agentctl-inbox-triage` reads each
+/// The owner of a sheet's `## Inbox` that no triage reads: `agentctl-inbox-triage` reads each
 /// project's human inbox (`notes ptask <p> inbox`), so an agent sheet's line only waits.
-const UNREAD_LANE: &str = "agent";
+const UNREAD_OWNER: &str = "agent";
 
 /// One waiting line.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Line {
     /// `outbox` or the project whose `## Inbox` it waits in.
     pub from: String,
-    /// The sheet a project's line waits on (`human` or `agent`), which `notes ptask` drops it
-    /// from; none for an outbox line.
-    pub lane: Option<String>,
+    /// The owner of the sheet a project's line waits on (`human` or `agent`), which `notes ptask`
+    /// drops it from; none for an outbox line.
+    pub owner: Option<String>,
     /// The line byte for byte, which `notes outbox move|drop` names it by.
     #[serde(rename = "raw")]
     pub raw_line: String,
@@ -107,7 +107,7 @@ pub struct Line {
     #[serde(default, deserialize_with = "crate::display::read::note_opt")]
     pub says: Option<crate::display::Shown>,
     /// No dry run or apply reads it: its project is switched `#inbox/off`, or it waits on an
-    /// agent sheet (`UNREAD_LANE`); `held` says which.
+    /// agent sheet (`UNREAD_OWNER`); `held` says which.
     pub off: bool,
 }
 
@@ -242,7 +242,7 @@ fn board(
             let from = l.project.unwrap_or_else(|| OUTBOX.to_string());
             let held = if off.contains(&from) {
                 Some("inbox off")
-            } else if l.lane.as_deref() == Some(UNREAD_LANE) {
+            } else if l.owner.as_deref() == Some(UNREAD_OWNER) {
                 Some("agent sheet")
             } else {
                 None
@@ -252,7 +252,7 @@ fn board(
                 off: held.is_some(),
                 held: held.map(Shown::note),
                 from,
-                lane: l.lane,
+                owner: l.owner,
                 raw_line: l.raw,
                 text: Shown::note(&l.text),
                 source: "human".into(),
@@ -373,9 +373,9 @@ mod tests {
         {"source":"outbox","profile":"home","text":"fix waybar chip","raw":"- [ ] fix waybar chip"},
         {"source":"outbox","profile":"home","text":"same twice #from/ar-12","raw":"- [ ] same twice #from/ar-12"},
         {"source":"outbox","profile":"home","text":"red(ci): the nightly","raw":"- [ ] red(ci): the nightly"},
-        {"source":"sheet","profile":"home","project":"agent-runtime","lane":"human","text":"P6 intake review","raw":"- [ ] P6 intake review"},
-        {"source":"sheet","profile":"home","project":"game","lane":"human","text":"jump","raw":"- jump"},
-        {"source":"sheet","profile":"home","project":"agent-runtime","lane":"agent","text":"an agent note","raw":"- an agent note"}]}}"#;
+        {"source":"sheet","profile":"home","project":"agent-runtime","owner":"human","text":"P6 intake review","raw":"- [ ] P6 intake review"},
+        {"source":"sheet","profile":"home","project":"game","owner":"human","text":"jump","raw":"- jump"},
+        {"source":"sheet","profile":"home","project":"agent-runtime","owner":"agent","text":"an agent note","raw":"- an agent note"}]}}"#;
     const KEPT: &str = r#"[{"from":"outbox","raw":"- [ ] fix waybar chip","text":"fix waybar chip","hash":"0123456789",
         "answer":{"action":"file","rows":["fix(waybar): x"]},"says":"file on dotfiles: fix(waybar): x"},
         {"from":"outbox","raw":"- [ ] same twice #from/ar-12","text":"same twice","hash":"abcdefabcd","answer":{"action":"skip"},"says":"skip"},
@@ -470,9 +470,9 @@ mod tests {
     #[test]
     fn a_project_line_names_the_sheet_its_drop_takes_it_from() {
         let r = read(&fake(&all_readers(Ok(KEPT))));
-        let lanes: Vec<Option<&str>> = r.lines.iter().map(|l| l.lane.as_deref()).collect();
+        let owners: Vec<Option<&str>> = r.lines.iter().map(|l| l.owner.as_deref()).collect();
         assert_eq!(
-            lanes,
+            owners,
             [
                 None,
                 None,

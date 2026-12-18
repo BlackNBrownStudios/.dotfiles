@@ -155,7 +155,7 @@ reap_grace() {
 # (row_owned, the orphan pass's rule, so ROW_OWNED_JQ goes before it): the active items and the gated rows (plan_gated_rows).
 ORPHAN_STARTED_JQ='
   def orphan_started($items; $gated):
-    map(select(.lane == "agent" and .state == "doing" and (row_owned($items + $gated) | not)));'
+    map(select(.owner == "agent" and .state == "doing" and (row_owned($items + $gated) | not)));'
 
 # orphan_held <now> <rows json array> [flags] -> the rows seen orphaned for reap_grace or longer, one a line (`store orphan-held`:
 # the first-sighting file $DIR/chain.orphans.tsv, which --wait <s> rewrites under its own lock, so two counts at once lose no
