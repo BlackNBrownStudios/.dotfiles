@@ -34,7 +34,7 @@ const SHARD_DEADLINE: &str = "unfinished at the shard deadline";
 pub struct Red {
     /// The test file's name, without the shard's path (`fleet_bench_kpi.bats`).
     pub file: String,
-    pub name: String,
+    pub test: String,
     /// The base sha its failures were built on.
     pub base: String,
     /// The PRs whose queue runs failed it there, ascending.
@@ -51,7 +51,7 @@ impl Red {
         format!(
             "{}: {} failed on the merge queue runs of {} built on {}",
             self.file,
-            self.name,
+            self.test,
             prs.join(", "),
             &self.base[..self.base.len().min(8)]
         )
@@ -125,7 +125,7 @@ pub fn reds(rows: &[Row], base: &str, since: i64) -> Vec<Red> {
             at: prs.values().map(|s| s.1).max().unwrap_or(0),
             prs: prs.into_keys().collect(),
             file,
-            name,
+            test: name,
             base: sha,
         })
         .filter(|red| {
@@ -133,13 +133,13 @@ pub fn reds(rows: &[Row], base: &str, since: i64) -> Vec<Red> {
                 r.started > red.at
                     && r.result == "passed"
                     && on_base(r, base)
-                    && test_of(r) == (red.file.clone(), red.name.clone())
+                    && test_of(r) == (red.file.clone(), red.test.clone())
             })
         })
         .collect();
     // one red a test: the newest base's
-    out.sort_by(|a, b| (&a.file, &a.name, b.at).cmp(&(&b.file, &b.name, a.at)));
-    out.dedup_by(|b, a| a.file == b.file && a.name == b.name);
+    out.sort_by(|a, b| (&a.file, &a.test, b.at).cmp(&(&b.file, &b.test, a.at)));
+    out.dedup_by(|b, a| a.file == b.file && a.test == b.test);
     out
 }
 
@@ -160,7 +160,7 @@ pub fn fixes(red: &Red, path: &str) -> bool {
     let (test, subject) = (stem(&red.file), stem(name));
     name == red.file
         || (subject.len() >= 3 && (test == subject || test.starts_with(&format!("{subject}_"))))
-        || (name.contains('.') && red.name.contains(name))
+        || (name.contains('.') && red.test.contains(name))
 }
 
 /// The rows of `repo`'s ledger files written in the last `hours`: a run's file is written once it
@@ -188,7 +188,7 @@ pub fn passed_since(rows: &[Row], red: &Red, head: &str) -> bool {
                 && r.branch == head
                 && r.result == "passed"
                 && r.started >= red.from
-                && test_of(r) == (red.file.clone(), red.name.clone())
+                && test_of(r) == (red.file.clone(), red.test.clone())
         })
 }
 
@@ -249,7 +249,7 @@ mod tests {
         let red = reds(&rows, "main", 0);
         assert_eq!(red.len(), 1, "{red:?}");
         assert_eq!(red[0].file, "fleet_bench_kpi.bats");
-        assert_eq!(red[0].name, KPI);
+        assert_eq!(red[0].test, KPI);
         assert_eq!(red[0].prs, vec![5930, 6060]);
         assert_eq!(red[0].at, 200);
         assert!(red[0].line().contains(KPI), "{}", red[0].line());
@@ -387,7 +387,7 @@ mod tests {
         );
         let named = Red {
             file: "pick_part3.bats".into(),
-            name: "rust-inputs.txt lists every outside path a crate reads".into(),
+            test: "rust-inputs.txt lists every outside path a crate reads".into(),
             base: BASE.into(),
             prs: vec![6030, 6032],
             from: 1,
