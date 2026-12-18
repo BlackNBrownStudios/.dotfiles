@@ -49,20 +49,9 @@ impl App {
             self.read_folds();
             self.read_pipeline();
         }
-        // Every project's rows are Tasks', so Projects shows its list or a project's page.
-        let every = self.pv.open && self.tv.project.is_none();
+        self.rows_for(t);
         if t == Tab::Projects {
-            if every {
-                self.pv.close(&mut self.tv);
-            }
-            self.read_projects();
             self.read_deliverables_due();
-        }
-        if t == Tab::Tasks {
-            if !every {
-                self.pv.open(&mut self.tv, None);
-            }
-            self.read_projects();
         }
         self.read_ladder_due();
         self.read_coverage_due();
@@ -81,6 +70,19 @@ impl App {
             && !self.pv.dfocus
             && !self.pv.cfocus
             && !self.pv.lfocus
+    }
+
+    /// Every project's rows are Tasks', so entering Projects closes them and entering Tasks
+    /// opens them; either reads the projects.
+    fn rows_for(&mut self, t: Tab) {
+        let every = self.pv.open && self.tv.project.is_none();
+        match t {
+            Tab::Projects if every => self.pv.close(&mut self.tv),
+            Tab::Tasks if !every => self.pv.open(&mut self.tv, None),
+            Tab::Projects | Tab::Tasks => {}
+            _ => return,
+        }
+        self.read_projects();
     }
 
     /// The Projects tab's keys: the list's (projtab.rs), or with the rows open theirs
@@ -200,12 +202,6 @@ impl App {
             return true;
         }
         false
-    }
-
-    /// The Tasks tab's keys: every project's rows take the row keys alone, and Esc only clears
-    /// the view (there is no list to go back to).
-    pub(super) fn tasks_key(&mut self, k: KeyEvent) -> bool {
-        self.board_key(k)
     }
 
     /// The rows' own keys (tasktab.rs). With a prompt open every key is its; the page keeps the selected row in view (draw).

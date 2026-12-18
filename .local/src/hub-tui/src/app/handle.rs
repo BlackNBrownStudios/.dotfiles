@@ -614,7 +614,8 @@ impl App {
                 return true;
             }
         }
-        if self.tab == Tab::Tasks && self.tasks_key(k) {
+        // Tasks is every project's rows alone: the row keys, and Esc only clears the view.
+        if self.tab == Tab::Tasks && self.board_key(k) {
             return true;
         }
         if self.tab == Tab::Projects && self.projects_key(k) {

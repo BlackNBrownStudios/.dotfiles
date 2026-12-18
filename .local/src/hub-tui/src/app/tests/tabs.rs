@@ -590,7 +590,7 @@ fn d_opens_deliverables_read_or_not_and_p_leaves_its_search_alone() {
 }
 
 #[test]
-fn left_right_walk_the_list_sprints_deliverables_coverage_and_ladder_and_board_opens_tasks() {
+fn left_right_walk_the_list_sprints_deliverables_coverage_and_ladder() {
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut a = with_tx(Tab::Projects, tx);
     a.projects_read.busy = true;
@@ -641,6 +641,18 @@ fn left_right_walk_the_list_sprints_deliverables_coverage_and_ladder_and_board_o
     a.handle(arrow(KeyCode::Left));
     assert_eq!(on(&a), Some("list"));
     a.handle(arrow(KeyCode::Esc));
+}
+
+/// `hub --tab board` and a row's or child list's link open Tasks, every project's rows, and
+/// entering Projects closes them again.
+#[test]
+fn board_and_row_links_open_tasks_and_projects_is_the_list_again() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Projects, tx);
+    a.projects_read.busy = true;
+    a.handle(Msg::Tasks(Box::new(Ok(crate::tasktab::tests::fixture()))));
+    a.handle(Msg::Projects(Box::new(loaded())));
+    let on = |a: &App| a.pv.top();
     // `hub --tab board` opens Tasks, every project's rows; `tasks <search>` searches them.
     let rows = |a: &App| (a.tab, a.pv.open, a.tv.project.is_none(), on(a));
     let (t, q) = crate::tabreq::parse("board").unwrap();
@@ -1086,7 +1098,7 @@ fn a_narrow_tab_bar_keeps_every_digit_and_the_open_tab_s_title() {
         .map(|s| s.content.as_ref())
         .collect();
     assert!(
-        bar.starts_with(" HUB  1  2  3  4  5  6  7  8  9  0  Infra  Alerts  Releases  Schedules "),
+        bar.starts_with(" HUB  1  2  3  4  5  6  7  8  9  0  Alerts  Releases  Schedules "),
         "{bar:?}"
     );
     let wide: String = a
@@ -1109,8 +1121,10 @@ fn number_keys_switch_pages_and_q_quits() {
     a.handle(key('7'));
     assert_eq!(a.tab, Tab::Log);
     a.polls.settings.read.busy = true;
+    a.handle(key('9'));
+    assert_eq!(a.tab, Tab::Settings);
     a.handle(key('0'));
-    assert_eq!(a.tab, Tab::Settings, "0 opens the tenth tab");
+    assert_eq!(a.tab, Tab::Infra, "0 opens the tenth tab");
     // The ops tabs are past the tenth: Tab reaches them and no digit does.
     assert_eq!(
         (Tab::Alerts.digit(), Tab::by_digit('1')),
