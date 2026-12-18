@@ -683,6 +683,9 @@ impl Reader<'_> {
     /// folded onto their parents under `all`.
     pub fn usage(&self, nospend: bool, all: bool, only: &str) -> Result<Vec<Value>, String> {
         let rows = self.rows_of(all, only);
+        if rows.is_empty() {
+            return Ok(Vec::new()); // a pass with no rows reads nothing, so nothing can fail it
+        }
         let p = self.pass(&rows, nospend, all)?;
         let mut own = p.own.iter();
         let mut out = Vec::new();
