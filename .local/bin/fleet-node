@@ -51,7 +51,8 @@
 #       --tools counts only the machines that are also tools-ready (the tools lease's candidates), and
 #       exits 1 when there are none. --homes prints only each lease home (fleet-lease homes) and exits 1 when
 #       any is not lease-ready or published nothing: the Sentinel watch fleet-homes-ready, so a home that lacks a
-#       need pages now rather than when the human pins the lease to it. Under a Sentinel fix watermark
+#       need pages now rather than when the human pins the lease to it. Each home's line starts `OK  ` or `RED `,
+#       so fleet-bench triage keys each failing home and need as its own cause. Under a Sentinel fix watermark
 #       (SENTINEL_SINCE, set by `watch-companion-loop resolve`) both drop an OOM need whose kills all predate it.
 #
 # Logins are never copied by this script (Auth-State Safety): the human pushes each token.
@@ -645,7 +646,11 @@ peers() {
 
 # peers_homes -> peers' line for each lease home (fleet-lease homes), every need of one that is not ready
 # after it; rc 1 when any home is not lease-ready or never published. A record's own needs, less an OOM need
-# the fix watermark answered (live_needs), so this reads the same from any machine.
+# the fix watermark answered (live_needs), so this reads the same from any machine. Each home's line is a
+# stage line, `OK  ` for a lease-ready home and `RED ` for any other: fleet-bench triage keys a watch's cause on
+# its first RED line (watch_red_sig), so faults on different homes are different causes. Unprefixed, every trip
+# on any home was one cause, and three unrelated faults on three homes, each fixed, read as one red coming back
+# and asked the human (ar-10035, ar-10222).
 peers_homes() {
   local h f lines line from bad=0 n=0 since
   need_ready_dir || return 2
@@ -656,8 +661,8 @@ peers_homes() {
     line=''
     while IFS= read -r f; do [[ "$f" != "$h: "* ]] || { line=$f; break; }; done <<<"$lines"
     [ -n "$line" ] || line="$h: has published no lease readiness (fleet-node publish there)"
-    echo "$line"
-    [ "$line" = "$h: lease-ready" ] && continue
+    [ "$line" = "$h: lease-ready" ] && { echo "OK  $line"; continue; }
+    echo "RED $line"
     bad=1
     # Only a "not ready:" line already shows needs[0]; a stale or no-lease line shows none.
     from=0; [[ "$line" != "$h: not ready: "* ]] || from=1
