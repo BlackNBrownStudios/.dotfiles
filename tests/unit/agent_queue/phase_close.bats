@@ -100,3 +100,34 @@ plan_item() { item "$1" "plan: $PLAN"$'\n'"phases: 5"$'\n''phase_keys: ["P5: ext
   assert_output 0
   assert_equal "$(compgen -G "${TMPDIR:-/tmp}/agent-queue.*" || :)" ''
 }
+
+# board_rows <json rows> -- what the `notes` stub prints for `notes board --json`.
+board_rows() { printf '{"today":"2026-12-18","rows":%s}\n' "$1" > "$NOTES_FIXTURE/board.json"; }
+
+@test "a phase item split by notes ptask split (an open row #from/<slug>) closes done ok with its box open (ar-10561)" {
+  plan '- [ ] P5: extended readmit'
+  plan_item ucp-p5 ''
+  board_rows '[{"id":"ar-1","project":"agent-runtime","state":"open","tags":["from/ucp-p5"]}]'
+  run agent-queue move ucp-p5 done --status ok
+  assert_success
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/running/*-ucp-p5.md 2>/dev/null)" ] || fail "the split item stayed running"
+  # A started child, and the tag as written in upper case, count too.
+  plan_item ucp2-p5 ''
+  board_rows '[{"id":"ar-2","state":"doing","tags":["from/ucp2-p5"]}]'
+  run agent-queue move ucp2-p5 done --status ok
+  assert_success
+}
+
+@test "NEGATIVE CONTROL: no split child, a closed or other item's child, or an unreadable board still refuses" {
+  plan '- [ ] P5: extended readmit'
+  plan_item nochild-p5 ''
+  board_rows '[]'
+  run agent-queue move nochild-p5 done --status ok
+  assert_failure 9
+  board_rows '[{"id":"ar-3","state":"open","tags":["from/other-item"]},{"id":"ar-4","state":"done","tags":["from/nochild-p5"]}]'
+  run agent-queue move nochild-p5 done --status ok
+  assert_failure 9
+  rm -f "$NOTES_FIXTURE/board.json"
+  run agent-queue move nochild-p5 done --status ok
+  assert_failure 9
+}
