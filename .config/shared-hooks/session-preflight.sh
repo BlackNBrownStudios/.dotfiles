@@ -34,7 +34,8 @@ fi
 # the prompt, less the lines turn 1 already carried, logged as delivered. A later prompt, or one
 # nothing matches, adds nothing. State is per session under $XDG_RUNTIME_DIR (tmpfs, gone at
 # reboot): <sid> holds turn 1's lessons until the first prompt reads it, <sid>.done marks that
-# the first prompt was seen, so a resume or compaction after it records nothing.
+# the first prompt was seen, so a resume or compaction after it records nothing, and <sid>.retry
+# marks that a dispatched session's item lookup already missed once.
 SHOWN_DIR="${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/lessons-shown}"
 valid_sid() { [ -n "$1" ] && [ "${1//[^A-Za-z0-9_-]/}" = "$1" ]; }
 # A queue item's title from its `agent-queue show --json`, less the "<plan> P<n>: " prefix.
