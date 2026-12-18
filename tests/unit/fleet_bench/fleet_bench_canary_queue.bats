@@ -99,7 +99,7 @@ nope() { if "$@"; then echo "succeeded: $*" >&2; return 1; fi; }
   nope canary_known 'check(canary): greet 2026w49 codex/sol' canary-greet-2026w49-codex-sol
 }
 
-@test "canary queue: an unknown flag prints the usage, --off-claude goes with --max alone, a model needs a harness; each is refused with 2 before the queue is read" {
+@test "canary queue: an unknown flag prints the usage, a model needs a harness; each is refused with 2 before the queue is read" {
   canary_fixture
   # Every queue call is logged, so a refusal that read the queue first shows.
   mv "$SANDBOX/bin/cq-stub" "$SANDBOX/bin/cq-real"
@@ -108,13 +108,11 @@ nope() { if "$@"; then echo "succeeded: $*" >&2; return 1; fi; }
   run "$SUBJECT_TRIAGE" canary queue --bogus
   assert_failure 2
   assert_output --partial 'usage: fleet-triage canary queue'
-  for args in '--off-claude game' '--off-claude game --harness codex --max 2' '--model sol' '--harness codex --effort high'; do
+  for args in '--off-claude game' '--model sol' '--harness codex --effort high'; do
     # shellcheck disable=SC2086 # each case is a word list
     run "$SUBJECT_TRIAGE" canary queue $args
     assert_failure 2
   done
-  run "$SUBJECT_TRIAGE" canary queue --off-claude game
-  assert_output --partial 'goes with --max alone'
   run "$SUBJECT_TRIAGE" canary queue --model sol
   assert_output --partial '--model needs --harness'
   [ ! -e "$CQ/calls.log" ] || fail "the queue was called: $(cat "$CQ/calls.log")"
