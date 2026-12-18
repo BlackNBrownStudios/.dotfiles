@@ -226,7 +226,7 @@ phase_close_check() {
        | select(if $k != null then (.name | phase_key) as $nk | any($k[]; . == $nk) else (.n | tostring) as $n | any($w[]; . == $n) end)
        | .n | tostring] | join(" ")' 2>/dev/null)" || return 0
   [ -n "$open" ] || return 0
-  echo "agent-queue: $slug is phase $open of $plan, still \"- [ ]\" there, and has no pr:, so done ok would close it with nothing left to run that phase. A stopped phase is held: agent-queue move $slug waiting, or an after: hold on the item that unblocks it (one-shot references/landing.md \"Blocked on another queue item\"). A phase that needed no change ticks its box \"(no PR: <why>)\" first; work no longer wanted closes done --status cancelled --why \"<why>\"" >&2
+  echo "agent-queue: $slug is phase $open of $plan, still \"- [ ]\" there, and has no pr:, so done ok would close it with nothing left to run that phase. A stopped phase is held: agent-ask post --task $slug, which reap holds the item on once its session is gone, or an after: hold on the item that unblocks it (one-shot references/landing.md \"Blocked on another queue item\"). A phase that needed no change ticks its box \"(no PR: <why>)\" first; work no longer wanted closes done --status cancelled --why \"<why>\"" >&2
   # gate: aq-phase-close
   exit "$AQ_EX_PHASE_OPEN"
 }
@@ -491,8 +491,8 @@ close_row_on_item() {
 # requeue <slug> --hold <resource> -- put an active item back in the queue, held on an agent-hold resource: the
 # item gains `hold:<resource>` and waits in queued/ (hold_for), and dispatch starts it once the resource frees. For a
 # session that finds a resource it needs held by another (`agent-hold claim` said busy). A wait on the human is no
-# queue hold (ar-7309): a run posts its ask (`agent-ask post --task <slug>`) and stops, and fleet-dispatch reap puts
-# the item on its board row behind the ask, or in waiting/ (ask_home).
+# requeue (ar-7309): a run posts its ask (`agent-ask post --task <slug>`) and stops, and fleet-dispatch reap puts
+# the item on its board row behind the ask, or holds it in queued/ on the ask (ask_home, an `ask:<id>` tag).
 # Not a redo: the model did nothing wrong, so its lane run is dropped, not reported to model-lane, as a cancel is.
 cmd_requeue() {
   local usage="usage: agent-queue requeue <slug> --hold <resource> [--class <class>]"

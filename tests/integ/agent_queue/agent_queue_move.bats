@@ -398,7 +398,7 @@ load 'common'
   [ "$(field "$(item queued legal)" tags)" = "hold:mac-desktop desk:auth" ]
 }
 
-# ar-7309: a wait on the human is no queue hold; reap returns the item to its row behind the ask (ask_home).
+# ar-7309: a wait on the human is no requeue; reap holds the item on the ask (ask_home: its row, else queued/ on an ask: tag).
 @test "requeue --ask is gone: it prints usage and leaves the item running" {
   "$AQ" add --project game --running --slug codexrun "pick a palette" >/dev/null
   "$AQ" set codexrun row=game:gm-9 >/dev/null

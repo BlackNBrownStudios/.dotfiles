@@ -91,8 +91,8 @@ overlay_setup() {
   ov_dir="${XDG_CACHE_HOME:-$HOME/.cache}/agent-land/overlay.$$"
   declare -gA ov_memo=()
   { rm -rf "$ov_dir" && mkdir -p "$ov_dir"; } || fail overlay "making $ov_dir"
-  # Added to the EXIT trap, not in place of it: agent-land's SCRATCH (scratch_open) is removed on exit too.
-  exit_trap_add 'rm -rf "$ov_dir"'
+  # Added to the EXIT trap scratch_open set, which keeps it (lib/scratch.sh).
+  exit_trap_add "rm -rf -- $(printf %q "$ov_dir")"
   out=$(git clone -q --shared --no-checkout "$(git rev-parse --path-format=absolute --git-common-dir)" "$ov_dir/pub" 2>&1 &&
     git clone -q --shared --no-checkout "$OVERLAY_PRIVATE" "$ov_dir/priv" 2>&1) || fail overlay "cloning the two trees: $(lastline "$out")"
   for v in "${AGENT_LAND_OVERLAY_VENDOR:-}" "$(git rev-parse --show-toplevel)/tests/vendor" "$PUB/tests/vendor"; do
