@@ -1371,15 +1371,26 @@ reap_items() { [ -z "${REAP_SNAP+x}" ] || local ACTIVE_SNAP=$REAP_SNAP; item_ses
 # live. host_down is asked only for an item listed running or waiting, the only ones settle_item reads it for: its
 # journal read is an ssh, and every review item gone on a worker paid one each pass (ar-9334). The review items'
 # PRs are read at once before the loop (reap_prs, PR_SNAP): one at a time, 53 reads took 41 s a pass (ar-9642).
+# A tmux session name is a worktree slot's (dotfiles-agent-17), and a later item reuses it once the slot is free:
+# a review item whose session a later active item now holds reads it as gone (SESSION_NEWEST), or its live pane,
+# another item's, keeps own_parked_pr off its PR. has-our-agent-dr-iridescent-spin-p3 and giggly-beaming-pixel-p12
+# parked .dotfiles#6148 and #6169 on hp-victus, a canary took lab:dotfiles-agent-17 there, and both PRs sat in
+# conflict 6h with no owner (ar-9893). Only a review item: a running one can share its session with a later item
+# that session filed itself.
 reap_once() {
-  local s slug server sess _by project area state _weight agent started sids host want gone live lost active=()
-  local REAP_SNAP q key rc; local -A SESSION_SNAP=() PR_SNAP=() REAP_ITEM=()
+  local s slug server sess _by project area state _weight agent started sids host want gone live lost items newest active=()
+  local REAP_SNAP q key rc; local -A SESSION_SNAP=() PR_SNAP=() REAP_ITEM=() SESSION_NEWEST=()
   reap_reset
   fleet_hosts >/dev/null   # once, so each session_live subshell inherits the roster
   reap_steps
   ! q=$(agent-queue list --json --state active 2>/dev/null) || { REAP_SNAP=$q; while read -r key rc; do SESSION_SNAP[$key]=$rc; done < <(room_sessions "$q"); }
   [ -z "${REAP_SNAP+x}" ] || while IFS=$'\t' read -r key rc; do PR_SNAP[$key]=$rc; done < <(reap_prs "$REAP_SNAP")
   [ -z "${REAP_SNAP+x}" ] || while IFS=$'\t' read -r key rc; do REAP_ITEM[$key]=$rc; done < <(jq -r '"\(.slug)\t\(tojson)"' <<<"$REAP_SNAP" 2>/dev/null)
+  items=$(reap_items)
+  while IFS=$'\x1f' read -r slug server sess _by project area state _weight agent started sids host; do
+    key="$host|$server|$sess"
+    [ -z "$sess" ] || [[ ! $started > ${SESSION_NEWEST[$key]:-} ]] || SESSION_NEWEST[$key]=$started
+  done <<<"$items"
   while IFS=$'\x1f' read -r slug server sess _by project area state _weight agent started sids host; do
     [ -n "$slug" ] || continue
     active+=("$slug")
@@ -1394,6 +1405,8 @@ reap_once() {
     # reopen by restore, so its absence is no witness, and clears any miss, until restore consumes the
     # record (ar-2140). One whose tmux session is back is read as usual.
     gone='' lost='' live=0; [ -z "$sess" ] || { host_session_live "$slug" "$sess" "$server" "$host"; live=$?; }
+    newest=${SESSION_NEWEST["$host|$server|$sess"]:-}
+    [ "$live" != 0 ] || [ "$state" != review ] || [ -z "$started" ] || [[ ! $newest > $started ]] || live=1
     if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live"; then gone=1
     elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "${sids##* }"; then reap_seen "$slug"; continue
     elif [ "$live" = 1 ]; then gone=1; [ "$state" = review ] || ! host_down "$host" "$slug" "$started" || lost=$host
@@ -1423,7 +1436,7 @@ reap_once() {
     [ -n "$sess" ] && [ "$state" = waiting ] || continue
     want=running; [ -z "$(reap_item "$slug" | jq -r '.review // empty' 2>/dev/null)" ] || want=review
     reap_move "$slug" "$want" --if "$state" >/dev/null && logline "reaped $sess: queue item $slug $state -> $want"
-  done < <(reap_items)
+  done <<<"$items"
   # A mark whose item is no longer active (closed by its session, cancelled) would count for a later
   # item under the slug. No active item at all may be a queue that could not be read: keep them then.
   [ ${#active[@]} -eq 0 ] || for s in "$DIR"/reap-miss/* "$DIR"/host-live/*; do
