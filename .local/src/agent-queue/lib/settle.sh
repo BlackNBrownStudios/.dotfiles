@@ -65,7 +65,7 @@ cmd_drop() {
     [ "$twin" != "$slug" ] || die "$slug cannot duplicate itself"
     as=duplicate note="duplicate of $twin: $why"
   else
-    st="$(pr_state "$pr" || true)"
+    st="$(pr_state "$pr" now || true)"
     [ "$st" = MERGED ] || die "$slug: --done-by $pr: that PR is ${st:-not readable} here, not MERGED: drop it once the PR merged"
     as=done note="done by $pr: $why"
   fi
