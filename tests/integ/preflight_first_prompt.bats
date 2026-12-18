@@ -120,6 +120,13 @@ prompt() { # SID PROMPT
   ctx=$(jq -r .hookSpecificOutput.additionalContext <<<"$output")
   [[ "$ctx" == "## Lessons for this work ("*" matched on its queue item's title)"$'\n'* ]] || fail "header: $ctx"
   [[ "$ctx" == *"click target"* && "$ctx" != *"Nightly reds"* ]] || fail "lessons: $ctx"
+  # An item that never resolves gets one retry, then the prompt is spent with no lessons.
+  rm "$SANDBOX/up"
+  run prompt s11 "$brief"
+  assert_output ""
+  run prompt s11 "$brief"
+  assert_output ""
+  [ -e "$SANDBOX/run/lessons-shown/s11.done" ] || fail "the retry never ended"
 }
 
 @test "a prompt far past the argument size limit is cut, not dropped" {

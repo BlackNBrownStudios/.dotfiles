@@ -60,11 +60,14 @@ first_prompt_lessons() {
   # lessons, 2026-12-17, ar-10246). Turn 1's lessons are left out below, so this adds only what a
   # missed lookup at startup cost.
   query="$prompt"
-  if [ -n "${AGENT_QUEUE_ITEM:-}" ]; then
+  if [ -n "${AGENT_QUEUE_ITEM:-}" ] && command -v agent-queue >/dev/null 2>&1; then
     on="its queue item's title"
     query=$(item_title "$(AGENT_QUEUE_LOCK_WAIT=1 agent-queue show "$AGENT_QUEUE_ITEM" --json 2>/dev/null || true)")
-    # A missed lookup (the queue lock is busy) leaves this prompt unspent, so the next one tries again.
+    # A missed lookup (the queue lock is busy) leaves this prompt unspent, so the next one tries
+    # once more; an item that never resolves (reaped, no title) then gets none, not the brief's.
     if [ -z "$query" ]; then
+      [ ! -e "$SHOWN_DIR/$sid.retry" ] || return 0
+      : > "$SHOWN_DIR/$sid.retry"
       trap - EXIT
       rm -f "$SHOWN_DIR/$sid.done"
       return 0
