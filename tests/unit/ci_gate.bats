@@ -132,14 +132,30 @@ rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
   assert_success
   assert_output ''
   # Negative control: a job with a literal label is named.
-  sed '/^  ui:$/,/^  [a-z]/ s/^    runs-on: \*pool$/    runs-on: ubuntu-24.04/' "$WF" >"$BATS_TEST_TMPDIR/literal.yml"
+  sed '/^  weights:$/,/^  [a-z]/ s/^    runs-on: \*pool$/    runs-on: ubuntu-24.04/' "$WF" >"$BATS_TEST_TMPDIR/literal.yml"
   run off_pool "$BATS_TEST_TMPDIR/literal.yml"
-  assert_output 'ui'
+  assert_output 'weights'
   # Negative control: a job pasting the job-pod expression is named.
   jp=$(sed -nE 's/^    runs-on: &job-pod (.*)$/\1/p' "$WF")
   awk -v jp="$jp" '/^  lint:$/ { l = 1 } l && /^    runs-on: \*job-pod$/ { print "    runs-on: " jp; l = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/pasted.yml"
   run off_pool "$BATS_TEST_TMPDIR/pasted.yml"
   assert_output 'lint'
+}
+
+@test "the ui job runs on its fast-disk set when LINUX_RUNNER_UI is set, else the &pool choice, fork rule included (hc-2270)" {
+  local ui
+  ui=$(set_runner "$WF" ui)
+  [[ "$ui" == *"vars.LINUX_RUNNER_LIGHT && (vars.LINUX_RUNNER_UI || vars.LINUX_RUNNER_LIGHT) || "* ]] || fail "no ui choice derived from the &pool anchor: $ui"
+  run runs_on "$WF"
+  assert_line "ui $ui"
+  # Negative controls: the variable read with no pool fallback (unset would send ui hosted) is named
+  # off the pool, as is a copy whose fork test drifted.
+  sed '/^  ui:$/,/^  [a-z]/ s/(vars\.LINUX_RUNNER_UI || vars\.LINUX_RUNNER_LIGHT)/vars.LINUX_RUNNER_UI/' "$WF" >"$BATS_TEST_TMPDIR/nofallback.yml"
+  run off_pool "$BATS_TEST_TMPDIR/nofallback.yml"
+  assert_output 'ui'
+  sed '/^  ui:$/,/^  [a-z]/ s/head.repo.full_name == github.repository/head.repo.fork == false/' "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
+  run off_pool "$BATS_TEST_TMPDIR/drift.yml"
+  assert_output 'ui'
 }
 
 @test "the &job-pod anchor is the pool the image job names with its image, else the &pool choice" {
