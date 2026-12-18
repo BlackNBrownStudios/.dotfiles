@@ -726,8 +726,14 @@ STUB
   run "$SUBJECT" prs --check blocked
   assert_failure 2
   assert_output --partial 'unreadable:'
-  # NEGATIVE CONTROL: read mergeable (true) on its own, the check is clear
+  # past the read budget no read starts: the PR stays unread, so the pass is unreadable, never clear
   echo true > "$SANDBOX/mergeable/13"
+  : > "$SANDBOX/mergeable.log"
+  BENCH_MERGEABLE_BUDGET_S=0 run "$SUBJECT" prs --check blocked
+  assert_failure 2
+  assert_line --partial 'unreadable: GitHub has not computed whether o/r#13 conflict'
+  [ ! -s "$SANDBOX/mergeable.log" ]
+  # NEGATIVE CONTROL: read mergeable (true) on its own, the check is clear
   run "$SUBJECT" prs --check blocked
   assert_success
   assert_output ''

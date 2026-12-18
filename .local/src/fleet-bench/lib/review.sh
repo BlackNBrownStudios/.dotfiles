@@ -313,7 +313,7 @@ prs_branches() {
 # pr_idle_h_max, each one to land, open a PR for or delete.
 prs_json() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads prs_json "$@"; return; }
-  local d names=() off mapped repo p lim='{}' a=()
+  local d names=() off mapped repo p lim='{}' a=() end
   d=$(mktemp -d "$BENCH_READ_CACHE/review.XXXXXX") || return 1
   $BENCH_PRS_CMD > "$d/prs" || return 1
   : > "$d/off"
@@ -332,9 +332,9 @@ prs_json() {
   bench_read $BENCH_ITEMS_CMD > "$d/items" 2>/dev/null || return 1
   [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
   a=(review-prs --now "$1" --prs "$d/prs" --items "$d/items" --branches "$d/branches" --lim "$lim" --off "$d/off" --forgejo "$d/forgejo")
-  # Each PR the search read UNKNOWN that would be blocked on a conflict is read on its own, then all are classed
-  # again with those reads. A failed read leaves it unread, so --check blocked says unreadable, never clear.
-  for p in $(bench_store "${a[@]}" | jq -r '.unread[]?'); do echo "$p $($BENCH_MERGEABLE_CMD "$p")"; done > "$d/mergeable"
+  # Each PR the search read UNKNOWN that would be blocked on a conflict is read on its own, starting none past BENCH_MERGEABLE_BUDGET_S (30s; measured: one read's p99 0.7s, 15 reads 2026-12-18), then all are classed
+  # again with those reads. A failed or unstarted read leaves it unread, so --check blocked says unreadable, never clear.
+  end=$((SECONDS + BENCH_MERGEABLE_BUDGET_S)); for p in $(bench_store "${a[@]}" | jq -r '.unread[]?'); do (( SECONDS < end )) || break; echo "$p $($BENCH_MERGEABLE_CMD "$p")"; done > "$d/mergeable"
   bench_store "${a[@]}" --mergeable "$d/mergeable"
 }
 
