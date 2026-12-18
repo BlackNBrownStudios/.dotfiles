@@ -712,6 +712,12 @@ struct Ctx {
 }
 
 /// The add-run flags (addrun::FLAGS) of this add: its values, the caller and the queue's settings.
+/// Dispatch's own adds and a plan's phases may wait in queued/ on a gate; anyone else's held add goes to its
+/// board row (addsteps::Admit queue_holds, ar-10197).
+fn queue_holds(caller: &Caller, phase: &Phase) -> bool {
+    caller.kind == "dispatch" || !phase.plan.is_empty()
+}
+
 fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> Vec<String> {
     let v: Vec<(&str, String)> = vec![
         ("--project", a.project.clone()),
@@ -741,11 +747,7 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         ("--land", flag(caller.land())),
         ("--pull", flag(caller.pull())),
         ("--pull-ok", flag(x.pull_ok)),
-        // Dispatch's own adds and a plan's phases may wait in queued/ (addsteps::Admit queue_holds).
-        (
-            "--queue-holds",
-            flag(caller.kind == "dispatch" || !phase.plan.is_empty()),
-        ),
+        ("--queue-holds", flag(queue_holds(caller, phase))),
         ("--caller-item", caller.item.clone()),
         ("--me", env("AGENT_QUEUE_ITEM").unwrap_or_default()),
         ("--plan", phase.plan.clone()),

@@ -322,12 +322,9 @@ cmd_return() {
   lock
   f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
   local row; row="$(item_row "$f")"
-  # An item with no row files one on its project's board (return_chain), which carries the gates.
-  local boarded=$row
-  [ -n "$row" ] || ! has_board "$(fm_get "$f" project)" || boarded=new
-  if [ -n "$AQ_RETURN_GATES" ] && [ -z "$boarded" ]; then
+  local boarded=$row; [ -n "$row" ] || ! has_board "$(fm_get "$f" project)" || boarded=new
+  [ -z "$AQ_RETURN_GATES" ] || [ -n "$boarded" ] ||
     die "cannot return $slug behind $AQ_RETURN_GATES: it has no board row to carry a gate, and $(fm_get "$f" project) has no agent board to file one on"
-  fi
   # A shaping item (fleet-dispatch route_rows tags it `shaping`) that rewrote its row in place waits on nothing: its
   # return hands dispatch a new row to judge, so it needs no gate (ar-8042: sessions gated it at/ a few minutes out).
   # Its row must read otherwise than when it was added, or the next pass shapes it again, as ar-7205 refuses.
@@ -360,18 +357,11 @@ return_chain() {
   local AQ_KEEP_AFTER=""
   [ -z "$failed" ] || [ -z "$(item_row "$(latest_done "$failed")")" ] || AQ_KEEP_AFTER=$failed
   by="$(cancel_who)"
-  local -a rows=() profs=() lanes=() taken=() fresh=() fbody=()
+  local -a rows=() profs=() lanes=() taken=() fresh=() afters=()
   for i in "${!chain[@]}"; do
     rows+=("$(item_row "${files[i]}")") profs+=("$(fm_get "${files[i]}" profile)") lanes+=("$(fm_get "${files[i]}" owner)")
-    taken+=("$(item_takes "${files[i]}" | paste -sd' ')")
-    # An item with no row whose project has a board gets a new row there with its gates (return_file_row), so
-    # its work waits on the board and is not lost (ar-10197): the queue holds only work that can start now.
-    fresh+=("") fbody+=("")
-    [ -n "$drop" ] || [ -n "${rows[i]}" ] || ! has_board "$(fm_get "${files[i]}" project)" || {
-      # Read now: the close below moves the file.
-      fresh[i]="$(fm_get "${files[i]}" project)"$'\x1f'"$(fm_get "${files[i]}" priority)"$'\x1f'"$(fm_get "${files[i]}" tags)"$'\x1f'"$(fm_get "${files[i]}" plan)"
-      fbody[i]="$(fm_body "${files[i]}")"
-    }
+    taken+=("$(item_takes "${files[i]}" | paste -sd' ')") afters+=("$(fm_get "${files[i]}" after)")
+    fresh+=("$([ -n "$drop${rows[i]}" ] || ! has_board "$(fm_get "${files[i]}" project)" || echo 1)")
   done
   # An item with a board row, old or new, goes back to it with its brief, so a plain return of it is not held.
   # The cancel guard holds the rest, every item before the first closes: --drop closes the rows undelivered,
@@ -403,57 +393,71 @@ return_chain() {
   # notes writes the rows and may call agent-queue: the lock goes first, as in cmd_move (ar-3025).
   unlock
   # A row that stays started reads as an orphan with no item: say so and exit 1, as reopen does.
-  local rc=0 did=un-started
-  local -A filed=()
+  local rc=0 did=un-started; local -A filed=()
   [ -z "$drop" ] || did=dropped
   for i in "${!chain[@]}"; do
     # A row the item took goes back to its sheet un-started, never dropped (a human's row is not the item's to
     # drop), unless another live item took it since (unstart_takes).
     [ -z "${taken[i]}" ] || unstart_takes ${taken[i]} || { echo "agent-queue: ${chain[i]} is returned, but a row it took stayed started: ${taken[i]}" >&2; rc=1; }
-    # return_gates leaves out an after: item of this chain with no row; one that got its new row above is
-    # waited on by that row's id. chain_of names an item before the items after it.
-    for g in $(fm_get "${files[i]}" after | tr ',' ' '); do
-      [ -z "${filed[$g]-}" ] || [[ " ${gates[i]} " == *" after/${filed[$g]} "* ]] || gates[i]+="${gates[i]:+ }after/${filed[$g]}"
-    done
-    if [ -n "${fresh[i]}" ]; then return_file_row "${chain[i]}" "${fresh[i]}" "${fbody[i]}" "${gates[i]}" || rc=1; continue; fi
-    [ -n "${rows[i]}" ] || continue
-    # The gates go on while the row is still started, so no pass can pick it open without them; a row
-    # that did not take them stays started rather than open with nothing to wait on.
-    # shellcheck disable=SC2086 # gates[i] is a space-separated list of hashtags
-    if [ -n "${gates[i]}" ] && ! gate_row "${rows[i]}" "${profs[i]}" "${lanes[i]}" ${gates[i]}; then
-      echo "agent-queue: ${chain[i]} is returned, but its board row ${rows[i]#*:} on ${rows[i]%%:*} did not take its gates, so it stays started: $GATE_HINT, then un-start it" >&2
-      rc=1; continue
-    fi
-    unstart_row "${rows[i]}" "${profs[i]}" "${lanes[i]}" ${drop:+"$why"} ||
-      { echo "agent-queue: ${chain[i]} is returned, but its board row ${rows[i]#*:} on ${rows[i]%%:*} was not $did: $UNSTART_HINT" >&2; rc=1; }
+    gates[i]="$(filed_afters "${afters[i]}" "${gates[i]}")"
+    if [ -n "${fresh[i]}" ]; then return_file_row "$(latest_done "${chain[i]}")" "${gates[i]}" || rc=1
+    elif [ -n "${rows[i]}" ]; then return_row_back "$i" || rc=1; fi
   done
   return "$rc"
 }
 
-# has_board <project> -> rc 0 when <project> has an agent board a row can be filed on (story project-board).
+# return_row_back <i> -- return_chain's item <i> back on its board row: the gates go on while the row is still
+# started, so no pass can pick it open without them, then the row is un-started (or dropped). rc 1, said, when
+# the row did not take its gates (it stays started rather than open with nothing to wait on) or was not moved.
+# Reads return_chain's chain, rows, profs, lanes, gates, drop, why and did.
+return_row_back() {
+  local i=$1
+  # shellcheck disable=SC2086 # gates[i] is a space-separated list of hashtags
+  if [ -n "${gates[i]}" ] && ! gate_row "${rows[i]}" "${profs[i]}" "${lanes[i]}" ${gates[i]}; then
+    echo "agent-queue: ${chain[i]} is returned, but its board row ${rows[i]#*:} on ${rows[i]%%:*} did not take its gates, so it stays started: $GATE_HINT, then un-start it" >&2
+    return 1
+  fi
+  unstart_row "${rows[i]}" "${profs[i]}" "${lanes[i]}" ${drop:+"$why"} ||
+    { echo "agent-queue: ${chain[i]} is returned, but its board row ${rows[i]#*:} on ${rows[i]%%:*} was not $did: $UNSTART_HINT" >&2; return 1; }
+}
+
+# has_board <project> -> rc 0 when <project> has an agent board a row can be filed on (story project-board). An
+# item with no row whose project has one is filed a new row there when it is returned (return_file_row), so its
+# work waits on the board and is not lost (ar-10197): the queue holds only work that can start now.
 has_board() {
   local b
   b="$(aq_story project-board --map "$AQ_MAP" --project "$1" 2>/dev/null)" || return 1
   [ -n "${b%%$'\t'*}" ]
 }
 
-# return_file_row <slug> <project US priority US tags US plan> <task> <gates> -- a returned item with no row filed as
-# a new row on its project's board, kept un-started and gated by <gates> (board gate tags, space-separated), as an
-# add held on the board is (add's overflow_row): dispatch promotes it once they clear. US is \x1f. Says where it
-# went; rc 1, with the command to file it by hand, when nothing was filed. return_chain's filed[<slug>] gets the
-# new row's id.
+# filed_afters <after> <gates> -> <gates> plus after/<id> for each slug of <after> return_chain's filed[] holds:
+# return_gates leaves out an after: item of the chain with no row, and one that got its new row here is waited on
+# by that row's id (chain_of names an item before the items after it).
+filed_afters() {
+  local g out=$2
+  for g in ${1//,/ }; do
+    [ -z "${filed[$g]-}" ] || [[ " $out " == *" after/${filed[$g]} "* ]] || out+="${out:+ }after/${filed[$g]}"
+  done
+  printf '%s' "$out"
+}
+
+# return_file_row <done file> <gates> -- a returned item with no row, closed to <done file>, filed as a new row on
+# its project's board, kept un-started and gated by <gates> (board gate tags, space-separated), as an add held on
+# the board is (add's overflow_row): dispatch promotes it once they clear. Says where it went; rc 1, with the
+# command to file it by hand, when nothing was filed. return_chain's filed[<slug>] gets the new row's id.
 return_file_row() {
-  local slug=$1 task=$3 proj prio tags plan out board id
-  IFS=$'\x1f' read -r proj prio tags plan <<<"$2"
+  local f=$1 slug proj task out board id
+  slug="$(fm_get "$f" slug)" proj="$(fm_get "$f" project)" task="$(fm_body "$f")"
   out="$(aq_story file-story --map "$AQ_MAP" --project "$proj" --title "$(awk 'NF { print; exit }' <<<"$task")" \
-    --priority "$prio" --body "$task" --tags "$tags" --plan "$plan" --keep keep --gates "$4")" || out=""
+    --priority "$(fm_get "$f" priority)" --body "$task" --tags "$(fm_get "$f" tags)" --plan "$(fm_get "$f" plan)" \
+    --keep keep --gates "$2")" || out=""
   case "$out" in
     *$'\t'*$'\t'*)
       IFS=$'\t' read -r board _ id <<<"${out%%$'\n'*}"
       filed[$slug]=$id
-      echo "agent-queue: $slug is returned to its new board row $id on $board${4:+, waiting on $4}" >&2 ;;
+      echo "agent-queue: $slug is returned to its new board row $id on $board${2:+, waiting on $2}" >&2 ;;
     inbox*) echo "agent-queue: $slug is returned to the outbox: notes sent its row there for triage" >&2 ;;
-    *) echo "agent-queue: $slug is returned, but no board row was filed for it on $proj: file it by hand (notes ptask $proj --owner agent add \"<its task>\"${4:+ #${4// / #}}); its task: ${task%%$'\n'*}" >&2
+    *) echo "agent-queue: $slug is returned, but no board row was filed for it on ${proj:-its project}: file it by hand from $f (notes ptask $proj --owner agent add \"<its task>\"${2:+ #${2// / #}})" >&2
       return 1 ;;
   esac
 }
