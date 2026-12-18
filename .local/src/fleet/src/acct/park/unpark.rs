@@ -201,12 +201,13 @@ fn rebill(sid: &str, name: &str) {
     if item.is_empty() {
         return;
     }
-    let set = Command::new("agent-queue")
-        .args(["set", &item, "agent=claude", &format!("account={name}")])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    let set = crate::status(
+        Command::new("agent-queue")
+            .args(["set", &item, "agent=claude", &format!("account={name}")])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    );
     if !set.is_ok_and(|s| s.success()) {
         eprintln!("claude-acct: {item} still reads as on the gateway: agent-queue set failed");
     }

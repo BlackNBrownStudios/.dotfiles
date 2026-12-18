@@ -36,6 +36,8 @@ const TOOLS: [&str; 5] = [
 
 /// FLEET_WATCH_KEY_ERE and FLEET_WATCH_ROW_RESERVED_ERE: board-keys.sh's two EREs as bash expands
 /// them, so that file stays their one home (routes::WATCH_KEY_ERE).
+// A build script cannot reach the lib's busy_retry, and the bash it runs is never a fresh stub.
+#[allow(clippy::disallowed_methods)]
 fn watch_eres(keys: &Path) {
     println!("cargo:rerun-if-changed={}", keys.display());
     let out = std::process::Command::new("bash")

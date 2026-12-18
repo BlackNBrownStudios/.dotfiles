@@ -20,9 +20,7 @@ fn quiet(cmd: &mut Command) -> &mut Command {
 /// rbw is installed and unlocked, so a `get` answers without a prompt.
 pub fn rbw_unlocked() -> bool {
     which("rbw").is_some()
-        && quiet(Command::new("rbw").arg("unlocked"))
-            .status()
-            .is_ok_and(|s| s.success())
+        && crate::status(quiet(Command::new("rbw").arg("unlocked"))).is_ok_and(|s| s.success())
 }
 
 /// `rbw get <entry>`: the first line holds the secret; `None` when rbw has no such entry.
@@ -121,7 +119,7 @@ pub(crate) fn run_with_stdin(
     input: &[u8],
     stdout: Stdio,
 ) -> Option<(bool, Vec<u8>)> {
-    let mut child = cmd.stdin(Stdio::piped()).stdout(stdout).spawn().ok()?;
+    let mut child = crate::spawn(cmd.stdin(Stdio::piped()).stdout(stdout)).ok()?;
     let mut pipe = child.stdin.take()?;
     let wrote = pipe.write_all(input).is_ok();
     drop(pipe);
@@ -147,8 +145,7 @@ fn is_here(host: &str) -> bool {
         if !flag.is_empty() {
             cmd.arg(flag);
         }
-        cmd.stderr(Stdio::null())
-            .output()
+        crate::output(cmd.stderr(Stdio::null()))
             .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim_end_matches('\n') == host)
     })
 }
@@ -250,7 +247,7 @@ pub fn check_tokens(c: &Ctx) -> i32 {
     for (n, _) in c.accounts() {
         cmd.arg("--require").arg(format!("{TOKEN_ENTRY}{n}"));
     }
-    match cmd.status() {
+    match crate::status(&mut cmd) {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
             eprintln!("claude-acct check tokens: token-expiry: {e}");

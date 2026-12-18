@@ -43,12 +43,13 @@ impl Sh for Real<'_> {
         sys::merge_proof_branch(self.0, cwd)
     }
     fn prs(&self, args: &[&str]) -> (i32, String) {
-        let out = Command::new("schedules-sync")
-            .arg("prs")
-            .args(args)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output();
+        let out = crate::output(
+            Command::new("schedules-sync")
+                .arg("prs")
+                .args(args)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null()),
+        );
         match out {
             Ok(o) => (
                 o.status.code().unwrap_or(1),

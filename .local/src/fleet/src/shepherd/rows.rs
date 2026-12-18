@@ -329,12 +329,13 @@ mod tests {
             "{} .sessions[] | [finished, close_nudge, kept, gateway_run] | @json",
             bash_predicates()
         );
-        let mut jq = std::process::Command::new("jq")
-            .args(["-r", &prog])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .expect("jq runs");
+        let mut jq = crate::spawn(
+            std::process::Command::new("jq")
+                .args(["-r", &prog])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped()),
+        )
+        .expect("jq runs");
         jq.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
         let out = jq.wait_with_output().unwrap();
         assert!(out.status.success(), "jq failed on the fixture");
