@@ -321,7 +321,7 @@ pub struct Probe {
 impl Probe {
     /// Write a cache file under `cache`, best effort: a cache that cannot be written is asked
     /// again next time.
-    pub(crate) fn put(&self, p: &Path, s: &str) {
+    fn put(&self, p: &Path, s: &str) {
         if fs::create_dir_all(&self.cache).is_ok() {
             let _ = fs::write(p, s);
         }

@@ -97,8 +97,7 @@ pub fn cap_of(
 /// malformed one, an account's name and a repeated name are skipped.
 pub fn parse(text: &str, c: &Conf) -> (Vec<Source>, Vec<String>) {
     let (conf, mut rows, mut warn) = (c.path, Vec::<Source>::new(), Vec::new());
-    let alerts = c.alert.replace(' ', "");
-    let alerts = format!(",{alerts},");
+    let alerts = format!(",{},", c.alert.replace(' ', ""));
     let name_re = Ere::new("^[A-Za-z0-9_-]+$");
     for line in text.lines() {
         let mut f = line.split([' ', '\t']).filter(|w| !w.is_empty());
@@ -110,29 +109,21 @@ pub fn parse(text: &str, c: &Conf) -> (Vec<Source>, Vec<String>) {
         if name.is_empty() || name.starts_with('#') {
             continue;
         }
-        if !name_re.is_match(name) || kind.is_empty() || reference.is_empty() {
-            warn.push(format!(
-                "claude-acct: {conf}: skipped '{name} {kind} {reference}': want name kind ref"
-            ));
+        let skip = if !name_re.is_match(name) || kind.is_empty() || reference.is_empty() {
+            Some(format!(
+                "skipped '{name} {kind} {reference}': want name kind ref"
+            ))
+        } else if c.accounts.iter().any(|a| a == name) {
+            Some(format!("{name} is also an account; skipped"))
+        } else if rows.iter().any(|r| r.name == name) {
+            Some(format!("{name} is listed twice; the later line is skipped"))
+        } else {
+            None
+        };
+        if let Some(why) = skip {
+            warn.push(format!("claude-acct: {conf}: {why}"));
             continue;
         }
-        if c.accounts.iter().any(|a| a == name) {
-            warn.push(format!(
-                "claude-acct: {conf}: {name} is also an account; skipped"
-            ));
-            continue;
-        }
-        if rows.iter().any(|r| r.name == name) {
-            warn.push(format!(
-                "claude-acct: {conf}: {name} is listed twice; the later line is skipped"
-            ));
-            continue;
-        }
-        let prefix = format!("source.{name}.");
-        let over = c
-            .overrides
-            .split_whitespace()
-            .filter_map(|o| o.strip_prefix(prefix.as_str()));
         let mut s = Source {
             name: name.into(),
             kind: kind.into(),
@@ -143,49 +134,11 @@ pub fn parse(text: &str, c: &Conf) -> (Vec<Source>, Vec<String>) {
             alert: "off".into(),
             ..Source::default()
         };
-        let (mut rpm, mut run_rpm) = (String::new(), String::new());
-        for opt in f.chain(over) {
-            let (k, v) = opt.split_once('=').unwrap_or((opt, ""));
-            match (k, opt.contains('=')) {
-                ("host", true) => {}
-                ("reserve", true) => s.reserve = v.into(),
-                ("rpm", true) => rpm = v.into(),
-                ("run_rpm", true) => run_rpm = v.into(),
-                ("run_usd", true) => s.run_usd = v.into(),
-                ("rpd", true) => s.rpd = v.into(),
-                ("parent", true) => s.parent = v.into(),
-                ("priority", true) if v == "must" || v == "low" => s.priority = v.into(),
-                _ => warn.push(format!(
-                    "claude-acct: {conf}: {name}: unknown option '{opt}'"
-                )),
-            }
-        }
-        if !s.reserve.is_empty() && !Ere::new(r"^[0-9]+(\.[0-9]+)?$").is_match(&s.reserve) {
-            warn.push(format!(
-                "claude-acct: {conf}: {name}: reserve is not a number"
-            ));
-            s.reserve.clear();
-        }
-        if !s.rpd.is_empty() && !Ere::new("^[1-9][0-9]*$").is_match(&s.rpd) {
-            warn.push(format!(
-                "claude-acct: {conf}: {name}: rpd is not a whole number over 0"
-            ));
-            s.rpd.clear();
-        }
-        if !s.rpd.is_empty() && !kind.starts_with("litellm-") {
-            warn.push(format!(
-                "claude-acct: {conf}: {name}: rpd caps a gateway route, so a {kind} source has none"
-            ));
-            s.rpd.clear();
-        }
-        if !s.run_usd.is_empty()
-            && (!is_num(&s.run_usd) || Ere::new(r"^0*\.?0*$").is_match(&s.run_usd))
-        {
-            warn.push(format!(
-                "claude-acct: {conf}: {name}: run_usd is not a number over 0"
-            ));
-            s.run_usd.clear();
-        }
+        let prefix = format!("source.{name}.");
+        let over = (c.overrides.split_whitespace()).filter_map(|o| o.strip_prefix(prefix.as_str()));
+        let mut say = |m: &str| warn.push(format!("claude-acct: {conf}: {name}: {m}"));
+        let (rpm, run_rpm) = options(&mut s, f.chain(over), &mut say);
+        checked(&mut s, &mut say);
         if alerts.contains(",all,") || alerts.contains(&format!(",{name},")) {
             s.alert = "on".into();
         }
@@ -193,6 +146,55 @@ pub fn parse(text: &str, c: &Conf) -> (Vec<Source>, Vec<String>) {
         rows.push(s);
     }
     (rows, warn)
+}
+
+/// Row `s`'s options (the line's, then the live overrides) laid on it, each unknown one said;
+/// its `(rpm, run_rpm)` for cap_of.
+fn options<'a>(
+    s: &mut Source,
+    opts: impl Iterator<Item = &'a str>,
+    say: &mut impl FnMut(&str),
+) -> (String, String) {
+    let (mut rpm, mut run_rpm) = (String::new(), String::new());
+    for opt in opts {
+        let Some((k, v)) = opt.split_once('=') else {
+            say(&format!("unknown option '{opt}'"));
+            continue;
+        };
+        match k {
+            "host" => {}
+            "reserve" => s.reserve = v.into(),
+            "rpm" => rpm = v.into(),
+            "run_rpm" => run_rpm = v.into(),
+            "run_usd" => s.run_usd = v.into(),
+            "rpd" => s.rpd = v.into(),
+            "parent" => s.parent = v.into(),
+            "priority" if v == "must" || v == "low" => s.priority = v.into(),
+            _ => say(&format!("unknown option '{opt}'")),
+        }
+    }
+    (rpm, run_rpm)
+}
+
+/// Each of row `s`'s numbers that is not one cleared and said: reserve, rpd (a gateway route's
+/// alone) and run_usd.
+fn checked(s: &mut Source, say: &mut impl FnMut(&str)) {
+    let gateway = s.kind.starts_with("litellm-");
+    let kind = s.kind.clone();
+    let mut check = |field: &mut String, ok: bool, why: &str| {
+        if !field.is_empty() && !ok {
+            say(why);
+            field.clear();
+        }
+    };
+    let ok = Ere::new(r"^[0-9]+(\.[0-9]+)?$").is_match(&s.reserve);
+    check(&mut s.reserve, ok, "reserve is not a number");
+    let ok = Ere::new("^[1-9][0-9]*$").is_match(&s.rpd);
+    check(&mut s.rpd, ok, "rpd is not a whole number over 0");
+    let why = format!("rpd caps a gateway route, so a {kind} source has none");
+    check(&mut s.rpd, gateway, &why);
+    let ok = is_num(&s.run_usd) && !Ere::new(r"^0*\.?0*$").is_match(&s.run_usd);
+    check(&mut s.run_usd, ok, "run_usd is not a number over 0");
 }
 
 /// Whether `check pace` can tell a source over pace: source.ALERT read (Err naming why when it is

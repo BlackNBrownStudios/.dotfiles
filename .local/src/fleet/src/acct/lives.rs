@@ -165,17 +165,13 @@ pub fn source_counts(harnesses: Option<&Value>, running: &[String], pending: &[S
 /// The harness of each running queue item (`agent-queue list --json --state running`), claude
 /// when an item names none; none when the queue cannot be read.
 pub fn running_agents() -> Vec<String> {
-    let out = crate::output(
+    let Some(text) = super::accounts::stdout_of(
         Command::new("agent-queue")
             .args(["list", "--json", "--state", "running"])
-            .stdin(Stdio::null())
             .stderr(Stdio::null()),
-    );
-    let Ok(out) = out else { return Vec::new() };
-    if !out.status.success() {
+    ) else {
         return Vec::new();
-    }
-    let text = String::from_utf8_lossy(&out.stdout);
+    };
     let mut items = Vec::new();
     for doc in json::stream(&text) {
         let Ok((v, _)) = doc else { return Vec::new() };
