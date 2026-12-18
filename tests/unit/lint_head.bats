@@ -47,7 +47,7 @@ hits() { printf '%s\n' "$1" | awk -f "$AWK"; }
     "find d -name x -print -quit" "a || head -1 f" "head -n 5 f | cut -f4" "echo 'grep x | head -1'" \
     "adb shell \"dumpsys x | grep y | head -1\"" "# grep x f | head -1" \
     "grep -q x <<<\"\$v\"" "grep -qE x <<<\"\$(cmd)\"" "cmd | grep -v x" "cmd | grep -m1 x" \
-    "a || grep -q x f" "echo 'cmd | grep -q x'" "cmd | grep -c -e q"; do
+    "a || grep -q x f" "echo 'cmd | grep -q x'" "cmd | grep -c -e q" "ps | grep -- -quiet" "ps | grep -F -- -q"; do
     run hits "$ok"
     assert_success
     assert_output ''
@@ -79,7 +79,8 @@ hits() { printf '%s\n' "$1" | awk -f "$AWK"; }
 @test "a pipe into grep -q, -qE, -Eq, --quiet or --silent is flagged, at its line" {
   local g
   for g in "grep -q x" "grep -qE x" "grep -Eq x" "grep -qF -- \"\$1\"" "grep -E x -q" "grep -m1 -q x" \
-    "grep --quiet x" "grep --silent x" "grep -i --quiet x"; do
+    "grep --quiet x" "grep --silent x" "grep -i --quiet x" "egrep -q x" "fgrep -q x" "zgrep -q x" \
+    "/usr/bin/grep -q x"; do
     run hits $'x=1\n'"if cmd | $g; then y; fi"
     assert_output "2:if cmd | $g; then y; fi"
   done

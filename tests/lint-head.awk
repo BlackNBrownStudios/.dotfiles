@@ -14,11 +14,11 @@
 # misreads blinds it for a few lines, never the rest of the file. With -v SPANS=1 it prints each
 # join that hit the bound instead, which is how to find a misread.
 # HEAD: a pipe into head. GREPQ: a pipe into grep with a -q option in a short cluster (-q, -qE, -Eq)
-# or --quiet or --silent, anywhere in its arguments up to the next pipe, `;`, `&` or paren.
+# or --quiet or --silent (also egrep, fgrep, zgrep or a path), anywhere in its arguments up to the next pipe, `;`, `&` or paren.
 BEGIN {
   JOIN_MAX = 400
   HEAD = "[^|]\\|[[:space:]]*head([^[:alnum:]_-]|$)"
-  GREPQ = "[^|]\\|[[:space:]]*grep[[:space:]]+([^|;&()]*[[:space:]])?(-[A-Za-z]*q[A-Za-z]*|--quiet|--silent)([^[:alnum:]_-]|$)"
+  GREPQ = "[^|]\\|[[:space:]]*([^[:space:]|;&()]*/)?[efz]?grep[[:space:]]+([^|;&()]*[[:space:]])?(-[A-Za-z]*q[A-Za-z]*|--quiet|--silent)([^[:alnum:]_-]|$)"
 }
 
 function pop() { ST = substr(ST, 1, length(ST) - 1) }
@@ -51,11 +51,13 @@ function scan(s,    i, c, t, n, out) {
 # `;&`) is alternation, not a pipe, so it is blanked before the match. ARM is that grammar, single
 # words joined by `|`, so a command (`grep in f | head -1)`, a subshell closing on its last line)
 # never reads as one.
-function flush(    arm) {
+function flush(    arm, nq) {
   arm = "[^[:space:]();|]+([[:space:]]*\\|[[:space:]]*[^[:space:]();|]+)*[[:space:]]*\\)"
   sub("^[[:space:]]*" arm, " ", code)
   gsub("(^|[[:space:];])(case[[:space:]]+[^[:space:]]+[[:space:]]+in|;;&?|;&)[[:space:]]+" arm, " ", code)
-  if ((code ~ HEAD || code ~ GREPQ) && !SPANS)
+  # the word after `--` is a pattern, even one that reads as -q
+  nq = code; gsub(/[[:space:]]--[[:space:]]+[^[:space:]|;&()]+/, " ", nq)
+  if ((code ~ HEAD || nq ~ GREPQ) && !SPANS)
     print start ":" buf
   buf = ""; code = ""; ST = ""
 }
