@@ -89,3 +89,32 @@ checkouts() {
   run checkouts "$BATS_TEST_TMPDIR/wf.yml"
   assert_output orphan
 }
+
+# jobpod_checkouts FILE -> "capped JOB" or "uncapped JOB" for each actions/checkout step in a job whose
+# runs-on is &job-pod or *job-pod, capped when the step has its own timeout-minutes (8 spaces, never the job's).
+jobpod_checkouts() {
+  awk '
+    function end_step() { if (co) print (to ? "capped " : "uncapped ") job; co = 0; to = 0 }
+    /^  [A-Za-z0-9_-]+:/ { end_step(); job = $1; sub(/:$/, "", job); pod = 0; next }
+    /^    runs-on: [&*]job-pod( |$)/ { pod = 1 }
+    /^      - / { end_step() }
+    pod && /^( {6}- | {8})uses: actions\/checkout@/ { co = 1 }
+    pod && /^ {8}timeout-minutes: [0-9]+$/ { to = 1 }
+    END { end_step() }
+  ' "$1"
+}
+
+@test "every checkout on a job-pod job in tests.yml has its own step guard (ar-10235)" {
+  # queue-bin's checkout printed nothing for 10 minutes until the job cap cancelled it (run 49605918967):
+  # a step guard fails it at the checkout step in 2 minutes instead.
+  run jobpod_checkouts "$WF/tests.yml"
+  assert_success
+  refute_output --partial uncapped
+  ((${#lines[@]} >= 7)) || fail "found ${#lines[@]} job-pod checkouts, expected fast's pair and queue-bin, queue-bin-base, notes-bin, notes and lint"
+}
+
+@test "jobpod_checkouts flags an uncapped checkout on a job-pod job and skips other runners" {
+  printf '  a:\n    runs-on: *job-pod\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@v4\n      - run: echo\n        timeout-minutes: 1\n  b:\n    runs-on: *pool\n    steps:\n      - uses: actions/checkout@v4\n  c:\n    runs-on: *job-pod\n    steps:\n      - uses: actions/checkout@v4\n        timeout-minutes: 2\n' > "$BATS_TEST_TMPDIR/wf.yml"
+  run jobpod_checkouts "$BATS_TEST_TMPDIR/wf.yml"
+  assert_output $'uncapped a\ncapped c'
+}
