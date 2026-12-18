@@ -24,10 +24,11 @@ pub const OPS: [(&str, &[&str]); 5] = [
 ];
 
 pub(super) fn stdin() -> String {
-    let mut s = String::new();
-    // An unreadable stdin reads as empty, as `jq -R` over a closed one did.
-    let _ = std::io::stdin().read_to_string(&mut s);
-    s
+    let mut b = Vec::new();
+    // An unreadable stdin reads as empty, as `jq -R` over a closed one did; a stray non-UTF-8 byte reads as
+    // a replacement character, which no word match takes for a letter, as grep read it.
+    let _ = std::io::stdin().read_to_end(&mut b);
+    String::from_utf8_lossy(&b).into_owned()
 }
 
 /// A comma or space list as its words, each once, joined by single spaces (word_list).
