@@ -165,6 +165,21 @@ load 'common'
   [ ! -e "$CACHE/blind_row" ]
 }
 
+@test "prs_store_fill: a prs-files exit other than 1 is named as the build's fault, not as an unreadable PR store (P97 review)" {
+  CACHE="$SANDBOX/PassCache"; mkdir -p "$CACHE"
+  repo_prs() { echo '[]'; }
+  sess_store() { return 64; }
+  prs_store_fill O/R "$CACHE/k" "$SANDBOX"
+  grep -qx 'fleet-sessions store prs-files exit 64 (O/R): rebuild the fleet crate' "$CACHE/unreadable"
+  [ -e "$CACHE/k.failed" ]
+  # negative control: exit 1, a list that is not the store's, is the store's fault
+  : > "$CACHE/unreadable"; rm "$CACHE/k.failed"
+  sess_store() { return 1; }
+  prs_store_fill O/R "$CACHE/k" "$SANDBOX"
+  grep -qx 'PR store (O/R)' "$CACHE/unreadable"
+  [ -e "$CACHE/k.failed" ]
+}
+
 @test "prs_prefetch: one prs all read a pass fills every repo's file, repo_prs takes it without a call, a repo it lacks reads its own (ar-7952)" {
   CACHE="$SANDBOX/PassCache"; mkdir -p "$CACHE"
   printf '{"O/R":[{"number":11,"state":"OPEN","ci":"PASS"}],"git.example.test/o/x":[]}\n' > "$LEDGER_DIR/prs_by_repo.json"

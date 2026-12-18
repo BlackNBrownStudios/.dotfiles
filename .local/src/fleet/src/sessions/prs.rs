@@ -1,7 +1,8 @@
 //! The PR-queue reads over the files a pass writes beside its PR cache (`<key>.trains`,
-//! `<key>.queued`, `<key>.slot`): the landing train a PR rides, whether it waits for the landing
-//! slot, and where it stands. The bash fills the files (`prs_for_fill`); these only read them, so
-//! a missing file is "the store could not say".
+//! `<key>.queued`, `<key>.slot`, `<key>.mq`, `<key>.items`, `<key>.refused`): the landing train a
+//! PR rides, whether it waits for the landing slot or GitHub's merge queue, where it stands, the
+//! item it is seated by, and the slot holder that refused it. `prs_store::fill` writes the files;
+//! these only read them, so a missing file is "the store could not say".
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -33,7 +34,7 @@ pub fn train_of(key: &str, dir: &str, pr: &str, oid: &str) -> Option<String> {
     None
 }
 
-fn is_ancestor(dir: &str, oid: &str, head: &str) -> bool {
+pub(super) fn is_ancestor(dir: &str, oid: &str, head: &str) -> bool {
     crate::status(
         Command::new("git")
             .arg("-C")
@@ -46,20 +47,25 @@ fn is_ancestor(dir: &str, oid: &str, head: &str) -> bool {
     .is_ok_and(|s| s.success())
 }
 
+/// `pr` is a line of `<key>.<ext>`.
+fn listed(key: &str, ext: &str, pr: &str) -> bool {
+    lines_of(key, ext).is_some_and(|l| l.iter().any(|n| n == pr))
+}
+
 /// PR `pr` carries the queue label in the PR store.
 pub fn queued_in(key: &str, pr: &str) -> bool {
-    lines_of(key, "queued").is_some_and(|l| l.iter().any(|n| n == pr))
+    listed(key, "queued", pr)
 }
 
 /// How many open PRs carry the queue label; None when the store could not say.
-pub fn queue_depth(key: &str) -> Option<usize> {
+fn queue_depth(key: &str) -> Option<usize> {
     lines_of(key, "queued").map(|l| l.iter().filter(|n| !n.is_empty()).count())
 }
 
 /// Where PR `pr` stands for the landing slot: it holds it, or its place in the queue's order
 /// (approximate: gate-line.py seats by claim time, which the store lacks), or it waits its turn.
 pub fn queue_place(key: &str, pr: &str) -> String {
-    if lines_of(key, "slot").is_some_and(|l| l.iter().any(|n| n == pr)) {
+    if listed(key, "slot", pr) {
         return "holds the landing slot".to_string();
     }
     if let Some(queued) = lines_of(key, "queued") {
@@ -69,6 +75,48 @@ pub fn queue_place(key: &str, pr: &str) -> String {
         }
     }
     "waiting its landing turn".to_string()
+}
+
+/// `<depth>\t<slot>` of the landing line: how many open PRs carry the queue label, and the slot
+/// holders comma-joined (every line of `<key>.slot`, as `paste -sd,`); each "-" when the store
+/// cannot say.
+pub fn landing(key: &str) -> String {
+    let d = queue_depth(key).map_or("-".to_string(), |n| n.to_string());
+    let s = lines_of(key, "slot")
+        .map(|l| l.join(","))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "-".to_string());
+    format!("{d}\t{s}")
+}
+
+/// PR `pr` sat in GitHub's merge queue at the store's last sync.
+pub fn merge_queued(key: &str, pr: &str) -> bool {
+    listed(key, "mq", pr)
+}
+
+/// The second fields of the `<key>.<ext>` lines whose first field is `pr`, in file order.
+fn seconds(key: &str, ext: &str, pr: &str) -> Vec<String> {
+    let lines = lines_of(key, ext).unwrap_or_default();
+    let of = |l: &String| {
+        let mut f = l.split('\t');
+        (f.next() == Some(pr)).then(|| f.next().unwrap_or_default().to_string())
+    };
+    lines.iter().filter_map(of).collect()
+}
+
+/// The second field of the first `<key>.items` line for PR `pr` (the slug of its first `Item:`
+/// line), "-" for none or a PR of "-".
+pub fn pr_item(key: &str, pr: &str) -> String {
+    let first = (pr != "-").then(|| seconds(key, "items", pr).into_iter().next());
+    first
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "-".into())
+}
+
+/// The slot holder the last `<key>.refused` line for PR `pr` names, None for none.
+pub fn refused_wait(key: &str, pr: &str) -> Option<String> {
+    seconds(key, "refused", pr).pop().filter(|h| !h.is_empty())
 }
 
 /// `text` with the characters an extended regex reads as syntax escaped.
@@ -165,6 +213,34 @@ mod tests {
             None,
             "a number is a word, not a prefix"
         );
+    }
+
+    #[test]
+    fn the_landing_line_items_merge_queue_and_refusals_read_their_files() {
+        let s = Scratch::new("prs-reads");
+        let k = key(&s);
+        assert_eq!(landing(&k), "-\t-", "no store, no counts");
+        assert_eq!(pr_item(&k, "7"), "-");
+        assert!(!merge_queued(&k, "7"));
+        assert_eq!(refused_wait(&k, "7"), None);
+        write(&s.0.join("repo_origin.queued"), "5\n9\n");
+        write(&s.0.join("repo_origin.slot"), "3\n4\n");
+        write(&s.0.join("repo_origin.mq"), "9\n");
+        write(&s.0.join("repo_origin.items"), "9\tar-1\n7\t\n9\tar-2\n");
+        write(&s.0.join("repo_origin.refused"), "9\t3\n9\t4\n7\t\n");
+        assert_eq!(landing(&k), "2\t3,4");
+        write(&s.0.join("repo_origin.slot"), "");
+        assert_eq!(landing(&k), "2\t-", "an empty slot file is no holder");
+        assert!(merge_queued(&k, "9") && !merge_queued(&k, "90"));
+        assert_eq!(pr_item(&k, "9"), "ar-1", "the first line wins");
+        assert_eq!(pr_item(&k, "7"), "-", "an empty slug is none");
+        assert_eq!(pr_item(&k, "-"), "-");
+        assert_eq!(
+            refused_wait(&k, "9").as_deref(),
+            Some("4"),
+            "the last line wins"
+        );
+        assert_eq!(refused_wait(&k, "7"), None);
     }
 
     #[test]

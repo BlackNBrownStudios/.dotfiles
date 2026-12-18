@@ -1,6 +1,7 @@
 //! fleet-sessions' leaves: the bucket a row reads from its facts (bucket), the agent browsers a tick closes, the git facts a pass caches per
-//! checkout (slug, forge remote, default base, fetch), the PR-queue reads over the files a pass
-//! writes beside its PR cache, the shepherd ledger and session labels (mark, escalate, label), and
+//! checkout (slug, forge remote, default base, fetch), a repo's PR-store list and
+//! the PR-queue reads over the files it writes beside the PR cache (prs_store, prs), whose a PR is
+//! and the validate verdict on its head (proof), the shepherd ledger and session labels (mark, escalate, label), and
 //! the fact reads that call nothing back (the pending asks, heavy, restored and parked panes, the
 //! stores' roots), the views over the state document (explain, close, the list, a worker's copy),
 //! the wait reads over a session's processes (waits) and its transcript's background tasks (tasks),
@@ -15,7 +16,9 @@ pub mod facts;
 pub mod git;
 pub mod handoffs;
 pub mod ledger;
+pub mod proof;
 pub mod prs;
+pub mod prs_store;
 pub mod tasks;
 pub mod views;
 pub mod waits;

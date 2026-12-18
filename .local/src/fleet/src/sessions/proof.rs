@@ -1,0 +1,476 @@
+//! Whose a PR is and what holds it: a plan's `## Phases` naming it, the session that opened or
+//! pushed it (`pr_made_here`), and the second agent's validate verdict on its head (`validate_hold`,
+//! `validate_failed_here`), read as agent-land's validate_gate reads them.
+
+use super::git::{self, Base};
+use super::prs::{is_ancestor, re_quote};
+use super::prs_store::{each, field, values};
+use crate::ere::Ere;
+use crate::json::{self, Value};
+use agent_core::forge::remote;
+use std::io::{BufRead, BufReader};
+
+/// The lines of each `## Phases` section, its closing `## ` heading included (sed's
+/// `/^## Phases/,/^## /p`).
+fn phases_lines(text: &str) -> Vec<&str> {
+    let (mut out, mut inside) = (Vec::new(), false);
+    for line in text.lines() {
+        if inside {
+            out.push(line);
+            inside = !line.starts_with("## ");
+        } else if line.starts_with("## Phases") {
+            out.push(line);
+            inside = true;
+        }
+    }
+    out
+}
+
+/// The `## Phases` lines of the plan file, none for `-` or a file it cannot read.
+fn plan_phases(plan: &str) -> Vec<String> {
+    if plan == "-" {
+        return Vec::new();
+    }
+    let Ok(b) = std::fs::read(plan) else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&b);
+    phases_lines(&text)
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+}
+
+/// The regex of `#n` named bare (not `<repo>#n`).
+fn bare_ref(n: &str) -> Ere {
+    Ere::new(&format!("(^|[^A-Za-z0-9_./-])#{}([^0-9]|$)", re_quote(n)))
+}
+
+/// The plan's `## Phases` section names `#n` bare; `-` is no plan.
+pub fn phases_name(plan: &str, n: &str) -> bool {
+    let re = bare_ref(n);
+    plan_phases(plan).iter().any(|l| re.is_match(l))
+}
+
+/// The PRs of `list` (`#7,#9`, or `-`) that any of `plans` names in its Phases, else `-`. Several
+/// plan files are one plan under other names (a copy, a pointer's canonical).
+pub fn landed_named(list: &str, plans: &[String]) -> String {
+    let phases: Vec<String> = plans.iter().flat_map(|p| plan_phases(p)).collect();
+    let named: Vec<&str> = list
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|n| !n.is_empty())
+        .filter(|n| {
+            let re = bare_ref(n.strip_prefix('#').unwrap_or(n));
+            phases.iter().any(|l| re.is_match(l))
+        })
+        .collect();
+    if named.is_empty() {
+        "-".into()
+    } else {
+        named.join(",")
+    }
+}
+
+/// `owner/repo` of `dir`'s origin, empty for no dir or no origin (origin-repo.sh's origin_repo).
+fn origin_repo(dir: &str) -> String {
+    if dir.is_empty() {
+        return String::new();
+    }
+    match remote::git(dir, &["remote", "get-url", "origin"]) {
+        Some(url) if !url.is_empty() => remote::url_repo(&url),
+        _ => String::new(),
+    }
+}
+
+/// What a session says of PR `n` of the checkout `dir`: its PR branch, its `session_prs` JSON,
+/// its transcript, its plan (`-` for none), and the plans of the other windows in its worktree,
+/// one a line.
+pub struct Claim<'a> {
+    pub dir: &'a str,
+    pub n: &'a str,
+    pub branch: &'a str,
+    pub prs: &'a str,
+    pub transcript: &'a str,
+    pub plan: &'a str,
+    pub others: &'a str,
+}
+
+/// The session opened or merged `n` of `repo`, by its `session_prs` (a Forgejo repo's host
+/// dropped, since a clone's origin names only owner/repo). Any item jq could not read is a no.
+fn opened_here(prs: &str, repo: &str, n: &str) -> bool {
+    let (Some(list), Some(n)) = (json::parse(prs), json::parse(n)) else {
+        return false;
+    };
+    let Ok(items) = each(&list) else {
+        return false;
+    };
+    let repo = repo.to_ascii_lowercase();
+    for pr in items {
+        let Some(r) = field(pr, "repo").ok().and_then(Value::as_str) else {
+            return false;
+        };
+        let r = r.to_ascii_lowercase();
+        let parts: Vec<&str> = r.split('/').collect();
+        if parts[parts.len().saturating_sub(2)..].join("/") == repo && pr.at("number") == &n {
+            return true;
+        }
+    }
+    false
+}
+
+/// The transcript holds the PR's URL, or pushed `branch` (the command, or git's `-> <branch>`
+/// line for a bare `git push`). Read a line at a time to the first hit: a transcript runs to tens
+/// of MB.
+fn transcript_holds(c: &Claim, repo: &str) -> bool {
+    let url = (!repo.is_empty()).then(|| {
+        let pat = format!(
+            "github\\.com/{}/pull/{}([^0-9]|$)",
+            re_quote(repo),
+            re_quote(c.n)
+        );
+        Ere::icase(&pat)
+    });
+    let push = (c.branch != "-").then(|| {
+        let pat = format!(
+            "(git push[^\"]*( |:|refs/heads/)| -> ){}([^A-Za-z0-9._/-]|$)",
+            re_quote(c.branch)
+        );
+        Ere::new(&pat)
+    });
+    if url.is_none() && push.is_none() {
+        return false;
+    }
+    let Ok(f) = std::fs::File::open(c.transcript) else {
+        return false;
+    };
+    let hit = |re: &Option<Ere>, l: &str| re.as_ref().is_some_and(|r| r.is_match(l));
+    BufReader::new(f)
+        .split(b'\n')
+        .map_while(Result::ok)
+        .any(|b| {
+            let l = String::from_utf8_lossy(&b);
+            let l = l.strip_suffix('\r').unwrap_or(&l);
+            hit(&url, l) || hit(&push, l)
+        })
+}
+
+/// This session made the PR: its plan's Phases name it, it opened or merged it, or, when no other
+/// window's plan names it, its transcript holds the PR's URL or its push. A PR belongs to the
+/// plan it served: worktrees and branch names are shared and recycled, and a session that reads
+/// another window's PR holds it in its transcript (ar-492).
+pub fn pr_made_here(c: &Claim) -> bool {
+    let repo = origin_repo(c.dir);
+    if phases_name(c.plan, c.n) || opened_here(c.prs, &repo, c.n) {
+        return true;
+    }
+    // The same plan under another account's plans dir is this plan, not another window's.
+    let base = |p: &str| p.rsplit('/').next().unwrap_or_default().to_string();
+    let mine = base(c.plan);
+    let other = c
+        .others
+        .lines()
+        .any(|o| !o.is_empty() && base(o) != mine && phases_name(o, c.n));
+    !other && transcript_holds(c, &repo)
+}
+
+/// The record's slug is one of `set` (`,a,b,`); Err where jq's test errors (a slug it cannot add
+/// to a string, a record that is not an object).
+fn in_set(rec: &Value, set: &str) -> Result<bool, ()> {
+    match field(rec, "slug").map_err(|_| ())? {
+        Value::Str(x) => Ok(set.contains(&format!(",{x},"))),
+        Value::Null => Ok(set.contains(",,")),
+        _ => Err(()),
+    }
+}
+
+/// The record is tagged `validate` (`tags` a list or one string of words).
+fn validate_tagged(rec: &Value) -> Result<bool, ()> {
+    let tags = match rec.or("tags", &Value::Str(String::new())) {
+        Value::Arr(a) => {
+            let words: Result<Vec<String>, ()> = a
+                .iter()
+                .map(|t| match t {
+                    Value::Arr(_) | Value::Obj(_) => Err(()),
+                    t => Ok(json::join_cell(t)),
+                })
+                .collect();
+            words?.join(" ")
+        }
+        t => t.text(),
+    };
+    Ok(tags.split_whitespace().any(|w| w == "validate"))
+}
+
+/// One of the items `slugs` (a comma list, `-` for none) is a validate item that records a fail
+/// verdict, in the queue lines `q`. Its verdict_head is not compared: a push after the fail is a
+/// new head, reviewed by a new validate item.
+pub fn validate_failed_here(q: &str, slugs: &str) -> bool {
+    if slugs == "-" {
+        return false;
+    }
+    let set = format!(",{slugs},");
+    for r in json::stream(q) {
+        let Ok((rec, _)) = r else {
+            return false;
+        };
+        let hit = in_set(&rec, &set).and_then(|yes| {
+            Ok(yes && validate_tagged(&rec)? && rec.at("verdict").as_str() == Some("fail"))
+        });
+        match hit {
+            Ok(true) => return true,
+            Ok(false) => {}
+            Err(()) => return false,
+        }
+    }
+    false
+}
+
+/// A PR head and the clone that holds it (`-` for none), and how to find that clone's base.
+pub struct Head<'a> {
+    pub oid: &'a str,
+    pub clone: &'a str,
+    pub base: &'a Base<'a>,
+}
+
+/// The validate item of the first of `slugs` with one, and that item's record.
+fn validate_of<'a>(all: &'a [Value], set: &str) -> Option<(&'a Value, &'a Value)> {
+    let empty = Value::Str(String::new());
+    let mut v = None;
+    for rec in all {
+        if in_set(rec, set).ok()? {
+            // `.validate // "" | select(. != "")`
+            let x = rec.at("validate");
+            if x.truthy() && x != &empty {
+                v = Some(x);
+                break;
+            }
+        }
+    }
+    let v = v?;
+    for rec in all {
+        if field(rec, "slug").ok()? == v {
+            return Some((v, rec));
+        }
+    }
+    None
+}
+
+/// What agent-land's validate_gate would say of this head: `failed <slug>` when the item's
+/// validate item (its `validate:`) records a fail verdict that covers it, `<slug>, a second agent's
+/// review` while that item is live on it and has not landed it (a pass included), else None.
+/// The live states follow validate_gate's; change them together.
+pub fn validate_hold(q: &str, slugs: &str, h: &Head) -> Option<String> {
+    if [slugs, h.oid].iter().any(|s| s.is_empty() || *s == "-") {
+        return None;
+    }
+    let all = values(q).ok()?;
+    let (v, rec) = validate_of(&all, &format!(",{slugs},"))?;
+    let dash = Value::Str("-".into());
+    let v = json::tsv_cell(v).ok()?;
+    let vd = json::tsv_cell(rec.or("verdict", &dash)).ok()?;
+    let vh = json::tsv_cell(rec.or("verdict_head", &dash)).ok()?;
+    let st = json::tsv_cell(rec.at("state")).ok()?;
+    if vd == "fail" && head_covers(h, &vh) && merges_clean(h, &vh) {
+        return Some(format!("failed {v}"));
+    }
+    let live = ["queued", "running", "review"].contains(&st.as_str());
+    let sha = v.rsplit('-').next().unwrap_or_default();
+    (live && vd != "fail" && head_covers(h, sha)).then(|| format!("{v}, a second agent's review"))
+}
+
+/// The head's clone, None for none.
+fn clone_of<'a>(h: &Head<'a>) -> Option<&'a str> {
+    Some(h.clone).filter(|c| !c.is_empty() && *c != "-")
+}
+
+/// The `rev-list` exclusions of what the head adds to `sha` outside the base: `^sha`, `^<base>`.
+fn outside(clone: &str, h: &Head, sha: &str) -> [String; 2] {
+    let base = git::default_base(clone, h.base);
+    [format!("^{sha}"), format!("^{base}")]
+}
+
+/// The head is `sha`, or adds to it nothing but merges of the base (agent-land's covers: its
+/// catch_up merges the base in before validate_gate reads the verdict). A clone that lacks either
+/// commit, or no clone, covers only the head itself.
+fn head_covers(h: &Head, sha: &str) -> bool {
+    if sha.is_empty() || sha == "-" {
+        return false;
+    }
+    if h.oid.starts_with(sha) {
+        return true;
+    }
+    let Some(clone) = clone_of(h).filter(|c| is_ancestor(c, sha, h.oid)) else {
+        return false;
+    };
+    let [not_sha, base] = outside(clone, h, sha);
+    let args = ["rev-list", "--count", "--no-merges", h.oid, &not_sha, &base];
+    remote::git(clone, &args).as_deref() == Some("0")
+}
+
+/// Every merge the head adds to `sha` outside the base is git's own merge of its two parents (the
+/// tree `git merge-tree --write-tree` makes): agent-land's clean_merges, across which a fail
+/// verdict holds; a merge that resolved a conflict gets a new validate item.
+fn merges_clean(h: &Head, sha: &str) -> bool {
+    if h.oid.starts_with(sha) {
+        return true;
+    }
+    let Some(clone) = clone_of(h) else {
+        return false;
+    };
+    let [not_sha, base] = outside(clone, h, sha);
+    let args = ["rev-list", "--merges", "--parents", h.oid, &not_sha, &base];
+    let Some(out) = remote::git(clone, &args) else {
+        return false;
+    };
+    out.lines().all(|line| {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        match f[..] {
+            [] => true,
+            [m, p1, p2] => {
+                let made = remote::git(clone, &["merge-tree", "--write-tree", p1, p2]);
+                let tree = remote::git(clone, &["rev-parse", &format!("{m}^{{tree}}")]);
+                made.is_some_and(|t| Some(t.lines().next().unwrap_or_default()) == tree.as_deref())
+            }
+            _ => false,
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::{write, Scratch};
+
+    const PLAN: &str = "# p\n## Goal\n#7 here is not phases\n## Phases\n- [x] P1 #12 landed\n- [ ] other/repo#30\n## Results\n#40 heading line\n#41 after\n";
+
+    #[test]
+    fn a_plan_names_a_pr_bare_in_its_phases_only() {
+        let s = Scratch::new("proof-phases");
+        let p = s.0.join("plan.md");
+        write(&p, PLAN);
+        let p = p.display().to_string();
+        assert!(phases_name(&p, "12"));
+        assert!(!phases_name(&p, "1"), "a prefix of a number");
+        assert!(!phases_name(&p, "7"), "outside the section");
+        assert!(!phases_name(&p, "30"), "repo#30 is another repo's");
+        assert!(!phases_name(&p, "41"));
+        assert!(!phases_name("-", "12") && !phases_name("/nonexistent", "12"));
+        assert_eq!(landed_named("#7,#12", std::slice::from_ref(&p)), "#12");
+        assert_eq!(landed_named("#7", &["-".into(), p]), "-");
+        assert_eq!(landed_named("-", &[]), "-");
+    }
+
+    fn claim<'a>(t: &'a str, plan: &'a str, prs: &'a str, others: &'a str) -> Claim<'a> {
+        Claim {
+            dir: "",
+            n: "12",
+            branch: "feat/x",
+            prs,
+            transcript: t,
+            plan,
+            others,
+        }
+    }
+
+    #[test]
+    fn a_pr_is_made_here_by_the_plan_the_session_prs_or_the_transcript() {
+        let s = Scratch::new("proof-made");
+        let (p, o, t) = (
+            s.0.join("a/plan.md"),
+            s.0.join("other.md"),
+            s.0.join("t.jsonl"),
+        );
+        write(&p, PLAN);
+        write(&o, "## Phases\n- [x] #12\n");
+        write(&t, "{\"cmd\":\"git push -u origin feat/x\"}\n");
+        let (p, o, t) = (
+            p.display().to_string(),
+            o.display().to_string(),
+            t.display().to_string(),
+        );
+        assert!(
+            pr_made_here(&claim("/none", &p, "[]", "")),
+            "the plan names it"
+        );
+        assert!(
+            pr_made_here(&claim(&t, "-", "[]", "")),
+            "the transcript pushed the branch"
+        );
+        assert!(
+            !pr_made_here(&claim(&t, "-", "[]", &o)),
+            "another window's plan names it"
+        );
+        let same = s.0.join("b/plan.md");
+        write(&same, "## Phases\n- [x] #12\n");
+        let same = same.display().to_string();
+        assert!(
+            pr_made_here(&claim(&t, "a/plan.md", "[]", &same)),
+            "the same plan elsewhere"
+        );
+        let mut c = claim(&t, "-", "[]", "");
+        c.branch = "feat/xy";
+        assert!(!pr_made_here(&c), "a longer branch is another branch");
+        c.branch = "-";
+        assert!(!pr_made_here(&c));
+        assert!(!opened_here("[1]", "", "12") && !opened_here("{", "", "12"));
+        assert!(opened_here(
+            r#"[{"repo":"host/O/R","number":12}]"#,
+            "o/r",
+            "12"
+        ));
+        assert!(!opened_here(r#"[{"repo":"o/r","number":13}]"#, "o/r", "12"));
+    }
+
+    #[test]
+    fn a_validate_item_fails_or_holds_the_items_it_reviews() {
+        let q = concat!(
+            r#"{"slug":"ar-1","validate":"validate-ar-1-abc123"}"#,
+            "\n",
+            r#"{"slug":"validate-ar-1-abc123","tags":"x validate","verdict":"fail","verdict_head":"abc123"}"#,
+            "\n",
+        );
+        assert!(validate_failed_here(q, "validate-ar-1-abc123,b"));
+        assert!(!validate_failed_here(q, "ar-1") && !validate_failed_here(q, "-"));
+        assert!(
+            !validate_failed_here("[1]\n", "a"),
+            "a record that is no object"
+        );
+        let tagged = r#"{"slug":"v","tags":["validate",1],"verdict":"fail"}"#;
+        assert!(validate_failed_here(tagged, "v"));
+        assert!(!validate_failed_here(
+            r#"{"slug":"v","tags":[[1]],"verdict":"fail"}"#,
+            "v"
+        ));
+        let base = Base {
+            cache: "",
+            main_cache: "",
+            ttl: 0,
+            merge_proof_lib: "",
+        };
+        let h = |oid| Head {
+            oid,
+            clone: "-",
+            base: &base,
+        };
+        assert_eq!(
+            validate_hold(q, "ar-1", &h("abc123ff")).as_deref(),
+            Some("failed validate-ar-1-abc123")
+        );
+        assert_eq!(
+            validate_hold(q, "ar-1", &h("ffff")),
+            None,
+            "another head, no clone to compare"
+        );
+        let live = q.replace(r#""verdict":"fail","#, r#""state":"running","#);
+        assert_eq!(
+            validate_hold(&live, "ar-1", &h("abc1234")).as_deref(),
+            Some("validate-ar-1-abc123, a second agent's review")
+        );
+        assert_eq!(
+            validate_hold(&format!("{q}{{"), "ar-1", &h("abc123")),
+            None,
+            "unreadable lines"
+        );
+        assert_eq!(validate_hold(q, "-", &h("abc123")), None);
+    }
+}
