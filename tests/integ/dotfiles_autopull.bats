@@ -105,6 +105,7 @@ shift 4
 exec "\$@"
 STUB
   chmod +x "$SANDBOX/bin/systemd-run"
+  : >"$SANDBOX/systemd-run.log"
   echo '0::/user.slice/user-1000.slice/user@1000.service/app.slice/fleet-land-ar-1.service' >"$DOTFILES_AUTOPULL_CGROUP"
   merge pub v2
   run "$PULL" --now "$PUB" --bg
