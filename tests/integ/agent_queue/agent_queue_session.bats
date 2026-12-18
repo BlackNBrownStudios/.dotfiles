@@ -399,16 +399,16 @@ load 'common'
   AGENT_CALLER_FAKE='{"kind":"dispatch","item":"u1","claude":true}' AGENT_QUEUE_ITEM=u1 run "$AQ" add --project game --priority urgent --slug d1 "a session's urgent"
   assert_success
   assert_not_called 'start --item d1'
-  # Held work waits in queued/ on its own hold, row or no row (ar-3628 P3): nothing starts.
+  # Held work from the human waits on its board row with its gate (ar-10197): nothing starts.
   run "$AQ" add --project level --priority urgent --tags at:23:59 --slug n1 "tonight"
-  assert_success
-  assert_output --partial 'queued n1 -> '
+  assert_failure 5
+  assert_output --partial 'held n1 -> level:'
   assert_not_called 'start --item n1'
   "$AQ" add --project level --running --slug par "parent" >/dev/null
   run "$AQ" add --project level --priority urgent --after par --slug a1 "after parent"
-  assert_success
-  assert_output --partial 'queued a1 -> '
-  [ "$(field "$(item queued a1)" after)" = par ] || fail "a1 does not wait on par"
+  assert_failure 5
+  assert_output --partial 'held a1 -> level:'
+  assert_output --regexp '#after/lv-[0-9]+'
   assert_not_called 'start --item a1'
 }
 

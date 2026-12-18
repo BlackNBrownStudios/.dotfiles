@@ -712,10 +712,11 @@ struct Ctx {
 }
 
 /// The add-run flags (addrun::FLAGS) of this add: its values, the caller and the queue's settings.
-/// Dispatch's own adds and a plan's phases may wait in queued/ on a gate; anyone else's held add goes to its
-/// board row (addsteps::Admit queue_holds, ar-10197).
-fn queue_holds(caller: &Caller, phase: &Phase) -> bool {
-    caller.kind == "dispatch" || !phase.plan.is_empty()
+/// Dispatch's own adds, a plan's phases and a validate item (held on its author's item, which has no row
+/// for a board row to wait on) may wait in queued/ on a gate; anyone else's held add goes to its board row
+/// (addsteps::Admit queue_holds, ar-10197).
+fn queue_holds(a: &Args, caller: &Caller, phase: &Phase) -> bool {
+    caller.kind == "dispatch" || !phase.plan.is_empty() || a.from == "auto:validate"
 }
 
 fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> Vec<String> {
@@ -747,7 +748,7 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         ("--land", flag(caller.land())),
         ("--pull", flag(caller.pull())),
         ("--pull-ok", flag(x.pull_ok)),
-        ("--queue-holds", flag(queue_holds(caller, phase))),
+        ("--queue-holds", flag(queue_holds(a, caller, phase))),
         ("--caller-item", caller.item.clone()),
         ("--me", env("AGENT_QUEUE_ITEM").unwrap_or_default()),
         ("--plan", phase.plan.clone()),

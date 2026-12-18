@@ -322,9 +322,9 @@ cmd_return() {
   lock
   f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
   local row; row="$(item_row "$f")"
-  local boarded=$row; [ -n "$row" ] || ! has_board "$(fm_get "$f" project)" || boarded=new
+  local boarded=$row; ! return_files_row "$f" || boarded=new
   [ -z "$AQ_RETURN_GATES" ] || [ -n "$boarded" ] ||
-    die "cannot return $slug behind $AQ_RETURN_GATES: it has no board row to carry a gate, and $(fm_get "$f" project) has no agent board to file one on"
+    die "cannot return $slug behind $AQ_RETURN_GATES: it has no board row to carry a gate, and none is filed for it (its project has no lab sheet, or its filer $(fm_get "$f" from) files it again)"
   # A shaping item (fleet-dispatch route_rows tags it `shaping`) that rewrote its row in place waits on nothing: its
   # return hands dispatch a new row to judge, so it needs no gate (ar-8042: sessions gated it at/ a few minutes out).
   # Its row must read otherwise than when it was added, or the next pass shapes it again, as ar-7205 refuses.
@@ -361,11 +361,11 @@ return_chain() {
   for i in "${!chain[@]}"; do
     rows+=("$(item_row "${files[i]}")") profs+=("$(fm_get "${files[i]}" profile)") lanes+=("$(fm_get "${files[i]}" owner)")
     taken+=("$(item_takes "${files[i]}" | paste -sd' ')") afters+=("$(fm_get "${files[i]}" after)")
-    fresh+=("$([ -n "$drop${rows[i]}" ] || ! has_board "$(fm_get "${files[i]}" project)" || echo 1)")
+    fresh+=("$([ -n "$drop" ] || ! return_files_row "${files[i]}" || echo 1)")
   done
   # An item with a board row, old or new, goes back to it with its brief, so a plain return of it is not held.
   # The cancel guard holds the rest, every item before the first closes: --drop closes the rows undelivered,
-  # and an item with no row and no board to file one on would leave the human's work nowhere.
+  # and an item with no row that none is filed for (return_files_row) would leave the human's work nowhere.
   for i in "${!chain[@]}"; do
     [ -z "$drop" ] && [ -n "${rows[i]}${fresh[i]}" ] || cancel_guard "${files[i]}" "$ask"
   done

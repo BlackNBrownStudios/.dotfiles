@@ -298,12 +298,14 @@ project_of_cwd() { aq_store cwd-project --map "$AQ_MAP" || store_rc $?; }
 # Profile and code are empty when that board has no sheet. The store op project-board is the one reader (fleet src/queue/story.rs).
 aq_project_board() { aq_store project-board --project "$1" --map "$AQ_MAP" || store_rc $?; }
 
-# has_board <project> -> rc 0 when <project>'s rows go on a lab sheet (aq_project_board names a profile), so a
-# row can be filed for it. An item with no row there is filed one when it is returned (return_chain), so its
-# work waits on the board and is not lost (ar-10197); with none it is the cancel guard's (human-work too).
-has_board() {
+# return_files_row <item file> -> rc 0 when a return of the item files it a new row (return_chain), so its work
+# waits on the board and is not lost (ar-10197): it has none, no machine filer (from: auto:*) files it again when
+# due, and its project's rows go on a lab sheet (aq_project_board names a profile). Otherwise a return of it with
+# no row is the cancel guard's (human-work reads the same test).
+return_files_row() {
   local b
-  b="$(aq_project_board "$1")" || return 1
+  [ -z "$(item_row "$1")" ] && [[ "$(fm_get "$1" from)" != auto:* ]] || return 1
+  b="$(aq_project_board "$(fm_get "$1" project)")" || return 1
   b=${b#*$'\t'}
   [ -n "${b%%$'\t'*}" ]
 }
