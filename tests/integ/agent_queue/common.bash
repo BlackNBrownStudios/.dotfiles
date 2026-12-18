@@ -84,9 +84,9 @@ plan_fixture() {
 - [ ] 2. Second thing: details
   - [ ] a step inside phase 2
 - [-] 3. Deferred thing
-- [ ] 4. Fourth thing. More words
+- [ ] 4. Fourth thing. More words (after 2; needs the second thing)
 - [ ] 5. Fifth thing (with 4): shares the branch of 4
-- [ ] 6. Sixth thing
+- [ ] 6. Sixth thing (after 4; needs the fourth thing)
 
 ## Verification
 
@@ -95,8 +95,8 @@ EOF
 }
 
 # ar-2922: an add --plan that stopped part way (a lock it timed out on) left the first items of a chain.
-chain_plan() {  # <name>: a four-phase plan, each phase after the one before
-  printf '# %s\n\n## Phases\n\n- [ ] 1. one\n- [ ] 2. two\n- [ ] 3. three\n- [ ] 4. four\n' "$1" > "$SANDBOX/$1.md"
+chain_plan() {  # <name>: a four-phase plan, each phase after the one before by its marker
+  printf '# %s\n\n## Phases\n\n- [ ] 1. one\n- [ ] 2. two (after 1; needs one)\n- [ ] 3. three (after 2; needs two)\n- [ ] 4. four (after 3; needs three)\n' "$1" > "$SANDBOX/$1.md"
 }
 
 # A test that leaves a writer or reader waiting on a held lock: a failed assert must not leave it behind.

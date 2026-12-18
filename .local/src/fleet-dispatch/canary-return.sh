@@ -37,7 +37,7 @@ route_held_why() {
 # its source has room, the room canary_top_up asks before it queues. Held, it kept a DISPATCH_CANARY_KEEP slot
 # and the queued age p90 with it: three agy-claude canaries sat 14-19.5h while agy-3p ran 4-10 points over
 # its weekly pace (2026-11-29, watch queue-age, ar-4554). A Claude baseline canary is pinned to no source: the
-# pace target and the share cap hold it, as any item. Room unreadable, nothing goes back.
+# pace target holds it, as any item. Room unreadable, nothing goes back.
 canary_return() {
   local cut="$1" it slug h m src why err ACCT_ROWS=''
   while IFS= read -r it; do

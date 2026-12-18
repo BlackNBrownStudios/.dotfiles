@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# claude-acct lib/usage.sh: Reading every usage source (Claude rate limits, Codex, agy, the gateway routes and budgets) into usage_json and ranking the accounts (scores, best).
+# claude-acct lib/usage.sh: Reading every usage source (Claude rate limits, Codex, agy, the gateway routes and budgets) into usage_json and ranking the accounts (scores, best). What a Claude, Codex or LiteLLM source answered is read in Rust (store ratelimit-usage, read-codex, budget-usage; src/acct/read.rs); this file fetches, caches and folds it until its port (hamster plan P120).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # usage_probe -> fetch's 1-token call, whose answer's headers carry the plan's windows. Its model is
@@ -137,7 +137,7 @@ fetch() {
             -H "anthropic-version: 2023-06-01" -H "anthropic-beta: oauth-2025-04-20" \
             -H "User-Agent: claude-cli/${ver:-2} (external, cli)" -H "x-app: cli" \
             -H "content-type: application/json" -d "$probe" 2>/dev/null)
-    if ratelimit_usage <<<"$hdrs" > "$tmp"; then
+    if acct_store ratelimit-usage <<<"$hdrs" > "$tmp"; then
         mv "$tmp" "$cache"
         cat "$cache"
         return 0
@@ -146,108 +146,6 @@ fetch() {
     # say why, so a refused probe (no headers) and a dead network do not read alike
     printf "claude-acct: %s usage read failed: %s\n" "$name" "$(head -n 1 <<<"$hdrs" | tr -d "\r" | grep . || echo "no answer")" >&2
     return 1
-}
-
-# ratelimit_usage < response headers -> {five_hour, seven_day, reached}: each window's utilization
-# (a fraction in the header, a percent here) and resets_at (ISO), null when its header is absent;
-# reached when the plan refuses calls now. Exits non-zero (jq -e) with no weekly window.
-ratelimit_usage() {
-    tr -d '\r' | jq -Rnce '
-        [inputs | capture("^anthropic-ratelimit-unified-(?<k>[^:]+):\\s*(?<v>.*)$"; "i")
-         | {key: (.k | ascii_downcase), value: .v}] | from_entries as $h
-        | def win($w): if $h["\($w)-utilization"] == null then null
-              else {utilization: ($h["\($w)-utilization"] | tonumber * 1000 | round / 10),
-                    resets_at: ($h["\($w)-reset"] | if . == null then null else tonumber | todate end)} end;
-        {five_hour: win("5h"), seven_day: win("7d"), reached: ($h.status == "rejected")}
-        | select(.seven_day != null)'
-}
-
-# read_codex <sessions dir> -> the plan's rate limits from the newest rollout with a windowed record:
-# every token_count event carries them as of that call, and Codex has no usage endpoint to ask. Only
-# the plan's own limit counts (limit_id "codex", or none in older rollouts); Codex also logs records
-# with no window (limit_id "premium"), often last, so each file is read from its end for the newest
-# record with a window; a line that does not parse (a rollout mid-write) is skipped. Only rollouts
-# written within the week ($WEEK) of now are read, newest first, until one has a window: no window
-# outlives a week, so an older reading is unused anyway, and no rollout in the week reads as unused
-# (idle). Rollouts in the week that carry neither a reading nor a refusal read as unread.
-# A run refused at the usage limit ends with error codex_error_info "usage_limit_exceeded" and logs
-# only a windowless record. Every rollout of the week is searched for refusals, since a concurrent
-# run can write after one, and the newest is held against the reading by time: when it is newer,
-# the window that can reset soonest after it (its logged reset, or the refusal plus the window's
-# length when that reset had already passed) reads full and reached until then, and a run after
-# that is the probe. With no reading in the week a refusal holds the shortest window Codex logs
-# (5h); a refusal with no time reads unread.
-# A window is named by its length, never its slot: Plus logs the 5h window as primary and the week
-# as secondary, Pro logs the week as primary and no 5h window at all. Up to 6h is the 5h window and
-# 10000-10200 minutes the week (rollouts log 10080 and 10081); any other length, or none, makes the
-# source unread, so it blocks instead of being paced on a guess.
-# A window whose reset has passed reads as unused, with no reset until a rollout says when.
-# codex_refusal < rollout paths, one a line -> the epoch of the newest usage_limit_exceeded refusal in
-# them, null when none, "undated" when one carries no time. The one reader of a refusal's record.
-codex_refusal() {
-    { xargs -r -d '\n' grep -h -F '"usage_limit_exceeded"' -- || true; } |
-        jq -nR '[inputs | fromjson? | objects
-                 | select(((.payload.error? | objects | .codex_error_info) // null) == "usage_limit_exceeded")
-                 | .payload.completed_at // (.timestamp // "" | .[:19] + "Z" | fromdateiso8601?) // "undated"]
-                | if any(.[]; . == "undated") then "undated" else max end'
-}
-
-read_codex() {
-    local now="${CLAUDE_ACCT_NOW:-$(date +%s)}" found mt f reading refused
-    [[ -d "$1" ]] || { echo "claude-acct: codex: no sessions dir $1" >&2; return 1; }
-    found=$(find "$1" -name 'rollout-*.jsonl' -newermt "@$((now - WEEK))" -printf '%T@ %p\n') ||
-        { echo "claude-acct: codex: cannot list $1" >&2; return 1; }
-    if [[ -z "$found" ]]; then
-        echo '{"plan":null,"five_hour":null,"seven_day":{"utilization":0,"resets_at":null},"paced":true,"reached":false}'
-        return 0
-    fi
-    found=$(sort -rn <<< "$found")
-    # Newest file first, each from its end, each behind an "@<mtime>" line that dates a record with
-    # no timestamp. A torn last line gets its newline first, or tac glues it to the record before.
-    # jq stops at the first reading; the writers upstream then die of the closed pipe, not a failure.
-    reading=$({ while read -r mt f; do
-                    printf '@%s\n' "${mt%.*}"
-                    if [[ -n "$(tail -c1 -- "$f")" ]]; then { cat -- "$f"; echo; } | tac; else tac -- "$f"; fi || break
-                done <<< "$found" | grep -E '^@|"rate_limits"' || true; } |
-        jq -ncR 'def stamp: .[:19] + "Z" | fromdateiso8601?;
-            first(foreach inputs as $l (0; if $l | startswith("@") then $l[1:] | tonumber else . end;
-                . as $m | $l | select(startswith("@") | not) | fromjson? | objects | (.timestamp // "") as $ts
-                | .payload.rate_limits? | objects | select((.limit_id // "codex") == "codex")
-                | select(.primary or .secondary) | {r: ., at: (($ts | stamp) // $m)})) // null') || return 1
-    refused=$(cut -d' ' -f2- <<< "$found" | codex_refusal) || return 1
-    [[ "$refused" == '"undated"' ]] && { echo "claude-acct: codex: a refusal with no time under $1" >&2; return 1; }
-    # bounded: a number, flag or timestamp
-    jq -cn --argjson now "$now" --argjson read "$reading" --argjson refused "$refused" --arg dir "$1" '
-        def win(w): if w == null then null
-            elif (w.resets_at // 0) <= $now then {utilization: 0, resets_at: null}
-            else {utilization: w.used_percent, resets_at: (w.resets_at | todate)} end;
-        def name(w): w.window_minutes as $m
-            | if $m == null then null elif $m <= 360 then "five_hour"
-              elif $m >= 10000 and $m <= 10200 then "seven_day" else null end;
-        def named(ws; n): ws | map(select(name(.) == n)) | max_by(.used_percent);
-        def fail(m): "claude-acct: codex: \(m)\n" | halt_error(1);
-        ($read.r // null) as $r
-        # the refusal that came after the reading, if one did
-        | (if $refused != null and ($read == null or $refused > $read.at) then $refused else null end) as $t
-        # when a window can next reset after the refusal at $t
-        | def after: if (.resets_at // 0) > $t then .resets_at else $t + .window_minutes * 60 end;
-        if $r == null then
-            if $t == null then fail("no reading or refusal in the rollouts of the last week under \($dir)")
-            elif $t + 300 * 60 > $now then {plan: null, five_hour: null, seven_day: null, paced: true, reached: true}
-            else {plan: null, five_hour: null, seven_day: {utilization: 0, resets_at: null}, paced: true, reached: false} end
-        else [$r.primary, $r.secondary] | map(select(. != null)) as $ws
-        | if any($ws[]; name(.) == null) then
-            fail("a window of unknown length \([$ws[].window_minutes] | tojson) minutes in a rollout under \($dir)")
-          else (if $t == null then null else $ws | map(after) | min end) as $hold
-            | (if $hold == null then $ws
-               else $ws | map(if after == $hold then .used_percent = 100 | .resets_at = $hold else . end) end) as $held
-            | {plan: $r.plan_type, five_hour: win(named($held; "five_hour")),
-               seven_day: win(named($held; "seven_day")), paced: true,
-               reached: (($r.rate_limit_reached_type != null
-                          and ($ws | map(.resets_at | select(. != null)) | min // 0) > $now)
-                         or ($hold != null and $hold > $now))}
-          end
-        end'
 }
 
 # read_agy <bucket stem> -> one AI Pro quota group from `agy -p /usage` (a slash command: no model
@@ -289,51 +187,29 @@ read_agy() {
     return 1
 }
 
-# budget_usage [refused spend] -> a LiteLLM budget object (spend, max_budget, budget_reset_at) in the
-# usage shape: percent of the budget spent, the reset, no pace line. A refused spend replaces the
-# recorded one, being the number the gateway acts on.
-budget_usage() {
-    # bounded: a number or flag with a null or zero default
-    jq -ce --argjson refused "${1:-null}" '.spend = ($refused // .spend) | {seven_day: {utilization: (if (.max_budget // 0) > 0 then .spend / .max_budget * 100 else 0 end),
-                         resets_at: (.budget_reset_at // null)},
-             five_hour: null, paced: false, usd_used: .spend, usd_max: .max_budget}'
-}
-
-# codex_refused_since <sessions dir> <cache file> -> rc 0 when a refusal (codex_refusal) is dated after
-# the cache, or cannot be dated: the cached reading predates it, and the next start must see the source
-# reached (ar-1120: six starts in two minutes on 2026-11-08 behind a cached reading). Only rollouts
-# written since the cache are searched; an older refusal in one of them keeps the cache.
-codex_refused_since() {
-    local t
-    t=$(find "$1" -name 'rollout-*.jsonl' -newer "$2" 2>/dev/null | codex_refusal) || return 0
-    [[ "$t" != null ]] || return 1
-    [[ "$t" =~ ^[0-9]+$ ]] || return 0
-    (( t >= $(stat -c %Y "$2") ))
-}
-
 # fetch_source <name> <kind> <ref> -> the usage JSON of one source, cached for TTL like fetch, except
-# that a codex refusal written since the cache makes it stale (codex_refused_since). A row another host
+# that a codex refusal written since the cache makes it stale (store codex-refused-since). A row another host
 # reads (store source-host) is that host's answer (store read-remote).
 fetch_source() {
     local name="$1" kind="$2" ref="$3" cache="$CACHE/$1.json" out tmp info refused home
     if [[ -s "$cache" ]] && (( $(date +%s) - $(stat -c %Y "$cache") < TTL )) &&
-        ! { [[ "$kind" == codex ]] && codex_refused_since "$ref" "$cache"; }; then cat "$cache"; return 0; fi
+        ! { [[ "$kind" == codex ]] && acct_store codex-refused-since -- "$ref" "$cache"; }; then cat "$cache"; return 0; fi
     home=$(acct_route source-host "$name")
     if [[ -n "$home" ]]; then out=$(acct_route read-remote "$home" "$name")
     else case "$kind" in
-        codex) out=$(read_codex "$ref") ;;
+        codex) out=$(acct_store read-codex --now "$(now_s)" --week "$WEEK" -- "$ref") ;;
         litellm-key|litellm-team)
             [[ -r "$ref" ]] || { echo "claude-acct: $name: no key file $ref" >&2; return 1; }
             info=$(acct_route gateway-get "$ref" /key/info | jq -e .info) ||
                 { echo "claude-acct: $name: could not read the key's info from the gateway" >&2; return 1; }
             refused=$(acct_route gateway-refused "$ref" "$(jq -r '.models[0] // empty' <<< "$info")" "${kind#litellm-}")
             if [[ "$kind" == litellm-key ]]; then
-                out=$(budget_usage "$refused" <<< "$info")
+                out=$(acct_store budget-usage -- "$refused" <<< "$info")
             else
                 local team
                 team=$(jq -er .team_id <<< "$info") ||
                     { echo "claude-acct: $name: the key is in no team" >&2; return 1; }
-                out=$(acct_route gateway-get "$ref" "/team/info?team_id=$team" | jq -e .team_info | budget_usage "$refused") ||
+                out=$(acct_route gateway-get "$ref" "/team/info?team_id=$team" | jq -e .team_info | acct_store budget-usage -- "$refused") ||
                     { echo "claude-acct: $name: could not read team $team from the gateway" >&2; return 1; }
             fi ;;
         agy) out=$(read_agy "$ref") ;;
