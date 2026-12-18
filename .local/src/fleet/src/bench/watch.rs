@@ -184,6 +184,23 @@ pub fn is_stage_red(l: &str) -> bool {
         .is_some_and(is_space)
 }
 
+/// The subjects of a probe that prints one `FAIL <subject> ...` line a failing subject (llm-probe
+/// admit: `FAIL free-step (step-5-preview): chat`), each as Sed::red_key reads it (a trailing `:` or
+/// `,` dropped), sorted with no repeats. An indented stage line (`  chat    FAIL: ...`) is not one.
+pub fn fail_subjects(lines: &[String]) -> Vec<String> {
+    let key = Sed::red_key();
+    let mut subjects: Vec<String> = lines
+        .iter()
+        .filter_map(|l| l.strip_prefix("FAIL").filter(|r| r.starts_with(is_space)))
+        .filter_map(|r| r.split_whitespace().next())
+        .map(|w| key.run(w.trim_end_matches([':', ','])))
+        .filter(|w| !w.is_empty())
+        .collect();
+    subjects.sort();
+    subjects.dedup();
+    subjects
+}
+
 /// watch_red_lines: the red lines a watch's evidence (`<name>.out`) names, as written, in order:
 /// each `RED` line of a probe that prints one OK or RED line a stage; else, for a probe that prints
 /// a status row a vendor (`<name> OK|LOW|EXPIRED|NO_CREDS probe=<p> [detail=...]`), its worst rows
