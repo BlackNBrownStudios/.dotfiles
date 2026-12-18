@@ -393,7 +393,6 @@ fn landing_op(c: &Call) -> Result<i32, String> {
                 own: w(1),
                 sid: w(2),
                 me: w(3),
-                land: true,
             };
             if let Some(slug) = landing::open_pr_owner(&stdin_text(c)?, &ask) {
                 emit(slug);

@@ -71,17 +71,6 @@ pub fn landed_named(list: &str, plans: &[String]) -> String {
     }
 }
 
-/// `owner/repo` of `dir`'s origin, empty for no dir or no origin (origin-repo.sh's origin_repo).
-pub(super) fn origin_repo(dir: &str) -> String {
-    if dir.is_empty() {
-        return String::new();
-    }
-    match remote::git(dir, &["remote", "get-url", "origin"]) {
-        Some(url) if !url.is_empty() => remote::url_repo(&url),
-        _ => String::new(),
-    }
-}
-
 /// What a session says of PR `n` of the checkout `dir`: its PR branch, its `session_prs` JSON,
 /// its transcript, its plan (`-` for none), and the plans of the other windows in its worktree,
 /// one a line.
@@ -159,7 +148,7 @@ fn transcript_holds(c: &Claim, repo: &str) -> bool {
 /// plan it served: worktrees and branch names are shared and recycled, and a session that reads
 /// another window's PR holds it in its transcript (ar-492).
 pub fn pr_made_here(c: &Claim) -> bool {
-    let repo = origin_repo(c.dir);
+    let repo = git::origin_repo(c.dir);
     if phases_name(c.plan, c.n) || opened_here(c.prs, &repo, c.n) {
         return true;
     }

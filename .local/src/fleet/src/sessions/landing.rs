@@ -80,15 +80,6 @@ pub fn train_lapse(t: &TrainWait) -> String {
     }
 }
 
-/// A board cell as jq `@tsv` writes a scalar; None for an array or object.
-fn tsv_cell(v: &Value) -> Option<String> {
-    match v {
-        Value::Null => Some(String::new()),
-        Value::Arr(_) | Value::Obj(_) => None,
-        other => Some(other.text()),
-    }
-}
-
 /// `<gating row id> TAB <id> TAB <priority>` of each open #high or #urgent row of the board JSON
 /// gated #after/<row id>, one a line. A board it cannot read names no rows.
 fn after_high_rows(board: &str) -> String {
@@ -99,7 +90,7 @@ fn after_high_rows(board: &str) -> String {
         if row.at("state").as_str() != Some("open") || !matches!(p, "high" | "urgent") {
             continue;
         }
-        let Some(id) = tsv_cell(row.at("id")) else {
+        let Ok(id) = json::tsv_cell(row.at("id")) else {
             continue;
         };
         let tags = row.at("tags").items().iter().filter_map(Value::as_str);
@@ -167,7 +158,7 @@ pub enum Keep {
 
 /// What `open_pr_owner` looks for: `pr`, `<owner/repo>#<n>` lowercased; the item `fields` that list
 /// PRs, space-separated; the `own` item slugs (comma list, `-` for none); this session's `sid` and
-/// `<server:tmux session>` `me` (empty for none); and with `land` a land step of the PR too.
+/// `<server:tmux session>` `me` (empty for none). A live owner may also be a land step of the PR.
 pub struct Ask<'a> {
     pub pr: &'a str,
     pub keep: Keep,
@@ -175,7 +166,6 @@ pub struct Ask<'a> {
     pub own: &'a str,
     pub sid: &'a str,
     pub me: &'a str,
-    pub land: bool,
 }
 
 /// A value as jq's `. // "" | tostring` reads it.
@@ -242,7 +232,7 @@ fn owns(item: &Value, a: &Ask) -> Result<bool, ()> {
             .split(' ')
             .any(|r| r == a.pr)
     });
-    Ok(listed || (a.land && lands_pr(item, a.pr)))
+    Ok(listed || (a.keep == Keep::Live && lands_pr(item, a.pr)))
 }
 
 /// The item is a land step of `pr` (land-step.jq's rule, its Rust twin `land_step_refs`).
@@ -270,7 +260,7 @@ pub fn open_pr_owner(q: &str, a: &Ask) -> Option<String> {
 /// The item that is not done, is not one of the row's own (`own`), and lists PR `pr` of `dir`'s
 /// repo in its `pr:` or `open_pr:`: its red is the base's until that item lands (ar-1513).
 fn base_red_owner(q: &str, dir: &str, pr: &str, own: &str) -> Option<String> {
-    let repo = proof::origin_repo(dir);
+    let repo = git::origin_repo(dir);
     if pr.is_empty() || !pr.bytes().all(|b| b.is_ascii_digit()) || repo.is_empty() {
         return None;
     }
@@ -282,7 +272,6 @@ fn base_red_owner(q: &str, dir: &str, pr: &str, own: &str) -> Option<String> {
         own,
         sid: "",
         me: "",
-        land: false,
     };
     open_pr_owner(q, &ask)
 }
@@ -386,7 +375,6 @@ mod tests {
             own,
             sid,
             me,
-            land: true,
         }
     }
 
@@ -410,7 +398,6 @@ mod tests {
                 own,
                 sid: "",
                 me: "",
-                land: false,
             };
             open_pr_owner(q, &a).unwrap_or_default()
         };
@@ -497,7 +484,7 @@ mod tests {
         );
         assert_eq!(open_pr_owner(q, &ask("-", "", "")).as_deref(), Some("step"));
         let mut no_land = ask("-", "", "");
-        no_land.land = false;
+        no_land.keep = Keep::NotDone;
         assert_eq!(open_pr_owner(q, &no_land), None);
         no_land.fields = "";
         assert_eq!(

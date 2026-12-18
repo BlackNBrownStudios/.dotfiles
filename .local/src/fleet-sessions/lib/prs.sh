@@ -142,8 +142,9 @@ train_of() {
 # 7 by design while another process gates or lands its train, so that wait is no stall; a finished train nobody lands
 # is, and the member's gate-and-land lands or leaves it (train.py adopt). The read: landing.rs train_lapse.
 train_lapse() {
+  [[ "$1" == "train #"* ]] || { printf '%s\n' "$1"; return 0; }
   local key=""
-  [[ "$1" == "train #"* ]] && key="$(prs_key "$6" 2>/dev/null)"
+  key="$(prs_key "$6" 2>/dev/null)" || key=""
   sess_store train-lapse --key "$key" --drivers "$FLEET_TRAIN_DRIVERS" -- "$@"
 }
 
@@ -232,11 +233,10 @@ pr_item() {
 # plain WORKING (ar-3761: on 2026-11-19 P1 #2935 read WORKING in the slot while ucp-2712 waited 5h). One board read a
 # pass (board_feed's board.json); a board it cannot read names no rows. The read: landing.rs critical_of.
 critical_of() {
+  { [ -z "$1" ] || [ "$2" = - ]; } && { printf -- '-\t-\n'; return 0; }
   local key=""
-  if [ -n "$1" ] && [ "$2" != - ]; then
-    pass_fill "$CACHE/board.json" board_read
-    key="$(prs_key "$3")" && prs_fill "$3" "$key"
-  fi
+  pass_fill "$CACHE/board.json" board_read
+  key="$(prs_key "$3")" && prs_fill "$3" "$key"
   sess_store critical-of --cache "$CACHE" --key "$key" -- "$1" "$2" "$4"
 }
 
@@ -592,8 +592,9 @@ pr_not_here() { sess_store pr-not-here -- "$1" "$2" "$4" "${@:5}" <<<"$3"; }
 # its chain (ar-4420), its validate verdict (ar-5286), GitHub's merge queue (ar-9157), or a base red another item owns
 # (ar-1513). The read: landing.rs pr_wait. An open PR here was read by pr_of_head or pr_holding_head, so its fill is a pass-cache hit.
 pr_wait() {
+  [ "$1" = 1 ] && [ "$2" = OPEN ] && [ "$3" = - ] || { printf '\n\n'; return 0; }
   local key=""
-  if [ "$1" = 1 ] && [ "$2" = OPEN ] && [ "$3" = - ] && [ "$4" != - ] && key="$(prs_key "$4")"; then prs_fill "$4" "$key"; fi
+  if [ "$4" != - ] && key="$(prs_key "$4")"; then prs_fill "$4" "$key"; fi
   sess_store pr-wait --key "$key" --queue-label "$FLEET_QUEUE_LABEL" --cache "${CACHE:-}" --main-cache "$MAIN_CACHE" \
     --ttl "$FLEET_BASE_TTL" --lib "$SESSIONS_BIN/../lib/agent-merge-proof.sh" -- "${@:1:8}" "${10:--}" "${11:--}" <<<"${9:-}"
 }
