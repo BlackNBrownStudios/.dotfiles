@@ -133,7 +133,7 @@ def session_kind(path, entrypoint, prompt):
     # A session the fleet opened on a typed task is dispatched: /one-shot, or a brief with a task line
     # of typed-prefixes.conf (fleet-dispatch's rescue, resume and verify briefs, a canary's eval). The
     # line must start at column 0: a brief writes it there, while a terminal dump or plan the human
-    # pastes wraps such a line indented (11 hand sessions read dispatched until this, 2026-12-17).
+    # pastes wraps such a line indented.
     if (m and m.group(1) == "one-shot") or fleet_typed(prompt or "", ("task",), indented=False):
         return "dispatched"
     return "hand"
