@@ -93,11 +93,25 @@ _test_pick_depth() {
 _TEST_PICK_LIB_RE='\.sh$'
 # A tool's entry point, `.local/src/<tool>/<tool>`: read function by function too when it is a bash script.
 _TEST_PICK_ENTRY_RE='^\.local/src/([^/]+)/\1$'
-_test_pick_bash_entry() { [ -f "$_TEST_PICK_REPO/$1" ] && head -n 1 "$_TEST_PICK_REPO/$1" | grep -qE '^#!.*(bash|[/ ]sh)([[:space:]]|$)'; }
+_test_pick_bash_entry() { [ -f "$_TEST_PICK_REPO/$1" ] && grep -qE '^#!.*(bash|[/ ]sh)([[:space:]]|$)' <<<"$(head -n 1 "$_TEST_PICK_REPO/$1")"; }
 # More files than this source a lib, and a change to it is followed one file out (see _test_pick_close).
 _TEST_PICK_HOT=${_TEST_PICK_HOT:-40} # mechanism: the fan-out past which a full call closure picks most of the tier, set by measuring it
-# A line that sources a file: `. <path>` or `source <path>`, after a command separator.
-_TEST_PICK_SOURCE_RE='(^|[[:space:];&|({])(\.|source)[[:space:]]'
+# A line that sources a file: `. <path>`, `source <path>` or `lazy_lib <paths>` (agent-queue's core.sh: it
+# sources each on first call), after a command separator. Why: #5967 made agent-queue load move.sh through
+# lazy_lib, and #6143's change to it picked no phase_close.bats (ar-10305).
+_TEST_PICK_SOURCE_RE='(^|[[:space:];&|({])(\.|source|lazy_lib)[[:space:]]'
+# _test_pick_srclines: stdin's lines as a source line is read, with each line ending in `\` joined to the next
+# and each `{a,b}` group expanded with the path and quoted-variable characters around it: `lazy_lib "$D"/lib/{add,move}.sh \`
+# names lib/add.sh and lib/move.sh, on one line with lazy_lib. With `-v only=1` it prints only the lines it changed.
+_test_pick_srclines() {
+  awk "$@" '{ if (sub(/\\$/, "")) { acc = acc $0 " "; next }; ch = acc != ""; $0 = acc $0; acc = ""
+    while (match($0, /[A-Za-z0-9_.\/"$-]*\{[A-Za-z0-9_.\/-]*(,[A-Za-z0-9_.\/-]*)+\}[A-Za-z0-9_.\/"$-]*/)) {
+      n = split(substr($0, RSTART, RLENGTH), p, /[{,}]/); o = ""
+      for (i = 2; i < n; i++) o = o (i > 2 ? " " : "") p[1] p[i] p[n]
+      $0 = substr($0, 1, RSTART - 1) o substr($0, RSTART + RLENGTH); ch = 1
+    }
+    if (ch || !only) print } END { if (acc != "") print acc }'
+}
 _test_pick_expand() {
   [ -n "${_TEST_PICK_EXT_FOR+x}" ] && [ "$_TEST_PICK_EXT_FOR" = "${TEST_PICK_BASE-}:$1" ] && return 0
   _TEST_PICK_EXT_FOR="${TEST_PICK_BASE-}:$1" _TEST_PICK_EXT="$1" _TEST_PICK_COND_WORDS="" _TEST_PICK_CALLS="" _TEST_PICK_OWN=""
@@ -119,6 +133,7 @@ _test_pick_expand() {
   # tests/ sources runs as a command, and a script that runs it by path runs all of it
   # (worktree-remove.sh runs .local/src/tmux/worktree.sh, ar-4309). Limit: a lib that one script
   # sources and another runs by path is judged as sourced.
+  _test_pick_joined
   _TEST_PICK_LIBS="$(while read -r l; do
     # Not grep -q: it would stop reading, and under pipefail the writer's SIGPIPE fails the pipe.
     [ -n "$l" ] && _test_pick_sourcers "$l" | grep -v '^tests/' >/dev/null && echo "$l"
@@ -227,6 +242,7 @@ _test_pick_verbs() {
 _test_pick_fanout() {
   local new seen="" libs out=""
   new="$(grep -v '^$' <<<"$1" | sort -u)" || true
+  _test_pick_joined
   while [ -n "$new" ]; do
     seen+="$new"$'\n'
     libs="$(_test_pick_sourcers "$new")"
@@ -299,7 +315,7 @@ _test_pick_edges() {
   local f
   while read -r f; do
     [ -f "$_TEST_PICK_REPO/$f" ] || continue
-    uncomment <"$_TEST_PICK_REPO/$f" | grep -E "$_TEST_PICK_SOURCE_RE" |
+    uncomment <"$_TEST_PICK_REPO/$f" | _test_pick_srclines | grep -E "$_TEST_PICK_SOURCE_RE" |
       PICK_F=$f awk "$_TEST_PICK_TAIL_AWK"'{
         u = " " $0 " "; off = 0
         while (match(substr(u, off + 1), /[A-Za-z0-9_.-]+\.sh/)) {
@@ -320,12 +336,13 @@ _test_pick_sourcers() {
   local f
   while read -r f; do [ -n "$f" ] && args+=(-e "${f##*/}"); done <<<"$1"
   [ "${#args[@]}" -gt 0 ] || return 0
+  _test_pick_joined
   {
     # `V <file>` for each file that sources the value of a variable, first, for the join below.
     git -C "$_TEST_PICK_REPO" grep -nIE '(\.|source)[[:space:]]+"?\$' 2>/dev/null | awk -F: '
       { t = substr($0, length($1) + length($2) + 3)
         if (t !~ /^[[:space:]]*#/ && t ~ /(^|[[:space:];&|({])(\.|source)[[:space:]]+"?\$\{?[A-Za-z_]/) print "V\t" $1 }'
-    git -C "$_TEST_PICK_REPO" grep -nIF "${args[@]}" 2>/dev/null |
+    { git -C "$_TEST_PICK_REPO" grep -nIF "${args[@]}" 2>/dev/null; [ -z "$_TEST_PICK_JOINED" ] || printf '%s\n' "$_TEST_PICK_JOINED"; } |
       PICK_SOURCE_RE=$_TEST_PICK_SOURCE_RE awk -F: -v names="$(sed 's#.*/##' <<<"$1" | sort -u | tr '\n' '|')" "$_TEST_PICK_TAIL_AWK"'
         BEGIN { n = split(names, nm, "|") }
         { f = $1; t = substr($0, length($1 ) + length($2) + 3); v = ""
@@ -346,6 +363,18 @@ _test_pick_sourcers() {
           } }'
   } | awk -F'\t' '$1 == "V" { src[$2]; next } $1 == "S" || $2 in src { print $2 "\t" $3 }' |
     _test_pick_resolve | awk -F'\t' 'NR == FNR { want[$0]; next } $2 in want { print $1 }' <(printf '%s\n' "$1") - | sort -u
+}
+
+# _test_pick_joined: sets _TEST_PICK_JOINED, once, to `<file>:0:<line>` for each source line (_test_pick_srclines)
+# of the tracked files that continue one with `\` or name a `{a,b}.sh` group, which a grep of a lib's basename cannot
+# find. A caller that runs _test_pick_sourcers in a loop of subshells calls it first, so the read runs once.
+_test_pick_joined() {
+  [ -z "${_TEST_PICK_JOINED+x}" ] || return 0
+  local f
+  _TEST_PICK_JOINED="$(git -C "$_TEST_PICK_REPO" grep -lIE \( -e '\\$' --and -e "$_TEST_PICK_SOURCE_RE" \) \
+    --or -e '\{[A-Za-z0-9_./-]*,[A-Za-z0-9_.,/-]*\}[A-Za-z0-9_./-]*\.sh' 2>/dev/null | while read -r f; do
+    uncomment <"$_TEST_PICK_REPO/$f" | _test_pick_srclines -v only=1 | { grep -E "$_TEST_PICK_SOURCE_RE" || true; } | sed "s#^#$f:0:#"
+  done)" || true
 }
 
 # The awk both readers below share: span(<file>, <line>, <text>) reads one line of a shell file into
@@ -497,17 +526,21 @@ _TEST_PICK_TOK_AWK='
 '
 
 # _test_pick_calls: status 0 when the text on stdin calls a function of _TEST_PICK_CALLS (one a line).
+# A word the line only carries as data (code(): a JSON string, a multi-word quote, a hyphenated
+# command's arguments) calls nothing. Why: ar-10059, the test text was read raw, so a test that
+# asserts '{"gate":""}' called gate for a change to fleet-dispatch.
 _test_pick_calls() {
   [ -n "$_TEST_PICK_CALLS" ] || return 1
-  PICK_CALLS=$_TEST_PICK_CALLS awk "$_TEST_PICK_TOK_AWK"'
+  PICK_CALLS=$_TEST_PICK_CALLS awk "$_TEST_PICK_TOK_AWK$_TEST_PICK_CODE_AWK"'
     BEGIN { k = split(ENVIRON["PICK_CALLS"], a, "\n"); for (i = 1; i <= k; i++) if (a[i] != "") { T[a[i]]; prefixes(a[i], P) } }
-    { split("", c); split("", b); scan($0, c, b)
+    { split("", c); split("", b); scan(code(nocomment($0)), c, b)
       for (t in c) if (t in T) { hit = 1; exit }
       for (t in b) if (t in P) { hit = 1; exit } }
     END { exit !hit }'
 }
 
-_TEST_PICK_CLOSE_AWK='
+# The awk that reads a shell line as code, shared by the close and _test_pick_calls.
+_TEST_PICK_CODE_AWK='
     # nocomment(s): the line without a trailing comment: a `#` after a blank or separator outside
     # quotes. A word in one is prose (`. session-outcomes.sh   # forge_canonical, so_forgejo_*`).
     function nocomment(s,   i, n, c, q) {
@@ -529,13 +562,15 @@ _TEST_PICK_CLOSE_AWK='
     function execs(s) { return s ~ /(^|[[:space:];&|(])(trap|eval)[[:space:]]/ || s ~ /(^|[^A-Za-z0-9_.-])((ba|z|da|k)?sh|flock|su|script)[[:space:]][^|;&]*-[A-Za-z]*c([[:space:]]|$)/ || s ~ /^[[:space:]]*-[A-Za-z]*c[[:space:]]+["\047]/ }
     # code(s): the line with the words that call nothing blanked (ar-9354). Those are: a word in a quote
     # that holds a blank (an open one to the end of the line), which is data (an assignment, an echo,
-    # a jq program); a name a declaration or read lists; and an argument of a command whose name holds
-    # a `-`, as no function here does, so it is another process (`agent-queue gate`). A quote of one
-    # word stays, as a callback name or a built one ("cmd_$verb") is; a `$(`, `<(` or `>(` starts a
-    # command of its own, in a quote too. A line with a backtick, trap, eval or -c is left whole.
-    function code(s,   n, i, c, o, q, qd, cp, md, iv, sp, Q, QB, M, P, pd, r, j, w, a) {
+    # a jq program), or a `"` (JSON: {"a":"b"} in a single quote, \"a\" in a double one); a name a declaration or read lists; an
+    # argument of a command whose name holds a `-`, as no function here does, so it is another process
+    # (`agent-queue gate`); and the rest of a line from a word led by `{"`, `[{` or `["`, which no shell
+    # brace group, test, glob arm (`[nN]*)`) or subscript (`[k]=f`) is (a JSON line, js). A quote of one word stays, as a
+    # callback name or a built one ("cmd_$verb") is; a `$(`, `<(` or `>(` starts a command of its own,
+    # in a quote too. A line with a backtick, trap, eval or -c is left whole.
+    function code(s,   n, i, c, o, q, qd, cp, md, iv, sp, Q, QB, M, P, J, pd, r, j, w, a, js) {
       if (s ~ /`/ || execs(s)) return s
-      n = length(s); o = ""; q = ""; cp = 1; md = 0; iv = 0; sp = 0; pd = 0
+      n = length(s); o = ""; q = ""; cp = 1; md = 0; iv = 0; sp = 0; pd = 0; js = 0
       for (i = 1; i <= n; i++) {
         c = substr(s, i, 1)
         if (q == "\047") { if (c == q) q = ""; o = o ((qd || md == 2) && c != q && c ~ /[A-Za-z0-9_]/ ? " " : c); continue }
@@ -543,10 +578,10 @@ _TEST_PICK_CLOSE_AWK='
         if (q != "" && c == q) { q = ""; o = o c; continue }
         if (q == "" && (c == "\"" || c == "\047")) {
           r = substr(s, i + 1); for (j = 1; j <= length(r); j++) { a = substr(r, j, 1); if (a == "\\" && c == "\"") j++; else if (a == c || c == "\"" && substr(r, j, 2) == "$(") break }
-          q = c; qd = substr(r, 1, j - 1) ~ /[[:space:]]/; if (cp && !iv) { cp = 0; md = 0 }; o = o c; continue
+          q = c; qd = substr(r, 1, j - 1) ~ /[[:space:]"]/; if (cp && !iv) { cp = 0; md = 0 }; o = o c; continue
         }
         if ((c == "$" || q == "" && (c == "<" || c == ">")) && substr(s, i + 1, 1) == "(" && substr(s, i + 2, 1) != "(") {
-          sp++; Q[sp] = q; QB[sp] = qd; M[sp] = md; P[sp] = pd; q = ""; md = 0; cp = 1; iv = 0; pd = 0; o = o c "("; i++; continue
+          sp++; Q[sp] = q; QB[sp] = qd; M[sp] = md; P[sp] = pd; J[sp] = js; q = ""; md = 0; cp = 1; iv = 0; pd = 0; js = 0; o = o c "("; i++; continue
         }
         if (c == "$" && match(substr(s, i + 1), /^(\{[^}]*\}|[A-Za-z0-9_@*#?!-]+)/)) {
           w = substr(s, i, RLENGTH + 1); o = o (md == 2 || q != "" && qd ? "" : w); i += RLENGTH; if (cp && q == "" && !iv) { cp = 0; md = 0 }; continue
@@ -566,11 +601,13 @@ _TEST_PICK_CLOSE_AWK='
         }
         if (q == "") {
           if (c ~ /[[:space:]]/) iv = 0
-          else if (c ~ /[;&|{}]/) { cp = 1; md = 0; iv = 0 }
+          else if (js && c ~ /[{}]/) ;
+          else if (cp && !iv && substr(s, i, 2) ~ /^(\{"|\[[{"])/) { js = 1; cp = 0; md = 2 }
+          else if (c ~ /[;&|{}]/) { cp = 1; md = 0; iv = 0; js = 0 }
           else if (c == "(") { pd++; cp = 1; md = 0; iv = 0 }
           else if (c == ")") {
             if (pd) { pd--; md = 0 }
-            else if (sp) { q = Q[sp]; qd = QB[sp]; md = M[sp]; pd = P[sp]; sp--; iv = 0 }
+            else if (sp) { q = Q[sp]; qd = QB[sp]; md = M[sp]; pd = P[sp]; js = J[sp]; sp--; iv = 0 }
             cp = 0
           }
         }
@@ -578,6 +615,9 @@ _TEST_PICK_CLOSE_AWK='
       }
       return o
     }
+'
+
+_TEST_PICK_CLOSE_AWK='
     function index_line(k, s, data,   c, b, t) {
       if (!data) s = code(nocomment(s))
       split("", c); split("", b); scan(s, c, b)
@@ -744,7 +784,7 @@ _test_pick_close() {
   local f
   while read -r f; do [ -n "$f" ] && [ -f "$_TEST_PICK_REPO/$f" ] && libs+=("$f"); done <<<"$2"
   [ "${#libs[@]}" -gt 0 ] || libs=(/dev/null)
-  (cd "$_TEST_PICK_REPO" && PICK_TOUCHED=$1 PICK_DEPTH=${4-99} PICK_CHANGED_LIBS=${3-} PICK_EDGES=$(_test_pick_edges "$2") awk "$_TEST_PICK_SPAN_AWK$_TEST_PICK_TOK_AWK$_TEST_PICK_CLOSE_AWK" "${libs[@]}")
+  (cd "$_TEST_PICK_REPO" && PICK_TOUCHED=$1 PICK_DEPTH=${4-99} PICK_CHANGED_LIBS=${3-} PICK_EDGES=$(_test_pick_edges "$2") awk "$_TEST_PICK_SPAN_AWK$_TEST_PICK_TOK_AWK$_TEST_PICK_CODE_AWK$_TEST_PICK_CLOSE_AWK" "${libs[@]}")
 }
 
 # _test_pick_pkg_entries <changed paths>: the entry point `.local/src/<tool>/<tool>` of each tool folder

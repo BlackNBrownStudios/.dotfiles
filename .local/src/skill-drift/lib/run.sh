@@ -76,7 +76,7 @@ check_entry() {
   local label="$1" f="$2"
   check_frontmatter "$@"
   check_ascii "$label" "$f"
-  head -1 "$f" | grep -q '^---$' || return 0
+  grep -q '^---$' <<<"$(head -1 "$f")" || return 0
   check_yaml     "$label" "$f"
   check_desc_len "$label" "$f"
 }

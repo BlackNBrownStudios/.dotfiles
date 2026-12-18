@@ -473,7 +473,7 @@ liveness_runner() {
   assert_success
   run "$SUBJECT_TRIAGE" triage
   assert_success
-  run grep -cF -- "--agent add $key after cleanup merge a (PR 5 at b943549e)" "$NLOG"
+  run grep -cF -- "--owner agent add $key after cleanup merge a (PR 5 at b943549e)" "$NLOG"
   assert_output 1
   run grep -cF -- "$key" "$BOARD"
   assert_output 1
@@ -486,7 +486,7 @@ liveness_runner() {
   run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial "triage: $key has a landed fix: no row"
-  run grep -cF -- "--agent add $key" "$NLOG"
+  run grep -cF -- "--owner agent add $key" "$NLOG"
   assert_output 0
   # and with the closed row in the board feed, a pass does not reopen it either
   closed_feed "personal agent-runtime $id 2026-12-09 $key after cleanup merge a (PR 5 at b943549e): x"
@@ -501,7 +501,7 @@ liveness_runner() {
   id=$(grep -F -- "$key" "$BOARD" | grep -o 'id:[a-z]*-[0-9]*' | cut -d: -f2)
   run "$SUBJECT_TRIAGE" triage
   assert_success
-  run grep -cF -- "--agent done $id " "$NLOG"
+  run grep -cF -- "--owner agent done $id " "$NLOG"
   assert_output 1
   run grep -cF -- "$key" "$BOARD"
   assert_output 0

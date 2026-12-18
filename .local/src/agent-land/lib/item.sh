@@ -52,7 +52,7 @@ item_pr_gate() {
 set_row() {
   row=$(jq -r 'select((.row // "") != "") | (.row | split(":")) as $r
     | (if (.profile // "") != "" then ["--profile", .profile] else [] end) + ["ptask", $r[0]]
-      + (if (.lane // "agent") == "agent" then ["--agent"] else [] end)
+      + (if (.lane // "agent") == "agent" then ["--owner", "agent"] else [] end)
       + ["done", ($r[1:] | join(":")), "--proof"] | .[]' <<<"$it")
 }
 
@@ -155,7 +155,7 @@ own_merged() {
     [ "$ref" != "$pr_ref" ] && { [[ "$ref" == */*#* ]] || [ "$ref" != "$pr" ]; } || return 0
   done
   body=$(pr_view body .body 2>&1) || fail item-line "$api pr view: $(lastline "$body")"
-  ! tr -d '\r' <<<"$body" | grep -qxF "Item: $item" || return 0
+  ! grep -qxF "Item: $item" <<<"${body//$'\r'/}" || return 0
   ! git merge-base --is-ancestor "$head_oid" HEAD 2>/dev/null || return 0
   [ -z "$sup_ref" ] || return 0
   fail match "#$pr ($pr_ref, from $head_ref) is merged, and nothing ties it to $item: its body has no \"Item: $item\" line, its head ${head_oid:0:8} is not in this checkout's HEAD, and the item records ${it_pr:-no PR}. A PR in another repo: run from a checkout of it, with --repo <owner>/<repo>. If #$pr replaced $item's own PR and you closed that one: --supersedes <its number>"
@@ -250,7 +250,7 @@ other_session() {
 stamp_item() {
   local new out named
   [ -n "$body" ] || body=$(pr_view body .body 2>&1) || fail item-line "$api pr view: $(lastline "$body")"
-  if tr -d '\r' <<<"$body" | grep -qxF "Item: $item"; then
+  if grep -qxF "Item: $item" <<<"${body//$'\r'/}"; then
     echo "item-line: present"
     return 0
   fi
@@ -469,7 +469,7 @@ merge_step_add() {
 role_targets() {
   local cmd dir out rc=0
   cmd=$(git show "$merged:$ROLE_TARGETS_FILE" 2>/dev/null | grep -v -m1 -E '^[[:space:]]*(#|$)') || return 0
-  dir=$(mktemp -d) || return 0
+  dir=$(scratch_mktemp -d) || return 0
   if git archive "$merged" | tar -x -C "$dir" 2>/dev/null; then
     out=$(cd "$dir" && printf '%s\n' "$1" | timeout "$ROLE_TARGETS_TIMEOUT" bash -c "$cmd" 2>"$dir/.role-targets.err") || rc=$?
     [ "$rc" -eq 0 ] || echo "after-merge: $ROLE_TARGETS_FILE exited $rc ($(lastline "$(cat "$dir/.role-targets.err")")), so its roles' items carry no command" >&2
@@ -553,7 +553,7 @@ locate_row() {
   row_moved="$row_board, $row_lane lane${row_prof:+, profile $row_prof}"
   row_prof=$p row_board=$b row_lane=$l
   w=(); [ -z "$p" ] || w=(--profile "$p")
-  w+=(ptask "$b"); [ "$l" != agent ] || w+=(--agent)
+  w+=(ptask "$b"); [ "$l" != agent ] || w+=(--owner agent)
   row=$(printf '%s\n' "${w[@]}" done "$row_key" --proof)
 }
 
@@ -596,7 +596,7 @@ close_rows() {
       { echo "rows: notes board --json was not JSON; close by hand: $(paste -sd' ' <<<"$ids")"; return 0; }
     if [ -z "$hit" ]; then echo "rows: $id is not one open row on any board, left as is"; continue; fi
     IFS=$'\x1f' read -r prof proj lane <<<"$hit"
-    flag=(); [ "$lane" = agent ] && flag=(--agent)
+    flag=(); [ "$lane" = agent ] && flag=(--owner agent)
     other=$(row_worker "$proj:$id")
     if [ -n "$other" ]; then
       echo "rows: $id left open, $other still works it (if it is dropped: notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr})"

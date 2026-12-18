@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::display::Shown;
 use crate::home::Level;
-use crate::pass_health::Pass;
+use crate::pass_health::{Held, Pass};
 use crate::prom::Series;
 use agent_core::fmt::{dur_min, dur_secs};
 
@@ -38,8 +38,9 @@ const KINDS: &[(&str, &str)] = &[
     ("summary_shepherd", "shepherd"),
 ];
 
-/// The gates a pass can be held by, in `fleet-dispatch stats`' `room_held_<kind>` names.
-const GATES: &[&str] = &["slots", "load", "account", "assess", "other"];
+/// The feed's 0/1 per gate that held the whole pass, `room_held_<id>` in gates.tsv ids
+/// (`fleet-dispatch stats`, headroom's `held_kind`): the one gate vocabulary, read as published.
+const HELD_FACT: &str = "dispatch.room_held_";
 
 /// A load or cap as published, to one decimal with a whole number bare: 25.2, 30. Floored, a
 /// load just over its cap would read as equal to it.
@@ -85,9 +86,12 @@ fn fold_item(exceptions: &[Line], gate: Option<&str>, item: Option<&str>) -> (Ve
 /// (`failing`: run passes failed more starts than they made) is dispatch's and leads its line: it is
 /// the cause an item or hold trip would otherwise only show the effect of. Stalled (`stalled`: at the
 /// pace target with most live dispatch sessions STALLED) rides its own line on the running sessions,
-/// beside the slots pause it explains: only closing those sessions frees the slots.
+/// beside the slots pause it explains: only closing those sessions frees the slots. Held (`held`: a queue
+/// item with a board row held over an hour on what that row could carry) rides its own line too: no start
+/// clears it, only reap returning the item to its row.
 const TRIPS: &[&str] = &[
-    "failing", "stalled", "hold", "item", "twin", "rows", "rowstate", "unjudged", "low", "fill",
+    "failing", "stalled", "hold", "item", "twin", "held", "rows", "rowstate", "unjudged", "low",
+    "fill",
 ];
 
 /// A branch whose line rides dispatch's starve sentence; the rest each say their own line. `unnamed`
@@ -133,45 +137,40 @@ fn promote_says(trip: &str, rows: i64) -> String {
         "twin" => "A queue item sits in two active files, so no pass can start it".into(),
         "rowstate" => "The row-state record failed to write on every pass, so no stuck row can be named".into(),
         "fill" => "The fill held pass after pass on a board behind origin, with rows to pick".into(),
+        "held" => "Queue items sat held over an hour on a gate their board row could carry".into(),
         _ => "Up next ran low with rows to pick and no start".into(),
     }
 }
 
-/// The line for room the last pass left, said only while runnable work fits it: passes systemd
-/// stopped having started nothing say so in red (2026-12-17: four on ctl-hel1, cut in reap); else
-/// it is a warning that names no limit, since none binds while the room is there.
+/// The line for passes systemd stopped having started nothing, in red (2026-12-17: four on
+/// ctl-hel1, cut in reap). What the passes that ended held is the pass's own count by cause
+/// (`Verdict::held_by`), never a count of room left unstarted.
 // mechanism: the cut line's wording, which with_pass drops when the store's stopped pass says it
 const CUT_SAYS: &str = "pass(es) were stopped before starting anything";
 
-fn room_line(cut: Option<i64>, could: Option<i64>) -> Option<(Level, String, &'static str)> {
-    let (cut, could) = (cut.unwrap_or(0), could.unwrap_or(0));
-    if could <= 0 {
-        None
-    } else if cut > 0 {
-        let what = format!("The last {cut} {CUT_SAYS}");
-        Some((Level::Red, what, "cut"))
-    } else {
-        let what = format!("{could} more fit the room, but the last pass left them unstarted");
-        Some((Level::Warn, what, "could"))
-    }
+fn cut_line(cut: Option<i64>, runnable: Option<i64>) -> Option<(Level, String, &'static str)> {
+    let cut = cut.unwrap_or(0);
+    // A stopped pass with no runnable work held no start back, so it says nothing here.
+    (cut > 0 && runnable.unwrap_or(0) > 0)
+        .then(|| (Level::Red, format!("The last {cut} {CUT_SAYS}"), "cut"))
 }
 
 /// The Do for each exception: what shows or fixes its cause, said after the point. Content, so
 /// a renamed command is one edit here.
 fn act(key: &str) -> &'static str {
     match key {
-        "slots" | "other" | "low" => "Run fleet-dispatch headroom",
+        "pace" | "units" | "state" | "low" => "Run fleet-dispatch headroom",
         "rows" | "rowstate" => "Run fleet-dispatch row-state --dry-run",
         "unjudged" => "Run agentctl logs fleet-dispatch",
         "fill" => "Run store-sync, which says why the store cannot reach origin",
-        "unnamed" | "twin" => "Run fleet-dispatch starved",
-        "load" => "See the fleet-pace skill",
-        "assess" => "Run fleet-assess",
-        "account" => "Run claude-acct status",
+        "unnamed" | "twin" | "held" => "Run fleet-dispatch starved",
+        "machine" => "See the fleet-pace skill",
+        "github" => "Run fleet-assess --github",
+        "room" | "usage" => "Run claude-acct status",
+        "hold" => "Run agent-hold list",
+        "restore" => "Run systemctl --user status fleet-restore.service",
         "blocked" | "starved" => "Run agentctl start fleet-dispatch, then read its verdicts",
-        "flapping" | "failed" | "failing" | "could" | "cut" | "stopped" => {
-            "Run agentctl logs fleet-dispatch"
-        }
+        "flapping" | "failed" | "failing" | "cut" | "stopped" => "Run agentctl logs fleet-dispatch",
         "late" => "Run systemctl --user status agentctl-fleet-dispatch.timer",
         "shepherd" => "Use the shepherd skill, triage",
         "stalled" => "Run fleet-sessions close",
@@ -199,8 +198,8 @@ pub const BACKLOG: &str = "#flow/candidates";
 /// promote did not move, the runner that failed, the shepherd. Content, like `act`.
 fn to(key: &str) -> &'static str {
     match key {
-        "slots" | "other" | "could" | "cut" | "load" | "assess" | "account" | "blocked"
-        | "starved" | "unnamed" | "twin" => UP_NEXT,
+        "pace" | "units" | "machine" | "room" | "usage" | "github" | "hold" | "restore"
+        | "state" | "cut" | "blocked" | "starved" | "unnamed" | "twin" | "held" => UP_NEXT,
         "rows" | "rowstate" | "unjudged" | "low" | "fill" => BACKLOG,
         "flapping" | "failed" | "failing" | "stopped" | "late" | "nofeed" => "#sessions/runners",
         "shepherd" | "stalled" => "#sessions/shepherd",
@@ -243,6 +242,9 @@ pub struct Verdict {
     pub facts: BTreeMap<String, f64>,
     /// Why Prometheus could not be read; the verdict is then that line and the pass's.
     pub error: Option<Shown>,
+    /// What the newest pass that ended held, by gate id and cause, most first (`with_pass`, from
+    /// the store's steps line): the up-next node's sublines and the panel's held list.
+    pub held_by: Vec<Held>,
     /// The lease holder's last pass when it is not an exception (`with_pass`): a finished pass's Ok
     /// line, or why the pass could not be read. None when none is recorded or it stopped.
     pub pass: Option<Line>,
@@ -325,7 +327,7 @@ impl Verdict {
     }
 
     /// The verdict with the holder's last pass judged at `now` (pass_health::says): a stopped pass is an
-    /// exception that replaces the feed's cut line (room_line) and takes the Run now off every
+    /// exception that replaces the feed's cut line (cut_line) and takes the Run now off every
     /// line, since a pass started by hand stops the same way; a finished pass, or a stale stop (Pass::at), is the dispatch
     /// node's own line.
     pub fn with_pass(mut self, pass: Result<Option<Pass>, String>, now: i64) -> Verdict {
@@ -340,6 +342,7 @@ impl Verdict {
                 return self;
             }
         };
+        self.held_by = p.held.clone();
         let (level, what) = crate::pass_health::says(&p, now);
         if !p.stopped || p.stale {
             self.pass = Some(Line {
@@ -417,27 +420,46 @@ impl Verdict {
             .collect()
     }
 
-    /// The words of the gate `k` that paused the last pass, with its numbers.
+    /// The gate id (gates.tsv) that held the whole last pass, from the feed's `room_held_<id>`.
+    fn held_gate(&self) -> Option<String> {
+        self.facts
+            .iter()
+            .filter(|(k, v)| k.starts_with(HELD_FACT) && **v == 1.0)
+            .map(|(k, _)| k[HELD_FACT.len()..].to_string())
+            .next()
+    }
+
+    /// The words of the gate `k` (a gates.tsv id) that paused the last pass, with its numbers.
     fn paused_by(&self, k: &str) -> String {
         let d = |n: &str| self.get(&format!("dispatch.{n}"));
         match k {
-            "slots" => format!(
+            "pace" => format!(
                 "the fleet is at its session target of {}",
                 d("room_max_live").map_or("-".to_string(), |n| n.to_string())
             ),
+            "units" => "every run unit here and on the workers is in use".into(),
             // The load the gate judged on the pass it held (with its recent starts), never
-            // the live reading, which can sit under the cap beside the hold.
-            "load" => match (
+            // the live reading, which can sit under the cap beside the hold. A machine hold
+            // with no load at hold is fleet-assess's or this machine's own check.
+            "machine" => match (
                 self.fact("dispatch.room_load_at_hold"),
                 self.fact("dispatch.room_load_cap"),
             ) {
                 (Some(l), Some(c)) => {
                     format!("load {} is over its cap of {}", one_dp(l), one_dp(c))
                 }
-                (_, c) => format!("load is over its cap of {}", c.map_or("-".into(), one_dp)),
+                (Some(l), None) => format!("load {} is over its cap", one_dp(l)),
+                (None, _) => "the machine check says this machine is too busy".into(),
             },
-            "assess" => "the fleet-assess check says the machine is too busy".into(),
-            "account" => "no account has room".into(),
+            "room" => "no account has room".into(),
+            "usage" => "account usage cannot be read".into(),
+            "github" => "the GitHub API budget is low or unreadable".into(),
+            "hold" => "dispatch is held (agent-hold dispatch)".into(),
+            "restore" => "a restore walk is reopening sessions".into(),
+            "state" => {
+                "the fleet state document is missing or stale, so live sessions cannot be counted"
+                    .into()
+            }
             _ => "a gate holds it".into(),
         }
     }
@@ -468,17 +490,14 @@ impl Verdict {
             );
         } else {
             // The gate that stopped the last pass, in words with its numbers.
-            for k in GATES {
-                if d(&format!("room_held_{k}")) != Some(1) {
-                    continue;
-                }
-                gate = Some(*k);
-                paused = Some(v.paused_by(k));
+            if let Some(k) = v.held_gate() {
+                paused = Some(v.paused_by(&k));
+                gate = Some(k);
             }
-            if gate == Some("account") {
+            if gate.as_deref() == Some("room") {
                 accounts_of = accounts(series);
             }
-            let held_key = gate.unwrap_or("blocked");
+            let held_key = gate.as_deref().unwrap_or("blocked");
             // A hold is the head: how long and what it blocks. queue-starved trips on a hold (its
             // watch reads the runner's held_since), so while one stands the starve is the same
             // cause: one red sentence.
@@ -530,7 +549,7 @@ impl Verdict {
                     "flapping",
                 );
             }
-            if let Some((level, what, key)) = room_line(d("passes_cut"), d("could_start")) {
+            if let Some((level, what, key)) = cut_line(d("passes_cut"), d("runnable")) {
                 flag(level, what, key);
             }
         }
@@ -743,6 +762,9 @@ fn accounts(series: &[Series]) -> Vec<(String, String)> {
 }
 
 #[cfg(test)]
+mod held_tests;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::bar::{BarItem, Ready};
@@ -854,7 +876,7 @@ pub(crate) mod tests {
     fn a_hold_heads_with_how_long_and_its_gate_said_once_with_the_urgent_item_waiting() {
         let v = judge(&[
             "summary_dispatch.held_s=7200",
-            "summary_dispatch.room_held_load=1",
+            "summary_dispatch.room_held_machine=1",
             "summary_dispatch.room_load_at_hold=37.6",
         ]);
         assert_eq!(v.level(), Level::Warn);
@@ -868,17 +890,19 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_load_hold_with_no_judged_load_on_the_feed_prints_no_live_reading_beside_it() {
+    fn a_machine_hold_with_no_judged_load_on_the_feed_prints_no_live_reading_beside_it() {
         // 2026-11-23: "load 11 is over its cap of 25", the live reading beside a hold on 11 plus
-        // the recent starts' load.
+        // the recent starts' load. The feed carries the judged load only when the machine gate
+        // held on load; without it the hold is the machine check's (fleet-assess, memory).
         let v = judge(&[
             "summary_dispatch.held_s=600",
-            "summary_dispatch.room_held_load=1",
+            "summary_dispatch.room_held_machine=1",
+            "summary_dispatch.room_load=11",
             "summary_dispatch.room_load_cap=25.2",
         ]);
         assert_eq!(
             texts(&v, &Ready::default())[0],
-            "Dispatch paused 10m: load is over its cap of 25.2 | See the fleet-pace skill"
+            "Dispatch paused 10m: the machine check says this machine is too busy | See the fleet-pace skill"
         );
     }
 
@@ -911,7 +935,7 @@ pub(crate) mod tests {
         // three lines (the starve, the item, "Paused: load"), and the starve's Do (run
         // fleet-dispatch) cannot help while a gate holds.
         let kv = [
-            "summary_dispatch.room_held_load=1",
+            "summary_dispatch.room_held_machine=1",
             "summary_dispatch.room_load_at_hold=26.5",
             "summary_dispatch.room_load_cap=19.8",
             "watch_queue_starved.tripped=1",
@@ -971,7 +995,7 @@ pub(crate) mod tests {
             ("promote", BACKLOG, "")
         );
         // A gate that paused the pass is no cause of a rows trip: it stays its own amber line.
-        let paused = judge(&[kv[0], kv[1], "summary_dispatch.room_held_slots=1"]);
+        let paused = judge(&[kv[0], kv[1], "summary_dispatch.room_held_pace=1"]);
         assert_eq!(
             texts(&paused, &Ready::default()),
             [
@@ -988,7 +1012,7 @@ pub(crate) mod tests {
         let twin = judge(&[
             "watch_queue_starved.tripped=1",
             "summary_dispatch.starve_twin=1",
-            "summary_dispatch.room_held_slots=1",
+            "summary_dispatch.room_held_pace=1",
         ]);
         let l = twin.lines(Ready::default);
         let t = l
@@ -1054,7 +1078,7 @@ pub(crate) mod tests {
         let s = judge(&[
             "watch_queue_starved.tripped=1",
             "summary_dispatch.starve_stalled=1",
-            "summary_dispatch.room_held_slots=1",
+            "summary_dispatch.room_held_pace=1",
         ]);
         let l = s.lines(Ready::default);
         let t = l
@@ -1163,7 +1187,8 @@ pub(crate) mod tests {
     fn the_worst_exception_leads_and_the_rest_follow_in_raise_order() {
         let v = judge(&[
             "summary_dispatch.flapping_items=2",
-            "summary_dispatch.could_start=3",
+            "summary_dispatch.passes_cut=3",
+            "summary_dispatch.runnable=5",
             "runner_fleet_dispatch.failed=1",
             "summary_shepherd.unhandled=1",
         ]);
@@ -1172,17 +1197,18 @@ pub(crate) mod tests {
             [
                 "The fleet-dispatch runner failed | Run agentctl logs fleet-dispatch",
                 "2 item(s) flapping: a writer undoes reap's moves | Run agentctl logs fleet-dispatch",
-                "3 more fit the room, but the last pass left them unstarted | Run agentctl logs fleet-dispatch",
+                "The last 3 pass(es) were stopped before starting anything | Run agentctl logs fleet-dispatch",
                 "1 shepherd due line(s) unhandled | Use the shepherd skill, triage",
             ]
         );
     }
 
     #[test]
-    fn passes_cut_before_their_start_step_are_red_and_replace_the_room_line() {
+    fn passes_cut_before_their_start_step_are_red_and_replace_the_cut_line() {
         let v = judge(&[
             "summary_dispatch.passes_cut=4",
             "summary_dispatch.could_start=11",
+            "summary_dispatch.runnable=12",
         ]);
         assert_eq!(
             texts(&v, &Ready::default()),
@@ -1191,21 +1217,19 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(v.exceptions[0].level, Level::Red);
-        // NEGATIVE CONTROL: cut passes with no runnable work to fit the room say nothing.
-        let idle = judge(&["summary_dispatch.passes_cut=4"]);
-        assert!(!texts(&idle, &Ready::default())
-            .iter()
-            .any(|t| t.contains("were stopped")));
-        // NEGATIVE CONTROL: with no pass cut, the same room is the room line, as a warning.
+        // NEGATIVE CONTROL: with no pass cut, a could_start count raises no line: it is what the next pass starts (ar-10156).
         let room = judge(&[
             "summary_dispatch.passes_cut=0",
             "summary_dispatch.could_start=11",
+            "summary_dispatch.runnable=12",
         ]);
-        assert_eq!(
-            texts(&room, &Ready::default()),
-            ["11 more fit the room, but the last pass left them unstarted | Run agentctl logs fleet-dispatch"]
-        );
-        assert_eq!(room.exceptions[0].level, Level::Warn);
+        assert_eq!(texts(&room, &Ready::default()), ["Flowing"]);
+        // NEGATIVE CONTROL: cut passes with no runnable work held no start back, so say nothing.
+        let idle = judge(&[
+            "summary_dispatch.passes_cut=2",
+            "summary_dispatch.runnable=0",
+        ]);
+        assert_eq!(texts(&idle, &Ready::default()), ["Flowing"]);
     }
 
     #[test]
@@ -1223,7 +1247,7 @@ pub(crate) mod tests {
     #[test]
     fn a_gate_with_work_still_flowing_is_an_amber_paused_line_and_names_each_account() {
         let v = judge(&[
-            "summary_dispatch.room_held_account=1",
+            "summary_dispatch.room_held_room=1",
             "acct:work.weekly=1",
             "acct:work.five_hour=1",
             "acct:home.weekly=1",
@@ -1344,6 +1368,7 @@ pub(crate) mod tests {
             "runner_fleet_dispatch.blocked=1",
             "summary_dispatch.passes_cut=4",
             "summary_dispatch.could_start=11",
+            "summary_dispatch.runnable=12",
         ];
         let v = with_steps(&cut, stops, 60);
         assert_eq!(v.level(), Level::Red);

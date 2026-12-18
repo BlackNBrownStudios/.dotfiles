@@ -5,6 +5,7 @@
 
 use super::items::{self, Outcomes};
 use super::kpi::ratio;
+use super::vals::cnt;
 use crate::json::{self, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -102,10 +103,6 @@ fn done<'a>(i: &Inputs, item: &'a Value) -> Done<'a> {
     }
 }
 
-fn num(n: usize) -> Value {
-    Value::Num(n as f64)
-}
-
 /// `.gate_runs > 0`, in jq's order of values (a string is past any number).
 fn ran_gate(ci: &Value) -> bool {
     json::cmp(ci.or("gate_runs", &Value::Num(0.0)), &Value::Num(0.0)).is_gt()
@@ -159,31 +156,31 @@ fn score(i: &Inputs, name: &str, it: &[&Done], ci: &HashMap<String, &Value>) -> 
     let held = l.iter().filter(|d| !d.reverted).count();
     let rok = n.iter().filter(|d| d.red.as_str() == Some("fixed")).count();
     let rbad = n.iter().filter(|d| items::red_again(&d.red)).count();
-    let reds = |x: usize| if i.reds_read { num(x) } else { Value::Null };
+    let reds = |x: usize| if i.reds_read { cnt(x) } else { Value::Null };
     let f = |k: &str, v: Value| (k.to_string(), v);
     let row = Value::Obj(vec![
         f("skill", Value::Str(name.to_string())),
-        f("items", num(n.len())),
-        f("cancelled", num(it.len() - n.len())),
-        f("landed", num(l.len())),
-        f("rated", num(rated)),
+        f("items", cnt(n.len())),
+        f("cancelled", cnt(it.len() - n.len())),
+        f("landed", cnt(l.len())),
+        f("rated", cnt(rated)),
         f("landed_rate", ratio(l.len() as f64, rated as f64)),
         f(
             "failed",
-            num(n
+            cnt(n
                 .iter()
                 .filter(|d| d.item.at("outcome").as_str() == Some("failed"))
                 .count()),
         ),
-        f("held", num(held)),
+        f("held", cnt(held)),
         f("held_rate", ratio(held as f64, l.len() as f64)),
-        f("ci_prs", num(c.prs)),
+        f("ci_prs", cnt(c.prs)),
         f("ci_red_per_pr", ratio(c.red_sum, c.prs as f64)),
-        f("gated", num(c.gated)),
-        f("first_pass", num(c.first)),
+        f("gated", cnt(c.gated)),
+        f("first_pass", cnt(c.first)),
         f("first_pass_share", ratio(c.first as f64, c.gated as f64)),
-        f("fix_tried", num(tried.len())),
-        f("fixed", num(fixed)),
+        f("fix_tried", cnt(tried.len())),
+        f("fixed", cnt(fixed)),
         f("fixed_rate", ratio(fixed as f64, tried.len() as f64)),
         f("reds", reds(rok + rbad)),
         f("reds_held", reds(rok)),

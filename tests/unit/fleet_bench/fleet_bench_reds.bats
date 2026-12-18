@@ -102,7 +102,7 @@ load 'common'
   assert_failure 1
   assert_output 'reds_unfixed 1 (max 0)'
   # NEGATIVE CONTROL: a board that cannot be read is no owner read as absent: reds_unfixed reads ?
-  printf '#!/usr/bin/env bash\n[ "$4" = list ] && exit 1\nexec notes "$@"\n' > "$SANDBOX/bin/notes-unread"
+  printf '#!/usr/bin/env bash\n[ "$5" = list ] && exit 1\nexec notes "$@"\n' > "$SANDBOX/bin/notes-unread"
   chmod +x "$SANDBOX/bin/notes-unread"
   rm -f "$FLEET_BENCH_DIR"/chain.*.counts
   BENCH_NOTES_CMD=notes-unread run "$SUBJECT" chain --check --kpi reds_unfixed

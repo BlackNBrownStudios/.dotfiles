@@ -218,12 +218,13 @@ pub fn item_asks(pending: &str, items: &str, rel: &str, me: &str, panel: &str) -
 /// agents, and a build in one is not work in the others (ar-290).
 pub fn heavy_panes(assess: &str) -> String {
     // Whatever its exit: fleet-assess's table is its answer, as the bash piped it on regardless.
-    let table = Command::new(assess)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
+    let table = crate::output(
+        Command::new(assess)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    .unwrap_or_default();
     let mut out = BTreeSet::new();
     let mut on = false;
     for l in table.split('\n') {
@@ -551,7 +552,7 @@ mod tests {
             "#!/bin/sh\necho 'load 3'\necho 'PID CPU MEM AGE CMD WHO KIND PANE'\necho '1 9 9 1 cargo me build default/%2'\necho '2 9 9 1 node me test -'\necho '3 9 9 1 cargo me build default/%2'\necho\necho '4 9 9 1 x me y default/%9'\n",
         )
         .unwrap();
-        Command::new("chmod").arg("+x").arg(&fa).status().unwrap();
+        crate::status(Command::new("chmod").arg("+x").arg(&fa)).unwrap();
         assert_eq!(heavy_panes(fa.to_str().unwrap()), "default/%2\n");
         assert_eq!(
             heavy_panes("/nonexistent/fleet-assess"),
@@ -606,11 +607,7 @@ mod tests {
         let s = Scratch::new("facts-tops");
         let (repo, inner) = (s.0.join("store"), s.0.join("store/sub"));
         fs::create_dir_all(&inner).unwrap();
-        Command::new("git")
-            .args(["init", "-q"])
-            .arg(&repo)
-            .status()
-            .unwrap();
+        crate::status(Command::new("git").args(["init", "-q"]).arg(&repo)).unwrap();
         let r = repo.to_str().unwrap().to_string();
         assert_eq!(store_tops(&[r.clone(), String::new()]), format!(":{r}:"));
         assert_eq!(

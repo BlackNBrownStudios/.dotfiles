@@ -150,6 +150,45 @@ load 'pick'
   [ -z "$missing" ] || fail "not in tests/rust-inputs.txt:$missing"
 }
 
+# The guard above runs only when picked: #6029 added an unlisted include_str! path, picked no part3,
+# merged green and reddened #5361 (ar-10088). A fixture repo, so the real committed diff is read.
+@test "a change that adds an outside path to a crate source, or deletes a listed one, picks the rust-inputs guard" {
+  local fix="$BATS_TEST_TMPDIR/repo" src
+  mkdir -p "$fix/tests/unit" "$fix/tests/fixtures" "$fix/.local/lib" "$fix/.local/src/c/src"
+  cp "$SUBJECT" "$fix/tests/pick.sh"
+  # crate-links.sh too: a .rs change reaches fronts, which sources it (no .local/bin link, no front).
+  cp "$BATS_TEST_DIRNAME/../../.local/lib/"{test-pick,uncomment,crate-links}.sh "$fix/.local/lib/"
+  : >"$fix/tests/broad.txt"
+  printf '.local/src/c tests/fixtures/listed.txt\n' >"$fix/tests/rust-inputs.txt"
+  printf '@test "a" {\n  run nothing\n}\n' | tee "$fix/tests/unit/a.bats" >"$fix/tests/unit/pick_part3.bats"
+  : >"$fix/tests/fixtures/listed.txt"
+  src="$fix/.local/src/c/src/lib.rs"
+  printf 'pub fn a() -> u8 { 1 }\n' >"$src"
+  git -C "$fix" init -q -b main
+  git -C "$fix" add -A
+  git -C "$fix" -c user.name=t -c user.email=t@t commit -qm base
+  # The negative control: a source change that names no outside path picks nothing.
+  sed -i 's/1 }/2 }/' "$src"
+  git -C "$fix" -c user.name=t -c user.email=t@t commit -qam plain
+  run --separate-stderr "$fix/tests/pick.sh" unit HEAD~1
+  assert_success
+  assert_output ''
+  printf 'const N: &str = include_str!("../../../../tests/fixtures/new.txt");\n' >>"$src"
+  git -C "$fix" -c user.name=t -c user.email=t@t commit -qam include
+  run --separate-stderr "$fix/tests/pick.sh" unit HEAD~1
+  assert_success
+  assert_output unit/pick_part3.bats
+  [[ "$stderr" == *"the rust-inputs guard (unit/pick_part3.bats) runs"* ]] || fail "stderr: $stderr"
+  # A change list with no diff (PICK_CHANGED) reads the source whole.
+  PICK_CHANGED=.local/src/c/src/lib.rs run --separate-stderr "$fix/tests/pick.sh" unit HEAD
+  assert_output unit/pick_part3.bats
+  git -C "$fix" rm -q tests/fixtures/listed.txt
+  git -C "$fix" -c user.name=t -c user.email=t@t commit -qm delete
+  run --separate-stderr "$fix/tests/pick.sh" unit HEAD~1
+  assert_success
+  assert_output unit/pick_part3.bats
+}
+
 
 # A test runs agent-queue, never src/queue/hold.rs: #5705's hold.rs change picked no agent_queue file
 # and went green while two agent_queue_holds.bats tests failed (ar-9382).
@@ -158,7 +197,7 @@ load 'pick'
   PICK_CHANGED=.local/src/fleet/src/queue/hold.rs run --separate-stderr "$SUBJECT" integ HEAD
   assert_success
   # agent-ask too: queue adds methods to call::Call, which ask uses (crate_bins, impl_edges).
-  [[ "$stderr" == *"rebuilds .local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-sessions,"* ]] || fail "stderr: $stderr"
+  [[ "$stderr" == *"rebuilds .local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-sessions .local/bin/fleet-shepherd,"* ]] || fail "stderr: $stderr"
   [[ "$stderr" == *"for 1 changed"* ]]
   for f in "$BATS_TEST_DIRNAME"/../integ/agent_queue/*.bats; do assert_line "integ/agent_queue/${f##*/}"; done
   # A path dependency (agent-core), an input fleet's build.rs embeds (board-keys.sh) and one its
@@ -175,7 +214,8 @@ load 'pick'
 
 @test "a change to the fleet crate's own modules rebuilds only the fronts whose module closure reaches it" {
   local c want
-  # module -> the fronts that name it, directly or through another module; lib.rs, build.rs and
+  # module -> the fronts that name it, directly or through another module (the shepherd reads a
+  # session transcript through ask::session, ar-10306); lib.rs, build.rs and
   # a dependency rebuild every front, and so does a crate-only change mixed with a dependency's.
   while IFS='|' read -r c want; do
     PICK_CHANGED=$(tr ' ' '\n' <<<"$c") run --separate-stderr "$SUBJECT" integ HEAD
@@ -183,14 +223,15 @@ load 'pick'
     [[ "$stderr" == *"rebuilds $want,"* ]] || fail "$c: stderr: $stderr"
   done <<'EOF2'
 .local/src/fleet/src/bench/reds.rs|.local/bin/fleet-bench
-.local/src/fleet/src/ask/due.rs|.local/bin/agent-ask .local/bin/fleet-bench
+.local/src/fleet/src/ask/due.rs|.local/bin/agent-ask .local/bin/fleet-bench .local/bin/fleet-shepherd
 .local/src/fleet/src/bin/agent-ask.rs|.local/bin/agent-ask
-.local/src/fleet/src/acct/core.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-sessions
+.local/src/fleet/src/acct/core.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-sessions .local/bin/fleet-shepherd
 .local/src/fleet/src/forge.rs|.local/bin/fleet-forge
-.local/src/fleet/src/lib.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions
-.local/src/fleet/build.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions
-.local/src/fleet/src/bench/reds.rs .local/src/agent-core/src/lib.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions
+.local/src/fleet/src/lib.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
+.local/src/fleet/build.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
+.local/src/fleet/src/bench/reds.rs .local/src/agent-core/src/lib.rs|.local/bin/agent-ask .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
 .local/src/fleet/src/sessions/git.rs|.local/bin/fleet-sessions
+.local/src/fleet/src/shepherd/close.rs|.local/bin/fleet-shepherd
 EOF2
 }
 

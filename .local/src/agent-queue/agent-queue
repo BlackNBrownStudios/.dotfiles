@@ -34,13 +34,13 @@
 #       (at:, night, after:, hold:), and reap closes the item on that run's own outcome word (fleet-dispatch reap_jobs, QUEUE.md "Job items"). --run is required with --mode job and refused without it.
 #       --takes names further open rows, on either lane, that the item's landing closes and no other item may work: the item's `takes:`, in a plan phase's `takes <row-id>` words
 #       (takes_resolve, mark_row starts each, return un-starts them, live_owner row sees them). set <slug> takes=<id>[,...] changes it.
-#       --row names the open agent board row this --running item works on: see link_row. Without --running it queues
+#       --row names the open agent board row this --running item works on: see src/queue/storyfile.rs link_row. Without --running it queues
 #       nothing and exits AQ_EX_HELD, naming `fleet-dispatch promote --row <id>`, the one door from board to queue (row_door); the --running link
-#       writes the promote ledger's step `promoted` with why door=self (self_door). With no --row,
+#       writes the promote ledger's step `promoted` with why door=self (src/queue/addrun.rs write). With no --row,
 #       --epic or --want, a title whose subject is one open row id works that row too (named_row).
 #       A story row notes reports overlaps a live item's row (`overlaps <slug>`, its overlaps verb) records overlaps: <slug>, a fact, never a hold:
-#       fleet-dispatch skips the item while that one is running, waiting or in review; a --running add marks that item likewise, or tells its session (add_overlap, overlap_settle; ar-7421).
-#       Any other item not from the board files its own story row: see file_story; the row names agent-queue as its origin when the item continues work already on the ledger (story_owed), and a refusal by the board's intake queues nothing (exit 6). Every writer's story row takes notes' one intake path (ar-7422):
+#       fleet-dispatch skips the item while that one is running, waiting or in review; a --running add marks that item likewise, or tells its session (addrun.rs overlap_said, overlap_settle; ar-7421).
+#       Any other item not from the board files its own story row: see src/queue/storyfile.rs file_story; the row names agent-queue as its origin when the item continues work already on the ledger (addrun.rs story_owed), and a refusal by the board's intake queues nothing (exit 6). Every writer's story row takes notes' one intake path (ar-7422):
 #       it waits in the outbox while inbox-triage reads it, so the item is queued with no row. A slug that already
 #       finished ok is refused unless --repeat says this is new work under it: see finished_ok.
 #   add --plan <plan.md> [--dry-run | --check] [--phase P<n>[,P<m>]] [--project p] [--priority p] [--tags t] [--weight w] [--after slug[,slug...]] [--slug prefix] [--keep N] [--repeat]
@@ -136,7 +136,7 @@
 #   credit-of <project> < changed-paths  print what attribute would record ("<winner>\t<touches>"), writing nothing
 #   overlaps [--self <slug>]... <row id>...   each row id an active item works or takes, "<id>\t<slug>\t<state>\t<sessions>",
 #       not counting a --self item, AQ_OVERLAP_SELF, their plan's items or AQ_OVERLAP_PLAN's: `notes ptask add` asks it which live item holds a
-#       row like the one it files (ar-7421), and add records the overlap it reports (add_overlap)
+#       row like the one it files (ar-7421), and add records the overlap it reports (addrun.rs overlap_said)
 #   owner-check [--self <slug>] [--cause <id>] [--pr <owner>/<repo>#<N>] [--row <board>:<id>]...   the live item that owns the cause,
 #       PR or a row, "<what>\t<slug>\t<state>\t<session>", exit 3; none, exit 0: the board door (`notes ptask add`) refuses a filing on 3 (ar-9810)
 #   grant-names <slug>                   the names a hold grant can give the item (row id or slug, #of/ epics, plan slug), space-separated: agent-land passes them to agent-hold covers --for
@@ -165,7 +165,7 @@
 # A held add waits in queued/ on its own after: and hold tags (src/queue/hold.rs), and dispatch starts it once they
 # clear; only a wait on a board row (--after <row-id>) is filed as its board row carrying the gate, and
 # exits AQ_EX_HELD (cmd_add, writers.rs board_gates). A plan phase held on another phase goes to its row gated #after/ once
-# both have rows (fleet-dispatch reap_after_rows). An item that closes ok pulls the rows
+# both have rows (fleet-dispatch reap_held_rows). An item that closes ok pulls the rows
 # gated #after/<its row> at once (pull_after, fleet-dispatch pull-after). A low one, or a machine
 # filer's, waits for a dispatch pass, which starts the queue in priority order. AGENT_QUEUE_START=0 only queues, a pull included.
 # Weight: heavy holds two of fleet-dispatch's run units, light one; see weight_of.
@@ -213,7 +213,7 @@ PROJECT_MAP_FILE="$AQ_MAP"
 # set so a later settings.sh load skips the registry read until a setting is asked for.
 _SETTINGS_LAZY=1
 lazy_lib "$AQ_BIN/../lib/settings.sh" "${CHAIN_EVENT_LIB:-$AQ_BIN/../lib/chain-event.sh}" \
-  "${MACHINE_MODE_LIB:-$AQ_BIN/../lib/machine-mode.sh}" "$AQ_BIN"/../lib/{dispatch-wake,forge-pr,watch-item,fmt,frontmatter,caller,agent-merge-proof}.sh
+  "${MACHINE_MODE_LIB:-$AQ_BIN/../lib/machine-mode.sh}" "$AQ_BIN"/../lib/{dispatch-wake,origin-repo,forge-pr,watch-item,fmt,frontmatter,caller,agent-merge-proof}.sh
 # The one reader of a plan's `## Phases` checklist and `epic:` line, shared with fleet-sessions.
 # shellcheck source=../lib/plan-phases.sh
 . "${PLAN_PHASES_LIB:-$AQ_BIN/../lib/plan-phases.sh}"

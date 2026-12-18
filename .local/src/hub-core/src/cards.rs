@@ -586,12 +586,9 @@ fn room(mut c: Card, v: &crate::queue_verdict::Verdict) -> Card {
         let ul = if units >= cap { Level::Warn } else { Level::Ok };
         c = c.part("Sessions", format!("{total} of {cap}"), ul);
         let f = |k: &str| v.fact(&format!("dispatch.{k}"));
-        // Held on load, the load is the one the gate judged, as the pause line says it.
-        let load = if d("room_held_load") == Some(1) {
-            f("room_load_at_hold")
-        } else {
-            f("room_load")
-        };
+        // Held on load, the load is the one the gate judged, as the pause line says it: the
+        // feed carries room_load_at_hold only when the machine gate held on load.
+        let load = f("room_load_at_hold").or_else(|| f("room_load"));
         if let (Some(load), Some(lcap)) = (load, f("room_load_cap")) {
             let ll = if load > lcap {
                 Level::Red

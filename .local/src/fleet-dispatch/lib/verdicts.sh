@@ -102,7 +102,7 @@ judge_work() {
 # JUDGE_WHY to why and returns the call's code (EX_BUDGET for a budget stop). JUDGE_REPLY is the
 # reply's head, for the log line of a reply with no verdicts.
 judge_ask() {
-  local rows n prompt wd out rc err schema=()
+  local rows n prompt wd out rc err why="" schema=()
   JUDGE_VERDICTS='' JUDGE_REPLY=''
   # Rows are numbered and counted: on 2026-11-07 two 40-row passes came back with 39 verdicts,
   # each dropping one row whole (hc-122, ar-269), and a dropped row is asked for again.
@@ -121,14 +121,14 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
   # The call runs in an empty directory: from inside a repo, that repo's Stop hook runs its
   # tests after the answer, and the model's last message becomes a reply to the hook instead
   # of the verdicts (2026-10-27, run from ~/.dotfiles: every pass failed on one row).
-  wd=$(scratch_mktemp -d)
+  wd=$(scratch_mktemp -d) || why="no scratch dir to run the call in"
   # Claude Code checks the reply against this schema and hands a short one back to the model in
   # the same call, so a dropped row is usually answered there; judge asks once more for the rest.
-  if [ -n "$DISPATCH_SCHEMA" ]; then
-    judge_schema "$n" "$3" "$4" > "$wd/schema.json" ||
-      { rm -rf -- "$wd"; JUDGE_WHY="could not read the schema at $DISPATCH_SCHEMA"; return 1; }
+  if [ -z "$why" ] && [ -n "$DISPATCH_SCHEMA" ]; then
+    judge_schema "$n" "$3" "$4" > "$wd/schema.json" || { rm -rf -- "$wd"; why="could not read the schema at $DISPATCH_SCHEMA"; }
     schema=(--schema "$wd/schema.json")
   fi
+  [ -z "$why" ] || { JUDGE_WHY=$why; return 1; }
   # shellcheck disable=SC2086 # the command is a word list by design (overridable in tests)
   out=$(cd "$wd" && AGENTCTL_CALL_ID="$2" $DISPATCH_JUDGE_CMD ${schema[@]+"${schema[@]}"} -p "$prompt" 2>"$wd/err")
   rc=$?
@@ -184,7 +184,7 @@ judge_missing() {
 size_back() {
   local prof p lane key s raw flag
   while IFS=$'\t' read -r prof p lane key s; do
-    flag=(); [ "$lane" = agent ] && flag=(--agent)
+    flag=(); [ "$lane" = agent ] && flag=(--owner agent)
     np "$prof" ptask "$p" "${flag[@]}" tag --add "size/$s" "$key" >/dev/null 2>&1 || { say "size_back: could not tag $p $key size/$s"; continue; }
     raw=$(row_line "$prof" "$p" "$lane" "$key")
     [ -n "$raw" ] || continue
@@ -219,16 +219,16 @@ exits_eligible() {
   jq -Rsc 'split("\n") | map(select(length > 0))' <<<"$elig"
 }
 
-# sheet_row <profile> <project> <row id> <row body> [detail line]... -- move the agent row to the human lane, its id
-# kept (so a row gated #after/ on it still is), with each detail line (the capability that says why it is the
-# human's) and its #worker/ tags off, so no worker takes it there. The move files no copy and retags an #owner/ tag
-# to human (notes lift_lane), so the row's owner and sheet agree (ar-7683). rc 1 when notes would not move it.
+# sheet_row <profile> <project> <row id> <row body> [detail line]... -- hand the agent row to the human: `ptask owner`
+# retags it #owner/human in place, its id kept (so a row gated #after/ on it still is), with each detail line (the
+# capability that says why it is the human's) added to its brief, then its #worker/ tags come off, so no worker takes
+# it (ar-7683). rc 1 when notes would not retag it.
 sheet_row() {
   local prof=$1 p=$2 id=$3 body=$4 g
   local -a dargs=()
   shift 4
   for g in "$@"; do dargs+=(--detail "$g"); done
-  np "$prof" ptask "$p" lane human "${dargs[@]}" "$id" >/dev/null 2>&1 || return 1
+  np "$prof" ptask "$p" owner "$id" human "${dargs[@]}" >/dev/null 2>&1 || return 1
   for g in $(grep -oE '(^|[[:space:]])#worker/[^[:space:]]+' <<<"$body" | tr -d ' #'); do
     np "$prof" ptask "$p" tag --remove "$g" "$id" >/dev/null 2>&1 || true
   done
@@ -341,7 +341,7 @@ sheet_gate_all() {
   shift 4
   for id in "$@"; do
     if ! sheet_gate "$prof" "$p" "$id" "$g" "$old"; then
-      for id in "${@:1:n}"; do np "$prof" ptask "$p" --agent tag --remove "$g" "$id" </dev/null >/dev/null 2>&1; done
+      for id in "${@:1:n}"; do np "$prof" ptask "$p" --owner agent tag --remove "$g" "$id" </dev/null >/dev/null 2>&1; done
       return 1
     fi
     n=$(( n + 1 ))
@@ -352,7 +352,7 @@ sheet_gate_all() {
 sheet_gate() {
   local -a rm=()
   [ -z "${5:-}" ] || [ "$5" = "$4" ] || rm=(--remove "$5")
-  np "$1" ptask "$2" --agent tag --add "$4" "${rm[@]}" "$3" </dev/null >/dev/null 2>&1
+  np "$1" ptask "$2" --owner agent tag --add "$4" "${rm[@]}" "$3" </dev/null >/dev/null 2>&1
 }
 
 # route [--dry-run] -- each open agent row with no live owner (row-state) moved to the owner its state names, and each
@@ -429,7 +429,7 @@ route_rows() {
         sheet_join "$prof" "$p" "$id" "$rec" "$why; $raw" "$board" ||
           { say "route: $p $id did not join its board's decision sheet"; continue; } ;;
       gate)
-        np "$prof" ptask "$p" --agent tag --add "$gate" "$id" </dev/null >/dev/null 2>&1 || { say "route: could not gate $p $id #$gate"; continue; } ;;
+        np "$prof" ptask "$p" --owner agent tag --add "$gate" "$id" </dev/null >/dev/null 2>&1 || { say "route: could not gate $p $id #$gate"; continue; } ;;
       ungate)
         untag=() copy_of=() dead_json='' copy_json='' dead_ids=()
         for g in $gate; do [[ $g != after/* ]] || dead_ids+=("${g#after/}"); done
@@ -443,7 +443,7 @@ route_rows() {
           untag+=(--remove "$g")
           for c in $to; do untag+=(--add "after/$c"); done
         done
-        np "$prof" ptask "$p" --agent tag "${untag[@]}" "$id" </dev/null >/dev/null 2>&1 || { say "route: could not retag $p $id (${untag[*]})"; continue; } ;;
+        np "$prof" ptask "$p" --owner agent tag "${untag[@]}" "$id" </dev/null >/dev/null 2>&1 || { say "route: could not retag $p $id (${untag[*]})"; continue; } ;;
       link)
         out=$(agent-queue link "$item" "$p:$id" ${prof:+"profile=$prof"} --free </dev/null 2>&1) ||
           { say "route: $p agent row $id names queue item $item, which has no row, but would not link ($(tail -n 1 <<<"$out"))"; continue; }
@@ -528,13 +528,13 @@ exit_capped() {
 # it covers the whole change (ar-8733). The item is filed as check (route_rows), not the row's own type: it ends in
 # board rows, never a PR, and check's kinds.json exit is report, not pr, so a close reads unrated, not no-pr (OUTCOME_JQ; ar-8837).
 shape_brief() {
-  local how="Split it into agent rows each #size/s or #size/m with a brief (notes ptask $1 --agent split $2 --as ...), or, when it is one piece of work, rewrite the row in place to S or M with a brief."
+  local how="Split it into agent rows each #size/s or #size/m with a brief (notes ptask $1 --owner agent split $2 --as ...), or, when it is one piece of work, rewrite the row in place to S or M with a brief."
   [ "$3" != 1 ] || how="An open row gates #after/ on $2, so keep its id: rewrite the row in place to S or M with a brief, and file any work beyond that as new rows."
   [ "$3" = 1 ] || [[ "$4" != "judge: duplicate:"* ]] ||
     how="Check the queue item or PR the reason names. When it covers the whole change: agent-queue drop $2 --dup-of <its slug> (an open item) or --done-by <owner/repo#N> (a merged PR) --why \"<what covers it>\", and stop. When it covers part: rewrite the row in place to what is left, S or M with a brief. When it covers none: rewrite the row so its difference from that work is plain."
   # rec ask: the judge's human step is a decision (skip_move), a choice the human answers by an ask, never a sheet line.
   [ "${6:-}" != ask ] ||
-    how="Its human step is a decision, which is an ask (capabilities.md), never a sheet line. When the row, its links or a check you can run already settle it, rewrite the row in place to the agent work that is left. Else post that decision as one ask in plain words with your pick (agent-ask post --recommend), gate the row on it (notes ptask $1 --agent tag --add ask/<its id> $2), and rewrite the row in place so the work after the answer is agent work, S or M with a brief."
+    how="Its human step is a decision, which is an ask (capabilities.md), never a sheet line. When the row, its links or a check you can run already settle it, rewrite the row in place to the agent work that is left. Else post that decision as one ask in plain words with your pick (agent-ask post --recommend), gate the row on it (notes ptask $1 --owner agent tag --add ask/<its id> $2), and rewrite the row in place so the work after the answer is agent work, S or M with a brief."
   printf 'Shape agent row %s of %s, which no worker can take as it reads (%s). %s Change no code. A row kept in place: agent-queue return %s --why "shaped in place", so dispatch picks it; a split: agent-queue move %s done --status ok. Row: %s\n' \
     "$2" "$1" "$4" "$how" "$2" "$2" "$5"
 }

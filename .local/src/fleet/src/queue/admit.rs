@@ -408,7 +408,7 @@ pub fn overflow_said(kept: &str, project: &str, name: &str, gates: &str) -> Said
         },
         "" => Said {
             err: vec![format!(
-                "agent-queue: {project} has no board row to file this on: notes ptask {project} --agent add \"<type(area): title> #size/s{}\"",
+                "agent-queue: {project} has no board row to file this on: notes ptask {project} --owner agent add \"<type(area): title> #size/s{}\"",
                 if g.is_empty() { String::new() } else { format!(" {g}") }
             )],
             out: None,

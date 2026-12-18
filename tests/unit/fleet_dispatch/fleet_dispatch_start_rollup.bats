@@ -195,7 +195,7 @@ lane_event() {
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   assert_output --partial 'filed: fix(trainee): nim:glm runs keep stopping with no diff or marker (3 since'
-  run grep -c '^notes ptask agent-runtime --agent add ' "$NOTES_FIXTURE/calls.log"
+  run grep -c '^notes ptask agent-runtime --owner agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 1
   run grep -F "add --why minor-fault fix(trainee): nim:glm runs keep stopping with no diff or marker #size/s #of/ar-4724 #low --origin fleet-dispatch --$(rcause trainee 'keep stopping with no diff or marker' | sed 's/:/ /; s/ origin.*//') --detail 3 trainee rejects since" "$NOTES_FIXTURE/calls.log"
   assert_success
@@ -203,7 +203,7 @@ lane_event() {
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   assert_output 'rollup: no new cause since '"$(date -u -d '7 days ago' +%F)"
-  run grep -c '^notes ptask agent-runtime --agent add ' "$NOTES_FIXTURE/calls.log"
+  run grep -c '^notes ptask agent-runtime --owner agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 1
 }
 
@@ -215,7 +215,7 @@ lane_event() {
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   assert_output 'rollup: no new cause since '"$(date -u -d '7 days ago' +%F)"
-  assert_not_called 'ptask agent-runtime --agent add'
+  assert_not_called 'ptask agent-runtime --owner agent add'
 }
 
 @test "rollup: two rejects of a cause, or three older than the window, file nothing" {
@@ -225,7 +225,7 @@ lane_event() {
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   assert_output 'under the bar (2 of 3): fix(trainee): nim:minimax runs keep ending on end provider (nim:minimax 2)'
-  assert_not_called 'ptask agent-runtime --agent add'
+  assert_not_called 'ptask agent-runtime --owner agent add'
 }
 
 @test "rollup: a diff refused for the file it touched is one cause whichever file it was (ar-5117)" {
@@ -248,7 +248,7 @@ lane_event() {
   assert_success
   assert_output --partial 'joined ar-9: fix(trainee): trainee runs keep ending on end provider (3 since'
   assert_output --partial 'nim:minimax 2, ocfree:beam 1)'
-  assert_not_called 'ptask agent-runtime --agent add'
+  assert_not_called 'ptask agent-runtime --owner agent add'
   # with no open row it files one, and says which harnesses to look in
   : > "$NOTES_FIXTURE/rows.agent-runtime.agent"; rm -f "$FLEET_DISPATCH_DIR/rollup.tsv"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
@@ -294,7 +294,7 @@ lane_event() {
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
   assert_output 'joined ar-7: fix(trainee): trainee runs keep stopping with no diff or marker (3 since '"$(date -u -d '7 days ago' +%F)"': agy:flash 3)'
-  run grep -c '^notes ptask agent-runtime --agent add ' "$NOTES_FIXTURE/calls.log"
+  run grep -c '^notes ptask agent-runtime --owner agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 2
   rows="$NOTES_FIXTURE/rows.agent-runtime.agent"
   grep -q -- '- \[x\].*id:ar-8 ' "$rows" || fail "the row of a cause with no event left stayed open"
@@ -380,7 +380,7 @@ lane_event() {
   run grep -F 'fix(runs): ' "$NOTES_FIXTURE/calls.log"
   assert_output --partial '#size/s #of/ar-4724 #low'
   assert_output --partial 'Fix it in why claude:'
-  run grep -c '^notes ptask agent-runtime --agent add ' "$NOTES_FIXTURE/calls.log"
+  run grep -c '^notes ptask agent-runtime --owner agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 1
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_output 'rollup: no new cause since '"$(date -u -d '7 days ago' +%F)"
@@ -404,7 +404,7 @@ lane_event() {
   assert_success
   run grep -F 'Undo: model-lane promote trainee --class - --candidate nim:glm' "$NOTES_FIXTURE/calls.log"
   assert_success
-  run grep -c '^notes ptask agent-runtime --agent add ' "$NOTES_FIXTURE/calls.log"
+  run grep -c '^notes ptask agent-runtime --owner agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 2
   # the next night, and a later event while the row is open: joined, not twinned
   row agent-runtime agent ar-5 '- [x] fix(model-lane): nim:glm left the trainee roster #low <!-- id:ar-5 -->'
@@ -415,7 +415,7 @@ lane_event() {
   assert_success
   assert_output --partial 'joined ar-6: fix(model-lane): claude:sonnet left lane opus for fix/m'
   assert_output --partial 'filed: fix(model-lane): nim:glm left the trainee roster'
-  run grep -c '^notes ptask agent-runtime --agent add ' "$NOTES_FIXTURE/calls.log"
+  run grep -c '^notes ptask agent-runtime --owner agent add ' "$NOTES_FIXTURE/calls.log"
   assert_output 3
 }
 

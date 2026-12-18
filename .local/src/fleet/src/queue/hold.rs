@@ -7,7 +7,7 @@
 //! The forge read (so_pr_view) and the rbw host hop (fleet_host_run) are shared bash: this runs the
 //! bash entry's `glue` verb for them, as one program, until the forge client is ported (P43).
 
-use super::{asks, store};
+use super::{asks, gate, store, tags};
 use crate::clock;
 use project_map::Registry;
 use std::collections::HashMap;
@@ -15,6 +15,8 @@ use std::fs;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+mod prcache;
 
 /// What a hold reads beyond the queue: each program and setting the bash entry names (its AQ_* lines).
 pub struct World {
@@ -64,6 +66,8 @@ pub struct Eval<'a> {
     rbw_cached: bool,
     /// The project map at `w.map`, read on the first same_checkout; None inside when it is unreadable.
     reg: std::cell::OnceCell<Option<Registry>>,
+    /// The gates of the rows queued items take, read on the first item that takes one (taken_wait).
+    taken: Option<Box<gate::Taken<'a>>>,
 }
 
 /// A program's stdout with its trailing newlines cut, as `$(...)` reads it, and its exit: 127 when
@@ -258,7 +262,7 @@ pub fn item_grant_names(f: &str) -> String {
 
 /// human_work: the human asked for this work: added --from human, or a #requested row.
 fn human_work(from: &str, tags: &str) -> bool {
-    from == "human" || has_word(tags, "requested") || has_word(tags, "#requested")
+    from == "human" || tags::requested(tags)
 }
 
 /// desk_class: the item's desk:<class>, other when it names none.
@@ -374,6 +378,7 @@ impl<'a> Eval<'a> {
             now: clock::now(),
             rbw_cached: false,
             reg: std::cell::OnceCell::new(),
+            taken: None,
         }
     }
 
@@ -477,48 +482,6 @@ impl<'a> Eval<'a> {
         store::newest_done(Self::of_slug(done, slug))
             .and_then(|f| store::header(&f, "status"))
             .unwrap_or_default()
-    }
-
-    /// pr_state: the PR's state (MERGED, OPEN, CLOSED) from its forge, or empty when it cannot say,
-    /// which holds. MERGED is cached for good, any other answer for pr_ttl seconds: one read per PR
-    /// a pass (5,241 uncached REST calls on 2026-11-14).
-    pub fn pr_state(&mut self, r: &str) -> String {
-        let f = self.w.pr_cache.join(r.replace(['/', '#'], "_"));
-        if let Ok(s) = fs::read_to_string(&f) {
-            let s = s.trim_end_matches('\n');
-            let age = fs::metadata(&f)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
-                .map_or(i64::MAX, |d| self.now - d.as_secs() as i64);
-            if s == "MERGED" || age < self.w.pr_ttl {
-                return s.to_string();
-            }
-        }
-        // The glue answers OPEN with the repo's open-PR list file on a second line when the PR is
-        // in that list (one `gh pr list` per repo a TTL, not a `pr view` per PR: 723 calls/h on
-        // 2026-12-08). That answer is as old as the list, so its entry takes the list's mtime and a
-        // merge shows within one TTL, not two.
-        let (rc, out) = run(&self.w.glue, &["glue", "pr-state", r], &[]);
-        let mut lines = out.lines();
-        let state = if rc == 0 {
-            lines.next().unwrap_or("").to_string()
-        } else {
-            String::new()
-        };
-        let listed = lines
-            .next()
-            .filter(|_| rc == 0)
-            .and_then(|l| fs::metadata(l).ok()?.modified().ok());
-        let _ = fs::create_dir_all(&self.w.pr_cache);
-        let _ = fs::write(&f, format!("{state}\n"));
-        if let Some(t) = listed {
-            let _ = fs::File::options()
-                .write(true)
-                .open(&f)
-                .and_then(|h| h.set_modified(t));
-        }
-        state
     }
 
     fn pr_open(&mut self, r: &str) -> bool {
@@ -787,17 +750,47 @@ impl<'a> Eval<'a> {
     ) -> Hold {
         let dep = if dep.is_empty() { file } else { dep };
         let mut h = self.after_hold(after, tags, file, dep);
-        if !h.why.is_empty() || tags.is_empty() {
+        if !h.why.is_empty() {
             return h;
         }
-        let at = self.tag_clock(tags);
-        for tag in tags.split_whitespace() {
-            if let Some((why, dead)) = self.tag_hold(tag, tags, file, dep, &at, desk_scan) {
-                (h.why, h.dead) = (why, dead);
-                return h;
-            }
+        if let Some((why, dead)) = self
+            .tags_hold(tags, file, dep, desk_scan)
+            .or_else(|| self.taken_wait(dep))
+        {
+            (h.why, h.dead) = (why, dead);
         }
         h
+    }
+
+    /// The first tag of `tags` that holds the item, as tag_hold answers it.
+    fn tags_hold(
+        &mut self,
+        tags: &str,
+        file: &str,
+        dep: &str,
+        desk_scan: bool,
+    ) -> Option<(String, bool)> {
+        if tags.is_empty() {
+            return None;
+        }
+        let at = self.tag_clock(tags);
+        tags.split_whitespace()
+            .find_map(|tag| self.tag_hold(tag, tags, file, dep, &at, desk_scan))
+    }
+
+    /// The item at `file` waits on the gates of each board row it `takes:` (gate::Taken, ar-10219):
+    /// a plan phase item that takes a row would otherwise start it past a gate promote holds it on.
+    /// `file` is the item (hold's `dep`: a hand start and the desk scan pass it there). None for no
+    /// file (hold::head reads none), or one that takes no row.
+    fn taken_wait(&mut self, file: &str) -> Option<(String, bool)> {
+        let keys = gate::taken_keys(file);
+        if keys.is_empty() {
+            return None;
+        }
+        let w = self.w;
+        self.taken
+            .get_or_insert_with(|| Box::new(gate::Taken::new(w)))
+            .wait(&keys)
     }
 
     /// The `after:` half of hold_for: every slug in after: must have closed ok; a dead one wins,
@@ -1034,13 +1027,13 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     /// A program at `p` that runs `body` under sh.
-    fn script(p: &Path, body: &str) -> String {
+    pub(super) fn script(p: &Path, body: &str) -> String {
         write(p, &format!("#!/bin/sh\n{body}\n"));
         fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
         p.display().to_string()
     }
 
-    fn world(s: &Scratch) -> World {
+    pub(super) fn world(s: &Scratch) -> World {
         let d = &s.0;
         World {
             dir: d.join("q"),
@@ -1097,6 +1090,37 @@ mod tests {
             "{}",
             dead.why
         );
+    }
+
+    // ar-10219: an item that takes a board row waits on that row's gates, as promote holds the row.
+    #[test]
+    fn an_item_that_takes_a_gated_row_holds_until_the_gate_clears() {
+        let s = Scratch::new("hold-takes");
+        let w = world(&s);
+        let f = item(&w, "queued", "p", "row: ar:ar-1\ntakes: ar:ar-1\n");
+        let g = item(&w, "queued", "q", "takes: ar:ar-3\n");
+        let n = item(&w, "queued", "n", "");
+        let mut e = Eval::new(&w);
+        e.taken = Some(Box::new(gate::Taken::with_rows(
+            &w,
+            &[
+                ("ar-1", Some(&["of/ar-9", "after/ar-2"])),
+                ("ar-3", Some(&["size/s"])),
+            ],
+            &[("ar-2", "open")],
+        )));
+        let h = e.hold("", "", &f, "", false);
+        assert_eq!(
+            h.why,
+            "takes ar-1, whose gate #after/ar-2 waits: after ar-2 (open)"
+        );
+        assert!(!h.dead);
+        // A hand start and the desk scan pass the item as dep, with no file: it waits the same.
+        assert_eq!(e.hold("", "", "", &f, false).why, h.why);
+        assert_eq!(e.hold("", "", &g, "", false), Hold::default());
+        assert_eq!(e.hold("", "", &n, "", false), Hold::default());
+        // Its own after: and tags still answer first.
+        assert_eq!(e.hold("a", "", &f, "", false).why, "after a");
     }
 
     // ar-10087: four validate items with after: cleared were picked every pass and refused by start.

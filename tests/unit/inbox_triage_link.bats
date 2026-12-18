@@ -60,7 +60,7 @@ written() { printf 'filed feat(menu): menus\n  - [ ] feat(menu): menus #size/s <
   link_item level "$(written menus)"
   [ ! -e "$LOG/aq" ] || fail "linked: $(cat "$LOG/aq")"
   run cat "$LOG/notes"
-  assert_output 'ptask level --agent drop --why a second story row of item menus, which works level:lv-4 -- lv-9'
+  assert_output 'ptask level --owner agent drop --why a second story row of item menus, which works level:lv-4 -- lv-9'
   run cat "$LOG/said"
   assert_output --partial 'lv-9 dropped, a second story row of item menus, which works level:lv-4'
 }
@@ -99,7 +99,7 @@ written() { printf 'filed feat(menu): menus\n  - [ ] feat(menu): menus #size/s <
   run link_item level "$(written menus)"
   assert_success
   run cat "$LOG/said"
-  assert_output --partial 'lv-9 is a second story row of item menus, which works level:lv-4, and was not dropped (notes: no open row lv-9): notes ptask level --agent drop'
+  assert_output --partial 'lv-9 is a second story row of item menus, which works level:lv-4, and was not dropped (notes: no open row lv-9): notes ptask level --owner agent drop'
 }
 
 # ar-7957: a line filed with #from/<slug> is what a returned row gated #outbox/<slug> waits on.
@@ -139,16 +139,16 @@ written() { printf 'filed feat(menu): menus\n  - [ ] feat(menu): menus #size/s <
     case " $* " in *" file "*) printf 'filed check(deploy): recheck\n  - [ ] check(deploy): recheck #high <!-- id:hc-2138 -->\n    item: after-deploy-2431-36100b9-home-config\n' ;; esac
   }
   file_line agent-runtime '- [ ] #agent #from/ar-9669 #origin/agent-queue check(deploy): recheck #high' 'check(deploy): recheck' \
-    --lane agent --project home-config --why 'model: an ops recheck'
+    --owner agent --project home-config --why 'model: an ops recheck'
   [ "$FILED_ID" = hc-2138 ] || fail "FILED_ID=$FILED_ID"
   run cat "$LOG/notes"
-  assert_output --partial 'ptask agent-runtime --exact file --lane agent --project home-config'
+  assert_output --partial 'ptask agent-runtime --exact file --owner agent --project home-config'
   run cat "$LOG/aq"
   assert_output $'link after-deploy-2431-36100b9-home-config home-config:hc-2138 profile=personal\noutbox-filed ar-9669 home-config:hc-2138 profile=personal'
   # NEGATIVE CONTROL: with no --project the row is filed on the inbox's own board, and linked there.
   : >"$LOG/aq"
   notes() { case " $* " in *" file "*) printf 'filed check(deploy): recheck\n  - [ ] check(deploy): recheck <!-- id:ar-9701 -->\n    item: after-deploy-2431-36100b9-home-config\n' ;; esac; }
-  file_line agent-runtime '- [ ] #agent #from/ar-9669 check(deploy): recheck' 'check(deploy): recheck' --lane agent
+  file_line agent-runtime '- [ ] #agent #from/ar-9669 check(deploy): recheck' 'check(deploy): recheck' --owner agent
   run cat "$LOG/aq"
   assert_output $'link after-deploy-2431-36100b9-home-config agent-runtime:ar-9701 profile=personal\noutbox-filed ar-9669 agent-runtime:ar-9701 profile=personal'
 }
@@ -164,7 +164,7 @@ written() { printf 'filed feat(menu): menus\n  - [ ] feat(menu): menus #size/s <
     --as --project --project home-config --why --dup
   [ "$FILED_ID" = hc-1 ] || fail "FILED_ID=$FILED_ID"
   run grep -- ' drop ' "$LOG/notes"
-  assert_output 'ptask home-config --agent drop --why a second story row of item menus, which works home-config:hc-1 -- hc-2138'
+  assert_output 'ptask home-config --owner agent drop --why a second story row of item menus, which works home-config:hc-1 -- hc-2138'
   run cat "$LOG/aq"
   assert_output 'outbox-filed menus home-config:hc-1 profile=personal'
 }

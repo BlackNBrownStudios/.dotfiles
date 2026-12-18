@@ -548,7 +548,7 @@ first_run_wait() {
 # head_has_workflows [<dir>...]: whether HEAD has any of these workflow dirs (default: every forge's).
 head_has_workflows() {
   [ $# -gt 0 ] || set -- .github/workflows .forgejo/workflows .gitea/workflows
-  git ls-tree -d --name-only HEAD "$@" 2>/dev/null | grep -q .
+  grep -q . <<<"$(git ls-tree -d --name-only HEAD "$@" 2>/dev/null)"
 }
 
 # fj_wait_checks: Forgejo has no watch, and no event a script can await, so the head's statuses are
@@ -621,8 +621,7 @@ own_head() {
     done
     fail head "HEAD ${here:0:8} is $remote's $head_ref, but the PR still reads $seen after $try polls: re-run once $forge catches up"
   fi
-  # awk reads to EOF: an early exit SIGPIPEs git and pipefail turns that into 141 with no line
-  wt=$(git worktree list --porcelain 2>/dev/null | awk -v b="branch refs/heads/$head_ref" '/^worktree /{p = substr($0, 10)} $0 == b && !f { print p; f = 1 }')
+  wt=$(branch_worktree "$head_ref")
   top=$(git rev-parse --show-toplevel 2>/dev/null || true)
   if [ -n "$wt" ] && [ "$wt" = "$top" ]; then
     fail head "HEAD ${here:0:8} is not the PR's head ${head_oid:0:8} though this checkout has $head_ref: push your commits, or pull the branch, then re-run"
@@ -716,7 +715,7 @@ own_files() {
 }
 
 # landing_marked <rev>: <rev> is a merge-up catch_up pushed for a base that changed lines near the head's own (LANDING_TRAILER).
-landing_marked() { git log -1 --format=%B "$1" 2>/dev/null | grep -qxF "$LANDING_TRAILER"; }
+landing_marked() { grep -qxF "$LANDING_TRAILER" <<<"$(git log -1 --format=%B "$1" 2>/dev/null)"; }
 
 # landing_blocker <merge-up|land> <strict yes|no>: prints the landing in flight on <base> that this
 # step would make stale ("#<n>, <why>"), or fails when there is none. Strict: an open PR up to date

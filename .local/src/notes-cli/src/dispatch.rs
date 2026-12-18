@@ -24,6 +24,7 @@ struct PtaskCtx<'a> {
     log: &'a Log,
     name: &'a str,
     lane: Lane,
+    owner: Option<Lane>,
     exact: bool,
     pick: &'a dyn Fn(&[String]) -> Result<Pick>,
     writer: &'a project_tasks::Writer,
@@ -57,11 +58,11 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
         Cmd::Focus { all, sub } => cmd_focus(prof, log, all, sub)?,
         Cmd::Ptask {
             name,
-            agent,
+            owner,
             exact,
             sub,
             ..
-        } => cmd_ptask(prof, log, &name, agent, exact, sub)?,
+        } => cmd_ptask(prof, log, &name, owner, exact, sub)?,
         cmd @ Cmd::Board { .. } => cmd_board(log, cmd)?,
         Cmd::Outbox { sub } => cmd_outbox(prof, log, sub)?,
         cmd @ Cmd::Log { .. } => cmd_log(prof, cmd)?,
@@ -222,25 +223,24 @@ fn write_lock(prof: &Prof, sub: &Option<PtaskCmd>) -> Result<Option<crate::md::F
             | PtaskCmd::Similar { .. }
             | PtaskCmd::Propose { .. }
             | PtaskCmd::Redate { dry_run: true, .. }
-            | PtaskCmd::Retire(project_tasks::RetireArgs { dry_run: true, .. })
-            | PtaskCmd::OneSheet { apply: false },
+            | PtaskCmd::Retire(project_tasks::RetireArgs { dry_run: true, .. }),
         ) => None,
         Some(_) => Some(prof.lock(project_tasks::LOCK)?),
     })
 }
 
-/// `notes ptask <name> [--agent] [verb]`: the sheet's verbs, writers under the ptask lock.
+/// `notes ptask <name> [--owner <who>] [verb]`: the sheet's verbs, writers under the ptask lock.
 fn cmd_ptask(
     prof: &Prof,
     log: &Log,
     name: &str,
-    agent: bool,
+    owner: Option<Lane>,
     exact: bool,
     sub: Option<PtaskCmd>,
 ) -> Result<i32> {
     let name = project_map::canonical(name);
-    let lane = if agent { Lane::Agent } else { Lane::Human };
-    let sheet = project_tasks::sheet_of(prof, &name, lane)?;
+    let lane = owner.unwrap_or(Lane::Human);
+    let sheet = project_tasks::sheet_of(prof, &name)?;
     let pick = |query: &[String]| -> anyhow::Result<Pick> {
         let pick = Pick::new(&query.join(" "), exact)?;
         match &sheet {
@@ -249,7 +249,7 @@ fn cmd_ptask(
         }
     };
     // A choice is an ask: posted before the lock, which the ask's own `notes ptask add` may take.
-    if let Some(rc) = crate::ptask_decision(log, &name, lane, &sub)? {
+    if let Some(rc) = crate::ptask_decision(log, &name, lane, owner, &sub)? {
         return Ok(rc);
     }
     let _lock = write_lock(prof, &sub)?;
@@ -262,6 +262,7 @@ fn cmd_ptask(
         log,
         name: &name,
         lane,
+        owner,
         exact,
         pick: &pick,
         writer: &writer,
@@ -269,13 +270,9 @@ fn cmd_ptask(
     match sub {
         PtaskCmd::File { .. } => cmd_ptask_file(&ctx, sub),
         PtaskCmd::Edit { .. } => cmd_ptask_edit(&ctx, sub),
-        PtaskCmd::Lane { to, details, id } => {
-            project_tasks::move_lane(prof, log, &name, &id, to, &details)
+        PtaskCmd::Owner { id, who, details } => {
+            project_tasks::set_owner(prof, log, &name, &id, who, &details)
         }
-        PtaskCmd::Owner { id, who } => {
-            project_tasks::set_owner(prof, log, &name, &id, who, &writer)
-        }
-        PtaskCmd::OneSheet { apply } => crate::one_sheet::run(prof, log, &name, apply),
         // Vouched as `ptask add --origin` is: the runner's own name, or its script's.
         PtaskCmd::Retire(a) => {
             let by = project_tasks::Writer::from_env(Some(&a.origin));
@@ -301,7 +298,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             project_tasks::list(prof, name, version.as_deref(), all, lane)
         }
         PtaskCmd::Epics => project_tasks::list_epics(prof, name, lane),
-        add @ PtaskCmd::Add { .. } => ptask_add(prof, log, name, lane, add),
+        add @ PtaskCmd::Add { .. } => ptask_add(prof, log, name, lane, ctx.owner, add),
         PtaskCmd::Move {
             to,
             project,
@@ -322,7 +319,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             ptask_close(prof, log, name, pick, cmd, lane)
         }
         PtaskCmd::Redate { on, dry_run, id } => {
-            project_tasks::redate(prof, log, name, &id, &on, dry_run, lane)
+            project_tasks::redate(prof, log, name, &id, &on, dry_run)
         }
         PtaskCmd::Reopen { why, id } => project_tasks::reopen(prof, log, name, &id, &why, lane),
         PtaskCmd::Unfile { why, query } => {
@@ -333,13 +330,13 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         PtaskCmd::Unstart { query } => {
             project_tasks::unstart(prof, log, name, &pick(&query)?, lane)
         }
-        PtaskCmd::Inbox { json } => project_tasks::inbox(prof, name, json, lane),
+        PtaskCmd::Inbox { json } => project_tasks::inbox(prof, name, json),
         PtaskCmd::Split(a) => project_tasks::split(prof, log, name, &a, lane),
         PtaskCmd::Propose { text } => {
             println!("{}", propose::proposed_row(&text.join(" "), name));
             Ok(0)
         }
-        PtaskCmd::Similar(a) => project_tasks::similar_rows(prof, name, &a, lane),
+        PtaskCmd::Similar(a) => project_tasks::similar_rows(prof, name, &a),
         PtaskCmd::Tag(t) => ptask_tag(prof, log, name, &pick(&t.query)?, t, lane, writer),
         PtaskCmd::Promote { query } => {
             project_tasks::step(prof, log, name, &pick(&query)?, -1, lane, writer)
@@ -348,10 +345,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             project_tasks::step(prof, log, name, &pick(&query)?, 1, lane, writer)
         }
         PtaskCmd::Sweep { dry_run } => project_tasks::sweep(prof, log, name, dry_run, lane),
-        PtaskCmd::Archive { dry_run, rehome } => {
-            project_tasks::archive_verb(prof, log, name, dry_run, rehome, lane)
-        }
-        // File, Edit, Lane, Owner and OneSheet each have their own route in `cmd_ptask`.
+        // File, Edit and Owner each have their own route in `cmd_ptask`.
         _ => unreachable!("routed by cmd_ptask"),
     }
 }
@@ -363,7 +357,6 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         dup,
         skip,
         project,
-        lane: to_lane,
         to,
         detail,
         want,
@@ -373,14 +366,11 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
     else {
         unreachable!("routed by cmd_ptask")
     };
-    let to_lane = match to_lane.as_str() {
-        "human" => Lane::Human,
-        "agent" => Lane::Agent,
-        other => bail!("--lane is human or agent, not '{other}'"),
-    };
     let how = project_tasks::Filing {
         project,
-        lane: to_lane,
+        // `--owner` is the lane the line is filed to; the line itself is read off the human
+        // sheet's `## Inbox`, the one inbox a project has.
+        lane: ctx.lane,
         want: want.as_deref().map(projects::want_channel).transpose()?,
         why,
         how: match dup {
@@ -399,7 +389,7 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
     } else {
         Pick::new(&q, false)?
     };
-    project_tasks::file(ctx.prof, ctx.log, ctx.name, &pick, &how, ctx.lane)
+    project_tasks::file(ctx.prof, ctx.log, ctx.name, &pick, &how)
 }
 
 /// `notes ptask <name> edit`: rewrite a row's text, or its brief.
@@ -489,7 +479,6 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
     let Cmd::Board {
         json,
         done_days,
-        agent,
         version,
         projects,
         ids,
@@ -508,8 +497,6 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         board::print_epics()
     } else if json {
         board::print_json(done_days, later)
-    } else if agent {
-        board::print_agent(&projects)
     } else {
         board::run(log)
     }

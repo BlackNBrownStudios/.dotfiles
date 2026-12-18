@@ -517,7 +517,7 @@ pr_made_here() {
 # phases_name <plan|-> <N> -> true when the plan's ## Phases section names #N (bare, not <repo>#N).
 phases_name() {
   [ "$1" != - ] && [ -f "$1" ] \
-    && sed -n '/^## Phases/,/^## /p' "$1" | grep -qE "(^|[^A-Za-z0-9_./-])#$2([^0-9]|$)"
+    && grep -qE "(^|[^A-Za-z0-9_./-])#$2([^0-9]|$)" <<<"$(sed -n '/^## Phases/,/^## /p' "$1")"
 }
 
 # landed_named <"#N,#M" | -> <plan files...> -> the PRs of that list that a plan's ## Phases section names

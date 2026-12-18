@@ -37,7 +37,7 @@ use super::report::{self, Refused};
 use super::route::{self, Probe};
 use super::textfile;
 use super::usage::{self, Inputs};
-use crate::call::Call;
+use crate::call::{emit, front, Call};
 use crate::json::{self, Value};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -458,12 +458,6 @@ fn read_op(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-fn emit(bytes: &[u8]) {
-    let mut out = std::io::stdout().lock();
-    let _ = out.write_all(bytes);
-    let _ = out.write_all(b"\n");
-}
-
 fn dispatch(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "live" => {
@@ -548,13 +542,7 @@ fn fleet(c: &Call) -> Result<(), String> {
 }
 
 pub fn run(args: &[String]) -> i32 {
-    match Call::parse(args, &["--json"]).and_then(|c| dispatch(&c)) {
-        Ok(rc) => rc,
-        Err(e) => {
-            eprintln!("claude-acct: store: {e}");
-            EX_USAGE
-        }
-    }
+    front("claude-acct", args, &["--json"], dispatch)
 }
 
 #[cfg(test)]

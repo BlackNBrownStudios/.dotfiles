@@ -10,7 +10,7 @@ use super::route;
 use super::set::{pair, Pair};
 use super::state::{self, Said};
 use super::sys::{self, Env};
-use super::{EX_BAD_CALL, EX_MISSING, EX_REFUSED};
+use super::{err, Say, EX_BAD_CALL, EX_MISSING, EX_REFUSED};
 use agent_core::asks::{named_options, pipe_fields, Ask};
 use std::path::Path;
 
@@ -142,19 +142,17 @@ fn judges_word(ask: &Ask) -> Option<String> {
 /// Record `by`'s answer with `extra` fields in one locked rewrite (state.rs); whether it took. A
 /// store error is said on stderr.
 pub(crate) fn record(env: &Env, file: &Path, by: &str, answer: &str, extra: &[Pair]) -> bool {
+    record_to(env, file, by, answer, extra, &mut err)
+}
+
+/// `record`, with a store error said through `say`.
+fn record_to(env: &Env, file: &Path, by: &str, answer: &str, extra: &[Pair], say: Say) -> bool {
     match state::record_answer(&env.root, file, by, answer, extra, env.now()) {
         Ok(took) => took,
         Err(e) => {
-            eprintln!("agent-ask: store: record-answer: {e}");
+            say(format!("agent-ask: store: record-answer: {e}"));
             false
         }
-    }
-}
-
-/// Say `msg` on stderr unless the caller runs this quietly (the due pass's own answers).
-fn say(quiet: bool, msg: &str) {
-    if !quiet {
-        eprintln!("{msg}");
     }
 }
 
@@ -183,7 +181,7 @@ fn agent_may_not(env: &Env, ask: &Ask, f: &Path, id: &str, said: &str) -> Option
 /// (`defer_delivery`): this answer queued over it would turn it beside and its resume would never run,
 /// so it is refused, said on stderr, before the review records it. It goes, or fails past its cap,
 /// and then this one can.
-fn beside_blocked(env: &Env, f: &Path, id: &str) -> bool {
+fn beside_blocked(env: &Env, f: &Path, id: &str, say: Say) -> bool {
     if env.ask(f).get("delivery") != "queued" {
         return false;
     }
@@ -194,10 +192,10 @@ fn beside_blocked(env: &Env, f: &Path, id: &str) -> bool {
     if waiting.get("delivery") != "queued" {
         return false;
     }
-    eprintln!(
+    say(format!(
         "agent-ask: {id}: the earlier answer still waits to be delivered ({}); answer again once it went",
         waiting.get("delivery_wait")
-    );
+    ));
     true
 }
 
@@ -220,34 +218,43 @@ fn queue_beside(env: &Env, f: &Path, said: &str) {
 /// one stays what judge-eval and the precedents read, so the override is what counts. `quiet` drops
 /// what it says (the due pass answering as the judge).
 pub fn answer(env: &Env, by: &str, id: &str, words: &[String], quiet: bool) -> i32 {
+    answer_to(env, by, id, words, &mut |m| {
+        if !quiet {
+            err(m)
+        }
+    })
+}
+
+/// `answer`, each line said through `say` (hub-core's board shows them).
+pub(crate) fn answer_to(env: &Env, by: &str, id: &str, words: &[String], say: Say) -> i32 {
     if !BY.contains(&by) {
-        say(quiet, BAD_BY);
+        say(BAD_BY.into());
         return EX_BAD_CALL;
     }
     let said = oneline(&words.join(" "));
     if id.is_empty() || said.is_empty() {
-        say(quiet, USAGE);
+        say(USAGE.into());
         return EX_BAD_CALL;
     }
     let Some(f) = env.find(id) else {
-        say(quiet, &format!("agent-ask: no ask '{id}'"));
+        say(format!("agent-ask: no ask '{id}'"));
         return EX_MISSING;
     };
     let ask = env.ask(&f);
     let of = ask.get("audit_of");
     if !of.is_empty() {
-        return audit(env, &f, of, &said, by);
+        return audit(env, &f, of, &said, by, say);
     }
     if by == "agent" {
         if let Some((rc, why)) = agent_may_not(env, &ask, &f, id, &said) {
-            say(quiet, &why);
+            say(why);
             return rc;
         }
     }
     let mut beside = false;
     if by == "human" {
         beside = matches!(env.ask(&f).get("answered_by"), "judge" | "hold");
-        if beside && beside_blocked(env, &f, id) {
+        if beside && beside_blocked(env, &f, id, say) {
             return EX_MISSING;
         }
         review(env, &f, &said, "from a board");
@@ -262,12 +269,12 @@ pub fn answer(env: &Env, by: &str, id: &str, words: &[String], quiet: bool) -> i
     }
     if beside {
         queue_beside(env, &f, &said);
-    } else if !record(env, &f, by, &said, &claim) {
+    } else if !record_to(env, &f, by, &said, &claim, say) {
         return EX_MISSING;
     }
     state::delivery_changed(&env.root);
     // No page: only the human answers, so "ask answered" told them what they just did.
-    say(quiet, &format!("answered {id}: {said}"));
+    say(format!("answered {id}: {said}"));
     0
 }
 
@@ -275,29 +282,31 @@ pub fn answer(env: &Env, by: &str, id: &str, words: &[String], quiet: bool) -> i
 /// board row or resume of its own. The judge's option records `kept`; another records the override
 /// (the demote check runs) and goes to the asker as the human's answer beside the judge's. Only the
 /// human reviews, and an answer naming no option scores nothing.
-fn audit(env: &Env, file: &Path, of: &str, said: &str, by: &str) -> i32 {
-    if !record(env, file, by, said, &[]) {
+fn audit(env: &Env, file: &Path, of: &str, said: &str, by: &str, say: Say) -> i32 {
+    if !record_to(env, file, by, said, &[], say) {
         return EX_MISSING;
     }
-    eprintln!("answered {}: {said}", env.ask(file).get("id"));
+    say(format!("answered {}: {said}", env.ask(file).get("id")));
     if by != "human" {
         return 0;
     }
     let Some(g) = env.find(of) else {
-        eprintln!("agent-ask: ask {of}, which this audits, is gone; nothing reviewed");
+        say(format!(
+            "agent-ask: ask {of}, which this audits, is gone; nothing reviewed"
+        ));
         return 0;
     };
     let audited = env.ask(&g);
     let before = audited.get("judge_override").to_string();
     if named_option(audited.get("options"), said).is_none() {
-        eprintln!("agent-ask: '{said}' names no option of ask {of}, so the audit reviewed nothing; answer it with one of them");
+        say(format!("agent-ask: '{said}' names no option of ask {of}, so the audit reviewed nothing; answer it with one of them"));
     }
     review(env, &g, said, "audit");
     let after = env.ask(&g).get("judge_override").to_string();
     if after == before || after == "kept" || after == "none" {
         return 0;
     }
-    answer(env, "human", of, &[after], false)
+    answer_to(env, "human", of, &[after], say)
 }
 
 /// A human message read as the review of what the judge answered, or is waiting to assume, on this
@@ -411,10 +420,12 @@ fn audited() -> bool {
 
 /// The human's own answer (agent-web, a board, their terminal) to an ask that carries `set:` applies
 /// the setting of the option it names before the answer is recorded, so a refused set leaves the
-/// ask pending and says why. On agent-web's audited route settings runs as agent-web, with this
-/// process passed on as its parent; else as hand. Only a pending ask applies one: a second click or
-/// a stale page on an ask already answered or closed is refused. Ok when it set or had nothing to set.
-pub(crate) fn setting(env: &Env, id: &str, words: &[String]) -> Result<(), String> {
+/// ask pending and says why. From a board (`board`, hub-core in agent-web's own process) settings
+/// runs as agent-web, AGENT_AUDITED naming it, and what settings said is kept for the refusal; on
+/// agent-web's audited route to the command the same, with this process passed on as its parent;
+/// else as hand. Only a pending ask applies one: a second click or a stale page on an ask already
+/// answered or closed is refused. Ok when it set or had nothing to set.
+pub(crate) fn setting(env: &Env, id: &str, words: &[String], board: bool) -> Result<(), String> {
     let Some(f) = env.find(id) else { return Ok(()) };
     let ask = env.ask(&f);
     if ask.get("set").is_empty() {
@@ -432,18 +443,35 @@ pub(crate) fn setting(env: &Env, id: &str, words: &[String]) -> Result<(), Strin
     if st != "pending" {
         return Err(format!("agent-ask: {id} is {st} already, so its option {opt} does not set {k} now; run 'settings set {k} {v}' to change it"));
     }
-    // As the bash ran it: stdin inherited and stdout on stderr live, so a prompt or a slow change
-    // shows as it happens.
     let mut run = std::process::Command::new(env.ctx.s("AGENT_ASK_SETTINGS_CMD"));
-    run.args(["set", k, v, "--ask", ask.get("id")])
-        .stdout(std::io::stderr());
-    if audited() {
+    run.args(["set", k, v, "--ask", ask.get("id")]);
+    if board || audited() {
         run.env("AGENT_AUDITED", std::process::id().to_string());
     }
-    if run.status().is_ok_and(|s| s.success()) {
+    let refused = format!("agent-ask: {id} is still pending: its option {opt} sets {k} to {v}, and settings refused that");
+    if board {
+        // A server has no terminal: what settings said goes back with the refusal.
+        return match crate::output(run.stdin(std::process::Stdio::null())) {
+            Ok(o) if o.status.success() => Ok(()),
+            Ok(o) => {
+                let said = format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&o.stdout),
+                    String::from_utf8_lossy(&o.stderr)
+                );
+                Err(format!("{}\n{refused}", said.trim_end())
+                    .trim_start()
+                    .to_string())
+            }
+            Err(e) => Err(format!("{refused} (it did not start: {e})")),
+        };
+    }
+    // As the bash ran it: stdin inherited and stdout on stderr live, so a prompt or a slow change
+    // shows as it happens.
+    if crate::status(run.stdout(std::io::stderr())).is_ok_and(|s| s.success()) {
         return Ok(());
     }
-    Err(format!("agent-ask: {id} is still pending: its option {opt} sets {k} to {v}, and settings refused that (above)"))
+    Err(format!("{refused} (above)"))
 }
 
 #[cfg(test)]

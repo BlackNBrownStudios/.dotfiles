@@ -1,18 +1,9 @@
 #!/usr/bin/env bats
-# store-sync, the clone: joins, merges, conflicts, remotes, locks, the notes store and the backup page.
+# store-sync, the clone: joins, merges, conflicts, remotes, locks and the notes store; the backup is store_sync_backup.bats.
 # One of the tests/unit/store_sync/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 93 (estimated by test share of the old store_sync.bats; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 83 (estimated by test share of the old store_sync.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
-
-tip() { git -C "$1" rev-parse master; }
-
-# snap <remote>: the tree of backup's snapshot branch; on_snap <remote> <path> prints a file of it.
-snap() { git -C "$1" rev-parse -q --verify 'snapshot^{tree}'; }
-on_snap() { git -C "$1" show "snapshot:$2"; }
-
-# master_tree <remote>: the tree of its master, which a snapshot of the same HEAD matches.
-master_tree() { git -C "$1" rev-parse 'master^{tree}'; }
 
 # wrap_up <name> <line>: a session on that machine appends its wrap-up block with wind-down.sh,
 # as the wind-down skill does; prints the note's path inside the store.
@@ -29,17 +20,6 @@ wrap_up() {
     bash "$REPO_ROOT/.local/src/tmux/wind-down.sh" note "$draft") || return 1
   echo "${f#"$SANDBOX/home-$1/.agent/"}"
 }
-
-# notes_clone <name>: a ~/.notes clone with both remotes, as notes-sync-bootstrap.sh leaves it.
-notes_clone() {
-  git clone -q "$ORIGIN" "$SANDBOX/$1"
-  git -C "$SANDBOX/$1" remote add backup "$BACKUP"
-}
-
-# notes_on <name> <args...>: run the notes store's sync as that machine, with its own state dir.
-notes_on() { local m="$1"; shift; HOME="$SANDBOX/home-$m" NOTES_DIR="$SANDBOX/$m" "$BIN" --store notes "$@"; }
-
-pages() { grep -c '^agent-notify' "$NOTES_FIXTURE/calls.log" 2>/dev/null || true; }
 
 # add_shim <fails>: a git on PATH whose first <fails> `add` calls die as a file vanishing mid-walk does.
 add_shim() {
@@ -72,6 +52,17 @@ SH
   assert_output --partial "COMPLETE: origin at"
   assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
   assert_equal "$(snap "$BACKUP")" "$(master_tree "$ORIGIN")"
+}
+
+@test "a sync with no scratch dir stops and says why, and pushes nothing (ar-10345)" {
+  peer a
+  local before; before=$(tip "$ORIGIN")
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  : > "$SANDBOX/notdir"   # a file, not a missing dir: base's mktemp then says "Not a directory", which fail-before counts as the bug
+  TMPDIR="$SANDBOX/notdir" run --separate-stderr on a
+  assert_failure
+  [[ "$stderr" == *"store-sync: no scratch dir in $SANDBOX/notdir, so nothing was synced"* ]]
+  assert_equal "$(tip "$ORIGIN")" "$before"
 }
 
 @test "a clone with commits origin lacks is replaced by a fresh clone that merges them, and the old one is kept" {
@@ -1169,159 +1160,6 @@ SH
   assert_equal "$(show "$ORIGIN" today.md)" "b note"
   grep -q 'from b' "$SANDBOX/b/status/inbox.md"
   assert_equal "$(pages)" 0
-}
-
-@test "a dead backup pages once after an hour, not while offline, and once on recovery" {
-  notes_clone n
-  local fails="$SANDBOX/home-n/.local/state/notes-sync/backup-failures"
-  printf '#!/bin/sh\nexit 1\n' > "$BACKUP/hooks/pre-receive"
-  chmod +x "$BACKUP/hooks/pre-receive"
-  echo 1 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
-  [ -s "$fails" ]
-  # Just inside the hour: no page however many syncs run.
-  echo "$(( $(date +%s) - 3500 ))" > "$fails"
-  echo 2 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
-  echo 3 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
-  assert_equal "$(pages)" 0
-  # Negative control: offline, origin and backup both unreachable, so the streak is not judged.
-  echo "$(( $(date +%s) - 3700 ))" > "$fails"
-  mv "$ORIGIN" "$R/origin.down"; mv "$BACKUP" "$R/backup.down"
-  notes_on n >/dev/null
-  mv "$R/origin.down" "$ORIGIN"; mv "$R/backup.down" "$BACKUP"
-  assert_equal "$(pages)" 0
-  notes_on n >/dev/null
-  echo 4 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
-  assert_equal "$(pages)" 1
-  grep -q 'agent-notify.*-p high.*has not taken a write.*for 6[0-9] minutes' "$NOTES_FIXTURE/calls.log"
-  rm "$BACKUP/hooks/pre-receive"
-  touch -d '-31 minutes' "${fails%/*}/backup-tried"
-  run notes_on n
-  assert_output --partial "backup at"
-  assert_equal "$(pages)" 2
-  grep -q 'agent-notify.*-p normal.*took HEAD again' "$NOTES_FIXTURE/calls.log"
-  [ ! -e "$fails" ]
-}
-
-@test "a backup that keeps refusing HEAD is retried once per half hour, and origin still syncs" {
-  notes_clone n
-  local tried="$SANDBOX/home-n/.local/state/notes-sync/backup-tried"
-  printf '#!/bin/sh\necho try >> "%s"\nexit 1\n' "$R/backup-tries" > "$BACKUP/hooks/pre-receive"
-  chmod +x "$BACKUP/hooks/pre-receive"
-  # The sync that starts the streak tries backup; the next one already waits.
-  echo 1 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
-  local tries; tries=$(wc -l < "$R/backup-tries")
-  echo 3 > "$SANDBOX/n/today.md"
-  run notes_on n
-  assert_output --partial "COMPLETE: origin at"
-  assert_output --partial "retried every 30 min"
-  assert_equal "$(show "$ORIGIN" today.md)" "3"
-  assert_equal "$(wc -l < "$R/backup-tries")" "$tries"
-  # Past the half hour the next sync tries backup again.
-  touch -d '-31 minutes' "$tried"
-  echo 4 > "$SANDBOX/n/today.md"; notes_on n >/dev/null
-  [ "$(wc -l < "$R/backup-tries")" -gt "$tries" ]
-}
-
-@test "a history holding a file over backup's limit pushes a snapshot that leaves it out, and backup's master stays put (ar-10056)" {
-  notes_clone n
-  local master; master=$(tip "$BACKUP")
-  printf '#!/bin/sh\necho try >> "%s"\n' "$R/backup-tries" > "$BACKUP/hooks/pre-receive"
-  chmod +x "$BACKUP/hooks/pre-receive"
-  head -c 2048 /dev/zero > "$SANDBOX/n/big file.bin"
-  echo 1 > "$SANDBOX/n/today.md"
-  git -C "$SANDBOX/n" add -A && git -C "$SANDBOX/n" commit -q -m big
-  # Gone from HEAD, still in history: only the tree the snapshot is built from counts.
-  git -C "$SANDBOX/n" rm -q "big file.bin" && git -C "$SANDBOX/n" commit -q -m drop
-  head -c 2048 /dev/zero > "$SANDBOX/n/kept big.bin"
-  run env STORE_BACKUP_MAX_FILE_BYTES=1024 HOME="$SANDBOX/home-n" NOTES_DIR="$SANDBOX/n" "$BIN" --store notes
-  assert_success
-  assert_output --partial "COMPLETE: origin at"
-  assert_output --partial "backup at"
-  assert_output --partial "leaves out 1 file(s) over its 0 MB file limit: kept big.bin (0 MB)"
-  git -C "$ORIGIN" cat-file -e "master:kept big.bin"
-  assert_equal "$(on_snap "$BACKUP" today.md)" "1"
-  run git -C "$BACKUP" cat-file -e "snapshot:kept big.bin"
-  assert_failure
-  # The snapshot's only parent is backup's master, so none of origin's history, the big file included, went up.
-  assert_equal "$(git -C "$BACKUP" rev-parse snapshot^)" "$master"
-  run git -C "$BACKUP" rev-parse -q --verify "snapshot^2"
-  assert_failure
-  assert_equal "$(tip "$BACKUP")" "$master"
-  assert_equal "$(wc -l < "$R/backup-tries")" 1
-  [ ! -e "$SANDBOX/home-n/.local/state/notes-sync/backup-failures" ]
-  # A second sync with no change pushes nothing and logs the left-out file no more.
-  run env STORE_BACKUP_MAX_FILE_BYTES=1024 HOME="$SANDBOX/home-n" NOTES_DIR="$SANDBOX/n" "$BIN" --store notes
-  assert_success
-  assert_output --partial "backup at"
-  refute_output --partial "leaves out"
-  assert_equal "$(wc -l < "$R/backup-tries")" 1
-  assert_equal "$(tip "$BACKUP")" "$master"
-}
-
-@test "a new write lands on backup as the next snapshot on the last one, still leaving the big file out (ar-10056)" {
-  notes_clone n
-  head -c 2048 /dev/zero > "$SANDBOX/n/big.bin"
-  echo 1 > "$SANDBOX/n/today.md"
-  env STORE_BACKUP_MAX_FILE_BYTES=1024 HOME="$SANDBOX/home-n" NOTES_DIR="$SANDBOX/n" "$BIN" --store notes >/dev/null
-  local first; first=$(git -C "$BACKUP" rev-parse snapshot)
-  echo 2 > "$SANDBOX/n/today.md"
-  run env STORE_BACKUP_MAX_FILE_BYTES=1024 HOME="$SANDBOX/home-n" NOTES_DIR="$SANDBOX/n" "$BIN" --store notes
-  assert_success
-  assert_output --partial "backup at"
-  assert_equal "$(git -C "$BACKUP" rev-parse snapshot^)" "$first"
-  assert_equal "$(on_snap "$BACKUP" today.md)" "2"
-  run git -C "$BACKUP" cat-file -e "snapshot:big.bin"
-  assert_failure
-}
-
-@test "a machine behind a peer's snapshot pushes nothing over it, and takes it on once origin brings the peer's write (ar-10056)" {
-  peer a; peer b
-  echo a > "$SANDBOX/a/queue/a.md"
-  run on a --now
-  assert_success
-  local first; first=$(git -C "$BACKUP" rev-parse snapshot)
-  # b cannot reach origin, so it has not merged a's write: its tree would drop queue/a.md from backup.
-  mv "$ORIGIN" "$R/origin.down"
-  echo b > "$SANDBOX/b/queue/b.md"
-  run on b --now
-  assert_failure
-  assert_output --partial "which this clone has not merged yet"
-  assert_equal "$(git -C "$BACKUP" rev-parse snapshot)" "$first"
-  assert_equal "$(on_snap "$BACKUP" queue/a.md)" a
-  mv "$R/origin.down" "$ORIGIN"
-  run on b
-  assert_success
-  assert_output --partial "COMPLETE"
-  assert_equal "$(git -C "$BACKUP" rev-parse snapshot^)" "$first"
-  assert_equal "$(on_snap "$BACKUP" queue/a.md)" a
-  assert_equal "$(on_snap "$BACKUP" queue/b.md)" b
-}
-
-@test "a --now sync with a backup retry due leaves it to the timer's bulk pass, so the write is not held behind it (hc-2065)" {
-  peer a
-  local tried="$SANDBOX/a/.sync/backup-tried"
-  printf '#!/bin/sh\necho try >> "%s"\nexit 1\n' "$R/backup-tries" > "$BACKUP/hooks/pre-receive"
-  chmod +x "$BACKUP/hooks/pre-receive"
-  # A bulk sync starts the streak: its own backup push fails, so backup is behind from here on.
-  echo 'state: open' > "$SANDBOX/a/queue/one.md"
-  on a >/dev/null
-  local tries; tries=$(wc -l < "$R/backup-tries")
-  # Past the half hour the retry is due, but a --now sync (a write hook's) never waits on it: each
-  # try holds the lock for its whole upload, and a worker's queue item queued behind one reached
-  # the fleet home 7 minutes after the notes sync had carried its started row (2026-12-11).
-  touch -d '-31 minutes' "$tried"
-  echo 'state: running' > "$SANDBOX/a/queue/one.md"
-  run on a --now
-  assert_success
-  assert_output --partial "COMPLETE: origin at"
-  assert_output --partial "retried every 30 min by the bulk pass"
-  assert_equal "$(show "$ORIGIN" queue/one.md)" "state: running"
-  assert_equal "$(wc -l < "$R/backup-tries")" "$tries"
-  # The stamp was left untouched, so the retry is still due: the timer's bulk pass tries backup.
-  [ -z "$(find "$tried" -mmin -30)" ]
-  echo 'state: done' > "$SANDBOX/a/queue/one.md"
-  on a >/dev/null
-  [ "$(wc -l < "$R/backup-tries")" -gt "$tries" ]
 }
 
 @test "a clone on another branch syncs nothing" {

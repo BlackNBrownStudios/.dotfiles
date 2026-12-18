@@ -257,7 +257,7 @@ wt_landed() {
     return 0
   fi
   local main
-  if main=$(wt_main_repo "$1" 2>/dev/null) && printf '%s\n' "${WT_PRUNED_REPOS-}" | grep -qxF "$main" &&
+  if main=$(wt_main_repo "$1" 2>/dev/null) && grep -qxF "$main" <<<"${WT_PRUNED_REPOS-}" &&
     wt_submodule_pushed "$1"; then
     return 0
   fi
@@ -364,7 +364,7 @@ wt_fetch() {
 wt_fetch_pruned() {
   local main cause
   for main in "$@"; do
-    printf '%s\n' "${WT_FETCHED_REPOS-}" | grep -qxF "$main" && continue
+    grep -qxF "$main" <<<"${WT_FETCHED_REPOS-}" && continue
     WT_FETCHED_REPOS="${WT_FETCHED_REPOS:+$WT_FETCHED_REPOS$'\n'}$main"
     if cause=$(wt_fetch "$main" "${WT_FETCH_TIMEOUT:-120}" --all --prune); then
       WT_PRUNED_REPOS="${WT_PRUNED_REPOS:+$WT_PRUNED_REPOS$'\n'}$main"
@@ -384,7 +384,7 @@ wt_work_reason_fetched() {
   reason=$(wt_work_reason "$1")
   rc=$?
   if [ "$rc" -eq 1 ] && main=$(wt_main_repo "$1" 2>/dev/null) &&
-    ! printf '%s\n' "${WT_FETCHED_REPOS-}" | grep -qxF "$main"; then
+    ! grep -qxF "$main" <<<"${WT_FETCHED_REPOS-}"; then
     wt_fetch_pruned "$main"
     reason=$(wt_work_reason "$1")
     rc=$?
@@ -464,7 +464,7 @@ wt_merged_heads_warm() {
 # fails against every head fails against its branch's too. False when the scan walked nothing for <dir>'s
 # repo, HEAD does not resolve, or every such commit is held or a clean merge: the caller then judges the
 # tree the exact way. A remote ref pruned or a PR merged after the walk can only keep a tree, for that
-# scan. Membership is a string match, never `printf | grep -q`: under pipefail a held list past the pipe
+# scan. Membership is a string match, never printf piped into `grep -q`: under pipefail a held list past the pipe
 # buffer makes that read SIGPIPE and call a held commit unheld. Why: on hp-victus each held tree that
 # reached the head pass cost a branch read and a walk against all 16,796 merged heads (about 0.65s), 13s of
 # the 24s slot scan every parallel `wt new` in a dispatch round ran, and starts took 85 to 148s

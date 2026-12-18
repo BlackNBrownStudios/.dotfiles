@@ -97,7 +97,7 @@ pub fn tmux_read(server: &str, args: &[&str]) -> Option<String> {
 
 /// A tmux command whose output goes where the caller's goes; whether it succeeded.
 pub fn tmux_do(server: &str, args: &[&str]) -> bool {
-    tmux_cmd(server, args).status().is_ok_and(|s| s.success())
+    crate::status(&mut tmux_cmd(server, args)).is_ok_and(|s| s.success())
 }
 
 pub fn capture(server: &str, pane: &str) -> String {
@@ -167,11 +167,12 @@ pub fn bridge_rc_out(
     envs: &[(&str, &str)],
 ) -> Option<(i32, String)> {
     use std::os::unix::process::ExitStatusExt;
-    let out: Output = bridge_cmd(lib, func, args)
-        .envs(envs.iter().copied())
-        .stderr(Stdio::inherit())
-        .output()
-        .ok()?;
+    let out: Output = crate::output(
+        bridge_cmd(lib, func, args)
+            .envs(envs.iter().copied())
+            .stderr(Stdio::inherit()),
+    )
+    .ok()?;
     let text = String::from_utf8_lossy(&out.stdout)
         .trim_end_matches('\n')
         .to_string();
@@ -184,9 +185,7 @@ pub fn bridge_rc_out(
 
 /// `func args...` of the bash lib, its output the caller's; whether it succeeded.
 pub fn bridge_run(lib: &Path, func: &str, args: &[&str]) -> bool {
-    bridge_cmd(lib, func, args)
-        .status()
-        .is_ok_and(|s| s.success())
+    crate::status(&mut bridge_cmd(lib, func, args)).is_ok_and(|s| s.success())
 }
 
 /// Take the pane out of any tmux mode before keys are typed into it (tmux-pane.sh).
@@ -240,18 +239,19 @@ pub fn wake_take(env: &Env, who: &str, what: &str) -> bool {
 /// `(WAKE_BUDGET, WAKE_SETTLE_MIN)`, for the refusal that names them.
 pub fn wake_limits(env: &Env) -> (String, String) {
     let lib = env.lib("wake-pace.sh");
-    let out = Command::new("bash")
-        .args([
-            "-c",
-            r#". "$1" >/dev/null && printf '%s\n%s' "$WAKE_BUDGET" "$WAKE_SETTLE_MIN""#,
-            "_",
-        ])
-        .arg(&lib)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
+    let out = crate::output(
+        Command::new("bash")
+            .args([
+                "-c",
+                r#". "$1" >/dev/null && printf '%s\n%s' "$WAKE_BUDGET" "$WAKE_SETTLE_MIN""#,
+                "_",
+            ])
+            .arg(&lib)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    .unwrap_or_default();
     let mut it = out.lines();
     (
         it.next().unwrap_or("").to_string(),
@@ -616,18 +616,19 @@ pub fn record(env: &Env, key: &str, msg: &str, action: Option<&str>, sid: &str) 
         String::new()
     };
     let by = if by.is_empty() { pwd_base() } else { by };
-    let _ = Command::new("agent-notify")
-        .args([
-            "-p",
-            "low",
-            "-t",
-            &format!("park: {key}"),
-            &format!("{msg} (by {by})"),
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    let _ = crate::status(
+        Command::new("agent-notify")
+            .args([
+                "-p",
+                "low",
+                "-t",
+                &format!("park: {key}"),
+                &format!("{msg} (by {by})"),
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    );
     let act = action.map_or("park.dropped".to_string(), |a| format!("session.{a}"));
     audit_append(env, &by, &act, key, msg);
     let Some(action) = action else { return };

@@ -154,7 +154,7 @@ pr_stuck_fill() {
   slug="$(repo_slug "$1")" || return 0
   f="$CACHE/prstuck_$slug" t="$CACHE/.prstuck_$slug.$BASHPID"   # the temp is dot-named: main_rows globs prstuck_*
   all="$(runs_all "$1")" && [ -s "$all" ] || return 0
-  pr_stuck < "$all" 2>/dev/null | awk -F'\t' -v r="$(basename "$2" .git)" 'NF { print $0 "\t" r }' > "$t"
+  pr_stuck 2>/dev/null < "$all" | awk -F'\t' -v r="$(basename "$2" .git)" 'NF { print $0 "\t" r }' > "$t"
   if [ -s "$t" ]; then mv -f "$t" "$f"; else rm -f "$t"; fi
 }
 

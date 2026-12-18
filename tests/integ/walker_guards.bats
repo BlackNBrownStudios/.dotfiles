@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# walker-guards.py: the Bash guards (forge, checkout, release, scratch-rm, gh-login, host-power, shared-state,
+# walker-guards.py: the Bash guards (forge, checkout, release, scratch-rm, empty-var, gh-login, host-power, shared-state,
 # block-pip, block-poll, python-write-guard, skip) run in one process, each still refusing what it refused as its own hook. Each guard's
 # own cases are in its <name>_guard.bats; this checks the dispatch. The repos, the gh dir and the
 # cache are fixtures under the test dir; the other session is a real process holding a fixture id,
@@ -58,6 +58,8 @@ denied_by() { assert_success; assert_output --partial '"deny"'; assert_output --
   run at /tmp "rm -rf $XDG_CACHE_HOME/tool"
   denied_by scratch-rm-guard
   assert_output --partial "$OTHER"
+  run at /tmp 'cp -r "$NO_SUCH_VAR"/. /tmp/x'
+  denied_by empty-var-guard
   run at /tmp 'gh auth logout'
   denied_by gh-login-guard
   run at "$T/game" 'git stash pop'

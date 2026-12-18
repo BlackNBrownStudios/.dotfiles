@@ -52,7 +52,7 @@ use super::bucket::{self, Facts, Rule};
 use super::ledger::{Ledger, Live, Refused};
 use super::views::{self, Shown};
 use super::{browsers, facts, git, handoffs, prs, tasks, waits, wakes};
-use crate::call::Call;
+use crate::call::{emit, front, Call};
 use std::io::Write;
 use std::path::Path;
 
@@ -87,12 +87,6 @@ fn exactly(c: &Call, n: usize) -> Result<(), String> {
     } else {
         Err(format!("{} takes {n} word(s), got {}", c.op, c.words.len()))
     }
-}
-
-fn emit(text: &str) {
-    let mut out = std::io::stdout().lock();
-    let _ = out.write_all(text.as_bytes());
-    let _ = out.write_all(b"\n");
 }
 
 fn now() -> i64 {
@@ -164,12 +158,12 @@ fn git_op(c: &Call) -> Result<i32, String> {
         "forge-of" => {
             only(c, &["--cache"])?;
             exactly(c, 1)?;
-            emit(&git::forge_of(&c.words[0], cache));
+            emit(git::forge_of(&c.words[0], cache));
         }
         "canonical-remote" => {
             only(c, &["--cache"])?;
             exactly(c, 1)?;
-            emit(&git::canonical_remote(&c.words[0], cache));
+            emit(git::canonical_remote(&c.words[0], cache));
         }
         "default-base" => {
             only(c, &["--cache", "--main-cache", "--ttl", "--lib"])?;
@@ -217,18 +211,18 @@ fn prs_op(c: &Call) -> Result<i32, String> {
             only(c, &["--key"])?;
             exactly(c, 0)?;
             if let Some(n) = prs::queue_depth(need(c, "--key")?) {
-                emit(&n.to_string());
+                emit(n.to_string());
             }
         }
         "queue-place" => {
             only(c, &["--key"])?;
             exactly(c, 1)?;
-            emit(&prs::queue_place(need(c, "--key")?, &c.words[0]));
+            emit(prs::queue_place(need(c, "--key")?, &c.words[0]));
         }
         "re-quote" => {
             only(c, &[])?;
             exactly(c, 1)?;
-            emit(&prs::re_quote(&c.words[0]));
+            emit(prs::re_quote(&c.words[0]));
         }
         _ => return Err(format!("no op {}", c.op)),
     }
@@ -309,7 +303,7 @@ fn labels_op(c: &Call, l: &Ledger, t: i64) -> Result<Result<(), Refused>, String
     Ok(match c.op.as_str() {
         "labels-of" => {
             exactly(c, 1)?;
-            emit(&l.labels_of(w(0)));
+            emit(l.labels_of(w(0)));
             Ok(())
         }
         "resolve-sid" => {
@@ -377,7 +371,7 @@ fn asks_op(c: &Call) -> Result<i32, String> {
     let pending = file_text(c, "--pending")?;
     match c.op.as_str() {
         "asks-for" => put(&facts::asks_for(&pending, w(0))),
-        "parked-of" => emit(&facts::parked_of(&pending, w(0)).to_string()),
+        "parked-of" => emit(facts::parked_of(&pending, w(0)).to_string()),
         "handed-asks" => put(&facts::handed_asks(&pending, &stdin_text(c)?, w(0))),
         "held-asks" => put(&facts::held_asks(&pending, &stdin_text(c)?, w(0))),
         "item-asks" => {
@@ -412,7 +406,7 @@ fn panes_op(c: &Call) -> Result<i32, String> {
         "quiet-before" => {
             only(c, &[])?;
             exactly(c, 3)?;
-            emit(&facts::quiet_before(&stdin_text(c)?, w(0), w(1), w(2)));
+            emit(facts::quiet_before(&stdin_text(c)?, w(0), w(1), w(2)));
         }
         "parked-lines" => {
             only(c, &["--dir"])?;
@@ -422,7 +416,7 @@ fn panes_op(c: &Call) -> Result<i32, String> {
         }
         "store-tops" => {
             only(c, &[])?;
-            emit(&facts::store_tops(&c.words));
+            emit(facts::store_tops(&c.words));
         }
         op => return Err(format!("no op {op}")),
     }
@@ -485,19 +479,13 @@ fn shown_out(s: Shown) -> i32 {
         eprintln!("{line}");
     }
     if !s.out.is_empty() {
-        emit(&s.out.join("\n"));
+        emit(s.out.join("\n"));
     }
     s.code
 }
 
 pub fn run(args: &[String]) -> i32 {
-    match Call::parse(args, &["--json", "--worker"]).and_then(|c| dispatch(&c)) {
-        Ok(code) => code,
-        Err(e) => {
-            eprintln!("fleet-sessions: store: {e}");
-            EX_USAGE
-        }
-    }
+    front("fleet-sessions", args, &["--json", "--worker"], dispatch)
 }
 
 const BUCKET_FLAGS: &[&str] = &["--idle-min", "--stale-min", "--hung", "--ended", "--canary"];
@@ -515,7 +503,7 @@ fn bucket_op(c: &Call) -> Result<i32, String> {
     let yes = |b: bool| if b { 0 } else { NO_ANSWER };
     Ok(match c.op.as_str() {
         "bucket" => {
-            emit(&bucket::session_bucket(&Facts::new(&c.words), &rule));
+            emit(bucket::session_bucket(&Facts::new(&c.words), &rule));
             0
         }
         "finished" => yes(bucket::session_finished(&Facts::new(&c.words), &rule)),
@@ -613,7 +601,7 @@ fn tasks_op(c: &Call) -> Result<i32, String> {
         "open-tasks" => {
             only(c, &[])?;
             for (id, p) in tasks::open_tasks(&tx) {
-                emit(&format!("{id}\t{p}"));
+                emit(format!("{id}\t{p}"));
             }
         }
         "open-outputs" => {
@@ -628,7 +616,7 @@ fn tasks_op(c: &Call) -> Result<i32, String> {
         "resume-killed-gate" => {
             only(c, &["--conf"])?;
             if let Some((g, at)) = conf()?.and_then(|f| tasks::resume_killed_gate(&tx, &f)) {
-                emit(&format!("{g}\t{at}"));
+                emit(format!("{g}\t{at}"));
             }
         }
         op => return Err(format!("no op {op}")),
@@ -669,7 +657,7 @@ fn wakes_op(c: &Call) -> Result<i32, String> {
                 pq: w(7),
             };
             let tx = transcript(w(0)).unwrap_or_default();
-            emit(&wakes::wake_facts(
+            emit(wakes::wake_facts(
                 &tx,
                 w(1),
                 now().unwrap_or(0.0),
@@ -689,7 +677,7 @@ fn handoffs_op(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "carried-by" => {
             exactly(c, 3)?;
-            emit(&handoffs::carried_by(
+            emit(handoffs::carried_by(
                 &stdin_text(c)?,
                 w(0),
                 w(1),
@@ -699,7 +687,7 @@ fn handoffs_op(c: &Call) -> Result<i32, String> {
         }
         "item-landers" => {
             exactly(c, 1)?;
-            emit(&handoffs::item_landers(&stdin_text(c)?, w(0)));
+            emit(handoffs::item_landers(&stdin_text(c)?, w(0)));
         }
         op => return Err(format!("no op {op}")),
     }

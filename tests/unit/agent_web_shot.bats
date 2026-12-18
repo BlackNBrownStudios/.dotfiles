@@ -437,7 +437,7 @@ ALL_AUDITED='{"at":NOW,"action":"session.parked","target":"aw-walk/aw-walk-t:1",
   assert_line "$(printf 'ok tag\t/out/walk-tag.png')"
   assert_line "$(printf 'ok return-why\t/out/walk-return-why.png')"
   refute_line --partial "run: agent-queue cancel"
-  assert_line "run: notes ptask agent-runtime --agent drop ar-1 --why agent-web-shot --walk: its own test item"
+  assert_line "run: notes ptask agent-runtime --owner agent drop ar-1 --why agent-web-shot --walk: its own test item"
   assert_line "code: 0"
   assert_line "left: "
   assert_line "claude: gone"
@@ -522,7 +522,7 @@ PY
   assert_line "$(printf 'ok tag\t/out/walk-tag.png')"
   assert_line "code: 1"
   assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
-  assert_line "run: notes ptask agent-runtime --agent drop ar-1 --why agent-web-shot --walk: its own test item"
+  assert_line "run: notes ptask agent-runtime --owner agent drop ar-1 --why agent-web-shot --walk: its own test item"
   assert_line "left: "
 }
 
@@ -537,7 +537,7 @@ PY
   assert_line "$(printf 'ok bump\t/out/walk-bump.png')"
   assert_line "$(printf 'ok return-why\t/out/walk-return-why.png')"
   refute_line --partial "skip tag"
-  assert_line "run: notes ptask agent-runtime --agent drop ar-1 --why agent-web-shot --walk: its own test item"
+  assert_line "run: notes ptask agent-runtime --owner agent drop ar-1 --why agent-web-shot --walk: its own test item"
   assert_line "code: 0"
   assert_line "left: "
 }
@@ -579,7 +579,7 @@ PY
   WALK_SEEN=0 run walk
   assert_line --partial "fail open: agent-web never showed item aw-walk-t"
   assert_line "code: 1"
-  assert_line "run: notes ptask agent-runtime --agent drop ar-1 --why agent-web-shot --walk: its own test item"
+  assert_line "run: notes ptask agent-runtime --owner agent drop ar-1 --why agent-web-shot --walk: its own test item"
   assert_line "left: "
 }
 
@@ -609,7 +609,7 @@ PY
   assert_line "code: exit: 143"
   refute_line "host: start"
   assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
-  assert_line "run: notes ptask agent-runtime --agent drop ar-1 --why agent-web-shot --walk: its own test item"
+  assert_line "run: notes ptask agent-runtime --owner agent drop ar-1 --why agent-web-shot --walk: its own test item"
   assert_line "left: "
 }
 
@@ -617,7 +617,7 @@ PY
   WALK_AUDIT=$ALL_AUDITED WALK_LIST_FAIL=1 WALK_PAGE='{"return-why":{"fail":"Yes said nothing"}}' run walk
   assert_line --partial "could not read the queue (agent-queue list exited 1: store-sync lock held): cancelling aw-walk-t anyway"
   assert_line "run: agent-queue cancel aw-walk-t --as moot --why agent-web-shot --walk: its own test item"
-  assert_line "run: notes ptask agent-runtime --agent drop ar-1 --why agent-web-shot --walk: its own test item"
+  assert_line "run: notes ptask agent-runtime --owner agent drop ar-1 --why agent-web-shot --walk: its own test item"
   assert_line --partial "aw-walk-t or its row is left: see above"
   assert_line "left: "
 }

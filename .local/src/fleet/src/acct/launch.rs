@@ -59,11 +59,12 @@ pub fn main(args: &[OsString]) -> Option<i32> {
 /// its `usage_json nospend`). A line that is not JSON is skipped; a feed that fails gives the rows it
 /// printed first, as the bash pipeline read them.
 pub(crate) fn accounts_json(c: &Ctx) -> Vec<Value> {
-    let out = Command::new(&c.entry)
-        .arg("accounts-json")
-        .stdin(Stdio::null())
-        .stderr(Stdio::inherit())
-        .output();
+    let out = crate::output(
+        Command::new(&c.entry)
+            .arg("accounts-json")
+            .stdin(Stdio::null())
+            .stderr(Stdio::inherit()),
+    );
     let Ok(out) = out else { return Vec::new() };
     String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -99,10 +100,6 @@ pub(crate) fn note(r: &Value) -> String {
     format!("5h {}, 7d {}", p("five_hour"), p("week_used"))
 }
 
-fn truthy(v: Option<&Value>) -> bool {
-    !matches!(v, None | Some(Value::Null) | Some(Value::Bool(false)))
-}
-
 /// `pick [name]`: the CLAUDE_CONFIG_DIR to use (empty: main), after `link`. Told, never refused: a
 /// human start goes ahead whatever the pace, and never moves to the paid Lazer reserve on its own;
 /// the hint names it, `cl --lazer` is the human's choice. The one automatic path onto Lazer is a
@@ -132,11 +129,7 @@ pub fn pick(c: &Ctx, name: &str) -> Result<String, i32> {
             "claude-acct: {name} would be refused an automatic start, {why}; this start goes ahead"
         );
     }
-    if !rows.is_empty()
-        && rows
-            .iter()
-            .all(|r| truthy(r.get("room").and_then(|m| m.get("capped"))))
-    {
+    if !rows.is_empty() && rows.iter().all(|r| r.at("room").at("capped").truthy()) {
         eprintln!(
             "claude-acct: every account is spent; cl --lazer runs Sonnet on the Lazer reserve, where dispatch passes already route Sonnet-lane items"
         );
@@ -379,11 +372,12 @@ fn description(p: &str, item: &str, pane: Option<u32>, spid: &str) -> String {
 /// itself, and a scope it fails to start (a name a leftover scope still holds, a manager that
 /// refuses it) would then start no session at all.
 fn start_scope(unit: &str, pid: u32, d: &str) -> bool {
-    Command::new("busctl")
-        .args(scope_args(unit, pid, d))
-        .stdout(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+    crate::status(
+        Command::new("busctl")
+            .args(scope_args(unit, pid, d))
+            .stdout(Stdio::null()),
+    )
+    .is_ok_and(|s| s.success())
 }
 
 /// The busctl call for `start_scope`. OOMPolicy=continue: a kernel OOM kill of one child (a rustc)

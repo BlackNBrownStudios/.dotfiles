@@ -1,11 +1,10 @@
 // `notes board --weigh`: which rows of a project's sheets and version notes are the agent's, and
 // how each is weighed.
 use super::*;
-use std::collections::HashSet;
 
 #[test]
 fn weigh_reads_project_state_and_weight_from_a_git_grep_line() {
-    let w = |l: &str| weigh(l, &HashSet::new()).map(|w| (w.project, w.id, w.state, w.weight));
+    let w = |l: &str| weigh(l).map(|w| (w.project, w.id, w.state, w.weight));
     let at = "abc123:personal/projects/current/agent-runtime/agent/README.md:";
     // A project dir named `agent`, and `/agent/` in the row text, leave the path split alone.
     assert_eq!(
@@ -62,8 +61,8 @@ fn weigh_reads_project_state_and_weight_from_a_git_grep_line() {
     assert_eq!(w(&format!("{v}## Done")), None);
 }
 
-/// On one sheet (plan ar-7683-p4) a row's owner, not the file it sits in, puts it on the agent
-/// board, as `notes board --json` reads it; on two sheets the file still decides.
+/// A row's `#owner/` tag, not the file it sits in, makes it the agent's, as `notes board --json`
+/// reads it; an untagged row in an old commit's `agent/README.md` is still the agent's.
 #[test]
 fn weigh_takes_the_rows_the_agent_owns_on_one_sheet() {
     let audio = "abc123:lab/projects/current/audio/";
@@ -80,28 +79,27 @@ fn weigh_takes_the_rows_the_agent_owns_on_one_sheet() {
         format!("{audio}versions/v0.2.0.md:- fix(x): y <!-- id:au-5 -->"),
         // A project named `agent`: its own sheet is the human's, never an agent sheet of `current`.
         "abc123:lab/projects/current/agent/README.md:- [ ] a <!-- id:ag-2 -->".to_string(),
-        // Marked, but an agent sheet is still there: two sheets, as `one_sheet` reads it.
-        format!("{synth}README.md:Sheet: one"),
+        // An old commit's agent sheet: its untagged row is the agent's, a tagged one its tag's.
         format!("{synth}README.md:- [ ] fix(x): y #owner/agent <!-- id:sy-1 -->"),
         format!("{synth}agent/README.md:- [ ] fix(x): y #owner/human <!-- id:sy-2 -->"),
+        format!("{synth}agent/README.md:- [ ] fix(x): y <!-- id:sy-3 -->"),
     ]
     .join("\n");
-    let one = one_sheet_dirs(&input);
-    assert_eq!(one, HashSet::from(["abc123:lab/projects/current/audio"]));
     let got: Vec<_> = input
         .lines()
-        .filter_map(|l| weigh(l, &one))
+        .filter_map(weigh)
         .map(|w| (w.project, w.id, w.state))
         .collect();
-    // NEGATIVE CONTROL: the human's rows on one sheet (au-4, au-5), on project `agent` (ag-2), and the human sheet's row on two
-    // sheets (sy-1, its tag unread there) weigh nothing; sy-2 is the agent sheet's.
+    // NEGATIVE CONTROL: the human's rows (au-4, au-5), on project `agent` (ag-2), and an agent
+    // sheet's row tagged the human's (sy-2) weigh nothing.
     assert_eq!(
         got,
         [
             ("audio".to_string(), "au-1".to_string(), "open"),
             ("audio".into(), "au-2".into(), "done"),
             ("audio".into(), "au-3".into(), "open"),
-            ("synth".into(), "sy-2".into(), "open"),
+            ("synth".into(), "sy-1".into(), "open"),
+            ("synth".into(), "sy-3".into(), "open"),
         ]
     );
 }

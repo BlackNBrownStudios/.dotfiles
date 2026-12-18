@@ -177,6 +177,10 @@ sandbox_home() {
   # recycle fixture's submodule update failed there and the test passed by accident.
   export GIT_CONFIG_NOSYSTEM=1
   export TMPDIR="$SANDBOX/tmp"
+  # A lib a test sources in-process runs with no entry point's scratch_open, and scratch_mktemp fails with no SCRATCH
+  # (.local/lib/scratch.sh). Not exported: a tool a test runs as a process opens its own, as it does live.
+  SCRATCH="$SANDBOX/scratch"
+  mkdir -p "$SCRATCH"
   export XDG_CONFIG_HOME="$HOME/.config"
   export XDG_CACHE_HOME="$HOME/.cache"
   export XDG_DATA_HOME="$HOME/.local/share"
@@ -500,7 +504,8 @@ sandbox_init() {
   # No suite reaches the real fleet lease: fleet-dispatch's guard (lease_guard) reads this stub,
   # which says this machine holds it. A test of the guard sets FLEET_LEASE_STUB_RC and _OUT;
   # FLEET_LEASE_TOOLS_HOLDER names another holder of the tools lease ("none": no holder known), and
-  # FLEET_LEASE_STUB_HOLDER the one `holder` prints for any other lease;
+  # FLEET_LEASE_STUB_HOLDER the one `holder` prints for any other lease, and FLEET_LEASE_STUB_HOMES the
+  # names `homes` prints, one a line;
   # tests/unit/fleet_lease.bats runs the real one by path.
   cat > "$SANDBOX/bin/fleet-lease" <<'EOF'
 #!/usr/bin/env bash
@@ -510,6 +515,7 @@ if [ -n "${FLEET_LEASE_TOOLS_HOLDER:-}" ] && [[ " $* " == *" --lease tools "* ]]
   echo "$FLEET_LEASE_TOOLS_HOLDER"; exit 0
 fi
 [ "$1" != holder ] || [ -z "${FLEET_LEASE_STUB_HOLDER:-}" ] || { echo "$FLEET_LEASE_STUB_HOLDER"; exit 0; }
+[ "$1" != homes ] || { [ -z "${FLEET_LEASE_STUB_HOMES:-}" ] || printf '%s\n' $FLEET_LEASE_STUB_HOMES; exit 0; }
 [ -z "${FLEET_LEASE_STUB_OUT:-}" ] || echo "$FLEET_LEASE_STUB_OUT" >&2
 # tenure: held's answer plus, on the holder, the since-<lease> a test wrote, as the real one prints it
 [ "$1" != tenure ] || [ "${FLEET_LEASE_STUB_RC:-0}" != 0 ] || cat "$HOME/.agent/.sync/since-$([ "${2:-}" = --lease ] && echo "$3" || echo fleet)" 2>/dev/null

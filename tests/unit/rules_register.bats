@@ -258,6 +258,22 @@ gh_stub() { gh_script "echo $(printf %q "$1") >&2; exit 1"; }
   assert_success
 }
 
+@test "rules --json: a source not on this machine is not measured, so a count over its missing checkout never reads moved or dead (ar-10318)" {
+  # NEGATIVE CONTROL: on a present source the same two measures read, one past its bound (moved) and one a syntax error (dead)
+  row 'under ten' low 'git -C /nonexistent/co grep -l x | wc -l' 0
+  row 'under ten' high 'echo $(( $(git -C /nonexistent/co rev-list --count a..b) + $(git -C /nonexistent/co rev-list --count c..d) ))' 0
+  run "$SUBJECT" rules --json
+  assert_equal "$(jq -c '[.[] | .state]' <<<"$output")" '["moved","dead"]'
+  jq -nc --arg m 'git -C /nonexistent/co grep -l x | wc -l' \
+    '{source: "/nonexistent/x.md", anchor: "a", kind: "provisional", enforced_by: env.ENF, confidence: "low", measure: $m, max: 0}' > "$RULES_REGISTER"
+  jq -nc --arg m 'echo $(( $(git -C /nonexistent/co rev-list --count a..b) + $(git -C /nonexistent/co rev-list --count c..d) ))' \
+    '{source: "/nonexistent/x.md", anchor: "b", kind: "provisional", enforced_by: env.ENF, confidence: "low", measure: $m, max: 0}' >> "$RULES_REGISTER"
+  run "$SUBJECT" rules --json
+  # The probe error is not quoted in a failure: fail-before reads a shell error line as a missing piece.
+  got=$(jq -c '[.[] | [.state, .value, .moved, .dead, .err == ""]]' <<<"$output") output=
+  assert_equal "$got" '[["absent",null,false,false,true],["absent",null,false,false,true]]'
+}
+
 @test "rules: a ~ source resolves under HOME" {
   cp "$SANDBOX/rules.md" "$HOME/r.md"
   jq -nc '{source: "~/r.md", anchor: "under ten", kind: "invariant", enforced_by: env.ENF}' >> "$RULES_REGISTER"

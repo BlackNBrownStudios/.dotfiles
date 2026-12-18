@@ -54,7 +54,7 @@ pub fn untyped() -> Result<i32> {
         println!("{r}");
     }
     println!(
-        "{} untyped row(s); apply one with `notes ptask <project> --agent edit --was --text \"<row>\" -- <id>`",
+        "{} untyped row(s); apply one with `notes ptask <project> --owner agent edit --was --text \"<row>\" -- <id>`",
         rows.len()
     );
     Ok(0)

@@ -2,20 +2,45 @@
 # scratch.sh: one scratch dir per process for the temp files a fleet tool makes, removed however the process ends.
 # A temp that only a trailing rm removes leaks when a timeout, a systemd stop or oomd's TERM ends the process first,
 # and where /tmp is tmpfs that leak is RAM the user slice cannot get back: razer's /tmp held 11 GiB and its slice took
-# 21 OOM kills (2026-12-11 to 12-17, ar-10135). bash runs the EXIT trap on TERM, INT and HUP too; only SIGKILL skips
-# it. Not a RETURN trap: a traced test run owns that one (tests/lint.sh rule 8). tests/lint.sh rule 10 holds every
-# mktemp to an owner: this dir, a trap, or a move into place.
+# 21 OOM kills (2026-12-11 to 12-17, ar-10135). Only SIGKILL skips the cleanup. Not a RETURN trap: a traced test run
+# owns that one (tests/lint.sh rule 8). tests/lint.sh rule 10 holds every mktemp to an owner: this dir, a trap, or a
+# move into place.
+# Left to their default, TERM, INT and HUP run the EXIT trap for one signal only: a second one (coreutils timeout sends
+# TERM to the child and then to its group) or a HUP often ended bash with no EXIT trap run, and killed listings left
+# 9 of 15 agent-queue scratch dirs full (ar-10335). So exit_trap_add traps each one to an exit (signal_exit): a
+# trapped signal only marks a trap pending, never ends bash at once. The EXIT trap catches all three with a no-op, so a
+# later signal does not cut the cleanup short, while each command the cleanup starts gets their default back: one
+# that hangs (store-sync's git or ssh) still stops on a TERM. Only the rm of the scratch dir ignores them, so a group
+# kill does not stop it halfway.
+
+# signal_exit [sig...] -- trap each of HUP, INT and TERM (all three by default) to `exit 128+n`, which runs the EXIT
+# trap. A tool that traps one of them for a while puts it back with this, never `trap - <sig>`, which brings back the
+# default and with it the second signal that skips the EXIT trap. A trapped signal waits for a foreground child to
+# end; a group kill (timeout, a systemd stop) ends that child too.
+signal_exit() {
+  local sig
+  [ "$#" -gt 0 ] || set -- HUP INT TERM
+  for sig in "$@"; do
+    case "$sig" in
+      HUP) trap 'exit 129' HUP ;;
+      INT) trap 'exit 130' INT ;;
+      TERM) trap 'exit 143' TERM ;;
+    esac
+  done
+}
 
 # exit_trap_add <cmd> -- run <cmd> on exit, then the EXIT trap already set: a second `trap ... EXIT` replaces the first.
-# In a subshell it keeps none: there `trap -p` prints the parent's trap, which would run the parent's cleanup (its
+# In the entry shell it also traps HUP, INT and TERM to an exit (signal_exit), each one that has no trap yet. In a
+# subshell it keeps none: there `trap -p` prints the parent's trap, which would run the parent's cleanup (its
 # SCRATCH removed) when the subshell ends.
 exit_trap_add() {
-  local was=''
+  local was='' sig
   # shellcheck disable=SC2064 # the command is fixed now
   [ "$BASHPID" = "$$" ] || { trap "$1" EXIT; return; }
   was=$(trap -p EXIT); was=${was#"trap -- "}; was=${was%" EXIT"}
   # shellcheck disable=SC2064 # the command and the kept trap are fixed now
-  trap "$1${was:+; eval $was}" EXIT
+  trap "trap : TERM INT HUP; $1${was:+; eval $was}" EXIT
+  for sig in HUP INT TERM; do [ -n "$(trap -p "$sig")" ] || signal_exit "$sig"; done
 }
 
 # scratch_open <tool> -- make SCRATCH, this process's scratch dir, removed on exit (exit_trap_add). The entry point
@@ -23,11 +48,13 @@ exit_trap_add() {
 # later plain `trap ... EXIT`, which would replace its trap: a later one goes through exit_trap_add.
 scratch_open() {
   SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/$1.XXXXXX") || return 1
-  exit_trap_add "rm -rf -- $(printf %q "$SCRATCH")"
+  exit_trap_add "(trap '' TERM INT HUP; exec rm -rf -- $(printf %q "$SCRATCH"))"
 }
 
-# scratch_mktemp [-d] -- a temp file (a dir with -d) under SCRATCH. Sourced without its entry point (a test) there is
-# no SCRATCH, and it goes in the system temp dir for the caller's own rm.
+# scratch_mktemp [-d] -- a temp file (a dir with -d) under SCRATCH. With no SCRATCH (a separate process that never
+# ran scratch_open, or one whose scratch_open failed) it fails and makes nothing: a fallback to a bare
+# TMPDIR/tmp.XXXXXX was a temp only the caller's trailing rm removed, which a kill skips (#6089 review, ar-10220).
 scratch_mktemp() {
-  mktemp "$@" "${SCRATCH:-${TMPDIR:-/tmp}}/tmp.XXXXXX"
+  [ -n "${SCRATCH:-}" ] || { echo "scratch_mktemp: no SCRATCH; the entry point calls scratch_open first (scratch.sh)" >&2; return 1; }
+  mktemp "$@" "$SCRATCH/tmp.XXXXXX"
 }

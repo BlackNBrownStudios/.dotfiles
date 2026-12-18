@@ -24,7 +24,7 @@ setup() {
   DOC="$REPO_ROOT/.local/src/docs/fleet-states.md"
   SESSIONS="$(tool_file fleet-sessions)"
   SESSIONS_RS="$(rust_text sessions/bucket.rs)"   # the classifier, ported to the fleet crate (ar-8094)
-  SHEPHERD="$(tool_file fleet-shepherd)"
+  SHEPHERD="$REPO_ROOT/.local/src/fleet/src/shepherd"   # the due lines: due.rs and checks.rs
   SVG="$REPO_ROOT/.local/src/docs/fleet-close-flow.svg"
   GEN="$REPO_ROOT/.local/bin/close-flow-svg"
   PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"
@@ -84,11 +84,12 @@ pin_lines() { awk -F'\037' -v c="$1" '{ n = split($c, p, "`"); for (i = 2; i <= 
 
 check_pinned() { rows "$1" | pin_lines 4 | pins_missing; } # <doc>
 
-# A due function reads a bucket by its quoted name, or, for a finished one (fleet-sessions'
-# BUCKET_FINISHED, the state document's vocab.finished), through FIN_JQ's `finished`.
-check_shepherd() { # <doc> <fleet-shepherd> <fleet-sessions>
-  local b bad=0 body fin
-  body="$(awk '/^[a-z_]*due\(\) \{/,/^}/' "$2")"
+# The due lines (the Rust store's due.rs and checks.rs) read a bucket by its quoted name, or, for a
+# finished one (fleet-sessions' BUCKET_FINISHED, the state document's vocab.finished), through the
+# document's `finished`. Comments and the test module are not read.
+check_shepherd() { # <doc> <shepherd crate dir> <fleet-sessions>
+  local b bad=0 body fin f
+  body="$(for f in "$2/due.rs" "$2/checks.rs"; do awk '/^#\[cfg\(test\)\]/ {exit} {print}' "$f"; done | grep -v '^[[:space:]]*//')"
   fin=" $(sed -n 's/^BUCKET_FINISHED="\(.*\)"$/\1/p' "$3") "
   while IFS= read -r b; do
     grep -qF "\"$b\"" <<<"$body" && continue
@@ -177,11 +178,12 @@ check_owner_copies() { # <doc> <file>...
   run check_pinned "$t/dead.md"
   assert_failure
   assert_output --partial 'CHAT: no @test "a CHAT row gets a pass line'
-  sed -E 's/"CHAT"/"CHATTY"/g' "$SHEPHERD" > "$t/shepherd"
+  mkdir "$t/shepherd" "$t/no-finished"
+  for f in due checks; do sed -E 's/"CHAT"/"CHATTY"/g' "$SHEPHERD/$f.rs" > "$t/shepherd/$f.rs"; done
   run check_shepherd "$DOC" "$t/shepherd" "$SESSIONS"
   assert_failure
   assert_output 'CHAT: its actor is the shepherd, but no due function reads it'
-  sed -E 's/\(finished or /(false or /' "$SHEPHERD" > "$t/no-finished"
+  for f in due checks; do sed -E 's/doc\.finished\(r\)/false/' "$SHEPHERD/$f.rs" > "$t/no-finished/$f.rs"; done
   run check_shepherd "$DOC" "$t/no-finished" "$SESSIONS"
   assert_failure
   assert_output --partial 'DONE: its actor is the shepherd, but no due function reads it'
