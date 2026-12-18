@@ -418,9 +418,9 @@ load 'common'
   printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two' '- [ ] P3 three' > "$SANDBOX/lp.md"
   local d="$AGENT_QUEUE_DIR/done/2026-11-06"
   mkdir -p "$d"
-  # P1 was queued by hand (no --plan) and P2 by another plan add: each closed ok with its box unticked.
-  printf 'slug: by-hand\nproject: level\nstatus: ok\n---\nP1 of %s. Read it first.\n' "$SANDBOX/lp.md" > "$d/20261106-000001-by-hand.md"
-  printf 'slug: other-p2\nproject: level\nplan: %s\nphases: 2\nstatus: ok\n---\nx\n' "$SANDBOX/lp.md" > "$d/20261106-000002-other-p2.md"
+  # P1 was queued by hand (no --plan) and P2 by another plan add: each closed ok with a PR and its box unticked.
+  printf 'slug: by-hand\nproject: level\npr: o/r#1\nstatus: ok\n---\nP1 of %s. Read it first.\n' "$SANDBOX/lp.md" > "$d/20261106-000001-by-hand.md"
+  printf 'slug: other-p2\nproject: level\nplan: %s\nphases: 2\npr: o/r#2\nstatus: ok\n---\nx\n' "$SANDBOX/lp.md" > "$d/20261106-000002-other-p2.md"
   # NEGATIVE CONTROL: a phase whose item failed, and one that names another plan, did not land.
   printf 'slug: tried\nproject: level\nstatus: failed\n---\nPhase 3 of the plan %s\n' "$SANDBOX/lp.md" > "$d/20261106-000003-tried.md"
   printf 'slug: elsewhere\nproject: level\nstatus: ok\n---\nP3 of %s\n' "$SANDBOX/xlp.md" > "$d/20261106-000004-elsewhere.md"
