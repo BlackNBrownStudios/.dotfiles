@@ -255,11 +255,8 @@ impl Resolver {
         let Some((prefix, n)) = slug.rsplit_once("-p") else {
             return Ok(());
         };
-        if !digits(first)
-            || !digits(n)
-            || prefix.is_empty()
-            || !store::field(f, "after_by_hand").is_empty()
-        {
+        let by_hand = !store::field(f, "after_by_hand").is_empty();
+        if !digits(first) || !digits(n) || prefix.is_empty() || by_hand {
             return Ok(());
         }
         let Some(want) = self.wanted(plan, list, first, slug, e) else {
