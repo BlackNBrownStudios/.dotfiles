@@ -51,6 +51,7 @@ EOF
 land() {
   cd "$T/pub"
   T=$T bash -c 'set -eo pipefail
+    . "$0/../../../lib/scratch.sh"; scratch_open overlay-test
     . "$0/core.sh"
     . "$0/gates.sh"
     . "$0/overlay.sh"

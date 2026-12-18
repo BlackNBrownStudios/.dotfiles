@@ -362,7 +362,7 @@ pub(crate) struct BacklogEpic {
     pub add_weight: u32,
     /// Human-sheet ids to aim at the target, the epic first, then each leaf counted past it.
     pub moves: Vec<String>,
-    /// Agent-board ids counted past the target, aimed with `ptask --agent move`.
+    /// Agent-board ids counted past the target, aimed with `ptask --owner agent move`.
     pub agent_moves: Vec<String>,
 }
 

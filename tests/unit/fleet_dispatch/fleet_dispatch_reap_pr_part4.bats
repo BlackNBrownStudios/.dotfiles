@@ -232,7 +232,7 @@ load 'fleet_dispatch_reap_pr'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "waiting|$h1 fix"
   run cmd_reap
   refute_output --partial 'fix-crash'
-  assert_not_called 'ptask game --agent add'
+  assert_not_called 'ptask game --owner agent add'
 }
 
 # ar-9102 (2026-12-15): in 7 days 21 lander sessions on 15 items (47 USD) only ran agent-land on a PR already green.

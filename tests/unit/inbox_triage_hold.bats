@@ -24,7 +24,7 @@ setup() {
 
 @test "a line a paused board refuses is left in its inbox as paused, never sent to improvements (ar-6777)" {
   file_line() { FILE_GATE_WHY="$PAUSE_WHY"; return 6; }
-  run file_routed inbox 'fix(x): a session line #agent' 'fix(x): a session line #agent' scratch '' 0 --lane agent
+  run file_routed inbox 'fix(x): a session line #agent' 'fix(x): a session line #agent' scratch '' 0 --owner agent
   assert_failure 2
   [ ! -e "$LOG/improve" ] || fail "sent to improvements: $(cat "$LOG/improve")"
   run cat "$LOG/left"
@@ -34,7 +34,7 @@ setup() {
 @test "any other exit 6 not in the gate's words is the board's refusal, left with its words; no cap is read" {
   file_line() { FILE_GATE_WHY="scratch has no room for a new agent row"; return 6; }
   notes() { echo "notes $*" >>"$LOG/notes"; return 0; }
-  run file_routed outbox 'fix(x): a line #agent' 'fix(x): a line #agent' scratch '' 0 --lane agent --want outbox
+  run file_routed outbox 'fix(x): a line #agent' 'fix(x): a line #agent' scratch '' 0 --owner agent --want outbox
   assert_failure 2
   [ ! -e "$LOG/improve" ] || fail "sent to improvements: $(cat "$LOG/improve")"
   run cat "$LOG/left"
@@ -44,7 +44,7 @@ setup() {
 
 @test "an exit 6 in the gate's words goes to improvements (negative control)" {
   file_line() { FILE_GATE_WHY="scratch takes a session's row only as an evidenced fault at urgent or high"; return 6; }
-  file_routed inbox 'fix(x): a session line #agent' 'fix(x): a session line #agent' scratch '' 0 --lane agent || true
+  file_routed inbox 'fix(x): a session line #agent' 'fix(x): a session line #agent' scratch '' 0 --owner agent || true
   run cat "$LOG/improve"
   assert_output --partial 'intake gate: no evidenced fault'
   [ ! -e "$LOG/left" ] || fail "left, though the gate refused it: $(cat "$LOG/left")"
@@ -53,14 +53,14 @@ setup() {
 @test "every line reaches notes and an epic is made for its rows; no count holds either back (the human, 2026-12-08)" {
   file_line() { printf '%s\n' "$*" >>"$LOG/filed"; return 0; }
   for t in 'fix(x): the board is down #urgent #why/outage #agent' 'chore(x): tidy #agent' 'fix(x): phase #origin/plan #agent'; do
-    file_routed outbox "$t" "$t" scratch '' 0 --lane agent --want outbox
+    file_routed outbox "$t" "$t" scratch '' 0 --owner agent --want outbox
   done
   [ ! -e "$LOG/left" ] || fail "left before notes ran: $(cat "$LOG/left")"
   run grep -c . "$LOG/filed"
   assert_output 3
   epic_new() { echo made >>"$LOG/epic"; echo sc-9; }
   EPIC_TWIN=""
-  file_routed outbox 'two faults' 'two faults' scratch 'feat(x): an epic' 2 'fix(x): down #why/outage #agent' 'fix(y): tidy #agent' --lane agent --want outbox
+  file_routed outbox 'two faults' 'two faults' scratch 'feat(x): an epic' 2 'fix(x): down #why/outage #agent' 'fix(y): tidy #agent' --owner agent --want outbox
   [ -e "$LOG/epic" ] || fail "no epic was made"
 }
 

@@ -453,7 +453,7 @@ cmd_item_tier() {
 # edit to its text; a row with no id yet goes by its text until promote starts it, which stamps one.
 rows() {
   local flag=() all=()
-  [ "$3" = agent ] && flag=(--agent)
+  [ "$3" = agent ] && flag=(--owner agent)
   [ "${4:-}" != all ] || all=(--all)
   np "$1" ptask "$2" "${flag[@]}" list "${all[@]}" 2>/dev/null | cut -f3,4 |
     sed -E 's/^[^\t]*\t(.*<!--([^>]* )?id:([a-z]{2,4}-[0-9]+)( [^>]*)?-->[[:space:]]*)$/\3\t\1/'

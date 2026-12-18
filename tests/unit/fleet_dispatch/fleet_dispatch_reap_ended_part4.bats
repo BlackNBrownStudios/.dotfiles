@@ -106,7 +106,7 @@ load 'fleet_dispatch_reap_ended'
   assert_output --partial "queue item fix-crash (ask $id, waiting on ask $id)"
   run cmd_reap
   refute_output --partial 'fix-crash'
-  assert_not_called 'ptask game --agent add'
+  assert_not_called 'ptask game --owner agent add'
   assert_equal "$(grep -c 'agent-notify' "$NOTES_FIXTURE/calls.log")" 0
 }
 

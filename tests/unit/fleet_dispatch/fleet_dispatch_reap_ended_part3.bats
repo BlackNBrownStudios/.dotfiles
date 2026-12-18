@@ -20,7 +20,7 @@ load 'fleet_dispatch_reap_ended'
   local id; id=$(agent-queue show fix-crash --json | jq -r .ask)
   assert_output --partial "queue item fix-crash (ask $id, waiting on ask $id)"
   grep -q 'merged as a partial and two runs ended without the final landing' "$HOME/.agent/asks/game/$id.md"
-  assert_not_called 'ptask game --agent add'
+  assert_not_called 'ptask game --owner agent add'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" waiting
   run cmd_reap
   refute_output --partial 'fix-crash'
@@ -124,7 +124,7 @@ load 'fleet_dispatch_reap_ended'
   grep -q 'reap has not read PR o/game#12' "$HOME"/.agent/asks/*/"$id".md || fail "ask $id lacks the cause"
   run cmd_reap
   refute_output --partial 'fix-crash'
-  assert_not_called 'ptask game --agent add'
+  assert_not_called 'ptask game --owner agent add'
   assert_equal "$(grep -c 'agent-notify' "$NOTES_FIXTURE/calls.log")" 0
   # read again, it waits on the human's answer, which requeues it onto its open PR
   printf 'OPEN - 1111111111111111111111111111111111111111 PENDING\n' > "$NOTES_FIXTURE/pr.state"

@@ -915,12 +915,12 @@ fn writes_name_the_lane_and_pass_the_row_after_the_separator() {
     );
     assert_eq!(
         argv(&w("agent", add("-lead dash", "normal", None))).unwrap()[5..],
-        ["--agent", "add", "--", "-lead dash"],
+        ["--owner", "agent", "add", "--", "-lead dash"],
         "normal is no tag"
     );
     assert_eq!(
         argv(&w("agent", add("ship it", "high", None))).unwrap()[5..],
-        ["--agent", "add", "--", "ship it #high"],
+        ["--owner", "agent", "add", "--", "ship it #high"],
         "high is a tag now that an untagged row is normal"
     );
     // the playtest lane is gone (2026-12-01): no surface writes it
@@ -934,7 +934,15 @@ fn writes_name_the_lane_and_pass_the_row_after_the_separator() {
     };
     assert_eq!(
         argv(&w("agent", done)).unwrap()[5..],
-        ["--agent", "--exact", "done", "--proof=pr:12", "--", RAW]
+        [
+            "--owner",
+            "agent",
+            "--exact",
+            "done",
+            "--proof=pr:12",
+            "--",
+            RAW
+        ]
     );
     let done = Verb::Done {
         raw: RAW.into(),
@@ -989,7 +997,8 @@ fn move_version_and_edit_pass_the_row_after_the_separator() {
     assert_eq!(
         argv(&w("agent", mv(Some("other"), Some("v2.0.0")))).unwrap()[5..],
         [
-            "--agent",
+            "--owner",
+            "agent",
             "--exact",
             "move",
             "--project",
@@ -1011,7 +1020,7 @@ fn move_version_and_edit_pass_the_row_after_the_separator() {
     );
     assert_eq!(
         argv(&w("agent", Verb::Demote { raw: RAW.into() })).unwrap()[5..],
-        ["--agent", "--exact", "demote", "--", RAW]
+        ["--owner", "agent", "--exact", "demote", "--", RAW]
     );
     let edit = Verb::new_text(RAW, " -ship it today ");
     assert_eq!(
@@ -1034,7 +1043,8 @@ fn a_move_to_a_project_says_where_its_open_children_go() {
     assert_eq!(
         argv(&w("agent", moving(Some("other"), None, " ar-142 "))).unwrap()[5..],
         [
-            "--agent",
+            "--owner",
+            "agent",
             "--exact",
             "move",
             "--project",
@@ -1088,7 +1098,15 @@ fn an_edit_appends_words_or_adds_detail_lines_alone() {
     );
     assert_eq!(
         argv(&w("agent", editing(Some(""), None, &["-why: x"]))).unwrap()[5..],
-        ["--agent", "--exact", "edit", "--detail=-why: x", "--", RAW],
+        [
+            "--owner",
+            "agent",
+            "--exact",
+            "edit",
+            "--detail=-why: x",
+            "--",
+            RAW
+        ],
         "a detail line alone is an edit, and a blank text is none"
     );
     for bad in [
@@ -1110,7 +1128,8 @@ fn a_reopen_names_the_closed_row_by_its_id_and_why() {
     assert_eq!(
         argv(&w("agent", reopen(" ar-142 ", " -PR was reverted "))).unwrap()[5..],
         [
-            "--agent",
+            "--owner",
+            "agent",
             "reopen",
             "--why=-PR was reverted",
             "--",
@@ -1137,7 +1156,15 @@ fn priority_is_a_tag_add_of_one_level_and_refuses_any_other_word() {
     let verb = |p: &str| set_priority(RAW, p).unwrap();
     assert_eq!(
         argv(&w("agent", verb(" #urgent "))).unwrap()[5..],
-        ["--agent", "--exact", "tag", "--add=urgent", "--", RAW]
+        [
+            "--owner",
+            "agent",
+            "--exact",
+            "tag",
+            "--add=urgent",
+            "--",
+            RAW
+        ]
     );
     assert_eq!(
         argv(&w("human", verb("low"))).unwrap()[5..],
@@ -1158,7 +1185,8 @@ fn tag_passes_each_tag_as_a_glued_flag_and_refuses_what_is_not_one() {
     assert_eq!(
         argv(&w("agent", tag(&["#size/m", "requested"], &["ai"]))).unwrap()[5..],
         [
-            "--agent",
+            "--owner",
+            "agent",
             "--exact",
             "tag",
             "--add=size/m",

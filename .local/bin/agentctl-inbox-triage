@@ -12,7 +12,7 @@
 # `#p:` outbox lines naming a project exactly, the person's outbox lines naming asks of one project (moved to it), `<id>: <words>` answers and typed inbox lines need no model; the rest of a sweep goes to ONE model
 # call (the conf's MODEL; it also gets a `#p:` word that names no project, as a hint), which only proposes rows, a dup, a skip, and whether to plan first.
 # A session line (`#agent ... #from/<by>`, a session's own follow-up) never takes the typed path: the model call also gets
-# the open rows closest to it (`notes ptask <p> --agent similar`) and answers file, dup or skip; a skip drops the line
+# the open rows closest to it (`notes ptask <p> --owner agent similar`) and answers file, dup or skip; a skip drops the line
 # (`dropped` in the chain event log, with the reason), and a filed one never gets `#requested`.
 # A session line that is an epic, `epic(<system>): <outcome>`, is a proposal (apply_proposal): file adds it
 # #new through epic_new, so the CLI checks it, and the line joins that epic; dup names an open epic; skip
@@ -89,6 +89,9 @@ INBOX_TRIAGE_MAX="$(settings_require runner.inbox-triage.INBOX_TRIAGE_MAX)" || e
 . "$HERE/../src/inbox-triage/lib/seen.sh"   # intake_paused, dispatch_core_off, record_seen: what a later sweep skips
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
+# shellcheck source=../lib/scratch.sh
+. "$LIB/scratch.sh"   # scratch_open, scratch_mktemp
+
 # The passes' functions, by concern (they read this file's globals and are called from pass, sweep and main).
 TRIAGE_LIB="$HERE/../src/inbox-triage/lib"
 # shellcheck source=../src/inbox-triage/lib/ask.sh
@@ -234,7 +237,7 @@ json_join() { printf '%s\n%s\n' "$1" "$2" | jq -cs '.[0] + .[1]'; }
 # The caller removes the file after its loop.
 jq_feed() {
   local f
-  f="$(mktemp)" || return 1
+  f="$(scratch_mktemp)" || return 1
   jq "$@" >"$f" || { rm -f -- "$f"; return 1; }
   printf '%s' "$f"
 }
@@ -491,6 +494,8 @@ watch_fresh() {
   say "${f#"$HOME"/} changed since this watcher started; running the new code"
   [ -z "$1" ] || eval "exec $1<&-"
   [ -z "$2" ] || kill "$2" 2>/dev/null
+  # An exec runs no EXIT trap, so this process's SCRATCH goes first; the new one opens its own.
+  [ -z "${SCRATCH:-}" ] || rm -rf -- "$SCRATCH"
   exec "$0" "${ARGV[@]}"
 }
 
@@ -556,6 +561,8 @@ pass_done() {
 
 main() {
   ARGV=("$@")
+  # Every temp goes under SCRATCH, removed however the run ends (tests/lint.sh rule 10).
+  scratch_open inbox-triage || say "no scratch dir under ${TMPDIR:-/tmp}"
   while [ $# -gt 0 ]; do
     case "$1" in
       --dry-run) DRY=1; shift ;;

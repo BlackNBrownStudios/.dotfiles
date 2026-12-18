@@ -41,7 +41,7 @@ load 'common'
   run grep '^schedules-sync' "$LOG"
   assert_output 'schedules-sync sync-prs o/r'
   # the store reads the repo, so a fix(ledger) row agent-land filed for it retires (P6)
-  run grep -c '^notes ptask agent-runtime --agent retire --origin agent-land --within ledger:o/r:unlisted --keep$' "$LOG"
+  run grep -c '^notes ptask agent-runtime --owner agent retire --origin agent-land --within ledger:o/r:unlisted --keep$' "$LOG"
   assert_output 1
   printf '1\n' >"$NOTES_FIXTURE/ss.rc"; echo 'o/r: HTTP 502' >"$NOTES_FIXTURE/ss.err"
   run "$LAND" 42 --item ship
@@ -55,7 +55,7 @@ load 'common'
   assert_line --partial 'prs: o/r is in no schedules-sync repos list'
   assert_line 'prs: filed on the agent-runtime outbox'
   assert_line 'landed #42'
-  run grep -c '^notes ptask agent-runtime --agent add --why runtime-fault fix(ledger): o/r is in no schedules-sync repos list.* --origin agent-land --cause ledger:o/r:unlisted$' "$LOG"
+  run grep -c '^notes ptask agent-runtime --owner agent add --why runtime-fault fix(ledger): o/r is in no schedules-sync repos list.* --origin agent-land --cause ledger:o/r:unlisted$' "$LOG"
   assert_output 1
   run grep -c 'agent retire' "$LOG"
   assert_output 0
@@ -144,7 +144,7 @@ load 'common'
   [ ! -e "$SANDBOX/notes.calls" ]
   run bash -c 'source "$1"; f=$3; notes() { echo "$*" >>"$f"; }; unlisted_repo "$2"' _ "$REPO_ROOT/.local/src/agent-land/lib/gates.sh" forge.example/o/other "$SANDBOX/notes.calls"
   assert_output --partial 'prs: filed on the agent-runtime outbox'
-  run grep -c 'ptask agent-runtime --agent add' "$SANDBOX/notes.calls"
+  run grep -c 'ptask agent-runtime --owner agent add' "$SANDBOX/notes.calls"
   assert_output 1
 }
 

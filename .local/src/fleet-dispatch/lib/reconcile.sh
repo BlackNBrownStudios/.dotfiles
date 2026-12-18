@@ -37,7 +37,7 @@ land_orphan() {
   close_row "$1" "${2:-}" "$it"
 }
 
-# parent_wait <slug> <key> <row line> <close error> <pr> <oid> <profile> <project> [--agent] -- rc 0 when a started parent's close was refused for open children: un-started (row_parent_unstart, as agent-land does), notes closes it with the last child; left started, it read as
+# parent_wait <slug> <key> <row line> <close error> <pr> <oid> <profile> <project> [--owner agent] -- rc 0 when a started parent's close was refused for open children: un-started (row_parent_unstart, as agent-land does), notes closes it with the last child; left started, it read as
 # board_orphan_started (ar-9698). An open row (land_row's `open`) is rc 1, for reap_stuck: notes' unstart is a no-op that exits 0 there.
 parent_wait() {
   local r
@@ -102,7 +102,7 @@ orphan_settle() {
     settle_event "$2" "orphan row settled on its item: ${out#*" board row $3 "}" --id "$3"
     echo "settled $2: $3 (${out#*" board row $3 "})"
   elif promote_cut "$2" "$3"; then
-    np "$1" ptask "$2" --agent unstart "$3" >/dev/null 2>&1 || { logline "orphan $2 agent row $3: its promote was cut, un-start failed"; return 1; }
+    np "$1" ptask "$2" --owner agent unstart "$3" >/dev/null 2>&1 || { logline "orphan $2 agent row $3: its promote was cut, un-start failed"; return 1; }
     logline "un-started orphan $2 agent row $3: its promote stopped before it filed an item"
     settle_event "$2" "orphan row un-started: its promote stopped before it filed an item" --id "$3"
     echo "un-started $2: $3 (its promote stopped before it filed an item)"
@@ -162,7 +162,7 @@ unstart_orphans() {
       [[ " $marker " =~ [[:space:]]run:[0-9] ]] || continue
       flag=() tag=$'\thuman'
     else
-      flag=(--agent) tag=''
+      flag=(--owner agent) tag=''
     fi
     slug=$(K="$lane"$'\t'"$name"$'\t'"$key" awk -F'\t' '$1"\t"$2"\t"$3 == ENVIRON["K"] { s = $4 } END { print s }' <<<"$landed")
     [ -n "$slug" ] && land_orphan "$slug" && continue
@@ -325,7 +325,7 @@ settle_sheet_line() {
   case "$pick" in
     start|leave)
       g2="ask/$aid"; [ "$pick" = start ] || g2="ask/$aid/left"
-      np "$prof" ptask "$p" --agent tag --add "$g2" --remove "$g" "$id" </dev/null >/dev/null 2>&1 ||
+      np "$prof" ptask "$p" --owner agent tag --add "$g2" --remove "$g" "$id" </dev/null >/dev/null 2>&1 ||
         { say "settle_answered_gates: could not retag $p row $id from #$g to #$g2"; return 0; } ;;
     sheet)
       re="(^| )- $id \\(sheet, capability: ([^)]+)\\)"; [[ $ctx =~ $re ]] && cap="capability: ${BASH_REMATCH[2]}"
@@ -333,15 +333,15 @@ settle_sheet_line() {
       np "$prof" ptask "$p" tag --remove "$g" "$id" </dev/null >/dev/null 2>&1 ||
         say "settle_answered_gates: $p row $id moved to the human lane, but #$g stayed on it" ;;
     drop)
-      np "$prof" ptask "$p" --agent drop "$id" --why "$why" </dev/null >/dev/null 2>&1 ||
+      np "$prof" ptask "$p" --owner agent drop "$id" --why "$why" </dev/null >/dev/null 2>&1 ||
         { say "settle_answered_gates: could not drop $p row $id ($why)"; return 0; } ;;
     inbox)
       # The gate comes off first: unfile keeps the row's tags, so a row the human reopens would carry the answered gate
       # and the next reap would unfile it again. unfile refuses a started row or one with open children; with its gate
       # off, route reads that row again.
-      np "$prof" ptask "$p" --agent tag --remove "$g" "$id" </dev/null >/dev/null 2>&1 ||
+      np "$prof" ptask "$p" --owner agent tag --remove "$g" "$id" </dev/null >/dev/null 2>&1 ||
         { say "settle_answered_gates: could not take #$g off $p row $id, so it stays on the agent board ($why)"; return 0; }
-      np "$prof" ptask "$p" --agent unfile --why "$why" "$id" </dev/null >/dev/null 2>&1 ||
+      np "$prof" ptask "$p" --owner agent unfile --why "$why" "$id" </dev/null >/dev/null 2>&1 ||
         { logline "decision sheet $aid: $p row $id -> its project's line on the next sheet ($why, but notes would not move it to its Inbox)"; return 0; } ;;
     *) sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "$why, which did not name it" "$8"; return 0 ;;
   esac
@@ -358,7 +358,7 @@ sheet_rejoin() {
   # A started project row carries the bare #ask/<sheet>: with no line of its own on a sheet that has its project's
   # line, it goes back to route as a /project row does, never onto a row line that recommends leave.
   if [[ $4 == */project ]] || { ! [[ $ctx =~ $re ]] && [[ $ctx == *"- $2 (project"* ]]; }; then
-    np "$1" ptask "$2" --agent tag --remove "$4" "$3" </dev/null >/dev/null 2>&1 ||
+    np "$1" ptask "$2" --owner agent tag --remove "$4" "$3" </dev/null >/dev/null 2>&1 ||
       { say "settle_answered_gates: could not take #$4 off $2 row $3, so it stays off the next sheet ($7)"; return 0; }
     logline "decision sheet $5: $2 row $3 -> its project's line on the next sheet ($7)"
     return 0
@@ -400,7 +400,7 @@ settle_other_answer() {
   by=$(sed -n '/^answered_by: */{s///p;q;}' <<<"$ask"); case "$by" in ''|human) who="the human" by=human ;; *) who="the $by" ;; esac
   why="$who answered \"$ans\" to ask $aid, and #$g waited on another answer"
   if [ -n "$skip" ] && [ "$by" = human ]; then
-    if np "$prof" ptask "$p" --agent drop "$id" --why "$why" </dev/null >/dev/null 2>&1; then
+    if np "$prof" ptask "$p" --owner agent drop "$id" --why "$why" </dev/null >/dev/null 2>&1; then
       logline "dropped $p row $id: $why"
     else
       say "settle_answered_gates: could not drop $p row $id ($why)"
@@ -448,7 +448,7 @@ settle_answered_gates() {
         if [[ $rsn =~ ^(joined|duplicate\ of)\ ([A-Za-z0-9_-]+): ]] && to=${BASH_REMATCH[2]} && how=${BASH_REMATCH[1]} &&
           ask_show "$to" >/dev/null; then
           [ "$how" = joined ] || how='was cancelled as a duplicate of'
-          if np "$prof" ptask "$p" --agent tag --add "ask/$to${g#ask/$aid}" --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
+          if np "$prof" ptask "$p" --owner agent tag --add "ask/$to${g#ask/$aid}" --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
             logline "moved $p row $id from #$g to ask $to: ask $aid $how it"
           else
             say "settle_answered_gates: could not retag $p row $id from #$g to #ask/$to"
@@ -588,7 +588,7 @@ follow_moved_gates() {
       moved_copy "$old" "$id"
       [ -n "$to" ] || continue
       lf=() adds=()
-      [ "$lane" != agent ] || lf=(--agent)
+      [ "$lane" != agent ] || lf=(--owner agent)
       for c in $to; do adds+=(--add "after/$c"); done
       if np "$prof" ptask "$p" "${lf[@]}" tag --remove "$g" "${adds[@]}" "$id" </dev/null >/dev/null 2>&1; then
         logline "moved $p row $id from #$g to #after/${to// / #after/}: row $old$([ "$end" = "$old" ] || echo " (folded into $end)") went there"
@@ -618,7 +618,7 @@ settle_cancelled_gate() {
     if cancel_closes_row "$rsn" "$t" "$g"; then drop_cancelled_row "$prof" "$p" "$id" "$g" "$aid" "$rsn"
     else sheet_leave "$prof" "$p" "$id" "$g" "ask $aid was cancelled in the human's words, and $g waited on it: $rsn" "$board"; fi
   elif cancelled_moot "$rsn"; then
-    if np "$prof" ptask "$p" --agent tag --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
+    if np "$prof" ptask "$p" --owner agent tag --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
       logline "took #$g off $p row $id: ask $aid was cancelled as moot ($rsn)"
     else
       say "settle_answered_gates: could not take #$g off $p row $id (ask $aid cancelled as moot)"
@@ -660,7 +660,7 @@ cancel_closes_row() {
 drop_cancelled_row() {
   local prof=$1 p=$2 id=$3 g=$4 aid=$5 rsn=$6 why
   why="ask $aid was cancelled, and its gate $g waited on it: $rsn"
-  if np "$prof" ptask "$p" --agent drop "$id" --why "$why" </dev/null >/dev/null 2>&1; then
+  if np "$prof" ptask "$p" --owner agent drop "$id" --why "$why" </dev/null >/dev/null 2>&1; then
     logline "dropped $p row $id: $why"
   else
     say "settle_answered_gates: could not drop $p row $id ($why)"
@@ -728,7 +728,7 @@ repose_ask() {
     mkdir -p "$REPOSED" && printf '%s\n' "$new" > "$REPOSED/$aid" ||
       say "settle_answered_gates: could not record $new as the re-post of $aid"
   fi
-  if np "$prof" ptask "$p" --agent tag --add "$gate" --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
+  if np "$prof" ptask "$p" --owner agent tag --add "$gate" --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
     logline "posed cancelled ask $aid again as $new: $p row $id waits on it"
     echo "asked again about $p: $id (ask $aid was cancelled, now #$gate)"
   else
@@ -852,14 +852,14 @@ plan_fix_retire() {
     board=$(project_board "$project")
     [ -n "$board" ] || continue
     mapfile -t keep < <(jq -r --arg p "$project" 'select(.project == $p) | .plan' <<<"$2" | while IFS= read -r plan; do plan_cause "$plan"; done)
-    open=$(notes ptask "$board" --agent retire --origin fleet-dispatch --within plan: --keep "${keep[@]}" --dry-run 2>/dev/null </dev/null) ||
+    open=$(notes ptask "$board" --owner agent retire --origin fleet-dispatch --within plan: --keep "${keep[@]}" --dry-run 2>/dev/null </dev/null) ||
       { say "could not read the fix(plan) rows on $board"; continue; }
     open=$(sed -n 's/^would retire .* (cause \(.*\))$/\1/p' <<<"$open")
     cleared=$(jq -r --arg p "$project" 'select(.project == $p) | .plan' <<<"$1" | while IFS= read -r plan; do plan_cause "$plan"; done)
     c=$(grep -vxF -f <(printf '%s\n' "$cleared") <<<"$open") || true
     [ "$c" != "$open" ] || continue
     [ -z "$c" ] || mapfile -t -O "${#keep[@]}" keep <<<"$c"
-    notes ptask "$board" --agent retire --origin fleet-dispatch --within plan: --keep "${keep[@]}" >/dev/null 2>&1 </dev/null ||
+    notes ptask "$board" --owner agent retire --origin fleet-dispatch --within plan: --keep "${keep[@]}" >/dev/null 2>&1 </dev/null ||
       say "could not retire the cleared fix(plan) rows on $board"
   done < <(jq -r '.project // empty' <<<"$1" | sort -u)
 }
@@ -875,7 +875,7 @@ plan_fix_row() {
   why=$(tr -cd ' -~' <<<"${why#could not read its Phases checklist: }" | tr -d '#' | cut -c1-160)
   board=$(project_board "$2")
   [ -n "$board" ] || return 1
-  notes ptask "$board" --agent add --why fault "fix(plan): $(basename "$1" .md): agent-queue refuses its Phases checklist ($why); fix it, then agent-queue add --plan $1 #size/s" \
+  notes ptask "$board" --owner agent add --why fault "fix(plan): $(basename "$1" .md): agent-queue refuses its Phases checklist ($why); fix it, then agent-queue add --plan $1 #size/s" \
     --origin fleet-dispatch --cause "$(plan_cause "$1")" >/dev/null 2>&1 || rc=$?
   # 3: an open twin, or the item that owns its cause holds it; 4: the outbox took it, where inbox-triage joins a later twin.
   case "$rc" in 0|3|4) logline "filed a fix row for $(basename "$1"): agent-queue refuses its Phases checklist" ;; *) return 1 ;; esac
@@ -961,7 +961,7 @@ epic_verify_task() {
   echo "Read what it promised: its row on the human sheet and its leaves, plans and PRs (notes$pf projects --roadmap $2 --json). Then see that outcome work live and keep the evidence: a run id, a URL, a command and its output, and a file kept as proof (a screenshot, a saved feed) saved as $5/$3-<what>-<date>-<time>.<ext>, its path named in the proof."
   echo "Count started or unowned board rows with \`fleet-dispatch row-state --dry-run --json\`, never an ad hoc scan of item: lines: select \`rows[]\` on \`.project\` (and \`.key\`, \`.state\`), a row is unowned when \`.live\` is false. \`counts[]\` and \`board_unowned_rows\` cover the whole board. rc 1 above the KPI bar still prints the JSON; rc 2 prints \`unreadable:\`, which is no count."
   echo "When it works, close the epic on that evidence: notes$pf ptask $2 done $3 --proof \"<evidence>\". An open check(...): verify $3 row on the human sheet is this same check: close it with the same proof."
-  echo "When part of it does not work, send one follow-up per gap under the epic (notes$pf ptask $2 --agent add --detail \"goal: <the outcome that gap must reach>\" --detail \"check: <a command or observable state that proves it>\" -- \"fix(<area>): <gap> #size/<s|m|l> #of/$3\", which goes to the outbox for inbox-triage to file, or onto the board while inbox-triage is off). Every gap row carries both the goal: and the check: line: without them the board's ready check keeps the row in the Inbox and the epic stalls. Leave the epic open, and close this item with those gaps named as its proof: the rows filed, once they land, queue the epic's next verify."
+  echo "When part of it does not work, send one follow-up per gap under the epic (notes$pf ptask $2 --owner agent add --detail \"goal: <the outcome that gap must reach>\" --detail \"check: <a command or observable state that proves it>\" -- \"fix(<area>): <gap> #size/<s|m|l> #of/$3\", which goes to the outbox for inbox-triage to file, or onto the board while inbox-triage is off). Every gap row carries both the goal: and the check: line: without them the board's ready check keeps the row in the Inbox and the epic stalls. Leave the epic open, and close this item with those gaps named as its proof: the rows filed, once they land, queue the epic's next verify."
   echo "Only when no artifact can prove it (a look, a feel, a play only the human can judge) post one agent-ask naming what to try and what counts as yes, and once they answer yes close the epic with --proof \"human: <their words>\"."
 }
 

@@ -119,7 +119,7 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
   run "$PLAN"
   assert_success
   assert_output --partial 'planned 2'
-  run notes ptask scratch --agent list
+  run notes ptask scratch --owner agent list
   assert_output --partial 'fix(ui): the menu survives resume #why/runtime-fault #size/s #owner/agent'
   assert_output --partial 'fix(ui): the menu draws once #why/red-main #size/s #owner/agent'
 }

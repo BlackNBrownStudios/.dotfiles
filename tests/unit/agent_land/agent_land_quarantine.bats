@@ -41,6 +41,7 @@ EOF
 # land_gate <item json> [partial] [done_as]: the shipped gate against HEAD of the current checkout, the open
 # queue read as $QUEUE (one item a line; none by default).
 land_gate() {
+  . "$REPO_ROOT/.local/lib/scratch.sh"   # scratch_mktemp: quarantine_gate unpacks HEAD under it
   . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
   . "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
   . "$REPO_ROOT/.local/src/agent-land/lib/item.sh"

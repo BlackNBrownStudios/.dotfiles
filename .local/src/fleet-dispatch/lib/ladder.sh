@@ -414,7 +414,7 @@ cmd_rollup() {
     if [ "$out" != 0 ]; then rollup_done "$dry" FAILED "an input could not be read"; else rollup_done "$dry" NOOP "no new cause"; fi
     return
   fi
-  board=$(notes ptask "$DISPATCH_ROLLUP_BOARD" --agent list 2>/dev/null) || { say "rollup: cannot read the $DISPATCH_ROLLUP_BOARD board, so no row is filed"; rollup_done "$dry" FAILED "cannot read the $DISPATCH_ROLLUP_BOARD board"; return; }
+  board=$(notes ptask "$DISPATCH_ROLLUP_BOARD" --owner agent list 2>/dev/null) || { say "rollup: cannot read the $DISPATCH_ROLLUP_BOARD board, so no row is filed"; rollup_done "$dry" FAILED "cannot read the $DISPATCH_ROLLUP_BOARD board"; return; }
   while IFS=$'\t' read -r kind cause title n pairs hs why; do
     min=$DISPATCH_ROLLUP_MIN; [ "$kind" != lane ] || min=1
     if [ "$n" -lt "$min" ]; then echo "under the bar ($n of $min): $title ($pairs)"; continue; fi
@@ -445,7 +445,7 @@ cmd_rollup() {
       case " $DISPATCH_ROLLUP_TAGS " in
         *' #low '*) rwhy=(--why minor-fault) ;; *' #normal '*) rwhy=(--why fault) ;; *' #high '*) rwhy=(--why runtime-fault) ;; *) rwhy=() ;;
       esac
-      notes ptask "$DISPATCH_ROLLUP_BOARD" --agent add "${rwhy[@]}" "$title $DISPATCH_ROLLUP_TAGS" --origin fleet-dispatch --cause "$c" \
+      notes ptask "$DISPATCH_ROLLUP_BOARD" --owner agent add "${rwhy[@]}" "$title $DISPATCH_ROLLUP_TAGS" --origin fleet-dispatch --cause "$c" \
         --detail "$n $what since ${since%T*}: $pairs. Fix it in $where." \
         --detail "e.g. $why" \
         --detail "evidence: $evidence; filed by fleet-dispatch rollup" \
@@ -492,7 +492,7 @@ rollup_retire() {
   while IFS=$'\t' read -r kind cause _; do
     [ -n "$kind" ] && keep+=("$(rollup_cause "$kind" "$cause")")
   done <<<"$lines"
-  notes ptask "$DISPATCH_ROLLUP_BOARD" --agent retire --origin fleet-dispatch --within rollup: --keep "${keep[@]}" "${dry[@]}" ||
+  notes ptask "$DISPATCH_ROLLUP_BOARD" --owner agent retire --origin fleet-dispatch --within rollup: --keep "${keep[@]}" "${dry[@]}" ||
     say "rollup: the $DISPATCH_ROLLUP_BOARD board did not retire every cleared row"
 }
 

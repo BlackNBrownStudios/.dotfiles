@@ -74,7 +74,7 @@ fn add_sends_an_unready_row_to_the_inbox_and_files_a_ready_one() {
         ("feat(ui): a new menu #plan #size/m", "#plan"),
     ] {
         // `bare_cmd`, which gives the row no brief of its own.
-        let mut args = vec!["ptask", "demo", "--agent", "add", text];
+        let mut args = vec!["ptask", "demo", "--owner", "agent", "add", text];
         if why != "no brief" {
             args.extend(["--detail", GOAL, "--detail", CHECK]);
         }
@@ -127,7 +127,7 @@ fn file_leaves_an_unready_line_in_the_inbox_and_files_a_ready_one() {
             "demo",
             "file",
             "pause menu",
-            "--lane",
+            "--owner",
             "agent",
             "--as",
             "fix(ui): the pause menu opens slowly #size/s",

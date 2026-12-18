@@ -637,7 +637,7 @@ shared_fold() {
   if [ -n "$row" ]; then
     prof="$(shared_row_profile "$row")"
     [ -n "$prof" ] || { shared_board_read --again; prof="$(shared_row_profile "$row")"; }
-    if [ -n "$prof" ] && out="$(notes --profile "$prof" ptask "${row%%:*}" --agent edit "${row#*:}" --detail "$line" 2>&1)"; then
+    if [ -n "$prof" ] && out="$(notes --profile "$prof" ptask "${row%%:*}" --owner agent edit "${row#*:}" --detail "$line" 2>&1)"; then
       cmd_log "shared red: $reason; appended to $(shared_owner_name "$o")${item:+ on its row ${row#*:}}, which owns a red in $c" >/dev/null
       return 0
     fi

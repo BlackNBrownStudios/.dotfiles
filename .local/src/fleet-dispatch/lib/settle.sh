@@ -447,7 +447,7 @@ close_row() {
   [ -n "$it" ] || it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
   row=$(item_board_row "$it"); [ -n "$row" ] || return 0
   IFS=$'\x1f' read -r prof project lane key <<<"$row"
-  [ "$lane" = agent ] && flag=(--agent)
+  [ "$lane" = agent ] && flag=(--owner agent)
   line=$(row_line "$prof" "$project" "$lane" "$key")
   [[ $line == '- [/]'* || ( "${2:-}" = open && $line == '- [ ]'* ) ]] || { reap_unstuck "$1"; return 0; }
   # A row another open item names closes with that item's landing, as agent-land's row_worker leaves it: an
@@ -513,7 +513,7 @@ settle_row() {
   [ "$(jq -r .state <<<"$it")" = "done" ] || return 0
   row=$(item_board_row "$it"); [ -n "$row" ] || return 0
   IFS=$'\x1f' read -r prof project lane key <<<"$row"
-  [ "$lane" = agent ] && flag=(--agent)
+  [ "$lane" = agent ] && flag=(--owner agent)
   local line end gated=''
   line=$(row_line "$prof" "$project" "$lane" "$key")
   [[ "$line" == '- [/]'* ]] || return 0
@@ -533,7 +533,7 @@ settle_row() {
   echo "un-started $project: $key (queue item $1 ended $(jq -r .status <<<"$it")${end:+, $end})"
 }
 
-# cancel_drop <item json> <profile> <project> <key> [--agent] -- an item cancelled as the end of the work, not
+# cancel_drop <item json> <profile> <project> <key> [--owner agent] -- an item cancelled as the end of the work, not
 # of a run: on the human's words (cancel --ask, an answered ask, or --quote; agent-queue's cancel_why ends the
 # why with "(ask <id>)" or "(the human: '...')"), or by a session that found it done, a duplicate or moot (cancel
 # --as, cancel_as:; agent-queue refuses a session's plain cancel of a row item, cancel_row_check). Its row is dropped with the cancel_why, no failure recorded, so it is never judged again.

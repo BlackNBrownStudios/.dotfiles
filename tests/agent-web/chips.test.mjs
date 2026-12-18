@@ -181,5 +181,5 @@ test("waybar chips, tmux scripts, agent-mqtt-publish and the figure CLIs count n
 // read it would go red on every other branch the moment a session closes one of these rows.
 const WANT_BOARD = process.env.FIGURE_SITES_BOARD === "1" || !!process.env.AGENT_BOARD_FILE;
 test("every by: row id is open on the agent board", { skip: !WANT_BOARD ? "opt-in: FIGURE_SITES_BOARD=1" : !existsSync(BOARD) && `no board at ${BOARD}` }, () => {
-  assert.deepEqual(checkBy(SITES, openRows(readFileSync(BOARD, "utf8"))), [], "name a row the board carries: file it with `notes ptask <project> --agent add`, then use its id");
+  assert.deepEqual(checkBy(SITES, openRows(readFileSync(BOARD, "utf8"))), [], "name a row the board carries: file it with `notes ptask <project> --owner agent add`, then use its id");
 });

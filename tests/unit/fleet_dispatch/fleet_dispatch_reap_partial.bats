@@ -27,13 +27,13 @@ parked_partial() {
   run cmd_reap
   assert_success
   assert_equal "$(agent-queue show fix-crash --json | jq -r '.state + "|" + (.partial_parked != null | tostring)')" "review|true"
-  assert_not_called 'notes --profile bnb ptask game --agent add chore(land)'
+  assert_not_called 'notes --profile bnb ptask game --owner agent add chore(land)'
   printf 'OPEN - %s FAIL\n' "$H1" > "$NOTES_FIXTURE/pr.state"
   run cmd_reap
   assert_success
   assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${H1:0:12}, try 1 of 2)"
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_tries, .partial] | join("|")')" "queued|1 $H1|yes"
-  assert_not_called 'notes --profile bnb ptask game --agent add chore(land)'
+  assert_not_called 'notes --profile bnb ptask game --owner agent add chore(land)'
 }
 
 @test "reap: a parked partial's fix-ci run that ends red gets its next fix-ci try, not another final landing" {
@@ -60,7 +60,7 @@ parked_partial() {
   assert_success
   refute_output --partial 'requeued queue item fix-crash'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
-  assert_not_called 'notes --profile bnb ptask game --agent add chore(land)'
+  assert_not_called 'notes --profile bnb ptask game --owner agent add chore(land)'
 }
 
 @test "reap: a parked partial whose last PR is green gets a lander" {
@@ -104,7 +104,7 @@ handed_off_partial() {
   assert_success
   refute_output --partial 'requeued queue item fix-crash'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial_parked] | join("|")')" "review|o/game#12"
-  assert_not_called 'notes --profile bnb ptask game --agent add chore(land)'
+  assert_not_called 'notes --profile bnb ptask game --owner agent add chore(land)'
   printf 'OPEN - %s PASS\n' "$H1" > "$NOTES_FIXTURE/pr.state"
   run cmd_reap
   assert_success
@@ -120,7 +120,7 @@ handed_off_partial() {
   assert_success
   assert_output --partial 'requeued queue item fix-crash'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.partial_parked // "")] | join("|")')" "queued|"
-  assert_not_called 'notes --profile bnb ptask game --agent add chore(land)'
+  assert_not_called 'notes --profile bnb ptask game --owner agent add chore(land)'
 }
 
 # open_pr_partial -- ar-8929: fix-crash merged o/game#12 and #13 as partials (pr:), and its last landing's PR
@@ -146,7 +146,7 @@ open_pr_partial() {
   run cmd_reap
   assert_success
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial_parked] | join("|")')" "review|o/game#12 o/game#13 o/game#14"
-  assert_not_called 'notes --profile bnb ptask game --agent add chore(land)'
+  assert_not_called 'notes --profile bnb ptask game --owner agent add chore(land)'
   set_pr 14 "OPEN - $H1 PASS"
   run cmd_reap
   assert_success

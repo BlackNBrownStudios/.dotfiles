@@ -359,7 +359,7 @@ propose() {
   run agent-queue gate --json "after/$id"
   assert_failure 3
   assert_output --partial '"state":"pending"'
-  notes ptask scratch --agent done "$id" --proof "check:restarted"
+  notes ptask scratch --owner agent done "$id" --proof "check:restarted"
   run agent-queue gate --json "after/$id"
   assert_success
 }

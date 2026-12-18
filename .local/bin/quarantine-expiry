@@ -222,9 +222,9 @@ for i in "${!lines[@]}"; do
     echo "$what$owned; would note"
     continue
   fi
-  agent=""
-  [ "$(field lane)" = agent ] && agent=--agent
-  if err="$(notes --profile "$(field profile)" ptask "$(field project)" ${agent:+"$agent"} --exact edit --detail "$note" -- "$(field raw)" 2>&1 >/dev/null </dev/null)"; then
+  owner=()
+  [ "$(field lane)" != agent ] || owner=(--owner agent)
+  if err="$(notes --profile "$(field profile)" ptask "$(field project)" "${owner[@]}" --exact edit --detail "$note" -- "$(field raw)" 2>&1 >/dev/null </dev/null)"; then
     noted=$((noted + 1)) outcome[$key]="noted on the row now"
     echo "$what$owned; noted on the row now"
   else

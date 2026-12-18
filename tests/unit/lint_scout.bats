@@ -54,7 +54,7 @@ E
   cat > "$LINT_SCOUT_NOTES" <<'E'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$BATS_TEST_TMPDIR/notes.log"
-[[ "$*" != *" --agent retire "* ]] || exit 0
+[[ "$*" != *" --owner agent retire "* ]] || exit 0
 exit "${FAKE_NOTES_RC:-0}"
 E
   chmod +x "$LINT_SCOUT_SHELLCHECK" "$LINT_SCOUT_DISPATCH" "$LINT_SCOUT_NOTES"
@@ -62,9 +62,9 @@ E
   : > "$BATS_TEST_TMPDIR/notes.log"
 }
 
-rows() { grep -c '^ptask agent-runtime --agent add' "$BATS_TEST_TMPDIR/notes.log"; }
+rows() { grep -c '^ptask agent-runtime --owner agent add' "$BATS_TEST_TMPDIR/notes.log"; }
 # retired: the --keep causes of the pass's retire call, one a line; none when it made none
-retired() { sed -n 's/^ptask agent-runtime --agent retire --origin lint-scout --within lint-scout: --keep //p' "$BATS_TEST_TMPDIR/notes.log" | tr ' ' '\n'; }
+retired() { sed -n 's/^ptask agent-runtime --owner agent retire --origin lint-scout --within lint-scout: --keep //p' "$BATS_TEST_TMPDIR/notes.log" | tr ' ' '\n'; }
 
 @test "seven eligible files and an empty pool file five trainee-sized rows, the rest held to the next run" {
   run "$SCOUT"
@@ -118,7 +118,7 @@ retired() { sed -n 's/^ptask agent-runtime --agent retire --origin lint-scout --
 @test "a file whose only warnings are SC2034, that sits in an npm tree, or that links to another is never filed" {
   run "$SCOUT"
   assert_success
-  run bash -c 'grep -- "--agent add" "$1"; cat "$2"' _ "$BATS_TEST_TMPDIR/notes.log" "$BATS_TEST_TMPDIR/sc.log"
+  run bash -c 'grep -- "--owner agent add" "$1"; cat "$2"' _ "$BATS_TEST_TMPDIR/notes.log" "$BATS_TEST_TMPDIR/sc.log"
   refute_output --partial "unused.sh:"
   refute_output --partial "web/build.sh"
   refute_output --partial "link.sh"
@@ -146,7 +146,7 @@ retired() { sed -n 's/^ptask agent-runtime --agent retire --origin lint-scout --
   assert_success
   assert_output --partial "would file: fix(lint): clear shellcheck SC2155 in f1.sh"
   [ "$(rows)" = 0 ]
-  run grep -c -- '--agent retire .* --dry-run$' "$BATS_TEST_TMPDIR/notes.log"
+  run grep -c -- '--owner agent retire .* --dry-run$' "$BATS_TEST_TMPDIR/notes.log"
   assert_output 1
   [ ! -s "$LINT_SCOUT_STATE/filed.tsv" ]
   FAKE_SC_RC=2 run --separate-stderr "$SCOUT"
@@ -159,7 +159,7 @@ retired() { sed -n 's/^ptask agent-runtime --agent retire --origin lint-scout --
   cat > "$LINT_SCOUT_NOTES" <<'E'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$BATS_TEST_TMPDIR/notes.log"
-[[ "$*" != *" --agent retire "* ]] || exit 0
+[[ "$*" != *" --owner agent retire "* ]] || exit 0
 echo "agent-runtime is paused for intake (#intake/paused): ..." >&2; exit 6
 E
   run "$SCOUT"

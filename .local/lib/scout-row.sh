@@ -45,7 +45,7 @@ scout_row() {
     scout_rows=$((scout_rows + 1))
     if [[ -n "${SCOUT_DRY:-}" ]]; then echo "  would file: $title"; return 0; fi
     for d in "$@"; do args+=(--detail "$d"); done
-    err=$("$SCOUT_NOTES" ptask agent-runtime --agent add "${args[@]}" "$title" --origin "$SCOUT_NAME" --cause "$(scout_cause "$key")" </dev/null 2>&1 >/dev/null); rc=$?
+    err=$("$SCOUT_NOTES" ptask agent-runtime --owner agent add "${args[@]}" "$title" --origin "$SCOUT_NAME" --cause "$(scout_cause "$key")" </dev/null 2>&1 >/dev/null); rc=$?
     # Exit 6 (notes EXIT_GATED) is the board's intake refusing the row, told apart by its notes-cli gate.rs
     # wording as agentctl-docs-cleanup does. The gate takes a runner's row only as an evidenced fault, which a
     # scout's row is not, so the row goes where the gate says, `notes improve` (inbox-triage kept these rows
@@ -79,7 +79,7 @@ scout_retire() {
     local prefix=$1 keep=() k dry=(); shift
     for k in "$@"; do keep+=("$(scout_cause "$k")"); done
     [[ -z "${SCOUT_DRY:-}" ]] || dry=(--dry-run)
-    "$SCOUT_NOTES" ptask agent-runtime --agent retire --origin "$SCOUT_NAME" --within "$(scout_cause "$prefix")" --keep "${keep[@]}" "${dry[@]}" </dev/null ||
+    "$SCOUT_NOTES" ptask agent-runtime --owner agent retire --origin "$SCOUT_NAME" --within "$(scout_cause "$prefix")" --keep "${keep[@]}" "${dry[@]}" </dev/null ||
         scout_bad="${scout_bad:+$scout_bad, }the cleared rows were not all retired"
 }
 

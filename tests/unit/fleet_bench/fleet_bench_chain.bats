@@ -474,23 +474,23 @@ LIB
   assert_success
   assert_output --partial '1 reopened'
   # each reason is the row's own priority's, typed in the refresh (ar-6525: a refresh or reopen never gave one)
-  run grep -Ec -- '--agent edit ar-91 --text check\(watch\): drift tripped since [0-9-]+ #size/s #why/runtime-fault --detail expected: ' "$NLOG"
+  run grep -Ec -- '--owner agent edit ar-91 --text check\(watch\): drift tripped since [0-9-]+ #size/s #why/runtime-fault --detail expected: ' "$NLOG"
   assert_output 1
-  run grep -Ec -- '--agent edit ar-77 --text check\(watch\): spend .* #size/s #why/minor-fault --detail ' "$NLOG"
+  run grep -Ec -- '--owner agent edit ar-77 --text check\(watch\): spend .* #size/s #why/minor-fault --detail ' "$NLOG"
   assert_output 1
   # negative control: a row with a reason, or an #urgent one triage has no reason for, is refreshed bare
-  run grep -Ec -- '--agent edit ar-9[23] --text .*#why/' "$NLOG"
+  run grep -Ec -- '--owner agent edit ar-9[23] --text .*#why/' "$NLOG"
   assert_output 0
-  run grep -Ec -- '--agent (add|tag)' "$NLOG"
+  run grep -Ec -- '--owner agent (add|tag)' "$NLOG"
   assert_output 0
   # a row whose text is current but for its reason is not edited again: the reason is no change
-  run grep -c -- '--agent edit ar-94 ' "$NLOG"
+  run grep -c -- '--owner agent edit ar-94 ' "$NLOG"
   assert_output 1
   awk -F'\t' -v OFS='\t' 'index($4, "<!-- id:ar-94 ") { $3 = $3 " #why/fault"; sub(/ <!--/, " #why/fault <!--", $4) } 1' "$BOARD" > "$BOARD.new" && mv "$BOARD.new" "$BOARD"
   : > "$NLOG"
   run "$SUBJECT_TRIAGE" triage
   assert_success
-  run grep -c -- '--agent edit ar-94 ' "$NLOG"
+  run grep -c -- '--owner agent edit ar-94 ' "$NLOG"
   assert_output 0
 }
 

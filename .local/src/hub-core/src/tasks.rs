@@ -1175,7 +1175,7 @@ fn start_argv(w: &Write, raw: &str) -> Result<Vec<String>, String> {
 }
 
 /// `a` (the `notes ptask <project>` head) with the move of the open human row `id` onto the
-/// agent board. `ptask lane` finds the row by its id on either sheet, so the head's `--agent`
+/// agent board. `ptask lane` finds the row by its id on either sheet, so the head's `--owner agent`
 /// would say nothing; a row the page read on the agent board is refused instead.
 fn lane_argv(mut a: Vec<String>, lane: &str, id: &str) -> Result<Vec<String>, String> {
     let id = id.trim();
@@ -1203,7 +1203,7 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
         .map(String::from)
         .collect();
     if w.lane == "agent" {
-        a.push("--agent".into());
+        a.extend(["--owner".into(), "agent".into()]);
     }
     let tail = match &w.verb {
         Verb::Add { text, priority, to } => {

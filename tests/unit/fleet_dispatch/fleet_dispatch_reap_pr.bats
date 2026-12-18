@@ -46,7 +46,7 @@ load 'fleet_dispatch_reap_pr'
   assert_success
   assert_equal "$(agent-queue show idle --json | jq -r .state)" waiting
   assert_equal "$(grep -rl 'twice ended waiting with no ask, PR or report' "$HOME/.agent/asks" | wc -l)" 1
-  assert_not_called 'ptask game --agent add'
+  assert_not_called 'ptask game --owner agent add'
   assert [ ! -e "$NOTES_FIXTURE/events.log" ]
   assert_equal "$(stat -c %y "$(qitem waiting blocked)")" "$mtime"
   assert_equal "$(agent-queue show parked --json | jq -r .state)" review
@@ -75,8 +75,8 @@ load 'fleet_dispatch_reap_pr'
   assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
   f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)
   assert_equal "$(qfield "$f" status) $(qfield "$f" merged)" "ok $OID"
-  run grep -F 'ptask game --agent done fix crash' "$NOTES_FIXTURE/calls.log"
-  assert_output "notes --profile bnb ptask game --agent done fix crash --proof pr:o/game#12 commit:${OID:0:12}"
+  run grep -F 'ptask game --owner agent done fix crash' "$NOTES_FIXTURE/calls.log"
+  assert_output "notes --profile bnb ptask game --owner agent done fix crash --proof pr:o/game#12 commit:${OID:0:12}"
   # The reap and the settle are on the chain log, as the runner's own writes.
   # The settle goes under the land stage, where the registry (flow.json) folds it.
   run grep -o 'stage [a-z]* --action [a-z]* --from game --item fix-crash.* -- .*' "$NOTES_FIXTURE/calls.log"
@@ -95,7 +95,7 @@ OUT
   assert_success
   refute_output --partial 'closed game'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" ok
-  run grep -c 'ptask game --agent done fix crash' "$NOTES_FIXTURE/calls.log"
+  run grep -c 'ptask game --owner agent done fix crash' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # A --repeat rerun on the row keeps the slug, and is still another item: told apart by its file.
   local done_it; done_it=$(agent-queue show fix-crash --json)
@@ -125,7 +125,7 @@ OUT
   run close_row fix-crash
   run close_row fix-crash
   assert_equal "$(grep -c 'row left started, no merge proof' "$FLEET_DISPATCH_JOURNAL")" 1
-  assert_not_called 'notes --profile bnb ptask game --agent add'
+  assert_not_called 'notes --profile bnb ptask game --owner agent add'
 }
 
 
@@ -141,7 +141,7 @@ OUT
   run close_row fix-crash
   run close_row fix-crash
   assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
-  assert_not_called 'notes --profile bnb ptask game --agent add'
+  assert_not_called 'notes --profile bnb ptask game --owner agent add'
   grep -qF -- '- [/] fix crash' "$NOTES_FIXTURE/rows.game.agent" || fail "row moved"
   # The error changing is the same fact: no new line.
   echo 'error: fix crash: the agent sheet is locked by a sync' > "$NOTES_FIXTURE/ptask.done.fail"
@@ -154,7 +154,7 @@ OUT
   run close_row fix-crash
   refute_output --partial 'queue item fix-crash (ask '
   assert_equal "$(grep -rl 'dispatch cannot close game row fix crash' "$HOME/.agent/asks" | wc -l)" 1
-  assert_not_called 'ptask game --agent add'
+  assert_not_called 'ptask game --owner agent add'
   # Once notes accepts the close, the row closes and the stuck marker goes.
   assert [ -e "$FLEET_DISPATCH_DIR/stuck/fix-crash" ]
   rm "$NOTES_FIXTURE/ptask.done.fail"
@@ -182,7 +182,7 @@ OUT
   run close_row fix-crash
   assert_success
   refute_output --partial 'un-started'
-  assert_not_called 'notes --profile bnb ptask game --agent add'
+  assert_not_called 'notes --profile bnb ptask game --owner agent add'
   # land_row's `open` reaches the open parent: notes' unstart would be a no-op there, so it is no un-start,
   # but the refusal it logs once, as before.
   run close_row fix-crash open "$(agent-queue show fix-crash --json)"

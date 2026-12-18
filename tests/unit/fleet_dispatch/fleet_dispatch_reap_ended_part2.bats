@@ -55,7 +55,7 @@ load 'fleet_dispatch_reap_ended'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial] | join(" ")')" 'review yes'
   run cmd_reap
   refute_output --partial 'agent row for queue item fix-crash'
-  assert_not_called 'ptask game --agent add chore(land)'
+  assert_not_called 'ptask game --owner agent add chore(land)'
   assert_equal "$(grep -c 'validate-fix-crash-11111111 lands its final landing' "$FLEET_DISPATCH_JOURNAL")" 1
   # NEGATIVE CONTROL: with no live validate item, an ended run goes back for its final landing as before.
   agent-queue cancel validate-fix-crash-11111111 --why test >/dev/null
@@ -124,7 +124,7 @@ load 'fleet_dispatch_reap_ended'
   # Parked, it is settled: no second note, no stuck row.
   run cmd_reap
   refute_output --partial 'agent row for queue item fix-crash'
-  assert_not_called 'ptask game --agent add chore(land)'
+  assert_not_called 'ptask game --owner agent add chore(land)'
   assert_equal "$(grep -c "its final landing waits on ask $id" "$FLEET_DISPATCH_JOURNAL")" 1
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" a && agent-ask deliver --all ) >/dev/null 2>&1
   it=$(agent-queue show fix-crash --json)
@@ -157,5 +157,5 @@ load 'fleet_dispatch_reap_ended'
   run cmd_reap
   assert_output --partial 'requeued queue item fix-crash (game-agent-1 ended: its final landing'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
-  assert_not_called 'ptask game --agent add chore(land)'
+  assert_not_called 'ptask game --owner agent add chore(land)'
 }

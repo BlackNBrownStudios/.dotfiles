@@ -163,7 +163,7 @@ repo() {
 @test "one roster row for the first uncovered project; excluded, covered and missing ones never" {
   run "$PICK" run
   assert_success
-  assert_called "ptask agent-runtime --agent add research(roster): add a facet for other ($SANDBOX/other)"
+  assert_called "ptask agent-runtime --owner agent add research(roster): add a facet for other ($SANDBOX/other)"
   assert_not_called 'facet for excluded'
   assert_not_called 'facet for gone'
   assert_not_called 'facet for hot'
@@ -176,14 +176,14 @@ repo() {
   run "$PICK" run
   assert_success
   assert_output --partial 'coverage: other uncovered, a roster row is already open'
-  assert_called 'ptask agent-runtime --agent retire --origin research-pick --within roster: --keep roster:other'
+  assert_called 'ptask agent-runtime --owner agent retire --origin research-pick --within roster: --keep roster:other'
   jq '.exclude += ["other"]' "$RESEARCH_FACETS" > "$SANDBOX/f" && mv "$SANDBOX/f" "$RESEARCH_FACETS"
   jq --arg s "$SANDBOX" '.paths[$s + "/new"] = "new"' "$RESEARCH_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$RESEARCH_MAP"
   mkdir -p "$SANDBOX/new"
   : > "$NOTES_FIXTURE/calls.log"
   run "$PICK" run
   assert_success
-  assert_called 'ptask agent-runtime --agent retire --origin research-pick --within roster: --keep roster:new'
+  assert_called 'ptask agent-runtime --owner agent retire --origin research-pick --within roster: --keep roster:new'
   assert_output --partial 'coverage: filed a roster row for new'
   assert_not_called 'facet for other'
 }
@@ -291,9 +291,9 @@ repo() {
   # door asks (notes-cli ready.rs).
   local brief=(--detail "goal: the core is fixed" --detail "check: the core test passes")
   ( unset AGENTCTL_NAME AGENT_QUEUE_ITEM CLAUDE_CODE_SESSION_ID
-    notes --profile personal ptask hot --agent add "${brief[@]}" -- "fix(core): shipped this week #size/m" >/dev/null
-    notes --profile personal ptask hot --agent done ht-1 --proof pr:9 >/dev/null
-    notes --profile personal ptask hot --agent add "${brief[@]}" -- "fix(core): the committed row #high #size/s" >/dev/null
+    notes --profile personal ptask hot --owner agent add "${brief[@]}" -- "fix(core): shipped this week #size/m" >/dev/null
+    notes --profile personal ptask hot --owner agent done ht-1 --proof pr:9 >/dev/null
+    notes --profile personal ptask hot --owner agent add "${brief[@]}" -- "fix(core): the committed row #high #size/s" >/dev/null
     notes --profile personal projects --commit hot --hours 24 ) || fail "the sprint did not lock"
   # row <id>: the board line of row <id>, as the sheet holds it.
   row() { grep -E "id:$1( |-->)" "$dir/agent/README.md"; }
@@ -306,7 +306,7 @@ repo() {
   # inbox-triage files the line as it stands, with the brief the board's door asks for.
   local triage='{"kind":"machine","unit":"agentctl@inbox-triage.service"}'
   text="$(sed -E 's/^- (\[ \] )?//; s, ?#(from/research-pick|p:hot),,g' <<<"$line")"
-  AGENTCTL_NAME=inbox-triage AGENT_CALLER_FAKE="$triage" run notes --profile personal ptask hot --agent add "${brief[@]}" -- "$text"
+  AGENTCTL_NAME=inbox-triage AGENT_CALLER_FAKE="$triage" run notes --profile personal ptask hot --owner agent add "${brief[@]}" -- "$text"
   assert_success
   id="$(sed -n 's/.*<!-- id:\(ht-[0-9]*\).*/\1/p' <<<"$output" | head -n 1)"
   r="$(row "$id")"

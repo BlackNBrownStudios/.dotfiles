@@ -38,6 +38,7 @@ EOF
 land() {
   cd "$T/pub"
   T=$T SKILL_DRIFT=$T/skill-drift PUB_STOWED=${STOWED-$T/pub} PRIV_STOWED=$T/none bash -c 'set -eo pipefail
+    . "$0/../../../lib/scratch.sh"; scratch_open dups-test
     . "$0/core.sh"
     . "$0/gates.sh"
     dry=1 pr=42 pr_ref=$1 item=ar-x remote=origin base=main
@@ -128,6 +129,7 @@ pair() {
   WT=$(git -C "$T/wt" rev-parse --show-toplevel)
   cd "$T/wt"
   T=$T SKILL_DRIFT=$T/skill-drift PUB_STOWED=$T/pub PRIV_STOWED=$T/none run bash -c 'set -eo pipefail
+    . "$0/../../../lib/scratch.sh"; scratch_open dups-test
     . "$0/core.sh"; . "$0/gates.sh"
     dry=1 pr=42 pr_ref=o/.dotfiles#42 item=ar-x remote=origin base=main
     dups_gate' "$REPO_ROOT/.local/src/agent-land/lib"

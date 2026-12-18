@@ -790,7 +790,7 @@ fn reopen_undoes_a_close_on_the_board_and_from_the_archive() {
     assert_eq!(
         reopen(&p, &log, "demo", "dm-2", "wrong PR", Lane::Human).unwrap(),
         0,
-        "an agent board row reopens without --agent: the id names one row in either lane"
+        "an agent board row reopens without --owner: the id names one row in either lane"
     );
     assert_eq!(
         reopen(&p, &log, "demo", "dm-4", "wrong PR", Lane::Agent).unwrap(),
