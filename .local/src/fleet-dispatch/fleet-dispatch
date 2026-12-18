@@ -9,7 +9,7 @@
 #   fleet-dispatch report            latest verdict per row: picked or skipped, and why
 #   fleet-dispatch verdicts          the same as JSON lines, each with plan: true for a skip by a DISPATCH_PLAN_RULES rule
 #   fleet-dispatch route [--dry-run] move each unowned row by its row_state: a shaping item, the human sheet, a gate tag or a story link; it posts no ask (cmd_route; each run pass does)
-#   fleet-dispatch fill [--dry-run] [--json]  promote picked board rows into agent-queue; --dry-run lists them
+#   fleet-dispatch fill [--dry-run] [--json] [--wake]  promote picked board rows into agent-queue; --dry-run lists them; --wake is fleet-promote.path's top-up on a board save
 #   fleet-dispatch promote --project P [--profile X] [--agent] [--restart] [--tags T] (--raw LINE | --row ID)  queue one board row as it stands: the Board tab's Start (--raw), or by its id (--row); an off project's row is refused (only start --now takes one); --tags rides on the item; --restart takes a started row no live item holds (row_restart)
 #   fleet-dispatch pull-after [--queue-only] ID  promote, and start unless normal, low or --queue-only, the open rows gated #after/ID: agent-queue runs it when ID's item closes ok, and a pass runs it --queue-only for a row closed with no item (pull_closed_after)
 #   fleet-dispatch row-tries P LANE KEY [ITEM]  the failed runs row KEY has left before its failures hold it (in_force), ITEM's own records left out
@@ -201,7 +201,7 @@ esac
 : "${DISPATCH_WORKFLOW_SCOPE_GH_S:=20}"   # mechanism: how long workflow_scope_held waits on its gh call before it counts as failed (a kit probe and a pass wait on it)
 : "${DISPATCH_GRANT_READ_S:=10}"   # mechanism: how long one read of the forge bot's grant on a repo may take (bot_grants, one try); a forge that misses it skips the rest of the probe's reads
 : "${DISPATCH_FORGE_BOT:=fleet-worker}"   # the Forgejo user whose token fleet workers push and merge with: a repo granting it less than write starts only on the tools lease holder (lease_item)
-: "${DISPATCH_CLUSTER_WORDS:=kubectl|home-k3s|port-forward|trader-db}"   # ERE, case-blind: an item whose title or task names one needs the cluster login with no needs:cluster tag (cluster_login_item)
+: "${DISPATCH_CLUSTER_WORDS:=kubectl|home-k3s|port-forward|trader-db|rbw (get|add|list|unlock)}"   # ERE, case-blind: an item whose title or task names one needs the cluster login (rbw lives only where the login is) with no needs:cluster tag (cluster_login_item)
 : "${DISPATCH_PLAN_RULES:=unclear bundle too-big multi-area stage-limit question tier-above unknown duplicate}"   # policy rules whose skip reads shaping: route gives the row a shaping item (ROW_STATE_JQ skip_move)
 : "${DISPATCH_HUMAN_RULES:=needs-person money prod-write compliance personal design}"   # policy rules whose skip puts an agent row on the decision sheet when the judge names a capabilities.md key, else reads shaping (skip_move)
 : "${DISPATCH_CLOSE_DECISION:=superseded by #[0-9]+|on its base at [0-9a-f]{7,40\}}"   # ERE, case-blind (the \} keeps the brace in the default; bare, it closed the expansion and the sha alternative never matched): the land brief's close reasons that cite a decision; an adopt item's close comment that matches one closes the item cancelled as done and drops its row (adopt_close_decision)
@@ -922,6 +922,10 @@ REAP_WATCH_WAIT_S=${REAP_WATCH_WAIT_S:-30}
 DISPATCH_LOCK_STALE_S=${DISPATCH_LOCK_STALE_S:-3000}
 # The most rounds one kick runs: a wake that lands during a round gets one more round (cmd_kick).
 KICK_ROUNDS=${KICK_ROUNDS:-3}
+# The board-save flag `fill --wake` reads (agentctl-inbox-triage --watch writes it), and the most rounds one runs: a
+# save that lands during a round gets one more round (fill_wake).
+DISPATCH_PROMOTE_WAKE=${DISPATCH_PROMOTE_WAKE:-${XDG_STATE_HOME:-$HOME/.local/state}/notes/board.changed}
+DISPATCH_PROMOTE_ROUNDS=${DISPATCH_PROMOTE_ROUNDS:-3}   # mechanism: a bound on rounds for saves systemd merged, as KICK_ROUNDS; the 15-min pass reads a save past it
 
 # --- tier 3 rows: one gate in every project, the red-fix gate ----------------------------
 

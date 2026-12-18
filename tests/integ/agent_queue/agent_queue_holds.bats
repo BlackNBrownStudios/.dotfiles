@@ -1117,8 +1117,8 @@ nrun() {
   run "$AQ" add --project level --after base --slug next "feat(menu): next"
   assert_success
   assert_equal "$("$AQ" show next --json | jq -r .hold)" "after base"
-  # A plan's chain is items: each phase waits on the one before by after:, no row id in between.
-  printf '# P\n\n## Phases\n\n- [ ] one\n- [ ] two\n- [ ] three\n' > "$SANDBOX/inv.md"
+  # A plan's chain is items: each phase waits on the one its line names by after:, no row id in between.
+  printf '# P\n\n## Phases\n\n- [ ] one\n- [ ] two (after 1; needs one)\n- [ ] three (after 2; needs two)\n' > "$SANDBOX/inv.md"
   run "$AQ" add --plan "$SANDBOX/inv.md" --project level
   assert_success
   assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | startswith("inv-"))) | map("\(.slug)=\(.hold // "")") | join(" ")')" "inv-p1= inv-p2=after inv-p1 inv-p3=after inv-p2"

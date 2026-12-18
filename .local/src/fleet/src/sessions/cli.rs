@@ -76,6 +76,7 @@
 //!     on stdin `handed-item -- ANSWER REL STATE CLONE XR PR DIRTY IN_PR JOB SID ME [ROW]`,
 //!     `superseded-here -- SLUG CLONE PATHS HEAD_AT` and `handed-on -- HOST SLUG CWD CLONE ROW`
 //!     (each exit 1 for no);
+//!   - the plan's held phases, `plan-items`, and the plain op `plan-pointer`: cli/plan_cmd.rs;
 //!   - the git facts of a row (gitfacts): `git-facts -- DIR EDITED SHELL CHAIN FOREIGN TOPS NAMES`
 //!     and, with the worker's row on stdin, `worker-git-facts -- CLONE SHELL CHAIN NAMES` (each the
 //!     line git_facts printed), `pr-of-head -- DIR BRANCH [HEAD UP]`, `pr-for-head -- DIR BRANCH
@@ -109,6 +110,7 @@ use std::path::Path;
 pub use crate::call::EX_USAGE;
 
 mod health_cmd;
+mod plan_cmd;
 mod tick_cmd;
 
 /// The op found nothing to say: the bash function it replaced returned 1.
@@ -192,6 +194,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "item-of" | "chain-hold" | "dispatch-tag" | "handoff-of" | "row-plan" | "plan-facts" => {
             items_op(c)
         }
+        "plan-pointer" | "plan-items" => plan_cmd::op(c),
         "runs-all" | "branch-runs" | "gate-ci" | "open-pr-ci" => runs_op(c),
         "repo-prs" | "prs-prefetch" | "prs-fill" | "landing-of" | "board-feed" => fills_op(c),
         "pr-states" | "session-prs" | "sibling-pr" | "inflight-done" | "item-open-prs"

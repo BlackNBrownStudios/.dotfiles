@@ -9,6 +9,11 @@ use std::path::{Path, PathBuf};
 /// human is queued with an `ask:` hold tag; there is no waiting state.
 pub const ACTIVE: [&str; 3] = ["queued", "running", "review"];
 
+/// header's value, empty for no such line or no readable file.
+pub fn field(file: &Path, key: &str) -> String {
+    header(file, key).unwrap_or_default()
+}
+
 /// The first `key:` line of `file`'s header, its value with the leading spaces cut (fm_get); `None`
 /// for no such line or no readable file.
 pub fn header(file: &Path, key: &str) -> Option<String> {
