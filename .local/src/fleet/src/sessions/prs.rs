@@ -34,15 +34,16 @@ pub fn train_of(key: &str, dir: &str, pr: &str, oid: &str) -> Option<String> {
 }
 
 fn is_ancestor(dir: &str, oid: &str, head: &str) -> bool {
-    Command::new("git")
-        .arg("-C")
-        .arg(Path::new(dir))
-        .args(["merge-base", "--is-ancestor", oid, head])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+    crate::status(
+        Command::new("git")
+            .arg("-C")
+            .arg(Path::new(dir))
+            .args(["merge-base", "--is-ancestor", oid, head])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .is_ok_and(|s| s.success())
 }
 
 /// PR `pr` carries the queue label in the PR store.
@@ -126,13 +127,14 @@ mod tests {
         let s = Scratch::new("prs-train");
         let d = s.0.join("w");
         let g = |a: &[&str]| {
-            let o = Command::new("git")
-                .arg("-C")
-                .arg(&d)
-                .args(["-c", "user.email=t@t", "-c", "user.name=t"])
-                .args(a)
-                .output()
-                .unwrap();
+            let o = crate::output(
+                Command::new("git")
+                    .arg("-C")
+                    .arg(&d)
+                    .args(["-c", "user.email=t@t", "-c", "user.name=t"])
+                    .args(a),
+            )
+            .unwrap();
             assert!(o.status.success(), "{a:?}");
             String::from_utf8(o.stdout).unwrap().trim().to_string()
         };

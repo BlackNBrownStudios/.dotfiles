@@ -31,7 +31,14 @@
 //!   `--stale SECS` (state_stale_secs, -1 when unset): `explain -- WHO`, `close-view [--json]`,
 //!   `list-view --order BUCKETS [--worker]`, `holder-row -- SID`, and `worker-view --me HOST --
 //!   WORKER FILE` (no --state: FILE is the document pushed). Each exits with its view's code.
+//! - The bucket (bucket), each taking `--idle-min N --stale-min N --hung TEXT --ended TEXT
+//!   --canary RE` (the entry's FLEET_IDLE_MIN, FLEET_SHELL_STALE_MIN, HUNG_REASON, ENDED_REASON,
+//!   CANARY_SLUG_RE) and session_bucket's arguments as words: `bucket -- ARGS` prints the bucket,
+//!   `finished -- ARGS` exits 1 when the work half of DONE does not hold, `blockers -- IDS ARGS`
+//!   prints every reason it does not (no newline, empty for none), `handed-off -- ITEM PR DIRTY
+//!   IN_PR [JOB]` exits 1 for no, and `canary-open -- ITEM` prints the open canary's slug or nothing.
 
+use super::bucket::{self, Facts, Rule};
 use super::ledger::{Ledger, Live, Refused};
 use super::views::{self, Shown};
 use super::{browsers, facts, git, prs};
@@ -93,6 +100,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             panes_op(c)
         }
         "explain" | "close-view" | "list-view" | "holder-row" | "worker-view" => view_op(c),
+        "bucket" | "finished" | "blockers" | "handed-off" | "canary-open" => bucket_op(c),
         op => Err(format!("no op {op}")),
     }
 }
@@ -464,6 +472,48 @@ fn shown_out(s: Shown) -> i32 {
 
 pub fn run(args: &[String]) -> i32 {
     front("fleet-sessions", args, &["--json", "--worker"], dispatch)
+}
+
+const BUCKET_FLAGS: &[&str] = &["--idle-min", "--stale-min", "--hung", "--ended", "--canary"];
+
+fn bucket_op(c: &Call) -> Result<i32, String> {
+    only(c, BUCKET_FLAGS)?;
+    let rule = Rule {
+        idle_min: whole(c, "--idle-min")?,
+        stale_min: whole(c, "--stale-min")?,
+        hung: need(c, "--hung")?.to_string(),
+        ended: need(c, "--ended")?.to_string(),
+        canary: need(c, "--canary")?.to_string(),
+    };
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    let yes = |b: bool| if b { 0 } else { NO_ANSWER };
+    Ok(match c.op.as_str() {
+        "bucket" => {
+            emit(bucket::session_bucket(&Facts::new(&c.words), &rule));
+            0
+        }
+        "finished" => yes(bucket::session_finished(&Facts::new(&c.words), &rule)),
+        "blockers" => {
+            let rest = c.words.get(1..).unwrap_or_default();
+            put(&bucket::work_blockers(w(0), &Facts::new(rest), &rule));
+            0
+        }
+        "handed-off" => {
+            let job = match w(4) {
+                "" => "-",
+                j => j,
+            };
+            yes(bucket::handed_off(w(0), w(1), w(2), w(3), job))
+        }
+        "canary-open" => {
+            exactly(c, 1)?;
+            if let Some(s) = bucket::canary_open(w(0), &rule) {
+                emit(&s);
+            }
+            0
+        }
+        op => return Err(format!("no op {op}")),
+    })
 }
 
 #[cfg(test)]

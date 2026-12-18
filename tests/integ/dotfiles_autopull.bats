@@ -327,6 +327,23 @@ wanted() {
   assert_output --partial '    CONFLICT  in-the-way'
 }
 
+@test "a pass warms claude-recall's stats cache quietly, and a failed warm-up is named and logged (ar-10316)" {
+  printf '#!/bin/sh\necho "$*" >>"$SANDBOX/recall.calls"\n' >"$SANDBOX/recall-stub" && chmod +x "$SANDBOX/recall-stub"
+  export SANDBOX DOTFILES_RECALL="$SANDBOX/recall-stub"
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_output --regexp '^~/\.dotfiles: fast-forwarded main [0-9a-f]{8}\.\.[0-9a-f]{8}$'
+  assert_equal "$(cat "$SANDBOX/recall.calls")" 'stats --warm'
+  printf '#!/bin/sh\necho scan broke\nexit 3\n' >"$SANDBOX/recall-stub"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_output --partial 'claude-recall stats --warm failed (exit 3)'
+  run cat "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  assert_output --partial 'claude-recall stats --warm exited 3, its report:'
+  assert_output --partial '    scan broke'
+}
+
 @test "the shell pass links the skills both checkouts added in one skill-deploy run" {
   printf '#!/bin/sh\necho ran >>"$SANDBOX/skill-deploy.calls"\nexec "$REAL_SKILL_DEPLOY" "$@"\n' >"$SANDBOX/skill-stub" && chmod +x "$SANDBOX/skill-stub"
   export SANDBOX REAL_SKILL_DEPLOY="$REPO_ROOT/.local/bin/skill-deploy" DOTFILES_SKILL_DEPLOY="$SANDBOX/skill-stub"

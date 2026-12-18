@@ -168,8 +168,12 @@ load 'common'
   assert_output 'STALLED PR #9 green, not merged'
   run b idle 0 0 0 30 1 0 1 9 OPEN PASS 0 - - - - - - - 'moved:s moved on (cancelled)'
   assert_output 'STALLED PR #9 green, not merged'
-  for j in gate queue; do run pr_left 'moved:s moved on (cancelled)' 9 PASS 0 1 "$j"; assert_failure; done
-  run pr_left 'own:s' 9 PASS 0 1 -; assert_failure
+  for j in gate queue; do
+    run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - "$j" - - 'moved:s moved on (cancelled)'
+    assert_output 'STALLED PR #9 green, not merged'
+  done
+  run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - - - - 'own:s'
+  assert_output 'STALLED PR #9 green, not merged'
   # a wait the facts name outranks it
   run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - - - - 'moved:s moved on (cancelled)' 'train #12'
   assert_output 'WORKING PR #9 waiting on train #12'

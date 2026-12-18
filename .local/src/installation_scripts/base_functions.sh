@@ -500,13 +500,19 @@ build_local_rust_tools() {
 
     mkdir -p "$HOME/.local/bin"
 
+    # Each build runs the way dotfiles-autopull's do (build-scope.sh): its own memory-capped scope, so a
+    # build on a fleet node cannot fill the user slice and get a session killed (ctl-hel1, ar-10035).
+    # shellcheck source=../../lib/build-scope.sh
+    . "$HOME/.dotfiles/.local/lib/build-scope.sh"
+    build_argv '' cargo build --release
+
     local entry name src
     while IFS= read -r entry; do
         name="${entry%%:*}"
         [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
         src="$HOME/.dotfiles/${entry#*:}"
         log_info "Building $name (cargo build --release)..."
-        if ( cd "$src" && cargo build --release ); then
+        if ( cd "$src" && "${BUILD_ARGV[@]}" ); then
             ln -sf "$src/target/release/$name" "$HOME/.local/bin/$name"
             log_info "✓ Installed $name -> ~/.local/bin/$name"
         else
@@ -523,7 +529,7 @@ build_local_rust_tools() {
         [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
         src="${bin%/target/release/*}"
         log_info "Building $name (cargo build --release)..."
-        if ( cd "$src" && cargo build --release ); then
+        if ( cd "$src" && "${BUILD_ARGV[@]}" ); then
             log_info "Built $name, linked by stow as ~/.local/bin/$name"
         else
             log_warn "$name build failed; existing binary (if any) left in place."
@@ -561,16 +567,19 @@ build_tmux_patched_source() {
         log_info "tmux $ref (patched) already built"
         return 0
     fi
+    # A subshell whose EXIT trap removes the build dir, so a killed install leaves no tarball in a tmpfs /tmp.
     local tmp
     tmp=$(mktemp -d)
-    curl -fsSL -o "$tmp/tmux.tar.gz" "https://github.com/tmux/tmux/releases/download/$ref/tmux-$ref.tar.gz" &&
-        tar xf "$tmp/tmux.tar.gz" -C "$tmp" &&
-        (cd "$tmp/tmux-$ref" && patch -p1 <"$patch" && ./configure --prefix=/usr/local && make -j"$(nproc)") &&
-        (cd "$tmp/tmux-$ref" && sudo make install) &&
-        sudo mkdir -p "${mark%/*}" && sudo touch "$mark" &&
-        log_info "$(/usr/local/bin/tmux -V) (patched) installed"
+    (
+        trap 'rm -rf "$tmp"' EXIT
+        curl -fsSL -o "$tmp/tmux.tar.gz" "https://github.com/tmux/tmux/releases/download/$ref/tmux-$ref.tar.gz" &&
+            tar xf "$tmp/tmux.tar.gz" -C "$tmp" &&
+            (cd "$tmp/tmux-$ref" && patch -p1 <"$patch" && ./configure --prefix=/usr/local && make -j"$(nproc)") &&
+            (cd "$tmp/tmux-$ref" && sudo make install) &&
+            sudo mkdir -p "${mark%/*}" && sudo touch "$mark" &&
+            log_info "$(/usr/local/bin/tmux -V) (patched) installed"
+    )
     local rc=$?
-    rm -rf "$tmp"
     [[ $rc -eq 0 ]] || log_error "tmux $ref build failed"
     return "$rc"
 }
@@ -628,13 +637,12 @@ install_agent_harnesses() {
     # An if, not a bare command: under the installer's set -e a failed download would end the run.
     local scratch
     scratch=$(mktemp -d)
-    if (set -o pipefail; curl -fsSL https://antigravity.google/cli/install.sh | HOME="$scratch" bash -s -- --dir "$bin") &>/dev/null &&
+    if (trap 'rm -rf "$scratch"' EXIT; set -o pipefail; curl -fsSL https://antigravity.google/cli/install.sh | HOME="$scratch" bash -s -- --dir "$bin") &>/dev/null &&
         [[ -x "$bin/agy" ]]; then
         log_info "agy installed ($("$bin/agy" --version 2>/dev/null))"
     else
         log_warn "agy install failed"
     fi
-    rm -rf "$scratch"
     return "$failed"
 }
 
@@ -723,17 +731,19 @@ install_gitleaks_release() {
     asset="gitleaks_${ver}_linux_${arch}.tar.gz"
     tmp=$(mktemp -d)
     mkdir -p "$HOME/.local/bin"
-    if sum=$(curl -fsSL "$base/gitleaks_${ver}_checksums.txt" | awk -v a="$asset" '$2 == a {print $1}') && [[ -n "$sum" ]] &&
-        curl -fsSL -o "$tmp/$asset" "$base/$asset" &&
-        echo "$sum  $tmp/$asset" | sha256sum --check --quiet &&
-        tar -xzf "$tmp/$asset" -C "$tmp" gitleaks &&
-        install -m 755 "$tmp/gitleaks" "$HOME/.local/bin/gitleaks"; then
+    if (
+        trap 'rm -rf "$tmp"' EXIT
+        sum=$(curl -fsSL "$base/gitleaks_${ver}_checksums.txt" | awk -v a="$asset" '$2 == a {print $1}') && [[ -n "$sum" ]] &&
+            curl -fsSL -o "$tmp/$asset" "$base/$asset" &&
+            echo "$sum  $tmp/$asset" | sha256sum --check --quiet &&
+            tar -xzf "$tmp/$asset" -C "$tmp" gitleaks &&
+            install -m 755 "$tmp/gitleaks" "$HOME/.local/bin/gitleaks"
+    ); then
         log_info "gitleaks installed ($("$HOME/.local/bin/gitleaks" version))"
         rc=0
     else
         log_error "gitleaks $ver install failed"
     fi
-    rm -rf "$tmp"
     return "$rc"
 }
 

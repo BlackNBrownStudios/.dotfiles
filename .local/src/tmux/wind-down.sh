@@ -297,7 +297,7 @@ cmd_fire() {
   # already gone, do nothing — never fall back to a guessed index (that's what
   # killed the wrong window before).
   if [ "$scope" != "session" ]; then
-    if ! "${TM[@]}" list-windows -a -F '#{window_id}' 2>/dev/null | grep -qxF "$target"; then
+    if ! grep -qxF "$target" <<<"$("${TM[@]}" list-windows -a -F '#{window_id}' 2>/dev/null)"; then
       echo "wind-down fire: window '$target' already gone — nothing to do." >&2
       return 0
     fi

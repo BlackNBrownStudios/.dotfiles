@@ -295,7 +295,7 @@ launch_pass() {
       mapfile -t uenv < <(systemctl --user show-environment 2>/dev/null | grep -v "^[A-Za-z_0-9]*=\\$'")
       # No user manager to read (boot catch-up without a bus): say so rather than start a server with
       # no HOME or PATH, or fall back to the runner's environment and leak it again.
-      printf '%s\n' "${uenv[@]}" | grep -q '^PATH=' \
+      grep -q '^PATH=' <<<"$(printf '%s\n' "${uenv[@]}")" \
         || { echo "$NAME: no user manager environment (systemctl --user show-environment); the $SERVER server is not started" >&2; return 1; }
       systemd-run --user --scope --quiet env -i "${uenv[@]}" "$(command -v tmx)" ensure "$SERVER" "$SESSION" >/dev/null 2>&1
     fi

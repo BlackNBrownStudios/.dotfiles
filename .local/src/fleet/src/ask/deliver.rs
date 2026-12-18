@@ -615,22 +615,23 @@ impl Watch {
             .saturating_duration_since(std::time::Instant::now())
             .as_secs()
             + 1;
-        let mut child = Command::new("timeout")
-            .arg(secs.to_string())
-            .args([
-                "inotifywait",
-                "-m",
-                "-e",
-                "close_write,moved_to",
-                "--format",
-                "%f",
-            ])
-            .arg(dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .ok()?;
+        let mut child = crate::spawn(
+            Command::new("timeout")
+                .arg(secs.to_string())
+                .args([
+                    "inotifywait",
+                    "-m",
+                    "-e",
+                    "close_write,moved_to",
+                    "--format",
+                    "%f",
+                ])
+                .arg(dir)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped()),
+        )
+        .ok()?;
         let (tx, lines) = mpsc::channel();
         forward(child.stdout.take(), tx.clone());
         forward(child.stderr.take(), tx);

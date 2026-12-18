@@ -122,13 +122,14 @@ pub fn scrape_token(screen: &[u8]) -> Option<String> {
 fn read_hidden() -> String {
     print!("   token not read from the screen; paste it (hidden): ");
     let _ = std::io::stdout().flush();
-    let t = Command::new("bash")
-        .args(["-c", "read -rs t; printf %s \"$t\""])
-        .stdin(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
+    let t = crate::output(
+        Command::new("bash")
+            .args(["-c", "read -rs t; printf %s \"$t\""])
+            .stdin(Stdio::inherit())
+            .stderr(Stdio::inherit()),
+    )
+    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    .unwrap_or_default();
     println!();
     t
 }
@@ -146,17 +147,15 @@ fn mint(tmp: &Tmp) -> String {
             "env CLAUDE_CONFIG_DIR={} claude setup-token",
             shell_quote(&cfg.to_string_lossy())
         );
-        let _ = Command::new("script")
-            .args(["-qf", "-c", &inner])
-            .arg(&pty)
-            .status();
+        let _ = crate::status(Command::new("script").args(["-qf", "-c", &inner]).arg(&pty));
         tmp.checkpoint();
         tok = scrape_token(&fs::read(&pty).unwrap_or_default());
     } else {
-        let _ = Command::new("claude")
-            .arg("setup-token")
-            .env("CLAUDE_CONFIG_DIR", &cfg)
-            .status();
+        let _ = crate::status(
+            Command::new("claude")
+                .arg("setup-token")
+                .env("CLAUDE_CONFIG_DIR", &cfg),
+        );
         tmp.checkpoint();
     }
     match tok {
@@ -176,23 +175,24 @@ fn probe(tmp: &Tmp, tok: &str) -> bool {
         return false;
     };
     let Ok(f2) = f.try_clone() else { return false };
-    let ran = Command::new("claude")
-        .args([
-            "-p",
-            "Reply with the word ok",
-            "--model",
-            "haiku",
-            "--max-turns",
-            "1",
-        ])
-        .env_remove("ANTHROPIC_BASE_URL")
-        .env("CLAUDE_CONFIG_DIR", tmp.0.join("cfg"))
-        .env("CLAUDE_CODE_OAUTH_TOKEN", tok)
-        .stdin(Stdio::null())
-        .stdout(f)
-        .stderr(f2)
-        .status()
-        .is_ok_and(|s| s.success());
+    let ran = crate::status(
+        Command::new("claude")
+            .args([
+                "-p",
+                "Reply with the word ok",
+                "--model",
+                "haiku",
+                "--max-turns",
+                "1",
+            ])
+            .env_remove("ANTHROPIC_BASE_URL")
+            .env("CLAUDE_CONFIG_DIR", tmp.0.join("cfg"))
+            .env("CLAUDE_CODE_OAUTH_TOKEN", tok)
+            .stdin(Stdio::null())
+            .stdout(f)
+            .stderr(f2),
+    )
+    .is_ok_and(|s| s.success());
     tmp.checkpoint();
     ran && has_word_ok(&fs::read(&out).unwrap_or_default())
 }
@@ -210,35 +210,36 @@ fn has_word_ok(b: &[u8]) -> bool {
 /// The usage endpoint's answer to the token: `accepted` or `rejected (HTTP <code>)`. The header
 /// goes in on stdin (`-K -`): argv is readable by every process on the machine.
 fn usage_note(tok: &str) -> String {
-    let code = Command::new("curl")
-        .args([
-            "-sS",
-            "-m",
-            "10",
-            "-K",
-            "-",
-            "-o",
-            "/dev/null",
-            "-w",
-            "%{http_code}",
-            USAGE_URL,
-        ])
-        .args(["-H", "anthropic-beta: oauth-2025-04-20"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()
-        .and_then(|mut child| {
-            let mut pipe = child.stdin.take()?;
-            let _ = writeln!(pipe, "header = \"Authorization: Bearer {tok}\"");
-            drop(pipe);
-            let out = child.wait_with_output().ok()?;
-            out.status
-                .success()
-                .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-        })
-        .unwrap_or_else(|| "000".into());
+    let code = crate::spawn(
+        Command::new("curl")
+            .args([
+                "-sS",
+                "-m",
+                "10",
+                "-K",
+                "-",
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code}",
+                USAGE_URL,
+            ])
+            .args(["-H", "anthropic-beta: oauth-2025-04-20"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    )
+    .ok()
+    .and_then(|mut child| {
+        let mut pipe = child.stdin.take()?;
+        let _ = writeln!(pipe, "header = \"Authorization: Bearer {tok}\"");
+        drop(pipe);
+        let out = child.wait_with_output().ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    })
+    .unwrap_or_else(|| "000".into());
     if code == "200" {
         "accepted".into()
     } else {
@@ -264,12 +265,13 @@ fn store(tmp: &Tmp, name: &str, entry: &str) -> Result<(), String> {
     } else {
         "add"
     };
-    let ok = Command::new("rbw")
-        .args([verb, &rbw_name])
-        .env("EDITOR", &ed)
-        .env("VISUAL", &ed)
-        .status()
-        .is_ok_and(|s| s.success());
+    let ok = crate::status(
+        Command::new("rbw")
+            .args([verb, &rbw_name])
+            .env("EDITOR", &ed)
+            .env("VISUAL", &ed),
+    )
+    .is_ok_and(|s| s.success());
     tmp.checkpoint();
     if ok {
         Ok(())
