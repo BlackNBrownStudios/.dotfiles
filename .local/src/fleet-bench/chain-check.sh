@@ -12,7 +12,7 @@
 # ladder, not the old row reopened. Keyed on the watch name, five unrelated faults reopened one row seven times and read as
 # a fix that did not hold (ar-9329). A fault already standing owns the red until it clears; the rest show as evidence.
 # Past its bound, epic_idle_h prints `RED epic <project>/<id>: ...` for each epic idle past it (store epic-idle --reds) as evidence;
-# its watch routes to alert, where the RED line joins no cause, so the one ask owns every line (ar-10498).
+# its manifest's fault: '^RED (epic) ' keeps one cause, so its alert route's one ask owns every line (ar-10498).
 chain_check() {
   local unread
   kpi_past "$1" || {
