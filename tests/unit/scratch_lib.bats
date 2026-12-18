@@ -19,6 +19,37 @@ setup() {
   [ ! -e "${lines[0]}" ]
 }
 
+@test "scratch_open traps HUP, INT and TERM to an exit and keeps a trap the tool set first" {
+  run bash -c '. "$1"; trap "echo mine" INT; scratch_open t || exit 9; trap -p HUP INT TERM' _ "$LIB"
+  assert_success
+  assert_line "trap -- 'exit 129' SIGHUP"
+  assert_line "trap -- 'echo mine' SIGINT"
+  assert_line "trap -- 'exit 143' SIGTERM"
+}
+
+# Left to their default, a second TERM or a HUP often ended bash with no EXIT trap run (ar-10335).
+@test "a TERM or HUP that lands during the cleanup does not cut it short" {
+  run bash -c '. "$1"; scratch_open t || exit 9; echo "$SCRATCH"
+    exit_trap_add "kill -TERM \$\$; kill -HUP \$\$; echo cleaned"; kill -TERM $$' _ "$LIB"
+  assert_equal "$status" 143
+  assert_line cleaned
+  [ ! -e "${lines[0]}" ]
+}
+
+# An ignored signal stays ignored across exec: a cleanup child that inherited one could not be stopped but by SIGKILL.
+@test "a command the cleanup starts keeps TERM, INT and HUP at their default" {
+  run bash -c '. "$1"; scratch_open t || exit 9; exit_trap_add "bash -c \"trap -p TERM INT HUP; echo child\""; kill -TERM $$' _ "$LIB"
+  assert_equal "$status" 143
+  assert_output child
+}
+
+@test "signal_exit puts back the exit a tool's own TERM trap replaced" {
+  run bash -c '. "$1"; scratch_open t || exit 9; trap "echo tmp" TERM; signal_exit TERM; echo "$SCRATCH"; kill -TERM $$' _ "$LIB"
+  assert_equal "$status" 143
+  refute_line tmp
+  [ ! -e "${lines[0]}" ]
+}
+
 @test "exit_trap_add in a subshell keeps no parent trap, so the parent's scratch dir outlives the subshell" {
   run bash -c '. "$1"; scratch_open t || exit 9; x=$(exit_trap_add "echo sub"; echo in); echo "$x"
     [ -d "$SCRATCH" ] && echo kept; echo "$SCRATCH"' _ "$LIB"
