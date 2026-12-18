@@ -199,6 +199,10 @@
 #   fleet-bench throughput [--from T] [--to T]
 #                                runs/h, failures, merges/h, pool wait and load on every host, and a
 #                                `wait <pool>:` line for each exporter wait with no slots (unity-gate)
+#   fleet-bench throughput --check [--to T]
+#                                the fleet-throughput watch's probe: exit 1 when fewer than
+#                                finished_items_day_min (kpi-thresholds) queue items closed ok in the 24h
+#                                to T, 2 when the items or the bound are unreadable
 #   fleet-bench waits [--repo R] [--job PREFIX] [--from T] [--to T] [--json]
 #                                per run created in the window (default 2h), the jobs whose name starts with
 #                                PREFIX: per runner kind how many a runner took, the longest created->started
@@ -496,6 +500,7 @@ BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # th
 # (one list, so the two share one read), models_json's and canary_matrix's (MATRIX_JQ's), with the helpers it takes from JQ_LIB, epic-landed.jq and a run-type's item_match.
 DONE_KEYS_CANARY=agent,area,end_reason,finished,from,mode,project,salvage,sessions,slug,stack,status,tags,type
 DONE_KEYS_CLOSE=slug,mode,started,first_started,finished
+DONE_KEYS_FINISHED=finished,mode,status
 DONE_KEYS_SIZES=finished,queued,row,size,started,status,type,work_min,outcome,from,merged,project
 DONE_KEYS_MODELS=agent,ask,branch,by,canary,cost_usd,effort,end_reason,finished,from,gateway_cost_usd,harness,lane,lane_run,mode,model,outcome,pr,prs,profile,project,queued,review,review_fix,row,session,sessions,size,slug,status,tags,trainee,type
 BENCH_LANE_LOG="${BENCH_LANE_LOG:-$(store_dir model-lane)/runs.jsonl}" || exit 2   # model-lane log: one row per dispatched run, its outcome

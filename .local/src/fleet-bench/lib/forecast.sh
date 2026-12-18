@@ -5,15 +5,20 @@
 # The before and after any slot, hold or pace change has to state: load and idle are proxies, and the
 # outcome is merges per hour and queue wait (dotfiles lessons, 2026-10-30).
 cmd_throughput() {
-  local from='' to='' snap='null' merges queue='' at=now
+  local from='' to='' snap='null' merges queue='' at=now check=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --from) from=$(throughput_epoch "${2:-}") || return 2; shift 2 ;;
       --to) to=$(throughput_epoch "${2:-}") || return 2; at=''; shift 2 ;;
-      *) say "usage: fleet-bench throughput [--from T] [--to T]"; return 2 ;;
+      --check) check=1; shift ;;
+      *) say "usage: fleet-bench throughput [--from T] [--to T] | --check [--to T]"; return 2 ;;
     esac
   done
   [ -n "$to" ] || to=$(now)
+  if [ "$check" = 1 ]; then
+    [ -z "$from" ] || { say "usage: fleet-bench throughput [--from T] [--to T] | --check [--to T]"; return 2; }
+    throughput_check "$to"; return
+  fi
   [ -n "$from" ] || from=$((to - 7200))
   [ "$to" -gt "$from" ] || { say "--to must be after --from"; return 2; }
   snap=$(prom_snapshot "$to") || snap='null'
@@ -66,6 +71,30 @@ cmd_throughput() {
       # every pool prints here. unity-queue-wait reads the gate one (ar-3437).
       ($wait | keys[] | . as $p | select(($pools | index($p) | not) and $wait[$p]["0.5"] != null and $wait[$p]["0.9"] != null)
        | "wait \($p): finished jobs waited p50 \($wait[$p]["0.5"] | dur), p90 \($wait[$p]["0.9"] | dur) (24h)")'
+}
+
+# throughput_check <to epoch> -> one line on the queue items that closed ok in the 24h to <to>, rc 1 under
+# finished_items_day_min in KPI_THRESHOLDS, rc 2 when the done items or that bound are unreadable: the probe of the
+# Sentinel watch fleet-throughput.
+# A close is a done item, not a job, with status ok: a cancel sweep or a run of failures is not finished work. Start
+# failures per hour page through queue-starved (fleet-dispatch starts_failing); this reads what finishes. Why:
+# finished items fell 604 -> 290 -> 84 a day over 2026-12-11..13 while starts still went, and nothing paged for 42 h (ar-10067).
+throughput_check() {
+  local items n min
+  min=$(bottleneck_bound finished_items_day_min) || { echo "unreadable: no finished_items_day_min in $KPI_THRESHOLDS"; return 2; }
+  # the day directories go by finish day: two days back covers the 24h in any zone
+  items=$(bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_FINISHED" --since "$(date -d "@$(( $1 - 2 * 86400 ))" +%F)" 2>/dev/null) ||
+    { echo "unreadable: the agent queue's done items (agent-queue list --state done)"; return 2; }
+  # bounded: a number; the items go by stdin
+  n=$(jq -n --argjson t "$1" "$JQ_LIB"'[inputs | select(.status == "ok" and (.mode // "") != "job")
+    | (.finished | epoch) | select(. != null and . > $t - 86400 and . <= $t)] | length' <<<"$items") ||
+    { echo "unreadable: the agent queue's done items do not parse"; return 2; }
+  # bounded: a count and a number
+  if jq -en --argjson n "$n" --argjson m "$min" '$n < $m' >/dev/null; then
+    echo "finished $n queue items ok in the 24h to $(date -d "@$1" '+%Y-%m-%d %H:%M'), under the bar of $min (finished_items_day_min)"
+    return 1
+  fi
+  echo "finished $n queue items ok in the 24h to $(date -d "@$1" '+%Y-%m-%d %H:%M'), at or over the bar of $min"
 }
 
 # How long a burst's jobs waited for a runner, per run and runner kind: the measure a shard, picker or
