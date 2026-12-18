@@ -1003,45 +1003,6 @@ notes --profile bnb ptask game --owner agent run gm-9"
   [ -f "$(item running nw)" ]
 }
 
-# ar-10133: an item left in the retired waiting/ goes to queued/, its requeued: the time it began to wait.
-@test "migrate-waiting moves an item left in waiting/ to queued, its requeued: the old waiting stamp, its session gone, and prints its slug" {
-  "$AQ" add --project game --running --session game-agent-1 --slug mw "mw" >/dev/null
-  f="$(item running mw)"
-  [ -n "$(field "$f" session)" ] || fail "the fixture has no session:"
-  started="$(field "$f" started)"
-  mkdir -p "$AGENT_QUEUE_DIR/waiting"
-  sed -i '0,/^started: .*/s//&\nwaiting: 2026-12-01T10:00:00Z/' "$f"
-  mv "$f" "$AGENT_QUEUE_DIR/waiting/"
-  run "$AQ" migrate-waiting
-  assert_success
-  assert_output mw
-  [ ! -e "$AGENT_QUEUE_DIR/waiting" ] || fail "waiting/ was left behind"
-  f="$(item queued mw)"
-  [ "$(field "$f" requeued)" = 2026-12-01T10:00:00Z ] || fail "requeued: $(field "$f" requeued)"
-  [ "$(field "$f" first_started)" = "$started" ] || fail "first_started: $(field "$f" first_started)"
-  for k in session window started waiting; do [ -z "$(field "$f" "$k")" ] || fail "$k: survived the move"; done
-  # With no waiting/ left it does nothing, and prints nothing.
-  run "$AQ" migrate-waiting
-  assert_success
-  assert_output ''
-}
-
-@test "migrate-waiting closes a waiting/ copy of a slug live elsewhere cancelled, and prints nothing for it" {
-  "$AQ" add --project game --running --slug tw "tw" >/dev/null
-  twin="$(item running tw)"
-  mkdir -p "$AGENT_QUEUE_DIR/waiting"
-  cp "$twin" "$AGENT_QUEUE_DIR/waiting/20261201-100000-tw.md"
-  run "$AQ" migrate-waiting
-  assert_success
-  assert_output ''
-  [ ! -e "$AGENT_QUEUE_DIR/waiting" ] || fail "waiting/ was left behind"
-  [ -f "$twin" ] || fail "the live copy was touched"
-  f="$(done_item tw)"
-  [ "$(field "$f" status)" = cancelled ] || fail "status: $(field "$f" status)"
-  [ -n "$(field "$f" finished)" ]
-  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-tw.md 2>/dev/null)" ] || fail "the stale copy was queued"
-}
-
 # plan dispatch-event-wake: the wake file is what fleet-dispatch-kick.path watches. One write in item_event
 # covers every transition, so a start (queued -> running) is no event and a kick's own starts wake nothing.
 @test "an item added to the queue or closed wakes a dispatch kick; a start, a set and a running add do not (dispatch-event-wake)" {

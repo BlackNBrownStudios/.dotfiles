@@ -38,41 +38,6 @@ load 'fleet_dispatch_reap_pr'
   assert_equal "$(agent-queue show parked --json | jq -r .state)" review
 }
 
-
-# ar-10133: waiting/ is no queue state any more. The first reap after the change moves what an older pass left there
-# to queued/ (agent-queue migrate-waiting) and parks each on its pending ask, so the answer still reaches it; its journal line says which.
-@test "reap: an item left in the retired waiting/ moves to queued/ held on its pending ask, and the log names it (ar-10133)" {
-  project game beta "$SANDBOX/repos/game"
-  started_item blocked lab:game-agent-1 run '' human waiting
-  id=$(agent-ask post --project game --task blocked --options 'a=keep it|b=drop it' 'which API?')
-  sed -i -e "/^---\$/i waiting: 2026-11-03T11:00:00Z" -e "/^---\$/i ask: $id" "$AGENT_QUEUE_DIR"/waiting/*-blocked.md
-  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
-
-  run cmd_reap
-  assert_success
-  grep -qF "reap: queue item blocked left the retired waiting/: " "$FLEET_DISPATCH_JOURNAL" || fail "the move is not in the journal"
-  assert_equal "$(agent-queue show blocked --json | jq -r '[.state, .tags] | join("|")')" "queued|ask:$id=a+b"
-  assert [ ! -e "$AGENT_QUEUE_DIR/waiting" ]
-  # The item holds no session of the old run, and a second pass has nothing left to move.
-  assert_equal "$(qfield "$(qitem queued blocked)" session)" ''
-  run cmd_reap
-  assert_success
-  assert_equal "$(grep -c 'left the retired waiting/' "$FLEET_DISPATCH_JOURNAL")" 1
-  assert_equal "$(agent-queue show blocked --json | jq -r '[.state, .tags] | join("|")')" "queued|ask:$id=a+b"
-}
-
-@test "reap: an item left in the retired waiting/ with no pending ask moves to queued/ and the log says it had none (ar-10133)" {
-  project game beta "$SANDBOX/repos/game"
-  started_item idle lab:game-agent-1 run '' human waiting
-  sed -i "/^---\$/i waiting: 2026-11-03T11:00:00Z" "$AGENT_QUEUE_DIR"/waiting/*-idle.md
-
-  run cmd_reap
-  assert_success
-  grep -qF "reap: queue item idle left the retired waiting/ for queued/, on no pending ask" "$FLEET_DISPATCH_JOURNAL" || fail "the move is not in the journal"
-  assert_equal "$(agent-queue show idle --json | jq -r .state)" queued
-  assert [ ! -e "$AGENT_QUEUE_DIR/waiting" ]
-}
-
 # 2026-11-13 (ar-2267): consoles-p3 was closed status:failed while queued on an unanswered ask (OBAJTo);
 # an item already queued must stay queued, not fail when its former session ends.
 @test "reap: a queue item held on an unanswered ask stays queued, not failed (ar-2267)" {

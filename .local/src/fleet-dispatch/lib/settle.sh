@@ -1325,26 +1325,8 @@ reap_done_rows() {
 # reap, and route's settle after it (route_settle), reads the queue, panel and hosts as of now.
 reap_reset() { unset REAP_PANEL REAP_LOST FRESH_QUEUE REAP_WATCH_BUSY; REAP_HOST=(); }
 
-# reap_migrate_waiting -- the one-time move out of the retired waiting/ state (ar-10133): agent-queue
-# migrate-waiting puts each item left there in queued/ and prints its slug, and each is parked on its ask as
-# settle_item parks a run that ended on one (park_on_ask): its row gated #ask/ when the row can carry it, else
-# held queued on the ask's tag, or requeued with an answer it never got. One with no ask stays queued and starts
-# on the next pass. A pass with no waiting/ left does nothing.
-reap_migrate_waiting() {
-  local slug out
-  while IFS= read -r slug; do
-    [ -n "$slug" ] || continue
-    if out=$(park_on_ask "$slug" "moved from the retired waiting/ (ar-10133)" queued); then
-      logline "reap: queue item $slug left the retired waiting/: $out"
-    else
-      logline "reap: queue item $slug left the retired waiting/ for queued/, on no pending ask"
-    fi
-  done < <(agent-queue migrate-waiting)
-}
-
 # reap_steps -- the reap's steps before its sessions, each timed (pass_mark).
 reap_steps() {
-  reap_migrate_waiting; pass_mark "reap migrate-waiting"
   reap_done_rows; pass_mark "reap rows"
   reap_jobs; pass_mark "reap jobs"
   reap_settle_after; pass_mark "reap settle-after"
