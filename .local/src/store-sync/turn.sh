@@ -1,6 +1,7 @@
 # shellcheck shell=bash
-# store-sync's sync lock and whose turn it is, sourced by .local/bin/store-sync at start. sync_lock
-# uses SYNC_DIR, LOCK_WAIT_S and log, and runs inside cmd_sync, whose mode and paths it may widen.
+# store-sync's locks, sourced by .local/bin/store-sync at start: the sync lock and whose turn it is,
+# and the notes board locks a merge holds. sync_lock uses SYNC_DIR, LOCK_WAIT_S and log, and runs inside
+# cmd_sync, whose mode and paths it may widen; board_lock uses BOARD_LOCKS and LOCK_WAIT_S.
 
 # sync_lock: hold the sync lock on fd 9 for the rest of the run, or exit 0 when this sync leaves its
 # write to another.
@@ -36,3 +37,23 @@ sync_lock() {
 # bulk_done: an all-paths commit landed, so a waiting bulk pass's request is answered. Called only
 # after the commit, so a sync that exits before it leaves the request for the next one.
 bulk_done() { [ "$mode" = all ] && rm -f "$SYNC_DIR/bulk-want"; return 0; }
+
+# board_lock: hold notes-cli's write locks on fds 6 and 7 while sync_one commits and merges the notes
+# store: its ptask lock, then its outbox lock, the order every notes writer takes them in (outbox.rs
+# `lock`, project_tasks LOCK under Profile::lock's state dir). A merge rewrites outbox.md and the
+# sheets in the working tree, and an append between git's up-to-date check and its write was lost:
+# on hp-victus 2026-12-18 a line `notes ptask add` put in the outbox at 12:35:59 is in no commit
+# (ar-10532). A writer waits out the merge and lands after it, or before the commit that carries it.
+# Bounded by LOCK_WAIT_S, as the sync lock is: 1 when a notes writer held one past it.
+board_lock() {
+  [ "${#BOARD_LOCKS[@]}" -eq 2 ] || return 0
+  mkdir -p "$(dirname "${BOARD_LOCKS[0]}")" "$(dirname "${BOARD_LOCKS[1]}")" || return 1
+  exec 6>>"${BOARD_LOCKS[0]}" 7>>"${BOARD_LOCKS[1]}" || return 1
+  flock -w "$LOCK_WAIT_S" 6 && flock -w "$LOCK_WAIT_S" 7 && return 0
+  board_unlock
+  return 1
+}
+
+# board_unlock: let notes writers go again. Also on exit, before follow_merges' agent-queue rehome,
+# which runs `notes ptask` and would wait on the ptask lock this run holds.
+board_unlock() { exec 6>&- 7>&-; }
