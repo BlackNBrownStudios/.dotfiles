@@ -104,34 +104,22 @@ prs_for_fill() {
 # prs_store_fill <store key> <key> [<dir>]: prs_for_fill's rows and files for the repo the store lists as <store key>.
 # <dir> is a checkout of it, which may say a repo the store does not list is no fault.
 prs_store_fill() {
-  local repo="$1" key="$2" dir="${3:-}" out rows rc=0
+  local repo="$1" key="$2" dir="${3:-}" out w rc=0
   out="$(repo_prs "$repo")" || rc=$?
-  if [ "$rc" = 0 ] && rows="$(jq -r '.[] | [.branch // "-", .number, .state, .ci, .head_sha // "-", .red] | @tsv' \
-       <<<"$out" 2>/dev/null)"; then
-    [ -z "$rows" ] || printf '%s\n' "$rows"
-    # The open trains (train_of), "number \t head \t member numbers": the title is the store's, the body is not.
-    [ -z "$FLEET_TRAIN_BRANCH" ] || jq -r --arg p "$FLEET_TRAIN_BRANCH" '.[] | select(.state == "OPEN" and ((.branch // "") | startswith($p)))
-        | [.number, .head_sha // "-", ([(.title // "") | scan("#([0-9]+)")[0]] | join(" "))] | @tsv' \
-        <<<"$out" > "$key.trains" 2>/dev/null || { : > "$key.trains"; unreadable "PR store trains ($repo)"; }
-    # The open PRs waiting their landing turn (queued_in), one number a line, in gate-line.py's seating order as
-    # near as the store says: urgent first, then by PR number (it orders by claim time, which the store lacks).
-    # The slot holders (queue_place) beside them.
-    [ -z "$FLEET_QUEUE_LABEL" ] || jq -r --arg l "$FLEET_QUEUE_LABEL" --arg u "$FLEET_URGENT_LABEL" '[.[] | select(.state == "OPEN" and ((.labels // []) | index($l)))]
-        | sort_by(((.labels // []) | ($u != "" and index($u) != null) | not), .number)[] | .number' \
-        <<<"$out" > "$key.queued" 2>/dev/null || { : > "$key.queued"; unreadable "PR store labels ($repo)"; }
-    [ -z "$FLEET_SLOT_LABEL" ] || jq -r --arg l "$FLEET_SLOT_LABEL" '.[] | select(.state == "OPEN" and ((.labels // []) | index($l))) | .number' \
-        <<<"$out" > "$key.slot" 2>/dev/null || { : > "$key.slot"; unreadable "PR store labels ($repo)"; }
-    # The open PRs in GitHub's merge queue at the store's last sync (merge_queued), one number a line.
-    jq -r '.[] | select(.state == "OPEN" and .merge_queue == true) | .number' \
-        <<<"$out" > "$key.mq" 2>/dev/null || { : > "$key.mq"; unreadable "PR store merge queue ($repo)"; }
-    # Each open PR's first body `Item:` slug (the store's `items`), "number \t slug": the one gate-line.py seats a PR by (pr_item).
-    jq -r '.[] | select(.state == "OPEN" and ((.items // []) | length) > 0) | [.number, .items[0]] | @tsv' \
-        <<<"$out" > "$key.items" 2>/dev/null || { : > "$key.items"; unreadable "PR store items ($repo)"; }
+  # `store prs-files` (src/sessions/prs_store.rs) prints the rows and writes the files beside <key>: the open trains
+  # (train_of), the PRs waiting their landing turn in gate-line.py's order as near as the store says (queued_in), the
+  # slot holders (queue_place), GitHub's merge queue (merge_queued) and each open PR's first `Item:` slug (pr_item).
+  # A file it could not read is written empty and its name printed on stderr.
+  if [ "$rc" = 0 ] && sess_store prs-files --key "$key" --train-branch "$FLEET_TRAIN_BRANCH" \
+       --queue-label "$FLEET_QUEUE_LABEL" --urgent-label "$FLEET_URGENT_LABEL" --slot-label "$FLEET_SLOT_LABEL" \
+       <<<"$out" 2>"$key.unread"; then
+    while IFS= read -r w; do unreadable "PR store $w ($repo)"; done < "$key.unread"
   # With no <dir> (landing_of) a failed read leaves the counts unknown and names nothing unreadable: they only
   # describe a wait, and an unreadable PR store blocks a held session's close (held_pr_now_read).
   elif [ -z "$dir" ]; then :
   elif [ "$rc" = 3 ] && { [[ "$repo" == */*/* ]] || forge_canonical "$dir" || ! origin_on_github "$dir"; }; then :
   else : > "$key.failed"; unreadable "PR store ($repo)"; fi
+  rm -f "$key.unread"
 }
 
 # train_of <dir> <pr> <head oid> -> the number of the open landing train (FLEET_TRAIN_BRANCH) that names PR
@@ -184,7 +172,7 @@ merge_queued() {
   local key
   key="$(prs_key "$1")" || return 1
   prs_fill "$1" "$key"
-  [ -f "$key.mq" ] && grep -qxF "$2" "$key.mq"
+  sess_store merge-queued --key "$key" "$2"
 }
 
 # landing_of <dir> <repo|-> -> "<depth>\t<slot>" of the landing line a gate waits in: how many open PRs carry
@@ -193,7 +181,7 @@ merge_queued() {
 # its store key, else <dir>'s. Why: unity-core sessions landing unity-core-playground PRs from their own worktrees read
 # "0 PRs in the landing queue", unity-core's, while playground had #3978 in the slot and 2 queued (ar-10111).
 landing_of() {
-  local key d s
+  local key
   if [ "${2:--}" != - ]; then
     # No blind_row on a failed read: the counts only describe the wait (prs_store_fill with no <dir>).
     key="${2//\//_}"; key="$CACHE/gate_${key,,}"
@@ -202,9 +190,7 @@ landing_of() {
     key="$(prs_key "$1")" || { printf -- '-\t-\n'; return 0; }
     prs_fill "$1" "$key"
   fi
-  d="$(sess_store queue-depth --key "$key")"
-  s="$(paste -sd, "$key.slot" 2>/dev/null)"
-  printf '%s\t%s\n' "${d:--}" "${s:--}"
+  sess_store landing --key "$key"
 }
 
 # queue_place <dir> <pr> -> where PR #<pr> stands for the landing slot: "holds the landing slot" (FLEET_SLOT_LABEL),
@@ -260,12 +246,11 @@ critical_rows() {
 # gate-line.py seats the PR by, so the critical line's `agent-queue bump` names it, not the session's own item, which
 # can differ (ar-8844: PR #3799 said Item: ucp-4607, the line bumped ucp-3998, already urgent).
 pr_item() {
-  local key s=""
+  local key
   if [ "$2" != - ] && key="$(prs_key "$1")"; then
     prs_fill "$1" "$key"
-    [ ! -f "$key.items" ] || s="$(awk -F'\t' -v n="$2" '$1 == n { print $2; exit }' "$key.items")"
-  fi
-  printf '%s\n' "${s:--}"
+    sess_store pr-item --key "$key" "$2"
+  else echo -; fi
 }
 
 # critical_of <wait_on> <item row> <dir> <pr> -> "<rows> TAB <place>", or "- TAB -": a PR held by the landing slot
@@ -496,42 +481,12 @@ slot_refuser() {
 # worktrees and branch names are shared and recycled, and a session that reads another window's PR
 # (`gh pr view` prints its URL) holds it in its transcript. trader-real-money-plan read LANDED on
 # #42 and #50 of so-how-do-i-velvet-pine, run in another window of its worktree (ar-492).
-pr_made_here() {
-  local repo n="$2" br="$3" t="$5" plan="$6" other re
-  repo="$(origin_repo "$1")"
-  phases_name "$plan" "$n" && return 0
-  # bounded: a number, flag or timestamp
-  jq -e --arg r "${repo,,}" --argjson n "$n" 'any(.[]; (.repo | ascii_downcase | split("/")[-2:] | join("/")) == $r and .number == $n)' \
-    <<<"$4" >/dev/null 2>&1 && return 0
-  # The same plan under another account's plans dir is this plan, not another window's.
-  while IFS= read -r other; do
-    [ -n "$other" ] && [ "${other##*/}" != "${plan##*/}" ] && phases_name "$other" "$n" && return 1
-  done <<<"${7:-}"
-  [ -f "$t" ] || return 1
-  [ -n "$repo" ] && grep -qiE "github\.com/$(re_quote "$repo")/pull/$n([^0-9]|$)" "$t" && return 0
-  [ "$br" != - ] || return 1
-  re="$(re_quote "$br")"
-  grep -qE "(git push[^\"]*( |:|refs/heads/)| -> )$re([^A-Za-z0-9._/-]|$)" "$t"
-}
-
-# phases_name <plan|-> <N> -> true when the plan's ## Phases section names #N (bare, not <repo>#N).
-phases_name() {
-  [ "$1" != - ] && [ -f "$1" ] \
-    && sed -n '/^## Phases/,/^## /p' "$1" | grep -qE "(^|[^A-Za-z0-9_./-])#$2([^0-9]|$)"
-}
+pr_made_here() { sess_store pr-made-here -- "$@"; }
 
 # landed_named <"#N,#M" | -> <plan files...> -> the PRs of that list that a plan's ## Phases section names
-# (bare `#N`, as phases_name reads it), else -. Several plan files are one plan under other names (a copy,
+# (bare `#N`, as pr_made_here reads it), else -. Several plan files are one plan under other names (a copy,
 # a pointer's canonical): any of them counts.
-landed_named() {
-  local list="$1" f n out=""; shift
-  for n in ${list//,/ }; do
-    for f in "$@"; do
-      phases_name "$f" "${n#\#}" && { out="${out:+$out,}$n"; break; }
-    done
-  done
-  echo "${out:--}"
-}
+landed_named() { sess_store landed-named -- "$@"; }
 
 # re_quote <text> -> <text> with ERE metacharacters escaped.
 re_quote() { sess_store re-quote -- "$1"; }
@@ -602,9 +557,7 @@ inflight_done() {
 inflight_done_fill() { inflight_done_items 2>/dev/null || { unreadable "done items' open PRs"; blind_row; }; }
 
 # merged_prs <session_prs json> -> "#7,#9" for the PRs that merged, "-" for none (work_blockers' 23rd argument).
-merged_prs() {
-  jq -r 'map(select(.state == "MERGED") | "#\(.number)") | if length == 0 then "-" else join(",") end' <<<"$1"
-}
+merged_prs() { sess_store merged-prs <<<"$1"; }
 
 # session_prs <transcript> -> the PRs this session opened or merged, as a JSON array of
 # {repo, number, state, merged_at}. A PR its repo's list does not reach has a null state. A Forgejo alias host is
@@ -625,10 +578,7 @@ session_prs() {
 
 # prs_cell: session_prs output on stdin -> "<merged>/<total>", with a ? while any state is
 # unknown, or - with no PRs.
-prs_cell() {
-  jq -r 'if length == 0 then "-" else
-    "\(map(select(.state == "MERGED")) | length)/\(length)\(if any(.state == null) then "?" else "" end)" end'
-}
+prs_cell() { sess_store prs-cell; }
 
 # open_pr_ci <dir> <PR head branch> <pr> <head oid> <store ci> <red job ids> <shell job> [<chain>] -> an open PR's ci.
 # The gate runs are on the PR's head branch, which a reused slot or a stacked branch does not share.
@@ -659,8 +609,8 @@ open_pr_ci() {
 # refused_wait <dir> <pr> -> the slot holder open_pr_ci found PR #<pr> waiting on this pass, or nothing.
 refused_wait() {
   local key
-  key="$(prs_key "$1")" && [ -f "$key.refused" ] || return 0
-  awk -F'\t' -v p="$2" '$1 == p { h = $2 } END { if (h != "") print h }' "$key.refused"
+  key="$(prs_key "$1")" || return 0
+  sess_store refused-wait --key "$key" "$2"
 }
 
 # open_pr_owner <owner/repo#n, lowercased> <state regex> <fields, space list> <own slugs, comma list|-> <sid> <me>
@@ -709,11 +659,7 @@ pr_not_here() {
 # validate_failed_here <queue lines: q_row> <item slugs, comma list|-> -> true when one of the items is a validate
 # item (tagged validate) that records a fail verdict, as the validate brief has it set before it runs agent-land.
 # Its verdict_head is not compared: a push after the fail is a new head, reviewed by a new validate item.
-validate_failed_here() {
-  [ "$2" != - ] && jq -ne --arg s ",$2," 'any(inputs; (.slug as $x | $s | contains("," + $x + ","))
-    and ((.tags // "") | if type == "array" then join(" ") else tostring end | [splits("\\s+")] | index("validate") != null)
-    and .verdict == "fail")' <<<"$1" >/dev/null 2>&1
-}
+validate_failed_here() { [ "$2" != - ] && sess_store validate-failed-here -- "$2" <<<"$1"; }
 
 # validate_hold <queue lines: q_row> <the row's item slugs, comma list> <PR head oid> <clone|-> -> what agent-land's validate_gate
 # would say of this head (it reads the item's record; the gate reads the `review` status agent-land --verdict posts beside it):
@@ -724,40 +670,8 @@ validate_failed_here() {
 # validate-ar-5194-3edd08df failed it, and the shepherd nudged agent-13 to land it (ar-5286). The live states follow
 # validate_gate's; change them together.
 validate_hold() {
-  local v vd vh st
-  [ "${2:--}" != - ] && [ "${3:--}" != - ] || return 0
-  IFS=$'\t' read -r v vd vh st < <(jq -rn --arg s ",$2," '[inputs] as $all
-    | first($all[] | select(.slug as $x | $s | contains("," + $x + ",")) | .validate // "" | select(. != "")) as $v
-    | first($all[] | select(.slug == $v)) | [$v, (.verdict // "-"), (.verdict_head // "-"), .state] | @tsv' <<<"$1" 2>/dev/null)
-  [ -n "${v:-}" ] || return 0
-  if [ "$vd" = fail ] && head_covers "${4:--}" "$3" "$vh" && merges_clean "${4:--}" "$3" "$vh"; then echo "failed $v"
-  elif [[ "$st" =~ ^(queued|running|waiting|review)$ ]] && [ "$vd" != fail ] && head_covers "${4:--}" "$3" "${v##*-}"; then
-    echo "$v, a second agent's review"
-  fi
-}
-
-# head_covers <clone|-> <PR head oid> <sha> -> exit 0 when the PR head is <sha>, or adds to it nothing but merges of the base
-# (agent-land's covers: its catch_up merges <base> in before validate_gate reads the verdict). A clone that lacks either
-# commit, or no clone, covers only the head itself.
-head_covers() {
-  [ -n "$3" ] && [ "$3" != - ] || return 1
-  [[ "$2" == "$3"* ]] && return 0
-  [ "$1" != - ] && git -C "$1" merge-base --is-ancestor "$3" "$2" 2>/dev/null &&
-    [ "$(git -C "$1" rev-list --count --no-merges "$2" "^$3" "^$(default_base "$1")" 2>/dev/null)" = 0 ]
-}
-
-# merges_clean <clone|-> <PR head oid> <sha> -> exit 0 when every merge the PR head adds to <sha> outside the base is git's own
-# merge of its two parents (the tree `git merge-tree --write-tree` makes): agent-land's clean_merges, across which a fail
-# verdict holds; a merge that resolved a conflict gets a new validate item. Change them together.
-merges_clean() {
-  local out m p1 p2 more t
-  [[ "$2" == "$3"* ]] && return 0
-  out=$(git -C "$1" rev-list --merges --parents "$2" "^$3" "^$(default_base "$1")" 2>/dev/null) || return 1
-  while read -r m p1 p2 more; do
-    [ -n "$m" ] || continue
-    [ -z "$more" ] && t=$(git -C "$1" merge-tree --write-tree "$p1" "$p2" 2>/dev/null) || return 1
-    [ "${t%%$'\n'*}" = "$(git -C "$1" rev-parse "$m^{tree}")" ] || return 1
-  done <<<"$out"
+  sess_store validate-hold --cache "${CACHE:-}" --main-cache "$MAIN_CACHE" --ttl "$FLEET_BASE_TTL" \
+    --lib "$SESSIONS_BIN/../lib/agent-merge-proof.sh" -- "${2:--}" "${3:--}" "${4:--}" <<<"$1"
 }
 
 # pr_wait <git> <pr state> <sibling repo> <clone> <ci> <pr> <head oid> <chain> [<queue lines: q_row> <item slugs> <base health>] -> two lines: the landing-slot wait, then

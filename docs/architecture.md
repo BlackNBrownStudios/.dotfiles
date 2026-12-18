@@ -125,7 +125,7 @@ Every `.local/src/*/lib/*.sh` has one verdict here and an owner (ar-8548). The r
 | `fleet-dispatch` | `reconcile.sh`, `restore.sh` | Rust, `src/dispatch/` | ar-8104 (P30) | dispatch |
 | `fleet-dispatch` | `settle.sh`, `after-rows.sh` | Rust, `src/dispatch/` | ar-8105 (P31) | dispatch |
 | `fleet-dispatch` | `status.sh` | Rust, `src/dispatch/` | ar-8106 (P32) | dispatch |
-| `fleet-sessions` | `collect.sh`, `facts.sh`, `prs.sh`, `state.sh` | Rust, `src/sessions/` | ar-8093 (P19) the ledger and labels, ar-10159 (P92) the facts leaves, ar-10160 (P93) the state views, P97 `prs.sh`, P98 `collect.sh` and `facts.sh`, P99 `state.sh` | sessions |
+| `fleet-sessions` | `collect.sh`, `facts.sh`, `prs.sh`, `state.sh` | Rust, `src/sessions/` | ar-8093 (P19) the ledger and labels, ar-10159 (P92) the facts leaves, ar-10160 (P93) the state views, ar-10276 (P97) the PR store files, PR proof and validate hold, P100 the rest of `prs.sh`, P98 `collect.sh` and `facts.sh`, P99 `state.sh` | sessions |
 | `fleet-sessions` | `bucket.sh`, `core.sh` | Rust, `src/sessions/` | ar-8094 (P20) the classifier, P96 the gatherers, P99 `core.sh` and the entry | sessions |
 | `fleet-shepherd` | `core.sh`, `check.sh`, `samples.sh` | Rust, `fleet` crate, new `src/shepherd/`; typing into a pane stays in `.local/lib/fleet-hosts.sh` | ar-8095 (P21) | sessions |
 | `fleet-shepherd` | `pass.sh` | Rust, `src/shepherd/` | ar-8096 (P22) | sessions |
