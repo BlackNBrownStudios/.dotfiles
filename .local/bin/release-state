@@ -46,6 +46,8 @@ set -uo pipefail
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-auth.sh"
 # shellcheck source=../lib/uncomment.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/uncomment.sh"
+# shellcheck source=../lib/scratch.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/scratch.sh"   # refresh's temps go with the run, however it ends
 NAME=release-state   # the runner refresh publishes under, never an inherited AGENTCTL_NAME
 
 # shellcheck source=../lib/agent-store.sh
@@ -910,7 +912,7 @@ link_facts() {
     (.trackers // {}) | to_entries[] | select(.value | type == "object")
     | select(.key | visible($m)) | select(.value.type == "app" or .value.type == "game")
     | .value.repo // .key' "$MAP" | sort -u)"
-  tmp="$(mktemp -d)" || die "mktemp failed"
+  tmp="$(scratch_mktemp -d)" || die "mktemp failed"
   while IFS= read -r key; do
     [ -n "$key" ] || continue
     slug="$(project_field "$key" github)"
@@ -1067,7 +1069,7 @@ refresh_snapshot() {
 # FAILED with that step's reason, so agentctl never promotes a silent PENDING to STALLED.
 cmd_refresh() {
   local summary rc why
-  REFRESH_WHY="$(mktemp)" || die "mktemp failed"
+  REFRESH_WHY="$(scratch_mktemp)" || die "mktemp failed"
   if summary="$(refresh_snapshot "$@")"; then
     rm -f "$REFRESH_WHY"
     echo "$summary"
@@ -1372,7 +1374,7 @@ case "${1:-}" in
   changelog) shift; cmd_changelog "$@" ;;
   released) shift; cmd_released "$@" ;;
   merged) shift; cmd_merged "$@" ;;
-  refresh) shift; cmd_refresh "$@" ;;
+  refresh) shift; scratch_open release-state || die "no scratch dir under ${TMPDIR:-/tmp}"; cmd_refresh "$@" ;;
   show) shift; cmd_show "$@" ;;
   check) shift; cmd_check "$@" ;;
   -h|--help|help) usage 0 ;;
