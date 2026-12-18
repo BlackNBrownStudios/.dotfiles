@@ -356,7 +356,6 @@ sprint_top_up() {
   fi
   [ "$FILLED" = 0 ] && return 0
   say "queued $FILLED dispatchable row(s) of the open sprint ahead of the queue pass"
-  unset NEXT_QUEUED
 }
 
 ask_rows_load() {
@@ -397,7 +396,6 @@ ask_top_up() {
   fi
   [ "$FILLED" = 0 ] && return 0
   say "queued $FILLED fresh ask row(s) (asked in the last ${DISPATCH_ASK_FRESH_H}h, DISPATCH_ASK_FRESH_H) ahead of the queue pass"
-  unset NEXT_QUEUED
 }
 
 # human_floor_open -- HUMAN_PASS says the start is the human's urgent item or fresh ask (human_floor_start): an account

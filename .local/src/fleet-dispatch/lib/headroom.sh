@@ -39,7 +39,7 @@ headroom_now() {
   [ "$load1" != - ] || load=''
   # Starts it cannot count are null, never 0 (pending_load); the gate's load hold says why.
   read -r starts pend < <(pending_load "$cores" 2>/dev/null) || starts=null pend=null
-  local items; items=$(queued_items) || { echo "headroom: the queue's runnable items could not be read" >&2; return 1; }
+  pass_queue || { echo "headroom: the queue's runnable items could not be read" >&2; return 1; }; local items=$NEXT_QUEUED
   runnable=$(grep -c . <<<"$items" || true)
   why=$(gate)
   local held_rec; held_rec=$(pass_held_now "$items")

@@ -771,7 +771,7 @@ cmd_trainee_pool() {
   lines=$(cat "$dir"/part.*.out 2>/dev/null | grep -vx ok | grep . | sort | uniq -c | sort -rn | awk '{c=$1; $1=""; sub(/^ /,""); printf "%s\t%s\n", c, $0}') || true
   eligible=$(cat "$dir"/part.*.ok 2>/dev/null | sort -n | cut -f2-) || true
   rm -rf "$dir"
-  local queued; queued=$(next_items --points) || { echo "trainee pool: the queue's runnable items could not be read, so no next pick shows" >&2; return 1; }
+  local queued; queued=$(queued_items) || { echo "trainee pool: the queue's runnable items could not be read, so no next pick shows" >&2; return 1; }
   mapfile -t nexts < <(trainee_next_picks "$queued" "$eligible" "${hs[@]}")
   # The floor's own gate, read now: shut with its reason, or open. Its
   # room read (ACCT_ROWS), when it made one, gives the sources their slots; room --json exits 1 with no

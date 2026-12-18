@@ -700,7 +700,7 @@ cmd_run() {
   GATES_LOADED=''; load_gates; pass_mark beside
   pace_target
   [ -z "$TOTAL_LIVE" ] || fresh_starts; pass_mark pace
-  [ -n "$TOTAL_LIVE" ] || { settle BLOCKED "live sessions unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $(state_stale_secs) s, or $DISPATCH_RUN_TYPES fails its check, so the pace target cannot be read"; head_skip state || settle FAILED "the live sessions and the queue's runnable items could not be read"; return 0; }
+  [ -n "$TOTAL_LIVE" ] || { settle BLOCKED "live sessions unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $(state_stale_secs) s, or $DISPATCH_RUN_TYPES fails its check, so the pace target cannot be read"; head_skip state; return 0; }
   say "pace target: $TOTAL_LIVE of $TARGET live sessions (the live ones plus the Opus sessions the Claude spend has spare at pace)$NEEDS_NOTE"
   unpark_preempted; unpark_pr_waits
   pass_room; pass_mark room; [ "$DRY" = 1 ] || { hosts_probe_write; pass_mark hosts; candidates_write || true; pass_mark candidates; }
@@ -761,7 +761,7 @@ cmd_run() {
       if [ "$depth" -lt "$lw" ]; then
         say "runnable $depth is under the low water $lw, topping the queue up from the board"
       else
-        { rgap=$(class_gap requested requested) && cgap=$(class_gap cleanup cleanup); } || { settle FAILED "after its starts, the queue's runnable items could not be read to count the class floors"; return 1; }; pgaps=$(project_gaps)
+        rgap=$(class_gap requested requested); cgap=$(class_gap cleanup cleanup); pgaps=$(project_gaps)   # the queue read above is cached
         only=$(low_water_floors "$rgap" "$cgap" "$pgaps"); [ -n "$only" ] || return 0
       fi
     fi
@@ -787,7 +787,7 @@ cmd_run() {
   [ "$room" -gt 0 ] || return 0
   fill_brought "$only" "$FILLED" || return 0
   # Past the gates already: what fill promoted starts now, through the same start as any item.
-  unset NEXT_QUEUED; pass_queue && items=$NEXT_QUEUED || { settle FAILED "the queue's runnable items could not be read"; return 1; }
+  pass_queue && items=$NEXT_QUEUED || { settle FAILED "the queue's runnable items could not be read"; return 1; }
   [ -n "$items" ] || { settle_board NOOP "no row qualifies this pass${FILL_HELD:+; the fill held: $FILL_HELD}${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; }
   wake_loop=1; start_items "$(pass_order "$items")" "$room"
 }

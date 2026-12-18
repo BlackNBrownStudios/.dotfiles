@@ -131,18 +131,17 @@ row_task() {
 # held the pass's starts: the dispatch hold, a closed gate or a full pace target stops starts only. Only
 # the promote hold and a board behind origin (fill_day) stop it (the human, 2026-12-01: nothing stops
 # board -> queue; 2026-12-06 removed the queue cap that was the one other stop). The run verb calls it after the pass, under its lock, just before the judge (main).
-# rc 2 when the queue cannot be read, so fill_wake does not call it the judge's failure; promoted rows drop the pass's read (pass_queue).
+# rc 2 when the queue cannot be read, so fill_wake does not call it the judge's failure.
 top_up_fill() {
   local want
   # The pass's own fill already took every row the board offered, and the judge ran once a pass: a second
   # walk this pass would find the same rows (a sibling picks left out for a promoted row's area waits for the next pass), about 20s for none (ar-7459).
   if [ -n "${FILL_DRAINED:-}" ]; then say "top-up: this pass's fill took every row the board offers, so the board is not walked again"; return 0; fi
-  local depth; depth=$(queue_depth) || { say "top-up: the queue's runnable items could not be read, so no row is promoted"; return 2; }
+  local depth; pass_queue && depth=$(queue_depth) || { say "top-up: the queue's runnable items could not be read, so no row is promoted"; return 2; }
   want=$(( DISPATCH_LOW_WATER - depth ))
   [ "$want" -gt 0 ] || return 0
   say "top-up: the queue is under the low water $DISPATCH_LOW_WATER, so $want row(s) may be promoted whatever holds starts"
-  fill_day "$want" || return
-  [ "$FILLED" = 0 ] || unset NEXT_QUEUED
+  fill_day "$want"
 }
 
 # backfill_fill <room> <floors> <gate> -- after the pass's own fill: when it found no row that qualifies (FILLED 0)
@@ -216,6 +215,7 @@ fill_day() {
       promote "$c" "$tags" "$(row_task "$c")"
     fi
   done <<<"$picked"
+  [ "$FILLED" = 0 ] || [ "$DRY" = 1 ] || unset NEXT_QUEUED   # promoted rows changed the queue (pass_queue)
   { [ -z "${2:-}" ] || [ -n "${FLOOR_PROJECTS:-}" ]; } && floor_shortfall "$filled_projects"   # the main fill or a project floor: say what a project floor lacks
   return 0
 }
@@ -224,7 +224,6 @@ fill_day() {
 # rc 1, said on stderr, when the queue cannot be read.
 item_tag_depth() {
   local q; q=$(queued_items) || { echo "item_tag_depth: the queue's runnable items could not be read" >&2; return 1; }
-  [ -n "$q" ] || { echo 0; return 0; }
   jq -c --arg t " $1 " 'select((" " + (.tags // "") + " ") | contains($t))' <<<"$q" | grep -c . || true
 }
 

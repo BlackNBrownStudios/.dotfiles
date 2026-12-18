@@ -214,7 +214,7 @@ pass_held() {
 # when the queue cannot be read: no head is marked, and the caller says the pass failed.
 head_skip() {
   local q=${2:-}
-  [ -n "$q" ] || q=$(queued_items) || { echo "head_skip: the queue's runnable items could not be read, so no item is marked held on $1" >&2; return 1; }
+  [ -n "$q" ] || { pass_queue && q=$NEXT_QUEUED; } || { echo "head_skip: the queue's runnable items could not be read, so no item is marked held on $1" >&2; return 1; }
   [ -z "$q" ] || item_skip "$(head -n 1 <<<"$q")" "$1"
 }
 # full_skip <queued items> <units gap> -- the fleet is full: the queue head waits on run units, or on the pace target.
@@ -573,7 +573,8 @@ pass_queue() {
   local q; q=$(next_items --points) || { unset NEXT_QUEUED; return 1; }
   NEXT_QUEUED=$q
 }
-# queued_items -> the pass's runnable queue (pass_queue), one JSON object a line; rc 1 when it cannot be read.
+# queued_items -> the pass's runnable queue (pass_queue), one JSON object a line; rc 1 when it cannot be read. Inside $(...) a read
+# it makes is not kept, so a caller in the pass's own shell runs pass_queue first.
 queued_items() { pass_queue || return 1; [ -z "$NEXT_QUEUED" ] || printf '%s\n' "$NEXT_QUEUED"; }
 
 # lease_guard <verb> -- rc 0 on the machine that holds the fleet lease. A run pass or a kick goes through the
