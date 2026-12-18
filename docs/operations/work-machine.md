@@ -22,10 +22,19 @@ A work machine carries only a clean core of this repo: shell, editor, terminal, 
 | `dotfiles-deploy`, `skill-deploy` | refuse to run (exit 2) and name `work-deploy` |
 | `dotfiles-autopull` | pulls only `~/.dotfiles`, then runs `work-deploy --apply --quiet`; no private overlay, skills, Rust builds, runners or timers |
 | `cl` | plain `claude` in plan mode on the one logged-in account, bypass in the Shift+Tab cycle; no `claude-acct`, no Lazer |
-| Claude hooks | the global config runs only large-read-guard; this repo's own `.claude/settings.json` hooks run when Claude works in `~/.dotfiles`, so the manifest links `.claude/hooks/` and `review-findings` |
+| Claude hooks | the global config runs large-read-guard and the wind-down pair (disarm on a prompt, fire on Stop); this repo's own `.claude/settings.json` hooks run when Claude works in `~/.dotfiles`, so the manifest links `.claude/hooks/` and `review-findings` |
+| `/one-shot`, `/go`, `/wind-down` | job mode (each skill's `references/job-mode.md`, keyed on `machine-role`): no queue item, `pr-land` lands the PR, the wrap-up is a `notes report` in the job's inbox and follow-ups go on the job's project sheet |
 | `claude`, `cl` | refuse to start when logged in to another organization, naming both; `auth`, `mcp`, `update`, `doctor` and `--version` always run |
 
 The role is read from `~/.config/dotfiles/machine.env` by `.local/lib/machine-role.sh` (scripts) and `.ai-rc` (the shell). No file means a personal machine, and nothing changes.
+
+## A new job
+
+Everything per job is configuration; the skills and tools are the same on every work machine.
+
+1. Write the role file (above), with the new job's `CLAUDE_ORG`.
+2. In `~/.dotfiles/.config/notes/config.toml` (machine-local, from `config.toml.example`), add the job's `[profile.<job>]` with its notes root, and a `hostname_map` row mapping this host to it. Check: `notes path` prints a daily note under that root, and `notes projects` lists the job's projects.
+3. `work-deploy --apply`, then `machine-role` prints `work`.
 
 ## Adding something to a work machine
 

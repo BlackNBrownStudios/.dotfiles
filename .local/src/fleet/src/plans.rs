@@ -1,5 +1,5 @@
 //! The one parse of a plan's `## Phases` checklist in Rust, twin of `.local/lib/plan-phases.sh`
-//! (`_PLAN_PHASES_AWK`, `_PLAN_SUP_AWK`, `plan_phase_key`, `PHASE_LIST_JQ`), which keeps its bash
+//! (`_PLAN_PHASES_AWK`, `_PLAN_SUP_AWK`, `PHASE_LIST_JQ`), which keeps its bash
 //! for the readers not yet ported: change both together. `- [x]` landed and `- [-]` deferred count
 //! as done, `- [ ]` does not; only unindented items are phases. A superseded plan's open phases
 //! are another plan's now: they count as done and list as deferred.
@@ -103,7 +103,7 @@ fn phases_text(text: &str, sup: bool) -> Vec<Phase> {
 }
 
 /// The phases of the plan file, nothing for one that is not there. `sup` reads it superseded
-/// when it is (plan_phase_list); off, every unchecked phase is open (plan_phase_key).
+/// when it is (plan_phase_list); off, every unchecked phase is open (phase_key).
 pub fn phases(file: &str, sup: bool) -> Vec<Phase> {
     read(file).map_or_else(Vec::new, |t| phases_text(&t, sup && superseded_text(&t)))
 }
@@ -187,7 +187,7 @@ pub fn phase_list(file: &str) -> Vec<Value> {
 
 /// `name` without the PR references a landed tick appends: the trailing run of `(...#N...)` groups
 /// with no parens inside, each with the space before it, and the space after the last; the whole
-/// name for none (plan_phase_key's sed).
+/// name for none.
 fn unticked(name: &str) -> &str {
     let mut end = name.trim_end_matches(space).len();
     let mut cut = None;
@@ -208,7 +208,7 @@ fn unticked(name: &str) -> &str {
     cut.map_or(name, |c| &name[..c])
 }
 
-/// plan_phase_key: its phase names without their PR references, nothing for a plan with fewer than
+/// The plan's phase names without their PR references, nothing for a plan with fewer than
 /// two phases, too few to tell two plans apart.
 pub fn phase_key(file: &str) -> Vec<String> {
     let ps = phases(file, false);

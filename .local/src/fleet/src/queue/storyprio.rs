@@ -102,7 +102,8 @@ fn worked_rows(dir: &Path, states: &[&str]) -> Vec<String> {
 }
 
 /// `{"<board>:<id>": priority}` of the open or started rows of `keys` the feed gives a priority word; a
-/// row the feed repeats takes its last.
+/// row the feed repeats takes its last. A row more urgent work waits on orders at that work's priority,
+/// the feed's `lifted.prio`, never its own tag's (ar-10390).
 fn prio_object(feed: &json::Value, keys: &[String]) -> String {
     let mut found: Vec<(String, String)> = Vec::new();
     for r in feed.at("rows").items() {
@@ -111,7 +112,11 @@ fn prio_object(feed: &json::Value, keys: &[String]) -> String {
         };
         let key = format!("{project}:{id}");
         let open = matches!(r.at("state").as_str(), Some("open" | "doing"));
-        let Some(p) = r.at("priority").as_str().filter(|p| priority::is_word(p)) else {
+        let lift = r.at("lifted").at("prio").as_str();
+        let Some(p) = lift
+            .or(r.at("priority").as_str())
+            .filter(|p| priority::is_word(p))
+        else {
             continue;
         };
         if !open || !keys.contains(&key) {
@@ -287,14 +292,17 @@ mod tests {
         item(&w, "queued", "d", "row: none\n");
         done(&w, "e", "ok", "row: ar:ar-1\n");
         let feed = r#"{"rows":[
-            {"id":"ar-8","project":"ar","state":"open","priority":"low"},
+            {"id":"ar-8","project":"ar","state":"open","priority":"low","lifted":{"prio":"high","by":"ar-9"}},
             {"id":"ar-7","project":"ar","state":"doing","priority":"urgent"},
             {"id":"ar-9","project":"ar","state":"open","priority":"high"},
             {"id":"ar-7","project":"other","state":"open","priority":"high"},
             {"id":"ar-6","project":"ar","state":"done","priority":"high"}]}"#;
         let n = Fake::new(&[("board --json", 0, feed)]);
         let (got, read) = row_prios(&n, &w.dir, &["queued", "running", "done"]).unwrap();
-        assert_eq!(got, r#"{"ar:ar-8":"low","ar:ar-7":"urgent"}"#);
+        assert_eq!(
+            got, r#"{"ar:ar-8":"high","ar:ar-7":"urgent"}"#,
+            "a lifted row at its lift"
+        );
         assert_eq!(read, feed, "the feed it read, whole");
         assert_eq!(
             n.count("|board --json --id ar-7 --id ar-8"),

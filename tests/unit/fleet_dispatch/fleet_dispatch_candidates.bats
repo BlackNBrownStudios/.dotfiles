@@ -651,7 +651,7 @@ load 'main'
   assert_equal "$(agent-queue list --state queued --json | jq -r .slug | sort | paste -sd,)" "ga-2,ga-3,ga-4"
 }
 
-@test "row gates: cleared gates commit an agent row only, the human's row still needs its verdict, and a gated row keeps its verdict's area" {
+@test "row gates: cleared gates commit an agent row only, the human's row still needs its verdict, and a gated row keeps its verdict's area, which holds nothing" {
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"
   # at/0000 is past at any hour, so both rows' gates are clear.
@@ -661,12 +661,9 @@ load 'main'
   assert_equal "$(jq -r '"\(.owner) \(.key) \(.gated)"' <<<"$output" | sort | paste -sd,)" 'agent ga-2 true,human gh-1 null'
   run unjudged_rows
   assert_equal "$(jq -r .key <<<"$output")" gh-1
-  # A skip verdict does not hold committed work, but the area it names does.
+  # A skip verdict does not hold committed work, and the area it names no longer holds it: a running item in that area changes nothing (ar-10415).
   verdict game agent ga-2 skip S 1 wilds
   started_item other-work lab:game-agent-3 run wilds
-  run picks "$(all_open)" 2
-  assert_output ''
-  agent-queue move other-work done --status ok >/dev/null
   run picks "$(all_open)" 2
   assert_equal "$(jq -r '"\(.key) \(.area)"' <<<"$output")" 'ga-2 wilds'
 }

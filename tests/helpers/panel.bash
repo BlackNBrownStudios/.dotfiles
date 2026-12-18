@@ -173,7 +173,7 @@ panel_resolve() {
 panel_assert_strict_mode() {
   local f="$REPO_ROOT/$1"
   local first_fn
-  first_fn="$(grep -nE '^[a-z_][a-z0-9_]*\(\)' "$f" | head -1 | cut -d: -f1)"
+  first_fn="$(grep -m1 -nE '^[a-z_][a-z0-9_]*\(\)' "$f" | cut -d: -f1)"
   [ -n "$first_fn" ] || first_fn=9999
   awk -v stop="$first_fn" '
     NR >= stop { exit }

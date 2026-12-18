@@ -1383,7 +1383,7 @@ fn a_closed_or_moved_row_elsewhere_holds_nothing_open() {
 }
 
 // ar-10233: the spent close climbed only the closing row's own tree, so a parent whose last open
-// child sat in another project stayed open when it closed, and agent-queue's row_parent_unstart
+// child sat in another project stayed open when it closed, and `agent-queue store row-parent-unstart`
 // ("it closes with its open children") was false then.
 #[test]
 fn a_parent_closes_when_its_last_child_in_another_project_closes() {

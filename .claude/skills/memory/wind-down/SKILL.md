@@ -40,6 +40,8 @@ own memory: a session resumed within a day of its teardown is told "wind-down is
 
 ## Steps
 
+On a work machine (`machine-role` prints `work`), steps 0 to 1c run as `references/job-mode.md` says: the note goes to the job's notes inbox; read it first.
+
 ### 0. Who asked decides the mode
 
 **The human asked** (they typed `/wind-down`, or they said "wind down", "close up", "close this out", "close it", "let's close", "you're done"): it is a command, even after an earlier order to stay, because their later words win; clear any `stay` or `coordinator` label first (`fleet-sessions label self -stay -coordinator`), or `89-coord-watch.sh` blocks the Stop. Wind down now, with no `fleet-sessions` check, no question back, and no holding for unfinished phases. Land what step 2 can land, and put every unticked phase and anything left unlanded in the note's `## Next step` plus an agent-board row, so a later session can pick it up. The only brake is the Stop-check gate above, which defers the kill over failing checks. Whatever held the session open (a stray ask, a check reading unfinished) is a board row for later, never a reason to stay open. Why: 2026-10-27 a session held a human's wind-down to ask, and the human had to type `/wind-down` again; 2026-10-28 a human said "please lets close this out" and the session went off fixing the ask that blocked it.

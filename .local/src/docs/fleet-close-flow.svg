@@ -72,8 +72,8 @@
   <text class="label sm" x="345" y="527">while a ledger line is open, so it wakes only on an event; a ticked</text>
   <text class="label sm" x="345" y="543">ledger drops the label, reports and closes, with no validation ask;</text>
   <text class="label sm" x="345" y="559">quiet under FLEET_CHAT_CLOSE_H; not while session.KEEP_HAND_OPEN is</text>
-  <text class="label sm" x="345" y="575">off and the row is DONE with no ask of its own open: the label then</text>
-  <text class="label sm" x="345" y="591">holds nothing and the rest of the chain reads it</text>
+  <text class="label sm" x="345" y="575">off and the row is DONE with no ask of its own open and no coordinator</text>
+  <text class="label sm" x="345" y="591">label: the label then holds nothing and the rest of the chain reads it</text>
   <path class="edge" d="M560,527 H598"/>
   <text class="elabel" x="569" y="521">yes</text>
   <rect class="keep" x="600" y="448" width="250" height="158" rx="20"/>

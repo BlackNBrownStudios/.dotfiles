@@ -154,6 +154,28 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   [ ! -s "$CALLS" ]
 }
 
+@test "a tracked file that differs from HEAD, staged or not, refuses the push before any step; untracked files do not (#6170)" {
+  mkrepo; stubs
+  printf 'y\n' >"$W/a.sh" && git -C "$W" add a.sh && git -C "$W" commit -qm a
+  sha=$(git -C "$W" rev-parse HEAD) zero=0000000000000000000000000000000000000000
+  push() { run --separate-stderr bash -c "cd '$W' && printf 'refs/heads/b $sha refs/heads/b $zero\n' | .githooks/pre-push"; }
+  printf 'formatted\n' >"$W/a.sh"
+  push
+  assert_failure 1
+  [[ "$stderr" == *"tracked files differ from HEAD"* && "$stderr" == *"a.sh"* ]]
+  [ ! -s "$CALLS" ]
+  git -C "$W" add a.sh
+  push
+  assert_failure 1
+  [ ! -s "$CALLS" ]
+  git -C "$W" reset -q --hard
+  printf 'scratch\n' >"$W/untracked.txt"
+  push
+  assert_success
+  run cat "$CALLS"
+  assert_line "lint --only a.sh"
+}
+
 @test "a push of a bare slot branch named agent-N is refused, while a stamped branch is allowed" {
   mkrepo; stubs
   printf 'y\n' >"$W/a.sh" && git -C "$W" add a.sh && git -C "$W" commit -qm a
@@ -187,12 +209,12 @@ realrepo() {
   mkrepo
   mkdir -p "$W/.local/src/tmux" "$W/.local/src/neg/src"
   mkdir -p "$W/tests/fixtures/settings"
-  for f in lint.sh lint-files.sh lint-head.awk lint-bare-sleep.awk lint-policy-defaults.py lint-argjson.py lint-mktemp.py fixtures/settings/settings.json pick.sh rust.sh rust-crates.sh rust-inputs.txt rust-toolchain; do
+  for f in lint.sh lint-files.sh lint-head.awk lint-bare-sleep.awk lint-policy-defaults.py lint-argjson.py lint-mktemp.py lint-waiting-state.py lint-dead-fn.py fixtures/settings/settings.json pick.sh rust.sh rust-crates.sh rust-inputs.txt rust-toolchain; do
     cp "$REPO/tests/$f" "$W/tests/$f"
   done
   cp "$REPO/.shellcheckrc" "$W/"
   # the tree files the real lint reads: test-pick's libs, and skill-drift with its retired list (RULE 6)
-  local lib=(.local/lib/test-pick.sh .local/lib/uncomment.sh .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/settings.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired)
+  local lib=(.local/lib/test-pick.sh .local/lib/uncomment.sh .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/settings.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired)
   for f in "${lib[@]}"; do mkdir -p "$W/$(dirname "$f")"; cp "$REPO/$f" "$W/$f"; done
   # the real baseline's lines for the files copied in, so the policy-default lint passes them as the tree does
   printf '%s\n' "${lib[@]}" | awk 'NR == FNR { keep[$1]; next } $1 in keep' - "$REPO/tests/policy-defaults.baseline" >"$W/tests/policy-defaults.baseline"
@@ -203,6 +225,9 @@ realrepo() {
   printf 'fn main() {\n    println!("hi");\n}\n' >"$W/.local/src/neg/src/main.rs"
   # the lockfile only the rust control needs; rust.sh passes --locked
   if have_toolchain; then (cd "$W/.local/src/neg" && RUSTUP_AUTO_INSTALL=0 RUSTUP_TOOLCHAIN=$(<"$REPO/tests/rust-toolchain") cargo generate-lockfile --offline -q); fi
+  git -C "$W" add -A
+  # the dead-function baseline of this partial tree: its libs' callers are not copied in, so the tree's own list (RULE 15)
+  "$W/tests/lint-dead-fn.py" --root "$W" --write-baseline >"$W/tests/dead-fn.baseline"
   git -C "$W" add -A && git -C "$W" commit -qm base
   git -C "$W" update-ref refs/remotes/origin/main HEAD
 }
@@ -218,6 +243,24 @@ realrepo() {
   PREPUSH_CHANGED=bad.sh run --separate-stderr hook
   assert_success
   [[ "$stderr" == *"lint ok"* ]]
+}
+
+@test "a sourced file with no shebang is a library: a pipe into grep -q is refused, a here-string goes through (ar-10243)" {
+  realrepo
+  printf '# shellcheck shell=bash\nhas_x() { seq 1 9 | grep -q 3; }\n' >"$W/lib_like.sh"
+  git -C "$W" add lib_like.sh
+  PREPUSH_CHANGED=lib_like.sh run --separate-stderr hook
+  assert_failure 1
+  [[ "$stderr" == *"lint FAILED"* && "$stderr" == *"lib_like.sh:2:"* && "$stderr" == *"here-string"* ]]
+  printf '# shellcheck shell=bash\nhas_x() { grep -q 3 <<<"$(seq 1 9)"; }\n' >"$W/lib_like.sh"
+  PREPUSH_CHANGED=lib_like.sh run --separate-stderr hook
+  assert_success
+  [[ "$stderr" == *"lint ok"* ]]
+  # the same line in a script with a shebang and no pipefail is not flagged
+  printf '#!/usr/bin/env bash\nseq 1 9 | grep -q 3\n' >"$W/plain.sh"
+  git -C "$W" add plain.sh
+  PREPUSH_CHANGED=plain.sh run --separate-stderr hook
+  assert_success
 }
 
 @test "the hook requires shellcheck, and lint.sh fails on a missing one only when required" {

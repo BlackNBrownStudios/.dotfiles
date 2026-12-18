@@ -92,17 +92,6 @@ plan_open() {
   esac
 }
 
-# plan_phase_key <plan file> -> its checklist's phase names, one line each, without the PR numbers a
-# landed tick appends (` (#2651)`, ` (o/r#5, #6)`), so a copy and the plan it was copied from have one
-# key however far each is ticked; nothing for a plan with fewer than two phases, too little to tell
-# two plans apart.
-# Twin: .local/src/fleet/src/plans.rs reads the same phase key for fleet-sessions; change both together.
-plan_phase_key() {
-  [ -f "$1" ] || return 0
-  awk -v mode=list -v sup=0 "$_PLAN_PHASES_AWK" "$1" | cut -f2- \
-    | sed -E 's/([[:space:]]*\([^()]*#[0-9]+[^()]*\))+[[:space:]]*$//' | awk '{ k[NR] = $0 } END { if (NR >= 2) for (i = 1; i <= NR; i++) print k[i] }'
-}
-
 # A jq def: does this queue item (agent-queue list --json) carry phases of plan $p? By file name,
 # since a plan is read from ~/.claude*/plans/ and its cache in ~/.agent/plans/<project>/: its
 # `plan:` field (agent-queue add --plan), or a task that names the plan's file (queued by hand). A canary
@@ -145,8 +134,7 @@ ROW_OWNED_JQ="$PLAN_ITEMS_JQ"'def row_plan: (.details // []) | if type == "array
 # with no Rust copy: widen it with holds_plan.
 
 # A jq def, the one test of an urgent or high chain successor: a queue item with an `after:` key that is a plan
-# phase (a `plan:` line or a phase brief, agent-queue's PHASE_BRIEF_RE) or a `validate` item, the jq form of
-# agent-queue's stack_dependent (src/queue/hold.rs). It is the next step of work already started, and chain-lag times its handoff
+# phase (a `plan:` line or a phase brief, agent-queue's PHASE_BRIEF_RE) or a `validate` item. It is the next step of work already started, and chain-lag times its handoff
 # (chain_handoff_p90_max). Read by agent-queue's ORDER (first in its tier) and fleet-dispatch's SHARE_JQ (the
 # `chain` share door) and fleet-dispatch pass_order, so the order and the gates agree on which items they are (ar-4436).
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
@@ -205,6 +193,43 @@ plan_canon() {
   local canon
   IFS=$'\t' read -r canon _ < <(plan_pointer "$1") || true
   printf '%s\n' "${canon:-$1}"
+}
+
+# _md_path <text> <ERE> -> the shortest start of <text> that ends in ".md" with <ERE> matching right after it; rc 1
+# with none. Shortest, so a directory with a space in it still reads and a later ".md" in the line is never taken.
+_md_path() {
+  local s=$1 i=0 pre
+  while [[ "${s:i}" == *.md* ]]; do
+    pre=${s:i}; pre=${pre%%.md*}; i=$((i + ${#pre} + 3))
+    [[ "${s:i}" =~ ^($2) ]] && { printf '%s\n' "${s:0:i}"; return 0; }
+  done
+  return 1
+}
+
+# task_plan_phases <text> -> "<plan path> TAB <N>[ <M>...]" for the plan phases a task or row brief says it runs, one
+# plan a line: a first line opening "P6 of <plan>" or "Phase 6 of the plan <plan>", or carrying "Plan: <plan> phase P3";
+# else each line opening "Phase 6 of the plan <plan>" or "Phases 6 and 7 of the plan <plan>" (add_plan's brief, and the
+# line add --plan writes on a phase's board row). A follow-up that cites a phase inside a line is not that phase. The
+# one parse of that brief: plan_landed and agent-land's landed_phases read it; fleet's owners.rs task_plan_phase is
+# its Rust twin. A path is as written (a leading ~ unexpanded).
+task_plan_phases() {
+  local first=${1%%$'\n'*} line p n end='[.,;:) ]|$'
+  if [[ "$first" =~ ^(Phase |P)([0-9]+)\ of\ (the\ plan\ )?(.*)$ ]]; then
+    n=${BASH_REMATCH[2]}
+    p=$(_md_path "${BASH_REMATCH[4]}" "$end") && { printf '%s\t%s\n' "$p" "$((10#$n))"; return 0; }
+  fi
+  if [[ "$first" == *"Plan: "* ]]; then
+    line=${first#*Plan: }
+    if p=$(_md_path "$line" ' phase P?[0-9]+') && [[ "${line:${#p}}" =~ ^\ phase\ P?([0-9]+) ]]; then
+      printf '%s\t%s\n' "$p" "$((10#${BASH_REMATCH[1]}))"; return 0
+    fi
+  fi
+  while IFS= read -r line; do
+    [[ "$line" =~ ^Phases?\ ([0-9]+(\ and\ [0-9]+)*)\ of\ the\ plan\ (.*)$ ]] || continue
+    n=${BASH_REMATCH[1]// and / }
+    p=$(_md_path "${BASH_REMATCH[3]}" "$end") && printf '%s\t%s\n' "$p" "$n"
+  done <<<"$1"
+  return 0   # a brief line with no .md path is no phase, never a failed parse (set -e callers)
 }
 
 # plan_session_phases <plan file> -> plan_phase_list of the phases the session on this plan works: the
@@ -817,9 +842,6 @@ plan_row_plan() {
   local re='(^|[[:space:]])Run the open phases of the approved plan (/.+\.md) in order, one PR each'
   [[ "$1" =~ $re ]] && printf '%s\n' "${BASH_REMATCH[2]}"
 }
-
-# brief_epic <brief file> -> the `<code>-<N>` of the brief's `Epic:` head line, or nothing.
-brief_epic() { _epic_line Epic "$1"; }
 
 # _epic_line <key> [<file>]: the one parse of an epic id after `<key>:`, outside code fences, so an
 # example in a fence is no epic. Reads stdin with no file: plan-standard.sh holds the plan as text.

@@ -5,6 +5,7 @@
 //! values, `//`, `group_by`'s stable sort and `max_by`'s last maximum.
 
 mod gates;
+pub mod holds;
 mod ingest;
 mod load;
 mod snapshot;

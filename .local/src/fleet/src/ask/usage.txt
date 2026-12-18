@@ -54,12 +54,8 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       TSV rows for agent-web and the bridge. --pending is what
                                       waits on the human now (a parked ask is left out until
                                       its date), --parked only the parked ones, --open both
-  agent-ask park <id> [--until <date>]
-                                      keep a pending ask off the boards until <date>: it stays
-                                      pending, so its queue hold and answer are unchanged.
-                                      Without --until, the days for the held item's priority
-                                      (park.conf PARK_DAYS)
-  agent-ask unpark <id>               put a parked ask back on the boards now
+  agent-ask unpark <id>               put a parked ask back on the boards now (the human parks one
+                                      with the Park button on agent-web's Waiting page; no verb)
   agent-ask show <id>                 print the ask file
   agent-ask answer [--by who] [--quote words] <id> <answer...>
                                       record the answer; flip to answered; queue its
@@ -138,8 +134,8 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
                                       times running (project, kind, shape, answer, count, ids; TSV);
                                       --propose files each as one agent-propose, which on accept
                                       queues the standing-orders.conf row. assume-due runs it hourly
-  agent-ask batch [--take]            the daily Decisions batch: park, once per ask, what the last batch listed
-                                      and nobody answered, list today's, or with --take answer it with its recommendations
+  agent-ask batch [--take]            the daily Decisions batch: list today's (an ask stays in each day's
+                                      batch until answered), or with --take answer it with its recommendations
                                       (ask/due.rs batch; README, "The daily Decisions batch")
   agent-ask trace <id> [--json]       the ask's Full log: its timeline, the judge's call line
                                       (model, time, cost, prompt sha, raw) and Langfuse link
