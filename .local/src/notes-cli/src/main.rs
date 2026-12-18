@@ -188,11 +188,12 @@ enum Cmd {
     Ptask {
         /// Project name (case-insensitive)
         name: String,
-        /// Act on the project's AGENT sheet (`agent/README.md`) - the working board where
-        /// subtasks and in-flight state live - instead of the queue on its own README. Goes
-        /// before or after the verb (`ptask <name> reopen --agent ...` parses too)
-        #[arg(long, global = true)]
-        agent: bool,
+        /// Whose rows the verb acts on: `agent` the rows agents own (`#owner/agent`; on a
+        /// project still on two sheets, `agent/README.md`), `human` (the default) the human's.
+        /// `add` writes it as the row's `#owner/` tag, `file` files the line to it. Goes before
+        /// or after the verb (`ptask <name> reopen --owner agent ...` parses too)
+        #[arg(long, global = true, value_name = "WHO")]
+        owner: Option<agent_sheet::Lane>,
         /// The query is one whole open task line, byte for byte (the `raw` field of
         /// `notes board --json`), not words from it. For a UI: a row edited since it was
         /// read matches nothing, so nothing is written and the exit is 1. Pass the line
@@ -836,10 +837,6 @@ enum PtaskCmd {
         /// when a live item owns either
         #[arg(long, value_name = "PR")]
         pr: Option<String>,
-        /// Who does the row: writes its `#owner/<human|agent>` tag (README "The task row",
-        /// owner). The sheet it lands on is still the lane's
-        #[arg(long, value_name = "WHO")]
-        owner: Option<agent_sheet::Lane>,
         #[arg(required = true, num_args = 1..)]
         text: Vec<String>,
     },
@@ -849,7 +846,7 @@ enum PtaskCmd {
         /// The release to aim it at (`vX.Y.Z`). Optional with --project
         #[arg(long, value_name = "VERSION", required_unless_present = "project")]
         to: Option<String>,
-        /// Move the row to this project instead (any profile; with --agent, agent sheet to
+        /// Move the row to this project instead (any profile; with --owner agent, agent sheet to
         /// agent sheet). Its old release tag goes unless --to names one
         #[arg(long, value_name = "PROJECT")]
         project: Option<String>,
@@ -900,7 +897,7 @@ enum PtaskCmd {
     },
     /// Move the open row with this id to the other lane of the same project, keeping its id:
     /// `agent` takes it off the human sheet (agent work), `human` puts it there (only the human
-    /// can do it). Not intake, so the pause does not gate it; `--agent` is not needed
+    /// can do it). Not intake, so the pause does not gate it; `--owner` is not needed
     Lane {
         /// The lane it goes to
         to: agent_sheet::Lane,
@@ -913,7 +910,7 @@ enum PtaskCmd {
     },
     /// Set who does the open row with this id as its `#owner/` tag, replacing the one it had, on
     /// whichever sheet holds it: nothing moves between files. The id finds the row on either
-    /// lane, so `--agent` is not needed
+    /// lane, so `--owner` is not needed
     Owner {
         /// The row's id, as `ar-142`
         id: String,
@@ -924,7 +921,7 @@ enum PtaskCmd {
     /// each agent row lands under its parent, the agent inbox joins this one, and the head gets
     /// `Sheet: one`. Prints what it would do; --apply writes the sheet and removes
     /// `agent/README.md` (`agent/versions/` stays). Exit 1 when the agent sheet has lines with
-    /// no place on one sheet. Ignores `--agent`
+    /// no place on one sheet. Ignores `--owner`
     OneSheet {
         /// Write the merged sheet and remove the agent board
         #[arg(long)]
@@ -932,7 +929,7 @@ enum PtaskCmd {
     },
     /// Undo a false close: the closed row with this id back to todo, its done or drop stamp
     /// off the marker. A row already archived moves back onto its sheet. The id finds the row in
-    /// either lane, so `--agent` is not needed
+    /// either lane, so `--owner` is not needed
     Reopen {
         /// What made the close false: `notes log --id <id>` shows it on the `reopened` event (the record keeps a week); the row keeps no trace of it
         #[arg(long, value_name = "WHY")]
@@ -1095,9 +1092,6 @@ enum PtaskCmd {
         /// File it on this project's board instead (any profile)
         #[arg(long, value_name = "PROJECT")]
         project: Option<String>,
-        /// The board lane it goes to: `human` (default) or `agent`
-        #[arg(long, value_name = "LANE", default_value = "human")]
-        lane: String,
         /// Aim the rows at this release (`vX.Y.Z`)
         #[arg(long, value_name = "VERSION")]
         to: Option<String>,
@@ -1113,7 +1107,7 @@ enum PtaskCmd {
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
     },
-    /// With --agent: move the agent board's done rows into `agent/versions/<vX.Y.Z>.md`
+    /// With --owner agent: move the agent board's done rows into `agent/versions/<vX.Y.Z>.md`
     /// (the note their proof is in), under `## Done rows`
     Archive {
         /// Print how many rows would move and leave both files alone
@@ -1431,10 +1425,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn agent_parses_after_the_verb() {
+    fn owner_parses_after_the_verb() {
         let after = [
-            "notes", "ptask", "demo", "reopen", "--agent", "--why", "x", "dm-1",
+            "notes", "ptask", "demo", "reopen", "--owner", "agent", "--why", "x", "dm-1",
         ];
         assert!(Cli::try_parse_from(after).is_ok());
+    }
+
+    #[test]
+    fn the_agent_flag_is_gone() {
+        let old = ["notes", "ptask", "demo", "--agent", "list"];
+        assert!(Cli::try_parse_from(old).is_err());
     }
 }

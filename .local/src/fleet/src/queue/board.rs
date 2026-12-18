@@ -248,7 +248,7 @@ pub fn states(b: &Board) -> HashMap<String, String> {
 
 /// `notes board --json --id` of these rows' keys (the part after the last `:`), each asked once.
 /// None when there is no key or the board cannot be read.
-fn read_ids(notes: &str, profile: &str, ids: &[String]) -> Option<Board> {
+pub fn read_ids(notes: &str, profile: &str, ids: &[String]) -> Option<Board> {
     let mut seen = BTreeSet::new();
     let keys: Vec<String> = ids
         .iter()

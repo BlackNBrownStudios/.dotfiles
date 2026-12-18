@@ -553,7 +553,7 @@ cmd_key() {
   dsend)
     # A dialog's press from submit's snapshot, in the background; then the snapshot goes.
     local snap="$QUESTIONS_STATE.send.$id"
-    read -r mode opt sid seen <"$snap" 2>/dev/null || return 0
+    read -r mode opt sid seen 2>/dev/null <"$snap" || return 0
     # The snapshot goes however the press ends, so a press that died cannot hold the row.
     trap "rm -f $(printf '%q' "$snap")" EXIT; trap 'exit 143' TERM HUP INT
     if [ "$mode" = typing ]; then QUESTIONS_BG=1 dialog_send "$opt" "$sid" "$seen" "$q"

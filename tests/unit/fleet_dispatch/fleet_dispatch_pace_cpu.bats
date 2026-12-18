@@ -160,7 +160,7 @@ export DISPATCH_CPUS_ALLOWED=0-3
   assert_output --partial "load unknown: the chain record (notes log --days 2 --json) could not be read"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_success
-  jq -e '.could_start == 0 and (.held | startswith("load unknown: ")) and .held_kind == "load" and .starting == null and .load_room == null' <<<"$output" >/dev/null ||
+  jq -e '.could_start == 0 and (.held | startswith("load unknown: ")) and .held_kind == "machine" and .starting == null and .load_room == null' <<<"$output" >/dev/null ||
     fail "headroom did not hold on the unread record: $output"
   run dispatch_stats
   assert_success

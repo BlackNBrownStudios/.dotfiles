@@ -1045,9 +1045,13 @@ J
   printf 'id: g\nstatus: pending\nsession: dotfiles\nclaude_session: sid-one\nclaude_session: sid-two\n' > "$ASK_ROOT/demo/g.md"
   run asks_for sid-two
   assert_output g
-  # a store agent-ask cannot read is a failed read, never an empty one
-  run bash -c "$(declare -f pending_asks); agent-ask() { return 1; }; ASK_ROOT=x pending_asks"
+  # a store that cannot be read is a failed read, never an empty one; no store is no asks
+  : > "$HOME/not-a-dir"
+  ASK_ROOT="$HOME/not-a-dir" run pending_asks
   assert_failure
+  assert_output ''
+  ASK_ROOT="$HOME/no-store" run pending_asks
+  assert_success
   assert_output ''
   # A pass's one read of the store is the answer, an empty read included.
   PENDING_ASKS=$'sid-asker\tother' run asks_for sid-asker

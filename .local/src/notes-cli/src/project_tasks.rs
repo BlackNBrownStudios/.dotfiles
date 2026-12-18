@@ -215,7 +215,7 @@ pub(crate) fn current_rows_for_dir(dir: &Path) -> Option<OpenRows> {
 
 /// The directory a verb acts in: the project's own, or its agent board's.
 ///
-/// Every verb resolves through here so `--agent` is one decision made once, rather than a
+/// Every verb resolves through here so `--owner` is one decision made once, rather than a
 /// path choice repeated at eight call sites that can each get it wrong.
 fn lane_dir(p: &Profile, name: &str, lane: Lane) -> Result<PathBuf> {
     Ok(lane.dir(&projects::project_dir(p, name)?))
@@ -415,7 +415,7 @@ impl std::fmt::Display for Pick {
 /// in every release, as `list` prints a row. `list` leaves them out.
 pub fn list_epics(p: &Profile, name: &str, lane: Lane) -> Result<i32> {
     if matches!(lane, Lane::Agent) {
-        bail!("epics live on the human sheet only: drop --agent");
+        bail!("epics live on the human sheet only: drop --owner agent");
     }
     let dir = lane_dir(p, name, Lane::Human)?;
     let Some(path) = task_sheet(&dir) else {

@@ -86,13 +86,14 @@ def typed_prefixes():
     return tuple((r[0], r[1].strip()) for r in rows if len(r) == 2)
 
 
-def fleet_typed(text, kinds=("task", "resume")):
+def fleet_typed(text, kinds=("task", "resume"), indented=True):
     """True when a line of text, leading whitespace aside, starts with a table text of one of kinds
     followed by whitespace or the end of the line: agent-panel's fleet_typed, held to the same
-    tests/fixtures/typed-prompts.tsv."""
+    tests/fixtures/typed-prompts.tsv. indented=False takes only a line at column 0."""
     entries = [e for k, e in typed_prefixes() if k in kinds]
     for line in text.split("\n"):
-        line = line.lstrip()
+        if indented:
+            line = line.lstrip()
         for e in entries:
             if line.startswith(e) and (len(line) == len(e) or line[len(e)].isspace()):
                 return True
@@ -130,8 +131,10 @@ def session_kind(path, entrypoint, prompt):
     if entrypoint == "sdk-cli" or (m and m.group(1) in RUNNER_COMMANDS):
         return "runner"
     # A session the fleet opened on a typed task is dispatched: /one-shot, or a brief with a task line
-    # of typed-prefixes.conf (fleet-dispatch's rescue, resume and verify briefs, a canary's eval).
-    if (m and m.group(1) == "one-shot") or fleet_typed(prompt or "", ("task",)):
+    # of typed-prefixes.conf (fleet-dispatch's rescue, resume and verify briefs, a canary's eval). The
+    # line must start at column 0: a brief writes it there, while a terminal dump or plan the human
+    # pastes wraps such a line indented.
+    if (m and m.group(1) == "one-shot") or fleet_typed(prompt or "", ("task",), indented=False):
         return "dispatched"
     return "hand"
 

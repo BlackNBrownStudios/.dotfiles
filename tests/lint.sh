@@ -349,6 +349,41 @@ else
   skipped+=("mktemp-owner")
 fi
 
+# RULE 11: fleet-dispatch's lib reads its store as $DIR, never $FLEET_DISPATCH_DIR. That name is only the entry's
+# override (`DIR="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}"`), unset on the timer, so under set -u a lib read of it
+# kills the pass; the test harness exports it (tests/unit/fleet_dispatch/common.bash), so no unit test sees it
+# (#6109: every reap died at after-rows until the fix).
+if fd_hits=$(git grep -n 'FLEET_DISPATCH_DIR' -- .local/src/fleet-dispatch/lib); then
+  echo "house-rules: FAILED - fleet-dispatch's lib reads \$FLEET_DISPATCH_DIR, unset on the timer:" >&2
+  printf '%s\n' "$fd_hits" | sed 's/^/  /' >&2
+  echo "  Read \$DIR, which the entry resolves from it. See tests/lint.sh rule 11." >&2
+  rc=1
+else
+  echo "house-rules: fleet-dispatch's lib reads its store as \$DIR"
+fi
+ran+=("dispatch-dir")
+
+# RULE 12: stderr goes to /dev/null before an input file opens, never after. Bash applies redirects left to right, so in
+# `read -r x <"$f" 2>/dev/null` the open of a missing $f fails and logs while stderr still points at the log; write
+# `read -r x 2>/dev/null <"$f"` (fleet-dispatch logged "canary-idle: No such file" each pass, #6119, ar-10234). A
+# </dev/null source always opens, so it passes. The planted lines are the controls: one it must catch, four it must pass.
+rd_re='^[[:space:]]*[^#[:space:]].*[^<]<[[:space:]]*("|\$|~|/([^d]|d[^e]|de[^v]|dev[^/]|dev/[^n]))[^|;&'"'"')]*[[:space:]][2&]>[[:space:]]*/dev/null'
+if ! grep -qE "$rd_re" <<<'  read -r a b < "$f" 2>/dev/null || :'; then
+  echo "house-rules: FAILED - the redirect-order match missed its planted line (tests/lint.sh rule 12 is broken)" >&2
+  rc=1
+elif grep -E "$rd_re" <<<$'  read -r a 2>/dev/null <"$f"\n  x </dev/null 2>/dev/null\n  cat <<<"$x" 2>/dev/null\n  jq \'. < $n\' "$f" 2>/dev/null'; then
+  echo "house-rules: FAILED - the redirect-order match took a planted good line (tests/lint.sh rule 12 is broken)" >&2
+  rc=1
+elif rd_hits=$(git grep -nE "$rd_re" -- . ':!tests/vendor' ':!*.md' ':!tests/lint.sh'); then
+  echo "house-rules: FAILED - stderr is silenced after an input file opens, so a missing file still logs:" >&2
+  printf '%s\n' "$rd_hits" | sed 's/^/  /' >&2
+  echo "  Put 2>/dev/null before the file: read -r x 2>/dev/null <\"\$f\". See tests/lint.sh rule 12." >&2
+  rc=1
+else
+  echo "house-rules: every input file opens after stderr is silenced"
+fi
+ran+=("redirect-order")
+
 if [ "${#FILES[@]}" -eq 0 ]; then
   echo "shellcheck: no shell file to check (--only or --changed named none)"
 elif command -v "$SHELLCHECK" >/dev/null 2>&1; then

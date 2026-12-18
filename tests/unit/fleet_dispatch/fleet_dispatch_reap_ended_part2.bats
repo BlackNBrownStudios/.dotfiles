@@ -55,7 +55,7 @@ load 'fleet_dispatch_reap_ended'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial] | join(" ")')" 'review yes'
   run cmd_reap
   refute_output --partial 'agent row for queue item fix-crash'
-  assert_not_called 'ptask game --agent add chore(land)'
+  assert_not_called 'ptask game --owner agent add chore(land)'
   assert_equal "$(grep -c 'validate-fix-crash-11111111 lands its final landing' "$FLEET_DISPATCH_JOURNAL")" 1
   # NEGATIVE CONTROL: with no live validate item, an ended run goes back for its final landing as before.
   agent-queue cancel validate-fix-crash-11111111 --why test >/dev/null
@@ -113,19 +113,19 @@ load 'fleet_dispatch_reap_ended'
 
 # ar-6520: its partial (#3915) waited on ask KchbZD, and reap requeued it into a session with nothing to do;
 # that run's end would have parked it in review with a stuck row.
-@test "reap: a partial whose final landing waits on a pending ask waits on it, and the answer requeues it with the partial kept" {
+@test "reap: a partial whose final landing waits on a pending ask waits queued on it, and the answer releases it with the partial kept" {
   pr_item MERGED
   agent-queue set fix-crash "merged=$OID" partial=yes >/dev/null
   id=$(agent-ask post --project game --task fix-crash --options 'a=exempt it|b=keep the cap' 'exempt the gaps?')
   run cmd_reap
   assert_success
   refute_output --partial 'requeued queue item fix-crash'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial] | join(" ")')" 'waiting yes'
-  # Parked, it is settled: no second note, no stuck row.
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial, .tags] | join(" ")')" "queued yes ask:$id=a+b"
+  # Held, it is settled: no second note, no stuck row.
   run cmd_reap
   refute_output --partial 'agent row for queue item fix-crash'
-  assert_not_called 'ptask game --agent add chore(land)'
-  assert_equal "$(grep -c "its final landing waits on ask $id" "$FLEET_DISPATCH_JOURNAL")" 1
+  assert_not_called 'ptask game --owner agent add chore(land)'
+  assert_equal "$(grep -c "queued on ask $id: its final landing waits on it" "$FLEET_DISPATCH_JOURNAL")" 1
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" a && agent-ask deliver --all ) >/dev/null 2>&1
   it=$(agent-queue show fix-crash --json)
   assert_equal "$(jq -r '[.state, .partial, .merged, .tags] | join(" ")' <<<"$it")" "queued yes $OID ask:$id=a+b"
@@ -148,7 +148,7 @@ load 'fleet_dispatch_reap_ended'
   agent-queue move fix-crash running >/dev/null
   agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
   run cmd_reap
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" waiting
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
   # NEGATIVE CONTROL: the requeue is still in the note, behind the ask's; a whole-note match read it as this run's.
   [[ "$(agent-queue show fix-crash --json | jq -r .note)" == *"was: "*"ended: its final landing"* ]] || fail 'the requeue left the note'
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" a && agent-ask deliver --all ) >/dev/null 2>&1
@@ -157,5 +157,5 @@ load 'fleet_dispatch_reap_ended'
   run cmd_reap
   assert_output --partial 'requeued queue item fix-crash (game-agent-1 ended: its final landing'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
-  assert_not_called 'ptask game --agent add chore(land)'
+  assert_not_called 'ptask game --owner agent add chore(land)'
 }

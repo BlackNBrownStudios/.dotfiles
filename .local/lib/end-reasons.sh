@@ -37,7 +37,8 @@ unrated_json() { local s; printf -v s '"%s",' $UNRATED_ENDS; printf '[%s]' "${s%
 # its base, a green one to a lander (land), a branch left with no PR to a takeover, a lost host's run, and an
 # item merged as a partial back for its final landing (settle_partial's first requeue: partial);
 # trainee-reject sends a rejected diff back (reject), or a run that left no diff but said why back with that
-# word (already-fixed: the code does the task already; blocked: it needs the human or access the run lacks;
+# word (already-fixed: the code does the task already; blocked: it needs the human or access the run lacks, the
+# cause too of a run held queued on its ask, fleet-dispatch queue_on_ask;
 # a no-diff run that says nothing is a failure, cause reject). UNRATED_CAUSES file the run unrated: a cancel,
 # an already-fixed or blocked no-diff run (no model's miss), a lost
 # host (the run went with the machine, as a cut does), and a land handoff: the lander merges the same green

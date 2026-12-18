@@ -238,7 +238,7 @@ load 'common'
   assert_output 1
   run grep -c 'fix(unit): agentctl@gc' "$BOARD"
   assert_output 0
-  run grep -c -- '--agent add fix(runner): gc is .*--detail fix(unit): agentctl@gc.service failed: exit-code' "$NLOG"
+  run grep -c -- '--owner agent add fix(runner): gc is .*--detail fix(unit): agentctl@gc.service failed: exit-code' "$NLOG"
   assert_output 1
   # a second pass finds the group on the runner's row and adds no row
   run "$SUBJECT_TRIAGE" triage
@@ -270,7 +270,7 @@ load 'common'
   # the runner files onto the group's row: no row of its own
   run grep -c 'fix(runner): gc is' "$BOARD"
   assert_output 0
-  run grep -Ec -- '--agent (add|done|drop) ' "$NLOG"
+  run grep -Ec -- '--owner agent (add|done|drop) ' "$NLOG"
   assert_output 0
   # NEGATIVE CONTROL: members that cannot be read keep the row too; unknown is not cleared
   echo 'not json' > "$BOARD.feed"
@@ -457,7 +457,7 @@ EOF
   assert_success
   run grep -c 'tripped since\|went red' "$BOARD"
   assert_output 0
-  run grep -c -- '--agent done .* --proof run:fleet-bench-triage-' "$NLOG"
+  run grep -c -- '--owner agent done .* --proof run:fleet-bench-triage-' "$NLOG"
   assert_output 2
   run outcome
   assert_output WORKED
@@ -543,7 +543,7 @@ EOF
   board_row ' ' 'check(watch): re-run the runner-score probe now the judge is typed'
   run "$SUBJECT_TRIAGE" triage
   assert_success
-  run grep -c -- '--agent done' "$NLOG"
+  run grep -c -- '--owner agent done' "$NLOG"
   assert_output 0
   run grep -c 'check(watch)' "$BOARD"
   assert_output 3
@@ -564,17 +564,17 @@ EOF
   assert_output --partial '1 reopened'
   run grep -c -- '^ptask agent-runtime reopen ar-77 --why fleet-bench: check(watch): spend tripped since red again$' "$NLOG"
   assert_output 1
-  run grep -c -- '--agent edit ar-77 --text check(watch): spend tripped since ' "$NLOG"
+  run grep -c -- '--owner agent edit ar-77 --text check(watch): spend tripped since ' "$NLOG"
   assert_output 1
   # the reopen's own stamp is the trip's history: no detail line of its own (ar-9808)
   run grep -c -- 'red again after it closed' "$NLOG"
   assert_output 0
-  run grep -c -- '--agent add check(watch): spend' "$NLOG"
+  run grep -c -- '--owner agent add check(watch): spend' "$NLOG"
   assert_output 0
   # negative control: a row closed on another board or in another profile is not this cause's row
   run grep -c -- 'reopen' "$NLOG"
   assert_output 1
-  run grep -Ec -- '--agent add check\(watch\): (drift|load) tripped since' "$NLOG"
+  run grep -Ec -- '--owner agent add check\(watch\): (drift|load) tripped since' "$NLOG"
   assert_output 2
 }
 
@@ -587,7 +587,7 @@ EOF
   assert_output --partial '1 reopened'
   run grep -c -- '^ptask agent-runtime reopen ar-77 ' "$NLOG"
   assert_output 1
-  run grep -c -- '--agent add check(watch): spend' "$NLOG"
+  run grep -c -- '--owner agent add check(watch): spend' "$NLOG"
   assert_output 0
 }
 
@@ -599,7 +599,7 @@ EOF
   run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial 'could not reopen ar-77 for check(watch): spend tripped since: filing a new row'
-  run grep -c -- '--agent add check(watch): spend tripped since' "$NLOG"
+  run grep -c -- '--owner agent add check(watch): spend tripped since' "$NLOG"
   assert_output 1
 }
 
@@ -611,19 +611,19 @@ EOF
     'check(telemetry): spend budget burned early' 'check(telemetry): spend budget burned early' > "$BOARD"
   run "$SUBJECT_TRIAGE" triage
   assert_success
-  run grep -Ec -- '--agent (add|edit)' "$NLOG"
+  run grep -Ec -- '--owner agent (add|edit)' "$NLOG"
   assert_output 0
   watch spend OK -90000 urgent
   run "$SUBJECT_TRIAGE" triage
   assert_success
-  run grep -c -- '--agent done ar-61 --proof run:fleet-bench-triage-' "$NLOG"
+  run grep -c -- '--owner agent done ar-61 --proof run:fleet-bench-triage-' "$NLOG"
   assert_output 1
   # NEGATIVE CONTROL: the same title with no cause (a hand row) is no key's row: the red files its own
   : > "$NLOG"; watch spend TRIP -25200 urgent
   hand_row ' ' 'check(watch): spend tripped since 2026-11-01, expected: spend is healthy.'
   run "$SUBJECT_TRIAGE" triage
   assert_success
-  run grep -c -- '--agent add check(watch): spend tripped since .* --origin fleet-bench --cause check.watch:spend+tripped+since ' "$NLOG"
+  run grep -c -- '--owner agent add check(watch): spend tripped since .* --origin fleet-bench --cause check.watch:spend+tripped+since ' "$NLOG"
   assert_output 1
 }
 
@@ -641,12 +641,12 @@ EOF
   assert_output 0
   run "$SUBJECT_TRIAGE" triage
   assert_success
-  run grep -c -- '--agent edit ar-62 --cause check.watch:drift+tripped+since --origin fleet-bench$' "$NLOG"
+  run grep -c -- '--owner agent edit ar-62 --cause check.watch:drift+tripped+since --origin fleet-bench$' "$NLOG"
   assert_output 1
-  run grep -c -- '--agent done ar-62 --proof run:fleet-bench-triage-' "$NLOG"
+  run grep -c -- '--owner agent done ar-62 --proof run:fleet-bench-triage-' "$NLOG"
   assert_output 1
   # NEGATIVE CONTROL: a row with no id cannot be stamped, so it is neither stamped nor retired
-  run grep -Ec -- '--agent (edit|done) .*load' "$NLOG"
+  run grep -Ec -- '--owner agent (edit|done) .*load' "$NLOG"
   assert_output 0
 }
 
@@ -660,7 +660,7 @@ EOF
   refute_line --partial 'cause:fix.runner:gc+is+'
   run "$SUBJECT_TRIAGE" triage
   assert_success
-  run grep -c -- '--agent edit ar-62 --cause fix.runner:gc+is --origin fleet-bench$' "$NLOG"
+  run grep -c -- '--owner agent edit ar-62 --cause fix.runner:gc+is --origin fleet-bench$' "$NLOG"
   assert_output 1
 }
 
@@ -829,7 +829,7 @@ key_of() {
   export TRIAGE_ITEMS_CMD=false
   : > "$NLOG"
   run "$SUBJECT_TRIAGE" triage
-  run grep -c -- '--agent done' "$NLOG"
+  run grep -c -- '--owner agent done' "$NLOG"
   assert_output 0
   run grep -c 'check(watch): drift' "$BOARD"
   assert_output 1
@@ -851,7 +851,7 @@ key_of() {
   watch drift ERROR -90000 normal
   board_row ' ' 'check(watch): drift tripped since 2026-11-01, expected: drift is healthy.'
   run "$SUBJECT_TRIAGE" triage
-  run grep -c -- '--agent done' "$NLOG"
+  run grep -c -- '--owner agent done' "$NLOG"
   assert_output 0
 }
 

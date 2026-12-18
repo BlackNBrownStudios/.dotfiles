@@ -326,7 +326,7 @@ fn an_agent_board_over_budget_counts_only_done_rows_past_the_window() {
         .expect("budget finding");
     assert!(
         line.contains(&format!(
-            "{n} done rows past the Done window: notes ptask demo --agent sweep"
+            "{n} rows past the Done window: notes ptask demo --owner agent sweep"
         )),
         "{line}"
     );

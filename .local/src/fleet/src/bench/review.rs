@@ -6,7 +6,7 @@
 //! `keep_newest` keeps each line as written where `jq -c` re-wrote it: the same bytes for a line
 //! `jq -c` or this crate wrote, the only kind pr-ci.jsonl holds.
 
-use super::vals::{each, n};
+use super::vals::{each, n, str_or_empty};
 use crate::clock;
 use crate::json::{self, Value};
 use crate::queue::admit::land_step_refs;
@@ -598,7 +598,7 @@ fn item_refs(i: &Value) -> Vec<String> {
     };
     let mut refs: Vec<String> = fields
         .iter()
-        .flat_map(|f| str_at(i, f).split([' ', ',']))
+        .flat_map(|f| str_or_empty(i, f).split([' ', ',']))
         .filter(|r| !r.is_empty())
         .map(str::to_owned)
         .collect();
@@ -637,8 +637,8 @@ fn owners(
         ]);
         // the human merges it: stamped pr_owner human, or a legal-pr or auth-pr item whatever its pr_owner, as
         // fleet-dispatch's human_merges_pr (adopt.sh) reads it, so no watch asks an agent to land it
-        if str_at(i, "pr_owner") == "human"
-            || str_at(i, "tags")
+        if str_or_empty(i, "pr_owner") == "human"
+            || str_or_empty(i, "tags")
                 .split_whitespace()
                 .any(|t| t == "legal-pr" || t == "auth-pr")
         {
@@ -657,19 +657,14 @@ fn owners(
     Ok(own)
 }
 
-/// An item's field when it is a string, else "" (null, absent).
-fn str_at<'a>(i: &'a Value, k: &str) -> &'a str {
-    i.at(k).as_str().unwrap_or("")
-}
-
 /// An item's headline as fleet-dispatch item_headline reads it: its title, else the first
 /// non-blank line of its task (`agent-queue add "<task>"` stores no title).
 fn headline(i: &Value) -> String {
-    let title = str_at(i, "title");
+    let title = str_or_empty(i, "title");
     if !title.trim().is_empty() {
         return title.to_owned();
     }
-    str_at(i, "task")
+    str_or_empty(i, "task")
         .lines()
         .find(|l| !l.trim().is_empty())
         .unwrap_or("")
@@ -686,13 +681,13 @@ fn stacked_on(i: &Value, items: &[Value], forgejo: &[String], open: &[String]) -
     if i.at("state").as_str() != Some("review") {
         return None;
     }
-    str_at(i, "after").split_whitespace().find_map(|a| {
+    str_or_empty(i, "after").split_whitespace().find_map(|a| {
         let b = items.iter().find(|x| x.at("slug").as_str() == Some(a))?;
         let live = match b.at("state").as_str()? {
             "queued" | "running" | "waiting" => true,
             "review" => ["pr", "open_pr"]
                 .iter()
-                .flat_map(|f| str_at(b, f).split([' ', ',']))
+                .flat_map(|f| str_or_empty(b, f).split([' ', ',']))
                 .filter(|r| !r.is_empty())
                 .any(|r| open.contains(&canon_ref(r, forgejo).to_ascii_lowercase())),
             _ => false,
@@ -765,7 +760,25 @@ fn class_pr(
     Ok(p)
 }
 
-/// prs_json: `{as_of, bounds, prs, branches}`, each open PR classed and each pushed branch idle
+/// A GitHub PR nobody works, idle past blocked_h and classed none, whose mergeable reads UNKNOWN: GitHub
+/// reads that for minutes after a push to the base while it recomputes, so it may conflict (blocked) or
+/// not. `--check blocked` reads it unreadable, never clear: on 2026-12-17 a platform main push read two
+/// conflicting PRs clear and that one green lifted pr-blocked's quarantine. A Forgejo PR's ref keeps its
+/// host and always reads UNKNOWN, so it is left out.
+fn unread_conflict(p: &Value, b: &Value) -> bool {
+    let state = p.at("owner").at("state").as_str().unwrap_or("");
+    let worked = matches!(state, "running" | "queued") || p.at("owner").at("stacked").truthy();
+    p.at("class").as_str() == Some("none")
+        && !worked
+        && json::cmp(p.at("idle_h"), b.at("blocked_h")) != Ordering::Less
+        && p.at("mergeable").as_str() == Some("UNKNOWN")
+        && p.at("ref")
+            .as_str()
+            .and_then(|r| r.split_once('#'))
+            .is_some_and(|(repo, _)| repo.matches('/').count() == 1)
+}
+
+/// prs_json: `{as_of, bounds, prs, branches, unread}`, each open PR classed and each pushed branch idle
 /// past `pr_idle_h_max` (the KPI limits, else 24h, 4h and 30 days).
 pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
     let b = Value::obj(vec![
@@ -792,11 +805,17 @@ pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
             branches.push(x);
         }
     }
+    let unread = prs
+        .iter()
+        .filter(|p| unread_conflict(p, &b))
+        .map(|p| p.at("ref").clone())
+        .collect();
     Ok(Value::obj(vec![
         ("as_of", n(t as f64)),
         ("bounds", b),
         ("prs", Value::Arr(prs)),
         ("branches", Value::Arr(branches)),
+        ("unread", Value::Arr(unread)),
     ]))
 }
 
@@ -1135,6 +1154,44 @@ mod tests {
     }
 
     #[test]
+    fn a_github_pr_nobody_works_whose_mergeable_reads_unknown_is_unread_not_clear() {
+        let unread = |r: &str, items: &str, at: i64| {
+            let pr = format!(
+                r#"{{"ref":"{r}","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"UNKNOWN","checks":"SUCCESS"}}"#
+            );
+            let r = PrsIn {
+                prs: vals(&pr),
+                items: vals(items),
+                branches: Vec::new(),
+                lim: one("{}"),
+                off: Vec::new(),
+                forgejo: Vec::new(),
+            };
+            let out = prs(at, &r).unwrap();
+            assert_eq!(
+                out.at("prs").items()[0].at("class"),
+                &Value::Str("none".into())
+            );
+            !out.at("unread").items().is_empty()
+        };
+        let review = r#"{"slug":"i","state":"review","pr":"o/a#1"}"#;
+        // idle 5h, its review item's session gone: blocked if it conflicts, so unknown is unread
+        assert!(unread("o/a#1", review, 1_796_688_000));
+        // NEGATIVE CONTROLS: under blocked_h, a queued fix, and a Forgejo PR (always UNKNOWN) are not
+        assert!(!unread("o/a#1", review, 1_796_688_000 - 7_200));
+        assert!(!unread(
+            "o/a#1",
+            r#"{"slug":"i","state":"queued","pr":"o/a#1"}"#,
+            1_796_688_000
+        ));
+        assert!(!unread(
+            "git.example/o/a#1",
+            r#"{"slug":"i","state":"review","pr":"git.example/o/a#1"}"#,
+            1_796_688_000
+        ));
+    }
+
+    #[test]
     fn prs_class_each_open_pr_and_keep_the_idle_branches() {
         let r = PrsIn {
             prs: vals(PRS),
@@ -1146,7 +1203,7 @@ mod tests {
         };
         assert_eq!(
             prs(1_796_688_000, &r).unwrap().to_json(),
-            r#"{"as_of":1796688000,"bounds":{"idle_h":24,"blocked_h":4,"window_d":30},"prs":[{"ref":"o/off#1","branch":"x","draft":false,"created":"2026-12-07T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":null,"mergeable":"MERGEABLE","checks":"PENDING","idle_h":24,"owner":null,"class":"off"},{"ref":"o/a#2","branch":"x","draft":true,"created":"2026-12-07T00:00:00Z","updated":"2026-12-07T00:00:00.123Z","commit":"2026-12-07T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":24,"owner":null,"class":"aged"},{"ref":"o/a#3","branch":"x","draft":false,"created":"2026-10-01T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":24,"owner":{"slug":"i2","state":"queued"},"class":"none"},{"ref":"o/a#4","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-06T23:00:00.5Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":25,"owner":{"slug":"i2","state":"queued"},"class":"none"},{"ref":"o/a#5","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"CONFLICTING","checks":"SUCCESS","idle_h":5,"owner":{"slug":"i3","state":"running"},"class":"blocked"},{"ref":"o/a#6","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"CONFLICTING","checks":"FAILURE","idle_h":5,"owner":{"slug":"i5","state":"queued"},"class":"none"},{"ref":"o/a#7","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T23:00:00Z","mergeable":"MERGEABLE","checks":"PENDING","idle_h":1,"owner":{"slug":"i5","state":"queued"},"class":"none"},{"ref":"o/a#8","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":48,"owner":null,"class":"stranded"},{"ref":"o/a#9","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"FAILURE","idle_h":5,"owner":{"slug":"i8","state":"review"},"class":"blocked"},{"ref":"o/a#10","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"EXPECTED","idle_h":5,"owner":{"slug":"i9","state":"running"},"class":"blocked"}],"branches":[{"repo":"o/a","branch":"old","sha":"s","commit":"2026-12-06T00:00:00Z","kind":"pushed","idle_h":48}]}"#
+            r#"{"as_of":1796688000,"bounds":{"idle_h":24,"blocked_h":4,"window_d":30},"prs":[{"ref":"o/off#1","branch":"x","draft":false,"created":"2026-12-07T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":null,"mergeable":"MERGEABLE","checks":"PENDING","idle_h":24,"owner":null,"class":"off"},{"ref":"o/a#2","branch":"x","draft":true,"created":"2026-12-07T00:00:00Z","updated":"2026-12-07T00:00:00.123Z","commit":"2026-12-07T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":24,"owner":null,"class":"aged"},{"ref":"o/a#3","branch":"x","draft":false,"created":"2026-10-01T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":24,"owner":{"slug":"i2","state":"queued"},"class":"none"},{"ref":"o/a#4","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-06T23:00:00.5Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":25,"owner":{"slug":"i2","state":"queued"},"class":"none"},{"ref":"o/a#5","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"CONFLICTING","checks":"SUCCESS","idle_h":5,"owner":{"slug":"i3","state":"running"},"class":"blocked"},{"ref":"o/a#6","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"CONFLICTING","checks":"FAILURE","idle_h":5,"owner":{"slug":"i5","state":"queued"},"class":"none"},{"ref":"o/a#7","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T23:00:00Z","mergeable":"MERGEABLE","checks":"PENDING","idle_h":1,"owner":{"slug":"i5","state":"queued"},"class":"none"},{"ref":"o/a#8","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","idle_h":48,"owner":null,"class":"stranded"},{"ref":"o/a#9","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"FAILURE","idle_h":5,"owner":{"slug":"i8","state":"review"},"class":"blocked"},{"ref":"o/a#10","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"EXPECTED","idle_h":5,"owner":{"slug":"i9","state":"running"},"class":"blocked"}],"branches":[{"repo":"o/a","branch":"old","sha":"s","commit":"2026-12-06T00:00:00Z","kind":"pushed","idle_h":48}],"unread":[]}"#
         );
         assert_eq!(pr_repos(&r.prs).unwrap(), ["a", "off"]);
         assert_eq!(pr_repos(&vals(r##"{"ref":"#1"}"##)).unwrap(), ["null"]);

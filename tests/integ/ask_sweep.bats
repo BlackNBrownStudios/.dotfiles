@@ -27,7 +27,7 @@ setup() {
   # The board: add files a row, refused as an open twin (exit 3) when that text is open already;
   # list prints the open rows.
   stub notes 'printf "notes %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; rows="$NOTES_FIXTURE/rows.$2"
-    case "$4" in add) grep -qxF -- "${@: -1}" "$rows" 2>/dev/null && exit 3; echo "${@: -1}" >> "$rows" ;; list) cat "$rows" 2>/dev/null ;; esac; exit 0'
+    case "$5" in add) grep -qxF -- "${@: -1}" "$rows" 2>/dev/null && exit 3; echo "${@: -1}" >> "$rows" ;; list) cat "$rows" 2>/dev/null ;; esac; exit 0'
   # agent-queue is only logged: ask-sweep files no plan (ar-5605).
   stub agent-queue 'printf "agent-queue %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; exit 5'
 }
@@ -127,7 +127,7 @@ answer() { { echo ASK-SWEEP-START; printf '%s\n' "$@"; echo ASK-SWEEP-END; } > "
   answer '{"quote":"buy it","row":"buy the clip pack","tier":2,"size":"S","done_is_stated":true,"human_only":true}'
   run "$SWEEP" run
   assert_called 'ptask board add --want ask --why upkeep buy the clip pack'
-  assert_not_called 'ptask board --agent add buy'
+  assert_not_called 'ptask board --owner agent add buy'
 }
 
 @test "the same quote is not filed twice, whatever the model says on the next run" {
@@ -217,7 +217,7 @@ answer() { { echo ASK-SWEEP-START; printf '%s\n' "$@"; echo ASK-SWEEP-END; } > "
   message 'client words' work
   message 'loose words' loose
   printf 'p\t1\tk\t- [ ] a two row\n' > "$NOTES_FIXTURE/ptask.two.list"
-  stub notes 'printf "notes %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ "$1 $2" = "ptask two" ] && [ "$3" = --agent ] && cat "$NOTES_FIXTURE/ptask.two.list"; exit 0'
+  stub notes 'printf "notes %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ "$1 $2" = "ptask two" ] && [ "$3 $4" = "--owner agent" ] && cat "$NOTES_FIXTURE/ptask.two.list"; exit 0'
   answer
   run "$SWEEP" run
   assert_success
@@ -281,7 +281,7 @@ answer() { { echo ASK-SWEEP-START; printf '%s\n' "$@"; echo ASK-SWEEP-END; } > "
   # 2026-11-12: agent-runtime's 780 open rows made one argument too long (E2BIG, exit 126).
   message 'two words' two
   for i in $(seq 1 3000); do printf 'p\t%s\tk\t- [ ] row %s %s\n' "$i" "$i" "$(printf 'x%.0s' $(seq 1 90))"; done > "$NOTES_FIXTURE/ptask.two.list"
-  stub notes 'printf "notes %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ "$1 $2" = "ptask two" ] && [ "$3" = --agent ] && cat "$NOTES_FIXTURE/ptask.two.list"; exit 0'
+  stub notes 'printf "notes %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ "$1 $2" = "ptask two" ] && [ "$3 $4" = "--owner agent" ] && cat "$NOTES_FIXTURE/ptask.two.list"; exit 0'
   answer
   run "$SWEEP" run
   assert_success

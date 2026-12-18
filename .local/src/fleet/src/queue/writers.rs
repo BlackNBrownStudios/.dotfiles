@@ -371,7 +371,7 @@ pub fn dispatch_held(w: &World, slugs: &str) -> Option<String> {
         .then(|| format!("agent-queue: dispatch is held ({why}), so {slugs} stays queued for the next dispatch pass"))
 }
 
-/// `notes [--profile P] ptask <project> [--agent] tag <args>... <id>`, its output dropped.
+/// `notes [--profile P] ptask <project> [--owner agent] tag <args>... <id>`, its output dropped.
 fn ptask_tag(prof: &str, project: &str, agent: bool, args: &[String], id: &str) -> bool {
     let mut c = Command::new(NOTES);
     if !prof.is_empty() {
@@ -379,7 +379,7 @@ fn ptask_tag(prof: &str, project: &str, agent: bool, args: &[String], id: &str) 
     }
     c.args(["ptask", project]);
     if agent {
-        c.arg("--agent");
+        c.args(["--owner", "agent"]);
     }
     c.arg("tag").args(args).arg(id);
     crate::status(
@@ -406,7 +406,7 @@ pub fn gate_row(row: &str, prof: &str, lane: &str, tags: &[String]) -> (String, 
         } else {
             format!("--profile {prof} ")
         },
-        if agent { "--agent" } else { "" },
+        if agent { "--owner agent" } else { "" },
         adds.join(" ")
     );
     let ok = on_path(NOTES) && ptask_tag(prof, project, agent, &adds, id);
@@ -463,7 +463,7 @@ pub fn outbox_filed(
                 r.project,
                 if r.profile.is_empty() { String::new() } else { format!("--profile {} ", r.profile) },
                 r.project,
-                if agent { "--agent" } else { "" },
+                if agent { "--owner agent" } else { "" },
                 if last { format!("--remove outbox/{slug} ") } else { String::new() },
             ));
         }
@@ -724,7 +724,7 @@ mod tests {
         );
         assert_eq!(
             h,
-            "notes ptask ar --agent tag --add after/x --add at/0900 ar-3"
+            "notes ptask ar --owner agent tag --add after/x --add at/0900 ar-3"
         );
         let (h, _) = gate_row("ar:ar-3", "work", "human", &["a/b".into()]);
         assert_eq!(h, "notes --profile work ptask ar  tag --add a/b ar-3");

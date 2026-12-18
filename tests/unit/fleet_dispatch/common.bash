@@ -246,7 +246,7 @@ stub_notes() {
 F="$NOTES_FIXTURE"; printf 'notes %s\n' "$*" >> "$F/calls.log"
 args=(); lane=human; exact=0
 while [ $# -gt 0 ]; do
-  case "$1" in --profile) shift 2 ;; --agent) lane=agent; shift ;; --exact) exact=1; shift ;; --) shift ;; *) args+=("$1"); shift ;; esac
+  case "$1" in --profile) shift 2 ;; --owner) lane=$2; shift 2 ;; --exact) exact=1; shift ;; --) shift ;; *) args+=("$1"); shift ;; esac
 done
 case "${args[0]}" in
   log|ingest) exec "${0%/*}/notes-log" "${args[@]}" ;;   # stub_notes_log
@@ -413,7 +413,7 @@ EOF
   chmod +x "$SANDBOX/bin/notes-log"
 }
 
-# stub_notes_retire -- the notes stub's `ptask <p> [--agent] retire` ($SANDBOX/bin/notes-retire <rows file> <args after retire>):
+# stub_notes_retire -- the notes stub's `ptask <p> [--owner agent] retire` ($SANDBOX/bin/notes-retire <rows file> <args after retire>):
 # `--origin <o> [--within <prefix>] --keep <cause>... [--dry-run]` ticks each open [ ] row of that origin whose cause is under
 # the prefix and not kept (dry run: prints `would retire <id> (cause <c>)` and changes nothing), as notes does.
 stub_notes_retire() {
@@ -1214,7 +1214,7 @@ EOF
   printf '%s\n' "${5-claude codex opencode srt}" > "$NOTES_FIXTURE/ssh.kit"
   { tr ' ' '\n' <<<"$1"; echo mem; printf '%s\n' "${WORKER_MEM-mem 67108864 62914560 - - - 0}"; echo kit; cat "$NOTES_FIXTURE/ssh.kit"; echo missing; } > "$NOTES_FIXTURE/ssh.probe"
   stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"
-[ ! -e "$NOTES_FIXTURE/ssh.rc" ] || exit "$(cat "$NOTES_FIXTURE/ssh.rc")"
+[ ! -e "$NOTES_FIXTURE/ssh.rc" ] || { [ -e "$NOTES_FIXTURE/ssh.up" ] && [[ " $* " == *" $(cat "$NOTES_FIXTURE/ssh.up") "* ]]; } || exit "$(cat "$NOTES_FIXTURE/ssh.rc")"
 eval "set -- ${*: -1}"
 [ "$1 ${2%%=*}" != "env FLEET_PROBE_REPOS" ] || shift 2   # the probe runs as `env FLEET_PROBE_REPOS=<dirs> sh -c ...`
 case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE/ssh.missing" 2>/dev/null || :

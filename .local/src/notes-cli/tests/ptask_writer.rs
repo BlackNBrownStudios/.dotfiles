@@ -264,7 +264,7 @@ fn a_reason_is_written_with_its_priority_and_a_bad_one_is_refused() {
 }
 
 fn agent(h: &Home, verb: &[&str]) -> Output {
-    let mut args = vec!["ptask", "demo", "--agent"];
+    let mut args = vec!["ptask", "demo", "--owner", "agent"];
     args.extend_from_slice(verb);
     h.run(&args)
 }
@@ -277,7 +277,7 @@ const CHECK: &str = "check: the menu test passes";
 /// `args` with [`GOAL`] and [`CHECK`] as detail lines when they add an agent row that names no
 /// goal of its own.
 fn briefed(args: &mut Vec<&str>) {
-    let adds = args.contains(&"add") && args.contains(&"--agent");
+    let adds = args.contains(&"add") && args.windows(2).any(|w| w == ["--owner", "agent"]);
     if adds && !args.iter().any(|a| a.starts_with("goal: ")) {
         args.extend(["--detail", GOAL, "--detail", CHECK]);
     }
@@ -587,7 +587,8 @@ fn concurrent_adds_mint_distinct_ids() {
             h.cmd(&[
                 "ptask",
                 "demo",
-                "--agent",
+                "--owner",
+                "agent",
                 "add",
                 &format!("chore(race{i}): writer number {i} #size/s"),
             ])
@@ -935,7 +936,7 @@ fn a_brief_round_trips_through_add_edit_and_board_json_byte_for_byte() {
         &h,
         &["add", "fix(board): second row #size/s #urgent"],
     ));
-    ok(&h.run(&["ptask", "demo", "--agent", "sweep"]));
+    ok(&h.run(&["ptask", "demo", "--owner", "agent", "sweep"]));
     assert_eq!(board_details(&h, "dm-1").join("\n"), want, "{}", h.board());
     assert_eq!(board_details(&h, "dm-2"), [GOAL, CHECK], "{}", h.board());
 }
@@ -1036,9 +1037,9 @@ fn edit_brief_refuses_a_brief_that_leaves_an_agent_row_unbriefed() {
     assert!(board_details(&h, "dm-1").is_empty(), "{}", h.board());
 }
 
-/// `ptask demo --agent add <text> [flags]` as `env` writes it, on top of this HOME's clean env.
+/// `ptask demo --owner agent add <text> [flags]` as `env` writes it, on top of this HOME's clean env.
 fn add_as(h: &Home, env: &[(&str, &str)], flags: &[&str], text: &str) -> Output {
-    let mut args = vec!["ptask", "demo", "--agent", "add"];
+    let mut args = vec!["ptask", "demo", "--owner", "agent", "add"];
     args.extend_from_slice(flags);
     args.push(text);
     let mut c = h.cmd(&args);
@@ -1182,7 +1183,7 @@ fn a_flag_names_no_writer_and_no_name_sends_an_automated_row_past_the_outbox() {
             &h,
             "agent-ask",
             &[sess],
-            &["--agent"],
+            &["--owner", "agent"],
             &["--origin", "agent-ask"],
             "chore(ask): a session's tool #size/s",
         )),
@@ -1193,7 +1194,7 @@ fn a_flag_names_no_writer_and_no_name_sends_an_automated_row_past_the_outbox() {
             &h,
             "agent-queue",
             &[sess, ("AQ_ITEM_PLAN", "/tmp/plan.md")],
-            &["--agent"],
+            &["--owner", "agent"],
             &["--origin", "plan"],
             "feat(ui): phase two #size/s",
         )),
@@ -1278,7 +1279,7 @@ fn a_queue_items_human_lane_row_and_any_epic_go_to_the_outbox() {
         assert!(ob.contains(line), "{line}\n{ob}");
     }
     assert!(
-        // An epic lives on the human sheet, so even an --agent one carries no #agent for triage.
+        // An epic lives on the human sheet, so even an --owner agent one carries no #agent for triage.
         !ob.contains("#agent #p:demo #from/abcdef01 fix(ui): a human")
             && !ob.contains("#agent #p:demo #from/abcdef01 epic(ui)"),
         "{ob}"

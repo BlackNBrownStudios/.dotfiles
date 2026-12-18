@@ -335,7 +335,7 @@ mark_takes() { aq_story mark-takes --file "$1" --verb "$2" || store_rc $?; }
 item_takes() { aq_store item-takes --file "$1" || store_rc $?; }
 
 # takes_do <verb> <board>:<id>... -- `notes ptask <verb> <id>` on each taken row still open or started, on its
-# own sheet and lane (the human sheet for a human row: no --agent), found in one `notes board --json` read.
+# own sheet and lane (the human sheet for a human row: no --owner agent), found in one `notes board --json` read.
 takes_do() {
   local verb=$1
   shift

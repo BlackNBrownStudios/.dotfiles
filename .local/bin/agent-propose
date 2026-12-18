@@ -23,6 +23,8 @@ set -uo pipefail
 
 # shellcheck source=../lib/agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+# shellcheck source=../lib/scratch.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/scratch.sh"   # scratch_open, scratch_mktemp
 AP_DIR="${AGENT_PROPOSE_DIR:-$(store_dir proposals --write)}" || exit 2
 AP_TTL_DAYS="${AGENT_PROPOSE_TTL_DAYS:-30}"   # an unread proposal is stale: dream's block expiry
 AP_KEEP_DAYS="${AGENT_PROPOSE_KEEP_DAYS:-90}" # a decided record, long enough to stop a repeat
@@ -84,7 +86,7 @@ cmd_add() {
     queue|mem0) [ -n "$arg" ] || die "add: --verb $verb needs --arg" ;;
     none) ;;
     # gate: none
-    *) die "add: --verb must be queue, mem0 or none (a row goes through the outbox: notes ptask <project> --agent add)" ;;
+    *) die "add: --verb must be queue, mem0 or none (a row goes through the outbox: notes ptask <project> --owner agent add)" ;;
   esac
   [ -n "$key" ] || key="$stream/$project/$title"
   lock
@@ -212,7 +214,7 @@ ask_expiring() {
   # post prints the card and an "end your turn on it" line for the asking session on stderr; the
   # caller (dream's add) is not that session, so only a failure's reason is shown.
   local out err rc
-  err="$(mktemp)"
+  err="$(scratch_mktemp)"
   out="$(env -u CLAUDE_CODE_SESSION_ID -u TMUX -u TMUX_PANE -u AGENTCTL_NAME "$AP_ASK_CMD" post --kind gate \
     --project "$(jq -r .project "$f")" --options "accept=$does|reject=drop it, it is not proposed again" \
     --context "$context" --resume 'run: agent-propose answered' -- "$q" 2>"$err" 9>&-)"
@@ -283,6 +285,8 @@ cmd_answered() {
 
 cmd_expire() { if [ $# -gt 0 ]; then decide expired "$@"; else lock; sweep; fi; }
 
+# Every temp goes under SCRATCH, removed however the run ends (tests/lint.sh rule 10).
+scratch_open agent-propose || echo "agent-propose: no scratch dir under ${TMPDIR:-/tmp}" >&2
 case "${1:-}" in
   add)    shift; cmd_add "$@" ;;
   list)   shift; cmd_list "$@" ;;

@@ -261,8 +261,8 @@ $HOME/proj/.claude/CLAUDE.md"
 
 @test "two anchors sharing the generated template are not a pair" {
   mkdir -p "$HOME/.agent/anchors"
-  printf -- '- **Tracker:** the agent board, `notes ptask alpha --agent list` (project-map `trackers`) and the rest.\n' > "$HOME/.agent/anchors/alpha.md"
-  printf -- '- **Tracker:** the agent board, `notes ptask beta --agent list` (project-map `trackers`) and the rest.\n' > "$HOME/.agent/anchors/beta.md"
+  printf -- '- **Tracker:** the agent board, `notes ptask alpha --owner agent list` (project-map `trackers`) and the rest.\n' > "$HOME/.agent/anchors/alpha.md"
+  printf -- '- **Tracker:** the agent board, `notes ptask beta --owner agent list` (project-map `trackers`) and the rest.\n' > "$HOME/.agent/anchors/beta.md"
   export DRIFT_DOCS="$HOME/.agent/anchors/alpha.md
 $HOME/.agent/anchors/beta.md"
   rm "$HOME/.claude/skills/x/SKILL.md"

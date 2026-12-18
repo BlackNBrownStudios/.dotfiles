@@ -223,6 +223,9 @@ watch() {
   run "$SUBJECT" health
   assert_failure
   assert_output --partial 'cannot read the parts list'
+  run "$SUBJECT" health --coverage
+  assert_failure
+  assert_line 'unreadable: fleet-bench health could not join the parts to their watches'
 }
 
 @test "health: an unknown flag is a usage error" {
@@ -307,4 +310,72 @@ watch() {
   assert_output --partial $'odd\tRunners'
   refute_output --partial 'None'
   refute_output --partial "{"
+}
+
+@test "health: a watch with no reading while Sentinel's state is younger than its stale window is PENDING, and --coverage says unreadable" {
+  # A lease holder that started on an empty dir: its oldest reading began a minute ago (ar-10182).
+  date -d '-1 minute' +%s > "$TRIAGE_WATCH_STATE/queue-watch.since"
+  rm "$TRIAGE_WATCH_STATE/runner-watch.state"
+  run "$SUBJECT" health
+  assert_success
+  assert_line --regexp '^Runners +PENDING +runner-watch=PENDING$'
+  assert_line --partial ', 1 PENDING'
+  # A real gap still trips, and the pending part does not hide it.
+  run "$SUBJECT" health --coverage
+  assert_failure
+  assert_output 'Lifecycle'
+  watch life-watch OK '[Lifecycle]'
+  run "$SUBJECT" health --coverage
+  assert_failure
+  assert_output "unreadable: Runners: no reading yet from runner-watch=PENDING since Sentinel's state began"
+  # A deleted watch's leftover .since does not make the fresh state read old.
+  date -d '-30 days' +%s > "$TRIAGE_WATCH_STATE/retired-watch.since"
+  run "$SUBJECT" health
+  assert_line --regexp '^Runners +PENDING +runner-watch=PENDING$'
+}
+
+@test "health negative control: a watch with no reading on a state older than its stale window stays UNCOVERED" {
+  date -d '-1 day' +%s > "$TRIAGE_WATCH_STATE/queue-watch.since"
+  rm "$TRIAGE_WATCH_STATE/runner-watch.state"
+  run "$SUBJECT" health
+  assert_line --regexp '^Runners +UNCOVERED +runner-watch=new$'
+  run "$SUBJECT" health --coverage
+  assert_failure
+  assert_line 'Runners'
+  refute_output --partial 'unreadable:'
+}
+
+@test "health --coverage: a failed coverage store call says unreadable and exits 1, never an empty OK" {
+  watch life-watch OK '[Lifecycle]'
+  source_untraced "$REPO_ROOT/.local/src/fleet-bench/fleet-bench"
+  run cmd_health --coverage
+  assert_success
+  assert_output ''
+  # An older build with no health-coverage op, or any failed call (ar-10182 review).
+  eval "real_$(declare -f bench_store)"
+  bench_store() { [ "$1" = health-coverage ] && return 64; real_bench_store "$@"; }
+  run cmd_health --coverage
+  assert_failure
+  assert_output 'unreadable: fleet-bench store health-coverage failed'
+}
+
+@test "health: one unread watch past its window beside a pending one leaves the part UNCOVERED" {
+  date -d '-1 minute' +%s > "$TRIAGE_WATCH_STATE/queue-watch.since"
+  rm "$TRIAGE_WATCH_STATE/runner-watch.state"
+  printf 'name: fast-watch\nprobe: command\nexpect_cmd: "true"\ninterval: 10s\nflows: [Runners]\n' > "$TRIAGE_WATCHES/fast-watch.yaml"
+  run "$SUBJECT" health
+  assert_line --regexp '^Runners +UNCOVERED +'
+  run "$SUBJECT" health --coverage
+  assert_failure
+  assert_line 'Runners'
+  refute_output --partial 'unreadable: Runners'
+}
+
+@test "health: on a state dir with no reading and no .since yet, every part is PENDING and --coverage says unreadable" {
+  rm "$TRIAGE_WATCH_STATE"/*.state
+  watch life-watch new '[Lifecycle]'; rm "$TRIAGE_WATCH_STATE/life-watch.state"
+  run "$SUBJECT" health --coverage
+  assert_failure
+  assert_line --partial 'unreadable: Runners: no reading yet'
+  refute_line 'Runners'
 }
