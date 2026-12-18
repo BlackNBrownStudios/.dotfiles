@@ -170,7 +170,7 @@ fn who_table(
 /// Sessions' Shepherd inner tab: the pass card (`fleet-shepherd stats`, worded by hub-core's
 /// `shepherd::Card`, the words the web tab draws), `fleet-shepherd`'s ledger, who holds the pass
 /// lease and when it took it, then each line due with its role, how long it has waited, and
-/// whether the last pass left it unhandled. The pass's rundowns are Log's Rundowns.
+/// whether the last pass left it unhandled. The pass's rundowns are Reports' Rundowns.
 pub fn shepherd_page(
     d: &Due,
     pass: Option<&Result<Card, String>>,
@@ -234,7 +234,7 @@ pub fn shepherd_page(
         );
     }
     out.push(clip_line(
-        Line::styled("The pass's rundowns: Log > Rundowns.", p.dim()),
+        Line::styled("The pass's rundowns: Reports > Rundowns.", p.dim()),
         w,
     ));
     out
@@ -279,17 +279,6 @@ fn pass_card(pass: Option<&Result<Card, String>>, p: Palette, w: usize) -> Vec<L
         w,
     ));
     out.push(Line::raw(""));
-    out
-}
-
-/// Log's Judges' verdicts section: both judges' counts and their lists, each at most `FOLD_ROWS`;
-/// `filter` is one of `ASK_FILTERS`, for the answer judge's.
-pub fn verdicts(f: &Fleet, filter: &str, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![dispatch_head(&f.dispatch, p, w)];
-    out.extend(dispatch_list(&f.dispatch, p, now, w));
-    out.push(Line::raw(""));
-    out.push(judge_head(&f.judge, p, w));
-    out.extend(judge_list(&f.judge, filter, FOLD_ROWS, p, now, w));
     out
 }
 

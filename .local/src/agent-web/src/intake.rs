@@ -1,7 +1,8 @@
-//! Log's Intake table: `GET /api/log/intake`, the chain event log grouped into lines
-//! (`hub_core::intake_trace`), each with the steps it took. The last read is kept in the
-//! event cache, and the URL's view narrows it here, so a keystroke re-reads nothing.
-//! `GET /api/log/intake/hours` counts the same lines by hour for Flow's intake panel.
+//! Flow's intake trace: `GET /api/log/intake`, the chain event log grouped into lines
+//! (`hub_core::intake_trace`), each with the steps it took, drawn under the intake link's gates
+//! (Log's Intake until P5 of after-teh-kblab-refafotdc-cached-teacup.md; the path kept its name).
+//! The last read is kept in the event cache, and the URL's view narrows it here, so a keystroke
+//! re-reads nothing. `GET /api/log/intake/hours` counts the same lines by hour for the same panel.
 
 use crate::cache::EventCache;
 use axum::extract::{Query, State};
@@ -21,10 +22,10 @@ const KINDS: [&str; 1] = ["outbox"];
 /// The backstop for a read no event outdated, should the watcher be down.
 const READ_FOR_SECS: u64 = 60;
 
-/// The window in days the page asks for (`idays`, beside the table's `i` view keys); blank or
+/// The window in days the page asks for (`itdays`, beside the table's `it` view keys); blank or
 /// unreadable is `DAYS_DEFAULT`.
 fn days(q: &HashMap<String, String>) -> u32 {
-    q.get("idays")
+    q.get("itdays")
         .and_then(|d| d.parse().ok())
         .unwrap_or(DAYS_DEFAULT)
         .clamp(1, DAYS_MAX)
@@ -58,7 +59,7 @@ impl Cache {
 
 /// The page of rows the view keeps, Intake's `layout::page_rows` a page.
 fn shown(g: &Gathered, q: &HashMap<String, String>) -> Value {
-    let k = Keys::of(q, "i");
+    let k = Keys::of(q, "it");
     let (mut rows, mut table) = k.view::<Line>().summary(&g.lines);
     table::page(
         &mut rows,
@@ -74,7 +75,8 @@ fn shown(g: &Gathered, q: &HashMap<String, String>) -> Value {
     })
 }
 
-/// The view keys carry the table's `i` prefix (table.js), the same in the URL and here.
+/// The view keys carry the table's `it` prefix (table.js), the same in the URL and here: Flow's
+/// triage table holds `i`.
 pub async fn get(State(s): State<Shared>, Query(q): Query<HashMap<String, String>>) -> Json<Value> {
     let g = s.intake.gathered(days(&q)).await;
     Json(shown(&g, &q))
@@ -111,7 +113,7 @@ mod tests {
 
     #[test]
     fn the_window_is_clamped_and_blank_is_the_default() {
-        let q = |d: &str| days(&HashMap::from([("idays".to_string(), d.to_string())]));
+        let q = |d: &str| days(&HashMap::from([("itdays".to_string(), d.to_string())]));
         assert_eq!(days(&HashMap::new()), DAYS_DEFAULT);
         assert_eq!(q(""), DAYS_DEFAULT);
         assert_eq!(q("0"), 1);
@@ -128,7 +130,7 @@ mod tests {
         assert_eq!(v["table"]["total"], 2);
         let v = shown(
             &g,
-            &HashMap::from([("iq".to_string(), "daily".to_string())]),
+            &HashMap::from([("itq".to_string(), "daily".to_string())]),
         );
         assert_eq!(v["table"]["shown"], 1);
         assert_eq!(

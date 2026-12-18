@@ -80,16 +80,6 @@ fn a_conf_reads_its_keys_and_defaults_the_rest() {
     assert!(lane("SCORE=ask-answers\n").instructed());
     let p = lane("PROMPT=\"$HOME/p.md\"\n");
     assert_eq!(p.prompt_path, "/home/k/p.md");
-    let ws = workers(vec![p, c], &[], &HashMap::new(), &HashMap::new(), 0);
-    let got: Vec<(&str, bool)> = ws
-        .iter()
-        .map(|w| (w.runner.as_str(), w.instructed))
-        .collect();
-    assert_eq!(
-        got,
-        [("brief", false), ("j", true)],
-        "Log's Judges links a lane's page"
-    );
     let off = parse_conf("x", "ENABLED=no\n", "/home/k", Path::new("/st"));
     assert!(!off.enabled);
     assert_eq!(

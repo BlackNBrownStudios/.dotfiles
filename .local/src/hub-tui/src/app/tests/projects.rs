@@ -358,7 +358,7 @@ fn a_retired_tab_name_opens_its_new_home() {
     assert_eq!(Tab::parse("ci"), Some(Tab::Infra));
     assert_eq!(Tab::parse("machines"), Some(Tab::Infra));
     assert_eq!(Tab::parse("jobs"), Some(Tab::Infra));
-    assert_eq!(Tab::parse("forecast"), Some(Tab::Log));
+    assert_eq!(Tab::parse("forecast"), Some(Tab::Sessions));
     assert_eq!(Tab::parse("today"), Some(Tab::Log));
     assert_eq!(Tab::parse("history"), Some(Tab::Log));
     assert_eq!(Tab::parse("actions"), Some(Tab::Log));

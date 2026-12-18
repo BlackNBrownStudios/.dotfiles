@@ -2,7 +2,7 @@
 //! Intake (agent-web's `#flow/gates`): per hour what came in, what the gate admitted and refused, and
 //! what was started and finished (`hub_core::intake_trace::hours`), then the gates on new agent rows:
 //! the intake and queue settings (`hub_core::settings_page`'s intake groups) and each board paused
-//! or off.
+//! or off. Every line's trace under them (`#flow/intake`) is agent-web's alone.
 //! Dispatch (`#flow/controls`): the registry groups dispatch reads (`DISPATCH_GROUPS`), then each
 //! project with dispatch off, core or backfill, a share or a focus. Read-only here: agent-web's Flow sets them, or
 //! `settings` and `notes projects`.
@@ -15,9 +15,14 @@ use crate::fit::{cell, Table};
 use crate::fmt::Palette;
 use crate::settingstab::{failed, groups, heading, hint};
 
-/// Each panel as (Flow section, the rail link it draws under), as `hub_core::layout`'s flow sections
-/// and agent-web's `queue.js` name them.
-pub const PANELS: [(&str, &str); 2] = [("gates", "intake"), ("controls", "dispatch")];
+/// Each Flow section a panel holds as (section, the rail link it draws under), as
+/// `hub_core::layout`'s flow sections and agent-web's `queue.js` name them: the intake link's
+/// gates and the trace under them, and the dispatch link's controls.
+pub const PANELS: [(&str, &str); 3] = [
+    ("gates", "intake"),
+    ("intake", "intake"),
+    ("controls", "dispatch"),
+];
 
 /// The link a Flow section word opens a panel under, if it is one.
 pub fn link_of(section: &str) -> Option<&'static str> {
@@ -127,7 +132,7 @@ fn hours(g: &Gates, p: Palette, w: usize) -> Vec<Line<'static>> {
         .fit(w, p.head()),
     );
     out.extend(hint(
-        "Each line counts once per column, in the hour it first did that; every line is on the Log tab, intake.",
+        "Each line counts once per column, in the hour it first did that; every line's trace is on agent-web, Flow, intake.",
         p,
         w,
     ));
@@ -423,6 +428,11 @@ mod tests {
     #[test]
     fn each_section_word_opens_its_links_panel() {
         assert_eq!(link_of("gates"), Some("intake"));
+        assert_eq!(
+            link_of("intake"),
+            Some("intake"),
+            "the trace drawn under the intake panel"
+        );
         assert_eq!(link_of("controls"), Some("dispatch"));
         assert_eq!(panel("dispatch"), Some("dispatch"));
         // the control: a link or a word with no panel opens none

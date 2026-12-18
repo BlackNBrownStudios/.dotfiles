@@ -207,7 +207,17 @@ fn lines(f: &Fleet, t: &DataTable, w: usize) -> Vec<String> {
         .collect()
 }
 
-/// The Runners table, then Log's verdicts section drawn from the same read.
+/// Both judges' counts and lists, as their runner pages' extras draw them; `filter` is one of `ASK_FILTERS`, for the answer judge's.
+pub fn verdicts(f: &Fleet, filter: &str, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
+    let mut out = vec![dispatch_head(&f.dispatch, p, w)];
+    out.extend(dispatch_list(&f.dispatch, p, now, w));
+    out.push(Line::raw(""));
+    out.push(judge_head(&f.judge, p, w));
+    out.extend(judge_list(&f.judge, filter, FOLD_ROWS, p, now, w));
+    out
+}
+
+/// The Runners table, then both judges' verdict lists drawn from the same read.
 fn text(f: &Fleet, w: usize) -> String {
     let p = Palette { no_color: true };
     lines(f, &DataTable::default(), w)
@@ -314,7 +324,7 @@ fn the_shepherd_page_shows_the_lease_and_each_line_due() {
         "unhandled: dotfiles-agent-3 stalled 40m",
         "15m",
         "trader-agent-1 landed #12",
-        "Log > Rundowns",
+        "Reports > Rundowns",
         "PASS",
         "stuck",
         "no pass for 3h",
@@ -799,6 +809,24 @@ fn a_narrow_runner_page_fits() {
         r.extras = x;
         for l in page_text(Some(&Ok(r.clone())), 40) {
             assert!(l.chars().count() <= 40, "{l:?}");
+        }
+    }
+}
+
+#[test]
+fn the_dispatch_table_heads_its_judge_column_defined() {
+    let p = Palette { no_color: true };
+    for w in [60, 160] {
+        let s = verdicts(&fixture(), "all", p, NOW, w)
+            .iter()
+            .map(plain)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let head = s.lines().find(|l| l.starts_with("WHEN")).unwrap();
+        assert!(!head.contains("CLEAR"), "{s}");
+        if w == 160 {
+            assert!(head.contains("DEFINED"), "{s}");
+            assert!(s.lines().any(|l| l.contains("yes")), "{s}");
         }
     }
 }

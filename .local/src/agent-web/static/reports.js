@@ -4,7 +4,8 @@
 // count); Today and Archive are each a table on the shared table, from /api/reports/today and
 // /api/reports/archive. A row opens in place: its body is the note `/api/focus` reads, and opening
 // an unread report marks it read (`POST /api/reports/read`). `#reports/<id>` opens that report
-// and `#reports/<date>` that day (Daily's Refs line), each link served by hub_core::links.
+// and `#reports/<date>` that day (Daily's Refs line), each link served by hub_core::links. The
+// Rundowns inner tab is the shepherd's kept sum-ups (shepherd.js reads and words them).
 
 // Nothing watches ~/.notes (dashboards.md rule 9 is open on it), so the open tab re-reads on a
 // timer; a report lands a few times a day.
@@ -70,8 +71,8 @@ function reportRow(r) {
   return open ? row + reportBody(r) : row;
 }
 
-// The page: the moved line, then Today's table and Archive's, each in its inner tab's group. A
-// read with focus in either table's bar repaints around the control only.
+// The page: the moved line, then Today's table and Archive's and the rundowns, each in its inner
+// tab's group. A read with focus in either table's bar repaints around the control only.
 function renderReports() {
   const el = $("reports"), d = rps.data;
   const head = pageHead("", "Reports");
@@ -81,7 +82,8 @@ function renderReports() {
   // A table not yet read says so (or why it could not be), in its own inner tab's group.
   const part = (t) => (t.data?.table ? t.html() : t.err ? errPanel(t.err, { card: true }) : `<div class="empty">Loading...</div>`);
   paint(el, innerStrip("reports") + head + (rps.err ? readPanel(rps.err) : "") +
-    innerWrap("reports", "reports", moved + part(rptToday)) + innerWrap("reports", "archive", part(rptArchive)), rps.open);
+    innerWrap("reports", "reports", moved + part(rptToday)) + innerWrap("reports", "archive", part(rptArchive)) +
+    innerWrap("reports", "rundowns", rundownsHtml()), rps.open);
   seekSection();
 }
 
@@ -176,9 +178,11 @@ const rpsQ = tblReads([rptToday, rptArchive], {
   },
   ms: REPORTS_REFRESH_MS,
 });
+// The rundowns read only while their inner tab shows (shepherd.js `shepRepQ`, dashboards rule 10).
 TABS.reports = {
-  show() { rps.pending = true; return rpsQ.show(); },
-  onEvent: rpsQ.onEvent,
+  show() { rps.pending = true; shepRepQ.show(); return rpsQ.show(); },
+  inner() { shepRepQ.show(); },
+  onEvent(ev) { rpsQ.onEvent(ev); shepRepQ.onEvent(ev); },
 };
 // The nav's badge counts unread reports from the first load, before the tab is opened: the copy
 // this browser kept at once, then this read, which the tab's own show shares.

@@ -1,5 +1,5 @@
 //! The agentctl runners, read once for both surfaces (Sessions' Runners inner tab on agent-web and
-//! the hub TUI, and Log's Judges): who is working, what each runner did, and how the two judges
+//! the hub TUI): who is working, what each runner did, and how the two judges
 //! call it. What it costs (the
 //! accounts, where the tokens go) is `crate::costs`. Nothing here keeps a
 //! copy; each part reads the file or series its writer owns:
@@ -156,8 +156,6 @@ pub struct Worker {
     /// The judge tiles link to the runner whose block they summarise.
     #[serde(rename = "detail")]
     pub extras_block: String,
-    /// Its page carries its instructions (`Conf::instructed`): Log's Judges links it.
-    pub instructed: bool,
     /// 1 for a supervisor (the conf's `TIER=1`), else 2.
     pub tier: u8,
     /// The live sessions a tier 1 runner counts: `sessions` or `dispatched` (the conf's `OVERSEES=`).
@@ -1039,7 +1037,6 @@ pub fn workers(
         .map(|c| {
             let mine: Vec<&Job> = runs.iter().filter(|j| j.job == c.runner).collect();
             let mut w = Worker {
-                instructed: c.instructed(),
                 next: timers
                     .get(&format!("{AGENTCTL_PREFIX}{}.service", c.runner))
                     .copied()

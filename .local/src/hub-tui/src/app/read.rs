@@ -4,12 +4,13 @@ use super::*;
 
 impl App {
     /// Whether the page shown draws a Boards read: the card tabs and Projects (the fleet state),
-    /// Log (its days, history and rundowns), Flow (done's merges by hour, `Boards::today`) and
-    /// Sessions' Sessions inner tab (the table's states); Runners and Shepherd read their own
-    /// (rule 10).
+    /// Log (its days, history and changes), Flow (done's merges by hour, `Boards::today`),
+    /// Reports' Rundowns and Sessions' Sessions inner tab (the table's states); Runners and
+    /// Shepherd read their own (rule 10).
     pub(super) fn boards_shown(&self) -> bool {
         match self.tab {
             Tab::Projects | Tab::Log | Tab::Flow => true,
+            Tab::Reports => self.on.reports == "rundowns",
             t => t.cards() || (t == Tab::Sessions && self.sessions_inner == "sessions"),
         }
     }
@@ -49,17 +50,6 @@ impl App {
             let tx = self.tx.clone();
             std::thread::spawn(move || {
                 let _ = tx.send(Msg::Forecast(Box::new(Forecast::read())));
-            });
-        }
-    }
-
-    /// The outcome rows change once a night, so the ranked list is read only when its fold
-    /// opens and on `r` while it is open.
-    pub fn read_ranked(&mut self) {
-        if self.ranked_read.want() {
-            let (tx, runner) = (self.tx.clone(), self.runner.clone());
-            std::thread::spawn(move || {
-                let _ = tx.send(Msg::Ranked(outcomes::ranked(runner.as_ref())));
             });
         }
     }
@@ -659,17 +649,14 @@ impl App {
         }
     }
 
-    /// Log reads only what its shown inner tab draws (dashboards rule 10; the day, changes and
-    /// rundowns come with the board files).
+    /// Log reads only what its shown inner tab draws (dashboards rule 10; the day and changes
+    /// come with the board files).
     pub(super) fn read_log_tab(&mut self) {
         let shown = hub_core::layout::inner_tab(innertabs::of("log"), Some(self.log_inner));
         for name in shown.map_or(&[][..], |i| i.sections) {
             match *name {
                 "work" => self.read_work(),
                 "actions" => self.read_actions(),
-                "verdicts" => self.read_fleet(),
-                "forecast" => self.read_forecast(),
-                "ranked" => self.read_ranked(),
                 _ => {}
             }
         }

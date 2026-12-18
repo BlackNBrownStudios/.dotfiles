@@ -31,7 +31,7 @@ const ctx = vm.createContext({
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] }),
   localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "waiting.js", "watch.js", "actions.js", "shepherd.js", "sessions.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "waiting.js", "watch.js", "actions.js", "shepherd.js", "sessions.js", "reports.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 const agent = (target, o) => ({ target, session: target + "-id", status: "idle", summary: { text: "" }, project: "dotfiles", ...o });
 const state = (target, bucket, o) => ({ target, session_id: target + "-id", bucket, topic: `task of ${target}`, idle_min: 5, ...o });
@@ -519,7 +519,7 @@ test("PARKED and CHAT have a colour of their own; a retired bucket takes CHAT's 
   }
 });
 
-test("under the table the last day starts shut with its lane count; the shepherd is its own inner tab, the changes and the rundowns are Log's", () => {
+test("under the table the last day starts shut with its lane count; the shepherd is its own inner tab, the changes are Log's and the rundowns Reports'", () => {
   setup();
   run("sst.render()");
   const html = boxes["ov-sessions"].innerHTML;
@@ -606,30 +606,6 @@ test("CTX meters a known window and says - for an unknown one, never 0%", () => 
   assert.doesNotMatch(stalled, /%</);
 });
 
-test("Log's ranked sessions are a shared table: the week worst first under tblHead, and an open row shows its card", () => {
-  setup();
-  run(`st.tab = "log"; st.arg = "ranked"; st.views = {}; rkt.data = null; ost.open = null; ost.cards = {}`);
-  run("sst.render()");
-  assert.doesNotMatch(boxes["ov-sessions"].innerHTML, /data-k="ranked"/, "the ranking is Log's, not the Sessions overview's");
-  run("rkt.render()");
-  assert.doesNotMatch(boxes["log-ranked"].innerHTML, /by friction/, "no prose head: the summary is the title");
-  assert.match(boxes["log-ranked"].innerHTML, /Loading\./, "nothing is read until the section opens");
-  const cols = ["friction", "session", "project", "wall", "cost", "prs", "why"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc" }));
-  run(`rkt.data = __d; ost.open = __d.rows[0].session_id; ost.cards[ost.open] = __d.card;`, { card: "fix the gate (6f296b73)\n  Time      work 2h05",
-    table: { q: "", state: "all", shown: 2, total: 2, columns: cols, facets: [], states: [{ name: "all", n: 2 }] },
-    rows: [
-      { session_id: "6f296b73-b7a5", project: "dotfiles", title: { role: "name", text: "fix the gate" }, friction: 11, why: { role: "note", text: "9 nudges" }, cost_usd: 41.2, duration_s: 22200, prs_merged: 24, prs_open: 0, prs_closed_unmerged: 1 },
-      { session_id: "aa11bb22-cc", project: "hub", title: { role: "title", text: "t" }, friction: 1, why: { role: "note", text: "1 denied" }, cost_usd: null, duration_s: null, prs_merged: 0, prs_open: 0, prs_closed_unmerged: 0 },
-    ] });
-  run("rkt.render()");
-  const html = boxes["log-ranked"].innerHTML;
-  assert.match(html, /title="sort by friction"/, "the headers are the served summary's, sortable");
-  assert.match(html, /<tr class="click" data-sid="6f296b73-b7a5"><td class="n">11<\/td><td>fix the gate <span class="muted">6f296b73<\/span>/);
-  assert.match(html, /<td class="n">6h10m<\/td><td class="n">\$41\.20<\/td><td class="n">24\/25<\/td>/);
-  assert.match(html, /<pre class="joblog">fix the gate \(6f296b73\)\n  Time/);
-  assert.equal(html.match(/joblog/g).length, 1, "only the open row shows a card");
-});
-
 test("an open session's facts are one line linking to the page, which shows the card itself", () => {
   setup();
   run("st.sel = st.agents[0]");
@@ -645,28 +621,26 @@ test("an open session's facts are one line linking to the page, which shows the 
   assert.equal(boxes.facts.hidden, true);
 });
 
-test("Log's Rundowns draw the page the server sent under its pager, every card shut until opened, and ask for the URL's page", async () => {
+test("Reports' Rundowns draw the page the server sent under its pager, every card shut until opened, and ask for the URL's page", async () => {
   const shst = vm.runInContext("shst", ctx), per = 30;
   Object.assign(shst, { data: null, err: null });
-  run('st.tab = "log"; st.arg = homeOf("log", "rundowns")[0]; st.views.log = "rdpg=2"');
-  ctx.renderLogRundowns();
-  assert.match(boxes["log-rundowns"].innerHTML, /Loading/, "the first render, before any data, says Loading");
+  run('st.tab = "reports"; st.arg = homeOf("reports", "rundowns")[0]; st.views.reports = "rdpg=2"');
+  assert.match(run("rundownsHtml()"), /Loading/, "the first render, before any data, says Loading");
   const rundowns = Array.from({ length: 3 }, (_, i) => ({ file: `r${per + i}.md`, title: { role: "title", text: `rundown-${per + i}` }, stamp: "2026-11-12 12:00 UTC", body: "a long sum-up" }));
   const fetch0 = ctx.fetch, asked = [];
   ctx.fetch = async (url) => { asked.push(url); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ rundowns, rundowns_table: { shown: per + 3, pager: { page: 2, pages: 2, per } }, stats: null, ledger: { due: [] } }) }; };
   await run("refreshShepherd()");
   ctx.fetch = fetch0;
   assert.deepEqual(asked, ["/api/shepherd?rdpg=2"]);
-  run('st.tab = "log"');
-  ctx.renderLogRundowns();
-  const h = boxes["log-rundowns"].innerHTML;
+  run('st.tab = "reports"');
+  const h = run("rundownsHtml()");
   assert.equal((h.match(/<details class="kb-card rd"/g) || []).length, 3, "every card the server sent");
   assert.doesNotMatch(h, /<details class="kb-card rd" open/, "the newest starts shut too (dashboards rule 4)");
   assert.match(h, /33 newest/);
   assert.match(h, /data-tbl="rd"[\s\S]*class="tpager"[\s\S]*rows 31-33 of 33/);
   assert.doesNotMatch(h, /data-all|older</);
   Object.assign(shst, { data: null });
-  run('st.tab = "sessions"; st.arg = ""; st.views.log = ""');
+  run('st.tab = "sessions"; st.arg = ""; st.views.reports = ""');
 });
 
 test("a session opened here that wrote since carries the accent dot; the one in view and one never opened have none", () => {
