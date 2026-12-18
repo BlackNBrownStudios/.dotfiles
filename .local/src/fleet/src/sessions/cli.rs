@@ -128,6 +128,23 @@ fn exactly(c: &Call, n: usize) -> Result<(), String> {
     }
 }
 
+fn between(c: &Call, lo: usize, hi: usize) -> Result<(), String> {
+    if (lo..=hi).contains(&c.words.len()) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} takes {lo} to {hi} words, got {}",
+            c.op,
+            c.words.len()
+        ))
+    }
+}
+
+fn names_of(c: &Call, word: &str) -> Result<usize, String> {
+    word.parse::<usize>()
+        .map_err(|_| format!("{}: {word:?} is not a whole number", c.op))
+}
+
 fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -178,29 +195,10 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     }
 }
 
-/// The git facts a row reads (gitfacts); the ops over a pass take the pass flags, the rest none.
+/// The git facts a row reads (gitfacts): the ops over no pass, then those over a pass.
 fn gitfacts_op(c: &Call) -> Result<i32, String> {
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
-    let between = |lo: usize, hi: usize| {
-        if (lo..=hi).contains(&c.words.len()) {
-            Ok(())
-        } else {
-            Err(format!(
-                "{} takes {lo} to {hi} words, got {}",
-                c.op,
-                c.words.len()
-            ))
-        }
-    };
-    let names = |i: usize| {
-        w(i).parse::<usize>()
-            .map_err(|_| format!("{}: {:?} is not a whole number", c.op, w(i)))
-    };
-    let row = |r: Option<String>| {
-        if let Some(r) = r {
-            emit(r);
-        }
-    };
+    let names = |i: usize| names_of(c, w(i));
     match c.op.as_str() {
         "dirty-names" => {
             only(c, &[])?;
@@ -228,19 +226,34 @@ fn gitfacts_op(c: &Call) -> Result<i32, String> {
                 emit(d);
             }
         }
+        _ => return gitfacts_pass_op(c),
+    }
+    Ok(0)
+}
+
+/// The git facts that read a pass (its flags, its fetch, its PR store).
+fn gitfacts_pass_op(c: &Call) -> Result<i32, String> {
+    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
+    let names = |i: usize| names_of(c, w(i));
+    let row = |r: Option<String>| {
+        if let Some(r) = r {
+            emit(r);
+        }
+    };
+    match c.op.as_str() {
         "pr-of-head" => {
             let p = pass_of(c)?;
-            between(2, 4)?;
+            between(c, 2, 4)?;
             row(gitfacts::pr_of_head(&p, w(0), w(1), w(2), w(3)));
         }
         "pr-for-head" => {
             let p = pass_of(c)?;
-            between(3, 5)?;
+            between(c, 3, 5)?;
             row(gitfacts::pr_for_head(&p, w(0), w(1), w(2), w(3), w(4)));
         }
         "pr-holding-head" => {
             let p = pass_of(c)?;
-            between(1, 2)?;
+            between(c, 1, 2)?;
             let head = if w(1).is_empty() { "HEAD" } else { w(1) };
             row(gitfacts::pr_holding_head(&p, w(0), head));
         }
@@ -612,17 +625,6 @@ fn pass_of(c: &Call) -> Result<Pass<'_>, String> {
 fn runs_op(c: &Call) -> Result<i32, String> {
     let p = pass_of(c)?;
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
-    let between = |lo: usize, hi: usize| {
-        if (lo..=hi).contains(&c.words.len()) {
-            Ok(())
-        } else {
-            Err(format!(
-                "{} takes {lo} to {hi} words, got {}",
-                c.op,
-                c.words.len()
-            ))
-        }
-    };
     match c.op.as_str() {
         "runs-all" => {
             exactly(c, 1)?;
@@ -639,12 +641,12 @@ fn runs_op(c: &Call) -> Result<i32, String> {
             }
         }
         "gate-ci" => {
-            between(4, 6)?;
+            between(c, 4, 6)?;
             let opt = |i: usize| c.words.get(i).map_or("-", String::as_str);
             emit(runs::gate_ci(&p, w(0), w(1), w(2), w(3), opt(4), opt(5)));
         }
         "open-pr-ci" => {
-            between(7, 8)?;
+            between(c, 7, 8)?;
             let o = OpenCi {
                 dir: w(0),
                 branch: w(1),

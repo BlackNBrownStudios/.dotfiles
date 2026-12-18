@@ -12,10 +12,11 @@
 //! computed here (`pass_base`: this pass's fetch, then the default base) and handed over, so the
 //! lib's own reader is not needed.
 
-use super::git::{self, git_ok, nonempty};
+use super::git::{self, git_ok, nonempty, NO_LAZY_FETCH};
 use super::pass::Pass;
 use super::prs;
 use super::runs::{self, OpenCi};
+use crate::field;
 use crate::json::{self, Value};
 use agent_core::cmd::stdout_of;
 use agent_core::forge::remote::url_repo;
@@ -32,25 +33,13 @@ fn git_out(dir: &str, args: &[&str]) -> Option<String> {
     stdout_of(Command::new("git").arg("-C").arg(dir).args(args))
 }
 
-/// `git -C dir <args>` exits 0, its output dropped; the commit lookups read a missing commit as
-/// absent instead of fetching it (ar-8487).
-fn no_lazy_ok(dir: &str, args: &[&str]) -> bool {
-    crate::status(
-        Command::new("git")
-            .env("GIT_NO_LAZY_FETCH", "1")
-            .arg("-C")
-            .arg(dir)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null()),
-    )
-    .is_ok_and(|s| s.success())
-}
-
 /// `dir` has the commit `sha` (facts.sh has_commit), without a lazy fetch of a missing one.
 pub fn has_commit(dir: &str, sha: &str) -> bool {
-    no_lazy_ok(dir, &["cat-file", "-e", &format!("{sha}^{{commit}}")])
+    git::git_ok_env(
+        dir,
+        &["cat-file", "-e", &format!("{sha}^{{commit}}")],
+        NO_LAZY_FETCH,
+    )
 }
 
 fn is_ancestor(dir: &str, a: &str, b: &str) -> bool {
@@ -138,10 +127,7 @@ pub fn sync_facts(dir: &str, base: &str) -> String {
     format!("{behind} {conflicts} {fork}")
 }
 
-/// One PR-store row's field `i` (the TSV is "branch number state ci head_oid red").
-fn field(row: &str, i: usize) -> &str {
-    row.split('\t').nth(i).unwrap_or("")
-}
+// A PR-store row is the TSV "branch number state ci head_oid red": `field` reads one cell.
 
 fn is_open(row: &str) -> bool {
     field(row, 2) == "OPEN"
@@ -449,6 +435,30 @@ pub struct Checkout<'a> {
     pub names: usize,
 }
 
+/// Whether the checkout's HEAD is in its PR: the PR head or behind it. An unknown oid means the
+/// remote holds commits this clone lacks, which is also "nothing new here". HEAD already in the
+/// base is landed too: a reused slot branch keeps its name, so its newest PR by name is an old one
+/// whose head this HEAD has moved past.
+fn head_in_pr(d: &str, pr: &Pr, base: &str) -> bool {
+    if pr.oid.is_empty() {
+        return true;
+    }
+    let head = git_out(d, &["rev-parse", "HEAD"]).unwrap_or_default();
+    head == pr.oid
+        || !has_commit(d, &pr.oid)
+        || is_ancestor(d, "HEAD", &pr.oid)
+        || is_ancestor(d, "HEAD", base)
+}
+
+/// "1" when HEAD and `base` share a merge base (merged_inpr's third word), else "".
+fn based_on(d: &str, base: &str) -> String {
+    if git_out(d, &["merge-base", "HEAD", base]).is_some() {
+        "1".into()
+    } else {
+        String::new()
+    }
+}
+
 /// One session's facts as the session_bucket arguments after status/plan/asks/heavy/idle, plus
 /// branch, sync, the PR head and the dirty names (last: they may hold spaces):
 /// "git dirty ahead pr state ci in_pr branch behind conflicts fork oid names".
@@ -479,29 +489,7 @@ pub fn git_facts(p: &Pass, c: &Checkout) -> String {
     };
     let pr = Pr::of(pr_for_head(p, d, &branch, &ahead, "", "").as_deref());
     let ci = pr.ci_cell(p, d, c.shell, c.chain);
-    let mut inpr = true;
-    if !pr.oid.is_empty() {
-        let head = git_out(d, &["rev-parse", "HEAD"]).unwrap_or_default();
-        // HEAD is in the PR when it is the PR head or behind it; an unknown oid means the remote
-        // holds commits this clone lacks, which is also "nothing new here". HEAD already in the
-        // base is landed too: a reused slot branch keeps its name, so its newest PR by name is an
-        // old one whose head this HEAD has moved past.
-        if head != pr.oid
-            && has_commit(d, &pr.oid)
-            && !is_ancestor(d, "HEAD", &pr.oid)
-            && !is_ancestor(d, "HEAD", &base)
-        {
-            inpr = false;
-        }
-    }
-    if !inpr {
-        let based = if git_out(d, &["merge-base", "HEAD", &base]).is_some() {
-            "1"
-        } else {
-            ""
-        };
-        inpr = merged_inpr(&pr.state, &ahead, based);
-    }
+    let inpr = head_in_pr(d, &pr, &base) || merged_inpr(&pr.state, &ahead, &based_on(d, &base));
     format!(
         "1 {dirty} {ahead} {} {} {} {} {} {} {} {}",
         dash(&pr.number),
@@ -570,6 +558,24 @@ fn worker_cells(row: &str) -> Option<Vec<String>> {
     Some(cells)
 }
 
+/// `head_in_pr` on a worker: HEAD is in the PR as git_facts reads it when this clone has HEAD (it
+/// was pushed); a HEAD only the worker has is in it unless it carries commits no remote holds.
+fn worker_head_in_pr(p: &Pass, clone: &str, head: &str, pr: &Pr, unpushed: i64) -> bool {
+    if pr.oid.is_empty() || pr.oid == "-" || head == pr.oid {
+        return true;
+    }
+    if !has_commit(clone, head) {
+        return unpushed <= 0;
+    }
+    !has_commit(clone, &pr.oid)
+        || is_ancestor(clone, head, &pr.oid)
+        || is_ancestor(
+            clone,
+            head,
+            git::default_base(clone, &p.base()).trim_end_matches('\n'),
+        )
+}
+
 /// `git_facts`' line for a session on a fleet worker, from the `git` the worker read
 /// (fleet-worker-panel.sh) in its `row`, its PR looked up in `clone`'s PR store (`-` for none) by
 /// its head and branch as `pr_of_head` does; a checkout with no commit has no PR. HEAD is in the PR
@@ -620,26 +626,8 @@ pub fn worker_git_facts(
         pr = Pr::of(pr_for_head(p, clone, branch, ahead, head, up).as_deref());
         ci = pr.ci_cell(p, clone, shell, chain);
     }
-    let mut inpr = true;
-    if !pr.oid.is_empty() && pr.oid != "-" && head != pr.oid {
-        if has_commit(clone, head) {
-            if has_commit(clone, &pr.oid)
-                && !is_ancestor(clone, head, &pr.oid)
-                && !is_ancestor(
-                    clone,
-                    head,
-                    git::default_base(clone, &p.base()).trim_end_matches('\n'),
-                )
-            {
-                inpr = false;
-            }
-        } else if unpushed > 0 {
-            inpr = false;
-        }
-    }
-    if !inpr {
-        inpr = merged_inpr(&pr.state, ahead, based);
-    }
+    let inpr =
+        worker_head_in_pr(p, clone, head, &pr, unpushed) || merged_inpr(&pr.state, ahead, based);
     format!(
         "1 {} {ahead} {} {} {} {} {branch} - - - {} {}",
         dirty_paths.len(),

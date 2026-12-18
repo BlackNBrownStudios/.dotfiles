@@ -11,8 +11,18 @@ use std::process::{Command, Stdio};
 
 /// `git -C dir <args>` succeeded, its output dropped.
 pub(super) fn git_ok(dir: &str, args: &[&str]) -> bool {
+    git_ok_env(dir, args, &[])
+}
+
+/// The env that reads a commit a blob:none clone lacks as absent (see `git_ok_env`).
+pub(super) const NO_LAZY_FETCH: &[(&str, &str)] = &[("GIT_NO_LAZY_FETCH", "1")];
+
+/// `git_ok` with `env` set: `GIT_NO_LAZY_FETCH=1` reads a commit a blob:none clone lacks as
+/// absent instead of lazy-fetching a pack (ar-8487).
+pub(super) fn git_ok_env(dir: &str, args: &[&str], env: &[(&str, &str)]) -> bool {
     crate::status(
         Command::new("git")
+            .envs(env.iter().copied())
             .arg("-C")
             .arg(dir)
             .args(args)
