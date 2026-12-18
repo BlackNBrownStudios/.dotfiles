@@ -15,7 +15,7 @@
 # Why: 49 of 194 queued items were later phases nothing could start (2026-12-17, ar-10196).
 reap_after_rows() {
   local slug out roots err stamp d="$DIR/after-rows-failed"
-  err=$(mktemp) || return 0
+  err=$(scratch_mktemp) || return 0
   if ! roots=$(active_items | jq -rs '
     # A returnable phase: queued, no red, validate or shaping item, a plan and a row, held only on live items that each
     # have a row and no PR. A phase the human filed goes too: it returns to its own story row, which keeps the work (return_chain

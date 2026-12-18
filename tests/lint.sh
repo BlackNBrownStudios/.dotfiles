@@ -264,7 +264,8 @@ ran+=("retired-names")
 # RULE 8: no tracked script sets a RETURN trap. A traced test run (tests/run-bats.sh FN_TRACE) turns on
 # functrace in every bash process and owns the RETURN trap (tests/helpers/fn-trace/hook.bash): one a
 # script set would replace it, and under functrace fire on every nested return, deleting a scratch dir
-# mid-read. Clean up in the caller instead: `local rc=0; body || rc=$?; rm -rf "$tmp"; return "$rc"`.
+# mid-read. Clean up in the caller instead: `local rc=0; body || rc=$?; rm -rf "$tmp"; return "$rc"`, with the
+# temp under an owner a kill cannot skip (rule 10).
 # The planted line is the negative control.
 rt_re='^[^#]*(^|[;&|({[:space:]])trap[[:space:]][^#]*[[:space:]]RETURN([[:space:];)]|$)'
 if ! grep -qE "$rt_re" <<<"  trap 'rm -rf \"\$tmp\"' RETURN"; then
@@ -304,14 +305,58 @@ else
 fi
 ran+=("untraced-source")
 
-# RULE 10: fleet-dispatch's lib reads its store as $DIR, never $FLEET_DISPATCH_DIR. That name is only the entry's
+# RULE 10: a temp file has an owner that removes it however the run ends: a trap that names it, a move into place, an
+# exec that opens it before an rm unlinks it,
+# or a dir the script owns; in a fleet tool, its SCRATCH (scratch_mktemp, .local/lib/scratch.sh). A trailing rm is
+# no owner: a timeout, a systemd stop or oomd's TERM skips it, and on a tmpfs /tmp each leaked file is RAM the user
+# slice never gets back (razer: 11 GiB of /tmp, 21 OOM kills, ar-10135). Rule 8's caller cleanup is that same
+# trailing rm, so it frees a temp on a normal return only. Checked: every shell file under .local/src/fleet-* and
+# .local/src/agent-queue, and any under .local/bin or .local/src this change touches (against rule 5's base);
+# `tests/lint-mktemp.py <file>...` lists the rest of the tree. The planted sites are the controls.
+if command -v python3 >/dev/null 2>&1; then
+  mk_plant=$(mktemp -d)
+  printf '%s\n' 'f=$(mktemp)' 'rm -f "$f"' >"$mk_plant/planted"
+  printf '%s\n' 'f=$(mktemp)' "trap 'rm -f \"\$f\"' EXIT" 'd=$(mktemp -d "$SCRATCH/x.XXXXXX")' 's=$(scratch_mktemp)' \
+    't=$(mktemp "$out.XXXXXX")' 'mv -f "$t" "$out"' 'a=$(mktemp)' 'exec {w}>"$a" {r}<"$a"' 'rm -f -- "$a"' >"$mk_plant/owned"
+  declare -A mk_touched=()
+  if [ -n "${pd_base:-}" ]; then
+    while IFS= read -r f; do mk_touched[$f]=1; done < <(git -c core.quotePath=false diff --name-only "$pd_base")
+  fi
+  mk_files=()
+  for f in "${FILES[@]}"; do
+    case "$f" in
+      .local/src/fleet-*/* | .local/src/agent-queue/*) mk_files+=("$f") ;;
+      .local/bin/* | .local/src/*) [ -z "${mk_touched[$f]:-}" ] || mk_files+=("$f") ;;
+    esac
+  done
+  if tests/lint-mktemp.py "$mk_plant/planted" >/dev/null 2>&1 || ! tests/lint-mktemp.py "$mk_plant/owned" >/dev/null 2>&1; then
+    echo "house-rules: FAILED - the mktemp lint missed its planted bare temp or refused an owned one (tests/lint-mktemp.py is broken)" >&2
+    rc=1
+  elif [ "${#mk_files[@]}" -eq 0 ]; then
+    echo "mktemp-owner: no fleet or changed script to check"
+  elif ! mk_hits=$(tests/lint-mktemp.py "${mk_files[@]}"); then
+    echo "house-rules: FAILED - a temp file only a trailing rm removes, which a kill skips:" >&2
+    printf '%s\n' "$mk_hits" | sed 's/^/  /' >&2
+    echo "  Give it an owner: scratch_mktemp (.local/lib/scratch.sh) in a fleet tool, else a trap that names it or a mv into place (tests/lint.sh rule 10)." >&2
+    rc=1
+  else
+    echo "house-rules: every temp in ${#mk_files[@]} fleet or changed script(s) has an owner"
+  fi
+  rm -rf "$mk_plant"
+  ran+=("mktemp-owner")
+else
+  echo "mktemp-owner: python3 NOT INSTALLED (skipped)"
+  skipped+=("mktemp-owner")
+fi
+
+# RULE 11: fleet-dispatch's lib reads its store as $DIR, never $FLEET_DISPATCH_DIR. That name is only the entry's
 # override (`DIR="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}"`), unset on the timer, so under set -u a lib read of it
 # kills the pass; the test harness exports it (tests/unit/fleet_dispatch/common.bash), so no unit test sees it
 # (#6109: every reap died at after-rows until the fix).
 if fd_hits=$(git grep -n 'FLEET_DISPATCH_DIR' -- .local/src/fleet-dispatch/lib); then
   echo "house-rules: FAILED - fleet-dispatch's lib reads \$FLEET_DISPATCH_DIR, unset on the timer:" >&2
   printf '%s\n' "$fd_hits" | sed 's/^/  /' >&2
-  echo "  Read \$DIR, which the entry resolves from it. See tests/lint.sh rule 10." >&2
+  echo "  Read \$DIR, which the entry resolves from it. See tests/lint.sh rule 11." >&2
   rc=1
 else
   echo "house-rules: fleet-dispatch's lib reads its store as \$DIR"

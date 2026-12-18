@@ -181,9 +181,10 @@ bats_require_minimum_version 1.5.0
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
   assert_success
   assert_called 'timeout --foreground -k 5 90 ssh -n -T -o BatchMode=yes'
-  # The wedged dir and the record share (record_read) are this run's alone: both gone at exit, each trap kept.
+  # The wedged dir and the run's scratch (scratch_open, where record_read shares) are this run's alone: both gone at
+  # exit, each trap kept.
   assert_equal "$(compgen -G "${TMPDIR:-/tmp}/fleet-ssh-wedged.*" || :)" ''
-  assert_equal "$(compgen -G "${TMPDIR:-/tmp}/fleet-dispatch-record.*" || :)" ''
+  assert_equal "$(compgen -G "${TMPDIR:-/tmp}/fleet-dispatch.*" || :)" ''
 }
 
 
