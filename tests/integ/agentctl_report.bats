@@ -335,6 +335,21 @@ field() { awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STAT
   assert_equal "$(cat "$AGENTCTL_STATE_DIR/probe/last-outcome")" FAILED
 }
 
+@test "a stop hook records a death by SIGPIPE as FAILED and state=error, though systemd calls it success (ar-10085)" {
+  "$AGENTCTL_BIN" report --name probe --lifecycle start
+  SERVICE_RESULT=success EXIT_CODE=killed EXIT_STATUS=PIPE run "$AGENTCTL_BIN" report --name probe --lifecycle stop
+  assert_success
+  assert_equal "$(cat "$AGENTCTL_STATE_DIR/probe/last-outcome")" FAILED
+  assert_equal "$(awk -F= '$1 == "state" { print $2 }' "$AGENTCTL_STATE_DIR/probe/status")" error
+  run tail -1 "$AGENTCTL_STATE_DIR/probe/activity.log"
+  assert_output --partial 'killed by SIGPIPE'
+  # Negative control: a clean exit by another signal (SIGTERM on stop) stays STALLED and idle.
+  "$AGENTCTL_BIN" report --name probe --lifecycle start
+  SERVICE_RESULT=success EXIT_CODE=killed EXIT_STATUS=TERM "$AGENTCTL_BIN" report --name probe --lifecycle stop
+  assert_equal "$(cat "$AGENTCTL_STATE_DIR/probe/last-outcome")" STALLED
+  assert_equal "$(awk -F= '$1 == "state" { print $2 }' "$AGENTCTL_STATE_DIR/probe/status")" idle
+}
+
 @test "the OnFailure handler does nothing after a stop hook that ran: one ledger line (ar-9313)" {
   INVOCATION_ID=inv1 "$AGENTCTL_BIN" report --name probe --lifecycle start
   INVOCATION_ID=inv1 SERVICE_RESULT=exit-code EXIT_STATUS=1 "$AGENTCTL_BIN" report --name probe --lifecycle stop

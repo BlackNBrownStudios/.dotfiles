@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-shepherd lib/pass.sh: The scheduled pass in its tmux pane: the run, open, passes, stats and stuck subcommands, launching, scoring, replacing and pricing a pass.
+# fleet-shepherd lib/pass.sh: The scheduled pass in its tmux pane: the run and open subcommands, launching, scoring, replacing and pricing a pass.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # publish <verdict> <detail>: the run's outcome, and the pass it started as the runner's item, so
@@ -13,41 +13,6 @@ publish() {
   proof_outcome "$NAME" "$1" "$2" 2>/dev/null || true
 }
 
-# pass_entry <id> -> the registry file of the live claude holding session <id>, in any account; exit 1 when
-# none. Which sessions run is live-sessions.sh's rule (live_session_rows), sourced by the entry point.
-pass_entry() {
-  local f sid
-  while IFS=$'\t' read -r f _ sid; do
-    [ "$sid" = "$1" ] && { echo "$f"; return 0; }
-  done < <(live_session_rows)
-  return 1
-}
-
-# pass_status <id> -> the session's claude status (idle, busy, shell, waiting), or gone.
-pass_status() {
-  local f
-  if f="$(pass_entry "$1")"; then jq -r '.status // "idle"' "$f"; else echo gone; fi
-}
-
-# pass_place <id> [recorded pane] -> "<pane>\t<session>\t<window index>\t<window name>\t<dead 0|1>"
-# on $SERVER; exit 1 when the pass has no pane there. Identity is the pane, never the window name:
-# hub resumed a pass on 2026-11-04 in a window named by its session id, and every surface read
-# "no pass running". The registry's `tmux` field (<session>:@<window>.%<pane>) follows a resume.
-# Its session has to match, because pane ids are per server and it does not name one.
-# list-panes, because display-message falls back to another pane when its target is gone.
-pass_place() {
-  local f at="" panes row
-  panes="$(tmux -L "$SERVER" list-panes -a -F "#{pane_id}"$'\t'"#{session_name}"$'\t'"#{window_index}"$'\t'"#{window_name}"$'\t'"#{pane_dead}" 2>/dev/null)"
-  f="$(pass_entry "$1")" && at="$(jq -r '.tmux // empty' "$f")"
-  if [ -n "$at" ]; then
-    row="$(awk -F'\t' -v p="%${at##*%}" -v s="${at%%:*}" '$1 == p && $2 == s' <<<"$panes")"
-    [ -z "$row" ] || { echo "$row"; return 0; }
-  fi
-  [ -n "${2:-}" ] || return 1
-  row="$(awk -F'\t' -v p="$2" '$1 == p' <<<"$panes")"
-  [ -n "$row" ] && echo "$row"
-}
-
 # talking <id> -> 0 when the human typed into the pass in the last lease window. The pass's own
 # prompt is the first human-origin entry, so it never counts; tool results carry no origin.
 talking() {
@@ -57,41 +22,9 @@ talking() {
 }
 
 # last_human_epoch <id> <first entry to count> -> the epoch of the human's last turn in the session's
-# transcript, exit 1 with none. A pass skips entry 1 (its own prompt); a hand-started session counts it.
-last_human_epoch() {
-  local tp at
-  tp="$(session_transcript "$1")"
-  [ -n "$tp" ] || return 1
-  at="$(jq -r "$JQ_TURNS"' select(human) | .timestamp' "$tp" 2>/dev/null | tail -n +"$2" | grep . | tail -n 1)"
-  # Checked first: `date -d ""` is midnight today, which read as talking for a lease after it.
-  [ -n "$at" ] && date -d "$at" +%s 2>/dev/null
-}
-
-# nudge_held_off -> the JSON array of session ids a nudge line waits on (ar-1576, 2026-11-10: three
-# passes sent one hand-started session the plan-finished nudge in minutes, the human still in it):
-# the human typed into the session in the last FLEET_SHEPHERD_LEASE_MIN, or it was sent any nudge in
-# the last FLEET_SHEPHERD_NUDGE_GAP_MIN. Only a row a nudge line could name is read; a remote
-# session has no local transcript, so only the gap holds it.
-nudge_held_off() {
-  local sid at t now held=""
-  now="$(date +%s)"
-  while read -r sid; do
-    [ -n "$sid" ] || continue
-    at="$(last_human_epoch "$sid" 1)" && [ $((now - at)) -lt $((FLEET_SHEPHERD_LEASE_MIN * 60)) ] && { held+="$sid"$'\n'; continue; }
-    # The newest claim, not the last line: store-sync merges two machines' lines as a union, so order is not time.
-    at=0
-    while read -r t; do
-      t="$(date -d "$t" +%s 2>/dev/null)" && [ "$t" -gt "$at" ] && at="$t"
-    done < <([ -r "$LEDGER/nudges.jsonl" ] && jq -R --arg s "$sid" 'fromjson? | select(.kind == "nudge" and .sid == $s) | .at' -r "$LEDGER/nudges.jsonl" 2>/dev/null)
-    [ "$at" -gt 0 ] && [ $((now - at)) -lt $((FLEET_SHEPHERD_NUDGE_GAP_MIN * 60)) ] && held+="$sid"$'\n'
-  # bounded: a numeric setting
-  done < <(jq -r --argjson needs_min "$FLEET_SHEPHERD_NEEDS_NUDGE_MIN" "$FIN_JQ$KEPT_JQ$CLOSE_NUDGE_JQ$HELD_JQ$NEEDS_NUDGE_JQ"'(.sessions // [])[]
-    | select(kept | not) | select(close_nudge | not)
-    | select(needs_nudge or ((finished or (.bucket | IN("STALLED","CHAT"))) and (.nudged | not)
-        and (.own_asks // 0) == 0 and ((.bucket == "STALLED" and sighted) or held)))
-    | .session_id' "$STATE_FILE" 2>/dev/null)
-printf '%s' "$held" | jq -Rsc 'split("\n") | map(select(. != ""))'
-}
+# transcript, exit 1 with none. A pass skips entry 1 (its own prompt). The Rust store's (shepherd/due.rs),
+# which the due lines' nudge hold-off reads too.
+last_human_epoch() { shep_store last-human-epoch -- "$1" "$2"; }
 
 # conversation <id> <since epoch> -> what the human said to the pass after <since> and what it
 # answered, oldest first, the answer being the last thing it wrote before their next turn. It
@@ -126,7 +59,7 @@ score_pass() {
   # shellcheck source=/dev/null
   . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || return 0
   proof_restore "$LEDGER/.proof-$id" || proof_watch "$LEDGER/log.md"
-  log="$(scratch_mktemp)"
+  log="$(scratch_mktemp)" || return 0
   tp="$(session_transcript "$id")"
   # The log is the pass's tool calls, each written tool:<name>, then its last text block alone: a
   # report quoting another session ("would you like me to proceed?") is not the pass asking.
@@ -451,12 +384,6 @@ replace_pass() {
   sd+="${sd:+; }${scored#*$'\t'}"
 }
 
-# stuck_min -> minutes with lines due and no pass before the shepherd reads as stuck.
-stuck_min() {
-  if cut -f4 "$DUE_LAST" 2>/dev/null | grep -E -- "$FLEET_SHEPHERD_URGENT_RE" >/dev/null; then echo "$FLEET_SHEPHERD_STUCK_MIN"
-  else echo $(( FLEET_SHEPHERD_STUCK_MIN + FLEET_SHEPHERD_DEBOUNCE_MIN )); fi
-}
-
 # no_pass_why <due> -> why this run starts no pass; exit 1 when it should start one. Nothing due
 # starts none; something due starts one once FLEET_SHEPHERD_DEBOUNCE_MIN (less the tick slack) has
 # passed since the last pass started, or at once for a line FLEET_SHEPHERD_URGENT_RE matches.
@@ -601,84 +528,4 @@ cmd_run() {
   [ -z "$sv" ]
 }
 
-# passes [n]: the pass running now, then the last n scored, newest first.
-cmd_passes() {
-  local id start n
-  if { read -r id start n _; } 2>/dev/null < "$PASS" && [ -n "$id" ]; then
-    printf '%s\t%s\tnow\t%s due, %s\n' "$(date -u -d "@$start" '+%F %H:%M')" "$id" "$n" "$(pass_status "$id")"
-  elif [ ! -s "$PASSES" ]; then
-    echo "no passes yet: the runner starts one when something is due (agentctl status shepherd)"
-    return 0
-  fi
-  tail -n "${1:-20}" "$PASSES" 2>/dev/null | tac
-  return 0
-}
-
 lines() { local c; c="$(grep -c . "$1" 2>/dev/null)"; echo "${c:-0}"; }
-
-# stats: the numbers, read from the ledgers as they are; writes nothing. A 24h count reads log.md's
-# `- HH:MM UTC MM-DD: <verb> ...` receipts, so a pass that moved a line without logging it is not counted.
-shepherd_stats() {
-  local now id="" start="" where="" pane="" place last="" lstart lid lverdict st=""
-  now=$(date +%s)
-  { read -r id start _ pane; } 2>/dev/null < "$PASS" || true
-  last="$(tail -n 1 "$PASSES" 2>/dev/null)"
-  IFS=$'\t' read -r lstart lid lverdict _ <<<"$last"
-  [ -z "$lstart" ] || lstart="$(date -u -d "$lstart" +%s 2>/dev/null)" || lstart=""
-  if [ -n "$id" ]; then
-    st="$(pass_status "$id")"
-    place="$(pass_place "$id" "$pane")" && where="$(cut -f2,3 --output-delimiter=: <<<"$place")"
-  fi
-  { [ ! -r "$LEDGER/log.md" ] || awk -v now="$(date -u '+%m-%d %H:%M')" -v cut="$(date -u -d '24 hours ago' '+%m-%d %H:%M')" '
-    match($0, /^- [0-9][0-9]:[0-9][0-9] UTC [0-9][0-9]-[0-9][0-9]: /) {
-      k = substr($0, 13, 5) " " substr($0, 3, 5)
-      if (cut <= now ? (k < cut || k > now) : (k < cut && k > now)) next
-      v = $5; sub(/:$/, "", v); print v
-    }' "$LEDGER/log.md"; } |
-    # bounded: a number, flag or timestamp; a number or flag with a null or zero default
-    jq -Rsc --argjson now "$now" --argjson pstart "${start:-null}" --argjson lstart "${lstart:-null}" \
-      --arg verdict "$lverdict" --arg lid "$lid" --arg id "$id" --arg st "$st" \
-      --arg attach "tmux -L $SERVER attach -t ${where:-$SESSION:$WINDOW}" \
-      --slurpfile due <(printf '%s\n' "$(lines "$DUE_LAST")") \
-      --argjson unhandled "$(cut -f4 "$DUE_LAST" 2>/dev/null | grep -c '^unhandled: ')" \
-      --argjson streak "$(cat "$UNHANDLED" 2>/dev/null | awk -F'\t' '$2 + 0 > m { m = $2 + 0 } END { print m + 0 }')" \
-      --slurpfile skipped <(printf '%s\n' "$(lines "$SKIPPED")") \
-      --slurpfile paged <(printf '%s\n' "$(lines "$PAGED")") \
-      --slurpfile passes <(printf '%s\n' "$(awk -F'\t' -v c="$(date -u -d '24 hours ago' '+%F %H:%M')" '$1 >= c' "$PASSES" 2>/dev/null | grep -c .)") \
-      --argjson stuckmin "$(stuck_min)" '
-      (split("\n") | map(select(length > 0))) as $v
-      | def n(w): $v | map(select(. == w)) | length;
-      def nul: if . == "" then null else . end;
-      ($pstart // $lstart) as $start
-      | (if $start == null then null else $now - $start end) as $age
-      | (if $due[0] > 0 and ($age == null or $age > $stuckmin * 60)
-           then "\($due[0]) due and no pass started in \(if $age == null then "the ledger" else "\($age / 60 | floor)m" end)"
-         elif $streak >= 2 then "an unhandled due line at \($streak) checks in a row"
-         else null end) as $stuck
-      | {state: $due[0], due: $due[0], unhandled: $unhandled, unhandled_checks: $streak, skipped: $skipped[0], paged: $paged[0],
-         nudges_24h: n("nudged"), escalations_24h: n("escalated"), skips_24h: n("skipped"),
-         takeovers_24h: n("takeover"), takeovers_failed_24h: n("takeover-failed"),
-         passes_24h: $passes[0], pass_running: ($id != ""),
-         pass_id: ($id | nul), pass_status: ($st | nul),
-         pass_age_s: (if $pstart == null then null else $now - $pstart end),
-         attach: (if $id == "" then null else $attach end),
-         last_pass_epoch: $start, last_pass_age_s: $age,
-         last_pass_id: ($lid | nul), last_verdict: ($verdict | nul),
-         stuck: ($stuck != null), stuck_why: $stuck}'
-}
-
-# stuck: exit 1 naming why when the shepherd has stopped passing, else 0 (stats decides; the
-# Sentinel watch shepherd-stuck runs it). The output is what the page carries.
-cmd_stuck() {
-  local s
-  s="$(shepherd_stats)" && [ -n "$s" ] || die "could not read the shepherd's ledger at $LEDGER"
-  if [ "$(jq -r .stuck <<<"$s")" != true ]; then
-    jq -r '"passing: \(.due) due, last pass \(if .last_pass_age_s then "\(.last_pass_age_s / 60 | floor)m ago" else "none on record" end)"' <<<"$s"
-    return 0
-  fi
-  jq -r '"stuck: \(.stuck_why)",
-    "last pass: \(.last_pass_id // "none" | .[:8]) \(.last_verdict // "")",
-    (if .pass_id then "pass now: \(.pass_id[:8]) \(.pass_status), \(.pass_age_s // 0 | . / 60 | floor)m: \(.attach)" else empty end)' <<<"$s"
-  head -n 5 "$DUE_LAST" 2>/dev/null | cut -f4
-  return 1
-}

@@ -36,7 +36,7 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   assert_output --partial "asked about queue item fix-crash (PR o/game#12 is in conflict with its base at ${h1:0:12} after 2 land tries"
   grep -q 'PR o/game#12 is in conflict with its base after 2 land tries' "$HOME"/.agent/asks/*/"$(agent-queue show fix-crash --json | jq -r .ask)".md || fail 'the ask lacks the PR'
-  assert_not_called 'ptask game --agent add'
+  assert_not_called 'ptask game --owner agent add'
 }
 
 

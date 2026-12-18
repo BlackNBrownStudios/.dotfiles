@@ -4,7 +4,7 @@
 use super::due::Out;
 use super::sys::{run, Env, Opt};
 use super::view::{judge_line, wrap};
-use super::{EX_BAD_CALL, EX_MISSING};
+use super::{err, Say, EX_BAD_CALL, EX_MISSING};
 use crate::json::{self, Value};
 use agent_core::asks::Ask;
 use std::path::{Path, PathBuf};
@@ -303,12 +303,17 @@ fn args(words: &[String]) -> Option<(&str, bool)> {
 }
 
 pub fn trace(env: &Env, words: &[String]) -> Out {
+    trace_to(env, words, &mut err)
+}
+
+/// `trace`, with a refusal said through `say`.
+pub(crate) fn trace_to(env: &Env, words: &[String], say: Say) -> Out {
     let Some((id, as_json)) = args(words) else {
-        eprintln!("{USAGE}");
+        say(USAGE.into());
         return (String::new(), EX_BAD_CALL);
     };
     let Some(file) = env.find(id) else {
-        eprintln!("agent-ask: no ask '{id}'");
+        say(format!("agent-ask: no ask '{id}'"));
         return (String::new(), EX_MISSING);
     };
     let a = env.ask(&file);

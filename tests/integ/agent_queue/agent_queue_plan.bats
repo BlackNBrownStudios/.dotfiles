@@ -197,7 +197,7 @@ load 'common'
   [ "$status" -eq 5 ]
   assert_output --partial 'waits on its epic: new proposal'
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued")" ]
-  ! grep -qF -- '--agent add' "$NOTES_FIXTURE/calls.log"
+  ! grep -qF -- '--owner agent add' "$NOTES_FIXTURE/calls.log"
   echo '{"action":"dropped","text":"epic(ui): a lobby #plan/my-plan","why":"a fix, not a capability"}' >> "$NOTES_FIXTURE/trace"
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --dry-run
   assert_failure
@@ -337,11 +337,11 @@ EOF2
   # P1 runs on lv-1; P2 runs on lv-2, and lv-4 waits on lv-2 until P2's landing closes it.
   [ "$(field "$(item queued tk-p1)" row)" = level:lv-1 ]
   [ "$(field "$(item queued tk-p2)" row)" = level:lv-2 ]
-  run grep -c 'ptask level --agent tag --add after/lv-2 lv-4$' "$NOTES_FIXTURE/calls.log"
+  run grep -c 'ptask level --owner agent tag --add after/lv-2 lv-4$' "$NOTES_FIXTURE/calls.log"
   assert_output 1
   # NEGATIVE CONTROL: a phase whose taken row is closed, and one that takes none, file their own row, and no row is a stand-in.
   [ "$(field "$(item queued tk-p3)" row)" = level:lv-7 ]
-  run grep '^notes --profile bnb ptask level --agent add' "$NOTES_FIXTURE/calls.log"
+  run grep '^notes --profile bnb ptask level --owner agent add' "$NOTES_FIXTURE/calls.log"
   assert_equal "${#lines[@]}" 2
   refute_output --partial '#takes/'
 }
@@ -359,7 +359,7 @@ EOF2
   assert_not_called 'after/lv-1'
   # NEGATIVE CONTROL: a row already being worked is not taken; the phase files its own row, no stand-in.
   [ "$(field "$(item queued tg-p3)" row)" = level:lv-7 ]
-  run grep '^notes --profile bnb ptask level --agent add' "$NOTES_FIXTURE/calls.log"
+  run grep '^notes --profile bnb ptask level --owner agent add' "$NOTES_FIXTURE/calls.log"
   assert_equal "${#lines[@]}" 1
   refute_output --partial '#takes/'
 }
@@ -805,7 +805,7 @@ EOF
   assert_output --partial "kept mid-p3 on its board row lv-9"
   assert_line 'gated row lv-9 (mid-p3) on after/lv-50'
   # lv-9 has no profile, so the tag call carries none (a tab-split read once shifted the lane into it).
-  run grep -x 'notes ptask level --agent tag --add after/lv-50 lv-9' "$NOTES_FIXTURE/calls.log"
+  run grep -x 'notes ptask level --owner agent tag --add after/lv-50 lv-9' "$NOTES_FIXTURE/calls.log"
   assert_success
   # No row: not for the new phase, the plan, or the phases already filed.
   run grep -c ' add ' "$NOTES_FIXTURE/calls.log"

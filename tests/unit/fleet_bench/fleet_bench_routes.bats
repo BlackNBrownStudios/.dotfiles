@@ -21,9 +21,9 @@ load 'common'
   [ "$(grep -c -- '--tags red watch cause:' "$PLOG")" = 3 ]
   run grep -c 'watch): puck' "$PLOG" "$BOARD"
   assert_output --partial "$BOARD:0"
-  run grep -c -- '--agent add check(watch): spend tripped since .* --detail .*; agent work, one ask for the human'"'"'s part: the spend watch pages on its own; own it: file that part as one agent-ask' "$NLOG"
+  run grep -c -- '--owner agent add check(watch): spend tripped since .* --detail .*; agent work, one ask for the human'"'"'s part: the spend watch pages on its own; own it: file that part as one agent-ask' "$NLOG"
   assert_output 1
-  run grep -c -- '--agent add check(watch): nightly tripped since .* --detail .*; owned by ar-9: its plan owns it; get that work running' "$NLOG"
+  run grep -c -- '--owner agent add check(watch): nightly tripped since .* --detail .*; owned by ar-9: its plan owns it; get that work running' "$NLOG"
   assert_output 1
   run grep -c -- 'tripped since .* --detail .*; script: dotfiles-deploy' "$NLOG"
   assert_output 1
@@ -49,7 +49,7 @@ load 'common'
   assert_failure
   assert_output --partial 'board upsert lock'
   assert_output --partial '1 queued as red fixes'
-  run grep -c -- '--agent add' "$NLOG"
+  run grep -c -- '--owner agent add' "$NLOG"
   assert_output 0
   [ ! -s "$BOARD.home" ]
   # Negative control: with the lock free the same pass files the agent row and the human sheet's row.
@@ -97,7 +97,7 @@ load 'common'
   run "$SUBJECT_TRIAGE" triage
   assert_success
   # the pass files other causes (the alpha log errors), so only this key's writes are counted
-  run grep -c -- '--agent add check(watch): spend' "$NLOG"
+  run grep -c -- '--owner agent add check(watch): spend' "$NLOG"
   assert_output 1
   run grep -c 'ptask agent-runtime drop hm-5 --why moved to the agent board' "$NLOG"
   assert_output 1
@@ -115,7 +115,7 @@ load 'common'
   run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial 'started on the human sheet, left there'
-  run grep -c -- '--agent add check(watch): spend' "$NLOG"
+  run grep -c -- '--owner agent add check(watch): spend' "$NLOG"
   assert_output 0
   run grep -c ' drop hm-5' "$NLOG"
   assert_output 0
@@ -130,7 +130,7 @@ load 'common'
   route 'watch.: spend' alert - 'the spend watch pages on its own'
   run "$SUBJECT_TRIAGE" triage
   assert_success
-  run grep -c -- '--agent add check(watch): spend' "$NLOG"
+  run grep -c -- '--owner agent add check(watch): spend' "$NLOG"
   assert_output 1
   : > "$NLOG"
   run "$SUBJECT_TRIAGE" triage
@@ -154,7 +154,7 @@ load 'common'
   assert_output 0
   run grep -c 'check(watch): puck.*for the human: check the puck' "$BOARD.home"
   assert_output 1
-  run grep -c -- '--agent drop ar-77 --why moved to the home-config sheet' "$NLOG"
+  run grep -c -- '--owner agent drop ar-77 --why moved to the home-config sheet' "$NLOG"
   assert_output 1
 }
 
@@ -166,9 +166,9 @@ load 'common'
   hand_row ' ' 'check(watch): puck tripped since 2026-11-01, by hand'
   run "$SUBJECT_TRIAGE" triage
   assert_success
-  run grep -c -- '--agent drop ar-91 --why moved to the home-config sheet' "$NLOG"
+  run grep -c -- '--owner agent drop ar-91 --why moved to the home-config sheet' "$NLOG"
   assert_output 1
-  run grep -c -- '--agent drop check(watch): puck' "$NLOG"
+  run grep -c -- '--owner agent drop check(watch): puck' "$NLOG"
   assert_output 0
 }
 

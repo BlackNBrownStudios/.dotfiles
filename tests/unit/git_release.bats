@@ -332,8 +332,8 @@ tag() { git -C "$REPO" tag "$1"; }
   assert_output ''
 }
 
-@test "git_prev_tag, git_latest_tag: a long tag list writes no broken pipe when SIGPIPE is ignored, as under systemd" {
-  # The agentctl unit runs with IgnoreSIGPIPE=yes: a `printf | head -1` over more tags than one
+@test "git_prev_tag, git_latest_tag: a long tag list writes no broken pipe when SIGPIPE is ignored" {
+  # Under a launcher that ignores SIGPIPE (the agentctl unit did until ar-10085) a `printf | head -1` over more tags than one
   # write holds left printf an EPIPE, logged into release-state.stderr.log (ar-2384).
   commit a; sha=$(git -C "$REPO" rev-parse HEAD)
   for i in $(seq 1 20000); do printf '%s refs/tags/v1.0.%s\n' "$sha" "$i"; done > "$REPO/.git/packed-refs"

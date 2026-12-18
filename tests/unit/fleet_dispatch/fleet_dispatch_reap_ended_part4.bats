@@ -103,10 +103,10 @@ load 'fleet_dispatch_reap_ended'
   rm "$NOTES_FIXTURE/ask.refuse"
   run cmd_reap
   id=$(agent-queue show fix-crash --json | jq -r .ask)
-  assert_output --partial "queue item fix-crash (ask $id, waiting on ask $id)"
+  assert_output --partial "queue item fix-crash (ask $id, queued on ask $id)"
   run cmd_reap
   refute_output --partial 'fix-crash'
-  assert_not_called 'ptask game --agent add'
+  assert_not_called 'ptask game --owner agent add'
   assert_equal "$(grep -c 'agent-notify' "$NOTES_FIXTURE/calls.log")" 0
 }
 
@@ -154,6 +154,7 @@ load 'fleet_dispatch_reap_ended'
   assert_equal "$(jq -r '[.state, .salvage, .lost] | join("|")' <<<"$it")" 'queued|feat/fix@abc123|razer-laptop sid-a'
   [[ "$(jq -r .note <<<"$it")" == "session game-agent-1 lost with its host razer-laptop, unanswered for 600s; requeued from feat/fix@abc123; was: patched the parser, tests next" ]] || fail "note: $(jq -r .note <<<"$it")"
   grep -q 'host razer-laptop lost, queue item fix-crash requeued from feat/fix@abc123' "$FLEET_DISPATCH_JOURNAL" || fail 'no log line for the lost host'
+  grep -q 'razer-laptop does not answer ctl-hel1 either' "$FLEET_DISPATCH_JOURNAL" || fail 'requeued with no second lease home confirming the host is down'
   run item_brief "$it"
   assert_output --partial 'left its unfinished work on branch feat/fix at abc123 on origin'
   assert_output --partial 'An earlier run of this item on razer-laptop was lost when that machine stopped answering, rebooted or ran out of memory: anything it had not pushed is gone with it. Its last note: patched the parser, tests next'

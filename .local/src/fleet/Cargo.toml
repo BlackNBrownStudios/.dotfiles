@@ -8,6 +8,13 @@ build = "build.rs"
 [lib]
 path = "src/lib.rs"
 
+# `front`: the bins and what they embed (FLEET_SRC_HASH, one FLEET_BASH_HASH_<TOOL> per bash tool).
+# hub-core takes the lib without it, so a bash edit rebuilds only these fronts, never hub-core,
+# hub-tui and agent-web (ar-10215: on a 4-core host that chain outran autopull's build budget).
+[features]
+default = ["front"]
+front = []
+
 [dependencies]
 # The one Ask type (agent-core asks.rs) and the one project lookup every fleet reader shares.
 agent-core = { path = "../agent-core" }
@@ -16,23 +23,34 @@ project-map = { path = "../project-map" }
 [[bin]]
 name = "agent-queue"
 path = "src/bin/agent-queue.rs"
+required-features = ["front"]
 
 [[bin]]
 name = "claude-acct"
 path = "src/bin/claude-acct.rs"
+required-features = ["front"]
 
 [[bin]]
 name = "agent-ask"
 path = "src/bin/agent-ask.rs"
+required-features = ["front"]
 
 [[bin]]
 name = "fleet-bench"
 path = "src/bin/fleet-bench.rs"
+required-features = ["front"]
 
 [[bin]]
 name = "fleet-sessions"
 path = "src/bin/fleet-sessions.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "fleet-shepherd"
+path = "src/bin/fleet-shepherd.rs"
+required-features = ["front"]
 
 [[bin]]
 name = "fleet-forge"
 path = "src/bin/fleet-forge.rs"
+required-features = ["front"]

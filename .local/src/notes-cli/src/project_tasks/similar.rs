@@ -179,16 +179,11 @@ pub(super) fn session_grammar(row: &str) -> Result<()> {
     Ok(())
 }
 
-/// Each lane's sheet text, human first (empty with no sheet): what [`shortlist`] reads.
-/// On one sheet that is the one file, read once ([`Lane::sheets`]).
-pub(super) fn both_lanes(p: &Profile, name: &str) -> Result<Vec<(Lane, String)>> {
-    Lane::sheets(&projects::project_dir(p, name)?)
-        .iter()
-        .map(|&l| {
-            let c = sheet_and_content(p, name, l)?.map(|(_, c)| c);
-            Ok((l, c.unwrap_or_default()))
-        })
-        .collect()
+/// The project's sheet text (empty with no sheet): what [`shortlist`] reads.
+pub(super) fn sheet_text(p: &Profile, name: &str) -> Result<String> {
+    Ok(sheet_and_content(p, name)?
+        .map(|(_, c)| c)
+        .unwrap_or_default())
 }
 
 /// The live plans an epic `row`'s shortlist reads: [`crate::live_plans::read`] for the board's
@@ -198,16 +193,15 @@ pub(super) fn epic_plans(
     p: &Profile,
     name: &str,
     row: &str,
-    lanes: &[(Lane, String)],
+    content: &str,
 ) -> Result<Vec<crate::live_plans::LivePlan>> {
     if !crate::epics::is_epic(row) {
         return Ok(Vec::new());
     }
     let dir = projects::project_dir(p, name)?;
     let board = dir.file_name().map_or(name.into(), |n| n.to_string_lossy());
-    let epics: HashSet<String> = lanes
-        .iter()
-        .flat_map(|(_, c)| c.lines())
+    let epics: HashSet<String> = content
+        .lines()
         .filter(|r| md::is_open_task(r) && feature_epic(r))
         .filter_map(md::row_id)
         .collect();
@@ -248,7 +242,7 @@ impl Kind {
     }
 }
 
-/// One shortlist entry: its [`share`] with the text, what it is, the lane of its row (a plan's:
+/// One shortlist entry: its [`share`] with the text, what it is, the owner of its row (a plan's:
 /// its epic's), its row's id (a plan's: its epic's) and its text.
 pub(super) struct Hit {
     pub(super) pct: usize,
@@ -259,11 +253,11 @@ pub(super) struct Hit {
 }
 
 impl Hit {
-    pub(super) fn of(pct: usize, kind: Kind, lane: Lane, line: &str) -> Hit {
+    pub(super) fn of(pct: usize, kind: Kind, line: &str) -> Hit {
         Hit {
             pct,
             kind,
-            lane,
+            lane: crate::agent_sheet::owner(line),
             id: md::row_id(line),
             text: md::task_text(line),
         }
@@ -277,7 +271,7 @@ impl Hit {
 /// their title. A standing (`... to standard`) epic is a system's catch-all, never a feature's
 /// twin, so neither slot lists one.
 pub(super) fn shortlist(
-    lanes: &[(Lane, String)],
+    content: &str,
     plans: &[crate::live_plans::LivePlan],
     text: &str,
 ) -> Vec<Hit> {
@@ -286,13 +280,9 @@ pub(super) fn shortlist(
         v.truncate(top);
         v
     };
-    let rows = lanes
-        .iter()
-        .flat_map(|(l, c)| {
-            similar(c, text, SHORTLIST_TOP)
-                .into_iter()
-                .map(|(pct, r)| Hit::of(pct, Kind::Row, *l, r))
-        })
+    let rows = similar(content, text, SHORTLIST_TOP)
+        .into_iter()
+        .map(|(pct, r)| Hit::of(pct, Kind::Row, r))
         .collect();
     let mut hits = best(rows, SHORTLIST_TOP);
     if !crate::epics::is_epic(&format!("- [ ] {text}")) {
@@ -300,23 +290,16 @@ pub(super) fn shortlist(
     }
     let feature = feature_epic;
     let listed: HashSet<String> = hits.iter().filter_map(|h| h.id.clone()).collect();
-    let epics = lanes
-        .iter()
-        .flat_map(|(l, c)| {
-            similar_where(c, text, usize::MAX, EPIC_MIN_SIMILAR, feature)
-                .into_iter()
-                .map(|(pct, r)| Hit::of(pct, Kind::Epic, *l, r))
-        })
+    let epics = similar_where(content, text, usize::MAX, EPIC_MIN_SIMILAR, feature)
+        .into_iter()
+        .map(|(pct, r)| Hit::of(pct, Kind::Epic, r))
         .filter(|h| h.id.as_ref().is_none_or(|id| !listed.contains(id)))
         .collect();
     hits.extend(best(epics, EPIC_SHORTLIST_TOP));
-    let open: std::collections::HashMap<String, Lane> = lanes
-        .iter()
-        .flat_map(|(l, c)| {
-            c.lines()
-                .filter(|r| md::is_open_task(r) && feature(r))
-                .filter_map(|r| md::row_id(r).map(|id| (id, *l)))
-        })
+    let open: std::collections::HashMap<String, Lane> = content
+        .lines()
+        .filter(|r| md::is_open_task(r) && feature(r))
+        .filter_map(|r| md::row_id(r).map(|id| (id, crate::agent_sheet::owner(r))))
         .collect();
     let want = title_words(&format!("- [ ] {text}")).1;
     let served = plans
@@ -549,20 +532,20 @@ pub struct SimilarArgs {
     pub(super) text: Vec<String>,
 }
 
-pub fn similar_rows(p: &Profile, name: &str, a: &SimilarArgs, lane: Lane) -> Result<i32> {
+pub fn similar_rows(p: &Profile, name: &str, a: &SimilarArgs) -> Result<i32> {
     let (text, top, json, epic) = (&a.text.join(" "), a.top, a.json, a.epic);
     let hits = if epic {
         let row = format!("- [ ] {text}");
-        let lanes = both_lanes(p, name)?;
-        let plans = epic_plans(p, name, &row, &lanes)?;
-        shortlist(&lanes, &plans, text)
+        let content = sheet_text(p, name)?;
+        let plans = epic_plans(p, name, &row, &content)?;
+        shortlist(&content, &plans, text)
     } else {
-        let content = sheet_and_content(p, name, lane)?
+        let content = sheet_and_content(p, name)?
             .map(|(_, c)| c)
             .unwrap_or_default();
         similar(&content, text, top)
             .into_iter()
-            .map(|(pct, l)| Hit::of(pct, Kind::Row, lane, l))
+            .map(|(pct, l)| Hit::of(pct, Kind::Row, l))
             .collect()
     };
     if json {

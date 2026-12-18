@@ -953,6 +953,21 @@ review_fixture() {
   assert_equal "$(jq -r '.[] | select(.outcome == "fn") | .question' <<<"$("$REPO_ROOT/.local/bin/review-findings" label)")" 'fix(c): c 15'
 }
 
+@test "review-fixed: a run scoring no review lane never reads the review rows (inbox-triage --json took 32s of label, ar-10248)" {
+  local stub="$SANDBOX/bin/review-stub"
+  printf '#!/usr/bin/env bash\ncase "$1" in lanes) echo code-review ;; label) echo called >> "%s"; echo "[]" ;; esac\n' "$HOME/label.log" > "$stub"
+  chmod +x "$stub"
+  export JUDGE_EVAL_REVIEW_CMD="$stub"
+  run -0 "$JUDGE_EVAL" inbox-triage --json
+  assert_equal "$(jq -r '.agents | map(.agent) | join(" ")' <<<"$output")" inbox-triage
+  [ ! -e "$HOME/label.log" ]
+  run -0 "$JUDGE_EVAL" code-review --json
+  assert_equal "$(cat "$HOME/label.log")" called
+  rm -f "$HOME/label.log"
+  run -0 "$JUDGE_EVAL" --all --json
+  assert_equal "$(cat "$HOME/label.log")" called
+}
+
 # rf_label <python>: review-findings label over the fixture after <python> ran with the module as m
 # (to make a git read fail or run out of time), as [id, outcome, unscorable] sorted.
 rf_label() {
@@ -1145,18 +1160,47 @@ m.bounded = broke'
   assert_equal "$(jq -c '[.review_precision["28d"], .review_recall["28d"]]' <<<"$output")" '[null,null]'
 }
 
-@test "a run killed by TERM mid-read leaves no scratch dir (ar-10138: killed runs' eval dirs stayed in /tmp)" {
+# held_run: start `judge-eval --json` in its own session under TMPDIR=$SANDBOX/scratch, held at its queue read,
+# its eval dir made; sets $pid, the session's leader. Waits for whichever comes first, the stub saying held or
+# judge-eval exiting, so a run that dies before the read (a stale agent-ask build: "no op setting") fails here
+# with its stderr instead of blocking forever on the fifo's open.
+held_run() {
   mkdir -p "$SANDBOX/scratch"
   mkfifo "$SANDBOX/held" "$SANDBOX/go"
-  # The queue read holds the run, its eval dir made, and says so on a fifo, so the kill lands mid-run.
   printf '#!/usr/bin/env bash\necho held > "%s"\nread -r _ < "%s"\n' "$SANDBOX/held" "$SANDBOX/go" > "$SANDBOX/bin/queue-stub"
-  TMPDIR="$SANDBOX/scratch" setsid "$JUDGE_EVAL" --json >/dev/null 2>&1 &
-  local pid=$!
-  read -r _ < "$SANDBOX/held"
+  TMPDIR="$SANDBOX/scratch" setsid "$JUDGE_EVAL" --json >/dev/null 2>"$SANDBOX/held.err" &
+  pid=$!
+  { read -r _ < "$SANDBOX/held"; } 3>&- &
+  local reader=$!
+  wait -n "$pid" "$reader" || true
+  if ! kill -0 "$pid" 2>/dev/null; then
+    kill "$reader" 2>/dev/null; wait "$reader" 2>/dev/null || true
+    fail "judge-eval exited before its queue read: $(cat "$SANDBOX/held.err")"
+  fi
+}
+
+@test "a run killed by TERM mid-read leaves no scratch dir (ar-10138: killed runs' eval dirs stayed in /tmp)" {
+  local pid
+  held_run
   run ls -A "$SANDBOX/scratch"
   refute_output ''
   kill -TERM -- "-$pid"
   wait "$pid" || true
   run ls -A "$SANDBOX/scratch"
   assert_output ''
+}
+
+@test "a run removes the scratch of a run KILLed mid-read, and keeps a live run's (ar-10035: KILLed runs filled tmpfs)" {
+  local pid
+  held_run
+  kill -KILL -- "-$pid"
+  wait "$pid" || true
+  # A live run's dir, named as judge-eval names its own: this shell's pid is running.
+  mkdir "$SANDBOX/scratch/judge-eval.$$.live"
+  run ls -A "$SANDBOX/scratch"
+  assert_line --regexp "^judge-eval\.$pid\."
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$QUEUE" > "$SANDBOX/bin/queue-stub"
+  TMPDIR="$SANDBOX/scratch" run -0 "$JUDGE_EVAL" --json
+  run ls -A "$SANDBOX/scratch"
+  assert_output "judge-eval.$$.live"
 }

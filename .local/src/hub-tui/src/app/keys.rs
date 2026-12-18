@@ -800,7 +800,7 @@ impl App {
             self.controls.read(Some(&b.watch.state), None);
         }
         let runner = self.runner.as_ref();
-        let (items, gather) = (self.queue_items(), self.gather);
+        let (items, gather) = (self.queue_items(), self.seams.gather);
         let now = jobs::now();
         // One `fleet-bench reds` for Schedules and Alerts: whichever asks second waits for it.
         let reds = std::sync::OnceLock::new();

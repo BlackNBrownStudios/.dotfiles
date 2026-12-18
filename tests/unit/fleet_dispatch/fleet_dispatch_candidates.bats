@@ -353,7 +353,7 @@ load 'main'
   run cmd_promote --project game --agent --raw "- [ ] fix(game): wire the keys $T #rbw/infra/x <!-- id:ga-1 -->"
   assert_failure
   assert_output --partial 'skip game: ga-1 waits on rbw infra/x (not in rbw yet)'
-  run grep -c 'ptask game --agent --exact start' "$NOTES_FIXTURE/calls.log"
+  run grep -c 'ptask game --owner agent --exact start' "$NOTES_FIXTURE/calls.log"
   assert_output 0
 
   printf 'infra\tx\n' > "$NOTES_FIXTURE/rbw.list"
@@ -364,7 +364,7 @@ load 'main'
   run grep -c 'judge called' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   [[ " $(item_tags ga-1) " == *" rbw:infra/x "* ]]
-  run grep -c 'ptask game --agent tag --remove rbw/infra/x ga-1' "$NOTES_FIXTURE/calls.log"
+  run grep -c 'ptask game --owner agent tag --remove rbw/infra/x ga-1' "$NOTES_FIXTURE/calls.log"
   assert_output 1
   assert_equal "$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")" "- [/] fix(game): wire the keys $T <!-- id:ga-1 -->"
   # One rbw list for the whole pass, however many reads of the board it made.
@@ -399,7 +399,7 @@ load 'main'
   GATES_LOADED=''; load_gates
   DRY=0 JUDGE_RC='' fill_day 2
   [[ " $(item_tags ga-1) " == *" rbw:infra/Key "* ]]
-  run grep -c 'ptask game --agent tag --remove rbw/infra/Key ga-1' "$NOTES_FIXTURE/calls.log"
+  run grep -c 'ptask game --owner agent tag --remove rbw/infra/Key ga-1' "$NOTES_FIXTURE/calls.log"
   assert_output 1
 }
 
@@ -438,7 +438,7 @@ load 'main'
   assert_output ''
   run cmd_suggest --json
   assert_equal "$(jq -r 'select(.key == "ga-2") | .blocked | join("; ")' <<<"$output")" 'waits on after ga-1 (open)'
-  notes ptask game --agent done ga-1
+  notes ptask game --owner agent done ga-1
   run cmd_candidates
   assert_equal "$(jq -r '"\(.key) \(.gated) \(.gates)"' <<<"$output")" 'ga-2 true after/ga-1'
   # A gated row is never judged.
@@ -468,7 +468,7 @@ load 'main'
   assert_output 1
   run grep -c 'row ga-2 was not queued' "$FLEET_DISPATCH_JOURNAL"
   assert_output 0
-  run grep -c 'ptask game --agent tag --remove after/ga-1 ga-2' "$NOTES_FIXTURE/calls.log"
+  run grep -c 'ptask game --owner agent tag --remove after/ga-1 ga-2' "$NOTES_FIXTURE/calls.log"
   assert_output 1
   # Negative controls: no id is usage; under the dispatch hold (it stops starts only) a high row is queued
   # and not started; under the promote hold nothing is pulled.
@@ -507,7 +507,7 @@ load 'main'
   assert_success
   assert_output --partial "skip game: ga-2 waits until #at/$at: its needs: line asks that long after ga-1 merged"
   # The #at/ takes the cleared #after/'s place on the row; the row is not queued. A row with no such line is.
-  run grep -c "ptask game --agent tag --add at/$at --remove after/ga-1 ga-2" "$NOTES_FIXTURE/calls.log"
+  run grep -c "ptask game --owner agent tag --add at/$at --remove after/ga-1 ga-2" "$NOTES_FIXTURE/calls.log"
   assert_output 1
   assert_equal "$(awk -F'\t' '$1 == "ga-2" { print $2 }' "$NOTES_FIXTURE/rows.game.agent")" "- [ ] check(game): two days of runs $T #high #at/$at <!-- id:ga-2 -->"
   assert_equal "$(agent-queue list --state queued --json | jq -r .slug | paste -sd,)" ga-3
@@ -554,7 +554,7 @@ load 'main'
   assert_equal "$(sort "$AFTER_PENDING" | paste -sd,)" "ga-1,ga-8"
   [ -z "$(agent-queue list --state queued --json)" ]
   # ga-1 is closed by hand (no item ran pull_after); ga-8 is still open: the negative control.
-  notes ptask game --agent done ga-1
+  notes ptask game --owner agent done ga-1
   GATES_LOADED=''; load_gates; pull_closed_after
   assert_equal "$(agent-queue list --state queued --json | jq -r .slug | paste -sd,)" "ga-2"
   assert_equal "$(cat "$AFTER_PENDING")" "ga-8"
@@ -585,7 +585,7 @@ load 'main'
   DISPATCH_OFF_PROJECTS=game run cmd_promote --project game --agent --raw "- [ ] fix(game): wire the keys $T <!-- id:ga-1 -->"
   assert_failure
   assert_output --partial 'skip game: ga-1: no worker covers game: it is on DISPATCH_OFF_PROJECTS'
-  run grep -c 'ptask game --agent --exact start' "$NOTES_FIXTURE/calls.log"
+  run grep -c 'ptask game --owner agent --exact start' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   [ -z "$(agent-queue list --state queued --json)" ]
   # start --now is the human's word past the switch, and the log says so.
