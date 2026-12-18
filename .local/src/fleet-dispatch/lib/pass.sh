@@ -234,7 +234,32 @@ pass_stopped() {
   [ -z "${PICK_SHARE:-}" ] || rm -rf "$PICK_SHARE"   # stopped in a round's picks: its share (start_round_pick)
   say "pass stopped after ${SECONDS}s, $(( SECONDS - PASS_MARK ))s into the step after: ${PASS_TIMES:-no step done}"
   pass_steps_record 1
+  pass_cut_page
   exit 143
+}
+
+# pass_cut_page -- the second pass in a row stopped having started nothing (pass_steps_cut, the hub's passes_cut) pages the
+# human high, once a streak (the third and later do not): two such passes are about an hour in which the queue did not
+# move, and the hub's red line alone reached nobody (ctl-hel1, 2026-12-17: 205 items queued, 0 started for hours, ar-10187).
+# The page names the holder, its slowest step and the pin back to another lease home, the one move only the human makes.
+pass_cut_page() {
+  [ "$(pass_steps_cut)" = 2 ] || return 0
+  local h=${FLEET_HOST:-$(hostname -s)} home since
+  home=$(fleet-lease homes 2>/dev/null | grep -m 1 -vxF -- "$h")   # the usual pin first, this holder left out
+  since=$(jq -rs '.[-2].ts // empty' "$PASS_STEPS_LOG" 2>/dev/null)   # the first pass of the streak
+  [ -z "$since" ] || since=$(date -d "$since" +%H:%M 2>/dev/null)
+  # unbounded here: the record is already written, and the unit's stop timeout ends a hung send
+  agent-notify -p high -d dispatch-passes-cut -t "Dispatch is stuck on $h: 2 passes in a row stopped" \
+    "Nothing has started${since:+ since $since}: each pass hit its deadline. This one ran ${SECONDS}s, slowest step $(pass_slowest).${home:+ Move the lease: fleet-lease pin $home}" || :
+}
+
+# pass_slowest -> "<step> <N>s": the longest step of this pass, the one still running when it stopped included.
+pass_slowest() {
+  local last=${PASS_TIMES##*s, } open='the first step'
+  [ -z "$PASS_TIMES" ] || open="the step after ${last% *}"
+  { [ -z "$PASS_TIMES" ] || sed -E 's/([0-9]+s), /\1\n/g' <<<"$PASS_TIMES"
+    printf '%s %ss\n' "$open" "$(( SECONDS - PASS_MARK ))"; } |
+    awk '{ n = $NF + 0 } NR == 1 || n > m { m = n; s = $0 } END { print s }'
 }
 
 # pass_reset -- the per-pass state a `run` pass and a `kick` start from.
