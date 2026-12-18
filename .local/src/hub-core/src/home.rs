@@ -1228,7 +1228,6 @@ pub fn build(
         .filter_map(Value::as_str)
     {
         let what = match u {
-            "agent-ask" => "no asks are shown",
             "ntfy" => "no janitor lines are shown",
             "agentctl" => "no budget stops are shown",
             "holds" => "no standing holds are shown",

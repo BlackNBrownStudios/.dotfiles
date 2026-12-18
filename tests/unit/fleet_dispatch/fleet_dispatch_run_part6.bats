@@ -178,7 +178,7 @@ load 'run'
   assert_equal "$(jq -r '[.could_start, .total_live, .target, .held] | @tsv' <<<"$output")" $'1\t5\t6\t'
   fleet_state 6
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.could_start, .held_kind, .held] | @tsv' <<<"$output")" $'0\tslots\tpace target: 6 live sessions, the pace target is 6'
+  assert_equal "$(jq -r '[.could_start, .held_kind, .held] | @tsv' <<<"$output")" $'0\tpace\tpace target: 6 live sessions, the pace target is 6'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
   assert_output --partial 'pace:      6 of 6 live Claude sessions (0 more wait on the human, not counted), the pace target (the live ones plus the Opus sessions the Claude spend has spare at pace); hand starts count toward it and are never refused'
 }
