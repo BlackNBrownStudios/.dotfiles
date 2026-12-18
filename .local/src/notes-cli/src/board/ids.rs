@@ -25,6 +25,45 @@ pub(super) fn row_of(
     feed_row(&o.owned(line), (n, line), details, today)
 }
 
+/// A closed row's details: its indented block, trimmed, as `done` reads them.
+fn closed_block(lines: &[&str], r: &std::ops::Range<usize>) -> Vec<String> {
+    lines[r.start + 1..r.end]
+        .iter()
+        .map(|l| l.trim().to_string())
+        .collect()
+}
+
+/// The rows of the live sheet whose id `wanted` picks, open then closed, an open one ranked at its
+/// lift over every open row of the sheet ([`lifted`]): what waits on a wanted row is rarely wanted.
+fn sheet_rows_by_id(
+    (profile, project): (&str, &str),
+    dir: &std::path::Path,
+    today: chrono::NaiveDate,
+    wanted: &dyn Fn(&str) -> bool,
+) -> Vec<FeedRow> {
+    let Some((path, content, cur)) = read_sheet(dir) else {
+        return Vec::new();
+    };
+    let lines: Vec<&str> = content.lines().collect();
+    let all_open = crate::sheet::open_rows(&content);
+    let lifts = crate::rank::Lifts::of(all_open.iter().map(|(_, l)| *l));
+    let open = all_open
+        .into_iter()
+        .filter(|(_, l)| wanted(l))
+        .map(|(n, l)| (n, l, md::brief_details(&lines, n - 1)));
+    let done = project_tasks::done_rows(&content)
+        .into_iter()
+        .filter(|r| wanted(lines[r.start]))
+        .map(|r| (r.start + 1, lines[r.start], closed_block(&lines, &r)));
+    open.chain(done)
+        .map(|row| {
+            let v = crate::projects::version_or_default(crate::sheet::version_of(row.1, cur));
+            let fed = row_of((profile, project, Lane::Human, &v, &path), row, today);
+            lifted(fed, &lifts, today, None)
+        })
+        .collect()
+}
+
 /// The rows of one project dir whose id is in `ids`, wherever they sit: open in any version or
 /// closed (dropped and dup-closed too) on the sheet, then rolled into
 /// `agent/versions/` or frozen into `versions/`. Live sheets come first, so a reader taking the
@@ -37,34 +76,7 @@ pub(super) fn rows_by_id(
     ids: &[String],
 ) -> Vec<FeedRow> {
     let wanted = |l: &str| md::row_id(l).is_some_and(|id| ids.contains(&id));
-    // A closed row's details are its indented block, trimmed, as `done` reads them.
-    let block = |lines: &[&str], r: &std::ops::Range<usize>| -> Vec<String> {
-        lines[r.start + 1..r.end]
-            .iter()
-            .map(|l| l.trim().to_string())
-            .collect()
-    };
-    let mut out = Vec::new();
-    let feed = |o: (&str, &str, Lane, &str, &std::path::Path), r: Row| row_of(o, r, today);
-    if let Some((path, content, cur)) = read_sheet(dir) {
-        let lines: Vec<&str> = content.lines().collect();
-        let all_open = crate::sheet::open_rows(&content);
-        // Over every open row, as the open feed ranks it: what waits on a wanted row is rarely wanted.
-        let lifts = crate::rank::Lifts::of(all_open.iter().map(|(_, l)| *l));
-        let open = all_open
-            .into_iter()
-            .filter(|(_, l)| wanted(l))
-            .map(|(n, l)| (n, l, md::brief_details(&lines, n - 1)));
-        let done = project_tasks::done_rows(&content)
-            .into_iter()
-            .filter(|r| wanted(lines[r.start]))
-            .map(|r| (r.start + 1, lines[r.start], block(&lines, &r)));
-        for row in open.chain(done).collect::<Vec<_>>() {
-            let v = crate::projects::version_or_default(crate::sheet::version_of(row.1, cur));
-            let fed = feed((profile, project, Lane::Human, &v, &path), row);
-            out.push(lifted(fed, &lifts, today, None));
-        }
-    }
+    let mut out = sheet_rows_by_id((profile, project), dir, today, &wanted);
     // The agent note holds both lanes' rolled-off rows, the human sheet's under its own
     // section; a frozen release note holds the human sheet as it shipped.
     let notes = [
@@ -86,8 +98,12 @@ pub(super) fn rows_by_id(
                 let human =
                     !agent_note || sheet_span.as_ref().is_some_and(|s| s.contains(&r.start));
                 let lane = if human { Lane::Human } else { Lane::Agent };
-                let row = (r.start + 1, lines[r.start], block(&lines, &r));
-                out.push(feed((profile, project, lane, &version, &note), row));
+                let row = (r.start + 1, lines[r.start], closed_block(&lines, &r));
+                out.push(row_of(
+                    (profile, project, lane, &version, &note),
+                    row,
+                    today,
+                ));
             }
         }
     }
