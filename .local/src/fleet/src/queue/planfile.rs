@@ -13,6 +13,7 @@ use super::story::{Extra, Notes};
 use crate::call::{emit, Call};
 use crate::json::{self, Value};
 use crate::plans;
+use std::path::Path;
 
 pub(crate) const OPS: [(&str, &[&str]); 10] = [
     ("plan-epic", &[]),
@@ -102,10 +103,21 @@ pub(crate) fn epic(n: &dyn Notes, file: &str) -> Option<String> {
     said.strip_prefix("epic ").map(String::from)
 }
 
+/// A plan's text to rewrite in place: none for a file that is not there or not UTF-8, whose lossy
+/// read would write U+FFFD over every byte the awk this replaces passed through.
+fn editable(file: &str) -> Option<String> {
+    Path::new(file)
+        .is_file()
+        .then(|| std::fs::read(file).ok())??
+        .try_into()
+        .ok()
+}
+
 /// plan_epic_settle: the plan's `epic: new` line reads `epic: <id>` (plans::settle_text), written in
-/// place so a link stays a link; false for no file, an id that is not one, or a failed write.
+/// place so a link stays a link; false for no file, one not UTF-8, an id that is not one, or a failed
+/// write.
 pub(crate) fn settle(file: &str, id: &str) -> bool {
-    let Some(text) = plans::read(file).filter(|_| plans::is_epic_id(id)) else {
+    let Some(text) = editable(file).filter(|_| plans::is_epic_id(id)) else {
         return false;
     };
     std::fs::write(file, plans::settle_text(&text, id)).is_ok()
@@ -148,9 +160,9 @@ pub(crate) fn propose(n: &dyn Notes, plan: &str, board: &str, title: &str) -> (i
 }
 
 /// plan_rows_add: `id` on the plan's `rows:` line (plans::rows_add_text), written in place; false for
-/// no file or a failed write. A row already on it is left as is.
+/// no file, one not UTF-8, or a failed write. A row already on it is left as is.
 pub(crate) fn rows_add(file: &str, id: &str) -> bool {
-    let Some(text) = plans::read(file) else {
+    let Some(text) = editable(file) else {
         return false;
     };
     plans::rows_add_text(&text, id).is_none_or(|t| std::fs::write(file, t).is_ok())
@@ -397,6 +409,15 @@ mod tests {
         assert!(rows_add(&f, "ar-7"));
         assert_eq!(plans::read(&f).unwrap(), "# p\nepic: ar-1\nrows: ar-7\n");
         assert!(!rows_add("/no/such/plan.md", "ar-7"));
+        // a plan that is not UTF-8 is refused whole, never rewritten lossy
+        let bad = s.0.join("bad.md");
+        std::fs::write(&bad, b"# p\nepic: new epic(x): caf\xe9\n").unwrap();
+        let b = bad.to_string_lossy();
+        assert!(!rows_add(&b, "ar-7") && !settle(&b, "ar-8"));
+        assert_eq!(
+            std::fs::read(&bad).unwrap(),
+            b"# p\nepic: new epic(x): caf\xe9\n"
+        );
     }
 
     #[test]
