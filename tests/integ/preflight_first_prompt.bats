@@ -92,7 +92,7 @@ prompt() { # SID PROMPT
 @test "a dispatched session's first prompt matches its item title, not its brief" {
   git -C "$REPO" init -q .
   # The queue answers once $SANDBOX/up exists, so a test can make the startup lookup miss.
-  printf '#!/usr/bin/env bash\n[ -e %s ] && [ "$1" = show ] && echo %s\n' "$SANDBOX/up" \
+  printf '#!/usr/bin/env bash\n[ -e %q ] && [ "$1" = show ] && echo %s\n' "$SANDBOX/up" \
     "'{\"title\":\"x P2: waybar chip click target\"}'" > "$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-queue"
   export AGENT_QUEUE_ITEM=x-p2
@@ -100,7 +100,8 @@ prompt() { # SID PROMPT
   brief="Phase 2 of the plan /home/x/nightly.md: give the nightly test run one owner, then fix it"
   # Startup got the title: what it matched is left out, and the brief adds nothing.
   touch "$SANDBOX/up"
-  run bash "$HOOK" <<<'{"source":"startup","session_id":"s9"}'
+  bash "$HOOK" <<<'{"source":"startup","session_id":"s9"}' >/dev/null
+  run cat "$SANDBOX/run/lessons-shown/s9"
   [[ "$output" == *"click target"* ]] || fail "startup matched the title: $output"
   run prompt s9 "$brief"
   assert_success
