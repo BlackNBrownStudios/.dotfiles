@@ -1,6 +1,8 @@
 //! The call a `store` front parses: an op, its words and its `--flag value` pairs. Each tool's
 //! `cli` adds what its ops read (the flags it refuses, the values it needs) as methods of its own.
 
+use std::io::Write;
+
 pub const EX_USAGE: i32 = 64; // mechanism: sysexits
 pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, a lock or a turn that stayed busy
 
@@ -56,6 +58,30 @@ impl Call {
             .map(String::as_str)
             .ok_or(format!("{} needs {what}", self.op))
     }
+}
+
+/// A store front's run: parse `args` with its `switches`, hand the call to `dispatch`, and turn a
+/// refusal into `<tool>: store: <e>` on stderr and EX_USAGE.
+pub fn front(
+    tool: &str,
+    args: &[String],
+    switches: &[&str],
+    dispatch: impl FnOnce(&Call) -> Result<i32, String>,
+) -> i32 {
+    match Call::parse(args, switches).and_then(|c| dispatch(&c)) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("{tool}: store: {e}");
+            EX_USAGE
+        }
+    }
+}
+
+/// One answer line on stdout: the bytes, then a newline. A closed pipe is no error.
+pub fn emit(out: impl AsRef<[u8]>) {
+    let mut o = std::io::stdout().lock();
+    let _ = o.write_all(out.as_ref());
+    let _ = o.write_all(b"\n");
 }
 
 #[cfg(test)]

@@ -54,6 +54,13 @@ K=pace.BURN_OVER_PCT
   assert_failure 1
 }
 
+@test "_settings_scan KEY prints that key's row alone, and nothing for a key with no override" {
+  printf '%s|100|0||test\n' "$K" >> "$SETTINGS_OVERRIDES"
+  printf 'pace.OTHER_KEY|5|0||test\n' >> "$SETTINGS_OVERRIDES"
+  assert_equal "$(_settings_scan $K)" "$K"$'\t100\toverride'
+  assert_equal "$(_settings_scan not.a_setting)" ''
+}
+
 @test "settings_get: a window in force beats the standing override, which beats the conf line; an ended window falls back by itself" {
   assert_equal "$(settings_get $K)" "$DEFAULT"
   assert_equal "$(settings_source $K)" default

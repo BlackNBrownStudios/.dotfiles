@@ -262,7 +262,7 @@ budget_left() {
   local dir="$calls_dir" f rem="-" reset="-" at=0 now line
   f="$dir/budget"
   now="${EPOCHSECONDS:-$(date +%s)}"
-  [ ! -f "$f" ] || read -r rem reset at <"$f" 2>/dev/null || true
+  [ ! -f "$f" ] || read -r rem reset at 2>/dev/null <"$f" || true
   if [ $((now - ${at:-0})) -ge "$GH_BUDGET_STALE_S" ]; then
     umask 077
     mkdir -p "$dir" 2>/dev/null || true
@@ -272,7 +272,7 @@ budget_left() {
         printf '%s %s\n' "${line:-- -}" "$now" >"$f.$$" && mv "$f.$$" "$f"
       fi
     } 9>"$f.lock" 2>/dev/null || true
-    read -r rem reset at <"$f" 2>/dev/null || true
+    read -r rem reset at 2>/dev/null <"$f" || true
   fi
   printf '%s %s' "$rem" "$reset"
 }

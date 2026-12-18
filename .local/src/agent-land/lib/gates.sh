@@ -344,11 +344,11 @@ review_verdict() {
 }
 
 # merge_failed <err>: the merge step failed (pr_merge, or the PR does not read MERGED after it). On a validate
-# pass (--verdict pass) whose author item sits in waiting/ (on an unrelated ask), fleet-dispatch reap leaves
-# waiting/ items alone, so nobody would re-land the PR (#5930 / ar-9054 idled 24h into a conflict, ar-10109):
+# pass (--verdict pass) whose author item waits on an unrelated ask (queued/ with an `ask:` hold, or a leftover in
+# waiting/), dispatch starts nothing on it until the answer, so nobody would re-land it (#5930 / ar-9054 idled 24h, ar-10109):
 # first queue a high-priority land-step item (land-<item>-<head8>, admitted by caller_land and land-step,
 # recognized by land-step.jq and fleet-bench prs) to re-land it, without touching the author's wait. A closed
-# PR or an author not in waiting/ (review/ gets own_parked_pr once the validate item closes) queues nothing.
+# PR or an author not waiting on an ask (review/ gets own_parked_pr once the validate item closes) queues nothing.
 merge_failed() {
   validate_merge_handoff "$1"
   fail merge "$1"
@@ -362,7 +362,7 @@ validate_merge_handoff() {
     echo "validate: could not read $item's state after merge failed, so no re-land item was queued" >&2
     return 0
   }
-  IFS=$'\t' read -r st proj < <(jq -r '[.state // "", .project // ""] | @tsv' <<<"$cur")
+  IFS=$'\t' read -r st proj < <(jq -r '[if .state == "queued" and (.hold // "" | tostring | startswith("ask:")) then "waiting" else .state // "" end, .project // ""] | @tsv' <<<"$cur")
   [ "$st" = waiting ] || return 0
   [ -n "$proj" ] || { echo "validate: $item is waiting with no project, so no re-land item was queued" >&2; return 0; }
   lslug="land-$item-${head:0:8}"
@@ -375,7 +375,7 @@ validate_merge_handoff() {
   else co="gh pr checkout $pr${repo_opt:+ -R ${pr_ref%#*}}"; fi
   body=$(cat <<EOF
 PR $pr_ref passed validation (${AGENT_QUEUE_ITEM:-validate} at ${head:0:8}), but its merge failed: $1
-Its author item $item sits in waiting/ on an unrelated ask, so this item owns re-landing $pr_ref.
+Its author item $item waits on an unrelated ask, so this item owns re-landing $pr_ref.
 
 1. Work on PR $pr_ref's own branch ($co; when another worktree has the branch, work in that one).
 2. If the merge_group failure was a flake or pod kill (no code fault on the PR), re-run \`agent-land $pr$repo_opt --item $item$plan_opt$part_opt\` (no --verdict: the validate pass status is already on ${head:0:8}). If it is a real red or conflict, fix it on the PR's branch, push, and run \`agent-land $pr$repo_opt --item $item$plan_opt$part_opt\`.
@@ -479,15 +479,14 @@ quarantine_gate() {
   local rows tmp out err hits
   rows=$(quarantine_rows)
   [ -n "$rows" ] || return 0
-  tmp=$(mktemp -d)
+  tmp=$(scratch_mktemp -d)
   mkdir "$tmp/head"
   { git -C "$(git rev-parse --show-toplevel)" archive HEAD "${QUARANTINE_READER%/*}" "${QUARANTINE_LIST%/*}" | tar -x -C "$tmp/head"; } 2>"$tmp/err" &&
     out=$(cd "$tmp/head" && python3 -E -s "$QUARANTINE_READER" report --json --file "$QUARANTINE_LIST" 2>"$tmp/err") &&
     jq -e '.tests | type == "array"' >/dev/null 2>&1 <<<"$out" || {
-    err=$(cat "$tmp/err"); rm -rf "$tmp"
+    err=$(cat "$tmp/err")
     fail quarantine "could not read $QUARANTINE_LIST at HEAD ($(lastline "${err:-the reader printed no report}")). Nothing merged: fix the list, push and re-run"
   }
-  rm -rf "$tmp"
   # shellcheck disable=SC2086  # one row a word
   out=$(jq -r '.tests[] | select(.row | ascii_downcase as $r | any($ARGS.positional[]; . == $r)) | "\(.row)\t\(.test)"' --args $rows <<<"$out")
   [ -n "$out" ] || return 0
@@ -554,9 +553,9 @@ dups_gate() {
     /^@@/ { split($3, a, ","); n = (a[2] == "" ? 1 : a[2]); for (i = 0; i < n; i++) print f ":" (substr(a[1], 2) + i) }')
   [ -n "$added" ] || { echo "dups: no doc line added"; return 0; }
   while IFS= read -r f; do files+=(--file "$f"); done < <(sed 's/:[0-9]*$//' <<<"$added" | sort -u)
-  errf=$(mktemp)
+  errf=$(scratch_mktemp)
   out=$("${SKILL_DRIFT:-$LAND_BIN/skill-drift}" --dups --json "${files[@]}" 2>"$errf") || rc=$?
-  f=$(lastline "$(cat "$errf")"); rm -f "$errf"
+  f=$(lastline "$(cat "$errf")")
   [ "$rc" -le 1 ] && jq -e .items >/dev/null 2>&1 <<<"$out" || fail dups "skill-drift --dups could not score the change (exit $rc): ${f:-$(lastline "$out")}. Nothing merged: land it from a machine with both dotfiles checkouts stowed"
   hits=$(jq -r --arg home "$HOME" --arg added "$added" '($added | split("\n")) as $new | .items[]
     | [.a, .b] | map(.at = "\(.file | sub("^~"; $home)):\(.line)") as $s
