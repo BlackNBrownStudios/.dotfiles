@@ -46,6 +46,8 @@ set -uo pipefail
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-auth.sh"
 # shellcheck source=../lib/uncomment.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/uncomment.sh"
+# shellcheck source=../lib/scratch.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/scratch.sh"   # refresh's temps go with the run, however it ends
 NAME=release-state   # the runner refresh publishes under, never an inherited AGENTCTL_NAME
 
 # shellcheck source=../lib/agent-store.sh
@@ -402,12 +404,17 @@ pin_at() {
 pin_value() {
   local blob="$1" image="$2" key="$3" v
   if [ -n "$image" ]; then
-    # A kustomize `images:` override (`- name: <image>` then `newTag:`) wins over the
-    # `image: <image>:<tag>` it rewrites, as it does when kustomize builds the manifest.
+    # A kustomize `images:` override (`- name: <image>` then `newTag:` or `digest:`) wins over
+    # the `image: <image>:<tag>` it rewrites, as it does when kustomize builds the manifest. A
+    # digest wins over a tag beside it (the pod runs <tag>@<digest>) and is cut to `sha256:` plus
+    # 12 hex, the form `live` gives a digest image, so pin and live compare.
     v="$(awk -v img="$image" '
-      /^[[:space:]]*-[[:space:]]*name:/ { n = $0; sub(/^[[:space:]]*-[[:space:]]*name:[[:space:]]*/, "", n); gsub(/"/, "", n); on = (n == img); next }
-      on && /^[[:space:]]*newTag:/ { t = $0; sub(/^[[:space:]]*newTag:[[:space:]]*/, "", t); gsub(/"/, "", t); sub(/[[:space:]].*/, "", t); print t; exit }
-      /^[^[:space:]-]/ { on = 0 }' <<<"$blob")"
+      function val(s, k) { sub("^[[:space:]]*" k ":[[:space:]]*", "", s); gsub(/"/, "", s); sub(/[[:space:]].*/, "", s); return s }
+      /^[[:space:]]*-[[:space:]]*name:/ { if (on) exit; n = $0; sub(/^[[:space:]]*-[[:space:]]*name:[[:space:]]*/, "", n); gsub(/"/, "", n); on = (n == img); next }
+      on && /^[[:space:]]*newTag:/ { t = val($0, "newTag") }
+      on && /^[[:space:]]*digest:/ { d = val($0, "digest") }
+      /^[^[:space:]-]/ { if (on) exit }
+      END { if (d != "") print substr(d, 1, 19); else if (t != "") print t }' <<<"$blob")"
     [ -n "$v" ] || v="$(grep -m1 -Eo "image:[[:space:]]*\"?${image//./\\.}:[^\"[:space:]]+" <<<"$blob" | awk 'NR==1' | sed -E 's/.*:([^:]+)$/\1/')"
   else
     v="$(grep -m1 -E "^[[:space:]-]*${key}:[[:space:]]*" <<<"$blob" \
@@ -905,7 +912,7 @@ link_facts() {
     (.trackers // {}) | to_entries[] | select(.value | type == "object")
     | select(.key | visible($m)) | select(.value.type == "app" or .value.type == "game")
     | .value.repo // .key' "$MAP" | sort -u)"
-  tmp="$(mktemp -d)" || die "mktemp failed"
+  tmp="$(scratch_mktemp -d)" || die "mktemp failed"
   while IFS= read -r key; do
     [ -n "$key" ] || continue
     slug="$(project_field "$key" github)"
@@ -1062,7 +1069,7 @@ refresh_snapshot() {
 # FAILED with that step's reason, so agentctl never promotes a silent PENDING to STALLED.
 cmd_refresh() {
   local summary rc why
-  REFRESH_WHY="$(mktemp)" || die "mktemp failed"
+  REFRESH_WHY="$(scratch_mktemp)" || die "mktemp failed"
   if summary="$(refresh_snapshot "$@")"; then
     rm -f "$REFRESH_WHY"
     echo "$summary"
@@ -1367,7 +1374,7 @@ case "${1:-}" in
   changelog) shift; cmd_changelog "$@" ;;
   released) shift; cmd_released "$@" ;;
   merged) shift; cmd_merged "$@" ;;
-  refresh) shift; cmd_refresh "$@" ;;
+  refresh) shift; scratch_open release-state || die "no scratch dir under ${TMPDIR:-/tmp}"; cmd_refresh "$@" ;;
   show) shift; cmd_show "$@" ;;
   check) shift; cmd_check "$@" ;;
   -h|--help|help) usage 0 ;;

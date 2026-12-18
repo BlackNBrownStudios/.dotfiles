@@ -25,7 +25,7 @@ pub const EX_NO: i32 = 1; // mechanism: the exit contract the bash wrappers read
 pub use crate::call::EX_USAGE;
 pub const EX_DATAERR: i32 = 65; // mechanism: sysexits
 pub const EX_IOERR: i32 = 74; // mechanism: sysexits
-pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, LOCK_BUSY in the bash entry
+pub use crate::call::EX_TEMPFAIL; // LOCK_BUSY in the bash entry
 
 const SWITCHES: [&str; 5] = ["--shared", "--held", "--board-gate", "--json", "--all"];
 /// The flags every wrapper passes, whatever the op reads of them.

@@ -62,8 +62,11 @@ first_prompt_lessons() {
   # The plans whose titles match the prompt, from any project: a status question ("did we finish
   # the board cleanup") is answered from the plans that did the work, and the session never looked
   # for them (2026-11-28). Recent ones only: the cache read is about 0.3 s, paid on this prompt alone.
+  # Not for a dispatched session: its first prompt is the brief, which names its own plan, and the
+  # ranker reads only its first words, the boilerplate and the plan path, so every match is chance
+  # (three unrelated plans per brief, even at --min-terms 3, 2026-12-17, ar-10201).
   local plans=""
-  command -v sessions >/dev/null 2>&1 &&
+  [ -z "${AGENT_QUEUE_ITEM:-}" ] && command -v sessions >/dev/null 2>&1 &&
     plans=$(sessions plans --brief --days 14 -n 3 "$prompt" 2>/dev/null || true)
   [ -z "$plans" ] ||
     plans="## Plans whose titles match the first prompt (a question about past work: run \`sessions plans <topic>\` and read the Phases and Results first)"$'\n'"$plans"
