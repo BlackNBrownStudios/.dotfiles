@@ -53,9 +53,13 @@ gh pr edit 42 --body-file -
 notes ingest record --stage queue --action item-set --from dotfiles --item ship --id ship it --pr  --sha  --why open_pr=o/r#42 -- ship
 gh api repos/o/r/rules/branches/main
 gh api repos/o/r/branches/main/protection
-git fetch -q origin
+git -C . rev-parse --path-format=absolute --git-common-dir
+gh auth token
+git -C . fetch -q origin
 git merge-base --is-ancestor origin/main HEAD
-git fetch -q origin
+git -C . rev-parse --path-format=absolute --git-common-dir
+gh auth token
+git -C . fetch -q origin
 git rev-list --count HEAD..origin/main
 gh api repos/o/r/pulls/42/files --paginate --jq .[] | .filename, (.previous_filename // empty)
 git merge-base origin/main HEAD
@@ -68,7 +72,9 @@ gh pr checks 42
 gh pr checks 42 --json name,bucket,workflow
 git rev-parse HEAD
 gh run list --commit 0123456789abcdef --limit 100 --json databaseId,status,conclusion,workflowName,attempt,startedAt,createdAt
-git fetch -q origin
+git -C . rev-parse --path-format=absolute --git-common-dir
+gh auth token
+git -C . fetch -q origin
 git rev-list --count HEAD..origin/main
 git log -1 --format=%B HEAD
 git merge-base HEAD origin/main

@@ -337,3 +337,84 @@ checkout_fixture() {
   assert_success; assert_line 'ran'
   assert_line --partial 'host_creds: no Forgejo credential helper (rc 127)'
 }
+
+# ar-9875: a landing's fetch lost a ref-lock race to another worktree's ("cannot lock ref
+# refs/remotes/origin/agent-96-...: is at X but expected Y", #5917's landing, 2026-12-15). Every fetch
+# of agent-land and wt is repo_fetch, and fetches of one repo take turns. The git stub makes the race
+# certain: A's fetch holds until B has reached its turn, and a B fetch that runs while A's does fails as
+# git's would. The flock shim says B reached its turn, so nothing here waits on a timer.
+@test "repo_fetch: two fetches at once from two worktrees of one repo, as agent-land runs them, take turns and both succeed (ar-9875)" {
+  command -v flock >/dev/null || skip 'no flock (macOS): only the retry covers a race there'
+  local t=$BATS_TEST_TMPDIR line a b rca=0 rcb=0
+  local ev=$t/ev bin=$t/bin
+  git init -q --bare "$t/origin.git"
+  git clone -q "$t/origin.git" "$t/repo" 2>/dev/null
+  git -C "$t/repo" -c user.name=t -c user.email=t@t.invalid commit -q --allow-empty -m base
+  git -C "$t/repo" push -q origin HEAD:main
+  git -C "$t/repo" worktree add -q "$t/repo-a" -b a
+  git -C "$t/repo" worktree add -q "$t/repo-b" -b b
+  mkdir -p "$bin" && mkfifo "$ev.fifo" "$ev.go"
+  exec 7<>"$ev.fifo" # read-write, so no writer blocks on its open
+  cat >"$bin/git" <<'STUB'
+#!/bin/sh
+[ "$3" = fetch ] || exec "$REAL_GIT" "$@"
+case $(pwd) in
+*/repo-a)
+  : >"$EV.busy"
+  echo a-fetching >"$EV.fifo"
+  read -r _ <"$EV.go"
+  "$REAL_GIT" "$@"; rc=$?
+  rm -f "$EV.busy"
+  exit "$rc" ;;
+esac
+if [ -e "$EV.busy" ]; then
+  echo raced >>"$EV.overlap"
+  echo b-raced >"$EV.fifo"
+  echo "error: cannot lock ref 'refs/remotes/origin/main': is at 1111111 but expected 2222222" >&2
+  exit 1
+fi
+exec "$REAL_GIT" "$@"
+STUB
+  printf '%s\n' '#!/bin/sh' '[ ! -e "$EV.busy" ] || echo b-waits >"$EV.fifo"' 'exec "$REAL_FLOCK" "$@"' >"$bin/flock"
+  chmod +x "$bin/git" "$bin/flock"
+  REAL_GIT=$(command -v git) REAL_FLOCK=$(command -v flock)
+  export EV=$ev REAL_GIT REAL_FLOCK PATH="$bin:$PATH" WT_LOCK_DIR="$t/locks"
+  gh_has_token() { false; }
+  so_forgejo_git_env() { :; }
+  (cd "$t/repo-a" && repo_fetch . 0 origin) >"$ev.a" 2>&1 &
+  a=$!
+  read -r -t 30 -u 7 line || true
+  assert_equal "$line" a-fetching
+  (cd "$t/repo-b" && repo_fetch . 0 origin) >"$ev.b" 2>&1 &
+  b=$!
+  line=''
+  read -r -t 30 -u 7 line || true
+  timeout 30 sh -c 'echo go >"$1"' _ "$ev.go"
+  wait "$a" || rca=$?
+  wait "$b" || rcb=$?
+  # b-raced: B fetched beside A, the race this fixes
+  assert_equal "$line" b-waits
+  assert_equal "$rca $rcb" '0 0'
+  run cat "$ev.a" "$ev.b"
+  refute_output --partial 'cannot lock ref'
+  [ ! -e "$ev.overlap" ] || fail "fetches overlapped: $(cat "$ev.overlap")"
+  # one turn for the repo, named from the git dir both worktrees share, as wt names it
+  run ls "$WT_LOCK_DIR"
+  assert_output fetch-repo.lock
+  assert_equal "$(git -C "$t/repo-b" rev-parse origin/main)" "$(git -C "$t/origin.git" rev-parse main)"
+}
+
+# The fix holds only while no agent-land fetch goes around repo_fetch: a raw `git fetch` in code
+# (not in a comment or a message) fails here.
+@test "every agent-land git fetch is repo_fetch (ar-9875)" {
+  local raw='(^|[;&|({]|\$\()[[:space:]]*(host_creds[[:space:]]+)?(timeout[[:space:]]+[^[:space:]]+[[:space:]]+)?git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+)*[[:space:]]+fetch([[:space:]]|$)'
+  run grep -rnE "$raw" "$REPO_ROOT/.local/src/agent-land"
+  assert_output ''
+  # NEGATIVE CONTROL: each shape the old code had matches; a message naming the command does not
+  printf '%s\n' '  out=$(git fetch -q "$remote" 2>&1) || fail fetch' '  host_creds git fetch -q origin x' \
+    '  git -C "$d" fetch -q origin' '  git cat-file -e x || git fetch -q "$remote" "$oid"' >"$BATS_TEST_TMPDIR/old"
+  run grep -cE "$raw" "$BATS_TEST_TMPDIR/old"
+  assert_output 4
+  run grep -cE "$raw" <<<'  fail pin "Nothing merged: git fetch $remote, then re-run"'
+  assert_output 0
+}

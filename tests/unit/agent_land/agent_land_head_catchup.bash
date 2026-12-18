@@ -40,6 +40,7 @@ foreign_fixture() {
 
 # land_method: the method foreign_merge picks on this checkout, from the shipped libs.
 land_method() {
+  . "$REPO_ROOT/.local/lib/origin-repo.sh" # repo_fetch, which agent-land sources through session-outcomes.sh
   . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
   . "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
   remote=origin base=main pr=42 method=--squash

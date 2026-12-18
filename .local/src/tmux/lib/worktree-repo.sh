@@ -322,40 +322,6 @@ wt_revs_not() {
   [ "$#" -eq 0 ] || printf '^%s\n' "$@"
 }
 
-# wt_fetch <main> <secs> <fetch-arg>... -- one fetch in <main> over the host's own credentials, killed
-# after <secs> (0: no bound, as `timeout` reads it). A fetch that lost a ref-lock race ("cannot lock ref
-# ... is at X but expected Y": another fetch in the same repo, a session's own or a second wt, moved
-# the ref while this one ran) runs once more, which reads the new value and fetches the rest
-# (ar-3220). On a failure it prints git's cause, its first fatal: or error: line (else its last line:
-# a refused key, a 401, no route, a timeout), and returns 1, so the caller's warning tells an auth
-# fault from a network one. A fetch that succeeds passes any warning git printed on to stderr.
-# Fetches by wt of one repo take turns on fetch-<repo>.lock: since `wt new` lets the repo lock go at
-# its slot claim, a dispatch round runs several at once, and four racing fetches can lose the race
-# twice (ar-4935). git gets fd 9 closed, so a detached auto-gc it spawns does not hold the turn.
-wt_fetch() {
-  local main="$1" secs="$2" err rc
-  shift 2
-  mkdir -p "$WT_LOCK_DIR" 2>/dev/null
-  {
-    ! command -v flock >/dev/null 2>&1 || flock 9 # no flock (macOS): the retry below covers a race
-    for _ in 1 2; do
-      rc=0
-      err=$(host_creds timeout "$secs" git -C "$main" fetch "$@" --quiet 2>&1 >/dev/null 9>&-) || rc=$?
-      if [ "$rc" -eq 0 ]; then
-        [ -z "$err" ] || printf '%s\n' "$err" >&2
-        return 0
-      fi
-      case "$err" in *'cannot lock ref'*'but expected'*) ;; *) break ;; esac
-    done
-    if [ "$rc" -eq 124 ]; then
-      echo "timed out after ${secs}s"
-    else
-      printf '%s\n' "$err" | awk '/^(fatal|error):/ && f == "" { f = $0 } NF { l = $0 } END { print (f != "" ? f : l) }'
-    fi
-    return 1
-  } 9>"$WT_LOCK_DIR/fetch-$(wt_repo_name "$main").lock"
-}
-
 # wt_fetch_pruned <main>... -- fetch every remote of each repo with --prune, at most once per run:
 # each repo tried goes on WT_FETCHED_REPOS, each that fetched cleanly on WT_PRUNED_REPOS (both
 # exported, so the $(...) subshells the reap policy runs in see them). A repo whose fetch fails
@@ -366,7 +332,7 @@ wt_fetch_pruned() {
   for main in "$@"; do
     grep -qxF "$main" <<<"${WT_FETCHED_REPOS-}" && continue
     WT_FETCHED_REPOS="${WT_FETCHED_REPOS:+$WT_FETCHED_REPOS$'\n'}$main"
-    if cause=$(wt_fetch "$main" "${WT_FETCH_TIMEOUT:-120}" --all --prune); then
+    if cause=$(repo_fetch "$main" "${WT_FETCH_TIMEOUT:-120}" --all --prune); then
       WT_PRUNED_REPOS="${WT_PRUNED_REPOS:+$WT_PRUNED_REPOS$'\n'}$main"
     else
       panel_warn "fetch --prune failed in $main${cause:+ ($cause)}; its pushed-branch trees stay held this run"

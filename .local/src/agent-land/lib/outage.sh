@@ -27,7 +27,7 @@ outage_gate() {
   outage_inc=$(outage_incident) || fail outage "provider-status could not read GitHub's status page, so no outage is on record and the gate stands: agent-land $pr waits for the checks"
   [ -n "$outage_inc" ] || fail outage "provider-status names no open GitHub incident on Actions or Webhooks, so the gate stands: agent-land $pr waits for the checks"
   echo "outage: GitHub: $outage_inc"
-  out=$(git fetch -q "$remote" 2>&1) || fail outage "git fetch $remote: $(lastline "$out")"
+  out=$(repo_fetch . 0 "$remote") || fail outage "git fetch $remote: $(lastline "$out")"
   outage_bypass
   outage_quiet
   outage_pick
@@ -80,7 +80,7 @@ outage_pick() {
   pick=${AGENT_LAND_OUTAGE_PICK:-$top/tests/pick.sh}
   [ -x "$pick" ] || fail outage "$pick: this repo has no test pick, so no outage run can stand in for its CI"
   mb=$(git merge-base HEAD "$remote/$base" 2>&1) || fail outage "git merge-base HEAD $remote/$base: $(lastline "$mb")"
-  err=$(mktemp)
+  err=$(scratch_mktemp) || fail outage "mktemp: no scratch for the test pick's errors"
   outage_files=''
   for t in unit integ rust notes ui; do
     if ! out=$("$pick" "$t" "$mb" 2>"$err"); then
@@ -127,7 +127,7 @@ outage_run() {
   }
   outage_tests=$(sed -n 's/^outage-run: \([0-9][0-9]*\) tests$/\1/p' <<<"$out" | tail -1)
   echo "outage: green on $outage_worker: lint and ${outage_tests:-?} tests"
-  out=$(git fetch -q "$remote" 2>&1) || fail outage-run "git fetch $remote after the run: $(lastline "$out")"
+  out=$(repo_fetch . 0 "$remote") || fail outage-run "git fetch $remote after the run: $(lastline "$out")"
   [ "$(git rev-parse "$remote/$base")" = "$bsha" ] ||
     fail outage-run "$remote/$base moved past ${bsha:0:12} during the run, so the merge it tested is not the one GitHub would make: agent-land $pr --outage again"
 }
