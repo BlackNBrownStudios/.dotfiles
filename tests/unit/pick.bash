@@ -14,3 +14,17 @@ setup() {
 workflow_line() { git -C "$BATS_TEST_DIRNAME" show HEAD:.github/workflows/tests.yml | grep -n "^  $1:\$" | cut -d: -f1; }
 
 workflow_hunk() { printf '@@ -%s,1 +%s,1 @@\n-old\n+new\n' "$1" "$1"; }
+
+# Each stdin line is `<changed paths, space-separated>|<the fronts it rebuilds>`: a crate module ->
+# the fronts that name it, directly or through another module (the shepherd reads a session
+# transcript through ask::session, ar-10306); lib.rs, build.rs and a dependency rebuild every front,
+# and so does a crate-only change mixed with a dependency's. One pick is about 19 s on a pool
+# shard (main run 50370465881), so pick_part7.bats and pick_part8.bats each take half the table.
+assert_fleet_fronts() {
+  local c want
+  while IFS='|' read -r c want; do
+    PICK_CHANGED=$(tr ' ' '\n' <<<"$c") run --separate-stderr "$SUBJECT" integ HEAD
+    assert_success
+    [[ "$stderr" == *"rebuilds $want,"* ]] || fail "$c: stderr: $stderr"
+  done
+}
