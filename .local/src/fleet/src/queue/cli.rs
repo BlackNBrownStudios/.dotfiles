@@ -8,6 +8,8 @@
 //! `accounts` and `account-name [DIR]` are the Claude accounts file (agent-core's account.rs) for
 //! agent-queue's and fleet-dispatch's bash, which may call no tool but this one (shape-grow
 //! coupling): `name US dir` a line, and the name of DIR (the dir itself, `default` for none).
+//! `session-model SID` is the model alias Claude session SID runs on (addops::model), empty when
+//! its transcript records none: what an own claim stamps as model=.
 
 use super::{
     addops, addstepops, admission, admitops, asks, briefops, gateops, hold, itemevent, lock, miss,
@@ -654,6 +656,11 @@ fn queue_op(c: &Call) -> Result<i32, String> {
             );
             Ok(0)
         }
+        "session-model" if c.words.len() == 1 => {
+            println!("{}", addops::model("claude", &c.words[0]));
+            Ok(0)
+        }
+        "session-model" => Err("store: session-model: one word, the session id".into()),
         op @ ("accounts" | "account-name") => Err(format!("store: {op}: too many words")),
         op => Err(format!("store: no op {op}")),
     }

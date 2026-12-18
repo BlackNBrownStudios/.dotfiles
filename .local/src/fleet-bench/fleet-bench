@@ -65,6 +65,7 @@
 #                                the churn_* rows from the notes ingest record and the dotfiles merge log),
 #                                owner_debt and unowned counted now by BENCH_OWNERS_CMD (fact-owners count --json),
 #                                one parity_bad_gap_<harness>_<model> per non-claude pair (non-landing share less claude's, from models),
+#                                unrecorded_model_share (the models window's items a model ran with no model recorded, from models),
 #                                against KPI_THRESHOLDS; plain and --json off the lease holder are the holder's own kept
 #                                answer over ssh (kept.sh kept_hop), or "unreadable: <why>" and exit 2 within seconds when the holder
 #                                does not answer, never a local recompute of what the holder's record holds (--live runs on the holder;
@@ -902,6 +903,7 @@ KPI_STARTUP="startup_ready_ms_p50"
 KPI_SANDBOX="sandboxed_lane_pct"
 KPI_POOL="pool_busy_share"
 KPI_CLOSE="close_to_start_p90_s"
+KPI_MODELS="unrecorded_model_share"
 KPI_OWNERS="owner_debt unowned"
 KPI_CHURN="churn_merges_per_day churn_filed_per_closed churn_reopens_per_day churn_followups_per_pr"
 # Each scored runner's runner_score_<name> is judge-eval's too, listed from its output and the

@@ -13,6 +13,7 @@ use super::items::sids;
 use super::kpi::{put, round_to, Obj};
 use crate::clock::epoch;
 use crate::json::{self, Value};
+use agent_core::transcript::model_alias as alias;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
@@ -164,19 +165,6 @@ pub fn lane_runs(log: &str) -> Vec<Value> {
         .collect();
     best.sort();
     best.into_iter().map(|(_, i)| rows[i].clone()).collect()
-}
-
-/// The entry's `alias`: `claude-opus-4-1` is `opus`.
-fn alias(m: &str) -> String {
-    let Some(rest) = m.strip_prefix("claude-") else {
-        return m.to_string();
-    };
-    let f = rest.bytes().take_while(u8::is_ascii_lowercase).count();
-    if f > 0 && rest.as_bytes().get(f) == Some(&b'-') {
-        rest[..f].to_string()
-    } else {
-        m.to_string()
-    }
 }
 
 /// The entry's `itemkey`: the lowercase owner/repo#N a row names (a Forgejo repo also carries its host).
@@ -638,6 +626,11 @@ fn pair_set(ctx: &Ctx, items: &[&It], rs: &[Run]) -> BTreeSet<Pair> {
     pairs
 }
 
+/// A model ran the item: a start stamped its model, or a session worked it.
+fn ran_on_a_model(v: &Value) -> bool {
+    v.at("model").as_str().is_some_and(|m| !m.is_empty()) || !sids(v).is_empty()
+}
+
 pub fn models_json(i: &Inputs) -> Result<Value, String> {
     let bys: Vec<&str> = i.by.split(',').collect();
     let since = i.now - (i.days.as_f64().unwrap_or(0.0) as i64) * 86400;
@@ -654,7 +647,15 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
         ln: bys.contains(&"lane"),
         rl: bys.contains(&"role"),
     };
-    let every: Vec<It> = i.items.iter().map(|v| ctx.annotate(v)).collect();
+    // An item no session ran and no start stamped (returned before it started, dropped as done by
+    // another PR, worked by a script such as a merge train) ran on no model: it is in no pairing,
+    // where `unrecorded` would read it as a model the record lost.
+    let every: Vec<It> = i
+        .items
+        .iter()
+        .filter(|v| ran_on_a_model(v))
+        .map(|v| ctx.annotate(v))
+        .collect();
     let all: Vec<&It> = every
         .iter()
         .filter(|x| finished_since(x.v, i.qday))
@@ -1203,6 +1204,37 @@ pub fn parity(j: &Value, min: f64, rt: &RunTypes) -> Value {
     Value::Obj(o)
 }
 
+/// unrecorded_model_share: the `unrecorded` pairing's done and returned items, canaries apart,
+/// over every pairing's, in the models window: an item a model ran whose model no start or add
+/// stamped and no session outcome row names. 28d is null: the report reads one window. An empty
+/// window gives no key, so the row reads `-`.
+pub fn unrecorded_share(j: &Value) -> Value {
+    let models = j.at("models").items();
+    let n = |r: &Value| {
+        ["done", "returned"]
+            .iter()
+            .map(|k| r.at(k).as_f64().unwrap_or(0.0))
+            .sum::<f64>()
+    };
+    let all: f64 = models.iter().map(n).sum();
+    if all == 0.0 {
+        return Value::Obj(Vec::new());
+    }
+    let lost: f64 = models
+        .iter()
+        .filter(|r| r.at("model").as_str() == Some("unrecorded"))
+        .map(n)
+        .sum();
+    Value::Obj(vec![(
+        "unrecorded_model_share".into(),
+        Value::Obj(vec![
+            ("7d".into(), cut(lost / all, 3)),
+            ("28d".into(), Value::Null),
+            ("n".into(), Value::Num(all)),
+        ]),
+    )])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1243,15 +1275,6 @@ mod tests {
         assert_eq!(canon("old/r#5", &Value::Null), "old/r#5");
         let ci = [v(r#"{"repo":"Old/R","number":5,"ci_red":1}"#)];
         assert!(ci_index(&ci, &mv).contains_key("new/r#5"));
-    }
-
-    #[test]
-    fn a_model_is_aliased_to_its_family() {
-        assert_eq!(alias("claude-opus-4-1"), "opus");
-        assert_eq!(alias("claude-sonnet-5-5"), "sonnet");
-        assert_eq!(alias("claude-4-opus"), "claude-4-opus");
-        assert_eq!(alias("claude-opus"), "claude-opus");
-        assert_eq!(alias("gpt-5"), "gpt-5");
     }
 
     #[test]
@@ -1375,5 +1398,35 @@ mod tests {
                 r#"{"model":"opus","run_type":"claude","harnesses":["claude","lazer"],"done":2,"canary":1,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":1,"fix_small":0,"runs":1,"approved":1,"rated":1,"redo":0,"redo_rate":0,"first_attempt_ok":1,"first_attempt_n":1,"first_attempt_rate":1,"first_attempt_ci":{"lo":0.21,"hi":1},"cost_usd":2.25,"priced":1,"cost_per_pr":2.25,"source":"mixed","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":4.5,"points_per_pr":4.5,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}]}"#
             )
         );
+    }
+
+    #[test]
+    fn an_item_no_model_ran_is_in_no_pairing_and_a_lost_model_is_unrecorded() {
+        let rt = rt();
+        let items: Vec<Value> = [
+            r#"{"slug":"a","model":"opus","outcome":"landed","finished":"2026-12-01T00:00:00Z","sessions":"s1"}"#,
+            r#"{"slug":"b","outcome":"cancelled","end_reason":"returned","finished":"2026-12-01T00:00:00Z"}"#,
+            r#"{"slug":"c","outcome":"unrated","finished":"2026-12-01T00:00:00Z"}"#,
+            r#"{"slug":"d","outcome":"landed","finished":"2026-12-01T00:00:00Z","sessions":"s2"}"#,
+            r#"{"slug":"e","outcome":"landed","finished":"2026-12-01T00:00:00Z","sessions":"s3"}"#,
+        ]
+        .iter()
+        .map(|s| v(s))
+        .collect();
+        let o = v(r#"{"s3":{"cost_by_model":{"claude-sonnet-5-5":1}}}"#);
+        let days = v("28");
+        let j = models_json(&inputs(&rt, &items, &o, "", "", &days, &v("{}"))).unwrap();
+        let rows: Vec<String> = j
+            .at("models")
+            .items()
+            .iter()
+            .map(|r| format!("{}:{}", r.at("model").text(), r.at("done").text()))
+            .collect();
+        assert_eq!(rows, ["opus:1", "sonnet:1", "unrecorded:1"]);
+        assert_eq!(
+            unrecorded_share(&j).to_json(),
+            r#"{"unrecorded_model_share":{"7d":0.333,"28d":null,"n":3}}"#
+        );
+        assert_eq!(unrecorded_share(&v(r#"{"models":[]}"#)).to_json(), "{}");
     }
 }

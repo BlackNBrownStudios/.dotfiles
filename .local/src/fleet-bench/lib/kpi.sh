@@ -153,7 +153,9 @@ kpi_tokens() {
 # other than the default profile (claude) over the models window (models_json's done non-canary items): its non-landing share, the done items
 # that did not land (no PR, failed, a limit or other unrated end) over all of them, less claude's own share, so
 # a check or doc item that opens no PR weighs the same on both sides. A pair with under parity_min_n (kpi-thresholds, 10)
-# done items has a null gap, never a rate on a handful. `parity_bad_gap_max` bounds every one (ar-5362).
+# done items has a null gap, never a rate on a handful. `parity_bad_gap_max` bounds every one (ar-5362). The same
+# object carries unrecorded_model_share {7d, 28d: null, n}: the `unrecorded` pairing's done and returned items over
+# every pairing's, held by `unrecorded_model_share_max` (ar-10437).
 parity_kpi() {
   local min=10
   run_types_ok || { echo '{}'; return 0; }
@@ -174,7 +176,7 @@ kpi_json() {
   [ -n "$cm" ] || cm=$(kpi_live "$1")
   kpi_store kpi-json --at "$1" \
     --counts <(kv_json <<<"$2") --limits <(kpi_limits) --live <(printf '%s\n' "$cm") --counted-keys "$KPI_NOW" \
-    --live-keys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_STARTUP $KPI_SANDBOX $KPI_POOL $KPI_CLOSE $KPI_CHURN" --owner-keys "$KPI_OWNERS"
+    --live-keys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_STARTUP $KPI_SANDBOX $KPI_POOL $KPI_CLOSE $KPI_MODELS $KPI_CHURN" --owner-keys "$KPI_OWNERS"
 }
 
 # kpi_trend <now> <days> -> one object a day, oldest first: {date, <kpi>: its 7d value as of that
@@ -264,7 +266,10 @@ queue_section() {
 # (OUTCOME_JQ there: landed, no-pr, unrated, failed, cancelled); a cancel counts against no pairing.
 # An item started before fleet-dispatch stamped model= takes the model its sessions spent most on
 # (cost_by_model), or with no cost the one their rows name most (models), as the alias an item names
-# (claude-opus-5-5 is opus); unrecorded is an item none of whose sessions has an outcomes row.
+# (claude-opus-5-5 is opus); unrecorded is an item none of whose sessions has an outcomes row. A hand session's
+# add --running or own claim stamps model= from its transcript (agent-queue store session-model), as dispatch's start
+# does. An item with no model= and no session ran on no model (returned before it started, dropped as done by another
+# PR, worked by a script such as a merge train) and is in no row.
 # An item's gateway_cost_usd beats its sessions' sum: one is metered dollars, the other a list-price
 # estimate. A session counts once per row, however many items of a chain it ran. source says which
 # a row's cost is, and mixed means it holds both. cost_per_pr divides by priced, the landed items with a known cost: a landed item with none would pass as free and pull

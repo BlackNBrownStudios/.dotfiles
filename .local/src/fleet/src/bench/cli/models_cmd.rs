@@ -13,7 +13,8 @@
 //! - `trainee-pairs`: the rows of trainee_section's table, from models `--by lane` on stdin; exits 1
 //!   with nothing printed when no pair ran in lane trainee.
 //! - `parity-kpi --min N --run-types FILE`: parity_kpi's object, from models on stdin (nothing on
-//!   empty stdin).
+//!   empty stdin): each pair's parity_bad_gap and unrecorded_model_share, the KPIs read off the
+//!   models report.
 
 use super::{flags_only, moved, need, print, stdin_value, text_of, whole, Fail};
 use crate::bench::{board, live, models, outcomes};
@@ -174,7 +175,13 @@ fn parity_op(c: &Call) -> Result<(), Fail> {
         .and_then(Result::ok)
         .map(|(v, _)| v)
     {
-        Some(j) => print(&(models::parity(&j, min, &rt).to_json() + "\n")),
+        Some(j) => {
+            let mut o = models::parity(&j, min, &rt);
+            if let (Value::Obj(kv), Value::Obj(u)) = (&mut o, models::unrecorded_share(&j)) {
+                kv.extend(u);
+            }
+            print(&(o.to_json() + "\n"))
+        }
         None => Ok(()),
     }
 }
