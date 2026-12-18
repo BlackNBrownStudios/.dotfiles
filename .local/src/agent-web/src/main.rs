@@ -439,15 +439,19 @@ fn router(state: Shared) -> Router {
         // Behind the session sign-in, which each handler checks: never the widget key.
         .route("/widget/setup", get(setup::page))
         .merge(api.merge(phone_routes(&state)));
-    hosts::mount(
-        guard_writes(reads_only(app, &state), state.oauth.base()),
-        &state,
-    )
-    .layer(middleware::from_fn_with_state(state.clone(), audit::layer))
-    .layer(middleware::map_response(assets::headers))
-    .layer(middleware::from_fn(reqlog::log))
-    .layer(compression())
-    .with_state(state)
+    outer_layers(app, state)
+}
+
+/// The layers over every route, innermost first: the viewer refusal, the write guards, the site
+/// by Host, the audit log, the asset headers, the request log, compression.
+fn outer_layers(app: Router<Shared>, state: Shared) -> Router {
+    let app = guard_writes(reads_only(app, &state), state.oauth.base());
+    hosts::mount(app, &state)
+        .layer(middleware::from_fn_with_state(state.clone(), audit::layer))
+        .layer(middleware::map_response(assets::headers))
+        .layer(middleware::from_fn(reqlog::log))
+        .layer(compression())
+        .with_state(state)
 }
 
 /// How long a stop waits for the requests in flight: a cold project page reads for about 10s.

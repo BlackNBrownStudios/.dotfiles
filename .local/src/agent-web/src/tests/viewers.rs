@@ -34,11 +34,11 @@ async fn a_viewer_session_reads_and_every_write_it_sends_is_refused() {
         assert_eq!(code, StatusCode::FORBIDDEN, "a viewer's {method} {path}");
     }
     // The setup page shows the widget key, which writes to the push routes.
-    let (code, body) = call(&app, "GET", "/widget/setup", &own, None, "").await;
+    let (code, page) = call(&app, "GET", "/widget/setup", &own, None, "").await;
     assert_eq!(
         code,
         StatusCode::FORBIDDEN,
-        "a viewer's widget setup: {body}"
+        "a viewer's widget setup: {page}"
     );
     let (code, _) = call(&app, "POST", "/logout", &own, None, "").await;
     assert_eq!(code, StatusCode::SEE_OTHER, "a viewer signs out");
