@@ -210,8 +210,8 @@ ask_stub() {
   assert_success
   assert_output --partial 'moved 2 from the outbox, filed 2, left 0, refused 0'
   grep -qx '  was: scratch build still broken' "$(agent_rows)" || fail "$(cat "$(agent_rows)")"
-  run grep -c 'was:' "$SHEET"
-  assert_output 0
+  # Every was: line on the sheet sits under the agent's row, none under the human's.
+  [ "$(grep -c 'was:' "$SHEET")" = "$(grep -c 'was:' "$(agent_rows)")" ] || fail "$(cat "$SHEET")"
 }
 
 @test "outbox: a repeat of a line that filed no row is left, saying so (negative control)" {

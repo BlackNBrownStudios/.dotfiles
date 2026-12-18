@@ -1006,7 +1006,8 @@ Version: v1.4.0 #alpha
         };
         assert_eq!(
             ix.backlog_for(V15.unwrap()),
-            vec![planned(9, &["dm-2", "dm-4", "dm-5"]), childless]
+            vec![planned(9, &["dm-2", "dm-5", "dm-4"]), childless],
+            "the moves are in sheet order, and the agent's dm-5 sits above dm-4"
         );
         assert_eq!(
             ix.backlog_for((1, 6, 0))[0],

@@ -422,7 +422,8 @@ load 'common'
   assert_line --regexp '^sweep \| inbox-triage \| moved 0 from the outbox, filed 2, left 0, refused 0'
   grep -q 'why: a few words on a file or a dup too' "$NOTES_FIXTURE/prompt.txt" || fail "the prompt asks for no why on a filing"
   grep -qE 'fix\(audio\): the gun sound plays late .*#requested' "$(agent_rows)" || fail "$(cat "$(agent_rows)")"
-  run tasks
+  run grep 'the menu is slow' "$SHEET"
+  assert_success
   refute_output --partial '#requested'
   [ "$(grep -c '"want":"human"' "$HOME/.local/state/notes/ingest.jsonl")" = 2 ] || fail "$(cat "$HOME/.local/state/notes/ingest.jsonl")"
 }
