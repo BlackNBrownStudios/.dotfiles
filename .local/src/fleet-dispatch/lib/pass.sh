@@ -91,17 +91,18 @@ pass_record() {
   PASS_GATE='' PASS_STARTED=0 PASS_FLOOR=0
 }
 
-# room_record <active items json> <room> -- one line in room.jsonl beside passes.jsonl a real room read (pass_room):
+# room_record <active items json> <room> [<room before the launches>] -- one line in room.jsonl beside passes.jsonl a real room read (pass_room):
 # {ts, runnable, room, live, target, wake}. runnable counts the queued items nothing holds (RUNNABLE_JQ), room the
 # starts that fit a runnable item (room_fits: free units and workers, up to the target) and that the read's own picks
-# did not hold (room_flush), or null when the launches of the round a kick serves beside took all of it (pass_room), live and target are the pace's (TOTAL_LIVE, TARGET), wake the epoch of the wake a kick
+# did not hold (room_flush), or null when <room> is 0 only because the launches of the round a kick serves beside took a room that fit items (pass_room), live and target are the pace's (TOTAL_LIVE, TARGET), wake the epoch of the wake a kick
 # round serves (KICK_WAKE), else null. fleet-bench close_to_start_p90_s reads it: was a start owed after a close
 # (ar-8065). The line is built at the read, its ts the read's, and written once the read's picks are known
 # (room_line, room_flush). A dry run or an unread queue writes nothing. Sets the caller's locals room_line and
 # room_picks (main declares them per verb).
 room_record() {
   room_flush
-  [ "$DRY" != 1 ] && [ -n "$1" ] && [[ "${2:-}" =~ ^([0-9]+|null)$ ]] && [ -n "${TOTAL_LIVE:-}" ] && [ -n "${TARGET:-}" ] || return 0
+  [ "$DRY" != 1 ] && [ -n "$1" ] && [[ "${2:-}" =~ ^[0-9]+$ ]] && [ -n "${TOTAL_LIVE:-}" ] && [ -n "${TARGET:-}" ] || return 0
+  [ "$2" = 0 ] && [ "${3:-0}" -gt 0 ] && [ "$(room_fits "$1" "$3")" -gt 0 ] && set -- "$1" null
   local ts wake=null
   printf -v ts '%(%Y-%m-%dT%H:%M:%S%z)T' -1
   [ "${KICK:-}" = 1 ] && [[ "${KICK_WAKE%% *}" =~ ^[0-9]+$ ]] && wake=${KICK_WAKE%% *}
@@ -289,22 +290,15 @@ pass_room() {
   own_room "$live" "$gap"
   # Room is this machine's units plus every placed worker's that takes a session now (workers_free).
   remote=$(workers_free)
-  room=$UNITS_FREE; [ "$room" -ge 0 ] || room=0
-  room=$(( room + remote ))
+  room=$(( (UNITS_FREE > 0 ? UNITS_FREE : 0) + remote ))
   [ "$room" -le "$gap" ] || room=$gap
   # A kick's serve beside its round's launches (kick_serve): a launch still running is in no read yet, or in some of
-  # them, so it comes off the room whole (fresh_starts leaves a started one out of the live count).
-  # A read whose room the launches took whole is no read of the room: room_fits would have started items but for the
-  # starts an earlier read owed, still to land, so its line says room null, and close_to_start_p90_s skips it where a
-  # room 0 would end the closes that earlier read owed (ar-9918: 63 of 270 closes ended at such a read, a start a
-  # median 109 s later).
-  local took=$room recorded
-  room=$(( room - ${LAUNCHING_N:-0} )); [ "$room" -ge 0 ] || room=0   # mechanism: no serve is none launching
-  [ "$DRY" = 1 ] || [ -z "${ACTIVE_SNAP:-}" ] || [ -z "${TOTAL_LIVE:-}" ] || [ -z "${TARGET:-}" ] || {
-    recorded=$(room_fits "$ACTIVE_SNAP" "$room")
-    if [ "$room" -eq 0 ] && [ "$took" -gt 0 ] && [ "$(room_fits "$ACTIVE_SNAP" "$took")" -gt 0 ]; then recorded=null; fi
-    room_record "$ACTIVE_SNAP" "$recorded"
-  }
+  # them, so it comes off the room whole (fresh_starts leaves a started one out of the live count). A read whose room
+  # they took whole is no read of the room: room_record writes it room null, so close_to_start_p90_s skips it where a
+  # room 0 would end the closes the earlier read owed, their starts still to land (ar-9918: 63 of 270 closes).
+  local took=$room; room=$(( room - ${LAUNCHING_N:-0} )); [ "$room" -ge 0 ] || room=0   # mechanism: no serve is none launching
+  [ "$DRY" = 1 ] || [ -z "${ACTIVE_SNAP:-}" ] || [ -z "${TOTAL_LIVE:-}" ] || [ -z "${TARGET:-}" ] ||
+    room_record "$ACTIVE_SNAP" "$(room_fits "$ACTIVE_SNAP" "$room")" "$took"
   return 0
 }
 

@@ -109,8 +109,7 @@ close_start_kpi() {
           else .out += [{f: $c.f, gap: ($end - $c.t0), u: ($end < $t)}] end)
     | .out as $g
     | def w($x): [$g[] | select(.f > $t - $x * 86400)];
-      w(7) as $a | {close_to_start_p90_s: {"7d": ($a | map(.gap) | p90), "28d": (w(28) | map(.gap) | p90), n: ($a | length),
-        unserved: ($a | map(select(.u)) | length)}}' 2>/dev/null || echo '{}'
+      w(7) as $a | {close_to_start_p90_s: {"7d": ($a | map(.gap) | p90), "28d": (w(28) | map(.gap) | p90), n: ($a | length), unserved: ($a | map(select(.u)) | length)}}' 2>/dev/null || echo '{}'
 }
 
 # close_tenure -- rc 0 when this machine's BENCH_ROOM_LOG is the one close_to_start_p90_s counts: it holds the
