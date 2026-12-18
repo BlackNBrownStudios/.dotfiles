@@ -9,7 +9,7 @@
 #                                   repo holds <path> (a worktree of it counts) first, one line saying
 #                                   what happened, then every other checkout, a line only when it moved
 #                                   or could not; nothing for a repo that is not one of the checkouts
-#   dotfiles-autopull --now <path> --bg   the same pass detached, one line logged when it ends; the
+#   dotfiles-autopull --now <path> --bg   the same pass detached (in its own scope under a service), one line logged when it ends; the
 #                                   lease holder's `fleet-dispatch record` runs it on every host for any landing.
 #                                   It counts as done once a pass that fetched after it asked has pulled
 #   dotfiles-autopull --flight-secs print the longest a fetched merge waits for a pass to check it out:
@@ -763,12 +763,24 @@ if [ "${1:-}" = --now ]; then
     # --bg, agent-land's form: the pass runs detached so its builds never hold a landing, holding a
     # shared lock on bg.lock until it ends (a caller that must see it done takes that lock exclusive),
     # and logs its result as one line. It drops every other descriptor it inherited, as store-sync's
-    # fork does, so it holds no lock of its caller's. No setsid (macOS): the pass runs here.
+    # fork does, so it holds no lock of its caller's. setsid leaves the caller's cgroup, so inside a
+    # service (agent-land's headless fleet-land-<slug> unit) the fork gets a scope of its own, as
+    # store-sync's does: that unit's stop killed the lock holder and its waiter mid-pull with no log
+    # line (razer-laptop 2026-12-18 00:02, ar-10347). The cgroup decides, not INVOCATION_ID, which a
+    # unit's tmux sessions still carry. No setsid (macOS): the pass runs here.
     if [ "${3:-}" = --bg ] && command -v setsid >/dev/null 2>&1; then
       mkdir -p "$CACHE_DIR" 2>/dev/null
       exec 9>>"$CACHE_DIR/bg.lock" && { flock -s 9 2>/dev/null || :; }
+      cg="" cgf="${DOTFILES_AUTOPULL_CGROUP:-/proc/self/cgroup}"
+      [ -r "$cgf" ] && while IFS= read -r cg; do [[ "$cg" == 0::* ]] && break; cg=""; done <"$cgf"
       ( for a in /dev/fd/*; do a="${a##*/}"; [ "$a" -gt 2 ] && [ "$a" != 9 ] && eval "exec $a>&-"; done
-        DOTFILES_AUTOPULL_BG=1 DOTFILES_AUTOPULL_ASKED=$(date +%s%N) exec setsid -f bash "${BASH_SOURCE[0]}" --now "$2" </dev/null >/dev/null 2>&1 ) 2>/dev/null
+        export DOTFILES_AUTOPULL_BG=1 DOTFILES_AUTOPULL_ASKED
+        DOTFILES_AUTOPULL_ASKED=$(date +%s%N)
+        if [[ "$cg" == *.service ]]; then
+          systemd-run --user --scope --quiet --collect setsid -f bash "${BASH_SOURCE[0]}" --now "$2" </dev/null >/dev/null 2>&1 && exit 0
+          log "--now $2 (background): systemd-run gave the pass no scope; it runs in ${cg#0::}, whose stop may kill it"
+        fi
+        exec setsid -f bash "${BASH_SOURCE[0]}" --now "$2" </dev/null >/dev/null 2>&1 ) 2>/dev/null
       echo "~: the pass runs in the background; its result is logged to ${LOG/#"$HOME"/\~}"
       exit 0
     fi
