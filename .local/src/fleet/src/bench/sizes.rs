@@ -83,12 +83,13 @@ pub fn fetch(cmd: &str, items: &[Value]) -> HashMap<String, Value> {
     };
     let args: Vec<&str> = words.collect();
     for p in projects(items) {
-        let out = Command::new(prog)
-            .args(&args)
-            .args([p.as_str(), "--json"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output();
+        let out = crate::output(
+            Command::new(prog)
+                .args(&args)
+                .args([p.as_str(), "--json"])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null()),
+        );
         if let Ok(o) = out {
             roadmap(&p, &String::from_utf8_lossy(&o.stdout), &mut rows);
         }
