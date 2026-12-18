@@ -30,7 +30,7 @@
 #                                holding a live session listed first; --write also writes
 #                                asks.md and prints one line (hub needs --page pages them)
 #   fleet-bench ledger [--json|--check|--launches DIR...|--unlisted] [--live]
-#                                ledger, rules and kpi: the plain and --json reads answer from the last run (kept.sh, a refresh behind past 10 min, each sample refreshes one past 6 h); --live reads now
+#                                ledger, rules and kpi: the plain and --json reads answer from the last run (kept.sh, a refresh behind past 10 min, each sample and kept-step refreshes one past 6 h); --live reads now
 #                                runners, timers, direct headless launches, verdict words,
 #                                asks, open board rows; --check fails when one may only shrink grew,
 #                                or on --unlisted's lines: a launch file with no row in the PIPELINES.md
@@ -55,6 +55,8 @@
 #                                the gate changes merged in the last N days (7), each with what passed it (the human's label,
 #                                an agent review, neither), its revert command and the PR that reverted it; reviewer fails and
 #                                reverts counted; a reverted one is flagged for the root class. --file files the inbox report
+#   fleet-bench kept-step        refresh the one kept read most due, as each sample does (kept.sh kept_step); off the lease
+#                                holder kpi is skipped, its read being the holder's. dotfiles-autopull runs it on every machine
 #   fleet-bench kpi [--json] [--vitals | --at T | --trend DAYS | --check [ERE]] [--live]
 #                                KPIs over 7d and 28d of human sessions (the token ones from the
 #                                nightly token-usage snapshots, sandboxed_lane_pct from BENCH_CALLS, pool_busy_share from Prometheus,

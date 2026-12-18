@@ -33,6 +33,8 @@
 # keeps the code it parsed at start, so every pass also restarts a running one whose script is newer than its unit (inbox-triage). A
 # scheduled runner fires only once `agentctl reload` writes its timer, so every pass runs one when a
 # timer lags its conf (missing, older, or left with no scheduled conf).
+# Every pass also warms the reads whose first run is slow: claude-recall's event cache and one due fleet-bench kept
+# read (attach_recall, attach_bench).
 # `git merge --ff-only` refuses rather than overwrite a dirty or untracked file, so local work is
 # never touched; a refused or diverged checkout stays put and says why (logged too). A file whose
 # bytes already equal the upstream's, or that differs from HEAD only in JSON key order or spacing,
@@ -71,6 +73,8 @@ SKILL_DEPLOY="${DOTFILES_SKILL_DEPLOY:-${REPOS[0]}/.local/bin/skill-deploy}"
 DEPLOY_SECS="${DOTFILES_AUTOPULL_DEPLOY_SECS:-120}" # mechanism: a guard on a hung deploy
 RECALL="${DOTFILES_RECALL:-${REPOS[0]}/.local/src/claude-recall/claude-recall}"
 RECALL_SECS="${DOTFILES_AUTOPULL_RECALL_SECS:-300}" # mechanism: a guard on a hung scan; a full rebuild measured 4.7 to 9.2s on razer-laptop
+BENCH="${DOTFILES_BENCH:-${REPOS[0]}/.local/bin/fleet-bench}"
+BENCH_SECS="${DOTFILES_AUTOPULL_BENCH_SECS:-300}" # mechanism: a guard on a hung read; rules --json measured 18s cold off the holder
 FETCH_SECS="${DOTFILES_AUTOPULL_FETCH_SECS:-60}" # mechanism: a guard on a hung fetch
 MANAGER_SECS="${DOTFILES_AUTOPULL_MANAGER_SECS:-30}" # mechanism: a guard on a hung user bus; `show '*'` measured 0.4s
 BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # all builds of one pass; agent-web from clean takes minutes
@@ -252,6 +256,21 @@ attach_recall() {
   [ "$rc" -eq 0 ] && return 0
   log_report 'claude-recall stats --warm' "$rc" "$out"
   announce "~: claude-recall stats --warm failed (exit $rc), the next stats read rebuilds its cache; report in ${LOG/#"$HOME"/\~}"
+}
+
+# attach_bench -> one line when the step failed, nothing otherwise. fleet-bench's ledger and rules reads answer
+# from a kept result that only the sampler or a read refreshed, and the sampler runs on the lease holder alone,
+# so off it the first read of the day ran now: rules --json 17.9s, ledger 8.5s on cachyos-x8664-main at
+# 2026-12-17 20:49 (ar-10317). `fleet-bench kept-step` refreshes the one kept read most due, as each sample
+# does; after attach_rust, so it runs the binary this pass built.
+attach_bench() {
+  local out rc
+  [ -x "$BENCH" ] || return 0
+  out=$(building "$BENCH_SECS" "$BENCH" kept-step 2>&1)
+  rc=$?
+  [ "$rc" -eq 0 ] && return 0
+  log_report 'fleet-bench kept-step' "$rc" "$out"
+  announce "~: fleet-bench kept-step failed (exit $rc), the next ledger or rules read may run now; report in ${LOG/#"$HOME"/\~}"
 }
 
 # shellcheck source=../lib/stat.sh
@@ -518,6 +537,7 @@ attach_all() {
   attach_recall
   attach_rust
   [ -z "$REBUILT" ] || attach_missing
+  attach_bench
   attach_wanted_timers
   attach_skills
   attach_runners

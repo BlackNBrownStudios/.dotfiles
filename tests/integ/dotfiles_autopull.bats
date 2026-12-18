@@ -344,6 +344,23 @@ wanted() {
   assert_output --partial '    scan broke'
 }
 
+@test "a pass takes one fleet-bench kept step quietly, and a failed step is named and logged (ar-10317)" {
+  printf '#!/bin/sh\necho "$*" >>"$SANDBOX/bench.calls"\n' >"$SANDBOX/bench-stub" && chmod +x "$SANDBOX/bench-stub"
+  export SANDBOX DOTFILES_BENCH="$SANDBOX/bench-stub"
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_output --regexp '^~/\.dotfiles: fast-forwarded main [0-9a-f]{8}\.\.[0-9a-f]{8}$'
+  assert_equal "$(cat "$SANDBOX/bench.calls")" 'kept-step'
+  printf '#!/bin/sh\necho read broke\nexit 3\n' >"$SANDBOX/bench-stub"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_output --partial 'fleet-bench kept-step failed (exit 3)'
+  run cat "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  assert_output --partial 'fleet-bench kept-step exited 3, its report:'
+  assert_output --partial '    read broke'
+}
+
 @test "the shell pass links the skills both checkouts added in one skill-deploy run" {
   printf '#!/bin/sh\necho ran >>"$SANDBOX/skill-deploy.calls"\nexec "$REAL_SKILL_DEPLOY" "$@"\n' >"$SANDBOX/skill-stub" && chmod +x "$SANDBOX/skill-stub"
   export SANDBOX REAL_SKILL_DEPLOY="$REPO_ROOT/.local/bin/skill-deploy" DOTFILES_SKILL_DEPLOY="$SANDBOX/skill-stub"

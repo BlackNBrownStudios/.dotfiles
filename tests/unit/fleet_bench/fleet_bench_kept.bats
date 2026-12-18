@@ -6,7 +6,7 @@
 # The wiring in fleet-bench's main: consolidation_ledger.bats.
 # Off the lease holder, kpi plain or --json is the holder's answer over ssh (kept_hop, ar-10106): holder_remote and
 # fleet_host_run are stubs here, the holder named by $SANDBOX/holder and ssh refused while $SANDBOX/refused exists.
-# shard-seconds: 11 (an estimate: twelve stub cases, about 1 s a test)
+# shard-seconds: 12 (an estimate: thirteen stub cases, about 1 s a test)
 
 bats_require_minimum_version 1.5.0
 
@@ -229,6 +229,24 @@ hops() { grep -c '' "$SANDBOX/hop.log" 2>/dev/null || echo 0; }
   run "$SUBJECT" ledger
   assert_output ledger
   assert_equal "$(hops)" 0
+}
+
+@test "off the lease holder kept_step keeps ledger and rules and never kpi, whose read is the holder's (ar-10317)" {
+  echo holder > "$SANDBOX/holder"
+  run "$SUBJECT" step
+  assert_success
+  assert_output 'kept: ledger refreshed'
+  "$SUBJECT" step; "$SUBJECT" step; "$SUBJECT" step
+  assert_equal "$(kept_files)" 'ledger.out ledger_json.out rules.out rules_json.out '
+  run "$SUBJECT" step
+  assert_output ''
+  assert_equal "$(runs)" 0
+  assert_equal "$(hops)" 0
+  # NEGATIVE CONTROL: on the holder the same step keeps kpi
+  rm "$SANDBOX/holder"
+  run "$SUBJECT" step
+  assert_output 'kept: kpi refreshed'
+  assert_equal "$(runs)" 1
 }
 
 @test "a holder that refuses ssh makes kpi unreadable with the reason, and no local read runs (ar-10106)" {

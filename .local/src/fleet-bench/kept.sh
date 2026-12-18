@@ -113,16 +113,21 @@ kept_refresh() {
   if kept_run "$@" >"$f.err.$$" 2>&1; then rm -f -- "$f.err.$$"; else mv -f -- "$f.err.$$" "$f.err"; return 1; fi
 }
 
-# kept_step -> one kept read refreshed in the foreground, from cmd_sample (every 10 min, on the lease holder): the one
-# tried longest ago, once that is BENCH_KEPT_KEEP_S or it was never tried. Otherwise only a read refreshes a read, so
-# one made once a day found its file past BENCH_KEPT_MAX_S and ran now: kpi 37 s, ledger 18 s on the holder (ar-10065).
-# A failed refresh counts as a try (its .err), so a read that keeps failing waits its turn and does not hold the others.
-# Not detached as kept_behind is: the runner's unit ends with the pass and takes its processes with it. No timeout of
-# its own: the runner's MAX_RUNTIME (20 min) bounds the pass, as nothing bounds the same read run by hand.
+# kept_step -> one kept read refreshed in the foreground, from cmd_sample (every 10 min, on the lease holder) and from
+# `fleet-bench kept-step` (dotfiles-autopull's pass, on every machine): the one tried longest ago, once that is
+# BENCH_KEPT_KEEP_S or it was never tried. Otherwise only a read refreshes a read, so one made once a day found its
+# file past BENCH_KEPT_MAX_S and ran now: kpi 37 s, ledger 18 s on the holder (ar-10065), rules --json 18 s and
+# ledger 8.5 s off it, where no sampler runs (ar-10317). Off the holder a BENCH_HOP_VERBS read is the holder's answer
+# (kept_hop), so none is kept here. A failed refresh counts as a try (its .err), so a read that keeps failing waits
+# its turn and does not hold the others. Not detached as kept_behind is: the runner's unit ends with the pass and
+# takes its processes with it. No timeout of its own: its caller bounds it (the runner's MAX_RUNTIME, the autopull
+# pass's cap), as nothing bounds the same read run by hand.
 kept_step() {
-  local v o f t pick='' pick_o='' pick_t=-1
+  local v o f t pick='' pick_o='' pick_t=-1 hop=''
   [ "$BENCH_KEPT_MAX_S" != 0 ] && mkdir -p "$BENCH_KEPT_DIR" 2>/dev/null || return 0
+  ! holder_remote >/dev/null || hop=$BENCH_HOP_VERBS
   for v in $BENCH_KEPT_VERBS; do
+    [[ " $hop " != *" $v "* ]] || continue
     for o in '' --json; do
       f="$BENCH_KEPT_DIR/$v${o:+_json}.out"
       t=$(kept_tried "$f")

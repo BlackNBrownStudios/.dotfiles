@@ -332,6 +332,7 @@ main() {
     asks) shift; cmd_asks "$@" ;;
     ledger) shift; kept ledger "$@" ;;
     rules) shift; kept rules "$@" ;;
+    kept-step) kept_step ;;
     gates) shift; cmd_gates "$@" ;;
     kpi) shift; kept kpi "$@" ;;
     chain) shift; cmd_chain "$@" ;;
