@@ -653,7 +653,7 @@ struct Standing<'a> {
 
 /// A row's state and why, from its finished runs (newest first) and `Standing`. A red that failed
 /// only in setup (`Run::setup_only`, ar-8046) says nothing about the code, so the newest base run
-/// before it decides a red, as main-state.sh's MAIN_STREAKS passes over it; but nothing has tested
+/// before it decides a red, as the fleet crate's src/streaks.rs passes over it; but nothing has tested
 /// the code since, so a base run that is the newest and setup-only holds the row at amber, as a
 /// cancelled one does, and never at ok.
 fn standing(

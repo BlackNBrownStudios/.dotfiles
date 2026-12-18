@@ -75,10 +75,7 @@ fn file(ctx: &Ctx, name: &str) -> PathBuf {
     ctx.ledger.join(name)
 }
 
-/// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
-pub(super) fn field(row: &str, i: usize) -> &str {
-    row.split('\t').nth(i).unwrap_or("")
-}
+pub(super) use crate::field;
 
 /// Field `i` of the first row of `text` whose first field is `key`.
 fn lookup<'a>(text: &'a str, key: &str, i: usize) -> &'a str {

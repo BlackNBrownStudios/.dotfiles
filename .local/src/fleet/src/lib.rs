@@ -17,6 +17,7 @@ pub mod sessions;
 pub mod sha1;
 pub mod sha256;
 pub mod shepherd;
+pub mod streaks;
 
 /// How long a spawn keeps retrying an exec that fails with ETXTBSY, and its first and longest
 /// pause: the busy window is one fork-to-exec of another thread, short unless that thread is
@@ -66,6 +67,11 @@ pub(crate) fn spawn(cmd: &mut std::process::Command) -> std::io::Result<std::pro
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn status(cmd: &mut std::process::Command) -> std::io::Result<std::process::ExitStatus> {
     busy_retry(BUSY_BUDGET, || cmd.status())
+}
+
+/// Field `i` of a tab-separated row, as awk -F'\t' reads it (empty past the last).
+pub(crate) fn field(row: &str, i: usize) -> &str {
+    row.split('\t').nth(i).unwrap_or("")
 }
 
 /// What a front needs: its own path, its bash folder and the verb type for every build; the

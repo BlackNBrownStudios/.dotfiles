@@ -222,11 +222,7 @@ phase_close_check() {
   fi
   [ -n "$plan" ] && [ -n "$ph" ] && [ -f "$plan" ] || return 0
   # bounded: a number, flag or timestamp
-  open="$(plan_phase_list "$plan" | jq -r --arg ph "${ph//,/ }" --argjson k "${keys:-null}" "$PHASE_KEY_JQ"'
-    ($ph | split(" ") | map(select(. != ""))) as $w
-    | [.[] | select(.state == "open")
-       | select(if $k != null then (.name | phase_key) as $nk | any($k[]; . == $nk) else (.n | tostring) as $n | any($w[]; . == $n) end)
-       | .n | tostring] | join(" ")' 2>/dev/null)" || return 0
+  open="$(plan_phase_list "$plan" | aq_store plan-open --phases "${ph//,/ }" --keys "${keys:-}" 2>/dev/null)" || return 0
   [ -n "$open" ] || return 0
   echo "agent-queue: $slug is phase $open of $plan, still \"- [ ]\" there, and has no pr:, so done ok would close it with nothing left to run that phase. A stopped phase is held: agent-ask post --task $slug, which reap holds the item on once its session is gone, or an after: hold on the item that unblocks it (one-shot references/landing.md \"Blocked on another queue item\"). A phase that needed no change ticks its box \"(no PR: <why>)\" first; work no longer wanted closes done --status cancelled --why \"<why>\"" >&2
   # gate: aq-phase-close
@@ -443,7 +439,7 @@ row_live_owner() {
 # close_row_on_item <slug> <file> -- an item closed ok with no PR closes its row, the item as proof: its
 # session's close is the claim, as the merge is for an item with a PR (agent-land, or fleet-dispatch close_row
 # when its session died first), and a row left started reads as an orphan. A row already closed (a doc kind
-# closes its own with doc: proof) is left as it is; a parent with open children is un-started (row_parent_unstart);
+# closes its own with doc: proof) is left as it is; a parent with open children is un-started (`store row-parent-unstart`);
 # any other failed close warns unless the board shows the row closed. A row another active item names closes with the
 # last of them, as agent-land's row_worker and fleet-dispatch's close_row leave it (ar-1793; ar-6417: two after-merge
 # applies shared hc-1258, the first closed it under the second). Before pull_after; cmd_move let the lock go first.
@@ -479,7 +475,7 @@ close_row_on_item() {
     echo "$slug: board row $key closed"
     return 0
   fi
-  row_parent_unstart "$slug" "$key" "$out" ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" && return 0
+  aq_story row-parent-unstart --slug "$slug" --key "$key" --error "$out" -- ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" && return 0
   # Quiet only when the board reads and its open rows no longer hold this one (by id: lv-9 is not lv-90).
   # Every release: a row aimed past the open one is still open, and promote queues one (ar-7282).
   [[ "$key" =~ ^[a-z]{2,4}-[0-9]+$ ]] && key="id:$key"

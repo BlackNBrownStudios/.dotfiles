@@ -1,36 +1,10 @@
-# shellcheck shell=bash disable=SC2034  # MAIN_STREAKS is for the scripts that source this
-# main-state.sh - how a branch's CI runs read as red or green, for fleet-sessions (main_health)
-# and fleet-bench (the cleanup hold check), so the two cannot disagree about when a red started.
+# shellcheck shell=bash
+# main-state.sh - the run ledger and PR store readers (main_runs, pr_store) the bash tools share. How a branch's runs read
+# as red or green has one home, the fleet crate's src/streaks.rs, which fleet-sessions and fleet-bench both call.
 
-# MAIN_STREAKS: a jq program, gh run fields (any order) in, one object out per workflow whose latest
-# decided run is red: {workflow, red, green}. red is the first run of the red streak, green the
-# last green before it, null when none is in view; then red is the oldest red in view, which
-# slides as runs age out. A cancelled or skipped run decides nothing, so it neither hides a red
-# nor reads as green; nor does a red the ledger stamped setupOnly (a checkout fetch or a runner
-# hook failed and no test step did, .config/ci/run-classes.toml [setup], ar-8046). A workflow is
-# its file (workflowPath): workflowName follows the file's run-name, so a retitled workflow would
-# leave its old title red for as long as that run is in view. workflow is the title of the first red, so the fact holds still while the streak runs on.
-MAIN_STREAKS='map(select(.status == "completed" and (.setupOnly | not)
-                    and (.conclusion | test("^(success|failure|timed_out|startup_failure)$"))))
-    | group_by(.workflowPath)[] | sort_by(.createdAt) | reverse
-    | select(.[0].conclusion != "success")
-    | (map(.conclusion == "success") | index(true)) as $g
-    | (if $g == null then .[-1] else .[$g - 1] end) as $red
-    | {workflow: $red.workflowName, red: $red, green: (if $g == null then null else .[$g] end)}'
-
-# MAIN_LIVE: a jq program, runs in, the runs of each workflow that ran in the MAIN_STALE_HOURS
-# before the newest run; put it before MAIN_STREAKS. A parked or retired workflow runs no more, so
-# its last red would read as a red branch for the run ledger's 30 days: unity-core-playground parked
-# Multi, HD, Soak and Slim tour on 2026-11-12. Counted from the newest run, not now, so a quiet repo,
-# or one whose scheduler stopped every workflow, keeps its red. A run with no createdAt keeps no
-# workflow live; with none dated, every run passes.
+# MAIN_STALE_HOURS: a workflow with no run in this many hours before the branch's newest run reads neither red nor green
+# (src/streaks.rs live: a parked or retired workflow runs no more, unity-core-playground parked four on 2026-11-12).
 : "${MAIN_STALE_HOURS:=72}"
-MAIN_LIVE='(map(.createdAt // empty) | max) as $newest
-    | if $newest == null then . else
-        ($newest | fromdateiso8601 - '"$MAIN_STALE_HOURS"' * 3600 | todate) as $since
-        | (map(select((.createdAt // "") >= $since) | .workflowPath) | unique) as $live
-        | map(select(.workflowPath as $p | any($live[]; . == $p)))
-      end'
 
 : "${MAIN_CACHE:=${XDG_CACHE_HOME:-$HOME/.cache}/fleet}"
 # The run ledger's and the PR store's one reader (schedules-sync runs, prs); the sibling in this tree,
@@ -38,7 +12,7 @@ MAIN_LIVE='(map(.createdAt // empty) | max) as $newest
 : "${SCHEDULES_SYNC:=$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../bin/schedules-sync}"
 
 # main_runs <owner/repo> [branch] -> the branch's runs (every branch's without one) in gh run list field names
-# plus setupOnly (the ledger's setup_only, MAIN_STREAKS), from the run ledger (~/.local/state/ci/runs.jsonl), never actions/runs: schedules-sync is its one writer and
+# plus setupOnly (the ledger's setup_only, src/streaks.rs), from the run ledger (~/.local/state/ci/runs.jsonl), never actions/runs: schedules-sync is its one writer and
 # keeps it within 10 minutes. rc 1 when the ledger cannot answer for the repo (not synced in 30
 # minutes, or unreadable), so the caller reads unknown, never green; rc 4 when that is for a cause
 # every repo shares (no sync pass, a GitHub rate limit, the exporter feed: schedules-sync runs' exit 5),
