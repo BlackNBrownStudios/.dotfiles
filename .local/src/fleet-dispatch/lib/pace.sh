@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/pace.sh: How many may start and whose: the pace target, live run units, load and machine gates, the project share cap and the reserved floors (trainee, ask, human, short).
+# fleet-dispatch lib/pace.sh: How many may start and whose: the pace target, live run units, load and machine gates and the reserved floors (trainee, ask, human, short).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # freed_item <slug> -- exit 0 when the fleet state document shows the queue item's session as freed (WAITS_JQ frees).
@@ -93,9 +93,10 @@ live_counts() {
 # pace_target -- TARGET is the live Claude sessions the fleet fills to now: the live count plus what the
 # Claude accounts' spend has spare at their weekly pace (claude-acct's fleet.spare, from ACCT_ROWS when
 # the caller already read it: the working Opus sessions more that keeps holds on top of the measured
-# burn). There is no fixed cap and no floor: load, run units, account room, the reserve and 5h window,
-# project share and the GitHub budget bound a start (the human, 2026-12-08: "shouldn't we just be
-# dispatching till we hit our burn rate", "other caps should be there"). It reads spend, not a session
+# burn). There is no fixed cap and no floor: load (CPU, memory, run units) and cost (account room, the
+# reserve and 5h window) are the only limits on how many start. The plan's order and the facts that make
+# a start fail (checkout, login, same files) decide what starts, never how many (the human, 2026-12-18:
+# load and cost are the only blocker; the project share cap and sprint slots went). It reads spend, not a session
 # count: the session carry (fleet.carries, 19) held against every live session, idle and waiting ones
 # too, read full while the accounts spent 0.7/h of 1.6/h, and a Sonnet or Haiku session burns less, so
 # it leaves more spare (2026-11-18, ar-3230). Each start is counted as one more Opus session, so the
@@ -132,89 +133,9 @@ pace_target() {
   fi
 }
 
-# share_state -- SHARE_STATE, read once a process: {full, total, projects: {<project>: {cap, n, doors, full}}},
-# total the queue items started in the last DISPATCH_PROJECT_SHARE_H hours (any state, hand starts and
-# cancelled ones too, as each spent a session), and for each project of the DISPATCH_PROJECT_SHARE table
-# its cap, its n of them, doors (n by share_door, share_doors), and full when n is cap percent or more of
-# total; .full is any project full; doors is the read's, which share_count leaves. A project off the table, or at 0, has no cap. start_items adds this
-# pass's own starts (share_count).
-# Call it in the pass's own shell, not a $( ): a subshell's read is lost. An empty table or an
-# unreadable queue is never full, so the cap never stops a pass.
-share_state() {
-  [ -z "${SHARE_STATE:-}" ] || return 0
-  SHARE_STATE='{"full":false,"total":0,"projects":{}}'
-  local s
-  [ -n "${DISPATCH_PROJECT_SHARE// }" ] || return 0
-  s=$({ agent-queue list --json --state done --since "$(( (DISPATCH_PROJECT_SHARE_H + 23) / 24 ))d" &&
-    agent-queue list --json --state active; } 2>/dev/null |
-    # bounded: arithmetic, one number
-    jq -sc --argjson cut "$(( $(date +%s) - DISPATCH_PROJECT_SHARE_H * 3600 ))" --arg t "$DISPATCH_PROJECT_SHARE" "$SHARE_JQ"'
-      [$t | splits("\\s+") | select(. != "") | split(":") | {key: .[0], value: (.[1] | tonumber)} | select(.value > 0)] as $caps
-      | [.[] | select(.mode != "job" and ((.started // "") | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $cut)] as $st
-      | {total: ($st | length), projects: ($caps | map(.key as $p | [$st[] | select((.project // "") == $p)] as $ps
-          | .value = {cap: .value, n: ($ps | length), doors: ($ps | share_doors)}) | from_entries)}') &&
-    [ -n "$s" ] || return 0
-  # The harnesses that spend from their own source, not a Claude account: a canary pinned to one passes (SHARE_JQ);
-  # the slotted projects are load_sprints' (share_slotted), never a board read of their own.
-  # bounded: harness names, one per harness; the sprint slot names, a handful
-  s=$(jq -c --argjson src "$(jq -c '[.harnesses // {} | to_entries[] | select(.value.source) | .key]' "$HARNESSES" 2>/dev/null || echo '[]')" \
-    --argjson sl "$(slotted_json)" '.sourced = $src | .slotted = $sl' <<<"$s") || return 0
-  share_set "$s"
-}
-
-# slotted_json -> the projects whose open sprint has slots (SPRINT_SLOTS), as a JSON array: SHARE_STATE's .slotted.
-slotted_json() { printf '%s\n' "${!SPRINT_SLOTS[@]}" | jq -Rsc 'split("\n") | map(select(. != ""))'; }
-
-# share_set <state json> -- SHARE_STATE from its counts, each project's `full` and the whole's worked out again.
-share_set() {
-  SHARE_STATE=$(jq -c '.total as $t | .projects |= map_values(.full = ($t > 0 and .n * 100 >= .cap * $t))
-    | .full = any(.projects[]; .full)' <<<"$1")
-}
-
-# share_count <item json> [<delta>] -- count a start this pass made into SHARE_STATE, once it has been read; start_items
-# counts it at the pick and gives it back (-1) for a launch that did not start.
-share_count() {
-  [ -n "${SHARE_STATE:-}" ] || return 0
-  share_set "$(jq -c --slurpfile it <(printf '%s\n' "$1") --argjson d "${2:-1}" '($it[0].project // "") as $p | .total += $d | if .projects[$p] then .projects[$p].n += $d else . end' <<<"$SHARE_STATE")"   # bounded: a count
-}
-
-# share_floor -> the floor a pass starts on whose items the project share never holds, its door: `human floor`
-# (HUMAN_PASS) or `trainee` (TRAINEE_PASS); off those floors, nothing.
-share_floor() {
-  if [ "${HUMAN_PASS:-0}" = 1 ]; then echo "human floor"
-  elif [ "${TRAINEE_PASS:-0}" = 1 ]; then echo trainee; fi
-}
-
-# share_why <item json> -> why the project share cap holds the item, or nothing: share_held (which passes an
-# item that already holds work: a PR, a handoff or a requeue, or a sprint item its sprint's slots hold instead, SHARE_JQ), outside the human floor (HUMAN_PASS), which is the human's own work and never cut off, and outside the
-# trainee floor (TRAINEE_PASS), whose start runs on a free trainee key and spends no session the cap
-# guards. A Claude canary waits like any other item of its project. pick_item lets the first held item go when nothing
-# else can start, so the cap never leaves a slot idle.
-share_why() {
-  [ -z "$(share_floor)" ] || return 0
-  share_state
-  # bounded: one row per project, the share table; a numeric setting
-  jq -r --argjson s "$SHARE_STATE" --argjson h "$DISPATCH_PROJECT_SHARE_H" "$SHARE_JQ"'
-    select(share_held($s)) | (.project // "") as $p | $s.projects[$p] as $x
-    | "project share: \($p) started \($x.n) of the \($s.total) items in \($h)h, at or over its \($x.cap)% (DISPATCH_PROJECT_SHARE)"' <<<"$1" 2>/dev/null
-  return 0
-}
-
-# share_door_of <item json> -> the door a pass's start of the item goes through, which it records as
-# `share_door` (SHARE_JQ): the floor's (share_floor), else share_door_at, where an item the cap still holds
-# at its start is one pick_item let go. Unreadable, nothing: the start reads `unstamped`.
-share_door_of() {
-  local f; f=$(share_floor)
-  if [ -n "$f" ]; then echo "$f"; return 0; fi
-  share_state
-  # bounded: one row per project, the share table
-  jq -r --argjson s "$SHARE_STATE" "$SHARE_JQ"'share_door_at($s)' <<<"$1" 2>/dev/null
-  return 0
-}
-
 # held_return -- a canary queue item its pinned source holds goes back to its lane (canary_return) once it has
-# queued DISPATCH_STARVED_MIN or longer. No board item goes back to its row: the project share cap
-# holds starts, never the queue (the human, 2026-12-01: nothing stops board -> queue but the cap). Run after the pass.
+# queued DISPATCH_STARVED_MIN or longer. No board item goes back to its row: a gate holds starts, never
+# the queue. Run after the pass.
 held_return() {
   canary_return "$(date -u -d "-$DISPATCH_STARVED_MIN min" +%Y-%m-%dT%H:%M:%SZ)"
   return 0
@@ -371,32 +292,6 @@ human_plan_phases() {
         and (.value.plan as $p | ($d | index($p) | not) and ($sup[0] | index($p) | not))))
     | group_by(.value.plan) | map(first) | sort_by(.key)[] | .value' <<<"$1" 2>/dev/null
   return 0
-}
-
-# sprint_slots_full -> "<project>\t<live>\t<slots>", one line per project whose open sprint runs as many of its
-# `sprint` items as its slots: the live sessions dispatch started of them, on any harness. pick_item reads it
-# once a pick, after sprint_rows_ready in its own shell, so a start earlier in the pass counts.
-sprint_slots_full() {
-  local p n
-  for p in "${!SPRINT_SLOTS[@]}"; do
-    n=$(live_where "(.project // \"\") == $(jq -cn --arg p "$p" '$p') and ((\" \" + (.tags // \"\") + \" \") | contains(\" sprint \"))" | grep -c . || true)
-    [ "$n" -lt "${SPRINT_SLOTS[$p]}" ] || printf '%s\t%s\t%s\n' "$p" "$n" "${SPRINT_SLOTS[$p]}"
-  done
-  return 0
-}
-
-# sprint_slots_why <item json> <sprint_slots_full> -> why a sprint's slots hold the item, or nothing: a `sprint`
-# item of a project whose open sprint runs its N slots (`--slots N`) waits for one to end. The slots are the
-# sprint's share of the pace target, never more: an item under them still needs room under the target and its
-# account's, and the project share cap does not hold it (share_slotted). A red or the human's own item (share_exempt
-# `red`, `human`) passes it, as it passes the share; no floor or let-go passes it otherwise.
-sprint_slots_why() {
-  local p
-  [ -n "$2" ] && [[ "$1" == *sprint* ]] || return 0
-  p=$(jq -r "$SHARE_JQ"'select((" " + (.tags // "") + " ") | contains(" sprint "))
-    | select(share_exempt | . != "red" and . != "human") | .project // empty' <<<"$1" 2>/dev/null)
-  [ -n "$p" ] || return 0
-  awk -F'\t' -v p="$p" '$1 == p { printf "sprint slots: the open sprint of %s runs %s of its %s (notes projects --commit --slots)\n", p, $2, $3 }' <<<"$2"
 }
 
 # sync_sprint_tags -- keep each queued board item's `sprint` tag in step with row_sprint so an item
@@ -874,7 +769,7 @@ cluster_item() { [[ " $DISPATCH_CLUSTER_PROJECTS " == *" $(jq -r '.project // ""
 # freqtrade jobs, ar-5944), or a research row of a cluster_item project (hc-700 ran on a worker with no
 # kubeconfig), or one whose title or task names the login's own tools (DISPATCH_CLUSTER_WORDS: kubectl, home-k3s, a trader-db
 # port-forward; tr-608 started on hp-victus, which has no kube context, with no tag, ar-8830, and hc-1553, "Run kubectl
-# on the workstation", a hand-filed row with no #needs/cluster, did the same past a match on kubectl --context, ar-9392). agent-land tags every after-merge and after-deploy item it adds: an ansible apply or a
+# on the workstation", a hand-filed row with no #needs/cluster, did the same past a match on kubectl --context, ar-9392; ucp-4655, "rbw get ... | gh secret set", started on razer-laptop, which has no rbw, 2026-12-18). agent-land tags every after-merge and after-deploy item it adds: an ansible apply or a
 # live step needs rbw, the SOPS age key and the fleet ssh aliases, and three ran on razer-laptop, which
 # has none (asks lwG1vz and TFs3Mt, row hc-1300, 2026-11-28; hc-1337, ar-7354).
 # It starts only on the machine with the login, the tools lease holder (fleet_tools_host, fleet-hosts.sh).

@@ -263,7 +263,7 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   assert_output $'d-app-urgent\na-app\nb-app-cleanup\nc-game\ne-tools'
   printf 'game\tfocus\napp\tlow\ntools\thigh\n' > "$NOTES_FIXTURE/prios"
   run bash -c "'$AQ' list --json | jq -r .slug"
-  # The same order: the queue reads no project tag (a project's share of starts is DISPATCH_PROJECT_SHARE).
+  # The same order: the queue reads no project tag.
   assert_output $'d-app-urgent\na-app\nb-app-cleanup\nc-game\ne-tools'
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = d-app-urgent ]
