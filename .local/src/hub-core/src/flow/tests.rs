@@ -732,6 +732,7 @@ fn a_verdict_line_or_a_bound_is_said_on_its_entry_never_as_the_head() {
         stage: "review".into(),
         in_24h: Some(20),
         out_24h: Some(2),
+        score: Some(2.0),
         ..Step::default()
     });
     let r = build(Some(&q), Some(p), &stages());

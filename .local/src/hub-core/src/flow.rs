@@ -518,10 +518,13 @@ fn held_line(s: &Step) -> Option<Fact> {
 /// Land's failures by cause, the review step's reasons (`land failed, checks: gate`) with their
 /// counts, the most first: `(checks: gate, 31)`.
 fn land_causes(s: &Step) -> impl Iterator<Item = (&str, u64)> {
-    (s.why.iter().filter(|r| r.n > 0)).map(|r| {
-        let why = r.reason.full();
-        (why.strip_prefix("land failed, ").unwrap_or(why), r.n)
-    })
+    (s.why.iter().filter(|r| r.n > 0)).filter_map(|r| Some((land_cause(r.reason.full())?, r.n)))
+}
+
+/// A land failure's cause, `checks: gate` of `land failed, checks: gate` (fleet-bench
+/// `review_step`); None for any other reason, which the strip says instead.
+fn land_cause(reason: &str) -> Option<&str> {
+    reason.strip_prefix("land failed, ")
 }
 
 /// Land's failures: `Failed, 24h` / `80 (checks: gate 31, queue doc 25, fast tier 24)`.
@@ -539,14 +542,20 @@ fn land_failed_subs(s: &Step) -> Vec<Sub> {
         .collect()
 }
 
-/// The item that has sat on a PR longest, its PR linked when its ref names a repo:
-/// `oldest .dotfiles#6012, 2.3d`. None with no item on a PR, or none that names a PR.
+/// The item that has sat on a PR longest, by its own PR (the first it names), linked when the ref
+/// names a repo: `oldest .dotfiles#6012, 2.3d`; one that names none is said by its slug,
+/// `oldest ar-1, 5.0d, no PR`. None with no item on a PR.
 fn oldest_pr(q: &Queue, at: chrono::DateTime<chrono::Utc>) -> Option<Sub> {
-    let (mins, pr) = (q.in_state(State::Review))
-        .filter_map(|i| Some((i.timing(at).in_state?, i.pr_refs().next()?)))
+    let (mins, i) = (q.in_state(State::Review))
+        .filter_map(|i| Some((i.timing(at).in_state?, i)))
         .max_by_key(|(m, _)| *m)?;
-    let (label, href) = crate::queue::pr_link_of(pr)?;
     let age = agent_core::fmt::age_min(mins as f64);
+    let Some((label, href)) = i.pr_refs().next().and_then(crate::queue::pr_link_of) else {
+        return Some(Sub::note(
+            &format!("oldest {}, {age}, no PR", i.slug),
+            false,
+        ));
+    };
     Some(Sub {
         href,
         ..Sub::note(&format!("oldest {label}, {age}"), false)
@@ -1131,10 +1140,11 @@ impl Ctx<'_> {
     }
 
     /// Where work piles up (ar-10157): the most items the newest pass held on one cause, on up
-    /// next, or the in-flight step whose 24h out fell furthest below its in, whichever is more
-    /// items; a tie goes to the held cause, which names its gate. Its owner is the `owner` of the
-    /// arrow that drains the state (flow.json). Amber, under a hold or a stop. None when no pass
-    /// held an item and every step let out what came in.
+    /// next, or the in-flight step past its bound whose 24h out fell furthest below its in, so a
+    /// day's ordinary growth is no pile; whichever is more items, a tie to the held cause, which
+    /// names its gate. Its owner is the `owner` of the arrow that drains the state (flow.json).
+    /// Amber, under a hold or a stop. None when no pass held an item and no step past its bound
+    /// let out less than came in.
     /// `Bottleneck: up next, 9 held: core-only. Owner: fleet-dispatch run, kick, start.`
     /// `Bottleneck: on a PR, 24h in 20, out 2: land failed, checks: fast tier (19). Owner: agent-land.`
     fn pile_rank(&self, links: &[Link]) -> Option<Head> {
@@ -1151,7 +1161,7 @@ impl Ctx<'_> {
                 let (i, o) = (s.in_24h?, s.out_24h?);
                 Some((*k, s, i, o, i.saturating_sub(o)))
             })
-            .filter(|c| c.4 > 0)
+            .filter(|c| c.4 > 0 && past_bound(c.1))
             .reduce(|a, b| if b.4 > a.4 { b } else { a });
         let (text, key) = match (gap, top) {
             (Some((k, s, i, o, g)), t) if t.is_none_or(|h| g > h.n) => {
