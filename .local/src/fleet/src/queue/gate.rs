@@ -39,7 +39,8 @@ pub struct Line {
     pub why: String,
     /// The queue hold tags the gate means, which promote puts on the row's item.
     pub queue: String,
-    /// The slug of the live item a stacked gate builds on.
+    /// Always empty: no after/<row> gate clears stacked on an open PR (ar-10426); the field stays
+    /// until its readers go (the plan's P3).
     pub stack: String,
     /// The row a grant is for.
     pub row: Option<String>,
@@ -252,13 +253,11 @@ pub struct Engine<'a> {
     all: bool,
     board: Option<Board>,
     board_read: bool,
-    nophase: BTreeSet<String>,
     qtags: HashMap<String, String>,
     bad: HashMap<String, String>,
     holds: HashMap<String, (String, bool)>,
     rows: HashMap<String, String>,
     unread: bool,
-    live: Option<HashMap<String, Vec<String>>>,
 }
 
 impl<'a> Engine<'a> {
@@ -269,13 +268,11 @@ impl<'a> Engine<'a> {
             all: false,
             board: None,
             board_read: false,
-            nophase: BTreeSet::new(),
             qtags: HashMap::new(),
             bad: HashMap::new(),
             holds: HashMap::new(),
             rows: HashMap::new(),
             unread: false,
-            live: None,
         }
     }
 
@@ -289,7 +286,6 @@ impl<'a> Engine<'a> {
             .board
             .as_ref()
             .ok_or("gate --all: notes board --json failed")?;
-        g.nophase = board::nophase(b);
         let tags = board::open_tags(b);
         Ok((g, tags))
     }
@@ -348,38 +344,10 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// ROW_LIVE: the slugs of the running and review items working each row, in that order.
-    fn live_items(&mut self) -> &HashMap<String, Vec<String>> {
-        let dir = &self.w.dir;
-        self.live.get_or_insert_with(|| {
-            let mut m: HashMap<String, Vec<String>> = HashMap::new();
-            for d in ["running", "review"] {
-                for f in store::items_in(&dir.join(d)) {
-                    let f = f.display().to_string();
-                    let (slug, row) = (hold::head(&f, "slug"), hold::item_row(&f));
-                    let key = row.rsplit(':').next().unwrap_or("");
-                    if !slug.is_empty() && row.contains(':') && !key.is_empty() {
-                        m.entry(key.to_string()).or_default().push(slug);
-                    }
-                }
-            }
-            m
-        })
-    }
-
-    /// stack_row: the live item working row `id` that has an open PR, and that PR.
-    fn stack_row(&mut self, id: &str) -> Option<(String, String)> {
-        let slugs = self.live_items().get(id).cloned().unwrap_or_default();
-        slugs.into_iter().find_map(|s| {
-            let pr = self.e.stack_pr(&s);
-            (!pr.is_empty()).then_some((s, pr))
-        })
-    }
-
     /// An `after/<row>` gate: clear once that row closed done, dead once it was dropped or when no row
     /// has that id, pending while it is open or the board cannot be read; a dup-closed row reads as the
     /// row it was folded into.
-    fn after_line(&mut self, t: &str, row: &str) -> (State, String, String) {
+    fn after_line(&mut self, row: &str) -> (State, String) {
         let (mut id, mut via) = (row.to_string(), String::new());
         let mut r = self.rows.get(&id).cloned().unwrap_or_default();
         for _ in 0..DUP_HOPS {
@@ -395,19 +363,18 @@ impl<'a> Engine<'a> {
             s if s.starts_with("dup:") => (
                 State::Dead,
                 format!("after {what}{via}: folded more than {DUP_HOPS} times; gate on the row that owns the work"),
-                String::new(),
             ),
-            "done" => (State::Clear, String::new(), String::new()),
+            "done" => (State::Clear, String::new()),
             "dropped" => (
                 State::Dead,
                 format!("after {what}{via}: that row was dropped, so it never closes done; take the tag off the row"),
-                String::new(),
             ),
-            "open" => self.open_row(t, what, &id, &via),
+            // Open: pending whatever PR its item has open. A plan phase too waits for the row to close
+            // done, never building on unmerged code (ar-10426; any other row, ar-4537).
+            "open" => (State::Pending, format!("after {what}{via} (open)")),
             _ if self.unread => (
                 State::Pending,
                 format!("after {what} (notes board --json failed)"),
-                String::new(),
             ),
             _ => (
                 State::Dead,
@@ -415,33 +382,7 @@ impl<'a> Engine<'a> {
                     "after {what}{via}: no board row has that id{}",
                     after_fix(self.w, &id)
                 ),
-                String::new(),
             ),
-        }
-    }
-
-    /// An open row: pending, unless its item is live with an open PR, which clears the gate for a plan
-    /// phase (it builds on that PR; agent-land merges it once the item closed ok). With `--all`, only
-    /// when every open row carrying the tag is a phase; one tag asked alone, when the add asking stacks.
-    /// Any other row waits for the close (ar-4537).
-    fn open_row(&mut self, t: &str, what: &str, id: &str, via: &str) -> (State, String, String) {
-        let pending = format!("after {what}{via} (open)");
-        let Some((slug, pr)) = self.stack_row(id) else {
-            return (State::Pending, pending, String::new());
-        };
-        let builds = if self.all {
-            !self.nophase.contains(t)
-        } else {
-            self.w.add_stacks
-        };
-        if builds {
-            (State::Clear, format!("stacked on {pr}"), slug)
-        } else {
-            (
-                State::Pending,
-                format!("after {what}{via} (open; its item's open PR {pr} is a base only for a plan phase that builds, not a check)"),
-                String::new(),
-            )
         }
     }
 
@@ -465,10 +406,8 @@ impl<'a> Engine<'a> {
     pub fn line(&mut self, tag: &str) -> Option<Line> {
         let t = bare(tag);
         if let Some(id) = after_id(t) {
-            let (state, why, stack) = self.after_line(t, id);
-            let mut l = Line::new(t, state, why);
-            l.stack = stack;
-            return Some(l);
+            let (state, why) = self.after_line(id);
+            return Some(Line::new(t, state, why));
         }
         if let Some(q) = self.qtags.get(t).cloned() {
             let (state, why) = match (self.bad.get(t), self.holds.get(t)) {
@@ -754,7 +693,7 @@ mod tests {
         use crate::queue::writers::fixture::{item, world};
         let s = crate::test_util::Scratch::new("gate-after");
         let w = world(&s);
-        item(&w, "running", "z", "row: ar:ar-4\n");
+        item(&w, "running", "z", "row: ar:ar-4\nopen_pr: o/r#1\n");
         let mut g = Engine::new(&w);
         for (k, v) in [
             ("a", "done"),
@@ -800,10 +739,12 @@ mod tests {
                 String::new()
             )
         );
-        // An open row whose item is live with an open PR is clear only where the asker stacks.
-        assert_eq!(line(&mut g, "after/ar-4").0, "pending");
-        let (state, why, stack) = line(&mut g, "after/ar-4");
-        assert!(why.contains("open") && stack.is_empty() && state == "pending");
+        // An open row whose item is live with an open PR stays pending for every asker, a plan
+        // phase's --all pass too: it waits for the row to close done (ar-10426).
+        let open = ("pending", "after ar-4 (open)".to_string(), String::new());
+        assert_eq!(line(&mut g, "after/ar-4"), open);
+        g.all = true;
+        assert_eq!(line(&mut g, "after/ar-4"), open);
         assert_eq!(g.line("outbox/").unwrap().state.word(), "none");
     }
 

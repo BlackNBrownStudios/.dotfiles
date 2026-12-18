@@ -142,8 +142,7 @@ ROW_OWNED_JQ="$PLAN_ITEMS_JQ"'def row_plan: (.details // []) | if type == "array
 # with no Rust copy: widen it with holds_plan.
 
 # A jq def, the one test of an urgent or high chain successor: a queue item with an `after:` key that is a plan
-# phase (a `plan:` line or a phase brief, agent-queue's PHASE_BRIEF_RE) or a `validate` item, the jq form of
-# agent-queue's stack_dependent (src/queue/hold.rs). It is the next step of work already started, and chain-lag times its handoff
+# phase (a `plan:` line or a phase brief, agent-queue's PHASE_BRIEF_RE) or a `validate` item. It is the next step of work already started, and chain-lag times its handoff
 # (chain_handoff_p90_max). Read by agent-queue's ORDER (first in its tier) and fleet-dispatch's SHARE_JQ (the
 # `chain` share door) and fleet-dispatch pass_order, so the order and the gates agree on which items they are (ar-4436).
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
