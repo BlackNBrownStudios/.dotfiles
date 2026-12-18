@@ -88,6 +88,8 @@ BRANCH=master
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/dispatch-wake.sh"
 # shellcheck source=../lib/frontmatter.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/frontmatter.sh"
+# shellcheck source=../lib/scratch.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/scratch.sh"   # scratch_mktemp: every temp under one dir the EXIT trap removes
 # shellcheck source=../lib/chain-event.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; for f in feed-pulled backup-pace twins turn; do . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/$f.sh"; done
 TRIES=3
@@ -309,7 +311,7 @@ apply_merge_drivers() {
 cmd_merge_item() {
   [ $# -eq 4 ] || die "merge-item needs <base> <ours> <theirs> <path>"
   local tmp f ro rt so st sb mk=
-  tmp=$(mktemp -d) || return 1
+  tmp=$(scratch_mktemp -d) || return 1
   if git merge-file -q -p "$2" "$1" "$3" > "$tmp/out"; then
     cat "$tmp/out" > "$2"; rm -rf "$tmp"; return 0
   fi
@@ -397,7 +399,7 @@ cmd_merge_derived() {
     awk 'NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit } /^generated: true[ \t\r]*$/ { g = 1; exit }
       END { exit !g }' "$f" && return 0
   done
-  tmp=$(mktemp -d) || return 1
+  tmp=$(scratch_mktemp -d) || return 1
   # Each block collapses to one fixed line of its kind, so blocks that differ merge as unchanged text.
   for f in base:"$1" ours:"$2" theirs:"$3"; do
     awk 'match($0, /^<!-- (AUTO|STATUS):START/) { print "<!-- " substr($0, 6, RLENGTH - 11) ":BLOCK -->"; skip = 1; next }
@@ -471,7 +473,7 @@ cmd_merge_note() {
   [ $# -eq 4 ] || die "merge-note needs <base> <ours> <theirs> <path>"
   local tmp hdr='^# Session wrap-up'
   case "$4" in journal/summaries/continuous/*) hdr='^### [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' ;; esac
-  tmp=$(mktemp) || return 1
+  tmp=$(scratch_mktemp) || return 1
   if ! git merge-file -q -p "$2" "$1" "$3" > "$tmp"; then
     local lead='\n'
     [ -n "$(tail -n1 -- "$2" | tr -d '[:space:]')" ] || lead=''
@@ -509,7 +511,7 @@ cmd_merge_note() {
 cmd_merge_lesson() {
   [ $# -eq 4 ] || die "merge-lesson needs <base> <ours> <theirs> <path>"
   local tmp
-  tmp=$(mktemp) || return 1
+  tmp=$(scratch_mktemp) || return 1
   if ! git merge-file -q -p "$2" "$1" "$3" > "$tmp"; then
     { awk 'function live(l) { return l ~ /[^[:space:]]/ }
            f == 1 { if (live($0)) cb[$0]++; next }
@@ -545,7 +547,7 @@ cmd_merge_lesson() {
 cmd_merge_plan() {
   [ $# -eq 4 ] || die "merge-plan needs <base> <ours> <theirs> <path>"
   local tmp rc
-  tmp=$(mktemp) || return 1
+  tmp=$(scratch_mktemp) || return 1
   settle_merge "$1" "$2" "$3" "$tmp" && cat "$tmp" > "$2"
   rc=$?
   rm -f "$tmp"
@@ -572,7 +574,7 @@ settle_merge() {
 cmd_merge_ids() {
   [ $# -eq 4 ] || die "merge-ids needs <base> <ours> <theirs> <path>"
   local tmp
-  tmp=$(mktemp) || return 1
+  tmp=$(scratch_mktemp) || return 1
   cat -- "$2" "$3" | awk '
     /^id:.+-[0-9]+[[:space:]]*$/ {
       s = $0; sub(/^id:/, "", s); sub(/[[:space:]]+$/, "", s)
@@ -634,7 +636,7 @@ proj_hi() {
 cmd_merge_board() {
   [ $# -eq 4 ] || die "merge-board needs <base> <ours> <theirs> <path>"
   local tmp rowid='<!-- id:[a-z][a-z0-9]*-[0-9]+' x y code hi base_hi mb proj
-  tmp=$(mktemp -d) || return 1
+  tmp=$(scratch_mktemp -d) || return 1
   local f
   for f in 1 2 3; do
     awk -v re="$rowid" 'match($0, re) { print substr($0, RSTART + 8, RLENGTH - 8) "\t" $0 }' "${!f}" > "$tmp/ids.$f"
@@ -735,7 +737,7 @@ cross_renumber() {
     grep -E '^(lab|lab/[^/]+|employment/jobs/[^/]+)/projects/[^/]+/[^/]+/(agent/)?README\.md$')
   [ "${#sheets[@]}" -gt 0 ] || return 0
   mapfile -t tips < <(g for-each-ref --format='%(refname)' "refs/remotes/*/$BRANCH")
-  tmp=$(mktemp -d) || return 1
+  tmp=$(scratch_mktemp -d) || return 1
   : > "$tmp/pairs"
   for f in "${sheets[@]}"; do
     pdir=$(sed -E 's#/(agent/)?README\.md$##' <<<"$f")
@@ -893,7 +895,7 @@ settle_lease() {
     done
   done
   win=HEAD; lease_theirs && win=$ref
-  idx=$(mktemp) && rm -f "$idx" || return 1
+  idx=$(scratch_mktemp) && rm -f "$idx" || return 1
   GIT_INDEX_FILE=$idx g read-tree "$tree" && GIT_INDEX_FILE=$idx g update-index --force-remove -- "${lease[@]}" || rc=1
   [ "$rc" = 0 ] && { g ls-tree "$win" -- "${lease[@]}" | GIT_INDEX_FILE=$idx g update-index --index-info; } || rc=1
   [ "$rc" = 0 ] && t=$(GIT_INDEX_FILE=$idx g write-tree) || rc=1
@@ -949,7 +951,7 @@ settle_closes() {
     move_from[$base]=$(move_winner "$ref" "$mb" "$base" "${paths[@]}") || return 1
   done
   # A name only: read-tree writes the index, and an empty file is not one.
-  idx=$(mktemp) && rm -f "$idx" || return 1
+  idx=$(scratch_mktemp) && rm -f "$idx" || return 1
   # Every copy of the item goes, then the closed or merged-moved one comes back.
   GIT_INDEX_FILE=$idx g read-tree "$tree" &&
     GIT_INDEX_FILE=$idx g update-index --force-remove -- "${paths[@]}" || rc=1
@@ -970,7 +972,7 @@ settle_closes() {
       g ls-tree "$side" -- "$win" | GIT_INDEX_FILE=$idx g update-index --index-info || rc=1
       continue
     fi
-    tmp=$(mktemp -d) || { rc=1; break; }
+    tmp=$(scratch_mktemp -d) || { rc=1; break; }
     g cat-file -p "$mb:$bp" > "$tmp/base" 2>/dev/null || : > "$tmp/base"
     g cat-file -p "$side:$win" > "$tmp/ours" 2>/dev/null || rc=1
     g cat-file -p "$other:$lose" > "$tmp/theirs" 2>/dev/null || rc=1
@@ -1047,7 +1049,7 @@ record_kept_closes() {
   local p n st f slug
   local -A closes=() seen=()
   while IFS= read -r p; do closes[${p##*/}]=$p; done < <(g ls-tree -r --name-only HEAD -- queue/done | sort)
-  f=$(mktemp) || return 0
+  f=$(scratch_mktemp) || return 0
   while IFS= read -r p; do
     [[ "$p" =~ ^queue/(queued|running|waiting|review)/([^/]+\.md)$ ]] || continue
     st=${BASH_REMATCH[1]} n=${BASH_REMATCH[2]}
@@ -1421,7 +1423,7 @@ cmd_sync() {
     || { log "ERROR: could not commit ${paths[*]}"; exit "$EXIT_NO_COMMIT"; }
   bulk_done
   SYNC_BASE=$(g rev-parse HEAD 2>/dev/null)
-  trap 'wake_on_pull; feed_pulled; follow_merges; reload_on_pull' EXIT
+  exit_trap_add 'wake_on_pull; feed_pulled; follow_merges; reload_on_pull'
 
   local round=0 again r rc rs=()
   declare -A down=() why=()
@@ -1464,6 +1466,7 @@ cmd_sync() {
   fi
 }
 
+scratch_open store-sync || SCRATCH=''   # no scratch dir: scratch_mktemp falls back to the system temp dir
 case "${1:-}" in
   join | fresh | merge-hold | merge-ask) v="cmd_${1//-/_}"; . "$(dirname "$(realpath "$0")")/../src/store-sync/$1.sh"; shift; "$v" "$@" ;;   # verbs kept in their own file
   merge-derived) shift; cmd_merge_derived "$@" ;;

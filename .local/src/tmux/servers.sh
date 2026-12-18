@@ -161,8 +161,8 @@ cmd_ensure() {
       # renames windows to the git branch, and while that hook renamed the ACTIVE window
       # rather than its own, a just-selected declared window became `main` and the next
       # ensure built a second one. The name is the fallback for windows made before the tag.
-      if tmux -L "$srv" list-windows -t "=$sess" -F '#{?@tmx_window,#{@tmx_window},#{window_name}}' 2>/dev/null |
-          grep -qxF -- "$win"; then
+      if grep -qxF -- "$win" <<<"$(tmux -L "$srv" list-windows -t "=$sess" \
+          -F '#{?@tmx_window,#{@tmx_window},#{window_name}}' 2>/dev/null)"; then
         kept=$((kept + 1)); continue
       fi
       local wid
@@ -416,7 +416,7 @@ cmd_back() {
     tmux display-message "tmx: no last place"
     return 0
   fi
-  tmux -L "$srv" list-windows -t "=$sess" -F '#{window_id}' 2>/dev/null | grep -qxF -- "$win" || win=""
+  grep -qxF -- "$win" <<<"$(tmux -L "$srv" list-windows -t "=$sess" -F '#{window_id}' 2>/dev/null)" || win=""
   _enter "$srv" "$sess${win:+:$win}"
 }
 
@@ -1163,8 +1163,10 @@ cmd_pick() {
   command -v fzf >/dev/null 2>&1 || die "fzf not installed"
   local dir q choice srv sess win
   dir="$(mktemp -d)" || die "no temp dir"
+  # shellcheck disable=SC2064 # the path is fixed now, so the trap does not read another function's $dir at exit
+  trap "rm -rf -- $(printf %q "$dir")" EXIT   # a kill during fzf; the rm before the hop covers an exec, which skips the trap
   _all_rows > "$dir/rows"
-  [ -s "$dir/rows" ] || { rm -rf "$dir"; die "no tmux servers are running"; }
+  [ -s "$dir/rows" ] || die "no tmux servers are running"
   : > "$dir/open"
   q="$(printf '%q' "$SELF")"
   export TMX_PICK_DIR="$dir"
