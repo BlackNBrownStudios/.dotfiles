@@ -88,7 +88,8 @@ chain_notes() {
 # windows, not the prod cadence (the plan's decision, an overdue prod app). Its `.release.due` already means done rows waited
 # out the cadence. drift: a project a vX.Y.Z tag owns whose sheet is neither that tag (the roll is pending) nor
 # a next open version above it (git_version_next_ok, what wave-roll may open). A game its parent versions
-# (`version_parent`, project_version_owner `parent`) counts in neither: the parent is the one cut. A profile with `automation = false` counts in neither.
+# (`version_parent`, project_version_owner `parent`) counts in neither: the parent is the one cut. A project
+# release-window cuts with no checkout on this host (project_version_owner `unread`) counts in neither: its tags cannot be read here. A profile with `automation = false` counts in neither.
 release_kpis() {
   local today prof name ver due_on tver ton stage parent shipped owner by ver_due
   today=$(date -d "@$1" +%F)
