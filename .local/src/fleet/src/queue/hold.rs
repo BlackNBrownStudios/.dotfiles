@@ -107,13 +107,13 @@ pub fn body(f: &Path) -> String {
     task_body(all.trim_end_matches('\n')).to_string()
 }
 
-/// task_body: an item body without its `## Comments` block (`agent-queue comment`), as agent-queue's
-/// COMMENTS_AWK cm_split reads it: the last `## Comments` line followed to the end only by comment lines
-/// (comment_line) and blank ones, one comment line at least; the lines before it, trailing newlines cut.
-/// A body with no block is itself.
-pub fn task_body(b: &str) -> &str {
+/// split_comments: an item body split as agent-queue's COMMENTS_AWK cm_split reads it: the last `## Comments`
+/// line followed to the end only by comment lines (comment_line) and blank ones, one comment line at least.
+/// The task is the lines before it, trailing newlines cut; the comments are its non-blank lines after it.
+/// A body with no block is itself, with no comments.
+pub fn split_comments(b: &str) -> (&str, Vec<&str>) {
     if !b.contains("## Comments") {
-        return b;
+        return (b, Vec::new());
     }
     let lines: Vec<&str> = b.split('\n').collect();
     let mut i = lines.len();
@@ -121,10 +121,16 @@ pub fn task_body(b: &str) -> &str {
         i -= 1;
     }
     if i == 0 || lines[i - 1] != "## Comments" || lines[i..].iter().all(|l| l.is_empty()) {
-        return b;
+        return (b, Vec::new());
     }
     let off: usize = lines[..i - 1].iter().map(|l| l.len() + 1).sum();
-    b[..off].trim_end_matches('\n')
+    let comments = lines[i..].iter().filter(|l| !l.is_empty()).copied();
+    (b[..off].trim_end_matches('\n'), comments.collect())
+}
+
+/// task_body: an item body without its `## Comments` block (`agent-queue comment`), the task of split_comments.
+pub fn task_body(b: &str) -> &str {
+    split_comments(b).0
 }
 
 /// comment_line: `<YYYY-MM-DDTHH:MM:SSZ> <author>: <text>`, the author one or more characters, none a space.

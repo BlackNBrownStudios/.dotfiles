@@ -482,7 +482,18 @@ index_rows() { # <queue_index active output>
 # a shell variable: each copy of it cost the shell about 0.07 s (ar-7868).
 # It runs in the C locale, as header_rows and queue_index do: they split on ASCII bytes, which no UTF-8
 # character holds, so the answer is the same at half the CPU of a UTF-8 locale (ar-7868).
+# Done files only (every argument under done/) are read by the fleet crate's `store recs` (recs.rs), the same bytes;
+# the awk below stays the reference, and the one for active files until they move too. AQ_RECS_AWK=1 forces it.
 item_recs() {
+  local f
+  if [ -z "${AQ_RECS_AWK-}" ]; then
+    for f in "$@"; do [[ "$f" == "$AQ_DIR"/done/* ]] || { f=""; break; }; done
+    if [ -n "$f" ]; then
+      printf '%s\n' "$@" | aq_store recs --keys "${AQ_KEYS-}" --brief "${AQ_BRIEF-}" --recs-to "${AQ_RECS_TO-}" \
+        --headerless-log "$AQ_HEADERLESS_LOG" --now "$(now_utc)"
+      return
+    fi
+  fi
   printf '%s\n' "$@" | LC_ALL=C AQ_KEYS="${AQ_KEYS-}" AQ_BRIEF="${AQ_BRIEF-}" AQ_RECS_TO="${AQ_RECS_TO-}" AQ_DONE="$AQ_DIR/done/" AQ_HEADERLESS_LOG="$AQ_HEADERLESS_LOG" AQ_NOW="$(now_utc)" awk "$HDR_AWK$SKIP_AWK$COMMENTS_AWK"'
   function brief(t,  L, n, i, last, out) {
     n = split(t, L, "\n"); last = ""; out = L[1]
