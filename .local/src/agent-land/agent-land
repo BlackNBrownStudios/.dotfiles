@@ -480,6 +480,7 @@ info=$(pr_view state,baseRefName,url,headRefOid,isCrossRepository,headRefName '.
   fail fetch "$api pr view $pr: $(lastline "$info")"
 read -r state base url head_oid cross head_ref <<<"$info"
 land_head_wt
+land_hold
 # The item's PR names its repo: a bare number is ambiguous across the repos one project spans.
 pr_ref=$(sed -E 's#^https?://[^/]+/([^/]+/[^/]+)/pulls?/([0-9]+).*#\1\#\2#' <<<"$url")
 [[ "$pr_ref" =~ ^[^/]+/[^/#]+#[0-9]+$ ]] || pr_ref="$pr"

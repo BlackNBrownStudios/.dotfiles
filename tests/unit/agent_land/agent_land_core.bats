@@ -159,3 +159,50 @@ STUB
   run grep -rnE --exclude=forge.sh '^[^#]*\bdate( +-[A-Za-z]+)* +(-d|--date)\b' "$REPO_ROOT/.local/src/agent-land"
   assert_failure
 }
+
+# land_hold: a run in a linked worktree locks it until it exits (ar-9822). The run is a child that holds, says so on `ready`, and
+# waits in the tree on `go`: both are fifos, so the case waits on the run itself and never on a clock.
+land_hold_run() {
+  mkfifo "$BATS_TEST_TMPDIR/ready" "$BATS_TEST_TMPDIR/go"
+  land "cd '$1' && pr=42 && . '$REPO_ROOT/.local/lib/scratch.sh' && land_hold && echo held >'$BATS_TEST_TMPDIR/ready' && read -r _ <'$BATS_TEST_TMPDIR/go'" &
+  run_pid=$!
+  read -r _ <"$BATS_TEST_TMPDIR/ready"
+}
+
+land_hold_repo() {
+  main=$BATS_TEST_TMPDIR/main wt=$BATS_TEST_TMPDIR/wt/repo-land-42
+  git init -q "$main"
+  git -C "$main" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git -C "$main" worktree add -q --detach "$wt"
+}
+
+@test "land_hold: a worktree with a landing in it is git-locked, so a hand git worktree remove refuses it, and the exit takes the lock off" {
+  land_hold_repo
+  land_hold_run "$wt"
+  grep -q '^agent-land pid [0-9]*: #42 ' "$main/.git/worktrees/repo-land-42/locked"
+  # The 2026-12-15 fault: a clean tree with a process in it, removed by a hand `git worktree remove`.
+  run git -C "$main" worktree remove "$wt"
+  assert_failure
+  run git -C "$main" worktree remove --force "$wt"
+  assert_failure
+  [ -d "$wt" ]
+  echo go >"$BATS_TEST_TMPDIR/go"
+  wait "$run_pid"
+  [ ! -e "$main/.git/worktrees/repo-land-42/locked" ]
+  run git -C "$main" worktree remove "$wt"
+  assert_success
+  [ ! -e "$wt" ]
+}
+
+@test "land_hold: a main checkout and a tree another tool locked are left as they are" {
+  land_hold_repo
+  run land "cd '$main' && pr=42 && . '$REPO_ROOT/.local/lib/scratch.sh' && land_hold"
+  assert_success
+  [ -z "$(git -C "$main" worktree list --porcelain | grep '^locked')" ]
+  git -C "$main" worktree lock --reason 'the train reuses it' "$wt"
+  land_hold_run "$wt"
+  grep -qx 'the train reuses it' "$main/.git/worktrees/repo-land-42/locked"
+  echo go >"$BATS_TEST_TMPDIR/go"
+  wait "$run_pid"
+  grep -qx 'the train reuses it' "$main/.git/worktrees/repo-land-42/locked"
+}

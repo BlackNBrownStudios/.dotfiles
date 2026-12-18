@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-land lib/core.sh: Shared plumbing: usage, die and fail with the land_failed record, aq_retry, land_item_json, the checkout it works from when this cwd is not one of the PR's repo (land_home, land_head_wt, land_clone, land_clone_reap), and the network-error retry (net_error, net_retry); the forge calls are in lib/forge.sh.
+# agent-land lib/core.sh: Shared plumbing: usage, die and fail with the land_failed record, aq_retry, land_item_json, the checkout it works from when this cwd is not one of the PR's repo (land_home, land_head_wt, land_hold, land_clone, land_clone_reap), and the network-error retry (net_error, net_retry); the forge calls are in lib/forge.sh.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 usage() {
@@ -194,6 +194,21 @@ land_head_wt() {
 # awk reads to EOF: an early exit SIGPIPEs git and pipefail turns that into 141 with no line.
 branch_worktree() {
   git worktree list --porcelain 2>/dev/null | awk -v b="branch refs/heads/$1" '/^worktree /{p = substr($0, 10)} $0 == b && !f { print p; f = 1 }'
+}
+
+# land_hold: git-lock the linked worktree this run works in, until it exits (the entry shell calls it, once its cwd is
+# settled, so $$ is the run). A raw `git worktree remove` takes a clean tree whatever runs inside it: git looks at no
+# process, and wt's process check (wt_occupied_reason) binds only wt. On 2026-12-15 a fork's cleanup of the
+# ~/.worktrees/dotfiles-land-<N> trees it had cut took two a peer's agent-land was waiting in, and that run died on its
+# own getcwd with both PRs still queued (ar-9822). A lock is git's own refusal for `remove`, `remove --force` and `move`,
+# so it binds every caller and wt reap and gc read it as another tool's (wt_foreign_lock). Git itself refuses to lock a main
+# checkout (a clone of land_clone is one) and a tree already locked (wt's hold, another tool's), so those stay as they are
+# and only a lock made here is taken off. A run killed past its trap leaves the lock with its pid in the reason, which wt_foreign_lock reads as stale.
+land_hold() {
+  local top
+  top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
+  git worktree lock --reason "agent-land pid $$: #${pr:-?} is landing in it; wt reap and gc keep it, git worktree remove refuses it" "$top" 2>/dev/null || return 0
+  exit_trap_add "git -C $(printf %q "$top") worktree unlock $(printf %q "$top") >/dev/null 2>&1"
 }
 
 # land_clone_reap: remove the clone land_clone made, once the PR is landed and recorded.
