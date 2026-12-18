@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# tests/lint-head.awk: the match behind tests/lint.sh house rule 3, any command piped into head
-# under pipefail (ar-1795, ar-2218, ar-2499). Each case is a script line it must flag or must
+# tests/lint-head.awk: the match behind tests/lint.sh house rule 3, any command piped into head, or
+# into grep -q, under pipefail (ar-1795, ar-2218, ar-2499, ar-10243). Each case is a script line it must flag or must
 # pass, so a change to the word boundaries, the case-arm strip or the quote scanner shows here,
 # not as a silently quiet gate.
 
@@ -45,7 +45,9 @@ hits() { printf '%s\n' "$1" | awk -f "$AWK"; }
   local ok
   for ok in "grep -m1 x f | cut -d= -f2" "sed -n '/^a: /{s///p;q;}' f" "sort f | awk 'NR<=3'" \
     "find d -name x -print -quit" "a || head -1 f" "head -n 5 f | cut -f4" "echo 'grep x | head -1'" \
-    "adb shell \"dumpsys x | grep y | head -1\"" "# grep x f | head -1"; do
+    "adb shell \"dumpsys x | grep y | head -1\"" "# grep x f | head -1" \
+    "grep -q x <<<\"\$v\"" "grep -qE x <<<\"\$(cmd)\"" "cmd | grep -v x" "cmd | grep -m1 x" \
+    "a || grep -q x f" "echo 'cmd | grep -q x'" "cmd | grep -c -e q"; do
     run hits "$ok"
     assert_success
     assert_output ''
@@ -72,4 +74,28 @@ hits() { printf '%s\n' "$1" | awk -f "$AWK"; }
   assert_output --partial '1:'
   run hits $'(\n  cd d\n  git ls-files | head -1)'
   assert_output --partial '3:'
+}
+
+@test "a pipe into grep -q, -qE, -Eq, --quiet or --silent is flagged, at its line" {
+  local g
+  for g in "grep -q x" "grep -qE x" "grep -Eq x" "grep -qF -- \"\$1\"" "grep -E x -q" "grep -m1 -q x" \
+    "grep --quiet x" "grep --silent x" "grep -i --quiet x"; do
+    run hits $'x=1\n'"if cmd | $g; then y; fi"
+    assert_output "2:if cmd | $g; then y; fi"
+  done
+  run hits 'cmd|grep -q x'
+  assert_output '1:cmd|grep -q x'
+  run hits $'! screen | grep -qF -- "$1"'
+  assert_output --partial '1:'
+}
+
+@test "grep -q behind a quote-aware join and in a function body is flagged once at its first line" {
+  run hits $'cmd \\\n  | grep -q x'
+  assert_output --partial '1:cmd'
+  run hits $'cmd |\n  grep -q x'
+  assert_output --partial '1:cmd |'
+  run hits $'screen_has() { screen | grep -qF -- "$1"; }'
+  assert_output --partial '1:'
+  run hits 'c=$(jq -r ".a | .b" f | grep -q x)'
+  assert_output --partial '1:'
 }

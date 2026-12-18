@@ -1,8 +1,9 @@
 # lint-head.awk FILE -> "<line>:<text>" for each pipeline in FILE where any command (a binary, a
-# builtin like printf or compgen, a shell function) pipes into head: tests/lint.sh house rule 3,
-# which runs this on the scripts that set pipefail. The hazard is head closing the pipe, not which
-# command writes into it, so there is no producer list (ar-2499). tests/unit/lint_head.bats pins
-# what it flags and what it passes.
+# builtin like printf or compgen, a shell function) pipes into head, or into grep with -q, --quiet
+# or --silent: tests/lint.sh house rule 3, which runs this on the scripts that set pipefail and on
+# libraries. The hazard is the reader leaving after its first match or count and closing the pipe,
+# not which command writes into it, so there is no producer list (ar-2499). tests/unit/lint_head.bats
+# pins what it flags and what it passes.
 #
 # Each line is scanned for shell quoting so the match sees only code: single-quoted and
 # double-quoted text is blanked, a $(...) inside double quotes stays code, and comments and
@@ -12,7 +13,13 @@
 # or `|`, and is reported at its first line. JOIN_MAX bounds a join, so a quote the scanner
 # misreads blinds it for a few lines, never the rest of the file. With -v SPANS=1 it prints each
 # join that hit the bound instead, which is how to find a misread.
-BEGIN { JOIN_MAX = 400 }
+# HEAD: a pipe into head. GREPQ: a pipe into grep with a -q option in a short cluster (-q, -qE, -Eq)
+# or --quiet or --silent, anywhere in its arguments up to the next pipe, `;`, `&` or paren.
+BEGIN {
+  JOIN_MAX = 400
+  HEAD = "[^|]\\|[[:space:]]*head([^[:alnum:]_-]|$)"
+  GREPQ = "[^|]\\|[[:space:]]*grep[[:space:]]+([^|;&()]*[[:space:]])?(-[A-Za-z]*q[A-Za-z]*|--quiet|--silent)([^[:alnum:]_-]|$)"
+}
 
 function pop() { ST = substr(ST, 1, length(ST) - 1) }
 # scan(s): s with quoted text blanked to '' or "", given and leaving the open quotes in ST
@@ -48,7 +55,7 @@ function flush(    arm) {
   arm = "[^[:space:]();|]+([[:space:]]*\\|[[:space:]]*[^[:space:]();|]+)*[[:space:]]*\\)"
   sub("^[[:space:]]*" arm, " ", code)
   gsub("(^|[[:space:];])(case[[:space:]]+[^[:space:]]+[[:space:]]+in|;;&?|;&)[[:space:]]+" arm, " ", code)
-  if (code ~ /[^|]\|[[:space:]]*head([^[:alnum:]_-]|$)/ && !SPANS)
+  if ((code ~ HEAD || code ~ GREPQ) && !SPANS)
     print start ":" buf
   buf = ""; code = ""; ST = ""
 }

@@ -45,7 +45,7 @@ reconcile_epics() {
       logline "queued $slug: every leaf of epic $id on $project has landed"
     elif [ "$rc" -eq "$AQ_EX_GATED" ]; then
       # agent-queue's last line only points "above"; the reason is its `no story row filed` line
-      why=$(sed -n 's/^agent-queue: no story row filed on [^:]*: //p' <<<"$out" | head -n 1)
+      why=$(sed -n 's/^agent-queue: no story row filed on [^:]*: //{p;q;}' <<<"$out")
       why=${why:-agent-queue printed no reason}
       held[$why]+="${held[$why]:+ }$id"; nheld[$why]=$(( ${nheld[$why]:-0} + 1 ))
     elif [ "$rc" -eq "$AQ_EX_OWNED" ]; then

@@ -130,32 +130,43 @@ else
   echo "house-rules: every tmux script has a source guard"
 fi
 
-# RULE 3: no command piped into head in a pipefail script. head exits after its count, the
-# producer's next write hits a closed pipe, and under pipefail its death is the pipeline's status:
-# jq prints "writing output failed: Broken pipe", and where a launcher leaves SIGPIPE ignored (agentctl runners did until ar-10085) grep and
-# sed print "write error: Broken pipe" per write (ar-1795: 311 lines from one release-state grep).
+# RULE 3: no command piped into head, or into grep -q, in a pipefail script. The reader leaves
+# early (head after its count, grep -q, --quiet or --silent on its first match), the producer's
+# next write hits a closed pipe, and under pipefail its death is the pipeline's status: jq prints
+# "writing output failed: Broken pipe", and where a launcher leaves SIGPIPE ignored (systemd does;
+# agentctl runners did until ar-10085) grep and sed print "write error: Broken pipe" per write, and
+# a match reads as none (ar-1795: 311 lines from one release-state grep; ar-9637, ar-8536).
 # Any producer can do it, a builtin (printf, compgen), git, rbw or a shell function alike, so the
-# match names none (ar-2499). Cap inside the producer when it can: jq `first(...)` or
-# `limit(n; ...)`, `grep -m N`, `sed -n '/re/{s///p;q;}'`, `find ... -print -quit`. A producer fed
-# by another process must read to EOF (jq `[inputs | ...] | .[:$max][]`), and one that cannot cap
-# pipes into a consumer that does, `awk 'NR<=N'`, so nothing upstream meets a closed pipe. A script
-# with no pipefail is not flagged; a library (a lib/ directory) is, as it runs under its caller's.
+# match names none (ar-2499). For grep -q use a here-string, never a pipe: `grep -q RE <<<"$v"`
+# for a variable, `grep -q RE <<<"$(cmd)"` for a command. For head cap inside the producer when it
+# can: jq `first(...)` or `limit(n; ...)`, `grep -m N`, `sed -n '/re/{s///p;q;}'`, `find ... -print
+# -quit`. A producer fed by another process must read to EOF (jq `[inputs | ...] | .[:$max][]`), and
+# one that cannot cap pipes into a consumer that does, `awk 'NR<=N'`, so nothing upstream meets a
+# closed pipe. A script with no pipefail is not flagged; a library is, as it runs under its caller's:
+# a file under a lib/ directory, or a .sh or .bash with no #! first line (fleet-dispatch/epics.sh,
+# tests/helpers/*.bash), which nothing runs and a caller sources.
 # The match, quote-aware and across continued lines, is tests/lint-head.awk.
 pipe_hits=()
 for f in "${FILES[@]}"; do
   case "$f" in
     */lib/*) ;;
-    *) grep -qE '^\s*set -[a-zA-Z]*o pipefail|^\s*set -[a-zA-Z]*[[:space:]]+-o pipefail' "$f" 2>/dev/null || continue ;;
+    *)
+      first=
+      IFS= read -r first <"$f" 2>/dev/null || true
+      case "$first" in
+        '#!'*) grep -qE '^\s*set -[a-zA-Z]*o pipefail|^\s*set -[a-zA-Z]*[[:space:]]+-o pipefail' "$f" 2>/dev/null || continue ;;
+      esac
+      ;;
   esac
   while IFS= read -r hit; do pipe_hits+=("$f:$hit"); done < <(awk -f tests/lint-head.awk "$f")
 done
 if [ "${#pipe_hits[@]}" -gt 0 ]; then
-  echo "house-rules: FAILED - command piped into head in a pipefail script (it dies of SIGPIPE):" >&2
+  echo "house-rules: FAILED - command piped into head or grep -q in a pipefail script (it dies of SIGPIPE):" >&2
   printf '  %s\n' "${pipe_hits[@]}" >&2
-  echo "  Cap inside the producer (jq first(...), grep -m N, sed '/re/{s///p;q;}', find -print -quit) or read to EOF (| awk 'NR<=N'). See tests/lint.sh." >&2
+  echo "  grep -q: a here-string, grep -q RE <<<\"\$v\" or <<<\"\$(cmd)\". head: cap inside the producer (jq first(...), grep -m N, sed '/re/{s///p;q;}', find -print -quit) or read to EOF (| awk 'NR<=N'). See tests/lint.sh." >&2
   rc=1
 else
-  echo "house-rules: no command piped into head under pipefail"
+  echo "house-rules: no command piped into head or grep -q under pipefail"
 fi
 # RULE 4: no bare `sleep N` in a bats @test body. A fixed delay is sleep-and-hope: it flakes when
 # the machine is slow and wastes the wait when it is fast. Wait on the real event (wait_until

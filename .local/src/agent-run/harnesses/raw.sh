@@ -132,7 +132,7 @@ raw_chat() {
   printf '%s\n' "$resp"
   if [ "$code" != 200 ] || jq -e '.error' <<<"$resp" >/dev/null 2>&1; then
     msg="$(jq -r '(.error.message // .detail // .error // empty) | tostring | .[:600]' <<<"$resp" 2>/dev/null)"
-    [ -n "$msg" ] || msg="$(printf '%s' "$resp" | head -c 300)"
+    [ -n "$msg" ] || msg="$(head -c 300 <<<"$resp")"
     case "$code" in
       401|403) printf 'agentctl-run: raw: the gateway refused the %s (%s): %s\n' \
                  "$([ -n "${LLM_API_KEY:-}" ] && echo key || echo 'call, and the route sent no key')" "$code" "$msg" >&2 ;;
