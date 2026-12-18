@@ -512,9 +512,10 @@ adopt_task() {
 # owned one, so the pile grew back after each (ar-4011). A blocked PR (idle past pr_blocked_h_max on a conflict or a
 # red) is the same PR sooner, and pr-blocked tripped on it with nobody to own it (ar-9893). GitHub PRs only, since
 # both briefs read and land through gh. A PR whose item (pr-<owner>-<repo>-<N>) exists in any state has had
-# its owner: it stays on the watch for a red session, never adopted twice.
+# its owner: it stays on the watch for a red session, never adopted twice. Once it queues any owner it rechecks
+# each of ADOPT_WATCHES (adopt_recheck), as agent-land does on an adopted PR's merge (watch_gate_adopt).
 cmd_adopt_prs() {
-  local dry='' prs ref url checks mergeable title class repo project slug owner why head it out rc as=()
+  local dry='' prs ref url checks mergeable title class repo project slug owner why head it out rc as=() adopted=''
   case "$*" in
   '') ;;
   --dry-run) dry=1 ;;
@@ -565,8 +566,22 @@ cmd_adopt_prs() {
         agent-queue move "$slug" done --status cancelled --why "adopt-prs could not stamp its PR $ref" >/dev/null; continue; }
     logline "adopt-prs: queued $slug to ${owner/fix/fix-ci} $class PR $ref"
     dispatch_event requeued "$project" "$class PR with no item: ${owner/fix/fix-ci} try 1" --item "$slug" --pr "$ref" --sha "$head"
-    echo "adopted $ref as $slug (${owner/fix/fix-ci})"
+    echo "adopted $ref as $slug (${owner/fix/fix-ci})"; adopted=1
   done <<<"$prs"
+  [ -z "$adopted" ] || adopt_recheck
+}
+
+# adopt_recheck -- recheck each of ADOPT_WATCHES now that adopt-prs queued owners, so the TRIP of the probe that made it
+# due drops the PRs they own within the recheck, not at the next probe. Why: adopt-prs owned platform#1809 and
+# .dotfiles#6074 at 19:52Z, pr-stranded kept the TRIP of its 19:43Z probe, and triage at 20:18Z reopened ar-10386 for
+# PRs already owned. It runs as its own transient unit, so the pass never holds its lock through the rechecks (one took
+# 13 s with the Sentinel lock free, 2026-12-18, and a held Sentinel lock waits longer), and the unit outlives the
+# pass's oneshot cgroup, as dispatch_land's does. The unit touches the adopt stamp after the rechecks, so they are no
+# new probe for adopt_due. A unit still running from an earlier pass makes the start fail: that recheck covers this one.
+adopt_recheck() {
+  systemd-run --user --unit=fleet-dispatch-adopt-recheck --collect --quiet --property=WorkingDirectory=/ "--setenv=PATH=$PATH" -- bash -c \
+    'for w in $1; do watch-companion-loop recheck "$w" >/dev/null 2>&1; done; touch "$2"' _ "$ADOPT_WATCHES" "$DIR/adopt-prs" >/dev/null 2>&1 ||
+    logline "adopt-prs: the recheck of $ADOPT_WATCHES did not start (its unit still running, or no user systemd), so the next probe reads them"
 }
 
 # pr_event <ledger> -> what the PR of a why=pr ledger (its pr=<owner>/<repo>#<N>) did, read from the PR store
