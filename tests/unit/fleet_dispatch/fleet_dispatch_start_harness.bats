@@ -377,6 +377,11 @@ trainee_start_ready() {
   [[ "$line" == *"srt --settings $(printf %q "$SANDBOX/oc-public/run")/srt-$sid.json --"* ]] || fail "the launch names no srt settings: $line"
   [ -d "$SANDBOX/oc-public/run/tmp" ] || fail "harness_prep did not run"
   run ls "$SANDBOX/oc-public/run"; refute_output --partial "srt-"
+  # A wt new cut off by its deadline (124) may still open the pane, so its settings stay for the pane's trap.
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; exit 124'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item t-one --harness paid --model glm
+  assert_failure
+  run ls "$SANDBOX/oc-public/run"; assert_output --partial "srt-ses_eval"
 }
 
 @test "run-result: a patch by files and lines, else the item's PR, its note, or its state" {
