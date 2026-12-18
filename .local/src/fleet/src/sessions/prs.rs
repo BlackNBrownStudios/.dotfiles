@@ -290,13 +290,14 @@ mod tests {
         let s = Scratch::new("head-row");
         let d = s.0.display().to_string();
         let g = |a: &[&str]| {
-            let o = Command::new("git")
-                .arg("-C")
-                .arg(&d)
-                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(a)
-                .output()
-                .unwrap();
+            let o = crate::output(
+                Command::new("git")
+                    .arg("-C")
+                    .arg(&d)
+                    .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                    .args(a),
+            )
+            .unwrap();
             String::from_utf8(o.stdout).unwrap().trim().to_string()
         };
         g(&["init", "-q"]);
