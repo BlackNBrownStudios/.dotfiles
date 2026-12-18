@@ -806,9 +806,14 @@ fn stdin_text(c: &Call) -> Result<String, String> {
 /// The text of the file a flag names (a bash process substitution, `/dev/fd/N`).
 fn file_text(c: &Call, name: &str) -> Result<String, String> {
     let f = need(c, name)?;
-    std::fs::read(f)
+    read_path(c, &format!("{name} {f}"), f)
+}
+
+/// A file's text, its error naming the op and `label`.
+fn read_path(c: &Call, label: &str, path: &str) -> Result<String, String> {
+    std::fs::read(path)
         .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .map_err(|e| format!("{}: {name} {f}: {e}", c.op))
+        .map_err(|e| format!("{}: {label}: {e}", c.op))
 }
 
 /// The ask reads of `facts`: the pending asks, then which of them a session waits on.

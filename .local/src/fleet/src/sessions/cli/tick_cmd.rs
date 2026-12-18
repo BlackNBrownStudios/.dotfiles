@@ -2,16 +2,14 @@
 //! keeps, the eta cells, the overdue verdicts and the state document.
 
 use super::super::tick::{self, Doc};
-use super::{now, only, put, stdin_text, whole, words};
+use super::{now, only, put, read_path, stdin_text, whole, words};
 use crate::call::Call;
 use crate::clock;
 use crate::json;
 
 /// A file the op reads, which must be there.
 fn read(c: &Call, path: &str) -> Result<String, String> {
-    std::fs::read(path)
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .map_err(|e| format!("{}: {path}: {e}", c.op))
+    read_path(c, path, path)
 }
 
 /// A file a pass writes only when it has a line for it: missing is empty.
@@ -29,9 +27,7 @@ fn lines(out: Vec<String>) {
 /// A flag's JSON number (an `--argjson` of jq's).
 fn number(c: &Call, name: &str) -> Result<json::Value, String> {
     let v = super::need(c, name)?;
-    json::parse(v)
-        .filter(|n| n.as_f64().is_some())
-        .ok_or(format!("{}: {name} {v:?} is not a number", c.op))
+    json::number(v).ok_or(format!("{}: {name} {v:?} is not a number", c.op))
 }
 
 fn state_doc(c: &Call) -> Result<(), String> {
@@ -47,15 +43,9 @@ fn state_doc(c: &Call) -> Result<(), String> {
         ],
     )?;
     let [unread, silent, asks, rows, stopped, eta, od] = words::<7>(c)?;
-    let texts = [
-        read_some(c, unread)?,
-        read_some(c, silent)?,
-        read(c, asks)?,
-        read(c, rows)?,
-        read(c, stopped)?,
-        read(c, eta)?,
-        read(c, od)?,
-    ];
+    let (unread, silent) = (read_some(c, unread)?, read_some(c, silent)?);
+    let (asks, rows, stopped) = (read(c, asks)?, read(c, rows)?, read(c, stopped)?);
+    let (eta, od) = (read(c, eta)?, read(c, od)?);
     let need = |name| super::need(c, name);
     let d = Doc {
         now: whole(c, "--now")?,
@@ -64,13 +54,13 @@ fn state_doc(c: &Call) -> Result<(), String> {
         finished: need("--finished")?,
         progress: need("--progress")?,
         idle_min: need("--idle-min")?,
-        unreadable: &texts[0],
-        silent: &texts[1],
-        asks: &texts[2],
-        rows: &texts[3],
-        stopped: &texts[4],
-        eta: &texts[5],
-        overdue: &texts[6],
+        unreadable: &unread,
+        silent: &silent,
+        asks: &asks,
+        rows: &rows,
+        stopped: &stopped,
+        eta: &eta,
+        overdue: &od,
     };
     put(&(tick::state_doc(&d)
         .map_err(|e| format!("{}: {e}", c.op))?

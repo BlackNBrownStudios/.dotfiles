@@ -182,7 +182,7 @@ fn session_of(row: &Value) -> Value {
     }
 }
 
-/// `max` and `min` of two jq numbers, the first on a tie as jq's.
+/// jq's `[a, b] | max` of two numbers, the first on a tie.
 fn larger(a: Value, b: Value) -> Value {
     if json::cmp(&b, &a).is_ge() {
         b
@@ -335,9 +335,14 @@ fn split_words(s: &str) -> Vec<Value> {
     s.split(' ').map(|w| Value::Str(w.to_string())).collect()
 }
 
+/// The non-empty lines of a file.
+fn nonempty(text: &str) -> impl Iterator<Item = &str> {
+    text.split('\n').filter(|l| !l.is_empty())
+}
+
 /// The non-empty lines of a file, sorted and each once (`sort -u`, by bytes).
 fn sorted_lines(text: &str) -> Vec<&str> {
-    let mut l: Vec<&str> = text.split('\n').filter(|l| !l.is_empty()).collect();
+    let mut l: Vec<&str> = nonempty(text).collect();
     l.sort_unstable();
     l.dedup();
     l
@@ -352,10 +357,9 @@ fn lines_json(lines: &[&str], what: &str) -> Result<Vec<Value>, String> {
 
 /// A string cell, null when missing or empty.
 fn cell_or_null(c: &[&str], i: usize) -> Value {
-    match c.get(i) {
-        Some(s) if !s.is_empty() => Value::Str(s.to_string()),
-        _ => Value::Null,
-    }
+    Some(cell_val(c, i))
+        .filter(|v| v.as_str() != Some(""))
+        .unwrap_or(Value::Null)
 }
 
 /// A cell as jq's `.[i]` reads it: null past the last.
@@ -392,12 +396,9 @@ fn ask(line: &str) -> Value {
 /// The eta cells by session id: the cell and its epoch (a number, else null).
 fn eta_by_sid(text: &str) -> HashMap<&str, (Value, Value)> {
     let mut out = HashMap::new();
-    for l in text.split('\n').filter(|l| !l.is_empty()) {
+    for l in nonempty(text) {
         let c: Vec<&str> = l.split('\t').collect();
-        let at = c
-            .get(2)
-            .and_then(|s| json::parse(s))
-            .filter(|v| v.as_f64().is_some());
+        let at = c.get(2).and_then(|s| json::number(s));
         out.insert(c[0], (cell_val(&c, 1), at.unwrap_or(Value::Null)));
     }
     out
@@ -413,7 +414,7 @@ fn sessions(rows: &[Value], eta: &str, od: &Value) -> Vec<Value> {
     let mut out = Vec::new();
     for r in rows
         .iter()
-        .filter(|r| !bucket_in(r, &["NIGHTLY", "CHECKOUT", "SHARED"]))
+        .filter(|r| !bucket_in(r, &MAIN_BUCKETS) && !bucket_in(r, &SHARED_BUCKETS))
     {
         let mut r = r.clone();
         let id = r.at("session_id").as_str().map(str::to_string);
@@ -437,6 +438,10 @@ const MAIN_KEYS: [&str; 6] = [
     "owners",
     "wait_until",
 ];
+
+/// The buckets of the main-branch rows and of the shared-test rows, kept out of `sessions`.
+const MAIN_BUCKETS: [&str; 2] = ["NIGHTLY", "CHECKOUT"];
+const SHARED_BUCKETS: [&str; 1] = ["SHARED"];
 
 /// The main-branch (NIGHTLY, CHECKOUT) or shared-test (SHARED) rows under their own keys.
 fn others(rows: &[Value], set: &[&str], first: &str, keys: &[&str]) -> Vec<Value> {
@@ -488,9 +493,7 @@ fn host(h: &str) -> Value {
 /// The bucket words readers take from the document, and the idle line (FLEET_IDLE_MIN) past which
 /// a session reads idle; fleet-dispatch's waits rule reads it (ar-4662).
 fn vocab(d: &Doc) -> Value {
-    let idle = json::parse(d.idle_min)
-        .filter(|v| v.as_f64().is_some())
-        .unwrap_or(Value::Null);
+    let idle = json::number(d.idle_min).unwrap_or(Value::Null);
     Value::obj(vec![
         ("buckets", Value::Arr(split_words(d.order))),
         ("finished", Value::Arr(split_words(d.finished))),
@@ -502,13 +505,7 @@ fn vocab(d: &Doc) -> Value {
 /// The state document write_state renames into place (schema 2); a row, silent line or
 /// overdue file that is not JSON fails it.
 pub fn state_doc(d: &Doc) -> Result<Value, String> {
-    let rows = lines_json(
-        &d.rows
-            .split('\n')
-            .filter(|l| !l.is_empty())
-            .collect::<Vec<_>>(),
-        "rows",
-    )?;
+    let rows = lines_json(&nonempty(d.rows).collect::<Vec<_>>(), "rows")?;
     let od = slurp(d.overdue, "overdue")?
         .into_iter()
         .next()
@@ -538,22 +535,13 @@ pub fn state_doc(d: &Doc) -> Result<Value, String> {
         ("sessions", Value::Arr(sessions)),
         (
             "main",
-            Value::Arr(others(&rows, &["NIGHTLY", "CHECKOUT"], "repo", &MAIN_KEYS)),
+            Value::Arr(others(&rows, &MAIN_BUCKETS, "repo", &MAIN_KEYS)),
         ),
         (
             "shared",
-            Value::Arr(others(&rows, &["SHARED"], "test", &MAIN_KEYS[..5])),
+            Value::Arr(others(&rows, &SHARED_BUCKETS, "test", &MAIN_KEYS[..5])),
         ),
-        (
-            "asks",
-            Value::Arr(
-                d.asks
-                    .split('\n')
-                    .filter(|l| !l.is_empty())
-                    .map(ask)
-                    .collect(),
-            ),
-        ),
+        ("asks", Value::Arr(nonempty(d.asks).map(ask).collect())),
         ("stopped", Value::Arr(stopped.collect())),
         ("counts", counts),
     ]))
