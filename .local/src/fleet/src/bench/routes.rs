@@ -6,6 +6,7 @@
 //! `lib/routes.sh`, which now calls it through `fleet-bench store` (cli).
 
 use super::watch::{is_stage_red, red_lines, Sed};
+use crate::board_keys::{key_watch, WATCH_KEY_ERE, WATCH_ROW_RESERVED_ERE};
 use crate::ere::{collate, Ere};
 use crate::json::Value;
 use std::collections::HashMap;
@@ -171,23 +172,6 @@ pub const SETTINGS: [(&str, &str); 6] = [
     ("TRIAGE_ALERT_WATCH", "alertmanager-fleet"), // the aggregate watch whose evidence is one firing alert a line
     ("BENCH_NOTES_CMD", "notes"),                 // the notes CLI watch_row_ok asks
 ];
-
-/// board-keys.sh's WATCH_KEY_ERE and WATCH_ROW_RESERVED_ERE, read from it at build time (build.rs).
-pub const WATCH_KEY_ERE: &str = env!("FLEET_WATCH_KEY_ERE");
-pub const WATCH_ROW_RESERVED_ERE: &str = env!("FLEET_WATCH_ROW_RESERVED_ERE");
-
-/// key_watch by `ere` (the routes' WATCH_KEY_ERE), for a caller with no Routes: group 2, else 3.
-pub fn key_watch(ere: &Ere, key: &str) -> Option<String> {
-    let g = ere.captures(key)?;
-    let at = |i: usize| {
-        g.get(i)
-            .copied()
-            .flatten()
-            .and_then(|(a, b)| key.get(a..b))
-            .unwrap_or_default()
-    };
-    Some(if at(2).is_empty() { at(3) } else { at(2) }.to_string())
-}
 
 /// fleet-bench's `: "${NAME:=default}"` lines for SETTINGS, to eval.
 pub fn settings_sh() -> String {
