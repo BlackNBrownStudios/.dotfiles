@@ -489,7 +489,7 @@ fn bucket_op(c: &Call) -> Result<i32, String> {
     let yes = |b: bool| if b { 0 } else { NO_ANSWER };
     Ok(match c.op.as_str() {
         "bucket" => {
-            emit(&bucket::session_bucket(&Facts::new(&c.words), &rule));
+            emit(bucket::session_bucket(&Facts::new(&c.words), &rule));
             0
         }
         "finished" => yes(bucket::session_finished(&Facts::new(&c.words), &rule)),
