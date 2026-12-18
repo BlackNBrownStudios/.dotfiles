@@ -9,8 +9,12 @@ use std::path::{Path, PathBuf};
 
 use axum::extract::Query;
 use axum::http::StatusCode;
+use axum::routing::get;
+use axum::Router;
 use hub_core::layout::TABS;
 use serde::Deserialize;
+
+use crate::Shared;
 
 #[derive(Deserialize)]
 pub struct Hit {
@@ -20,7 +24,7 @@ pub struct Hit {
 }
 
 /// The counter's file.
-fn hits_file() -> PathBuf {
+fn counter_file() -> PathBuf {
     agent_core::paths::home_state("agent-web/tab-hits.jsonl")
 }
 
@@ -37,14 +41,19 @@ fn record(f: &Path, tab: &str, inner: &str) -> std::io::Result<()> {
     crate::widget::append(f, &line)
 }
 
+/// The counter's one route, merged into the signed-in API.
+pub fn routes() -> Router<Shared> {
+    Router::new().route("/api/tab-hit", get(hit))
+}
+
 /// `GET /api/tab-hit?tab=<id>&inner=<id>`: 204 once the line is handed to the writer, 400 for a
 /// tab or inner tab the layout does not name.
-pub async fn hit(Query(h): Query<Hit>) -> StatusCode {
+async fn hit(Query(h): Query<Hit>) -> StatusCode {
     if !known(&h.tab, &h.inner) {
         return StatusCode::BAD_REQUEST;
     }
     tokio::task::spawn_blocking(move || {
-        let f = hits_file();
+        let f = counter_file();
         if let Err(e) = record(&f, &h.tab, &h.inner) {
             eprintln!("agent-web: tab hit not recorded: {}: {e}", f.display());
         }
@@ -71,7 +80,7 @@ mod tests {
 
     #[test]
     fn the_counter_sits_beside_the_widget_hits() {
-        assert!(hits_file().ends_with(".local/state/agent-web/tab-hits.jsonl"));
+        assert!(counter_file().ends_with(".local/state/agent-web/tab-hits.jsonl"));
     }
 
     #[test]
