@@ -161,6 +161,18 @@ impl Ere {
         })
     }
 
+    /// Each match's text, leftmost longest, left to right, as `grep -oE` prints a line's.
+    pub fn each(&self, text: &str) -> Vec<String> {
+        let hits = std::cell::RefCell::new(Vec::new());
+        self.sed(text, true, |_, t, g| {
+            if let Some((a, b)) = g[0].filter(|(a, b)| a < b) {
+                hits.borrow_mut()
+                    .push(String::from_utf8_lossy(&t[a..b]).into_owned());
+            }
+        });
+        hits.into_inner()
+    }
+
     /// The match loop of [`Ere::replace`], `emit` writing each match's replacement from the text's
     /// bytes and the match's groups.
     fn sed(
