@@ -1103,7 +1103,7 @@ nrun() {
   assert_output "nightly:game (test.yml running)"
 }
 
-@test "every writer leaves a waiting item held in queued/ with no gate on a board row: an add, --plan, a set of tags= or after= and a move back to queued" {
+@test "every writer leaves a waiting item held in queued/ with no gate on a board row: an add, a set of tags= or after= and a move back to queued" {
   story_notes; gate_rbw
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   echo 1 > "$NOTES_FIXTURE/story.seq"
@@ -1117,11 +1117,14 @@ nrun() {
   run "$AQ" add --project level --after base --slug next "feat(menu): next"
   assert_success
   assert_equal "$("$AQ" show next --json | jq -r .hold)" "after base"
-  # A plan's chain is items: each phase waits on the one its line names by after:, no row id in between.
+  # --plan is the one writer that gates a board row: a later phase is its own row #after/ the row before
+  # (ar-10518, which reverses ar-3628 P3's item chain); only the first phase is an item.
   printf '# P\n\n## Phases\n\n- [ ] one\n- [ ] two (after 1; needs one)\n- [ ] three (after 2; needs two)\n' > "$SANDBOX/inv.md"
   run "$AQ" add --plan "$SANDBOX/inv.md" --project level
   assert_success
-  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | startswith("inv-"))) | map("\(.slug)=\(.hold // "")") | join(" ")')" "inv-p1= inv-p2=after inv-p1 inv-p3=after inv-p2"
+  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | startswith("inv-"))) | map("\(.slug)=\(.hold // "")") | join(" ")')" "inv-p1="
+  assert_line --regexp '^held inv-p2 -> level:lv-[0-9]+ \(#after/lv-[0-9]+\)$'
+  assert_line --regexp '^held inv-p3 -> level:lv-[0-9]+ \(#after/lv-[0-9]+\)$'
   # A set that gives a queued item a hold leaves it queued, held; with a row or without one.
   "$AQ" add --project level --slug other "feat(menu): other" >/dev/null
   "$AQ" add --project game --slug bare "bare" >/dev/null

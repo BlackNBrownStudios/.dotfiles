@@ -876,9 +876,9 @@ SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|n
 REPOSED_MARK='Re-posed by fleet-dispatch:'
 REPOSED="$DIR/reposed"
 
-# reconcile_plans -- queue an approved plan its session left behind: each open phase its own item, every
-# later one held on the one before by item after: (agent-queue add --plan queues a plan's phases from any
-# caller, past the cap), which dispatch starts in turn; only a plan approved since PLAN_CUTOVER_EPOCH. No
+# reconcile_plans -- queue an approved plan its session left behind: the first open phase an item, every
+# later one its own row gated #after/ the one before (agent-queue add --plan, from any caller, past the cap),
+# which dispatch starts in turn; only a plan approved since PLAN_CUTOVER_EPOCH. No
 # row stands for the whole plan (ar-5605). A plan is skipped while its session holds it (plans_unheld) or something carries its open phases: an active item (plans_orphaned),
 # an open row that names the plan file or a filing record (plan_carried; an epic row only points at it).
 # A done item that ran one phase holds none of the others: 84 of the 115 orphans on 2026-11-26 sat behind

@@ -153,9 +153,10 @@ STUB
 
 # ar-5605: a filer's plan used to go to the board as one "run the open phases of plan X" row, which sat
 # beside the phase rows or for plans nobody ran (97 rows, 93 dropped). NEGATIVE CONTROL: that row's
-# brief, "Run the open phases of the approved plan", is filed no more. A plan's phases chain by item
-# after:, which a board row cannot carry once it goes through intake, so a filer's plan queues them too.
-@test "a filer's --plan queues each open phase as an item, the later one held after the first, each on its own story row naming its item; no plan row" {
+# brief, "Run the open phases of the approved plan", is filed no more. The first phase is queued as an
+# item; a later one is its own board row gated #after/ the row before (ar-10518), filed at once by the
+# admission row notes-admit-plan-phase so the next can gate on its id.
+@test "a filer's --plan queues the first open phase as an item on its story row and files the later one as a row gated after it; no plan row" {
   story_notes
   "$AQ" add --project level --slug full "feat(menu): one already queued" >/dev/null
   unset AGENT_CALLER_FAKE
@@ -164,14 +165,14 @@ STUB
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/orphan.md" --project level --from auto:plans
   assert_success
   refute_output --partial "only the board fills the queue"
-  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | startswith("orphan-")) | "\(.slug)=\(.row)=\(.hold // "")") | join(" ")')" "orphan-p1=level:lv-20= orphan-p2=level:lv-21=after orphan-p1"
-  # full and the first phase can start; the held second phase is not counted.
+  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | startswith("orphan-")) | "\(.slug)=\(.row)=\(.hold // "")") | join(" ")')" "orphan-p1=level:lv-20="
+  assert_line "held orphan-p2 -> level:lv-21 (#after/lv-20)"
+  # full and the first phase can start; the held second phase is a row, not an item.
   assert_equal "$("$AQ" admission --json | jq -r .runnable)" 2
   assert_called "ptask level --owner agent add --detail=Phase 1 of the plan $SANDBOX/orphan.md: one."
   assert_called "--detail=item: orphan-p1 --origin plan --why epic-turn -- one (P1, P)"
-  assert_called "--detail=item: orphan-p2 --origin plan --why epic-turn -- two (P2, P)"
+  assert_called "--origin plan --why epic-turn -- two (P2, P) #normal #after/lv-20"
   assert_not_called "Run the open phases"
-  assert_not_called "#after/"
   # A filer that names no priority files its phases at normal; NEGATIVE CONTROL: the add default (high) tagged them before.
   run grep -e '-- one (P1, P)' "$NOTES_FIXTURE/calls.log"
   assert_output --partial '#normal'
@@ -251,8 +252,8 @@ STUB
   assert_output --partial "no such file"
   run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --plan "$SANDBOX/pp.md" --project level --priority low --from board:level:lv-5 --slug pp
   assert_success
-  assert_equal "$("$AQ" show pp-p2 --json | jq -r .hold)" "after pp-p1"
   f=$(ls "$AGENT_QUEUE_DIR"/queued/*-pp-p1.md)
+  assert_line --regexp "^held pp-p2 -> level:lv-[0-9]+ \(#after/$(sed -n 's/^row: level://p' "$f")\)$"
   assert_equal "$(sed -n 's/^from: //p' "$f")" auto:plan-row
   assert_equal "$(grep -x 'rows: lv-5' "$SANDBOX/pp.md")" 'rows: lv-5'
   assert_equal "$(sed -n 2p "$SANDBOX/pp.md")" 'rows: lv-5'

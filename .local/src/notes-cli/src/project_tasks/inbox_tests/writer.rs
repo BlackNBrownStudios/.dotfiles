@@ -203,6 +203,54 @@ fn the_agent_web_walks_story_row_files_at_once_and_any_other_story_row_waits_in_
 }
 
 #[test]
+fn a_plan_phase_row_files_at_once_so_the_next_phase_can_wait_on_its_id() {
+    // notes-admit-plan-phase (ar-10518, ask c2zLZo): add --plan gates each later phase's row on
+    // the row before it, so a phase row skips the outbox while triage reads it.
+    let v = vault("plan-phase", "", "");
+    let parent = ["bash".to_string(), "/x/agent-queue".to_string()];
+    let add = |name: Option<&str>, plan: bool, text: &str| {
+        let w = Writer::of(None, Some("c1".into()), None, name, &parent, plan);
+        intake::file(
+            &v.p,
+            &v.log,
+            "scratch",
+            text,
+            &brief(),
+            None,
+            None,
+            Lane::Agent,
+            &w,
+            None,
+        )
+        .unwrap()
+    };
+    let board =
+        || fs::read_to_string(v.root.join("projects/scratch/README.md")).unwrap_or_default();
+    assert_eq!(
+        add(Some(ORIGIN_PLAN), true, "feat(ui): phase one #size/s"),
+        0
+    );
+    assert!(board().contains("phase one"), "{}", board());
+    assert!(crate::outbox::lines(&v.p).unwrap().is_empty());
+    // NEGATIVE CONTROL: a plan origin no add --plan vouched for, and a story row, wait in the
+    // outbox as before.
+    assert_eq!(
+        add(Some(ORIGIN_PLAN), false, "feat(ui): not vouched #size/s"),
+        EXIT_INBOXED
+    );
+    assert_eq!(
+        add(
+            Some(crate::ingest::ORIGIN_STORY),
+            false,
+            "feat(ui): a story row #size/s"
+        ),
+        EXIT_INBOXED
+    );
+    assert!(!board().contains("not vouched"), "{}", board());
+    assert_eq!(crate::outbox::lines(&v.p).unwrap().len(), 2);
+}
+
+#[test]
 fn the_walk_makes_its_item_slug_from_walk_item() {
     // The walk's slug and WALK_ITEM change together: a walk item named another way would wait in
     // the outbox and the walk would refuse setup.

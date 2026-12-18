@@ -374,38 +374,53 @@ add_plan_landed() {
   fi
 }
 
-# plan_dep_wait <dep>: sets wait, what a phase of dep (plan_groups: base, or the phases its line names) waits on,
+# plan_dep_wait <dep> [<rows the phase takes>]: sets wait, what a phase of dep (plan_groups: base, or the phases its line names) waits on,
 # and pend, the named phases this add filed, which a phase kept on a row or an item waits on too.
 plan_dep_wait() {
   pend=() wait=''; [ "$1" != base ] || { wait="$after"; return 0; }
-  for d in ${1//,/ }; do wait+="${wait:+,}${key[$prefix-p$d]:-${holder[$prefix-p$d]:-${landed_as[$prefix-p$d]:-$prefix-p$d}}}"
+  for d in ${1//,/ }; do local k="${key[$prefix-p$d]:-}"
+    # A phase that takes a row waits on an item that has one (ar-6672): the taken row keeps its own brief,
+    # so gating it would leave no item to carry the plan phase.
+    [ -z "${2:-}" ] || [ -z "${item_key[$prefix-p$d]:-}" ] || k=''
+    wait+="${wait:+,}${k:-${holder[$prefix-p$d]:-${landed_as[$prefix-p$d]:-$prefix-p$d}}}"
     [[ " ${filed[*]} " != *" $prefix-p$d "* ]] || pend+=("$prefix-p$d"); done
+}
+
+# plan_row_key <phase slug> <item>: key[phase] = the item's board row id, what a phase that names it waits on
+# (plan_dep_wait), so that phase is filed as its own row gated #after/<row> and only startable work is queued
+# (ar-10518). An item whose row the outbox took has no id yet, so key stays unset and the wait is on the item.
+plan_row_key() {
+  local f r
+  f="$(find_item "$2")" && [ -n "$f" ] && r="$(item_row "$f")" && r="${r#*:}" && [ -n "$r" ] && key[$1]="$r" item_key[$1]=1
+  return 0
 }
 
 # add_plan's fourth step: each phase kept, skipped, shown or added through cmd_add_one, in checklist order.
 # A phase whose item, or another item that names it (plan_landed), already finished ok landed with its box left unticked: it is skipped, never run
 # twice, and a phase that names it still goes after it (an ok after: releases at once).
-# A phase that names another (after N; needs ...) waits on its item by after: and sits held in queued/ until that
-# lands (hold_for): a plan's phases are the queue's to pull (pull_ok), so a chain needs no board row. Only a wait on
-# a row id (a phase kept on its row, or --after <row>) files the phase as its board row, gated #after/<row>
-# (writers.rs board_gates), and each phase that names it waits on that row id in turn (key). Such a row the outbox
-# takes (`inboxed`) has no id yet to wait on; once triage gives the phases' rows ids, fleet-dispatch reap returns
-# each held phase to its row gated #after/ (reap_held_rows).
+# A phase that names another (after N; needs ...) waits on that phase's row id (key): a queued phase's story row, a
+# held one's filed row, or a phase kept on its row. A wait on a row id files the phase as its own board row, gated
+# #after/<row> (writers.rs board_gates), so only the chain's startable phases are queued and pull-after queues the
+# next when its phase closes ok (ar-10518). A phase whose row the outbox took has no id yet: one that names it waits
+# on its item by after: in queued/ (hold_for) until fleet-dispatch reap returns it to its row gated #after/ once
+# triage files the rows (reap_held_rows). A row the outbox takes for a held phase (`inboxed`) stops the add.
 add_plan_queue() {
   n=0 skipped=0 added=() held=0 pend=() filed=()
   # landed_as: a phase another item landed stands for that item in a later phase's after: (an ok after:
   # releases at once), since its chain slug has no item to wait on.
-  key=() landed_as=()
+  key=() item_key=() landed_as=()
   total="$(wc -l <<<"$rows")"
   # The epic the plan names goes on each phase (plan_epic): the add reads no plan file.
   pepic="$(plan_epic "$planf")"
   while IFS=$'\t' read -r s dep ph text ttl _ at; do
     ptags="$tags"; for nt in $(takes_field "$ranked" "$s" 4); do [[ " $ptags " == *" $nt "* ]] || ptags="${ptags:+$ptags }$nt"; done
     IFS=$'\t' read -r pprio ptags < <(phase_hold "$(takes_field "$ranked" "$s" 3 "$priority")" "$ptags" "$at")
-    plan_dep_wait "$dep"
+    plan_dep_wait "$dep" "$(takes_field "$ranked" "$s" 2)"
     # A phase a live item holds is kept on it, ahead of a landed check: a phase queued again after a partial
     # landing is still that item's work, and a phase that names it waits on it.
-    if [ -n "${holder[$s]:-}" ]; then plan_kept_holder "$s" "${holder[$s]}" "$ph"; n=$((n + 1)); continue; fi
+    if [ -n "${holder[$s]:-}" ]; then plan_kept_holder "$s" "${holder[$s]}" "$ph"; n=$((n + 1))
+      plan_row_key "$s" "${holder[$s]}"   # a session's own item holding a phase has a row too
+      continue; fi
     why='' by=''
     [ -n "$repeat" ] || why="$(finished_ok "$s")"
     [ -n "$why$repeat" ] || ! by="$(phases_landed_by "$ph")" || { why="phase $ph of $(basename "$planf") already landed on item $by"; landed_as[$s]="$by"; }
@@ -432,6 +447,7 @@ add_plan_queue() {
           --from "$from" --agent "$agent" --slug "$s" --title "$ttl" ${pepic:+--epic "$pepic"} ${wait:+--after "$wait"} ${repeat:+--repeat} -- "$text")" || rc=$?
       [ -z "$out" ] || printf '%s\n' "$out"
       if [ "$rc" = 0 ]; then [[ " $ph " == *" ${keep:-x} "* ]] || added+=("$s"); filed+=("$s")   # the kept phase runs already: start_at_add never starts it
+        plan_row_key "$s" "$s"
       elif [ "$rc" = "$AQ_EX_HELD" ] && [[ "$out" =~ (^|$'\n')"held $s -> "[^:]+:([a-z0-9]+-[0-9]+) ]]; then
         key[$s]="${BASH_REMATCH[2]}" held=$((held + 1)) filed+=("$s")
       elif [ "$rc" = "$AQ_EX_HELD" ] && [[ "$out" =~ (^|$'\n')"inboxed $s -> " ]]; then plan_inboxed_short "$n" "$total" "$planf" "$s"
@@ -461,7 +477,7 @@ add_plan() {
   local groups taken subs prefix rows ranked board mid mid_id mid_task re plain s d dep ph text wait fresh ln lsl s0 ph0 open
   local n total why by skipped added out rc held pend filed at ptags pprio pwhy f pepic
   # each starts empty, not unset: `local -A x` leaves x unset, and bash 5.3 under set -u calls ${#x[@]} of it unbound (add_plan_scan's refusal reads ${#holder[@]})
-  local -A rowof=() rowph=() landed=() key=() landed_as=() holder=() unpicked=()
+  local -A rowof=() rowph=() landed=() key=() item_key=() landed_as=() holder=() unpicked=()
   local kph kat
   add_plan_load
   add_plan_scan
@@ -662,9 +678,9 @@ add_plan_cmd() {
   # the last phase, so no phase item names it.
   local plan_row=''
   case "$from" in board:?*:?*) plan_row="${from##*:}" from=auto:plan-row ;; esac
-  # The plan row is dispatch's to promote. Any caller's phases are queued (pull_ok): they chain by item
-  # after:, which a board row cannot carry once it goes through intake, and each story row names its item.
-  # Once triage gives the rows ids, fleet-dispatch reap returns each held phase to its row gated #after/ (reap_held_rows).
+  # The plan row is dispatch's to promote. Any caller's startable phases are queued (pull_ok); a phase that waits on
+  # one filed with a row id is filed as its row gated #after/ that row (add_plan_queue), and one that waits on a phase
+  # whose row went through intake is queued held on its item until fleet-dispatch reap returns it (reap_held_rows).
   # No row stands for the whole plan. Why: 97 "run the open phases of plan X" rows sat beside their phase
   # rows or for plans nobody ran, and the ledger dropped 93 of them (ar-5605, plan delightful-leaf P4).
   if [ -z "$dry" ] && [ -n "$plan_row" ] && ! pull_ok "" "$from" "$from_given" && ! own_plan_item "$planf"; then
