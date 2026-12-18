@@ -34,7 +34,7 @@ pub fn train_of(key: &str, dir: &str, pr: &str, oid: &str) -> Option<String> {
     None
 }
 
-fn is_ancestor(dir: &str, oid: &str, head: &str) -> bool {
+pub(super) fn is_ancestor(dir: &str, oid: &str, head: &str) -> bool {
     Command::new("git")
         .arg("-C")
         .arg(Path::new(dir))
@@ -46,20 +46,25 @@ fn is_ancestor(dir: &str, oid: &str, head: &str) -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// `pr` is a line of `<key>.<ext>`.
+fn listed(key: &str, ext: &str, pr: &str) -> bool {
+    lines_of(key, ext).is_some_and(|l| l.iter().any(|n| n == pr))
+}
+
 /// PR `pr` carries the queue label in the PR store.
 pub fn queued_in(key: &str, pr: &str) -> bool {
-    lines_of(key, "queued").is_some_and(|l| l.iter().any(|n| n == pr))
+    listed(key, "queued", pr)
 }
 
 /// How many open PRs carry the queue label; None when the store could not say.
-pub fn queue_depth(key: &str) -> Option<usize> {
+fn queue_depth(key: &str) -> Option<usize> {
     lines_of(key, "queued").map(|l| l.iter().filter(|n| !n.is_empty()).count())
 }
 
 /// Where PR `pr` stands for the landing slot: it holds it, or its place in the queue's order
 /// (approximate: gate-line.py seats by claim time, which the store lacks), or it waits its turn.
 pub fn queue_place(key: &str, pr: &str) -> String {
-    if lines_of(key, "slot").is_some_and(|l| l.iter().any(|n| n == pr)) {
+    if listed(key, "slot", pr) {
         return "holds the landing slot".to_string();
     }
     if let Some(queued) = lines_of(key, "queued") {
@@ -85,35 +90,29 @@ pub fn landing(key: &str) -> String {
 
 /// PR `pr` sat in GitHub's merge queue at the store's last sync.
 pub fn merge_queued(key: &str, pr: &str) -> bool {
-    lines_of(key, "mq").is_some_and(|l| l.iter().any(|n| n == pr))
+    listed(key, "mq", pr)
+}
+
+/// The second fields of the `<key>.<ext>` lines whose first field is `pr`, in file order.
+fn seconds(key: &str, ext: &str, pr: &str) -> Vec<String> {
+    let lines = lines_of(key, ext).unwrap_or_default();
+    let of = |l: &String| {
+        let mut f = l.split('\t');
+        (f.next() == Some(pr)).then(|| f.next().unwrap_or_default().to_string())
+    };
+    lines.iter().filter_map(of).collect()
 }
 
 /// The second field of the first `<key>.items` line for PR `pr` (the slug of its first `Item:`
 /// line), "-" for none or a PR of "-".
 pub fn pr_item(key: &str, pr: &str) -> String {
-    let found = (pr != "-")
-        .then(|| lines_of(key, "items"))
-        .flatten()
-        .and_then(|l| {
-            l.iter()
-                .find(|x| x.split('\t').next() == Some(pr))
-                .map(|x| x.split('\t').nth(1).unwrap_or_default().to_string())
-        });
-    found
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "-".into())
+    let first = (pr != "-").then(|| seconds(key, "items", pr).into_iter().next());
+    first.flatten().filter(|s| !s.is_empty()).unwrap_or_else(|| "-".into())
 }
 
 /// The slot holder the last `<key>.refused` line for PR `pr` names, None for none.
 pub fn refused_wait(key: &str, pr: &str) -> Option<String> {
-    let mut h = String::new();
-    for line in lines_of(key, "refused")? {
-        let mut f = line.split('\t');
-        if f.next() == Some(pr) {
-            h = f.next().unwrap_or_default().to_string();
-        }
-    }
-    Some(h).filter(|h| !h.is_empty())
+    seconds(key, "refused", pr).pop().filter(|h| !h.is_empty())
 }
 
 /// `text` with the characters an extended regex reads as syntax escaped.

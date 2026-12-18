@@ -14,7 +14,7 @@ pub struct Labels<'a> {
 }
 
 /// Every JSON value in `text`, or why one is not JSON.
-fn values(text: &str) -> Result<Vec<Value>, String> {
+pub(super) fn values(text: &str) -> Result<Vec<Value>, String> {
     json::stream(text)
         .map(|r| {
             r.map(|(v, _)| v)

@@ -104,22 +104,20 @@ prs_for_fill() {
 # prs_store_fill <store key> <key> [<dir>]: prs_for_fill's rows and files for the repo the store lists as <store key>.
 # <dir> is a checkout of it, which may say a repo the store does not list is no fault.
 prs_store_fill() {
-  local repo="$1" key="$2" dir="${3:-}" out w rc=0
+  local repo="$1" key="$2" dir="${3:-}" out rc=0
   out="$(repo_prs "$repo")" || rc=$?
   # `store prs-files` (src/sessions/prs_store.rs) prints the rows and writes the files beside <key>: the open trains
   # (train_of), the PRs waiting their landing turn in gate-line.py's order as near as the store says (queued_in), the
   # slot holders (queue_place), GitHub's merge queue (merge_queued) and each open PR's first `Item:` slug (pr_item).
-  # A file it could not read is written empty and its name printed on stderr.
+  # A file it could not read is written empty and named in $CACHE/unreadable (unreadable's line).
   if [ "$rc" = 0 ] && sess_store prs-files --key "$key" --train-branch "$FLEET_TRAIN_BRANCH" \
        --queue-label "$FLEET_QUEUE_LABEL" --urgent-label "$FLEET_URGENT_LABEL" --slot-label "$FLEET_SLOT_LABEL" \
-       <<<"$out" 2>"$key.unread"; then
-    while IFS= read -r w; do unreadable "PR store $w ($repo)"; done < "$key.unread"
+       --repo "$repo" --unreadable "$CACHE/unreadable" <<<"$out"; then :
   # With no <dir> (landing_of) a failed read leaves the counts unknown and names nothing unreadable: they only
   # describe a wait, and an unreadable PR store blocks a held session's close (held_pr_now_read).
   elif [ -z "$dir" ]; then :
   elif [ "$rc" = 3 ] && { [[ "$repo" == */*/* ]] || forge_canonical "$dir" || ! origin_on_github "$dir"; }; then :
   else : > "$key.failed"; unreadable "PR store ($repo)"; fi
-  rm -f "$key.unread"
 }
 
 # train_of <dir> <pr> <head oid> -> the number of the open landing train (FLEET_TRAIN_BRANCH) that names PR
@@ -488,9 +486,6 @@ pr_made_here() { sess_store pr-made-here -- "$@"; }
 # a pointer's canonical): any of them counts.
 landed_named() { sess_store landed-named -- "$@"; }
 
-# re_quote <text> -> <text> with ERE metacharacters escaped.
-re_quote() { sess_store re-quote -- "$1"; }
-
 # sibling_pr <dir> <session_prs JSON> -> "repo \t number \t ci \t head_oid" for the last OPEN PR
 # this session opened in a repo other than <dir>'s, or nothing. A session that works in one clone
 # can open its PR from another (ar-349, read STALLED "no PR" while that PR ran CI). A Forgejo PR
@@ -610,6 +605,7 @@ open_pr_ci() {
 refused_wait() {
   local key
   key="$(prs_key "$1")" || return 0
+  [ -f "$key.refused" ] || return 0
   sess_store refused-wait --key "$key" "$2"
 }
 
@@ -670,6 +666,7 @@ validate_failed_here() { [ "$2" != - ] && sess_store validate-failed-here -- "$2
 # validate-ar-5194-3edd08df failed it, and the shepherd nudged agent-13 to land it (ar-5286). The live states follow
 # validate_gate's; change them together.
 validate_hold() {
+  [ "${2:--}" != - ] && [ "${3:--}" != - ] || return 0
   sess_store validate-hold --cache "${CACHE:-}" --main-cache "$MAIN_CACHE" --ttl "$FLEET_BASE_TTL" \
     --lib "$SESSIONS_BIN/../lib/agent-merge-proof.sh" -- "${2:--}" "${3:--}" "${4:--}" <<<"$1"
 }

@@ -3,12 +3,12 @@
 //! `validate_failed_here`), read as agent-land's validate_gate reads them.
 
 use super::git::{self, Base};
-use super::prs::re_quote;
-use super::prs_store::{each, field};
+use super::prs::{is_ancestor, re_quote};
+use super::prs_store::{each, field, values};
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use agent_core::forge::remote;
-use std::path::Path;
+use std::io::{BufRead, BufReader};
 
 /// The lines of each `## Phases` section, its closing `## ` heading included (sed's
 /// `/^## Phases/,/^## /p`).
@@ -26,28 +26,39 @@ fn phases_lines(text: &str) -> Vec<&str> {
     out
 }
 
-/// The plan's `## Phases` section names `#n` bare (not `<repo>#n`); `-` is no plan.
-pub fn phases_name(plan: &str, n: &str) -> bool {
+/// The `## Phases` lines of the plan file, none for `-` or a file it cannot read.
+fn plan_phases(plan: &str) -> Vec<String> {
     if plan == "-" {
-        return false;
+        return Vec::new();
     }
     let Ok(b) = std::fs::read(plan) else {
-        return false;
+        return Vec::new();
     };
     let text = String::from_utf8_lossy(&b);
-    let re = Ere::new(&format!("(^|[^A-Za-z0-9_./-])#{}([^0-9]|$)", re_quote(n)));
-    phases_lines(&text).into_iter().any(|l| re.is_match(l))
+    phases_lines(&text).into_iter().map(str::to_string).collect()
+}
+
+/// The regex of `#n` named bare (not `<repo>#n`).
+fn bare_ref(n: &str) -> Ere {
+    Ere::new(&format!("(^|[^A-Za-z0-9_./-])#{}([^0-9]|$)", re_quote(n)))
+}
+
+/// The plan's `## Phases` section names `#n` bare; `-` is no plan.
+pub fn phases_name(plan: &str, n: &str) -> bool {
+    let re = bare_ref(n);
+    plan_phases(plan).iter().any(|l| re.is_match(l))
 }
 
 /// The PRs of `list` (`#7,#9`, or `-`) that any of `plans` names in its Phases, else `-`. Several
 /// plan files are one plan under other names (a copy, a pointer's canonical).
 pub fn landed_named(list: &str, plans: &[String]) -> String {
+    let phases: Vec<String> = plans.iter().flat_map(|p| plan_phases(p)).collect();
     let named: Vec<&str> = list
         .split(|c: char| c == ',' || c.is_whitespace())
         .filter(|n| !n.is_empty())
         .filter(|n| {
-            let bare = n.strip_prefix('#').unwrap_or(n);
-            plans.iter().any(|p| phases_name(p, bare))
+            let re = bare_ref(n.strip_prefix('#').unwrap_or(n));
+            phases.iter().any(|l| re.is_match(l))
         })
         .collect();
     if named.is_empty() {
@@ -105,32 +116,39 @@ fn opened_here(prs: &str, repo: &str, n: &str) -> bool {
 }
 
 /// The transcript holds the PR's URL, or pushed `branch` (the command, or git's `-> <branch>`
-/// line for a bare `git push`).
+/// line for a bare `git push`). Read a line at a time to the first hit: a transcript runs to tens
+/// of MB.
 fn transcript_holds(c: &Claim, repo: &str) -> bool {
-    let Ok(b) = std::fs::read(c.transcript) else {
-        return false;
-    };
-    let text = String::from_utf8_lossy(&b);
-    if !repo.is_empty() {
+    let url = (!repo.is_empty()).then(|| {
         let pat = format!(
             "github\\.com/{}/pull/{}([^0-9]|$)",
             re_quote(repo),
             re_quote(c.n)
         );
-        let url = Ere::icase(&pat);
-        if text.lines().any(|l| url.is_match(l)) {
-            return true;
-        }
-    }
-    if c.branch == "-" {
+        Ere::icase(&pat)
+    });
+    let push = (c.branch != "-").then(|| {
+        let pat = format!(
+            "(git push[^\"]*( |:|refs/heads/)| -> ){}([^A-Za-z0-9._/-]|$)",
+            re_quote(c.branch)
+        );
+        Ere::new(&pat)
+    });
+    if url.is_none() && push.is_none() {
         return false;
     }
-    let pat = format!(
-        "(git push[^\"]*( |:|refs/heads/)| -> ){}([^A-Za-z0-9._/-]|$)",
-        re_quote(c.branch)
-    );
-    let push = Ere::new(&pat);
-    text.lines().any(|l| push.is_match(l))
+    let Ok(f) = std::fs::File::open(c.transcript) else {
+        return false;
+    };
+    let hit = |re: &Option<Ere>, l: &str| re.as_ref().is_some_and(|r| r.is_match(l));
+    BufReader::new(f)
+        .split(b'\n')
+        .map_while(Result::ok)
+        .any(|b| {
+            let l = String::from_utf8_lossy(&b);
+            let l = l.strip_suffix('\r').unwrap_or(&l);
+            hit(&url, l) || hit(&push, l)
+        })
 }
 
 /// This session made the PR: its plan's Phases name it, it opened or merged it, or, when no other
@@ -149,7 +167,7 @@ pub fn pr_made_here(c: &Claim) -> bool {
         .others
         .lines()
         .any(|o| !o.is_empty() && base(o) != mine && phases_name(o, c.n));
-    !other && Path::new(c.transcript).is_file() && transcript_holds(c, &repo)
+    !other && transcript_holds(c, &repo)
 }
 
 /// The record's slug is one of `set` (`,a,b,`); Err where jq's test errors (a slug it cannot add
@@ -242,10 +260,7 @@ pub fn validate_hold(q: &str, slugs: &str, h: &Head) -> Option<String> {
     if [slugs, h.oid].iter().any(|s| s.is_empty() || *s == "-") {
         return None;
     }
-    let all: Vec<Value> = json::stream(q)
-        .map(|r| r.map(|(v, _)| v))
-        .collect::<Result<_, _>>()
-        .ok()?;
+    let all = values(q).ok()?;
     let (v, rec) = validate_of(&all, &format!(",{slugs},"))?;
     let dash = Value::Str("-".into());
     let v = json::tsv_cell(v).ok()?;
@@ -260,12 +275,15 @@ pub fn validate_hold(q: &str, slugs: &str, h: &Head) -> Option<String> {
     (live && vd != "fail" && head_covers(h, sha)).then(|| format!("{v}, a second agent's review"))
 }
 
-fn clone_of<'a>(h: &Head<'a>) -> &'a str {
-    if h.clone.is_empty() {
-        "-"
-    } else {
-        h.clone
-    }
+/// The head's clone, None for none.
+fn clone_of<'a>(h: &Head<'a>) -> Option<&'a str> {
+    Some(h.clone).filter(|c| !c.is_empty() && *c != "-")
+}
+
+/// The `rev-list` exclusions of what the head adds to `sha` outside the base: `^sha`, `^<base>`.
+fn outside(clone: &str, h: &Head, sha: &str) -> [String; 2] {
+    let base = git::default_base(clone, h.base);
+    [format!("^{sha}"), format!("^{base}")]
 }
 
 /// The head is `sha`, or adds to it nothing but merges of the base (agent-land's covers: its
@@ -278,12 +296,10 @@ fn head_covers(h: &Head, sha: &str) -> bool {
     if h.oid.starts_with(sha) {
         return true;
     }
-    let clone = clone_of(h);
-    if clone == "-" || remote::git(clone, &["merge-base", "--is-ancestor", sha, h.oid]).is_none() {
+    let Some(clone) = clone_of(h).filter(|c| is_ancestor(c, sha, h.oid)) else {
         return false;
-    }
-    let base = format!("^{}", git::default_base(clone, h.base));
-    let not_sha = format!("^{sha}");
+    };
+    let [not_sha, base] = outside(clone, h, sha);
     let args = ["rev-list", "--count", "--no-merges", h.oid, &not_sha, &base];
     remote::git(clone, &args).as_deref() == Some("0")
 }
@@ -295,12 +311,10 @@ fn merges_clean(h: &Head, sha: &str) -> bool {
     if h.oid.starts_with(sha) {
         return true;
     }
-    let clone = clone_of(h);
-    if clone == "-" {
+    let Some(clone) = clone_of(h) else {
         return false;
-    }
-    let base = format!("^{}", git::default_base(clone, h.base));
-    let not_sha = format!("^{sha}");
+    };
+    let [not_sha, base] = outside(clone, h, sha);
     let args = ["rev-list", "--merges", "--parents", h.oid, &not_sha, &base];
     let Some(out) = remote::git(clone, &args) else {
         return false;

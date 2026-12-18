@@ -11,9 +11,10 @@
 //!   one answer per directory per pass, kept in C.
 //! - `default-base --cache C --main-cache M --ttl S --lib L DIR`: `<remote>/<default branch>`.
 //! - `fetch-once --cache C DIR`: one `git fetch` per repo per pass.
-//! - `prs-files --key K --train-branch P --queue-label L --urgent-label U --slot-label S`: the
-//!   rows of the PR-store list on stdin, its files written beside K, one name a line on stderr
-//!   for each file it could not read (exit 1, nothing written, when the list is not the store's).
+//! - `prs-files --key K --train-branch P --queue-label L --urgent-label U --slot-label S
+//!   --repo R --unreadable F`: the rows of the PR-store list on stdin, its files written beside K,
+//!   and `PR store <file> (R)` appended to F for each it could not read (exit 1, nothing written,
+//!   when the list is not the store's).
 //! - `train-of --key K --dir DIR PR OID`, `queued-in --key K PR`, `queue-place --key K PR`,
 //!   `landing --key K`, `merge-queued --key K PR`, `pr-item --key K PR`, `refused-wait --key K
 //!   PR`: the reads over a pass's PR-store files (K is `prs_key`, may be empty).
@@ -21,7 +22,6 @@
 //! - `landed-named -- LIST PLAN...`, `pr-made-here -- DIR N BRANCH PRS TRANSCRIPT PLAN [OTHERS]`
 //!   (exit 1 for no), and over the queue lines on stdin `validate-failed-here -- SLUGS` (exit 1
 //!   for no) and `validate-hold --cache C --main-cache M --ttl S --lib L -- SLUGS OID CLONE`.
-//! - `re-quote -- TEXT`: TEXT with the regex metacharacters escaped.
 //! - The shepherd ledger and the labels (ledger), each taking `--ledger L --closed C --nudges N
 //!   --labels B --state S` (the entry's LEDGER, CLOSED, NUDGES, LABELS, STATE_FILE) and reading the
 //!   ones it needs: `nudged SID FACT` and `escalated SID FACT` (exit 1 for no), `mark SID FACT`,
@@ -103,8 +103,8 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "browsers-reap" => browsers_op(c),
         "repo-slug" | "forge-of" | "canonical-remote" | "default-base" | "fetch-once" => git_op(c),
-        "train-of" | "queued-in" | "queue-place" | "re-quote" => prs_op(c),
-        "landing" | "merge-queued" | "pr-item" | "refused-wait" => queue_op(c),
+        "train-of" | "queued-in" | "queue-place" | "landing" | "merge-queued" | "pr-item"
+        | "refused-wait" => prs_op(c),
         "prs-files" | "merged-prs" | "prs-cell" => store_op(c),
         "landed-named" | "pr-made-here" | "validate-failed-here" | "validate-hold" => proof_op(c),
         "nudged" | "escalated" | "mark" | "mark-close" | "mark-release" | "escalate"
@@ -189,42 +189,15 @@ fn git_op(c: &Call) -> Result<i32, String> {
 }
 
 fn prs_op(c: &Call) -> Result<i32, String> {
-    match c.op.as_str() {
-        "train-of" => {
-            only(c, &["--key", "--dir"])?;
-            exactly(c, 2)?;
-            if let Some(n) = prs::train_of(
-                need(c, "--key")?,
-                need(c, "--dir")?,
-                &c.words[0],
-                &c.words[1],
-            ) {
-                emit(&n);
-            }
+    if c.op == "train-of" {
+        only(c, &["--key", "--dir"])?;
+        exactly(c, 2)?;
+        let (key, dir) = (need(c, "--key")?, need(c, "--dir")?);
+        if let Some(n) = prs::train_of(key, dir, &c.words[0], &c.words[1]) {
+            emit(&n);
         }
-        "queued-in" => {
-            only(c, &["--key"])?;
-            exactly(c, 1)?;
-            if !prs::queued_in(need(c, "--key")?, &c.words[0]) {
-                return Ok(NO_ANSWER);
-            }
-        }
-        "queue-place" => {
-            only(c, &["--key"])?;
-            exactly(c, 1)?;
-            emit(&prs::queue_place(need(c, "--key")?, &c.words[0]));
-        }
-        "re-quote" => {
-            only(c, &[])?;
-            exactly(c, 1)?;
-            emit(&prs::re_quote(&c.words[0]));
-        }
-        _ => return Err(format!("no op {}", c.op)),
+        return Ok(0);
     }
-    Ok(0)
-}
-
-fn queue_op(c: &Call) -> Result<i32, String> {
     only(c, &["--key"])?;
     let key = need(c, "--key")?;
     if c.op == "landing" {
@@ -234,16 +207,14 @@ fn queue_op(c: &Call) -> Result<i32, String> {
     }
     exactly(c, 1)?;
     let pr = &c.words[0];
+    let yes = |b: bool| if b { 0 } else { NO_ANSWER };
     match c.op.as_str() {
-        "merge-queued" if !prs::merge_queued(key, pr) => return Ok(NO_ANSWER),
-        "merge-queued" => {}
+        "queued-in" => return Ok(yes(prs::queued_in(key, pr))),
+        "merge-queued" => return Ok(yes(prs::merge_queued(key, pr))),
+        "queue-place" => emit(&prs::queue_place(key, pr)),
         "pr-item" => emit(&prs::pr_item(key, pr)),
-        "refused-wait" => {
-            if let Some(h) = prs::refused_wait(key, pr) {
-                emit(&h);
-            }
-        }
-        _ => return Err(format!("no op {}", c.op)),
+        "refused-wait" => prs::refused_wait(key, pr).iter().for_each(|h| emit(h)),
+        op => return Err(format!("no op {op}")),
     }
     Ok(0)
 }
@@ -271,6 +242,8 @@ fn store_op(c: &Call) -> Result<i32, String> {
                 "--queue-label",
                 "--urgent-label",
                 "--slot-label",
+                "--repo",
+                "--unreadable",
             ];
             only(c, &flags)?;
             exactly(c, 0)?;
@@ -280,10 +253,22 @@ fn store_op(c: &Call) -> Result<i32, String> {
                 urgent: need(c, "--urgent-label")?,
                 slot: need(c, "--slot-label")?,
             };
+            let (repo, unreadable) = (need(c, "--repo")?, need(c, "--unreadable")?);
             match prs_store::fill(need(c, "--key")?, &stdin_text(c)?, &labels) {
                 Ok((rows, unread)) => {
                     put(&rows.iter().map(|r| format!("{r}\n")).collect::<String>());
-                    unread.iter().for_each(|w| eprintln!("{w}"));
+                    let lines: String = unread
+                        .iter()
+                        .map(|w| format!("PR store {w} ({repo})\n"))
+                        .collect();
+                    if !lines.is_empty() {
+                        std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(unreadable)
+                            .and_then(|mut f| f.write_all(lines.as_bytes()))
+                            .map_err(|e| format!("--unreadable: {e}"))?;
+                    }
                     Ok(0)
                 }
                 Err(e) => {
@@ -732,9 +717,9 @@ mod tests {
         );
         assert_eq!(run_args(&["queue-place", "--key", "", "7"]), 0);
         assert_eq!(
-            run_args(&["re-quote", "--", "-a.b"]),
+            run_args(&["pr-item", "--key", "", "--", "-7"]),
             0,
-            "a text that opens with -- is a word"
+            "a word that opens with - after --"
         );
         assert_eq!(
             run_args(&["repo-slug", "/nonexistent/fleet-sessions-test"]),
