@@ -27,7 +27,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 |---|---|---|---|---|---|
 | `.local/src/fleet-dispatch/canary-return.sh` | `canary_return` | branch | sends a canary item its pinned source holds back to its lane | item_match | ar-3981 |
 | `.local/src/fleet-dispatch/canary-return.sh` | `route_held_why` | branch | a claude-cloud launcher has no route to ask, so its source is never held by a route | harnesses | keep |
-| `.local/src/fleet-dispatch/fleet-dispatch` | `(top)` | name | conf keys, state paths and jq defs that name a run type: CANARY_JQ and its share defs, the Codex, opencode and agy record paths, TRAINEE_DIR, the worker-verb list, and the DISPATCH_CONF_KEYS trainee and canary tuning keys | item_match | keep |
+| `.local/src/fleet-dispatch/fleet-dispatch` | `(top)` | name | conf keys, state paths and jq defs that name a run type: CANARY_JQ, the Codex, opencode and agy record paths, TRAINEE_DIR, the worker-verb list, and the DISPATCH_CONF_KEYS trainee and canary tuning keys | item_match | keep |
 | `.local/src/fleet-dispatch/lib/adopt.sh` | `cmd_adopt_prs` | branch | a tier-3 land owner item for an adopted PR is set to agent claude | default | keep |
 | `.local/src/fleet-dispatch/lib/adopt.sh` | `own_parked_pr` | branch | reads the item's trainee field; a tier-3 land owner item is reset to agent claude | default | keep |
 | `.local/src/fleet-dispatch/lib/core.sh` | `harness_launcher` | owner | the one read of a harness's launcher, the harness name when the map has none | harnesses | keep |
@@ -88,7 +88,6 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/pace.sh` | `held_return` | name | sources canary-return.sh and returns a held canary to its lane | item_match | keep |
 | `.local/src/fleet-dispatch/lib/pace.sh` | `live_runs` | branch | counts panel runs, or with --gateway the runs that are not claude, per worker | holds_claude_room | ar-3981 |
 | `.local/src/fleet-dispatch/lib/pace.sh` | `other_source_start` | branch | a trainee candidate other than claude takes the free source's room first | harnesses | keep |
-| `.local/src/fleet-dispatch/lib/pace.sh` | `share_floor` | branch | a trainee pass names its own share floor | item_match | keep |
 | `.local/src/fleet-dispatch/lib/pass.sh` | `cmd_run` | branch | a pass tops up the canary lane, then runs the trainee floor | item_match | keep |
 | `.local/src/fleet-dispatch/lib/pass.sh` | `pass_reset` | name | clears the NO_ROUTE list a trainee floor sets | item_match | keep |
 | `.local/src/fleet-dispatch/lib/queue.sh` | `claude_only_skip` | branch | drops the items claude alone may run while no account has room, unless pinned to another harness (`claude-cloud` is claude) or on the trainee floor (ar-8640) | harnesses | keep |

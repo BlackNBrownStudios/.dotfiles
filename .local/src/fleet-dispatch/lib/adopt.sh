@@ -214,19 +214,55 @@ human_merges_pr() {
     { [ "$2" = land ] && jq -e '(" " + (.tags // "") + " ") | contains(" legal-pr ") or contains(" auth-pr ")' <<<"$1" >/dev/null; }
 }
 
-# stack_held <slug> <item json> <color> -- own_parked_pr's lander waits: the item is after: a live item
-# (queued, running, review), and agent-land's stack_gate exits 4 until that item closes ok, so a
-# lander now spends a try for nothing. Its session wound down on that exit 4; the first pass after the
-# after: item closes ok starts the lander. Says it once on the item's note. Fails when no after: item is live.
+# stack_held <slug> <item json> <color> <cause> -- own_parked_pr's owner waits: the item is after: a live item
+# (queued, running, review). A lander (cause land or conflict) waits on that alone: agent-land's stack_gate
+# exits 4 until that item closes ok, so a lander now spends a try for nothing. Its session wound down on that
+# exit 4; the first pass after the after: item closes ok starts the lander. A fix-ci try (cause fix-ci) waits
+# only while the PR is red on nothing but checks red on its base too (base_red_only): that red is the base's,
+# which the after: item is fixing, and a try each pass found nothing of the branch's to fix, spent its
+# DISPATCH_FIX_TRIES and asked the human (ar-10115). A red of its own still gets fix-ci, so it is green when
+# that item lands. Says it once on the item's note. Fails when no after: item is live.
 stack_held() {
-  local a on='' note
+  local a on='' pr note base
   for a in $(jq -r '.after // ""' <<<"$2"); do
     [[ ! "$(item_state "$a")" =~ ^(queued|running|review)$ ]] || { on=$a; break; }
   done
   [ -n "$on" ] || return 1
-  note="PR $(jq -r '.pr // ""' <<<"$2") $3, stacked: its lander starts once $on closes ok"
+  pr=$(jq -r '.pr // ""' <<<"$2")
+  note="PR $pr $3, stacked: its lander starts once $on closes ok"
+  if [ "$4" = fix-ci ]; then
+    base=$(base_red_only "$2") || return 1
+    note="PR $pr red only on checks red on $base too, stacked: its fix-ci starts once $on closes ok"
+  fi
   [ "$(jq -r '.note // ""' <<<"$2")" = "$note" ] || { agent-queue set "$1" "note=$note" >/dev/null; logline "queue item $1: $note"; }
   return 0
+}
+
+# base_red_only <item json> -> the PR's base branch, when every check red on the item's GitHub PR (one pr:) is
+# red by name at that branch's tip too: its latest check runs that failed or timed out, and its failed
+# commit statuses. One read of the PR (baseRefName and its rollup, CI_JQ checks) and one of the base tip; a PR
+# with a red of its own, a Forgejo PR, a pr: of several PRs, or a read that fails is no verdict (1), so the red
+# gets its fix-ci try as before. Checks match by name, so a new failure inside a job the base fails too waits with them;
+# that wait ends with the after: item and spends no try, and until then no try could show that check green anyway.
+base_red_only() {
+  local pr project dir repo rc=0 out base names red
+  IFS=$'\x1f' read -r pr project < <(jq -r '[.pr // "", .project // ""] | join("\u001f")' <<<"$1")
+  [ -n "$pr" ] && [[ "$pr" != *" "* ]] || return 1
+  if [[ "$pr" == */*#* ]]; then repo=${pr%#*} dir=$(so_pr_dir "$pr" "$project" 2>/dev/null) || dir=''
+  else repo='{owner}/{repo}' dir=$(project_repo_path "$project") || return 1; fi
+  # rc 1: gh reads it; 0 is a Forgejo PR and anything else a forge that could not be read.
+  so_ref_forgejo "$pr" "$dir" >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 1 ] || return 1
+  out=$(so_pr_view "$pr" "$dir" baseRefName,statusCheckRollup "$CI_JQ"' .baseRefName, ([checks[]
+    | select((.conclusion // .state // "") | test(red_re)) | .name // .context // "" | select(. != "")] | unique | .[])' 2>/dev/null) || return 1
+  base=${out%%$'\n'*} names=${out#*$'\n'}
+  [ -n "$base" ] && [ "$names" != "$out" ] && [ -n "$names" ] || return 1
+  red=$(cd "${dir:-.}" && set -o pipefail &&
+    gh api "repos/$repo/commits/$base/check-runs?filter=latest&per_page=100" --paginate \
+      --jq '.check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name' &&
+    gh api "repos/$repo/commits/$base/status" --jq '.statuses[] | select(.state == "failure" or .state == "error") | .context') 2>/dev/null || return 1
+  [ -n "$red" ] && ! grep -vxFq -f <(printf '%s\n' "$red") <<<"$names" || return 1
+  echo "$base"
 }
 
 # stamp_workflow_scope <item json> <pr> <array name> -- appends tags=<the item's tags and needs:workflow-scope> to that array, when its GitHub PR changes
@@ -354,6 +390,7 @@ pr_snap_live() {
 # and an item that another live item outranks on the same PR (pr_twin_owner) gets no owner. A green or
 # conflicting PR whose item is after: a live item gets no lander until that item closes ok (ar-5878: a
 # stacked chain's sessions waited in place on agent-land's exit 4 for 13h, since winding down spent a land try).
+# A red one gets no fix-ci try then either while its every red check is red on its base too (stack_held, ar-10115).
 # The ask is posted only when pr_open_at_filing's live gh read still finds the PR open at that head.
 own_parked_pr() {
   local slug=$1 it=$3 head=$4 kind=gate owner verb color cause tries human howners esc open pr project note where why='' clear=()
@@ -379,7 +416,7 @@ own_parked_pr() {
   ! human_merges_pr "$it" "$owner" "$color" || return 0
   # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
   [ "$color" != green ] || [ -z "$(live_validate "$slug" "$it")" ] || return 0
-  [ -n "$head" ] && [ "$2" != unrecorded ] && { [ "$owner" != land ] || ! stack_held "$slug" "$it" "$color"; } || return 0
+  [ -n "$head" ] && [ "$2" != unrecorded ] && { { [ "$owner" != land ] && [ "$cause" != fix-ci ]; } || ! stack_held "$slug" "$it" "$color" "$cause"; } || return 0
   case $cause in fix-ci) ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0 ;; land) ! queue_stall_held "$slug" it "$head" || return 0 ;; esac
   IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
   tries=${tries%% *}
