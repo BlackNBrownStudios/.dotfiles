@@ -379,8 +379,14 @@ record_closed_row() {
 # A step that leads with an at: tag (`After deploy: at:2026-12-10T09:00 <step>`) is held until then: the
 # tag goes on the item, not in its step. Why: #4923's `agent-usage burn --since 2026-12-09` step was
 # added ungated on 12-07, so a session started at once and found no data to read (ar-8144).
+# A step that is a command (deploy_step_is_cmd) goes in as a job item, `--run "deploy-step <slug>"`: the
+# deploy-step runner runs it on the tools host with no Claude session, and reap_jobs files one session with
+# its output only when it fails (QUEUE.md "Job items"). A step in prose stays one session: run as shell it
+# would do something nobody wrote. Only the two stowed repos: there the checkout moving is the deploy, so the
+# runner can see it is live; a service's step waits on a rollout no checkout shows, so it stays a session.
+# Why: each step was a full session, about half of them one command (ar-10195).
 deploy_steps() {
-  local text step slug project tags at steps=() repo=${pr_ref%#*}
+  local text step slug project tags at run steps=() repo=${pr_ref%#*}
   text=$(pr_view body .body 2>&1) || { echo "deploy: no After deploy: step read ($api pr view: $(lastline "$text")); re-run agent-land $pr to add them" >&2; return 0; }
   mapfile -t steps < <(tr -d '\r' <<<"$text" | awk '
     /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
@@ -397,10 +403,32 @@ deploy_steps() {
     if [[ "$step" =~ ^(at:([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T)?([01][0-9]|2[0-3]):[0-5][0-9])[[:space:]]+(.+)$ ]]; then
       at=${BASH_REMATCH[1]} step=${BASH_REMATCH[6]} tags+=" $at"
     fi
-    # the repo last: agent-queue cuts a slug at 40 characters; the hash is of the step alone, so moving its at: adds none twice
-    slug="after-deploy-$pr-$(printf '%s' "$step" | sha1sum | cut -c1-7)-${repo##*/}"
+    slug=$(deploy_item_slug "$pr" "$step" "$repo")
+    run=''
+    case "${repo##*/}" in .dotfiles | .dotfiles-private) ! deploy_step_is_cmd "$step" || run="deploy-step $slug" ;; esac
     merge_step_add deploy "$slug" "$tags" "$step" '' \
-      "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed."
+      "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed." "$run"
+  done
+}
+
+# deploy_step_is_cmd <step> -- the step is one shell command line, not prose: it parses as bash, its first word
+# after any NAME=VALUE is a builtin or a program on PATH, and no bare word outside quotes and comments is an
+# English one or ends a clause (a trailing , : or . on a word with no /). A miss stays a session, which runs
+# anything; a false hit would run a sentence as shell. Of 398 past steps 211 read as commands, every one a command.
+deploy_step_is_cmd() {
+  local s=$1 bare w i=0
+  local -a words
+  case "$s" in *'`'* | *$'\n'*) return 1 ;; esac
+  bash -n <<<"$s" 2>/dev/null || return 1
+  bare=$(sed -E "s/'[^']*'//g; s/\"([^\"\\\\]|\\\\.)*\"//g; s/(^|[[:space:]])#.*$//" <<<"$s")
+  read -ra words <<<"$bare"
+  while [[ "${words[i]:-}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do i=$((i + 1)); done
+  case "$(type -t "${words[i]:-}")" in file | builtin) ;; *) return 1 ;; esac
+  for w in "${words[@]}"; do
+    case "$w" in
+      the | a | an | and | then | shows | show | confirm | confirms | lists | returns | during | against | once | should | is | are | its | every | when | after | before | until | reads | prints | check | verify | it | no) return 1 ;;
+      *, | *: | *.) case "$w" in */* | .. | .) ;; *) return 1 ;; esac ;;
+    esac
   done
 }
 
@@ -495,22 +523,24 @@ after_merge_add() {
     "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."$'\n'"If it carries a cause: tag (a red handed to it), close it ok only after \`agent-queue set $1 proves_at=<UTC the red's probe next reads the hosts>\`, or triage queues a retry first (ar-8336)."
 }
 
-# merge_step_add <label> <slug> <tags> <step> <title> <body>: one item a merge leaves behind (an After deploy:
+# merge_step_add <label> <slug> <tags> <step> <title> <body> [<run>]: one item a merge leaves behind (an After deploy:
 # step, an after-merge step, --outage's tests.yml run), added at high priority from the landed item to its
 # project ($project), and one "<label>:" line saying what became of it; one that is not added names the add to run.
 # An empty <title> is a deploy step's: `check(deploy): <step> (left by <pr>)`. Its kind is check, whose kinds.json
 # exit is report, so a clean run reads unrated, not no-pr (OUTCOME_JQ; a chore title counted 159 clean runs as
 # misses in a week, ar-8836). Its area is deploy, not after-merge: `notes ptask` links a row to its area system's
-# standing epic, and after-merge is no system (hc-1842).
+# standing epic, and after-merge is no system (hc-1842). A <run> makes it a job item (`--mode job --run <run>`) that
+# dispatch runs with no Claude session, one a deploy-step command step carries (ar-10195).
 merge_step_add() {
-  local out rc=0 title=${5:-"check(deploy): $4 (left by $pr_ref)"}
-  out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$2" --tags "$3" "$title"$'\n\n'"$6" 2>&1) || rc=$?
+  local out rc=0 title=${5:-"check(deploy): $4 (left by $pr_ref)"} job=()
+  [ -z "${7:-}" ] || job=(--mode job --run "$7")
+  out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$2" --tags "$3" "${job[@]}" "$title"$'\n\n'"$6" 2>&1) || rc=$?
   case "$rc" in
-    0) echo "$1: added $2: $4" ;;
+    0) echo "$1: added $2${7:+ as a job ($7)}: $4" ;;
     5) echo "$1: $2 filed on the $project board, the queue takes it from there: $4" ;;
     4) echo "$1: $2 already ran: $4" ;;
     *) if [[ "$out" == *"already in the queue"* ]]; then echo "$1: $2 already queued: $4"
-       else echo "$1: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $2 --tags '$3' '$title'" >&2; fi ;;
+       else echo "$1: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $2 --tags '$3'${7:+ --mode job --run '$7'} '$title'" >&2; fi ;;
   esac
 }
 

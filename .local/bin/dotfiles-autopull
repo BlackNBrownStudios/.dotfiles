@@ -30,7 +30,8 @@
 # which links a crate link the pull added (the deploy keeps a home link into one that dangles until
 # its crate is built, so a failed build loses no command), and restarts a running unit named after
 # one whose binary is newer than the unit (agent-web), then runs the crate's deploy-check when it
-# ships one (deploy_check: agent-web times every tab); notes, a published copy, builds the same way
+# ships one (deploy_check: agent-web times every tab), and respawns a tmux pane whose own process runs a
+# binary a build replaced (hub:board, restart_panes); notes, a published copy, builds the same way
 # and goes over that copy (notes_live). A persistent agentctl runner is one long-lived process that
 # keeps the code it parsed at start, so every pass also restarts a running one whose script is newer than its unit (inbox-triage). A
 # scheduled runner fires only once `agentctl reload` writes its timer, so every pass runs one when a
@@ -79,6 +80,7 @@ BENCH="${DOTFILES_BENCH:-${REPOS[0]}/.local/bin/fleet-bench}"
 BENCH_SECS="${DOTFILES_AUTOPULL_BENCH_SECS:-300}" # mechanism: a guard on a hung read; rules --json measured 18s cold off the holder
 FETCH_SECS="${DOTFILES_AUTOPULL_FETCH_SECS:-60}" # mechanism: a guard on a hung fetch
 MANAGER_SECS="${DOTFILES_AUTOPULL_MANAGER_SECS:-30}" # mechanism: a guard on a hung user bus; `show '*'` measured 0.4s
+TMUX_SECS="${DOTFILES_AUTOPULL_TMUX_SECS:-10}" # mechanism: a guard on a wedged tmux server, which holds its socket and never answers
 BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # all builds of one pass; agent-web from clean takes minutes
 # Parallel jobs of an autopull build (cargo's CARGO_BUILD_JOBS); default build_argv's (.local/lib/build-scope.sh).
 BUILD_JOBS="${DOTFILES_AUTOPULL_BUILD_JOBS:-}"
@@ -289,6 +291,10 @@ attach_bench() {
 # and the shell pass fetches over the checkout's own remote, without host_creds.
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/origin-repo.sh" || announce "~: cannot load .local/lib/origin-repo.sh: --now pulls nothing"
 
+# shellcheck source=../lib/tmux-servers.sh
+# tmux_servers_all, for restart_panes. Without it no tmux pane is restarted, and the line says so.
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/tmux-servers.sh" || announce "~: cannot load .local/lib/tmux-servers.sh: no tmux pane restart this run"
+
 # restart_stale <unit> <file> <what>: a running user <unit> that started before <file> last changed
 # still runs the old <what>, so restart it. One line when it restarted or failed; succeeds only when
 # it restarted the unit. The unit's stop-reason file says why, for its stop hook (agent-web-exit).
@@ -308,6 +314,44 @@ restart_stale() {
     announce "~: $unit runs an old $3 and its restart failed: systemctl --user restart $unit"
     return 1
   fi
+}
+
+# restart_panes <binary>... -> one line per tmux pane it respawned. A window whose own process is a
+# Rust tool (hub.conf's hub:board runs `exec ~/.local/bin/hub`) keeps running the file install_built
+# renamed over, which only a restart replaces: hub:board ran a Dec 11 build on 2026-12-17 (ar-10237).
+# On every live tmux server, a pane whose root process runs one of <binary> that is gone from disk
+# ("<path> (deleted)" in /proc) is rebuilt as `tmx ensure` built it: a fresh shell in its directory,
+# then `exec` of the argv it started with typed in, so the tool gets the shell's rc environment (a
+# respawn with the argv as its command would get only the tmux server's) and quitting it still closes
+# the window. The window, its @tmx_window and its place stay. A tool started from a shell prompt is a
+# child, never the root, so it is the human's to restart. A binary gone with nothing in its place (a
+# cargo clean) leaves the pane running, and says so. Each tmux call is capped (TMUX_SECS), so a wedged
+# server is skipped instead of holding the pass lock. A host with no /proc (macOS) restarts none.
+restart_panes() {
+  local proc=${DOTFILES_AUTOPULL_PROC:-/proc} want='' t live srv pane pid where exe cwd argv cmd
+  [ -d "$proc" ] && command -v tmux >/dev/null 2>&1 && declare -F tmux_servers_all >/dev/null || return 0
+  for t in "$@"; do
+    [ "$t" != "$NOTES_TARGET" ] || ! live=$(notes_live) || t=$live
+    t=$(readlink -f "$t") && want+="$t"$'\n'
+  done
+  [ -n "$want" ] || return 0
+  while IFS= read -r srv; do
+    while read -r pane pid where; do
+      exe=$(readlink "$proc/$pid/exe" 2>/dev/null) && [[ "$exe" == *' (deleted)' ]] || continue
+      exe=${exe%' (deleted)'}
+      grep -qxF -- "$exe" <<<"$want" || continue
+      [ -f "$exe" ] || { announce "~: tmux pane $srv/$where runs a ${exe##*/} that is gone and nothing replaced it, left running"; continue; }
+      mapfile -d '' -t argv 2>/dev/null <"$proc/$pid/cmdline" && [ "${#argv[@]}" -gt 0 ] || continue
+      cwd=$(readlink "$proc/$pid/cwd" 2>/dev/null) && [ -d "$cwd" ] || cwd=$HOME
+      printf -v cmd ' %q' "${argv[@]}"
+      if capped "$TMUX_SECS" tmux -L "$srv" respawn-pane -k -t "$pane" -c "$cwd" </dev/null 2>/dev/null &&
+        capped "$TMUX_SECS" tmux -L "$srv" send-keys -t "$pane" "exec$cmd" Enter </dev/null 2>/dev/null; then
+        announce "~: restarted tmux pane $srv/$where on the new ${exe##*/}"
+      else
+        announce "~: tmux pane $srv/$where runs an old ${exe##*/} and its respawn failed: tmux -L $srv respawn-pane -k -t $pane"
+      fi
+    done < <(capped "$TMUX_SECS" tmux -L "$srv" list-panes -a -F '#{pane_id} #{pane_pid} #{session_name}:#{?@tmx_window,#{@tmx_window},#{window_name}}' </dev/null 2>/dev/null)
+  done < <(tmux_servers_all)
 }
 
 # deploy_check <crate> -> one line when the crate ships an executable deploy-check, run once
@@ -463,18 +507,19 @@ install_built() {
 # attach_rust -> what build_at and install_built say for the checkout's HEAD, then one line per unit it
 # restarted. After a fast-forward pull already built and installed that head, so this is a no-op;
 # it does the work for a checkout another tool or a hand pull moved, and so runs every pass, moved or
-# not. dotfiles-deploy takes a tracked link that dangles for no deploy path: it keeps a home link into
+# not, then one line per tmux pane it respawned on a new binary (restart_panes). dotfiles-deploy takes a tracked link that dangles for no deploy path: it keeps a home link into
 # one (so a failed build loses no command) but links no new one, so attach_all deploys again after a
 # rebuild, or a crate link the pull added would stay off PATH until the next pass. A failed build leaves
 # the binary on disk in place; a unit older than that binary is restarted either way, and a restarted
 # unit's crate deploy-check runs at once, so its cold pass is cold (deploy_check); the check's time is
 # added back to the deadline, so it never comes out of the build budget.
 attach_rust() {
-  local target crate bin at BUILT=''
+  local target crate bin at BUILT='' targets=()
   BUILD_DEADLINE=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}
   build_at HEAD
   install_built HEAD
   while IFS= read -r target; do
+    targets+=("$target")
     crate=${target%/target/release/*}
     bin=${target##*/}
     [ -f "$crate/Cargo.toml" ] || continue
@@ -484,6 +529,7 @@ attach_rust() {
       BUILD_DEADLINE=$((BUILD_DEADLINE + $(date +%s) - at))
     fi
   done < <(rust_targets HEAD)
+  restart_panes ${targets[@]+"${targets[@]}"}
 }
 
 # attach_runners -> one line per persistent agentctl runner it restarted. A KIND=persistent conf's

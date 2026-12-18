@@ -577,10 +577,8 @@ item_board_row() { jq -r "select((.row // \"\") != \"\") | $BOARD_ROW_JQ" <<<"$1
 # one JSON object a line, whatever harness each runs on: start_item routes it to a source with room.
 # With --points each carries its board row's points, which a trainee reads (item_points): every caller
 # that feeds a start passes it, and a count does not, so it pays no board read.
-next_items() {
-  runnable "$@" 2>/dev/null
-  return 0
-}
+# A failed read fails with runnable's error on stderr: a kick that hid it read every pass as "nothing queued to start" for hours.
+next_items() { runnable "$@"; }
 
 # lease_guard <verb> -- rc 0 on the machine that holds the fleet lease. A run pass or a kick goes through the
 # gate every singleton unit has (fleet-lease fleet-dispatch), which takes the lease when it is free;
@@ -704,11 +702,12 @@ runnable_held() { runnable_read held; }
 runnable_read() {
   local q
   local holders
-  q=$(agent-queue list --json ${2:+"$2"} --state queued 2>/dev/null) || return 1
-  holders=$(lock_holders) || return 1
-  # bounded: one line per lock an active item holds
-  jq -sc --arg want "$1" --arg live " $(live_session_ids | paste -sd' ') " \
-    --argjson held "$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {slug: .[0], key: .[1]})' <<<"$holders")" "$RUNNABLE_JQ$LOCK_JQ"'
+  q=$(agent-queue list --json ${2:+"$2"} --state queued 2>/dev/null) || { echo "runnable: agent-queue list failed" >&2; return 1; }
+  holders=$(lock_holders) || { echo "runnable: lock_holders could not read the active items" >&2; return 1; }
+  # The holders go by --rawfile: an open PR's every file is a lock (ar-10415), so one 530-file PR put the list past the
+  # kernel's 128 KB cap on one argv entry and every read failed with "Argument list too long" (2026-12-18).
+  jq -sc --arg want "$1" --arg live " $(live_session_ids | paste -sd' ') " --rawfile holders <(printf '%s' "$holders") "$RUNNABLE_JQ$LOCK_JQ"'
+    ($holders | split("\n") | map(select(length > 0) | split("\t") | {slug: .[0], key: .[1]})) as $held |
     def lock_bound: (lock_keys | length > 0) and (in_flight | not) and (.tags | words | index("red")) == null;
     def live_run: first((.sessions // "") | split(" ")[] | select(. != "") | . as $s | select($live | contains(" " + $s + " "))) // null;
     map(select(runnable))

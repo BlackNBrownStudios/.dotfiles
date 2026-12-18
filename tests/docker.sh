@@ -221,7 +221,7 @@ fi
 # is the runner pod's CPU request: the container sees the host's cores, so tests/cpus.sh needs it.
 # SHARD_DEADLINE is the epoch second a main fast shard stops its bats run (tests/Makefile test-files),
 # LINT_DEADLINE the one the lint job's shellcheck pass stops at (tests/lint.sh shellcheck_pass), LINT_PR_TITLE
-# the pull request's title rule 15 reads,
+# the pull request's title rule 16 reads,
 # FN_TRACE=1 the sweep run's function trace (tests/run-bats.sh).
 # UI_FILES is the ui files tests.yml's picks job picked, relative to tests/ (tests/Makefile test-ui-inner).
 # No path goes through: the checkout is /work in here, so a path is passed as /work/...

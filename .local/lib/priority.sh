@@ -7,10 +7,10 @@
 #
 #   prio_rank <word>           the rank of urgent|high|normal|low, rc 1 and nothing for any other word
 #   prio_sort_rank <word>      the same, but an unknown word or none ranks after the last word
-#   prio_text_rank <text>      the rank of the `#<word>` tag in a row's text; untagged is row_default's
-#   prio_text_rank_set <text>  the same, set in PRIO (no subshell, for a loop)
+#   prio_text_rank_set <text>  the rank of the `#<word>` tag in a row's text, set in PRIO (no subshell);
+#                              untagged is row_default's
 #   prio_text_word <text>      the word of the tag in the text, nothing when it has none; a row tagged twice
-#                              takes the most urgent word, as prio_text_rank does
+#                              takes the most urgent word, as prio_text_rank_set does
 #   prio_valid <word>          rc 0 for a priority word
 #
 # Variables: PRIO_WORDS (the array, in rank order), PRIO_ALT (urgent|high|normal|low, for a regex),
@@ -65,8 +65,6 @@ prio_text_rank_set() {
     case "$1" in *"#${PRIO_WORDS[i]}"*) PRIO=$i; return 0 ;; esac
   done
 }
-
-prio_text_rank() { prio_text_rank_set "$1"; echo "$PRIO"; }
 
 prio_text_word() {
   local i w

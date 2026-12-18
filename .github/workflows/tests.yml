@@ -1699,7 +1699,7 @@ jobs:
         env:
           LINT_GUARD: 900         # the job's timeout-minutes, in seconds
           LINT_STOP_MARGIN: 120   # the stop's report and the steps after it
-          # Rule 15's lines rule (tests/lint.sh) reads the PR title, from the API when the step runs and
+          # Rule 16's lines rule (tests/lint.sh) reads the PR title, from the API when the step runs and
           # not from the event, so a re-run after a retitle sees the new one. Off a PR it is empty, which
           # skips the rule; a title that cannot be read is no fix, so the strict rule applies.
           GH_TOKEN: ${{ github.token }}
@@ -1709,7 +1709,7 @@ jobs:
           LINT_PR_TITLE=
           if [[ -n $PR_API ]]; then
             LINT_PR_TITLE=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$PR_API" | jq -r '.title // ""') \
-              || { echo "lint: could not read the PR title, so rule 15 reads it as no fix"; LINT_PR_TITLE='(unreadable)'; }
+              || { echo "lint: could not read the PR title, so rule 16 reads it as no fix"; LINT_PR_TITLE='(unreadable)'; }
           fi
           export LINT_PR_TITLE
           now=$(date +%s)

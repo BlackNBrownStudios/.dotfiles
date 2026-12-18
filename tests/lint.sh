@@ -447,7 +447,39 @@ else
   skipped+=("waiting-state")
 fi
 
-# RULE 15: the Rust port adds no bridge and no store-op call, and a non-fix change grows no ported tool's bash.
+# RULE 15: a .local/lib shell function has a caller outside tests/. Shell has no dead_code warning, so each port step and
+# refactor left its helpers behind until ten were found at once (ar-10441). tests/lint-dead-fn.py holds the match (a
+# comment line or a .md file is no caller); tests/dead-fn.baseline names the ones that stay, each with why, and only
+# shrinks. The planted repo is the control: its uncalled function must fail, its called one must pass.
+if command -v python3 >/dev/null 2>&1; then
+  df_plant=$(mktemp -d)
+  mkdir -p "$df_plant/.local/lib" "$df_plant/.local/bin" "$df_plant/tests"
+  printf '%s\n' 'dead_one() { :; }' 'live_one() { :; }' >"$df_plant/.local/lib/x.sh"
+  printf '%s\n' '# dead_one is named in a comment only' 'live_one' >"$df_plant/.local/bin/y"
+  printf '%s\n' 'dead_one' >"$df_plant/tests/t.bats"
+  : >"$df_plant/none.baseline"
+  git -C "$df_plant" init -q && git -C "$df_plant" add -A
+  df_out=$(tests/lint-dead-fn.py --root "$df_plant" --baseline "$df_plant/none.baseline" 2>&1)
+  if [ "$df_out" != "dead_one: defined in .local/lib, called nowhere outside tests/: delete it, or give it a caller" ]; then
+    echo "house-rules: FAILED - the dead-function lint missed its planted dead_one or took live_one (tests/lint-dead-fn.py is broken):" >&2
+    printf '%s\n' "$df_out" | sed 's/^/  /' >&2
+    rc=1
+  elif ! df_hits=$(tests/lint-dead-fn.py); then
+    echo "house-rules: FAILED - a .local/lib function nothing calls, or a stale tests/dead-fn.baseline line:" >&2
+    printf '%s\n' "$df_hits" | sed 's/^/  /' >&2
+    echo "  Delete the function (and its test-only cases), or the baseline line. See tests/lint.sh rule 15." >&2
+    rc=1
+  else
+    echo "house-rules: every .local/lib function has a caller or a baseline line"
+  fi
+  rm -rf "$df_plant"
+  ran+=("dead-fn")
+else
+  echo "dead-fn: python3 NOT INSTALLED (skipped)"
+  skipped+=("dead-fn")
+fi
+
+# RULE 16: the Rust port adds no bridge and no store-op call, and a non-fix change grows no ported tool's bash.
 # tests/lint-port-ratchet.py holds the counts and rules, tests/port-ratchet.baseline the sites left and the
 # phase that retires each; it only shrinks. Its --self-test is the negative control. The lines rule reads the PR
 # title (LINT_PR_TITLE, which CI sets) against rule 5's base; with no title it is skipped and says so.
