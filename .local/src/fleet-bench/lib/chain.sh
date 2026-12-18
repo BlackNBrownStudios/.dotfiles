@@ -488,7 +488,7 @@ ingest_path() {
 # goes in as a file only when its command answered, so one that did not leaves its numbers null.
 pipeline_json() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads pipeline_json "$@"; return; }
-  local t=$1 d lim='{}' prof='' lw holder ingest args=()
+  local t=$1 d prof='' lw holder ingest args=()
   d=$(mktemp -d "$BENCH_READ_CACHE/pipeline.XXXXXX") || return 1
   # the stopped object is read whatever the command's status
   { $BENCH_STOPPED_CMD 2>/dev/null || :; } > "$d/stopped"; args+=(--stopped "$d/stopped")
@@ -503,8 +503,7 @@ pipeline_json() {
   [ -n "$(find "$BENCH_HEADROOM" -mmin -45 2>/dev/null)" ] && args+=(--headroom "$BENCH_HEADROOM")
   lw=$($BENCH_SETTINGS_CMD get dispatch.LOW_WATER 2>/dev/null | grep -m1 -xE '0|[1-9][0-9]*') && args+=(--low-water "$lw")
   holder=$("${FLEET_LEASE:-fleet-lease}" holder 2>/dev/null) || holder=''
-  [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
-  printf '%s\n' "$lim" > "$d/limits"
+  kpi_limits > "$d/limits"
   bench_profile && prof=$BENCH_PROFILE
   bench_store pipeline-json --now "$t" --registry "$(stage_file)" --limits "$d/limits" --profile "$prof" \
     --conf-dir "$LEDGER_CONF_DIR" --intake-dir "$BENCH_INTAKE_DIR" --intake-tail "$BENCH_INTAKE_TAIL" --holder "$holder" "${args[@]}"
@@ -538,7 +537,7 @@ pipeline_check() {
            | if length == 0 then "" else "\(length) queued with a pending gate, which belongs on its board row: \(.[:5] | join(", "))" end' <<<"$out") ;;
     owner) out=$(items_owned 2>/dev/null) && out=$(jq -sr "$JQ_LIB"'[.[] | ownerless | "\(.slug) (\(.state))"]
            | if length == 0 then "" else "\(length) running, review or waiting with no session: \(.[:5] | join(", "))" end' <<<"$out") ;;
-    chain-lag) local lim='{}'; [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
+    chain-lag) local lim; lim=$(kpi_limits)
       # bounded: one threshold per KPI
       out=$($BENCH_QUEUE_STATS_CMD --since "$(date -d "@$(($(now) - 86400))" +%F)" --fix-since "$FIX_SINCE" 2>/dev/null | jq -er --argjson lim "$lim" '
         select(.chain.h24 | objects) | (($lim.chain_handoff_p90_max | numbers) // 60) as $b

@@ -15,7 +15,7 @@ setup() {
   export CLAUDE_ACCT_TOKEN_DIR="$SANDBOX/tokens"
   # rbw is locked here, so claude-acct reads the copy `token push` leaves in the token dir.
   printf '#!/bin/sh\nexit 1\n' >"$SANDBOX/bin/rbw" && chmod +x "$SANDBOX/bin/rbw"
-  export DOTFILES="$HOME/.dotfiles" DOTFILES_PRIVATE="$HOME/.dotfiles-private" DOTFILES_AUTOPULL_LOCK_SECS=0
+  export DOTFILES="$HOME/.dotfiles" DOTFILES_PRIVATE="$HOME/.dotfiles-private" DOTFILES_AUTOPULL_LOCK_SECS=0 DOTFILES_AUTOPULL_BUILD_SECS=0
   export STORE_SYNC_CONF="$SANDBOX/store.env" FLEET_KUBECONFIG_SCOPED="$SANDBOX/scoped-kubeconfig"
   # No roster unless a test writes one, so this node reads as the workstation, never a fleet worker.
   export FLEET_INVENTORY="$SANDBOX/inventory.yml" FLEET_HOST=node1

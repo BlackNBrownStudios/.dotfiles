@@ -1411,7 +1411,7 @@ pub fn rundowns(dir: &Path, limit: usize) -> Vec<Rundown> {
 #[derive(Serialize, Debug, PartialEq)]
 pub struct DueLine {
     pub key: String,
-    /// The role skill the line routes to (`fleet-shepherd line_role`); empty on a row an older
+    /// The role skill the line routes to (the fleet crate's `shepherd::routes::Table::role`); empty on a row an older
     /// check wrote, until the next check rewrites it.
     pub role: String,
     /// When a check first printed this line; 0 when the row does not say.

@@ -1,10 +1,7 @@
-//! `fleet-shepherd store <op> ...`: the core the bash entry and its unported libs call (the entry's
-//! `shep_store`) until the check and the pass are ported. Not a user verb. Every op takes the
-//! entry's settings and places as flags (what the bash holds in shell variables, none exported),
-//! and refuses any other flag:
-//! `--ledger --state --bin --lease-min --idle-close-min --takeover-min --takeover-tries --budget-s
-//! --budget-m --budget-l --budget-usd --budget-extend --quarantine --shared-project --server
-//! --session --window`.
+//! `fleet-shepherd store <op> ...`: the core the bash entry and its unported lib (pass.sh) call
+//! (the entry's `shep_store`) until the pass is ported. Not a user verb. Every op takes the entry's
+//! settings and places as flags (what the bash holds in shell variables, none exported), and
+//! refuses any other flag than those `SHARED` lists.
 //! - `log [--rundown T | --heading] -- TEXT | -`, `lease`, `write-lease HOLDER SID`,
 //!   `tag-pane EXPIRES [PANE]`, `holds`: the lease and the shepherd log.
 //! - `urgent-re`: the default FLEET_SHEPHERD_URGENT_RE (stats.rs, its one home).
@@ -14,17 +11,24 @@
 //!   `settle`: the acting samples a check runs.
 //! - `say -- REF [--fact F] TEXT`: a pass's nudge.
 //! - `pane-capture --target T --pane P`: the pane's screen, read on its machine.
+//! - `check`, `check-routed`: the check a pass starts with (check.rs); `skip -- LINE WHY`.
+//! - `route -- LINE`, `require-table`, `pass-roles -- DUE`: the routing table (routes.rs).
+//! - `due-keys` (stdin lines), `no-pass-why -- DUE`, `hand-keys -- KEYS`: the receipts' keys,
+//!   debounce and handing the pass reads (receipts.rs).
 //!
 //! Exit codes are the bash functions' own; EX_USAGE is a call the op does not know.
 
-use super::{budget, close, due, ghost, infra, ledger, say, shared, stats, sys, takeover, Ctx};
+use super::{
+    budget, check, close, due, ghost, infra, ledger, receipts, routes, say, shared, stats, sys,
+    takeover, Ctx,
+};
 use crate::call::Call;
 use std::io::Write;
 use std::path::PathBuf;
 
 pub use crate::call::EX_USAGE;
 
-const SHARED: [&str; 24] = [
+const SHARED: [&str; 29] = [
     "--ledger",
     "--state",
     "--bin",
@@ -49,6 +53,11 @@ const SHARED: [&str; 24] = [
     "--critical-min",
     "--ghost-age-h",
     "--parked-dir",
+    "--unhandled-min",
+    "--debounce-min",
+    "--tick-slack-min",
+    "--skip-max-min",
+    "--functions",
 ];
 
 fn whole(c: &Call, name: &str, default: i64) -> Result<i64, String> {
@@ -96,6 +105,11 @@ fn ctx(c: &Call) -> Result<Ctx, String> {
         critical_min: whole(c, "--critical-min", 60)?,
         ghost_age_h: whole(c, "--ghost-age-h", 24)?,
         parked_dir: path(c, "--parked-dir"),
+        unhandled_min: whole(c, "--unhandled-min", 60)?,
+        debounce_min: whole(c, "--debounce-min", 15)?,
+        tick_slack_min: whole(c, "--tick-slack-min", 1)?,
+        skip_max_min: whole(c, "--skip-max-min", 240)?,
+        functions: path(c, "--functions"),
         hosts: Default::default(),
     })
 }
@@ -169,7 +183,33 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             let pane = need(c, "--pane")?;
             pane_capture(&ctx, target, pane)
         }
+        "check" | "check-routed" | "skip" | "route" | "require-table" | "pass-roles"
+        | "due-keys" | "no-pass-why" | "hand-keys" => gate_op(c, &ctx)?,
         _ => check_op(c, &ctx)?,
+    })
+}
+
+/// The check a pass starts with and what the pass reads of it: the check, routed or not, a skip,
+/// the routing table, the keys, the debounce and the handing.
+fn gate_op(c: &Call, ctx: &Ctx) -> Result<i32, String> {
+    let word = || exactly(c, 1, 1).map(|()| c.words[0].as_str());
+    let ledger = || need(c, "--ledger");
+    let state = || ledger().and(exactly(c, 0, 0)).and(need(c, "--state"));
+    Ok(match c.op.as_str() {
+        "route" => routes::route_op(ctx, word()?),
+        "pass-roles" => routes::pass_roles_op(ctx, word()?),
+        "due-keys" => exactly(c, 0, 0).map(|()| receipts::due_keys_op())?,
+        "require-table" => exactly(c, 0, 0).map(|()| routes::require(ctx).err().unwrap_or(0))?,
+        "skip" => ledger().map(|_| check::skip_op(ctx, &c.words))?,
+        "no-pass-why" => ledger()
+            .and(word())
+            .map(|w| check::no_pass_why_op(ctx, w))?,
+        "hand-keys" => ledger().and(word()).map(|w| {
+            receipts::hand_keys(ctx, w);
+            0
+        })?,
+        "check" => state().map(|_| check::check_op(ctx))?,
+        _ => state().map(|_| check::check_routed_op(ctx))?,
     })
 }
 
@@ -307,6 +347,11 @@ pub(crate) mod tests {
             critical_min: 60,
             ghost_age_h: 24,
             parked_dir: dir.join("parked"),
+            unhandled_min: 60,
+            debounce_min: 15,
+            tick_slack_min: 1,
+            skip_max_min: 240,
+            functions: dir.join("functions.tsv"),
             hosts: Default::default(),
         }
     }

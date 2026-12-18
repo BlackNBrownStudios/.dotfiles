@@ -57,9 +57,9 @@ add() { FINDINGS+=("$1|$2|$3|$4"); }
 # reports "merged and fetched but not checked out". A stale remote ref makes it
 # quieter, never noisier.
 #
-# A commit that reached origin/main within `dotfiles-autopull --lock-secs` of now is not counted:
-# that is how long a landing's `dotfiles-autopull --now` waits for the pass before it, so until
-# then the checkout moving is a pull in flight, not drift. Any session's fetch moves the shared
+# A commit that reached origin/main within `dotfiles-autopull --flight-secs` of now is not counted:
+# that is how long a landing's `dotfiles-autopull --now` waits for the pass before it plus its own
+# builds before the fast-forward, so until then the checkout moving is a pull in flight, not drift. Any session's fetch moves the shared
 # origin/main ref the moment a PR merges, and a probe landing in that window tripped the watch
 # (2026-11-20: a 29s-old merge, checked out 91s later). The arrival time is origin/main's own
 # reflog, not the committer date: under main's merge queue the squash is dated when the queue
@@ -69,7 +69,7 @@ add() { FINDINGS+=("$1|$2|$3|$4"); }
 # grace, so BEHIND stays as strict as it was.
 behind_grace() {
   local secs
-  secs="$("$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/dotfiles-autopull" --lock-secs 2>/dev/null)"
+  secs="$("$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/dotfiles-autopull" --flight-secs 2>/dev/null)"
   [[ "$secs" =~ ^[0-9]+$ ]] && echo "$secs" || echo 0
 }
 GRACE="$(behind_grace)"

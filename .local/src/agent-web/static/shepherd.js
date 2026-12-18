@@ -37,8 +37,8 @@ function rundownCard(r) {
 const shepAge = (t) => (t ? dur((Date.now() / 1e3 - t) / 60) : "-");
 
 // Skip asks why; the shepherd keeps the line out of its passes while it stays due. Its bar is keyed
-// by the line's key (fleet-shepherd due_key), since the line's minutes move with every check, plus
-// its place among the lines sharing that key (due_key folds the minutes, so two lines can share it).
+// by the line's key (the fleet crate's shepherd/receipts.rs Keyer), since the line's minutes move with every check, plus
+// its place among the lines sharing that key (the key folds the minutes, so two lines can share it).
 function dueRow(d, i = 0, all = []) {
   const n = all.slice(0, i).filter((x) => x.key === d.key).length, key = `due:${d.key}${n ? `#${n + 1}` : ""}`;
   const flag = d.unhandled ? `<span class="pill ask">unhandled</span>` : "";

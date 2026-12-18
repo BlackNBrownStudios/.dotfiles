@@ -112,8 +112,6 @@ SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/pass.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/check.sh"
 # <<< tool libs
 
 set -uo pipefail
@@ -133,11 +131,7 @@ NAME="${AGENTCTL_NAME:-shepherd}"
 # shellcheck source=../lib/shepherd-stores.sh
 . "$SHEPHERD_BIN/../lib/shepherd-stores.sh" || exit 2   # LEDGER, TAKEOVERS, and PARKED_DIR: claude-acct park's files (check, pass)
 LEASE="$LEDGER/.lease"
-DUE_LAST="$LEDGER/.due"      # <key>\t<role>\t<first seen epoch>\t<line>: what the last check found due
-HANDED="$LEDGER/.handed"     # <key>\t<epoch>: due lines handed to a pass and when, so only those can come back unhandled
-SKIPPED="$LEDGER/.skipped"   # <key>\t<why>\t<epoch>: due lines a pass chose to leave, and why
-PAGED="$LEDGER/.paged"       # <key>: unhandled lines already paged, kept while they stay due
-UNHANDLED="$LEDGER/.unhandled"  # <key>\t<checks>: each owed line and how many checks in a row (that would start a pass) found it unhandled
+# .due, .handed, .skipped, .paged and .unhandled are the receipts' (receipts.rs in the store says what each holds).
 PASS="$LEDGER/.pass"          # <id>\t<start epoch>\t<due count>\t<pane>: the pass running now
 NOROOM="$LEDGER/.noroom"      # present while no account has room, so that is paged once
 PASSES="$LEDGER/passes.tsv"   # <start>\t<id>\t<verdict>\t<detail>\t<lane_cols>: every pass, once scored; fleet-bench canary shepherd reads the lane columns by position
@@ -262,6 +256,8 @@ shep_store() {
     --needs-nudge-min "$FLEET_SHEPHERD_NEEDS_NUDGE_MIN" --nudge-gap-min "$FLEET_SHEPHERD_NUDGE_GAP_MIN" \
     --limit-idle "$FLEET_SHEPHERD_LIMIT_IDLE" --landing-wait-min "$FLEET_SHEPHERD_LANDING_WAIT_MIN" \
     --critical-min "$FLEET_SHEPHERD_CRITICAL_MIN" --ghost-age-h "$FLEET_SHEPHERD_GHOST_AGE_H" --parked-dir "$PARKED_DIR" \
+    --unhandled-min "$FLEET_SHEPHERD_UNHANDLED_MIN" --debounce-min "$FLEET_SHEPHERD_DEBOUNCE_MIN" \
+    --tick-slack-min "$FLEET_SHEPHERD_TICK_SLACK_MIN" --skip-max-min "$FLEET_SHEPHERD_SKIP_MAX_MIN" --functions "$FUNCTIONS" \
     --server "$SERVER" --session "$SESSION" --window "$WINDOW" "$@"
 }
 cmd_holds() { shep_store holds; }
@@ -285,6 +281,16 @@ cmd_due() { shep_store due; }
 cmd_infra() { shep_store infra; }
 cmd_ghost_runs() { shep_store ghost-runs; }
 cmd_sweep_cancel() { shep_store sweep-cancel -- "$@"; }
+# The check, skip, the routing table and the receipts' keys, debounce and handing: check.rs, routes.rs and
+# receipts.rs. require_table exits the entry, so a verb that routes stops on a broken table.
+cmd_check() { shep_store check; }
+cmd_check_routed() { shep_store check-routed; }
+cmd_skip() { shep_store skip -- "$@"; }
+line_route() { shep_store route -- "$1"; }
+require_table() { shep_store require-table || exit; }
+due_keys() { shep_store due-keys; }
+no_pass_why() { shep_store no-pass-why -- "$1"; }
+hand_keys() { shep_store hand-keys -- "$1"; }
 
 scratch_open fleet-shepherd || exit 1
 case "${1:-}" in
