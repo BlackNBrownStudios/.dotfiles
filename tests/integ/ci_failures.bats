@@ -82,6 +82,33 @@ sig() { field "[s for s in d['signatures'] if '$1' in s['signature']][0]['$2']";
   assert_equal "$(sig 'operation was canceled' bucket)" "infra"
 }
 
+# kubelet_job <ann.json> [log.txt]: run 106's red job (1061) now says what that file says. The fixture is job
+# 153041639363 verbatim but for its node IP, redacted to 192.0.2.8 for the leak scan.
+kubelet_job() {
+  cp "$1" "$CACHE/ann-1061.json"
+  [ -z "${2:-}" ] || cp "$2" "$CACHE/log-1061.txt"
+}
+
+@test "a job whose container hook exec to the kubelet failed is infra with its own reason: the annotations of dotfiles job 153041639363 (ar-10238)" {
+  kubelet_job "$REPO_ROOT/tests/fixtures/ci-failures-kubelet-exec/ann.json"
+  assert_equal "$(sig 'Unit tests' bucket)" "infra"
+  assert_equal "$(sig 'Unit tests' why)" "kubelet exec failed (container hook)"
+}
+
+@test "with only the generic exit-code annotation, the same job's log buckets it infra with the kubelet reason (ar-10238)" {
+  echo '[{"annotation_level": "failure", "message": "Process completed with exit code 1."}]' > "$SANDBOX/generic.json"
+  kubelet_job "$SANDBOX/generic.json" "$REPO_ROOT/tests/fixtures/ci-failures-kubelet-exec/log.txt"
+  assert_equal "$(sig 'Unit tests' bucket)" "infra"
+  assert_equal "$(sig 'Unit tests' why)" "kubelet exec failed (container hook)"
+}
+
+@test "negative control: a job whose only line is a bare EOF is not infra (ar-10238)" {
+  echo '[{"annotation_level": "failure", "message": "EOF"}]' > "$SANDBOX/eof.json"
+  kubelet_job "$SANDBOX/eof.json"
+  refute [ "$(sig 'Unit tests' bucket)" = "infra" ]
+  assert_equal "$(sig 'Unit tests' why)" ""
+}
+
 @test "a docs check red then green on the same commit is flagged green@sha, with paths and numbers normalized (104, 105)" {
   assert_equal "$(sig 'words N > N' bucket)" "check"
   assert_equal "$(sig 'words N > N' green_sha)" "True"
