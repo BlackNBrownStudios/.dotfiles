@@ -77,8 +77,8 @@ pub const COSTS_REFRESH: Duration = Duration::from_secs(300);
 /// The Trader card's Prometheus read: the paper league marks every few minutes and the broker read
 /// runs hourly, so the tick re-reads it this often while a card page is shown, as agent-web keeps it.
 pub const TRADER_REFRESH: Duration = Duration::from_secs(300);
-/// Shepherd's pass card runs `fleet-shepherd stats` (most of a second) at most this often; its
-/// ledger, a file, is read on every refresh. agent-web keeps the same stats as long (`STATS_SECS`).
+/// Shepherd's pass card reads the shepherd's stats (its ledger plus tmux and the registry about a
+/// running pass) at most this often; the ledger's due list, a file, is read on every refresh. agent-web keeps the same stats as long (`STATS_SECS`).
 pub const SHEPHERD_STATS_REFRESH: Duration = Duration::from_secs(30);
 /// A Coverage read probes every product's URLs and VictoriaMetrics, and a department's row moves
 /// in days, so showing it again re-reads it only this often; `r` still reads it at once.
@@ -703,7 +703,7 @@ pub struct App {
     pub sessions_inner: &'static str,
     /// Shepherd's read of `fleet-shepherd`'s ledger; None until the first.
     pub shepherd: Option<boards::Due>,
-    /// The pass card beside it: `fleet-shepherd stats` worded by `hub_core::shepherd::Card`, or why
+    /// The pass card beside it: the shepherd's stats worded by `hub_core::shepherd::Card`, or why
     /// there is none, and the read of both (`shepherd.rs`). No data until the first read.
     pub shepherd_pass: Polled<PassCard>,
     /// The runner whose page is open (Enter on a Runners row, or `hub tab 'fleet <runner>'`);
@@ -758,6 +758,8 @@ pub struct App {
     pub runner: Arc<dyn Runner + Send + Sync>,
     /// Reads the sessions an action may target; tests swap in a fixture.
     pub gather: fn(&dyn Runner) -> Snapshot,
+    /// Reads the shepherd's stats from its ledger, in process; tests swap in a fixture.
+    pub stats: fn(&Path) -> Result<serde_json::Value, String>,
     /// The day Log shows; None follows the newest record.
     pub day: Option<String>,
     /// Log's day list (`h`) is open in place of the day.
@@ -967,6 +969,7 @@ impl App {
             controls: Controls::default(),
             runner: Arc::new(actions::System),
             gather: actions::gather,
+            stats: hub_core::shepherd::read,
             day: None,
             log_days: false,
             hist_sel: 0,

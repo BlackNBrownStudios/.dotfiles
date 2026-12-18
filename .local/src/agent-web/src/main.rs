@@ -149,7 +149,7 @@ struct AppState {
     queue: queue::Cache,
     /// judge-eval's answer, which Runners, Log Judges and a judge's runner page read (`fleet.rs`).
     fleet: fleet::Cache,
-    /// `fleet-shepherd stats`, which Log's Rundowns and Sessions' Shepherd read (`shepherd.rs`).
+    /// The shepherd's stats, which Log's Rundowns and Sessions' Shepherd read (`shepherd.rs`).
     shepherd: shepherd::Cache,
     /// The one read of the sessions, which `/api/agents` (the sidebar every page draws first) and the Sessions table share.
     live: cache::EventCache<Live, AGENTS_SECS>,

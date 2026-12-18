@@ -7,7 +7,9 @@
 //! --session --window`.
 //! - `log [--rundown T | --heading] -- TEXT | -`, `lease`, `write-lease HOLDER SID`,
 //!   `tag-pane EXPIRES [PANE]`, `holds`: the lease and the shepherd log.
-//! - `budget -- TEXT`: the size and dollars an item's text is held to.
+//! - `urgent-re`: the default FLEET_SHEPHERD_URGENT_RE (stats.rs, its one home).
+//! - `pass-status ID`, `pass-place ID [PANE]`: a pass session's claude status and its pane's tmux
+//!   row on `--server` (stats.rs's `Reader`, their one home); `pass-place` exits 1 with no pane.
 //! - `budget-sample`, `pr-park-sample`, `takeover-sample`, `close-sample`, `shared-sample`,
 //!   `settle`: the acting samples a check runs.
 //! - `say -- REF [--fact F] TEXT`: a pass's nudge.
@@ -15,7 +17,7 @@
 //!
 //! Exit codes are the bash functions' own; EX_USAGE is a call the op does not know.
 
-use super::{budget, close, ledger, say, shared, sys, takeover, Ctx};
+use super::{budget, close, ledger, say, shared, stats, sys, takeover, Ctx};
 use crate::call::Call;
 use std::io::Write;
 use std::path::PathBuf;
@@ -141,7 +143,28 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             ledger_set()?;
             ledger::holds(&ctx)
         }
-        "budget" => budget::budget_op(&ctx, words),
+        "urgent-re" => {
+            none(c)?;
+            println!("{}", stats::URGENT_RE);
+            0
+        }
+        "pass-status" => {
+            exactly(c, 1, 1)?;
+            println!("{}", pass_reader(&ctx)?.status(&words[0]));
+            0
+        }
+        "pass-place" => {
+            exactly(c, 1, 2)?;
+            let server = need(c, "--server")?;
+            let pane = words.get(1).map_or("", String::as_str);
+            match pass_reader(&ctx)?.place_row(server, &words[0], pane) {
+                Some(row) => {
+                    println!("{}", row.join("\t"));
+                    0
+                }
+                None => 1,
+            }
+        }
         "say" => {
             ledger_set()?;
             state_set()?;
@@ -161,6 +184,11 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             sample(&ctx)
         }
     })
+}
+
+/// The reader of a running pass: the shared libs beside this binary.
+fn pass_reader(ctx: &Ctx) -> Result<stats::Reader, String> {
+    Ok(stats::Reader::new(crate::ask::sys::local()?, ctx.ledger.clone()))
 }
 
 /// The ops that read the state document and act on its rows, each taking no word.

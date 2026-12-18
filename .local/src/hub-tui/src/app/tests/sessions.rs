@@ -1260,18 +1260,17 @@ fn p_on_a_row_toggles_its_focus_through_the_cli_and_an_empty_view_writes_nothing
 
 #[test]
 fn the_shepherd_stats_run_at_most_once_per_refresh_while_its_ledger_reads_each_time() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    fn counted(_: &Path) -> Result<serde_json::Value, String> {
+        READS.fetch_add(1, Ordering::SeqCst);
+        Ok(serde_json::json!({}))
+    }
     let (tx, rx) = std::sync::mpsc::channel();
     let mut a = with_tx(Tab::Sessions, tx);
-    let fake = Arc::new(Fake::default());
-    a.runner = fake.clone();
+    a.stats = counted;
     a.sessions_inner = "shepherd";
-    let stats = |f: &Fake| {
-        f.0.lock()
-            .unwrap()
-            .iter()
-            .filter(|c| *c == "fleet-shepherd stats")
-            .count()
-    };
+    let stats = || READS.load(Ordering::SeqCst);
     // The worker sends Shepherd when the read ends: wait for that message, not a timer.
     let refresh = |a: &mut App| {
         a.handle(Msg::ShepherdFiles);
@@ -1283,7 +1282,7 @@ fn the_shepherd_stats_run_at_most_once_per_refresh_while_its_ledger_reads_each_t
     refresh(&mut a);
     refresh(&mut a);
     assert_eq!(
-        stats(&fake),
+        stats(),
         1,
         "two refreshes inside the window run the stats once"
     );
@@ -1297,12 +1296,12 @@ fn the_shepherd_stats_run_at_most_once_per_refresh_while_its_ledger_reads_each_t
         .at
         .and_then(|t| t.checked_sub(SHEPHERD_STATS_REFRESH));
     refresh(&mut a);
-    assert_eq!(stats(&fake), 2);
+    assert_eq!(stats(), 2);
     // `r` runs them now, inside the window.
     a.reread_sessions_shown();
     let Ok(Msg::Shepherd(d)) = rx.recv() else {
         panic!("r reads the shepherd");
     };
     a.handle(Msg::Shepherd(d));
-    assert_eq!(stats(&fake), 3);
+    assert_eq!(stats(), 3);
 }

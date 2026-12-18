@@ -17,7 +17,7 @@ impl Runner for Fake {
         // Every other reader takes empty output as nothing found; JSON has no empty document.
         let object = argv
             .first()
-            .is_some_and(|c| c == "release-state" || c == "fleet-shepherd");
+            .is_some_and(|c| c == "release-state");
         Ok(if object { "{}" } else { "" }.to_string())
     }
 }
@@ -27,6 +27,11 @@ fn no_sessions(_: &dyn Runner) -> Snapshot {
         agents: vec![],
         accounts: vec![],
     }
+}
+
+/// Stats with nothing in them, so no test reads the real shepherd ledger.
+fn no_stats(_: &Path) -> Result<serde_json::Value, String> {
+    Ok(serde_json::json!({}))
 }
 
 fn fixture_sessions(_: &dyn Runner) -> Snapshot {
@@ -94,6 +99,7 @@ fn with_tx(tab: Tab, tx: Sender<Msg>) -> App {
     a.p = Palette { no_color: true };
     a.runner = Arc::new(Fake::default());
     a.gather = no_sessions;
+    a.stats = no_stats;
     // No test reaches Prometheus: a read in flight is never started again.
     a.pipeline_read.busy = true;
     a.night_read.busy = true;

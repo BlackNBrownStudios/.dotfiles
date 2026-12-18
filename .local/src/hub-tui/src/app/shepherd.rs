@@ -1,12 +1,14 @@
 //! Sessions' Shepherd inner tab: `fleet-shepherd`'s ledger, a file read on every refresh while it
-//! shows, and its pass card, `fleet-shepherd stats` (most of a second), run at most every
+//! shows, and its pass card, the shepherd's stats (`App::stats`, in process), read at most every
 //! `SHEPHERD_STATS_REFRESH` from the end of the last run, a failed one too, as agent-web keeps it.
 use super::*;
 
+type Stats = fn(&Path) -> Result<serde_json::Value, String>;
+
 /// The ledger, and the pass card when `stats` is given (None keeps the last card). Blocking, so a
 /// caller on the draw thread (`--once` aside) reads it in a thread.
-fn shepherd_read(dir: &Path, stats: Option<&dyn Runner>) -> ShepherdRead {
-    let pass = stats.map(|r| hub_core::shepherd::read(r).map(|v| hub_core::shepherd::Card::of(&v)));
+fn shepherd_read(dir: &Path, stats: Option<Stats>) -> ShepherdRead {
+    let pass = stats.map(|read| read(dir).map(|v| hub_core::shepherd::Card::of(&v)));
     (boards::due(dir), pass)
 }
 
@@ -15,10 +17,10 @@ impl App {
     pub fn read_shepherd(&mut self) {
         let stats = self.shepherd_pass.due(SHEPHERD_STATS_REFRESH);
         if self.shepherd_pass.read.want() {
-            let (tx, runner) = (self.tx.clone(), self.runner.clone());
+            let (tx, read) = (self.tx.clone(), self.stats);
             let dir = self.files.shepherd.clone();
             std::thread::spawn(move || {
-                let stats = stats.then_some(runner.as_ref() as &dyn Runner);
+                let stats = stats.then_some(read);
                 let _ = tx.send(Msg::Shepherd(Box::new(shepherd_read(&dir, stats))));
             });
         }
@@ -36,7 +38,7 @@ impl App {
 
     /// `--once`: both read now.
     pub(super) fn shepherd_once(&mut self) {
-        let read = shepherd_read(&self.files.shepherd, Some(self.runner.as_ref()));
+        let read = shepherd_read(&self.files.shepherd, Some(self.stats));
         self.took_shepherd(read);
     }
 
