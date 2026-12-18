@@ -115,8 +115,7 @@ impl Draft<'_> {
     /// Whether the row is a twin of an open one, refused (exit 3). A caused row twins the open row
     /// with its cause first, whatever either title says, and never a title twin keyed by another
     /// cause ([`other_causes_out`]). A human's want that joins an
-    /// open row must still mark it, and the chain event log must say whose words it is: dropped here
-    /// the row counted against the project share (ar-6060).
+    /// open row must still mark it, and the chain event log must say whose words it is.
     fn joins_twin(&self, p: &Profile, writer: &Writer) -> bool {
         let content = match &writer.cause {
             Some(c) => {

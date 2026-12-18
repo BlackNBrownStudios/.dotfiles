@@ -723,9 +723,6 @@ struct Feed {
 struct FeedSprint {
     #[serde(flatten)]
     wire: board_feed::SprintLine,
-    /// The sessions dispatch may run its rows in at once (`--slots`, [`crate::window::set_slots`]);
-    /// `None` when it was locked without them.
-    slots: Option<u32>,
     /// The rows the window holds, as they stand.
     tasks: Vec<crate::window::Task>,
     /// The ids of the open version's unstarted agent-lane rows the window does not hold
@@ -902,7 +899,6 @@ fn feed_sprint(
                 .sum(),
             rate_per_hour: crate::window::rate_per_hour(std::path::Path::new(&fp.wire.dir)),
         },
-        slots: frame.slots,
         tasks: w.tasks.clone(),
         uncommitted: w.uncommitted.clone(),
         closed_uncommitted: w.closed_uncommitted,
