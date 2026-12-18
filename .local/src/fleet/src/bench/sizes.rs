@@ -46,7 +46,7 @@ pub fn projects(items: &[Value]) -> BTreeSet<String> {
 /// A project's roadmap (`notes projects --roadmap <project> --json`) as the rows it holds, each by
 /// `<project>:<id>`; the rows of its epics' `rows`, up to the first value that is not one jq reads.
 pub fn roadmap(project: &str, out: &str, into: &mut HashMap<String, Value>) {
-    for v in json::stream(out).map_while(Result::ok).map(|(v, _)| v) {
+    for v in json::values(out) {
         let Value::Arr(epics) = v else { continue };
         for e in &epics {
             let rows: Vec<&Value> = match e {

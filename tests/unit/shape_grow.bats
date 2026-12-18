@@ -483,7 +483,8 @@ EOF
   assert_line 'src/shepherd/sys.rs:2 copy function leave_mode, also src/acct/park/sys.rs:2'
   assert_line 'src/shepherd/sys.rs:7 copy function values, also src/acct/park/sys.rs:7'
   assert_line 'src/shepherd/sys.rs:14 copy function append, also src/acct/park/sys.rs:14'
-  : >"$R/src/shepherd/sys.rs"; c=$(commit)
+  # the fix: a re-export, and a namesake that does another job
+  printf 'pub use crate::acct::park::sys::leave_mode;\npub fn values(n: u32) -> u32 {\n    let x = n + 1;\n    x * 2\n}\n' >"$R/src/shepherd/sys.rs"; c=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$c"
   assert_success
 }
