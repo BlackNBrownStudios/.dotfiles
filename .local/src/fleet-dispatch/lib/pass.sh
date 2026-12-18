@@ -94,8 +94,10 @@ pass_record() {
 # room_record <active items json> <room> [<room before the launches>] -- one line in room.jsonl beside passes.jsonl a real room read (pass_room):
 # {ts, runnable, room, live, target, wake}. runnable counts the queued items nothing holds (RUNNABLE_JQ), room the
 # starts that fit a runnable item (room_fits: free units and workers, up to the target) and that the read's own picks
-# did not hold (room_flush), or null when <room> is 0 only because the launches of the round a kick serves beside took a room that fit items (pass_room), live and target are the pace's (TOTAL_LIVE, TARGET), wake the epoch of the wake a kick
-# round serves (KICK_WAKE), else null. fleet-bench close_to_start_p90_s reads it: was a start owed after a close
+# did not hold (room_flush), live and target are the pace's (TOTAL_LIVE, TARGET), wake the epoch of the wake a kick
+# round serves (KICK_WAKE), else null. Room is null when it is 0 only because the launches of the round a kick serves
+# beside took a room that fit items (the third argument, set only with launches): such a read is no read of the room,
+# and its launching items still count as runnable. fleet-bench close_to_start_p90_s reads it: was a start owed after a close
 # (ar-8065). The line is built at the read, its ts the read's, and written once the read's picks are known
 # (room_line, room_flush). A dry run or an unread queue writes nothing. Sets the caller's locals room_line and
 # room_picks (main declares them per verb).
@@ -277,7 +279,7 @@ pass_reset() {
 # own, 6 or 7 queue reads of about 0.85 s and an ssh per worker session per count, 10 to 19 s of every kick round
 # (ar-7539). Both are its locals, so no start reads them; a failed queue read leaves each count to read its own.
 pass_room() {
-  local ACTIVE_SNAP runs key rc remote; local -A SESSION_SNAP=()
+  local ACTIVE_SNAP runs key rc remote took; local -A SESSION_SNAP=()
   if ACTIVE_SNAP=$(active_items); then
     while read -r key rc; do SESSION_SNAP[$key]=$rc; done < <(room_sessions "$ACTIVE_SNAP")
   else unset ACTIVE_SNAP; fi
@@ -296,9 +298,9 @@ pass_room() {
   # them, so it comes off the room whole (fresh_starts leaves a started one out of the live count). A read whose room
   # they took whole is no read of the room: room_record writes it room null, so close_to_start_p90_s skips it where a
   # room 0 would end the closes the earlier read owed, their starts still to land (ar-9918: 63 of 270 closes).
-  local took=$room; room=$(( room - ${LAUNCHING_N:-0} )); [ "$room" -ge 0 ] || room=0   # mechanism: no serve is none launching
+  took=$room; room=$(( room - ${LAUNCHING_N:-0} )); [ "$room" -ge 0 ] || room=0   # mechanism: no serve is none launching
   [ "$DRY" = 1 ] || [ -z "${ACTIVE_SNAP:-}" ] || [ -z "${TOTAL_LIVE:-}" ] || [ -z "${TARGET:-}" ] ||
-    room_record "$ACTIVE_SNAP" "$(room_fits "$ACTIVE_SNAP" "$room")" "$took"
+    room_record "$ACTIVE_SNAP" "$(room_fits "$ACTIVE_SNAP" "$room")" "$(( ${LAUNCHING_N:-0} > 0 ? took : 0 ))"
   return 0
 }
 
