@@ -174,7 +174,7 @@ kpi_json() {
   local cm=${3:-}
   [ -n "$cm" ] || cm=$(kpi_live "$1")
   kpi_store kpi-json --at "$1" \
-    --counts <(kv_json <<<"$2") --limits <(kpi_limits) --live <(printf '%s\n' "$cm") --counted-keys "$KPI_NOW" \
+    --counts <(bench_store kv-json <<<"$2") --limits <(kpi_limits) --live <(printf '%s\n' "$cm") --counted-keys "$KPI_NOW" \
     --live-keys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_STARTUP $KPI_SANDBOX $KPI_POOL $KPI_CLOSE $KPI_CHURN" --owner-keys "$KPI_OWNERS"
 }
 
@@ -635,14 +635,6 @@ cmd_sizes() {
   return "$rc"
 }
 
-# kpi_past <json>: one line per KPI in it past its threshold, and exit 1 when any is: what each
-# --check prints.
-kpi_past() {
-  jq -re 'to_entries | map(select(.value.status == "past")
-    | "\(.key) \(.value["7d"]) (\(.value.bound) \(.value.threshold))") | if length == 0 then empty else .[] end' <<<"$1" && return 1
-  return 0
-}
-
 cmd_kpi() {
   local json=0 vitals=0 at='' trend='' check='' re='' t
   local KPI_CHECK_CHAIN   # unset: kpi_now counts the chain now (ledger_counts)
@@ -686,7 +678,7 @@ cmd_kpi() {
     [ "$t" != "{}" ] || { say "kpi: no KPI matches $re"; return 2; }
     # close_to_start_p90_s off the lease holder is UNKNOWN too: its room log is the holder's (close_unreadable);
     # a breach of another KPI it matched still reads 1, and names the unknown one as well.
-    kpi_past "$t" || { close_unreadable "$t"; return 1; }
+    bench_store kpi-past <<<"$t" || { close_unreadable "$t"; return 1; }
     close_unreadable "$t" || return 2
     # a chain KPI it could not count is UNKNOWN to Sentinel, never clear (chain_check)
     [ -z "${KPI_CHECK_CHAIN:-}" ] || chain_check "$(jq -c --arg k "$KPI_CHECK_CHAIN" 'with_entries(select(.key | IN($k | splits(" "))))' <<<"$t")" "$KPI_CHECK_COUNTS"
