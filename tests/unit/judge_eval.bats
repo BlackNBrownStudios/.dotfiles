@@ -523,6 +523,41 @@ EOF
   [[ "$stderr" == *"no machine is known to hold the fleet lease (fleet-lease status --lease fleet), so the calls of dispatch-judge"* ]]
 }
 
+@test "an every-node lane's calls are read on each fleet peer too, and a peer that does not answer is named, never dropped (ar-10547)" {
+  # ask-judge's caller agent-ask has no conf: every machine makes its calls, so a verdict judged on peer-box names a call only peer-box has
+  printf 'KIND=call\nCALLER=agent-ask\n' >> "$AGENTCTL_CONF_DIR/ask-judge.conf"
+  local sha; sha="$(git hash-object "$HOME/ask-policy.md")"
+  # p1 is peer-box's own; c1 is this machine's, here as well, so it counts once
+  { call p1 ask-judge "$sha" 2000 0.2; call c1 ask-judge "$sha" 1000 0.12; } > "$HOME/peer-calls.jsonl"
+  ask local1 judge=take-recommend answer=yes
+  ask peer1 judge=take-recommend judge_call=p1 answer=yes
+  cat > "$SANDBOX/bin/peer-run" <<EOF
+#!/usr/bin/env bash
+[ "\$1" = peer-box ] || { echo "ssh: connect to host \$1: No route to host" >&2; exit 255; }
+shift; [ "\$1" = judge-eval ] && shift
+AGENTCTL_CALLS="$HOME/peer-calls.jsonl" exec "$JUDGE_EVAL" "\$@"
+EOF
+  chmod +x "$SANDBOX/bin/peer-run"
+  export JUDGE_EVAL_PEER_RUN=peer-run JUDGE_EVAL_PEERS='echo peer-box'
+  run --separate-stderr "$JUDGE_EVAL" ask-judge --json
+  assert_success
+  # peer1 is scored under the current prompt by peer-box's call, and the calls are c1 and p1 (c0 is an older prompt's)
+  assert_equal "$(jq -c '.agents[0] | [.total.verdicts, .total.tp, .calls.n]' <<<"$output")" '[2,2,2]'
+  assert_equal "$(jq -c .peers <<<"$output")" '{"read":["peer-box"],"unread":{}}'
+  # gone-box does not answer: named unread in the --json, the text and stderr, and the run still exits 0
+  JUDGE_EVAL_PEERS='echo peer-box gone-box' run --separate-stderr "$JUDGE_EVAL" ask-judge --json
+  assert_success
+  assert_equal "$(jq -c .peers <<<"$output")" '{"read":["peer-box"],"unread":{"gone-box":"gone-box did not answer ssh"}}'
+  [[ "$stderr" == *"the calls of ask-judge on gone-box could not be read (gone-box did not answer ssh)"* ]]
+  JUDGE_EVAL_PEERS='echo gone-box' run "$JUDGE_EVAL" ask-judge
+  assert_success
+  assert_line 'peers: read none; not read gone-box (gone-box did not answer ssh), so verdicts judged there read as under no prompt'
+  # negative control: with peer-box unread, peer1 has no call and drops out of the current-prompt score
+  JUDGE_EVAL_PEERS='echo gone-box' run --separate-stderr "$JUDGE_EVAL" ask-judge --json
+  assert_success
+  assert_equal "$(jq -c '.agents[0] | [.total.verdicts, .calls.n]' <<<"$output")" '[1,1]'
+}
+
 # --- the registry and the runner lanes ------------------------------------------------------
 
 @test "the lanes are the confs that name a SCORE: one without it is not a lane" {
