@@ -144,7 +144,10 @@ cancel_close() {
   # the record (ar-4902: four cancels that killed their caller left no item-cancelled line). Its window
   # when it recorded one (a hand start), its session only when fleet-dispatch made it (`origin:`), else
   # nothing. tmux-close spares world sessions.
-  if [ -n "$session" ] && [ "$was" != queued ]; then
+  # Nothing of a trainee row in review: its run ended when it left its diff, so the session: it recorded is a past run's name, and the batch
+  # review that lands or rejects the row may be running in it (2026-12-15: dropping ar-9372 killed dotfiles-agent-69, the review, ar-9820).
+  # trainee: outlives a reject, which sets agent=claude (ladder_back), so a claude run on such a row still owns its session.
+  if [ -n "$session" ] && [ "$was" != queued ] && ! { [ "$was" = review ] && [ -n "$(fm_get "$dest" trainee)" ] && [ "$(fm_get "$dest" agent)" != claude ]; }; then
     # Never the caller's own: a session returning or cancelling its own item died mid-command, before what it
     # chained after (2026-11-24 22:45Z: dotfiles-agent-22 died in `return`, its `add --after` never ran, and
     # ar-5199 sat with no item for 2h, ar-5293). It winds itself down.
