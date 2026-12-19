@@ -12,7 +12,7 @@ const TYPED_CONF: &str = include_str!("../../../../.config/agent-panel/typed-pre
 const HARNESS_CONF: &str = include_str!("../../../../.config/agent-panel/harness-prefixes.conf");
 
 /// A table's trimmed lines, past its comments and blank lines.
-fn conf_lines(conf: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn conf_lines(conf: &str) -> impl Iterator<Item = &str> {
     conf.lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))

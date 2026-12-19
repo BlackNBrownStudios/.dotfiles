@@ -8,6 +8,10 @@
 # with no id on stdout; both name the ask standing for the act as "ask <id> stands for it" (pinned in
 # agent_ask_post.bats), and that ask is the id. Why: read as a failed post, a cancelled ask was posed again every
 # pass, 28 holds and sheet rows for 13uTud (ar-5747). Fails, printing "exit <rc>: <why>", when no ask took it.
+# ask_read <agent-ask args>... -- one read of agent-ask with no stdin and no stderr: the one site dispatch calls it from
+# for a read, so each reader below adds none (shape-grow's coupling ratchet counts call sites).
+ask_read() { agent-ask "$@" </dev/null 2>/dev/null; }
+
 ask_post() {
   local out err id rc=0
   err=$(scratch_mktemp) || { echo "no temp file"; return 1; }
