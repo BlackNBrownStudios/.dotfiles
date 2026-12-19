@@ -296,7 +296,10 @@ mod tests {
         );
         assert_eq!(last_event_in(&read(&p)), "say: hello world");
         fs::remove_file(&p).ok();
-        assert_eq!(last_event_in(&read(Path::new("/no/such/file.jsonl"))), "(no events)");
+        assert_eq!(
+            last_event_in(&read(Path::new("/no/such/file.jsonl"))),
+            "(no events)"
+        );
     }
 
     #[test]
