@@ -225,25 +225,45 @@ pub(super) fn canary(c: &Call) -> Result<i32, Fail> {
         }
     }
     let ago = whole::<i64>(c, "--now")? - days * 86400;
-    if verb == "dream" {
-        known_flags(c, &["--trial", "--tokens-dir", "--live", "--now"])?;
-        let trial = need(c, "--trial")?;
-        let Ok(text) = std::fs::read_to_string(trial) else {
-            return say(&format!("no sweeps recorded yet ({trial})"), 0);
-        };
-        let since = crate::clock::utc_z(ago)[..10].to_string();
-        let (snap, mut warn) = snapshots(need(c, "--tokens-dir")?, &since);
-        let live = std::fs::read_to_string(need(c, "--live")?)
-            .ok()
-            .and_then(|t| json::parse(&t))
-            .map_or(Vec::new(), |d| can::cost_rows(&d));
-        for f in warn.drain(..) {
-            say(&format!("unreadable snapshot {f}, its day has no cost"), 0)?;
-        }
-        let rows = can::dream(&text, &since, &snap, &live);
-        out(&rows, json, can::dream_line)?;
-        return Ok(0);
+    match verb {
+        "dream" => dream(c, ago, json, say),
+        _ => shepherd(c, ago, days, json, say),
     }
+}
+
+/// canary dream over the sweeps since `ago`: no trial.tsv yet is a note and exit 0.
+fn dream(
+    c: &Call,
+    ago: i64,
+    json: bool,
+    say: impl Fn(&str, i32) -> Result<i32, Fail>,
+) -> Result<i32, Fail> {
+    known_flags(c, &["--trial", "--tokens-dir", "--live", "--now"])?;
+    let trial = need(c, "--trial")?;
+    let Ok(text) = std::fs::read_to_string(trial) else {
+        return say(&format!("no sweeps recorded yet ({trial})"), 0);
+    };
+    let since = crate::clock::utc_z(ago)[..10].to_string();
+    let (snap, warn) = snapshots(need(c, "--tokens-dir")?, &since);
+    let live = std::fs::read_to_string(need(c, "--live")?)
+        .ok()
+        .and_then(|t| json::parse(&t))
+        .map_or(Vec::new(), |d| can::cost_rows(&d));
+    for f in warn {
+        say(&format!("unreadable snapshot {f}, its day has no cost"), 0)?;
+    }
+    let rows = can::dream(&text, &since, &snap, &live);
+    out(&rows, json, can::dream_line).map(|()| 0)
+}
+
+/// canary shepherd over the passes since `ago`: no passes.tsv is exit 1.
+fn shepherd(
+    c: &Call,
+    ago: i64,
+    days: i64,
+    json: bool,
+    say: impl Fn(&str, i32) -> Result<i32, Fail>,
+) -> Result<i32, Fail> {
     known_flags(c, &["--passes", "--now"])?;
     let passes = need(c, "--passes")?;
     let Ok(text) = std::fs::read_to_string(passes) else {

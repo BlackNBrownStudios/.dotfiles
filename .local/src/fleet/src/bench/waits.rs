@@ -4,16 +4,8 @@
 
 use super::kpi::median;
 use super::pipeline::epoch;
-use super::vals::{add, cnt, s};
+use super::vals::{add, cnt, entry_key, or_dash, s};
 use crate::json::{self, Value};
-
-/// jq's `from_entries` key: a string as it is, any other value as its JSON.
-fn key_text(v: &Value) -> String {
-    match v {
-        Value::Str(k) => k.clone(),
-        v => v.to_json(),
-    }
-}
 
 /// One kind's jobs of a run: taken by a runner, still queued, cancelled before any runner, and
 /// the longest wait (none when no wait is counted).
@@ -39,10 +31,8 @@ fn kind(js: &[&Value], to: i64) -> Value {
     ])
 }
 
-/// The waits document: `{repo, job, skipped, runs, kinds}` over the job archive's runs (`jobs`,
-/// its first value) created by `to`, their jobs named `job*`, each run's branch from the run
-/// ledger (`runs`). A Forgejo run is skipped and counted, as its jobs never name a runner.
-pub fn waits(jobs: &Value, runs: &Value, to: i64, job: &str, repo: &str) -> Value {
+/// The run ledger's branch by run id, a repeated id taking its last line in its first place.
+fn branches(runs: &Value) -> Vec<(String, Value)> {
     let mut br: Vec<(String, Value)> = Vec::new();
     for r in runs.items() {
         let k = r.at("id").text();
@@ -51,45 +41,45 @@ pub fn waits(jobs: &Value, runs: &Value, to: i64, job: &str, repo: &str) -> Valu
             None => br.push((k, r.at("branch").clone())),
         }
     }
-    let github = s("github");
-    let gh = |r: &&Value| r.or("forge", &github) == &github;
-    let skipped = jobs.items().iter().filter(|r| !gh(r)).count();
-    let dash = s("-");
-    let rows: Vec<Value> = jobs
+    br
+}
+
+/// One run's row, its jobs named `job*` split by runner kind; none when it has no such job.
+fn run_row(r: &Value, br: &[(String, Value)], job: &str, to: i64) -> Option<Value> {
+    let js: Vec<&Value> = r
+        .at("jobs")
         .items()
         .iter()
-        .filter(|r| gh(r) && epoch(r.at("created_at")).is_none_or(|e| e <= to))
-        .filter_map(|r| {
-            let js: Vec<&Value> = r
-                .at("jobs")
-                .items()
-                .iter()
-                .filter(|j| j.at("name").as_str().is_some_and(|n| n.starts_with(job)))
-                .collect();
-            if js.is_empty() {
-                return None;
-            }
-            let id = r.at("run_id").text();
-            let branch = br
-                .iter()
-                .rev()
-                .find(|(k, _)| *k == id)
-                .map(|(_, b)| b)
-                .filter(|b| b.truthy())
-                .unwrap_or(&dash);
-            let kinds = json::group_by(js, |j| j.at("kind").clone())
-                .into_iter()
-                .map(|g| (key_text(g[0].at("kind")), kind(&g, to)))
-                .collect();
-            Some(Value::obj(vec![
-                ("run", r.at("run_id").clone()),
-                ("attempt", r.at("attempt").clone()),
-                ("created", r.at("created_at").clone()),
-                ("branch", branch.clone()),
-                ("kinds", Value::Obj(kinds)),
-            ]))
-        })
+        .filter(|j| j.at("name").as_str().is_some_and(|n| n.starts_with(job)))
         .collect();
+    if js.is_empty() {
+        return None;
+    }
+    let id = r.at("run_id").text();
+    let dash = s("-");
+    let branch = br
+        .iter()
+        .rev()
+        .find(|(k, _)| *k == id)
+        .map(|(_, b)| b)
+        .filter(|b| b.truthy())
+        .unwrap_or(&dash);
+    let kinds = json::group_by(js, |j| j.at("kind").clone())
+        .into_iter()
+        .map(|g| (entry_key(g[0].at("kind")), kind(&g, to)))
+        .collect();
+    Some(Value::obj(vec![
+        ("run", r.at("run_id").clone()),
+        ("attempt", r.at("attempt").clone()),
+        ("created", r.at("created_at").clone()),
+        ("branch", branch.clone()),
+        ("kinds", Value::Obj(kinds)),
+    ]))
+}
+
+/// Each runner kind over the runs, by name: the runs it ran in, the median and top of their
+/// longest waits, and the unrun and queued jobs added up.
+fn kinds_sum(rows: &[Value]) -> Vec<(String, Value)> {
     let mut keys: Vec<String> = rows
         .iter()
         .flat_map(|r| match r.at("kinds") {
@@ -99,8 +89,7 @@ pub fn waits(jobs: &Value, runs: &Value, to: i64, job: &str, repo: &str) -> Valu
         .collect();
     keys.sort();
     keys.dedup();
-    let sum = keys
-        .into_iter()
+    keys.into_iter()
         .map(|k| {
             let ks: Vec<&Value> = rows
                 .iter()
@@ -125,7 +114,24 @@ pub fn waits(jobs: &Value, runs: &Value, to: i64, job: &str, repo: &str) -> Valu
             ]);
             (k, v)
         })
+        .collect()
+}
+
+/// The waits document: `{repo, job, skipped, runs, kinds}` over the job archive's runs (`jobs`,
+/// its first value) created by `to`, their jobs named `job*`, each run's branch from the run
+/// ledger (`runs`). A Forgejo run is skipped and counted, as its jobs never name a runner.
+pub fn waits(jobs: &Value, runs: &Value, to: i64, job: &str, repo: &str) -> Value {
+    let br = branches(runs);
+    let github = s("github");
+    let gh = |r: &&Value| r.or("forge", &github) == &github;
+    let skipped = jobs.items().iter().filter(|r| !gh(r)).count();
+    let rows: Vec<Value> = jobs
+        .items()
+        .iter()
+        .filter(|r| gh(r) && epoch(r.at("created_at")).is_none_or(|e| e <= to))
+        .filter_map(|r| run_row(r, &br, job, to))
         .collect();
+    let sum = kinds_sum(&rows);
     Value::obj(vec![
         ("repo", s(repo)),
         ("job", s(job)),
@@ -133,15 +139,6 @@ pub fn waits(jobs: &Value, runs: &Value, to: i64, job: &str, repo: &str) -> Valu
         ("runs", Value::Arr(rows)),
         ("kinds", Value::Obj(sum)),
     ])
-}
-
-/// A count's text with its `-` for none (`// "-"`).
-fn or_dash(v: &Value) -> String {
-    if v.truthy() {
-        v.text()
-    } else {
-        "-".into()
-    }
 }
 
 /// The unrun and still-queued counts a kind's line ends with, when there are any.

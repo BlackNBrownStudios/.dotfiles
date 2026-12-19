@@ -3,18 +3,10 @@
 //! model, and the context ablation's verdict over the graded scores. The cli arm reads the files
 //! and the words; this module is the jq each verb ran.
 
-use super::kpi::{graded, ratio};
-use super::vals::{add, cnt, items, s};
+use super::kpi::{graded, ratio, Canary};
+use super::vals::{add, cnt, entry_key, items, or_dash, s};
 use crate::json::{self, Value};
 use std::collections::HashMap;
-
-/// jq's `from_entries` key: a string as it is, any other value as its JSON.
-fn key_text(v: &Value) -> String {
-    match v {
-        Value::Str(k) => k.clone(),
-        v => v.to_json(),
-    }
-}
 
 /// `(.by_session // [])[] | {sid, usd}` of one cost document (a token snapshot's fleet_cost, or
 /// the live fleet cost file).
@@ -36,7 +28,7 @@ fn by_sid(rows: &[Value]) -> HashMap<String, Value> {
     let mut groups: HashMap<String, Vec<&Value>> = HashMap::new();
     for r in rows {
         groups
-            .entry(key_text(r.at("sid")))
+            .entry(entry_key(r.at("sid")))
             .or_default()
             .push(r.at("usd"));
     }
@@ -97,15 +89,6 @@ pub fn dream(trial: &str, since: &str, snap: &[Value], live: &[Value]) -> Vec<Va
         .collect()
 }
 
-/// A cell of a text row: the value, or `-` for none (`// "-"`).
-fn or_dash(v: &Value) -> String {
-    if v.truthy() {
-        v.text()
-    } else {
-        "-".into()
-    }
-}
-
 /// canary dream's text line for one model row.
 pub fn dream_line(r: &Value) -> String {
     format!(
@@ -129,10 +112,9 @@ struct Pass {
     n: [Value; 5],
 }
 
-/// canary shepherd: one row per model lane over passes.tsv's passes at or after `since` (`%F
-/// %H:%M`), each cut to the span every lane ran. Err is the line the verb fails on: lanes that
-/// never ran together, or a count column that is not a number.
-pub fn shepherd(passes: &str, since: &str, days: &str) -> Result<Vec<Value>, String> {
+/// passes.tsv's scored passes at or after `since` that name a lane (a row from before the lane
+/// columns, or with model `-`, is skipped). Err names a count column that is not a number.
+fn passes_since(passes: &str, since: &str) -> Result<Vec<Pass>, String> {
     let mut rows = Vec::new();
     for l in passes.split('\n') {
         let f: Vec<&str> = l.split('\t').collect();
@@ -149,11 +131,46 @@ pub fn shepherd(passes: &str, since: &str, days: &str) -> Result<Vec<Value>, Str
             n: [num(5)?, num(6)?, num(7)?, num(8)?, num(9)?],
         });
     }
-    let lanes = json::group_by(rows, |p| s(&p.model));
-    fn span(p: &[Pass]) -> (&str, &str) {
-        let at = p.iter().map(|p| p.at.as_str());
-        (at.clone().min().unwrap_or(""), at.max().unwrap_or(""))
-    }
+    Ok(rows)
+}
+
+/// A lane's first and last pass.
+fn span(p: &[Pass]) -> (&str, &str) {
+    let at = p.iter().map(|p| p.at.as_str());
+    (at.clone().min().unwrap_or(""), at.max().unwrap_or(""))
+}
+
+/// One lane's row over its passes inside the shared span `from` to `to`.
+fn lane_row(l: &[&Pass], from: &str, to: &str) -> Value {
+    let sum = |i: usize| add(l.iter().map(|p| &p.n[i]));
+    let len = l.len() as f64;
+    let nudges = sum(0);
+    let n = nudges.as_f64().unwrap_or(0.0);
+    let survived = sum(1).as_f64().unwrap_or(0.0);
+    let noop = l.iter().filter(|p| p.noop).count() as f64;
+    Value::obj(vec![
+        ("model", s(&l[0].model)),
+        ("from", s(from)),
+        ("to", s(to)),
+        ("passes", cnt(l.len())),
+        ("noop_share", ratio(noop, len)),
+        ("nudges", nudges),
+        ("progress_share", ratio(n - survived, n)),
+        (
+            "missed_per_pass",
+            ratio(sum(2).as_f64().unwrap_or(0.0), len),
+        ),
+        ("wrong_parks", sum(3)),
+        ("parks", sum(4)),
+    ])
+}
+
+/// canary shepherd: one row per model lane over passes.tsv's passes at or after `since` (`%F
+/// %H:%M`), each cut to the span every lane ran, so a lane's counts are not over a longer stretch
+/// than another's; promote the canary model only on equal scores. Err is the line the verb fails on: lanes that never ran together, or a count
+/// column that is not a number.
+pub fn shepherd(passes: &str, since: &str, days: &str) -> Result<Vec<Value>, String> {
+    let lanes = json::group_by(passes_since(passes, since)?, |p| s(&p.model));
     let Some(from) = lanes.iter().map(|l| span(l).0).max() else {
         return Ok(Vec::new());
     };
@@ -168,42 +185,17 @@ pub fn shepherd(passes: &str, since: &str, days: &str) -> Result<Vec<Value>, Str
             each.join(", ")
         ));
     }
-    let (from, to) = (from.to_string(), to.to_string());
     // A lane with no pass inside the shared span is left out: the jq it replaces failed on one
     // (null arithmetic), so no output depended on it.
     Ok(lanes
         .iter()
         .map(|l| {
             l.iter()
-                .filter(|p| p.at >= from && p.at <= to)
+                .filter(|p| p.at.as_str() >= from && p.at.as_str() <= to)
                 .collect::<Vec<_>>()
         })
         .filter(|l| !l.is_empty())
-        .map(|l| {
-            let sum = |i: usize| add(l.iter().map(|p| &p.n[i]));
-            let len = l.len() as f64;
-            let nudges = sum(0);
-            let n = nudges.as_f64().unwrap_or(0.0);
-            let survived = sum(1).as_f64().unwrap_or(0.0);
-            Value::obj(vec![
-                ("model", s(&l[0].model)),
-                ("from", s(&from)),
-                ("to", s(&to)),
-                ("passes", cnt(l.len())),
-                (
-                    "noop_share",
-                    ratio(l.iter().filter(|p| p.noop).count() as f64, len),
-                ),
-                ("nudges", nudges),
-                ("progress_share", ratio(n - survived, n)),
-                (
-                    "missed_per_pass",
-                    ratio(sum(2).as_f64().unwrap_or(0.0), len),
-                ),
-                ("wrong_parks", sum(3)),
-                ("parks", sum(4)),
-            ])
-        })
+        .map(|l| lane_row(&l, from, to))
         .collect())
 }
 
@@ -234,72 +226,56 @@ pub fn ablation_ok(cfg: &Value) -> bool {
 /// The context conditions, smallest first: the walk keeps the smaller on a tie.
 const ORDER: [&str; 3] = ["minimal", "domain", "full"];
 
-/// canary ablate: each condition's graded runs of the registered tasks on the claude harness (the
-/// first `reps` of each task, oldest first), and the registered rule's verdict: walking up from
-/// minimal, a larger condition is kept only at `min_gain_pts` points or more over the one kept.
-pub fn ablate(cfg: &Value, k: Vec<Value>) -> Value {
-    let tasks = cfg.at("tasks").items();
-    let reps = cfg.at("reps").as_f64().unwrap_or(0.0);
-    let gain = cfg.at("min_gain_pts").as_f64().unwrap_or(0.0);
-    let want = tasks.len() as f64 * reps;
-    let (claude, none) = (s("claude"), s(""));
-    let rows: Vec<_> = graded(k)
-        .into_iter()
-        .filter(|g| {
-            g.row.or("harness", &claude) == &claude
-                && tasks.contains(g.row.at("id"))
-                && ORDER.iter().any(|c| g.row.or("context", &none) == &s(c))
-        })
-        .collect();
-    let cells: Vec<Value> = ORDER
+/// One condition's cell: the first `reps` graded runs of each task (oldest first), their passes
+/// against the `want` runs, the runs not graded, the pass rate, and each path the runs opened with
+/// its count (the condition's leak audit: the paths its runs read). A run not run or an instrument
+/// fault is no run.
+fn cell(rows: &[Canary], c: &str, reps: f64, want: f64) -> Value {
+    let cr: Vec<&Canary> = rows
         .iter()
-        .map(|c| {
-            let cr: Vec<_> = rows
-                .iter()
-                .filter(|g| g.row.at("context") == &s(c))
-                .collect();
-            let by_id =
-                json::group_by(cr.iter().filter(|g| g.pass != Value::Null).collect(), |g| {
-                    g.row.at("id").clone()
-                });
-            // `.[:reps]`: jq rounds a slice's end up
-            let ran: Vec<_> = by_id
-                .into_iter()
-                .flat_map(|g| {
-                    let mut g = json::sort_by(g, |g| g.row.at("epoch").clone());
-                    g.truncate(reps.ceil() as usize);
-                    g
-                })
-                .collect();
-            let passes = ran.iter().filter(|g| g.pass == Value::Bool(true)).count();
-            let opened: Vec<Value> = ran
-                .iter()
-                .flat_map(|g| items(g.row.at("opened")).unwrap_or_default())
-                .cloned()
-                .collect();
-            let opened = json::group_by(opened, Value::clone)
-                .into_iter()
-                .map(|g| (key_text(&g[0]), cnt(g.len())))
-                .collect();
-            let rate = match ran.len() {
-                0 => Value::Null,
-                n => Value::Num((passes as f64 / n as f64 * 100.0).round()),
-            };
-            Value::obj(vec![
-                ("condition", s(c)),
-                ("runs", cnt(ran.len())),
-                ("passes", cnt(passes)),
-                ("want", Value::Num(want)),
-                (
-                    "not_run",
-                    cnt(cr.iter().filter(|g| g.pass == Value::Null).count()),
-                ),
-                ("rate", rate),
-                ("opened", Value::Obj(opened)),
-            ])
+        .filter(|g| g.row.at("context") == &s(c))
+        .collect();
+    let by_id = json::group_by(cr.iter().filter(|g| g.pass != Value::Null).collect(), |g| {
+        g.row.at("id").clone()
+    });
+    // `.[:reps]`: jq rounds a slice's end up
+    let ran: Vec<&&Canary> = by_id
+        .into_iter()
+        .flat_map(|g| {
+            let mut g = json::sort_by(g, |g| g.row.at("epoch").clone());
+            g.truncate(reps.ceil() as usize);
+            g
         })
         .collect();
-    let complete = cells.iter().all(|c| c.at("runs").f() >= want);
+    let passes = ran.iter().filter(|g| g.pass == Value::Bool(true)).count();
+    let opened: Vec<Value> = ran
+        .iter()
+        .flat_map(|g| items(g.row.at("opened")).unwrap_or_default())
+        .cloned()
+        .collect();
+    let opened = json::group_by(opened, Value::clone)
+        .into_iter()
+        .map(|g| (entry_key(&g[0]), cnt(g.len())))
+        .collect();
+    let rate = match ran.len() {
+        0 => Value::Null,
+        n => Value::Num((passes as f64 / n as f64 * 100.0).round()),
+    };
+    let not_run = cr.iter().filter(|g| g.pass == Value::Null).count();
+    Value::obj(vec![
+        ("condition", s(c)),
+        ("runs", cnt(ran.len())),
+        ("passes", cnt(passes)),
+        ("want", Value::Num(want)),
+        ("not_run", cnt(not_run)),
+        ("rate", rate),
+        ("opened", Value::Obj(opened)),
+    ])
+}
+
+/// The registered rule's pick among the cells: walking up from minimal, a larger condition is kept
+/// only at `gain` points or more over the one kept so far (compared as exact fractions).
+fn kept(cells: &[Value], gain: f64) -> usize {
     let (mut kept, mut p, mut n) = (0, cells[0].at("passes").f(), cells[0].at("runs").f());
     for (i, c) in cells.iter().enumerate().skip(1) {
         let (cp, cn) = (c.at("passes").f(), c.at("runs").f());
@@ -307,6 +283,27 @@ pub fn ablate(cfg: &Value, k: Vec<Value>) -> Value {
             (kept, p, n) = (i, cp, cn);
         }
     }
+    kept
+}
+
+/// canary ablate: each condition's graded runs of the registered tasks on the claude harness, and
+/// the registered rule's verdict, pending until every condition has its `reps` runs of each task.
+pub fn ablate(cfg: &Value, k: Vec<Value>) -> Value {
+    let tasks = cfg.at("tasks").items();
+    let reps = cfg.at("reps").as_f64().unwrap_or(0.0);
+    let want = tasks.len() as f64 * reps;
+    let (claude, none) = (s("claude"), s(""));
+    let rows: Vec<Canary> = graded(k)
+        .into_iter()
+        .filter(|g| {
+            g.row.or("harness", &claude) == &claude
+                && tasks.contains(g.row.at("id"))
+                && ORDER.iter().any(|c| g.row.or("context", &none) == &s(c))
+        })
+        .collect();
+    let cells: Vec<Value> = ORDER.iter().map(|c| cell(&rows, c, reps, want)).collect();
+    let complete = cells.iter().all(|c| c.at("runs").f() >= want);
+    let kept = kept(&cells, cfg.at("min_gain_pts").as_f64().unwrap_or(0.0));
     let rule = format!(
         "a larger condition is kept over the smaller one kept so far only at {} points or more; ties go to less text",
         cfg.at("min_gain_pts").text()

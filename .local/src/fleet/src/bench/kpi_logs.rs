@@ -41,11 +41,10 @@ pub struct CloseStart<'a> {
     pub act: &'a [Value],
 }
 
-/// close_start_kpi's `{close_to_start_p90_s: {"7d", "28d", n, unserved}}`: the seconds from a
-/// close that left a start owed (a room line within `look` after it shows runnable work and room)
-/// to the start that served it, or to the line that ended the room, or to now (unserved).
-pub fn close_start(c: &CloseStart) -> Value {
-    let (t, s) = (c.t as f64, c.since as f64);
+/// The room lines inside the window, oldest first. A line's owed closes are `[.runnable // 0,
+/// .room] | min`, where a runnable that is not a number sorts above any room and true below every
+/// number (so it owes none).
+fn room_lines(c: &CloseStart, s: f64, t: f64) -> Vec<Room> {
     let mut rm: Vec<Room> = c
         .room
         .iter()
@@ -53,10 +52,8 @@ pub fn close_start(c: &CloseStart) -> Value {
         .filter_map(|r| {
             let e = epoch(r.at("ts"))? as f64;
             let m = r.at("room").as_f64()?;
-            // `[.runnable // 0, .room] | min`: a runnable that is not a number sorts above any room
             let owed = match r.at("runnable") {
                 Value::Null | Value::Bool(false) => 0f64.min(m),
-                // true sorts below every number, so the line owes none
                 Value::Bool(true) => 0.0,
                 v => v.as_f64().map_or(m, |x| x.min(m)),
             };
@@ -68,11 +65,18 @@ pub fn close_start(c: &CloseStart) -> Value {
         })
         .collect();
     rm.sort_by(|a, b| a.e.total_cmp(&b.e));
-    let re: Vec<f64> = rm.iter().map(|r| r.e).collect();
-    let n = rm.len();
-    let job = Value::Str("job".into());
-    let not_job = |i: &&Value| i.at("mode") != &job;
-    let mut starts: Vec<(String, i64)> = c
+    rm
+}
+
+/// A row that is not a job (`.mode != "job"`).
+fn not_job(i: &&Value) -> bool {
+    i.at("mode").as_str() != Some("job")
+}
+
+/// Every session start up to now, sorted: each item's started and first_started, a start counted
+/// once per item.
+fn starts(c: &CloseStart) -> Vec<f64> {
+    let starts: HashSet<(String, i64)> = c
         .done
         .iter()
         .chain(c.act)
@@ -84,12 +88,14 @@ pub fn close_start(c: &CloseStart) -> Value {
                 .filter(|e| *e <= c.t)
                 .map(|e| (i.at("slug").to_json(), e))
         })
-        .collect::<HashSet<_>>()
-        .into_iter()
         .collect();
-    starts.sort();
     let mut st: Vec<f64> = starts.into_iter().map(|(_, e)| e as f64).collect();
     st.sort_by(f64::total_cmp);
+    st
+}
+
+/// The closes in the window of sessions that ran over two minutes, sorted.
+fn closes(c: &CloseStart, s: f64, t: f64) -> Vec<f64> {
     let mut closes: Vec<f64> = c
         .done
         .iter()
@@ -104,12 +110,18 @@ pub fn close_start(c: &CloseStart) -> Value {
         .map(|(f, _)| f)
         .collect();
     closes.sort_by(f64::total_cmp);
-    // each close's room line (j) and when the room opened (t0), grouped by line, each line owing
-    // at most its owed closes, the earliest
+    closes
+}
+
+/// The closes that left a start owed, as (room line, close, when the room opened), by the room's
+/// opening: a close owes on the first line within `look` after it that owes any, and each line
+/// owes at most its owed closes, the earliest.
+fn owed(rm: &[Room], re: &[f64], closes: Vec<f64>, look: f64) -> Vec<(usize, f64, f64)> {
+    let n = rm.len();
     let mut by_line: BTreeMap<usize, Vec<(f64, f64)>> = BTreeMap::new();
     for f in closes {
-        let i = lb(&re, f);
-        let Some(j) = (i..n).find(|&k| re[k] <= f + c.look && rm[k].owed > 0.0) else {
+        let i = lb(re, f);
+        let Some(j) = (i..n).find(|&k| re[k] <= f + look && rm[k].owed > 0.0) else {
             continue;
         };
         let before = if j > i { re[j - 1] } else { f };
@@ -125,11 +137,25 @@ pub fn close_start(c: &CloseStart) -> Value {
         })
         .collect();
     owed.sort_by(|a, b| a.2.total_cmp(&b.2));
+    owed
+}
+
+/// close_start_kpi's `{close_to_start_p90_s: {"7d", "28d", n, unserved}}`: the seconds from a
+/// close that left a start owed (a room line within `look` after it shows runnable work and room)
+/// to the start that served it, or to the line that ended the room, or to now (unserved).
+pub fn close_start(c: &CloseStart) -> Value {
+    let (t, s) = (c.t as f64, c.since as f64);
+    let rm = room_lines(c, s, t);
+    let re: Vec<f64> = rm.iter().map(|r| r.e).collect();
+    let st = starts(c);
+    // each owed close takes the first start after its room opened that no earlier close took
     let mut p = 0;
-    let gaps: Vec<(f64, f64, bool)> = owed
+    let gaps: Vec<(f64, f64, bool)> = owed(&rm, &re, closes(c, s, t), c.look)
         .into_iter()
         .map(|(j, f, t0)| {
-            let end = (j + 1..n).find(|&k| rm[k].owed <= 0.0).map_or(t, |k| re[k]);
+            let end = (j + 1..rm.len())
+                .find(|&k| rm[k].owed <= 0.0)
+                .map_or(t, |k| re[k]);
             let k = lb(&st, t0).max(p);
             if k < st.len() && st[k] <= end {
                 p = k + 1;
