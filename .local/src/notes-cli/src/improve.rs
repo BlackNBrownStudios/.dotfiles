@@ -86,15 +86,12 @@ fn health(text: &str) -> Option<&'static str> {
         "s", "ms", "sec", "secs", "second", "seconds", "min", "mins", "minute", "minutes", "h",
         "hr", "hours", "x", "%", "times", "mb", "gb",
     ];
-    // The row's own words: a tag is bookkeeping, so the slug of `#plan/agent-stuck-fix` names no
-    // fault and no stage (ar-10733). A `#` before a digit is a ref (`#6404`), kept.
+    // The row's own words: a slug tag is bookkeeping, so `#plan/agent-stuck-fix` names no fault
+    // and no stage (ar-10733). A bare topic tag (`#ci`, `#perf`) is the row's own word, kept.
     let low = text
         .to_ascii_lowercase()
         .split_whitespace()
-        .filter(|w| {
-            !w.strip_prefix('#')
-                .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_alphabetic()))
-        })
+        .filter(|w| !(w.starts_with('#') && w.contains('/')))
         .collect::<Vec<_>>()
         .join(" ");
     let words: Vec<&str> = low
@@ -777,8 +774,8 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// ar-10733: a tag's words are bookkeeping, not the row's own, so a plan slug with `stuck` in it
-    /// names no broken behaviour; the same words in the prose still do.
+    /// ar-10733: a slug tag's words are bookkeeping, not the row's own, so a plan slug with `stuck` in
+    /// it names no broken behaviour; the same words in the prose still do.
     #[test]
     fn a_fault_word_in_a_tag_slug_is_kept_and_in_the_prose_is_refused() {
         let (root, p, log) = project("tag-slug");
@@ -791,6 +788,9 @@ mod tests {
             save(&p, &log, "demo", None, prose, None).unwrap(),
             HEALTH_EXIT
         );
+        // A bare topic tag is the row's own word: `#ci` with a measured number is still health work.
+        let topic = "the nightly build takes 14 min #ci";
+        assert!(health_of(topic).is_some(), "{topic}");
         let _ = fs::remove_dir_all(&root);
     }
 
