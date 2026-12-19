@@ -777,7 +777,8 @@ STUB
   assert_failure 1
   [[ "$(field main .room.slack <<< "$output")" == 5 ]]
   [[ "$(field main .room.reserve <<< "$output")" == 10 ]]
-  run grep -nE 'CLAUDE_ACCT_(PACE_SLACK|RESERVE|BURN_OVER)_PCT:-' "$(tool_file claude-acct)"
+  f=$(acct_rust); [ -s "$f" ]
+  run grep -nE 'var(_os)?\("CLAUDE_ACCT_(PACE_SLACK|RESERVE|BURN_OVER)_PCT"' "$f"
   assert_failure
 }
 
@@ -865,16 +866,15 @@ STUB
   assert_failure 3
 }
 
-@test "no second copy: the pace numbers and the room rule are written once, in pace.conf and store usage" {
+@test "no second copy: the pace numbers and the room rule are written once, in pace.conf and the usage row" {
   # a literal default beside the conf, or a second pace comparison in the verbs, is a second source
-  run grep -nE 'SLACK_PCT:-[0-9]|RESERVE_PCT:-[0-9]|SESSION_RATE:-[0-9]' "$(tool_file claude-acct)"
+  f=$(acct_rust); [ -s "$f" ]
+  run grep -nE 'const (PACE_)?SLACK|const RESERVE|const (CLAUDE_)?SESSION_RATE' "$f"
   assert_failure
-  # the pace comparison lives once, in the Rust row; no bash file carries it
-  run grep -rnE '\$u > \$g \+ \$slack' "$(dirname "$(tool_file claude-acct)")"
-  assert_failure
+  # the pace comparison lives once, in the Rust row
   [[ "$(grep -cE 'used <= gone \+ slack' "$REPO_ROOT/.local/src/fleet/src/acct/usage.rs")" == 1 ]]
   # the plain used-past-gone flag is gone: it called an account over that dispatch still starts on
-  run grep -n 'over_pace' "$(tool_file claude-acct)"
+  run grep -n '"over_pace"' "$f"
   assert_failure
   [[ "$(grep -c 'RESERVE_PCT=' "$REPO_ROOT/.config/claude-acct/pace.conf")" == 1 ]]
 }

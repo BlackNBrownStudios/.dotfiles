@@ -361,9 +361,10 @@ fn exit_of(s: std::process::ExitStatus) -> i32 {
 }
 
 /// `body` written to a new temp file beside `dest` (`.<name>.<pid>.<ns>`) with `mode`, then renamed
-/// over it, so a reader never sees half.
+/// over it, so a reader never sees half. The file is made with `mode`, so it is never wider while
+/// it fills; the chmod after restores any bit the umask took.
 fn replace(dest: &Path, body: &[u8], mode: u32) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let dir = dest.parent().unwrap_or(Path::new("."));
     let name = dest.file_name().unwrap_or_default().to_string_lossy();
     let ns = std::time::SystemTime::now()
@@ -373,6 +374,7 @@ fn replace(dest: &Path, body: &[u8], mode: u32) -> std::io::Result<()> {
     let wrote = std::fs::File::options()
         .write(true)
         .create_new(true)
+        .mode(mode)
         .open(&tmp)
         .and_then(|mut f| f.write_all(body))
         .and_then(|_| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode)))

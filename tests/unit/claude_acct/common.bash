@@ -59,6 +59,14 @@ ratelimit_curl() {
   }
 }
 
+# acct_rust -- claude-acct's code, the fleet crate's src/acct and src/acct/park without their test
+# modules (rust_text), for the guards that grep what it may never hold
+acct_rust() {
+  local s="$REPO_ROOT/.local/src/fleet/src" f
+  f=("$s"/acct/*.rs "$s"/acct/park/*.rs)
+  rust_text "${f[@]#"$s"/}"
+}
+
 # week <account> <used%> <hours-until-reset> -- a fresh answer with a weekly window, now at NOW
 NOW=1800000000
 
