@@ -45,7 +45,7 @@ load 'common'
 # 2026-11-22 (ar-4654): a red's row whose item closed ok with no PR sat started 72h with no owner.
 @test "promote --restart files a fresh item for a row its item closed ok with no PR; one with a PR, or without --restart, is refused" {
   project game beta "$SANDBOX/repos/game"
-  # the ok close closes its row (close_row_on_item); the row is written after it, as one whose close failed
+  # the ok close closes its row (the close-row store op); the row is written after it, as one whose close failed
   agent-queue add --project game --slug gm-1 --from board:game:gm-1 'tidy the loader' >/dev/null
   agent-queue move gm-1 done --status ok >/dev/null 2>&1
   row game agent gm-1 '- [/] tidy the loader <!-- id:gm-1 -->'

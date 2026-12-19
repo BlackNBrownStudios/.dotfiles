@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# capabilities.md, read by more than one tool: agent-ask (`capability-keys` and the post check, ask/route.rs) and fleet-dispatch (the person
-# a human-rule skip names, judge_ask).
+# capabilities.md's human-only table for bash: fleet-dispatch reads it (the person a human-rule skip names, judge_ask).
+# agent-ask (`capability-keys` and the post check) reads the same table through the Rust twin, agent_core::capabilities.
 
 # capability_acts <doc>: each row of the human-only table in <doc> (its `## The human's` section) as `<key>: <action>`,
 # one per line; nothing when <doc> cannot be read (awk given no file reads stdin). The dispatch judge reads these

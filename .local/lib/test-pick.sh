@@ -50,6 +50,83 @@ _test_pick_word_re() {
   awk -v c="A-Za-z0-9${1-}_-" '$0 != "" {gsub(/[][\\.*^$+?(){}|]/, "\\\\&"); o=o (o==""?"":"|") $0}
     END {if (o!="") printf "(^|[^%s])(%s)($|[^%s])", c, o, c}'
 }
+
+# The shared harness, what every test loads: sandbox.bash, suite_home.bash (each tier's setup_suite sources
+# it), the trace hook run-bats.sh hands every bash, vendor, the basic fixture sandbox_init seeds, the
+# Makefile and run-bats.sh. A change to it picks every file, and pick.sh runs the whole tier for it. Any
+# other file under tests/helpers picks what it reaches (_test_pick_helpers). Why: all of tests/helpers
+# counted, so a stub or a helper four files load ran the whole unit tier, 13 of 119 wide PR runs on
+# 2026-12-17 (ar-10251).
+TEST_PICK_HARNESS_RE='^tests/(helpers/(sandbox|suite_home)\.bash$|helpers/fn-trace/|vendor/|fixtures/basic/|Makefile$|run-bats\.sh$)'
+# The files a stub's caller can be, with an extensionless script that has a shebang: a test runs a script, a
+# tool's lib or a built binary that runs the stub.
+_TEST_PICK_CODE_RE='\.(sh|bash|zsh|py|pl|lua|rb|js|mjs|ts|rs)$'
+
+# _test_pick_helpers <changed paths>: what a change to a file under tests/helpers outside the shared
+# harness reaches, built once per list.
+#   _TEST_PICK_HELPER_RE: a test's code that names a changed helper as `helpers/<path>` (`load '../helpers/panel'`,
+#     `cp "$TESTS_DIR/helpers/stubs/gh"`), or names a helper whose code names one by its basename (hypr.bash runs
+#     hypr-lua-dump.lua).
+#   _TEST_PICK_STUB_RE: a changed stub's name (tests/helpers/stubs/<name>, which sandbox_stubs puts first on every
+#     sandbox's PATH) or a helper function whose body names it, to any depth (ss_answer, ss_stub, schedules-sync):
+#     a test whose code runs, stubs or names one.
+#   _TEST_PICK_STUBS: the changed stubs' names, one a line.
+#   _TEST_PICK_STUB_CALLERS: the tracked code outside tests/ that names a changed stub: a test that runs one runs
+#     the stub, so _test_pick_expand counts each as changed, a lib or entry as a change to the functions that
+#     name it (_test_pick_naming), and pick.sh hands the crate sources among them to fronts.
+#   _TEST_PICK_HELPER_FULL: 1 when the shared harness names a changed helper other than a stub in its code.
+_test_pick_helpers() {
+  [ "${_TEST_PICK_HELPERS_FOR-}" = "$1" ] && return 0
+  _TEST_PICK_HELPERS_FOR=$1 _TEST_PICK_HELPER_RE= _TEST_PICK_STUB_RE= _TEST_PICK_STUB_CALLERS= _TEST_PICK_HELPER_FULL=
+  local helpers stubs h f re rels
+  helpers="$(grep -E '^tests/helpers/' <<<"$1" | grep -vE "$TEST_PICK_HARNESS_RE|^tests/helpers/stubs/" || true)"
+  stubs="$(sed -n 's#^tests/helpers/stubs/\([^/]*\)$#\1#p' <<<"$1")"
+  _TEST_PICK_STUBS=$stubs
+  if [ -n "$helpers" ]; then
+    re="$(sed 's#.*/##' <<<"$helpers" | _test_pick_word_re .)"
+    rels="$helpers"
+    for f in $(git -C "$_TEST_PICK_REPO" ls-files 'tests/helpers/*.bash' 2>/dev/null); do
+      grep -qxF "$f" <<<"$helpers" && continue
+      grep -qE "$re" <<<"$(uncomment <"$_TEST_PICK_REPO/$f")" || continue
+      if grep -qE "$TEST_PICK_HARNESS_RE" <<<"$f"; then _TEST_PICK_HELPER_FULL=1; else rels+=$'\n'$f; fi
+    done
+    _TEST_PICK_HELPER_RE="$(sed -E 's#^tests/##; s#\.bash$##' <<<"$rels" | sort -u |
+      awk '{gsub(/[][\\.*^$+?(){}|]/, "\\\\&"); o=o (o==""?"":"|") $0} END {if (o!="") printf "(%s)(\\.bash)?($|[^A-Za-z0-9._-])", o}')"
+  fi
+  [ -n "$stubs" ] || return 0
+  # A helper function whose body names a stub, or an alias found so far, is an alias too, to a fixed point.
+  _TEST_PICK_STUB_RE="$({ printf '%s\n' "$stubs"
+    for h in $(git -C "$_TEST_PICK_REPO" ls-files 'tests/helpers/*.bash' 2>/dev/null); do uncomment <"$_TEST_PICK_REPO/$h"; done |
+      PICK_STUBS=$stubs awk '
+        function bounded(s, w,   k, b, a) {
+          while ((k = index(s, w)) > 0) {
+            b = substr(s, k - 1, 1); a = substr(s, k + length(w), 1)
+            if ((k == 1 || b !~ /[A-Za-z0-9._-]/) && a !~ /[A-Za-z0-9._-]/) return 1
+            s = substr(s, k + length(w))
+          }
+          return 0
+        }
+        BEGIN { n = split(ENVIRON["PICK_STUBS"], s, "\n"); for (i = 1; i <= n; i++) if (s[i] != "") w[s[i]] }
+        fn == "" && match($0, /^(function[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\(\)/) {
+          fn = substr($0, RSTART, RLENGTH); sub(/^function[[:space:]]+/, "", fn); sub(/[[:space:]]*\(\)$/, "", fn)
+          body[fn] = substr($0, RSTART + RLENGTH)
+          if (gsub(/\{/, "{", $0) == gsub(/\}/, "}", $0)) fn = ""
+          next
+        }
+        fn != "" { body[fn] = body[fn] "\n" $0; if ($0 ~ /^\}/) fn = "" }
+        END {
+          do { ch = 0; for (f in body) if (!(f in w)) for (x in w) if (bounded(body[f], x)) { w[f]; ch = 1; break } } while (ch)
+          for (x in w) print x
+        }'; } | _test_pick_word_re .)"
+  # The callers: a word the code names with no `.` or name character either side, outside a comment
+  # where the language's comments are `#`.
+  re="$(_test_pick_word_re . <<<"$stubs")"
+  _TEST_PICK_STUB_CALLERS="$(git -C "$_TEST_PICK_REPO" grep -lIE "$re" -- . ':!tests/' 2>/dev/null | while read -r f; do
+    case $f in *.rs | *.js | *.mjs | *.ts) echo "$f" && continue ;; esac
+    grep -qE "$_TEST_PICK_CODE_RE" <<<"$f" || { [[ ${f##*/} != *.* ]] && [ "$(head -c 2 "$_TEST_PICK_REPO/$f")" = '#!' ]; } || continue
+    grep -qE "$re" <<<"$(uncomment <"$_TEST_PICK_REPO/$f")" && echo "$f"
+  done)" || true
+}
 # _test_pick_aliases: `VAR repo-path` for each `VAR="$REPO_ROOT/<path>"` the shared helpers
 # (tests/helpers/*.bash) define, and one ERE for a use of any of those variables, built once.
 _test_pick_aliases() {
@@ -116,13 +193,13 @@ _test_pick_expand() {
   [ -n "${_TEST_PICK_EXT_FOR+x}" ] && [ "$_TEST_PICK_EXT_FOR" = "${TEST_PICK_BASE-}:$1" ] && return 0
   _TEST_PICK_EXT_FOR="${TEST_PICK_BASE-}:$1" _TEST_PICK_EXT="$1" _TEST_PICK_COND_WORDS="" _TEST_PICK_CALLS="" _TEST_PICK_OWN=""
   _TEST_PICK_LIBS="" _TEST_PICK_VERB_ENT="" _TEST_PICK_VERB_NAMES="" _TEST_PICK_VERB_PARENTS="" _TEST_PICK_VERB_NO="" _TEST_PICK_VERB_GUARD="" _TEST_PICK_VERB_CHG=""
-  local pkg l names top="" whole="" funcs="" touched="" deps scope depth close="" reached hit="" miss="" entries="" quiet=""
-  pkg="$(_test_pick_pkg_entries "$1")"
+  local pkg l names orig=$1 top="" whole="" funcs="" touched="" deps scope depth close="" reached hit="" miss="" entries="" quiet=""
+  _test_pick_with_callers "$1" && set -- "$_TEST_PICK_EXT" && pkg="$(_test_pick_pkg_entries "$1")"
   [ -z "$pkg" ] || _TEST_PICK_EXT="$(printf '%s\n%s\n%s\n' "$_TEST_PICK_EXT" "$pkg" "$(_test_pick_links "$pkg")" | grep -v '^$' | sort -u)"
   while read -r l; do
     [ -n "$l" ] || continue
     case $l in *.sh) ;; *) _test_pick_bash_entry "$l" || continue ;; esac
-    if ! names="$(_test_pick_touched "$l")"; then whole+=$l$'\n' && continue; fi
+    names="$(_test_pick_lib_names "$l" "$orig")" || { whole+=$l$'\n' && continue; }
     _TEST_PICK_LIBS+=$l$'\n'
     [ -z "$names" ] || funcs+=$l$'\n' touched+=$names$'\n'
     # A tool's entry read function by function is judged by the verbs its dispatcher runs for a
@@ -498,6 +575,50 @@ _test_pick_touched() {
     END { flush(); if (top) exit 1; for (k in out) print k }' <(printf '%s\n' "$old") <(printf '%s\n' "$new") <(printf '%s\n' "$diff")
 }
 
+# _test_pick_with_callers <changed>: sets _TEST_PICK_EXT to <changed> plus the scripts that call a
+# changed stub (_test_pick_helpers): a stub's caller counts as changed.
+_test_pick_with_callers() {
+  _test_pick_helpers "$1"
+  _TEST_PICK_EXT="$(printf '%s\n%s\n' "$1" "$_TEST_PICK_STUB_CALLERS" | grep -v '^$' | sort -u)" || true
+}
+
+# _test_pick_lib_names <lib> <changed as given>: the touched function names of <lib>, one a line: its own
+# diff's (_test_pick_touched) when the change lists it, and, for a stub's caller, each function that names
+# the stub (_test_pick_naming); a file in both lists gets both sets. Status 1 when either reads the whole file.
+_test_pick_lib_names() {
+  local names="" more=""
+  if grep -qxF "$1" <<<"$2" && ! names="$(_test_pick_touched "$1")"; then return 1; fi
+  if grep -qxF "$1" <<<"$_TEST_PICK_STUB_CALLERS"; then more="$(_test_pick_naming "$1")" || return 1; fi
+  printf '%s\n%s\n' "$names" "$more" | grep -v '^$' | sort -u || true
+}
+
+# _test_pick_naming <file>: the functions of <file> whose code names a changed stub (_TEST_PICK_STUBS), one a
+# line, as _test_pick_touched prints a diff's: a stub's change is a change to each function that runs it.
+# A name the line carries as data (code(): an echo's sentence) runs nothing. Status 1, the whole file, when
+# a top-level line names one or span() cannot read the file.
+_test_pick_naming() {
+  PICK_STUBS=$_TEST_PICK_STUBS awk "$_TEST_PICK_SPAN_AWK$_TEST_PICK_CODE_AWK"'
+    function bounded(s, w,   k, b, a) {
+      while ((k = index(s, w)) > 0) {
+        b = substr(s, k - 1, 1); a = substr(s, k + length(w), 1)
+        if ((k == 1 || b !~ /[A-Za-z0-9._-]/) && a !~ /[A-Za-z0-9._-]/) return 1
+        s = substr(s, k + length(w))
+      }
+      return 0
+    }
+    BEGIN { nw = split(ENVIRON["PICK_STUBS"], w, "\n") }
+    {
+      span(1, FNR, $0)
+      if ((1, FNR) in H) s = $0; else if ($0 ~ /^[[:space:]]*#/) next; else s = code(nocomment($0))
+      for (i = 1; i <= nw; i++) if (w[i] != "" && bounded(s, w[i])) hit[FNR] = 1
+    }
+    END {
+      finish(); if (bad[1]) exit 1
+      for (l in hit) { if (!((1, l) in sid)) exit 1; k = split(fname[sid[1, l]], nm, " "); for (i = 1; i <= k; i++) out[nm[i]] }
+      for (x in out) print x
+    }' "$_TEST_PICK_REPO/$1"
+}
+
 # The awk the call readers share. scan(<text>, <calls>, <built>) adds each word of the text that can
 # call a function to <calls>: a run of name characters not after a `/` or `$` (a path, a variable)
 # and not before a `/` or `=` (a path, an assignment), or the word of a `${name:-word}`; a word just
@@ -817,8 +938,8 @@ _test_pick_links() {
 # `.claude/hooks/stop-post.d/*.sh`), or a script it runs as `$REPO_ROOT/<path>` (or through a
 # helper's variable for one) names a changed path in its code, or a test-side file it runs as
 # `$BATS_TEST_DIRNAME/../<dir>/<file>` changed or names that directory, or it names a changed fixture
-# entry; a change to the shared harness (helpers, vendor, fixtures/basic, Makefile, run-bats.sh)
-# picks every file.
+# entry, or it loads, names or runs a changed helper or stub (_test_pick_helpers); a change to the
+# shared harness (TEST_PICK_HARNESS_RE) picks every file.
 
 # _test_pick_unstub: stdin to stdout, each `stub <name> '<body>'` line without the uses of <name>
 # inside its quoted body, which are the fake naming itself. A use that is part of a path (a
@@ -1186,6 +1307,21 @@ _test_pick_hop_hit() {
   return 1
 }
 
+# _test_pick_shared <changed>: succeeds when the change touches the shared harness every test loads
+# (TEST_PICK_HARNESS_RE) or a helper a file of it names (_TEST_PICK_HELPER_FULL).
+_test_pick_shared() {
+  grep -qE "$TEST_PICK_HARNESS_RE" <<<"$1" && return 0
+  _test_pick_helpers "$1"
+  [ -n "$_TEST_PICK_HELPER_FULL" ]
+}
+
+# _test_pick_helper_hit <test code>: succeeds when the test's code loads or names a changed helper, or
+# runs, stubs or reaches through a helper function a changed stub (_test_pick_helpers).
+_test_pick_helper_hit() {
+  [ -n "$_TEST_PICK_HELPER_RE" ] && grep -qE "$_TEST_PICK_HELPER_RE" <<<"$1" && return 0
+  [ -n "$_TEST_PICK_STUB_RE" ] && grep -qE "$_TEST_PICK_STUB_RE" <<<"$1"
+}
+
 # _test_pick_own <test path>: succeeds for a test under tests/<tier>/<tool>/ of a tool whose own lib
 # reached a touched name of a lib many files source (_TEST_PICK_OWN).
 _test_pick_own() {
@@ -1193,7 +1329,7 @@ _test_pick_own() {
 }
 
 test_picked() {
-  grep -qE '^tests/(helpers|vendor|fixtures/basic)/|^tests/(Makefile|run-bats\.sh)$' <<<"$1" && return 0
+  _test_pick_shared "$1" && return 0
   # The scripts that source a changed lib count as changed files, not as changed directories: the
   # ancestor-directory check at the end keeps the list as given, or `.local/bin/` in a test would
   # pick it for every lib change.
@@ -1205,8 +1341,8 @@ test_picked() {
   text="$(cat)" new=$text orig=$text
   # A file the test loads from beside it (`load 'fleet_dispatch/common'`) is part of its text, and
   # a change to it picks the test; so is a file that one loads, to any depth. bats resolves `load
-  # x` against the test's own directory, as x.bash and then x. The shared harness (../helpers,
-  # ../vendor) is matched above.
+  # x` against the test's own directory, as x.bash and then x. A helper (../helpers) is
+  # matched by _TEST_PICK_HELPER_RE below.
   while [ -n "$new" ]; do
     more=
     while read -r rel; do
@@ -1269,7 +1405,7 @@ test_picked() {
       awk 'NR==FNR {u[$1]; next} ($1 in u)' - <(printf '%s\n' "$_TEST_PICK_ALIASES"))
   fi
   _test_pick_names "$1"
-  _test_pick_hop_hit "$code" && return 0
+  { _test_pick_helper_hit "$code" || _test_pick_hop_hit "$code"; } && return 0
   local named=$text
   [ -z "${_TEST_PICK_LIBS-}" ] || named="$(_test_pick_unpoint <<<"$text")"
   [ -n "$_TEST_PICK_PATHS" ] && _test_pick_path_named "$1" "$named" && return 0

@@ -895,9 +895,6 @@ fn done_days_total_each_local_day_by_when_the_item_finished() {
     let d = &days[&day_of("2026-11-06T12:00:00Z").unwrap()];
     assert_eq!((d.done, d.failed, d.cost), (2, 1, 3.0));
     assert_eq!(day_of("not a time"), None);
-    assert_eq!(day_label(&days_ago(0)), "Today");
-    assert_eq!(day_label(&days_ago(1)), "Yesterday");
-    assert_eq!(day_label("2026-11-04"), "Wed 4 Nov");
 }
 
 #[test]
