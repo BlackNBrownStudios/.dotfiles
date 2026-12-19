@@ -943,27 +943,30 @@ fn filing_moves_the_line_to_a_typed_row_that_keeps_the_human_words() {
     );
 }
 
+/// The words of the lines left in `## Inbox`.
+fn inbox_texts(s: &str) -> Vec<String> {
+    sheet::inbox_lines(s).into_iter().map(|l| l.text).collect()
+}
+
 #[test]
-fn a_skipped_inbox_line_leaves_and_is_recorded_dropped_with_its_why() {
+fn a_dropped_inbox_line_leaves_is_recorded_with_its_why_and_restores() {
     let v = vault(
-        "skip",
+        "drop",
         "- a thought, not a task\n- keep this one\n",
         "- [ ] fix(ui): menu <!-- id:sc-4 -->\n",
     );
-    let skip = Filing {
-        project: None,
-        lane: Lane::Human,
-        want: None,
-        why: Some("model: a note to self".into()),
-        how: How::Skip,
-    };
     let pick = Pick::new("a thought", false).unwrap();
-    assert_eq!(file(&v.p, &v.log, "scratch", &pick, &skip).unwrap(), 0);
+    let drop = || inbox_drop(&v.p, &v.log, "scratch", &pick, "model: a note to self");
+    assert_eq!(drop().unwrap(), 0);
     let s = v.read();
-    assert!(!s.contains("a thought"), "{s}");
-    assert!(
-        s.contains("- keep this one"),
+    assert_eq!(
+        inbox_texts(&s),
+        ["keep this one"],
         "only the named line leaves:\n{s}"
+    );
+    assert!(
+        s.contains("## Dropped\n- a thought, not a task <!-- at:0 dropped: model: a note to self "),
+        "{s}"
     );
     assert_eq!(
         s.matches("fix(ui): menu").count(),
@@ -978,29 +981,48 @@ fn a_skipped_inbox_line_leaves_and_is_recorded_dropped_with_its_why() {
         ("dropped", Some("model: a note to self"))
     );
     // a line that is not there drops nothing (negative control)
-    assert_eq!(file(&v.p, &v.log, "scratch", &pick, &skip).unwrap(), 1);
+    assert_eq!(drop().unwrap(), 1);
+    assert_eq!(inbox_restore(&v.p, &v.log, "scratch", &pick).unwrap(), 0);
+    let s = v.read();
+    assert_eq!(
+        inbox_texts(&s),
+        ["a thought, not a task", "keep this one"],
+        "back at its place:\n{s}"
+    );
+    assert!(
+        !s.contains("## Dropped"),
+        "an emptied Dropped section goes:\n{s}"
+    );
+    let ev = crate::ingest::on_day(&v.p, &today);
+    assert_eq!(ev.last().map(|e| e.action.as_str()), Some("restored"));
+    assert_eq!(
+        inbox_restore(&v.p, &v.log, "scratch", &pick).unwrap(),
+        1,
+        "nothing left to restore"
+    );
 }
 
 #[test]
-fn an_exact_skip_takes_the_line_by_its_raw_line_or_its_whole_words() {
+fn an_exact_drop_takes_the_line_by_its_raw_line_or_its_whole_words() {
     // two answered asks as `ptask inbox` prints them: their words, no `- [ ] `
     let asked = "chore(ask): Click Merge on PR 3718 (agents cannot merge a workflow permissions change); done? -> answered: merged (ask Oa4OaW) #size/s #agent";
     let sheet = "chore(ask): Decision sheet: file, drop or leave each older Inbox line below (213 lines, P3)? -> answered: recs (ask Av8bzF) #size/s #agent";
     let v = vault(
-        "exact-skip",
+        "exact-drop",
         &format!(
             "- [ ] {sheet}\n- [ ] {asked}\n- [ ] fix(look): measure the cost #agent\n- [x] chore: ticked\n- [ ] chore: twin\n- chore: twin\n"
         ),
         "- [ ] fix(ui): menu <!-- id:sc-4 -->\n",
     );
-    let skip = Filing {
-        project: None,
-        lane: Lane::Human,
-        want: None,
-        why: Some("answered".into()),
-        how: How::Skip,
+    let run = |whole: &str| {
+        inbox_drop(
+            &v.p,
+            &v.log,
+            "scratch",
+            &Pick::Exact(whole.into()),
+            "answered",
+        )
     };
-    let run = |whole: &str| file(&v.p, &v.log, "scratch", &Pick::Exact(whole.into()), &skip);
     assert_eq!(run(sheet).unwrap(), 0, "by its words");
     assert_eq!(
         run(&format!("- [ ] {asked}")).unwrap(),
@@ -1008,7 +1030,10 @@ fn an_exact_skip_takes_the_line_by_its_raw_line_or_its_whole_words() {
         "by its raw line"
     );
     let s = v.read();
-    assert!(!s.contains("chore(ask)"), "both asks leave:\n{s}");
+    assert!(
+        inbox_texts(&s).iter().all(|t| !t.contains("chore(ask)")),
+        "both asks leave:\n{s}"
+    );
     assert!(
         s.contains("- [ ] fix(look): measure the cost #agent"),
         "{s}"
@@ -1022,13 +1047,17 @@ fn an_exact_skip_takes_the_line_by_its_raw_line_or_its_whole_words() {
         assert_eq!(run(stale).unwrap(), 1, "{stale}");
     }
     // words two lines share name neither, so nothing is written; the raw line names one
+    let before = v.read();
     assert!(run("chore: twin").is_err());
-    assert_eq!(v.read().matches("chore: twin").count(), 2);
+    assert_eq!(v.read(), before);
     assert_eq!(run("- chore: twin").unwrap(), 0);
     let s = v.read();
+    let left = inbox_texts(&s);
     assert!(
-        s.contains("- [ ] chore: twin")
-            && s.contains("fix(look): measure the cost #agent")
+        left.iter().filter(|t| t.contains("chore: twin")).count() == 1
+            && left
+                .iter()
+                .any(|t| t.contains("fix(look): measure the cost #agent"))
             && s.contains("- [x] chore: ticked"),
         "{s}"
     );
