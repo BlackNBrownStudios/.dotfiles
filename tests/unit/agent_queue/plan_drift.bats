@@ -96,3 +96,26 @@ done_item() {
   assert_failure 1
   assert_output "$CANON"$'\tP3\tar-3\t-'
 }
+
+@test "--plan reads one plan; --after prints only the drift writing that text over it would add (ar-10607)" {
+  plan x x ' '
+  other="$SANDBOX/other.md"
+  printf '%s\n' '# other' '' '## Phases' '' '- [ ] P1 a' > "$other"
+  done_item ar-9 ok "plan: $other"$'\n'"phases: 1"$'\n'"pr: BNB/x#9" 'P1: a'
+  run agent-queue plan-drift --plan "$PLAN"
+  assert_success
+  assert_output ''
+  printf '%s\n' '# new' '' '## Phases' '' '- [ ] P1 new' '- [ ] P2 newer' '- [ ] P3 newest' > "$SANDBOX/after.md"
+  run agent-queue plan-drift --plan "$PLAN" --after "$SANDBOX/after.md"
+  assert_failure 1
+  assert_output "$CANON"$'\tP1\tar-1\tBNB/x#1'$'\n'"$CANON"$'\tP2\tar-2\tBNB/x#2'
+  # A box already open in the plan is no new drift; the store-wide scan still names the other plan's.
+  plan x ' ' ' '
+  run agent-queue plan-drift --plan "$PLAN" --after "$SANDBOX/after.md"
+  assert_output "$CANON"$'\tP1\tar-1\tBNB/x#1'
+  run agent-queue plan-drift
+  assert_line --partial $'\tP1\tar-9\t'
+  run agent-queue plan-drift --after "$SANDBOX/after.md"
+  assert_failure
+  assert_output --partial 'usage: agent-queue plan-drift'
+}

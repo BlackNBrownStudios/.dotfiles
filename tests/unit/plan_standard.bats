@@ -203,6 +203,58 @@ edit() { # edit <file> <old> <new>: an Edit payload, as the tool sends it
   [ "$(jq -r .hook "$SETTINGS_HOOK_REPORT")" = plan-standard ]
 }
 
+# write <file> <content> -> the hook's answer to a Write of that plan file.
+write() {
+  jq -nc --arg f "$1" --arg c "$2" '{hook_event_name: "PreToolUse", tool_name: "Write", tool_input: {file_path: $f, content: $c}}' \
+    | bash "$HOOK"
+}
+
+@test "a second plan written to a path whose landed phases done items name is denied with a fresh name; the first plan and its items stay (ar-10607)" {
+  export AGENT_QUEUE_DIR="$HOME/.agent/queue"
+  unset AGENT_STORE_DIR AGENT_STORE_HOOK
+  live="$HOME/.agent/plans/_live"
+  mkdir -p "$live" "$AGENT_QUEUE_DIR/done/2026-12-18" "$HOME/.claude"
+  # Claude Code's plan dir is a link to the _live store (claude-acct plans-store), so both paths are one file.
+  ln -s "$live" "$HOME/.claude/plans"
+  plan="$live/buzzing.md"
+  printf '# old\n\n## Phases\n\n- [x] P1 one (#1)\n- [x] P2 two (#2)\n- [ ] P3 three\n' > "$plan"
+  first=$(cat "$plan")
+  # ar-1 landed P1 by plan: and phases:, ar-2 P2 by its task line, as add --plan and a hand queue write them.
+  printf 'slug: ar-1\nstatus: ok\nplan: %s\nphases: 1\npr: o/r#1\n---\nP1 one\n' "$plan" > "$AGENT_QUEUE_DIR/done/2026-12-18/a-ar-1.md"
+  printf 'slug: ar-2\nstatus: ok\npr: o/r#2\n---\nPhase 2 of the plan %s: two\n' "$plan" > "$AGENT_QUEUE_DIR/done/2026-12-18/a-ar-2.md"
+  items=$(cat "$AGENT_QUEUE_DIR"/done/2026-12-18/*)
+  # NEGATIVE CONTROL: a new plan through the session's own path reopens P1 and P2.
+  run write "$HOME/.claude/plans/buzzing.md" $'# new\n\n## Phases\n\n- [ ] P1 other\n- [ ] P2 more\n'
+  assert_success
+  assert_output --partial '"permissionDecision":"deny"'
+  assert_output --partial 'P1 (ar-1), P2 (ar-2)'
+  assert_output --partial "write it to $HOME/.claude/plans/buzzing-2.md"
+  # The first plan and its done items are as they were.
+  [ "$(cat "$plan")" = "$first" ]
+  [ "$(cat "$AGENT_QUEUE_DIR"/done/2026-12-18/*)" = "$items" ]
+  # The fresh name is free and takes the new plan; a taken one moves the name on.
+  run write "$live/buzzing-2.md" $'# new\n\n## Phases\n\n- [ ] P1 other\n- [ ] P2 more\n'
+  assert_output ''
+  : > "$live/buzzing-2.md"
+  run write "$plan" $'# new\n\n## Phases\n\n- [ ] P1 other\n'
+  assert_output --partial "write it to $live/buzzing-3.md"
+  # POSITIVE CONTROL: a revision that keeps the landed boxes ticked passes, and so does ticking P3.
+  run write "$plan" $'# old, revised\n\n## Phases\n\n- [x] P1 one (#1)\n- [x] P2 two (#2)\n- [ ] P3 three\n- [ ] P4 four\n'
+  assert_output ''
+  run edit "$plan" '- [ ] P3 three' '- [x] P3 three (#3)'
+  assert_output ''
+  # An edit that unticks a landed box is the same fault; a box already open is plan-drift's to report.
+  run edit "$plan" '- [x] P2 two (#2)' '- [ ] P2 two'
+  assert_output --partial 'P2 (ar-2)'
+  printf '# old\n\n## Phases\n\n- [x] P1 one (#1)\n- [ ] P2 two\n- [ ] P3 three\n' > "$plan"
+  run edit "$plan" '- [ ] P3 three' '- [ ] P3 three, reworded'
+  assert_output ''
+  # A path its plan left (archived) that items still name is checked too.
+  rm "$plan"
+  run write "$plan" $'# new\n\n## Phases\n\n- [ ] P1 other\n'
+  assert_output --partial 'P1 (ar-1)'
+}
+
 @test "an open phase sized L or XL is denied, an all S or M plan passes (ar-7752)" {
   # NEGATIVE CONTROL: S, M, an unsized phase, a landed L phase and an L inside a fence all pass.
   run gate untyped "$(base; printf '\n## Phases\n\n- [x] P1 done #size/l (#1)\n- [ ] P2 two #size/s (independent)\n- [ ] P3 three #size/M (independent)\n- [ ] P4 four (independent)\n\n```\n- [ ] P9 example #size/l\n```\n')"

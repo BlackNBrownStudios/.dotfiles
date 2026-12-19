@@ -170,13 +170,20 @@ fn landed_where(dir: &Path, keep: impl Fn(&str) -> bool) -> Vec<Landed> {
         .collect()
 }
 
-/// plan_landed: `(phase, slug)` of each phase another item landed on `plan`, oldest file first.
-pub(super) fn plan_landed(dir: &Path, plan: &str) -> Vec<(u64, String)> {
+/// The phases the done items landed on `plan`, by its realpath, oldest file first.
+fn landed_on(dir: &Path, plan: &str) -> Vec<Landed> {
     let canon = realpath_m(plan);
     let base = format!("/{}", plan.rsplit('/').next().unwrap_or(plan));
     landed_where(dir, |t| t.contains(&base))
         .into_iter()
         .filter(|l| l.plan == canon)
+        .collect()
+}
+
+/// plan_landed: `(phase, slug)` of each phase another item landed on `plan`, oldest file first.
+pub(super) fn plan_landed(dir: &Path, plan: &str) -> Vec<(u64, String)> {
+    landed_on(dir, plan)
+        .into_iter()
         .map(|l| (l.n, l.slug))
         .collect()
 }
@@ -220,31 +227,57 @@ pub(super) fn drift(dir: &Path) -> Result<Vec<String>, String> {
             .cmp(&format!("{}\t{}\t{}\t{}", b.0, b.1, b.2, b.3))
     });
     rows.dedup();
-    let mut open: HashMap<String, Option<Vec<u64>>> = HashMap::new();
+    let mut open: HashMap<String, Vec<u64>> = HashMap::new();
     let mut out = Vec::new();
     for (plan, n, slug, pr) in rows {
-        let ph = open.entry(plan.clone()).or_insert_with(|| {
-            let text = fs::read_to_string(&plan).ok()?;
-            if !text
-                .lines()
-                .any(|l| l.starts_with("- [ ] ") || l.starts_with("* [ ] "))
-            {
-                return None;
-            }
-            Some(
-                plans::phase_list(&plan)
-                    .iter()
-                    .filter(|p| p.at("state").as_str() == Some("open"))
-                    .filter_map(|p| p.at("n").as_f64())
-                    .map(|n| n as u64)
-                    .collect(),
-            )
-        });
-        if ph.as_ref().is_some_and(|ph| ph.contains(&n)) {
+        let ph = open
+            .entry(plan.clone())
+            .or_insert_with(|| open_phases(&plan));
+        if ph.contains(&n) {
             out.push(format!("{plan}\tP{n}\t{slug}\t{pr}"));
         }
     }
     Ok(out)
+}
+
+/// The numbers of the open phases of a plan file; none for a file that is gone or has no `- [ ]` box.
+fn open_phases(file: &str) -> Vec<u64> {
+    let Ok(text) = fs::read_to_string(file) else {
+        return Vec::new();
+    };
+    if !text
+        .lines()
+        .any(|l| l.starts_with("- [ ] ") || l.starts_with("* [ ] "))
+    {
+        return Vec::new();
+    }
+    plans::phase_list(file)
+        .iter()
+        .filter(|p| p.at("state").as_str() == Some("open"))
+        .filter_map(|p| p.at("n").as_f64())
+        .map(|n| n as u64)
+        .collect()
+}
+
+/// plan-drift --plan <P> [--after <F>]: the drift lines of P alone; with `after`, the lines writing F's
+/// text over P would add, each phase a done item landed on P that is open in F and not open in P now. A
+/// path a session reuses for a new plan (Claude Code keeps one plan file per session) would otherwise
+/// point those done items at the new plan's open boxes (ar-10607).
+pub(super) fn drift_of(dir: &Path, plan: &str, after: Option<&str>) -> Vec<String> {
+    let canon = realpath_m(&expand_home(plan));
+    let now = open_phases(&canon);
+    let (read, before) = match after {
+        Some(f) => (open_phases(f), now),
+        None => (now, Vec::new()),
+    };
+    let mut rows: Vec<String> = landed_on(dir, &canon)
+        .into_iter()
+        .filter(|l| read.contains(&l.n) && !before.contains(&l.n))
+        .map(|l| format!("{}\tP{}\t{}\t{}", l.plan, l.n, l.slug, l.pr))
+        .collect();
+    rows.sort();
+    rows.dedup();
+    rows
 }
 
 /// One board row that stands for phases of a plan.
