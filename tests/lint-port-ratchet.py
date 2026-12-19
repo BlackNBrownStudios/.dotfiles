@@ -9,9 +9,9 @@ Three counts, read from the tracked tree:
   a shell script that sources its `$0`/`$1` (`. "$1" && fn`), or a bash file named in a string literal
   (LIB_LITERAL): where Rust crosses into a bash lib, or runs a bash script. Counted per lib (its
   basename), and per crate file for a sourcing script whose lib comes from elsewhere.
-- storeop: a line of bash under .local/src, .local/lib or .local/bin that calls a Rust store op, an
-  internal verb that exists so bash can call into Rust (`<tool> store <op>` or its wrapper,
-  STORE_WRAPPERS). Counted per file. A store op is the bottom-up step of a port; it is retired when the
+- storeop: a call in bash under .local/src, .local/lib or .local/bin to a Rust store op, an internal
+  verb that exists so bash can call into Rust (`<tool> store <op>` or its wrapper, STORE_WRAPPERS).
+  Counted per call, per file, so a second call on a line already counted is one more. A store op is the bottom-up step of a port; it is retired when the
   bash that calls it is ported, and the op with it.
 - lines: the shell-side lines (every tracked file but .md, tests/ and .bats) of each tool the port
   targets (TOOLS), under .local/src/<tool>.
@@ -140,8 +140,9 @@ def storeops(root, files, rev=None):
         for line in text.splitlines():
             if not code_line(line) or re.match(r"^\s*(?:" + "|".join(STORE_WRAPPERS) + r")\(\)", line):
                 continue
-            if STORE_CALL.search(line.split(" #", 1)[0]):
-                counts[path] += 1
+            n = len(STORE_CALL.findall(line.split(" #", 1)[0]))
+            if n:
+                counts[path] += n
     return counts
 
 
@@ -174,12 +175,14 @@ def parse_rows(text, where):
 
 def self_test():
     """The negative controls, in a scratch repo: a planted bridge, store-op call, raised row, count over
-    its row and site added under a stale row fail, the same tree with its rows passes, a count under its row passes with the hint, and a
+    its row, site added under a stale row and second store-op call on a counted line fail, the same tree with its rows
+    passes, a count under its row and a renamed crate file pass, and a
     feat that grows a tool's bash fails where a fix passes."""
     import shutil
     import tempfile
     me = os.path.abspath(__file__)
     d = tempfile.mkdtemp(prefix="port-ratchet.")
+    checks = []
     try:
         def put(path, text):
             os.makedirs(os.path.dirname(os.path.join(d, path)), exist_ok=True)
@@ -198,7 +201,7 @@ def self_test():
         put("tests/port-ratchet.baseline", head)
         put(".local/src/agent-queue/lib/a.sh", "#!/usr/bin/env bash\nf() { :; }\n")
         commit("base")
-        checks = [("a clean tree passes", run() == 0)]
+        checks.append(("a clean tree passes", run() == 0))
         put(".local/src/fleet/src/x.rs", 'fn f() {\n    c.args(["-c", r#". "$1" && g"#]);\n    c.arg(lib("y.sh"));\n}\n')
         put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; }\n')
         ratchet_git(d, "add", "-A")
@@ -223,6 +226,15 @@ def self_test():
         put(".local/src/fleet/src/x.rs", 'fn f() {\n    c.args(["-c", r#". "$1" && g"#]);\n    c.arg(lib("y.sh"));\n}\n')
         checks.append(("a site added under a stale row fails against the base", run("--base", "HEAD") == 1))
         commit("regrow")
+        put(".local/src/fleet/src/x.rs", 'fn f() {\n    c.args(["-c", r#". "$1" && g"#]);\n}\n')
+        put(".local/src/fleet/src/v.rs", 'fn h() {\n    c.arg(lib("y.sh"));\n}\n')
+        commit("split")
+        ratchet_git(d, "mv", ".local/src/fleet/src/v.rs", ".local/src/fleet/src/w.rs")
+        checks.append(("a crate file renamed with its bridge passes against the base", run("--base", "HEAD") == 0))
+        commit("rename")
+        put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; aq_store x; }\n')
+        checks.append(("a second store-op call on a counted line fails", run() == 1))
+        put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; }\n')
         put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; }\ng() { :; }\n')
         checks.append(("a feat that grows a tool's bash fails", run("--base", "HEAD", "--title", "feat(q): more") == 1))
         checks.append(("a fix that grows it passes", run("--base", "HEAD", "--title", "fix(q): more") == 0))
@@ -278,7 +290,7 @@ def main():
             print(f"port-ratchet: {kind} {path}: {n} site(s), the baseline says {want}: lower its row to {n} (tests/lint-port-ratchet.py --write-baseline)")
     if a.base:
         try:
-            changed = set(ratchet_git(root, "-c", "core.quotePath=false", "diff", "--name-only", a.base).splitlines())
+            changed = set(ratchet_git(root, "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", a.base).splitlines())
         except subprocess.CalledProcessError as e:
             print(f"port-ratchet: {e}", file=sys.stderr)
             return 2

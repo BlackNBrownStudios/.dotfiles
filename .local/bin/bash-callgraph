@@ -45,11 +45,12 @@ def scan_functions(files):
                 elif not cur or line.lstrip().startswith("#"):
                     continue
                 size[cur] += 1
-                body[cur] += QUOTED.sub("", line.split(" #", 1)[0])
+                code = line.rstrip("\n").split(" #", 1)[0]
+                body[cur] += QUOTED.sub("", code) + "\n"
                 # The body ends at a column-0 `}`, or on its def line for a one-liner (`f() { g; }`; a
                 # `|| { x; }` inside a body ends nothing): a top-level line after it (an entry's
                 # dispatch `case`) belongs to no function and is no call.
-                if line.startswith("}") or (m and ONE_LINE_END.search(line)):
+                if code.startswith("}") or (m and ONE_LINE_END.search(code)):
                     cur = None
     owner.pop("main", None)
     return owner, body, size
@@ -104,10 +105,17 @@ def components(g):
     return comps, comp
 
 
+def depth_band(text):
+    m = re.fullmatch(r"([0-9]+)(?:-([0-9]+))?", text)
+    if not m:
+        raise argparse.ArgumentTypeError(f"want A or A-B, got {text!r}")
+    return int(m.group(1)), int(m.group(2) or m.group(1))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--fn", action="store_true")
-    ap.add_argument("--depth")
+    ap.add_argument("--depth", type=depth_band)
     ap.add_argument("--file")
     ap.add_argument("files", nargs="+")
     a = ap.parse_args()
@@ -126,8 +134,7 @@ def main():
         depth[ci] = max([depth[comp[w]] + 1 for v in c for w in g[v] if comp[w] != ci] or [0])
     store = {n for n in owner if STORE.search(body[n])}
     if a.fn or a.depth or a.file:
-        lo, _, hi = (a.depth or "0-999").partition("-")
-        lo, hi = int(lo), int(hi or lo)
+        lo, hi = a.depth or (0, 999)
         want = set(a.file.split(",")) if a.file else None
         for n in sorted(owner, key=lambda n: (depth[comp[n]], owner[n], n)):
             d = depth[comp[n]]

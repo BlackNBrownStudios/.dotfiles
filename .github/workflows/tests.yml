@@ -1729,7 +1729,6 @@ jobs:
           PR_API: ${{ github.event.pull_request.url }}
           EVENT_TITLE: ${{ github.event.pull_request.title }}
         run: |
-          set -o pipefail
           LINT_PR_TITLE=
           if [[ -n $PR_API ]]; then
             pr=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$PR_API") &&
