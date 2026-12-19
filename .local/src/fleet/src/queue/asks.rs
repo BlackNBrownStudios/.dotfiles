@@ -112,6 +112,12 @@ pub fn pending(root: Option<&Path>, notes: &Path, spec: &str, names: Names) -> S
     if ask.get("status") != "answered" {
         return unanswered(&ask, notes);
     }
+    // An answer that may reopen other rows in the asker's place holds until its delivery has run:
+    // delivery gates the asker `#after/<row>` and returns its items behind the rows, so a pass in
+    // between would promote the asker the answer did not restart (ar-10567).
+    if ask.answer_reopens() && ask.delivery_open() {
+        return REOPENING.into();
+    }
     // Any answer releases: the human's, the judge's or an agent's. Who may answer is agent-ask's
     // call, so the gate does not ask again.
     if want.is_empty() || act_done(&ask) {
@@ -119,6 +125,10 @@ pub fn pending(root: Option<&Path>, notes: &Path, spec: &str, names: Names) -> S
     }
     named_want(&ask, id, want, names)
 }
+
+/// What `pending` says of an answered ask whose answer leads with "reopen" while its delivery is
+/// still to run: it holds, and is not dead, since delivery ends the wait either way.
+pub const REOPENING: &str = "reopen answer still delivering, to reopen the rows it names";
 
 /// What `pending` says of an ask agent-ask routed to the human's sheet as an action (cancelled with
 /// `routed_row:`): it stands for the act while that row is open, so it holds, and is not dead. The
@@ -288,6 +298,50 @@ mod tests {
         );
         assert_eq!(why(&s, "X1"), "cancelled");
         assert!(dead(&why(&s, "X1")));
+    }
+
+    // ar-10567: the answer is recorded at once and delivered seconds later; a dispatch pass in that
+    // window read the ask released and promoted the asker before delivery gated it on the named row.
+    #[test]
+    fn an_answer_naming_reopen_holds_the_asker_and_its_items_until_delivery_ran() {
+        let answered = |answer: &str, delivery: &str| {
+            ask("answered", Some(answer), Some("reopen|skip")).replace(
+                "---\nbody",
+                &format!("option_notes: reopen ar-1 first|go on\ndelivery: {delivery}\n---\nbody"),
+            )
+        };
+        for (n, delivery) in ["queued", "delivering"].iter().enumerate() {
+            let s = root_with(
+                &format!("ask-reopen-{n}"),
+                &answered("reopen ar-1", delivery),
+            );
+            // the asker row's #ask/X1 gate and its held item's ask:X1=reopen tag
+            assert_eq!(why(&s, "X1"), REOPENING, "delivery {delivery}");
+            assert_eq!(why(&s, "X1=reopen"), REOPENING);
+            assert!(!dead(REOPENING));
+            // the picked option's note names the row
+            let s = root_with(
+                &format!("ask-reopen-note-{n}"),
+                &answered("reopen", delivery),
+            );
+            assert_eq!(why(&s, "X1"), REOPENING);
+        }
+        // Once delivery ran, the #after/<row> gates hold the asker and the ask releases as before.
+        for (n, delivery) in ["done", "failed"].iter().enumerate() {
+            let s = root_with(
+                &format!("ask-reopen-ran-{n}"),
+                &answered("reopen ar-1", delivery),
+            );
+            assert_eq!(why(&s, "X1"), "");
+        }
+        // An answer that does not lead with reopen releases at once, delivery queued or not.
+        let s = root_with("ask-reopen-skip", &answered("skip", "queued"));
+        assert_eq!(why(&s, "X1"), "");
+        let s = root_with(
+            "ask-reopen-prose",
+            &answered("skip, do not reopen ar-1", "queued"),
+        );
+        assert_eq!(why(&s, "X1"), "");
     }
 
     #[test]

@@ -131,12 +131,14 @@ row_task() {
 # held the pass's starts: the dispatch hold, a closed gate or a full pace target stops starts only. Only
 # the promote hold and a board behind origin (fill_day) stop it (the human, 2026-12-01: nothing stops
 # board -> queue; 2026-12-06 removed the queue cap that was the one other stop). The run verb calls it after the pass, under its lock, just before the judge (main).
+# rc 2 when the queue cannot be read, so fill_wake does not call it the judge's failure.
 top_up_fill() {
   local want
   # The pass's own fill already took every row the board offered, and the judge ran once a pass: a second
   # walk this pass would find the same rows (a sibling picks left out for a promoted row's area waits for the next pass), about 20s for none (ar-7459).
   if [ -n "${FILL_DRAINED:-}" ]; then say "top-up: this pass's fill took every row the board offers, so the board is not walked again"; return 0; fi
-  want=$(( DISPATCH_LOW_WATER - $(queue_depth) ))
+  local depth; pass_queue && depth=$(queue_depth) || { say "top-up: the queue's runnable items could not be read, so no row is promoted"; return 2; }
+  want=$(( DISPATCH_LOW_WATER - depth ))
   [ "$want" -gt 0 ] || return 0
   say "top-up: the queue is under the low water $DISPATCH_LOW_WATER, so $want row(s) may be promoted whatever holds starts"
   fill_day "$want"
@@ -213,12 +215,17 @@ fill_day() {
       promote "$c" "$tags" "$(row_task "$c")"
     fi
   done <<<"$picked"
+  [ "$FILLED" = 0 ] || [ "$DRY" = 1 ] || unset NEXT_QUEUED   # promoted rows changed the queue (pass_queue)
   { [ -z "${2:-}" ] || [ -n "${FLOOR_PROJECTS:-}" ]; } && floor_shortfall "$filled_projects"   # the main fill or a project floor: say what a project floor lacks
   return 0
 }
 
 # item_tag_depth <tag> -> the runnable items carrying <tag>: what a class top-up (cleanup, requested) measures.
-item_tag_depth() { runnable 2>/dev/null | jq -c --arg t " $1 " 'select((" " + (.tags // "") + " ") | contains($t))' | grep -c . || true; }
+# rc 1, said on stderr, when the queue cannot be read.
+item_tag_depth() {
+  local q; q=$(queued_items) || { echo "item_tag_depth: the queue's runnable items could not be read" >&2; return 1; }
+  jq -c --arg t " $1 " 'select((" " + (.tags // "") + " ") | contains($t))' <<<"$q" | grep -c . || true
+}
 
 # project_gaps -> one `<gap> <project>...` line per classes.json class that names `projects` and sets a
 # min_live (unity, trader), while its projects' live items (the active list less review) and runnable ones
@@ -230,7 +237,7 @@ item_tag_depth() { runnable 2>/dev/null | jq -c --arg t " $1 " 'select((" " + (.
 # the mix is off or either read fails.
 project_gaps() {
   local mix active
-  mix=$(agent-queue mix --json 2>/dev/null) && active=$(agent-queue list --json --state active 2>/dev/null) || return 0
+  mix=$(agent-queue mix --json 2>/dev/null) && active=$(active_items) || return 0
   jq -rs --slurpfile m <(printf '%s\n' "$mix") 'if $m[0].on != true then empty else . as $it
     | $m[0].classes[] | select(.min_live > 0 and ((.projects // []) | length) > 0) | .projects as $ps
     | ([$it[] | select((.project // "") as $p | any($ps[]; . == $p)) | select((.mode // "") != "job")
@@ -303,7 +310,8 @@ class_gap() {
   local min; min=$(agent-queue mix --json 2>/dev/null | jq -r --arg c "$1" 'if .on == true then [.classes[] | select(.name == $c) | .min_live][0] // 0 else 0 end' 2>/dev/null) || min=0
   [[ "$min" =~ ^[0-9]+$ ]] || min=0
   [ "$min" -gt 0 ] || { echo 0; return; }
-  local gap=$(( min - $(item_tag_depth "$2") )); [ "$gap" -gt 0 ] || gap=0
+  local depth; depth=$(item_tag_depth "$2") || return 1
+  local gap=$(( min - depth )); [ "$gap" -gt 0 ] || gap=0
   echo "$gap"
 }
 
@@ -332,7 +340,7 @@ take_epic() {
   plans=$(epic_plans | jq -r --arg e "$id" 'select(.epic == $e and any(.phases[]; .state == "open")) | .file')
   if [ -n "$plans" ]; then
     # In flight: an active item names the plan, or a phase it filed waits on its board row (plan_gated_rows).
-    orphans=$(plans_orphaned) && active=$(agent-queue list --json --state active 2>/dev/null) ||
+    orphans=$(plans_orphaned) && active=$(active_items) ||
       { say "skip $project: epic $id: the plan ledger, sessions or queue cannot be read, so its plans' chains cannot be"; return 1; }
     items=$({ printf '%s\n' "$active"; plan_gated_rows "$board" 2>/dev/null; } | jq -sc .)
     while IFS= read -r f; do
@@ -902,7 +910,12 @@ fill_wake() {
   while [ "$round" -lt "$DISPATCH_PROMOTE_ROUNDS" ]; do
     round=$((round + 1)) seen=$(fill_wake_mtime)
     local JUDGE_RC='' FILLED=0 FILL_DRAINED='' FILL_HELD=''   # this round's, read by the fill it calls
-    if ! top_up_fill; then fill_wake_outcome FAILED "promote: the judge failed (${JUDGE_WHY:-no reason given}), so no row was promoted"; return 1; fi
+    local trc=0; top_up_fill || trc=$?
+    case $trc in
+      0) ;;
+      2) fill_wake_outcome FAILED "promote: the queue's runnable items could not be read, so no row was promoted"; return 1 ;;
+      *) fill_wake_outcome FAILED "promote: the judge failed (${JUDGE_WHY:-no reason given}), so no row was promoted"; return 1 ;;
+    esac
     promoted=$((promoted + FILLED))
     [ -z "$FILL_HELD" ] || { fill_wake_outcome NOOP "promote: $FILL_HELD"; return 0; }
     [ "$(fill_wake_mtime)" != "$seen" ] || break

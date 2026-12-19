@@ -151,7 +151,6 @@
 .local/src/agent-core/src/transcript/time_use.rs WRAPPER_MAX_BYTES
 .local/src/agent-core/src/transcript/usage.rs SCANNED_MAX
 .local/src/agent-land/agent-land AGENT_LAND_CHECKS_DEAD_PRS
-.local/src/agent-land/agent-land AGENT_LAND_FJ_CATCHUP_MAX
 .local/src/agent-land/agent-land AGENT_LAND_HANDOFF_AFTER
 .local/src/agent-land/agent-land AGENT_LAND_HUNK_NEAR
 .local/src/agent-panel/src/md.rs DEFAULT_WIDTH
@@ -232,9 +231,6 @@
 .local/src/agent-web/src/widget.rs UA_MAX
 .local/src/claude-acct/claude-acct CLAUDE_ACCT_RATE_TTL
 .local/src/claude-acct/claude-acct CLAUDE_ACCT_TTL
-.local/src/claude-acct/lib/usage.sh CLAUDE_ACCT_AGY_TIMEOUT
-.local/src/claude-acct/lib/usage.sh USAGE_SOURCES
-.local/src/claude-acct/lib/usage.sh USAGE_SOURCES
 .local/src/deck/deck PORT
 .local/src/fleet-bench/fleet-bench ASK_STALE_DAYS
 .local/src/fleet-bench/fleet-bench BENCH_BANDS_DAYS

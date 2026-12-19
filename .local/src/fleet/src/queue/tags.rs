@@ -322,10 +322,12 @@ fn check_desk(tag: &str, ctx: &Ctx) -> Result<(), String> {
 }
 
 /// Whether the ask's `why` (asks::pending) can still release an item, Ok(true) for a routed ask
-/// waiting on its sheet row. An ask already cancelled, or answered with another option, never can.
+/// waiting on its sheet row. An ask answered "reopen" whose delivery is still to run
+/// (asks::REOPENING) stands as an open one does. An ask already cancelled, or answered with another
+/// option, never can.
 fn ask_standing(tag: &str, why: &str) -> Result<bool, String> {
     match why {
-        "" | "pending" => Ok(false),
+        "" | "pending" | asks::REOPENING => Ok(false),
         w if asks::is_routed(w) => Ok(true),
         "no such ask" => Err(format!(
             "{tag}: no agent-ask has that id; post the ask first"
@@ -535,6 +537,7 @@ mod tests {
         let pending = |spec: &str| match spec.split('=').next().unwrap() {
             "A1" | "BLANK" | "Open" | "Zz" => String::new(),
             "Wait" => "pending".into(),
+            "Reopening" => asks::REOPENING.into(),
             "Gone" => "no such ask".into(),
             "Off" => "asks unreadable".into(),
             "Dead" => "cancelled".into(),
@@ -659,6 +662,8 @@ mod tests {
             "ask:Dead: that ask can never release it (cancelled); post a new one with agent-ask post"
         );
         check_with("ask:Wait", &Ctx::default()).unwrap();
+        // ar-10567: an answer naming reopen holds until its delivery ran; it is no dead ask.
+        check_with("ask:Reopening", &Ctx::default()).unwrap();
     }
 
     #[test]
