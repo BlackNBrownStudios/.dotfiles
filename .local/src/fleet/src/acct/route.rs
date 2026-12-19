@@ -1,5 +1,5 @@
 //! The gateway and route probes `claude-acct room` and the source readers ask (the store ops
-//! `source-host`, `read-remote`, `gateway-get`, `gateway-refused`, `route-refused`, `route-paced`,
+//! `source-host`, `gateway-get`, `route-refused`, `route-paced`,
 //! `route-rpd`; cli.rs). The pure parts (which host reads a row, what a refusal says, how long it
 //! holds, how many runs a window took) are functions of text; `Probe` does the IO: the gateway by
 //! curl with the key on stdin, Prometheus through prom.sh's `prom_q`, another host through
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// A plain decimal number, the same pattern as the entry's `NUM_RE`; here it gates a route's max_budget.
-const NUM_RE: &str = r"^[0-9]*\.?[0-9]+$";
+pub(crate) const NUM_RE: &str = r"^[0-9]*\.?[0-9]+$";
 
 /// The host that reads source `name`, when its row's `host=` names hosts other than `me`: the
 /// first it names (empty when `host=` is). `None` when `me` reads it or the row names no host. A
@@ -274,7 +274,7 @@ fn safe(model: &str) -> String {
 }
 
 /// Seconds since `p` was written; `None` when it is not there.
-fn written_ago(p: &Path) -> Option<i64> {
+pub(crate) fn written_ago(p: &Path) -> Option<i64> {
     let m = fs::metadata(p).ok()?.modified().ok()?;
     let at = m
         .duration_since(std::time::UNIX_EPOCH)
@@ -327,7 +327,7 @@ impl Probe {
         }
     }
 
-    fn harnesses(&self) -> Option<Value> {
+    pub(crate) fn harnesses(&self) -> Option<Value> {
         json::parse(&String::from_utf8_lossy(&fs::read(&self.harnesses).ok()?))
     }
 
@@ -440,7 +440,7 @@ impl Probe {
         Some(entry)
     }
 
-    fn prom_q(&self, query: &str, time: Option<&str>) -> Option<String> {
+    pub(crate) fn prom_q(&self, query: &str, time: Option<&str>) -> Option<String> {
         let mut args = vec![query];
         args.extend(time);
         bridge_out(&self.lib.join("prom.sh"), "prom_q", &args, &[])
