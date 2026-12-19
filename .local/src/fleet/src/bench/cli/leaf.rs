@@ -44,20 +44,7 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
             };
             print_lines(&out)?;
         }
-        "baseline-pick" => {
-            super::flags_only(c, &["--rows", "--label"])?;
-            let label = Value::Str(need(c, "--label")?.into());
-            let rows = rows_at(c, "--rows")?;
-            let latest = label == Value::Str("latest".into());
-            match rows
-                .into_iter()
-                .rev()
-                .find(|r| latest || r.at("label") == &label)
-            {
-                Some(r) => print_lines(&[r])?,
-                None => return Err(Fail::No),
-            }
-        }
+        "baseline-pick" => baseline_pick(c)?,
         "canary-verdict" => canary_verdict(c)?,
         "canary-matrix-text" => {
             super::flags_only(c, &[])?;
@@ -75,26 +62,47 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
             super::flags_only(c, &[])?;
             print(&(kv_json(&text_of(None)?).to_pretty() + "\n"))?;
         }
-        "section-cfg" => {
-            super::flags_only(c, &["--map"])?;
-            let map = Path::new(need(c, "--map")?);
-            // the bash's `[ -r ]`: a map it cannot open is no sections, a map it cannot parse a fault
-            let out = match std::fs::File::open(map) {
-                Ok(_) => section_cfg(&super::first_at(c, "--map")?)?,
-                Err(_) => Value::Obj(Vec::new()),
-            };
-            print_lines(&[out])?;
-        }
-        "review-start" => {
-            super::flags_only(c, &["--now", "--win", "--max-days", "--pass"])?;
-            let (t, win) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--win")?);
-            let days = whole::<i64>(c, "--max-days")?;
-            let pass = std::fs::read_to_string(need(c, "--pass")?).unwrap_or_default();
-            print(&format!("{}\n", review_start(t, win, days, &pass)))?;
-        }
+        "section-cfg" => section_cfg_cmd(c)?,
+        "review-start" => review_start_cmd(c)?,
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+/// baseline-pick: the newest frozen forecast with the label, or the newest of all for `latest`.
+fn baseline_pick(c: &Call) -> Result<(), Fail> {
+    super::flags_only(c, &["--rows", "--label"])?;
+    let label = need(c, "--label")?;
+    let (want, latest) = (Value::Str(label.into()), label == "latest");
+    let rows = rows_at(c, "--rows")?;
+    match rows
+        .into_iter()
+        .rev()
+        .find(|r| latest || r.at("label") == &want)
+    {
+        Some(r) => print_lines(&[r]),
+        None => Err(Fail::No),
+    }
+}
+
+/// section-cfg: the bash's `[ -r ]` kept, so a map it cannot open is no sections and a map it
+/// cannot parse a fault.
+fn section_cfg_cmd(c: &Call) -> Result<(), Fail> {
+    super::flags_only(c, &["--map"])?;
+    let out = match std::fs::File::open(Path::new(need(c, "--map")?)) {
+        Ok(_) => section_cfg(&super::first_at(c, "--map")?)?,
+        Err(_) => Value::Obj(Vec::new()),
+    };
+    print_lines(&[out])
+}
+
+/// review-start over its settings and the pass file, which may not exist yet.
+fn review_start_cmd(c: &Call) -> Result<(), Fail> {
+    super::flags_only(c, &["--now", "--win", "--max-days", "--pass"])?;
+    let (t, win) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--win")?);
+    let days = whole::<i64>(c, "--max-days")?;
+    let pass = std::fs::read_to_string(need(c, "--pass")?).unwrap_or_default();
+    print(&format!("{}\n", review_start(t, win, days, &pass)))
 }
 
 /// jq's `.[]` over an array field; anything else fails, as jq does on it.
