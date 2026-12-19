@@ -1451,7 +1451,11 @@ jobs:
   # fail-before-base), where queue-bin's build differs from the base's, and only fail-before waits on
   # it. Not a gate: a base that does not build uploads nothing, the base's links then dangle, and
   # fail-before's verdict says so for any case that runs one. Every front the base names that it did
-  # not copy is named in a ::warning:: on the run, all of them when the build fails (ar-10175).
+  # not copy is named in a ::warning:: on the run, all of them when the build fails (ar-10175). The
+  # base tip is a main commit, and queue-bin saved its fronts under fleet-bin.sh's key when that
+  # commit ran in the merge queue, so this job looks the base's key up first and builds cold only on
+  # a miss (ar-10062). The gate on picks' fail-before-base stays: a hit saves the build, but a pod
+  # per fix pull request is what the gate saves, and a miss is the 10-minute cold build.
   queue-bin-base:
     name: the merge base's fleet fronts
     needs: [image, picks]
@@ -1474,14 +1478,37 @@ jobs:
       - name: The merge base's tree
         shell: bash -eo pipefail {0}
         run: mkdir base && git archive HEAD^1 | tar -x -C base
+      # The key of the base tip's fronts, from the base's own fleet-bin.sh over its own tree, as
+      # queue-bin keyed and saved them when that commit ran: a pull request that edits the input
+      # list still finds the base's copy. The key is assigned before it is echoed, so a HEAD^1 that
+      # does not resolve fails here with fleet-bin.sh's message, not as an empty key in the restore.
+      - name: The base's fronts' key
+        id: key
+        run: |
+          git show HEAD^1:.github/actions/fleet-bin/fleet-bin.sh >"$RUNNER_TEMP/fleet-bin-base.sh"
+          key=$(bash "$RUNNER_TEMP/fleet-bin-base.sh" key HEAD^1)
+          echo "key=$key" >>"$GITHUB_OUTPUT"
+          { echo 'paths<<EOF'; .github/actions/fleet-bin/fleet-bin.sh fronts; echo EOF; } >>"$GITHUB_OUTPUT"
+      - name: Restore the base's front binaries
+        id: bin
+        uses: ./.github/actions/cargo-cache
+        with:
+          name: fleet-bin
+          paths: ${{ steps.key.outputs.paths }}
+          key: ${{ steps.key.outputs.key }}
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      - name: Say whether the base's fronts came from the cache
+        run: echo "queue-bin-base - the base's fronts ${{ steps.bin.outputs.cache-hit == 'true' && 'came from the registry (cache hit)' || 'are not in the registry (cache miss), so the build below makes them' }}, key ${{ steps.key.outputs.key }}" | tee -a "$GITHUB_STEP_SUMMARY"
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
-      # No cargo cache, as in queue-bin: a --release build reuses none of its debug artifacts.
+      # No cargo cache for the build, as in queue-bin: a --release build reuses none of its debug artifacts.
       - name: Build the merge base's fronts
         id: build
+        if: steps.bin.outputs.cache-hit != 'true'
         continue-on-error: true
         env:
           DOCKER_NETWORK: bridge
@@ -1493,7 +1520,7 @@ jobs:
       # a warning of its own and still uploaded, since fail-before's crate_borrow runs its exec'd verbs.
       - name: The base's fronts match its bash
         id: match
-        if: steps.build.outcome == 'success'
+        if: steps.build.outcome == 'success' || steps.bin.outputs.cache-hit == 'true'
         continue-on-error: true
         run: |
           fronts=$(.github/actions/fleet-bin/fleet-bin.sh fronts)
