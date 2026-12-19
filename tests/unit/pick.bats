@@ -79,3 +79,33 @@ load 'pick'
   PICK_CHANGED=.github/workflows/tests.yml PICK_WORKFLOW_DIFF=$(workflow_hunk $((n + 3))) run --separate-stderr "$SUBJECT" ui HEAD
   [[ "$stderr" == *"full: the change touches the test harness"* ]]
 }
+
+
+# ar-10627: a 227 s pick on a loaded pod was cut by the weights job's 5-minute guard and turned the
+# gate red. git here blocks on a fifo no one writes, so the pick never ends and only the deadline stops it.
+@test "a pick that runs past PICK_DEADLINE_S runs the whole tier, and says why" {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  mkfifo "$BATS_TEST_TMPDIR/never"
+  printf '#!/bin/sh\nread -r _ <"%s"\n' "$BATS_TEST_TMPDIR/never" >"$BATS_TEST_TMPDIR/bin/git"
+  chmod +x "$BATS_TEST_TMPDIR/bin/git"
+  PATH=$BATS_TEST_TMPDIR/bin:$PATH PICK_DEADLINE_S=1 run --separate-stderr "$SUBJECT" unit HEAD
+  assert_success
+  [ "$output" = "$ALL_UNIT" ]
+  [[ "$stderr" == *"full: the pick ran past its 1 s deadline"* ]]
+  # No time left: the whole tier at once. A bad budget is a usage error.
+  PICK_DEADLINE_S=-4 run --separate-stderr "$SUBJECT" unit HEAD
+  assert_success
+  [ "$output" = "$ALL_UNIT" ]
+  [[ "$stderr" == *"full: no time was left for the pick (-4 s)"* ]]
+  PICK_DEADLINE_S=soon run --separate-stderr "$SUBJECT" unit HEAD
+  assert_failure 2
+  # A pick inside its budget passes through as it is, an empty one with no blank line.
+  PICK_DEADLINE_S=60 run --separate-stderr "$SUBJECT" unit
+  assert_success
+  [ "$output" = "$ALL_UNIT" ]
+  [[ "$stderr" == *"full: not a pull request"* ]]
+  PICK_CHANGED=docs/architecture.md PICK_DEADLINE_S=60 run --separate-stderr "$SUBJECT" rust HEAD
+  assert_success
+  [ -z "$output" ]
+  [[ "$stderr" == *"rust: picked 0 of "* ]]
+}
