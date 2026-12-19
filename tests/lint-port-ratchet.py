@@ -25,7 +25,8 @@ The rules:
    merge lowers counts, so failing a shrink raced each port PR in the merge queue against every other
    (ar-10458). The PR that retires a site lowers its row when it can, else a later sweep does. With
    --base, a row above its count at REV, or a row REV did not have, fails: the baseline is not raised
-   to pass.
+   to pass. And with --base, a count over its count at REV fails even under a stale row, so the slack
+   a shrink leaves is no room to add sites (only the files changed since REV are counted again).
 2. lines: with --base and a PR title (--title), a tool's lines may not rise over REV's, unless the title
    is a `fix` (a fix to live bash is not blocked; a feature is written in Rust). No title (a merge
    queue run, a local run with none given) skips this rule and says so.
@@ -172,8 +173,8 @@ def parse_rows(text, where):
 
 
 def self_test():
-    """The negative controls, in a scratch repo: a planted bridge, store-op call, raised row and count over
-    its row fail, the same tree with its rows passes, a count under its row passes with the hint, and a
+    """The negative controls, in a scratch repo: a planted bridge, store-op call, raised row, count over
+    its row and site added under a stale row fail, the same tree with its rows passes, a count under its row passes with the hint, and a
     feat that grows a tool's bash fails where a fix passes."""
     import shutil
     import tempfile
@@ -217,7 +218,11 @@ def self_test():
                        shrink.returncode == 0 and "y.sh: 0 site(s), the baseline says 1: lower its row to 0" in shrink.stdout))
         put(".local/src/fleet/src/x.rs", 'fn f() {\n    c.args(["-c", r#". "$1" && g"#]);\n    c.arg(lib("y.sh"));\n    c.arg(lib("y.sh"));\n}\n')
         checks.append(("a count over its row fails", run() == 1))
+        put(".local/src/fleet/src/x.rs", 'fn f() {\n    c.args(["-c", r#". "$1" && g"#]);\n}\n')
+        commit("shrink")
         put(".local/src/fleet/src/x.rs", 'fn f() {\n    c.args(["-c", r#". "$1" && g"#]);\n    c.arg(lib("y.sh"));\n}\n')
+        checks.append(("a site added under a stale row fails against the base", run("--base", "HEAD") == 1))
+        commit("regrow")
         put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; }\ng() { :; }\n')
         checks.append(("a feat that grows a tool's bash fails", run("--base", "HEAD", "--title", "feat(q): more") == 1))
         checks.append(("a fix that grows it passes", run("--base", "HEAD", "--title", "fix(q): more") == 0))
@@ -272,6 +277,22 @@ def main():
         elif n < want:
             print(f"port-ratchet: {kind} {path}: {n} site(s), the baseline says {want}: lower its row to {n} (tests/lint-port-ratchet.py --write-baseline)")
     if a.base:
+        try:
+            changed = set(ratchet_git(root, "-c", "core.quotePath=false", "diff", "--name-only", a.base).splitlines())
+        except subprocess.CalledProcessError as e:
+            print(f"port-ratchet: {e}", file=sys.stderr)
+            return 2
+        now_c, then_c = sorted(changed & set(files)), sorted(changed & set(files_at(root, a.base)))
+        # Unchanged files count the same at REV, so the delta over the changed ones is the whole delta.
+        grew = {("bridge", p): n for p, n in bridges(root, now_c).items()}
+        grew.update({("storeop", p): n for p, n in storeops(root, now_c).items()})
+        was = {("bridge", p): n for p, n in bridges(root, then_c, a.base).items()}
+        was.update({("storeop", p): n for p, n in storeops(root, then_c, a.base).items()})
+        for key in sorted(grew):
+            n, want = have.get(key, 0), rows.get(key, (None,))[0]
+            up = grew[key] - was.get(key, 0)
+            if up > 0 and want is not None and n <= want:
+                out.append(f"{key[0]} {key[1]}: {n - up} -> {n} site(s) against {a.base}, under a stale row of {want}. The port adds no {key[0]}; port the callee instead")
         base_text = read_at(root, os.path.relpath(bl_path, root), a.base)
         base_rows, _ = parse_rows(base_text, f"{a.base}:baseline")
         if base_text is not None:  # None: the PR that lands the baseline
