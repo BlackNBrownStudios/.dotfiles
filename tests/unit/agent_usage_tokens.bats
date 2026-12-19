@@ -414,6 +414,23 @@ gw_day() { lf_day "$1" "{\"gateway\":{\"calls\":100,\"errors\":$2,\"by_error\":$
   assert_success
 }
 
+# A call llm-probe sent (tag probe) probes a route on purpose; free-routes owns what it finds (ar-10126).
+gw_probe() { lf_day "$1" "{\"gateway\":{\"calls\":100,\"errors\":$2,\"by_error\":$3,\"probe_by_error\":$4}}" '[]'; }
+
+@test "check --gateway-errors: a BadRequestError from llm-probe alone is quiet and named apart (ar-10126)" {
+  gw_probe 2026-01-01 3 '{"BadRequestError":1,"HTTPException":2}' '{"BadRequestError":1}'
+  run "$AU" tokens check --gateway-errors
+  assert_success
+  assert_output '2026-01-01: no BadRequestError in the gateway errors (3 errors in 100 calls; from llm-probe, not counted: BadRequestError x1)'
+}
+
+@test "check --gateway-errors: callers' BadRequestErrors still trip beside probe ones, counting only the callers'" {
+  gw_probe 2026-01-01 12 '{"BadRequestError":9,"HTTPException":3}' '{"BadRequestError":1}'
+  run "$AU" tokens check --gateway-errors
+  assert_failure 1
+  assert_output '2026-01-01: gateway BadRequestError x8 (4 other errors, not listed; from llm-probe, not counted: BadRequestError x1)'
+}
+
 # A resolve watermark after the snapshot's day began: only the live window since the fix counts.
 gw_live() {
   printf '#!/bin/sh\necho "$*" > "%s/lf-args"\nprintf %%s %s\n' "$BATS_TEST_TMPDIR" "'$1'" > "$BATS_TEST_TMPDIR/lf"

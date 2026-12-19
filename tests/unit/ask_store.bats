@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # .local/lib/ask-store.sh is the one home of where agent-ask keeps its asks (ask_root) and of
 # whether one is still open (ask_open, ask_open_files for a list), read by agent-ask, agent-queue, agent-land, fleet-sessions,
-# agentctl-session-outcomes, agent-proof.sh, 88-ask-filed.sh and wind-down.sh (fleet-states.md
+# agentctl-session-outcomes, 88-ask-filed.sh and wind-down.sh (fleet-states.md
 # Owners). agent-core asks.rs `root` is its Rust twin and treats an empty AGENT_ASK_ROOT the same.
 
 bats_require_minimum_version 1.5.0

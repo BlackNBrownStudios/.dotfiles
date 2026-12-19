@@ -50,14 +50,13 @@ pub struct Inputs {
 }
 
 /// How much past what the week sustains the working sessions may burn, as a factor: the one place
-/// `CLAUDE_ACCT_BURN_OVER_PCT` becomes it (the entry exports the allowance in force).
-pub fn over_factor() -> Result<f64, String> {
-    let pct = match std::env::var("CLAUDE_ACCT_BURN_OVER_PCT") {
-        Ok(v) if !v.trim().is_empty() => v
-            .trim()
+/// pace.BURN_OVER_PCT (the allowance in force, cli.rs's `Env` reads it) becomes it; empty is 0.
+pub fn over_factor(pct: &str) -> Result<f64, String> {
+    let pct = match pct.trim() {
+        "" => 0.0,
+        v => v
             .parse::<f64>()
-            .map_err(|_| format!("CLAUDE_ACCT_BURN_OVER_PCT is not a number: {v}"))?,
-        _ => 0.0,
+            .map_err(|_| format!("pace.BURN_OVER_PCT is not a number: {v}"))?,
     };
     Ok(1.0 + pct / 100.0)
 }

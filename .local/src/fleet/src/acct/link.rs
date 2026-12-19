@@ -365,7 +365,6 @@ mod tests {
             accounts_file: root.join("accounts"),
             token_dir: root.join("tokens"),
             local: root.join(".local"),
-            entry: root.join(".local/src/claude-acct/claude-acct"),
         }
     }
 

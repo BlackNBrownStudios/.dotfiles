@@ -149,7 +149,7 @@ STUB
   verbs=$(sed -n 's/^AQ_READ_VERBS="\(.*\)"$/\1/p' "$AQ")
   [ -n "$verbs" ]
   dispatched=$(sed -n '/^command -v jq/,/^esac/s/^  \([a-z| -]*\)).*/\1/p' "$AQ" | tr '|' '\n' | tr -d ' ')
-  grep -qx add <<<"$dispatched" && grep -qx list <<<"$dispatched" && grep -qx set <<<"$dispatched"
+  grep -qx add <<<"$dispatched" && grep -qx claim <<<"$dispatched" && grep -qx set <<<"$dispatched"
   for v in $verbs; do grep -qx -- "$v" <<<"$dispatched" || fail "not dispatched: $v"; done
   run grep -qx -- nosuchverb <<<"$dispatched"
   assert_failure

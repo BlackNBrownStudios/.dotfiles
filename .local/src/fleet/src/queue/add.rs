@@ -15,7 +15,7 @@
 use super::addops::die;
 use super::addrun::{self, End, Record, EX_FINISHED};
 use super::cli::{self, EX_NO, SWITCHES};
-use super::{addcheck, additem, addops, addsteps, admission, admit, admitops, gate, store, story};
+use super::{addcheck, additem, addops, admission, admit, admitops, gate, store, story};
 use super::{hold, takes, writers};
 use crate::ask::relay::Caller;
 use crate::call::{Call, EX_TEMPFAIL};
@@ -132,7 +132,7 @@ impl Setting {
     }
 }
 
-fn env(k: &str) -> Option<String> {
+pub(super) fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
 
@@ -439,7 +439,7 @@ pub fn verb(args: &[String]) -> i32 {
 
 /// The days the admission log keeps, as set: AGENT_QUEUE_HELD_DAYS (a test's), else
 /// queue.AQ_HELD_DAYS (the op checks it is a whole number above 0).
-fn held_days(s: &Setting) -> String {
+pub(super) fn held_days(s: &Setting) -> String {
     env("AGENT_QUEUE_HELD_DAYS")
         .unwrap_or_else(|| probe(&s.bin.join("settings"), &["get", "queue.AQ_HELD_DAYS"]).1)
 }
@@ -663,7 +663,7 @@ fn row_promote(row: &str, project: &str, reg: Option<&Registry>) -> String {
     let (board, prof) = reg.map_or_else(
         || (String::new(), String::new()),
         |r| {
-            let p = addsteps::project_of_code(r, code).unwrap_or(project);
+            let p = r.of_code(code).unwrap_or(project);
             let (b, l, _) = story::project_board(r, p);
             (b, l)
         },

@@ -1,5 +1,5 @@
 //! The accounts file as agent-core's account.rs reads it, and the paths a launch verb works from:
-//! the environment the bash entry read, resolved once.
+//! the environment, resolved once.
 
 use agent_core::account::{self, norm_dir};
 use std::path::{Path, PathBuf};
@@ -17,15 +17,13 @@ pub struct Ctx {
     pub accounts_file: PathBuf,
     /// The 0600 copies `token push` writes for a machine with no unlocked rbw.
     pub token_dir: PathBuf,
-    /// `<checkout>/.local`: its `bin/` (token-expiry, the bash entry's links) and `lib/`.
+    /// `<checkout>/.local`: its `bin/` (token-expiry, fleet-lease) and `lib/`.
     pub local: PathBuf,
-    /// The bash entry, `<checkout>/.local/src/claude-acct/claude-acct`.
-    pub entry: PathBuf,
 }
 
 impl Ctx {
-    /// `bash_dir` is the bash tool's folder, `<checkout>/.local/src/claude-acct`.
-    pub fn new(bash_dir: &Path) -> Ctx {
+    /// `local` is `<checkout>/.local` (`front::local`).
+    pub fn new(local: &Path) -> Ctx {
         let home = PathBuf::from(env_set("HOME").unwrap_or_default());
         let config = env_set("XDG_CONFIG_HOME")
             .map(PathBuf::from)
@@ -36,8 +34,7 @@ impl Ctx {
             token_dir: env_set("CLAUDE_ACCT_TOKEN_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| config.join("claude-acct/tokens")),
-            local: bash_dir.join("../.."),
-            entry: bash_dir.join("claude-acct"),
+            local: local.to_path_buf(),
             home,
         }
     }
@@ -87,7 +84,7 @@ impl Ctx {
     }
 }
 
-/// `name US dir` a line per account, what the stores' `accounts` op prints for the bash readers
+/// `name US dir` a line per account, what `agent-queue accounts` prints for the bash readers
 /// (`IFS=$'\037' read -r name dir`): dir empty for the main one.
 pub fn accounts_lines(list: &[account::Account]) -> String {
     list.iter()
@@ -188,7 +185,6 @@ mod tests {
             accounts_file: root.join("accounts"),
             token_dir: root.join("tokens"),
             local: root.join(".local"),
-            entry: root.join(".local/src/claude-acct/claude-acct"),
         }
     }
 

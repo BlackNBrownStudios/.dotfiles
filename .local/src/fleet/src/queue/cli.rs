@@ -11,8 +11,8 @@
 
 use super::{
     addops, addstepops, admission, admitops, asks, briefops, cancel, close, gateops, hold,
-    itemevent, items, lock, miss, outcome, owners, phaseresolve, planfile, planops, rowparent,
-    setops, setrows, store, story, storyops, tags, takesops,
+    itemevent, items, lock, miss, outcome, owners, ownstamps, phaseresolve, planfile, planops,
+    rowparent, setops, setrows, store, story, storyops, tags, takesops,
 };
 use crate::call::Call;
 use crate::clock;
@@ -28,8 +28,9 @@ pub const EX_DATAERR: i32 = 65; // mechanism: sysexits
 pub const EX_IOERR: i32 = 74; // mechanism: sysexits
 pub use crate::call::EX_TEMPFAIL; // LOCK_BUSY in the bash entry
 
-pub(crate) const SWITCHES: [&str; 8] = [
+pub(crate) const SWITCHES: [&str; 9] = [
     "--shared",
+    "--dry-run",
     "--held",
     "--board-gate",
     "--json",
@@ -191,8 +192,18 @@ pub(crate) fn read_shared<T>(
     dir: &Path,
     read: impl FnOnce() -> T,
 ) -> Result<Result<T, i32>, String> {
+    read_shared_with(c, dir, |_| read())
+}
+
+/// `read_shared`, its reader handed `release`, which lets the lock go early (a no-op when none is
+/// held): the listing's active files are read under the lock, done/ after it (ar-5532).
+pub(crate) fn read_shared_with<T>(
+    c: &Call,
+    dir: &Path,
+    read: impl FnOnce(&dyn Fn()) -> T,
+) -> Result<Result<T, i32>, String> {
     if c.flag("--held").is_some() || !dir.is_dir() {
-        return Ok(Ok(read()));
+        return Ok(Ok(read(&|| {})));
     }
     let t = c.taker()?;
     let f = File::create(dir.join(".lock"))
@@ -200,9 +211,8 @@ pub(crate) fn read_shared<T>(
     Ok(
         match lock::take(&t, f, lock::Mode::Shared).map_err(|e| e.to_string())? {
             lock::Took::Held(held) => {
-                let v = read();
-                drop(held);
-                Ok(v)
+                let held = std::cell::RefCell::new(Some(held));
+                Ok(read(&|| drop(held.borrow_mut().take())))
             }
             lock::Took::Busy => Err(busy_named(&t)),
         },
@@ -241,29 +251,46 @@ pub(super) fn twins(slug: &str, copies: &[PathBuf]) -> String {
 fn op_find(c: &Call) -> Result<i32, String> {
     let dir: PathBuf = c.need("--dir")?.into();
     let slug = c.word(0, "a slug")?;
-    let copies = match active_checked(c, &dir, slug)? {
+    let any = c.words.get(1).map(String::as_str) == Some("any");
+    let sid = c.flag("--sid");
+    if sid.is_some() && !any {
+        return Err("find: --sid is for find <slug> any".into());
+    }
+    Ok(match find_item(c, &dir, slug, any, sid)? {
+        Ok(f) => paths(f),
+        Err(rc) => rc,
+    })
+}
+
+/// The item file `find` names: the active copy of `slug`, or with `any` the latest done one; with `sid`
+/// an active copy that does not name it gives way to the latest done one that does. `Err(rc)` is the
+/// exit of a lock that stayed busy or of twins (said on stderr); an `Ok(None)` is no file.
+pub(super) fn find_item(
+    c: &Call,
+    dir: &Path,
+    slug: &str,
+    any: bool,
+    sid: Option<&str>,
+) -> Result<Result<Option<PathBuf>, i32>, String> {
+    let copies = match active_checked(c, dir, slug)? {
         Ok(copies) => copies,
-        Err(busy) => return Ok(busy),
+        Err(busy) => return Ok(Err(busy)),
     };
     if copies.len() > 1 {
         eprintln!("agent-queue: {}", twins(slug, &copies));
-        return Ok(EX_DATAERR);
+        return Ok(Err(EX_DATAERR));
     }
-    let any = c.words.get(1).map(String::as_str) == Some("any");
-    if let Some(sid) = c.flag("--sid") {
-        if !any {
-            return Err("find: --sid is for find <slug> any".into());
-        }
+    if let Some(sid) = sid {
         if !copies.first().is_some_and(|f| store::names_sid(f, sid)) {
-            if let Some(f) = store::latest_done_of(&dir, slug, sid) {
-                return Ok(paths([f]));
+            if let Some(f) = store::latest_done_of(dir, slug, sid) {
+                return Ok(Ok(Some(f)));
             }
         }
     }
     if copies.is_empty() && any {
-        return Ok(paths(store::latest_done(&dir, slug)));
+        return Ok(Ok(store::latest_done(dir, slug)));
     }
-    Ok(paths(copies))
+    Ok(Ok(copies.into_iter().next()))
 }
 
 /// `lock-miss --log L [--hours H] [--max N]`: the report line; exit 1 over the bound, 2 when the
@@ -403,20 +430,6 @@ fn op_admission_exempt(c: &Call) -> Result<i32, String> {
     Ok(i32::from(!Table::load_or_none().on(id)))
 }
 
-/// `admission-rows`: the table, a tab line a row; exit 1 with why when it cannot be read.
-fn op_admission_rows(_: &Call) -> Result<i32, String> {
-    match Table::load() {
-        Ok(t) => {
-            lines(&t.listing());
-            Ok(0)
-        }
-        Err(e) => {
-            eprintln!("agent-queue: {e}");
-            Ok(EX_NO)
-        }
-    }
-}
-
 /// `owners --kind <k> --value <v> [--self <slug>] [--own-plan <file>]`: live_owner, one
 /// `<slug>\t<state>\t<session>` per active item that owns the value; none is exit 0 with no line.
 /// It reads under the shared lock unless `--held`.
@@ -439,32 +452,6 @@ fn op_owners(c: &Call) -> Result<i32, String> {
             .map(|it| format!("{}\t{}\t{}", it.slug, it.state, it.session))
             .collect::<Vec<_>>(),
     );
-    Ok(0)
-}
-
-/// `overlaps [--self "<slug> ..."] [--own-plan <file>] <row id>...`: cmd_overlaps' listing.
-fn op_overlaps(c: &Call) -> Result<i32, String> {
-    if c.words.is_empty() {
-        return Err("overlaps needs a row id".into());
-    }
-    let dir = Path::new(c.need("--dir")?);
-    let items = match read_shared(c, dir, || owners::active_items(dir))? {
-        Ok(items) => items,
-        Err(busy) => return Ok(busy),
-    };
-    let me: Vec<&str> = c
-        .flag("--self")
-        .unwrap_or("")
-        .split(' ')
-        .filter(|s| !s.is_empty())
-        .collect();
-    let ids: Vec<&str> = c.words.iter().map(String::as_str).collect();
-    lines(&owners::overlaps(
-        &items,
-        &me,
-        c.flag("--own-plan").unwrap_or(""),
-        &ids,
-    ));
     Ok(0)
 }
 
@@ -581,7 +568,6 @@ fn own_flags(op: &str) -> &'static [&'static str] {
         "gate-board-tag" => &["--day"],
         "pull-ok" => &["--signals"],
         "owners" => &["--kind", "--value", "--self", "--own-plan", "--held"],
-        "overlaps" => &["--self", "--own-plan", "--held"],
         "hold-for" | "pr-state" | "pr-state-now" | "hold-pending" => &HOLD_WORLD,
         "row-last-done" => &["--row"],
         _ => &[],
@@ -622,7 +608,6 @@ fn queue_op(c: &Call) -> Result<i32, String> {
         "move" => op_move(c),
         "lock-miss" => op_lock_miss(c),
         "owners" => op_owners(c),
-        "overlaps" => op_overlaps(c),
         "row-last-done" => Ok(paths(owners::row_last_done(&dir()?, c.need("--row")?))),
         "accounts" if c.words.is_empty() => {
             print!(
@@ -658,7 +643,6 @@ fn gate_op(c: &Call) -> Option<Result<i32, String>> {
         "gate-board-tag" => op_gate_board_tag(c),
         "pull-ok" => op_pull_ok(c),
         "admission-exempt" => op_admission_exempt(c),
-        "admission-rows" => op_admission_rows(c),
         _ => return None,
     })
 }
@@ -699,6 +683,7 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| c.route(&phaseresolve::OPS, phaseresolve::run))
             .or_else(|| c.route(&outcome::OPS, outcome::run))
             .or_else(|| c.route(&close::OPS, close::run))
+            .or_else(|| c.route(&ownstamps::OPS, ownstamps::run))
             .or_else(|| setops::op(&c))
             .or_else(|| noted(&c, &rowparent::OPS, rowparent::run))
         {
@@ -757,8 +742,6 @@ mod tests {
             EX_USAGE,
             "an unknown kind is fatal, never a quiet no"
         );
-        assert_eq!(exit(d, &["overlaps", "--held", "ar-1"]), 0);
-        assert_eq!(exit(d, &["overlaps", "--held"]), EX_USAGE);
         assert_eq!(exit(d, &["row-last-done", "--row", "ar:ar-1"]), EX_NO);
     }
 

@@ -35,13 +35,6 @@ pub fn project_resolve(map: &Path, reg: Option<&Registry>, name: &str) -> Option
     (!key.is_empty() && reg.repo_path(key).is_some()).then(|| key.to_string())
 }
 
-/// The project whose row ids carry `code` (`ar` -> agent-runtime).
-pub(super) fn project_of_code<'a>(reg: &'a Registry, code: &str) -> Option<&'a str> {
-    reg.trackers()
-        .map(|(k, _)| k)
-        .find(|k| reg.code(k).as_deref() == Some(code))
-}
-
 /// The project the item's own evidence names: the sheet its row is on (`from: board:<p>:<key>`), else the
 /// sheet whose row code `epic` (`<code>-<N>`) carries; when that project shares `project`'s checkout.
 /// Else `project`.
@@ -58,7 +51,7 @@ pub fn project_credit(
         Some(b) => b.split(':').next().unwrap_or("").to_string(),
         None if !epic.is_empty() => {
             let code = epic.rsplit_once('-').map_or(epic, |(c, _)| c);
-            project_of_code(r, code).unwrap_or("").to_string()
+            r.of_code(code).unwrap_or("").to_string()
         }
         None => String::new(),
     };

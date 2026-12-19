@@ -1,6 +1,6 @@
 //! The queue's read verbs that run native: `mine`, `ask-holds` and `lock-miss` (`human-work` is humanwork.rs). Each refusal says
 //! what the bash verb said (`agent-queue: <why>` on stderr, exit 1); a lock that stays busy exits 75.
-//! The rest of lib/list.sh's read verbs are still the bash entry's (plan phase P9 and its splits).
+//! `list`, `next` and `show` are lists.rs, `stats` is stats.rs, and `mix`, `admission`, `overlaps` and `owner-check` are tallies.rs.
 
 use super::add::{self, Setting};
 use super::addops::die;

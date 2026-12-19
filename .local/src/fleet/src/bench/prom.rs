@@ -73,6 +73,37 @@ pub fn vitals(spec: &str) -> Value {
     Value::Arr(out)
 }
 
+/// vitals_json's rows: each BENCH_VITALS row with its KPI's values from `k` (kpi_json) over the
+/// no-value defaults, so a KPI kpi_json does not carry still reads as a row with no value.
+pub fn vital_rows(spec: &str, k: &Value) -> Result<Value, String> {
+    let vit = vitals(spec);
+    let rows = vit.items().iter().map(|r| {
+        let mut row = Value::obj(vec![
+            ("7d", Value::Null),
+            ("28d", Value::Null),
+            ("threshold", Value::Null),
+            ("bound", Value::Null),
+            ("status", Value::Str("-".into())),
+            ("now", Value::Bool(false)),
+        ]);
+        let vals = match field(k, r.at("kpi").as_str().unwrap_or(""))? {
+            Value::Null | Value::Bool(false) => Value::Obj(Vec::new()),
+            v => v,
+        };
+        let Value::Obj(kv) = vals else {
+            return Err(format!("the KPI {} is no object", r.at("kpi").text()));
+        };
+        for (key, v) in kv.into_iter().chain([
+            ("question".to_string(), r.at("question").clone()),
+            ("kpi".to_string(), r.at("kpi").clone()),
+        ]) {
+            row.put(&key, v);
+        }
+        Ok(row)
+    });
+    Ok(Value::Arr(rows.collect::<Result<_, _>>()?))
+}
+
 /// The fleet_bench.prom inputs: the pipeline rollup, `kpi_now`, the window, the oldest requested
 /// row and the prio-default origins, each as fleet-bench wrote it.
 pub struct Bench<'a> {

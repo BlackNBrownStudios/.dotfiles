@@ -1,9 +1,9 @@
 //! The call a `store` front parses: an op, its words and its `--flag value` pairs. Each tool's
 //! `cli` adds what its ops read (the flags it refuses, the values it needs) as methods of its own.
 
+pub use crate::EX_USAGE;
 use std::io::Write;
 
-pub const EX_USAGE: i32 = 64; // mechanism: sysexits
 pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, a lock or a turn that stayed busy
 
 /// A call's flags and words. Every flag but the switches takes one value; a repeated flag keeps

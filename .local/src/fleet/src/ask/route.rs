@@ -362,18 +362,12 @@ fn sheet_row_words<'a>(
     ptask
 }
 
-/// The notes board an ask's rows go on: project-name.sh `project_board`'s (dotfiles ->
-/// agent-runtime), else the project's own name when the map names none.
+/// The notes board an ask's rows go on: project-map `board`'s (dotfiles -> agent-runtime), else
+/// the project's own name when the map names none.
 pub fn board_of(ask: &Ask) -> String {
     let project = ask.get("project");
-    let r = sys::bash(
-        &["project-name.sh"],
-        "project_board \"$1\"",
-        &[project],
-        &Opt::quiet(),
-    );
-    Some(r.out.trim().to_string())
-        .filter(|b| r.ok() && !b.is_empty())
+    project_map::cached()
+        .and_then(|r| r.board(project))
         .unwrap_or_else(|| project.to_string())
 }
 

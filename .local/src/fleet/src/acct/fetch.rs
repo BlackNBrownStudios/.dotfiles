@@ -2,7 +2,7 @@
 //! messages endpoint, whose ratelimit headers carry them), each source's reading (Codex rollouts,
 //! agy's /usage, the gateway's key and team budgets, or the host= row's own host), the session
 //! rate Prometheus measures, the 24 h spend, and the loop that turns them into usage rows (usage.rs)
-//! for the `usage` store op. Every reading is cached under the probe's cache dir for its TTL.
+//! for the report verbs (cli.rs). Every reading is cached under the probe's cache dir for its TTL.
 
 use super::accounts::{accounts_in, env_set, stdout_of, Ctx};
 use super::lives::{self, Weights};
@@ -22,8 +22,8 @@ const WEEK: i64 = 604800; // mechanism: the plan window is a week, no operator c
 const MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
 
 /// What the readers work from: the probe (cache, TTL, harnesses.json, the bash libs, the clock),
-/// the sources file and this host's name, the process table and home, and the settings the entry
-/// read from pace.conf and the live overrides, as it passed them.
+/// the sources file and this host's name, the process table and home, and the settings cli.rs's
+/// `Env` read from pace.conf and the live overrides.
 pub struct Reader<'a> {
     pub probe: &'a Probe,
     pub sources: String,
@@ -41,6 +41,8 @@ pub struct Reader<'a> {
     pub alert: String,
     /// How long a measured session rate is kept, seconds.
     pub rate_ttl: i64,
+    /// pace.BURN_OVER_PCT in force (usage::over_factor).
+    pub burn_over: String,
 }
 
 /// The cache file's text when it is nonempty and written less than `ttl` seconds ago.
@@ -286,8 +288,7 @@ impl Reader<'_> {
         if let Some(t) = fresh(&self.cache().join(&file), self.probe.ttl) {
             return Some(t);
         }
-        let exe = crate::front::own_exe().ok()?;
-        let ctx = Ctx::new(&crate::front::bash_dir(&exe, "claude-acct").ok()?);
+        let ctx = Ctx::new(&crate::front::local().ok()?);
         let tok = token::token_of(&ctx, name)?;
         let Some(body) = probe_body(self.probe.harnesses().as_ref()) else {
             eprintln!(
@@ -576,7 +577,7 @@ impl Reader<'_> {
                 self.spend_24h()
             },
             lives: self.weights.lives(&self.proc, &self.home, self.probe.now),
-            over: usage::over_factor()?,
+            over: usage::over_factor(&self.burn_over)?,
             claude_rate: match rows.iter().any(|s| s.kind == "claude") {
                 true => self.session_rate(nospend, None),
                 false => String::new(),
@@ -723,6 +724,93 @@ fn mtime(p: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::{write, Scratch};
+
+    /// A reader over a scratch cache and a lib whose prom.sh answers with the file `answer` beside
+    /// it (exit 22 without one), recording each query and the PROM_TIMEOUT it ran under.
+    fn rate_reader(s: &Scratch) -> (Probe, PathBuf) {
+        let lib = s.0.join("lib");
+        write(
+            &lib.join("prom.sh"),
+            r#"prom_q() { d=${BASH_SOURCE[0]%/*}; printf '%s %s\n' "$PROM_TIMEOUT" "$1" >> "$d/queries"; [ -f "$d/answer" ] || return 22; cat "$d/answer"; }
+"#,
+        );
+        let probe = Probe {
+            cache: s.0.join("cache"),
+            ttl: 300,
+            harnesses: s.0.join("h.json"),
+            lib: lib.clone(),
+            now: 1,
+        };
+        (probe, lib)
+    }
+
+    fn reader(probe: &Probe) -> Reader<'_> {
+        Reader {
+            probe,
+            sources: String::new(),
+            me: "h".into(),
+            proc: "/no/proc".into(),
+            home: "/no/home".into(),
+            slack: "5".into(),
+            reserve: "10".into(),
+            session_rate: "0.2".into(),
+            claude_rate: "0.5".into(),
+            weights: Weights {
+                sonnet: 0.5,
+                haiku: 0.1,
+                active_min: 10,
+            },
+            overrides: String::new(),
+            alert: "all".into(),
+            rate_ttl: 3600,
+            burn_over: "0".into(),
+        }
+    }
+
+    #[test]
+    fn the_session_rate_comes_from_prometheus_is_kept_falls_back_and_a_pick_never_asks() {
+        let s = Scratch::new("rate");
+        let (probe, lib) = rate_reader(&s);
+        let r = reader(&probe);
+        let kept = probe.cache.join("session_rate");
+        // a pick (nospend) never asks Prometheus, so `cl` off the LAN does not wait
+        assert_eq!(r.session_rate(true, None), "0.5");
+        assert!(!kept.exists() && !lib.join("queries").exists());
+        write(
+            &lib.join("answer"),
+            r#"{"status":"success","data":{"result":[{"metric":{},"value":[0,"0.31"]}]}}"#,
+        );
+        assert_eq!(r.session_rate(false, None), "0.31");
+        let day_old = std::time::SystemTime::now() - std::time::Duration::from_secs(86400);
+        let f = fs::File::options().write(true).open(&kept).unwrap();
+        f.set_modified(day_old).unwrap();
+        assert_eq!(
+            r.session_rate(true, None),
+            "0.31",
+            "nospend reads it at any age"
+        );
+        fs::remove_file(lib.join("answer")).unwrap();
+        write(&kept, "0.31\n");
+        assert_eq!(r.session_rate(false, None), "0.31", "kept while fresh");
+        fs::remove_file(&kept).unwrap();
+        assert_eq!(
+            r.session_rate(false, None),
+            "0.5",
+            "unreadable: the default"
+        );
+        // a source keeps the queue-item rate: the Claude one is a different unit (ar-1018)
+        assert_eq!(r.session_rate(false, Some("codex")), "0.2");
+        let queries = fs::read_to_string(lib.join("queries")).unwrap();
+        let q: Vec<&str> = queries.lines().collect();
+        assert_eq!(q.len(), 3, "{queries}");
+        assert!(
+            q.iter().all(|l| l.starts_with("5 ")),
+            "PROM_TIMEOUT 5: {queries}"
+        );
+        assert!(q[0].ends_with(&rate_query(None)));
+        assert!(q[2].ends_with(&rate_query(Some("codex"))));
+    }
 
     fn agy(groups: &str) -> String {
         format!(
@@ -795,6 +883,11 @@ mod tests {
         assert!(
             rate_query(Some("codex")).contains(r#"claude_account_working_cost{account="codex"}"#)
         );
+        // each account collapses to one series, so a new metric label still has a partner 6h back
+        assert!(q.contains(
+            r#"max by (account) (claude_account_week_used_percent{kind=~"claude|"} offset 6h)"#
+        ));
+        assert!(rate_query(Some("codex")).contains(r#"avg_over_time((max by (account) (claude_account_working_cost{account="codex"}))[6h:5m]) and on (account)"#));
     }
 
     #[test]
