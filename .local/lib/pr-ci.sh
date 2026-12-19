@@ -34,7 +34,8 @@
 # A FAILURE that carries pullCut (pr_ci_steps adds it) is a cut too: every failure annotation of the job is
 # PR_CI_PULL_CUT's, the test image the registry did not serve, so the job stopped before any test ran (PR 5268
 # run 48233639630 spent fix-ci tries on it, ar-8724), or the fast shard's test step cut at its own
-# timeout-minutes, its tests' guard since the job's stopped counting the pod's start and stop (ar-10263).
+# timeout-minutes, its tests' guard since the job's stopped counting the pod's start and stop (ar-10263), or the
+# same cut on an ARC pod, whose hook reports it as a failed container exec (ar-10623).
 # pull_cut is that reading.
 # red_runs -> the Actions run ids of the red checks, comma-separated, - for none (what a rerun reruns).
 # PR_CI_NO_VERDICT: an ERE over workflow names whose checks say nothing about the PR's own branch, left
@@ -57,8 +58,10 @@ export PR_CI_REGATE="${PR_CI_REGATE-^re-gate: }"
 # test-image action's (.github/actions/test-image) line when a pool pod's pull of the image ran out its cap,
 # or the runner's line (actions/runner StepsRunner.cs) for tests.yml's `Fast tier shard` step cut at its
 # timeout-minutes, that step alone: a checkout stall's line stays beside a bats red, which adds no line of
-# its own (unit/pr_ci.bats pins the name). Empty: off.
-export PR_CI_PULL_CUT="${PR_CI_PULL_CUT-^(registry did not serve .* [(]cap [0-9]+ s[)]|The action 'Fast tier shard' has timed out after [0-9]+ minutes[.]\$)}"
+# its own (unit/pr_ci.bats pins the name). Or the container hook's line (actions-runner-controller's k8s hook)
+# when the exec into the job pod is cut: a shard cut at its step guard on a starved ARC pod ends with that
+# line and no "timed out" line of the runner's (#6377 run 50461303789, shards 16/64 and 20/64 at 600 s, ar-10623). Empty: off.
+export PR_CI_PULL_CUT="${PR_CI_PULL_CUT-^(registry did not serve .* [(]cap [0-9]+ s[)]|The action 'Fast tier shard' has timed out after [0-9]+ minutes[.]\$|Executing the custom container implementation failed[.]( Please contact your self hosted runner administrator[.])?\$)}"
 # pr_ci_regate <owner/repo> <red job ids> -> true when every red check is an Actions job whose failure
 # annotations, less the runner's own "Process completed with exit code" line, are all PR_CI_REGATE's: a
 # re-gate red and nothing else. A check that is not a job (-), a job with no such annotation, any other
