@@ -221,21 +221,10 @@ fn unit_part(s: &str) -> String {
     .unwrap_or_default()
 }
 
-/// The project the working dir belongs to, by the shared hooks' own resolver; empty when none.
+/// The project the working dir belongs to: project-map's `project_for_path`, the Rust twin of the
+/// shared hooks' `resolve_project_name`.
 fn project_name() -> String {
-    let lib = env_set("PROJECT_NAME_LIB").unwrap_or_else(|| {
-        format!(
-            "{}/.config/shared-hooks/project-name.sh",
-            env_set("HOME").unwrap_or_default()
-        )
-    });
-    stdout_of(
-        Command::new("bash")
-            .args(["-c", ". \"$1\" && resolve_project_name \"$2\"", "_", &lib])
-            .arg(logical_cwd())
-            .stderr(Stdio::null()),
-    )
-    .unwrap_or_default()
+    project_map::project_for_path(&logical_cwd().to_string_lossy())
 }
 
 /// The working dir as bash's `$PWD` spells it: the inherited `PWD` when it is absolute and names
