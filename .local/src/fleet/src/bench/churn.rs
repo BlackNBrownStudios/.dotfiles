@@ -3,10 +3,13 @@
 //! churn KPIs (kpi, kpi --trend) and the churn verb's table. Each prints what the jq it replaced
 //! printed, byte for byte.
 //!
-//! filed: a row's first added or filed event, counted once; followups: those no runner or hand
-//! wrote, a session's own (its 8-hex id is the writer and no origin); closed: done, or settled
-//! with a PR; dropped: dropped or dup, kept apart so one board cut never reads as work closed.
+//! filed: a row's first added or filed event, counted once; followups: those a session left as
+//! its own, read by the line's session (events.rs `session`: the outbox line's writer, never the
+//! triage that filed it, ar-10530), with no origin (field or `#origin/` tag: a plan phase or an
+//! agent-queue step is no follow-up); closed: done, or settled with a PR; dropped: dropped or
+//! dup, kept apart so one board cut never reads as work closed.
 
+use super::events::origin_tag;
 use super::kpi::{ratio, round_to, Obj};
 use super::live::windows;
 use crate::clock;
@@ -84,8 +87,7 @@ fn counted<'a>(
         add(e, "filed")?;
     }
     for e in &arr {
-        let by = e.at("by").as_str().unwrap_or("");
-        if !set(e.at("origin")) && session_id(by) {
+        if set(e.at("session")) && !set(e.at("origin")) && !origin_tag(e) {
             add(e, "followups")?;
         }
     }
@@ -318,6 +320,32 @@ mod tests {
     fn filed(ch: &Churn, at: i64, d: i64) -> Value {
         let mut kv = kpis(Some(ch), at, d).into_iter();
         kv.find(|(k, _)| k == "churn_filed_per_closed").unwrap().1
+    }
+
+    /// churn's followups over an ingest log: the outbox line's session counts, not the row's writer.
+    #[test]
+    fn a_followup_is_the_outbox_lines_session_even_when_triage_files_it() {
+        let ev = |j: &str| j.replace("TS", r#""ts":"2026-12-17T10:00:00-08:00""#);
+        let log = [
+            // An item session's line, which inbox-triage files: one follow-up (ar-10530).
+            ev(r##"{TS,"action":"added","from":"outbox","to":"","lane":"","text":"#agent #p:agent-runtime #from/ar-7 fix(x): one","key":"fix x one","by":"ar-7","session_id":"aaaa"}"##),
+            ev(r##"{TS,"action":"filed","from":"outbox","to":"agent-runtime","lane":"agent","id":"ar-1","text":"#agent #p:agent-runtime #from/ar-7 fix(x): one","by":"inbox-triage"}"##),
+            // A hand session triaging a runner's line: none, though its writer is 8-hex.
+            ev(r##"{TS,"action":"added","from":"outbox","to":"","lane":"","text":"#agent #p:agent-runtime #from/fleet-bench fix(x): two","key":"fix x two","by":"fleet-bench"}"##),
+            ev(r##"{TS,"action":"filed","from":"outbox","to":"agent-runtime","lane":"agent","id":"ar-2","text":"#agent #p:agent-runtime #from/fleet-bench fix(x): two","by":"c4f3ea78","session_id":"c4f3ea78-0"}"##),
+            // A session's plan phase, filed with its origin: none.
+            ev(r##"{TS,"action":"added","from":"outbox","to":"","lane":"","text":"#agent #p:agent-runtime #from/ar-7 #origin/plan P2 three","key":"p2 three","by":"ar-7","session_id":"aaaa"}"##),
+            ev(r##"{TS,"action":"filed","from":"outbox","to":"agent-runtime","lane":"agent","id":"ar-3","origin":"plan","text":"#agent #p:agent-runtime #from/ar-7 #origin/plan P2 three","by":"inbox-triage"}"##),
+            // An agent-queue step still in the outbox: none; a session's line still there: one.
+            ev(r##"{TS,"action":"added","from":"outbox","to":"","lane":"","text":"#agent #p:agent-runtime #from/ar-7 #origin/agent-queue check(x): four","key":"check x four","by":"ar-7","session_id":"aaaa"}"##),
+            ev(r##"{TS,"action":"added","from":"outbox","to":"","lane":"","text":"#agent #p:agent-runtime #from/ar-8 fix(x): five","key":"fix x five","by":"ar-8","session_id":"bbbb"}"##),
+        ]
+        .join("\n");
+        let evs = super::super::events::parse(&log, "agent-runtime");
+        let kinds = counted(&evs, None).unwrap();
+        let n = |k: &str| kinds.iter().filter(|(_, x)| *x == k).count();
+        assert_eq!(n("filed"), 5);
+        assert_eq!(n("followups"), 2, "ar-1 and the line ar-8 left");
     }
 
     #[test]

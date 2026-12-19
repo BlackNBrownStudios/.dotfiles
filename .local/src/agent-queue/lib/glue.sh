@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # agent-queue lib/glue.sh: the bash the Rust side runs as a program (cmd_glue): the forge read, the rbw listing, and the PR
-# and session probes of the native add.
+# and session probes of the native add, and the class mix config (class_cfg) the native listings and mix read.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # pr_listed_open <owner/repo#N> <checkout> -> the list file, when the PR is in its repo's open-PR list,
@@ -42,6 +42,25 @@ pr_list_refresh_bg() {
   disown 2>/dev/null || :
 }
 
+# class_cfg [--mix] -> AQ_CLASSES on one line: a class list, a window_days of whole days (default 7)
+# a lag_places, when set, of a number not below 0, and a min_live per class, when set, of a whole number not below 0. Plain, it is the order's config and needs
+# `on: true`; --mix (agent-queue mix) takes it on or off and also needs a starve_days of whole days
+# (default 3) inside the window. Only mix checks starve_days, so
+# a bad watch setting never turns the order off. Any other file fails, printing nothing (a file that is not
+# JSON: jq's error). `on` is the setting classes.on: the file's value, or a live `settings set classes.on` laid
+# over it (settings_json_overlay), whose malformed row fails it too, named on stderr.
+class_cfg() {
+  local doc
+  [ -r "$AQ_CLASSES" ] && doc=$(settings_json_overlay classes "$AQ_CLASSES") || return 1
+  # bounded: the literal true or false
+  jq -ce --argjson mix "$([ "${1:-}" = --mix ] && echo true || echo false)" 'def days: type == "number" and . >= 1 and . == floor;
+    select(($mix or .on == true) and (.classes | type) == "array" and (.classes | length) > 0 and (.window_days // 7 | days)
+      and (.lag_places == null or (.lag_places | type == "number" and . >= 0))
+      and all(.classes[]; .min_live == null or (.min_live | type == "number" and . >= 0 and . == floor))
+      and (($mix | not) or ((.starve_days // 3 | days) and (.starve_days // 3) <= (.window_days // 7))))' \
+    <<<"$doc" 2>/dev/null
+}
+
 # cmd_glue <probe> <arg>... -- the shared bash the Rust side runs as a program: the hold evaluator (hold_run passes it as
 # --glue) until the forge client is ported (plan P43), and the native add verb (fleet src/queue/add.rs) until the tmux and host
 # probes are. `pr-state <ref> [--now]` prints OPEN and the list file on a second line when the PR is in its repo's open list
@@ -51,9 +70,8 @@ pr_list_refresh_bg() {
 # check_pr_known, refused as it dies. `hand-session [<session>]`: the session, window and host a --running add records, tab
 # separated: with no session, this process's own (hand_start, hand_host); the session qualified with its world (qualified).
 # `plan-phases <plan>`: plan_phase_list, the checklist's one reader, for the phases-resolve op (src/queue/phaseresolve.rs).
-# `queued-order`: collect queued, the queued items as one JSON array in queue order (item-list --order), for native place
-# (src/queue/rowverbs.rs), which takes the order's env and mix config from here. `class-cfg`: class_cfg, the class mix config
-# (empty when the mix is off or its settings cannot be read), for native list and next (src/queue/lists.rs).
+# `class-cfg [--mix]`: class_cfg, the class mix config (empty when the mix is off or its settings cannot be read), for the
+# native list, next and place (src/queue/lists.rs) and, with --mix, mix (src/queue/tallies.rs).
 cmd_glue() {
   # gate: none
   local dir list session='' window='' host=''
@@ -72,12 +90,10 @@ cmd_glue() {
       printf '%s\t%s\t%s\n' "$session" "$window" "$host" ;;
     plan-phases) [ $# -eq 2 ] || die "usage: agent-queue glue plan-phases <plan>"
       plan_phase_list "$2" ;;
-    queued-order) [ $# -eq 1 ] || die "usage: agent-queue glue queued-order"
-      collect queued ;;
-    class-cfg) [ $# -eq 1 ] || die "usage: agent-queue glue class-cfg"
+    class-cfg) [ $# -eq 1 ] || [ "$#:${2-}" = 2:--mix ] || die "usage: agent-queue glue class-cfg [--mix]"
       _settings_ready 2>/dev/null || true
-      class_cfg ;;
-    *) die "usage: agent-queue glue pr-state <ref> [--now] | rbw-listing | pr-known <refs> | hand-session [<session>] | plan-phases <plan> | queued-order | class-cfg" ;;
+      class_cfg ${2:+"$2"} ;;
+    *) die "usage: agent-queue glue pr-state <ref> [--now] | rbw-listing | pr-known <refs> | hand-session [<session>] | plan-phases <plan> | class-cfg [--mix]" ;;
   esac
 }
 

@@ -28,8 +28,27 @@ use crate::call::Call;
 use crate::clock;
 use agent_core::admission::Table;
 use project_map::Registry;
+use std::cell::RefCell;
 use std::fs::File;
 use std::path::Path;
+
+thread_local! {
+    /// The `held <slug> -> <row>` or `inboxed <slug> -> inbox` line a board hold said last, for the plan
+    /// loop (planadd.rs), which adds each phase in this process and reads what became of it from here.
+    static HELD_OUT: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Remember a hold's stdout line for [`take_held`].
+fn keep_said(s: &admit::Said) {
+    if let Some(o) = &s.out {
+        HELD_OUT.with(|h| *h.borrow_mut() = Some(o.clone()));
+    }
+}
+
+/// The line the last board hold said on stdout, once; none when no hold said one since the last take.
+pub(super) fn take_held() -> Option<String> {
+    HELD_OUT.with(|h| h.borrow_mut().take())
+}
 
 /// AQ_EX_FINISHED: the slug's work already finished ok.
 pub(super) const EX_FINISHED: i32 = 4; // mechanism: the exit contract agent-queue add's callers read
@@ -374,17 +393,15 @@ impl Add<'_> {
             Ok(s) => s,
             Err(e) => return die(&e),
         };
+        keep_said(&s);
         let rc = admitops::say(&s);
         if rc > 1 {
             return Ok(rc);
         }
         let kept = self.keep()?;
-        let rc = admitops::say(&admit::overflow_said(
-            &kept,
-            &self.r.project,
-            &self.r.slug,
-            gates,
-        ));
+        let said = admit::overflow_said(&kept, &self.r.project, &self.r.slug, gates);
+        keep_said(&said);
+        let rc = admitops::say(&said);
         Ok(if rc == 0 { admit::EX_HELD } else { rc })
     }
 

@@ -7,6 +7,10 @@
 //!  "outcome":"ok","via":"web","to":{"priority":"high"}}
 //! ```
 //!
+//! A row of the action table writes its line in `action_table::run` (`Ctx::audited` names who
+//! asks), whichever surface runs it; a surface builds no entry for a row. A route that is no row
+//! (a board write, a note save) builds its own until it becomes one.
+//!
 //! `action` is `<noun>.<verb in the past tense>`; `actor` is the signed-in login (web), the local
 //! user (hub) or the session (cli); `outcome` is `ok` or `failed: <why>`; `from` is what the
 //! target held before, when the writer knew it, and `to` what was asked. `.local/lib/audit.sh`
