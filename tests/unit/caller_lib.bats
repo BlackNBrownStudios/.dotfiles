@@ -56,17 +56,6 @@ is() {
   assert_output no
 }
 
-@test "caller: at hand is from human, a human kind and no item of a session between" {
-  run is '{"kind":"human"}' caller_at_hand human
-  assert_output yes
-  run is '{"kind":"human"}' caller_at_hand ""
-  assert_output no
-  run is '{"kind":"human","claude":true,"item":"i1","origin":"hand"}' caller_at_hand human
-  assert_output no
-  run is '{"kind":"machine","headless":true,"claude":true}' caller_at_hand human
-  assert_output no
-}
-
 @test "caller: a session is a claude ancestor or an item; a human session is interactive only" {
   run is '{"kind":"human"}' caller_in_session
   assert_output no

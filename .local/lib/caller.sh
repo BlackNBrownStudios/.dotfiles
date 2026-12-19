@@ -65,8 +65,3 @@ caller_start() { caller_load; [ "$CALLER_KIND" = human ] && [ "$CALLER_TOOL" = f
 # caller_hand <from> <from_given> -> true for the human's hand: the kind is human (a terminal, or a session they
 # opened: the derivation says which) and no --from but `human` is named.
 caller_hand() { caller_load; [ "$CALLER_KIND" = human ] && { [ -z "$2" ] || [ "$1" = human ]; }; }
-
-# caller_at_hand <from> -> the human filed this at once, with no queue item of their own session between: from human,
-# a human kind and no item. A hand start skips the load and run-unit gates, so a machine filer, or an unattended
-# session that took the default from, waits for a dispatch pass.
-caller_at_hand() { caller_load; [ "$1" = human ] && [ "$CALLER_KIND" = human ] && [ -z "$CALLER_ITEM" ]; }

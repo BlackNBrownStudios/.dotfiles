@@ -1,7 +1,6 @@
 //! A plan's `## Phases` checklist as agent-queue reads it: the wait markers of each line, its key and
 //! its P<N> label, and the open phases grouped into queue items (`add --plan`). The one definition of
-//! each: the bash entry reaches them through the store ops of planops.rs, with the checklist that
-//! plan_phase_list (lib/plan-phases.sh, the one checklist reader) prints on their stdin.
+//! each: add --plan (planadd.rs, planrun.rs) reads them from the checklist plans.rs gives it.
 //!
 //! The markers a line carries: `(with N)` joins phase N's item, `(independent)` waits on --after alone
 //! as an unmarked line does, `(after N[, M]; needs <result>)` waits on the items of those earlier phases, `(at <date> <HH:MM>)`
