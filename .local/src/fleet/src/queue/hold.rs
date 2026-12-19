@@ -178,7 +178,7 @@ pub fn phase_line(l: &str) -> bool {
 
 /// The plan path of the first "Phase" in `text` that `start` accepts as a word start and that runs on
 /// as a phase brief's "Phase N[ and M] of the plan /<path>.md:".
-fn phase_at(text: &str, start: impl Fn(&str, usize) -> bool) -> Option<&str> {
+pub(crate) fn phase_at(text: &str, start: impl Fn(&str, usize) -> bool) -> Option<&str> {
     text.match_indices("Phase").find_map(|(i, _)| {
         if !start(text, i) {
             return None;

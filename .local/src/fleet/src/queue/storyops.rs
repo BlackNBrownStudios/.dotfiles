@@ -17,7 +17,7 @@ use project_map::Registry;
 use std::cell::RefCell;
 use std::path::Path;
 
-pub(crate) const OPS: [(&str, &[&str]); 10] = [
+pub(crate) const OPS: [(&str, &[&str]); 9] = [
     ("project-board", &["--project", "--map"]),
     ("row-brief", &["--words", "--body"]),
     (
@@ -55,7 +55,6 @@ pub(crate) const OPS: [(&str, &[&str]); 10] = [
     ),
     ("board-row-priority", &["--project", "--row", "--default"]),
     ("row-prio-write", &["--file", "--priority"]),
-    ("row-prios", &["--states", "--feed"]),
     (
         "takes-warn",
         &[
@@ -252,21 +251,6 @@ fn prio_op(c: &Call, n: &dyn Notes) -> Result<i32, String> {
                 eprintln!("{l}");
             }
         }
-        "row-prios" => {
-            let dir = Path::new(c.need("--dir")?);
-            let states: Vec<&str> = v(c, "--states").split_whitespace().collect();
-            if let Some((j, feed)) = storyprio::row_prios(n, dir, &states) {
-                // --feed: the board read itself, for the listing's sizes (sizing_join) to reuse. A
-                // failed write costs only that reuse: sizing_join reads the board itself.
-                let f = v(c, "--feed");
-                if !f.is_empty() {
-                    if let Err(e) = std::fs::write(f, feed) {
-                        eprintln!("row-prios: {f}: {e}");
-                    }
-                }
-                println!("{j}");
-            }
-        }
         "takes-warn" => {
             let names = Names {
                 plan: v(c, "--plan"),
@@ -349,7 +333,6 @@ mod tests {
             ),
             0
         );
-        assert_eq!(exit(d, &["row-prios", "--states", "queued running"]), 0);
         assert_eq!(go("prior-story", &["--slug", "x", "--project", "nolab"]), 0);
         // A flag the op does not take is a bad call.
         assert_eq!(

@@ -696,7 +696,7 @@ row_lane() {
 }
 
 # row_priority <raw line> [project] -> the queue priority the row asks for: a bare row is normal, the
-# row grammar's default, and a cleanup row is high whatever its #low (agent-queue's ORDER ranks it so).
+# row grammar's default, and a cleanup row is high whatever its #low (agent-queue's order, item-list --order, ranks it so).
 # row_priority_set sets PRIORITY; prio_word_set <rank> <cleanup_row> sets it from the two, which a walk has.
 prio_word_set() {
   PRIORITY=${PRIO_WORDS[$1]:-${PRIO_WORDS[PRIO_DEFAULT_RANK]}}

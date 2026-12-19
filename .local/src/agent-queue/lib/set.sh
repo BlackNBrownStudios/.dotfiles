@@ -11,7 +11,7 @@ place_step_target() {
 }
 
 # place <slug> (--after <slug> | --first | --up | --down | --clear): the human's place in the queue, a `pos:` number on a queued item.
-# ORDER sorts every placed item first, after the reds only, by pos, so a place beats urgent and the computed order of
+# The queue order (item-list --order) sorts every placed item first, after the reds only, by pos, so a place beats urgent and the computed order of
 # the rest follows. A placed item sorts before every unplaced one, so a drop after an unplaced row pins each queued
 # item up to that row too (a red keeps its own first place and is never pinned): the table then reads as dropped.
 # pos is renumbered 1..n over the placed items, only the ones whose number changes are written. --first puts the item
@@ -19,7 +19,7 @@ place_step_target() {
 # items a red does not head (--up at the head and --down at the tail change nothing; ar-8544). fleet-dispatch's pass_order
 # starts placed items in pos order, ahead of urgent, chain and short items (queue.sh). The order is read before the lock
 # (it asks notes), the writes take it, and an item that left queued in between is skipped. A start and a return to queued delete the pos
-# (move.sh), and ORDER reads it on a queued item only. A red item keeps the place the reds give it: it takes none.
+# (move.sh), and the order reads it on a queued item only. A red item keeps the place the reds give it: it takes none.
 cmd_place() {
   local usage="usage: agent-queue place <slug> (--after <slug> | --first | --up | --down | --clear)" slug="${1:?$usage}" mode="${2:-}" target="${3:-}"
   local f snap plan s p
@@ -157,7 +157,7 @@ cmd_set() {
   local cur
   if [ -z "${AQ_LOCKED-}" ]; then unlock; [ -n "$file" ] || { cur="$(find_item "$slug" any)" && f="$cur"; }; fi
   echo "$slug: $*"
-  # priority= goes on the row too, as bump writes it: the order reads the row (row_prios).
+  # priority= goes on the row too, as bump writes it: the order reads the row (item-list --order).
   for kv in "$@"; do
     [ "${kv%%=*}" = priority ] && [ "$(state_of "$f")" != done ] || continue
     row_prio_write "$f" "${kv#*=}"
@@ -485,7 +485,7 @@ client_set_guard() {
 
 # row_prio_write <file> <priority> -- put the item's new priority on its board row through notes (`ptask
 # tag --add`, which replaces the row's one priority tag), as gate_row writes a tag, so the row the
-# queue order reads (row_prios) says it too. An item with no row has only its own line. Says the
+# queue order reads (item-list --order) says it too. An item with no row has only its own line. Says the
 # command to run by hand when notes fails.
 row_prio_write() {
   aq_story row-prio-write --file "$1" --priority "$2" || store_rc $?

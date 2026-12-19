@@ -63,11 +63,11 @@ cmd_list() {
     if [ -n "$keys" ]; then
       snap_json --heads "$keys" ".[]" "${sel[@]}" || die "could not read the queue"
     else
-      snap_json $brief "$(order_filter "${sel[@]}") | .[]" "${sel[@]}" || die "could not read the queue"
+      snap_json $brief --order ".[]" "${sel[@]}" || die "could not read the queue"
     fi
     return 0
   fi
-  # The order's board read (row_prios) covers every row a live item works, so with no done item listed
+  # The order's board read (item-list --order) covers every row a live item works, so with no done item listed
   # the sizes join from that read instead of a second one: 0.12 s of a queued listing on hp-victus (ar-9524).
   local AQ_ROW_FEED=""
   [[ " $states " == *" done "* ]] || AQ_ROW_FEED="$(scratch_mktemp)" || die "could not make a temp file"
@@ -294,13 +294,14 @@ items_call() {
 # still reads by it. A variable, not stdout: a $(...) is a subshell, whose BASHPID is never the lock's.
 items_own() { own=""; [ "${AQ_HELD-}" != shared ] || [ "${AQ_LOCK_PID-}" != "$BASHPID" ] || own=1; }
 
-# items_json [--brief] [--rows | --heads <keys>] <jq filter> <file>... -> these items as one JSON array through the
+# items_json [--brief] [--rows | --heads <keys>] [--order <words> ...] <jq filter> <file>... -> these items as one JSON array through the
 # filter: the store's item-list (src/queue/items.rs), which reads every listed file once and asks every queued
 # item's hold in one evaluation. --brief cuts each task to its first line, its plan-phase lines and its last
 # Blocked heading and derives everything else as a full listing does (ar-9435). --rows derives no hold or
 # weight, for a writer that reads header keys, state, file and task alone (collect_rows). --heads <keys> reads
 # the header alone and keeps those keys, deriving only `by` and `row` when named (class_started, list --keys;
-# ar-7521). The lock is let go by the op, or here when it never got it.
+# ar-7521). Each --order, --classes, --age-step, --age-now, --mix-cache or --feed <value> that follows goes to
+# item-list as it is (snap_json --order). The lock is let go by the op, or here when it never got it.
 items_json() {
   local args=() rc own
   items_own
@@ -309,6 +310,9 @@ items_json() {
     --rows) args+=(--bare); shift ;;
     --heads) args+=(--heads "${2:?}"); shift 2 ;;
   esac
+  while :; do
+    case "${1-}" in --order | --classes | --age-step | --age-now | --mix-cache | --feed) args+=("$1" "$2"); shift 2 ;; *) break ;; esac
+  done
   local filter="$1"
   shift
   [ $# -gt 0 ] || { unlock_read; jq -nc "[] | $filter"; return; }
@@ -363,97 +367,6 @@ class_started() {
 # window_day <cfg> -> the first day of the mix window: window_days back, today counting as one.
 window_day() { since_day "$(($(jq -r '.window_days // 7' <<<"$1") - 1))"; }
 
-# mix_json [<states...> [--date D] [--since D]] -> a jq expression for the class config plus `done` and
-# `live`, class_started's window and live counts (MIX_JQ's base); null when AQ_CLASSES is not `on` or
-# class_cfg refuses it. Given the listing's own states and days, a listing that holds the whole window
-# (running, review and done since its first day) counts its own rows, read once: the expression
-# then reads the listed array, kept to the window. Reading done/ a second time cost a hub listing
-# 0.7 s of its 5 (ar-7706).
-mix_json() {
-  local cfg w since="" st=" "
-  cfg="$(class_cfg)" || { echo null; return 0; }
-  while [ $# -gt 0 ]; do
-    case "$1" in --since) since="$2"; shift 2 ;; --date) shift 2 ;; *) st+="$1 "; shift ;; esac
-  done
-  if [ -n "$since" ] && [[ "$st" == *" running "* && "$st" == *" review "* && "$st" == *" done "* ]] &&
-    w="$(window_day "$cfg")" && [[ ! "$since" > "$w" ]]; then
-    printf '(%s as $cfg | [.[] | select(.state == "running" or .state == "review"
-      or (.state == "done" and (.file | split("/") | .[-2]) >= "%s"))] | started_counts($cfg) | $cfg + {done: .window, live: .live})' "$cfg" "$w"
-    return 0
-  fi
-  class_window "$cfg" 2>/dev/null || echo null
-}
-
-# class_window <cfg> -> mix_json's base: the config plus `done` and `live`, class_started's window and live counts,
-# each done day of the window read from its count file in AQ_MIX_CACHE while that file's key holds: AQ_DIR, the
-# day, its directory's mtime (ns) and file count, and the config. Every item write is a rename, so a day's
-# directory changes whenever its items do. A day whose key changed, and running and review, are read
-# live, in one read. Window counts are sums over items, so the days' counts plus the live read's give
-# class_started's answer; its `recent` reads the clock, so `mix` reads every item live. A day changed in the last
-# second is counted and not kept: a write later in the same timestamp tick would leave its key as it was (git's
-# racy-clean rule). The read was 0.4 s of a 1.3 s queued listing on hp-victus, 3.5k done headers (ar-9164).
-# An empty AGENT_QUEUE_MIX_CACHE reads every day live.
-class_window() {
-  local FILES fs cfg=$1 since d m k n c v key now out line dir="" tmp keep="" kept=""
-  local -A keys=()
-  FILES=()
-  since="$(window_day "$cfg")" || return
-  [ -z "$AQ_MIX_CACHE" ] || dir="$AQ_MIX_CACHE/${AQ_DIR//\//_}"
-  printf -v now '%(%s)T' -1
-  while IFS=$'\t' read -r d m; do
-    [[ ! "$d" < "$since" ]] || continue
-    fs=("$AQ_DIR/done/$d"/*.md)
-    [ -e "${fs[0]-}" ] || fs=()
-    key="$AQ_DIR"$'\t'"$d $m ${#fs[@]}"
-    if [ -n "$dir" ] && [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
-      if { IFS= read -r k && IFS= read -r c && IFS= read -r v; } 2>/dev/null <"$dir/$d" && [ "$k" = "$key" ] && [ "$c" = "$cfg" ] &&
-        [[ "$v" =~ ^\{(\"[^\"]+\":[0-9]+(,\"[^\"]+\":[0-9]+)*)?\}$ ]]; then
-        kept+="${kept:+,}$v"
-        continue
-      fi
-      [ "${m%.*}" -ge $((now - 1)) ] 2>/dev/null || { keys[$d]=$key; keep+="${keep:+,}\"$d\""; }
-    fi
-    FILES+=("${fs[@]}")
-  done < <(find "$AQ_DIR/done" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -printf '%f\t%T@\n' 2>/dev/null)
-  list_files running review
-  # The first line is the answer; each day to keep follows as [<day>, <its window counts>].
-  out="$(items_json --heads "$CLASS_KEYS $STARTED_KEYS" "$CLASS_JQ $STARTED_JQ $cfg as \$cfg | [$kept] as \$kept | [$keep] as \$keep
-    | started_counts(\$cfg) as \$all
-    | (map(select(.state == \"done\")) | group_by(.file | split(\"/\") | .[-2])
-      | map({key: (.[0].file | split(\"/\") | .[-2]), value: started_counts(\$cfg).window}) | from_entries) as \$days
-    | (\$cfg + {done: (reduce (\$kept[], \$all.window | to_entries[]) as \$e ({}; .[\$e.key] += \$e.value) | to_entries | sort_by(.key) | from_entries),
-        live: \$all.live}),
-      (\$keep[] | [., (\$days[.] // {})])" "${FILES[@]}")" || return
-  printf '%s\n' "${out%%$'\n'*}"
-  [ -n "$dir" ] || return 0
-  # A day that left the window is never read again, nor a temp file of one (a listing killed mid-write).
-  for k in "$dir"/* "$dir"/.2*; do n=${k##*/}; [ -e "$k" ] && [[ "${n#.}" < "$since" ]] && rm -f -- "$k"; done
-  [ -n "$keep" ] && mkdir -p "$dir" 2>/dev/null || return 0
-  while IFS= read -r line; do
-    [[ "$line" =~ ^\[\"([0-9-]{10})\",(.*)\]$ ]] || continue
-    d=${BASH_REMATCH[1]} v=${BASH_REMATCH[2]}
-    # Written whole, then renamed in, so a concurrent listing never reads half a file.
-    tmp="$(mktemp "$dir/.$d.XXXXXX" 2>/dev/null)" || continue
-    printf '%s\n%s\n%s\n' "${keys[$d]}" "$cfg" "$v" >"$tmp" && mv -f -- "$tmp" "$dir/$d" || rm -f -- "$tmp"
-  done < <(tail -n +2 <<<"$out")
-}
-
-# order_filter <states...> -> ORDER with $rowprio (row_prios), $agestep and $agenow bound. A listing with
-# queued items binds $mix (mix_json, given the listing's states and days); any other orders without it, so a
-# read of running or done items pays no read of done/. $agenow is AQ_AGE_NOW, else the wall clock.
-# The board read (row_prios) runs while mix_json counts: each took about 0.15 s of a queued listing on
-# hp-victus, one after the other (ar-9524).
-order_filter() {
-  local mix=null rows agenow="$AQ_AGE_NOW" rfd
-  exec {rfd}< <(row_prios "$@")
-  [[ " $* " != *" queued "* ]] || mix="$(mix_json "$@")"
-  rows="$(cat <&"$rfd")"
-  exec {rfd}<&-
-  [ -n "$agenow" ] || printf -v agenow '%(%s)T' -1
-  printf '%s %s %s %s %s %s as $mix | %s as $rowprio | %s as $agestep | %s as $agenow | %s' \
-    "$HUMAN_ASK_JQ" "$CHAIN_JQ" "$CLASS_JQ" "$STARTED_JQ" "$MIX_JQ" "${mix:-null}" "${rows:-null}" "$AQ_AGE_STEP" "$agenow" "$ORDER"
-}
-
 # list_files <states...> [--date D] [--since D] -> appends the caller's FILES with the item files in
 # those states, each state oldest first; done is one day (--date, today by default) or every day
 # from --since on, which wins.
@@ -477,23 +390,34 @@ list_files() {
   done
 }
 
-# snap_json [--brief] [--rows | --heads <keys>] <jq filter> <states...> [--date D] [--since D] -> items_json of those states. With no
-# lock held it takes the shared one for the listing and the read alone (items_json lets it go), so it
-# runs where it reads: a $(...) cannot let go of a lock its parent holds.
+# snap_json [--brief] [--order] [--rows | --heads <keys>] <jq filter> <states...> [--date D] [--since D] -> items_json of those
+# states. With no lock held it takes the shared one for the listing and the read alone (items_json lets it go), so
+# it runs where it reads: a $(...) cannot let go of a lock its parent holds. --order puts them in queue order
+# before the filter (item-list --order, src/queue/order.rs): rank, each row's board priority (its board read also
+# goes to AQ_ROW_FEED when set), aging by AQ_AGE_STEP from AQ_AGE_NOW or the wall clock, and, when the states
+# hold queued, the class mix over class_cfg, read before the lock as the mix has always read it.
 snap_json() {
-  local rows="" brief="" heads="" filter FILES=()
+  local rows="" brief="" heads="" order="" cfg="" ord=() filter FILES=()
   [ "$1" != --brief ] || { brief=--brief; shift; }
+  [ "$1" != --order ] || { order=1; shift; }
   [ "$1" != --rows ] || { rows=--rows; shift; }
   [ "$1" != --heads ] || { heads="$2"; shift 2; }
   filter="$1"
   shift
+  if [ -n "$order" ]; then
+    ord=(--order "$*" --age-step "$AQ_AGE_STEP" --mix-cache "$AQ_MIX_CACHE")
+    [ -z "$AQ_AGE_NOW" ] || ord+=(--age-now "$AQ_AGE_NOW")
+    [ -z "${AQ_ROW_FEED-}" ] || ord+=(--feed "$AQ_ROW_FEED")
+    [[ " $* " != *" queued "* ]] || cfg="$(class_cfg)" || cfg=""
+    [ -z "$cfg" ] || ord+=(--classes "$cfg")
+  fi
   [ -n "${AQ_HELD-}" ] || lock_read
   list_files "$@"
-  if [ -n "$heads" ]; then items_json --heads "$heads" "$filter" "${FILES[@]}"; else items_json $brief $rows "$filter" "${FILES[@]}"; fi
+  if [ -n "$heads" ]; then items_json --heads "$heads" "${ord[@]}" "$filter" "${FILES[@]}"; else items_json $brief $rows "${ord[@]}" "$filter" "${FILES[@]}"; fi
 }
 
 # collect <states...> [--date D] [--since D] -> a JSON array of items, in queue order.
-collect() { snap_json "$(order_filter "$@")" "$@"; }
+collect() { snap_json --order . "$@"; }
 
 # collect_rows <states...> -> collect for a writer that reads only an item's slug, row and plan
 # under the exclusive lock (link_row, repoint_row, add_plan): no hold, weight, ready or order is
@@ -551,18 +475,6 @@ cmd_admission() {
   case "${1:-}" in --json | '') ;; --exemptions) aq_store admission-rows || store_rc $?; return ;; *) die "unknown option: $1" ;; esac
   r="$(snap_json '[.[] | select(.hold == null)] | length' queued)" || die "the queue could not be read"
   admit_run admission --runnable "$r" --days "$(held_days_setting)" --log "$AQ_ADMISSION_LOG" ${1:+--json}
-}
-
-# row_prios <states...> -> {"<board>:<id>": priority} of each open board row an item in those states
-# (done aside) works (its row: or from: board: header, the items engine's .row), one board_ids read of those rows,
-# or nothing when no item works a row or notes cannot answer (each item then keeps its own line). The
-# row is where an item's priority lives (ar-3011): ORDER's row_prio reads it, so a retag re-ranks the
-# item. Only the rows items work: the map is bound into the jq program text, and the whole board's
-# (4,700 rows) was past the kernel's argument limit, so every ordered list failed. An untagged row reads
-# normal in the feed, as fleet-dispatch row_priority maps it. With AQ_ROW_FEED set (cmd_list) the board
-# read itself goes to that file too, for the listing's sizes (sizing_join).
-row_prios() {
-  aq_story row-prios --states "$*" ${AQ_ROW_FEED:+--feed "$AQ_ROW_FEED"} || store_rc $?
 }
 
 # cmd_overlaps [--self <slug>]... <row id>... -> `<id><TAB><slug><TAB><state><TAB><sessions>` for each row id an
