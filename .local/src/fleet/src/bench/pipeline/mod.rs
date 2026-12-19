@@ -18,7 +18,7 @@ use crate::json::{self, Value};
 use std::cmp::Ordering;
 
 /// fmt.sh's `epoch` (live.rs) on a value: None for null or a non-string.
-pub(super) fn epoch(v: &Value) -> Option<i64> {
+pub(crate) fn epoch(v: &Value) -> Option<i64> {
     v.as_str().and_then(crate::clock::epoch)
 }
 

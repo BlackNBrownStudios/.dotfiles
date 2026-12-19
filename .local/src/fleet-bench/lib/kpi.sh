@@ -86,32 +86,8 @@ close_start_kpi() {
   [ -n "$ten" ] && [ "$ten" -gt "$since" ] && since=$ten
   done=$(bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_CLOSE" --since "$(date -d "@$(( since - 86400 ))" +%F)" 2>/dev/null) || { echo '{}'; return 0; }
   act=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) || { echo '{}'; return 0; }
-  # bounded: t, s, ten and look are numbers; the items go by --slurpfile
-  jq -nc --argjson t "$1" --argjson s "$since" --argjson ten "${ten:-null}" --argjson look "$BENCH_CLOSE_LOOK_S" --slurpfile rl "$BENCH_ROOM_LOG" \
-     --slurpfile d <(printf '%s\n' "$done") --slurpfile a <(printf '%s\n' "$act") "$JQ_LIB"'
-    def lb($x): . as $v | [0, length] | until(.[0] >= .[1]; ((.[0] + .[1]) / 2 | floor) as $m
-      | if $v[$m] < $x then [$m + 1, .[1]] else [.[0], $m] end) | .[0];
-    def owed: [.r, .m] | min;
-    def open: owed > 0;
-    [$rl[] | objects | {e: (.ts | epoch), r: (.runnable // 0), m: .room, w: .wake}
-     | select(.e != null and .e >= $s and .e <= $t and (.m | numbers))] | sort_by(.e) as $rm
-    | ($rm | map(.e)) as $re | ($rm | length) as $n
-    | [$d[], $a[] | select((.mode // "") != "job") | {slug, e: (.started, .first_started | epoch | numbers)} | select(.e <= $t)]
-      | unique | map(.e) | sort as $st
-    | [$d[] | select((.mode // "") != "job") | {f: (.finished | epoch), b: (.started | epoch)}
-       | select(.f != null and .b != null and .f > $s and .f <= $t and .f - .b > 120) | .f] | sort
-    | map(. as $f | ($re | lb($f)) as $i
-          | first(range($i; $n) | select($re[.] <= $f + $look and ($rm[.] | open))) as $j
-          | {f: $f, j: $j, t0: ([$f, (if $j > $i then $re[$j - 1] else $f end), ($rm[$j].w | numbers // $f)] | max)})
-    | group_by(.j) | map(sort_by(.t0) | .[:($rm[.[0].j] | owed)]) | add // [] | sort_by(.t0)
-    | reduce .[] as $c ({p: 0, out: []};
-        (first(range($c.j + 1; $n) | select($rm[.] | open | not) | $re[.]) // $t) as $end
-        | ([($st | lb($c.t0)), .p] | max) as $k
-        | if $k < ($st | length) and $st[$k] <= $end then .p = $k + 1 | .out += [{f: $c.f, gap: ($st[$k] - $c.t0)}]
-          else .out += [{f: $c.f, gap: ($end - $c.t0), u: ($end < $t)}] end)
-    | .out as $g
-    | def w($x): [$g[] | select(.f > $t - $x * 86400)];
-      w(7) as $a | {close_to_start_p90_s: {"7d": ($a | map(.gap) | p90), "28d": (if ($ten // 0) > $t - 28 * 86400 then null else w(28) | map(.gap) | p90 end), n: ($a | length), unserved: ($a | map(select(.u)) | length)}}' 2>/dev/null || echo '{}'
+  bench_store close-start --now "$1" --since "$since" --ten "$ten" --look "$BENCH_CLOSE_LOOK_S" --room "$BENCH_ROOM_LOG" \
+    --done <(printf '%s\n' "$done") --act <(printf '%s\n' "$act") 2>/dev/null || echo '{}'
 }
 
 # close_tenure -- rc 0 when this machine's BENCH_ROOM_LOG is the one close_to_start_p90_s counts: it holds the
@@ -187,12 +163,7 @@ kpi_table() { bench_store kpi-table --days "$BENCH_QUEUE_DAYS" <<<"$1"; }
 
 # vitals_json <kpi json> -> the BENCH_VITALS rows in their order, each with the question it answers. A key
 # kpi_json does not carry stays as a row with no value: a dropped row reads as a healthy one.
-vitals_json() {
-  local vit
-  vit=$(bench_store vitals --spec "$BENCH_VITALS") || return 1
-  # bounded: one {question, kpi} per BENCH_VITALS word, a handful of conf names
-  jq -c --argjson vit "$vit" '. as $k | [$vit[] | {"7d": null, "28d": null, threshold: null, bound: null, status: "-", now: false} + ($k[.kpi] // {}) + .]' <<<"$1"
-}
+vitals_json() { bench_store vitals --spec "$BENCH_VITALS" <<<"$1"; }
 
 # vitals_table <kpi json> -> the front page: the scorecard's first table and `kpi --vitals`
 vitals_table() {
@@ -391,25 +362,9 @@ nearest_promotion_line() {
 # BENCH_TRAINEE_FLOOR_LOG (fleet-dispatch trainee_floor_record), so a day that landed nothing says why after the
 # journal that held it rolled (ar-10582). An unreadable queue reads ?.
 trainee_days() {
-  local since items lanes
-  since=$(date -u -d "@$(( $1 - 6 * 86400 ))" +%F)
-  items=$(bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_MODELS" --since "$since" 2>/dev/null) || { echo "- Last 7 days: ? (the queue's done items unreadable)"; return 0; }
-  lanes=$(jq -cnR '[inputs | fromjson? | objects | select(.lane == "trainee") | .id | strings]' "$BENCH_LANE_LOG" 2>/dev/null) || lanes='[]'
-  echo "- Last 7 days (UTC), trainee items landed, else why the floor started no trainee run that day:"
-  jq -rnR --arg now "$1" --rawfile floor <(cat "$BENCH_TRAINEE_FLOOR_LOG" 2>/dev/null) --slurpfile lanes <(printf '%s\n' "$lanes") '
-    ($lanes[0] | map({(.): true}) | add // {}) as $trainee_run
-    | [inputs | fromjson? | objects | select(.outcome == "landed" and (.trainee != null or $trainee_run[.lane_run // ""]))
-       | (.finished // "")[0:10]] as $landed
-    | [$floor | split("\n")[] | fromjson? | objects] as $causes
-    | range(0; 7) as $i
-    | (($now | tonumber) - $i * 86400 | strftime("%Y-%m-%d")) as $d
-    | ([$landed[] | select(. == $d)] | length) as $n
-    | if $n > 0 then "  - \($d): \($n) landed"
-      else ([$causes[] | select((.ts // "")[0:10] == $d) | "\(.why) (\(.host))"] | reduce .[] as $c ([]; if index([$c]) then . else . + [$c] end)) as $w
-        | "  - \($d): 0 landed; " + (if $w == [] then "no floor cause recorded"
-            elif ($w | length) > 3 then ($w[-3:] | join("; ")) + "; and \(($w | length) - 3) earlier"
-            else ($w | join("; ")) end)
-      end' <<<"$items"
+  local items
+  items=$(bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_MODELS" --since "$(date -u -d "@$(( $1 - 6 * 86400 ))" +%F)" 2>/dev/null) || { echo "- Last 7 days: ? (the queue's done items unreadable)"; return 0; }
+  bench_store trainee-days --now "$1" --lanes "$BENCH_LANE_LOG" --floor "$BENCH_TRAINEE_FLOOR_LOG" <<<"$items"
 }
 
 # trainee_section <now>: the trainee ladder in the scorecard. Per pair (lane trainee in model-lane's log,
