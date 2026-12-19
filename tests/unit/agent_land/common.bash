@@ -221,7 +221,9 @@ merge-tree) [ ! -f "$NOTES_FIXTURE/tree.conflicts" ] || { : >"$NOTES_FIXTURE/mer
   [ "$2" != --write-tree ] || cat "$NOTES_FIXTURE/merge.tree" 2>/dev/null || echo 0123456789abcdef ;;
 # after-merge: the base's .agent-land/after-merge (none when absent); any other show prints nothing
 # role-targets: the merged commit's .agent-land/role-targets (none when absent)
+# queue-statuses: the base's .agent-land/queue-statuses (none when absent)
 show) case "$2" in *:.agent-land/after-merge) cat "$NOTES_FIXTURE/after-merge" 2>/dev/null || exit 128 ;;
+  *:.agent-land/queue-statuses) cat "$NOTES_FIXTURE/queue-statuses" 2>/dev/null || exit 128 ;;
   *:.agent-land/role-targets) cat "$NOTES_FIXTURE/role-targets" 2>/dev/null || exit 128 ;; esac ;;
 # tree/: the files of the commit git archive packs (an empty tar when absent)
 archive) mkdir -p "$NOTES_FIXTURE/tree"; tar -C "$NOTES_FIXTURE/tree" -cf - . ;;

@@ -13,6 +13,9 @@ fn queue(v: &Vault) -> String {
     )
     .unwrap();
     fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    // Another test's fork can still hold the stub's write fd (ETXTBSY), and the overlap check
+    // would read that as no answer.
+    crate::config::test_exec_ready(&bin, &[]);
     bin.to_string_lossy().into_owned()
 }
 
