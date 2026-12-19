@@ -60,7 +60,7 @@ bench_read() {
 # day, set by chain_share under with_reads) a view of `--state S [--since D] [--brief]` with D at or after that day is cut
 # from one `--state all --since BENCH_QUEUE_SINCE` listing read through bench_read, by list_files' rule: a live item by its
 # state, a done one by the day directory it finished in, today's with no --since. A --brief view keeps the whole task, a
-# superset no done reader reads (ar-9435). A cut view keeps the listing's order, not agent-queue's ORDER for those states (done
+# superset no done reader reads (ar-9435). A cut view keeps the listing's order, not agent-queue's order for those states (done
 # items share its class-mix interleave): no chain counter reads an item's place, only sets and counts. A --keys read (a month of headers), --date or an older day lists on its own:
 # one 28-day full listing is 14.6 CPU-s, more than the seven listings it would replace, 17 CPU-s (ar-9440).
 queue_view() {

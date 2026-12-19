@@ -97,7 +97,7 @@ cmd_set() {
   local cur
   if [ -z "${AQ_LOCKED-}" ]; then unlock; [ -n "$file" ] || { cur="$(find_item "$slug" any)" && f="$cur"; }; fi
   echo "$slug: $*"
-  # priority= goes on the row too, as bump writes it: the order reads the row (row_prios).
+  # priority= goes on the row too, as bump writes it: the order reads the row (item-list --order).
   for kv in "$@"; do
     [ "${kv%%=*}" = priority ] && [ "$(state_of "$f")" != done ] || continue
     row_prio_write "$f" "${kv#*=}"
@@ -273,7 +273,7 @@ client_set_guard() {
 
 # row_prio_write <file> <priority> -- put the item's new priority on its board row through notes (`ptask
 # tag --add`, which replaces the row's one priority tag), as gate_row writes a tag, so the row the
-# queue order reads (row_prios) says it too. An item with no row has only its own line. Says the
+# queue order reads (item-list --order) says it too. An item with no row has only its own line. Says the
 # command to run by hand when notes fails.
 row_prio_write() {
   aq_story row-prio-write --file "$1" --priority "$2" || store_rc $?

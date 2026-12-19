@@ -1,6 +1,8 @@
 //! The items engine: an item file read as the JSON object every reader of the queue takes (`list
 //! --json`, stats, show, the hub, dispatch), and a listing of files read as one array. The bash
 //! items_json and item_json (lib/list.sh) call these two ops and run their jq filter over the answer.
+//! `--order <states...>` sorts the listing into the queue order before it is printed (order's doc,
+//! with its --classes, --mix-cache, --age-step, --age-now and --feed).
 //!
 //! `item-list [--brief] [--bare | --heads <keys>]`: the files named one a line on stdin -> one JSON array,
 //! the listed active files in their order, then the listed done ones. `item-one <file>` -> that item's
@@ -73,7 +75,18 @@ const OPS: [(&str, bool, &[&str]); 2] = [
     (
         "item-list",
         true,
-        &["--brief", "--bare", "--heads", "--unlock-fd"],
+        &[
+            "--brief",
+            "--bare",
+            "--heads",
+            "--unlock-fd",
+            "--order",
+            "--classes",
+            "--mix-cache",
+            "--age-step",
+            "--age-now",
+            "--feed",
+        ],
     ),
     ("item-one", true, &["--unlock-fd"]),
 ];
@@ -704,18 +717,40 @@ fn op_item_list(c: &Call) -> Result<i32, String> {
     let old: Vec<Read1> = old.iter().filter_map(read).collect();
     let out: Vec<Value>;
     if let Some(keys) = keys {
-        out = act
-            .iter()
-            .chain(&old)
-            .map(|r| heads_item(r, &keys, &need))
-            .collect();
+        out = heads_rows(&act, &old, &keys, &need);
     } else if bare {
         out = act.iter().chain(&old).map(|r| item(r, None)).collect();
     } else {
         out = derived(c, dir, &act, &old, want)?;
     }
+    let out = match c.flag("--order") {
+        Some(words) => super::order::apply(c, dir, words, out)?,
+        None => out,
+    };
     println!("{}", Value::Arr(out).to_json());
     Ok(0)
+}
+
+/// The --heads listing of `files` (active first, then done) as item-list --heads reads it, for the
+/// class window's count (order).
+pub(super) fn heads_of(dir: &str, files: &[String], keys: &[String]) -> Vec<Value> {
+    let need = heads_need(keys);
+    let keep: Vec<String> = keys.iter().chain(&need).cloned().collect();
+    let done_pre = format!("{dir}/done/");
+    let (old, act): (Vec<&String>, Vec<&String>) =
+        files.iter().partition(|f| f.starts_with(&done_pre));
+    let read = |f: &&String| read_item(dir, f, Some(&keep), false);
+    let act = items_of(dir, act.iter().filter_map(read).collect());
+    let old: Vec<Read1> = old.iter().filter_map(read).collect();
+    heads_rows(&act, &old, keys, &need)
+}
+
+/// The --heads rows: the active items, then the done ones.
+fn heads_rows(act: &[Read1], old: &[Read1], keys: &[String], need: &[String]) -> Vec<Value> {
+    act.iter()
+        .chain(old)
+        .map(|r| heads_item(r, keys, need))
+        .collect()
 }
 
 /// `item-one <file>`: one item asks the store for its own `after:` items instead of reading the
