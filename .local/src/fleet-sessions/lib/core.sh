@@ -173,30 +173,10 @@ main() {
 # PR reads, where each rule and its why live), one-line wrappers here under the names collect, the other tools and the
 # tests call. The reads that run outside programs or hold per-pass state stay in collect.sh until it is ported.
 
-# asks_store <op> [flag value]... [-- word...] -> sess_store <op> over the pending asks, as collect read them once
-# for its whole pass (PENDING_ASKS; the store keeps every ask ever filed), else read now.
-asks_store() { local op="$1"; shift; sess_store "$op" --pending <(printf '%s\n' "${PENDING_ASKS-$(pending_asks)}") "$@"; }
-
 # pending_asks -> "<claude session>\t<ask id>\t<parked_until while parked>" per pending ask and owner line; 1 when
-# the store cannot be read, and collect marks its pass blind.
+# the store cannot be read, and collect marks its pass blind. Which of them a row holds is row-asks' (row.rs).
 pending_asks() { sess_store pending-asks --root "$ASK_ROOT"; }
 
-# asks_for <claude session id> -> the ids of the pending asks it owns, one per line.
-asks_for() { asks_store asks-for -- "$1"; }
-
-# item_asks <live items, jsonl> <item_of's answer> <this session id> <panel rows, jsonl> -> the pending asks
-# the item's earlier sessions filed, skipping one a panel row shows live (ar-4650).
-item_asks() { asks_store item-asks --panel <(printf '%s\n' "${4:-}") -- "${2:-}" "${3:-}" <<<"$1"; }
-
-# held_asks <live items, jsonl> <item_of's answer> -> the pending asks an item running here holds by an ask: tag (ar-5878).
-held_asks() { asks_store held-asks -- "$2" <<<"$1"; }
-
-# handed_asks <qheld: "<ask id>\t<the holding item's sessions>" lines> <this session id> -> the asks a live item
-# took over from this session (ar-764), but one it joined after its poster without running the holder.
-handed_asks() { asks_store handed-asks -- "$2" <<<"$1"; }
-
-# parked_of <ask ids, comma-separated> -> how many of them pending_asks reads as parked.
-parked_of() { asks_store parked-of -- "$1"; }
 
 # heavy_panes -> the panes (<server>/<pane id>) fleet-assess names as holding a heavy process, one per line (ar-290).
 heavy_panes() { sess_store heavy-panes --assess "$(command -v fleet-assess || echo "$SESSIONS_BIN/fleet-assess")"; }
@@ -268,10 +248,6 @@ activity_line() { pass_store activity --edit-re "$EDIT_TOOLS_RE" "$1" "$2" "$3" 
 parked_lines() { sess_store parked-lines --dir "$PARKED_DIR" <<<"$1"; }
 
 # The row's item reads are store ops (src/sessions/items.rs, where each rule and its why live).
-# item_of <qitems> <session id> <[host@]server:tmux session> <claudes in that tmux session> <claude start epoch|-> ->
-# own:<slug>[,<slug>...], review:<slug> pr <n|->, moved:<slug> moved on (<where>), or - (ar-5878, ar-8936).
-item_of() { sess_store item-of --host "${FLEET_HOST:-}" -- "$2" "$3" "$4" "$5" <<<"$1"; }
-
 # row_plan <islugs: comma list or -> <started epoch> <fallback plan|-> -> the plan the row's phases are read from:
 # the item's own ~/.claude/plans/<slug>.md, then that plan's one home in PLANS_STORE (ar-379, ar-3465).
 row_plan() { sess_store row-plan --store "$PLANS_STORE" -- "$1" "$2" "${3:--}"; }
@@ -284,11 +260,8 @@ own_slugs() { sess_store own-slugs -- "$1"; }
 # another session that holds the row's PR, else nothing (ar-4314, ar-4420).
 chain_hold() { sess_store chain-hold -- "${2:-}" "${3:-}" <<<"$1"; }
 
-# dispatch_tag <collect's items> <item_of's relation> <its comma list of slugs> -> [dispatch:] tag, else - (ar-860).
+# dispatch_tag <collect's items> <the row's item relation> <its comma list of slugs> -> [dispatch:] tag, else - (ar-860).
 dispatch_tag() { sess_store dispatch-tag -- "$2" "$3" <<<"$1"; }
-
-# handoff_of <collect's qhand> <item_of's answer> -> "<ask id>\t<doc>" when a doc+ask item handed its work over, else nothing.
-handoff_of() { sess_store handoff-of --asks "$ASK_ROOT" -- "$2" <<<"$1"; }
 
 # phases_word <plan file|-> <in plan mode 0|1> <done> <total|-> -> session_bucket's <phases> word: -, missing, none or
 # done/total (health.rs phases_word, ar-2368, ar-3918).
@@ -318,9 +291,9 @@ phases_word() { sess_store phases-word -- "$1" "$2" "$3" "$4"; }
 #                [<cron: yes when a recurring cron the session scheduled is still live (wake_facts), or ->]
 #                [<merged PRs: work_blockers' 23rd, - here>]
 #                [<carried: the live items its own running items filed (carried_by) and the open PRs they record (item_open_prs, "<repo>#<n>"), comma-separated, or ->]
-#                [<detached: an idle session's gate, test or queue process (detached_gate) runs detached: the session's next
+#                [<detached: an idle session's gate, test or queue process (probes.rs detached_gate) runs detached: the session's next
 #                 wake-up (wake_facts' wake, not tied to the gate's end), none when it has none, or - when no such process runs>]
-#                [<landers: its own running items own_parked_pr stamped pr_owner: land (item_landers), comma-separated, or ->]
+#                [<landers: its own running items own_parked_pr stamped pr_owner: land (handoffs.rs item_landers), comma-separated, or ->]
 #   -> "BUCKET reason"
 # <git> is 1 in a repo, 0 outside one, gone when the cwd itself no longer exists (a reaped worktree).
 # Who must act decides before whether the session is active: an ask waits on the human, and
@@ -334,8 +307,7 @@ session_bucket() { bucket_store bucket "$@"; }
 # The classifier is fleet-sessions' `store` bucket ops (src/sessions/bucket.rs), over session_bucket's arguments:
 # session_finished <session_bucket's arguments> -> exit 0 when the work half of DONE holds; work_blockers <open ask ids,
 # comma-separated> <session_bucket's arguments> -> every reason it does not, "; "-separated; handed_off <item> <pr>
-# <dirty> <in_pr> [<job>] -> exit 0 when the open PR is another item's and nothing here is outside it; canary_open
-# <item> -> the slug of a canary item still running for this session, else nothing.
+# <dirty> <in_pr> [<job>] -> exit 0 when the open PR is another item's and nothing here is outside it.
 bucket_store() {
   local op="$1"; shift
   sess_store "$op" --idle-min "$FLEET_IDLE_MIN" --stale-min "$FLEET_SHELL_STALE_MIN" --hung "$HUNG_REASON" \
@@ -344,24 +316,16 @@ bucket_store() {
 session_finished() { bucket_store finished "$@"; }
 work_blockers() { bucket_store blockers "$@"; }
 handed_off() { bucket_store handed-off "$@"; }
-canary_open() { bucket_store canary-open "$1"; }
 
 # The gate, wait, wake and handoff reads are fleet-sessions' `store` ops (src/sessions/waits.rs, tasks.rs, wakes.rs and
 # handoffs.rs document each); these wrappers pass this pass's settings.
-# proc_lines <cwd> [<claude pid>] [<worker wait>] -> wp_procs' pick from this pass's snapshot (collect sets PROC_SNAP, so a
-# pass reads /proc once), the processes the store's live-wait and queue-procs read; nothing for a worker's row, whose
-# procs come in <worker wait>. Callers capture it before the store starts: a live read in a pipe could list the store.
-proc_lines() { [ -n "${3:-}" ] || wp_procs "${PROC_SNAP:-}" "$1" "${2:-0}"; }
-# live_wait <cwd> [<claude pid>] [<worker wait>] -> queue, gate, test, build or checkout when such a process runs, else nothing.
-live_wait() { local p; p="$(proc_lines "$@")"; sess_store live-wait --gates "$FLEET_QUEUE_GATES" --conf "$FLEET_TIME_USE_CONF" --wait "${3:-}" <<<"$p"; }
+# live_wait <cwd> [<claude pid>] [<worker wait>] -> queue, gate, test, build or checkout when such a process runs, else nothing;
+# the op reads the processes from this pass's /proc snapshot (collect sets PROC_SNAP) or the worker's wait (probes.rs).
+live_wait() { sess_store live-wait --gates "$FLEET_QUEUE_GATES" --conf "$FLEET_TIME_USE_CONF" --snap "${PROC_SNAP:-}" --wait "${3:-}" -- "$1" "${2:-0}"; }
 # watched_gate <transcript> [<cwd>] -> queue or ended for an open pgrep loop on a FLEET_QUEUE_GATES gate, else nothing.
 watched_gate() { sess_store watched-gate --gates "$FLEET_QUEUE_GATES" --cwd "${2:-}" -- "${1:--}"; }
 # self_wait <claude pid> -> hung or wait for a tail --pid or gh event listen under that claude, else nothing.
 self_wait() { sess_store self-wait -- "${1:-0}"; }
-# open_tasks <transcript> -> "<tool_use id><TAB><output file>" of each open background Bash task.
-open_tasks() { sess_store open-tasks -- "${1:--}"; }
-# open_outputs <transcript> -> the output file of each open background task that runs a time-use.conf gate or test.
-open_outputs() { sess_store open-outputs --conf "$FLEET_TIME_USE_CONF" -- "${1:--}"; }
 # resume_killed_gate <transcript> -> "<kind> <text>\t<minute>" when a resume killed a background gate or test.
 resume_killed_gate() { sess_store resume-killed-gate --conf "$FLEET_TIME_USE_CONF" -- "${1:--}"; }
 # pending_wakes <transcript> <claude start epoch|-> <now epoch> -> "<kind>\t<id>\t<at epoch|->" of each live wake, soonest first.
@@ -372,8 +336,6 @@ wake_phrase() { sess_store wake-phrase; }
 wake_facts() { sess_store wake-facts --idle-min "$FLEET_IDLE_MIN" -- "${1:--}" "${2:--}" "${3:-}" "${4:-0}" "${5:--}" "${6:-0}" "${7:-0}" "${8:--}"; }
 # carried_by <queue lines: q_row> <session id> <item_of's answer> <server:tmux session> -> the live items its own running items filed, or -.
 carried_by() { sess_store carried-by -- "$2" "$3" "$4" <<<"$1"; }
-# item_landers <queue lines: q_row> <own item slugs, comma list> -> those running items stamped pr_owner: land, or -.
-item_landers() { sess_store item-landers -- "$2" <<<"$1"; }
 
 # The PR facts per session. The reads are the Rust core's (src/sessions/: fills.rs the PR store and its fills,
 # own_prs.rs the PRs a session or its items hold, handed.rs the handed-on reads, plan_items.rs the plan phases items hold, runs.rs the run ledger, landing.rs
@@ -587,6 +549,3 @@ handed_on() { pass_store handed-on "$1" "$3" "$4" "$5" "$6" <<<"$2"; }
 # CI not red, recorded on those running items, or - (ar-3580, ar-9777). The read: own_prs.rs item_open_prs.
 item_open_prs() { pass_store item-open-prs "$2" <<<"$1"; }
 
-# session_carried <queue lines: q_row> <session id> <item_of's answer> <server:tmux session> <own item slugs> -> what
-# carries the session's own running items (carried_by, item_open_prs), one comma list, or -. The read: own_prs.rs.
-session_carried() { pass_store session-carried "$2" "$3" "$4" "$5" <<<"$1"; }

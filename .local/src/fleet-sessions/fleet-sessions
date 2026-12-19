@@ -94,7 +94,7 @@ EDIT_TOOLS_RE="$(edit_tools_re)"
 # CANARY_SLUG_RE: a weekly canary eval item's slug (fleet-triage canary_slug): canary-<id>-<ISO week>, then the
 # lane for any lane but the baseline: -<harness>[-<model>], or -<model> alone for a claude lane with a model, each
 # with an effort's first two letters. canary_open (src/sessions/bucket.rs, the fleet crate) tests it, for the bucket's wording and the item's
-# `canary` in the state doc (collect_item), which the shepherd's takeover reads.
+# `canary` in the state doc (row.rs row_item), which the shepherd's takeover reads.
 CANARY_SLUG_RE='^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$'
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/plan-phases.sh"
@@ -167,7 +167,7 @@ for _t in FLEET_IDLE_MIN FLEET_IDLE_CLOSE_MIN AGENT_BROWSER_CAP AGENT_BROWSER_ID
   [[ "${!_t}" =~ ^[0-9]+$ ]] || { echo "fleet-sessions: $_t is not a whole number (the session.$_t setting, else the $_t env)" >&2; exit 1; }
 done
 : "${FLEET_API_ERROR_IDLE_MIN:=2}" # an idle session this many minutes past its own stop line (an API Error, a resume that killed its gate) is stopped, not working
-: "${FLEET_TIME_USE_CONF:=$HOME/.config/agent-panel/time-use.conf}" # agent-panel's gate, test and build texts (the store's open-outputs, resume-killed-gate and live-wait)
+: "${FLEET_TIME_USE_CONF:=$HOME/.config/agent-panel/time-use.conf}" # agent-panel's gate, test and build texts (the store's row-waits, resume-killed-gate and live-wait)
 : "${FLEET_SHELL_STALE_MIN:=120}" # a background shell this long past the last entry is not work:
                                   # a real gate wait is under an hour, a forgotten ugrep is not
 # FLEET_GATE_LOGS, the files a running gate writes to under its worktree, is set in fleet-worker-panel.sh, which a worker reads too.
@@ -267,7 +267,7 @@ PLANS_STORE="$(store_dir plans)" || exit 2   # row_plan: the home of every plan 
 # The notes vault is the second store-sync store (`store-sync --store notes`), landed the same way.
 NOTES_STORE="$(notes_root)"
 # The kind registry fleet-dispatch routes by: a kind whose `exit` is doc+ask finishes on a doc and an
-# ask, not a PR (handoff_of).
+# ask, not a PR (items.rs handoff_of).
 KINDS="${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}"
 # A session working a queue item is named by that item's `session:` (<server>:<tmux session>, a
 # bare name on this server); its "<project>: <slug>" is shown so the shepherd knows what it works.
@@ -315,7 +315,7 @@ STORE_TOPS=""
 # remote_panel_lines -> each fleet worker's agent-panel lines (fleet-hosts.sh, the home-config
 # roster), each with the worker in `host` and its target as <host>@<server>/<session>:<window>. That
 # names no tmux server here, so a nudge or a set-option aimed at the row can never land on a local
-# session that shares its name, and item_of joins it to its queue item by session id alone. A worker
+# session that shares its name, and item_of (items.rs) joins it to its queue item by session id alone. A worker
 # that does not answer (ssh exit 255), or whose agent-panel fails, adds no rows and is one
 # {host, why} line in $CACHE/silent, which state.json carries as `silent` so the Sessions table says its rows are missing (dashboards.md
 # rule 6). It is not $CACHE/unreadable: a laptop asleep is not this machine's sources blinking. It

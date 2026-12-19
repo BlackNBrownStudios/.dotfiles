@@ -4,14 +4,14 @@
 //! and the validate verdict on its head (proof), the shepherd ledger and session labels (mark, escalate, label), and
 //! the fact reads that call nothing back (the pending asks, heavy, restored and parked panes, the
 //! stores' roots), the views over the state document (explain, close, the list, a worker's copy),
-//! the wait reads over a session's processes (waits) and its transcript's background tasks (tasks),
+//! the wait reads over a session's processes (waits), the process probes that read them from /proc (probes) and its transcript's background tasks (tasks),
 //! the wakes it scheduled (wakes), the queue items that carry it (handoffs), a row's own item, its
 //! chain hold, dispatch tag, hand-over and plan (items), and the landing reads
 //! of its open PR: a lapsed train wait, the critical path, the PR's owner and its wait (landing),
 //! and the run ledger reads: a branch's runs, its gate runs folded into a PR's CI, the CI an open
 //! PR's row reads (runs), the pass they read through (pass), the PR-store fills once a pass
 //! (fills), the PRs a session or its items hold (own_prs) and whether its branch or PR was handed
-//! on (handed), which open phases of its plan the queue's items hold (plan_items), the git facts a row reads (gitfacts), and its CI health, activity and plan words
+//! on (handed), which open phases of its plan the queue's items hold (plan_items), a row's first reads of its wait, item and asks (row), the git facts a row reads (gitfacts), and its CI health, activity and plan words
 //! (health).
 //! The bash reaches them through `fleet-sessions store <op>` (cli), one-line wrappers in its libs,
 //! until the passes that call them are ported.
@@ -32,9 +32,11 @@ pub mod ledger;
 pub mod own_prs;
 pub mod pass;
 pub mod plan_items;
+pub mod probes;
 pub mod proof;
 pub mod prs;
 pub mod prs_store;
+pub mod row;
 pub mod runs;
 pub mod tasks;
 pub mod views;
