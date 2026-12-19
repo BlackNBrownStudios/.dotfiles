@@ -153,9 +153,7 @@ cmd_respond() {
     return 2
   fi
   mkdir -p "$DIR"
-  # bounded: a number, flag or timestamp
-  jq -cn --argjson t "$(now)" --arg f "$fact" --arg a "$actor" --arg x "$action" --arg r "$ref" \
-    '{epoch: $t, fact: $f, actor: $a, action: $x, ref: $r}' >> "$RESPONSES"
+  bench_store respond-log --file "$RESPONSES" --now "$(now)" --fact "$fact" --actor "$actor" --action "$action" --ref "$ref"
 }
 
 # loop_episodes <now> <since> -> one object per finding episode begun since <since> and seen on two

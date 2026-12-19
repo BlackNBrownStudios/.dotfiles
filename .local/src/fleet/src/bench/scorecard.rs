@@ -1054,6 +1054,16 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     Ok(true)
 }
 
+/// The JQ_LIB `claimed` filter scorecard.sh's ci_window put on the CI rows in its window: a row a
+/// session merged, its `session_id` neither missing, null, false nor empty.
+pub fn claimed(r: &Value) -> bool {
+    match r.at("session_id") {
+        Value::Null | Value::Bool(false) => false,
+        Value::Str(s) => !s.is_empty(),
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1377,5 +1387,17 @@ mod tests {
         let out = t.table();
         assert!(out.starts_with("Agent spend: the hub Costs figure is unreadable.\n"));
         assert!(out.contains("| p | 1 | 1.5 | 0.5 | 0 | - |"));
+    }
+
+    #[test]
+    fn claimed_wants_a_session_id() {
+        let c = |t: &str| claimed(&json::parse(t).unwrap());
+        assert!(c(r#"{"session_id":"a"}"#) && c(r#"{"session_id":0}"#));
+        assert!(
+            !c(r#"{"session_id":""}"#)
+                && !c(r#"{"session_id":null}"#)
+                && !c("{}")
+                && !c(r#"{"session_id":false}"#)
+        );
     }
 }

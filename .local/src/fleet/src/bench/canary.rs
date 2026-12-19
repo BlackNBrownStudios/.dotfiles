@@ -5,6 +5,7 @@
 
 use super::forecast::max_of;
 use super::kpi::{graded, ratio, Canary};
+use super::reds::key;
 use super::vals::{add, cnt, entry_key, items, or_dash, s};
 use crate::json::{self, Value};
 use std::collections::HashMap;
@@ -384,6 +385,41 @@ pub fn ablate_text(v: &Value) -> String {
     out
 }
 
+/// canary_tasks' check on one value of a task file, in the jq select's order so an index error
+/// shows where jq's would: the strings id, project, base and task, a merge string or an
+/// `oracle.script` with `oracle.answer.{script,cmd}`, a whole `pts` of at least 1, and the
+/// `oracle.paths` and `oracle.cmd` arrays.
+pub fn task_ok(t: &Value) -> Result<bool, String> {
+    let is = |v: &Value, want: &str| {
+        matches!(
+            (v, want),
+            (Value::Str(_), "string") | (Value::Arr(_), "array")
+        )
+    };
+    let at =
+        |path: &[&str]| -> Result<&Value, String> { path.iter().try_fold(t, |v, k| key(v, k)) };
+    for k in ["id", "project", "base"] {
+        if !is(at(&[k])?, "string") {
+            return Ok(false);
+        }
+    }
+    if !is(at(&["merge"])?, "string")
+        && !(is(at(&["oracle", "script"])?, "string")
+            && is(at(&["oracle", "answer", "script"])?, "string")
+            && is(at(&["oracle", "answer", "cmd"])?, "array"))
+    {
+        return Ok(false);
+    }
+    if !is(at(&["task"])?, "string") {
+        return Ok(false);
+    }
+    match at(&["pts"])?.as_f64() {
+        Some(p) if p >= 1.0 && p == p.floor() => {}
+        _ => return Ok(false),
+    }
+    Ok(is(at(&["oracle", "paths"])?, "array") && is(at(&["oracle", "cmd"])?, "array"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -498,5 +534,34 @@ mod tests {
         assert_eq!(short.at("verdict"), &s("pending"));
         assert_eq!(short.at("provisional"), &s("minimal"));
         assert!(ablate_text(&short).ends_with("verdict: pending (provisional minimal)\n"));
+    }
+
+    #[test]
+    fn task_ok_asks_what_the_jq_select_asked() {
+        let ok = r#"{"id":"a","project":"p","base":"main","merge":"x","task":"t","pts":2,"oracle":{"paths":[],"cmd":[]}}"#;
+        assert_eq!(task_ok(&v(ok)), Ok(true));
+        let scripted = r#"{"id":"a","project":"p","base":"main","task":"t","pts":1,"oracle":{"script":"s","answer":{"script":"a","cmd":[]},"paths":[],"cmd":[]}}"#;
+        assert_eq!(task_ok(&v(scripted)), Ok(true));
+        for bad in [
+            ok.replace(r#""pts":2"#, r#""pts":1.5"#),
+            ok.replace(r#""pts":2"#, r#""pts":0"#),
+            ok.replace(r#""pts":2"#, r#""pts":"2""#),
+            ok.replace(r#""merge":"x","#, ""),
+            ok.replace(r#""id":"a","#, ""),
+            ok.replace(r#""cmd":[]"#, r#""cmd":"c""#),
+            "null".into(),
+        ] {
+            assert_eq!(task_ok(&v(&bad)), Ok(false), "{bad}");
+        }
+        // jq's index errors: a non-object task, or an oracle that is not one, once it is read
+        assert!(task_ok(&v("[1]")).is_err());
+        assert!(task_ok(&v(&ok.replace(r#"{"paths":[],"cmd":[]}"#, r#""o""#))).is_err());
+        // a merge string means the oracle's script is never read
+        assert_eq!(
+            task_ok(&v(&ok
+                .replace(r#""pts":2"#, r#""pts":0"#)
+                .replace(r#"{"paths":[],"cmd":[]}"#, r#""o""#))),
+            Ok(false)
+        );
     }
 }
