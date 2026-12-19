@@ -629,13 +629,13 @@ function setTab(t, arg, query, page) {
   showUrl();
   tabHit(t, INNER_TABS[t] ? innerOf(t, st.arg)[0] : "");
 }
-// The tab-open counter (src/tab_hits.rs, README "Tab opens"): one line per tab or inner tab shown,
-// not again for a view change on the one already open. A lost hit costs one count, so no retry.
+// Counts each tab or inner tab shown (countOpen, ui.js), not again for a view change on the one
+// already open.
 let lastHit = "";
 function tabHit(tab, inner) {
   if (tab + "/" + inner === lastHit) return;
   lastHit = tab + "/" + inner;
-  Promise.resolve(fetch(`/api/tab-hit?tab=${encodeURIComponent(tab)}&inner=${encodeURIComponent(inner)}`, { cache: "no-store" })).catch(() => {});
+  countOpen(tab, inner);
 }
 function urlFrag() {
   const t = st.tab, q = st.views[t];
