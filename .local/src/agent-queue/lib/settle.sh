@@ -243,7 +243,7 @@ plan_row_last_done() {
 # 2026-11-12 (ar-2299); a return takes the chain with it, so no item is left waiting on a closed one.
 # --drop closes each row undelivered instead (`notes ptask drop`), the human's drop of a chain.
 # shape_row_sig <project> <row id> -> a short hash of how an open row reads for shaping: its text, its tags dropped but
-# #size/, and its detail lines but item: links; rc 1 when notes does not find it open (add_shape_sig, cmd_return).
+# the shaping ones (SHAPE_TAGS in takes.rs), and its detail lines but item: links; rc 1 when notes does not find it open (add_shape_sig, cmd_return).
 # Rust: fleet src/queue/takes.rs.
 shape_row_sig() { aq_story shape-sig --project "$1" --key "$2" || store_rc $?; }
 
