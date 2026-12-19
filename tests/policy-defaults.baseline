@@ -661,7 +661,6 @@
 .local/src/notes-cli/src/backlog.rs MAX_DAYS
 .local/src/notes-cli/src/board.rs CUT_SLACK_DAYS
 .local/src/notes-cli/src/board/id_rows.rs DUP_HOPS
-.local/src/notes-cli/src/config.rs ETXTBSY
 .local/src/notes-cli/src/daily.rs DECISIONS_SHOWN
 .local/src/notes-cli/src/daily.rs LEAD_DAYS
 .local/src/notes-cli/src/daily.rs SHEET_ACTIONS_SHOWN

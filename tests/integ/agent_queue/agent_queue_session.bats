@@ -24,7 +24,7 @@ load 'common'
 
 # 2026-11-18: 18 live items had no origin, every one a session's own --running record, and
 # fleet-dispatch counted each as one of its runs.
-@test "a --running record writes no origin, so it has no by, and each other item's by is its origin through ORIGIN_BY" {
+@test "a --running record writes no origin, so it has no by, and each other item's by is its origin through the items engine's origin map" {
   "$AQ" add --project game --running --session dotfiles-71 --slug mine "this session"
   [ -z "$(field "$(item running mine)" origin)" ]
   local o

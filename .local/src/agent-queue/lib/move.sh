@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-queue lib/move.sh: claim, move, requeue, handoff and reopen: moving an item between queue states and done/, closing its board row, and stamping its outcome (also backfill-outcome).
+# agent-queue lib/move.sh: claim, move, requeue, handoff and reopen: moving an item between queue states and done/, closing its board row, and stamping its outcome (outcome_store, also for backfill-outcome).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # claim <slug> [--sid id] -- add a Claude session to the sessions that worked this item, done or not. Run by
@@ -230,7 +230,7 @@ phase_close_check() {
 }
 
 # close_why_check <item file> <slug> <end> <why> -- a session or script (cancel_who) that closes an item ok with no PR owes a
-# one-line reason. When the close would stamp no-pr (OUTCOME_JQ on the header as the close leaves it), it is refused
+# one-line reason. When the close would stamp no-pr (outcome-of on the header as the close leaves it), it is refused
 # without --why, which the close records as close_why: and in the item-moved event, so an audit reads why it opened
 # no PR from the item alone (ar-9097: four such closes kept their reason in a body, a plan or a transcript). The human
 # at a terminal owes none, as with a cancel.
@@ -240,7 +240,7 @@ close_why_check() {
   [ -n "$(cancel_who)" ] || return 0
   ! phase_is_check "$1" || return 0   # close_stamp types it check, which never reads no-pr
   [ "$3" != landed_by_other ] || e=$3
-  [ "$(items_json --rows "$OUTCOME_JQ"' map(. + {status: "ok", end_reason: "'"$e"'"} | outcome('"$(kind_exits)"'; '"$(unrated_json)"') // "")[0]' "$1" | jq -r '.')" = no-pr ] || return 0
+  [ "$(outcome_store outcome-of "$1" --status ok --end "$e" || store_rc $? || true)" = no-pr ] || return 0
   die "$slug is a $(fm_get "$1" type || true) item with no pr:, so done ok stamps it no-pr: say why it opened no PR, one line: agent-queue move $slug done --status ok --why \"<what made a PR unneeded, and what proves it>\"; a PR's work closes through agent-land <N>"
 }
 
@@ -330,7 +330,7 @@ cmd_move() {
     # that no longer works it. `sessions:` stays: it is the history of who worked the item.
     # lane_run goes too: the next start logs a run of its own, and host: too, since the next start
     # may run it here, and compact_window, its A/B arm (compact_arm).
-    # `requeued` is when it went back: ITEM_JQ reads its ready time from there, since `started` is gone
+    # `requeued` is when it went back: the items engine (src/queue/items.rs) reads its ready time from there, since `started` is gone
     # and a restart a week later would otherwise read as a week of waiting since the predecessor finished.
     # `first_started` keeps the first start, set once: stats measures a chain handoff to it (ar-4436).
     queued) local st; st="$(fm_get "$f" started)"
@@ -761,29 +761,19 @@ returned_open() {
   [ "$rc" -eq 0 ] || die "could not read the gates on row ${row#*:} (agent-queue gate$tags): try again once notes answers"
 }
 
-# kind_exits -> kinds.json (fleet-dispatch's DISPATCH_KINDS) as {kind: exit}; {} when it is unreadable,
-# so every kind reads as ending in a PR.
-kind_exits() {
-  local x
-  x="$(jq -c 'with_entries(.value |= (.exit // "pr"))' "${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}" 2>/dev/null)" && [ -n "$x" ] || x='{}'
-  printf '%s\n' "$x"
+# outcome_store <op> <args>... -- a store op of the outcome stamp (fleet src/queue/outcome.rs, which holds the rule), with
+# what it reads past the item's header: kinds.json (fleet-dispatch's DISPATCH_KINDS), each kind's exit, and UNRATED_ENDS.
+outcome_store() {
+  local op="$1"
+  shift
+  aq_store "$op" --kinds "${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}" --unrated "$UNRATED_ENDS" "$@"
 }
 
-# outcome_writes <file>... -> "<file> US <outcome> US <slug>" for each item whose outcome: is not the one
-# OUTCOME_JQ gives from its header ("" to delete), so an unchanged item is never rewritten. US (\x1f), not
-# a tab: read collapses an empty field between tabs, which would read the slug as the outcome.
-outcome_writes() {
-  items_json --rows "$OUTCOME_JQ"' map((outcome('"$(kind_exits)"'; '"$(unrated_json)"') // "") as $o
-    | select((.outcome // "") != $o) | [.file, $o, .slug // ""] | join("\u001f"))' "$@" | jq -r '.[]'
-}
-
-# stamp_outcome <file> -- write the done item's outcome: (OUTCOME_JQ) from its own header. Every close calls
+# stamp_outcome <file> -- write the done item's outcome: from its own header, with the lock held. Every close calls
 # it (move done, cancel_close), and so does a set on a done item, since status, pr, type or from can change.
 stamp_outcome() {
-  local f o
-  while IFS=$'\x1f' read -r f o _; do
-    if [ -n "$o" ]; then fm_set "$f" outcome "$o"; else header_del "$f" outcome; fi
-  done < <(outcome_writes "$1")
+  item_write_ok "$1"
+  outcome_store outcome-stamp "$1" --held || store_rc $?
 }
 
 lane_outcome() {
@@ -826,38 +816,6 @@ pull_after() {
   return 0
 }
 
-# backfill-outcome [--days N] [--dry-run] -- stamp outcome: (OUTCOME_JQ) on the done items of the last N days (30)
-# whose outcome is missing or no longer what their header says: the items closed before the close path
-# stamped one, or closed by a checkout that does not yet. The read of every file takes no lock: holding
-# .lock for it held every writer off for 10 s and 12 missed (2026-11-29 18:23, ar-5532). Each change is
-# then stamped under its own short lock from the item's header as it is by then (stamp_outcome, as a
-# close does), so a set or reopen that ran in between wins and a writer waits for one file at most.
-cmd_backfill_outcome() {
-  local days=30 dry="" since d f o slug n=0
-  local -a files=() stale=()
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --days) days="${2:?--days needs a number}"; shift 2; [[ "$days" =~ ^[0-9]+$ ]] || die "--days is a whole number of days" ;;
-      --dry-run) dry=1; shift ;;
-      *) die "usage: agent-queue backfill-outcome [--days N] [--dry-run]" ;;
-    esac
-  done
-  since="$(date -d "$days days ago" +%F)"
-  for d in "$AQ_DIR"/done/*/; do
-    [ -d "$d" ] && [[ ! "$(basename "$d")" < "$since" ]] || continue
-    for f in "$d"*.md; do [ -e "$f" ] && files+=("$f"); done
-  done
-  while IFS=$'\x1f' read -r f o slug; do
-    n=$((n + 1))
-    if [ -n "$dry" ]; then echo "$slug: ${o:-no outcome}"; else stale+=("$f"); fi
-  done < <([ ${#files[@]} -eq 0 ] || outcome_writes "${files[@]}")
-  for f in ${stale[@]+"${stale[@]}"}; do
-    lock
-    [ ! -e "$f" ] || stamp_outcome "$f"   # a reopen in between moved it out of done/
-    unlock
-  done
-  echo "$([ -n "$dry" ] && echo would stamp || echo stamped) $n of ${#files[@]} done items since $since"
-}
 
 # area_held <project> <area> [<slug>] -- warn when another active item of the project already holds the area.
 # Dispatch never picks a row on a held area (fleet-dispatch queue_areas); a start by hand (add --running, a

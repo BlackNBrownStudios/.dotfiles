@@ -28,7 +28,8 @@
 # binary into the checkout's target/release (build_at, install_built). The crates bash is pinned to
 # (a tracked link's, the fleet fronts, and notes) are staged: a pass that moves the public checkout
 # builds them at the incoming head first, under the pass lock, and installs them right after the
-# fast-forward, so the checkout's bash and those binaries move together. Every other crate (hub-core,
+# fast-forward, so the checkout's bash and those binaries move together; a build there the budget cuts
+# short holds the checkout on its old head for the next pass to finish (hold). Every other crate (hub-core,
 # agent-web) builds once the pass lets the lock go, under a lock of its own (after_build). The pass
 # deploys once more when a build changed a binary, which links a crate link the pull added (the deploy
 # keeps a home link into one that dangles until its crate is built, so a failed build loses no
@@ -114,8 +115,10 @@ LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # a --now pass waits this long 
 # pass's staged builds (the deadline pass_start fixes). ctl-hel1, 2026-12-18: agent-web and hub-core, built
 # under the lock then, spent the budget each pass, and merges reached the checkout 1150 to 1889s after they
 # were fetched, past LOCK_SECS (ar-10035); they build after the lock now (ar-10369). That pass may give way
-# to one more pass (give_way), whose staged builds take one more budget before the move.
-[ "${1:-}" = --flight-secs ] && { echo "$((LOCK_SECS + 2 * BUILD_SECS))"; exit 0; }
+# to one more pass (give_way), whose staged builds take one more budget, and a cut build holds the checkout
+# for up to HOLD_PASSES more passes (hold_checkout), each with a budget of its own, before the move.
+HOLD_PASSES=3 # measured: ctl-hel1 cut at most 2 pre-merge builds in a row (14 cuts, autopull.log 2026-12-16..19), plus one
+[ "${1:-}" = --flight-secs ] && { echo "$((LOCK_SECS + (HOLD_PASSES + 2) * BUILD_SECS))"; exit 0; }
 
 command -v git >/dev/null 2>&1 || exit 0
 
@@ -457,9 +460,10 @@ sync_tree() {
 }
 
 # build_at <rev> <class> -> one line per crate of <class> (rust_targets) it could not build, setting BUILT
-# to the crates (checkout paths, one a line) that built at <rev>. Every Rust tool builds in a build
-# tree, never in the checkout: the sources at <rev> under $BUILD_TREE/src and each crate's own target
-# dir under $BUILD_DIR/target/<crate path>, so a build for a head the checkout has not reached yet
+# to the crates (checkout paths, one a line) that built at <rev>, and CUT (pull's pre-merge build reads
+# it) when the budget cut a staged one short: spent, spent waiting on the build slot, or out mid-build
+# (exit 124). Every Rust tool builds in a build tree, never in the checkout: the sources at <rev> under
+# $BUILD_TREE/src and each crate's own target dir under $BUILD_DIR/target/<crate path>, so a build for a head the checkout has not reached yet
 # (pull) never writes a binary the old head's bash refuses ("built against bash X", ar-9873);
 # install_built puts the result in place. cargo follows path dependencies (hub-core), so it rebuilds a
 # tool whatever crate the move touched, and is a no-op of about 0.1s per crate when nothing changed.
@@ -467,7 +471,7 @@ sync_tree() {
 # after build gets AFTER_SECS of its own. A crate that failed at <rev> earlier in this pass (pull's
 # build, then attach_rust's) is not built or said again ($BUILD_TREE/failed).
 build_at() {
-  local rev crate bins rel out rc left deadline
+  local rev crate bins rel out rc left deadline how
   BUILT=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
   deadline=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}
@@ -484,6 +488,7 @@ build_at() {
       continue
     elif [ "$left" -le 0 ]; then
       announce "~: build budget of ${BUILD_SECS}s spent, $bins not rebuilt"
+      CUT=1
       continue
     fi
     [ -n "$synced" ] || { sync_tree "$rev" && synced=1; } || {
@@ -496,12 +501,13 @@ build_at() {
     rc=$?
     if [ "$rc" -eq 0 ]; then
       BUILT+="$crate"$'\n'
+    elif [ "$2" = staged ] && { [ "$rc" -eq 75 ] || [ "$rc" -eq 124 ]; }; then
+      how='ran out mid-build'
+      [ "$rc" -eq 124 ] || how='spent waiting on another build'
+      announce "~: build budget of ${BUILD_SECS}s $how, $bins not rebuilt"
+      CUT=1
     elif [ "$rc" -eq 75 ]; then
-      if [ "$2" = staged ]; then
-        announce "~: build budget of ${BUILD_SECS}s spent waiting on another build, $bins not rebuilt"
-      else
-        announce "~: another build held the build slot past ${AFTER_SECS}s, $bins not rebuilt"
-      fi
+      announce "~: another build held the build slot past ${AFTER_SECS}s, $bins not rebuilt"
     else
       printf '%s %s\n' "$rev" "$rel" >>"$BUILD_TREE/failed"
       log_report "cargo build --release ($bins at ${rev:0:8})" "$rc" "$out"
@@ -785,15 +791,47 @@ give_way() {
 # gave_way -> succeeds when this pass gave way.
 gave_way() { [ "$(cat "$GAVE_WAY" 2>/dev/null)" = "$$" ]; }
 
-# backstop -> in a pass that gave way, a detached request of its own for the public checkout, as agent-land
-# files one. The waiter it gave way to can die before it pulls (razer-laptop 2026-12-18, ar-10344); the
-# request then runs the pass itself, and once the waiter pulled it runs none (pulled_since). It leaves this
+# Holding: a pre-merge build the budget cut short (CUT) leaves the public checkout on its old head, as
+# giving way does, and the backstop request runs the next pass, which resumes the build from the units
+# cargo kept. Moving anyway ran the checkout's bash ahead of agent-queue and fleet-bench, which refused it
+# until a later pass built them: ctl-hel1 moved past 14 cut pre-merge builds 2026-12-16..19 (8 with the
+# budget spent before the fleet build began, 6 out of time mid-build), and fleet-homes-ready named the
+# refusals (ar-10550). A compile failure still moves, so a breakage on one host cannot pin its
+# checkout, and so does a host that cannot detach the request (can_detach), whose backstop would run the
+# next pass inside this one. $HELD holds how many passes in a row held the checkout at one head, the pid of the last and
+# that head; past HOLD_PASSES a pass moves without the build, and fleet-node ready names each binary it
+# left behind.
+HELD="$CACHE_DIR/held"
+
+# can_detach -> succeeds when a --bg request can run detached (setsid; macOS has none, so it runs inline).
+can_detach() { command -v setsid >/dev/null 2>&1; }
+
+# hold_checkout <head> -> succeeds, recording it, when fewer than HOLD_PASSES passes in a row held the
+# checkout at <head>; a count for another head is a streak a move already ended.
+hold_checkout() {
+  local n='' h=''
+  read -r n _ h 2>/dev/null <"$HELD"
+  [[ "$n" =~ ^[0-9]+$ ]] && [ "$h" = "$1" ] || n=0
+  [ "$n" -lt "$HOLD_PASSES" ] || return 1
+  write_stamp "$HELD" "$((n + 1)) $$ $1"
+}
+
+# held_checkout -> succeeds when this pass held the checkout ($HELD's second field is its pid).
+held_checkout() {
+  local p=''
+  read -r _ p _ 2>/dev/null <"$HELD"
+  [ "$p" = "$$" ]
+}
+
+# backstop -> in a pass that gave way or held, a detached request of its own for the public checkout, as
+# agent-land files one. Held, the request is the next pass. The waiter it gave way to can die before it
+# pulls (razer-laptop 2026-12-18, ar-10344); the request then runs the pass itself, and once the waiter pulled it runs none (pulled_since). It leaves this
 # pass's lock marker and waiting place behind, so it queues as any other request does (code review, hc-2234).
 backstop() {
-  gave_way || return 0
+  gave_way || held_checkout || return 0
   env -u DOTFILES_AUTOPULL_LOCKED -u DOTFILES_AUTOPULL_BG -u DOTFILES_AUTOPULL_ASKED \
     bash "${BASH_SOURCE[0]}" --now "${REPOS[0]}" --bg >/dev/null 2>&1 8>&- ||
-    log "~: gave way, and the backstop request did not start; the next landing or shell pass moves the checkout"
+    log "~: left the checkout behind, and the backstop request did not start; the next landing or shell pass moves it"
 }
 
 # restore_no_work <checkout> <name> <refused merge output> -> succeeds when it restored every file
@@ -875,6 +913,27 @@ in_the_way() {
   [ -n "$both" ]
 }
 
+# stays <name> <branch> <head> <up> <cut> -> after pull's pre-merge build, succeeds, saying why, when the checkout
+# stays on its old head: a newer pass is waiting (gave_way), or the budget cut the build (<cut>), the
+# request can detach (can_detach) and the hold has room (hold_checkout). Past it, it says the checkout moves without the build.
+stays() {
+  if gave_way; then
+    announce "$1: a newer pass is waiting, so $2 stays at ${3:0:8} and that pass moves it past ${4:0:8}"
+    return 0
+  fi
+  [ -n "$5" ] || return 1
+  if ! can_detach; then
+    announce "$1: the build ran out of its budget and this host cannot detach the next pass, so $2 moves without it"
+    return 1
+  fi
+  if hold_checkout "$3"; then
+    announce "$1: the build of ${4:0:8} ran out of its budget, so $2 stays at ${3:0:8} and the next pass resumes it"
+    return 0
+  fi
+  announce "$1: the build ran out of its budget $HOLD_PASSES passes in a row, so $2 moves without it"
+  return 1
+}
+
 # pull <checkout> -> one line on stdout saying what happened, after build_at's and install_built's
 # lines and one line per file restore_no_work restored; every outcome but "already current" is logged,
 # so the silent shell pass leaves a trace of a checkout it could not move. The public checkout, outside
@@ -882,7 +941,7 @@ in_the_way() {
 # right after (stage), so it never runs its new bash with old binaries: razer's fleet fronts refused for the 6 to 12 minutes
 # each landing's builds took after the merge (ar-9873).
 pull() {
-  local repo=$1 name branch head up out files creds stage='' BUILT=''
+  local repo=$1 name branch head up out files creds stage='' BUILT='' CUT=''
   name=${repo/#"$HOME"/\~}
   unbare "$repo" "$name"
   if git -C "$repo" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 ||
@@ -919,10 +978,7 @@ pull() {
   fi
   # The merge waits for this build by design: until then the checkout stays whole on the old head.
   [ -z "$stage" ] || in_the_way "$repo" "$up" || STAGING=1 build_at "$up" staged
-  if [ -n "$stage" ] && gave_way; then
-    announce "$name: a newer pass is waiting, so $branch stays at ${head:0:8} and that pass moves it past ${up:0:8}"
-    return
-  fi
+  if [ -n "$stage" ] && stays "$name" "$branch" "$head" "$up" "$CUT"; then return 0; fi
   if out=$(git -C "$repo" merge --ff-only "$up" 2>&1) ||
     { restore_no_work "$repo" "$name" "$out" && out=$(git -C "$repo" merge --ff-only "$up" 2>&1); }; then
     [ -z "$stage" ] || install_built "$up"
@@ -979,7 +1035,7 @@ if [ "${1:-}" = --now ]; then
     # store-sync's does: that unit's stop killed the lock holder and its waiter mid-pull with no log
     # line (razer-laptop 2026-12-18 00:02, ar-10347). The cgroup decides, not INVOCATION_ID, which a
     # unit's tmux sessions still carry. No setsid (macOS): the pass runs here.
-    if [ "${3:-}" = --bg ] && command -v setsid >/dev/null 2>&1; then
+    if [ "${3:-}" = --bg ] && can_detach; then
       mkdir -p "$CACHE_DIR" 2>/dev/null
       exec 9>>"$CACHE_DIR/bg.lock" && { flock -s 9 2>/dev/null || :; }
       cg="" cgf="${DOTFILES_AUTOPULL_CGROUP:-/proc/self/cgroup}"

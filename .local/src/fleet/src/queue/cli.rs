@@ -11,8 +11,8 @@
 
 use super::{
     addops, addstepops, admission, admitops, asks, briefops, cancel, gateops, hold, itemevent,
-    lock, miss, owners, phaseresolve, planfile, planops, rowparent, setops, store, story, storyops,
-    tags, takesops,
+    items, lock, miss, outcome, owners, phaseresolve, planfile, planops, rowparent, setops, store,
+    story, storyops, tags, takesops,
 };
 use crate::call::Call;
 use crate::clock;
@@ -28,13 +28,15 @@ pub const EX_DATAERR: i32 = 65; // mechanism: sysexits
 pub const EX_IOERR: i32 = 74; // mechanism: sysexits
 pub use crate::call::EX_TEMPFAIL; // LOCK_BUSY in the bash entry
 
-pub(crate) const SWITCHES: [&str; 6] = [
+pub(crate) const SWITCHES: [&str; 8] = [
     "--shared",
     "--held",
     "--board-gate",
     "--json",
     "--all",
     "--quiet",
+    "--brief",
+    "--bare",
 ];
 /// The flags every wrapper passes, whatever the op reads of them.
 const COMMON: [&str; 6] = [
@@ -335,7 +337,12 @@ fn op_ask_pending(c: &Call) -> Result<i32, String> {
     let names = |id: &str| asks::answer_names(&bin, &root, id);
     println!(
         "{}",
-        asks::pending(Some(&root), c.word(0, "an ask spec")?, &names)
+        asks::pending(
+            Some(&root),
+            &agent_core::sheet_rows::notes_dir(),
+            c.word(0, "an ask spec")?,
+            &names
+        )
     );
     Ok(0)
 }
@@ -462,7 +469,7 @@ fn op_overlaps(c: &Call) -> Result<i32, String> {
 }
 
 /// The world a hold op reads (hold::World), every flag of it passed by the bash `hold_store`.
-pub(crate) const HOLD_WORLD: [&str; 12] = [
+pub(crate) const HOLD_WORLD: [&str; 11] = [
     "--asks",
     "--ask-bin",
     "--hold-bin",
@@ -474,7 +481,6 @@ pub(crate) const HOLD_WORLD: [&str; 12] = [
     "--prio-words",
     "--glue",
     "--now",
-    "--map",
 ];
 
 pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
@@ -500,7 +506,6 @@ pub(crate) fn hold_world(c: &Call) -> Result<hold::World, String> {
             .collect(),
         now: c.flag("--now").map(String::from),
         glue: c.need("--glue")?.into(),
-        map: c.need("--map")?.into(),
     })
 }
 
@@ -566,16 +571,6 @@ fn op_grant_names(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// `stack-pr <slug>`: the open PR the live item `<slug>` would stack a dependent on (stack_pr).
-fn op_stack_pr(c: &Call) -> Result<i32, String> {
-    let w = hold_world(c)?;
-    let r = hold::Eval::new(&w).stack_pr(c.word(0, "a slug")?);
-    if !r.is_empty() {
-        println!("{r}");
-    }
-    Ok(0)
-}
-
 /// The flags beyond the common ones that an op reads.
 fn own_flags(op: &str) -> &'static [&'static str] {
     match op {
@@ -587,7 +582,7 @@ fn own_flags(op: &str) -> &'static [&'static str] {
         "pull-ok" => &["--signals"],
         "owners" => &["--kind", "--value", "--self", "--own-plan", "--held"],
         "overlaps" => &["--self", "--own-plan", "--held"],
-        "hold-for" | "pr-state" | "pr-state-now" | "hold-pending" | "stack-pr" => &HOLD_WORLD,
+        "hold-for" | "pr-state" | "pr-state-now" | "hold-pending" => &HOLD_WORLD,
         "row-last-done" => &["--row"],
         _ => &[],
     }
@@ -658,7 +653,6 @@ fn gate_op(c: &Call) -> Option<Result<i32, String>> {
         "pr-state-now" => op_pr_state(c, true),
         "hold-pending" => op_hold_pending(c),
         "grant-names" => op_grant_names(c),
-        "stack-pr" => op_stack_pr(c),
         "ask-dead" => c.word(0, "an answer").map(|w| i32::from(!asks::dead(w))),
         "gate-queue-tag" => op_gate_queue_tag(c),
         "gate-board-tag" => op_gate_board_tag(c),
@@ -694,6 +688,7 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| addops::op(&c))
             .or_else(|| addstepops::op(&c))
             .or_else(|| itemevent::op(&c))
+            .or_else(|| items::op(&c))
             .or_else(|| noted(&c, &storyops::OPS, storyops::run))
             .or_else(|| noted(&c, &takesops::OPS, takesops::run))
             .or_else(|| briefops::op(&c))
@@ -701,6 +696,7 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| c.route(&planops::OPS, planops::run))
             .or_else(|| noted(&c, &planfile::OPS, planfile::run))
             .or_else(|| c.route(&phaseresolve::OPS, phaseresolve::run))
+            .or_else(|| c.route(&outcome::OPS, outcome::run))
             .or_else(|| setops::op(&c))
             .or_else(|| noted(&c, &rowparent::OPS, rowparent::run))
         {

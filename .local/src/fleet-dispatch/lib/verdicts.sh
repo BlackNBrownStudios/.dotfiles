@@ -526,7 +526,7 @@ exit_capped() {
 # #after/ on (a split drops the id that gate reads, ar-1380), rewrites it in place and returns the item so dispatch picks it.
 # An ungated `duplicate` skip instead checks the work the judge named and drops the row onto it (agent-queue drop) when
 # it covers the whole change (ar-8733). The item is filed as check (route_rows), not the row's own type: it ends in
-# board rows, never a PR, and check's kinds.json exit is report, not pr, so a close reads unrated, not no-pr (OUTCOME_JQ; ar-8837).
+# board rows, never a PR, and check's kinds.json exit is report, not pr, so a close reads unrated, not no-pr (fleet src/queue/outcome.rs; ar-8837).
 shape_brief() {
   local how="Split it into agent rows each #size/s or #size/m with a brief (notes ptask $1 --owner agent split $2 --as ...), or, when it is one piece of work, rewrite the row in place to S or M with a brief."
   [ "$3" != 1 ] || how="An open row gates #after/ on $2, so keep its id: rewrite the row in place to S or M with a brief, and file any work beyond that as new rows."

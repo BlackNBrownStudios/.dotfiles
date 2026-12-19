@@ -784,6 +784,16 @@ tools_all() {
   assert_equal "${#lines[@]}" 1
 }
 
+@test "with no tools-mounts file no mount is a need, so a worker with no NAS share is ready (ar-10625)" {
+  tools_all
+  rm -f "$FLEET_TOOLS_MOUNTS_FILE"
+  # A findmnt that finds nothing: were any mount still checked, it would print a line.
+  printf '#!/bin/sh\nexit 1\n' >"$SANDBOX/bin/findmnt"
+  run "$FLEET_NODE" tools
+  assert_success
+  assert_output ''
+}
+
 @test "a missing ansible-playbook is the only line tools prints when every other need is there" {
   tools_all
   FLEET_TOOLS_ANSIBLE=fleet-node-test-no-ansible run "$FLEET_NODE" tools

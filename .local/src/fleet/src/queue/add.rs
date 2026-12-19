@@ -384,7 +384,6 @@ pub(super) fn world_args(s: &Setting) -> Vec<String> {
         ("--desk-start-min", DESK_START_MIN.into()),
         ("--prio-words", agent_core::priority::words().join(" ")),
         ("--glue", path(s.entry.clone())),
-        ("--map", path(s.map.clone())),
     ];
     if let Some(now) = env("AGENT_QUEUE_NOW") {
         v.push(("--now", now));
@@ -721,6 +720,7 @@ fn queue_holds(a: &Args, caller: &Caller, phase: &Phase) -> bool {
 
 fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> Vec<String> {
     let v: Vec<(&str, String)> = vec![
+        ("--map", s.map.to_string_lossy().into_owned()),
         ("--project", a.project.clone()),
         ("--mode", a.mode.clone()),
         ("--priority", a.priority.clone()),
@@ -777,8 +777,8 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         .collect()
 }
 
-/// A --running add that overlaps a live item: a queued one records `overlaps:` this item, so
-/// dispatch skips it while this one runs, and a running one's session is told. Best effort: a
+/// A --running add that overlaps a live item: a queued one records `overlaps:` this item, a fact
+/// dispatch holds no start on, and a running one's session is told. Best effort: a
 /// failure is a stderr line, never a failed add.
 fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
     if rec.overlap.is_empty() || !a.running {
