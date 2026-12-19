@@ -80,20 +80,26 @@ INBOXED_RC=4    # `ptask file` and `ptask add`: the row stays in the Inbox, most
 clean() { md_ascii | tr -cd ' -~' | cut -c1-"$1"; }
 
 # The record's lines left for the planner (inbox-triage leave_for_plan), by the project whose Inbox
-# holds them and their words: {owner, project (the board it is filed on), since}. The newest such
-# record wins.
+# holds them and their words: {owner, project (the board it is filed on), since, refused}. The newest
+# such record wins. refused: a refusal of the same words came after it (this planner's, so a later
+# pass skips the line until its words change). A refusal before it does not count: intake refused a
+# line, a script fix let it through, and triage left it for the planner, which then skipped it for
+# good (ar-10096: the hc-182 slot-wait line, refused under the #6122 fault). The record is appended in
+# time order, so its order decides, never its stamps.
 # shellcheck disable=SC2016 # jq source, not shell
-PLAN_LEFT_JQ='reduce (inputs | select((.text | type) == "string" and ((.action == "left" and ((.why // "") | startswith("plan: "))) or .action == "planned"))) as $r
+PLAN_LEFT_JQ='reduce (inputs | select((.text | type) == "string" and ((.action == "left" and ((.why // "") | startswith("plan: "))) or .action == "planned" or .action == "refused"))) as $r
   ({}; ($r.from + "\t" + $r.text) as $k
     | if $r.action == "planned" then del(.[$k])
+      elif $r.action == "refused" then (if .[$k] then .[$k].refused = true else . end)
       else ($r.why | capture("^plan: lane (?<lane>agent|human)(; project (?<p>[^;]+))?") // {}) as $w
-        | .[$k] = {owner: ($w.lane // "human"), project: ($w.p // $r.from), since: ($r.ts // "")} end)'
+        | .[$k] = {owner: ($w.lane // "human"), project: ($w.p // $r.from), since: ($r.ts // ""), refused: false} end)'
 
 # The Inbox lines of one project ($from, `ptask inbox --json` on stdin) left for the planner and not
-# refused since, as JSON lines: {project, from, owner, text, raw, details, since, requested, hold}. A
-# line with no #from/ is the person's want (requested); hold when they typed #plan and no #go.
+# refused since (PLAN_LEFT_JQ), as JSON lines: {project, from, owner, text, raw, details, since,
+# requested, hold}. A line with no #from/ is the person's want (requested); hold when they typed #plan
+# and no #go.
 # shellcheck disable=SC2016 # jq source, not shell
-WAITING_JQ='.[] | ($left[$from + "\t" + .text]) as $l | select($l != null and ($seen[$from + "\t" + .text] | not))
+WAITING_JQ='.[] | ($left[$from + "\t" + .text]) as $l | select($l != null and ($l.refused | not))
   | select($only == "" or $l.project == $only or $from == $only)
   | {project: $l.project, from: $from, owner: $l.owner, text, raw, details: (.details // []), since: $l.since,
      requested: (.text | test("(^|\\s)#from/\\S") | not)}
@@ -120,17 +126,15 @@ BACKFILL_JQ="$DETAILS_SIG"'[((.rows[] | .aimed_later = false), (.later[]? | .aim
 # shellcheck disable=SC2016 # jq source, not shell
 REVIEWS_JQ='[.[] | select(.mode == "plan" and ((.tags // "") | test("(^| )#?requested( |$)")))] | length'
 
-# seen: the record's refused lines, by project and words. A backfill reads only its own refusals, keyed
-# on the details signature as well, so a row given more detail lines is briefed again. main hands it
-# to jq on stdin, never as an argument: past 128 KiB (MAX_ARG_STRLEN) jq never ran, so no row was
+# seen: the rows the record's backfill refusals name, by project, words and details signature, so a
+# row given more detail lines is briefed again (an Inbox line's refusal is PLAN_LEFT_JQ's). main hands
+# it to jq on stdin, never as an argument: past 128 KiB (MAX_ARG_STRLEN) jq never ran, so no row was
 # picked (ar-7449, as release-cut's stats in ar-7445).
 seen() {
   [ -s "$RECORD" ] || { echo '{}'; return; }
-  # bounded: a numeric setting
-  jq -cn --argjson bf "$BACKFILL" '[inputs | select(.action == "refused") | (.why // "") as $w
-    | if $bf == 1 then ($w | capture("^backfill: .* \\(details (?<s>[0-9]+/[0-9]+)\\)$").s) as $s
-        | {key: (.from + "\t" + .text + "\t" + $s), value: true}
-      else {key: (.from + "\t" + .text), value: true} end]
+  jq -cn '[inputs | select(.action == "refused")
+    | ((.why // "") | capture("^backfill: .* \\(details (?<s>[0-9]+/[0-9]+)\\)$").s) as $s
+    | {key: (.from + "\t" + .text + "\t" + $s), value: true}]
     | from_entries' "$RECORD" 2>/dev/null || echo '{}'
 }
 
@@ -523,20 +527,19 @@ hold_row() {
 
 # waiting_lines <board json>: the Inbox lines left for the planner (PLAN_LEFT_JQ) and not refused
 # since, oldest first, as WAITING_JQ's JSON lines, read from each project whose Inbox holds one. The
-# maps go to jq on stdin, never as arguments (MAX_ARG_STRLEN, see seen). Fails when an Inbox that
+# map goes to jq on stdin, never as an argument (MAX_ARG_STRLEN, see seen). Fails when an Inbox that
 # holds one cannot be read; the lines of the rest are still printed.
 waiting_lines() {
-  local board="$1" left seenm p got out="" rc=0
+  local board="$1" left p got out="" rc=0
   [ -s "$RECORD" ] || return 0
   left="$(jq -cn "$PLAN_LEFT_JQ" "$RECORD" 2>/dev/null)" || { say "the chain event log did not parse"; proof_why "the chain event log did not parse"; return 1; }
   [ "$left" != '{}' ] || return 0
-  seenm="$(seen)"
   while IFS= read -r p; do
     got="$(notes ptask "$p" inbox --json 2>/dev/null)" || { say "$p: cannot read the inbox"; proof_why "$p: cannot read the inbox"; rc=1; continue; }
-    out+="$({ printf '%s\n' "$seenm" "$left"; printf '%s\n' "$got"; } \
-      | jq -cn --arg from "$p" --arg only "$ONLY" 'input as $seen | input as $left | input | '"$WAITING_JQ")"$'\n'
+    out+="$({ printf '%s\n' "$left"; printf '%s\n' "$got"; } \
+      | jq -cn --arg from "$p" --arg only "$ONLY" 'input as $left | input | '"$WAITING_JQ")"$'\n'
   done < <({ printf '%s\n' "$left"; printf '%s\n' "$board"; } | jq -rn 'input as $left | input
-    | ([$left | keys[] | split("\t")[0]] | unique) as $ps | .projects[]? | select(.inbox > 0) | .project as $p | select(any($ps[]; . == $p)) | $p' | sort -u)
+    | ([$left | to_entries[] | select(.value.refused | not) | .key | split("\t")[0]] | unique) as $ps | .projects[]? | select(.inbox > 0) | .project as $p | select(any($ps[]; . == $p)) | $p' | sort -u)
   [ -z "${out//$'\n'/}" ] || jq -sc 'sort_by(.since)[]' <<<"$out"
   return "$rc"
 }

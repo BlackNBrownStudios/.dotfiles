@@ -37,7 +37,7 @@
 # --outage: break-glass for a GitHub Actions outage, from a session the human opened only. It merges with --admin once outage_gate holds (an open incident, a bypassable ruleset, no check and no run on a head on the remote OUTAGE_QUIET s, unit and integ picks only); outage_run runs lint, the secret scan and the picks on a fleet worker over ssh instead of the checks step; outage_note adds "Outage-land: <incident>, <worker>, <n> tests" to the body; outage_record queues tests.yml on <base> for when Actions is back (lib/outage.sh).
 #
 # An already MERGED PR skips checks, fetch and merge, so a re-run finishes a failed record step.
-# Exit 0 landed; 1 a step failed; 2 usage; 3 a merge of origin/<base> conflicts, or a Forgejo base still moving after FJ_CATCHUP_MAX merged-up runs: resolve and re-run; 4 stacked on an item that has not closed ok (stack_gate); 5 waits on a second agent's review (validate_gate), the author's item parked in review (validate_wait): end with /wind-down, not auto; 6 a dispatched session waited past HANDOFF_AFTER and handed the item off to review (wait_handoff), or a dotfiles landing could not read the private forge while its hold (AGENT_LAND_PAIR_HOLD, forgejo) is in force and requeued the item behind it with the PR in open_pr: (pair_held_requeue), or the hold gate refused in the item's own session and requeued it the same way behind that hold (hold_park): end with /wind-down, not auto; 75 (EX_TEMPFAIL) main stayed red past RED_MAIN_WAIT on a test this PR does not fix (red_main_gate): nothing merged, re-run once the fix lands.
+# Exit 0 landed; 1 a step failed; 2 usage; 3 a merge of origin/<base> conflicts (on a queue base also while the PR waits in the queue: mergeable CONFLICTING or a merge_conflict removal), or a Forgejo base still moving after FJ_CATCHUP_MAX merged-up runs: resolve and re-run; 4 stacked on an item that has not closed ok (stack_gate); 5 waits on a second agent's review (validate_gate), the author's item parked in review (validate_wait): end with /wind-down, not auto; 6 a dispatched session waited past HANDOFF_AFTER and handed the item off to review (wait_handoff), or a dotfiles landing could not read the private forge while its hold (AGENT_LAND_PAIR_HOLD, forgejo) is in force and requeued the item behind it with the PR in open_pr: (pair_held_requeue), or the hold gate refused in the item's own session and requeued it the same way behind that hold (hold_park): end with /wind-down, not auto; 75 (EX_TEMPFAIL) main stayed red past RED_MAIN_WAIT on a test this PR does not fix (red_main_gate): nothing merged, re-run once the fix lands.
 
 # Where the two dotfiles repos are ($PUB, $PRIV): the one owner, sourced before the libs, whose top-level
 # defaults read it (lib/overlay.sh).
@@ -558,7 +558,10 @@ else
   [ "$outage" -eq 0 ] || outage_note
   red_main_gate
   foreign_merge
-  out=$(pr_merge "$head" 3>&2 2>&1) || merge_failed "$(lastline "$out")"
+  rc=0
+  out=$(pr_merge "$head" 3>&2 2>&1) || rc=$?
+  [ "$rc" -ne 3 ] || merge_conflicted "$(lastline "$out")"
+  [ "$rc" -eq 0 ] || merge_failed "$(lastline "$out")"
   mark_partial
   state=$(pr_view state .state 2>&1) || merge_failed "$api pr view: $(lastline "$state")"
   [ "$state" = MERGED ] || merge_failed "#$pr reads $state, not MERGED"
