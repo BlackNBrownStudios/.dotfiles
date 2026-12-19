@@ -4,7 +4,9 @@
   tools        calls and latency per tool, slowest in total first, without the tools whose
                latency is a human's wait.
   tool_errors  failed executions and their error classes.
-  gateway      LiteLLM calls, errors, cost and tokens per upstream model, and errors by class.
+  gateway      LiteLLM calls, errors, cost and tokens per upstream model, and errors by class;
+               probe_by_error counts those of them from calls tagged `probe` (llm-probe), whose
+               route faults the free-routes watch owns.
 
 Session cost stays `agent-usage burn`; the gateway figure here is the gateway's alone. Gateway
 figures come from litellm_request only: claude_code.llm_request is the same call seen from Claude
@@ -32,6 +34,8 @@ CURL = shlex.split(ENV.get("LF_CURL", "curl"))
 CONF_DIR = Path(ENV.get("AGENTCTL_CONF_DIR", Path.home() / ".config" / "agentctl" / "agents"))
 EXEC_SPAN = "claude_code.tool.execution"
 GATEWAY_SPAN = "litellm_request"
+TRACE_TAGS = "attributes.langfuse.trace.tags"   # the tags a caller sent, a list in the span metadata
+PROBE_TAG = "probe"   # llm-probe's tag on every call it sends (ar-1891)
 # Claude Code names a tool's span after the tool, and Langfuse cannot filter on the span.type
 # attribute that would say so directly. So: its environments (apps/alloy sets them from
 # service.name), then the name shape, which drops claude_code.* and the like. "default" is
@@ -115,20 +119,24 @@ class Client:
                  "fromTimestamp": self.since, "toTimestamp": self.until, "config": {"row_limit": ROW_LIMIT}}
         return self.get("/api/public/v2/metrics", {"query": json.dumps(query)}).get("data") or []
 
-    def errors_by(self, name, key):
-        """(count per metadata[key], truncated) over a span's ERROR observations."""
-        counts, cursor = collections.Counter(), None
+    def errors_by(self, name, key, tag=None):
+        """(count per metadata[key], the same over those whose trace carries tag, truncated) over a span's ERROR observations."""
+        counts, tagged, cursor = collections.Counter(), collections.Counter(), None
         for _ in range(MAX_PAGES):
             params = {"name": name, "level": "ERROR", "fields": "core,metadata", "limit": ROW_LIMIT,
                       "fromStartTime": self.since, "toStartTime": self.until}
             if cursor:
                 params["cursor"] = cursor
             page = self.get("/api/public/v2/observations", params)
-            counts.update((o.get("metadata") or {}).get(key) or "unknown" for o in page.get("data") or [])
+            for o in page.get("data") or []:
+                md = o.get("metadata") or {}
+                counts[md.get(key) or "unknown"] += 1
+                if tag and tag in (md.get(TRACE_TAGS) or []):
+                    tagged[md.get(key) or "unknown"] += 1
             cursor = (page.get("meta") or {}).get("cursor")
             if not cursor:
-                return dict(counts.most_common()), False
-        return dict(counts.most_common()), True
+                return dict(counts.most_common()), dict(tagged.most_common()), False
+        return dict(counts.most_common()), dict(tagged.most_common()), True
 
 
 def number(row, field):
@@ -154,7 +162,7 @@ def tool_errors(c):
     levels = {r.get("level"): int(number(r, "count_count"))
               for r in c.metrics((("count", "count"),), ["level"], "name", [EXEC_SPAN])}
     total, errors = sum(levels.values()), levels.get("ERROR", 0)
-    by_class, truncated = c.errors_by(EXEC_SPAN, "attributes.error_class") if errors else ({}, False)
+    by_class, _, truncated = c.errors_by(EXEC_SPAN, "attributes.error_class") if errors else ({}, {}, False)
     return {"executions": total, "errors": errors, "share": share(errors, total), "by_class": by_class,
             "truncated": truncated}
 
@@ -176,12 +184,13 @@ def gateway(c):
     calls, errors = sum(m["calls"] for m in models.values()), sum(m["errors"] for m in models.values())
     for m in models.values():
         m["cost_usd"] = round(m["cost_usd"], 4)
-    by_error, truncated = c.errors_by(GATEWAY_SPAN, "attributes.error.type") if errors else ({}, False)
+    by_error, probe_by_error, truncated = (c.errors_by(GATEWAY_SPAN, "attributes.error.type", PROBE_TAG)
+                                           if errors else ({}, {}, False))
     return {"calls": calls, "errors": errors, "error_share": share(errors, calls),
             "cost_usd": round(sum(m["cost_usd"] for m in models.values()), 4),
             "tokens": sum(m["tokens"] for m in models.values()),
             "by_model": dict(sorted(models.items(), key=lambda kv: -kv[1]["cost_usd"])),
-            "by_error": by_error, "truncated": truncated}
+            "by_error": by_error, "probe_by_error": probe_by_error, "truncated": truncated}
 
 
 def utc(text):
