@@ -24,7 +24,7 @@
 # is never replaced. Stow ignores .claude/skills, so `skill-deploy --quiet` runs beside it (one more
 # line when it changed a link or failed). A merged Rust change is live only once its binary is rebuilt,
 # so every pass also builds each Rust tool linked into ~/.local/bin or by a link the checkout tracks
-# (agent-queue), in a build tree under the cache, never in the checkout, and copies each changed
+# (agent-queue), and each the installer lists that has no link here yet, which it then links (link_unlinked), in a build tree under the cache, never in the checkout, and copies each changed
 # binary into the checkout's target/release (build_at, install_built). The crates bash is pinned to
 # (a tracked link's, the fleet fronts, and notes) are staged: a pass that moves the public checkout
 # builds them at the incoming head first, under the pass lock, and installs them right after the
@@ -415,11 +415,40 @@ rust_targets() {
       case $target in "${REPOS[0]}"/.local/src/*/target/release/*) printf '%s\n' "$target" ;; esac
     done
     ! notes_live >/dev/null || printf '%s\n' "$NOTES_TARGET"
+    unlinked_tools | cut -f2
   } | STAGED="$tracked"$'\n'"$NOTES_TARGET" awk -v want="${2:-}" '
     function crate(t) { sub(/\/target\/release\/[^\/]*$/, "", t); return t }
     BEGIN { n = split(ENVIRON["STAGED"], s, "\n"); for (i = 1; i <= n; i++) st[crate(s[i])] = 1 }
     seen[$0]++ { next }
     want == "" || (crate($0) in st) == (want == "staged")'
+}
+
+# unlinked_tools -> "<name><TAB><its built binary path in the public checkout>" per tool the installer builds
+# (its local_rust_tools, the list fleet-node ready reads) that has nothing at ~/.local/bin/<name> here.
+# rust_targets lists each, so the after round builds it, and link_unlinked links it once built: #6321 added
+# kblab to that list, and with no link nothing built it on any home, so every lease home read not ready
+# (ar-10550).
+unlinked_tools() {
+  local f="${REPOS[0]}/.local/src/installation_scripts/base_functions.sh" entry name
+  [ -r "$f" ] || return 0
+  bash -c '. "$1" >/dev/null 2>&1; local_rust_tools' _ "$f" | while IFS= read -r entry; do
+    name=${entry%%:*}
+    [ -e "$BIN_DIR/$name" ] || [ -L "$BIN_DIR/$name" ] || printf '%s\t%s\n' "$name" "${REPOS[0]}/${entry#*:}/target/release/$name"
+  done
+}
+
+# link_unlinked -> one line per tool of unlinked_tools it linked into ~/.local/bin, as build_local_rust_tools
+# links it, or could not; one with no built binary yet (a failed or cut build) waits for a later pass.
+link_unlinked() {
+  local name target
+  while IFS=$'\t' read -r name target; do
+    [ -x "$target" ] || continue
+    if mkdir -p "$BIN_DIR" && ln -s "$target" "$BIN_DIR/$name"; then
+      announce "~: linked $name into ~/.local/bin, a tool the installer builds (local_rust_tools)"
+    else
+      announce "~: $name is built but could not be linked into ~/.local/bin"
+    fi
+  done < <(unlinked_tools)
 }
 
 # notes_live -> the published copy ~/.local/bin/notes links (~/.local/lib/notes/notes, notes-bootstrap's
@@ -606,6 +635,7 @@ after_round() {
   rm -f "$BUILD_TREE/failed"
   build_at "$rev" after
   install_built "$rev"
+  link_unlinked
   restart_built < <(rust_targets "$rev" after)
 }
 

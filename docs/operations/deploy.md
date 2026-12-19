@@ -65,7 +65,7 @@ The human's Linux workstation, where the runners, queue and dispatch run unatten
 1. Land it on `main` through a PR (`agent-land <pr>` for a queue item). CI runs the fast tiers, the Rust gate and skill lint. A change to the private overlay is its own PR in that repo.
 2. `agent-land`'s live step pulls the checkout that stow points at, links new files, rebuilds the Rust views and restarts `agent-web` (the cockpit's step 2 above). A PR merged by hand: `dotfiles-autopull --now ~/.dotfiles` (or `~/.dotfiles-private`).
 3. After a conf, role or timer change: `agentctl reload`. It validates confs, skips an invalid one (shown by `agentctl list` under "invalid"), regenerates timers and runs `daemon-reload`.
-4. A Rust crate change needs no step: the live step rebuilds every Rust tool linked into `~/.local/bin` (`agent-web`, `hub`, `agent-panel`, `timebox`) and restarts `agent-web.service` on a new binary.
+4. A Rust crate change needs no step: the live step rebuilds every Rust tool linked into `~/.local/bin` (`agent-web`, `hub`, `agent-panel`, `timebox`) and restarts `agent-web.service` on a new binary. A tool new to the installer's `local_rust_tools` needs none either: each home's next pass builds it and links it into `~/.local/bin` (`link_unlinked`, ar-10550).
 5. Check: `agentctl list` for each runner's verdict and next run, `agentctl status <name>` for one, `fleet-sessions --json` for the sessions.
 
 A worktree is not the deployed copy: links point at the main checkout, so run a script from a worktree by its path. Do not start a live model call or a daemon from a test on the host.
