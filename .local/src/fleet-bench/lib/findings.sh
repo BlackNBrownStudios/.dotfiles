@@ -79,7 +79,7 @@ cmd_health() {
 # finding_limits -> FINDING_DEFAULTS with each kpi-thresholds finding_<name>=<number> over it, as one object
 finding_limits() {
   local file='{}'
-  [ -r "$KPI_THRESHOLDS" ] && file=$(kpi_lines | grep -E '^finding_[a-z_]+=' | kv_json)
+  [ -r "$KPI_THRESHOLDS" ] && file=$(kpi_lines | grep -E '^finding_[a-z_]+=' | bench_store kv-json)
   bench_store finding-limits --defaults "$FINDING_DEFAULTS" --overrides "$file"
 }
 

@@ -17,7 +17,7 @@
 //! after their merge. A candidate is a lead, not a defect.
 
 use super::board::{values, values_with};
-use super::vals::cnt;
+use super::vals::{add, cnt};
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -179,6 +179,8 @@ fn canary_base(r: &Value) -> bool {
 struct Canary {
     row: Value,
     pass: Value,
+    /// jq's `instrument: true`: the fault that made it not run
+    fault: bool,
 }
 
 fn graded(k: Vec<Value>) -> Vec<Canary> {
@@ -219,8 +221,29 @@ fn graded(k: Vec<Value>) -> Vec<Canary> {
                 row.at("pass").clone()
             },
             row,
+            fault: f,
         })
         .collect()
+}
+
+/// canary verdict's word for `run` (canary.sh's canary_verdict): its newest graded score as
+/// instrument, not-run, pass or fail; none when it has no score.
+pub fn canary_verdict(k: Vec<Value>, run: &str) -> Option<&'static str> {
+    let run = Value::Str(run.into());
+    // max_by keeps the last of the newest, as jq's does
+    let newest = graded(k)
+        .into_iter()
+        .filter(|g| g.row.at("run") == &run)
+        .max_by(|a, b| json::cmp(a.row.at("epoch"), b.row.at("epoch")))?;
+    Some(if newest.fault || newest.row.at("instrument").truthy() {
+        "instrument"
+    } else if newest.pass == Value::Null {
+        "not-run"
+    } else if newest.pass.truthy() {
+        "pass"
+    } else {
+        "fail"
+    })
 }
 
 /// The rows a window reads, each as jq's `--slurpfile` read its file: `$o` the newest outcome row
@@ -863,6 +886,155 @@ pub fn effect_text(e: &Value) -> String {
     out
 }
 
+/// A matrix cell's mark: its status letter, and its passes of runs when it ran.
+fn mark(c: &Value) -> String {
+    let letter = match c.at("status").as_str() {
+        Some("proven") => "P",
+        Some("failing") => "F",
+        Some("excluded") => "X",
+        Some("no work") => "-",
+        Some("empty") => ".",
+        _ => "",
+    };
+    let runs = add([c.at("pass"), c.at("fail")]);
+    match json::cmp(&runs, &Value::Num(0.0)) {
+        Ordering::Greater => format!("{letter} {}/{}", c.at("pass").text(), runs.text()),
+        _ => letter.to_string(),
+    }
+}
+
+/// canary.sh's canary_matrix_text: the matrix as a grid (P proven, F failing, X excluded, - no work, . empty)
+/// with the modes and the exclusions beneath.
+pub fn matrix_text(m: &Value) -> String {
+    let mut out = vec![format!(
+        "{} since {}: P proven, F failing, X excluded, - no work, . empty; n/m is passes of runs",
+        m.at("harness").text(),
+        m.at("since").text()
+    )];
+    let stacks = m.at("stacks").items().iter().map(Value::text);
+    out.push(
+        std::iter::once("kind".to_string())
+            .chain(stacks)
+            .collect::<Vec<_>>()
+            .join("\t"),
+    );
+    let cells = m.at("cells").items();
+    for k in m.at("kinds").items() {
+        let marks = cells.iter().filter(|c| c.at("kind") == k).map(mark);
+        out.push(
+            std::iter::once(k.text())
+                .chain(marks)
+                .collect::<Vec<_>>()
+                .join("\t"),
+        );
+    }
+    out.push(String::new());
+    let modes = m.at("modes").items();
+    for d in modes {
+        let tail = |key: &str| match d.at(key) {
+            v if v.truthy() => format!("\t{}", v.text()),
+            _ => String::new(),
+        };
+        out.push(format!(
+            "mode {}\t{}\t{} pass {} fail{}{}",
+            d.at("mode").text(),
+            d.at("status").text(),
+            d.at("pass").text(),
+            d.at("fail").text(),
+            tail("evidence"),
+            tail("why")
+        ));
+    }
+    for x in m.at("excluded").items() {
+        let name = x.or("kind", x.or("mode", x.at("stack")));
+        out.push(format!("excluded {}\t{}", name.text(), x.at("why").text()));
+    }
+    out.push(format!("empty: {}", empties(m)));
+    out.iter().map(|l| l.clone() + "\n").collect()
+}
+
+/// The matrix's empty cells and modes.
+fn empties(m: &Value) -> usize {
+    let empty = Value::Str("empty".into());
+    let (cells, modes) = (m.at("cells").items(), m.at("modes").items());
+    cells
+        .iter()
+        .chain(modes)
+        .filter(|v| v.at("status") == &empty)
+        .count()
+}
+
+/// canary.sh's canary_matrix_section table: the matrix as the scorecard's markdown, kinds by
+/// stack, then the modes, the exclusions and the empty count.
+pub fn matrix_md(m: &Value) -> String {
+    let row = |cols: Vec<String>| format!("| {} |", cols.join(" | "));
+    let stacks: Vec<String> = m.at("stacks").items().iter().map(|v| v.text()).collect();
+    let mut out = vec![
+        row(std::iter::once("Kind".into())
+            .chain(stacks.clone())
+            .collect()),
+        format!("|---{}|", "|---".repeat(stacks.len())),
+    ];
+    let cells = m.at("cells").items();
+    for k in m.at("kinds").items() {
+        let marks = cells.iter().filter(|c| c.at("kind") == k).map(mark);
+        out.push(row(std::iter::once(k.text()).chain(marks).collect()));
+    }
+    out.extend(
+        [
+            "",
+            "| Mode | Status | Pass | Fail | Newest |",
+            "|---|---|---|---|---|",
+        ]
+        .map(String::from),
+    );
+    let dash = Value::Str("-".into());
+    for d in m.at("modes").items() {
+        let newest = d.or("evidence", d.or("why", &dash));
+        let cols = ["mode", "status", "pass", "fail"].map(|k| d.at(k).text());
+        out.push(row(cols.into_iter().chain([newest.text()]).collect()));
+    }
+    let excluded: Vec<String> = m
+        .at("excluded")
+        .items()
+        .iter()
+        .map(|x| {
+            format!(
+                "{} ({})",
+                x.or("kind", x.or("mode", x.at("stack"))).text(),
+                x.at("why").text()
+            )
+        })
+        .collect();
+    out.push(String::new());
+    out.push(format!(
+        "Excluded: {}. Empty cells: {}.",
+        excluded.join("; "),
+        empties(m)
+    ));
+    out.iter().map(|l| l.clone() + "\n").collect()
+}
+
+/// kpi.sh's kpi_past: `<kpi> <7d> (<bound> <threshold>)` for each KPI past its threshold.
+pub fn past(kpis: &Value) -> Result<String, String> {
+    let Value::Obj(kv) = kpis else {
+        return Err(format!("kpi-past: no KPI object: {}", kpis.to_json()));
+    };
+    let past = Value::Str("past".into());
+    Ok(kv
+        .iter()
+        .filter(|(_, v)| v.at("status") == &past)
+        .map(|(k, v)| {
+            format!(
+                "{k} {} ({} {})\n",
+                v.at("7d").text(),
+                v.at("bound").text(),
+                v.at("threshold").text()
+            )
+        })
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1127,5 +1299,64 @@ mod tests {
         let Value::Obj(kv) = &t[2] else { panic!() };
         assert_eq!(kv[0].0, "date");
         assert_eq!(kv.last().map(|x| x.0.as_str()), Some("end"));
+    }
+
+    const MATRIX: &str = r#"{"harness":"claude","since":"2026-12-01","stacks":["rust","bash"],"kinds":["fix","feat"],
+            "cells":[{"kind":"fix","stack":"rust","status":"proven","pass":2,"fail":1},{"kind":"fix","stack":"bash","status":"empty","pass":0,"fail":0},
+                     {"kind":"feat","stack":"rust","status":"no work"},{"kind":"feat","stack":"bash","status":"excluded","pass":0,"fail":2}],
+            "modes":[{"mode":"plan","status":"failing","pass":0,"fail":3,"evidence":"r1"},{"mode":"go","status":"empty","pass":0,"fail":0,"why":"none"}],
+            "excluded":[{"stack":"bash","why":"no oracle"},{"kind":"docs","mode":"x","why":"n/a"}]}"#;
+
+    #[test]
+    fn matrix_text_matches_jq() {
+        let m = v(MATRIX);
+        assert_eq!(
+            matrix_text(&m),
+            "claude since 2026-12-01: P proven, F failing, X excluded, - no work, . empty; n/m is passes of runs\n\
+             kind\trust\tbash\n\
+             fix\tP 2/3\t.\n\
+             feat\t-\tX 0/2\n\
+             \n\
+             mode plan\tfailing\t0 pass 3 fail\tr1\n\
+             mode go\tempty\t0 pass 0 fail\tnone\n\
+             excluded bash\tno oracle\n\
+             excluded docs\tn/a\n\
+             empty: 2\n"
+        );
+    }
+
+    #[test]
+    fn matrix_md_matches_jq() {
+        let m = v(MATRIX);
+        assert_eq!(
+            matrix_md(&m),
+            "| Kind | rust | bash |\n\
+             |---|---|---|\n\
+             | fix | P 2/3 | . |\n\
+             | feat | - | X 0/2 |\n\
+             \n\
+             | Mode | Status | Pass | Fail | Newest |\n\
+             |---|---|---|---|---|\n\
+             | plan | failing | 0 | 3 | r1 |\n\
+             | go | empty | 0 | 0 | none |\n\
+             \n\
+             Excluded: bash (no oracle); docs (n/a). Empty cells: 2.\n"
+        );
+    }
+
+    #[test]
+    fn kpi_past_names_each_past_kpi() {
+        let k = v(
+            r#"{"a":{"status":"past","7d":0.5,"bound":"max","threshold":0.2},"b":{"status":"ok"},"c":{"status":"past","7d":null}}"#,
+        );
+        assert_eq!(
+            past(&k).ok().as_deref(),
+            Some("a 0.5 (max 0.2)\nc null (null null)\n")
+        );
+        assert_eq!(
+            past(&v(r#"{"b":{"status":"ok"}}"#)).ok().as_deref(),
+            Some("")
+        );
+        assert!(past(&v("[]")).is_err());
     }
 }
