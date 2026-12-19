@@ -682,7 +682,7 @@ lane_fixture() {
   run "$SUBJECT" prs --json
   assert_success
   [ "$(jq -c '[.prs[] | [.ref, .lane_holder, .class]]' <<<"$output")" = \
-    '[["o/ucp#4017",4012,"none"],["o/ucp#4012",null,"blocked"],["o/ucp#4020",3999,"blocked"]]' ]
+    '[["o/ucp#4017",4012,"none"],["o/ucp#4012",null,"blocked"],["o/ucp#4020",null,"blocked"]]' ]
   run "$SUBJECT" prs
   assert_success
   assert_line --partial 'o/ucp#4012 idle 5h, no item, checks pending'

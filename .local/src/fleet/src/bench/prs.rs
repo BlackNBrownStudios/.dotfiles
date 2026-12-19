@@ -176,7 +176,8 @@ fn class_pr(
     let enqueued = p.at("merge_queue").truthy();
     let orphan = !enqueued && (*p.at("owner") == Value::Null || state == "review");
     let worked = worked(&p);
-    let checks = p.at("checks").as_str();
+    let checks = p.at("checks").as_str().map(str::to_owned);
+    let checks = checks.as_deref();
     // A green PR whose running item has not landed it past blocked_h is stuck too: a live item is no
     // proof of progress. On 2026-12-15, 30 such PRs sat 1 to 6 days after a forge outage while every
     // watch read their running item as the owner at work. One the human merges waits on them.
@@ -188,8 +189,12 @@ fn class_pr(
     // blocked (ar-10350).
     // A PR whose only pending check is the Landing lane waits for another open PR that holds it, and
     // that holder is classed on its own row: ucp#4017 read as CI that never started while #4012 held
-    // the lane (ar-10620). A holder that is no longer open left the status stale, so that PR is stuck.
-    let waits_on_lane = checks == Some("PENDING") && lane_holder_open(&p, r);
+    // the lane (ar-10620). A holder that is not open, or sits on a row no watch pages (aged, off, mirror),
+    // left the status stale, so that PR is stuck and `lane_holder` is cleared for the report.
+    let waits_on_lane = checks == Some("PENDING") && lane_holder_open(&p, t, b, r)?;
+    if !waits_on_lane && p.at("lane_holder").as_f64().is_some() {
+        p.put("lane_holder", Value::Null);
+    }
     let stuck = !enqueued
         && (matches!(checks, Some("PENDING" | "EXPECTED")) && !waits_on_lane || unlanded)
         || !worked
@@ -221,22 +226,34 @@ fn class_pr(
 }
 
 /// True when `p` waits only on the Landing lane (`lane_holder`, the PR number its status names, set by
-/// prs_search) and that holder is another PR in this same open list, same repo.
-fn lane_holder_open(p: &Value, r: &PrsIn) -> bool {
+/// prs_search) and that holder is another PR of this open list and repo whose own row the watches read:
+/// not a draft or a PR past the window (aged), not off, not a Forgejo mirror, and not itself waiting
+/// on the lane (two waiters naming each other hold nothing).
+fn lane_holder_open(p: &Value, t: i64, b: &Value, r: &PrsIn) -> Result<bool, String> {
     let Some(holder) = p.at("lane_holder").as_f64() else {
-        return false;
+        return Ok(false);
     };
     let me = p.at("ref").as_str().unwrap_or("");
     let Some((repo, _)) = me.split_once('#') else {
-        return false;
+        return Ok(false);
     };
     let want = format!("{repo}#{holder}").to_ascii_lowercase();
-    want != me.to_ascii_lowercase()
-        && r.prs.iter().any(|o| {
-            o.at("ref")
-                .as_str()
-                .is_some_and(|x| x.to_ascii_lowercase() == want)
-        })
+    if want == me.to_ascii_lowercase() {
+        return Ok(false);
+    }
+    let Some(o) = r.prs.iter().find(|o| {
+        o.at("ref")
+            .as_str()
+            .is_some_and(|x| x.to_ascii_lowercase() == want)
+    }) else {
+        return Ok(false);
+    };
+    let oref = o.at("ref").as_str().unwrap_or("");
+    Ok(o.at("lane_holder").as_f64().is_none()
+        && !o.at("draft").truthy()
+        && (t - epoch(o.at("created"))?) as f64 <= number(b.at("window_d"))? * 86_400.0
+        && canon_ref(oref, &r.forgejo) == oref
+        && !repo_name(o)?.is_some_and(|n| r.off.iter().any(|x| x == n)))
 }
 
 /// A PR someone works: its item runs or is queued, or it sits
@@ -552,6 +569,32 @@ mod tests {
             ]),
             want(&[("o/u#4017", "blocked"), ("o/u#4012", "none")])
         );
+        // two waiters naming each other hold nothing
+        assert_eq!(
+            classes(&[
+                ("o/u#4017", "PENDING", "4012"),
+                ("o/u#4012", "PENDING", "4017")
+            ]),
+            want(&[("o/u#4017", "blocked"), ("o/u#4012", "blocked")])
+        );
+        // a holder the watches never page on (a draft) hides nothing
+        let draft = r#"{"ref":"o/u#4012","branch":"x","draft":true,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","lane_holder":null}
+{"ref":"o/u#4017","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"PENDING","lane_holder":4012}"#;
+        let r = PrsIn {
+            prs: vals(draft),
+            items: Vec::new(),
+            branches: Vec::new(),
+            lim: one("{}"),
+            off: Vec::new(),
+            forgejo: Vec::new(),
+            mergeable: Vec::new(),
+        };
+        let out = prs(1_796_688_000, &r).unwrap();
+        assert_eq!(
+            out.at("prs").items()[1].at("class").as_str(),
+            Some("blocked")
+        );
+        assert_eq!(*out.at("prs").items()[1].at("lane_holder"), Value::Null);
         // a holder in another repo is no holder here
         assert_eq!(
             classes(&[
