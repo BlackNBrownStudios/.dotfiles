@@ -36,13 +36,13 @@ const ctx = vm.createContext({
   URLSearchParams,
   history: { replaceState() {} },
   location: { hash: "", pathname: "/", search: "" },
-  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/home/cards" ? cards() : path === "/api/home/chain" ? chain() : path.startsWith("/api/home") ? home() : path === "/api/briefing" ? { error: "off" } : []) }; },
+  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/home/cards" ? cards() : path.startsWith("/api/home") ? home() : path === "/api/briefing" ? { error: "off" } : []) }; },
 });
-// Every Home refresh also reads the cards (refreshCards), the chain (refreshChain) and the Parked
+// Every Home refresh also reads the cards (refreshCards) and the Parked
 // fold (none parked), so a test's own fetch stub answers those reads with the fixtures and only
 // has to stub the reads it is about.
 const PARKED_NONE = { rows: [], table: { total: 0, shown: 0, state: "all", states: [], facets: [], columns: [], sort: "back", dir: "asc", page: 1, pages: 1, from: 0 } };
-const fixed = (path) => (path === "/api/home/chain" ? chain() : path.startsWith("/api/asks/parked") ? PARKED_NONE : path === "/api/home/cards" ? cards() : undefined);
+const fixed = (path) => (path.startsWith("/api/asks/parked") ? PARKED_NONE : path === "/api/home/cards" ? cards() : undefined);
 let fetchNow = ctx.fetch;
 Object.defineProperty(ctx, "fetch", { get: () => fetchNow, set: (f) => {
   fetchNow = f.cards ? f : Object.assign((path, o) => (fixed(path) !== undefined ? Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => fixed(path) }) : f(path, o)), { cards: true });
@@ -133,7 +133,9 @@ test("Needs you is the shared table: the columns, the server's chips, the rank a
   }));
   assert.match(html, /<h2 class="sec" id="sec-needs">Needs you <span class="n">2<\/span><\/h2>/);
   assert.match(html, /id="home-need-q" data-tsearch placeholder="search, or kind:ask project:dotfiles -kind:red"/);
-  assert.match(html, /data-ts="Question"><span class="tl">Question<\/span><span class="tv">1</);
+  // The kinds are one chip row, not tiles: the kind column already says each row's, so a tile row would say the number twice.
+  assert.match(html, /<div class="seg fseg"><button class="on" data-ts="">all <span class="n">2<\/span><\/button><button class="" data-ts="Question">Question <span class="n">1<\/span><\/button>/);
+  assert.doesNotMatch(html, /id="home-need-tiles"><div class="kb-tiles/);
   assert.match(html, /<th class="n"[^>]*><button class="thsort" data-tsort="rank"[^>]*>rank \^<\/button><\/th>/);
   assert.match(html, /data-tsort="waited"[^>]*>waited<\/button>/);
   const row = /<tr class="jr" data-need="ask:a1"><td class="n">1<\/td><td>Question<\/td><td>p<\/td><td class="n" title="(\d{4}-\d\d-\d\dT[^"]+Z)">1h05m<\/td><td class="wrap muted"><div class="c2" title="session, 2 phases">session, 2 phases<\/div><\/td><td class="wrap"><div class="c2" title="Ship it\?">Ship it\?<\/div><\/td><\/tr>/.exec(html);
@@ -369,8 +371,6 @@ const CARDS_RS = readFileSync(new URL("../../.local/src/hub-core/src/cards.rs", 
 const SECTION = new Map([...CARDS_RS.match(/pub const SECTION: &\[\(&str, &str\)\] = &\[([^\]]*)\]/)[1].matchAll(/\("(\w+)", "(\w+)"\)/g)].map((m) => [m[1], m[2]]));
 const TABS = [...CARDS_RS.match(/pub const ORDER: &\[&str\] = &\[([^\]]*)\]/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]).filter((t) => SECTION.get(t) === "work");
 const cards = () => TABS.map((t) => card(t));
-const cnode = (key, label, count, extra) => ({ key, chip: label, label, count, sub: null, tone: "ok", why: null, rows: [], more: 0, to: { tab: "queue", state: key, section: "" }, ...extra });
-const chain = (nodes = [cnode("backlog", "Inbox", "3"), cnode("running", "Session", "5", { sub: "2 stuck", tone: "warn", why: "2 past the stall bound", rows: ["ar-1 stalled 41m"] }), cnode("done", "Done", "7")]) => ({ nodes, stale: false, as_of: null, error: null, line: "" });
 function drawCards(list, o = {}) {
   ctx.list = list;
   vm.runInContext("hst.cards = list; hst.cardsErr = null", ctx);
@@ -932,32 +932,6 @@ test("a hold's and a budget stop's opened card carry the control their text name
   ctx.fetch = was;
   vm.runInContext("hst.act = {}", ctx);
   reads.length = 0;
-});
-
-test("Home's head strip draws the chain's nodes with their counts, links and the worst one's words", async () => {
-  const html = vm.runInContext(`hst.chain = input.chain; hst.chainErr = null; chainHtml(hst.chain)`, Object.assign(ctx, { input: { chain: chain() } }));
-  assert.match(html, /<b>3<\/b> Inbox/);
-  assert.match(html, /class="cnode warn" data-chain="running"/);
-  assert.match(html, /<b>5<\/b> Session <span class="csub">\(2 stuck\)<\/span>/);
-  assert.match(html, /Session: 2 past the stall bound ar-1 stalled 41m/);
-  assert.match(html, /href="[^"]*\?s=running" class="cnode warn"/);
-});
-
-test("an unread node reads - and the strip says the chain could not be read, never 0", async () => {
-  const unread = chain([cnode("backlog", "Inbox", null, { tone: "bad", why: "not read" })]);
-  const html = vm.runInContext(`chainHtml(input.chain)`, Object.assign(ctx, { input: { chain: unread } }));
-  assert.match(html, /<b>-<\/b> Inbox/);
-  assert.match(html, /Inbox: not read/);
-  const none = vm.runInContext(`hst.chainErr = "chain: 500"; chainHtml(null)`, ctx);
-  assert.match(none, /chain: 500/);
-});
-
-test("a failed chain read keeps the last strip up and says it is the last read", async () => {
-  const html = vm.runInContext(`hst.chainErr = "chain: 500"; chainHtml(input.chain)`, Object.assign(ctx, { input: { chain: chain() } }));
-  assert.match(html, /<b>3<\/b> Inbox/);
-  assert.match(html, /chain: 500, showing the last read/);
-  const calm = vm.runInContext(`hst.chainErr = null; chainHtml(input.chain)`, ctx);
-  assert.ok(!calm.includes("showing the last read"));
 });
 
 test("a refused budget raise keeps its armed confirm and the dollars typed, and says why", async () => {

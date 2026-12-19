@@ -3,8 +3,8 @@
 
 load 'common'
 
-# share_history <capped> <other> -- items started and closed today: <capped> on game (the capped project in
-# these tests, DISPATCH_PROJECT_SHARE=game:30) and <other> on app, the starts the project share counts.
+# share_history <game> <app> -- items started and closed today: <game> on game and <app> on app, the day's
+# starts a project share once counted (it went 2026-12-18: load and cost alone bound starts).
 # Each call's slugs carry its own call number. Why: numbered by a count of done items, a call after
 # midnight UTC counted 0 and reused the first call's slug, which agent-queue refuses (CI run 47947959837).
 share_history() {
@@ -14,7 +14,6 @@ share_history() {
   agent-queue list --json 2>/dev/null | jq -r 'select(.slug | startswith("h-")) | select(.state != "done") | .slug' | while read -r s; do
     agent-queue move "$s" running >/dev/null; agent-queue move "$s" done --status ok >/dev/null
   done
-  export DISPATCH_PROJECT_SHARE=game:30
 }
 
 # classes.json min_live (ar-3943): a class under its minimum of live sessions has its first item ranked

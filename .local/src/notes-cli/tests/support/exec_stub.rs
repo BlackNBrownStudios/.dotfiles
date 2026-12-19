@@ -1,0 +1,48 @@
+//! The one way a notes-cli test writes an executable stub: [`write_exec`]. The crate's unit tests
+//! include this file as `crate::exec_stub` (main.rs), and each integration test that writes a stub
+//! as `mod exec_stub` (`#[path = "support/exec_stub.rs"]`). `tests/exec_stub_lint.rs` fails any
+//! other file that sets an exec mode itself.
+
+use std::io::ErrorKind;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+/// Set for the probe run alone: the guard [`script`] puts after the shebang exits 0 on it, so the
+/// probe runs none of the stub's body.
+const PROBE: &str = "EXEC_STUB_PROBE";
+
+/// The file [`write_exec`] writes for the shell script `body`: `body` with the probe guard after its
+/// `#!` line. Without [`PROBE`] set the guard does nothing, so the stub runs as `body` reads.
+pub fn script(body: &str) -> String {
+    let (shebang, rest) = body
+        .split_once('\n')
+        .filter(|(s, _)| s.starts_with("#!"))
+        .unwrap_or_else(|| panic!("a stub body starts with a #! line: {body:?}"));
+    format!("{shebang}\n[ -z \"${PROBE}\" ] || exit 0\n{rest}")
+}
+
+/// Write the shell script `body` to `path` as [`script`], make it executable, and run it once with
+/// [`PROBE`] set until its exec stops failing with ETXTBSY: another test's fork holds the write fd
+/// until that child execs, an event no API reports, so the runs a test asserts on start after the
+/// last writer is gone.
+pub fn write_exec(path: &Path, body: &str) {
+    std::fs::write(path, script(body)).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    loop {
+        match Command::new(path)
+            .env(PROBE, "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+        {
+            Err(e) if e.kind() == ErrorKind::ExecutableFileBusy => std::thread::yield_now(),
+            r => {
+                let status = r.unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                assert!(status.success(), "{}'s probe run: {status}", path.display());
+                return;
+            }
+        }
+    }
+}

@@ -21,8 +21,8 @@
 #                     that Prefix+p c, Prefix+f ctrl-n and Prefix+g ctrl-n all call.
 #                     --host runs the same `new` on a fleet worker over ssh (fleet-hosts.sh),
 #                     detached; <dir> is then a path on the worker. --base <commit> cuts
-#                     the branch from that commit, not the trunk (fleet-dispatch: a phase
-#                     stacked on its dependency's open PR), refused when it is not there
+#                     the branch from that commit, not the trunk (fleet-dispatch: a validate
+#                     item stacked on the open PR it reviews), refused when it is not there
 #                     after the fetch. Exits 75 (EX_TEMPFAIL) when every agent-N
 #                     slot is taken or busy, here or on the --host worker.
 #                                                                               [Prefix+F]

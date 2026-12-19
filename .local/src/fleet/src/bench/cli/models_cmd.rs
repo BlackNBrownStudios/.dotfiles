@@ -12,8 +12,9 @@
 //!   with nothing printed when it has no floor.
 //! - `trainee-pairs`: the rows of trainee_section's table, from models `--by lane` on stdin; exits 1
 //!   with nothing printed when no pair ran in lane trainee.
-//! - `parity-kpi --min N --run-types FILE`: parity_kpi's object, from models on stdin (nothing on
-//!   empty stdin).
+//! - `parity-kpi --min N --run-types FILE --wide FILE`: parity_kpi's object, from the 7d models
+//!   report on stdin (nothing on empty stdin) and the 28d one in `--wide` (an empty file reads
+//!   every 28d gap null).
 
 use super::{flags_only, moved, need, print, stdin_value, text_of, whole, Fail};
 use crate::bench::{board, live, models, outcomes};
@@ -162,9 +163,10 @@ fn json_op(c: &Call) -> Result<(), Fail> {
     print(&(models::models_json(&i).map_err(Fail::Read)?.to_json() + "\n"))
 }
 
-/// `store parity-kpi`: the parity object of a models report on stdin, nothing for an empty stdin.
+/// `store parity-kpi`: the parity object of the models reports on stdin (7d) and in `--wide`
+/// (28d), nothing for an empty stdin.
 fn parity_op(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--min", "--run-types"])?;
+    flags_only(c, &["--min", "--run-types", "--wide"])?;
     let min = json::parse(need(c, "--min")?)
         .and_then(|v| v.as_f64())
         .ok_or_else(|| "parity-kpi: --min is a number".to_string())?;
@@ -174,7 +176,9 @@ fn parity_op(c: &Call) -> Result<(), Fail> {
         .and_then(Result::ok)
         .map(|(v, _)| v)
     {
-        Some(j) => print(&(models::parity(&j, min, &rt).to_json() + "\n")),
+        Some(j) => {
+            print(&(models::parity(&j, &super::first_at(c, "--wide")?, min, &rt).to_json() + "\n"))
+        }
         None => Ok(()),
     }
 }

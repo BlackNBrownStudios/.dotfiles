@@ -56,6 +56,9 @@ pub const ADMIT_WALK: &str = "notes-admit-walk";
 /// The outbox: the `epic: new` of a plan the human approved in the session they opened, filed at
 /// once so the plan's chain is not held behind inbox-triage.
 pub const PLAN_APPROVED_EPIC: &str = "notes-plan-approved-epic";
+/// The outbox: a plan's phase row `agent-queue add --plan` files, filed at once so the next phase's
+/// row can wait on its id (`#after/<id>`) and only the first phase is queued (ar-10518).
+pub const ADMIT_PLAN_PHASE: &str = "notes-admit-plan-phase";
 
 /// The fixture's table: every row active.
 #[cfg(test)]
@@ -114,6 +117,7 @@ mod tests {
             CAUSE_MAIL,
             ADMIT_WALK,
             PLAN_APPROVED_EPIC,
+            ADMIT_PLAN_PHASE,
         ] {
             assert!(t.on(id), "{id} is no active row of the fixture");
         }

@@ -1,7 +1,8 @@
 //! The chain event log's reopens (`row-last`) and board_orphan_started's first sightings
 //! (`orphan-held`), the readers chain.sh's row_last, orphan_firsts, orphan_sight, orphans_held and
 //! orphan_started_rows were. The jq that found the orphaned rows (row_owned) stays in chain.sh until
-//! its one home is out of fleet-dispatch's bash (P73); these take its rows as a JSON array.
+//! its one home is out of fleet-dispatch's bash (P73); these take its rows as a JSON array (`--rows`) or the chain-links lines on stdin. The
+//! sightings code also keeps ready_unstarted_h's first sightings (ready.rs), under its own name.
 
 use crate::clock::epoch;
 use crate::json::{self, Value};
@@ -54,6 +55,8 @@ pub fn row_last(ingest: &Path, actions: &[&str]) -> String {
 /// What the sightings file holds and how a count reads it.
 pub struct Sight<'a> {
     pub dir: &'a Path,
+    /// the file's name: `DIR/chain.<name>.tsv`, locked by `chain.<name>.lock`
+    pub name: &'a str,
     pub now: i64,
     /// a file written this long before `now` holds no sighting (CHAIN_ORPHAN_GAP_S)
     pub gap: i64,
@@ -61,8 +64,11 @@ pub struct Sight<'a> {
     pub grace: i64,
 }
 
-const FILE: &str = "chain.orphans.tsv";
-const LOCK: &str = "chain.orphans.lock";
+impl Sight<'_> {
+    fn path(&self, ext: &str) -> std::path::PathBuf {
+        self.dir.join(format!("chain.{}.{ext}", self.name))
+    }
+}
 
 /// `{row: first sighting}` for each of `rows`: the sighting `text` (the file: the epoch of the
 /// count that wrote it, then one `row<TAB>epoch` a line) holds for it, else `now`.
@@ -107,17 +113,20 @@ fn firsts(text: &str, s: &Sight, rows: &[String]) -> Vec<(String, f64)> {
 /// holding `wait` seconds for the lock) the file is rewritten to hold just these rows, so two counts
 /// at once lose no sighting; without it the file is only read.
 pub fn held(s: &Sight, rows: &[String], keep: Option<u64>) -> Result<Vec<String>, String> {
-    let file = s.dir.join(FILE);
-    let all = match keep {
-        None => firsts(&read(&file), s, rows),
-        Some(wait) => sight(s, rows, wait)?,
-    };
     let cut = (s.now - s.grace) as f64;
-    Ok(all
+    Ok(seen(s, rows, keep)?
         .into_iter()
         .filter(|(_, f)| *f <= cut)
         .map(|(k, _)| k)
         .collect())
+}
+
+/// Each of `rows` with its first sighting, as held reads them (`keep` the same).
+pub fn seen(s: &Sight, rows: &[String], keep: Option<u64>) -> Result<Vec<(String, f64)>, String> {
+    match keep {
+        None => Ok(firsts(&read(&s.path("tsv")), s, rows)),
+        Some(wait) => sight(s, rows, wait),
+    }
 }
 
 fn read(p: &Path) -> String {
@@ -130,30 +139,29 @@ fn read(p: &Path) -> String {
 /// firsts, with the file rewritten under its own lock (chain_snapshot holds chain.lock across its
 /// count, a different file).
 fn sight(s: &Sight, rows: &[String], wait: u64) -> Result<Vec<(String, f64)>, String> {
-    let bad = |what: &str, e: std::io::Error| format!("{what}: {e}");
-    fs::create_dir_all(s.dir).map_err(|e| bad(&s.dir.display().to_string(), e))?;
-    let lock = OpenOptions::new()
+    let (file, lock) = (s.path("tsv"), s.path("lock"));
+    let bad = |what: &Path, e: std::io::Error| format!("{}: {e}", what.display());
+    fs::create_dir_all(s.dir).map_err(|e| bad(s.dir, e))?;
+    let held = OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(false)
-        .open(s.dir.join(LOCK))
-        .map_err(|e| bad(LOCK, e))?;
-    let _held = flock_within(lock, Mode::Exclusive, wait)
-        .map_err(|e| bad(LOCK, e))?
-        .ok_or_else(|| format!("{LOCK}: not free in {wait}s"))?;
-    let all = firsts(&read(&s.dir.join(FILE)), s, rows);
+        .open(&lock)
+        .map_err(|e| bad(&lock, e))?;
+    let _held = flock_within(held, Mode::Exclusive, wait)
+        .map_err(|e| bad(&lock, e))?
+        .ok_or_else(|| format!("{}: not free in {wait}s", lock.display()))?;
+    let all = firsts(&read(&file), s, rows);
     let mut text = format!("{}\n", s.now);
     for (k, f) in &all {
         text.push_str(&format!("{k}\t{}\n", json::num(*f)));
     }
-    let tmp = s
-        .dir
-        .join(format!("chain.orphans.{}.tmp", std::process::id()));
+    let tmp = s.path(&format!("{}.tmp", std::process::id()));
     fs::write(&tmp, text)
-        .and_then(|()| fs::rename(&tmp, s.dir.join(FILE)))
+        .and_then(|()| fs::rename(&tmp, &file))
         .map_err(|e| {
             let _ = fs::remove_file(&tmp);
-            bad(FILE, e)
+            bad(&file, e)
         })?;
     Ok(all)
 }
@@ -170,6 +178,7 @@ mod tests {
     fn sight_at<'a>(dir: &'a Path, now: i64) -> Sight<'a> {
         Sight {
             dir,
+            name: "orphans",
             now,
             gap: 100,
             grace: 30,
@@ -243,16 +252,16 @@ mod tests {
         let s = Scratch::new("orphan-held");
         let first = held(&sight_at(&s.0, 1000), &rows(&["p:1", "p:2"]), Some(5)).unwrap();
         assert!(first.is_empty(), "first sighting is now: inside the grace");
-        let text = read(&s.0.join(FILE));
+        let text = read(&s.0.join("chain.orphans.tsv"));
         assert_eq!(text, "1000\np:1\t1000\np:2\t1000\n");
         // 40s later p:1 is still orphaned, p:2 is not
         let next = held(&sight_at(&s.0, 1040), &rows(&["p:1"]), Some(5)).unwrap();
         assert_eq!(next, rows(&["p:1"]));
-        assert_eq!(read(&s.0.join(FILE)), "1040\np:1\t1000\n");
+        assert_eq!(read(&s.0.join("chain.orphans.tsv")), "1040\np:1\t1000\n");
         // a read-only look leaves the file alone and sees the same rows
         let seen = held(&sight_at(&s.0, 1045), &rows(&["p:1", "p:3"]), None).unwrap();
         assert_eq!(seen, rows(&["p:1"]));
-        assert_eq!(read(&s.0.join(FILE)), "1040\np:1\t1000\n");
+        assert_eq!(read(&s.0.join("chain.orphans.tsv")), "1040\np:1\t1000\n");
         // p:2 dropped out of the file, so it starts over
         let back = held(&sight_at(&s.0, 1050), &rows(&["p:2"]), Some(5)).unwrap();
         assert!(back.is_empty());
