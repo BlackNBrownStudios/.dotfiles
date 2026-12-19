@@ -682,6 +682,7 @@ load 'common'
   jq -n '{rows: ([{id: "ar-1", state: "open", tags: ["after/ar-2", "size/s"]}, {id: "ar-2", state: "doing", tags: ["rbw/infra/x"]},
                  {id: "ar-9", state: "open", tags: ["after/ar-4"]},
                  {id: "ar-7", state: "open", tags: ["ask/abc12x/a"], tags_cased: ["ask/AbC12x/a"]}]),
+          waiting: [{id: "ar-8", state: "open", tags: ["after/ar-3"]}],
           done: [{id: "ar-3", state: "done", marker: "id:ar-3 done:2026-11-01", tags: ["rbw/infra/gone"]}],
           elsewhere: [{id: "ar-4", state: "done", marker: "id:ar-4 filed:2026-11-01 dropped: on the game sheet"},
                       {id: "ar-5", state: "open", version: "v0.9.0", marker: "id:ar-5"},
@@ -718,13 +719,14 @@ load 'common'
   assert_failure 3
   assert_output --partial "pending  after/ar-2: after ar-2 (notes board --json failed)"
   mv "$SANDBOX/good.json" "$NOTES_FIXTURE/board.json"
-  # --all: the open rows' gates only, no other tag and no closed row's: the open board, then one --id read.
+  # --all: the open rows' gates only, Waiting's included (ar-8's), no other tag and no closed row's: the
+  # open board with Waiting, then one --id read.
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" gate --json --all
   assert_failure 3
-  [ "$(jq -sr 'map(.tag) | sort | join(" ")' <<<"$output")" = "after/ar-2 after/ar-4 ask/AbC12x/a rbw/infra/x" ]
+  [ "$(jq -sr 'map(.tag) | sort | join(" ")' <<<"$output")" = "after/ar-2 after/ar-3 after/ar-4 ask/AbC12x/a rbw/infra/x" ]
   [ "$(st ask/AbC12x/a)" = "pending|ask AbC12x=a (pending)" ]
-  [ "$(grep -c '^notes board --json$' "$NOTES_FIXTURE/calls.log")" = 1 ]
+  [ "$(grep -c '^notes board --json --waiting$' "$NOTES_FIXTURE/calls.log")" = 1 ]
   [ "$(grep -c '^notes board --json --id' "$NOTES_FIXTURE/calls.log")" = 1 ]
   # Once ar-2 closes done, ar-1's gate clears.
   jq '.done += [.rows[1] | .state = "done" | .marker = "id:ar-2 done:2026-11-18"] | .rows |= map(select(.id != "ar-2"))' \
