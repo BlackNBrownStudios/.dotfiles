@@ -4,20 +4,34 @@
 # systemd is PID 1, so the user units a lease peer runs (fleet-lease, the singleton lanes,
 # store-sync) run here as on a native host; fleet-agent up passes the flags it needs.
 #
-# Build from the repo root (CI does): docker build -f containers/fleet-agent/Containerfile .
+# Build from the repo root: docker build -f containers/fleet-agent/Containerfile .  CI runs build.sh, which
+# builds the same stages but pulls `base` and `tools` from the registry when their content key (stage-key.sh)
+# already has an image there. Each stage is the work of one input set:
+#   base   debian, the user, and install.sh --only base,fleet minus the Rust builds: apt, the Rust toolchain,
+#          node, the harnesses, tmux, pnpm, uv and kubectl. Moves only when the installer or its package lists do.
+#   tools  the Rust tools, built on base, as just their binaries (collect-tools.sh). Moves only when a crate does.
+#   image  the final stage: base, this commit's tree stowed, and the tools copied into place.
+# A run whose inputs did not move pulls two images and stows; it does not repeat the installs and compiles
+# that ran 10 to 30 times slower on a crowded node and hit the job's 45 minute limit (ar-10569).
+#
 # Run it with fleet-agent (.local/bin/fleet-agent), never by hand: that script names the volumes.
 #
-# Nothing secret or login-shaped is in a layer. At build time HOME is moved to /opt/fleet/home
-# (the seed); at run time HOME is a named volume and the entrypoint syncs the seed into it.
+# Nothing secret or login-shaped is in a layer. HOME is /opt/fleet/home at build time (the seed);
+# /home/kblack0610 links to it, so the installer sees its usual HOME and the seed is stored once, in
+# `base`, not copied by a move in a later layer. At run time HOME is a named volume and the entrypoint
+# syncs the seed into it.
 # The user is kblack0610, uid 1000, as on every native host: dispatch passes absolute paths under
 # /home/kblack0610, and sshd.conf, fleet-agent and the smoke name the same user.
-FROM debian:trixie-slim
 
-# The dotfiles commit this image was built from; CI passes the sha it tags with. The stamp adds
-# the build time, so every new image re-syncs the HOME volume even when FLEET_REV is left at dev.
-ARG FLEET_REV=dev
+# What a build starts from: the stages below by default, a registry image when CI has one for the key.
+ARG BASE_IMAGE=base
+ARG TOOLS_IMAGE=tools
+# The fleet steps `base` ran, which the later stages do not run again.
+ARG BASE_DONE=install_fleet_packages,install_tmux,install_agent_harnesses,install_fleet_build_tools
 
+FROM debian:trixie-slim AS base
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 FLEET_USER=kblack0610 container=docker
+LABEL org.opencontainers.image.source=https://github.com/BlackNBrownStudios/.dotfiles
 
 # The floor fleet-node install itself needs (sudo, curl, git, stow), plus what the entrypoint
 # uses (rsync, sshd) and the init (systemd, with dbus and pam_systemd for the user manager and
@@ -26,24 +40,66 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       sudo ca-certificates curl git stow rsync zsh openssh-server procps less \
       systemd systemd-sysv dbus dbus-user-session libpam-systemd \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd -m -u 1000 -p '*' -s /bin/zsh kblack0610 \
+    && mkdir -p /opt/fleet \
+    && useradd -m -d /opt/fleet/home -u 1000 -p '*' -s /bin/zsh kblack0610 \
+    && usermod -d /home/kblack0610 kblack0610 \
+    && ln -s /opt/fleet/home /home/kblack0610 \
     && echo "kblack0610 ALL=(ALL) NOPASSWD:ALL" >/etc/sudoers.d/fleet-agent
 
 USER kblack0610
 WORKDIR /home/kblack0610
-# One layer: the copy of the tree, the install, the trim, and the move to the seed. A COPY or a
-# move in a layer of its own would store every file twice. ~/.local/bin links agent-panel and
-# agent-web into target/release, so the trim keeps each binary and drops cargo's intermediates.
+# One layer: the copy of the tree the installer runs from, the install, and the trim, so nothing is stored
+# twice. The tree is removed again: the final stage brings its own commit's. The Rust builds are left to
+# `tools`; the dotfiles module (stow) to the final stage.
 RUN --mount=type=bind,source=.,target=/src \
     cp -a --no-preserve=ownership /src ~/.dotfiles \
-    && ~/.dotfiles/.local/bin/fleet-node install \
-    && rm -rf ~/.cargo/registry ~/.cargo/git ~/.cache ~/.npm ~/.rustup/toolchains/*/share/doc \
+    && bash ~/.dotfiles/.local/src/installation_scripts/install.sh --yes --only base,fleet --skip-steps build_fleet_tools \
+    && rm -rf ~/.dotfiles ~/.cargo/registry ~/.cargo/git ~/.cache ~/.npm ~/.rustup/toolchains/*/share/doc \
+    && cd / && sudo rm -rf /var/lib/apt/lists/*
+
+FROM ${BASE_IMAGE} AS base-in
+
+# The Rust tools: the installer's own build step (fleet-node install, fleet module, on base), then only
+# the binaries. Each crate's target dir is dropped with the stage, so this image is the size of the tools.
+FROM base-in AS tools-build
+ARG BASE_DONE
+USER kblack0610
+WORKDIR /home/kblack0610
+RUN --mount=type=bind,source=.,target=/src \
+    cp -a --no-preserve=ownership /src ~/.dotfiles \
+    && ~/.dotfiles/.local/bin/fleet-node install --only fleet --skip-steps "$BASE_DONE" \
+    && ~/.dotfiles/containers/fleet-agent/collect-tools.sh ~/.dotfiles /tmp/tools
+
+FROM scratch AS tools
+LABEL org.opencontainers.image.source=https://github.com/BlackNBrownStudios/.dotfiles
+COPY --from=tools-build /tmp/tools /
+
+FROM ${TOOLS_IMAGE} AS tools-in
+
+FROM base-in AS image
+# The dotfiles commit this image was built from; CI passes the sha it tags with. The stamp adds
+# the build time, so every new image re-syncs the HOME volume even when FLEET_REV is left at dev.
+ARG FLEET_REV=dev
+ARG BASE_DONE
+USER kblack0610
+WORKDIR /home/kblack0610
+# One layer: the copy of the tree, the tools placed where the installer builds them, the install (stow
+# and the rest of the dotfiles module; a tool with a binary in place is not built again), the trim, and
+# the move to the seed. ~/.local/bin links agent-panel and agent-web into target/release, so the trim keeps
+# each binary and drops cargo's intermediates (a tool `tools` lacked would have built some). The seed is
+# already /opt/fleet/home: only the link to it is replaced by the empty mount point of the home volume.
+RUN --mount=type=bind,source=.,target=/src \
+    --mount=type=bind,from=tools-in,source=/,target=/tools \
+    cp -a --no-preserve=ownership /src ~/.dotfiles \
+    && cp -a --no-preserve=ownership /tools/. ~/.dotfiles/.local/src/ \
+    && FLEET_PREBUILT_TOOLS=1 ~/.dotfiles/.local/bin/fleet-node install --only fleet,dotfiles --skip-steps "$BASE_DONE" \
+    && rm -rf ~/.cargo/registry ~/.cargo/git ~/.cache ~/.npm \
     && for t in ~/.dotfiles/.local/src/*/target; do \
          rm -rf "$t/debug" "$t/release/deps" "$t/release/build" "$t/release/.fingerprint" "$t/release/incremental"; \
        done \
     && echo "$FLEET_REV $(date -u +%Y%m%dT%H%M%SZ)" >~/.fleet-agent-rev \
     && cd / && sudo rm -rf /var/lib/apt/lists/* \
-    && sudo mkdir -p /opt/fleet && sudo mv /home/kblack0610 /opt/fleet/home \
+    && sudo rm /home/kblack0610 \
     && sudo install -d -o 1000 -g 1000 -m 700 /home/kblack0610
 
 USER root

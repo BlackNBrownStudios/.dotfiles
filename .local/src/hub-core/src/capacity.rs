@@ -25,29 +25,26 @@ const TIMERS: [(&str, &str); 2] = [
 /// The action-table row a stopped timer's part offers.
 const RELOAD: &str = "runners-reload";
 
-/// One piece of the header, typed: the web draws `name`, `value` and `sub` as a tile, the hub as
-/// the one line `text`, which is built from the same three (`Part::live`, `Part::timer`), so the
-/// two never say different things. `warn` is amber, `action` names the action-table row this
-/// part's button runs, and `confirm` is what its confirm says.
+/// One piece of the header: `text` is its line, on the web and in the hub alike. `warn` is amber,
+/// `action` names the action-table row this part's button runs, and `confirm` is what its confirm
+/// says. `quiet` is a part with nothing to act on, which the web leaves out (a number said twice is
+/// noise, dashboards.md): the live count is the session table's own chip, and a timer that is on and
+/// holds nothing says nothing. The hub still prints every part's `text`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Part {
-    pub name: Shown,
-    pub value: Shown,
-    pub sub: Shown,
     pub text: Shown,
     pub warn: bool,
+    pub quiet: bool,
     pub action: Option<&'static str>,
     pub confirm: Shown,
 }
 
 impl Part {
-    /// The live sessions: their count, and who started them as the tile's line.
+    /// The live sessions: their count, and who started them.
     fn live(count: usize, sub: String) -> Part {
         Part {
-            name: Shown::chip("LIVE"),
-            value: Shown::chip(&count.to_string()),
             text: Shown::note(&format!("{count} live: {sub}")),
-            sub: Shown::sub(&sub),
+            quiet: true,
             ..Part::default()
         }
     }
@@ -55,12 +52,11 @@ impl Part {
     /// A timer: `on`, `stopped` or `not read`, then its details (last pass, next start).
     fn timer(name: &str, value: &str, details: Vec<String>) -> Part {
         let mut p = Part {
-            name: Shown::chip(&name.to_uppercase()),
-            value: Shown::chip(value),
             text: Shown::note(&match value {
                 "on" => format!("{name} on"),
                 v => format!("{name} timer {v}"),
             }),
+            quiet: value == "on",
             ..Part::default()
         };
         for d in details {
@@ -69,13 +65,8 @@ impl Part {
         p
     }
 
-    /// One more detail on the tile's line and the text's end.
+    /// One more detail at the text's end.
     fn detail(&mut self, d: &str) {
-        let sub = match self.sub.full() {
-            "" => d.to_string(),
-            s => format!("{s}, {d}"),
-        };
-        self.sub = Shown::sub(&sub);
         self.text = Shown::note(&format!("{}, {d}", self.text.full()));
     }
 }
@@ -182,10 +173,12 @@ pub fn build(sessions: &[Value], src: Sources) -> Capacity {
     let mut dispatch = timer_part(TIMERS[0], timers, None);
     if let Some(h) = src.headroom.as_ref().and_then(|h| h["held"].as_str()) {
         dispatch.detail(&format!("held: {h}"));
+        dispatch.quiet = false;
     }
     let mut shepherd = timer_part(TIMERS[1], timers, last_pass(src.shepherd.as_ref()));
     if src.shepherd.as_ref().is_some_and(|x| x["stuck"] == true) {
         shepherd.warn = true;
+        shepherd.quiet = false;
         shepherd.detail("stuck");
     }
     Capacity {
@@ -308,6 +301,8 @@ mod tests {
             "4 live: 2 hand, 1 dispatched (2/40 run units), 1 other"
         );
         assert!(c.parts.iter().all(|p| !p.warn && p.action.is_none()));
+        // Nothing to act on: the web leaves every part out.
+        assert!(c.parts.iter().all(|p| p.quiet));
         // A memory room under the pace target is the size the header names.
         let c = build(
             &sessions(),
@@ -324,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn each_part_is_a_typed_tile_and_its_line_is_built_from_the_same_fields() {
+    fn each_part_is_one_line_and_a_held_dispatch_is_not_quiet() {
         let c = build(
             &sessions(),
             Sources {
@@ -333,45 +328,18 @@ mod tests {
                 ..Sources::default()
             },
         );
-        let tile = |p: &Part| {
-            (
-                p.name.full().to_string(),
-                p.value.full().to_string(),
-                p.sub.full().to_string(),
-            )
-        };
         assert_eq!(
-            tile(&c.parts[0]),
-            (
-                "LIVE".to_string(),
-                "4".to_string(),
-                "2 hand, 1 dispatched (2/40 run units), 1 other".to_string()
-            )
+            c.parts[0].text,
+            "4 live: 2 hand, 1 dispatched (2/40 run units), 1 other"
         );
-        assert_eq!(c.parts[1].name, "DISPATCH");
-        assert_eq!(c.parts[1].value, "on");
+        assert!(c.parts[0].quiet, "the live count is the table's own chip");
+        let dispatch = c.parts[1].text.full();
+        assert!(dispatch.starts_with("dispatch on, next ") && dispatch.ends_with(", held: HOLD"));
+        assert!(!c.parts[1].quiet, "a hold is something to read");
         assert!(
-            c.parts[1].sub.full().starts_with("next ")
-                && c.parts[1].sub.full().ends_with(", held: HOLD")
+            c.parts[2].quiet,
+            "an on timer that holds nothing says nothing"
         );
-        assert_eq!(
-            c.parts[1].text.full(),
-            format!("dispatch on, {}", c.parts[1].sub.full())
-        );
-        let mut timers = on();
-        timers.insert("agentctl@shepherd.service".into(), 0);
-        let c = build(
-            &sessions(),
-            Sources {
-                timers: Some(timers),
-                ..Sources::default()
-            },
-        );
-        assert_eq!(
-            tile(&c.parts[2]),
-            ("SHEPHERD".to_string(), "stopped".to_string(), String::new())
-        );
-        assert_eq!(c.parts[2].text, "shepherd timer stopped");
     }
 
     #[test]
@@ -389,6 +357,8 @@ mod tests {
         assert_eq!(c.parts[1].action, None);
         assert_eq!(c.parts[2].text, "shepherd timer stopped");
         assert!(c.parts[2].warn);
+        assert!(!c.parts[2].quiet);
+        assert!(c.parts[1].quiet);
         assert_eq!(c.parts[2].action, Some(RELOAD));
         assert!(
             crate::action_table::find(RELOAD).is_some(),
@@ -414,6 +384,8 @@ mod tests {
         let c = build(&[], Sources::default());
         assert_eq!(c.parts[1].text, "dispatch timer not read");
         assert!(c.parts.iter().all(|p| !p.warn && p.action.is_none()));
+        // An unread timer is not quiet: the web says it was not read.
+        assert!(!c.parts[1].quiet && !c.parts[2].quiet);
     }
 
     #[test]
@@ -455,6 +427,7 @@ mod tests {
         );
         assert!(c.parts[2].warn);
         assert!(c.parts[2].text.full().ends_with(", stuck"));
+        assert!(!c.parts[2].quiet);
         assert_eq!(c.parts[2].action, None);
     }
 
@@ -474,6 +447,8 @@ mod tests {
             .text
             .full()
             .ends_with(", held: fleet-assess says HOLD"));
+        // A hold is something to act on, so the web draws the dispatch part.
+        assert!(!c.parts[1].quiet && c.parts[2].quiet);
     }
 
     #[test]

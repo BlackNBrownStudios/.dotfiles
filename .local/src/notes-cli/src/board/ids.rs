@@ -33,8 +33,9 @@ fn closed_block(lines: &[&str], r: &std::ops::Range<usize>) -> Vec<String> {
         .collect()
 }
 
-/// The rows of the live sheet whose id `wanted` picks, open then closed, an open one ranked at its
-/// lift over the open version's rows ([`lifted`]): what waits on a wanted row is rarely wanted.
+/// The rows of the live sheet whose id `wanted` picks, open (`## Tasks`, then `## Waiting` with
+/// `section` `waiting`) then closed, an open one ranked at its lift over the open version's rows
+/// ([`lifted`]): what waits on a wanted row is rarely wanted.
 fn sheet_rows_by_id(
     (profile, project): (&str, &str),
     dir: &std::path::Path,
@@ -48,21 +49,26 @@ fn sheet_rows_by_id(
     // Over the open version's rows, as the open feed lifts them (`open_rows_for_dir`).
     let current = crate::sheet::current_rows(&content, cur);
     let lifts = crate::rank::Lifts::of(current.into_iter().map(|(_, l)| l));
-    let open = crate::sheet::open_rows(&content)
+    let feed = |row: Row| {
+        let v = crate::projects::version_or_default(crate::sheet::version_of(row.1, cur));
+        let fed = row_of((profile, project, Lane::Human, &v, &path), row, today);
+        lifted(fed, &lifts, today, None)
+    };
+    let fed_from = |rows: Vec<(usize, &str)>| {
+        let picked = rows.into_iter().filter(|(_, l)| wanted(l));
+        picked
+            .map(|(n, l)| feed((n, l, md::brief_details(&lines, n - 1))))
+            .collect::<Vec<_>>()
+    };
+    let open = fed_from(crate::sheet::open_rows(&content));
+    let waiting = fed_from(crate::sheet::waiting_rows(&content))
         .into_iter()
-        .filter(|(_, l)| wanted(l))
-        .map(|(n, l)| (n, l, md::brief_details(&lines, n - 1)));
+        .map(waits);
     let done = project_tasks::done_rows(&content)
         .into_iter()
         .filter(|r| wanted(lines[r.start]))
-        .map(|r| (r.start + 1, lines[r.start], closed_block(&lines, &r)));
-    open.chain(done)
-        .map(|row| {
-            let v = crate::projects::version_or_default(crate::sheet::version_of(row.1, cur));
-            let fed = row_of((profile, project, Lane::Human, &v, &path), row, today);
-            lifted(fed, &lifts, today, None)
-        })
-        .collect()
+        .map(|r| feed((r.start + 1, lines[r.start], closed_block(&lines, &r))));
+    open.into_iter().chain(waiting).chain(done).collect()
 }
 
 /// The rows of one project dir whose id is in `ids`, wherever they sit: open in any version or
@@ -204,7 +210,7 @@ pub(super) fn focus_rows(
 ///
 /// READ-ONLY and exit 0 like `--agent`: the web and hub boards poll it. Every profile is
 /// listed in full whatever the board layout folds, because a UI filters for itself.
-pub fn print_json(done_days: Option<i64>, with_later: bool) -> Result<i32> {
+pub fn print_json(done_days: Option<i64>, with_later: bool, with_waiting: bool) -> Result<i32> {
     let today = Local::now().date_naive();
     let mut feed = Feed {
         today: today.format("%Y-%m-%d").to_string(),
@@ -249,18 +255,18 @@ pub fn print_json(done_days: Option<i64>, with_later: bool) -> Result<i32> {
             for e in open_parents(dir) {
                 *feed.open_of.entry(e).or_default() += 1;
             }
-            let mut later = match with_later {
-                true => later_rows(&name, &proj, dir, today),
-                false => Vec::new(),
-            };
+            let at = (name.as_str(), proj.as_str(), dir, today);
+            let (mut later, mut waiting) = off_board(at, (with_later, with_waiting));
             fp.automation = automation;
-            for r in rows.iter_mut().chain(&mut done).chain(&mut later) {
+            let off = later.iter_mut().chain(&mut waiting);
+            for r in rows.iter_mut().chain(&mut done).chain(off) {
                 r.automation = automation;
             }
             feed.projects.push(fp);
             feed.rows.extend(rows);
             feed.done.extend(done);
             feed.later.extend(later);
+            feed.waiting.extend(waiting);
         }
     }
     // Newest close first across every project; equal days keep feed order.

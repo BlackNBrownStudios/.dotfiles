@@ -6,9 +6,13 @@
 # whatever its slug: an item with a plan: field names its phases:, and one queued by hand (no plan:) names the
 # phase in its task (task_plan_phases in lib/plan-phases.sh: a phase promoted from its row, owners.rs holds_phase,
 # too). <plan> is the realpath, so a plan is the same file by path, never by name alone; <pr> is the item's pr:,
-# "-" with none. One awk reads every item (its first task line and each "Phases N of the plan" line are all
-# task_plan_phases reads), so plan_landed and plan-drift read an item the same way.
-LANDED_ITEMS_AWK='function flush() { if (f && V["status"] == "ok") printf "%s\037%s\037%s\037%s\037%s\036", V["slug"], V["plan"], V["phases"], V["pr"], tk }
+# "-" with none. An ok close lands its phases only with the proof phase_close_check (lib/move.sh) asks of one: a
+# pr: or a report:, or end_reason landed_by_other (landed_pr read its PR merged); partial: yes lands none. A no-PR ok
+# close with its box open did no phase work (ar-10505: 11 of 11 such closes on 2026-12-18, all from before that
+# gate), so counting it made plan-drift flag it and plan_landed skip a phase nothing built. One awk reads every item
+# (its first task line and each "Phases N of the plan" line are all task_plan_phases reads), so plan_landed and
+# plan-drift read an item the same way.
+LANDED_ITEMS_AWK='function flush() { if (f && V["status"] == "ok" && V["partial"] != "yes" && ((V["pr"] V["report"]) != "" || V["end_reason"] == "landed_by_other")) printf "%s\037%s\037%s\037%s\037%s\036", V["slug"], V["plan"], V["phases"], V["pr"], tk }
   FNR == 1 { flush(); delete V; f = 1; body = 0; tk = ""; n = 0 }
   !body && $0 == "---" { body = 1; next }
   !body { k = $0; sub(/:.*/, "", k); if (!(k in V) && index($0, k ":") == 1) { v = substr($0, length(k) + 2); sub(/^ +/, "", v); V[k] = v }; next }
@@ -34,7 +38,7 @@ landed_phase_rows() {
   done < <(awk "$LANDED_ITEMS_AWK" "$@" 2>/dev/null)
 }
 
-# plan_landed <plan> -> "<phase>\t<slug>" for each phase of <plan> a done item closed ok (landed_phase_rows).
+# plan_landed <plan> -> "<phase>\t<slug>" for each phase of <plan> a done item landed (landed_phase_rows).
 # finished_ok reads only the chain slug, so a phase landed under another slug with its box left unticked ran
 # again (ar-1613: snuggly-hamster P6, landed by dup-flaky-p6-vocabulary in #1267, queued again by auto:plans on 2026-11-10).
 plan_landed() {

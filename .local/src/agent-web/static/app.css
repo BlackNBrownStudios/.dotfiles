@@ -163,10 +163,6 @@ details.csec > summary h2.sec { display: inline-flex; gap: var(--sp-2); margin: 
 .cchip.state::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: var(--sp-1); vertical-align: 1px; background: var(--c); }
 .cline.warn { color: var(--b-stalled); } .cline.bad { color: var(--b-needs); }
 .cline.vital b { display: inline-block; min-width: 5em; }
-.chain { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-half) var(--sp-2); margin-bottom: var(--sp-2); font-size: var(--fs-sm); }
-.cnode { color: inherit; text-decoration: none; } a.cnode:hover { text-decoration: underline; }
-.cnode.warn { color: var(--b-stalled); } .cnode.bad { color: var(--b-needs); } .cnode.ok b { color: var(--accent); }
-.csub, .carrow { color: var(--muted); }
 .cline { font-size: var(--fs-sm); color: var(--muted); margin-bottom: var(--sp-2); }
 .cline a { color: var(--accent); }
 .cfold dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-half) var(--sp-3); margin: 0 0 var(--sp-2); font-size: var(--fs-xs); font-family: var(--mono); }
@@ -223,6 +219,7 @@ details.csec > summary h2.sec { display: inline-flex; gap: var(--sp-2); margin: 
 .rlabel { font-size: var(--fs-sm); } .rnode.sel .rlabel { font-weight: 650; } .rsub { font: var(--fs-xs) var(--mono); color: var(--muted); } .rsub.hot { color: var(--b-stalled); }
 /* The picked entry's panel under the rail: a card with the Stack flow head (.fhead), its controls' row, facts grid, moves and problems; the one table follows it. */
 .spanel { margin: var(--sp-3) 0 var(--sp-3); max-width: none; font-size: var(--fs-sm); }
+.rlines { display: flex; flex-direction: column; gap: var(--sp-1); margin-top: var(--sp-2); }
 .ract { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin-top: var(--sp-2); }
 .spanel .rstop { margin: 0 0 var(--sp-2); }
 .rfacts { margin: 0 0 var(--sp-3); }
@@ -590,9 +587,6 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
 @media (max-width: 760px) {
   /* Home's cards two across and compact: title, number, bar, its first two counts and its first look-first row
      (with its level word, so a state never rests on colour alone); the rest is the tab a tap opens. */
-  .chain { gap: 0 var(--sp-2); margin-bottom: var(--sp-1); }  /* six nodes on one line, so the strip costs the first screen one row */
-  .chain .carrow, .chain .csub { display: none; }
-  .chain + .cline { display: none; }  /* the worst node already wears its hue; its words cost the Needs you head the first screen (phone/render.mjs) */
   .kgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); margin-bottom: var(--sp-3); }
   .kcard { padding: var(--sp-2) var(--sp-3); }
   .kbig { font-size: var(--fs-xl); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
