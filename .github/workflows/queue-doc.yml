@@ -29,6 +29,8 @@ jobs:
         with:
           path: private
           persist-credentials: false
+          # Commits and trees only past the head's own files: the merge below fetches the base's history.
+          filter: blob:none
       # The test and the code it reads come from the public repo at main, where this is called from.
       # The public dotfiles repo: BlackNBrownStudios/.dotfiles on GitHub; its Forgejo mirror, where the private overlay calls this workflow, keeps the old name.
       - uses: actions/checkout@v4
@@ -52,6 +54,15 @@ jobs:
             !*.webp
             !*.wav
             !*.pb
+      # Forgejo checks a pull request out at its head, not merged with its base as GitHub does, so a
+      # private head behind main was read against public main without the private commits that match
+      # it, and stayed red after main was fixed (ar-10552). Merged here, the check reads the tree that lands.
+      - name: The private pull request merged with its base
+        if: ${{ github.base_ref != '' }}
+        env:
+          GIT_TOKEN: ${{ github.token }}
+          BASE: ${{ github.base_ref }}
+        run: public/tests/pr-merge-base.sh private "$BASE"
       - name: Bats at the pinned refs
         working-directory: public
         run: tests/bootstrap.sh

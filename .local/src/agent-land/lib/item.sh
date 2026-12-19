@@ -365,6 +365,13 @@ record_closed_row() {
   echo "item-row: recorded $proj:$1 from the body's Task: line, a row already closed"
 }
 
+# DEPLOY_SSH_QUOTE: a step `ssh [opts] <host> <cmd> ... '<arg>'`, a quote in its remote command after the first word,
+# before any | & ; < or > (from there it is local). ssh joins its args into one string that the remote shell parses
+# again, so the quotes are lost and a ? * [ or {} globs: zsh exits 1 "no matches found" on a healthy host
+# (home-config#2368, #2514; ar-10258). An option letter of ssh(1) that takes a value takes the next word when
+# not attached. The remote command as one quoted word is safe; a heredoc is not, since a step is one line.
+DEPLOY_SSH_QUOTE="^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*ssh([[:space:]]+-([BbcDEeFIiJLlmOoPpQRSWw]([[:space:]]+[^[:space:]]+|[^[:space:]]+)|[^BbcDEeFIiJLlmOoPpQRSWw[:space:]][^[:space:]]*))*[[:space:]]+[^-[:space:]][^[:space:]]*[[:space:]]+[^[:space:]'\"|&;<>][^[:space:]|&;<>]*[[:space:]][^|&;<>]*['\"]"
+
 # deploy_steps: each "After deploy: <step>" line of the merged PR's body is a step the PR leaves for
 # once its change is live (a migration of the live store, a restart, a re-seed). Each is added as its
 # own item on the landed item's project, so the step has an owner: #3249 left `notes projects --migrate
@@ -386,28 +393,27 @@ record_closed_row() {
 # runner can see it is live; a service's step waits on a rollout no checkout shows, so it stays a session.
 # Why: each step was a full session, about half of them one command (ar-10195).
 deploy_steps() {
-  local text step slug project tags at run steps=() repo=${pr_ref%#*}
+  local text step slug project tags at run warn steps=() repo=${pr_ref%#*}
   text=$(pr_view body .body 2>&1) || { echo "deploy: no After deploy: step read ($api pr view: $(lastline "$text")); re-run agent-land $pr to add them" >&2; return 0; }
   mapfile -t steps < <(tr -d '\r' <<<"$text" | awk '
     /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
     fence || !sub(/^After deploy:[[:space:]]*/, "") { next }
     { sub(/[[:space:]]+$/, "") }
     $0 != "" && $0 !~ /^</ && tolower($0) !~ /^(none|n\/a|nothing|-)\.?$/')
-  [ "${#steps[@]}" -gt 0 ] || return 0
   project=$(jq -r '.project // empty' <<<"$it")
   for step in "${steps[@]}"; do
     # needs:cluster, as after_merge_add: a live step reaches this machine's services or applies with rbw, SOPS
     # and the fleet ssh, which no worker has; hc-1300 ran an ansible apply on razer-laptop and failed (ar-7354).
-    tags=needs:cluster
+    tags=needs:cluster run='' warn=''
     # the at: shape agent-queue's check_tags takes (src/queue/gate.rs check_tags): one it would refuse stays in the step, ungated, so the step is never lost
     if [[ "$step" =~ ^(at:([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T)?([01][0-9]|2[0-3]):[0-5][0-9])[[:space:]]+(.+)$ ]]; then
       at=${BASH_REMATCH[1]} step=${BASH_REMATCH[6]} tags+=" $at"
     fi
     slug=$(deploy_item_slug "$pr" "$step" "$repo")
-    run=''
     case "${repo##*/}" in .dotfiles | .dotfiles-private) ! deploy_step_is_cmd "$step" || run="deploy-step $slug" ;; esac
+    [[ ! "$step" =~ $DEPLOY_SSH_QUOTE ]] || { warn="It passes a quoted arg after ssh <host>: ssh joins its args into one string the remote shell parses again, so the quotes are lost and a ? * [ or {} in it globs (no matches found on a healthy host, home-config#2514). Safe form: the whole remote command as one quoted word, ssh <host> \"<cmd with inner 'quotes'>\"."; echo "deploy: warning: $step: $warn" >&2; }
     merge_step_add deploy "$slug" "$tags" "$step" '' \
-      "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed." "$run"
+      "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed.${warn:+$'\n'$warn}" "$run"
   done
 }
 
@@ -435,34 +441,34 @@ deploy_step_is_cmd() {
 # after_merge_steps: the steps a repo leaves for every merge that changes some of its paths, read from
 # AFTER_MERGE_FILE on the base: one "<path>[,<path>...] <step>" a line, a path ending in / a directory,
 # a # line a comment. Each step whose paths the merged PR changed is added as an item on the repo's
-# project. A step with an item still queued and never started is not added again: that item reads the
-# base when it starts, so it carries this merge too. One running, or queued again after a start
-# (requeued), may have read an older base, so a new one is added.
-# Why requeued: after-merge-...-1923 sat requeued on an ask, having applied, when home-config#1944 merged;
-# no item was added, and #1944 reached its hosts only because -1929 read master mid-run (hc-1875). A
-# fresh restart then files one extra apply, which reads changed=0.
+# project, one item each merge (its slug carries the PR), even with one from an earlier merge still queued:
+# the <project>/after-merge lock (fleet-dispatch merge_keys) runs them one at a time, so a later one that
+# finds its merge already live reads no change. Why: home-config#2535's helm upgrade was skipped because
+# #2527's was queued and never started; that session upgraded to #2527's merge alone, the tip being held on
+# an ask, closed ok, and #2535's values never went live until a hand upgrade (ar-10388).
 # Why: home-config merged 23 ansible role changes on 2026-11-25 and 11-26 that reached no
 # host until ConvergenceDrift fired on five, after #1447's README rule that the merging session applies
 # them was never followed (ar-5861, ask GxMF2a). Added as agent-land's pull (kind land), as
 # deploy_steps is: 17 adds without it went board-only to the outbox from 2026-11-26, no apply ran, and
 # ConvergenceDrift fired on 8 hosts (ar-5865). Never fails the landing.
 # A step with {role} names what to apply (after_merge_roles): the item's task carries a "Roles:" line,
-# and a queued item carries this merge only when its Roles cover every role it changed; otherwise a
+# and a queued item that never started carries this merge only when its Roles cover every role it changed
+# (one queued again after a start may have read an older base, hc-1875); otherwise a
 # new item names the roles not yet covered. Why: an item naming no role left its session to work out
 # which hosts a merge reaches, and a queued one for role A swallowed a later merge of role B (ar-5918).
 # Each role not covered gets its own item, carrying the command role_targets gives it, so each apply
 # names its hosts and tags and closes on its own (hc-1185); "all" stays one item.
 after_merge_steps() {
-  local text files line paths step p f hit slug project queued repo=${pr_ref%#*} sha ps=() roles left q have r task by words=() ph='{role}' targets='' kind cmd
+  local text files line paths step p f hit project queued repo=${pr_ref%#*} sha ps=() roles left q have r task by words=() ph='{role}' targets='' kind cmd
   text=$(git show "$remote/$base:$AFTER_MERGE_FILE" 2>/dev/null) || return 0
   [ -n "$text" ] || return 0
   files=${PR_FILES-$(pr_files 2>&1)} || { echo "after-merge: no step added, $api could not list #$pr's files ($(lastline "$files")); re-run agent-land $pr" >&2; return 0; }
   project=$(project_canonical "${repo##*/}")
-  # this project's never-started queued items only (another repo's, or a requeued one, carries no merge: see above).
+  # a {role} step's cover: this project's never-started queued items only (another repo's, or a requeued one, carries no merge).
   # One "<slug><TAB><its Roles: line>" a line; an item with no Roles line covers no role: it was filed by hand.
   queued=$(aq_retry list --json --state queued 2>/dev/null | jq -r --arg p "$project" \
     'select(.project == $p and (.slug // "") != "" and (.requeued // .first_started // "") == "") | "\(.slug)\t\((.task // "") | [splits("\n") | select(startswith("Roles: "))][0] // "" | ltrimstr("Roles: "))"' 2>/dev/null) \
-    || echo "after-merge: could not read the queue, so a step still queued may be added again" >&2
+    || echo "after-merge: could not read the queue, so a {role} step still queued may be added again" >&2
   while IFS= read -r line; do
     line=${line%$'\r'}
     [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
@@ -491,9 +497,6 @@ after_merge_steps() {
       read -ra words <<<"$left"; left=${words[*]}
       [ -n "$left" ] || { echo "after-merge: ${by# } still queued, applying $roles, so it carries #$pr too: ${step//"$ph"/"$roles"}"; continue; }
       roles=$left
-    else
-      # the repo last: agent-queue cuts a slug at 40 characters
-      slug=$(cut -f1 <<<"$queued" | grep -m1 -E "^after-merge-$sha-[0-9]+-") && { echo "after-merge: $slug is still queued and carries #$pr too: $step"; continue; }
     fi
     task="$pr_ref (merge ${merged:0:12}) changed $hit, and ${repo##*/}'s $AFTER_MERGE_FILE leaves this step for every merge that changes $paths:"
     if [ -z "$roles" ] || [ "$roles" = all ]; then

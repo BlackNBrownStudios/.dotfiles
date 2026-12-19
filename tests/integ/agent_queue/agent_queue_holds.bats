@@ -1103,13 +1103,18 @@ nrun() {
   assert_output "nightly:game (test.yml running)"
 }
 
-@test "every writer leaves a waiting item held in queued/ with no gate on a board row: an add, a set of tags= or after= and a move back to queued" {
+@test "a session's held add and --plan's later phases file gated board rows; dispatch's add, a set of tags= or after= and a move back to queued leave the item held in queued/ (ar-10197, ar-10518)" {
   story_notes; gate_rbw
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   echo 1 > "$NOTES_FIXTURE/story.seq"
+  # A session's add on a missing rbw item cannot start now: its row waits on the board, gated, and no item is written.
+  CLAUDE_CODE_SESSION_ID=s-1 run "$AQ" add --project level --priority low --tags rbw:infra/missing --slug hkey "chore(deploy): the human's key"
+  assert_failure 5
+  assert_output --partial "held hkey -> level:lv-1 (#rbw/infra/missing)"
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-hkey.md 2>/dev/null)" ] || fail "the held add wrote an item"
   : > "$NOTES_FIXTURE/calls.log"
-  # An add on a missing rbw item queues it held, its story row ungated and naming it.
-  CLAUDE_CODE_SESSION_ID=s-1 run "$AQ" add --project level --priority low --tags rbw:infra/missing --slug key "chore(deploy): the key"
+  # Dispatch's add on the same missing item queues it held, its story row ungated and naming it.
+  run "$AQ" add --project level --priority low --tags rbw:infra/missing --slug key "chore(deploy): the key"
   assert_success
   assert_equal "$("$AQ" show key --json | jq -r '"\(.state)|\(.hold)"')" "queued|rbw:infra/missing (not in rbw yet)"
   assert_called '--detail=item: key'
@@ -1143,7 +1148,7 @@ nrun() {
   run "$AQ" move mv queued --if running
   assert_success
   assert_equal "$("$AQ" show mv --json | jq -r '"\(.state)|\(.hold)"')" "queued|rbw:infra/missing (not in rbw yet)"
-  # No writer put a gate on a board row.
+  # No writer but the session's add and --plan put a gate on a board row.
   assert_not_called '--add rbw/'
   assert_not_called '#rbw/'
   assert_not_called '#after/'
@@ -1209,7 +1214,7 @@ nrun() {
   assert_failure 3; assert_output --partial '"state":"pending"'
 }
 
-@test "a hand add --after an item running with an open PR waits in the queue until that item closed ok; so do a plan phase's add and a validate item's with no --pr, and a landing follow-up (ar-4537, ar-10426)" {
+@test "a hand add --after an item running with an open PR waits on its board row until that item closed ok; a dispatch add and a validate item's with no --pr wait in the queue, and a landing follow-up on its row (ar-4537, ar-10426, ar-10197)" {
   story_notes; stack_gh
   # The incident: base came from the board (no row: line), runs with an open PR recorded (a partial
   # landing leaves its other PRs so), and the human's own session adds a landing after it.
@@ -1220,14 +1225,15 @@ nrun() {
   export CLAUDE_CODE_ENTRYPOINT=cli
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --project level --after base --priority normal --slug hand "chore(x): land the fix after base lands"
-  assert_success
-  assert_equal "$("$AQ" show hand --json | jq -r '"\(.state)|\(.hold)|\(.stacked_on // "")"')" "queued|after base|"
-  assert_not_called '#after/'
+  assert_failure 5
+  assert_output --partial "held hand -> level:"
+  assert_output --partial "(#after/lv-1)"
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-hand.md 2>/dev/null)" ] || fail "the held add wrote an item"
   run grep -c "fleet-dispatch start" "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  # A plan phase's add with the same after: waits too: base's open PR is no base to build on (ar-10426).
+  # Dispatch's add with the same after: waits in the queue, unstacked: base's open PR is no base to build on (ar-10426).
   printf '# P\n' > "$SANDBOX/p.md"
-  run env CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --after base --slug phase "Phase 2 of the plan $SANDBOX/p.md: b"
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --after base --slug phase "Phase 2 of the plan $SANDBOX/p.md: b"
   assert_success
   assert_equal "$("$AQ" show phase --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "after base|"
   # A validate item names no PR to review here (no --pr), so it never stacks on base's: it waits (ar-7583).
@@ -1241,7 +1247,7 @@ nrun() {
   assert_output --partial "(#after/lv-1)"
 }
 
-@test "the human's own high add --after a running item with an open PR starts no session, a plan phase's too; an add with no after: starts at once (ar-8408, ar-10426)" {
+@test "the human's own high add --after a running item with an open PR starts no session and waits on its board row, a plan phase's text too; an add with no after: starts at once (ar-8408, ar-10426, ar-10197)" {
   story_notes; stack_gh
   "$AQ" add --project level --slug base --from board:level:lv-1 "a" >/dev/null
   "$AQ" move base running >/dev/null
@@ -1253,12 +1259,14 @@ nrun() {
   : > "$NOTES_FIXTURE/calls.log"
   # Priority high is the default and the one that starts at add: the hold is what keeps it queued.
   run "$AQ" add --project level --priority high --after base --slug hand "chore(x): follow base"
-  assert_success
-  assert_equal "$("$AQ" show hand --json | jq -r '"\(.state)|\(.hold)|\(.stacked_on // "")"')" "queued|after base|"
-  # A plan phase after base and a queued item waits on both: base's open PR is no base to build on (ar-10426).
+  assert_failure 5
+  assert_output --partial "(#after/lv-1)"
+  # A plan phase's text after base and a queued item waits on both rows: base's open PR is no base to build on (ar-10426).
   run "$AQ" add --project level --priority high --after "base other" --slug phase "Phase 2 of the plan $SANDBOX/p.md: b"
-  assert_success
-  assert_equal "$("$AQ" show phase --json | jq -r '"\(.state)|\(.hold)|\(.stacked_on // "")"')" "queued|after base other|"
+  assert_failure 5
+  assert_output --partial "#after/lv-1"
+  assert_output --partial "#after/lv-2"
+  for s in hand phase; do [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-$s.md 2>/dev/null)" ] || fail "the held add wrote $s"; done
   run grep -c "fleet-dispatch start" "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # NEGATIVE CONTROL: the same add with no after: starts at once, the start path this test reaches.

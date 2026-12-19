@@ -329,7 +329,9 @@ load 'common'
   other="$(CLAUDE_CODE_SESSION_ID=sid-9 post demo 'and the docs?')"
   for s in asker:"$id":sid-8 asking:"$other":sid-9; do
     IFS=: read -r slug ask sid <<<"$s"
-    "$AQ" add --project demo --slug "$slug" --tags "ask:$ask" "work $slug" >/dev/null
+    # queue_on_ask's write: a set on the queued item (an add held on an ask goes to its board row, ar-10197).
+    "$AQ" add --project demo --slug "$slug" "work $slug" >/dev/null
+    "$AQ" set "$slug" "tags=ask:$ask" >/dev/null
     "$AQ" claim "$slug" --sid "$sid" >/dev/null
     [ -n "$("$AQ" show "$slug" --json | jq -r '.hold // empty')" ] || fail "$slug is not held on its pending ask"
   done
