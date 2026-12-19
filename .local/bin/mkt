@@ -489,8 +489,8 @@ cmd_stale() {
   done
   [[ "$days" =~ ^[0-9]+$ ]] || die "stale: --max-days takes a whole number of days"
   local rows
-  rows="$(items | jq -r --argjson d "$days" --argjson now "$(date +%s)" '.[]
-    | select(.state == "approved" and ((.decided // .created) | fromdate) < $now - $d * 86400)
+  rows="$(items | jq -r --arg d "$days" --arg now "$(date +%s)" '.[]
+    | select(.state == "approved" and ((.decided // .created) | fromdate) < ($now | tonumber) - ($d | tonumber) * 86400)
     | [.id, .channel, (.verdict // "-"), .decided, .title] | @tsv')"
   [ -z "$rows" ] || printf '%s\n' "$rows"
   printf '%s approved item(s) unsent for more than %s days\n' "$(grep -c . <<<"$rows")" "$days"
