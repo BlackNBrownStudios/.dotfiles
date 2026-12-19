@@ -6,7 +6,7 @@
 //! - `row-asks --cache C --asks R --host H -- TARGET PANE HOST SID ME STARTED`: item, own asks,
 //!   ask ids (comma list), asks, heavy (0 or 1) and parked, over the pass inputs in C (row::AskPass).
 //! - `row-item` (a pass op, plus `--canary RE --prs P`) `-- ITEM SLUGS SID ME`, the row's queue
-//!   lines on stdin and session_prs' JSON in P: rel, slug, row, by, carried, landers, canary and landed.
+//!   lines on stdin and session_prs' JSON in P: rel, slug, row, by, carried, landers, canary, landed and at.
 
 use super::super::row::{self, AskPass, AskRow, ItemRow, WaitRow};
 use super::super::waits;
@@ -100,7 +100,7 @@ fn item_line(c: &Call) -> Result<Vec<String>, String> {
     let prs = file_text(c, "--prs")?;
     let f = row::row_item(&p, &c.stdin_text()?, &prs, &r, need(c, "--canary")?, now());
     Ok(vec![
-        f.rel, f.slug, f.row, f.by, f.carried, f.landers, f.canary, f.landed,
+        f.rel, f.slug, f.row, f.by, f.carried, f.landers, f.canary, f.landed, f.at,
     ])
 }
 
