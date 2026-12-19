@@ -25,7 +25,8 @@ mark() {
   esac
 }
 
-# release_left <rows>: a session that left NEEDS drops its NEEDS escalation, so its next ask pages once.
+# release_left <rows>: a session that left NEEDS drops its NEEDS escalation, so its next ask pages once;
+# a GREEN row (green_mains) drops a green repo's NIGHTLY entry.
 release_left() { ledger_store release-left <<<"$1"; }
 
 # escalate <sid> <fact>: put the fact on the human's list; a finding's page goes to fleet-bench too.
@@ -234,7 +235,7 @@ tick() {
     cp "$cur" "$LEDGER/watch.state"
   ) 9>"$LEDGER/watch.lock" || rc=$?
   [ "$rc" != 3 ] || { tick_summary took; return 0; }
-  prof release release_left "$rows"
+  prof release release_left "$rows"$'\n'"$(green_mains)"
   prof write_state write_state "$t0" "$rows" > /dev/null
   prof browsers sess_store browsers-reap --proc "$AGENT_BROWSER_PROC" --root "$AGENT_BROWSER_ROOT" \
     --idle-min "$AGENT_BROWSER_IDLE_MIN" --cap "$AGENT_BROWSER_CAP" --grace-min "$AGENT_BROWSER_CAP_GRACE_MIN" || brc=$?

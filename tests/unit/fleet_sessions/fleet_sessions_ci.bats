@@ -502,6 +502,13 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
   FLEET_STATE_FILE="$SANDBOX/state.json" run "$REPO_ROOT/.local/bin/fleet-sessions" --write
   assert_success
   [ "$(jq -r '.main | length' "$SANDBOX/state.json")" = 0 ]
+
+  # main read green, so the tick dropped the page: the same reds back at the same sha are a new fact
+  ledger main "[$reds]"
+  FLEET_STATE_FILE="$SANDBOX/state.json" run "$REPO_ROOT/.local/bin/fleet-sessions" --write
+  assert_success
+  [ "$(jq -r '.main[0].fact' "$SANDBOX/state.json")" = "NIGHTLY origin red: Image @${red:0:8} (#875), Tests @${red:0:8} (#875)" ]
+  [ "$(jq -r '.main[0].escalated' "$SANDBOX/state.json")" = false ]
 }
 
 @test "end to end: one test red on three branches in the window is one SHARED row, escalated once per episode" {

@@ -560,6 +560,18 @@ main_rows() {
   nightly_row "run ledger" main-run-ledger "$reason (main CI of $down waits on it)" "NIGHTLY $reason" - "$until"
 }
 
+# green_mains -> a `GREEN - main-<repo slug>` row for each repo whose main read green this pass, so the
+# tick's release_left drops its NIGHTLY entry: a red back later is a new fact (ar-10615). A repo not
+# read (UNKNOWN, a blind ledger) keeps its entry.
+green_mains() {
+  local f st
+  for f in "$CACHE"/main_*; do
+    [ -f "$f" ] || continue
+    IFS=$'\t' read -r st _ < "$f"
+    if [ "$st" = OK ]; then printf 'GREEN\t-\tmain-%s\n' "${f##*/main_}"; fi
+  done
+}
+
 # nightly_row <repo> <sid> <reason> <fact> <owners> <wait_until epoch or -> -> one NIGHTLY row, its nudged
 # and escalated cells read from the shepherd ledger for <fact>. A failed queue read lost the item owners:
 # the row keeps its last cells (keep_blind).
