@@ -14,6 +14,18 @@ pub(crate) const DROPPED: &str = "Dropped";
 /// The marker token holding a dropped line's place in its section (0-based), for a restore.
 const AT: &str = "at:";
 
+/// The marker token holding a dropped line's checkbox (`box:_` open, `box:/`, `box:x`), so the
+/// entry stays a bare bullet and a restore puts the checkbox back.
+const BOX: &str = "box:";
+
+/// Each checkbox a line can start with, and the character its [`BOX`] token keeps.
+const BOXES: [(&str, char); 4] = [
+    ("- [ ]", '_'),
+    ("- [/]", '/'),
+    ("- [x]", 'x'),
+    ("- [X]", 'X'),
+];
+
 /// The marker token that starts a drop's stamp: `dropped: <why> <day> by <who>`, the token a
 /// dropped board row carries too ([`md::is_dropped`]).
 const STAMP: &str = "dropped:";
@@ -44,7 +56,7 @@ pub(crate) struct Dropped {
 /// `content` with the first line of `## <heading>` that `hits` accepts moved to the end of
 /// `## Dropped` (the section added at the file's foot when it has none), and that line. The
 /// entry is a bare bullet, so no reader of open or closed rows takes it for one, stamped
-/// `<!-- at:<n> dropped: <why> <day> by <who> -->` after any marker the line had; its detail lines
+/// `<!-- [box:<c>] at:<n> dropped: <why> <day> by <who> -->` after any marker the line had; its detail lines
 /// go with it as written. None when nothing in the section matches.
 pub(crate) fn drop<P>(
     content: &str,
@@ -60,10 +72,15 @@ where
     let line = live[at].clone();
     let lines: Vec<&str> = content.lines().collect();
     let by: String = stamp.by.split_whitespace().collect::<Vec<_>>().join("-");
+    let raw = line.raw.trim_start();
+    let boxed = BOXES
+        .iter()
+        .find(|(b, _)| raw.starts_with(b))
+        .map_or(String::new(), |(_, c)| format!("{BOX}{c} "));
     let mut block = vec![md::add_marker(
         &format!("- {}", line.text),
         &format!(
-            "{AT}{at} {STAMP} {} {} by {by}",
+            "{boxed}{AT}{at} {STAMP} {} {} by {by}",
             stamp.why.trim(),
             stamp.on.format("%Y-%m-%d")
         ),
@@ -246,8 +263,9 @@ fn place_of(line: &str) -> usize {
         .unwrap_or(usize::MAX)
 }
 
-/// An entry's line as it was before the drop: the marker without the stamp and the `at:` token
-/// just before it, and gone when nothing else is left in it.
+/// An entry's line as it was before the drop: its checkbox back from a [`BOX`] token, the marker
+/// without the stamp and the `at:` and `box:` tokens just before it, and gone when nothing else
+/// is left in it.
 fn undropped(line: &str) -> String {
     let t = line.trim_end();
     let (toks, Some(mut k)) = marker_tokens(t) else {
@@ -256,9 +274,23 @@ fn undropped(line: &str) -> String {
     if k > 0 && toks[k - 1].starts_with(AT) {
         k -= 1;
     }
+    let mut checkbox = None;
+    if k > 0 {
+        if let Some(c) = toks[k - 1].strip_prefix(BOX) {
+            checkbox = BOXES
+                .iter()
+                .find(|(_, b)| c == b.to_string())
+                .map(|(b, _)| *b);
+            k -= 1;
+        }
+    }
     let head = t[..t.rfind("<!--").unwrap_or(t.len())].trim_end();
+    let head = match (checkbox, head.strip_prefix("- ")) {
+        (Some(b), Some(words)) => format!("{b} {words}"),
+        _ => head.to_string(),
+    };
     if k == 0 {
-        head.to_string()
+        head
     } else {
         format!("{head} <!-- {} -->", toks[..k].join(" "))
     }
@@ -343,6 +375,27 @@ mod tests {
         assert_eq!(was.text, "second ask");
         assert_eq!(back, SHEET);
         assert!(dropped(&back).is_empty());
+    }
+
+    #[test]
+    fn a_checkbox_line_drops_as_a_bare_bullet_and_restores_with_its_checkbox() {
+        for b in ["- [ ]", "- [/]", "- [x]"] {
+            let s = SHEET.replace("- first ask", &format!("{b} first ask <!-- from:ar-9 -->"));
+            let (out, _) =
+                drop(&s, sheet::INBOX, |l| l.text.starts_with("first"), &stamp()).unwrap();
+            let entry = &dropped(&out)[0];
+            assert!(
+                entry
+                    .entry
+                    .raw
+                    .starts_with("- first ask <!-- from:ar-9 box:"),
+                "{b}: {}",
+                entry.entry.raw
+            );
+            assert_eq!(entry.at, 0);
+            let (back, _) = restore(&out, sheet::INBOX, |d| d.text.starts_with("first")).unwrap();
+            assert_eq!(back, s, "{b}");
+        }
     }
 
     #[test]
