@@ -115,7 +115,7 @@ reap_held_rows() {
 # held_queued <cut epoch> -> one line for each queued item reap_held_rows would return (returnable, keep), or one
 # held on a pending ask that reap_ask_held would return to its row (ask_carried), queued before <cut>: a reap step that failed
 # (its log says why) or a path that queued a held item. Nothing when the queue cannot be read: starved names an
-# unreadable queue on its own lines. A hold no reap step moves (pr:, rbw:, an after: on an item with no row or a PR)
+# unreadable queue on its own lines. A hold no reap step moves (pr:, a gate that never clears, an rbw listing that could not be read, an after: on an item with no row or a PR)
 # is no trip here: nothing would clear it.
 held_queued() {
   # bounded: an epoch second; an hour count
