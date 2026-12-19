@@ -11,6 +11,8 @@ load 'common'
 land_copy() {
   mkdir -p "$SANDBOX/land/src"
   cp -r "$REPO_ROOT/.local/src/agent-land" "$SANDBOX/land/src/"
+  mkdir -p "$SANDBOX/land/src/fleet/src"
+  cp -r "$REPO_ROOT/.local/src/fleet/src/land" "$SANDBOX/land/src/fleet/src/"
   ln -s "$REPO_ROOT/.local/bin" "$SANDBOX/land/bin"
   ln -s "$REPO_ROOT/.local/lib" "$SANDBOX/land/lib"
   LAND="$SANDBOX/land/src/agent-land/agent-land"
@@ -42,6 +44,19 @@ EOF
   assert_output 1
   run agent-queue show ship --json
   assert_equal "$(jq -r .state <<<"$output")" done
+}
+
+@test "the store's source changed during the merge (src/land/): a fresh run records the merged PR, as for the bash" {
+  land_copy
+  mv "$NOTES_FIXTURE/gh.script" "$NOTES_FIXTURE/gh.main"
+  gh_script <<EOF
+[ "\$1 \$2" != 'pr merge' ] || echo '// moved' >>"$SANDBOX/land/src/fleet/src/land/plumb.rs"
+. "\$NOTES_FIXTURE/gh.main"
+EOF
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "merge: agent-land's code changed on disk during this run, so a fresh run records #42"
+  assert_line 'landed #42'
 }
 
 @test "code unchanged: no second run" {

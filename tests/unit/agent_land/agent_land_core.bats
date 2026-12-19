@@ -154,18 +154,30 @@ STUB
   assert_failure
 }
 
-@test "core land_store: a store that cannot answer (a build older than the bash, exit 3) stops the landing from a \$(...) and a pipe, never reads as no" {
+@test "core land_store: a store that cannot answer (an op the build lacks, exit 64) stops the landing from a \$(...) and a pipe, never reads as no; once merged it fails with the record" {
   mkdir -p "$BATS_TEST_TMPDIR/stale"
-  printf '#!/bin/sh\necho "agent-land: store: build is older than the bash" >&2\nexit 3\n' >"$BATS_TEST_TMPDIR/stale/agent-land"
+  printf '#!/bin/sh\necho "agent-land: store: no op" >&2\nexit 64\n' >"$BATS_TEST_TMPDIR/stale/agent-land"
   chmod +x "$BATS_TEST_TMPDIR/stale/agent-land"
-  local stale="LAND_BIN=$BATS_TEST_TMPDIR/stale; trap 'exit 2' \"\$LAND_STORE_SIG\";"
+  local stale="LAND_BIN=$BATS_TEST_TMPDIR/stale;"
   run --separate-stderr land "$stale"' wt=$(branch_worktree main); echo "after: $wt"'
   assert_failure 2
   assert_output ''
-  [[ "$stderr" == *"agent-land: store branch-worktree at $BATS_TEST_TMPDIR/stale/agent-land exited 3; build the fleet crate"* ]]
+  [[ "$stderr" == *"agent-land: store branch-worktree at $BATS_TEST_TMPDIR/stale/agent-land exited 64; build the fleet crate"* ]]
   run --separate-stderr land "$stale"' if net_error "connection reset"; then echo retry; else echo answer; fi; echo after'
   assert_failure 2
   assert_output ''
+  [ ! -e "$BATS_TEST_TMPDIR/chain.log" ]
+  # Once merged, from a $(...) and in the run's own shell: fail's record and re-run hint, never a bare exit 2.
+  local merged="project=game pr=42 item=ship pr_landed=1 merged=1 repo=o/r pr_ref=o/r#42;"
+  run --separate-stderr land "$stale $merged"' wt=$(branch_worktree main); echo "after: $wt"'
+  assert_failure 1
+  assert_output ''
+  [[ "$stderr" == *"agent-land: store failed: the store could not answer (the line above); #42 is merged and only its record is left: re-run agent-land 42 --repo o/r --item ship to finish it"* ]]
+  run --separate-stderr land "$stale $merged"' iso_epoch 2026-01-01T00:00:00Z; echo after'
+  assert_failure 1
+  assert_output ''
+  [[ "$stderr" == *"agent-land: store failed: store iso-epoch at $BATS_TEST_TMPDIR/stale/agent-land exited 64; build the fleet crate"*"re-run agent-land 42 --repo o/r --item ship to finish it" ]]
+  [ "$(grep -c 'land-failed game o/r#42 --item ship --pr o/r#42 --why merged, but store: ' "$BATS_TEST_TMPDIR/chain.log")" = 2 ]
   # A real "no" (exit 1) stays a no.
   run land 'net_error "HTTP 404: Not Found" || echo no'
   assert_success

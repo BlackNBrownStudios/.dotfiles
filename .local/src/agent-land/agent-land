@@ -68,18 +68,28 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 LAND_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "$0")")}
 
 # land_store OP ...: the logic ported to Rust (fleet src/land/), run by this tool's own front. Exit 1 is the op's own
-# "no". Any other exit (127 no build, 3 a build older than the bash an autopull just pulled, 64 an op it lacks) stops
-# the whole landing, from inside a $(...) or a pipe too (LAND_STORE_SIG, as agent-queue's store_rc), so no caller
-# reads a store that cannot answer as "not a network error" or "no worktree".
+# "no". Any other exit (127 no build, 64 an op the build lacks, as a build older than the bash may) stops the whole
+# landing, from inside a $(...) or a pipe too (LAND_STORE_SIG, as agent-queue's store_rc), so no caller reads a store
+# that cannot answer as "not a network error" or "no worktree". The store never checks skew, so only those exits show.
 LAND_STORE_SIG=USR1
 land_store() {
-  local rc=0
+  local rc=0 why
   "$LAND_BIN/agent-land" store "$@" || rc=$?
   [ "$rc" -gt 1 ] || return "$rc"
-  printf 'agent-land: store %s at %s exited %s; build the fleet crate (cargo build --release --features front in .local/src/fleet)\n' "$1" "$LAND_BIN/agent-land" "$rc" >&2
-  [ "$BASHPID" = "$$" ] || kill -s "$LAND_STORE_SIG" "$$"
+  why="store $1 at $LAND_BIN/agent-land exited $rc; build the fleet crate (cargo build --release --features front in .local/src/fleet)"
+  [ "$BASHPID" = "$$" ] || { printf 'agent-land: %s\n' "$why" >&2; kill -s "$LAND_STORE_SIG" "$$"; exit 2; }
+  land_store_stop "$why"
+}
+
+# land_store_stop [WHY]: a store that cannot answer ends the run. Before the merge it is a refusal (exit 2, as die);
+# once merged (pr_landed) it is fail's, so the land-failed record and the re-run hint are written. With no WHY (the
+# signal from a subshell), the subshell already printed it.
+land_store_stop() {
+  [ -z "${pr_landed:-}" ] || fail store "${1:-the store could not answer (the line above)}"
+  [ -z "${1:-}" ] || printf 'agent-land: %s\n' "$1" >&2
   exit 2
 }
+trap land_store_stop "$LAND_STORE_SIG"
 
 lastline() { printf '%s' "$1" | tail -n 1; }
 
@@ -264,10 +274,12 @@ land_clone_reap() {
   cd "$HOME" && rm -rf "$clone_dir"
 }
 
-# land_src_sum: one checksum over the code this run runs: the entry, its libs, ../lib and the store build it calls (the
-# fleet crate's agent-land, which holds what lib/core.sh did). Never a failure: a file mid-replace by an autopull
-# reads as changed code, not a silent exit under set -e and pipefail.
-land_src_sum() { { cat -- "$SPLIT_DIR/agent-land" "$SPLIT_DIR"/lib/*.sh "$LAND_BIN"/../lib/*.sh "$LAND_BIN/agent-land" || true; } 2>/dev/null | cksum; }
+# land_src_sum: one checksum over the code this run runs: the entry, its libs, ../lib and the sources of the store ops
+# it calls (fleet src/land/, and the call and clock modules they use), never the binary, which every fleet crate change
+# relinks. Never a failure: a file mid-replace by an autopull reads as changed code, not a silent exit under set -e
+# and pipefail.
+LAND_STORE_SRC=$SPLIT_DIR/../fleet/src
+land_src_sum() { { cat -- "$SPLIT_DIR/agent-land" "$SPLIT_DIR"/lib/*.sh "$LAND_BIN"/../lib/*.sh "$LAND_STORE_SRC"/land/*.rs "$LAND_STORE_SRC"/call.rs "$LAND_STORE_SRC"/clock.rs || true; } 2>/dev/null | cksum; }
 
 # rerun_if_moved: called once the PR merged. A landing waits minutes in its checks and the merge queue, and
 # dotfiles-autopull may move the checkout this run's code came from meanwhile, rebuilding notes beside it, so
@@ -291,6 +303,8 @@ rerun_if_moved() {
   AGENT_LAND_RERUN=1 AGENT_LAND_PRIOR_OPEN=${prior_open:-} "$SPLIT_DIR/agent-land" "${a[@]}" || rc=$?
   # The fresh run starts inside this run's clone, so it never set clone_dir: a landing reaps it here, as the entry point's end would.
   [ "$rc" -ne 0 ] || land_clone_reap
+  # Exit 2 is a stop before its record (its startup store probe, a refusal), which wrote none: this merged run writes it.
+  [ "$rc" -ne 2 ] || fail rerun "the fresh run of the merged path stopped before its record (exit 2, the line above)"
   exit "$rc"
 }
 
@@ -298,7 +312,6 @@ rerun_if_moved() {
 [[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
 
 set -euo pipefail
-trap 'exit 2' "$LAND_STORE_SIG"
 # Prove the store runs once, before any step: a missing or stale build stops here, not mid-landing (land_store).
 land_store iso-epoch -- 1970-01-01T00:00:00Z >/dev/null
 # shellcheck source=../../lib/scratch.sh
