@@ -326,7 +326,7 @@ review_verdict() {
   if [[ "$head" != "$vhead"* ]]; then
     sha=$(git rev-parse --verify -q "$vhead^{commit}") || die "$vslug names $vhead, a commit this checkout cannot read: fetch the PR, or review the head it names"
     # covers counts commits outside $remote/$base, so a stale ref would read main's own as the PR's
-    out=$(git fetch -q "$remote" "$base" 2>&1) || die "could not fetch $remote/$base ($(lastline "$out")), so whether HEAD only merged it into $vhead is unknown; re-run"
+    out=$(repo_fetch . 0 "$remote" "$base") || die "could not fetch $remote/$base ($(lastline "$out")), so whether HEAD only merged it into $vhead is unknown; re-run"
     covers "$vhead" || die "$vslug reviews $vhead, but HEAD is ${head:0:8}, which is more than a merge of $base into it: review the head it names"
     echo "validate: HEAD ${head:0:8} only merged $base into $vhead, so the verdict goes on $vhead"
   fi
@@ -851,7 +851,7 @@ foreign_merge() {
     on_base "$m^1" || continue
     on_base "$m^2" && continue
     if [ -z "$fetched" ]; then
-      out=$(git fetch -q "$remote" 2>&1) || fail merge "fetching $remote before reading ${m:0:8}'s parents: $(lastline "$out")"
+      out=$(repo_fetch . 0 "$remote") || fail merge "fetching $remote before reading ${m:0:8}'s parents: $(lastline "$out")"
       fetched=1
       on_base "$m^2" && continue
     fi

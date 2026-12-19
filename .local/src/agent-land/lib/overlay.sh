@@ -80,7 +80,7 @@ overlay_main() {
 # overlay_fetch REF -> the commit REF is on the private checkout's origin, fetched into its objects (a fetch of main also moves its origin/main).
 overlay_fetch() {
   local out
-  out=$(timeout "$OVERLAY_FETCH_TIMEOUT" git -C "$OVERLAY_PRIVATE" fetch -q origin "$1" 2>&1) || { printf '%s' "${out:-timed out after ${OVERLAY_FETCH_TIMEOUT}s}"; return 1; }
+  out=$(repo_fetch "$OVERLAY_PRIVATE" "$OVERLAY_FETCH_TIMEOUT" origin "$1") || { printf '%s' "$out"; return 1; }
   git -C "$OVERLAY_PRIVATE" rev-parse FETCH_HEAD 2>&1
 }
 
