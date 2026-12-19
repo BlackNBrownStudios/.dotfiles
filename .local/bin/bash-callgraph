@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""bash-callgraph: the function call graph of a bash tool, by call depth, for cutting a port into phases.
+
+    bash-callgraph [--fn] [--depth A[-B]] [--file NAME[,NAME]] FILE...
+
+Reads the function definitions in FILE... (a tool's entry and its lib/*.sh), finds which of them each
+function's body names, and folds each call cycle into one unit (Tarjan's strongly connected components).
+A unit's depth is 0 when it calls no other unit, else one more than the deepest unit it calls, so a port
+that takes every unit of depth N after depth N-1 is in Rust never needs a bridge back into bash.
+
+With no option: the totals (functions, lines, max depth, largest cycle, functions that call a store op)
+and the lines at each depth, split by file. --fn lists one function per line instead: depth, file, lines,
+cycle size, `store` when it calls a Rust store op, and its name. --depth and --file narrow the --fn list
+to a band or a file set (a phase's scope, its basenames without .sh).
+
+The match is lexical: a name counts as a call where it appears as a word in the body outside quotes and
+comments; `main` is left out, as most entries define one and strings name it. Plan
+plesa-wlak-me-through-expressive-hamster P122 (the re-cut of P24 to P32 and P38 by depth).
+"""
+import argparse
+import collections
+import os
+import re
+import sys
+
+DEF = re.compile(r"^(?:function\s+)?([A-Za-z_][\w-]*)\s*\(\)\s*\{?")
+ONE_LINE_END = re.compile(r";\s*}\s*$")
+QUOTED = re.compile(r"\"[^\"$]*\"|'[^']*'")
+STORE = re.compile(r"\b(?:aq_store|bench_store|acct_store|sess_store)\b|\bstore\s+[a-z]")
+
+
+def scan_functions(files):
+    owner, body, size = {}, collections.defaultdict(str), collections.Counter()
+    for path in files:
+        name = os.path.basename(path)
+        name = name[:-3] if name.endswith(".sh") else name
+        cur = None
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = DEF.match(line)
+                if m:
+                    cur = m.group(1)
+                    owner[cur] = name
+                    line = line[m.end():]  # a one-line function's body follows its brace
+                elif not cur or line.lstrip().startswith("#"):
+                    continue
+                size[cur] += 1
+                body[cur] += QUOTED.sub("", line.split(" #", 1)[0])
+                # The body ends at a column-0 `}`, or on its def line for a one-liner (`f() { g; }`; a
+                # `|| { x; }` inside a body ends nothing): a top-level line after it (an entry's
+                # dispatch `case`) belongs to no function and is no call.
+                if line.startswith("}") or (m and ONE_LINE_END.search(line)):
+                    cur = None
+    owner.pop("main", None)
+    return owner, body, size
+
+
+def graph(owner, body):
+    names = sorted(owner, key=len, reverse=True)
+    if not names:
+        return {}
+    word = re.compile(r"(?<![\w$-])(" + "|".join(map(re.escape, names)) + r")(?![\w-])")
+    return {n: set(word.findall(body[n])) - {n} for n in owner}
+
+
+def components(g):
+    """Tarjan, iterative: the cycles in callee-first order, and each function's index into them."""
+    index, low, on, stack, comps, comp = {}, {}, set(), [], [], {}
+    counter = 0
+    for root in g:
+        if root in index:
+            continue
+        work = [(root, iter(sorted(g[root])))]
+        index[root] = low[root] = counter
+        counter += 1
+        stack.append(root)
+        on.add(root)
+        while work:
+            v, it = work[-1]
+            w = next(it, None)
+            if w is not None:
+                if w not in index:
+                    index[w] = low[w] = counter
+                    counter += 1
+                    stack.append(w)
+                    on.add(w)
+                    work.append((w, iter(sorted(g[w]))))
+                elif w in on:
+                    low[v] = min(low[v], index[w])
+                continue
+            work.pop()
+            if work:
+                low[work[-1][0]] = min(low[work[-1][0]], low[v])
+            if low[v] == index[v]:
+                c = []
+                while True:
+                    w = stack.pop()
+                    on.discard(w)
+                    comp[w] = len(comps)
+                    c.append(w)
+                    if w == v:
+                        break
+                comps.append(c)
+    return comps, comp
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--fn", action="store_true")
+    ap.add_argument("--depth")
+    ap.add_argument("--file")
+    ap.add_argument("files", nargs="+")
+    a = ap.parse_args()
+    try:
+        owner, body, size = scan_functions(a.files)
+    except OSError as e:
+        print(f"bash-callgraph: {e}", file=sys.stderr)
+        return 2
+    g = graph(owner, body)
+    if not g:
+        print("bash-callgraph: no function definitions", file=sys.stderr)
+        return 1
+    comps, comp = components(g)
+    depth = {}
+    for ci, c in enumerate(comps):
+        depth[ci] = max([depth[comp[w]] + 1 for v in c for w in g[v] if comp[w] != ci] or [0])
+    store = {n for n in owner if STORE.search(body[n])}
+    if a.fn or a.depth or a.file:
+        lo, _, hi = (a.depth or "0-999").partition("-")
+        lo, hi = int(lo), int(hi or lo)
+        want = set(a.file.split(",")) if a.file else None
+        for n in sorted(owner, key=lambda n: (depth[comp[n]], owner[n], n)):
+            d = depth[comp[n]]
+            if lo <= d <= hi and (want is None or owner[n] in want):
+                print(f"{d}\t{owner[n]}\t{size[n]}\t{len(comps[comp[n]])}\t{'store' if n in store else '-'}\t{n}")
+        return 0
+    print(f"functions {len(owner)}, lines {sum(size.values())}, max depth {max(depth.values())}, "
+          f"largest cycle {max(len(c) for c in comps)}, calling a store op {len(store)}")
+    by = collections.defaultdict(collections.Counter)
+    for n in owner:
+        by[depth[comp[n]]][owner[n]] += size[n]
+    for d in sorted(by):
+        files = ", ".join(f"{f} {k}" for f, k in by[d].most_common())
+        print(f"depth {d}: {sum(by[d].values())} lines ({files})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
