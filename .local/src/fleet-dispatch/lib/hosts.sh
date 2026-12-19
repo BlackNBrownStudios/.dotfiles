@@ -727,12 +727,12 @@ place_ahead() {
 place_verdict() {
   [ -n "$2" ] && [ ${#HOST_PROBE[@]} -gt 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] || return 0   # mechanism: the trainee floor's own mark
   [ -n "${PLACE_HOST:-}" ] || [ -n "$(host_agent "$1")" ] || return 0   # it stays here by design (host_agent)
-  local h pwhy host slug from=${PLACE_HOST:-${FLEET_HOST:-this machine}}
+  local h pwhy host slug HOST_AGENT_IT='' HOST_AGENT_IS='' from=${PLACE_HOST:-${FLEET_HOST:-this machine}}
   h=$(route_unplaced "$1" "$2")
   [ -z "$(resume_thread "$1" "$h")" ] || return 0
   place_harness_why "$h" "$(harness_source "$h")" || return 0
   slug=$(jq -r .slug <<<"$1")
-  if host=$(local HOST_AGENT_IT=$1 HOST_AGENT_IS=$h; place_host "$1" || place_host "$1" last); then
+  if host=$(HOST_AGENT_IT=$1 HOST_AGENT_IS=$h; place_host "$1" || place_host "$1" last); then
     say "queue item $slug moves from $from to $host: its lane verdict runs it on $h, and $pwhy"
     echo "$host"
   else
