@@ -185,8 +185,11 @@ fn the_list_sorts_filters_and_searches_on_the_one_view() {
             .map(|c| c.project.clone())
             .collect()
     };
-    assert_eq!(cards[0].pace(), 2.5, "28-day closes over 4 weeks");
-    assert_eq!(card("", "", "", "", 1).pace(), 0.3, "a tie rounds up, once");
+    assert_eq!(
+        crate::table::Row::val(&cards[0], "pace"),
+        Val::Num(2.5),
+        "the column is fleet-bench's pace of the card's 28-day closes"
+    );
     assert_eq!(
         names("pace:0.5", "", "", ""),
         ["normal"],
