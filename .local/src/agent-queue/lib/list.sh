@@ -229,8 +229,9 @@ class_cfg() {
 # and a write rewrites it by one, so a race miscounts one item at worst, and a second lock wait per listing
 # would double every list's wait under load (a held lock made each 10 s on 2026-11-18).
 class_started() {
-  local cfg=$1 FILES=()
-  mapfile -t FILES < <(aq_store item-files done --since "$(window_day "$cfg")" running review)
+  local cfg=$1 FILES=() files
+  files=$(aq_store item-files done --since "$(window_day "$cfg")" running review) || return
+  mapfile -t FILES < <(printf %s "$files")
   items_json --heads "$CLASS_KEYS $STARTED_KEYS" "$CLASS_JQ $STARTED_JQ $cfg"' as $cfg | started_counts($cfg)' "${FILES[@]}"
 }
 
@@ -243,7 +244,7 @@ window_day() { since_day "$(($(jq -r '.window_days // 7' <<<"$1") - 1))"; }
 # before the filter (item-list --order, src/queue/order.rs): rank, each row's board priority, aging by AQ_AGE_STEP from AQ_AGE_NOW or the wall clock, and, when the states
 # hold queued, the class mix over class_cfg, read before the lock as the mix has always read it.
 snap_json() {
-  local rows="" brief="" heads="" order="" cfg="" ord=() filter FILES=()
+  local rows="" brief="" heads="" order="" cfg="" ord=() filter files took="" FILES=()
   [ "$1" != --brief ] || { brief=--brief; shift; }
   [ "$1" != --order ] || { order=1; shift; }
   [ "$1" != --rows ] || { rows=--rows; shift; }
@@ -256,8 +257,9 @@ snap_json() {
     [[ " $* " != *" queued "* ]] || cfg="$(class_cfg)" || cfg=""
     [ -z "$cfg" ] || ord+=(--classes "$cfg")
   fi
-  [ -n "${AQ_HELD-}" ] || lock_read
-  mapfile -t FILES < <(aq_store item-files "$@")
+  [ -n "${AQ_HELD-}" ] || { lock_read; took=1; }
+  files=$(aq_store item-files "$@") || { [ -z "$took" ] || unlock_read; return 1; }
+  mapfile -t FILES < <(printf %s "$files")
   if [ -n "$heads" ]; then items_json --heads "$heads" "$filter" "${FILES[@]}"; else items_json $brief $rows "${ord[@]}" "$filter" "${FILES[@]}"; fi
 }
 

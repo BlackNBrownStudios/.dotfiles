@@ -517,7 +517,11 @@ pub fn next(args: &[String]) -> i32 {
 /// What `show` prints for one item.
 enum Shown {
     Json(Value),
-    Text { state: String, body: Vec<u8> },
+    Text {
+        state: String,
+        file: String,
+        body: Vec<u8>,
+    },
 }
 
 /// What `show` was asked for.
@@ -620,9 +624,9 @@ fn show_in(
             println!("{}", joined[0].to_json());
         }
         Shown::Json(v) => println!("{}", v.to_json()),
-        Shown::Text { state, body } => {
+        Shown::Text { state, file, body } => {
             let mut out = std::io::stdout().lock();
-            let _ = write!(out, "state: {state}\nfile: ");
+            let _ = write!(out, "state: {state}\nfile: {file}\n");
             let _ = out.write_all(&body);
         }
     }
@@ -692,7 +696,13 @@ fn load(
     let body = std::fs::read(f);
     let state = store::state_of(dir, &name);
     release();
-    Ok(body.map(|body| Shown::Text { state, body }).map_err(|_| 1))
+    Ok(body
+        .map(|body| Shown::Text {
+            state,
+            file: name.into_owned(),
+            body,
+        })
+        .map_err(|_| 1))
 }
 
 /// An active plan item reads `phases:` where its lines sit now: that write takes the lock exclusive.
