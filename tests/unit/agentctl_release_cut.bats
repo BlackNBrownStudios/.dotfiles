@@ -388,18 +388,25 @@ owner_conf() {
   assert_equal "$(wc -l < "$F/ptask")" 1
 }
 
-@test "an owner-tagged cut that passed after its pass stopped waiting files the ship row on the next pass, not a second cut; a failed run still fails and pages (pmp-497)" {
+@test "an owner-tagged cut that passed after its pass stopped waiting files the ship row on the next pass, not a second cut, and only for its own run; a failed run still fails and pages (pmp-497)" {
   owner_conf
   board - g-1:done
   echo 124 > "$F/runend"
   run "$BIN"
   assert_failure
   [ ! -e "$F/ptask" ]
-  printf 'tested-sha-ddd 5 2026-11-19T06:00:00Z 120\n' > "$F/store.5"
-  echo '[{"status":"completed","conclusion":"success"}]' > "$F/cutruns"
+  # The newest cut run passed, but it is not the run this lane dispatched for v1.2.0 (99): no row.
+  echo '[{"status":"completed","conclusion":"success","databaseId":100}]' > "$F/cutruns"
   run "$BIN"
   assert_success
-  assert_output --partial 'game v1.2.0: the cut.yml run dispatched at ccc passed and the owner pushes the tag; filed the ship row'
+  assert_output --partial 'already dispatched at ccc and no tag came'
+  [ ! -e "$F/ptask" ]
+  # Run 99 itself passed: the row is filed, and the newer green commit is not cut.
+  printf 'tested-sha-ddd 5 2026-11-19T06:00:00Z 120\n' > "$F/store.5"
+  echo '[{"status":"completed","conclusion":"success","databaseId":99}]' > "$F/cutruns"
+  run "$BIN"
+  assert_success
+  assert_output --partial 'game v1.2.0: its cut run 99 passed and the owner pushes the tag; filed the ship row'
   assert_equal "$(wc -l < "$F/dispatched")" 1
   assert_equal "$(wc -l < "$F/ptask")" 1
   # A failed run is a failure whoever pushes the tag.

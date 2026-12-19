@@ -274,6 +274,28 @@ ship_row() {
   log "$name $ver: $ran and the owner pushes the tag; filed the ship row: $text ($why)"
 }
 
+# owner_waits NAME VER WHY [ID LAST]: 0 when an owner-tagged VER's cut passed, so the ship row is the
+# lane's whole job until the owner's tag: the row is filed already (STATE/shiprow/NAME@VER), or ID, the
+# newest cut run, is the run this lane dispatched for VER (field 4 of its cuts mark) and LAST says it
+# succeeded, and ship_row files it. 1 otherwise, so the cut goes on as for any project: a passed version
+# is never cut again at a newer green sha, a failed one is, and a new version cuts as usual.
+owner_waits() {
+  [ "$TAGS_BY" = owner ] || return 1
+  if [ -e "$STATE/shiprow/$1@$2" ]; then ship_row "$1" "$2" "its cut run passed" "$3"; return 0; fi
+  [ -n "${4:-}" ] && [ "${5:-}" = success ] && [ "$(cut -f4 "$STATE/cuts/$1@$2" 2>/dev/null)" = "$4" ] || return 1
+  ship_row "$1" "$2" "its cut run $4 passed" "$3"
+  return 0
+}
+
+# tag_found NAME VER WHY: VER's tag is on origin. The owner's tag for a ship row this lane filed is
+# reported once as tagged (its marker goes), else the tag is a plain no-op.
+tag_found() {
+  local mark="$STATE/shiprow/$1@$2"
+  if [ ! -e "$mark" ] || [ "$DRY" = 1 ]; then say "$1 $2: tag already on origin, nothing to cut ($3)"; return 0; fi
+  rm -f -- "$mark"
+  actions+=("$1 $2 tagged"); log "$1 $2: the owner pushed its $PREFIX$2 tag; the roll follows it ($3)"
+}
+
 # cut_inputs_changed REPO WF CFG HEAD: print, space-separated, the files BRANCH changed since HEAD (the
 # BRANCH commit a failed cut run read) under what the cut reads from BRANCH: its workflow file
 # (.github/workflows/WF, on Forgejo .forgejo/workflows/WF) and the config's `cut_inputs` prefixes.
@@ -294,7 +316,7 @@ cut_inputs_changed() {
   log "cannot compare $repo $head...$BRANCH, so no re-send of the failed cut" >&2
 }
 
-# cut_runs REPO WF: "<runs in flight> <the first one's id or 0> <newest head> <newest conclusion>" of WF's
+# cut_runs REPO WF: "<runs in flight> <the first one's id or 0> <newest head> <newest id or 0> <newest conclusion>" of WF's
 # last 20 runs (the conclusion last: it is empty for a run in flight); gh's exit when it cannot list
 # them (75: deferred), which is also how a workflow not on the branch yet answers. On Forgejo the id is
 # the run's number (index_in_repo, what gh-run-wait reads), its commit the head, its ended status the
@@ -304,43 +326,34 @@ cut_runs() {
   if fj "$1"; then
     out="$(so_forgejo_get "$1" "actions/runs?workflow_id=$2&limit=20")" || return 1
     jq -r --arg w "$2" "$FJ_DONE"' [.workflow_runs[]? | select((.workflow_id // $w) == $w)] | (.[0] // {}) as $n
-      | "\([.[] | select(done | not)] | length) \((first(.[] | select(done | not)) | .index_in_repo) // 0) \($n.commit_sha // "-") \(if ($n | done) then $n.status else "" end)"' <<<"$out" || return 1
+      | "\([.[] | select(done | not)] | length) \((first(.[] | select(done | not)) | .index_in_repo) // 0) \($n.commit_sha // "-") \($n.index_in_repo // 0) \(if ($n | done) then $n.status else "" end)"' <<<"$out" || return 1
     return 0
   fi
   gh run list -R "$1" --workflow "$2" -L 20 --json databaseId,status,conclusion,headSha \
-    --jq '"\([.[] | select(.status != "completed")] | length) \((first(.[] | select(.status != "completed")) | .databaseId) // 0) \(.[0].headSha // "-") \(.[0].conclusion // "")"'
+    --jq '"\([.[] | select(.status != "completed")] | length) \((first(.[] | select(.status != "completed")) | .databaseId) // 0) \(.[0].headSha // "-") \(.[0].databaseId // 0) \(.[0].conclusion // "")"'
 }
 
 # cut_release NAME VER REPO CFG WHY: dispatch the cut workflow for VER, at most once per green SHA,
 # and wait on its run.
 cut_release() {
-  local name="$1" ver="$2" repo="$3" cfg="$4" why="$5" wf tt sha mark runs inflight live last="" lasthead="" changed resends=0 note="" cutwait="" out id rc
+  local name="$1" ver="$2" repo="$3" cfg="$4" why="$5" wf tt sha mark="$STATE/cuts/$1@$2" runs inflight live last="" lasthead="" lastid="" changed resends=0 note="" cutwait="" out id rc
   # 0.0.0-test is the cut workflow's own proof version, never a release.
   [[ "${ver#v}" != 0.0.0* ]] || { fail "$name $ver: 0.0.0 is the cut workflow's proof version, not cut"; return 1; }
   wf="$(jq -r '.cut_workflow' <<<"$cfg")" tt="$(jq -r '.tests.title // .tests.workflow' <<<"$cfg")"
   tag_on_origin "$repo" "$PREFIX$ver"; rc=$?
   case $rc in
-    0) if [ -e "$STATE/shiprow/$name@$ver" ] && [ "$DRY" = 0 ]; then
-         # The owner pushed the tag this lane filed a ship row for: reported once, then a plain no-op.
-         rm -f -- "$STATE/shiprow/$name@$ver"
-         actions+=("$name $ver tagged"); log "$name $ver: the owner pushed its $PREFIX$ver tag; the roll follows it ($why)"
-       else
-         say "$name $ver: tag already on origin, nothing to cut ($why)"
-       fi
-       return 0 ;;
+    0) tag_found "$name" "$ver" "$why"; return 0 ;;
     2 | 75) fail_rc "$rc" "$name $ver: cannot ask $(fj "$repo" && echo Forgejo || echo GitHub) whether tag $PREFIX$ver exists$(forge_said)"; return 1 ;;
   esac
-  # An owner-tagged version whose cut passed waits on the owner's tag: no newer green sha cuts it again.
-  [ "$TAGS_BY" != owner ] || [ ! -e "$STATE/shiprow/$name@$ver" ] || { ship_row "$name" "$ver" "its cut run passed" "$why"; return; }
+  ! owner_waits "$name" "$ver" "$why" || return 0
   sha="$(green_sha "$name" "$repo" "$cfg")" && [ -n "$sha" ] || {
     fail_rc "$?" "$name $ver: no green $tt run on $BRANCH to cut at ($why)" &&
     notify "nogreen-$name@$ver" "release cut blocked: $name $ver" "$name $ver is due to cut ($why), but $BRANCH has no green $tt run."
     return 1
   }
-  mark="$STATE/cuts/$name@$ver"
   runs="$(cut_runs "$repo" "$wf")"; rc=$?
   if [ "$rc" = 0 ]; then
-    read -r inflight live lasthead last <<<"$runs"
+    read -r inflight live lasthead lastid last <<<"$runs"
     if [ "${inflight:-0}" -gt 0 ]; then
       # Waited on only once this lane has dispatched VER (its mark); another run in flight (another
       # version, a re-send) is left alone, and a later pass decides.
@@ -357,12 +370,7 @@ cut_release() {
     notify "nowf-$name@$ver" "release cut blocked: $name $ver" "$name $ver is due to cut ($why), but $wf runs on $repo cannot be listed."
     return 1
   fi
-  # This lane dispatched VER (at any sha) and the newest cut run passed: an owner-tagged project's tag
-  # is the owner's, so it files its ship row and waits rather than cut again at a newer green sha.
-  if [ "$TAGS_BY" = owner ] && [ -e "$mark" ] && [ "$last" = success ]; then
-    ship_row "$name" "$ver" "the $wf run dispatched at $(cut -f1 "$mark" | cut -c1-10) passed" "$why"
-    return
-  fi
+  ! owner_waits "$name" "$ver" "$why" "$lastid" "$last" || return 0
   if [ "$(cut -f1 "$mark" 2>/dev/null)" = "$sha" ]; then
     # Dispatched at this SHA and no tag: a newer green SHA retries; a failed run is news, unless main
     # has since changed what the cut reads.
@@ -393,18 +401,14 @@ cut_release() {
     return 0
   fi
   id="$(dispatch_cut "$repo" "$wf" "$ver" "$sha")"; rc=$?
-  if [ "$rc" = 0 ]; then
-    mkdir -p "$STATE/cuts" && printf '%s\t%s\t%s\n' "$sha" "$NOW" "$resends" > "$mark"
-    dispatched=$((dispatched + 1)); actions+=("cut $name $ver")
-    log "dispatched $wf for $name $ver at ${sha:0:10} ($why)"
-    agent-notify -t "release cut: $name $ver" "$wf dispatched at ${sha:0:10}: $why." >/dev/null 2>&1 || true
-    # The forge names the run it created; with none to follow, the next pass waits on it in flight.
-    [ -n "$id" ] || { fail "$name $ver: $(fj "$repo" && echo 'Forgejo returned no run_number' || echo 'gh printed no run URL') for the $wf dispatch, so this pass cannot wait on it ($why)"; return 1; }
-    await_cut "$name" "$ver" "$repo" "$wf" "$id" "$why"
-  else
-    fail_rc "$rc" "$name $ver: $(fj "$repo" && echo "the Forgejo dispatch of $wf failed: $id" || echo "gh workflow run $wf failed") ($why)"
-    return 1
-  fi
+  [ "$rc" = 0 ] || { fail_rc "$rc" "$name $ver: $(fj "$repo" && echo "the Forgejo dispatch of $wf failed: $id" || echo "gh workflow run $wf failed") ($why)"; return 1; }
+  mkdir -p "$STATE/cuts" && printf '%s\t%s\t%s\t%s\n' "$sha" "$NOW" "$resends" "$id" > "$mark"
+  dispatched=$((dispatched + 1)); actions+=("cut $name $ver")
+  log "dispatched $wf for $name $ver at ${sha:0:10} ($why)"
+  agent-notify -t "release cut: $name $ver" "$wf dispatched at ${sha:0:10}: $why." >/dev/null 2>&1 || true
+  # The forge names the run it created; with none to follow, the next pass waits on it in flight.
+  [ -n "$id" ] || { fail "$name $ver: $(fj "$repo" && echo 'Forgejo returned no run_number' || echo 'gh printed no run URL') for the $wf dispatch, so this pass cannot wait on it ($why)"; return 1; }
+  await_cut "$name" "$ver" "$repo" "$wf" "$id" "$why"
 }
 
 # dispatch_cut REPO WF VER SHA: send WF on BRANCH with inputs version and sha, and print the id of
