@@ -3,6 +3,25 @@
 
 use super::*;
 
+/// The feed's `later` and `waiting` for one project dir, each read only when its flag
+/// (`--later`, `--waiting`) asks for it and empty otherwise.
+pub(super) fn off_board(
+    (profile, project, dir, today): (&str, &str, &std::path::Path, chrono::NaiveDate),
+    (with_later, with_waiting): (bool, bool),
+) -> (Vec<FeedRow>, Vec<FeedRow>) {
+    let read = |on: bool, rows: fn(&str, &str, &std::path::Path, chrono::NaiveDate) -> _| {
+        if on {
+            rows(profile, project, dir, today)
+        } else {
+            Vec::new()
+        }
+    };
+    (
+        read(with_later, later_rows),
+        read(with_waiting, waiting_rows),
+    )
+}
+
 /// The open task rows of one project dir aimed at a release past its open version, as feed rows whose `version` is the release each is aimed at. The feed's `rows` hold
 /// the open version only, so the priority pass reads these beside them (why: `priority_pass` in
 /// inbox-triage). Epics are left out, as the pass never asks one.

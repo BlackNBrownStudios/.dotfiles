@@ -589,21 +589,8 @@ where
             Ok((0, Some(matched)))
         }
         Some((new, matched)) => {
-            if let Some(line) = after.borrow().as_deref() {
-                refuse_row_edit(&matched, line)?;
-                // Said, so a `tag --add low` on an old tagged epic does not look like it took.
-                if let Some(tag) = md::task_priority(&matched)
-                    .filter(|_| crate::epics::is_epic(line) && md::task_priority(line).is_none())
-                {
-                    eprintln!(
-                        "{tag} dropped: an epic ranks as its most urgent open row, never by a tag"
-                    );
-                }
-            }
-            let new = match after.borrow().as_deref() {
-                Some(line) => sheet::settle_waiting(new, from, line),
-                None => new,
-            };
+            let after_line = after.into_inner().unwrap_or_default();
+            let new = checked(&matched, &after_line, new, from)?;
             write_sheet(&sheet, &new)?;
             log.info("ptask", &format!("{verb} in {} ({name})", sheet.display()));
             let mut ev = crate::ingest::Event::row(verb, name, "", lane.name(), &matched);
@@ -611,7 +598,6 @@ where
                 ev = ev.proof(why.unwrap_or_default());
             }
             ev.why = why.map(str::to_string);
-            let after_line = after.into_inner().unwrap_or_default();
             if verb == "edited" {
                 ev.row = Some(md::task_text(&after_line));
             }
@@ -625,6 +611,19 @@ where
             Ok((1, None))
         }
     }
+}
+
+/// `new`, the sheet with row `matched` rewritten to `line`, once the edit passes
+/// [`refuse_row_edit`] and a row it starts or closes has left `## Waiting` (`from`).
+fn checked(matched: &str, line: &str, new: String, from: &str) -> Result<String> {
+    refuse_row_edit(matched, line)?;
+    // Said, so a `tag --add low` on an old tagged epic does not look like it took.
+    if let Some(tag) = md::task_priority(matched)
+        .filter(|_| crate::epics::is_epic(line) && md::task_priority(line).is_none())
+    {
+        eprintln!("{tag} dropped: an epic ranks as its most urgent open row, never by a tag");
+    }
+    Ok(sheet::settle_waiting(new, from, line))
 }
 
 /// `new`, the rewrite of the row `old`, as a row edit writes it: one priority tag, whatever the

@@ -265,17 +265,11 @@ pub fn print_json(done_days: Option<i64>, with_later: bool, with_waiting: bool) 
             for e in open_parents(dir) {
                 *feed.open_of.entry(e).or_default() += 1;
             }
-            let mut later = match with_later {
-                true => later_rows(&name, &proj, dir, today),
-                false => Vec::new(),
-            };
-            let mut waiting = match with_waiting {
-                true => waiting_rows(&name, &proj, dir, today),
-                false => Vec::new(),
-            };
+            let at = (name.as_str(), proj.as_str(), dir, today);
+            let (mut later, mut waiting) = off_board(at, (with_later, with_waiting));
             fp.automation = automation;
-            let off_board = later.iter_mut().chain(&mut waiting);
-            for r in rows.iter_mut().chain(&mut done).chain(off_board) {
+            let off = later.iter_mut().chain(&mut waiting);
+            for r in rows.iter_mut().chain(&mut done).chain(off) {
                 r.automation = automation;
             }
             feed.projects.push(fp);

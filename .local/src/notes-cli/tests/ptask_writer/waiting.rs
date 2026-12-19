@@ -49,9 +49,9 @@ fn ids_of(rows: &Value) -> Vec<&str> {
         .unwrap_or_default()
 }
 
-#[test]
-fn a_waiting_row_keeps_its_id_brief_and_twin_and_stays_off_the_board_rows() {
-    let h = Home::new("waiting");
+/// A sheet whose row dm-1 waits in `## Waiting` and whose dm-2 is open on Tasks.
+fn parked(tag: &str) -> Home {
+    let h = Home::new(tag);
     ok(&agent(
         &h,
         &["add", "fix(ui): the pause menu flickers on resume #size/s"],
@@ -59,6 +59,12 @@ fn a_waiting_row_keeps_its_id_brief_and_twin_and_stays_off_the_board_rows() {
     ok(&agent(&h, &["add", "fix(ui): sound lags #size/s"]));
     h.park("dm-1");
     assert!(h.waiting().contains("id:dm-1"), "{}", h.sheet());
+    h
+}
+
+#[test]
+fn a_waiting_row_keeps_its_id_brief_and_twin_and_stays_off_the_board_rows() {
+    let h = parked("waiting");
 
     // The board's rows are Tasks only; Waiting is read when asked for, by flag or by id.
     let v = h.feed(&[]);
@@ -84,8 +90,11 @@ fn a_waiting_row_keeps_its_id_brief_and_twin_and_stays_off_the_board_rows() {
         "{}",
         String::from_utf8_lossy(&twin.stderr)
     );
+}
 
-    // An edit and a sweep leave it where it waits.
+#[test]
+fn a_waiting_row_stays_put_through_edits_and_a_sweep_and_leaves_once_started() {
+    let h = parked("waiting-edit");
     ok(&agent(
         &h,
         &[

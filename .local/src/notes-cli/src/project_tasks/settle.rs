@@ -696,10 +696,7 @@ pub fn retext(
         let Some((_, content)) = sheet_and_content(p, name)? else {
             bail!("'{name}' has no task sheet yet");
         };
-        let from = sheet::section_of(&content, |l| pick.hits(l));
-        let Some((_, line)) =
-            md::edit_first_in_section(&content, from, |l| pick.hits(l), |l| Some(l.into()))
-        else {
+        let Some(line) = find_open(&content, pick) else {
             eprintln!("no open task matches '{pick}' in {name}");
             return Ok(1);
         };
@@ -727,15 +724,8 @@ pub fn retext(
         (Some(t), Some(bin)) if !t.is_empty() => {
             // The row is found first: filing a standing epic for an edit that then matches
             // nothing would leave the epic behind with no row under it.
-            let found = sheet_and_content(p, name)?.and_then(|(_, content)| {
-                md::edit_first_in_section(
-                    &content,
-                    sheet::section_of(&content, |l| pick.hits(l)),
-                    |l| pick.hits(l),
-                    |l| Some(l.into()),
-                )
-            });
-            let Some((_, row)) = found else {
+            let found = sheet_and_content(p, name)?.and_then(|(_, c)| find_open(&c, pick));
+            let Some(row) = found else {
                 eprintln!("no open task matches '{pick}' in {name}");
                 return Ok(1);
             };
