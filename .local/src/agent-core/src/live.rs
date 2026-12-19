@@ -47,7 +47,11 @@ pub fn pid_alive(proc: &Path, pid: &str, start: Option<&str>) -> bool {
 }
 
 /// The value after the first `"key":` (any spaces after the colon) that `take` accepts, or None.
-fn field<'a>(body: &'a str, key: &str, take: impl Fn(&'a str) -> Option<&'a str>) -> Option<&'a str> {
+fn field<'a>(
+    body: &'a str,
+    key: &str,
+    take: impl Fn(&'a str) -> Option<&'a str>,
+) -> Option<&'a str> {
     let pat = format!("\"{key}\":");
     let mut from = 0;
     while let Some(i) = body[from..].find(&pat) {
@@ -117,8 +121,12 @@ pub fn rows_in(home: &Path, proc: &Path) -> Vec<Row> {
                 continue;
             }
             let pid = field(&body, "pid", digits).unwrap_or(name).to_string();
-            let start = field(&body, "procStart", |s| digits(s.strip_prefix('"').unwrap_or(s)));
-            let sid = field(&body, "sessionId", quoted).unwrap_or_default().to_string();
+            let start = field(&body, "procStart", |s| {
+                digits(s.strip_prefix('"').unwrap_or(s))
+            });
+            let sid = field(&body, "sessionId", quoted)
+                .unwrap_or_default()
+                .to_string();
             if pid_alive(proc, &pid, start) {
                 out.push(Row { file, pid, sid });
             }
@@ -161,7 +169,8 @@ mod tests {
 
     impl Sandbox {
         fn new(tag: &str) -> Sandbox {
-            let root = std::env::temp_dir().join(format!("agent-core-live-{tag}-{}", std::process::id()));
+            let root =
+                std::env::temp_dir().join(format!("agent-core-live-{tag}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&root);
             fs::create_dir_all(root.join("home")).unwrap();
             fs::create_dir_all(root.join("proc")).unwrap();
@@ -179,7 +188,11 @@ mod tests {
             fs::create_dir_all(&d).unwrap();
             // Fields 3 to 21 are filler; field 22 (index 19 after the name) is the start time.
             let filler = (4..22).map(|n| n.to_string()).collect::<Vec<_>>().join(" ");
-            fs::write(d.join("stat"), format!("{pid} ({comm}) {state} {filler} {start} 0 0\n")).unwrap();
+            fs::write(
+                d.join("stat"),
+                format!("{pid} ({comm}) {state} {filler} {start} 0 0\n"),
+            )
+            .unwrap();
         }
         fn session(&self, account: &str, name: &str, body: &str) -> PathBuf {
             let d = self.home().join(account).join("sessions");
@@ -204,9 +217,15 @@ mod tests {
         s.process("12", "a) b) c", "R", "700");
         assert!(pid_alive(&s.proc(), "10", None));
         assert!(pid_alive(&s.proc(), "10", Some("500")));
-        assert!(!pid_alive(&s.proc(), "10", Some("501")), "a reused pid is not the session");
+        assert!(
+            !pid_alive(&s.proc(), "10", Some("501")),
+            "a reused pid is not the session"
+        );
         assert!(!pid_alive(&s.proc(), "11", None), "a zombie is not running");
-        assert!(pid_alive(&s.proc(), "12", Some("700")), "a name with ') ' in it does not shift the fields");
+        assert!(
+            pid_alive(&s.proc(), "12", Some("700")),
+            "a name with ') ' in it does not shift the fields"
+        );
         assert!(!pid_alive(&s.proc(), "13", None), "no such pid");
         assert!(!pid_alive(&s.proc(), "1x", None) && !pid_alive(&s.proc(), "", None));
     }
@@ -217,20 +236,52 @@ mod tests {
         s.process("10", "claude", "S", "500");
         s.process("20", "claude", "S", "600");
         s.process("30", "claude", "S", "900");
-        let a = s.session(".claude", "10.json", r#"{"pid": 10, "sessionId": "aaa", "procStart": "500"}"#);
+        let a = s.session(
+            ".claude",
+            "10.json",
+            r#"{"pid": 10, "sessionId": "aaa", "procStart": "500"}"#,
+        );
         // pid from the name, start unquoted, the file cut off mid write after its session id
-        let b = s.session(".claude-bnb", "20.json", r#"{"sessionId":"bbb","procStart":600,"cwd":"/x"#);
-        s.session(".claude-bnb", "30.json", r#"{"pid": 30, "sessionId": "old", "procStart": "899"}"#);
-        s.session(".claude-bnb", "40.json", r#"{"pid": 40, "sessionId": "gone"}"#);
-        s.session(".claude-bnb", "notes.json", r#"{"pid": 10, "sessionId": "named"}"#);
+        let b = s.session(
+            ".claude-bnb",
+            "20.json",
+            r#"{"sessionId":"bbb","procStart":600,"cwd":"/x"#,
+        );
+        s.session(
+            ".claude-bnb",
+            "30.json",
+            r#"{"pid": 30, "sessionId": "old", "procStart": "899"}"#,
+        );
+        s.session(
+            ".claude-bnb",
+            "40.json",
+            r#"{"pid": 40, "sessionId": "gone"}"#,
+        );
+        s.session(
+            ".claude-bnb",
+            "notes.json",
+            r#"{"pid": 10, "sessionId": "named"}"#,
+        );
         s.session(".claude-bnb", "50.json", "");
-        std::os::unix::fs::symlink(s.home().join(".claude-bnb"), s.home().join(".claude-link")).unwrap();
+        std::os::unix::fs::symlink(s.home().join(".claude-bnb"), s.home().join(".claude-link"))
+            .unwrap();
         let got = rows_in(&s.home(), &s.proc());
         let want = vec![
-            Row { file: a.canonicalize().unwrap(), pid: "10".into(), sid: "aaa".into() },
-            Row { file: b.canonicalize().unwrap(), pid: "20".into(), sid: "bbb".into() },
+            Row {
+                file: a.canonicalize().unwrap(),
+                pid: "10".into(),
+                sid: "aaa".into(),
+            },
+            Row {
+                file: b.canonicalize().unwrap(),
+                pid: "20".into(),
+                sid: "bbb".into(),
+            },
         ];
-        assert_eq!(got, want, "a linked account is read once; stale, gone, odd and empty files are not rows");
+        assert_eq!(
+            got, want,
+            "a linked account is read once; stale, gone, odd and empty files are not rows"
+        );
         assert_eq!(ids(&got), ["aaa", "bbb"]);
         assert!(alive(&got, &["zzz", "bbb"]));
         assert!(!alive(&got, &["old"]) && !alive(&got, &[]));

@@ -82,7 +82,10 @@ pub fn fresh(file: &Path, now: i64, max: i64, unit: &str) -> Result<FleetState, 
     let epoch = doc.generated_epoch().ok_or_else(missing)?;
     let age = now - epoch;
     if age > max {
-        return Err(format!("the state document is {}m old: check {unit}", age / 60));
+        return Err(format!(
+            "the state document is {}m old: check {unit}",
+            age / 60
+        ));
     }
     Ok(doc)
 }
@@ -171,12 +174,23 @@ mod tests {
     fn the_stale_age_is_the_confs_number_and_anything_else_is_an_error_naming_the_conf() {
         let d = dir("conf");
         let conf = d.0.join("state.conf");
-        std::fs::write(&conf, "# x\nFLEET_STATE_STALE_SECS=900\nFLEET_STATE_STALE_SECS=5\n").unwrap();
+        std::fs::write(
+            &conf,
+            "# x\nFLEET_STATE_STALE_SECS=900\nFLEET_STATE_STALE_SECS=5\n",
+        )
+        .unwrap();
         assert_eq!(stale_secs(&conf), Ok(900), "the first line wins");
-        for bad in ["FLEET_STATE_STALE_SECS=\n", "FLEET_STATE_STALE_SECS=9m\n", "OTHER=1\n"] {
+        for bad in [
+            "FLEET_STATE_STALE_SECS=\n",
+            "FLEET_STATE_STALE_SECS=9m\n",
+            "OTHER=1\n",
+        ] {
             std::fs::write(&conf, bad).unwrap();
             let e = stale_secs(&conf).unwrap_err();
-            assert!(e.contains("is not set to a number in") && e.contains("state.conf"), "{e}");
+            assert!(
+                e.contains("is not set to a number in") && e.contains("state.conf"),
+                "{e}"
+            );
         }
         assert!(stale_secs(&d.0.join("missing.conf")).is_err());
     }
@@ -187,10 +201,22 @@ mod tests {
         let f = d.0.join("state.json");
         let unit = "fleet-state.timer";
         let e = fresh(&f, 1000, 60, unit).unwrap_err();
-        assert_eq!(e, format!("no state document at {}: check {unit}", f.display()));
+        assert_eq!(
+            e,
+            format!("no state document at {}: check {unit}", f.display())
+        );
         std::fs::write(&f, r#"{"generated_epoch": 1000, "sessions": [{"a": 1}]}"#).unwrap();
-        assert_eq!(fresh(&f, 1060, 60, unit).unwrap().sessions().map(<[_]>::len), Some(1));
-        assert_eq!(fresh(&f, 1200, 60, unit).unwrap_err(), "the state document is 3m old: check fleet-state.timer");
+        assert_eq!(
+            fresh(&f, 1060, 60, unit)
+                .unwrap()
+                .sessions()
+                .map(<[_]>::len),
+            Some(1)
+        );
+        assert_eq!(
+            fresh(&f, 1200, 60, unit).unwrap_err(),
+            "the state document is 3m old: check fleet-state.timer"
+        );
     }
 
     #[test]
@@ -201,15 +227,51 @@ mod tests {
         let mut said = Vec::new();
         let mut starts = 0;
         write(1000);
-        let ok = refresh(&f, 0, 60, &mut || { starts += 1; Ok(()) }, &|| 1000, &mut |m| said.push(m));
+        let ok = refresh(
+            &f,
+            0,
+            60,
+            &mut || {
+                starts += 1;
+                Ok(())
+            },
+            &|| 1000,
+            &mut |m| said.push(m),
+        );
         assert!(ok && starts == 1 && said.is_empty());
         let mut starts = 0;
-        let ok = refresh(&f, 2000, 60, &mut || { starts += 1; Ok(()) }, &|| 1000, &mut |m| said.push(m));
+        let ok = refresh(
+            &f,
+            2000,
+            60,
+            &mut || {
+                starts += 1;
+                Ok(())
+            },
+            &|| 1000,
+            &mut |m| said.push(m),
+        );
         assert!(!ok && starts == 2);
-        assert!(said[0].contains("still predates 2000 after two starts"), "{said:?}");
+        assert!(
+            said[0].contains("still predates 2000 after two starts"),
+            "{said:?}"
+        );
         said.clear();
-        let ok = refresh(&f, 0, 60, &mut || Err("start-it".into()), &|| 5000, &mut |m| said.push(m));
+        let ok = refresh(
+            &f,
+            0,
+            60,
+            &mut || Err("start-it".into()),
+            &|| 5000,
+            &mut |m| said.push(m),
+        );
         assert!(!ok);
-        assert_eq!(said, ["state_refresh: start-it failed (start 1)", "state_refresh: the state document is 66m old: check fleet-state.service"]);
+        assert_eq!(
+            said,
+            [
+                "state_refresh: start-it failed (start 1)",
+                "state_refresh: the state document is 66m old: check fleet-state.service"
+            ]
+        );
     }
 }

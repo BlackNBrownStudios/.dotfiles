@@ -49,7 +49,10 @@ pub fn state_conf() -> Result<PathBuf, String> {
         .join("lib")
         .canonicalize()
         .map_err(|e| format!("cannot resolve the shared lib dir: {e}"))?;
-    let root = lib.ancestors().nth(2).ok_or("the shared lib dir has no checkout above it")?;
+    let root = lib
+        .ancestors()
+        .nth(2)
+        .ok_or("the shared lib dir has no checkout above it")?;
     Ok(root.join(".config/fleet-sessions/state.conf"))
 }
 
@@ -74,10 +77,13 @@ pub fn start_writer() -> Result<(), String> {
         _ => {
             let mut c = Command::new("systemctl");
             c.args(["--user", "start", fleet_state::SERVICE]);
-            (c, format!("systemctl --user start {}", fleet_state::SERVICE))
+            (
+                c,
+                format!("systemctl --user start {}", fleet_state::SERVICE),
+            )
         }
     };
-    match cmd.status() {
+    match crate::status(&mut cmd) {
         Ok(s) if s.success() => Ok(()),
         _ => Err(what),
     }
@@ -98,9 +104,11 @@ pub fn refresh(file: &Path, since: i64) -> bool {
 
 fn live_verb(verb: &str, rest: &[String]) -> i32 {
     match (verb, rest.is_empty()) {
-        ("rows", true) => print_lines(live::rows().iter().map(|r| {
-            format!("{}\t{}\t{}", r.file.display(), r.pid, r.sid)
-        })),
+        ("rows", true) => print_lines(
+            live::rows()
+                .iter()
+                .map(|r| format!("{}\t{}\t{}", r.file.display(), r.pid, r.sid)),
+        ),
         ("files", true) => print_lines(live::rows().iter().map(|r| r.file.display().to_string())),
         ("ids", true) => print_lines(live::ids(&live::rows())),
         ("alive", _) => {
@@ -157,7 +165,10 @@ pub fn run(args: &[String]) -> i32 {
             print_lines(session::transcript(sid).map(|t| t.display().to_string()))
         }
         [] => usage("no verb"),
-        _ => usage(&format!("{}: unknown verb or wrong arguments", args.join(" "))),
+        _ => usage(&format!(
+            "{}: unknown verb or wrong arguments",
+            args.join(" ")
+        )),
     }
 }
 
