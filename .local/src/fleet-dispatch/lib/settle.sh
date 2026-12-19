@@ -84,10 +84,10 @@ claude_rows() { jq -c 'select((.harness // "claude") == "claude")' 2>/dev/null; 
 
 # open_asks -- the open asks, one TSV line each (agent-ask list --all --open; --open keeps a parked ask, which still
 # holds its item and its session: parking only takes it off the boards). Fails when agent-ask cannot be read.
-open_asks() { agent-ask list --all --open 2>/dev/null; }
+open_asks() { ask_read list --all --open; }
 
 # ask_show <id> -- the ask as agent-ask show prints it, any answerer's; fails when there is none.
-ask_show() { agent-ask show "$1" </dev/null 2>/dev/null; }
+ask_show() { ask_read show "$1"; }
 
 # past_reap_grace <started> -- exit 0 once an item started at least DISPATCH_REAP_GRACE seconds ago, or records
 # no start (a requeued item): date -d "" reads as today's midnight, so for DISPATCH_REAP_GRACE after midnight

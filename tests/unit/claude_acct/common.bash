@@ -8,8 +8,6 @@ setup() {
   load '../../helpers/sandbox'
   sandbox_init basic
   ACCT="$REPO_ROOT/.local/bin/claude-acct"
-  # What a test sources: $ACCT is the Rust front, which a shell cannot source.
-  ACCT_SRC="$REPO_ROOT/.local/src/claude-acct/claude-acct"
   ALT="$HOME/.claude-alt"
   mkdir -p "$HOME/.claude" "$ALT" "$XDG_CACHE_HOME/claude-acct" "$SANDBOX/proc"
   # The host's own claude processes count as live sessions, which now move the rank.
@@ -61,8 +59,13 @@ ratelimit_curl() {
   }
 }
 
-# --- move: the decisions, sourced. The flow itself is tests/integ/claude_acct/claude_acct_move.bats. ---
-src() { CLAUDE_ACCT_PROC="$SANDBOX/proc" source "$ACCT_SRC"; }
+# acct_rust -- claude-acct's code, the fleet crate's src/acct and src/acct/park without their test
+# modules (rust_text), for the guards that grep what it may never hold
+acct_rust() {
+  local s="$REPO_ROOT/.local/src/fleet/src" f
+  f=("$s"/acct/*.rs "$s"/acct/park/*.rs)
+  rust_text "${f[@]#"$s"/}"
+}
 
 # week <account> <used%> <hours-until-reset> -- a fresh answer with a weekly window, now at NOW
 NOW=1800000000

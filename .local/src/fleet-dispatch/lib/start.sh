@@ -599,7 +599,7 @@ cmd_start() {
 
 # human_decision <ask id> -> "<question> Answer: <answer>" for an ask the human answered, else nothing (agent-ask
 # decision). The one read of a human's answer: the brief (ask_decisions) and row_state's decision sheets.
-human_decision() { agent-ask decision "$1" </dev/null 2>/dev/null; }
+human_decision() { ask_read decision "$1"; }
 
 # ask_decisions <tags> -> one line per ask: tag naming what the human decided. The ask that released
 # an item has no session left to hear its answer, so the brief is where the answer reaches the work.

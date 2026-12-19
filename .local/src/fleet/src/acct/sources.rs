@@ -1,6 +1,6 @@
 //! The sources file (`~/.config/claude-acct/sources`): one `name kind ref [opt=value...]` row a line
 //! for each source that is not a Claude account, read into the fields the usage loop and the report
-//! verbs take (the store op `sources`; cli.rs). Pure: the caller reads the file, the account names
+//! verbs take (cli.rs). Pure: the caller reads the file, the account names
 //! and the live `source.<name>.<opt>` overrides, and prints the warnings this returns.
 
 use super::route::NUM_RE;
