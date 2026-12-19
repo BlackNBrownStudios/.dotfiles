@@ -592,6 +592,21 @@ fn dep_of(mut deps: Vec<u64>) -> String {
     }
 }
 
+/// The `goal:` and `check:` detail lines of the item holding `phases` (space-joined numbers), whose
+/// full name is `full`: the brief the board's ready check (notes `needs_brief`) asks of a phase row
+/// that waits with no `item:` line, which would otherwise go to the Inbox and stall the phases
+/// gated on it (ar-10634). They never say "Phase N of the plan", the line the scans read.
+pub fn goal_check(phases: &str, full: &str) -> String {
+    let nums: Vec<&str> = phases.split_whitespace().collect();
+    let (which, it) = match nums.as_slice() {
+        [one] => (format!("phase {one}"), "it"),
+        many => (format!("phases {}", many.join(" and ")), "them"),
+    };
+    format!(
+        "goal: {full}, merged as the plan lays out\ncheck: the plan's Phases checklist ticks {which} with the PR that landed {it}, and its checks ran green"
+    )
+}
+
 /// plan_item_rows: one TSV row per item of plan_groups' output: slug, dep, phases, brief, the full
 /// name, the names joined by ` | `, and the at: tag (empty with none).
 pub fn item_rows(prefix: &str, plan: &str, groups: &Value) -> Result<Vec<String>, String> {
@@ -954,6 +969,18 @@ mod tests {
         assert_eq!(cells[4], "one. detail; two\\tx");
         assert_eq!(cells[5], "one. detail | two\\tx");
         assert_eq!(cells[6], "");
+    }
+
+    #[test]
+    fn goal_check_names_the_phases_and_never_the_line_the_scans_read() {
+        assert_eq!(
+            goal_check("2", "Second thing: details"),
+            "goal: Second thing: details, merged as the plan lays out\ncheck: the plan's Phases checklist ticks phase 2 with the PR that landed it, and its checks ran green"
+        );
+        let two = goal_check("4 5", "four; five");
+        assert!(two.contains("ticks phases 4 and 5 with the PR that landed them"));
+        assert!(!two.contains("of the plan"));
+        assert!(super::super::planscan::brief_phases(&two).is_none());
     }
 
     #[test]
