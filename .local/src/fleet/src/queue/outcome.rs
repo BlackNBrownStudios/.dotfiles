@@ -20,7 +20,7 @@
 //!   `outcome:` (ask/set.rs write_header), the caller holding the exclusive lock; an unchanged item is not
 //!   rewritten. Every close calls it (move done, cancel_close), and so does a set on a done item.
 //! - `outcome-of <file> [--status S] [--end E] --kinds .. --unrated ..`: print the outcome the header gives
-//!   with those fields put in first (close_why_check asks what a close ok would stamp).
+//!   with those fields put in first (close.rs close-check asks the same of a close ok).
 //! - `outcome-backfill --kinds .. --unrated .. -- [--days N] [--dry-run]`: the verb backfill-outcome. The
 //!   done items of the last N days (30) whose outcome is missing or no longer what their header says are
 //!   read with no lock (holding it held every writer off for 10 s and 12 missed, 2026-11-29, ar-5532), then
@@ -50,14 +50,14 @@ const BACKFILL_USAGE: &str = "usage: agent-queue backfill-outcome [--days N] [--
 const BACKFILL_DAYS: u64 = 30; // mechanism: a hand-run verb's window, which its caller sets with --days
 
 /// What the verdict reads past the header: each kind's exit and the ends that rate nothing.
-struct Rule {
+pub(crate) struct Rule {
     /// kinds.json; Null when it is unreadable, so every kind ends in a PR.
     kinds: Value,
     unrated: Vec<String>,
 }
 
 impl Rule {
-    fn of(c: &Call) -> Result<Rule, String> {
+    pub(crate) fn of(c: &Call) -> Result<Rule, String> {
         let kinds = std::fs::read_to_string(c.need("--kinds")?)
             .ok()
             .and_then(|s| json::parse(&s))
@@ -79,7 +79,7 @@ impl Rule {
 }
 
 /// The outcome a done item's header gives, none for a status that is not a close.
-fn outcome(h: &HashMap<String, String>, r: &Rule) -> Option<&'static str> {
+pub(crate) fn outcome(h: &HashMap<String, String>, r: &Rule) -> Option<&'static str> {
     let get = |k: &str| h.get(k).map(String::as_str);
     let at = |k: &str| get(k).unwrap_or("");
     let status = get("status");
