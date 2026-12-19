@@ -186,7 +186,12 @@ fn class_pr(
     // A PR in GitHub's merge queue is landing with no session, whatever its item or head's rollup
     // reads: #6074 sat at queue position 1 with its running item's session ended and was classed
     // blocked (ar-10350).
-    let stuck = !enqueued && (matches!(checks, Some("PENDING" | "EXPECTED")) || unlanded)
+    // A PR whose only pending check is the Landing lane waits for another open PR that holds it, and
+    // that holder is classed on its own row: ucp#4017 read as CI that never started while #4012 held
+    // the lane (ar-10620). A holder that is no longer open left the status stale, so that PR is stuck.
+    let waits_on_lane = checks == Some("PENDING") && lane_holder_open(&p, r);
+    let stuck = !enqueued
+        && (matches!(checks, Some("PENDING" | "EXPECTED")) && !waits_on_lane || unlanded)
         || !worked
             && (matches!(checks, Some("FAILURE" | "ERROR"))
                 || p.at("mergeable").as_str() == Some("CONFLICTING"));
@@ -213,6 +218,25 @@ fn class_pr(
     };
     p.put("class", Value::Str(class.into()));
     Ok(p)
+}
+
+/// True when `p` waits only on the Landing lane (`lane_holder`, the PR number its status names, set by
+/// prs_search) and that holder is another PR in this same open list, same repo.
+fn lane_holder_open(p: &Value, r: &PrsIn) -> bool {
+    let Some(holder) = p.at("lane_holder").as_f64() else {
+        return false;
+    };
+    let me = p.at("ref").as_str().unwrap_or("");
+    let Some((repo, _)) = me.split_once('#') else {
+        return false;
+    };
+    let want = format!("{repo}#{holder}").to_ascii_lowercase();
+    want != me.to_ascii_lowercase()
+        && r.prs.iter().any(|o| {
+            o.at("ref")
+                .as_str()
+                .is_some_and(|x| x.to_ascii_lowercase() == want)
+        })
 }
 
 /// A PR someone works: its item runs or is queued, or it sits
@@ -462,6 +486,79 @@ mod tests {
         assert_eq!(
             owned("MERGEABLE", false, h30, "PENDING", running),
             ("blocked".into(), false)
+        );
+    }
+
+    #[test]
+    fn a_pr_waiting_only_on_the_landing_lane_is_the_holders_to_answer_for_ar10620() {
+        // (ref, class) of each PR, all idle 5h past blocked_h
+        let classes = |rows: &[(&str, &str, &str)]| {
+            let lines: Vec<String> = rows
+                .iter()
+                .map(|(r, checks, holder)| {
+                    format!(
+                        r#"{{"ref":"{r}","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"{checks}","lane_holder":{holder}}}"#
+                    )
+                })
+                .collect();
+            let r = PrsIn {
+                prs: vals(&lines.join("\n")),
+                items: Vec::new(),
+                branches: Vec::new(),
+                lim: one("{}"),
+                off: Vec::new(),
+                forgejo: Vec::new(),
+                mergeable: Vec::new(),
+            };
+            let out = prs(1_796_688_000, &r).unwrap();
+            out.at("prs")
+                .items()
+                .iter()
+                .map(|p| {
+                    (
+                        p.at("ref").as_str().unwrap().to_owned(),
+                        p.at("class").as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let want = |v: &[(&str, &str)]| {
+            v.iter()
+                .map(|(r, c)| ((*r).to_owned(), (*c).to_owned()))
+                .collect::<Vec<_>>()
+        };
+        // #4017 waits on #4012, which is open and whose own CI is pending: the holder is the one blocked
+        assert_eq!(
+            classes(&[
+                ("o/u#4017", "PENDING", "4012"),
+                ("o/u#4012", "PENDING", "null")
+            ]),
+            want(&[("o/u#4017", "none"), ("o/u#4012", "blocked")])
+        );
+        // NEGATIVE CONTROLS: a holder that is not open (a stale status), the PR naming itself, and the
+        // same pending PR with no lane holder are all blocked as before
+        assert_eq!(
+            classes(&[("o/u#4017", "PENDING", "4012")]),
+            want(&[("o/u#4017", "blocked")])
+        );
+        assert_eq!(
+            classes(&[("o/u#4017", "PENDING", "4017")]),
+            want(&[("o/u#4017", "blocked")])
+        );
+        assert_eq!(
+            classes(&[
+                ("o/u#4017", "PENDING", "null"),
+                ("o/u#4012", "SUCCESS", "null")
+            ]),
+            want(&[("o/u#4017", "blocked"), ("o/u#4012", "none")])
+        );
+        // a holder in another repo is no holder here
+        assert_eq!(
+            classes(&[
+                ("o/u#4017", "PENDING", "4012"),
+                ("o/v#4012", "SUCCESS", "null")
+            ]),
+            want(&[("o/u#4017", "blocked"), ("o/v#4012", "none")])
         );
     }
 

@@ -842,12 +842,26 @@ PRS_GRAPHQL='query($q: String!, $endCursor: String) {
   search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest { number title isDraft createdAt updatedAt mergeable isInMergeQueue url headRefName
-      repository { nameWithOwner } commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } } } }
+      repository { nameWithOwner } commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state
+        contexts(first: 100) { totalCount nodes { ... on StatusContext { context state description } ... on CheckRun { name status } } } } } } } } }
   }
 }'
 
+# PRS_SEARCH_JQ: one {ref, branch, title, draft, created, updated, commit, mergeable, merge_queue, url, checks, lane_holder}
+# per search node (prs_search pipes the graphql pages through it). lane_holder is the number of the PR a
+# rollup that is PENDING only on the Landing lane (a commit status the gate posts as "waiting for lane,
+# #N holds it" while another PR holds the lane) names, else null: that wait is the holder's to answer
+# for, not CI that never started (ar-10620). A rollup whose contexts the read did not see in full is no lane wait.
+PRS_SEARCH_JQ='def lane: (.commits.nodes[0].commit.statusCheckRollup // {}) as $r
+    | if $r.state != "PENDING" or (($r.contexts.totalCount // 0) > (($r.contexts.nodes // []) | length)) then null else
+      [($r.contexts.nodes // [])[] | select((.context != null and (.state == "PENDING" or .state == "EXPECTED")) or (.name != null and .status != "COMPLETED"))] as $p
+      | if ($p | length) > 0 and all($p[]; .context == "Landing lane") then (try ($p[0].description | capture("#(?<n>[0-9]+) holds it").n | tonumber) catch null) // null else null end end;
+  .data.search.nodes[] | select(.number) | {ref: "\(.repository.nameWithOwner)#\(.number)", branch: .headRefName, title, draft: .isDraft,
+    created: .createdAt, updated: .updatedAt, commit: .commits.nodes[0].commit.committedDate, mergeable, merge_queue: .isInMergeQueue, url,
+    checks: (.commits.nodes[0].commit.statusCheckRollup.state // "NONE"), lane_holder: lane}'
+
 # prs_line <pr> (jq def): one line naming the PR (a Forgejo ref carries its host) and why it is in its class
-PRS_LINE='def why: [(if .checks | IN("FAILURE", "ERROR") then "checks red" elif .checks | IN("PENDING", "EXPECTED") then "checks pending" else empty end),
+PRS_LINE='def why: [(if .checks | IN("FAILURE", "ERROR") then "checks red" elif .checks | IN("PENDING", "EXPECTED") then (if .lane_holder then "checks pending on the Landing lane (#\(.lane_holder))" else "checks pending" end) else empty end),
     (if .mergeable == "CONFLICTING" then "conflicts" else empty end),
     (if .checks == "SUCCESS" and .mergeable != "CONFLICTING" and .owner.state == "running" and .owner.human_merges != true then "green, not landed" else empty end)] | join(", ");
   def branch_line: "\(.repo) \(.branch) (\(.kind)) idle \(.idle_h)h";
