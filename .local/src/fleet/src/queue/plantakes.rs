@@ -47,41 +47,45 @@ pub(super) fn rank(
         ))
     })?;
     let rows = board.at("rows").items();
-    let mut ranked = Vec::new();
-    for (slug, ids) in taking {
-        let (mut p0, mut needs) = (plan_prio.to_string(), String::new());
-        for rid in &ids {
-            let row = rows.iter().find(|r| {
-                r.at("id").as_str() == Some(rid.as_str())
-                    && matches!(r.at("state").as_str(), Some("open" | "doing"))
-            });
-            let Some(row) = row else {
-                eprintln!("agent-queue: {slug} takes {rid}, which is not an open row on any board: no priority or tag to inherit from it");
-                continue;
-            };
-            let tags = match row.at("tags_cased") {
-                Value::Null => row.at("tags"),
-                t => t,
-            };
-            for t in tags.items().iter().filter_map(Value::as_str) {
-                if let Some(x) = t.strip_prefix("needs/") {
-                    needs.push_str(&format!(" needs:{x}"));
-                }
-            }
-            let rp = row.at("priority").as_str().unwrap_or("");
-            let rk = |w: &str| priority::rank(w).unwrap_or(9);
-            if !rp.is_empty() && rk(rp) < rk(&p0) {
-                p0 = rp.to_string();
+    Ok(taking
+        .into_iter()
+        .map(|(slug, ids)| inherit(&rows, slug, ids, plan_prio))
+        .collect())
+}
+
+/// One phase's rank: the plan's priority lifted by each open taken row, and their `needs/` tags.
+fn inherit(rows: &[Value], slug: &str, ids: Vec<String>, plan_prio: &str) -> Rank {
+    let (mut p0, mut needs) = (plan_prio.to_string(), String::new());
+    for rid in &ids {
+        let row = rows.iter().find(|r| {
+            r.at("id").as_str() == Some(rid.as_str())
+                && matches!(r.at("state").as_str(), Some("open" | "doing"))
+        });
+        let Some(row) = row else {
+            eprintln!("agent-queue: {slug} takes {rid}, which is not an open row on any board: no priority or tag to inherit from it");
+            continue;
+        };
+        let tags = match row.at("tags_cased") {
+            Value::Null => row.at("tags"),
+            t => t,
+        };
+        for t in tags.items().iter().filter_map(Value::as_str) {
+            if let Some(x) = t.strip_prefix("needs/") {
+                needs.push_str(&format!(" needs:{x}"));
             }
         }
-        ranked.push(Rank {
-            slug: slug.to_string(),
-            ids: ids.join(" "),
-            prio: p0,
-            needs: needs.trim_start().to_string(),
-        });
+        let rp = row.at("priority").as_str().unwrap_or("");
+        let rk = |w: &str| priority::rank(w).unwrap_or(9);
+        if !rp.is_empty() && rk(rp) < rk(&p0) {
+            p0 = rp.to_string();
+        }
     }
-    Ok(ranked)
+    Rank {
+        slug: slug.to_string(),
+        ids: ids.join(" "),
+        prio: p0,
+        needs: needs.trim_start().to_string(),
+    }
 }
 
 /// The ranked line of `slug`, if it has one.

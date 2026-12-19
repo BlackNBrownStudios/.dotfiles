@@ -14,6 +14,7 @@ use super::owners::{self, Ask};
 use super::plan::{self, Group};
 use super::planepic;
 use super::planfile;
+use super::planhold::base;
 use super::plantakes::{self, Rank, Waits};
 use super::story::Notes;
 use super::{addcheck, additem, addops, addsteps, gate, hold, takes, writers};
@@ -37,6 +38,32 @@ pub(super) struct Row {
     pub title: String,
     pub names: String,
     pub at: String,
+}
+
+impl Row {
+    /// One tab-separated line of plan::item_rows.
+    fn from_line(l: &str) -> Row {
+        let mut c = l.split('\t').map(str::to_string);
+        let mut next = || c.next().unwrap_or_default();
+        Row {
+            slug: next(),
+            dep: next(),
+            phases: next(),
+            text: next(),
+            title: next(),
+            names: next(),
+            at: next(),
+        }
+    }
+}
+
+/// Counts of one queue pass: items done so far, phases skipped, held on a board row, and the total.
+#[derive(Default)]
+struct Tally {
+    n: usize,
+    skipped: usize,
+    held: usize,
+    total: usize,
 }
 
 pub(super) struct Run<'a> {
@@ -90,13 +117,6 @@ pub(super) fn groups(planf: &str) -> R<(Vec<plan::Phase>, Vec<Group>)> {
         ))
     })?;
     Ok((list, gs))
-}
-
-fn base(p: &str) -> String {
-    Path::new(p)
-        .file_name()
-        .map(|f| f.to_string_lossy().into_owned())
-        .unwrap_or_default()
 }
 
 impl<'a> Run<'a> {
@@ -184,23 +204,7 @@ impl<'a> Run<'a> {
         self.planf = super::planscan::realpath_m(&planf);
         let planf = self.planf.clone();
         let (list, gs) = groups(&planf)?;
-        let reg = Registry::from_path(&self.s.map);
-        if self.project.is_empty() {
-            self.project = additem::cwd_project(reg.as_ref(), &addops::sh);
-        }
-        if self.project.is_empty() {
-            return Err(addops::die(
-                "no --project, and this directory is not a repo project-map knows",
-            ));
-        }
-        self.project = addsteps::project_resolve(&self.s.map, reg.as_ref(), &self.project)
-            .ok_or_else(|| {
-                addops::die(format!(
-                    "unknown project: {} (no checkout for it in {})",
-                    self.project,
-                    self.s.map.display()
-                ))
-            })?;
+        self.settle_project()?;
         let asks = agent_core::asks::root();
         planepic::gate(
             self.n,
@@ -247,22 +251,7 @@ impl<'a> Run<'a> {
         let lines = plan::item_rows(&self.prefix, &planf, &gv).map_err(|e| {
             addops::die(format!("--plan {planf}: its item rows: {e}"))
         })?;
-        self.rows = lines
-            .iter()
-            .map(|l| {
-                let mut c = l.split('\t').map(str::to_string);
-                let mut next = || c.next().unwrap_or_default();
-                Row {
-                    slug: next(),
-                    dep: next(),
-                    phases: next(),
-                    text: next(),
-                    title: next(),
-                    names: next(),
-                    at: next(),
-                }
-            })
-            .collect();
+        self.rows = lines.iter().map(|l| Row::from_line(l)).collect();
         self.list = list;
         let items: Vec<(String, String)> = self
             .rows
@@ -270,7 +259,34 @@ impl<'a> Run<'a> {
             .map(|r| (r.slug.clone(), r.names.clone()))
             .collect();
         self.ranked = plantakes::rank(self.n, &items, &self.a.priority, &planf)?;
-        let keep = &self.a.keep;
+        self.check_keep()
+    }
+
+    /// The project: --project or the one this directory is, resolved to a checkout.
+    fn settle_project(&mut self) -> R<()> {
+        let reg = Registry::from_path(&self.s.map);
+        if self.project.is_empty() {
+            self.project = additem::cwd_project(reg.as_ref(), &addops::sh);
+        }
+        if self.project.is_empty() {
+            return Err(addops::die(
+                "no --project, and this directory is not a repo project-map knows",
+            ));
+        }
+        self.project = addsteps::project_resolve(&self.s.map, reg.as_ref(), &self.project)
+            .ok_or_else(|| {
+                addops::die(format!(
+                    "unknown project: {} (no checkout for it in {})",
+                    self.project,
+                    self.s.map.display()
+                ))
+            })?;
+        Ok(())
+    }
+
+    /// --keep must name the first open phase, and that phase must not be held to a time.
+    fn check_keep(&self) -> R<()> {
+        let (keep, planf) = (&self.a.keep, &self.planf);
         if !keep.is_empty() {
             let first = &self.rows[0];
             if !format!(" {} ", first.phases).contains(&format!(" {keep} ")) {
@@ -465,148 +481,174 @@ impl<'a> Run<'a> {
 
     /// add_plan_queue: each phase item added, in order, to the chain; Err is the exit.
     pub(super) fn queue(&mut self) -> R<()> {
-        let (mut n, mut skipped, mut held) = (0usize, 0usize, 0usize);
         self.pend.clear();
         self.filed.clear();
         self.key.clear();
         self.item_key.clear();
         self.landed_as.clear();
-        let total = self.rows.len();
-        let planf = self.planf.clone();
-        let pepic = planfile::epic(self.n, &planf).unwrap_or_default();
-        let ptext = plans::read(&planf).unwrap_or_default();
-        let heading = plans::heading(&ptext);
+        let mut t = Tally { total: self.rows.len(), ..Tally::default() };
+        let pepic = planfile::epic(self.n, &self.planf).unwrap_or_default();
+        let heading = plans::heading(&plans::read(&self.planf).unwrap_or_default());
         let rows = self.rows.clone();
         for r in &rows {
-            let s = r.slug.as_str();
-            let ph = r.phases.as_str();
-            let mut ptags: Vec<String> = takes::word_list(&self.a.tags);
-            if let Some(k) = plantakes::of(&self.ranked, s) {
-                for t in k.needs.split_whitespace() {
-                    if !ptags.iter().any(|x| x == t) {
-                        ptags.push(t.to_string());
-                    }
-                }
-            }
-            let (pprio, ptags) = plantakes::phase_hold(
-                &plantakes::prio(&self.ranked, s, &self.a.priority),
-                &ptags.join(" "),
-                &r.at,
-            );
-            let tk = plantakes::ids(&self.ranked, s).to_string();
-            let (wait, pend) = Waits {
-                prefix: &self.prefix,
-                after: &self.a.after,
-                key: &self.key,
-                item_key: &self.item_key,
-                holder: &self.holder,
-                landed_as: &self.landed_as,
-                filed: &self.filed,
-            }
-            .of(&r.dep, &tk);
-            self.pend = pend;
-            if let Some(by) = self.holder.get(s).cloned().filter(|b| !b.is_empty()) {
-                self.kept_holder(s, &by, ph);
-                n += 1;
-                continue;
-            }
-            let mut why = String::new();
-            if !self.a.repeat {
-                why = self.finished_ok(s, "", "");
-                if why.is_empty() {
-                    if let Some(by) = self.phases_landed_by(ph) {
-                        why = format!("phase {ph} of {} already landed on item {by}", base(&planf));
-                        self.landed_as.insert(s.to_string(), by);
-                    }
-                }
-            }
-            if !why.is_empty() {
-                eprintln!("agent-queue: skipped {why}; tick its box in {planf}");
-                skipped += 1;
-                continue;
-            }
-            if let Some(id) = self.rowof.get(s).cloned() {
-                eprintln!("agent-queue: kept {s} on its board row {id}, filed by an earlier add of {planf}");
-                self.key.insert(s.to_string(), id.clone());
-                let pend = self.pend.clone();
-                self.gate_kept(s, &id, &pend)?;
-                n += 1;
-                continue;
-            }
-            if self.unpicked.contains_key(s) {
-                n += 1;
-                continue;
-            }
-            let tsuffix = plantakes::suffix(&self.ranked, s, &self.a.priority);
-            if self.a.dry {
-                let at = if r.at.is_empty() {
-                    String::new()
-                } else {
-                    format!("\t{} {pprio}", r.at)
-                };
-                println!(
-                    "would queue {s}\tphases {ph}\tafter {}{tsuffix}{at}\n  {}",
-                    if wait.is_empty() { "-" } else { &wait },
-                    r.text
-                );
-                self.filed.push(s.to_string());
-                n += 1;
-                continue;
-            }
-            let ttl = plans::phase_title(heading.as_deref(), ph, &r.title);
-            let args = self.phase_args(r, &pprio, &ptags, &ttl, &pepic, &wait);
-            let keys = plan::keys_of(&self.list, ph)
-                .map(|k| Value::Arr(k.into_iter().map(Value::Str).collect()).to_json())
-                .unwrap_or_default();
-            let phase = Phase {
-                plan: planf.clone(),
-                phases: ph.to_string(),
-                keys,
-                rows: self.rows_filed(),
-                takes: tk,
-            };
-            Self::set_phase_env(&phase);
-            let _ = addrun::take_held();
-            let rc = add::add_with(&args, self.s, phase, self.aq_by.to_string());
-            Self::clear_phase_env();
-            let said = addrun::take_held().unwrap_or_default();
-            let ok = format!(" {ph} ").contains(&format!(
-                " {} ",
-                if self.a.keep.is_empty() { "x" } else { &self.a.keep }
-            ));
-            if rc == 0 {
-                if !ok {
-                    self.added.push(s.to_string());
-                }
-                self.filed.push(s.to_string());
-                self.row_key(s, s);
-            } else if rc == admit::EX_HELD && held_id(&said, s, "held").is_some() {
-                self.key.insert(s.to_string(), held_id(&said, s, "held").unwrap_or_default());
-                held += 1;
-                self.filed.push(s.to_string());
-            } else if rc == admit::EX_HELD && said.starts_with(&format!("inboxed {s} -> ")) {
-                return Err(addops::die(format!("queued {n} of {total} items from {planf}; {s} waits on a board row and went to the outbox, so the phases after it have no row id to wait on: once inbox-triage files it, add each with a plain add --after that row id")));
-            } else if rc == crate::call::EX_TEMPFAIL && held == 0 {
-                eprintln!(
-                    "agent-queue: the queue stayed locked; queued {n} of {total} items from {planf}"
-                );
-                return Err(rc);
-            } else {
-                let head = format!("queued {n} of {total} items from {planf}");
-                if rc == addcheck::EX_OWNED {
-                    return Err(addops::die(format!("{head}; {s} and the rest are not queued: its story row is one already started (above); reword the phase line or finish that work first")));
-                }
-                if held != 0 {
-                    return Err(addops::die(format!("{head} ({held} of them wait on their board rows); {s} and the rest are not queued: add each with a plain add --after the phase before it (its slug or row id)")));
-                }
-                return Err(addops::die(format!(
-                    "{head}; {s} and the rest are not queued: run the same add again to queue them"
-                )));
-            }
-            n += 1;
+            self.queue_row(r, &mut t, &pepic, heading.as_deref())?;
         }
-        if skipped >= total {
+        if t.skipped >= t.total {
             return Err(addrun::EX_FINISHED);
+        }
+        Ok(())
+    }
+
+    /// The row's priority and tags: the plan's own, the rank's needs, and a time hold.
+    fn phase_tags(&self, r: &Row) -> (String, String) {
+        let s = r.slug.as_str();
+        let mut ptags: Vec<String> = takes::word_list(&self.a.tags);
+        if let Some(k) = plantakes::of(&self.ranked, s) {
+            for t in k.needs.split_whitespace() {
+                if !ptags.iter().any(|x| x == t) {
+                    ptags.push(t.to_string());
+                }
+            }
+        }
+        plantakes::phase_hold(
+            &plantakes::prio(&self.ranked, s, &self.a.priority),
+            &ptags.join(" "),
+            &r.at,
+        )
+    }
+
+    /// Why a phase needs no item: it finished ok, or another item landed it. Empty when it does.
+    fn skip_why(&mut self, s: &str, ph: &str) -> String {
+        if self.a.repeat {
+            return String::new();
+        }
+        let mut why = self.finished_ok(s, "", "");
+        if why.is_empty() {
+            if let Some(by) = self.phases_landed_by(ph) {
+                why = format!("phase {ph} of {} already landed on item {by}", base(&self.planf));
+                self.landed_as.insert(s.to_string(), by);
+            }
+        }
+        why
+    }
+
+    /// One phase of the chain: kept, skipped, shown (--dry-run) or added.
+    fn queue_row(&mut self, r: &Row, t: &mut Tally, pepic: &str, heading: Option<&str>) -> R<()> {
+        let (s, ph) = (r.slug.as_str(), r.phases.as_str());
+        let (pprio, ptags) = self.phase_tags(r);
+        let tk = plantakes::ids(&self.ranked, s).to_string();
+        let (wait, pend) = Waits {
+            prefix: &self.prefix,
+            after: &self.a.after,
+            key: &self.key,
+            item_key: &self.item_key,
+            holder: &self.holder,
+            landed_as: &self.landed_as,
+            filed: &self.filed,
+        }
+        .of(&r.dep, &tk);
+        self.pend = pend;
+        if let Some(by) = self.holder.get(s).cloned().filter(|b| !b.is_empty()) {
+            self.kept_holder(s, &by, ph);
+            t.n += 1;
+            return Ok(());
+        }
+        let why = self.skip_why(s, ph);
+        if !why.is_empty() {
+            eprintln!("agent-queue: skipped {why}; tick its box in {}", self.planf);
+            t.skipped += 1;
+            return Ok(());
+        }
+        if let Some(id) = self.rowof.get(s).cloned() {
+            eprintln!("agent-queue: kept {s} on its board row {id}, filed by an earlier add of {}", self.planf);
+            self.key.insert(s.to_string(), id.clone());
+            let pend = self.pend.clone();
+            self.gate_kept(s, &id, &pend)?;
+            t.n += 1;
+            return Ok(());
+        }
+        if self.unpicked.contains_key(s) {
+            t.n += 1;
+            return Ok(());
+        }
+        if self.a.dry {
+            self.show_phase(r, &pprio, &wait);
+            t.n += 1;
+            return Ok(());
+        }
+        let ttl = plans::phase_title(heading, ph, &r.title);
+        let args = self.phase_args(r, &pprio, &ptags, &ttl, pepic, &wait);
+        self.file_phase(r, &args, tk, t)?;
+        t.n += 1;
+        Ok(())
+    }
+
+    /// The `would queue` lines of a --dry-run.
+    fn show_phase(&mut self, r: &Row, pprio: &str, wait: &str) {
+        let s = r.slug.as_str();
+        let tsuffix = plantakes::suffix(&self.ranked, s, &self.a.priority);
+        let at = if r.at.is_empty() {
+            String::new()
+        } else {
+            format!("\t{} {pprio}", r.at)
+        };
+        println!(
+            "would queue {s}\tphases {}\tafter {}{tsuffix}{at}\n  {}",
+            r.phases,
+            if wait.is_empty() { "-" } else { wait },
+            r.text
+        );
+        self.filed.push(s.to_string());
+    }
+
+    /// Add the phase's item in-process, its plan vouched in the env, and read how it came out.
+    fn file_phase(&mut self, r: &Row, args: &[String], tk: String, t: &mut Tally) -> R<()> {
+        let (s, ph, planf) = (r.slug.as_str(), r.phases.as_str(), self.planf.clone());
+        let keys = plan::keys_of(&self.list, ph)
+            .map(|k| Value::Arr(k.into_iter().map(Value::Str).collect()).to_json())
+            .unwrap_or_default();
+        let phase = Phase {
+            plan: planf.clone(),
+            phases: ph.to_string(),
+            keys,
+            rows: self.rows_filed(),
+            takes: tk,
+        };
+        Self::set_phase_env(&phase);
+        let _ = addrun::take_held();
+        let rc = add::add_with(args, self.s, phase, self.aq_by.to_string());
+        Self::clear_phase_env();
+        let said = addrun::take_held().unwrap_or_default();
+        let ok = format!(" {ph} ").contains(&format!(
+            " {} ",
+            if self.a.keep.is_empty() { "x" } else { &self.a.keep }
+        ));
+        let head = format!("queued {} of {} items from {planf}", t.n, t.total);
+        if rc == 0 {
+            if !ok {
+                self.added.push(s.to_string());
+            }
+            self.filed.push(s.to_string());
+            self.row_key(s, s);
+        } else if rc == admit::EX_HELD && held_id(&said, s, "held").is_some() {
+            self.key.insert(s.to_string(), held_id(&said, s, "held").unwrap_or_default());
+            t.held += 1;
+            self.filed.push(s.to_string());
+        } else if rc == admit::EX_HELD && said.starts_with(&format!("inboxed {s} -> ")) {
+            return Err(addops::die(format!("{head}; {s} waits on a board row and went to the outbox, so the phases after it have no row id to wait on: once inbox-triage files it, add each with a plain add --after that row id")));
+        } else if rc == crate::call::EX_TEMPFAIL && t.held == 0 {
+            eprintln!("agent-queue: the queue stayed locked; {head}");
+            return Err(rc);
+        } else {
+            if rc == addcheck::EX_OWNED {
+                return Err(addops::die(format!("{head}; {s} and the rest are not queued: its story row is one already started (above); reword the phase line or finish that work first")));
+            }
+            if t.held != 0 {
+                return Err(addops::die(format!("{head} ({} of them wait on their board rows); {s} and the rest are not queued: add each with a plain add --after the phase before it (its slug or row id)", t.held)));
+            }
+            return Err(addops::die(format!(
+                "{head}; {s} and the rest are not queued: run the same add again to queue them"
+            )));
         }
         Ok(())
     }

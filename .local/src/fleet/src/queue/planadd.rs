@@ -8,6 +8,7 @@ use super::cli::EX_TEMPFAIL;
 use super::admit;
 use super::gate;
 use super::hold;
+use super::planhold::base;
 use super::planrun::Run;
 use super::planscan::realpath_m;
 use super::store;
@@ -82,13 +83,6 @@ fn own_phase_session(s: &add::Setting, plan: &str) -> bool {
     hold::phase_brief(&body).is_some_and(|p| realpath_m(p) == realpath_m(plan))
 }
 
-fn base(p: &str) -> String {
-    Path::new(p)
-        .file_name()
-        .map(|f| f.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
 /// Whether `plan` was modified after `started` (find -newermt).
 fn newer_than(plan: &str, started: &str) -> bool {
     std::process::Command::new("find")
@@ -153,6 +147,52 @@ fn own_plan_pointer(s: &add::Setting, plan: &str) {
     }
 }
 
+/// --from board:<project>:<id> is dispatch's promote of a plan row: that row goes on the plan's
+/// `rows:` line, which agent-land closes with the last phase, so no phase item names it.
+fn plan_row_of(a: &mut add::Args) -> String {
+    let Some(rest) = a.from.strip_prefix("board:") else {
+        return String::new();
+    };
+    match rest.rsplit_once(':') {
+        Some((proj, id)) if !proj.is_empty() && !id.is_empty() => {
+            let id = id.to_string();
+            a.from = "auto:plan-row".into();
+            id
+        }
+        _ => String::new(),
+    }
+}
+
+/// Run the plan add again while the queue is busy; Err is the exit.
+fn run_retries(
+    (s, caller, a, aq_by): (&add::Setting, &Caller, &add::Args, &str),
+    planf: &str,
+    plan_row: &str,
+    from: &str,
+    picked: &[String],
+) -> Result<(), i32> {
+    let tries: u32 = add::env("AGENT_QUEUE_PLAN_LOCK_TRIES")
+        .and_then(|v| v.parse().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(6);
+    for try_n in 1..=tries {
+        let mut run = Run::new(s, caller, a, aq_by, &story::Real, planf, plan_row, from, picked);
+        match run.run() {
+            Ok(()) => return Ok(()),
+            Err(EX_TEMPFAIL) => {
+                if try_n != tries {
+                    eprintln!("agent-queue: the queue is busy; adding the plan again ({try_n} of {tries} tries)");
+                }
+            }
+            Err(rc) => return Err(rc),
+        }
+    }
+    eprintln!(
+        "agent-queue: the queue stayed locked for {tries} tries; run the same add again, it keeps what is queued and adds the rest"
+    );
+    Err(EX_TEMPFAIL)
+}
+
 /// `agent-queue add --plan`.
 pub(super) fn add_plan(args: &[String], s: &add::Setting) -> i32 {
     if let Err(rc) = add::guard(args, s) {
@@ -188,17 +228,7 @@ pub(super) fn add_plan(args: &[String], s: &add::Setting) -> i32 {
         Ok(p) => p,
         Err(rc) => return rc,
     };
-    // --from board:<project>:<id> is dispatch's promote of a plan row: that row goes on the plan's
-    // `rows:` line, which agent-land closes with the last phase, so no phase item names it.
-    let mut plan_row = String::new();
-    if let Some(rest) = a.from.strip_prefix("board:") {
-        if let Some((proj, id)) = rest.rsplit_once(':') {
-            if !proj.is_empty() && !id.is_empty() {
-                plan_row = id.to_string();
-                a.from = "auto:plan-row".into();
-            }
-        }
-    }
+    let plan_row = plan_row_of(&mut a);
     let from = a.from.clone();
     if !a.dry
         && !plan_row.is_empty()
@@ -208,31 +238,9 @@ pub(super) fn add_plan(args: &[String], s: &add::Setting) -> i32 {
         eprintln!("agent-queue: its row {plan_row} is left where it is: dispatch promotes it");
         return admit::EX_HELD;
     }
-    let tries: u32 = add::env("AGENT_QUEUE_PLAN_LOCK_TRIES")
-        .and_then(|v| v.parse().ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(6);
-    let mut done = false;
-    for try_n in 1..=tries {
-        let mut run = Run::new(s, &caller, &a, &aq_by, &story::Real, &planf, &plan_row, &from, &picked);
-        match run.run() {
-            Ok(()) => {
-                done = true;
-                break;
-            }
-            Err(EX_TEMPFAIL) => {
-                if try_n != tries {
-                    eprintln!("agent-queue: the queue is busy; adding the plan again ({try_n} of {tries} tries)");
-                }
-            }
-            Err(rc) => return rc,
-        }
-    }
-    if !done {
-        eprintln!(
-            "agent-queue: the queue stayed locked for {tries} tries; run the same add again, it keeps what is queued and adds the rest"
-        );
-        return EX_TEMPFAIL;
+    let setup = (s, &caller, &a, aq_by.as_str());
+    if let Err(rc) = run_retries(setup, &planf, &plan_row, &from, &picked) {
+        return rc;
     }
     // A --phase add from a session that works a phase of this plan is that session splitting its own
     // phase, which it still works: its plan stays its own.
