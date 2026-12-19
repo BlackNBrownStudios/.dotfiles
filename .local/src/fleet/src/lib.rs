@@ -8,6 +8,7 @@ pub mod bench;
 pub mod board_keys;
 pub mod call;
 pub mod clock;
+pub mod core_cli;
 pub mod dispatch;
 pub mod ere;
 pub mod forge;
@@ -15,12 +16,17 @@ pub mod hash;
 pub mod json;
 pub mod land;
 pub mod plans;
+pub mod proof;
 pub mod queue;
 pub mod sessions;
 pub mod sha1;
 pub mod sha256;
 pub mod shepherd;
 pub mod streaks;
+
+/// The usage error (sysexits EX_USAGE), every front's: here at the root, which each front reaches,
+/// so naming it pulls no module into a front's build closure (tests/pick.sh crate_bins).
+pub const EX_USAGE: i32 = 64; // mechanism: the sysexits code, an exit contract
 
 /// How long a spawn keeps retrying an exec that fails with ETXTBSY, and its first and longest
 /// pause: the busy window is one fork-to-exec of another thread, short unless that thread is

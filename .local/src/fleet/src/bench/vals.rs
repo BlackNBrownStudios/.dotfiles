@@ -45,6 +45,23 @@ pub(crate) fn s(t: &str) -> Value {
     Value::Str(t.into())
 }
 
+/// `a // "-"` in a text cell: the value unless it is null or false.
+pub(crate) fn or_dash(v: &Value) -> String {
+    if v.truthy() {
+        v.text()
+    } else {
+        "-".into()
+    }
+}
+
+/// jq's `from_entries` key: a string as it is, any other value as its JSON.
+pub(crate) fn entry_key(v: &Value) -> String {
+    match v {
+        Value::Str(k) => k.clone(),
+        v => v.to_json(),
+    }
+}
+
 /// A string field of a row or item, else "" (`.k // ""` on null or absent).
 pub(crate) fn str_or_empty<'a>(v: &'a Value, k: &str) -> &'a str {
     v.at(k).as_str().unwrap_or("")

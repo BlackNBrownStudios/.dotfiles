@@ -750,8 +750,7 @@ fn a_conf_reads_its_caller() {
 }
 
 #[test]
-fn verdict_classes_come_from_agent_proof() {
-    assert_eq!(verdict_classes().len(), 2, "both class lines parse");
+fn word_ok_reads_agent_proofs_classes() {
     assert_eq!(word_ok("FAILED"), Some(false));
     assert_eq!(word_ok("STALLED"), Some(false));
     assert_eq!(word_ok("BLOCKED"), None);

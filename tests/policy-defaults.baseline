@@ -97,8 +97,6 @@
 .local/bin/timebox-flash TIMEBOX_FLASH_SEC
 .local/bin/vdi VDI_AWAKE_SECS
 .local/bin/vdi-web VDI_WEB_SAFE
-.local/lib/agent-proof.sh AGENT_PROOF_WHY_MAX
-.local/lib/agent-proof.sh PROOF_HELD_KEEP
 .local/lib/cpu-temp.sh FLEET_CRIT_TCTL
 .local/lib/cpu-temp.sh FLEET_HOT_TCTL
 .local/lib/fleet-hosts.sh FLEET_FETCH_SECS

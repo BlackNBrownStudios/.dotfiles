@@ -15,7 +15,7 @@
 .local/src/agent-web   .local/bin/agent-web-shot
 .local/src/hub-core    .config/fleet-sessions/state.conf
 .local/src/hub-core    .config/fleet-dispatch/kinds.json
-.local/src/hub-core    .local/lib/agent-proof.sh
+.local/src/agent-core  .local/lib/agent-proof.sh
 .local/src/agent-core  .config/priority/priorities.json
 .local/src/hub-core    .config/comms-lint/
 .local/src/hub-core    .config/areas/groups

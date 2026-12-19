@@ -38,6 +38,7 @@ pub mod stages;
 pub mod store;
 pub mod tmux;
 pub mod transcript;
+pub mod verdicts;
 pub mod vocab;
 
 /// Epoch seconds now, 0 on a clock before 1970: the one clock read of the crate.

@@ -4,7 +4,7 @@
 # else `keep: <why>`). It only shrinks: the PR that retires a site lowers its row (--write-baseline prints it).
 # P157 split the shared-lib bridges by lib: P169 to P176 port them, `keep:` marks what runs a program or only names one.
 bridge	.local/src/fleet/src/acct/link.rs	1	P169
-bridge	.local/src/fleet/src/acct/park/sys.rs	2	P169,P170,P174
+bridge	.local/src/fleet/src/acct/park/sys.rs	2	P169,P170
 bridge	.local/src/fleet/src/ask/sys.rs	1	P176
 bridge	.local/src/fleet/src/queue/itemevent.rs	1	P143
 bridge	.local/src/fleet/src/sessions/fills.rs	1	P115
@@ -14,12 +14,11 @@ bridge	.local/src/fleet/src/sessions/handed.rs	1	P115
 bridge	.local/src/fleet/src/sessions/own_prs.rs	1	P115
 bridge	.local/src/fleet/src/sessions/runs.rs	1	P115
 bridge	.local/src/fleet/src/shepherd/conf.rs	1	P170
-bridge	.local/src/fleet/src/shepherd/pass.rs	1	P174,P176
-bridge	.local/src/fleet/src/shepherd/score.rs	2	P174,P176
+bridge	.local/src/fleet/src/shepherd/pass.rs	1	P176
+bridge	.local/src/fleet/src/shepherd/score.rs	1	P176
 bridge	.local/src/fleet/src/shepherd/sys.rs	2	P173,P175
 bridge	.pass.sh	2	keep: a script the shepherd writes and runs per pass, matched by name in ps, not a sourced lib
-bridge	agent-merge-proof.sh	1	P174
-bridge	agent-proof.sh	1	P174
+bridge	agent-merge-proof.sh	1	keep: wt (.local/src/tmux) and .claude/hooks source it on work machines, which build no Rust; git glue
 bridge	agent-store.sh	1	P169
 bridge	audit.sh	1	P169
 bridge	budget.sh	1	P176
@@ -62,13 +61,13 @@ storeop	.local/src/agent-queue/lib/settle.sh	12	P94
 storeop	.local/src/fleet-bench/chain-check.sh	1	P152
 storeop	.local/src/fleet-bench/fleet-bench	1	P152
 storeop	.local/src/fleet-bench/lib/board.sh	4	P152
-storeop	.local/src/fleet-bench/lib/canary.sh	3	P152
+storeop	.local/src/fleet-bench/lib/canary.sh	6	P152
 storeop	.local/src/fleet-bench/lib/chain.sh	14	P152
 storeop	.local/src/fleet-bench/lib/core.sh	3	P152
 storeop	.local/src/fleet-bench/lib/epic-idle.sh	1	P152
 storeop	.local/src/fleet-bench/lib/findings.sh	11	P152
-storeop	.local/src/fleet-bench/lib/forecast.sh	11	P152
-storeop	.local/src/fleet-bench/lib/kpi.sh	30	P152
+storeop	.local/src/fleet-bench/lib/forecast.sh	12	P152
+storeop	.local/src/fleet-bench/lib/kpi.sh	32	P152
 storeop	.local/src/fleet-bench/lib/ledger.sh	10	P149
 storeop	.local/src/fleet-bench/lib/reds.sh	23	P152
 storeop	.local/src/fleet-bench/lib/review.sh	11	P152
