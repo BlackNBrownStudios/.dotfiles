@@ -1,0 +1,239 @@
+//! add --plan's takes rank and the pure helpers of its queue loop: what a phase that takes a board row
+//! inherits from it, the why and hold of one phase, and what a phase waits on.
+
+use super::addops::die;
+use super::story::{self, Notes};
+use crate::json::{self, Value};
+use crate::plans;
+use agent_core::priority;
+use std::collections::{HashMap, HashSet};
+
+/// One phase item that takes board rows: the ids, the priority it carries and the tags it inherits.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Rank {
+    pub slug: String,
+    pub ids: String,
+    pub prio: String,
+    pub needs: String,
+}
+
+/// plan_takes_rank: for each phase item (slug, names) that `takes <row-id>`, the higher of the plan's
+/// priority and each taken row's, and the `needs:<x>` of each `#needs/<x>` on a taken row. The board is
+/// read once, before anything is written; a read that fails dies, and a taken row that is not open is
+/// said and gives no priority and no tag. Err is the exit, its why said.
+pub(super) fn rank(
+    n: &dyn Notes,
+    items: &[(String, String)],
+    plan_prio: &str,
+    plan: &str,
+) -> Result<Vec<Rank>, i32> {
+    let taking: Vec<(&str, Vec<String>)> = items
+        .iter()
+        .filter_map(|(slug, names)| {
+            let ids = plans::phase_takes(names);
+            (!slug.is_empty() && !ids.is_empty()).then_some((slug.as_str(), ids))
+        })
+        .collect();
+    if taking.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (rc, out) = story::call(n, "", &["board", "--json"]);
+    if rc != 0 || out.trim().is_empty() {
+        return Err(die(format!("--plan {plan}: a phase takes a board row and notes board --json failed, so its priority is unknown (nothing was added)")));
+    }
+    let board = json::parse(&out).ok_or_else(|| {
+        die(format!(
+            "--plan {plan}: notes board --json was not JSON (nothing was added)"
+        ))
+    })?;
+    let rows = board.at("rows").items();
+    let mut ranked = Vec::new();
+    for (slug, ids) in taking {
+        let (mut p0, mut needs) = (plan_prio.to_string(), String::new());
+        for rid in &ids {
+            let row = rows.iter().find(|r| {
+                r.at("id").as_str() == Some(rid.as_str())
+                    && matches!(r.at("state").as_str(), Some("open" | "doing"))
+            });
+            let Some(row) = row else {
+                eprintln!("agent-queue: {slug} takes {rid}, which is not an open row on any board: no priority or tag to inherit from it");
+                continue;
+            };
+            let tags = match row.at("tags_cased") {
+                Value::Null => row.at("tags"),
+                t => t,
+            };
+            for t in tags.items().iter().filter_map(Value::as_str) {
+                if let Some(x) = t.strip_prefix("needs/") {
+                    needs.push_str(&format!(" needs:{x}"));
+                }
+            }
+            let rp = row.at("priority").as_str().unwrap_or("");
+            let rk = |w: &str| priority::rank(w).unwrap_or(9);
+            if !rp.is_empty() && rk(rp) < rk(&p0) {
+                p0 = rp.to_string();
+            }
+        }
+        ranked.push(Rank {
+            slug: slug.to_string(),
+            ids: ids.join(" "),
+            prio: p0,
+            needs: needs.trim_start().to_string(),
+        });
+    }
+    Ok(ranked)
+}
+
+/// The ranked line of `slug`, if it has one.
+pub(super) fn of<'a>(ranked: &'a [Rank], slug: &str) -> Option<&'a Rank> {
+    ranked.iter().find(|r| r.slug == slug)
+}
+
+/// takes_field col 2: the row ids the phase takes, empty with none.
+pub(super) fn ids<'a>(ranked: &'a [Rank], slug: &str) -> &'a str {
+    of(ranked, slug).map_or("", |r| r.ids.as_str())
+}
+
+/// takes_field col 3: the phase's priority, `default` with no takes.
+pub(super) fn prio(ranked: &[Rank], slug: &str, default: &str) -> String {
+    of(ranked, slug)
+        .filter(|r| !r.prio.is_empty())
+        .map_or_else(|| default.to_string(), |r| r.prio.clone())
+}
+
+/// takes_suffix: the --dry-run tail of a phase that takes rows.
+pub(super) fn suffix(ranked: &[Rank], slug: &str, default: &str) -> String {
+    let t = ids(ranked, slug);
+    if t.is_empty() {
+        String::new()
+    } else {
+        format!("\ttakes {t}\tpriority {}", prio(ranked, slug, default))
+    }
+}
+
+/// takes_raised: a taken row put some phase at a priority other than the plan's.
+pub(super) fn raised(ranked: &[Rank], plan_prio: &str) -> bool {
+    ranked.iter().any(|r| r.prio != plan_prio)
+}
+
+/// phase_why: the plan's own why on a phase at the plan's priority, else `epic-turn` on a normal one.
+pub(super) fn phase_why(pprio: &str, plan_prio: &str, plan_why: &str) -> String {
+    if !plan_why.is_empty() && pprio == plan_prio {
+        plan_why.to_string()
+    } else if pprio == "normal" {
+        "epic-turn".to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// phase_hold: a phase marked `(at <date> <HH:MM>)` waits on that time, so it is never urgent.
+pub(super) fn phase_hold(prio: &str, tags: &str, at: &str) -> (String, String) {
+    if at.is_empty() {
+        return (prio.to_string(), tags.to_string());
+    }
+    let t = if tags.is_empty() {
+        at.to_string()
+    } else {
+        format!("{tags} {at}")
+    };
+    let p = if prio == "urgent" { "high" } else { prio };
+    (p.to_string(), t)
+}
+
+/// plan_dep_wait: what a phase item waits on, and the earlier items still unfiled (`pend`) that
+/// wait cannot name yet. `base` waits on --after alone.
+pub(super) struct Waits<'a> {
+    pub prefix: &'a str,
+    pub after: &'a str,
+    pub key: &'a HashMap<String, String>,
+    pub item_key: &'a HashSet<String>,
+    pub holder: &'a HashMap<String, String>,
+    pub landed_as: &'a HashMap<String, String>,
+    pub filed: &'a [String],
+}
+
+impl Waits<'_> {
+    pub(super) fn of(&self, dep: &str, takes: &str) -> (String, Vec<String>) {
+        if dep == "base" {
+            return (self.after.to_string(), Vec::new());
+        }
+        let (mut wait, mut pend) = (Vec::new(), Vec::new());
+        for d in dep.split(',').filter(|d| !d.is_empty()) {
+            let s = format!("{}-p{d}", self.prefix);
+            let mut k = self.key.get(&s).cloned().unwrap_or_default();
+            if !takes.is_empty() && self.item_key.contains(&s) {
+                k.clear();
+            }
+            let by = [k, self.holder.get(&s).cloned().unwrap_or_default(), self.landed_as.get(&s).cloned().unwrap_or_default()]
+                .into_iter()
+                .find(|v| !v.is_empty())
+                .unwrap_or_else(|| s.clone());
+            wait.push(by);
+            if self.filed.contains(&s) {
+                pend.push(s);
+            }
+        }
+        (wait.join(","), pend)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::storytest::Fake;
+
+    fn items() -> Vec<(String, String)> {
+        vec![
+            ("p-p1".into(), "build it".into()),
+            ("p-p2".into(), "wire it, takes ar-5".into()),
+        ]
+    }
+
+    #[test]
+    fn a_taken_rows_priority_and_needs_raise_the_phase() {
+        let board = r#"{"rows":[{"id":"ar-5","state":"open","priority":"urgent","tags":["needs/cluster"]}]}"#;
+        let n = Fake::new(&[("board --json", 0, board)]);
+        let r = rank(&n, &items(), "normal", "/p.md").unwrap();
+        assert_eq!(
+            r,
+            vec![Rank { slug: "p-p2".into(), ids: "ar-5".into(), prio: "urgent".into(), needs: "needs:cluster".into() }]
+        );
+        assert!(raised(&r, "normal"));
+        assert_eq!(prio(&r, "p-p2", "normal"), "urgent");
+        assert_eq!(prio(&r, "p-p1", "normal"), "normal");
+        assert_eq!(suffix(&r, "p-p2", "normal"), "\ttakes ar-5\tpriority urgent");
+        assert_eq!(suffix(&r, "p-p1", "normal"), "");
+    }
+
+    #[test]
+    fn a_closed_taken_row_gives_nothing_and_a_failed_board_read_refuses() {
+        let n = Fake::new(&[("board --json", 0, r#"{"rows":[]}"#)]);
+        let r = rank(&n, &items(), "high", "/p.md").unwrap();
+        assert_eq!((r[0].prio.as_str(), r[0].needs.as_str()), ("high", ""));
+        let bad = Fake::new(&[("board --json", 1, "")]);
+        assert_eq!(rank(&bad, &items(), "high", "/p.md"), Err(1));
+        assert_eq!(rank(&bad, &items()[..1], "high", "/p.md"), Ok(vec![]));
+    }
+
+    #[test]
+    fn why_and_hold_follow_the_priority() {
+        assert_eq!(phase_why("high", "high", "because"), "because");
+        assert_eq!(phase_why("normal", "high", "because"), "epic-turn");
+        assert_eq!(phase_why("high", "normal", ""), "");
+        assert_eq!(phase_hold("urgent", "a", "at:2026-12-20T09:00"), ("high".into(), "a at:2026-12-20T09:00".into()));
+        assert_eq!(phase_hold("urgent", "a", ""), ("urgent".into(), "a".into()));
+    }
+
+    #[test]
+    fn a_dep_waits_on_its_row_key_unless_the_phase_takes_one() {
+        let key = HashMap::from([("p-p1".to_string(), "ar-9".to_string())]);
+        let item_key: HashSet<String> = HashSet::from(["p-p1".to_string()]);
+        let none = HashMap::new();
+        let filed = vec!["p-p1".to_string()];
+        let w = Waits { prefix: "p", after: "x", key: &key, item_key: &item_key, holder: &none, landed_as: &none, filed: &filed };
+        assert_eq!(w.of("base", ""), ("x".into(), vec![]));
+        assert_eq!(w.of("1", ""), ("ar-9".into(), vec!["p-p1".into()]));
+        assert_eq!(w.of("1,2", "ar-5"), ("p-p1,p-p2".into(), vec!["p-p1".into()]));
+    }
+}

@@ -14,7 +14,7 @@
 #       --why names the reason of the story row (`notes ptask add --why`, a slug of priority-reasons.tsv): the row gets #why/<slug>, which the
 #       intake gate reads. Each reason names one priority: an add that names none files at it, and a --priority of another is
 #       refused before anything is written (add-why, fleet src/queue/additem.rs why_priority; ar-9974). A runner's row with none is kept as an improvement, never a row (agentctl-docs-cleanup files its knowledge pass with --why sot).
-#       A --plan add files each phase's row with its --why while the phase keeps the plan's priority, else with epic-turn at normal, else with none (phase_why, lib/plan.sh): a phase at high or low needs the plan's own --why to be ranked by it.
+#       A --plan add files each phase's row with its --why while the phase keeps the plan's priority, else with epic-turn at normal, else with none (phase_why, fleet src/queue/planrun.rs): a phase at high or low needs the plan's own --why to be ranked by it.
 #       --tags interrupt puts #interrupt on its story row (or an open twin), so a locked sprint takes it (notes' interrupt
 #       lane, window.rs): for a bounded machine filer whose row must start under any sprint (research-pick, one a night).
 #       --priority defaults to high only for an add by hand: one from a session (caller_in_session) names it, except --running, --want, --dry-run and --check. A --running add
@@ -340,13 +340,6 @@ if [[ "${AGENT_QUEUE_NOW-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$ ]]
 fi
 AQ_ADMISSION_LOG="$AQ_DIR/admission.jsonl"
 
-# plan_phase_task <text> -- the task is a phase of an approved plan: the line add_plan writes into each
-# phase's brief ("Phase N of the plan <path>", "Phases N and M ..."), naming a plan file that exists,
-# which a phase it filed on its board row behind #after/ still carries when fleet-dispatch pull-after
-# pulls that row. add_plan writes the path through realpath, so it is absolute; the test files its brief
-# through add_plan itself.
-PHASE_BRIEF_RE='(^|[[:space:]])Phases? [0-9]+( and [0-9]+)* of the plan (/[^:]+\.md):'
-
 # A board row waits on its gate tags before it has an item (fleet-dispatch promotes it once `gate` says
 # all clear), and a returned item's holds go back onto its row as gate tags (return_gates). A hashtag
 # has no colon (notes md.rs tag_span), so each board form is a queue hold with / for its punctuation:
@@ -437,14 +430,6 @@ STARTED_JQ='def started_counts($cfg): (now - ($cfg.starve_days // 3) * 86400) as
 # (the playground's games, dotfiles' agent-runtime and notes-cockpit): project_credit (addsteps.rs) at add,
 # attribute (fleet src/queue/setverbs.rs) at land. Both only move an item between projects that share one checkout.
 
-# plan_add_waiting: add_plan, rerun while the queue stays locked. Each take_lock already waits
-# LOCK_WAIT, so a rerun is the wait, not a delay: PLAN_LOCK_TRIES of them bound it. A rerun keeps the
-# items an earlier try queued (add_plan "kept"), so the chain ends whole, or short with the same add
-# resuming it (ar-2922: one busy queue left P1 only and every later phase was added by hand). A caller that
-# itself runs under a timeout sets AGENT_QUEUE_PLAN_LOCK_TRIES lower, so the add gives up before it is killed
-# (plan-approved.sh, whose hook timeout equals 6 tries of two LOCK_WAITs, ar-9990).
-PLAN_LOCK_TRIES="${AGENT_QUEUE_PLAN_LOCK_TRIES:-6}" # mechanism: a retry bound a caller sets from its own timeout, not an operator knob
-
 # The fields only the dispatcher and the session record. Identity fields (slug, queued) are not
 # settable: they are what the item is. `from` is, so a project rename can move a board origin, and
 # `title` is, so an item whose plan changed stops showing its old title (one line, as add --title
@@ -510,8 +495,7 @@ esac
 command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
   # A work machine queues nothing, and a client's project is refused off its machine (src/queue/additem.rs add_guard).
-  # add is the native verb (fleet src/queue/add.rs), which execs this entry only for add --plan.
-  add) shift; aq_store add-guard --map "$AQ_MAP" -- "$@" || exit 1; cmd_add_plan "$@" ;;
+  # add is the native verb (fleet src/queue/add.rs, add --plan: planadd.rs), never run through this entry.
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
   list | next | show | claim | cancel | drop | return | reclose | link | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
   drop-evidence) shift; cmd_drop_evidence "$@" ;;
@@ -521,7 +505,6 @@ case "${1:-}" in
   outbox-filed) shift; cmd_outbox_filed "$@" ;;
   settle-after) shift; cmd_settle_after "$@" ;;
   phases-resolve) shift; cmd_phases_resolve "$@" ;;
-  plan-drift) shift; cmd_plan_drift "$@" ;;
   backfill-briefs) shift; aq_store backfill-briefs --entry "$0" --map "$AQ_MAP" --in-session "$(caller_in_session && echo 1)" -- "$@" ;;
   backfill-outcome) shift; outcome_store outcome-backfill -- "$@" ;;
   -h | --help | '') sed -n '2,/^# >>> tool libs/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;

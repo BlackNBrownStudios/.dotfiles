@@ -482,6 +482,38 @@ pub fn task_plan_phase(line: &str) -> Option<(String, String)> {
     })
 }
 
+/// The shortest start of `s` that ends in `.md` with `[.,;:) ]` or the end after it, so a directory with a
+/// space in it still reads (bash `_md_path`).
+fn md_path_shortest(s: &str) -> Option<&str> {
+    s.match_indices(".md")
+        .map(|(i, _)| i + 3)
+        .find(|&e| e > 3 && ends_ref(&s[e..]))
+        .map(|e| &s[..e])
+}
+
+/// task_plan_phases: each `(<plan file>, <phases>)` a task or row brief says it runs: its first line's
+/// `task_plan_phase`, else each line opening "Phases 6 and 7 of the plan <plan>" ("6 7"). A path is as
+/// written (a leading `~` unexpanded).
+pub(crate) fn task_plan_phases(task: &str) -> Vec<(String, String)> {
+    let first = task.split('\n').next().unwrap_or("");
+    if let Some((p, n)) = task_plan_phase(first) {
+        return vec![(p, n)];
+    }
+    task.split('\n')
+        .filter_map(|line| {
+            let r = line
+                .strip_prefix("Phases ")
+                .or_else(|| line.strip_prefix("Phase "))?;
+            let (nums, path) = r.split_once(" of the plan ")?;
+            let ok = nums
+                .split(" and ")
+                .all(|x| !x.is_empty() && x.bytes().all(|c| c.is_ascii_digit()));
+            let p = md_path_shortest(path).filter(|_| ok)?;
+            Some((p.to_string(), nums.replace(" and ", " ")))
+        })
+        .collect()
+}
+
 /// row_last_done: the newest done item naming the row `<board>:<key>`, by a whole line `row:
 /// <row>` or `from: board:<row>` anywhere in the file, any case (as `grep -lixF` matched it).
 pub fn row_last_done(dir: &Path, row: &str) -> Option<PathBuf> {

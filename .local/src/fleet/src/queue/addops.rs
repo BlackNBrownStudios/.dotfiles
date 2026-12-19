@@ -1,5 +1,5 @@
 //! The store ops of an add's queue checks (addcheck.rs) and of its self-contained steps (additem.rs:
-//! the guards, the cwd project, the priority, the item write): what the entry and lib/plan.sh call.
+//! the guards, the cwd project, the priority, the item write): what the entry and add --plan call.
 //! Each takes its values as flags (a title may start with `-`).
 //!
 //! Exit: 0 done (an answer on stdout, a warning on stderr); 1 the op's own no, or a refusal as die
