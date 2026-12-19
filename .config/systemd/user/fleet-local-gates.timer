@@ -1,5 +1,9 @@
 [Unit]
 Description=Publish local Unity gates every minute
+# Only an agent-store peer runs it (store-sync join writes this file; dotfiles-autopull starts a unit
+# skipped here once it exists). A CI-only host never joined, and there each run failed or wrote a stray
+# ~/.agent (ar-10533).
+ConditionPathExists=%h/.agent/.sync/peer
 
 # A process starting has no event to await, so this samples. One minute matches the
 # Prometheus scrape and the hub board refresh; sooner would show nothing new.

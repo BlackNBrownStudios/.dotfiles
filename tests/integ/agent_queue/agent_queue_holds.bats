@@ -1268,7 +1268,7 @@ nrun() {
   "$AQ" move base running >/dev/null
   "$AQ" set base pr=Org/game#7 >/dev/null
   "$AQ" add --project level --slug other --from board:level:lv-2 "b" >/dev/null
-  # The human in their own interactive session: the caller whose add starts at once (caller_at_hand).
+  # The human in their own interactive session: the caller whose add starts at once (the hand caller).
   export AGENT_CALLER_FAKE='{"kind":"human","claude":true}'
   printf '# P\n' > "$SANDBOX/p.md"
   : > "$NOTES_FIXTURE/calls.log"

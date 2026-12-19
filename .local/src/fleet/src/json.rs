@@ -320,6 +320,20 @@ pub fn tsv_escape(s: &str) -> String {
         .replace('\r', "\\r")
 }
 
+/// A count as a JSON number.
+pub fn count(n: usize) -> Value {
+    Value::Num(n as f64)
+}
+
+/// `v // "-"` as text: the value unless it is null or false.
+pub fn or_dash(v: &Value) -> String {
+    if v.truthy() {
+        v.text()
+    } else {
+        "-".into()
+    }
+}
+
 /// jq's largest double, which it prints for infinity.
 const BIGGEST: &str = "1.7976931348623157e+308";
 

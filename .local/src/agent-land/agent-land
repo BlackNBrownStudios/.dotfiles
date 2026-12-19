@@ -125,7 +125,7 @@ die() {
 land_failed() {
   [ "${dry:-0}" = 1 ] && return 0
   case "$1" in repo | match | head | review | outage) return 0 ;; esac
-  chain_event land land-failed "${project:-}" "${pr_ref:-#${pr:-}}" --item "${item:-}" --pr "${pr_ref:-}" --why "${merged:+merged, but }$1: $2"
+  chain_event land land-failed "${project:-}" "${pr_ref:-#${pr:-}}" --item "${item:-}" ${it:+--id "$(chain_row_key "$it")"} --pr "${pr_ref:-}" --why "${merged:+merged, but }$1: $2"
 }
 
 fail() {
@@ -860,7 +860,7 @@ if [[ "$pr_ref" == */*#* ]]; then
 fi
 mirror_sync
 chain_event land merged "$(jq -r .project <<<"$it")" "$(jq -r '.title // ((.task // "") | split("\n")[0])' <<<"$it")" \
-  --item "$item" --id "$(jq -r '(.row // "") | sub("^[^:]*:"; "")' <<<"$it")" --pr "$pr_ref" --sha "$merged"
+  --item "$item" --id "$(chain_row_key "$it")" --pr "$pr_ref" --sha "$merged"
 deploy_steps
 after_merge_steps
 [ -z "$outage_line" ] || outage_record

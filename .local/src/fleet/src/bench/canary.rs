@@ -6,8 +6,8 @@
 use super::forecast::max_of;
 use super::kpi::{graded, ratio, Canary};
 use super::reds::key;
-use super::vals::{add, cnt, entry_key, items, or_dash, s};
-use crate::json::{self, Value};
+use super::vals::{add, cnt, entry_key, items, s};
+use crate::json::{self, or_dash, Value};
 use std::collections::HashMap;
 
 /// `(.by_session // [])[] | {sid, usd}` of one cost document (a token snapshot's fleet_cost, or
