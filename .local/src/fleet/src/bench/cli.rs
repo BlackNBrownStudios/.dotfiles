@@ -3,8 +3,7 @@
 //! op cannot read exits 1 with nothing printed, as the jq it replaced failed.
 //!
 //! - `outcomes-newest --dir DIR [--rows FILE]`: the newest outcome line of each session in
-//!   `DIR/*/*.jsonl`, one a line, sorted by session id; with `--rows`, only the sessions the JSON
-//!   values in FILE name.
+//!   `DIR/*/*.jsonl`, one a line, sorted by session id; with `--rows`, only the sessions FILE names.
 //! - `board-json --cache DIR --oldest N --now EPOCH`: board's report over board_reads' files in DIR.
 //! - `board-table --oldest N` and `board-vs --before FILE`: that report, read on stdin, as text.
 //! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both owners as epic trees.
@@ -48,8 +47,7 @@
 //! - The scorecard's sections and the verbs that print one (`scorecard::OPS`): each op's flags are
 //!   in `scorecard::show_op`, its inputs the files scorecard.sh gathers.
 //!
-//! The kpi ops read the rows kpi_json slurped: `--outcomes`, `--ci`, `--canary` and `--tokens`, each a
-//! file of JSON values.
+//! The kpi ops read kpi_json's rows, files of JSON values: `--outcomes`, `--ci`, `--canary`, `--tokens`.
 //!
 //! - `kpi-json <rows> --at EPOCH --counts FILE --limits FILE --live FILE --live-keys LIST
 //!   --owner-keys LIST --counted-keys LIST`: kpi_json's object, as `jq` prints it, from the ledger
@@ -72,7 +70,7 @@
 //!   lines, starts the SessionStart log, calls calls.jsonl, pool the 7d then the 28d
 //!   VictoriaMetrics answer (nothing with no pool knob).
 //! - `startup --now EPOCH --limits FILE --starts FILE [--json|--check]`: startup's line, or its
-//!   JSON; `--check` exits 1 past the threshold, 2 stale or blind. `finished`: cli/finished_cmd.rs.
+//!   JSON; `--check` exits 1 past the threshold, 2 stale or blind. `finished`, `worktrees`: cli/*_cmd.rs.
 //! - The models report's ops (`models-json`, `models-table`, `trainee-pool`, `trainee-pairs`,
 //!   `parity-kpi`): their flags and inputs are in `cli/models_cmd.rs`.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
@@ -128,6 +126,7 @@ mod leadops;
 mod models_cmd;
 mod report;
 mod sources_cmd;
+mod worktrees_cmd;
 
 pub use crate::call::EX_USAGE;
 
@@ -353,6 +352,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
         "finished" => return finished_cmd::op(c),
+        "worktrees" => return worktrees_cmd::op(c),
         "churn" | "inflow" => return events_cmd::op(c),
         "source-attr" | "sources-brief" | "sources-table" | "sizes" => return sources_cmd::op(c),
         _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
