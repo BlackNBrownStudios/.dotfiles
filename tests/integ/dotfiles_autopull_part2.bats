@@ -19,7 +19,7 @@ load 'dotfiles_autopull'
   local c="$XDG_CACHE_HOME/dotfiles-autopull" v1
   v1=$(head_of "$PUB")
   # A full count left from another head is a streak a move ended: it does not stop this hold.
-  mkdir -p "$c" && printf '5 1 0123456789abcdef\n' >"$c/held"
+  mkdir -p "$c" && printf '3 1 0123456789abcdef\n' >"$c/held"
   run "$PULL" --now "$PUB"
   assert_line '~: build budget of 900s ran out mid-build, agent-queue not rebuilt'
   assert_line --regexp '^~/\.dotfiles: the build of [0-9a-f]{8} ran out of its budget, so main stays at [0-9a-f]{8} and the next pass resumes it$'
@@ -34,9 +34,31 @@ load 'dotfiles_autopull'
   assert_output --partial 'built from f=v2 '
   # Held HOLD_PASSES passes in a row already, a cut pass moves without the build, and says so.
   merge pub v3
-  printf '5 1 %s\n' "$(head_of "$PUB")" >"$c/held"
+  printf '3 1 %s\n' "$(head_of "$PUB")" >"$c/held"
   DOTFILES_AUTOPULL_BUILD_SECS=0 run "$PULL" --now "$PUB"
   assert_line '~: build budget of 0s spent, agent-queue not rebuilt'
-  assert_line '~/.dotfiles: the build ran out of its budget 5 passes in a row, so main moves without it'
+  assert_line '~/.dotfiles: the build ran out of its budget 3 passes in a row, so main moves without it'
   assert_equal "$(cat "$PUB/f")" v3
+}
+
+@test "a host that cannot detach the backstop request (no setsid, the Mac) moves past a cut pre-merge build, so no pass runs inside another (ar-10550)" {
+  rust_tool fleet agent-queue 500 front
+  merge pub v2
+  local d="$SANDBOX/no-setsid" dir
+  local -a dirs
+  # Every command on PATH but setsid, the earlier directory's first.
+  mkdir -p "$d"
+  IFS=: read -ra dirs <<<"$PATH"
+  for dir in "${dirs[@]}"; do ln -s "$dir"/* "$d"/ 2>/dev/null || :; done
+  rm -f "$d/setsid"
+  PATH=$d DOTFILES_AUTOPULL_BUILD_SECS=0 DOTFILES_AUTOPULL_LOCK_SECS=5 run "$PULL" --now "$PUB"
+  assert_line '~: build budget of 0s spent, agent-queue not rebuilt'
+  assert_line '~/.dotfiles: the build ran out of its budget and this host cannot detach the next pass, so main moves without it'
+  assert_equal "$(cat "$PUB/f")" v2
+  assert [ ! -e "$XDG_CACHE_HOME/dotfiles-autopull/held" ]
+}
+
+@test "the BEHIND grace covers the lock wait, the pass, one it gave way to and each held pass (ar-10550)" {
+  run "$PULL" --flight-secs
+  assert_output 6000
 }

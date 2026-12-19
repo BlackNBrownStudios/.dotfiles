@@ -115,8 +115,10 @@ LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # a --now pass waits this long 
 # pass's staged builds (the deadline pass_start fixes). ctl-hel1, 2026-12-18: agent-web and hub-core, built
 # under the lock then, spent the budget each pass, and merges reached the checkout 1150 to 1889s after they
 # were fetched, past LOCK_SECS (ar-10035); they build after the lock now (ar-10369). That pass may give way
-# to one more pass (give_way), whose staged builds take one more budget before the move.
-[ "${1:-}" = --flight-secs ] && { echo "$((LOCK_SECS + 2 * BUILD_SECS))"; exit 0; }
+# to one more pass (give_way), whose staged builds take one more budget, and a cut build holds the checkout
+# for up to HOLD_PASSES more passes (hold_checkout), each with a budget of its own, before the move.
+HOLD_PASSES=3 # measured: ctl-hel1 cut at most 2 pre-merge builds in a row (14 cuts, autopull.log 2026-12-16..19), plus one
+[ "${1:-}" = --flight-secs ] && { echo "$((LOCK_SECS + (HOLD_PASSES + 2) * BUILD_SECS))"; exit 0; }
 
 command -v git >/dev/null 2>&1 || exit 0
 
@@ -795,11 +797,14 @@ gave_way() { [ "$(cat "$GAVE_WAY" 2>/dev/null)" = "$$" ]; }
 # until a later pass built them: ctl-hel1 moved past 14 cut pre-merge builds 2026-12-16..19 (8 with the
 # budget spent before the fleet build began, 6 out of time mid-build), and fleet-homes-ready named the
 # refusals (ar-10550). A compile failure still moves, so a breakage on one host cannot pin its
-# checkout. $HELD holds how many passes in a row held the checkout at one head, the pid of the last and
+# checkout, and so does a host that cannot detach the request (can_detach), whose backstop would run the
+# next pass inside this one. $HELD holds how many passes in a row held the checkout at one head, the pid of the last and
 # that head; past HOLD_PASSES a pass moves without the build, and fleet-node ready names each binary it
 # left behind.
 HELD="$CACHE_DIR/held"
-HOLD_PASSES=5 # measured: ctl-hel1 cut at most 2 pre-merge builds in a row (14 cuts, autopull.log 2026-12-16..19)
+
+# can_detach -> succeeds when a --bg request can run detached (setsid; macOS has none, so it runs inline).
+can_detach() { command -v setsid >/dev/null 2>&1; }
 
 # hold_checkout <head> -> succeeds, recording it, when fewer than HOLD_PASSES passes in a row held the
 # checkout at <head>; a count for another head is a streak a move already ended.
@@ -909,14 +914,18 @@ in_the_way() {
 }
 
 # stays <name> <branch> <head> <up> <cut> -> after pull's pre-merge build, succeeds, saying why, when the checkout
-# stays on its old head: a newer pass is waiting (gave_way), or the budget cut the build (<cut>) and the
-# hold has room (hold_checkout). Past it, it says the checkout moves without the build.
+# stays on its old head: a newer pass is waiting (gave_way), or the budget cut the build (<cut>), the
+# request can detach (can_detach) and the hold has room (hold_checkout). Past it, it says the checkout moves without the build.
 stays() {
   if gave_way; then
     announce "$1: a newer pass is waiting, so $2 stays at ${3:0:8} and that pass moves it past ${4:0:8}"
     return 0
   fi
   [ -n "$5" ] || return 1
+  if ! can_detach; then
+    announce "$1: the build ran out of its budget and this host cannot detach the next pass, so $2 moves without it"
+    return 1
+  fi
   if hold_checkout "$3"; then
     announce "$1: the build of ${4:0:8} ran out of its budget, so $2 stays at ${3:0:8} and the next pass resumes it"
     return 0
@@ -1026,7 +1035,7 @@ if [ "${1:-}" = --now ]; then
     # store-sync's does: that unit's stop killed the lock holder and its waiter mid-pull with no log
     # line (razer-laptop 2026-12-18 00:02, ar-10347). The cgroup decides, not INVOCATION_ID, which a
     # unit's tmux sessions still carry. No setsid (macOS): the pass runs here.
-    if [ "${3:-}" = --bg ] && command -v setsid >/dev/null 2>&1; then
+    if [ "${3:-}" = --bg ] && can_detach; then
       mkdir -p "$CACHE_DIR" 2>/dev/null
       exec 9>>"$CACHE_DIR/bg.lock" && { flock -s 9 2>/dev/null || :; }
       cg="" cgf="${DOTFILES_AUTOPULL_CGROUP:-/proc/self/cgroup}"
