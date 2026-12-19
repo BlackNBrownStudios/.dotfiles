@@ -201,11 +201,8 @@ kpi_now() {
 # reading of them; nothing for an unreadable file, so a caller keeps its no-bars path
 kpi_lines() { settings_kpi_lines "$KPI_THRESHOLDS"; }
 
-# kv_json -> key=value lines on stdin as one object; a value that is not a number is null
-kv_json() { jq -Rn '[inputs | select(length > 0) | split("=") | {key: .[0], value: (.[1] | tonumber? // null)}] | from_entries'; }
-
-# kpi_limits -> the bars as one object (kpi_lines | kv_json), {} when KPI_THRESHOLDS is unreadable: what each store op's --limits reads
-kpi_limits() { if [ -r "$KPI_THRESHOLDS" ]; then kpi_lines | kv_json; else echo '{}'; fi; }
+# kpi_limits -> the bars as one object (kpi_lines | store kv-json), {} when KPI_THRESHOLDS is unreadable: what each store op's --limits reads
+kpi_limits() { if [ -r "$KPI_THRESHOLDS" ]; then kpi_lines | bench_store kv-json; else echo '{}'; fi; }
 
 effect_lines() { cat "$EFFECT" 2>/dev/null || true; }
 

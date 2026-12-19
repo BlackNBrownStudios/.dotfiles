@@ -4,7 +4,7 @@
 //! AGENT_ASK_COLOR=1, from the panels' palette; a session's tool output gets plain text.
 
 use super::due::Out;
-use super::sys::{self, epoch_of, run, utc_z, Env, Opt};
+use super::sys::{epoch_of, run, utc_z, Env, Opt};
 use super::{session, EX_BAD_CALL, EX_MISSING};
 use crate::clock;
 use crate::json::{self, Value};
@@ -218,7 +218,7 @@ pub fn agent_number(session: &str) -> Option<&str> {
 }
 
 /// What the card reads about the asking session: whether it is alive, its transcript, its
-/// registry title, and the project's short name (project-name.sh `project_slug`) when the session
+/// registry title, and the project's short name (project-map `slug`) when the session
 /// is an agent's.
 #[derive(Default)]
 pub struct Facts {
@@ -251,15 +251,7 @@ impl Facts {
         let slug = if project.is_empty() {
             String::new()
         } else {
-            sys::bash(
-                &["project-name.sh"],
-                "project_slug \"$1\"",
-                &[project],
-                &Opt::quiet(),
-            )
-            .out
-            .trim()
-            .to_string()
+            project_map::cached().map_or_else(|| project_map::slug_of(project), |r| r.slug(project))
         };
         Facts {
             alive,

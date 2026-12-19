@@ -15,6 +15,9 @@ use std::time::{Duration, Instant, SystemTime};
 pub struct Registry {
     raw: Value,
     index: HashMap<String, String>,
+    /// The `trackers` keys in the file's order, which serde_json's sorted Map loses: the shell's
+    /// first-match reads (`project_board`, `project_of_code`) go by jq's `to_entries`, file order.
+    order: Vec<String>,
 }
 
 /// The registry's path: `$AGENT_QUEUE_PROJECT_MAP` (agent-queue checks `--project` against the same
@@ -153,6 +156,70 @@ fn fallback(name: &str) -> String {
     last.strip_prefix('.').unwrap_or(last).to_string()
 }
 
+/// The free-name rule of `Registry::slug`, for a name no registry entry gives a `slug`.
+pub fn slug_of(name: &str) -> String {
+    if name.chars().count() <= 8 {
+        return name.to_string();
+    }
+    if name.contains('-') {
+        return name
+            .split(|c: char| c == '-' || c.is_whitespace())
+            .filter_map(|p| p.chars().next())
+            .collect();
+    }
+    name.chars().take(8).collect()
+}
+
+/// The keys of the top-level `trackers` object in `text`, in the order they are written. `text`
+/// is JSON serde_json already parsed, so the scan only tracks strings and nesting: a string
+/// followed by `:` at depth 2 inside the `trackers` value is one of its keys. A key seen twice
+/// keeps its first place.
+fn tracker_order(text: &str) -> Vec<String> {
+    let b = text.as_bytes();
+    let (mut depth, mut i, mut inside) = (0usize, 0usize, false);
+    let mut keys: Vec<String> = Vec::new();
+    while i < b.len() {
+        match b[i] {
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => {
+                depth = depth.saturating_sub(1);
+                if depth < 2 {
+                    inside = false;
+                }
+            }
+            b'"' => {
+                let start = i;
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                let end = i.min(b.len() - 1);
+                let mut j = end + 1;
+                while j < b.len() && b[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if b.get(j) == Some(&b':') {
+                    let key: Option<String> = serde_json::from_str(&text[start..=end]).ok();
+                    if depth == 1 && key.as_deref() == Some("trackers") {
+                        let mut v = j + 1;
+                        while v < b.len() && b[v].is_ascii_whitespace() {
+                            v += 1;
+                        }
+                        inside = b.get(v) == Some(&b'{');
+                    } else if depth == 2 && inside {
+                        if let Some(k) = key.filter(|k| !keys.contains(k)) {
+                            keys.push(k);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    keys
+}
+
 /// Each `/`-suffix of `name`, longest first, each as written and without one leading dot,
 /// lowercased: the forms the index stores and a lookup tries.
 fn suffixes(name: &str) -> Vec<String> {
@@ -190,10 +257,11 @@ impl Registry {
     /// The registry from its JSON text; None when it is not a JSON object.
     pub fn parse(text: &str) -> Option<Registry> {
         let raw: Value = serde_json::from_str(text).ok()?;
-        raw.is_object().then(|| Registry::new(raw))
+        let order = tracker_order(text);
+        raw.is_object().then(|| Registry::new(raw, order))
     }
 
-    fn new(raw: Value) -> Registry {
+    fn new(raw: Value, order: Vec<String>) -> Registry {
         let mut index = HashMap::new();
         let mut add = |spelling: String, key: &str| {
             if !spelling.is_empty() {
@@ -254,7 +322,7 @@ impl Registry {
             add(base, key);
             add(bare, key);
         }
-        Registry { raw, index }
+        Registry { raw, index, order }
     }
 
     /// The key `name` spells, or None when no entry names it.
@@ -298,7 +366,8 @@ impl Registry {
         self.raw.get("trackers")?.get(name)?.as_object()
     }
 
-    /// Every object tracker with its key, in the file's order.
+    /// Every object tracker with its key, in key order (serde_json's Map is sorted); a first-match
+    /// read the shell does in file order goes through `trackers_in_file_order`.
     pub fn trackers(&self) -> impl Iterator<Item = (&str, &Map<String, Value>)> {
         self.raw
             .get("trackers")
@@ -561,6 +630,90 @@ impl Registry {
         let c = self.tracker(name)?.get("code")?.as_str()?;
         ((2..=4).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_lowercase()))
             .then(|| c.to_string())
+    }
+
+    /// Every object tracker with its key, in the file's order (`order`), `default` included as
+    /// the shell's jq includes it.
+    fn trackers_in_file_order(&self) -> impl Iterator<Item = (&str, &Map<String, Value>)> {
+        self.order
+            .iter()
+            .filter_map(|k| Some((k.as_str(), self.tracker(k)?)))
+    }
+
+    /// The project whose row ids carry `code` (`ar` -> agent-runtime): the first tracker in the
+    /// file whose `code` is it. `project_of_code` in project-name.sh.
+    pub fn of_code(&self, code: &str) -> Option<&str> {
+        self.trackers_in_file_order()
+            .find(|(_, t)| t.get("code").and_then(Value::as_str) == Some(code))
+            .map(|(k, _)| k)
+    }
+
+    /// Every row-id code the trackers name that reads `^[a-z][a-z0-9]*$`, sorted and unique:
+    /// `project_codes` in project-name.sh, which joins them with `|`. Empty when a tracker's code
+    /// is neither a string nor null or false, as the shell's jq fails on it then.
+    pub fn codes(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (_, t) in self.trackers() {
+            match t.get("code") {
+                None | Some(Value::Null | Value::Bool(false)) => {}
+                Some(Value::String(c)) => {
+                    let mut b = c.bytes();
+                    if b.next().is_some_and(|f| f.is_ascii_lowercase())
+                        && b.all(|x| x.is_ascii_lowercase() || x.is_ascii_digit())
+                    {
+                        out.push(c.clone());
+                    }
+                }
+                Some(_) => return Vec::new(),
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// The notes board the rows of repo or project `name` go on: its `owner` (dotfiles ->
+    /// agent-runtime), else its `board` (dotfiles-private -> agent-runtime), else itself when it
+    /// has a `lab`, else the first tracker in the file filed under it (`repo`) that has a `lab`;
+    /// None when none does. `project_board` in project-name.sh; a field counts when it is a
+    /// string other than "".
+    pub fn board(&self, name: &str) -> Option<String> {
+        let set = |t: &Map<String, Value>, k: &str| {
+            t.get(k)
+                .and_then(Value::as_str)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        };
+        if let Some(own) = self.tracker(name) {
+            if let Some(b) = set(own, "owner").or_else(|| set(own, "board")) {
+                return Some(b);
+            }
+            if set(own, "lab").is_some() {
+                return Some(name.to_string());
+            }
+        }
+        self.trackers_in_file_order()
+            .find(|(_, t)| {
+                t.get("repo").and_then(Value::as_str) == Some(name) && set(t, "lab").is_some()
+            })
+            .map(|(k, _)| k.to_string())
+    }
+
+    /// A short name for a row with no room: `trackers.<name>.slug` when the registry sets one,
+    /// else `name` itself up to 8 characters, else the initials of its `-` parts
+    /// (unity-core-playground -> ucp), else its first 8 characters. `project_slug` in
+    /// project-name.sh; a scalar slug counts as the shell's `project_field` prints it.
+    pub fn slug(&self, name: &str) -> String {
+        let own = match self.tracker(name).and_then(|t| t.get("slug")) {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Number(n)) => n.to_string(),
+            Some(Value::Bool(true)) => "true".into(),
+            _ => String::new(),
+        };
+        if !own.is_empty() {
+            return own;
+        }
+        slug_of(name)
     }
 
     /// The profile of every `clients` entry: the work profiles.
@@ -964,6 +1117,63 @@ mod tests {
             n += 1;
         }
         assert!(n >= 20, "the fixture lost its rows: {n}");
+    }
+
+    /// The shared relations fixture: tests/unit/project_relations.bats reads the same rows
+    /// through project-name.sh (`-` is the empty argument or answer).
+    #[test]
+    fn every_relation_row_answers_as_the_shell_does() {
+        let r = Registry::from_path(Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/project-relations.json"
+        )))
+        .unwrap();
+        let rows = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/project-relations.tsv"
+        ))
+        .unwrap();
+        let blank = |s: &str| if s == "-" { "" } else { s }.to_string();
+        let mut n = 0;
+        for line in rows
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        {
+            let f: Vec<&str> = line.split('\t').collect();
+            let [rel, arg, want] = f[..] else {
+                panic!("relation<TAB>argument<TAB>answer: {line}")
+            };
+            let arg = blank(arg);
+            let got = match rel {
+                "board" => r.board(&arg).unwrap_or_default(),
+                "of_code" => r.of_code(&arg).unwrap_or_default().to_string(),
+                "codes" => r.codes().join("|"),
+                "slug" => r.slug(&arg),
+                _ => panic!("relation {rel}"),
+            };
+            assert_eq!(got, blank(want), "{line}");
+            n += 1;
+        }
+        assert!(n >= 20, "the fixture lost its rows: {n}");
+        // NEGATIVE CONTROL: key order (serde_json's sorted Map) names the other lab child.
+        let first_by_key = r
+            .trackers()
+            .find(|(_, t)| t.get("repo").and_then(Value::as_str) == Some("sites"))
+            .map(|(k, _)| k);
+        assert_eq!(first_by_key, Some("alpha-site"));
+        assert_eq!(r.board("sites").as_deref(), Some("zeta-site"));
+    }
+
+    #[test]
+    fn tracker_order_is_the_written_order_of_the_trackers_keys_only() {
+        let text = r#"{"paths": {"/z": "z", "/a": "a"},
+            "x": {"trackers": {"no": {}}},
+            "trackers": {"zed": {"k": {"inner": 1}, "s": "a\"b:"}, "a\"q": [{"deep": 2}], "mid": "s",
+                         "zed": {}},
+            "after": {"late": {}}}"#;
+        assert_eq!(tracker_order(text), ["zed", "a\"q", "mid"]);
+        assert!(tracker_order(r#"{"trackers": []}"#).is_empty());
+        assert!(tracker_order("{}").is_empty());
     }
 
     #[test]

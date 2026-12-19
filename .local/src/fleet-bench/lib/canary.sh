@@ -319,19 +319,6 @@ canary_score() {
     say "canary score: $top keeps $(git -C "$top" -c core.quotePath=false status --porcelain | cut -c4- | paste -sd ' ') after its reset, so wt reap leaves it"
 }
 
-# canary verdict <run>: what a scored run came to, graded as every reader does (canary_graded): pass, fail, not-run (its
-# session ended outside the model) or instrument (the oracle or sandbox decided the week). Exit 1 when the run has no
-# score row. fleet-dispatch canary-close reads it to close the item: the one place the oracle's verdict becomes a status.
-canary_verdict() {
-  local run=${1:-} v
-  [ $# -eq 1 ] && [ -n "$run" ] || { say "usage: fleet-bench canary verdict <run>"; return 2; }
-  [ -s "$CANARY" ] || { say "canary verdict: no run is scored yet"; return 1; }
-  v=$(jq -rs --arg r "$run" "$JQ_LIB"'canary_graded | map(select(.run == $r)) | max_by(.epoch)
-    | if . == null then empty elif .instrument then "instrument" elif .pass == null then "not-run" elif .pass then "pass" else "fail" end' "$CANARY") &&
-    [ -n "$v" ] || { say "canary verdict: $run has no score"; return 1; }
-  printf '%s\n' "$v"
-}
-
 # canary verify [id...]: each oracle must fail at base and pass at merge (a task with no merge: with its
 # known answer written in), in a throwaway worktree of the project's checkout; exit 1 when any does not (a task that cannot score anything)
 canary_verify() {
@@ -526,7 +513,7 @@ canary_matrix() {
     --slurpfile items <(printf '%s\n' "$items") \
     --rawfile tsr <(printf '%s' "$tasks") \
     "$JQ_LIB"'($tsr | split("\n") | map(select(length > 0) | fromjson)) as $ts | $m[0] as $m | '"$MATRIX_JQ" |
-    if [ -n "$json" ]; then cat; else canary_matrix_text; fi
+    if [ -n "$json" ]; then cat; else bench_store canary-matrix-text; fi
 }
 
 # canary_matrix_section: the codex task matrix, in the scorecard
@@ -537,25 +524,7 @@ canary_matrix_section() {
   echo "Codex on every kind by stack, then each run mode (\`fleet-bench canary matrix\`, from \`~/.config/fleet-bench/matrix.json\`, a private file for its project names). P proven, F failing, X excluded, - no work on any harness in 30 days, . empty; n/m is passes of runs, from canary scores and Codex items."
   echo
   j=$(canary_matrix --json 2>/dev/null) || { echo "- task matrix: ? (matrix, scores or items unreadable)"; return 0; }
-  jq -r "$MATRIX_FMT_JQ"'.cells as $cs | .stacks as $st
-    | "| Kind | \($st | join(" | ")) |", "|---\($st | map("|---") | join(""))|",
-      (.kinds[] as $k | "| \($k) | \([$cs[] | select(.kind == $k) | mark] | join(" | ")) |"),
-      "", "| Mode | Status | Pass | Fail | Newest |", "|---|---|---|---|---|",
-      (.modes[] | "| \(.mode) | \(.status) | \(.pass) | \(.fail) | \(.evidence // .why // "-") |"),
-      "", "Excluded: \([.excluded[] | "\(.kind // .mode // .stack) (\(.why))"] | join("; ")). Empty cells: \(empties)."' <<<"$j"
-}
-
-# canary_matrix_text: the matrix json as a grid (P proven, F failing, X excluded, - no work, . empty)
-# with the modes and the exclusions beneath; the scorecard prints the same in markdown
-canary_matrix_text() {
-  jq -r "$MATRIX_FMT_JQ"'.cells as $cs
-    | "\(.harness) since \(.since): P proven, F failing, X excluded, - no work, . empty; n/m is passes of runs",
-      (["kind"] + .stacks | join("\t")),
-      (.kinds[] as $k | [$k] + [$cs[] | select(.kind == $k) | mark] | join("\t")),
-      "",
-      (.modes[] | "mode \(.mode)\t\(.status)\t\(.pass) pass \(.fail) fail\(if .evidence then "\t\(.evidence)" else "" end)\(if .why then "\t\(.why)" else "" end)"),
-      (.excluded[] | "excluded \(.kind // .mode // .stack)\t\(.why)"),
-      "empty: \(empties)"'
+  bench_store canary-matrix-md <<<"$j"
 }
 
 # canary_dream [--days N] [--json] -> one row per model dream's sweeps ran on over the last N days
@@ -687,7 +656,7 @@ cmd_canary() {
     release) shift; canary_release "$@" ;;
     start) shift; canary_start "$@" ;;
     score) shift; canary_score "$@" ;;
-    verdict) shift; canary_verdict "$@" ;;
+    verdict) shift; bench_store canary-verdict --canary "$CANARY" -- "$@" ;;
     matrix) shift; canary_matrix "$@" ;;
     ablate) shift; canary_ablate "$@" ;;
     harvest) shift; canary_harvest "$@" ;;

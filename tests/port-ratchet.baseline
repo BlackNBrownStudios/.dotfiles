@@ -3,7 +3,6 @@
 # and per file of bash that calls a Rust store op: kind, lib or file, count, and what retires it (the phase,
 # else `keep: <why>`). It only shrinks: the PR that retires a site lowers its row (--write-baseline prints it).
 # P157 split the shared-lib bridges by lib: P169 to P176 port them, `keep:` marks what runs a program or only names one.
-bridge	.local/src/fleet/src/acct/launch.rs	1	P171
 bridge	.local/src/fleet/src/acct/link.rs	1	P169
 bridge	.local/src/fleet/src/acct/park/sys.rs	2	P169,P170,P174
 bridge	.local/src/fleet/src/ask/sys.rs	1	P176
@@ -37,7 +36,6 @@ bridge	machine-mode.sh	1	P169
 bridge	mem0.sh	1	P169
 bridge	origin-repo.sh	1	P172
 bridge	panel-palette.sh	3	P176
-bridge	project-name.sh	8	P171
 bridge	prom.sh	2	P178
 bridge	run.sh	1	keep: a process name park's text matches in a command line, not a sourced lib
 bridge	settings.sh	10	P170
@@ -63,17 +61,19 @@ storeop	.local/src/agent-queue/lib/set.sh	2	P94
 storeop	.local/src/agent-queue/lib/settle.sh	12	P94
 storeop	.local/src/claude-acct/claude-acct	2	P121
 storeop	.local/src/claude-acct/lib/report.sh	10	P121
+storeop	.local/src/fleet-bench/chain-check.sh	1	P152
 storeop	.local/src/fleet-bench/fleet-bench	1	P152
 storeop	.local/src/fleet-bench/lib/board.sh	4	P152
+storeop	.local/src/fleet-bench/lib/canary.sh	3	P152
 storeop	.local/src/fleet-bench/lib/chain.sh	14	P152
-storeop	.local/src/fleet-bench/lib/core.sh	2	P152
+storeop	.local/src/fleet-bench/lib/core.sh	3	P152
 storeop	.local/src/fleet-bench/lib/epic-idle.sh	1	P152
-storeop	.local/src/fleet-bench/lib/findings.sh	10	P152
-storeop	.local/src/fleet-bench/lib/forecast.sh	8	P152
-storeop	.local/src/fleet-bench/lib/kpi.sh	28	P152
+storeop	.local/src/fleet-bench/lib/findings.sh	11	P152
+storeop	.local/src/fleet-bench/lib/forecast.sh	11	P152
+storeop	.local/src/fleet-bench/lib/kpi.sh	30	P152
 storeop	.local/src/fleet-bench/lib/ledger.sh	10	P149
 storeop	.local/src/fleet-bench/lib/reds.sh	23	P152
-storeop	.local/src/fleet-bench/lib/review.sh	9	P152
+storeop	.local/src/fleet-bench/lib/review.sh	11	P152
 storeop	.local/src/fleet-bench/lib/routes.sh	2	P152
 storeop	.local/src/fleet-bench/lib/sample.sh	14	P152
 storeop	.local/src/fleet-bench/lib/scorecard.sh	14	P152

@@ -277,13 +277,6 @@ cmd_forecast() {
   bench_store forecast-text <<<"$fc"
 }
 
-# baseline_pick [label|latest] -> the newest frozen forecast with that label, or the newest of all
-baseline_pick() {
-  local l="${1:-latest}"
-  [ -s "$FORECASTS" ] || return 1
-  jq -cs --arg l "$l" 'map(select($l == "latest" or .label == $l)) | last // empty' "$FORECASTS" | grep .
-}
-
 # cmd_vs [<label>|latest] [--json]: a frozen forecast against what the fleet did since
 cmd_vs() {
   local json=0 label=latest b t
@@ -294,7 +287,7 @@ cmd_vs() {
       *) label="$1"; shift ;;
     esac
   done
-  b=$(baseline_pick "$label") || { say "no baseline $label: freeze one with fleet-bench forecast --baseline <label>"; return 1; }
+  b=$(bench_store baseline-pick --rows "$FORECASTS" --label "$label") || { say "no baseline $label: freeze one with fleet-bench forecast --baseline <label>"; return 1; }
   t=$(now)
   local opt=(--now "$t")
   [ "$json" = 1 ] || opt+=(--text)
@@ -556,42 +549,13 @@ epics_json() {
          epics: $eps}]}'
 }
 
-# epic_freeze <epics json> <now> -> a baseline line for each open epic with an ETA that has none
-# yet (first seen: an epic is filed only on a human yes) or whose total moved since its newest
-# (scope: a story added or dropped, or resized)
-epic_freeze() {
-  # bounded: a number, flag or timestamp
-  jq -c --argjson t "$2" '.projects[] | .project as $p | .epics[]
-    | select(.eta != null and (.baseline == null or .baseline.total != (.open + .done)
-                               or .baseline.total_weight != (.open_weight + .done_weight)))
-    | {project: $p, epic: .id, title, made_epoch: $t, reason: (if .baseline == null then "first seen" else "scope" end),
-       total: (.open + .done), total_weight: (.open_weight + .done_weight), done_weight,
-       p50: .eta.p50, slow: .eta.slow, cal_p50: .eta.cal_p50, basis: .eta.basis}' <<<"$1"
-}
-
-# epic_score <epics json> <now> -> a score for each epic whose newest baseline has none and
-# whose leaves have all landed (or that closed): actual against frozen, raw, as vs scores a
-# forecast. Landing is seen by the sample, so it is as exact as the sample cadence.
-epic_score() {
-  # bounded: a number, flag or timestamp
-  jq -c --argjson t "$2" "$JQ_LIB"'.projects[] | .project as $p | .epics[]
-    | select(.baseline != null and (.step == "landed" or .step == "verified")
-             and (.score == null or .score.made_epoch != .baseline.made_epoch))
-    | .baseline as $b
-    | {project: $p, epic: .id, title, made_epoch: $b.made_epoch, reason: $b.reason, baselines: $b.n, basis: $b.basis,
-       landed_epoch: $t, pred_p50: $b.p50, pred_slow: $b.slow,
-       ratio: (if $b.p50 > $b.made_epoch then (($t - $b.made_epoch) / ($b.p50 - $b.made_epoch) | round2) else null end),
-       error_min: (($t - $b.p50) / 60 | floor), within_slow: ($t <= $b.slow),
-       verdict: (if $t <= $b.p50 then "ahead" else "behind" end), prs: .prs}' <<<"$1"
-}
-
 # epics_sample <now>: freeze the baselines and write the scores this sample owes, and say how
 # many. Each score goes to its project's outcomes/<p>/epics/scores.jsonl.
 epics_sample() {
   local t="$1" ej fr sc p
   ej=$(epics_json "$t") || return 1
-  fr=$(epic_freeze "$ej" "$t") || return 1
-  sc=$(epic_score "$ej" "$t") || return 1
+  fr=$(bench_store epic-freeze --now "$t" <<<"$ej") || return 1
+  sc=$(bench_store epic-score --now "$t" <<<"$ej") || return 1
   [ -n "$fr" ] && printf '%s\n' "$fr" >> "$EPIC_BASELINES"
   if [ -n "$sc" ]; then
     for p in $(jq -r .project <<<"$sc" | sort -u); do

@@ -600,16 +600,10 @@ pub(super) fn row_named(codes: &[String], text: &str) -> Option<String> {
     (rows.len() == 1).then(|| rows.remove(0))
 }
 
-/// The tracker codes row ids carry (`ar`, `ucp`): project-name.sh `project_codes`, none when the
-/// map cannot be read.
+/// The tracker codes row ids carry (`ar`, `ucp`): project-map `codes`, none when the map cannot be
+/// read.
 pub(super) fn project_codes() -> Vec<String> {
-    sys::bash(&["project-name.sh"], "project_codes", &[], &Opt::quiet())
-        .out
-        .trim()
-        .split('|')
-        .filter(|c| !c.is_empty())
-        .map(str::to_string)
-        .collect()
+    project_map::cached().map_or_else(Vec::new, |r| r.codes())
 }
 
 /// Every board row `text` names (`row_named`'s words), each once, in order.
