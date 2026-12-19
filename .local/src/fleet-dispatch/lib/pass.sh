@@ -25,7 +25,7 @@ pass_gate() {
     *"held (agent-hold"*) echo "held by agent-hold"; return ;;
   esac
   g=$(held_short "$1")
-  sed -E 's/^queue item [^ ]+ waits: //; s/^(cluster|project share full) for [^:]*:/\1:/; s/;.*//; s/:.*//; s/[0-9]+/N/g' <<<"$g" | cut -c1-60
+  sed -E 's/^queue item [^ ]+ waits: //; s/^(cluster) for [^:]*:/\1:/; s/;.*//; s/:.*//; s/[0-9]+/N/g' <<<"$g" | cut -c1-60
 }
 
 # settle <outcome> <why>: say what this pass did and publish it for fleet-liveness. agentctl turns
@@ -175,7 +175,7 @@ room_fits() {
 settle_board() {
   if [ "${STARTED:-0}" -gt 0 ] && [ "$1" = NOOP ]; then say "$2"   # the pass already published WORKED
   elif [ -n "${QUEUE_HELD:-}" ] && [ "$1" = NOOP ]; then settle BLOCKED "$QUEUE_HELD; $2"
-  elif [ -n "${SHARE_HELD:-}" ] && [ "$1" = NOOP ]; then settle NOOP "$SHARE_HELD; $2"; else settle "$@"; fi
+  elif [ -n "${CHECKOUT_HELD:-}" ] && [ "$1" = NOOP ]; then settle NOOP "$CHECKOUT_HELD; $2"; else settle "$@"; fi
 }
 
 # triage_pass: reds become rows and red items before the pass counts its room, so a fix queued here
@@ -268,7 +268,7 @@ pass_slowest() {
 # pass_reset -- the per-pass state a `run` pass and a `kick` start from.
 pass_reset() {
   HUMAN_PASS=0 PLANS_STARTED=''
-  QUEUE_HELD='' SHARE_HELD='' SHARE_STATE='' PREEMPTED=0 STARTED=0 RUN_GATED=0 GATEWAY_READ=0 JUDGE_RC= JUDGE_WHY= TRIAGE_FAILED= NO_ROOM=
+  QUEUE_HELD='' CHECKOUT_HELD='' PREEMPTED=0 STARTED=0 RUN_GATED=0 GATEWAY_READ=0 JUDGE_RC= JUDGE_WHY= TRIAGE_FAILED= NO_ROOM=
   NO_ROUTE=(); unset NEXT_QUEUED   # set once a pass has read the queue (the trainee floor), even to nothing
 }
 
@@ -583,7 +583,7 @@ kick_serve() {
   local -a launching=()   # the slugs of the launches still running
   local round_of=${KICK_ROUND:-} KICK_ROUND="beside the round's launches: "   # round_of: the round it serves beside
   # The round's own per-pass state (pass_reset) is its, not the serve's.
-  local HUMAN_PASS=0 RUN_GATED=0 QUEUE_HELD='' SHARE_HELD='' NO_ROOM=''
+  local HUMAN_PASS=0 RUN_GATED=0 QUEUE_HELD='' CHECKOUT_HELD='' NO_ROOM=''
   local -a NO_ROUTE=()
   ! pass_waiting || return 1
   ! stage_held dispatch >/dev/null || return 1
@@ -754,7 +754,7 @@ cmd_run() {
   local items rc depth want cgap rgap pgaps lw=$DISPATCH_LOW_WATER only='' wake_loop=''; items=${NEXT_QUEUED-$(next_items --points)}
   if [ -n "$items" ]; then
     HELD_FALLS_THROUGH=1 wake_loop=1; run_queue "$items" "$room"; rc=$?; HELD_FALLS_THROUGH=0 wake_loop=''; pass_mark "queue (${STARTED:-0} started)"
-    if [ -z "$QUEUE_HELD$SHARE_HELD" ]; then
+    if [ -z "$QUEUE_HELD$CHECKOUT_HELD" ]; then
       [ "$rc" -eq 0 ] && [ "$RUN_GATED" = 0 ] || return "$rc"
       depth=$(queue_depth)
       if [ "$depth" -lt "$lw" ]; then
@@ -784,22 +784,18 @@ cmd_run() {
   { fill_day "$want" "$only" committed && backfill_fill "$want" "$only" "$why"; } || { settle FAILED "$(judge_failed)"; return 1; }; pass_mark fill
   if [ "$DRY" = 1 ]; then [ "$FILLED" -gt 0 ] || settle_board NOOP "no row qualifies this pass${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; fi
   [ "$room" -gt 0 ] || return 0
-  local let_go; let_go=$(share_let_go "$only" "$FILLED") || return 0
+  fill_brought "$only" "$FILLED" || return 0
   # Past the gates already: what fill promoted starts now, through the same start as any item.
   items=$(next_items --points) || { settle FAILED "the queue's runnable items could not be read"; return 1; }
   [ -n "$items" ] || { settle_board NOOP "no row qualifies this pass${FILL_HELD:+; the fill held: $FILL_HELD}${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; }
-  wake_loop=1; SHARE_LET_GO=$let_go start_items "$(pass_order "$items")" "$room"   # the one unfiltered start the project share cap may let go in
+  wake_loop=1; start_items "$(pass_order "$items")" "$room"
 }
 
-# share_let_go <floors> <promoted> -> 1 when the project share cap may let go for the pass's start, 0 when
-# it may not, and fails when the pass has nothing new to start. Committed rows alone brought a pass over
-# the low water here: run_queue already ran the queue, so with nothing promoted there is nothing new to
-# start, and the share cap does not let go for them. A project floor (`project:<name>`) counts as
-# gated here: its rows are product rows like any committed one, so it lets go of nothing either.
-share_let_go() {
+# fill_brought <floors> <promoted> -> rc 1 when the pass has nothing new to start: committed rows alone (the
+# `gated` floor; a project floor, `project:<name>`, counts as gated) brought it over the low water, run_queue
+# already ran the queue, and the fill promoted nothing.
+fill_brought() {
   local f rest=''
   for f in $1; do [[ "$f" == project:* ]] || rest="${rest:+$rest }$f"; done
-  [ "$rest" = gated ] || { echo 1; return 0; }
-  [ "$2" -gt 0 ] || return 1
-  echo 0
+  [ "$rest" != gated ] || [ "$2" -gt 0 ]
 }
