@@ -840,10 +840,10 @@ tools_all() {
 
 @test "a tool the installer links and this machine lacks is a need, read from the installer's list" {
   lease_ready_all
-  rm "$HOME/.local/bin/agent-action"
+  rm "$HOME/.local/bin/kblab"
   run "$FLEET_NODE" ready
   assert_failure 1
-  assert_output --partial 'agent-action is not linked in ~/.local/bin'
+  assert_output --partial 'kblab is not linked in ~/.local/bin'
   refute_output --partial 'timebox'
 }
 

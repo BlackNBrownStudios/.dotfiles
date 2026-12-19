@@ -57,3 +57,4 @@
 .local/src/project-map tests/fixtures/project-visibility.json
 .local/src/project-map tests/fixtures/project-visibility.tsv
 .local/src/notes-cli   .config/priority/priorities.json
+.local/src/kblab       .local/bin/agentctl
