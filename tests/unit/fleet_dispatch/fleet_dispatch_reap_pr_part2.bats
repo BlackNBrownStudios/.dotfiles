@@ -266,7 +266,9 @@ EOF
   assert_output --partial '| curl -s -K - https://git.example.test/api/v1/repos/o/game/pulls/12'
   assert_output --partial 'git worktree add ~/.worktrees/<repo>-<head> -b <head> <remote>/<head>'
   assert_output --partial 'POST https://git.example.test/api/v1/repos/o/game/issues/12/comments'
-  assert_output --partial 'PATCH https://git.example.test/api/v1/repos/o/game/pulls/12 with {"state": "closed"}, never deleting the branch'
+  # ar-10037: the close waits on the comment's 201; any other status leaves the PR open and fails the item naming it
+  assert_output --partial "issues/12/comments with {\"body\": \"<reason>\"}, reading its HTTP status (curl -w '%{http_code}'); only when that POST returns 201, PATCH https://git.example.test/api/v1/repos/o/game/pulls/12 with {\"state\": \"closed\"}."
+  assert_output --partial 'On any other status do not PATCH: leave the PR open and end the item naming that status, agent-queue move fix-crash done --status failed --why "Forgejo comment POST on #12 returned <status>, PR left open", never deleting the branch'
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash'
   refute_output --partial 'gh pr '
   run fix_ci_brief "$it" claude

@@ -167,9 +167,10 @@ fj_pr_read() {
 fj_pr_checkout() {
   printf '%s' "git fetch <remote> <head> && git worktree add ~/.worktrees/<repo>-<head> -b <head> <remote>/<head>, where <remote> is this checkout's remote on ${1%%/*} (git remote -v) and <head> is .head.ref from $(fj_pr_read "$1" "$2")"
 }
-# fj_pr_close <fj> <N> -> how to comment on it and close it.
+# fj_pr_close <fj> <N> <slug> -> how to comment on it and close it: the close waits on the comment's 201, so a
+# refused comment (a token without write:issue, ar-9994) leaves the PR open and fails the item, never a silent close.
 fj_pr_close() {
-  printf '%s' "through the Forgejo API, the token on curl's stdin as in the read: POST https://${1%%/*}/api/v1/repos/${1#*/}/issues/$2/comments with {\"body\": \"<reason>\"}, then PATCH https://${1%%/*}/api/v1/repos/${1#*/}/pulls/$2 with {\"state\": \"closed\"}"
+  printf '%s' "through the Forgejo API, the token on curl's stdin as in the read: POST https://${1%%/*}/api/v1/repos/${1#*/}/issues/$2/comments with {\"body\": \"<reason>\"}, reading its HTTP status (curl -w '%{http_code}'); only when that POST returns 201, PATCH https://${1%%/*}/api/v1/repos/${1#*/}/pulls/$2 with {\"state\": \"closed\"}. On any other status do not PATCH: leave the PR open and end the item naming that status, agent-queue move $3 done --status failed --why \"Forgejo comment POST on #$2 returned <status>, PR left open\""
 }
 
 # dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
