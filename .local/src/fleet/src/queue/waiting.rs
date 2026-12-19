@@ -18,7 +18,7 @@ pub struct Said {
 }
 
 /// The exit of a board or gate that could not be read.
-pub const EX_UNREAD: i32 = 2;
+pub const EX_UNREAD: i32 = 2; // mechanism: an exit contract, as gate and dispatch-held read it
 
 /// The gate families a row waits in Waiting for, which no open Tasks row may carry unclear.
 const WAITING_GATES: [&str; 3] = ["after/", "at/", "ask/"];
