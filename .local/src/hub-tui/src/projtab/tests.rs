@@ -673,7 +673,7 @@ fn the_list_is_one_row_a_project_and_names_what_no_card_claims() {
     // The strip is on top, nothing counted before its read; the list follows it.
     assert_eq!(
         s[0],
-        "[Projects] Board  Sprints  Deliverables  Coverage  Ladder   <- -> switch"
+        "[Projects] Board  Sprints  Deliverables  Ladder   <- -> switch"
     );
     let s = s[2..].to_vec();
     assert!(
@@ -779,7 +779,7 @@ fn deliverables_is_its_own_inner_tab_with_the_webs_words() {
     );
     let s = lines(&l);
     assert_eq!(
-        s[0], " Projects  Board  Sprints [Deliverables 2] Coverage  Ladder   <- -> switch",
+        s[0], " Projects  Board  Sprints [Deliverables 2] Ladder   <- -> switch",
         "{s:?}"
     );
     let s = s[2..].to_vec();

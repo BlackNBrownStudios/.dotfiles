@@ -6,8 +6,8 @@
 // then) as inner tabs (PROJECT_PAGE, `#projects/<profile>/<name>/<inner>`): Overview, a product's
 // department tabs (departments.js), its Rows with every row action board.js has, Deliverables
 // (scoped to it), Releases (its versions, apps and Legacy fold), Stage and Activity. Its inner tabs (INNER_TABS.projects) are this list, Board
-// (every project's rows, board.js scoped to all), Deliverables, Coverage (departments.js) and
-// Ladder (ladder.js), each read only while it shows; an opened
+// (every project's rows, board.js scoped to all), Deliverables and
+// Ladder (ladder.js's tables, then Coverage, departments.js), each read only while it shows; an opened
 // project's page sits under the list's. The numbers are counted, never judged: every line is hub_core's, word for
 // word. The list and the rows (Board, or an opened project's) share st.views.projects, one at
 // a time, so a move between them leaves the view behind.
@@ -163,7 +163,7 @@ const pTab = () => (P_TABS.includes(st.arg) ? st.arg : "list");
 const pProj = () => (P_TABS.includes(st.arg) ? "" : st.arg);
 // Each inner tab's total, its table's once read (Board's is the agent board, `totals.agent`, from any read that carries
 // it): a count, not a flag, so it is never amber.
-const pCount = { all: null, sprints: null, deliverables: null, coverage: null, ladder: null };
+const pCount = { all: null, sprints: null, deliverables: null, ladder: null };
 // A count names what it counts where its tab's own page counts something else: Board opens on the
 // human's rows (its MINE tile), and this count is the agent board's.
 const P_COUNT_OF = { all: " agent" };
@@ -826,9 +826,9 @@ function renderProjects() {
   innerHide("projects", "board", $("p-all"));
   innerHide("projects", "sprints", $("p-sprints"));
   innerHide("projects", "deliverables", $("p-dtop"));
-  innerHide("projects", "coverage", $("p-cov"));
   innerHide("projects", "stages", $("p-lstages"));
   innerHide("projects", "requirements", $("p-lreqs"));
+  innerHide("projects", "coverage", $("p-cov"));
   $("p-rows").hidden = !pst.open;
   if (!pst.open) {
     const top = pOn = pTab();
@@ -838,8 +838,7 @@ function renderProjects() {
       sprRender();
     }
     if (top === "list") pst.render(); else if (top === "deliverables") dst.render();
-    else if (top === "coverage") covst.render();
-    else if (top === "ladder") { ladst.render(); reqst.render(); }
+    else if (top === "ladder") { ladst.render(); reqst.render(); covst.render(); }
     return;
   }
   $("p-cards").hidden = true;

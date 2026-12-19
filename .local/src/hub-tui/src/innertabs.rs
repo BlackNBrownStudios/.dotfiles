@@ -220,7 +220,7 @@ mod tests {
                 "Board 12",
                 "Sprints",
                 "Deliverables",
-                "Coverage"
+                "Ladder"
             ],
             "no number until read"
         );
