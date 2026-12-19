@@ -1137,8 +1137,10 @@ mod tests {
             it("b3", "b", "3"),
             it("a1", "a", "4"),
         ];
+        // a's lead of 100 is capped at lag_places / share sum = 1, so b's first start ties them
+        // and a wins the tie on config order; uncapped, a1 would come last. The jq MIX gave the same.
         let out = mix(base_of(m), items, &AGE).unwrap();
-        assert_eq!(slugs(&out), ["b1", "b2", "a1", "b3"]);
+        assert_eq!(slugs(&out), ["b1", "a1", "b2", "b3"]);
     }
 
     #[test]
