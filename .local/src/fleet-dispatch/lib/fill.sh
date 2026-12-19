@@ -847,13 +847,6 @@ pull_closed_after() {
   printf '%s' "$now" >"$AFTER_PENDING.tmp" && mv "$AFTER_PENDING.tmp" "$AFTER_PENDING"
 }
 
-# release_waiting -- each open row in a sheet's Waiting whose gates all read clear moves whole to the top of
-# its Tasks (agent-queue release-waiting, which judges the gates as `gate` does), once, before picks reads the
-# board, so this pass ranks it. A row any gate still holds stays in Waiting. Skipped when the gates could not be read.
-release_waiting() {
-  [ -z "$GATES_FAILED" ] || return 0
-  agent-queue release-waiting </dev/null || say "release_waiting: agent-queue release-waiting exited $?, so a Waiting row whose gates cleared waits a pass"
-}
 
 # take_approved_rows -- an open human-owned row (its #owner/ tag, else the human's; not an epic or a parent) whose gates all read clear and that
 # carries one naming its answer, #ask/<id>/<option>, is agent work now: the human picked that option, so it
