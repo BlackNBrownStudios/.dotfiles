@@ -941,11 +941,16 @@ mod tests {
         let mut child = crate::spawn(Command::new("sleep").arg("30").current_dir(&wt)).unwrap();
         let pid = child.id().to_string();
         let procs = session_procs("", &wt.to_string_lossy(), "0", "");
+        let seen = format!(
+            "pid {pid} wt {wt:?} cwd {:?} cmdline {:?}",
+            fs::read_link(format!("/proc/{pid}/cwd")),
+            fs::read(format!("/proc/{pid}/cmdline"))
+        );
         let _ = child.kill();
         let _ = child.wait();
         assert!(
             procs.iter().any(|(p, c)| *p == pid && c == "sleep 30 "),
-            "{procs:?}"
+            "{procs:?} {seen}"
         );
         // this test's own process runs elsewhere, and a worker's row reads no /proc here
         assert!(session_procs("", &wt.to_string_lossy(), "0", CI)
