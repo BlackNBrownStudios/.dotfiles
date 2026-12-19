@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-queue lib/list.sh: The read-only listings (list, next, show, mine, mix, ask-holds, human-work, stats, admission and lock-miss) and the index and JSON views they read (queue_index, items_json, item_json, snap_json, collect). The store core (lock, find, states, moves) is Rust, called through lib/core.sh.
+# agent-queue lib/list.sh: The read-only listings (list, next, show, mix, stats and admission) and the JSON views they read (items_json and item_json over the items engine src/queue/items.rs, snap_json, collect). The store core (lock, find, states, moves) is Rust, called through lib/core.sh.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # mix [--json] -> each class of service (AQ_CLASSES, on or off): its share, its `projects` (fleet-dispatch's
@@ -160,96 +160,6 @@ show_print() {
   cat -- "$f"
 }
 
-# resume_takes <command line> [inner] -> "<verb><TAB><slug><TAB><flag>" for each agent-queue cancel, return
-# or move the line runs, flag `drop` for a return --drop and `cancelled` for a move --status cancelled; the
-# slug is the first word after the verb that is not a flag. Its words are read as a shell reads them
-# (xargs: quotes, never an expansion), else split on blanks when its quotes do not pair (a prompt's
-# "don't"); &&, || and ; end one command, spaced or not, and | does when spaced. A quoted word that runs
-# agent-queue (bash -c '...') is read once more, so the command inside it counts.
-resume_takes() {
-  local line out i j verb slug flag w2
-  local -a w=()
-  line="$(sed 's/&&/ \&\& /g; s/||/ || /g; s/;/ ; /g' <<<"$1")"
-  out="$(xargs printf '%s\n' <<<"$line" 2>/dev/null)" || out="$(tr -s '[:space:]' '\n' <<<"$line")"
-  while IFS= read -r w2; do
-    if [ -z "${2:-}" ] && [[ "$w2" == *agent-queue*[[:space:]]* ]]; then resume_takes "$w2" inner; else w+=("$w2"); fi
-  done <<<"$out"
-  for ((i = 0; i < ${#w[@]}; i++)); do
-    [ "${w[i]##*/}" = agent-queue ] || continue
-    verb="${w[i + 1]-}" slug="" flag=""
-    case "$verb" in cancel | return | move) ;; *) continue ;; esac
-    for ((j = i + 2; j < ${#w[@]}; j++)); do
-      case "${w[j]}" in
-        '&&' | '||' | '|' | ';') break ;;
-        --drop) flag=drop ;;
-        --status=cancelled) flag=cancelled ;;
-        --status) [ "${w[j + 1]-}" != cancelled ] || flag=cancelled ;;
-        -*) ;;
-        *) [ -n "$slug" ] || slug="${w[j]}" ;;
-      esac
-    done
-    [ -z "$slug" ] || printf '%s\t%s\t%s\n' "$verb" "$slug" "$flag"
-  done
-}
-
-# answer_spares <ask id> <answer>: the answer drops nothing as cancel_guard reads one: its first word, cut as
-# cancel_guard cuts it, is one of the ask's options and not cancel or drop, and no word of it says cancel or
-# drop (AQ_CANCEL_WORD). Any other answer is held for the human: cancel_guard also takes a worded one
-# through agent-ask answer-names ("dropping it", an option's note), which a word match alone would miss.
-answer_spares() {
-  local a opts
-  read -r a _ <<<"$2"; a="${a%[.,;:!]}"; a="${a,,}"
-  [ -n "$a" ] && ! grep -qxE "$AQ_CANCEL_ANSWERS" <<<"$a" && ! grep -qiE "$AQ_CANCEL_WORD" <<<"$2" || return 1
-  opts="$(ask_options "$1" | sed 's/[=[:space:]].*//; s/[.,;:!]$//' | tr '[:upper:]' '[:lower:]')"
-  grep -qxF -- "$a" <<<"$opts"
-}
-
-# human-work <ask id> [--answer <answer>] -- each active item the human asked for (human_work) that the ask,
-# once answered, could take off the queue past cancel_guard, one slug per line: one its resume command cancels
-# (cancel, move --status cancelled), returns with --drop or returns with no board row (the chain a return takes
-# included), and one the ask names while it offers a cancel or drop option, the answer cancel_guard reads.
-# With --answer, the named ones count unless that answer drops nothing (answer_spares): keep, park or
-# return takes nothing off the queue, so agent-ask lets the judge give it. The resume's count on any
-# answer. Only the human drops their own work (ar-5962: the judge answered PVqj0D, whose resume cancelled
-# hc-820, a row the human had requested). The tests are human_work's and cancel_guard's own, so the two
-# cannot drift.
-cmd_human_work() {
-  local id="${1:-}" f verb slug flag g s named=1 FILES=()
-  # gate: none
-  [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || die "usage: agent-queue human-work <ask id> [--answer <answer>]"
-  f="$(compgen -G "$AQ_ASKS/*/$id.md" | awk 'NR == 1')"
-  [ -n "$f" ] || die "ask $id: no such ask"
-  if [ "${2:-}" = --answer ] && answer_spares "$id" "${3:-}"; then named=""; fi
-  lock_read
-  {
-    while IFS=$'\t' read -r verb slug flag; do
-      g="$(find_item "$slug")" || continue
-      case "$verb:$flag" in
-        cancel:* | move:cancelled) printf '%s\t%s\n' "$slug" "$g" ;;
-        return:drop) chain_of "$slug" "$g" ;;
-        return:*) chain_of "$slug" "$g" | while IFS=$'\t' read -r s g; do [ -n "$(item_row "$g")" ] || printf '%s\t%s\n' "$s" "$g"; done ;;
-      esac
-    done < <(resume_takes "$(sed -n '/^resume: */{s///p;q;}' "$f")") |
-      while IFS=$'\t' read -r s g; do human_work "$(fm_get "$g" from)" "$(fm_get "$g" tags)" && printf '%s\n' "$s"; done
-    [ -n "$named" ] && ask_offers_cancel "$id" && list_files review running queued
-    if ((${#FILES[@]})); then
-      # The header's slug, from and tags lines alone, in one pass, as ask-holds reads them. A tab is IFS
-      # whitespace, so an empty from would hand the tags to read as from.
-      awk -v OFS='\t' '
-        function flush() { if (slug != "") print slug, (from == "" ? "-" : from), tags }
-        FNR == 1 { flush(); slug = ""; from = ""; tags = ""; head = 1 }
-        !head { next }
-        $0 == "---" { head = 0; next }
-        /^slug: / { slug = substr($0, 7) }
-        /^from: / { from = substr($0, 7) }
-        /^tags: / { tags = substr($0, 7) }
-        END { flush() }' "${FILES[@]}" |
-        while IFS=$'\t' read -r s g flag; do human_work "$g" "$flag" && ask_names "$f" "$s" && printf '%s\n' "$s"; done
-    fi
-  } | sort -u
-  return 0
-}
-
 # cmd_stats: --fix-since <epoch> is a Sentinel watch's fix watermark (0 for none): chain.h24 counts from the later of it and
 # 24h ago, so a fixed chain-lag red stops counting the handoffs whose successor started before the fix (ar-9864).
 cmd_stats() {
@@ -271,7 +181,7 @@ cmd_stats() {
     def median: sort | if length == 0 then null else .[length / 2 | floor] end;
     def p90: sort | if length == 0 then null else .[(length * 0.9 | ceil) - 1] end;
     def age: ((now - (. | fromdateiso8601)) / 60 | floor);
-    # Wait runs from ready (ITEM_JQ), so a deliberate hold is not read as dispatch latency. A
+    # Wait runs from ready (src/queue/items.rs), so a deliberate hold is not read as dispatch latency. A
     # `--running` or plan item starts the minute it is added; counting its 0 hid every real wait.
     def waits: [.[] | mins(.ready; .started)];
     def waited: waits | map(select(. > 0));
@@ -368,270 +278,55 @@ cmd_stats() {
     (if .by_end == {} then empty else "ends:    \(.by_end | pairs)" end)' <<<"$stats"
 }
 
-# header_rows < "<mtime>\t<file>" lines -> one line per file, fields split by \x1f: the file, its
-# mtime, then the first slug, finished, status, after, tags, project, mode, phases, weight and
-# priority of its header (HDR_AWK).
-header_rows() {
-  LC_ALL=C awk -F '\t' "$HDR_AWK"'{
-    f = $2; delete h
-    while ((getline line < f) > 0 && line != "---") if (hdr(line) && !(HK in h)) h[HK] = HV
-    close(f)
-    hdr_row(f, $1) }'
+# items_call <own> <op> <arg>... -- an items op of the store core (src/queue/items.rs) with the hold world (hold_call).
+# <own> is 1 when the calling shell holds the shared lock itself (items_own, read before any pipe or $(...) forks):
+# the op then gets fd 8 and lets the lock go once the active files are read (--unlock-fd), before done/ and the
+# hold probes, since the lock covers the active states alone and a writer gives up after LOCK_WAIT (ar-5532). Any
+# other caller's fd 8 is closed, as hold_run closes it. Exit 1 is the op's no (item-one: no item); any other
+# failure stops the command (store_rc).
+items_call() {
+  local own="$1"; shift
+  if [ -n "$own" ]; then hold_call "$@" --unlock-fd 8 || store_rc $?; else hold_call "$@" 8>&- || store_rc $?; fi
 }
 
-# queue_index active | done <slug>... -> header_rows for every item file in the active states, or in
-# done/ for the files of these slugs. A done file is named <yyyymmdd-hhmmss>-<slug>.md, or
-# <slug>-<n>.md when the slug finished twice that day (move_to), so one find lists done/ and one awk keeps
-# the names of the wanted slugs, read from the name: a -name pattern per slug matched every name against
-# every slug, and the index then read all 12k headers (ar-7521). The header's slug still decides
-# (index_rows keys by it). done with no slug reads nothing.
-queue_index() {
-  local d=() s
-  if [ "$1" = done ]; then
-    shift
-    [ $# -gt 0 ] && [ -d "$AQ_DIR/done" ] || return 0
-    find "$AQ_DIR/done" -mindepth 2 -maxdepth 2 -name '*.md' ! -name '.*' ! -path "$AQ_DIR/done/.*" -printf '%T@\t%p\n' |
-      LC_ALL=C awk -F '\t' 'NR == FNR { k[$0] = 1; next }
-        { n = split($2, P, "/"); b = P[n]; sub(/\.md$/, "", b); sub(/^[0-9]+-[0-9]+-/, "", b); s = b; sub(/-[0-9]+$/, "", s)
-          if ((b in k) || (s in k)) print }' <(printf '%s\n' "$@") -
-  else
-    for s in $ACTIVE; do [ -d "$AQ_DIR/$s" ] && d+=("$AQ_DIR/$s"); done
-    [ "${#d[@]}" -eq 0 ] || find "${d[@]}" -maxdepth 1 -name '*.md' ! -name '.*' -printf '%T@\t%p\n'
-  fi | header_rows
-}
+# items_own -> sets the caller's own to 1 when this shell, not a subshell of it, holds the shared lock (lock_read
+# sets AQ_LOCK_PID), else empty. Let go from a subshell's copy of fd 8, the lock would be gone under a caller that
+# still reads by it. A variable, not stdout: a $(...) is a subshell, whose BASHPID is never the lock's.
+items_own() { own=""; [ "${AQ_HELD-}" != shared ] || [ "${AQ_LOCK_PID-}" != "$BASHPID" ] || own=1; }
 
-# index_load -> fills the caller's index (items_json declares it) from queue_index: by file QI_AFTER, QI_TAGS and, for an item with no weight line, QI_WMETA
-# (project, mode and phases). It reads the active states only, so it runs under the shared lock. What
-# of done/ the listing needs it records, for done_side to read once the lock is let go: QI_DONE_WANT,
-# the slugs the listed active items wait on. done/ holds most of the queue (12k files), so reading it
-# under the lock held every writer off for seconds while hub, agent-web and dispatch listed it (ar-5532).
-index_load() { # <listed file>...
-  local f s
-  local -A want=()
-  index_rows "$(queue_index active)"
-  for f in "$@"; do
-    case "$f" in "$AQ_DIR"/done/*) continue ;; esac
-    for s in ${QI_AFTER[$f]-}; do want[$s]=1; done
-  done
-  QI_DONE_WANT=("${!want[@]}")
-}
-
-# done_side <header_rows lines of the listed done files (item_recs AQ_RECS_TO)> -> the side table entries (item_side) of those files,
-# and QI_FIN for QI_DONE_WANT: each waited-on slug's latest done finish, the item
-# latest_done picks (finished, then mtime, then path), over the slugs index_load recorded and those the
-# listed done files wait on. The listed files' headers come from their records, so done/ is read once;
-# a listed file's own line carries mtime 0, its line from the slug read the real one. Only those slugs:
-# the index read every done header when a listing held one done item, about 2.5 s at load 13 (ar-7521).
-# One awk does what a shell loop per done file did, 0.9 s over a week's 3.6k items (ar-7868): a done
-# item's side entry is its `after:` items' latest finish alone (a hold is a queued item's), and only one
-# with no weight line goes through item_side, for weight_of. A done file that moves on meanwhile (reopen)
-# is read as an older one or as none, as a listing's own read of it is.
-done_side() {
-  local listed="$1" out f a p mo ph afin
-  # shellcheck disable=SC2046 # slugs hold no space
-  out="$({ printf '%s\n' "${QI_DONE_WANT[@]}" "$listed"; printf '\035\n'
-    queue_index done "${QI_DONE_WANT[@]}" $(cut -d $'\x1f' -f 6 <<<"$listed"); } |
-    LC_ALL=C awk -F '\037' -v nw="${#QI_DONE_WANT[@]}" '
-      NR <= nw { want[$0] = 1; next }
-      $0 == "\035" { q = 1; next }
-      $1 == "" { next }
-      !q { n++; lf[n] = $1; la[n] = $6; lw[n] = $11; lm[n] = $8 "\037" $9 "\037" $10 }
-      $3 != "" { key = $4 "\t" $2 "\t" $1; if (!(key < latest[$3])) { latest[$3] = key; st[$3] = $5; fin[$3] = $4 } }
-      END {
-        for (s in want) if (s in latest) printf "S\037%s\037%s\037%s\n", s, st[s], fin[s]
-        for (i = 1; i <= n; i++) {
-          if (la[i] == "" && lw[i] != "") continue
-          afin = ""; k = split(la[i], a, " ")
-          for (j = 1; j <= k; j++) if (!(fin[a[j]] < afin)) afin = fin[a[j]]
-          if (lw[i] == "") printf "W\037%s\037%s\037%s\n", lf[i], lm[i], afin
-          else if (afin != "") printf "E\037%s\037%s\n", lf[i], afin
-        }
-      }')"
-  while IFS=$'\x1f' read -r f a p mo ph afin; do
-    case "$f" in
-      S) QI_FIN[$a]="$mo" ;;
-      W) item_side "$a" "" "" "" "$p" "$mo" "$ph" "$afin" ;;
-      E) printf '%s\x1f\x1f\x1f%s\x1f\x1e' "$a" "$p" ;;
-    esac
-  done <<<"$out"
-}
-
-index_rows() { # <queue_index active output>
-  local f after tags project mode phases w
-  while IFS=$'\x1f' read -r f _ _ _ _ after tags project mode phases w _; do
-    [ -n "$f" ] || continue
-    [ -z "$after" ] || QI_AFTER[$f]="$after"
-    [ -z "$tags" ] || QI_TAGS[$f]="$tags"
-    [ -n "$w" ] || QI_WMETA[$f]="$project"$'\x1f'"$mode"$'\x1f'"$phases"
-  done <<<"$1"
-}
-
-# item_recs <file>... -> one record per item file for ITEM_JQ, all read by one awk: state, file,
-# task (its comment block cut, COMMENTS_AWK), the first weight in its header and the comment lines, then its header keys and values; fields end in \x1f and
-# the record in \x1e. Header keys by HDR_AWK; the object keeps the last of a repeated key and the
-# rules (after, tags, weight) read the first. A file gone by the time it is read (moved or finished
-# after the listing) is no item: read as one, it kept its listed state and lost every header, and
-# stats crashed on its missing queued: (ar-1405).
-# AQ_BRIEF=1: the task is cut to its first line, the lines that name a plan phase (CHAIN_JQ's chain_high, which orders a listing)
-# and the last `## Blocked`/`## Unblocked` heading (the line ITEM_JQ's hold reads), so a record is the header keys and the
-# comments, never the body, and the listing's order and hold are the full one's (items_json --brief).
-# AQ_KEYS=<key...>: the header alone, task empty, and only those keys in the record (items_json --heads); the
-# weight field still reads the first weight.
-# AQ_RECS_TO=<file>: the records are appended to that file, and each file's header_rows line (mtime 0) goes to
-# stdout instead, so a listing reads a done header once (done_side) and never holds a week's 8 MB of records in
-# a shell variable: each copy of it cost the shell about 0.07 s (ar-7868).
-# It runs in the C locale, as header_rows and queue_index do: they split on ASCII bytes, which no UTF-8
-# character holds, so the answer is the same at half the CPU of a UTF-8 locale (ar-7868).
-item_recs() {
-  printf '%s\n' "$@" | LC_ALL=C AQ_KEYS="${AQ_KEYS-}" AQ_BRIEF="${AQ_BRIEF-}" AQ_RECS_TO="${AQ_RECS_TO-}" AQ_DONE="$AQ_DIR/done/" AQ_HEADERLESS_LOG="$AQ_HEADERLESS_LOG" AQ_NOW="$(now_utc)" awk "$HDR_AWK$SKIP_AWK$COMMENTS_AWK"'
-  function brief(t,  L, n, i, last, out) {
-    n = split(t, L, "\n"); last = ""; out = L[1]
-    for (i = 2; i <= n; i++) {
-      if (L[i] ~ /(^|[ \t])Phases? [0-9]+( and [0-9]+)* of the plan \/[^:]+\.md:/) out = out "\n" L[i]
-      if (L[i] ~ /^## ([Uu]n)?[Bb]locked($|[^A-Za-z0-9_])/) last = L[i]
-    }
-    return last == "" ? out : out "\n" last
-  }
-  BEGIN { to = ENVIRON["AQ_RECS_TO"]; bf = ENVIRON["AQ_BRIEF"] != ""; nk = split(ENVIRON["AQ_KEYS"], ks, " "); for (i = 1; i <= nk; i++) keep[ks[i]] = 1 }
-  {
-    f = $0; task = ""; body = 0; w = ""; sw = 0; kv = ""; hs = 0; got = 0
-    if (to != "") delete h
-    while ((r = (getline line < f)) > 0) {
-      got = 1
-      if (body) { task = task line "\n"; continue }
-      if (line == "---") { if (nk) break; body = 1; continue }
-      if (hdr(line)) {
-        if (!nk || HK in keep) kv = kv HK "\037" HV "\037"
-        if (HK == "weight" && !sw++) w = HV; if (HK == "slug" && HV != "") hs = 1
-        if (to != "" && !(HK in h)) h[HK] = HV
-      }
-    }
-    close(f)
-    if (r < 0 && !got) next
-    if (index(f, ENVIRON["AQ_DONE"]) == 1) st = "done"; else { st = f; sub(/\/[^\/]*$/, "", st); sub(/.*\//, "", st) }
-    if (!hs && st != "done") { skip_headerless(f); next }
-    sub(/\n+$/, "", task)
-    cm_split(task); task = bf ? brief(CM_TASK) : CM_TASK
-    if (to == "") { printf "%s\037%s\037%s\037%s\037%s\037%s\036", st, f, task, w, CM, kv; next }
-    printf "%s\037%s\037%s\037%s\037%s\037%s\036", st, f, task, w, CM, kv >> to
-    hdr_row(f, 0) }'
-}
-
-# item_side <file> <after> <tags> <weight> <project> <mode> <phases> <after's finish> -> the file's
-# entry in ITEM_JQ's side table, from its header values: the hold of a queued item (HB_WHY and HB_STACK,
-# which the caller filled for every queued file it lists with one holds_load), a weight for an item with no
-# weight line, and the finish of its `after:` item; nothing when all three are empty.
-item_side() {
-  local HOLD="${HB_WHY[$1]-}" WEIGHT="" HOLD_STACK="${HB_STACK[$1]-}"
-  [ -n "$4" ] || weight_of "$5" "$6" "$7"
-  [ -z "$HOLD$WEIGHT$8$HOLD_STACK" ] || printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1e' "$1" "$HOLD" "$WEIGHT" "$8" "$HOLD_STACK"
-}
-
-# heads_need <keys> -> the header keys that deriving `by` and `row` read (origin; row, from) and the keys omit, one line.
-heads_need() {
-  local want=" $1 " k
-  [[ "$want" != *" by "* ]] || [[ "$want" == *" origin "* ]] || printf ' origin'
-  [[ "$want" != *" row "* ]] || for k in row from; do [[ "$want" == *" $k "* ]] || printf ' %s' "$k"; done
-}
-
-# heads_build <keys> -> the --heads program (REC_JQ, DERIVE_JQ, heads_derive, HEADS_BODY): `by` and `row` named in the keys are derived
-# as ITEM_JQ derives them (DERIVE_JQ), and the header keys they read (heads_need) are dropped again.
-heads_build() {
-  local want=" $1 " d="." drop="" k
-  [[ "$want" != *" by "* ]] || d+=" | derive_by"
-  [[ "$want" != *" row "* ]] || d+=" | derive_row"
-  for k in $(heads_need "$1"); do drop+=" | del(.$k)"; done
-  printf '%s%sdef heads_derive: %s%s; %s' "$REC_JQ" "$DERIVE_JQ" "$d" "$drop" "$HEADS_BODY"
-}
-
-# items_json [--brief] [--rows | --heads] <jq filter> <file>... -> these items as one JSON array (ITEM_JQ) through the filter.
-# --brief cuts each task to its first line, its plan-phase lines and its last Blocked heading (item_recs AQ_BRIEF) and derives everything
-# else as a full listing does: the order and the hold a body sets still read, so a reader of header keys, hold, ready and the title line gets the same values from
-# a fraction of the records. ITEM_JQ slurped a week of done bodies, 52-170M a scorecard read (ar-9435).
-# --rows derives no hold or weight (no index_load, no item_side), so its ready is not a wait: an item
-# carries its header keys, state, file and task alone, for a writer that reads only those (collect_rows).
-# --heads <keys> reads the header alone and keeps only those keys (item_recs AQ_KEYS): an item is its keys,
-# state and file, and no ITEM_JQ field is derived but `by` and `row` when named (heads_build), for a count over header keys alone
-# (class_started) or a month of done items (list --keys). ITEM_JQ
-# over a week of done headers cost 0.28 s a listing for fields the count never reads (ar-7521, ar-7868).
-# A listing reads every active header once (index_load) and the listed files once (item_recs), and asks every
-# queued item's hold in one call (holds_load), never a fork per file or per `after:` slug. The shared lock covers the active states
-# alone: the done index and the listed done files are read after it is let go (ar-5532).
+# items_json [--brief] [--rows | --heads <keys>] <jq filter> <file>... -> these items as one JSON array through the
+# filter: the store's item-list (src/queue/items.rs), which reads every listed file once and asks every queued
+# item's hold in one evaluation. --brief cuts each task to its first line, its plan-phase lines and its last
+# Blocked heading and derives everything else as a full listing does (ar-9435). --rows derives no hold or
+# weight, for a writer that reads header keys, state, file and task alone (collect_rows). --heads <keys> reads
+# the header alone and keeps those keys, deriving only `by` and `row` when named (class_started, list --keys;
+# ar-7521). The lock is let go by the op, or here when it never got it.
 items_json() {
-  local rows="" keys="" build="$ITEM_JQ" filter f a w p mo ph s afin brief=""
-  [ "$1" != --brief ] || { brief=1; shift; }
+  local args=() rc own
+  items_own
+  [ "$1" != --brief ] || { args+=(--brief); shift; }
   case "$1" in
-    --rows) rows=1; shift ;;
-    --heads) rows=1 keys="${2:?}"; shift 2 ;;
+    --rows) args+=(--bare); shift ;;
+    --heads) args+=(--heads "${2:?}"); shift 2 ;;
   esac
-  [ -z "$keys" ] || { build=$(heads_build "$keys"); keys="$keys$(heads_need "$keys")"; }
-  filter="$1"
+  local filter="$1"
   shift
   [ $# -gt 0 ] || { unlock_read; jq -nc "[] | $filter"; return; }
-  local -A LIST_MEMO=() QI_FIN=() QI_AFTER=() QI_TAGS=() QI_WMETA=() HB_WHY=() HB_DEAD=() HB_STACK=()
-  local LIST_MEMO_ON=1 recs listed="" act=() old=() held=() rc hfd hpid="" hout
-  local -a QI_DONE_WANT=()
-  for f in "$@"; do
-    case "$f" in "$AQ_DIR"/done/*) old+=("$f") ;; *) act+=("$f") ;; esac
-  done
-  recs="$(scratch_mktemp)" || { unlock_read; return 1; }
-  [ -n "$rows" ] || index_load "$@"
-  [ ${#act[@]} -eq 0 ] || AQ_BRIEF=$brief AQ_KEYS=$keys AQ_RECS_TO="$recs" item_recs "${act[@]}" >/dev/null
-  unlock_read
-  # Only done_side reads the done files' header lines, and --rows and --heads run no done_side.
-  if [ ${#old[@]} -eq 0 ]; then :; elif [ -n "$rows" ]; then AQ_BRIEF=$brief AQ_KEYS=$keys AQ_RECS_TO="$recs" item_recs "${old[@]}" >/dev/null
-  else listed="$(AQ_BRIEF=$brief AQ_KEYS=$keys AQ_RECS_TO="$recs" item_recs "${old[@]}")"; fi
-  {
-    # done_side first: it sets QI_FIN, which the active items' finishes read. The holds' call (holds_load's)
-    # runs while it reads done/, its answer read after: each was about 0.1 s of a queued listing on hp-victus,
-    # one after the other (ar-9524).
-    [ -n "$rows" ] || {
-      for f in "${act[@]}"; do [[ "$f" != */queued/* ]] || held+=("$f"); done
-      if [ ${#held[@]} -gt 0 ]; then
-        exec {hfd}< <(for f in "${held[@]}"; do
-          printf '%s\x1f%s\x1f%s\x1f\n' "${QI_AFTER[$f]-}" "${QI_TAGS[$f]-}" "$f"; done | hold_store hold-for)
-        hpid=$!
-      fi
-      done_side "$listed"
-      if [ -n "$hpid" ]; then
-        hout="$(cat <&"$hfd")"
-        exec {hfd}<&-
-        if wait "$hpid"; then holds_apply "$hout" "${held[@]}"; fi
-      fi
-      for f in "${act[@]}"; do
-        a="${QI_AFTER[$f]-}" w=1 p="" mo="" ph="" afin=""
-        for s in $a; do [[ "${QI_FIN[$s]-}" < "$afin" ]] || afin="${QI_FIN[$s]-}"; done
-        [ -z "${QI_WMETA[$f]+x}" ] || { w=""; IFS=$'\x1f' read -r p mo ph <<<"${QI_WMETA[$f]}"; }
-        item_side "$f" "$a" "${QI_TAGS[$f]-}" "$w" "$p" "$mo" "$ph" "$afin"
-      done
-    }
-    printf '\x1d'
-    cat -- "$recs"
-  } | jq -Rsc "$build | $filter"
+  printf '%s\n' "$@" | items_call "$own" item-list "${args[@]}" | jq -c "$filter"
   rc=$?
-  rm -f -- "$recs"
+  unlock_read
   return "$rc"
 }
 
-# item_json <file> [<var>] -> that item as one JSON object, on stdout or, given a var, into it. One item
-# asks the store for its own `after:` items instead of reading the whole queue's index, once the lock is let
-# go, as a listing reads done/. A caller under the shared lock that wants the object in a variable passes
-# the var: in a $(...) the unlock is the subshell's, and the caller held the lock through every hold the
-# item derives and whatever it did with the answer (show --points held it through notes board, ar-5532).
+# item_json <file> [<var>] -> that item as one JSON object (the store's item-one), on stdout or, given a var, into
+# it; exit 1 when the file is no item. A caller under the shared lock that wants the object in a variable passes
+# the var: in a $(...) the op is the subshell's, which cannot let this shell's lock go, and the caller held
+# the lock through every hold the item derives (show --points held it through notes board, ar-5532).
 item_json() {
-  local f m slug fin st a tags project mode phases w d s fs afin="" recs out
-  local -A HB_WHY=() HB_DEAD=() HB_STACK=()
-  IFS=$'\x1f' read -r f m slug fin st a tags project mode phases w _ < <(printf '0\t%s\n' "$1" | header_rows)
-  recs="$(item_recs "$1")"
+  local out own
+  items_own
+  out="$(items_call "$own" item-one "$1")" || { unlock_read; return 1; }
   unlock_read
-  [ -n "$recs" ] || return 1 # no slug header: item_recs named it on stderr, and an empty answer is not an item
-  for s in $a; do
-    d="$(latest_done "$s")"; [ -n "$d" ] || continue
-    fs="$(fm_get "$d" finished)"; [[ "$fs" < "$afin" ]] || afin="$fs"
-  done
-  [[ "$1" != */queued/* ]] || holds_load "$1" < <(printf '%s\x1f%s\x1f%s\x1f\n' "$a" "$tags" "$1")
-  out="$({ item_side "$1" "$a" "$tags" "$w" "$project" "$mode" "$phases" "$afin"; printf '\x1d%s' "$recs"; } |
-    jq -Rsc "$ITEM_JQ | .[]")" || return
   if [ -n "${2-}" ]; then printf -v "$2" '%s' "$out"; else printf '%s\n' "$out"; fi
 }
 
@@ -859,7 +554,7 @@ cmd_admission() {
 }
 
 # row_prios <states...> -> {"<board>:<id>": priority} of each open board row an item in those states
-# (done aside) works (its row: or from: board: header, ITEM_JQ's .row), one board_ids read of those rows,
+# (done aside) works (its row: or from: board: header, the items engine's .row), one board_ids read of those rows,
 # or nothing when no item works a row or notes cannot answer (each item then keeps its own line). The
 # row is where an item's priority lives (ar-3011): ORDER's row_prio reads it, so a retag re-ranks the
 # item. Only the rows items work: the map is bound into the jq program text, and the whole board's
@@ -915,14 +610,4 @@ cmd_owner_check() {
     printf '%s\t%s\n' "${asks[i + 1]}" "${own%%$'\n'*}"
     exit 3
   done
-}
-
-# weight_of <project> <mode> <phases> -> sets WEIGHT, heavy or light, for a listed item with no weight line
-# (src/queue/addsteps.rs weight_of, which add_resolve's op asks too). The memo key holds only what the op
-# reads (two phases or more, not which), so a listing asks once per project and mode.
-weight_of() {
-  local MEMO_V words
-  read -ra words <<<"$3"
-  memo "weight:$1:$2:$((${#words[@]} >= 2))" aq_store add-weight --map "$AQ_MAP" --project "$1" --mode "$2" --phases "$3"
-  WEIGHT="$MEMO_V"
 }

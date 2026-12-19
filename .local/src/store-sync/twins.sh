@@ -73,12 +73,12 @@ drop_twins() {
   g commit-tree "$t" -p HEAD -p "$1" -m "$4, a twin dropped: ${paths[*]##*/}"
 }
 
-# merge_settle <ref> <merge-tree exit> <merge-tree output> <message>: the merge of HEAD and <ref> that sync_one
-# fast-forwards to in place of a plain `git merge`, in MERGED, and the open copies it dropped, one a line, in
-# DROPPED (record_kept_closes): a conflict settle_lease and settle_closes settle between them (the lease paths
-# first, the rest by settle_closes), or a clean merge, each less its twins. MERGED is empty for a clean merge with
-# no twin, and for a conflict nothing settles. Twins go from a settled merge too: a close conflict in the sync gap
-# two hosts each added one slug in kept both copies, and agent-queue refused the slug, so dispatch never started it (ar-8392).
+# merge_settle <ref> <merge-tree exit> <merge-tree output> <message>: the merge commit of HEAD and <ref> that
+# merge_ref fast-forwards to, in MERGED, and the open copies it dropped, one a line, in DROPPED (record_kept_closes):
+# a conflict settle_lease and settle_closes settle between them (the lease paths first, the rest by settle_closes),
+# or a clean merge, each less its twins. MERGED is empty for a conflict nothing settles. Twins go from a settled
+# merge too: a close conflict in the sync gap two hosts each added one slug in kept both copies, and agent-queue
+# refused the slug, so dispatch never started it (ar-8392).
 merge_settle() {
   local ref="$1" trc="$2" tree="$3" msg="$4" base='' twins dt lt
   MERGED='' DROPPED=''
@@ -91,7 +91,7 @@ merge_settle() {
     DROPPED=$(tail -n +2 <<<"$tree") base=$(g rev-parse "$MERGED^{tree}") msg=$(g show -s --format=%s "$MERGED")
   elif [ "$trc" = lease ] && MERGED=$(g commit-tree "$tree" -p HEAD -p "$ref" -m "$msg, settled by the lease rule"); then
     base=$tree msg=$(g show -s --format=%s "$MERGED")
-  elif [ "$trc" = 0 ]; then
+  elif [ "$trc" = 0 ] && MERGED=$(g commit-tree "$(head -n 1 <<<"$tree")" -p HEAD -p "$ref" -m "$msg"); then
     base=$(head -n 1 <<<"$tree")
   else
     MERGED=''

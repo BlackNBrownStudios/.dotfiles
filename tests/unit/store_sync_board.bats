@@ -22,6 +22,8 @@ setup() {
   printf 'id:ar-6818\n' > "$seed/$P/.ids"
   printf '# agent-runtime\n\n## Inbox\n\n## Tasks\n### Now\n- [ ] base row #c1 <!-- id:ar-6818 -->\n  its note\n\n## Later\n- [ ] tail row <!-- id:ar-6700 -->\n' > "$seed/$P/README.md"
   printf '# Outbox\n\n## Outbox\n- [ ] first\n' > "$seed/outbox.md"
+  # notes-cli's outbox and captures locks, tracked in the real store as here.
+  : > "$seed/.outbox.lock"; : > "$seed/.captures.lock"
   git -C "$seed" add -A && git -C "$seed" commit -q -m seed
   git -C "$seed" push -q "$ORIGIN" master
   git clone -q "$ORIGIN" "$SANDBOX/a"; git clone -q "$ORIGIN" "$SANDBOX/b"
@@ -147,6 +149,87 @@ origin_file() { git -C "$ORIGIN" show "master:$1"; }
   run origin_file outbox.md
   assert_line "- [ ] from a"
   assert_line "- [ ] from b"
+}
+
+# notes_append <name> <line>: append a line as notes-cli's outbox append does: under its outbox lock,
+# a read of the whole file and an atomic rename of the new one, its temp file outside the clone so no sync commits it.
+notes_append() {
+  flock "$SANDBOX/$1/.outbox.lock" sh -c 'cat "$1" > "$2" && printf "%s\n" "$3" >> "$2" && mv "$2" "$1"' _ "$SANDBOX/$1/outbox.md" "$SANDBOX/outbox-$1.tmp" "$2"
+}
+
+@test "each working-tree merge of the notes store holds every notes-cli write lock (ar-10532)" {
+  # A git on PATH that, at each `git merge` (the step that rewrites the working tree), records whether
+  # each lock is free to a new holder, as a notes writer would find it.
+  local real shim="$SANDBOX/shim" rec="$SANDBOX/merges" m n
+  real=$(command -v git)
+  mkdir -p "$shim"
+  printf '%s\n' '#!/usr/bin/env bash' \
+    'a=("$@"); i=0' \
+    'while [ "$i" -lt "${#a[@]}" ]; do case "${a[$i]}" in -C|-c) i=$((i + 2)) ;; *) break ;; esac; done' \
+    'if [ "${a[$i]:-}" = merge ]; then while IFS= read -r l; do if flock -n "$l" true; then echo "free $l"; else echo "held $l"; fi; done <<< "$MERGE_LOCKS" >> "$MERGE_REC"; fi' \
+    "exec $real \"\$@\"" > "$shim/git"
+  chmod +x "$shim/git"
+  export MERGE_REC="$rec"
+  printf -- '- [ ] from a\n' >> "$SANDBOX/a/outbox.md"
+  sync_on a >/dev/null
+  printf -- '- [ ] from b\n' >> "$SANDBOX/b/outbox.md"
+  # b merges a's line beside its own; then a, with no edit of its own, fast-forwards to b's merge.
+  for m in b a; do
+    mkdir -p "$SANDBOX/home-$m/.local/state/notes"
+    # One a line: the sandbox path has a space in it.
+    MERGE_LOCKS="$SANDBOX/$m/.outbox.lock"$'\n'"$SANDBOX/$m/.captures.lock"
+    for n in ptask backlog report phone improvements; do MERGE_LOCKS+=$'\n'"$SANDBOX/home-$m/.local/state/notes/$n.lock"; done
+    export MERGE_LOCKS
+    PATH="$shim:$PATH" run sync_on "$m"
+    assert_success
+  done
+  run cat "$rec"
+  refute_output --partial "free"
+  assert_equal "$(wc -l < "$rec")" 14
+  for m in a b; do
+    assert_line "held $SANDBOX/home-$m/.local/state/notes/ptask.lock"
+    assert_line "held $SANDBOX/$m/.outbox.lock"
+    assert_line "held $SANDBOX/home-$m/.local/state/notes/backlog.lock"
+  done
+}
+
+@test "store-sync's notes write locks name every lock notes-cli takes over a vault file (ar-10532)" {
+  # Each lock notes-cli names: a `LOCK` const under its state dir, or a literal `*.lock` file. ingest's
+  # (`with_extension("lock")`) guards a file outside the vault, so no literal of it is here.
+  local want held
+  want=$(grep -rhoE '"[.a-z_]+\.lock"|LOCK: &str = "[a-z_]+"' "$REPO_ROOT/.local/src/notes-cli/src" | sed -E 's/.*"([.a-z_]+)"$/\1/; /\.lock$/!s/$/.lock/' | sort -u)
+  [ -n "$want" ]
+  held=$(sed -n '/^    WRITE_LOCKS=("/,/)$/p' "$BIN" | grep -oE '/[.a-z_]+\.lock"' | tr -d '/"' | sort -u)
+  run comm -23 <(printf '%s\n' "$want") <(printf '%s\n' "$held")
+  assert_output ""
+}
+
+@test "an outbox appended in a loop while syncs merge another host's lines keeps every line (ar-10532)" {
+  local stop="$SANDBOX/stop" wrote="$SANDBOX/wrote" pid k
+  # The appender writes until told to stop; no pacing, so its writes land inside every step of a sync.
+  ( i=0; while [ ! -e "$stop" ] && [ "$i" -lt 3000 ]; do
+      i=$((i + 1)); notes_append a "- [ ] a line $i" && printf -- '- [ ] a line %s\n' "$i" >> "$wrote"
+    done ) &
+  pid=$!
+  for k in 1 2 3 4 5 6; do
+    printf -- '- [ ] b line %s\n' "$k" >> "$SANDBOX/b/outbox.md"
+    run sync_on b
+    assert_success
+    run sync_on a
+    assert_success
+  done
+  : > "$stop"
+  wait "$pid"
+  run sync_on a
+  assert_success
+  [ -s "$wrote" ]
+  # Every appended line is in the working tree and in what a pushed, and so is each of b's.
+  run comm -23 <(sort "$wrote") <(sort "$SANDBOX/a/outbox.md")
+  assert_output ""
+  run comm -23 <(sort "$wrote") <(origin_file outbox.md | sort)
+  assert_output ""
+  run origin_file outbox.md
+  for k in 1 2 3 4 5 6; do assert_line "- [ ] b line $k"; done
 }
 
 # consume_vs_append <consumer> <appender>: both hosts hold two outbox lines; the consumer takes them out, as
@@ -280,6 +363,36 @@ STUB
   run sync_on b
   assert_success
   [ "$(wc -l < "$SANDBOX/aq.log")" = 2 ]
+}
+
+# ar-10171: plan_epic_propose filed ar-10161 for the kblab plan, razer took ar-10161 the same second, and the
+# merge moved ours to ar-10162, leaving the plan's epic: line on razer's telemetry row. The epic row's
+# #plan/<slug> tag names its plan, so that plan follows; another plan naming the old id stays.
+@test "a renumbered epic's plan names the new id on its epic: line, and another plan on the old id stays" {
+  sync_on b >/dev/null
+  mkdir -p "$SANDBOX/bin"
+  printf '#!/usr/bin/env bash\n:\n' > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  local plans="$SANDBOX/home-b/.agent/plans"
+  mkdir -p "$plans/_live" "$plans/agent-runtime"
+  printf '# kblab\n\nepic: ar-6819 (one front command)\n\n```\nepic: ar-6819\n```\n\n## Phases\n\n- [ ] P1 one\n' > "$plans/_live/kblab-front.md"
+  printf '# telemetry\n\nepic: ar-6819\n\n## Phases\n\n- [ ] P1 one\n' > "$plans/agent-runtime/telemetry.md"
+  add_rows a $BOARD '- [ ] fix(telemetry): ablation survives the rollover #plan/telemetry <!-- id:ar-6819 -->'
+  add_rows b $BOARD '- [ ] epic(views): one kblab command fronts every lab domain #plan/kblab-front #c1 <!-- id:ar-6819 -->'
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file "$BOARD"
+  assert_line --partial "one kblab command fronts every lab domain #plan/kblab-front #c1 <!-- id:ar-6820 -->"
+  run cat "$plans/_live/kblab-front.md"
+  assert_output "$(printf '# kblab\n\nepic: ar-6820 (one front command)\n\n```\nepic: ar-6819\n```\n\n## Phases\n\n- [ ] P1 one')"
+  run cat "$plans/agent-runtime/telemetry.md"
+  assert_line "epic: ar-6819"
+  grep -q "renumber: plan kblab-front follows its epic agent-runtime:ar-6819 to ar-6820" "$SANDBOX/home-b/.local/state/notes-sync/sync.log"
+  # Once followed, no merge is read twice.
+  run sync_on b
+  assert_success
+  [ "$(grep -c 'renumber: plan kblab-front' "$SANDBOX/home-b/.local/state/notes-sync/sync.log")" = 1 ]
 }
 
 # seed <path> <content>: one file both hosts start from, committed on a and pulled on b.

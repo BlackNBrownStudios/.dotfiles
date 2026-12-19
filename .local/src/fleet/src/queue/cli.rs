@@ -10,8 +10,9 @@
 //! coupling): `name US dir` a line, and the name of DIR (the dir itself, `default` for none).
 
 use super::{
-    addops, addstepops, admission, admitops, asks, briefops, gateops, hold, itemevent, lock, miss,
-    owners, phaseresolve, planops, rowparent, setops, store, story, storyops, tags, takesops,
+    addops, addstepops, admission, admitops, asks, briefops, cancel, gateops, hold, itemevent,
+    items, lock, miss, owners, phaseresolve, planfile, planops, rowparent, setops, store, story,
+    storyops, tags, takesops,
 };
 use crate::call::Call;
 use crate::clock;
@@ -27,13 +28,15 @@ pub const EX_DATAERR: i32 = 65; // mechanism: sysexits
 pub const EX_IOERR: i32 = 74; // mechanism: sysexits
 pub use crate::call::EX_TEMPFAIL; // LOCK_BUSY in the bash entry
 
-pub(crate) const SWITCHES: [&str; 6] = [
+pub(crate) const SWITCHES: [&str; 8] = [
     "--shared",
     "--held",
     "--board-gate",
     "--json",
     "--all",
     "--quiet",
+    "--brief",
+    "--bare",
 ];
 /// The flags every wrapper passes, whatever the op reads of them.
 const COMMON: [&str; 6] = [
@@ -334,19 +337,13 @@ fn op_ask_pending(c: &Call) -> Result<i32, String> {
     let names = |id: &str| asks::answer_names(&bin, &root, id);
     println!(
         "{}",
-        asks::pending(Some(&root), c.word(0, "an ask spec")?, &names)
+        asks::pending(
+            Some(&root),
+            &agent_core::sheet_rows::notes_dir(),
+            c.word(0, "an ask spec")?,
+            &names
+        )
     );
-    Ok(0)
-}
-
-/// `ask-options <id>`: the ask's answer vocabulary, one option a line.
-fn op_ask_options(c: &Call) -> Result<i32, String> {
-    let root = asks_root(c)?;
-    let id = c.word(0, "an ask id")?;
-    let id = id.split('=').next().unwrap_or(id);
-    if let Some(ask) = asks::read(&root, id) {
-        lines(&asks::options(&ask));
-    }
     Ok(0)
 }
 
@@ -592,7 +589,7 @@ fn own_flags(op: &str) -> &'static [&'static str] {
         "lock" => &["--fd", "--shared"],
         "find" => &["--held", "--sid"],
         "ask-pending" => &["--asks", "--ask-bin"],
-        "ask-options" | "gate-queue-tag" => &["--asks"],
+        "gate-queue-tag" => &["--asks"],
         "gate-board-tag" => &["--day"],
         "pull-ok" => &["--signals"],
         "owners" => &["--kind", "--value", "--self", "--own-plan", "--held"],
@@ -669,7 +666,6 @@ fn gate_op(c: &Call) -> Option<Result<i32, String>> {
         "hold-pending" => op_hold_pending(c),
         "grant-names" => op_grant_names(c),
         "stack-pr" => op_stack_pr(c),
-        "ask-options" => op_ask_options(c),
         "ask-dead" => c.word(0, "an answer").map(|w| i32::from(!asks::dead(w))),
         "gate-queue-tag" => op_gate_queue_tag(c),
         "gate-board-tag" => op_gate_board_tag(c),
@@ -705,10 +701,13 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| addops::op(&c))
             .or_else(|| addstepops::op(&c))
             .or_else(|| itemevent::op(&c))
+            .or_else(|| items::op(&c))
             .or_else(|| noted(&c, &storyops::OPS, storyops::run))
             .or_else(|| noted(&c, &takesops::OPS, takesops::run))
             .or_else(|| briefops::op(&c))
+            .or_else(|| c.route(&cancel::OPS, cancel::run))
             .or_else(|| c.route(&planops::OPS, planops::run))
+            .or_else(|| noted(&c, &planfile::OPS, planfile::run))
             .or_else(|| c.route(&phaseresolve::OPS, phaseresolve::run))
             .or_else(|| setops::op(&c))
             .or_else(|| noted(&c, &rowparent::OPS, rowparent::run))

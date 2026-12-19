@@ -19,6 +19,8 @@ mod hand;
 mod ingest;
 #[path = "ptask_writer/ready.rs"]
 mod ready;
+#[path = "ptask_writer/waiting.rs"]
+mod waiting;
 use caller::as_writer;
 
 struct Home(PathBuf);
@@ -1184,7 +1186,8 @@ fn a_flag_names_no_writer_and_no_name_sends_an_automated_row_past_the_outbox() {
         "{ob}"
     );
     // The same calls from the named script, which vouches for the name, still wait: a queue
-    // item's row goes through ingest whatever tool writes it.
+    // item's row goes through ingest whatever tool writes it, bar a vouched plan phase, which
+    // files at once while notes-admit-plan-phase is on (ar-10518).
     assert_eq!(
         code(add_from(
             &h,
@@ -1205,7 +1208,7 @@ fn a_flag_names_no_writer_and_no_name_sends_an_automated_row_past_the_outbox() {
             &["--origin", "plan"],
             "feat(ui): phase two #size/s",
         )),
-        Some(4)
+        Some(0)
     );
 }
 
