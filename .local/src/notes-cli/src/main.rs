@@ -920,6 +920,17 @@ enum PtaskCmd {
         /// The row's id, as `ar-142`
         id: String,
     },
+    /// The open row with this id off `## Tasks` to the end of `## Waiting`, its block whole: what
+    /// a held writer runs right after it gates a row. Refuses a row with no `#after/`, `#at/` or
+    /// `#ask/` gate; a started row stays on the board unless --unstart; a row already waiting is
+    /// a no-op; no such row exits 1
+    Wait {
+        /// Un-start a started row (`[ ]`, its `run:` stamp gone) and move it in one write
+        #[arg(long)]
+        unstart: bool,
+        /// The row's id, as `ar-142`
+        id: String,
+    },
     /// An open row that is not work yet back to the project's `## Inbox` for the planner: its
     /// text and details become an Inbox line ending `(was <id>)`, and the row is dropped
     /// `moved: inbox (<why>)`. Refuses a started row and a row with open children

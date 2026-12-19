@@ -393,7 +393,7 @@ return_row_back() {
   # Un-started (dropped with --drop) through notes; the row a shaped-in-place return hands back (AQ_SHAPED_ROW) is cleaned
   # of its shaping first, and one that cannot be stays started (setrows.rs unstart_row, ar-8899). rc 1 prints the command by hand.
   local hint rc=0
-  hint="$(aq_story unstart-row --row "${rows[i]}" --profile "${profs[i]}" --owner "${lanes[i]}" ${drop:+--why "$why"} --shaped "${AQ_SHAPED_ROW:-}")" || rc=$?
+  hint="$(aq_story unstart-row --row "${rows[i]}" --profile "${profs[i]}" --owner "${lanes[i]}" ${drop:+--why "$why"} --shaped "${AQ_SHAPED_ROW:-}" --gates "${gates[i]}")" || rc=$?
   [ "$rc" -le 1 ] || store_rc "$rc"
   [ "$rc" -eq 0 ] || { echo "agent-queue: ${chain[i]} is returned, but its board row ${rows[i]#*:} on ${rows[i]%%:*} was not $did: $hint" >&2; return 1; }
 }

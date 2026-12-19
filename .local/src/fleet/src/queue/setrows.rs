@@ -20,7 +20,14 @@ use std::path::Path;
 pub(crate) const OPS: [(&str, &[&str]); 4] = [
     (
         "unstart-row",
-        &["--row", "--profile", "--owner", "--why", "--shaped"],
+        &[
+            "--row",
+            "--profile",
+            "--owner",
+            "--why",
+            "--shaped",
+            "--gates",
+        ],
     ),
     ("unstart-takes", &["--rows", "--held"]),
     ("takes-feed", &["--board", "--id"]),
@@ -187,7 +194,9 @@ pub struct Unstarted {
 /// unstart_row: un-start the board row `row` through notes on its profile and lane (the agent owner's flag as
 /// mark_row gives it); given a `why`, drop it undelivered instead (return --drop). `shaped`: the row a
 /// shaped-in-place return hands back (cmd_return), cleaned first (clear_shaping_row); one that cannot be stays
-/// started, so no pass reads it open with "Change no code" on it (ar-8899).
+/// started, so no pass reads it open with "Change no code" on it (ar-8899). `gates`, the tags a return just put
+/// on it (space-separated): one an `after/`, `at/` or `ask/` gate holds is un-started and moved into its
+/// sheet's `## Waiting` in one write (`ptask wait --unstart`), so it is never open and held on the board.
 pub fn unstart_row(
     n: &dyn Notes,
     row: &str,
@@ -195,10 +204,18 @@ pub fn unstart_row(
     owner: &str,
     why: &str,
     shaped: bool,
+    gates: &str,
 ) -> Unstarted {
     let (board, id) = split(row);
     let agent = agent_lane(owner);
-    let verb = if why.is_empty() { "unstart" } else { "drop" };
+    let waits = gates
+        .split_whitespace()
+        .any(|t| super::waiting::waiting_gate(t.trim_start_matches('#')));
+    let verb = match (why.is_empty(), waits) {
+        (false, _) => "drop",
+        (true, true) => "wait --unstart",
+        (true, false) => "unstart",
+    };
     let tail = if why.is_empty() { "" } else { " --why <why>" };
     let mut done = Unstarted {
         hint: format!("{} {verb} {id}{tail}", hint_head(prof, board, agent)),
@@ -213,7 +230,8 @@ pub fn unstart_row(
     if !n.present() {
         return done;
     }
-    let mut rest = vec![verb, id];
+    let mut rest: Vec<&str> = verb.split(' ').collect();
+    rest.push(id);
     if !why.is_empty() {
         rest.extend(["--why", why]);
     }
@@ -298,7 +316,7 @@ pub fn repoint_row(
         return said;
     };
     if !items.iter().any(|i| i.row == row && i.slug != slug) {
-        let u = unstart_row(n, row, prof, owner, "", false);
+        let u = unstart_row(n, row, prof, owner, "", false, "");
         if u.ok {
             said.out.push(format!(
                 "{slug}: board row {id} on {board} un-started, the item works another row"
@@ -336,7 +354,7 @@ fn op_unstart_row(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     let row = c.need("--row")?;
     let shaped = !row.is_empty() && v(c, "--shaped") == row;
     let (prof, owner, why) = (v(c, "--profile"), v(c, "--owner"), v(c, "--why"));
-    let u = unstart_row(n, row, prof, owner, why, shaped);
+    let u = unstart_row(n, row, prof, owner, why, shaped, v(c, "--gates"));
     u.warn.iter().for_each(|l| eprintln!("{l}"));
     if u.ok {
         return Ok(0);
@@ -417,7 +435,7 @@ mod tests {
     #[test]
     fn unstart_row_unstarts_or_drops_and_says_the_command_by_hand() {
         let n = Fake::new(&[]);
-        let u = unstart_row(&n, "ar:ar-9", "lab", "", "", false);
+        let u = unstart_row(&n, "ar:ar-9", "lab", "", "", false, "");
         assert!(u.ok);
         assert_eq!(
             u.hint,
@@ -428,23 +446,32 @@ mod tests {
             ["lab|ptask ar --owner agent unstart ar-9"]
         );
         let n = Fake::new(&[("drop", 1, "")]);
-        let u = unstart_row(&n, "ar:ar-9", "", "human", "gone", false);
+        let u = unstart_row(&n, "ar:ar-9", "", "human", "gone", false, "after/ar-1");
         assert!(!u.ok);
         assert_eq!(u.hint, "notes ptask ar  drop ar-9 --why <why>");
         assert!(n.saw("ptask ar drop ar-9 --why gone"));
+        // A return that gated the row on a waiting gate un-starts it into Waiting in one write.
+        let n = Fake::new(&[]);
+        let u = unstart_row(&n, "ar:ar-9", "", "", "", false, "hold/x after/ar-1");
+        assert!(u.ok);
+        assert_eq!(u.hint, "notes ptask ar --owner agent wait --unstart ar-9");
+        assert_eq!(
+            *n.calls.borrow(),
+            ["|ptask ar --owner agent wait --unstart ar-9"]
+        );
     }
 
     #[test]
     fn a_shaped_row_is_cleaned_first_and_a_failed_clean_leaves_it_started() {
         let feed = r#"{"rows":[{"project":"ar","id":"ar-9","tags":["shaping","size/s"],"details":["keep me","Shape agent row ar-9: change no code"]}]}"#;
         let n = Fake::new(&[("board --json --id ar-9", 0, feed)]);
-        let u = unstart_row(&n, "ar:ar-9", "", "agent", "", true);
+        let u = unstart_row(&n, "ar:ar-9", "", "agent", "", true, "");
         assert!(u.ok, "{:?}", u.warn);
         assert!(n.saw("ptask ar --owner agent edit ar-9 --allow-unbriefed --brief=keep me"));
         assert!(n.saw("ptask ar --owner agent tag --remove shaping ar-9"));
         assert!(n.saw("ptask ar --owner agent unstart ar-9"));
         let n = Fake::new(&[("board --json --id ar-9", 0, feed), ("tag --remove", 1, "")]);
-        let u = unstart_row(&n, "ar:ar-9", "", "agent", "", true);
+        let u = unstart_row(&n, "ar:ar-9", "", "agent", "", true, "");
         assert!(!u.ok);
         assert_eq!(u.warn, ["agent-queue: row ar-9 on ar kept its #shaping tag: notes ptask ar --owner agent tag --remove shaping ar-9"]);
         assert!(
@@ -453,7 +480,7 @@ mod tests {
         );
         // A row with neither the tag nor the paragraph is no write.
         let n = Fake::new(&[("board --json --id ar-9", 0, r#"{"rows":[]}"#)]);
-        assert!(unstart_row(&n, "ar:ar-9", "", "", "", true).ok);
+        assert!(unstart_row(&n, "ar:ar-9", "", "", "", true, "").ok);
         assert!(!n.saw("edit") && !n.saw("tag --remove"));
     }
 
