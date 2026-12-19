@@ -1258,7 +1258,8 @@ gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --plan "$SANDBOX/orig.md" --project level --from auto:plans --priority low
   assert_success
-  run grep -- '--owner agent add' "$NOTES_FIXTURE/calls.log"
+  # The phase brief is three lines (ar-10634), so the add's flags and words follow its check: line.
+  run grep -- '^check: ' "$NOTES_FIXTURE/calls.log"
   assert_output --partial " --detail=item: orig-p1 --origin plan -- "
   # A filer that does name one keeps it.
   assert_output --partial "one (P1, P) #low"
