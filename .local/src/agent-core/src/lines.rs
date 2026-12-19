@@ -43,7 +43,7 @@ pub fn one_line(text: &str) -> String {
 /// the record writes `tag#v0.5.6` where the sheet has `tag #v0.5.5/#v0.5.6`, and a tag put before
 /// a `)` reads `both #c1123);` where the line said `both);`. Not `md::tag_span`: its tags stop at
 /// the `:` of a `#p:<project>` tag, which this cut must take whole. A marker comment
-/// (`<!-- cause:... -->`, to its `-->` or the line's end) is cut whole the same way: intake stamps
+/// (`<!-- cause:... -->`, closed by its `-->`) is cut whole the same way: intake stamps
 /// a fleet-bench line's cause marker as it moves the line to the Inbox, so a key that kept its
 /// words left each such outbox line open for good and churn counted it filed twice (ar-10349).
 pub fn fold_line(text: &str) -> String {
@@ -70,16 +70,19 @@ pub fn fold_line(text: &str) -> String {
     words
 }
 
-/// `text` with each `<!-- ... -->` comment cut, an unclosed one to the end.
+/// `text` with each closed `<!-- ... -->` comment cut; an unclosed `<!--` is words and stays.
 fn without_markers(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.contains("<!--") {
         return text.into();
     }
     let (mut out, mut rest) = (String::new(), text);
     while let Some(i) = rest.find("<!--") {
+        let Some(j) = rest[i..].find("-->") else {
+            break;
+        };
         out.push_str(&rest[..i]);
         out.push(' ');
-        rest = rest[i..].find("-->").map_or("", |j| &rest[i + j + 3..]);
+        rest = &rest[i + j + 3..];
     }
     out.push_str(rest);
     out.into()
@@ -99,7 +102,8 @@ mod tests {
             fold_line(added),
             "check watch churn tripped since 2026 12 18"
         );
-        assert_eq!(fold_line("a <!-- id:x --> b <!-- open"), "a b");
+        assert_eq!(fold_line("a <!-- id:x --> b"), "a b");
+        assert_eq!(fold_line("the <!-- parser A"), "the parser a");
         assert_eq!(fold_line("ship it <!-- since --> #high"), "ship it");
     }
 }
