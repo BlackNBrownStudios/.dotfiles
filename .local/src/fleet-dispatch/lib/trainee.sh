@@ -682,8 +682,8 @@ trainee_reason_key() {
 # worker takes (all_open) and the tier-3 rows (t3_rows), judged or not, since trainee_row_why is the trainee's rule and the promoted item still meets
 # item_tier and trainee_public_why. The judged rows alone (day_picks) were about 9 a day of 653 open
 # #pts/1-3 rows (2026-11-19). A verdict still holds a row as picks and t3_ready read it: `failed` (its
-# session died), and a `skip` the policy still defines for the row's current text, unless the row is
-# gated and the skip is no compliance_held one (ar-10537).
+# session died), a `skip` the policy still defines for the row's current text on an ungated row, and on a
+# gated row only a compliance_held skip (ar-10537).
 # A triage_queued red is triage_promote's, as in picks.
 trainee_rows() {
   local d prof w projects=() walks=() order
@@ -717,8 +717,8 @@ trainee_rows() {
     ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
     | ($b[0].rows // [] | map(select(.id != null) | {key: ([.project, .owner, .id] | tostring), value: ((.details // []) | join("\n"))}) | from_entries) as $briefs
     | map(select(.owner == "agent" and (triage_queued | not)) | . as $c | $by[[.project, .owner, .key] | tostring] as $d
-      | select($d == null or ($d.verdict != "failed" and (($c.gated == true and ($d | compliance_held($c) | not)) or $d.verdict != "skip"
-          or (($d | usable($prules)) and ($d | holds($c))) == false)))
+      | select($d == null or ($d.verdict != "failed" and (if $c.gated == true then ($d | compliance_held($c) | not)
+          else $d.verdict != "skip" or (($d | usable($prules)) and ($d | holds($c))) == false end)))
       | . + {area: row_area($d; $games), brief: ($briefs[[.project, .owner, .key] | tostring] // "")}
       | if .why == null then rank_fields($today) else . end)
     | unique_by([.project, .key]) | rank | .[]' "$d/rows"
