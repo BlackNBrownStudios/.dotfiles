@@ -53,7 +53,7 @@ fn near_at(hold: &str, near: &str) -> bool {
 /// `held`: each queued item whose `hold` names a pending gate, which belongs on its board row. A job
 /// item is not one: its command is its record, which no row can carry, so it waits queued on its
 /// gate (agent-queue add admits it held; agent-land's timed After deploy: steps are jobs). Nor is an
-/// `at:` hold up to `near` (a local `YYYY-MM-DDTHH:MM`, 24 h out): the reap returns only a farther one.
+/// `at:` hold up to `near` (a local `YYYY-MM-DDTHH:MM`, HELD_AT_NEAR_H out): the reap returns only a farther one.
 pub fn gate_held(items: &[Value], near: &str) -> R<Option<String>> {
     let mut hits = Vec::new();
     for it in items {
