@@ -580,7 +580,7 @@ declare -gA REAP_HOST=()
 # HUMAN_ASK_JQ (lib/human-ask.sh) holds the item tests: human_ask reads `asker:`, which dispatch stamps at promote from
 # notes' chain event log (asker_map, below).
 
-# The one canary predicate: `from: canary`, the field `fleet-triage canary queue` sets and agent-queue's OUTCOME_JQ reads (847 of 847
+# The one canary predicate: `from: canary`, the field `fleet-triage canary queue` sets and agent-queue's outcome stamp (fleet src/queue/outcome.rs) reads (847 of 847
 # items agree with the tag it also writes, 2026-11-29). is_canary, canary_top_up, live_canaries and host_takers use it.
 # shellcheck disable=SC2016
 CANARY_JQ='def canary_item: (.from // "") == "canary";'

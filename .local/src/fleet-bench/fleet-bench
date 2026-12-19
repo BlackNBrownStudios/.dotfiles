@@ -649,7 +649,7 @@ def ci_cell($r; $ci; $n): if $r == null then "-" else "\($r)" + (if $ci then " (
 def vs_ci($a; $b): if $a == null or $b == null then null elif $a.lo > $b.hi then "above" elif $a.hi < $b.lo then "below" else "overlap" end;
 def hold_key: "fix(hold): \(.name) went red";
 def ratio($a; $b): if $b == 0 then null else ($a / $b * 1000 | round) / 1000 end;   # 3 places, null over none
-# landed, rated: the stamped outcome of a done item (agent-queue OUTCOME_JQ); rated is what a landed rate is over
+# landed, rated: the stamped outcome of a done item (agent-queue, fleet src/queue/outcome.rs); rated is what a landed rate is over
 # landed, rated, sids, prkeys, itemkey and ep have a copy in src/bench/items.rs, which skills and landed read until models is ported.
 def landed: .outcome == "landed";
 # sids: the session ids of an item; the models, skills, sources and matrix tables share it

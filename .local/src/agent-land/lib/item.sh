@@ -537,7 +537,7 @@ after_merge_add() {
 # step, an after-merge step, --outage's tests.yml run), added at high priority from the landed item to its
 # project ($project), and one "<label>:" line saying what became of it; one that is not added names the add to run.
 # An empty <title> is a deploy step's: `check(deploy): <step> (left by <pr>)`. Its kind is check, whose kinds.json
-# exit is report, so a clean run reads unrated, not no-pr (OUTCOME_JQ; a chore title counted 159 clean runs as
+# exit is report, so a clean run reads unrated, not no-pr (fleet src/queue/outcome.rs; a chore title counted 159 clean runs as
 # misses in a week, ar-8836). Its area is deploy, not after-merge: `notes ptask` links a row to its area system's
 # standing epic, and after-merge is no system (hc-1842). A <run> makes it a job item (`--mode job --run <run>`) that
 # dispatch runs with no Claude session, as a command After deploy: step or an after-merge step with a Command: is

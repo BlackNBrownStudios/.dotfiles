@@ -124,7 +124,7 @@
 #       A failed close with no --end and no end_reason on the item records `stopped` (a canary's: none, its oracle is its cause), so every failed run says how it ended (ar-8501, ar-9764).
 #       --cause (a requeue) tells the run's outcome why it went back, one of MOVE_CAUSES (lib/end-reasons.sh); an
 #       UNRATED_CAUSES one (a green PR handed to a lander, a lost host) files it unrated. Every outcome carries a cause.
-#       A close stamps the item's landing verdict, outcome: landed, no-pr, unrated, failed or cancelled (OUTCOME_JQ),
+#       A close stamps the item's landing verdict, outcome: landed, no-pr, unrated, failed or cancelled (fleet src/queue/outcome.rs),
 #       the one field every reader counts; a set on a done item stamps it again.
 #   backfill-outcome [--days N] [--dry-run]    stamp outcome: on the done items of the last N days (30) that lack it or disagree
 #   backfill-briefs [--dry-run | --check]    each open agent row with no brief gets the brief of the item that worked it, and an open
@@ -544,28 +544,6 @@ AQ_EX_PHASE_OPEN=9
 # stopped). A canary closed failed with no end is the oracle's verdict (fleet-dispatch canary-close): its
 # run is filed unrated, so a task every model fails never counts against the lane. A redo gets none here: trainee-reject filed the reviewer's, which a why would replace. A
 # model-lane error never fails the move.
-# OUTCOME_JQ: the landing verdict a done item is stamped with (`outcome:`), the one every reader counts
-# (fleet-bench, agent-land, credit-backfill, fleet-dispatch, day-log, hub-core, model-lane): cancelled;
-# unrated for a canary (from: canary, scored by its oracle, not by landing) and for an UNRATED_ENDS end (a
-# cause outside the model, landed_by_other's PR included); landed for done ok with a PR (agent-land's merge); failed; and an ok close with
-# no PR reads its kind's `exit` in kinds.json (its `type:`; none or an unknown one is pr): no-pr when that
-# kind ends in a PR, unrated when it ends in a report, a doc or a proof, so a clean check is no miss; a
-# `verify` item is a proof whatever its kind, as fleet-dispatch starts it. So is an item from an ask (`ask:<id>`, the
-# carry-out or resume of an answer), a merge train's runner (`auto:train`) and a session (`session`, a hand task the
-# session filed for itself): each ends in an answer carried out, a merge or a proof, not in a PR of its own, and its
-# title carries the kind of the work (chore, fix), so the item is read by its `from:` as a canary is (ar-9063).
-# outcome($exits; $unrated): $exits maps kind to exit, $unrated is UNRATED_ENDS as a JSON array.
-OUTCOME_JQ='def outcome($exits; $unrated):
-  if .status == "cancelled" then "cancelled"
-  elif .from == "canary" then "unrated"
-  elif (.end_reason // "") | IN($unrated[]) then "unrated"
-  elif .status == "ok" and (.pr // "") != "" then "landed"
-  elif .status == "failed" then "failed"
-  elif .status != "ok" then null
-  elif (" \(.tags // "") " | contains(" verify ")) then "unrated"
-  elif (.from // "") | (. == "session" or . == "auto:train" or startswith("ask:")) then "unrated"
-  elif ($exits[.type // ""] // "pr") == "pr" then "no-pr"
-  else "unrated" end;'
 
 [[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
 
@@ -614,7 +592,7 @@ case "${1:-}" in
   phases-resolve) shift; cmd_phases_resolve "$@" ;;
   plan-drift) shift; cmd_plan_drift "$@" ;;
   backfill-briefs) shift; aq_store backfill-briefs --entry "$0" --map "$AQ_MAP" --in-session "$(caller_in_session && echo 1)" -- "$@" ;;
-  backfill-outcome) shift; cmd_backfill_outcome "$@" ;;
+  backfill-outcome) shift; outcome_store outcome-backfill -- "$@" ;;
   -h | --help | '') sed -n '2,/^# >>> tool libs/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
   *) die "unknown verb: $1 (try --help)" ;;
 esac
