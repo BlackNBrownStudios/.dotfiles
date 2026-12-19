@@ -319,3 +319,27 @@ doctor_layout() {
   run "$MKT" doctor "$SANDBOX/nowhere"
   assert_failure 2
 }
+
+@test "stale lists an approved item with no send past the cutoff, and clears once it is logged or skipped" {
+  local a b
+  a="$(draft)"; b="$(draft)"
+  "$AGENT_ASK" answer "$(ask_of "$a")" hand >/dev/null
+  "$AGENT_ASK" answer "$(ask_of "$b")" hand >/dev/null
+  "$MKT" answer "$a" "$(ask_of "$a")"
+  "$MKT" answer "$b" "$(ask_of "$b")"
+  run "$MKT" stale
+  assert_success
+  assert_output '0 approved item(s) unsent for more than 3 days'
+  # age both verdicts by 10 days in the ledger
+  sed -i 's/"ts":"[0-9-]*T/"ts":"2020-01-01T/' "$MKT_LEDGER_DIR"/dodge/*.jsonl
+  run "$MKT" stale
+  assert_failure 1
+  assert_output --partial "$a"$'\t'reddit$'\t'hand
+  assert_output --partial '2 approved item(s) unsent for more than 3 days'
+  "$MKT" log "$a" https://reddit.com/r/dodge/9
+  "$MKT" skip "$b"
+  run "$MKT" stale
+  assert_success
+  run "$MKT" stale --max-days x
+  assert_failure
+}

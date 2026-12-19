@@ -19,6 +19,7 @@
 #   mkt metrics <id> <json>      how a sent item did: {metrics: {name: n}, window: {from, to, final}}
 #                                (the same numbers again write nothing)
 #   mkt costs <costs.csv> [--max-age-days N] [--age-only]   the rows older than N days (183) or not verified (--age-only: by date only); exit 1 when any
+#   mkt stale [--max-days N]     the approved items with no send after N days (3); exit 1 when any
 #   mkt doctor [<docs-dir>]      check the marketing lab layout (docs/operations/mkt.md): each product's files,
 #                                pitch and forms citing live claims, the strategy and metrics registries; exit 1 on a problem
 set -uo pipefail
@@ -49,6 +50,9 @@ HAND_WORDS_MAX=2
 DOCS="${MKT_DOCS_DIR:-$(dirname "$CHANNELS")}"
 # A costs.csv row is due a re-check once its last_checked is older than this (6 months).
 COSTS_MAX_AGE_DAYS=183
+# An approved item (a `post` or `hand` verdict, no send) is overdue after this many days: the answer
+# is in, so the send or `mkt log` is all that is left (mkt-67: eight sat approved for a month).
+STALE_MAX_DAYS=3
 
 usage() { sed -n '2,/^set -uo/{/^set -uo/d;s/^# \{0,1\}//;p}' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
 die() { echo "mkt: $*" >&2; exit 1; }
@@ -475,6 +479,24 @@ cmd_costs() {
 }
 
 # The layout rules of docs/operations/mkt.md, "Marketing lab layout", one problem per line.
+cmd_stale() {
+  local days="$STALE_MAX_DAYS"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --max-days) days="${2:-}"; shift 2 ;;
+      *) die "stale: unknown argument $1" ;;
+    esac
+  done
+  [[ "$days" =~ ^[0-9]+$ ]] || die "stale: --max-days takes a whole number of days"
+  local rows
+  rows="$(items | jq -r --argjson d "$days" --argjson now "$(date +%s)" '.[]
+    | select(.state == "approved" and ((.decided // .created) | fromdate) < $now - $d * 86400)
+    | [.id, .channel, (.verdict // "-"), .decided, .title] | @tsv')"
+  [ -z "$rows" ] || printf '%s\n' "$rows"
+  printf '%s approved item(s) unsent for more than %s days\n' "$(grep -c . <<<"$rows")" "$days"
+  [ -z "$rows" ]
+}
+
 cmd_doctor() {
   local dir="${1:-$DOCS}"
   [ -d "$dir" ] || { echo "unreadable: marketing docs dir $dir"; exit 2; }
@@ -495,6 +517,7 @@ case "$cmd" in
   metrics) cmd_metrics "$@" ;;
   scorecard) cmd_scorecard "$@" ;;
   costs) cmd_costs "$@" ;;
+  stale) cmd_stale "$@" ;;
   doctor) cmd_doctor "$@" ;;
   -h|--help|help) usage 0 ;;
   *) usage ;;
