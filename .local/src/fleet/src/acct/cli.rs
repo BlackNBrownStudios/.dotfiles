@@ -1,543 +1,829 @@
-//! `claude-acct store <op> ...`: the core the bash libs call (the entry's `acct_store`) until the
-//! verbs that call it are ported. Not a user verb. Every op prints and exits 0, as the bash
-//! function it replaced did when it found nothing, but `gateway-get`, which exits 1 when it reads
-//! nothing, as its did; EX_USAGE is a call the op does not know.
-//!
-//! The entry's `acct_store` passes `--proc` (the proc dir) and `--home` to every op, whichever it
-//! reads of them; the main account's dir is `--home`'s `.claude`:
-//! - `config-dir PID`, `gateway PID`: one process's value, empty for none.
-//! - `norm-dir DIR`: DIR as the accounts file spells it.
-//! - `email [DIR]`: the address DIR (else home) is logged in as.
-//! - `accounts-file`: the accounts file's path (agent-core's account.rs is its one reader).
-//! - `fleet --now N`: the Claude fleet sum of the usage rows on stdin (usage.rs).
-//! - The gateway and route probes (route.rs), each told where to read and write by the entry's
-//!   `acct_route` flags (`ROUTE_FLAGS`): `source-host NAME` (the host that reads a source, none
-//!   for this one), `gateway-get KEYFILE PATH`, `route-refused KEYFILE MODEL`, `route-paced KEYFILE
-//!   MODEL SOURCE RUN_USD` (why a route takes no start, empty while it does) and `route-rpd MODEL
-//!   RPD` (today's requests on it).
-//! - The usage readers (fetch.rs), told the route flags and the settings the entry read by its
-//!   `acct_usage` (`USAGE_FLAGS`): `usage [--nospend] [--all] [--only NAMES]` (a usage row per
-//!   account, and under `--all` per source, folded onto their parents), `sources` (the sources
-//!   file's rows, 11 US-separated fields a line), `alert-ready` (exit 1 when source.ALERT was not
-//!   read), `fetch-source NAME` (one source's usage JSON; exit 3 for no such source, 1 unread) and
-//!   `session-rate [--nospend] [--source NAME]`.
-//! - The report ops (report.rs), each over the usage rows on stdin (a stream or an array) and
-//!   `--now N`, and each printing what the bash verb printed: `status`, `fleet-line` and `allowance`
-//!   (`--allow TEXT`, or `--src` and `--pct`), `textfile`, `room [--json]` (the pick's dir on stdout,
-//!   its sentence on stderr, exit 0, 2 unread, 1 none), `room-source NAME` (one row on stdin, the
-//!   route flags, `--kind --key --model --json`; exit as `room`), `check-usage`, `check-pace` and
-//!   `check-underuse [SOURCE...]` (`--hours --gap`; exit 1 trips), `cost` (Prometheus's answer on
-//!   stdin; exit 2 when it is not one), `model-ids` (a gateway's /v1/models on stdin; exit 1 when it
-//!   is not one) and `gateway-snapshot` (teams, keys, sources and routing as four documents on
-//!   stdin, `--url --conf --at`; exit 3 for a second page of keys, 1 for an answer not JSON).
+//! claude-acct's verbs past the launch ones (launch.rs takes those first): the read-only reports
+//! `status`, `textfile`, `gateway`, `room`, `check`, `models`, `usage-source`, `source-host`, `cost`
+//! and `accounts-json`. The numbers and words of each are report.rs's and the usage rows fetch.rs's;
+//! what is here is each verb's arguments, the environment and settings they read (`Env`), the
+//! Prometheus query, the gateway's lists and config yaml, and the files the verbs write.
 
-use super::core;
 use super::fetch::Reader;
 use super::lives::Weights;
+use super::park::sys::bridge_rc_out;
 use super::report::{self, Refused};
 use super::route::{self, Probe};
+use super::sources::{self, Source};
 use super::textfile;
 use super::usage;
-use crate::call::{emit, front, Call};
+use super::{accounts::env_set, launch};
+use crate::call::emit;
 use crate::json::{self, Value};
-use std::io::Read;
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
-pub use crate::call::EX_USAGE;
+const VERBS_HELP: &str = include_str!("usage.txt");
 
-/// The flags every call carries, whatever the op reads of them.
-const COMMON: [&str; 2] = ["--proc", "--home"];
+/// Seconds a cached usage answer or route verdict is kept, when CLAUDE_ACCT_TTL is unset.
+const TTL: i64 = 300; // mechanism: the cache lifetime a probe call is worth, no operator choice
+/// Seconds a measured session rate is kept, when CLAUDE_ACCT_RATE_TTL is unset.
+const RATE_TTL: i64 = 3600; // mechanism: Prometheus's 6 h rate moves slowly, no operator choice
 
-impl Call {
-    /// The value of a flag this op reads; a flag outside `COMMON` is a refused call.
-    fn take(&self, name: &str) -> Result<&str, String> {
-        if let Some((k, _)) = self
-            .flags
-            .iter()
-            .find(|(k, _)| !COMMON.contains(&k.as_str()))
-        {
-            return Err(format!("{}: no flag {k}", self.op));
-        }
-        self.flag(name).ok_or(format!("{} needs {name}", self.op))
-    }
-
-    fn words_at_most(&self, n: usize) -> Result<(), String> {
-        if self.words.len() > n {
-            return Err(format!("{}: too many words", self.op));
-        }
-        Ok(())
-    }
-}
-
-/// A pid as `/proc` names one: digits alone, so no word walks out of the proc dir.
-fn pid_word(c: &Call) -> Result<&str, String> {
-    let p = c.word(0, "a pid")?;
-    if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(format!("{}: {p} is not a pid", c.op));
-    }
-    c.words_at_most(1)?;
-    Ok(p)
-}
-
-impl Call {
-    /// Flags beyond `COMMON` this op reads; any other is a refused call.
-    fn flags_in(&self, own: &[&str]) -> Result<(), String> {
-        self.refuse_unless(|k| COMMON.contains(&k) || own.contains(&k))
-    }
-
-    fn text(&self, name: &str) -> String {
-        self.flag(name).unwrap_or("").to_string()
-    }
-
-    fn number(&self, name: &str) -> Result<f64, String> {
-        let v = self.flag(name).ok_or(format!("{} needs {name}", self.op))?;
-        v.trim()
-            .parse()
-            .map_err(|_| format!("{}: {name} is not a number: {v}", self.op))
-    }
-}
-
-fn stdin_text() -> String {
-    let mut s = String::new();
-    let _ = std::io::stdin().read_to_string(&mut s);
-    s
-}
-
-/// The rows on stdin: a stream of objects, or arrays of them (`jq -s .` output) flattened.
-fn stdin_rows() -> Result<Vec<Value>, String> {
-    let text = stdin_text();
-    let mut rows = Vec::new();
-    for v in json::stream(&text) {
-        match v.map_err(|at| format!("stdin is not JSON at byte {at}"))?.0 {
-            Value::Arr(a) => rows.extend(a),
-            other => rows.push(other),
-        }
-    }
-    Ok(rows)
-}
-
-/// The flags the route ops read, any of them on any op: the verdict cache dir, its TTL,
-/// harnesses.json, the bash lib dir, the sources file, this host's name, and the clock.
-const ROUTE_FLAGS: [&str; 7] = [
-    "--cache",
-    "--harnesses",
-    "--lib",
-    "--me",
-    "--now",
-    "--sources",
-    "--ttl",
+/// The report verbs, so an unknown one is refused before any setting is read.
+const VERBS: [&str; 10] = [
+    "accounts-json",
+    "status",
+    "textfile",
+    "gateway",
+    "room",
+    "check",
+    "models",
+    "usage-source",
+    "source-host",
+    "cost",
 ];
 
-impl Call {
-    /// The op's words, exactly as many as `what` names.
-    fn words_of(&self, what: &[&str]) -> Result<Vec<&str>, String> {
-        self.words_at_most(what.len())?;
-        what.iter()
-            .enumerate()
-            .map(|(i, w)| self.word(i, w))
-            .collect()
-    }
-
-    fn probe(&self) -> Result<Probe, String> {
-        Ok(Probe {
-            cache: self.need("--cache")?.into(),
-            ttl: self.number("--ttl")? as i64,
-            harnesses: self.need("--harnesses")?.into(),
-            lib: self.need("--lib")?.into(),
-            now: self.number("--now")? as i64,
-        })
-    }
-}
-
-/// A route op: its exit code, 1 when `gateway-get` read nothing.
-fn route_op(c: &Call) -> Result<i32, String> {
-    c.flags_in(&ROUTE_FLAGS)?;
-    let out = |s: &str| print!("{s}");
-    match c.op.as_str() {
-        "source-host" => {
-            let w = c.words_of(&["a source name"])?;
-            let conf = std::fs::read(c.need("--sources")?).unwrap_or_default();
-            let conf = String::from_utf8_lossy(&conf);
-            if let Some(h) = route::source_host(&conf, c.need("--me")?, w[0]) {
-                emit(h.as_bytes());
-            }
-        }
-        "gateway-get" => {
-            let w = c.words_of(&["a key file", "a path"])?;
-            match c.probe()?.gateway_get(w[0], w[1]) {
-                Some(body) => out(&body),
-                None => return Ok(1),
-            }
-        }
-        "route-refused" => {
-            let w = c.words_of(&["a key file", "a model"])?;
-            out(&c.probe()?.route_refused(w[0], w[1]));
-        }
-        "route-paced" => {
-            let w = c.words_of(&["a key file", "a model", "a source", "a run's dollars"])?;
-            out(&c
-                .probe()?
-                .route_paced(w[0], w[1], w[2], w[3])
-                .unwrap_or_default());
-        }
-        "route-rpd" => {
-            let w = c.words_of(&["a model", "an rpd"])?;
-            out(&c.probe()?.route_rpd(w[0], w[1]));
-        }
-        op => return Err(format!("no op {op}")),
-    }
-    Ok(0)
-}
-
-/// The rows on stdin and the clock a report op reads.
-fn rows_at(c: &Call) -> Result<(Vec<Value>, i64), String> {
-    Ok((stdin_rows()?, c.number("--now")? as i64))
-}
-
-/// The documents on stdin, one JSON value each, none flattened.
-fn stdin_docs() -> Result<Vec<Value>, String> {
-    let text = stdin_text();
-    json::stream(&text)
-        .map(|v| {
-            v.map(|(v, _)| v)
-                .map_err(|at| format!("stdin is not JSON at byte {at}"))
-        })
-        .collect()
-}
-
-/// A report op: its exit code, 1 (or 2, 3) as the bash verb it replaced exited.
-fn report_op(c: &Call) -> Result<i32, String> {
-    let line = |s: &str| emit(s.as_bytes());
-    match c.op.as_str() {
-        "allowance" => {
-            c.words_at_most(0)?;
-            c.flags_in(&["--src", "--pct"])?;
-            line(&report::allowance_text(&c.text("--src"), &c.text("--pct")));
-        }
-        "fleet-line" => {
-            c.words_at_most(0)?;
-            c.flags_in(&["--now", "--allow"])?;
-            let (rows, now) = rows_at(c)?;
-            let fleet = usage::fleet(&rows, now, usage::over_factor()?);
-            line(&report::fleet_line(&fleet, now, &c.text("--allow")));
-        }
-        "status" => {
-            c.words_at_most(0)?;
-            c.flags_in(&["--now", "--allow"])?;
-            let (rows, now) = rows_at(c)?;
-            let table = report::status_table(&rows, now, usage::over_factor()?, &c.text("--allow"));
-            print!("{table}");
-        }
-        "textfile" => {
-            c.words_at_most(0)?;
-            c.flags_in(&["--now"])?;
-            let (rows, now) = rows_at(c)?;
-            let fleet = usage::fleet(&rows, now, usage::over_factor()?);
-            print!("{}", textfile::textfile(&rows, &fleet));
-        }
-        "room" | "room-source" => return room_op(c),
-        "check-usage" | "check-pace" | "check-underuse" => return check_op(c),
-        "cost" | "model-ids" | "gateway-snapshot" => return read_op(c),
-        "usage" | "sources" | "alert-ready" | "fetch-source" | "session-rate" => {
-            return usage_op(c)
-        }
-        _ => return route_op(c),
-    }
-    Ok(0)
-}
-
-/// The flags the usage readers read beyond `ROUTE_FLAGS`: the settings the entry read from
-/// pace.conf and the live overrides (its `acct_usage`), then the ops' own.
-const USAGE_FLAGS: [&str; 14] = [
-    "--slack",
-    "--reserve",
-    "--session-rate",
-    "--claude-rate",
-    "--weight-sonnet",
-    "--weight-haiku",
-    "--active-min",
-    "--overrides",
-    "--alert",
-    "--rate-ttl",
-    "--only",
-    "--source",
-    "--nospend",
-    "--all",
+/// The pace settings, in the order the settings bridge prints them; the first eight must be set.
+const PACE: [&str; 9] = [
+    "pace.PACE_SLACK_PCT",
+    "pace.RESERVE_PCT",
+    "pace.SESSION_RATE",
+    "pace.CLAUDE_SESSION_RATE",
+    "pace.MODEL_WEIGHT_SONNET",
+    "pace.MODEL_WEIGHT_HAIKU",
+    "pace.ACTIVE_MIN",
+    "pace.BURN_OVER_PCT",
+    "source.ALERT",
 ];
 
-/// The usage reader the entry's flags describe (fetch.rs).
-fn reader_of<'a>(c: &Call, probe: &'a Probe) -> Result<Reader<'a>, String> {
-    Ok(Reader {
-        probe,
-        sources: c.need("--sources")?.into(),
-        me: c.need("--me")?.into(),
-        proc: c.need("--proc")?.into(),
-        home: c.need("--home")?.into(),
-        slack: c.need("--slack")?.into(),
-        reserve: c.need("--reserve")?.into(),
-        session_rate: c.need("--session-rate")?.into(),
-        claude_rate: c.need("--claude-rate")?.into(),
-        weights: Weights {
-            sonnet: c.number("--weight-sonnet")?,
-            haiku: c.number("--weight-haiku")?,
-            active_min: c.number("--active-min")? as i64,
-        },
-        overrides: c.text("--overrides"),
-        alert: c.text("--alert"),
-        rate_ttl: c.number("--rate-ttl")? as i64,
+/// Each key's value as settings_get reads it (empty when unset or not of its type, said on
+/// stderr), then the tail script's own values; NUL after each.
+const SETTINGS: &str = r#". "$1" || exit 1
+shift
+for k in "$@"; do printf '%s\0' "$(settings_get "$k")"; done
+"#;
+
+/// After the pace keys: where BURN_OVER_PCT comes from, and the live source.* overrides as
+/// key=value words (sources.rs reads them so).
+const SETTINGS_TAIL: &str = r#"printf '%s\0' "$(settings_source pace.BURN_OVER_PCT)"
+o=$(settings_overrides source) || exit 1
+printf '%s\0' "${o//$'\t'/=}"
+"#;
+
+/// The settings through lib/settings.sh, the one reader, in one bash: `keys`' values, then what
+/// `tail` prints. None when bash could not run it or it failed; settings.sh said why.
+fn settings(lib: &Path, keys: &[&str], tail: &str) -> Option<Vec<String>> {
+    let mut c = Command::new("bash");
+    c.args(["-c", &format!("{SETTINGS}{tail}"), "claude-acct"])
+        .arg(lib.join("settings.sh"))
+        .args(keys)
+        .stdin(Stdio::null())
+        .stderr(Stdio::inherit());
+    let o = crate::output(&mut c).ok()?;
+    if !o.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&o.stdout);
+    let mut v: Vec<String> = text.split('\0').map(str::to_string).collect();
+    v.pop();
+    Some(v)
+}
+
+/// This host's short name, as bash's `${HOSTNAME%%.*}`: CLAUDE_ACCT_HOST wins.
+fn me() -> String {
+    env_set("CLAUDE_ACCT_HOST").unwrap_or_else(|| {
+        let host = crate::output(Command::new("hostname").stdin(Stdio::null()))
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+        host.split('.').next().unwrap_or_default().to_string()
     })
 }
 
-/// The usage readers (fetch.rs): the rows, the sources file, one source's reading, the session rate.
-fn usage_op(c: &Call) -> Result<i32, String> {
-    c.refuse_unless(|k| {
-        COMMON.contains(&k) || ROUTE_FLAGS.contains(&k) || USAGE_FLAGS.contains(&k)
-    })?;
-    let probe = c.probe()?;
-    let r = reader_of(c, &probe)?;
-    let on = |s: &str| c.flag(s).is_some();
-    let line = |s: String| emit(s);
-    if c.op == "fetch-source" {
-        return fetch_source_op(c, &r);
+/// A whole number of seconds from `name`, else `dflt`; Err names a value that is not one.
+fn seconds(name: &str, dflt: i64) -> Result<i64, String> {
+    match env_set(name) {
+        None => Ok(dflt),
+        Some(v) => v
+            .trim()
+            .parse()
+            .map_err(|_| format!("{name} is not a whole number: {v}")),
     }
-    c.words_at_most(0)?;
-    match c.op.as_str() {
-        "usage" => (r.usage(on("--nospend"), on("--all"), &c.text("--only"))?)
-            .iter()
-            .for_each(|row| line(row.to_json())),
-        "sources" => {
-            let (rows, warn) = r.source_rows();
-            warn.iter().for_each(|w| eprintln!("{w}"));
-            rows.iter().for_each(|s| line(s.line()));
+}
+
+/// `$XDG_<kind>_HOME`, else `~/<dot>`.
+fn xdg(kind: &str, dot: &str, home: &Path) -> PathBuf {
+    env_set(&format!("XDG_{kind}_HOME")).map_or_else(|| home.join(dot), PathBuf::from)
+}
+
+/// Where the report verbs read and write and the settings they judge by, read once: the
+/// environment (CLAUDE_ACCT_* overriding each path, the clock and this host's name) and the pace
+/// settings in force.
+pub struct Env {
+    pub probe: Probe,
+    /// The sources file.
+    pub sources: String,
+    pub accounts_file: PathBuf,
+    pub me: String,
+    pub proc: PathBuf,
+    pub home: PathBuf,
+    pub lib: PathBuf,
+    /// The pace settings in PACE's order.
+    pace: Vec<String>,
+    /// Where BURN_OVER_PCT comes from (the fleet line's allowance), and the live source.* overrides.
+    burn_over_src: String,
+    overrides: String,
+    rate_ttl: i64,
+}
+
+impl Env {
+    /// The environment and the settings, or exit 1 having said why. `local` is
+    /// `<checkout>/.local`, whose `lib/` holds settings.sh and the bash bridges.
+    pub fn load(local: &Path) -> Result<Env, i32> {
+        let fail = |e: String| {
+            eprintln!("claude-acct: {e}");
+            1
+        };
+        let home = PathBuf::from(env_set("HOME").unwrap_or_default());
+        let lib = local.join("lib");
+        let accounts_file = agent_core::account::accounts_file();
+        let sources = env_set("CLAUDE_ACCT_SOURCES").unwrap_or_else(|| {
+            let dir = accounts_file.parent().unwrap_or(Path::new("."));
+            dir.join("sources").display().to_string()
+        });
+        let now = match env_set("CLAUDE_ACCT_NOW") {
+            Some(v) => v
+                .trim()
+                .parse()
+                .map_err(|_| fail(format!("CLAUDE_ACCT_NOW is not a whole number: {v}")))?,
+            None => std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64),
+        };
+        let probe = Probe {
+            cache: env_set("CLAUDE_ACCT_CACHE").map_or_else(
+                || xdg("CACHE", ".cache", &home).join("claude-acct"),
+                PathBuf::from,
+            ),
+            ttl: seconds("CLAUDE_ACCT_TTL", TTL).map_err(fail)?,
+            harnesses: env_set("CLAUDE_ACCT_HARNESSES").map_or_else(
+                || xdg("CONFIG", ".config", &home).join("agentctl/harnesses.json"),
+                PathBuf::from,
+            ),
+            lib: lib.clone(),
+            now,
+        };
+        let rate_ttl = seconds("CLAUDE_ACCT_RATE_TTL", RATE_TTL).map_err(fail)?;
+        let mut v = settings(&lib, &PACE, SETTINGS_TAIL).ok_or(1)?;
+        if v.len() != PACE.len() + 2 || v[..PACE.len() - 1].iter().any(String::is_empty) {
+            return Err(1);
         }
-        "alert-ready" => {
-            let (rows, _) = r.source_rows();
-            match super::sources::alert_ready(&r.alert, &r.sources, &rows) {
+        let overrides = v.pop().unwrap_or_default();
+        let burn_over_src = v.pop().unwrap_or_default();
+        Ok(Env {
+            probe,
+            sources,
+            accounts_file,
+            me: me(),
+            proc: PathBuf::from(env_set("CLAUDE_ACCT_PROC").unwrap_or_else(|| "/proc".into())),
+            home,
+            lib,
+            pace: v,
+            burn_over_src,
+            overrides,
+            rate_ttl,
+        })
+    }
+
+    fn pace(&self, key: &str) -> &str {
+        PACE.iter()
+            .position(|k| *k == key)
+            .map_or("", |i| &self.pace[i])
+    }
+
+    fn number(&self, key: &str) -> Result<f64, String> {
+        let v = self.pace(key);
+        v.trim()
+            .parse()
+            .map_err(|_| format!("{key} is not a number: {v}"))
+    }
+
+    /// The usage reader these settings describe (fetch.rs).
+    pub fn reader(&self) -> Reader<'_> {
+        let n = |k: &str| self.number(k).unwrap_or(0.0);
+        Reader {
+            probe: &self.probe,
+            sources: self.sources.clone(),
+            me: self.me.clone(),
+            proc: self.proc.clone(),
+            home: self.home.clone(),
+            slack: self.pace("pace.PACE_SLACK_PCT").into(),
+            reserve: self.pace("pace.RESERVE_PCT").into(),
+            session_rate: self.pace("pace.SESSION_RATE").into(),
+            claude_rate: self.pace("pace.CLAUDE_SESSION_RATE").into(),
+            weights: Weights {
+                sonnet: n("pace.MODEL_WEIGHT_SONNET"),
+                haiku: n("pace.MODEL_WEIGHT_HAIKU"),
+                active_min: n("pace.ACTIVE_MIN") as i64,
+            },
+            overrides: self.overrides.clone(),
+            alert: self.pace("source.ALERT").into(),
+            rate_ttl: self.rate_ttl,
+            burn_over: self.pace("pace.BURN_OVER_PCT").into(),
+        }
+    }
+
+    fn over(&self) -> Result<f64, String> {
+        usage::over_factor(self.pace("pace.BURN_OVER_PCT"))
+    }
+
+    /// The allowance in force and where it comes from, for the fleet line.
+    fn allowance(&self) -> String {
+        report::allowance_text(&self.burn_over_src, self.pace("pace.BURN_OVER_PCT"))
+    }
+
+    /// The usage rows, or Err having said why.
+    fn rows(&self, nospend: bool, all: bool, only: &str) -> Result<Vec<Value>, ()> {
+        let rows = self.reader().usage(nospend, all, only);
+        rows.map_err(|e| eprintln!("claude-acct: {e}"))
+    }
+
+    /// The sources file's rows, its warnings said on stderr.
+    fn source_rows(&self) -> Vec<Source> {
+        let (rows, warn) = self.reader().source_rows();
+        warn.iter().for_each(|w| eprintln!("{w}"));
+        rows
+    }
+
+    fn source(&self, name: &str) -> Option<Source> {
+        self.reader()
+            .source_rows()
+            .0
+            .into_iter()
+            .find(|s| s.name == name)
+    }
+}
+
+fn line(s: &str) {
+    emit(s.as_bytes());
+}
+
+/// `-h`, `--help` and no verb: the help on stdout. An unknown verb: it on stderr, exit 1.
+pub fn run(args: &[String]) -> i32 {
+    if let Some(code) = launch::main(args) {
+        return code;
+    }
+    let (verb, rest) = match args.split_first() {
+        None => ("", &[][..]),
+        Some((v, r)) => (v.as_str(), r),
+    };
+    if matches!(verb, "" | "-h" | "--help") {
+        print!("{VERBS_HELP}");
+        return 0;
+    }
+    if !VERBS.contains(&verb) {
+        eprintln!("claude-acct: unknown verb '{verb}'");
+        eprint!("{VERBS_HELP}");
+        return 1;
+    }
+    let local = match crate::front::local() {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("claude-acct: {e}");
+            return 1;
+        }
+    };
+    let mut env = match Env::load(&local) {
+        Ok(e) => e,
+        Err(code) => return code,
+    };
+    let word = rest.first().map_or("", String::as_str);
+    match verb {
+        "accounts-json" => match env.rows(true, false, "") {
+            Ok(rows) => {
+                rows.iter().for_each(|r| line(&r.to_json()));
+                0
+            }
+            Err(()) => 1,
+        },
+        "status" => status(&env, word == "--json"),
+        "textfile" => textfile(&env, word),
+        "gateway" => gateway(&env, rest),
+        "room" => room(&env, rest),
+        "check" => check(&mut env, word, rest.get(1..).unwrap_or_default()),
+        "models" => models(&env, rest),
+        "usage-source" => usage_source(&env, word),
+        "source-host" => match rest.first() {
+            None => need("claude-acct source-host <name>"),
+            Some(name) => {
+                let conf = std::fs::read(&env.sources).unwrap_or_default();
+                if let Some(h) = route::source_host(&String::from_utf8_lossy(&conf), &env.me, name)
+                {
+                    line(&h);
+                }
+                0
+            }
+        },
+        _ => cost(&env),
+    }
+}
+
+/// A verb missing its argument: exit 1, as bash's `${1:?usage: ...}` did.
+fn need(usage: &str) -> i32 {
+    eprintln!("usage: {usage}");
+    1
+}
+
+/// `status [--json]`: one row a source and the fleet line under them; --json the rows as an array.
+fn status(env: &Env, json: bool) -> i32 {
+    let Ok(rows) = env.rows(false, true, "") else {
+        return 1;
+    };
+    if json {
+        line(&Value::Arr(rows).to_pretty());
+        return 0;
+    }
+    match env.over() {
+        Ok(over) => {
+            print!(
+                "{}",
+                report::status_table(&rows, env.probe.now, over, &env.allowance())
+            );
+            0
+        }
+        Err(e) => {
+            eprintln!("claude-acct: {e}");
+            1
+        }
+    }
+}
+
+/// An exit code as bash reports one: the code, else 128 plus the signal.
+fn exit_of(s: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0))
+}
+
+/// `body` written to a new temp file beside `dest` (`.<name>.<pid>.<ns>`) with `mode`, then renamed
+/// over it, so a reader never sees half. The file is made with `mode`, so it is never wider while
+/// it fills; the chmod after restores any bit the umask took.
+fn replace(dest: &Path, body: &[u8], mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let dir = dest.parent().unwrap_or(Path::new("."));
+    let name = dest.file_name().unwrap_or_default().to_string_lossy();
+    let ns = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let tmp = dir.join(format!(".{name}.{}.{ns}", std::process::id()));
+    let wrote = std::fs::File::options()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(body))
+        .and_then(|_| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode)))
+        .and_then(|_| std::fs::rename(&tmp, dest));
+    if wrote.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    wrote
+}
+
+/// `textfile [dir]`: `<dir>/claude_acct.prom` for node_exporter, written whole. With no dir it is
+/// the machine's collector dir (prom-textfile.sh), a machine with none is skipped, and it is a
+/// fleet singleton: the file holds every source and the fleet sum, and the hub merges the series
+/// by account, so only the fleet-lease holder publishes; on another machine `fleet-lease renew`
+/// removes the copy, and one that cannot tell leaves it (a fleet worker, with setup tokens only,
+/// read every source unread and blanked every Burn row, 2026-11-18).
+fn textfile(env: &Env, given: &str) -> i32 {
+    let dir = if given.is_empty() {
+        let lib = env.lib.join("prom-textfile.sh");
+        match bridge_rc_out(&lib, "prom_textfile_target", &[], &[]) {
+            Some((0, d)) if !d.is_empty() => d,
+            _ => return 0,
+        }
+    } else {
+        given.to_string()
+    };
+    if given.is_empty() {
+        // the units' own path (ExecCondition=%h/.local/bin/fleet-lease): a fleet worker's systemd
+        // PATH has no ~/.local/bin, and a PATH lookup's 127 kept its stale copy
+        let mut lease = Command::new(env.home.join(".local/bin/fleet-lease"));
+        lease
+            .arg("claude-acct-usage")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        match crate::status(&mut lease).map(exit_of).unwrap_or(127) {
+            0 => {}
+            1 => return 0,
+            rc => {
+                eprintln!("claude-acct: textfile skipped, fleet-lease cannot tell who holds the lease (exit {rc})");
+                return 0;
+            }
+        }
+    }
+    let Ok(rows) = env.rows(false, true, "") else {
+        return 1;
+    };
+    let over = match env.over() {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("claude-acct: {e}");
+            return 1;
+        }
+    };
+    let fleet = usage::fleet(&rows, env.probe.now, over);
+    let body = textfile::textfile(&rows, &fleet);
+    match replace(
+        &Path::new(&dir).join("claude_acct.prom"),
+        body.as_bytes(),
+        0o644,
+    ) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("claude-acct: textfile: cannot write {dir}/claude_acct.prom: {e}");
+            1
+        }
+    }
+}
+
+/// litellm's router_settings as `{aliases, fallbacks}`: the yaml on stdin, its fallbacks list of
+/// one-key maps merged into one map.
+const ROUTING_PY: &str = r#"
+import json, sys, yaml
+r = (yaml.safe_load(sys.stdin) or {}).get("router_settings") or {}
+fb = {}
+for edge in r.get("fallbacks") or []:
+    fb.update(edge)
+print(json.dumps({"aliases": r.get("model_group_alias") or {}, "fallbacks": fb}))"#;
+
+/// The config's aliases and fallbacks and where they were read, or null and `""` having said why:
+/// CLAUDE_ACCT_GATEWAY_CONFIG names a file, else apps/litellm/config.yaml at the home-config
+/// clone's upstream tip (${HOME_CONFIG:-~/dev/home/home-config}), not its working tree, which may
+/// sit on a branch. The viewer key reads neither.
+fn routing(home: &Path) -> (Value, String) {
+    let (conf, yml) = match env_set("CLAUDE_ACCT_GATEWAY_CONFIG") {
+        Some(f) => {
+            let y = std::fs::read(&f).unwrap_or_default();
+            (f, String::from_utf8_lossy(&y).into_owned())
+        }
+        None => {
+            let hc = env_set("HOME_CONFIG")
+                .map_or_else(|| home.join("dev/home/home-config"), PathBuf::from);
+            let mut git = Command::new("git");
+            git.arg("-C")
+                .arg(&hc)
+                .args(["show", "@{upstream}:apps/litellm/config.yaml"])
+                .stderr(Stdio::null());
+            let y = super::accounts::stdout_of(&mut git).unwrap_or_default();
+            (
+                format!("{} @{{upstream}}:apps/litellm/config.yaml", hc.display()),
+                y,
+            )
+        }
+    };
+    let routing = (!yml.trim_end_matches('\n').is_empty())
+        .then(|| {
+            let mut py = Command::new("python3");
+            py.args(["-I", "-c", ROUTING_PY]).stderr(Stdio::null());
+            let (ok, out) = super::token::run_with_stdin(&mut py, yml.as_bytes(), Stdio::piped())?;
+            ok.then(|| json::parse(&String::from_utf8_lossy(&out)))
+                .flatten()
+        })
+        .flatten();
+    match routing {
+        Some(r) => (r, conf),
+        None => {
+            eprintln!(
+                "claude-acct: gateway: {conf} could not be read; aliases and fallbacks are null"
+            );
+            (Value::Null, String::new())
+        }
+    }
+}
+
+/// The sources file's rows as the snapshot shows them: a litellm-key source names its key by
+/// file, and its alias, which the key list carries, comes from /key/info on that key, so the
+/// Consumers row of the key can show the source's room.
+fn snapshot_sources(env: &Env) -> Value {
+    let n = |s: &str| match s {
+        "" => Value::Null,
+        s => Value::Str(s.into()),
+    };
+    let rows = env.source_rows();
+    let rows = rows.iter().map(|s| {
+        let alias = if s.kind == "litellm-key" {
+            env.probe
+                .gateway_get(&s.reference, "/key/info")
+                .and_then(|t| json::parse(&t))
+                .map(|v| v.at("info").at("key_alias").clone())
+                .filter(|a| a.truthy())
+                .map_or_else(String::new, |a| a.text())
+        } else {
+            String::new()
+        };
+        Value::obj(vec![
+            ("name", Value::Str(s.name.clone())),
+            ("kind", Value::Str(s.kind.clone())),
+            (
+                "reserve",
+                s.reserve.trim().parse().map_or(Value::Null, Value::Num),
+            ),
+            ("parent", n(&s.parent)),
+            ("priority", n(&s.priority)),
+            ("key", n(&alias)),
+        ])
+    });
+    Value::Arr(rows.collect())
+}
+
+/// `gateway [--out FILE]`: one JSON snapshot of who spends on the gateway, read with the viewer
+/// key (harnesses.json gateway.reader_key_file): teams and keys with their spend, budget and
+/// metadata, the sources file's rows, and the config's aliases and fallbacks. Only named fields are
+/// copied (report.rs), so a key's secret and token hash never reach the file. A team or key list
+/// that cannot be read leaves the old snapshot and exits 1.
+fn gateway(env: &Env, args: &[String]) -> i32 {
+    const USAGE: &str = "claude-acct gateway [--out FILE]";
+    let out = match args {
+        [] => env.probe.cache.join("gateway.json"),
+        [flag] if flag == "--out" => return need(USAGE),
+        [flag, f, ..] if flag == "--out" => PathBuf::from(f),
+        _ => {
+            eprintln!("usage: {USAGE}");
+            return 2;
+        }
+    };
+    let h = env.probe.harnesses();
+    let Some(reader) = reader_key(h.as_ref(), &env.home) else {
+        eprintln!(
+            "claude-acct: gateway: {} names no gateway.reader_key_file",
+            env.probe.harnesses.display()
+        );
+        return 1;
+    };
+    let unchanged = |why: &str| {
+        eprintln!(
+            "claude-acct: gateway: {why}; {} is unchanged",
+            out.display()
+        );
+        1
+    };
+    let lists = env.probe.gateway_get(&reader, "/team/list").zip(
+        env.probe
+            .gateway_get(&reader, "/key/list?return_full_object=true&size=100"),
+    );
+    let Some((teams, keys)) = lists else {
+        return unchanged("the team or key list could not be read");
+    };
+    let (routing, conf) = routing(&env.home);
+    let srcs = snapshot_sources(env);
+    let (Some(teams), Some(keys)) = (json::parse(&teams), json::parse(&keys)) else {
+        return unchanged("the answer was not the expected JSON");
+    };
+    let url = h
+        .map_or(Value::Null, |h| h.at("gateway").at("url").clone())
+        .text();
+    let at = env.probe.now as f64;
+    let snap = match report::gateway_snapshot(&teams, &keys, &srcs, &routing, &url, &conf, at) {
+        Ok(s) => s,
+        // One page of 100 keys covers the gateway many times over; a second page fails loudly
+        // rather than show a Consumers table with keys missing.
+        Err(Refused::MoreKeys) => return unchanged("more keys than one page (size=100)"),
+        Err(Refused::NotJson) => return unchanged("the answer was not the expected JSON"),
+    };
+    let body = format!("{}\n", snap.to_pretty());
+    let dir = out.parent().unwrap_or(Path::new("."));
+    match std::fs::create_dir_all(dir).and_then(|_| replace(&out, body.as_bytes(), 0o600)) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("claude-acct: gateway: cannot write {}: {e}", out.display());
+            1
+        }
+    }
+}
+
+/// The viewer key's file harnesses.json names (gateway.reader_key_file), a leading `~` read as
+/// home; None when it names none.
+fn reader_key(h: Option<&Value>, home: &Path) -> Option<String> {
+    let reader = h?.at("gateway").at("reader_key_file");
+    let reader = reader.truthy().then(|| reader.text())?;
+    Some(match reader.strip_prefix('~') {
+        Some(rest) => format!("{}{rest}", home.display()),
+        None => reader,
+    })
+}
+
+/// `room --source`'s usage line, shared by `room` and `room_source`.
+const ROOM_SOURCE: &str = "claude-acct room --source <name> [--model <gateway model>] [--json]";
+
+/// `room [--json | --source <name> ...]`: where an automatic start may go. Only automatic starts
+/// ask this: `cl`, a running session and a hand start are never refused. The verdict is each usage
+/// row's `room` object (fetch.rs); report.rs picks the best account whose room is ok and says why
+/// when none is. --json prints the same answer for readers, with the sources (fleet-dispatch routes
+/// over them) and the fleet sum. Exit 1 when none has room, 2 when none has room and one cannot be
+/// read, 3 for a call it does not take.
+fn room(env: &Env, args: &[String]) -> i32 {
+    let json = match args.first().map(String::as_str) {
+        None => false,
+        Some("--json") => true,
+        Some("--source") => {
+            return match args.get(1) {
+                None => need(ROOM_SOURCE),
+                Some(name) => room_source(env, name, &args[2..]),
+            }
+        }
+        Some(_) => {
+            eprintln!("usage: claude-acct room [--json | --source <name> [--model <gateway model>] [--json]]");
+            return 3;
+        }
+    };
+    // Only --json has a reader for the sources (all); the sentence is about the accounts alone.
+    let Ok(rows) = env.rows(true, json, "") else {
+        return 2;
+    };
+    let now = env.probe.now;
+    let pick = report::pick(&rows, now);
+    if json {
+        match env.over() {
+            Ok(over) => line(&report::room_json(&rows, &pick, now, over).to_pretty()),
+            Err(e) => {
+                eprintln!("claude-acct: {e}");
+                return 2;
+            }
+        }
+    } else if pick.name.is_empty() {
+        eprintln!("claude-acct: {}", pick.why);
+    } else {
+        eprintln!("claude-acct: room on {}", pick.line);
+        line(&pick.dir);
+    }
+    match (pick.name.is_empty(), pick.unread) {
+        (false, _) => 0,
+        (true, true) => 2,
+        (true, false) => 1,
+    }
+}
+
+/// `room --source <name> [--model M] [--json]`: one source's verdict (a Claude account or a row of
+/// the sources file) as a sentence, or its row; exit 0 room, 1 refused, 2 unread, 3 no such source.
+/// A refused parent says which pool; with --model the model's own route can refuse it too: the
+/// deployment window, the window's pace at the source's run_usd and the daily request cap.
+fn room_source(env: &Env, name: &str, args: &[String]) -> i32 {
+    let (mut json, mut model) = (false, String::new());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--json" => json = true,
+            "--model" => match it.next() {
+                Some(m) => model = m.clone(),
+                None => return need(ROOM_SOURCE),
+            },
+            _ => {
+                eprintln!("usage: {ROOM_SOURCE}");
+                return 3;
+            }
+        }
+    }
+    let src = env.source(name).unwrap_or_default();
+    let Ok(rows) = env.rows(true, true, &format!("{name} {}", src.parent)) else {
+        return 2;
+    };
+    let Some(mut row) = rows.into_iter().find(|r| r.at("name").text() == name) else {
+        eprintln!(
+            "claude-acct: no source '{name}' in {} or {}",
+            env.accounts_file.display(),
+            env.sources
+        );
+        return 3;
+    };
+    report::room_source(
+        &mut row,
+        &env.probe,
+        name,
+        &src.kind,
+        &src.reference,
+        &model,
+    );
+    if json {
+        line(&row.to_json());
+    } else {
+        line(&report::room_sentence(&row));
+    }
+    report::room_exit(&row)
+}
+
+/// `check usage|pace|underuse [source...]`: one line, exit 1 when it trips, 2 when it cannot
+/// judge. `check tokens` is launch.rs's.
+fn check(env: &mut Env, what: &str, names: &[String]) -> i32 {
+    let (msg, rc) = match what {
+        "usage" => {
+            // ttl 0: every account is read live, so a read that fails now trips even while an
+            // earlier success is still cached (the cache is for starts, not for this judge)
+            env.probe.ttl = 0;
+            let Ok(rows) = env.rows(true, false, "") else {
+                return 2;
+            };
+            report::check_usage(&rows)
+        }
+        "pace" => {
+            // A source past its line is the room verdict's own words, never a second formula; the
+            // Claude accounts are one pool (usage::fleet). report.rs says the rest.
+            let rows = env.reader().source_rows().0;
+            match sources::alert_ready(env.pace("source.ALERT"), &env.sources, &rows) {
                 Ok(warn) => warn.iter().for_each(|w| eprintln!("{w}")),
                 Err(why) => {
                     eprintln!("{why}");
-                    return Ok(1);
+                    return 2;
                 }
             }
-        }
-        "session-rate" => line(r.session_rate(on("--nospend"), c.flag("--source"))),
-        op => return Err(format!("no op {op}")),
-    }
-    Ok(0)
-}
-
-/// `fetch-source NAME`: one source's reading, 3 when the sources file has no such row and 1
-/// when it cannot be read.
-fn fetch_source_op(c: &Call, r: &Reader) -> Result<i32, String> {
-    let w = c.words_of(&["a source name"])?;
-    let (rows, _) = r.source_rows();
-    let Some(s) = rows.iter().find(|s| s.name == w[0]) else {
-        eprintln!("claude-acct: no source '{}' in {}", w[0], r.sources);
-        return Ok(3);
-    };
-    match r.fetch_source(s) {
-        Some(t) => {
-            emit(t.as_bytes());
-            Ok(0)
-        }
-        None => Ok(1),
-    }
-}
-
-/// The room ops: where an automatic start may go, and one source row's room.
-fn room_op(c: &Call) -> Result<i32, String> {
-    let line = |s: &str| emit(s.as_bytes());
-    match c.op.as_str() {
-        "room" => {
-            c.words_at_most(0)?;
-            c.flags_in(&["--now", "--json"])?;
-            let (rows, now) = rows_at(c)?;
-            let pick = report::pick(&rows, now);
-            if c.flag("--json").is_some() {
-                let answer = report::room_json(&rows, &pick, now, usage::over_factor()?);
-                line(&answer.to_pretty());
-            } else if pick.name.is_empty() {
-                eprintln!("claude-acct: {}", pick.why);
-            } else {
-                eprintln!("claude-acct: room on {}", pick.line);
-                line(&pick.dir);
-            }
-            Ok(match (pick.name.is_empty(), pick.unread) {
-                (false, _) => 0,
-                (true, true) => 2,
-                (true, false) => 1,
-            })
-        }
-        "room-source" => {
-            let w = c.words_of(&["a source name"])?;
-            let own = ["--kind", "--key", "--model", "--json"];
-            c.refuse_unless(|k| {
-                COMMON.contains(&k) || ROUTE_FLAGS.contains(&k) || own.contains(&k)
-            })?;
-            let mut row = stdin_rows()?
-                .into_iter()
-                .next()
-                .ok_or("room-source: no row on stdin")?;
-            report::room_source(
-                &mut row,
-                &c.probe()?,
-                w[0],
-                &c.text("--kind"),
-                &c.text("--key"),
-                &c.text("--model"),
-            );
-            if c.flag("--json").is_some() {
-                line(&row.to_json());
-            } else {
-                line(&report::room_sentence(&row));
-            }
-            Ok(report::room_exit(&row))
-        }
-        _ => route_op(c),
-    }
-}
-
-/// The check ops: one verdict and its exit code over the usage rows.
-fn check_op(c: &Call) -> Result<i32, String> {
-    let line = |s: &str| emit(s.as_bytes());
-    match c.op.as_str() {
-        "check-usage" => {
-            c.words_at_most(0)?;
-            c.flags_in(&[])?;
-            let (msg, rc) = report::check_usage(&stdin_rows()?);
-            line(&msg);
-            Ok(rc)
-        }
-        "check-pace" => {
-            c.words_at_most(0)?;
-            c.flags_in(&["--now"])?;
-            let (rows, now) = rows_at(c)?;
-            let (msg, rc) = report::check_pace(&rows, now, usage::over_factor()?);
-            line(&msg);
-            Ok(rc)
-        }
-        "check-underuse" => {
-            c.flags_in(&["--now", "--hours", "--gap"])?;
-            let (rows, now) = rows_at(c)?;
-            let (hours, gap) = (c.number("--hours")?, c.number("--gap")?);
-            let (msg, rc) = report::check_underuse(&rows, now, hours, gap, &c.words);
-            line(&msg);
-            Ok(rc)
-        }
-        _ => route_op(c),
-    }
-}
-
-/// The ops that read what a bash verb fetched: Prometheus, model ids, the gateway's lists.
-fn read_op(c: &Call) -> Result<i32, String> {
-    let line = |s: &str| emit(s.as_bytes());
-    match c.op.as_str() {
-        "cost" => {
-            c.words_at_most(0)?;
-            c.flags_in(&[])?;
-            match report::cost(&stdin_text()) {
-                Some(by_session) => line(&by_session.to_json()),
-                None => {
-                    eprintln!("claude-acct: cost: cannot read Prometheus");
-                    return Ok(2);
-                }
-            }
-        }
-        "model-ids" => {
-            c.words_at_most(0)?;
-            c.flags_in(&[])?;
-            match report::model_ids(&stdin_text()) {
-                Some(ids) => ids.iter().for_each(|id| line(id)),
-                None => return Ok(1),
-            }
-        }
-        "gateway-snapshot" => {
-            c.words_at_most(0)?;
-            c.flags_in(&["--url", "--conf", "--at"])?;
-            let docs = stdin_docs()?;
-            let [teams, keys, sources, routing] = docs.as_slice() else {
-                return Err(
-                    "gateway-snapshot: stdin is teams, keys, sources and routing, four documents"
-                        .into(),
-                );
+            let (Ok(rows), Ok(over)) = (env.rows(true, true, ""), env.over()) else {
+                return 2;
             };
-            let at = c.number("--at")?;
-            match report::gateway_snapshot(
-                teams,
-                keys,
-                sources,
-                routing,
-                &c.text("--url"),
-                &c.text("--conf"),
-                at,
-            ) {
-                Ok(snapshot) => line(&snapshot.to_pretty()),
-                Err(Refused::MoreKeys) => return Ok(3),
-                Err(Refused::NotJson) => return Ok(1),
-            }
+            report::check_pace(&rows, env.probe.now, over)
         }
-        _ => return route_op(c),
+        "underuse" => {
+            const KEYS: [&str; 2] = ["pace.UNDERUSE_HOURS", "pace.UNDERUSE_GAP_PCT"];
+            let v = settings(&env.lib, &KEYS, "").unwrap_or_default();
+            let num = |i: usize| v.get(i).and_then(|s| s.trim().parse::<f64>().ok());
+            let (Some(hours), Some(gap)) = (num(0), num(1)) else {
+                return 2;
+            };
+            let Ok(rows) = env.rows(true, true, "") else {
+                return 2;
+            };
+            report::check_underuse(&rows, env.probe.now, hours, gap, names)
+        }
+        _ => {
+            eprintln!("usage: claude-acct check usage|pace|underuse|tokens [source...]");
+            return 2;
+        }
+    };
+    line(&msg);
+    rc
+}
+
+/// `models <source>`: the ids a litellm-key source's key may call, one a line, from the
+/// gateway's /v1/models (ladder-scout's catalog).
+fn models(env: &Env, args: &[String]) -> i32 {
+    let Some(name) = args.first() else {
+        return need("claude-acct models <source>");
+    };
+    let Some(src) = env.source(name).filter(|s| s.kind == "litellm-key") else {
+        eprintln!(
+            "claude-acct: no litellm-key source '{name}' in {}",
+            env.sources
+        );
+        return 3;
+    };
+    let ids = env
+        .probe
+        .gateway_get(&src.reference, "/v1/models")
+        .and_then(|t| report::model_ids(&t));
+    match ids {
+        Some(ids) => {
+            ids.iter().for_each(|id| line(id));
+            0
+        }
+        None => {
+            eprintln!("claude-acct: could not read {name}'s models from the gateway");
+            1
+        }
     }
-    Ok(0)
 }
 
-fn dispatch(c: &Call) -> Result<i32, String> {
-    match c.op.as_str() {
-        "config-dir" => {
-            let (proc, home) = (c.take("--proc")?, c.take("--home")?);
-            emit(core::config_dir_of(Path::new(proc), Path::new(home), pid_word(c)?).as_bytes());
+/// `usage-source <name>`: the usage JSON of one row of the sources file, read here: another host's
+/// claude-acct asks the host its row names (host=) this, with CLAUDE_ACCT_HOST set to that host so
+/// it reads the row itself (route.rs read_remote). Exit 3 when no row has the name, 1 unread.
+fn usage_source(env: &Env, name: &str) -> i32 {
+    let r = env.reader();
+    let Some(s) = r.source_rows().0.into_iter().find(|s| s.name == name) else {
+        eprintln!("claude-acct: no source '{name}' in {}", env.sources);
+        return 3;
+    };
+    match r.fetch_source(&s) {
+        Some(t) => {
+            line(&t);
+            0
         }
-        "gateway" => {
-            let proc = c.take("--proc")?;
-            emit(core::gateway_of(Path::new(proc), pid_word(c)?).as_bytes());
-        }
-        "norm-dir" => {
-            let home = c.take("--home")?;
-            c.words_at_most(1)?;
-            let dir = c.words.first().map_or("", |d| d.as_str());
-            emit(agent_core::account::norm_dir(dir, Path::new(home)).as_bytes());
-        }
-        "email" => {
-            let home = c.take("--home")?;
-            c.words_at_most(1)?;
-            let dir = c
-                .words
-                .first()
-                .map(String::as_str)
-                .filter(|d| !d.is_empty());
-            let f = Path::new(dir.unwrap_or(home)).join(".claude.json");
-            emit(core::email_of(&f).as_bytes());
-        }
-        "accounts-file" => {
-            c.words_at_most(0)?;
-            emit(
-                agent_core::account::accounts_file()
-                    .as_os_str()
-                    .as_encoded_bytes(),
-            );
-        }
-        "fleet" => fleet(c)?,
-        _ => return report_op(c),
+        None => 1,
     }
-    Ok(0)
 }
 
-fn fleet(c: &Call) -> Result<(), String> {
-    c.words_at_most(0)?;
-    c.flags_in(&["--now"])?;
-    let now = c.number("--now")? as i64;
-    let pool = usage::fleet(&stdin_rows()?, now, usage::over_factor()?);
-    emit(pool.to_json().as_bytes());
-    Ok(())
-}
-
-pub fn run(args: &[String]) -> i32 {
-    front(
-        "claude-acct",
-        args,
-        &["--json", "--nospend", "--all"],
-        dispatch,
-    )
+/// `cost`: {"<session id>": dollars} for every session with spend over CLAUDE_ACCT_COST_WINDOW
+/// (7d). increase(), not the counter's value, so a session resumed in a new process (its counter
+/// restarted) still sums its whole spend. Exit 2 when Prometheus cannot be read: no answer is not
+/// "spent nothing".
+fn cost(env: &Env) -> i32 {
+    let window = env_set("CLAUDE_ACCT_COST_WINDOW").unwrap_or_else(|| "7d".into());
+    let q = format!("sum by (session_id) (increase(claude_code_cost_usage_USD_total[{window}]))");
+    let answer = env.probe.prom_q(&q, None).unwrap_or_default();
+    match report::cost(&answer) {
+        Some(by_session) => {
+            line(&by_session.to_json());
+            0
+        }
+        None => {
+            eprintln!("claude-acct: cost: cannot read Prometheus");
+            2
+        }
+    }
 }
 
 #[cfg(test)]
@@ -549,128 +835,52 @@ mod tests {
     }
 
     #[test]
-    fn a_call_the_op_does_not_know_is_a_usage_error() {
-        assert_eq!(run_args(&[]), EX_USAGE);
-        assert_eq!(run_args(&["nope"]), EX_USAGE);
+    fn help_and_an_unknown_verb_read_no_setting() {
+        assert_eq!(run_args(&["--help"]), 0);
+        assert_eq!(run_args(&[]), 0);
         assert_eq!(
-            run_args(&["gateway", "12", "--proc", "/p", "--tmp", "/m"]),
-            EX_USAGE
+            run_args(&["store", "config-dir", "1"]),
+            1,
+            "the store door is gone"
         );
-        assert_eq!(run_args(&["gateway", "12"]), EX_USAGE, "needs --proc");
-        assert_eq!(
-            run_args(&["gateway", "../x", "--proc", "/p"]),
-            EX_USAGE,
-            "a pid is digits"
-        );
-        assert_eq!(
-            run_args(&["gateway", "--proc"]),
-            EX_USAGE,
-            "a flag without its value"
-        );
-        assert_eq!(run_args(&["norm-dir", "a", "b", "--home", "/h"]), EX_USAGE);
-        assert_eq!(run_args(&["accounts-file", "x"]), EX_USAGE);
-        assert_eq!(
-            run_args(&["route-rpd", "m", "--now", "1"]),
-            EX_USAGE,
-            "needs its rpd"
-        );
-        assert_eq!(
-            run_args(&["route-rpd", "m", "9", "x", "--now", "1"]),
-            EX_USAGE
-        );
-        assert_eq!(
-            run_args(&[
-                "source-host",
-                "go",
-                "--sources",
-                "/s",
-                "--me",
-                "h",
-                "--x",
-                "1"
-            ]),
-            EX_USAGE
-        );
-        assert_eq!(
-            run_args(&["source-host", "go", "--sources", "/s"]),
-            EX_USAGE,
-            "needs --me"
-        );
+        assert_eq!(run_args(&["nope"]), 1);
     }
 
     #[test]
-    fn a_route_op_that_reads_nothing_exits_one_only_where_bash_did() {
-        let probe = [
-            "--cache",
-            "/no/such/cache",
-            "--ttl",
-            "300",
-            "--harnesses",
-            "/no/such/h.json",
-            "--lib",
-            "/no/such/lib",
-            "--sources",
-            "/no/such/sources",
-            "--me",
-            "h",
-            "--now",
-            "1",
-        ];
-        let call = |words: &[&str]| {
-            let mut a = words.to_vec();
-            a.extend(probe);
-            run_args(&a)
-        };
-        assert_eq!(call(&["source-host", "go"]), 0);
-        assert_eq!(call(&["gateway-get", "/no/key", "/key/info"]), 1);
-        assert_eq!(call(&["route-rpd", "a\"b", "100"]), 0);
-        assert_eq!(call(&["route-paced", "/no/key", "go", "go", "1"]), 0);
-    }
-
-    #[test]
-    fn a_known_call_exits_zero_even_when_it_finds_nothing() {
-        assert_eq!(run_args(&["gateway", "12", "--proc", "/no/such/proc"]), 0);
-        assert_eq!(
-            run_args(&["config-dir", "12", "--proc", "/no/such", "--home", "/h"]),
-            0
-        );
-        assert_eq!(run_args(&["norm-dir", "/h/.claude/", "--home", "/h"]), 0);
-        assert_eq!(run_args(&["norm-dir", "", "--home", "/h"]), 0);
-        assert_eq!(run_args(&["email", "--home", "/no/such"]), 0);
-        assert_eq!(
-            run_args(&["email", "/no/such/dir", "--home", "/no/such"]),
-            0
-        );
-        assert_eq!(run_args(&["accounts-file", "--proc", "/p"]), 0);
-    }
-
-    #[test]
-    fn a_report_call_the_op_does_not_take_is_a_usage_error_before_it_reads_stdin() {
-        for call in [
-            &["status", "extra", "--now", "1"][..],
-            &["status", "--bogus", "1", "--now", "1"],
-            &["fleet-line", "x", "--now", "1"],
-            &["textfile", "--out", "f", "--now", "1"],
-            &["room", "x"],
-            &["room-source"],
-            &["room-source", "a", "b"],
-            &["room-source", "a", "--bogus", "1"],
-            &["check-usage", "x"],
-            &["check-pace", "--hours", "1", "--now", "1"],
-            &["check-underuse", "--bogus", "1"],
-            &["cost", "7d"],
-            &["model-ids", "x"],
-            &["gateway-snapshot", "x"],
-            &["gateway-snapshot", "--bogus", "1"],
-            &["allowance", "x"],
-            &["usage", "x"],
-            &["usage", "--bogus", "1"],
-            &["usage", "--nospend"],
-            &["sources", "x"],
-            &["fetch-source"],
-            &["session-rate", "--source"],
-        ] {
-            assert_eq!(run_args(call), EX_USAGE, "{call:?}");
+    fn the_help_names_every_report_verb() {
+        for v in VERBS {
+            assert!(VERBS_HELP.contains(&format!("claude-acct {v}")), "{v}");
         }
+        assert!(VERBS_HELP.is_ascii());
+    }
+
+    #[test]
+    fn the_reader_key_reads_home_for_a_tilde_and_is_none_when_unnamed() {
+        let home = Path::new("/h");
+        let h = |v: &str| json::parse(v).unwrap();
+        let named = h(r#"{"gateway":{"reader_key_file":"~/.config/k"}}"#);
+        assert_eq!(
+            reader_key(Some(&named), home).as_deref(),
+            Some("/h/.config/k")
+        );
+        let abs = h(r#"{"gateway":{"reader_key_file":"/etc/k"}}"#);
+        assert_eq!(reader_key(Some(&abs), home).as_deref(), Some("/etc/k"));
+        assert_eq!(reader_key(Some(&h(r#"{"gateway":{}}"#)), home), None);
+        assert_eq!(reader_key(None, home), None);
+    }
+
+    #[test]
+    fn replace_writes_whole_with_its_mode_and_leaves_no_temp() {
+        use std::os::unix::fs::PermissionsExt;
+        let s = crate::test_util::Scratch::new("replace");
+        let f = s.0.join("claude_acct.prom");
+        std::fs::write(&f, "old\n").unwrap();
+        replace(&f, b"new\n", 0o644).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "new\n");
+        let mode = std::fs::metadata(&f).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
+        let left: Vec<_> = std::fs::read_dir(&s.0).unwrap().collect();
+        assert_eq!(left.len(), 1, "only the file itself");
+        assert!(replace(&s.0.join("no/such/dir/f"), b"x", 0o644).is_err());
     }
 }

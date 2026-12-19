@@ -1,6 +1,6 @@
-//! The read-only reports of claude-acct (the `store` ops allowance, fleet-line, status, textfile, room,
-//! room-source, check-usage, check-pace, check-underuse, cost, model-ids and gateway-snapshot),
-//! each as the function from usage rows to its output that `lib/report.sh`'s jq programs were. The
+//! The read-only reports of claude-acct (allowance, fleet-line, status, textfile, room, room-source,
+//! check-usage, check-pace, check-underuse, cost, model-ids and gateway-snapshot), each as the
+//! function from usage rows to its output that the bash report verbs' jq programs were. The
 //! rows are the usage model's (usage.rs); a reader of the world (the sources, Prometheus, the
 //! gateway, the files a report writes) stays with the caller, so every function here is pure but
 //! `room_source`, which asks the route probes (route.rs) its overlays.

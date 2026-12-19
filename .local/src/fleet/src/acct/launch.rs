@@ -1,75 +1,69 @@
-//! Starting a session on an account: `pick`, `run` and `scope`, and the launch verbs the binary
-//! serves before the bash front (`link`, `plans-store`, `token`, `token push`, `token-prefix`,
-//! `setup-token`, `check tokens`) and the park verbs (`park`, `unpark`, `move`, `cancel-ci`,
-//! `trust`, in `park`). Usage is the bash tool's: pick reads its rows from the entry's
-//! `accounts-json` verb.
+//! Starting a session on an account: `pick`, `run` and `scope`, and the launch verbs (`link`,
+//! `plans-store`, `token`, `token push`, `token-prefix`, `setup-token`, `check tokens`) and the park
+//! verbs (`park`, `unpark`, `move`, `cancel-ci`, `trust`, in `park`). Usage is the tool's help
+//! (usage.txt): pick ranks the usage rows fetch.rs reads (`accounts-json`).
 
 use super::accounts::{env_set, stdout_of, which, Ctx};
-use super::{link, park, setup, token};
+use super::{cli, link, park, setup, token};
 use crate::json::{self, Value};
-use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// The launch verb `args` names, run here; `None` for any other call (the front's).
-pub fn main(args: &[OsString]) -> Option<i32> {
-    let words: Vec<String> = args
-        .iter()
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect();
+/// The launch verb `args` names, run here; `None` for any other call (cli.rs's report verbs).
+pub fn main(words: &[String]) -> Option<i32> {
     let (verb, rest) = words.split_first()?;
     let first = rest.first().map_or("", String::as_str);
-    let ctx = || -> Option<(Ctx, PathBuf)> {
-        let exe = crate::front::own_exe().ok()?;
-        let c = Ctx::new(&crate::front::bash_dir(&exe, "claude-acct").ok()?);
-        Some((c, exe))
+    // The context, or exit 1 having said why: a binary outside its checkout has no lib or bin.
+    let with = |f: &dyn Fn(&Ctx, &Path) -> i32| -> i32 {
+        let ctx = crate::front::own_exe()
+            .map_err(|e| format!("cannot resolve its own path: {e}"))
+            .and_then(|exe| Ok((Ctx::new(&crate::front::local()?), exe)));
+        match ctx {
+            Ok((c, exe)) => f(&c, &exe),
+            Err(e) => {
+                eprintln!("claude-acct: {e}");
+                1
+            }
+        }
     };
     Some(match (verb.as_str(), first) {
         ("scope", _) => scope(rest),
-        ("pick", _) => match pick(&ctx()?.0, first) {
+        ("pick", _) => with(&|c, _| match pick(c, first) {
             Ok(dir) => {
                 println!("{dir}");
                 0
             }
             Err(code) => code,
-        },
-        ("run", _) => {
-            let (c, exe) = ctx()?;
-            run(&c, &exe, rest)
-        }
-        ("link", _) => {
-            link::link(&ctx()?.0);
+        }),
+        ("run", _) => with(&|c, exe| run(c, exe, rest)),
+        ("link", _) => with(&|c, _| {
+            link::link(c);
             0
-        }
-        ("plans-store", _) => link::plans_store(&ctx()?.0, first == "--init"),
-        ("token", "push") => token::push(&ctx()?.0, &rest[1..]),
-        ("token", _) => token::token(&ctx()?.0, first),
-        ("token-prefix", _) => token::token_prefix(&ctx()?.0, first),
-        ("setup-token", _) => setup::setup_token(&ctx()?.0, rest),
-        ("check", "tokens") => token::check_tokens(&ctx()?.0),
+        }),
+        ("plans-store", _) => with(&|c, _| link::plans_store(c, first == "--init")),
+        ("token", "push") => with(&|c, _| token::push(c, &rest[1..])),
+        ("token", _) => with(&|c, _| token::token(c, first)),
+        ("token-prefix", _) => with(&|c, _| token::token_prefix(c, first)),
+        ("setup-token", _) => with(&|c, _| setup::setup_token(c, rest)),
+        ("check", "tokens") => with(&|c, _| token::check_tokens(c)),
         ("move" | "park" | "unpark" | "cancel-ci" | "trust", _) => {
-            park::main(&ctx()?.0, verb, rest)
+            with(&|c, _| park::main(c, verb, rest))
         }
         _ => return None,
     })
 }
 
-/// The usage rows of every account, one JSON object a line, from the bash entry (`accounts-json`,
-/// its `store usage --nospend`). A line that is not JSON is skipped; a feed that fails gives the rows it
-/// printed first, as the bash pipeline read them.
+/// The usage rows of every account (fetch.rs, nospend): what pick ranks. None when the settings
+/// or the rows cannot be read, having said why.
 pub(crate) fn accounts_json(c: &Ctx) -> Vec<Value> {
-    let out = crate::output(
-        Command::new(&c.entry)
-            .arg("accounts-json")
-            .stdin(Stdio::null())
-            .stderr(Stdio::inherit()),
-    );
-    let Ok(out) = out else { return Vec::new() };
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(json::parse)
-        .collect()
+    let Ok(env) = cli::Env::load(&c.local) else {
+        return Vec::new();
+    };
+    env.reader().usage(true, false, "").unwrap_or_else(|e| {
+        eprintln!("claude-acct: {e}");
+        Vec::new()
+    })
 }
 
 /// The row whose week is cheapest to spend from: the lowest `rank` among the rows read, the first
@@ -478,10 +472,10 @@ mod tests {
     }
 
     #[test]
-    fn verbs_the_front_keeps_are_not_taken_here() {
+    fn report_verbs_are_not_taken_here() {
         for args in [&["status"][..], &["check", "usage"], &[]] {
-            let os: Vec<OsString> = args.iter().map(OsString::from).collect();
-            assert_eq!(main(&os), None, "{args:?}");
+            let words: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            assert_eq!(main(&words), None, "{args:?}");
         }
     }
 
