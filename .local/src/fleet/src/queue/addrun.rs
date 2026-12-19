@@ -753,7 +753,7 @@ impl Add<'_> {
         };
         warned.iter().for_each(|l| eprintln!("{l}"));
         // A row filed before this add takes the --priority the human's own add named, since the order
-        // reads the row (row_prios). A session's add leaves a linked row as it is: every session names
+        // reads the row (storyprio::row_prios). A session's add leaves a linked row as it is: every session names
         // a priority (ar-2943), and its "low" would demote the human's #urgent row.
         if self.has_story() && self.priority_given && !on(self.c, "--in-session") {
             if let Some(l) = storyprio::row_prio_write(self.n, path, &self.priority) {

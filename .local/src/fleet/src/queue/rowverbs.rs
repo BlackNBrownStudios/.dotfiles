@@ -2,7 +2,7 @@
 //! `rehome`. Each refusal says what the bash verb said (`agent-queue: <why>` on stderr, exit 1); a lock
 //! that stays busy exits 75. A write takes the exclusive queue lock and lets it go before notes writes a
 //! row (ar-3025), then the store is synced as the entry's store_hook did. place reads the queue order
-//! through the bash entry (`glue queued-order`, collect's ORDER) until that order is native (plan phase P160).
+//! through the bash entry (`glue queued-order`, collect's item-list --order), which reads the order's env and mix config.
 
 use super::add::Setting;
 use super::addops::die;
@@ -15,7 +15,7 @@ use project_map::Registry;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-/// `collect queued` through the bash entry, as place's rows: the queue in ORDER's order.
+/// `collect queued` through the bash entry, as place's rows: the queue in its order (item-list --order).
 fn queued_rows(s: &Setting) -> Result<Vec<setops::Row>, i32> {
     let (rc, snap) = s.glue(&["queued-order"]);
     if rc != 0 {
@@ -34,7 +34,7 @@ fn queued_file(s: &Setting, slug: &str) -> Option<PathBuf> {
 }
 
 /// `agent-queue place <slug> (--after <slug> | --first | --up | --down | --clear)`: the human's place in the
-/// queue, a `pos:` number on a queued item. ORDER sorts every placed item first, after the reds only, by pos,
+/// queue, a `pos:` number on a queued item. The queue order sorts every placed item first, after the reds only, by pos,
 /// so a place beats urgent and the computed order of the rest follows. A placed item sorts before every
 /// unplaced one, so a drop after an unplaced row pins each queued item up to that row too (a red keeps its own
 /// first place and is never pinned). pos is renumbered 1..n over the placed items (setops place_plan), only the

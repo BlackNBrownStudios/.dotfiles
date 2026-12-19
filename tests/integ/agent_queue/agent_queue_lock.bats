@@ -255,7 +255,7 @@ load 'common'
   # A listing reads only the rows its items work (board_ids, ar-7521), so each item works one.
   sed -i '1a row: game:gm-1' "$(item queued one)" "$(item queued two)"
   # Every reader stalls in `notes board`: a show in its sizes read (sizing_join, the --points join hub and agent-web
-  # read), a list first in its row priorities (row_prios), so all 16
+  # read), a list first in its row priorities (item-list --order, after the op lets the lock go), so all 16
   # overlap: the stub says it is in on a fifo the test holds open read-write (the open never blocks), then
   # waits on go.lock, which the test holds until the writer is done. Events, not timing; the stub's flock -w
   # is a guard, so a reader the test never releases cannot outlive the run.
