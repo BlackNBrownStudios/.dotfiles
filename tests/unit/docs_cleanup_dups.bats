@@ -313,6 +313,13 @@ STUB
   run "$BIN/git-credential-forgejo" store <<< $'protocol=https\nhost=forge.example\nusername=u\npassword=p\n'
   assert_success
   assert_output ''
+  # A host fleet-forge does not list, or plain http, never gets the token, however wide the helper is set.
+  run "$BIN/git-credential-forgejo" get <<< $'protocol=https\nhost=github.com\n'
+  assert_success
+  assert_output ''
+  run "$BIN/git-credential-forgejo" get <<< $'protocol=http\nhost=forge.example\n'
+  assert_success
+  assert_output ''
   # Negative control: where the configured helpers answer (the workstation's store), the fetch runs as configured.
   rm -f "$HOME/git.args"
   CRED_RC=0 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
