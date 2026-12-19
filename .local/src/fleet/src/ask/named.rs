@@ -1,6 +1,8 @@
 //! An answer that names another board row to reopen: "reopen ucp-4641", in the answer or in the
 //! note of the option it picks. Delivery reopens that row and holds the asking row on it, so the
-//! asker's work is never started again in the named row's place. Why (ar-10562): ask stgtVE's option
+//! asker's work is never started again in the named row's place; until delivery has run, the
+//! queue's ask check (queue/asks.rs `pending`) holds the asker and its items on the answered ask, so
+//! no dispatch pass promotes them before the `#after/<row>` gates are on (ar-10567). Why (ar-10562): ask stgtVE's option
 //! note said "reopen ucp-4641 so an agent does P1"; the answer "reopen" cleared the asking row
 //! ucp-4642's `#ask/` gate, dispatch promoted ucp-4642 again, and ucp-4641 stayed dropped.
 
@@ -9,31 +11,24 @@ use super::deliver::answer_row;
 use super::due::{project_codes, rows_named};
 use super::route::board_of;
 use super::sys::{self, Env, Opt};
-use agent_core::asks::Ask;
-
-/// The word that names rows to reopen when it leads the text; the rows follow it, joined by commas
-/// or "and".
-const VERB: &str = "reopen";
+use agent_core::asks::{leads_with_reopen, Ask};
 
 /// Every row `text` names right after a leading "reopen" (`rows_named`'s ids for the tracker
-/// `codes`), each once, in order, but `own`: reopening the asking row is the plain answer. None when
-/// "reopen" does not lead: "do not reopen ar-1" and "never reopen ar-1" name nothing to reopen.
+/// `codes`, joined by commas or "and"), each once, in order, but `own`: reopening the asking row is
+/// the plain answer. None when "reopen" does not lead (agent-core `leads_with_reopen`): "do not
+/// reopen ar-1" and "reopen. ar-1 waits" name nothing to reopen.
 fn rows_after_verb(codes: &[String], text: &str, own: &str) -> Vec<String> {
-    let mut words = text.split_whitespace();
+    let mut out: Vec<String> = Vec::new();
+    if !leads_with_reopen(text) {
+        return out;
+    }
     let bare = |w: &str| {
         w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-')
             .to_string()
     };
-    let Some(first) = words.next() else {
-        return Vec::new();
-    };
-    let mut out: Vec<String> = Vec::new();
-    // A sentence ends the list: "reopen. ucp-4641 waits" names nothing to reopen.
+    // A sentence ends the list.
     let ends = |w: &str| w.ends_with(['.', ';', ':', '!', '?']);
-    if !bare(first).eq_ignore_ascii_case(VERB) || ends(first) {
-        return out;
-    }
-    for word in words {
+    for word in text.split_whitespace().skip(1) {
         let b = bare(word);
         match rows_named(codes, &b).as_slice() {
             [r] if r != own && !out.contains(r) => out.push(r.clone()),
@@ -61,7 +56,7 @@ pub(super) struct Named {
 /// says "reopen".
 pub(super) fn rows_to_reopen(env: &Env, ask: &Ask, answer: &str) -> Named {
     let note = ask.picked_note(answer);
-    if !format!("{answer} {note}").to_lowercase().contains(VERB) {
+    if !leads_with_reopen(answer) && !leads_with_reopen(note) {
         return Named::default();
     }
     let codes = project_codes();
