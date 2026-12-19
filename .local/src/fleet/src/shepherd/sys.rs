@@ -234,11 +234,6 @@ pub fn wind_down_close(ctx: &Ctx, host: &str, server: &str, pane: &str, sid: &st
     pane_run(ctx, host, &argv)
 }
 
-/// Take the pane out of any tmux mode before keys are typed into it (tmux-pane.sh).
-pub fn leave_mode(ctx: &Ctx, server: &str, pane: &str) -> bool {
-    bridge_run(&ctx.lib("tmux-pane.sh"), "leave_mode", &[server, pane])
-}
-
 /// Refresh the state document until it postdates `since` (fleet-state-doc.sh); its complaints go
 /// to stderr. Whether the document is fresh after it: a sample goes on either way, a check stops.
 pub fn state_refresh(ctx: &Ctx, since: i64) -> bool {
@@ -258,13 +253,6 @@ pub fn live_sids(ctx: &Ctx) -> Vec<String> {
                 .filter_map(|l| l.split('\t').nth(2).map(str::to_string))
                 .collect()
         })
-        .unwrap_or_default()
-}
-
-/// Every tmux server there is (tmux-servers.sh).
-pub fn tmux_servers(ctx: &Ctx) -> Vec<String> {
-    bridge_out(&ctx.lib("tmux-servers.sh"), "tmux_servers_all", &[], &[])
-        .map(|o| o.lines().map(str::to_string).collect())
         .unwrap_or_default()
 }
 
@@ -299,14 +287,7 @@ pub fn touch(p: &Path) -> bool {
         .is_ok()
 }
 
-pub fn append(p: &Path, line: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(p)?;
-    f.write_all(line.as_bytes())
-}
+pub use agent_core::files::append;
 
 /// The file's text, empty when it cannot be read.
 pub fn slurp(p: &Path) -> String {

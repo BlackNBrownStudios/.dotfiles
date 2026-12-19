@@ -18,6 +18,7 @@ pub mod hub;
 pub mod judge;
 pub mod learn;
 pub mod list;
+pub mod named;
 pub mod ops;
 pub mod options;
 pub mod post;

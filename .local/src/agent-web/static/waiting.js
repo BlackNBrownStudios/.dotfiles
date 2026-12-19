@@ -32,7 +32,6 @@ const waitQ = queryTab("waiting", {
   draw() {
     renderBadge();
     if (st.tab === "flow") qst.render();
-    if (st.tab === "infra") renderInfra();
   },
 });
 // Resolves when the read has landed.

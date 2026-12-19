@@ -1,6 +1,6 @@
 // The status tabs on static/query.js (tabkit.mjs), run by `node --test` from
 // tests/unit/agent_web_queue.bats: Overview and its Agents and Ops pages, Reports, Settings,
-// Sessions' inner tabs and Log's Changes, Rundowns and Verdicts each draw what this browser kept at
+// Sessions' inner tabs, Reports' Rundowns and Log's Changes each draw what this browser kept at
 // once, read each of their paths once on a show, and read nothing on a show again within the stale
 // time.
 import { test } from "node:test";
@@ -28,7 +28,7 @@ const live = (error) => ({
 const sessTable = (word) => ({ rows: [], errors: [word], table });
 const cap = { parts: [], live: 0, unlinked: 0, errors: [] };
 const watch = (word) => ({ state: { sessions: [] }, transitions: [{ ts: new Date().toISOString(), kind: "note", target: "hub/a:1", text: word, fields: [] }], lanes: { t0: 0, until: 1, lanes: [] } });
-// The fleet (fleet.rs) and the shepherd (shepherd.rs) as Runners, Shepherd, Verdicts and Rundowns read them.
+// The fleet (fleet.rs) and the shepherd (shepherd.rs) as Runners, Shepherd and Rundowns read them.
 const fleet = (word) => ({ at: 1793942659, errors: [word], judge: null, workers: [], dispatch: { counts_24h: {}, counts_7d: {}, log_24h: {}, recent: [], partial: false, table } });
 const shep = (word) => ({
   target: word, status: "idle", pass: null, stats: null, ledger: { due: [] },
@@ -48,15 +48,16 @@ const CASES = [
   { tab: "sessions", arg: "runners", shows: "ov-runners", key: "/api/fleet", kept: fleet, reads: ["/api/fleet"] },
   { tab: "sessions", arg: "shepherd", shows: "ov-shepherd", key: "/api/shepherd", kept: shep, reads: ["/api/shepherd"] },
   { tab: "log", arg: "changes", shows: "log-changes", key: "/api/watch", kept: watch, reads: ["/api/watch"] },
-  { tab: "log", arg: "rundowns", shows: "log-rundowns", key: "/api/shepherd", kept: shep, reads: ["/api/shepherd"] },
-  { tab: "log", arg: "verdicts", shows: "log-verdicts", key: "/api/fleet", kept: fleet, reads: ["/api/fleet"] },
+  // Reports draws its inner tabs once its head is kept (the load's read, the test below).
+  { tab: "reports", arg: "rundowns", shows: "reports", key: "/api/shepherd", kept: shep, reads: ["/api/shepherd", "/api/reports/today", "/api/reports/archive"],
+    also: { "/api/reports": { today: "2026-11-12", moved: null, unread: 0 } } },
 ];
 
 for (const c of CASES) {
   const name = c.tab + (c.arg ? "/" + c.arg : "");
   test(`${name} draws the kept answer at once and reads ${c.reads.join(" and ")} once`, async () => {
     const want = `KEPT-${name.replace("/", "-").toUpperCase()}`;
-    await keptAndOnce({ tab: c.tab, arg: c.arg, kept: { [c.key]: c.kept(want) }, shows: c.shows, want, reads: c.reads, fresh: { ...c.fresh, [c.key]: c.kept("fresh") } });
+    await keptAndOnce({ tab: c.tab, arg: c.arg, kept: { ...c.also, [c.key]: c.kept(want) }, shows: c.shows, want, reads: c.reads, fresh: { ...c.fresh, [c.key]: c.kept("fresh") } });
   });
 }
 

@@ -12,7 +12,7 @@ setup() {
 
 @test "the rust job runs on the 4-core set: the &pool choice, fork rule included, with LINUX_RUNNER_RUST (ar-9048)" {
   local rust
-  rust=$(rust_runner "$WF")
+  rust=$(set_runner "$WF" rust)
   [[ "$rust" == *"vars.LINUX_RUNNER_LIGHT && vars.LINUX_RUNNER_RUST || "* ]] || fail "no rust choice derived from the &pool anchor: $rust"
   run runs_on "$WF"
   assert_line "rust $rust"

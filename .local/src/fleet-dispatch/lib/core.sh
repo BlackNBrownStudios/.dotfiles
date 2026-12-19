@@ -174,8 +174,9 @@ fj_pr_close() {
 
 # dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
 # rerun on the chain log; it has no queue item or session of its own, so it names itself. Its other
-# steps go under their own stage of the registry (flow.json): promote_event, settle_event.
-dispatch_event() { chain_event dispatch "$@" --by fleet-dispatch; }
+# steps go under their own stage of the registry (flow.json): promote_event, settle_event. An event naming a
+# queue item names its board row too (chain_event_row, ar-10586); a caller that holds the item passes --id itself.
+dispatch_event() { chain_event_row dispatch "$@" --by fleet-dispatch; }
 # promote_event <action> <project> <text> [record flags...] -> a row promoted (board -> queue) or refused.
 promote_event() { chain_event promote "$@" --by fleet-dispatch; }
 # settle_event <project> <text> [record flags...] -> a row closed or handed back once its item ended
@@ -210,10 +211,13 @@ item_skip() {
 pass_held() {
   mkdir -p "${PASS_HELD%/*}" 2>/dev/null && printf '%s\t%s\t%s\n' "$1" "$2" "${3//$'\t'/ }" >> "$PASS_HELD" || true
 }
-# head_skip <gate id> [queued items] -- a pass-wide stop: the queue head waits on <gate id>.
+# head_skip <gate id> [queued items] -- a pass-wide stop: the queue head waits on <gate id>. rc 1, said on stderr,
+# when the queue cannot be read: no head is marked.
 head_skip() {
-  local q=${2:-${NEXT_QUEUED-$(next_items --points)}}
+  local q=${2:-}
+  [ -n "$q" ] || { pass_queue && q=$NEXT_QUEUED; } || { echo "head_skip: the queue's runnable items could not be read, so no item is marked held on $1" >&2; return 1; }
   [ -z "$q" ] || item_skip "$(head -n 1 <<<"$q")" "$1"
+  return 0   # rc 1 is the unreadable queue alone: a stamp item_skip could not write fails no pass, as before ar-10502
 }
 # full_skip <queued items> <units gap> -- the fleet is full: the queue head waits on run units, or on the pace target.
 full_skip() { head_skip "$([ "$2" -gt 0 ] && echo units || echo pace)" "${1:-}"; }
@@ -528,7 +532,7 @@ live_validate() {
     [ -n "$v" ] || return 0
     if [[ "$(item_state "$v")" =~ $LIVE_STATES ]]; then printf '%s\n' "$v"; return 0; fi
   fi
-  agent-queue list --json --state active 2>/dev/null | jq -rs --arg a "$1" "$VALIDATE_AFTER_JQ"
+  active_items | jq -rs --arg a "$1" "$VALIDATE_AFTER_JQ"
 }
 
 # note_add <slug> <item json> <text> -- the item's note becomes this text, with the note it had kept
@@ -563,6 +567,17 @@ item_board_row() { jq -r "select((.row // \"\") != \"\") | $BOARD_ROW_JQ" <<<"$1
 # that feeds a start passes it, and a count does not, so it pays no board read.
 # A failed read fails with runnable's error on stderr: a kick that hid it read every pass as "nothing queued to start" for hours.
 next_items() { runnable "$@"; }
+# pass_queue -- the pass's one checked read of the runnable queue (next_items --points) into NEXT_QUEUED, read again only
+# once the queue changed under it: a start, a top-up, a promote or a filed trainee batch each unsets NEXT_QUEUED. rc 1 on a failed read,
+# runnable's error on stderr and NEXT_QUEUED unset, so no caller reads a failed read as an empty queue.
+pass_queue() {
+  [ -z "${NEXT_QUEUED+x}" ] || return 0
+  local q; q=$(next_items --points) || { unset NEXT_QUEUED; return 1; }
+  NEXT_QUEUED=$q
+}
+# queued_items -> the pass's runnable queue (pass_queue), one JSON object a line; rc 1 when it cannot be read. Inside $(...) a read
+# it makes is not kept, so a caller in the pass's own shell runs pass_queue first.
+queued_items() { pass_queue || return 1; [ -z "$NEXT_QUEUED" ] || printf '%s\n' "$NEXT_QUEUED"; }
 
 # lease_guard <verb> -- rc 0 on the machine that holds the fleet lease. A run pass or a kick goes through the
 # gate every singleton unit has (fleet-lease fleet-dispatch), which takes the lease when it is free;

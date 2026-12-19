@@ -1,6 +1,5 @@
-//! The gateway and route probes `claude-acct room` and the source readers ask (the store ops
-//! `source-host`, `read-remote`, `gateway-get`, `gateway-refused`, `route-refused`, `route-paced`,
-//! `route-rpd`; cli.rs). The pure parts (which host reads a row, what a refusal says, how long it
+//! The gateway and route probes `claude-acct room` and the source readers ask, and the
+//! `source-host` verb (cli.rs). The pure parts (which host reads a row, what a refusal says, how long it
 //! holds, how many runs a window took) are functions of text; `Probe` does the IO: the gateway by
 //! curl with the key on stdin, Prometheus through prom.sh's `prom_q`, another host through
 //! fleet-hosts.sh's `fleet_host_run`, and the verdict caches under `--cache`.
@@ -16,8 +15,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// A plain decimal number, the same pattern as the entry's `NUM_RE`; here it gates a route's max_budget.
-const NUM_RE: &str = r"^[0-9]*\.?[0-9]+$";
+/// Seconds a Prometheus read may take when PROM_TIMEOUT is unset (prom.sh's own default is 10):
+/// a dead endpoint costs a start this much at most, and only the spend paths ask.
+const PROM_TIMEOUT: &str = "5"; // mechanism: a guard on a dead endpoint
+
+/// A plain decimal number, one pattern for the sources file's numbers (sources.rs); here it also gates a route's max_budget.
+pub(crate) const NUM_RE: &str = r"^[0-9]*\.?[0-9]+$";
 
 /// The host that reads source `name`, when its row's `host=` names hosts other than `me`: the
 /// first it names (empty when `host=` is). `None` when `me` reads it or the row names no host. A
@@ -274,7 +277,7 @@ fn safe(model: &str) -> String {
 }
 
 /// Seconds since `p` was written; `None` when it is not there.
-fn written_ago(p: &Path) -> Option<i64> {
+pub(crate) fn written_ago(p: &Path) -> Option<i64> {
     let m = fs::metadata(p).ok()?.modified().ok()?;
     let at = m
         .duration_since(std::time::UNIX_EPOCH)
@@ -327,7 +330,7 @@ impl Probe {
         }
     }
 
-    fn harnesses(&self) -> Option<Value> {
+    pub(crate) fn harnesses(&self) -> Option<Value> {
         json::parse(&String::from_utf8_lossy(&fs::read(&self.harnesses).ok()?))
     }
 
@@ -440,10 +443,12 @@ impl Probe {
         Some(entry)
     }
 
-    fn prom_q(&self, query: &str, time: Option<&str>) -> Option<String> {
+    pub(crate) fn prom_q(&self, query: &str, time: Option<&str>) -> Option<String> {
         let mut args = vec![query];
         args.extend(time);
-        bridge_out(&self.lib.join("prom.sh"), "prom_q", &args, &[])
+        let timeout = env_set("PROM_TIMEOUT").unwrap_or_else(|| PROM_TIMEOUT.into());
+        let envs = [("PROM_TIMEOUT", timeout.as_str())];
+        bridge_out(&self.lib.join("prom.sh"), "prom_q", &args, &envs)
     }
 
     /// Whether the gateway sheds the route now: Prometheus reads its deployment (the entry's id)

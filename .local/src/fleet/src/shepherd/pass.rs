@@ -23,8 +23,13 @@ fn publish(ctx: &Ctx, verdict: &str, detail: &str) {
             "agentctl", "report", "--name", &ctx.name, &item,
         ]));
     }
-    let script = "proof_outcome \"$1\" \"$2\" \"$3\" 2>/dev/null || true";
-    score::proof(script, &[&ctx.name, verdict, detail]);
+    crate::proof::outcome(
+        &crate::proof::Env::from_env(),
+        &ctx.name,
+        verdict,
+        detail,
+        &[],
+    );
 }
 
 /// Whether the human typed into the pass in the last lease window. The pass's own prompt is the
@@ -133,13 +138,12 @@ fn replace_pass(ctx: &Ctx, r: &Reader, pass: &stats::Pass, due: &str) -> Replace
     }
     let start = pass.start.parse().unwrap_or(0);
     let n = pass.due.parse().unwrap_or(0);
-    if let Some((verdict, detail)) = score::score_pass(ctx, id, start, n, &why, due) {
-        println!("{}: {verdict} {detail}", ctx.name);
-        if verdict == "FAILED" || verdict == "STALLED" {
-            out.sv = verdict;
-        }
-        out.sd = detail;
+    let (verdict, detail) = score::score_pass(ctx, id, start, n, &why, due);
+    println!("{}: {verdict} {detail}", ctx.name);
+    if verdict == "FAILED" || verdict == "STALLED" {
+        out.sv = verdict;
     }
+    out.sd = detail;
     out
 }
 

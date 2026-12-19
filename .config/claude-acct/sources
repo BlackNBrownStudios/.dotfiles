@@ -9,8 +9,8 @@
 # (fleet-dispatch ladder_open_why). No hand-set count caps a source: its pace, budget and provider limits do
 # (the human, 2026-12-08: "cost and machine load are the only caps", ar-8419). run_usd is what one
 # run costs: a route with a deployment budget (home-config apps/litellm) takes that budget over run_usd
-# starts a window (claude-acct store route-paced). rpd is a route's request cap a UTC day: room --source --model refuses a
-# start once the gateway took that many requests on the model since 00:00 UTC (claude-acct store route-rpd). parent names the pool a key spends inside: it has room only when the pool does.
+# starts a window (route.rs route_paced). rpd is a route's request cap a UTC day: room --source --model refuses a
+# start once the gateway took that many requests on the model since 00:00 UTC (route.rs route_rpd). parent names the pool a key spends inside: it has room only when the pool does.
 # The sources `check pace` (the source-pace watch) calls over pace are the one setting source.ALERT (all, none or a
 # list of names; its default is its registry row): one it leaves out never trips over pace, though an unread one
 # still does; dispatch keeps to its room either way. priority is the consumer class the source serves,
@@ -38,7 +38,7 @@
 # 1,967 requests in the 24h to 2026-11-26 (litellm_proxy_total_requests_metric_total), and 200 under the limit leaves the runs already live room to finish. Those providers may train on prompts, so its harness takes public projects only (harnesses.json `projects`).
 # ocfree rpd, nim run_rpm and go run_usd: provisional, low confidence, revisit on a 429 or a provider hold (rules.jsonl).
 # host=<hostname,...>: the hosts that read the row (CLAUDE_ACCT_HOST overrides the name), for a source whose login is
-# on them only; any other host asks the first of them over ssh (claude-acct store read-remote), so the fleet lease holder,
+# on them only; any other host asks the first of them over ssh (claude-acct usage-source), so the fleet lease holder,
 # wherever it runs, paces the runs fleet-dispatch places on that host and starts none of them itself (here_harness_why).
 # Codex runs on the workstation only (the human, 2026-11-19), so its two rows name it.
 # `agy` is the Google AI Pro login the agy harness runs on; ref gemini is the "Gemini Models" group (Neon, Hydrogen,
