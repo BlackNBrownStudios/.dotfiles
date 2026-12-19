@@ -631,6 +631,26 @@ pub fn phase_takes(line: &str) -> Vec<String> {
     ids
 }
 
+/// plan_rows_due: the plan's `rows:` ids once its last phase is ticked (a checklist with none left
+/// open), not superseded and with no phase deferred; else None, and those rows stay open. The bash
+/// twin in plan-phases.sh keeps agent-land's and fleet-dispatch's callers: change both together.
+pub fn rows_due(file: &str) -> Option<Vec<String>> {
+    let ids = rows(&read(file)?);
+    let [done, total, _] = counts(file);
+    if ids.is_empty() || total == "-" || done != total {
+        return None;
+    }
+    let deferred = phase_list(file)
+        .iter()
+        .any(|p| p.at("state").as_str() == Some("deferred"));
+    (!superseded(file) && !deferred).then_some(ids)
+}
+
+/// plan_canon: the canonical plan a pointer stub names (pointer), else `file` itself.
+pub fn canon(file: &str, home: &str) -> String {
+    pointer(file, home).map_or_else(|| file.to_string(), |(c, _)| c)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -943,5 +963,28 @@ mod tests {
         assert_eq!(got, ["ab-3", "row-5"]);
         // NEGATIVE CONTROL: the marker documented in prose names no row
         assert!(phase_takes("a phase `takes <row-id>` closes it").is_empty());
+    }
+
+    #[test]
+    fn rows_due_once_the_last_phase_is_ticked_and_none_deferred() {
+        let s = Scratch::new("plans-rows-due");
+        let done = plan(
+            &s,
+            "d.md",
+            "# D\nrows: ab-2, AB-1\n## Phases\n- [x] one (#1)\n",
+        );
+        assert_eq!(rows_due(&done), Some(vec!["ab-1".into(), "ab-2".into()]));
+        let open = plan(
+            &s,
+            "o.md",
+            "# O\nrows: ab-1\n## Phases\n- [x] one\n- [ ] two\n",
+        );
+        assert_eq!(rows_due(&open), None);
+        let none = plan(&s, "n.md", "# N\nrows: ab-1\n");
+        assert_eq!(rows_due(&none), None);
+        let bare = plan(&s, "b.md", "# B\n## Phases\n- [x] one\n");
+        assert_eq!(rows_due(&bare), None);
+        assert_eq!(rows_due(&format!("{done}.gone")), None);
+        assert_eq!(canon(&done, "/nowhere"), done);
     }
 }

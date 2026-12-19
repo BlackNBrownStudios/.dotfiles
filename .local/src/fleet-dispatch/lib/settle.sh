@@ -245,7 +245,7 @@ reap_move() { local -x AGENT_QUEUE_BY=$REAP_BY; agent-queue move "$@"; }
 watch_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == 'fix(red): '* ]]; }
 
 # reap_close_ok <slug> <item json> <session> <state> <what> -> 0 once the item closed done ok. A red
-# watch item closes ok only once its watch reads OK (agent-queue watch_close_check): until then it waits
+# watch item closes ok only once its watch reads OK (agent-queue red-close-check): until then it waits
 # in review, each pass trying the close again, and after DISPATCH_ORPHAN_HOURS one row says <what> did
 # not clear it (reap_stuck), so a fix that did not hold is not left there. Each pass's close is the
 # recheck, so the item closes on the first pass after its watch reads OK. 1 on any refusal; the watch
@@ -273,7 +273,7 @@ reap_close_ok() {
     reap_move "$1" review --if "$4" >/dev/null && note_add "$1" "$2" "session $3 ended; $5 and its open PR waits on its validate item's verdict, whose agent-land closes it"
   fi
   [ "$rc" = 6 ] || return 1
-  # exit 6 is a watch that still trips, or for a red item with no watch its cause triage still lists (red_close_check)
+  # exit 6 is a watch that still trips, or for a red item with no watch its cause triage still lists (red-close-check)
   still="its watch still trips"; [ -n "$(json_watch "$2")" ] || still="its cause is still red"
   if [ "$4" != review ]; then
     reap_move "$1" review --if "$4" >/dev/null || return 1
@@ -284,7 +284,7 @@ reap_close_ok() {
   return 1
 }
 
-# reap_red_causes <item json> -> the file of this pass's red causes list when red_close_check reads it for the item
+# reap_red_causes <item json> -> the file of this pass's red causes list when red-close-check reads it for the item
 # (red_cause_needs), for its close's RED_CAUSES_FILE; nothing for any other item. The first such close of a pass reads
 # the list into $DIR/red-causes, which cmd_reap removes a pass, so N parked red items cost one read of about 8 s, not N
 # (code-review of ar-9813). A list that cannot be read is said once and leaves the file empty: the pass's closes find
