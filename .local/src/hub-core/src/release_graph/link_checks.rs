@@ -131,18 +131,20 @@ fn declared_jobs<'r>(
     }
 }
 
-/// Whether the job archive's record of a run shows it deployed: one of `named` (its workflow's
-/// `deployJobs`) succeeded. A record missing or only partly read that shows none proves nothing,
-/// so the run still counts as a deploy.
-fn deploy_job_succeeded(rec: Option<&Record>, named: &[&str]) -> bool {
-    let Some(rec) = rec else {
+/// Whether the job archive's record of a run may have deployed. Only a complete record that
+/// holds every one of `named` (its workflow's `deployJobs`; the archive keeps a skipped job too)
+/// with none succeeded shows it deployed nothing. A missing or partial record proves nothing, and
+/// a named job the record lacks is a name that does not match (a typo, a matrix job's
+/// `name (leg)`), so each keeps the run counted as a deploy.
+fn may_have_deployed(rec: Option<&Record>, named: &[&str]) -> bool {
+    let Some(rec) = rec.filter(|r| r.complete) else {
         return true;
     };
-    !rec.complete
-        || rec
-            .jobs
-            .iter()
-            .any(|j| named.contains(&j.job.as_str()) && j.result.as_deref() == Some("success"))
+    // A named job the record lacks, or one that succeeded: the run may have deployed.
+    named.iter().any(|n| {
+        let job = rec.jobs.iter().find(|j| j.job == *n);
+        job.is_none_or(|j| j.result.as_deref() == Some("success"))
+    })
 }
 
 /// One declared workflow's `deployWorkflows` value: the targets it names go into `deploys_to`, a
@@ -287,7 +289,7 @@ impl Graph<'_> {
         found
             .into_iter()
             .filter(|(r, named)| {
-                named.is_none_or(|named| deploy_job_succeeded(archive.get(&r.key()), named))
+                named.is_none_or(|named| may_have_deployed(archive.get(&r.key()), named))
             })
             .map(|(r, _)| {
                 format!(

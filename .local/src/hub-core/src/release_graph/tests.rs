@@ -1346,7 +1346,8 @@ fn job_record(id: u64, complete: bool, jobs: &[(&str, &str)]) -> String {
 /// The platform monorepo's mobile-local-release.yml: a dispatch with submit=false builds and skips
 /// every submit job (run 50408300939, 2026-12-18), so it deployed nothing and resolves to no
 /// release by right; run 47725673565's submit-android succeeded and recorded no Deployment, a red.
-/// The job archive lacks run 1 and holds run 2 only partly read: both still count.
+/// The job archive lacks run 1, holds run 2 only partly read, and holds run 3 without submit-ios,
+/// a name that matches no job: each still counts.
 #[test]
 fn a_deploy_run_counts_only_when_one_of_its_deploy_jobs_succeeded() {
     let skipped = [
@@ -1354,7 +1355,7 @@ fn a_deploy_run_counts_only_when_one_of_its_deploy_jobs_succeeded() {
         ("submit-ios", "skipped"),
         ("submit-android", "skipped"),
     ];
-    let shipped = [("build-android", "success"), ("submit-android", "success")];
+    let shipped = [("submit-ios", "skipped"), ("submit-android", "success")];
     let dir = std::env::temp_dir().join(format!("hub-deploy-jobs-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let archive = dir.join("jobs.jsonl");
@@ -1362,16 +1363,18 @@ fn a_deploy_run_counts_only_when_one_of_its_deploy_jobs_succeeded() {
         job_record(50408300939, true, &skipped),
         job_record(47725673565, true, &shipped),
         job_record(2, false, &skipped[..1]),
+        job_record(3, true, &skipped[2..]),
     ];
     std::fs::write(&archive, lines.join("\n")).unwrap();
-    let ids = [50408300939, 47725673565, 1, 2];
+    let ids = [50408300939, 47725673565, 1, 2, 3];
     let red =
         |id: u64| format!("{PLATFORM} run {id} ({STORE_WF}) deployed and resolves to no release");
     let counted = store_deploy_reds(&ids, Some(&archive));
-    assert_eq!(counted, [red(1), red(2), red(47725673565)]);
+    assert_eq!(counted, [red(1), red(2), red(3), red(47725673565)]);
     // With no archive to read, nothing shows a run deployed nothing, so every one counts.
     let unread = store_deploy_reds(&ids, None);
-    assert_eq!(unread, [red(1), red(2), red(47725673565), red(50408300939)]);
+    let all = [1, 2, 3, 47725673565, 50408300939].map(red);
+    assert_eq!(unread, all);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
