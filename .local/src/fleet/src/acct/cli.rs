@@ -86,13 +86,38 @@ fn settings(lib: &Path, keys: &[&str], tail: &str) -> Option<Vec<String>> {
     Some(v)
 }
 
-/// This host's short name, as bash's `${HOSTNAME%%.*}`: CLAUDE_ACCT_HOST wins.
-fn me() -> String {
-    env_set("CLAUDE_ACCT_HOST").unwrap_or_else(|| {
-        let host = crate::output(Command::new("hostname").stdin(Stdio::null()))
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .unwrap_or_default();
-        host.split('.').next().unwrap_or_default().to_string()
+/// This host's short name, as bash's `${HOSTNAME%%.*}`: CLAUDE_ACCT_HOST wins. Err when the
+/// kernel's hostname is unreadable or empty, since an empty name matches no source's host.
+fn me() -> Result<String, String> {
+    if let Some(h) = env_set("CLAUDE_ACCT_HOST") {
+        return Ok(h);
+    }
+    let raw = std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .map_err(|e| format!("cannot read this host's name: {e}"))?;
+    let short = raw.trim().split('.').next().unwrap_or_default();
+    if short.is_empty() {
+        return Err("this host's name is empty (set CLAUDE_ACCT_HOST)".into());
+    }
+    Ok(short.to_string())
+}
+
+/// One pace setting as a number; Err names the key and the value that is not one.
+fn pace_number(pace: &[String], key: &str) -> Result<f64, String> {
+    let v = PACE
+        .iter()
+        .position(|k| *k == key)
+        .map_or("", |i| pace[i].as_str());
+    v.trim()
+        .parse()
+        .map_err(|_| format!("{key} is not a number: {v}"))
+}
+
+/// The model weights and the active window from the pace settings, or the first that is not a number.
+fn weights(pace: &[String]) -> Result<Weights, String> {
+    Ok(Weights {
+        sonnet: pace_number(pace, "pace.MODEL_WEIGHT_SONNET")?,
+        haiku: pace_number(pace, "pace.MODEL_WEIGHT_HAIKU")?,
+        active_min: pace_number(pace, "pace.ACTIVE_MIN")? as i64,
     })
 }
 
@@ -126,6 +151,8 @@ pub struct Env {
     pub lib: PathBuf,
     /// The pace settings in PACE's order.
     pace: Vec<String>,
+    /// The model weights and the active window, parsed once at load.
+    weights: Weights,
     /// Where BURN_OVER_PCT comes from (the fleet line's allowance), and the live source.* overrides.
     burn_over_src: String,
     overrides: String,
@@ -176,15 +203,17 @@ impl Env {
         }
         let overrides = v.pop().unwrap_or_default();
         let burn_over_src = v.pop().unwrap_or_default();
+        let weights = weights(&v).map_err(fail)?;
         Ok(Env {
             probe,
             sources,
             accounts_file,
-            me: me(),
+            me: me().map_err(fail)?,
             proc: PathBuf::from(env_set("CLAUDE_ACCT_PROC").unwrap_or_else(|| "/proc".into())),
             home,
             lib,
             pace: v,
+            weights,
             burn_over_src,
             overrides,
             rate_ttl,
@@ -197,16 +226,8 @@ impl Env {
             .map_or("", |i| &self.pace[i])
     }
 
-    fn number(&self, key: &str) -> Result<f64, String> {
-        let v = self.pace(key);
-        v.trim()
-            .parse()
-            .map_err(|_| format!("{key} is not a number: {v}"))
-    }
-
     /// The usage reader these settings describe (fetch.rs).
     pub fn reader(&self) -> Reader<'_> {
-        let n = |k: &str| self.number(k).unwrap_or(0.0);
         Reader {
             probe: &self.probe,
             sources: self.sources.clone(),
@@ -217,11 +238,7 @@ impl Env {
             reserve: self.pace("pace.RESERVE_PCT").into(),
             session_rate: self.pace("pace.SESSION_RATE").into(),
             claude_rate: self.pace("pace.CLAUDE_SESSION_RATE").into(),
-            weights: Weights {
-                sonnet: n("pace.MODEL_WEIGHT_SONNET"),
-                haiku: n("pace.MODEL_WEIGHT_HAIKU"),
-                active_min: n("pace.ACTIVE_MIN") as i64,
-            },
+            weights: self.weights,
             overrides: self.overrides.clone(),
             alert: self.pace("source.ALERT").into(),
             rate_ttl: self.rate_ttl,
@@ -844,6 +861,31 @@ mod tests {
             "the store door is gone"
         );
         assert_eq!(run_args(&["nope"]), 1);
+    }
+
+    #[test]
+    fn a_weight_that_is_no_number_is_refused_naming_its_key() {
+        let mut pace: Vec<String> = ["1", "2", "3", "4", "0.5", "0.2", "30", "100", ""]
+            .map(String::from)
+            .to_vec();
+        let w = weights(&pace).unwrap();
+        assert_eq!((w.sonnet, w.haiku, w.active_min), (0.5, 0.2, 30));
+        for (i, key) in [
+            (4, "MODEL_WEIGHT_SONNET"),
+            (5, "MODEL_WEIGHT_HAIKU"),
+            (6, "ACTIVE_MIN"),
+        ] {
+            let keep = std::mem::replace(&mut pace[i], "0,5".into());
+            let e = weights(&pace).err().unwrap();
+            assert!(e.contains(key) && e.contains("0,5"), "{e}");
+            pace[i] = keep;
+        }
+    }
+
+    #[test]
+    fn the_host_name_is_short_and_never_empty() {
+        let h = me().unwrap();
+        assert!(!h.is_empty() && !h.contains('.'), "{h}");
     }
 
     #[test]
