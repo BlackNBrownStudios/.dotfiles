@@ -234,7 +234,7 @@ load 'pick'
 .local/src/fleet/src/bench/reds.rs .local/src/agent-core/src/lib.rs|.local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
 .local/src/fleet/src/sessions/git.rs|.local/bin/fleet-sessions
 .local/src/fleet/src/shepherd/close.rs|.local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-sessions .local/bin/fleet-shepherd
-.local/src/fleet/src/core_cli.rs|.local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-sessions .local/bin/fleet-shepherd
+.local/src/fleet/src/core_cli/session.rs|.local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-sessions .local/bin/fleet-shepherd
 EOF2
 }
 

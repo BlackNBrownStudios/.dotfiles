@@ -1,6 +1,6 @@
-//! agent-core: the CLI over agent-core's session and state-document reads that bash tools call, so
-//! each rule lives once, in the crate. There is no bash tool behind it, so `--version` says `bash
-//! none`. Its verbs: [`fleet::core_cli`].
+//! agent-core: the CLI the shared bash libs call for logic ported to Rust (agent-proof.sh's
+//! `proof_*`, and the live sessions, transcript and state document reads). There is no bash tool
+//! behind it, so `--version` says `bash none`. Its groups: [`fleet::core_cli`].
 
 fn main() {
     fleet::front::main_native("agent-core", fleet::core_cli::run)

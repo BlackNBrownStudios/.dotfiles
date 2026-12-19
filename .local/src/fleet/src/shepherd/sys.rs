@@ -238,7 +238,7 @@ pub fn wind_down_close(ctx: &Ctx, host: &str, server: &str, pane: &str, sid: &st
 /// complaints go to stderr. Whether the document is fresh after it: a sample goes on either way,
 /// a check stops.
 pub fn state_refresh(ctx: &Ctx, since: i64) -> bool {
-    crate::core_cli::refresh(&ctx.state, since)
+    crate::core_cli::state::refresh(&ctx.state, since)
 }
 
 /// An agent-notify page; whether it was taken.
