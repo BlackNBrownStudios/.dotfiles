@@ -440,7 +440,7 @@ own_parked_pr() {
       "note=PR $pr $color at ${head:0:12}; $verb try $((tries + 1)) of $DISPATCH_FIX_TRIES" >/dev/null || return 0
     agent-queue move "$slug" queued --cause "$cause" --if review >/dev/null || return 0
     logline "reaped $2: queue item $slug requeued for $verb, PR $pr $color at ${head:0:12} (try $((tries + 1)) of $DISPATCH_FIX_TRIES)"
-    dispatch_event requeued "$project" "PR $color with nobody on it: $verb try $((tries + 1))" --item "$slug" --pr "$pr" --sha "$head"
+    dispatch_event requeued "$project" "PR $color with nobody on it: $verb try $((tries + 1))" --item "$slug" --id "$(chain_row_key "$it")" --pr "$pr" --sha "$head"
     echo "$verb queue item $slug (PR $pr $color at ${head:0:12}, try $((tries + 1)) of $DISPATCH_FIX_TRIES)"
     return 0
   fi
@@ -602,7 +602,7 @@ cmd_adopt_prs() {
       { say "adopt-prs: queued $slug but could not stamp its PR $ref, so it is cancelled"
         agent-queue move "$slug" done --status cancelled --why "adopt-prs could not stamp its PR $ref" >/dev/null; continue; }
     logline "adopt-prs: queued $slug to ${owner/fix/fix-ci} $class PR $ref"
-    dispatch_event requeued "$project" "$class PR with no item: ${owner/fix/fix-ci} try 1" --item "$slug" --pr "$ref" --sha "$head"
+    dispatch_event requeued "$project" "$class PR with no item: ${owner/fix/fix-ci} try 1" --item "$slug" --id "$(chain_row_key "$it")" --pr "$ref" --sha "$head"
     echo "adopted $ref as $slug (${owner/fix/fix-ci})"; adopted=1
   done <<<"$prs"
   [ -z "$adopted" ] || adopt_recheck

@@ -172,7 +172,7 @@ pub fn stages() {
 /// The one project tag left of the retired project priority ladder: `#prio/focus` turns a
 /// project's release windows into sprints (`window::runs_sprints`) for as long as its
 /// `Focus until:` says. It ranks nothing: what starts next is the row's own priority
-/// (`priority.md`), and a project's share of starts is its `#dispatch/share/<percent>` tag. The `prio/` prefix keeps it apart from a row's priority words.
+/// (`priority.md`). The `prio/` prefix keeps it apart from a row's priority words.
 pub(crate) const PRIOS: [&str; 1] = ["prio/focus"];
 
 /// The head tag of a project whose board takes no new agent row (`notes projects --intake`): the
@@ -186,9 +186,6 @@ pub(crate) const INBOXES: [&str; 1] = ["inbox/off"];
 /// its rows, `core` only its core rows (a kind `kinds.json` marks `core`, under a standing epic or one
 /// tagged `#core`), `backfill` starts them only once no other board has a row that qualifies.
 pub(crate) const DISPATCHES: [&str; 3] = ["dispatch/off", "dispatch/core", "dispatch/backfill"];
-
-/// A project's share of dispatch starts is `#dispatch/share/<percent>` (`notes projects --share`).
-const SHARE_PREFIX: &str = "dispatch/share/";
 
 /// What a `--prio` write strips from the head: the focus, and the retired ladder's words, so a
 /// page still carrying `#prio/high` or `#prio/low` loses it on its next set, and `--set normal`
@@ -534,7 +531,7 @@ pub fn prio(
         "normal" => None,
         "high" | "low" => bail!(
             "project priority '{v}' is retired: a row's own priority orders work (priority.md), \
-             and a project's share of starts is its #dispatch/share/<percent> tag, `notes projects --share` (want: focus, normal)"
+             (want: focus, normal)"
         ),
         _ => bail!("unknown value '{v}' (want: focus, normal)"),
     };
@@ -687,74 +684,22 @@ fn switch_word<'a>(content: &str, vocab: &[&str], words: &[&'a str]) -> &'a str 
         .map_or(words[0], |j| words[j + 1])
 }
 
-/// The percent in the head's `#dispatch/share/<percent>` tag (1 to 100), `None` with no such tag.
-pub(super) fn share_word(content: &str) -> Option<u32> {
-    head_lines(content)
-        .flat_map(md::find_hashtags)
-        .find_map(|t| {
-            t.trim_start_matches('#')
-                .strip_prefix(SHARE_PREFIX)?
-                .parse::<u32>()
-                .ok()
-                .filter(|n| (1..=100).contains(n))
-        })
-}
-
-/// `notes projects --share <name> [--set <percent>|none]`: read, cap or uncap a project's share of
-/// dispatch starts in its window. `--set 30` tags the head `#dispatch/share/30` (a whole percent, 1
-/// to 100), `none` drops the tag and the cap. Reading prints the percent, empty with no cap.
-pub fn share(p: &Profile, log: &Logger, name: &str, value: Option<&str>) -> Result<()> {
-    let (page, content) = read_page(p, name)?;
-    let Some(v) = value else {
-        println!(
-            "{}",
-            share_word(&content).map_or(String::new(), |n| n.to_string())
-        );
-        return Ok(());
-    };
-    let tag = match v {
-        "none" => None,
-        _ => match v.parse::<u32>() {
-            Ok(n) if (1..=100).contains(&n) => Some(format!("{SHARE_PREFIX}{n}")),
-            _ => bail!("unknown share '{v}' (want a whole percent from 1 to 100, or none)"),
-        },
-    };
-    // Every `dispatch/share/*` tag in the head goes, a hand-written `/0` or `/150` included.
-    let mut all: Vec<String> = (1..=100).map(|n| format!("{SHARE_PREFIX}{n}")).collect();
-    all.extend(
-        head_lines(&content)
-            .flat_map(str::split_whitespace)
-            .filter_map(|t| t.strip_prefix('#'))
-            .map(str::to_lowercase)
-            .filter(|t| t.starts_with(SHARE_PREFIX)),
-    );
-    let vocab: Vec<&str> = all.iter().map(String::as_str).collect();
-    let updated = replace_head_tag(&content, &vocab, tag.as_deref())?;
-    if updated != content {
-        md::write_atomic(&page, &updated)?;
-        log.info("projects", &format!("{name}: share {v}"));
-    }
-    println!("{} share {v}", page.display());
-    Ok(())
-}
-
-/// `inbox`, `dispatch` and `share` as a front page's head says them: `on`, `on` and no cap by default.
-pub(crate) fn switches_of(dir: &Path) -> (&'static str, &'static str, Option<u32>) {
+/// `inbox` and `dispatch` as a front page's head says them: `on` and `on` by default.
+pub(crate) fn switches_of(dir: &Path) -> (&'static str, &'static str) {
     let content = fs::read_to_string(front_page(dir)).unwrap_or_default();
     (
         switch_word(&content, &INBOXES, &ON_OFF),
         switch_word(&content, &DISPATCHES, &DISPATCH_WORDS),
-        share_word(&content),
     )
 }
 
 /// `notes projects --switches`: every profile's indexed projects with a switch off its default, one
 /// `project<TAB>field<TAB>value` line each (`intake paused`, `inbox off`, `dispatch off`, `dispatch
-/// core`, `dispatch backfill`, `share 30`). The one cheap read fleet-dispatch (its off list and shares) and inbox-triage take, so
+/// core`, `dispatch backfill`). The one cheap read fleet-dispatch (its off list) and inbox-triage take, so
 /// neither keeps the list in a conf; it reads only each front page's head.
 pub fn switches() -> Result<()> {
     each_indexed(|name, dir| {
-        let (inbox, dispatch, share) = switches_of(dir);
+        let (inbox, dispatch) = switches_of(dir);
         if intake_of(dir) == "paused" {
             println!("{name}\tintake\tpaused");
         }
@@ -763,9 +708,6 @@ pub fn switches() -> Result<()> {
         }
         if dispatch != "on" {
             println!("{name}\tdispatch\t{dispatch}");
-        }
-        if let Some(n) = share {
-            println!("{name}\tshare\t{n}");
         }
     })
 }

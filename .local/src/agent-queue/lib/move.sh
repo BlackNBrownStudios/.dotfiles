@@ -13,12 +13,12 @@ cmd_claim() {
   lock
   # `any`: a task split across repos lands its second PR on a done item, from another session.
   f="$(find_item "$slug" any)"; [ -n "$f" ] || die "no item: $slug"
-  # The caller's own session names its account when the item has none; a --sid caller (fleet-dispatch
-  # start) records the account it launched on itself. An item another harness worked (agent: codex,
-  # claude-cloud) keeps none: a Claude session landing it did not do its work.
-  case "$(fm_get "$f" agent)" in ''|claude)
-    [ -z "$own" ] || [ -n "$(fm_get "$f" account)" ] || fm_set "$f" account "$(claude_account)" ;;
-  esac
+  # The caller's own session names its account and model (read off its transcript) when the item has none
+  # (`store own-stamps`, which skips an item another harness worked); a --sid caller (fleet-dispatch start)
+  # records the account and model it launched on itself. fleet-bench sources and models read both (ar-10437).
+  local stamps=''; [ -z "$own" ] || stamps=$(own_stamps "$f" "$sid")
+  # shellcheck disable=SC2086 # key value words, none with a space
+  [ -z "$stamps" ] || fm_set "$f" $stamps
   if names_sid "$f" "$sid"; then
     echo "$slug: $sid already claimed"
   else
@@ -161,6 +161,18 @@ ok_close_check() {
   esac
 }
 
+# review_pr_from_open <file>: in review the item waits on its PR, and reap reads that PR from pr: alone (reap_prs,
+# settle_item, own_parked_pr), so an item with no pr: takes what its landing set in open_pr: (agent-land, before the
+# checks; a list whole), as handoff --await sets pr: and reap's item_with_branch_pr records it once the session is gone,
+# now at the move, so a headless run's review replay (read live without a pr:, reap_once) settles too. A validate item
+# owns no PR. Why: agent-land's exit 5 parked p2, ar-10175 and ar-8095 in review with open_pr: alone, and each needed
+# pr= set by hand (2026-12-17, ar-10218).
+review_pr_from_open() {
+  local op; op="$(fm_get "$1" open_pr)"
+  [ -z "$(fm_get "$1" pr)" ] && [ -z "$(fm_get "$1" review_pr)" ] && [[ " $op" =~ ^( [^/[:space:]]+/[^/#[:space:]]+#[0-9]+)+$ ]] || return 0
+  fm_set "$1" pr "$op"
+}
+
 # move <slug> <state> [--status s] [--end reason] [--if <state>] -- --end records why the run ended
 # (end_reason:); --if is the compare in a compare-and-set: the
 # move happens only while the item is still in the state the caller read, so a pass that read it a
@@ -242,7 +254,7 @@ cmd_move() {
         tags="$(tr ' ' '\n' <<<"$tags" | grep -v '^hold:' | paste -sd' ')"
         if [ -n "$tags" ]; then fm_set "$f" tags "$tags"; else header_del "$f" tags; fi ;;
       esac ;;
-    review) fm_set "$f" review "$(now_utc)" ;;
+    review) fm_set "$f" review "$(now_utc)"; review_pr_from_open "$f" ;;
     # close-stamp (fleet src/queue/close.rs) writes the close, end_reason and why in one header write; lane_outcome reads the caller's --end.
     done) aq_store close-stamp "$f" --status "$status" --why "$why" --as "$as" --end "$end" --glue "$SPLIT_DIR/agent-queue" --held 8>&- || store_rc $? || exit 1
       case "$status:$end" in ok:landed_by_other) ;; ok:* | cancelled:*) end="" ;; esac ;;

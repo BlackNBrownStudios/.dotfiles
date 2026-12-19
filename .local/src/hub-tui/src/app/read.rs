@@ -4,12 +4,13 @@ use super::*;
 
 impl App {
     /// Whether the page shown draws a Boards read: the card tabs, Projects and Tasks (the fleet state),
-    /// Log (its days, history and rundowns), Flow (done's merges by hour, `Boards::today`) and
-    /// Sessions' Sessions inner tab (the table's states); Runners and Shepherd read their own
-    /// (rule 10).
+    /// Log (its days, history and changes), Flow (done's merges by hour, `Boards::today`),
+    /// Reports' Rundowns and Sessions' Sessions inner tab (the table's states); Runners and
+    /// Shepherd read their own (rule 10).
     pub(super) fn boards_shown(&self) -> bool {
         match self.tab {
             Tab::Projects | Tab::Tasks | Tab::Log | Tab::Flow => true,
+            Tab::Reports => self.on.reports == "rundowns",
             t => t.cards() || (t == Tab::Sessions && self.sessions_inner == "sessions"),
         }
     }
@@ -43,23 +44,12 @@ impl App {
     }
 
     /// fleet-bench writes no file to watch, so the Sessions tab reads it on the tick, and only
-    /// while it is shown: each read is three jq passes over the progress history.
+    /// while it is shown: each read is a `fleet-bench forecast --json` over the progress history.
     pub fn read_forecast(&mut self) {
         if self.forecast_read.want() {
             let tx = self.tx.clone();
             std::thread::spawn(move || {
                 let _ = tx.send(Msg::Forecast(Box::new(Forecast::read())));
-            });
-        }
-    }
-
-    /// The outcome rows change once a night, so the ranked list is read only when its fold
-    /// opens and on `r` while it is open.
-    pub fn read_ranked(&mut self) {
-        if self.ranked_read.want() {
-            let (tx, runner) = (self.tx.clone(), self.runner.clone());
-            std::thread::spawn(move || {
-                let _ = tx.send(Msg::Ranked(outcomes::ranked(runner.as_ref())));
             });
         }
     }
@@ -645,17 +635,14 @@ impl App {
         }
     }
 
-    /// Log reads only what its shown inner tab draws (dashboards rule 10; the day, changes and
-    /// rundowns come with the board files).
+    /// Log reads only what its shown inner tab draws (dashboards rule 10; the day and changes
+    /// come with the board files).
     pub(super) fn read_log_tab(&mut self) {
         let shown = hub_core::layout::inner_tab(innertabs::of("log"), Some(self.log_inner));
         for name in shown.map_or(&[][..], |i| i.sections) {
             match *name {
                 "work" => self.read_work(),
                 "actions" => self.read_actions(),
-                "verdicts" => self.read_fleet(),
-                "forecast" => self.read_forecast(),
-                "ranked" => self.read_ranked(),
                 _ => {}
             }
         }
@@ -1034,23 +1021,10 @@ impl App {
         let tx = self.tx.clone();
         let (runner, gather) = (self.runner.clone(), self.seams.gather);
         std::thread::spawn(move || {
-            let ctx = action_table::Ctx {
-                gather,
-                ..action_table::Ctx::new(runner.as_ref())
-            };
-            let def = action_table::find(&name);
-            let r = def
-                .as_ref()
-                .ok_or_else(|| format!("no action {name}"))
-                .and_then(|d| {
-                    action_table::run(d, &action_table::Args::new(), true, &ctx)
-                        .map_err(String::from)
-                });
-            let action = def.map_or_else(
-                || "action.refused".into(),
-                |d| action_table::audit_action(&d),
-            );
-            audited(entry(&action, ""), &r);
+            let actor = hub_core::audit::local_actor();
+            let ctx = table_ctx(runner.as_ref(), gather, &actor);
+            let r = action_table::run_named(&name, &action_table::Args::new(), true, &ctx)
+                .map_err(String::from);
             let _ = tx.send(Msg::Acted(said(&name, r)));
         });
     }
@@ -1064,22 +1038,13 @@ impl App {
         let tx = self.tx.clone();
         let (runner, gather) = (self.runner.clone(), self.seams.gather);
         std::thread::spawn(move || {
-            let ctx = action_table::Ctx {
-                gather,
-                ..action_table::Ctx::new(runner.as_ref())
-            };
+            let actor = hub_core::audit::local_actor();
+            let ctx = table_ctx(runner.as_ref(), gather, &actor);
             let mut args = action_table::Args::new();
             args.insert("target".into(), target.clone());
             args.extend(account.clone().map(|a| ("account".to_string(), a)));
-            let r = action_table::find(a.name())
-                .ok_or_else(|| format!("no action {}", a.name()))
-                .and_then(|def| action_table::run(&def, &args, true, &ctx).map_err(String::from));
+            let r = action_table::run_named(a.name(), &args, true, &ctx).map_err(String::from);
             queuedue::forget_memo(runner.as_ref());
-            let action = format!("session.{}", hub_core::audit::past(a.name()));
-            audited(
-                entry(&action, &target).to(serde_json::json!({ "account": account })),
-                &r,
-            );
             let r = said(&label, r);
             let _ = tx.send(Msg::Acted(r));
         });
@@ -1115,7 +1080,7 @@ impl App {
     pub(super) fn queue_act(
         &mut self,
         label: String,
-        e: hub_core::audit::Entry,
+        e: Option<hub_core::audit::Entry>,
         f: impl FnOnce(&dyn Runner) -> Result<String, String> + Send + 'static,
     ) {
         self.qv.running = Some(label.clone());
@@ -1125,7 +1090,9 @@ impl App {
         std::thread::spawn(move || {
             let r = f(runner.as_ref());
             queuedue::forget_memo(runner.as_ref());
-            audited(e, &r);
+            if let Some(e) = e {
+                audited(e, &r);
+            }
             let r = said(&label, r);
             let _ = tx.send(Msg::QueueActed(r));
         });

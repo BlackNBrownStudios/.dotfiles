@@ -38,7 +38,6 @@ mod intake;
 mod jobs;
 mod logbench;
 mod outbox;
-mod outcomes;
 mod parked_asks;
 mod phone;
 mod pipelines;
@@ -147,9 +146,9 @@ struct AppState {
     session_table: sessions::Cache,
     briefing: briefing::Cache,
     queue: queue::Cache,
-    /// judge-eval's answer, which Runners, Log Judges and a judge's runner page read (`fleet.rs`).
+    /// judge-eval's answer, which Runners and a judge's runner page read (`fleet.rs`).
     fleet: fleet::Cache,
-    /// The shepherd's stats, which Log's Rundowns and Sessions' Shepherd read (`shepherd.rs`).
+    /// The shepherd's stats, which Reports' Rundowns and Sessions' Shepherd read (`shepherd.rs`).
     shepherd: shepherd::Cache,
     /// The one read of the sessions, which `/api/agents` (the sidebar every page draws first) and the Sessions table share.
     live: cache::EventCache<Live, AGENTS_SECS>,
@@ -409,8 +408,6 @@ fn router(state: Shared) -> Router {
         .merge(outbox::routes().merge(queue::routes()))
         .merge(alerts::routes())
         .route("/api/shepherd", get(shepherd::get))
-        .route("/api/outcomes", get(outcomes::ranked))
-        .route("/api/outcomes/card", get(outcomes::card))
         .route("/api/costs", get(costs::get))
         .route("/api/actions", get(feed::get))
         .merge(log_routes())

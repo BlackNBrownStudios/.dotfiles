@@ -514,7 +514,7 @@ start_fresh() {
   [ -z "$sid" ] || agent-queue claim "$item" --sid "$sid" >/dev/null || say "could not claim $sid on queue item $item"
   replay_record "$harness" "$item" "$server" "$session" "$host"
   start_log_lane "$item" "$it" "$harness" "$model" "$trn$drc" "$verdict"
-  dispatch_event started "$project" "$(item_headline "$it")" --item "$item" --to "$server:$session" --why "origin=$origin $model on $on"
+  dispatch_event started "$project" "$(item_headline "$it")" --item "$item" --id "$(chain_row_key "$it")" --to "$server:$session" --why "origin=$origin $model on $on"
   item_skip_clear "$item"
   start_mark events
   exec 7>&- 8>&-
@@ -599,7 +599,7 @@ cmd_start() {
 
 # human_decision <ask id> -> "<question> Answer: <answer>" for an ask the human answered, else nothing (agent-ask
 # decision). The one read of a human's answer: the brief (ask_decisions) and row_state's decision sheets.
-human_decision() { agent-ask decision "$1" </dev/null 2>/dev/null; }
+human_decision() { ask_read decision "$1"; }
 
 # ask_decisions <tags> -> one line per ask: tag naming what the human decided. The ask that released
 # an item has no session left to hear its answer, so the brief is where the answer reaches the work.
@@ -1208,13 +1208,14 @@ reap_jobs() {
 # Every start of an item comes through cmd_start (a pass, a hand start, a plan phase, an after: chain),
 # so this is the one place an item's model is picked.
 lane_pick() {
-  local it size kind
+  local it size kind out
   it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
   [ "$(jq -r .state <<<"$it")" = queued ] && [ "${2:-$(jq -r '.agent // "claude"' <<<"$it")}" = claude ] || return 0
   [ -z "$(claude_pin "$it")" ] || return 0   # a pinned model is the human's or a canary's pick, as --model is
   size=$(item_size "$it"); kind=$(item_kind "$it")
-  model-lane classify "$(item_headline "$it")" --floor "$DISPATCH_LANE_FLOOR" ${size:+--size "$size"} ${kind:+--kind "$kind"} 2>/dev/null |
-    jq -ce 'select(.lane and .dispatch_model)' 2>/dev/null || true
+  # Exit 3 is this host's missing gateway key, which writes no fallback row: say so, or the item starts unpicked unseen.
+  out=$(model-lane classify "$(item_headline "$it")" --floor "$DISPATCH_LANE_FLOOR" ${size:+--size "$size"} ${kind:+--kind "$kind"} 2>/dev/null) || { [ $? != 3 ] || logline "queue item $1 starts with no lane pick: model-lane classify has no gateway key on this host (fleet-node ready names it)"; }
+  jq -ce 'select(.lane and .dispatch_model)' <<<"$out" 2>/dev/null || true
 }
 
 # lane_log <slug> <task> <verdict json> <model ran> [harness] -- the started item's pick goes in model-lane's

@@ -117,7 +117,7 @@ room_record() {
 
 # room_flush [rc] -- write the pending room line (room_record), its room capped at the items the read's picks readied
 # (room_picks, round_picks: start_item_prep's rc 0, a launch that then failed included). room_fits counts the units
-# free, not pick_item's and start_item_prep's holds (core-only, a red cluster, no checkout here, the run-units
+# free, not pick_item's and start_item_prep's holds (a red cluster, no checkout here, the run-units
 # reserve, the gate, no account room), so a read whose every runnable item was held owed no start: from
 # 2026-12-11 to 12-15 the kick log named such a hold on 470 reads, and their room lines read room 2 to 79 while
 # nothing could start, about half of close_to_start_p90_s's 1556 s (ar-9861). A read stopped by a fault or a yield
@@ -691,7 +691,7 @@ cmd_run() {
   # Once a pass, so each subshell of the pass reads the same gates; after the reap, whose returns
   # write gates onto the rows they un-start (agent-queue return_gates).
   GATES_LOADED=''; load_gates; pass_mark gates
-  [ "$DRY" = 1 ] || { pull_closed_after; take_approved_rows; pass_mark pulled; }
+  [ "$DRY" = 1 ] || { pull_closed_after; [ -n "$GATES_FAILED" ] || agent-queue release-waiting </dev/null || say "agent-queue release-waiting exited $?, so a Waiting row whose gates cleared waits a pass"; take_approved_rows; pass_mark pulled; }   # release-waiting: a Waiting row whose gates all clear goes to the top of Tasks, so this pass ranks it
   start_jobs; pass_mark jobs
   pass_reset
   [ "$DRY" = 1 ] || { : 2>/dev/null > "$PASS_HELD"; triage_pass; pass_mark triage; }   # this pass counts its own holds (pass_held); kick shares pass_reset, so not there

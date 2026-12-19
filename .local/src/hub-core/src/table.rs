@@ -519,7 +519,6 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::alerts::Pending>(),
         phone_table::<crate::reds::Red>(),
         phone_table::<crate::sites::DirHost>(),
-        phone_table::<crate::outcomes::Ranked>(),
         phone_table::<crate::schedules::Schedule>(),
         phone_table::<crate::flow::lanes::LaneRow>(),
         phone_table::<crate::releases::App>(),

@@ -18,6 +18,12 @@ HELD_AT_NEAR_H=24
 #   gates: over every active item, slug -> it has a row and no PR, so an #after/ gate on its row can stand in for it.
 #   far_at: its hold is an `at:YYYY-MM-DDTHH:MM` more than $h hours out; local times both, so string order is time order.
 #   core_held: dispatch's outside_mark recorded the core-only policy on it and it has no hold of its own.
+#   takes_held: the hold is `takes <row>, whose gate #<tag> waits: ...` (hold.rs taken_wait): an item that takes a
+#     row, such as auto:plans' phase item, waits on a gate its own row already carries, so a return closes the item
+#     and the row keeps the gate. A `never clears` or unreadable gate is no such hold: it needs a person.
+#   rbw_held: the hold is `rbw:<folder>/<name> (not in rbw yet)`, the entry the human has not added: the row waits
+#     gated #rbw/<folder>/<name> (tags.rs board_tag) and promote queues it once rbw lists it. A listing that could
+#     not be read is no such hold, so a locked rbw moves nothing.
 #   shared: over every active item, row -> two or more items name it. return un-starts the row with no owner check,
 #     so an item whose row another live item works (an ask-resume item on its asker's row) is never returned.
 #   returnable($g; $sh): row_kind, its row in no $sh, and held after items $g gates, core-only, or far_at;
@@ -38,8 +44,11 @@ HELD_JQ='
   def shared: [.[] | (.row // "") | select(. != "")] | group_by(.) | map(select(length > 1) | {key: .[0], value: true}) | from_entries;
   def far_at: hold | test("^at:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$") and .[3:] > (now + $h * 3600 | strflocaltime("%Y-%m-%dT%H:%M"));
   def core_held: hold == "" and ((.outside_hold // "") | startswith("core-only:"));
-  def returnable($g; $sh): row_kind and ($sh[.row] | not) and (deps as $d | if $d != null then all($d[]; $g[.] == true) else core_held or far_at end);
+  def takes_held: hold | test("^takes [^ ,]+, whose gate #[^ ]+ waits: ");
+  def rbw_held: hold | test("^rbw:[^ ]+ \\(not in rbw yet\\)$");
+  def returnable($g; $sh): row_kind and ($sh[.row] | not) and (deps as $d | if $d != null then all($d[]; $g[.] == true) else core_held or far_at or takes_held or rbw_held end);
   def returnable_why: if deps != null then "waits after \(deps | join(" "))" elif core_held then .outside_hold | split(",")[0]
+    elif takes_held or rbw_held then hold
     else "held until \(hold[3:])" end;
   def keep($q): . as $s | ($s | map(.slug)) as $in
     | ($s | map(select(.slug as $x | all($q[]; (.slug | IN($in[])) or ([(.after // "") | tostring | scan("[^ ,]+")] | index([$x])) == null))))
@@ -61,7 +70,11 @@ HELD_JQ='
 #     stack, such as two open PRs).
 #   - held by the core-only policy (outside_mark's `core-only:` outside_hold): the row carries no tag for it, since
 #     every promote path runs core_gate (row_start_gate) and refuses the row until the project or its epic changes.
+#     core_pull runs this on the board save that parks the item; the timed pass is the resync of a save it missed.
+#     A return of one writes the promote `refused` event with core_gate's reason (ar-10596).
 #   - held by an `at:` more than HELD_AT_NEAR_H out: gated #at/<day>/<time>.
+#   - held on a gate its own row carries (`takes <row>, whose gate ... waits`, auto:plans' phase item), or on an rbw
+#     entry not yet added: the row keeps or takes the gate (ar-10554).
 # Only a chain's root is returned: return takes the queued items after it, each gated #after/ on the one before.
 # Never a red, validate or shaping item, one with its own PR (row_kind), or one a queued item outside the set waits
 # after (that one would go too).
@@ -74,18 +87,19 @@ reap_held_rows() {
   # bounded: an hour count
   if ! roots=$(agent-queue list --json --brief --state active 2>/dev/null | jq -rs --argjson h "$HELD_AT_NEAR_H" "$HELD_JQ"'
     gates as $g | shared as $sh | map(select(.state == "queued")) as $q
-    | [$q[] | select(returnable($g; $sh)) | {slug, deps: (deps // []), why: returnable_why}] | keep($q) as $c
+    | [$q[] | select(returnable($g; $sh)) | {slug, row, deps: (deps // []), why: returnable_why}] | keep($q) as $c
     | ($c | map(.slug)) as $cs
-    | $c[] | select(any(.deps[]; IN($cs[])) | not) | [.slug, .why] | @tsv' 2>"$err"); then
+    | $c[] | select(any(.deps[]; IN($cs[])) | not) | [.slug, .why, .row] | @tsv' 2>"$err"); then
     logline "reap: held queue items were not read: $(tail -n 1 "$err")"
   fi
   rm -f "$err"
-  while IFS=$'\t' read -r slug why; do
+  while IFS=$'\t' read -r slug why row; do
     [ -n "$slug" ] || continue
     stamp="$d/$slug"
     if out=$(AQ_RETURN_QUEUED=1 agent-queue return "$slug" --why "held in the queue ($why): it waits on its board row, which carries its gate" </dev/null 2>&1); then
       rm -f "$stamp"
       logline "reap: held item $slug returned to its board row ($why)${out:+: ${out//$'\n'/; }}"
+      [[ $why != core-only:* ]] || promote_event refused "${row%%:*}" "${row#*:}" --id "${row#*:}" --why "$why"
       continue
     fi
     # A return that closed the item but left a row started or ungated says so: the item is no longer queued.
@@ -101,10 +115,24 @@ reap_held_rows() {
   done <<<"$roots"
 }
 
+# core_pull -- the event side of the core-only policy (ar-10596): a queued item whose row a core project (#dispatch/core)
+# parks goes back to that row the moment the switch or the row changes, so a start checks none. fill_wake runs it on each
+# board save, where a project switched to #dispatch/core, a row parked and a row re-parented under a non-core epic all
+# arrive (their sheets are the README.md the save flag watches). outside_mark runs core_gate on each queued item and
+# reap_held_rows returns the ones it marked, the same eligibility as the pass (a row, no PR, no hold, no red, validate or
+# shaping tag, a row no other live item works); the rest stay marked, which the age excludes. It reads the board as
+# origin has it, never the 20 s copy, and nothing when it is behind. The switches load once a process, so a save that
+# lands during a round is the pass's resync.
+core_pull() {
+  [ -n "${DISPATCH_CORE_PROJECTS:-}" ] || return 0
+  local DISPATCH_FEED_TTL=0; stores_fresh board 'core pull: the board could not be brought up to origin, so no queued item was checked' || return 0
+  outside_mark; reap_held_rows
+}
+
 # held_queued <cut epoch> -> one line for each queued item reap_held_rows would return (returnable, keep), or one
 # held on a pending ask that reap_ask_held would return to its row (ask_carried), queued before <cut>: a reap step that failed
 # (its log says why) or a path that queued a held item. Nothing when the queue cannot be read: starved names an
-# unreadable queue on its own lines. A hold no reap step moves (pr:, rbw:, an after: on an item with no row or a PR)
+# unreadable queue on its own lines. A hold no reap step moves (pr:, a gate that never clears, an rbw listing that could not be read, an after: on an item with no row or a PR)
 # is no trip here: nothing would clear it.
 held_queued() {
   # bounded: an epoch second; an hour count

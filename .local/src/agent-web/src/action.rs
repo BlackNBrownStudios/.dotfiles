@@ -9,11 +9,12 @@
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use hub_core::action_table::{self, Args, Ctx, Def, Record, SnapshotStatus};
 use hub_core::session_actions::{Fail, System};
 use serde::Deserialize;
 
+use crate::audit::Actor;
 use crate::cache::{off, ReadCache};
 use crate::{bad, failed, ApiResult, Shared};
 
@@ -90,14 +91,29 @@ async fn view(
 
 async fn run(
     State(s): State<Shared>,
+    Extension(Actor(actor)): Extension<Actor>,
     UrlPath(name): UrlPath<String>,
     Json(b): Json<Body>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    if action_table::find(&name).is_none() {
+        let f = tokio::task::spawn_blocking(move || {
+            action_table::refuse_unknown(
+                &name,
+                &b.params,
+                &Ctx::new(&System).audited(&actor, "web"),
+            )
+        })
+        .await
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        return Err(failed(f));
+    }
     let def = row(&name, false)?;
     let on = def.on;
     let params = b.params.clone();
+    // The action table writes the row's audit line (`Ctx::audited`), the one writer.
     let out = tokio::task::spawn_blocking(move || {
-        action_table::run(&def, &b.params, b.confirm, &Ctx::new(&System)).map(|o| (def.name, o))
+        let ctx = Ctx::new(&System).audited(&actor, "web");
+        action_table::run(&def, &b.params, b.confirm, &ctx).map(|o| (def.name, o))
     })
     .await
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;

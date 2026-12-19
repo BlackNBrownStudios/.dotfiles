@@ -62,7 +62,6 @@ fn once_sessions(a: &mut App, t: Tab, section: Option<&str>) {
         let f = forecast::Forecast::read();
         a.controls
             .read(Some(&b.watch.state), Some(forecast::schedule(&f)));
-        a.forecast = Some(f);
         a.read_sessions_now();
     }
     a.tab = t;
@@ -81,7 +80,8 @@ fn once_daily(a: &mut App, section: Option<&str>) {
     a.tab = Tab::Daily;
 }
 
-/// Reads the reports and makes Reports the page, on the inner tab `section` names.
+/// Reads the reports and makes Reports the page, on the inner tab `section` names; Rundowns
+/// reads the board files too, where the kept rundowns come from.
 fn once_reports(a: &mut App, section: Option<&str>) {
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     a.reports = Some(hub_core::reports::read(
@@ -89,6 +89,9 @@ fn once_reports(a: &mut App, section: Option<&str>) {
         &today,
     ));
     a.on.reports = section.map_or("today", |q| reportstab::inner_of(q, &today));
+    if a.on.reports == "rundowns" {
+        a.boards = Some(app::Boards::read(&a.files, None));
+    }
     a.tab = Tab::Reports;
 }
 

@@ -94,7 +94,7 @@ fn a_retired_name_or_a_title_resolves_to_its_tab() {
     assert_eq!(TABS[0].id, "kblab", "the Overview leads");
     assert_eq!(resolve("board").map(|t| t.id), Some("tasks"));
     assert_eq!(resolve("stack").map(|t| t.id), Some("flow"));
-    assert_eq!(resolve("forecast").map(|t| t.id), Some("log"));
+    assert_eq!(resolve("forecast").map(|t| t.id), Some("sessions"));
     assert_eq!(resolve("Watch").map(|t| t.id), Some("sessions"));
     assert_eq!(resolve("shepherd").map(|t| t.id), Some("sessions"));
     assert_eq!(resolve("jobs").map(|t| t.id), Some("infra"));
@@ -356,7 +356,11 @@ fn a_retired_name_that_became_a_section_opens_that_section() {
     assert_eq!(section("shepherd"), Some("shepherd"));
     assert_eq!(section("history"), Some("history"));
     assert_eq!(section("actions"), Some("actions"));
-    assert_eq!(section("forecast"), Some("forecast"));
+    assert_eq!(
+        section("forecast"),
+        None,
+        "the ETA column is no section of its own"
+    );
     assert_eq!(
         section("today"),
         Some("day"),
@@ -419,18 +423,30 @@ fn a_section_with_its_own_page_size_names_it_and_every_other_pages_at_fold_rows(
 fn log_is_one_inner_tab_per_record_and_old_links_open_theirs() {
     let log = resolve("log").unwrap();
     let titles: Vec<&str> = log.inner.iter().map(|i| i.title).collect();
-    assert_eq!(
-        titles,
-        ["Work", "Day", "Actions", "Changes", "Intake", "Rundowns", "Judges", "Ranked"]
-    );
+    assert_eq!(titles, ["Work", "Day", "Actions", "Changes"]);
     let at = |w: Option<&str>| inner_tab(log, w).map(|i| i.id);
     assert_eq!(at(None), Some("work"));
     assert_eq!(at(Some("history")), Some("day"));
-    assert_eq!(at(Some("verdicts")), Some("judges"));
-    assert_eq!(at(Some("judges")), Some("judges"));
-    assert_eq!(at(Some("forecast")), Some("ranked"));
     assert_eq!(at(Some("actions")), Some("actions"));
-    assert_eq!(at(Some("intake")), Some("intake"));
+    // What left Log: each old link opens its new home.
+    for (old, tab, sec) in [
+        ("rundowns", "reports", "rundowns"),
+        ("intake", "flow", "intake"),
+        ("judges", "sessions", "fleet"),
+        ("verdicts", "sessions", "fleet"),
+        ("ranked", "log", "day"),
+    ] {
+        assert_eq!(
+            moved("log", old).map(|(t, s)| (t.id, s)),
+            Some((tab, sec)),
+            "{old}"
+        );
+    }
+    let reports = resolve("reports").unwrap();
+    assert_eq!(
+        inner_tab(reports, Some("rundowns")).map(|i| i.id),
+        Some("rundowns")
+    );
     // a retired name that is a Log section (`#actions`) lands on the inner tab holding it
     assert_eq!(at(section("actions")), Some("actions"));
 }

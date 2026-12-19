@@ -167,10 +167,9 @@ fn pos_of(v: &Value) -> Option<u64> {
     (!t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())).then(|| t.parse().unwrap_or(u64::MAX))
 }
 
-/// A `collect queued` snapshot, a JSON array in queue order, as its rows.
-pub(super) fn rows(snap: &str) -> Result<Vec<Row>, String> {
-    let v = json::parse(snap).ok_or("could not read the queue")?;
-    Ok(v.items()
+/// The queued items in queue order (lists::snap), as their rows.
+pub(super) fn rows(items: &[Value]) -> Vec<Row> {
+    items
         .iter()
         .map(|i| Row {
             slug: i.at("slug").text(),
@@ -179,7 +178,7 @@ pub(super) fn rows(snap: &str) -> Result<Vec<Row>, String> {
                 .any(|t| t == "red"),
             pos: pos_of(i.at("pos")),
         })
-        .collect())
+        .collect()
 }
 
 fn queued<'a>(rows: &'a [Row], slug: &str) -> Result<&'a Row, String> {
@@ -380,7 +379,11 @@ mod tests {
                 format!("{{\"slug\":\"{s}\",\"tags\":\"{t}\"{pos}}}")
             })
             .collect();
-        rows(&format!("[{}]", body.join(","))).unwrap()
+        rows(
+            json::parse(&format!("[{}]", body.join(",")))
+                .unwrap()
+                .items(),
+        )
     }
 
     #[test]
@@ -510,8 +513,11 @@ mod tests {
             "nothing queued with slug nope"
         );
         // A pos read as a number or as digits in a string both count as placed.
-        let q = rows(r#"[{"slug":"a","pos":"4"},{"slug":"b","pos":4},{"slug":"c","pos":"x"}]"#)
-            .unwrap();
+        let q = rows(
+            json::parse(r#"[{"slug":"a","pos":"4"},{"slug":"b","pos":4},{"slug":"c","pos":"x"}]"#)
+                .unwrap()
+                .items(),
+        );
         assert_eq!(
             q.iter().map(|r| r.pos).collect::<Vec<_>>(),
             vec![Some(4), Some(4), None]

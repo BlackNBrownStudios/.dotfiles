@@ -855,10 +855,9 @@ game low: fleet, #low, beta, 4d old"
   # agent-panel's human_at skips a prompt typed-prefixes.conf calls fleet-typed; a brief without
   # one reads as the human typing and holds the session open for the human keep.
   local b
-  . "$REPO_ROOT/.local/lib/typed-prefixes.sh"
   export DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json"
   project game beta "$SANDBOX/repos/game"
-  marked() { fleet_typed "$1" || { echo "no line of typed-prefixes.conf starts: $1"; return 1; }; }
+  marked() { agent-ask typed --fleet "$1" || { echo "no line of typed-prefixes.conf starts: $1"; return 1; }; }
   for b in \
     '{"slug": "s", "mode": "oneshot", "project": "game", "title": "plain task", "task": "plain task"}' \
     '{"slug": "s", "mode": "oneshot", "project": "game", "title": "plain task", "task": "plain task", "tags": "ui"}' \

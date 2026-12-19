@@ -97,8 +97,6 @@
 .local/bin/timebox-flash TIMEBOX_FLASH_SEC
 .local/bin/vdi VDI_AWAKE_SECS
 .local/bin/vdi-web VDI_WEB_SAFE
-.local/lib/agent-proof.sh AGENT_PROOF_WHY_MAX
-.local/lib/agent-proof.sh PROOF_HELD_KEEP
 .local/lib/cpu-temp.sh FLEET_CRIT_TCTL
 .local/lib/cpu-temp.sh FLEET_HOT_TCTL
 .local/lib/fleet-hosts.sh FLEET_FETCH_SECS
@@ -228,8 +226,6 @@
 .local/src/agent-web/src/suites.rs LANE_SLOTS
 .local/src/agent-web/src/widget.rs IP_MAX
 .local/src/agent-web/src/widget.rs UA_MAX
-.local/src/claude-acct/claude-acct CLAUDE_ACCT_RATE_TTL
-.local/src/claude-acct/claude-acct CLAUDE_ACCT_TTL
 .local/src/deck/deck PORT
 .local/src/fleet-bench/fleet-bench ASK_STALE_DAYS
 .local/src/fleet-bench/fleet-bench BENCH_BANDS_DAYS
@@ -534,8 +530,6 @@
 .local/src/hub-core/src/money.rs TRADER_STALE_SECS
 .local/src/hub-core/src/outbound.rs SENT_DAYS
 .local/src/hub-core/src/outbound.rs STALE_DAYS
-.local/src/hub-core/src/outcomes.rs DAYS
-.local/src/hub-core/src/outcomes.rs TOP
 .local/src/hub-core/src/pager.rs FIRST_MAX
 .local/src/hub-core/src/pager.rs PAGE_MAX
 .local/src/hub-core/src/pager.rs THEN_MAX
@@ -624,8 +618,6 @@
 .local/src/hub-tui/src/fleettab/tests.rs NOW
 .local/src/hub-tui/src/flowline.rs LABEL_COLS
 .local/src/hub-tui/src/flowline.rs SHOWN_PROBLEMS
-.local/src/hub-tui/src/forecast.rs CHART_H
-.local/src/hub-tui/src/forecast.rs USAGE_EXIT
 .local/src/hub-tui/src/hometab.rs CARD_GAP
 .local/src/hub-tui/src/infratables.rs WIDTH
 .local/src/hub-tui/src/laddertab.rs ROWS

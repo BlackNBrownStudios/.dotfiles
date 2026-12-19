@@ -45,6 +45,7 @@ EOF
 git rev-parse --show-toplevel
 git -C . rev-parse --show-toplevel
 gh pr view 42 --json state,baseRefName,url,headRefOid,isCrossRepository,headRefName -q .state + " " + .baseRefName + " " + .url + " " + .headRefOid + " " + (.isCrossRepository | tostring) + " " + .headRefName
+git rev-parse --show-toplevel
 git -C . remote get-url origin
 gh search prs --owner o --state open --match body --limit 100 --json number,repository,body -- Item: ship
 git rev-parse HEAD
@@ -249,7 +250,7 @@ EOF
   assert_failure 1
   run grep -- '--action land-failed' "$LOG"
   assert_success
-  assert_output --partial '--item ship --pr o/r#42 --why checks: Checks'
+  assert_output --partial '--item ship --id ship it --pr o/r#42 --why checks: Checks'
   : >"$LOG"
   run "$LAND" 42 --item ship --dry-run --no-such-flag
   assert_failure 2

@@ -48,10 +48,10 @@
 #       From a session ($AGENT_QUEUE_ITEM) whose task is this plan (it names the file, or the session wrote it) and whose own plan (~/.claude/plans/<item>.md) is another file with an open phase,
 #       that file becomes a pointer stub at the plan's first open phase, its text kept as <file>.queued (own_plan_pointer).
 #   list [--json [--points | --brief | --keys K,K...]] [--cached] [--state queued|running|review|done|active|all] [--date YYYY-MM-DD | --since YYYY-MM-DD|Nd|N]
-#       list joins each item's board row (`notes board --json --id`, one read of the rows the listed items work, board_ids): the text list ends in a `<band>/<points>` column (`m/5`, the band alone when the row is unscored, `-` with none); --json joins only with --points, which adds `points` and the row's current `size`. Ordering items that work a row reads the board for those rows' priority (item-list --order, ar-3011), and a listing with no done state joins from that same read (ar-9524); done items and rowless ones pay no board read
+#       list joins each item's board row (`notes board --json --id`, one read of the rows the listed items work): the text list ends in a `<band>/<points>` column (`m/5`, the band alone when the row is unscored, `-` with none); --json joins only with --points, which adds `points` and the row's current `size`. Ordering items that work a row reads the board for those rows' priority (item-list --order, ar-3011), and a listing with no done state joins from that same read (ar-9524); done items and rowless ones pay no board read
 #       --json --brief cuts each item's `task` to its first line, the lines in it that name a plan phase and its last `## Blocked`/`## Unblocked` heading (the order and the hold read those): every other field and the order are the full listing's, for a reader that never reads a body (fleet-bench's scorecard reads, ar-9435).
 #       --json --keys k,k... leaves the body out and keeps only those header keys, with `state` and `file`, in file order (done by day): derived only `by` and `row`, and only when named (no hold, ready, comments, priority or weight), for a reader of header keys alone over a month of done items (fleet-bench's models, sizes, lead and close reads, ar-9435).
-#   next [--json] | show <slug> [--json [--points]] [--sid <id>] (the board join list --points does; --sid: see cmd_show, exit 3 when the run dispatch started for the item has not reached this clone) | cancel <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>] | bump <slug> <priority> | place <slug> (--after <slug> | --first | --up | --down | --clear)
+#   next [--json] | show <slug> [--json [--points]] [--sid <id>] (the board join list --points does; --sid: src/queue/lists.rs show, exit 3 when the run dispatch started for the item has not reached this clone) | cancel <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>] | bump <slug> <priority> | place <slug> (--after <slug> | --first | --up | --down | --clear)
 #       cancel records cancelled_by: (the session id, else the item slug the caller works) and cancel_why:; --why is required from a session or script ($CLAUDE_CODE_SESSION_ID or $AGENT_QUEUE_ITEM set)
 #       cancel --as done (other work did it), --as duplicate or --as moot (no longer needed) records cancel_as:, and fleet-dispatch reap drops the item's board row with the cancel_why instead of handing it back (ar-7884)
 #       from a session or script, cancel of an item with a board row needs --as, --ask or --quote: a plain one would hand the row back to run again, so it is refused and points at return --gate (ar-8161)
@@ -80,6 +80,10 @@
 #       except a pr: on the item's own PR (pr:/open_pr:), which waits on the item's own merge and is dropped (`set tags=` refuses it too);
 #       an after: slug with no board row refuses the return
 #   outbox-filed <slug> <board>:<id> [profile=<p>] [blocker=yes]   inbox-triage filed the follow-up `#from/<slug>` as that row: each open row gated #outbox/<slug> takes #after/<id> instead
+#   release-waiting [--dry-run]   each open row in a sheet's Waiting whose gates all cleared (after, at, ask and the rest, as `gate` reads them) moves whole to the top of its Tasks (`notes ptask release`), once;
+#       a row any gate still holds stays put. --dry-run prints what it would move and what holds the rest. Exit 1 a release failed, 2 the board could not be read
+#   held-tasks   the held-Tasks invariant: exit 1 naming each open Tasks or Later row an after, at or ask gate still holds (it belongs in Waiting),
+#       2 when the board or an after/ row's state could not be read, 0 with the rows read when none is held
 #   settle-after <slug> [<ask id>] | --all   the queued items after: an item that closed failed (move done --status failed runs it):
 #       returned to their rows as above, cancel_cause: naming the failed item and each row gated after/<its row>, when that row has
 #       tries left (fleet-dispatch row-tries), every item has a row and none is the human's work; else one ask for the chain
@@ -188,7 +192,7 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/core.sh"
 # The verb libs load on first call (lazy_lib, core.sh): a start sourced all of them, about 40 ms (ar-9957).
-lazy_lib "$SPLIT_DIR"/lib/{holds,glue,plan,list,move,settle,set,flow}.sh
+lazy_lib "$SPLIT_DIR"/lib/{holds,glue,plan,move,settle,set}.sh
 # <<< tool libs
 
 set -uo pipefail
@@ -277,7 +281,7 @@ TMUX_CLOSE="${TMUX_CLOSE:-$AQ_BIN/tmux-close}"
 # (2026-11-12). Each wait, the gate and then .lock, gets its own LOCK_WAIT (10s by default), so a taker
 # waits at most twice it: a writer that queued at the gate behind other writers still has its whole wait
 # for the reads already in (ar-5532). A reader holds .lock only while it lists and reads the active item
-# files (snap_json, and the items engine src/queue/items.rs, which lets the locking shell's lock go itself), never done/ and never a hold it derives, so that wait is short. A shared
+# files (the items engine src/queue/items.rs, which lets the locking shell's lock go itself), never done/ and never a hold it derives, so that wait is short. A shared
 # lock taken in a $(...) is let go there; one the caller holds stays held through it (item_json's var).
 # As with any writer-first lock, a holder must not wait on a child that takes the lock again, and a
 # child that can outlive the hold or stall in it (a daemon, a --bg sync, a hold's gh or rbw) runs with
@@ -285,8 +289,6 @@ TMUX_CLOSE="${TMUX_CLOSE:-$AQ_BIN/tmux-close}"
 # A timeout exits LOCK_BUSY, not 1: nothing was written, so a caller that must record (agent-land)
 # can tell it from a refusal and take the lock again. Each timeout appends one line to AQ_LOCK_MISS_LOG naming the holders (lock-miss reads it).
 LOCK_BUSY=$EX_TEMPFAIL
-# show --sid: the run fleet-dispatch started for the item is on no copy here or on origin yet (cmd_show).
-SHOW_UNSEEN=3
 LOCK_WAIT="${AGENT_QUEUE_LOCK_WAIT:-10}"
 AQ_LOCK_MISS_LOG="$AQ_DIR/lock-miss.jsonl"
 AQ_PROC_LOCKS="${AQ_PROC_LOCKS:-/proc/locks}"
@@ -372,8 +374,8 @@ COMMENTS_AWK='function cm_split(b,  L, n, i, j) { CM = ""; CM_TASK = b; if (!ind
 
 # Queue order: item-list --order (fleet src/queue/order.rs, whose module doc carries the rules and their
 # whys: red, place, urgent, sprint, the human's asks, priority with aging and chain successors, the
-# class mix, queued time). Every reader (next, list, fleet-dispatch next_items) takes it through
-# snap_json --order (lib/list.sh).
+# class mix, queued time). Every reader (next, list, place, fleet-dispatch next_items) takes it through
+# the native listing (fleet src/queue/lists.rs snap).
 
 # Classes of service (AQ_CLASSES, plan can-we-move-our-mellow-sphinx P3): an item is in the first class
 # whose `tags` it carries, else whose `from` it came from, else whose `projects` holds its project,
@@ -399,40 +401,6 @@ COMMENTS_AWK='function cm_split(b,  L, n, i, j) { CM = ""; CM_TASK = b; if (!ind
 # starts nothing past the pace target. An AQ_CLASSES not
 # `on: true`, or unreadable, is no mix.
 AQ_CLASSES="${AGENT_QUEUE_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}"
-# CLASS_KEYS: the item keys class_of reads (.tags, .from, .project, .type), and the only header keys class_started
-# reads (items_json --heads): a key class_of comes to read goes here too, or class_started counts without it.
-CLASS_KEYS="tags from project type"
-# class_index($cs) -> each class's first place by tag, from, project and kind, read once per jq call, so
-# class_of($ix) looks an item up by its own words instead of matching every class's lists: matching cost
-# 52 us an item, 0.19 s over a week's 3.7k items, read twice a listing (ar-7868). Same answer as a scan
-# in class order: the lowest place wins, a class with no name names nothing (null), and a value that is
-# not a string (no header gives one) falls back to the scan. Tags split on spaces unless they hold other
-# white space or a class has an empty tag; then by \s+, as the scan did, whose regex was half the cost.
-CLASS_JQ='def class_index($cs): [$cs | to_entries[] | .key as $i | .value
-    | ((.tags | .[]? | select(type == "string") | {k: "t", v: ., i: $i}),
-       (.from | .[]? | select(type == "string") | {k: "f", v: ., i: $i}),
-       (.projects | .[]? | select(type == "string") | {k: "p", v: ., i: $i}),
-       (.kinds | .[]? | select(type == "string") | {k: "k", v: ., i: $i}))]
-  | reduce .[] as $e ({t: {}, f: {}, p: {}, k: {}}; .[$e.k][$e.v] |= (. // $e.i))
-  | . + {cs: $cs, names: [$cs[].name], none: (.t | has("")),
-      default: ([$cs[] | select(.default == true)][0] // {name: "none"}).name};
-  def class_of($ix): def at($m; $key; $v): if ($v | type) == "string" then $ix[$m][$v]
-      else [$ix.cs | to_entries[] | select(any(.value[$key][]?; . == $v)) | .key][0] end;
-    ((.tags // "") | if type == "array" then join(" ") else tostring end
-      | if $ix.none or test("[^ \\S]") then [splits("\\s+")] else split(" ") end) as $tg
-    | (([$tg[] | $ix.t[.] // empty] | min)
-       // at("f"; "from"; .from // "") // at("p"; "projects"; .project // "") // at("k"; "kinds"; .type // "")) as $i
-    | if $i == null then $ix.default else $ix.names[$i] end;'
-# STARTED_JQ: started_counts($cfg) over an array of items -> {window, recent, live}, each {<class>: n}: the
-# started items by class, those started in the last starve_days, and those running. Its input
-# is the window's items: class_started's own read (agent-queue mix).
-STARTED_KEYS="started"   # and these, with state (items_json --heads)
-STARTED_JQ='def started_counts($cfg): (now - ($cfg.starve_days // 3) * 86400) as $cut | class_index($cfg.classes) as $ix
-  | def count: group_by(.c) | map({(.[0].c): length}) | add // {};
-  [.[] | select((.started // "") != "")
-    | {c: class_of($ix), live: (.state == "running"),
-       recent: ((.started | sub("\\.[0-9]+"; "") | fromdateiso8601? // 0) >= $cut)}]
-  | {window: count, recent: (map(select(.recent)) | count), live: (map(select(.live)) | count)};'
 # The one resolver of which lab project an item's work counts on, inside a repo that holds several
 # (the playground's games, dotfiles' agent-runtime and notes-cockpit): project_credit (addsteps.rs) at add,
 # attribute (fleet src/queue/setverbs.rs) at land. Both only move an item between projects that share one checkout.
@@ -484,13 +452,13 @@ AQ_EX_PHASE_OPEN=9
 # The store hook (store_hook, lib/core.sh) is armed for every verb but AQ_READ_VERBS: they take no
 # write lock, so they have nothing to push. Every status reader polls them, and a sync per read was 55
 # store-sync runs in 20 s on 2026-12-05 (ar-7705). The one write a read verb makes, show rewriting an
-# active plan item's phases:, arms the hook itself (phases_resolve). A read sees the store as of this
+# active plan item's phases:, is native with list and next (src/queue/lists.rs) and arms the sync itself. A read sees the store as of this
 # host's last write or store-sync.timer pass; a transition reads origin's copy first (store-sync fresh,
-# below), and so does a show that finds no item here or, with --sid, a copy not naming that session (cmd_show). A verb not in the list syncs, so a new
+# below), and so does a show that finds no item here or, with --sid, a copy not naming that session (native, src/queue/lists.rs). A verb not in the list syncs, so a new
 # writer is never left unpushed.
 # `store` is the binary's own verb (the store core); reaching the bash means the binary predates it.
 [ "${1:-}" != store ] || { echo "agent-queue: store: the fleet build is older than this bash; rebuild it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit "$EX_CONFIG"; }
-AQ_READ_VERBS="list next show stats mix gate admission plan-drift drop-evidence overlaps owner-check glue"
+AQ_READ_VERBS="gate plan-drift drop-evidence glue release-waiting held-tasks"
 aq_read=''
 for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; break; }; done
 [ -n "$aq_read" ] || store_hook
@@ -513,15 +481,9 @@ case "${1:-}" in
   # add is the native verb (fleet src/queue/add.rs), which execs this entry only for add --plan.
   add) shift; aq_store add-guard --map "$AQ_MAP" -- "$@" || exit 1; cmd_add_plan "$@" ;;
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
-  list | next | show | claim | cancel | drop | return | reclose | link | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
-  drop-evidence) shift; cmd_drop_evidence "$@" ;;
-  overlaps) shift; cmd_overlaps "$@" ;;
-  owner-check) shift; cmd_owner_check "$@" ;;
-  glue) shift; cmd_glue "$@" ;;
-  outbox-filed) shift; cmd_outbox_filed "$@" ;;
-  settle-after) shift; cmd_settle_after "$@" ;;
-  phases-resolve) shift; cmd_phases_resolve "$@" ;;
-  plan-drift) shift; cmd_plan_drift "$@" ;;
+  claim | cancel | drop | return | reclose | link | move | requeue | handoff | start | reopen | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  drop-evidence | glue | outbox-filed | settle-after | phases-resolve | plan-drift) v="${1//-/_}"; shift; "cmd_$v" "$@" ;;
+  release-waiting | held-tasks) hold_run "$@" ;;
   backfill-briefs) shift; aq_store backfill-briefs --entry "$0" --map "$AQ_MAP" --in-session "$(caller_in_session && echo 1)" -- "$@" ;;
   backfill-outcome) shift; outcome_store outcome-backfill -- "$@" ;;
   -h | --help | '') sed -n '2,/^# >>> tool libs/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;

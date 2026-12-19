@@ -123,7 +123,6 @@ pub(crate) async fn rest(s: Shared) {
     step!(s, "inbox", s.inbox.gathered());
     step!(s, "feed", feed::kept(&s, None));
     step!(s, "epics", epics::chains());
-    step!(s, "ranked", outcomes::kept());
     step!(s, "settings", settings::read());
     step!(s, "settings-projects", settings::projects_read());
     step!(s, "settings-live", settings::live_read());
