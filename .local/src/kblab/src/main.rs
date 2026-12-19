@@ -36,7 +36,7 @@ fn parse(def: &Def, words: &[String]) -> Result<Call, String> {
             _ => {
                 let (k, v) = match a.split_once('=').filter(|(k, _)| !k.is_empty()) {
                     Some(kv) => kv,
-                    None if takes_target && !a.starts_with('-') => ("target", a.as_str()),
+                    None if takes_target && !a.starts_with(['-', '=']) => ("target", a.as_str()),
                     None => return Err(format!("'{a}' is not key=value")),
                 };
                 if c.args.insert(k.to_string(), v.to_string()).is_some() {
