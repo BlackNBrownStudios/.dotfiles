@@ -563,7 +563,10 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   assert_success
   run grep -c -- '--owner agent propose -- one (P1)$' "$NOTES_FIXTURE/calls.log"
   assert_output 1
-  run grep -c -- "--owner agent add --detail=Phase 1 of the plan $SANDBOX/lv.md: one\. .* -- feat(level): one (P1) #high #of/lv-3$" "$NOTES_FIXTURE/calls.log"
+  # The brief is three lines (its phase line, goal: and check:, ar-10634), so the row's words follow the check: line.
+  run grep -c -- "--owner agent add --detail=Phase 1 of the plan $SANDBOX/lv.md: one\. " "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  run grep -c -- "^check: .* -- feat(level): one (P1) #high #of/lv-3$" "$NOTES_FIXTURE/calls.log"
   assert_output 1
   [ "$(field "$(item queued lvp-p1)" row)" = level:lv-9 ]
 }

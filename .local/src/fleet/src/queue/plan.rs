@@ -603,8 +603,17 @@ pub fn goal_check(phases: &str, full: &str) -> String {
         many => (format!("phases {}", many.join(" and ")), "them"),
     };
     format!(
-        "goal: {full}, merged as the plan lays out\ncheck: the plan's Phases checklist ticks {which} with the PR that landed {it}, and its checks ran green"
+        "goal: {full}{GOAL_TAIL}\n{CHECK_HEAD}{which} with the PR that landed {it}, and its checks ran green"
     )
+}
+
+const GOAL_TAIL: &str = ", merged as the plan lays out";
+const CHECK_HEAD: &str = "check: the plan's Phases checklist ticks ";
+
+/// Whether detail line `l` is one goal_check wrote, which a narrowed row swaps; a goal or check
+/// written by hand stays.
+pub fn goal_check_line(l: &str) -> bool {
+    (l.starts_with("goal: ") && l.ends_with(GOAL_TAIL)) || l.starts_with(CHECK_HEAD)
 }
 
 /// plan_item_rows: one TSV row per item of plan_groups' output: slug, dep, phases, brief, the full
@@ -981,6 +990,9 @@ mod tests {
         assert!(two.contains("ticks phases 4 and 5 with the PR that landed them"));
         assert!(!two.contains("of the plan"));
         assert!(super::super::planscan::brief_phases(&two).is_none());
+        assert!(two.lines().all(goal_check_line));
+        assert!(!goal_check_line("goal: the dashboard shows X live"));
+        assert!(!goal_check_line("check: the dashboard shows X live"));
     }
 
     #[test]
