@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 # chain-check.sh - a chain-<key> watch probe's verdict and evidence: chain_check grades `fleet-bench chain --check`.
-# Sourced by fleet-bench (its kpi_past); split out because fleet-bench is at its file cap (shape-grow).
+# Sourced by fleet-bench; split out because fleet-bench is at its file cap (shape-grow).
 
-# chain_check <json> <counts> -> kpi_past, then an `unreadable:` line naming each bounded KPI of
+# chain_check <json> <counts> -> store kpi-past, then an `unreadable:` line naming each bounded KPI of
 # <json> that <counts> holds no reading of (`<key>=?`, or no `<key>=` line), exit 2: a KPI that
 # could not be counted is not one under its bound, and Sentinel reads the line as UNKNOWN (ar-5413).
 # A KPI past its bound still exits 1 first. A share over nothing (`<key>=-`) is null in <json> too,
@@ -15,7 +15,7 @@
 # Past its bound, ready_unstarted_h prints `RED ready <project>:<key>: ...` for each ready row past it, with dispatch's reason (chain_ready --reds).
 chain_check() {
   local unread
-  kpi_past "$1" || {
+  bench_store kpi-past <<<"$1" || {
     [ "$(jq -r '.doctor_fail.status // empty' <<<"$1")" != past ] || doctor_fails | sed 's/^FAIL[[:space:]]*/RED  /'
     [ "$(jq -r '.epic_idle_h.status // empty' <<<"$1")" != past ] || epics_idle_json "$(now)" "" --reds "$(jq -r '.epic_idle_h.threshold' <<<"$1")"
     [ "$(jq -r '.ready_unstarted_h.status // empty' <<<"$1")" != past ] || chain_ready "$(now)" --reds "$(jq -r '.ready_unstarted_h.threshold' <<<"$1")"

@@ -27,6 +27,10 @@ The rules:
    --base, a row above its count at REV, or a row REV did not have, fails: the baseline is not raised
    to pass. And with --base, a count over its count at REV fails even under a stale row, so the slack
    a shrink leaves is no room to add sites (only the files changed since REV are counted again).
+   A `grow\t<path prefix>\t<retires>` row lifts the --base checks for the storeop rows under that
+   prefix with the same retires, never a bridge: the re-cut port (the plan's P144 on) replaces a bash
+   function body with one store-op call, so those rows rise until the tool's last phase deletes them.
+   The count must still equal its row, so the PR writes each raised row.
 2. lines: with --base and a PR title (--title), a tool's lines may not rise over REV's, unless the title
    is a `fix` (a fix to live bash is not blocked; a feature is written in Rust). No title (a merge
    queue run, a local run with none given) skips this rule and says so.
@@ -160,12 +164,18 @@ def tool_lines(root, files, rev=None):
     return counts
 
 
-def parse_rows(text, where):
+def parse_rows(text, where, grows=None):
     rows, bad = {}, []
     for n, line in enumerate((text or "").splitlines(), 1):
         if not line.strip() or line.startswith("#"):
             continue
         f = line.split("\t")
+        if f[0] == "grow":
+            if len(f) != 3 or not f[1] or not RETIRES.match(f[2]) or f[2].startswith("keep:"):
+                bad.append(f"{where}:{n}: want 'grow\\t<path prefix>\\t<P<n>>': {line}")
+            elif grows is not None:
+                grows.append((f[1], f[2]))
+            continue
         if len(f) != 4 or f[0] not in ("bridge", "storeop") or not f[2].isdigit() or not RETIRES.match(f[3]):
             bad.append(f"{where}:{n}: want '<bridge|storeop>\\t<lib or file>\\t<count>\\t<P<n> | keep: <why>>': {line}")
             continue
@@ -176,8 +186,9 @@ def parse_rows(text, where):
 def self_test():
     """The negative controls, in a scratch repo: a planted bridge, store-op call, raised row, count over
     its row, site added under a stale row and second store-op call on a counted line fail, the same tree with its rows
-    passes, a count under its row and a renamed crate file pass, and a
-    feat that grows a tool's bash fails where a fix passes."""
+    passes, a count under its row and a renamed crate file pass, a
+    feat that grows a tool's bash fails where a fix passes, and a grow row lifts the --base checks of
+    its prefix's storeop rows with its retires and nothing else."""
     import shutil
     import tempfile
     me = os.path.abspath(__file__)
@@ -238,6 +249,21 @@ def self_test():
         put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; }\ng() { :; }\n')
         checks.append(("a feat that grows a tool's bash fails", run("--base", "HEAD", "--title", "feat(q): more") == 1))
         checks.append(("a fix that grows it passes", run("--base", "HEAD", "--title", "fix(q): more") == 0))
+        put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; }\n')
+        put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; aq_store x; }\n')
+        put(".local/src/agent-queue/lib/b.sh", '#!/usr/bin/env bash\ng() { aq_store y; }\n')
+        ratchet_git(d, "add", "-A")
+        grow = rows.replace("a.sh\t1\tkeep: control", "a.sh\t2\tP9") + "storeop\t.local/src/agent-queue/lib/b.sh\t1\tP9\n"
+        put("tests/port-ratchet.baseline", head + grow)
+        checks.append(("store-op rows raised and new with no grow row fail", run("--base", "HEAD") == 1))
+        put("tests/port-ratchet.baseline", head + "grow\t.local/src/agent-queue/\tP9\n" + grow)
+        checks.append(("store-op rows raised and new under a grow row pass", run("--base", "HEAD") == 0))
+        put("tests/port-ratchet.baseline", head + "grow\t.local/src/agent-queue/\tP8\n" + grow)
+        checks.append(("a grow row with other retires lifts nothing", run("--base", "HEAD") == 1))
+        put("tests/port-ratchet.baseline", head + "grow\t.local/src/\tP1\ngrow\t.local/src/agent-queue/\tP9\n" + grow.replace("x.rs\t1", "x.rs\t2"))
+        checks.append(("a grow row never lifts a bridge row", run("--base", "HEAD") == 1))
+        put("tests/port-ratchet.baseline", head + "grow\t.local/src/agent-queue/\tP9\n" + grow.replace("b.sh\t1", "b.sh\t0"))
+        checks.append(("a count over its row still fails under a grow row", run("--base", "HEAD") == 1))
     finally:
         shutil.rmtree(d, ignore_errors=True)
     bad = [name for name, ok in checks if not ok]
@@ -266,7 +292,12 @@ def main():
     except (OSError, subprocess.CalledProcessError) as e:
         print(f"port-ratchet: {e}", file=sys.stderr)
         return 2
-    rows, bad = parse_rows(bl_text, bl_path)
+    grows = []
+    rows, bad = parse_rows(bl_text, bl_path, grows)
+
+    def grown(key):
+        """A storeop row a grow row lets rise over --base."""
+        return key[0] == "storeop" and any(key[1].startswith(p) and rows.get(key, (0, None))[1] == r for p, r in grows)
     bc = bridges(root, files)
     have = {("bridge", p): n for p, n in bc.items()}
     have.update({("storeop", p): n for p, n in storeops(root, files).items()})
@@ -274,6 +305,8 @@ def main():
     if a.write_baseline:
         head = [l for l in bl_text.splitlines() if l.startswith("#")]
         print("\n".join(head))
+        for prefix, retires in grows:
+            print(f"grow\t{prefix}\t{retires}")
         for key in sorted(have):
             print("\t".join([key[0], key[1], str(have[key]), rows.get(key, (0, "keep: UNSET"))[1]]))
         return 0
@@ -303,12 +336,14 @@ def main():
         for key in sorted(grew):
             n, want = have.get(key, 0), rows.get(key, (None,))[0]
             up = grew[key] - was.get(key, 0)
-            if up > 0 and want is not None and n <= want:
+            if up > 0 and want is not None and n <= want and not grown(key):
                 out.append(f"{key[0]} {key[1]}: {n - up} -> {n} site(s) against {a.base}, under a stale row of {want}. The port adds no {key[0]}; port the callee instead")
         base_text = read_at(root, os.path.relpath(bl_path, root), a.base)
         base_rows, _ = parse_rows(base_text, f"{a.base}:baseline")
         if base_text is not None:  # None: the PR that lands the baseline
             for key, (want, _) in sorted(rows.items()):
+                if grown(key):
+                    continue
                 if key not in base_rows:
                     out.append(f"{key[0]} {key[1]}: a row {a.base} did not have; the baseline only shrinks")
                 elif want > base_rows[key][0]:

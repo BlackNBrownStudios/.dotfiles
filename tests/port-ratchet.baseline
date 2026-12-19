@@ -3,6 +3,9 @@
 # and per file of bash that calls a Rust store op: kind, lib or file, count, and what retires it (the phase,
 # else `keep: <why>`). It only shrinks: the PR that retires a site lowers its row (--write-baseline prints it).
 # P157 holds every shared-lib bridge until it splits them by lib into ports or `keep:` glue rows.
+# A grow row (`grow`, path prefix, retires) lets the storeop rows under that prefix with those retires rise: from P144 a
+# fleet-bench function body becomes one store-op call, and P152, the tool's last phase, deletes every one.
+grow	.local/src/fleet-bench/	P152
 bridge	.local/src/fleet/src/acct/launch.rs	1	P157
 bridge	.local/src/fleet/src/acct/link.rs	1	P157
 bridge	.local/src/fleet/src/acct/park/sys.rs	2	P157
@@ -66,17 +69,19 @@ storeop	.local/src/agent-queue/lib/set.sh	2	P94
 storeop	.local/src/agent-queue/lib/settle.sh	12	P94
 storeop	.local/src/claude-acct/claude-acct	2	P121
 storeop	.local/src/claude-acct/lib/report.sh	10	P121
+storeop	.local/src/fleet-bench/chain-check.sh	1	P152
 storeop	.local/src/fleet-bench/fleet-bench	1	P152
 storeop	.local/src/fleet-bench/lib/board.sh	4	P152
+storeop	.local/src/fleet-bench/lib/canary.sh	2	P152
 storeop	.local/src/fleet-bench/lib/chain.sh	14	P152
-storeop	.local/src/fleet-bench/lib/core.sh	2	P152
+storeop	.local/src/fleet-bench/lib/core.sh	3	P152
 storeop	.local/src/fleet-bench/lib/epic-idle.sh	1	P152
-storeop	.local/src/fleet-bench/lib/findings.sh	10	P152
-storeop	.local/src/fleet-bench/lib/forecast.sh	8	P152
-storeop	.local/src/fleet-bench/lib/kpi.sh	28	P152
+storeop	.local/src/fleet-bench/lib/findings.sh	11	P152
+storeop	.local/src/fleet-bench/lib/forecast.sh	11	P152
+storeop	.local/src/fleet-bench/lib/kpi.sh	30	P152
 storeop	.local/src/fleet-bench/lib/ledger.sh	10	P149
 storeop	.local/src/fleet-bench/lib/reds.sh	23	P152
-storeop	.local/src/fleet-bench/lib/review.sh	9	P152
+storeop	.local/src/fleet-bench/lib/review.sh	11	P152
 storeop	.local/src/fleet-bench/lib/routes.sh	2	P152
 storeop	.local/src/fleet-bench/lib/sample.sh	14	P152
 storeop	.local/src/fleet-bench/lib/scorecard.sh	14	P152

@@ -3,13 +3,6 @@
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 # What these reads gather is counted in Rust: `fleet-bench store review-*` (src/fleet/src/bench/review.rs; the open PRs, src/fleet/src/bench/prs.rs).
 
-# section_cfg -> the `sections` block of every tracker that has one, keyed by repo: {repo, gate,
-# roots}. Roots decide a path's section, gate names the workflow that first-try means.
-section_cfg() {
-  [ -r "$BENCH_PROJECT_MAP" ] || { echo '{}'; return 0; }
-  jq -c '[.trackers[] | objects | .sections // empty] | INDEX(.repo)' "$BENCH_PROJECT_MAP"
-}
-
 # merged_new <since> <cfg> <moved> -> repo, number, merge epoch and session_id (tab-separated, the one that may be empty last, since read folds two tabs into one) for every PR to count:
 # what session-outcomes says merged since then, plus on a repo with sections whatever merged
 # there, since about a third of those no session claims. A PR is counted once, except that a row
@@ -108,17 +101,6 @@ forgejo_ready() {
   so_forgejo_auth "$1" || { say "$SO_FORGEJO_ERR"; return 1; }
 }
 
-# review_start <now> -> where the next window starts: BENCH_WINDOW_H back, or further back to the
-# cursor review.last when that is older, though never more than BENCH_REVIEW_MAX_DAYS
-review_start() {
-  local c s=$(( $1 - BENCH_WINDOW_H * 3600 )) floor=$(( $1 - BENCH_REVIEW_MAX_DAYS * 86400 ))
-  c=$(sed -n '1{/^[0-9][0-9]*$/p}' "$REVIEW_PASS" 2>/dev/null)
-  [ -n "$c" ] || { echo "$s"; return 0; }
-  [ "$c" -ge "$floor" ] || c=$floor
-  [ "$c" -lt "$s" ] || c=$s
-  echo "$c"
-}
-
 # cmd_review: the window reaches back to the last pass, so a failed or missed night is counted by
 # the next one (ar-2852). A pass moves the cursor to its own start time, held back to the oldest PR
 # it left for later (ledger not synced past it) or could not count; a PR in a repo the ledger does
@@ -133,9 +115,9 @@ cmd_review() {
   esac
   mkdir -p "$DIR"
   t=$(now)
-  start=$(review_start "$t"); since=$start hold=$t
+  start=$(bench_store review-start --now "$t" --win "$BENCH_WINDOW_H" --max-days "$BENCH_REVIEW_MAX_DAYS" --pass "$REVIEW_PASS"); since=$start hold=$t
   [ -z "$days" ] || since=$(( t - days * 86400 ))
-  cfg=$(section_cfg) || { report_outcome FAILED "project map unreadable"; return 1; }
+  cfg=$(bench_store section-cfg --map "$BENCH_PROJECT_MAP") || { report_outcome FAILED "project map unreadable"; return 1; }
   moved=$(ci_moved) || moved='{}'
   new=$(merged_new "$since" "$cfg" "$moved") || { report_outcome FAILED "merged PRs unreadable"; return 1; }
   # pr_ci reads each PR through so_pr_view, in a subshell that inherits the lib
