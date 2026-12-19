@@ -124,7 +124,8 @@ fn a_hand_sessions_want_and_plan_phase_take_the_one_path() {
         h.sheet()
     );
     // The hand session's `agent-queue add --plan` phase takes the same path as a queue item's:
-    // the outbox while triage reads it, filed at once while it is off. Never exit 5 or 6.
+    // filed at once, whether triage reads the outbox or not, while notes-admit-plan-phase is on
+    // (ar-10518). Never exit 4, 5 or 6.
     let phase = |env: &[(&str, &str)], text: &str| {
         let mut env = env.to_vec();
         env.push(("AQ_ITEM_PLAN", "/tmp/plan.md"));
@@ -137,15 +138,17 @@ fn a_hand_sessions_want_and_plan_phase_take_the_one_path() {
             text,
         )
     };
-    for env in [&[HAND][..], &[("AGENT_QUEUE_ITEM", "ar-9")][..]] {
-        let o = phase(env, "feat(ui): a plan's phase #size/s");
-        assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
+    for (env, text) in [
+        (&[HAND][..], "feat(ui): a hand plan's phase #size/s"),
+        (
+            &[("AGENT_QUEUE_ITEM", "ar-9")][..],
+            "feat(ui): an item's plan phase #size/s",
+        ),
+        (&[HAND, TRIAGE_OFF][..], "feat(ui): a plan's phase #size/s"),
+    ] {
+        ok(&phase(env, text));
     }
-    ok(&phase(
-        &[HAND, TRIAGE_OFF],
-        "feat(ui): a plan's phase #size/s",
-    ));
-    assert_eq!(ids(&h.sheet()).len(), 2, "{}", h.sheet());
+    assert_eq!(ids(&h.sheet()).len(), 4, "{}", h.sheet());
 }
 
 /// This HOME with a second project, `game`, that the registry versions from `demo` (it has

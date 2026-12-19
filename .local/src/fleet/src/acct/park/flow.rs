@@ -105,7 +105,7 @@ fn resolve(c: &Ctx, env: &Env, verb: &str, a: Args) -> Result<Run, i32> {
 /// The server, found when --server did not name it, and the session (a pane's), checked to exist.
 fn find_server(env: &Env, r: &mut Run) -> Result<(), i32> {
     if r.server.is_empty() {
-        let found: Vec<String> = sys::tmux_servers(env)
+        let found: Vec<String> = sys::tmux_servers(&env.libs())
             .into_iter()
             .filter(|s| {
                 if r.pane_t.is_empty() {
@@ -401,7 +401,7 @@ fn ledger_of(r: &Run, f: &Found, ck: &Checked, pl: &Plan) -> Parked {
 /// Write the ledger beside the live one, type /exit and wait for the claude to go, then move the
 /// ledger into place. A refusal leaves the pane as it was.
 fn exit_claude(env: &Env, r: &Run, f: &Found, ck: &Checked, pl: &Plan) -> Result<(), i32> {
-    if !sys::leave_mode(env, &r.server, &f.pane) {
+    if !sys::leave_mode(&env.libs(), &r.server, &f.pane) {
         return Err(r.refuse(&format!(
             "pane {} is in a tmux mode that did not close, or its mode cannot be read; typed nothing",
             f.pane

@@ -38,7 +38,7 @@
 #       writes the promote ledger's step `promoted` with why door=self (src/queue/addrun.rs write). With no --row,
 #       --epic or --want, a title whose subject is one open row id works that row too (named_row).
 #       A story row notes reports overlaps a live item's row (`overlaps <slug>`, its overlaps verb) records overlaps: <slug>, a fact, never a hold:
-#       fleet-dispatch skips the item while that one is running or in review; a --running add marks that item likewise, or tells its session (addrun.rs overlap_said, overlap_settle; ar-7421).
+#       fleet-dispatch starts the item as any other (files it shares wait on the file lock); a --running add marks that item likewise, or tells its session (addrun.rs overlap_said, overlap_settle; ar-7421).
 #       Any other item not from the board files its own story row: see src/queue/storyfile.rs file_story; the row names agent-queue as its origin when the item continues work already on the ledger (addrun.rs story_owed), and a refusal by the board's intake queues nothing (exit 6). Every writer's story row takes notes' one intake path (ar-7422):
 #       it waits in the outbox while inbox-triage reads it, so the item is queued with no row. A slug that already
 #       finished ok is refused unless --repeat says this is new work under it: see finished_ok.
@@ -90,7 +90,7 @@
 #   phases-resolve --all   each queued add --plan item follows its plan lines as they read now: phases: where its lines
 #       sit, phase_keys: their words, and a queued item's after: the wait its first line's marker gives (its plan's other phases only;
 #       a P<N> label finds a line whose words changed; an after: set by hand stays). show and the move to running do the same for one item; fleet-dispatch reap runs --all
-#   plan-drift   each phase a done item landed ok (plan:/phases:, or its task's "Phase N of the plan") whose box in its plan
+#   plan-drift   each phase a done item landed (ok with pr:, report: or landed_by_other, not partial; plan:/phases:, or its task's "Phase N of the plan") whose box in its plan
 #       is still open: "<plan> P<n> <slug> <pr>" a line, exit 1 with any. Ticks nothing; reap logs it, the queue-plan-drift watch reds on it
 #   gate [--json] (--all | <tag>...)   each board gate tag clear, pending (why) or dead; exit 3 unless all clear.
 #       Board forms: after/<row-id> at/[<YYYY-MM-DD>/]<HHMM> rbw/<folder>/<name> ask/<id>[/<option>...] pr/<owner>/<repo>/<N>
@@ -171,7 +171,7 @@
 # both have rows (fleet-dispatch reap_held_rows). An item that closes ok pulls the rows
 # gated #after/<its row> at once (pull_after, fleet-dispatch pull-after). A low one, or a machine
 # filer's, waits for a dispatch pass, which starts the queue in priority order. AGENT_QUEUE_START=0 only queues, a pull included.
-# Weight: heavy holds two of fleet-dispatch's run units, light one; see weight_of.
+# Weight: heavy holds two of fleet-dispatch's run units, light one; see weight_of (src/queue/addsteps.rs).
 # A partial: yes item stays open until agent-land without --partial finishes it; if its session ends first, reap requeues it once for that.
 # Holds: `after <slug>...` (until every slug named closed ok), and the tags at:HH:MM (that time of day), at:YYYY-MM-DDTHH:MM (that moment)
 # pr:<owner>/<repo>#<N> (until that PR merges; closed unmerged, it says it never releases) and nightly:<repo> (until that repo's night set, the night and wide workflows of its
@@ -179,7 +179,7 @@
 # with one of those options when named, or in free text; see ask_pending; a closed ask holds as dead, ask_dead, but a routed one waits on its sheet row) and hold:<resource> (while agent-hold holds it; see
 # hold_pending) and rbw:<folder>/<name> (until rbw lists that entry; see src/queue/hold.rs rbw_pending). A start on a later day is the dated form, never a held session.
 # The board form (at/..., rbw/..., the #gate on a row) is not an item's tag: add and set tags= refuse it naming the queue form, and one already there holds as dead (ar-6837).
-# A queued item whose body's last Blocked heading has no Unblocked one after it holds too (ITEM_JQ).
+# A queued item whose body's last Blocked heading has no Unblocked one after it holds too (src/queue/items.rs).
 #
 # One file per item under $AGENT_QUEUE_DIR/<state>/. Design: ~/.config/agentctl/QUEUE.md.
 # >>> tool libs: sources this tool's libs (docs/architecture.md "Fleet code")
@@ -261,14 +261,7 @@ unset AGENT_QUEUE_BY
 AQ_ASK="${AGENT_ASK:-$AQ_BIN/agent-ask}"
 # How far back cancel --quote takes the human's words: agent-hold's HUMAN_QUOTE_SECS, the same hour.
 AQ_HUMAN_QUOTE_SECS=3600
-# A word of the human's that asks for a cancel (cancel_guard --quote), case-blind: cancel or drop, and the
-# misspellings typed in a hurry (cancle, ccancle, cnacle). 2026-12-05: the human typed 'yes ccancle it' and
-# then 'CANCLE IT NOW', and both read as no answer.
-AQ_CANCEL_WORD='(^|[^a-z])(c+a*n+a*c+[a-z]*l[a-z]*|drop(ped|s)?)([^a-z]|$)'
-# Words in a quote that say the human did not ask for the cancel (quote_check).
-AQ_CANCEL_NOT="(^|[^a-z])(not|don'?t|never|keep)([^a-z]|\$)"
-# The answers that cancel the human's work (cancel_guard): an ask's option of this name, answered with it.
-AQ_CANCEL_ANSWERS='cancel|drop'
+# The cancel words (cancel_guard, quote_check) are the matchers in fleet src/queue/cancel.rs.
 # review: its session ended or stopped at an open PR, which reap closes on the merge. A wait on the human
 # is no state: a live session in a dialog is a session status (fleet-sessions NEEDS), and an item whose run
 # stopped on an ask waits in queued/ held on its ask:<id> tag (holds.sh), so Needs you reads the asks.
@@ -284,11 +277,11 @@ TMUX_CLOSE="${TMUX_CLOSE:-$AQ_BIN/tmux-close}"
 # (2026-11-12). Each wait, the gate and then .lock, gets its own LOCK_WAIT (10s by default), so a taker
 # waits at most twice it: a writer that queued at the gate behind other writers still has its whole wait
 # for the reads already in (ar-5532). A reader holds .lock only while it lists and reads the active item
-# files (snap_json, item_json), never done/ and never a hold it derives, so that wait is short. A shared
+# files (snap_json, and the items engine src/queue/items.rs, which lets the locking shell's lock go itself), never done/ and never a hold it derives, so that wait is short. A shared
 # lock taken in a $(...) is let go there; one the caller holds stays held through it (item_json's var).
 # As with any writer-first lock, a holder must not wait on a child that takes the lock again, and a
 # child that can outlive the hold or stall in it (a daemon, a --bg sync, a hold's gh or rbw) runs with
-# 8>&- (memo, the store-sync trap, every notes call), since an inherited fd 8 keeps .lock held after its holder lets go.
+# 8>&- (the store-sync trap, every notes call), since an inherited fd 8 keeps .lock held after its holder lets go.
 # A timeout exits LOCK_BUSY, not 1: nothing was written, so a caller that must record (agent-land)
 # can tell it from a refusal and take the lock again. Each timeout appends one line to AQ_LOCK_MISS_LOG naming the holders (lock-miss reads it).
 LOCK_BUSY=$EX_TEMPFAIL
@@ -297,7 +290,6 @@ SHOW_UNSEEN=3
 LOCK_WAIT="${AGENT_QUEUE_LOCK_WAIT:-10}"
 AQ_LOCK_MISS_LOG="$AQ_DIR/lock-miss.jsonl"
 AQ_PROC_LOCKS="${AQ_PROC_LOCKS:-/proc/locks}"
-AQ_HEADERLESS_LOG="$AQ_DIR/headerless.log"
 
 # A slug in two active files stops the whole command, from inside a $(...) too (store_rc sends AQ_TWIN_SIG,
 # trapped at the entry point), so no caller reads either copy as the item and an add that asks whether the slug
@@ -365,16 +357,7 @@ PHASE_BRIEF_RE='(^|[[:space:]])Phases? [0-9]+( and [0-9]+)* of the plan (/[^:]+\
 # lower-cased every #ask/ gate named no ask (2026-11-18). A notes build from before tags_cased gives .tags.
 ROW_TAGS_JQ='def row_tags: .tags_cased // .tags // [];'
 
-# HDR_AWK: the awk function both header readers (header_rows, item_recs) split a line by, as fm_get
-# reads a key: hdr(line) is true for a `key: value` line and sets HK to the key, up to the first
-# colon (never empty), and HV to the value with its leading spaces dropped. hdr_row(f, mt) prints the
-# header_rows line of file f from h, its header keys with the first value of each.
-HDR_AWK='function hdr(line,  i) { i = index(line, ":"); if (i < 2) return 0
-  HK = substr(line, 1, i - 1); HV = substr(line, i + 1); while (substr(HV, 1, 1) == " ") HV = substr(HV, 2); return 1 }
-function hdr_row(f, mt) { printf "%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\n", f, mt, h["slug"],
-  h["finished"], h["status"], h["after"], h["tags"], h["project"], h["mode"], h["phases"], h["weight"], h["priority"] }'
-
-# COMMENTS_AWK: an item body's comment block (`comment`), the awk twin of hold::task_body (fleet src/queue/hold.rs).
+# COMMENTS_AWK: an item body's comment block (`comment`), the awk twin of hold::split_comments (fleet src/queue/hold.rs), which the items engine reads.
 # The block is the body's last `## Comments` line followed to the end only by comment lines,
 # `<UTC time> <author>: <text>`, and blank ones, with one comment line at least; any other `## Comments` is task text.
 # cm_split(b) splits body text b (lines joined by "\n") there: CM_TASK the lines before it, trailing blank lines
@@ -387,97 +370,10 @@ COMMENTS_AWK='function cm_split(b,  L, n, i, j) { CM = ""; CM_TASK = b; if (!ind
   CM_TASK = ""; for (j = 1; j < i; j++) CM_TASK = CM_TASK (j > 1 ? "\n" : "") L[j]
   sub(/\n+$/, "", CM_TASK); return 1 }'
 
-# SKIP_AWK: skip_headerless(f), the one answer for an item file with no `slug:` header (a stray file,
-# a truncated write): item_recs leaves it out of every read, so a listing never shows it as a queued
-# item with slug null at priority high for dispatch to start (ar-5848). It says so on stderr at every
-# read, and appends "<utc time>\t<file>\tno slug header" to AQ_HEADERLESS_LOG once per file (dispatch
-# reads with stderr dropped, so the log is the record a human finds); it is never deleted or moved.
-# The append goes through a shell so an unwritable log is silent, never an awk abort that truncates the listing:
-# when the redirect fails, the second cat drains awk's line, since a shell that exited first left awk a closed
-# pipe, and gawk dies on that write (Broken pipe), a race CI lost on a loaded pool (ar-5815).
-# Two concurrent readers can both miss a new file and both append: a duplicate line is harmless.
-# Only an active item is skipped: a done file with no slug keeps listing, as stats and outcomes read it.
-SKIP_AWK='function skip_headerless(f,  lg, line, seen, now, a, cmd) {
-  print "agent-queue: skipping " f ": no slug header (not listed; see " ENVIRON["AQ_HEADERLESS_LOG"] ")" > "/dev/stderr"
-  lg = ENVIRON["AQ_HEADERLESS_LOG"]
-  while ((getline line < lg) > 0) { split(line, a, "\t"); if (a[2] == f) seen = 1 }
-  close(lg)
-  if (seen) return
-  now = ENVIRON["AQ_NOW"]
-  cmd = "{ cat >> \"$AQ_HEADERLESS_LOG\"; } 2>/dev/null || cat >/dev/null"; printf "%s\t%s\tno slug header\n", now, f | cmd; close(cmd) }'
-
-# The side table (items_json, by file: hold, derived weight, the latest finish of its `after:` items), a \x1d,
-# then item_recs records -> a JSON array of items: every header key, plus state, file, task, ready
-# and, for a held queued item, hold. `ready` is when the item could first start: queued, or the finish of
-# its last `after:` item or the time of its `at:` tag when that came later, so a deliberate hold is not
-# read as waiting, or its return to the queue (`requeued`) when later still; none while any hold is
-# pending (after:, at:, ask:, pr:, nightly:, hold:, rbw:). A restarted item with a `first_started` also
-# carries `first_ready`, the same time without its return, which stats reads its chain handoff from. A
-# hold that released by an event (ask answered, PR merged) leaves ready at queued: its time is not
-# recorded. The one rule for an item's wait: `stats` medians it, the hub shows it, fleet-bench ages the
-# queued step from it.
-# A queued item whose body's last Blocked or Unblocked heading is `## Blocked ...` (a session's
-# blocked note, landing.md) holds on it, so dispatch never starts it and the age check does not age
-# it; a later `## Unblocked ...` heading releases it. Why: binks-zai-rate-limit sat 6 days in
-# queued/ with a Blocked section, read as runnable and aged as a stuck queue (ar-4471).
-# A queued item whose `outside_hold` names what holds it from outside dispatch (fleet-dispatch outside_mark: a
-# red cluster, or the core-only policy of its row's project) has no ready either, but no hold: dispatch still weighs
-# it each pass and starts it once that hold lets go. Its `outside_cleared` (when dispatch last saw it let go) counts as
-# a return to the queue, as `requeued` does; one that started before a pass cleared its mark is ready at its
-# start, since the red let it go at most one pass before. Why: the queued age p90 counted each outage's held items
-# twice, once on the outage's own watch and again as a stuck queue (ar-4554, ask eUUTE6).
-# An item with no weight line gets weight_of's answer, so every reader sees a weight, and one with
-# no priority line reads high, add's default: a missing key there broke every read of the queue (ar-1399).
-# `row` is the "<board>:<key>" of the sheet row the item closes on merge, the board being the item's
-# project or the one its `board` key names (aq_project_board): its `row:` (file_story, link_row), else
-# the board row it was promoted from (`from: board:`), else no key: an item whose story row was never
-# filed writes `row:` empty, and "" as a row broke judge-eval (ar-1551). The one definition agent-land,
-# fleet-dispatch and judge-eval read, whatever the item's origin.
-# `by` is who started the item's session, the one answer every reader takes (fleet-states.md Owners):
-# dispatch (a dispatch run), resume (a restore), hand (a hand start
-# through fleet-dispatch, a scratch send), ask (ask-resume's headless run of an answered ask, from: ask:<id>).
-# An origin this map does not name reads as written; an item with no origin (a --running record, from: session
-# or item:<slug>) has no `by`, which every reader takes as not dispatch.
-ORIGIN_BY='{"run": "dispatch", "resume": "resume", "hand": "hand", "scratch": "hand", "ask": "ask"}'
-# REC_JQ: rec_kv($f), an item_recs record's header keys and values as an object, the last of a repeated key.
-# HEADS_BODY: items_json --heads (its program is heads_build's, REC_JQ and DERIVE_JQ before it), an item's header keys (as ITEM_JQ) with its state and file.
-REC_JQ='def rec_kv($f): [range(5; $f | length; 2) as $i | {($f[$i]): $f[$i + 1]}] | add // {};'
-# DERIVE_JQ: the two header-only derivations a reader takes from an item, `by` (from its origin) and `row`: ITEM_JQ and
-# items_json --heads (a --keys listing that names them) read the one definition.
-DERIVE_JQ='def derive_by: if (.origin // "") == "" then . else .by = ('"$ORIGIN_BY"'[.origin] // .origin) end;
-  def derive_row: if (.row // "") != "" then . elif (.from // "" | startswith("board:")) then .row = (.from | ltrimstr("board:")) else del(.row) end;'
-HEADS_BODY='split("\u001d")[1] | split("\u001e")[:-1] | map(split("\u001f")[:-1] as $f | rec_kv($f) + {state: $f[0], file: $f[1]} | heads_derive)'
-ITEM_JQ="$REC_JQ$DERIVE_JQ"'def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $l | ($l - (($l | localtime | mktime) - $l)) as $e | $l - (($e | localtime | mktime) - $e);
-  def at_ready($tags; $q): [$tags | split(" ")[] | select(startswith("at:")) | ltrimstr("at:")
-    | try (if test("^[0-9]{4}-") then lepoch(.) else lepoch(($q | fromdateiso8601 | localtime | strftime("%Y-%m-%d")) + "T" + .) end | todate) catch empty];
-  split("\u001d") as [$side, $recs]
-  | ($side | split("\u001e")[:-1] | map(split("\u001f") | {key: .[0], value: {hold: .[1], weight: .[2], afin: .[3], stack: (.[4] // "")}})
-     | from_entries) as $by
-  | $recs | split("\u001e")[:-1] | map(split("\u001f")[:-1] as $f | ($by[$f[1]] // {}) as $x
-  | rec_kv($f)
-    + {weight: (if $f[3] != "" then $f[3] else $x.weight end), state: $f[0], file: $f[1], task: $f[2],
-       comments: ($f[4] | if . == "" then [] else split("\n") | map(capture("^(?<at>[^ ]+) (?<by>[^ ]+): (?<text>.*)$")) end)}
-    + (if ($x.hold // "") == "" then {} else {hold: $x.hold} end)
-    + (if ($x.stack // "") == "" then {} else {stacked_on: $x.stack} end)
-  | (if .state == "queued" and (.hold // "") == "" then
-      ([.task | scan("(?m)^## (?:[Uu]n)?[Bb]locked\\b[^\n]*")] | last) as $h
-      | if $h != null and ($h | test("^## [Bb]locked")) then .hold = "blocked: \"\($h)\" in its body; a later \"## Unblocked\" heading releases it" else . end
-    else . end)
-  | .priority //= "high"
-  | derive_by
-  | (if (.hold // "") != "" then null
-     else ([.queued, ($x.afin // "" | select(. != ""))] + at_ready(.tags // ""; .queued)) | max end) as $first_due
-  | (if $first_due == null then null else [$first_due, (.requeued // empty), (.outside_cleared // empty)] | max end) as $due
-  | (if $due != null and (.started // "") != "" and $due > .started then .started else $due end) as $ready
-  | (if $ready == null then . elif (.outside_hold // "") == "" then .ready = $ready
-     elif .state == "queued" then . else .ready = (.started // $ready) end)
-  | (if $first_due != null and (.first_started // "") != "" then .first_ready = ([$first_due, .first_started] | min) else . end)
-  | derive_row)'
-
 # Queue order: a `red` item first (something is broken), then an urgent one, then a `sprint` one (its row
 # is held by an open sprint, fleet-dispatch promote), then the human's own asks (human_ask), then priority; inside each of those buckets the
 # class mix (MIX_JQ) when AQ_CLASSES is on; then queued time. No project rank: the order comes from the
-# item and its row, and a project's share of starts is fleet-dispatch's DISPATCH_PROJECT_SHARE cap.
+# item and its row; load and cost alone bound how many start (fleet-dispatch pace_target).
 # The one queue order: every reader (next, list, fleet-dispatch next_items) takes it as is, so a lower
 # tier (after aging, below) starts only when no item of a higher one can: a pass takes the first it can place.
 # `after` and other tags hold, not reorder. Cleanup gets its turns from the mix's cleanup share.
@@ -534,7 +430,7 @@ ORDER=${ORDER//__PRIO_RANK__/$PRIO_RANK_JSON}   # the words' ranks are prioritie
 # places ahead. Shares are weights: the bound divides by their sum. No lag_places is no bound. A class with a `min_live`
 # (a whole number, ar-3943) that has fewer live items (running, plus the places this order already
 # gave it) goes first among the classes with a startable head item in its bucket, ahead of the shares,
-# and that item carries `short: true` for fleet-dispatch (pick_item keeps run units for it). It ranks and
+# and that item carries `short: true` for fleet-dispatch (pass_order puts it ahead of the rest, and short_floor_start lets it past the weekly pace). It ranks and
 # starts nothing past the pace target. An AQ_CLASSES not
 # `on: true`, or unreadable, is no mix.
 AQ_CLASSES="${AGENT_QUEUE_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}"
@@ -619,7 +515,7 @@ PLAN_LOCK_TRIES="${AGENT_QUEUE_PLAN_LOCK_TRIES:-6}" # mechanism: a retry bound a
 # settable: they are what the item is. `from` is, so a project rename can move a board origin, and
 # `title` is, so an item whose plan changed stops showing its old title (one line, as add --title
 # writes it). The board row's own words are its sheet's: `notes ptask edit`.
-SETTABLE=" asked asker title project mode run priority tags type after agent started review finished session window account model effort context size lane_run end_reason salvage branch lost oom plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries headless_land partial_parked own_pr takeover_tries provider_tries rerun_tries regate_wait queue_stall queue_stall_given steps_read pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin owner profile from touches row takes host routed canary trainee direct review_fix proves_at validate review_pr verdict verdict_head share_door compact_window outside_hold outside_cleared overlaps intake "
+SETTABLE=" asked asker title project mode run priority tags type after agent started review finished session window account model effort context size lane_run end_reason salvage branch lost oom plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries headless_land partial_parked own_pr takeover_tries provider_tries rerun_tries regate_wait queue_stall queue_stall_given steps_read pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin owner profile from touches row takes host routed canary trainee direct review_fix proves_at validate review_pr verdict verdict_head compact_window outside_hold outside_cleared overlaps intake "
 
 # watch_close_check <slug>: a red item for a Sentinel watch (`check(watch): <w>`) closes ok only while
 # its watch reads OK, the check agent-land's watch_gate runs (lib/watch-item.sh), so a close by hand
@@ -682,7 +578,7 @@ OUTCOME_JQ='def outcome($exits; $unrated):
 # writer is never left unpushed.
 # `store` is the binary's own verb (the store core); reaching the bash means the binary predates it.
 [ "${1:-}" != store ] || { echo "agent-queue: store: the fleet build is older than this bash; rebuild it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit "$EX_CONFIG"; }
-AQ_READ_VERBS="list next show stats mix gate admission plan-drift drop-evidence credit-of overlaps owner-check grant-names human-work glue"
+AQ_READ_VERBS="list next show stats mix gate admission plan-drift drop-evidence credit-of overlaps owner-check grant-names glue"
 aq_read=''
 for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; break; }; done
 [ -n "$aq_read" ] || store_hook
@@ -713,7 +609,6 @@ case "${1:-}" in
   owner-check) shift; cmd_owner_check "$@" ;;
   grant-names) shift; cmd_grant_names "$@" ;;
   glue) shift; cmd_glue "$@" ;;
-  human-work) shift; cmd_human_work "$@" ;;
   outbox-filed) shift; cmd_outbox_filed "$@" ;;
   settle-after) shift; cmd_settle_after "$@" ;;
   phases-resolve) shift; cmd_phases_resolve "$@" ;;

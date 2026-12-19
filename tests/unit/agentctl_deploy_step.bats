@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # agentctl-deploy-step (ar-10195): one After deploy: command step agent-land filed as a job item runs in its repo's
-# checkout on the tools host once that checkout holds the merge, and reads WORKED or FAILED from the step's exit code.
+# checkout on the tools host once that checkout holds the merge, and reads WORKED or FAILED from the step's exit code;
+# an after-merge one (ar-10524) fast-forwards the checkout to its upstream and runs its Command: checked first.
 # The tools host is this machine (the sandbox's fleet-lease stub holds every lease), the item is an agent-queue stub,
 # and the checkout is a throwaway git repo that project-name maps every repo to.
 
@@ -99,10 +100,74 @@ task() { printf 'Run the step.\no/r#42 (merge %s) left this step for once its ch
   printf 'just prose, no step line\n' > "$SANDBOX/task"
   run "$STEP_BIN" after-deploy-42-x
   assert_failure 1
-  assert_output --partial 'names no After deploy: step'
+  assert_output --partial 'names no After deploy: or after-merge step'
   task 'touch ran.txt'
   FLEET_LEASE_TOOLS_HOLDER=none run "$STEP_BIN" after-deploy-42-x
   assert_failure 1
   assert_output --partial 'FAILED: no tools lease holder is known'
   assert [ ! -e "$CHECKOUT/ran.txt" ]
+}
+
+# ar-10524: an after-merge item with a role-targets command is a job too.
+# upstream: the checkout tracks a bare origin, a second clone of which pushes one commit; prints that tip's sha.
+upstream() {
+  git clone -q --bare "$CHECKOUT" "$SANDBOX/origin.git"
+  git -C "$CHECKOUT" remote add origin "$SANDBOX/origin.git"
+  git -C "$CHECKOUT" fetch -q origin
+  git -C "$CHECKOUT" branch -q -u "origin/$(git -C "$CHECKOUT" symbolic-ref --short HEAD)"
+  git clone -q "$SANDBOX/origin.git" "$SANDBOX/other"
+  git -C "$SANDBOX/other" -c user.name=t -c user.email=t@t commit -q --allow-empty -m later
+  git -C "$SANDBOX/other" push -q origin HEAD
+  git -C "$SANDBOX/other" rev-parse HEAD
+}
+# am_task [command]: the after-merge item agent-land files for a role of o/r#42 merged at the checkout's HEAD, its
+# Command: line the given one (none when empty). apply-stub logs each run's arguments and exits $SANDBOX/check.rc on
+# a --check run.
+am_task() {
+  printf '%s\n' 'check(deploy): apply ansible role x (left by o/r#42)' '' \
+    "o/r#42 (merge ${MERGE:0:12}) changed ansible/roles/x/tasks/main.yml, and r's .agent-land/after-merge leaves this step for every merge that changes ansible/roles/: apply ansible role x" \
+    'Roles: x' ${1:+"Command: $1"} 'Run it at the base'"'"'s tip when you start.' > "$SANDBOX/task"
+  cat > "$SANDBOX/bin/apply-stub" <<'EOS'
+#!/usr/bin/env bash
+echo "$*" >> "$SANDBOX/applies"
+case " $* " in *' --check '*) exit "$(cat "$SANDBOX/check.rc" 2>/dev/null || echo 0)" ;; esac
+EOS
+  chmod +x "$SANDBOX/bin/apply-stub"
+}
+
+@test "an after-merge item fast-forwards the checkout to the base's tip, runs its Command: with --check --diff, then without, and is WORKED" {
+  tip=$(upstream)
+  am_task 'apply-stub --limit h-x --tags x'
+  run "$STEP_BIN" after-merge-abc-42-x-r
+  assert_success
+  assert_output --partial 'deploy-step: WORKED: apply-stub --limit h-x --tags x'
+  assert_equal "$(git -C "$CHECKOUT" rev-parse HEAD)" "$tip"
+  assert_equal "$(cat "$SANDBOX/applies")" "--limit h-x --tags x --check --diff
+--limit h-x --tags x"
+  # NEGATIVE CONTROL: dotfiles-autopull is the stowed repos' pull, never an after-merge step's
+  assert [ ! -e "$SANDBOX/pulls" ]
+}
+
+@test "an after-merge check run that exits non-zero is FAILED and applies nothing" {
+  upstream >/dev/null
+  am_task 'apply-stub --limit h-x'
+  echo 2 > "$SANDBOX/check.rc"
+  run "$STEP_BIN" after-merge-abc-42-x-r
+  assert_failure 1
+  assert_output --partial 'deploy-step: FAILED: the check run exited 2 on state, so nothing was applied: apply-stub --limit h-x --check --diff'
+  assert_equal "$(cat "$SANDBOX/applies")" "--limit h-x --check --diff"
+}
+
+@test "an after-merge item with no Command: line, or a checkout that does not fast-forward, is FAILED before anything runs" {
+  am_task ''
+  run "$STEP_BIN" after-merge-abc-42-x-r
+  assert_failure 1
+  assert_output --partial 'FAILED: after-merge item after-merge-abc-42-x-r has no Command: line'
+  # no upstream to fast-forward to
+  am_task 'apply-stub --limit h-x'
+  run "$STEP_BIN" after-merge-abc-42-x-r
+  assert_failure 1
+  assert_output --partial "FAILED: the change is not live on state: "
+  assert_output --partial "$CHECKOUT does not fast-forward to its upstream"
+  assert [ ! -e "$SANDBOX/applies" ]
 }

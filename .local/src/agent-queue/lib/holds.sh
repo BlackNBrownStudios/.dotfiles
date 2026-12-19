@@ -2,17 +2,19 @@
 # agent-queue lib/holds.sh: the one-line wrappers of the Rust hold, gate, gate-writer and admission ops (src/queue/hold.rs, gate.rs, writers.rs, admit.rs: start_gate, pending_gates, add_gates, cmd_gate, check_tags, pull_ok ...), and the ask and PR reads the verbs share.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# hold_run <op> <arg>... -- a hold or gate op of the store core with the world it reads: the programs and
+# hold_call <op> <arg>... -- a hold, gate or items op of the store core with the world it reads: the programs and
 # settings the entry names (AQ_HOLD, AQ_PRESENCE, AQ_SCHEDULES, the PR cache, the desk's start window,
-# the priority words, AGENT_QUEUE_NOW). Its glue is
-# this entry (cmd_glue). Fd 8 is closed: a probe it runs must not keep the queue lock held. The exit is the
-# op's: hold_store and gate_store read it.
-hold_run() {
+# the priority words, AGENT_QUEUE_NOW). Its glue is this entry (cmd_glue). The exit is the op's.
+hold_call() {
   local op="$1"; shift
   aq_store "$op" "$@" --asks "$AQ_ASKS" --ask-bin "$AQ_ASK" --hold-bin "$AQ_HOLD" --presence "$AQ_PRESENCE" \
     --schedules "$AQ_SCHEDULES" --pr-cache "$AQ_PR_CACHE" --pr-ttl "$AQ_PR_TTL" --desk-start-min "$AQ_DESK_START_MIN" \
-    --prio-words "${PRIO_WORDS[*]}" --glue "$SPLIT_DIR/agent-queue" --map "$AQ_MAP" ${AGENT_QUEUE_NOW:+--now "$AGENT_QUEUE_NOW"} 8>&-
+    --prio-words "${PRIO_WORDS[*]}" --glue "$SPLIT_DIR/agent-queue" --map "$AQ_MAP" ${AGENT_QUEUE_NOW:+--now "$AGENT_QUEUE_NOW"}
 }
+
+# hold_run <op> <arg>... -- hold_call with fd 8 closed: a probe the op runs must not keep the queue lock held.
+# hold_store and gate_store read its exit; items_call (lib/list.sh) hands fd 8 over to an op that lets it go itself.
+hold_run() { hold_call "$@" 8>&-; }
 
 # hold_store <op> <arg>... -- a hold op of the store core (src/queue/hold.rs: hold-for, pr-state,
 # pr-state-now, hold-pending, stack-pr). No hold op answers no, so exit 1 is fatal too: a failed evaluation must never
@@ -38,28 +40,6 @@ gate_store() {
 after_status() {
   AST=""
   [ -n "$(find_item "$1")" ] || AST="$(done_status "$1")"
-}
-
-# holds_load <key>... -- one hold-for record a key on stdin (<after>\x1f<tags>\x1f<file>\x1f<item file>), and
-# sets HB_WHY[<key>], HB_DEAD[<key>] and HB_STACK[<key>] (the item's hold: why it cannot start, 1 when that
-# can never release, and "<slug>=<PR>" for a validate item stacked on the open PR it reviews: no hold) from
-# one hold-for call, which the caller declares. A listing asks every hold in one evaluation, so
-# a probe (presence, the rbw listing, a PR's state, an agent-hold check) runs once, never a fork per item (ar-7868).
-holds_load() {
-  local out
-  out="$(hold_store hold-for)" || return
-  holds_apply "$out" "$@"
-}
-
-# holds_apply <hold-for answer> <key>... -- sets HB_WHY, HB_DEAD and HB_STACK of each key from that answer, in
-# order: holds_load's read, for a caller that ran the call itself (items_json runs it in the background).
-holds_apply() {
-  local out="$1" why dead stk i=1
-  shift
-  while IFS=$'\x1f' read -r -d $'\x1e' why dead stk; do
-    HB_WHY[${!i}]="$why" HB_DEAD[${!i}]="$dead" HB_STACK[${!i}]="$stk"
-    i=$((i + 1))
-  done <<<"$out"
 }
 
 # start_gate <slug> <after> <tags> <verb> <fix> [<item file>] -- a start by hand (add --running, move
@@ -134,9 +114,6 @@ dead_ask_tag() {
   done
   return 0
 }
-
-# ask_options <id> -> the ask's answer vocabulary, one option per line; nothing when it has none.
-ask_options() { aq_store ask-options "$1" --asks "$AQ_ASKS" || store_rc $?; }
 
 # pr_state <owner/repo#N> [now] -> the PR's state (MERGED, OPEN, CLOSED), or nothing when its forge cannot say,
 # cached as src/queue/hold.rs pr_state says (MERGED for good, any other answer AQ_PR_TTL seconds). With `now`, for a proof that
@@ -234,8 +211,8 @@ admit_run() {
 # else queue.AQ_HELD_DAYS. The op checks it is a whole number above 0 (admit.rs held_days).
 held_days_setting() { printf '%s' "${AGENT_QUEUE_HELD_DAYS:-$(settings_get queue.AQ_HELD_DAYS)}"; }
 
-# (AQ_ITEM_PLAN, set by add --plan alone: the entry point unsets it): the plan is work already given, and its
-# phases chain by item after:, which a board row cannot carry once the row goes through intake. The kind is what
+# (AQ_ITEM_PLAN, set by add --plan alone: the entry point unsets it): the plan is work already given; its first
+# phase goes in as an item and each later one is a row gated #after/ the one before (ar-10518). The kind is what
 # `agent-panel caller` derives from the cgroup and the claude ancestor (lib/caller.sh), never a variable the
 # caller sets: before ar-6691 any shell passed with AGENT_QUEUE_PULL=dispatch. Any other add, a dispatch-run
 # agent's or a filer's, is filed on the board instead and exits AQ_EX_HELD (admit.rs board_hold).
