@@ -40,10 +40,6 @@ const OWNED: i32 = 3; // mechanism: the exit code agent-queue's callers branch o
 const OWNER_USAGE: &str = "usage: agent-queue owner-check [--self <slug>] [--cause <id>] [--pr <owner>/<repo>#<N>] [--row <board>:<id>]...";
 const OVERLAPS_USAGE: &str = "usage: agent-queue overlaps [--self <slug>]... <row id>...";
 
-fn env(k: &str) -> Option<String> {
-    std::env::var(k).ok().filter(|v| !v.is_empty())
-}
-
 /// The queued items no hold keeps, as the plain listing reads them.
 fn runnable(s: &Setting) -> Result<Vec<Value>, i32> {
     let env = lists::env()?;
@@ -72,10 +68,10 @@ pub fn mix(args: &[String]) -> i32 {
     };
     let (rc, text) = s.glue(&["class-cfg", "--mix"]);
     let Some(cfg) = (rc == 0).then(|| json::parse(&text)).flatten() else {
-        let file = env("AGENT_QUEUE_CLASSES").unwrap_or_else(|| {
+        let file = add::env("AGENT_QUEUE_CLASSES").unwrap_or_else(|| {
             format!(
                 "{}/.config/fleet-dispatch/classes.json",
-                env("HOME").unwrap_or_default()
+                add::env("HOME").unwrap_or_default()
             )
         });
         return die(format!("{file} has no class list, a window_days or starve_days that is not whole days inside the window, a lag_places that is not a number of 0 or more, or a class min_live that is not a whole number of 0 or more"));
@@ -274,7 +270,7 @@ pub fn overlaps(args: &[String]) -> i32 {
     if ids.is_empty() {
         return die(OVERLAPS_USAGE);
     }
-    me.extend(env("AQ_OVERLAP_SELF"));
+    me.extend(add::env("AQ_OVERLAP_SELF"));
     let me: Vec<&str> = me
         .iter()
         .flat_map(|m| m.split(' '))
@@ -288,7 +284,7 @@ pub fn overlaps(args: &[String]) -> i32 {
         Ok(v) => v,
         Err(rc) => return rc,
     };
-    let plan = env("AQ_OVERLAP_PLAN").unwrap_or_default();
+    let plan = add::env("AQ_OVERLAP_PLAN").unwrap_or_default();
     print(&owners::overlaps(&items, &me, &plan, &ids));
     0
 }

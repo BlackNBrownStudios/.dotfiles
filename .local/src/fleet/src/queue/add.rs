@@ -132,7 +132,7 @@ impl Setting {
     }
 }
 
-fn env(k: &str) -> Option<String> {
+pub(super) fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
 

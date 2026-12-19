@@ -24,36 +24,58 @@ use std::process::{Command, Stdio};
 /// The tags whose gate is an event, not a predecessor: such an item's ready time is not its handoff.
 const EVENT_GATES: [&str; 5] = ["ask:", "pr:", "nightly:", "rbw:", "hold:"];
 
-/// `agent-queue stats`.
-pub fn stats(args: &[String]) -> i32 {
-    let (mut json_out, mut flow, mut since, mut fix) = (false, false, None, 0i64);
+/// The options of `agent-queue stats`: --json, --flow, the day --since names, the --fix-since epoch.
+struct Opts {
+    json: bool,
+    flow: bool,
+    since: Option<String>,
+    fix: i64,
+}
+
+/// The options in `args`, else the exit code of the message that refused them.
+fn opts(args: &[String]) -> Result<Opts, i32> {
+    let mut o = Opts {
+        json: false,
+        flow: false,
+        since: None,
+        fix: 0,
+    };
     let mut i = 0;
     while i < args.len() {
         let next = args.get(i + 1).map(String::as_str);
         match args[i].as_str() {
-            "--json" => json_out = true,
-            "--flow" => flow = true,
+            "--json" => o.json = true,
+            "--flow" => o.flow = true,
             "--since" => {
-                let Some(v) = next else {
-                    return die("--since: parameter null or not set");
-                };
-                match lists::since_day(v) {
-                    Ok(d) => since = Some(d),
-                    Err(rc) => return rc,
-                }
+                let v = next.ok_or_else(|| die("--since: parameter null or not set"))?;
+                o.since = Some(lists::since_day(v)?);
                 i += 1;
             }
             "--fix-since" => {
                 match next.filter(|v| crate::ere::digits(v)).map(str::parse) {
-                    Some(Ok(n)) => fix = n,
-                    _ => return die("--fix-since takes an epoch"),
+                    Some(Ok(n)) => o.fix = n,
+                    _ => return Err(die("--fix-since takes an epoch")),
                 }
                 i += 1;
             }
-            a => return die(format!("unknown option: {a}")),
+            a => return Err(die(format!("unknown option: {a}"))),
         }
         i += 1;
     }
+    Ok(o)
+}
+
+/// `agent-queue stats`.
+pub fn stats(args: &[String]) -> i32 {
+    let Opts {
+        json: json_out,
+        flow,
+        since,
+        fix,
+    } = match opts(args) {
+        Ok(o) => o,
+        Err(rc) => return rc,
+    };
     let since = match since.map_or_else(|| lists::since_day("7"), Ok) {
         Ok(d) => d,
         Err(rc) => return rc,
@@ -137,10 +159,6 @@ fn p90(mut v: Vec<i64>) -> Value {
     Value::Num(v[at] as f64)
 }
 
-fn num(n: usize) -> Value {
-    Value::Num(n as f64)
-}
-
 /// `(.k // "")`: the value unless null or false, else "".
 fn or_empty<'a>(it: &'a Value, k: &str) -> &'a Value {
     static EMPTY: Value = Value::Str(String::new());
@@ -209,7 +227,7 @@ fn count_by(
     items: &[&Value],
     f: impl Fn(&Value) -> Result<Value, String>,
 ) -> Result<Value, String> {
-    grouped(items, f, |g| Ok(num(g.len())))
+    grouped(items, f, |g| Ok(json::count(g.len())))
 }
 
 /// `waits`: minutes from ready to started of each item that has both.
@@ -246,13 +264,13 @@ fn status_is(it: &Value, s: &str) -> bool {
 
 /// `outcomes`: a group of done items, counted.
 fn outcomes(g: &[&Value]) -> Result<Value, String> {
-    let n = |s: &str| num(g.iter().filter(|it| status_is(it, s)).count());
+    let n = |s: &str| json::count(g.iter().filter(|it| status_is(it, s)).count());
     Ok(Value::obj(vec![
-        ("done", num(g.len())),
+        ("done", json::count(g.len())),
         ("ok", n("ok")),
         ("failed", n("failed")),
         ("cancelled", n("cancelled")),
-        ("prs", num(g.iter().filter(|it| has_pr(it)).count())),
+        ("prs", json::count(g.iter().filter(|it| has_pr(it)).count())),
         ("wait_minutes_median", median(waited(g)?)),
         ("to_pr_minutes_median", to_pr(g)?),
     ]))
@@ -319,7 +337,7 @@ fn by_priority(h: &[&Handoff]) -> Value {
         out.put(
             &key_text(&grp[0].p),
             Value::obj(vec![
-                ("n", num(m.len())),
+                ("n", json::count(m.len())),
                 ("p50", median(m.clone())),
                 ("p90", p90(m)),
             ]),
@@ -366,16 +384,16 @@ fn recent(all: &[&Value], done: &[&Value], now: f64) -> Result<Value, String> {
     for h in [1, 6, 24] {
         let t = now - f64::from(h) * 3600.0;
         let fin = since_t(done, "finished", t)?;
-        out.put(&format!("done_{h}h"), num(fin.len()));
+        out.put(&format!("done_{h}h"), json::count(fin.len()));
         let failed = fin.iter().filter(|it| status_is(it, "failed")).count();
-        out.put(&format!("failed_{h}h"), num(failed));
+        out.put(&format!("failed_{h}h"), json::count(failed));
         out.put(
             &format!("started_{h}h"),
-            num(since_t(all, "started", t)?.len()),
+            json::count(since_t(all, "started", t)?.len()),
         );
         out.put(
             &format!("added_{h}h"),
-            num(since_t(all, "queued", t)?.len()),
+            json::count(since_t(all, "queued", t)?.len()),
         );
     }
     let today = clock::local_day(now.floor() as i64);
@@ -398,8 +416,8 @@ fn recent(all: &[&Value], done: &[&Value], now: f64) -> Result<Value, String> {
         .map(|it| it.at("slug"))
         .filter(|s| !shipped.contains(s))
         .collect();
-    out.put("shipped_today", num(json::distinct(shipped)));
-    out.put("checks_today", num(json::distinct(checks)));
+    out.put("shipped_today", json::count(json::distinct(shipped)));
+    out.put("checks_today", json::count(json::distinct(checks)));
     Ok(out)
 }
 
@@ -430,6 +448,67 @@ fn runnable(queued: &[&Value], now: f64) -> Result<Vec<Value>, String> {
 }
 
 /// stats' JSON over the listing (`items`) at `now`: see the module doc.
+/// `chain`: the handoffs by priority over the window, and over the last 24h or since epoch `fix`,
+/// whichever is later (`h24`).
+fn chain(all: &[&Value], fix: i64, now: f64) -> Result<Value, String> {
+    let h = handoffs(all)?;
+    let from = (now - 86400.0).max(fix as f64);
+    let mut h24 = Vec::new();
+    for x in &h {
+        if ep(&x.at)? as f64 >= from {
+            h24.push(x);
+        }
+    }
+    Ok(Value::obj(vec![
+        ("by_priority", by_priority(&h.iter().collect::<Vec<_>>())),
+        ("h24", by_priority(&h24)),
+    ]))
+}
+
+/// `sitting`: the queued items, those that can start now (`run`, oldest first) and the held ones by kind.
+fn sitting(queued: &[&Value], run: &[Value]) -> Result<Value, String> {
+    let held: Vec<&Value> = queued
+        .iter()
+        .copied()
+        .filter(|it| it.at("hold").truthy() || set(it, "outside_hold"))
+        .collect();
+    let kind = |it: &Value| {
+        hold_kind(if it.at("hold").truthy() {
+            it.at("hold")
+        } else {
+            it.at("outside_hold")
+        })
+    };
+    Ok(Value::obj(vec![
+        ("queued", json::count(queued.len())),
+        ("runnable", json::count(run.len())),
+        ("held", json::count(held.len())),
+        ("held_by", count_by(&held, kind)?),
+        (
+            "runnable_age_minutes_median",
+            median(run.iter().map(|r| r.at("minutes").f() as i64).collect()),
+        ),
+        (
+            "oldest_runnable",
+            Value::Arr(run.iter().take(3).cloned().collect()),
+        ),
+    ]))
+}
+
+/// Every tag of the done items, one value per use.
+fn done_tags(done: &[&Value]) -> Result<Vec<Value>, String> {
+    let mut tags = Vec::new();
+    for it in done {
+        tags.extend(
+            tags_of(it)?
+                .split(' ')
+                .filter(|t| !t.is_empty())
+                .map(|t| Value::Str(t.into())),
+        );
+    }
+    Ok(tags)
+}
+
 fn tally(items: &[Value], since: &str, fix: i64, flow: Value, now: f64) -> Result<Value, String> {
     let all: Vec<&Value> = items.iter().collect();
     let state = |s: &str| -> Vec<&Value> {
@@ -447,19 +526,6 @@ fn tally(items: &[Value], since: &str, fix: i64, flow: Value, now: f64) -> Resul
         .collect();
     let unknown = Value::Str("unknown".into());
     let w = waits(&all)?;
-    let h = handoffs(&all)?;
-    let from = (now - 86400.0).max(fix as f64);
-    let mut h24 = Vec::new();
-    for x in &h {
-        if ep(&x.at)? as f64 >= from {
-            h24.push(x);
-        }
-    }
-    let held: Vec<&Value> = queued
-        .iter()
-        .copied()
-        .filter(|it| it.at("hold").truthy() || set(it, "outside_hold"))
-        .collect();
     let mut run_m = Vec::new();
     for it in &done {
         run_m.extend(mins(it.at("started"), it.at("finished"))?);
@@ -477,15 +543,7 @@ fn tally(items: &[Value], since: &str, fix: i64, flow: Value, now: f64) -> Resul
         .copied()
         .filter(|it| set(it, "end_reason"))
         .collect();
-    let mut tags = Vec::new();
-    for it in &done {
-        tags.extend(
-            tags_of(it)?
-                .split(' ')
-                .filter(|t| !t.is_empty())
-                .map(|t| Value::Str(t.into())),
-        );
-    }
+    let tags = done_tags(&done)?;
     let tag_refs: Vec<&Value> = tags.iter().collect();
     Ok(Value::obj(vec![
         ("since", Value::Str(since.into())),
@@ -501,41 +559,10 @@ fn tally(items: &[Value], since: &str, fix: i64, flow: Value, now: f64) -> Resul
         ("wait_minutes_p90", p90(waited(&all)?)),
         (
             "started_at_once",
-            num(w.iter().filter(|m| **m == 0).count()),
+            json::count(w.iter().filter(|m| **m == 0).count()),
         ),
-        (
-            "chain",
-            Value::obj(vec![
-                ("by_priority", by_priority(&h.iter().collect::<Vec<_>>())),
-                ("h24", by_priority(&h24)),
-            ]),
-        ),
-        (
-            "sitting",
-            Value::obj(vec![
-                ("queued", num(queued.len())),
-                ("runnable", num(run.len())),
-                ("held", num(held.len())),
-                (
-                    "held_by",
-                    count_by(&held, |it| {
-                        hold_kind(if it.at("hold").truthy() {
-                            it.at("hold")
-                        } else {
-                            it.at("outside_hold")
-                        })
-                    })?,
-                ),
-                (
-                    "runnable_age_minutes_median",
-                    median(run.iter().map(|r| r.at("minutes").f() as i64).collect()),
-                ),
-                (
-                    "oldest_runnable",
-                    Value::Arr(run.iter().take(3).cloned().collect()),
-                ),
-            ]),
-        ),
+        ("chain", chain(&all, fix, now)?),
+        ("sitting", sitting(&queued, &run)?),
         (
             "added_per_day",
             count_by(&added, |it| day10(it.at("queued")))?,
@@ -587,15 +614,6 @@ fn or_none(s: String) -> String {
         "none".into()
     } else {
         s
-    }
-}
-
-/// `x // "-"` as text.
-fn or_dash(v: &Value) -> String {
-    if v.truthy() {
-        v.text()
-    } else {
-        "-".into()
     }
 }
 
@@ -668,8 +686,8 @@ fn lines(v: &Value) -> Result<Vec<String>, String> {
         format!("done:    {}", or_none(pairs(v.at("done")))),
         format!(
             "wait:    median {} min, p90 {} min from ready to started, {} started at once and not counted",
-            or_dash(v.at("wait_minutes_median")),
-            or_dash(v.at("wait_minutes_p90")),
+            json::or_dash(v.at("wait_minutes_median")),
+            json::or_dash(v.at("wait_minutes_p90")),
             v.at("started_at_once").text()
         ),
         format!(
@@ -679,10 +697,10 @@ fn lines(v: &Value) -> Result<Vec<String>, String> {
         ),
         sit,
         format!("added:   {}", pairs(v.at("added_per_day"))),
-        format!("run:     median {} min from started to finished", or_dash(v.at("run_minutes_median"))),
+        format!("run:     median {} min from started to finished", json::or_dash(v.at("run_minutes_median"))),
         format!(
             "to PR:   median {} min from queued to finished with a PR",
-            or_dash(v.at("to_pr_minutes_median"))
+            json::or_dash(v.at("to_pr_minutes_median"))
         ),
         format!("per day: {}", pairs(v.at("per_day"))),
         format!("project: {}", groups(v.at("by_project"))),

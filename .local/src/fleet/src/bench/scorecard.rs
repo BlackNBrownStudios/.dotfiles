@@ -57,15 +57,6 @@ fn hm(v: &Value) -> String {
     }
 }
 
-/// `a // "-"`: a value unless it is null or false.
-fn or_dash(v: &Value) -> String {
-    if v.truthy() {
-        v.text()
-    } else {
-        "-".into()
-    }
-}
-
 fn lines(v: impl IntoIterator<Item = String>) -> String {
     v.into_iter().map(|l| l + "\n").collect()
 }
@@ -225,7 +216,7 @@ fn depth_row(r: &Value) -> String {
         a.at("test_runs").text(),
         a.at("ci_polls").text(),
         calls.text(),
-        or_dash(a.at("api_messages")),
+        json::or_dash(a.at("api_messages")),
         num1(tokens / 1_000_000.0)
     )
 }
@@ -365,7 +356,7 @@ fn epics(ej: &Value, t: i64, win: f64) -> String {
                 e.at("title").text(),
                 hm(sc.at("landed_epoch")),
                 hm(sc.at("pred_p50")),
-                or_dash(sc.at("ratio")),
+                json::or_dash(sc.at("ratio")),
                 sc.at("verdict").text()
             )
         },
@@ -400,7 +391,7 @@ fn epic_project(p: &Value) -> String {
     if gt(acc.at("scored"), 0.0) {
         out += &format!(
             ", median ratio {}, {} on time, {} within the slow end",
-            or_dash(acc.at("median_ratio")),
+            json::or_dash(acc.at("median_ratio")),
             acc.at("on_time").text(),
             acc.at("within_slow").text()
         );
