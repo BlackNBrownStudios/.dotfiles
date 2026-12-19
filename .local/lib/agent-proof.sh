@@ -55,7 +55,12 @@ _AGENT_PROOF_WHY=()
 
 # _proof_core VERB ARGS... - one `agent-core proof` call. The variables it reads are passed by
 # name, so a runner's unexported setting (PROOF_BAD_STREAK=3 in its own shell) still reaches it.
+# A checkout with no release build has a dangling .local/bin/agent-core: say so and return 127.
 _proof_core() {
+  command -v agent-core >/dev/null || {
+    echo "agent-proof: agent-core is not on PATH; build it: cargo build --release --features front --manifest-path ~/.dotfiles/.local/src/fleet/Cargo.toml" >&2
+    return 127
+  }
   AGENTCTL_STATE_DIR="${AGENTCTL_STATE_DIR-}" AGENTCTL_STATE="${AGENTCTL_STATE-}" \
     AGENTCTL_NAME="${AGENTCTL_NAME-}" PROOF_BAD_STREAK="${PROOF_BAD_STREAK-}" \
     PROOF_HELD_KEEP="${PROOF_HELD_KEEP-}" AGENT_ASK_ROOT="${AGENT_ASK_ROOT-}" \
@@ -80,9 +85,9 @@ proof_reasons() { _proof_core reasons "${_AGENT_PROOF_WHY[@]}"; }
 # agent-core prints T0, a newline, then one FILE=mtime:size line each.
 proof_watch() {
   local out
+  _AGENT_PROOF_T0="" _AGENT_PROOF_PRE=""
   out="$(_proof_core watch "$@")" || return
   _AGENT_PROOF_T0="${out%%$'\n'*}"
-  _AGENT_PROOF_PRE=""
   [[ "$out" == *$'\n'* ]] && _AGENT_PROOF_PRE="${out#*$'\n'}"
   return 0
 }
@@ -103,33 +108,34 @@ proof_state_dir() {
 # proof_report NAME VERDICT [DETAIL] - publish the verdict where readers look: last-outcome,
 # bad_streak, the standing hold and activity.log (proof::report says what each is for). A FAILED,
 # STALLED or BLOCKED line ends `why: <reasons>` from proof_why, or `why: unrecorded`. The reasons
-# are cleared for the next pass.
+# are cleared for the next pass. This and the other writers below return 0 as their bash bodies
+# did, so a caller under set -e is not stopped mid-settle; a failure is on stderr.
 proof_report() {
-  _proof_core report "$1" "$2" "${3:-}" "${_AGENT_PROOF_WHY[@]}"
+  _proof_core report "$1" "$2" "${3:-}" "${_AGENT_PROOF_WHY[@]}" || true
   _AGENT_PROOF_WHY=()
 }
 
 # proof_outcome NAME VERDICT WORDS - for a runner whose one line of words is its reason when the
 # pass failed, stalled or was blocked, and its summary otherwise.
 proof_outcome() {
-  _proof_core outcome "$1" "$2" "${3:-}" "${_AGENT_PROOF_WHY[@]}"
+  _proof_core outcome "$1" "$2" "${3:-}" "${_AGENT_PROOF_WHY[@]}" || true
   _AGENT_PROOF_WHY=()
 }
 
 # proof_streak_carry NAME - count a bad last-outcome written before bad_streak existed as one bad
 # pass. Callers: every writer of a pass's PENDING seed (agentctl's start, agentctl-steps).
-proof_streak_carry() { _proof_core streak-carry "$1"; }
+proof_streak_carry() { _proof_core streak-carry "$1" || true; }
 
 # proof_hold_end NAME - NAME's standing hold is over: NAME started work (a fleet-dispatch kick).
-proof_hold_end() { _proof_core hold-end "$1"; }
+proof_hold_end() { _proof_core hold-end "$1" || true; }
 
 # proof_unhold NAME WHY - the gate that held NAME let a pass through, so a hold whose reasons
 # include WHY is over. A called runner needs this: a call that succeeds writes no outcome line.
-proof_unhold() { _proof_core unhold "$1" "$2"; }
+proof_unhold() { _proof_core unhold "$1" "$2" || true; }
 
 # proof_start_args NAME - the arguments the start of runner NAME carried (`agentctl start NAME --
 # args`), one a line. Use: mapfile -t args < <(proof_start_args "$NAME").
-proof_start_args() { _proof_core start-args "$1"; }
+proof_start_args() { _proof_core start-args "$1" || true; }
 
 # proof_runner_outcome VERDICT WORDS - proof_outcome for the runner this pass runs as
 # ($AGENTCTL_NAME, exported into every unit); outside agentctl it does nothing. For a tool that
