@@ -102,9 +102,7 @@ cmd_set() {
     [ "${kv%%=*}" = priority ] && [ "$(state_of "$f")" != done ] || continue
     row_prio_write "$f" "${kv#*=}"
   done
-  # The row it left is un-started unless another active item works it, and the row it works now is marked (setrows.rs repoint_row).
-  [ -z "$left_row" ] || [ "$left_row" = "$(item_row "$f")" ] ||
-    aq_story repoint-row --slug "$slug" --file "$f" --row "$left_row" --profile "$left_prof" --owner "$left_owner" ${AQ_HELD:+--held} || store_rc $?
+  [ -z "$left_row" ] || [ "$left_row" = "$(item_row "$f")" ] || aq_story repoint-row --slug "$slug" --file "$f" --row "$left_row" --profile "$left_prof" --owner "$left_owner" ${AQ_HELD:+--held} || store_rc $?
   case " $* " in *" takes="*) [ "$(state_of "$f")" = done ] || repoint_takes "$slug" "$f" "$old_takes" ;; esac
 }
 

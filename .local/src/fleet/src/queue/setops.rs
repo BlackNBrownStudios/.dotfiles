@@ -356,13 +356,9 @@ fn op_chain_of(c: &Call) -> Result<i32, String> {
 
 /// The op `c` names, none when it is not one of these.
 pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    if let Err(e) = c.owned(&OPS)? {
-        return Some(Err(e));
-    }
-    Some(match c.op.as_str() {
+    c.route(&OPS, |c| match c.op.as_str() {
         "set-check" => op_set_check(c),
-        "chain-of" => op_chain_of(c),
-        _ => unreachable!("OPS lists every op"),
+        _ => op_chain_of(c),
     })
 }
 

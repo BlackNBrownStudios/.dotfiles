@@ -92,6 +92,39 @@ pub fn takes_feed(feed: &Value, board: &str, id: &str) -> Option<(String, String
     Some((or("profile", ""), or("owner", "agent")))
 }
 
+/// Row `p:k` in a `board --json` feed: whether it carries #shaping, and its details
+/// without the shaping paragraph when it has one (None when there is none to drop).
+fn shaping_marks(feed: &Value, p: &str, k: &str) -> (bool, Option<String>) {
+    let found = feed
+        .at("rows")
+        .items()
+        .iter()
+        .find(|r| r.at("project").as_str() == Some(p) && r.at("id").as_str() == Some(k))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let had_tag = found
+        .at("tags")
+        .items()
+        .iter()
+        .any(|t| t.as_str() == Some("shaping"));
+    let details: Vec<String> = found
+        .at("details")
+        .items()
+        .iter()
+        .map(Value::text)
+        .collect();
+    let had_para = details.iter().any(|d| d.starts_with(SHAPE_LEAD));
+    let kept = had_para.then(|| {
+        let rest: Vec<&str> = details
+            .iter()
+            .filter(|d| !d.starts_with(SHAPE_LEAD))
+            .map(String::as_str)
+            .collect();
+        rest.join("\n")
+    });
+    (had_tag, kept)
+}
+
 /// clear_shaping_row: a row shaped in place goes back without what shaping left on it, the `shaping` tag
 /// and the "Shape agent row" paragraph brief_to_row copied onto it (fleet-dispatch shape_brief). Left on,
 /// the row's next worker reads "Change no code" as its task and dispatch shapes it again (bk-343, ar-8899).
@@ -116,34 +149,11 @@ pub fn clear_shaping_row(
             "agent-queue: row {k} on {p} was not parsed, so its shaping paragraph stays on it"
         )]);
     };
-    let found = feed
-        .at("rows")
-        .items()
-        .iter()
-        .find(|r| r.at("project").as_str() == Some(p) && r.at("id").as_str() == Some(k))
-        .cloned()
-        .unwrap_or(Value::Null);
-    let had_tag = found
-        .at("tags")
-        .items()
-        .iter()
-        .any(|t| t.as_str() == Some("shaping"));
-    let details: Vec<String> = found
-        .at("details")
-        .items()
-        .iter()
-        .map(Value::text)
-        .collect();
-    let had_para = details.iter().any(|d| d.starts_with(SHAPE_LEAD));
+    let (had_tag, kept) = shaping_marks(&feed, p, k);
     let head = hint_head(prof, p, agent);
     let mut err = Vec::new();
-    if had_para {
-        let kept: Vec<&str> = details
-            .iter()
-            .filter(|d| !d.starts_with(SHAPE_LEAD))
-            .map(String::as_str)
-            .collect();
-        let brief = format!("--brief={}", kept.join("\n"));
+    if let Some(kept) = kept {
+        let brief = format!("--brief={kept}");
         let args = ptask(p, agent, &["edit", k, "--allow-unbriefed", &brief]);
         if story::call(n, prof, &args).0 != 0 {
             err.push(format!("agent-queue: row {k} on {p} kept its \"Shape agent row\" paragraph: {head} edit {k} --allow-unbriefed --brief <its details without it>"));
@@ -313,70 +323,64 @@ fn items(c: &Call) -> Result<Option<Vec<Item>>, String> {
 }
 
 pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
-    Ok(match c.op.as_str() {
-        "unstart-row" => {
-            let row = c.need("--row")?;
-            let shaped = !row.is_empty() && v(c, "--shaped") == row;
-            let u = unstart_row(
-                n,
-                row,
-                v(c, "--profile"),
-                v(c, "--owner"),
-                v(c, "--why"),
-                shaped,
-            );
-            u.warn.iter().for_each(|l| eprintln!("{l}"));
-            if u.ok {
-                0
-            } else {
-                println!("{}", u.hint);
-                EX_NO
-            }
-        }
-        "unstart-takes" => {
-            let rows: Vec<String> = v(c, "--rows")
-                .split_whitespace()
-                .map(String::from)
-                .collect();
-            let live = items(c)?;
-            // A queue that cannot be read stops the command, as live_owner's store_rc stopped it.
-            let Some(live) = live else {
-                return Err("could not read the queue for the rows' owners".into());
-            };
-            let owner_of = |t: &str| story::row_owner(&live, t, "").is_ok_and(|o| o.is_some());
-            match unstart_takes(n, &owner_of, &rows) {
-                Ok(()) => 0,
-                Err(e) => {
-                    e.iter().for_each(|l| eprintln!("{l}"));
-                    EX_NO
-                }
-            }
-        }
-        "takes-feed" => {
-            let feed = json::parse(&super::setops::stdin()).unwrap_or(Value::Null);
-            if let Some((prof, owner)) = takes_feed(&feed, c.need("--board")?, c.need("--id")?) {
-                println!("{prof}\x1f{owner}");
-            }
-            0
-        }
-        "repoint-row" => {
-            let dir = Path::new(c.need("--dir")?);
-            let live = items(c)?;
-            let said = repoint_row(
-                n,
-                live.as_deref(),
-                dir,
-                (c.need("--slug")?, c.need("--file")?),
-                c.need("--row")?,
-                v(c, "--profile"),
-                v(c, "--owner"),
-            );
-            said.out.iter().for_each(|l| println!("{l}"));
-            said.err.iter().for_each(|l| eprintln!("{l}"));
-            0
-        }
+    match c.op.as_str() {
+        "unstart-row" => op_unstart_row(c, n),
+        "unstart-takes" => op_unstart_takes(c, n),
+        "takes-feed" => op_takes_feed(c),
+        "repoint-row" => op_repoint_row(c, n),
         _ => unreachable!("an op outside OPS"),
-    })
+    }
+}
+
+fn op_unstart_row(c: &Call, n: &dyn Notes) -> Result<i32, String> {
+    let row = c.need("--row")?;
+    let shaped = !row.is_empty() && v(c, "--shaped") == row;
+    let (prof, owner, why) = (v(c, "--profile"), v(c, "--owner"), v(c, "--why"));
+    let u = unstart_row(n, row, prof, owner, why, shaped);
+    u.warn.iter().for_each(|l| eprintln!("{l}"));
+    if u.ok {
+        return Ok(0);
+    }
+    println!("{}", u.hint);
+    Ok(EX_NO)
+}
+
+fn op_unstart_takes(c: &Call, n: &dyn Notes) -> Result<i32, String> {
+    let rows: Vec<String> = v(c, "--rows")
+        .split_whitespace()
+        .map(String::from)
+        .collect();
+    // A queue that cannot be read stops the command, as live_owner's store_rc stopped it.
+    let Some(live) = items(c)? else {
+        return Err("could not read the queue for the rows' owners".into());
+    };
+    let owner_of = |t: &str| story::row_owner(&live, t, "").is_ok_and(|o| o.is_some());
+    match unstart_takes(n, &owner_of, &rows) {
+        Ok(()) => Ok(0),
+        Err(e) => {
+            e.iter().for_each(|l| eprintln!("{l}"));
+            Ok(EX_NO)
+        }
+    }
+}
+
+fn op_takes_feed(c: &Call) -> Result<i32, String> {
+    let feed = json::parse(&super::setops::stdin()).unwrap_or(Value::Null);
+    if let Some((prof, owner)) = takes_feed(&feed, c.need("--board")?, c.need("--id")?) {
+        println!("{prof}\x1f{owner}");
+    }
+    Ok(0)
+}
+
+fn op_repoint_row(c: &Call, n: &dyn Notes) -> Result<i32, String> {
+    let dir = Path::new(c.need("--dir")?);
+    let live = items(c)?;
+    let item = (c.need("--slug")?, c.need("--file")?);
+    let (row, prof, owner) = (c.need("--row")?, v(c, "--profile"), v(c, "--owner"));
+    let said = repoint_row(n, live.as_deref(), dir, item, row, prof, owner);
+    said.out.iter().for_each(|l| println!("{l}"));
+    said.err.iter().for_each(|l| eprintln!("{l}"));
+    Ok(0)
 }
 
 #[cfg(test)]
