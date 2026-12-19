@@ -45,8 +45,8 @@ bridge	prom.sh	2	P157
 bridge	run.sh	1	P157
 bridge	settings.sh	10	P157
 bridge	suite.sh	1	P157
-bridge	tmux-pane.sh	2	P157
-bridge	tmux-servers.sh	2	P157
+bridge	tmux-pane.sh	1	P157
+bridge	tmux-servers.sh	1	P157
 bridge	typed-prefixes.sh	1	P157
 bridge	wake-pace.sh	2	P157
 bridge	wind-down.sh	2	keep: a program the shepherd runs on the pane machine, not a sourced lib
@@ -59,8 +59,8 @@ storeop	.local/src/agent-land/lib/item.sh	1	P17
 storeop	.local/src/agent-queue/agent-queue	2	P94
 storeop	.local/src/agent-queue/lib/core.sh	20	P94
 storeop	.local/src/agent-queue/lib/holds.sh	6	P94
-storeop	.local/src/agent-queue/lib/list.sh	3	P94
-storeop	.local/src/agent-queue/lib/move.sh	1	P94
+storeop	.local/src/agent-queue/lib/list.sh	2	P94
+storeop	.local/src/agent-queue/lib/move.sh	2	P94
 storeop	.local/src/agent-queue/lib/plan.sh	10	P94
 storeop	.local/src/agent-queue/lib/set.sh	7	P94
 storeop	.local/src/agent-queue/lib/settle.sh	7	P94
