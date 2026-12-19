@@ -430,20 +430,6 @@ fn op_admission_exempt(c: &Call) -> Result<i32, String> {
     Ok(i32::from(!Table::load_or_none().on(id)))
 }
 
-/// `admission-rows`: the table, a tab line a row; exit 1 with why when it cannot be read.
-fn op_admission_rows(_: &Call) -> Result<i32, String> {
-    match Table::load() {
-        Ok(t) => {
-            lines(&t.listing());
-            Ok(0)
-        }
-        Err(e) => {
-            eprintln!("agent-queue: {e}");
-            Ok(EX_NO)
-        }
-    }
-}
-
 /// `owners --kind <k> --value <v> [--self <slug>] [--own-plan <file>]`: live_owner, one
 /// `<slug>\t<state>\t<session>` per active item that owns the value; none is exit 0 with no line.
 /// It reads under the shared lock unless `--held`.
@@ -466,32 +452,6 @@ fn op_owners(c: &Call) -> Result<i32, String> {
             .map(|it| format!("{}\t{}\t{}", it.slug, it.state, it.session))
             .collect::<Vec<_>>(),
     );
-    Ok(0)
-}
-
-/// `overlaps [--self "<slug> ..."] [--own-plan <file>] <row id>...`: cmd_overlaps' listing.
-fn op_overlaps(c: &Call) -> Result<i32, String> {
-    if c.words.is_empty() {
-        return Err("overlaps needs a row id".into());
-    }
-    let dir = Path::new(c.need("--dir")?);
-    let items = match read_shared(c, dir, || owners::active_items(dir))? {
-        Ok(items) => items,
-        Err(busy) => return Ok(busy),
-    };
-    let me: Vec<&str> = c
-        .flag("--self")
-        .unwrap_or("")
-        .split(' ')
-        .filter(|s| !s.is_empty())
-        .collect();
-    let ids: Vec<&str> = c.words.iter().map(String::as_str).collect();
-    lines(&owners::overlaps(
-        &items,
-        &me,
-        c.flag("--own-plan").unwrap_or(""),
-        &ids,
-    ));
     Ok(0)
 }
 
@@ -608,7 +568,6 @@ fn own_flags(op: &str) -> &'static [&'static str] {
         "gate-board-tag" => &["--day"],
         "pull-ok" => &["--signals"],
         "owners" => &["--kind", "--value", "--self", "--own-plan", "--held"],
-        "overlaps" => &["--self", "--own-plan", "--held"],
         "hold-for" | "pr-state" | "pr-state-now" | "hold-pending" => &HOLD_WORLD,
         "row-last-done" => &["--row"],
         _ => &[],
@@ -649,7 +608,6 @@ fn queue_op(c: &Call) -> Result<i32, String> {
         "move" => op_move(c),
         "lock-miss" => op_lock_miss(c),
         "owners" => op_owners(c),
-        "overlaps" => op_overlaps(c),
         "row-last-done" => Ok(paths(owners::row_last_done(&dir()?, c.need("--row")?))),
         "accounts" if c.words.is_empty() => {
             print!(
@@ -685,7 +643,6 @@ fn gate_op(c: &Call) -> Option<Result<i32, String>> {
         "gate-board-tag" => op_gate_board_tag(c),
         "pull-ok" => op_pull_ok(c),
         "admission-exempt" => op_admission_exempt(c),
-        "admission-rows" => op_admission_rows(c),
         _ => return None,
     })
 }
@@ -784,8 +741,6 @@ mod tests {
             EX_USAGE,
             "an unknown kind is fatal, never a quiet no"
         );
-        assert_eq!(exit(d, &["overlaps", "--held", "ar-1"]), 0);
-        assert_eq!(exit(d, &["overlaps", "--held"]), EX_USAGE);
         assert_eq!(exit(d, &["row-last-done", "--row", "ar:ar-1"]), EX_NO);
     }
 
