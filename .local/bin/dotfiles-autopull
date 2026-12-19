@@ -803,8 +803,8 @@ gave_way() { [ "$(cat "$GAVE_WAY" 2>/dev/null)" = "$$" ]; }
 HELD="$CACHE_DIR/held"
 HOLD_PASSES=5 # measured: ctl-hel1 cut at most 4 pre-merge builds in a row (71 runs of cuts, 2026-12-16..19)
 
-# hold -> succeeds, recording it, when fewer than HOLD_PASSES passes in a row held the checkout.
-hold() {
+# hold_checkout -> succeeds, recording it, when fewer than HOLD_PASSES passes in a row held the checkout.
+hold_checkout() {
   local n='' p=''
   read -r n p 2>/dev/null <"$HELD"
   [[ "$n" =~ ^[0-9]+$ ]] || n=0
@@ -812,8 +812,8 @@ hold() {
   write_stamp "$HELD" "$((n + 1)) $$"
 }
 
-# held -> succeeds when this pass held the checkout.
-held() {
+# held_checkout -> succeeds when this pass held the checkout.
+held_checkout() {
   local n='' p=''
   read -r n p 2>/dev/null <"$HELD"
   [ "$p" = "$$" ]
@@ -824,7 +824,7 @@ held() {
 # request then runs the pass itself, and once the waiter pulled it runs none (pulled_since). It leaves this
 # pass's lock marker and waiting place behind, so it queues as any other request does (code review, hc-2234).
 backstop() {
-  gave_way || held || return 0
+  gave_way || held_checkout || return 0
   env -u DOTFILES_AUTOPULL_LOCKED -u DOTFILES_AUTOPULL_BG -u DOTFILES_AUTOPULL_ASKED \
     bash "${BASH_SOURCE[0]}" --now "${REPOS[0]}" --bg >/dev/null 2>&1 8>&- ||
     log "~: left the checkout behind, and the backstop request did not start; the next landing or shell pass moves it"
@@ -915,6 +915,23 @@ in_the_way() {
 # work mode, builds the staged crates at the incoming head before the fast-forward and installs them
 # right after (stage), so it never runs its new bash with old binaries: razer's fleet fronts refused for the 6 to 12 minutes
 # each landing's builds took after the merge (ar-9873).
+# stays <name> <branch> <head> <up> -> after pull's pre-merge build, succeeds, saying why, when the checkout
+# stays on its old head: a newer pass is waiting (gave_way), or the budget cut the build (CUT) and the
+# hold has room (hold_checkout). Past it, it says the checkout moves without the build.
+stays() {
+  if gave_way; then
+    announce "$1: a newer pass is waiting, so $2 stays at ${3:0:8} and that pass moves it past ${4:0:8}"
+    return 0
+  fi
+  [ -n "$CUT" ] || return 1
+  if hold_checkout; then
+    announce "$1: the build of ${4:0:8} ran out of its budget, so $2 stays at ${3:0:8} and the next pass resumes it"
+    return 0
+  fi
+  announce "$1: the build ran out of its budget $HOLD_PASSES passes in a row, so $2 moves without it"
+  return 1
+}
+
 pull() {
   local repo=$1 name branch head up out files creds stage='' BUILT='' CUT=''
   name=${repo/#"$HOME"/\~}
@@ -953,17 +970,7 @@ pull() {
   fi
   # The merge waits for this build by design: until then the checkout stays whole on the old head.
   [ -z "$stage" ] || in_the_way "$repo" "$up" || STAGING=1 build_at "$up" staged
-  if [ -n "$stage" ] && gave_way; then
-    announce "$name: a newer pass is waiting, so $branch stays at ${head:0:8} and that pass moves it past ${up:0:8}"
-    return
-  fi
-  if [ -n "$CUT" ]; then
-    if hold; then
-      announce "$name: the build of ${up:0:8} ran out of its budget, so $branch stays at ${head:0:8} and the next pass resumes it"
-      return
-    fi
-    announce "$name: the build ran out of its budget $HOLD_PASSES passes in a row, so $branch moves without it"
-  fi
+  [ -z "$stage" ] || ! stays "$name" "$branch" "$head" "$up" || return 0
   if out=$(git -C "$repo" merge --ff-only "$up" 2>&1) ||
     { restore_no_work "$repo" "$name" "$out" && out=$(git -C "$repo" merge --ff-only "$up" 2>&1); }; then
     [ -z "$stage" ] || { install_built "$up"; rm -f "$HELD"; }
