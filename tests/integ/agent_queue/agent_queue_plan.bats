@@ -186,7 +186,8 @@ load 'common'
   # same epic, holds nothing of this one.
   [ -z "$(find "$AGENT_QUEUE_DIR" -name '*-kb-p1.md')" ]
   [ "$(field "$(item queued kb-p2)" after)" = lv-7 ]
-  [ "$(field "$(item queued kb-p3)" after)" = kb-p2 ]
+  # P3 is filed as its own row gated on P2's story row (ar-10518), no item.
+  assert_output --partial "held kb-p3 -> level:lv-21 (#after/lv-20)"
 }
 
 @test "add --plan queues afresh a phase whose started row's item closed not ok, warning how to return the row (ar-10444)" {
@@ -201,7 +202,7 @@ load 'common'
   assert_success
   assert_output --partial "its item lv-7 closed not ok: queued the phase afresh (notes ptask level unstart lv-7 returns the row)"
   [ -n "$(item queued kb-p1)" ]
-  [ "$(field "$(item queued kb-p2)" after)" = kb-p1 ]
+  assert_output --partial "held kb-p2 -> level:lv-21 (#after/lv-20)"
 }
 
 @test "add --plan --phase on a phase whose gated row holds it and no item does refuses naming the row, with no shell error" {
