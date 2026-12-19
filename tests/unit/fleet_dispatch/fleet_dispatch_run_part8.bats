@@ -98,7 +98,8 @@ load 'run'
   # The judge call kills the pass itself, as the unit's RuntimeMaxSec does: the outermost ancestor of its command line (its
   # subshells share it). Never `pkill -o -f`: bats --jobs runs this file's tests side by side on CI, and the oldest pass on the
   # runner was another test's (ar-5747).
-  export PASS_CMD="$REPO_ROOT/.local/bin/fleet-dispatch run"
+  # The front (.local/bin/fleet-dispatch) execs the bash entry, so the pass process carries the entry's path.
+  export PASS_CMD="$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch run"
   stub judge-stub 'p=$PPID pass=; while [ "$p" -gt 1 ]; do case "$(tr "\0" " " < /proc/$p/cmdline)" in *"$PASS_CMD"*) pass=$p ;; esac; p=$(sed "s/.*) //" /proc/$p/stat | cut -d" " -f2); done; kill -KILL "$pass"; sleep 5'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_failure 137
