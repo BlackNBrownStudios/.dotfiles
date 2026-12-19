@@ -275,15 +275,20 @@ queue_by_hand() {
 # pr_open_pending: the open, non-draft PRs on <base> other than this one whose run is in flight: a
 # check run not completed, a status posted pending, or no check on the head yet (a push seconds old
 # registers its runs after it). EXPECTED, a required status nobody has posted, may wait on a person,
-# so it is not in flight. One "<number> <head oid>" a line (landing_turn). GitHub only.
+# so it is not in flight, nor is a pending status the base's QUEUE_STATUSES_FILE names (one context a
+# line): that PR waits for a turn in the repo's own landing queue, maybe behind this one, and lands
+# nothing until it gets it (unity-core-playground's "Landing lane" held a train's merge-up 3600 s, ar-9892).
+# One "<number> <head oid>" a line (landing_turn). GitHub only.
 pr_open_pending() {
   [ -z "$fj" ] || return 0
-  local out
+  local out waits
   out=$(gh pr list "${R[@]}" --base "$base" --state open --limit 100 --json number,isDraft,headRefOid,statusCheckRollup 2>/dev/null) || return 1
+  waits=$(git show "$remote/$base:$QUEUE_STATUSES_FILE" 2>/dev/null | grep -v -E '^[[:space:]]*(#|$)' | jq -Rn '[inputs]') || waits='[]'
   # bounded: a number, flag or timestamp
-  jq -r --argjson n "$pr" '.[] | select(.number != $n and (.isDraft | not))
+  jq -r --argjson n "$pr" --argjson waits "${waits:-[]}" '.[] | select(.number != $n and (.isDraft | not))
     | select((.statusCheckRollup | length) == 0 or any(.statusCheckRollup[]?;
-        (.__typename == "CheckRun" and .status != "COMPLETED") or (.__typename == "StatusContext" and .state == "PENDING")))
+        (.__typename == "CheckRun" and .status != "COMPLETED")
+        or (.__typename == "StatusContext" and .state == "PENDING" and (.context as $c | any($waits[]; . == $c) | not))))
     | "\(.number) \(.headRefOid)"' <<<"$out"
 }
 
@@ -454,7 +459,52 @@ pr_open_listed() {
 # A private Forgejo org reads 404 there too (assumed: none shares a GitHub owner's name).
 # Any other failure, including an unanswered lookup, goes on to the search, which refuses loudly, never passes on an empty list.
 # One host: the listed hosts are one instance under its LAN and public names, and a Forgejo landing asks the host it already holds a token for.
+# A live read that fails while the forgejo hold stands for the item (PAIR_HOLD, the fleet's word that the forge is down)
+# falls back to the PR store's last snapshot (fj_store_open_prs), so a landing goes through while Forgejo is down. With
+# no hold it fails as before: a missing token or this machine's network is a fault to fix, and the forge, up for
+# everyone else, may hold a PR opened since the snapshot.
 fj_open_prs() {
+  local live
+  live=$(fj_open_prs_live "$1") && { printf '%s' "$live"; return 0; }
+  held_for_item "$PAIR_HOLD" || { printf '%s' "$live"; return 1; }
+  fj_store_open_prs "$1" "$(lastline "$live")"
+}
+
+# fj_store_open_prs OWNER WHY: OWNER's open PRs in each Forgejo repo the PR store syncs, in fj_open_prs's shape, from the
+# store's last snapshot (schedules-sync prs --stale-ok), each body the store's first Item: line, as first_item reads a
+# body. WHY is the failed live read; stderr says the store answered for it and how old the snapshot is. While Forgejo
+# is down nothing can open a PR on it, so the snapshot lags only by what changed since the store's last good sync (its
+# passes run every 10 minutes; --stale-ok refuses once none has run in 30, as its rows would then predate the outage by
+# however long the store was stopped). One of OWNER's repos with no store file, or a store that cannot be read, fails
+# with WHY first, and the caller refuses as before. An OWNER none of whose repos the store syncs reads none open. Why: a public dotfiles landing stopped at this read
+# whenever the private forge was down; #5973 made the overlay gate read its cached main, and this read had no cache
+# (ar-9975, from ar-9726).
+fj_store_open_prs() {
+  local out err rc=0 gone aged rows
+  err=$(scratch_mktemp) || { echo "$2; the PR store was not read: no scratch file"; return 1; }
+  out=$("${SCHEDULES_SYNC:-schedules-sync}" prs all --state open --stale-ok --by-repo 2>"$err") || rc=$?
+  # stderr names a repo per line, "<host>/<owner>/<repo>: ...": one of OWNER's not read fails, one read stale is said.
+  gone=$(awk -v o="${1,,}" '{ n = tolower($1); sub(/:$/, "", n) } split(n, p, "/") == 3 && p[2] == o && !/\(--stale-ok\)$/' "$err")
+  aged=$(awk -v o="${1,,}" '{ n = tolower($1); sub(/:$/, "", n) } split(n, p, "/") == 3 && p[2] == o && /\(--stale-ok\)$/' "$err")
+  # No answer is no snapshot, never an empty one.
+  if [ "$rc" -gt 1 ] || [ -z "$out" ]; then
+    gone=${gone:-$(lastline "$(<"$err")")}
+    gone=${gone:-schedules-sync prs exited $rc with no answer}
+  fi
+  rm -f "$err"
+  [ -z "$gone" ] || { echo "$2; the PR store cannot stand in for it: $(lastline "$gone")"; return 1; }
+  # bounded: the store's open PRs, one row each
+  rows=$(jq -c --arg o "${1,,}" 'if type != "object" then error("not a repo map") else [to_entries[].value[]
+    | select(.forge == "forgejo" and ((.repo | split("/"))[1] // "" | ascii_downcase) == $o)
+    | {number, repository: {nameWithOwner: (.repo | split("/")[1:] | join("/"))},
+       body: (((.items // [])[0] // "") | if . == "" then "" else "Item: " + . end)}] end' <<<"$out" 2>&1) ||
+    { echo "$2; the PR store cannot stand in for it: schedules-sync prs: $(lastline "$rows")"; return 1; }
+  echo "agent-land: $2; read $1's open Forgejo PRs from the PR store's last snapshot instead${aged:+ (${aged//$'\n'/; })}" >&2
+  printf '%s' "$rows"
+}
+
+# fj_open_prs_live OWNER: fj_open_prs's read of Forgejo itself.
+fj_open_prs_live() {
   local host hosts out rows all='' page=1
   host=${fj%%/*}
   if [ -z "$host" ]; then hosts=$(so_forgejo_hosts) || { echo "the Forgejo host list could not be read (fleet-forge, above)"; return 1; }; read -r host _ <<<"$hosts"; fi
@@ -547,12 +597,20 @@ pr_wait_checks() {
 # GitHub names), each as checks_policy leaves it; strict and required start at yes and no.
 # Forgejo: the protection rule named BASE. enable_status_check refuses a head without passing
 # statuses (required), block_on_outdated_branch a head that is behind (strict); none: neither.
+# Reading the rules takes repo admin, which a fleet token lacks (a 403 on home-config, ar-10593), so
+# an unread rule falls back to BASE's own branch read: its enable_status_check gives required, and
+# strict is no, since Forgejo's merge itself refuses a head block_on_outdated_branch finds behind.
 pr_branch_policy() {
   local repo=$1 base=$2 out
   if [ -n "$fj" ]; then
-    out=$(so_forgejo_get "$fj" branch_protections 2>/dev/null) || return 0
-    ! jq -e --arg b "$base" 'any(.[]; .rule_name == $b and .enable_status_check)' <<<"$out" >/dev/null 2>&1 || required=yes
-    jq -e --arg b "$base" 'any(.[]; .rule_name == $b and .block_on_outdated_branch)' <<<"$out" >/dev/null 2>&1 || strict=no
+    if out=$(so_forgejo_get "$fj" branch_protections 2>/dev/null); then
+      ! jq -e --arg b "$base" 'any(.[]; .rule_name == $b and .enable_status_check)' <<<"$out" >/dev/null 2>&1 || required=yes
+      jq -e --arg b "$base" 'any(.[]; .rule_name == $b and .block_on_outdated_branch)' <<<"$out" >/dev/null 2>&1 || strict=no
+      return 0
+    fi
+    out=$(so_forgejo_get "$fj" "branches/$base" 2>/dev/null) || return 0
+    ! jq -e '.enable_status_check == true' <<<"$out" >/dev/null 2>&1 || required=yes
+    strict=no
     return 0
   fi
   out=$(gh api "repos/$repo/rules/branches/$base" 2>/dev/null) || return 0

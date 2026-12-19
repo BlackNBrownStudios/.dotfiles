@@ -218,12 +218,12 @@ _pass() { mkdir -p "$AGENTCTL_STATE_DIR/$1"; printf PENDING > "$AGENTCTL_STATE_D
   assert_output --partial "outcome=FAILED filed 0 why: unrecorded"
 }
 
-@test "past AGENT_PROOF_WHY_MAX reasons the rest are counted" {
-  export AGENTCTL_STATE_DIR="$SANDBOX/state" AGENT_PROOF_WHY_MAX=2
-  proof_why a; proof_why b; proof_why c; proof_why d
+@test "past three reasons the rest are counted" {
+  export AGENTCTL_STATE_DIR="$SANDBOX/state"
+  proof_why a; proof_why b; proof_why c; proof_why d; proof_why e
   proof_report demo-runner STALLED
   run tail -n 1 "$AGENTCTL_STATE_DIR/demo-runner/activity.log"
-  assert_output --partial "outcome=STALLED why: a; b (+2 more)"
+  assert_output --partial "outcome=STALLED why: a; b; c (+2 more)"
 }
 
 @test "WORKED and NOOP carry no why (negative control)" {

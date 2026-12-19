@@ -25,6 +25,13 @@ extern "C" {
 /// Whole seconds since the epoch, now: agent-core's one clock.
 pub use agent_core::now;
 
+/// jq's `now`: seconds since the epoch with their fraction, for a port of a jq that compares against it.
+pub fn now_f64() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
 fn broken_down(t: i64, local: bool) -> Tm {
     let mut tm = Tm {
         sec: 0,
@@ -194,10 +201,16 @@ pub fn local_is(t: i64) -> String {
     format!("{}{}", iso(t, true), offset(t, ":"))
 }
 
-/// The local zone's offset at `t`, `+HHMM`, its hours and minutes split by `sep`.
-fn offset(t: i64, sep: &str) -> String {
+/// The local zone's offset from UTC at `t`, in seconds east: jq's `(t | localtime | mktime) - t`.
+pub fn gmtoff(t: i64) -> i64 {
     #[allow(clippy::unnecessary_cast)] // c_long is i32 on 32-bit targets
     let off = broken_down(t, true).gmtoff as i64;
+    off
+}
+
+/// The local zone's offset at `t`, `+HHMM`, its hours and minutes split by `sep`.
+fn offset(t: i64, sep: &str) -> String {
+    let off = gmtoff(t);
     let (sign, a) = if off < 0 { ('-', -off) } else { ('+', off) };
     format!("{sign}{:02}{sep}{:02}", a / 3600, a % 3600 / 60)
 }

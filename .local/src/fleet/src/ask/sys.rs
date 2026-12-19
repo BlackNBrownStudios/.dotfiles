@@ -160,12 +160,11 @@ pub fn plain(words: &[&str]) -> Ran {
     run(words, &Opt::default())
 }
 
-/// The shared bash lib `name`: `.local/lib/<name>`, the two that live elsewhere by their own
-/// paths, and the override a test gives fleet-hosts.sh and project-name.sh.
+/// The shared bash lib `name`: `.local/lib/<name>`, the one that lives elsewhere by its own path,
+/// and the override a test gives fleet-hosts.sh.
 fn lib_path(name: &str) -> Result<PathBuf, String> {
     let over = match name {
         "fleet-hosts.sh" => "FLEET_HOSTS_LIB",
-        "project-name.sh" => "PROJECT_NAME_LIB",
         _ => "",
     };
     if let Some(p) = std::env::var_os(over).filter(|p| !over.is_empty() && !p.is_empty()) {
@@ -173,7 +172,6 @@ fn lib_path(name: &str) -> Result<PathBuf, String> {
     }
     let l = crate::front::local()?;
     Ok(match name {
-        "project-name.sh" => l.join("../.config/shared-hooks/project-name.sh"),
         "panel-palette.sh" => l.join("src/tmux/panel-palette.sh"),
         _ => l.join("lib").join(name),
     })
@@ -181,8 +179,8 @@ fn lib_path(name: &str) -> Result<PathBuf, String> {
 
 /// Run `script` in a bash that has sourced the shared libs `libs` (`.local/lib` names) and nothing
 /// else, under the `set -uo pipefail` the libs were written for. `args` are `$1`... of the script.
-/// A function that stays bash in a shared lib (the judge's policy reads, settings, the hosts,
-/// project names) is called this way, so it keeps one home.
+/// A function that stays bash in a shared lib (the judge's policy reads, settings, the hosts)
+/// is called this way, so it keeps one home.
 pub fn bash(libs: &[&str], script: &str, args: &[&str], o: &Opt) -> Ran {
     let mut paths = Vec::with_capacity(libs.len());
     for l in libs {

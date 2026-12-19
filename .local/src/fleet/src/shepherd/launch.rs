@@ -2,7 +2,7 @@
 //! account, the canary lane, the lean flags and the prompt), the pass session made from its world,
 //! the pane taken or opened, and the one pass left on the pass server.
 
-use super::{ledger, routes, score, sys, Ctx};
+use super::{ledger, routes, sys, Ctx};
 use crate::acct::accounts::{env_set, shell_quote, which};
 use crate::json::Value;
 use agent_core::session::home;
@@ -371,7 +371,7 @@ fn open_pane(ctx: &Ctx, pane: &str, cmd: &str) -> String {
     }
 }
 
-/// Wait for claude's ready line in the pane once bypass is on (launch-ready.sh, claude-acct trust).
+/// Wait for claude's ready line in the pane once bypass is on (agent_core::launch_ready, claude-acct trust).
 fn wait_ready(ctx: &Ctx, pane: &str) {
     let harnesses = env_set("DISPATCH_HARNESSES").unwrap_or_else(|| {
         home()
@@ -379,19 +379,17 @@ fn wait_ready(ctx: &Ctx, pane: &str) {
             .to_string_lossy()
             .into_owned()
     });
-    let lib = ctx.lib("launch-ready.sh");
-    let args = [harnesses.as_str(), "claude", "bypassPermissions"];
-    let ready = match crate::acct::park::sys::bridge_rc_out(&lib, "launch_ready", &args, &[]) {
-        Some((0, text)) => text,
-        r => {
-            let text = r.map(|(_, t)| t).unwrap_or_default();
-            eprintln!(
-                "{}: the pass pane is not waited on, claude's ready is unknown: {text}",
-                ctx.name
-            );
-            return;
-        }
-    };
+    let ready =
+        match agent_core::launch_ready::launch_ready(&harnesses, "claude", "bypassPermissions") {
+            Ok(text) => text,
+            Err(why) => {
+                eprintln!(
+                    "{}: the pass pane is not waited on, claude's ready is unknown: {why}",
+                    ctx.name
+                );
+                return;
+            }
+        };
     let trust = ["claude-acct", "trust", &ctx.server, pane, &ready];
     if !ready.is_empty() && sys::quiet(sys::cmd(&trust)) != 0 {
         eprintln!(
@@ -430,10 +428,7 @@ pub fn launch_pass(
     let _ = std::fs::write(ctx.ledger.join(format!(".lane-{id}")), format!("{lane}\n"));
     let proof_mark = ctx.ledger.join(format!(".proof-{id}"));
     let log = ctx.ledger.join("log.md");
-    score::proof(
-        "proof_watch \"$1\" && proof_mark \"$2\"",
-        &[&log.to_string_lossy(), &proof_mark.to_string_lossy()],
-    );
+    let _ = crate::proof::Watch::new(&[&log]).mark(&proof_mark);
     if !ensure_session(ctx) {
         return false;
     }

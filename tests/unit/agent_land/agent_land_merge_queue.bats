@@ -509,8 +509,7 @@ QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
 # ar-9179: a queue wait that timed out with the PR still queued is the queue's stall, not the PR's: the
 # item carries the head and base tip it saw, so fleet-dispatch own_parked_pr counts no land try for it.
 @test "a queue wait that times out stamps the item queue_stall with its head, base, base tip and time; no tip read stamps nothing" {
-  . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
-  . "$REPO_ROOT/.local/src/agent-land/lib/forge.sh"
+  source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
   QUEUE_BUSY=75 QUEUE_TRIES=1 item=ship base=main
   printf 'abcabcabcabcabca\n' >"$NOTES_FIXTURE/remote.tip"
   queue_stall_stamp 0123456789abcdef
@@ -529,13 +528,11 @@ QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
 # the rm on PATH is a script, as Claude's rm-guard is, whose warning after a good read reached jq.
 # reaped_run CMD...: CMD (a forge.sh function) run from a cwd deleted under it, with no -R (a landing with no
 # --repo and no pr: on its item), in a subshell: the libs stay out of the test shell, whose bats-support fail
-# core.sh's would replace.
+# the entry's would replace.
 reaped_run() (
   mkdir -p "$BATS_TEST_TMPDIR/guard" && printf '#!/usr/bin/env bash\nexec /usr/bin/env -i PATH=/usr/bin:/bin rm "$@"\n' >"$BATS_TEST_TMPDIR/guard/rm"
   chmod +x "$BATS_TEST_TMPDIR/guard/rm" && PATH="$BATS_TEST_TMPDIR/guard:$PATH"
-  . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
-  . "$REPO_ROOT/.local/src/agent-land/lib/forge.sh"
-  . "$REPO_ROOT/.local/src/agent-land/lib/checks.sh"
+  source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
   . "$REPO_ROOT/.local/lib/scratch.sh"
   pr=42 pr_ref=o/r#42 repo='' base=main R=() CHECKS_WAIT_TIMEOUT=${WAIT_S:-60} QUEUE_POLL=0 LAND_T0=$SECONDS SCRATCH=$BATS_TEST_TMPDIR
   mkdir "$BATS_TEST_TMPDIR/wt" && cd "$BATS_TEST_TMPDIR/wt" && rmdir "$BATS_TEST_TMPDIR/wt" || exit 9

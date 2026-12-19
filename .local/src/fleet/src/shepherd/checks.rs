@@ -3,9 +3,8 @@
 
 use super::due::epoch_of;
 use super::rows::{ask_wait, kept, move_cmd, or, or_empty, ptag, s, say_ref, tostring, tsv, Doc};
-use super::shared::values;
 use super::{sys, Ctx};
-use crate::json::{cmp, group_by, Value};
+use crate::json::{cmp, group_by, values, Value};
 use std::cmp::Ordering;
 
 /// The `<field>: ` lines of the ledger's file for `id`, joined as `sed -n 's/^<field>: //p'` prints them.

@@ -8,9 +8,10 @@
 
 use super::flow;
 use super::sample::{self, Cal, Pace};
-use super::vals::opt;
+use super::vals::{add, each, opt, round2};
 use crate::clock;
 use crate::json::{self, Value};
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 /// What forecast_json read: the clock, the window, the live rows and every file it slurped.
@@ -50,7 +51,7 @@ fn pct(mut v: Vec<f64>, q: f64) -> Value {
 }
 
 /// jq's `max` over values: the last largest in jq order, null of none.
-fn max_of<'a>(vs: impl Iterator<Item = &'a Value>) -> Value {
+pub(super) fn max_of<'a>(vs: impl Iterator<Item = &'a Value>) -> Value {
     vs.fold(None, |m: Option<&Value>, v| match m {
         Some(m) if json::cmp(v, m).is_lt() => Some(m),
         _ => Some(v),
@@ -857,6 +858,99 @@ pub fn text(fc: &Value) -> Result<String, String> {
     Ok(out.iter().map(|l| format!("{l}\n")).collect())
 }
 
+/// Each epic of each project in the epics document, with its project.
+fn epics(doc: &Value) -> Result<Vec<(&Value, &Value)>, String> {
+    let mut out = Vec::new();
+    for p in each(doc.at("projects"))? {
+        for e in each(p.at("epics"))? {
+            out.push((p.at("project"), e));
+        }
+    }
+    Ok(out)
+}
+
+/// forecast.sh's epic_freeze: a baseline for each epic with an ETA that has none, or whose scope (its total or
+/// total weight) moved since its last.
+pub fn epic_freeze(doc: &Value, t: i64) -> Result<Vec<Value>, String> {
+    let mut out = Vec::new();
+    for (p, e) in epics(doc)? {
+        let (b, eta) = (e.at("baseline"), e.at("eta"));
+        let total = add([e.at("open"), e.at("done")]);
+        let weight = add([e.at("open_weight"), e.at("done_weight")]);
+        let moved = b == &Value::Null || b.at("total") != &total || b.at("total_weight") != &weight;
+        if eta == &Value::Null || !moved {
+            continue;
+        }
+        let reason = if b == &Value::Null {
+            "first seen"
+        } else {
+            "scope"
+        };
+        out.push(Value::obj(vec![
+            ("project", p.clone()),
+            ("epic", e.at("id").clone()),
+            ("title", e.at("title").clone()),
+            ("made_epoch", Value::Num(t as f64)),
+            ("reason", Value::Str(reason.into())),
+            ("total", total),
+            ("total_weight", weight),
+            ("done_weight", e.at("done_weight").clone()),
+            ("p50", eta.at("p50").clone()),
+            ("slow", eta.at("slow").clone()),
+            ("cal_p50", eta.at("cal_p50").clone()),
+            ("basis", eta.at("basis").clone()),
+        ]));
+    }
+    Ok(out)
+}
+
+/// forecast.sh's epic_score: a score for each landed or verified epic whose newest baseline has none: how far
+/// its landing fell from the baseline's p50, as a ratio of the time it gave and in minutes.
+pub fn epic_score(doc: &Value, t: i64) -> Result<Vec<Value>, String> {
+    let mut out = Vec::new();
+    let tv = Value::Num(t as f64);
+    for (p, e) in epics(doc)? {
+        let (b, step, score) = (e.at("baseline"), e.at("step").as_str(), e.at("score"));
+        let owed = score == &Value::Null || score.at("made_epoch") != b.at("made_epoch");
+        if b == &Value::Null || !matches!(step, Some("landed" | "verified")) || !owed {
+            continue;
+        }
+        let (made, p50) = (b.at("made_epoch"), b.at("p50"));
+        let p50n = p50
+            .as_f64()
+            .ok_or_else(|| format!("epic {}: its baseline has no p50", e.at("id").text()))?;
+        let ratio = match json::cmp(p50, made) {
+            Ordering::Greater => Value::Num(round2((t as f64 - made.f()) / (p50n - made.f()))),
+            _ => Value::Null,
+        };
+        let ahead = json::cmp(&tv, p50) != Ordering::Greater;
+        out.push(Value::obj(vec![
+            ("project", p.clone()),
+            ("epic", e.at("id").clone()),
+            ("title", e.at("title").clone()),
+            ("made_epoch", made.clone()),
+            ("reason", b.at("reason").clone()),
+            ("baselines", b.at("n").clone()),
+            ("basis", b.at("basis").clone()),
+            ("landed_epoch", tv.clone()),
+            ("pred_p50", p50.clone()),
+            ("pred_slow", b.at("slow").clone()),
+            ("ratio", ratio),
+            ("error_min", Value::Num(((t as f64 - p50n) / 60.0).floor())),
+            (
+                "within_slow",
+                Value::Bool(json::cmp(&tv, b.at("slow")) != Ordering::Greater),
+            ),
+            (
+                "verdict",
+                Value::Str(if ahead { "ahead" } else { "behind" }.into()),
+            ),
+            ("prs", e.at("prs").clone()),
+        ]));
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1088,5 +1182,51 @@ mod tests {
             txt.contains("about 10 phases at the median 5 per plan"),
             "{txt}"
         );
+    }
+
+    // `jq -c --argjson t 1000 '<epic_freeze>'` and `<epic_score>` (JQ_LIB's round2) on the same
+    // document print these lines.
+    const EPICS: &str = r#"{"projects":[{"project":"p","epics":[
+        {"id":"e1","title":"new","open":2,"done":1,"open_weight":3,"done_weight":1.5,"eta":{"p50":2000,"slow":3000,"cal_p50":2100,"basis":"pace"}},
+        {"id":"e2","title":"same","open":2,"done":1,"open_weight":3,"done_weight":1,"baseline":{"total":3,"total_weight":4},"eta":{"p50":1}},
+        {"id":"e3","open":1,"baseline":{"total":3,"total_weight":null},"eta":{"p50":5}},
+        {"id":"e4","title":"noeta","open":1},
+        {"id":"e5","title":"landed","step":"landed","prs":[7],"baseline":{"made_epoch":100,"p50":700,"slow":900,"reason":"scope","n":2,"basis":"pace"}},
+        {"id":"e6","step":"verified","score":{"made_epoch":100},"baseline":{"made_epoch":100,"p50":700}},
+        {"id":"e7","step":"verified","score":{"made_epoch":50},"baseline":{"made_epoch":100,"p50":1100,"slow":1200}},
+        {"id":"e8","step":"open","baseline":{"made_epoch":100,"p50":700}}]}]}"#;
+
+    fn lines(vs: &[Value]) -> Vec<String> {
+        vs.iter().map(Value::to_json).collect()
+    }
+
+    #[test]
+    fn epic_freeze_matches_jq() {
+        let got = lines(&epic_freeze(&v(EPICS), 1000).unwrap_or_default());
+        assert_eq!(
+            got,
+            [
+                r#"{"project":"p","epic":"e1","title":"new","made_epoch":1000,"reason":"first seen","total":3,"total_weight":4.5,"done_weight":1.5,"p50":2000,"slow":3000,"cal_p50":2100,"basis":"pace"}"#,
+                r#"{"project":"p","epic":"e3","title":null,"made_epoch":1000,"reason":"scope","total":1,"total_weight":null,"done_weight":null,"p50":5,"slow":null,"cal_p50":null,"basis":null}"#,
+            ]
+        );
+    }
+
+    #[test]
+    fn epic_score_matches_jq() {
+        let got = lines(&epic_score(&v(EPICS), 1000).unwrap_or_default());
+        assert_eq!(
+            got,
+            [
+                r#"{"project":"p","epic":"e5","title":"landed","made_epoch":100,"reason":"scope","baselines":2,"basis":"pace","landed_epoch":1000,"pred_p50":700,"pred_slow":900,"ratio":1.5,"error_min":5,"within_slow":false,"verdict":"behind","prs":[7]}"#,
+                r#"{"project":"p","epic":"e7","title":null,"made_epoch":100,"reason":null,"baselines":null,"basis":null,"landed_epoch":1000,"pred_p50":1100,"pred_slow":1200,"ratio":0.9,"error_min":-2,"within_slow":true,"verdict":"ahead","prs":null}"#,
+            ]
+        );
+    }
+
+    #[test]
+    fn epics_without_projects_fail_as_jq_does() {
+        assert!(epic_freeze(&v(r#"{"projects":null}"#), 1).is_err());
+        assert!(epic_score(&v(r#"{"projects":[{"epics":3}]}"#), 1).is_err());
     }
 }

@@ -42,7 +42,8 @@ pub fn row_prio_write(n: &dyn Notes, file: &str, prio: &str) -> Option<String> {
 /// row_prios: `{"<board>:<id>": priority}` of each open board row an item in `states` (done aside) works,
 /// one board read of those rows only (the whole board was past the kernel's argument limit), or none
 /// when no item works a row or notes cannot answer. An untagged row reads as the feed gives it. The
-/// feed it read comes second: every row of those ids, which a listing's sizes read too (sizing_join).
+/// feed it read comes second: every row of those ids, which item-list --order writes to its --feed for
+/// a listing's sizes (sizing_join) to reuse.
 pub fn row_prios(n: &dyn Notes, dir: &Path, states: &[&str]) -> Option<(String, String)> {
     let keys = worked_rows(dir, states);
     let mut ids: Vec<&str> = Vec::new();

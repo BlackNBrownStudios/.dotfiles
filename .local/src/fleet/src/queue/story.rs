@@ -1,6 +1,6 @@
 //! An add's story row: the board row an item closes when it lands, filed, linked or looked up
 //! through `notes ptask` (the rows' one writer). `agent-queue store` reaches it through storyops;
-//! add.rs calls the steps directly, and add --plan (lib/plan.sh) the ops. This file holds
+//! add.rs calls the steps directly, and add --plan (planrun.rs) the ops. This file holds
 //! what the rest share: the notes runner, a row's words and brief, the board a project's rows go on;
 //! storyfile files and links a row, storyprio reads priorities and the rows a task names.
 //!

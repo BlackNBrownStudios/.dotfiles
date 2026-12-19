@@ -16,9 +16,9 @@ function flowHref(to) {
   return hrefTo("section", to.section ? to.tab + "/" + to.section : to.tab) + q;
 }
 
-// A sub line under a state's count: `past bound, +752 in 24h`, `23 ready`. One with a
-// place of its own (`to`: a chipless part's own table; `href`: on a PR's oldest PR) links
-// there from the state's panel, since the point is a button.
+// A state's sub line, drawn in its panel and never on the rail: `past bound, +752 in 24h`, `23 ready`.
+// One with a place of its own (`to`: a chipless part's own table; `href`: on a PR's oldest PR) is a
+// link in the panel's control row instead.
 const railSub = (s) => `<span class="rsub${s.hot ? " hot" : ""}">${esc(shownFull(s.text))}</span>`;
 
 // A rail entry's tone: a stopped state or a held link is bad, a hot one or a link a gate paused
@@ -26,13 +26,18 @@ const railSub = (s) => `<span class="rsub${s.hot ? " hot" : ""}">${esc(shownFull
 const railTone = (e) => (e.stopped || e.state === "held" ? "bad" : e.hot || e.state === "paused" ? "warn" : null);
 const railCls = (e) => ({ bad: " stopped", warn: " hot" })[railTone(e)] || "";
 
-// A state: its count and label, its sublines, then its strip (hub-core `strip`): 24h in and out,
-// wait p50 and p90, work held, top reasons.
+// A state on the rail: one number and one word, its tone the class. Its sublines and strip (hub-core
+// `strip`: 24h in and out, wait p50 and p90, work held, top reasons) are its panel's (`railLines`).
 function railNode(n, open) {
   const cls = "rnode" + railCls(n) + (open ? " sel" : "");
   return `<button class="${cls}" data-rail="${esc(n.key)}" aria-pressed="${open}"><span class="rdot"></span>` +
-    `<span class="rcount">${esc(n.count ?? "-")}</span><span class="rlabel">${esc(shownFull(n.label))}</span>` +
-    n.subs.map(railSub).join("") + (n.strip || []).map((t) => `<span class="rsub">${esc(shownFull(t))}</span>`).join("") + `</button>`;
+    `<span class="rcount">${esc(n.count ?? "-")}</span><span class="rlabel">${esc(shownFull(n.label))}</span></button>`;
+}
+
+// A picked state's sublines with no place of their own, then its strip, one line each.
+function railLines(n) {
+  const lines = [...n.subs.filter((s) => !(s.to || s.href)).map(railSub), ...(n.strip || []).map((t) => railSub({ text: t }))];
+  return lines.length ? `<div class="rlines">${lines.join("")}</div>` : "";
 }
 
 // A link's switch (hub-core `Toggle`): `on` (or `paused`, a gate's) holds it, `held` releases it,
@@ -170,7 +175,8 @@ function railPill(e, isLink) {
 
 // The picked entry's panel, a card: its head (title and count, state pill, the stage's question
 // from flow.json, then one row of its controls: a link's Hold until released, the views its subs
-// open, the page that lists it, and `acts`, the caller's own buttons), then why it stopped, its
+// open, the page that lists it, and `acts`, the caller's own buttons), then a state's other sublines
+// and its strip (`railLines`), why it stopped, its
 // facts as a name/value grid (a link's path, owner and what passes while held first), its moves
 // and its problems. A view on the Flow tab itself is the table under the panel, so only another
 // page's gets an `open` link.
@@ -185,7 +191,7 @@ function railPanel(e, isLink, open, acts = "", snap = "") {
     (bar.length ? `<div class="ract">${bar.join("")}</div>` : "") + `</div>`;
   const where = isLink ? [["Path", e.path], ["Owner", e.owner], ["While held, gets through", shownFull(e.passes)]] : [];
   const grid = facts([...where, ...e.facts.map((f) => [shownFull(f.label), shownFull(f.value)])]);
-  return `<div id="sec-state" class="spanel kb-card">${head}${snap}${railStop(e, isLink)}` + (grid ? `<div class="rfacts">${grid}</div>` : "") +
+  return `<div id="sec-state" class="spanel kb-card">${head}${snap}${isLink ? "" : railLines(e)}${railStop(e, isLink)}` + (grid ? `<div class="rfacts">${grid}</div>` : "") +
     (isLink ? "" : railMoves(e.moves)) + railProblems(e, open) + `</div>`;
 }
 

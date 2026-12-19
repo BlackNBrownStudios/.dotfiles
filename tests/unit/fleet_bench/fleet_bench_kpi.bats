@@ -13,7 +13,7 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" kpi --json
   assert_success
   run jq -c 'with_entries(select(.value.now | not) | .value |= [.["7d"], .["28d"]])' <<<"$output"
-  assert_output '{"sessions":[1,2],"merged_prs":[2,3],"revert_rate":[0.25,0.2],"interrupts_per_day":[0.286,0.071],"cost_per_pr":[2,2],"ci_red_per_pr":[2,1],"first_pass_share":[null,null],"plan_gate_deny_rate":[0.25,0.5],"canary_runs":[0,0],"canary_pass_rate":[null,null],"canary_cost_per_task":[null,null],"canary_min_per_task":[null,null],"canary_turns_per_task":[null,null],"responses_per_merged_pr":[null,null],"context_per_merged_pr":[null,null],"tool_chars_per_call":[null,null],"locate_read_share":[null,null],"reread_share":[null,null],"cache_write_share":[null,null],"start_share":[null,null],"start_context_median":[null,null],"compactions_per_session":[null,null],"hand_prompts_to_compact":[null,null],"hand_responses_to_compact":[null,null],"rework_candidate_7d":[null,null],"rework_verified_30d":[null,null],"buzzes_per_day":[null,null],"comms_pass_pct":[null,null],"rows_pass_pct":[null,null],"pages_held_per_day":[null,null],"judge_errors":[null,null],"judge_precision":[null,null],"ask_answered_pct":[null,null],"ask_unclear_pct":[null,null],"judge_human_only_live_pct":[null,null],"ask_human_only_pct":[null,null],"dispatch_false_defer_pct":[null,null],"review_precision":[null,null],"review_recall":[null,null],"human_answered_per_day":[0,0],"ask_wait_p90_min":[null,null],"startup_ready_ms_p50":[null,null],"sandboxed_lane_pct":[null,null],"pool_busy_share":[null,null],"close_to_start_p90_s":[null,null],"churn_merges_per_day":[null,null],"churn_filed_per_closed":[null,null],"churn_reopens_per_day":[null,null],"churn_followups_per_pr":[null,null]}'
+  assert_output '{"sessions":[1,2],"merged_prs":[2,3],"revert_rate":[0.25,0.2],"interrupts_per_day":[0.286,0.071],"cost_per_pr":[2,2],"ci_red_per_pr":[2,1],"first_pass_share":[null,null],"plan_gate_deny_rate":[0.25,0.5],"canary_runs":[0,0],"canary_pass_rate":[null,null],"canary_cost_per_task":[null,null],"canary_min_per_task":[null,null],"canary_turns_per_task":[null,null],"responses_per_merged_pr":[null,null],"context_per_merged_pr":[null,null],"tool_chars_per_call":[null,null],"locate_read_share":[null,null],"reread_share":[null,null],"cache_write_share":[null,null],"start_share":[null,null],"start_context_median":[null,null],"compactions_per_session":[null,null],"hand_prompts_to_compact":[null,null],"hand_responses_to_compact":[null,null],"rework_candidate_7d":[null,null],"rework_verified_30d":[null,null],"buzzes_per_day":[null,null],"comms_pass_pct":[null,null],"rows_pass_pct":[null,null],"pages_held_per_day":[null,null],"judge_errors":[null,null],"judge_precision":[null,null],"ask_answered_pct":[null,null],"ask_unclear_pct":[null,null],"judge_human_only_live_pct":[null,null],"ask_human_only_pct":[null,null],"dispatch_false_defer_pct":[null,null],"review_precision":[null,null],"review_recall":[null,null],"human_answered_per_day":[0,0],"ask_wait_p90_min":[null,null],"startup_ready_ms_p50":[null,null],"sandboxed_lane_pct":[null,null],"pool_busy_share":[null,null],"close_to_start_p90_s":[null,null],"unrecorded_model_share":[null,null],"churn_merges_per_day":[null,null],"churn_filed_per_closed":[null,null],"churn_reopens_per_day":[null,null],"churn_followups_per_pr":[null,null]}'
   run "$SUBJECT" kpi
   assert_line '| revert_rate | 0.25 | 0.2 | max 0.1 | past |'
   assert_line '| interrupts_per_day | 0.286 | 0.071 | max 0.2 | past |'
@@ -717,7 +717,7 @@ churn_fixture() {
   churn_fixture
   {
     ev added a1 "$(day 1)" s1 '{"origin": "plan"}'
-    ev added a2 "$(day 1)" 3e2471be '{}'
+    ev added a2 "$(day 1)" 3e2471be '{"session_id": "3e2471be-0000"}'
     ev added a3 "$(day 1)" inbox-triage '{"origin": "inbox-triage"}'
     ev done a1 "$(day 1)" s1 '{"pr": "o/r#1"}'
     ev done a2 "$(day 1)" s1 '{}'
@@ -731,13 +731,16 @@ churn_fixture() {
     ev added c1 "$(day 10)" s1 '{"origin": "plan"}'
     ev added c2 "$(day 10)" s1 '{"origin": "plan"}'
     ev done c1 "$(day 10)" s1 '{}'
+    # an item session's outbox line that inbox-triage files is that session's follow-up, never triage's (ar-10530)
+    ev added "" "$(day 1)" ar-7 '{"from": "outbox", "to": "", "lane": "", "session_id": "aaaa-0", "key": "fix x one", "text": "#agent #p:agent-runtime #from/ar-7 fix(x): one"}'
+    ev filed a5 "$(day 1)" inbox-triage '{"from": "outbox", "to": "agent-runtime", "text": "#agent #p:agent-runtime #from/ar-7 fix(x): one"}'
   } > "$BENCH_INGEST"
   { for n in 1 1 1 1 2 2 10 0 0 0 0 0; do day $n; done; } > "$SANDBOX/merges"
   run "$SUBJECT" kpi --json
   assert_success
-  # 7d is days 1 to 7: filed a1 a2 a3 a4 b1 (a1's re-file and today's x1 do not count), closed a1 a2, merges 6, one reopen, one follow-up (a2)
+  # 7d is days 1 to 7: filed a1 a2 a3 a4 b1 a5 (a1's re-file and today's x1 do not count), closed a1 a2, merges 6, one reopen, two follow-ups (a2, and a5 by its outbox line's session)
   run jq -c '[.churn_filed_per_closed, .churn_merges_per_day, .churn_reopens_per_day, .churn_followups_per_pr] | map(.["7d"])' <<<"$output"
-  assert_output '[2.5,0.857,0.143,0.167]'
+  assert_output '[3,0.857,0.143,0.333]'
   # the record began on day 10, so 28d has no month to read: null, never the 10-day mean again (ar-10435)
   run "$SUBJECT" kpi --json
   run jq -c '[.churn_filed_per_closed, .churn_merges_per_day, .churn_reopens_per_day, .churn_followups_per_pr] | map(.["28d"])' <<<"$output"
@@ -746,15 +749,15 @@ churn_fixture() {
   echo churn_filed_per_closed_max=1 >> "$KPI_THRESHOLDS"
   run "$SUBJECT" kpi --check '^churn_'
   assert_failure 1
-  assert_output 'churn_filed_per_closed 2.5 (max 1)'
+  assert_output 'churn_filed_per_closed 3 (max 1)'
   # the trend carries the columns, dated like the other rows
   run "$SUBJECT" kpi --trend 2 --json
   run jq -sc 'map(.churn_filed_per_closed)' <<<"$output"
-  assert_output '[null,2.5]'
+  assert_output '[null,3]'
   # a merge log that cannot be read leaves the merge rows null and the rest as they were (negative control)
   BENCH_CHURN_MERGES_CMD=false run "$SUBJECT" kpi --json
   run jq -c '[.churn_merges_per_day["7d"], .churn_followups_per_pr["7d"], .churn_filed_per_closed["7d"]]' <<<"$output"
-  assert_output '[null,null,2.5]'
+  assert_output '[null,null,3]'
   # no chain event log reads none, never 0
   BENCH_INGEST="$SANDBOX/none" run "$SUBJECT" kpi --json
   run jq -c '.churn_filed_per_closed["7d"]' <<<"$output"

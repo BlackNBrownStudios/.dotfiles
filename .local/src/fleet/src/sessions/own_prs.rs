@@ -448,4 +448,38 @@ mod tests {
         );
         assert_eq!(item_open_prs(&p, q, "x", now), "-");
     }
+
+    #[test]
+    fn session_carried_joins_the_items_filed_from_it_with_its_own_open_prs() {
+        let s = Scratch::new("own-carried");
+        let ss = sync(
+            &s.0,
+            r#"echo '[{"number":1,"state":"OPEN","ci":"PENDING"}]'"#,
+        );
+        let c = s.0.to_string_lossy().into_owned();
+        let p = pass(&c, &ss);
+        let q = r#"{"slug":"a","state":"running","sessions":"sidA","pr":"o/r#1"}
+{"slug":"fix-1","state":"running","from":"item:a","sessions":"sidB"}
+{"slug":"l","state":"running","sessions":"sidA","pr":"o/r#1","pr_owner":"land"}"#;
+        let now = crate::clock::epoch("2026-12-18T01:00:00Z").unwrap();
+        assert_eq!(
+            session_carried(&p, q, ["sidA", "own:a", "lab:me", "a"], now),
+            "fix-1,o/r#1"
+        );
+        assert_eq!(
+            session_carried(
+                &p,
+                q,
+                ["sidA", "moved:a moved on (done)", "lab:me", "a"],
+                now
+            ),
+            "-",
+            "only an own: answer reads the store, and a moved item files nothing live"
+        );
+        assert_eq!(
+            session_carried(&p, q, ["sidA", "own:l", "lab:me", "l"], now),
+            "-",
+            "a lander's own PR is its own landing, not a carrier"
+        );
+    }
 }

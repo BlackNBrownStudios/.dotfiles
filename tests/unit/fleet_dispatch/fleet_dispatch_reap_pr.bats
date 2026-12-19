@@ -2,7 +2,7 @@
 # fleet-dispatch, reap: settling an item by its PR, the fix-ci and lander owners of a parked PR, and takeovers of pushed work.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# One of five files (fleet_dispatch_reap_pr.bats, then _part2 to _part5): as one file it was a shard by itself (ar-8405, ar-8486).
+# One of six files (fleet_dispatch_reap_pr.bats, then _part2 to _part6): as one file it was a shard by itself (ar-8405, ar-8486).
 # The setup and fixtures all use are in fleet_dispatch_reap_pr.bash beside it.
 
 load 'fleet_dispatch_reap_pr'
@@ -66,7 +66,7 @@ load 'fleet_dispatch_reap_pr'
   # The settle goes under the land stage, where the registry (flow.json) folds it.
   run grep -o 'stage [a-z]* --action [a-z]* --from game --item fix-crash.* -- .*' "$NOTES_FIXTURE/calls.log"
   assert_output - <<OUT
-stage dispatch --action reaped --from game --item fix-crash --why item was running --by fleet-dispatch -- session game-agent-1 gone
+stage dispatch --action reaped --from game --item fix-crash --id fix crash --why item was running --by fleet-dispatch -- session game-agent-1 gone
 stage land --action settled --from game --item fix-crash --id fix crash --pr o/game#12 --sha $OID --by fleet-dispatch -- row closed on merge proof
 OUT
 }

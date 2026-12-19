@@ -1,8 +1,8 @@
-// Unit tests for Log's Intake trace (.local/src/agent-web/static/intake.js), run by `node --test`
+// Unit tests for the intake trace under Flow's intake panel (.local/src/agent-web/static/intake.js), run by `node --test`
 // from tests/unit/agent_web_queue.bats. The page's real scripts load into one vm context, as the
 // browser loads them; only the DOM is a stub. What the record's events group into is
 // hub_core::intake_trace, tested in Rust; this checks the page draws the server's rows, the trail
-// of steps and the refusal's reason, and that the window travels in Log's URL query to the API.
+// of steps and the refusal's reason, and that the window travels in Flow's URL query to the API.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -18,9 +18,11 @@ const on = {};
 const part = () => Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll: () => [] });
 const box = Object.assign(part(), { addEventListener: (ev, f) => { (on[ev] ??= []).push(f); } });
 const parts = { "intake-head": part(), "intake-facets": part(), "intake-tiles": part(), "intake-body": part() };
-const doc = { getElementById: (id) => (id === "log-intake" ? box : parts[id] || el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, body: el(), activeElement: null };
+const doc = { getElementById: (id) => (id === "q-intake" || id === "flow" ? box : parts[id] || el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, body: el(), activeElement: null };
 let asked = [];
 let body = {};
+// The rail with its intake entry picked, so the trace under that panel shows (queue.js's qIntakeShown).
+const RAIL = { line: { nodes: [], links: [{ key: "intake" }], order: ["intake"] } };
 const ctx = vm.createContext({
   console,
   document: doc,
@@ -30,9 +32,9 @@ const ctx = vm.createContext({
   clearInterval() {},
   location: { pathname: "/", hash: "" },
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
-  fetch: async (url) => { asked.push(url); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body, text: async () => "" }; },
+  fetch: async (url) => { asked.push(url); const b = url.startsWith("/api/flow") ? RAIL : body; return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => b, text: async () => "" }; },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "triage.js", "queue.js", "infra.js", "jobs.js", "ci.js", "intake.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "log.js", "infra.js", "ci.js", "actions.js", "flow.js", "jobs.js", "waiting.js", "triage.js", "settings-live.js", "settings.js", "flow-intake.js", "flow-dispatch.js", "queue.js", "intake.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const intakeTab = run("intakeTab");
 
@@ -52,9 +54,9 @@ const landed = {
 const data = { rows: [refused, landed], errors: [], days: 2, table };
 
 const target = (attrs) => ({ dataset: attrs, closest: (sel) => { const k = /^\[data-(.*)\]$/.exec(sel)?.[1].replace(/-(.)/g, (m, c) => c.toUpperCase()); return k in attrs ? { dataset: attrs } : null; } });
-const click = (attrs) => on.click.forEach((f) => f({ target: target({ tbl: "i", ...attrs }), type: "click" }));
+const click = (attrs) => on.click.forEach((f) => f({ target: target({ tbl: "it", ...attrs }), type: "click" }));
 const settle = () => new Promise((r) => setImmediate(r));
-const fresh = (d = data) => { Object.assign(intakeTab, { data: d, err: null }); asked = []; body = d; run("st.tab = 'log'; st.arg = 'intake'; st.views.log = ''; lst.hist = []"); };
+const fresh = (d = data) => { Object.assign(intakeTab, { data: d, err: null }); asked = []; body = d; run("st.tab = 'flow'; st.arg = ''; st.views.flow = ''; qfl.node = 'intake'; qfl.data = " + JSON.stringify(RAIL)); };
 
 test("a refused line shows its reason and a repeated step shows its count, escaped", () => {
   fresh();
@@ -93,19 +95,19 @@ test("the window goes into the URL and the API query under the table's own prefi
   fresh();
   click({ twin: "days", tval: "7" });
   await settle();
-  assert.equal(run("st.views.log"), "idays=7");
-  assert.match(asked.at(-1), /\/api\/log\/intake\?idays=7$/);
+  assert.equal(run("st.views.flow"), "itdays=7");
+  assert.ok(asked.some((u) => /\/api\/log\/intake\?itdays=7$/.test(u)), asked.join(" "));
   click({ twin: "days", tval: "" });
   await settle();
-  assert.equal(run("st.views.log"), "");
-  assert.match(asked.at(-1), /\/api\/log\/intake$/);
+  assert.equal(run("st.views.flow"), "");
+  assert.ok(asked.some((u) => /\/api\/log\/intake$/.test(u)), asked.join(" "));
 });
 
 test("a state chip keeps its own prefix beside the window", async () => {
   fresh();
-  run("st.views.log = 'idays=7'");
+  run("st.views.flow = 'itdays=7'");
   click({ ts: "refused" });
   await settle();
-  assert.equal(run("st.views.log"), "idays=7&is=refused");
-  assert.match(asked.at(-1), /is=refused/);
+  assert.equal(run("st.views.flow"), "itdays=7&its=refused");
+  assert.ok(asked.some((u) => /\/api\/log\/intake\?.*its=refused/.test(u)), asked.join(" "));
 });
