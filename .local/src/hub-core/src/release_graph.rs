@@ -1180,9 +1180,7 @@ pub fn audit(runner: &dyn Runner, now: i64) -> (Vec<String>, Vec<String>) {
         Default::default()
     });
     // The done items since the date, not only today's: a PR landed yesterday names its row there.
-    use chrono::TimeZone;
-    let since_day = chrono::Local
-        .timestamp_opt(snap.links.since, 0)
+    let since_day = chrono::TimeZone::timestamp_opt(&chrono::Local, snap.links.since, 0)
         .single()
         .map(|d| d.format("%Y-%m-%d").to_string());
     let items = match since_day.filter(|_| snap.links.since > 0) {
