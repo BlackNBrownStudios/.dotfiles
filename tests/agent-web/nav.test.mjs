@@ -1,8 +1,9 @@
-// The sidebar's outline (static/nav.js), run from tests/unit/agent_web_queue.bats: the real
-// scripts in one vm context, over a stub page.
+// app.js's navigation (section seek, the browser title, site routes) and the sidebar's one rule, that
+// it lists tabs only, run from tests/unit/agent_web_queue.bats: the real scripts in one vm context,
+// over a stub page.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import vm from "node:vm";
 
 const dir = new URL("../../.local/src/agent-web/static/", import.meta.url);
@@ -11,22 +12,16 @@ const el = () => new Proxy({}, {
   get: (t, k) => (k in t ? t[k] : k === "classList" ? { add() {}, remove() {}, toggle() {} } : k === "dataset" ? {} : () => el()),
   set: (t, k, v) => { t[k] = v; return true; },
 });
-// A fold's title is the h2 in its summary; any other lookup finds the summary's own words, which
-// must never be read as its title.
-const anchor = (id, title, tagName = "H2") => ({ id, tagName, open: false, scrolled: 0, matches: (q) => q === tagName.toLowerCase(), querySelector: (q) => (tagName === "H2" ? null : q === ":scope > summary > h2" ? { firstChild: { textContent: title + " " } } : { firstChild: { textContent: title + " (3)" } }), firstChild: { textContent: title + " " }, scrollIntoView() { this.scrolled++; } });
-// An anchor inside a hidden group: another inner tab's, or a record page's hidden pane.
-const hiddenIn = (a, group) => Object.assign(a, { closest: (q) => (q === `[${group}][hidden]` ? {} : null) });
+// A section's `sec-` anchor on a board, counting the times it is scrolled to.
+const anchor = (id) => ({ id, open: false, scrolled: 0, scrollIntoView() { this.scrolled++; } });
 const boards = {};
-const site = Object.assign(el(), { placed: 0, after() { this.placed++; } });
 const buttons = {};
-const made = [];
-let observed;
 const heard = {};
 const doc = {
-  getElementById: (id) => (id.startsWith("tab-") ? (buttons[id] ??= Object.assign(el(), { hidden: false, placed: 0, after() { this.placed++; } })) : id in boards ? boards[id] : el()),
+  getElementById: (id) => (id.startsWith("tab-") ? (buttons[id] ??= el()) : id in boards ? boards[id] : el()),
   addEventListener(ev, f) { (heard[ev] ??= []).push(f); }, querySelectorAll: () => [],
-  querySelector: (q) => (q === "#tabs > .kb-site[aria-current]" ? site : el()),
-  createElement: () => { const e = Object.assign(el(), { innerHTML: "" }); made.push(e); return e; },
+  querySelector: () => el(),
+  createElement: () => Object.assign(el(), { innerHTML: "" }),
   body: el(), title: "Agents",
 };
 const ctx = vm.createContext({
@@ -34,131 +29,51 @@ const ctx = vm.createContext({
   location: { hash: "", pathname: "/", search: "" },
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] }),
   EventSource: function () { return el(); }, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0,
-  MutationObserver: function (f) { observed = f; this.observe = () => {}; },
   requestAnimationFrame: (f) => f(),
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "app.js", "nav.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "app.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
-const outline = made.find((e) => e.className === "outl");
-const show = (tab, anchors, arg = "") => {
-  boards[tab] = { querySelectorAll: (q) => (q.startsWith("[id^=") ? anchors : []) };
-  vm.runInContext(`st.tab = ${JSON.stringify(tab)}; st.arg = ${JSON.stringify(arg)}`, ctx);
-  observed();
-};
-// The outline's entries in order, as [kind, id, title, marked].
-const entries = () => [...outline.innerHTML.matchAll(/<button([^>]*) data-(inner|sec)="([^"]*)"([^>]*)>([^<]*)</g)]
-  .map((m) => [m[2], m[3], m[5], /aria-current/.test(m[4])]);
+// docs/dashboards.md Sidebar: the sidebar lists the tabs and nothing under them; a tab's inner tabs
+// live in its page strip. The nav is the server's (assets.rs nav_html), and a script only marks and
+// wires its tab buttons. A source check, so a heuristic: no script names the sidebar's container at
+// all, and no line that names a tab button also inserts DOM or writes its innerHTML (ar-10508
+// removed the outline that did).
+const container = /#tabs\b|\.kb-nav\b|["'`]kb-nav["'`]|\.kb-site\b|(\$|getElementById)\(\s*["'`]tabs["'`]\s*\)/;
+const button = /["'`]tab-/;
+const inserts = /\.(after|before|append|appendChild|prepend|insertAdjacentHTML|insertAdjacentElement|insertBefore|replaceWith|replaceChildren)\s*\(|\.(inner|outer)HTML\s*\+?=/;
+const drawsIntoSidebar = (src) => src.split("\n").filter((l) => container.test(l) || (button.test(l) && inserts.test(l)));
 
-test("the open tab's anchors are listed under its button, by their own headings", () => {
-  show("infra", [anchor("sec-red", "Red now"), anchor("sec-ci", "CI")]);
-  assert.match(outline.innerHTML, /data-sec="red">Red now</);
-  assert.match(outline.innerHTML, /data-sec="ci">CI</);
-  assert.equal(buttons["tab-infra"].placed, 1);
+test("the sidebar lists tabs only: no script adds anything to it", () => {
+  const hits = readdirSync(dir).filter((f) => f.endsWith(".js")).flatMap((f) => drawsIntoSidebar(readFileSync(new URL(f, dir), "utf8")).map((l) => `${f}: ${l.trim()}`));
+  assert.deepEqual(hits, []);
 });
 
-test("a site of one tab hides its button, and the outline goes under the switcher's link for the open site", () => {
-  buttons["tab-kblab"] = Object.assign(el(), { hidden: true, placed: 0, after() { this.placed++; } });
-  show("kblab", [anchor("sec-now", "Now")]);
-  assert.equal(site.placed, 1);
-  assert.equal(buttons["tab-kblab"].placed, 0);
+test("the check catches the outline it replaced, and a split reach for the nav", () => {
+  for (const l of [
+    '  (tab.hidden && document.querySelector("#tabs > .kb-site[aria-current]") || tab).after(outline);',
+    '  $("tab-" + st.tab).after(outline);',
+    '  const nav = $("tabs");',
+    '  const nav = document.querySelector(".kb-nav");',
+    '  $("tab-" + n).innerHTML += sub;',
+  ]) assert.equal(drawsIntoSidebar(l).length, 1, l);
+  for (const l of ['  $("tab-" + n).setAttribute("aria-current", "page");', '  document.querySelector(\'meta[name="kb-site"]\')?.content']) assert.equal(drawsIntoSidebar(l).length, 0, l);
 });
 
-test("a fold is listed by its heading's title, without the count beside it", () => {
-  show("log", [anchor("sec-work", "Work"), anchor("sec-history", "History", "DETAILS")]);
-  assert.match(outline.innerHTML, /data-sec="history">History</);
-});
-
-test("a fold whose summary is a line, not a heading (the Overview's vitals tally), is not a section", () => {
-  const vitals = Object.assign(anchor("sec-vitals", "vitals: 3 of 4 off target", "DETAILS"), { querySelector: (q) => (q === ":scope > summary > h2" ? null : { firstChild: { textContent: "vitals: 3 of 4 off target" } }) });
-  show("kblab", [anchor("sec-work", "Work"), anchor("sec-agents", "Agents"), vitals, anchor("sec-ops", "Ops")]);
-  assert.deepEqual(entries().map((e) => e[2]), ["Work", "Agents", "Ops"]);
-});
-
-test("a tab with inner tabs lists them by title in strip order, the open one marked with its own sections under it", () => {
-  // Infra on Tests: Machines' and Runners' anchors are in hidden groups and drawn in another order.
-  const other = (id, title) => hiddenIn(anchor(id, title), "data-in");
-  show("infra", [other("sec-ci", "Runners"), other("sec-pools", "Job kinds"), anchor("sec-tests", "Tests"), anchor("sec-quarantine", "Quarantine"), other("sec-machines", "Machines")], "tests");
-  const inner = JSON.parse(vm.runInContext("JSON.stringify(INNER_TABS.infra.tabs.map((t) => t[1]))", ctx));
-  const at = inner.indexOf("Tests");
-  assert.deepEqual(entries().map((e) => e[2]), [...inner.slice(0, at + 1), "Tests", "Quarantine", ...inner.slice(at + 1)]);
-  assert.deepEqual(entries().filter((e) => e[3]).map((e) => e[1]), ["tests"]);
-  assert.doesNotMatch(outline.innerHTML, /Job kinds|data-sec="machines"/);
-});
-
-test("Reports on Archive lists its inner tabs, never Today's sections", () => {
-  const today = (id, title) => hiddenIn(anchor(id, title), "data-in");
-  show("reports", [today("sec-needs", "Needs you"), today("sec-stream", "Unread"), anchor("sec-archive", "Archive")], "archive");
-  assert.deepEqual(entries(), [["inner", "today", "Today", false], ["inner", "archive", "Archive", true], ["inner", "rundowns", "Rundowns", false]]);
-});
-
-test("an inner tab with no anchor of its own is still listed (Releases' Flow)", () => {
-  show("releases", [anchor("sec-releases", "Apps")]);
-  const want = JSON.parse(vm.runInContext("JSON.stringify(INNER_TABS.releases.tabs.map((t) => t[1]))", ctx));
-  assert.ok(want.includes("Flow"));
-  assert.deepEqual(entries().map((e) => e[2]), want);
-});
-
-test("a click on an inner tab opens it, from the top of the board", () => {
-  show("reports", [anchor("sec-needs", "Needs you"), anchor("sec-archive", "Archive")]);
-  boards.reports.scrollTop = 500;
-  outline.onclick({ target: { closest: (q) => (q === "[data-inner]" ? { dataset: { inner: "archive" } } : null) } });
-  assert.equal(vm.runInContext("st.arg", ctx), "archive");
-  assert.equal(boards.reports.scrollTop, 0);
-  assert.deepEqual(entries().filter((e) => e[3]).map((e) => e[1]), ["archive"], "the mark moves with the click, no repaint needed");
-});
-
-test("a record's anchor (an Archive day) is not listed, only the sections around it", () => {
-  const day = Object.assign(anchor("sec-day-2026-11-20", "2026-11-20", "DETAILS"), { dataset: { rec: "" } });
-  show("reports", [anchor("sec-needs", "Needs you"), anchor("sec-archive", "Archive"), day]);
-  assert.match(outline.innerHTML, /data-sec="archive">Archive</);
-  assert.doesNotMatch(outline.innerHTML, /2026-11-20/);
-});
-
-test("a wrapper div is not listed, even with a heading inside it", () => {
-  const wrap = Object.assign(anchor("sec-history", "Merges by hour", "DIV"), { querySelector: () => ({ firstChild: { textContent: "Merges by hour" } }) });
-  show("log", [anchor("sec-actions", "Actions", "DETAILS"), anchor("sec-changes", "Changes", "DETAILS"), wrap]);
-  assert.doesNotMatch(outline.innerHTML, /Merges/);
-});
-
-test("a section repainted away before the click leaves nothing pending", () => {
-  show("infra", [anchor("sec-red", "Red now"), anchor("sec-ci", "CI")]);
-  boards.infra = { querySelectorAll: () => [] };
-  outline.onclick({ target: { closest: (q) => (q === "[data-sec]" ? { dataset: { sec: "ci" } } : null) } });
-  assert.equal(vm.runInContext("st.section", ctx), null);
-});
-
-test("a section in a hidden pane of a record's page is left to its strip tab", () => {
-  const hid = hiddenIn(anchor("sec-p-legal-needs", "Needs you"), "data-pin");
-  show("projects", [anchor("sec-p-needs", "Needs you"), anchor("sec-p-flight", "In flight"), hid]);
-  assert.match(outline.innerHTML, /data-sec="p-flight">In flight</);
-  assert.doesNotMatch(outline.innerHTML, /p-legal-needs/);
-});
-
-test("one anchor is no outline", () => {
-  show("home", [anchor("sec-needs", "Needs you")]);
-  assert.equal(outline.innerHTML, "");
-});
-
-test("a repaint with the same sections writes nothing", () => {
-  show("costs", [anchor("sec-burn", "Burn"), anchor("sec-table", "Costs")]);
-  const placed = buttons["tab-costs"].placed;
-  show("costs", [anchor("sec-burn", "Burn"), anchor("sec-table", "Costs")]);
-  assert.equal(buttons["tab-costs"].placed, placed);
-});
-
-test("a click opens that section on the showing board, not a same-named one on a hidden board", () => {
-  const hidden = anchor("sec-table", "Queue", "DETAILS");
-  boards.flow = { querySelectorAll: () => [hidden] };
-  const here = anchor("sec-table", "Costs", "DETAILS");
-  show("costs", [anchor("sec-burn", "Burn"), here]);
-  outline.onclick({ target: { closest: (q) => (q === "[data-sec]" ? { dataset: { sec: "table" } } : null) } });
-  assert.equal(here.open, true);
-  assert.equal(here.scrolled, 1);
-  assert.equal(hidden.open, false);
+// The outline's inner-tab click is gone; a `#tab/section` link is the one path left that opens a
+// section on another inner tab, through seekSection and innerGo.
+test("a section link to another inner tab opens that tab's strip entry first", () => {
+  const tests = anchor("sec-tests");
+  boards.infra = { scrollTop: 0, querySelectorAll: (q) => (q.startsWith("[id^=") ? [tests] : []) };
+  const home = JSON.parse(vm.runInContext('JSON.stringify(homeOf("infra", "tests"))', ctx));
+  assert.ok(home, "Infra has an inner tab holding the tests section");
+  const other = JSON.parse(vm.runInContext("JSON.stringify(INNER_TABS.infra.tabs.map((t) => t[0]))", ctx)).find((id) => id !== home[0]);
+  vm.runInContext(`st.tab = "infra"; st.arg = ${JSON.stringify(other)}; st.section = "tests"; seekSection()`, ctx);
+  assert.equal(vm.runInContext("st.arg", ctx), home[0]);
+  assert.equal(tests.scrolled, 1);
 });
 
 test("a section painted later above the sought one does not leave it off screen, until the reader scrolls", () => {
-  const tests = anchor("sec-tests", "Tests");
+  const tests = anchor("sec-tests");
   const board = { scrollTop: 0, querySelectorAll: (q) => (q.startsWith("[id^=") ? [tests] : []) };
   // Where scrollIntoView leaves the board: the anchor's offset, which a paint above it raises.
   let offset = 400;
@@ -182,7 +97,7 @@ test("a section painted later above the sought one does not leave it off screen,
 });
 
 test("a reader's input or a new pending section ends the hold, and a hold never pulls back to an old section", () => {
-  const tests = anchor("sec-tests", "Tests");
+  const tests = anchor("sec-tests");
   const board = { scrollTop: 0, querySelectorAll: (q) => (q.startsWith("[id^=") ? [tests] : []) };
   let offset = 400;
   tests.scrollIntoView = function () { this.scrolled++; board.scrollTop = offset; };
