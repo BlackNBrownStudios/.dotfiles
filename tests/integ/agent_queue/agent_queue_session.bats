@@ -399,16 +399,16 @@ load 'common'
   AGENT_CALLER_FAKE='{"kind":"dispatch","item":"u1","claude":true}' AGENT_QUEUE_ITEM=u1 run "$AQ" add --project game --priority urgent --slug d1 "a session's urgent"
   assert_success
   assert_not_called 'start --item d1'
-  # Held work waits in queued/ on its own hold, row or no row (ar-3628 P3): nothing starts.
+  # Held work from the human waits on its board row with its gate (ar-10197): nothing starts.
   run "$AQ" add --project level --priority urgent --tags at:23:59 --slug n1 "tonight"
-  assert_success
-  assert_output --partial 'queued n1 -> '
+  assert_failure 5
+  assert_output --partial 'held n1 -> level:'
   assert_not_called 'start --item n1'
   "$AQ" add --project level --running --slug par "parent" >/dev/null
   run "$AQ" add --project level --priority urgent --after par --slug a1 "after parent"
-  assert_success
-  assert_output --partial 'queued a1 -> '
-  [ "$(field "$(item queued a1)" after)" = par ] || fail "a1 does not wait on par"
+  assert_failure 5
+  assert_output --partial 'held a1 -> level:'
+  assert_output --regexp '#after/lv-[0-9]+'
   assert_not_called 'start --item a1'
 }
 
@@ -506,9 +506,9 @@ load 'common'
   assert_success
   assert_called 'fleet-dispatch start --item ch-p1'
   assert_called 'fleet-dispatch start --item ch-p3'
-  # P2 names P1, so it waits on it by item after: in queued/, not on a board row (ar-3628 P3), and does not start;
+  # P2 names P1, so it is its own row gated on P1's (ar-10518), and does not start;
   # P3 is unmarked, so it starts beside P1 (ar-10422).
-  [ "$(field "$(item queued ch-p2)" after)" = ch-p1 ] || fail "ch-p2 is not queued after ch-p1"
+  assert_line "held ch-p2 -> level:lv-2 (#after/lv-1)"
   assert_not_called 'start --item ch-p2'
   printf '%s\n' '## Phases' '- [ ] P1 one' > "$SANDBOX/lo.md"
   run "$AQ" add --plan "$SANDBOX/lo.md" --project game --priority low --slug lo

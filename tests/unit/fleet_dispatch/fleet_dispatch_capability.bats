@@ -284,3 +284,26 @@ approved_fixture() {
   run qitem queued gm-1
   assert_failure
 }
+
+@test "route: a compliance skip does not hold a row whose human sign-off is recorded on it; a row without one still joins the sheet (ar-10103)" {
+  printf '%s\n' '- (compliance) privacy' >> "$DISPATCH_POLICY"
+  project game beta "$SANDBOX/repos/game"
+  mkdir -p "$HOME/.agent/asks/game"
+  printf 'id: ok1\nstatus: answered\nanswered_by: human\nkind: question\nanswer: a: take it\nquestion: q?\noptions: a|b\n' > "$HOME/.agent/asks/game/ok1.md"
+  # take_approved_rows' move: same id, the answer tag kept, so the row is committed work and no skip holds it
+  row game agent gm-1 "- [ ] docs(security): draft the audit note gm-1 #ask/ok1/a $T <!-- id:gm-1 -->"
+  # NEGATIVE CONTROL: pmp-422, re-filed with #requested and no answer tag (an agent may write #requested): held
+  row game agent gm-2 "- [ ] docs(security): draft the privacy note gm-2 #requested $T <!-- id:gm-2 -->"
+  # NEGATIVE CONTROL: no sign-off on the row at all
+  row game agent gm-3 "- [ ] feat(game): privacy check gm-3 $T <!-- id:gm-3 -->"
+  local k
+  for k in gm-1 gm-2 gm-3; do SKIPV_CAP='' skipv "$k" compliance; done
+  stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
+  stub agentctl 'exit 0'
+  kpi_bar 0
+  run moves
+  assert_output $'gm-1 -\ngm-2 sheet\ngm-3 sheet'
+  # the signed-off row reads as neither the human's nor a shaping item's, and names no compliance skip
+  run jq -c '.rows[] | select(.key == "gm-1") | [(.state | IN("human", "shaping")), ((.why // "") | test("compliance"))]' <<<"$({ cmd_row_state --dry-run --json || true; })"
+  assert_output '[false,false]'
+}

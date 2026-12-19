@@ -144,6 +144,7 @@ HPV_TOTAL=32536540 HPV_AVAIL=17162760 HPV_PODS=12275390 HPV_BOOKED=14980468
 }
 
 @test "hosts reads hp-victus's 2026-12-08 memory and booking as open, with its room; the old percent arithmetic read it as under the floor" {
+  export HOSTNAME=razer-laptop   # the fixture's worker is named as the machine this suite runs on in the fleet: the pin in common.bash keeps it a worker (ar-10174)
   project game beta "$SANDBOX/repos/game"
   echo '{"razer-laptop": {"cpu": 0.21, "cpu_alloc": 16, "mem": 15340000000, "mem_alloc": 22580000000}}' > "$NOTES_FIXTURE/hub.booked"
   WORKER_MEM="mem $HPV_TOTAL $HPV_AVAIL $HPV_PODS 9437184 2097152 0" worker '2.0 16 1 52'

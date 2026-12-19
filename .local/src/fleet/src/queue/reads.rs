@@ -1,4 +1,4 @@
-//! The queue's read verbs that run native: `mine`, `ask-holds` and `lock-miss`. Each refusal says
+//! The queue's read verbs that run native: `mine`, `ask-holds` and `lock-miss` (`human-work` is humanwork.rs). Each refusal says
 //! what the bash verb said (`agent-queue: <why>` on stderr, exit 1); a lock that stays busy exits 75.
 //! The rest of lib/list.sh's read verbs are still the bash entry's (plan phase P9 and its splits).
 
@@ -12,13 +12,13 @@ use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
 /// The queue's settings as the bash entry sets them, else the exit of the refusal it printed.
-fn setting() -> Result<Setting, i32> {
+pub(super) fn setting() -> Result<Setting, i32> {
     let exe = front::own_exe().map_err(|e| die(format!("cannot resolve its own path: {e}")))?;
     add::settings(&exe).map_err(die)
 }
 
 /// `read` under the shared queue lock, as lock_read took it; `Err` is the exit when it cannot be had.
-fn locked<T>(s: &Setting, read: impl FnOnce() -> T) -> Result<T, i32> {
+pub(super) fn locked<T>(s: &Setting, read: impl FnOnce() -> T) -> Result<T, i32> {
     let c = add::call("read", &add::world_args(s), vec![]).map_err(die)?;
     match cli::read_shared(&c, &s.dir, read) {
         Ok(Ok(v)) => Ok(v),
@@ -27,7 +27,7 @@ fn locked<T>(s: &Setting, read: impl FnOnce() -> T) -> Result<T, i32> {
     }
 }
 
-fn print(lines: &[String]) {
+pub(super) fn print(lines: &[String]) {
     let mut out = std::io::stdout().lock();
     for l in lines {
         let _ = writeln!(out, "{l}");

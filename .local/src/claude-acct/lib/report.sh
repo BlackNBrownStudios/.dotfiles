@@ -3,8 +3,8 @@
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 #
 # The numbers and the words of each report are the Rust core's (`claude-acct store`, the fleet crate's
-# src/acct/report.rs); what stays here is the reading and the writing: the usage readers (usage.sh), the
-# Prometheus query, the sources file, the gateway's /key/info and config yaml, the textfile's lease and its
+# src/acct/report.rs), and the usage rows are `store usage` (src/acct/fetch.rs, through the entry's acct_usage);
+# what stays here is the Prometheus query, the gateway's /key/info and config yaml, the textfile's lease and its
 # temp file and rename, and each verb's arguments.
 
 # allowance_text -> the allowance in force and where it comes from, for the fleet line (`store allowance`)
@@ -21,10 +21,10 @@ cmd_cost() {
 # status [--json]: one row a source and the fleet line under them (`store status`)
 cmd_status() {
     if [[ "${1:-}" == --json ]]; then
-        all_json | jq -s .
+        acct_usage usage --all | jq -s .
         return
     fi
-    all_json | acct_store status --now "$(now_s)" --allow "$(allowance_text)"
+    acct_usage usage --all | acct_store status --now "$(now_s)" --allow "$(allowance_text)"
 }
 
 # textfile [dir]: written to a temp file and renamed, so a scrape never reads half. With no dir
@@ -45,7 +45,7 @@ cmd_textfile() {
         (( lease == 0 )) || { echo "claude-acct: textfile skipped, fleet-lease cannot tell who holds the lease (exit $lease)" >&2; return 0; }
     fi
     tmp=$(mktemp "$dir/.claude_acct.prom.XXXXXX") || return 1
-    if rows=$(all_json) && acct_store textfile --now "$(now_s)" <<< "$rows" >> "$tmp" &&
+    if rows=$(acct_usage usage --all) && acct_store textfile --now "$(now_s)" <<< "$rows" >> "$tmp" &&
         chmod 0644 "$tmp" && mv -f "$tmp" "$dir/claude_acct.prom"; then
         return 0
     fi
@@ -93,7 +93,7 @@ print(json.dumps({"aliases": r.get("model_group_alias") or {}, "fallbacks": fb})
     fi
     # A litellm-key source names its key by file; its alias, which the key list carries, comes from
     # /key/info on that key, so the Consumers row of the key can show the source's room.
-    srcs=$(sources | while IFS=$'\037' read -r name kind ref reserve _ parent _ priority _; do
+    srcs=$(acct_usage sources | while IFS=$'\037' read -r name kind ref reserve _ parent _ priority _; do
         alias=''
         [[ "$kind" == litellm-key ]] && alias=$(acct_route gateway-get "$ref" /key/info | jq -r '.info.key_alias // empty' 2>/dev/null)
         jq -nc --arg name "$name" --arg kind "$kind" --arg reserve "$reserve" --arg parent "$parent" \
@@ -139,8 +139,8 @@ room_source() {
         esac
         shift
     done
-    IFS=$'\037' read -r _ kind ref _ _ parent _ < <(sources 2>/dev/null | awk -F'\037' -v n="$name" '$1 == n')
-    row=$(USAGE_ONLY="$name $parent" all_json nospend | jq -c --arg n "$name" 'select(.name == $n)')
+    IFS=$'\037' read -r _ kind ref _ _ parent _ < <(acct_usage sources 2>/dev/null | awk -F'\037' -v n="$name" '$1 == n')
+    row=$(acct_usage usage --all --nospend --only "$name $parent" | jq -c --arg n "$name" 'select(.name == $n)')
     if [[ -z "$row" ]]; then
         echo "claude-acct: no source '$name' in $ACCOUNTS_FILE or $SRC_CONF" >&2
         return 3
@@ -150,29 +150,29 @@ room_source() {
 
 # room [--json]: where an automatic start may go. Only automatic starts ask this: `cl`, a running
 # session and a hand start are never refused. The verdict is each usage row's `room` object, written
-# once in usage_json; `store room` picks the best account whose room is ok and says why when none is. --json
+# once in `store usage`; `store room` picks the best account whose room is ok and says why when none is. --json
 # prints the same answer for readers: {pick (that account's name, or null), why (the refusal
 # sentence, or null), accounts (every account's name, dir, state, rank, live and room), sources (every
 # row of the sources file, the same fields with its kind: fleet-dispatch routes over them), fleet
 # (the fleet sum's keeps, rate, burn, working_cost and spare, and carries: the working Opus sessions the
 # accounts sustain at pace, null unread; spare is fleet-dispatch's pace target)}.
 cmd_room() {
-    local json='' rows=usage_json
+    local json='' all=''
     case "${1:-}" in
         "") ;;
-        --json) json=1 rows=all_json ;;
+        --json) json=1 all=--all ;;
         --source) shift; room_source "${1:?usage: claude-acct room --source <name> [--model <gateway model>] [--json]}" "${@:2}"; return ;;
         *) echo "usage: claude-acct room [--json | --source <name> [--model <gateway model>] [--json]]" >&2; return 3 ;;
     esac
-    # Only --json has a reader for the sources (all_json); the sentence is about the accounts alone.
-    "$rows" nospend | acct_store room --now "$(now_s)" ${json:+--json}
+    # Only --json has a reader for the sources (--all); the sentence is about the accounts alone.
+    acct_usage usage --nospend ${all:+"$all"} | acct_store room --now "$(now_s)" ${json:+--json}
     return "${PIPESTATUS[1]}"
 }
 
 # models <source>: the ids the source's key may call, one a line, from the gateway's /v1/models (ladder-scout's catalog).
 cmd_models() {
     local name="${1:?usage: claude-acct models <source>}" kind='' ref=''
-    IFS=$'\037' read -r _ kind ref _ < <(sources 2>/dev/null | awk -F'\037' -v n="$name" '$1 == n')
+    IFS=$'\037' read -r _ kind ref _ < <(acct_usage sources 2>/dev/null | awk -F'\037' -v n="$name" '$1 == n')
     if [[ "$kind" != litellm-key ]]; then
         echo "claude-acct: no litellm-key source '$name' in $SRC_CONF" >&2
         return 3
@@ -183,14 +183,10 @@ cmd_models() {
     }
 }
 
-# usage-source <name>: the usage JSON of one row of the sources file (fetch_source), for store read-remote: another host's
-# claude-acct asks the host its row names (host=) this, with CLAUDE_ACCT_HOST set to that host so it reads the row itself.
-cmd_usage_source() {
-    local name='' kind='' ref=''
-    IFS=$'\037' read -r name kind ref _ < <(sources 2>/dev/null | awk -F'\037' -v n="${1:-}" '$1 == n')
-    [[ -n "$name" ]] || { echo "claude-acct: no source '${1:-}' in $SRC_CONF" >&2; return 3; }
-    fetch_source "$name" "$kind" "$ref"
-}
+# usage-source <name>: the usage JSON of one row of the sources file (`store fetch-source`, exit 3 when no row has the name):
+# another host's claude-acct asks the host its row names (host=) this, with CLAUDE_ACCT_HOST set to that host so it reads
+# the row itself.
+cmd_usage_source() { acct_usage fetch-source -- "${1:-}"; }
 
 # source-host <name>: the host that reads the source when its host= names others than this one (store source-host), nothing
 # when this host reads it: fleet-dispatch places a harness on that source there, never here (here_harness_why).
@@ -204,9 +200,9 @@ cmd_check() {
     local all hours gap
     case "${1:-}" in
         usage)
-            # TTL=0 in the subshell: every account is read live, so a read that fails now trips even
-            # while an earlier success is still cached (the cache is for starts, not for this judge)
-            (TTL=0; usage_json nospend) | acct_store check-usage
+            # --ttl 0: every account is read live, so a read that fails now trips even while an
+            # earlier success is still cached (the cache is for starts, not for this judge)
+            acct_usage usage --nospend --ttl 0 | acct_store check-usage
             return "${PIPESTATUS[1]}" ;;
         pace)
             # A source past its line is the room verdict's own words (pace, reserve, capped), never a
@@ -217,8 +213,8 @@ cmd_check() {
             # claude-acct-usage watch), so it is not named twice. A source source.ALERT leaves out (one
             # whose pace line dispatch rides) is never over pace here, though an unread one still trips: dispatch keeps to its
             # room either way.
-            alert_ready || return 2
-            all=$(all_json nospend) || return 2
+            acct_usage alert-ready || return 2
+            all=$(acct_usage usage --all --nospend) || return 2
             acct_store check-pace --now "$(now_s)" <<< "$all" ;;
         underuse)
             # The other side of pace: a plan source (Codex) whose week resets within UNDERUSE_HOURS
@@ -228,7 +224,7 @@ cmd_check() {
             hours=$(settings_get pace.UNDERUSE_HOURS); gap=$(settings_get pace.UNDERUSE_GAP_PCT)
             [[ -n "$hours" && -n "$gap" ]] || return 2
             shift
-            all=$(all_json nospend) || return 2
+            all=$(acct_usage usage --all --nospend) || return 2
             acct_store check-underuse --now "$(now_s)" --hours "$hours" --gap "$gap" -- "$@" <<< "$all" ;;
         *) echo "usage: claude-acct check usage|pace|underuse|tokens [source...]" >&2; return 2 ;;
     esac
