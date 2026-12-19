@@ -191,6 +191,16 @@ calls_where() {
   done
 }
 
+# hop_why <host> <file>: why a read on <host> whose stderr and exit code are <file>.err and <file>.rc came back empty.
+# ssh's own failure (rc 255) is named by its one reader; any other is the host's own first line.
+hop_why() {
+  local rc why
+  rc="$(cat "$2.rc" 2>/dev/null)"
+  if [ "$rc" = 255 ]; then why="$(fleet_ssh_why "$1" "$(cat "$2.err")")"
+  else why="$(head -n 1 "$2.err" 2>/dev/null)"; fi
+  printf '%s' "${why:-no answer (exit ${rc:-none})}"
+}
+
 # every_node <lanes> -> those of <lanes> no lease holds (lane_lease names none): every machine makes their calls.
 every_node() {
   local a out=""
@@ -223,7 +233,7 @@ peer_calls() {
 # unread one said on stderr; every call read joins <dir>/calls, one per call id (a call is one line on one machine,
 # and the lease holder's read may carry it too).
 peer_merge() {
-  local d="$1" h hs why rc peers='{"read":[],"unread":{}}' files=()
+  local d="$1" h hs why peers='{"read":[],"unread":{}}' files=()
   if [ -s "$d/peers.roster.rc" ]; then
     why="the fleet roster did not read ($(head -n 1 "$d/peers.roster.err"))"
     say "$why, so the calls of $2 are this machine's own"
@@ -234,13 +244,7 @@ peer_merge() {
       if ! [[ "$h" =~ $HOST_RE ]]; then why="not a roster host name"
       elif jq -e 'type == "array"' "$d/calls.peer.$h" >/dev/null 2>&1; then
         peers="$(jq -c --arg h "$h" '.read += [$h]' <<<"$peers")"; files+=("$d/calls.peer.$h"); continue
-      else
-        rc="$(cat "$d/calls.peer.$h.rc" 2>/dev/null)"
-        # ssh's own failure (rc 255) is named by its one reader; any other is the peer's own first line.
-        if [ "$rc" = 255 ]; then why="$(fleet_ssh_why "$h" "$(cat "$d/calls.peer.$h.err")")"
-        else why="$(head -n 1 "$d/calls.peer.$h.err" 2>/dev/null)"; fi
-        why="${why:-no answer (exit ${rc:-none})}"
-      fi
+      else why="$(hop_why "$h" "$d/calls.peer.$h")"; fi
       say "the calls of $2 on $h could not be read ($why), so the verdicts judged there read as under no prompt"
       peers="$(jq -c --arg h "$h" --arg w "$why" '.unread[$h] = $w' <<<"$peers")"
     done
@@ -297,10 +301,8 @@ eval_collect() {
   while IFS=$'\t' read -r h l lanes; do
     [ -n "$h" ] || continue
     if ! jq -e 'type == "array"' "$d/calls.held.$l" >/dev/null 2>&1; then
-      # ssh's own failure (rc 255) is named by its one reader; any other is the holder's own first line.
-      if [ "$(cat "$d/calls.held.$l.rc")" = 255 ]; then why="$(fleet_ssh_why "$h" "$(cat "$d/calls.held.$l.err")")"
-      else why="$(head -n 1 "$d/calls.held.$l.err")"; fi
-      say "the calls of $lanes are on $h, which holds the $l lease, and could not be read there (${why:-no answer}): run judge-eval on $h"
+      why="$(hop_why "$h" "$d/calls.held.$l")"
+      say "the calls of $lanes are on $h, which holds the $l lease, and could not be read there ($why): run judge-eval on $h"
       return 1
     fi
     say "the calls of $lanes are read on $h, which holds the $l lease"
