@@ -679,16 +679,19 @@ EOF
     bash -e clock.sh && bash -e base.sh && set -a && . "$d/env" && set +a && bash -e step.sh)
 }
 
+# The unit and integ picks run side by side (ar-10070), so their calls reach calls.log in either order: read them sorted.
+sorted_calls() { grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log" | LC_ALL=C sort; }
+
 @test "a pull request picks against its first parent, a merge queue run against its fetched group base; the schedule and a manual run pick every file, and no push trigger is left" {
   run run_step "$WF" weights plan pull_request
   assert_success
-  run grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_output "$(printf '%s\n' 'pick unit HEAD^1' 'pick integ HEAD^1')"
+  run sorted_calls
+  assert_output "$(printf '%s\n' 'pick integ HEAD^1' 'pick unit HEAD^1')"
   # A merge queue run fetches the main tip its group sits on and picks what the whole group can affect (plan ci-queue-run-pick P2).
   run run_step "$WF" weights plan merge_group
   assert_success
-  run grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_output "$(printf '%s\n' 'git fetch --no-tags --depth=1 --filter=blob:none origin base0000' 'pick unit base0000' 'pick integ base0000')"
+  run sorted_calls
+  assert_output "$(printf '%s\n' 'git fetch --no-tags --depth=1 --filter=blob:none origin base0000' 'pick integ base0000' 'pick unit base0000')"
   run python3 -I -c 'import sys, yaml
 s = [s for s in yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"] if s.get("id") == "base"][0]
 print(s["env"]["QUEUE_BASE"])' "$WF"
@@ -711,8 +714,8 @@ print(s["env"]["QUEUE_BASE"])' "$WF"
   for ev in schedule workflow_dispatch; do
     run run_step "$WF" weights plan "$ev"
     assert_success
-    run grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
-    assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
+    run sorted_calls
+    assert_output "$(printf '%s\n' 'pick integ' 'pick unit')"
   done
   # The schedule is the only run on main that is not manual (ci.md: the full suite runs on main at least every three hours).
   run python3 -I -c 'import sys, yaml
