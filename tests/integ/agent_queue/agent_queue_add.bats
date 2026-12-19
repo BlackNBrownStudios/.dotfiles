@@ -408,8 +408,9 @@ load 'common'
   # negative control: --repeat files every phase as new work, P2 again gated on P1's row (ar-10518)
   run "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq --repeat
   assert_success
-  [ -n "$(item queued rq-p1)" ]
-  assert_line --regexp '^held rq-p2 -> level:lv-[0-9]+ \(#after/lv-9\)$'
+  r=$(field "$(item queued rq-p1)" row)
+  [ -n "$r" ] || fail "the repeated p1 has no row"
+  assert_line --regexp "^held rq-p2 -> level:lv-[0-9]+ \\(#after/${r#level:}\\)\$"
 }
 
 @test "add --plan skips a phase another item landed under its own slug, named in its task or its plan: field (ar-1613)" {
