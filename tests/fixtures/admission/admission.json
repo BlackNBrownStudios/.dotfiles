@@ -291,6 +291,16 @@
       "reason": "the human's plan approval is their go-ahead, so the epic files at once and the plan's chain is not held behind inbox-triage (planning.md Epic:, 2026-12-16)",
       "owner": "human",
       "active": true
+    },
+    {
+      "id": "notes-admit-plan-phase",
+      "layer": "notes-cli",
+      "who": "agent-queue add --plan (a vouched --origin plan), from any session or item",
+      "trigger": "a plan's phase row: the first phase's story row and each later phase's row held #after/<the phase before>",
+      "skips": "outbox",
+      "reason": "add --plan gates each later phase's row on the id of the row before it, which an outbox line does not have, so with this row off a session's chain is queued as items held on items (ar-10518, ask c2zLZo); the plan is the phases' record and they never went through triage",
+      "owner": "human",
+      "active": true
     }
   ]
 }

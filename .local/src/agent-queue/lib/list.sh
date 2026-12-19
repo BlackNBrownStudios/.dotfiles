@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-queue lib/list.sh: The read-only listings (list, next, show, mine, mix, ask-holds, human-work, stats, admission and lock-miss) and the index and JSON views they read (queue_index, items_json, item_json, snap_json, collect). The store core (lock, find, states, moves) is Rust, called through lib/core.sh.
+# agent-queue lib/list.sh: The read-only listings (list, next, show, mix, stats and admission) and the index and JSON views they read (queue_index, items_json, item_json, snap_json, collect). The store core (lock, find, states, moves) is Rust, called through lib/core.sh.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # mix [--json] -> each class of service (AQ_CLASSES, on or off): its share, its `projects` (fleet-dispatch's
@@ -158,96 +158,6 @@ show_print() {
   if [ -n "$json" ]; then item_json "$f"; return; fi
   printf 'state: %s\nfile: %s\n' "$(state_of "$f")" "$f"
   cat -- "$f"
-}
-
-# resume_takes <command line> [inner] -> "<verb><TAB><slug><TAB><flag>" for each agent-queue cancel, return
-# or move the line runs, flag `drop` for a return --drop and `cancelled` for a move --status cancelled; the
-# slug is the first word after the verb that is not a flag. Its words are read as a shell reads them
-# (xargs: quotes, never an expansion), else split on blanks when its quotes do not pair (a prompt's
-# "don't"); &&, || and ; end one command, spaced or not, and | does when spaced. A quoted word that runs
-# agent-queue (bash -c '...') is read once more, so the command inside it counts.
-resume_takes() {
-  local line out i j verb slug flag w2
-  local -a w=()
-  line="$(sed 's/&&/ \&\& /g; s/||/ || /g; s/;/ ; /g' <<<"$1")"
-  out="$(xargs printf '%s\n' <<<"$line" 2>/dev/null)" || out="$(tr -s '[:space:]' '\n' <<<"$line")"
-  while IFS= read -r w2; do
-    if [ -z "${2:-}" ] && [[ "$w2" == *agent-queue*[[:space:]]* ]]; then resume_takes "$w2" inner; else w+=("$w2"); fi
-  done <<<"$out"
-  for ((i = 0; i < ${#w[@]}; i++)); do
-    [ "${w[i]##*/}" = agent-queue ] || continue
-    verb="${w[i + 1]-}" slug="" flag=""
-    case "$verb" in cancel | return | move) ;; *) continue ;; esac
-    for ((j = i + 2; j < ${#w[@]}; j++)); do
-      case "${w[j]}" in
-        '&&' | '||' | '|' | ';') break ;;
-        --drop) flag=drop ;;
-        --status=cancelled) flag=cancelled ;;
-        --status) [ "${w[j + 1]-}" != cancelled ] || flag=cancelled ;;
-        -*) ;;
-        *) [ -n "$slug" ] || slug="${w[j]}" ;;
-      esac
-    done
-    [ -z "$slug" ] || printf '%s\t%s\t%s\n' "$verb" "$slug" "$flag"
-  done
-}
-
-# answer_spares <ask id> <answer>: the answer drops nothing as cancel_guard reads one: its first word, cut as
-# cancel_guard cuts it, is one of the ask's options and not cancel or drop, and no word of it says cancel or
-# drop (AQ_CANCEL_WORD). Any other answer is held for the human: cancel_guard also takes a worded one
-# through agent-ask answer-names ("dropping it", an option's note), which a word match alone would miss.
-answer_spares() {
-  local a opts
-  read -r a _ <<<"$2"; a="${a%[.,;:!]}"; a="${a,,}"
-  [ -n "$a" ] && ! grep -qxE "$AQ_CANCEL_ANSWERS" <<<"$a" && ! grep -qiE "$AQ_CANCEL_WORD" <<<"$2" || return 1
-  opts="$(ask_options "$1" | sed 's/[=[:space:]].*//; s/[.,;:!]$//' | tr '[:upper:]' '[:lower:]')"
-  grep -qxF -- "$a" <<<"$opts"
-}
-
-# human-work <ask id> [--answer <answer>] -- each active item the human asked for (human_work) that the ask,
-# once answered, could take off the queue past cancel_guard, one slug per line: one its resume command cancels
-# (cancel, move --status cancelled), returns with --drop or returns with no board row (the chain a return takes
-# included), and one the ask names while it offers a cancel or drop option, the answer cancel_guard reads.
-# With --answer, the named ones count unless that answer drops nothing (answer_spares): keep, park or
-# return takes nothing off the queue, so agent-ask lets the judge give it. The resume's count on any
-# answer. Only the human drops their own work (ar-5962: the judge answered PVqj0D, whose resume cancelled
-# hc-820, a row the human had requested). The tests are human_work's and cancel_guard's own, so the two
-# cannot drift.
-cmd_human_work() {
-  local id="${1:-}" f verb slug flag g s named=1 FILES=()
-  # gate: none
-  [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || die "usage: agent-queue human-work <ask id> [--answer <answer>]"
-  f="$(compgen -G "$AQ_ASKS/*/$id.md" | awk 'NR == 1')"
-  [ -n "$f" ] || die "ask $id: no such ask"
-  if [ "${2:-}" = --answer ] && answer_spares "$id" "${3:-}"; then named=""; fi
-  lock_read
-  {
-    while IFS=$'\t' read -r verb slug flag; do
-      g="$(find_item "$slug")" || continue
-      case "$verb:$flag" in
-        cancel:* | move:cancelled) printf '%s\t%s\n' "$slug" "$g" ;;
-        return:drop) chain_of "$slug" "$g" ;;
-        return:*) chain_of "$slug" "$g" | while IFS=$'\t' read -r s g; do [ -n "$(item_row "$g")" ] || printf '%s\t%s\n' "$s" "$g"; done ;;
-      esac
-    done < <(resume_takes "$(sed -n '/^resume: */{s///p;q;}' "$f")") |
-      while IFS=$'\t' read -r s g; do human_work "$(fm_get "$g" from)" "$(fm_get "$g" tags)" && printf '%s\n' "$s"; done
-    [ -n "$named" ] && ask_offers_cancel "$id" && list_files review running queued
-    if ((${#FILES[@]})); then
-      # The header's slug, from and tags lines alone, in one pass, as ask-holds reads them. A tab is IFS
-      # whitespace, so an empty from would hand the tags to read as from.
-      awk -v OFS='\t' '
-        function flush() { if (slug != "") print slug, (from == "" ? "-" : from), tags }
-        FNR == 1 { flush(); slug = ""; from = ""; tags = ""; head = 1 }
-        !head { next }
-        $0 == "---" { head = 0; next }
-        /^slug: / { slug = substr($0, 7) }
-        /^from: / { from = substr($0, 7) }
-        /^tags: / { tags = substr($0, 7) }
-        END { flush() }' "${FILES[@]}" |
-        while IFS=$'\t' read -r s g flag; do human_work "$g" "$flag" && ask_names "$f" "$s" && printf '%s\n' "$s"; done
-    fi
-  } | sort -u
-  return 0
 }
 
 # cmd_stats: --fix-since <epoch> is a Sentinel watch's fix watermark (0 for none): chain.h24 counts from the later of it and

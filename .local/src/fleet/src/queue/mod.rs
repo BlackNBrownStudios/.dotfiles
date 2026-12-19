@@ -2,7 +2,7 @@
 //! the native add verb (add), which runs an add's steps in order.
 //! The bash verbs reach it through `agent-queue store <op>` (cli) until they are ported. Beside
 //! it, the pure decisions the gates and intake make: an ask's state (asks), the hold tags and their
-//! board gates (tags, glob), whether a queued item may start (hold), who may add (admission) and the rest of intake admission (admit, its ops admitops), and who already holds a piece of work (owners), with the checks an add makes of it (addcheck, its ops addops) and the steps of an add that need no other bash (additem: guards, cwd project, priority, the item write; its ops addops) and the resolve and admit steps of an add (addsteps: the project, credit, weight and slug, and its gates; its ops addstepops), and the story row an add files or links (story, storyfile, storyprio, its ops storyops), with the rows an item takes, its board row's run or start mark, a row's shape signature and slugify (takes, its ops takesops), and backfill-briefs, which gives a row its item's brief and a row-less item its row (brief, its verb briefops). A plan's Phases checklist as add --plan reads it: its wait markers, phase keys and groups (plan, its ops planops), an item's phases:, phase_keys: and after: kept to its plan's lines as they read now (phaseresolve), and the un-start of a board row a close refused for its open children (rowparent). The pure parts of set.sh and settle.sh (a field's check, the order place writes, who an attribution credits, the items a return takes along) are store ops (setops). The gate verb and the writers that put a hold on a row or an item (board, gate, writers) reach bash through gateops. The read verbs that run native, mine, ask-holds and lock-miss, are reads. `recs` reads item files into the records of a listing (list.sh item_recs).
+//! board gates (tags, glob), whether a queued item may start (hold), who may add (admission) and the rest of intake admission (admit, its ops admitops), and who already holds a piece of work (owners), with the checks an add makes of it (addcheck, its ops addops) and the steps of an add that need no other bash (additem: guards, cwd project, priority, the item write; its ops addops) and the resolve and admit steps of an add (addsteps: the project, credit, weight and slug, and its gates; its ops addstepops), and the story row an add files or links (story, storyfile, storyprio, its ops storyops), with the rows an item takes, its board row's run or start mark, a row's shape signature and slugify (takes, its ops takesops), and backfill-briefs, which gives a row its item's brief and a row-less item its row (brief, its verb briefops). A plan's Phases checklist as add --plan reads it: its wait markers, phase keys and groups (plan, its ops planops), the plan file's own lines it reads and writes, its epic, rows:, phase titles and taken rows (crate::plans, its ops planfile), an item's phases:, phase_keys: and after: kept to its plan's lines as they read now (phaseresolve), and the un-start of a board row a close refused for its open children (rowparent). The pure parts of set.sh and settle.sh (a field's check, the order place writes, who an attribution credits, the items a return takes along) are store ops (setops). The gate verb and the writers that put a hold on a row or an item (board, gate, writers) reach bash through gateops. The read verbs that run native, mine, ask-holds and lock-miss, are reads (reads), and so is human-work (humanwork), whose matchers for a cancel (the cancel word, a cancel answer, an ask that names a slug or offers a cancel) are store ops shared with cancel_guard (cancel). `recs` reads item files into the records of a listing (list.sh item_recs).
 
 pub mod add;
 pub mod addcheck;
@@ -18,17 +18,20 @@ pub mod asks;
 pub mod board;
 pub mod brief;
 pub mod briefops;
+pub mod cancel;
 pub mod cli;
 pub mod gate;
 pub mod gateops;
 pub mod glob;
 pub mod hold;
+pub mod humanwork;
 pub mod itemevent;
 pub mod lock;
 pub mod miss;
 pub mod owners;
 pub mod phaseresolve;
 pub mod plan;
+pub mod planfile;
 pub mod planops;
 pub mod reads;
 pub mod recs;

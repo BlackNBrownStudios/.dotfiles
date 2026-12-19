@@ -248,6 +248,57 @@ load 'fleet_dispatch_reap_pr'
 }
 
 
+# base_gh -- pr_item's gh, plus the PR's base and rollup ($NOTES_FIXTURE/pr.json, `pr view --json baseRefName,statusCheckRollup`)
+# and main's tip: its check runs ($NOTES_FIXTURE/main.runs) and commit statuses ($NOTES_FIXTURE/main.status), each read through the call's own -q/--jq.
+# base_red <PR conclusion> <main conclusion> writes them: the PR's `shell tests` job reads <PR conclusion> beside a green lint, and main's `shell tests` run <main conclusion>.
+base_gh() {
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
+q=; prev=; for a in "$@"; do case $prev in -q | --jq) q=$a ;; esac; prev=$a; done
+case "$*" in
+*"--json baseRefName,statusCheckRollup"*) jq -r "$q" "$NOTES_FIXTURE/pr.json" ;;
+api\ */commits/main/check-runs*) jq -r "$q" "$NOTES_FIXTURE/main.runs" ;;
+api\ */commits/main/status*) jq -r "$q" "$NOTES_FIXTURE/main.status" ;;
+*) [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state" ;;
+esac'
+}
+base_red() {
+  jq -cn --arg c "$1" '{baseRefName: "main", statusCheckRollup: [["shell tests", $c, 11], ["lint", "SUCCESS", 12]]
+    | map({__typename: "CheckRun", name: .[0], workflowName: "tests", status: "COMPLETED", conclusion: .[1], detailsUrl: "https://github.com/o/game/actions/runs/101/job/\(.[2])"})}' > "$NOTES_FIXTURE/pr.json"
+  jq -cn --arg c "$2" '{check_runs: [{name: "shell tests", conclusion: $c}, {name: "lint", conclusion: "success"}]}' > "$NOTES_FIXTURE/main.runs"
+  echo '{"statuses": []}' > "$NOTES_FIXTURE/main.status"
+}
+
+@test "reap: a stacked PR red only on a check red on its base gets no fix-ci try while its after: item is live; a red of its own does, and so does the base red once that item closes ok (ar-10115)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  base_gh
+  run cmd_reap
+  started_item dep lab:game-agent-2 "" "" human review
+  agent-queue set fix-crash after=dep >/dev/null
+  base_red FAILURE failure
+  fix_ended "$h1" FAIL
+  run cmd_reap
+  assert_success
+  refute_output --partial 'fix-ci queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '"\(.state)|\(.fix_tries // "")|\(.note)"')" 'review||PR o/game#12 red only on checks red on main too, stacked: its fix-ci starts once dep closes ok'
+  # every pass the hold lasts spends no try, so the tries never reach the human's ask
+  run cmd_reap
+  refute_output --partial 'fix-ci queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '"\(.state)|\(.fix_tries // "")"')" 'review|'
+  # NEGATIVE CONTROL: main green, so the red is the PR's own: fix-ci takes it while dep is still live
+  base_red FAILURE success
+  run cmd_reap
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h1:0:12}, try 1 of 2)"
+  # NEGATIVE CONTROL: main red again, but dep closed ok, so nothing holds the try
+  agent-queue set fix-crash fix_tries= pr_owner= >/dev/null
+  agent-queue move dep done --status ok >/dev/null
+  base_red FAILURE failure
+  fix_ended "$h1" FAIL
+  run cmd_reap
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h1:0:12}, try 1 of 2)"
+}
+
+
 @test "reap: a legal-pr item's PR never gets a lander, green or in conflict, whatever its pr_owner reads; a red one still gets fix-ci (ar-7194)" {
   local h1=1111111111111111111111111111111111111111
   pr_item OPEN

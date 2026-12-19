@@ -39,7 +39,7 @@ dispatch_switches() {
   local out cmd="${DISPATCH_SWITCHES_CMD:-notes projects --switches}"
   # The test seam is one command (a path may hold a space); the default is the word list.
   if [ -n "${DISPATCH_SWITCHES_CMD:-}" ]; then out=$("$DISPATCH_SWITCHES_CMD"); else out=$(notes projects --switches); fi || {
-    printf '%s failed, so which projects are off is unknown (the tags #dispatch/off and #dispatch/share/<percent> on their pages)\n' "$cmd" >&2
+    printf '%s failed, so which projects are off is unknown (the tag #dispatch/off on their pages)\n' "$cmd" >&2
     return 1
   }
   sort -u <<<"$out"

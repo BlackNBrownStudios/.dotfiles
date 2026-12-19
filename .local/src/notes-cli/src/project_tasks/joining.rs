@@ -54,7 +54,8 @@ pub(super) fn join_row(
         bail!("--dup takes the id of an open row (like ar-142), not '{id}'");
     }
     let hit = Pick::Id(id.to_string());
-    let Some(new) = md::append_details(base, sheet::TASKS, |l| hit.hits(l), details) else {
+    let from = sheet::section_of(base, |l| hit.hits(l));
+    let Some(new) = md::append_details(base, from, |l| hit.hits(l), details) else {
         bail!(
             "no open row {id} on {}, so nothing was filed",
             dest.display()

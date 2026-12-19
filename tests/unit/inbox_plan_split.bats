@@ -125,11 +125,11 @@ file_exit() {
 @test "notes ptask file exit 4 (the board's door) is a refusal on the record, so no later pass plans the line again" {
   # 2026-12-06 (ar-7443) made exit 4 KEPT so a later pass would retry, but the door reads only the
   # planned row's words, so every retry was refused again: on 2026-12-08 three #size/l lines were
-  # planned on each of 299 passes on one worker, none filed. Refused (seen() skips the line until its words
-  # change) and declined (the pass is BLOCKED, not FAILED).
+  # planned on each of 299 passes on one worker, none filed. Refused (PLAN_LEFT_JQ skips the line until its
+  # words change) and declined (the pass is BLOCKED, not FAILED).
   file_exit 4 "not ready for the agent board: feat #size/l (#size/l: split it)"
   assert_output --partial "REFUSED: the board's door: not ready for the agent board: feat #size/l"
-  # seen() keys a refusal on from and text, so those are the line's own, not the planned row's.
+  # PLAN_LEFT_JQ keys a refusal on from and text, so those are the line's own, not the planned row's.
   assert_output --partial '[from=scratch text=a brand kit for the studio]'
   assert_output --partial 'rc=3 kept=0 failed=1 declined=1'
 }

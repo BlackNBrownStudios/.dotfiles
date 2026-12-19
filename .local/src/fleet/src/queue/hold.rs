@@ -260,7 +260,7 @@ pub fn item_grant_names(f: &str) -> String {
 }
 
 /// human_work: the human asked for this work: added --from human, or a #requested row.
-fn human_work(from: &str, tags: &str) -> bool {
+pub(crate) fn human_work(from: &str, tags: &str) -> bool {
     from == "human" || tags::requested(tags)
 }
 
