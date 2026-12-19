@@ -24,6 +24,24 @@ build_mem_mb() {
   echo "$m"
 }
 
+# The host's one build slot. build_mem_mb caps one build, not how many run: each scope may hold half of
+# MemTotal, so two at once fill a small host's user slice. ctl-hel1, 2026-12-18 13:44: two fleet-node
+# install runs and an autopull pass built at once, three rustc at 2.2, 1.8 and 1.6 GB in the 6 GB
+# user@1000 slice, and the kernel killed at the slice, not in a scope (ar-10550).
+BUILD_SLOT="${DOTFILES_AUTOPULL_BUILD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles-autopull/build}/build.lock"
+
+# build_slot [secs]: hold the host's one build slot on fd 7 until the calling (sub)shell exits, so call it
+# in the subshell that runs the build, and run the build itself with 7>&- so a child it leaves behind (an
+# sccache server) cannot hold the slot after it. Says on stderr when it waits, then waits at most <secs>,
+# forever with none; rc 75 when the wait ran out. No flock (macOS): no wait.
+build_slot() {
+  mkdir -p "${BUILD_SLOT%/*}" && exec 7>>"$BUILD_SLOT" || return 1
+  command -v flock >/dev/null 2>&1 || return 0
+  flock -n 7 && return 0
+  echo "waiting for the host's build slot (${BUILD_SLOT/#"$HOME"/\~}), another build holds it" >&2
+  if [ -n "${1:-}" ]; then flock -w "$1" 7 || return 75; else flock 7; fi
+}
+
 # build_scope_ok: a scope with these properties can start here (a user manager without memory delegation
 # refuses it); probed once per process, so a refusing host builds unbounded instead of never building.
 build_scope_ok() {

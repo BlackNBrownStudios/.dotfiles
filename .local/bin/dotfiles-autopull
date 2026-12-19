@@ -511,18 +511,18 @@ build_at() {
 }
 
 # build_crate <dir> <target dir> staged|after <deadline> -> cargo build --release in <dir>, its output on
-# stdout, once it holds the host's one build slot ($BUILD_DIR/build.lock), so a staged build and an
-# after build never run at once: each scope may hold half of MemTotal (build_mem_mb), and two would
-# fill a small host's slice as one build did in hc-2246. A staged build's wait comes out of its budget;
-# returns 75 when the wait leaves it none. No flock (macOS): no wait.
+# stdout, once it holds the host's one build slot (build_slot), so a staged build, an after build and an
+# install's build never run at once: each scope may hold half of MemTotal (build_mem_mb), and two fill
+# a small host's slice (hc-2246, ar-10550). A staged build's wait comes out of its budget; returns 75
+# when the wait leaves it none.
 build_crate() {
   local left=$AFTER_SECS
-  cd "$1" && mkdir -p "$BUILD_DIR" && exec 7>>"$BUILD_DIR/build.lock" || return 1
+  cd "$1" || return 1
   [ "$3" != staged ] || left=$(($4 - $(date +%s)))
-  ! command -v flock >/dev/null 2>&1 || flock -w "$left" 7 || return 75
+  build_slot "$left" || return
   [ "$3" != staged ] || left=$(($4 - $(date +%s)))
   [ "$left" -gt 0 ] || return 75
-  building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet 2>&1
+  building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet 2>&1 7>&-
 }
 
 # install_built <rev> -> one line per tool whose binary it replaced, setting REBUILT. For each crate

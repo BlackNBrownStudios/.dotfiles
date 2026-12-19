@@ -54,9 +54,9 @@ HELD_JQ='
 #   - held only on after: items that are each live with a row and no PR: gated #after/<their rows>. Its row comes back
 #     when that item closes ok (agent-queue pull_after), or on the next pass once a plan phase it waits after records
 #     an open PR: the gate then reads clear stacked (gate.rs open_row), pull_closed_after pulls the row and promote
-#     puts the stack slug on its after:. add --plan still files every phase as an item: a session's story row goes
-#     through intake, so no row id exists to gate on at the add (ar-7422). One whose after: item has no row yet waits
-#     for triage to file it. One whose after: item records a PR stays queued: as a plan phase its gate would read
+#     puts the stack slug on its after:. add --plan files a later phase as its own row gated #after/ the phase before
+#     (ar-10518); only a phase whose wait had no row id at the add is an item here. One whose after: item has no row
+#     yet waits for triage to file it. One whose after: item records a PR stays queued: as a plan phase its gate would read
 #     clear stacked, promote would queue it again and the next pass return it (hold.rs after_hold holds one it cannot
 #     stack, such as two open PRs).
 #   - held by the core-only policy (outside_mark's `core-only:` outside_hold): the row carries no tag for it, since

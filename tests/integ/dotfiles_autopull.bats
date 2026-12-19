@@ -1389,6 +1389,22 @@ NESTED
   assert_output --partial 'built from f=v3 '
 }
 
+@test "an autopull build waits for the build slot an install holds, and builds nothing once the wait runs out (ar-10550)" {
+  command -v flock >/dev/null 2>&1 || skip 'no flock here'
+  rust_tool agent-web agent-web 500
+  local slot="$XDG_CACHE_HOME/dotfiles-autopull/build/build.lock"
+  mkdir -p "${slot%/*}"
+  exec {held}>>"$slot"
+  flock "$held"
+  merge pub v2
+  DOTFILES_AUTOPULL_AFTER_SECS=1 run "$PULL" --now "$PUB"
+  exec {held}>&-
+  assert_success
+  assert_line --partial "waiting for the host's build slot"
+  assert_line '~: another build held the build slot past 1s, agent-web not rebuilt'
+  assert_not_called 'cargo build'
+}
+
 # runner <name> <kind> <mtime> -> an agentctl conf for <name> whose COMMAND runs ~/.local/bin/<name>,
 # a link to a script in the public checkout dated @<mtime>, as stow links one
 runner() {
