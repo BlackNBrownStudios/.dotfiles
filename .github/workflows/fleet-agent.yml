@@ -41,6 +41,10 @@ on:
       - .local/bin/wt
       - .local/lib/fleet-hosts.sh
       - .local/src/installation_scripts/**
+      - .local/src/tmux/patched/**
+      - .local/lib/build-scope.sh
+      - .local/lib/crate-links.sh
+      - .local/lib/say.sh
       - .local/src/agent-panel/**
       - .local/src/agent-web/**
       - .stow-local-ignore
@@ -84,7 +88,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
-        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin || echo "::warning::ghcr login failed: stages are built, not pulled, and a push will fail"
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin || echo "::warning::ghcr login failed, so stages are built, not pulled, and a push will fail"
       # docker build, not buildx's container driver: --load there exports a second copy. The daily run builds
       # base fresh, so the harnesses and apt packages it carries stay at most a day old.
       - name: Build
