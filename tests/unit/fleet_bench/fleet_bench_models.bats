@@ -318,12 +318,12 @@ esac'
   assert_success
   assert_line '- points: ? (VictoriaMetrics unreadable)'
   assert_line --partial '| main | claude | 40% | - |'
-  # a host with no VM service set (no kubeconfig there) reads the same and asks no cluster
+  # a host with no CC_VM_URL set reads the same and asks no endpoint
   stub_vm 'exit 0'
-  : > "$SANDBOX/kubectl.log"
-  CC_VM_SERVICE= run "$SUBJECT" sources
+  : > "$SANDBOX/vm.log"
+  CC_VM_URL= run "$SUBJECT" sources
   assert_line '- points: ? (VictoriaMetrics unreadable)'
-  assert_equal "$(wc -l < "$SANDBOX/kubectl.log")" 0
+  assert_equal "$(wc -l < "$SANDBOX/vm.log")" 0
   BENCH_SOURCES_CMD=false run "$SUBJECT" sources
   assert_failure 1
 }
