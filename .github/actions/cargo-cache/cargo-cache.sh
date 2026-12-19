@@ -6,7 +6,8 @@
 #   cargo-cache.sh pick <key> <restore-keys>  tag names on stdin; prints the tag a restore takes and
 #                                             "exact" or "prefix", nothing when none fits
 #   cargo-cache.sh lookup|restore|save        env REGISTRY (host:port), PASSWORD (login `ci`), KEY,
-#                                             RESTORE_KEYS; lookup and restore write cache-hit to $GITHUB_OUTPUT
+#                                             RESTORE_KEYS; lookup and restore write cache-hit to $GITHUB_OUTPUT,
+#                                             and cache-miss=<why> when the registry failed them
 # Env CACHE_NAME picks the cache (default cargo-target, the repo kblab-ci/dotfiles/<name>),
 # CACHE_PATHS replaces the paths (one a line), and CACHE_DIR is where a restore unpacks and a save
 # packs from (default the workspace).
@@ -76,9 +77,11 @@ auth() {
 }
 reg() { curl -q -fsS --connect-timeout 10 -K <(auth) "$@"; }
 
-# miss <why>: a restore or lookup that got nothing, with a warning on the run's annotations.
+# miss <why>: a restore or lookup that got nothing, with a warning on the run's annotations and the
+# why in cache-miss, so a caller that cannot go cold (fleet-bin) tells a dead registry from no copy.
 miss() {
   echo "::warning::cargo cache: registry miss, $*"
+  echo "cache-miss=$*" >>"$GITHUB_OUTPUT"
   exit 0
 }
 

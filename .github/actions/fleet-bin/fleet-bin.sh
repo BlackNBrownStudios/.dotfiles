@@ -50,7 +50,7 @@ fronts_key() {
 }
 
 fetch_fronts() {
-  local dir=$1 k out f
+  local dir=$1 k out f why
   shift
   [ $# -gt 0 ] || { echo "usage: fleet-bin.sh fetch <checkout> <front>..." >&2; exit 2; }
   : "${REGISTRY:?}" "${PASSWORD:?}"
@@ -58,7 +58,12 @@ fetch_fronts() {
   out=$(mktemp "${RUNNER_TEMP:-/tmp}/fleet-bin.XXXXXX")
   CACHE_NAME=fleet-bin CACHE_DIR=$dir KEY=$k RESTORE_KEYS='' GITHUB_OUTPUT=$out "$here/../cargo-cache/cargo-cache.sh" restore
   if ! grep -qx cache-hit=true "$out"; then
+    why=$(sed -n 's/^cache-miss=//p' "$out")
     rm -f "$out"
+    if [ -n "$why" ]; then
+      echo "::error::fleet-bin: runner ${RUNNER_NAME:-?} could not read the fronts for $(git -C "$dir" rev-parse --short HEAD) from the LAN registry $REGISTRY: $why. A runner that cannot reach the registry cannot run this job (ar-10617)."
+      exit 1
+    fi
     echo "::error::fleet-bin: the registry holds no fronts for $(git -C "$dir" rev-parse --short HEAD) ($k). queue-bin saves them on every tests.yml run that is not a pull request (merge_group, the schedule); a workflow_dispatch run on main puts them back now."
     exit 1
   fi
