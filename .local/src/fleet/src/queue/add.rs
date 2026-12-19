@@ -113,7 +113,7 @@ pub(super) struct Setting {
     pub(super) dir: PathBuf,
     entry: PathBuf,
     bin: PathBuf,
-    map: PathBuf,
+    pub(super) map: PathBuf,
 }
 
 fn env(k: &str) -> Option<String> {
