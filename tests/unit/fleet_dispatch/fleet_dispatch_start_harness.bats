@@ -503,6 +503,32 @@ trainee_start_ready() {
   assert_failure 2; assert_output --partial 'trainee-review: t-one is queued, not running'
 }
 
+@test "trainee-reject: a lane_run model-lane has no row for is logged again under its id, so the redo is filed on a run it knows (ar-10328)" {
+  trainee_start_ready
+  agent-queue set t-one agent=paid model=glm trainee=paid:glm type=fix size=s lane_run=run-lost >/dev/null
+  agent-queue move t-one running >/dev/null
+  # model-lane knows no run until a log call gives it one, as a row lost from runs.jsonl reads.
+  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"
+    case "$1" in log) : > "$NOTES_FIXTURE/logged" ;; outcome) [ -e "$NOTES_FIXTURE/logged" ] || { echo "model-lane: no run $2" >&2; exit 1; } ;; esac'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-reject t-one --why "edits the wrong menu"
+  assert_success
+  grep -q '^model-lane log --id run-lost --item t-one --task Fix the menu title .*--lane trainee --by rule --picked glm --ran glm --harness paid --class fix/s$' "$NOTES_FIXTURE/calls.log" || fail "the lost run was not logged again: $(cat "$NOTES_FIXTURE/calls.log")"
+  grep -qx 'model-lane outcome run-lost redo --why edits the wrong menu --cause reject' "$NOTES_FIXTURE/calls.log" || fail "the reject's why was not filed on the re-logged run: $(cat "$NOTES_FIXTURE/calls.log")"
+  assert_equal "$(grep -c '^model-lane log ' "$NOTES_FIXTURE/calls.log")" 1
+  # The requeue's own outcome (agent-queue move) finds the row now, so nothing is left failing.
+  grep -qx 'model-lane outcome run-lost redo --cause reject' "$NOTES_FIXTURE/calls.log" || fail "the requeue filed no redo"
+  assert_equal "$(jq -r .state <<<"$(agent-queue show t-one --json)")" queued
+  # An error that is not "no run" is no lost row: nothing is logged again.
+  agent-queue add --project game --slug t-two --priority high --tags tier1 "Fix the menu footer #pts/1" >/dev/null
+  agent-queue set t-two agent=paid model=glm trainee=paid:glm lane_run=run-busy >/dev/null
+  agent-queue move t-two running >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"; [ "$1" != outcome ] || { echo "model-lane: log busy" >&2; exit 1; }'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-reject t-two --why x
+  assert_success
+  ! grep -q '^model-lane log ' "$NOTES_FIXTURE/calls.log" || fail "a failure that is no lost row logged a run: $(cat "$NOTES_FIXTURE/calls.log")"
+}
+
 @test "trainee-review: a run with no diff says what ended its session (provider, timeout), and 'stopped with no diff and no .no-diff marker' only when the model finished its turn" {
   trainee_start_ready
   stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'

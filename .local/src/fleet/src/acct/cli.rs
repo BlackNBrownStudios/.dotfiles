@@ -31,8 +31,14 @@
 //!   stdin; exit 2 when it is not one), `model-ids` (a gateway's /v1/models on stdin; exit 1 when it
 //!   is not one) and `gateway-snapshot` (teams, keys, sources and routing as four documents on
 //!   stdin, `--url --conf --at`; exit 3 for a second page of keys, 1 for an answer not JSON).
+//! - The source readers (read.rs), each printing one source's usage JSON and exiting 1 when it
+//!   reads none: `ratelimit-usage` (a Claude response's headers on stdin), `budget-usage [REFUSED]`
+//!   (a LiteLLM key or team info object on stdin, REFUSED the spend the gateway refuses at) and
+//!   `read-codex DIR` (`--now --week`; a Codex sessions dir), plus `codex-refused-since DIR CACHE`
+//!   (exit 0 when a refusal since the cache makes it stale, 1 when it does not).
 
 use super::core;
+use super::read;
 use super::report::{self, Refused};
 use super::route::{self, Probe};
 use super::textfile;
@@ -316,7 +322,65 @@ fn report_op(c: &Call) -> Result<i32, String> {
         "room" | "room-source" => return room_op(c),
         "check-usage" | "check-pace" | "check-underuse" => return check_op(c),
         "cost" | "model-ids" | "gateway-snapshot" => return read_op(c),
+        "ratelimit-usage" | "budget-usage" | "read-codex" | "codex-refused-since" => {
+            return source_op(c)
+        }
         _ => return route_op(c),
+    }
+    Ok(0)
+}
+
+/// The source readers (read.rs): what one kind of source answered, in the usage shape. Each exits
+/// 1 when it reads nothing, as the bash function it replaced did.
+fn source_op(c: &Call) -> Result<i32, String> {
+    let line = |v: Value| emit(v.to_json().as_bytes());
+    match c.op.as_str() {
+        "ratelimit-usage" => {
+            c.words_at_most(0)?;
+            c.flags_in(&[])?;
+            let Some(v) = read::ratelimit(&stdin_text()) else {
+                return Ok(1);
+            };
+            line(v);
+        }
+        "budget-usage" => {
+            c.words_at_most(1)?;
+            c.flags_in(&[])?;
+            let refused = match c.words.first().map(|w| w.trim()).filter(|w| !w.is_empty()) {
+                None => Value::Null,
+                Some(w) => {
+                    json::parse(w).ok_or_else(|| format!("budget-usage: {w} is not JSON"))?
+                }
+            };
+            let docs = stdin_docs().unwrap_or_default();
+            let [info] = docs.as_slice() else {
+                return Ok(1);
+            };
+            let Some(v) = read::budget(info, &refused) else {
+                return Ok(1);
+            };
+            line(v);
+        }
+        "read-codex" => {
+            let w = c.words_of(&["a sessions dir"])?;
+            c.flags_in(&["--now", "--week"])?;
+            match read::codex(w[0], c.number("--now")?, c.number("--week")?) {
+                Ok(v) => line(v),
+                Err(e) => {
+                    eprintln!("claude-acct: codex: {e}");
+                    return Ok(1);
+                }
+            }
+        }
+        "codex-refused-since" => {
+            let w = c.words_of(&["a sessions dir", "a cache file"])?;
+            c.flags_in(&[])?;
+            return Ok(i32::from(!read::refused_since(
+                Path::new(w[0]),
+                Path::new(w[1]),
+            )));
+        }
+        op => return Err(format!("no op {op}")),
     }
     Ok(0)
 }
@@ -660,6 +724,23 @@ mod tests {
     }
 
     #[test]
+    fn a_codex_source_that_cannot_be_read_is_unread_and_its_cache_stale() {
+        let codex = [
+            "read-codex",
+            "/no/such/sessions",
+            "--now",
+            "1",
+            "--week",
+            "1",
+        ];
+        assert_eq!(run_args(&codex), 1);
+        assert_eq!(
+            run_args(&["codex-refused-since", "/no/such", "/no/such.json"]),
+            0
+        );
+    }
+
+    #[test]
     fn a_report_call_the_op_does_not_take_is_a_usage_error_before_it_reads_stdin() {
         for call in [
             &["status", "extra", "--now", "1"][..],
@@ -678,6 +759,24 @@ mod tests {
             &["gateway-snapshot", "x"],
             &["gateway-snapshot", "--bogus", "1"],
             &["allowance", "x"],
+            &["ratelimit-usage", "x"],
+            &["ratelimit-usage", "--now", "1"],
+            &["budget-usage", "1", "2"],
+            &["budget-usage", "{", "--now", "1"],
+            &["read-codex", "--now", "1", "--week", "1"],
+            &[
+                "read-codex",
+                "d",
+                "--bogus",
+                "1",
+                "--now",
+                "1",
+                "--week",
+                "1",
+            ],
+            &["read-codex", "d", "--now", "x", "--week", "1"],
+            &["codex-refused-since", "d"],
+            &["codex-refused-since", "d", "c", "--now", "1"],
         ] {
             assert_eq!(run_args(call), EX_USAGE, "{call:?}");
         }
