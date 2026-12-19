@@ -253,7 +253,7 @@ pub(super) fn refusal(ctx: &Ctx) -> Option<String> {
     if id.is_empty() || id == "-" || id == me {
         return None;
     }
-    if !sys::live_sids(ctx).iter().any(|s| s == id) {
+    if !agent_core::live::alive(&agent_core::live::rows(), &[id]) {
         let pass = sys::slurp(&ctx.ledger.join(".pass"));
         let cur = pass
             .lines()

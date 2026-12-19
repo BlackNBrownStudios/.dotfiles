@@ -241,11 +241,6 @@ pub fn state_refresh(ctx: &Ctx, since: i64) -> bool {
     crate::core_cli::refresh(&ctx.state, since)
 }
 
-/// The session ids of the live claudes in every account (agent-core `live`).
-pub fn live_sids(_ctx: &Ctx) -> Vec<String> {
-    agent_core::live::rows().into_iter().map(|r| r.sid).collect()
-}
-
 /// An agent-notify page; whether it was taken.
 pub fn page(args: &[&str]) -> bool {
     let mut argv = vec!["agent-notify"];

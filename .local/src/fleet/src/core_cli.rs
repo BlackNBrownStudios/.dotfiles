@@ -59,6 +59,14 @@ pub fn stale_secs() -> Result<i64, String> {
     fleet_state::stale_secs(&conf)
 }
 
+/// [`stale_secs`], or -1 (every document stale) with the complaint on stderr.
+fn stale_or_unset() -> i64 {
+    stale_secs().unwrap_or_else(|e| {
+        eprintln!("{e}");
+        -1
+    })
+}
+
 /// One start of the state writer: FLEET_STATE_REFRESH when set, else the systemd unit.
 pub fn start_writer() -> Result<(), String> {
     let (mut cmd, what) = match std::env::var("FLEET_STATE_REFRESH") {
@@ -78,14 +86,10 @@ pub fn start_writer() -> Result<(), String> {
 /// [`fleet_state::refresh`] with the writer, the clock and the conf's stale age, complaints on
 /// stderr: whether the document at `file` is fresh and written at or after `since`.
 pub fn refresh(file: &Path, since: i64) -> bool {
-    let max = stale_secs().unwrap_or_else(|e| {
-        eprintln!("{e}");
-        -1
-    });
     fleet_state::refresh(
         file,
         since,
-        max,
+        stale_or_unset(),
         &mut start_writer,
         &agent_core::now,
         &mut |m| eprintln!("{m}"),
@@ -93,16 +97,15 @@ pub fn refresh(file: &Path, since: i64) -> bool {
 }
 
 fn live_verb(verb: &str, rest: &[String]) -> i32 {
-    let rows = live::rows();
     match (verb, rest.is_empty()) {
-        ("rows", true) => print_lines(rows.iter().map(|r| {
+        ("rows", true) => print_lines(live::rows().iter().map(|r| {
             format!("{}\t{}\t{}", r.file.display(), r.pid, r.sid)
         })),
-        ("files", true) => print_lines(rows.iter().map(|r| r.file.display().to_string())),
-        ("ids", true) => print_lines(live::ids(&rows)),
+        ("files", true) => print_lines(live::rows().iter().map(|r| r.file.display().to_string())),
+        ("ids", true) => print_lines(live::ids(&live::rows())),
         ("alive", _) => {
             let want: Vec<&str> = rest.iter().map(String::as_str).collect();
-            i32::from(!live::alive(&rows, &want))
+            i32::from(!live::alive(&live::rows(), &want))
         }
         _ => usage(&format!("live {verb}: unknown verb or extra arguments")),
     }
@@ -112,11 +115,7 @@ fn state_verb(verb: &str, rest: &[String]) -> i32 {
     match (verb, rest) {
         ("file", []) => print_lines([vocab::fleet_state_file().display().to_string()]),
         ("stale-secs", []) => {
-            let n = stale_secs().unwrap_or_else(|e| {
-                eprintln!("{e}");
-                -1
-            });
-            print!("{n}");
+            print!("{}", stale_or_unset());
             let _ = std::io::stdout().flush();
             0
         }
@@ -124,14 +123,7 @@ fn state_verb(verb: &str, rest: &[String]) -> i32 {
             let Ok(now) = now.parse::<i64>() else {
                 return usage("state rows FILE NOW: NOW is epoch seconds");
             };
-            let max = match stale_secs() {
-                Ok(n) => n,
-                Err(e) => {
-                    eprintln!("{e}");
-                    -1
-                }
-            };
-            match fleet_state::fresh(Path::new(file), now, max, "fleet-state.timer") {
+            match fleet_state::fresh(Path::new(file), now, stale_or_unset(), fleet_state::TIMER) {
                 Err(why) => {
                     eprintln!("{why}");
                     1

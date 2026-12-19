@@ -77,19 +77,21 @@ pub fn stale_secs(conf: &Path) -> Result<i64, String> {
 /// The document at `file` when it was written no more than `max` seconds before `now`; `Err` with
 /// the complaint otherwise, naming `unit` as the thing to check.
 pub fn fresh(file: &Path, now: i64, max: i64, unit: &str) -> Result<FleetState, String> {
-    let doc = FleetState::read(file);
-    let Some(epoch) = doc.as_ref().and_then(FleetState::generated_epoch) else {
-        return Err(format!("no state document at {}: check {unit}", file.display()));
-    };
+    let missing = || format!("no state document at {}: check {unit}", file.display());
+    let doc = FleetState::read(file).ok_or_else(missing)?;
+    let epoch = doc.generated_epoch().ok_or_else(missing)?;
     let age = now - epoch;
     if age > max {
         return Err(format!("the state document is {}m old: check {unit}", age / 60));
     }
-    Ok(doc.unwrap_or_default())
+    Ok(doc)
 }
 
 /// The unit that writes the document.
 pub const SERVICE: &str = "fleet-state.service";
+
+/// The timer that starts [`SERVICE`] each pass, the thing a reader of a stale document checks.
+pub const TIMER: &str = "fleet-state.timer";
 
 /// Start the writer (`start`, which says whether it ran) until the document at `file` is fresh
 /// against `max` and written at or after `since`, two starts at most. Each complaint goes to
