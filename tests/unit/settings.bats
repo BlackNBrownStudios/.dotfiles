@@ -23,13 +23,14 @@ setup() {
 }
 
 # A runner row's default is its own runner's conf line, and those confs are private, so a fleet-wide read
-# (settings --json) needs one stub per conf-backed row: the key set to a value of its type.
+# (settings --json) needs one stub per conf-backed row: the key set to a value of its type, an enum's first
+# value (1 is not one of JOB_FAIL's session, off; ar-10638).
 seed_runner_confs() {
-  local k id key
-  while IFS= read -r k; do
+  local k v id key
+  while IFS=$'\t' read -r k v; do
     id=${k#runner.}; key=${id#*.}; id=${id%%.*}
-    [[ "$key" == ENABLED ]] && printf 'ENABLED=yes\n' >> "$AGENTCTL_CONF_DIR/$id.conf" || printf '%s=1\n' "$key" >> "$AGENTCTL_CONF_DIR/$id.conf"
-  done < <(jq -r '.settings[] | select(.conf == "runner") | .key' "$SETTINGS_REGISTRY")
+    printf '%s=%s\n' "$key" "$v" >> "$AGENTCTL_CONF_DIR/$id.conf"
+  done < <(jq -r '.settings[] | select(.conf == "runner") | [.key, (.values[0] // "1")] | @tsv' "$SETTINGS_REGISTRY")
   # the kpi conf, the KPI thresholds file: the buzz budget, then one line of 1 for every other bar a row reads
   mkdir -p "$HOME/.config/agentctl"
   printf 'buzzes_per_day_max=15\n' >> "$HOME/.config/agentctl/kpi-thresholds"
