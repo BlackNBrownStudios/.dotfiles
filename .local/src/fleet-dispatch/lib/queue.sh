@@ -137,7 +137,7 @@ start_items() {
     [ -z "${KICK_SERVING:-}" ] || return 0
   done
   # No item it tried had a source with room it may run on: held, so BLOCKED, naming what it tried.
-  if [ "$n" -eq 0 ] && [ "$taken" -eq 0 ] && [ "$unrouted" = 1 ] && [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}" = 000 ]; then   # mechanism: an unset pass kind is the main fill
+  if [ "$n" -eq 0 ] && [ "$taken" -eq 0 ] && [ "$unrouted" = 1 ] && [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}" = 000 ]; then
     settle BLOCKED "${NO_ROOM:+$NO_ROOM, and }no queue item has a source with room it may run on: $(no_route_list)"
     return 0
   fi
@@ -285,14 +285,14 @@ no_route_list() { local w; w=$(printf '%s, ' "${NO_ROUTE[@]:0:3}"); [ "${#NO_ROU
 # 2026-12-18 about 94 claude-only items waited on account room while every pass read a green NOOP naming one item
 # with no checkout here, and the queued age p90 reached 622m (ar-4554).
 pick_stop() {
-  local why=$PICK_WHY room=''
-  [ "${unrouted:-0}${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}" != 1000 ] || room=1 why="${NO_ROOM:+$NO_ROOM, so }no source with room takes $(no_route_list); and $PICK_WHY"   # mechanism: an unset pass kind is the main fill
+  # The trainee, batch and other fills (FLOOR_QUIET) only say it, so a room hold of their own never settles here.
+  local why=$PICK_WHY; [ "${unrouted:-0}" != 1 ] || why="${NO_ROOM:+$NO_ROOM, so }no source with room takes $(no_route_list); and $PICK_WHY"   # mechanism: unset is no item left unrouted
   # Every item too heavy for the units left is a full fleet, not a block: NOOP, as cmd_run says.
   if [ "$n" -gt 0 ] || [ "${FLOOR_QUIET:-0}" = 1 ]; then say "$why"
   elif [ "$PICK_FULL" = 1 ]; then settle NOOP "$why"
   # No checkout here (the queue-age watch and hosts' unplaceable line report one no worker ever takes) holds by design: cmd_run goes on to the board for another project's
   # row, and a pass that starts none is NOOP, the hold named, never the BLOCKED fleet-liveness reads as a stall.
-  elif [ -z "$room" ] && [[ "$PICK_WHY" == "no checkout here"* ]]; then
+  elif [ "$why" = "$PICK_WHY" ] && [[ "$PICK_WHY" == "no checkout here"* ]]; then
     if [ "${HELD_FALLS_THROUGH:-0}" = 1 ]; then CHECKOUT_HELD=$PICK_WHY; say "$PICK_WHY"; else settle NOOP "$PICK_WHY"; fi
   else held_settle "$why"; fi
 }
