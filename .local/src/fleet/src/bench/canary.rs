@@ -530,42 +530,25 @@ fn vs_ci(a: &Value, b: &Value) -> Value {
 /// canary_lanes: one row per harness, model, effort and context over every graded score, joined
 /// to the newest outcome of its session; with `pts` (task id -> size), one per lane and size.
 pub fn lanes(scores: Vec<Value>, outcomes: &[Value], pts: Option<&[Value]>) -> Vec<Value> {
-    let os: HashMap<&str, &Value> = outcomes
-        .iter()
-        .filter_map(|o| Some((o.at("session_id").as_str()?, o)))
-        .collect();
-    let size: Option<HashMap<&str, &Value>> = pts.map(|ts| {
-        ts.iter()
-            .filter_map(|t| Some((t.at("id").as_str()?, t.at("pts"))))
-            .collect()
-    });
-    let pts_of = |r: &Value| -> Option<Value> {
-        let m = size.as_ref()?;
-        let id = r.or("id", &Value::Null).as_str().unwrap_or("");
-        Some(m.get(id).map_or(Value::Null, |v| (*v).clone()))
-    };
     let k = graded(scores);
     let base: Vec<&Canary> = k
         .iter()
         .filter(|g| kpi::canary_base(&g.row) && g.pass != Value::Null)
         .collect();
-    let bt = unique(base.iter().map(|g| g.row.at("id").clone()).collect());
-    let (claude, none, full) = (s("claude"), s(""), s("full"));
-    let key = |r: &Value| {
-        let ctx = match r.or("context", &none) {
-            c if c == &full => none.clone(),
-            c => c.clone(),
-        };
-        let mut key = vec![
-            r.or("harness", &claude).clone(),
-            r.or("model", &none).clone(),
-            r.or("effort", &none).clone(),
-            ctx,
-        ];
-        key.extend(pts_of(r).map(|p| if p.truthy() { p } else { Value::Num(0.0) }));
-        Value::Arr(key)
+    let l = Lanes {
+        os: outcomes
+            .iter()
+            .filter_map(|o| Some((o.at("session_id").as_str()?, o)))
+            .collect(),
+        size: pts.map(|ts| {
+            ts.iter()
+                .filter_map(|t| Some((t.at("id").as_str()?, t.at("pts"))))
+                .collect()
+        }),
+        bt: unique(base.iter().map(|g| g.row.at("id").clone()).collect()),
+        base,
     };
-    let mut keyed: Vec<(Value, &Canary)> = k.iter().map(|g| (key(&g.row), g)).collect();
+    let mut keyed: Vec<(Value, &Canary)> = k.iter().map(|g| (l.key(&g.row), g)).collect();
     keyed.sort_by(|a, b| json::cmp(&a.0, &b.0));
     let mut groups: Vec<Vec<&Canary>> = Vec::new();
     for (i, (kv, g)) in keyed.iter().enumerate() {
@@ -574,50 +557,68 @@ pub fn lanes(scores: Vec<Value>, outcomes: &[Value], pts: Option<&[Value]>) -> V
             false => groups.push(vec![g]),
         }
     }
-    let lane = |g: &[&Canary]| {
-        let mut o = Obj::new();
-        let rate =
-            |rs: &[&Canary], st: &[Value]| mean(st.iter().map(|i| Value::Num(per_task(rs, i))));
+    groups.iter().map(|g| l.row(g)).collect()
+}
+
+/// What every lane row reads: the newest outcome by session, the task sizes when by size, and
+/// the claude base's runs (`canary_base`, ran) and their tasks.
+struct Lanes<'a> {
+    os: HashMap<&'a str, &'a Value>,
+    size: Option<HashMap<&'a str, &'a Value>>,
+    base: Vec<&'a Canary>,
+    bt: Vec<Value>,
+}
+
+impl Lanes<'_> {
+    /// A score's task size when the lanes are by size: null for a task gone from the file.
+    fn pts_of(&self, r: &Value) -> Option<Value> {
+        let m = self.size.as_ref()?;
+        let id = r.or("id", &Value::Null).as_str().unwrap_or("");
+        Some(m.get(id).map_or(Value::Null, |v| (*v).clone()))
+    }
+
+    /// The group_by key: harness, model, effort, a context other than full, then the size.
+    fn key(&self, r: &Value) -> Value {
+        let none = s("");
+        let ctx = match r.or("context", &none) {
+            c if c == &s("full") => none.clone(),
+            c => c.clone(),
+        };
+        let mut key = vec![
+            r.or("harness", &s("claude")).clone(),
+            r.or("model", &none).clone(),
+            r.or("effort", &none).clone(),
+            ctx,
+        ];
+        key.extend(
+            self.pts_of(r)
+                .map(|p| if p.truthy() { p } else { Value::Num(0.0) }),
+        );
+        Value::Arr(key)
+    }
+
+    /// One lane's row over its scores `g`. A run not run counts as not_run (an instrument fault
+    /// as instrument), in no rate or mean.
+    fn row(&self, g: &[&Canary]) -> Value {
         let first = &g[0].row;
-        put(&mut o, "harness", first.or("harness", &claude).clone());
+        let mut o = Obj::new();
+        put(&mut o, "harness", first.or("harness", &s("claude")).clone());
         put(&mut o, "model", first.or("model", &Value::Null).clone());
         put(&mut o, "effort", first.or("effort", &Value::Null).clone());
-        if first.at("context").truthy() && first.at("context") != &full {
+        if first.at("context").truthy() && first.at("context") != &s("full") {
             put(&mut o, "context", first.at("context").clone());
         }
-        if let Some(p) = pts_of(first) {
+        if let Some(p) = self.pts_of(first) {
             put(&mut o, "pts", p);
         }
-        let isbase = g.iter().any(|c| kpi::canary_base(&c.row));
         let inst = g.iter().filter(|c| instrument(c).truthy()).count();
         let ran: Vec<&Canary> = g
             .iter()
             .copied()
             .filter(|c| c.pass != Value::Null)
             .collect();
-        let n = ran.len() as f64;
-        let rs: Vec<Option<&Value>> = ran
-            .iter()
-            .map(|c| {
-                os.get(c.row.or("session_id", &none).as_str().unwrap_or(""))
-                    .copied()
-            })
-            .collect();
+        let (n, got) = (ran.len() as f64, passed(&ran) as f64);
         let ids = unique(ran.iter().map(|c| c.row.at("id").clone()).collect());
-        let st: Vec<Value> = ids.iter().filter(|i| bt.contains(i)).cloned().collect();
-        let ns = st.len() as f64;
-        let (ps, cs) = match isbase {
-            true => (None, None),
-            false => (rate(&ran, &st), rate(&base, &st)),
-        };
-        let ci = |r: Option<f64>| r.map_or(Value::Null, |r| models::wilson(r * ns, ns));
-        let (pci, cci) = (ci(ps), ci(cs));
-        let per = |f: fn(&Value) -> &Value| {
-            mean(rs.iter().map(|o| o.map_or(Value::Null, |o| f(o).clone())))
-        };
-        let num = |x: Option<f64>| x.map_or(Value::Null, Value::Num);
-        let got = passed(&ran) as f64;
-        let same = |x: Value| if isbase { Value::Null } else { x };
         put(&mut o, "runs", Value::Num(n));
         put(
             &mut o,
@@ -628,40 +629,75 @@ pub fn lanes(scores: Vec<Value>, outcomes: &[Value], pts: Option<&[Value]>) -> V
         put(&mut o, "tasks", Value::Num(ids.len() as f64));
         put(&mut o, "pass_rate", ratio(got, n));
         put(&mut o, "pass_ci", models::wilson(got, n));
-        put(&mut o, "same_tasks", same(Value::Num(ns)));
-        put(&mut o, "pass_rate_same", num(ps.map(round2)));
-        put(&mut o, "pass_same_ci", pci.clone());
-        put(&mut o, "claude_pass_rate_same", num(cs.map(round2)));
-        put(&mut o, "claude_same_ci", cci.clone());
-        put(&mut o, "vs_claude", vs_ci(&pci, &cci));
+        let isbase = g.iter().any(|c| kpi::canary_base(&c.row));
+        self.same_tasks(&mut o, &ran, &ids, isbase);
+        self.per_run(&mut o, &ran);
+        Value::Obj(o)
+    }
+
+    /// The same-task columns: the lane's pass rate and claude's over the tasks it shares with the
+    /// base, each task weighing one, so their intervals are over the tasks; none on the base lane.
+    fn same_tasks(&self, o: &mut Obj, ran: &[&Canary], ids: &[Value], isbase: bool) {
+        let st: Vec<Value> = ids
+            .iter()
+            .filter(|i| self.bt.contains(i))
+            .cloned()
+            .collect();
+        let ns = st.len() as f64;
+        let rate = |rs: &[&Canary]| match isbase {
+            true => None,
+            false => mean(st.iter().map(|i| Value::Num(per_task(rs, i)))),
+        };
+        let (ps, cs) = (rate(ran), rate(&self.base));
+        let ci = |r: Option<f64>| r.map_or(Value::Null, |r| models::wilson(r * ns, ns));
+        let (pci, cci) = (ci(ps), ci(cs));
         put(
-            &mut o,
-            "joined",
-            Value::Num(rs.iter().filter(|o| o.is_some_and(Value::truthy)).count() as f64),
+            o,
+            "same_tasks",
+            if isbase { Value::Null } else { Value::Num(ns) },
         );
+        put(o, "pass_rate_same", num(ps.map(round2)));
+        put(o, "pass_same_ci", pci.clone());
+        put(o, "claude_pass_rate_same", num(cs.map(round2)));
+        put(o, "claude_same_ci", cci.clone());
+        put(o, "vs_claude", vs_ci(&pci, &cci));
+    }
+
+    /// The per-run columns, each a mean over the runs joined to their session's outcome row.
+    fn per_run(&self, o: &mut Obj, ran: &[&Canary]) {
+        let none = s("");
+        let rs: Vec<Option<&Value>> = ran
+            .iter()
+            .map(|c| {
+                let sid = c.row.or("session_id", &none).as_str().unwrap_or("");
+                self.os.get(sid).copied()
+            })
+            .collect();
+        let per = |f: fn(&Value) -> &Value| {
+            mean(rs.iter().map(|o| o.map_or(Value::Null, |o| f(o).clone())))
+        };
+        let joined = rs.iter().filter(|o| o.is_some_and(Value::truthy)).count();
+        put(o, "joined", Value::Num(joined as f64));
+        let min = per(|o| o.at("duration_s")).map(|m| round1(m / 60.0));
+        put(o, "min_per_run", num(min));
+        let turns = per(|o| o.at("activity").at("api_messages")).map(round1);
+        put(o, "turns_per_run", num(turns));
         put(
-            &mut o,
-            "min_per_run",
-            num(per(|o| o.at("duration_s")).map(|m| round1(m / 60.0))),
-        );
-        put(
-            &mut o,
-            "turns_per_run",
-            num(per(|o| o.at("activity").at("api_messages")).map(round1)),
-        );
-        put(
-            &mut o,
+            o,
             "cost_per_run",
             num(per(|o| o.at("cost_usd")).map(round1)),
         );
         put(
-            &mut o,
+            o,
             "tokens_per_run",
             num(per(|o| o.at("tokens_total")).map(f64::round)),
         );
-        Value::Obj(o)
-    };
-    groups.iter().map(|g| lane(g)).collect()
+    }
+}
+
+/// A mean or rate, null for none.
+fn num(x: Option<f64>) -> Value {
+    x.map_or(Value::Null, Value::Num)
 }
 
 /// The entry's `lane_label`: a canary lane as list and scorecard print it.

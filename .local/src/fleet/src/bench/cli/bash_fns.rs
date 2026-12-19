@@ -133,7 +133,7 @@ fn band2(c: &Call) -> Result<bool, Fail> {
             let rows = can::task_list(&stdin_values()?, rows_at(c, "--scores")?);
             match form(c, &["json", "text"])? {
                 "json" => print_lines(&rows)?,
-                _ => print(&lines(&rows, can::task_line))?,
+                _ => print(&row_lines(&rows, can::task_line))?,
             }
         }
         "sample-rows" => {
@@ -162,7 +162,7 @@ fn form<'a>(c: &'a Call, forms: &[&str]) -> Result<&'a str, Fail> {
 }
 
 /// Each row's line, newline-ended.
-fn lines(rows: &[Value], line: fn(&Value) -> String) -> String {
+fn row_lines(rows: &[Value], line: fn(&Value) -> String) -> String {
     rows.iter().map(|r| line(r) + "\n").collect()
 }
 
@@ -188,8 +188,8 @@ fn canary_lanes(c: &Call) -> Result<(), Fail> {
     let rows = can::lanes(rows_at(c, "--scores")?, &os, pts.as_deref());
     match form(c, &["json", "text", "table"])? {
         "json" => print_lines(&rows),
-        "text" => print(&lines(&rows, can::lane_line)),
-        _ => print(&lines(&rows, can::lane_table_row)),
+        "text" => print(&row_lines(&rows, can::lane_line)),
+        _ => print(&row_lines(&rows, can::lane_table_row)),
     }
 }
 

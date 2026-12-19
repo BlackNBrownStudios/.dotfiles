@@ -876,14 +876,18 @@ pub fn live(p: &[Value], e: &[Value], phases: bool) -> Result<Vec<Value>, String
         .collect())
 }
 
-/// The fields a live session row keeps in its progress line, after epoch and at.
-const ROW_KEYS: [&str; 16] = [
+/// The session fields a state row names it by, as a progress line and the forecast copy them.
+pub(super) const SESSION_KEYS: [&str; 6] = [
     "session_id",
     "target",
     "project",
     "bucket",
     "phases_done",
     "phases_total",
+];
+
+/// The fields a live session row keeps in its progress line after epoch, at and SESSION_KEYS.
+const PROGRESS_KEYS: [&str; 10] = [
     "next_phase",
     "finished",
     "idle_min",
@@ -922,7 +926,7 @@ pub fn session_rows(t: i64, holds: &Value, doc: &[Value]) -> Result<Vec<Value>, 
             ("epoch", Value::Num(t as f64)),
             ("at", Value::Str(clock::local_iso(t))),
         ]);
-        for k in ROW_KEYS {
+        for &k in SESSION_KEYS.iter().chain(&PROGRESS_KEYS) {
             let v = match k {
                 "finished" => r.or(k, &Value::Bool(false)).clone(),
                 "held" => Value::Bool(crate::shepherd::kept(r) || !matches!(hold, Value::Null)),
