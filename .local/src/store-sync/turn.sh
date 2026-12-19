@@ -1,6 +1,7 @@
 # shellcheck shell=bash
-# store-sync's sync lock and whose turn it is, sourced by .local/bin/store-sync at start. sync_lock
-# uses SYNC_DIR, LOCK_WAIT_S and log, and runs inside cmd_sync, whose mode and paths it may widen.
+# store-sync's locks, sourced by .local/bin/store-sync at start: the sync lock and whose turn it is,
+# and the notes write locks a merge holds. sync_lock uses SYNC_DIR, LOCK_WAIT_S and log, and runs inside
+# cmd_sync, whose mode and paths it may widen; write_lock uses WRITE_LOCKS and LOCK_WAIT_S.
 
 # sync_lock: hold the sync lock on fd 9 for the rest of the run, or exit 0 when this sync leaves its
 # write to another.
@@ -36,3 +37,37 @@ sync_lock() {
 # bulk_done: an all-paths commit landed, so a waiting bulk pass's request is answered. Called only
 # after the commit, so a sync that exits before it leaves the request for the next one.
 bulk_done() { [ "$mode" = all ] && rm -f "$SYNC_DIR/bulk-want"; return 0; }
+
+# write_lock: hold every notes-cli write lock that guards a vault file (WRITE_LOCKS, on fds 20 and up) while
+# sync_one commits and merges the notes store. A merge rewrites the outbox, the sheets, the backlog and
+# the other files those writers read and rename, and a write between git's up-to-date check and its own
+# write of the file was lost: on hp-victus 2026-12-18 a line `notes ptask add` put in the outbox at
+# 12:35:59 is in no commit (ar-10532). A writer now waits out the merge and lands after it, or before
+# the commit that carries it. notes-cli nests some of these locks (ptask then outbox, phone then
+# backlog), so this takes them all or none: every lock without waiting, and on a busy one it lets the
+# others go and waits on that one alone, so it never holds a lock a writer waits on while it waits on
+# that writer. Bounded by LOCK_WAIT_S, as the sync lock is: 1 when a writer held one past it.
+WRITE_LOCK_FD=20 # mechanism: the first of the fds write_lock holds, past any the script opens; g closes 20 to 27
+write_lock() {
+  local i busy left end=$((SECONDS + LOCK_WAIT_S))
+  [ "${#WRITE_LOCKS[@]}" -gt 0 ] || return 0
+  [ "${#WRITE_LOCKS[@]}" -le 8 ] || { log "ERROR: write_lock holds 8 locks at most, and WRITE_LOCKS names ${#WRITE_LOCKS[@]}"; return 1; }
+  for i in "${!WRITE_LOCKS[@]}"; do
+    mkdir -p "$(dirname "${WRITE_LOCKS[$i]}")" && eval "exec $((WRITE_LOCK_FD + i))>>\"\${WRITE_LOCKS[$i]}\"" || { write_unlock; return 1; }
+  done
+  while :; do
+    busy=''
+    for i in "${!WRITE_LOCKS[@]}"; do flock -n $((WRITE_LOCK_FD + i)) || { busy=$i; break; }; done
+    [ -n "$busy" ] || return 0
+    for i in "${!WRITE_LOCKS[@]}"; do flock -u $((WRITE_LOCK_FD + i)); done
+    left=$((end - SECONDS))
+    [ "$left" -gt 0 ] && flock -w "$left" $((WRITE_LOCK_FD + busy)) || { write_unlock; return 1; }
+  done
+}
+
+# write_unlock: let notes writers go again. Also on exit, before follow_merges' agent-queue rehome,
+# which runs `notes ptask` and would wait on the ptask lock this run holds.
+write_unlock() {
+  local i
+  for i in "${!WRITE_LOCKS[@]}"; do eval "exec $((WRITE_LOCK_FD + i))>&-"; done
+}

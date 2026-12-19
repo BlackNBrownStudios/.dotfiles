@@ -110,13 +110,20 @@ load 'fleet_dispatch_reap_pr'
     printf 'OPEN - %s %s\n' "$h1" "$ci" > "$NOTES_FIXTURE/pr.state"; run cmd_reap
     refute_output --partial 'fix-crash'
   done
-  # a stamp from before it named owners (the head alone, as #2182's was, a row's: no ask) still quiets only the spent owner
+  # a stamp from before it named owners (the head alone, as #2182's was) and from before ar-9811 (a row's: no ask) is
+  # asked about once, not held forever (ar-9901: ar-9452's PR sat parked); the answer releases it, and it still quiets only the spent owner
   id=$(agent-queue show fix-crash --json | jq -r .ask)
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
   local h2=2222222222222222222222222222222222222222
   agent-queue set fix-crash "fix_human=$h2" "fix_tries=2 $h2" land_tries= ask= >/dev/null
   fix_ended "$h2" FAIL; run cmd_reap
-  refute_output --partial 'fix-crash'
+  assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h2:0:12} after 2 fix-ci tries, ask "
+  refute_output --partial 'fix-ci queue item fix-crash'
+  id=$(agent-queue show fix-crash --json | jq -r '.ask // ""')
+  [ -n "$id" ] || fail "the row-stamped item records no ask"
+  grep -qx 'kind: gate' <<<"$(agent-ask show "$id")" || fail "a row-stamp's first ask is not a gate: $(agent-ask show "$id")"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "queued|$h2 fix"
+  ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
   fix_ended "$h2" PASS; run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h2:0:12}, try 1 of 2)"
   # its lander carries the stamp written out, so the hub reads its owners as this pass did

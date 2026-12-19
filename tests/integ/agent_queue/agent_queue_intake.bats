@@ -364,3 +364,39 @@ STUB
   assert_failure; assert_output --partial "already queued"
   [ ! -s "$SANDBOX/gh.log" ] || fail "a writer asked gh: $(cat "$SANDBOX/gh.log")"
 }
+
+# ar-10197, the human 2026-12-18: nothing enters the queue unless it can start now. Each writer that could queue
+# a held item is run here, and fleet-bench pipeline --check held must read zero after it.
+@test "nothing held enters the queue: the human's held add files its gated row, a return files a row for an item with none, and --check held reads zero after each (ar-10197)" {
+  story_notes
+  # fleet-bench reads the queue through `agent-queue` on PATH: this checkout's, on the sandbox's store.
+  mkdir -p "$SANDBOX/fb-bin"; ln -s "$AQ" "$SANDBOX/fb-bin/agent-queue"
+  fb() { PATH="$SANDBOX/fb-bin:$PATH" "$REPO_ROOT/.local/bin/fleet-bench" "$@"; }
+  "$AQ" add --project level --slug up "feat(menu): up" >/dev/null
+  unset AGENT_CALLER_FAKE
+  # The writer: the human's add held on another item, then on a time.
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" add --project level --after up --slug after-up "feat(menu): after up"
+  assert_failure 5
+  assert_called "#after/lv-9"
+  run "$AQ" add --project level --tags at:2099-01-01T00:00 --slug later "feat(menu): later"
+  assert_failure 5
+  assert_called "#at/2099-01-01/0000"
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-after-up.md "$AGENT_QUEUE_DIR"/queued/*-later.md 2>/dev/null)" ] || fail "a held add wrote an item"
+  run fb pipeline --check held
+  assert_success
+  # A dispatch add may queue a held item (its own machinery releases it); the check names it.
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --project level --after up --slug held-d "feat(menu): held by dispatch" >/dev/null
+  "$AQ" set held-d row= >/dev/null
+  run fb pipeline --check held
+  assert_failure 1
+  assert_output --partial "held-d (after up)"
+  # The writer: a return of an item with no row files its row, gated on what it waits on.
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" return held-d --why "back to the board"
+  assert_success
+  assert_output --partial "held-d is returned to its new board row"
+  assert_called "#after/lv-9"
+  run fb pipeline --check held
+  assert_success
+}

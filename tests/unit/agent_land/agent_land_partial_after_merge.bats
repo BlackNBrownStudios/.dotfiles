@@ -289,8 +289,26 @@ step_cmds() {
   refute_output --partial -- '--mode job'
 }
 
+# ar-10258: home-config#2514's `ssh <host> <cmd> '<arg>'` check lost its quotes on the remote shell, whose glob then
+# exited 1 with "no matches found" on a healthy host.
+@test "deploy: an ssh step with a quoted arg after the host draws a warning naming the safe form, on the landing and in its item (ar-10258)" {
+  aq_add_stub; step_cmds ssh
+  printf '%s\n' 'The change.' '' "After deploy: ssh hp-victus systemctl --user is-active 'agent-*'" \
+    "After deploy: ssh hp-victus \"systemctl --user is-active 'agent-*'\"" "After deploy: ssh -p 22 hp-victus 'ls \"/x?\"'" \
+    'After deploy: ssh hp-victus ls | grep -c "x?"' 'After deploy: notes doctor --tag "a b"' '' 'Item: ship' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "deploy: warning: ssh hp-victus systemctl --user is-active 'agent-*': It passes a quoted arg after ssh <host>: ssh joins its args into one string the remote shell parses again, so the quotes are lost and a ? * [ or {} in it globs (no matches found on a healthy host, home-config#2514). Safe form: the whole remote command as one quoted word, ssh <host> \"<cmd with inner 'quotes'>\"."
+  assert_line 'landed #42'
+  # NEGATIVE CONTROL: the whole remote command quoted (with an option before the host), a quote only in a local pipe and a step with no ssh draw none
+  assert_equal "$(grep -c '^deploy: warning:' <<<"$output")" 1
+  # the step's item carries it too, so whoever runs or retries the step reads the safe form
+  run awk '/It passes a quoted arg after ssh/ { print n + 0 } /^---$/ { n++ }' "$SANDBOX/aq.task"
+  assert_output 0
+}
+
 # ar-5861: home-config merged 23 ansible role changes that reached no host until ConvergenceDrift fired on five.
-@test "after-merge: a step the repo's after-merge file names for a changed path is added once; one still queued carries the next merge (ar-5861)" {
+@test "after-merge: a step the repo's after-merge file names for a changed path is added once per merge (ar-5861)" {
   local step='apply ansible to the drifted hosts' sha s
   sha=$(printf '%s' "$step" | sha1sum | cut -c1-7)
   s=after-merge-$sha-42-r
@@ -319,25 +337,36 @@ step_cmds() {
   # ar-5865: without agent-land's pull the add went board-only to the outbox, and no apply ran
   run cat "$SANDBOX/aq.pull"
   assert_output land
-  # a step whose item from an earlier merge is still queued is not added again: it applies the base it starts on
-  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-41-r" 'check(deploy): earlier' >/dev/null
-  run "$LAND" 42 --item ship
-  assert_success
-  assert_line "after-merge: after-merge-$sha-41-r is still queued and carries #42 too: $step"
-  run grep -c . "$SANDBOX/aq.add"
-  assert_output 1
-  # hc-1875: one queued again after a start (an apply waiting on an ask) resumes that run, so it carries no later merge
-  : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
-  "$SANDBOX/bin/agent-queue.real" move "after-merge-$sha-41-r" running >/dev/null
-  "$SANDBOX/bin/agent-queue.real" move "after-merge-$sha-41-r" queued >/dev/null
-  run "$LAND" 42 --item ship
-  assert_success
-  refute_line --partial "is still queued"
-  assert_line "after-merge: added $s: $step"
   # a second landing of the same merge adds nothing more
   run "$LAND" 42 --item ship
   assert_success
   assert_line "after-merge: $s already queued: $step"
+}
+
+# ar-10388: home-config#2535 changed apps/monitoring/helm-values.yaml while #2527's helm upgrade sat queued, so
+# agent-land added none; that session upgraded to #2527's merge alone and closed ok, and #2535 never went live.
+@test "after-merge: a merge changing apps/monitoring/helm-values.yaml queues its helm upgrade while an earlier merge's is still queued (ar-10388)" {
+  local step="run the helm upgrade in apps/monitoring/helm-values.yaml's header at master" sha s
+  sha=$(printf '%s' "$step" | sha1sum | cut -c1-7)
+  s=after-merge-$sha-42-r
+  printf '%s\n' "apps/monitoring/helm-values.yaml $step" >"$NOTES_FIXTURE/after-merge"
+  printf '%s\n' apps/monitoring/helm-values.yaml apps/monitoring/kustomization.yaml >"$NOTES_FIXTURE/files"
+  aq_add_stub
+  # the earlier merge's item, queued and never started, as after-merge-8d11619-2527 was
+  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-41-r" 'check(deploy): earlier' >/dev/null
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_line --partial "is still queued"
+  assert_line "after-merge: added $s: $step"
+  run cat "$SANDBOX/aq.add"
+  assert_output "add --project r --priority high --from item:ship --slug $s --tags needs:cluster check(deploy): $step (left by o/r#42)"
+  # NEGATIVE CONTROL: a merge that changes no listed path queues no upgrade, earlier item or not
+  rm -f "$SANDBOX/aq.add"
+  printf '%s\n' apps/monitoring/kustomization.yaml >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_output --partial 'after-merge: added'
+  [ ! -e "$SANDBOX/aq.add" ]
 }
 
 # ar-5918: the item named no role, and one queued for a role swallowed a later merge of another.

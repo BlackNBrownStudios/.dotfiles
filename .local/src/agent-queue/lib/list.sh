@@ -206,8 +206,8 @@ answer_spares() {
 
 # human-work <ask id> [--answer <answer>] -- each active item the human asked for (human_work) that the ask,
 # once answered, could take off the queue past cancel_guard, one slug per line: one its resume command cancels
-# (cancel, move --status cancelled), returns with --drop or returns with no board row (the chain a return takes
-# included), and one the ask names while it offers a cancel or drop option, the answer cancel_guard reads.
+# (cancel, move --status cancelled), returns with --drop or returns with no board row and none filed for it
+# (return_files_row; the chain a return takes included), and one the ask names while it offers a cancel or drop option, the answer cancel_guard reads.
 # With --answer, the named ones count unless that answer drops nothing (answer_spares): keep, park or
 # return takes nothing off the queue, so agent-ask lets the judge give it. The resume's count on any
 # answer. Only the human drops their own work (ar-5962: the judge answered PVqj0D, whose resume cancelled
@@ -227,7 +227,7 @@ cmd_human_work() {
       case "$verb:$flag" in
         cancel:* | move:cancelled) printf '%s\t%s\n' "$slug" "$g" ;;
         return:drop) chain_of "$slug" "$g" ;;
-        return:*) chain_of "$slug" "$g" | while IFS=$'\t' read -r s g; do [ -n "$(item_row "$g")" ] || printf '%s\t%s\n' "$s" "$g"; done ;;
+        return:*) chain_of "$slug" "$g" | while IFS=$'\t' read -r s g; do [ -n "$(item_row "$g")" ] || return_files_row "$g" || printf '%s\t%s\n' "$s" "$g"; done ;;
       esac
     done < <(resume_takes "$(sed -n '/^resume: */{s///p;q;}' "$f")") |
       while IFS=$'\t' read -r s g; do human_work "$(fm_get "$g" from)" "$(fm_get "$g" tags)" && printf '%s\n' "$s"; done
