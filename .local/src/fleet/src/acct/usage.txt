@@ -95,7 +95,7 @@ Sources: ~/.config/claude-acct/sources, one `name kind ref [reserve=N] [rpm=N ru
 per line (host: the hosts that read the row, by hostname, CLAUDE_ACCT_HOST overriding it; any other host asks the first of them, usage-source), for every source that is not a Claude account (read by claude-acct only; cl and
 agent-panel read accounts). Kinds: codex (ref: the Codex sessions dir; the plan's rate limits come
 from the newest rollout), agy (ref: an AI Pro quota group's bucket stem; its windows from
-`agy -p /usage`), litellm-key (ref: a key file; its budget from /key/info), litellm-team
+its /usage read, fetch.rs), litellm-key (ref: a key file; its budget from /key/info), litellm-team
 (ref: a key file of a member; the team's budget from /team/info). reserve overrides RESERVE_PCT,
 rpm (the provider's request limit) over run_rpm (what one run draws) caps the running queue items on the
 source, the one count cap a source has (no hand-set count, ar-8419); run_usd (what one run costs) paces
