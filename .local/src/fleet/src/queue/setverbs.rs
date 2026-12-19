@@ -8,7 +8,7 @@
 use super::add::{self, Setting};
 use super::addops::die;
 use super::itemevent::{self, Event};
-use super::reads::{locked, setting};
+use super::reads::setting;
 use super::{cli, gate, hold, setops, story, storyprio, writers};
 use crate::ask::reply::oneline;
 use crate::ask::set::{pair, rewrite, write_header};
@@ -361,14 +361,29 @@ pub fn grant_names(args: &[String]) -> i32 {
         Ok(s) => s,
         Err(rc) => return rc,
     };
-    match locked(&s, || gate::find_item(&s.dir, slug)) {
-        Ok(Ok(Some(f))) => {
+    match active_unlocked(&s, slug) {
+        Ok(Some(f)) => {
             println!("{}", hold::item_grant_names(&f.to_string_lossy()));
             0
         }
-        Ok(Ok(None)) => die(format!("no item {slug}")),
-        Ok(Err(e)) => die(e),
+        Ok(None) => die(format!("no item {slug}")),
         Err(rc) => rc,
+    }
+}
+
+/// find_item with no lock held, as the bash read: two copies seen are looked at again under the shared
+/// lock (a move caught mid-rename), and twins still there are refused.
+fn active_unlocked(s: &Setting, slug: &str) -> Result<Option<PathBuf>, i32> {
+    let c = add::call("find", &add::world_args(s), vec![]).map_err(die)?;
+    let copies = match cli::active_checked(&c, &s.dir, slug) {
+        Ok(Ok(v)) => v,
+        Ok(Err(rc)) => return Err(rc),
+        Err(e) => return Err(die(e)),
+    };
+    match copies.as_slice() {
+        [] => Ok(None),
+        [f] => Ok(Some(f.clone())),
+        _ => Err(die(cli::twins(slug, &copies))),
     }
 }
 
