@@ -255,6 +255,10 @@ key_repo() {
     echo "$f v1" >"$KEYREPO/$f"
   done
   ln -s ../src/fleet/target/release/agent-queue "$KEYREPO/.local/bin/agent-queue"
+  printf 'ARG BASE_IMAGE=base\n# a comment\nFROM debian AS base\nRUN base-v1\nFROM ${BASE_IMAGE} AS base-in\nFROM base-in AS tools-build\nRUN tools-v1\nFROM scratch AS tools\nFROM base-in AS image\nRUN image-v1\n' >"$KEYREPO/containers/fleet-agent/Containerfile"
+  mkdir -p "$KEYREPO/tests" "$KEYREPO/.config/agent-stores"
+  echo v1 >"$KEYREPO/.config/agent-stores/stores.json"
+  printf '# header\n.local/src/fleet  .config/agent-stores/stores.json\n.local/src/fleet  tests/fixtures/flow.json\n' >"$KEYREPO/tests/rust-inputs.txt"
   git -C "$KEYREPO" init -q && git -C "$KEYREPO" add -A && git -C "$KEYREPO" -c user.name=t -c user.email=t@t commit -qm init
   key() { (cd "$KEYREPO" && containers/fleet-agent/stage-key.sh "$1"); }
 }
@@ -268,18 +272,21 @@ key_repo() {
     echo changed >>"$KEYREPO/$f"; git -C "$KEYREPO" add -A
     [ "$(key base)" = "$b" ] || fail "$f moved the base key"
   done
+  # the Containerfile enters a key by its stage text: a comment or the final stage moves neither key
   t=$(key tools)
-  echo changed >>"$KEYREPO/.local/src/installation_scripts/packages.conf"; git -C "$KEYREPO" add -A
-  [ "$(key base)" != "$b" ]
-  [ "$(key tools)" = "$t" ] || fail "a package list moved the tools key"
+  printf '# more\nRUN image-v2\n' >>"$KEYREPO/containers/fleet-agent/Containerfile"; git -C "$KEYREPO" add -A
+  [ "$(key base)" = "$b" ] && [ "$(key tools)" = "$t" ] || fail "the final stage or a comment moved a key"
+  sed -i 's/base-v1/base-v2/' "$KEYREPO/containers/fleet-agent/Containerfile"; git -C "$KEYREPO" add -A
+  [ "$(key base)" != "$b" ] || fail "the base stage did not move the base key"
 }
 
-@test "the tools key moves with a crate, the build functions and a crate link, not with a package list (ar-10569)" {
+@test "the tools key moves with a crate, a file a crate embeds, the build functions, a crate link and the base, not with a test fixture (ar-10569)" {
   key_repo
   t=$(key tools)
-  echo changed >>"$KEYREPO/.local/src/installation_scripts/packages.conf"; git -C "$KEYREPO" add -A
+  mkdir -p "$KEYREPO/tests/fixtures"; echo fixture >"$KEYREPO/tests/fixtures/flow.json"; git -C "$KEYREPO" add -A
   [ "$(key tools)" = "$t" ]
-  for f in .local/src/agent-panel/src/main.rs .local/src/fleet/Cargo.toml .local/src/installation_scripts/base_functions.sh .local/lib/crate-links.sh; do
+  for f in .local/src/agent-panel/src/main.rs .local/src/fleet/Cargo.toml .config/agent-stores/stores.json .local/src/installation_scripts/base_functions.sh \
+    .local/lib/crate-links.sh .local/src/installation_scripts/packages.conf; do
     echo changed >>"$KEYREPO/$f"; git -C "$KEYREPO" add -A
     [ "$(key tools)" != "$t" ] || fail "$f did not move the tools key"
     git -C "$KEYREPO" reset -q --hard HEAD

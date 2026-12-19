@@ -20,6 +20,10 @@ on:
       - .local/src/claude-acct/**
       - .local/lib/fleet-hosts.sh
       - .local/src/installation_scripts/**
+      - .local/src/tmux/patched/**
+      - .local/lib/build-scope.sh
+      - .local/lib/crate-links.sh
+      - .local/lib/say.sh
       - .stow-local-ignore
       - tests/fleet-agent-smoke.sh
       - .github/workflows/fleet-agent.yml
@@ -75,12 +79,12 @@ jobs:
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
       # The stage images (base, tools) are pulled as the key of their inputs names them and built only where the
       # key has none (containers/fleet-agent/build.sh). A fork's token reads no package: its pull fails and the
-      # stage builds.
+      # stage builds; a login that fails the same way is no reason to fail a run that can build.
       - name: Registry login
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
-        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin || echo "::warning::ghcr login failed: stages are built, not pulled, and a push will fail"
       # docker build, not buildx's container driver: --load there exports a second copy. The daily run builds
       # base fresh, so the harnesses and apt packages it carries stay at most a day old.
       - name: Build

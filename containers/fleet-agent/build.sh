@@ -11,7 +11,7 @@
 #
 # FLEET_AGENT_PUSH_STAGES=1 (a main push) pushes each stage as soon as it is built, ahead of the smoke: a cold
 # build that then runs past the job's limit still leaves its stages for the next run, which converges instead of
-# repeating them. What a main push builds was built and smoked in the PR that merged it. The daily run does not:
+# repeating them. A stage that proves wrong is deleted by tag (README, Troubleshooting). The daily run does not:
 # its fresh base has met no smoke, so it is pushed with the rest, after.
 # FLEET_AGENT_REFRESH=1 (the daily schedule run) builds `base` even where the registry has its key, so the
 # harnesses (claude, codex, opencode, agy), pnpm, uv, kubectl and the apt packages move up a day at a time
