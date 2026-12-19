@@ -1,5 +1,6 @@
 use super::*;
 use std::cell::RefCell;
+use std::path::Path;
 
 const NOW: i64 = 1_800_000_000;
 
@@ -163,163 +164,28 @@ fn a_machine_mode_that_cannot_be_read_is_an_error() {
     }
 }
 
-#[test]
-fn watches_list_their_pause_and_a_paused_one_keeps_the_state_it_froze_at() {
-    let root = scratch("watches");
-    let p = paths(&root);
-    std::fs::write(
-        root.join("watches/a-live.yaml"),
-        "name: a-live\nseverity: high\nwhat: checks a\n",
-    )
-    .unwrap();
-    std::fs::write(root.join("state/a-live.state"), "TRIP\n").unwrap();
-    std::fs::write(
-        root.join("watches/b-off.yaml.paused"),
-        "name: b-off\nseverity: low\nsystem: fleet\nwhat: checks b\n",
-    )
-    .unwrap();
-    std::fs::write(root.join("state/b-off.state"), "OK\n").unwrap();
-    let w = watches_of(&p, NOW);
-    assert_eq!(w.error, None);
-    let rows: Vec<(&str, &str, bool)> = w
-        .rows
-        .iter()
-        .map(|r| (r.watch.as_str(), r.state.as_str(), r.paused))
-        .collect();
-    assert_eq!(rows, [("a-live", "TRIP", false), ("b-off", "OK", true)]);
-    assert_eq!((w.tripped, w.paused), (1, 1));
-    assert_eq!(w.rows[1].system, "fleet");
-    // Only a red, unpaused watch can be quarantined.
-    assert_eq!(
-        w.rows.iter().map(|r| r.can_quarantine).collect::<Vec<_>>(),
-        [true, false]
-    );
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn only_an_urgent_trip_with_no_quarantine_counts_as_red_like_sev_hue() {
-    let root = scratch("red");
-    let p = paths(&root);
-    for (n, sev, state) in [
-        ("a-urgent", "urgent", "TRIP"),
-        ("b-high", "high", "TRIP"),
-        ("c-error", "urgent", "ERROR"),
-        ("d-parked", "urgent", "TRIP"),
-    ] {
-        std::fs::write(
-            root.join(format!("watches/{n}.yaml")),
-            format!("name: {n}\nseverity: {sev}\n"),
-        )
-        .unwrap();
-        std::fs::write(root.join(format!("state/{n}.state")), format!("{state}\n")).unwrap();
-    }
-    std::fs::write(
-        root.join("quarantine/d-parked.quarantine"),
-        format!("{} ar-9 {} waits on the vendor\n", NOW + 3600, NOW - 60),
-    )
-    .unwrap();
-    let w = watches_of(&p, NOW);
-    let sev_red = w
-        .rows
-        .iter()
-        .filter(|r| {
-            r.state == "TRIP"
-                && r.quarantine.is_none()
-                && crate::alerts::sev_hue(&r.severity) == crate::home::Level::Red
-        })
-        .count();
-    assert_eq!((w.tripped, w.red, sev_red), (4, 1, 1));
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn a_quarantine_in_force_is_read_from_its_file_and_one_past_its_until_is_not() {
-    let root = scratch("quarantine");
-    let p = paths(&root);
-    for n in ["a-red", "b-old", "c-none", "d-bad", "e-ended"] {
-        std::fs::write(
-            root.join(format!("watches/{n}.yaml")),
-            format!("name: {n}\n"),
-        )
-        .unwrap();
-        std::fs::write(root.join(format!("state/{n}.state")), "TRIP\n").unwrap();
-    }
-    let q = |n: &str, body: &str| {
-        std::fs::write(root.join(format!("quarantine/{n}.quarantine")), body).unwrap()
-    };
-    q(
-        "a-red",
-        &format!("{} ar-9 {} waits on the vendor fix\n", NOW + 3600, NOW - 60),
-    );
-    q(
-        "b-old",
-        &format!("{} ar-9 {} was parked\n", NOW - 1, NOW - 90_000),
-    );
-    q("d-bad", "soon nobody\n");
-    // an ended quarantine is an empty file, so a renewal elsewhere never meets a delete in the store
-    q("e-ended", "");
-    // the machine-local state dir is not where a quarantine lives: a copy left there is not read
-    std::fs::write(
-        root.join("state/c-none.quarantine"),
-        format!("{} ar-9 {} a stale local copy\n", NOW + 3600, NOW - 60),
-    )
-    .unwrap();
-    let w = watches_of(&p, NOW);
-    let got: Vec<(&str, Option<&str>)> = w
-        .rows
-        .iter()
-        .map(|r| {
-            (
-                r.watch.as_str(),
-                r.quarantine.as_ref().map(|q| q.owner.as_str()),
-            )
-        })
-        .collect();
-    assert_eq!(
-        got,
-        [
-            ("a-red", Some("ar-9")),
-            ("b-old", None),
-            ("c-none", None),
-            ("d-bad", None),
-            ("e-ended", None)
-        ]
-    );
-    assert_eq!(w.quarantined, 1);
-    let why = &w.rows[0].quarantine.as_ref().unwrap().why;
-    assert_eq!(why.full(), "waits on the vendor fix");
-    assert_eq!(w.hours, QUARANTINE_HOURS);
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-fn red(name: &str) -> WatchRow {
-    WatchRow {
+fn red(name: &str) -> Watch {
+    Watch {
         watch: name.into(),
         state: "TRIP".into(),
-        can_quarantine: true,
-        ..WatchRow::default()
+        ..Watch::default()
     }
 }
 
 #[test]
 fn a_quarantine_names_a_red_watch_a_listed_span_and_what_it_waits_on() {
-    let w = Watches {
-        rows: vec![
-            red("disk"),
-            WatchRow {
-                watch: "calm".into(),
-                state: "OK".into(),
-                ..WatchRow::default()
-            },
-            WatchRow {
-                watch: "off".into(),
-                paused: true,
-                ..red("off")
-            },
-        ],
-        ..Watches::default()
-    };
+    let w = [
+        red("disk"),
+        Watch {
+            watch: "calm".into(),
+            state: "OK".into(),
+            ..Watch::default()
+        },
+        Watch {
+            paused: true,
+            ..red("off")
+        },
+    ];
     let req = |n: &str, h: u32, why: &str| QuarantineReq {
         watch: n.into(),
         hours: h,
@@ -356,16 +222,13 @@ fn a_quarantine_names_a_red_watch_a_listed_span_and_what_it_waits_on() {
 
 #[test]
 fn an_unquarantine_names_a_watch_with_a_quarantine_in_force() {
-    let w = Watches {
-        rows: vec![
-            WatchRow {
-                quarantine: Some(Quarantine::default()),
-                ..red("held")
-            },
-            red("free"),
-        ],
-        ..Watches::default()
-    };
+    let w = [
+        Watch {
+            quarantine: Some(crate::fleet::runner::Quarantine::default()),
+            ..red("held")
+        },
+        red("free"),
+    ];
     let req = |n: &str| UnquarantineReq { watch: n.into() };
     assert_eq!(
         unquarantine_argv(&w, &req("held")).unwrap(),
@@ -505,20 +368,17 @@ fn a_machine_mode_is_one_the_modes_file_lists_or_auto() {
 
 #[test]
 fn a_watch_pause_names_a_watch_in_the_opposite_state() {
-    let w = Watches {
-        rows: vec![
-            WatchRow {
-                watch: "live".into(),
-                ..WatchRow::default()
-            },
-            WatchRow {
-                watch: "off".into(),
-                paused: true,
-                ..WatchRow::default()
-            },
-        ],
-        ..Watches::default()
-    };
+    let w = [
+        Watch {
+            watch: "live".into(),
+            ..Watch::default()
+        },
+        Watch {
+            watch: "off".into(),
+            paused: true,
+            ..Watch::default()
+        },
+    ];
     let req = |n: &str, p: bool| WatchReq {
         watch: n.into(),
         paused: p,

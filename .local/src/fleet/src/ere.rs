@@ -70,6 +70,16 @@ pub fn word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
+/// `grep -wF <w>` (`\bw\b`): `w` in `text` with no word character on either side; never an empty `w`.
+pub fn has_word(text: &str, w: &str) -> bool {
+    !w.is_empty()
+        && text.match_indices(w).any(|(i, _)| {
+            let before = text[..i].chars().next_back();
+            let after = text[i + w.len()..].chars().next();
+            !before.is_some_and(word_char) && !after.is_some_and(word_char)
+        })
+}
+
 /// `a` against `b` in the locale's collation, ties (and a string holding a NUL) broken by bytes, as
 /// GNU sort orders lines; under C or POSIX this is byte order.
 pub fn collate(a: &str, b: &str) -> Ordering {
@@ -264,6 +274,15 @@ impl Drop for Ere {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn has_word_reads_as_grep_w() {
+        assert!(has_word("a lv-9 b", "lv-9"));
+        assert!(!has_word("lv-90", "lv-9"));
+        assert!(has_word("x lv-90 lv-9", "lv-9"));
+        assert!(!has_word("", "lv-9"));
+        assert!(!has_word("lv-9", ""));
+    }
 
     #[test]
     fn groups_read_as_bash_rematch_does() {

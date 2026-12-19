@@ -512,9 +512,23 @@ impl Chain {
     }
 }
 
+/// The hold on the arrow leaving state `id`, read off the Rail's links (`leaving` over the
+/// registry, for a reader with no `Stages`: the phone's Inbox card).
+pub(crate) fn rail_hold(rail: &Rail, id: &str) -> Option<String> {
+    let first = rail.nodes.first().map(|n| n.key.as_str());
+    rail.links
+        .iter()
+        .find(|l| {
+            l.from == id || (Some(id) == first && !rail.nodes.iter().any(|n| n.key == l.from))
+        })
+        .and_then(|l| l.stop.as_ref())
+        .map(|s| s.full().to_string())
+}
+
 /// A node's tone and why: unread, stopped or held, past its age bound, else ok. No count is the
 /// snapshot's (the inbox and the backlog are the board feed's, `flow::Board`), so its age tints none.
-fn tone_of(r: &Node, held: Option<String>) -> (Level, Option<String>) {
+/// The chain's chips and the phone's Inbox card.
+pub(crate) fn tone_of(r: &Node, held: Option<String>) -> (Level, Option<String>) {
     if r.count.is_none() {
         (Level::Bad, Some(crate::reading::NOT_READ.to_string()))
     } else if let Some(s) = r.stop.as_ref().map(|s| s.full().to_string()).or(held) {

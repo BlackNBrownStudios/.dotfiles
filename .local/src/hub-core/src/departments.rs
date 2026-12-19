@@ -437,14 +437,6 @@ impl Coverage {
         parts.push(cells(self.off, "off"));
         parts.join("  |  ")
     }
-
-    /// Products with a red cell: the Coverage strip's count on both surfaces.
-    pub fn failing(&self) -> usize {
-        self.products
-            .iter()
-            .filter(|p| p.depts.iter().any(|d| d.cell == Cell::Red))
-            .count()
-    }
 }
 
 /// What one read gathered, handed to [`build`] so a test can feed each store.

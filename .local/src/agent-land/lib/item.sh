@@ -617,7 +617,7 @@ credit() {
   [[ "$pr_ref" == */*#* ]] || { echo ", not credited (no repo on #$pr)"; return 0; }
   # validate_gate read them already on a merge this run made (PR_FILES), the same files squashed.
   files=${PR_FILES-$(pr_files 2>&1)} || { echo ", not credited ($api api: $(lastline "$files"))"; return 0; }
-  out=$(printf '%s\n' "$files" | agent-queue attribute "$item" 2>&1) || { echo ", not credited ($(lastline "$out"))"; return 0; }
+  out=$(agent-queue attribute "$item" <<<"$files" 2>&1) || { echo ", not credited ($(lastline "$out"))"; return 0; }
   [ -z "$out" ] || echo ", $out"
 }
 

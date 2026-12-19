@@ -1,6 +1,9 @@
 //! `hub`: the hub boards as terminal tabs, in one tmux window (hub:board, hub.conf). tmux
 //! Prefix i lands on Home through `hub tab`. Usage, keys and
 //! troubleshooting: README.md.
+// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses,
+// and on a pub item only tests call (a bin exports nothing, so pub hides no caller).
+#![warn(unused_crate_dependencies, dead_code_pub_in_binary)]
 
 mod actmenu;
 mod alertstab;

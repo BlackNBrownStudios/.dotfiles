@@ -50,11 +50,6 @@ impl CountLine {
     pub fn says(&self) -> &str {
         self.says.text()
     }
-
-    /// Whether the line is the unread one, never a count.
-    pub fn is_unread(&self) -> bool {
-        self.n.is_none()
-    }
 }
 
 #[cfg(test)]
@@ -68,7 +63,7 @@ mod tests {
         assert_eq!(l.href, "#infra/runs?bq=release:*");
         let u = CountLine::unread("Runs", Link::to(Kind::ReleaseRuns, ""));
         assert_eq!(u.says, "Runs: not read");
-        assert!(u.is_unread() && !l.is_unread());
+        assert!(u.n.is_none() && l.n.is_some());
         assert_eq!(serde_json::to_value(&l).unwrap().get("link"), None);
     }
 }

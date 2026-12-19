@@ -99,7 +99,6 @@ const TABS = [
   { tab: "settings", inner: "fleet", name: "settings-fleet", row: `#settings [data-in="fleet"] ${DATA_ROW}` },
   { tab: "settings", inner: "bars", name: "settings-bars", row: `#settings [data-in="bars"] ${DATA_ROW}` },
   { tab: "settings", inner: "switches", name: "settings-switches", row: `#settings [data-in="switches"] ${DATA_ROW}` },
-  { tab: "settings", inner: "watches", name: "settings-watches", row: `#settings [data-in="watches"] ${DATA_ROW}` },
 ];
 
 // The height pass: each tab, every inner tab of one (app.js INNER_TABS, read from the file so a new
@@ -216,6 +215,8 @@ async function wire(context, page, { index, csp, roles }, seen) {
     }
     if (path === "/") return route.fulfill({ status: 200, contentType: TYPES[".html"], body: index, headers: { ...NOSNIFF, "content-security-policy": csp } });
     if (path.startsWith("/static/")) return route.fulfill(staticFile(path.slice("/static/".length)));
+    // The tab-open counter is a write the page fires on each tab open; it has no fixture to answer.
+    if (path === "/api/tab-hit") return route.fulfill({ status: 204 });
     // A fixture keyed with its query (`/api/stack?rpg=2`) answers that read only.
     const key = (path + url.search) in FIXTURES ? path + url.search : path;
     if (!(key in FIXTURES) && path.startsWith("/api/")) seen.unfixtured.add(path);

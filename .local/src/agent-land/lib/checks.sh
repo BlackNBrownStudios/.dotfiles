@@ -102,7 +102,7 @@ stale_workflow_run() {
     [[ $path == .github/* ]] || continue
     path=${path%%@*}
     # the wait may have outlived the land's own fetch, and the fix may be newer
-    out=$(git fetch -q "$remote" 2>&1) || echo "checks: fetching $remote for a stale workflow failed: $(lastline "$out")"
+    out=$(repo_fetch . 0 "$remote") || echo "checks: fetching $remote for a stale workflow failed: $(lastline "$out")"
     mapfile -t called < <(git show "$remote/$base:$path" 2>/dev/null | sed -nE "s#^[[:space:]-]*uses:[[:space:]]*['\"]?\./([^'\"[:space:]@]+).*#\1#p" | sort -u)
     fix=$(git log --format='%H %ct %s' "HEAD..$remote/$base" -- ${called[@]+"${called[@]}"} "$path" </dev/null 2>/dev/null | awk -v t="$made" '$2 > t {print; exit}')
     [ -n "$fix" ] || continue
@@ -657,7 +657,7 @@ queue_base() { [ -z "$fj" ] && [ "${#admin[@]}" -eq 0 ] && checks_policy && [ "$
 # a missing merge base) fails the fetch step.
 queue_conflict() {
   local out behind rc=0
-  out=$(git fetch -q "$remote" 2>&1) || fail fetch "$(lastline "$out")"
+  out=$(repo_fetch . 0 "$remote") || fail fetch "$(lastline "$out")"
   behind=$(git rev-list --count "HEAD..$remote/$base" 2>&1) || fail fetch "$(lastline "$behind")"
   [ "$behind" -ne 0 ] || return 0
   out=$(git merge-tree --write-tree --quiet HEAD "$remote/$base" 2>&1) || rc=$?
@@ -730,7 +730,7 @@ landing_blocker() {
   fi
   list=$(pr_open_pending) && [ -n "$list" ] || return 1
   while read -r n oid; do
-    git cat-file -e "$oid^{commit}" 2>/dev/null || git fetch -q "$remote" "$oid" 2>/dev/null || continue
+    git cat-file -e "$oid^{commit}" 2>/dev/null || repo_fetch . 0 "$remote" "$oid" >/dev/null 2>&1 || continue
     if [ "$2" = yes ]; then
       git merge-base --is-ancestor "$remote/$base" "$oid" 2>/dev/null || continue
       echo "#$n, up to date with $remote/$base with its checks pending,"
@@ -797,7 +797,7 @@ pr_await_mergeable() {
 head_checks_live() {
   [ -z "$fj" ] || return 1
   local live why=''
-  git fetch -q "$remote" 2>/dev/null || return 1
+  repo_fetch . 0 "$remote" >/dev/null 2>&1 || return 1
   ! git merge-base --is-ancestor "$remote/$base" HEAD 2>/dev/null || return 1
   git merge-tree --write-tree --quiet HEAD "$remote/$base" >/dev/null 2>&1 || return 1
   pr_checks_read live --json bucket -q 'if length == 0 then "none" elif all(.[]; .bucket == "pass" or .bucket == "pending" or .bucket == "skipping") then "live" else "stale" end' || true  # gh exits 8 while a check is pending
@@ -861,7 +861,7 @@ push_ready() {
 # workflow (stale_workflow_run) always merges, since the head's run cannot start without the base's fix.
 catch_up() {
   local out behind
-  out=$(git fetch -q "$remote" 2>&1) || fail fetch "$(lastline "$out")"
+  out=$(repo_fetch . 0 "$remote") || fail fetch "$(lastline "$out")"
   behind=$(git rev-list --count "HEAD..$remote/$base" 2>&1) || fail fetch "$(lastline "$behind")"
   # A landing or merge-up that would outrun another PR's in-flight run waits its turn, then reads the base again.
   [ "${1:-}" != after ] || ! landing_turn land || { catch_up "$@"; return; }

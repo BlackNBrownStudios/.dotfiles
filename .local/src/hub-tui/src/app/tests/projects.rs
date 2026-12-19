@@ -475,10 +475,17 @@ fn left_and_right_step_the_settings_inner_tabs_and_hub_tab_names_one() {
         "Intake and Projects moved to Flow"
     );
     assert!(strip(&mut a).contains("[Switches]") && !strip(&mut a).contains("Projects"));
-    for _ in 0..3 {
+    for _ in 0..2 {
         a.handle(key(KeyCode::Left));
     }
-    assert_eq!(a.on.settings, "watches", "Left wraps from Fleet");
+    assert_eq!(a.on.settings, "fleet");
+    a.handle(key(KeyCode::Left));
+    assert_eq!(
+        a.on.settings, "switches",
+        "Left wraps from Fleet; Watches is Alerts' now"
+    );
+    a.handle(Msg::Tab(Tab::Settings, Some("bars".into())));
+    assert_eq!(a.on.settings, "bars");
     // A request names the inner tab; a word naming none leaves it as it is.
     a.handle(Msg::Tab(Tab::Settings, Some("switches".into())));
     assert_eq!(a.on.settings, "switches");

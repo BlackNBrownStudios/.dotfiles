@@ -64,49 +64,6 @@ set_hand_host() {
   if [ -n "$host" ]; then fm_set "$1" host "$host"; else header_del "$1" host; fi
 }
 
-watch_close_check() {
-  local f w t out r rc=0
-  f="$(find_item "$1")"; [ -n "$f" ] || return 0
-  t="$(fm_get "$f" title)"; [ -n "$t" ] || t="$(fm_body "$f" | awk 'NR==1')"
-  w="$(item_watch "$(fm_get "$f" tags)" "$t")"
-  [ -n "$w" ] || return 0
-  if r="$(watch_route_owned "$w")"; then echo "agent-queue: watch $w routes to $r, so its close is not probed" >&2; return 0; fi
-  out="$(watch_probe recheck "$w")" || rc=$?
-  [ "$rc" != "$EX_TEMPFAIL" ] || { echo "agent-queue: $out" >&2; exit "$LOCK_BUSY"; }
-  [[ "$rc" != 0 || "$out" == *" OK" ]] || echo "agent-queue: $out" >&2
-  [ "$rc" != 0 ] || return 0
-  echo "agent-queue: $1 is a red item for watch $w, and done ok would say that red is gone: $out. Land its fix with agent-land <N>, which resolves the watch with the PR and closes the item once it reads OK; a PR that fixed one KPI of a many-KPI watch leaves the item in review (agent-queue move $1 review) until the watch reads OK" >&2
-  # gate: aq-watch-close
-  exit "$AQ_EX_WATCH_OPEN"
-}
-
-# red_close_check <slug>: a red item with a cause: and no watch (a runner, unit, alert, log or hold red; watch_close_check
-# probes a watch's) closes ok while triage still lists that cause (`fleet-triage triage --causes`) only once it holds its
-# proof: merged:, which triage reads as the cause's owner past the close (cause_tries), or proves_at:, its fixer's time the
-# probe can first read the fix. Else triage reads the close as a try that did not hold, reopens the row and escalates
-# (ar-9703, plan pasted-content-id-4d39-abstract-llama P7). A landed_by_other close names no merge of its own, so triage
-# reads it as a try too and it needs proves_at the same way. Run before the queue lock, as the list (red_causes,
-# lib/watch-item.sh) takes seconds; a list that cannot be read is said on stderr and lets the close through, as a
-# watch not known here does. The refusal exits AQ_EX_WATCH_OPEN, so reap and the shepherd park the item in review and
-# close it on the first pass after its cause clears.
-red_close_check() {
-  local f t cs c out
-  f="$(find_item "$1")"; [ -n "$f" ] || return 0
-  t="$(fm_get "$f" title)"; [ -n "$t" ] || t="$(fm_body "$f" | awk 'NR==1')"
-  cs="$(red_cause_needs "$(fm_get "$f" tags)" "$t" "$(fm_get "$f" merged)" "$(fm_get "$f" proves_at)")"
-  [ -n "$cs" ] || return 0
-  out="$(red_causes)" || { echo "agent-queue: $1's cause ${cs//$'\n'/ } not checked (fleet-triage triage --causes could not be read)" >&2; return 0; }
-  c="$(awk -F'\t' 'NR == FNR { want["cause:" $0] = 1; next } { n = split($1, w, " "); for (i = 1; i <= n; i++) if (w[i] in want) { print substr(w[i], 7); exit } }' \
-    <(printf '%s\n' "$cs") <(printf '%s\n' "$out"))"
-  [ -n "$c" ] || return 0
-  echo "agent-queue: $1 is a red item whose cause $c triage still lists, and done ok with no merge would say that red is gone. Set when its probe can first read the fix (agent-queue set $1 proves_at=<UTC, e.g. 2026-11-22T12:00:00Z>) and close it again, or leave it in review (agent-queue move $1 review) until the red clears" >&2
-  # gate: aq-red-close
-  exit "$AQ_EX_WATCH_OPEN"
-}
-
-# red_item_close_check <slug>: both checks of a red item's done ok, the watch's then the cause's; each exits AQ_EX_WATCH_OPEN.
-red_item_close_check() { watch_close_check "$1"; red_close_check "$1"; }
-
 # landed_pr <slug> <why> -- a session that found its work already merged closes ok as landed_by_other and names that
 # PR in --why ("landed by <owner>/<repo>#N" or its pull URL), which must read MERGED, as drop --done-by checks (ar-8838:
 # ar-7443, ar-8418 and ucp-3913 closed ok with "already done by #N" in a note and were counted as no-pr misses). The
@@ -198,13 +155,13 @@ cmd_move() {
     case "$status" in ok | failed | cancelled) ;; *) die "move to done needs --status ok, failed or cancelled" ;; esac
   fi
   close_flags "$slug" "$to:$status:$end" "$why" "$ask" "$as"
-  # The watch probe runs outside the lock, after the --if compare (made again under the lock below), so a
-  # caller whose item moved on meanwhile reads 3, not the watch's 6 (ar-5414).
+  # red-close-check (queue/redclose.rs; its exit is move's: 6 refused, 75 busy) runs outside the lock, after the --if compare (made again
+  # under the lock below), so a caller whose item moved on meanwhile reads 3, not the watch's 6 (ar-5414).
   if [ "$to" = done ] && [ "$status" = ok ] && [ -z "${AQ_LOCKED-}" ]; then
     lock_read; f="$(find_item "$slug")"; unlock_read
     [ -z "$expect" ] || [ -z "$f" ] || [ "$(state_of "$f")" = "$expect" ] || { echo "agent-queue: $slug is $(state_of "$f"), not $expect: left as it is" >&2; return 3; }
     [ "$end" != landed_by_other ] || [ -z "$why" ] || landed_pr "$slug" "$why"
-    red_item_close_check "$slug"
+    aq_store red-close-check --slug "$slug" || exit $?
   fi
   [ -n "${AQ_LOCKED-}" ] || lock
   f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
@@ -283,106 +240,8 @@ cmd_move() {
     return 0
   fi
   [ "$to" = done ] && [ "$status" = ok ] || return 0
-  close_done_rows "$slug" "$dest"
+  aq_story close-done-rows --slug "$slug" --file "$dest" ${AQ_HELD:+--held} || store_rc $?
   pull_after "$slug" "$dest"
-}
-
-# close_done_rows <slug> <file> -- the rows an item closed ok closes: its own (close_row_on_item) and, on a plan with
-# nothing left to run, the plan's (close_plan_rows_on_item).
-close_done_rows() { close_row_on_item "$@"; close_plan_rows_on_item "$@"; }
-
-# close_plan_rows_on_item <slug> <file> -- an item closed ok on a plan with nothing left to run closes the plan's
-# `rows:` line (plan_rows_due), its PR or the item as proof. agent-land closes them after it ticks the last phase,
-# which is after its move, so this closes the rows of a last phase it never landed: other work landed it, and its
-# session or settle_landed closed the item (ar-6517: db-613 stayed started over a finished plan). A row another
-# active item works (its row or takes) closes with that item. Prints "<slug>: board row <id> closed" a row, as
-# close_row_on_item does, which reclose reads.
-close_plan_rows_on_item() {
-  local slug=$1 plan pr proof ids feed active id hit prof proj owner rc flag=()
-  IFS=$'\x1f' read -r plan pr < <(item_json "$2" | jq -r '[.plan // "", (.pr // "" | tostring | split(" ")[0])] | join("\u001f")')
-  [ -z "$plan" ] || plan=$(plan_canon "$plan")
-  [ -n "$plan" ] && ids=$(plan_rows_due "$plan") || return 0
-  proof="item:$slug"; [ -z "$pr" ] || proof="pr:$pr"
-  if ! feed=$(notes board --json 2>/dev/null) || ! active=$(collect_rows $ACTIVE); then
-    echo "agent-queue: $slug closed the last phase of $plan, but the board or the queue could not be read, so its rows are left open: $(paste -sd' ' <<<"$ids")" >&2
-    return 0
-  fi
-  while IFS= read -r id; do
-    hit=$(jq -r --arg id "$id" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project, .owner] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null)
-    [ -n "$hit" ] || continue
-    IFS=$'\x1f' read -r prof proj owner <<<"$hit"
-    # Left open when another active item works it, or the queue reads wrong (rc 1 is the only "nobody").
-    rc=0; jq -e --arg r "$proj:$id" --arg k "$id" 'any(.[]; ((.row // "") | ascii_downcase) == $r
-      or any(.takes // "" | if type == "array" then .[] else tostring | split(" ")[] end; . == $k))' <<<"$active" >/dev/null || rc=$?
-    [ "$rc" = 1 ] || continue
-    # A row reopened since the plan's last tick (the plan file's mtime) is new work, not this plan's (row_reopened).
-    rc=0; row_reopened "$proj:$id" "$(date -Iseconds -r "$plan")" "$prof" || rc=$?
-    [ "$rc" = 1 ] || continue
-    flag=(); [ "$owner" = agent ] && flag=(--owner agent)
-    if notes ${prof:+--profile "$prof"} ptask "$proj" "${flag[@]}" done "$id" --proof "$proof" >/dev/null 2>&1; then
-      echo "$slug: board row $id closed"
-    else
-      echo "agent-queue: $slug closed the last phase of $plan, but its row $id on $proj did not close: notes ${prof:+--profile $prof }ptask $proj ${flag[*]} done $id --proof $proof" >&2
-    fi
-  done <<<"$ids"
-}
-
-# row_live_owner <board> <id> [<profile>] -> the owner ("agent" or "human") of the open or started row <id> on <board> in the
-# board feed now; nothing when the feed holds no such row (the caller then acts as before), "unread" when notes failed.
-row_live_owner() {
-  local feed hit
-  feed="$(notes ${3:+--profile "$3"} board --json --id "$2" 2>/dev/null)" || { echo unread; return 0; }
-  hit="$(printf '%s' "$feed" | aq_store takes-feed --board "$1" --id "$2")" || store_rc $?
-  printf '%s\n' "${hit#*$'\x1f'}"
-}
-
-# close_row_on_item <slug> <file> -- an item closed ok with no PR closes its row, the item as proof: its
-# session's close is the claim, as the merge is for an item with a PR (agent-land, or fleet-dispatch close_row
-# when its session died first), and a row left started reads as an orphan. A row already closed (a doc kind
-# closes its own with doc: proof) is left as it is; a parent with open children is un-started (`store row-parent-unstart`);
-# any other failed close warns unless the board shows the row closed. A row another active item names closes with the
-# last of them, as agent-land's row_worker and fleet-dispatch's close_row leave it (ar-1793; ar-6417: two after-merge
-# applies shared hc-1258, the first closed it under the second). Before pull_after; cmd_move let the lock go first.
-# With `linked` (cmd_link gave the done item this row after it closed), an item with a PR closes it too: done ok
-# with a PR means merged (cmd_move), and its landing found no row to close.
-close_row_on_item() {
-  local slug=$1 row prof owner pr flag=() out key board other
-  IFS=$'\x1f' read -r row prof owner pr < <(item_json "$2" |
-    jq -r '[.row // "", .profile // "", .owner // "", .pr // ""] | join("\u001f")')
-  [ "${3-}" != linked ] || pr=""
-  [ -n "$row" ] && [ -z "$pr" ] || return 0
-  case "$owner" in '' | agent) flag=(--owner agent) ;; esac
-  key="${row#*:}"
-  # The item is in done/ by now, so every active item naming the row is another one, a --repeat rerun under
-  # the same slug included (fleet-dispatch close_row tells that by file).
-  other="$(collect_rows $ACTIVE | jq -r --arg r "${row,,}" \
-    'first(.[] | select((.row // "" | ascii_downcase) == $r) | .slug) // empty')" ||
-    { echo "agent-queue: $slug is done, but the queue could not be read, so its board row $key on ${row%%:*} is left open: notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} done $key --proof item:$slug" >&2; return 0; }
-  if [ -n "$other" ]; then
-    echo "$slug: board row $key left open, $other still works it"
-    return 0
-  fi
-  # A row handed back to the human since the item started (ptask owner <id> human) is the human's now: `done` by id
-  # finds it whoever owns it, so closing it would tick the human's row on an agent item's say-so (ar-8755). A feed
-  # that does not read leaves the row open too: the owner is unknown, and the hint below closes it by hand.
-  if [ "${flag[*]-}" = "--owner agent" ]; then
-    case "$(row_live_owner "${row%%:*}" "$key" "$prof")" in
-      human) echo "$slug: board row $key left open, the human owns it now"; return 0 ;;
-      unread) echo "agent-queue: $slug is done, but notes board --json did not read, so board row $key on ${row%%:*} is left open: notes ${prof:+--profile $prof }ptask ${row%%:*} --owner agent done $key --proof item:$slug" >&2; return 0 ;;
-    esac
-  fi
-  if out="$(notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" done "$key" --proof "item:$slug" 2>&1)"; then
-    echo "$slug: board row $key closed"
-    return 0
-  fi
-  aq_story row-parent-unstart --slug "$slug" --key "$key" --error "$out" -- ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" && return 0
-  # Quiet only when the board reads and its open rows no longer hold this one (by id: lv-9 is not lv-90).
-  # Every release: a row aimed past the open one is still open, and promote queues one (ar-7282).
-  [[ "$key" =~ ^[a-z]{2,4}-[0-9]+$ ]] && key="id:$key"
-  if board="$(notes ${prof:+--profile "$prof"} ptask "${row%%:*}" "${flag[@]}" list --all 2>/dev/null)" && ! grep -qwF -- "$key" <<<"$board"; then
-    return 0
-  fi
-  echo "agent-queue: $slug is done, but its board row ${row#*:} on ${row%%:*} may still be open (${out##*$'\n'}): notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} done ${row#*:} --proof item:$slug" >&2
 }
 
 # requeue <slug> --hold <resource> -- put an active item back in the queue, held on an agent-hold resource: the

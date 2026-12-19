@@ -65,9 +65,9 @@ test("Runners' head links the runs that failed in 24h to Runs' red chip, once th
   const was = bld.data;
   bld.data = { counts: { total: 9, running: 0, queued: 0, red: 2, recent_red: 2 } };
   const c = { hosts: 1, slots: 1, busy: 0, queued: 0, oldest: 0, rows: [], queue: [], red: [], local: LOCAL_OK };
-  assert.match(section(c), /^<h2 class="sec warn" id="sec-ci">Runners <span class="n">0<\/span><\/h2><div class="cline warn"><a href="#infra\/runs\?bs=red" [^>]*>2 failed in 24h<\/a><\/div>/);
+  assert.match(section(c), /^<h2 class="sec warn" id="sec-ci">CI runners <span class="n">0<\/span><\/h2><div class="cline warn"><a href="#infra\/runs\?bs=red" [^>]*>2 failed in 24h<\/a><\/div>/);
   bld.data = { counts: { total: 9, running: 0, queued: 0, red: 0, recent_red: 0 } };
-  assert.match(section(c), /^<h2 class="sec" id="sec-ci">Runners <span class="n">0<\/span><\/h2><div id="infra-r-stale"><\/div><div data-tbl/, "none failed: a plain head and no line");
+  assert.match(section(c), /^<h2 class="sec" id="sec-ci">CI runners <span class="n">0<\/span><\/h2><div id="infra-r-stale"><\/div><div data-tbl/, "none failed: a plain head and no line");
   bld.data = was;
 });
 
@@ -125,7 +125,7 @@ const ci = { hosts: 2, slots: 3, busy: 1, queued: 1, oldest: 900, local: LOCAL_O
 test("CI runners: a job nobody can take is a red line naming the missing label, and a late run is marked", () => {
   Object.assign(ist, { open: {} });
   const h = section(ci);
-  assert.match(h, /^<h2 class="sec bad" id="sec-ci">Runners <span class="n">3<\/span><\/h2>/, "a job nobody can take hues the head red");
+  assert.match(h, /^<h2 class="sec bad" id="sec-ci">CI runners <span class="n">3<\/span><\/h2>/, "a job nobody can take hues the head red");
   assert.match(h, /<div class="pr"><span class="chip sm" style="--c:var\(--b-needs\)">red<\/span><span class="pt">HD tests \(unity\) needs \[unity-full, hd-library\]: no online runner holds hd-library/);
   assert.match(h, /<td class="n warn">1h56m!<\/td>/);
   assert.ok(!/<td class="(bad|muted)">(off|idle)<\/td>/.test(h), "a runner with no job has no row");
@@ -167,14 +167,14 @@ test("Infra's strip leads the page with nothing pinned above it; each section jo
   assert.ok(main.startsWith('<div class="seg fseg istrip kb-scroll" role="tablist">'), main);
   for (const gone of ['id="sec-red"', 'id="sec-fixes"', 'id="sec-health"', 'data-itab="reds"']) assert.equal(at(gone), -1, `${gone} moved to Alerts`);
   // The count: the red CI line on Runners; none on Machines or Jobs.
-  assert.match(main, /data-itab="runners" [^>]*>Runners <span class="pill warn">1<\/span>/);
+  assert.match(main, /data-itab="runners" [^>]*>CI runners <span class="pill warn">1<\/span>/);
   assert.match(main, /data-itab="runs" [^>]*>Runs<\/button><button [^>]*data-itab="pipelines" [^>]*>Pipelines<\/button><button [^>]*data-itab="tests" [^>]*>Tests<\/button><button [^>]*data-itab="jobs"/, "the strip's order");
   assert.match(main, /data-itab="machines" class="on" [^>]*>Machines<\/button>/);
   assert.match(main, /data-itab="jobs" [^>]*>Jobs<\/button>/);
   // The open inner tab shows; another one's sections are in the page, hidden.
   assert.match(main, /<div data-in="machines"><div class="kb-tiles roomy">[\s\S]*<h2 class="sec" id="sec-machines">/);
   assert.match(main, /href="#alerts\/watches"/, "the watches tile opens Alerts' Watches");
-  assert.match(main, /<div data-in="runners" hidden><h2 class="sec bad" id="sec-ci">Runners /);
+  assert.match(main, /<div data-in="runners" hidden><h2 class="sec bad" id="sec-ci">CI runners /);
   assert.match(main, /<div data-in="runners" hidden><h3 class="sec" id="sec-waiting">Waiting for a runner <span class="n">1 workflow, 1 job<\/span>/, "the head counts workflows and the jobs in them");
   assert.match(main, /<div data-in="runners" hidden><h3 class="sec" id="sec-local">/);
   // The old Governor and Cloud sections are Machines now (layout::MOVED); Job kinds join Machines.

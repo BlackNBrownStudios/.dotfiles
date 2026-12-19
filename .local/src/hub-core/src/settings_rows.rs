@@ -1,6 +1,6 @@
 //! The Settings and Flow switch lists on the shared table (docs/dashboards.md rule 7): every
 //! registry setting of Settings' Fleet and Bars (`SettingRow`, an `settings_page::Item` with its
-//! section), the holds in force and the Sentinel watches (`settings_live`), each project's intake,
+//! section), the holds in force (`settings_live`), each project's intake,
 //! inbox and dispatch switches (`settings_page::ProjectRow`), which Flow lists twice, once per link
 //! panel, and the history of every key (`settings_page::Event`, Settings' Recent changes).
 //! The readers stay in those files; this one only says what each table's columns, chips and
@@ -9,7 +9,7 @@
 use serde::Serialize;
 
 use crate::display::Shown;
-use crate::settings_live::{HoldRow, WatchRow};
+use crate::settings_live::HoldRow;
 use crate::settings_page::{Event, Group, Item, ProjectRow};
 use crate::table::{Row, Val};
 use crate::vocab::Level;
@@ -153,66 +153,6 @@ impl Row for HoldRow {
             "standing" => self.level == "warn",
             kind => self.kind == kind,
         }
-    }
-}
-
-/// Settings' Watches: one row per Sentinel watch, the paused ones too. `red` is a live watch that
-/// trips or errors (the page's `tripped`), `quarantined` one whose red its owner has taken on.
-impl Row for WatchRow {
-    const COLUMNS: &'static [&'static str] = &[
-        "watch",
-        "state",
-        "severity",
-        "system",
-        "checks",
-        "quarantine",
-    ];
-    const STATES: &'static [&'static str] = &["all", "red", "quarantined", "paused"];
-    const FACETS: &'static [&'static str] = &["state", "severity", "system"];
-    const LEAD: &'static str = "watch";
-    const GLANCE: &'static [&'static str] = &["state", "severity", "system"];
-    const TONES: &'static [(&'static str, Level)] = &[
-        ("red", Level::Bad),
-        ("quarantined", Level::Warn),
-        ("paused", Level::Warn),
-    ];
-
-    fn val(&self, col: &str) -> Val {
-        match col {
-            "watch" => cell(&self.watch),
-            "state" => cell(&self.state),
-            "severity" => cell(&self.severity),
-            "system" => cell(&self.system),
-            "checks" => cell(self.what.full()),
-            "quarantine" => self
-                .quarantine
-                .as_ref()
-                .map_or(Val::None, |q| cell(&q.until)),
-            _ => Val::None,
-        }
-    }
-
-    fn in_state(&self, state: &str) -> bool {
-        match state {
-            "red" => !self.paused && matches!(self.state.as_str(), "TRIP" | "ERROR"),
-            "quarantined" => self.quarantine.is_some(),
-            "paused" => self.paused,
-            _ => false,
-        }
-    }
-
-    fn text(&self) -> String {
-        let q = self.quarantine.as_ref();
-        [
-            self.watch.as_str(),
-            &self.severity,
-            &self.system,
-            self.what.full(),
-            q.map_or("", |q| q.owner.as_str()),
-            q.map_or("", |q| q.why.full()),
-        ]
-        .join("\n")
-        .to_lowercase()
     }
 }
 

@@ -31,10 +31,12 @@ const ctx = vm.createContext({
   window: { addEventListener() {} },
   // A path in `answers` gets that body (a string is a 502 with it as the text, an Error is a
   // fetch that got no answer, as the browser rejects one); /api/board
-  // answers from `board` as the server would, and the rest get []. `sent` is every request.
+  // answers from `board` as the server would, and the rest get []. `sent` is every request but
+  // the tab-open counter's (tabs-app.test.mjs counts those).
   answers: {},
   sent: [],
   fetch: async (u, opts) => {
+    if (u.startsWith("/api/tab-hit?")) return { ok: true, status: 204, headers: { get: () => "" } };
     ctx.sent.push({ u, body: opts && opts.body });
     const a = u.startsWith("/api/board") ? board(u) : ctx.answers[u];
     if (a instanceof Error) throw a;
@@ -1140,18 +1142,19 @@ const coverage = () => ({
     columns: ["project", "type", "stage", "product", "engineering", "ops", "design", "analytics", "marketing", "legal", "support", "money"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc" })) },
 });
 
-test("Coverage is one row per typed project, a cell its department's word linked to that tab, infra with only its own cells, the head red when one is", async () => {
-  ctx.answers = { "/api/coverage": coverage(), "/api/projects": list() };
+test("Coverage, under the Ladder's tables, is one row per typed project, a cell its department's word linked to that tab, infra with only its own cells, the head red when one is", async () => {
+  ctx.answers = { "/api/coverage": coverage(), "/api/stages": ladder(), "/api/stages/requirements": reqs(), "/api/projects": list() };
   ctx.sent = [];
-  vm.runInContext(`pCount.coverage = null; st.tab = "projects"; st.arg = "coverage"; st.views.projects = ""; pst.open = null; covst.data = null; renderProjects(); pRead();`, ctx);
+  // The Ladder tests above read Coverage too: mark that kept read stale so this show reads again.
+  vm.runInContext(`st.tab = "projects"; st.arg = "ladder"; st.views.projects = ""; pst.open = null; covst.data = null; queryStale("/api/coverage"); renderProjects(); pRead();`, ctx);
   await settle(); await settle();
   const cov = box("p-cov").innerHTML;
-  assert.ok(ctx.sent.some((s) => s.u === "/api/coverage"), "Coverage reads only while it shows");
-  assert.match(cov, /<div class="kb-phead"><h2 class="sec bad" id="sec-coverage">Coverage <span class="n">1 red cell  \|  2 amber cells  \|  8 off cells<\/span><\/h2>/);
+  assert.ok(ctx.sent.some((s) => s.u === "/api/coverage"), "Coverage reads only while the Ladder shows");
+  assert.match(cov, /<h2 class="sec bad" id="sec-coverage">Coverage <span class="n">1 red cell  \|  2 amber cells  \|  8 off cells<\/span><\/h2>/, "a section head under the Ladder's page head, not a page head of its own");
   assert.match(cov, /data-open="bnb\/demo"><td><a class="tl" href="#projects\/bnb%2Fdemo">demo<\/a><\/td><td>game<\/td><td>beta<\/td>(<td><span class="cchip state neutral">Off<\/span><\/td>){6}<td><a class="tl" href="#projects\/bnb%2Fdemo%2Fdepartments%2Flegal"><span class="cchip state bad">Red<\/span><\/a><\/td><td><span class="cchip state warn">Amber<\/span><\/td><td><span class="cchip state ok">Ok<\/span><\/td><\/tr>/);
   assert.match(cov, /data-open="personal\/home-config"><td><a class="tl" href="#projects\/personal%2Fhome-config">home-config<\/a><\/td><td>infra<\/td><td>beta<\/td><td><span class="cchip state neutral">Off<\/span><\/td><td><span class="cchip state ok">Ok<\/span><\/td><td><span class="cchip state warn">Amber<\/span><\/td>(<td><span class="cchip state neutral">Off<\/span><\/td>){6}<\/tr>/, "infra has engineering and ops cells and the rest off");
   assert.match(cov, /red: a required department has a gap/);
-  assert.match(box("p-strip").innerHTML, /data-itab="coverage" class="on"[^>]*>Coverage <span class="muted">1<\/span>/, "the strip counts products with a red cell");
+  assert.doesNotMatch(box("p-strip").innerHTML, /data-itab="coverage"/, "no inner tab of its own: one home, the Ladder");
   // NEGATIVE CONTROL: on another inner tab Coverage is not read.
   ctx.sent = [];
   vm.runInContext(`st.arg = ""; renderProjects(); pRead();`, ctx);

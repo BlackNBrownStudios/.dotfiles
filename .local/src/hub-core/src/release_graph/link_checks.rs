@@ -12,7 +12,6 @@ use super::{
     Workflows, ROLL_GRACE_SECS,
 };
 use crate::builds::{Run, RunKey};
-use crate::queue::Item;
 use crate::run_detail::Record;
 
 /// Every registry tracker with its key.
@@ -368,7 +367,7 @@ impl Graph<'_> {
                 .landed_at()
                 .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
                 .is_some_and(|t| t.timestamp() < since);
-            if !history && !pr.by_bot() && self.item(repo, *n).and_then(Item::board_row).is_none() {
+            if !history && !pr.by_bot() && self.pr_rows(repo, *n).is_empty() {
                 out.push(format!("{p} {}: {repo}#{n} has no board row", t.tag));
             }
         }

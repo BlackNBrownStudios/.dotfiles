@@ -28,7 +28,7 @@ load 'pick'
 
 @test "a change the picker cannot judge runs the whole tier, and says why" {
   local c
-  for c in tests/helpers/sandbox.bash tests/run-bats.sh tests/bootstrap.sh tests/cpus.sh tests/pick.sh tests/broad.txt .local/lib/test-pick.sh; do
+  for c in tests/helpers/sandbox.bash tests/helpers/suite_home.bash tests/helpers/fn-trace/hook.bash tests/run-bats.sh tests/bootstrap.sh tests/cpus.sh tests/pick.sh .local/lib/test-pick.sh; do
     PICK_CHANGED=$c run --separate-stderr "$SUBJECT" unit HEAD
     assert_success
     [ "$output" = "$ALL_UNIT" ]

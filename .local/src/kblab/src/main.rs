@@ -2,6 +2,9 @@
 //! table row (`hub_core::action_table`) or a verb another tool still owns, from one tree
 //! (`tree.rs`) that help and zsh completion are generated from. The grammar, exits, confirm and
 //! audit rules: `~/.local/src/docs/cli.md`.
+// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses,
+// and on a pub item only tests call (a bin exports nothing, so pub hides no caller).
+#![warn(unused_crate_dependencies, dead_code_pub_in_binary)]
 
 mod fleet;
 mod tree;

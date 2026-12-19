@@ -81,7 +81,7 @@ take_lock() {
 }
 
 # unlock -- let the lock go. A shared one is let go once the item files are read (the items ops, src/queue/items.rs,
-# and item_json and collect_rows after them): what a listing derives from them (holds, order, sizes) asks gh, rbw, asks and notes for
+# and collect_rows after them): what a listing derives from them (holds, order, sizes) asks gh, rbw, asks and notes for
 # seconds, and a writer gives up after LOCK_WAIT (ar-2427).
 unlock() {
   exec 8>&-
@@ -94,7 +94,7 @@ unlock_read() { [ "${AQ_HELD-}" != shared ] || unlock; }
 # <own> is 1 when the calling shell holds the shared lock itself (items_own, read before any pipe or $(...) forks):
 # the op then gets fd 8 and lets the lock go once the active files are read (--unlock-fd), before done/ and the
 # hold probes, since the lock covers the active states alone and a writer gives up after LOCK_WAIT (ar-5532). Any
-# other caller's fd 8 is closed, as hold_run closes it. Exit 1 is the op's no (item-one: no item); any other
+# other caller's fd 8 is closed, as hold_run closes it. Exit 1 is the op's no; any other
 # failure stops the command (store_rc).
 items_call() {
   local own="$1"; shift
@@ -105,18 +105,6 @@ items_call() {
 # sets AQ_LOCK_PID), else empty. Let go from a subshell's copy of fd 8, the lock would be gone under a caller that
 # still reads by it. A variable, not stdout: a $(...) is a subshell, whose BASHPID is never the lock's.
 items_own() { own=""; [ "${AQ_HELD-}" != shared ] || [ "${AQ_LOCK_PID-}" != "$BASHPID" ] || own=1; }
-
-# item_json <file> [<var>] -> that item as one JSON object (the store's item-one), on stdout or, given a var, into
-# it; exit 1 when the file is no item. A caller under the shared lock that wants the object in a variable passes
-# the var: in a $(...) the op is the subshell's, which cannot let this shell's lock go, and the caller held
-# the lock through every hold the item derives (show --points held it through notes board, ar-5532).
-item_json() {
-  local out own
-  items_own
-  out="$(items_call "$own" item-one "$1")" || { unlock_read; return 1; }
-  unlock_read
-  if [ -n "${2-}" ]; then printf -v "$2" '%s' "$out"; else printf '%s\n' "$out"; fi
-}
 
 # collect_rows <states...> -> a JSON array of those states' items for a writer that reads only an item's slug, row
 # and plan under the exclusive lock (link_row, add_plan): the store's item-list --bare, which derives no hold,

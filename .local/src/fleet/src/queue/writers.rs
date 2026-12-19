@@ -434,8 +434,8 @@ pub fn start_at_add(w: &World, file: &str, slug: &str, priority: &str) {
     }
 }
 
-/// `notes [--profile P] ptask <project> [--owner agent] tag <args>... <id>`, its output dropped.
-fn ptask_tag(prof: &str, project: &str, agent: bool, args: &[String], id: &str) -> bool {
+/// `notes [--profile P] ptask <project> [--owner agent] <args>...`, its output dropped.
+fn ptask(prof: &str, project: &str, agent: bool, args: &[String]) -> bool {
     let mut c = Command::new(NOTES);
     if !prof.is_empty() {
         c.args(["--profile", prof]);
@@ -444,7 +444,7 @@ fn ptask_tag(prof: &str, project: &str, agent: bool, args: &[String], id: &str) 
     if agent {
         c.args(["--owner", "agent"]);
     }
-    c.arg("tag").args(args).arg(id);
+    c.args(args);
     crate::status(
         c.stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -453,26 +453,44 @@ fn ptask_tag(prof: &str, project: &str, agent: bool, args: &[String], id: &str) 
     .is_ok_and(|s| s.success())
 }
 
-/// Add these gate tags to the board row `row` (`<project>:<id>`) through notes. The first of the answer
-/// is the command to run by hand, for when notes fails: the second, whether it did not.
-pub fn gate_row(row: &str, prof: &str, lane: &str, tags: &[String]) -> (String, bool) {
-    let (project, id) = row.split_once(':').unwrap_or((row, row));
-    let agent = lane.is_empty() || lane == "agent";
-    let adds: Vec<String> = tags
-        .iter()
-        .flat_map(|t| ["--add".to_string(), t.clone()])
-        .collect();
-    let hint = format!(
-        "notes {}ptask {project} {} tag {} {id}",
+/// [`ptask`] as the command to run by hand.
+fn ptask_hint(prof: &str, project: &str, agent: bool, args: &[String]) -> String {
+    format!(
+        "notes {}ptask {project} {} {}",
         if prof.is_empty() {
             String::new()
         } else {
             format!("--profile {prof} ")
         },
         if agent { "--owner agent" } else { "" },
-        adds.join(" ")
-    );
-    let ok = on_path(NOTES) && ptask_tag(prof, project, agent, &adds, id);
+        args.join(" ")
+    )
+}
+
+/// Add these gate tags to the board row `row` (`<project>:<id>`) through notes, and when one is an
+/// `after/`, `at/` or `ask/` gate move the row off the board into its sheet's `## Waiting` (`ptask
+/// wait`; a started row stays put), where release-waiting puts it back once every gate clears. The
+/// one place a held writer lands a gate, so no held row is left runnable on Tasks. The first of the
+/// answer is the command to run by hand, for when notes fails: the second, whether it did not.
+pub fn gate_row(row: &str, prof: &str, lane: &str, tags: &[String]) -> (String, bool) {
+    let (project, id) = row.split_once(':').unwrap_or((row, row));
+    let agent = lane.is_empty() || lane == "agent";
+    let mut tag: Vec<String> = vec!["tag".into()];
+    tag.extend(tags.iter().flat_map(|t| ["--add".to_string(), t.clone()]));
+    tag.push(id.into());
+    let waits = tags
+        .iter()
+        .any(|t| super::waiting::waiting_gate(t.trim_start_matches('#')));
+    let wait: Vec<String> = vec!["wait".into(), id.into()];
+    let hint = ptask_hint(prof, project, agent, &tag);
+    let hint = if waits {
+        format!("{hint} && {}", ptask_hint(prof, project, agent, &wait))
+    } else {
+        hint
+    };
+    let ok = on_path(NOTES)
+        && ptask(prof, project, agent, &tag)
+        && (!waits || ptask(prof, project, agent, &wait));
     (hint, ok)
 }
 
@@ -513,21 +531,24 @@ pub fn outbox_filed(
         if !r.tags.iter().any(|t| t.to_ascii_lowercase() == gate) {
             continue;
         }
-        let mut args = vec!["--add".to_string(), format!("after/{rid}")];
+        let mut args = vec!["tag".into(), "--add".into(), format!("after/{rid}")];
         if last {
             args.extend(["--remove".to_string(), format!("outbox/{slug}")]);
         }
+        args.push(id.into());
         let agent = r.owner == "agent";
-        if ptask_tag(&r.profile, &r.project, agent, &args, id) {
+        let wait = ["wait".to_string(), id.to_string()];
+        // Now held on #after/, it waits off the board like any gated row (gate_row).
+        if ptask(&r.profile, &r.project, agent, &args)
+            && ptask(&r.profile, &r.project, agent, &wait)
+        {
             out.moved.push(format!("{}:{id} after/{rid}", r.project));
         } else {
             out.failed.push(format!(
-                "agent-queue: row {id} on {} did not take #after/{rid} for #outbox/{slug}: notes {}ptask {} {} tag --add after/{rid} {}{id}",
+                "agent-queue: row {id} on {} did not take #after/{rid} for #outbox/{slug}: {} && {}",
                 r.project,
-                if r.profile.is_empty() { String::new() } else { format!("--profile {} ", r.profile) },
-                r.project,
-                if agent { "--owner agent" } else { "" },
-                if last { format!("--remove outbox/{slug} ") } else { String::new() },
+                ptask_hint(&r.profile, &r.project, agent, &args),
+                ptask_hint(&r.profile, &r.project, agent, &wait),
             ));
         }
     }
@@ -815,7 +836,8 @@ mod tests {
         );
         assert_eq!(
             h,
-            "notes ptask ar --owner agent tag --add after/x --add at/0900 ar-3"
+            "notes ptask ar --owner agent tag --add after/x --add at/0900 ar-3 \
+             && notes ptask ar --owner agent wait ar-3"
         );
         let (h, _) = gate_row("ar:ar-3", "work", "human", &["a/b".into()]);
         assert_eq!(h, "notes --profile work ptask ar  tag --add a/b ar-3");

@@ -888,7 +888,7 @@ impl App {
                     self.show_outbox(true);
                 }
             }
-            // `hub --tab 'reports archive'` or a day's date, `hub tab 'settings watches'`.
+            // `hub --tab 'reports archive'` or a day's date, `hub tab 'settings switches'`.
             (Tab::Reports | Tab::Settings, Some(q)) => self.name_inner(&q),
             // `hub tab 'infra runs pr:=o/r#7'`: the runs table under that query (a PR's CI runs).
             (Tab::Infra, Some(q)) if q.trim().starts_with("runs ") => {

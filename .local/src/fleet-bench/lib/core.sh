@@ -85,9 +85,7 @@ queue_view() {
   fi
   out=$(bench_read agent-queue list --json --cached --state all --since "$share") || return
   # a done item with no file says the listing changed shape: fail the read rather than count it in no window
-  jq -c --arg st " $states " --arg since "${since:-$(date +%F)}" '
-    .state as $s | select(if $s == "done" then ($st | contains(" done ")) and ((.file // error("queue_view: a done item with no file") | split("/"))[-2] >= $since)
-      else $st | contains(" \($s) ") end)' <<<"$out"
+  bench_store queue-view --states "$states" --since "${since:-$(date +%F)}" <<<"$out"
 }
 
 # chain_share <now> <counter> [<args>...] -> the counter run with every queue_view cut from one listing: back to the oldest
@@ -303,13 +301,7 @@ canary_tasks() {
       files+=("$f")
     done
   fi
-  for f in ${files[@]+"${files[@]}"}; do
-    jq -ce 'select((.id | strings) and (.project | strings) and (.base | strings)
-                   and ((.merge | type == "string") or ((.oracle.script | type == "string") and (.oracle.answer.script | type == "string") and (.oracle.answer.cmd | type == "array")))
-                   and (.task | strings) and (.pts | numbers and . >= 1 and . == floor)
-                   and (.oracle.paths | arrays) and (.oracle.cmd | arrays))' "$f" 2>/dev/null ||
-      { say "canary: $f is not a task (id, project, base, merge or oracle.script with oracle.answer, task, pts, oracle.paths, oracle.cmd)"; return 2; }
-  done
+  [ ${#files[@]} -eq 0 ] || bench_store canary-tasks -- "${files[@]}" || return 2
 }
 
 canary_week() { date -d "@$(now)" +%Gw%V; }

@@ -6,13 +6,17 @@
 //! Forgejo client (the fleet crate's `fleet-forge` is its CLI), [`heap`], the malloc arena cap
 //! the long-running views set before their first thread, and (feature `cli`) [`cli`], the
 //! logger and SIGPIPE reset the one-shot CLIs share.
+// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
+#![warn(unused_crate_dependencies)]
 
 pub mod account;
 pub mod admission;
 pub mod agent;
 pub mod asks;
+pub mod audit;
 pub mod board_feed;
 pub mod caller;
+pub mod capabilities;
 #[cfg(feature = "cli")]
 pub mod cli;
 pub mod cmd;
@@ -25,6 +29,7 @@ pub mod forge;
 pub mod heap;
 pub mod launch_ready;
 pub mod lines;
+pub mod machine_mode;
 pub mod names;
 pub mod parked;
 pub mod paths;
