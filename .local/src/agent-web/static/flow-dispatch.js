@@ -2,7 +2,7 @@
 // The dispatch link's panel on Flow (`#flow/controls`, queue.js draws it under the rail when
 // dispatch is picked): what fleet-dispatch reads to pick and start a row. First the registry groups
 // hub_core::settings_page::DISPATCH_GROUPS names (dispatch, class mix, row kinds), edited as on
-// Settings, then each project's dispatch switch, share and focus, a setrow.js row each. The fleet-wide switch is the
+// Settings, then each project's dispatch switch and focus, a setrow.js row each. The fleet-wide switch is the
 // dispatch hold, the panel's own Hold button above; Reap and Restore are the link's actions there.
 // Above them all, "Dispatch now" (/api/dispatch/now, hub_core::dispatch_now): the last pass, each
 // limit it judged with the binding one marked, the queue's counts and the projects dispatch leaves
@@ -12,7 +12,7 @@
 
 // The projects' table (prefix CONTROLS_PRE, declared in settings.js beside the read that sends it).
 // settings.js's read draws it; this keeps its view and its repaint.
-const CONTROLS_COLS = { project: ["project", "n"], stage: ["stage", "muted"], dispatch: ["dispatch", "", true], share: ["share", "", true], focus: ["focus", "", true] };
+const CONTROLS_COLS = { project: ["project", "n"], stage: ["stage", "muted"], dispatch: ["dispatch", "", true], focus: ["focus", "", true] };
 const controlsT = tblTab({
   tab: "flow", id: "flow-dp", el: "flow", pre: CONTROLS_PRE, hint: "search, or dispatch:off", refresh: () => settingsRefresh(),
   table: () => sset.projects?.dispatch?.table, open: () => sset.open, wrap: (h) => `<div data-tbl="${CONTROLS_PRE}">${h}</div>`,
@@ -20,16 +20,14 @@ const controlsT = tblTab({
 });
 
 // Each project's dispatch (off: dispatch starts none of its rows; core: only its core rows; backfill:
-// only once no other board has a row that qualifies; the words come from the server), share (the most of the starts
-// dispatch gives it) and focus (its release windows run as sprints until it ends). A share the pick
-// does not list (set by hand, 33) stays shown as it is.
+// only once no other board has a row that qualifies; the words come from the server) and focus (its
+// release windows run as sprints until it ends).
 function controlsBody(g) {
   const t = g.dispatch;
   if (!t.rows.length) return tblEmpty(t.table, "No project is set up.", "panel muted");
   const rows = t.rows.map((r) => {
-    const shares = r.share == null || SETTINGS_SHARES.some(([w]) => w === String(r.share)) ? SETTINGS_SHARES : [...SETTINGS_SHARES, [String(r.share), `${r.share}%`]];
     return setProjRow(r, [{ html: esc(r.stage || "-"), cls: "muted" }, setSeg(String(r.dispatch), g.dispatch_words || [], setProj(r, "dispatch"), "dispatch"),
-      setPick(r.share == null ? "none" : r.share, shares, setProj(r, "share")), setPick(r.prio === "focus" ? "keep" : "normal", controlsFocus(r, g.focus_hours || []), setProj(r, "prio"))]);
+      setPick(r.prio === "focus" ? "keep" : "normal", controlsFocus(r, g.focus_hours || []), setProj(r, "prio"))]);
   });
   return tblPanel(tblHead(t.table, CONTROLS_COLS), rows, "setrows");
 }
@@ -45,7 +43,7 @@ function dispatchProjects(g) {
   if (!g) return readPanel(sset.projectsErr, "Reading the projects...");
   if (g.error) return errPanel(errText(g.error), { card: true });
   return secHead("", "Projects", g.dispatch.table.total, "", "h3") + errPanel(sset.msg["p:"], { id: "set-msg-projects" }) + controlsT.html() +
-    `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#dispatch/core</code>, <code>#dispatch/backfill</code>, <code>#dispatch/share/N</code>, <code>#prio/focus</code>); <code>notes projects --switches</code> lists them. Focus posts the Projects tab's own route.</div>`;
+    `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#dispatch/core</code>, <code>#dispatch/backfill</code>, <code>#prio/focus</code>); <code>notes projects --switches</code> lists them. Focus posts the Projects tab's own route.</div>`;
 }
 
 
