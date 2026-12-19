@@ -449,6 +449,39 @@ load 'common'
   [ ! -d "$FLEET_SHEPHERD_DIR/labels" ] || [ -z "$(ls -A "$FLEET_SHEPHERD_DIR/labels")" ]
 }
 
+@test "label lets a gone coordinator go: its full id takes -name, the file goes and the watch's label store reads clear (ar-10529)" {
+  bats_require_minimum_version 1.5.0
+  landed_fixture
+  # ffc503dc on 2026-12-18: the coordinator left the fleet, its transcript gone, and paged until the 24h prune
+  local gone=ffc503dc-59d3-42a8-8f0c-7d6b7e13482b
+  mkdir -p "$FLEET_SHEPHERD_DIR/labels"
+  printf 'coordinator\nstay\n' > "$FLEET_SHEPHERD_DIR/labels/$gone"
+  # a gone session takes only removals: nothing labels a session that cannot run
+  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" label "$gone" +manual
+  assert_failure 2
+  [[ "$stderr" == *"a gone session takes only -name, got '+manual'"* ]]
+  [ "$(cat "$FLEET_SHEPHERD_DIR/labels/$gone")" = "$(printf 'coordinator\nstay')" ]
+  run "$REPO_ROOT/.local/bin/fleet-sessions" label "$gone" -coordinator
+  assert_success; assert_output stay
+  run "$REPO_ROOT/.local/bin/fleet-sessions" label "$gone" -stay
+  assert_success; [ "$output" = - ]
+  [ ! -e "$FLEET_SHEPHERD_DIR/labels/$gone" ]
+  # the coordinator-gone watch's half in the label store: no file holds coordinator
+  ! grep -rlxF coordinator "$FLEET_SHEPHERD_DIR/labels"
+  # NEGATIVE CONTROL: with no label file the id names nothing, and a short id never names a gone session
+  run "$REPO_ROOT/.local/bin/fleet-sessions" label "$gone" -coordinator
+  assert_failure 2
+  echo coordinator > "$FLEET_SHEPHERD_DIR/labels/$gone"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" label ffc503dc -coordinator
+  assert_failure 2
+  [ "$(cat "$FLEET_SHEPHERD_DIR/labels/$gone")" = coordinator ]
+  # a dot file in the store is a replace's temp, never a session
+  echo coordinator > "$FLEET_SHEPHERD_DIR/labels/.tmp-x"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" label .tmp-x -coordinator
+  assert_failure 2
+  [ -f "$FLEET_SHEPHERD_DIR/labels/.tmp-x" ]
+}
+
 @test "label ^name flips a label, and a change lands on the session's tmux window" {
   landed_fixture
   export FLEET_STATE_FILE="$SANDBOX/state.json"
