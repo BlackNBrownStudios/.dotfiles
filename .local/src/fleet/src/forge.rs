@@ -56,7 +56,7 @@ fn fail(f: Fail) -> i32 {
 
 /// The token the caller already holds, the first line of stdin (empty when it holds none or stdin is
 /// a terminal). One line, never to EOF: a caller's open pipe would hold the call until it closed.
-fn held_token() -> String {
+pub(crate) fn held_token() -> String {
     let mut t = String::new();
     let stdin = std::io::stdin();
     if !stdin.is_terminal() {
@@ -67,15 +67,21 @@ fn held_token() -> String {
 
 /// A client for `repo` with its token, or the exit code of the failed check.
 fn client(repo: &str) -> Result<Client<Curl>, i32> {
+    client_for(repo, &held_token()).map_err(fail)
+}
+
+/// A client for `repo` (`HOST/OWNER/REPO`) with `have`, the token the caller holds, else the one
+/// forgejo-token reads; the failed check when the host is not listed or no token is read. agent-land's
+/// Forgejo reads (land/open_prs.rs) build theirs here too, so the auth rules stay in one place.
+pub(crate) fn client_for(repo: &str, have: &str) -> Result<Client<Curl>, Fail> {
     let token = api::auth(
         repo,
         &Hosts::from_env(),
-        &held_token(),
+        have,
         &token_bin(),
         &env("SO_RBW", "rbw"),
         &env("SO_FORGEJO_ENTRY", "forgejo_repo_admin"),
-    )
-    .map_err(fail)?;
+    )?;
     Ok(Client {
         net: Curl::from_env(),
         token,
