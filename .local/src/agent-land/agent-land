@@ -103,6 +103,8 @@ pr_landed=''
 
 # The repo file naming the steps a merge that changes its paths leaves (after_merge_steps).
 AFTER_MERGE_FILE=.agent-land/after-merge
+# The repo file naming the commit statuses that wait in a landing queue rather than run checks (pr_open_pending).
+QUEUE_STATUSES_FILE=.agent-land/queue-statuses
 # The repo file naming the command that maps a merge's changed roles to the hosts to apply them on (role_targets).
 ROLE_TARGETS_FILE=.agent-land/role-targets
 # A guard on that command, so a hung one cannot hold a landing that already merged; seconds.
