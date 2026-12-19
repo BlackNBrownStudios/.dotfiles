@@ -352,8 +352,7 @@ restore_world() {
     if [ "$dry" = 1 ]; then echo "$srv:$sess:$win: would reopen $id in $cwd$(tree_note "$cwd" "$gone") ($mode)${item:+ for queue item $item}$said${prompt:+, in a wake batch}"; continue; fi
     # A prompted reopen is a wake: it reruns the session's gate, suite or Unity run. It waits on the
     # lost record for a batch (agent-core wake take) and comes back with its prompt then, never at an empty one
-    # nobody nudges.
-    # Once one is refused the rest are too: later panes would read the same HOLD or spent batch.
+    # nobody nudges. Once one is refused the rest are too: they would read the same HOLD or spent batch.
     if [ -n "$prompt" ] && { [ -n "$wake_no" ] || ! agent-core wake take restore "$id"; } && wake_no=1; then
       echo "$srv:$sess:$win: waits for a wake batch${item:+ (queue item $item)}"; RESTORE_OWED+=("$id"); owed=$((owed + 1)); continue
     fi
