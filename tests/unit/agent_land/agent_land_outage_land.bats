@@ -118,7 +118,7 @@ refused() {
   run grep -c '^pick [a-z]* 5eedbase5eedbase$' "$LOG"
   assert_output 5
   # the base was fetched before the pick and again after the run; the line went in before the merge
-  run grep -c '^git fetch -q origin$' "$LOG"
+  run grep -c '^git -C . fetch -q origin$' "$LOG"
   assert_output 2
   [ "$(grep -n '^gh pr edit' "$LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n '^gh pr merge' "$LOG" | cut -d: -f1)" ]
   run grep -c 'Outage-land: GitHub: Actions delayed (major), w1, 3 tests' "$NOTES_FIXTURE/body"
