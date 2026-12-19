@@ -61,8 +61,7 @@ HELD_JQ='
     and ((.row // "") != "" or ((.from // "") | tostring | startswith("board:")))
     and (has_pr | not) and (.branch // "") == "" and (.salvage // "") == ""
     and all($q[]; ([(.after // "") | tostring | scan("[^ ,]+")] | index([$x])) == null);
-  def held_items: gates as $g | shared as $sh | map(select(.state == "queued")) as $q
-    | ([$q[] | select(returnable($g; $sh))] | keep($q)) + [$q[] | select(ask_carried($q))];
+  def held_items: gates as $g | shared as $sh | map(select(.state == "queued")) as $q | ([$q[] | select(returnable($g; $sh))] | keep($q)) + [$q[] | select(ask_carried($q))];
   def held_why: if hold != "" then hold else .outside_hold | split(",")[0] end;'
 
 # reap_held_rows -- a queued item held on something its board row can carry goes back to that row with the gate

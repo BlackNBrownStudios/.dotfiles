@@ -529,11 +529,9 @@ pipeline_check() {
              then "queued age p90 \(.age_p90_min)m is past its bound of \(.bound)m" else "" end') ;;
     mix) out=$($BENCH_MIX_CMD 2>/dev/null | jq -er 'select(.starved | arrays) | .starve_days as $d | .on as $on
            | .starved | if length > 0 and $on then "starved: \(join(", ")) (runnable, none started in \($d)d)" else "" end') ;;
-    held) # shellcheck source=/dev/null
-      . "$SPLIT_DIR/../fleet-dispatch/lib/held-rows.sh"
+    held) . "$SPLIT_DIR/../fleet-dispatch/lib/held-rows.sh" # the reap's own selection, HELD_JQ held_items
       # bounded: an hour count; an epoch second
-      out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(jq -rs --argjson h "$HELD_AT_NEAR_H" --argjson now "$(now)" "$HELD_JQ"'
-        [held_items[] | "\(.slug) (\(held_why))"]
+      out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(jq -rs --argjson h "$HELD_AT_NEAR_H" --argjson now "$(now)" "$HELD_JQ"'[held_items[] | "\(.slug) (\(held_why))"]
         | if length == 0 then "" else "\(length) queued on a gate its board row can carry: \(.[:5] | join(", "))" end' <<<"$out") ;;
     ask-hold) local asks; asks=$(bench_read $BENCH_ASKS_ALL_CMD 2>/dev/null) || { echo "unreadable: agent-ask list --all"; return 2; }
       out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(bench_store ask-hold --asks <(printf '%s\n' "$asks") <<<"$out") || { echo "unreadable: the active queue items"; return 2; } ;;
