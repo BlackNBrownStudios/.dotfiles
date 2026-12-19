@@ -598,6 +598,89 @@ fn items_of(dir: &str, reads: Vec<Read1>) -> Vec<Read1> {
         .collect()
 }
 
+/// The weight a record with no `weight:` derives from its project, mode and phases.
+fn weight_for(reg: Option<&Registry>, r: &Read1) -> String {
+    weight_of(reg, r.first("project"), r.first("mode"), r.first("phases")).into()
+}
+
+/// An active record's derived side: its hold and stack when queued, its weight when it names
+/// none, and the finish of what it waits on. A file outside the index reads no after or tags.
+fn active_side(
+    r: &Read1,
+    dir: &str,
+    eval: Option<&mut Eval<'_>>,
+    reg: Option<&Registry>,
+    fin_of: &impl Fn(&str) -> String,
+) -> Side {
+    let indexed = in_index(dir, &r.file);
+    let (after, tags) = if indexed {
+        (r.first("after"), r.first("tags"))
+    } else {
+        ("", "")
+    };
+    let mut x = Side::default();
+    if let Some(e) = eval.filter(|_| r.file.contains("/queued/")) {
+        let h = e.hold(after, tags, &r.file, "", false);
+        (x.hold, x.stack) = (h.why, h.stack);
+    }
+    if indexed && r.first("weight").is_empty() {
+        x.weight = weight_for(reg, r);
+    }
+    x.afin = after_fin(after, fin_of);
+    x
+}
+
+/// A done record's derived side: none when it waits on nothing and names its weight.
+fn done_side(r: &Read1, reg: Option<&Registry>, fin_of: &impl Fn(&str) -> String) -> Side {
+    let (after, weight) = (r.first("after"), r.first("weight"));
+    let mut x = Side::default();
+    if after.is_empty() && !weight.is_empty() {
+        return x;
+    }
+    x.afin = after_fin(after, fin_of);
+    if weight.is_empty() {
+        x.weight = weight_for(reg, r);
+    }
+    x
+}
+
+/// The full listing: each record with its derived side, the finishes of what the listed items
+/// wait on read from done/ once.
+fn derived(
+    c: &Call,
+    dir: &str,
+    act: &[Read1],
+    old: &[Read1],
+    mut want: HashSet<String>,
+) -> Result<Vec<Value>, String> {
+    let mut fin: HashMap<String, String> = HashMap::new();
+    for r in old {
+        want.extend(r.first("after").split_whitespace().map(String::from));
+        note_fin(&mut fin, r.first("slug"), r.first("finished").to_string());
+    }
+    if !want.is_empty() {
+        done_fins(dir, &want, &mut fin);
+    }
+    let fin_of = |s: &str| fin.get(s).cloned().unwrap_or_default();
+    let reg: Option<Registry> = map(c);
+    let w;
+    let mut eval = None;
+    if act.iter().any(|r| r.file.contains("/queued/")) {
+        w = hold_world(c)?;
+        eval = Some(Eval::new(&w).cache_rbw());
+    }
+    let mut out = Vec::with_capacity(act.len() + old.len());
+    for r in act {
+        let x = active_side(r, dir, eval.as_mut(), reg.as_ref(), &fin_of);
+        out.push(item(r, x.any().then_some(&x)));
+    }
+    for r in old {
+        let x = done_side(r, reg.as_ref(), &fin_of);
+        out.push(item(r, x.any().then_some(&x)));
+    }
+    Ok(out)
+}
+
 /// `item-list`: see the module doc. --bare derives no hold or weight and reads no done/, so its
 /// ready is not a wait: an item carries its header keys, state, file and task alone, for a writer
 /// that reads only those (collect_rows). --heads reads the header alone and keeps only those keys,
@@ -633,69 +716,17 @@ fn op_item_list(c: &Call) -> Result<i32, String> {
     }
     let act = items_of(dir, act);
     let old: Vec<Read1> = old.iter().filter_map(read).collect();
-    let mut out: Vec<Value> = Vec::with_capacity(act.len() + old.len());
+    let out: Vec<Value>;
     if let Some(keys) = keys {
-        out.extend(act.iter().chain(&old).map(|r| heads_item(r, &keys, &need)));
+        out = act
+            .iter()
+            .chain(&old)
+            .map(|r| heads_item(r, &keys, &need))
+            .collect();
     } else if bare {
-        out.extend(act.iter().chain(&old).map(|r| item(r, None)));
+        out = act.iter().chain(&old).map(|r| item(r, None)).collect();
     } else {
-        let mut fin: HashMap<String, String> = HashMap::new();
-        for r in &old {
-            want.extend(r.first("after").split_whitespace().map(String::from));
-            note_fin(&mut fin, r.first("slug"), r.first("finished").to_string());
-        }
-        if !want.is_empty() {
-            done_fins(dir, &want, &mut fin);
-        }
-        let fin_of = |s: &str| fin.get(s).cloned().unwrap_or_default();
-        let reg: Option<Registry> = map(c);
-        let w;
-        let mut eval = None;
-        if act.iter().any(|r| r.file.contains("/queued/")) {
-            w = hold_world(c)?;
-            eval = Some(Eval::new(&w).cache_rbw());
-        }
-        for r in &act {
-            let indexed = in_index(dir, &r.file);
-            let (after, tags) = if indexed {
-                (r.first("after"), r.first("tags"))
-            } else {
-                ("", "")
-            };
-            let mut x = Side::default();
-            if let Some(e) = eval.as_mut().filter(|_| r.file.contains("/queued/")) {
-                let h = e.hold(after, tags, &r.file, "", false);
-                (x.hold, x.stack) = (h.why, h.stack);
-            }
-            if indexed && r.first("weight").is_empty() {
-                x.weight = weight_of(
-                    reg.as_ref(),
-                    r.first("project"),
-                    r.first("mode"),
-                    r.first("phases"),
-                )
-                .into();
-            }
-            x.afin = after_fin(after, fin_of);
-            out.push(item(r, x.any().then_some(&x)));
-        }
-        for r in &old {
-            let (after, weight) = (r.first("after"), r.first("weight"));
-            let mut x = Side::default();
-            if !(after.is_empty() && !weight.is_empty()) {
-                x.afin = after_fin(after, fin_of);
-                if weight.is_empty() {
-                    x.weight = weight_of(
-                        reg.as_ref(),
-                        r.first("project"),
-                        r.first("mode"),
-                        r.first("phases"),
-                    )
-                    .into();
-                }
-            }
-            out.push(item(r, x.any().then_some(&x)));
-        }
+        out = derived(c, dir, &act, &old, want)?;
     }
     println!("{}", Value::Arr(out).to_json());
     Ok(0)
@@ -720,14 +751,7 @@ fn op_item_one(c: &Call) -> Result<i32, String> {
         ..Side::default()
     };
     if r.first("weight").is_empty() {
-        let reg: Option<Registry> = map(c);
-        x.weight = weight_of(
-            reg.as_ref(),
-            r.first("project"),
-            r.first("mode"),
-            r.first("phases"),
-        )
-        .into();
+        x.weight = weight_for(map(c).as_ref(), &r);
     }
     if f.contains("/queued/") {
         let w = hold_world(c)?;
