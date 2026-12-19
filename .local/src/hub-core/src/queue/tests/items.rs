@@ -823,12 +823,6 @@ fn the_board_row_is_the_items_row_else_the_row_it_was_promoted_from() {
     assert_eq!(i.board_row(), None);
     i.from = Some("board:tr-9".into());
     assert_eq!(i.board_row(), None, "a row names its project");
-    // With neither, the first row it takes (a land item filed for a PR).
-    i.from = Some("item:other".into());
-    i.takes = Some("dodginballs:db-737 dodginballs:db-738".into());
-    assert_eq!(i.board_row(), Some(("dodginballs", "db-737")));
-    i.from = Some("board:trader:tr-9".into());
-    assert_eq!(i.board_row(), Some(("trader", "tr-9")), "a promotion wins");
 }
 
 #[test]

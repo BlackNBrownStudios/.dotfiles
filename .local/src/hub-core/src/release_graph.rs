@@ -29,6 +29,7 @@ use crate::queue::{self, Item};
 use crate::releases::{self, Deploy, Release};
 use crate::session_actions::Runner;
 
+mod items;
 mod link_checks;
 use link_checks::{deploy_workflows, registry_targets, unnamed_environments, Trackers};
 
@@ -529,22 +530,6 @@ pub fn pr_ref(s: &str) -> Option<(Option<String>, u64)> {
     }
 }
 
-/// The member PRs of a train item (`from: auto:train`), read from its body's first line,
-/// `land train #N: #a #b ...`, in its train PR's repo. None for any other item, or a body that
-/// names no member.
-fn train_members(it: &Item) -> Option<Vec<u64>> {
-    if it.from.as_deref() != Some("auto:train") {
-        return None;
-    }
-    let first = it.item_text.trim_start().lines().next()?;
-    let (_, list) = first.strip_prefix("land train #")?.split_once(':')?;
-    let members: Vec<u64> = list
-        .split_whitespace()
-        .map_while(|w| w.strip_prefix('#')?.parse().ok())
-        .collect();
-    Some(members).filter(|m| !m.is_empty())
-}
-
 /// The repo and run id a run's page names: `.../<owner>/<repo>/actions/runs/<id>[/...]`.
 fn run_of(url: &str) -> Option<(String, u64)> {
     let segs: Vec<&str> = url.split('/').collect();
@@ -657,67 +642,7 @@ impl<'a> Graph<'a> {
                 g.merged_as.insert((repo, sha.to_string()), n);
             }
         }
-        for (n, it) in g.i.items.iter().enumerate() {
-            for word in it.pr_refs() {
-                let Some((repo, num)) = pr_ref(word) else {
-                    continue;
-                };
-                let repo = match repo {
-                    Some(r) => r,
-                    None => {
-                        // One repo mirrored on two forges is still one repo.
-                        let mut repos: Vec<String> =
-                            g.i.registry
-                                .map_or(vec![], |r| r.repos(&it.project))
-                                .iter()
-                                .map(|r| repo_key(r))
-                                .collect();
-                        repos.dedup();
-                        if let [one] = &repos[..] {
-                            one.clone()
-                        } else {
-                            g.bare.push(Bare {
-                                slug: it.slug.clone(),
-                                project: it.project.clone(),
-                                repos: repos.len(),
-                            });
-                            continue;
-                        }
-                    }
-                };
-                // A PR two items name is the one that landed it: the item that says merged.
-                let key = (repo.clone(), num);
-                let keep = g
-                    .item_of
-                    .get(&key)
-                    .is_some_and(|&o| g.i.items[o].merged.is_some() && it.merged.is_none());
-                if !keep {
-                    g.item_of.insert(key.clone(), n);
-                }
-                g.items_of.entry(key).or_default().push(n);
-                g.item_refs.push((n, repo, num));
-            }
-        }
-        // A PR merged outside `agent-land --item` (a train, a hand merge) is on no item's record,
-        // but its body's `Item:` line still names the item it served.
-        let slug_at: HashMap<&str, usize> =
-            g.i.items
-                .iter()
-                .enumerate()
-                .map(|(n, it)| (it.slug.as_str(), n))
-                .collect();
-        for p in g.i.prs {
-            let key = (repo_key(&p.repo), p.number);
-            let named: Vec<usize> = p
-                .item_ids
-                .iter()
-                .filter_map(|s| slug_at.get(s.as_str()).copied())
-                .collect();
-            if let Some(&n) = named.first() {
-                g.item_of.entry(key.clone()).or_insert(n);
-            }
-            g.items_of.entry(key).or_default().extend(named);
-        }
+        g.index_items();
         for (project, line) in g.i.lines {
             let Some(repo) = line.repo.as_deref().map(repo_key) else {
                 continue;
@@ -790,43 +715,6 @@ impl<'a> Graph<'a> {
         self.item_of
             .get(&(repo_key(repo), n))
             .map(|&i| &self.i.items[i])
-    }
-
-    /// The board rows PR `n` of `repo` works: the row of every item that names it; with none, the
-    /// rows of a train's members when every member has one (an `auto:train` item, whose body leads
-    /// `land train #N: #a #b`, carries no row of its own), one level deep.
-    pub(crate) fn pr_rows(&self, repo: &str, n: u64) -> Vec<(&str, &str)> {
-        let own = self.own_rows(repo, n);
-        if !own.is_empty() {
-            return own;
-        }
-        let key = (repo_key(repo), n);
-        let items = self.items_of.get(&key).into_iter().flatten();
-        let mut out = vec![];
-        for members in items.filter_map(|&i| train_members(&self.i.items[i])) {
-            let rows: Vec<Vec<(&str, &str)>> =
-                members.iter().map(|&m| self.own_rows(repo, m)).collect();
-            if !rows.is_empty() && rows.iter().all(|r| !r.is_empty()) {
-                for r in rows.into_iter().flatten() {
-                    if !out.contains(&r) {
-                        out.push(r);
-                    }
-                }
-            }
-        }
-        out
-    }
-
-    /// The rows of the items that name PR `n` of `repo` themselves, deduplicated.
-    fn own_rows(&self, repo: &str, n: u64) -> Vec<(&str, &str)> {
-        let mut out = vec![];
-        let items = self.items_of.get(&(repo_key(repo), n)).into_iter().flatten();
-        for r in items.filter_map(|&i| self.i.items[i].board_row()) {
-            if !out.contains(&r) {
-                out.push(r);
-            }
-        }
-        out
     }
 
     /// run -> owner: the live session on its branch, else the session of its PR's item.
