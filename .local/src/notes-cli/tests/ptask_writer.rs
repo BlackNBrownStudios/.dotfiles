@@ -9,6 +9,8 @@ use std::process::{Command, Output};
 mod caller;
 #[path = "ptask_writer/epics.rs"]
 mod epics;
+#[path = "support/exec_stub.rs"]
+mod exec_stub;
 #[path = "ptask_writer/gate.rs"]
 mod gate;
 #[path = "ptask_writer/hand.rs"]
@@ -17,6 +19,8 @@ mod hand;
 mod ingest;
 #[path = "ptask_writer/ready.rs"]
 mod ready;
+#[path = "ptask_writer/waiting.rs"]
+mod waiting;
 use caller::as_writer;
 
 struct Home(PathBuf);
@@ -120,9 +124,7 @@ impl Home {
         let bin = self.0.join("bin");
         fs::create_dir_all(&bin).unwrap();
         let stub = bin.join(name);
-        fs::write(&stub, body).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+        exec_stub::write_exec(&stub, body);
     }
 
     fn sheet(&self) -> String {
@@ -1139,9 +1141,7 @@ fn add_from(
     if !stub.exists() {
         fs::create_dir_all(&dir).unwrap();
         // `exit $?` after the call keeps the shell from exec'ing notes in its own place.
-        fs::write(&stub, "#!/bin/sh\n\"$NOTES_BIN\" \"$@\"\nexit $?\n").unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+        exec_stub::write_exec(&stub, "#!/bin/sh\n\"$NOTES_BIN\" \"$@\"\nexit $?\n");
     }
     let mut args = vec!["ptask", "demo"];
     args.extend_from_slice(lane);
@@ -1160,17 +1160,7 @@ fn add_from(
         };
     }
     as_writer(&mut c2, env);
-    // A test thread forking while the stub was open for writing holds it busy until its child
-    // execs (ETXTBSY), an event no API reports, so the spawn is retried a bounded number of times.
-    for _ in 0..100 {
-        match c2.output() {
-            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
-                std::thread::yield_now()
-            }
-            r => return r.unwrap(),
-        }
-    }
-    panic!("{} stayed busy", stub.display())
+    c2.output().unwrap()
 }
 
 #[test]
@@ -1196,7 +1186,8 @@ fn a_flag_names_no_writer_and_no_name_sends_an_automated_row_past_the_outbox() {
         "{ob}"
     );
     // The same calls from the named script, which vouches for the name, still wait: a queue
-    // item's row goes through ingest whatever tool writes it.
+    // item's row goes through ingest whatever tool writes it, bar a vouched plan phase, which
+    // files at once while notes-admit-plan-phase is on (ar-10518).
     assert_eq!(
         code(add_from(
             &h,
@@ -1217,7 +1208,7 @@ fn a_flag_names_no_writer_and_no_name_sends_an_automated_row_past_the_outbox() {
             &["--origin", "plan"],
             "feat(ui): phase two #size/s",
         )),
-        Some(4)
+        Some(0)
     );
 }
 

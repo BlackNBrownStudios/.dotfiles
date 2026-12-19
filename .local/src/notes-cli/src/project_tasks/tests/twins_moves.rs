@@ -987,7 +987,6 @@ fn an_id_shaped_query_picks_that_row_and_no_other() {
 /// the board, the owner and the org; a bin that fails or is missing only warns.
 #[test]
 fn a_move_hands_the_row_id_and_its_new_board_to_agent_queue_rehome() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = std::env::temp_dir().join(format!("rehome-bin-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let (bin, log) = (dir.join("fake-aq"), dir.join("args"));
@@ -995,11 +994,7 @@ fn a_move_hands_the_row_id_and_its_new_board_to_agent_queue_rehome() {
         "#!/bin/sh\necho \"$*\" > {}\necho \"i-1: row x\"\n",
         log.display()
     );
-    fs::write(&bin, script).unwrap();
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
-    // Another test's fork can still hold the stub's write fd: the exec the asserts depend on
-    // would fail with ETXTBSY, `rehome_items` would only warn, and `log` would never be written.
-    crate::config::test_exec_ready(&bin, &[]);
+    crate::exec_stub::write_exec(&bin, &script);
     rehome_items(
         bin.to_str().unwrap(),
         "ar-9",

@@ -103,6 +103,44 @@ EOF
   assert_line ".local/src/agent-queue/aq"$'\t'"quit"
 }
 
+@test "the hook records a function the main process exits inside with no EXIT trap of its own" {
+  fix_init
+  mkdir -p "$FIX/.local/src/agent-queue"
+  printf '#!/usr/bin/env bash\nstop() {\n  exit 5\n}\nstop\n' >"$FIX/.local/src/agent-queue/aq"
+  BATS_TEST_FILENAME="$FIX/tests/unit/aq.bats" PICK_TRACE_ROOT=$FIX PICK_TRACE_DIR=$TRACE \
+    BASH_ENV="$FIX/tests/helpers/fn-trace/hook.bash" run bash "$FIX/.local/src/agent-queue/aq"
+  assert_failure 5
+  run cat "$TRACE/unit%aq.bats.trace"
+  assert_line ".local/src/agent-queue/aq"$'\t'"stop"
+}
+
+# An EXIT trap makes a non-interactive bash catch TERM, and a TERM that lands just before `exec` is then
+# lost: path_trace.bats' kill of a traced `exec sleep` hung at its timeout. TERM, signal 15, is SigCgt
+# bit 14 from 0. It is read before any `trap` call: `trap -p` alone makes bash catch TERM, traced or not.
+@test "a traced bash sets no EXIT trap and leaves TERM uncaught, as untraced; trap - EXIT clears a script's own" {
+  fix_init
+  BATS_TEST_FILENAME="$FIX/tests/unit/aq.bats" PICK_TRACE_ROOT=$FIX PICK_TRACE_DIR=$TRACE \
+    BASH_ENV="$FIX/tests/helpers/fn-trace/hook.bash" run bash -c '
+      echo "term=$(( 0x$(sed -n "s/^SigCgt:[[:space:]]*//p" /proc/$$/status) >> 14 & 1 ))"; trap -p EXIT
+      trap "echo own" EXIT; trap - EXIT; trap -p EXIT'
+  assert_success
+  assert_output term=0
+}
+
+# An ERR trap that set -E carries into a subshell stops bash exec'ing the subshell's last command, so a
+# kill of `$!` ended a bash and left the command running: coord_watch.bats' --until test left its tail
+# behind under trace. The read waits for tail's first line, so the process is tail by then if bash exec'd
+# it; --pid ends a tail left behind when the shell goes.
+@test "a traced bash's subshell execs its last command as untraced, so a kill of \$! reaches it" {
+  fix_init
+  printf 'x\n' >"$BATS_TEST_TMPDIR/f"
+  BATS_TEST_FILENAME="$FIX/tests/unit/aq.bats" PICK_TRACE_ROOT=$FIX PICK_TRACE_DIR=$TRACE \
+    BASH_ENV="$FIX/tests/helpers/fn-trace/hook.bash" run bash -c '
+      exec 5< <(tail -n +1 -f --pid=$$ "$1" 2>/dev/null); read -r -u 5 _; cat "/proc/$!/comm"; kill "$!"' _ "$BATS_TEST_TMPDIR/f"
+  assert_success
+  assert_output tail
+}
+
 @test "the hook lets a set -e process go on when a function's file is gone by the time it returns" {
   fix_init
   local sb="$BATS_TEST_TMPDIR/sb"

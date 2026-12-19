@@ -37,8 +37,6 @@ pub struct World {
     pub now: Option<String>,
     /// The bash entry, whose `glue` verb reads a PR's state and rbw.
     pub glue: String,
-    /// The project map (AQ_MAP): which checkout a PR's repo and an item's project map to.
-    pub map: PathBuf,
 }
 
 /// hold_for's answer: why the item waits (empty: it may start), whether that wait can never
@@ -50,7 +48,7 @@ pub struct Hold {
     pub stack: String,
 }
 
-/// One evaluation: a listing's holds share its memo, as the bash LIST_MEMO did.
+/// One evaluation: a listing's holds share its memo (items.rs asks every listed queued item's in one).
 pub struct Eval<'a> {
     w: &'a World,
     memo: HashMap<String, String>,
@@ -107,24 +105,35 @@ pub fn body(f: &Path) -> String {
     task_body(all.trim_end_matches('\n')).to_string()
 }
 
-/// task_body: an item body without its `## Comments` block (`agent-queue comment`), as agent-queue's
-/// COMMENTS_AWK cm_split reads it: the last `## Comments` line followed to the end only by comment lines
-/// (comment_line) and blank ones, one comment line at least; the lines before it, trailing newlines cut.
-/// A body with no block is itself.
+/// task_body: an item body without its `## Comments` block (`agent-queue comment`): split_comments' task.
 pub fn task_body(b: &str) -> &str {
+    split_comments(b).0
+}
+
+/// split_comments: an item body split at its `## Comments` block (`agent-queue comment`), as agent-queue's
+/// COMMENTS_AWK cm_split splits it: the block is the last `## Comments` line followed to the end only by
+/// comment lines (comment_line) and blank ones, one comment line at least. The task is the lines before it,
+/// trailing newlines cut, and the comments its lines that are not blank. A body with no block is the task
+/// itself, with no comments.
+pub fn split_comments(b: &str) -> (&str, Vec<&str>) {
     if !b.contains("## Comments") {
-        return b;
+        return (b, Vec::new());
     }
     let lines: Vec<&str> = b.split('\n').collect();
     let mut i = lines.len();
     while i > 0 && (lines[i - 1].is_empty() || comment_line(lines[i - 1])) {
         i -= 1;
     }
-    if i == 0 || lines[i - 1] != "## Comments" || lines[i..].iter().all(|l| l.is_empty()) {
-        return b;
+    let cm: Vec<&str> = lines[i..]
+        .iter()
+        .copied()
+        .filter(|l| !l.is_empty())
+        .collect();
+    if i == 0 || lines[i - 1] != "## Comments" || cm.is_empty() {
+        return (b, Vec::new());
     }
     let off: usize = lines[..i - 1].iter().map(|l| l.len() + 1).sum();
-    b[..off].trim_end_matches('\n')
+    (b[..off].trim_end_matches('\n'), cm)
 }
 
 /// comment_line: `<YYYY-MM-DDTHH:MM:SSZ> <author>: <text>`, the author one or more characters, none a space.
@@ -149,28 +158,48 @@ fn starts_word(s: &str, i: usize) -> bool {
     i == 0 || s[..i].ends_with(|c: char| c.is_ascii_whitespace() || c == '\x0b')
 }
 
-/// `s` past its leading digits, at least one.
-fn past_digits(s: &str) -> Option<&str> {
+/// `s` split after its leading digits, at least one: the number and the rest.
+fn split_digits(s: &str) -> Option<(&str, &str)> {
     let e = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
-    (e > 0).then(|| &s[e..])
+    (e > 0).then(|| s.split_at(e))
 }
 
 /// PHASE_BRIEF_RE's plan: the `/<path>.md` of the first "Phase N[ and M] of the plan <path>:" in
 /// `text` (a phase brief), the path running to its first `:`.
 pub fn phase_brief(text: &str) -> Option<&str> {
+    phase_at(text, starts_word).map(|(path, _)| path)
+}
+
+/// [`phase_brief`] with the phase numbers it names, "Phases 4 and 5" -> `["4", "5"]` (phase_close_check
+/// reads a brief's phases from there when the item has no `phases:`).
+pub fn phase_brief_numbers(text: &str) -> Option<(&str, Vec<&str>)> {
+    phase_at(text, starts_word)
+}
+
+/// A line that names a plan phase, "Phase N[ and M] of the plan /<path>.md:" at its start or after a
+/// space or tab: the lines a brief listing keeps (items.rs brief), since the queue's order reads them.
+pub fn phase_line(l: &str) -> bool {
+    phase_at(l, |s, i| i == 0 || s[..i].ends_with([' ', '\t'])).is_some()
+}
+
+/// The plan path and phase numbers of the first "Phase" in `text` that `start` accepts as a word start
+/// and that runs on as a phase brief's "Phase N[ and M] of the plan /<path>.md:".
+fn phase_at(text: &str, start: impl Fn(&str, usize) -> bool) -> Option<(&str, Vec<&str>)> {
     text.match_indices("Phase").find_map(|(i, _)| {
-        if !starts_word(text, i) {
+        if !start(text, i) {
             return None;
         }
         let r = &text[i + 5..];
         let r = r.strip_prefix('s').unwrap_or(r).strip_prefix(' ')?;
-        let mut r = past_digits(r)?;
-        while let Some(x) = r.strip_prefix(" and ").and_then(past_digits) {
+        let (n, mut r) = split_digits(r)?;
+        let mut ns = vec![n];
+        while let Some((n, x)) = r.strip_prefix(" and ").and_then(split_digits) {
+            ns.push(n);
             r = x;
         }
         let r = r.strip_prefix(" of the plan ")?;
         let path = &r[..r.find(':')?];
-        (path.starts_with('/') && path.len() > 4 && path.ends_with(".md")).then_some(path)
+        (path.starts_with('/') && path.len() > 4 && path.ends_with(".md")).then_some((path, ns))
     })
 }
 
@@ -254,7 +283,7 @@ pub fn item_grant_names(f: &str) -> String {
 }
 
 /// human_work: the human asked for this work: added --from human, or a #requested row.
-fn human_work(from: &str, tags: &str) -> bool {
+pub(crate) fn human_work(from: &str, tags: &str) -> bool {
     from == "human" || tags::requested(tags)
 }
 
@@ -263,11 +292,6 @@ fn desk_class(tags: &str) -> &str {
     tags.split_whitespace()
         .find_map(|t| t.strip_prefix("desk:").filter(|c| !c.is_empty()))
         .unwrap_or("other")
-}
-
-/// `*/*#*`: a PR ref's shape as an item's open_pr: or pr: holds one.
-fn pr_ref(r: &str) -> bool {
-    r.find('/').is_some_and(|i| r[i + 1..].contains('#'))
 }
 
 /// `pr:?*/?*#[0-9]*`: a pr: tag's ref.
@@ -480,34 +504,6 @@ impl<'a> Eval<'a> {
         self.memo(&format!("pr:{r}"), |e| e.pr_state(r)) == "OPEN"
     }
 
-    /// stack_pr: the open PR of the live item `slug` (running or review): one it recorded
-    /// while open (open_pr:, else a --pr-only run's pr:) that its forge still reads OPEN. Asked
-    /// once a slug per evaluation.
-    pub fn stack_pr(&mut self, slug: &str) -> String {
-        self.memo(&format!("stack:{slug}"), |e| e.stack_pr_read(slug))
-    }
-
-    fn stack_pr_read(&mut self, slug: &str) -> String {
-        let copies = self.active_of(slug);
-        let [f] = copies.as_slice() else {
-            return String::new();
-        };
-        let fs_ = f.display().to_string();
-        if !matches!(
-            store::state_of(&self.w.dir, &fs_).as_str(),
-            "running" | "review"
-        ) {
-            return String::new();
-        }
-        let refs = format!("{} {}", head(&fs_, "open_pr"), head(&fs_, "pr"));
-        for r in refs.split_whitespace().filter(|r| pr_ref(r)) {
-            if self.pr_open(r) {
-                return r.to_string();
-            }
-        }
-        String::new()
-    }
-
     /// review_stack: `<author>=<PR>` when a validate item's review_pr: is open and its one after:
     /// slug, its author, is live or closed ok (ar-7583).
     fn review_stack(&mut self, dep: &str, tags: &str, after: &str) -> String {
@@ -693,7 +689,12 @@ impl<'a> Eval<'a> {
     pub(crate) fn ask_pending(&self, spec: &str) -> String {
         let (bin, root) = (&self.w.ask_bin, &self.w.asks);
         let names = |id: &str| asks::answer_names(bin, root, id);
-        asks::pending(Some(root), spec, &names)
+        asks::pending(
+            Some(root),
+            &agent_core::sheet_rows::notes_dir(),
+            spec,
+            &names,
+        )
     }
 
     /// hold_for: the hold of an item with these `after` and `tags` header values. `file` is the
@@ -964,7 +965,6 @@ mod tests {
             prio_words: ["urgent", "high", "normal", "low"].map(String::from).to_vec(),
             now: Some("2026-12-08T12:00".into()),
             glue: script(&d.join("bin/glue"), "case $2 in pr-state) echo OPEN;; rbw-listing) printf 'listed\\nf\\tk\\n';; *) exit 0;; esac"),
-            map: d.join("map.json"),
         }
     }
 

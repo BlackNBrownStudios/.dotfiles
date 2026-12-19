@@ -174,7 +174,7 @@ fn type_resume(
         );
         return Ok(());
     }
-    if !sys::leave_mode(env, srv, pane) {
+    if !sys::leave_mode(&env.libs(), srv, pane) {
         return Err(refuse(
             verb,
             what,

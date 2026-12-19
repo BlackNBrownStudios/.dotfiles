@@ -770,52 +770,20 @@ epics_fixture() {
   assert_output checked
 }
 
-@test "plan_epic_verdicts reads the record once for many plans and gives each the verdict plan_epic_verdict gives it alone (ar-7871)" {
+@test "epic_plans reads an epic: new plan's epic from its filed proposal, a store where no plan names one included (ar-7871)" {
+  # plan_epic_verdicts' cases are crate tests now (queue/planfile.rs); this is the bash end that reads them
   mkdir -p "$SANDBOX/bin" "$SANDBOX/p"
   for n in a b c d; do printf '# %s\n\nepic: new epic(ui): thing %s\n' "$n" "$n" > "$SANDBOX/p/$n.md"; done
-  printf '# e\n\nepic: gm-1\n' > "$SANDBOX/p/e.md"
   { echo '{"action":"dup","id":"gm-5","text":"epic(ui): thing a #plan/a"}'
     echo '{"action":"added","lane":"agent","id":"gm-6","text":"epic(ui): thing b #plan/b"}'
-    echo '{"action":"dropped","text":"epic(ui): thing b #plan/b","why":"not one"}'
-    echo '{"action":"filed","text":"epic(ui): thing c #plan/c"}'
-    echo '{"action":"dup","id":"gm-7","text":"epic(ui): thing #plan/cc"}'; } > "$SANDBOX/trace"
-  printf '#!/bin/sh\necho "$*" >> "%s/calls"\n[ "$1" = board ] && { cat "%s/board" 2>/dev/null; exit 0; }\ncat "%s/trace"\n' "$SANDBOX" "$SANDBOX" "$SANDBOX" > "$SANDBOX/bin/notes"
+    echo '{"action":"dropped","text":"epic(ui): thing b #plan/b","why":"not one"}'; } > "$SANDBOX/trace"
+  printf '#!/bin/sh\n[ "$1" = board ] && exit 0\ncat "%s/trace"\n' "$SANDBOX" > "$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
-  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md c.md d.md e.md; for f in a b c d e; do plan_epic_verdict $f.md; done' _ "$SUBJECT_SRC" "$SANDBOX"
-  assert_output $'a.md\tepic gm-5\nb.md\tdropped not one\nc.md\tpending\nd.md\tnone\nepic gm-5\ndropped not one\npending\nnone'
-  # one read of the board's epics and one trace of the shared prefix for the batch (the epics alone: the whole feed
-  # was 1.7 s on hp-victus, ar-9144), then each plan alone reads the board and traces its own tag (e has no proposal)
-  run cat "$SANDBOX/calls"
-  assert_output $'board --json --epics\nlog --trace #plan/ --json\nboard --json --epics\nlog --trace #plan/a --json\nboard --json --epics\nlog --trace #plan/b --json\nboard --json --epics\nlog --trace #plan/c --json\nboard --json --epics\nlog --trace #plan/d --json'
-  # --log takes a record read the caller started: no read of its own, and a file that is not there is an unreadable record (ar-9942)
-  : > "$SANDBOX/calls"
-  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts --board /dev/null --log "$2/trace" a.md b.md c.md d.md; plan_epic_verdicts --board /dev/null --log "$2/none" a.md' _ "$SUBJECT_SRC" "$SANDBOX"
-  assert_output $'a.md\tepic gm-5\nb.md\tdropped not one\nc.md\tpending\nd.md\tnone\na.md\tunknown'
-  run cat "$SANDBOX/calls"
-  assert_output ''
-  # an epic the board names on a was: line settles its plan with no log read, whatever the log says (ar-8334): the
-  # board is synced, the log is the triaging machine's alone; a row that is no epic names nothing
-  jq -n '{rows: [{id: "gm-8", type: "epic", state: "open", text: "epic(ui): thing", details: ["was: epic(ui): thing c #plan/c"]},
-                 {id: "gm-7", type: "epic", state: "open", text: null},
-                 {id: "gm-9", type: "fix", state: "open", text: "fix(ui): x", details: ["was: epic(ui): thing d #plan/d"]}], done: []}' > "$SANDBOX/board"
-  : > "$SANDBOX/calls"
-  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts c.md d.md; plan_epic_verdicts c.md' _ "$SUBJECT_SRC" "$SANDBOX"
-  assert_output $'c.md\tepic gm-8\nd.md\tnone\nc.md\tepic gm-8'
-  run cat "$SANDBOX/calls"
-  assert_output $'board --json --epics\nlog --trace #plan/d --json\nboard --json --epics'
-  rm "$SANDBOX/board"
-  # a record that cannot be read is unknown for every plan, one with no match none
-  printf '#!/bin/sh\necho "notes: index locked" >&2; exit 2\n' > "$SANDBOX/bin/notes"
-  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md' _ "$SUBJECT_SRC" "$SANDBOX"
-  assert_output $'a.md\tunknown\nb.md\tunknown'
-  printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/bin/notes"   # --json with no event: an empty stream
-  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md' _ "$SUBJECT_SRC" "$SANDBOX"
-  assert_output $'a.md\tnone\nb.md\tnone'
-  # a store where no plan names its epic still reads each filed proposal (an empty id list once hid them all)
-  printf '#!/bin/sh\ncat "%s/trace"\n' "$SANDBOX" > "$SANDBOX/bin/notes"
-  rm "$SANDBOX/p/e.md"
+  # an empty id list once hid every filed proposal
   run bash -c 'PATH="$2/bin:$PATH"; . "$1"; PLAN_DIRS="$2/p" epic_plans | jq -r "[(.file | split(\"/\") | last), .epic] | @tsv"' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output $'a.md\tgm-5'
+  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; plan_epic "$2/p/a.md"; plan_epic_verdict "$2/p/b.md"' _ "$SUBJECT_SRC" "$SANDBOX"
+  assert_output $'gm-5\ndropped not one'
 }
 
 @test "live_now is latest_live without the phase history, read from the newest sample's file alone, a sealed one included (ar-7871)" {

@@ -101,16 +101,31 @@ defaults:
 # --matrix adds pool shards to a tier past its FAST_SHARDS count to keep it (ar-7879), never
 # past the pool shards a full pick holds, so with CI_POOL_SHARDS set it stays the ceiling on a run's
 # pool pods (ar-6373).
+#
+# A checkout whose git connection goes silent never fails on its own: git has no timeout on a silent
+# HTTPS transfer, so the step sat at its 2 minute guard and actions/checkout's own fetch retry (3
+# tries, 10-20 s apart) never ran. On 2026-12-18, 21 of 2,154 hosted checkouts stalled (0 of 168 on
+# the pool): 9 in `git fetch`, 12 in `git checkout`'s blob:none fetch; a rescued retry fetched in
+# 0.5 s while the first attempt's git-remote-https stayed silent to job end, so the connection was
+# dead, not slow (run 50389373186 job 155470830651 stalled twice, ar-10545). The low-speed pair
+# makes git abort a transfer under 1 byte/s for 20 s: the action then retries a fetch itself, and a
+# dead `git checkout` fails into the retry step. Three dead fetches and two 20 s waits end at 100 s,
+# inside the 2 minute guard. measured: a healthy fetch phase took 4 s at most and a hosted checkout
+# step 9 s at p99 (63 s max), and a false trip costs one retry, not the job. The other workflows
+# with a blob:none checkout carry the same pair; text_only_checkout.bats checks every one.
 env:
   SHARD_HOSTED_SPEED: 3
   SHARD_POOL_SECONDS: 175
+  GIT_HTTP_LOW_SPEED_LIMIT: 1
+  GIT_HTTP_LOW_SPEED_TIME: 20
 
 # Where every job runs: `&pool` on the first job, `*pool` on the rest. The repo variable
 # LINUX_RUNNER_LIGHT is the switch (set: the home pool; deleted: GitHub-hosted, free on this public
 # repo; the shell-test-harness skill, section 5). A fork's pull request always runs hosted, so a stranger's code
 # never runs on the home LAN, and its shards all go hosted (SHARD_FORK). No label routes a run:
 # every other job of a same-repo PR takes &pool (ci.md, Runners), but rust, which takes the &pool
-# choice with LINUX_RUNNER_RUST, its 4-core set. fleet-agent.yml's image job copies the &pool
+# choice with LINUX_RUNNER_RUST, its 4-core set, and ui, which takes it with LINUX_RUNNER_UI when that
+# is set (its fast-disk set). fleet-agent.yml's image job copies the &pool
 # choice (ci_gate.bats pins it, ci_rust_runner.bats the rust job).
 # tests/unit/ci_gate.bats fails on a job with any other runs-on. The other exception is the fast
 # shards: the weights job counts the GitHub-hosted slots free right now (the repo variable
@@ -359,7 +374,8 @@ jobs:
       # type needs a line here. The fast job checks out the same way (&text-only, here).
       # A checkout that stalls in `git checkout` (the blob:none fetch of the files the sparse list keeps)
       # sat 10 minutes with no output until the job cap cancelled it (run 49654230471, job 152940770088,
-      # ar-9857), and the action does not retry a stalled fetch. 68 fast-tier checkouts in runs
+      # ar-9857), and the action does not retry a stalled fetch (the workflow env's low-speed pair now
+      # fails a silent one, ar-10545). 68 fast-tier checkouts in runs
       # 50188345231, 50188607742 and 50188747257 took p99 7 s, max 8 s, so an attempt is capped at 2
       # minutes (the retry too: the worst case is 4 of the job's 10) and a step after it runs the same
       # checkout once more only when the first failed, with a warning so a stall that the retry
@@ -385,7 +401,7 @@ jobs:
             !*.pb
       - name: Say the first checkout failed
         if: steps.checkout.outcome != 'success'
-        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a stall is cut at 2 minutes); checking out once more"
+        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a silent transfer is cut at 20 s, any stall at 2 minutes); checking out once more"
       - name: Check out again after a stalled checkout
         if: steps.checkout.outcome != 'success'
         uses: actions/checkout@v4
@@ -586,7 +602,7 @@ jobs:
         with: *text-only
       - name: Say the first checkout failed
         if: steps.checkout.outcome != 'success'
-        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a stall is cut at 2 minutes); checking out once more"
+        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a silent transfer is cut at 20 s, any stall at 2 minutes); checking out once more"
       - name: Check out again after a stalled checkout
         if: steps.checkout.outcome != 'success'
         uses: actions/checkout@v4
@@ -839,7 +855,7 @@ jobs:
         with: *text-only
       - name: Say the first checkout failed
         if: steps.checkout.outcome != 'success'
-        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a stall is cut at 2 minutes); checking out once more"
+        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a silent transfer is cut at 20 s, any stall at 2 minutes); checking out once more"
       - name: Check out again after a stalled checkout
         if: steps.checkout.outcome != 'success'
         uses: actions/checkout@v4
@@ -964,7 +980,10 @@ jobs:
     name: ui tier (tmux ${{ matrix.tmux }}, container)
     needs: [image, picks, queue-bin]
     if: ${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && needs.picks.outputs.ui == 'true' }}
-    runs-on: *pool
+    # The &pool choice with the repo variable LINUX_RUNNER_UI in place of the pool when it is set: the
+    # home set held to the hosts that pull the full test image fast (home-config arc-repo-dotfiles-ui,
+    # label ui, hc-2269). Unset, it is the pool; the pool off or a fork, GitHub-hosted. ci_gate.bats pins it.
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT && (vars.LINUX_RUNNER_UI || vars.LINUX_RUNNER_LIGHT) || '"ubuntu-24.04"') }}
     timeout-minutes: 25
     env:
       TEST_IMAGE_KIND: full   # tmux, fzf and the agent-panel build
@@ -1334,7 +1353,7 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
 
   # The fleet tools' fronts (.local/src/fleet, the Rust port's crate): .local/bin/agent-queue,
-  # .local/bin/claude-acct, .local/bin/agent-ask, .local/bin/fleet-bench and .local/bin/fleet-sessions link to its built binaries, which a fresh checkout lacks, and the lean and
+  # .local/bin/agent-land, .local/bin/claude-acct, .local/bin/agent-ask, .local/bin/fleet-bench and .local/bin/fleet-sessions link to its built binaries, which a fresh checkout lacks, and the lean and
   # editors images have no toolchain. This job builds them once in the rust stage, or restores them
   # from a cache keyed on the crate and the bash whose hashes they embed, and hands them to every bats
   # job as an artifact (.github/actions/queue-bin). It runs beside weights, both after image, so a bats
@@ -1395,6 +1414,7 @@ jobs:
       - name: The fronts match this checkout's bash
         run: |
           tests/docker.sh --run .local/src/fleet/target/release/agent-queue --version
+          tests/docker.sh --run .local/src/fleet/target/release/agent-land --version
           tests/docker.sh --run .local/src/fleet/target/release/claude-acct --version
           tests/docker.sh --run .local/src/fleet/target/release/agent-ask --version
           tests/docker.sh --run .local/src/fleet/target/release/fleet-bench --version
