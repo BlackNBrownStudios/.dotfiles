@@ -295,10 +295,15 @@ ran+=("return-traps")
 # RULE 9: a test sources an entry script (.local/bin/<x>, or a tool's own .local/src/<tool>/<tool>) through
 # source_untraced (tests/helpers/sandbox.bash), never bare. An entry script loads its libs and settings at source
 # time, and under bats' DEBUG trap that cost about 1 s in every test's setup (fleet-dispatch: 1.2 s against 0.2 s
-# untraced, ar-9947). The planted lines are the controls: two bare sources it must catch, one library it must pass.
+# untraced, ar-9947). The planted lines are the controls: three bare sources it must catch (a .local/bin script, two
+# tools' own entries), one library it must pass. A tool with a Rust front (fleet-dispatch) keeps its bash entry at
+# .local/src/<tool>/<tool>; its .local/bin link is an ELF, so a test sources the entry by that path.
 su_re='^[^#]*(^|[;&|({[:space:]])(source|\.)[[:space:]]+"?\$\{?REPO_ROOT\}?/\.local/(bin/|src/([^/"]+)/\4("|$|[[:space:]]))'
-if ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch"'; then
-  echo "house-rules: FAILED - the bare-source match missed its planted line (tests/lint.sh rule 9 is broken)" >&2
+if ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/bin/skill-drift"'; then
+  echo "house-rules: FAILED - the bare-source match missed its planted .local/bin line (tests/lint.sh rule 9 is broken)" >&2
+  rc=1
+elif ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch"'; then
+  echo "house-rules: FAILED - the bare-source match missed its planted fleet-dispatch entry line (tests/lint.sh rule 9 is broken)" >&2
   rc=1
 elif ! grep -qE "$su_re" <<<'  (source "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions" && x)'; then
   echo "house-rules: FAILED - the bare-source match missed its planted .local/src line (tests/lint.sh rule 9 is broken)" >&2
@@ -309,7 +314,7 @@ elif grep -qE "$su_re" <<<'  source "$REPO_ROOT/.local/src/tmux/servers.sh"'; th
 elif su_hits=$(git grep -nE "$su_re" -- tests ':!tests/vendor' ':!tests/lint.sh'); then
   echo "house-rules: FAILED - a test sources an entry script bare, so bats traces every command it runs:" >&2
   printf '%s\n' "$su_hits" | sed 's/^/  /' >&2
-  echo "  Use source_untraced \"\$REPO_ROOT/.local/bin/<script>\" (or .local/src/<tool>/<tool>) (tests/helpers/sandbox.bash)." >&2
+  echo "  Use source_untraced \"\$REPO_ROOT/.local/bin/<script>\", or \"\$REPO_ROOT/.local/src/<tool>/<tool>\" for a tool whose .local/bin link is a Rust front, such as fleet-dispatch (tests/helpers/sandbox.bash)." >&2
   rc=1
 else
   echo "house-rules: every test sources an entry script through source_untraced"
