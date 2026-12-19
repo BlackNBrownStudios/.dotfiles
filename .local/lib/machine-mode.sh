@@ -2,8 +2,9 @@
 # Sourced, never executed (SC2148).
 #
 # machine-mode.sh - the machine mode in force, the level it sets and the clock hours, for every
-# script that reads them: machine-mode (the one writer of the mode), fleet-dispatch and
-# claude-acct, which scale their start limits by the level where they read them.
+# script that reads them: machine-mode (the one writer of the mode) and fleet-dispatch, which scales
+# its start limit by the level where it reads it. claude-acct reads the mode and level through the
+# Rust twin, agent_core::machine_mode, which has the modes and levels files built in.
 #
 # The clock: the hours file names the day's parts, each a window and the mode it runs in.
 #

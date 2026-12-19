@@ -3,8 +3,7 @@
 # and per file of bash that calls a Rust store op: kind, lib or file, count, and what retires it (the phase,
 # else `keep: <why>`). It only shrinks: the PR that retires a site lowers its row (--write-baseline prints it).
 # P157 split the shared-lib bridges by lib: P169 to P176 port them, `keep:` marks what runs a program or only names one.
-bridge	.local/src/fleet/src/acct/link.rs	1	P169
-bridge	.local/src/fleet/src/acct/park/sys.rs	2	P169,P170
+bridge	.local/src/fleet/src/acct/park/sys.rs	2	P170
 bridge	.local/src/fleet/src/ask/sys.rs	1	P176
 bridge	.local/src/fleet/src/queue/itemevent.rs	1	P143
 bridge	.local/src/fleet/src/sessions/fills.rs	1	P115
@@ -19,12 +18,8 @@ bridge	.local/src/fleet/src/shepherd/score.rs	1	P176
 bridge	.local/src/fleet/src/shepherd/sys.rs	2	P173,P175
 bridge	.pass.sh	2	keep: a script the shepherd writes and runs per pass, matched by name in ps, not a sourced lib
 bridge	agent-merge-proof.sh	1	keep: wt (.local/src/tmux) and .claude/hooks source it on work machines, which build no Rust; git glue
-bridge	agent-store.sh	1	P169
-bridge	audit.sh	1	P169
 bridge	budget.sh	1	P176
 bridge	calls.sh	1	P176
-bridge	capabilities.sh	2	P169
-bridge	chain-event.sh	1	P169
 bridge	ci-gate.sh	1	keep: a process name park's text matches in a command line, not a sourced lib
 bridge	claude-telemetry.sh	1	P173
 bridge	claude-transcript.sh	1	P173
@@ -33,8 +28,7 @@ bridge	fleet-hosts.sh	7	P175
 bridge	fleet-state-doc.sh	1	P173
 bridge	judge.sh	5	P176
 bridge	live-sessions.sh	4	P173
-bridge	machine-mode.sh	1	P169
-bridge	mem0.sh	1	P169
+bridge	mem0.sh	1	keep: runs sops and curl; the one mem0 client, which .ai-rc and agent-propose source too
 bridge	panel-palette.sh	3	P173
 bridge	prom.sh	2	P173
 bridge	run.sh	1	keep: a process name park's text matches in a command line, not a sourced lib
@@ -60,19 +54,20 @@ storeop	.local/src/agent-queue/lib/settle.sh	12	P94
 storeop	.local/src/fleet-bench/chain-check.sh	1	P152
 storeop	.local/src/fleet-bench/fleet-bench	1	P152
 storeop	.local/src/fleet-bench/lib/board.sh	4	P152
+storeop	.local/src/fleet-bench/lib/canary-harvest.sh	1	P152
 storeop	.local/src/fleet-bench/lib/canary.sh	6	P152
-storeop	.local/src/fleet-bench/lib/chain.sh	13	P152
-storeop	.local/src/fleet-bench/lib/core.sh	3	P152
+storeop	.local/src/fleet-bench/lib/chain.sh	17	P152
+storeop	.local/src/fleet-bench/lib/core.sh	5	P152
 storeop	.local/src/fleet-bench/lib/epic-idle.sh	1	P152
-storeop	.local/src/fleet-bench/lib/findings.sh	11	P152
+storeop	.local/src/fleet-bench/lib/findings.sh	12	P152
 storeop	.local/src/fleet-bench/lib/forecast.sh	12	P152
 storeop	.local/src/fleet-bench/lib/kpi.sh	32	P152
-storeop	.local/src/fleet-bench/lib/ledger.sh	10	P149
+storeop	.local/src/fleet-bench/lib/ledger.sh	11	P149
 storeop	.local/src/fleet-bench/lib/reds.sh	23	P152
 storeop	.local/src/fleet-bench/lib/review.sh	11	P152
 storeop	.local/src/fleet-bench/lib/routes.sh	2	P152
 storeop	.local/src/fleet-bench/lib/sample.sh	14	P152
-storeop	.local/src/fleet-bench/lib/scorecard.sh	14	P152
+storeop	.local/src/fleet-bench/lib/scorecard.sh	16	P152
 storeop	.local/src/fleet-dispatch/lib/core.sh	2	P143
 storeop	.local/src/fleet-dispatch/lib/reconcile.sh	1	P143
 storeop	.local/src/fleet-sessions/lib/collect.sh	7	P115

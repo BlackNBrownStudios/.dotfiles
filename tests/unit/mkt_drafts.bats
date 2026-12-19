@@ -260,6 +260,18 @@ auto() {
   [[ "$output" != *'Post for bluesky: release:'* ]]
 }
 
+@test "run: a refused auto send goes to review with its ask and the run is FAILED" {
+  auto bluesky
+  rm "$RBW_FIXTURE/marketing/bluesky"
+  run --separate-stderr "$MD" run --max 20
+  assert_failure
+  [[ "$stderr" == *'auto send of'*'bluesky release:dodge-v1.2.0) was refused'* ]]
+  [ "$(cat "$HOME/.local/state/agentctl/mkt-drafts/last-outcome")" = FAILED ]
+  run "$MKT" list --json
+  [ "$(jq -r '.[] | select(.channel == "bluesky" and .trigger == "release:dodge-v1.2.0") | .state + " " + (has("ask") | tostring)' <<<"$output")" = 'review true' ]
+  [ ! -e "$CURL_LOG" ] || [ "$(grep -c createRecord "$CURL_LOG")" = 0 ]
+}
+
 @test "run: a declined release on an auto channel is a skipped row and sends nothing" {
   auto bluesky
   MODEL_DECLINE=1 run "$MD" run --max 20

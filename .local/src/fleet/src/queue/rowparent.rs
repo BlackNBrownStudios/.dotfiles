@@ -1,7 +1,7 @@
 //! `row-parent-unstart --slug <s> --key <row> --error <notes' words> -- <notes args>`: a board row
 //! notes would not close because it still has open child rows (notes' settle says
 //! ` open child row(s) (<ids>)`) is un-started instead, so it reads open and closes with its children.
-//! The callers that close a row on an item (move.sh's close_row_on_item, agent-land's row closes,
+//! The callers that close a row on an item (the close-row store op, agent-land's row closes,
 //! fleet-dispatch reconcile) run it on a refused close; `<notes args>` are the ones the close ran with
 //! (`--profile <p> ptask <project> <flags>`), and `unstart <row>` is added to them.
 //!
@@ -21,20 +21,34 @@ const OPEN_KIDS: &str = " open child row(s) (";
 
 pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     let key = c.need("--key")?;
-    let Some((_, kids)) = v(c, "--error").split_once(OPEN_KIDS) else {
-        return Ok(EX_NO);
-    };
-    let mut args: Vec<&str> = c.words.iter().map(String::as_str).collect();
+    let words: Vec<&str> = c.words.iter().map(String::as_str).collect();
+    let said = unstart(n, v(c, "--slug"), key, v(c, "--error"), &words);
+    Ok(said.map_or(EX_NO, |line| {
+        emit(line);
+        0
+    }))
+}
+
+/// Un-start `key` when `error` is notes refusing its close for open children, with the close's own
+/// `words` (`[--profile <p>] ptask <project> <flags>`): the line that says so, or none for any other
+/// refusal or a failed unstart.
+pub(super) fn unstart(
+    n: &dyn Notes,
+    slug: &str,
+    key: &str,
+    error: &str,
+    words: &[&str],
+) -> Option<String> {
+    let (_, kids) = error.split_once(OPEN_KIDS)?;
+    let mut args = words.to_vec();
     args.extend(["unstart", key]);
     if story::call(n, "", &args).0 != 0 {
-        return Ok(EX_NO);
+        return None;
     }
     let kids = kids.split_once(')').map_or(kids, |(k, _)| k);
-    emit(format!(
-        "{}: board row {key} un-started, it closes with its open children ({kids})",
-        v(c, "--slug")
-    ));
-    Ok(0)
+    Some(format!(
+        "{slug}: board row {key} un-started, it closes with its open children ({kids})"
+    ))
 }
 
 #[cfg(test)]

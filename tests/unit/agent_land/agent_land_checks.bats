@@ -14,7 +14,7 @@ load 'common'
   run grep -c 'pr merge\|^notes' <(not_recorded)
   assert_output 0
   # head_checks_live's fetch, then catch_up before's; catch_up after's never runs
-  run grep -c '^git fetch' "$LOG"
+  run grep -c '^git -C . fetch -q ' "$LOG"
   assert_output 2
 }
 

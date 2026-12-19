@@ -4,30 +4,7 @@
 //! its verb becomes a row or the tool is ported in process; a `Json::Gap` is a read the port
 //! gives a `--json` (`kblab gaps`).
 
-use crate::tree::{Backend, Json};
-
-type W = &'static str;
-
-/// One row of the table below, in `Backend`'s field order.
-const fn b(
-    noun: W,
-    verb: W,
-    bin: W,
-    argv: &'static [W],
-    usage: W,
-    describe: W,
-    json: Json,
-) -> Backend {
-    Backend {
-        noun,
-        verb,
-        bin,
-        argv,
-        usage,
-        describe,
-        json,
-    }
-}
+use crate::tree::{backend as b, Backend, Json};
 
 #[rustfmt::skip]
 pub const FLEET: &[Backend] = &[

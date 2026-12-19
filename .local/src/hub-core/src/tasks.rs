@@ -118,7 +118,7 @@ pub struct Row {
     /// The PRs its marker names.
     pub prs: Vec<String>,
     /// `YYYY-MM-DD` the row should close at the project's net weight rate, after every row
-    /// ranked ahead of it (`projects::forecast`). Never in the sheet.
+    /// ranked ahead of it (`sheet_view::forecast`, over fleet-bench's `throughput::row_days`). Never in the sheet.
     pub forecast: Option<String>,
     /// The state of the queue item whose `row:` names it (`queued`, `running`, `waiting`,
     /// `review`), set by `queue_states`.
