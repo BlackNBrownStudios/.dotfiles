@@ -6,7 +6,7 @@
 //! column; `datatable`: `/` query, `f` chip, `s`/`S` sort, `x` clear), but the KPI bars, which
 //! Bars draws on the same table, and intake's and dispatch's, which the Flow tab's link panels draw
 //! (`flowgates`, with each project's switches).
-//! Switches: the machine mode and the holds (the `runners` hold stops the runners); each stage's switch is on the Flow tab, which this names. Watches: the Sentinel watches.
+//! Switches: the machine mode and the holds (the `runners` hold stops the runners); each stage's switch is on the Flow tab, which this names. A Sentinel watch's pause and quarantine are on the Alerts tab's Watches.
 //! Read-only here: a value is set, ended and its history read in agent-web's Settings or with the
 //! `settings` CLI (the one writer); a switch is changed in agent-web or by its own CLI.
 
@@ -132,7 +132,6 @@ fn failed_read(r: &Read, on: &str) -> bool {
     let l = &r.live;
     match on {
         "switches" => l.mode.error.is_some() || l.holds.error.is_some(),
-        "watches" => l.watches.error.is_some(),
         _ => r.page.error.is_some(),
     }
 }
@@ -198,7 +197,6 @@ pub fn lines(
     };
     out.extend(match on {
         "switches" => switches(&read.live, p, w),
-        "watches" => watches(&read.live, p, w),
         "bars" => bars(read, &tables.bars, p, w),
         _ => registry(read, &tables.fleet, p, w),
     });
@@ -455,54 +453,6 @@ fn holds_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
     }
 }
 
-/// The watches: state and whether each is paused.
-fn watches_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
-    let ws = &l.watches;
-    if let Some(e) = &ws.error {
-        out.push(failed(e.full(), p, w));
-    } else {
-        out.extend(
-            Table {
-                header: vec![
-                    "WATCH",
-                    "STATE",
-                    "SEVERITY",
-                    "SYSTEM",
-                    "PAUSED",
-                    "QUARANTINE",
-                ],
-                rows: ws
-                    .rows
-                    .iter()
-                    .map(|r| {
-                        vec![
-                            cell(r.watch.clone(), p.head()),
-                            cell(r.state.clone(), p.hue(r.level)),
-                            r.severity.clone().into(),
-                            cell(r.system.clone(), p.dim()),
-                            if r.paused {
-                                cell("paused", p.warn())
-                            } else {
-                                "".into()
-                            },
-                            match &r.quarantine {
-                                Some(q) => cell(
-                                    format!("until {} ({}): {}", q.until, q.owner, q.why.text()),
-                                    p.warn(),
-                                ),
-                                None => "".into(),
-                            },
-                        ]
-                    })
-                    .collect(),
-                keep: vec![0, 1, 2, 3, 4, 5],
-                ..Default::default()
-            }
-            .fit(w, p.head()),
-        );
-    }
-}
-
 /// Switches: the machine mode and the holds, and a line to the Flow tab, where each stage's switch is
 /// (the stage holds in force named on it). Read-only here.
 fn switches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
@@ -523,27 +473,6 @@ fn switches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
     holds_lines(l, p, w, &mut out);
     out.push(Line::raw(""));
     out.extend(hint("Change these in agent-web's Settings, or with agent-hold (runners stops every runner) and machine-mode.", p, w));
-    out
-}
-
-/// Watches: each Sentinel watch's state, pause and quarantine. Read-only here.
-fn watches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let ws = &l.watches;
-    let mut out = vec![heading(
-        format!(
-            "WATCHES  {} tripped, {} paused, {} quarantined",
-            ws.tripped, ws.paused, ws.quarantined
-        ),
-        p,
-        w,
-    )];
-    watches_lines(l, p, w, &mut out);
-    out.push(Line::raw(""));
-    out.extend(hint(
-        "Change these in agent-web's Settings, or with watch-companion-loop pause and quarantine.",
-        p,
-        w,
-    ));
     out
 }
 
@@ -803,7 +732,7 @@ mod tests {
         );
     }
     fn live() -> Live {
-        use hub_core::settings_live::{HoldRow, Holds, Mode, Quarantine, WatchRow, Watches};
+        use hub_core::settings_live::{HoldRow, Holds, Mode};
         let holds = Holds {
             rows: vec![HoldRow {
                 resource: "dispatch".into(),
@@ -831,29 +760,11 @@ mod tests {
                 off_clock: true,
                 ..Mode::default()
             },
-            watches: Watches {
-                rows: vec![WatchRow {
-                    watch: "disk-full".into(),
-                    state: "TRIP".into(),
-                    severity: "high".into(),
-                    paused: true,
-                    quarantine: Some(Quarantine {
-                        until: "Tue 1 Dec 14:30".into(),
-                        owner: "human".into(),
-                        why: Shown::note("waits on the vendor"),
-                    }),
-                    ..WatchRow::default()
-                }],
-                tripped: 1,
-                paused: 1,
-                quarantined: 1,
-                ..Watches::default()
-            },
         }
     }
 
     #[test]
-    fn switches_show_the_mode_and_the_holds_and_watches_the_watches() {
+    fn switches_show_the_mode_and_the_holds() {
         let r = Read::of(page(), live());
         let s = text(&lines(
             Some(&r),
@@ -870,20 +781,7 @@ mod tests {
             s.contains("on the Flow tab (held now: promote)") && !s.contains("STAGES"),
             "{s}"
         );
-        assert!(!s.contains("disk-full") && !s.contains("PACE"), "{s}");
-        let s = text(&lines(
-            Some(&r),
-            "watches",
-            &Tables::default(),
-            Palette::default(),
-            120,
-        ));
-        assert!(
-            s.contains("WATCHES  1 tripped, 1 paused, 1 quarantined") && s.contains("disk-full"),
-            "{s}"
-        );
-        assert!(s.contains("waits on the vendor"), "{s}");
-        assert!(!s.contains("MACHINE MODE"), "{s}");
+        assert!(!s.contains("PACE"), "{s}");
         // Negative control: a fleet with nothing held says so.
         let r = Read::of(page(), Live::default());
         let s = text(&lines(
@@ -950,7 +848,7 @@ mod tests {
 
     #[test]
     fn a_word_names_its_inner_tab_and_anything_else_is_fleet() {
-        assert_eq!(shown("watches"), "watches");
+        assert_eq!(shown("watches"), "fleet", "Watches is Alerts' now");
         assert_eq!(shown("bars"), "bars");
         assert_eq!(shown("set-apps"), "fleet", "Apps is Releases' Flags now");
         assert_eq!(shown("apps"), "fleet");

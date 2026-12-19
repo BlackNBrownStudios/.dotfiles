@@ -858,7 +858,7 @@ mod trader;
 pub struct InnerOn {
     /// Reports: Today or Archive.
     pub reports: &'static str,
-    /// Settings: Fleet, Bars, Switches or Watches.
+    /// Settings: Fleet, Bars or Switches.
     pub settings: &'static str,
     /// Settings' Fleet and Bars table views (`settingstab::Tables`).
     pub tables: crate::settingstab::Tables,

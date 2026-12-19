@@ -1,0 +1,22 @@
+# What tests/lint-dead-code.py (tests/lint.sh rule 15) finds that stays, one '<kind> <name>  # why' a line. It only
+# shrinks: an item that loses its last caller is deleted, never added here, unless its caller lives where this lint
+# cannot read (the private repo, a dynamic name) or it is a tool someone runs by hand.
+sh-fn caller_pull  # ar-8003: the admission parity gate (agent_queue_admission.bats) compares it with the Rust port
+sh-fn plan_open_loose_rows  # ar-8003 P30: fleet_dispatch_reap.bats probes the reconcile with it
+sh-fn plan_row_task  # a bats fixture helper the plan-phases tests build rows with
+sh-fn settings_covers  # the settings coverage gates (settings_registry.bats, settings_coverage.bats) read it
+sh-fn dispatch_rewake  # private: .config/systemd/user/agentctl@fleet-dispatch-kick.service.d/rewake.conf
+sh-fn git_shipping_next  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh
+sh-fn git_tag_date  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh
+sh-fn git_version_max  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh and regen-project-index.sh
+sh-fn lab_feed_fields  # private: .claude/skills/memory/lab-status/regen-project-index.sh
+sh-fn watch_uncovered  # private: .local/src/watch-companion-loop/quarantine.sh
+sh-fn proof_changed  # private: .local/bin/agentctl-project-index and agentctl-lab-sync
+sh-fn proof_watch  # private: .local/bin/agentctl-nightly-sync, agentctl-project-index and agentctl-lab-sync
+bin agentctl-deploy-step  # dynamic: agentctl runs agentctl-<name> for the `--run "deploy-step <slug>"` job agent-land files
+bin rbw-put  # private: the vendor-accounts and store-console skills
+bin tailnet-key-expiry  # private: .config/agentctl/triage-routes
+bin gh-run-chain  # run by hand: N green runs of one workflow in a row
+bin mercury-auth-probe  # run by hand: why an app's api pod cannot authenticate to Mercury
+bin path-trace  # run by hand: time every command another command spawns through PATH
+bin proc-callers  # run by hand: sample /proc and list each run of a command with its callers

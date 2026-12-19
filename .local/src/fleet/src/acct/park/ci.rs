@@ -61,7 +61,7 @@ impl Sh for Real<'_> {
         }
     }
     fn audit(&self, key: &str, msg: &str) {
-        sys::audit_append(self.0, &sys::pwd_base(), "park.ci_cancelled", key, msg);
+        sys::audit_append(&sys::pwd_base(), "park.ci_cancelled", key, msg);
     }
 }
 

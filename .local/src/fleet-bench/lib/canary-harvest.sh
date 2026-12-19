@@ -147,7 +147,5 @@ harvest_keep() {
 # harvest_log <id> <project> <pr> <kept> <why> <week> [retry] -> one decision row in HARVEST_LOG; retry true: harvest_seen tries it again
 harvest_log() {
   mkdir -p "$DIR"
-  # bounded: a number, flag or timestamp; a number or flag with a null or zero default
-  jq -nc --argjson e "$(now)" --arg w "$6" --arg i "$1" --arg p "$2" --arg pr "$3" --argjson k "$4" --arg y "$5" --argjson r "${7:-false}" \
-    '{epoch: $e, week: $w, id: $i, project: $p, pr: $pr, kept: $k, why: $y} + if $r then {retry: true} else {} end' >> "$HARVEST_LOG"
+  bench_store harvest-log --file "$HARVEST_LOG" --now "$(now)" --week "$6" --id "$1" --project "$2" --pr "$3" --kept "$4" --why "$5" --retry "${7:-false}"
 }

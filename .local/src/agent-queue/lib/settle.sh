@@ -209,17 +209,17 @@ chain_of() { aq_store chain-of --slug "$1" --file "$2"; }
 # 2026-11-25; about 30 rows were un-started at 72h, started by the fill, refused as finished, and orphaned again).
 # A plan row, which no item's row: names, goes by the newest done item on its plan (plan_row_last_done): its close.
 cmd_reclose() {
-  local row="${1:?usage: agent-queue reclose <board>:<key>}" f rc=0 out close=close_row_on_item
+  local row="${1:?usage: agent-queue reclose <board>:<key>}" f rc=0 out close=close-row
   [ "${row#*:}" != "$row" ] || die "reclose: $row is not <board>:<key>"
   f="$(row_last_done "$row")"
   if [ -z "$f" ] || [ "$(fm_get "$f" status)" != ok ] || [ -n "$(fm_get "$f" pr)" ]; then
-    f="$(plan_row_last_done "${row#*:}")" close=close_plan_rows_on_item
+    f="$(plan_row_last_done "${row#*:}")" close=close-plan-rows
     [ -n "$f" ] && [ "$(fm_get "$f" status)" = ok ] || return 1
   fi
   row_reopened "$row" "$(fm_get "$f" finished)" "$(fm_get "$f" profile)" || rc=$?
   [ "$rc" != 0 ] || return 1
   [ "$rc" = 1 ] || return 2
-  out="$("$close" "$(fm_get "$f" slug)" "$f")"
+  out="$(aq_story "$close" --slug "$(fm_get "$f" slug)" --file "$f" ${AQ_HELD:+--held})" || store_rc $?
   [ -z "$out" ] || printf '%s\n' "$out"
   grep -qE -- ": board row ${row#*:} (closed\$|un-started, )" <<<"$out"
 }
@@ -393,7 +393,7 @@ return_row_back() {
   # Un-started (dropped with --drop) through notes; the row a shaped-in-place return hands back (AQ_SHAPED_ROW) is cleaned
   # of its shaping first, and one that cannot be stays started (setrows.rs unstart_row, ar-8899). rc 1 prints the command by hand.
   local hint rc=0
-  hint="$(aq_story unstart-row --row "${rows[i]}" --profile "${profs[i]}" --owner "${lanes[i]}" ${drop:+--why "$why"} --shaped "${AQ_SHAPED_ROW:-}")" || rc=$?
+  hint="$(aq_story unstart-row --row "${rows[i]}" --profile "${profs[i]}" --owner "${lanes[i]}" ${drop:+--why "$why"} --shaped "${AQ_SHAPED_ROW:-}" --gates "${gates[i]}")" || rc=$?
   [ "$rc" -le 1 ] || store_rc "$rc"
   [ "$rc" -eq 0 ] || { echo "agent-queue: ${chain[i]} is returned, but its board row ${rows[i]#*:} on ${rows[i]%%:*} was not $did: $hint" >&2; return 1; }
 }

@@ -2,12 +2,12 @@
 # Sourced, never executed (SC2148).
 #
 # audit.sh - one line on the operator audit log for a change a shell tool makes (agent-hold's
-# holds, claude-acct's parks), in the shape hub_core::audit writes and Log > Actions reads:
+# holds, settings' writes), in the shape agent_core::audit writes and Log > Actions reads:
 #
 #   audit_append <actor> <noun.verb> <target> <outcome> [to]
 #
 # outcome is "ok" or "failed: <why>"; to, when given, is what was asked, as plain text. target and
-# to are cut at 200 characters (hub_core::audit::TEXT_MAX), and the log is created readable only by you. A tool run
+# to are cut at 200 characters (agent_core::audit::TEXT_MAX), and the log is created readable only by you. A tool run
 # by agent-web or the hub TUI (hub_core's System runner sets AGENT_AUDITED to its own pid, which
 # is this tool's $PPID) writes nothing: its caller records the change under the person who asked.
 # Best effort: a change never fails because its line did not land, but a lost line says so.
