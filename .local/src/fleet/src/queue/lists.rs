@@ -22,8 +22,10 @@ use crate::call::Call;
 use crate::json::{self, Value};
 use crate::{clock, output, status};
 use std::collections::HashMap;
-use std::io::Write;
-use std::path::Path;
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, Write};
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// What `show --sid` exits with when no copy names the session the dispatcher started for the item.
@@ -250,7 +252,7 @@ fn sizes(feed: &str) -> HashMap<String, (Value, Value)> {
 /// `items` with each one's `size` and `points` read from the board row it works: the one size store. An
 /// item with no row, or whose row is gone, keeps the size it was started with and has no points. A board
 /// that cannot be read joins nothing: the list is still the queue.
-fn sizing_join(items: Vec<Value>, feed: Option<&Path>) -> Vec<Value> {
+fn sizing_join(items: Vec<Value>, feed: Option<String>) -> Vec<Value> {
     let keys: Vec<String> = items
         .iter()
         .filter_map(|i| i.at("row").as_str().map(String::from))
@@ -258,9 +260,7 @@ fn sizing_join(items: Vec<Value>, feed: Option<&Path>) -> Vec<Value> {
     if keys.is_empty() || !super::writers::on_path("notes") {
         return items;
     }
-    let from_feed = feed
-        .and_then(|f| std::fs::read_to_string(f).ok())
-        .filter(|t| !t.is_empty());
+    let from_feed = feed.filter(|t| !t.is_empty());
     let Some(feed) = from_feed.or_else(|| board_ids(&keys)) else {
         return items;
     };
@@ -404,20 +404,41 @@ fn list_args(args: &[String]) -> Result<ListArgs, i32> {
 /// board read covers every row a live item works, so with no done item listed the sizes join from that
 /// read instead of a second one (ar-9524).
 fn read_sized(s: &Setting, env: &Env, sel: &Sel) -> Result<Vec<Value>, i32> {
-    let feed = (!sel.has("done"))
-        .then(|| std::env::temp_dir().join(format!("agent-queue-feed-{}", std::process::id())));
-    if let Some(f) = &feed {
-        let _ = std::fs::remove_file(f);
-    }
+    let feed = (!sel.has("done")).then(feed_open).flatten();
+    let path = feed.as_ref().map(feed_path);
     let how = How::Order {
         brief: false,
-        feed: feed.as_deref(),
+        feed: path.as_deref(),
     };
-    let read = snap(s, env, sel, &how).map(|items| sizing_join(items, feed.as_deref()));
-    if let Some(f) = &feed {
-        let _ = std::fs::remove_file(f);
+    snap(s, env, sel, &how).map(|items| sizing_join(items, feed.map(feed_text)))
+}
+
+/// The file the order's board read goes to, unlinked as it is made: a listing a timeout or a TERM stops leaves
+/// nothing in the temp dir (ar-10121), and the order writes it by its /dev/fd path.
+fn feed_open() -> Option<File> {
+    let at = std::env::temp_dir().join(format!("agent-queue-feed-{}", std::process::id()));
+    let _ = std::fs::remove_file(&at);
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&at)
+        .ok();
+    let _ = std::fs::remove_file(&at);
+    file
+}
+
+fn feed_path(f: &File) -> PathBuf {
+    PathBuf::from(format!("/dev/fd/{}", f.as_raw_fd()))
+}
+
+/// What the order wrote to the feed; empty when it wrote nothing.
+fn feed_text(mut f: File) -> String {
+    let mut text = String::new();
+    if f.rewind().is_ok() {
+        let _ = f.read_to_string(&mut text);
     }
-    read
+    text
 }
 
 /// `agent-queue list [--json] [--points] [--cached] [--brief] [--keys K,K] [--state S] [--date D] [--since V]`.
