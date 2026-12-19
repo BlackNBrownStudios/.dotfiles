@@ -115,7 +115,8 @@ cmd_review() {
   esac
   mkdir -p "$DIR"
   t=$(now)
-  start=$(bench_store review-start --now "$t" --win "$BENCH_WINDOW_H" --max-days "$BENCH_REVIEW_MAX_DAYS" --pass "$REVIEW_PASS"); since=$start hold=$t
+  start=$(bench_store review-start --now "$t" --win "$BENCH_WINDOW_H" --max-days "$BENCH_REVIEW_MAX_DAYS" --pass "$REVIEW_PASS") || { report_outcome FAILED "review window unreadable"; return 1; }
+  since=$start hold=$t
   [ -z "$days" ] || since=$(( t - days * 86400 ))
   cfg=$(bench_store section-cfg --map "$BENCH_PROJECT_MAP") || { report_outcome FAILED "project map unreadable"; return 1; }
   moved=$(ci_moved) || moved='{}'
