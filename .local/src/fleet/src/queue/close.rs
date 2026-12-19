@@ -206,8 +206,19 @@ fn split_ids(parent: &board::Board) -> Vec<String> {
         .iter()
         .filter_map(|r| r.marker.split_once("dropped: split -> "))
         .flat_map(|(_, t)| {
-            let t = t.split('<').next().unwrap_or("").trim_end();
-            t.split(", ").filter(|i| !i.is_empty()).map(String::from)
+            // the ids are the leading comma-separated tokens; the first word that is no id ends them
+            let mut ids = Vec::new();
+            for w in t.split_whitespace() {
+                let id = w.trim_end_matches(',');
+                if id.is_empty() || id.starts_with('<') || id.contains(':') {
+                    break;
+                }
+                ids.push(id.to_string());
+                if !w.ends_with(',') {
+                    break;
+                }
+            }
+            ids
         })
         .collect()
 }
@@ -226,12 +237,19 @@ fn kid_open(kids: &board::Board, slug: &str) -> bool {
 /// as a duplicate, which reads as dropped work). The stamp is what tells a split from an outbox follow-up,
 /// which carries `#from/<slug>` too and must not excuse an open phase. An unreadable board is no
 /// children: the refusal stands.
-fn split_children_open(slug: &str) -> bool {
-    let Some(parent) = board::read(board::NOTES, "", &[slug.to_string()]) else {
+fn split_children_open(f: &Path, slug: &str) -> bool {
+    // `notes ptask split` stamps and tags by the row's id, which the item's slug need not be.
+    let row = hold::item_row(&f.to_string_lossy());
+    let id = row
+        .rsplit(':')
+        .next()
+        .filter(|k| !k.is_empty())
+        .unwrap_or(slug);
+    let Some(parent) = board::read(board::NOTES, "", &[id.to_string()]) else {
         return false;
     };
     let ids = split_ids(&parent);
-    !ids.is_empty() && board::read(board::NOTES, "", &ids).is_some_and(|kids| kid_open(&kids, slug))
+    !ids.is_empty() && board::read(board::NOTES, "", &ids).is_some_and(|kids| kid_open(&kids, id))
 }
 
 fn close_check(c: &Call, who: &str) -> Result<i32, String> {
@@ -250,7 +268,7 @@ fn close_check(c: &Call, who: &str) -> Result<i32, String> {
     if let Some(m) = validate_open(dir, f, &slug) {
         return Ok(refuse(&m, EX_VALIDATE_OPEN));
     }
-    if let Some((open, plan)) = open_phase(f, glue).filter(|_| !split_children_open(&slug)) {
+    if let Some((open, plan)) = open_phase(f, glue).filter(|_| !split_children_open(f, &slug)) {
         return Ok(refuse(&format!(
             "{slug} is phase {open} of {plan}, still \"- [ ]\" there, and has no pr:, so done ok would close it with nothing left to run that phase. A phase split into rows (notes ptask split <its row>) closes ok while one of them is open. A stopped phase is held: agent-ask post --task {slug}, which reap holds the item on once its session is gone, or an after: hold on the item that unblocks it (one-shot references/landing.md \"Blocked on another queue item\"). A phase that needed no change ticks its box \"(no PR: <why>)\" first; work no longer wanted closes done --status cancelled --why \"<why>\""
         ), EX_PHASE_OPEN));
@@ -627,6 +645,12 @@ mod tests {
         };
         assert_eq!(
             split_ids(&parent("id:p5 dropped: split -> ar-1, ar-2 <!-- x -->")),
+            ["ar-1", "ar-2"]
+        );
+        assert_eq!(
+            split_ids(&parent(
+                "id:p5 dropped: split -> ar-1, ar-2 closed:2026-12-18"
+            )),
             ["ar-1", "ar-2"]
         );
         assert!(split_ids(&parent("id:p5 filed:2026-12-17")).is_empty());
