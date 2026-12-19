@@ -37,9 +37,9 @@ use crate::tasks::SNAPSHOT_COUNTED;
 use crate::vocab::Level;
 use agent_core::stages::{MoveDef, StateDef};
 
-/// The tab a click opens, as a tab or `tab/inner` (`projects/all`, the agent backlog's Board),
-/// and the state chip it filters to (`""` for none: the Queue's on the hub TUI, Board's `agents`
-/// on agent-web) and the section agent-web opens it at (`state`, the Flow tab's one table under
+/// The tab a click opens, as a tab or `tab/inner` (`tasks`, the agent backlog on Tasks),
+/// and the state chip it filters to (`""` for none: the Queue's on the hub TUI, Tasks' `agents`
+/// on both) and the section agent-web opens it at (`state`, the Flow tab's one table under
 /// that chip; `candidates`; `""` for none).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Target {
@@ -633,10 +633,10 @@ fn sourced(
             target(QUEUE, "", INBOX_TABLE),
         ),
         // Agent rows no item has picked up yet (the board feed's `totals.backlog`, in the
-        // snapshot): a slice of Board on its `agents` chip.
+        // snapshot): the Tasks table on its `agents` chip.
         "backlog" => (
             backlog_count(p).map(|n| n.to_string()),
-            target("projects/all", "agents", ""),
+            target("tasks", "agents", ""),
             target(QUEUE, "", "candidates"),
         ),
         "queued" => (n(State::Queued), queue_to("ready"), queue_to("ready")),

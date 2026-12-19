@@ -260,11 +260,11 @@ function needActClick(box, t) {
 // A sheet row closes on its card as on the Board form (CLOSE_HOW), through the board's write. Its
 // choice, text and error live in hst.close by row id, so a refresh redraws them (keepTyping keeps
 // the focus); its write, the row's read included, is mutate's pending `close:<id>`. A row with no id (hub_core::home sends its text) is opened on the
-// Projects' Board instead, since only an id finds it there again.
+// Tasks table instead, since only an id finds it there again.
 const ROW_ID = /^[a-z][a-z0-9]*-[0-9]+$/;
 const SHEET_CLOSE = ["drop", "done"].flatMap((verb) => CLOSE_HOW[verb].map(([how, l]) => [`${verb}:${how}`, `${verb}, ${l}`]));
 function sheetClose(n) {
-  if (!ROW_ID.test(n.id)) return `<div class="opts"><a class="btn sm" href="${hrefTo("section", "projects/all")}">Open the board</a></div>`;
+  if (!ROW_ID.test(n.id)) return `<div class="opts"><a class="btn sm" href="${hrefTo("tab", "tasks")}">Open Tasks</a></div>`;
   const c = hst.close[n.id] || {};
   const how = c.how || SHEET_CLOSE[0][0];
   return `<div class="opts"><select data-closehow>${SHEET_CLOSE.map(([v, l]) => `<option value="${v}"${v === how ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>` +

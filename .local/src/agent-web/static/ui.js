@@ -17,7 +17,7 @@ const shownFull = (x) => (x ? x.full || x.text : "");
 // hub_core::links::WEB_KINDS: the address of each kind a page links to without a server round trip,
 // `{}` where its id goes and `{/}` where a slash in it stays one. Written by agent-web's
 // `the_mirrored_declarations_are_what_hub_core_writes` (AGENT_WEB_REGEN=1 rewrites it).
-const LINK_KINDS = { "tab": "#{}", "section": "#{/}", "project": "#projects/{}", "queue": "#flow/{}", "session": "#sessions/sessions/{}", "runner": "#sessions/runners/{}", "pool": "#infra/pools/{}", "app": "#releases/apps/{}", "note": "#daily/{/}", "cost_by": "#costs?by={}", "skill_cost": "#costs?by=skill&q={}", "source_rules": "#stack/rules?rs=mechanisms&rq=source%3A%3D{}", "project_releases": "#releases?q=project:{}", "project_alerts": "#alerts?q=project:{}" };
+const LINK_KINDS = { "tab": "#{}", "section": "#{/}", "project": "#projects/{}", "queue": "#flow/{}", "session": "#sessions/sessions/{}", "runner": "#sessions/runners/{}", "pool": "#infra/pools/{}", "app": "#releases/apps/{}", "note": "#daily/{/}", "cost_by": "#costs?by={}", "skill_cost": "#costs?by=skill&q={}", "project_releases": "#releases?q=project:{}", "project_alerts": "#alerts?q=project:{}" };
 // hub_core::home::Level::word by tone, in lower case: the word a health pill or chip says (Infra's overall pill,
 // its red CI chip, Alerts' health chips). Written by the same test as LINK_KINDS.
 const TONE_WORD = { "ok": "ok", "warn": "warn", "bad": "red", "neutral": NO_DATA };

@@ -539,22 +539,17 @@ span.warn { color: var(--b-stalled); }
 /* An expanded table row: Schedules and Proposals. */
 .tbl tr.wdet > td { white-space: normal; padding: var(--sp-2) var(--sp-3) var(--sp-3); }
 .tbl tr.wdet .tbl { margin-top: var(--sp-2); }
-/* Schedules and Stack (a table given the class by tblPanel): an open row reads at the box's width, however far the table is scrolled. */
+/* Schedules (a table given the class by tblPanel): an open row reads at the box's width, however far the table is scrolled. */
 .sched { container-type: inline-size; }
 .sdet { position: sticky; left: 10px; max-width: calc(100cqw - 20px); overflow-wrap: anywhere; }
 .sdet .why { white-space: pre-line; }
-/* An opened Stack flow (stack.js flowHead): its identity and facts as a head, the doc under it at a reading width. */
+/* An opened row's head (flow.js, queue.js): its identity and facts. */
 .fhead { margin: var(--sp-half) 0 var(--sp-3); }
 .ftitle { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); }
 .ftitle h3.sec { margin: 0; }
 .fhead .fq { margin: var(--sp-half) 0 var(--sp-2); }
 .fhead dl, .rfacts dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-half) var(--sp-3); margin: 0; font-size: var(--fs-xs); font-family: var(--mono); }
 .fhead dt, .rfacts dt { color: var(--muted); } .fhead dd, .rfacts dd { margin: 0; overflow-wrap: anywhere; }
-.flowdoc > .err { margin: 0 0 var(--sp-2); }
-.flowdoc .md { max-width: 80ch; }
-.flowdoc .md p, .flowdoc .md ul, .flowdoc .md ol { margin-bottom: var(--sp-3); }
-.flowdoc .md h3 { font-size: var(--fs-md); font-weight: 600; margin: var(--sp-4) 0 var(--sp-2); color: var(--ink); }
-.flowpic { display: block; max-width: 100%; height: auto; margin-top: var(--sp-2); border-radius: var(--radius); }
 /* Reports (reports.js), on the open-in-place rows above: the title cell takes what the other three
    leave, so a long title cuts instead of widening the page; an unread title is bold, and a phone
    drops the From column. */

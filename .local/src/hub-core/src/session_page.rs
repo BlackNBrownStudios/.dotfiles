@@ -523,13 +523,13 @@ fn lane_part(r: &SessionRow) -> Part {
     Part::new("Lane", if r.by.is_empty() { "-" } else { &r.by })
 }
 
-/// The skills it called, each linking to the skill's page when there is exactly one.
+/// The skills it called, linking to that skill's spend on Costs when there is exactly one.
 fn skills_part(uses: &Result<Option<Uses>, String>) -> Part {
     let part = uses_part("Skills", uses, |u| &u.skills, "none called");
     match uses {
         Ok(Some(u)) if u.skills.len() == 1 => {
             let only = u.skills.keys().next().map_or("", String::as_str);
-            part.link(Link::to(Kind::Skill, only))
+            part.link(Link::to(Kind::SkillCost, only))
         }
         _ => part,
     }
@@ -811,7 +811,7 @@ mod tests {
         assert_eq!(text(&p, "Lane"), "dispatch");
         assert_eq!(text(&p, "Skills"), "shepherd x2");
         let skills = p.parts.iter().find(|x| x.label == "Skills").unwrap();
-        assert_eq!(skills.link, Some(Link::to(Kind::Skill, "shepherd")));
+        assert_eq!(skills.link, Some(Link::to(Kind::SkillCost, "shepherd")));
         assert!(p.errors.is_empty(), "{:?}", p.errors);
 
         // No transcript named: the parts say so, and it is not an error.
@@ -933,8 +933,8 @@ mod tests {
         let some = |s: &str| Some(s.to_string());
         assert_eq!(link("Queue item"), some("#flow/the-item"));
         assert_eq!(link("Project"), some("#projects/agent-runtime"));
-        assert_eq!(link("Board row"), some("#projects/all?q=id:=ar-455"));
-        assert_eq!(link("Epic"), some("#projects/all?q=id:=ar-400"));
+        assert_eq!(link("Board row"), some("#tasks?q=id:=ar-455"));
+        assert_eq!(link("Epic"), some("#tasks?q=id:=ar-400"));
         assert_eq!(link("PR"), some("https://github.com/o/r/pull/12"));
         assert_eq!(
             (text(&p, "CI"), link("CI")),

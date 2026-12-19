@@ -108,11 +108,13 @@ async function drawn(data, open) {
   await settle(); await settle();
   return read();
 }
-// Projects' Board inner tab (a sidebar tab until 2026-11-12, All rows until 2026-11-18) under this view, once its rows have come back.
+// The opened project's Rows (bnb/demo) under this view, once its rows have come back. Every
+// project's rows are the Tasks tab (tasks.test.mjs).
 async function onBoard(view = "") {
   ctx.view = view;
-  ctx.answers = { "/api/projects": list() };
-  vm.runInContext(`st.tab = "projects"; st.arg = "all"; st.views.projects = view; pst.open = null; TABS.projects.show();`, ctx);
+  ctx.answers = { "/api/projects": list(), "/api/projects/demo/page": page };
+  ctx.input = { data: list() };
+  vm.runInContext(`st.tab = "projects"; st.arg = "bnb/demo"; st.views.projects = view; pst.open = null; pst.data = input.data; pOpen("bnb/demo");`, ctx);
   await settle(); await settle();
   return read();
 }
@@ -462,16 +464,16 @@ test("an edit sends new text or words to add, and a detail line alone when the t
 });
 
 test("a row action after the server filtered names the row on screen, not its place in the sheet", async () => {
-  await onBoard("q=water");
-  assert.match(read().rows, /1 row on mine \| Sprint 2\/5 \| Today 3 \| Release epics 2 \| Epic backlog 5/);
+  await onBoard("q=menu");
+  assert.match(read().rows, /1 row on mine \| Today 1 \| Release epics 1 \| Epic backlog 0/);
   vm.runInContext(`bst.feed = { ...bst.feed, tiers: null }; bst.render();`, ctx);
   assert.doesNotMatch(read().rows, /\| (Sprint|Today)/, "an older notes sends no tiers: no line, never a 0");
   vm.runInContext(`bst.feed = { ...bst.feed, tiers: "Today 3 | Release epics 2" }; bst.render();`, ctx);
   ctx.sent = [];
   click("b-root", { start: "0" });
   await settle(); await settle();
-  assert.equal(JSON.parse(ctx.sent.find((s) => s.body).body).raw, "- [ ] water the beds");
-  assert.ok(ctx.sent.some((s) => s.u === "/api/board?q=water"), "the re-read keeps the view");
+  assert.equal(JSON.parse(ctx.sent.find((s) => s.body).body).raw, rows[0].raw);
+  assert.ok(ctx.sent.some((s) => s.u === "/api/board?q=menu&scope=bnb%2Fdemo"), "the re-read keeps the view");
 });
 
 // The shared table's summary of `n` rows over `keys` (hub_core::table::Summary), `lead` the phone's lead column.
@@ -507,7 +509,7 @@ test("a failed re-read of the sprints keeps the windows and says above them that
 });
 
 test("Board shows rows only: the windows are the Sprints tab's", async () => {
-  await onBoard("q=water");
+  await onBoard("q=menu");
   vm.runInContext(`bst.feed = { ...bst.feed, sprints: ${JSON.stringify(sprAnswer([sprRow({})]))} }; bst.render();`, ctx);
   assert.doesNotMatch(read().rows, /Sprints|v0\.3\.0|de-1/, "a window is not a row");
 });
@@ -617,26 +619,21 @@ test("a click into a project or Back clears the query; a deep link keeps its own
   assert.equal(vm.runInContext(`st.views.projects`, ctx), "q=menu");
 });
 
-test("Board reads every project's rows under its own view, and leaves them behind", async () => {
+test("an opened project's Rows read under its own view, and Back leaves them behind", async () => {
   ctx.sent = [];
-  assert.match((await onBoard("q=water")).rows, /1 row on mine/);
-  assert.ok(ctx.sent.some((s) => s.u === "/api/board?q=water"), "no scope, the Board's own query");
+  assert.match((await onBoard("q=menu")).rows, /1 row on mine/);
+  assert.ok(ctx.sent.some((s) => s.u === "/api/board?q=menu&scope=bnb%2Fdemo"), "the project's scope and the view's query");
   ctx.sent = [];
-  vm.runInContext(`st.tab = "projects"; st.arg = ""; st.views.projects = ""; TABS.projects.show();`, ctx);
+  vm.runInContext(`pGo(null);`, ctx);
   await settle(); await settle();
   assert.ok(!ctx.sent.some((s) => s.u.startsWith("/api/board")), "the list has no rows to read");
-  assert.equal(vm.runInContext(`bst.feed`, ctx), null, "Board's rows do not follow");
-  ctx.input = { data: list() };
-  ctx.answers = { "/api/projects/demo/page": page };
-  vm.runInContext(`pst.data = input.data; pOpen("bnb/demo");`, ctx);
-  await settle(); await settle();
-  assert.ok(ctx.sent.some((s) => s.u === "/api/board?scope=bnb%2Fdemo"));
+  assert.equal(vm.runInContext(`bst.feed`, ctx), null, "the project's rows do not follow");
 });
 
 test("Board's head is its title and New row, and no add form is drawn above the tiles (ui.md rule 7)", async () => {
   box("b-new").open = false; // the stub's dialog is shut, so its fields are drawn
   const all = await onBoard();
-  assert.match(all.rows, /^<div id="board-head"><div class="kb-phead"><h2 class="sec" id="sec-board">Board<\/h2><div class="kb-pact"><button type="button" class="btn" id="b-refresh">Refresh<\/button><button type="button" class="btn primary" data-dlgopen="b-new">New row<\/button>/,
+  assert.match(all.rows, /^<div id="board-head"><div class="kb-phead"><h2 class="sec" id="sec-p-rows">Board<\/h2><div class="kb-pact"><button type="button" class="btn" id="b-refresh">Refresh<\/button><button type="button" class="btn primary" data-dlgopen="b-new">New row<\/button>/,
     "the head comes first, Refresh and its one primary action on it");
   assert.ok(all.rows.indexOf('id="board-head"') < all.rows.indexOf('id="board-tiles"'), "then the tiles (ui.md rule 8)");
   assert.doesNotMatch(all.rows, /id="b-text"|qadd/, "the add form is the dialog's, not the page's");
@@ -652,17 +649,18 @@ test("New row opens before the board is read, or when the read fails: its fields
     "a head button with no dialog behind it does nothing when clicked");
 });
 
-test("a Board answer that lands after the inner tab changed is dropped", async () => {
+test("a Rows answer that lands after the project closed is dropped", async () => {
   await onBoard();
-  vm.runInContext(`bst.feed = null; refreshBoard(); st.arg = "";`, ctx);
+  vm.runInContext(`refreshBoard(); pGo(null);`, ctx);
   await settle(); await settle();
   assert.equal(vm.runInContext(`bst.feed`, ctx), null);
 });
 
-test("Board opens every project's rows, and a stats error is shown, not hidden", async () => {
-  const all = await onBoard();
-  assert.match(all.rows, /fix the menu.*water the beds/s);
-  assert.match(all.rows, / \| <a class="tl" href="#daily">Daily personal 3, bnb 1<\/a><\/div>/, "the daily notes' Focus is a count linking to Daily");
+test("an opened project's Rows hold its rows only, and a stats error is shown, not hidden", async () => {
+  const one = await onBoard();
+  assert.match(one.rows, /fix the menu/);
+  // NEGATIVE CONTROL: another project's row and the Focus count are the Tasks tab's.
+  assert.doesNotMatch(one.rows, /water the beds|href="#daily"/);
   assert.match(draw(list([], { errors: ["notes projects failed"] })).cards, /kb-card err">notes projects failed/);
 });
 
@@ -685,18 +683,18 @@ test("the epics chip lists epics with their open and done rows as a link to thos
   await onBoard("s=epics");
   const epic = { ...rows[0], owner: "human", priority: "high", section: "epics", label: "EPICS (1)", type: "epic", area: "menu", id: "demo-1", raw: "- [ ] epic(menu): the menu", text: "epic(menu): the menu", title: { role: "title", text: "the menu" }, summary: { role: "sub", text: "" }, children: { open: 12, done: 4 } };
   const cols = ["section", "type", "area", "title", "epic", "priority", "state", "when", "project", "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows"];
-  ctx.input = { rows: [epic], table: { ...tableOf("", 1, [epic]), state: "epics", columns: cols.map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc" })), links: [{ rows: "#projects/all?q=tag:=of/demo-1" }] } };
+  ctx.input = { rows: [epic], table: { ...tableOf("", 1, [epic]), state: "epics", columns: cols.map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc" })), links: [{ rows: "#tasks?q=tag:=of/demo-1" }] } };
   vm.runInContext(`bst.feed = { ...bst.feed, rows: input.rows, table: input.table }; bst.render();`, ctx);
   const html = read().rows;
-  assert.match(html, /<a class="tl" href="#projects\/all\?q=tag:=of\/demo-1">12 open \/ 4 done<\/a>/, "the count opens the epic's rows");
+  assert.match(html, /<a class="tl" href="#tasks\?q=tag:=of\/demo-1">12 open \/ 4 done<\/a>/, "the count opens the epic's rows");
   assert.match(html, /<th[^>]*data-label="epic".*<th[^>]*data-label="rows".*<th[^>]*data-label="priority".*<th[^>]*data-label="project".*<th[^>]*data-label="id"/s, "the head runs epic, rows, priority, project, id");
   assert.doesNotMatch(html, /data-label="(section|owner|when)"|no epic/, "an epic has no section, and is under none");
   // The default chip draws tasks: a task under an epic links up to it, one under none says so.
   const task = { ...rows[0], parent: "demo-1", epic: "the menu" };
-  ctx.input = { rows: [task, rows[1]], table: { ...tableOf("", 2, [task, rows[1]]), links: [{ epic: "#projects/all?q=id:=demo-1" }, {}] } };
+  ctx.input = { rows: [task, rows[1]], table: { ...tableOf("", 2, [task, rows[1]]), links: [{ epic: "#tasks?q=id:=demo-1" }, {}] } };
   vm.runInContext(`bst.feed = { ...bst.feed, rows: input.rows, table: input.table }; bst.render();`, ctx);
   const tasks = read().rows;
-  assert.match(tasks, /<a class="tl" href="#projects\/all\?q=id:=demo-1">the menu<\/a>/);
+  assert.match(tasks, /<a class="tl" href="#tasks\?q=id:=demo-1">the menu<\/a>/);
   assert.match(tasks, /<span class="muted">no epic<\/span>/);
   assert.doesNotMatch(tasks, /data-label="rows"/);
 });
@@ -718,21 +716,13 @@ test("the tree chip steps each title in by its depth, and the owner cell says wh
   assert.match(sub_line, /<td>demo<\/td><td>human<\/td>/, "the owner, not the agent sheet the row sits on");
 });
 
-test("the strip is the list, Board and Deliverables; a count is a total once read, never amber", async () => {
-  vm.runInContext(`QUERY.delete("/api/projects"); pCount.all = null; pCount.sprints = null; pCount.deliverables = null;`, ctx);
+test("the strip is the list, Sprints and Deliverables; a count is a total once read, never amber", async () => {
+  vm.runInContext(`QUERY.delete("/api/projects"); pCount.sprints = null; pCount.deliverables = null;`, ctx);
   draw(list());
   const strip = () => box("p-strip").innerHTML;
-  assert.match(strip(), /data-itab="list" class="on"[^>]*>Projects<.*data-itab="all" class=""[^>]*>Board<.*data-itab="deliverables" class=""[^>]*>Deliverables</s);
-  assert.doesNotMatch(strip(), /span/, "nothing read, nothing counted");
-  ctx.answers = { "/api/projects": list([card()], { board_open: 9 }) };
-  ctx.sent = [];
-  vm.runInContext(`st.tab = "projects"; st.arg = ""; st.views.projects = ""; pst.open = null; TABS.projects.show();`, ctx);
-  await settle(); await settle();
-  assert.match(strip(), /data-itab="all" class=""[^>]*>Board <span class="muted">9 agent<\/span>/, "Board's count comes with the list, before its rows are read");
-  assert.ok(!ctx.sent.some((s) => s.u.startsWith("/api/board")));
-  await onBoard();
-  assert.match(strip(), /data-itab="all" class="on"[^>]*>Board <span class="muted">3 agent<\/span>/, "the agent board's totals.agent, not every lane's open 7 nor the rows table's 2");
-  assert.doesNotMatch(strip(), /warn/);
+  assert.match(strip(), /data-itab="list" class="on"[^>]*>Projects<.*data-itab="sprints" class=""[^>]*>Sprints<.*data-itab="deliverables" class=""[^>]*>Deliverables</s);
+  assert.doesNotMatch(strip(), /data-itab="all"|>Board</, "every project's rows are the Tasks tab");
+  assert.doesNotMatch(strip(), /span|warn/, "nothing read, nothing counted");
   ctx.answers = { "/api/projects/demo/page": "not read here" };
   vm.runInContext(`pst.data = ${JSON.stringify(list())}; pOpen("bnb/demo");`, ctx);
   assert.equal(strip(), "", "an opened project has its own strip");
@@ -748,28 +738,11 @@ test("a strip click reads only the inner tab it shows, and leaves the old one's 
   assert.equal(vm.runInContext(`st.arg + "|" + st.views.projects`, ctx), "deliverables|");
   assert.deepEqual(ctx.sent.map((s) => s.u), ["/api/deliverables"]);
   assert.match(box("p-strip").innerHTML, /data-itab="deliverables" class="on"[^>]*>Deliverables <span class="muted">2<\/span>/);
-  ctx.sent = [];
-  vm.runInContext(`innerGo("projects", "all");`, ctx);
-  await settle(); await settle();
-  assert.deepEqual(ctx.sent.map((s) => s.u), ["/api/board"]);
-  assert.match(read().rows, /fix the menu.*water the beds/s);
-});
-
-test("a link to Board (`#board`) leaves an opened project", async () => {
-  ctx.answers = { "/api/projects": list(), "/api/projects/demo/page": "not read here" };
-  vm.runInContext(`st.tab = "projects"; pst.data = ${JSON.stringify(list())}; pGo("bnb/demo");`, ctx);
-  assert.equal(vm.runInContext(`pst.open`, ctx), "bnb/demo");
-  ctx.sent = [];
-  vm.runInContext(`st.arg = "all"; st.views.projects = "q=water"; TABS.projects.show();`, ctx);
-  await settle(); await settle();
-  assert.equal(vm.runInContext(`pst.open`, ctx), null);
-  assert.ok(ctx.sent.some((s) => s.u === "/api/board?q=water"), "the link's search is read, with no scope");
-  assert.match(read().rows, /1 row on mine/);
 });
 
 test("a repaint with the same counts flips the strip's marks in place, so its focus stays", async () => {
   await drawn(list());
-  vm.runInContext(`pCount.all = 2; pCount.deliverables = null; pStripPaint();`, ctx);
+  vm.runInContext(`pCount.deliverables = 2; pCount.sprints = null; pStripPaint();`, ctx);
   const strip = box("p-strip");
   strip.innerHTML = "the strip in use";
   vm.runInContext(`renderProjects()`, ctx);
@@ -777,52 +750,43 @@ test("a repaint with the same counts flips the strip's marks in place, so its fo
   // A count that changes rebuilds it, and the button that had focus gets it back.
   let focused = null;
   strip.querySelector = (sel) => ({ focus() { focused = sel; } });
-  ctx.document.activeElement = { dataset: { itab: "all" } };
+  ctx.document.activeElement = { dataset: { itab: "deliverables" } };
   strip.contains = () => true;
-  vm.runInContext(`pCountSet("all", 7)`, ctx);
+  vm.runInContext(`pCountSet("deliverables", 7)`, ctx);
   ctx.document.activeElement = undefined;
   delete strip.contains; delete strip.querySelector;
-  assert.match(strip.innerHTML, /Board <span class="muted">7 agent<\/span>/);
-  assert.equal(focused, '[data-itab="all"]');
+  assert.match(strip.innerHTML, /Deliverables <span class="muted">7<\/span>/);
+  assert.equal(focused, '[data-itab="deliverables"]');
 });
 
-test("each inner tab keeps its own view: the Board search is back after a look at Deliverables", async () => {
+test("each inner tab keeps its own view: the Sprints search is back after a look at Deliverables", async () => {
   await drawn(list());
-  ctx.answers = { "/api/deliverables": deliv(), "/api/projects": list() };
-  vm.runInContext(`innerGo("projects", "all");`, ctx);
+  ctx.answers = { "/api/deliverables": deliv(), "/api/projects": list(), "/api/sprints": sprAnswer([sprRow({})], sprLastOf([])), "/api/sprints?swq=project%3Alate": sprAnswer([], sprLastOf([])) };
+  vm.runInContext(`innerGo("projects", "sprints");`, ctx);
   await settle(); await settle();
-  vm.runInContext(`setQuery("q=water"); innerGo("projects", "deliverables");`, ctx);
+  vm.runInContext(`setQuery("swq=project:late"); innerGo("projects", "deliverables");`, ctx);
   await settle(); await settle();
   assert.equal(vm.runInContext(`st.views.projects`, ctx), "", "Deliverables has its own view");
   ctx.sent = [];
-  vm.runInContext(`innerGo("projects", "all");`, ctx);
+  vm.runInContext(`innerGo("projects", "sprints");`, ctx);
   await settle(); await settle();
-  assert.equal(vm.runInContext(`st.views.projects`, ctx), "q=water");
-  assert.deepEqual(ctx.sent.map((s) => s.u), ["/api/board?q=water"]);
-  assert.match(read().rows, /1 row on mine/);
+  assert.equal(vm.runInContext(`st.views.projects`, ctx), "swq=project:late");
+  assert.ok(ctx.sent.some((s) => s.u === "/api/sprints?swq=project%3Alate"), JSON.stringify(ctx.sent));
   vm.runInContext(`setQuery(""); innerGo("projects", "list");`, ctx);
   await settle(); await settle();
 });
 
-test("Board reached from an open project with no query of its own leaves the project's search behind", async () => {
-  ctx.answers = { "/api/projects": list(), "/api/projects/demo/page": "not read here" };
+test("an inner tab reached from an open project with no query of its own leaves the project's search behind", async () => {
+  ctx.answers = { "/api/projects": list(), "/api/projects/demo/page": "not read here", "/api/deliverables": deliv() };
   vm.runInContext(`st.tab = "projects"; pst.data = ${JSON.stringify(list())}; pGo("bnb/demo"); setQuery("q=menu"); renderProjects();`, ctx);
   await settle(); await settle();
   ctx.sent = [];
-  vm.runInContext(`setTab("projects", "all");`, ctx);
+  vm.runInContext(`setTab("projects", "deliverables");`, ctx);
   await settle(); await settle();
   assert.equal(vm.runInContext(`(pst.open) + "|" + st.views.projects`, ctx), "null|");
-  assert.deepEqual(ctx.sent.filter((s) => s.u.startsWith("/api/board")).map((s) => s.u), ["/api/board"]);
-});
-
-test("the Board count is written only from a current answer with a number", async () => {
-  await onBoard();
-  assert.equal(vm.runInContext(`pCount.all`, ctx), 3);
-  vm.runInContext(`pCountSet("all", undefined); pCountSet("all", "9");`, ctx);
-  assert.equal(vm.runInContext(`pCount.all`, ctx), 3, "a count that is not a number is not written");
-  vm.runInContext(`pCount.all = 5; refreshBoard(); st.arg = "";`, ctx);
+  assert.ok(!ctx.sent.some((s) => s.u.includes("q=menu")), JSON.stringify(ctx.sent));
+  vm.runInContext(`setTab("projects", "list");`, ctx);
   await settle(); await settle();
-  assert.equal(vm.runInContext(`pCount.all`, ctx), 5, "an answer for an inner tab no longer shown counts nothing");
 });
 
 // The Summary hub_core::table sends beside the Deliverables rows.

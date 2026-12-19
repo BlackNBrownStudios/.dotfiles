@@ -40,7 +40,6 @@ mod releases;
 mod reportstab;
 mod schedules;
 mod settingstab;
-mod stacktab;
 mod tabreq;
 mod tasktab;
 mod tokens;
@@ -855,27 +854,6 @@ fn die(msg: &str) -> ! {
     std::process::exit(2)
 }
 
-/// `--once --tab stack [inner tab or query]`: the strip, then the inner tab the request names;
-/// the exit code is the read's.
-fn print_stack(a: &mut App, section: Option<String>, w: usize, out: &mut impl Write) -> i32 {
-    let s = hub_core::stack::read(
-        &hub_core::stack::Paths::from_env(),
-        &hub_core::session_actions::System,
-        hub_core::jobs::now(),
-    );
-    // `--tab 'stack hooks'` prints that inner tab.
-    a.tab = Tab::Stack;
-    a.open_query(section);
-    let mut lines = vec![a.stv.strip(Some(&s), a.p, w)];
-    let (status, table) = a.stv.page(&s, a.p, w);
-    lines.extend(status);
-    lines.extend(table);
-    for l in &lines {
-        let _ = writeln!(out, "{}", plain(l));
-    }
-    i32::from(!s.errors.is_empty())
-}
-
 /// `--once --tab releases [inner tab or query]`: the strip with its counts, then the inner tab
 /// the request names (Apps by default); the exit code is the shown tab's read.
 fn print_releases(a: &mut App, section: Option<String>, w: usize, out: &mut impl Write) -> i32 {
@@ -932,11 +910,15 @@ fn print_releases(a: &mut App, section: Option<String>, w: usize, out: &mut impl
 /// what Enter shows: the Prefix+p preview. The cards are the stats' rows one for one, so the
 /// card is known before the queue, the feed and the boards are read, and its page (fleet-bench
 /// epics, the longest read) runs beside them; the open itself waits for them (ar-1140).
-fn read_projects_once(a: &mut App, section: Option<String>) {
+/// `--tab 'tasks <word>'` is every project's rows, on that chip or search.
+fn read_projects_once(a: &mut App, tab: Tab, section: Option<String>) {
     let sys = hub_core::session_actions::System;
     a.projects = Some(projtab::load(&sys, &a.files.daylog));
     a.tab = Tab::Projects;
-    let card = section.as_deref().and_then(|q| a.card_for(q));
+    let card = section
+        .as_deref()
+        .filter(|_| tab == Tab::Projects)
+        .and_then(|q| a.card_for(q));
     let files = &a.files;
     let (page, boards, queue, tasks) = std::thread::scope(|s| {
         let page = card.map(|(name, stage)| {
@@ -954,6 +936,12 @@ fn read_projects_once(a: &mut App, section: Option<String>) {
     a.boards = Some(boards);
     a.queue = Some(queue);
     a.tasks = Some(tasks);
+    if tab == Tab::Tasks {
+        a.tab = Tab::Tasks;
+        a.pv.every(&mut a.tv);
+        a.pv.open_rows(&mut a.tv, section.as_deref().unwrap_or(""));
+        return;
+    }
     a.open_project(section);
     a.proj_page = page;
     // `--tab 'projects ladder'` reads the Ladder here, the worker's read inline.

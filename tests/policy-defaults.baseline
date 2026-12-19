@@ -223,7 +223,6 @@
 .local/src/agent-web/src/setup.rs QUIET
 .local/src/agent-web/src/shepherd.rs RUNDOWNS
 .local/src/agent-web/src/shepherd.rs STATS_SECS
-.local/src/agent-web/src/stack.rs CACHE_SECS
 .local/src/agent-web/src/stages.rs CACHE_SECS
 .local/src/agent-web/src/suites.rs CACHE_SECS
 .local/src/agent-web/src/suites.rs LANE_SLOTS
@@ -588,8 +587,6 @@
 .local/src/hub-core/src/spend_history.rs MEDIAN_DAYS
 .local/src/hub-core/src/spend_history.rs SESSION_ROWS
 .local/src/hub-core/src/sprint_page.rs READS_AT_ONCE
-.local/src/hub-core/src/stack.rs RAN_PER_SKILL
-.local/src/hub-core/src/stack.rs USE_DAYS
 .local/src/hub-core/src/text.rs TITLE_MAX
 .local/src/hub-core/src/text.rs TITLE_SLACK
 .local/src/hub-core/src/text.rs TITLE_WORDS
@@ -653,7 +650,6 @@
 .local/src/hub-tui/src/releases.rs STATUS_CAP
 .local/src/hub-tui/src/releases/tests.rs AT
 .local/src/hub-tui/src/schedules.rs LABEL
-.local/src/hub-tui/src/stacktab.rs LABEL
 .local/src/installation_scripts/base_functions.sh HARNESS_NPM_BACKOFF_S
 .local/src/installation_scripts/base_functions.sh HARNESS_NPM_BACKOFF_S
 .local/src/installation_scripts/base_functions.sh HARNESS_NPM_BACKOFF_S

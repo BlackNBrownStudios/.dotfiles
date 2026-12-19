@@ -9,7 +9,7 @@
 // until released, for a stage the human closes until they say so (ar-7723). The hub draws the same
 // builder (`flowline.rs`) and writes no hold.
 
-// A step's view: the Flow tab's one table under its state's chip, or the tab it names on its chip. A tab can carry its section (`projects/all`), so
+// A step's view: the Flow tab's one table under its state's chip, or the tab it names on its chip. A tab can carry its section (`flow/inbox`), so
 // it takes the nested slot, which keeps the slash.
 function flowHref(to) {
   const q = to.state ? `?s=${encodeURIComponent(to.state)}` : "";

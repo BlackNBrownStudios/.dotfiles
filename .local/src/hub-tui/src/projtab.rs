@@ -1,12 +1,13 @@
-//! The Projects tab: its inner tabs (`layout` Projects: the list, Board, Sprints, Deliverables, Coverage,
+//! The Projects tab: its inner tabs (`layout` Projects: the list, Sprints, Deliverables, Coverage,
 //! Ladder; Left/Right switch them, as agent-web's strip), the list one table row per lab project
 //! with its open version's progress, built by `hub_core::projects` (the same rows and words as
 //! agent-web's), in flight first, on the shared `DataTable`. j/k pick a project, Enter opens its
 //! page (`layout::project_page`: its work tabs, then Departments with a chip per department, Rows being tasktab.rs),
-//! `a` opens Board, `d` Deliverables (Coverage and the department tabs are coveragetab.rs,
+//! `d` opens Deliverables (Coverage and the department tabs are coveragetab.rs,
 //! Ladder laddertab.rs); in the rows Esc clears the view first and then comes back here, as
 //! Backspace does at once. `P` toggles the selected project's focus, the sprint switch; app.rs
-//! runs the write. This file reads and writes nothing.
+//! runs the write. Every project's rows (`open` with None) are the Tasks tab's (`open_rows`).
+//! This file reads and writes nothing.
 
 use hub_core::deliverables::{Deliverable, Deliverables};
 use hub_core::departments::{self, Coverage};
@@ -18,7 +19,6 @@ use hub_core::session_actions::Runner;
 use hub_core::sprint_page::{self, SprintRow};
 use hub_core::stages::Ladder;
 use hub_core::tasks::Feed;
-use hub_core::vocab::ALL;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::text::{Line, Span};
 
@@ -99,6 +99,8 @@ pub struct ProjView {
     pub sprint: Option<SprintOpen>,
     /// The opened project's By area across sprints table, read once per opening in a worker.
     pub across: Option<AcrossRead>,
+    /// The project page's rows Tasks left (`every`), for Projects to come back to (`back`).
+    pub left: Option<TaskView>,
 }
 
 /// A project's By area across sprints read (`hub_core::sprint_page::read_across`): asked for
@@ -145,6 +147,7 @@ impl Default for ProjView {
             ssel: 0,
             sprint: None,
             across: None,
+            left: None,
         }
     }
 }
@@ -166,19 +169,17 @@ impl ProjView {
         shown.get(self.at(shown.len())).copied()
     }
 
-    /// Open one project's page on Overview, or with None every project's rows.
-    pub fn open(&mut self, tv: &mut TaskView, c: Option<&Card>) {
-        tv.project = c.map(|c| (c.profile.clone(), c.project.clone()));
+    /// Open one project's page on Overview.
+    pub fn open(&mut self, tv: &mut TaskView, c: &Card) {
+        tv.project = Some((c.profile.clone(), c.project.clone()));
         tv.table.clear();
         tv.said = None;
         self.open = true;
         self.inner = OVERVIEW;
         // The card's tabs as layout's own ids, which the tab bar holds as `&'static str`.
-        self.tabs = c.map_or_else(Vec::new, |c| {
-            layout::dept_tab_ids()
-                .filter(|id| c.dept_tabs.iter().any(|t| t == id))
-                .collect()
-        });
+        self.tabs = layout::dept_tab_ids()
+            .filter(|id| c.dept_tabs.iter().any(|t| t == id))
+            .collect();
         self.dept = self.tabs.first().copied().unwrap_or("");
         self.needs = false;
         self.legacy = false;
@@ -218,6 +219,26 @@ impl ProjView {
         }
     }
 
+    /// Every project's rows (Tasks), from a clean view. A project page open on Projects keeps
+    /// its rows and inner tab for `back`; the list leaves nothing to come back to.
+    pub fn every(&mut self, tv: &mut TaskView) {
+        let mut was = std::mem::take(tv);
+        tv.running = was.running.take();
+        if !(self.open && was.project.is_none()) {
+            self.left = self.open.then_some(was);
+        }
+        self.open = true;
+    }
+
+    /// From every project's rows back to Projects: the page `every` left, else the list.
+    pub fn back(&mut self, tv: &mut TaskView) {
+        let Some(mut page) = self.left.take() else {
+            return self.close(tv);
+        };
+        page.running = tv.running.take();
+        *tv = page;
+    }
+
     /// Back to the list, the selection on the row it was on.
     pub fn close(&mut self, tv: &mut TaskView) {
         self.open = false;
@@ -225,54 +246,75 @@ impl ProjView {
         tv.said = None;
     }
 
-    /// The tab's own inner tab shown, the list's `layout` id; None on an opened project's page.
-    pub fn top(&self, tv: &TaskView) -> Option<&'static str> {
-        match (self.open, tv.project.is_some()) {
-            (true, true) => None,
-            (true, false) => Some(ALL),
-            _ if self.sfocus => Some(SPRINTS),
-            _ if self.dfocus => Some(DELIVERABLES),
-            _ if self.cfocus => Some(COVERAGE),
-            _ if self.lfocus => Some(LADDER),
-            _ => Some(LIST),
-        }
+    /// The tab's own inner tab shown, the list's `layout` id; None with rows open (a project's
+    /// page, or every project's on Tasks).
+    pub fn top(&self) -> Option<&'static str> {
+        Some(match () {
+            _ if self.open => return None,
+            _ if self.sfocus => SPRINTS,
+            _ if self.dfocus => DELIVERABLES,
+            _ if self.cfocus => COVERAGE,
+            _ if self.lfocus => LADDER,
+            _ => LIST,
+        })
     }
 
-    /// Show the tab's inner tab `id`: Board opens every project's rows, searched afresh.
+    /// Show the tab's inner tab `id`.
     pub fn set_top(&mut self, tv: &mut TaskView, id: &str) {
         self.sfocus = id == SPRINTS;
         self.dfocus = id == DELIVERABLES;
         self.cfocus = id == COVERAGE;
         self.lfocus = id == LADDER;
-        if id != ALL {
-            self.close(tv);
-        } else if self.top(tv) != Some(ALL) {
-            self.open(tv, None);
+        self.close(tv);
+    }
+
+    /// `hub tab tasks <word>`: every project's rows, on the chip `word` names (`agents`, a flow
+    /// target), else searched to it. A row's link opens on the default chip, which lists the row
+    /// an `id:=` term names (hub-core `Row::PIN`); any other search spans every owner, as
+    /// `Kind::Children`'s `&s=all` does on the web. `table` or no word leaves the rows as they are.
+    pub fn open_rows(&mut self, tv: &mut TaskView, word: &str) {
+        let q = word.trim();
+        if q.is_empty() || q == "table" {
+            return;
         }
+        self.every(tv);
+        let chip = <hub_core::tasks::Row as hub_core::table::Row>::STATES
+            .iter()
+            .find(|s| s.eq_ignore_ascii_case(q));
+        if let Some(chip) = chip {
+            tv.table.view.state = chip.to_string();
+            return;
+        }
+        tv.table.view.state = if q.contains("id:=") {
+            String::new()
+        } else {
+            "all".into()
+        };
+        tv.table.view.q = q.to_string();
     }
 
     /// Deliverables shows: its own inner tab, or an opened project's (dashboards rule 10: it
     /// reads only then).
-    pub fn deliverables_shown(&self, tv: &TaskView) -> bool {
-        self.top(tv) == Some(DELIVERABLES) || (self.top(tv).is_none() && self.inner == DELIVERABLES)
+    pub fn deliverables_shown(&self) -> bool {
+        self.top() == Some(DELIVERABLES) || (self.top().is_none() && self.inner == DELIVERABLES)
     }
 
     /// Coverage shows: its own inner tab, or an opened product's department or Overview (its
     /// department needs), which one read serves (dashboards rules 8 and 10).
-    pub fn coverage_shown(&self, tv: &TaskView) -> bool {
-        self.top(tv) == Some(COVERAGE)
-            || (self.top(tv).is_none()
+    pub fn coverage_shown(&self) -> bool {
+        self.top() == Some(COVERAGE)
+            || (self.top().is_none()
                 && (self.dept().is_some() || (self.inner == OVERVIEW && !self.tabs.is_empty())))
     }
 
     /// The Ladder shows, so it reads (dashboards rule 10).
-    pub fn ladder_shown(&self, tv: &TaskView) -> bool {
-        self.top(tv) == Some(LADDER)
+    pub fn ladder_shown(&self) -> bool {
+        self.top() == Some(LADDER)
     }
 
     /// Left/Right on the tab's own inner tabs; false on an opened project's page, whose are its.
     pub fn step_top(&mut self, tv: &mut TaskView, back: bool) -> bool {
-        let Some(on) = self.top(tv) else {
+        let Some(on) = self.top() else {
             return false;
         };
         self.set_top(tv, innertabs::step(innertabs::of("projects"), on, back));
@@ -422,30 +464,13 @@ impl ProjView {
     }
 
     /// `hub tab projects <name>`: the project of that name, whatever the list's view keeps, else
-    /// every project's rows searched for it. `<name>/<inner>` opens that inner tab. A bare inner
-    /// id or section (`all`, `board`, `deliverables`) is the tab's inner tab, never a project:
-    /// one of that name opens as `<profile>/<name>`, as on agent-web.
+    /// every project's rows searched for it (shown on Tasks). `<name>/<inner>` opens that inner
+    /// tab. A bare inner id or section (`sprints`, `deliverables`) is the tab's inner tab, never a
+    /// project: one of that name opens as `<profile>/<name>`, as on agent-web.
     pub fn go(&mut self, tv: &mut TaskView, cards: &[Card], name: &str) {
         if let Some(id) = innertabs::named(innertabs::of("projects"), name) {
             self.set_top(tv, id);
             return;
-        }
-        // `all <search>` (links::Link::tab_args for a row or an epic's rows): Board searched to it,
-        // as the web's `#projects/all?q=<search>`.
-        if let Some((first, q)) = name.split_once(char::is_whitespace) {
-            if innertabs::named(innertabs::of("projects"), first) == Some(ALL) {
-                self.set_top(tv, ALL);
-                // A row's link opens on the default chip, which lists the row an `id:=` term names
-                // (hub-core `Row::PIN`); any other search spans every owner, as `Kind::Children`'s
-                // `&s=all` does on the web.
-                tv.table.view.state = if q.contains("id:=") {
-                    String::new()
-                } else {
-                    "all".into()
-                };
-                tv.table.view.q = q.trim().to_string();
-                return;
-            }
         }
         // `<profile>/<project>/sprint/<version>` (`links::Kind::Sprint`'s `tab_args`): that
         // project's Sprint tab with the window's page open.
@@ -469,7 +494,7 @@ impl ProjView {
                 if let Some(i) = self.shown(cards).iter().position(|s| named(s)) {
                     self.table.sel = i;
                 }
-                self.open(tv, Some(c));
+                self.open(tv, c);
                 // A department the card lacks opens its first chip.
                 if let Some((i, chip)) =
                     target.filter(|t| self.page_tabs().iter().any(|p| p.id == t.0))
@@ -488,7 +513,7 @@ impl ProjView {
                 }
             }
             None => {
-                self.open(tv, None);
+                self.every(tv);
                 tv.table.view.q = name.to_string();
             }
         }
@@ -554,10 +579,9 @@ impl ProjView {
         match k.code {
             KeyCode::Enter => {
                 if let Some(c) = self.selected(cards) {
-                    self.open(tv, Some(c));
+                    self.open(tv, c);
                 }
             }
-            KeyCode::Char('a') => self.open(tv, None),
             KeyCode::Char('d') => self.dfocus = true,
             KeyCode::Esc if !self.table.is_default() => self.table.clear(),
             _ => return false,
@@ -587,9 +611,8 @@ const DELIVERABLES: &str = "deliverables";
 const LADDER: &str = "ladder";
 const COVERAGE: &str = "coverage";
 
-/// The strip over the tab's inner tabs, each with its total once read: Board the feed's
-/// `totals.agent` (`tasks::Totals`, the agent board the tiers line under it names and
-/// agent-web's strip shows; its closed rows are the table's done chip), and Deliverables its epics as of its last read: it
+/// The strip over the tab's inner tabs, each with its total once read: Sprints the feed's sprint
+/// rows, and Deliverables its epics as of its last read: it
 /// reads only while it shows, so its count waits for the first visit and then stays at that
 /// read until the next. Coverage counts the products with a red cell and Ladder its failing
 /// projects, as agent-web's do.
@@ -603,7 +626,6 @@ pub fn top_strip(
     w: usize,
 ) -> Line<'static> {
     let total = |i: &layout::Inner| match i.id {
-        ALL => feed.and_then(|f| f.totals.as_ref()).map(|t| t.agent),
         SPRINTS => feed.map(|f| {
             f.sprint_rows(None, chrono::Local::now().naive_local())
                 .len()
