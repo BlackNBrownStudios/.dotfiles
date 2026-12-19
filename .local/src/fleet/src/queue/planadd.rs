@@ -99,8 +99,7 @@ fn pointed_phase(phases: Vec<Value>, queued_phases: &[String]) -> Option<Value> 
     let mut open: Vec<Value> = phases
         .into_iter()
         .filter(|p| {
-            p.at("state").text() == "open"
-                && matches!(p.at("n"), Value::Num(_) | Value::Lit(..))
+            p.at("state").text() == "open" && matches!(p.at("n"), Value::Num(_) | Value::Lit(..))
         })
         .collect();
     let at = open
