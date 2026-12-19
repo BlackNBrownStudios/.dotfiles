@@ -483,12 +483,13 @@ impl<'a> Run<'a> {
     /// (`delivery_answer`), else the ask's own.
     fn new(env: &'a Env, ask: Ask) -> Run<'a> {
         let beside = !ask.get("delivery_answer").is_empty();
-        let (answer, by) = if beside {
-            (ask.get("delivery_answer"), "human")
+        let answer = ask.delivered_answer().to_string();
+        let by = if beside {
+            "human"
         } else {
-            (ask.get("answer"), ask.get("answered_by"))
-        };
-        let (answer, by) = (answer.to_string(), by.to_string());
+            ask.get("answered_by")
+        }
+        .to_string();
         Run {
             env,
             ask,
@@ -549,7 +550,7 @@ fn finish(file: &Path, stamp: &str, run: &Run) {
 fn delivery_due(env: &Env) -> Vec<PathBuf> {
     files(&env.root, Scope::All)
         .into_iter()
-        .filter(|f| matches!(env.ask(f).get("delivery"), "queued" | "delivering"))
+        .filter(|f| env.ask(f).delivery_open())
         .collect()
 }
 

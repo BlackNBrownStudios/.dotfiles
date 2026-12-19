@@ -482,7 +482,7 @@ install_rust() {
 # builds, and what readers outside the installer (home-config's fleet-worker install key) read.
 local_rust_tools() {
     printf '%s\n' agent-panel:.local/src/agent-panel agent-web:.local/src/agent-web hub:.local/src/hub-tui \
-        hub-cases:.local/src/hub-core agent-action:.local/src/hub-core timebox:.local/src/timebox
+        hub-cases:.local/src/hub-core kblab:.local/src/kblab timebox:.local/src/timebox
 }
 
 # Build local Rust tools that live in the dotfiles and symlink them onto PATH.
@@ -492,7 +492,7 @@ local_rust_tools() {
 # With FLEET_PREBUILT_TOOLS set, a tool whose binary is already in its target/release is not built:
 # the fleet-agent image copies the binaries a content-keyed earlier build made there
 # (containers/fleet-agent/collect-tools.sh), so a run compiles only what that build lacks.
-# shellcheck disable=SC2120 # names are passed by hand (agentctl's hint), not by a caller here
+# shellcheck disable=SC2120 # names are passed by hand (a PR's After deploy line), not by a caller here
 build_local_rust_tools() {
     log_section "Building local Rust tools${*:+: $*}"
 
@@ -504,7 +504,8 @@ build_local_rust_tools() {
     mkdir -p "$HOME/.local/bin"
 
     # Each build runs the way dotfiles-autopull's do (build-scope.sh): its own memory-capped scope, so a
-    # build on a fleet node cannot fill the user slice and get a session killed (ctl-hel1, ar-10035).
+    # build on a fleet node cannot fill the user slice and get a session killed (ctl-hel1, ar-10035), and
+    # in the host's one build slot, so it never runs beside another install's or autopull's (ar-10550).
     # shellcheck source=../../lib/build-scope.sh
     . "$HOME/.dotfiles/.local/lib/build-scope.sh"
     build_argv '' cargo build --release
@@ -520,7 +521,7 @@ build_local_rust_tools() {
             continue
         fi
         log_info "Building $name (cargo build --release)..."
-        if ( cd "$src" && "${BUILD_ARGV[@]}" ); then
+        if ( cd "$src" && build_slot && "${BUILD_ARGV[@]}" 7>&- ); then
             ln -sf "$src/target/release/$name" "$HOME/.local/bin/$name"
             log_info "✓ Installed $name -> ~/.local/bin/$name"
         else
@@ -541,7 +542,7 @@ build_local_rust_tools() {
             continue
         fi
         log_info "Building $name (cargo build --release)..."
-        if ( cd "$src" && "${BUILD_ARGV[@]}" ); then
+        if ( cd "$src" && build_slot && "${BUILD_ARGV[@]}" 7>&- ); then
             log_info "Built $name, linked by stow as ~/.local/bin/$name"
         else
             log_warn "$name build failed; existing binary (if any) left in place."
@@ -760,7 +761,7 @@ install_gitleaks_release() {
 }
 
 # Every local Rust tool, not a subset: a node may hold the fleet lease, and the holder runs them all
-# (agent-action for agentctl's fall-through, hub for hub-needs-page.service's `hub needs --page`; ar-7433).
+# (kblab for the action table's rows, hub for hub-needs-page.service's `hub needs --page`; ar-7433).
 build_fleet_tools() {
     build_local_rust_tools
 }

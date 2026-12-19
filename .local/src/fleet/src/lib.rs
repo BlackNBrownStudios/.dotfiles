@@ -12,6 +12,7 @@ pub mod ere;
 pub mod forge;
 pub mod hash;
 pub mod json;
+pub mod land;
 pub mod plans;
 pub mod queue;
 pub mod sessions;
@@ -91,6 +92,7 @@ pub mod front {
     #[cfg(feature = "front")]
     pub fn bash_hash(tool: &str) -> Option<&'static str> {
         match tool {
+            "agent-land" => Some(env!("FLEET_BASH_HASH_AGENT_LAND")),
             "agent-queue" => Some(env!("FLEET_BASH_HASH_AGENT_QUEUE")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-sessions" => Some(env!("FLEET_BASH_HASH_FLEET_SESSIONS")),
@@ -485,8 +487,8 @@ mod tests {
     #[test]
     fn skew_refuses_a_folder_that_is_no_fleet_tool() {
         let s = Scratch::new("stranger");
-        let dir = s.0.join("agent-land");
-        write(&dir.join("agent-land"), "");
+        let dir = s.0.join("agent-stranger");
+        write(&dir.join("agent-stranger"), "");
         write(&dir.join("lib/a.sh"), "");
         assert!(front::skew(&dir).unwrap_err().contains("not a fleet tool"));
     }
@@ -506,10 +508,10 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        for other in ["fleet-bench", "fleet-sessions"] {
+        for other in ["agent-land", "fleet-bench", "fleet-sessions"] {
             assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
         }
-        assert_eq!(front::bash_hash("agent-land"), None);
+        assert_eq!(front::bash_hash("fleet-forge"), None);
         assert!(
             front::version_line("agent-ask").ends_with(" bash none"),
             "agent-ask is all Rust: no bash to be stale against"

@@ -8,7 +8,7 @@
 //! UNREADABLE or SILENT file is empty).
 
 use super::super::tick::{self, Doc};
-use super::{now, only, put, stdin_text, whole, words};
+use super::{now, only, put, whole, words};
 use crate::call::Call;
 use crate::clock;
 use crate::json;
@@ -100,7 +100,7 @@ pub(super) fn op(c: &Call) -> Result<i32, String> {
         "eta-cells" => {
             only(c, &[])?;
             words::<0>(c)?;
-            lines(tick::eta_cells(&stdin_text(c)?, &clock::local_day(now())));
+            lines(tick::eta_cells(&c.stdin_text()?, &clock::local_day(now())));
         }
         "overdue" => {
             only(c, &["--now", "--floor"])?;

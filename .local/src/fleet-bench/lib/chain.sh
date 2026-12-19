@@ -310,8 +310,8 @@ chain_board() {
   if bl=$(board_links "$t"); then
     jq -r '"orphan_request_rows=\(.orphans | if . == null then "?" else length end)",
       "next_up_blocked=\(.blocked | if . == null then "?" else length end)",
-      "stale_urgent_d=\(.urgent.days // 0)",
-      "urgent_per_board=\(.urgent_boards | map(.n) | max // 0)",
+      "stale_urgent_d=\(if .urgent_boards == null then "?" else .urgent.days // 0 end)",
+      "urgent_per_board=\(.urgent_boards | if . == null then "?" else map(.n) | max // 0 end)",
       "done_inline_old=\(.done_old // "?")"' <<<"$bl"
   else printf '%s=?\n' orphan_request_rows next_up_blocked stale_urgent_d urgent_per_board done_inline_old; fi
 }
@@ -511,7 +511,7 @@ pipeline_src() {
 # pipeline_check <age|mix|held|owner|ask-hold|chain-lag> -- one line and exit 1 when the queue's flow is off: the queued
 # step's age p90 past its bound (an empty step passes), or, while the mix
 # is on, a class of service starved (agent-queue mix; off, nothing balances the classes), or a queued item with a pending gate (hold_for, past a desk turn),
-# which belongs on its board row (QUEUE.md "Admission"), or an urgent or high chain whose handoff p90 over 24h is past chain_handoff_p90_max
+# which belongs on its board row (QUEUE.md "Admission"; an `at:` hold within 86400 s, the bound of fleet-dispatch held-rows.sh HELD_AT_NEAR_H, is about to start and passes), or an urgent or high chain whose handoff p90 over 24h is past chain_handoff_p90_max
 # (counting only handoffs whose successor started after the watch's fix watermark, FIX_SINCE, so a merged fix clears it at once; ar-9864), or an active item no session owns (ownerless, the
 # ownerless_running KPI, which reap flags), or a queued item a pending ask names as its task with no ask:<id> tag holding it
 # (ask-hold: a blocked item is queued and held on its ask, so the ask's answer resumes it; a running or review item with
@@ -527,7 +527,7 @@ pipeline_check() {
              then "queued age p90 \(.age_p90_min)m is past its bound of \(.bound)m" else "" end') ;;
     mix) out=$($BENCH_MIX_CMD 2>/dev/null | jq -er 'select(.starved | arrays) | .starve_days as $d | .on as $on
            | .starved | if length > 0 and $on then "starved: \(join(", ")) (runnable, none started in \($d)d)" else "" end') ;;
-    held) out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(bench_store queue-held <<<"$out") ;;
+    held) out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(bench_store queue-held --near "$(date -d "@$(($(now) + 86400))" +%Y-%m-%dT%H:%M)" <<<"$out") ;;
     ask-hold) local asks; asks=$(bench_read $BENCH_ASKS_ALL_CMD 2>/dev/null) || { echo "unreadable: agent-ask list --all"; return 2; }
       out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(bench_store ask-hold --asks <(printf '%s\n' "$asks") <<<"$out") || { echo "unreadable: the active queue items"; return 2; } ;;
     owner) out=$(items_owned 2>/dev/null) && out=$(jq -sr "$JQ_LIB"'[.[] | ownerless | "\(.slug) (\(.state))"]

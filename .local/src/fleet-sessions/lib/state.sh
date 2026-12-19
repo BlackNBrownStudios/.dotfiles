@@ -43,6 +43,7 @@ prune_labels() { ledger_store prune-labels "$1"; }
 
 # label <who> [+name|-name|^name ...]: add, remove or flip labels, put them on the session's tmux window,
 # then print them. `label self` may not add the human's `manual`; a session held open takes `stay` (ar-4124).
+# A gone session, named by its full id, takes only -name: the let-go that clears coordinator-gone (ar-10529).
 label() { ledger_store label "$@"; }
 
 # tmux_project <state document>: per server, set both options on every session's window and clear
@@ -486,7 +487,7 @@ blind_rows() {
 
 # json_rows: collect's rows on stdin -> one JSON object per row (the --json contract), each with
 # its close verdict (CLOSE_JQ). `by` is who started the session, the one field every live reader
-# takes: its item's `by` (agent-queue ORIGIN_BY), hand for a session with no item or an item that
+# takes: its item's `by` (agent-queue's items engine, fleet src/queue/items.rs derive_by), hand for a session with no item or an item that
 # names no origin (a --running record), null for the shepherd's own. `takeover_paged`: the shepherd paged the
 # human about this session's current fact after a failed takeover (a `page` line in $TAKEOVERS, keyed on sid and
 # fact as takeover_sample writes it), so it waits on the human (WAITS_JQ) until its fact moves on (ar-8000).

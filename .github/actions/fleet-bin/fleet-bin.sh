@@ -26,14 +26,15 @@ inputs() {
   # they embed or build.rs reads is covered), and each outside path tests/rust-inputs.txt lists for
   # them (unit/ci_front_inputs.bats).
   printf '%s\n' tests/rust-toolchain tests/Dockerfile \
-    .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-queue \
+    .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-queue .local/src/agent-land \
     .local/src/fleet-bench .local/src/fleet-sessions \
-    .config/agent-stores/stores.json .local/lib/board-keys.sh .local/lib/kept.jq .config/agent-panel \
+    .config/agent-stores/stores.json .local/lib/board-keys.sh .local/lib/kept.jq .local/lib/plan-phases.sh .local/lib/human-ask.sh \
+    .config/agent-panel \
     .config/priority/priorities.json tests/fixtures/flow/flow.json \
     tests/fixtures/time-use-commands.tsv tests/fixtures/typed-prompts.tsv
 }
 
-front_paths() { printf "$REL/%s\n" agent-queue claude-acct agent-ask fleet-bench fleet-sessions fleet-forge fleet-shepherd; }
+front_paths() { printf "$REL/%s\n" agent-queue agent-land claude-acct agent-ask fleet-bench fleet-sessions fleet-forge fleet-shepherd; }
 
 # fronts_key <rev>: an input missing at rev hashes as missing, so adding it later moves the key.
 fronts_key() {
@@ -50,7 +51,7 @@ fronts_key() {
 }
 
 fetch_fronts() {
-  local dir=$1 k out f
+  local dir=$1 k out f why
   shift
   [ $# -gt 0 ] || { echo "usage: fleet-bin.sh fetch <checkout> <front>..." >&2; exit 2; }
   : "${REGISTRY:?}" "${PASSWORD:?}"
@@ -58,7 +59,12 @@ fetch_fronts() {
   out=$(mktemp "${RUNNER_TEMP:-/tmp}/fleet-bin.XXXXXX")
   CACHE_NAME=fleet-bin CACHE_DIR=$dir KEY=$k RESTORE_KEYS='' GITHUB_OUTPUT=$out "$here/../cargo-cache/cargo-cache.sh" restore
   if ! grep -qx cache-hit=true "$out"; then
+    why=$(sed -n 's/^cache-miss=//p' "$out")
     rm -f "$out"
+    if [ -n "$why" ]; then
+      echo "::error::fleet-bin: runner ${RUNNER_NAME:-?} could not read the fronts for $(git -C "$dir" rev-parse --short HEAD) from the LAN registry $REGISTRY: $why. A runner that cannot reach the registry cannot run this job (ar-10617)."
+      exit 1
+    fi
     echo "::error::fleet-bin: the registry holds no fronts for $(git -C "$dir" rev-parse --short HEAD) ($k). queue-bin saves them on every tests.yml run that is not a pull request (merge_group, the schedule); a workflow_dispatch run on main puts them back now."
     exit 1
   fi

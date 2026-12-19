@@ -19,6 +19,12 @@ on:
 permissions:
   contents: read
 
+# git aborts a checkout transfer silent for 20 s, so a dead connection fails into the action's fetch
+# retry instead of hanging to the job cap (why and the numbers: tests.yml's env, ar-10545).
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1
+  GIT_HTTP_LOW_SPEED_TIME: 20
+
 jobs:
   queue-doc:
     name: queue doc

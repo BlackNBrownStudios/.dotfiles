@@ -4,6 +4,7 @@
 use super::sys::{self, cmd, now};
 use super::Ctx;
 use crate::acct::accounts::env_set;
+use crate::acct::park::sys::tmux_servers;
 use crate::clock::utc_iso;
 use std::io::Read;
 use std::process::Stdio;
@@ -188,7 +189,7 @@ fn tmux(server: Option<&str>, args: &[&str]) -> std::process::Command {
 /// argument is a pane on the pass server: the runner tags the pass it starts, so the tag is there
 /// before the pass's own lease call. A lease taken outside tmux has no pane, so it only clears.
 pub fn tag_pane(ctx: &Ctx, expires: i64, pane: Option<&str>) -> i32 {
-    for srv in sys::tmux_servers(ctx) {
+    for srv in tmux_servers(&ctx.libs()) {
         let listed = sys::run(tmux(
             Some(&srv),
             &["list-panes", "-a", "-F", "#{pane_id} #{@shepherd}"],

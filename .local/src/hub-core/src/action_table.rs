@@ -6,9 +6,9 @@
 //! route over [`run`]; a free "run a command" box is not an option.
 //!
 //! A row is a `do` (it runs the commands that own a verb) or a `view` (a read-only status, no
-//! confirm, composed from the readers that own the data). The `agent-action` bin is the CLI reader
-//! of the same rows (`agentctl <action>` falls through to it), so a row runs the same from a
-//! terminal, the hub TUI and agent-web.
+//! confirm, composed from the readers that own the data). `kblab <noun> <verb>` (the kblab crate)
+//! is the CLI reader of the same rows, placed by each row's audit `noun` and `verb`, so a row runs
+//! the same from a terminal, the hub TUI and agent-web.
 //!
 //! The rows are the session actions (`session_actions::Action`, which words them), the briefing's
 //! batch take, holds (any resource) and a runner's budget raise, then each later
@@ -196,7 +196,7 @@ pub struct Def {
 }
 
 impl Def {
-    /// `view` or `do`, as `agent-action list` prints it.
+    /// `view` or `do`, as `kblab <noun> <verb> --help` prints it.
     pub fn kind(&self) -> &'static str {
         match self.build {
             Build::Do(_) => "do",

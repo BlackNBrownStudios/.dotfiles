@@ -271,15 +271,20 @@ queue_by_hand() {
 # pr_open_pending: the open, non-draft PRs on <base> other than this one whose run is in flight: a
 # check run not completed, a status posted pending, or no check on the head yet (a push seconds old
 # registers its runs after it). EXPECTED, a required status nobody has posted, may wait on a person,
-# so it is not in flight. One "<number> <head oid>" a line (landing_turn). GitHub only.
+# so it is not in flight, nor is a pending status the base's QUEUE_STATUSES_FILE names (one context a
+# line): that PR waits for a turn in the repo's own landing queue, maybe behind this one, and lands
+# nothing until it gets it (unity-core-playground's "Landing lane" held a train's merge-up 3600 s, ar-9892).
+# One "<number> <head oid>" a line (landing_turn). GitHub only.
 pr_open_pending() {
   [ -z "$fj" ] || return 0
-  local out
+  local out waits
   out=$(gh pr list "${R[@]}" --base "$base" --state open --limit 100 --json number,isDraft,headRefOid,statusCheckRollup 2>/dev/null) || return 1
+  waits=$(git show "$remote/$base:$QUEUE_STATUSES_FILE" 2>/dev/null | grep -v -E '^[[:space:]]*(#|$)' | jq -Rn '[inputs]') || waits='[]'
   # bounded: a number, flag or timestamp
-  jq -r --argjson n "$pr" '.[] | select(.number != $n and (.isDraft | not))
+  jq -r --argjson n "$pr" --argjson waits "${waits:-[]}" '.[] | select(.number != $n and (.isDraft | not))
     | select((.statusCheckRollup | length) == 0 or any(.statusCheckRollup[]?;
-        (.__typename == "CheckRun" and .status != "COMPLETED") or (.__typename == "StatusContext" and .state == "PENDING")))
+        (.__typename == "CheckRun" and .status != "COMPLETED")
+        or (.__typename == "StatusContext" and .state == "PENDING" and (.context as $c | any($waits[]; . == $c) | not))))
     | "\(.number) \(.headRefOid)"' <<<"$out"
 }
 
@@ -588,12 +593,20 @@ pr_wait_checks() {
 # GitHub names), each as checks_policy leaves it; strict and required start at yes and no.
 # Forgejo: the protection rule named BASE. enable_status_check refuses a head without passing
 # statuses (required), block_on_outdated_branch a head that is behind (strict); none: neither.
+# Reading the rules takes repo admin, which a fleet token lacks (a 403 on home-config, ar-10593), so
+# an unread rule falls back to BASE's own branch read: its enable_status_check gives required, and
+# strict is no, since Forgejo's merge itself refuses a head block_on_outdated_branch finds behind.
 pr_branch_policy() {
   local repo=$1 base=$2 out
   if [ -n "$fj" ]; then
-    out=$(so_forgejo_get "$fj" branch_protections 2>/dev/null) || return 0
-    ! jq -e --arg b "$base" 'any(.[]; .rule_name == $b and .enable_status_check)' <<<"$out" >/dev/null 2>&1 || required=yes
-    jq -e --arg b "$base" 'any(.[]; .rule_name == $b and .block_on_outdated_branch)' <<<"$out" >/dev/null 2>&1 || strict=no
+    if out=$(so_forgejo_get "$fj" branch_protections 2>/dev/null); then
+      ! jq -e --arg b "$base" 'any(.[]; .rule_name == $b and .enable_status_check)' <<<"$out" >/dev/null 2>&1 || required=yes
+      jq -e --arg b "$base" 'any(.[]; .rule_name == $b and .block_on_outdated_branch)' <<<"$out" >/dev/null 2>&1 || strict=no
+      return 0
+    fi
+    out=$(so_forgejo_get "$fj" "branches/$base" 2>/dev/null) || return 0
+    ! jq -e '.enable_status_check == true' <<<"$out" >/dev/null 2>&1 || required=yes
+    strict=no
     return 0
   fi
   out=$(gh api "repos/$repo/rules/branches/$base" 2>/dev/null) || return 0

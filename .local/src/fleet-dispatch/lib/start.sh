@@ -63,32 +63,27 @@ worker_plan_ready() {
 }
 
 # stack_base <item json> <project> <slug> [host] -- sets the caller's (cmd_start's) `base` to the head commit of the
-# open PR the item is stacked on (its `after:` item is live with an open PR, agent-queue stack_pr, src/queue/hold.rs), the base its
-# worktree is cut from, so the phase builds on its dependency's code while that PR waits for its checks; and its
-# `cwd` to that PR's checkout when it is another repo, normally only a validate item's (agent-queue holds a phase on
-# such a PR, ar-5124): the head is a commit of the PR's repo, and a validate item lands the PR from its worktree. Leaves both for an item that is not stacked. rc 1, and
-# the item stays queued, when the head cannot be read or it is stacked on several PRs (one worktree has one
-# base), and rc 2 when no checkout here holds that PR's repo (stack_dir), which a run pass holds before a start (here_clone_why).
-# agent-land merges it only after the dependency closed ok. Why: validate-ask-du3ev0 (agent-runtime), stacked on
+# open PR a validate item reviews (stacked_on, agent-queue's review_stack in src/queue/hold.rs), the base its worktree
+# is cut from, and its `cwd` to that PR's checkout when it is another repo: the head is a commit of the PR's repo, and
+# a validate item lands the PR from its worktree. Leaves both for an item that is not stacked. rc 1, and the item
+# stays queued, when the head cannot be read, and rc 2 when no checkout here holds that PR's repo (stack_dir), which a
+# run pass holds before a start (here_clone_why). Why: validate-ask-du3ev0 (agent-runtime), stacked on
 # home-config#1666, was cut in its project's repo, where wt found no such commit, and failed every pass (2026-11-27, ar-2940).
 stack_base() {
   local on sha ref dir pk ck host=${4:-}
   on=$(jq -r '.stacked_on // empty' <<<"$1")
   [ -n "$on" ] || return 0
   [ -z "$host" ] || { say "start: $3 is stacked on an open PR, which only a worktree here builds on; start it without --host"; return 2; }
-  # shellcheck disable=SC2086 # words: slug=owner/repo#N
-  set -- $on "$2" "$3"
-  [ $# -eq 3 ] || { say "start: ${!#} is stacked on ${on// /, }: one worktree builds on one open PR; it starts once all but one have merged"; return 1; }
-  ref=${1#*=}
+  ref=${on#*=}
   dir=$(stack_dir "$ref" "$2" "$cwd") ||
-    { say "start: $3 is stacked on ${1%%=*}'s open PR $ref, and this machine has no checkout of ${ref%#*} to cut its worktree in; it stays queued"; return 2; }
+    { say "start: $3 is stacked on ${on%%=*}'s open PR $ref, and this machine has no checkout of ${ref%#*} to cut its worktree in; it stays queued"; return 2; }
   sha=$(so_pr_view "$ref" "$dir" headRefOid .headRefOid) && [ -n "$sha" ] ||
     { say "start: could not read the head of $ref, which $3 is stacked on; it stays queued"; return 1; }
   if [ -n "$dir" ] && pk=$(repo_key "$dir") && ck=$(repo_key "$cwd") && [ "$pk" != "$ck" ]; then
-    say "start: $3 is stacked on ${1%%=*}'s open PR $ref, so its worktree is cut from ${sha:0:12} in $dir, that PR's repo"
+    say "start: $3 is stacked on ${on%%=*}'s open PR $ref, so its worktree is cut from ${sha:0:12} in $dir, that PR's repo"
     cwd=$dir
   else
-    say "start: $3 is stacked on ${1%%=*}'s open PR $ref, so its worktree is cut from ${sha:0:12}"
+    say "start: $3 is stacked on ${on%%=*}'s open PR $ref, so its worktree is cut from ${sha:0:12}"
   fi
   base=$sha
 }
@@ -752,7 +747,6 @@ item_brief() {
   salvage_line "$it"
   lost_line "$it"
   pr_line "$it"
-  stack_line "$it" "$([ "$mode" = plan ] || [ -n "$nopr$pr_only" ] || echo 1)"
   [[ "$tags" != *" red "* ]] || echo "This is a red: read ~/.claude/skills/fix-red/SKILL.md first and work to it."
   [[ "$tags" != *" escalate "* ]] || echo "Its earlier fixes did not hold (retry: names them), so this is its escalation: before any fix, do the root-cause pass of fix-red section 3 through debug, and say on the item (its note) why each earlier try did not hold. If this one does not hold either, triage queues one final root-cause item that starts from what this item found."
   [[ "$tags" != *" cause "* ]] || cause_line "$it" "$tags"
@@ -874,21 +868,6 @@ pr_line() {
     else co="gh pr checkout ${pr##*#}"; [[ "$pr" != */*#* ]] || co+=" -R ${pr%#*}"; fi
     echo "An earlier run of this item already opened $pr: check out its head branch ($co), continue the work there and push to it. Do not open a second PR."
   fi
-}
-
-# stack_line <item json> [lands] -- an item stacked on its after: item's open PR (stacked_on: stack_base cut its
-# worktree from that PR's head; a resumed run reads resume_brief instead) is told so: its worktree already holds
-# that change, so the after: gate in its task is met. With <lands> (a run that lands with agent-land, not a plan
-# stage) it is also told to build now and what agent-land's exit 4 means. Why: 2026-11-28 ar-3374 (on #3886) and
-# ar-5362 (on #3755) read their #after/ tag as a failed gate, built nothing and sat STALLED, ar-5362 for 18h,
-# tripping fleet-bottleneck (ar-5878).
-stack_line() {
-  local on s ref
-  on=$(jq -r '.stacked_on // ""' <<<"$1")
-  [ -n "$on" ] && [[ "$on" != *" "* ]] || return 0
-  s=${on%%=*} ref=${on#*=}
-  echo "This item is stacked on $s's open PR $ref: dispatch cut your worktree from that PR's head, so $s's change is already in your base and the after: gate in the task is met. Do not wait for $ref to merge."
-  [ -z "${2:-}" ] || echo "Build on it now and open your own PR: agent-land exits 4 until $s closes ok. On exit 4 end this session (/wind-down, not auto): reap starts your PR's lander once $s closes ok."
 }
 
 # resume_brief <item json> -- the prompt a resumed run (resume_thread) continues on: its thread already
@@ -1229,13 +1208,14 @@ reap_jobs() {
 # Every start of an item comes through cmd_start (a pass, a hand start, a plan phase, an after: chain),
 # so this is the one place an item's model is picked.
 lane_pick() {
-  local it size kind
+  local it size kind out
   it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
   [ "$(jq -r .state <<<"$it")" = queued ] && [ "${2:-$(jq -r '.agent // "claude"' <<<"$it")}" = claude ] || return 0
   [ -z "$(claude_pin "$it")" ] || return 0   # a pinned model is the human's or a canary's pick, as --model is
   size=$(item_size "$it"); kind=$(item_kind "$it")
-  model-lane classify "$(item_headline "$it")" --floor "$DISPATCH_LANE_FLOOR" ${size:+--size "$size"} ${kind:+--kind "$kind"} 2>/dev/null |
-    jq -ce 'select(.lane and .dispatch_model)' 2>/dev/null || true
+  # Exit 3 is this host's missing gateway key, which writes no fallback row: say so, or the item starts unpicked unseen.
+  out=$(model-lane classify "$(item_headline "$it")" --floor "$DISPATCH_LANE_FLOOR" ${size:+--size "$size"} ${kind:+--kind "$kind"} 2>/dev/null) || { [ $? != 3 ] || logline "queue item $1 starts with no lane pick: model-lane classify has no gateway key on this host (fleet-node ready names it)"; }
+  jq -ce 'select(.lane and .dispatch_model)' <<<"$out" 2>/dev/null || true
 }
 
 # lane_log <slug> <task> <verdict json> <model ran> [harness] -- the started item's pick goes in model-lane's

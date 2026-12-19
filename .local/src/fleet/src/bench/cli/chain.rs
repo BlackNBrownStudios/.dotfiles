@@ -18,7 +18,8 @@
 //!   [--oldest FILE] [--links FILE] [--plans-old FILE] [--loose FILE] [--prio FILE] [--release FILE]
 //!   [--held TEXT] [--lead FILE] [--stats FILE]`: the lines under the chain table; a source with no
 //!   flag is one that could not be read.
-//! - `pipeline --check`'s hold checks over the queue items on stdin (pipeline/holds.rs): `queue-held`
+//! - `pipeline --check`'s hold checks over the queue items on stdin (pipeline/holds.rs): `queue-held
+//!   --near TIME` (TIME: the local `YYYY-MM-DDTHH:MM` an `at:` hold may be at or before and stay queued)
 //!   and `ask-hold --asks FILE` (FILE: `agent-ask list --all`), each the check's line, or nothing.
 //! - `epic-idle --now EPOCH [--items FILE] [--feed FILE] [--asks FILE] [--ingest FILE] [--text |
 //!   --count | --reds BOUND]`: epics_json's object on stdin with each epic's idle fields
@@ -55,8 +56,8 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
         "epic-idle" => epic_idle_cmd(c)?,
         "ready-unstarted" => ready_cmd(c)?,
         "queue-held" => {
-            flags_only(c, &[])?;
-            let l = holds::gate_held(&stdin_values()?).map_err(Fail::Read)?;
+            flags_only(c, &["--near"])?;
+            let l = holds::gate_held(&stdin_values()?, need(c, "--near")?).map_err(Fail::Read)?;
             print_strs(&Vec::from_iter(l))?;
         }
         "ask-hold" => {

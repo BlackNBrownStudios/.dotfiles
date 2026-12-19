@@ -24,7 +24,7 @@ load 'common'
 
 # 2026-11-18: 18 live items had no origin, every one a session's own --running record, and
 # fleet-dispatch counted each as one of its runs.
-@test "a --running record writes no origin, so it has no by, and each other item's by is its origin through ORIGIN_BY" {
+@test "a --running record writes no origin, so it has no by, and each other item's by is its origin through the items engine's origin map" {
   "$AQ" add --project game --running --session dotfiles-71 --slug mine "this session"
   [ -z "$(field "$(item running mine)" origin)" ]
   local o
@@ -506,9 +506,9 @@ load 'common'
   assert_success
   assert_called 'fleet-dispatch start --item ch-p1'
   assert_called 'fleet-dispatch start --item ch-p3'
-  # P2 names P1, so it waits on it by item after: in queued/, not on a board row (ar-3628 P3), and does not start;
+  # P2 names P1, so it is its own row gated on P1's (ar-10518), and does not start;
   # P3 is unmarked, so it starts beside P1 (ar-10422).
-  [ "$(field "$(item queued ch-p2)" after)" = ch-p1 ] || fail "ch-p2 is not queued after ch-p1"
+  assert_line "held ch-p2 -> level:lv-2 (#after/lv-1)"
   assert_not_called 'start --item ch-p2'
   printf '%s\n' '## Phases' '- [ ] P1 one' > "$SANDBOX/lo.md"
   run "$AQ" add --plan "$SANDBOX/lo.md" --project game --priority low --slug lo

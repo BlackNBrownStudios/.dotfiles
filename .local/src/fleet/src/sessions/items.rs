@@ -165,11 +165,10 @@ fn open(v: &Value) -> bool {
 }
 
 /// The slug of another session's item that one of the session's live items (`own`, a comma list,
-/// for relation `own` or `review`) is `after:` and that is not done, else None. agent-land's
-/// stack_gate refuses to merge (exit 4) while any `after:` item has not closed ok, before any gate
-/// runs: a red Merge gate line is that refusal, not the PR's own red (ar-4314: unity-core-playground
-/// #3076 and #3083 read STALLED CI red, 2026-11-21), and a green PR is held, not stalled (ar-4420:
-/// %305 and %312 read STALLED green, not merged, 2026-11-21). A queued dependency holds it too. A
+/// for relation `own` or `review`) is `after:` and that is not done, else None. A live `after:`
+/// holds the item until it closes ok (agent-queue, src/queue/hold.rs), so such a session waits on
+/// it and is not stalled (ar-4314, ar-4420: sessions read STALLED on a held chain, 2026-11-21). A
+/// queued dependency holds it too. A
 /// dependency that is done, ok or not, is no wait: ok releases it, and any other close never does, which is the session's to
 /// resolve. One of the session's own slugs is no wait either. `q` is the row's queue lines (q_row).
 pub fn chain_hold(q: &str, own: &str, rel: &str) -> Option<String> {

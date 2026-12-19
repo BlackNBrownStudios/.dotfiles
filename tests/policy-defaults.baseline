@@ -151,7 +151,6 @@
 .local/src/agent-core/src/transcript/time_use.rs WRAPPER_MAX_BYTES
 .local/src/agent-core/src/transcript/usage.rs SCANNED_MAX
 .local/src/agent-land/agent-land AGENT_LAND_CHECKS_DEAD_PRS
-.local/src/agent-land/agent-land AGENT_LAND_FJ_CATCHUP_MAX
 .local/src/agent-land/agent-land AGENT_LAND_HANDOFF_AFTER
 .local/src/agent-land/agent-land AGENT_LAND_HUNK_NEAR
 .local/src/agent-panel/src/md.rs DEFAULT_WIDTH
@@ -660,7 +659,6 @@
 .local/src/notes-cli/src/backlog.rs MAX_DAYS
 .local/src/notes-cli/src/board.rs CUT_SLACK_DAYS
 .local/src/notes-cli/src/board/id_rows.rs DUP_HOPS
-.local/src/notes-cli/src/config.rs ETXTBSY
 .local/src/notes-cli/src/daily.rs DECISIONS_SHOWN
 .local/src/notes-cli/src/daily.rs LEAD_DAYS
 .local/src/notes-cli/src/daily.rs SHEET_ACTIONS_SHOWN

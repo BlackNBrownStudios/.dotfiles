@@ -1103,7 +1103,7 @@ nrun() {
   assert_output "nightly:game (test.yml running)"
 }
 
-@test "a session's held add files its gated board row; dispatch's add, --plan, a set of tags= or after= and a move back to queued leave the item held in queued/ (ar-10197)" {
+@test "a session's held add and --plan's later phases file gated board rows; dispatch's add, a set of tags= or after= and a move back to queued leave the item held in queued/ (ar-10197, ar-10518)" {
   story_notes; gate_rbw
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   echo 1 > "$NOTES_FIXTURE/story.seq"
@@ -1122,11 +1122,14 @@ nrun() {
   run "$AQ" add --project level --after base --slug next "feat(menu): next"
   assert_success
   assert_equal "$("$AQ" show next --json | jq -r .hold)" "after base"
-  # A plan's chain is items: each phase waits on the one its line names by after:, no row id in between.
+  # --plan is the one writer that gates a board row: a later phase is its own row #after/ the row before
+  # (ar-10518, which reverses ar-3628 P3's item chain); only the first phase is an item.
   printf '# P\n\n## Phases\n\n- [ ] one\n- [ ] two (after 1; needs one)\n- [ ] three (after 2; needs two)\n' > "$SANDBOX/inv.md"
   run "$AQ" add --plan "$SANDBOX/inv.md" --project level
   assert_success
-  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | startswith("inv-"))) | map("\(.slug)=\(.hold // "")") | join(" ")')" "inv-p1= inv-p2=after inv-p1 inv-p3=after inv-p2"
+  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | startswith("inv-"))) | map("\(.slug)=\(.hold // "")") | join(" ")')" "inv-p1="
+  assert_line --regexp '^held inv-p2 -> level:lv-[0-9]+ \(#after/lv-[0-9]+\)$'
+  assert_line --regexp '^held inv-p3 -> level:lv-[0-9]+ \(#after/lv-[0-9]+\)$'
   # A set that gives a queued item a hold leaves it queued, held; with a row or without one.
   "$AQ" add --project level --slug other "feat(menu): other" >/dev/null
   "$AQ" add --project game --slug bare "bare" >/dev/null
@@ -1145,7 +1148,7 @@ nrun() {
   run "$AQ" move mv queued --if running
   assert_success
   assert_equal "$("$AQ" show mv --json | jq -r '"\(.state)|\(.hold)"')" "queued|rbw:infra/missing (not in rbw yet)"
-  # No writer but the session's add put a gate on a board row.
+  # No writer but the session's add and --plan put a gate on a board row.
   assert_not_called '--add rbw/'
   assert_not_called '#rbw/'
   assert_not_called '#after/'
@@ -1275,7 +1278,7 @@ nrun() {
 }
 
 # validate-ar-7557-ff81bbf1 reviewed unity-core-playground#3750 after ar-7557 had closed on home-config#2045, so
-# stack_pr read no open PR and dispatch cut its worktree in dotfiles, the item's project repo.
+# the evaluator read no open PR and dispatch cut its worktree in dotfiles, the item's project repo.
 @test "a validate item stacks on the PR it reviews (add --pr, its review_pr:), whether its author is live or closed ok (ar-7583)" {
   story_notes; stack_gh
   echo OPEN > "$SANDBOX/pr-8"
@@ -1299,8 +1302,8 @@ nrun() {
   assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "|"
 }
 
-# ar-7583 left a fallback: a validate item whose review PR did not read OPEN stacked on its author's other open PR
-# (stack_pr). ar-6675 had .dotfiles#4130 under review and .dotfiles-private#33 open, so its review was cut in
+# ar-7583 left a fallback: a validate item whose review PR did not read OPEN stacked on its author's other open PR.
+# ar-6675 had .dotfiles#4130 under review and .dotfiles-private#33 open, so its review was cut in
 # .dotfiles-private; 14 reviews went to the other repo, and two of those trees became 160 MB bundles (2026-12-08).
 @test "a validate item whose review PR is unread or merged waits on its live author, never on the author's other open PR" {
   story_notes; stack_gh

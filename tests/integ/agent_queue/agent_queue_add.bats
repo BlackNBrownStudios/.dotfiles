@@ -107,7 +107,7 @@ load 'common'
 }
 
 @test "list and show read a hand-edited header the way fm_get does" {
-  # The listing reads headers in awk (queue_index, item_recs), the verbs in fm_get: a hold and a
+  # The listing reads headers in the items engine (src/queue/items.rs), the verbs in fm_get: a hold and a
   # weight take a key's first line, with or without a space after the colon.
   mkdir -p "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/done/2026-11-07"
   printf 'slug: a\nproject: game\npriority: high\nqueued: 2026-11-07T01:00:00Z\nafter:gone\nafter: b\n:odd\n::x\n---\ntask a\n\nmore\n\n' \
@@ -126,7 +126,7 @@ load 'common'
 }
 
 @test "show and list give an item the same hold, ready and derived weight" {
-  # show reads one item (item_json), a listing the whole queue's index (items_json).
+  # show reads one item (item-one), a listing the whole queue (item-list); both are src/queue/items.rs.
   mkdir -p "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/done/2026-11-07"
   hdr='project: game\npriority: high\nqueued: 2026-11-07T01:00:00Z\n'
   printf "slug: b\n${hdr}finished: 2026-11-07T02:00:00Z\nstatus: ok\nweight: light\n---\nb\n" \
@@ -387,14 +387,13 @@ load 'common'
 @test "add --plan skips a phase whose slug finished ok and queues the rest after it; all landed is refused" {
   story_notes
   printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two (after 1; needs one)' > "$SANDBOX/rq.md"
-  # P2 names P1, so it waits in the queue on P1 by item after:, never as a gate on P1's board row.
+  # P2 names P1, so it is its own board row gated #after/ P1's row, not a queue item (ar-10518).
   run env AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq
   assert_success
-  [ "$(field "$(item queued rq-p2)" after)" = rq-p1 ] || fail "p2 does not wait on p1"
-  refute_output --partial "#after/"
+  assert_line "held rq-p2 -> level:lv-10 (#after/lv-9)"
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-rq-p2.md 2>/dev/null)" ] || fail "the gated phase p2 was queued as an item"
   AQ_PR_PROVEN=1 "$AQ" set rq-p1 pr=o/r#1 merged=abc1 >/dev/null
   AGENT_QUEUE_START=0 "$AQ" move rq-p1 done --status ok >/dev/null
-  "$AQ" cancel rq-p2 >/dev/null
   run "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq
   assert_success
   assert_output --partial "skipped rq-p1 already finished ok"
@@ -406,11 +405,12 @@ load 'common'
   run "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq
   assert_failure 4
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ] || fail "a landed phase was queued again"
-  # negative control: --repeat queues every phase as new work, P2 again after P1
+  # negative control: --repeat files every phase as new work, P2 again gated on P1's row (ar-10518)
   run "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq --repeat
   assert_success
-  [ -n "$(item queued rq-p1)" ]
-  [ "$(field "$(item queued rq-p2)" after)" = rq-p1 ] || fail "the repeated p2 does not wait on p1"
+  r=$(field "$(item queued rq-p1)" row)
+  [ -n "$r" ] || fail "the repeated p1 has no row"
+  assert_line --regexp "^held rq-p2 -> level:lv-[0-9]+ \\(#after/${r#level:}\\)\$"
 }
 
 @test "add --plan skips a phase another item landed under its own slug, named in its task or its plan: field (ar-1613)" {
