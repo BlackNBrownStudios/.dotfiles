@@ -234,8 +234,8 @@ admit_run() {
 # else queue.AQ_HELD_DAYS. The op checks it is a whole number above 0 (admit.rs held_days).
 held_days_setting() { printf '%s' "${AGENT_QUEUE_HELD_DAYS:-$(settings_get queue.AQ_HELD_DAYS)}"; }
 
-# (AQ_ITEM_PLAN, set by add --plan alone: the entry point unsets it): the plan is work already given, and its
-# phases chain by item after:, which a board row cannot carry once the row goes through intake. The kind is what
+# (AQ_ITEM_PLAN, set by add --plan alone: the entry point unsets it): the plan is work already given; its first
+# phase goes in as an item and each later one is a row gated #after/ the one before (ar-10518). The kind is what
 # `agent-panel caller` derives from the cgroup and the claude ancestor (lib/caller.sh), never a variable the
 # caller sets: before ar-6691 any shell passed with AGENT_QUEUE_PULL=dispatch. Any other add, a dispatch-run
 # agent's or a filer's, is filed on the board instead and exits AQ_EX_HELD (admit.rs board_hold).
