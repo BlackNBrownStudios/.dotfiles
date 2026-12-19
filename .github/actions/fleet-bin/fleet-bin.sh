@@ -34,7 +34,7 @@ inputs() {
     tests/fixtures/time-use-commands.tsv tests/fixtures/typed-prompts.tsv
 }
 
-front_paths() { printf "$REL/%s\n" agent-queue agent-land claude-acct agent-ask fleet-bench fleet-sessions fleet-forge fleet-shepherd; }
+front_paths() { printf "$REL/%s\n" agent-queue agent-land claude-acct agent-ask fleet-bench fleet-sessions fleet-forge fleet-shepherd agent-core; }
 
 # fronts_key <rev>: an input missing at rev hashes as missing, so adding it later moves the key.
 fronts_key() {

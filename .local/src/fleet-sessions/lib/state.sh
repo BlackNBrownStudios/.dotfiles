@@ -265,7 +265,7 @@ explain() { sess_store explain --state "$STATE_FILE" -- "${1:-}"; }
 close_view() {
   local as=()
   [ "${1:-}" != --json ] || as=(--json)
-  sess_store close-view --state "$STATE_FILE" --stale "$(state_stale_secs)" "${as[@]}"
+  sess_store close-view --state "$STATE_FILE" --stale "$("$SESSIONS_BIN/agent-core" state stale-secs)" "${as[@]}"
 }
 
 # close_self <rows>: this session's own verdict, from a fresh collect (CLOSE_SELF names it) and not
@@ -313,7 +313,7 @@ on_worker() {
 close_self_held() {
   local row cwd dirty=0 ahead=0 tx started wake
   # The holder's row for this session, or the line saying why there is none yet (views.rs holder_row).
-  row="$(sess_store holder-row --state "$STATE_FILE" --stale "$(state_stale_secs)" -- "$CLOSE_SELF")" \
+  row="$(sess_store holder-row --state "$STATE_FILE" --stale "$("$SESSIONS_BIN/agent-core" state stale-secs)" -- "$CLOSE_SELF")" \
     || { printf '%s\n' "$row"; return 1; }
   cwd="$(jq -r '.cwd // empty' <<<"$row")"
   if [ -d "$cwd" ] && git -C "$cwd" rev-parse --git-dir >/dev/null 2>&1; then
@@ -687,5 +687,5 @@ list_view() {
   local worker=()
   # A worker runs no timer, and its own pass is blind (on_worker): only the lease holder's push helps.
   ! on_worker || worker=(--worker)
-  sess_store list-view --state "$STATE_FILE" --stale "$(state_stale_secs)" --order "$BUCKET_ORDER" "${worker[@]}"
+  sess_store list-view --state "$STATE_FILE" --stale "$("$SESSIONS_BIN/agent-core" state stale-secs)" --order "$BUCKET_ORDER" "${worker[@]}"
 }

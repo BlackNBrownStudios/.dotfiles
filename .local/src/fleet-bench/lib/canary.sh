@@ -95,7 +95,7 @@ canary_lane() {
 canary_opened() {
   local h sid tr
   IFS=$'\t' read -r h sid < <(jq -r '[.harness, .session_id // ""] | @tsv' <<<"$1")
-  [ "$h" = claude ] && [ -n "$sid" ] && tr=$(session_transcript "$sid") && [ -n "$tr" ] || { echo null; return 0; }
+  [ "$h" = claude ] && [ -n "$sid" ] && tr=$("$BENCH_BIN/agent-core" transcript "$sid") && [ -n "$tr" ] || { echo null; return 0; }
   jq -Rcn '[inputs | fromjson? | objects | select(.type == "assistant") | .message.content[]? | select(.type? == "tool_use")
       | if .name == "Read" then (.input.file_path // "" | select(endswith(".md")))
         elif .name == "Skill" then "skill:\(.input.skill // "?")"

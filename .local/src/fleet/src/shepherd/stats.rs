@@ -2,7 +2,7 @@
 //! publishes and the hub reads in process through [`Reader`]), `stuck` (the Sentinel watch
 //! shepherd-stuck's check), `passes [n]` and `budget <task text>`. Each reads the ledger as it is
 //! and writes nothing. The settings, the live sessions and tmux are read through their own homes:
-//! settings.sh, live-sessions.sh and the tmux server.
+//! settings.sh, agent-core's `live` and the tmux server.
 
 use super::budget::size_of;
 use super::conf;
@@ -28,7 +28,7 @@ pub fn urgent_re() -> String {
     env_set("FLEET_SHEPHERD_URGENT_RE").unwrap_or_else(|| URGENT_RE.to_string())
 }
 
-/// The ledger and the checkout's `.local` (its `lib/` holds settings.sh and live-sessions.sh).
+/// The ledger and the checkout's `.local` (its `lib/` holds settings.sh).
 pub struct Reader {
     local: PathBuf,
     ledger: PathBuf,
@@ -99,13 +99,8 @@ impl Reader {
 
     /// The registry file of the live claude holding session `id`, in any account.
     fn entry(&self, id: &str) -> Option<Value> {
-        let rows = bridge_out(&self.lib("live-sessions.sh"), "live_session_rows", &[], &[])?;
-        let f = rows.lines().find_map(|l| {
-            let mut c = l.split('\t');
-            let f = c.next()?;
-            (c.nth(1)? == id).then(|| f.to_string())
-        })?;
-        Some(crate::json::parse(&sys::slurp(Path::new(&f))).unwrap_or(Value::Null))
+        let f = agent_core::live::rows().into_iter().find(|r| r.sid == id)?.file;
+        Some(crate::json::parse(&sys::slurp(&f)).unwrap_or(Value::Null))
     }
 
     /// The pass session's claude status (idle, busy, shell, waiting), `gone` when no live claude

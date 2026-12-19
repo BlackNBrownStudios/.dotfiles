@@ -498,7 +498,7 @@ PY
   assert_success
   run bash -n "$BATS_TEST_TMPDIR/undo.sh"
   assert_success
-  run grep -c "live_session_files" "$BATS_TEST_TMPDIR/start.sh"
+  run grep -c '/.local/bin/agent-core" live files' "$BATS_TEST_TMPDIR/start.sh"
   assert_output 1
 }
 

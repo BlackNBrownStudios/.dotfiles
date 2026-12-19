@@ -1136,14 +1136,14 @@ start_jobs() {
 }
 
 # item_live_why <item json> -> why the item is still live in a run of its own, rc 1 when it is not: a Claude process
-# holds one of the conversations its `sessions:` lists (live_session_ids), or, for a run type reap watches by its
+# holds one of the conversations its `sessions:` lists (`agent-core live ids`), or, for a run type reap watches by its
 # process (codex), that run is live (process_run_live). A requeue drops `session:` but keeps `sessions:`, so a session
 # that went idle on the item still reads here: shoudl-we-put-some-resilient-dif-p7 sat idle in agent-19 while a pass
 # started agent-24 on it, which landed #3693 (2026-12-08, ar-8533). It reads this machine's processes only; an item
 # that ran on a fleet worker is reap's to settle there (host_item_gone) before it is queued again.
 item_live_why() {
   local sid ag lv
-  sid=$(comm -12 <(jq -r '.sessions // "" | split(" ")[] | select(. != "")' <<<"$1" | sort -u) <(live_session_ids) | awk 'NR == 1')
+  sid=$(comm -12 <(jq -r '.sessions // "" | split(" ")[] | select(. != "")' <<<"$1" | sort -u) <("$HERE/agent-core" live ids) | awk 'NR == 1')
   [ -z "$sid" ] || { echo "is still live in Claude conversation $sid"; return 0; }
   ag=$(jq -r '.agent // "claude"' <<<"$1")
   [ "$ag" != claude ] || return 1

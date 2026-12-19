@@ -6,7 +6,7 @@
 # with room, under its weekly pace), else `pick`, since a hand start is never refused. A run pass has
 # already chosen from `claude-acct room --json` (acct_room) and passes that account in RUN_ACCOUNT.
 # Empty for the main account or when claude-acct is missing. A resumed session works from any
-# account; its transcript is found on any of them (claude-transcript.sh).
+# account; its transcript is found on any of them (`agent-core transcript`).
 account_dir() {
   if [ "${RUN_ACCOUNT+set}" = set ]; then printf '%s' "$RUN_ACCOUNT"; return; fi
   local rows
@@ -217,7 +217,7 @@ cmd_lane_sandbox() { local sbx_env sbx_flags; lane_sandbox "$1" || return 1; pri
 # outlives its server: a permission-mode line, or the mode on a user turn, whichever is last.
 last_mode() {
   local t
-  t=$(session_transcript "$1")
+  t=$("$HERE/agent-core" transcript "$1")
   [ -n "$t" ] || return 0
   tac "$t" | grep -m1 -o '"permissionMode":"[A-Za-z]*"' | cut -d'"' -f4
 }

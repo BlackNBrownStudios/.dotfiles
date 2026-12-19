@@ -17,7 +17,7 @@ bridge	.local/src/fleet/src/sessions/runs.rs	1	P115
 bridge	.local/src/fleet/src/shepherd/conf.rs	1	P170
 bridge	.local/src/fleet/src/shepherd/pass.rs	1	P174,P176
 bridge	.local/src/fleet/src/shepherd/score.rs	2	P174,P176
-bridge	.local/src/fleet/src/shepherd/sys.rs	2	P173,P175
+bridge	.local/src/fleet/src/shepherd/sys.rs	2	P175,P178
 bridge	.pass.sh	2	keep: a script the shepherd writes and runs per pass, matched by name in ps, not a sourced lib
 bridge	agent-merge-proof.sh	1	P174
 bridge	agent-proof.sh	1	P174
@@ -28,20 +28,17 @@ bridge	calls.sh	1	P176
 bridge	capabilities.sh	2	P169
 bridge	chain-event.sh	1	P169
 bridge	ci-gate.sh	1	keep: a process name park's text matches in a command line, not a sourced lib
-bridge	claude-telemetry.sh	1	P173
-bridge	claude-transcript.sh	1	P173
+bridge	claude-telemetry.sh	1	P178
 bridge	dispatch-wake.sh	2	P143
 bridge	fleet-hosts.sh	7	P175
-bridge	fleet-state-doc.sh	1	P173
 bridge	judge.sh	5	P176
 bridge	launch-ready.sh	1	P172
-bridge	live-sessions.sh	4	P173
 bridge	machine-mode.sh	1	P169
 bridge	mem0.sh	1	P169
 bridge	origin-repo.sh	1	P172
-bridge	panel-palette.sh	3	P173
+bridge	panel-palette.sh	3	P176
 bridge	project-name.sh	8	P171
-bridge	prom.sh	2	P173
+bridge	prom.sh	2	P178
 bridge	run.sh	1	keep: a process name park's text matches in a command line, not a sourced lib
 bridge	settings.sh	10	P170
 bridge	suite.sh	1	keep: a process name park's text matches in a command line, not a sourced lib

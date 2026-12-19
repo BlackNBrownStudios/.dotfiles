@@ -8,6 +8,7 @@ pub mod bench;
 pub mod board_keys;
 pub mod call;
 pub mod clock;
+pub mod core_cli;
 pub mod ere;
 pub mod forge;
 pub mod hash;

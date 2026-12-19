@@ -5,12 +5,12 @@
 # freed_item <slug> -- exit 0 when the fleet state document shows the queue item's session as freed (WAITS_JQ frees).
 # fleet-sessions writes `.item` as {slug, is, row, also}: the slugs are slug and also while the item runs or waits
 # there (is own or here), never one that moved on to another session; a bare string is read too. A document older
-# than state_stale_secs, missing or unreadable names none, as pace_target reads it. One read a process.
+# than `agent-core state stale-secs`, missing or unreadable names none, as pace_target reads it. One read a process.
 # Why: read as a string, it matched nobody, and 11 heavy landing waiters plus a NEEDS one held 24 of 25 units
 # while 49 items waited (queue-age red, ar-4554).
 freed_item() {
   # bounded: an epoch second or a count
-  [ -n "${FREED_ITEMS+set}" ] || FREED_ITEMS=$(jq -r --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" "$WAITS_JQ"'
+  [ -n "${FREED_ITEMS+set}" ] || FREED_ITEMS=$(jq -r --argjson now "$(date +%s)" --argjson fresh "$("$HERE/agent-core" state stale-secs)" "$WAITS_JQ"'
     select($now - (.generated_epoch // 0) <= $fresh) | .sessions[] | select(frees) | .item
     | if type == "object" then select((.is // "own") | IN("own", "here")) | (.slug, (.also // [])[]) else . end
     | strings' "$FLEET_STATE_FILE" 2>/dev/null)
@@ -83,10 +83,10 @@ holder_takes() {
 }
 
 # live_counts -> LIVE_JQ's counts over the fleet state document ({live, needs, working, dispatch, stalled}), or nothing
-# when it is missing, unreadable or older than state_stale_secs: pace_target's read, and stalled_full's.
+# when it is missing, unreadable or older than `agent-core state stale-secs`: pace_target's read, and stalled_full's.
 live_counts() {
   # bounded: an epoch second or a count
-  jq -c --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
+  jq -c --argjson now "$(date +%s)" --argjson fresh "$("$HERE/agent-core" state stale-secs)" \
     'select($now - (.generated_epoch // 0) <= $fresh) | '"$LIVE_JQ" "$FLEET_STATE_FILE" 2>/dev/null
 }
 
@@ -114,7 +114,7 @@ live_counts() {
 # that cannot move never fill the target (NEEDS_LIVE is how many: headroom `needs`); one carrying on
 # past its own ask is busy and still counts (ar-3811, human 2026-11-20). WORKING_LIVE is how many of
 # TOTAL_LIVE are busy (WORKING, or NEEDS carrying on: headroom `working`). TARGET_BY says what set
-# TARGET: spare or unread. It is empty when the document is missing or older than state_stale_secs, and
+# TARGET: spare or unread. It is empty when the document is missing or older than `agent-core state stale-secs`, and
 # an unknown count holds every start.
 pace_target() {
   local spare live

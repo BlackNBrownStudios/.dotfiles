@@ -842,7 +842,7 @@ pub fn expire(env: &Env, dry: bool) -> Out {
 fn any_session(env: &Env, a: &Ask) -> bool {
     env.sessions(a).iter().any(|s| {
         // A dead bridge cannot say no session is alive: read it as one that is.
-        session::alive(s).unwrap_or(true)
+        session::alive(s)
     })
 }
 

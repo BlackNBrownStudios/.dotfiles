@@ -239,7 +239,7 @@ impl Facts {
         if sid.is_empty() && project.is_empty() {
             return Facts::default();
         }
-        let alive = !sid.is_empty() && session::alive(sid) == Ok(true);
+        let alive = !sid.is_empty() && session::alive(sid);
         let transcript = session::transcript(sid)
             .map(|t| t.to_string_lossy().into_owned())
             .unwrap_or_default();

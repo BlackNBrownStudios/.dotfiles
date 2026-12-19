@@ -384,14 +384,14 @@ on_host() {
 }
 
 # claude_pid_live <session ids> -- exit 0 when a Claude process recorded for one of those ids is
-# running (live_session_alive: its ~/.claude*/sessions/<pid>.json names the id, the pid is alive and not a
+# running (`agent-core live alive`: its ~/.claude*/sessions/<pid>.json names the id, the pid is alive and not a
 # zombie, and a recorded procStart matches, so a reused pid is not a session).
 # agent-panel is a view of those files and can leave a live Claude out; the process is what makes a
 # session gone.
 claude_pid_live() {
   local -a ids
   read -ra ids <<<"$1"
-  live_session_alive "${ids[@]}"
+  "$HERE/agent-core" live alive "${ids[@]}"
 }
 
 # park_ledger <tmux session> [<session ids>] -> the claude-acct park ledger that names the session, or one of
@@ -704,7 +704,7 @@ runnable_read() {
   holders=$(lock_holders) || { echo "runnable: lock_holders could not read the active items" >&2; return 1; }
   # The holders go by --rawfile: an open PR's every file is a lock (ar-10415), so one 530-file PR put the list past the
   # kernel's 128 KB cap on one argv entry and every read failed with "Argument list too long" (2026-12-18).
-  jq -sc --arg want "$1" --arg live " $(live_session_ids | paste -sd' ') " --rawfile holders <(printf '%s' "$holders") "$RUNNABLE_JQ$LOCK_JQ"'
+  jq -sc --arg want "$1" --arg live " $("$HERE/agent-core" live ids | paste -sd' ') " --rawfile holders <(printf '%s' "$holders") "$RUNNABLE_JQ$LOCK_JQ"'
     ($holders | split("\n") | map(select(length > 0) | split("\t") | {slug: .[0], key: .[1]})) as $held |
     def lock_bound: (lock_keys | length > 0) and (in_flight | not) and (.tags | words | index("red")) == null;
     def live_run: first((.sessions // "") | split(" ")[] | select(. != "") | . as $s | select($live | contains(" " + $s + " "))) // null;

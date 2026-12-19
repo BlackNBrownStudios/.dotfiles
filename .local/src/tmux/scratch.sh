@@ -14,8 +14,6 @@
 
 SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/panel-lib.sh" || exit 1
-# shellcheck source=../../lib/live-sessions.sh
-. "${SELF%/*}/../../lib/live-sessions.sh" || exit 1   # live_session_files
 
 SCRATCH_SERVER="${SCRATCH_SERVER:-hub}"
 SCRATCH_SESSION="${SCRATCH_SESSION:-scratch}"
@@ -29,7 +27,7 @@ SCRATCH_EXIT_TIMEOUT="${SCRATCH_EXIT_TIMEOUT:-10}" # mechanism: a guard on an ex
 _tmux() { tmux -L "$SCRATCH_SERVER" "$@"; }
 
 # _session_file <pane id> -- the session file of the live Claude in that scratch pane. Claude
-# writes one per process in each account's sessions/ dir (live_session_files lists the running ones), with
+# writes one per process in each account's sessions/ dir (`agent-core live files` lists the running ones), with
 # `tmux` set to "<session>:<window id>.<pane id>"; the accounts share files, so the first match is the one.
 _session_file() {
   local f
@@ -38,7 +36,7 @@ _session_file() {
       '(.tmux // "") | startswith($s) and endswith($p)' "$f" >/dev/null 2>&1 || continue
     printf '%s\n' "$f"
     return 0
-  done < <(live_session_files)
+  done < <("${SELF%/*}/../../bin/agent-core" live files)
   return 1
 }
 

@@ -91,7 +91,7 @@ context() {
 # ar-8860: a hold's by: name resolves to a live Claude session in the fleet state document, so a
 # session's context says the coordinator is reachable instead of leaving it to guess.
 state_doc() {
-  export FLEET_STATE_FILE="$SANDBOX/state.json" FLEET_STATE_DOC_LIB="$REPO_ROOT/.local/lib/fleet-state-doc.sh"
+  export FLEET_STATE_FILE="$SANDBOX/state.json" PREFLIGHT_AGENT_CORE="$REPO_ROOT/.local/bin/agent-core"
   jq -n --arg at "${2:-$(date +%s)}" --arg rows "$1" \
     '{schema: 1, generated_epoch: ($at | tonumber), vocab: {finished: ["DONE", "LANDED"]}, sessions: ($rows | fromjson)}' \
     > "$FLEET_STATE_FILE"

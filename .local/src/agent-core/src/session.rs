@@ -94,6 +94,33 @@ pub fn jsonl_path(session_id: &str, cwd: &str) -> PathBuf {
         .join(format!("{session_id}.jsonl"))
 }
 
+/// The transcript of session `sid` in any account under `home` (`.claude*/projects/*/<sid>.jsonl`),
+/// the first in byte order of the whole path when two accounts hold one (so `.claude-bnb/` sorts
+/// before `.claude/`, as the shell's listing did); `None` when none does. For a reader that
+/// has the session id but not its cwd ([`jsonl_path`] needs both); `agent-core transcript` is its CLI.
+pub fn transcript_in(home: &Path, sid: &str) -> Option<PathBuf> {
+    if sid.is_empty() || sid.contains('/') {
+        return None;
+    }
+    let name = format!("{sid}.{}", crate::paths::JSONL);
+    let mut hits: Vec<PathBuf> = fs::read_dir(home)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".claude"))
+        .flat_map(|e| crate::paths::subdirs(&e.path().join("projects")))
+        .map(|p| p.join(&name))
+        .filter(|f| f.is_file())
+        .collect();
+    hits.sort_by(|a, b| a.as_os_str().as_encoded_bytes().cmp(b.as_os_str().as_encoded_bytes()));
+    hits.into_iter().next()
+}
+
+/// [`transcript_in`] for this `$HOME`.
+pub fn transcript(sid: &str) -> Option<PathBuf> {
+    transcript_in(&home(), sid)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +141,27 @@ mod tests {
         assert_eq!(sessions.keys().copied().collect::<Vec<_>>(), vec![10]);
         assert_eq!(unreadable, vec![11]);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_transcript_is_found_in_any_account_by_its_session_id_alone() {
+        let home = std::env::temp_dir().join(format!("agent-core-transcript-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        for (acct, proj) in [(".claude", "-w-a"), (".claude-bnb", "-w-b"), (".claude-bnb", "-w-c")] {
+            fs::create_dir_all(home.join(acct).join("projects").join(proj)).unwrap();
+        }
+        let b = home.join(".claude-bnb/projects/-w-b/s1.jsonl");
+        fs::write(&b, "{}\n").unwrap();
+        fs::write(home.join(".claude-bnb/projects/-w-c/s1.jsonl"), "{}\n").unwrap();
+        fs::write(home.join(".claude/projects/-w-a/s2.jsonl"), "{}\n").unwrap();
+        assert_eq!(transcript_in(&home, "s1"), Some(b), "the first in path order");
+        assert_eq!(transcript_in(&home, "s2"), Some(home.join(".claude/projects/-w-a/s2.jsonl")));
+        fs::write(home.join(".claude/projects/-w-a/s1.jsonl"), "{}\n").unwrap();
+        assert_eq!(transcript_in(&home, "s1"), Some(home.join(".claude-bnb/projects/-w-b/s1.jsonl")), "an account's copy sorts before the main dir's, byte order");
+        assert_eq!(transcript_in(&home, "s3"), None);
+        assert_eq!(transcript_in(&home, ""), None);
+        assert_eq!(transcript_in(&home, "../-w-a/s2"), None, "an id is a name, never a path");
+        fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

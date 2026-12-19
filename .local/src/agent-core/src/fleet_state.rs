@@ -3,6 +3,9 @@
 //! row stays a `serde_json::Value`: each surface reads its own columns of it, and the schema owns
 //! their names. A missing or unreadable file is `None`; a document without a part gives the
 //! part's empty value, as every reader did before this type.
+//! It also owns the document's freshness: the stale age in `state.conf` ([`stale_secs`]), the
+//! check a reader runs before it trusts the rows ([`fresh`]) and the start-and-recheck loop a
+//! writer's caller runs to get a newer one ([`refresh`]).
 
 use std::path::Path;
 
@@ -55,6 +58,69 @@ impl FleetState {
     }
 }
 
+/// The conf key that holds the stale age, in seconds.
+pub const STALE_KEY: &str = "FLEET_STATE_STALE_SECS";
+
+/// The stale age `conf` sets: the value of its first `FLEET_STATE_STALE_SECS=` line. `Err` with
+/// the complaint when the conf is missing or the value is not a number, so a reader treats every
+/// document as stale and says why, never a default age.
+pub fn stale_secs(conf: &Path) -> Result<i64, String> {
+    let text = std::fs::read_to_string(conf).unwrap_or_default();
+    let prefix = format!("{STALE_KEY}=");
+    text.lines()
+        .find_map(|l| l.strip_prefix(&prefix))
+        .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| format!("{STALE_KEY} is not set to a number in {}", conf.display()))
+}
+
+/// The document at `file` when it was written no more than `max` seconds before `now`; `Err` with
+/// the complaint otherwise, naming `unit` as the thing to check.
+pub fn fresh(file: &Path, now: i64, max: i64, unit: &str) -> Result<FleetState, String> {
+    let doc = FleetState::read(file);
+    let Some(epoch) = doc.as_ref().and_then(FleetState::generated_epoch) else {
+        return Err(format!("no state document at {}: check {unit}", file.display()));
+    };
+    let age = now - epoch;
+    if age > max {
+        return Err(format!("the state document is {}m old: check {unit}", age / 60));
+    }
+    Ok(doc.unwrap_or_default())
+}
+
+/// The unit that writes the document.
+pub const SERVICE: &str = "fleet-state.service";
+
+/// Start the writer (`start`, which says whether it ran) until the document at `file` is fresh
+/// against `max` and written at or after `since`, two starts at most. Each complaint goes to
+/// `say`; `false` when the document is missing, stale, or still older than `since`.
+pub fn refresh(
+    file: &Path,
+    since: i64,
+    max: i64,
+    start: &mut dyn FnMut() -> Result<(), String>,
+    now: &dyn Fn() -> i64,
+    say: &mut dyn FnMut(String),
+) -> bool {
+    for n in 1..=2 {
+        if let Err(what) = start() {
+            say(format!("state_refresh: {what} failed (start {n})"));
+        }
+        match fresh(file, now(), max, SERVICE) {
+            Err(why) => {
+                say(format!("state_refresh: {why}"));
+                return false;
+            }
+            Ok(doc) if doc.generated_epoch().unwrap_or(0) >= since => return true,
+            Ok(_) => {}
+        }
+    }
+    say(format!(
+        "state_refresh: the state document still predates {since} after two starts: check {SERVICE}"
+    ));
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,5 +150,64 @@ mod tests {
         assert_eq!(FleetState::parse("not json"), None);
         assert_eq!(FleetState::read(Path::new("/nonexistent/state.json")), None);
         assert_eq!(FleetState::default().sessions(), None);
+    }
+
+    struct Dir(std::path::PathBuf);
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    fn dir(tag: &str) -> Dir {
+        let d = std::env::temp_dir().join(format!("fleet-state-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Dir(d)
+    }
+
+    #[test]
+    fn the_stale_age_is_the_confs_number_and_anything_else_is_an_error_naming_the_conf() {
+        let d = dir("conf");
+        let conf = d.0.join("state.conf");
+        std::fs::write(&conf, "# x\nFLEET_STATE_STALE_SECS=900\nFLEET_STATE_STALE_SECS=5\n").unwrap();
+        assert_eq!(stale_secs(&conf), Ok(900), "the first line wins");
+        for bad in ["FLEET_STATE_STALE_SECS=\n", "FLEET_STATE_STALE_SECS=9m\n", "OTHER=1\n"] {
+            std::fs::write(&conf, bad).unwrap();
+            let e = stale_secs(&conf).unwrap_err();
+            assert!(e.contains("is not set to a number in") && e.contains("state.conf"), "{e}");
+        }
+        assert!(stale_secs(&d.0.join("missing.conf")).is_err());
+    }
+
+    #[test]
+    fn a_document_is_fresh_within_the_age_and_otherwise_names_the_unit_to_check() {
+        let d = dir("fresh");
+        let f = d.0.join("state.json");
+        let unit = "fleet-state.timer";
+        let e = fresh(&f, 1000, 60, unit).unwrap_err();
+        assert_eq!(e, format!("no state document at {}: check {unit}", f.display()));
+        std::fs::write(&f, r#"{"generated_epoch": 1000, "sessions": [{"a": 1}]}"#).unwrap();
+        assert_eq!(fresh(&f, 1060, 60, unit).unwrap().sessions().map(<[_]>::len), Some(1));
+        assert_eq!(fresh(&f, 1200, 60, unit).unwrap_err(), "the state document is 3m old: check fleet-state.timer");
+    }
+
+    #[test]
+    fn a_refresh_starts_the_writer_until_the_document_postdates_since_two_starts_at_most() {
+        let d = dir("refresh");
+        let f = d.0.join("state.json");
+        let write = |e: i64| std::fs::write(&f, format!(r#"{{"generated_epoch": {e}}}"#)).unwrap();
+        let mut said = Vec::new();
+        let mut starts = 0;
+        write(1000);
+        let ok = refresh(&f, 0, 60, &mut || { starts += 1; Ok(()) }, &|| 1000, &mut |m| said.push(m));
+        assert!(ok && starts == 1 && said.is_empty());
+        let mut starts = 0;
+        let ok = refresh(&f, 2000, 60, &mut || { starts += 1; Ok(()) }, &|| 1000, &mut |m| said.push(m));
+        assert!(!ok && starts == 2);
+        assert!(said[0].contains("still predates 2000 after two starts"), "{said:?}");
+        said.clear();
+        let ok = refresh(&f, 0, 60, &mut || Err("start-it".into()), &|| 5000, &mut |m| said.push(m));
+        assert!(!ok);
+        assert_eq!(said, ["state_refresh: start-it failed (start 1)", "state_refresh: the state document is 66m old: check fleet-state.service"]);
     }
 }

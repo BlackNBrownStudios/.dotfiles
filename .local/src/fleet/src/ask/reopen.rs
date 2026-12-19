@@ -59,7 +59,7 @@ pub fn target(env: &Env, words: &[String]) -> (String, i32) {
             return (String::new(), EX_MISSING);
         }
         // A running process outside tmux has no pane to go to, and a second resume would fork it.
-        if session::alive(sid).unwrap_or(true) {
+        if session::alive(sid) {
             eprintln!("session {sid} still runs outside tmux; nothing to go to");
             return (String::new(), EX_MISSING);
         }
@@ -482,7 +482,7 @@ fn reopen_one(env: &Env, ask: &Ask, sid: &str) -> Result<Option<String>, Missed>
     }
     // A process still holding it outside tmux cannot be reopened, and an item queued for it would
     // start a second worker.
-    if session::alive(sid).unwrap_or(true) {
+    if session::alive(sid) {
         eprintln!("{id}: session {sid} still runs outside tmux; nothing to go to");
         return Err(Missed::Ended);
     }

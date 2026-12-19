@@ -14,7 +14,7 @@
 # Registry: ~/.agent/sessions/{project}/sessions.jsonl (one JSON line/session).
 # Live state: ~/.claude*/sessions/<pid>.json of every account, written by the Claude CLI itself -
 # gives sessionId, cwd, name and busy/idle without any hook of ours. Which files are running
-# sessions is live-sessions.sh's rule (live_session_files).
+# sessions is agent-core's rule (`agent-core live files`).
 # Agent axis only - nothing here touches ~/.notes/captures.
 
 set -uo pipefail
@@ -46,8 +46,7 @@ command -v jq >/dev/null 2>&1 || { echo "sessions: jq is required" >&2; exit 1; 
 . "${PROJECT_NAME_LIB:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../src/tmux/panel-lib.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/tmux/panel-lib.sh" || exit 1
-# shellcheck source=../lib/live-sessions.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/live-sessions.sh" || exit 1   # live_session_files: live_lines
+SESSIONS_CORE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-core"   # `agent-core live files`: live_lines
 # shellcheck source=../lib/typed-prefixes.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/typed-prefixes.sh" || exit 1   # HARNESS_PREFIXES
 
@@ -95,7 +94,7 @@ live_lines() {
   # "interactive" for both, so a wave scoping in the background used to render as the
   # same dim idle row an abandoned session gets - which is how a running wave looked
   # like nothing happening.
-  live_session_files | tr '\n' '\0' \
+  "$SESSIONS_CORE" live files | tr '\n' '\0' \
     | xargs -0 -r jq -rc '
         select(.sessionId != null)
         | [ .sessionId,
@@ -103,7 +102,7 @@ live_lines() {
             (if (.nameSource // "") == "derived" then "-" else (.name // "-") end),
             (.cwd // "-"),
             (((.startedAt // 0) / 1000) | floor | tostring),
-            ((.pid // (input_filename | split("/") | last | rtrimstr(".json"))) | tostring),   # the file name is the pid, as live-sessions.sh reads it
+            ((.pid // (input_filename | split("/") | last | rtrimstr(".json"))) | tostring),   # the file name is the pid, as agent-core reads it
             (.entrypoint // "-") ]
         | map(if . == "" then "-" else . end) | @tsv' 2>/dev/null || true
   # Never fail. These files are created and removed as sessions start and stop,
