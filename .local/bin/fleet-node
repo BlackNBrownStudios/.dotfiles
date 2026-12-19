@@ -589,7 +589,7 @@ holder_size() {
 }
 
 # owner_needs -> what the holder runs, read from its owners rather than listed here (ar-7433): razer-laptop
-# passed a hand-written list and held `fleet` without agent-action and timebox linked, the Sentinel dead-man
+# passed a hand-written list and held `fleet` without kblab and timebox linked, the Sentinel dead-man
 # URL, and the memory for agent-web beside 15 session units.
 owner_needs() {
   tool_needs

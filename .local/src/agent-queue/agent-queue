@@ -501,7 +501,7 @@ MIX_JQ='def mix($m; bucket): ($m.classes | map(.name)) as $names | class_index($
 
 # The one resolver of which lab project an item's work counts on, inside a repo that holds several
 # (the playground's games, dotfiles' agent-runtime and notes-cockpit): project_credit (addsteps.rs) at add,
-# cmd_attribute at land. Both only move an item between projects that share one checkout.
+# attribute (fleet src/queue/setverbs.rs) at land. Both only move an item between projects that share one checkout.
 
 # plan_add_waiting: add_plan, rerun while the queue stays locked. Each take_lock already waits
 # LOCK_WAIT, so a rerun is the wait, not a delay: PLAN_LOCK_TRIES of them bound it. A rerun keeps the
@@ -556,7 +556,7 @@ AQ_EX_PHASE_OPEN=9
 # writer is never left unpushed.
 # `store` is the binary's own verb (the store core); reaching the bash means the binary predates it.
 [ "${1:-}" != store ] || { echo "agent-queue: store: the fleet build is older than this bash; rebuild it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit "$EX_CONFIG"; }
-AQ_READ_VERBS="list next show stats mix gate admission plan-drift drop-evidence credit-of overlaps owner-check grant-names glue"
+AQ_READ_VERBS="list next show stats mix gate admission plan-drift drop-evidence overlaps owner-check glue"
 aq_read=''
 for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; break; }; done
 [ -n "$aq_read" ] || store_hook
@@ -579,13 +579,10 @@ case "${1:-}" in
   # add is the native verb (fleet src/queue/add.rs), which execs this entry only for add --plan.
   add) shift; aq_store add-guard --map "$AQ_MAP" -- "$@" || exit 1; cmd_add_plan "$@" ;;
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
-  list | next | show | claim | cancel | drop | return | reclose | bump | place | retask | comment | link | attribute | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  list | next | show | claim | cancel | drop | return | reclose | link | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
   drop-evidence) shift; cmd_drop_evidence "$@" ;;
-  rehome) shift; cmd_rehome "$@" ;;
-  credit-of) shift; cmd_credit_of "$@" ;;
   overlaps) shift; cmd_overlaps "$@" ;;
   owner-check) shift; cmd_owner_check "$@" ;;
-  grant-names) shift; cmd_grant_names "$@" ;;
   glue) shift; cmd_glue "$@" ;;
   outbox-filed) shift; cmd_outbox_filed "$@" ;;
   settle-after) shift; cmd_settle_after "$@" ;;

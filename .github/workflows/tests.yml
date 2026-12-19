@@ -1353,7 +1353,7 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
 
   # The fleet tools' fronts (.local/src/fleet, the Rust port's crate): .local/bin/agent-queue,
-  # .local/bin/claude-acct, .local/bin/agent-ask, .local/bin/fleet-bench and .local/bin/fleet-sessions link to its built binaries, which a fresh checkout lacks, and the lean and
+  # .local/bin/agent-land, .local/bin/claude-acct, .local/bin/agent-ask, .local/bin/fleet-bench and .local/bin/fleet-sessions link to its built binaries, which a fresh checkout lacks, and the lean and
   # editors images have no toolchain. This job builds them once in the rust stage, or restores them
   # from a cache keyed on the crate and the bash whose hashes they embed, and hands them to every bats
   # job as an artifact (.github/actions/queue-bin). It runs beside weights, both after image, so a bats
@@ -1414,6 +1414,7 @@ jobs:
       - name: The fronts match this checkout's bash
         run: |
           tests/docker.sh --run .local/src/fleet/target/release/agent-queue --version
+          tests/docker.sh --run .local/src/fleet/target/release/agent-land --version
           tests/docker.sh --run .local/src/fleet/target/release/claude-acct --version
           tests/docker.sh --run .local/src/fleet/target/release/agent-ask --version
           tests/docker.sh --run .local/src/fleet/target/release/fleet-bench --version

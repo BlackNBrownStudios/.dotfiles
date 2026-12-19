@@ -84,7 +84,7 @@ owners_all() {
     chmod +x "$HOME/.local/bin/$name"
   done
   # The tracked links into the fleet crate's build: fronts whose --version passes.
-  for name in agent-queue claude-acct agent-ask fleet-bench fleet-sessions fleet-forge fleet-shepherd; do
+  for name in agent-queue agent-land claude-acct agent-ask fleet-bench fleet-sessions fleet-forge fleet-shepherd; do
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done
@@ -840,10 +840,10 @@ tools_all() {
 
 @test "a tool the installer links and this machine lacks is a need, read from the installer's list" {
   lease_ready_all
-  rm "$HOME/.local/bin/agent-action"
+  rm "$HOME/.local/bin/kblab"
   run "$FLEET_NODE" ready
   assert_failure 1
-  assert_output --partial 'agent-action is not linked in ~/.local/bin'
+  assert_output --partial 'kblab is not linked in ~/.local/bin'
   refute_output --partial 'timebox'
 }
 

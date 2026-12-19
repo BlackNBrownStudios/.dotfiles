@@ -656,7 +656,7 @@ read_open() { [ -n "$queue_read" ] || { queue_items=$(aq_retry list --json 2>/de
 
 # row_worker <board>:<id> -> the slug of another open item (read_open) that works or takes that row, else nothing.
 # A row two items name closes with the last of them to land, never under the other: agent-queue's
-# link_row and repoint_row keep the same rule (ar-1793).
+# link_row and repoint_row (fleet src/queue/setrows.rs) keep the same rule (ar-1793).
 row_worker() {
   jq -rs --arg r "${1,,}" --arg s "$item" 'first(.[] | select(.slug != $s and ((.row // "" | ascii_downcase) == $r or ((.takes // "" | ascii_downcase | split(" ")) | index($r)) != null)) | .slug) // empty' <<<"$queue_items"
 }

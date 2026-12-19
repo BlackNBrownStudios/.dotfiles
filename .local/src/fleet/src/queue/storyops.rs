@@ -17,9 +17,8 @@ use project_map::Registry;
 use std::cell::RefCell;
 use std::path::Path;
 
-pub(crate) const OPS: [(&str, &[&str]); 10] = [
+pub(crate) const OPS: [(&str, &[&str]); 9] = [
     ("project-board", &["--project", "--map"]),
-    ("row-brief", &["--words", "--body"]),
     (
         "file-story",
         &[
@@ -115,10 +114,6 @@ pub(super) fn row_owner(
 pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     match c.op.as_str() {
         "project-board" => Ok(project_board(c)),
-        "row-brief" => {
-            print!("{}", story::row_brief(v(c, "--words"), v(c, "--body")));
-            Ok(0)
-        }
         "file-story" => file_story(c, n),
         "link-row" => link_row(c, n),
         "prior-story" => prior_story(c, n),
@@ -326,10 +321,6 @@ mod tests {
             ),
             1
         );
-        assert_eq!(
-            exit(d, &["row-brief", "--words", "a", "--body", "-a\nb"]),
-            0
-        );
         // A project with no lab refuses a linked row, as `die` did.
         let link = [
             "--held",
@@ -357,7 +348,7 @@ mod tests {
             crate::call::EX_USAGE
         );
         assert_eq!(
-            exit(d, &["row-brief", "--title", "x"]),
+            exit(d, &["project-board", "--title", "x"]),
             crate::call::EX_USAGE
         );
     }

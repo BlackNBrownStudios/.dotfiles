@@ -234,26 +234,7 @@ pub fn before_marker(text: &str) -> &str {
     }
 }
 
-/// `text` with every closed `<!-- ... -->` comment taken out and the gap it leaves one space: a
-/// row title as a writer gives it, whose marker only the filing writes. An unclosed `<!--` stays,
-/// and a text with no comment comes back as it is.
-pub fn without_comments(text: &str) -> String {
-    let (mut out, mut rest, mut cut) = (String::new(), text, false);
-    while let Some(i) = rest.find("<!--") {
-        let Some(j) = rest[i..].find("-->") else {
-            break;
-        };
-        out.push_str(&rest[..i]);
-        out.push(' ');
-        rest = &rest[i + j + 3..];
-        cut = true;
-    }
-    if !cut {
-        return text.to_string();
-    }
-    out.push_str(rest);
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
+pub use agent_core::lines::without_comments;
 
 /// Core text of a task line AS THE HUMAN TYPED IT: checkbox, HTML markers, created, due, done,
 /// priority and release tags and a legacy trailing day-count stripped, case preserved.
