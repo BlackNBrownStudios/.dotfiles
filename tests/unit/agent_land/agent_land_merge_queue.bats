@@ -139,19 +139,25 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
 
 # ar-10351 (#6146): GitHub never enqueues a CONFLICTING PR, and its auto-merge stays set, so the wait must not sit out
 # CHECKS_WAIT_TIMEOUT: it returns on the second read and says to merge the base in, reading no merge_group run.
-@test "a CONFLICTING PR with auto-merge requested was never enqueued: pr_queue_wait returns at once and says merge main in (ar-10351)" {
+# ar-10224 (#6095): it exits 3, the conflict exit, after one QUEUE_POLL, never 1, and records the stop as a conflict.
+@test "a CONFLICTING PR with auto-merge requested was never enqueued: agent-land exits 3 at once and says merge main in (ar-10351, ar-10224)" {
   queue_base
   printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
   conflicting='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":{"enabledAt":"2026-12-08T00:00:00Z"},"mergeable":"CONFLICTING","timelineItems":{"nodes":[]}}'
   printf '%s\n' "$conflicting" "$conflicting" >"$NOTES_FIXTURE/queue.seq"
   fake_sleep
   run "$LAND" 42 --item ship
-  assert_failure 1
+  assert_failure 3
   assert_output --partial "#42 never entered main's merge queue: its head conflicts with main (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR, though its auto-merge stays set; merge origin/main in, resolve, push, then re-run agent-land"
+  refute_output --partial 'merge failed'
   refute_output --partial 'still in main'
   refute_output --partial 'fix the red'
   run grep -c '^gh run list.*merge_group' "$LOG"
   assert_output 0
+  run grep -c '^sleep 30$' "$LOG"
+  assert_output 1
+  run grep -- '--action land-failed' "$LOG"
+  assert_output --partial '--why conflict: #42 never entered'
 }
 
 @test "a merge_conflict removal (#5743) says merge origin/main in and re-run, never 'fix the red', reading no merge_group run" {
@@ -162,7 +168,7 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
   echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"completed","conclusion":"failure"}]' >"$NOTES_FIXTURE/queue.runs"
   fake_sleep
   run "$LAND" 42 --item ship
-  assert_failure 1
+  assert_failure 3
   assert_output --partial "#42 left main's merge queue unmerged (merge_conflict): its head conflicts with main or an entry ahead of it in the queue, no red to fix; merge origin/main in (once that entry lands), resolve, push, then re-run agent-land"
   refute_output --partial 'fix the red'
   refute_output --partial 'fix-ci'
@@ -503,8 +509,7 @@ QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
 # ar-9179: a queue wait that timed out with the PR still queued is the queue's stall, not the PR's: the
 # item carries the head and base tip it saw, so fleet-dispatch own_parked_pr counts no land try for it.
 @test "a queue wait that times out stamps the item queue_stall with its head, base, base tip and time; no tip read stamps nothing" {
-  . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
-  . "$REPO_ROOT/.local/src/agent-land/lib/forge.sh"
+  source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
   QUEUE_BUSY=75 QUEUE_TRIES=1 item=ship base=main
   printf 'abcabcabcabcabca\n' >"$NOTES_FIXTURE/remote.tip"
   queue_stall_stamp 0123456789abcdef
@@ -523,13 +528,11 @@ QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
 # the rm on PATH is a script, as Claude's rm-guard is, whose warning after a good read reached jq.
 # reaped_run CMD...: CMD (a forge.sh function) run from a cwd deleted under it, with no -R (a landing with no
 # --repo and no pr: on its item), in a subshell: the libs stay out of the test shell, whose bats-support fail
-# core.sh's would replace.
+# the entry's would replace.
 reaped_run() (
   mkdir -p "$BATS_TEST_TMPDIR/guard" && printf '#!/usr/bin/env bash\nexec /usr/bin/env -i PATH=/usr/bin:/bin rm "$@"\n' >"$BATS_TEST_TMPDIR/guard/rm"
   chmod +x "$BATS_TEST_TMPDIR/guard/rm" && PATH="$BATS_TEST_TMPDIR/guard:$PATH"
-  . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
-  . "$REPO_ROOT/.local/src/agent-land/lib/forge.sh"
-  . "$REPO_ROOT/.local/src/agent-land/lib/checks.sh"
+  source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
   . "$REPO_ROOT/.local/lib/scratch.sh"
   pr=42 pr_ref=o/r#42 repo='' base=main R=() CHECKS_WAIT_TIMEOUT=60 QUEUE_POLL=0 LAND_T0=$SECONDS SCRATCH=$BATS_TEST_TMPDIR
   mkdir "$BATS_TEST_TMPDIR/wt" && cd "$BATS_TEST_TMPDIR/wt" && rmdir "$BATS_TEST_TMPDIR/wt" || exit 9

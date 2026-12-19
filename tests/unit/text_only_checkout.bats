@@ -75,6 +75,43 @@ checkouts() {
   ((${#lines[@]} >= 6)) || fail "found ${#lines[@]} text-only checkouts, expected the weights, picks and fast-shard pairs"
 }
 
+# workflow_env FILE NAME -> the value of NAME in FILE's top-level env: block (2-space keys under a
+# column-0 `env:`), empty when it is not there. A job's or step's env sits deeper and is never read.
+workflow_env() {
+  awk -v k="$2" '
+    /^[^ #]/ { top = ($0 == "env:") }
+    top && $1 == k ":" { print $2; exit }
+  ' "$1"
+}
+
+@test "every blob:none workflow aborts a silent git transfer inside the checkout guard (ar-10545)" {
+  # A dead connection left git silent until the 2 minute guard, twice in job 155470830651, and the
+  # action's fetch retry never ran. The action fetches up to 3 times with waits of up to 20 s, so
+  # three silent attempts must end inside tests.yml's shortest checkout guard.
+  local f limit time guard n=0
+  guard=$(sed -nE '/^      - id: checkout$/,/^      - /s/^ {8}timeout-minutes: ([0-9]+)$/\1/p' "$WF/tests.yml" | sort -n | head -1)
+  [ -n "$guard" ] || fail "tests.yml has no id: checkout step with a timeout-minutes: the guard moved"
+  for f in "$WF"/*.yml; do
+    grep -qE '^ +filter: blob:none$' "$f" || continue
+    n=$((n + 1))
+    limit=$(workflow_env "$f" GIT_HTTP_LOW_SPEED_LIMIT)
+    time=$(workflow_env "$f" GIT_HTTP_LOW_SPEED_TIME)
+    [[ "$limit" =~ ^[1-9][0-9]*$ ]] || fail "$(basename "$f"): workflow env has no GIT_HTTP_LOW_SPEED_LIMIT (got '$limit')"
+    [[ "$time" =~ ^[1-9][0-9]*$ ]] || fail "$(basename "$f"): workflow env has no GIT_HTTP_LOW_SPEED_TIME (got '$time')"
+    ((3 * time + 2 * 20 < guard * 60)) || fail "$(basename "$f"): GIT_HTTP_LOW_SPEED_TIME=$time lets three dead fetches overrun the ${guard} minute guard"
+    ((time >= 10)) || fail "$(basename "$f"): GIT_HTTP_LOW_SPEED_TIME=$time would trip on a live transfer (healthy fetch phase: 4 s max)"
+  done
+  ((n >= 5)) || fail "found $n blob:none workflows, expected tests, queue-doc, ledger, gate-guard and skill-lint"
+}
+
+@test "workflow_env reads the top-level env only" {
+  printf 'env:\n  A: 1\n  # B: 9\njobs:\n  x:\n    env:\n      B: 2\n' > "$BATS_TEST_TMPDIR/wf.yml"
+  run workflow_env "$BATS_TEST_TMPDIR/wf.yml" A
+  assert_output 1
+  run workflow_env "$BATS_TEST_TMPDIR/wf.yml" B
+  assert_output ''
+}
+
 @test "checkouts flags an uncapped text-only checkout as bare" {
   printf '      - uses: actions/checkout@v4\n        with: *text-only\n' > "$BATS_TEST_TMPDIR/wf.yml"
   run checkouts "$BATS_TEST_TMPDIR/wf.yml"

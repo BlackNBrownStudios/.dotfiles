@@ -1170,10 +1170,8 @@ fn a_parent_of_an_unverified_child_closes_unverified() {
 // moved" while an item was queued on it. A parent a live item holds is that item's to close, and
 // a dup target took the dropped row's work, so neither closes with its last child.
 fn stub_queue(v: &Vault, script: &str) {
-    use std::os::unix::fs::PermissionsExt;
     let bin = v.root.join("agent-queue");
-    fs::write(&bin, script).unwrap();
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::exec_stub::write_exec(&bin, script);
     super::super::QUEUE.with(|q| *q.borrow_mut() = bin.to_string_lossy().into_owned());
 }
 

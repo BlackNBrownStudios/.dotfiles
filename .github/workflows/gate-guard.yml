@@ -34,6 +34,12 @@ on:
 permissions:
   contents: read
 
+# git aborts a checkout transfer silent for 20 s, so a dead connection fails into the action's fetch
+# retry instead of hanging to the job cap (why and the numbers: tests.yml's env, ar-10545).
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1
+  GIT_HTTP_LOW_SPEED_TIME: 20
+
 jobs:
   guard:
     name: gate guard
@@ -123,6 +129,18 @@ jobs:
       # a row's source, which lives on the workstation, is not re-read. Each row's `measure` is a
       # shell command the PR may have written, and --check runs it, so the register is checked with
       # every measure stripped: no step here runs the PR's code.
+      # rules --check derives each row's state in the fleet-bench binary (P59). This light pod
+      # cannot build it in 5 minutes, so the prebuilt fronts for guard's main come from the LAN
+      # registry, where queue-bin saved them before that tree landed (ar-9054). The caller passes
+      # its secrets with `secrets: inherit`.
+      - name: Fleet fronts (prebuilt fleet-bench)
+        if: inputs.overlay
+        uses: ./guard/.github/actions/fleet-bin
+        with:
+          path: guard
+          fronts: fleet-bench
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - name: Rules register (fleet-bench rules --check)
         if: inputs.overlay
         run: |

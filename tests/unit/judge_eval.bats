@@ -489,6 +489,40 @@ cell() {
   assert_failure 2
 }
 
+@test "off the lease holder a singleton lane's calls are read on the holder, and a holder that does not answer is refused by name (ar-10405)" {
+  # dispatch-judge is a call lane of the singleton fleet-dispatch; ask-judge's caller has no conf, so every machine makes its own
+  printf 'KIND=call\nCALLER=fleet-dispatch\n' >> "$AGENTCTL_CONF_DIR/dispatch-judge.conf"
+  printf 'KIND=call\nCALLER=agent-ask\n' >> "$AGENTCTL_CONF_DIR/ask-judge.conf"
+  echo 'SCOPE=singleton' > "$AGENTCTL_CONF_DIR/fleet-dispatch.conf"
+  local sha; sha="$(git hash-object "$HOME/dispatch-policy.md")"
+  { call h1 dispatch-judge "$sha" 1000 0.1; call h2 dispatch-judge "$sha" 3000 0.2; call h3 ask-judge "$sha" 1 0; } > "$HOME/holder-calls.jsonl"
+  jq -cn --arg at "$(date -Iseconds)" '{verdict: "dispatch", project: "p", key: "row one", at: $at, rule: "fits", judge_call: "h1"}' > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  # holder-box answers with its own calls.jsonl; any other machine does not answer
+  cat > "$SANDBOX/bin/fleet-host-run" <<EOF
+#!/usr/bin/env bash
+[ "\$1" = holder-box ] || { echo "ssh: connect to host \$1: No route to host" >&2; exit 255; }
+shift; [ "\$1" = judge-eval ] && shift
+AGENTCTL_CALLS="$HOME/holder-calls.jsonl" FLEET_LEASE_STUB_RC=0 exec "$JUDGE_EVAL" "\$@"
+EOF
+  chmod +x "$SANDBOX/bin/fleet-host-run"
+  export FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=holder-box
+  run --separate-stderr "$JUDGE_EVAL" --all --json
+  assert_success
+  # the holder's two dispatch calls, not this machine's d1; ask-judge's is this machine's c1 (c0 is an older prompt's)
+  assert_equal "$(jq -c '[.agents[] | select(.agent | IN("dispatch-judge", "ask-judge")) | [.agent, .calls.n]]' <<<"$output")" '[["ask-judge",1],["dispatch-judge",2]]'
+  assert_equal "$(jq -c '.agents[] | select(.agent == "dispatch-judge") | .total.verdicts' <<<"$output")" 1
+  [[ "$stderr" == *"the calls of ask-sweep dispatch-judge inbox-plan inbox-triage are read on holder-box, which holds the fleet lease"* ]]
+  # negative control: a holder that does not answer is a refusal naming it, never 0 calls
+  FLEET_LEASE_STUB_HOLDER=gone-box run "$JUDGE_EVAL" dispatch-judge --json
+  assert_failure 1
+  assert_output --partial 'the calls of dispatch-judge are on gone-box, which holds the fleet lease, and could not be read there (gone-box did not answer ssh): run judge-eval on gone-box'
+  # no holder known: this machine's own calls, and a line saying so
+  FLEET_LEASE_STUB_RC=2 FLEET_LEASE_STUB_HOLDER= run --separate-stderr "$JUDGE_EVAL" dispatch-judge --json
+  assert_success
+  assert_equal "$(jq -c '.agents[0].calls.n' <<<"$output")" 1
+  [[ "$stderr" == *"no machine is known to hold the fleet lease (fleet-lease status --lease fleet), so the calls of dispatch-judge"* ]]
+}
+
 # --- the registry and the runner lanes ------------------------------------------------------
 
 @test "the lanes are the confs that name a SCORE: one without it is not a lane" {

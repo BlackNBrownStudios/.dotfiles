@@ -2,11 +2,12 @@
 //! `live_owner`, `cmd_overlaps` and `row_last_done`, and the plan phase a task names). An add, a set, a plan's
 //! queueing and notes' overlap report all ask it, so one red, one row, one PR and one plan phase
 //! each have one live item. It reads the active item files as `collect_rows` listed them (the
-//! header's last value of a key wins, `row` as ITEM_JQ derives it), under the shared lock the store op
+//! header's last value of a key wins, `row` as items.rs derive_row derives it), under the shared lock the store op
 //! takes unless the caller passes `--held`.
 
 use super::store;
 use crate::clock;
+use crate::json::Value;
 use agent_core::caller::base;
 use std::fs;
 use std::io::Write;
@@ -35,7 +36,7 @@ pub struct Item {
 }
 
 impl Item {
-    /// The item in `text`, or `None` for a file with no `slug:` value (item_recs skips one).
+    /// The item in `text`, or `None` for a file with no `slug:` value (items.rs skips one too).
     /// A header line is `<key>:<value>` with a key of one character or more, the value's leading
     /// spaces cut; the header ends at the first line that is exactly `---`.
     pub fn parse(state: &str, text: &str) -> Option<Item> {
@@ -106,6 +107,58 @@ impl Item {
         base(&self.plan) == b || (!self.replay() && self.task.contains(&format!("/{b}")))
     }
 
+    /// The item a JSON line names (a queue item, or a board row shaped like one), each field as
+    /// jq's `.<key> // ""` reads it; `row` as written, not derived.
+    pub fn from_json(v: &Value) -> Item {
+        let f = |k: &str| {
+            let x = v.at(k);
+            if x.truthy() {
+                x.text()
+            } else {
+                String::new()
+            }
+        };
+        Item {
+            slug: f("slug"),
+            state: f("state"),
+            session: f("session"),
+            sessions: f("sessions"),
+            project: f("project"),
+            area: f("area"),
+            tags: f("tags"),
+            row: f("row"),
+            takes: f("takes"),
+            pr: f("pr"),
+            open_pr: f("open_pr"),
+            plan: f("plan"),
+            phases: f("phases"),
+            from: f("from"),
+            task: f("task"),
+        }
+    }
+
+    /// PLAN_ITEMS_JQ `holds_plan`: it holds phases of `plan` for a session reading its own plan's
+    /// open phases: its `plan:` is a file of that name, or (a canary aside) its task says
+    /// `Phase N of <path>` with the file's name in that path, before any `: `, `; ` or `.md ` (a
+    /// later path is cited, not held). A task that only cites the path holds none (ar-288).
+    pub fn holds_plan(&self, plan: &str) -> bool {
+        let b = format!("/{}", base(plan));
+        base(&self.plan) == &b[1..]
+            || (!self.replay()
+                && phase_refs(&self.task).iter().any(|r| {
+                    r.find(&b).is_some_and(|i| {
+                        let lead = &r[..i];
+                        ![": ", "; ", ".md "].iter().any(|s| lead.contains(s))
+                    })
+                }))
+    }
+
+    /// PLAN_ITEMS_JQ `holds_any_plan`: true of every item `holds_plan` is true of for some plan, so
+    /// fleet-sessions keeps only those once a pass and tests each row's plan on them alone (ar-8333).
+    pub fn holds_any_plan(&self) -> bool {
+        !self.plan.is_empty() || (!self.replay() && !phase_refs(&self.task).is_empty())
+    }
+
     /// live_owner's `holds_phase`: the item holds phase `n` of `file`: `phases:` of its `plan:`,
     /// else its task's first line, "P4 of <plan>" or "Plan: <plan> phase 4", or a line of its task
     /// that opens with add_plan's brief, "Phase 4 of the plan <plan>" (a phase promoted from its
@@ -121,6 +174,70 @@ impl Item {
             || plan_phase(first, n, &b)
             || task.split('\n').any(|l| brief_phase(l, n, &b))
     }
+}
+
+/// `s` with `p` cut from its front, in any ASCII case.
+pub(crate) fn strip_icase<'a>(s: &'a str, p: &str) -> Option<&'a str> {
+    s.get(..p.len())
+        .filter(|h| h.eq_ignore_ascii_case(p))
+        .map(|_| &s[p.len()..])
+}
+
+/// The byte length of the `[^\s:,]+` run `s` opens with, 0 for none.
+pub(crate) fn token(s: &str) -> usize {
+    s.find(|c: char| c.is_whitespace() || c == ':' || c == ',')
+        .unwrap_or(s.len())
+}
+
+/// `(?i)phases? <t>( and <t>)* of (the plan )?[~/]` at the front of `s` (`<t>` a `[^\s:,]+` run):
+/// the offset of that `~` or `/`. Each `<t>` runs to the next space, so the greedy reading is the
+/// only one a regex could find.
+fn phase_ref(s: &str) -> Option<usize> {
+    let r = strip_icase(s, "phase")?;
+    let r = r
+        .strip_prefix(['s', 'S'])
+        .filter(|r| r.starts_with(' '))
+        .unwrap_or(r);
+    let mut r = r.strip_prefix(' ')?;
+    loop {
+        let t = token(r);
+        if t == 0 {
+            return None;
+        }
+        r = &r[t..];
+        match strip_icase(r, " and ") {
+            Some(next) => r = next,
+            None => break,
+        }
+    }
+    let r = strip_icase(r, " of ")?;
+    let r = strip_icase(r, "the plan ")
+        .filter(|p| p.starts_with(['~', '/']))
+        .unwrap_or(r);
+    r.starts_with(['~', '/']).then(|| s.len() - r.len())
+}
+
+/// Every PLAN_ITEMS_JQ phase reference in `task`, as its global match finds them (each at a word
+/// boundary, the next search from the end of the last): the text from the path's `~` or `/` to the
+/// end of its line.
+fn phase_refs(task: &str) -> Vec<&str> {
+    let mut refs = Vec::new();
+    let mut i = 0;
+    while let Some(c) = task[i..].chars().next() {
+        let bound = !task[..i]
+            .chars()
+            .next_back()
+            .is_some_and(|p| p.is_alphanumeric() || p == '_');
+        if let Some(at) = phase_ref(&task[i..]).filter(|_| bound) {
+            let r = &task[i + at..];
+            let r = &r[..r.find('\n').unwrap_or(r.len())];
+            refs.push(r);
+            i += at + r.len();
+        } else {
+            i += c.len_utf8();
+        }
+    }
+    refs
 }
 
 /// What may follow a plan file named in a task: `[.,;:) ]` or the end.
@@ -224,10 +341,10 @@ pub fn active_items(dir: &Path) -> Vec<Item> {
         .collect()
 }
 
-/// SKIP_AWK's answer for an active file with no `slug:` header: say so on stderr at every read, and
+/// The one answer for an active file with no `slug:` header (here and items.rs): say so on stderr at every read, and
 /// log `<time>\t<file>\tno slug header` to `<dir>/headerless.log` once per file (dispatch drops
 /// stderr, so the log is the record a human finds). An unwritable log is silent.
-fn skip_headerless(dir: &Path, f: &Path) {
+pub(crate) fn skip_headerless(dir: &Path, f: &Path) {
     let log = dir.join("headerless.log");
     let file = f.display().to_string();
     eprintln!(
@@ -245,7 +362,7 @@ fn skip_headerless(dir: &Path, f: &Path) {
             .append(true)
             .open(&log)
             .and_then(|mut w| {
-                let now = clock::utc_iso(clock::now());
+                let now = clock::utc_z(clock::now());
                 writeln!(w, "{now}\t{file}\tno slug header")
             });
     }
@@ -720,5 +837,56 @@ mod tests {
             !log.contains("1-d.md"),
             "a done file is never an active item's skip"
         );
+    }
+
+    fn items_of(list: &str) -> Vec<Item> {
+        crate::json::parse(list)
+            .unwrap()
+            .items()
+            .iter()
+            .map(Item::from_json)
+            .collect()
+    }
+
+    #[test]
+    fn holds_plan_takes_a_phase_of_the_plan_and_holds_any_plan_any_phase_reference() {
+        let items = items_of(concat!(
+            r#"[{"plan":"/a/p.md"},{"task":"Phase 2 of /a/p.md"},"#,
+            r#"{"task":"Phases 2 and 3 of the plan ~/x/p.md: go"},{"from":"canary","task":"Phase 1 of /a/p.md"},"#,
+            r#"{"task":"Execute /a/p.md"},{"task":"phase 2: see /a/p.md"},{"plan":""},{"task":"Phase 2 of /a/q.md"}]"#
+        ));
+        let holds: Vec<_> = items.iter().map(|i| i.holds_plan("/b/p.md")).collect();
+        assert_eq!(holds, [true, true, true, false, false, false, false, false]);
+        let any: Vec<_> = items.iter().map(Item::holds_any_plan).collect();
+        assert_eq!(any, [true, true, true, false, false, false, false, true]);
+        // a canary's plan: field holds its plan; only its task is a replay
+        let canary = items_of(concat!(
+            r#"[{"from":"canary","task":"Phase 1 of /a/my-plan.md"},{"from":"session","task":"Phase 1 of /a/my-plan.md"},"#,
+            r#"{"from":"canary","plan":"/a/my-plan.md"}]"#
+        ));
+        let holds: Vec<_> = canary
+            .iter()
+            .map(|i| i.holds_plan("/b/my-plan.md"))
+            .collect();
+        assert_eq!(holds, [false, true, true]);
+    }
+
+    #[test]
+    fn a_phase_reference_starts_a_word_and_a_cited_path_after_it_is_not_held() {
+        let held = |task: &str| {
+            let it = Item {
+                task: task.into(),
+                ..Item::default()
+            };
+            it.holds_plan("/b/p.md")
+        };
+        assert!(held("(PHASE 2 of the plan /a/p.md)"));
+        assert!(held("row title\nbody\nPhase 2 of the plan /a/p.md: go"));
+        assert!(held("see phase 1 of /a/q.md\nPhase 4 of /a/p.md"));
+        assert!(!held("subphase 2 of /a/p.md"));
+        assert!(!held("Phase 2 of /a/q.md and /a/p.md"));
+        assert!(!held("Phase 2 of /a/q.md: see /a/p.md"));
+        assert!(!held("Phase 2 and  3 of /a/p.md"));
+        assert!(!held("Phase 2 of the plan p.md"));
     }
 }

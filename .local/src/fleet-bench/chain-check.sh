@@ -13,11 +13,13 @@
 # a fix that did not hold (ar-9329). A fault already standing owns the red until it clears; the rest show as evidence.
 # Past its bound, epic_idle_h prints `RED epic <project>/<id>: ...` for each epic idle past it (store epic-idle --reds) as evidence;
 # its manifest's fault: '^RED (epic) ' keeps one cause, so its alert route's one ask owns every line (ar-10498).
+# Past its bound, ready_unstarted_h prints `RED ready <project>:<key>: ...` for each ready row past it, with dispatch's reason (chain_ready --reds).
 chain_check() {
   local unread
   kpi_past "$1" || {
     [ "$(jq -r '.doctor_fail.status // empty' <<<"$1")" != past ] || doctor_fails | sed 's/^FAIL[[:space:]]*/RED  /'
     [ "$(jq -r '.epic_idle_h.status // empty' <<<"$1")" != past ] || epics_idle_json "$(now)" "" --reds "$(jq -r '.epic_idle_h.threshold' <<<"$1")"
+    [ "$(jq -r '.ready_unstarted_h.status // empty' <<<"$1")" != past ] || chain_ready "$(now)" --reds "$(jq -r '.ready_unstarted_h.threshold' <<<"$1")"
     return 1
   }
   unread=$(jq -r --arg c "$2" '($c | split("\n") | map(select(test("^[a-z0-9_]+=") and (endswith("=?") | not)) | sub("=.*"; ""))) as $read

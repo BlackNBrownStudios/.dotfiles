@@ -22,6 +22,7 @@
 #                                     shepherd lease: fleet-shepherd holds)
 #   fleet-sessions label <who> [+name|-name|^name ...]  set, clear, flip or (no ops) print a
 #                                     session's labels; each change also lands on its tmux window
+#                                     (a gone session, by its full id: -name only, ar-10529)
 #   fleet-sessions tick               --write after a fetch, plus the stage changes since the
 #                                     last tick appended to watch.log (fleet-state.service, every
 #                                     minute and on each ask change); the hub Sessions tab. Only
@@ -75,7 +76,7 @@ SESSIONS_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 
 # sess_store <op> [flag value | word]... -> `fleet-sessions store <op>`, the Rust core (the fleet crate's src/sessions/):
 # the git and forge helpers (repo_slug, forge_of, default_base, fetch_once), the PR-queue reads (train_of, queued_in,
-# landing_of, queue_place, merge_queued, pr_item, refused_wait), the PR store and its fills, the PRs a session or its items hold and the handed-on reads (lib/core.sh pass_store: repo_prs, prs_fill, session_prs, sibling_pr, handed_item, handed_on and the rest), PR proof (landed_named, phases_name), the landing reads of an open PR (lib/core.sh train_lapse, critical_of, pr_owner, pr_wait, pr_not_here), the run ledger reads (lib/core.sh pass_store: runs_all, branch_runs, gate_ci, open_pr_ci), the agent browsers' reap, the shepherd ledger and labels (lib/state.sh ledger_store), the fact reads that call nothing back (lib/core.sh: the asks, heavy,
+# landing_of, queue_place, merge_queued, pr_item, refused_wait), the PR store and its fills, the PRs a session or its items hold and the handed-on reads (lib/core.sh pass_store: repo_prs, prs_fill, session_prs, sibling_pr, handed_item, handed_on and the rest), PR proof (landed_named, phases_name), the plan phases the queue's items hold (collect.sh collect_plan_items), the landing reads of an open PR (lib/core.sh train_lapse, critical_of, pr_owner, pr_wait, pr_not_here), the run ledger reads (lib/core.sh pass_store: runs_all, branch_runs, gate_ci, open_pr_ci), the agent browsers' reap, the shepherd ledger and labels (lib/state.sh ledger_store), the fact reads that call nothing back (lib/core.sh: the asks, heavy,
 # restored and parked panes, main health, activity_line, phases_word; collect.sh store_tops), the bucket classifier (lib/core.sh session_bucket), the gate, wait, wake and handoff reads (lib/core.sh live_wait and the wrappers below it) and the views over the state document (lib/state.sh explain, close_view, list_view, worker_view, close_self_held). The front serves it natively and never checks
 # skew; its failure is the caller's (the unbuilt front: cargo build --release --locked --manifest-path
 # .local/src/fleet/Cargo.toml). The pass cache dirs and the settings are shell variables, so each call carries them as flags.
@@ -94,7 +95,7 @@ EDIT_TOOLS_RE="$(edit_tools_re)"
 # CANARY_SLUG_RE: a weekly canary eval item's slug (fleet-triage canary_slug): canary-<id>-<ISO week>, then the
 # lane for any lane but the baseline: -<harness>[-<model>], or -<model> alone for a claude lane with a model, each
 # with an effort's first two letters. canary_open (src/sessions/bucket.rs, the fleet crate) tests it, for the bucket's wording and the item's
-# `canary` in the state doc (collect_item), which the shepherd's takeover reads.
+# `canary` in the state doc (row.rs row_item), which the shepherd's takeover reads.
 CANARY_SLUG_RE='^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$'
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/plan-phases.sh"
@@ -267,7 +268,7 @@ PLANS_STORE="$(store_dir plans)" || exit 2   # row_plan: the home of every plan 
 # The notes vault is the second store-sync store (`store-sync --store notes`), landed the same way.
 NOTES_STORE="$(notes_root)"
 # The kind registry fleet-dispatch routes by: a kind whose `exit` is doc+ask finishes on a doc and an
-# ask, not a PR (handoff_of).
+# ask, not a PR (items.rs handoff_of).
 KINDS="${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}"
 # A session working a queue item is named by that item's `session:` (<server>:<tmux session>, a
 # bare name on this server); its "<project>: <slug>" is shown so the shepherd knows what it works.
@@ -315,7 +316,7 @@ STORE_TOPS=""
 # remote_panel_lines -> each fleet worker's agent-panel lines (fleet-hosts.sh, the home-config
 # roster), each with the worker in `host` and its target as <host>@<server>/<session>:<window>. That
 # names no tmux server here, so a nudge or a set-option aimed at the row can never land on a local
-# session that shares its name, and item_of joins it to its queue item by session id alone. A worker
+# session that shares its name, and item_of (items.rs) joins it to its queue item by session id alone. A worker
 # that does not answer (ssh exit 255), or whose agent-panel fails, adds no rows and is one
 # {host, why} line in $CACHE/silent, which state.json carries as `silent` so the Sessions table says its rows are missing (dashboards.md
 # rule 6). It is not $CACHE/unreadable: a laptop asleep is not this machine's sources blinking. It
