@@ -1305,6 +1305,14 @@ hold() {
   assert_line 'dispatch/log.md'
   refute_line 'dispatch/.wake'
   refute_line 'dispatch/.kick'
+  mkdir -p "$SANDBOX/a/bench"
+  : > "$SANDBOX/a/bench/chain.ready.lock"; : > "$SANDBOX/a/bench/chain.ready.42.tmp"; echo 1 > "$SANDBOX/a/bench/chain.ready.tsv"
+  run on a
+  assert_success
+  run git -C "$SANDBOX/a" ls-files bench
+  assert_line 'bench/chain.ready.tsv'
+  refute_line 'bench/chain.ready.lock'
+  refute_line 'bench/chain.ready.42.tmp'
 }
 
 @test "a short-bodied queue item moved on the fleet home while a worker edits its queued copy merges at the new path, whichever syncs first (ar-4101)" {
