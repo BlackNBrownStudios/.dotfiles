@@ -1,8 +1,8 @@
 //! What park, unpark and move read and run: /proc, the session registry, tmux, the park lock, the
 //! usage ranking and the audit and chain records. The audit line goes through `agent_core::audit`
 //! and the chain record through `queue::itemevent`; the bash libs other tools share (tmux-pane,
-//! tmux-servers, wake-pace, agent-merge-proof, claude-telemetry) are called through `bridge`, so
-//! each stays the one home of its own logic.
+//! tmux-servers, agent-merge-proof, claude-telemetry) are called through `bridge`, so each stays
+//! the one home of its own logic; the wake budget is agent_core::wake.
 
 use super::text::{cut, dialog_choice, Dest, Shell};
 use crate::acct::accounts::{env_set, stdout_of, Ctx};
@@ -222,32 +222,9 @@ pub fn audit_append(actor: &str, action: &str, target: &str, to: &str) {
     }
 }
 
-/// One wake from the bulk-wake budget (wake-pace.sh): false when it has none.
-pub fn wake_take(env: &Env, who: &str, what: &str) -> bool {
-    bridge_run(&env.lib("wake-pace.sh"), "wake_take", &[who, what])
-}
-
-/// `(WAKE_BUDGET, WAKE_SETTLE_MIN)`, for the refusal that names them.
-pub fn wake_limits(env: &Env) -> (String, String) {
-    let lib = env.lib("wake-pace.sh");
-    let out = crate::output(
-        Command::new("bash")
-            .args([
-                "-c",
-                r#". "$1" >/dev/null && printf '%s\n%s' "$WAKE_BUDGET" "$WAKE_SETTLE_MIN""#,
-                "_",
-            ])
-            .arg(&lib)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()),
-    )
-    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-    .unwrap_or_default();
-    let mut it = out.lines();
-    (
-        it.next().unwrap_or("").to_string(),
-        it.next().unwrap_or("").to_string(),
-    )
+/// The bulk-wake budget (agent_core::wake) this checkout's settings set.
+pub fn wake(env: &Env) -> agent_core::wake::Wake {
+    agent_core::wake::Wake::from_env(&crate::front::checkout(&env.local), "claude-acct")
 }
 
 /// The launch-line prefix for a claude that is its pane's own process, which runs no rc file: its

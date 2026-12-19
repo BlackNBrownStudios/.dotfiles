@@ -3,13 +3,14 @@
 //! so `--version` says `bash none`.
 
 mod proof;
+mod wake;
 
 use std::io::Write;
 
 use crate::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
-    eprintln!("agent-core: {msg} (groups: proof)");
+    eprintln!("agent-core: {msg} (groups: proof, wake)");
     EX_USAGE
 }
 
@@ -20,6 +21,7 @@ pub fn run(args: &[String]) -> i32 {
     };
     let code = match group.as_str() {
         "proof" => proof::run(rest),
+        "wake" => wake::run(rest),
         g => usage(&format!("unknown group '{g}'")),
     };
     let _ = std::io::stdout().flush();

@@ -147,6 +147,22 @@ pub mod front {
         }
     }
 
+    /// The checkout `local` (`<checkout>/.local`) belongs to, its `lib/` link resolved first, as
+    /// settings.sh finds its repo from its own real path: the root a settings conf `path` is under.
+    pub fn checkout(local: &Path) -> PathBuf {
+        local
+            .join("lib")
+            .canonicalize()
+            .ok()
+            .and_then(|l| Some(l.parent()?.parent()?.to_path_buf()))
+            .unwrap_or_else(|| local.parent().unwrap_or(local).to_path_buf())
+    }
+
+    /// The settings layer as settings.sh reads it, from this binary's checkout; Err says why.
+    pub fn settings() -> Result<agent_core::settings::Settings, String> {
+        agent_core::settings::Settings::from_env(&checkout(&local()?))
+    }
+
     /// The bash tool's folder for a binary at `<root>/.local/src/fleet/target/release/<bin>`:
     /// `<root>/.local/src/<tool>`. Resolved from the binary itself, never from a path baked in at
     /// build time, so a CI artifact built in one checkout runs in another. `exe` is canonical.

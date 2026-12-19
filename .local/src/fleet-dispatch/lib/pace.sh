@@ -603,7 +603,7 @@ started_epochs() {
     select(.stage == "dispatch" and .action == "started") | ((try (.ts | epoch) catch null) // $now) | select(. >= $c)' <<<"$log" 2>/dev/null
 }
 
-# pending_load [<cores>] -> "<starts> <load>": the sessions started in the last WAKE_SETTLE_MIN minutes (pace.conf, wake-pace.sh: the one settle window)
+# pending_load [<cores>] -> "<starts> <load>": the sessions started in the last WAKE_SETTLE_MIN minutes (pace.conf, agent-core wake: the one settle window)
 # (the `started` lines the log already holds) and the load they have
 # not yet put on the pace's reading. A start's load arrives minutes late on the 1-min average, so a loop of starts that
 # each read the load sees the same low number; counting the starts closes that. Hand starts and a

@@ -12,7 +12,6 @@ mod checks;
 pub mod cli;
 mod close;
 mod conf;
-pub(crate) use conf::settings_bash;
 mod due;
 mod ghost;
 mod infra;

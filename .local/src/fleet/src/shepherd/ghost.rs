@@ -243,15 +243,15 @@ pub fn ghost_runs(ctx: &Ctx) -> i32 {
     0
 }
 
-/// Whether ghost-runs ends runs: the setting runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL, read
-/// through settings.sh; anything but 0 or 1 is a dry run, said once.
+/// Whether ghost-runs ends runs: the setting runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL, read in
+/// process (agent_core::settings); anything but 0 or 1 is a dry run, said once.
 fn ghost_switch(ctx: &Ctx) -> bool {
-    let setting = crate::acct::park::sys::bridge_out(
-        &ctx.lib("settings.sh"),
-        "settings_get",
-        &["runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL"],
-        &[],
-    );
+    let key = "runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL";
+    let local = ctx.bin.join("..");
+    let setting = agent_core::settings::Settings::from_env(&crate::front::checkout(&local))
+        .and_then(|s| s.get(key))
+        .map_err(|e| agent_core::settings::say("fleet-shepherd", &e))
+        .ok();
     match setting.as_deref() {
         Some("1") => true,
         Some("0") => false,

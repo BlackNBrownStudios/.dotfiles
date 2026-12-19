@@ -38,6 +38,7 @@ pub mod priority;
 pub mod procmap;
 pub mod send;
 pub mod session;
+pub mod settings;
 pub mod sheet_rows;
 pub mod stages;
 pub mod store;
@@ -45,6 +46,7 @@ pub mod tmux;
 pub mod transcript;
 pub mod verdicts;
 pub mod vocab;
+pub mod wake;
 
 /// Epoch seconds now, 0 on a clock before 1970: the one clock read of the crate.
 pub fn now_secs() -> u64 {

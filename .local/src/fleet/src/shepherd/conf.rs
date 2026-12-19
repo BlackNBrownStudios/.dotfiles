@@ -49,38 +49,27 @@ pub fn whole(key: &str) -> Result<i64, String> {
         .ok_or(format!("{key} is not a whole number: {v:?}"))
 }
 
-/// `body` run by bash after it sourced lib/settings.sh, the one settings reader, with `args` as
-/// its `$@` and `name` as `$0`: its stdout, or None when bash could not run or it exited non-zero
-/// (settings.sh said why on stderr). The one place the fleet crate crosses into settings.sh.
-pub(crate) fn settings_bash(
-    name: &str,
-    lib: &std::path::Path,
-    body: &str,
-    args: &[&str],
-) -> Option<String> {
-    let mut c = std::process::Command::new("bash");
-    c.args(["-c", &format!(". \"$1\" || exit 1\nshift\n{body}"), name])
-        .arg(lib.join("settings.sh"))
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::inherit());
-    let o = crate::output(&mut c).ok()?;
-    o.status
-        .success()
-        .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
-}
-
-/// The eight settings and the idle close minutes, in one bash over settings.sh: the env's
+/// The eight settings and the idle close minutes, read in process (agent_core::settings): the env's
 /// FLEET_IDLE_CLOSE_MIN wins over the setting session.FLEET_IDLE_CLOSE_MIN, for a test. Err is the
-/// exit code; settings.sh has said why on stderr.
-fn settings(lib: &std::path::Path) -> Result<(Vec<String>, String), i32> {
-    const SCRIPT: &str = r#"for k in "$@"; do v=$(settings_require "runner.shepherd.FLEET_SHEPHERD_$k") || exit 1; printf '%s\0' "$v"; done
-: "${FLEET_IDLE_CLOSE_MIN:=$(settings_get session.FLEET_IDLE_CLOSE_MIN)}"
-printf '%s\0' "$FLEET_IDLE_CLOSE_MIN""#;
-    let out = settings_bash("fleet-shepherd", lib, SCRIPT, &SETTINGS).ok_or(1)?;
-    let mut v: Vec<String> = out.split('\0').map(str::to_string).collect();
-    v.truncate(SETTINGS.len() + 1);
-    let idle = v.pop().filter(|_| v.len() == SETTINGS.len()).ok_or(1)?;
+/// exit code once the settings layer has said why on stderr.
+fn settings(local: &std::path::Path) -> Result<(Vec<String>, String), i32> {
+    use agent_core::settings::{say, Settings};
+    let fail = |e: String| {
+        say("fleet-shepherd", &e);
+        1
+    };
+    let s = Settings::from_env(&crate::front::checkout(local)).map_err(fail)?;
+    let v = SETTINGS
+        .iter()
+        .map(|k| s.require(&format!("runner.shepherd.FLEET_SHEPHERD_{k}")))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(fail)?;
+    let idle = env_set("FLEET_IDLE_CLOSE_MIN").unwrap_or_else(|| {
+        s.get("session.FLEET_IDLE_CLOSE_MIN").unwrap_or_else(|e| {
+            say("fleet-shepherd", &e);
+            String::new()
+        })
+    });
     Ok((v, idle))
 }
 
@@ -116,7 +105,7 @@ impl Ctx {
     pub fn load() -> Result<Ctx, i32> {
         let local = crate::front::local().map_err(|e| ledger::die(&e))?;
         let bin = local.join("bin");
-        let (s, idle) = settings(&local.join("lib"))?;
+        let (s, idle) = settings(&local)?;
         let idle_close_min = idle_min(&idle)?;
         let set = |k: &str| s[SETTINGS.iter().position(|x| *x == k).unwrap_or(0)].clone();
         let mins = |k: &str| -> Result<i64, i32> {

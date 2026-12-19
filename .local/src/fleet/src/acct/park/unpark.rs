@@ -421,6 +421,7 @@ fn unpark_all(c: &Ctx, env: &Env) -> i32 {
     let (mut rc, mut n, mut left, mut refused) = (0, 0usize, 0, false);
     let mut owned = Vec::new();
     let mut lock = Lock::default();
+    let wake = sys::wake(env);
     for f in ci::ledgers(&env.parked) {
         n += 1;
         let (k, text) = (base_name(&f), fs::read_to_string(&f).unwrap_or_default());
@@ -437,7 +438,7 @@ fn unpark_all(c: &Ctx, env: &Env) -> i32 {
             owned.push(o);
             continue;
         }
-        // wake_take refuses every later call once it refuses one: skip the lock wait for those.
+        // A bulk walk's later items would read the same HOLD or spent batch: skip their lock wait.
         if refused {
             left += 1;
             continue;
@@ -453,7 +454,7 @@ fn unpark_all(c: &Ctx, env: &Env) -> i32 {
             n -= 1;
             continue;
         }
-        if sys::wake_take(env, "unpark", &k) {
+        if wake.take("unpark", &k, "claude-acct") {
             if unpark_ledger(c, env, "unpark", &f, &mut lock, None, "") != 0 {
                 rc = 1;
             }
@@ -470,8 +471,11 @@ fn unpark_all(c: &Ctx, env: &Env) -> i32 {
         println!("claude-acct: unpark: left to its owner: {o}");
     }
     if left > 0 {
-        let (budget, min) = sys::wake_limits(env);
-        println!("claude-acct: unpark: {left} stay parked: the wake budget is {budget} per {min} min, none while fleet-assess reads HOLD; run unpark --all again then");
+        let budget = match wake.limits {
+            Some((n, min)) => format!("the wake budget is {n} per {min} min"),
+            None => wake.refusal(),
+        };
+        println!("claude-acct: unpark: {left} stay parked: {budget}, none while fleet-assess reads HOLD; run unpark --all again then");
     }
     rc
 }
