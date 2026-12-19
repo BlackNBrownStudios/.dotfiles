@@ -86,14 +86,7 @@ fn health(text: &str) -> Option<&'static str> {
         "s", "ms", "sec", "secs", "second", "seconds", "min", "mins", "minute", "minutes", "h",
         "hr", "hours", "x", "%", "times", "mb", "gb",
     ];
-    // The row's own words: a slug tag is bookkeeping, so `#plan/agent-stuck-fix` names no fault
-    // and no stage (ar-10733). A bare topic tag (`#ci`, `#perf`) is the row's own word, kept.
-    let low = text
-        .to_ascii_lowercase()
-        .split_whitespace()
-        .filter(|w| !(w.starts_with('#') && w.contains('/')))
-        .collect::<Vec<_>>()
-        .join(" ");
+    let low = own_words(text);
     let words: Vec<&str> = low
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -129,6 +122,16 @@ fn health(text: &str) -> Option<&'static str> {
         return Some("fixes a CI, perf or alerting fault with a number");
     }
     fault_now(&words)
+}
+
+/// `text` lower-cased without its slug tags: a slug tag is bookkeeping, so `#plan/agent-stuck-fix`
+/// names no fault and no stage (ar-10733). A bare topic tag (`#ci`, `#perf`) is the row's own word.
+fn own_words(text: &str) -> String {
+    text.to_ascii_lowercase()
+        .split_whitespace()
+        .filter(|w| !(w.starts_with('#') && w.contains('/')))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// `phrase` as whole words in `words`, a plural counting as the word (`test` is `tests`).
