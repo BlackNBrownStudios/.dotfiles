@@ -322,6 +322,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             project_tasks::redate(prof, log, name, &id, &on, dry_run)
         }
         PtaskCmd::Reopen { why, id } => project_tasks::reopen(prof, log, name, &id, &why, lane),
+        PtaskCmd::Release { id } => project_tasks::release(prof, log, name, &id, lane),
         PtaskCmd::Unfile { why, query } => {
             project_tasks::unfile(prof, log, name, &pick(&query)?, &why, lane)
         }

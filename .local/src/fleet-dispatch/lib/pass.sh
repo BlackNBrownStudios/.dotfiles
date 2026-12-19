@@ -691,7 +691,7 @@ cmd_run() {
   # Once a pass, so each subshell of the pass reads the same gates; after the reap, whose returns
   # write gates onto the rows they un-start (agent-queue return_gates).
   GATES_LOADED=''; load_gates; pass_mark gates
-  [ "$DRY" = 1 ] || { pull_closed_after; take_approved_rows; pass_mark pulled; }
+  [ "$DRY" = 1 ] || { pull_closed_after; release_waiting; take_approved_rows; pass_mark pulled; }
   start_jobs; pass_mark jobs
   pass_reset
   [ "$DRY" = 1 ] || { : 2>/dev/null > "$PASS_HELD"; triage_pass; pass_mark triage; }   # this pass counts its own holds (pass_held); kick shares pass_reset, so not there
