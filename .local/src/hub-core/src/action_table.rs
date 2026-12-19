@@ -1,6 +1,6 @@
 //! The one typed action table: every control the human is handed as a CLI command is a row here
 //! (name, label, typed params, confirm, the record it sits on), and both the hub TUI and
-//! agent-web run it through [`run`], so an action has one write path and one set of refusals.
+//! agent-web run it through [`run`], so an action has one write path, one set of refusals and one audit writer ([`run`]).
 //! A row's build is the argv of the command that already owns the verb, never a write of its own
 //! (`session_actions` runs it without a shell). agent-web's `POST /api/action/{name}` is a thin
 //! route over [`run`]; a free "run a command" box is not an option.
@@ -28,8 +28,12 @@ use serde::Serialize;
 use crate::session_actions::{self as sa, Action, Fail, Failure, Runner, Snapshot, Step};
 use crate::settings_live::{self, Holds};
 
+mod audited;
 mod intake;
 mod notes;
+#[cfg(test)]
+use audited::action as audit_action;
+pub use audited::{refuse_unknown, Audit};
 mod sessions;
 pub use sessions::{snapshot_status, SnapshotStatus};
 
@@ -146,6 +150,9 @@ pub struct Ctx<'a> {
     pub holds: fn() -> Holds,
     pub state: fn() -> Vec<serde_json::Value>,
     pub cwd_of: fn(&str) -> Option<String>,
+    /// Who is asking, when the run is to be recorded on the audit log (`Ctx::audited`): the one
+    /// writer of a row's line is [`run`], so no surface builds one.
+    pub audit: Option<Audit<'a>>,
 }
 
 impl<'a> Ctx<'a> {
@@ -158,6 +165,7 @@ impl<'a> Ctx<'a> {
             holds: settings_live::holds_now,
             state: sessions::fleet_state,
             cwd_of: sessions::cwd_of,
+            audit: None,
         }
     }
 }
@@ -862,11 +870,6 @@ pub fn find(name: &str) -> Option<Def> {
     table().into_iter().find(|d| d.name == name)
 }
 
-/// The audit action of a run (`session.parked`), for the log both surfaces write.
-pub fn audit_action(def: &Def) -> String {
-    format!("{}.{}", def.noun, crate::audit::past(def.verb))
-}
-
 const VALUE_MAX: usize = 200;
 /// A due line can be long, and `fleet-shepherd skip` refuses one cut short; a Focus row with its
 /// tags and marker comment runs past `VALUE_MAX` too.
@@ -945,8 +948,24 @@ fn checked(def: &Def, args: &Args) -> Result<Args, String> {
 /// Run one action: check the params, require the confirm, build the commands that own the verb
 /// and run them. The output of the ones that printed, or the first failure. A view row prints its
 /// status. A param, confirm or target refused is `Fail::Refused`; a command's failure keeps its
-/// own kind, and a view's is told apart by the commands it ran (`sa::Watched`).
+/// own kind, and a view's is told apart by the commands it ran (`sa::Watched`). A `do` row run
+/// under a [`Ctx`] that names who asks (`Ctx::audited`) writes its one audit line here, ok or
+/// failed; one refused for want of a confirm writes none.
 pub fn run(def: &Def, args: &Args, confirmed: bool, ctx: &Ctx) -> Result<String, Failure> {
+    let r = run_row(def, args, confirmed, ctx);
+    audited::record(def, args, confirmed, ctx, &r);
+    r
+}
+
+/// [`run`] the row named `name`; a name with no row is refused and recorded (`refuse_unknown`).
+pub fn run_named(name: &str, args: &Args, confirmed: bool, ctx: &Ctx) -> Result<String, Failure> {
+    match find(name) {
+        Some(def) => run(&def, args, confirmed, ctx),
+        None => Err(refuse_unknown(name, args, ctx)),
+    }
+}
+
+fn run_row(def: &Def, args: &Args, confirmed: bool, ctx: &Ctx) -> Result<String, Failure> {
     let refused = |e: String| Failure::new(Fail::Refused, e);
     let args = checked(def, args).map_err(refused)?;
     if def.confirm != Confirm::No && !confirmed {
@@ -968,6 +987,7 @@ pub fn run(def: &Def, args: &Args, confirmed: bool, ctx: &Ctx) -> Result<String,
 
 #[cfg(test)]
 mod tests {
+    mod audit_rows;
     mod hints;
     mod hold_rows;
     mod item_rows;

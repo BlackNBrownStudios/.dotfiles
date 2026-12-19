@@ -176,14 +176,14 @@ fn canary_base(r: &Value) -> bool {
 /// A canary score row and its pass once graded (the entry's `canary_graded`): null for an
 /// instrument fault, a runner not found (rc 127), an oracle that could not run (rc 98), and every
 /// run of a batch whose positive control failed on its latest run of a task.
-struct Canary {
-    row: Value,
-    pass: Value,
+pub(super) struct Canary {
+    pub(super) row: Value,
+    pub(super) pass: Value,
     /// jq's `instrument: true`: the fault that made it not run
-    fault: bool,
+    pub(super) fault: bool,
 }
 
-fn graded(k: Vec<Value>) -> Vec<Canary> {
+pub(super) fn graded(k: Vec<Value>) -> Vec<Canary> {
     let batch: Vec<String> = k.iter().map(canary_batch).collect();
     // max_by keeps the last of the newest
     let mut latest: HashMap<(String, String), usize> = HashMap::new();

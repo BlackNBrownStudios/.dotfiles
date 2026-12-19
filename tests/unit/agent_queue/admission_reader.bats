@@ -26,7 +26,7 @@ setup() {
 
 @test "agent-queue admission --exemptions prints a line for each row, on or off" {
   jq '(.exemptions[] | select(.id == "aq-pull-plan") | .active) = false' "$FIXTURE" >"$BATS_TEST_TMPDIR/off.json"
-  AGENT_ADMISSION_FILE="$BATS_TEST_TMPDIR/off.json" run "$REPO_ROOT/.local/src/agent-queue/agent-queue" admission --exemptions
+  AGENT_ADMISSION_FILE="$BATS_TEST_TMPDIR/off.json" run "$AQ_BIN" admission --exemptions
   assert_success
   [ "${#lines[@]}" = "$(jq '.exemptions | length' "$FIXTURE")" ] || fail "a line per row: $output"
   assert_line --regexp '^aq-pull-plan	off	'

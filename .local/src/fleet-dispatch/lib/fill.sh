@@ -305,7 +305,7 @@ floor_shorts_keep() {
 # class_gap <class> <tag> -> how many runnable items carrying <tag> the class lacks under its classes.json
 # min_live (the number the mix and this top-up share), 0 when the mix is off, the class has none, or
 # `agent-queue mix` cannot be read. The tag, not the class, counts the items: a cleanup row of kind fix
-# is in the bug class (agent-queue CLASS_JQ), and the requested class also holds every item from the human.
+# is in the bug class (fleet src/queue/order.rs class_of), and the requested class also holds every item from the human.
 class_gap() {
   local min; min=$(agent-queue mix --json 2>/dev/null | jq -r --arg c "$1" 'if .on == true then [.classes[] | select(.name == $c) | .min_live][0] // 0 else 0 end' 2>/dev/null) || min=0
   [[ "$min" =~ ^[0-9]+$ ]] || min=0

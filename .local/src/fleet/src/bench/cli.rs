@@ -352,6 +352,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
         op if op.starts_with("review-") => review_op(c)?,
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "startup" => return startup_op(c),
+        "canary-dream" | "canary-shepherd" | "canary-ablate" => return bash_fns::canary(c),
         "finished" => return finished_cmd::op(c),
         "churn" | "inflow" => return events_cmd::op(c),
         "source-attr" | "sources-brief" | "sources-table" | "sizes" => return sources_cmd::op(c),
@@ -603,10 +604,6 @@ fn prom_op(c: &Call) -> Result<bool, Fail> {
             flags_only(c, &["--since"])?;
             let since = whole::<i64>(c, "--since")?;
             print(&prom::after_merge(&stdin_values()?, since).map_err(Fail::Read)?)?;
-        }
-        "vitals" => {
-            flags_only(c, &["--spec"])?;
-            print(&(prom::vitals(need(c, "--spec")?).to_json() + "\n"))?;
         }
         _ => return Ok(false),
     }

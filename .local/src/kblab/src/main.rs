@@ -67,26 +67,6 @@ fn ask(d: &Def) -> bool {
     })
 }
 
-/// One audit line for a `do` row that ran. A row refused before it ran (no confirm) writes none.
-fn audit(def: &Def, args: &Args, r: &Result<String, String>) {
-    let target = args.get("target").map_or("", String::as_str);
-    let to: serde_json::Map<String, serde_json::Value> = args
-        .iter()
-        .filter(|(k, _)| k.as_str() != "target")
-        .map(|(k, v)| (k.clone(), v.clone().into()))
-        .collect();
-    audit::record(
-        &audit::Entry::new(
-            &audit::local_actor(),
-            &action_table::audit_action(def),
-            target,
-            "cli",
-        )
-        .to(to.into())
-        .outcome_of(r),
-    );
-}
-
 /// `--json`: the row, whether it ran, and its output or error, one object.
 fn as_json(def: &Def, r: &Result<String, String>) -> String {
     match r {
@@ -125,10 +105,9 @@ fn run_row(def: &Def, words: &[String], at: &str) -> ExitCode {
     let confirmed = def.confirm == Confirm::No
         || c.yes
         || (std::io::stdin().is_terminal() && std::io::stderr().is_terminal() && ask(def));
-    let r = action_table::run(def, &c.args, confirmed, &Ctx::new(&System)).map_err(String::from);
-    if !def.is_view() && confirmed {
-        audit(def, &c.args, &r);
-    }
+    let actor = audit::local_actor();
+    let ctx = Ctx::new(&System).audited(&actor, "cli");
+    let r = action_table::run(def, &c.args, confirmed, &ctx).map_err(String::from);
     if c.json {
         println!("{}", as_json(def, &r));
         return ExitCode::from(u8::from(r.is_err()));

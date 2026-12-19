@@ -1,5 +1,5 @@
 //! Who already holds a piece of work: the one reader of the queue for "is this taken" (the bash
-//! `live_owner`, `cmd_overlaps` and `row_last_done`, and the plan phase a task names). An add, a set, a plan's
+//! `live_owner`, the native `overlaps` and `owner-check` (tallies) and `row_last_done`, and the plan phase a task names). An add, a set, a plan's
 //! queueing and notes' overlap report all ask it, so one red, one row, one PR and one plan phase
 //! each have one live item. It reads the active item files as `collect_rows` listed them (the
 //! header's last value of a key wins, `row` as items.rs derive_row derives it), under the shared lock the store op
@@ -413,7 +413,7 @@ pub fn owners<'a>(items: &'a [Item], q: &Ask) -> Result<Vec<&'a Item>, String> {
     Ok(out)
 }
 
-/// cmd_overlaps: `<id><TAB><slug><TAB><state><TAB><sessions>` for each row id an item works or
+/// overlaps: `<id><TAB><slug><TAB><state><TAB><sessions>` for each row id an item works or
 /// takes, none of `me` (the item filing) and none of their plans or `own_plan` (one plan's phases
 /// share words by design).
 pub fn overlaps(items: &[Item], me: &[&str], own_plan: &str, ids: &[&str]) -> Vec<String> {

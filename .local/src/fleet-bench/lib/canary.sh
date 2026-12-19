@@ -527,138 +527,19 @@ canary_matrix_section() {
   bench_store canary-matrix-md <<<"$j"
 }
 
-# canary_dream [--days N] [--json] -> one row per model dream's sweeps ran on over the last N days
-# (default 14), from agentctl-dream's trial.tsv (date, project, model, session, `-`, verdict,
-# lessons added, memory refused; the cost joins from fleet_cost by session id): sweeps, cost and lessons added per sweep, the share with a memory
-# refused, the share FAILED or STALLED. No file yet is an empty answer, so the writer can land later.
-canary_dream() {
-  local days=14 json="" since
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --days) days="${2:-}"; [[ "$days" =~ ^[1-9][0-9]*$ ]] || { say "canary dream: --days takes a whole number"; return 2; }; shift 2 ;;
-      --json) json=1; shift ;;
-      *) say "usage: fleet-bench canary dream [--days N] [--json]"; return 2 ;;
-    esac
-  done
-  [ -r "$DREAM_TRIAL" ] || { say "canary dream: no sweeps recorded yet ($DREAM_TRIAL)"; return 0; }
-  since="$(date -u -d "@$(( $(now) - days * 86400 ))" +%F)"
-  local snaps="" f d
-  for f in "$BENCH_TOKENS_DIR"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].json; do
-    [ -e "$f" ] || continue
-    d="${f##*/}"; [[ "${d%.json}" < "$since" ]] && continue
-    # one read per file, so an unreadable snapshot costs its own day only and is named
-    snaps+="$(jq -c '(.fleet_cost.by_session // [])[] | {sid, usd}' "$f" 2>/dev/null)"$'\n' || true
-    jq -e . "$f" >/dev/null 2>&1 || say "canary dream: unreadable snapshot $f, its day has no cost"
-  done
-  # cost: the sweep's session in fleet_cost's by_session rows (the base of the hub Costs figure): its snapshot days
-  # added up, or the live 24h row when that is larger (a sweep across midnight is split over a day the snapshot
-  # lacks; each part undercounts, so the larger is nearer). trial.tsv's own cost column is not read.
-  jq -Rnc --arg since "$since" \
-     --slurpfile snap <(printf '%s' "$snaps") \
-     --slurpfile live <(jq -c '(.by_session // [])[] | {sid, usd}' "$BENCH_FLEET_COST_FILE" 2>/dev/null) "$JQ_LIB"'
-    def by_sid: group_by(.sid) | map({key: .[0].sid, value: (map(.usd) | add)}) | from_entries;
-    ($snap | by_sid) as $s | ($live | by_sid) as $l
-    | def best($k): [$s[$k], $l[$k]] | map(select(. != null)) | max;
-    [inputs | split("\t") | select(length >= 8 and .[0] >= $since)
-     | {model: .[2], cost: best(.[3]), verdict: .[5],
-        lessons: ((.[6] | tonumber?) // 0), refused: ((.[7] | tonumber?) // 0)}]
-    | group_by(.model) | map(
-        (map(.cost | select(. != null))) as $c
-        | {model: .[0].model, sweeps: length, costed: ($c | length), cost_per_sweep: ratio($c | add // 0; $c | length),
-           lessons_per_sweep: ratio(map(.lessons) | add; length),
-           refused_share: ratio(map(select(.refused > 0)) | length; length),
-           stalled_share: ratio(map(select(.verdict == "FAILED" or .verdict == "STALLED")) | length; length)}) | .[]' "$DREAM_TRIAL" |
-    if [ -n "$json" ]; then cat; else
-      jq -r '"\(.model)\t\(.sweeps) sweeps\t$\(.cost_per_sweep // "-")/sweep over \(.costed)\tlessons/sweep \(.lessons_per_sweep // "-")\trefused \(.refused_share // "-")\tfailed or stalled \(.stalled_share // "-")"'
-    fi
-}
-
-# canary_shepherd [--days N] [--json] -> one row per model the shepherd's passes ran on over the
-# last N days (default 7), from the lane columns fleet-shepherd's lane_cols appends to passes.tsv
-# (model, nudges, survived, missed, wrong parks, parks; read by position here): passes,
-# NOOP share, the nudges they made and the share that moved their session (no escalation due by
-# the next run), lines left unhandled per pass, and parks made on a clear machine of all parks.
-# Rows from before the lane columns, or with model `-` (launched by the old code), are left out.
-# Every lane is cut to the span all of them ran in (latest first row to earliest last row, printed as
-# from/to on each row), since a lane switched off mid-window would otherwise be scored against hours
-# it never ran; lanes that never ran together are refused. Promote the canary model only on equal scores.
-canary_shepherd() {
-  local days=7 json="" since
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --days) days="${2:-}"; [[ "$days" =~ ^[1-9][0-9]*$ ]] || { say "canary shepherd: --days takes a whole number"; return 2; }; shift 2 ;;
-      --json) json=1; shift ;;
-      *) say "usage: fleet-bench canary shepherd [--days N] [--json]"; return 2 ;;
-    esac
-  done
-  [ -r "$SHEPHERD_PASSES" ] || { say "canary shepherd: no $SHEPHERD_PASSES"; return 1; }
-  since="$(date -u -d "@$(( $(now) - days * 86400 ))" '+%F %H:%M')"
-  jq -Rnc --arg since "$since" --arg days "$days" "$JQ_LIB"'
-    [inputs | split("\t") | select(length >= 10 and .[0] >= $since and .[4] != "" and .[4] != "-")
-     | {verdict: .[2], model: .[4], nudges: (.[5] | tonumber), survived: (.[6] | tonumber),
-        missed: (.[7] | tonumber), wrong: (.[8] | tonumber), parks: (.[9] | tonumber), at: .[0]}]
-    | group_by(.model) as $lanes
-    | ($lanes | map(map(.at) | min) | max) as $from | ($lanes | map(map(.at) | max) | min) as $to
-    | if $from > $to then "fleet-bench: canary shepherd: the lanes share no span (\($lanes | map("\(.[0].model) \(map(.at) | min) to \(map(.at) | max)") | join(", "))): they never ran together in these \($days) days\n" | halt_error(1) else . end
-    | $lanes | map(map(select(.at >= $from and .at <= $to))) | map(
-        (map(.nudges) | add) as $n | (map(.parks) | add) as $p
-        | {model: .[0].model, from: $from, to: $to, passes: length, noop_share: ratio(map(select(.verdict == "NOOP")) | length; length),
-           nudges: $n, progress_share: ratio($n - (map(.survived) | add); $n),
-           missed_per_pass: ratio(map(.missed) | add; length), wrong_parks: (map(.wrong) | add), parks: $p}) | .[]' "$SHEPHERD_PASSES" |
-    if [ -n "$json" ]; then cat; else
-      jq -r '"\(.model)\t\(.passes) passes\tnoop \(.noop_share // "-")\t\(.nudges) nudges\tprogress \(.progress_share // "-")\tmissed/pass \(.missed_per_pass // "-")\twrong parks \(.wrong_parks)/\(.parks)\t\(.from) to \(.to)"'
-    fi
-}
-
-# canary ablate [--json]: the context ablation's score (plan pasted-content-id-454e-post-lauren-memoized-sky P4), by the prune rule
-# registered in BENCH_CANARY_ABLATION before any run: the first `reps` graded runs of each task under each condition (full,
-# domain, minimal: the rows dispatch's canary top-up queued from the set, which carry a context), a pass rate a condition, and the verdict
-# by walking up from minimal: a larger condition replaces the smaller one kept so far only when its pass rate is at least
-# `min_gain_pts` points higher; a tie goes to less text. A run not run or an instrument fault is no run. The verdict is `pending`
-# until every condition has all its runs. `opened` is each condition's leak audit: the paths its runs read, with the runs that did.
-canary_ablate() {
-  local json=''
-  case "${1:-}" in '') ;; --json) json=1 ;; *) say "usage: fleet-bench canary ablate [--json]"; return 2 ;; esac
-  [ -r "$BENCH_CANARY_ABLATION" ] || { say "canary ablate: no task set at $BENCH_CANARY_ABLATION"; return 2; }
-  jq -e '(.tasks | type == "array" and length > 0) and (.reps | type == "number" and . >= 1) and (.min_gain_pts | type == "number")' "$BENCH_CANARY_ABLATION" >/dev/null 2>&1 ||
-    { say "canary ablate: $BENCH_CANARY_ABLATION needs tasks, reps and min_gain_pts"; return 2; }
-  jq -n --slurpfile k "$(kpi_canary)" --slurpfile a "$BENCH_CANARY_ABLATION" "$JQ_LIB"'
-    $a[0] as $cfg | (($cfg.tasks | length) * $cfg.reps) as $want
-    | ["minimal", "domain", "full"] as $order
-    | ($k | canary_graded | map(select((.harness // "claude") == "claude" and (.id | IN($cfg.tasks[])) and (.context // "" | IN($order[]))))) as $rows
-    | [$order[] as $c | ($rows | map(select(.context == $c))) as $cr
-       | ([$cr[] | select(canary_ran)] | group_by(.id) | map(sort_by(.epoch) | .[:$cfg.reps]) | add // []) as $ran
-       | {condition: $c, runs: ($ran | length), passes: ($ran | map(select(.pass == true)) | length), want: $want,
-          not_run: ($cr | map(select(canary_ran | not)) | length),
-          rate: (if ($ran | length) == 0 then null else (($ran | map(select(.pass == true)) | length) / ($ran | length) * 100 | round) end),
-          opened: ([$ran[] | .opened // [] | .[]] | group_by(.) | map({key: .[0], value: length}) | from_entries)}] as $cells
-    | ($cells | map(select(.runs < .want)) | length == 0) as $complete
-    | (reduce $cells[1:][] as $c ($cells[0] | {kept: .condition, p: .passes, n: .runs, steps: []};
-        if .n > 0 and $c.runs > 0 and ($c.passes * .n - .p * $c.runs) * 100 >= $cfg.min_gain_pts * .n * $c.runs
-        then {kept: $c.condition, p: $c.passes, n: $c.runs, steps: (.steps + [$c.condition])}
-        else . end)) as $w
-    | {rule: "a larger condition is kept over the smaller one kept so far only at \($cfg.min_gain_pts) points or more; ties go to less text",
-       tasks: ($cfg.tasks | length), reps: $cfg.reps, conditions: $cells, complete: $complete,
-       verdict: (if $complete then $w.kept else "pending" end), provisional: $w.kept}' |
-    if [ -n "$json" ]; then cat; else
-      jq -r '"canary ablate: \(.tasks) tasks x \(.reps) reps a condition; \(.rule)",
-        (.conditions[] | "\(.condition)\t\(.passes)/\(.runs) of \(.want) runs\tpass \(.rate // "-")%\t\(.not_run) not run\t\(.opened | length) paths opened"),
-        (if .complete then "verdict: keep \(.verdict)" else "verdict: pending (provisional \(.provisional))" end)'
-    fi
-}
-
 cmd_canary() {
   case "${1:-}" in
     list) shift; canary_list "$@" ;;
-    shepherd) shift; canary_shepherd "$@" ;;
-    dream) shift; canary_dream "$@" ;;
+    # shepherd, dream, ablate: the verb's words go after `--`, so the op refuses them with the verb's exit 2
+    shepherd) shift; bench_store canary-shepherd --passes "$SHEPHERD_PASSES" --now "$(now)" -- "$@" ;;
+    dream) shift; bench_store canary-dream --trial "$DREAM_TRIAL" --tokens-dir "$BENCH_TOKENS_DIR" --live "$BENCH_FLEET_COST_FILE" --now "$(now)" -- "$@" ;;
     verify) shift; canary_verify "$@" ;;
     release) shift; canary_release "$@" ;;
     start) shift; canary_start "$@" ;;
     score) shift; canary_score "$@" ;;
     verdict) shift; bench_store canary-verdict --canary "$CANARY" -- "$@" ;;
     matrix) shift; canary_matrix "$@" ;;
-    ablate) shift; canary_ablate "$@" ;;
+    ablate) shift; bench_store canary-ablate --ablation "$BENCH_CANARY_ABLATION" --canary "$(kpi_canary)" -- "$@" ;;
     harvest) shift; canary_harvest "$@" ;;
     *) say "usage: fleet-bench canary list [--by harness,model[,pts]] [--json] | verify [id...] | release <slug> --why <text> | start <id> | score <id> | verdict <run> | matrix [--harness h] [--days N] [--json] | ablate [--json] | shepherd [--days N] [--json] | dream [--days N] [--json] | harvest [--days N] [--dry-run]"; return 2 ;;
   esac

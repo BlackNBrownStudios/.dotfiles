@@ -192,7 +192,7 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/core.sh"
 # The verb libs load on first call (lazy_lib, core.sh): a start sourced all of them, about 40 ms (ar-9957).
-lazy_lib "$SPLIT_DIR"/lib/{holds,glue,plan,list,move,settle,set,flow}.sh
+lazy_lib "$SPLIT_DIR"/lib/{holds,glue,plan,move,settle,set}.sh
 # <<< tool libs
 
 set -uo pipefail
@@ -281,7 +281,7 @@ TMUX_CLOSE="${TMUX_CLOSE:-$AQ_BIN/tmux-close}"
 # (2026-11-12). Each wait, the gate and then .lock, gets its own LOCK_WAIT (10s by default), so a taker
 # waits at most twice it: a writer that queued at the gate behind other writers still has its whole wait
 # for the reads already in (ar-5532). A reader holds .lock only while it lists and reads the active item
-# files (snap_json, and the items engine src/queue/items.rs, which lets the locking shell's lock go itself), never done/ and never a hold it derives, so that wait is short. A shared
+# files (the items engine src/queue/items.rs, which lets the locking shell's lock go itself), never done/ and never a hold it derives, so that wait is short. A shared
 # lock taken in a $(...) is let go there; one the caller holds stays held through it (item_json's var).
 # As with any writer-first lock, a holder must not wait on a child that takes the lock again, and a
 # child that can outlive the hold or stall in it (a daemon, a --bg sync, a hold's gh or rbw) runs with
@@ -367,8 +367,8 @@ COMMENTS_AWK='function cm_split(b,  L, n, i, j) { CM = ""; CM_TASK = b; if (!ind
 
 # Queue order: item-list --order (fleet src/queue/order.rs, whose module doc carries the rules and their
 # whys: red, place, urgent, sprint, the human's asks, priority with aging and chain successors, the
-# class mix, queued time). Every reader (next, list, fleet-dispatch next_items) takes it through
-# snap_json --order (lib/list.sh).
+# class mix, queued time). Every reader (next, list, place, fleet-dispatch next_items) takes it through
+# the native listing (fleet src/queue/lists.rs snap).
 
 # Classes of service (AQ_CLASSES, plan can-we-move-our-mellow-sphinx P3): an item is in the first class
 # whose `tags` it carries, else whose `from` it came from, else whose `projects` holds its project,
@@ -394,40 +394,6 @@ COMMENTS_AWK='function cm_split(b,  L, n, i, j) { CM = ""; CM_TASK = b; if (!ind
 # starts nothing past the pace target. An AQ_CLASSES not
 # `on: true`, or unreadable, is no mix.
 AQ_CLASSES="${AGENT_QUEUE_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}"
-# CLASS_KEYS: the item keys class_of reads (.tags, .from, .project, .type), and the only header keys class_started
-# reads (items_json --heads): a key class_of comes to read goes here too, or class_started counts without it.
-CLASS_KEYS="tags from project type"
-# class_index($cs) -> each class's first place by tag, from, project and kind, read once per jq call, so
-# class_of($ix) looks an item up by its own words instead of matching every class's lists: matching cost
-# 52 us an item, 0.19 s over a week's 3.7k items, read twice a listing (ar-7868). Same answer as a scan
-# in class order: the lowest place wins, a class with no name names nothing (null), and a value that is
-# not a string (no header gives one) falls back to the scan. Tags split on spaces unless they hold other
-# white space or a class has an empty tag; then by \s+, as the scan did, whose regex was half the cost.
-CLASS_JQ='def class_index($cs): [$cs | to_entries[] | .key as $i | .value
-    | ((.tags | .[]? | select(type == "string") | {k: "t", v: ., i: $i}),
-       (.from | .[]? | select(type == "string") | {k: "f", v: ., i: $i}),
-       (.projects | .[]? | select(type == "string") | {k: "p", v: ., i: $i}),
-       (.kinds | .[]? | select(type == "string") | {k: "k", v: ., i: $i}))]
-  | reduce .[] as $e ({t: {}, f: {}, p: {}, k: {}}; .[$e.k][$e.v] |= (. // $e.i))
-  | . + {cs: $cs, names: [$cs[].name], none: (.t | has("")),
-      default: ([$cs[] | select(.default == true)][0] // {name: "none"}).name};
-  def class_of($ix): def at($m; $key; $v): if ($v | type) == "string" then $ix[$m][$v]
-      else [$ix.cs | to_entries[] | select(any(.value[$key][]?; . == $v)) | .key][0] end;
-    ((.tags // "") | if type == "array" then join(" ") else tostring end
-      | if $ix.none or test("[^ \\S]") then [splits("\\s+")] else split(" ") end) as $tg
-    | (([$tg[] | $ix.t[.] // empty] | min)
-       // at("f"; "from"; .from // "") // at("p"; "projects"; .project // "") // at("k"; "kinds"; .type // "")) as $i
-    | if $i == null then $ix.default else $ix.names[$i] end;'
-# STARTED_JQ: started_counts($cfg) over an array of items -> {window, recent, live}, each {<class>: n}: the
-# started items by class, those started in the last starve_days, and those running. Its input
-# is the window's items: class_started's own read (agent-queue mix).
-STARTED_KEYS="started"   # and these, with state (items_json --heads)
-STARTED_JQ='def started_counts($cfg): (now - ($cfg.starve_days // 3) * 86400) as $cut | class_index($cfg.classes) as $ix
-  | def count: group_by(.c) | map({(.[0].c): length}) | add // {};
-  [.[] | select((.started // "") != "")
-    | {c: class_of($ix), live: (.state == "running"),
-       recent: ((.started | sub("\\.[0-9]+"; "") | fromdateiso8601? // 0) >= $cut)}]
-  | {window: count, recent: (map(select(.recent)) | count), live: (map(select(.live)) | count)};'
 # The one resolver of which lab project an item's work counts on, inside a repo that holds several
 # (the playground's games, dotfiles' agent-runtime and notes-cockpit): project_credit (addsteps.rs) at add,
 # attribute (fleet src/queue/setverbs.rs) at land. Both only move an item between projects that share one checkout.
@@ -477,7 +443,7 @@ AQ_EX_PHASE_OPEN=9
 # writer is never left unpushed.
 # `store` is the binary's own verb (the store core); reaching the bash means the binary predates it.
 [ "${1:-}" != store ] || { echo "agent-queue: store: the fleet build is older than this bash; rebuild it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit "$EX_CONFIG"; }
-AQ_READ_VERBS="stats mix gate admission drop-evidence overlaps owner-check glue release-waiting held-tasks"
+AQ_READ_VERBS="gate drop-evidence glue release-waiting held-tasks"
 aq_read=''
 for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; break; }; done
 [ -n "$aq_read" ] || store_hook
@@ -499,8 +465,8 @@ case "${1:-}" in
   # A work machine queues nothing, and a client's project is refused off its machine (src/queue/additem.rs add_guard).
   # add is the native verb (fleet src/queue/add.rs, add --plan: planadd.rs), never run through this entry.
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
-  claim | cancel | drop | return | reclose | link | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
-  drop-evidence | overlaps | owner-check | glue | outbox-filed | settle-after | phases-resolve) v="${1//-/_}"; shift; "cmd_$v" "$@" ;;
+  claim | cancel | drop | return | reclose | link | move | requeue | handoff | start | reopen | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  drop-evidence | glue | outbox-filed | settle-after | phases-resolve) v="${1//-/_}"; shift; "cmd_$v" "$@" ;;
   release-waiting | held-tasks) hold_run "$@" ;;
   backfill-briefs) shift; aq_store backfill-briefs --entry "$0" --map "$AQ_MAP" --in-session "$(caller_in_session && echo 1)" -- "$@" ;;
   backfill-outcome) shift; outcome_store outcome-backfill -- "$@" ;;
