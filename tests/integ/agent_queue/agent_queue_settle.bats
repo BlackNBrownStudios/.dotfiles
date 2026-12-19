@@ -1116,3 +1116,60 @@ already"
   run "$AQ" drop-evidence no-such --text "Org/game#8"
   assert_failure
 }
+
+# ar-9849: sessions cancelled items whose PRs were still open, and nothing owned those PRs after (private #302,
+# #453, bnb-game-servers#67, tilecast#47).
+@test "a session's cancel, move --status cancelled or drop of an item with an open PR no other item owns is held; a handed-off, closed or merged PR is not" {
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  gh_script "cat \"$SANDBOX/pr-\$3\""
+  echo OPEN > "$SANDBOX/pr-7"; echo CLOSED > "$SANDBOX/pr-8"; echo MERGED > "$SANDBOX/pr-9"
+  "$AQ" add --project game --running --from shepherd --slug own "own work" >/dev/null
+  "$AQ" set own open_pr=Org/game#7 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel own --why "moot"
+  assert_failure; assert_output --partial "own lists PR Org/game#7, OPEN here, and no other live item owns it"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move own done --status cancelled --why "moot"
+  assert_failure; assert_output --partial "strands it"
+  "$AQ" add --project game --from shepherd --slug twin "the same work" >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop own --dup-of twin --why "same change"
+  assert_failure; assert_output --partial "strands it"
+  [ -n "$(item running own)" ]
+  # A pr: with no merged: is not landed either; a merged: says it is.
+  "$AQ" set own open_pr= pr=Org/game#7 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel own --why "moot"
+  assert_failure; assert_output --partial "own lists PR Org/game#7"
+  # Handed off: the live item that takes it over lists the PR, so the cancel closes.
+  "$AQ" set twin open_pr=Org/game#7 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel own --why "twin carries its PR"
+  assert_success
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-own.md)" status)" = cancelled ]
+  # A closed or a merged PR strands nothing.
+  "$AQ" add --project game --running --from shepherd --slug shut "shut" >/dev/null
+  "$AQ" set shut open_pr=Org/game#8 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel shut --why "closed unmerged"
+  assert_success
+  "$AQ" add --project game --running --from shepherd --slug gone "gone" >/dev/null
+  "$AQ" set gone open_pr=Org/game#9 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move gone done --status cancelled --why "merged elsewhere"
+  assert_success
+  # The retry after closing the PR reads it now, not the OPEN its refusal cached.
+  echo OPEN > "$SANDBOX/pr-10"
+  "$AQ" add --project game --running --from shepherd --slug again "again" >/dev/null
+  "$AQ" set again open_pr=Org/game#10 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel again --why "moot"
+  assert_failure; assert_output --partial "strands it"
+  echo CLOSED > "$SANDBOX/pr-10"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel again --why "PR closed"
+  assert_success
+  # A validate item lists the PR it reviews and owns none, so its cancel is not held.
+  "$AQ" set twin open_pr= >/dev/null
+  "$AQ" add --project game --from shepherd --slug base "base" >/dev/null
+  "$AQ" add --project game --from shepherd --slug rev --tags validate --after base "review PR 7" >/dev/null
+  "$AQ" set rev pr=Org/game#7 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel rev --why "its author closed"
+  assert_success
+  # NEGATIVE CONTROL: the human at a terminal is not held.
+  "$AQ" add --project game --running --from shepherd --slug term "term" >/dev/null
+  "$AQ" set term open_pr=Org/game#7 >/dev/null
+  run "$AQ" cancel term
+  assert_success
+}
