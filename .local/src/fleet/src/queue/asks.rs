@@ -127,7 +127,7 @@ pub fn pending(root: Option<&Path>, spec: &str, names: Names) -> String {
 
 /// What `pending` says of an answered ask whose answer leads with "reopen" while its delivery is
 /// still to run: it holds, and is not dead, since delivery ends the wait either way.
-pub const REOPENING: &str = "answered reopen, waiting on its delivery to reopen the rows it names";
+pub const REOPENING: &str = "reopen answer still delivering, to reopen the rows it names";
 
 /// What `pending` says of an ask agent-ask routed to the human's sheet as an action (cancelled with
 /// `routed_row:`): it stands for the act while that row is open, so it holds, and is not dead. The
