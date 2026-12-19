@@ -654,8 +654,8 @@ if [ -n "$plan$phase" ]; then
   # Checked before the merge, so a bad phase name cannot leave a merged PR half recorded.
   n=$(P="- [ ] $phase" awk 'index($0, ENVIRON["P"]) == 1 { n++ } END { print n + 0 }' "$plan")
   [ "$n" -eq 1 ] || die "plan: $n unchecked lines start with \"- [ ] $phase\", need exactly 1"
-  # The line's number now, so a tick after a long merge wait finds it by number if its words changed meanwhile (plan_tick_phase).
-  phase_n=$(plan_phase_list "$plan" | jq -r --arg p "$phase" '[.[] | select(.state == "open" and ((.name | startswith($p)) or ($p | startswith(.name))))] | if length == 1 then .[0].n else empty end' 2>/dev/null) || phase_n=''
+  # A `P<N>` label, so a tick after a long merge wait finds the line by it if its words changed meanwhile (plan_tick_phase).
+  [[ "$phase" =~ ^[Pp]([0-9]+)([^0-9A-Za-z]|$) ]] && phase_n=$((10#${BASH_REMATCH[1]}))
 fi
 landed_phases
 
@@ -990,11 +990,15 @@ fi
 reopen_part_row
 
 if [ -n "$plan" ]; then
-  plan_tick_phase "$plan" "$phase" "$phase_n" || fail plan "no open line of $plan starts with \"- [ ] $phase\"${phase_n:+ or is its phase $phase_n}, or awk could not rewrite it: tick it by hand"
-  # The stub's own line is a courtesy beside the canonical tick: the PR is merged, so it never fails the landing.
-  [ -z "$stub" ] || plan_tick "$stub" "$phase" || echo "plan: could not tick the stub $stub"
-  echo "plan: ticked \"$phase\""
-  close_plan_rows
+  # The PR is merged, so a line that cannot be ticked is a line, never a failed landing (as tick_landed_phases says).
+  if plan_tick_phase "$plan" "$phase" "$phase_n"; then
+    # The stub's own line is a courtesy beside the canonical tick.
+    [ -z "$stub" ] || plan_tick "$stub" "$ticked_name" || echo "plan: could not tick the stub $stub"
+    echo "plan: ticked \"$ticked_name\""
+    close_plan_rows
+  else
+    echo "plan: no open line of $plan starts with \"- [ ] $phase\"${phase_n:+, nor is it the one open P$phase_n}: tick it by hand"
+  fi
 fi
 [ "$done_as" = more ] || [ "$done_as" = again ] || tick_landed_phases
 # The rows the item takes close with its own row: one path for a oneshot's --takes and a plan phase's `takes <row-id>`.

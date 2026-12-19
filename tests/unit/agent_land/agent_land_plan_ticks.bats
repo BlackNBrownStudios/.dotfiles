@@ -138,12 +138,26 @@ phase_item() {
   assert_output 1
 }
 
-@test "plan tick: a phase gone from its plan fails the plan step, it does not say ticked (ar-10608)" {
+@test "plan tick: a phase gone from its plan lands with a line to tick it by hand, never says ticked (ar-10608)" {
   tick_fixture
   phase_item gone 'do the second'
   printf 'sed -i "/^- \\[ \\] P2 second/d" "%s"\n' "$TP" >"$NOTES_FIXTURE/merge.hook"
   run "$LAND" 42 --item gone --plan "$TP" --phase 'P2 second'
-  assert_failure
+  assert_success
   refute_output --partial 'plan: ticked'
   assert_output --partial 'tick it by hand'
+  assert_line --index -1 'landed #42'
+}
+
+@test "plan tick: an unlabelled line reworded while the PR waited is left open, not swapped for another by place (ar-10608)" {
+  TP="$HOME/.agent/plans/_live/plain.md"
+  mkdir -p "${TP%/*}"
+  printf '%s\n' '# plain' '' '## Phases' '' '- [ ] build' '- [ ] test' '- [ ] ship' >"$TP"
+  phase_item plain 'do test'
+  printf 'sed -i -e "/^- \\[ \\] build/i - [ ] first" -e "s/^- \\[ \\] test/- [ ] check it/" "%s"\n' "$TP" >"$NOTES_FIXTURE/merge.hook"
+  run "$LAND" 42 --item plain --plan "$TP" --phase 'test'
+  assert_success
+  assert_output --partial 'tick it by hand'
+  run grep -c '(#42)' "$TP"
+  assert_output 0
 }
