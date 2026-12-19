@@ -363,6 +363,11 @@ pub fn quote(s: &str) -> String {
     out
 }
 
+/// The JSON number `s` spells, `None` for anything else (jq's `tonumber? // null` on JSON text).
+pub fn number(s: &str) -> Option<Value> {
+    parse(s).filter(|v| v.as_f64().is_some())
+}
+
 /// One JSON value filling all of `s` (whitespace around it aside); `None` when it is not one.
 pub fn parse(s: &str) -> Option<Value> {
     let mut p = Parser {
