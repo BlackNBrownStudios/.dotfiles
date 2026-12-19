@@ -20,6 +20,7 @@ pub mod items;
 pub mod kpi;
 pub mod kpi_logs;
 pub mod landed;
+pub mod lane;
 pub mod lead;
 pub mod ledger;
 pub mod live;
