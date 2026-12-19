@@ -25,7 +25,7 @@ declare -F fan_out >/dev/null || . "$_FORGE_PR_LIB/fan-out.sh" || return 1   # f
 # here, Forgejo's MAX_RESPONSE_ITEMS (fleet-forge's PAGE is the same 50) until P16 moves those reads.
 SO_FORGEJO_PAGE=50
 # so_forgejo_pr HOST/OWNER/REPO NUMBER - one PR in the `gh pr view --json
-# state,headRefName,headRefOid,body,createdAt,mergedAt,additions,deletions,mergeCommit` shape (headRefName
+# state,headRefName,headRefOid,body,createdAt,mergedAt,additions,deletions,changedFiles,mergeCommit` shape (headRefName
 # is `#N`). Why it failed goes to stderr. Fails 3 when the forge says the PR does not exist (a JSON 404
 # while the repo's pull list still reads). The rules and their history: agent-core forge/api.rs Client::pr.
 so_forgejo_pr() { fleet_forge pr "$1" "$2"; }

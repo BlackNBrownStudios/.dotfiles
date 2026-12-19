@@ -104,6 +104,23 @@ ign() {
   ! stow_ignored 'anything.txt' || fail
 }
 
+@test "a pattern ERE cannot compile matches nothing and leaves the rest of the list working (hc-2234)" {
+  # The patterns are matched as one alternation; one bad pattern must not break it.
+  ign '^/README\.md$' 'bad(' 'hypr'
+  stow_ignored 'README.md'       || fail 'a valid path pattern stopped matching'
+  stow_ignored '.config/hypr'    || fail 'a valid component pattern stopped matching'
+  ! stow_ignored 'bad('          || fail 'an uncompilable pattern matched'
+}
+
+@test "a second list replaces the first: no verdict of the first is remembered (hc-2234)" {
+  # stow_ignored keeps each prefix's verdict; load_ignore must forget them, as each repo has its own list.
+  ign 'hypr'
+  stow_ignored '.config/hypr/x.conf' || fail
+  ign 'sway'
+  ! stow_ignored '.config/hypr/x.conf' || fail 'a verdict of the previous list was kept'
+  stow_ignored '.config/sway/x.conf'   || fail
+}
+
 @test "surrounding whitespace is trimmed off a pattern" {
   ign '  ^/README\.md$  '
   stow_ignored 'README.md' || fail 'an untrimmed pattern would never match anything'

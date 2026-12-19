@@ -25,7 +25,7 @@ pass_gate() {
     *"held (agent-hold"*) echo "held by agent-hold"; return ;;
   esac
   g=$(held_short "$1")
-  sed -E 's/^queue item [^ ]+ waits: //; s/^(cluster|project share full) for [^:]*:/\1:/; s/;.*//; s/:.*//; s/[0-9]+/N/g' <<<"$g" | cut -c1-60
+  sed -E 's/^queue item [^ ]+ waits: //; s/^(cluster) for [^:]*:/\1:/; s/;.*//; s/:.*//; s/[0-9]+/N/g' <<<"$g" | cut -c1-60
 }
 
 # settle <outcome> <why>: say what this pass did and publish it for fleet-liveness. agentctl turns
@@ -117,8 +117,8 @@ room_record() {
 
 # room_flush [rc] -- write the pending room line (room_record), its room capped at the items the read's picks readied
 # (room_picks, round_picks: start_item_prep's rc 0, a launch that then failed included). room_fits counts the units
-# free, not pick_item's and start_item_prep's holds (core-only, a red cluster, no checkout here, the run-units
-# reserve, overlap, the gate, no account room), so a read whose every runnable item was held owed no start: from
+# free, not pick_item's and start_item_prep's holds (a red cluster, no checkout here, the run-units
+# reserve, the gate, no account room), so a read whose every runnable item was held owed no start: from
 # 2026-12-11 to 12-15 the kick log named such a hold on 470 reads, and their room lines read room 2 to 79 while
 # nothing could start, about half of close_to_start_p90_s's 1556 s (ar-9861). A read stopped by a fault or a yield
 # (a nonzero rc: usage unreadable, a run of failed launches, a kick yielding to a pass, a stopped pass) owed what fit.
@@ -175,7 +175,7 @@ room_fits() {
 settle_board() {
   if [ "${STARTED:-0}" -gt 0 ] && [ "$1" = NOOP ]; then say "$2"   # the pass already published WORKED
   elif [ -n "${QUEUE_HELD:-}" ] && [ "$1" = NOOP ]; then settle BLOCKED "$QUEUE_HELD; $2"
-  elif [ -n "${SHARE_HELD:-}" ] && [ "$1" = NOOP ]; then settle NOOP "$SHARE_HELD; $2"; else settle "$@"; fi
+  elif [ -n "${CHECKOUT_HELD:-}" ] && [ "$1" = NOOP ]; then settle NOOP "$CHECKOUT_HELD; $2"; else settle "$@"; fi
 }
 
 # triage_pass: reds become rows and red items before the pass counts its room, so a fix queued here
@@ -268,8 +268,8 @@ pass_slowest() {
 # pass_reset -- the per-pass state a `run` pass and a `kick` start from.
 pass_reset() {
   HUMAN_PASS=0 PLANS_STARTED=''
-  QUEUE_HELD='' SHARE_HELD='' SHARE_STATE='' PREEMPTED=0 STARTED=0 RUN_GATED=0 GATEWAY_READ=0 JUDGE_RC= JUDGE_WHY= TRIAGE_FAILED= NO_ROOM=
-  NO_ROUTE=(); unset NEXT_QUEUED   # set once a pass has read the queue (the trainee floor), even to nothing
+  QUEUE_HELD='' CHECKOUT_HELD='' PREEMPTED=0 STARTED=0 RUN_GATED=0 GATEWAY_READ=0 JUDGE_RC= JUDGE_WHY= TRIAGE_FAILED= NO_ROOM=
+  NO_ROUTE=(); unset NEXT_QUEUED   # the pass's one read of the queue (pass_queue), even to nothing
 }
 
 # pass_room -- how many sessions a pass may start now. Sets the caller's locals live (this machine's
@@ -583,7 +583,7 @@ kick_serve() {
   local -a launching=()   # the slugs of the launches still running
   local round_of=${KICK_ROUND:-} KICK_ROUND="beside the round's launches: "   # round_of: the round it serves beside
   # The round's own per-pass state (pass_reset) is its, not the serve's.
-  local HUMAN_PASS=0 RUN_GATED=0 QUEUE_HELD='' SHARE_HELD='' NO_ROOM=''
+  local HUMAN_PASS=0 RUN_GATED=0 QUEUE_HELD='' CHECKOUT_HELD='' NO_ROOM=''
   local -a NO_ROUTE=()
   ! pass_waiting || return 1
   ! stage_held dispatch >/dev/null || return 1
@@ -610,7 +610,8 @@ kick_serve() {
   for i in "${todo[@]}"; do [ "${rcs[i]-x}" = 0 ] || start_units "${r_it[i]}" "${r_host[i]}" -1; done
   pass_mark "${KICK_ROUND}room"
   [ "$room" -gt 0 ] || { say "kick: no room beside the $LAUNCHING_N launching ($TOTAL_LIVE of $TARGET live)"; return 0; }
-  items=$(next_items --points | jq -c --arg s "$slugs" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)')
+  items=$(next_items --points) || { say "kick: the queue's runnable items could not be read beside the round's launches, the next round reads them"; return 0; }
+  items=$(jq -c --arg s "$slugs" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
   [ -n "$items" ] || { say "kick: nothing more queued to start beside the round's launches"; return 0; }
   why=$(gate)
   [ -z "$why" ] || { say "kick: $why beside the $LAUNCHING_N launching, the next round reads it with them done"; return 0; }
@@ -690,7 +691,7 @@ cmd_run() {
   # Once a pass, so each subshell of the pass reads the same gates; after the reap, whose returns
   # write gates onto the rows they un-start (agent-queue return_gates).
   GATES_LOADED=''; load_gates; pass_mark gates
-  [ "$DRY" = 1 ] || { pull_closed_after; take_approved_rows; pass_mark pulled; }
+  [ "$DRY" = 1 ] || { pull_closed_after; [ -n "$GATES_FAILED" ] || agent-queue release-waiting </dev/null || say "agent-queue release-waiting exited $?, so a Waiting row whose gates cleared waits a pass"; take_approved_rows; pass_mark pulled; }   # release-waiting: a Waiting row whose gates all clear goes to the top of Tasks, so this pass ranks it
   start_jobs; pass_mark jobs
   pass_reset
   [ "$DRY" = 1 ] || { : 2>/dev/null > "$PASS_HELD"; triage_pass; pass_mark triage; }   # this pass counts its own holds (pass_held); kick shares pass_reset, so not there
@@ -707,7 +708,7 @@ cmd_run() {
   ask_top_up || JUDGE_RC=$ASK_JUDGE_RC JUDGE_WHY=$ASK_JUDGE_WHY; pass_mark asks
   # A full fleet is working, not blocked: NOOP, unless an urgent item or fresh ask may preempt a runner session
   # (preempt_pick); then the pass, past the gate, picks among those (preempt_items) and starts at most one.
-  local urgent=''; [ "$room" -gt 0 ] || urgent=$(preempt_items)
+  local urgent=''; [ "$room" -gt 0 ] || { pass_queue && urgent=$(preempt_items); } || { settle FAILED "the queue's runnable items could not be read, so no urgent item may preempt"; return 1; }
   # An urgent item or fresh ask that waits on run units alone, with no runner session to park for it, goes on
   # through the pass: returning there held every red for a day behind three heavy urgent items (11-13).
   # A start, a park, a hold or an error ends the pass here as before.
@@ -726,7 +727,7 @@ cmd_run() {
   trainee_floor_start; frc=$?
   case "$frc" in 0 | "$FLOOR_SHUT") ;; *) return "$frc" ;; esac
   if [ "${STARTED:-0}" -gt "$fbefore" ]; then
-    unset NEXT_QUEUED; room=$(( room - STARTED + fbefore )); [ "$room" -ge 0 ] || room=0
+    room=$(( room - STARTED + fbefore )); [ "$room" -ge 0 ] || room=0
   fi
   pass_mark floors
   if [ "$room" -le 0 ]; then
@@ -737,12 +738,12 @@ cmd_run() {
     local queued='' before=${STARTED:-0} prc
     # The pace target is Claude's: an item that routes to another source with room starts past it.
     if [ "$gap" -le 0 ]; then
-      queued=${NEXT_QUEUED-$(next_items --points)}
+      pass_queue && queued=$NEXT_QUEUED || { settle FAILED "at $full, and the queue's runnable items could not be read"; return 1; }
       other_source_start "$queued" "pace target: $full"; prc=$?
       case "$prc" in 0 | "$FLOOR_SHUT") ;; *) return "$prc" ;; esac
       [ "${STARTED:-0}" -eq "$before" ] || return 0
     fi
-    full_skip "$queued" "$gap"; PROOF_HELD_KEEP=1 settle_board NOOP "at $full, starting nothing"; return 0
+    full_skip "$queued" "$gap" || { settle FAILED "at $full, and the queue's runnable items could not be read"; return 1; }; PROOF_HELD_KEEP=1 settle_board NOOP "at $full, starting nothing"; return 0
   fi
   # The queue comes first; the board tops it up while fewer than DISPATCH_LOW_WATER items are
   # runnable, so the next pass has work before this one runs dry. An item a hold keeps is
@@ -751,16 +752,16 @@ cmd_run() {
   # unity items kept every pass off the board for 7h: the rows filed to fix the hold never started,
   # and 220 rows sat unjudged. Above the low water, a floor still reads the board for its own rows
   # only (low_water_floors).
-  local items rc depth want cgap rgap pgaps lw=$DISPATCH_LOW_WATER only='' wake_loop=''; items=${NEXT_QUEUED-$(next_items --points)}
+  local items rc depth want cgap rgap pgaps lw=$DISPATCH_LOW_WATER only='' wake_loop=''; pass_queue && items=$NEXT_QUEUED || { settle FAILED "the queue's runnable items could not be read"; return 1; }
   if [ -n "$items" ]; then
-    HELD_FALLS_THROUGH=1 wake_loop=1; run_queue "$items" "$room"; rc=$?; HELD_FALLS_THROUGH=0 wake_loop=''; pass_mark "queue (${STARTED:-0} started)"
-    if [ -z "$QUEUE_HELD$SHARE_HELD" ]; then
+    wake_loop=1; HELD_FALLS_THROUGH=1 run_queue "$items" "$room"; rc=$?; wake_loop=''; pass_mark "queue (${STARTED:-0} started)"
+    if [ -z "$QUEUE_HELD$CHECKOUT_HELD" ]; then
       [ "$rc" -eq 0 ] && [ "$RUN_GATED" = 0 ] || return "$rc"
-      depth=$(queue_depth)
+      pass_queue && depth=$(queue_depth) || { settle FAILED "after its starts, the queue's runnable items could not be read"; return 1; }
       if [ "$depth" -lt "$lw" ]; then
         say "runnable $depth is under the low water $lw, topping the queue up from the board"
       else
-        rgap=$(class_gap requested requested); cgap=$(class_gap cleanup cleanup); pgaps=$(project_gaps)
+        rgap=$(class_gap requested requested); cgap=$(class_gap cleanup cleanup); pgaps=$(project_gaps)   # the queue read above is cached
         only=$(low_water_floors "$rgap" "$cgap" "$pgaps"); [ -n "$only" ] || return 0
       fi
     fi
@@ -784,22 +785,18 @@ cmd_run() {
   { fill_day "$want" "$only" committed && backfill_fill "$want" "$only" "$why"; } || { settle FAILED "$(judge_failed)"; return 1; }; pass_mark fill
   if [ "$DRY" = 1 ]; then [ "$FILLED" -gt 0 ] || settle_board NOOP "no row qualifies this pass${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; fi
   [ "$room" -gt 0 ] || return 0
-  local let_go; let_go=$(share_let_go "$only" "$FILLED") || return 0
+  fill_brought "$only" "$FILLED" || return 0
   # Past the gates already: what fill promoted starts now, through the same start as any item.
-  items=$(next_items --points) || { settle FAILED "the queue's runnable items could not be read"; return 1; }
+  pass_queue && items=$NEXT_QUEUED || { settle FAILED "the queue's runnable items could not be read"; return 1; }
   [ -n "$items" ] || { settle_board NOOP "no row qualifies this pass${FILL_HELD:+; the fill held: $FILL_HELD}${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; }
-  wake_loop=1; SHARE_LET_GO=$let_go start_items "$(pass_order "$items")" "$room"   # the one unfiltered start the project share cap may let go in
+  wake_loop=1; start_items "$(pass_order "$items")" "$room"
 }
 
-# share_let_go <floors> <promoted> -> 1 when the project share cap may let go for the pass's start, 0 when
-# it may not, and fails when the pass has nothing new to start. Committed rows alone brought a pass over
-# the low water here: run_queue already ran the queue, so with nothing promoted there is nothing new to
-# start, and the share cap does not let go for them. A project floor (`project:<name>`) counts as
-# gated here: its rows are product rows like any committed one, so it lets go of nothing either.
-share_let_go() {
+# fill_brought <floors> <promoted> -> rc 1 when the pass has nothing new to start: committed rows alone (the
+# `gated` floor; a project floor, `project:<name>`, counts as gated) brought it over the low water, run_queue
+# already ran the queue, and the fill promoted nothing.
+fill_brought() {
   local f rest=''
   for f in $1; do [[ "$f" == project:* ]] || rest="${rest:+$rest }$f"; done
-  [ "$rest" = gated ] || { echo 1; return 0; }
-  [ "$2" -gt 0 ] || return 1
-  echo 0
+  [ "$rest" != gated ] || [ "$2" -gt 0 ]
 }

@@ -101,16 +101,31 @@ defaults:
 # --matrix adds pool shards to a tier past its FAST_SHARDS count to keep it (ar-7879), never
 # past the pool shards a full pick holds, so with CI_POOL_SHARDS set it stays the ceiling on a run's
 # pool pods (ar-6373).
+#
+# A checkout whose git connection goes silent never fails on its own: git has no timeout on a silent
+# HTTPS transfer, so the step sat at its 2 minute guard and actions/checkout's own fetch retry (3
+# tries, 10-20 s apart) never ran. On 2026-12-18, 21 of 2,154 hosted checkouts stalled (0 of 168 on
+# the pool): 9 in `git fetch`, 12 in `git checkout`'s blob:none fetch; a rescued retry fetched in
+# 0.5 s while the first attempt's git-remote-https stayed silent to job end, so the connection was
+# dead, not slow (run 50389373186 job 155470830651 stalled twice, ar-10545). The low-speed pair
+# makes git abort a transfer under 1 byte/s for 20 s: the action then retries a fetch itself, and a
+# dead `git checkout` fails into the retry step. Three dead fetches and two 20 s waits end at 100 s,
+# inside the 2 minute guard. measured: a healthy fetch phase took 4 s at most and a hosted checkout
+# step 9 s at p99 (63 s max), and a false trip costs one retry, not the job. The other workflows
+# with a blob:none checkout carry the same pair; text_only_checkout.bats checks every one.
 env:
   SHARD_HOSTED_SPEED: 3
   SHARD_POOL_SECONDS: 175
+  GIT_HTTP_LOW_SPEED_LIMIT: 1
+  GIT_HTTP_LOW_SPEED_TIME: 20
 
 # Where every job runs: `&pool` on the first job, `*pool` on the rest. The repo variable
 # LINUX_RUNNER_LIGHT is the switch (set: the home pool; deleted: GitHub-hosted, free on this public
 # repo; the shell-test-harness skill, section 5). A fork's pull request always runs hosted, so a stranger's code
 # never runs on the home LAN, and its shards all go hosted (SHARD_FORK). No label routes a run:
 # every other job of a same-repo PR takes &pool (ci.md, Runners), but rust, which takes the &pool
-# choice with LINUX_RUNNER_RUST, its 4-core set. fleet-agent.yml's image job copies the &pool
+# choice with LINUX_RUNNER_RUST, its 4-core set, and ui, which takes it with LINUX_RUNNER_UI when that
+# is set (its fast-disk set). fleet-agent.yml's image job copies the &pool
 # choice (ci_gate.bats pins it, ci_rust_runner.bats the rust job).
 # tests/unit/ci_gate.bats fails on a job with any other runs-on. The other exception is the fast
 # shards: the weights job counts the GitHub-hosted slots free right now (the repo variable
@@ -359,7 +374,8 @@ jobs:
       # type needs a line here. The fast job checks out the same way (&text-only, here).
       # A checkout that stalls in `git checkout` (the blob:none fetch of the files the sparse list keeps)
       # sat 10 minutes with no output until the job cap cancelled it (run 49654230471, job 152940770088,
-      # ar-9857), and the action does not retry a stalled fetch. 68 fast-tier checkouts in runs
+      # ar-9857), and the action does not retry a stalled fetch (the workflow env's low-speed pair now
+      # fails a silent one, ar-10545). 68 fast-tier checkouts in runs
       # 50188345231, 50188607742 and 50188747257 took p99 7 s, max 8 s, so an attempt is capped at 2
       # minutes (the retry too: the worst case is 4 of the job's 10) and a step after it runs the same
       # checkout once more only when the first failed, with a warning so a stall that the retry
@@ -385,7 +401,7 @@ jobs:
             !*.pb
       - name: Say the first checkout failed
         if: steps.checkout.outcome != 'success'
-        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a stall is cut at 2 minutes); checking out once more"
+        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a silent transfer is cut at 20 s, any stall at 2 minutes); checking out once more"
       - name: Check out again after a stalled checkout
         if: steps.checkout.outcome != 'success'
         uses: actions/checkout@v4
@@ -512,8 +528,15 @@ jobs:
           base=$PICK_BASE
           [ ! -s "$RUNNER_TEMP/weights.tsv" ] || export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
           [ ! -s "$RUNNER_TEMP/fn-trace/fn-trace.tsv" ] || export PICK_FN_MAP=$RUNNER_TEMP/fn-trace/fn-trace.tsv
-          { tests/pick.sh unit $base && tests/pick.sh integ $base; } >"$RUNNER_TEMP/picked" 2>"$RUNNER_TEMP/why" ||
-            { cat "$RUNNER_TEMP/why"; exit 1; }
+          # unit and integ pick side by side, each into its own files: a pick walks its tier's files with forks, so the two in series took the sum of their times (unit about 4 times integ's) and used one core (ar-9359). Either one failing fails the step.
+          tests/pick.sh unit $base >"$RUNNER_TEMP/picked.unit" 2>"$RUNNER_TEMP/why.unit" & unit_pid=$!
+          tests/pick.sh integ $base >"$RUNNER_TEMP/picked.integ" 2>"$RUNNER_TEMP/why.integ" & integ_pid=$!
+          pick_ok=true
+          wait "$unit_pid" || pick_ok=false
+          wait "$integ_pid" || pick_ok=false
+          cat "$RUNNER_TEMP/why.unit" "$RUNNER_TEMP/why.integ" >"$RUNNER_TEMP/why"
+          $pick_ok || { cat "$RUNNER_TEMP/why"; exit 1; }
+          cat "$RUNNER_TEMP/picked.unit" "$RUNNER_TEMP/picked.integ" >"$RUNNER_TEMP/picked"
           if { [ -n "$HOSTED_CAP" ] || [ -n "$POOL_CAP" ]; } && [ -z "$SHARD_FORK" ]; then
             for v in HOSTED_CAP POOL_CAP; do
               [[ -z ${!v} || ${!v} =~ ^[0-9]+$ ]] || { echo "::error::$v '${!v}' is not a whole number of jobs"; exit 1; }
@@ -586,7 +609,7 @@ jobs:
         with: *text-only
       - name: Say the first checkout failed
         if: steps.checkout.outcome != 'success'
-        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a stall is cut at 2 minutes); checking out once more"
+        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a silent transfer is cut at 20 s, any stall at 2 minutes); checking out once more"
       - name: Check out again after a stalled checkout
         if: steps.checkout.outcome != 'success'
         uses: actions/checkout@v4
@@ -839,7 +862,7 @@ jobs:
         with: *text-only
       - name: Say the first checkout failed
         if: steps.checkout.outcome != 'success'
-        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a stall is cut at 2 minutes); checking out once more"
+        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a silent transfer is cut at 20 s, any stall at 2 minutes); checking out once more"
       - name: Check out again after a stalled checkout
         if: steps.checkout.outcome != 'success'
         uses: actions/checkout@v4
@@ -964,7 +987,10 @@ jobs:
     name: ui tier (tmux ${{ matrix.tmux }}, container)
     needs: [image, picks, queue-bin]
     if: ${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && needs.picks.outputs.ui == 'true' }}
-    runs-on: *pool
+    # The &pool choice with the repo variable LINUX_RUNNER_UI in place of the pool when it is set: the
+    # home set held to the hosts that pull the full test image fast (home-config arc-repo-dotfiles-ui,
+    # label ui, hc-2269). Unset, it is the pool; the pool off or a fork, GitHub-hosted. ci_gate.bats pins it.
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT && (vars.LINUX_RUNNER_UI || vars.LINUX_RUNNER_LIGHT) || '"ubuntu-24.04"') }}
     timeout-minutes: 25
     env:
       TEST_IMAGE_KIND: full   # tmux, fzf and the agent-panel build
@@ -1334,7 +1360,7 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
 
   # The fleet tools' fronts (.local/src/fleet, the Rust port's crate): .local/bin/agent-queue,
-  # .local/bin/claude-acct, .local/bin/agent-ask, .local/bin/fleet-bench and .local/bin/fleet-sessions link to its built binaries, which a fresh checkout lacks, and the lean and
+  # .local/bin/agent-land, .local/bin/claude-acct, .local/bin/agent-ask, .local/bin/fleet-bench and .local/bin/fleet-sessions link to its built binaries, which a fresh checkout lacks, and the lean and
   # editors images have no toolchain. This job builds them once in the rust stage, or restores them
   # from a cache keyed on the crate and the bash whose hashes they embed, and hands them to every bats
   # job as an artifact (.github/actions/queue-bin). It runs beside weights, both after image, so a bats
@@ -1395,6 +1421,7 @@ jobs:
       - name: The fronts match this checkout's bash
         run: |
           tests/docker.sh --run .local/src/fleet/target/release/agent-queue --version
+          tests/docker.sh --run .local/src/fleet/target/release/agent-land --version
           tests/docker.sh --run .local/src/fleet/target/release/claude-acct --version
           tests/docker.sh --run .local/src/fleet/target/release/agent-ask --version
           tests/docker.sh --run .local/src/fleet/target/release/fleet-bench --version
@@ -1432,7 +1459,11 @@ jobs:
   # fail-before-base), where queue-bin's build differs from the base's, and only fail-before waits on
   # it. Not a gate: a base that does not build uploads nothing, the base's links then dangle, and
   # fail-before's verdict says so for any case that runs one. Every front the base names that it did
-  # not copy is named in a ::warning:: on the run, all of them when the build fails (ar-10175).
+  # not copy is named in a ::warning:: on the run, all of them when the build fails (ar-10175). The
+  # base tip is a main commit, and queue-bin saved its fronts under fleet-bin.sh's key when that
+  # commit ran in the merge queue, so this job looks the base's key up first and builds cold only on
+  # a miss (ar-10062). The gate on picks' fail-before-base stays: a hit saves the build, but a pod
+  # per fix pull request is what the gate saves, and a miss is the 10-minute cold build.
   queue-bin-base:
     name: the merge base's fleet fronts
     needs: [image, picks]
@@ -1455,14 +1486,37 @@ jobs:
       - name: The merge base's tree
         shell: bash -eo pipefail {0}
         run: mkdir base && git archive HEAD^1 | tar -x -C base
+      # The key of the base tip's fronts, from the base's own fleet-bin.sh over its own tree, as
+      # queue-bin keyed and saved them when that commit ran: a pull request that edits the input
+      # list still finds the base's copy. The key is assigned before it is echoed, so a HEAD^1 that
+      # does not resolve fails here with fleet-bin.sh's message, not as an empty key in the restore.
+      - name: The base's fronts' key
+        id: key
+        run: |
+          git show HEAD^1:.github/actions/fleet-bin/fleet-bin.sh >"$RUNNER_TEMP/fleet-bin-base.sh"
+          key=$(bash "$RUNNER_TEMP/fleet-bin-base.sh" key HEAD^1)
+          echo "key=$key" >>"$GITHUB_OUTPUT"
+          { echo 'paths<<EOF'; .github/actions/fleet-bin/fleet-bin.sh fronts; echo EOF; } >>"$GITHUB_OUTPUT"
+      - name: Restore the base's front binaries
+        id: bin
+        uses: ./.github/actions/cargo-cache
+        with:
+          name: fleet-bin
+          paths: ${{ steps.key.outputs.paths }}
+          key: ${{ steps.key.outputs.key }}
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      - name: Say whether the base's fronts came from the cache
+        run: echo "queue-bin-base - the base's fronts ${{ steps.bin.outputs.cache-hit == 'true' && 'came from the registry (cache hit)' || 'are not in the registry (cache miss), so the build below makes them' }}, key ${{ steps.key.outputs.key }}" | tee -a "$GITHUB_STEP_SUMMARY"
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
-      # No cargo cache, as in queue-bin: a --release build reuses none of its debug artifacts.
+      # No cargo cache for the build, as in queue-bin: a --release build reuses none of its debug artifacts.
       - name: Build the merge base's fronts
         id: build
+        if: steps.bin.outputs.cache-hit != 'true'
         continue-on-error: true
         env:
           DOCKER_NETWORK: bridge
@@ -1474,7 +1528,7 @@ jobs:
       # a warning of its own and still uploaded, since fail-before's crate_borrow runs its exec'd verbs.
       - name: The base's fronts match its bash
         id: match
-        if: steps.build.outcome == 'success'
+        if: steps.build.outcome == 'success' || steps.bin.outputs.cache-hit == 'true'
         continue-on-error: true
         run: |
           fronts=$(.github/actions/fleet-bin/fleet-bin.sh fronts)
@@ -1666,6 +1720,9 @@ jobs:
     runs-on: *job-pod
     container: *job-image
     timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read  # the pull request's title (rule 16) and body (shape-grow), as in picks
     env:
       TEST_IMAGE_KIND: lean   # shellcheck and the house rules
     steps:
@@ -1699,7 +1756,20 @@ jobs:
         env:
           LINT_GUARD: 900         # the job's timeout-minutes, in seconds
           LINT_STOP_MARGIN: 120   # the stop's report and the steps after it
+          # Rule 16's lines rule (tests/lint.sh) reads the PR title, from the API when the step runs and
+          # not from the event, so a re-run after a retitle sees the new one; when the API cannot be read
+          # the event's title is used, as in picks. Off a PR it is empty, which skips the rule.
+          GH_TOKEN: ${{ github.token }}
+          PR_API: ${{ github.event.pull_request.url }}
+          EVENT_TITLE: ${{ github.event.pull_request.title }}
         run: |
+          LINT_PR_TITLE=
+          if [[ -n $PR_API ]]; then
+            pr=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$PR_API") &&
+              LINT_PR_TITLE=$(jq -er '.title' <<<"$pr") ||
+              { echo "::warning::lint: could not read the PR title, so the event's is used"; LINT_PR_TITLE=$EVENT_TITLE; }
+          fi
+          export LINT_PR_TITLE
           now=$(date +%s)
           began=${LINT_START_S:?the clock step did not run}
           ((began <= now && began > now - LINT_GUARD)) || began=$now

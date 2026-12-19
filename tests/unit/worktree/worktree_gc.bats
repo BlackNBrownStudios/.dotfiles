@@ -682,6 +682,28 @@ held_slot() {
   [ -f "$WT_ROOT/repo-train/.git" ]
 }
 
+@test "gc keeps a landed tree an agent-land run holds, and reaps one whose run is gone" {
+  # agent-land locks the worktree it lands in (land_hold, ar-9822). Its reason names its pid: a live run keeps the tree,
+  # and a run killed past its trap leaves a lock that wt takes off, not a tree held for good.
+  make_repo
+  git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-land-1" origin/main
+  git -C "$MAIN" worktree lock --reason "agent-land pid $$: #1 is landing in it" "$WT_ROOT/repo-land-1"
+  run cmd_gc --tsv
+  assert_success
+  assert_line --regexp $'^claimed\tkept\trepo-land-1\t[^\t]+\tgit-locked: agent-land pid '"$$"': '
+  run cmd_reap "$WT_ROOT/repo-land-1"
+  assert_failure
+  [ -d "$WT_ROOT/repo-land-1" ]
+  true & dead=$!
+  wait "$dead"
+  git -C "$MAIN" worktree unlock "$WT_ROOT/repo-land-1"
+  git -C "$MAIN" worktree lock --reason "agent-land pid $dead: #1 is landing in it" "$WT_ROOT/repo-land-1"
+  run cmd_gc --tsv
+  assert_success
+  assert_line --regexp $'^landed\treaped\trepo-land-1\t'
+  [ ! -e "$WT_ROOT/repo-land-1" ]
+}
+
 @test "gc keeps a landed tree whose tmux died but whose running queue item names it as claimed" {
   # 2026-11-17 boot catch-up: the crash took tmux, gc reaped 12 trees of running items as
   # landed, and fleet-dispatch restore found them gone (ar-2657). The queue owns the tree.

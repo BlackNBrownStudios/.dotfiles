@@ -224,6 +224,27 @@ pub fn main_checkout(dir: &str) -> Option<PathBuf> {
     top.is_dir().then_some(top)
 }
 
+/// Whether `dir` is inside a LINKED worktree. In a main checkout (a submodule's too) `--git-dir`
+/// and `--git-common-dir` are the same path; in a linked one `--git-dir` is `<common>/worktrees/<name>`.
+/// The guard that stops `reap` ever pointing at a main checkout. False for a directory outside any
+/// repo. origin-repo.sh's `is_linked_checkout` stays for its bash users (tmux/worktree.sh), and
+/// the cases below are origin_repo.bats's, so the two agree.
+pub fn is_linked_checkout(dir: &str) -> bool {
+    let Some(out) = git(
+        dir,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-dir",
+            "--git-common-dir",
+        ],
+    ) else {
+        return false;
+    };
+    let mut lines = out.lines();
+    matches!((lines.next(), lines.next()), (Some(g), Some(c)) if !g.is_empty() && !c.is_empty() && g != c)
+}
+
 /// forge-failover's state directory: `$FORGE_STATE_DIR`, else `~/.local/state/forge`.
 pub fn state_dir() -> PathBuf {
     crate::paths::env_path("FORGE_STATE_DIR").unwrap_or_else(|| {
@@ -254,6 +275,38 @@ pub fn canonical(dir: &str, state: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_linked_worktree_is_linked_and_a_main_checkout_or_a_plain_directory_is_not() {
+        let root = std::env::temp_dir().join(format!("linked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let main = root.join("main");
+        let linked = root.join("linked");
+        std::fs::create_dir_all(&main).unwrap();
+        let run = |dir: &Path, args: &[&str]| {
+            let ok = Command::new("git")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .arg("-C")
+                .arg(dir)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        run(&main, &["init", "-q"]);
+        run(&main, &["commit", "-q", "--allow-empty", "-m", "x"]);
+        run(&main, &["worktree", "add", "-q", linked.to_str().unwrap()]);
+        assert!(is_linked_checkout(linked.to_str().unwrap()));
+        // NEGATIVE CONTROL: the main checkout, a directory outside any repo
+        assert!(!is_linked_checkout(main.to_str().unwrap()));
+        std::fs::create_dir_all(root.join("plain")).unwrap();
+        assert!(!is_linked_checkout(root.join("plain").to_str().unwrap()));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn every_url_form_gives_owner_repo() {

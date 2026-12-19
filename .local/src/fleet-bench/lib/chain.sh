@@ -88,7 +88,8 @@ chain_notes() {
 # windows, not the prod cadence (the plan's decision, an overdue prod app). Its `.release.due` already means done rows waited
 # out the cadence. drift: a project a vX.Y.Z tag owns whose sheet is neither that tag (the roll is pending) nor
 # a next open version above it (git_version_next_ok, what wave-roll may open). A game its parent versions
-# (`version_parent`, project_version_owner `parent`) counts in neither: the parent is the one cut. A profile with `automation = false` counts in neither.
+# (`version_parent`, project_version_owner `parent`) counts in neither: the parent is the one cut. A project
+# release-window cuts with no checkout on this host (project_version_owner `unread`) counts in neither: its tags cannot be read here. A profile with `automation = false` counts in neither.
 release_kpis() {
   local today prof name ver due_on tver ton stage parent shipped owner by ver_due
   today=$(date -d "@$1" +%F)
@@ -134,15 +135,24 @@ chain_counts() {
   par_go spent reds_spent
   par_go pipeline chain_pipeline "$t"
   par_go epics chain_epics "$t"
+  par_go ready chain_ready "$t" --wait "$CHAIN_LOCK_WAIT_S" --count
   par_wait
   cat "$PAR/links" "$PAR/epics" "$PAR/rel"
   if [ -n "$(lead_untrusted "$(cat "$PAR/links")")" ] || [ ! -s "$PAR/lead" ]; then echo "request_to_live_h=?"
   else jq -r '"request_to_live_h=\(.p50 // "-")"' "$PAR/lead"; fi
-  for s in board prio local plans routes queue reds spent pipeline; do cat "$PAR/$s"; done
+  for s in board prio local plans routes queue reds spent pipeline ready; do cat "$PAR/$s"; done
+}
+
+# chain_ready <now> <flags> -> `store ready-unstarted` over the last dispatch pass's row-state, its room line and its
+# candidates: the ready_unstarted_h line with --wait <s> --count (the first sightings in $DIR/chain.ready.tsv, kept as
+# orphan_held keeps its own), the RED lines of the rows past a bound with --reds <h> (chain_check).
+chain_ready() {
+  local t=$1 d=${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}; shift
+  bench_store ready-unstarted --dir "$DIR" --now "$t" --gap "$CHAIN_ORPHAN_GAP_S" --state "$d/row-state.json" --room "$BENCH_ROOM_LOG" --candidates "$d/candidates.jsonl" "$@"
 }
 
 # reap_grace -> the seconds the reap leaves a landing's two writes alone (DISPATCH_REAP_GRACE): a row must stay orphaned
-# across counts that long before board_orphan_started counts it (orphans_held), and an item must have finished that long
+# across counts that long before board_orphan_started counts it (chain_links), and an item must have finished that long
 # ago before merged_open_rows counts its open row, since every landing moves its item to done before it closes the row
 # (agent-land, agent-queue close_row_on_item, fleet-dispatch close_row) and a count between the two read a landing still
 # running as a lost close (ar-6521). Unset or unreadable is 0, the strict count: an over-count, never a hidden one (ar-6517).
@@ -158,31 +168,13 @@ ORPHAN_STARTED_JQ='
   def orphan_started($items; $gated):
     map(select(.owner == "agent" and .state == "doing" and (row_owned($items + $gated) | not)));'
 
-# orphan_held <now> <rows json array> [flags] -> the rows seen orphaned for reap_grace or longer, one a line (`store orphan-held`:
+# orphan_held <now> --rows <json array> [flags] -> the rows seen orphaned for reap_grace or longer, one a line (`store orphan-held`:
 # the first-sighting file $DIR/chain.orphans.tsv, which --wait <s> rewrites under its own lock, so two counts at once lose no
-# sighting; --count prints their number). A file written CHAIN_ORPHAN_GAP_S or more before <now> holds none, since the counts
+# sighting; --count prints their number; with no --rows it turns chain-links' lines on stdin). A file written CHAIN_ORPHAN_GAP_S or more before <now> holds none, since the counts
 # between say nothing of whether a row stayed an orphan.
 orphan_held() {
-  local t=$1 rows=$2; shift 2
-  bench_store orphan-held --dir "$DIR" --now "$t" --gap "$CHAIN_ORPHAN_GAP_S" --grace "$(reap_grace)" --rows "$rows" "$@"
-}
-
-# orphans_held <now>: chain_links' lines through, with board_orphan_started's rows (a JSON array) turned into the count
-# of those seen orphaned on every count for reap_grace or longer, the orphan pass's own first-sighting rule
-# (unstart_orphans; orphan_held keeps the sightings), so a row that stops being one drops out. The KPI joins the queue
-# and the board, each written and synced on its own, so one read can catch a row between two writes (a close after its
-# item's move to done, a start before its add, a gated owner missing from one read of a board a sync is rewriting); each
-# such window got its own grace (ar-6517, 8 fixes) and the next one tripped the watch again, while an orphan the reap
-# would act on stays one. Sightings it cannot keep read ?.
-orphans_held() {
-  local t=$1 links rows n='?'
-  links=$(cat)
-  rows=$(sed -n 's/^board_orphan_started=\(\[.*\]\)$/\1/p' <<<"$links")
-  if [ -n "$rows" ]; then
-    n=$(orphan_held "$t" "$rows" --wait "$CHAIN_LOCK_WAIT_S" --count) || n='?'
-    links=$(sed "s/^board_orphan_started=.*/board_orphan_started=$n/" <<<"$links")
-  fi
-  printf '%s\n' "$links"
+  local t=$1; shift
+  bench_store orphan-held --dir "$DIR" --now "$t" --gap "$CHAIN_ORPHAN_GAP_S" --grace "$(reap_grace)" "$@"
 }
 
 # stores_behind -> nothing while every store sync is current, else the probe's first red line (BENCH_SYNC_CMD, store-sync-fresh's
@@ -225,7 +217,7 @@ orphan_started_rows() {
   board=$(links_feed) || return 1
   items=$(links_read $BENCH_ITEMS_CMD) || return 1
   rows=$(orphan_started_json "$items" "$board") || return 1
-  orphan_held "$t" "$rows"
+  orphan_held "$t" --rows "$rows"
 }
 
 # projects_rollup -> the projects rollup (an array), nothing when it is not one
@@ -297,7 +289,13 @@ chain_links() {
   [ -r "$CI" ] && links_src --ci links_ci
   links_rules "$rt" || return 1
   links=$(bench_store chain-links --now "$t" --days "$CHAIN_DAYS" --fix "$FIX_SINCE" --grace "$(reap_grace)" "${args[@]}") || return 1
-  [ -n "$links" ] && orphans_held "$t" <<<"$links" | orphans_unless_behind
+  # board_orphan_started's rows (a JSON array) become the count of those seen orphaned on every count for reap_grace or longer,
+  # the orphan pass's own first-sighting rule (unstart_orphans; orphan_held keeps the sightings, ? when it cannot), so a row
+  # that stops being one drops out. The KPI joins the queue and the board, each written and synced on its own, so one read can
+  # catch a row between two writes (a close after its item's move to done, a start before its add, a gated owner missing from
+  # one read of a board a sync is rewriting); each such window got its own grace (ar-6517, 8 fixes) and the next one tripped
+  # the watch again, while an orphan the reap would act on stays one.
+  [ -n "$links" ] && orphan_held "$t" --wait "$CHAIN_LOCK_WAIT_S" <<<"$links" | orphans_unless_behind
 }
 
 # chain_release <now> -> release_overdue and version_tag_drift
@@ -313,8 +311,8 @@ chain_board() {
   if bl=$(board_links "$t"); then
     jq -r '"orphan_request_rows=\(.orphans | if . == null then "?" else length end)",
       "next_up_blocked=\(.blocked | if . == null then "?" else length end)",
-      "stale_urgent_d=\(.urgent.days // 0)",
-      "urgent_per_board=\(.urgent_boards | map(.n) | max // 0)",
+      "stale_urgent_d=\(if .urgent_boards == null then "?" else .urgent.days // 0 end)",
+      "urgent_per_board=\(.urgent_boards | if . == null then "?" else map(.n) | max // 0 end)",
       "done_inline_old=\(.done_old // "?")"' <<<"$bl"
   else printf '%s=?\n' orphan_request_rows next_up_blocked stale_urgent_d urgent_per_board done_inline_old; fi
 }
@@ -514,7 +512,7 @@ pipeline_src() {
 # pipeline_check <age|mix|held|owner|ask-hold|chain-lag> -- one line and exit 1 when the queue's flow is off: the queued
 # step's age p90 past its bound (an empty step passes), or, while the mix
 # is on, a class of service starved (agent-queue mix; off, nothing balances the classes), or a queued item with a pending gate (hold_for, past a desk turn),
-# which belongs on its board row (QUEUE.md "Admission"), or an urgent or high chain whose handoff p90 over 24h is past chain_handoff_p90_max
+# which belongs on its board row (QUEUE.md "Admission"; an `at:` hold within 86400 s, the bound of fleet-dispatch held-rows.sh HELD_AT_NEAR_H, is about to start and passes), or an urgent or high chain whose handoff p90 over 24h is past chain_handoff_p90_max
 # (counting only handoffs whose successor started after the watch's fix watermark, FIX_SINCE, so a merged fix clears it at once; ar-9864), or an active item no session owns (ownerless, the
 # ownerless_running KPI, which reap flags), or a queued item a pending ask names as its task with no ask:<id> tag holding it
 # (ask-hold: a blocked item is queued and held on its ask, so the ask's answer resumes it; a running or review item with
@@ -530,7 +528,7 @@ pipeline_check() {
              then "queued age p90 \(.age_p90_min)m is past its bound of \(.bound)m" else "" end') ;;
     mix) out=$($BENCH_MIX_CMD 2>/dev/null | jq -er 'select(.starved | arrays) | .starve_days as $d | .on as $on
            | .starved | if length > 0 and $on then "starved: \(join(", ")) (runnable, none started in \($d)d)" else "" end') ;;
-    held) out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(bench_store queue-held <<<"$out") ;;
+    held) out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(bench_store queue-held --near "$(date -d "@$(($(now) + 86400))" +%Y-%m-%dT%H:%M)" <<<"$out") ;;
     ask-hold) local asks; asks=$(bench_read $BENCH_ASKS_ALL_CMD 2>/dev/null) || { echo "unreadable: agent-ask list --all"; return 2; }
       out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(bench_store ask-hold --asks <(printf '%s\n' "$asks") <<<"$out") || { echo "unreadable: the active queue items"; return 2; } ;;
     owner) out=$(items_owned 2>/dev/null) && out=$(jq -sr "$JQ_LIB"'[.[] | ownerless | "\(.slug) (\(.state))"]

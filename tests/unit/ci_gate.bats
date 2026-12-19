@@ -132,14 +132,32 @@ rust_job() { sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$1"; }
   assert_success
   assert_output ''
   # Negative control: a job with a literal label is named.
-  sed '/^  ui:$/,/^  [a-z]/ s/^    runs-on: \*pool$/    runs-on: ubuntu-24.04/' "$WF" >"$BATS_TEST_TMPDIR/literal.yml"
+  sed '/^  weights:$/,/^  [a-z]/ s/^    runs-on: \*pool$/    runs-on: ubuntu-24.04/' "$WF" >"$BATS_TEST_TMPDIR/literal.yml"
   run off_pool "$BATS_TEST_TMPDIR/literal.yml"
-  assert_output 'ui'
+  assert_output 'weights'
   # Negative control: a job pasting the job-pod expression is named.
   jp=$(sed -nE 's/^    runs-on: &job-pod (.*)$/\1/p' "$WF")
   awk -v jp="$jp" '/^  lint:$/ { l = 1 } l && /^    runs-on: \*job-pod$/ { print "    runs-on: " jp; l = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/pasted.yml"
   run off_pool "$BATS_TEST_TMPDIR/pasted.yml"
   assert_output 'lint'
+}
+
+@test "the ui job runs on its fast-disk set when LINUX_RUNNER_UI is set, else the &pool choice, fork rule included (hc-2270)" {
+  local pool ui
+  pool=$(sed -nE '/^    runs-on: &pool /{s///p;q}' "$WF")
+  ui=${pool/"&& vars.LINUX_RUNNER_LIGHT ||"/"&& vars.LINUX_RUNNER_LIGHT && (vars.LINUX_RUNNER_UI || vars.LINUX_RUNNER_LIGHT) ||"}
+  [ "$ui" != "$pool" ] || fail "the &pool anchor has no pool variable to extend: $pool"
+  run runs_on "$WF"
+  assert_line "ui $ui"
+  [ "$(set_runner "$WF" ui)" = "$ui" ] || fail "set_runner's ui choice is not the &pool choice with LINUX_RUNNER_UI"
+  # Negative controls: the variable read with no pool fallback (unset would send ui hosted) is named
+  # off the pool, as is a copy whose fork test drifted.
+  sed '/^  ui:$/,/^  [a-z]/ s/(vars\.LINUX_RUNNER_UI || vars\.LINUX_RUNNER_LIGHT)/vars.LINUX_RUNNER_UI/' "$WF" >"$BATS_TEST_TMPDIR/nofallback.yml"
+  run off_pool "$BATS_TEST_TMPDIR/nofallback.yml"
+  assert_output 'ui'
+  sed '/^  ui:$/,/^  [a-z]/ s/head.repo.full_name == github.repository/head.repo.fork == false/' "$WF" >"$BATS_TEST_TMPDIR/drift.yml"
+  run off_pool "$BATS_TEST_TMPDIR/drift.yml"
+  assert_output 'ui'
 }
 
 @test "the &job-pod anchor is the pool the image job names with its image, else the &pool choice" {
@@ -441,7 +459,7 @@ kinds() {
 
 @test "every test-image and cargo-cache step passes the registry address and secret, and the action hardcodes no address" {
   uses=$(grep -cE "uses: \./\.github/actions/(test-image|cargo-cache|notes-bin)\$" "$WF")
-  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 4 ] || fail "want the rust restore and save, and queue-bin's fleet-bin restore and save"
+  [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 5 ] || fail "want the rust restore and save, queue-bin's fleet-bin restore and save, and queue-bin-base's fleet-bin restore"
   [ "$uses" -ge 12 ] || fail "want every job loading the image or the cargo cache counted, got $uses"
   run grep -c '^          registry: \${{ vars\.CI_REGISTRY }}$' "$WF"
   assert_output "$uses"
@@ -661,16 +679,19 @@ EOF
     bash -e clock.sh && bash -e base.sh && set -a && . "$d/env" && set +a && bash -e step.sh)
 }
 
+# The unit and integ picks run side by side (ar-10070), so their calls reach calls.log in either order: read them sorted.
+sorted_calls() { grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log" | LC_ALL=C sort; }
+
 @test "a pull request picks against its first parent, a merge queue run against its fetched group base; the schedule and a manual run pick every file, and no push trigger is left" {
   run run_step "$WF" weights plan pull_request
   assert_success
-  run grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_output "$(printf '%s\n' 'pick unit HEAD^1' 'pick integ HEAD^1')"
+  run sorted_calls
+  assert_output "$(printf '%s\n' 'pick integ HEAD^1' 'pick unit HEAD^1')"
   # A merge queue run fetches the main tip its group sits on and picks what the whole group can affect (plan ci-queue-run-pick P2).
   run run_step "$WF" weights plan merge_group
   assert_success
-  run grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_output "$(printf '%s\n' 'git fetch --no-tags --depth=1 --filter=blob:none origin base0000' 'pick unit base0000' 'pick integ base0000')"
+  run sorted_calls
+  assert_output "$(printf '%s\n' 'git fetch --no-tags --depth=1 --filter=blob:none origin base0000' 'pick integ base0000' 'pick unit base0000')"
   run python3 -I -c 'import sys, yaml
 s = [s for s in yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"] if s.get("id") == "base"][0]
 print(s["env"]["QUEUE_BASE"])' "$WF"
@@ -693,8 +714,8 @@ print(s["env"]["QUEUE_BASE"])' "$WF"
   for ev in schedule workflow_dispatch; do
     run run_step "$WF" weights plan "$ev"
     assert_success
-    run grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
-    assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
+    run sorted_calls
+    assert_output "$(printf '%s\n' 'pick integ' 'pick unit')"
   done
   # The schedule is the only run on main that is not manual (ci.md: the full suite runs on main at least every three hours).
   run python3 -I -c 'import sys, yaml

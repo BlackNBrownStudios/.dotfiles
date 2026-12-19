@@ -39,9 +39,6 @@ pub struct Line {
     pub why: String,
     /// The queue hold tags the gate means, which promote puts on the row's item.
     pub queue: String,
-    /// Always empty: no after/<row> gate clears stacked on an open PR (ar-10426); the field stays
-    /// until its readers go (the plan's P3).
-    pub stack: String,
     /// The row a grant is for.
     pub row: Option<String>,
 }
@@ -53,7 +50,6 @@ impl Line {
             state,
             why,
             queue: String::new(),
-            stack: String::new(),
             row: None,
         }
     }
@@ -72,19 +68,18 @@ impl Line {
         format!("{:<8} {}{row}{why}", self.state.word(), self.tag)
     }
 
-    /// The `{tag, state, why, queue, stack[, row]}` line `jq -c` printed.
+    /// The `{tag, state, why, queue[, row]}` line `jq -c` printed.
     pub fn json(&self) -> String {
         let row = self
             .row
             .as_ref()
             .map_or(String::new(), |r| format!(",\"row\":{}", quote(r)));
         format!(
-            "{{\"tag\":{},\"state\":{},\"why\":{},\"queue\":{},\"stack\":{}{row}}}",
+            "{{\"tag\":{},\"state\":{},\"why\":{},\"queue\":{}{row}}}",
             quote(&self.tag),
             quote(self.state.word()),
             quote(&self.why),
-            quote(&self.queue),
-            quote(&self.stack)
+            quote(&self.queue)
         )
     }
 }
@@ -159,7 +154,8 @@ pub fn check_tags(
         board_gate,
     };
     let names = |id: &str| asks::answer_names(&w.ask_bin, &w.asks, id);
-    let pending = |spec: &str| asks::pending(Some(&w.asks), spec, &names);
+    let notes = agent_core::sheet_rows::notes_dir();
+    let pending = |spec: &str| asks::pending(Some(&w.asks), &notes, spec, &names);
     let options = |id: &str| cli::options_of(&w.asks, id);
     tags::check(
         tags,
@@ -276,12 +272,13 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// `--all`: the open board's gate tags, which a board that cannot be read fails.
+    /// `--all`: the gate tags of the open board and of the rows held in Waiting, which a board that
+    /// cannot be read fails.
     pub fn all(w: &'a World) -> Result<(Self, Vec<String>), String> {
         let mut g = Engine::new(w);
         g.all = true;
         g.board_read = true;
-        g.board = board::read(NOTES, "", &[]);
+        g.board = board::read_live(NOTES, "");
         let b = g
             .board
             .as_ref()
@@ -435,7 +432,7 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// A clear line naming the row, for each open row carrying a held `hold/<res>` tag that the hold
+    /// A clear line naming the row, for each open row (Waiting's included) carrying a held `hold/<res>` tag that the hold
     /// grants by its row, epic or plan (hold::grant_names): one agent-hold check --for a tag with
     /// every such row's names. The tag's own line stays pending, so every other row carrying it still
     /// waits (2026-11-24, ar-5235).
@@ -449,6 +446,7 @@ impl<'a> Engine<'a> {
             let mut names: Vec<(&str, String)> = b
                 .rows
                 .iter()
+                .chain(&b.waiting)
                 .filter(|r| r.open() && r.tags.contains(t))
                 .filter_map(|r| {
                     let id = r.id.as_deref().filter(|i| !i.is_empty())?;
@@ -580,26 +578,17 @@ impl<'a> Taken<'a> {
     /// hold grants to the row (its id, epic or plan, as `gate --all` reads it for promote) is clear.
     pub fn wait(&mut self, keys: &[String]) -> Option<(String, bool)> {
         self.read(keys);
-        let Taken { g, rows } = self;
         let mut pending = None;
         for k in keys {
-            let Some(Some(row)) = rows.get(k) else {
+            let own = |t: &str| after_id(t).is_some_and(|id| keys.iter().any(|x| x == id));
+            let Some(lines) = self.held(k, &own) else {
                 pending.get_or_insert_with(|| {
                     format!("takes {k}, whose gates cannot be read (notes board --json failed)")
                 });
                 continue;
             };
-            for t in &row.tags {
-                if after_id(bare(t)).is_some_and(|id| keys.iter().any(|x| x == id)) {
-                    continue;
-                }
-                let Some(l) = g.line(t) else { continue };
-                let dead = match l.state {
-                    State::Dead => true,
-                    State::Pending if g.grants_row(&l.tag, &row.names) => continue,
-                    State::Pending => false,
-                    State::Clear | State::None => continue,
-                };
+            for l in lines {
+                let dead = l.state == State::Dead;
                 let verb = if dead { "never clears" } else { "waits" };
                 let why = format!("takes {k}, whose gate #{} {verb}: {}", l.tag, l.why);
                 if dead {
@@ -609,6 +598,53 @@ impl<'a> Taken<'a> {
             }
         }
         pending.map(|why| (why, false))
+    }
+
+    /// The gates of the row `k` that are not clear, in its tag order, past the tags `skip` names: a
+    /// held `hold/<res>` the hold grants the row is clear. None when its tags could not be read.
+    pub fn held(&mut self, k: &str, skip: &dyn Fn(&str) -> bool) -> Option<Vec<Line>> {
+        let Taken { g, rows } = self;
+        let row = rows.get(k)?.as_ref()?;
+        let mut out = Vec::new();
+        for t in row.tags.iter().filter(|t| !skip(bare(t))) {
+            let Some(l) = g.line(t) else { continue };
+            match l.state {
+                State::Clear | State::None => {}
+                State::Pending if g.grants_row(&l.tag, &row.names) => {}
+                State::Pending | State::Dead => out.push(l),
+            }
+        }
+        Some(out)
+    }
+
+    /// A Taken over board rows already read (the Waiting rows, the Tasks rows): each open row with an
+    /// id, its gates prepared in one evaluation. `states` seeds `after/` row states, so a test reads
+    /// no board.
+    pub fn of_rows(w: &'a World, rows: &[&board::Row], states: &[(&str, &str)]) -> Self {
+        let mut t = Taken::empty(w);
+        for (k, v) in states {
+            t.g.rows.insert((*k).into(), (*v).into());
+        }
+        let mut tags = Vec::new();
+        for r in rows.iter().filter(|r| r.open()) {
+            let Some(id) = r.id.as_deref().filter(|i| !i.is_empty()) else {
+                continue;
+            };
+            let names = row_grant_names(id, &r.brief, &r.tags);
+            let v = TakenRow {
+                tags: r.tags.clone(),
+                names,
+            };
+            t.rows.insert(id.into(), Some(v));
+            tags.extend(r.tags.iter().cloned());
+        }
+        t.g.prepare(&tags);
+        t
+    }
+
+    /// Whether an `after/` row's state could not be read, so its gate reads pending for that alone.
+    pub fn unread(&self) -> bool {
+        self.g.unread
     }
 
     /// A Taken that has read these rows (key, the open row's tags, None for a failed read) and whose
@@ -675,13 +711,13 @@ mod tests {
         assert_eq!(l.text(), "pending  after/ar-1: after ar-1 (open)");
         assert_eq!(
             l.json(),
-            r#"{"tag":"after/ar-1","state":"pending","why":"after ar-1 (open)","queue":"","stack":""}"#
+            r#"{"tag":"after/ar-1","state":"pending","why":"after ar-1 (open)","queue":""}"#
         );
         l = Line::new("hold/x", State::Clear, String::new());
         l.row = Some("r-2".into());
         l.queue = "hold:x".into();
         assert_eq!(l.text(), "clear    hold/x (row r-2)");
-        assert!(l.json().ends_with(r#""stack":"","row":"r-2"}"#));
+        assert!(l.json().ends_with(r#""queue":"hold:x","row":"r-2"}"#));
         assert_eq!(
             Line::new("zz", State::None, String::new()).text(),
             "none     zz"
@@ -707,12 +743,9 @@ mod tests {
         }
         let line = |g: &mut Engine, t: &str| {
             let l = g.line(t).unwrap();
-            (l.state.word(), l.why, l.stack)
+            (l.state.word(), l.why)
         };
-        assert_eq!(
-            line(&mut g, "after/a"),
-            ("clear", String::new(), String::new())
-        );
+        assert_eq!(line(&mut g, "after/a"), ("clear", String::new()));
         assert_eq!(line(&mut g, "#after/d").0, "clear");
         assert_eq!(line(&mut g, "after/d").1, "");
         assert_eq!(
@@ -721,7 +754,7 @@ mod tests {
         );
         assert_eq!(
             line(&mut g, "after/c"),
-            ("pending", "after c (open)".into(), String::new())
+            ("pending", "after c (open)".into())
         );
         let e = line(&mut g, "after/e");
         assert_eq!(e.0, "dead");
@@ -733,15 +766,11 @@ mod tests {
         g.unread = true;
         assert_eq!(
             line(&mut g, "after/zz"),
-            (
-                "pending",
-                "after zz (notes board --json failed)".into(),
-                String::new()
-            )
+            ("pending", "after zz (notes board --json failed)".into())
         );
         // An open row whose item is live with an open PR stays pending for every asker, a plan
         // phase's --all pass too: it waits for the row to close done (ar-10426).
-        let open = ("pending", "after ar-4 (open)".to_string(), String::new());
+        let open = ("pending", "after ar-4 (open)".to_string());
         assert_eq!(line(&mut g, "after/ar-4"), open);
         assert_eq!(g.line("outbox/").unwrap().state.word(), "none");
         g.all = true;

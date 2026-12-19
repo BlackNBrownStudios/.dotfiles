@@ -215,15 +215,15 @@ policy_rules() { judge_rules "$DISPATCH_POLICY" | jq -Rsc 'split("\n") | map(sel
 detail_sig_set() { if [ "$1" = '""' ]; then DSIG=none; else sig_set "$1"; DSIG=$SIG; fi; }
 
 # load_gates -- SCOPE_HOLDS, `agent-hold scopes` (resource, repo, path, granted per --scope entry of a hold in
-# force, which scope_off_set reads), and GATE_ST, GATE_WHY, GATE_Q and GATE_STACK by board gate tag: its state (clear, pending or dead),
-# hold_for's words, its queue form, and the slug of the item an #after/ gate cleared as stacked on (its open PR), for every gate an open row carries, from one
+# force, which scope_off_set reads), and GATE_ST, GATE_WHY and GATE_Q by board gate tag: its state (clear, pending or dead),
+# hold_for's words and its queue form, for every gate an open row carries, from one
 # `agent-queue gate --json --all` (the one evaluator; it reads rbw and the board once). Once a pass:
 # each entry point calls it before its subshells, as fleet_hosts, and load_extras when none did. A
 # read that failed leaves GATES_FAILED, and then no board row starts (cmd_candidates, t3_rows): any
 # row could carry a gate that is not clear.
 load_gates() {
   [ -z "${GATES_LOADED:-}" ] || return 0
-  declare -gA GATE_ST=() GATE_WHY=() GATE_Q=() GATE_STACK=()
+  declare -gA GATE_ST=() GATE_WHY=() GATE_Q=()
   GATES_LOADED=1 GATES_FAILED='' SCOPE_HOLDS=''
   local out rc=0
   SCOPE_HOLDS=$("${DISPATCH_AGENT_HOLD:-$HERE/agent-hold}" scopes 2>/dev/null) || {
@@ -240,18 +240,18 @@ load_gates() {
   gates_record "$out"
 }
 
-# gates_record <agent-queue gate --json lines> -- GATE_ST, GATE_WHY, GATE_Q and GATE_STACK from each line; a
+# gates_record <agent-queue gate --json lines> -- GATE_ST, GATE_WHY and GATE_Q from each line; a
 # tag that is no gate (state none) is left out.
 gates_record() {
-  local t s w q k r
+  local t s w q r
   # A unit separator, not a tab: a tab is IFS whitespace, and read folds an empty why into the next field.
   # A line naming a row (a held #hold/ the hold grants that row by its row, epic or plan id) is keyed
   # <tag>@<row id>, which gate_wait reads for that row before the tag's own state.
-  while IFS=$'\x1f' read -r t s w q k r; do
+  while IFS=$'\x1f' read -r t s w q r; do
     [ -n "$t" ] && [ "$s" != none ] || continue
     [ -z "$r" ] || t="$t@$r"
-    GATE_ST[$t]=$s GATE_WHY[$t]=$w GATE_Q[$t]=$q GATE_STACK[$t]=$k
-  done < <(jq -r '"\(.tag)\u001f\(.state)\u001f\(.why)\u001f\(.queue)\u001f\(.stack // "")\u001f\(.row // "")"' <<<"$1")
+    GATE_ST[$t]=$s GATE_WHY[$t]=$w GATE_Q[$t]=$q
+  done < <(jq -r '"\(.tag)\u001f\(.state)\u001f\(.why)\u001f\(.queue)\u001f\(.row // "")"' <<<"$1")
 }
 
 # gate_wait <gate tags> [<row id>] -> why the row may not start yet, one clause a gate that is not clear;
@@ -333,21 +333,16 @@ load_extras() {
 load_sprints() {
   local p i st
   [ -n "$1" ] || return 0   # an empty read (exit 0, no output) is a failed one: sync_sprint_tags must not strip on it
-  SPRINT_ROW=() SPRINT_PROJECT=() SPRINT_SLOTS=() SPRINT_LOADED=1
+  SPRINT_ROW=() SPRINT_PROJECT=() SPRINT_LOADED=1
   while IFS=$'\t' read -r p i st; do
     [ -n "$p" ] || continue
-    if [ "$st" = slots ]; then SPRINT_SLOTS["$p"]=$i; continue; fi
     if [ "$st" != uncommitted ]; then SPRINT_ROW["$p"$'\t'"$i"]=1
     elif [ -z "${SPRINT_ROW["$p"$'\t'"$i"]:-}" ]; then SPRINT_ROW["$p"$'\t'"$i"]=2
     fi
     [ "$st" = doing ] || SPRINT_PROJECT["$p"]=1
   done < <(jq -r '.sprints[]? | select(.queued != true) | .project as $p
     | ((.tasks[]? | select((.state == "open" or .state == "doing") and .id != null) | "\($p)\t\(.id)\t\(.state)"),
-       (.uncommitted[]? | "\($p)\t\(.)\tuncommitted"),
-       (.slots | select(type == "number" and . >= 1) | "\($p)\t\(.)\tslots"))' <<<"$1" 2>/dev/null)
-  # A share read before the sprints were takes their slots now (share_slotted).
-  # bounded: the sprint slot names, a handful
-  [ -z "${SHARE_STATE:-}" ] || share_set "$(jq -c --argjson sl "$(slotted_json)" '.slotted = $sl' <<<"$SHARE_STATE")"
+       (.uncommitted[]? | "\($p)\t\(.)\tuncommitted"))' <<<"$1" 2>/dev/null)
 }
 
 # promote_feed -> `notes board --json`, the copy a promote reads kept DISPATCH_FEED_TTL seconds. One promote
@@ -476,12 +471,12 @@ core_off_set() {
 # core_gate <project> <id> <row text> -> core_off_set's reason for a row of a core project about to start, nothing when it
 # may. load_extras read the board's verdicts (CORE_ROW) in a fill's walk; a start outside it reads them once here and
 # leaves CORE_ROW as it was. rc 1 when that board read fails. Used by row_start_gate and, for an item already queued,
-# start_item_prep (ar-8752).
+# core_pull and outside_mark (ar-8752, ar-10596): a start reads no core verdict.
 core_gate() {
   dispatch_off_project "${DISPATCH_CORE_PROJECTS:-}" "$1" || return 0
   local CORE_ROW=$CORE_ROW feed
   row_kind_set "$3"
-  [ -n "$CORE_ROW" ] || { feed=$(promote_feed) || return 1; CORE_ROW=$(core_row_ids "$feed"); }
+  [ -n "$CORE_ROW" ] || { feed=$(promote_feed) && CORE_ROW=$(core_row_ids "$feed") && [ -n "$CORE_ROW" ] || return 1; }   # no verdict reads every row as parked
   core_off_set "$1" "$2" "$KIND"
 }
 
@@ -537,7 +532,7 @@ held_load() {
 # filed and none of those: a session's or queue item's `--want human` (its follow-up: wind-down files
 # leftovers that way), one filed from the outbox, or the machine channels notes names (outbox, ask). A row
 # the record does not reach is in neither, so its #requested keeps its word. Unreadable, the map is empty.
-# Call it in the pass's own shell, as share_state.
+# Call it in the pass's own shell, not a $( ): a subshell's read is lost.
 asker_map() {
   [ -z "${ASKER_MAP:-}" ] || return 0
   ASKER_MAP='{}'
@@ -701,7 +696,7 @@ row_lane() {
 }
 
 # row_priority <raw line> [project] -> the queue priority the row asks for: a bare row is normal, the
-# row grammar's default, and a cleanup row is high whatever its #low (agent-queue's ORDER ranks it so).
+# row grammar's default, and a cleanup row is high whatever its #low (agent-queue's order, item-list --order, ranks it so).
 # row_priority_set sets PRIORITY; prio_word_set <rank> <cleanup_row> sets it from the two, which a walk has.
 prio_word_set() {
   PRIORITY=${PRIO_WORDS[$1]:-${PRIO_WORDS[PRIO_DEFAULT_RANK]}}

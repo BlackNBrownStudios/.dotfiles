@@ -253,14 +253,14 @@ impl App {
                 queuetab::Ask::Bump(slug, prio) => {
                     let e =
                         entry("queue.bumped", &slug).to(serde_json::json!({ "priority": prio }));
-                    self.queue_act(format!("bump {slug} to {prio}"), e, move |r| {
+                    self.queue_act(format!("bump {slug} to {prio}"), Some(e), move |r| {
                         hub_core::queue::bump(r, &slug, prio)
                     });
                     true
                 }
                 queuetab::Ask::Promote(label, w) => {
                     let e = w.audit_entry(&hub_core::audit::local_actor(), "hub");
-                    self.queue_act(label, e, move |r| hub_core::tasks::apply(r, &w));
+                    self.queue_act(label, Some(e), move |r| hub_core::tasks::apply(r, &w));
                     true
                 }
                 queuetab::Ask::Follow(l) => {
@@ -418,35 +418,6 @@ impl App {
         true
     }
 
-    /// Log's ranked sessions: the last `outcomes::DAYS` days' sessions worst first, one line
-    /// each, and the command that prints any one's full card.
-    pub(super) fn ranked_lines(&self, w: usize) -> Vec<Line<'static>> {
-        let clip = |t: String, st| crate::fit::clip_line(Line::styled(t, st), w);
-        let mut l = vec![];
-        match &self.ranked {
-            None => l.push(clip(
-                "Reading agentctl-session-outcomes worst.".into(),
-                self.p.dim(),
-            )),
-            Some(Err(e)) => l.push(clip(format!("No ranking: {e}"), self.p.warn())),
-            Some(Ok(rows)) if rows.is_empty() => l.push(clip(
-                "No session with friction this week.".into(),
-                self.p.dim(),
-            )),
-            Some(Ok(rows)) => {
-                l.extend(
-                    rows.iter()
-                        .map(|r| clip(r.line(), ratatui::style::Style::default())),
-                );
-                l.push(clip(
-                    "  a full card: agentctl-session-outcomes card <id>".into(),
-                    self.p.dim(),
-                ));
-            }
-        }
-        l
-    }
-
     /// Log's keys. With the day list open (h): j/k pick a day, Enter opens it, Esc, Backspace
     /// or h go back. Otherwise Left/Right step the inner tabs, h opens the day list, a `FOLDS`
     /// key opens the inner tab holding its section, and the day's keys.
@@ -508,9 +479,6 @@ impl App {
                     self.log_go(id);
                     self.seek = Some(name);
                 }
-            }
-            KeyCode::Char('V') if self.log_shows("verdicts") => {
-                self.ask_filter = (self.ask_filter + 1) % ASK_FILTERS.len();
             }
             // The day's keys step the day Day shows; on another inner tab they are not Log's.
             KeyCode::Char('[' | ']' | 't') if !self.log_shows("day") => return false,
@@ -648,6 +616,7 @@ impl App {
         }
         *on = innertabs::step(tab, on, k.code == KeyCode::Left);
         self.scroll = 0;
+        self.boards_catch_up();
         true
     }
 
@@ -658,6 +627,7 @@ impl App {
         if self.tab == Tab::Reports {
             let today = chrono::Local::now().format("%Y-%m-%d").to_string();
             self.on.reports = reportstab::inner_of(q, &today);
+            self.boards_catch_up();
         } else if let Some(id) = innertabs::named(innertabs::of("settings"), q) {
             self.on.settings = id;
         }

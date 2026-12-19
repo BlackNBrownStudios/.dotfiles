@@ -732,6 +732,33 @@ mod tests {
         assert_eq!(get(&rows, "backlog").open, 1);
     }
 
+    /// Intake stamps a cause marker on a fleet-bench line as it moves it to the Inbox; the filed
+    /// line is still the added one (ar-10349: its marker words kept every such line open).
+    #[test]
+    fn a_line_marked_on_its_move_still_closes_the_added_one() {
+        let marked =
+            "#agent check(watch): w tripped since 2026-12-18 #normal <!-- cause:w origin:fb -->";
+        let events = vec![
+            ev(
+                "10:00",
+                "added",
+                "outbox",
+                "",
+                "#agent #p:ar check(watch): w tripped since 2026-12-18",
+            ),
+            ev("10:01", "moved", "outbox", "ar", marked),
+            with(
+                ev("10:02", "filed", "ar", "ar", marked),
+                Some("ar-7"),
+                None,
+                None,
+            ),
+        ];
+        let rows = run(&events);
+        assert_eq!(get(&rows, "inbox").open, 0);
+        assert_eq!(get(&rows, "backlog").open, 1);
+    }
+
     /// The record and the sheet place tags differently: cut mid-word (`tag#v0.5.6`) or glued to
     /// punctuation (`both #c1123);`). The filed line is still the added one (ar-4388).
     #[test]

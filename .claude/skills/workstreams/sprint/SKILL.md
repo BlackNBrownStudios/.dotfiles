@@ -57,8 +57,6 @@ Not for fixing or re-sending a release the system cut (builds, Steam upload, the
    - A session runs it only on a version with no snapshot yet. Replacing a snapshot is a relock, which only the human can run from their own terminal; nothing waits on one (step 4). Every roll writes the next version's snapshot, so a rolled open version is usually already locked; a session sets up the next sprint by queueing it (step 7).
    - A lock that would commit no rows is refused, and the earlier snapshot stays.
 
-   `--slots N` (with `--hours`) caps how many of the sprint's rows run at once: it writes `slots=N` on the head, and once N of them run live dispatch holds the next (`sprint slots: ...` in its log; a red or the human's own item passes). The slots are a ceiling, not a reservation: the rows still rank first as sprint rows and start only inside the pace target and each account's room. A lock whose slots, added to the most each other project's open or queued sprint holds, would pass the live target (`fleet-dispatch headroom --json` `.target`) is refused before anything is written, and so is one when that target cannot be read. Without `--slots` dispatch starts the sprint's rows as before.
-
    `--commit <project>` without `--hours` only records a window that opened with no snapshot, due on the cadence day. It never replaces one.
 
 4. **Rows the lock left out move on their own.** The snapshot is only the score; dispatch ranks the rows it left out too, and a row that waited starts once its wait clears (`stages.md`, "Release windows", Flow). Do not ask the human to relock so that a row gets in. A relock is optional: the human runs one only to change what the score counts.

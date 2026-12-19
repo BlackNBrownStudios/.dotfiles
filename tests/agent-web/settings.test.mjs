@@ -81,7 +81,7 @@ const served = (p) => {
 const servedProjects = (p) => {
   if (!p?.projects?.rows) return p?.projects;
   const { rows, ...g } = p.projects;
-  return { ...g, intake: cut(rows, ["project", "intake", "inbox"]), dispatch: cut(rows, ["project", "stage", "dispatch", "share", "focus"]) };
+  return { ...g, intake: cut(rows, ["project", "intake", "inbox"]), dispatch: cut(rows, ["project", "stage", "dispatch", "focus"]) };
 };
 const servedLive = (l) => (!l || l.holds.table ? l : {
   ...l,
@@ -444,7 +444,7 @@ test("Flow's dispatch panel opens on the Dispatch now block: the last pass, each
     limits: [
       { key: "pace", label: lname("pace"), now: chip("3"), cap: chip("5"), room: chip("2"), binding: false, note: shown("under") },
       { key: "load", label: lname("load"), now: chip("5.1"), cap: chip("4.0"), room: chip("-1.1"), binding: true, note: shown("") },
-      { key: "share:personal/demo", label: lname("share personal/demo"), now: chip("2/3"), cap: chip("3"), room: chip("1"), binding: false, note: shown("33% of starts") },
+      { key: "units", label: lname("run units"), now: chip("2"), cap: chip("3"), room: chip("1"), binding: false, note: shown("heavy 2, light 1") },
     ], limits_error: null,
     counts: { ready: 4, held: 2, asks: 1 }, counts_error: null,
     waiting: [{ project: "personal/held", dispatch: "off", open: 7 }, { project: "personal/later", dispatch: "backfill", open: 2 }],
@@ -489,7 +489,7 @@ test("Flow's dispatch panel opens on the Dispatch now block: the last pass, each
 });
 
 test("Flow's dispatch panel draws each project's switches: dispatch is a segmented on, core, backfill, off whose click posts its word", async () => {
-  const row = { profile: "personal", name: "demo", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: 33, prio: "normal", focus_until: "" };
+  const row = { profile: "personal", name: "demo", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", prio: "normal", focus_until: "" };
   const h = showControls(page([item()], { projects: { error: null, dispatch_words: ["on", "core", "backfill", "off"], rows: [row, { ...row, name: "held", dispatch: "off" }, { ...row, name: "later", dispatch: "backfill" }], focus_hours: [2, 8, 24] } }));
   assert.match(h, /<h3 class="sec">Projects <span class="n">3<\/span><\/h3>/);
   assert.match(h, /<tr class="setrow" data-key="p:personal\/demo"><td><div class="c1" title="demo">demo<\/div><div class="c1 muted" title="personal">personal<\/div><\/td><td class="muted">prod<\/td>/, "a project is a setting row: its name over its profile");
@@ -497,7 +497,7 @@ test("Flow's dispatch panel draws each project's switches: dispatch is a segment
   assert.match(h, /<button class="on" data-pp="personal\/held" data-pf="dispatch" data-pv="off" aria-pressed="true"[^>]*><span class="warn">off<\/span><\/button>/, "a state off its default is marked");
   assert.match(h, /<button class="on" data-pp="personal\/later" data-pf="dispatch" data-pv="backfill" aria-pressed="true"[^>]*><span class="warn">backfill<\/span><\/button>/, "backfill is pressed and marked");
   assert.doesNotMatch(h, /data-pf="dispatch" data-pv="[a-z]+" title=/, "no two-state button for a pick of three");
-  assert.match(h, /<option value="33" selected>33%<\/option>/, "a share the pick does not list stays shown");
+  assert.doesNotMatch(h, /data-pf="share"|SHARE/, "the retired share pick is gone");
   assert.doesNotMatch(h, /data-pf="intake"|data-pf="inbox"/, "intake and inbox are on Flow's intake link");
   assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "the Fleet groups are not drawn here");
   // Both panels bind Flow's handlers through one guard (queue.js renderQueue): a click posts once.
@@ -512,10 +512,6 @@ test("Flow's dispatch panel draws each project's switches: dispatch is a segment
   doc.activeElement = { dataset: { pp: "personal/demo", pf: "dispatch", pv: "off" }, closest: (s) => (s === ".seg" ? {} : null) };
   assert.deepEqual([...run("settingsFocus()")], ['[data-pp="personal/demo"][data-pf="dispatch"][data-pv="off"]'], "a seg group's button keeps focus on itself, never the group's first");
   doc.activeElement = null;
-  asked = [];
-  fireFlow("change", { type: "change", target: { dataset: { pp: "personal/demo", pf: "share" }, value: "50" } });
-  await tick(); await tick();
-  assert.deepEqual(asked.filter(([u]) => u === "/api/settings/project"), [["/api/settings/project", JSON.stringify({ profile: "personal", name: "demo", field: "share", value: "50" })]], "the share stays a pick");
   const failed = showControls(page([item()], { projects: { error: shown("projects: stats failed"), rows: [] } }));
   assert.match(failed, /projects: stats failed/);
 });
@@ -799,7 +795,7 @@ test("a red watch takes a quarantine with a span and a reason, and a quarantined
 });
 
 test("a project's focus on Flow's dispatch panel is a pick on the Projects tab's own route: normal clears it, focus takes a length", async () => {
-  const on = { profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "focus", focus_until: "12-01 14:30" };
+  const on = { profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", prio: "focus", focus_until: "12-01 14:30" };
   const off = { ...on, name: "calm", prio: "normal", focus_until: "" };
   const h = showControls(page([item()], { projects: { error: null, rows: [on, off], focus_hours: [2, 8, 24] } }));
   assert.match(h, /data-pp="personal\/demo" data-pf="prio"[^>]*>.*<option value="keep" selected>focus until 12-01 14:30<\/option>/);
@@ -830,7 +826,7 @@ const intakePage = (o = {}) => page([item()], {
     { id: "pace", inner: "fleet", title: { role: "title", text: "Pace" }, items: [item()] },
     { id: "queue", inner: "intake", title: { role: "title", text: "Queue" }, items: [item({ key: "queue.AQ_HELD_DAYS", label: lname("Admission window"), kind: "int", value_text: "7", source: "default", source_text: sub("default"), overridden: false })] },
   ],
-  projects: { error: null, focus_hours: [], rows: [{ profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "normal", focus_until: "" }, { profile: "personal", name: "calm", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: null, prio: "normal", focus_until: "" }] },
+  projects: { error: null, focus_hours: [], rows: [{ profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", prio: "normal", focus_until: "" }, { profile: "personal", name: "calm", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", prio: "normal", focus_until: "" }] },
   ...o,
 });
 
@@ -864,7 +860,7 @@ test("Flow's intake panel says per hour what came in, what the gate did, and wha
   const rows = [...h.matchAll(/<tr><td class="n">(\d\d):00<\/td>((?:<td[^>]*>\d+<\/td>){5})<\/tr>/g)].map((m) => [...m[2].matchAll(/>(\d+)</g)].map((n) => Number(n[1])));
   assert.deepEqual(rows, [[3, 2, 1, 1, 0], [0, 0, 0, 0, 2]]);
   assert.match(h, /<td class="n warn">1<\/td>/, "a refused count is amber");
-  assert.match(h, /href="#log\/intake"/, "every line is Log's Intake");
+  assert.match(h, /Every line is in the trace below\./, "every line is the trace under the same panel, no link away");
 });
 
 test("a failed hours read says so and still draws the gates", () => {
@@ -975,7 +971,7 @@ test("a hold's toast names the hold it replaced even when the holds' view hides 
 });
 
 test("Flow's two project tables read /api/settings/projects with their own view keys", async () => {
-  const row = { profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "normal", focus_until: "" };
+  const row = { profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", prio: "normal", focus_until: "" };
   const h = showControls(page([item()], { projects: { error: null, rows: [row], focus_hours: [] } }));
   assert.match(h, /<div data-tbl="dp">/);
   run("st.tab = 'flow'; st.views.flow = ''");

@@ -1,5 +1,5 @@
 //! `backfill-briefs [--dry-run | --check]`, the verb brief.rs matches for: it reads the queue
-//! (`<entry> list --json`) and the board (`notes board --json`), writes a row's brief through
+//! (`list --json`, run by the front itself) and the board (`notes board --json`), writes a row's brief through
 //! `notes ptask edit` (matched by the row's exact line, so a row that changed since the read is not
 //! written), files a row-less item's story row through storyops and links it with `<entry> set`.
 //! --dry-run lists each row and its source; --check prints one doctor line (agentctl-project-index,
@@ -32,7 +32,7 @@ enum Mode {
 trait Side {
     /// notes is on the PATH.
     fn notes(&self) -> bool;
-    /// `<entry> list --json --state all --since 3650d`: its output, none when it fails.
+    /// `list --json --state all --since 3650d` run by the front itself: its output, none when it fails.
     fn items(&self) -> Option<String>;
     /// `notes board --json`, none when it fails.
     fn board(&self) -> Option<Value>;
@@ -71,7 +71,11 @@ impl Side for Live<'_> {
     }
 
     fn items(&self) -> Option<String> {
-        let mut cmd = self.entry(&["list", "--json", "--state", "all", "--since", "3650d"]);
+        // list is native in the front this verb runs inside (`store backfill-briefs`), so the front itself
+        // answers it; the bash entry no longer has the verb.
+        let mut cmd = Command::new(std::env::current_exe().ok()?);
+        cmd.args(["list", "--json", "--state", "all", "--since", "3650d"])
+            .stdin(Stdio::null());
         cmd.stdout(Stdio::piped());
         let out = crate::spawn(&mut cmd).ok()?.wait_with_output().ok()?;
         out.status

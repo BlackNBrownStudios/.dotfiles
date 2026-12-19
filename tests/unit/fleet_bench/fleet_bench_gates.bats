@@ -20,6 +20,14 @@ setup() {
   assert_equal "$(cat "$SANDBOX/gates-args")" "report --days 3 --line"
 }
 
+@test "gates with no override runs gate-guard: no other seam takes its default (ar-10528)" {
+  cp "$SANDBOX/bin/gate-stub" "$SANDBOX/bin/gate-guard"
+  run env -u BENCH_GATES_CMD "$SUBJECT" gates --days 3
+  assert_success
+  assert_output 'the-report'
+  assert_equal "$(cat "$SANDBOX/gates-args")" "report --days 3"
+}
+
 @test "gates fails like gate-guard when its reader fails" {
   BENCH_GATES_CMD=false run "$SUBJECT" gates
   assert_failure

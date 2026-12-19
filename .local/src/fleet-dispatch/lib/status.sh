@@ -93,7 +93,7 @@ stopped_line() {
 # and the last pass's outcome. A standing hold past that long trips it too, led by the Stopped line,
 # and the log's run start does not clear it then: a start ends the hold where it is written (agent-proof.sh,
 # settle), so a hold that stands has seen no start since its first BLOCKED pass. A deep queue the passes are moving is not starved, and neither is one
-# held on purpose (agent-hold), items the project share cap holds while passes start others (starved_items),
+# held on purpose (agent-hold),
 # high items behind a fleet at its pace target, or the load gates, whose alarm is
 # fleet-thermal: a busy machine is not a broken queue, and any other gate still trips. Neither a hold nor load
 # clears an urgent item from the human, which no limit may cut off. Only a run start counts: a hand start or a redispatch proves nothing
@@ -153,7 +153,7 @@ cmd_starved() {
     starved_side "$dead" "$kpi" "$fill" "$failing"; return
   fi
   [ "$qrc" = 0 ] || { starved_side "$dead" "$kpi" "$fill" "$failing" || :; echo "agent-queue unreadable"; return 1; }
-  starved_items "$cut" "$queue" "$started" || { starved_side "$dead" "$kpi" "$fill" "$failing" || :; echo "agent-queue unreadable"; return 1; }
+  starved_items "$cut" "$queue" || { starved_side "$dead" "$kpi" "$fill" "$failing" || :; echo "agent-queue unreadable"; return 1; }
   # A fleet at its pace target never reaches the fill, so its unjudged rows wait (below): no scan.
   board=''; [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] || board=$(board_starved "$cut")
   low=$(low_starved "$(( cut - DISPATCH_STARVED_MIN * 60 ))")
@@ -279,24 +279,13 @@ starve_reason() {
   [ "${#why[@]}" = 0 ] || printf 'reason: %s\n' "$(printf '%s; ' "${why[@]}" | sed 's/; $//')"
 }
 
-# starved_items <cut epoch> <runnable queue> <last run start> -- sets the caller's `items` to the lines of the
+# starved_items <cut epoch> <runnable queue> -- sets the caller's `items` to the lines of the
 # urgent, high and run-now items queued before <cut> (cmd_starved), oldest first; fails when the queue does not parse.
 starved_items() {
-  # An item the project share cap holds (share_held) waits on a cap the human set, a deliberate hold like
-  # agent-hold, so it is named and does not trip; the cap never holds the human's own urgent items or asks
-  # (share_exempt). 2026-11-26: queue-starved tripped every pass on ar-5935, held by agent-runtime's share (ar-7870).
-  # Only while a run started in the window: the cap lets a held item go when nothing else can start
-  # (pick_item), so one still waiting with no start is starved. The sprint slots load first, or a
-  # sprint item of a full project, which its slots pass (share_slotted), would read as held.
-  local shared st='{"projects":{}}'
-  if [ "${3:-0}" -ge "$1" ]; then sprint_rows_ready; share_state; st=$SHARE_STATE; fi
   # bounded: a number, flag or timestamp; an epoch second or a count; a numeric setting
-  items=$(jq -cs --argjson cut "$1" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" --slurpfile s <(printf '%s\n' "$st") "$ASK_JQ$SHARE_JQ"'
+  items=$(jq -rs --argjson cut "$1" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
     [.[] | select((.priority == "urgent" or .priority == "high" or runs_now($now; $h)) and .t != null and .t < $cut)]
-    | sort_by(.t) | .[] | . + {held: share_held($s[0]), line: "\(.slug) (\(.priority)\(if ((" " + (.tags // "") + " ") | contains(" red ")) then ", red" else "" end)\(if .priority != "urgent" and fresh_ask($now; $h) then ", ask" else "" end), queued \(.queued)"}' <<<"$2") || return 1
-  shared=$(jq -r 'select(.held) | "\(.slug) (\(.project))"' <<<"$items" | paste -sd, | sed 's/,/, /g')
-  [ -z "$shared" ] || echo "held by the project share cap, a deliberate hold, not starved: $shared"
-  [ -z "$items" ] || items=$(jq -r 'select(.held | not) | .line + ")"' <<<"$items")
+    | sort_by(.t) | .[] | "\(.slug) (\(.priority)\(if ((" " + (.tags // "") + " ") | contains(" red ")) then ", red" else "" end)\(if .priority != "urgent" and fresh_ask($now; $h) then ", ask" else "" end), queued \(.queued))"' <<<"$2") || return 1
 }
 
 # starved_side <stuck_rows lines> [<unowned_streak lines>] [<fill_held_streak line>] [<starts_failing line>] -> the
@@ -409,8 +398,8 @@ stuck_rows() {
 # pick: the top-up is not happening. Else nothing. Rows waiting on a judge are board_starved's.
 low_starved() {
   local depth started n lw=$DISPATCH_LOW_WATER
-  depth=$(queue_depth)
-  [ "$depth" -lt "$lw" ] 2>/dev/null || return 0
+  depth=$(queue_depth) || { echo "runnable unreadable, so the low water cannot be checked"; return 0; }
+  [ "$depth" -lt "$lw" ] || return 0
   started=$(last_run_start)
   [ -z "$started" ] || [ "$started" -lt "$1" ] || return 0
   n=$(picks "$(all_open)" "$lw" | grep -c . || true)
@@ -1264,7 +1253,7 @@ starve_fresh() {
 # the agent board's open rows (`notes board --json` totals: board_agent, the agent board (Today)), left out when the board
 # is unreadable, so the chip reads - and never 0; sprints, from the same read, one object per open
 # (not queued) sprint: project, version, size (committed), rows_in (the unstarted agent rows it does
-# not hold, which dispatch ranks as its own), rows_out (done), opened, due, slots (`--slots`, null without) and days_left (due minus
+# not hold, which dispatch ranks as its own), rows_out (done), opened, due and days_left (due minus
 # the board's today, negative once overdue, null with no due day), left out with the totals; board_projects, the agent board per project (lib/board-projects.jq, ar-3461); held_s, how long a
 # hold has stopped the passes (0 with none, so the series never goes stale; its words are `stopped`'s);
 # passes_cut, the newest passes in a row systemd stopped having started nothing (pass_steps_cut), so the hub says
@@ -1297,7 +1286,7 @@ dispatch_stats() {
       + (if (.sprints | type) == "array" then
           {sprints: [.sprints[] | select(.queued != true) | . as $s
             | {project: $s.project, version: $s.version, size: $s.committed, rows_in: ($s.uncommitted | length),
-               rows_out: $s.done, opened: $s.opened, due: $s.due, slots: $s.slots,
+               rows_out: $s.done, opened: $s.opened, due: $s.due,
                days_left: (try (if $s.due == null then null else (($s.due | day) - $today) / 86400 end) catch null)}]}
          else {} end) + board_projects' 2>/dev/null)
   load_focus
