@@ -380,9 +380,9 @@ return_chain() {
 }
 
 # return_row_back <i> -- return_chain's item <i> back on its board row: the gates go on while the row is still
-# started, so no pass can pick it open without them, then the row is un-started (or dropped); one an after/, at/
-# or ask/ gate holds is un-started into its sheet's Waiting in the same write (unstart_row). rc 1, said, when
-# the row did not take its gates (it stays started rather than open with nothing to wait on) or was not moved.
+# started, so no pass can pick it open without them, then the row is un-started (or dropped; into Waiting when an
+# after/, at/ or ask/ gate holds it, unstart_row). rc 1, said, when the row did not take its gates (it stays
+# started rather than open with nothing to wait on) or was not moved.
 # Reads return_chain's chain, rows, profs, lanes, gates, drop, why and did.
 return_row_back() {
   local i=$1
