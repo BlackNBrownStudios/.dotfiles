@@ -45,9 +45,9 @@ mod ids;
 mod open_of;
 pub use ids::*;
 use open_of::open_parents;
-// The open rows aimed past the open version: the feed's `later`, with --later.
+// The open rows off the open version's board: the feed's `later` (--later) and `waiting` (--waiting).
 mod later;
-use later::later_rows;
+use later::{off_board, waits};
 // Which rows Today counts, and the test that pins it to the hub's AGENTS chip.
 mod agent_board;
 // Running (`run:`) vs queued: the split of the totals' `doing`.
@@ -700,10 +700,15 @@ struct Feed {
     /// with its children.
     open_of: std::collections::BTreeMap<String, usize>,
     /// With `--later` only: every open task row aimed at a release past its project's open
-    /// version ([`later_rows`]), in `rows`' shape. Absent when empty, so a reader without the
+    /// version ([`later::later_rows`]), in `rows`' shape. Absent when empty, so a reader without the
     /// flag sees the feed it always had.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     later: Vec<FeedRow>,
+    /// With `--waiting` only: every open row of each sheet's `## Waiting` ([`later::waiting_rows`]), in
+    /// `rows`' shape with `section` `waiting`: rows held off the board until their gates clear.
+    /// Absent when empty; `rows` never holds them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    waiting: Vec<FeedRow>,
     /// One line per open release window ([`sprint_lines`]), the words every surface shows beside
     /// `totals.sprint`, their sum.
     sprints: Vec<FeedSprint>,

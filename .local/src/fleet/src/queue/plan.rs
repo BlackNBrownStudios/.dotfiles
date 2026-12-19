@@ -3,11 +3,12 @@
 //! each: the bash entry reaches them through the store ops of planops.rs, with the checklist that
 //! plan_phase_list (lib/plan-phases.sh, the one checklist reader) prints on their stdin.
 //!
-//! The markers a line carries: `(with N)` joins phase N's item, `(independent)` waits on --after alone,
-//! `(after N[, M]; needs <result>)` waits on the items of those earlier phases, `(at <date> <HH:MM>)`
+//! The markers a line carries: `(with N)` joins phase N's item, `(independent)` waits on --after alone
+//! as an unmarked line does, `(after N[, M]; needs <result>)` waits on the items of those earlier phases, `(at <date> <HH:MM>)`
 //! holds it to a time. A phase's key is its words without those markers and the PR ticks a landing
 //! appends, so it is found again when lines move or are reworded around it (ar-3190, ar-7789).
 
+use crate::ere::word_char;
 use crate::json::{self, Value};
 
 /// One checklist line as plan_phase_list gives it.
@@ -286,10 +287,6 @@ fn needs_tail(b: &[u8]) -> bool {
     j > i + 5 && j < b.len()
 }
 
-fn word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
 /// `\b(<one of words>)\b` in `s`, case-insensitive: a word that stands alone.
 fn has_word(s: &str, words: &[&str]) -> bool {
     let b = s.as_bytes();
@@ -384,9 +381,12 @@ struct Line<'a> {
 /// One queue item of the plan's open phases: the phases it carries and what it waits on.
 #[derive(Debug, PartialEq)]
 pub struct Group {
-    /// `chain` waits on the item before, `base` on --after alone, else the comma list of the items it
-    /// waits on, each by its first phase.
+    /// `base` waits on --after alone, else the comma list of the items it waits on, each by its first
+    /// phase. A line's place is no wait: only a phase it names is (ar-10422).
     pub dep: String,
+    /// Its first line carries `(independent)` or `(after ...)`: phases-resolve rewrites the after: of a
+    /// marked line only, so an item filed while an unmarked line waited on the one before keeps it.
+    pub marked: bool,
     pub phases: Vec<u64>,
     /// Its first phase's `at:` tag, empty with none.
     pub at: String,
@@ -452,6 +452,7 @@ impl Group {
         let strs = |v: Vec<String>| Value::Arr(v.into_iter().map(Value::Str).collect());
         Value::obj(vec![
             ("dep", Value::Str(self.dep.clone())),
+            ("marked", Value::Bool(self.marked)),
             (
                 "phases",
                 Value::Arr(self.phases.iter().map(|&n| Value::Num(n as f64)).collect()),
@@ -505,12 +506,13 @@ pub fn groups(list: &[Phase]) -> Result<Vec<Group>, String> {
             .filter_map(|g| items[g].1.first().and_then(|f| n_num(&f.p.n)))
             .collect();
         of.push((n, items.len()));
-        items.push((dep_of(l, deps), vec![l]));
+        items.push((dep_of(deps), vec![l]));
     }
     Ok(items
         .into_iter()
         .map(|(dep, ls)| Group {
             dep,
+            marked: ls[0].indep || !ls[0].after.is_empty(),
             phases: ls.iter().filter_map(|l| n_num(&l.p.n)).collect(),
             at: ls[0].at.clone().unwrap_or_default(),
             names: ls.iter().map(|l| bare_name(&l.p.name)).collect(),
@@ -576,15 +578,13 @@ fn line_check<'a>(
     Ok(())
 }
 
-/// A line's dep: base when independent or every after is done, chain with no after, else the first
-/// phases of the items it waits on, sorted and joined by commas.
-fn dep_of(l: &Line, mut deps: Vec<u64>) -> String {
+/// A line's dep: base when it names no open phase (no marker, independent, or every after done),
+/// else the first phases of the items it waits on, sorted and joined by commas.
+fn dep_of(mut deps: Vec<u64>) -> String {
     deps.sort_unstable();
     deps.dedup();
-    if l.indep || (!l.after.is_empty() && deps.is_empty()) {
+    if deps.is_empty() {
         "base".to_string()
-    } else if l.after.is_empty() {
-        "chain".to_string()
     } else {
         deps.iter()
             .map(u64::to_string)
@@ -698,7 +698,7 @@ pub fn labelled(list: &[Phase]) -> String {
         .join(" ")
 }
 
-/// phase_close_check's open phases: the open lines an item's keys find (by key), or with no keys its
+/// close-check's open phases (close.rs): the open lines an item's keys find (by key), or with no keys its
 /// phase numbers, space-joined. None for keys that are not a list.
 pub fn open_of(list: &[Phase], words: &str, keys: &Value) -> Option<String> {
     let keyed = match keys {
@@ -759,7 +759,7 @@ mod tests {
     }
 
     #[test]
-    fn phases_chain_in_order_and_markers_set_the_wait() {
+    fn only_markers_set_the_wait_and_an_unmarked_line_waits_on_after_alone() {
         let got = deps(&[
             ("done", "P1 first"),
             ("open", "P2 second"),
@@ -773,13 +773,24 @@ mod tests {
         assert_eq!(
             got,
             vec![
-                g("chain", &[2]),
+                g("base", &[2]),
                 g("base", &[3]),
                 g("2", &[4, 5]),
                 g("base", &[6]),
                 g("2,4", &[7]),
             ]
         );
+        // marked: what phases-resolve reads to leave an unmarked line's filed after: alone.
+        let marked: Vec<bool> = groups(&list(&[
+            ("open", "P1 a"),
+            ("open", "P2 b (independent)"),
+            ("open", "P3 c (after 1; needs a)"),
+        ]))
+        .unwrap()
+        .iter()
+        .map(|g| g.marked)
+        .collect();
+        assert_eq!(marked, vec![false, true, true]);
     }
 
     #[test]
@@ -900,7 +911,7 @@ mod tests {
         assert_eq!(gs[0].full(), "fix the thing. More words here; the other");
         assert_eq!(
             gs[0].to_value().to_json(),
-            r#"{"dep":"chain","phases":[1,2],"at":"at:2026-12-01T09:30","names":["fix the thing. More words here","the other"],"titles":["fix the thing","the other"],"full":"fix the thing. More words here; the other"}"#
+            r#"{"dep":"base","marked":false,"phases":[1,2],"at":"at:2026-12-01T09:30","names":["fix the thing. More words here","the other"],"titles":["fix the thing","the other"],"full":"fix the thing. More words here; the other"}"#
         );
         assert_eq!(bare_name("3. step three"), "step three");
         assert_eq!(bare_name("3) step three"), "step three");
@@ -938,7 +949,7 @@ mod tests {
         assert_eq!(rows.len(), 1);
         let cells: Vec<&str> = rows[0].split('\t').collect();
         assert_eq!(cells[0], "pre-p1");
-        assert_eq!(cells[1], "chain");
+        assert_eq!(cells[1], "base");
         assert_eq!(cells[2], "1 2");
         assert!(cells[3].starts_with("Phases 1 and 2 of the plan /p/plan.md: one; two\\tx. Read the plan whole, then do ONLY these phases, on one branch, to merged. When it lands, tick its boxes in"));
         assert_eq!(cells[4], "one. detail; two\\tx");

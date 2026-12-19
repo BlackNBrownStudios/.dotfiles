@@ -483,6 +483,7 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
         projects,
         ids,
         later,
+        waiting,
         epics,
         weigh: _,
     } = cmd
@@ -496,7 +497,7 @@ fn cmd_board(log: &Log, cmd: Cmd) -> Result<i32> {
     } else if epics {
         board::print_epics()
     } else if json {
-        board::print_json(done_days, later)
+        board::print_json(done_days, later, waiting)
     } else {
         board::run(log)
     }

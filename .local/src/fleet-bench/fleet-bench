@@ -259,7 +259,7 @@
 # Seams: FLEET_BENCH_DIR, BENCH_NOW, BENCH_SESSIONS_CMD, BENCH_NEEDS_CMD, BENCH_LIB_DIR, BENCH_OUTCOMES_DIR,
 # BENCH_CI_MATCH_CMD, BENCH_JOBS_CMD, BENCH_CI_RUNS_CMD, BENCH_WAITS_REPO, BENCH_WAITS_JOB, BENCH_NOTES_CMD, BENCH_WAKES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP, BENCH_QUEUE_CMD,
 # BENCH_ITEMS_CMD, BENCH_GRANT_NAMES_CMD, BENCH_HOLD_CHECK_CMD, BENCH_MIX_CMD, BENCH_CLASSES, BENCH_LESSONS_CMD, BENCH_DONE_ITEMS_CMD, BENCH_QUEUE_SLOTS, BENCH_DISPATCH_STATS_CMD, BENCH_FORECAST_HORIZON_H,
-# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_POINTS_STEP_MIN, BENCH_TRAINEE_CMD, BENCH_PROMOTE_CMD, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_ABLATION, BENCH_CANARY_RETRIES, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
+# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_POINTS_STEP_MIN, BENCH_TRAINEE_CMD, BENCH_PROMOTE_CMD, BENCH_TRAINEE_FLOOR_LOG, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_ABLATION, BENCH_CANARY_RETRIES, BENCH_BOARD_CMD, BENCH_GATE_STATE_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
 # BENCH_DISPATCH_CONF, FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_FLEET_COST_EVERY_MIN, BENCH_FLEET_COST_TIMEOUT, BENCH_HUB_FIGURE_CMD, BENCH_MERGEABLE_CMD, BENCH_MERGEABLE_BUDGET_S.
 
 # >>> tool libs: sources this tool's libs (docs/architecture.md "Fleet code")
@@ -402,7 +402,7 @@ BENCH_OUTCOMES_DIR="${BENCH_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
 # one names its register row beside the refusal with `# gate: <id>`; `# gate: none` says an added
 # refusal is a usage error, not a gate. GATE_ROOT is the repo they live in.
 : "${GATE_ROOT:=$(cd "$BENCH_BIN/../.." && pwd)}"
-: "${GATE_TOOLS:=.local/bin/agent-propose .local/src/agent-queue/agent-queue .local/src/agent-queue/lib/core.sh .local/src/agent-queue/lib/holds.sh .local/src/agent-queue/lib/glue.sh .local/src/agent-queue/lib/item.sh .local/src/agent-queue/lib/list.sh .local/src/agent-queue/lib/move.sh .local/src/agent-queue/lib/plan.sh .local/src/agent-queue/lib/set.sh .local/src/agent-queue/lib/settle.sh .local/bin/agent-hold .local/src/agent-land/agent-land .local/src/agent-land/lib/core.sh .local/src/agent-land/lib/checks.sh .local/src/agent-land/lib/gates.sh .local/src/agent-land/lib/item.sh .local/bin/fleet-dispatch}"
+: "${GATE_TOOLS:=.local/bin/agent-propose .local/src/agent-queue/agent-queue .local/src/agent-queue/lib/core.sh .local/src/agent-queue/lib/holds.sh .local/src/agent-queue/lib/glue.sh .local/src/agent-queue/lib/item.sh .local/src/agent-queue/lib/list.sh .local/src/agent-queue/lib/move.sh .local/src/agent-queue/lib/plan.sh .local/src/agent-queue/lib/set.sh .local/src/agent-queue/lib/settle.sh .local/bin/agent-hold .local/src/agent-land/agent-land .local/src/agent-land/lib/checks.sh .local/src/agent-land/lib/gates.sh .local/src/agent-land/lib/item.sh .local/bin/fleet-dispatch}"
 : "${GATE_HOOKS_DIR:=.claude/hooks}"
 : "${GATE_MARKER_ERE:=^[[:space:]]*#[[:space:]]*gate:[[:space:]]*([a-z0-9][a-z0-9-]*)[[:space:]]*$}"   # a line of its own
 : "${GATE_DENY_ERE:=permissionDecision.+deny|\"?decision\"?[: ]+\"block\"|exit 2}"   # a hook file that holds one needs a marker
@@ -533,6 +533,7 @@ BENCH_DOCTOR_LAST="${BENCH_DOCTOR_LAST:-$(store_dir bench)/doctor.last}" || exit
 : "${BENCH_STEPS_CMD:=notes log --steps --json}"   # the record replayed per step: flows, dwell, the items it holds
 : "${BENCH_STOPPED_CMD:=fleet-dispatch stopped --json}"   # why nothing is leaving the queue, when dispatch has stopped
 BENCH_HEADROOM="${BENCH_HEADROOM:-${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}/headroom.json}" || exit 2   # the last dispatch pass's gate and its standing hold
+BENCH_TRAINEE_FLOOR_LOG="${BENCH_TRAINEE_FLOOR_LOG:-${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}/trainee-floor.jsonl}" || exit 2   # why the trainee floor started no trainee run, a line when a host's cause changes or a day starts (fleet-dispatch trainee_floor_record): the Trainee section's per-day causes
 : "${BENCH_PASSES:=${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}/fleet-dispatch/passes.jsonl}"   # one JSON line per dispatch pass: {ts, outcome, gate, started, floor} (fleet-dispatch pass_record)
 : "${BENCH_ROOM_LOG:=${BENCH_PASSES%/*}/room.jsonl}"   # one JSON line per dispatch room read: {ts, runnable, room, live, target, wake} (fleet-dispatch room_record), which close_to_start_p90_s reads
 : "${BENCH_CLOSE_LOOK_S:=1800}"   # how long after a close close_to_start_p90_s looks for a room line that owes a start: two timed passes # mechanism: the reach of the join, not an operator choice
@@ -569,6 +570,7 @@ FIX_SINCE=0; if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]]; then FIX_SINCE=$SENTINE
 : "${BENCH_SYSTEMS_CMD:=timeout 60 skill-drift --systems --json}"   # each system with its skills: systems_no_skill
 : "${BENCH_DISPATCH_STATS_CMD:=timeout 60 fleet-dispatch stats --room}"   # room_max_live: the pace target, the slots items run on (the last pass's headroom; `headroom --json` itself takes about a minute)
 : "${BENCH_VERDICTS_CMD:=fleet-dispatch verdicts}"   # the judge's latest verdict per row: next_up_blocked
+: "${BENCH_GATE_STATE_CMD:=agent-queue gate --json --all}"   # each gate tag on the open board, clear or pending: stale_urgent_d leaves out a row a gate holds
 : "${BENCH_RUNS_TSV:=${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/runs.tsv}"
 : "${BENCH_ROADMAP_CMD:=notes projects --roadmap}"   # given <project> --json: open and closed epics, leaf rows
 : "${BENCH_ALL_ITEMS_CMD:=queue_view --state all}"   # every item, done included: an epic's items and PRs
@@ -648,7 +650,7 @@ def ci_cell($r; $ci; $n): if $r == null then "-" else "\($r)" + (if $ci then " (
 def vs_ci($a; $b): if $a == null or $b == null then null elif $a.lo > $b.hi then "above" elif $a.hi < $b.lo then "below" else "overlap" end;
 def hold_key: "fix(hold): \(.name) went red";
 def ratio($a; $b): if $b == 0 then null else ($a / $b * 1000 | round) / 1000 end;   # 3 places, null over none
-# landed, rated: the stamped outcome of a done item (agent-queue OUTCOME_JQ); rated is what a landed rate is over
+# landed, rated: the stamped outcome of a done item (agent-queue, fleet src/queue/outcome.rs); rated is what a landed rate is over
 # landed, rated, sids, prkeys, itemkey and ep have a copy in src/bench/items.rs, which skills and landed read until models is ported.
 def landed: .outcome == "landed";
 # sids: the session ids of an item; the models, skills, sources and matrix tables share it
@@ -774,6 +776,10 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # every one of a plan no live session holds, approved since PLAN_CUTOVER_EPOCH (reconcile_loose): those of a plan its session still holds stay
 # here for that session, and an older plan is left out here, its rows plain board rows (ar-9112); ? when the board, the chain event log or the queue cannot be read.
 # requested_unstarted_h: hours the oldest #requested agent row has sat open and unstarted.
+# ready_unstarted_h: hours the oldest row the last dispatch pass read as ready (row-state `ready`) has stayed ready while live
+# sessions sat under the pace target (the last room line), 0 with none, ? when either cannot be read or that line is older
+# than CHAIN_ORPHAN_GAP_S; it names no gate, so a gate, hold or cap that keeps a ready row from starting while there is room
+# trips it by its effect. Its RED lines name each row past the bound and the reason dispatch gave for skipping it (lib/chain.sh chain_ready).
 # orphan_request_rows, next_up_blocked, stale_urgent_d, urgent_per_board and done_inline_old: the
 # rows the board holds that no step will move, from board_links (which says what each counts).
 # prio_default: open agent and human rows with no priority tag or no #why/<reason> (the default rank
@@ -798,7 +804,7 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # release_overdue and version_tag_drift are the release link (release_kpis): a project a day past its
 # target date with that version uncut, else a sheet-counter project, or a prod app its tag owns, a day past
 # its cadence due date with done rows and no cut; and a tagged project whose sheet is not its tag plus one patch.
-KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open_rows ownerless_running uncaused_close_share epic_linked_share landed_unverified epic_idle_h release_overdue version_tag_drift doctor_fail dup_pairs copy_stock_over fn_over_cap plans_unqueued plan_rows_loose routes_unresolved reds_unfixed reds_spent requested_unstarted_h orphan_request_rows next_up_blocked stale_urgent_d urgent_per_board done_inline_old prio_default request_to_live_h wants_unstamped chain_drift chain_inbox_drift step_age_p90_backlog step_age_p90_queued step_age_p90_running step_age_p90_review queue_net_24h estimated_token_share"
+KPI_CHAIN="ledger_coverage untracked_merged_prs board_orphan_started merged_open_rows ownerless_running uncaused_close_share epic_linked_share landed_unverified epic_idle_h release_overdue version_tag_drift doctor_fail dup_pairs copy_stock_over fn_over_cap plans_unqueued plan_rows_loose routes_unresolved reds_unfixed reds_spent requested_unstarted_h ready_unstarted_h orphan_request_rows next_up_blocked stale_urgent_d urgent_per_board done_inline_old prio_default request_to_live_h wants_unstamped chain_drift chain_inbox_drift step_age_p90_backlog step_age_p90_queued step_age_p90_running step_age_p90_review queue_net_24h estimated_token_share"
 
 # shellcheck source=../src/fleet-bench/gates.sh
 . "$BENCH_BIN/../src/fleet-bench/gates.sh"   # rules_new, cmd_gates

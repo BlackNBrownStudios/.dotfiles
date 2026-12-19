@@ -19,7 +19,6 @@ dependencies = [
  "agent-core",
  "anyhow",
  "clap",
- "serde",
  "serde_json",
 ]
 

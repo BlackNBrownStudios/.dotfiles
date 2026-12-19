@@ -28,9 +28,9 @@ dispatch_conf_load() {
       "$DISPATCH_CONF" "${missing[*]}" >&2
     exit "$EX_CONFIG"
   fi
-  # DISPATCH_OFF_PROJECTS, DISPATCH_BACKFILL_PROJECTS, DISPATCH_CORE_PROJECTS and DISPATCH_PROJECT_SHARE are the project pages' tags, unless
+  # DISPATCH_OFF_PROJECTS, DISPATCH_BACKFILL_PROJECTS and DISPATCH_CORE_PROJECTS are the project pages' tags, unless
   # the environment or the conf sets them: the same settings as the conf's keys, from another home, so they are set the same way.
-  if [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || [ -z "${DISPATCH_BACKFILL_PROJECTS+x}" ] || [ -z "${DISPATCH_CORE_PROJECTS+x}" ] || [ -z "${DISPATCH_PROJECT_SHARE+x}" ]; then
+  if [ -z "${DISPATCH_OFF_PROJECTS+x}" ] || [ -z "${DISPATCH_BACKFILL_PROJECTS+x}" ] || [ -z "${DISPATCH_CORE_PROJECTS+x}" ]; then
     local sw
     sw=$(dispatch_switches) || exit "$EX_CONFIG"
     [ -n "${DISPATCH_OFF_PROJECTS+x}" ] ||
@@ -39,23 +39,7 @@ dispatch_conf_load() {
       printf -v DISPATCH_BACKFILL_PROJECTS '%s' "$(dispatch_switches_backfill <<<"$sw")"
     [ -n "${DISPATCH_CORE_PROJECTS+x}" ] ||
       printf -v DISPATCH_CORE_PROJECTS '%s' "$(dispatch_switches_core <<<"$sw")"
-    [ -n "${DISPATCH_PROJECT_SHARE+x}" ] ||
-      printf -v DISPATCH_PROJECT_SHARE '%s' "$(awk -F'\t' '$2 == "share" { printf "%s%s:%s", s, $1, $3; s = " " }' <<<"$sw")"
   fi
-  # The project share table (share_state) is <project>:<percent> words, one per project; a malformed or
-  # repeated one stops loud, as a missing key does, never a cap read as off.
-  local t seen=' '
-  for t in $DISPATCH_PROJECT_SHARE; do
-    if ! [[ "$t" =~ ^[^:]+:[0-9]+$ ]]; then
-      printf 'fleet-dispatch: DISPATCH_PROJECT_SHARE has "%s", not a <project>:<percent> word\n' "$t" >&2
-      exit "$EX_CONFIG"
-    fi
-    if [[ "$seen" == *" ${t%%:*} "* ]]; then
-      printf 'fleet-dispatch: DISPATCH_PROJECT_SHARE names %s twice\n' "${t%%:*}" >&2
-      exit "$EX_CONFIG"
-    fi
-    seen+="${t%%:*} "
-  done
 }
 
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
@@ -226,10 +210,13 @@ item_skip() {
 pass_held() {
   mkdir -p "${PASS_HELD%/*}" 2>/dev/null && printf '%s\t%s\t%s\n' "$1" "$2" "${3//$'\t'/ }" >> "$PASS_HELD" || true
 }
-# head_skip <gate id> [queued items] -- a pass-wide stop: the queue head waits on <gate id>.
+# head_skip <gate id> [queued items] -- a pass-wide stop: the queue head waits on <gate id>. rc 1, said on stderr,
+# when the queue cannot be read: no head is marked.
 head_skip() {
-  local q=${2:-${NEXT_QUEUED-$(next_items --points)}}
+  local q=${2:-}
+  [ -n "$q" ] || { pass_queue && q=$NEXT_QUEUED; } || { echo "head_skip: the queue's runnable items could not be read, so no item is marked held on $1" >&2; return 1; }
   [ -z "$q" ] || item_skip "$(head -n 1 <<<"$q")" "$1"
+  return 0   # rc 1 is the unreadable queue alone: a stamp item_skip could not write fails no pass, as before ar-10502
 }
 # full_skip <queued items> <units gap> -- the fleet is full: the queue head waits on run units, or on the pace target.
 full_skip() { head_skip "$([ "$2" -gt 0 ] && echo units || echo pace)" "${1:-}"; }
@@ -544,7 +531,7 @@ live_validate() {
     [ -n "$v" ] || return 0
     if [[ "$(item_state "$v")" =~ $LIVE_STATES ]]; then printf '%s\n' "$v"; return 0; fi
   fi
-  agent-queue list --json --state active 2>/dev/null | jq -rs --arg a "$1" "$VALIDATE_AFTER_JQ"
+  active_items | jq -rs --arg a "$1" "$VALIDATE_AFTER_JQ"
 }
 
 # note_add <slug> <item json> <text> -- the item's note becomes this text, with the note it had kept
@@ -577,10 +564,19 @@ item_board_row() { jq -r "select((.row // \"\") != \"\") | $BOARD_ROW_JQ" <<<"$1
 # one JSON object a line, whatever harness each runs on: start_item routes it to a source with room.
 # With --points each carries its board row's points, which a trainee reads (item_points): every caller
 # that feeds a start passes it, and a count does not, so it pays no board read.
-next_items() {
-  runnable "$@" 2>/dev/null
-  return 0
+# A failed read fails with runnable's error on stderr: a kick that hid it read every pass as "nothing queued to start" for hours.
+next_items() { runnable "$@"; }
+# pass_queue -- the pass's one checked read of the runnable queue (next_items --points) into NEXT_QUEUED, read again only
+# once the queue changed under it: a start, a top-up, a promote or a filed trainee batch each unsets NEXT_QUEUED. rc 1 on a failed read,
+# runnable's error on stderr and NEXT_QUEUED unset, so no caller reads a failed read as an empty queue.
+pass_queue() {
+  [ -z "${NEXT_QUEUED+x}" ] || return 0
+  local q; q=$(next_items --points) || { unset NEXT_QUEUED; return 1; }
+  NEXT_QUEUED=$q
 }
+# queued_items -> the pass's runnable queue (pass_queue), one JSON object a line; rc 1 when it cannot be read. Inside $(...) a read
+# it makes is not kept, so a caller in the pass's own shell runs pass_queue first.
+queued_items() { pass_queue || return 1; [ -z "$NEXT_QUEUED" ] || printf '%s\n' "$NEXT_QUEUED"; }
 
 # lease_guard <verb> -- rc 0 on the machine that holds the fleet lease. A run pass or a kick goes through the
 # gate every singleton unit has (fleet-lease fleet-dispatch), which takes the lease when it is free;
@@ -704,11 +700,12 @@ runnable_held() { runnable_read held; }
 runnable_read() {
   local q
   local holders
-  q=$(agent-queue list --json ${2:+"$2"} --state queued 2>/dev/null) || return 1
-  holders=$(lock_holders) || return 1
-  # bounded: one line per lock an active item holds
-  jq -sc --arg want "$1" --arg live " $(live_session_ids | paste -sd' ') " \
-    --argjson held "$(jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {slug: .[0], key: .[1]})' <<<"$holders")" "$RUNNABLE_JQ$LOCK_JQ"'
+  q=$(agent-queue list --json ${2:+"$2"} --state queued 2>/dev/null) || { echo "runnable: agent-queue list failed" >&2; return 1; }
+  holders=$(lock_holders) || { echo "runnable: lock_holders could not read the active items" >&2; return 1; }
+  # The holders go by --rawfile: an open PR's every file is a lock (ar-10415), so one 530-file PR put the list past the
+  # kernel's 128 KB cap on one argv entry and every read failed with "Argument list too long" (2026-12-18).
+  jq -sc --arg want "$1" --arg live " $(live_session_ids | paste -sd' ') " --rawfile holders <(printf '%s' "$holders") "$RUNNABLE_JQ$LOCK_JQ"'
+    ($holders | split("\n") | map(select(length > 0) | split("\t") | {slug: .[0], key: .[1]})) as $held |
     def lock_bound: (lock_keys | length > 0) and (in_flight | not) and (.tags | words | index("red")) == null;
     def live_run: first((.sessions // "") | split(" ")[] | select(. != "") | . as $s | select($live | contains(" " + $s + " "))) // null;
     map(select(runnable))
@@ -745,7 +742,7 @@ main() {
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
       # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red or the core-only policy says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || { held_return; outside_mark; held_mark; }; pass_mark share
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || { held_return; outside_mark; held_mark; }; pass_mark holds
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || exits_pass; pass_mark route   # after the starts (exits_pass)
       # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || ! adopt_due || cmd_adopt_prs >/dev/null || true

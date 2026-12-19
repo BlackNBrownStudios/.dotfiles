@@ -73,10 +73,12 @@ pub fn split_row(
     };
     let dir = projects::project_dir(p, name)?;
     refuse_parent(p, name, &dir, &id, &parent)?;
-    let children = rows
+    let lines: Vec<&str> = content.lines().collect();
+    let mut children = rows
         .iter()
         .map(|r| child_of(r, &parent, &id, details))
         .collect::<Result<Vec<_>>>()?;
+    phase_lines(&mut children, plan_phase(&md::brief_details(&lines, n - 1)));
     let block = match checked_block(p, name, &dir, (&content, n), &children, lane)? {
         Ok(block) => block,
         Err(code) => return Ok(code),
@@ -246,6 +248,103 @@ fn child_of(typed: &str, parent: &str, id: &str, shared: &[String]) -> Result<Ch
     }
     details.extend(shared.iter().cloned());
     Ok(Child { text, details })
+}
+
+/// A plan phase a brief names: the phase head as written (`Phase 9`, `Phases 6 and 7`) and the
+/// plan's path as written (a leading `~` kept).
+struct PlanPhase {
+    head: String,
+    plan: String,
+}
+
+/// The first line of `details` (each may hold several) that opens "Phase 9 of the plan <plan>"
+/// or "Phases 6 and 7 of the plan <plan>", the line `agent-queue add --plan` writes on a phase's
+/// row. The path ends at the first ".md" followed by the line's end or one of `.,;:) `. The parse
+/// matches plan-phases.sh `task_plan_phases`, which agent-land reads a closed row's phase by.
+fn plan_phase(details: &[String]) -> Option<PlanPhase> {
+    details.iter().flat_map(|d| d.lines()).find_map(|l| {
+        let (head, rest) = l.split_once(" of the plan ")?;
+        let nums = head
+            .strip_prefix("Phases ")
+            .or_else(|| head.strip_prefix("Phase "))?;
+        if !nums
+            .split(" and ")
+            .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return None;
+        }
+        let end = rest.match_indices(".md").map(|(i, _)| i + 3).find(|&i| {
+            rest[i..]
+                .chars()
+                .next()
+                .is_none_or(|c| ".,;:) ".contains(c))
+        })?;
+        Some(PlanPhase {
+            head: head.to_string(),
+            plan: rest[..end].to_string(),
+        })
+    })
+}
+
+/// The last `(P<N>)` in a row's text: the phase number add --plan titles a phase's row with.
+fn title_phase(text: &str) -> Option<u32> {
+    text.match_indices("(P")
+        .filter_map(|(i, _)| {
+            let digits = &text[i + 2..];
+            let n = digits.bytes().take_while(u8::is_ascii_digit).count();
+            if n > 0 && digits[n..].starts_with(')') {
+                digits[..n].parse().ok()
+            } else {
+                None
+            }
+        })
+        .last()
+}
+
+/// Gives each child of a split of a plan phase row its own phase line (`phase_line`); a parent
+/// with no phase line gives none.
+fn phase_lines(children: &mut [Child], phase: Option<PlanPhase>) {
+    let Some(ph) = phase else { return };
+    let alone = children.len() == 1;
+    let nums: Vec<Option<u32>> = children.iter().map(|c| title_phase(&c.text)).collect();
+    for (c, n) in children.iter_mut().zip(&nums) {
+        let twin = n.is_some() && nums.iter().filter(|m| *m == n).count() > 1;
+        phase_line(c, &ph, alone, twin);
+    }
+}
+
+/// The canonical "Phase N of the plan <plan>" line first in `c`'s brief, when the parent's brief
+/// names a plan phase (`ph`) and `c`'s own names none: N is the `(P<N>)` of `c`'s title, else, when
+/// `c` is the one row of a rewrite in place (`alone`), the parent's phase head. A child of a
+/// split into several rows with no `(P<N>)` gets none, since the parent's phase is not its alone,
+/// and so does each child whose `(P<N>)` another child shares (`twin`): the first to close would
+/// tick the phase with the other still open.
+/// Why: split wrote only the session's "as phase 88 of <plan> says", which no reader parses, so
+/// the plan box stayed open when the row closed (2026-12-17, ar-10392).
+fn phase_line(c: &mut Child, ph: &PlanPhase, alone: bool, twin: bool) {
+    if plan_phase(&c.details).is_some() {
+        return;
+    }
+    let head = match title_phase(&c.text) {
+        Some(n) if twin => {
+            eprintln!(
+                "'{}' shares (P{n}) with another row of the split, so it carries no line of {}'s phases",
+                c.text, ph.plan
+            );
+            return;
+        }
+        Some(n) => format!("Phase {n}"),
+        None if alone => ph.head.clone(),
+        None => {
+            eprintln!(
+                "'{}' names no (P<N>), so it carries no line of {}'s phases",
+                c.text, ph.plan
+            );
+            return;
+        }
+    };
+    c.details
+        .insert(0, format!("{head} of the plan {}", ph.plan));
 }
 
 /// The stamped rows of `children` for `name`'s sheet (`content`, in `dir`), each followed by its

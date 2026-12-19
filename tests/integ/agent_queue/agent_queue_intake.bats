@@ -153,25 +153,26 @@ STUB
 
 # ar-5605: a filer's plan used to go to the board as one "run the open phases of plan X" row, which sat
 # beside the phase rows or for plans nobody ran (97 rows, 93 dropped). NEGATIVE CONTROL: that row's
-# brief, "Run the open phases of the approved plan", is filed no more. A plan's phases chain by item
-# after:, which a board row cannot carry once it goes through intake, so a filer's plan queues them too.
-@test "a filer's --plan queues each open phase as an item, the later one held after the first, each on its own story row naming its item; no plan row" {
+# brief, "Run the open phases of the approved plan", is filed no more. The first phase is queued as an
+# item; a later one is its own board row gated #after/ the row before (ar-10518), filed at once by the
+# admission row notes-admit-plan-phase so the next can gate on its id.
+@test "a filer's --plan queues the first open phase as an item on its story row and files the later one as a row gated after it; no plan row" {
   story_notes
   "$AQ" add --project level --slug full "feat(menu): one already queued" >/dev/null
   unset AGENT_CALLER_FAKE
   echo 20 > "$NOTES_FIXTURE/story.seq"
-  printf '# P\n\n## Phases\n\n- [ ] one\n- [ ] two\n' > "$SANDBOX/orphan.md"
+  printf '# P\n\n## Phases\n\n- [ ] one\n- [ ] two (after 1; needs one)\n' > "$SANDBOX/orphan.md"
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/orphan.md" --project level --from auto:plans
   assert_success
   refute_output --partial "only the board fills the queue"
-  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | startswith("orphan-")) | "\(.slug)=\(.row)=\(.hold // "")") | join(" ")')" "orphan-p1=level:lv-20= orphan-p2=level:lv-21=after orphan-p1"
-  # full and the first phase can start; the held second phase is not counted.
+  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | startswith("orphan-")) | "\(.slug)=\(.row)=\(.hold // "")") | join(" ")')" "orphan-p1=level:lv-20="
+  assert_line "held orphan-p2 -> level:lv-21 (#after/lv-20)"
+  # full and the first phase can start; the held second phase is a row, not an item.
   assert_equal "$("$AQ" admission --json | jq -r .runnable)" 2
   assert_called "ptask level --owner agent add --detail=Phase 1 of the plan $SANDBOX/orphan.md: one."
   assert_called "--detail=item: orphan-p1 --origin plan --why epic-turn -- one (P1, P)"
-  assert_called "--detail=item: orphan-p2 --origin plan --why epic-turn -- two (P2, P)"
+  assert_called "--origin plan --why epic-turn -- two (P2, P) #normal #after/lv-20"
   assert_not_called "Run the open phases"
-  assert_not_called "#after/"
   # A filer that names no priority files its phases at normal; NEGATIVE CONTROL: the add default (high) tagged them before.
   run grep -e '-- one (P1, P)' "$NOTES_FIXTURE/calls.log"
   assert_output --partial '#normal'
@@ -237,7 +238,7 @@ STUB
 # board: on a --plan was refused as no filer, and promote queued the row as one item for every phase.
 @test "dispatch's --plan --from board: queues the chain from auto:plan-row and puts the row on the plan's rows: line" {
   story_notes
-  printf '# pp\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two\n' > "$SANDBOX/pp.md"
+  printf '# pp\n\n## Phases\n\n- [ ] P1 one\n- [ ] P2 two (after 1; needs one)\n' > "$SANDBOX/pp.md"
   cp "$SANDBOX/pp.md" "$SANDBOX/pp.orig"
   # Without dispatch's pull the row stays where it is and nothing is written.
   run env -u AGENT_CALLER_FAKE "$AQ" add --plan "$SANDBOX/pp.md" --project level --priority low --from board:level:lv-5
@@ -251,8 +252,8 @@ STUB
   assert_output --partial "no such file"
   run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --plan "$SANDBOX/pp.md" --project level --priority low --from board:level:lv-5 --slug pp
   assert_success
-  assert_equal "$("$AQ" show pp-p2 --json | jq -r .hold)" "after pp-p1"
   f=$(ls "$AGENT_QUEUE_DIR"/queued/*-pp-p1.md)
+  assert_line --regexp "^held pp-p2 -> level:lv-[0-9]+ \(#after/$(sed -n 's/^row: level://p' "$f")\)$"
   assert_equal "$(sed -n 's/^from: //p' "$f")" auto:plan-row
   assert_equal "$(grep -x 'rows: lv-5' "$SANDBOX/pp.md")" 'rows: lv-5'
   assert_equal "$(sed -n 2p "$SANDBOX/pp.md")" 'rows: lv-5'
@@ -363,4 +364,40 @@ STUB
   run "$AQ" add --project game --plan "$SANDBOX/p.md"
   assert_failure; assert_output --partial "already queued"
   [ ! -s "$SANDBOX/gh.log" ] || fail "a writer asked gh: $(cat "$SANDBOX/gh.log")"
+}
+
+# ar-10197, the human 2026-12-18: nothing enters the queue unless it can start now. Each writer that could queue
+# a held item is run here, and fleet-bench pipeline --check held must read zero after it.
+@test "nothing held enters the queue: the human's held add files its gated row, a return files a row for an item with none, and --check held reads zero after each (ar-10197)" {
+  story_notes
+  # fleet-bench reads the queue through `agent-queue` on PATH: this checkout's, on the sandbox's store.
+  mkdir -p "$SANDBOX/fb-bin"; ln -s "$AQ" "$SANDBOX/fb-bin/agent-queue"
+  fb() { PATH="$SANDBOX/fb-bin:$PATH" "$REPO_ROOT/.local/bin/fleet-bench" "$@"; }
+  "$AQ" add --project level --slug up "feat(menu): up" >/dev/null
+  unset AGENT_CALLER_FAKE
+  # The writer: the human's add held on another item, then on a time.
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" add --project level --after up --slug after-up "feat(menu): after up"
+  assert_failure 5
+  assert_called "#after/lv-9"
+  run "$AQ" add --project level --tags at:2099-01-01T00:00 --slug later "feat(menu): later"
+  assert_failure 5
+  assert_called "#at/2099-01-01/0000"
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-after-up.md "$AGENT_QUEUE_DIR"/queued/*-later.md 2>/dev/null)" ] || fail "a held add wrote an item"
+  run fb pipeline --check held
+  assert_success
+  # A dispatch add may queue a held item (its own machinery releases it); the check names it.
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --project level --after up --slug held-d "feat(menu): held by dispatch" >/dev/null
+  "$AQ" set held-d row= >/dev/null
+  run fb pipeline --check held
+  assert_failure 1
+  assert_output --partial "held-d (after up)"
+  # The writer: a return of an item with no row files its row, gated on what it waits on.
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" return held-d --why "back to the board"
+  assert_success
+  assert_output --partial "held-d is returned to its new board row"
+  assert_called "#after/lv-9"
+  run fb pipeline --check held
+  assert_success
 }

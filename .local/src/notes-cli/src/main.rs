@@ -223,6 +223,11 @@ enum Cmd {
         /// row filed into a later release is triaged before its release opens
         #[arg(long, requires = "json", conflicts_with_all = ["version", "ids"])]
         later: bool,
+        /// With --json: the feed also carries `waiting`, every open row of each sheet's
+        /// `## Waiting` (held off the board until its gates clear), in `rows`' shape with
+        /// `section` `waiting`. `rows` never holds them; `--id` finds them too
+        #[arg(long, requires = "json", conflicts_with_all = ["version", "ids"])]
+        waiting: bool,
         /// Print the release view instead of writing the board: every row aimed at
         /// vX.Y.Z, open and closed, both lanes, with the closed rows' PRs. A row's release
         /// is its `#vX.Y.Z` tag, or its sheet's `Version:` when untagged; rows already frozen
@@ -239,7 +244,7 @@ enum Cmd {
         #[arg(long = "project")]
         projects: Vec<String>,
         /// With --json: print only the rows with this id (repeatable) as `{today, rows}`,
-        /// wherever each sits: open in any version or closed (dropped and dup-closed too), on
+        /// wherever each sits: open in any version, held in `## Waiting` (`section` `waiting`) or closed (dropped and dup-closed too), on
         /// either lane's sheet or rolled into a version note. A dup-closed row's `dup` names
         /// the row it was folded into. READ-ONLY
         #[arg(long = "id", value_name = "ID", requires = "json", conflicts_with_all = ["version", "done_days"])]
@@ -247,7 +252,7 @@ enum Cmd {
         /// With --json: print only the epic rows as `{today, rows, done}` in the feed's shape,
         /// order and ranking: `rows` the open ones, `done` each sheet's `### Done` ones. For a
         /// reader of epics alone: the whole feed costs seconds on a slow host. READ-ONLY
-        #[arg(long, requires = "json", conflicts_with_all = ["version", "done_days", "later", "ids"])]
+        #[arg(long, requires = "json", conflicts_with_all = ["version", "done_days", "later", "waiting", "ids"])]
         epics: bool,
         /// Read `git grep` lines of project sheets on stdin (`[<rev>:]<path>/[agent/]README.md:<line>`)
         /// and print one JSON object per agent task row with an id (its `#owner/`, else agent for a
@@ -1376,6 +1381,10 @@ fn main() -> Result<()> {
 
     std::process::exit(code);
 }
+
+#[cfg(test)]
+#[path = "../tests/support/exec_stub.rs"]
+mod exec_stub;
 
 #[cfg(test)]
 mod tests {

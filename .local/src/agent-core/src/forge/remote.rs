@@ -1,5 +1,5 @@
 //! Which forge a checkout lands on: the Forgejo hosts a token may go to (so_forgejo_hosts), the
-//! remote on one of them (so_forgejo_remote, so_forge_remote) and whether Forgejo is the repo's
+//! remote on one of them (forgejo_remote, so_forge_remote) and whether Forgejo is the repo's
 //! canonical forge (forge_canonical: the mirror marker, and forge-failover's state). The URL rules
 //! (url_host, url_repo, host_is_github, main_checkout) stay in origin-repo.sh too, since bash reads
 //! them in loops and on a worker from text; the cases here are origin_repo.bats's, so the two agree.
@@ -109,7 +109,7 @@ fn remotes(dir: &str) -> Vec<String> {
 }
 
 /// `(remote, HOST/OWNER/REPO)` of the first of `names` (every remote of `dir` when empty) whose URL
-/// is on a listed host; None when none is (so_forgejo_remote).
+/// is on a listed host; None when none is.
 pub fn forgejo_remote(dir: &str, names: &[String], hosts: &Hosts) -> Option<(String, String)> {
     if hosts.is_empty() {
         return None;
