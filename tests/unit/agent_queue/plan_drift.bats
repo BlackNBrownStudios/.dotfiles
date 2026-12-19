@@ -128,3 +128,38 @@ done_item() {
   assert_failure 1
   assert_output "$CANON"$'\tP2\tar-9\tBNB/x#9'
 }
+
+@test "--plan reads one plan; --after prints only the drift writing that text over it would add (ar-10607)" {
+  plan x x ' '
+  other="$SANDBOX/other.md"
+  printf '%s\n' '# other' '' '## Phases' '' '- [ ] P1 a' > "$other"
+  done_item ar-9 ok "plan: $other"$'\n'"phases: 1"$'\n'"pr: BNB/x#9" 'P1: a'
+  run agent-queue plan-drift --plan "$PLAN"
+  assert_success
+  assert_output ''
+  printf '%s\n' '# new' '' '## Phases' '' '- [ ] P1 new' '- [ ] P2 newer' '- [ ] P3 newest' > "$SANDBOX/after.md"
+  run agent-queue plan-drift --plan "$PLAN" --after "$SANDBOX/after.md"
+  assert_failure 1
+  assert_output "$CANON"$'\tP1\tar-1\tBNB/x#1'$'\n'"$CANON"$'\tP2\tar-2\tBNB/x#2'
+  # A box already open in the plan is no new drift; the store-wide scan still names the other plan's.
+  plan x ' ' ' '
+  run agent-queue plan-drift --plan "$PLAN" --after "$SANDBOX/after.md"
+  assert_output "$CANON"$'\tP1\tar-1\tBNB/x#1'
+  run agent-queue plan-drift
+  assert_line --partial $'\tP1\tar-9\t'
+  run agent-queue plan-drift --after "$SANDBOX/after.md"
+  assert_failure
+  assert_output --partial 'usage: agent-queue plan-drift'
+  # A revision that inserts a step mid-list moves a keyed landed phase down with its box still ticked:
+  # placed against the new text by phase_keys:, it is no new drift; reopened, it is.
+  rm "$AGENT_QUEUE_DIR"/done/2026-12-08/*
+  printf '%s\n' '# mp' '' '## Phases' '' '- [x] the reader' '- [x] the writer (BNB/x#2)' > "$PLAN"
+  done_item ar-5 ok "plan: $PLAN"$'\n'"phases: 2"$'\n''phase_keys: ["the writer"]'$'\n'"pr: BNB/x#2" 'Phase 2 of the plan: the writer'
+  printf '%s\n' '# mp' '' '## Phases' '' '- [x] the reader' '- [ ] a new step' '- [x] the writer (BNB/x#2)' > "$SANDBOX/after.md"
+  run agent-queue plan-drift --plan "$PLAN" --after "$SANDBOX/after.md"
+  assert_success
+  printf '%s\n' '# mp' '' '## Phases' '' '- [x] the reader' '- [ ] a new step' '- [ ] the writer' > "$SANDBOX/after.md"
+  run agent-queue plan-drift --plan "$PLAN" --after "$SANDBOX/after.md"
+  assert_failure 1
+  assert_output "$CANON"$'\tP3\tar-5\tBNB/x#2'
+}
