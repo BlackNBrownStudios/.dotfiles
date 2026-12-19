@@ -4,8 +4,8 @@
 
 use super::add::{self, Args};
 use super::addops::die;
-use super::cli::EX_TEMPFAIL;
 use super::admit;
+use super::cli::EX_TEMPFAIL;
 use super::gate;
 use super::hold;
 use super::planhold::base;
@@ -48,7 +48,9 @@ fn picked(raw: &str) -> Result<Vec<String>, i32> {
     for w in raw.replace(',', " ").split_whitespace() {
         let n = w.strip_prefix(['P', 'p']).unwrap_or(w);
         if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(die(format!("--phase is a phase number, P<N> or <N>, not {w}")));
+            return Err(die(format!(
+                "--phase is a phase number, P<N> or <N>, not {w}"
+            )));
         }
         out.push(n.to_string());
     }
@@ -85,9 +87,7 @@ fn own_phase_session(s: &add::Setting, plan: &str) -> bool {
 
 /// Whether `plan` was modified after `started` (find -newermt).
 fn newer_than(plan: &str, started: &str) -> bool {
-    std::process::Command::new("find")
-        .args([plan, "-newermt", started])
-        .output()
+    crate::output(std::process::Command::new("find").args([plan, "-newermt", started]))
         .map(|o| !o.stdout.is_empty())
         .unwrap_or(false)
 }
@@ -118,7 +118,10 @@ fn own_plan_pointer(s: &add::Setting, plan: &str) {
     if plans::pointer(&own, &home).is_some() {
         return;
     }
-    if !plans::phase_list(&own).iter().any(|p| p.at("state").text() == "open") {
+    if !plans::phase_list(&own)
+        .iter()
+        .any(|p| p.at("state").text() == "open")
+    {
         return;
     }
     let Some(first) = plans::phase_list(plan).into_iter().find(|p| {
@@ -128,13 +131,13 @@ fn own_plan_pointer(s: &add::Setting, plan: &str) {
     };
     let (n, name) = (first.at("n").text(), first.at("name").text());
     let kept = format!("{own}.queued");
-    if std::process::Command::new("cp")
-        .args(["-p", "--", &own, &kept])
-        .status()
+    if crate::status(std::process::Command::new("cp").args(["-p", "--", &own, &kept]))
         .map(|st| !st.success())
         .unwrap_or(true)
     {
-        eprintln!("agent-queue: {own} still lists its own open phases: it could not be kept as {kept}");
+        eprintln!(
+            "agent-queue: {own} still lists its own open phases: it could not be kept as {kept}"
+        );
         return;
     }
     let stub = format!(
@@ -176,7 +179,14 @@ fn run_retries(
         .filter(|n| *n > 0)
         .unwrap_or(6);
     for try_n in 1..=tries {
-        let mut run = Run::new(s, caller, a, aq_by, &story::Real, planf, plan_row, from, picked);
+        let mut run = Run::new(
+            (s, caller, a, aq_by),
+            &story::Real,
+            planf,
+            plan_row,
+            from,
+            picked,
+        );
         match run.run() {
             Ok(()) => return Ok(()),
             Err(EX_TEMPFAIL) => {

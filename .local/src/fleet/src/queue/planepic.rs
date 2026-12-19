@@ -24,19 +24,20 @@ fn ask_bin() -> String {
 
 /// An ask run against this queue's own asks root and project map.
 fn ask(g: &Gate, args: &[&str]) -> Option<String> {
-    let out = Command::new(ask_bin())
-        .args(args)
-        .env("AGENT_ASK_ROOT", g.asks)
-        .env("PROJECT_MAP_FILE", g.map)
-        .env_remove("CLAUDE_CODE_SESSION_ID")
-        .env_remove("AGENT_QUEUE_ITEM")
-        .env_remove("TMUX")
-        .env_remove("TMUX_PANE")
-        .env_remove("AGENTCTL_NAME")
-        .stdin(Stdio::null())
-        .stderr(Stdio::inherit())
-        .output()
-        .ok()?;
+    let out = crate::output(
+        Command::new(ask_bin())
+            .args(args)
+            .env("AGENT_ASK_ROOT", g.asks)
+            .env("PROJECT_MAP_FILE", g.map)
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("AGENT_QUEUE_ITEM")
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .env_remove("AGENTCTL_NAME")
+            .stdin(Stdio::null())
+            .stderr(Stdio::inherit()),
+    )
+    .ok()?;
     Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
@@ -61,28 +62,41 @@ fn plan_epic_ask(g: &Gate, plan: &str) -> String {
     }
     let text = plans::read(plan).unwrap_or_default();
     let title = plans::epic_new(&text).unwrap_or_default();
-    let slug = Path::new(plan)
-        .file_name()
-        .map_or(String::new(), |f| f.to_string_lossy().trim_end_matches(".md").to_string());
+    let slug = Path::new(plan).file_name().map_or(String::new(), |f| {
+        f.to_string_lossy().trim_end_matches(".md").to_string()
+    });
     let context = format!("Plan {plan} proposes {title} and its session ended before it was approved, so agent-queue add --plan refused it. Approve files that epic and queues every open phase; drop leaves it in the plan store.");
     let resume = format!("run: plan-epic-answer {plan} {}", g.project);
-    let question = format!("Approve the plan {slug} and its new epic: {}?", title.chars().take(50).collect::<String>());
+    let question = format!(
+        "Approve the plan {slug} and its new epic: {}?",
+        title.chars().take(50).collect::<String>()
+    );
     let mut args: Vec<&str> = vec!["post"];
     if !g.project.is_empty() {
         args.extend(["--project", g.project]);
     }
     args.extend([
-        "--kind", "approval",
-        "--options", "approve=file the epic and queue the plan's phases|drop=leave the plan unqueued",
-        "--recommend", "approve",
-        "--why", "a plan that was never approved is work nobody queued",
-        "--context", &context,
-        "--resume", &resume,
+        "--kind",
+        "approval",
+        "--options",
+        "approve=file the epic and queue the plan's phases|drop=leave the plan unqueued",
+        "--recommend",
+        "approve",
+        "--why",
+        "a plan that was never approved is work nobody queued",
+        "--context",
+        &context,
+        "--resume",
+        &resume,
         &question,
     ]);
     let out = ask(g, &args).unwrap_or_default();
     let id = out.trim_end().rsplit('\n').next().unwrap_or("").to_string();
-    if !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+    if !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
         id
     } else {
         String::new()
@@ -114,7 +128,11 @@ pub(super) fn gate(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
         }
         "none" => {
             let id = plan_epic_ask(g, plan);
-            let tail = if id.is_empty() { String::new() } else { format!("; ask {id} asks the human to approve it") };
+            let tail = if id.is_empty() {
+                String::new()
+            } else {
+                format!("; ask {id} asks the human to approve it")
+            };
             Err(die(format!("{plan}: its epic: new line was never proposed (plan-approved.sh proposes it when the plan is approved){tail}: otherwise name an open epic on its epic: line, or file the epic and write its id there")))
         }
         d if d.starts_with("dropped") => {

@@ -11,8 +11,8 @@
 
 use super::{
     addops, addstepops, admission, admitops, asks, briefops, cancel, close, gateops, hold,
-    itemevent, items, lock, miss, outcome, owners, phaseresolve, planfile, rowparent,
-    setops, setrows, store, story, storyops, tags, takesops,
+    itemevent, items, lock, miss, outcome, owners, phaseresolve, planfile, rowparent, setops,
+    setrows, store, story, storyops, tags, takesops,
 };
 use crate::call::Call;
 use crate::clock;

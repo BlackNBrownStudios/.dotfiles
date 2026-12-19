@@ -84,7 +84,8 @@ fn record(text: &str) -> Option<Rec> {
             if line == "---" {
                 body = true;
             } else if let Some((k, v)) = line.split_once(':') {
-                h.entry(k).or_insert_with(|| v.trim_start_matches(' ').to_string());
+                h.entry(k)
+                    .or_insert_with(|| v.trim_start_matches(' ').to_string());
             }
             continue;
         }
@@ -138,7 +139,11 @@ fn rows_of(rec: &Rec) -> Vec<Landed> {
                 plan: canon.clone(),
                 n,
                 slug: rec.slug.clone(),
-                pr: if rec.pr.is_empty() { "-".into() } else { rec.pr.clone() },
+                pr: if rec.pr.is_empty() {
+                    "-".into()
+                } else {
+                    rec.pr.clone()
+                },
             });
         }
     }
@@ -191,7 +196,9 @@ fn mentions_phase(t: &str) -> bool {
             .strip_prefix("Phase")
             .map(|r| r.strip_prefix('s').unwrap_or(r))
             .and_then(|r| r.strip_prefix(' '))
-            .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()) && r.contains(" of the plan "));
+            .is_some_and(|r| {
+                r.starts_with(|c: char| c.is_ascii_digit()) && r.contains(" of the plan ")
+            });
         l.strip_prefix("plan: ").is_some_and(|r| !r.is_empty())
             || phase_of(l)
             || phases_of
@@ -208,14 +215,20 @@ pub(super) fn drift(dir: &Path) -> Result<Vec<String>, String> {
         .into_iter()
         .map(|l| (l.plan, l.n, l.slug, l.pr))
         .collect();
-    rows.sort_by(|a, b| format!("{}\t{}\t{}\t{}", a.0, a.1, a.2, a.3).cmp(&format!("{}\t{}\t{}\t{}", b.0, b.1, b.2, b.3)));
+    rows.sort_by(|a, b| {
+        format!("{}\t{}\t{}\t{}", a.0, a.1, a.2, a.3)
+            .cmp(&format!("{}\t{}\t{}\t{}", b.0, b.1, b.2, b.3))
+    });
     rows.dedup();
     let mut open: HashMap<String, Option<Vec<u64>>> = HashMap::new();
     let mut out = Vec::new();
     for (plan, n, slug, pr) in rows {
         let ph = open.entry(plan.clone()).or_insert_with(|| {
             let text = fs::read_to_string(&plan).ok()?;
-            if !text.lines().any(|l| l.starts_with("- [ ] ") || l.starts_with("* [ ] ")) {
+            if !text
+                .lines()
+                .any(|l| l.starts_with("- [ ] ") || l.starts_with("* [ ] "))
+            {
                 return None;
             }
             Some(
@@ -253,7 +266,9 @@ pub(super) fn brief_phases(d: &str) -> Option<String> {
         }
         let r = &d[i + 5..];
         let r = r.strip_prefix('s').unwrap_or(r);
-        let Some(r) = r.strip_prefix(' ') else { continue };
+        let Some(r) = r.strip_prefix(' ') else {
+            continue;
+        };
         let mut end = 0;
         loop {
             let t = &r[end..];
@@ -280,7 +295,9 @@ fn label_phases(text: &str, heading: &str) -> Option<String> {
     let r = &text[at + 2..];
     let mut end = 0;
     loop {
-        let dg = r[end..].find(|c: char| !c.is_ascii_digit()).unwrap_or(r.len() - end);
+        let dg = r[end..]
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(r.len() - end);
         if dg == 0 {
             return None;
         }
@@ -314,7 +331,11 @@ pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow>
         let d = if det.items().is_empty() {
             det.text()
         } else {
-            det.items().iter().map(|x| x.text()).collect::<Vec<_>>().join(" ")
+            det.items()
+                .iter()
+                .map(|x| x.text())
+                .collect::<Vec<_>>()
+                .join(" ")
         }
         .replace(['\t', '\n'], " ");
         let tags: Vec<String> = r.at("tags").items().iter().map(|t| t.text()).collect();
@@ -327,7 +348,9 @@ pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow>
         } else if !epic.is_empty()
             && !heading.is_empty()
             && !d.contains(" of the plan ")
-            && tags.iter().any(|t| t.to_ascii_lowercase() == format!("of/{epic}"))
+            && tags
+                .iter()
+                .any(|t| t.to_ascii_lowercase() == format!("of/{epic}"))
         {
             match label_phases(&r.at("text").text(), &heading) {
                 Some(p) => p,
@@ -337,9 +360,11 @@ pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow>
             continue;
         };
         let gated = tags.iter().any(|t| {
-            ["after", "at", "ask", "pr", "hold", "rbw", "nightly", "outbox"]
-                .iter()
-                .any(|g| t.strip_prefix(g).is_some_and(|x| x.starts_with('/')))
+            [
+                "after", "at", "ask", "pr", "hold", "rbw", "nightly", "outbox",
+            ]
+            .iter()
+            .any(|g| t.strip_prefix(g).is_some_and(|x| x.starts_with('/')))
         });
         out.push(PhaseRow {
             id,
@@ -363,14 +388,20 @@ mod tests {
             brief_phases("x Phases 4 and 5 of the plan /p/a.md").as_deref(),
             Some("4 5")
         );
-        assert_eq!(brief_phases("Phase 12 of the plan /p/a.md").as_deref(), Some("12"));
+        assert_eq!(
+            brief_phases("Phase 12 of the plan /p/a.md").as_deref(),
+            Some("12")
+        );
         assert_eq!(brief_phases("xPhase 3 of the plan /p/a.md"), None);
         assert_eq!(brief_phases("Phase 3 of /p/a.md"), None);
     }
 
     #[test]
     fn a_title_label_names_phases_of_its_heading() {
-        assert_eq!(label_phases("do it (P4+5, Fix CI)", "Fix CI").as_deref(), Some("4 5"));
+        assert_eq!(
+            label_phases("do it (P4+5, Fix CI)", "Fix CI").as_deref(),
+            Some("4 5")
+        );
         assert_eq!(label_phases("do it (P4, Other)", "Fix CI"), None);
         assert_eq!(label_phases("do it (P4)", "Fix CI"), None);
     }

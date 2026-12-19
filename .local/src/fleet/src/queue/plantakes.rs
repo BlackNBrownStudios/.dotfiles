@@ -49,7 +49,7 @@ pub(super) fn rank(
     let rows = board.at("rows").items();
     Ok(taking
         .into_iter()
-        .map(|(slug, ids)| inherit(&rows, slug, ids, plan_prio))
+        .map(|(slug, ids)| inherit(rows, slug, ids, plan_prio))
         .collect())
 }
 
@@ -169,10 +169,14 @@ impl Waits<'_> {
             if !takes.is_empty() && self.item_key.contains(&s) {
                 k.clear();
             }
-            let by = [k, self.holder.get(&s).cloned().unwrap_or_default(), self.landed_as.get(&s).cloned().unwrap_or_default()]
-                .into_iter()
-                .find(|v| !v.is_empty())
-                .unwrap_or_else(|| s.clone());
+            let by = [
+                k,
+                self.holder.get(&s).cloned().unwrap_or_default(),
+                self.landed_as.get(&s).cloned().unwrap_or_default(),
+            ]
+            .into_iter()
+            .find(|v| !v.is_empty())
+            .unwrap_or_else(|| s.clone());
             wait.push(by);
             if self.filed.contains(&s) {
                 pend.push(s);
@@ -184,8 +188,8 @@ impl Waits<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::storytest::Fake;
+    use super::*;
 
     fn items() -> Vec<(String, String)> {
         vec![
@@ -201,12 +205,20 @@ mod tests {
         let r = rank(&n, &items(), "normal", "/p.md").unwrap();
         assert_eq!(
             r,
-            vec![Rank { slug: "p-p2".into(), ids: "ar-5".into(), prio: "urgent".into(), needs: "needs:cluster".into() }]
+            vec![Rank {
+                slug: "p-p2".into(),
+                ids: "ar-5".into(),
+                prio: "urgent".into(),
+                needs: "needs:cluster".into()
+            }]
         );
         assert!(raised(&r, "normal"));
         assert_eq!(prio(&r, "p-p2", "normal"), "urgent");
         assert_eq!(prio(&r, "p-p1", "normal"), "normal");
-        assert_eq!(suffix(&r, "p-p2", "normal"), "\ttakes ar-5\tpriority urgent");
+        assert_eq!(
+            suffix(&r, "p-p2", "normal"),
+            "\ttakes ar-5\tpriority urgent"
+        );
         assert_eq!(suffix(&r, "p-p1", "normal"), "");
     }
 
@@ -225,7 +237,10 @@ mod tests {
         assert_eq!(phase_why("high", "high", "because"), "because");
         assert_eq!(phase_why("normal", "high", "because"), "epic-turn");
         assert_eq!(phase_why("high", "normal", ""), "");
-        assert_eq!(phase_hold("urgent", "a", "at:2026-12-20T09:00"), ("high".into(), "a at:2026-12-20T09:00".into()));
+        assert_eq!(
+            phase_hold("urgent", "a", "at:2026-12-20T09:00"),
+            ("high".into(), "a at:2026-12-20T09:00".into())
+        );
         assert_eq!(phase_hold("urgent", "a", ""), ("urgent".into(), "a".into()));
     }
 
@@ -235,9 +250,20 @@ mod tests {
         let item_key: HashSet<String> = HashSet::from(["p-p1".to_string()]);
         let none = HashMap::new();
         let filed = vec!["p-p1".to_string()];
-        let w = Waits { prefix: "p", after: "x", key: &key, item_key: &item_key, holder: &none, landed_as: &none, filed: &filed };
+        let w = Waits {
+            prefix: "p",
+            after: "x",
+            key: &key,
+            item_key: &item_key,
+            holder: &none,
+            landed_as: &none,
+            filed: &filed,
+        };
         assert_eq!(w.of("base", ""), ("x".into(), vec![]));
         assert_eq!(w.of("1", ""), ("ar-9".into(), vec!["p-p1".into()]));
-        assert_eq!(w.of("1,2", "ar-5"), ("p-p1,p-p2".into(), vec!["p-p1".into()]));
+        assert_eq!(
+            w.of("1,2", "ar-5"),
+            ("p-p1,p-p2".into(), vec!["p-p1".into()])
+        );
     }
 }

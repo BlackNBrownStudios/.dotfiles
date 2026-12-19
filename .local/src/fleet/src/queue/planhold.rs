@@ -6,9 +6,9 @@ use super::addops;
 use super::cli;
 use super::gate;
 use super::hold;
+use super::planfile;
 use super::planrun::{Run, R};
 use super::planscan;
-use super::planfile;
 use super::store;
 use super::story;
 use super::writers;
@@ -80,7 +80,11 @@ impl Run<'_> {
                 return (
                     r.at("project").text(),
                     get("profile"),
-                    if lane.is_empty() { "agent".into() } else { lane },
+                    if lane.is_empty() {
+                        "agent".into()
+                    } else {
+                        lane
+                    },
                 );
             }
         }
@@ -89,7 +93,10 @@ impl Run<'_> {
 
     /// phase_picked: the group is queued, as no --phase was given or it names one of `phases`.
     pub(super) fn phase_picked(&self, phases: &str) -> bool {
-        self.picked.is_empty() || phases.split_whitespace().any(|p| self.picked.iter().any(|k| k == p))
+        self.picked.is_empty()
+            || phases
+                .split_whitespace()
+                .any(|p| self.picked.iter().any(|k| k == p))
     }
 
     /// phases_holder: the live item that holds every one of `phases`, none when no item does.
@@ -107,7 +114,13 @@ impl Run<'_> {
                 first = false;
             } else if own != by {
                 let head = phases.split_whitespace().next().unwrap_or("");
-                let none = |s: &str| if s.is_empty() { "no item".to_string() } else { s.to_string() };
+                let none = |s: &str| {
+                    if s.is_empty() {
+                        "no item".to_string()
+                    } else {
+                        s.to_string()
+                    }
+                };
                 return Err(addops::die(format!(
                     "phases {phases} of {} are one item now, but phase {head} is held by {} and phase {p} by {} (nothing was added)",
                     self.planf,
@@ -189,7 +202,9 @@ impl Run<'_> {
             return false;
         }
         let body = hold::body(&f);
-        named_phases(&body, &base(&self.planf)).iter().all(|n| n == phases)
+        named_phases(&body, &base(&self.planf))
+            .iter()
+            .all(|n| n == phases)
     }
 
     /// plan_row_split: a filed row holds other phases than the plan gives `slug` now. Narrowed when the plan
@@ -239,9 +254,21 @@ impl Run<'_> {
             "and no one detail line of the row names those phases and the plan's file, so it cannot be narrowed here".to_string()
         };
         let (proj, prof, lane) = self.row_where(id);
-        let prof = if prof.is_empty() { String::new() } else { format!("--profile {prof} ") };
-        let proj = if proj.is_empty() { "<project>".to_string() } else { proj };
-        let owner = if lane.is_empty() || lane == "agent" { "--owner agent " } else { "" };
+        let prof = if prof.is_empty() {
+            String::new()
+        } else {
+            format!("--profile {prof} ")
+        };
+        let proj = if proj.is_empty() {
+            "<project>".to_string()
+        } else {
+            proj
+        };
+        let owner = if lane.is_empty() || lane == "agent" {
+            "--owner agent "
+        } else {
+            ""
+        };
         Err(addops::die(format!(
             "row {id} holds phases {was} of {}, which gives {slug} phases {phases} now, {why} (nothing was added; keep each filed phase's P<N> label, or, if the plan split the row, narrow it: notes {prof}ptask {proj} {owner}edit {id} --allow-unbriefed --brief '<the brief for phases {phases}>')",
             self.planf
@@ -251,7 +278,11 @@ impl Run<'_> {
     /// The row's details with its joined brief line (the one the scan read) swapped for `brief`.
     fn narrowed_brief(&self, id: &str, brief: &str) -> Option<String> {
         let b = self.board.as_ref()?;
-        let row = b.at("rows").items().iter().find(|r| r.at("id").text() == id)?;
+        let row = b
+            .at("rows")
+            .items()
+            .iter()
+            .find(|r| r.at("id").text() == id)?;
         let d = row.at("details");
         let lines: Vec<String> = match d {
             Value::Arr(v) => v.iter().map(|l| l.text()).collect(),
@@ -400,7 +431,11 @@ impl Run<'_> {
         if after.is_empty() {
             return Ok(());
         }
-        let first = self.fresh.first().cloned().unwrap_or_else(|| self.prefix.clone());
+        let first = self
+            .fresh
+            .first()
+            .cloned()
+            .unwrap_or_else(|| self.prefix.clone());
         let w = super::add::call("add-run", &super::add::world_args(self.s), vec![])
             .and_then(|c| cli::hold_world(&c));
         let gated = w.and_then(|w| writers::add_gates(&w, &first, after, "", "").map(|_| ()));
@@ -425,7 +460,11 @@ impl Run<'_> {
                 ids.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" ")
             )
         };
-        let named = if self.picked.is_empty() { "" } else { " named by --phase" };
+        let named = if self.picked.is_empty() {
+            ""
+        } else {
+            " named by --phase"
+        };
         format!(
             "the phases of {}{named} are already queued or filed:{held}{rows} (nothing was added)",
             self.planf
@@ -460,8 +499,16 @@ impl Run<'_> {
             a2.extend(["edit", id, &t]);
             let (rc, _) = story::call(self.n, prof, &a2);
             if rc != 0 {
-                let pf = if prof.is_empty() { String::new() } else { format!("--profile {prof} ") };
-                let fl = if lane == "agent" { "--owner agent " } else { "" };
+                let pf = if prof.is_empty() {
+                    String::new()
+                } else {
+                    format!("--profile {prof} ")
+                };
+                let fl = if lane == "agent" {
+                    "--owner agent "
+                } else {
+                    ""
+                };
                 eprintln!(
                     "agent-queue: row {id} still reads (P{wp}: notes {pf}ptask {proj} {fl}edit {id} --text '<its text with (P{np}>'"
                 );
@@ -480,12 +527,21 @@ impl Run<'_> {
             let was = self.rowph.get(&id).cloned().unwrap_or_default();
             let (was_and, ph_and) = (was.replace(' ', " and "), ph.replace(' ', " and "));
             if self.a.dry {
-                println!("would narrow row {id} ({s}) from phases {was_and} to {ph_and} of {planf}");
+                println!(
+                    "would narrow row {id} ({s}) from phases {was_and} to {ph_and} of {planf}"
+                );
                 continue;
             }
             let (proj, prof, lane) = self.row_where(&id);
-            let proj = if proj.is_empty() { "?".to_string() } else { proj };
-            let brief = format!("--brief={}", self.nbrief.get(&s).cloned().unwrap_or_default());
+            let proj = if proj.is_empty() {
+                "?".to_string()
+            } else {
+                proj
+            };
+            let brief = format!(
+                "--brief={}",
+                self.nbrief.get(&s).cloned().unwrap_or_default()
+            );
             let mut args: Vec<&str> = vec!["ptask", &proj];
             if lane == "agent" {
                 args.extend(["--owner", "agent"]);
@@ -515,7 +571,10 @@ mod tests {
     #[test]
     fn a_task_names_the_phases_of_its_plan() {
         let b = "plan.md";
-        assert_eq!(named_phases("Phase 4 of the plan /x/plan.md: do it", b), ["4"]);
+        assert_eq!(
+            named_phases("Phase 4 of the plan /x/plan.md: do it", b),
+            ["4"]
+        );
         assert_eq!(named_phases("P7 of plan.md", b), ["7"]);
         assert_eq!(named_phases("see /x/plan.md phase p9", b), ["9"]);
         assert!(named_phases("Phase 4 of the plan /x/other.md", b).is_empty());

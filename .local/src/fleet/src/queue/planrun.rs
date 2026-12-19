@@ -121,10 +121,7 @@ pub(super) fn groups(planf: &str) -> R<(Vec<plan::Phase>, Vec<Group>)> {
 
 impl<'a> Run<'a> {
     pub(super) fn new(
-        s: &'a add::Setting,
-        caller: &'a Caller,
-        a: &'a Args,
-        aq_by: &'a str,
+        (s, caller, a, aq_by): (&'a add::Setting, &'a Caller, &'a Args, &'a str),
         n: &'a dyn Notes,
         planf: &str,
         plan_row: &str,
@@ -216,7 +213,11 @@ impl<'a> Run<'a> {
             },
             &planf,
         )?;
-        self.taken = self.live_owner("plan", &planf, &add::env("AGENT_QUEUE_ITEM").unwrap_or_default())?;
+        self.taken = self.live_owner(
+            "plan",
+            &planf,
+            &add::env("AGENT_QUEUE_ITEM").unwrap_or_default(),
+        )?;
         Self::say_subphases(&list, &planf);
         if gs.is_empty() {
             return Err(Self::no_phases(&planf));
@@ -231,9 +232,8 @@ impl<'a> Run<'a> {
             return Err(addops::die("could not derive a slug prefix; pass --slug"));
         }
         let gv = Value::Arr(gs.iter().map(Group::to_value).collect());
-        let lines = plan::item_rows(&self.prefix, &planf, &gv).map_err(|e| {
-            addops::die(format!("--plan {planf}: its item rows: {e}"))
-        })?;
+        let lines = plan::item_rows(&self.prefix, &planf, &gv)
+            .map_err(|e| addops::die(format!("--plan {planf}: its item rows: {e}")))?;
         self.rows = lines.iter().map(|l| Row::from_line(l)).collect();
         self.list = list;
         let items: Vec<(String, String)> = self
@@ -366,7 +366,10 @@ impl<'a> Run<'a> {
         if by == me {
             eprintln!("agent-queue: kept {by}, this session's own item");
         } else if by == s {
-            eprintln!("agent-queue: kept {s}, queued by an earlier add of {}", self.planf);
+            eprintln!(
+                "agent-queue: kept {s}, queued by an earlier add of {}",
+                self.planf
+            );
             if self.kept_queued(s) {
                 self.added.push(s.to_string());
             }
@@ -415,8 +418,16 @@ impl<'a> Run<'a> {
             return Ok(());
         }
         let (proj, prof, lane) = self.row_where(id);
-        let proj = if proj.is_empty() { "?".to_string() } else { proj };
-        let lane = if lane.is_empty() { "agent".to_string() } else { lane };
+        let proj = if proj.is_empty() {
+            "?".to_string()
+        } else {
+            proj
+        };
+        let lane = if lane.is_empty() {
+            "agent".to_string()
+        } else {
+            lane
+        };
         let (hint, ok) = self.n.gate(&format!("{proj}:{id}"), &prof, &lane, &tags);
         if !ok {
             return Err(addops::die(format!(
@@ -456,7 +467,15 @@ impl<'a> Run<'a> {
     }
 
     /// The args of one phase's add, as add_plan_queue wrote them.
-    fn phase_args(&self, r: &Row, pprio: &str, ptags: &str, ttl: &str, pepic: &str, wait: &str) -> Vec<String> {
+    fn phase_args(
+        &self,
+        r: &Row,
+        pprio: &str,
+        ptags: &str,
+        ttl: &str,
+        pepic: &str,
+        wait: &str,
+    ) -> Vec<String> {
         let a = self.a;
         let mut v: Vec<String> = Vec::new();
         let mut put = |k: &str, val: &str| {
@@ -466,7 +485,8 @@ impl<'a> Run<'a> {
             }
         };
         put("--project", &self.project);
-        let running = !a.keep.is_empty() && format!(" {} ", r.phases).contains(&format!(" {} ", a.keep));
+        let running =
+            !a.keep.is_empty() && format!(" {} ", r.phases).contains(&format!(" {} ", a.keep));
         let pwhy = plantakes::phase_why(pprio, &a.priority, &a.why);
         put("--priority", pprio);
         put("--why", &pwhy);
@@ -496,7 +516,10 @@ impl<'a> Run<'a> {
         self.key.clear();
         self.item_key.clear();
         self.landed_as.clear();
-        let mut t = Tally { total: self.rows.len(), ..Tally::default() };
+        let mut t = Tally {
+            total: self.rows.len(),
+            ..Tally::default()
+        };
         let pepic = planfile::epic(self.n, &self.planf).unwrap_or_default();
         let heading = plans::heading(&plans::read(&self.planf).unwrap_or_default());
         let rows = self.rows.clone();
@@ -535,7 +558,10 @@ impl<'a> Run<'a> {
         let mut why = self.finished_ok(s, "", "");
         if why.is_empty() {
             if let Some(by) = self.phases_landed_by(ph) {
-                why = format!("phase {ph} of {} already landed on item {by}", base(&self.planf));
+                why = format!(
+                    "phase {ph} of {} already landed on item {by}",
+                    base(&self.planf)
+                );
                 self.landed_as.insert(s.to_string(), by);
             }
         }
@@ -570,7 +596,10 @@ impl<'a> Run<'a> {
             return Ok(());
         }
         if let Some(id) = self.rowof.get(s).cloned() {
-            eprintln!("agent-queue: kept {s} on its board row {id}, filed by an earlier add of {}", self.planf);
+            eprintln!(
+                "agent-queue: kept {s} on its board row {id}, filed by an earlier add of {}",
+                self.planf
+            );
             self.key.insert(s.to_string(), id.clone());
             let pend = self.pend.clone();
             self.gate_kept(s, &id, &pend)?;
@@ -631,7 +660,11 @@ impl<'a> Run<'a> {
         let said = addrun::take_held().unwrap_or_default();
         let ok = format!(" {ph} ").contains(&format!(
             " {} ",
-            if self.a.keep.is_empty() { "x" } else { &self.a.keep }
+            if self.a.keep.is_empty() {
+                "x"
+            } else {
+                &self.a.keep
+            }
         ));
         let head = format!("queued {} of {} items from {planf}", t.n, t.total);
         if rc == 0 {
@@ -641,7 +674,8 @@ impl<'a> Run<'a> {
             self.filed.push(s.to_string());
             self.row_key(s, s);
         } else if rc == admit::EX_HELD && held_id(&said, s, "held").is_some() {
-            self.key.insert(s.to_string(), held_id(&said, s, "held").unwrap_or_default());
+            self.key
+                .insert(s.to_string(), held_id(&said, s, "held").unwrap_or_default());
             t.held += 1;
             self.filed.push(s.to_string());
         } else if rc == admit::EX_HELD && said.starts_with(&format!("inboxed {s} -> ")) {
