@@ -262,7 +262,7 @@ queue_section() {
 # finished in the last BENCH_QUEUE_DAYS days (the model= fleet-dispatch stamped at start) joined to
 # their sessions' outcomes (cost_usd, escaped PRs), and model-lane's runs in the same days by the model
 # and run type of the harness they ran on (redo). Each item's verdict is the outcome agent-queue stamped on it at close
-# (OUTCOME_JQ there: landed, no-pr, unrated, failed, cancelled); a cancel counts against no pairing.
+# (fleet src/queue/outcome.rs: landed, no-pr, unrated, failed, cancelled); a cancel counts against no pairing.
 # An item started before fleet-dispatch stamped model= takes the model its sessions spent most on
 # (cost_by_model), or with no cost the one their rows name most (models), as the alias an item names
 # (claude-opus-5-5 is opus); unrecorded is an item none of whose sessions has an outcomes row.
