@@ -33,6 +33,10 @@ HELD_AT_NEAR_H=24
 #   ask_carried($q): held on a pending ask, and its row can carry that wait as row_carries reads it (a row, no PR,
 #     pushed branch or salvage, no item of $q after it): what reap_ask_held returns. Any other waits queued on its
 #     ask by design (settle_item, ar-10131), so it is no trip.
+#   held_items: over every active item, the queued ones a reap step returns (returnable, keep, or ask_carried); held_why
+#     names its hold. held_queued and fleet-bench pipeline --check held both read it, so the watch counts only what
+#     the reap moves (ar-10535: a Rust copy counted items with their own PR, stacked after a PR, or with no row).
+#   The clock is now, or the --argjson now <epoch> a caller passes (fleet-bench's BENCH_NOW).
 HELD_JQ='
   def hold: (.hold // "") | tostring;
   def has_pr: ((.pr // "") + (.open_pr // "")) != "";
@@ -42,7 +46,7 @@ HELD_JQ='
   def deps: hold | capture("^after (?<d>[A-Za-z0-9._-]+( [A-Za-z0-9._-]+)*)$").d // null | if . == null then null else split(" ") end;
   def gates: map({key: .slug, value: ((.row // "") != "" and (has_pr | not))}) | from_entries;
   def shared: [.[] | (.row // "") | select(. != "")] | group_by(.) | map(select(length > 1) | {key: .[0], value: true}) | from_entries;
-  def far_at: hold | test("^at:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$") and .[3:] > (now + $h * 3600 | strflocaltime("%Y-%m-%dT%H:%M"));
+  def far_at: hold | test("^at:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$") and .[3:] > (($ARGS.named.now // now) + $h * 3600 | strflocaltime("%Y-%m-%dT%H:%M"));
   def core_held: hold == "" and ((.outside_hold // "") | startswith("core-only:"));
   def takes_held: hold | test("^takes [^ ,]+, whose gate #[^ ]+ waits: ");
   def rbw_held: hold | test("^rbw:[^ ]+ \\(not in rbw yet\\)$");
@@ -56,7 +60,10 @@ HELD_JQ='
   def ask_carried($q): .slug as $x | (hold | test("^ask:[^ ]+ \\(pending\\)"))
     and ((.row // "") != "" or ((.from // "") | tostring | startswith("board:")))
     and (has_pr | not) and (.branch // "") == "" and (.salvage // "") == ""
-    and all($q[]; ([(.after // "") | tostring | scan("[^ ,]+")] | index([$x])) == null);'
+    and all($q[]; ([(.after // "") | tostring | scan("[^ ,]+")] | index([$x])) == null);
+  def held_items: gates as $g | shared as $sh | map(select(.state == "queued")) as $q
+    | ([$q[] | select(returnable($g; $sh))] | keep($q)) + [$q[] | select(ask_carried($q))];
+  def held_why: if hold != "" then hold else .outside_hold | split(",")[0] end;'
 
 # reap_held_rows -- a queued item held on something its board row can carry goes back to that row with the gate
 # (agent-queue return, AQ_RETURN_QUEUED=1; return_gates writes them), so the queue holds only work that can start now:
@@ -137,9 +144,7 @@ core_pull() {
 held_queued() {
   # bounded: an epoch second; an hour count
   agent-queue list --json --brief --state active 2>/dev/null | jq -rs --argjson h "$HELD_AT_NEAR_H" --argjson cut "$1" "$HELD_JQ"'
-    gates as $g | shared as $sh | map(select(.state == "queued")) as $q
-    | ([$q[] | select(returnable($g; $sh))] | keep($q)) + [$q[] | select(ask_carried($q))]
-    | .[] | ([.queued, .requeued] | map(select(type == "string") | try fromdateiso8601 catch null) | max) as $t
+    held_items[] | ([.queued, .requeued] | map(select(type == "string") | try fromdateiso8601 catch null) | max) as $t
     | select($t != null and $t < $cut)
-    | "\(.slug) (\(if hold != "" then hold else .outside_hold | split(",")[0] end), queued \(.requeued // .queued))"' 2>/dev/null
+    | "\(.slug) (\(held_why), queued \(.requeued // .queued))"' 2>/dev/null
 }
