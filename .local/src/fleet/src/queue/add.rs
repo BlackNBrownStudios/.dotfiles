@@ -132,7 +132,7 @@ impl Setting {
     }
 }
 
-fn env(k: &str) -> Option<String> {
+pub(super) fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
 
@@ -439,7 +439,7 @@ pub fn verb(args: &[String]) -> i32 {
 
 /// The days the admission log keeps, as set: AGENT_QUEUE_HELD_DAYS (a test's), else
 /// queue.AQ_HELD_DAYS (the op checks it is a whole number above 0).
-fn held_days(s: &Setting) -> String {
+pub(super) fn held_days(s: &Setting) -> String {
     env("AGENT_QUEUE_HELD_DAYS")
         .unwrap_or_else(|| probe(&s.bin.join("settings"), &["get", "queue.AQ_HELD_DAYS"]).1)
 }
