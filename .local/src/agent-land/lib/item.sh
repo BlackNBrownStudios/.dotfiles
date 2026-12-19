@@ -766,35 +766,19 @@ landed_phases() {
 
 # plan_tick <plan> <phase text>: "- [ ] <phase>..." becomes "- [x] <phase>... (#<pr>)", under a lock on the plan
 # file, the one plan_phase_append takes: a phase fleet-dispatch appends between the read and the write would be lost (ar-9122).
-# rc 2 when no open line starts with the text, nothing changed: the line's words changed after the phase was read. A tick
-# that matched nothing used to answer 0, so the landing said "ticked" over an open box (plesa P99 #6269, ar-10608).
+# A phase that opens with a `P<N>` label matches the open line with that label, whatever its words now say; any other
+# matches by prefix. rc 2 when no open line matches, nothing changed: a tick that matched nothing answered 0, so the
+# landing said "ticked" over an open box (plesa P99 #6269, ar-10608).
 plan_tick() {
-  local t c hits
-  t=$(scratch_mktemp) && c=$(scratch_mktemp) || return 1
+  local t rc
+  t=$(scratch_mktemp) || return 1
   ( flock -w 10 9 || exit 1
-    P="- [ ] $2" PR="$pr" awk -v cnt="$c" '
-      index($0, ENVIRON["P"]) == 1 { sub(/^- \[ \]/, "- [x]"); $0 = $0 " (#" ENVIRON["PR"] ")"; n++ }
+    P="- [ ] $2" PR="$pr" awk '
+      function lab(s) { if (s !~ /^- \[ \] [Pp][0-9]+([^0-9A-Za-z]|$)/) return ""; s = substr(s, 7); sub(/[^0-9A-Za-z].*$/, "", s); return tolower(s) }
+      (lab(ENVIRON["P"]) == "" ? index($0, ENVIRON["P"]) == 1 : lab($0) == lab(ENVIRON["P"])) { sub(/^- \[ \]/, "- [x]"); $0 = $0 " (#" ENVIRON["PR"] ")"; n++ }
       { print }
-      END { print n + 0 >cnt }' "$1" >"$t" && [ -s "$t" ] && cat "$t" >"$1" ) 9<"$1" || { rm -f "$t" "$c"; return 1; }
-  hits=$(cat "$c" 2>/dev/null)
-  rm -f "$t" "$c"
-  [ "${hits:-0}" != 0 ] || return 2
-}
-
-# plan_tick_phase <plan> <phase text> [<N>]: plan_tick by the text, else, when the line's words changed and N is a
-# `P<N>` label (a place number shifts when a phase is added above), by the one open line carrying that label that no
-# other open line shares a prefix with. Sets ticked_name to the words it ticked.
-ticked_name=''
-plan_tick_phase() {
-  local rc=0 name
-  ticked_name=$2
-  plan_tick "$1" "$2" || rc=$?
-  [ "$rc" -eq 2 ] && [ -n "${3:-}" ] || return "$rc"
-  name=$(plan_phase_list "$1" | jq -r --arg n "$3" '. as $l | [$l[] | select(.state == "open" and (.n | tostring) == $n)]
-    | if length == 1 then .[0].name as $nm | if ([$l[] | select(.state == "open" and (.name | startswith($nm)))] | length) == 1 then $nm else empty end else empty end')
-  [ -n "$name" ] || return 2
-  ticked_name=$name
-  plan_tick "$1" "$name"
+      END { exit n ? 0 : 2 }' "$1" >"$t" && cat "$t" >"$1" ) 9<"$1"
+  rc=$?; rm -f "$t"; return "$rc"
 }
 
 # tick_landed_phases: each phase landed_phases found still open is ticked with this PR, and its plan's rows close when
