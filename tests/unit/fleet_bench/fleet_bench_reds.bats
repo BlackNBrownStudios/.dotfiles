@@ -230,6 +230,34 @@ load 'common'
   assert_equal "$(jq -rs 'map(select(.slug == "s7")) | .[0].red' <<<"$output")" 'watch w7'
 }
 
+# 2026-12-19 (ar-10644): ar-4554 merged at 07:23Z, its watch was quarantined at 07:28Z and the item was closed
+# at 08:33Z; the close time stood in for the merge time, so the owner's red counted as unfixed.
+@test "reds: a quarantine taken after the PR merged owns the red though the item closed after it" {
+  log_triage_setup
+  : > "$AGENTCTL_STATE_DIR/runs.jsonl"
+  watch waits TRIP -90000 normal
+  printf 'TRIP exit 1\nRED soak has no runner\n' > "$TRIAGE_WATCH_STATE/waits.out"
+  printf '%s ask:a1 %s Unity is off\n' $(( $(date +%s) + 3600 )) $((T0 - 5000)) > "$SENTINEL_QUARANTINE/waits.quarantine"
+  printf 'TRIP exit 1\nRED soak has no runner\n' > "$SENTINEL_QUARANTINE/waits.quarantine.covers"
+  jq -cn --arg q "$(date -u -d "@$((T0 - 7200))" +%FT%TZ)" --arg f "$(date -u -d "@$((T0 - 3600))" +%FT%TZ)" \
+    '{slug: "a", state: "done", title: "check(watch): waits tripped since 2026-11-01, expected: waits",
+      queued: $q, finished: $f, pr: "o/r#9", merged: "sha-a", status: "ok", tags: "red cause:waits", outcome: "landed"}' >> "$ITEMS"
+  parses "check(watch): waits tripped since 2026-11-01, expected: waits" check watch "waits tripped since 2026-11-01, expected: waits"
+  # no merge time in the ledger: the close (T0 - 3600) stands in, after the quarantine, so the red counts
+  run "$SUBJECT" reds --json
+  assert_equal "$(jq -r '.outcome' <<<"$output")" "still red"
+  # the ledger dates the merge before the quarantine was taken: owned
+  jq -cn --argjson m $((T0 - 5400)) '{repo: "o/r", number: 9, merged_epoch: $m}' > "$FLEET_BENCH_DIR/pr-ci.jsonl"
+  run "$SUBJECT" reds --json
+  assert_equal "$(jq -r '.outcome' <<<"$output")" owned
+  run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 0
+  # NEGATIVE CONTROL: a merge after the quarantine was taken still counts (ar-9156)
+  jq -cn --argjson m $((T0 - 4000)) '{repo: "o/r", number: 9, merged_epoch: $m}' > "$FLEET_BENCH_DIR/pr-ci.jsonl"
+  run "$SUBJECT" chain --json
+  assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 1
+}
+
 @test "reds: an unreadable queue fails and says so, and its KPIs read ? instead of 0" {
   log_triage_setup
   TRIAGE_ITEMS_CMD=false run "$SUBJECT" reds

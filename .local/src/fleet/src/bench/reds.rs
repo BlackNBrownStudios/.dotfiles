@@ -24,6 +24,8 @@ pub struct Facts {
     pub alerted: Value,
     /// Each quarantined watch, with when its quarantine was taken.
     pub quarantined: Value,
+    /// Each merged PR (`owner/repo#N`) with its merge epoch, from the PR ledger.
+    pub merged_at: Value,
     /// Each open or started agent-board row: its id and its text lowercased, which opens with its key.
     pub rowed: Vec<(String, String)>,
     pub now: f64,
@@ -174,9 +176,23 @@ fn after(x: &Value, fin: f64) -> bool {
     json::cmp(x, &Value::Num(fin)) == Ordering::Greater
 }
 
+/// When an item's fix merged: the latest merge epoch the PR ledger holds for the PRs in its `pr`
+/// (a space-separated list), else when the item finished. An item closes after its merge, by as
+/// much as a shepherd close or a wind-down lags, and a quarantine or trip in that gap is after the
+/// merge, not before it (ar-10644: ar-4554 merged 07:23Z, its quarantine was taken 07:28Z, the
+/// item closed 08:33Z, and the finish time read the owner's quarantine as earlier than the fix).
+fn merge_epoch(item: &Value, fin: Option<f64>, f: &Facts) -> Option<f64> {
+    let prs = item.at("pr").as_str().unwrap_or("");
+    prs.split(' ')
+        .filter_map(|r| f.merged_at.at(r).as_f64())
+        .reduce(f64::max)
+        .or(fin)
+}
+
 /// A merged fix's outcome: fixed while nothing it was queued for is red; else its route's word
 /// when its title is routed; owned when its watch's live quarantine took its covers after the
-/// merge; came back when its watch tripped after the merge; else still red.
+/// merge; came back when its watch tripped after the merge; else still red. `fin` is the merge
+/// epoch (merge_epoch).
 fn merged_outcome(flat: &str, parsed: &Value, red: bool, fin: Option<f64>, f: &Facts) -> R<Value> {
     if !red {
         return Ok(s("fixed"));
@@ -264,7 +280,15 @@ fn red_row(item: &Value, repeat: bool, f: &Facts) -> R<Value> {
     kv.push(("fix_min".into(), fix_min));
     kv.push((
         "outcome".into(),
-        outcome(item, &flat, parsed, red, fin, repeat, f)?,
+        outcome(
+            item,
+            &flat,
+            parsed,
+            red,
+            merge_epoch(item, fin, f),
+            repeat,
+            f,
+        )?,
     ));
     Ok(Value::Obj(kv))
 }
@@ -658,6 +682,15 @@ pub fn quarantined(lines: &[String]) -> Value {
     })
 }
 
+/// `{<owner/repo#N>: <merge epoch>}` from merged_prs' `<epoch> TAB <PR>` lines.
+pub fn merged_at(lines: &[String]) -> Value {
+    pairs(lines, |at| {
+        (!at.is_empty() && at.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| at.parse().ok().map(Value::Num))
+            .flatten()
+    })
+}
+
 /// An object from `<value> TAB <key>` lines, each value read by `read` (a line it reads as none
 /// is left out); a repeated key keeps its first place and its last value, as jq's `add` does.
 fn pairs(lines: &[String], read: impl Fn(&str) -> Option<Value>) -> Value {
@@ -731,6 +764,7 @@ mod tests {
             parsed: v(parsed),
             alerted: v(r#"{"routed red":"alert route"}"#),
             quarantined: v("{}"),
+            merged_at: v("{}"),
             rowed: vec![],
             now: 1_796_741_527.0,
             hold_s: 86_400.0,
@@ -803,6 +837,45 @@ mod tests {
             Some(1_796_734_800.0 + 7200.0)
         );
         assert_eq!(got.len(), 6);
+    }
+
+    // ar-10644: ar-4554 merged 07:23Z, its watch was quarantined 07:28Z, and the item closed 08:33Z.
+    // The close time read the quarantine as taken before the fix, so the owner's red counted as
+    // unfixed; the merge time reads it as taken after.
+    #[test]
+    fn a_quarantine_taken_after_the_merge_owns_the_red_though_the_item_closed_after_it() {
+        let items = v(r#"[
+          {"slug":"a","tags":"red","title":"watch q","state":"done","pr":"o/r#5","merged":"m","queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z"}]"#);
+        let outcome = |f: &Facts| rows(&items, f).unwrap()[0].at("outcome").text();
+        let mut f = facts(&["watch"], r#"{"watch q":{"area":"watch","name":"w2"}}"#);
+        // taken 10:30Z, between the merge (10:20Z) and the close (11:00Z)
+        f.quarantined = v(r#"{"w2":1796725800}"#);
+        assert_eq!(
+            outcome(&f),
+            "still red",
+            "no merge time: the close stands in"
+        );
+        f.merged_at = v(r#"{"o/r#5":1796725200}"#);
+        assert_eq!(outcome(&f), "owned");
+        // a merge after the quarantine was taken still counts (ar-9156), the close time or not
+        f.merged_at = v(r#"{"o/r#5":1796726400}"#);
+        assert_eq!(outcome(&f), "still red");
+        // the later of several PRs is the merge, and one the ledger lacks is passed over
+        f.merged_at = v(r#"{"o/r#5":1796725200,"o/r#6":1796726400}"#);
+        let items2 = v(r#"[
+          {"slug":"a","tags":"red","title":"watch q","state":"done","pr":"o/r#5 o/r#6 o/r#7","merged":"m","queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z"}]"#);
+        assert_eq!(
+            rows(&items2, &f).unwrap()[0].at("outcome").text(),
+            "still red"
+        );
+    }
+
+    #[test]
+    fn merged_at_reads_epoch_pr_lines() {
+        assert_eq!(
+            merged_at(&["100\to/r#1".into(), "x\to/r#2".into(), "300\to/r#1".into()]).to_json(),
+            r#"{"o/r#1":300}"#
+        );
     }
 
     #[test]

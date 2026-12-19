@@ -384,7 +384,8 @@ routed_titles() {
 # quarantine names. The taken epoch is when its covers were last taken (<watch>.quarantine.taken, which
 # watch-companion-loop writes with them), else its AT field, the first start a renewal keeps for the cap: a
 # fix that merged before the owner retook the covers on the red after it is the owner's, one that merged
-# after still counts (ar-9156). reds-json keeps only an all-digit one.
+# after still counts (ar-9156). "Merged" is the PR's merge time (merged_prs), the item's finish only for a PR
+# the ledger lacks (ar-10644). reds-json keeps only an all-digit one.
 quarantined_watches() {
   local f n at t
   for f in "$(watch_quarantine_dir)"/*.quarantine; do
@@ -397,6 +398,15 @@ quarantined_watches() {
     printf '%s\t%s\n' "$at" "$n"
   done
   return 0
+}
+
+# merged_prs -> "<merge epoch> TAB <owner/repo#N>" for each PR the ledger ($CI, pr-ci.jsonl) holds a merge
+# time for: a fix's merge time, which an item's own finish lags (a shepherd close, a wind-down), so a
+# quarantine taken between the two reads as after the merge (ar-10644). Nothing when it is unreadable:
+# reds-json then falls back to each item's finish.
+merged_prs() {
+  [ -r "${CI:-}" ] || return 0
+  jq -r 'select((.merged_epoch | type) == "number" and .repo and .number) | "\(.merged_epoch | floor)\t\(.repo)#\(.number)"' "$CI" 2>/dev/null || true
 }
 
 # reds_rowed < board_key_rows -> "id TAB key" for each open or started row fleet-bench filed with a cause.
@@ -442,7 +452,7 @@ reds_json() {
   # argument can carry, so they go in as files
   bench_store reds-json --live <(printf '%s\n' "$live") --watch-state "$TRIAGE_WATCH_STATE" \
     --holds <(printf '%s\n' "$holds") --parsed <(printf '%s\n' "$parsed") --routed <(printf '%s\n' "$routed") \
-    --quarantined <(printf '%s\n' "$quarantined") --rowed <(printf '%s\n' "$rowed") --now "$t" --hold-s "$((HOLD_HOURS * 3600))" \
+    --quarantined <(printf '%s\n' "$quarantined") --merged <(merged_prs) --rowed <(printf '%s\n' "$rowed") --now "$t" --hold-s "$((HOLD_HOURS * 3600))" \
     --samples "$REDS_ETA_SAMPLES" <<<"$items" || return 1
   return "$partial"
 }

@@ -256,6 +256,7 @@ fn reds_json(c: &Call) -> Result<(), Fail> {
             "--parsed",
             "--routed",
             "--quarantined",
+            "--merged",
             "--rowed",
             "--now",
             "--hold-s",
@@ -274,6 +275,7 @@ fn reds_json(c: &Call) -> Result<(), Fail> {
     let live = lines_flag(c, "--live")?;
     let holds = board::values(Path::new(need(c, "--holds")?)).map_err(Fail::Read)?;
     let (routed, quarantined) = (lines_flag(c, "--routed")?, lines_flag(c, "--quarantined")?);
+    let merged = lines_flag(c, "--merged")?;
     let rowed = reds::rowed(&lines_flag(c, "--rowed")?);
     let watches = reds::watch_trips(Path::new(need(c, "--watch-state")?));
     let items = stdin_value()?;
@@ -285,6 +287,7 @@ fn reds_json(c: &Call) -> Result<(), Fail> {
         parsed: reds::parsed(&titles, &String::from_utf8_lossy(&parse)).map_err(Fail::Read)?,
         alerted: reds::routed(&routed),
         quarantined: reds::quarantined(&quarantined),
+        merged_at: reds::merged_at(&merged),
         rowed,
         now: now as f64,
         hold_s,
