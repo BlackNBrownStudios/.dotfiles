@@ -937,9 +937,22 @@ mod tests {
         let s = Scratch::new("probes-real");
         let wt = s.0.join("wt");
         fs::create_dir_all(&wt).unwrap();
-        // spawn returns once the exec has happened, so the argv is sleep's
-        let mut child = crate::spawn(Command::new("sleep").arg("30").current_dir(&wt)).unwrap();
+        // spawn can return before the kernel sets the new argv (cmdline reads empty), so wait
+        // for cat to echo a line: then it runs its own code and its argv is set
+        let mut child = crate::spawn(
+            Command::new("cat")
+                .current_dir(&wt)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped()),
+        )
+        .unwrap();
         let pid = child.id().to_string();
+        let mut stdin = child.stdin.take().unwrap();
+        std::io::Write::write_all(&mut stdin, b"up\n").unwrap();
+        let mut echo = String::new();
+        let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+        std::io::BufRead::read_line(&mut out, &mut echo).unwrap();
+        assert_eq!(echo, "up\n");
         let procs = session_procs("", &wt.to_string_lossy(), "0", "");
         let seen = format!(
             "pid {pid} wt {wt:?} cwd {:?} cmdline {:?}",
@@ -949,7 +962,7 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
         assert!(
-            procs.iter().any(|(p, c)| *p == pid && c == "sleep 30 "),
+            procs.iter().any(|(p, c)| *p == pid && c == "cat "),
             "{procs:?} {seen}"
         );
         // this test's own process runs elsewhere, and a worker's row reads no /proc here
