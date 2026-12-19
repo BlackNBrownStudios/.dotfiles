@@ -283,7 +283,7 @@ trainee_empty_why() {
 # new diff). A run on a fleet worker left its patch in the worker's TRAINEE_DIR, so it is fetched here
 # first (trainee_fetch).
 trainee_waiting() {
-  agent-queue list --json --state active 2>/dev/null | jq -c 'select(.state == "review" and (.trainee // "") != "" and ((.pr // "") == ""))' |
+  active_items | jq -c 'select(.state == "review" and (.trainee // "") != "" and ((.pr // "") == ""))' |
     while IFS= read -r it; do
       [ -s "$TRAINEE_DIR/$(jq -r .slug <<<"$it").patch" ] || trainee_fetch "$it" || continue
       echo "$it"
@@ -345,7 +345,7 @@ trainee_drop_landed() {
       say "trainee floor: $slug still waits for review: $err"; logline "trainee floor: $slug still waits for review: $err"; continue
     fi
     run=$(jq -r '.lane_run // empty' <<<"$it")
-    [ -z "$run" ] || model-lane outcome "$run" unrated --why "$why" --cause already-fixed >/dev/null 2>&1 ||
+    [ -z "$run" ] || trainee_run_outcome "$run" "$it" unrated --why "$why" --cause already-fixed ||
       logline "model-lane outcome $run unrated failed; $slug's drop reason is on its item only"
     rm -f "$TRAINEE_DIR/$slug.patch" "$TRAINEE_DIR/$slug.base"
     say "trainee floor: dropped $slug: $why"; logline "trainee floor: dropped $slug: $why"
@@ -428,6 +428,25 @@ You run headless: no slash commands and no human at the pane. Where a row says t
 EOF
 }
 
+# trainee_run_outcome <run> <item json> <outcome> [model-lane outcome args] -- file the outcome on the trainee's model-lane
+# run. The item can name a run (lane_run) that model-lane's log lacks: 8 items of 12-16..12-18 do (ar-10328:
+# ar-10305's 5fed2195, in no host's runs.jsonl and no commit of its git history), and every `model-lane outcome` on
+# one, this and the requeue's own in agent-queue move, fails "no run". The item is the evidence the run happened
+# (its `trainee:` pair, its lane_run), so a run model-lane answers "no run" for is logged again under its id (lane
+# trainee, class kind/size when the item has both) and the outcome filed on that, for a redo or failed outcome only (an
+# unrated one needs no run to count); the log line names the lost id. Any other failure fails.
+trainee_run_outcome() {
+  local run=$1 it=$2 err slug h m cls
+  shift 2
+  err=$(model-lane outcome "$run" "$@" 2>&1 >/dev/null) && return 0
+  [[ $err == *"no run $run"* && ( $1 == redo || $1 == failed ) ]] || return 1
+  IFS='|' read -r slug h m cls < <(jq -r '[.slug, (.trainee // ":" | split(":")[0]), (.trainee // ":" | sub("^[^:]*:"; "")), (if .type and .size then "\(.type)/\(.size)" else "" end)] | join("|")' <<<"$it")
+  [ -n "$h" ] && [ -n "$m" ] || return 1
+  logline "model-lane has no run $run for $slug; logging it again as trainee $h:$m, then filing the outcome"
+  model-lane log --id "$run" --item "$slug" --task "$(item_headline "$it")" --lane trainee --by rule --picked "$m" --ran "$m" --harness "$h" ${cls:+--class "$cls"} >/dev/null 2>&1 &&
+    model-lane outcome "$run" "$@" >/dev/null 2>&1
+}
+
 # cmd_trainee_reject <slug> [--cause <c>] --why <text> -- the row goes back to the normal queue on claude
 # (its outcome a redo on the trainee's run, ladder_back), with the reason as its note; its `trainee:`
 # stays, so no trainee takes it again (trainee_why). --cause is the requeue's cause (MOVE_CAUSES, reject
@@ -463,7 +482,7 @@ cmd_trainee_reject() {
   # The why goes on the trainee's run, the reject reason `model-lane score` prints per pair; the requeue
   # below files the same redo again, which model-lane checks no bar for twice.
   run=$(jq -r '.lane_run // empty' <<<"$it")
-  [ -z "$run" ] || model-lane outcome "$run" "$o" --why "$why" --cause "$cause" >/dev/null 2>&1 || logline "model-lane outcome $run $o failed; $slug's reject reason is in its note only"
+  [ -z "$run" ] || trainee_run_outcome "$run" "$it" "$o" --why "$why" --cause "$cause" || logline "model-lane outcome $run $o failed; $slug's reject reason is in its note only"
   ladder_back "$slug" "trainee $trn rejected: $why" "$back" "$end" || { say "trainee-reject: could not send $slug back to the queue"; return 1; }
   rm -f "$TRAINEE_DIR/$slug.patch" "$TRAINEE_DIR/$slug.base"
   say "trainee-reject: $slug is back in the queue, on claude: $why"
@@ -516,7 +535,7 @@ trainee_floor_start() {
   fi
   # A batch that could not be filed or started is logged, never the end of the pass (the queue may be locked).
   case "$rc" in 0 | "$FLOOR_SHUT") ;; *) say "trainee floor: the batch review did not file or start (rc $rc); the trainee slots still fill" ;; esac
-  queued=${NEXT_QUEUED-$(next_items --points)}
+  pass_queue && queued=$NEXT_QUEUED || { trainee_floor_log "the queue's runnable items could not be read"; settle FAILED "trainee floor: the queue's runnable items could not be read"; return 1; }
   local nb refused; refused=$(scratch_mktemp) || return 1
   for h in "${hs[@]}"; do
     why=$(trainee_pass_why "$h") || { shut+=("$why"); continue; }
@@ -771,7 +790,8 @@ cmd_trainee_pool() {
   lines=$(cat "$dir"/part.*.out 2>/dev/null | grep -vx ok | grep . | sort | uniq -c | sort -rn | awk '{c=$1; $1=""; sub(/^ /,""); printf "%s\t%s\n", c, $0}') || true
   eligible=$(cat "$dir"/part.*.ok 2>/dev/null | sort -n | cut -f2-) || true
   rm -rf "$dir"
-  mapfile -t nexts < <(trainee_next_picks "$(next_items --points)" "$eligible" "${hs[@]}")
+  local queued; queued=$(queued_items) || { echo "trainee pool: the queue's runnable items could not be read, so no next pick shows" >&2; return 1; }
+  mapfile -t nexts < <(trainee_next_picks "$queued" "$eligible" "${hs[@]}")
   # The floor's own gate, read now: shut with its reason, or open. Its
   # room read (ACCT_ROWS), when it made one, gives the sources their slots; room --json exits 1 with no
   # account to pick, its answer still whole, so only an unreadable answer leaves the slots unknown.
@@ -868,7 +888,7 @@ trainee_batch_start() {
   model=$(jq -r '.reviewer_model // empty' <<<"$TRAINEE_CONF")
   [ -n "$model" ] || { say "trainee floor: $n diff(s) wait, and lanes.yaml names no trainee reviewer"; return "$FLOOR_SHUT"; }
   slug="trainee-batch-$(date +%Y%m%d-%H%M%S)"
-  if [ "$DRY" = 1 ]; then say "trainee floor: would file and start $slug, a review of $n diff(s)"; return "$FLOOR_SHUT"; fi
+  if [ "$DRY" = 1 ]; then say "trainee floor: would file and start $slug, a review of $n diff(s)"; return "$FLOOR_SHUT"; fi; unset NEXT_QUEUED   # the batch filed below changes the queue (pass_queue)
   # A batch ends in verdicts on other runs' PRs, never a PR of its own: kind check, so its close reads unrated, not no-pr (ar-8838).
   AGENT_QUEUE_START=0 agent-queue add --from trainee --project "$(head -n 1 <<<"$waiting" | jq -r .project)" --priority high \
     --tags "trainee-review trainee-batch tier1" --slug "$slug" --title "check(trainee): review $n trainee diff(s)" \

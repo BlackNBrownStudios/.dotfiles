@@ -6,4 +6,4 @@ integ/dotfiles_deploy.bats # stow deploys the tree with no conflict
 integ/tree_scans.bats      # checks that grep or list the whole tree (its last test keeps them here)
 unit/waybar_figures.bats   # the figure lint scans every waybar chip, tmux script and figure CLI; a CLI change alone never picked it
 unit/fleet_states_doc.bats # the Owners gate (fact-owners check) reads the whole tree: any new copy of an owned fact fails here
-unit/flow_doc.bats         # agent-web/docs/flow.md cites lines across hub-core, agent-web and fleet-dispatch; a PR that moves one must see it
+unit/flow_doc.bats         # agent-web/docs/flow.md cites symbols across hub-core, agent-web and fleet-dispatch; a PR that renames or deletes one must see it
