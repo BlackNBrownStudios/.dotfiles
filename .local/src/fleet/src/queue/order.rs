@@ -1,8 +1,9 @@
 //! The queue order: `item-list --order <states...>` sorts the listing it read, the one order every
 //! reader (next, list, fleet-dispatch next_items) takes as is, so a lower tier (after aging, below)
 //! starts only when no item of a higher one can: a pass takes the first it can place. It ports the
-//! jq ORDER, MIX_JQ, CLASS_JQ and STARTED_JQ and list.sh's order_filter, mix_json and class_window,
-//! byte for byte (plan hamster P160).
+//! jq ORDER, MIX_JQ, CLASS_JQ and STARTED_JQ (the last two gone with lib/list.sh in P156) and the bash order_filter, mix_json and class_window,
+//! byte for byte (plan hamster P160). The class helpers (class_index, class_of, started_counts,
+//! window_day) are also what the native `mix` verb counts with (tallies.rs).
 //!
 //! A `red` item first (something is broken), then the human's own place, then an urgent one, then a
 //! `sprint` one (its row is held by an open sprint, fleet-dispatch promote), then the human's own asks
@@ -64,7 +65,7 @@ use crate::json::{self, Value};
 use agent_core::priority;
 
 /// The header keys the class window reads: class_of's (tags, from, project, type) and started.
-const CLASS_HEADS: [&str; 5] = ["tags", "from", "project", "type", "started"];
+pub(super) const CLASS_HEADS: [&str; 5] = ["tags", "from", "project", "type", "started"];
 
 /// Sort `items`, the listing of `words` (the listed states, with any `--since D` and `--date D`),
 /// into the queue order.
@@ -310,7 +311,7 @@ fn bucket(it: &Value, age: &Age) -> Result<Value, String> {
 
 /// CLASS_JQ's `class_index`: the class list, and for each tag, from, project and kind the first
 /// class that names it.
-struct Index {
+pub(super) struct Index {
     cs: Vec<Value>,
     names: Vec<Value>,
     by: [HashMap<String, usize>; 4],
@@ -345,7 +346,7 @@ fn class_key<'a>(c: &'a Value, key: &str) -> Result<&'a Value, String> {
     }
 }
 
-fn class_index(cs: &Value) -> Result<Index, String> {
+pub(super) fn class_index(cs: &Value) -> Result<Index, String> {
     let Value::Arr(cs) = cs else {
         return Err("item-list: classes is no list".into());
     };
@@ -385,7 +386,7 @@ fn class_index(cs: &Value) -> Result<Index, String> {
 /// CLASS_JQ's `class_of`: the class of the item's first tag a class names, else of its from, its
 /// project, its type, else the default class. A class with no string name is no class a count or
 /// the mix can key, which the jq failed on.
-fn class_of(it: &Value, ix: &Index) -> Result<String, String> {
+pub(super) fn class_of(it: &Value, ix: &Index) -> Result<String, String> {
     let text = tag_text(it.at("tags"))?;
     let words: Vec<&str> = if ix.none || text.chars().any(|c| c.is_whitespace() && c != ' ') {
         ws_split(&text)
@@ -427,30 +428,43 @@ fn class_of(it: &Value, ix: &Index) -> Result<String, String> {
 }
 
 /// Counts by class name, in name order, as jq's `group_by(.c) | map({(.c): length}) | add` keeps them.
-type Counts = BTreeMap<String, f64>;
+pub(super) type Counts = BTreeMap<String, f64>;
 
 fn counts_value(m: &Counts) -> Value {
     Value::Obj(m.iter().map(|(k, v)| (k.clone(), Value::Num(*v))).collect())
 }
 
-/// STARTED_JQ's `started_counts`: the items that started, by class (the window), and the running
-/// ones (live). The jq's `recent` count no reader took is left out; its starve_days still has to be
-/// a number.
-fn started_counts<'a>(
+/// STARTED_JQ's `started_counts` over items that started: by class (window), those running (live), and
+/// those started in the last starve_days (recent, which only `mix` prints).
+pub(super) struct Started {
+    pub(super) window: Counts,
+    pub(super) live: Counts,
+    pub(super) recent: Counts,
+}
+
+/// STARTED_JQ's `started_counts`: the items that started, by class (the window), the running ones
+/// (live) and the ones whose started (its fraction cut) is within starve_days of now (recent).
+pub(super) fn started_counts<'a>(
     cfg: &Value,
     items: impl Iterator<Item = &'a Value>,
-) -> Result<(Counts, Counts), String> {
-    match cfg.at("starve_days") {
-        Value::Null | Value::Bool(false) | Value::Num(_) | Value::Lit(..) => {}
+) -> Result<Started, String> {
+    let starve = match cfg.at("starve_days") {
+        Value::Null | Value::Bool(false) => 3.0,
+        v @ (Value::Num(_) | Value::Lit(..)) => v.f(),
         v => {
             return Err(format!(
                 "item-list: starve_days is no number: {}",
                 v.to_json()
             ))
         }
-    }
+    };
+    let cut = clock::now_f64() - starve * 86400.0;
     let ix = class_index(cfg.at("classes"))?;
-    let (mut window, mut live) = (Counts::new(), Counts::new());
+    let mut n = Started {
+        window: Counts::new(),
+        live: Counts::new(),
+        recent: Counts::new(),
+    };
     let empty = Value::Str(String::new());
     for it in items {
         if *it.or("started", &empty) == empty {
@@ -458,11 +472,18 @@ fn started_counts<'a>(
         }
         let c = class_of(it, &ix)?;
         if it.at("state").as_str() == Some("running") {
-            *live.entry(c.clone()).or_default() += 1.0;
+            *n.live.entry(c.clone()).or_default() += 1.0;
         }
-        *window.entry(c).or_default() += 1.0;
+        let at = match it.at("started") {
+            Value::Str(s) => clock::jq_epoch(s).unwrap_or(0),
+            v => return Err(format!("item-list: started is no string: {}", v.to_json())),
+        };
+        if at as f64 >= cut {
+            *n.recent.entry(c.clone()).or_default() += 1.0;
+        }
+        *n.window.entry(c).or_default() += 1.0;
     }
-    Ok((window, live))
+    Ok(n)
 }
 
 /// The mix's base (`$cfg + {done, live}`): the class config and the window's counts.
@@ -525,18 +546,18 @@ fn mix_base(
                 counted.push(it);
             }
         }
-        let (window, live) = started_counts(&cfg, counted.into_iter())?;
+        let n = started_counts(&cfg, counted.into_iter())?;
         return Ok(Some(Base {
             cfg,
-            done: window,
-            live,
+            done: n.window,
+            live: n.live,
         }));
     }
     Ok(class_window(dir, cfg, cfg_text, cache, wall))
 }
 
 /// The window's first day: `window_days - 1` local days before today, none past since_day's 9999.
-fn window_day(cfg: &Value, wall: i64) -> Option<String> {
+pub(super) fn window_day(cfg: &Value, wall: i64) -> Option<String> {
     let wd = match cfg.at("window_days") {
         Value::Null | Value::Bool(false) => 7.0,
         v => v.as_f64()?,
@@ -594,7 +615,7 @@ fn class_window(dir: &str, cfg: Value, cfg_text: &str, cache: &str, wall: i64) -
     let w = window_files(dir, &since, cdir.as_deref(), cfg_text, wall)?;
     let heads: Vec<String> = CLASS_HEADS.iter().map(|k| k.to_string()).collect();
     let listed = items::heads_of(dir, &w.files, &heads);
-    let (window, live) = started_counts(&cfg, listed.iter()).ok()?;
+    let Started { window, live, .. } = started_counts(&cfg, listed.iter()).ok()?;
     if let Some(cd) = cdir {
         // write_cache prunes stale days even when it caches none, so only the counting is skipped.
         let fresh = match w.keep.is_empty() {
@@ -683,7 +704,7 @@ fn day_counts(cfg: &Value, listed: &[Value]) -> Option<HashMap<String, Counts>> 
     }
     let mut fresh = HashMap::new();
     for (d, its) in by_day {
-        fresh.insert(d, started_counts(cfg, its.into_iter()).ok()?.0);
+        fresh.insert(d, started_counts(cfg, its.into_iter()).ok()?.window);
     }
     Some(fresh)
 }

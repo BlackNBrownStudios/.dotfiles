@@ -6,10 +6,10 @@
 use super::board::values;
 use super::cli::{first_at, flags_only, need, print, whole, Fail};
 use super::kpi::{median, tot};
-use super::vals::{add, or_dash, round1, round2, s};
+use super::vals::{add, round1, round2, s};
 use crate::call::Call;
 use crate::clock;
-use crate::json::{self, Value};
+use crate::json::{self, or_dash, Value};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::Path;

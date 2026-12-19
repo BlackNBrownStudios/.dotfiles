@@ -13,7 +13,7 @@ use crate::clock;
 use std::path::{Path, PathBuf};
 
 /// The admission ops: each with whether it reads the hold world, and its own flags.
-const OPS: [(&str, bool, &[&str]); 6] = [
+const OPS: [(&str, bool, &[&str]); 5] = [
     (
         "admission-log",
         false,
@@ -26,11 +26,6 @@ const OPS: [(&str, bool, &[&str]); 6] = [
             "--title",
             "--why",
         ],
-    ),
-    (
-        "admission",
-        false,
-        &["--days", "--log", "--runnable", "--json"],
     ),
     ("job-check", false, &["--run", "--running"]),
     ("story-refused", false, &["--story", "--slug"]),
@@ -61,13 +56,8 @@ pub(super) fn say(s: &Said) -> i32 {
     s.rc
 }
 
-/// The held-days window, or None with why on stderr.
-fn days(c: &Call) -> Option<i64> {
-    window(v(c, "--days"))
-}
-
 /// The held-days window of a setting's raw value, or None with why on stderr.
-fn window(raw: &str) -> Option<i64> {
+pub(super) fn window(raw: &str) -> Option<i64> {
     match admit::held_days(raw) {
         Ok(d) => Some(d),
         Err(why) => {
@@ -132,22 +122,6 @@ pub(super) fn admission_log(days: &str, log: &Path, words: [&str; 5]) -> Result<
     Ok(0)
 }
 
-/// `admission --runnable N [--json]`: the verb's line over `--log`.
-fn op_admission(c: &Call) -> Result<i32, String> {
-    let runnable: u64 = c
-        .need("--runnable")?
-        .parse()
-        .map_err(|_| "admission: --runnable is a whole number".to_string())?;
-    let d = days(c).ok_or("the held-days window could not be read")?;
-    let log = std::fs::read_to_string(c.need("--log")?).unwrap_or_default();
-    let (b, u) = admit::counts(&log, &admit::since(d, clock::now()));
-    println!(
-        "{}",
-        admit::admission_line(runnable, b, u, d, c.flag("--json").is_some())
-    );
-    Ok(0)
-}
-
 /// Where the agentctl runner confs live: AGENTCTL_CONF_DIR, else the stowed ones.
 pub(super) fn conf_dir() -> PathBuf {
     match std::env::var_os("AGENTCTL_CONF_DIR") {
@@ -190,7 +164,6 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
     }
     Some(match c.op.as_str() {
         "admission-log" => op_admission_log(c),
-        "admission" => op_admission(c),
         "job-check" => admit::job_check(v(c, "--run"), v(c, "--running"), &conf_dir()).map(|()| 0),
         "story-refused" => Ok(refuse(
             admit::story_refused(v(c, "--story"), v(c, "--slug")),
@@ -247,14 +220,6 @@ mod tests {
         assert_eq!(body.lines().count(), 2);
         assert!(body.contains(r#""title":"-t","why":"board-only"}"#));
         assert_eq!(admit::counts(&body, "2000-01-01T00:00:00Z"), (1, 0));
-        assert_eq!(
-            run(&["admission", "--log", &l, "--days", "7", "--runnable", "x"]),
-            64
-        );
-        assert_eq!(
-            run(&["admission", "--log", &l, "--days", "", "--runnable", "1"]),
-            64
-        );
     }
 
     /// `op` with each flag given its value.

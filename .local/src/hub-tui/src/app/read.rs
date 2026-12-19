@@ -1035,23 +1035,10 @@ impl App {
         let tx = self.tx.clone();
         let (runner, gather) = (self.runner.clone(), self.seams.gather);
         std::thread::spawn(move || {
-            let ctx = action_table::Ctx {
-                gather,
-                ..action_table::Ctx::new(runner.as_ref())
-            };
-            let def = action_table::find(&name);
-            let r = def
-                .as_ref()
-                .ok_or_else(|| format!("no action {name}"))
-                .and_then(|d| {
-                    action_table::run(d, &action_table::Args::new(), true, &ctx)
-                        .map_err(String::from)
-                });
-            let action = def.map_or_else(
-                || "action.refused".into(),
-                |d| action_table::audit_action(&d),
-            );
-            audited(entry(&action, ""), &r);
+            let actor = hub_core::audit::local_actor();
+            let ctx = table_ctx(runner.as_ref(), gather, &actor);
+            let r = action_table::run_named(&name, &action_table::Args::new(), true, &ctx)
+                .map_err(String::from);
             let _ = tx.send(Msg::Acted(said(&name, r)));
         });
     }
@@ -1065,22 +1052,13 @@ impl App {
         let tx = self.tx.clone();
         let (runner, gather) = (self.runner.clone(), self.seams.gather);
         std::thread::spawn(move || {
-            let ctx = action_table::Ctx {
-                gather,
-                ..action_table::Ctx::new(runner.as_ref())
-            };
+            let actor = hub_core::audit::local_actor();
+            let ctx = table_ctx(runner.as_ref(), gather, &actor);
             let mut args = action_table::Args::new();
             args.insert("target".into(), target.clone());
             args.extend(account.clone().map(|a| ("account".to_string(), a)));
-            let r = action_table::find(a.name())
-                .ok_or_else(|| format!("no action {}", a.name()))
-                .and_then(|def| action_table::run(&def, &args, true, &ctx).map_err(String::from));
+            let r = action_table::run_named(a.name(), &args, true, &ctx).map_err(String::from);
             queuedue::forget_memo(runner.as_ref());
-            let action = format!("session.{}", hub_core::audit::past(a.name()));
-            audited(
-                entry(&action, &target).to(serde_json::json!({ "account": account })),
-                &r,
-            );
             let r = said(&label, r);
             let _ = tx.send(Msg::Acted(r));
         });
@@ -1116,7 +1094,7 @@ impl App {
     pub(super) fn queue_act(
         &mut self,
         label: String,
-        e: hub_core::audit::Entry,
+        e: Option<hub_core::audit::Entry>,
         f: impl FnOnce(&dyn Runner) -> Result<String, String> + Send + 'static,
     ) {
         self.qv.running = Some(label.clone());
@@ -1126,7 +1104,9 @@ impl App {
         std::thread::spawn(move || {
             let r = f(runner.as_ref());
             queuedue::forget_memo(runner.as_ref());
-            audited(e, &r);
+            if let Some(e) = e {
+                audited(e, &r);
+            }
             let r = said(&label, r);
             let _ = tx.send(Msg::QueueActed(r));
         });
