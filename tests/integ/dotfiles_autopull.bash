@@ -73,6 +73,7 @@ echo "built ${PWD##*/} with the checkout at f=$(cat "$PUB/f")" >>"$NOTES_FIXTURE
 mkdir -p "$CARGO_TARGET_DIR/release"
 awk -v c="${PWD##*/}" '$1 == c { print $2 }' "$SANDBOX/bins" | while read -r b; do
   printf 'built from f=%s at %s\n' "$(cat ../../../f)" "$(date +%s%N)" >"$CARGO_TARGET_DIR/release/$b"
+  chmod +x "$CARGO_TARGET_DIR/release/$b"
 done
 STUB
   chmod +x "$SANDBOX/bin/cargo"

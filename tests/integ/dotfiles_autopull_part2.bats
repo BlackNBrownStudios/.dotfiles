@@ -62,3 +62,38 @@ load 'dotfiles_autopull'
   run "$PULL" --flight-secs
   assert_output 6000
 }
+
+@test "a tool the installer lists and this home never linked is built and linked, and a failed build links nothing (ar-10550)" {
+  # #6321's shape: kblab joined local_rust_tools, no home had a link, so no pass ever built it.
+  rust_tool agent-web agent-web 500
+  local up="$SANDBOX/pub-up"
+  mkdir -p "$up/.local/src/newt" "$up/.local/src/installation_scripts"
+  : >"$up/.local/src/newt/Cargo.toml"
+  printf 'local_rust_tools() { printf "%%s\\n" agent-web:.local/src/agent-web newt:.local/src/newt; }\n' \
+    >"$up/.local/src/installation_scripts/base_functions.sh"
+  git -C "$up" add .local && git -C "$up" commit -qm 'newt' && git -C "$up" push -q origin HEAD:main
+  git -C "$PUB" pull -q --ff-only
+  printf 'newt newt\n' >>"$SANDBOX/bins"
+  touch "$SANDBOX/cargo.fail"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_called "in $(build_dir)/after/src/.local/src/newt"
+  refute_line --partial 'linked newt'
+  assert [ ! -e "$HOME/.local/bin/newt" ]
+  rm "$SANDBOX/cargo.fail"
+  touch "$SANDBOX/cargo.builds"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: rebuilt newt (cargo build --release)'
+  assert_line '~: linked newt into ~/.local/bin, a tool the installer builds (local_rust_tools)'
+  assert_equal "$(readlink "$HOME/.local/bin/newt")" "$PUB/.local/src/newt/target/release/newt"
+  # Linked, it is a tool like any other: a later pass says nothing about linking it.
+  run "$PULL" --now "$PUB"
+  refute_line --partial 'linked newt'
+  # agent-web is the holder's (web_needs): a home without its link builds none.
+  rm "$HOME/.local/bin/agent-web"
+  : >"$NOTES_FIXTURE/calls.log"
+  run "$PULL" --now "$PUB"
+  assert_not_called "src/.local/src/agent-web"
+  assert [ ! -e "$HOME/.local/bin/agent-web" ]
+}

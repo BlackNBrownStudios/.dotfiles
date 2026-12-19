@@ -326,9 +326,10 @@ tool_needs() {
   names=$(bash -c '. "$1" >/dev/null 2>&1; local_rust_tools' _ "$f" | cut -d: -f1)
   [ -n "$names" ] || { echo "the installer at $f lists no local Rust tool (local_rust_tools)"; return 0; }
   for name in $names; do
+    # dotfiles-autopull's unlinked_tools skips agent-web too
     [ "$name" != agent-web ] || continue
     [ -x "$HOME/.local/bin/$name" ] ||
-      echo "$name is not linked in ~/.local/bin: the installer builds it (build_local_rust_tools; home-config's fleet-worker play runs it)"
+      echo "$name is not linked in ~/.local/bin: dotfiles-autopull's next pass builds and links it (link_unlinked), as the installer does (build_local_rust_tools)"
   done
   # Each crate_links tool (agent-queue, the fleet crate's front): stow links it and autopull builds it.
   # Its --version exits 3 when the build predates the checkout's bash, 78 with no entry.
