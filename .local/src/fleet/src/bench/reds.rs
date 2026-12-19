@@ -682,13 +682,23 @@ pub fn quarantined(lines: &[String]) -> Value {
     })
 }
 
-/// `{<owner/repo#N>: <merge epoch>}` from merged_prs' `<epoch> TAB <PR>` lines.
-pub fn merged_at(lines: &[String]) -> Value {
-    pairs(lines, |at| {
-        (!at.is_empty() && at.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| at.parse().ok().map(Value::Num))
-            .flatten()
-    })
+/// `{<owner/repo#N>: <merge epoch>}` from the PR ledger's lines (pr-ci.jsonl): each PR with a
+/// numeric `merged_epoch`; a line that is not an object with those is left out, a repeated PR keeps
+/// its last.
+pub fn merged_at(ledger: &str) -> Value {
+    let mut kv: Vec<(String, Value)> = Vec::new();
+    for l in ledger.lines() {
+        let Some(row) = json::parse(l) else { continue };
+        let (Some(repo), Some(n), Some(t)) = (
+            row.at("repo").as_str(),
+            row.at("number").as_f64(),
+            row.at("merged_epoch").as_f64(),
+        ) else {
+            continue;
+        };
+        put(&mut kv, &format!("{repo}#{n}"), Value::Num(t.floor()));
+    }
+    Value::Obj(kv)
 }
 
 /// An object from `<value> TAB <key>` lines, each value read by `read` (a line it reads as none
@@ -871,11 +881,14 @@ mod tests {
     }
 
     #[test]
-    fn merged_at_reads_epoch_pr_lines() {
-        assert_eq!(
-            merged_at(&["100\to/r#1".into(), "x\to/r#2".into(), "300\to/r#1".into()]).to_json(),
-            r#"{"o/r#1":300}"#
-        );
+    fn merged_at_reads_each_ledger_pr_with_a_merge_epoch() {
+        let ledger = "{\"repo\":\"o/r\",\"number\":1,\"merged_epoch\":100}
+not json
+\
+            {\"repo\":\"o/r\",\"number\":2}
+{\"repo\":\"o/r\",\"number\":1,\"merged_epoch\":300.5}
+";
+        assert_eq!(merged_at(ledger).to_json(), r#"{"o/r#1":300}"#);
     }
 
     #[test]

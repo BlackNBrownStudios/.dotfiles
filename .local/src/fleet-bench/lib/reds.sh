@@ -400,15 +400,6 @@ quarantined_watches() {
   return 0
 }
 
-# merged_prs -> "<merge epoch> TAB <owner/repo#N>" for each PR the ledger ($CI, pr-ci.jsonl) holds a merge
-# time for: a fix's merge time, which an item's own finish lags (a shepherd close, a wind-down), so a
-# quarantine taken between the two reads as after the merge (ar-10644). Nothing when it is unreadable:
-# reds-json then falls back to each item's finish.
-merged_prs() {
-  [ -r "${CI:-}" ] || return 0
-  jq -r 'select((.merged_epoch | type) == "number" and .repo and .number) | "\(.merged_epoch | floor)\t\(.repo)#\(.number)"' "$CI" 2>/dev/null || true
-}
-
 # reds_rowed < board_key_rows -> "id TAB key" for each open or started row fleet-bench filed with a cause.
 reds_rowed() {
   local raw cause origin key id='<!-- id:([a-z]+-[0-9]+)'
@@ -452,7 +443,7 @@ reds_json() {
   # argument can carry, so they go in as files
   bench_store reds-json --live <(printf '%s\n' "$live") --watch-state "$TRIAGE_WATCH_STATE" \
     --holds <(printf '%s\n' "$holds") --parsed <(printf '%s\n' "$parsed") --routed <(printf '%s\n' "$routed") \
-    --quarantined <(printf '%s\n' "$quarantined") --merged <(merged_prs) --rowed <(printf '%s\n' "$rowed") --now "$t" --hold-s "$((HOLD_HOURS * 3600))" \
+    --quarantined <(printf '%s\n' "$quarantined") --ledger "${CI:-/dev/null}" --rowed <(printf '%s\n' "$rowed") --now "$t" --hold-s "$((HOLD_HOURS * 3600))" \
     --samples "$REDS_ETA_SAMPLES" <<<"$items" || return 1
   return "$partial"
 }
