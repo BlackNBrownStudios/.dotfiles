@@ -5,6 +5,7 @@
 use super::reds::key;
 use super::vals::each;
 use crate::json::{self, Value};
+use agent_core::fmt::plural;
 
 type R<T> = Result<T, String>;
 
@@ -121,10 +122,6 @@ fn of_class<'a>(j: &'a Value, c: &str) -> R<Vec<&'a Value>> {
             .filter(|p| p.at("class").as_str() == Some(c))
             .collect(),
     ))
-}
-
-fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n > 1 { many } else { one })
 }
 
 /// cmd_prs --check <class>: a count line and one RED line each, none when the class is empty; for
