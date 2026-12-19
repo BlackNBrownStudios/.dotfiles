@@ -9,13 +9,14 @@
 //!
 //! Where each number comes from: up next, running and on a PR are the live queue; done is
 //! the items shipped since local midnight (`Queue::done_today`); inbox and the agent backlog are
-//! fleet-bench's snapshot (`pipeline`), which folds in the board feed's `inbox.total` and
-//! `totals.backlog` (notes-cli, one count each); a link's count is the snapshot's 24h moves of
-//! its stage. A number its source did not give reads `-`, never 0. agent-web's Flow tab hands its
-//! own counts instead (`Rail::build_counted`): a queue state's is its table's total, the
-//! stage's preset over the task list (`tasks::stage_counts`); done, the inbox and the agent backlog
-//! stay the one figure every surface reads (the shipped count, the snapshot's two), their tables
-//! listing every close, every live line and every open agent row.
+//! the board feed's `inbox.total` and `totals.backlog` ([`Board`], notes-cli's one count each),
+//! read by the caller at draw time, never fleet-bench's 10-minute snapshot of them, so the bar
+//! and the inbox page cannot disagree; a link's count is the snapshot's 24h moves of its stage.
+//! A number its source did not give reads `-`, never 0. agent-web's Flow tab hands its own
+//! counts instead (`Rail::build_counted`): a queue state's is its table's total, the stage's
+//! preset over the task list (`tasks::stage_counts`); done, the inbox and the agent backlog stay
+//! the one figure every surface reads (the shipped count, the feed's two), their tables listing
+//! every close, every live line and every open agent row.
 //!
 //! A state shows its stock: one count and the sublines that need action (`past bound`, `N ready`,
 //! `N stuck`). A link shows its flow: its 24h moves and whether it runs (`on`), a hold
@@ -33,7 +34,7 @@ use crate::queue::{Queue, Recent, State, Stats};
 use crate::reading::NOT_READ;
 use crate::settings_live::HoldRow;
 use crate::stage_switch::Stages;
-use crate::tasks::SNAPSHOT_COUNTED;
+use crate::tasks::SOURCED;
 use crate::vocab::Level;
 use agent_core::stages::{MoveDef, StateDef};
 
@@ -615,7 +616,7 @@ fn stages_error(stages: &Stages, unseated: Option<String>) -> Option<Shown> {
 fn sourced(
     id: &str,
     queue: Option<&Queue>,
-    p: Option<&Pipeline>,
+    board: Board,
     now: i64,
 ) -> (Option<String>, Option<Target>, Option<Target>) {
     let n = |s: State| {
@@ -626,16 +627,14 @@ fn sourced(
     match id {
         // Every waiting line across projects, with the triage actions: the Flow tab's inbox section.
         "inbox" => (
-            p.and_then(|p| p.step(id))
-                .and_then(|s| s.wip)
-                .map(|n| n.to_string()),
+            board.inbox.map(|n| n.to_string()),
             target(QUEUE, "", INBOX_TABLE),
             target(QUEUE, "", INBOX_TABLE),
         ),
-        // Agent rows no item has picked up yet (the board feed's `totals.backlog`, in the
-        // snapshot): a slice of Board on its `agents` chip.
+        // Agent rows no item has picked up yet (the board feed's `totals.backlog`): a slice of
+        // Board on its `agents` chip.
         "backlog" => (
-            backlog_count(p).map(|n| n.to_string()),
+            board.backlog.map(|n| n.to_string()),
             target("projects/all", "agents", ""),
             target(QUEUE, "", "candidates"),
         ),
@@ -656,12 +655,27 @@ fn sourced(
     }
 }
 
-/// The Board count: the agent rows no item has picked up, the snapshot's `backlog` step. The chain's
-/// Board node, Home, tmux, the phone and the bar's Projects chip all draw this one figure
-/// (`projects::Projects::board_backlog`), so no surface recounts the board. None when the snapshot
-/// is unread or has no count, which every surface draws as `-` or `?`, never 0.
-pub fn backlog_count(p: Option<&Pipeline>) -> Option<u64> {
-    p.and_then(|p| p.step("backlog")).and_then(|s| s.wip)
+/// The two counts notes-cli owns that the rail draws: `inbox` is what waits on the human (the
+/// board feed's `inbox.total`, the outbox plus every sheet's `## Inbox`, the inbox page's `N
+/// waiting`) and `backlog` the agent rows no item has picked up (`totals.backlog`, the Board
+/// count). The chain, Home, tmux, the phone, agent-web's cards and the bar's Projects chip all
+/// draw these, read from the feed when they draw, so no surface recounts them or shows
+/// fleet-bench's older copy. Each is None when the feed is unread or predates the field, which
+/// every surface draws as `-` or `?`, never 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Board {
+    pub inbox: Option<u64>,
+    pub backlog: Option<u64>,
+}
+
+impl Board {
+    /// The two counts of a board feed read; both None with no feed.
+    pub fn of(feed: Option<&crate::tasks::Feed>) -> Board {
+        Board {
+            inbox: (feed.and_then(|f| f.waiting.as_ref())).map(|w| w.total as u64),
+            backlog: (feed.and_then(|f| f.totals.as_ref())).map(|t| t.backlog as u64),
+        }
+    }
 }
 
 /// A state's own panel lines past its ages: the inbox's arrivals by source, the backlog's reasons,
@@ -969,6 +983,7 @@ fn open_key(head: Option<&Head>, nodes: &[Node], links: &[Link]) -> String {
 struct Ctx<'a> {
     queue: Option<&'a Queue>,
     p: Option<&'a Pipeline>,
+    board: Board,
     stages: &'a Stages,
     mains: Vec<&'a StateDef>,
     now: i64,
@@ -981,13 +996,13 @@ struct Ctx<'a> {
 impl Ctx<'_> {
     /// A state's count and links ([`sourced`]), its count from `counts` when the rail has them,
     /// but done's, the inbox's and the backlog's: done is the items shipped today, the inbox and
-    /// the backlog are the snapshot's two counts, each the bar's, Home's, the hub's and tmux's one
-    /// figure, while a table lists every close (failed, checks, closed rows) or every live line
-    /// and row, which move after the snapshot (ar-8396, ar-8423).
+    /// the backlog are the board feed's two counts ([`Board`]), each the bar's, Home's, the hub's
+    /// and tmux's one figure, while a table lists every close (failed, checks, closed rows) or
+    /// every live line and row (ar-8396, ar-8423).
     fn sourced(&self, id: &str) -> (Option<String>, Option<Target>, Option<Target>) {
-        let (count, to, table) = sourced(id, self.queue, self.p, self.now);
+        let (count, to, table) = sourced(id, self.queue, self.board, self.now);
         let count = match self.counts {
-            Some(c) if !SNAPSHOT_COUNTED.contains(&id) => c.get(id).map(u64::to_string),
+            Some(c) if !SOURCED.contains(&id) => c.get(id).map(u64::to_string),
             _ => count,
         };
         (count, to, table)
@@ -1310,24 +1325,27 @@ impl Rail {
         self.links.iter().find(|l| l.key == key)
     }
 
-    /// The rail from the live queue, the snapshot's read (None until it answers), the stage
-    /// registry with its holds.
+    /// The rail from the live queue, the snapshot's read (None until it answers), the board
+    /// feed's two counts ([`Board::of`] over the caller's feed read), the stage registry with its
+    /// holds.
     pub fn build(
         queue: Option<&Queue>,
         read: Option<&Result<Option<Pipeline>, String>>,
+        board: Board,
         stages: &Stages,
         now: i64,
     ) -> Rail {
-        Rail::build_counted(queue, read, stages, now, None)
+        Rail::build_counted(queue, read, board, stages, now, None)
     }
 
     /// [`Rail::build`] with each queue state's count taken from `counts` (agent-web passes
     /// `tasks::stage_counts` over the list its Flow tables read); a queue state `counts` lacks
     /// has none. Done, the inbox and the backlog ignore `counts` and keep their sourced figure
-    /// (`tasks::SNAPSHOT_COUNTED`).
+    /// (`tasks::SOURCED`).
     pub fn build_counted(
         queue: Option<&Queue>,
         read: Option<&Result<Option<Pipeline>, String>>,
+        board: Board,
         stages: &Stages,
         now: i64,
         counts: Option<&BTreeMap<String, u64>>,
@@ -1336,6 +1354,7 @@ impl Rail {
         let cx = Ctx {
             queue,
             p,
+            board,
             stages,
             mains: mains(stages),
             now,

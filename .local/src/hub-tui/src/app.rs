@@ -902,10 +902,13 @@ impl App {
         self.seams.now.unwrap_or_else(jobs::now)
     }
 
-    /// The Flow tab's rail over the queue `q` at `now`.
+    /// The Flow tab's rail over the queue `q` at `now`; the inbox and Board counts are the board
+    /// feed's (`tasks`, `-` until it is read).
     pub fn rail(&self, q: &hub_core::queue::Queue, now: i64) -> hub_core::flow::Rail {
         let l = &self.line;
-        hub_core::flow::Rail::build(Some(q), l.pipeline.as_ref(), &l.stages, now)
+        let feed = self.tasks.as_ref().and_then(|r| r.as_ref().ok());
+        let board = hub_core::flow::Board::of(feed);
+        hub_core::flow::Rail::build(Some(q), l.pipeline.as_ref(), board, &l.stages, now)
     }
 
     pub fn new(tab: Tab, tx: Sender<Msg>) -> App {

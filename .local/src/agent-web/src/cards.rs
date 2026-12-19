@@ -441,7 +441,7 @@ impl Sources {
     }
 
     /// The Flow card's rail, as the Flow tab builds it (`tasks::rail`): reading until the queue
-    /// and the stage counts are in.
+    /// and the stage counts are in; the inbox and Board counts are the kept board feed's.
     fn rail(
         &self,
         queue: Option<&Result<hub_core::queue::Queue, String>>,
@@ -449,9 +449,13 @@ impl Sources {
         now: i64,
     ) -> Option<hub_core::flow::Rail> {
         let (q, counts) = (queue?, self.counts.as_ref()?);
+        let feed = (self.feed.as_ref())
+            .and_then(|r| r.as_ref().ok())
+            .and_then(|f| f.as_ref().as_ref().ok());
         Some(hub_core::flow::Rail::build_counted(
             q.as_ref().ok(),
             Some(pipeline),
+            hub_core::flow::Board::of(feed),
             &hub_core::stage_switch::Stages::read(),
             now,
             counts.as_ref().ok(),

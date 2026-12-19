@@ -220,7 +220,8 @@ fn chain_of(q: Option<&Queue>) -> Option<crate::chain::Chain> {
     q.map(|q| {
         let st = crate::flow::tests::stages();
         let read = Ok(Some(crate::flow::tests::pipe(0.5)));
-        let rail = crate::flow::Rail::build(Some(q), Some(&read), &st, NOW);
+        let rail =
+            crate::flow::Rail::build(Some(q), Some(&read), crate::flow::tests::fed(), &st, NOW);
         crate::chain::Chain::strip(&rail, &st, q, NOW)
     })
 }

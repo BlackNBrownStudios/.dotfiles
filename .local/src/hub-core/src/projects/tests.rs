@@ -1386,13 +1386,30 @@ fn the_board_splits_into_running_queued_and_waiting_with_epics_apart() {
 }
 
 #[test]
-fn the_projects_board_count_is_the_chains_board_node_from_one_snapshot() {
+fn the_projects_board_count_is_the_chains_board_node_from_one_feed() {
     use crate::flow::tests::{pipe, queue, stages};
-    use crate::flow::Rail;
-    let read = Ok(Some(pipe(0.5)));
+    use crate::flow::{Board, Rail};
+    let totals = crate::tasks::Totals {
+        agent: 616,
+        agent_running: 100,
+        agent_queued: 138,
+        backlog: 156,
+        ..Default::default()
+    };
+    let feed = crate::tasks::Feed {
+        totals: Some(totals.clone()),
+        ..Default::default()
+    };
     let st = stages();
+    // The snapshot's backlog step still says 312: the chain reads the feed's 156, as the chip does.
     let chain = crate::chain::Chain::strip(
-        &Rail::build(Some(&queue()), Some(&read), &st, 1_794_000_000),
+        &Rail::build(
+            Some(&queue()),
+            Some(&Ok(Some(pipe(0.5)))),
+            Board::of(Some(&feed)),
+            &st,
+            1_794_000_000,
+        ),
         &st,
         &queue(),
         1_794_000_000,
@@ -1403,25 +1420,18 @@ fn the_projects_board_count_is_the_chains_board_node_from_one_snapshot() {
         .find(|n| n.key == "backlog")
         .expect("backlog node");
     let mut p = Projects::default();
-    p.set_backlog(read.as_ref().ok().and_then(|o| o.as_ref()));
+    p.set_board(Some(totals));
     let j = serde_json::to_value(&p).unwrap();
     assert_eq!(
         j["board_backlog"].as_u64().map(|n| n.to_string()),
         node.count,
         "the chip's agent count and the chain's Board node are one figure"
     );
-    assert_eq!(p.board_backlog, Some(312));
     // The open rows are the board's other number and never the chip's: running and queued rows
-    // add to them, so a totals feed that says 616 leaves the Board count at the snapshot's.
-    p.set_board(Some(crate::tasks::Totals {
-        agent: 616,
-        agent_running: 100,
-        agent_queued: 138,
-        ..Default::default()
-    }));
-    assert_eq!((p.board_open, p.board_backlog), (Some(616), Some(312)));
-    // NEGATIVE CONTROL: an unread snapshot, or one with no backlog step, is no count, never 0.
-    p.set_backlog(None);
+    // add to them.
+    assert_eq!((p.board_open, p.board_backlog), (Some(616), Some(156)));
+    // NEGATIVE CONTROL: a failed feed is no count, never 0.
+    p.set_board(None);
     assert_eq!(p.board_backlog, None);
 }
 

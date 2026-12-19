@@ -697,9 +697,10 @@ pub struct Projects {
     /// The agent board's rows, `notes board --json` `totals.agent`, so the Projects strip shows
     /// the Board its tiers line names without reading the rows. `None` when the feed failed.
     pub board_open: Option<usize>,
-    /// The Board count every surface draws: the chain's Board node (`flow::backlog_count`), the agent
-    /// rows no item has picked up. The bar's Projects chip reads this, never `board_open`, which
-    /// also holds the rows a session runs and the ones queued. None when the snapshot is unread.
+    /// The Board count every surface draws: the chain's Board node (`flow::Board`'s `backlog`, the
+    /// feed's `totals.backlog`), the agent rows no item has picked up. The bar's Projects chip
+    /// reads this, never `board_open`, which also holds the rows a session runs and the ones
+    /// queued. None when the feed failed.
     pub board_backlog: Option<usize>,
     /// `board_open` split into what a session runs now (`board_running`, `run:` in the row's
     /// marker), what holds a queue item no session has started (`board_queued`) and the open
@@ -720,16 +721,11 @@ pub struct Projects {
 }
 
 impl Projects {
-    /// The Board count from fleet-bench's snapshot, the one `flow::backlog_count` the chain's Board
-    /// node draws. None when the snapshot is unread.
-    pub fn set_backlog(&mut self, p: Option<&crate::pipeline::Pipeline>) {
-        self.board_backlog = crate::flow::backlog_count(p).and_then(|n| usize::try_from(n).ok());
-    }
-
     /// The agent board's figures from the feed's `totals`: `board_open` is `agent`, split into
     /// the rows a session runs, the doing rows no session has started and the open rows still
     /// waiting, which add up to it; `board_epics` is every project's open feature epics, which
-    /// the board never counts. All `None` when the feed failed.
+    /// the board never counts; `board_backlog` is `backlog`, the chain's Board node. All `None`
+    /// when the feed failed.
     pub fn set_board(&mut self, totals: Option<crate::tasks::Totals>) {
         self.board_human = totals.as_ref().map(|t| t.human);
         self.board_profiles = totals
@@ -738,6 +734,7 @@ impl Projects {
             .unwrap_or_default();
         let totals = totals.as_ref();
         self.board_open = totals.map(|t| t.agent);
+        self.board_backlog = totals.map(|t| t.backlog);
         self.board_running = totals.map(|t| t.agent_running);
         self.board_queued = totals.map(|t| t.agent_queued);
         self.board_waiting =
@@ -1354,16 +1351,14 @@ fn gather_read<R: Runner + Sync>(
     move |feed| match stats {
         Ok(stats) => {
             let flows = board_flow(&crate::boards::daylog_dir());
-            let mut p = build_with_flow(
+            build_with_flow(
                 &stats,
                 feed,
                 &state,
                 Some(&queue),
                 &flows,
                 chrono::Utc::now(),
-            );
-            p.set_backlog(crate::pipeline::read().ok().flatten().as_ref());
-            p
+            )
         }
         Err(e) => Projects {
             errors: vec![crate::display::Shown::note(&e)],

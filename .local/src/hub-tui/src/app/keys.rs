@@ -48,6 +48,8 @@ impl App {
             self.read_queue();
             self.read_folds();
             self.read_pipeline();
+            // The rail's inbox and Board counts are the board feed's.
+            self.read_tasks();
         }
         if t == Tab::Projects {
             self.read_projects();
