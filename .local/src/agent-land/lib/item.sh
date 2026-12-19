@@ -764,18 +764,31 @@ landed_phases() {
     done | awk '!seen[$0]++') || land_phases=''
 }
 
-# plan_tick <plan> <phase text> [<tmp>]: "- [ ] <phase>..." becomes "- [x] <phase>... (#<pr>)", under a lock on the plan
+# plan_tick <plan> <phase text>: "- [ ] <phase>..." becomes "- [x] <phase>... (#<pr>)", under a lock on the plan
 # file, the one plan_phase_append takes: a phase fleet-dispatch appends between the read and the write would be lost (ar-9122).
+# rc 2 when no open line starts with the text, nothing changed: the line's words changed after the phase was read. A tick
+# that matched nothing used to answer 0, so the landing said "ticked" over an open box (plesa P99 #6269, ar-10608).
 plan_tick() {
-  local t
+  local t hits
   t=$(scratch_mktemp) || return 1
-  ( flock -w 10 9 || exit 1
+  hits=$( ( flock -w 10 9 || exit 1
     P="- [ ] $2" PR="$pr" awk '
-      index($0, ENVIRON["P"]) == 1 { sub(/^- \[ \]/, "- [x]"); $0 = $0 " (#" ENVIRON["PR"] ")" }
-      { print }' "$1" >"$t" && cat "$t" >"$1" ) 9<"$1"
-  local rc=$?
+      index($0, ENVIRON["P"]) == 1 { sub(/^- \[ \]/, "- [x]"); $0 = $0 " (#" ENVIRON["PR"] ")"; n++ }
+      { print }
+      END { print n + 0 >"/dev/stderr" }' "$1" 2>&1 >"$t" && [ -s "$t" ] && cat "$t" >"$1" ) 9<"$1" ) || { rm -f "$t"; return 1; }
   rm -f "$t"
-  return "$rc"
+  [ "$hits" != 0 ] || return 2
+}
+
+# plan_tick_phase <plan> <phase text> [<N>]: plan_tick by the text, else by phase number N (the `P<N>` label or place
+# plan_phase_list gives it) when the line's words changed, so a reworded line still ticks.
+plan_tick_phase() {
+  local rc=0 name
+  plan_tick "$1" "$2" || rc=$?
+  [ "$rc" -eq 2 ] && [ -n "${3:-}" ] || return "$rc"
+  name=$(plan_phase_list "$1" | jq -r --arg n "$3" '[.[] | select(.state == "open" and (.n | tostring) == $n)] | if length == 1 then .[0].name else empty end')
+  [ -n "$name" ] || return 2
+  plan_tick "$1" "$name"
 }
 
 # tick_landed_phases: each phase landed_phases found still open is ticked with this PR, and its plan's rows close when
