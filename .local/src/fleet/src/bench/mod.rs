@@ -46,6 +46,7 @@ pub mod sizes;
 pub mod skills;
 pub mod sources;
 pub mod startup;
+pub mod throughput;
 pub mod triage;
 pub mod unrecorded;
 pub mod vals;
