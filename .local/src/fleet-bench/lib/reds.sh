@@ -443,7 +443,7 @@ reds_json() {
   # argument can carry, so they go in as files
   bench_store reds-json --live <(printf '%s\n' "$live") --watch-state "$TRIAGE_WATCH_STATE" \
     --holds <(printf '%s\n' "$holds") --parsed <(printf '%s\n' "$parsed") --routed <(printf '%s\n' "$routed") \
-    --quarantined <(printf '%s\n' "$quarantined") --ledger "${CI:-/dev/null}" --rowed <(printf '%s\n' "$rowed") --now "$t" --hold-s "$((HOLD_HOURS * 3600))" \
+    --quarantined <(printf '%s\n' "$quarantined") --ledger "${CI:-/dev/null}" --moved <(declare -F ci_moved >/dev/null && ci_moved || echo '{}') --rowed <(printf '%s\n' "$rowed") --now "$t" --hold-s "$((HOLD_HOURS * 3600))" \
     --samples "$REDS_ETA_SAMPLES" <<<"$items" || return 1
   return "$partial"
 }
