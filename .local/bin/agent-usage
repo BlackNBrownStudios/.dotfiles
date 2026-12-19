@@ -710,16 +710,13 @@ cmd_spend() {
 # fleet-dispatch series within <age> reads unreadable, which the watch holds; an empty rule with
 # none that long, or a rule with other runners but no fleet-dispatch, trips.
 AU_PROC="${AGENT_USAGE_PROC:-/proc}"
-cmd_export() {
-  local verb="${1:-}" age="${2:-1h}" secs now d f files pid sid started item sids got have beat runner turn rc=0 idle=0
-  local -a live=()
-  local PROM_TIMEOUT=20 vec='.data.result | if type != "array" then error("not a vector") else . end'
-  if [ "$verb" != check ] || ! [[ "$age" =~ ^([0-9]+)([mhd])$ ]]; then
-    echo "usage: agent-usage export check [<age e.g. 1h>]" >&2; return 64
-  fi
-  case "${BASH_REMATCH[2]}" in m) secs=60 ;; h) secs=3600 ;; d) secs=86400 ;; esac
-  secs=$(( BASH_REMATCH[1] * secs )); now=$(date +%s)
-  # A failed read (agent-core missing or older than its live verbs) is unreadable, never "no queue session".
+
+# export_queue_sessions <secs> <now>: `session TAB item TAB pid TAB started TAB account dir` for each
+# running queue session started at least <secs> before <now>. Status 2 with an `unreadable: ` line when
+# agent-core cannot list the running sessions (missing, older than its live verbs, or the registry
+# unlistable): that is unknown, never "no queue session".
+export_queue_sessions() {
+  local secs="$1" now="$2" files f d pid sid started item
   files=$(LIVE_SESSIONS_PROC="$AU_PROC" "$AU_CORE" live files) ||
     { echo "unreadable: agent-core live files failed (rc $?), so the running sessions are unknown" >&2; return 2; }
   while IFS= read -r f; do   # agent-core live files: a running pid, not a zombie, its procStart matching
@@ -730,8 +727,21 @@ cmd_export() {
     [[ "$pid" =~ ^[0-9]+$ && "$sid" =~ ^[0-9a-f-]+$ ]] && (( started > 0 && now - started >= secs )) || continue
     d="${f%/*}"
     item=$(tr '\0' '\n' 2>/dev/null < "$AU_PROC/$pid/environ" | sed -n 's/^AGENT_QUEUE_ITEM=//p' | awk 'NR==1')
-    [ -n "$item" ] && live+=("$sid$TAB$item$TAB$pid$TAB$started$TAB${d%/sessions}")
+    [ -z "$item" ] || printf '%s\n' "$sid$TAB$item$TAB$pid$TAB$started$TAB${d%/sessions}"
   done <<<"$files"
+}
+
+cmd_export() {
+  local verb="${1:-}" age="${2:-1h}" secs now d f rows pid sid started item sids got have beat runner turn rc=0 idle=0
+  local -a live=()
+  local PROM_TIMEOUT=20 vec='.data.result | if type != "array" then error("not a vector") else . end'
+  if [ "$verb" != check ] || ! [[ "$age" =~ ^([0-9]+)([mhd])$ ]]; then
+    echo "usage: agent-usage export check [<age e.g. 1h>]" >&2; return 64
+  fi
+  case "${BASH_REMATCH[2]}" in m) secs=60 ;; h) secs=3600 ;; d) secs=86400 ;; esac
+  secs=$(( BASH_REMATCH[1] * secs )); now=$(date +%s)
+  rows=$(export_queue_sessions "$secs" "$now") || return 2
+  [ -z "$rows" ] || mapfile -t live <<<"$rows"
   [ "${#live[@]}" -gt 0 ] || { echo "no queue session has run $age"; return 0; }
   [ -n "${CC_PROM_URL:-}" ] || { echo "unreadable: no CC_PROM_URL (set it in ~/.config/command-center/env)" >&2; return 2; }
   sids=$(printf '%s\n' "${live[@]}" | cut -f1 | paste -sd'|' -)
