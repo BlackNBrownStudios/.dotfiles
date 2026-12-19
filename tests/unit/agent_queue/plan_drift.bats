@@ -115,10 +115,14 @@ done_item() {
   run agent-queue add --plan "$PLAN" --project game --dry-run
   assert_output --partial "phase 4 of mp.md already landed on item ar-6"
   assert_output --partial "would queue mp-p2"
-  # A key that finds no line is no drift, and an item with no phase_keys: keeps its number.
+  # A key that finds no line (docs reworded) is no drift, but keeps the number it was filed with, so
+  # add --plan does not queue that landed phase again; an item with no phase_keys: keeps its number.
   printf '%s\n' '# mp' '' '## Phases' '' '- [x] the reader' '- [ ] a new step' '- [x] the writer' '- [ ] docs, renamed' > "$PLAN"
+  done_item ar-6 ok "plan: $PLAN"$'\n'"phases: 4"$'\n''phase_keys: ["docs"]'$'\n'"pr: BNB/x#3" 'Phase 4 of the plan: docs'
   run agent-queue plan-drift
   assert_success
+  run agent-queue add --plan "$PLAN" --project game --dry-run
+  assert_output --partial "phase 4 of mp.md already landed on item ar-6"
   done_item ar-9 ok "plan: $PLAN"$'\n'"phases: 2"$'\n'"pr: BNB/x#9" 'by hand'
   run agent-queue plan-drift
   assert_failure 1

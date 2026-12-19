@@ -61,6 +61,9 @@ pub(super) struct Landed {
     pub plan: String,
     pub n: u64,
     pub slug: String,
+    /// Its key found no line in the plan now, so this is the number it was filed with: add --plan
+    /// still counts it landed, plan-drift does not read that line's box (keyed_phases).
+    pub kept: bool,
     /// The item's `pr:`, `-` with none.
     pub pr: String,
 }
@@ -126,24 +129,32 @@ fn record(text: &str) -> Option<Rec> {
 /// Each plan's checklist by its realpath, read once; none for a plan that is gone or unreadable.
 type Lists = HashMap<String, Option<Vec<plan::Phase>>>;
 
-/// The numbers an item's `phase_keys:` find in its plan now, each key by the match phases-resolve
+/// The phases an item's `phase_keys:` place in its plan now, each key by the match phases-resolve
 /// uses (plan::resolve: its words, else its P<N> label when one line carries it), so a phase inserted
 /// mid-list after the item closed does not shift it onto another line's box (ar-10542). A key that
-/// finds no line, or two, lands nothing. None when the item has no keys, they are not a list of
-/// strings, or the plan cannot be read: its `phases:` numbers stand.
-fn keyed_phases(keys: &str, list: Option<&[plan::Phase]>) -> Option<String> {
+/// finds no line, or two, keeps the number it was filed with, as phases-resolve keeps `phases:`, marked
+/// kept (true). None when the item has no keys, they are not a list of strings, or the plan cannot be
+/// read: its `phases:` numbers stand.
+fn keyed_phases(
+    keys: &str,
+    list: Option<&[plan::Phase]>,
+    filed: &str,
+) -> Option<Vec<(String, bool)>> {
     let Some(Value::Arr(ks)) = json::parse(keys) else {
         return None;
     };
     let list = list.filter(|_| !ks.is_empty())?;
-    let mut ns = Vec::new();
+    let mut was = filed.split([',', ' ']).filter(|p| !p.is_empty());
+    let mut out = Vec::new();
     for k in ks {
         let now = plan::resolve(list, &Value::Arr(vec![k]))?;
-        if let Some((n, _)) = now.split_once('\t') {
-            ns.push(n.to_string());
+        let was = was.next();
+        match now.split_once('\t') {
+            Some((n, _)) => out.push((n.to_string(), false)),
+            None => out.extend(was.map(|w| (w.to_string(), true))),
         }
     }
-    Some(ns.join(" "))
+    Some(out)
 }
 
 /// The phases each ok close landed, by the plan's realpath.
@@ -165,10 +176,16 @@ fn rows_of(rec: &Rec, lists: &mut Lists) -> Vec<Landed> {
                     .then(|| plan::phases(&Value::Arr(plans::phase_list(&canon)).to_json()).ok())
                     .flatten()
             });
-            keyed_phases(&rec.keys, list.as_deref())
+            keyed_phases(&rec.keys, list.as_deref(), &phases)
         };
-        let phases = keyed.unwrap_or(phases);
-        for p in phases.split([',', ' ']).filter(|p| !p.is_empty()) {
+        let phases = keyed.unwrap_or_else(|| {
+            phases
+                .split([',', ' '])
+                .filter(|p| !p.is_empty())
+                .map(|p| (p.to_string(), false))
+                .collect()
+        });
+        for (p, kept) in phases {
             if !p.bytes().all(|c| c.is_ascii_digit()) {
                 continue;
             }
@@ -177,6 +194,7 @@ fn rows_of(rec: &Rec, lists: &mut Lists) -> Vec<Landed> {
                 plan: canon.clone(),
                 n,
                 slug: rec.slug.clone(),
+                kept,
                 pr: if rec.pr.is_empty() {
                     "-".into()
                 } else {
@@ -252,6 +270,7 @@ pub(super) fn drift(dir: &Path) -> Result<Vec<String>, String> {
     }
     let mut rows: Vec<(String, u64, String, String)> = landed_where(dir, mentions_phase)
         .into_iter()
+        .filter(|l| !l.kept)
         .map(|l| (l.plan, l.n, l.slug, l.pr))
         .collect();
     rows.sort_by(|a, b| {
@@ -489,18 +508,25 @@ mod tests {
             n: Value::Num((i + 1) as f64),
         })
         .collect();
-        let at = |keys: &str| keyed_phases(keys, Some(&list));
-        assert_eq!(at(r#"["the reader"]"#).as_deref(), Some("1"));
-        // "the writer" is on two lines now and "gone" on none: neither lands a phase.
+        let at = |keys: &str, filed: &str| keyed_phases(keys, Some(&list), filed);
         assert_eq!(
-            at(r#"["the reader","the writer","gone"]"#).as_deref(),
-            Some("1")
+            at(r#"["the reader"]"#, "1"),
+            Some(vec![("1".into(), false)])
+        );
+        // "the writer" is on two lines now and "gone" on none: each keeps the number it was filed with.
+        assert_eq!(
+            at(r#"["gone","the reader","the writer"]"#, "2 3 4"),
+            Some(vec![
+                ("2".into(), true),
+                ("1".into(), false),
+                ("4".into(), true)
+            ])
         );
         // No keys, keys that are not strings, or no plan: phases: stands.
-        assert_eq!(at("[]"), None);
-        assert_eq!(at("[1]"), None);
-        assert_eq!(at(""), None);
-        assert_eq!(keyed_phases(r#"["the reader"]"#, None), None);
+        assert_eq!(at("[]", "1"), None);
+        assert_eq!(at("[1]", "1"), None);
+        assert_eq!(at("", "1"), None);
+        assert_eq!(keyed_phases(r#"["the reader"]"#, None, "1"), None);
     }
 
     #[test]
