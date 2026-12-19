@@ -539,8 +539,6 @@
 .local/src/hub-core/src/money.rs TRADER_STALE_SECS
 .local/src/hub-core/src/outbound.rs SENT_DAYS
 .local/src/hub-core/src/outbound.rs STALE_DAYS
-.local/src/hub-core/src/outcomes.rs DAYS
-.local/src/hub-core/src/outcomes.rs TOP
 .local/src/hub-core/src/pager.rs FIRST_MAX
 .local/src/hub-core/src/pager.rs PAGE_MAX
 .local/src/hub-core/src/pager.rs THEN_MAX
@@ -631,8 +629,6 @@
 .local/src/hub-tui/src/fleettab/tests.rs NOW
 .local/src/hub-tui/src/flowline.rs LABEL_COLS
 .local/src/hub-tui/src/flowline.rs SHOWN_PROBLEMS
-.local/src/hub-tui/src/forecast.rs CHART_H
-.local/src/hub-tui/src/forecast.rs USAGE_EXIT
 .local/src/hub-tui/src/hometab.rs CARD_GAP
 .local/src/hub-tui/src/infratables.rs WIDTH
 .local/src/hub-tui/src/laddertab.rs ROWS

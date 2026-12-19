@@ -85,10 +85,10 @@ test("a tab with inner tabs lists them by title in strip order, the open one mar
   assert.doesNotMatch(outline.innerHTML, /Job kinds|data-sec="machines"/);
 });
 
-test("Reports on Archive lists Today and Archive, never Today's sections", () => {
+test("Reports on Archive lists its inner tabs, never Today's sections", () => {
   const today = (id, title) => hiddenIn(anchor(id, title), "data-in");
   show("reports", [today("sec-needs", "Needs you"), today("sec-stream", "Unread"), anchor("sec-archive", "Archive")], "archive");
-  assert.deepEqual(entries(), [["inner", "today", "Today", false], ["inner", "archive", "Archive", true]]);
+  assert.deepEqual(entries(), [["inner", "today", "Today", false], ["inner", "archive", "Archive", true], ["inner", "rundowns", "Rundowns", false]]);
 });
 
 test("an inner tab with no anchor of its own is still listed (Releases' Flow)", () => {

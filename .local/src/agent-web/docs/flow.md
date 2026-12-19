@@ -85,7 +85,8 @@ A panel opens under the rail when a node or link is picked, `agent-web/static/fl
 | Problems fold | What went wrong in 24h? | `hub-core/src/flow.rs:861 problems`, 5 shown (`agent-web/static/flow.js:135 railProblems`) | 10 min | Failures by item |
 | Stopped line | Is this runner stopped? | `hub-core/src/flow.rs:105 stop_text`, from `fleet-dispatch stopped --json` in the snapshot | 10 min | A runner stopped by hand |
 | Dispatch now (`#flow/controls`) | What did the last pass do, under which limits? | `hub-core/src/pass_health.rs:152 last` over the synced `pass-steps.jsonl` (host, run time, outcome and gate, starts, slowest step, stops in a row); limits from `headroom.json`; drawn by `agent-web/static/flow-dispatch.js:99 dispatchNow` | read while the panel is open; capacity cached 60 s | A pass the unit stopped before it ended, and on which host, on every machine |
-| Intake panel | What came in and what intake did with it, per hour? | `hub-core/src/intake_trace.rs:696 hours` via `agent-web/src/intake.rs:84 hours`; drawn by `agent-web/static/flow-intake.js:19 intakeHours` | 60 s cache | Intake refusing or not starting work |
+| Intake panel | What came in and what intake did with it, per hour? | `hub-core/src/intake_trace.rs:696 hours` via `agent-web/src/intake.rs:86 hours`; drawn by `agent-web/static/flow-intake.js:20 intakeHours` | 60 s cache | Intake refusing or not starting work |
+| Intake trace (`#flow/intake`, was Log's Intake) | Which steps did each line that came in take? | `hub-core/src/intake_trace.rs:659 read` via `agent-web/src/intake.rs:80 get`; drawn by `agent-web/static/intake.js:28 intakeTrace` under the intake panel | kept per window until an `outbox` event or 60 s | A line the gate refused or left for you, and where a line stopped |
 
 ### Below the rail
 
