@@ -906,7 +906,7 @@ pub fn hint(on: &str, tabs: &str) -> String {
     }
 }
 
-/// Releases > Flow as text (`hub_core::lanes`): the project, window and key, then the CI lanes
+/// Releases > Timeline as text (`hub_core::lanes`): the project, window and key, then the CI lanes
 /// and the Release lanes, each a label and a bar of `lanes::cells` (one character a cell, the
 /// worst key in it), or the line saying why a part is empty, over a time axis.
 pub fn flow_lines(f: &Flow, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {

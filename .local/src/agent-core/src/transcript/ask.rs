@@ -92,10 +92,6 @@ fn open_question(text: &str) -> Option<Question> {
 
 /// The dialog the session's turn ended on and still waits in: the open AskUserQuestion or
 /// ExitPlanMode call's name and input (the questions with their options, or the plan text).
-pub fn open_dialog_at(path: &Path) -> Option<(String, Value)> {
-    open_dialog(&read_turn_end(path))
-}
-
 fn open_dialog(text: &str) -> Option<(String, Value)> {
     let block = last_turn_block(text)?;
     let name = block
@@ -427,10 +423,6 @@ mod tests {
         lines.extend(std::iter::repeat_n(side.as_str(), 1200));
         let p = tmpfile("turn-tail", &lines);
         assert_eq!(open_question_at(&p).map(|q| q.kind), Some("choice"));
-        assert_eq!(
-            open_dialog_at(&p).map(|(n, _)| n),
-            Some("AskUserQuestion".into())
-        );
         fs::remove_file(&p).ok();
         lines.push(r#"{"type":"user","message":{"content":"go"}}"#);
         let p = tmpfile("turn-tail", &lines);

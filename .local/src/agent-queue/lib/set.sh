@@ -203,7 +203,7 @@ set_owners() {
 # link <slug> <board>:<id> [profile=<p>] [owner=<o>] [--free] -- give an item with no board row the row filed for
 # it or named for it (inbox-triage, when a line from the outbox lands, ar-7103; agent-land, the row its PR body's
 # Task: line names), and mark that row by the item's state as a move to it would: started for a queued item,
-# running for an active one (mark_row), closed for one done ok (close_row_on_item, a PR's item too: done ok with
+# running for an active one (mark_row), closed for one done ok (the close-row store op with --linked, a PR's item too: done ok with
 # a PR means merged, cmd_move, and its landing found no row to close). Marked, the row reads taken: one an item
 # works but left open read free, and a promote queued a second item on it (ucp-3386 beside #3553, ar-6521). A
 # failed or dropped item's row stands. An item that already has a row is refused: that row is the item's, and
@@ -230,7 +230,7 @@ cmd_link() {
   command -v notes >/dev/null || return 0
   case "$(state_of "$f")" in
     queued) mark_row "$f" start ;;
-    done) [ "$(fm_get "$f" status)" != ok ] || close_row_on_item "$slug" "$f" linked ;;
+    done) [ "$(fm_get "$f" status)" != ok ] || aq_story close-row --slug "$slug" --file "$f" --linked ${AQ_HELD:+--held} || store_rc $? ;;
     *) mark_row "$f" run ;;
   esac
 }

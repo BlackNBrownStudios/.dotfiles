@@ -11,6 +11,7 @@
 // Sentinel's and the pager's controls are rows of hub_core::action_table, posted to /api/action:
 // Recheck and Resolve on each watch and each firing watch, Recheck tripped and Run a pass on
 // Watches, and on History the pages ntfy has not taken (`agent-notify pending`) with Resend now.
+// A watch's Pause and Quarantine post their own routes (/api/alerts/{watch,quarantine,unquarantine}).
 
 // A watch's state change and a queue change push (main.rs classify); Prometheus does not, so the
 // open tab also re-reads on its rules' cadence, as Infra does.
@@ -46,8 +47,9 @@ const pendT = alertsTable("al-p", PEND_PRE, "search, or priority:high", "pending
 // and the others redraw, so a search in one never leaves the others stale (Home's renderHome).
 const alertsPaint = alst.render;
 alst.render = () => {
-  // A PR being typed into Resolve keeps its box: the next read after it loses focus draws.
-  if (document.activeElement?.hasAttribute?.("data-al-pr")) return;
+  // A PR being typed into Resolve, or a quarantine's reason, keeps its box: the next read after it loses focus draws.
+  const typing = document.activeElement;
+  if (typing?.hasAttribute?.("data-al-pr") || typing?.dataset?.wf === "qWhy") return;
   const all = [alst, fixT, watT, hisT, ...(alst.data?.pending_table?.total ? [pendT] : [])], busy = all.find((t) => t.repaint());
   if (!busy) { alertsPaint(); return; }
   for (const t of all) if (t !== busy) t.redraw();
@@ -240,20 +242,25 @@ function pendingBody(d) {
     : `<div class="panel muted">No page matches.</div>`;
 }
 
-// Watches: every one, tripped and failing first (the reader's order). The state tiles say how many
-// tripped or failed and filter to them, so the head is its title and count alone.
-const WATCH_COLS = { name: ["watch"], state: ["state"], severity: ["severity"], project: ["project"], system: ["system"], since: ["since", "n"], lastrun: ["last run", "n"], place: ["where"] };
+// Watches: every one, tripped and failing first, the paused ones last (the reader's order). The
+// state tiles say how many tripped or failed and filter to them, so the head is its title and count
+// alone. A paused watch's state is the one it froze at; a quarantined one's carries "/Q".
+const WATCH_COLS = { name: ["watch"], state: ["state"], severity: ["severity"], project: ["project"], system: ["system"], since: ["since", "n"], lastrun: ["last run", "n"], place: ["where"], quarantine: ["quarantine"] };
 function watchesBody(d) {
   const t = d.watches_table, rows = d.watches || [];
   return rows.length ? tblPanel(tblHead(t, WATCH_COLS),
-    rows.map((w) => `<tr><td>${esc(w.name)}${alWatchActs(w.name, "", true)}</td><td>${statePill(w.state, w.level)}</td><td class="muted">${esc(w.severity || "-")}</td><td class="muted">${esc(w.project || "-")}</td><td class="muted">${esc(w.system || "-")}</td>` +
-      `<td class="n">${when(w.since)}</td><td class="n">${when(w.lastrun)}</td><td class="wrap muted">${esc(w.place || "-")}</td></tr>` + alWatchForm(w.name)))
+    rows.map((w) => {
+      const state = w.paused ? statePill(`paused (was ${w.state})`, "") : statePill(`${w.state}${w.quarantine ? "/Q" : ""}`, w.level);
+      return `<tr><td>${esc(w.name)}${alWatchActs(w.name, "", true)}</td><td>${state}</td><td class="muted">${esc(w.severity || "-")}</td><td class="muted">${esc(w.project || "-")}</td><td class="muted">${esc(w.system || "-")}</td>` +
+        `<td class="n">${when(w.since)}</td><td class="n">${when(w.lastrun)}</td><td class="wrap muted">${esc(w.place || "-")}</td><td class="wrap">${alWatchHold(w, d.quarantine_hours || [])}</td></tr>` + alWatchForm(w.name);
+    }))
     : `<div class="panel muted">${t.total ? "No watch matches." : "No watch defined."}</div>`;
 }
 function alertsWatches(d, html) {
   const c = d.counts, look = d.strip?.watches || 0;
   // The head counts every watch; the tab's badge counts the ones that need a look (the strip's count).
-  const said = look ? `<div class="muted">${look} of ${c.watches} need a look: tripped, failing or new (the tab's badge)</div>` : "";
+  const held = [c.watches_paused ? `${c.watches_paused} paused` : "", c.watches_quarantined ? `${c.watches_quarantined} quarantined` : ""].filter(Boolean).join(", ");
+  const said = (look ? `<div class="muted">${look} of ${c.watches} need a look: tripped, failing or new (the tab's badge)</div>` : "") + (held ? `<div class="muted">${held}</div>` : "");
   return innerWrap("alerts", "watches", alertsFold("watches", "Watches", c.watches, c.watches_tripped || c.watches_error ? "warn" : "", said + alertsSentinel() + `<div data-tbl="${WATCH_PRE}">${html}</div>`));
 }
 
@@ -301,7 +308,7 @@ function alResolveForm(name) {
 // A watch's row in Watches: the open Resolve form and the last answers, under it.
 function alWatchForm(name) {
   const body = (alAct.open === `w:${name}` ? alResolveForm(name) : "") + alActMsg("recheck", name) + alActMsg("resolve", name);
-  return body ? `<tr class="wdet"><td colspan="8">${body}</td></tr>` : "";
+  return body ? `<tr class="wdet"><td colspan="${Object.keys(WATCH_COLS).length}">${body}</td></tr>` : "";
 }
 
 // Sentinel as a whole, over the Watches table.
@@ -309,7 +316,71 @@ function alertsSentinel() {
   if (!abRow("sentinel-run")) return "";
   return `<div class="panel"><div class="set-row"><b>Sentinel</b> ${alActButton("recheck", "", "Recheck tripped")} ${alActButton("sentinel-run", "")}</div>` +
     alActMsg("recheck", "") + alActMsg("sentinel-run", "") +
-    `<div class="muted fold">The same verbs as <code>watch-companion-loop recheck</code>, <code>resolve NAME --pr OWNER/REPO#N</code> and <code>run</code>. Only the machine holding the fleet lease runs Sentinel. Quarantine is on Settings, beside each watch's pause.</div></div>`;
+    `<div class="muted fold">The same verbs as <code>watch-companion-loop recheck</code>, <code>resolve NAME --pr OWNER/REPO#N</code> and <code>run</code>. Only the machine holding the fleet lease runs Sentinel.</div>` +
+    `<div class="muted fold">A paused watch stays in its file and is skipped until it is resumed; it keeps the state it stopped at, so a tripped watch shows red again on resume if it still trips (<code>watch-companion-loop pause NAME</code>). A quarantine parks a red its owner has taken on: it counts as a warning, not red, until it ends or the watch reads OK, and covers only the reds it was taken on (<code>watch-companion-loop quarantine</code>, <code>unquarantine</code>).</div></div>`;
+}
+
+// ---- A watch's pause and quarantine: POST /api/alerts/{watch,quarantine,unquarantine} (hub_core::settings_live's checks) ----
+
+// The watch whose quarantine form is open with its drafts, the pause waiting on its "Sure?", and each watch's last refusal.
+const alHold = { qopen: "", qHours: "24", qWhy: "", ask: "", msg: {} };
+// Each control's route under /api/alerts and its body.
+const alHoldReq = (kind, name) => ({
+  pause: () => ["watch", { name, paused: true }],
+  resume: () => ["watch", { name, paused: false }],
+  quarantine: () => ["quarantine", { name, hours: Number(alHold.qHours), why: alHold.qWhy.trim() }],
+  unquarantine: () => ["unquarantine", { name }],
+})[kind]();
+const alHoldPend = (kind, name) => `alw:${kind}:${name}`;
+
+// One of a watch's buttons; Pause, which silences a check, asks a second click first.
+function alHoldButton(kind, name, label) {
+  const a = ` data-wk="${kind}" data-wn="${esc(name)}"`;
+  if (kind === "pause" && alHold.ask === name) {
+    return `<span class="capask">Sure? <button class="btn sm primary"${a} data-yes>Yes</button> <button class="btn sm" data-wkeep>Keep it</button></span>`;
+  }
+  return `<button class="btn sm"${a}${pendingAttrs(alHoldPend(kind, name))}>${label}</button>`;
+}
+
+// A watch's last cell: its quarantine (held by its owner until a time) or the form to take one
+// (how long, and what the red waits on: the CLI refuses one with no reason), then Pause or Resume.
+function alWatchHold(w, hours) {
+  const q = w.quarantine, name = w.name;
+  let held = "";
+  if (q) held = `<span class="warn">until ${esc(q.until)} by ${esc(q.owner)}</span> <span class="muted">${esc(shownFull(q.why))}</span> ${alHoldButton("unquarantine", name, "End quarantine")}`;
+  else if (w.can_quarantine && alHold.qopen !== name) held = `<button class="btn sm" data-wq="${esc(name)}">Quarantine</button>`;
+  else if (w.can_quarantine) {
+    held = `<span class="set-row"><label class="muted">for <select data-wf="qHours">${hours.map((n) => `<option value="${n}"${String(n) === alHold.qHours ? " selected" : ""}>${n < 48 ? `${n} hours` : `${n / 24} days`}</option>`).join("")}</select></label>` +
+      `<input type="text" data-wf="qWhy" value="${esc(alHold.qWhy)}" placeholder="what the red waits on" maxlength="200">${alHoldButton("quarantine", name, "Quarantine")} <button class="btn sm" data-wq="">Cancel</button></span>`;
+  }
+  const pause = w.paused ? alHoldButton("resume", name, "Resume") : alHoldButton("pause", name, "Pause");
+  const msg = alHold.msg[name] ? errPanel(alHold.msg[name]) : "";
+  return `${held} ${pause}${msg}`;
+}
+
+// A pause or quarantine write: the button spins until it answers, then Alerts reads again (the
+// server dropped its kept read: a pause renames a file and a quarantine writes the store, and
+// neither pushes an event).
+async function alHoldGo(kind, name) {
+  const pending = alHoldPend(kind, name);
+  if (mutating(pending)) return;
+  const [route, params] = alHoldReq(kind, name);
+  alHold.ask = ""; delete alHold.msg[name];
+  alst.render();
+  try {
+    await mutate({ route: `/api/alerts/${route}`, params, pending, invalidates: ["/api/alerts"], throws: true });
+    if (kind === "quarantine") { alHold.qopen = ""; alHold.qWhy = ""; }
+  } catch (e) { alHold.msg[name] = e.message; }
+  alst.render();
+}
+
+function alHoldClick(b) {
+  if (b.hasAttribute("data-wkeep")) { alHold.ask = ""; alst.render(); return; }
+  if (b.dataset.wq !== undefined) { alHold.qopen = b.dataset.wq; alHold.qWhy = ""; delete alHold.msg[b.dataset.wq]; alst.render(); return; }
+  const kind = b.dataset.wk, name = b.dataset.wn || "";
+  if (kind === "quarantine" && !alHold.qWhy.trim()) { alHold.msg[name] = "Say what the red waits on."; alst.render(); return; }
+  if (kind === "pause" && b.dataset.yes === undefined) { alHold.ask = name; alst.render(); return; }
+  alHoldGo(kind, name);
 }
 
 // A control's run: busy until it answers, then what it printed or why it refused; Alerts reads
@@ -351,11 +422,17 @@ function alActClick(b) {
   alActGo(name, target);
 }
 
-$("alerts").addEventListener("input", (e) => { if (e.target?.hasAttribute?.("data-al-pr")) alAct.pr = e.target.value; });
+$("alerts").addEventListener("input", (e) => {
+  const t = e.target;
+  if (t?.hasAttribute?.("data-al-pr")) alAct.pr = t.value;
+  else if (t?.dataset?.wf) alHold[t.dataset.wf] = t.value;
+});
 $("alerts").addEventListener("click", (e) => {
   const t = e.target;
   const act = t.closest?.("[data-act], [data-al-keep], [data-al-open]");
   if (act) { if (!act.disabled) alActClick(act); return; }
+  const hold = t.closest?.("[data-wk], [data-wkeep], [data-wq]");
+  if (hold) { if (!hold.disabled) alHoldClick(hold); return; }
   const rel = t.closest?.("[data-hrel]");
   if (rel) { holdGo(rel, alst.sel); return; }
   if (t.closest("a") || t.closest("details:not(.sec-d)") || t.closest("summary")) return;

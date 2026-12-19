@@ -27,7 +27,7 @@ outage_gate() {
   outage_inc=$(outage_incident) || fail outage "provider-status could not read GitHub's status page, so no outage is on record and the gate stands: agent-land $pr waits for the checks"
   [ -n "$outage_inc" ] || fail outage "provider-status names no open GitHub incident on Actions or Webhooks, so the gate stands: agent-land $pr waits for the checks"
   echo "outage: GitHub: $outage_inc"
-  out=$(git fetch -q "$remote" 2>&1) || fail outage "git fetch $remote: $(lastline "$out")"
+  out=$(repo_fetch . 0 "$remote") || fail outage "git fetch $remote: $(lastline "$out")"
   outage_bypass
   outage_quiet
   outage_pick
@@ -126,7 +126,7 @@ outage_run() {
   }
   outage_tests=$(sed -n 's/^outage-run: \([0-9][0-9]*\) tests$/\1/p' <<<"$out" | tail -1)
   echo "outage: green on $outage_worker: lint and ${outage_tests:-?} tests"
-  out=$(git fetch -q "$remote" 2>&1) || fail outage-run "git fetch $remote after the run: $(lastline "$out")"
+  out=$(repo_fetch . 0 "$remote") || fail outage-run "git fetch $remote after the run: $(lastline "$out")"
   [ "$(git rev-parse "$remote/$base")" = "$bsha" ] ||
     fail outage-run "$remote/$base moved past ${bsha:0:12} during the run, so the merge it tested is not the one GitHub would make: agent-land $pr --outage again"
 }

@@ -849,22 +849,22 @@ churn_fixture() {
   echo '{"idle_pool": {"pools": ["unity", "heavy"], "busy_below": 0.5}}' > "$BENCH_CLASSES"
   stub_prom 'exit 7'   # Prometheus keeps about 52 h, so neither window may come from it
   stub_vm 'case "$*" in
-  *cc%3Apool_busy*7d%3A10m*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{},\"value\":[1,\"0.21349\"]}]}}" ;;
-  *cc%3Apool_busy*28d%3A10m*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{},\"value\":[1,\"0.5\"]}]}}" ;;
+  *cc:pool_busy*7d:10m*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{},\"value\":[1,\"0.21349\"]}]}}" ;;
+  *cc:pool_busy*28d:10m*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{},\"value\":[1,\"0.5\"]}]}}" ;;
   *) exit 7 ;;
 esac'
   run "$SUBJECT" kpi --json
   assert_success
   run jq -c '.pool_busy_share | [.["7d"], .["28d"]]' <<<"$output"
   assert_output '[0.213,0.5]'
-  run grep -c 'pool%3D~%22unity%7Cheavy%22' "$SANDBOX/kubectl.log"
+  run grep -cF 'pool=~"unity|heavy"' "$SANDBOX/vm.log"
   assert_output 2
-  : > "$SANDBOX/kubectl.log"
+  : > "$SANDBOX/vm.log"
   echo '{}' > "$BENCH_CLASSES"
   run "$SUBJECT" kpi --json
   run jq -c '.pool_busy_share | [.["7d"], .["28d"]]' <<<"$output"
   assert_output '[null,null]'
-  run grep -c 'cc%3Apool_busy' "$SANDBOX/kubectl.log"
+  run grep -c 'cc:pool_busy' "$SANDBOX/vm.log"
   assert_output 0
 }
 

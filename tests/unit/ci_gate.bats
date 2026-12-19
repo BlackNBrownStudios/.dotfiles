@@ -1368,3 +1368,31 @@ print(next(s for s in job["steps"] if s.get("name") == "Fast tier shard")["env"]
   assert_success
   assert_output "\${{ github.event_name == 'merge_group' || (github.ref == 'refs/heads/main' && github.event_name != 'pull_request') }}"
 }
+
+# A step that runs repo code after a checkout, under !cancelled() or always(), runs after a red
+# checkout too, on the workspace the action emptied: tests/docker.sh was missing and the step ended
+# exit 127 under "Executing the custom container implementation failed", which hid the checkout
+# (run 50422650350, ar-10595). Each such step names a step outcome, the checkout's or one that follows it.
+after_checkout_unguarded() {
+  python3 -I -c 'import sys, yaml
+for name, job in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
+    cid = None
+    for step in job.get("steps", []):
+        if str(step.get("uses", "")).startswith("actions/checkout@"):
+            cid = step.get("id") or "<no id>"
+            continue
+        cond = str(step.get("if", ""))
+        if cid and ("run" in step or str(step.get("uses", "")).startswith("./")) and ("!cancelled()" in cond or "always()" in cond or "failure()" in cond) and ".outcome ==" not in cond:
+            print("%s: %s" % (name, step.get("name", step["run"][:40])))' "$1"
+}
+
+@test "tests.yml: no step runs repo code after a failed checkout under !cancelled() without naming its outcome" {
+  run after_checkout_unguarded "$WF"
+  assert_success
+  assert_output ''
+  # Negative control: the lint job's steps with their guard dropped are named.
+  sed "s/ \&\& steps.checkout.outcome == 'success' }}/ }}/" "$WF" >"$BATS_TEST_TMPDIR/unguarded.yml"
+  run after_checkout_unguarded "$BATS_TEST_TMPDIR/unguarded.yml"
+  assert_success
+  assert_output --partial 'secret scan (gitleaks)'
+}

@@ -6,7 +6,8 @@
 A policy-shaped default is a shell `${NAME:-<number>}` or `${NAME:=<number>}`, or a Rust
 `const NAME: <int or float type> = ...`, in a tracked file under .local/bin, .local/lib or .local/src (no
 FILE: all of them). Out of scope: .md files, a link whose target is a scanned file, a .rs file under a
-tests/ directory or past a `#[cfg(test)]` that opens a `mod` (a test sets the numbers its cases need; no
+tests/ directory, named tests.rs or *_tests.rs (a test mod in its own file), or past a `#[cfg(test)]`
+that opens a `mod` (a test sets the numbers its cases need; no
 operator tunes them), and every other shape (a Duration const, a Python or TOML default). Each one must be one of:
 
 - a settings registry row of its tool: a row whose key ends in .NAME, or whose key behind its conf's
@@ -117,7 +118,7 @@ def hits(path, text):
     shell variable the default is assigned to and marked a mechanism: comment, each only for a line that
     holds one default."""
     rust = path.endswith(".rs")
-    if rust and "/tests/" in "/" + path:
+    if rust and ("/tests/" in "/" + path or re.search(r"(^|/|_)tests\.rs$", path)):
         return
     lines = text.splitlines()
     start = on_start_path(path)

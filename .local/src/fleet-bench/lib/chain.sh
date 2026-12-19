@@ -154,7 +154,7 @@ chain_ready() {
 # reap_grace -> the seconds the reap leaves a landing's two writes alone (DISPATCH_REAP_GRACE): a row must stay orphaned
 # across counts that long before board_orphan_started counts it (chain_links), and an item must have finished that long
 # ago before merged_open_rows counts its open row, since every landing moves its item to done before it closes the row
-# (agent-land, agent-queue close_row_on_item, fleet-dispatch close_row) and a count between the two read a landing still
+# (agent-land, agent-queue close-row, fleet-dispatch close_row) and a count between the two read a landing still
 # running as a lost close (ar-6521). Unset or unreadable is 0, the strict count: an over-count, never a hidden one (ar-6517).
 reap_grace() {
   local g
