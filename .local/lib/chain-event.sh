@@ -29,7 +29,8 @@ chain_row_key() {
 }
 
 # chain_event_row <stage> <action> <from> <text> [flags...] -> chain_event, plus --id <row key> when the flags name a
-# queue item (--item <slug>) and no --id: fleet-dispatch's dispatch events and agent-land's land-failed (ar-10586).
+# queue item (--item <slug>) and no --id: fleet-dispatch's dispatch events (ar-10586). agent-land holds the item, so it
+# calls chain_row_key itself.
 chain_event_row() {
   local a prev='' slug='' key=''
   for a in "${@:5}"; do

@@ -65,10 +65,10 @@ emit() {
   assert_output 'ingest record --stage dispatch --action reaped --from game --item fix-x --id ar-9 --why item was running --by fleet-dispatch -- session gone'
 }
 
-@test "negative control: an item with no row writes no --id, and the ledger naming ar-77 matches neither event" {
+@test "negative control: an item with no row names no row id, and the ledger naming ar-77 matches neither event" {
   emit loose
-  run jq -r 'has("id")' "$LOG"
-  assert_output $'false\nfalse'
+  run jq -r '"\(.action) \(.id // "")."' "$LOG"
+  assert_output $'started .\nland-failed .'
   run bash -c 'PATH="$3:$PATH" "$1" filter "$2" <"$4"' _ "$REPO_ROOT/.local/bin/coord-watch" "$PLAN" "$STUBS" "$LOG"
   assert_success
   assert_output ''
