@@ -191,7 +191,7 @@ load 'run'
   [ -n "$(qitem queued low-one)" ] || fail "only one start a pass"
 }
 
-@test "the model-lane pick reads the item's headline and #size tag, never its body or weight" {
+@test "the model-lane pick reads the item's headline and #size tag, never its body or weight; the run logs the headline's area as its role (ar-10710)" {
   game_ready
   agent-queue add --project game --slug fix-menu --priority high --weight heavy --title "fix(menu): sides overlap" \
     "Fix the menu sides #size/s. Repo note: dotfiles-land says which repo; merge and deploy when done." >/dev/null
@@ -204,4 +204,7 @@ load 'run'
   assert_not_called 'model-lane classify Fix the menu sides'
   assert_not_called 'weight'
   assert_called 'model-lane log --item fix-menu --task fix(menu): sides overlap --lane sonnet'
+  # fleet-bench models --by role reads the run's role for an item no outcome row names a system for
+  run grep -E '^model-lane log .* --role menu$' "$NOTES_FIXTURE/calls.log"
+  assert_success
 }
