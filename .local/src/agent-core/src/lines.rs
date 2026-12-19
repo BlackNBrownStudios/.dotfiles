@@ -48,7 +48,7 @@ pub fn one_line(text: &str) -> String {
 /// words left each such outbox line open for good and churn counted it filed twice (ar-10349).
 pub fn fold_line(text: &str) -> String {
     let mut words = String::new();
-    let bare = without_markers(text);
+    let bare = without_comments(text);
     let mut chars = bare.chars().peekable();
     while let Some(c) = chars.next() {
         if c == '#' {
@@ -70,12 +70,11 @@ pub fn fold_line(text: &str) -> String {
     words
 }
 
-/// `text` with each closed `<!-- ... -->` comment cut; an unclosed `<!--` is words and stays.
-fn without_markers(text: &str) -> std::borrow::Cow<'_, str> {
-    if !text.contains("<!--") {
-        return text.into();
-    }
-    let (mut out, mut rest) = (String::new(), text);
+/// `text` with every closed `<!-- ... -->` comment taken out and the gap it leaves one space: a
+/// row title as a writer gives it, whose marker only the filing writes. An unclosed `<!--` stays,
+/// and a text with no comment comes back as it is.
+pub fn without_comments(text: &str) -> String {
+    let (mut out, mut rest, mut cut) = (String::new(), text, false);
     while let Some(i) = rest.find("<!--") {
         let Some(j) = rest[i..].find("-->") else {
             break;
@@ -83,9 +82,13 @@ fn without_markers(text: &str) -> std::borrow::Cow<'_, str> {
         out.push_str(&rest[..i]);
         out.push(' ');
         rest = &rest[i + j + 3..];
+        cut = true;
+    }
+    if !cut {
+        return text.to_string();
     }
     out.push_str(rest);
-    out.into()
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]
