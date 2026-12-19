@@ -115,6 +115,29 @@ fn drop_newest_run(s: &str) -> String {
     out
 }
 
+/// Whether `fact` is a NIGHTLY `<repo> red: ` fact whose every red workflow, by name and red sha,
+/// was in the `paged` one: once one of two paged reds clears, the other is still the paged red, not a
+/// new one to hand a pass (2026-12-19: shell tests went green, `fleet-agent image @93587bfe` read
+/// unpaged and was handed twice, ar-10615). Range words are left out, as `range not in clone` and
+/// the suspects move with the clone; a new workflow or a new red sha is still a new fact.
+fn narrowed_red(paged: &str, fact: &str) -> bool {
+    fn reds(fact: &str) -> Option<(&str, Vec<&str>)> {
+        let (repo, wfs) = fact.strip_prefix("NIGHTLY ")?.split_once(" red: ")?;
+        let wfs = wfs.trim_end_matches('\n').split(", ");
+        Some((
+            repo,
+            wfs.map(|w| w.rsplit_once(" (").map_or(w, |(h, _)| h))
+                .collect(),
+        ))
+    }
+    match (reds(paged), reds(fact)) {
+        (Some((was, paged)), Some((repo, now))) => {
+            was == repo && now.iter().all(|w| paged.contains(w))
+        }
+        _ => false,
+    }
+}
+
 impl Ledger<'_> {
     /// The values of the session's `<key>: ` lines, newline-joined; empty for no entry.
     fn entry_values(&self, sid: &str, key: &str) -> String {
@@ -135,9 +158,10 @@ impl Ledger<'_> {
         fact_key(&self.entry_values(sid, "fact")) == fact_key(fact)
     }
 
-    /// Whether this fact is already on the human's list.
+    /// Whether this fact is already on the human's list: the same fact, or a nightly red that shrank.
     pub fn escalated(&self, sid: &str, fact: &str) -> bool {
-        fact_key(&self.entry_values(sid, "escalated")) == fact_key(fact)
+        let paged = self.entry_values(sid, "escalated");
+        fact_key(&paged) == fact_key(fact) || narrowed_red(&paged, fact)
     }
 
     /// Set one key, keep the other. A new nudge clears an escalation, except a NEEDS one: the ask
@@ -715,6 +739,56 @@ mod tests {
             fact_key("STALLED PR #9 CI red @feat/x"),
             "STALLED PR #9 CI red @feat/x"
         );
+    }
+
+    /// 2026-12-19 (ar-10615): two reds paged as one fact; shell tests went green, and the fact that
+    /// was left is the paged red, not a new one to hand the 04:48 and 05:03 passes.
+    #[test]
+    fn a_paged_nightly_red_that_shrinks_stays_paged() {
+        let f = Fix::new("ledger-narrowed");
+        let sid = "main-dotfiles";
+        with(&f, |l| {
+            l.escalate(
+                sid,
+                "NIGHTLY .dotfiles red: fleet-agent image @93587bfe (7 PRs since green), shell tests @51f639bb (#6402 #6405)",
+                "true",
+                T,
+            )
+            .unwrap();
+            assert!(l.escalated(
+                sid,
+                "NIGHTLY .dotfiles red: fleet-agent image @93587bfe (7 PRs since green)"
+            ));
+            assert!(
+                l.escalated(
+                    sid,
+                    "NIGHTLY .dotfiles red: shell tests @51f639bb (range not in clone)"
+                ),
+                "range words are not the fact"
+            );
+            // NEGATIVE CONTROL: a new red sha, a new workflow, another repo, and a non-red NIGHTLY
+            // fact are new facts
+            assert!(!l.escalated(
+                sid,
+                "NIGHTLY .dotfiles red: fleet-agent image @f40aff09 (1 PRs since green)"
+            ));
+            assert!(!l.escalated(
+                sid,
+                "NIGHTLY .dotfiles red: fleet-agent image @93587bfe (7 PRs since green), Lint @93587bfe (#6402)"
+            ));
+            assert!(!l.escalated(
+                sid,
+                "NIGHTLY other red: fleet-agent image @93587bfe (7 PRs since green)"
+            ));
+            assert!(!l.escalated(
+                sid,
+                "NIGHTLY .dotfiles main CI unreadable (the run ledger has no fresh sync of it)"
+            ));
+        });
+        assert!(!narrowed_red(
+            "STALLED x red: a @1",
+            "STALLED x red: a @1 (y)"
+        ));
     }
 
     #[test]
