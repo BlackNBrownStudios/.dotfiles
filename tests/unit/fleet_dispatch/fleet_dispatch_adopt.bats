@@ -152,6 +152,30 @@ prs_stub() {
   assert_success
 }
 
+@test "adopt-prs: once it queues an owner it rechecks each adopt watch in its own unit, outside the pass, and that recheck is no new probe for adopt_due; with none queued it rechecks nothing (ar-10386)" {
+  export ADOPT_WATCH_DIR="$SANDBOX/watch"
+  mkdir -p "$ADOPT_WATCH_DIR" "$FLEET_DISPATCH_DIR"
+  echo TRIP > "$ADOPT_WATCH_DIR/pr-stranded.state"; touch "$ADOPT_WATCH_DIR/pr-stranded.lastrun"
+  # The loop's recheck writes a fresh lastrun and, with a PR still unowned elsewhere, keeps TRIP.
+  stub watch-companion-loop "echo \"\$*\" >> '$NOTES_FIXTURE/watch.calls'; touch '$ADOPT_WATCH_DIR/'\"\$2\".lastrun; echo TRIP; exit 1"
+  stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; while [ "${1#-}" != "$1" ]; do [ "$1" != -- ] || { shift; break; }; shift; done; exec "$@"'
+  project game beta "$SANDBOX/repos/game"
+  : > "$SANDBOX/prs.jsonl"; prs_stub
+  : > "$NOTES_FIXTURE/watch.calls"
+  cmd_adopt_prs >/dev/null
+  assert [ ! -s "$NOTES_FIXTURE/watch.calls" ]
+  stranded o/game#41 SUCCESS MERGEABLE
+  run cmd_adopt_prs
+  assert_success
+  assert_output 'adopted o/game#41 as pr-o-game-41 (land)'
+  assert_equal "$(cat "$NOTES_FIXTURE/watch.calls")" "$(printf '%s\n' 'recheck pr-stranded' 'recheck pr-blocked')"
+  # The stub runs the unit's command in place; the pass itself only starts the unit, by its one name.
+  run grep -c -- '--unit=fleet-dispatch-adopt-recheck' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  run adopt_due
+  assert_failure
+}
+
 @test "adopt-prs: due on a probe of the blocked-PR watch too, and it adopts a blocked PR nobody owns, never a blocked PR with an item or one only aged (ar-9893)" {
   export ADOPT_WATCH_DIR="$SANDBOX/watch"
   mkdir -p "$ADOPT_WATCH_DIR" "$FLEET_DISPATCH_DIR"

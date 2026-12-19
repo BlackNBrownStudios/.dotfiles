@@ -22,6 +22,7 @@
 #   ptask.added                 what `notes ptask <name> add` prints (the row, with its id); ptask.add.rc its exit, ptask.add.err what it says on stderr (an exit 3 names the open twin)
 #   ptask.agent.added           what `notes ptask <name> --owner agent add` prints
 #   ptask.agent.add.rc          the code `notes ptask <name> --owner agent add` exits (0 with none)
+#   ptask.reopen.rc             the code `notes ptask <name> --owner agent reopen` exits (0 with none); ptask.reopen.err what it says on stderr
 #   stats.fail                  makes `projects --stats` fail
 #   roll.window                 the `window ...` lines `projects --release` prints after the freeze
 #   backfill.out                what `projects --backfill <name> --weekly` prints; backfill.fail makes it fail
@@ -130,6 +131,10 @@ case "${1:-}" in
       # `notes ptask <name> --owner agent add`: the agent row it prints, from ptask.agent.added;
       # `--owner human add` is a plain add
       --owner)
+        if [ "${5:-}" = reopen ]; then
+          [ ! -f "$FIX/ptask.reopen.err" ] || cat "$FIX/ptask.reopen.err" >&2
+          exit "$(cat "$FIX/ptask.reopen.rc" 2>/dev/null || echo 0)"
+        fi
         [ "${5:-}" = add ] || exit 0
         if [ "${4:-}" = agent ]; then emit ptask.agent.added; exit "$(cat "$FIX/ptask.agent.add.rc" 2>/dev/null || echo 0)"; fi
         emit ptask.added; [ ! -f "$FIX/ptask.add.err" ] || cat "$FIX/ptask.add.err" >&2; exit "$(cat "$FIX/ptask.add.rc" 2>/dev/null || echo 0)" ;;

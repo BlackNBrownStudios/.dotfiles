@@ -347,7 +347,7 @@ route_board() {
   run shape_brief game gd-1 1 'judge: duplicate: twin-open does the same fix' 'fix(game): the menu crashes on resume'
   assert_output --partial 'keep its id'
   refute_output --partial 'agent-queue drop'
-  # agent-queue's clear_shaping_row (ar-8899) finds the paragraph by this lead: reword one and the other with it
+  # agent-queue's clear_shaping_row (fleet src/queue/setrows.rs SHAPE_LEAD, ar-8899) finds the paragraph by this lead: reword one and the other with it
   assert_output --regexp '^Shape agent row gd-1 of game, '
   # a split closes the shaping item with a close agent-queue takes: move to done refuses with no --status (ar-8832)
   assert_output --partial 'a split: agent-queue move gd-1 done --status ok'

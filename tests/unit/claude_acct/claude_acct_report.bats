@@ -170,36 +170,6 @@ load 'common'
   [ "$(field alt .working <<<"$output")" = 3 ]
 }
 
-@test "live_of forks no tool per process" {
-  # pick runs this loop on every agentctl-run call; a fork per /proc entry cost 2.3s of 2.5s (ar-1007).
-  local p
-  for p in 1:claude:"" 2:bash:"" 3:claude:"$ALT" 4:claude:gw; do
-    IFS=: read -r pid comm dir <<<"$p"
-    mkdir -p "$SANDBOX/proc/$pid"
-    echo "$comm" > "$SANDBOX/proc/$pid/comm"
-    case "$dir" in
-      "") printf 'HOME=/h\0' ;;
-      gw) printf 'ANTHROPIC_BASE_URL=https://llm.example\0' ;;
-      *) printf 'A=1\0CLAUDE_CONFIG_DIR=%s/\0CLAUDE_CONFIG_DIR=/not-first\0' "$dir" ;;
-    esac > "$SANDBOX/proc/$pid/environ"
-  done
-  printf 'claude\0--model\0sonnet\0-p\0x\0' > "$SANDBOX/proc/3/cmdline"
-  mkdir -p "$SANDBOX/proc/5"   # a process gone between the glob and the read: no comm, no environ
-  echo claude > "$SANDBOX/proc/5/comm"; rm "$SANDBOX/proc/5/comm"
-  mkdir -p "$SANDBOX/shim"
-  for p in cat head tr sed awk grep; do
-    printf '#!/bin/sh\necho "%s $*" >> "%s/fork.log"\nexec /usr/bin/env -i PATH=/usr/bin:/bin %s "$@"\n' "$p" "$SANDBOX" "$p" > "$SANDBOX/shim/$p"
-    chmod +x "$SANDBOX/shim/$p"
-  done
-  src
-  PATH="$SANDBOX/shim:$PATH" run --separate-stderr live_of
-  assert_success
-  [ -z "$stderr" ]
-  # each line ends in a tab and its model's weight: pid 3 runs --model sonnet, pid 1 has no cmdline (1)
-  [ "$(sort <<<"$output" | paste -sd' ')" = "@"$'\t'"1 @$ALT"$'\t'"0.6" ]
-  [ ! -e "$SANDBOX/fork.log" ] || { cat "$SANDBOX/fork.log"; false; }
-}
-
 @test "store: the core the libs call answers one process, one dir, one account's email and refuses a call it does not know" {
   mkdir -p "$SANDBOX/proc/7" "$SANDBOX/proc/8"
   printf 'A=1\0CLAUDE_CONFIG_DIR=%s/\0' "$ALT" > "$SANDBOX/proc/7/environ"
@@ -221,10 +191,10 @@ load 'common'
   run acct_store nope; assert_failure 64
 }
 
-@test "store: a core that cannot run gives no live rows, never an idle fleet" {
+@test "store: a core that cannot run gives no usage rows, never an idle fleet" {
   src
   ACCT_BIN="$SANDBOX/no-front"
-  run -127 live_of  # the missing front: sh's own 127, kept by `|| return`
+  run -127 acct_usage usage --nospend  # the missing front: sh's own 127
 }
 
 @test "textfile: publishes each account, marks a failed read, and leaves no temp file" {
@@ -383,23 +353,23 @@ case "$*" in *working_cost*) echo '{"status":"success","data":{"result":[{"metri
 STUB
   export CC_PROM_URL=http://prom.test
   # a pick (nospend) never asks Prometheus, so `cl` off the LAN does not wait
-  run bash -c "source '$ACCT_SRC'; session_rate nospend"
+  run bash -c "source '$ACCT_SRC'; acct_usage session-rate --nospend"
   assert_output "$(sed -n "s/^CLAUDE_SESSION_RATE=//p" "$REPO_ROOT/.config/claude-acct/pace.conf")"
   [ ! -e "$XDG_CACHE_HOME/claude-acct/session_rate" ]
-  run bash -c "source '$ACCT_SRC'; session_rate"
+  run bash -c "source '$ACCT_SRC'; acct_usage session-rate"
   assert_output 0.31
   touch -d '-1 day' "$XDG_CACHE_HOME/claude-acct/session_rate"
-  run bash -c "source '$ACCT_SRC'; session_rate nospend"
+  run bash -c "source '$ACCT_SRC'; acct_usage session-rate --nospend"
   assert_output 0.31
   touch "$XDG_CACHE_HOME/claude-acct/session_rate"
   printf '#!/usr/bin/env bash\nexit 22\n' > "$SANDBOX/bin/curl"
-  run bash -c "source '$ACCT_SRC'; session_rate"
+  run bash -c "source '$ACCT_SRC'; acct_usage session-rate"
   assert_output 0.31
   rm "$XDG_CACHE_HOME/claude-acct/session_rate"
-  run bash -c "source '$ACCT_SRC'; session_rate"
+  run bash -c "source '$ACCT_SRC'; acct_usage session-rate"
   assert_output "$(sed -n "s/^CLAUDE_SESSION_RATE=//p" "$REPO_ROOT/.config/claude-acct/pace.conf")"
   # a source keeps the queue-item rate: the Claude one is a different unit (ar-1018)
-  run bash -c "source '$ACCT_SRC'; session_rate '' codex"
+  run bash -c "source '$ACCT_SRC'; acct_usage session-rate --source codex"
   assert_output "$(sed -n "s/^SESSION_RATE=//p" "$REPO_ROOT/.config/claude-acct/pace.conf")"
 }
 
@@ -410,7 +380,7 @@ printf '%s\n' "$@" >> "$SANDBOX/prom.args"
 echo '{"status":"success","data":{"result":[{"metric":{},"value":[0,"0.06"]}]}}'
 STUB
   export CC_PROM_URL=http://prom.test SANDBOX
-  run bash -c "source '$ACCT_SRC'; session_rate; session_rate '' codex"
+  run bash -c "source '$ACCT_SRC'; acct_usage session-rate; acct_usage session-rate --source codex"
   assert_success
   run grep -cF 'max by (account) (claude_account_week_used_percent{kind=~"claude|"} offset 6h)' "$SANDBOX/prom.args"
   assert_output 1
@@ -718,7 +688,7 @@ STUB
 }
 
 # --- the room verdict is one field of each usage row -------------------------------------------
-# Every surface reads usage_json's `room` object; none re-derives "over pace". Each case below
+# Every surface reads the `room` object of `store usage`; none re-derives "over pace". Each case below
 # failed against the old script, where room.reason did not exist and the pick hint, the PACE column
 # and the select in cmd_room each held their own rule.
 @test "room object: inside the slack is ok, one point past it is no room by one point" {
@@ -966,7 +936,7 @@ STUB
   assert_failure 3
 }
 
-@test "no second copy: the pace numbers and the room rule are written once, in pace.conf and usage_json" {
+@test "no second copy: the pace numbers and the room rule are written once, in pace.conf and store usage" {
   # a literal default beside the conf, or a second pace comparison in the verbs, is a second source
   run grep -nE 'SLACK_PCT:-[0-9]|RESERVE_PCT:-[0-9]|SESSION_RATE:-[0-9]' "$(tool_file claude-acct)"
   assert_failure
