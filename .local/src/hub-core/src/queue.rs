@@ -171,7 +171,7 @@ pub struct Item {
     #[serde(rename = "outcome", default, skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
     /// Who cancelled it: a session id, or the slug of the item the caller works; agent-queue's
-    /// `cancel_stamp` writes it. None for a cancel from before it did, or one a human made at
+    /// `close-stamp` store op writes it. None for a cancel from before it did, or one a human made at
     /// a terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancelled_by: Option<String>,

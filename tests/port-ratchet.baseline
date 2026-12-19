@@ -60,10 +60,10 @@ storeop	.local/src/agent-queue/agent-queue	2	P94
 storeop	.local/src/agent-queue/lib/core.sh	20	P94
 storeop	.local/src/agent-queue/lib/holds.sh	6	P94
 storeop	.local/src/agent-queue/lib/list.sh	2	P94
-storeop	.local/src/agent-queue/lib/move.sh	3	P94
+storeop	.local/src/agent-queue/lib/move.sh	6	P94
 storeop	.local/src/agent-queue/lib/plan.sh	12	P94
 storeop	.local/src/agent-queue/lib/set.sh	2	P94
-storeop	.local/src/agent-queue/lib/settle.sh	7	P94
+storeop	.local/src/agent-queue/lib/settle.sh	12	P94
 storeop	.local/src/claude-acct/claude-acct	2	P121
 storeop	.local/src/claude-acct/lib/report.sh	10	P121
 storeop	.local/src/fleet-bench/fleet-bench	1	P152

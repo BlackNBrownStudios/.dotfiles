@@ -274,7 +274,7 @@ cmd_run_log() {
 }
 
 # cmd_backfill_end [days] -- the items that closed failed in the last <days> (30) with no end_reason, or the `stopped`
-# agent-queue records for a failed close that named none (close_default, ar-9764), each given the
+# agent-queue records for a failed close that named none (close-stamp, ar-9764), each given the
 # one item_end reads from its harness's record, where a record is still there: the same classifier reap runs, so
 # an item closed before a harness had one (Claude's before ar-5427) holds the cause its run left. A record that
 # is gone (a Claude transcript on another machine, for an item that recorded no host:), or that says nothing,
