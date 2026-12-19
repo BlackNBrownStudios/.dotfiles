@@ -787,7 +787,10 @@ fn the_link_checks_name_each_gap_from_the_day_they_are_held() {
                     ".github/workflows/deploy.yml": ["app-prod"],
                     ".github/workflows/gone.yml": "retired",
                     ".github/workflows/bad.yml": ["nope"],
-                    ".github/workflows/odd.yml": 3}},
+                    ".github/workflows/odd.yml": 3},
+                  "deployJobs": {
+                    ".github/workflows/deploy.yml": [],
+                    ".github/workflows/gone.yml": ["upload"]}},
                 "early": {"repo": "app", "type": "app"},
                 "lib": {"github": "Acme/lib", "type": "app"}}}"#,
     )
@@ -942,6 +945,7 @@ fn the_link_checks_name_each_gap_from_the_day_they_are_held() {
     });
     let facts = Facts {
         runs: Some(&runs),
+        jobs: None,
         links: Some(&links),
         synced: Some(&synced),
     };
@@ -960,6 +964,8 @@ fn the_link_checks_name_each_gap_from_the_day_they_are_held() {
                 "app app-steam: deployed: manual with no reason",
                 "app app-v1.3.0: acme/app#14 has no board row",
                 "app app-v1.3.0: no lab version v1.3.0",
+                "app deployJobs .github/workflows/deploy.yml: give the names of the jobs that deploy, as the job archive records them",
+                "app deployJobs .github/workflows/gone.yml: not a workflow deployWorkflows maps to targets",
                 "app deployWorkflows .github/workflows/bad.yml: \"nope\" is no registry target",
                 "app deployWorkflows .github/workflows/gone.yml: not a workflow on origin/main",
                 "app deployWorkflows .github/workflows/odd.yml: give the targets it deploys, or a reason it deploys none",
@@ -1251,6 +1257,120 @@ fn a_deploy_run_on_the_proof_tag_that_recorded_no_deployment_is_no_red() {
         reds,
         ["Acme/app run 70 (.github/workflows/deploy.yml) deployed and resolves to no release"]
     );
+}
+
+/// A store release workflow (the platform monorepo's mobile-local-release.yml): a dispatch with submit=false builds and
+/// skips every submit job (run 50408300939, 2026-12-18), so it deployed nothing and resolves to no
+/// release by right; run 47725673565's submit-android succeeded and recorded no Deployment, a red.
+#[test]
+fn a_deploy_run_counts_only_when_one_of_its_deploy_jobs_succeeded() {
+    let since = 1_794_384_000;
+    let ts = chrono::DateTime::from_timestamp(since + 20, 0)
+        .unwrap()
+        .to_rfc3339();
+    let wf = ".github/workflows/mobile-local-release.yml";
+    let reg = Registry::parse(&format!(
+        r#"{{"trackers": {{"platform": {{"github": "Acme/platform", "type": "app",
+                "targets": [{{"id": "pmp-android-internal", "pinned": {{"deployed": true}}}}],
+                "deployWorkflows": {{"{wf}": ["pmp-android-internal"]}},
+                "deployJobs": {{"{wf}": ["submit-ios", "submit-android"]}}}}}}}}"#
+    ))
+    .unwrap();
+    let mut links = Links {
+        since,
+        ..Default::default()
+    };
+    links.workflows.insert(
+        "platform".into(),
+        Workflows {
+            branch: "main".into(),
+            files: vec![Workflow {
+                path: wf.into(),
+                deploy: true,
+            }],
+            error: None,
+        },
+    );
+    let repo = "Acme/platform";
+    let deploy_run = |id| Run {
+        forge: "github".into(),
+        attempt: 1,
+        path: wf.into(),
+        result: Some("success".into()),
+        ..run(repo, id, "main", "s", &ts)
+    };
+    // 1 and 2: the job archive lacks one, and holds another only partly read: both still count.
+    let runs = vec![
+        deploy_run(50408300939),
+        deploy_run(47725673565),
+        deploy_run(1),
+        deploy_run(2),
+    ];
+    let record = |id: u64, complete: bool, jobs: &[(&str, &str)]| {
+        let jobs: Vec<String> = jobs
+            .iter()
+            .map(|(n, c)| format!(r#"{{"id":1,"name":"{n}","conclusion":"{c}"}}"#))
+            .collect();
+        format!(
+            r#"{{"forge":"github","repo":"{repo}","run_id":{id},"attempt":1,"complete":{complete},"jobs":[{}]}}"#,
+            jobs.join(",")
+        )
+    };
+    let skipped = [
+        ("build-android", "success"),
+        ("submit-ios", "skipped"),
+        ("submit-android", "skipped"),
+        ("summary", "success"),
+    ];
+    let shipped = [
+        ("build-android", "success"),
+        ("submit-ios", "skipped"),
+        ("submit-android", "success"),
+    ];
+    let dir = std::env::temp_dir().join(format!("hub-release-deploy-jobs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let archive = dir.join("jobs.jsonl");
+    std::fs::write(
+        &archive,
+        [
+            record(50408300939, true, &skipped),
+            record(47725673565, true, &shipped),
+            record(2, false, &skipped[..1]),
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    let (lines, live) = (HashMap::new(), HashMap::new());
+    let g = Graph::new(Inputs {
+        lines: &lines,
+        channels: &[],
+        items: &[],
+        prs: &[],
+        live: &live,
+        registry: Some(&reg),
+        since,
+        run_tags: &[],
+    });
+    let reds = |jobs| -> Vec<String> {
+        let facts = Facts {
+            runs: Some(&runs),
+            jobs,
+            links: Some(&links),
+            ..Default::default()
+        };
+        g.check(&facts, since + 5000)
+            .into_iter()
+            .filter(|l| l.contains(" run "))
+            .collect()
+    };
+    let red = |id: u64| format!("{repo} run {id} ({wf}) deployed and resolves to no release");
+    assert_eq!(reds(Some(&archive)), [red(1), red(2), red(47725673565)]);
+    // With no archive to read, nothing shows a run deployed nothing, so every one counts.
+    assert_eq!(
+        reds(None),
+        [red(1), red(2), red(47725673565), red(50408300939)]
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

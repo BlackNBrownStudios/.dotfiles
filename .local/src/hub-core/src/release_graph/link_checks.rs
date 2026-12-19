@@ -2,6 +2,7 @@
 //! or a project's line, so the check itself only joins them.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use project_map::Registry;
 use serde_json::{Map, Value};
@@ -10,8 +11,9 @@ use super::{
     legacy, plain_version, proof_tag, repo_key, shipped_by, Graph, LabVersion, Line, Links, Tag,
     Workflows, ROLL_GRACE_SECS,
 };
-use crate::builds::Run;
+use crate::builds::{Run, RunKey};
 use crate::queue::Item;
+use crate::run_detail::Record;
 
 /// Every registry tracker with its key.
 pub(super) type Trackers<'r> = Vec<(&'r str, &'r Map<String, Value>)>;
@@ -19,6 +21,9 @@ pub(super) type Trackers<'r> = Vec<(&'r str, &'r Map<String, Value>)>;
 pub(super) type Targets<'r> = HashMap<&'r str, &'r str>;
 /// (App repo's registry key, workflow path) -> the targets it deploys.
 pub(super) type DeploysTo<'r> = HashMap<(String, &'r str), Vec<&'r str>>;
+/// (App repo's registry key, workflow path) -> the jobs whose success is its deploy
+/// (`deployJobs`), for a workflow that can run and deploy nothing.
+pub(super) type DeployJobs<'r> = HashMap<(String, &'r str), Vec<&'r str>>;
 
 /// The registry targets by id, each with its project.
 pub(super) fn registry_targets<'r>(trackers: &Trackers<'r>) -> Targets<'r> {
@@ -52,21 +57,22 @@ pub(super) fn unnamed_environments(links: &Links, targets: &Targets) -> Vec<Stri
     out
 }
 
-/// What the registry's `deployWorkflows` says about each app repo's workflow files: the findings,
-/// and which targets each declared workflow deploys.
+/// What the registry's `deployWorkflows` and `deployJobs` say about each app repo's workflow
+/// files: the findings, which targets each declared workflow deploys, and which of its jobs do.
 pub(super) fn deploy_workflows<'r>(
     reg: Option<&'r Registry>,
     links: &Links,
     targets: &Targets<'r>,
-) -> (Vec<String>, DeploysTo<'r>) {
+) -> (Vec<String>, DeploysTo<'r>, DeployJobs<'r>) {
     let mut out = vec![];
     let mut deploys_to: DeploysTo = HashMap::new();
+    let mut deploy_jobs: DeployJobs = HashMap::new();
     for (key, w) in &links.workflows {
         if w.error.is_some() {
             continue;
         }
-        let declared = reg
-            .and_then(|r| r.tracker(key))
+        let tracker = reg.and_then(|r| r.tracker(key));
+        let declared = tracker
             .and_then(|t| t.get("deployWorkflows"))
             .and_then(Value::as_object);
         let files: HashSet<&str> = w.files.iter().map(|f| f.path.as_str()).collect();
@@ -80,8 +86,63 @@ pub(super) fn deploy_workflows<'r>(
             out.extend(declared_targets(key, path, v, targets, &mut deploys_to));
         }
         out.extend(unmapped_deploys(key, w, declared));
+        match tracker.and_then(|t| t.get("deployJobs")) {
+            None => {}
+            Some(Value::Object(m)) => {
+                for (path, v) in m {
+                    out.extend(declared_jobs(key, path, v, &deploys_to, &mut deploy_jobs));
+                }
+            }
+            Some(_) => out.push(format!(
+                "{key} deployJobs: map each deploy workflow path to the jobs that deploy"
+            )),
+        }
     }
-    (out, deploys_to)
+    (out, deploys_to, deploy_jobs)
+}
+
+/// One `deployJobs` entry: the job names go into `deploy_jobs` when its workflow is one
+/// `deployWorkflows` maps to targets and the names are a list; otherwise it is a finding.
+fn declared_jobs<'r>(
+    key: &str,
+    path: &'r str,
+    v: &'r Value,
+    deploys_to: &DeploysTo,
+    deploy_jobs: &mut DeployJobs<'r>,
+) -> Option<String> {
+    if !deploys_to.contains_key(&(key.to_string(), path)) {
+        return Some(format!(
+            "{key} deployJobs {path}: not a workflow deployWorkflows maps to targets"
+        ));
+    }
+    let names: Option<Vec<&str>> = v.as_array().filter(|a| !a.is_empty()).and_then(|a| {
+        a.iter()
+            .map(|n| n.as_str().filter(|n| !n.trim().is_empty()))
+            .collect()
+    });
+    match names {
+        Some(names) => {
+            deploy_jobs.insert((key.to_string(), path), names);
+            None
+        }
+        None => Some(format!(
+            "{key} deployJobs {path}: give the names of the jobs that deploy, as the job archive records them"
+        )),
+    }
+}
+
+/// Whether the job archive's record of a run shows it deployed: one of `named` (its workflow's
+/// `deployJobs`) succeeded. A record missing or only partly read that shows none proves nothing,
+/// so the run still counts as a deploy.
+fn deploy_job_succeeded(rec: Option<&Record>, named: &[&str]) -> bool {
+    let Some(rec) = rec else {
+        return true;
+    };
+    !rec.complete
+        || rec
+            .jobs
+            .iter()
+            .any(|j| named.contains(&j.job.as_str()) && j.result.as_deref() == Some("success"))
 }
 
 /// One declared workflow's `deployWorkflows` value: the targets it names go into `deploys_to`, a
@@ -185,19 +246,23 @@ fn version_findings(p: &str, line: &Line, versions: &[LabVersion], since: i64) -
 
 impl Graph<'_> {
     /// The successful runs of a recording deploy workflow that resolve to no release, from `from`.
+    /// A run of a workflow with `deployJobs` counts only when its record in the job archive
+    /// (`jobs`, read for those runs alone) shows one of them succeeded: a dispatch that only
+    /// builds (submit=false, every submit job skipped) deployed nothing to resolve.
     pub(super) fn unreleased_deploys(
         &self,
         runs: &[Run],
         from: i64,
         trackers: &Trackers,
-        deploys_to: &DeploysTo,
+        (deploys_to, deploy_jobs): (&DeploysTo, &DeployJobs),
+        jobs: Option<&Path>,
     ) -> Vec<String> {
-        let mut out = vec![];
         let recording = |id: &str| self.deployed(id) == Some(&Value::Bool(true));
         let key_of: HashMap<String, &str> = trackers
             .iter()
             .filter_map(|(k, t)| Some((repo_key(t.get("github")?.as_str()?), *k)))
             .collect();
+        let mut found: Vec<(&Run, Option<&Vec<&str>>)> = vec![];
         for r in runs.iter().filter(|r| {
             r.result.as_deref() == Some("success")
                 && crate::fleet::ts(&r.created_at).is_some_and(|c| c >= from)
@@ -205,17 +270,32 @@ impl Graph<'_> {
             let Some(key) = key_of.get(&repo_key(&r.repo)) else {
                 continue;
             };
+            let at = (key.to_string(), r.path.as_str());
             let records = deploys_to
-                .get(&(key.to_string(), r.path.as_str()))
+                .get(&at)
                 .is_some_and(|ids| ids.iter().any(|id| recording(id)));
             if records && self.release(r).is_none() && !proof_tag(&r.branch) {
-                out.push(format!(
-                    "{} run {} ({}) deployed and resolves to no release",
-                    r.repo, r.id, r.path
-                ));
+                found.push((r, deploy_jobs.get(&at)));
             }
         }
-        out
+        let keys: Vec<RunKey> = found
+            .iter()
+            .filter(|(_, named)| named.is_some())
+            .map(|(r, _)| r.key())
+            .collect();
+        let archive = jobs.map_or_else(HashMap::new, |p| crate::release_page::records(p, &keys));
+        found
+            .into_iter()
+            .filter(|(r, named)| {
+                named.is_none_or(|named| deploy_job_succeeded(archive.get(&r.key()), named))
+            })
+            .map(|(r, _)| {
+                format!(
+                    "{} run {} ({}) deployed and resolves to no release",
+                    r.repo, r.id, r.path
+                )
+            })
+            .collect()
     }
 
     /// The findings of each project's line against the lab's shipped versions, held from
