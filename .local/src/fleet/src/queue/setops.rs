@@ -1,13 +1,12 @@
 //! The pure parts of set.sh and settle.sh as store ops: what `set` accepts for a field (`set-check`),
-//! the order `place` writes (`place-step`, `place-plan`), which items an attribution credits
-//! (`credit-of`) and which queued items follow a returned one (`chain-of`). The bash verbs call them
+//! the order `place` writes (`place-step`, `place-plan`) and which queued items follow a returned one
+//! (`chain-of`). The bash verbs call them
 //! through one-line wrappers until they are ported whole (the strangler seam of P4 to P85).
 //!
 //! Exit: 0 done (the answer on stdout, none when there is none); 1 a refusal as die said it
 //! (`agent-queue: <why>` on stderr) or a map that cannot be read; 64 a bad call.
 
-use super::addops::{die, map};
-use super::cli::EX_NO;
+use super::addops::die;
 use super::{hold, store, writers};
 use crate::call::Call;
 use crate::json::{self, Value};
@@ -15,11 +14,10 @@ use std::io::Read;
 use std::path::Path;
 
 /// The ops and their own flags.
-pub const OPS: [(&str, &[&str]); 5] = [
+pub const OPS: [(&str, &[&str]); 4] = [
     ("set-check", &[]),
     ("place-step", &["--slug", "--mode"]),
     ("place-plan", &["--slug", "--after"]),
-    ("credit-of", &["--map", "--project"]),
     ("chain-of", &["--slug", "--file"]),
 ];
 
@@ -351,16 +349,6 @@ pub fn credit_of(
     Some((win.to_string(), keys.join(" ")))
 }
 
-fn op_credit_of(c: &Call) -> Result<i32, String> {
-    let Some(reg) = map(c) else {
-        return Ok(EX_NO);
-    };
-    if let Some((win, touches)) = credit_of(&reg, c.need("--project")?, &stdin()) {
-        println!("{win}\t{touches}");
-    }
-    Ok(0)
-}
-
 /// chain_of: the item and every queued item after: it, transitively, the item first, as
 /// `<slug>\t<file>` lines: what a return takes with it.
 pub fn chain_of(queued_dir: &Path, slug: &str, file: &str) -> Vec<(String, String)> {
@@ -401,7 +389,6 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
         "set-check" => op_set_check(c),
         "place-step" => op_place_step(c),
         "place-plan" => op_place_plan(c),
-        "credit-of" => op_credit_of(c),
         "chain-of" => op_chain_of(c),
         _ => unreachable!("OPS lists every op"),
     })
