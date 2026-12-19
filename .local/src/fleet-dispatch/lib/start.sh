@@ -514,7 +514,7 @@ start_fresh() {
   [ -z "$sid" ] || agent-queue claim "$item" --sid "$sid" >/dev/null || say "could not claim $sid on queue item $item"
   replay_record "$harness" "$item" "$server" "$session" "$host"
   start_log_lane "$item" "$it" "$harness" "$model" "$trn$drc" "$verdict"
-  dispatch_event started "$project" "$(item_headline "$it")" --item "$item" --to "$server:$session" --why "origin=$origin $model on $on"
+  dispatch_event started "$project" "$(item_headline "$it")" --item "$item" --id "$(chain_row_key "$it")" --to "$server:$session" --why "origin=$origin $model on $on"
   item_skip_clear "$item"
   start_mark events
   exec 7>&- 8>&-

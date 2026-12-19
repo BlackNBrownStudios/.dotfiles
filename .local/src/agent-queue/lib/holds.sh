@@ -13,7 +13,7 @@ hold_call() {
 }
 
 # hold_run <op> <arg>... -- hold_call with fd 8 closed: a probe the op runs must not keep the queue lock held.
-# hold_store and gate_store read its exit; items_call (lib/list.sh) hands fd 8 over to an op that lets it go itself.
+# hold_store and gate_store read its exit; items_call (lib/core.sh) hands fd 8 over to an op that lets it go itself.
 hold_run() { hold_call "$@" 8>&-; }
 
 # hold_store <op> <arg>... -- a hold op of the store core (src/queue/hold.rs: hold-for, pr-state,
@@ -206,10 +206,6 @@ admit_run() {
   esac
   store_rc "$rc"
 }
-
-# held_days_setting -> the days the admission log and its counts keep, as set: AGENT_QUEUE_HELD_DAYS (a test's),
-# else queue.AQ_HELD_DAYS. The op checks it is a whole number above 0 (admit.rs held_days).
-held_days_setting() { printf '%s' "${AGENT_QUEUE_HELD_DAYS:-$(settings_get queue.AQ_HELD_DAYS)}"; }
 
 # (AQ_ITEM_PLAN, set by add --plan alone: the entry point unsets it): the plan is work already given; its first
 # phase goes in as an item and each later one is a row gated #after/ the one before (ar-10518). The kind is what
