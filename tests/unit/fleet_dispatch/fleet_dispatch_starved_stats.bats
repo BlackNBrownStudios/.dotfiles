@@ -177,47 +177,6 @@ bats_require_minimum_version 1.5.0
   assert_output --partial 'mine (urgent from the human'
 }
 
-# ar-7870: an urgent row the project share cap holds, while passes start others, reads as a deliberate
-# hold, like agent-hold, so queue-starved stays quiet on it instead of paging the human's own cap.
-@test "starved: an urgent row the project share cap holds is a deliberate hold, not starved" {
-  local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
-  project game beta "$SANDBOX/repos/game"
-  project app beta "$SANDBOX/repos/app"
-  # one started item on each side in the window: game 1 of 2 = 50% against its 30% cap, full
-  agent-queue add --project game --slug h-game-1 "done game" >/dev/null
-  agent-queue move h-game-1 running >/dev/null
-  agent-queue move h-game-1 done --status ok >/dev/null
-  agent-queue add --project app --slug h-app-1 "done app" >/dev/null
-  agent-queue move h-app-1 running >/dev/null
-  agent-queue move h-app-1 done --status ok >/dev/null
-  export DISPATCH_PROJECT_SHARE=game:30
-  # an urgent board row of the capped project, queued past the starved limit
-  queued_item stuck-urgent urgent "$old"
-  sed -i 's/^from: human/from: board:game:stuck-urgent/' "$AGENT_QUEUE_DIR/queued/20261103-100000-stuck-urgent.md"
-  # No run start in the window: the cap's let-go should have started it, so it starves.
-  run cmd_starved
-  assert_failure
-  assert_output --partial 'stuck-urgent (urgent'
-  # A pass started another item in the window: the cap holds it on purpose.
-  dispatch_started '-10 minutes' other run
-  run cmd_starved
-  assert_success
-  assert_output --partial 'held by the project share cap, a deliberate hold, not starved: stuck-urgent (game)'
-  refute_output --partial 'runnable over'
-  # Beside an uncapped project's urgent row, that one still starves and the held one is not listed with it.
-  queued_item app-urgent urgent "$old"
-  sed -i 's/^from: human/from: board:app:app-urgent/; s/^project: game/project: app/' "$AGENT_QUEUE_DIR/queued/20261103-100000-app-urgent.md"
-  run cmd_starved
-  assert_failure
-  assert_output --partial 'app-urgent (urgent'
-  refute_output --partial 'stuck-urgent (urgent'
-  rm "$AGENT_QUEUE_DIR/queued/20261103-100000-app-urgent.md"
-  # Negative control: the cap off, the same urgent row starves.
-  DISPATCH_PROJECT_SHARE='' run cmd_starved
-  assert_failure
-  assert_output --partial 'stuck-urgent (urgent'
-}
-
 @test "starved: a high item behind a fleet at its pace target is held, not starved, whatever gate is closed; one under it, a stale count, an urgent item or a standing hold starves" {
   local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
   queued_item stuck high "$old"
@@ -307,7 +266,7 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(pass_gate "$why")" 'cluster'
   # More than three projects are cut to three and a count.
   local c; c=$(printf 'cluster\tinfra red\ta\ncluster\tinfra red\tb\ncluster\tinfra red\tc\ncluster\tinfra red\td\ncluster\tinfra red\te\n')
-  [[ "$(held_pass_why 0 5 0 0 0 "$c" 'x')" == "cluster for a, b, c, 2 more: x" ]] || fail "the lead read: $(held_pass_why 0 5 0 0 0 "$c" x)"
+  [[ "$(held_pass_why 0 5 0 "$c" 'x')" == "cluster for a, b, c, 2 more: x" ]] || fail "the lead read: $(held_pass_why 0 5 0 "$c" x)"
   assert_equal "$(held_waits 'every queue item waits' "$c")" 'no item waits on run units or machine pace'
   assert_equal "$(held_waits 'every queue item waits' "$(printf 'units\trun units\tx\n')")" 'every queue item waits'
   assert_equal "$(pass_gate 'cluster for game, app: fix-game (x), every queue item waits')" 'cluster'
@@ -740,18 +699,18 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(jq -c '[has("board_agent"), has("board_projects")]' <<<"$output")" '[true,false]'
 }
 
-@test "stats: sprints is one object per open sprint, with size, rows in and out and days left; a queued one is not listed, no due day or slots is null, an unreadable board leaves it out, never []" {
+@test "stats: sprints is one object per open sprint, with size, rows in and out and days left; a queued one is not listed, no due day is null, an unreadable board leaves it out, never []" {
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$FLEET_DISPATCH_DIR"
   notes() {
     echo '{"today":"2026-11-27","totals":{"open":4,"agent":2},"sprints":[
-      {"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30","opened":"2026-11-25","queued":false,"slots":3,"uncommitted":["gm-9"],"tasks":[]},
+      {"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30","opened":"2026-11-25","queued":false,"uncommitted":["gm-9"],"tasks":[]},
       {"project":"web","version":"v2","committed":3,"done":0,"due":"2026-12-10","opened":"2026-12-01","queued":true,"uncommitted":[],"tasks":[]},
       {"project":"ops","version":"v3","committed":1,"done":1,"due":null,"opened":"2026-11-20","queued":false,"uncommitted":[],"tasks":[]}]}'
   }
   run dispatch_stats
   assert_success
-  assert_equal "$(jq -c '.sprints' <<<"$output")" '[{"project":"game","version":"v1","size":5,"rows_in":1,"rows_out":2,"opened":"2026-11-25","due":"2026-11-30","slots":3,"days_left":3},{"project":"ops","version":"v3","size":1,"rows_in":0,"rows_out":1,"opened":"2026-11-20","due":null,"slots":null,"days_left":null}]'
+  assert_equal "$(jq -c '.sprints' <<<"$output")" '[{"project":"game","version":"v1","size":5,"rows_in":1,"rows_out":2,"opened":"2026-11-25","due":"2026-11-30","days_left":3},{"project":"ops","version":"v3","size":1,"rows_in":0,"rows_out":1,"opened":"2026-11-20","due":null,"days_left":null}]'
   # No `today`, or a due day that is not a plain date, costs only that sprint's days_left: the totals stay.
   notes() { echo '{"totals":{"open":4,"agent":2},"sprints":[{"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30T10:00","opened":"2026-11-25","queued":false,"uncommitted":[],"tasks":[]}]}'; }
   run dispatch_stats
@@ -772,7 +731,8 @@ bats_require_minimum_version 1.5.0
   stub agent-queue 'exit 1'
   run dispatch_stats
   assert_failure
-  assert_output '{"error":"agent-queue unreadable"}'
+  assert_line 'runnable: agent-queue list failed'
+  assert_line '{"error":"agent-queue unreadable"}'
 }
 
 @test "stats, starved, headroom, hosts and row-state off the fleet lease holder answer from the holder in one hop; a holder named for this machine says no holder is known; the hop, the holder and no holder known answer here" {

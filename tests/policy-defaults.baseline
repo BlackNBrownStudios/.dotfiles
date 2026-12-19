@@ -309,12 +309,10 @@
 .local/src/fleet-dispatch/lib/pace.sh DRY
 .local/src/fleet-dispatch/lib/pace.sh GATEWAY_READ
 .local/src/fleet-dispatch/lib/pace.sh HUMAN_PASS
-.local/src/fleet-dispatch/lib/pace.sh HUMAN_PASS
 .local/src/fleet-dispatch/lib/pace.sh NEEDS_LIVE
 .local/src/fleet-dispatch/lib/pace.sh SHORT_PASS
 .local/src/fleet-dispatch/lib/pace.sh STARTED
 .local/src/fleet-dispatch/lib/pace.sh TRAINEE_GATE
-.local/src/fleet-dispatch/lib/pace.sh TRAINEE_PASS
 .local/src/fleet-dispatch/lib/pass.sh JUDGE_RC
 .local/src/fleet-dispatch/lib/pass.sh KICK
 .local/src/fleet-dispatch/lib/pass.sh KICK
@@ -348,8 +346,6 @@
 .local/src/fleet-dispatch/lib/queue.sh OTHER_PASS
 .local/src/fleet-dispatch/lib/queue.sh OTHER_PASS
 .local/src/fleet-dispatch/lib/queue.sh PREEMPTED
-.local/src/fleet-dispatch/lib/queue.sh SHARE_LET_GO
-.local/src/fleet-dispatch/lib/queue.sh SHARE_LET_GO
 .local/src/fleet-dispatch/lib/queue.sh SHORT_PASS
 .local/src/fleet-dispatch/lib/queue.sh STARTED
 .local/src/fleet-dispatch/lib/queue.sh STARTED

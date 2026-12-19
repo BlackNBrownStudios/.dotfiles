@@ -83,11 +83,16 @@ fill_now() { fill_day "$1"; }
 # judge_once -- judge the open rows no verdict covers, once a pass, however many fills ask. A dry
 # run never judges: it names what the cache says, and verdicts.jsonl stays as it was. A budget stop
 # is not a failed fill: the cached verdicts still pick, and settle names the stop.
+# One judge at a time across the pass and a promote on a board save (fill_wake), under $DIR/.judge: the rows are read
+# after the wait, so a row the other just judged is not asked about twice.
 judge_once() {
+  local fd
   if [ -z "${JUDGE_RC:-}" ]; then
     JUDGE_RC=0
     if [ "$DRY" != 1 ]; then
+      mkdir -p "$DIR"; exec {fd}>"$DIR/.judge"; flock "$fd"
       judge "$(OFF_SAY=1 unjudged_rows)"; JUDGE_RC=$?
+      exec {fd}>&-
     fi
   fi
   [ "$JUDGE_RC" = "$EX_BUDGET" ] || return "$JUDGE_RC"
@@ -168,7 +173,7 @@ fill_promote_held() {
 # row's item is tagged `cleanup` (the floor counts them), and every item `tier<N>` (item_tier). With
 # `cleanup`, `requested`, `gated`, `sprint`, `ask` or `project:<name>` (the floors: over the low water, and sprint_top_up's and ask_top_up's on every
 # pass) every scan under it, the judge's included when this pass has not judged yet, reads only those rows
-# (floor_row). A full project share leaves no row out: it holds starts, never the queue. FILL_DRAINED is
+# (floor_row). FILL_DRAINED is
 # set when a real fill with no floor took every pick day_picks offered, which top_up_fill reads.
 fill_day() {
   local picked c tags pl CLEANUP_ONLY=${CLEANUP_ONLY:-} REQUESTED_ONLY=${REQUESTED_ONLY:-}
@@ -465,7 +470,7 @@ promote_refused() {
 # with the cluster login and rbw; #needs/workflow-scope and #needs/lease give their needs: tags the same way.
 # An add writes each needs: tag on the row it files (agent-queue file_story), so a row inboxed through the
 # outbox keeps it (ar-9651). A `check(alert): ` row is a `red alert` item whichever path promotes it, as
-# triage_promote tags it: every red rule (pass_order, share_exempt, is_red, the red brief) reads the tag, and
+# triage_promote tags it: every red rule (pass_order, is_red, the red brief) reads the tag, and
 # alert rows promoted by a fill or by hand sat behind later plain items for hours untagged (ar-8873). A task (the row's
 # words and brief) that names .github/workflows may push a workflow change, which GitHub refuses from a gh token with no
 # workflow scope, so its item is needs:workflow-scope from its first start (workflow_scope_why): ar-9120 started on
@@ -879,17 +884,57 @@ take_approved_rows() {
   done 3<<<"$rows"
 }
 
-# cmd_fill [--dry-run] [--json] -- by hand: promote up to DISPATCH_LOW_WATER picks into the queue, no
+# fill_wake_mtime -> the mtime of DISPATCH_PROMOTE_WAKE, the board-save flag agentctl-inbox-triage --watch writes.
+fill_wake_mtime() { stat -c %y "$DISPATCH_PROMOTE_WAKE" 2>/dev/null; }
+
+# fill_wake -- `fill --wake`, run by agentctl@fleet-promote (fleet-promote.path) on each board save: the pass's
+# top-up (top_up_fill) on the event, so a row that turns ready is queued in about a minute, not at the next
+# timed pass; that pass stays as the resync. Never under the pass's .lock: a kick that finds it held stands
+# down (cmd_kick). Its own .promote keeps one at a time, judge_once's .judge keeps it off the pass's judge,
+# and agent-queue add refuses a second live item for a row. PathChanged= drops a save that lands while the
+# unit runs, so a save during a round gets one more, DISPATCH_PROMOTE_ROUNDS at most; the pass reads one later.
+fill_wake() {
+  local fd seen round=0 promoted=0
+  mkdir -p "$DIR"; exec {fd}>"$DIR/.promote"
+  if ! flock -n "$fd"; then
+    fill_wake_outcome NOOP "promote: another promote is running"; return 0
+  fi
+  while [ "$round" -lt "$DISPATCH_PROMOTE_ROUNDS" ]; do
+    round=$((round + 1)) seen=$(fill_wake_mtime)
+    local JUDGE_RC='' FILLED=0 FILL_DRAINED='' FILL_HELD=''   # this round's, read by the fill it calls
+    if ! top_up_fill; then fill_wake_outcome FAILED "promote: the judge failed (${JUDGE_WHY:-no reason given}), so no row was promoted"; return 1; fi
+    promoted=$((promoted + FILLED))
+    [ -z "$FILL_HELD" ] || { fill_wake_outcome NOOP "promote: $FILL_HELD"; return 0; }
+    [ "$(fill_wake_mtime)" != "$seen" ] || break
+  done
+  if [ "$promoted" -gt 0 ]; then fill_wake_outcome WORKED "promote: $promoted row(s) queued on a board save"
+  else fill_wake_outcome NOOP "promote: a board save queued no row"; fi
+}
+
+# fill_wake_outcome <verdict> <words> -- the fleet-promote unit's own outcome, never the pass's (settle, KICK); by hand
+# it publishes nothing (proof_runner_outcome).
+fill_wake_outcome() {
+  say "fill --wake: $2"
+  # shellcheck source=/dev/null
+  . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || return 0
+  proof_runner_outcome "$1" "$2" 2>/dev/null || true
+}
+
+# cmd_fill [--dry-run] [--json] [--wake] -- by hand: promote up to DISPATCH_LOW_WATER picks into the queue, no
 # gate. --dry-run is the order a pass would promote rows in, with no judge call and no write:
 # `ready` rows are day_picks (cached verdicts only, a live area skipped, tier-3 rows included), then
-# `unjudged` rows, which no current verdict covers and the next pass judges first.
+# `unjudged` rows, which no current verdict covers and the next pass judges first. --wake: fill_wake.
 cmd_fill() {
-  local ready unj dry=0 json=''
+  local ready unj dry=0 json='' wake=''
   while [ $# -gt 0 ]; do
-    case "$1" in --dry-run) dry=1 ;; --json) json=1 ;; *) say "fill: unknown argument: $1"; return 2 ;; esac
+    case "$1" in --dry-run) dry=1 ;; --json) json=1 ;; --wake) wake=1 ;; *) say "fill: unknown argument: $1"; return 2 ;; esac
     shift
   done
   load_gates; load_pool_idle   # once, so each subshell of the fill reads the same gates and pools
+  if [ -n "$wake" ]; then
+    [ "$dry" = 0 ] || { say "fill: --wake takes no --dry-run"; return 2; }
+    local DRY=0; fill_wake; return
+  fi
   if [ "$dry" = 0 ]; then
     DRY=0; mkdir -p "$DIR"; exec 9>"$DIR/.lock"
     flock -n 9 || { say "fill: another pass is running"; return 0; }
