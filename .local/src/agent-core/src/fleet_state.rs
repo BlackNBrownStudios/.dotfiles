@@ -75,11 +75,17 @@ pub fn stale_secs(conf: &Path) -> Result<i64, String> {
 }
 
 /// The document at `file` when it was written no more than `max` seconds before `now`; `Err` with
-/// the complaint otherwise, naming `unit` as the thing to check.
+/// the complaint otherwise, naming `unit` as the thing to check. A missing file, a corrupt one and
+/// one without `generated_epoch` each say which they are, so the reader fixes the right thing.
 pub fn fresh(file: &Path, now: i64, max: i64, unit: &str) -> Result<FleetState, String> {
-    let missing = || format!("no state document at {}: check {unit}", file.display());
-    let doc = FleetState::read(file).ok_or_else(missing)?;
-    let epoch = doc.generated_epoch().ok_or_else(missing)?;
+    let f = file.display();
+    let text = std::fs::read_to_string(file)
+        .map_err(|_| format!("no state document at {f}: check {unit}"))?;
+    let doc = FleetState::parse(&text)
+        .ok_or_else(|| format!("the state document at {f} is not JSON: check {unit}"))?;
+    let epoch = doc
+        .generated_epoch()
+        .ok_or_else(|| format!("the state document at {f} has no generated_epoch: check {unit}"))?;
     let age = now - epoch;
     if age > max {
         return Err(format!(
@@ -204,6 +210,22 @@ mod tests {
         assert_eq!(
             e,
             format!("no state document at {}: check {unit}", f.display())
+        );
+        std::fs::write(&f, "{half").unwrap();
+        assert_eq!(
+            fresh(&f, 1000, 60, unit).unwrap_err(),
+            format!(
+                "the state document at {} is not JSON: check {unit}",
+                f.display()
+            )
+        );
+        std::fs::write(&f, r#"{"sessions": []}"#).unwrap();
+        assert_eq!(
+            fresh(&f, 1000, 60, unit).unwrap_err(),
+            format!(
+                "the state document at {} has no generated_epoch: check {unit}",
+                f.display()
+            )
         );
         std::fs::write(&f, r#"{"generated_epoch": 1000, "sessions": [{"a": 1}]}"#).unwrap();
         assert_eq!(

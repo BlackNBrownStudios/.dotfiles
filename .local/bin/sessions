@@ -92,7 +92,12 @@ live_lines() {
   # "interactive" for both, so a wave scoping in the background used to render as the
   # same dim idle row an abandoned session gets - which is how a running wave looked
   # like nothing happening.
-  "$SESSIONS_CORE" live files | tr '\n' '\0' \
+  # A failed read (agent-core missing or older than its live verbs) is said on stderr, so an empty
+  # list never passes for "nothing running".
+  local files
+  files=$("$SESSIONS_CORE" live files) ||
+    { echo "sessions: agent-core live files failed (rc $?), so running sessions are not shown" >&2; return 0; }
+  printf '%s' "$files" | tr '\n' '\0' \
     | xargs -0 -r jq -rc '
         select(.sessionId != null)
         | [ .sessionId,
@@ -103,7 +108,7 @@ live_lines() {
             ((.pid // (input_filename | split("/") | last | rtrimstr(".json"))) | tostring),   # the file name is the pid, as agent-core reads it
             (.entrypoint // "-") ]
         | map(if . == "" then "-" else . end) | @tsv' 2>/dev/null || true
-  # Never fail. These files are created and removed as sessions start and stop,
+  # Never fail (the failed read above included). These files are created and removed as sessions start and stop,
   # so one can vanish between the find and the jq. Under `set -o pipefail` that
   # surfaces as a spurious non-zero exit in whatever called us - including the
   # fzf reload, which re-runs on every keystroke.

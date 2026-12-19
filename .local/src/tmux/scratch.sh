@@ -29,14 +29,17 @@ _tmux() { tmux -L "$SCRATCH_SERVER" "$@"; }
 # _session_file <pane id> -- the session file of the live Claude in that scratch pane. Claude
 # writes one per process in each account's sessions/ dir (`agent-core live files` lists the running ones), with
 # `tmux` set to "<session>:<window id>.<pane id>"; the accounts share files, so the first match is the one.
+# Exit 1 when none matches, 2 when the read failed: a failed read is its own error, never "no Claude is running".
 _session_file() {
-  local f
+  local f files
+  files="$("${SELF%/*}/../../bin/agent-core" live files)" || return 2
   while IFS= read -r f; do
+    [ -n "$f" ] || continue
     jq -e --arg s "$SCRATCH_SESSION:" --arg p ".$1" \
       '(.tmux // "") | startswith($s) and endswith($p)' "$f" >/dev/null 2>&1 || continue
     printf '%s\n' "$f"
     return 0
-  done < <("${SELF%/*}/../../bin/agent-core" live files)
+  done <<<"$files"
   return 1
 }
 
@@ -72,7 +75,10 @@ cmd_send() {
   local pane f pid id cwd name status
   pane="$(_tmux display-message -p -t "=$SCRATCH_SESSION:" '#{pane_id}' 2>/dev/null)"
   [ -n "$pane" ] || panel_die "no $SCRATCH_SESSION session on $SCRATCH_SERVER"
-  f="$(_session_file "$pane")" || panel_die "no Claude is running in the scratch"
+  f="$(_session_file "$pane")" || case $? in
+    2) panel_die "agent-core live files failed, so the scratch's Claude cannot be found" ;;
+    *) panel_die "no Claude is running in the scratch" ;;
+  esac
   IFS=$'\t' read -r id cwd name status < <(jq -r '[.sessionId, .cwd, (.name // ""), (.status // "")] | @tsv' "$f")
   [ -n "$id" ] && [ -d "$cwd" ] || panel_die "the scratch's session file has no id or cwd: $f"
   [ "$status" != busy ] || panel_die "the scratch is mid-turn; send it once it is idle"

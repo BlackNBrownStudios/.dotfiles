@@ -833,11 +833,10 @@ pub fn expire(env: &Env, dry: bool) -> Out {
     (out, 0)
 }
 
+/// Whether any session the ask names runs, read in process (agent_core::live), so no bridge can
+/// fail and pass for "none alive"; an unreadable registry file is skipped, as every reader skips it.
 fn any_session(env: &Env, a: &Ask) -> bool {
-    env.sessions(a).iter().any(|s| {
-        // A dead bridge cannot say no session is alive: read it as one that is.
-        session::alive(s)
-    })
+    env.sessions(a).iter().any(|s| session::alive(s))
 }
 
 /// What makes a pending ask moot: a board row the human answered since (`row`, ask id, said), an

@@ -711,7 +711,7 @@ cmd_spend() {
 # none that long, or a rule with other runners but no fleet-dispatch, trips.
 AU_PROC="${AGENT_USAGE_PROC:-/proc}"
 cmd_export() {
-  local verb="${1:-}" age="${2:-1h}" secs now d f pid sid started item sids got have beat runner turn rc=0 idle=0
+  local verb="${1:-}" age="${2:-1h}" secs now d f files pid sid started item sids got have beat runner turn rc=0 idle=0
   local -a live=()
   local PROM_TIMEOUT=20 vec='.data.result | if type != "array" then error("not a vector") else . end'
   if [ "$verb" != check ] || ! [[ "$age" =~ ^([0-9]+)([mhd])$ ]]; then
@@ -719,7 +719,11 @@ cmd_export() {
   fi
   case "${BASH_REMATCH[2]}" in m) secs=60 ;; h) secs=3600 ;; d) secs=86400 ;; esac
   secs=$(( BASH_REMATCH[1] * secs )); now=$(date +%s)
+  # A failed read (agent-core missing or older than its live verbs) is unreadable, never "no queue session".
+  files=$(LIVE_SESSIONS_PROC="$AU_PROC" "$AU_CORE" live files) ||
+    { echo "unreadable: agent-core live files failed (rc $?), so the running sessions are unknown" >&2; return 2; }
   while IFS= read -r f; do   # agent-core live files: a running pid, not a zombie, its procStart matching
+    [ -n "$f" ] || continue
     # Tab is IFS whitespace, so an empty field collapses into the next: the optional one goes last.
     IFS="$TAB" read -r pid sid started < <(jq -r '[.pid, (.sessionId // ""),
       ((.startedAt // 0) / 1000 | floor)] | @tsv' "$f" 2>/dev/null) || continue
@@ -727,7 +731,7 @@ cmd_export() {
     d="${f%/*}"
     item=$(tr '\0' '\n' 2>/dev/null < "$AU_PROC/$pid/environ" | sed -n 's/^AGENT_QUEUE_ITEM=//p' | awk 'NR==1')
     [ -n "$item" ] && live+=("$sid$TAB$item$TAB$pid$TAB$started$TAB${d%/sessions}")
-  done < <(LIVE_SESSIONS_PROC="$AU_PROC" "$AU_CORE" live files)
+  done <<<"$files"
   [ "${#live[@]}" -gt 0 ] || { echo "no queue session has run $age"; return 0; }
   [ -n "${CC_PROM_URL:-}" ] || { echo "unreadable: no CC_PROM_URL (set it in ~/.config/command-center/env)" >&2; return 2; }
   sids=$(printf '%s\n' "${live[@]}" | cut -f1 | paste -sd'|' -)

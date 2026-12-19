@@ -2,7 +2,7 @@
 //!
 //! - `file`: the state document's path. `stale-secs`: its stale age from state.conf, -1 with the
 //!   complaint on stderr when the conf has no number. `rows FILE NOW`: the session rows, one
-//!   compact JSON object a line, exit 1 when the document is missing or stale.
+//!   compact JSON object a line, exit 1 when the document is missing, corrupt or stale (stderr says which).
 //! - `refresh FILE [SINCE]`: start fleet-state.service (FLEET_STATE_REFRESH, one executable,
 //!   overrides it) until the document is fresh and written at or after SINCE, two starts at most.
 
