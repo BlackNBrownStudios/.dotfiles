@@ -52,6 +52,7 @@ land() {
   cd "$T/pub"
   T=$T bash -c 'set -eo pipefail
     . "$0/../../../lib/scratch.sh"
+    . "$0/../../../lib/origin-repo.sh"
     . "$0/core.sh"
     . "$0/gates.sh"
     . "$0/overlay.sh"

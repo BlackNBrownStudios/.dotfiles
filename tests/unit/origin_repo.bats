@@ -379,8 +379,6 @@ STUB
   chmod +x "$bin/git" "$bin/flock"
   REAL_GIT=$(command -v git) REAL_FLOCK=$(command -v flock)
   export EV=$ev REAL_GIT REAL_FLOCK PATH="$bin:$PATH" WT_LOCK_DIR="$t/locks"
-  gh_has_token() { false; }
-  so_forgejo_git_env() { :; }
   (cd "$t/repo-a" && repo_fetch . 0 origin) >"$ev.a" 2>&1 &
   a=$!
   read -r -t 30 -u 7 line || true
@@ -421,7 +419,7 @@ STUB
   read -r -t 30 -u 7 line || true
   assert_equal "$line" held
   # a child bash under timeout, so a wait with no bound fails here rather than hanging the suite
-  REPO_FETCH_LOCK_WAIT=1 run timeout 30 bash -c '. "$1"; gh_has_token() { false; }; so_forgejo_git_env() { :; }; repo_fetch "$2" 0 origin' \
+  REPO_FETCH_LOCK_WAIT=1 run timeout 30 bash -c '. "$1"; repo_fetch "$2" 0 origin' \
     _ "$REPO_ROOT/.local/lib/origin-repo.sh" "$t/repo"
   timeout 30 sh -c 'echo go >"$1"' _ "$t/go"
   wait "$holder"
@@ -433,11 +431,11 @@ STUB
 # The fix holds only while no fetch in agent-land or a lib goes around repo_fetch: a raw `git fetch` in code
 # (not in a comment or a message) fails here.
 @test "every git fetch of agent-land and the libs is repo_fetch (ar-9875)" {
-  local raw='(^|[;&|({]|\$\()[[:space:]]*([A-Z_]+=[^[:space:]]+[[:space:]]+)*(host_creds[[:space:]]+)?(timeout[[:space:]]+[^[:space:]]+[[:space:]]+)?git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+)*[[:space:]]+fetch([[:space:]]|$)'
+  local raw='(^|[;&|({]|\$\()[[:space:]]*([A-Z_]+=[^[:space:]]+[[:space:]]+)*(host_creds[[:space:]]+)?(timeout[[:space:]]+[^[:space:]]+[[:space:]]+|"\$\{[a-z_]+\[@\]\}"[[:space:]]+)?git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+)*[[:space:]]+fetch([[:space:]]|$)'
   # Left out: repo_fetch's own git run, and fleet_roster_fetch, a roster read whose failure keeps the last roster
   # and never fails a landing (fleet-hosts.sh, which workers source alone).
-  run grep -rnE "$raw" "$REPO_ROOT/.local/src/agent-land" "$REPO_ROOT/.local/lib" --exclude=fleet-hosts.sh
-  assert_output --regexp '^[^[:space:]]*/\.local/lib/origin-repo\.sh:[0-9]+: +err=\$\(host_creds timeout "\$secs" git -C "\$dir" fetch '
+  run grep -rnE "$raw" "$REPO_ROOT/.local/src/agent-land/" "$REPO_ROOT/.local/lib/" --exclude=fleet-hosts.sh
+  assert_output --regexp '^[^[:space:]]*/\.local/lib/origin-repo\.sh:[0-9]+: +err=\$\("\$\{bound\[@\]\}" git -C "\$dir" fetch '
   assert_equal "${#lines[@]}" 1
   # NEGATIVE CONTROL: each shape the old code had matches; a message naming the command does not
   printf '%s\n' '  out=$(git fetch -q "$remote" 2>&1) || fail fetch' '  host_creds git fetch -q origin x' \

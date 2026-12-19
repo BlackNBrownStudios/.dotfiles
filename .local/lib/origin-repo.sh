@@ -253,7 +253,8 @@ host_creds() {
 }
 
 # repo_fetch <dir> <secs> <fetch-arg>... -- the one git fetch of wt and agent-land: `git fetch <fetch-arg>...`
-# in <dir> over the host's own credentials (host_creds), killed after <secs> (0: no bound, as `timeout` reads it).
+# in <dir>, killed after <secs> (0: no bound). It runs over the caller's credentials: wt wraps it in host_creds, and
+# agent-land sets its own for the whole process (github_over_https, so_forgejo_auth).
 # Fetches of one repo take turns on fetch-<repo>.lock in wt's lock dir, <repo> named from the git dir all its
 # worktrees share, as wt names a repo, so a fetch in one worktree waits on any other. A fetch that still lost a
 # ref-lock race ("cannot lock ref ... is at X but expected Y"; with no flock, macOS, nothing takes turns) runs
@@ -267,9 +268,10 @@ host_creds() {
 # longer) is skipped with a note on stderr, and the fetch runs as with no flock: a stalled fetch elsewhere never
 # stalls a landing.
 repo_fetch() {
-  local dir="$1" secs="$2" err rc name lockdir
+  local dir="$1" secs="$2" err rc name lockdir bound=()
   local wait=${REPO_FETCH_LOCK_WAIT:-120} # mechanism: past it the fetch runs anyway, so it rejects nothing
   shift 2
+  [ "$secs" = 0 ] || bound=(timeout "$secs")
   name=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || name=$dir
   name=${name%/}
   name=${name%/.git}
@@ -283,7 +285,7 @@ repo_fetch() {
       echo "repo_fetch: no turn on fetch-$name.lock in ${wait}s, so $dir fetches without one" >&2
     for _ in 1 2; do
       rc=0
-      err=$(host_creds timeout "$secs" git -C "$dir" fetch -q "$@" 2>&1 >/dev/null 9>&-) || rc=$?
+      err=$("${bound[@]}" git -C "$dir" fetch -q "$@" 2>&1 >/dev/null 9>&-) || rc=$?
       if [ "$rc" -eq 0 ]; then
         [ -z "$err" ] || printf '%s\n' "$err" >&2
         return 0

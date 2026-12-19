@@ -54,11 +54,9 @@ notes ingest record --stage queue --action item-set --from dotfiles --item ship 
 gh api repos/o/r/rules/branches/main
 gh api repos/o/r/branches/main/protection
 git -C . rev-parse --path-format=absolute --git-common-dir
-gh auth token
 git -C . fetch -q origin
 git merge-base --is-ancestor origin/main HEAD
 git -C . rev-parse --path-format=absolute --git-common-dir
-gh auth token
 git -C . fetch -q origin
 git rev-list --count HEAD..origin/main
 gh api repos/o/r/pulls/42/files --paginate --jq .[] | .filename, (.previous_filename // empty)
@@ -73,7 +71,6 @@ gh pr checks 42 --json name,bucket,workflow
 git rev-parse HEAD
 gh run list --commit 0123456789abcdef --limit 100 --json databaseId,status,conclusion,workflowName,attempt,startedAt,createdAt
 git -C . rev-parse --path-format=absolute --git-common-dir
-gh auth token
 git -C . fetch -q origin
 git rev-list --count HEAD..origin/main
 git log -1 --format=%B HEAD
@@ -92,6 +89,7 @@ gh pr view 42 --json body -q .body
 comms-lint --channel pr-body -
 gh pr view 42 --json mergeCommit -q .mergeCommit.oid
 git -C . rev-parse --git-dir
+git -C . rev-parse --path-format=absolute --git-common-dir
 git -C . fetch -q origin +refs/heads/main:refs/remotes/origin/main
 git -C . rev-parse --verify --quiet refs/remotes/origin/main
 git -C . rev-parse --verify --quiet fedcba9876543210fedcba9876543210fedcba98^{commit}

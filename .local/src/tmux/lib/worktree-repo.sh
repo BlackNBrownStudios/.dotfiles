@@ -332,7 +332,7 @@ wt_fetch_pruned() {
   for main in "$@"; do
     grep -qxF "$main" <<<"${WT_FETCHED_REPOS-}" && continue
     WT_FETCHED_REPOS="${WT_FETCHED_REPOS:+$WT_FETCHED_REPOS$'\n'}$main"
-    if cause=$(repo_fetch "$main" "${WT_FETCH_TIMEOUT:-120}" --all --prune); then
+    if cause=$(host_creds repo_fetch "$main" "${WT_FETCH_TIMEOUT:-120}" --all --prune); then
       WT_PRUNED_REPOS="${WT_PRUNED_REPOS:+$WT_PRUNED_REPOS$'\n'}$main"
     else
       panel_warn "fetch --prune failed in $main${cause:+ ($cause)}; its pushed-branch trees stay held this run"
