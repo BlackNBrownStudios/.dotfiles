@@ -116,6 +116,16 @@ pub(super) struct Setting {
     pub(super) map: PathBuf,
 }
 
+impl Setting {
+    /// The lib an item event sources for its dispatch wake (item_event's --wake-lib).
+    pub(super) fn wake_lib(&self) -> String {
+        self.bin
+            .join("../lib/dispatch-wake.sh")
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
 fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
@@ -262,7 +272,7 @@ fn from_known(from: &str) -> bool {
 }
 
 /// The priority words as a message reads them: `urgent, high, normal or low`.
-fn prio_list() -> String {
+pub(super) fn prio_list() -> String {
     let w = agent_core::priority::words();
     match w.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
@@ -764,13 +774,7 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         ),
         ("--sid", env("CLAUDE_CODE_SESSION_ID").unwrap_or_default()),
         ("--aq-by", x.aq_by.clone()),
-        (
-            "--wake-lib",
-            s.bin
-                .join("../lib/dispatch-wake.sh")
-                .to_string_lossy()
-                .into_owned(),
-        ),
+        ("--wake-lib", s.wake_lib()),
     ];
     v.into_iter()
         .flat_map(|(k, x)| [k.to_string(), x])

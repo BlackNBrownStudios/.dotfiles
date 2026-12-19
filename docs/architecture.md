@@ -104,7 +104,7 @@ Every `.local/src/*/lib/*.sh` has one verdict here and an owner (ar-8548). The r
 | --- | --- | --- | --- | --- |
 | `agent-queue` | `holds.sh` | Rust, `src/queue/` | ar-8029 (P9) | dispatch |
 | `agent-queue` | `plan.sh` | Rust, `src/queue/` | plesa-wlak-me-through-expressive-p114 (P114) | dispatch |
-| `agent-queue` | `set.sh`, `settle.sh` | Rust, `src/queue/` | ar-8028 (P8) | dispatch |
+| `agent-queue` | `set.sh`, `settle.sh` | Rust, `src/queue/` | plesa-wlak-me-through-expressive-p165 (P165 to P167) | dispatch |
 | `agent-queue` | `move.sh` | Rust, `src/queue/` | ar-8806 (P42) | dispatch |
 | `agent-queue` | `core.sh`, `list.sh`, `flow.sh` | Rust, `src/queue/` | ar-8029 (P9) | dispatch |
 | `agent-queue` | `glue.sh` | Bash, run by the Rust hold evaluator as a program: the rbw listing. Its forge read moves onto agent-core's `forge` client | ar-8029 (P9) | dispatch |

@@ -1,29 +1,6 @@
 # shellcheck shell=bash
-# agent-queue lib/set.sh: set, bump, rehome, retask, comment, attribute, credit-of and grant-names (and the client guard on project=): editing an open item's fields, owners, priority, project and row.
+# agent-queue lib/set.sh: set, place, link, rehome and retask (and the client guard on project=): editing an open item's fields, owners, project and row. bump, comment, attribute, credit-of and grant-names are native (fleet src/queue/setverbs.rs).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
-
-cmd_bump() {
-  local slug="${1:?usage: agent-queue bump <slug> <priority>}" prio="${2:?usage: agent-queue bump <slug> <priority>}" f
-  prio_rank "$prio" >/dev/null || die "priority is $PRIO_LIST, not $prio"
-  lock
-  f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
-  fm_set "$f" priority "$prio"
-  item_event item-set "$f" --why "priority=$prio"
-  echo "$slug -> $prio"
-  # The row is where the order reads it (row_prios); notes writes it, so the lock goes first.
-  unlock
-  row_prio_write "$f" "$prio"
-  # Priority never overrides an after: (a dependency claim), so an urgent item it holds says so.
-  local after hold
-  after="$(fm_get "$f" after)"
-  [ "$prio" = urgent ] && [ -n "$after" ] && [[ "$f" == */queued/* ]] || return 0
-  hold="$(hold_reason "$f")"
-  case "$hold" in
-    "after "*" closed "*) echo "agent-queue: $slug is held $hold" >&2 ;;
-    "after "*" "*) echo "agent-queue: $slug is held $hold: it starts when those land; agent-queue set $slug after= runs it now" >&2 ;;
-    "after "*) echo "agent-queue: $slug is held $hold: it starts when that lands; agent-queue set $slug after= runs it now" >&2 ;;
-  esac
-}
 
 # place_step_target <slug> (--up | --down) -> the slug to drop it after, or @first, @stay (already at the end) or @red
 # (a red keeps its own place). The slugs a red does not head, in queue order: a step never passes a red.
@@ -467,96 +444,6 @@ cmd_retask() {
   { awk '{ print } $0 == "---" { exit }' "$f"; printf '%s\n' "$text"; [ -z "$cm" ] || printf '\n## Comments\n%s\n' "$cm"; } > "$tmp" && mv -- "$tmp" "$f"
   item_event item-set "$f" --why "task rewritten, was: $was"
   echo "$slug: task rewritten"
-}
-
-# comment <slug> [--by <author>] [text...] -- add one line, `<UTC time> <author>: <text>`, to an active item's
-# `## Comments` block (COMMENTS_AWK), from args or stdin like add, on one line. A comment is what the human (or an
-# agent) tells the item's next run: it stays on the item through a requeue, and `show --json` returns it as
-# `comments`, never in `task`, so a brief prints it once. A done item is refused: its run is over.
-# The author is the calling session's id or item (cancel_who), as cancel records cancelled_by:; a caller with
-# neither (the hub, agent-web, which drop both) names it with --by; only at a terminal (stderr a tty) is it `human`
-# by default, so a script or service that lost its session env cannot write as the human. A session's --by is refused.
-cmd_comment() {
-  local usage="usage: agent-queue comment <slug> [--by <author>] [text...]"
-  local slug="${1:?$usage}" by="" text="" who f cm line tmp
-  shift
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --by) by="${2:?--by needs an author}"; shift 2 ;;
-      --) shift; break ;;
-      -*) die "$usage" ;;
-      *) break ;;
-    esac
-  done
-  who="$(cancel_who)"
-  if [ -n "$who" ]; then
-    [ -z "$by" ] || die "comment --by is for a caller with no session or item: from a session the author is $who"
-    by="$who"
-  fi
-  if [ -z "$by" ]; then [ -t 2 ] && by=human || die "comment from a script or service needs --by <author>"; fi
-  [[ "$by" =~ ^[A-Za-z0-9][A-Za-z0-9._@/:-]*$ && "$by" != *: ]] || die "--by is one word of letters, digits and ._@/:- not ending in a colon: $by"
-  if [ $# -gt 0 ]; then text="$*"; elif [ ! -t 0 ]; then text="$(cat)"; fi
-  text="$(oneline "${text:-}" | tr -d '\001-\037\177')"
-  [ -n "$text" ] || die "no comment: pass it as arguments or on stdin"
-  line="$(now_utc) $by: $text"
-  lock
-  f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug: a done item's run is over"
-  cm="$(fm_comments "$f")"
-  item_write_ok "$f"
-  tmp="$(mktemp "$(dirname "$f")/.comment.XXXXXX")" || die "cannot write in $(dirname "$f")"
-  # The file without its trailing blank lines, then the line: under the block when there is one, else a new block.
-  { printf '%s' "$(cat -- "$f")"; [ -n "$cm" ] || printf '\n\n## Comments'; printf '\n%s\n' "$line"; } > "$tmp" && mv -- "$tmp" "$f" ||
-    { rm -f -- "$tmp"; die "$slug: the comment was not written"; }
-  unlock
-  item_event item-set "$f" --why "comment by $by"
-  echo "$slug: commented"
-}
-
-# attribute <slug> -- credit an item by the files its PR changed, repo-relative paths on stdin.
-# The candidates are the registry projects with a `path` in the item's repo (its project's `repo`,
-# else the project itself). The one owning the most changed files gets the item, and every one
-# owning any is recorded in `touches:`. No file under a path, or a tie for the most, leaves
-# `project:` as it is. agent-land runs it on a merge. Prints what it recorded, or nothing.
-cmd_attribute() {
-  [ $# -eq 1 ] || die "usage: agent-queue attribute <slug> < changed-paths"
-  local f project res win touches
-  [ -f "$AQ_MAP" ] || return 0
-  lock
-  f="$(find_item "$1" any)"; [ -n "$f" ] || die "no item: $1"
-  project="$(fm_get "$f" project)"
-  res="$(credit_of "$project")" || die "could not read $AQ_MAP"
-  [ -n "$res" ] || return 0
-  win="${res%%$'\t'*}" touches="${res#*$'\t'}"
-  fm_set "$f" touches "$touches"
-  if [ -n "$win" ] && [ "$win" != "$project" ]; then
-    fm_set "$f" project "$win"
-    echo "credited to $win (touches $touches)"
-  else
-    echo "touches $touches"
-  fi
-}
-
-# credit_of <project> < changed-paths -> "<winner>\t<touches>", or nothing when no path matches: the
-# attribution rule itself, shared by `attribute` (which records it), `credit-of` (which only prints
-# it, for credit-backfill) and session-outcomes. A path is an app's when it is under the app's tracker
-# `path`, else when one of its directories is named after the app (infra/flux/apps/prod/<app>/,
-# store/<app>/). The winner owns the most paths, and is empty on a tie.
-credit_of() { aq_store credit-of --map "$AQ_MAP" --project "$1"; }
-
-# grant-names <slug> -> the names an agent-hold grant can give that item (src/queue/hold.rs item_grant_names), space-separated: what agent-land asks
-# agent-hold covers --for, so a hold's grant reads the same names for a PR as for its item's start.
-cmd_grant_names() {
-  # gate: none
-  [ $# -eq 1 ] || die "usage: agent-queue grant-names <slug>"
-  local f; f="$(find_item "$1")"
-  [ -n "$f" ] || die "no item $1"
-  aq_store grant-names "$f" || store_rc $?
-}
-
-cmd_credit_of() {
-  [ $# -eq 1 ] || die "usage: agent-queue credit-of <project> < changed-paths"
-  [ -f "$AQ_MAP" ] || return 0
-  credit_of "$1" || die "could not read $AQ_MAP"
 }
 
 # END_REASONS and UNRATED_ENDS: lib/end-reasons.sh.
