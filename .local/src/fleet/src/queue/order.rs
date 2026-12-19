@@ -77,20 +77,7 @@ pub(super) fn apply(
     words: &str,
     items: Vec<Value>,
 ) -> Result<Vec<Value>, String> {
-    let step = match c.flag("--age-step") {
-        None => AGE_STEP,
-        Some(s) => s
-            .parse::<i64>()
-            .ok()
-            .filter(|_| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-            .ok_or_else(|| format!("item-list: --age-step must be whole minutes: {s}"))?,
-    };
-    let now = match c.flag("--age-now").filter(|s| !s.is_empty()) {
-        None => clock::now(),
-        Some(s) => s
-            .parse::<i64>()
-            .map_err(|_| format!("item-list: --age-now must be epoch seconds: {s}"))?,
-    };
+    let age = age_of(c)?;
     let tokens: Vec<&str> = words.split_whitespace().collect();
     let cfg = c
         .flag("--classes")
@@ -106,34 +93,53 @@ pub(super) fn apply(
     });
     let rows = rows.map_err(|_| "item-list: the board read failed".to_string())?;
     let base = base?;
-    let mut rowprio = None;
+    let mut items = items;
     if let Some((prios, feed)) = rows {
         if let Some(f) = c.flag("--feed").filter(|f| !f.is_empty()) {
             if let Err(e) = fs::write(f, feed) {
                 eprintln!("item-list: {f}: {e}");
             }
         }
-        rowprio = Some(json::parse(&prios).ok_or("item-list: the row priorities are no JSON")?);
-    }
-    let mut items = items;
-    if let Some(rp) = &rowprio {
+        let rp = json::parse(&prios).ok_or("item-list: the row priorities are no JSON")?;
         for it in &mut items {
-            row_prio(it, rp)?;
+            row_prio(it, &rp)?;
         }
     }
-    let age = Age { step, now };
     match base {
-        None => {
-            let keys = items
-                .iter()
-                .map(|it| Ok(Value::Arr(vec![bucket(it, &age)?, it.at("queued").clone()])))
-                .collect::<Result<Vec<Value>, String>>()?;
-            let mut keyed: Vec<(Value, Value)> = keys.into_iter().zip(items).collect();
-            keyed.sort_by(|a, b| json::cmp(&a.0, &b.0));
-            Ok(keyed.into_iter().map(|(_, it)| it).collect())
-        }
+        None => by_bucket(items, &age),
         Some(m) => mix(&m, items, &age),
     }
+}
+
+/// The aging clock: `--age-step` minutes (digits alone, AGE_STEP when not given) and `--age-now`
+/// epoch seconds (the wall clock when not given or empty).
+fn age_of(c: &Call) -> Result<Age, String> {
+    let step = match c.flag("--age-step") {
+        None => AGE_STEP,
+        Some(s) => s
+            .parse::<i64>()
+            .ok()
+            .filter(|_| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            .ok_or_else(|| format!("item-list: --age-step must be whole minutes: {s}"))?,
+    };
+    let now = match c.flag("--age-now").filter(|s| !s.is_empty()) {
+        None => clock::now(),
+        Some(s) => s
+            .parse::<i64>()
+            .map_err(|_| format!("item-list: --age-now must be epoch seconds: {s}"))?,
+    };
+    Ok(Age { step, now })
+}
+
+/// The order with no class mix: `sort_by([bucket, .queued])`, stable.
+fn by_bucket(items: Vec<Value>, age: &Age) -> Result<Vec<Value>, String> {
+    let keys = items
+        .iter()
+        .map(|it| Ok(Value::Arr(vec![bucket(it, age)?, it.at("queued").clone()])))
+        .collect::<Result<Vec<Value>, String>>()?;
+    let mut keyed: Vec<(Value, Value)> = keys.into_iter().zip(items).collect();
+    keyed.sort_by(|a, b| json::cmp(&a.0, &b.0));
+    Ok(keyed.into_iter().map(|(_, it)| it).collect())
 }
 
 /// The clock and step aging reads.
@@ -594,7 +600,29 @@ fn mtime_at(md: &fs::Metadata) -> (i64, String) {
 fn class_window(dir: &str, cfg: &Value, cfg_text: &str, cache: &str, wall: i64) -> Option<Value> {
     let since = window_day(cfg, wall)?;
     let cdir = (!cache.is_empty()).then(|| format!("{cache}/{}", dir.replace('/', "_")));
-    let mut days: Vec<(String, fs::Metadata)> = Vec::new();
+    let w = window_files(dir, &since, cdir.as_deref(), cfg_text, wall)?;
+    let heads: Vec<String> = CLASS_HEADS.iter().map(|k| k.to_string()).collect();
+    let listed = items::heads_of(dir, &w.files, &heads);
+    let (window, live) = started_counts(cfg, listed.iter()).ok()?;
+    let fresh = day_counts(cfg, &listed)?;
+    let out = base(cfg, &summed(&w.kept, &window), &live);
+    if let Some(cd) = cdir {
+        write_cache(&cd, &since, cfg_text, &w.keep, &fresh);
+    }
+    Some(out)
+}
+
+/// What the window reads: the files to count, the cached days' counts, and the days to cache
+/// (each with its key).
+struct Window {
+    files: Vec<String>,
+    kept: Vec<Value>,
+    keep: Vec<(String, String)>,
+}
+
+/// The done day dirs (no dot names), sorted, each with its metadata.
+fn day_dirs(dir: &str) -> Vec<(String, fs::Metadata)> {
+    let mut days = Vec::new();
     if let Ok(rd) = fs::read_dir(format!("{dir}/done")) {
         for e in rd.flatten() {
             let (Ok(name), Ok(md)) = (e.file_name().into_string(), e.metadata()) else {
@@ -606,46 +634,50 @@ fn class_window(dir: &str, cfg: &Value, cfg_text: &str, cache: &str, wall: i64) 
         }
     }
     days.sort_by(|a, b| a.0.cmp(&b.0));
-    let (mut files, mut kept, mut keep): (Vec<String>, Vec<Value>, Vec<(String, String)>) =
-        (Vec::new(), Vec::new(), Vec::new());
-    for (d, md) in &days {
-        if d.as_str() < since.as_str() {
-            continue;
-        }
-        let mut fs_: Vec<String> = fs::read_dir(format!("{dir}/done/{d}"))
-            .map(|rd| {
-                rd.flatten()
-                    .filter_map(|e| e.file_name().into_string().ok())
-                    .filter(|n| n.ends_with(".md") && !n.starts_with('.'))
-                    .collect()
-            })
-            .unwrap_or_default();
-        fs_.sort();
+    days
+}
+
+/// The window from `since`: each done day from its cache file when that file's key and config
+/// hold, else its files to count (and, past the last second and in the cache, its key to write),
+/// then every running and review file. None when a cache line that passed the shape check is no JSON.
+fn window_files(
+    dir: &str,
+    since: &str,
+    cdir: Option<&str>,
+    cfg_text: &str,
+    wall: i64,
+) -> Option<Window> {
+    let mut w = Window {
+        files: Vec::new(),
+        kept: Vec::new(),
+        keep: Vec::new(),
+    };
+    for (d, md) in day_dirs(dir).iter().filter(|(d, _)| d.as_str() >= since) {
+        let day = super::store::items_in(&Path::new(dir).join("done").join(d));
         let (secs, m) = mtime_at(md);
-        let key = format!("{dir}\t{d} {m} {}", fs_.len());
-        if let Some(cd) = cdir.as_deref().filter(|_| is_day_shape(d)) {
+        let key = format!("{dir}\t{d} {m} {}", day.len());
+        if let Some(cd) = cdir.filter(|_| is_day_shape(d)) {
             if let Some([k, c, v]) = three_lines(&Path::new(cd).join(d)) {
                 if k == key && c == cfg_text && count_line(&v) {
-                    kept.push(json::parse(&v)?);
+                    w.kept.push(json::parse(&v)?);
                     continue;
                 }
             }
             if secs < wall - 1 {
-                keep.push((d.clone(), key));
+                w.keep.push((d.clone(), key));
             }
         }
-        files.extend(fs_.into_iter().map(|n| format!("{dir}/done/{d}/{n}")));
+        w.files.extend(day.iter().map(|p| p.display().to_string()));
     }
     for st in ["running", "review"] {
-        files.extend(
-            super::store::items_in(&Path::new(dir).join(st))
-                .iter()
-                .map(|p| p.display().to_string()),
-        );
+        let its = super::store::items_in(&Path::new(dir).join(st));
+        w.files.extend(its.iter().map(|p| p.display().to_string()));
     }
-    let heads: Vec<String> = CLASS_HEADS.iter().map(|k| k.to_string()).collect();
-    let listed = items::heads_of(dir, &files, &heads);
-    let (window, live) = started_counts(cfg, listed.iter()).ok()?;
+    Some(w)
+}
+
+/// Each counted done day's started counts, by its day.
+fn day_counts(cfg: &Value, listed: &[Value]) -> Option<HashMap<String, Counts>> {
     let mut by_day: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
     for it in listed
         .iter()
@@ -654,26 +686,27 @@ fn class_window(dir: &str, cfg: &Value, cfg_text: &str, cache: &str, wall: i64) 
         let d = day_of(it).ok()?.unwrap_or_default();
         by_day.entry(d).or_default().push(it);
     }
-    let mut fresh: HashMap<String, Counts> = HashMap::new();
+    let mut fresh = HashMap::new();
     for (d, its) in by_day {
         fresh.insert(d, started_counts(cfg, its.into_iter()).ok()?.0);
     }
+    Some(fresh)
+}
+
+/// The cached days' counts plus the counted ones, by class.
+fn summed(kept: &[Value], window: &Counts) -> Counts {
     let mut done = Counts::new();
-    for v in &kept {
+    for v in kept {
         if let Value::Obj(kv) = v {
             for (k, n) in kv {
                 *done.entry(k.clone()).or_default() += n.f();
             }
         }
     }
-    for (k, n) in &window {
+    for (k, n) in window {
         *done.entry(k.clone()).or_default() += n;
     }
-    let out = base(cfg, &done, &live);
-    if let Some(cd) = cdir {
-        write_cache(&cd, &since, cfg_text, &keep, &fresh);
-    }
-    Some(out)
+    done
 }
 
 /// A `YYYY-MM-DD` shaped name (the shape class_window caches), whatever its numbers.
@@ -761,46 +794,7 @@ fn counts_of(v: &Value, what: &str) -> Result<Counts, String> {
 /// is passed once, not every step. `lag_places` caps a class's lead before each bucket, so a class
 /// idle for days does not take every start until it catches up.
 fn mix(m: &Value, items: Vec<Value>, age: &Age) -> Result<Vec<Value>, String> {
-    let classes = m.at("classes");
-    let ix = class_index(classes)?;
-    let (mut share, mut minlive): (HashMap<String, f64>, HashMap<String, f64>) =
-        (HashMap::new(), HashMap::new());
-    for c in each(classes) {
-        let name = match class_key(c, "name")? {
-            Value::Str(s) => s.clone(),
-            v => {
-                return Err(format!(
-                    "item-list: a class name is no string: {}",
-                    v.to_json()
-                ))
-            }
-        };
-        let sh = match class_key(c, "share")? {
-            Value::Bool(true) => 0.0,
-            v => num_or_zero(v, "share")?,
-        };
-        share.insert(name.clone(), sh);
-        minlive.insert(name, num_or_zero(class_key(c, "min_live")?, "min_live")?);
-    }
-    let sum: f64 = share.values().filter(|s| **s > 0.0).sum();
-    let lag = match m.at("lag_places") {
-        Value::Null => None,
-        v => Some(num_or_zero(v, "lag_places")?),
-    };
-    let sh = |c: &str| share.get(c).copied().unwrap_or(0.0);
-    let ratio = |c: &str, n: &Counts| {
-        if sh(c) > 0.0 {
-            n.get(c).copied().unwrap_or(0.0) / sh(c)
-        } else {
-            f64::INFINITY
-        }
-    };
-    let order = |c: &str| {
-        ix.names
-            .iter()
-            .position(|x| *x == Value::Str(c.into()))
-            .map_or(1e9, |i| i as f64)
-    };
+    let sh = Shares::of(m)?;
     let mut n = counts_of(m.at("done"), "done")?;
     let mut l = counts_of(m.at("live"), "live")?;
     let mut out = Vec::with_capacity(items.len());
@@ -812,42 +806,139 @@ fn mix(m: &Value, items: Vec<Value>, age: &Age) -> Result<Vec<Value>, String> {
         let group = json::sort_by(group, |(_, it)| it.at("queued").clone());
         let mut q: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         for (_, it) in group {
-            q.entry(class_of(&it, &ix)?).or_default().push(it);
+            q.entry(class_of(&it, &sh.ix)?).or_default().push(it);
         }
-        let free = |it: &Value| *it.at("hold") == Value::Null;
-        if let Some(lag) = lag.filter(|_| sum != 0.0) {
-            let inn: Vec<&String> = q
-                .iter()
-                .filter(|(c, its)| sh(c) > 0.0 && its.iter().any(free))
-                .map(|(c, _)| c)
-                .collect();
-            if !inn.is_empty() {
-                let top = inn
-                    .iter()
-                    .map(|c| ratio(c, &n))
-                    .fold(f64::INFINITY, f64::min)
-                    + lag / sum;
-                for c in inn {
-                    let cap = top * sh(c);
-                    let v = n.get(c.as_str()).copied().unwrap_or(0.0).min(cap);
-                    n.insert(c.clone(), v);
+        sh.cap_lead(&q, &mut n);
+        sh.take_bucket(&q, &mut n, &mut l, &mut out);
+    }
+    Ok(out)
+}
+
+/// Whether an item can start (no hold).
+fn free(it: &Value) -> bool {
+    *it.at("hold") == Value::Null
+}
+
+/// The mix config read once: each class's share and min_live, the positive shares' sum, lag_places.
+struct Shares {
+    ix: Index,
+    share: HashMap<String, f64>,
+    minlive: HashMap<String, f64>,
+    sum: f64,
+    lag: Option<f64>,
+}
+
+impl Shares {
+    fn of(m: &Value) -> Result<Shares, String> {
+        let classes = m.at("classes");
+        let ix = class_index(classes)?;
+        let (mut share, mut minlive) = (HashMap::new(), HashMap::new());
+        for c in each(classes) {
+            let name = match class_key(c, "name")? {
+                Value::Str(s) => s.clone(),
+                v => {
+                    return Err(format!(
+                        "item-list: a class name is no string: {}",
+                        v.to_json()
+                    ))
                 }
-            }
+            };
+            let sh = match class_key(c, "share")? {
+                Value::Bool(true) => 0.0,
+                v => num_or_zero(v, "share")?,
+            };
+            share.insert(name.clone(), sh);
+            minlive.insert(name, num_or_zero(class_key(c, "min_live")?, "min_live")?);
         }
+        let sum: f64 = share.values().filter(|s| **s > 0.0).sum();
+        let lag = match m.at("lag_places") {
+            Value::Null => None,
+            v => Some(num_or_zero(v, "lag_places")?),
+        };
+        Ok(Shares {
+            ix,
+            share,
+            minlive,
+            sum,
+            lag,
+        })
+    }
+
+    fn sh(&self, c: &str) -> f64 {
+        self.share.get(c).copied().unwrap_or(0.0)
+    }
+
+    /// How far a class is under its share: its counted starts over its share; none share, last.
+    fn ratio(&self, c: &str, n: &Counts) -> f64 {
+        if self.sh(c) > 0.0 {
+            n.get(c).copied().unwrap_or(0.0) / self.sh(c)
+        } else {
+            f64::INFINITY
+        }
+    }
+
+    /// A class's place in the config, an unlisted one after all.
+    fn order(&self, c: &str) -> f64 {
+        self.ix
+            .names
+            .iter()
+            .position(|x| *x == Value::Str(c.into()))
+            .map_or(1e9, |i| i as f64)
+    }
+
+    /// lag_places: cap each sharing class with a free item at `lag_places / sum` ahead of the
+    /// furthest behind of them.
+    fn cap_lead(&self, q: &BTreeMap<String, Vec<Value>>, n: &mut Counts) {
+        let Some(lag) = self.lag.filter(|_| self.sum != 0.0) else {
+            return;
+        };
+        let inn: Vec<&String> = q
+            .iter()
+            .filter(|(c, its)| self.sh(c) > 0.0 && its.iter().any(free))
+            .map(|(c, _)| c)
+            .collect();
+        if inn.is_empty() {
+            return;
+        }
+        let top = inn
+            .iter()
+            .map(|c| self.ratio(c, n))
+            .fold(f64::INFINITY, f64::min)
+            + lag / self.sum;
+        for c in inn {
+            let cap = top * self.sh(c);
+            let v = n.get(c.as_str()).copied().unwrap_or(0.0).min(cap);
+            n.insert(c.clone(), v);
+        }
+    }
+
+    /// One bucket's items onto `out`, each step the head of the class first by [not short of its
+    /// min_live, ratio, config order]; a free one counts a start (and is marked short when it was).
+    fn take_bucket(
+        &self,
+        q: &BTreeMap<String, Vec<Value>>,
+        n: &mut Counts,
+        l: &mut Counts,
+        out: &mut Vec<Value>,
+    ) {
         let mut p: HashMap<String, usize> = HashMap::new();
         let total: usize = q.values().map(Vec::len).sum();
         for _ in 0..total {
             let pos = |c: &str| p.get(c).copied().unwrap_or(0);
             let short = |c: &str, l: &Counts| {
-                minlive.get(c).copied().unwrap_or(0.0) > l.get(c).copied().unwrap_or(0.0)
+                self.minlive.get(c).copied().unwrap_or(0.0) > l.get(c).copied().unwrap_or(0.0)
                     && q[c].get(pos(c)).is_none_or(free)
             };
             let mut best: Option<(&String, [f64; 3])> = None;
-            for (c, its) in &q {
+            for (c, its) in q {
                 if pos(c) >= its.len() {
                     continue;
                 }
-                let k = [if short(c, &l) { 0.0 } else { 1.0 }, ratio(c, &n), order(c)];
+                let k = [
+                    if short(c, l) { 0.0 } else { 1.0 },
+                    self.ratio(c, n),
+                    self.order(c),
+                ];
                 if best
                     .as_ref()
                     .is_none_or(|(_, b)| k.partial_cmp(b).is_some_and(|o| o.is_lt()))
@@ -856,7 +947,7 @@ fn mix(m: &Value, items: Vec<Value>, age: &Age) -> Result<Vec<Value>, String> {
                 }
             }
             let c = best.expect("a step has an item left").0.clone();
-            let is_short = short(&c, &l);
+            let is_short = short(&c, l);
             let at = pos(&c);
             let mut it = q[&c][at].clone();
             p.insert(c.clone(), at + 1);
@@ -870,7 +961,6 @@ fn mix(m: &Value, items: Vec<Value>, age: &Age) -> Result<Vec<Value>, String> {
             out.push(it);
         }
     }
-    Ok(out)
 }
 
 #[cfg(test)]
