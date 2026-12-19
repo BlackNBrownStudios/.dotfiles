@@ -5,7 +5,7 @@
 //! matched them (crate::ere). Each fn keeps the name of the bash function it replaced in
 //! `lib/routes.sh`, which now calls it through `fleet-bench store` (cli).
 
-use super::watch::{is_stage_red, red_lines, Sed};
+use super::watch::{fail_subject, is_stage_red, red_lines, Sed};
 use crate::board_keys::{key_watch, WATCH_KEY_ERE, WATCH_ROW_RESERVED_ERE};
 use crate::ere::{collate, Ere};
 use crate::json::Value;
@@ -393,19 +393,28 @@ impl Ctx {
     /// line of its evidence (the line watch_fault and the row's why read) as a quarantine compares
     /// it (Sed::red_key: a hex id an H, every number an N, so a run id, sha, date, count or age is
     /// not part of it); empty when it declares a `fault:` (matched or not, its cause is that ERE's)
-    /// or no line is a `RED` line, so a probe that prints none keys its red on its name as before.
+    /// or it has neither a `RED` line nor a `FAIL` line (below), so such a probe keys its red on its
+    /// name as before.
     /// Read off the live evidence, as watch_fault is, so a red that turns into another mid-trip is
     /// a new cause; the open row its item holds keeps that from queueing a second item at once.
     /// Why: playground-nightly's stale run, a quarantine and two budget failures were one cause,
     /// and the loop owner of the first answered the last (ar-9099).
+    /// With no `RED` line, a probe that prints llm-probe's `FAIL <route>[ (<label>)]: <stages>` line
+    /// is keyed on the first such line's route as written (watch::fail_subject), `FAIL <route>`, so
+    /// another route failing after a fix is a new cause, not that fix come back; the first line, as
+    /// with `RED`, so a second route failing beside it does not hide its loop. Why: free-routes keyed
+    /// every route on its name, so four different NIM routes in a week read as one fix that kept
+    /// coming back (ar-9891).
     pub fn watch_red_sig(&self, watch: &str) -> String {
         if manifest_value(&self.manifest(watch), "fault").is_some() {
             return String::new();
         }
-        red_lines(&format!("{}/{watch}.out", self.state))
-            .iter()
-            .find(|l| is_stage_red(l))
-            .map(|l| Sed::red_key().run(l))
+        let lines = lines_of(&format!("{}/{watch}.out", self.state));
+        if let Some(l) = lines.iter().find(|l| is_stage_red(l)) {
+            return Sed::red_key().run(l);
+        }
+        fail_subject(&lines)
+            .map(|s| format!("FAIL {s}"))
             .unwrap_or_default()
     }
 
@@ -595,7 +604,7 @@ impl Ctx {
     /// rule, and the cause a symptom's named fault gives it).
     fn cause_of(&mut self, key: &str, text: &str) -> String {
         let watch = self.key_watch(key);
-        // A declared `fault:` names the signature; else its `RED` lines do (watch_red_sig).
+        // A declared `fault:` names the signature; else its `RED` or `FAIL` lines do (watch_red_sig).
         let sig = match watch.as_deref() {
             Some(n) => match (self.watch_fault(n), self.watch_red_sig(n)) {
                 (f, _) if !f.is_empty() => format!(" fault:{f}"),
@@ -1268,6 +1277,68 @@ mod tests {
             none,
             short_sha("check(watch):nightly"),
             "evidence with no RED line keys on the name, as before"
+        );
+    }
+
+    #[test]
+    fn a_watch_with_no_red_line_is_keyed_on_its_failing_route() {
+        let s = Scratch::new("routes-fail-sig");
+        write(&s.0.join("watches/free-routes.yaml"), "name: free-routes\n");
+        routes(&s, &[]);
+        let mut c = ctx(&s);
+        let row = "check(watch): free-routes tripped since d\tt\t-";
+        let cause = |c: &mut Ctx, out: &str| {
+            write(&s.0.join("state/free-routes.out"), out);
+            tab_read(c.triage_route(row).trim_end_matches('\n'), 6)[4].clone()
+        };
+        // llm-probe admit's evidence: an indented stage line, then one FAIL line a route
+        let admit = |route: &str, secs: &str| {
+            format!("TRIP exit 1 (want 0)\nPASS free-llama (llama-3.3-70b)\nadmit {route} (m-5)\n  chat    FAIL: 000 in {secs}s: curl: (28) timed out\nFAIL {route} (m-5): chat\nadmit: 4 of 5 routes passed, negative control ok\n")
+        };
+        let mistral = cause(&mut c, &admit("free-mistral-large", "120.001302"));
+        assert_eq!(
+            mistral,
+            short_sha("check(watch):free-routes red:FAIL free-mistral-large")
+        );
+        assert_eq!(
+            mistral,
+            cause(&mut c, &admit("free-mistral-large", "119.4")),
+            "the same route failing again is the same cause"
+        );
+        let other = cause(&mut c, &admit("free-other", "120.001302"));
+        assert_ne!(mistral, other, "another route failing is another cause");
+        assert_ne!(
+            cause(&mut c, &admit("free-llama-3", "1")),
+            cause(&mut c, &admit("free-llama-4", "1")),
+            "a number in the route is part of its name"
+        );
+        let both = "FAIL free-glm: chat, cost\nFAIL free-other (m): tools\n";
+        assert_eq!(
+            cause(&mut c, both),
+            short_sha("check(watch):free-routes red:FAIL free-glm"),
+            "the first FAIL line's route, in either llm-probe form"
+        );
+        assert_eq!(
+            cause(&mut c, "RED stage b\nFAIL free-other (m): chat\n"),
+            short_sha("check(watch):free-routes red:RED stage b"),
+            "a RED line keys it as before"
+        );
+        assert_eq!(
+            cause(
+                &mut c,
+                "TRIP exit 1 (want 0)\n  chat    FAIL: 000\nFAILED free-x: y\nFAIL  jq is not installed\nFAIL 3 maps drifted\n"
+            ),
+            short_sha("check(watch):free-routes"),
+            "no llm-probe FAIL line keys on the name, as before"
+        );
+        write(
+            &s.0.join("watches/free-routes.yaml"),
+            "name: free-routes\nfault: '^NOPE (x)'\n",
+        );
+        assert_eq!(
+            cause(&mut c, &admit("free-other", "1")),
+            short_sha("check(watch):free-routes"),
+            "a declared fault: owns the cause, matched or not"
         );
     }
 

@@ -31,10 +31,12 @@ const ctx = vm.createContext({
   window: { addEventListener() {} },
   // A path in `answers` gets that body (a string is a 502 with it as the text, an Error is a
   // fetch that got no answer, as the browser rejects one); /api/board
-  // answers from `board` as the server would, and the rest get []. `sent` is every request.
+  // answers from `board` as the server would, and the rest get []. `sent` is every request but
+  // the tab-open counter's (tabs-app.test.mjs counts those).
   answers: {},
   sent: [],
   fetch: async (u, opts) => {
+    if (u.startsWith("/api/tab-hit?")) return { ok: true, status: 204, headers: { get: () => "" } };
     ctx.sent.push({ u, body: opts && opts.body });
     const a = u.startsWith("/api/board") ? board(u) : ctx.answers[u];
     if (a instanceof Error) throw a;
