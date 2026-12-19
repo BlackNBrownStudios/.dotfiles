@@ -27,3 +27,16 @@ chain_row_key() {
   jq -r '((.from // "") | tostring | if startswith("board:") then .[6:] else "" end) as $board
     | (.row // "") | (if . != "" then . else $board end) | sub("^[^:]*:"; "")' <<<"${1:-{\}}" 2>/dev/null || true
 }
+
+# chain_event_row <stage> <action> <from> <text> [flags...] -> chain_event, plus --id <row key> when the flags name a
+# queue item (--item <slug>) and no --id: fleet-dispatch's dispatch events and agent-land's land-failed (ar-10586).
+chain_event_row() {
+  local a prev='' slug='' key=''
+  for a in "${@:5}"; do
+    [ "$prev" != --item ] || slug=$a
+    [ "$a" != --id ] || { slug=''; break; }
+    prev=$a
+  done
+  [ -z "$slug" ] || key=$(chain_row_key "$(agent-queue show "$slug" --json 2>/dev/null)")
+  chain_event "$@" ${key:+--id "$key"}
+}

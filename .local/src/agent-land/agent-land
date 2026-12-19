@@ -125,8 +125,7 @@ die() {
 land_failed() {
   [ "${dry:-0}" = 1 ] && return 0
   case "$1" in repo | match | head | review | outage) return 0 ;; esac
-  local key; key=$(chain_row_key "${it:-}")
-  chain_event land land-failed "${project:-}" "${pr_ref:-#${pr:-}}" --item "${item:-}" ${key:+--id "$key"} --pr "${pr_ref:-}" --why "${merged:+merged, but }$1: $2"
+  chain_event_row land land-failed "${project:-}" "${pr_ref:-#${pr:-}}" --item "${item:-}" --pr "${pr_ref:-}" --why "${merged:+merged, but }$1: $2"
 }
 
 fail() {
