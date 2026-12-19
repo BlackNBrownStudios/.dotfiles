@@ -261,6 +261,8 @@ propose() {
   refute_output --partial 'empty state'
   run tasks
   refute_output --partial 'empty state'
+  run dropped
+  assert_output --partial 'a nicer empty state for the lobby #agent #from/ab12cd34 <!-- box:_ at:0 dropped: improvement: kept in scratch improvements.md'
   run grep -c 'could also' "$HOME/.notes/outbox.md"
   assert_output 0
   run cat "$PROJ/scratch/improvements.md"

@@ -89,7 +89,10 @@ outbox() { printf '# Outbox\n\n## Outbox\n%b' "$1" >"$HOME/.notes/outbox.md"; }
 
 inbox() { sed -n '/^## Inbox/,/^## Tasks/p' "$SHEET"; }
 
-tasks() { sed -n '/^## Tasks/,$p' "$SHEET"; }
+# tasks: the sheet from ## Tasks on, up to a ## Dropped (dropped: the lines `ptask inbox drop` moved there).
+tasks() { awk '/^## Dropped$/ {exit} /^## Tasks/ {f=1} f' "$SHEET"; }
+
+dropped() { sed -n '/^## Dropped$/,$p' "$SHEET"; }
 
 # agent_board <task lines>: the agent's rows on scratch's sheet, each `#owner/agent` ahead of its marker; a later
 # `sheet` keeps them.
