@@ -555,6 +555,11 @@ pub fn stream(s: &str) -> Stream<'_> {
     }
 }
 
+/// Each value of a JSON stream up to its first text that is not one, as jq's `inputs` reads them.
+pub fn values(text: &str) -> Vec<Value> {
+    stream(text).map_while(Result::ok).map(|(v, _)| v).collect()
+}
+
 pub struct Stream<'a> {
     p: Parser<'a>,
     done: bool,

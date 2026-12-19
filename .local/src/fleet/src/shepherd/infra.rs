@@ -2,10 +2,9 @@
 //! (`.infra`), and the processes stuck on I/O (`.blocked`), each read by its due line.
 
 use super::rows::{s, tostring};
-use super::shared::values;
 use super::{sys, Ctx};
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
-use crate::json::Value;
+use crate::json::{values, Value};
 use std::collections::HashSet;
 
 /// A line when the cluster itself is red or cannot be read: `nodes` at 1 or more (its rule reports
