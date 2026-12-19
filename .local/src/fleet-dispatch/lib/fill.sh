@@ -847,7 +847,6 @@ pull_closed_after() {
   printf '%s' "$now" >"$AFTER_PENDING.tmp" && mv "$AFTER_PENDING.tmp" "$AFTER_PENDING"
 }
 
-
 # take_approved_rows -- an open human-owned row (its #owner/ tag, else the human's; not an epic or a parent) whose gates all read clear and that
 # carries one naming its answer, #ask/<id>/<option>, is agent work now: the human picked that option, so it
 # becomes the agent's on the pass that sees it (`notes ptask <p> owner <id> agent`, same id, its #ask gate
