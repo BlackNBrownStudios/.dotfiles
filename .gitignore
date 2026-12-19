@@ -265,6 +265,8 @@ test_notifications.sh
 .config/rulesync-global/
 .config/opencode/
 .config/shared-hooks/project-map.json
+# release-cut names private projects, so the private overlay tracks it (pmp-366).
+.config/release-cut/projects.json
 .config/firefox/bookmarks/
 .config/firefox/simpletabgroups/
 .config/firefox/policies.vdi.json
