@@ -65,6 +65,11 @@ pub fn digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// A `\w` character, one a `\b` stands beside: a letter, digit or underscore.
+pub fn word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
 /// `a` against `b` in the locale's collation, ties (and a string holding a NUL) broken by bytes, as
 /// GNU sort orders lines; under C or POSIX this is byte order.
 pub fn collate(a: &str, b: &str) -> Ordering {
