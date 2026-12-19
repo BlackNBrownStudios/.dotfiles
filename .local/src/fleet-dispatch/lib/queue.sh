@@ -111,8 +111,9 @@ run_queue() {
 # long") and started nothing, with 21 of 26 runnable, which held the queued age p90 at 667m (watch queue-age,
 # ar-4554); a second failed start still ended the pass (ar-6687).
 start_items() {
-  local items="$1" room="$2" n=0 taken=0 late_held=0 slot_held=0 why fails=0 gated usage yielded fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3} rd_t rd_pick=0
-  local unrouted=0   # 1 once this call itself left an item with no source with room (claude_only_skip, start_item_prep): NO_ROUTE is the pass's, an earlier start_items' (the trainee floor's) included
+  local items="$1" room="$2" n=0 taken=0 late_held=0 slot_held=0 why fails=0 gated usage yielded fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3} rd_t rd_pick=0 unrouted=0
+  # unrouted: 1 once this call itself left an item with no source with room (claude_only_skip, start_item_prep), as
+  # NO_ROUTE is the pass's and holds an earlier start_items' (the trainee floor's) too.
   local -a r_it r_host r_slug r_harness r_floor r_verdict r_acct r_model
   # The core-only verdicts start_item_prep reads (core_gate), read once a pass, not once an item (ar-8752).
   local CORE_ROW=$CORE_ROW core_feed
@@ -136,7 +137,7 @@ start_items() {
     [ -z "${KICK_SERVING:-}" ] || return 0
   done
   # No item it tried had a source with room it may run on: held, so BLOCKED, naming what it tried.
-  if [ "$n" -eq 0 ] && [ "$taken" -eq 0 ] && [ "$unrouted" = 1 ] && [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}" = 000 ]; then
+  if [ "$n" -eq 0 ] && [ "$taken" -eq 0 ] && [ "$unrouted" = 1 ] && [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}" = 000 ]; then   # mechanism: an unset pass kind is the main fill
     settle BLOCKED "${NO_ROOM:+$NO_ROOM, and }no queue item has a source with room it may run on: $(no_route_list)"
     return 0
   fi
@@ -274,11 +275,7 @@ round_picks() {
 }
 
 # no_route_list -> NO_ROUTE as one clause: its first three entries and a count of the rest.
-no_route_list() {
-  local why; why=$(printf '%s, ' "${NO_ROUTE[@]:0:3}")
-  [ "${#NO_ROUTE[@]}" -le 3 ] || why="$why$(( ${#NO_ROUTE[@]} - 3 )) more, "
-  echo "${why%, }"
-}
+no_route_list() { local w; w=$(printf '%s, ' "${NO_ROUTE[@]:0:3}"); [ "${#NO_ROUTE[@]}" -le 3 ] || w+="$(( ${#NO_ROUTE[@]} - 3 )) more, "; echo "${w%, }"; }
 
 # pick_stop -- say or settle why pick_item started nothing more (PICK_WHY), once a round has no launch pending.
 # The items no source with room took (NO_ROUTE: claude_only_skip's, or a pick start_item_prep could not route) never
@@ -289,9 +286,7 @@ no_route_list() {
 # with no checkout here, and the queued age p90 reached 622m (ar-4554).
 pick_stop() {
   local why=$PICK_WHY room=''
-  if [ "${unrouted:-0}" = 1 ] && [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}" = 000 ]; then
-    room=1 why="${NO_ROOM:+$NO_ROOM, so }no source with room takes $(no_route_list); and $PICK_WHY"
-  fi
+  [ "${unrouted:-0}${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}" != 1000 ] || room=1 why="${NO_ROOM:+$NO_ROOM, so }no source with room takes $(no_route_list); and $PICK_WHY"   # mechanism: an unset pass kind is the main fill
   # Every item too heavy for the units left is a full fleet, not a block: NOOP, as cmd_run says.
   if [ "$n" -gt 0 ] || [ "${FLOOR_QUIET:-0}" = 1 ]; then say "$why"
   elif [ "$PICK_FULL" = 1 ]; then settle NOOP "$why"
