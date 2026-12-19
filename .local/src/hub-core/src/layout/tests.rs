@@ -342,7 +342,8 @@ fn the_sites_are_overview_work_agents_ops_one_subject_each() {
 fn a_bar_label_is_the_digit_and_title_or_the_title_alone() {
     assert_eq!(bar_label("sessions"), "6 Sessions");
     assert_eq!(bar_label("costs"), "8 Costs");
-    assert_eq!(bar_label("settings"), "0 Settings", "the tenth is 0");
+    assert_eq!(bar_label("settings"), "9 Settings");
+    assert_eq!(bar_label("infra"), "0 Infra", "the tenth is 0");
     assert_eq!(bar_label("alerts"), "Alerts", "past the tenth");
     assert_eq!(bar_label("daily"), "Daily", "off the bar");
 }

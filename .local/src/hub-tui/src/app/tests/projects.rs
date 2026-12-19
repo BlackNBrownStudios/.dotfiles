@@ -135,23 +135,6 @@ fn the_projects_tab_lists_cards_then_opens_one_projects_rows_under_its_card() {
     assert!(!a.pv.open);
     assert_eq!(a.pv.table.sel, 0);
 
-    // All keeps the cross-project board, the last row scrolled into view.
-    a.handle(key('a'));
-    assert_eq!(a.tv.project, None);
-    for _ in 0..4 {
-        a.handle(key('j'));
-    }
-    let s = screen(&mut a, 140, 12);
-    assert!(
-        s.contains("water the beds"),
-        "the last row scrolled into view:\n{s}"
-    );
-    assert!(!s.contains("PROJECTS  2 projects"), "{s}");
-    assert!(
-        !s.contains("sheet  /v/"),
-        "a short window has no preview:\n{s}"
-    );
-
     // `hub tab projects garden` opens garden's rows.
     a.handle(Msg::Tab(Tab::Projects, Some("garden".into())));
     assert_eq!(a.tv.project, Some(("personal".into(), "garden".into())));

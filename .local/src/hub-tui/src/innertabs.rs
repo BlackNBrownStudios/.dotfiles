@@ -210,17 +210,17 @@ mod tests {
     #[test]
     fn a_total_is_plain_and_waits_for_its_read() {
         let projects = layout::resolve("projects").unwrap();
-        let total = |i: &Inner| (i.id == "all").then_some(12);
+        let total = |i: &Inner| (i.id == "sprints").then_some(12);
         let l = strip_totals(projects.inner, "list", total, Palette::default(), 80);
         let words: Vec<&str> = l.spans.iter().map(|s| s.content.trim()).collect();
         assert_eq!(
             words[..5],
             [
                 "[Projects]",
-                "Board 12",
-                "Sprints",
+                "Sprints 12",
                 "Deliverables",
-                "Coverage"
+                "Coverage",
+                "Ladder"
             ],
             "no number until read"
         );
@@ -233,14 +233,14 @@ mod tests {
         let l = strip_of(
             projects.inner,
             "list",
-            |i| usize::from(i.id == "all") * 12,
+            |i| usize::from(i.id == "sprints") * 12,
             Palette::default(),
             80,
         );
         let hot = l
             .spans
             .iter()
-            .find(|s| s.content.trim() == "Board 12")
+            .find(|s| s.content.trim() == "Sprints 12")
             .unwrap();
         assert_eq!(hot.style.fg, Palette::default().warn().fg);
     }
