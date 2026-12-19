@@ -2,7 +2,7 @@
 //! account, the canary lane, the lean flags and the prompt), the pass session made from its world,
 //! the pane taken or opened, and the one pass left on the pass server.
 
-use super::{ledger, routes, score, sys, Ctx};
+use super::{ledger, routes, sys, Ctx};
 use crate::acct::accounts::{env_set, shell_quote, which};
 use crate::json::Value;
 use agent_core::session::home;
@@ -430,10 +430,7 @@ pub fn launch_pass(
     let _ = std::fs::write(ctx.ledger.join(format!(".lane-{id}")), format!("{lane}\n"));
     let proof_mark = ctx.ledger.join(format!(".proof-{id}"));
     let log = ctx.ledger.join("log.md");
-    score::proof(
-        "proof_watch \"$1\" && proof_mark \"$2\"",
-        &[&log.to_string_lossy(), &proof_mark.to_string_lossy()],
-    );
+    let _ = crate::proof::Watch::new(&[&log]).mark(&proof_mark);
     if !ensure_session(ctx) {
         return false;
     }
