@@ -20,15 +20,17 @@ setup() {
 
 # reg <verbs json> <quarantine json> [pin] [extra store fields]: a registry with one store, `lines`.
 reg() {
-  local pin=${3:-$(jq 'length' <<<"$2")}
+  local pin=${3:-$(jq '[.[].gaps[][]] | length' <<<"$2")}
   cat >"$REG" <<JSON
 {"verbs": ["add", "list", "drop"], "quarantine_max_days": 14, "quarantine_pinned": $pin,
- "stores": {"lines": {"holds": "test lines", "help": ["stubcli", "--help"], "line": "^  {verb}\\\\s", "verbs": $1 ${4:-}}},
+ "stores": {"lines": {"holds": "test lines", "help": ["stubcli", "--help"], "line": "^  {verb}(\\\\s|$)", "verbs": $1 ${4:-}}},
  "quarantine": $2}
 JSON
 }
 
-Q_DROP='[{"store": "lines", "verb": "drop", "owner": "agent", "row": "ar-1", "expires": "2027-01-10", "why": "P2 adds it"}]'
+# One quarantine group: the row that closes the gaps, its owner, expiry and why, and the gaps by store.
+q() { printf '[{"row": "ar-1", "owner": "agent", "expires": "2027-01-10", "why": "P2 adds it", "gaps": {"lines": [%s]}}]' "$1"; }
+Q_DROP=$(q '"drop"')
 
 @test "store-verbs-check passes the real registry: every verb mapped or quarantined, the pin, no expiry past" {
   run "$CHECK" check --registry
@@ -76,7 +78,7 @@ Q_DROP='[{"store": "lines", "verb": "drop", "owner": "agent", "row": "ar-1", "ex
   run "$CHECK" check --registry --file "$REG" --today 2026-12-20
   assert_failure
   assert_output --partial "more than 14 days out"
-  reg '{"add": "add", "list": "list"}' '[{"store": "lines", "verb": "drop", "expires": "2027-01-10", "why": "w"}]'
+  reg '{"add": "add", "list": "list"}' '[{"expires": "2027-01-10", "why": "w", "gaps": {"lines": ["drop"]}}]'
   run "$CHECK" check --registry --file "$REG" --today "$TODAY"
   assert_failure
   assert_output --partial "no owner"
@@ -87,7 +89,31 @@ Q_DROP='[{"store": "lines", "verb": "drop", "owner": "agent", "row": "ar-1", "ex
   reg '{"add": "add", "list": "list"}' "$Q_DROP" 2
   run "$CHECK" check --registry --file "$REG" --today "$TODAY"
   assert_failure
-  assert_output --partial "quarantine_pinned is 2 but 1 entries"
+  assert_output --partial "quarantine_pinned is 2 but 1 gaps"
+}
+
+@test "store-verbs-check exits 2, not a traceback, on a registry or date it cannot read" {
+  printf 'not json' >"$REG"
+  run "$CHECK" check --file "$REG"
+  assert_failure 2
+  assert_output --partial "cannot read the registry"
+  refute_output --partial "Traceback"
+  reg '{"add": "add", "list": "list"}' '["drop"]' 0
+  run "$CHECK" check --registry --file "$REG" --today "$TODAY"
+  assert_failure 1
+  assert_output --partial "quarantine[0]: not a group"
+  run "$CHECK" list --file "$REG"
+  assert_success
+  run "$CHECK" check --file "$REG" --today 2027-13-01
+  assert_failure 2
+  refute_output --partial "Traceback"
+}
+
+@test "the verbs table in stores.md names exactly the registry's contract verbs, in order" {
+  local doc reg
+  doc=$(sed -nE 's/^\| `([a-z]+)[ `].*/\1/p' "$REPO_ROOT/.local/src/docs/stores.md" | paste -sd' ')
+  reg=$(jq -r '.verbs | join(" ")' "$REPO_ROOT/.config/notes/stores.json")
+  assert_equal "$doc" "$reg"
 }
 
 @test "store-verbs-check fails a CLI missing from PATH, and probes one from another repo only with --all-repos" {

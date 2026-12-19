@@ -27,7 +27,7 @@ The front door to the agentic system is `~/.config/agentctl/ARCHITECTURE.md`: th
 | [skills.md](skills.md) | What every skill, command and agent file holds to; `skill-drift` checks it |
 | [stages.md](stages.md) | How mature a project is, what each stage must have, and the check that proves it |
 | [standards.md](standards.md) | The agent runtime's rules, each invariant or provisional, with the test that fails when it breaks |
-| [stores.md](stores.md) | The verbs every list store answers (add, list, show, edit, drop, restore, dropped), where a dropped entry lives, and `store-verbs-check` |
+| [stores.md](stores.md) | The verbs every list store answers, where a dropped entry lives, and `store-verbs-check` |
 | [systems.md](systems.md) | What each part of a project is and the criteria that say it is built to standard |
 | [ui.md](ui.md) | How every UI we build looks, web and TUI |
 
