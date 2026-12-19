@@ -69,7 +69,7 @@ HELD_JQ='
 # Why: of 194 queued items on 2026-12-17, 49 were later plan phases (ar-10196), 11 were held core-only and 20 more
 # waited on an at: days out: work nothing could start, counted as the queue (ar-10197).
 reap_held_rows() {
-  local slug why out roots err stamp d="$DIR/held-rows-failed"
+  local slug why roots err
   err=$(scratch_mktemp) || return 0
   # A fresh read: reap_settle_after has just moved items. Brief: the steps read no item's task.
   # bounded: an hour count
@@ -83,23 +83,31 @@ reap_held_rows() {
   rm -f "$err"
   while IFS=$'\t' read -r slug why; do
     [ -n "$slug" ] || continue
-    stamp="$d/$slug"
-    if out=$(AQ_RETURN_QUEUED=1 agent-queue return "$slug" --why "held in the queue ($why): it waits on its board row, which carries its gate" </dev/null 2>&1); then
-      rm -f "$stamp"
-      logline "reap: held item $slug returned to its board row ($why)${out:+: ${out//$'\n'/; }}"
-      continue
-    fi
-    # A return that closed the item but left a row started or ungated says so: the item is no longer queued.
-    if [ "$(item_state "$slug")" = done ]; then
-      rm -f "$stamp"
-      logline "reap: held item $slug returned, but its board row did not finish the move: ${out##*$'\n'}"
-      continue
-    fi
-    # The same failure is logged once, not every pass; a changed one is logged again.
-    [ "$(cat "$stamp" 2>/dev/null)" != "${out##*$'\n'}" ] || continue
-    mkdir -p "$d" && printf '%s\n' "${out##*$'\n'}" > "$stamp"
-    logline "reap: held item $slug stays queued: agent-queue return failed: ${out##*$'\n'}"
+    held_return_one "$slug" "$why" || :
   done <<<"$roots"
+}
+
+# held_return_one <slug> <why> -- send one held queued item back to its board row (agent-queue return, AQ_RETURN_QUEUED=1),
+# the one return reap_held_rows and core_pull share. rc 0 when it went back, each outcome on the journal; a return that closed the
+# item but left its row started or ungated says so and is rc 1, and the same failure is logged once, not on every pass.
+held_return_one() {
+  local slug=$1 why=$2 out stamp d="$DIR/held-rows-failed"
+  stamp="$d/$slug"
+  if out=$(AQ_RETURN_QUEUED=1 agent-queue return "$slug" --why "held in the queue ($why): it waits on its board row, which carries its gate" </dev/null 2>&1); then
+    rm -f "$stamp"
+    logline "reap: held item $slug returned to its board row ($why)${out:+: ${out//$'\n'/; }}"
+    return 0
+  fi
+  # A return that closed the item but left a row started or ungated says so: the item is no longer queued.
+  if [ "$(item_state "$slug")" = done ]; then
+    rm -f "$stamp"
+    logline "reap: held item $slug returned, but its board row did not finish the move: ${out##*$'\n'}"
+    return 1
+  fi
+  [ "$(cat "$stamp" 2>/dev/null)" != "${out##*$'\n'}" ] || return 1
+  mkdir -p "$d" && printf '%s\n' "${out##*$'\n'}" > "$stamp"
+  logline "reap: held item $slug stays queued: agent-queue return failed: ${out##*$'\n'}"
+  return 1
 }
 
 # core_pull -- the event side of the core-only policy (ar-10596): a queued item whose row a core project (#dispatch/core)
@@ -110,14 +118,16 @@ reap_held_rows() {
 # project, one promote `refused` event for each root returned, its why core_gate's reason. The same rule as reap_held_rows:
 # only an item with a row, no PR, no hold and no red, validate or shaping tag (row_kind), whose row no other live item works
 # (shared), and one no queued item outside the set waits after (keep); return takes its followers with it. An item that
-# stays is marked by outside_mark and returned by the next reap, the timed pass's resync of a wake that never came. A board
+# stays is marked by outside_mark and returned by the next reap, the timed pass's resync of a wake that never came. The switches
+# load once a process, so a save that lands during a round is the resync's too. A board
 # or queue that cannot be read pulls nothing, and so does a board that gives no verdict: core_off_set reads a row it does
 # not list as parked, so an empty one would return every item.
 core_pull() {
   [ -n "${DISPATCH_CORE_PROJECTS:-}" ] || return 0
-  local items cands slug row text why roots rj out CORE_ROW=$CORE_ROW feed
+  local items cands slug row text why roots rj CORE_ROW=$CORE_ROW feed DISPATCH_FEED_TTL=0   # the board as origin has it, never the 20 s copy
   local -A why_of=() text_of=() row_of=()
   local -a refused=()
+  stores_fresh board 'core pull: the board could not be brought up to origin, so no queued item was checked' || return 0
   items=$(active_items) || { say "core pull: the queue could not be read, so no queued item was checked"; return 0; }
   [ -n "$items" ] || return 0
   # bounded: an hour count
@@ -143,14 +153,9 @@ core_pull() {
     { say "core pull: the queue could not be read, so no queued item was returned"; return 0; }
   while IFS= read -r slug; do
     [ -n "$slug" ] || continue
-    why=${why_of[$slug]}
-    if out=$(AQ_RETURN_QUEUED=1 agent-queue return "$slug" --why "held in the queue ($why): it waits on its board row, which carries its gate" </dev/null 2>&1); then
-      row=${row_of[$slug]}
-      promote_event refused "${row%%:*}" "${text_of[$slug]:-${row#*:}}" --id "${row#*:}" --why "$why"
-      logline "core pull: item $slug returned to its board row ($why)${out:+: ${out//$'\n'/; }}"
-    else
-      logline "core pull: item $slug stays queued: agent-queue return failed: ${out##*$'\n'}"
-    fi
+    held_return_one "$slug" "${why_of[$slug]}" || continue
+    row=${row_of[$slug]}
+    promote_event refused "${row%%:*}" "${text_of[$slug]:-${row#*:}}" --id "${row#*:}" --why "${why_of[$slug]}"
   done <<<"$roots"
   return 0
 }

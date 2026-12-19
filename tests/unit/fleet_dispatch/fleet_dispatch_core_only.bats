@@ -78,7 +78,7 @@ keys() { jq -r 'select(.project == "'"$1"'") | .key' <<<"$output" | sort | paste
   # (no row) and the item holding its own PR (row_kind) stay.
   assert_equal "$(queued)" 'core-item,hand-item,pr-item'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-feat-item.md)" end_reason)" returned
-  grep -q 'core pull: item feat-item returned to its board row (core-only: game starts core work only, and a feat row is not core)' "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the return"
+  grep -q 'reap: held item feat-item returned to its board row (core-only: game starts core work only, and a feat row is not core)' "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the return"
   grep -q -- '--stage promote --action refused --from game .*--id game-2 --why core-only: game starts core work only, and a feat row is not core' "$NOTES_FIXTURE/calls.log" || fail "no promote refused event: $(cat "$NOTES_FIXTURE/calls.log")"
   # A second pull has nothing left to return and writes no second event.
   : > "$NOTES_FIXTURE/calls.log"
