@@ -64,3 +64,22 @@ stub() {
   # Released once the build's subshell exits.
   flock -n "$slot" true || fail 'the slot stayed held after the build'
 }
+
+@test "with FLEET_PREBUILT_TOOLS a tool whose binary is in place is linked and not built; one without is built (ar-10569)" {
+  rm "$HOME/.dotfiles"
+  mkdir -p "$HOME/.dotfiles/.local/src/timebox/target/release" "$HOME/.dotfiles/.local/src/agent-panel" "$HOME/.dotfiles/.local/lib" "$HOME/.dotfiles/.local/bin"
+  cp "$REPO_ROOT/.local/lib/"{build-scope,crate-links}.sh "$HOME/.dotfiles/.local/lib/"
+  printf '#!/bin/sh\n' >"$HOME/.dotfiles/.local/src/timebox/target/release/timebox"
+  chmod +x "$HOME/.dotfiles/.local/src/timebox/target/release/timebox"
+  PATH="$BIN:$PATH" FLEET_PREBUILT_TOOLS=1 DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run build_local_rust_tools timebox agent-panel
+  assert_success
+  assert_output --partial 'timebox prebuilt'
+  [ "$(readlink "$HOME/.local/bin/timebox")" = "$HOME/.dotfiles/.local/src/timebox/target/release/timebox" ]
+  run grep -c '^cargo ' "$LOG"
+  assert_output 1
+  # Negative control: unset, the binary in place is built over like any other.
+  : >"$LOG"
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run build_local_rust_tools timebox
+  run grep -c '^cargo ' "$LOG"
+  assert_output 1
+}

@@ -564,7 +564,7 @@ start_round_one() {
     [ "${STARTED:-0}" -eq 0 ] || settle WORKED "started ${STARTED} queue item(s), then one launch failed: $START_FAILED_WHY"
     [ "$fails" -lt "$fail_run" ]; return
   fi
-  fails=0 STARTED=$(( ${STARTED:-0} + 1 )) n=$((n + 1))
+  fails=0 STARTED=$(( ${STARTED:-0} + 1 )) n=$((n + 1)); unset NEXT_QUEUED   # the start changed the queue (pass_queue)
   [ -z "${KICK_SERVING:-}" ] || serve_started+=" ${r_slug[i]}"   # round_wait's: the round it serves beside skips these
   if [ "${HUMAN_PASS:-0}" = 1 ]; then
     local plan; plan=$(jq -r '.plan // ""' <<<"$PICKED")
@@ -823,13 +823,14 @@ preempt_pick() {
 
 # preempt_items -> with preempt on, the runnable urgent items and fresh asks (runs_now) the pace target's run units
 # can fit, in queue order: what a pass at full run units goes on to pick (preempt_pick) instead of
-# stopping there.
+# stopping there. rc 1, said on stderr, when the queue cannot be read.
 preempt_items() {
   [ "$DISPATCH_PREEMPT" = 1 ] || return 0
+  local q; q=$(queued_items) || { echo "preempt_items: the queue's runnable items could not be read" >&2; return 1; }
   # bounded: max, now and h are each one integer
-  next_items --points | jq -c --argjson max "$TARGET" \
+  jq -c --argjson max "$TARGET" \
     --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
-    select(runs_now($now; $h) and (if (.weight // "light") == "heavy" then 2 else 1 end) <= $max)' 2>/dev/null
+    select(runs_now($now; $h) and (if (.weight // "light") == "heavy" then 2 else 1 end) <= $max)' 2>/dev/null <<<"$q"
   return 0
 }
 
@@ -856,7 +857,7 @@ unpark_preempted() {
   ledgers=$(parked_by preempt)
   [ -n "$ledgers" ] || return 0
   ! stage_held dispatch >/dev/null || return 0
-  urgent=$(preempt_items) || return 0
+  urgent=$(preempt_items) || { say "unpark: the queue's runnable items could not be read, so no preempted session resumes this pass"; return 0; }
   if [ -n "$urgent" ]; then
     first=$(head -n 1 <<<"$urgent")
     # Hosts are probed later (pass_room), so gate cannot drop this machine's pace for an open worker;

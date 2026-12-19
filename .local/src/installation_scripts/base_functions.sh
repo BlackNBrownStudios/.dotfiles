@@ -489,6 +489,9 @@ local_rust_tools() {
 # Single static binaries, identical on macOS and Linux. Failures are non-fatal so
 # the rest of the install proceeds. Mirrors notes-bootstrap's build_notes_cli.
 # With names (build_local_rust_tools agent-panel agent-web) it builds just those.
+# With FLEET_PREBUILT_TOOLS set, a tool whose binary is already in its target/release is not built:
+# the fleet-agent image copies the binaries a content-keyed earlier build made there
+# (containers/fleet-agent/collect-tools.sh), so a run compiles only what that build lacks.
 # shellcheck disable=SC2120 # names are passed by hand (agentctl's hint), not by a caller here
 build_local_rust_tools() {
     log_section "Building local Rust tools${*:+: $*}"
@@ -512,6 +515,11 @@ build_local_rust_tools() {
         name="${entry%%:*}"
         [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
         src="$HOME/.dotfiles/${entry#*:}"
+        if [[ -n "${FLEET_PREBUILT_TOOLS:-}" && -x "$src/target/release/$name" ]]; then
+            ln -sf "$src/target/release/$name" "$HOME/.local/bin/$name"
+            log_info "$name prebuilt -> ~/.local/bin/$name"
+            continue
+        fi
         log_info "Building $name (cargo build --release)..."
         if ( cd "$src" && build_slot && "${BUILD_ARGV[@]}" 7>&- ); then
             ln -sf "$src/target/release/$name" "$HOME/.local/bin/$name"
@@ -529,6 +537,10 @@ build_local_rust_tools() {
     while IFS=$'\t' read -r name bin; do
         [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
         src="${bin%/target/release/*}"
+        if [[ -n "${FLEET_PREBUILT_TOOLS:-}" && -x "$bin" ]]; then
+            log_info "$name prebuilt, linked by stow as ~/.local/bin/$name"
+            continue
+        fi
         log_info "Building $name (cargo build --release)..."
         if ( cd "$src" && build_slot && "${BUILD_ARGV[@]}" 7>&- ); then
             log_info "Built $name, linked by stow as ~/.local/bin/$name"
@@ -1023,7 +1035,8 @@ post_install_notes() {
 
 # Modules: every line of install_all is `step <module> <function>`, and the
 # INSTALL_ONLY / INSTALL_WITH / INSTALL_WITHOUT / INSTALL_MODE env vars (set
-# by install.sh flags) pick which run. See README.md "Modules".
+# by install.sh flags) pick which run. INSTALL_SKIP_STEPS (--skip-steps) then drops single
+# steps by function name from the selected modules. See README.md "Modules".
 
 # Modules install_all names, in first-seen order, and the steps under each.
 declare -ga _INSTALL_MODULES=()
@@ -1060,11 +1073,12 @@ step() {
             return 0
             ;;
         dry-run)
-            module_selected "$module" && printf '  %-12s %s\n' "$module" "$fn"
+            module_selected "$module" && ! _csv_has "${INSTALL_SKIP_STEPS:-}" "$fn" && printf '  %-12s %s\n' "$module" "$fn"
             return 0
             ;;
     esac
     module_selected "$module" || return 0
+    _csv_has "${INSTALL_SKIP_STEPS:-}" "$fn" && return 0
     "$fn"
 }
 
@@ -1075,12 +1089,26 @@ _collect_modules() {
     INSTALL_MODE=list install_all
 }
 
-# Fail loudly on a module name this OS does not have; a typo must not turn
+# Fail loudly on a module or step name this OS does not have; a typo must not turn
 # `--only musik` into an install that silently does nothing.
 validate_module_names() {
     local known
     known=$(IFS=,; echo "${_INSTALL_MODULES[*]}")
-    local var name bad=0
+    local var name bad=0 module steps
+    local all_steps=""
+    for module in "${_INSTALL_MODULES[@]}"; do
+        steps="${_INSTALL_MODULE_STEPS[$module]}"
+        all_steps+="${all_steps:+,}${steps// /,}"
+    done
+    local IFS=,
+    for name in ${INSTALL_SKIP_STEPS:-}; do
+        [[ -z "$name" ]] && continue
+        if ! _csv_has "$all_steps" "$name"; then
+            log_error "Unknown step '$name' (INSTALL_SKIP_STEPS). Available here: $all_steps"
+            bad=1
+        fi
+    done
+    unset IFS
     for var in INSTALL_ONLY INSTALL_WITH INSTALL_WITHOUT; do
         local IFS=,
         for name in ${!var:-}; do
