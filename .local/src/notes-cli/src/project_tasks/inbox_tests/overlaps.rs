@@ -2,20 +2,14 @@
 //! agent-queue, and on the `added` event; the row files either way.
 
 use super::*;
-use std::os::unix::fs::PermissionsExt;
 
 /// A stand-in agent-queue whose `overlaps` says item `phase-p2` holds every row it is asked about.
 fn queue(v: &Vault) -> String {
     let bin = v.root.join("agent-queue");
-    fs::write(
+    crate::exec_stub::write_exec(
         &bin,
         "#!/bin/sh\n[ \"$1\" = overlaps ] || exit 2; shift\nfor a; do printf '%s\\tphase-p2\\tqueued\\t\\n' \"$a\"; done\n",
-    )
-    .unwrap();
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
-    // Another test's fork can still hold the stub's write fd (ETXTBSY), and the overlap check
-    // would read that as no answer.
-    crate::config::test_exec_ready(&bin, &[]);
+    );
     bin.to_string_lossy().into_owned()
 }
 
