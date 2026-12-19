@@ -36,6 +36,10 @@ pub(crate) fn answer_said(ask: &Ask, answer: &str, by: &str) -> String {
         v.strip_suffix('.').unwrap_or(v).to_string()
     };
     match by {
+        "judge" if ask.get("judge") == "human" => format!(
+            "{answer} (your own recommendation, taken by the judge's grace: the human gave no reply in its wait on this {} ask; the human can override in this session)",
+            ask.get("judge_rule")
+        ),
         "judge" => format!(
             "{answer} (the judge, {}: {}; the human can override in this session)",
             ask.get("judge_rule"),

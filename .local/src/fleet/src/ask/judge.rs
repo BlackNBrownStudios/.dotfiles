@@ -14,7 +14,7 @@ fn ex_budget(env: &Env) -> i32 {
     env.ctx.n("EX_BUDGET", 75) as i32
 }
 
-fn list(env: &Env, key: &str) -> Vec<String> {
+pub(crate) fn list(env: &Env, key: &str) -> Vec<String> {
     env.ctx
         .s(key)
         .split_whitespace()
@@ -22,7 +22,7 @@ fn list(env: &Env, key: &str) -> Vec<String> {
         .collect()
 }
 
-fn strs(v: &[String]) -> Vec<&str> {
+pub(crate) fn strs(v: &[String]) -> Vec<&str> {
     v.iter().map(String::as_str).collect()
 }
 
@@ -724,7 +724,7 @@ fn person_act(text: &str) -> bool {
 /// label, a sentence that names one, or an option's meaning; each option it names is read by its
 /// `option_notes` meaning (its label with none), and any choice that is not exactly a label or a
 /// meaning is read as it stands too, so a sentence that names a short label ("a") is still read.
-fn person_option_note(ask: &Ask, choice: &str) -> Option<String> {
+pub(crate) fn person_option_note(ask: &Ask, choice: &str) -> Option<String> {
     if choice.is_empty() {
         return None;
     }

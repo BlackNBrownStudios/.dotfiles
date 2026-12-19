@@ -486,6 +486,47 @@ delay_setup() {
   done
 }
 
+@test "grace: a knowledge ask past its grace is answered with its recommendation by assume-due; an external one never (ar-8710)" {
+  sandbox_runner_on ask-judge
+  export AGENT_ASK_GRACE_RULES=knowledge@fleet=240
+  fake_judge "$(score knowledge "" "only the human knows which")"
+  run --separate-stderr armed sid-g 'which flake first?'
+  assert_success
+  local id="$output" d="$HOME/.agent/asks/demo"
+  refute_regex "$stderr" 'Answered by'
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'; assert_line 'judge: human'; assert_line 'judge_rule: knowledge'
+  assert_line 'assume_answer: fix'
+  local at; at="$(sed -n 's/^assume_at: //p' "$d/$id.md")"
+  assert_equal "$(( ($(date -d "$at" +%s) - $(date +%s) + 30) / 60 ))" 240
+  run "$AGENT_ASK" card "$id"
+  assert_output --regexp 'Judge: deferred, assumes "fix" at [0-9]{2}:[0-9]{2} unless you reply'
+  # not yet due: it waits for the human
+  "$AGENT_ASK" assume-due 2>/dev/null
+  grep -qx 'status: pending' "$d/$id.md"
+  due "$id"
+  "$AGENT_ASK" assume-due 2>/dev/null
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: answered'; assert_line 'answer: fix'; assert_line 'answered_by: judge'
+  assert_line --regexp '^answered_at: 20'
+  # An external ask is never armed, and an arm planted on one is dropped, not fired.
+  fake_judge "$(score external)"
+  local ext; ext="$(armed sid-x 'which account?')"
+  run "$AGENT_ASK" show "$ext"
+  assert_line 'status: pending'; assert_line 'judge_rule: external'
+  refute_line --partial 'assume_at:'
+  printf 'assume_answer: fix\nassume_at: 2026-01-01T00:00:00+0000\n' >> "$d/$ext.md"
+  "$AGENT_ASK" assume-due 2>/dev/null
+  run "$AGENT_ASK" show "$ext"
+  assert_line 'status: pending'; refute_line --partial 'assume_at:'
+  # Negative control: with no grace row the same knowledge ask stays with the human, unarmed.
+  unset AGENT_ASK_GRACE_RULES
+  fake_judge "$(score knowledge)"
+  local none; none="$(armed sid-n 'which one?')"
+  run "$AGENT_ASK" show "$none"
+  assert_line 'status: pending'; refute_line --partial 'assume_at:'
+}
+
 # A board answers outside the asking session, so the stub below strips its variables.
 @test "delay: a human answer during the judge's call stands; the judge writes nothing over it" {
   sandbox_runner_on ask-judge
