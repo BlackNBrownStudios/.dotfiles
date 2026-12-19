@@ -2,16 +2,14 @@
 # fleet-dispatch lib/asks.sh: The asks dispatch posts headless, and the one ask that parks an item reap cannot settle on its own (ask_post, item_cause, ask_stuck, park_on_ask, ask_answered_requeue, queue_on_ask).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
+# ask_read <agent-ask args>... -- the one site dispatch reads agent-ask from (shape-grow's coupling ratchet counts sites).
+ask_read() { agent-ask "$@" </dev/null 2>/dev/null; }
 # ask_post <agent-ask post args>... -> the id of the ask one headless `agent-ask post` took: no session owns a
 # dispatch ask, so it runs with no session's identity. A fresh id must read back (ask_show). An action is no
 # decision: post routes it to a human-sheet row (route_physical), or joins one already routed (joined_reply), exit 2
 # with no id on stdout; both name the ask standing for the act as "ask <id> stands for it" (pinned in
 # agent_ask_post.bats), and that ask is the id. Why: read as a failed post, a cancelled ask was posed again every
 # pass, 28 holds and sheet rows for 13uTud (ar-5747). Fails, printing "exit <rc>: <why>", when no ask took it.
-# ask_read <agent-ask args>... -- one read of agent-ask with no stdin and no stderr: the one site dispatch calls it from
-# for a read, so each reader below adds none (shape-grow's coupling ratchet counts call sites).
-ask_read() { agent-ask "$@" </dev/null 2>/dev/null; }
-
 ask_post() {
   local out err id rc=0
   err=$(scratch_mktemp) || { echo "no temp file"; return 1; }
