@@ -366,7 +366,8 @@ impl Registry {
         self.raw.get("trackers")?.get(name)?.as_object()
     }
 
-    /// Every object tracker with its key, in the file's order.
+    /// Every object tracker with its key, in key order (serde_json's Map is sorted); a first-match
+    /// read the shell does in file order goes through `trackers_in_file_order`.
     pub fn trackers(&self) -> impl Iterator<Item = (&str, &Map<String, Value>)> {
         self.raw
             .get("trackers")
