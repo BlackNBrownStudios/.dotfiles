@@ -526,7 +526,8 @@ EOF
 @test "two ok closes of one item keep the earlier close's value for every key set two ways, with no lost file, whichever syncs first (ar-3439)" {
   local s
   # hc-1128 closed ok on razer-laptop and the fleet home 43 seconds apart (2026-11-26); ucp-4472 closed ok on both
-  # 6 minutes apart, each with its own landed_by:, and the lost copy tripped store-sync-fresh (2026-12-08)
+  # 6 minutes apart, each with its own landed_by:, and the lost copy tripped store-sync-fresh (2026-12-08).
+  # The later close only re-recorded the landing, so its landed_by: pair is no credit and goes too (ar-10030).
   peer a; run_item a k1; peer b
   close_run a k1 2026-11-27T01:54:41Z 'landed_by: s1=o#9'; close_run b k1 2026-11-27T01:55:24Z 'landed_by: s2=o#9'
   on a --now; run on b --now
@@ -539,7 +540,7 @@ EOF
     run show "$ORIGIN" "queue/done/2026-11-26/$s.md"
     assert_line 'status: ok'
     assert_line 'landed_by: s1=o#9'
-    refute_line 'landed_by: s2=o#9'
+    refute_line --partial 's2=o#9'
     assert_line 'finished: 2026-11-27T01:54:41Z'
     refute_line 'finished: 2026-11-27T01:55:24Z'
     refute_output --partial '<<<<<<<'
@@ -555,13 +556,39 @@ EOF
   assert_success
   run cat "$SANDBOX/f/.sync/lost/"queue__running__k3.md.lost-*
   assert_line 'note: set on e'
-  # two closes in one second name no earlier close, so each host would keep its own: they conflict instead
+  # two closes in one second name no earlier close, so each host would keep its own: a scalar key conflicts instead
   peer g; run_item g k4; peer h
-  close_run g k4 2026-11-27T01:54:41Z 'landed_by: s1=o#9'; close_run h k4 2026-11-27T01:54:41Z 'landed_by: s2=o#9'
+  close_run g k4 2026-11-27T01:54:41Z 'note: closed on g'; close_run h k4 2026-11-27T01:54:41Z 'note: closed on h'
   on g --now; run on h --now
   assert_success
   run cat "$SANDBOX/h/.sync/lost/"queue__done__2026-11-26__k4.md.lost-*
-  assert_line 'landed_by: s1=o#9'
+  assert_line 'note: closed on g'
+}
+
+@test "a running item two hosts each record a landing on keeps both landed_by: pairs and both sessions:, with no lost file, whichever syncs first (ar-10030)" {
+  local s
+  # ucp-4732: its worker's agent-land on the fleet home and a coordinator's land train on razer-laptop each wrote
+  # their own <session>=<pr> pair on the running item, and the coordinator's went to lost (2026-12-18)
+  lands() { sed -i "s/^sessions: .*/sessions: ses_1 $2/; s/^---\$/landed_by: $2=o\/r#4016\n---/" "$SANDBOX/$1/queue/running/$3.md"; }
+  peer a; run_item a k1; peer b
+  lands a w1 k1; lands b c1 k1
+  on a --now; run on b --now
+  assert_success
+  peer c; run_item c k2; peer d
+  lands c w1 k2; lands d c1 k2
+  on d --now; run on c --now
+  assert_success
+  for s in k1 k2; do
+    run show "$ORIGIN" "queue/running/$s.md"
+    assert_line --regexp '^landed_by: (w1=o/r#4016 c1=o/r#4016|c1=o/r#4016 w1=o/r#4016)$'
+    assert_line --regexp '^sessions: ses_1 (w1 c1|c1 w1)$'
+    refute_output --partial '<<<<<<<'
+  done
+  for s in b c; do
+    [ ! -d "$SANDBOX/$s/.sync/lost" ] || [ -z "$(ls -A "$SANDBOX/$s/.sync/lost")" ] || fail "$s wrote a lost file"
+  done
+  run grep -hE 'merge-item: queue/running/k[12].md set (sessions: landed_by:|landed_by: sessions:) two ways' "$SANDBOX/b/.sync/sync.log" "$SANDBOX/c/.sync/sync.log"
+  assert_success
 }
 
 @test "one open item moved to one state on two hosts takes every key set two ways from the later move stamp, with no lost file, from either side (ar-9190)" {
@@ -1380,17 +1407,17 @@ hold() {
   run git -C "$ORIGIN" ls-tree -r --name-only master -- queue/queued
   assert_output ''
 
-  # Both sides set one header key differently: the moved copy stands whole at the new path and the
-  # worker's edit is kept in lost/, never a queued header under running/.
+  # Both sides set one scalar header key differently: the moved copy stands whole at the new path and the
+  # worker's edit is kept in lost/, never a queued header under running/. A scalar: sessions: would merge as a list.
   peer i; short_queued i m5; peer j
-  start_short i m5; sed -i 's/^---$/sessions: s0\n---/' "$SANDBOX/i/queue/running/m5.md"
+  start_short i m5; sed -i 's/^---$/open_pr: o#0\n---/' "$SANDBOX/i/queue/running/m5.md"
   edit_queued j m5
   on i --now
   run on j --now
   assert_success
   run show "$ORIGIN" queue/running/m5.md
   assert_line 'host: home'
-  assert_line 'sessions: s0'
+  assert_line 'open_pr: o#0'
   run ls "$SANDBOX/j/.sync/lost"
   assert_output --partial 'queue__running__m5.md.lost-'
 
