@@ -471,7 +471,7 @@ core_off_set() {
 # core_gate <project> <id> <row text> -> core_off_set's reason for a row of a core project about to start, nothing when it
 # may. load_extras read the board's verdicts (CORE_ROW) in a fill's walk; a start outside it reads them once here and
 # leaves CORE_ROW as it was. rc 1 when that board read fails. Used by row_start_gate and, for an item already queued,
-# start_item_prep (ar-8752).
+# core_pull and outside_mark (ar-8752, ar-10596): a start reads no core verdict.
 core_gate() {
   dispatch_off_project "${DISPATCH_CORE_PROJECTS:-}" "$1" || return 0
   local CORE_ROW=$CORE_ROW feed
