@@ -53,7 +53,7 @@
     "telemetry": {"writers": [".config/shared-hooks/startup-telemetry.sh", "private:.local/bin/agentctl-worktree-gc", "private:.local/bin/agentctl-log-rotate"], "holds": "Claude startup rows and worktree-gc logs"},
     "token-usage": {"writer": ".local/lib/agent-usage-tokens.py", "holds": "nightly token-usage snapshots, one a day"},
     "unit-exits": {"writer": ".local/bin/agent-web-exit", "holds": "each start and stop of a watched user unit with its cause, one JSONL a unit, synced so any machine reads the lease holder's", "lazy": true},
-    "watch-requests": {"writer": "private:.local/src/watch-companion-loop/lease.sh", "holds": "a peer's Sentinel verb request and the holder's answer, one .req and .res per id"},
+    "watch-requests": {"writer": "private:.local/src/watch-companion-loop/lease.sh", "holds": "a peer's Sentinel verb request and the holder's answer, one .req and .res per id, made on use", "lazy": true},
     "watches": {"writers": ["private:.local/bin/watch-companion-loop", "private:.local/src/watch-companion-loop/pause.sh", "skill:sentinel", "skill:night-shift"], "holds": "Sentinel watch manifests"},
     "wt": {"writer": ".local/src/tmux/lib/worktree-done.sh", "holds": "the worktree done and reap log"}
   }
