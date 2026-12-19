@@ -1259,8 +1259,8 @@ fn a_deploy_run_on_the_proof_tag_that_recorded_no_deployment_is_no_red() {
     );
 }
 
-/// A store release workflow (the platform monorepo's mobile-local-release.yml): a dispatch with submit=false builds and
-/// skips every submit job (run 50408300939, 2026-12-18), so it deployed nothing and resolves to no
+/// The platform monorepo's mobile-local-release.yml: a dispatch with submit=false builds and skips
+/// every submit job (run 50408300939, 2026-12-18), so it deployed nothing and resolves to no
 /// release by right; run 47725673565's submit-android succeeded and recorded no Deployment, a red.
 #[test]
 fn a_deploy_run_counts_only_when_one_of_its_deploy_jobs_succeeded() {
