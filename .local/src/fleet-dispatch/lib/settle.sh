@@ -50,7 +50,9 @@ reap_settle() {
   settle_row "$1" "$it"
   # Closed, its mark goes at once: an item put back (agent-queue reopen) starts with no miss on record.
   [ "$(item_state "$1" "$it")" != "done" ] || reap_seen "$1"
-  [ -n "${6:-}" ] || reap_archive "$1" "$2" "$3" "${7:-}" "$it"
+  # Only a host that does not answer (host_lost) keeps its tree: a reboot or OOM kill leaves the worker up, and the trees
+  # left there held slots every wt new scanned, 18 s of an hp-victus launch (ar-10366).
+  [ "${why%%$'\t'*}" = "host ${6:-} lost" ] || reap_archive "$1" "$2" "$3" "${7:-}" "$it"
 }
 
 # run_liveness <agent> <var> -- sets <var> to the witness a run of this agent is judged gone by: its run type's
