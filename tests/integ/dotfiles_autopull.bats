@@ -163,7 +163,8 @@ STUB
 }
 
 # wanted <unit> <ActiveState> <InactiveExitTimestampMonotonic> [target] -> a link in <target>.wants
-# (timers.target by default) that the systemctl stub serves as a loaded unit in that state
+# (timers.target by default) that the systemctl stub serves as a loaded unit in that state, and
+# as active once a start runs it
 wanted() {
   mkdir -p "$HOME/.config/systemd/user/${4:-timers.target}.wants"
   : >"$HOME/.config/systemd/user/${4:-timers.target}.wants/$1"
@@ -171,6 +172,7 @@ wanted() {
   printf '%s\n' "$2" >"$NOTES_FIXTURE/systemctl.show.$1.ActiveState"
   printf '%s\n' "$3" >"$NOTES_FIXTURE/systemctl.show.$1.InactiveExitTimestampMonotonic"
   printf '%s\n' "$3" >"$NOTES_FIXTURE/systemctl.show.$1.ConditionTimestampMonotonic"
+  printf 'active\n' >"$NOTES_FIXTURE/systemctl.start.$1.ActiveState"
 }
 
 @test "a pass starts a wanted timer the user manager never started, and leaves a stopped or running one alone (ar-10035)" {
@@ -187,7 +189,7 @@ wanted() {
   : >"$NOTES_FIXTURE/systemctl.active.timers.target"
   run "$PULL" --now "$PUB"
   assert_success
-  assert_line '~: started fleet-node-publish.timer fleet-pulse.timer, linked into timers.target.wants after this user manager started'
+  assert_line '~: started fleet-node-publish.timer fleet-pulse.timer, wanted by timers.target but not started since this user manager came up'
   assert_called 'systemctl --user start -- fleet-node-publish.timer fleet-pulse.timer'
   # Once started, the next pass has nothing to start and says nothing.
   wanted fleet-node-publish.timer active 7000000
@@ -195,8 +197,32 @@ wanted() {
   : >"$NOTES_FIXTURE/calls.log"
   run "$PULL" --now "$PUB"
   assert_success
-  refute_line --partial 'timers.target.wants'
+  refute_line --partial 'timers.target'
   assert_not_called 'systemctl --user start'
+}
+
+@test "a pass starts a wanted timer its start condition skipped once the condition holds, and names it only then (ar-10533)" {
+  printf '#!/bin/sh\n' >"$SANDBOX/deploy-stub" && chmod +x "$SANDBOX/deploy-stub"
+  export DOTFILES_DEPLOY="$SANDBOX/deploy-stub"
+  # Both were skipped at boot: day-log on ~/.agent/.sync/peer, fleet-pulse on its token.
+  wanted day-log.timer inactive 0
+  wanted fleet-pulse.timer inactive 0
+  for u in day-log.timer fleet-pulse.timer; do
+    printf '5632982\n' >"$NOTES_FIXTURE/systemctl.show.$u.ConditionTimestampMonotonic"
+    printf 'no\n' >"$NOTES_FIXTURE/systemctl.show.$u.ConditionResult"
+  done
+  # A stopped timer that had passed its check stays stopped.
+  wanted theme-day.timer inactive 5632982
+  printf 'yes\n' >"$NOTES_FIXTURE/systemctl.show.theme-day.timer.ConditionResult"
+  # The machine joined the store, but fleet-pulse still has no token, so its start is skipped again.
+  printf 'inactive\n' >"$NOTES_FIXTURE/systemctl.start.fleet-pulse.timer.ActiveState"
+  : >"$NOTES_FIXTURE/systemctl.active.timers.target"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_called 'systemctl --user start -- day-log.timer fleet-pulse.timer'
+  assert_line '~: started day-log.timer, wanted by timers.target but not started since this user manager came up'
+  refute_line --partial 'fleet-pulse'
+  refute_line --partial 'theme-day'
 }
 
 @test "a pass starts a path unit linked into default.target.wants after boot, never a wanted service there" {
@@ -212,7 +238,7 @@ wanted() {
   : >"$NOTES_FIXTURE/systemctl.active.default.target"
   run "$PULL" --now "$PUB"
   assert_success
-  assert_line '~: started fleet-promote.path, linked into default.target.wants after this user manager started'
+  assert_line '~: started fleet-promote.path, wanted by default.target but not started since this user manager came up'
   assert_called 'systemctl --user start -- fleet-promote.path'
   refute_line --partial 'llama-server'
 }
@@ -225,7 +251,7 @@ wanted() {
   : >"$NOTES_FIXTURE/systemctl.fail.start"
   run "$PULL" --now "$PUB"
   assert_success
-  assert_line '~: fleet-node-publish.timer linked into timers.target.wants never started, and starting them failed: systemctl --user start fleet-node-publish.timer'
+  assert_line '~: fleet-node-publish.timer wanted by timers.target never started, and starting them failed: systemctl --user start fleet-node-publish.timer'
 }
 
 @test "a failed attach after a fast-forward is named on the line, and the pull still succeeds" {
