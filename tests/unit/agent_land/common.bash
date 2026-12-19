@@ -519,7 +519,12 @@ case "$method $path" in
 'GET git/commits/'*) n=$(cat "$F/fj.mirror.lacks" 2>/dev/null || echo 0)
   [ "$n" -eq 0 ] || { echo $((n - 1)) >"$F/fj.mirror.lacks"; echo '{"message":"object does not exist"}'; echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22; }
   echo '{}' ;;
-'GET branch_protections') cat "$F/fj.protections" 2>/dev/null || echo '[]' ;;
+# fj.protections.403: the token is no repo admin, so the rules read is refused (home-config, ar-10593)
+'GET branch_protections') [ ! -f "$F/fj.protections.403" ] || { echo '{"message":"user should be an owner or a collaborator with admin write of a repository"}'; echo 'curl: (22) The requested URL returned error: 403' >&2; exit 22; }
+  cat "$F/fj.protections" 2>/dev/null || echo '[]' ;;
+# fj.branch: the base's own branch read, which needs no admin; fj.branch.fail: it fails too
+'GET branches/'*) [ ! -f "$F/fj.branch.fail" ] || { echo 'curl: (7) Failed to connect' >&2; exit 7; }
+  cat "$F/fj.branch" 2>/dev/null || echo '{"name":"main","protected":false,"enable_status_check":false}' ;;
 # fj.prior.json: an earlier Forgejo PR, #1641 (in o/r or o/hc), that the item records
 'GET pulls/1641') cat "$F/fj.prior.json" ;;
 # fj.search.json: the owner's open PRs (page 1; later pages none); fj.search.fail: the search fails;

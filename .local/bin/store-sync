@@ -312,9 +312,23 @@ apply_merge_drivers() {
 # Two requeues of one item (both sides changed `requeued:`, each now_utc's fixed-width UTC: one length, ending in `Z`, else it
 # conflicts) take every key set two ways from the later requeue the same way: it is the return to the queue in force, and its note: and lost: say why. Why: p59 was requeued on one
 # host at 15:17:54Z for a PR conflict and on hp-victus at 15:20:37Z for an OOM kill, a lost copy after #5742 (2026-12-13, ar-3439).
+# Where none of those rules picks a side, `landed_by:` and `sessions:` set two ways (both sides kept the key) take the union of
+# both sides' space-separated entries, this side's first, and sync.log names the keys: each is an append-only list, so two
+# writers on one run each adding their own entry are both right. A winner still decides them: a later close only re-recorded a
+# landing, and its pair is no credit. Why: on ucp-4732 the worker's agent-land and a coordinator's land train each recorded its
+# own <session>=<pr> pair on the running item, and the coordinator's went to lost (2026-12-18, ar-10030).
 # Any other key set two ways still conflicts. That conflict, a repeated key, a line that is not `key: value`, or a side with no `---`
 # (an empty base, both sides adding the item, is fine) keeps this side whole and the other as a lost
 # file (keep_ours). `requeued:` is written only by agent-queue's move back to queued after a run.
+# LIST_UNION_AWK: merge-item's awk function list_union(k, o, t), the rule above for the two list keys. It returns the line
+# `k: <entries of o, then those of t not in o>` and adds k to un (the keys sync.log names), or "" when k is not
+# landed_by or sessions, or a side dropped it (o or t is SUBSEP). o and t are whole `key: value` lines.
+LIST_UNION_AWK='function list_union(k, o, t,   x, i, m, seen, out) {
+  if ((k != "landed_by" && k != "sessions") || o == SUBSEP || t == SUBSEP) return ""
+  sub(/^[^:]*:[[:space:]]*/, "", o); sub(/^[^:]*:[[:space:]]*/, "", t); m = split(o " " t, x, " ")
+  for (i = 1; i <= m; i++) if (!(x[i] in seen)) { seen[x[i]] = 1; out = out (out == "" ? "" : " ") x[i] }
+  un = un " " k ":"; return k ": " out }
+'
 cmd_merge_item() {
   [ $# -eq 4 ] || die "merge-item needs <base> <ours> <theirs> <path>"
   local tmp f ro rt so st sb mk=
@@ -336,7 +350,7 @@ cmd_merge_item() {
   for f in 1 2 3; do sed -n '/^---$/,$p' "${!f}" > "$tmp/rest$f"; done
   case "$4" in queue/running/*) mk=started ;; queue/review/*) mk=review ;; esac
   # An empty base has no lines, so each file is told by its name.
-  if awk -v mk="$mk" -v won="$tmp/won" 'FILENAME == ARGV[1] {s = 1} FILENAME == ARGV[2] {s = 2} FILENAME == ARGV[3] {s = 3}
+  if awk -v mk="$mk" -v won="$tmp/won" "$LIST_UNION_AWK"'FILENAME == ARGV[1] {s = 1} FILENAME == ARGV[2] {s = 2} FILENAME == ARGV[3] {s = 3}
           end[s] { next }
           $0 == "---" { end[s] = 1; next }
           { i = index($0, ":"); k = substr($0, 1, i - 1)
@@ -365,10 +379,10 @@ cmd_merge_item() {
                   o = (2, k) in v ? v[2, k] : SUBSEP; t = (3, k) in v ? v[3, k] : SUBSEP
                   if (o == t || t == b) r = o; else if (o == b) r = t
                   else if (e) r = e == 2 ? o : t
-                  else if (ro && !rt) r = o; else if (rt && !ro) r = t; else exit 1
-                  if (r != SUBSEP) print r } }' "$1" "$2" "$3" > "$tmp/out" &&
+                  else if (ro && !rt) r = o; else if (rt && !ro) r = t; else if ((r = list_union(k, o, t)) == "") exit 1
+                  if (r != SUBSEP) print r } if (un != "") print "set" un " two ways; kept every entry of both sides" > won }' "$1" "$2" "$3" > "$tmp/out" &&
      git merge-file -q -p "$tmp/rest2" "$tmp/rest1" "$tmp/rest3" >> "$tmp/out"; then
-    [ ! -s "$tmp/won" ] || QUIET=1 log "merge-item: $4 $(cat "$tmp/won")"
+    [ ! -s "$tmp/won" ] || QUIET=1 log "merge-item: $4 $(paste -sd ';' "$tmp/won")"
     cat "$tmp/out" > "$2"; rm -rf "$tmp"; return 0
   fi
   rm -rf "$tmp"
@@ -724,7 +738,8 @@ cmd_merge_board() {
 }
 
 # renumbered_rows <merge>: each row the merge's board driver gave a new id (cmd_merge_board step 1), as
-# `<project>\t<old>\t<new>\t<this side's words>\t<the other host's words>`: a row of the first parent that
+# `<project>\t<old>\t<new>\t<this side's words>\t<the other host's words>\t<plans>`, where <plans> are the
+# `#plan/<slug>` tags of an epic( row, space-separated (plan_epic_propose files them): a row of the first parent that
 # stands in the merge under an id neither parent has, where the second parent took the old id too, in any file
 # of the project. Ids anywhere on the line are masked when the lines are compared, since the
 # driver moves `#after/` refs too.
@@ -738,12 +753,18 @@ renumbered_rows() {
       awk -v proj="$(sed -E 's#/README\.md$##; s#.*/##' <<<"$f")" -v re='<!-- id:[a-z][a-z0-9]*-[0-9]+' '
         function mask(s) { gsub(/[a-z][a-z0-9]*-[0-9]+/, "#", s); return s }
         function words(s) { sub(/^[ \t]*- \[.\] /, "", s); sub(/<!--.*/, "", s); gsub(/#[^ ]+/, "", s); return s }
+        function plans(s,  o) {
+          if (s !~ /^[ \t]*- \[.\] epic\(/) return ""
+          sub(/<!--.*/, "", s)
+          while (match(s, /#plan\/[a-z0-9][a-z0-9._-]*/)) { o = o (o == "" ? "" : " ") substr(s, RSTART + 6, RLENGTH - 6); s = substr(s, RSTART + RLENGTH) }
+          return o
+        }
         match($0, re) {
           id = substr($0, RSTART + 8, RLENGTH - 8)
           if (FILENAME == ARGV[1]) { one[id] = $0; k = mask($0); n[k]++; at[k] = id }
           else if (FILENAME == ARGV[2]) two[id] = $0
           else if (!(id in one) && !(id in two) && n[k = mask($0)] == 1 && (at[k] in two))
-            printf "%s\t%s\t%s\t%s\t%s\n", proj, at[k], id, words(one[at[k]]), words(two[at[k]])
+            printf "%s\t%s\t%s\t%s\t%s\t%s\n", proj, at[k], id, words(one[at[k]]), words(two[at[k]]), plans(one[at[k]])
         }' <(g show "$m^1:$f" 2>/dev/null) <(g grep -h -F '<!-- id:' "$m^2" -- "${f%/README.md}" 2>/dev/null) \
         <(g show "$m:$f" 2>/dev/null)
     done
@@ -751,16 +772,20 @@ renumbered_rows() {
 
 # follow_renumbered <merge>...: each active queue item on a row a merge renumbered follows it to the new id
 # (agent-queue rehome --to), when the item's words share more with this side's row than with the other
-# host's row on the old id: both hosts' items can name the old id, and only this side's row moved.
-# rc 1 when the queue could not be read or a rehome failed, so follow_merges reads those merges again.
+# host's row on the old id: both hosts' items can name the old id, and only this side's row moved. A
+# renumbered epic's plans follow it too (follow_plan_epics).
+# rc 1 when the queue could not be read or a rehome or plan rewrite failed, so follow_merges reads those merges again.
 follow_renumbered() {
-  local m p x y ours theirs slug out aq rc=0 hint
+  local m p x y ours theirs plans slug out aq rc=0 hint
   # Under systemd the login PATH is absent, as for notify.
   aq=$(command -v agent-queue 2>/dev/null) || aq="$HOME/.local/bin/agent-queue"
-  [ -x "$aq" ] || { log "renumber: no agent-queue here, so no queue item followed a renumbered row"; return 0; }
+  [ -x "$aq" ] || { log "renumber: no agent-queue here, so no queue item followed a renumbered row"; aq=''; }
   for m in "$@"; do
-    while IFS=$'\t' read -r p x y ours theirs; do
+    while IFS=$'\t' read -r p x y ours theirs plans; do
       [ -n "$y" ] || continue
+      # shellcheck disable=SC2086 # plans is a space-separated list of slugs
+      [ -z "$plans" ] || follow_plan_epics "$p" "$x" "$y" "$m" $plans || rc=1
+      [ -n "$aq" ] || continue
       hint="agent-queue rehome $x --from $p --board $p --to $y --slug <slug>"
       out=$("$aq" list --json --state active 2>/dev/null | jq -r --arg r "$p:$x" --arg o "$ours" --arg t "$theirs" '
         def words: ascii_downcase | [scan("[a-z0-9]{3,}")] | unique;
@@ -779,6 +804,26 @@ follow_renumbered() {
         fi
       done <<<"$out"
     done < <(renumbered_rows "$m")
+  done
+  return "$rc"
+}
+
+# follow_plan_epics <project> <old> <new> <merge> <slug>...: each plan whose `#plan/<slug>` tag the renumbered
+# epic row carries names the new id on its `epic:` line (plan_epic_follow), so it does not point at the other
+# host's row on the old id (ar-10171). rc 1 when a rewrite failed, so the merge is read again (a plan already
+# rewritten is not rewritten twice); a host with no plan store logs it and moves on, as one with no agent-queue does.
+follow_plan_epics() {
+  local p="$1" x="$2" y="$3" m="$4" s out rc=0
+  shift 4
+  for s; do
+    # a subshell: the plan reader's load stays out of this shell
+    out=$(. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/plan-phases.sh" && plan_epic_follow "$x" "$y" "$s" 2>&1)
+    case $? in
+      0) if [ -n "$out" ]; then log "renumber: plan $s follows its epic $p:$x to $y (merge $(g rev-parse --short "$m"))"
+         else log "renumber: $p:$x is now $y, and no plan $s.md names epic: $x; a plan that serves it needs epic: $y"; fi ;;
+      2) log "renumber: $p:$x is now $y, and this host has no plan store or agent-queue build to rewrite plans with; plan $s.md needs epic: $y" ;;
+      *) log "renumber: plan $s names epic $p:$x, now $y, and the rewrite failed${out:+ ($out)}; set its epic: line to $y"; rc=1 ;;
+    esac
   done
   return "$rc"
 }
