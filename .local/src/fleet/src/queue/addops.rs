@@ -210,12 +210,27 @@ pub(super) fn account(given: &str, sid: &str) -> String {
     }
 }
 
+/// The model a Claude session runs on, read off its transcript (agent-core's main_model), for an
+/// item its own add or claim starts: fleet-dispatch start stamps model= on what it starts, and a
+/// hand session's item carried none, so the models report read it as unrecorded until the
+/// session's outcome row was written at its end. Empty with no session, an agent other than
+/// claude, or a transcript with no turn yet.
+pub(super) fn model(agent: &str, sid: &str) -> String {
+    if sid.is_empty() || !matches!(agent, "" | "claude") {
+        return String::new();
+    }
+    crate::ask::session::transcript(sid)
+        .map(|t| agent_core::transcript::main_model(&t))
+        .unwrap_or_default()
+}
+
 /// `add-item` with its task text in hand.
 fn add_item(c: &Call, text: &str) -> Result<i32, String> {
     let dir = Path::new(c.need("--dir")?);
     let (state, slug) = (c.need("--state")?, c.need("--slug")?);
     let sid = v(c, "--sid");
     let account = account(v(c, "--account"), sid);
+    let model = model(v(c, "--agent"), sid);
     let (row, profile) = (v(c, "--row"), v(c, "--profile"));
     let item = Item {
         slug,
@@ -244,6 +259,7 @@ fn add_item(c: &Call, text: &str) -> Result<i32, String> {
         host: v(c, "--host"),
         sid,
         account: &account,
+        model: &model,
         row,
         profile,
         takes: v(c, "--takes"),

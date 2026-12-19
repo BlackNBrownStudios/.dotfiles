@@ -383,7 +383,7 @@ settle_other_answer() {
   # The option it picks (agent-ask answer-names: "b", "b (human: ...)", "B"), and that option's meaning
   # from option_notes:, pipe-aligned with options:. The meaning is a skip only when it opens with one, so
   # "run it, do not cancel the deploy" is no skip.
-  pick=$(agent-ask answer-names "$aid" </dev/null 2>/dev/null)
+  pick=$(ask_read answer-names "$aid")
   if [ -n "$pick" ] && [[ $pick != *$'\n'* ]]; then
     IFS='|' read -r -a os <<<"$(sed -n '/^options: */{s///p;q;}' <<<"$ask")"
     IFS='|' read -r -a ns <<<"$(sed -n '/^option_notes: */{s///p;q;}' <<<"$ask")"

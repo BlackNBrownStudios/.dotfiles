@@ -40,6 +40,12 @@ impl Row {
 #[derive(Debug, Default)]
 pub struct Board {
     pub rows: Vec<Row>,
+    /// The open rows of each sheet's `## Waiting`, when read with `--waiting` ([`read_live`]): held
+    /// off the board until their gates clear.
+    pub waiting: Vec<Row>,
+    /// The open Tasks rows aimed at a release past their project's open version, when read with
+    /// `--later` (`agent-queue held-tasks`).
+    pub later: Vec<Row>,
     /// The raw lines waiting in the outbox or a project's inbox.
     pub inbox: Vec<String>,
 }
@@ -103,6 +109,14 @@ pub fn parse(json: &str) -> Option<Board> {
             .get("rows")
             .map(|r| r.items().iter().map(row).collect())
             .unwrap_or_default(),
+        waiting: v
+            .get("waiting")
+            .map(|r| r.items().iter().map(row).collect())
+            .unwrap_or_default(),
+        later: v
+            .get("later")
+            .map(|r| r.items().iter().map(row).collect())
+            .unwrap_or_default(),
         inbox: v
             .get("inbox")
             .and_then(|i| i.get("lines"))
@@ -114,11 +128,22 @@ pub fn parse(json: &str) -> Option<Board> {
 /// `notes [--profile P] board --json [--id K]...`: none when notes fails, prints nothing or prints
 /// no JSON. `notes` is a program name or path.
 pub fn read(notes: &str, profile: &str, ids: &[String]) -> Option<Board> {
+    read_with(notes, profile, ids, &[])
+}
+
+/// [`read`] with `--waiting`: the board's rows and the rows held in Waiting, whose gates a pass
+/// reads with the board's to release them (plan ar-10439 P2).
+pub fn read_live(notes: &str, profile: &str) -> Option<Board> {
+    read_with(notes, profile, &[], &["--waiting"])
+}
+
+/// [`read`] with these feed flags (`--waiting`, `--later`).
+pub fn read_with(notes: &str, profile: &str, ids: &[String], flags: &[&str]) -> Option<Board> {
     let mut cmd = Command::new(notes);
     if !profile.is_empty() {
         cmd.args(["--profile", profile]);
     }
-    cmd.args(["board", "--json"]);
+    cmd.args(["board", "--json"]).args(flags);
     for id in ids {
         cmd.args(["--id", id]);
     }
@@ -129,10 +154,11 @@ pub fn read(notes: &str, profile: &str, ids: &[String]) -> Option<Board> {
     parse(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// Every gate tag of the open rows, each once, in code point order.
+/// Every gate tag of the open rows, Waiting's included, each once, in code point order.
 pub fn open_tags(b: &Board) -> Vec<String> {
     b.rows
         .iter()
+        .chain(&b.waiting)
         .filter(|r| r.open())
         .flat_map(|r| r.tags.iter().cloned())
         .collect::<BTreeSet<_>>()
@@ -320,6 +346,22 @@ mod tests {
         assert_eq!(b.rows[0].tags, ["ask/KxL6vp"]);
         assert_eq!(b.rows[1].tags, ["rbw/f/n"]);
         assert_eq!(open_tags(&b), ["ask/KxL6vp", "rbw/f/n"]);
+    }
+
+    #[test]
+    fn the_open_tags_read_the_rows_held_in_waiting_too() {
+        let b = parse(
+            r#"{"rows":[{"id":"a-1","state":"open","tags":["after/a-9"]}],
+                "waiting":[{"id":"a-2","state":"open","section":"waiting","tags":["ask/k1","after/a-9"]},
+                           {"id":"a-3","state":"done","tags":["at/2026-12-20"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(b.waiting.len(), 2);
+        assert_eq!(open_tags(&b), ["after/a-9", "ask/k1"]);
+        assert!(
+            board("", "").waiting.is_empty(),
+            "no --waiting, no Waiting rows"
+        );
     }
 
     #[test]

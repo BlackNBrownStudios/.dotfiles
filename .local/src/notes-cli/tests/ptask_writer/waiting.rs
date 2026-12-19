@@ -215,3 +215,38 @@ fn a_filed_dup_and_an_owner_change_act_on_a_waiting_row_in_place() {
         "the inbox words join dm-4: {held}"
     );
 }
+
+#[test]
+fn release_moves_a_waiting_row_whole_to_the_top_of_tasks_once() {
+    let h = parked("waiting-release");
+    let o = agent(&h, &["release", "dm-1"]);
+    ok(&o);
+    assert!(
+        String::from_utf8_lossy(&o.stdout).starts_with("released - [ ] fix(ui): the pause menu"),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let sheet = h.sheet();
+    assert!(!h.waiting().contains("id:dm-1"), "{sheet}");
+    let tasks = &sheet[sheet.find("## Tasks").unwrap()..];
+    let first = tasks
+        .lines()
+        .find(|l| l.starts_with("- ["))
+        .unwrap_or_default();
+    assert!(first.contains("id:dm-1"), "released to the top: {sheet}");
+    assert!(
+        tasks.contains(&format!("id:dm-1 -->\n  {GOAL}\n  {CHECK}")),
+        "block whole: {sheet}"
+    );
+    assert_eq!(ids_of(&h.feed(&[])["rows"]), ["dm-1", "dm-2"]);
+
+    // A second release, as a rerun pass sends it, writes nothing and is no fault.
+    let o = agent(&h, &["release", "dm-1"]);
+    ok(&o);
+    assert_eq!(h.sheet(), sheet);
+    assert_eq!(sheet.matches("id:dm-1 ").count(), 1, "{sheet}");
+
+    // No open row with the id is a fault.
+    let o = agent(&h, &["release", "dm-9"]);
+    assert_eq!(o.status.code(), Some(1), "{}", h.sheet());
+}
