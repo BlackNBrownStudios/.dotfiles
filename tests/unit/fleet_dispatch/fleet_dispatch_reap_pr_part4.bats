@@ -66,15 +66,19 @@ load 'fleet_dispatch_reap_pr'
   assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h2:0:12}, try 1 of 2)"
   assert_equal "$(grep -c 'gh run rerun 102' "$NOTES_FIXTURE/calls.log")" 0
   assert_equal "$(agent-queue show fix-crash --json | jq -r .steps_read)" "$h2 11,13"
-  # an escalated head stays parked pass after pass, and its jobs are read once
+  # an escalated head with no ask (a row's stamp, from before ar-9811) is asked about and held on that ask, not
+  # left parked with nobody to release it (ar-9901); its jobs are read once
   agent-queue set fix-crash "fix_human=$h3 fix" "fix_tries=2 $h3" >/dev/null
   lost_rollup "$h3" success failure
   fix_ended "$h3" FAIL MERGEABLE 103 11,13
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
+  assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h3:0:12} after 2 fix-ci tries, ask "
   run cmd_reap
+  refute_output --partial 'asked about queue item fix-crash'
+  refute_output --partial 'fix-ci queue item fix-crash'
   assert_equal "$(grep -c 'actions/jobs/11' "$NOTES_FIXTURE/calls.log")" 1
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .steps_read] | join("|")')" "review|$h3 11,13"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .steps_read, .fix_human] | join("|")')" "queued|$h3 11,13|$h3 fix"
 }
 
 
@@ -211,6 +215,28 @@ load 'fleet_dispatch_reap_pr'
   agent-queue set land-fix-crash 'title=land o/game#13 once the forge answers' >/dev/null
   run cmd_reap
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+}
+
+
+# ar-9850 (2026-12-13): (both items carry one queued stamp, so the step's earlier slug ranks it first.) A land step ar-8863's first lander filed (for its PR #5557) ended in review with no pr:; queued before its
+# parked item, it still outranked it and ar-8863 (#5557, land try 1 of 2) got no second lander.
+@test "reap: a land step in review whose session stopped owns nothing; its parked item's second lander starts" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  started_item a-land-fix-crash lab:game-agent-9 "" "" item:fix-crash review
+  agent-queue set a-land-fix-crash 'title=land o/game#12 (fix-crash) once the forge answers' >/dev/null
+  agent-queue set fix-crash "land_tries=1 $h1" >/dev/null
+  # NEGATIVE CONTROL: the step's session is live, so the step owns the PR and no lander starts
+  echo game-agent-9 >> "$NOTES_FIXTURE/tmux.sessions.lab"
+  fix_ended "$h1" PASS
+  run cmd_reap
+  refute_output --partial 'land queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .land_tries, .note] | join("|")')" "review|1 $h1|PR o/game#12 is worked by queue item a-land-fix-crash"
+  # The session stopped: the step owns nothing, and the second lander starts
+  : > "$NOTES_FIXTURE/tmux.sessions.lab"
+  run cmd_reap
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 2 of 2)"
 }
 
 

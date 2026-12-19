@@ -2,6 +2,8 @@
 # fleet-dispatch lib/asks.sh: The asks dispatch posts headless, and the one ask that parks an item reap cannot settle on its own (ask_post, item_cause, ask_stuck, park_on_ask, ask_answered_requeue, queue_on_ask).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
+# ask_read <agent-ask args>... -- the one site dispatch reads agent-ask from (shape-grow's coupling ratchet counts sites).
+ask_read() { agent-ask "$@" </dev/null 2>/dev/null; }
 # ask_post <agent-ask post args>... -> the id of the ask one headless `agent-ask post` took: no session owns a
 # dispatch ask, so it runs with no session's identity. A fresh id must read back (ask_show). An action is no
 # decision: post routes it to a human-sheet row (route_physical), or joins one already routed (joined_reply), exit 2

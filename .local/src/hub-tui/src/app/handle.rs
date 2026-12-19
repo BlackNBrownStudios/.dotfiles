@@ -12,8 +12,6 @@ impl App {
                 self.read_jobs();
                 if self.tab == Tab::Sessions && self.sessions_inner == "runners" {
                     self.read_fleet_shown();
-                } else if self.tab == Tab::Log && self.log_shows("verdicts") {
-                    self.read_fleet();
                 }
             }
             Msg::TokenFiles if self.tab == Tab::Costs => self.read_costs(),
@@ -140,7 +138,7 @@ impl App {
         }
     }
 
-    /// The board, forecast, ranked, costs, stack, settings and schedules reads; the rest go on to
+    /// The board, forecast, costs, stack, settings and schedules reads; the rest go on to
     /// `handle_alerts`.
     fn handle_boards(&mut self, m: Msg) {
         match m {
@@ -153,15 +151,8 @@ impl App {
             }
             Msg::Forecast(f) => {
                 self.controls.read(None, Some(forecast::schedule(&f)));
-                self.forecast = Some(*f);
                 if self.forecast_read.done() {
                     self.read_forecast();
-                }
-            }
-            Msg::Ranked(r) => {
-                self.ranked = Some(r);
-                if self.ranked_read.done() {
-                    self.read_ranked();
                 }
             }
             Msg::Costs(c) => {

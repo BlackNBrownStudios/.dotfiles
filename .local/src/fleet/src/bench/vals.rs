@@ -3,7 +3,7 @@
 //! An object literal and `. + {k: v}` are `Value::obj` and `Value::put` (json.rs).
 
 use crate::clock;
-use crate::json::Value;
+use crate::json::{self, Value};
 
 /// `.[]`: the items of an array or the values of an object; anything else has none.
 pub(crate) fn items(v: &Value) -> Option<Vec<&Value>> {
@@ -63,4 +63,42 @@ pub(crate) fn round1(x: f64) -> f64 {
 /// Two decimals, a half away from zero as jq's `round`.
 pub(crate) fn round2(x: f64) -> f64 {
     (x * 100.0).round() / 100.0
+}
+
+/// jq's `add`: null is its identity, so none or only nulls add to null, and one number keeps its text.
+pub(crate) fn add<'a>(vs: impl IntoIterator<Item = &'a Value>) -> Value {
+    vs.into_iter()
+        .fold(Value::Null, |a, v| match (a.as_f64(), v.as_f64()) {
+            (_, None) => a,
+            (None, Some(_)) => v.clone(),
+            (Some(x), Some(y)) => Value::Num(x + y),
+        })
+}
+
+/// core.sh's kv_json: jq's `from_entries` over the `key=value` lines, the text after a second `=` dropped;
+/// a value jq's `tonumber` refuses is null, and a repeated key keeps its place and takes the last.
+pub(crate) fn kv_json(text: &str) -> Value {
+    let mut out = Value::Obj(Vec::new());
+    for line in text.split('\n').filter(|l| !l.is_empty()) {
+        let mut f = line.split('=');
+        let key = f.next().unwrap_or_default();
+        let v = f.next().and_then(json::tonumber).unwrap_or(Value::Null);
+        out.put(key, v);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kv_json_matches_jq() {
+        let got = kv_json("a=1\n\nb=x\nc\na=2.50\nd=3=4\ne=\n");
+        assert_eq!(
+            got.to_pretty(),
+            "{\n  \"a\": 2.50,\n  \"b\": null,\n  \"c\": null,\n  \"d\": 3,\n  \"e\": null\n}"
+        );
+        assert_eq!(kv_json("").to_pretty(), "{}");
+    }
 }

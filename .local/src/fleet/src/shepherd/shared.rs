@@ -16,7 +16,7 @@ use super::ledger::note;
 use super::rows::{s, tostring, tsv};
 use super::sys::{self, cmd, now};
 use super::Ctx;
-use crate::json::Value;
+use crate::json::{values, Value};
 use std::path::PathBuf;
 
 fn word_byte(b: u8) -> bool {
@@ -88,14 +88,6 @@ fn cell(v: &Value) -> String {
         Value::Null => String::new(),
         v => tsv(&tostring(v)),
     }
-}
-
-/// The values of a JSON stream up to its first text that is not one, as jq reads them.
-pub(super) fn values(text: &str) -> Vec<Value> {
-    crate::json::stream(text)
-        .map_while(Result::ok)
-        .map(|(v, _)| v)
-        .collect()
 }
 
 /// The owner `.shared` holds for a fact: its last line's.

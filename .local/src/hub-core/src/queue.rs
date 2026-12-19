@@ -165,13 +165,13 @@ pub struct Item {
     /// `ok`, `failed` or `cancelled`, once done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
-    /// The landing verdict agent-queue stamps at close (`OUTCOME_JQ`): `landed`, `no-pr`,
+    /// The landing verdict agent-queue stamps at close (fleet `src/queue/outcome.rs`): `landed`, `no-pr`,
     /// `unrated`, `failed` or `cancelled`. Every reader of whether an item landed reads this.
     /// Sent as `outcome`.
     #[serde(rename = "outcome", default, skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
     /// Who cancelled it: a session id, or the slug of the item the caller works; agent-queue's
-    /// `cancel_stamp` writes it. None for a cancel from before it did, or one a human made at
+    /// `close-stamp` store op writes it. None for a cancel from before it did, or one a human made at
     /// a terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancelled_by: Option<String>,

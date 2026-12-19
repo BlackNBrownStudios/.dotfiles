@@ -203,24 +203,6 @@ fn before_the_first_answer_it_says_it_is_reading() {
 }
 
 #[test]
-fn a_failed_fleet_bench_draws_the_fallbacks() {
-    let (tx, _rx) = std::sync::mpsc::channel();
-    let mut a = log_app(tx);
-    a.forecast = Some(Forecast::read_with("hub-test-no-such-fleet-bench"));
-    a.runner = Arc::new(Fake::default());
-    a.handle(key('f'));
-    let s = screen(&mut a, 160, 200);
-    assert!(
-        s.contains("No forecast: hub-test-no-such-fleet-bench"),
-        "{s}"
-    );
-    assert!(
-        s.contains("no baseline yet: fleet-bench forecast --baseline <label>"),
-        "{s}"
-    );
-}
-
-#[test]
 fn a_tab_request_switches_the_running_board() {
     let mut a = app(Tab::Home);
     // Entering Runners and Sessions read the fleet and fleet-bench; mark them already reading
@@ -797,7 +779,7 @@ fn infra_leads_with_its_strip_and_left_right_switch() {
     let s = screen(&mut a, 160, 200);
     let bar = s.lines().next().unwrap();
     assert!(
-        bar.contains("Infra  Alerts") && !bar.contains("Machines"),
+        bar.contains("Alerts  Infra") && !bar.contains("Machines"),
         "{s}"
     );
     assert!(
@@ -1076,7 +1058,7 @@ fn a_narrow_tab_bar_keeps_every_digit_and_the_open_tab_s_title() {
         .map(|s| s.content.as_ref())
         .collect();
     assert!(
-        bar.starts_with(" HUB  1  2  3  4  5  6  7  8  9  0  Infra  Alerts  Releases  Schedules "),
+        bar.starts_with(" HUB  1  2  3  4  5  6  7  8  9  0  Alerts  Infra  Releases  Schedules "),
         "{bar:?}"
     );
     let wide: String = a

@@ -51,6 +51,9 @@ pr_list_refresh_bg() {
 # check_pr_known, refused as it dies. `hand-session [<session>]`: the session, window and host a --running add records, tab
 # separated: with no session, this process's own (hand_start, hand_host); the session qualified with its world (qualified).
 # `plan-phases <plan>`: plan_phase_list, the checklist's one reader, for the phases-resolve op (src/queue/phaseresolve.rs).
+# `queued-order`: collect queued, the queued items as one JSON array in queue order (item-list --order), for native place
+# (src/queue/rowverbs.rs), which takes the order's env and mix config from here. `class-cfg`: class_cfg, the class mix config
+# (empty when the mix is off or its settings cannot be read), for native list and next (src/queue/lists.rs).
 cmd_glue() {
   # gate: none
   local dir list session='' window='' host=''
@@ -69,7 +72,12 @@ cmd_glue() {
       printf '%s\t%s\t%s\n' "$session" "$window" "$host" ;;
     plan-phases) [ $# -eq 2 ] || die "usage: agent-queue glue plan-phases <plan>"
       plan_phase_list "$2" ;;
-    *) die "usage: agent-queue glue pr-state <ref> [--now] | rbw-listing | pr-known <refs> | hand-session [<session>] | plan-phases <plan>" ;;
+    queued-order) [ $# -eq 1 ] || die "usage: agent-queue glue queued-order"
+      collect queued ;;
+    class-cfg) [ $# -eq 1 ] || die "usage: agent-queue glue class-cfg"
+      _settings_ready 2>/dev/null || true
+      class_cfg ;;
+    *) die "usage: agent-queue glue pr-state <ref> [--now] | rbw-listing | pr-known <refs> | hand-session [<session>] | plan-phases <plan> | queued-order | class-cfg" ;;
   esac
 }
 

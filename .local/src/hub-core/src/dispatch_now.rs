@@ -131,33 +131,6 @@ fn fixed_limits(h: &Value) -> Vec<Limit> {
     ]
 }
 
-/// One row per project the share cap counts.
-fn share_limits(h: &Value) -> Vec<Limit> {
-    let Some(projects) = h["project_share"]["projects"].as_object() else {
-        return Vec::new();
-    };
-    let hours = num(&h["project_share"]["hours"]);
-    let total = num(&h["project_share"]["total"]);
-    let mut names: Vec<_> = projects.keys().collect();
-    names.sort();
-    names
-        .into_iter()
-        .map(|name| {
-            let p = &projects[name];
-            let mut l = row(
-                "share",
-                &format!("Share: {name}"),
-                &format!("{}/{total}", num(&p["n"])),
-                &format!("{}%", num(&p["cap"])),
-                None,
-                &format!("items started in {hours}h"),
-            );
-            l.binding = p["full"] == true;
-            l
-        })
-        .collect()
-}
-
 /// Every limit the last pass judged, from its `headroom.json`, the one that held it marked. A hold
 /// that is no limit (an account, fleet-assess) is a row of its own.
 pub fn limits(h: &Value) -> Vec<Limit> {
@@ -166,7 +139,6 @@ pub fn limits(h: &Value) -> Vec<Limit> {
     for l in &mut out {
         l.binding = bound == Some(l.key.as_str());
     }
-    out.extend(share_limits(h));
     if bound == Some("gate") {
         let mut l = row("gate", "Gate", "", "", None, "");
         // A gate's figure is its hold, in the pass's words.
@@ -247,7 +219,6 @@ mod tests {
     fn headroom(held: Value, kind: Value) -> Value {
         json!({"total_live":28,"target":50,"live_runs":6,"units_max":6,"slots_free":0,
             "load":12.0,"load_cap":12.6,"load_room":0.6,"could_start":0,
-            "project_share":{"total":738,"hours":24,"projects":{"home-config":{"cap":30,"n":91,"full":false}}},
             "held":held,"held_kind":kind})
     }
 
@@ -319,20 +290,6 @@ mod tests {
             empty.iter().all(|l| !l.binding),
             "an empty queue is no limit"
         );
-    }
-
-    #[test]
-    fn a_full_share_is_marked_without_a_hold() {
-        let mut h = headroom(Value::Null, Value::Null);
-        h["project_share"]["projects"]["home-config"]["full"] = json!(true);
-        h["could_start"] = json!(5);
-        let l = limits(&h);
-        let bound: Vec<_> = l
-            .iter()
-            .filter(|l| l.binding)
-            .map(|l| l.key.as_str())
-            .collect();
-        assert_eq!(bound, ["share"]);
     }
 
     #[test]

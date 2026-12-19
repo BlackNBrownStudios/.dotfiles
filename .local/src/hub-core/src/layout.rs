@@ -118,14 +118,15 @@ pub const TABS: [Tab; 16] = [
     // Every report an agent filed for the human (`hub_core::reports`, from `notes report list`):
     // Today is one table, what needs the human first, then today's and the week's unread, the
     // day's digests and the human's own captures (its state chips pick one); Archive is every
-    // other report, a table of its own with a `day:` filter.
+    // other report, a table of its own with a `day:` filter. Rundowns are the shepherd's sum-ups
+    // (`fleet-shepherd log --rundown`): a report to the human too.
     Tab {
         id: "reports",
         site: "work",
         group: "Today",
         title: "Reports",
         question: "What did agents report to me?",
-        sections: &["reports", "archive"],
+        sections: &["reports", "archive", "rundowns"],
         inner: &[
             Inner {
                 id: "today",
@@ -136,6 +137,11 @@ pub const TABS: [Tab; 16] = [
                 id: "archive",
                 title: "Archive",
                 sections: &["archive"],
+            },
+            Inner {
+                id: "rundowns",
+                title: "Rundowns",
+                sections: &["rundowns"],
             },
         ],
     },
@@ -213,10 +219,19 @@ pub const TABS: [Tab; 16] = [
         // The rail, then the picked state's panel: its one table (`state`, under that state's
         // chip), for the inbox every waiting line with its triage actions (`inbox`), for the
         // agent backlog the candidates, for the intake link its gates (`gates`: the daily
-        // cap, the admission window, each board's intake and inbox, and the hours), or, for the
+        // cap, the admission window, each board's intake and inbox, and the hours) and every
+        // line's trace through them (`intake`), or, for the
         // dispatch link, its controls (`controls`: the dispatch, class mix and row kind settings,
         // and each project's dispatch, share and focus).
-        sections: &["flow", "state", "inbox", "candidates", "gates", "controls"],
+        sections: &[
+            "flow",
+            "state",
+            "inbox",
+            "candidates",
+            "gates",
+            "intake",
+            "controls",
+        ],
         inner: &[],
     },
     // Every agent at work: the sessions (one row each, an opened one's page), the runners that
@@ -254,13 +269,10 @@ pub const TABS: [Tab; 16] = [
         group: "Record",
         title: "Log",
         question: "What happened?",
-        sections: &[
-            "work", "day", "history", "actions", "changes", "intake", "rundowns", "verdicts",
-            "ranked", "forecast",
-        ],
+        sections: &["work", "day", "history", "actions", "changes"],
         // One inner tab per record. The day's history is its day picker, so it rides with Day.
-        // The forecast sits with Ranked: both say how the week's sessions ran, and both are
-        // heavy reads (every transcript, fleet-bench) that run only when that tab is opened.
+        // Intake went to Flow's intake panel and Rundowns to Reports; Judges and Ranked were
+        // removed (their CLIs stay: `agentctl-session-outcomes worst`, `fleet-bench`).
         inner: &[
             Inner {
                 id: "work",
@@ -281,26 +293,6 @@ pub const TABS: [Tab; 16] = [
                 id: "changes",
                 title: "Changes",
                 sections: &["changes"],
-            },
-            Inner {
-                id: "intake",
-                title: "Intake",
-                sections: &["intake"],
-            },
-            Inner {
-                id: "rundowns",
-                title: "Rundowns",
-                sections: &["rundowns"],
-            },
-            Inner {
-                id: "judges",
-                title: "Judges",
-                sections: &["verdicts"],
-            },
-            Inner {
-                id: "ranked",
-                title: "Ranked",
-                sections: &["ranked", "forecast"],
             },
         ],
     },
@@ -579,12 +571,10 @@ pub const FOLD_ROWS: usize = 50;
 /// pages at `FOLD_ROWS`. Page size is never cut to fit a page's height: a shared table's rows
 /// scroll inside its own panel on a desk (app.css `.tbl-body`), so a tab stays under three screens
 /// at 1400x900 at any page size (render.mjs, dashboards.md rule 4). The server pages each with its
-/// section's data (`table::page`, and `table::page_of` for Log's rundown cards), so the page holds
-/// no copy. Why each size:
+/// section's data (`table::page`, and `table::page_of` for Reports' rundown cards), so the page
+/// holds no copy. Why each size:
 /// - A rundown is a card, not a table row, so it does not scroll in a panel: Rundowns was 6,362 px
 ///   unpaged (2026-11-12).
-/// - Judges' two verdict tables share Log's tab: at 20 each the fixture drew 2,707 px
-///   (2026-11-18), so 18.
 /// - Candidates page at the TUI fold, `queue::CANDIDATES_SHOWN` (30).
 /// - Jobs' rows are one line and Unity gates alone finish about a thousand runs a day: 200; an
 ///   opened run's jobs page as Jobs, so a matrix run is one page and its Steps fold, drawn from
@@ -593,7 +583,6 @@ pub const FOLD_ROWS: usize = 50;
 ///   an opened suite's tests page as its suites.
 pub const PAGE_ROWS: &[(&str, usize)] = &[
     ("rundowns", 30),
-    ("verdicts", 18),
     ("candidates", 30),
     ("jobs", 200),
     ("runs", 100),
@@ -635,12 +624,14 @@ pub const RETIRED: &[(&str, &str)] = &[
     ("ci", "infra"),
     ("machines", "infra"),
     // The TUI's Today and History and agent-web's Actions: Log's day view, its day list and its
-    // folded Actions section. The TUI's Forecast (its timeline is the Sessions ETA column and
-    // detail pane) left its burn-up and baseline as Log's Forecast section.
+    // folded Actions section.
     ("today", "log"),
     ("history", "log"),
     ("actions", "log"),
-    ("forecast", "log"),
+    // The TUI's Forecast: its timeline is the Sessions ETA column and detail pane. Its burn-up
+    // and baseline were Log's Forecast section until P5 of after-teh-kblab-refafotdc-cached-teacup.md
+    // removed it with Ranked (`fleet-bench forecast` stays).
+    ("forecast", "sessions"),
     // The Outbox tab (the landing page until 2026-11-05) is a section of Daily, opened from its
     // nav; Focus is Daily, the daily note's own name.
     ("outbox", "daily"),
@@ -748,6 +739,16 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     // Flow tab's inbox section, opened from the rail's inbox (2026-12-05, P4 of
     // can-we-do-a-frolicking-mitten.md).
     ("daily", "outbox-intake", "flow", "inbox"),
+    // Log down to Work, Day, Actions and Changes (2026-12-18, P5 of
+    // after-teh-kblab-refafotdc-cached-teacup.md): a rundown is a report to the human, the intake
+    // trace sits under Flow's intake link beside its gates and hours. Judges and Ranked were
+    // removed: a judge's page is its runner's on Sessions' Runners, and the sessions a day ran are
+    // Day's table.
+    ("log", "rundowns", "reports", "rundowns"),
+    ("log", "intake", "flow", "intake"),
+    ("log", "judges", "sessions", "fleet"),
+    ("log", "verdicts", "sessions", "fleet"),
+    ("log", "ranked", "log", "day"),
 ];
 
 /// A moved name that opens its new table under a state chip, on both surfaces: (tab, old
@@ -808,6 +809,11 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("#kblab/vitals", "#kblab/agents"),
     ("#agents/vitals", "#kblab/agents"),
     ("#daily/outbox-intake", "#flow/inbox"),
+    ("#log/rundowns", "#reports/rundowns"),
+    ("#log/intake", "#flow/intake"),
+    ("#log/judges", "#sessions/fleet"),
+    ("#log/verdicts", "#sessions/fleet"),
+    ("#log/ranked", "#log/day"),
 ];
 
 /// The table and chip a moved name opens under (`MOVED_CHIPS`), any case.

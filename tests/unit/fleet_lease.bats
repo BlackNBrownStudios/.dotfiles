@@ -229,6 +229,45 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   assert_success
 }
 
+@test "log names each move of the lease and who pinned it, which this machine's shallow refs miss" {
+  on a renew >/dev/null
+  ready b b
+  export FLEET_LEASE_NOW=$((T0 + 10))
+  human b pin b >/dev/null 2>&1
+  export FLEET_LEASE_NOW=$((T0 + 200))
+  on b renew >/dev/null
+  export FLEET_LEASE_NOW=$((T0 + 210))
+  on a renew >/dev/null
+  # a fetched only b's renew, shallow: its lease.git never saw the pin.
+  run -0 git -C "$SANDBOX/a/.sync/lease.git" log --format=%s refs/lease/origin/fleet
+  refute_output --partial "pinned by"
+  run on a log
+  assert_success
+  assert_line --index 0 --regexp '^[0-9-]+ [0-9:]+ a holds fleet until [0-9:]+ \(written on a\)$'
+  assert_line --index 1 --regexp '^[0-9-]+ [0-9:]+ b holds fleet until [0-9:]+, pinned by b \(written on b\)$'
+  # b's own renew is no move.
+  assert_equal "${#lines[@]}" 2
+  # With origin gone, backup's branch says the same.
+  conf "$R/gone.git"
+  run on a log
+  assert_success
+  assert_line --index 1 --partial "pinned by b"
+  run -2 on a log extra
+  assert_output --partial "usage: fleet-lease log"
+  run -2 on a log --lease tools
+  assert_output --partial "could not fetch the tools lease branch"
+}
+
+@test "log on a lease with no write in the window prints its last write, not a fetch failure" {
+  export GIT_COMMITTER_DATE="2020-01-01T00:00:00Z"
+  on a renew >/dev/null
+  unset GIT_COMMITTER_DATE
+  run on a log
+  assert_success
+  assert_line --index 0 --regexp '^(2019-12-31|2020-01-01) [0-9:]+ a holds fleet until [0-9:]+ \(written on a\)$'
+  assert_equal "${#lines[@]}" 1
+}
+
 @test "an agent session is refused pin, and the lease stays where it is" {
   on a fleet-dispatch 2>/dev/null
   run -1 agent CLAUDECODE=1 b pin b

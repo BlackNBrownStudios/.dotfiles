@@ -759,6 +759,45 @@ scorecard_with_data() {
   assert_output --partial '| opencode:glm | 2 | 1 | 1 | 1 | 0 | 1 |'
 }
 
+@test "scorecard Trainee section: each of the last 7 UTC days reads its trainee items landed, else that day's floor causes from trainee-floor.jsonl (ar-10582)" {
+  kpi_setup; kpi_fixture
+  export BENCH_SCORECARD_DIR="$HOME/lab/bench"
+  export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl" BENCH_TRAINEE_FLOOR_LOG="$SANDBOX/trainee-floor.jsonl"
+  export BENCH_DONE_ITEMS_CMD=done-stub BENCH_TRAINEE_CMD=false BENCH_PROMOTE_CMD=true
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$ITEMS" > "$SANDBOX/bin/done-stub"
+  chmod +x "$SANDBOX/bin/done-stub"
+  d0=$(date -u -d "@$T0" +%F) d1=$(date -u -d "@$(( T0 - 86400 ))" +%F) d2=$(date -u -d "@$(( T0 - 2 * 86400 ))" +%F) d7=$(date -u -d "@$(( T0 - 7 * 86400 ))" +%F)
+  # landed today: one by its trainee field, one by its lane_run; d1 landed only a non-trainee item; d7 is out of the window
+  {
+    echo "{\"slug\":\"a\",\"outcome\":\"landed\",\"finished\":\"${d0}T01:00:00Z\",\"trainee\":\"nim:nemotron\"}"
+    echo "{\"slug\":\"b\",\"outcome\":\"landed\",\"finished\":\"${d0}T02:00:00Z\",\"lane_run\":\"r1\"}"
+    echo "{\"slug\":\"c\",\"outcome\":\"landed\",\"finished\":\"${d1}T02:00:00Z\",\"lane_run\":\"r2\"}"
+    echo "{\"slug\":\"e\",\"outcome\":\"failed\",\"finished\":\"${d2}T02:00:00Z\",\"trainee\":\"nim:nemotron\"}"
+  } > "$ITEMS"
+  printf '%s\n' '{"id":"r1","lane":"trainee"}' '{"id":"r2","lane":"opus"}' > "$BENCH_LANE_LOG"
+  {
+    echo "{\"ts\":\"${d1}T03:00:00Z\",\"host\":\"workstation\",\"why\":\"shut, k3s nodes red\"}"
+    echo "{\"ts\":\"${d1}T05:00:00Z\",\"host\":\"razer-laptop\",\"why\":\"shut, k3s nodes red\"}"
+    echo "{\"ts\":\"${d1}T07:00:00Z\",\"host\":\"workstation\",\"why\":\"shut, k3s nodes red\"}"
+    echo "{\"ts\":\"${d0}T03:00:00Z\",\"host\":\"workstation\",\"why\":\"gotrain has a slot, and no queued or board row is one it takes\"}"
+    echo "{\"ts\":\"${d7}T03:00:00Z\",\"host\":\"workstation\",\"why\":\"out of the window\"}"
+  } > "$BENCH_TRAINEE_FLOOR_LOG"
+  rowj 'phases_done: 1' > "$SNAP"; sample_at 0
+  BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_line "  - $d0: 2 landed"
+  assert_line "  - $d1: 0 landed; shut, k3s nodes red (workstation); shut, k3s nodes red (razer-laptop)"
+  assert_line "  - $d2: 0 landed; no floor cause recorded"
+  refute_output --partial 'gotrain has a slot'
+  refute_output --partial 'out of the window'
+  refute_output --partial "$d7"
+  [ "$(grep -c '^  - 20' <<<"$output")" = 7 ]
+  # an unreadable queue says so
+  BENCH_DONE_ITEMS_CMD=false BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_output --partial "- Last 7 days: ? (the queue's done items unreadable)"
+}
+
 @test "scorecard: the Trainee section names the bars that hold the pair nearest to promotion" {
   kpi_setup; kpi_fixture
   export BENCH_SCORECARD_DIR="$HOME/lab/bench"

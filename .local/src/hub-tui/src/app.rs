@@ -11,12 +11,10 @@ use hub_core::alerts::Alert;
 use hub_core::boards::{self, DayRow, Watch};
 use hub_core::builds::{self, Builds, Scope};
 use hub_core::fleet::who::Who;
-use hub_core::fleet::ASK_FILTERS;
 use hub_core::home::Need;
 use hub_core::infra::Infra;
 use hub_core::jobs::{self, Job, Jobs, LogRef, Opts, Paths};
 use hub_core::links::{Kind, Link};
-use hub_core::outcomes::{self, Ranked};
 use hub_core::proposals::{self, Proposal};
 use hub_core::queue::{Candidate, Candidates, Queue};
 use hub_core::releases::{App as ReleaseApp, Changelog, Releases};
@@ -237,15 +235,7 @@ impl Tab {
 /// Log's sections after Work, the day and its history, their keys and headings, in the page's
 /// order (hub_core::layout's Log sections; `log_folds_are_the_layout` checks). A key opens the
 /// inner tab holding its section.
-const FOLDS: [(&str, char, &str); 7] = [
-    ("actions", 'a', "ACTIONS"),
-    ("changes", 'c', "CHANGES"),
-    ("intake", 'i', "INTAKE TRACE"),
-    ("rundowns", 's', "RUNDOWNS"),
-    ("verdicts", 'v', "JUDGES' VERDICTS"),
-    ("ranked", 'w', "RANKED SESSIONS"),
-    ("forecast", 'f', "FORECAST"),
-];
+const FOLDS: [(&str, char, &str); 2] = [("actions", 'a', "ACTIONS"), ("changes", 'c', "CHANGES")];
 
 /// A Log table's keys. Esc or Backspace with nothing to clear gives the keys back to Log; a key
 /// that is not the table's is Log's, so `n` still jumps and `a` still folds.
@@ -465,8 +455,6 @@ pub enum Msg {
     /// The history of the queue item whose detail is open, by slug.
     ItemHistory(Box<(String, Result<hub_core::item_history::History, String>)>),
     Forecast(Box<Forecast>),
-    /// `agentctl-session-outcomes worst`, or why it failed.
-    Ranked(Result<Vec<Ranked>, String>),
     /// `fleet-bench reds`, split for Alerts' Fixes section and its owners, or why it failed.
     Reds(Result<hub_core::reds::Reds, String>),
     /// The Alerts tab's join (hub_core::alerts) over the held Infra and reds.
@@ -655,8 +643,6 @@ pub struct App {
     session_want: Option<String>,
     pub files: BoardFiles,
     pub boards: Option<Boards>,
-    pub forecast: Option<Forecast>,
-    pub ranked: Option<Result<Vec<Ranked>, String>>,
     /// `fleet-bench reds`, the Alerts tab's Fixes and owners; None until the first read.
     pub reds: Option<Result<hub_core::reds::Reds, String>>,
     /// The Alerts tab's join; None until Prometheus and the reds have both answered.
@@ -755,8 +741,6 @@ pub struct App {
     pub hist_sel: usize,
     /// Log's inner tab shown (`hub_core::layout`'s Log groups): only its sections are drawn and read.
     pub log_inner: &'static str,
-    /// Which of `ASK_FILTERS` the answer judge's verdict list shows.
-    pub ask_filter: usize,
     /// Log's Work table; None until Log is first read.
     pub work: Option<hub_core::worklog::Gathered>,
     /// The view of Log's Work table.
@@ -769,7 +753,7 @@ pub struct App {
     pub actions: Option<hub_core::actions::Gathered>,
     /// The view of Log's Actions table.
     pub actions_table: DataTable,
-    /// The Actions table has the keys: its `f` and `s` are not the Forecast and Rundowns folds.
+    /// The Actions table has the keys: its own letters are not Log's.
     log_actions: bool,
     /// Where the page's sections start, from the last draw (n/N jump between them on Log and
     /// Infra), with the `hub_core::layout` section names.
@@ -796,7 +780,6 @@ pub struct App {
     /// A board file changed while no page shown draws it (`boards_shown`): read it when one shows.
     boards_stale: bool,
     forecast_read: Read,
-    ranked_read: Read,
     reds_read: Read,
     deliverables_read: Read,
     ladder_read: Read,
@@ -936,8 +919,6 @@ impl App {
             session_want: None,
             files: BoardFiles::from_env(),
             boards: None,
-            forecast: None,
-            ranked: None,
             reds: None,
             alerts: None,
             av: AlertsView::default(),
@@ -987,7 +968,6 @@ impl App {
             log_days: false,
             hist_sel: 0,
             log_inner: innertabs::first("log"),
-            ask_filter: 0,
             actions: None,
             actions_table: DataTable::default(),
             work: None,
@@ -1010,7 +990,6 @@ impl App {
             boards_read: Read::default(),
             boards_stale: false,
             forecast_read: Read::default(),
-            ranked_read: Read::default(),
             reds_read: Read::default(),
             deliverables_read: Read::default(),
             ladder_read: Read::default(),

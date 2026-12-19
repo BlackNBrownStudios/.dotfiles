@@ -95,6 +95,12 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
   agent-ask line [--options 'slug=meaning|...'] <id> <text...>
                                       append " - <text>" to a pending ask's context, so a later item
                                       joins it (fleet-dispatch's decision sheet), --options adding the answers it offers; rc 1 when not pending
+  agent-ask typed [--fleet|--harness] <text...>
+                                      rc 0 when the text is not the human typing (a prompt the fleet types, or a
+                                      notice the harness submits; --fleet or --harness asks one table only), 1 when it is, 2 when a table asked has no entries
+  agent-ask harness-prefixes          the harness-notice table as a compact JSON array (jq's --argjson); rc 1 when empty
+  agent-ask launch-ready <map> <harness> <mode>  the text a harness pane shows once <mode> is on (harnesses.json `ready`); rc 2 and
+                                      the reason when the map cannot say
   agent-ask settle-session <sid> answered [text...]
                                       close every pending ask a Claude session owns (the
                                       UserPromptSubmit hook): answered when the text picks an
@@ -175,6 +181,12 @@ whose resume failed to start, and `resumed_at` empty on an answered ask is still
 With runner.ask-resume.ENABLED no (agentctl disable ask-resume) an answer starts no model resume; it is
 still typed into a live asker and still wakes dispatch for held items. The test sandbox switches it off, so no test
 can start a real run by answering a gate.
+An answer that names another row after "reopen" ("reopen ar-1", in the answer or in the note of the
+option it picks) starts that row, not the asker (ask/named.rs, ar-10562): delivery reopens the row,
+or files a board row saying it could not, tags the asking row #after/<row>, returns each held item to
+its row behind it, and marks the resume spent without running it. Until that delivery has run, the
+ask still holds the asking row's #ask/ gate and its held items (agent-queue ask_pending), so no
+dispatch pass starts the asker first (ar-10567).
 
 A gate/approval is just an ask with kind=gate or kind=approval (options default approve|hold),
 e.g. "PR #1036 is green, merge it?". A gate is a session's own stop, and the judge rules on it as

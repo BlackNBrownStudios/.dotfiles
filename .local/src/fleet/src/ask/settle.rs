@@ -8,7 +8,7 @@ use super::answer::{
 use super::due::Out;
 use super::reply::{agrees, not_an_answer, oneline, picked_option};
 use super::set::{self, locked, pair};
-use super::sys::{self, Env, Opt};
+use super::sys::Env;
 use super::{judge, state, unroute, EX_BAD_CALL, EX_MISSING};
 use agent_core::asks::{files, named_options, Ask, Scope};
 use std::collections::HashSet;
@@ -18,14 +18,6 @@ use std::path::{Path, PathBuf};
 /// Whether `file` holds the line `line` exactly (`grep -x`).
 fn has_line(file: &Path, line: &str) -> bool {
     std::fs::read_to_string(file).is_ok_and(|t| t.lines().any(|l| l == line))
-}
-
-/// Whether the tables of prefixes say a prompt is not the human typing (`harness_text`, then
-/// `fleet_typed`, typed-prefixes.sh, in one shell): 0 one says so, 1 neither does, else a table
-/// could not be read.
-fn typed_by_fleet(text: &str) -> i32 {
-    let both = r#"harness_text "$1"; r=$?; [ "$r" -eq 1 ] || exit "$r"; fleet_typed "$1""#;
-    sys::bash(&["typed-prefixes.sh"], both, &[text], &Opt::default()).code
 }
 
 /// `settle-session <claude_session> answered [text...]`: the human typed into the session (the
@@ -54,10 +46,13 @@ pub fn settle_session(env: &Env, args: &[String]) -> Out {
         return (String::new(), EX_BAD_CALL);
     }
     let raw = args.get(2..).unwrap_or_default().join(" ");
-    match typed_by_fleet(&raw) {
-        0 => return (String::new(), 0),
-        1 => {}
-        _ => return (String::new(), EX_MISSING),
+    match agent_core::prefixes::typed_by_fleet(&raw) {
+        Ok(true) => return (String::new(), 0),
+        Ok(false) => {}
+        Err(why) => {
+            eprintln!("{why}");
+            return (String::new(), EX_MISSING);
+        }
     }
     let full = oneline(&raw);
     let text = first(&full, 200);
