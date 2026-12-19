@@ -860,7 +860,7 @@ test("Flow's intake panel says per hour what came in, what the gate did, and wha
   const rows = [...h.matchAll(/<tr><td class="n">(\d\d):00<\/td>((?:<td[^>]*>\d+<\/td>){5})<\/tr>/g)].map((m) => [...m[2].matchAll(/>(\d+)</g)].map((n) => Number(n[1])));
   assert.deepEqual(rows, [[3, 2, 1, 1, 0], [0, 0, 0, 0, 2]]);
   assert.match(h, /<td class="n warn">1<\/td>/, "a refused count is amber");
-  assert.match(h, /href="#log\/intake"/, "every line is Log's Intake");
+  assert.match(h, /Every line is in the trace below\./, "every line is the trace under the same panel, no link away");
 });
 
 test("a failed hours read says so and still draws the gates", () => {

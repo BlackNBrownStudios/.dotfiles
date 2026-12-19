@@ -1,13 +1,11 @@
 //! Log's sections that only this tab draws: the Work table (`hub_core::worklog`, what agent-web's
-//! Log leads with), the machinery's actions (`hub_core::actions`, the ledger agent-web's Actions
-//! section reads) and the shepherd's kept rundowns (`hub_core::boards::rundowns`). Each list stops
-//! at its cap and says how many it left out.
+//! Log leads with) and the machinery's actions (`hub_core::actions`, the ledger agent-web's
+//! Actions section reads). Each list stops at its cap and says how many it left out.
 
 use hub_core::actions::{Action, Gathered};
-use hub_core::boards::Rundown;
 use hub_core::layout::FOLD_ROWS;
 use hub_core::worklog::{self, Window, Work};
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 
 use crate::datatable::DataTable;
 use crate::fit::{cell, clip_line, Cell, Table};
@@ -19,16 +17,6 @@ pub const WORK_WINDOWS: [&str; 4] = ["", "today", "30d", "all"];
 const WORK_HEADER: [&str; 9] = [
     "STATE", "WHEN", "PROJECT", "WHAT", "PLAN", "KIND", "CI", "PR", "COST",
 ];
-
-/// What Log's Intake section says: the trace is read by agent-web alone.
-pub fn intake_note(p: Palette, w: usize) -> Vec<Line<'static>> {
-    let text = "Each line's steps from the inbox through triage, the gate (admitted, or refused and why), its board row, dispatch, queue item, session and PR, the refused ones first, are on agent-web, Log, Intake. The TUI does not read them.";
-    let words: Vec<&str> = text.split_whitespace().collect();
-    crate::fit::wrap(&words, " ", w.max(20))
-        .into_iter()
-        .map(|l| clip_line(Line::styled(l, p.dim()), w))
-        .collect()
-}
 
 /// A time today reads as its clock; an older one keeps its month and day.
 fn work_when(when: &str, today: &str) -> String {
@@ -203,55 +191,12 @@ pub fn actions(g: &Gathered, t: &DataTable, p: Palette, now: i64, w: usize) -> V
     out
 }
 
-/// The kept rundowns, newest first: when and its title, every one `Boards` kept (it reads at most
-/// `FOLD_ROWS`), then how many of `total` it left out; agent-web shows the body.
-pub fn rundowns(rs: &[Rundown], total: usize, p: Palette, w: usize) -> Vec<Line<'static>> {
-    if rs.is_empty() {
-        return vec![Line::styled(
-            "  none kept yet: fleet-shepherd log --rundown writes one",
-            p.dim(),
-        )];
-    }
-    let mut out: Vec<Line<'static>> = rs
-        .iter()
-        .map(|r| {
-            clip_line(
-                Line::from(vec![
-                    Span::styled(format!("  {}  ", r.stamp), p.dim()),
-                    Span::raw(r.title.text().to_string()),
-                ]),
-                w,
-            )
-        })
-        .collect();
-    out.extend(older(total, rs.len(), p));
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use hub_core::actions::Action;
 
     use crate::fit::plain_text as text;
-
-    #[test]
-    fn the_dispatch_table_heads_its_judge_column_defined() {
-        use crate::fleettab::{
-            tests::{fixture, NOW},
-            verdicts,
-        };
-        let p = Palette { no_color: true };
-        for w in [60, 160] {
-            let s = text(&verdicts(&fixture(), "all", p, NOW, w));
-            let head = s.lines().find(|l| l.starts_with("WHEN")).unwrap();
-            assert!(!head.contains("CLEAR"), "{s}");
-            if w == 160 {
-                assert!(head.contains("DEFINED"), "{s}");
-                assert!(s.lines().any(|l| l.contains("yes")), "{s}");
-            }
-        }
-    }
 
     fn act(at: i64, verb: &str) -> Action {
         Action::new(at, "shepherd", verb, "agent-3\tstalled", "shepherd")
@@ -415,20 +360,5 @@ mod tests {
             120,
         ));
         assert!(none.contains("nothing in the last 24h"), "{none}");
-    }
-
-    #[test]
-    fn rundowns_list_stamp_and_title_and_count_the_rest() {
-        let p = Palette { no_color: true };
-        let r = |n: usize| Rundown {
-            file: format!("2026-11-05T12{n:02}Z.md"),
-            title: hub_core::display::Shown::name(&format!("what needs me {n}")),
-            stamp: format!("2026-11-05 12:{n:02} UTC"),
-            body_md: "x".into(),
-        };
-        let t = text(&rundowns(&[r(1), r(0)], 4, p, 120));
-        assert!(t.find("12:01 UTC  what needs me 1") < t.find("12:00 UTC  what needs me 0"));
-        assert!(t.ends_with("+2 older"), "{t}");
-        assert!(text(&rundowns(&[], 0, p, 120)).contains("none kept yet"));
     }
 }
