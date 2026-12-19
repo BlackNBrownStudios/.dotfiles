@@ -63,9 +63,6 @@ use crate::clock;
 use crate::json::{self, Value};
 use agent_core::priority;
 
-/// Minutes per aging step when `--age-step` is not given (AGENT_QUEUE_AGE_STEP's default).
-const AGE_STEP: i64 = 120;
-
 /// The header keys the class window reads: class_of's (tags, from, project, type) and started.
 const CLASS_HEADS: [&str; 5] = ["tags", "from", "project", "type", "started"];
 
@@ -107,21 +104,19 @@ pub(super) fn apply(
     }
     match base {
         None => by_bucket(items, &age),
-        Some(m) => mix(&m, items, &age),
+        Some(m) => mix(m, items, &age),
     }
 }
 
-/// The aging clock: `--age-step` minutes (digits alone, AGE_STEP when not given) and `--age-now`
+/// The aging clock: `--age-step` minutes (digits alone; the bash passes AGENT_QUEUE_AGE_STEP) and `--age-now`
 /// epoch seconds (the wall clock when not given or empty).
 fn age_of(c: &Call) -> Result<Age, String> {
-    let step = match c.flag("--age-step") {
-        None => AGE_STEP,
-        Some(s) => s
-            .parse::<i64>()
-            .ok()
-            .filter(|_| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-            .ok_or_else(|| format!("item-list: --age-step must be whole minutes: {s}"))?,
-    };
+    let s = c.need("--age-step")?;
+    let step = s
+        .parse::<i64>()
+        .ok()
+        .filter(|_| crate::ere::digits(s))
+        .ok_or_else(|| format!("item-list: --age-step must be whole minutes: {s}"))?;
     let now = match c.flag("--age-now").filter(|s| !s.is_empty()) {
         None => clock::now(),
         Some(s) => s
@@ -196,7 +191,7 @@ fn ws_split(s: &str) -> Vec<&str> {
 
 /// ORDER's `untagged($t)`: no word of the item's tags is `t`.
 fn untagged(it: &Value, t: &str) -> Result<bool, String> {
-    Ok(!ws_split(&tag_text(it.at("tags"))?).contains(&t))
+    Ok(!hold::has_word(&tag_text(it.at("tags"))?, t))
 }
 
 /// `(.k // "")` as the string a regex test reads; a value no regex can read is jq's error.
@@ -219,7 +214,7 @@ fn human_ask(it: &Value) -> Result<bool, String> {
     if !(tags.contains(" requested ") || tags.contains(" #requested ")) {
         return Ok(false);
     }
-    Ok(*it.or("asker", &Value::Str(String::new())) != Value::Str("agent".into()))
+    Ok(it.or("asker", &Value::Null).as_str() != Some("agent"))
 }
 
 /// lib/plan-phases.sh `chain_high`: an urgent or high item that waits on an `after:` and works a
@@ -248,7 +243,7 @@ fn tier(it: &Value, age: &Age) -> Result<f64, String> {
         Value::Str(w) => priority::rank(w).map_or(1.0, |r| r as f64),
         v => return Err(format!("item-list: priority is no word: {}", v.to_json())),
     };
-    if p <= 1.0 || age.step <= 0 || *it.at("state") != Value::Str("queued".into()) {
+    if p <= 1.0 || age.step <= 0 || it.at("state").as_str() != Some("queued") {
         return Ok(p);
     }
     let Some(r) = clock::jq_epoch(str_or_empty(it, "ready")?) else {
@@ -266,7 +261,7 @@ fn row_prio(it: &mut Value, rowprio: &Value) -> Result<(), String> {
     if r == Value::Null || !untagged(it, "red")? {
         return Ok(());
     }
-    if r == Value::Str("low".into()) && !untagged(it, "cleanup")? {
+    if r.as_str() == Some("low") && !untagged(it, "cleanup")? {
         it.put("priority", Value::Str("high".into()));
     } else {
         it.put("priority", r);
@@ -276,7 +271,7 @@ fn row_prio(it: &mut Value, rowprio: &Value) -> Result<(), String> {
 
 /// ORDER's `placed`: a queued item, not red, whose pos is a whole number.
 fn placed(it: &Value) -> Result<bool, String> {
-    if *it.at("state") != Value::Str("queued".into()) || !untagged(it, "red")? {
+    if it.at("state").as_str() != Some("queued") || !untagged(it, "red")? {
         return Ok(false);
     }
     let pos = match it.at("pos") {
@@ -284,7 +279,7 @@ fn placed(it: &Value) -> Result<bool, String> {
         v => v.text(),
     };
     let p = strip_nl(&pos);
-    Ok(!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    Ok(crate::ere::digits(p))
 }
 
 /// ORDER's `bucket`: the key an item sorts by before its queued time.
@@ -305,7 +300,7 @@ fn bucket(it: &Value, age: &Age) -> Result<Value, String> {
         Value::Bool(untagged(it, "red")?),
         Value::Bool(!placed),
         pos,
-        Value::Bool(*it.at("priority") != Value::Str("urgent".into())),
+        Value::Bool(it.at("priority").as_str() != Some("urgent")),
         Value::Bool(untagged(it, "sprint")?),
         Value::Bool(!human_ask(it)?),
         Value::Num(tier(it, age)?),
@@ -462,7 +457,7 @@ fn started_counts<'a>(
             continue;
         }
         let c = class_of(it, &ix)?;
-        if *it.at("state") == Value::Str("running".into()) {
+        if it.at("state").as_str() == Some("running") {
             *live.entry(c.clone()).or_default() += 1.0;
         }
         *window.entry(c).or_default() += 1.0;
@@ -470,12 +465,11 @@ fn started_counts<'a>(
     Ok((window, live))
 }
 
-/// `$cfg + {done: ..., live: ...}`: the mix's base.
-fn base(cfg: &Value, done: &Counts, live: &Counts) -> Value {
-    let mut m = cfg.clone();
-    m.put("done", counts_value(done));
-    m.put("live", counts_value(live));
-    m
+/// The mix's base (`$cfg + {done, live}`): the class config and the window's counts.
+struct Base {
+    cfg: Value,
+    done: Counts,
+    live: Counts,
 }
 
 /// The dir a done file is filed under (`.file | split("/") | .[-2]`).
@@ -496,7 +490,7 @@ fn mix_base(
     cache: &str,
     tokens: &[&str],
     items: &[Value],
-) -> Result<Option<Value>, String> {
+) -> Result<Option<Base>, String> {
     let cfg = json::parse(cfg_text).ok_or("item-list: --classes is no JSON")?;
     let (mut since, mut states, mut i) = ("", Vec::new(), 0);
     while i < tokens.len() {
@@ -522,23 +516,23 @@ fn mix_base(
         // ar-7706: the listing holds the whole window, so it counts from itself.
         let mut counted = Vec::new();
         for it in items {
-            let st = it.at("state");
-            let take = if *st == Value::Str("running".into()) || *st == Value::Str("review".into())
-            {
-                true
-            } else if *st == Value::Str("done".into()) {
-                day_of(it)?.is_some_and(|d| d.as_str() >= w.as_str())
-            } else {
-                false
+            let take = match it.at("state").as_str() {
+                Some("running" | "review") => true,
+                Some("done") => day_of(it)?.is_some_and(|d| d.as_str() >= w.as_str()),
+                _ => false,
             };
             if take {
                 counted.push(it);
             }
         }
         let (window, live) = started_counts(&cfg, counted.into_iter())?;
-        return Ok(Some(base(&cfg, &window, &live)));
+        return Ok(Some(Base {
+            cfg,
+            done: window,
+            live,
+        }));
     }
-    Ok(class_window(dir, &cfg, cfg_text, cache, wall))
+    Ok(class_window(dir, cfg, cfg_text, cache, wall))
 }
 
 /// The window's first day: `window_days - 1` local days before today, none past since_day's 9999.
@@ -568,10 +562,7 @@ fn count_line(v: &str) -> bool {
             let Some((name, n)) = rest.split_once("\":") else {
                 return false;
             };
-            !name.is_empty()
-                && !name.contains('"')
-                && !n.is_empty()
-                && n.bytes().all(|b| b.is_ascii_digit())
+            !name.is_empty() && !name.contains('"') && crate::ere::digits(n)
         })
 }
 
@@ -597,19 +588,23 @@ fn mtime_at(md: &fs::Metadata) -> (i64, String) {
 /// days from its first, a past day read from its cache file while that file's key and config hold,
 /// and a day counted fresh cached for the next listing (a day touched in the last second is counted
 /// but not cached, as more may be filed into it). None when the window cannot be counted.
-fn class_window(dir: &str, cfg: &Value, cfg_text: &str, cache: &str, wall: i64) -> Option<Value> {
-    let since = window_day(cfg, wall)?;
+fn class_window(dir: &str, cfg: Value, cfg_text: &str, cache: &str, wall: i64) -> Option<Base> {
+    let since = window_day(&cfg, wall)?;
     let cdir = (!cache.is_empty()).then(|| format!("{cache}/{}", dir.replace('/', "_")));
     let w = window_files(dir, &since, cdir.as_deref(), cfg_text, wall)?;
     let heads: Vec<String> = CLASS_HEADS.iter().map(|k| k.to_string()).collect();
     let listed = items::heads_of(dir, &w.files, &heads);
-    let (window, live) = started_counts(cfg, listed.iter()).ok()?;
-    let fresh = day_counts(cfg, &listed)?;
-    let out = base(cfg, &summed(&w.kept, &window), &live);
+    let (window, live) = started_counts(&cfg, listed.iter()).ok()?;
     if let Some(cd) = cdir {
+        // write_cache prunes stale days even when it caches none, so only the counting is skipped.
+        let fresh = match w.keep.is_empty() {
+            true => HashMap::new(),
+            false => day_counts(&cfg, &listed)?,
+        };
         write_cache(&cd, &since, cfg_text, &w.keep, &fresh);
     }
-    Some(out)
+    let done = summed(&w.kept, &window);
+    Some(Base { cfg, done, live })
 }
 
 /// What the window reads: the files to count, the cached days' counts, and the days to cache
@@ -681,7 +676,7 @@ fn day_counts(cfg: &Value, listed: &[Value]) -> Option<HashMap<String, Counts>> 
     let mut by_day: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
     for it in listed
         .iter()
-        .filter(|it| *it.at("state") == Value::Str("done".into()))
+        .filter(|it| it.at("state").as_str() == Some("done"))
     {
         let d = day_of(it).ok()?.unwrap_or_default();
         by_day.entry(d).or_default().push(it);
@@ -771,21 +766,6 @@ fn num_or_zero(v: &Value, what: &str) -> Result<f64, String> {
     }
 }
 
-/// A count object of the mix base (`done`, `live`) as a map; null is none.
-fn counts_of(v: &Value, what: &str) -> Result<Counts, String> {
-    let mut out = Counts::new();
-    match v {
-        Value::Null => {}
-        Value::Obj(kv) => {
-            for (k, n) in kv {
-                out.insert(k.clone(), num_or_zero(n, what)?);
-            }
-        }
-        v => return Err(format!("item-list: {what} is no object: {}", v.to_json())),
-    }
-    Ok(out)
-}
-
 /// MIX_JQ's `mix`: each bucket in queued order, its items taken class by class, each next from the
 /// class furthest under its share of the counted starts (n / share), a class short of its min_live
 /// first, ties by class order. An item that holds still takes its place (the mix orders, never
@@ -793,10 +773,9 @@ fn counts_of(v: &Value, what: &str) -> Result<Counts, String> {
 /// counting a start it never made). Each class keeps its own place in its line (p), so a held head
 /// is passed once, not every step. `lag_places` caps a class's lead before each bucket, so a class
 /// idle for days does not take every start until it catches up.
-fn mix(m: &Value, items: Vec<Value>, age: &Age) -> Result<Vec<Value>, String> {
-    let sh = Shares::of(m)?;
-    let mut n = counts_of(m.at("done"), "done")?;
-    let mut l = counts_of(m.at("live"), "live")?;
+fn mix(m: Base, items: Vec<Value>, age: &Age) -> Result<Vec<Value>, String> {
+    let sh = Shares::of(&m.cfg)?;
+    let (mut n, mut l) = (m.done, m.live);
     let mut out = Vec::with_capacity(items.len());
     let mut keyed = Vec::with_capacity(items.len());
     for it in items {
@@ -1118,13 +1097,23 @@ mod tests {
             it("b1", "b", "3"),
             it("b2", "b", "4"),
         ];
-        let out = mix(&m, items, &AGE).unwrap();
+        let out = mix(base_of(m), items, &AGE).unwrap();
         assert_eq!(
             slugs(&out),
             ["b1", "a1", "a2", "b2"],
             "b is short of min_live, then a is under its share"
         );
         assert_eq!(*out[0].at("short"), Value::Bool(true));
+    }
+
+    /// A mix base from one JSON object: the class config with its `done` and `live` counts.
+    fn base_of(cfg: Value) -> Base {
+        let counts = |k: &str| match cfg.at(k) {
+            Value::Obj(kv) => kv.iter().map(|(c, n)| (c.clone(), n.f())).collect(),
+            _ => Counts::new(),
+        };
+        let (done, live) = (counts("done"), counts("live"));
+        Base { cfg, done, live }
     }
 
     #[test]
@@ -1148,7 +1137,7 @@ mod tests {
             it("b3", "b", "3"),
             it("a1", "a", "4"),
         ];
-        let out = mix(&m, items, &AGE).unwrap();
+        let out = mix(base_of(m), items, &AGE).unwrap();
         assert_eq!(slugs(&out), ["b1", "b2", "a1", "b3"]);
     }
 

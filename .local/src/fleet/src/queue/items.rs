@@ -717,11 +717,7 @@ fn op_item_list(c: &Call) -> Result<i32, String> {
     let old: Vec<Read1> = old.iter().filter_map(read).collect();
     let out: Vec<Value>;
     if let Some(keys) = keys {
-        out = act
-            .iter()
-            .chain(&old)
-            .map(|r| heads_item(r, &keys, &need))
-            .collect();
+        out = heads_rows(&act, &old, &keys, &need);
     } else if bare {
         out = act.iter().chain(&old).map(|r| item(r, None)).collect();
     } else {
@@ -746,9 +742,14 @@ pub(super) fn heads_of(dir: &str, files: &[String], keys: &[String]) -> Vec<Valu
     let read = |f: &&String| read_item(dir, f, Some(&keep), false);
     let act = items_of(dir, act.iter().filter_map(read).collect());
     let old: Vec<Read1> = old.iter().filter_map(read).collect();
+    heads_rows(&act, &old, keys, &need)
+}
+
+/// The --heads rows: the active items, then the done ones.
+fn heads_rows(act: &[Read1], old: &[Read1], keys: &[String], need: &[String]) -> Vec<Value> {
     act.iter()
-        .chain(&old)
-        .map(|r| heads_item(r, keys, &need))
+        .chain(old)
+        .map(|r| heads_item(r, keys, need))
         .collect()
 }
 

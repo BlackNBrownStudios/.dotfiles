@@ -91,7 +91,7 @@ cmd_list() {
 
 cmd_next() {
   local items
-  items="$(collect queued | jq -c '[.[] | select(.hold == null)] | first // empty')" || die "could not read the queue"
+  items="$(snap_json --order '[.[] | select(.hold == null)] | first // empty' queued)" || die "could not read the queue"
   [ -n "$items" ] || return 1
   if [ "${1:-}" = --json ]; then printf '%s\n' "$items"; else jq -r .file <<<"$items"; fi
 }
@@ -413,7 +413,7 @@ snap_json() {
   fi
   [ -n "${AQ_HELD-}" ] || lock_read
   list_files "$@"
-  if [ -n "$heads" ]; then items_json --heads "$heads" "${ord[@]}" "$filter" "${FILES[@]}"; else items_json $brief $rows "${ord[@]}" "$filter" "${FILES[@]}"; fi
+  if [ -n "$heads" ]; then items_json --heads "$heads" "$filter" "${FILES[@]}"; else items_json $brief $rows "${ord[@]}" "$filter" "${FILES[@]}"; fi
 }
 
 # collect <states...> [--date D] [--since D] -> a JSON array of items, in queue order.
