@@ -23,41 +23,47 @@ load 'common'
   panel "$SANDBOX/wt"
   gh_script 'exit 1'
   printf '#!/usr/bin/env bash\n' > "$SANDBOX/bin/fleet-assess"; chmod +x "$SANDBOX/bin/fleet-assess"
-  local reds
+  local reds doc="$XDG_STATE_HOME/fleet/state.json"
   reds="$(r Image success "$green" 1),$(r Image failure "$red" 2),$(r Image failure "$red" 3),$(r Tests success "$green" 1),$(r Tests failure "$red" 4)"
 
   # both red, paged as one fact
   ledger main "[$reds]"
-  FLEET_STATE_FILE="$SANDBOX/state.json" run "$REPO_ROOT/.local/bin/fleet-sessions" --write
+  run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
-  [ "$(jq -r '.main[0].fact' "$SANDBOX/state.json")" = "NIGHTLY origin red: Image @${red:0:8} (#875), Tests @${red:0:8} (#875)" ]
-  [ "$(jq -r '.main[0].owners | length' "$SANDBOX/state.json")" = 0 ]
-  "$REPO_ROOT/.local/bin/fleet-sessions" escalate "$(jq -r '.main[0].id' "$SANDBOX/state.json")" "$(jq -r '.main[0].fact' "$SANDBOX/state.json")"
+  [ "$(jq -r '.main[0].fact' "$doc")" = "NIGHTLY origin red: Image @${red:0:8} (#875), Tests @${red:0:8} (#875)" ]
+  [ "$(jq -r '.main[0].owners | length' "$doc")" = 0 ]
+  run "$REPO_ROOT/.local/bin/fleet-shepherd" due
+  assert_output --partial 'nightly red: origin'
+  "$REPO_ROOT/.local/bin/fleet-sessions" escalate "$(jq -r '.main[0].id' "$doc")" "$(jq -r '.main[0].fact' "$doc")"
 
-  # Tests goes green: the Image red left is the one paged, so the row reads escalated and no pass is handed it
+  # Tests goes green: the Image red left is the one paged, so the row reads escalated and the shepherd hands no pass a line
   ledger main "[$reds,$(r Tests success "$red" 5)]"
-  FLEET_STATE_FILE="$SANDBOX/state.json" run "$REPO_ROOT/.local/bin/fleet-sessions" --write
+  run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
-  [ "$(jq -r '.main[0].fact' "$SANDBOX/state.json")" = "NIGHTLY origin red: Image @${red:0:8} (#875)" ]
-  [ "$(jq -r '.main[0].escalated' "$SANDBOX/state.json")" = true ]
+  [ "$(jq -r '.main[0].fact' "$doc")" = "NIGHTLY origin red: Image @${red:0:8} (#875)" ]
+  [ "$(jq -r '.main[0].escalated' "$doc")" = true ]
+  run "$REPO_ROOT/.local/bin/fleet-shepherd" due
+  refute_output --partial 'nightly red'
 
   # NEGATIVE CONTROL: Image green, then red at a new sha, is a new red to hand a pass
   ledger main "[$reds,$(r Tests success "$red" 5),$(r Image success "$red" 6),$(r Image failure "$red2" 7)]"
-  FLEET_STATE_FILE="$SANDBOX/state.json" run "$REPO_ROOT/.local/bin/fleet-sessions" --write
+  run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
-  [ "$(jq -r '.main[0].fact' "$SANDBOX/state.json")" = "NIGHTLY origin red: Image @${red2:0:8} (#876)" ]
-  [ "$(jq -r '.main[0].escalated' "$SANDBOX/state.json")" = false ]
+  [ "$(jq -r '.main[0].fact' "$doc")" = "NIGHTLY origin red: Image @${red2:0:8} (#876)" ]
+  [ "$(jq -r '.main[0].escalated' "$doc")" = false ]
 
   # Image's next run lands green (9ff87478): no NIGHTLY row
   ledger main "[$reds,$(r Tests success "$red" 5),$(r Image success "$red" 6)]"
-  FLEET_STATE_FILE="$SANDBOX/state.json" run "$REPO_ROOT/.local/bin/fleet-sessions" --write
+  run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
-  [ "$(jq -r '.main | length' "$SANDBOX/state.json")" = 0 ]
+  [ "$(jq -r '.main | length' "$doc")" = 0 ]
 
   # main read green, so the tick dropped the page: the same reds back at the same sha are a new fact
   ledger main "[$reds]"
-  FLEET_STATE_FILE="$SANDBOX/state.json" run "$REPO_ROOT/.local/bin/fleet-sessions" --write
+  run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
-  [ "$(jq -r '.main[0].fact' "$SANDBOX/state.json")" = "NIGHTLY origin red: Image @${red:0:8} (#875), Tests @${red:0:8} (#875)" ]
-  [ "$(jq -r '.main[0].escalated' "$SANDBOX/state.json")" = false ]
+  [ "$(jq -r '.main[0].fact' "$doc")" = "NIGHTLY origin red: Image @${red:0:8} (#875), Tests @${red:0:8} (#875)" ]
+  [ "$(jq -r '.main[0].escalated' "$doc")" = false ]
+  run "$REPO_ROOT/.local/bin/fleet-shepherd" due
+  assert_output --partial 'nightly red: origin'
 }
