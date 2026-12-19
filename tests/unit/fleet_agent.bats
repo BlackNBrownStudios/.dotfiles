@@ -132,22 +132,16 @@ STUB
   chmod +x "$SANDBOX/bin/docker"
 }
 
-# push_step -- the image job's Push step's run block, dedented: the test drives the step main runs.
-push_step() {
-  awk '/^ *- name: Push$/ { f = 1; next } f && /^ *run: \|$/ { r = 1; next } r && /^ *- name: / { exit } r { sub(/^ {10}/, ""); print }' \
-    "$REPO_ROOT/.github/workflows/fleet-agent.yml"
-}
-
-@test "the image job's push sends the sha tag before latest and retries a registry 503 (ar-8852)" {
-  push_plan 503 ok ok
-  step=$(push_step)
-  [ -n "$step" ]
+@test "the image job's push sends the stages built here, then the sha tag, then latest, and retries a registry 503 (ar-8852, ar-10569)" {
+  push_plan ok 503 ok ok
+  printf 'img-base:k1\n' >"$SANDBOX/built"
   cd "$REPO_ROOT"
-  IMAGE=img GITHUB_SHA=abc GH_TOKEN=t ACTOR=a PUSH_RETRY_DELAY=0 run bash -e -c "$step"
+  IMAGE=img GITHUB_SHA=abc FLEET_AGENT_BUILT="$SANDBOX/built" PUSH_RETRY_DELAY=0 run containers/fleet-agent/build.sh push
   assert_success
   assert_output --partial '::warning::push of img:abc hit a transient registry error on attempt 1 of 3'
   run grep '^push ' "$DOCKER_LOG"
-  assert_output $'push img:abc\npush img:abc\npush img:latest'
+  assert_output $'push img-base:k1\npush img:abc\npush img:abc\npush img:latest'
+  grep -q 'build.sh push' "$REPO_ROOT/.github/workflows/fleet-agent.yml"
 }
 
 # push_retries <outcome> -- the first push of the sha tag fails with <outcome>; push.sh retries it.
@@ -185,4 +179,152 @@ push_retries() {
   run grep -c '^push img:abc$' "$DOCKER_LOG"
   assert_output 3
   refute grep -q latest "$DOCKER_LOG"
+}
+
+# build_plan <pullable stage>... -- a docker stub: `pull` succeeds for a ref ending in -<stage>:<key> named here and
+# fails for any other; every call is logged.
+build_plan() {
+  export PULLABLE="$*"
+  cat >"$SANDBOX/bin/docker" <<'STUB'
+#!/bin/sh
+echo "$*" >>"$DOCKER_LOG"
+[ "$1" = pull ] || exit 0
+for s in $PULLABLE; do case "$3" in *-"$s":*) exit 0 ;; esac; done
+exit 1
+STUB
+  chmod +x "$SANDBOX/bin/docker"
+  export IMAGE=img GITHUB_SHA=abc FLEET_AGENT_BUILT="$SANDBOX/built"
+}
+
+@test "build.sh pulls the stage images for their keys and builds only the final image (ar-10569)" {
+  build_plan base tools
+  run "$REPO_ROOT/containers/fleet-agent/build.sh" build
+  assert_success
+  run grep -c '^build ' "$DOCKER_LOG"
+  assert_output 1
+  run grep '^build ' "$DOCKER_LOG"
+  assert_output --regexp 'build-arg FLEET_REV=abc --build-arg BASE_IMAGE=img-base:[0-9a-f]{16} --build-arg TOOLS_IMAGE=img-tools:[0-9a-f]{16} -t img:abc -t img:latest '
+  [ ! -s "$SANDBOX/built" ]
+}
+
+@test "build.sh builds a stage whose key has no image, tools on the base it just built, and lists it for the push (ar-10569)" {
+  build_plan
+  run "$REPO_ROOT/containers/fleet-agent/build.sh" build
+  assert_success
+  run grep '^build ' "$DOCKER_LOG"
+  assert_line --index 0 --regexp -- '--target base .*-t img-base:[0-9a-f]{16} '
+  assert_line --index 1 --regexp -- '--target tools --build-arg BASE_IMAGE=img-base:[0-9a-f]{16} -t img-tools:[0-9a-f]{16} '
+  assert_line --index 2 --regexp -- '-t img:abc -t img:latest '
+  run sed 's/:.*//' "$SANDBOX/built"
+  assert_output $'img-base\nimg-tools'
+}
+
+@test "a main push pushes each stage as soon as it is built, before the final image, and lists none for the later push (ar-10569)" {
+  build_plan
+  FLEET_AGENT_PUSH_STAGES=1 PUSH_RETRY_DELAY=0 run "$REPO_ROOT/containers/fleet-agent/build.sh" build
+  assert_success
+  run grep -E '^(push|build) ' "$DOCKER_LOG"
+  assert_line --index 0 --regexp -- '^build .*--target base '
+  assert_line --index 1 --regexp -- '^push img-base:[0-9a-f]{16}$'
+  assert_line --index 2 --regexp -- '^build .*--target tools '
+  assert_line --index 3 --regexp -- '^push img-tools:[0-9a-f]{16}$'
+  assert_line --index 4 --regexp -- '^build .* -t img:abc -t img:latest '
+  [ ! -s "$SANDBOX/built" ]
+}
+
+@test "the daily run builds base fresh even where the registry has its key, and still pulls the tools (ar-10569)" {
+  build_plan base tools
+  FLEET_AGENT_REFRESH=1 run "$REPO_ROOT/containers/fleet-agent/build.sh" build
+  assert_success
+  run grep -c -- '--target base' "$DOCKER_LOG"
+  assert_output 1
+  run grep -c -- '--target tools' "$DOCKER_LOG"
+  assert_output 0
+}
+
+# A scratch checkout of the files a stage key reads, so a change can be staged and its effect on each key read.
+key_repo() {
+  KEYREPO="$BATS_TEST_TMPDIR/keyrepo"
+  mkdir -p "$KEYREPO/containers/fleet-agent" "$KEYREPO/.local/src/installation_scripts/linux" "$KEYREPO/.local/src/agent-panel/src" \
+    "$KEYREPO/.local/src/tmux/patched" "$KEYREPO/.local/lib" "$KEYREPO/.local/bin" "$KEYREPO/.local/src/fleet"
+  cp "$REPO_ROOT/containers/fleet-agent/stage-key.sh" "$KEYREPO/containers/fleet-agent/"
+  for f in containers/fleet-agent/Containerfile containers/fleet-agent/collect-tools.sh .local/src/installation_scripts/packages.conf \
+    .local/src/installation_scripts/base_functions.sh .local/src/installation_scripts/README.md .local/src/installation_scripts/linux/install_debian.sh \
+    .local/src/installation_scripts/linux/install_arch.sh .local/src/agent-panel/Cargo.toml .local/src/agent-panel/src/main.rs .local/src/fleet/Cargo.toml \
+    .local/src/tmux/patched/p.patch .local/lib/say.sh .local/lib/build-scope.sh .local/lib/crate-links.sh .local/bin/fleet-node; do
+    echo "$f v1" >"$KEYREPO/$f"
+  done
+  ln -s ../src/fleet/target/release/agent-queue "$KEYREPO/.local/bin/agent-queue"
+  printf 'ARG BASE_IMAGE=base\n# a comment\nFROM debian AS base\nRUN base-v1\nFROM ${BASE_IMAGE} AS base-in\nFROM base-in AS tools-build\nRUN tools-v1\nFROM scratch AS tools\nFROM base-in AS image\nRUN image-v1\n' >"$KEYREPO/containers/fleet-agent/Containerfile"
+  mkdir -p "$KEYREPO/tests" "$KEYREPO/.config/agent-stores"
+  echo v1 >"$KEYREPO/.config/agent-stores/stores.json"
+  printf '# header\n.local/src/fleet  .config/agent-stores/stores.json\n.local/src/fleet  tests/fixtures/flow.json\n' >"$KEYREPO/tests/rust-inputs.txt"
+  git -C "$KEYREPO" init -q && git -C "$KEYREPO" add -A && git -C "$KEYREPO" -c user.name=t -c user.email=t@t commit -qm init
+  key() { (cd "$KEYREPO" && containers/fleet-agent/stage-key.sh "$1"); }
+}
+
+@test "the base key moves with the installer and its package lists, not with a doc, another OS's installer or the fleet-node front (ar-10569)" {
+  key_repo
+  b=$(key base)
+  [[ $b =~ ^[0-9a-f]{16}$ ]]
+  [ "$(key base)" = "$b" ]
+  for f in .local/src/installation_scripts/README.md .local/src/installation_scripts/linux/install_arch.sh .local/bin/fleet-node; do
+    echo changed >>"$KEYREPO/$f"; git -C "$KEYREPO" add -A
+    [ "$(key base)" = "$b" ] || fail "$f moved the base key"
+  done
+  # the Containerfile enters a key by its stage text: a comment or the final stage moves neither key
+  t=$(key tools)
+  printf '# more\nRUN image-v2\n' >>"$KEYREPO/containers/fleet-agent/Containerfile"; git -C "$KEYREPO" add -A
+  [ "$(key base)" = "$b" ] && [ "$(key tools)" = "$t" ] || fail "the final stage or a comment moved a key"
+  sed -i 's/base-v1/base-v2/' "$KEYREPO/containers/fleet-agent/Containerfile"; git -C "$KEYREPO" add -A
+  [ "$(key base)" != "$b" ] || fail "the base stage did not move the base key"
+}
+
+@test "the tools key moves with a crate, a file a crate embeds, the build functions, a crate link and the base, not with a test fixture (ar-10569)" {
+  key_repo
+  t=$(key tools)
+  mkdir -p "$KEYREPO/tests/fixtures"; echo fixture >"$KEYREPO/tests/fixtures/flow.json"; git -C "$KEYREPO" add -A
+  [ "$(key tools)" = "$t" ]
+  for f in .local/src/agent-panel/src/main.rs .local/src/fleet/Cargo.toml .config/agent-stores/stores.json .local/src/installation_scripts/base_functions.sh \
+    .local/lib/crate-links.sh .local/src/installation_scripts/packages.conf; do
+    echo changed >>"$KEYREPO/$f"; git -C "$KEYREPO" add -A
+    [ "$(key tools)" != "$t" ] || fail "$f did not move the tools key"
+    git -C "$KEYREPO" reset -q --hard HEAD
+  done
+  run "$REPO_ROOT/containers/fleet-agent/stage-key.sh" nope
+  assert_failure 2
+}
+
+# collect_tree -- a dotfiles tree with the installer's own functions and one crate link, built binaries named by $1...
+collect_tree() {
+  DOT="$BATS_TEST_TMPDIR/dot"
+  mkdir -p "$DOT/.local/src" "$DOT/.local/bin"
+  cp -r "$REPO_ROOT/.local/src/installation_scripts" "$DOT/.local/src/"
+  cp -r "$REPO_ROOT/.local/lib" "$DOT/.local/"
+  ln -s ../src/fleet/target/release/agent-queue "$DOT/.local/bin/agent-queue"
+  local b
+  for b in "$@"; do mkdir -p "$DOT/.local/src/${b%/*}" && echo bin >"$DOT/.local/src/$b" && chmod +x "$DOT/.local/src/$b"; done
+}
+
+@test "collect-tools copies every tool the installer builds to its path under .local/src, and fails naming one with no build (ar-10569)" {
+  collect_tree agent-panel/target/release/agent-panel agent-web/target/release/agent-web hub-tui/target/release/hub \
+    hub-core/target/release/hub-cases kblab/target/release/kblab timebox/target/release/timebox
+  run "$REPO_ROOT/containers/fleet-agent/collect-tools.sh" "$DOT" "$BATS_TEST_TMPDIR/out"
+  assert_failure 1
+  assert_output --partial 'collect-tools: no build of .local/src/fleet/target/release/agent-queue'
+  mkdir -p "$DOT/.local/src/fleet/target/release" && echo bin >"$DOT/.local/src/fleet/target/release/agent-queue" && chmod +x "$DOT/.local/src/fleet/target/release/agent-queue"
+  run "$REPO_ROOT/containers/fleet-agent/collect-tools.sh" "$DOT" "$BATS_TEST_TMPDIR/out"
+  assert_success
+  [ -x "$BATS_TEST_TMPDIR/out/agent-panel/target/release/agent-panel" ]
+  [ -x "$BATS_TEST_TMPDIR/out/fleet/target/release/agent-queue" ]
+}
+
+@test "the Containerfile's stages are the ones build.sh builds and pulls, and its fleet steps are ones the installer has (ar-10569)" {
+  cf="$REPO_ROOT/containers/fleet-agent/Containerfile"
+  for st in base tools image; do grep -qE "^FROM .* AS $st\$" "$cf" || fail "no stage $st"; done
+  run bash -c 'tail -n +1 "$1" | grep -E "^FROM" | tail -1' _ "$cf"
+  assert_output --partial 'AS image'
+  done_steps=$(sed -n 's/^ARG BASE_DONE=//p' "$cf")
+  [ -n "$done_steps" ]
+  for fn in ${done_steps//,/ }; do grep -qE "^ *step +fleet +$fn\$" "$REPO_ROOT/.local/src/installation_scripts/base_functions.sh" || fail "fleet_steps has no step $fn"; done
 }

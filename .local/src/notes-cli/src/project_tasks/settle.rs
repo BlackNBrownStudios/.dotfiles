@@ -8,9 +8,8 @@ pub(super) fn live_rows_with_lane(p: &Profile, name: &str) -> Result<Vec<(String
     for (path, _) in live_sheets(p, name)? {
         let content = fs::read_to_string(&path)?;
         out.extend(
-            md::section_numbered(&content, sheet::TASKS)
+            sheet::identity_rows(&content)
                 .into_iter()
-                .filter(|(_, l)| md::is_open_task(l))
                 .map(|(_, l)| (l.to_string(), crate::agent_sheet::owner(l))),
         );
     }
@@ -426,8 +425,11 @@ pub(super) fn rows_elsewhere(
             if !ids.iter().any(|id| content.contains(&format!("#of/{id}"))) {
                 continue;
             }
-            let rows = if live {
-                md::section_numbered(&content, sheet::TASKS)
+            let rows: Vec<_> = if live {
+                sheet::LIVE
+                    .iter()
+                    .flat_map(|h| md::section_numbered(&content, h))
+                    .collect()
             } else {
                 content
                     .lines()
@@ -492,9 +494,8 @@ pub(super) fn live_rows(p: &Profile, name: &str) -> Result<Vec<String>> {
     for (path, ..) in live_sheets(p, name)? {
         let content = fs::read_to_string(&path)?;
         out.extend(
-            md::section_numbered(&content, sheet::TASKS)
+            sheet::identity_rows(&content)
                 .into_iter()
-                .filter(|(_, l)| md::is_open_task(l))
                 .map(|(_, l)| l.to_string()),
         );
     }
@@ -523,9 +524,9 @@ pub(super) fn rewrite_rows(
     let mut out = Vec::new();
     for (path, proj) in live_sheets(p, name)? {
         let content = fs::read_to_string(&path)?;
-        let rows: Vec<usize> = md::section_numbered(&content, sheet::TASKS)
+        let rows: Vec<usize> = sheet::identity_rows(&content)
             .into_iter()
-            .filter(|(_, l)| md::is_open_task(l) && hit(l))
+            .filter(|(_, l)| hit(l))
             .map(|(n, _)| n - 1)
             .collect();
         if rows.is_empty() {
@@ -541,6 +542,9 @@ pub(super) fn rewrite_rows(
         if content.ends_with('\n') {
             joined.push('\n');
         }
+        let joined = changed.iter().fold(joined, |c, (_, new)| {
+            sheet::settle_waiting(c, sheet::WAITING, new)
+        });
         write_sheet(&path, &joined)?;
         log.info("ptask", &format!("{verb} in {} ({proj})", path.display()));
         for (old, new) in changed {
@@ -615,7 +619,8 @@ pub fn rebrief(
         bail!("'{name}' has no task sheet yet");
     };
     let details = [brief.to_string()];
-    let Some(new) = md::replace_brief(&content, sheet::TASKS, |l| pick.hits(l), &details) else {
+    let from = sheet::section_of(&content, |l| pick.hits(l));
+    let Some(new) = md::replace_brief(&content, from, |l| pick.hits(l), &details) else {
         eprintln!("no open task matches '{pick}' in {name}");
         return Ok(1);
     };
@@ -695,9 +700,7 @@ pub fn retext(
         let Some((_, content)) = sheet_and_content(p, name)? else {
             bail!("'{name}' has no task sheet yet");
         };
-        let Some((_, line)) =
-            md::edit_first_in_section(&content, sheet::TASKS, |l| pick.hits(l), |l| Some(l.into()))
-        else {
+        let Some(line) = find_open(&content, pick) else {
             eprintln!("no open task matches '{pick}' in {name}");
             return Ok(1);
         };
@@ -725,15 +728,8 @@ pub fn retext(
         (Some(t), Some(bin)) if !t.is_empty() => {
             // The row is found first: filing a standing epic for an edit that then matches
             // nothing would leave the epic behind with no row under it.
-            let found = sheet_and_content(p, name)?.and_then(|(_, content)| {
-                md::edit_first_in_section(
-                    &content,
-                    sheet::TASKS,
-                    |l| pick.hits(l),
-                    |l| Some(l.into()),
-                )
-            });
-            let Some((_, row)) = found else {
+            let found = sheet_and_content(p, name)?.and_then(|(_, c)| find_open(&c, pick));
+            let Some(row) = found else {
                 eprintln!("no open task matches '{pick}' in {name}");
                 return Ok(1);
             };
@@ -829,7 +825,8 @@ pub(super) fn write_details(
     let Some((sheet, content)) = sheet_and_content(p, name)? else {
         bail!("'{name}' has no task sheet yet");
     };
-    let Some(new) = md::append_details(&content, sheet::TASKS, |l| pick.hits(l), details) else {
+    let from = sheet::section_of(&content, |l| pick.hits(l));
+    let Some(new) = md::append_details(&content, from, |l| pick.hits(l), details) else {
         eprintln!("no open task matches '{pick}' in {name}");
         return Ok(Some(1));
     };

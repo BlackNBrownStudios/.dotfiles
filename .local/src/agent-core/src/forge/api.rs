@@ -342,7 +342,7 @@ fn field(v: &Value, k: &str) -> Value {
 }
 
 /// A Forgejo PR in the JSON shape gh's PR view prints for state, headRefName, headRefOid, body,
-/// createdAt, mergedAt, additions, deletions and mergeCommit (so_pr_view's Forgejo side). headRefName is `#N`, the branch the run ledger files a Forgejo
+/// createdAt, mergedAt, additions, deletions, changedFiles and mergeCommit (so_pr_view's Forgejo side). headRefName is `#N`, the branch the run ledger files a Forgejo
 /// PR's runs under (schedules-sync forgejo_rows): the API's head.ref reads refs/pull/N/head once
 /// the branch is deleted.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -356,6 +356,7 @@ pub struct Pr {
     pub merged_at: Value,
     pub additions: Value,
     pub deletions: Value,
+    pub changed_files: Value,
     pub merge_commit: Option<Oid>,
 }
 
@@ -388,6 +389,7 @@ impl Pr {
             merged_at: field(v, "merged_at"),
             additions: field(v, "additions"),
             deletions: field(v, "deletions"),
+            changed_files: field(v, "changed_files"),
             merge_commit: truthy(sha).then(|| Oid {
                 oid: sha.cloned().unwrap_or(Value::Null),
             }),
@@ -684,12 +686,12 @@ mod tests {
     #[test]
     fn a_pr_reads_in_ghs_shape() {
         let api = json!({"number": 12, "merged": true, "state": "closed", "head": {"sha": "abc", "ref": "refs/pull/12/head"},
-            "body": "b", "created_at": "c", "merged_at": "m", "additions": 3, "deletions": 4, "merge_commit_sha": "def"});
+            "body": "b", "created_at": "c", "merged_at": "m", "additions": 3, "deletions": 4, "changed_files": 2, "merge_commit_sha": "def"});
         let mut c = client(vec![reply(0, &api.to_string(), "")]);
         let (pr, _) = c.pr(REPO, "12").unwrap();
         assert_eq!(
             serde_json::to_string(&pr).unwrap(),
-            r##"{"state":"MERGED","headRefName":"#12","headRefOid":"abc","body":"b","createdAt":"c","mergedAt":"m","additions":3,"deletions":4,"mergeCommit":{"oid":"def"}}"##
+            r##"{"state":"MERGED","headRefName":"#12","headRefOid":"abc","body":"b","createdAt":"c","mergedAt":"m","additions":3,"deletions":4,"changedFiles":2,"mergeCommit":{"oid":"def"}}"##
         );
         let open = Pr::from_api(
             &json!({"number": 1, "merged": false, "state": "open", "merge_commit_sha": null}),

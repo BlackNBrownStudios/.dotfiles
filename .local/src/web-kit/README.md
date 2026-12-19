@@ -41,7 +41,6 @@ The site renders the whole nav as HTML. The element only adds the phone menu, so
 - Items are the direct `<a>` or `<button>` children of `.kb-nav`. Use links for a multi-page site and buttons for a hash-routed one.
 - The open tab is the item with `aria-current` that is not a `.kb-site` (a site switcher's link). A page that switches tabs without a load moves the attribute, and the name on the bar follows it.
 - The bar label is the item's `data-title`, else its first text node, so a count after the name is not read as part of it.
-- Other children under `.kb-nav` (agent-web's section outline) are allowed. Style them in the site.
 - `.kb-foot` sits at the bottom of the sidebar.
 - From 900px `.kb-main` sits left, beside the sidebar, up to `--page-max` wide. A site does not centre its content again inside it.
 - `tokens.css` names the fonts relative to itself (`url(inter.woff2?v={{v}})`), so serve the fonts beside it. A site that versions its assets substitutes `{{v}}`; one that does not serves the literal query, which is ignored.

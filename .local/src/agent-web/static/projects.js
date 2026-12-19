@@ -938,7 +938,7 @@ TABS.projects = {
     setQuery(pViews[id] || "");
     renderProjects(); pRead();
   },
-  // A section on another inner tab of the opened page (an outline click) shows that tab first.
+  // A section on another inner tab of the opened page (a `#tab/section` link) shows that tab first.
   pin: (id) => { if (pst.open) pInner(id); },
   onEvent(ev) {
     projQ.onEvent(ev);

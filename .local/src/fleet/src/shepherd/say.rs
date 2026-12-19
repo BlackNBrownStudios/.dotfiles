@@ -8,6 +8,7 @@ use super::rows::{self, Doc};
 use super::screen::idle_prompt;
 use super::sys::{self, cmd};
 use super::Ctx;
+use crate::acct::park::sys::leave_mode;
 use crate::json::Value;
 use std::process::Stdio;
 
@@ -30,7 +31,7 @@ pub fn pane_takes_keys(ctx: &Ctx, host: &str, server: &str, pane: &str) -> bool 
         return false;
     };
     if st.in_mode {
-        if host != "-" || st.shown || !sys::leave_mode(ctx, server, pane) {
+        if host != "-" || st.shown || !leave_mode(&ctx.libs(), server, pane) {
             return false;
         }
         // Not the verb "takeover": stats.rs counts that verb, and this line is no takeover (ar-4619).

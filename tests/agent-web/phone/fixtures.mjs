@@ -259,7 +259,7 @@ const sessions = {
   spend_usd: 41.5, buckets: ["NEEDS", "STALLED", "WORKING", "LANDED", "DONE"], errors: [],
 };
 Object.assign(sessions, paged(sessions, "sessions/sessions"));
-const capacity = { parts: [{ name: { role: "chip", text: "LIVE" }, value: { role: "chip", text: "39" }, sub: { role: "sub", text: "20 hand, 14 dispatched (3/40 run units, 3 per pass), 5 other" }, text: { role: "note", text: "39 live" }, warn: false, action: null, confirm: { role: "note", text: "" } }, { name: { role: "chip", text: "SHEPHERD" }, value: { role: "chip", text: "stopped" }, sub: { role: "sub", text: "" }, text: { role: "note", text: "shepherd timer stopped" }, warn: true, action: "runners-reload", confirm: { role: "note", text: "Reload the runners?" } }], unlinked: 0, live: 39, errors: [] };
+const capacity = { parts: [{ text: { role: "note", text: "39 live" }, warn: false, quiet: true, action: null, confirm: { role: "note", text: "" } }, { text: { role: "note", text: "shepherd timer stopped" }, warn: true, quiet: false, action: "runners-reload", confirm: { role: "note", text: "Reload the runners?" } }], unlinked: 0, live: 39, errors: [] };
 // GET /api/action: hub-core action_table rows as a page reads them, the ones the bars draw.
 const row = (name, label, on, o = {}) => ({ name, label, describe: `${label.toLowerCase()} it`, danger: false, confirm: "once", on, params: [], ...o });
 const TARGET = [{ name: "target", kind: "word", required: true }];
@@ -798,20 +798,6 @@ const reportsToday = reportList([
 ], ["all", "needs you", "unread", "read", "digest", "capture"]);
 const reportsArchiveList = reportList(reportArchive, ["all", "unread", "read"]);
 
-// /api/home/chain: hub_core::chain::Chain, the six nodes Home's head strip draws (chain.rs ChainNode); Session is the one off.
-const chainNode = (key, chip, label, count, sub, tone, why, rows, to) => ({ key, chip, label, count, sub, tone, why, rows, more: 0, to });
-const homeChain = {
-  nodes: [
-    chainNode("inbox", "In", "Inbox", "3", null, "ok", null, [], { tab: "queue", state: "inbox" }),
-    chainNode("board", "Board", "Board", "14", null, "ok", null, [], { tab: "board" }),
-    chainNode("queue", "Q", "Queue", "12", "9 ready", "ok", null, [], { tab: "queue", state: "queued" }),
-    chainNode("session", "S", "Session", "5", "2 stuck", "warn", "2 sessions past the stall bound", ["dotfiles ar-7301 stalled 41m"], { tab: "sessions" }),
-    chainNode("ci", "CI", "CI", "2", null, "ok", null, [], { tab: "ci" }),
-    chainNode("done", "Done", "Done", "7", null, "ok", null, [], { tab: "queue", state: "done" }),
-  ],
-  stale: false, as_of: null, error: null, line: "In 3 Board 14 Q 12 S 5 CI 2 Done 7",
-};
-
 // The one order every surface draws (hub_core::cards::ORDER), read from hub-core so a change there
 // moves the fixture too.
 const CARDS_RS = readFileSync(new URL("../../../.local/src/hub-core/src/cards.rs", import.meta.url), "utf8");
@@ -823,7 +809,7 @@ const SECTION = new Map([...CARDS_RS.match(/pub const SECTION: &\[\(&str, &str\)
 const homeCards = CARD_ORDER.filter((t) => SECTION.get(t) === "work").map(byTab);
 export const FIXTURES = {
   "/api/agents": [], "/api/asks/parked": { rows: [], table: { total: 0, shown: 0, state: "all", states: [], facets: [], columns: [], sort: "back", dir: "asc", page: 1, pages: 1, from: 0 } }, "/api/home/waiting": { count: home.needs.length, sessions: 0, href: "#home" }, "/api/session-options": { accounts: [] },
-  "/api/home": home, "/api/home/cards": homeCards, "/api/home/chain": homeChain, "/api/briefing": briefing, "/api/home/proposals": { proposals: home.proposals, proposals_head: home.proposals_head, proposals_table: home.proposals_table, proposals_failed: false },
+  "/api/home": home, "/api/home/cards": homeCards, "/api/briefing": briefing, "/api/home/proposals": { proposals: home.proposals, proposals_head: home.proposals_head, proposals_table: home.proposals_table, proposals_failed: false },
   "/api/tasks/queued": queue, "/api/flow": flow, "/api/flow/lanes": flowLanes, "/api/tasks/backlog": candidates, "/api/queue/projects": PROJECTS.slice(0, 5),
   "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/tasks": tasks, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage, ...Object.fromEntries(Object.entries(projectLists).map(([k, v]) => [`/api/projects/${BIG_PROJECT.name}/lists/${k}`, v])),
   "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/sessions/snapshot": { down: false, text: shown("note", "up: nothing spun down") }, "/api/watch": watch, "/api/shepherd": shepherd, "/api/outcomes": { rows: [], table: table(0, ["friction", "session", "project", "wall", "cost", "prs", "why"]) },

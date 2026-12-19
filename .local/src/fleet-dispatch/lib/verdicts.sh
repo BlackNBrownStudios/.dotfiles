@@ -69,7 +69,7 @@ judge_work() {
   local items titles
   [ "$DISPATCH_TWIN_TOP" -gt 0 ] || return 0
   # bounded: a day count
-  items=$({ agent-queue list --json --state active && agent-queue list --json --state done --since "${DISPATCH_TWIN_DAYS}d"; } 2>/dev/null) ||
+  items=$({ active_items && agent-queue list --json --state done --since "${DISPATCH_TWIN_DAYS}d"; } 2>/dev/null) ||
     { say "judge: could not read the queue, so no row is shown the work near it"; return 0; }
   # Each row's text, then each item's title (else its task's first line), one a line, as the titles the row grammar's
   # home, `notes row parse`, reads out of them: no type, area, hashtag or stamp.
@@ -485,11 +485,12 @@ route_records() {
 # gated row's profile, other than it and any row already gated #after/ on it (no cycle), whose text carries
 # #from/<slug>: the rows triage filed from that item's outbox lines (the filed row keeps the line's #from/), which a
 # dead #outbox/<slug> gate waits on in its place, as agent-queue outbox-filed rewrites it over one profile's board
-# (ar-8441); empty when it filed none.
+# (ar-8441); empty when it filed none. A row that waits on the same gate is no follow-up of <slug> (a plan phase its
+# session added --after outbox/<itself> carries both tags; fleet src/queue/board.rs line_writers, ar-10402).
 outbox_copy() {
-  to=$(jq -r --arg f "#from/$(tr '[:upper:]' '[:lower:]' <<<"$1")" --arg self "$2" --arg prof "$3" '[.rows[]?
+  to=$(jq -r --arg f "#from/${1,,}" --arg g "outbox/${1,,}" --arg self "$2" --arg prof "$3" '[.rows[]?
     | select(.id != null and .id != $self and (.state | IN("open", "doing")) and (.profile // "") == $prof
-        and ((.tags_cased // .tags // []) | index(["after/\($self)"]) | not)
+        and ((.tags_cased // .tags // []) | map(ascii_downcase) | (index(["after/\($self)"]) or index([$g])) | not)
         and any((.raw // "") | ascii_downcase | splits("\\s+"); . == $f)) | .id] | unique | join(" ")' <<<"$board")
 }
 
@@ -526,7 +527,7 @@ exit_capped() {
 # #after/ on (a split drops the id that gate reads, ar-1380), rewrites it in place and returns the item so dispatch picks it.
 # An ungated `duplicate` skip instead checks the work the judge named and drops the row onto it (agent-queue drop) when
 # it covers the whole change (ar-8733). The item is filed as check (route_rows), not the row's own type: it ends in
-# board rows, never a PR, and check's kinds.json exit is report, not pr, so a close reads unrated, not no-pr (OUTCOME_JQ; ar-8837).
+# board rows, never a PR, and check's kinds.json exit is report, not pr, so a close reads unrated, not no-pr (fleet src/queue/outcome.rs; ar-8837).
 shape_brief() {
   local how="Split it into agent rows each #size/s or #size/m with a brief (notes ptask $1 --owner agent split $2 --as ...), or, when it is one piece of work, rewrite the row in place to S or M with a brief."
   [ "$3" != 1 ] || how="An open row gates #after/ on $2, so keep its id: rewrite the row in place to S or M with a brief, and file any work beyond that as new rows."

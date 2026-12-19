@@ -1079,27 +1079,13 @@ async fn infra_pool(State(s): State<Shared>, Query(q): Query<PoolQuery>) -> ApiR
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
-/// The reads that head the front pages: the Overview's vitals and sections, then Home's chain strip and card grid.
+/// The reads that head the front pages: the Overview's vitals and sections, then Home's card grid.
 fn head_routes() -> Router<Shared> {
     Router::new()
         .route("/api/vitals", get(vitals_board))
         .route("/api/overview", get(cards::overview))
         .route("/api/directory", get(directory))
-        .route("/api/home/chain", get(home_chain))
         .route("/api/home/cards", get(cards::get))
-}
-
-/// Home's head strip: the work chain (`hub_core::chain::Chain`, the document `hub bar --json` publishes as
-/// `.chain`) over the live queue and the pipeline read, built without the bar's session feeds.
-async fn home_chain(State(s): State<Shared>) -> ApiResult<Json<hub_core::chain::Chain>> {
-    let queue = s.queue.queue().await;
-    tokio::task::spawn_blocking(move || {
-        let now = chrono::Utc::now().timestamp();
-        hub_core::chain::Chain::live(&queue, now)
-    })
-    .await
-    .map(Json)
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
 async fn fleet_board(State(s): State<Shared>, Query(q): Query<fleet::FleetQuery>) -> Response {
