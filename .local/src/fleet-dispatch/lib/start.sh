@@ -643,7 +643,7 @@ item_comments() {
 human_words() { ask_decisions "$2"; item_comments "$1"; }
 
 # cause_line <item> <tags>: a `cause` item's brief (fleet-triage triage queues one, the owner, for a red that came
-# back after TRIAGE_CAUSE_BACKS closes of its family): every close of its cause, or of its alert on any host, before
+# back after TRIAGE_CAUSE_BACKS closes of its family): every close of its cause, or of its alert on any label, before
 # it was queued, read from the queue now (fleet-triage triage --backs; a superset of those triage counted to the
 # trip), each merged PR body holding that fix's probe output before and after (fix-red step 5), and the watch's
 # probe output file when it has one. A queue it cannot read still gets the task, pointing at fleet-bench reds.
@@ -657,7 +657,7 @@ cause_line() {
   fixes=$(awk -F'\t' '$1 != "probe" { printf "%s%s (item %s, finished %s)", (n++ ? ", " : ""), ($2 == "-" ? "no merge, it cleared" : $2), $1, $3 }' <<<"$out")
   probe=$(awk -F'\t' '$1 == "probe" { print $2 }' <<<"$out")
   [ -n "$fixes" ] && fixes=": $fixes" || fixes=" (fleet-bench reds lists them, cause:$c)"
-  echo "Its red came back after each earlier close$fixes. So this is its cause item, the one owner of the loop: triage queues no other item for it (an alert's other hosts included) while this is open. Each merged PR body holds that fix's probe output before and after (fix-red step 5)${probe:+; the probe output now is in $probe}. Before any fix, do the root-cause pass of fix-red section 3 across all of them: what they share and why each did not hold, said on the item. A red that keeps returning often means the check is wrong (its bound, window or what it counts$rule), not the system: say so on the item when it is. Close it only with that cause fixed; if the red comes back after this closes, triage queues nothing more and asks the human, with what you wrote on the note."
+  echo "Its red came back after each earlier close$fixes. So this is its cause item, the one owner of the loop: triage queues no other item for it (an alert's other labels firing with it included) while this is open. Each merged PR body holds that fix's probe output before and after (fix-red step 5)${probe:+; the probe output now is in $probe}. Before any fix, do the root-cause pass of fix-red section 3 across all of them: what they share and why each did not hold, said on the item. A red that keeps returning often means the check is wrong (its bound, window or what it counts$rule), not the system: say so on the item when it is. Close it only with that cause fixed; if the red comes back after this closes, triage queues nothing more and asks the human, with what you wrote on the note."
 }
 
 # final_line <slug> <tags>: a `final` item's brief (fleet-bench triage queues one once a red's escalation did not hold):

@@ -106,7 +106,9 @@ pr_merge() {
     now=$(date +%s) && since=$(date -u -d "@$((now - 120))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null ||
       date -u -r "$((now - 120))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) && [ -n "$since" ] ||
       { echo "pr_merge: no enqueue time for #$pr (date +%s, then -d @N for GNU or -r N for BSD, failed), so it was not enqueued" >&2; return 1; }
-    gh pr merge "$pr" "${R[@]}" "$method" --auto --match-head-commit "$1" && pr_queue_wait "$1" "$since"
+    # Only pr_queue_wait's conflict returns 3 (merge_conflicted); a failed enqueue is 1 whatever gh exits.
+    gh pr merge "$pr" "${R[@]}" "$method" --auto --match-head-commit "$1" || return 1
+    pr_queue_wait "$1" "$since"
     return
   fi
   [ -n "$fj" ] || { gh pr merge "$pr" "${R[@]}" "$method" ${admin[@]+"${admin[@]}"} --match-head-commit "$1"; return; }
@@ -155,7 +157,7 @@ pr_queued_id() {
 # 0), or its entry is gone with no auto-merge left to re-enter it on two reads in a row (GitHub clears
 # auto-merge as it enqueues, and isInMergeQueue can lag it): the queue removed it, and status 1 with
 # the removal's reason (only from an event at or after SINCE, the enqueue: an older one is an earlier
-# entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red (queue_removed words it); with no such event and no merge_group run since SINCE it says the PR never entered the queue, and a removal for a conflict (reason merge_conflict) reads no run and says to merge <base> in. A PR whose mergeable reads CONFLICTING is never enqueued, though its auto-merge stays set (GitHub never enqueues a dirty PR, #6146 waited out CHECKS_WAIT_TIMEOUT on it): it reads as removed, and with no removal event it reads no run and says to merge <base> in (ar-10351).
+# entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red (queue_removed words it); with no such event and no merge_group run since SINCE it says the PR never entered the queue, and a removal for a conflict (reason merge_conflict) reads no run and says to merge <base> in. A PR whose mergeable reads CONFLICTING is never enqueued, though its auto-merge stays set (GitHub never enqueues a dirty PR, #6146 waited out CHECKS_WAIT_TIMEOUT on it): it reads as removed, and with no removal event it reads no run and says to merge <base> in (ar-10351). Both conflicts return status 3, which agent-land exits on as queue_conflict's exit 3 (merge_conflicted, ar-10224).
 # That verdict needs a good read of the run list: a failed read (not the network's) exits 1 naming gh's error and the
 # removal reason if any, never "never entered".
 # A PR closed while queued says so. A read lost to the network is read again, and one GitHub answers with a rate limit (a
@@ -184,7 +186,7 @@ pr_queue_wait() {
       ev=$(jq -r --arg s "$since" '[.data.repository.pullRequest.timelineItems.nodes[] | select((.createdAt // $s) >= $s)]
         | if length == 0 then "" else (.[-1] | [.reason // "no reason given", .actor.login // ""] | @tsv) end' <<<"$out")
       why=${ev%%$'\t'*} who=${ev#*$'\t'}
-      [ -n "$why" ] || [ "$(jq -r .data.repository.pullRequest.mergeable <<<"$out")" != CONFLICTING ] || { echo "#$pr never entered $base's merge queue: its head conflicts with $base (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR, though its auto-merge stays set; merge origin/$base in, resolve, push, then re-run agent-land" >&2; return 1; }
+      [ -n "$why" ] || [ "$(jq -r .data.repository.pullRequest.mergeable <<<"$out")" != CONFLICTING ] || { echo "#$pr never entered $base's merge queue: its head conflicts with $base (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR, though its auto-merge stays set; merge origin/$base in, resolve, push, then re-run agent-land" >&2; return 3; }
       jobs='its merge_group run is not found' run='' rstatus='' rconc='' red='' hand='' sel='' readerr=''
       if [ "$why" = merge_conflict ]; then :
       elif ! runs=$(gh run list "${R[@]}" --event merge_group --limit 200 --json databaseId,headBranch,status,conclusion,createdAt 2>&1); then
@@ -209,6 +211,7 @@ pr_queue_wait() {
         fi
       fi
       queue_removed "$why" "$who" "$run" "$hand" "$readerr" "$jobs" >&2
+      [ "$why" != merge_conflict ] || return 3
       return 1 ;;
     *) case "$(lastline "$out")" in
       *'rate limit'* | *'HTTP 429'*) echo "merge: GitHub rate limited the read of #$pr's queue entry ($(lastline "$out")); reading again in $((2 * QUEUE_POLL))s" >&3; rated="GitHub rate limited #$pr's last merge queue read, ${CHECKS_WAIT_TIMEOUT}s into the wait, so its state is unread"; sleep "$QUEUE_POLL" ;;
