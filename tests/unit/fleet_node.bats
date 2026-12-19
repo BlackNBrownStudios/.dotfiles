@@ -84,7 +84,7 @@ owners_all() {
     chmod +x "$HOME/.local/bin/$name"
   done
   # The tracked links into the fleet crate's build: fronts whose --version passes.
-  for name in agent-queue agent-land claude-acct agent-ask fleet-bench fleet-sessions fleet-forge fleet-shepherd; do
+  for name in agent-queue agent-land claude-acct agent-ask fleet-bench fleet-sessions fleet-forge fleet-shepherd agent-core; do
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done

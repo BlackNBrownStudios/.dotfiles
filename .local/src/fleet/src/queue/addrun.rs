@@ -671,6 +671,7 @@ impl Add<'_> {
     fn item_text(&self, now: &str, shape_sig: &str) -> String {
         let sid = self.sid();
         let account = addops::account("", sid);
+        let model = addops::model(self.f("--agent"), sid);
         let row = if self.has_story() {
             format!("{}:{}", self.sboard, self.srow)
         } else {
@@ -704,6 +705,7 @@ impl Add<'_> {
             host: f("--host"),
             sid,
             account: &account,
+            model: &model,
             row: &row,
             profile: &self.sprof,
             takes: &self.takes,

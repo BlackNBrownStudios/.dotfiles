@@ -1,16 +1,18 @@
 //! The store ops of the gate verb and the gate writers (gate.rs, writers.rs): what the bash wrappers in
 //! lib/holds.sh call. Each reads the hold world the wrapper passes (`cli::HOLD_WORLD`).
 //!
-//! Exit: 0 done (the answer on stdout); 1 the op's own no; 3 `gate` found a gate not clear; 64 a call or
+//! Exit: 0 done (the answer on stdout); 1 the op's own no; 2 release-waiting or held-tasks could not read
+//! the board; 3 `gate` found a gate not clear; 64 a call or
 //! a refusal the op prints as `agent-queue: <why>`.
 
+use super::board::NOTES;
 use super::cli::{hold_world, only_world as only, EX_NO};
-use super::{gate, writers};
+use super::{gate, waiting, writers};
 use crate::call::Call;
 use std::io::Write;
 
 /// The gate ops, each with the flags it reads beyond the hold world.
-const OPS: [(&str, &[&str]); 13] = [
+const OPS: [(&str, &[&str]); 15] = [
     ("gate", &["--json", "--all"]),
     ("pending-gates", &["--keep-after", "--own-pr-set"]),
     ("add-gates", &["--rows-filed"]),
@@ -24,6 +26,8 @@ const OPS: [(&str, &[&str]); 13] = [
     ("waits-turn", &[]),
     ("gate-row", &[]),
     ("outbox-filed", &[]),
+    ("release-waiting", &["--dry-run"]),
+    ("held-tasks", &[]),
 ];
 
 /// The usage a missing word names.
@@ -251,6 +255,34 @@ fn op_check_tags(c: &Call) -> Result<i32, String> {
     }
 }
 
+/// Prints what a waiting op said; its exit.
+fn said(s: waiting::Said) -> i32 {
+    for l in &s.out {
+        println!("{l}");
+    }
+    for l in &s.err {
+        eprintln!("{l}");
+    }
+    s.rc
+}
+
+/// `release-waiting [--dry-run]`: waiting::release over the live board.
+fn op_release_waiting(c: &Call) -> Result<i32, String> {
+    let w = hold_world(c)?;
+    Ok(said(waiting::release(
+        &w,
+        NOTES,
+        &[],
+        c.flag("--dry-run").is_some(),
+    )))
+}
+
+/// `held-tasks`: waiting::held_tasks over the live board.
+fn op_held_tasks(c: &Call) -> Result<i32, String> {
+    let w = hold_world(c)?;
+    Ok(said(waiting::held_tasks(&w, NOTES, &[])))
+}
+
 /// The op `c` names, none when it is not a gate op.
 pub fn op(c: &Call) -> Option<Result<i32, String>> {
     let (_, own) = OPS.iter().find(|(o, _)| *o == c.op)?;
@@ -271,6 +303,8 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
         "waits-turn" => op_waits_turn(c),
         "gate-row" => op_gate_row(c),
         "outbox-filed" => op_outbox_filed(c),
+        "release-waiting" => op_release_waiting(c),
+        "held-tasks" => op_held_tasks(c),
         _ => return None,
     })
 }

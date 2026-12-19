@@ -1,6 +1,6 @@
 //! agent-queue's front. `--version`, `store` (the store core the bash wrappers call), `add`
 //! (src/queue/add.rs), the read verbs `mine`, `ask-holds` and `lock-miss` (src/queue/reads.rs) and
-//! `human-work` (src/queue/humanwork.rs), the set verbs `comment`, `bump`, `attribute`, `credit-of` and
+//! `human-work` (src/queue/humanwork.rs), the read verbs `list`, `next` and `show` (src/queue/lists.rs), the set verbs `comment`, `bump`, `attribute`, `credit-of` and
 //! `grant-names` (src/queue/setverbs.rs) and `place`, `retask` and `rehome` (src/queue/rowverbs.rs) and `plan-drift` (src/queue/plandrift.rs) are native; every other verb is the bash entry's, exec'd with the same arguments, so the bash tool runs
 //! exactly as it did when the link pointed at it.
 
@@ -12,6 +12,9 @@ fn main() {
             ("add", fleet::queue::add::verb),
             ("plan-drift", fleet::queue::plandrift::plan_drift),
             ("mine", fleet::queue::reads::mine),
+            ("list", fleet::queue::lists::list),
+            ("next", fleet::queue::lists::next),
+            ("show", fleet::queue::lists::show),
             ("ask-holds", fleet::queue::reads::ask_holds),
             ("lock-miss", fleet::queue::reads::lock_miss),
             ("human-work", fleet::queue::humanwork::human_work),

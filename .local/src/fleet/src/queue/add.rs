@@ -13,7 +13,7 @@
 use super::addops::die;
 use super::addrun::{self, End, Record, EX_FINISHED};
 use super::cli::{self, EX_NO, SWITCHES};
-use super::{addcheck, additem, addops, addsteps, admission, admit, admitops, gate, store, story};
+use super::{addcheck, additem, addops, admission, admit, admitops, gate, store, story};
 use super::{hold, takes, writers};
 use crate::ask::relay::Caller;
 use crate::call::{Call, EX_TEMPFAIL};
@@ -674,7 +674,7 @@ fn row_promote(row: &str, project: &str, reg: Option<&Registry>) -> String {
     let (board, prof) = reg.map_or_else(
         || (String::new(), String::new()),
         |r| {
-            let p = addsteps::project_of_code(r, code).unwrap_or(project);
+            let p = r.of_code(code).unwrap_or(project);
             let (b, l, _) = story::project_board(r, p);
             (b, l)
         },

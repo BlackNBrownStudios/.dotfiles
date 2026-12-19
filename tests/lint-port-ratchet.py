@@ -27,6 +27,12 @@ The rules:
    --base, a row above its count at REV, or a row REV did not have, fails: the baseline is not raised
    to pass. And with --base, a count over its count at REV fails even under a stale row, so the slack
    a shrink leaves is no room to add sites (only the files changed since REV are counted again).
+   A tool's storeop rows that a phase retires (not `keep:`) may rise, or be new, over REV when that
+   tool's lines (rule 2) fall against REV in the same PR by at least as many as its store-op calls
+   rise, never a bridge: the re-cut port (the plan's
+   P144 on) replaces a bash function body with one store-op call, so those rows rise as the bash
+   shrinks, until the tool's last phase deletes them. The count must still equal its row, so the PR
+   writes each raised row.
 2. lines: with --base and a PR title (--title), a tool's lines may not rise over REV's, unless the title
    is a `fix` (a fix to live bash is not blocked; a feature is written in Rust). No title (a merge
    queue run, a local run with none given) skips this rule and says so.
@@ -176,8 +182,9 @@ def parse_rows(text, where):
 def self_test():
     """The negative controls, in a scratch repo: a planted bridge, store-op call, raised row, count over
     its row, site added under a stale row and second store-op call on a counted line fail, the same tree with its rows
-    passes, a count under its row and a renamed crate file pass, and a
-    feat that grows a tool's bash fails where a fix passes."""
+    passes, a count under its row and a renamed crate file pass, a
+    feat that grows a tool's bash fails where a fix passes, and a tool whose bash shrinks may raise its
+    phase-retired storeop rows over the base by no more than the lines it cut, and nothing else."""
     import shutil
     import tempfile
     me = os.path.abspath(__file__)
@@ -238,6 +245,29 @@ def self_test():
         put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; }\ng() { :; }\n')
         checks.append(("a feat that grows a tool's bash fails", run("--base", "HEAD", "--title", "feat(q): more") == 1))
         checks.append(("a fix that grows it passes", run("--base", "HEAD", "--title", "fix(q): more") == 0))
+        put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; aq_store x; }\nh() { :; }\nk() { :; }\nm() { :; }\n')
+        commit("long")
+        put(".local/src/agent-queue/lib/b.sh", '#!/usr/bin/env bash\ng() { aq_store y; }\n')
+        grow = rows.replace("a.sh\t1\tkeep: control", "a.sh\t2\tP9") + "storeop\t.local/src/agent-queue/lib/b.sh\t1\tP9\n"
+        put("tests/port-ratchet.baseline", head + grow)
+        ratchet_git(d, "add", "-A")
+        checks.append(("store-op rows raised and new while the tool's bash grows fail", run("--base", "HEAD") == 1))
+        put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; aq_store x; }\n')
+        ratchet_git(d, "add", "-A")
+        checks.append(("store-op rows raised and new as the tool's bash shrinks pass", run("--base", "HEAD") == 0))
+        put(".local/src/agent-queue/lib/b.sh", '#!/usr/bin/env bash\ng() { aq_store y; aq_store z; }\n')
+        put("tests/port-ratchet.baseline", head + grow.replace("b.sh\t1", "b.sh\t2"))
+        ratchet_git(d, "add", "-A")
+        checks.append(("store-op calls rising past the lines deleted fail", run("--base", "HEAD") == 1))
+        put(".local/src/agent-queue/lib/b.sh", '#!/usr/bin/env bash\ng() { aq_store y; }\n')
+        put("tests/port-ratchet.baseline", head + grow)
+        ratchet_git(d, "add", "-A")
+        put("tests/port-ratchet.baseline", head + grow.replace("\tP9\n", "\tkeep: control\n"))
+        checks.append(("a keep: row is never raised", run("--base", "HEAD") == 1))
+        put("tests/port-ratchet.baseline", head + grow.replace("x.rs\t1", "x.rs\t2"))
+        checks.append(("a shrink never lifts a bridge row", run("--base", "HEAD") == 1))
+        put("tests/port-ratchet.baseline", head + grow.replace("b.sh\t1", "b.sh\t0"))
+        checks.append(("a count over its row still fails as the bash shrinks", run("--base", "HEAD") == 1))
     finally:
         shutil.rmtree(d, ignore_errors=True)
     bad = [name for name, ok in checks if not ok]
@@ -294,27 +324,47 @@ def main():
         except subprocess.CalledProcessError as e:
             print(f"port-ratchet: {e}", file=sys.stderr)
             return 2
+        now, then = tool_lines(root, files), tool_lines(root, files_at(root, a.base), a.base)
         now_c, then_c = sorted(changed & set(files)), sorted(changed & set(files_at(root, a.base)))
         # Unchanged files count the same at REV, so the delta over the changed ones is the whole delta.
         grew = {("bridge", p): n for p, n in bridges(root, now_c).items()}
         grew.update({("storeop", p): n for p, n in storeops(root, now_c).items()})
         was = {("bridge", p): n for p, n in bridges(root, then_c, a.base).items()}
         was.update({("storeop", p): n for p, n in storeops(root, then_c, a.base).items()})
+
+        def tool_of(key):
+            """The tool of a phase-retired storeop row under .local/src/<tool>/, else None."""
+            parts, retires = key[1].split("/"), rows.get(key, (0, "keep:"))[1]
+            if key[0] == "storeop" and not retires.startswith("keep:") and parts[:2] == [".local", "src"] and len(parts) > 3:
+                return parts[2] if parts[2] in TOOLS else None
+            return None
+        rise = collections.Counter()
+        for key in grew:
+            if tool_of(key):
+                rise[tool_of(key)] += max(0, grew[key] - was.get(key, 0))
+        # A tool whose bash shrinks by at least as many lines as its store-op calls rise: each call
+        # stands for a body deleted, so a one-line cut buys one call, not a free hand.
+        lifted = {t for t in TOOLS if 0 < rise[t] <= then[t] - now[t]}
+
+        def grown(key):
+            """A phase-retired storeop row of a lifted tool: rule 1 lets it rise against REV."""
+            return tool_of(key) in lifted
         for key in sorted(grew):
             n, want = have.get(key, 0), rows.get(key, (None,))[0]
             up = grew[key] - was.get(key, 0)
-            if up > 0 and want is not None and n <= want:
+            if up > 0 and want is not None and n <= want and not grown(key):
                 out.append(f"{key[0]} {key[1]}: {n - up} -> {n} site(s) against {a.base}, under a stale row of {want}. The port adds no {key[0]}; port the callee instead")
         base_text = read_at(root, os.path.relpath(bl_path, root), a.base)
         base_rows, _ = parse_rows(base_text, f"{a.base}:baseline")
         if base_text is not None:  # None: the PR that lands the baseline
             for key, (want, _) in sorted(rows.items()):
+                if grown(key):
+                    continue
                 if key not in base_rows:
                     out.append(f"{key[0]} {key[1]}: a row {a.base} did not have; the baseline only shrinks")
                 elif want > base_rows[key][0]:
                     out.append(f"{key[0]} {key[1]}: row raised from {base_rows[key][0]} to {want}; the baseline only shrinks")
     if a.base and a.title is not None:
-        now, then = tool_lines(root, files), tool_lines(root, files_at(root, a.base), a.base)
         fix = FIX_TITLE.match(a.title) is not None
         for t in TOOLS:
             if now[t] > then[t]:

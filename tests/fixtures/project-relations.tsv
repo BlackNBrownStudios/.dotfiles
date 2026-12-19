@@ -1,0 +1,32 @@
+# relation<TAB>argument<TAB>answer, against tests/fixtures/project-relations.json; `-` is the empty answer.
+# Read by tests/unit/project_relations.bats (project_board, project_of_code, project_codes and project_slug
+# in project-name.sh) and by the project-map crate's cargo test (Registry::board, of_code, codes, slug), so
+# the shell and Rust answers cannot diverge. The board of `sites` is its first lab child in file order
+# (zeta-site), not in key order (alpha-site).
+board	dotfiles	agent-runtime
+board	dotfiles-private	agent-runtime
+board	agent-runtime	agent-runtime
+board	notes-cockpit	notes-cockpit
+board	sites	zeta-site
+board	unity-core-playground	unity-core-playground
+board	shape-city	shape-city
+board	empty-owner	-
+board	plain-repo	-
+board	_comment	-
+board	stranger	-
+of_code	ar	agent-runtime
+of_code	nc	notes-cockpit
+of_code	zs	zeta-site
+of_code	sc2	shape-city
+of_code	Not-A-Code	bad-code
+of_code	zz	-
+of_code	-	-
+codes	-	ar|as|nc|sc2|ucp|zs
+slug	notes-cockpit	cockpit
+slug	numbered	7
+slug	dotfiles	dotfiles
+slug	agent-runtime	ar
+slug	unity-core-playground	ucp
+slug	shape-city	sc
+slug	alphabetical	alphabet
+slug	stranger	stranger

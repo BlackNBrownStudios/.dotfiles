@@ -2,7 +2,7 @@
 //! that jumps to it), `reopen-on-answer` (a closing session has the answer reopen it), and `reopen`
 //! (that resume: the ended conversation starts again with the answer, on a queue item that records
 //! the work). `fleet-dispatch start --resume` opens the session; the session readers are session.rs's,
-//! and origin-repo.sh's `is_linked_checkout` is called through the bridge.
+//! and agent-core's `is_linked_checkout` says whether the directory is a linked worktree.
 
 use super::deliver::{answer_row, answer_said, live_row};
 use super::route::{add_reopen, reopen_sessions};
@@ -90,16 +90,7 @@ fn session_dir(sid: &str) -> Result<String, String> {
             "session {sid} records no directory; resume with claude --resume {sid}"
         ));
     }
-    let linked = || {
-        sys::bash(
-            &["origin-repo.sh"],
-            "is_linked_checkout \"$1\"",
-            &[&cwd],
-            &Opt::quiet(),
-        )
-        .ok()
-    };
-    if !Path::new(&cwd).is_dir() || linked() {
+    if !Path::new(&cwd).is_dir() || agent_core::forge::remote::is_linked_checkout(&cwd) {
         let branch = session::branch(sid);
         let o = Opt {
             capture_err: true,

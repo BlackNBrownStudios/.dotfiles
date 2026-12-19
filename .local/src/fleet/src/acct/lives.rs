@@ -27,6 +27,7 @@ pub struct Life {
 }
 
 /// The weights a sonnet and a haiku session cost against an opus one (pace.conf).
+#[derive(Clone, Copy)]
 pub struct Weights {
     pub sonnet: f64,
     pub haiku: f64,

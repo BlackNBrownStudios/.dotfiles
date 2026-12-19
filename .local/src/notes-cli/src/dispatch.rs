@@ -278,6 +278,7 @@ fn cmd_ptask(
             let by = project_tasks::Writer::from_env(Some(&a.origin));
             project_tasks::retire(prof, log, &name, lane, &a, &by)
         }
+        PtaskCmd::Release { id } => project_tasks::release(prof, log, &name, &id, lane),
         _ => cmd_ptask_verb(&ctx, sub),
     }
 }
@@ -345,7 +346,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             project_tasks::step(prof, log, name, &pick(&query)?, 1, lane, writer)
         }
         PtaskCmd::Sweep { dry_run } => project_tasks::sweep(prof, log, name, dry_run, lane),
-        // File, Edit and Owner each have their own route in `cmd_ptask`.
+        // File, Edit, Owner, Retire and Release each have their own route in `cmd_ptask`.
         _ => unreachable!("routed by cmd_ptask"),
     }
 }

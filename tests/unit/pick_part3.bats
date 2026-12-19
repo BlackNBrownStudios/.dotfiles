@@ -204,7 +204,7 @@ load 'pick'
   # dependency embeds (agent-core's priorities.json) rebuild the fronts too.
   for f in .local/src/agent-core/src/lib.rs .local/lib/board-keys.sh .config/priority/priorities.json; do
     PICK_CHANGED=$f run --separate-stderr "$SUBJECT" integ HEAD
-    [[ "$stderr" == *"rebuilds .local/bin/agent-ask .local/bin/agent-land .local/bin/agent-queue"* ]] || fail "$f: stderr: $stderr"
+    [[ "$stderr" == *"rebuilds .local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue"* ]] || fail "$f: stderr: $stderr"
     assert_line integ/agent_queue/agent_queue_holds.bats
   done
   PICK_CHANGED=.local/src/agent-queue/agent-queue run --separate-stderr "$SUBJECT" integ HEAD
@@ -215,7 +215,8 @@ load 'pick'
 @test "a change to the fleet crate's own modules rebuilds only the fronts whose module closure reaches it" {
   local c want
   # module -> the fronts that name it, directly or through another module (the shepherd reads a
-  # session transcript through ask::session, ar-10306); lib.rs, build.rs and
+  # session transcript through ask::session, ar-10306; claude-acct reads its settings through
+  # shepherd::conf's settings_bash, which every front reaches through acct, until P170); lib.rs, build.rs and
   # a dependency rebuild every front, and so does a crate-only change mixed with a dependency's.
   while IFS='|' read -r c want; do
     PICK_CHANGED=$(tr ' ' '\n' <<<"$c") run --separate-stderr "$SUBJECT" integ HEAD
@@ -227,11 +228,11 @@ load 'pick'
 .local/src/fleet/src/bin/agent-ask.rs|.local/bin/agent-ask
 .local/src/fleet/src/acct/core.rs|.local/bin/agent-ask .local/bin/agent-land .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-sessions .local/bin/fleet-shepherd
 .local/src/fleet/src/forge.rs|.local/bin/fleet-forge
-.local/src/fleet/src/lib.rs|.local/bin/agent-ask .local/bin/agent-land .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
-.local/src/fleet/build.rs|.local/bin/agent-ask .local/bin/agent-land .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
-.local/src/fleet/src/bench/reds.rs .local/src/agent-core/src/lib.rs|.local/bin/agent-ask .local/bin/agent-land .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
+.local/src/fleet/src/lib.rs|.local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
+.local/src/fleet/build.rs|.local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
+.local/src/fleet/src/bench/reds.rs .local/src/agent-core/src/lib.rs|.local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-forge .local/bin/fleet-sessions .local/bin/fleet-shepherd
 .local/src/fleet/src/sessions/git.rs|.local/bin/fleet-sessions
-.local/src/fleet/src/shepherd/close.rs|.local/bin/fleet-shepherd
+.local/src/fleet/src/shepherd/close.rs|.local/bin/agent-ask .local/bin/agent-land .local/bin/agent-queue .local/bin/claude-acct .local/bin/fleet-bench .local/bin/fleet-sessions .local/bin/fleet-shepherd
 EOF2
 }
 
