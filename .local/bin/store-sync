@@ -312,9 +312,23 @@ apply_merge_drivers() {
 # Two requeues of one item (both sides changed `requeued:`, each now_utc's fixed-width UTC: one length, ending in `Z`, else it
 # conflicts) take every key set two ways from the later requeue the same way: it is the return to the queue in force, and its note: and lost: say why. Why: p59 was requeued on one
 # host at 15:17:54Z for a PR conflict and on hp-victus at 15:20:37Z for an OOM kill, a lost copy after #5742 (2026-12-13, ar-3439).
+# Where none of those rules picks a side, `landed_by:` and `sessions:` set two ways (both sides kept the key) take the union of
+# both sides' space-separated entries, this side's first, and sync.log names the keys: each is an append-only list, so two
+# writers on one run each adding their own entry are both right. A winner still decides them: a later close only re-recorded a
+# landing, and its pair is no credit. Why: on ucp-4732 the worker's agent-land and a coordinator's land train each recorded its
+# own <session>=<pr> pair on the running item, and the coordinator's went to lost (2026-12-18, ar-10030).
 # Any other key set two ways still conflicts. That conflict, a repeated key, a line that is not `key: value`, or a side with no `---`
 # (an empty base, both sides adding the item, is fine) keeps this side whole and the other as a lost
 # file (keep_ours). `requeued:` is written only by agent-queue's move back to queued after a run.
+# LIST_UNION_AWK: merge-item's awk function list_union(k, o, t), the rule above for the two list keys. It returns the line
+# `k: <entries of o, then those of t not in o>` and adds k to un (the keys sync.log names), or "" when k is not
+# landed_by or sessions, or a side dropped it (o or t is SUBSEP). o and t are whole `key: value` lines.
+LIST_UNION_AWK='function list_union(k, o, t,   x, i, m, seen, out) {
+  if ((k != "landed_by" && k != "sessions") || o == SUBSEP || t == SUBSEP) return ""
+  sub(/^[^:]*:[[:space:]]*/, "", o); sub(/^[^:]*:[[:space:]]*/, "", t); m = split(o " " t, x, " ")
+  for (i = 1; i <= m; i++) if (!(x[i] in seen)) { seen[x[i]] = 1; out = out (out == "" ? "" : " ") x[i] }
+  un = un " " k ":"; return k ": " out }
+'
 cmd_merge_item() {
   [ $# -eq 4 ] || die "merge-item needs <base> <ours> <theirs> <path>"
   local tmp f ro rt so st sb mk=
@@ -336,7 +350,7 @@ cmd_merge_item() {
   for f in 1 2 3; do sed -n '/^---$/,$p' "${!f}" > "$tmp/rest$f"; done
   case "$4" in queue/running/*) mk=started ;; queue/review/*) mk=review ;; esac
   # An empty base has no lines, so each file is told by its name.
-  if awk -v mk="$mk" -v won="$tmp/won" 'FILENAME == ARGV[1] {s = 1} FILENAME == ARGV[2] {s = 2} FILENAME == ARGV[3] {s = 3}
+  if awk -v mk="$mk" -v won="$tmp/won" "$LIST_UNION_AWK"'FILENAME == ARGV[1] {s = 1} FILENAME == ARGV[2] {s = 2} FILENAME == ARGV[3] {s = 3}
           end[s] { next }
           $0 == "---" { end[s] = 1; next }
           { i = index($0, ":"); k = substr($0, 1, i - 1)
@@ -365,10 +379,10 @@ cmd_merge_item() {
                   o = (2, k) in v ? v[2, k] : SUBSEP; t = (3, k) in v ? v[3, k] : SUBSEP
                   if (o == t || t == b) r = o; else if (o == b) r = t
                   else if (e) r = e == 2 ? o : t
-                  else if (ro && !rt) r = o; else if (rt && !ro) r = t; else exit 1
-                  if (r != SUBSEP) print r } }' "$1" "$2" "$3" > "$tmp/out" &&
+                  else if (ro && !rt) r = o; else if (rt && !ro) r = t; else if ((r = list_union(k, o, t)) == "") exit 1
+                  if (r != SUBSEP) print r } if (un != "") print "set" un " two ways; kept every entry of both sides" > won }' "$1" "$2" "$3" > "$tmp/out" &&
      git merge-file -q -p "$tmp/rest2" "$tmp/rest1" "$tmp/rest3" >> "$tmp/out"; then
-    [ ! -s "$tmp/won" ] || QUIET=1 log "merge-item: $4 $(cat "$tmp/won")"
+    [ ! -s "$tmp/won" ] || QUIET=1 log "merge-item: $4 $(paste -sd ';' "$tmp/won")"
     cat "$tmp/out" > "$2"; rm -rf "$tmp"; return 0
   fi
   rm -rf "$tmp"
