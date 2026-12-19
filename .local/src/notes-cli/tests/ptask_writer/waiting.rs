@@ -179,12 +179,13 @@ fn held_kin(tag: &str) -> Home {
 }
 
 #[test]
-fn a_drop_names_its_waiting_waiter_and_settles_its_waiting_child() {
+fn a_drop_frees_its_waiting_waiter_and_settles_its_waiting_child() {
     let h = held_kin("waiting-kin");
     let o = agent(&h, &["drop", "--why", "stale", "dm-2"]);
     ok(&o);
     let err = String::from_utf8_lossy(&o.stderr);
-    assert!(err.contains("dm-4 waits on dm-2"), "{err}");
+    assert!(err.contains("dm-4 waited on dm-2"), "{err}");
+    assert!(!h.sheet().contains("#after/dm-2"), "{}", h.sheet());
 
     ok(&agent(
         &h,

@@ -103,7 +103,7 @@ Every `.local/src/*/lib/*.sh` has one verdict here and an owner (ar-8548). The r
 | Tool | Libs | Verdict | Carried by | System |
 | --- | --- | --- | --- | --- |
 | `agent-queue` | `holds.sh` | Rust, `src/queue/` | ar-8029 (P9) | dispatch |
-| `agent-queue` | `plan.sh` | Rust, `src/queue/` | plesa-wlak-me-through-expressive-p114 (P114) | dispatch |
+| `agent-queue` | `plan.sh` | Rust, `src/queue/`: add --plan is `planadd.rs`; what stays is the phases_resolve call that list, set and move make | plesa-wlak-me-through-expressive-p114 (P114) | dispatch |
 | `agent-queue` | `set.sh`, `settle.sh` | Rust, `src/queue/` | plesa-wlak-me-through-expressive-p166 (P166, P167) | dispatch |
 | `agent-queue` | `move.sh` | Rust, `src/queue/` | ar-10633 (P162, P163, P168) | dispatch |
 | `agent-queue` | `core.sh` | Rust, `src/queue/` | ar-8029 (P9) | dispatch |

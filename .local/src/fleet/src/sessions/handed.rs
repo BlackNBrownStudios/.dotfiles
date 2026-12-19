@@ -253,7 +253,8 @@ fn own_of(answer: &str) -> &str {
 
 /// The item the bucket reads: `handed:<slug> pr <n>` when the PR is open, pr_owner names an open
 /// item that owns it, and handed_off passes on it. With the relation - or moved, an item whose
-/// `pr:` lists it (a re-gate item, ar-5184) or a land step of it; with own, a land step
+/// `pr:` or `open_pr:` lists it (a re-gate item, ar-5184; a stacked item's base, ar-10339) or a land
+/// step of it; with own, a land step
 /// only (the follow-up the session filed to land its PR behind a blocker, ar-9523), and the
 /// session's own items never own it. `handed:row:<id> pr <n>` when no item does, the relation is
 /// moved and the item's own board row is gated and names the PR (gated_row_owner, ar-8167). Else
@@ -271,7 +272,7 @@ pub fn handed_item(p: &Pass, q: &str, h: &Handed) -> String {
         me: h.me,
     };
     let mut owner = match (open, h.rel) {
-        (true, "-" | "moved") => pr_owner(q, &ask("pr", "-")),
+        (true, "-" | "moved") => pr_owner(q, &ask(landing::PR_FIELDS, "-")),
         (true, "own") => pr_owner(q, &ask("", own_slugs)),
         _ => None,
     };
@@ -330,6 +331,71 @@ mod tests {
             "a dot is a dot, a longer number is another PR"
         );
         assert_eq!(gated_row_owner(&c, RE, "p:p-1", "o/r.x", "x"), None);
+    }
+
+    // ar-10339: ar-10189 closed done stacked on ar-10188, which records #6205 as open_pr:.
+    const MOVED: &str = "moved:ar-10189 moved on (done)";
+    const STACKED: &str = r#"{"slug":"ar-10189","state":"done","session":"lab:s1","pr":"o/r#6210"}
+{"slug":"ar-10188","state":"running","session":"lab:s2","open_pr":"o/r#6205"}"#;
+
+    fn stacked<'a>(answer: &'a str, rel: &'a str) -> Handed<'a> {
+        Handed {
+            answer,
+            rel,
+            state: "OPEN",
+            clone: "-",
+            xr: "o/r",
+            pr: "6205",
+            dirty: "0",
+            in_pr: "1",
+            job: "-",
+            sid: "sid-1",
+            me: "lab:s1",
+            row: "-",
+        }
+    }
+
+    fn handed_of(q: &str, answer: &str, rel: &str) -> String {
+        let s = Scratch::new("handed-stacked");
+        let cache = s.0.to_string_lossy().into_owned();
+        let p = super::super::fills::tests::pass(&cache, "");
+        handed_item(&p, q, &stacked(answer, rel))
+    }
+
+    #[test]
+    fn a_stacked_items_base_pr_is_the_base_items_not_its_own_unlanded_work() {
+        let want = "handed:ar-10188 pr 6205";
+        assert_eq!(handed_of(STACKED, MOVED, "moved"), want);
+        assert_eq!(handed_of(STACKED, MOVED, "-"), want, "no item joined");
+        let o = Owner {
+            clone: "-",
+            xr: "o/r",
+            pr: "6205",
+            fields: landing::PR_FIELDS,
+            own: "-",
+            sid: "sid-1",
+            me: "lab:s1",
+        };
+        assert_eq!(pr_owner(STACKED, &o).as_deref(), Some("ar-10188"));
+    }
+
+    #[test]
+    fn a_base_that_lists_no_open_pr_hands_nothing_on() {
+        let own_only = STACKED.lines().next().unwrap();
+        assert_eq!(handed_of(own_only, MOVED, "moved"), MOVED);
+        let done = STACKED.replace("running", "done");
+        assert_eq!(handed_of(&done, MOVED, "moved"), MOVED, "a done base");
+    }
+
+    #[test]
+    fn open_pr_owns_nothing_with_own_nor_for_the_sessions_own_item() {
+        assert_eq!(
+            handed_of(STACKED, "own:ar-10188", "own"),
+            "own:ar-10188",
+            "with own, only a land step owns"
+        );
+        let mine = r#"{"slug":"x","state":"running","session":"lab:s1","open_pr":"o/r#6205"}"#;
+        assert_eq!(handed_of(mine, MOVED, "moved"), MOVED);
     }
 
     #[test]

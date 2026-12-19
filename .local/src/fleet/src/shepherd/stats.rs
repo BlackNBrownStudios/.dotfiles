@@ -182,10 +182,10 @@ impl Reader {
         let n = |w: &str| num(verbs.iter().filter(|v| *v == w).count());
         let due_text = sys::slurp(&self.file(".due"));
         let due = lines(&due_text);
-        let due_lines: Vec<&str> = split_lines(&due_text).map(cut4).collect();
-        let unhandled = due_lines
+        let due_rows = due_rows(&due_text);
+        let unhandled = due_rows
             .iter()
-            .filter(|l| l.starts_with("unhandled: "))
+            .filter(|(_, l)| l.starts_with("unhandled: "))
             .count();
         let streak = split_lines(&sys::slurp(&self.file(".unhandled")))
             .map(|l| awk_num(l.split('\t').nth(1).unwrap_or("")))
@@ -196,7 +196,7 @@ impl Reader {
             .count();
         let start = pstart.or(lstart);
         let age = start.map(|s| now as f64 - s);
-        let stuck_why = self.stuck_why(due, &due_lines, age, streak)?;
+        let stuck_why = self.stuck_why(due, &due_rows, now as f64, start, streak)?;
         let fnum = |v: Option<f64>| v.map_or(Value::Null, Value::Num);
         Ok(Value::obj(vec![
             ("state", num(due)),
@@ -253,25 +253,26 @@ impl Reader {
         format!("tmux -L {server} attach -t {target}")
     }
 
-    /// Why the shepherd reads as stuck: lines due with no pass started for longer than the stuck
-    /// minutes, or an unhandled due line at two checks in a row. The minutes are read only here:
-    /// nothing due, or no pass on record, needs no setting.
+    /// Why the shepherd reads as stuck: a due line past the stuck minutes with no pass started
+    /// ([`Reader::late`]), or an unhandled due line at two checks in a row. The minutes are read
+    /// only here: nothing due, or no pass on record, needs no setting.
     fn stuck_why(
         &self,
         due: usize,
-        due_lines: &[&str],
-        age: Option<f64>,
+        rows: &[(f64, &str)],
+        now: f64,
+        start: Option<f64>,
         streak: f64,
     ) -> Result<Option<String>, String> {
-        let late = match age {
+        let late = match start {
             _ if due == 0 => false,
             None => true,
-            Some(a) => a > self.stuck_min(due_lines)? as f64 * 60.0,
+            Some(s) => self.late(rows, now, s)?,
         };
         Ok(if late {
-            let when = match age {
+            let when = match start {
                 None => "the ledger".to_string(),
-                Some(a) => format!("{}m", crate::json::num((a / 60.0).floor())),
+                Some(s) => format!("{}m", crate::json::num(((now - s) / 60.0).floor())),
             };
             Some(format!("{due} due and no pass started in {when}"))
         } else if streak >= 2.0 {
@@ -284,16 +285,17 @@ impl Reader {
         })
     }
 
-    /// Minutes with lines due and no pass before the shepherd reads as stuck: STUCK_MIN when a
-    /// due line is urgent, else DEBOUNCE_MIN on top, the wait a debounced line may get.
-    fn stuck_min(&self, due_lines: &[&str]) -> Result<i64, String> {
+    /// Whether a due line has waited past STUCK_MIN for its pass ([`waited`]). DEBOUNCE_MIN is read
+    /// only when a line the debounce can hold is due.
+    fn late(&self, rows: &[(f64, &str)], now: f64, start: f64) -> Result<bool, String> {
         let stuck = self.minutes("STUCK_MIN")?;
         let urgent = crate::ere::Ere::new(&urgent_re());
-        if due_lines.iter().any(|l| urgent.is_match(l)) {
-            Ok(stuck)
+        let debounce = if rows.iter().all(|(_, l)| urgent.is_match(l)) {
+            0
         } else {
-            Ok(stuck + self.minutes("DEBOUNCE_MIN")?)
-        }
+            self.minutes("DEBOUNCE_MIN")?
+        };
+        Ok(waited(rows, now, start, &urgent, debounce) > stuck as f64 * 60.0)
     }
 
     /// The `stuck` verb's text and exit code: 1 naming why when the shepherd has stopped passing,
@@ -397,6 +399,34 @@ pub(super) fn cut4(l: &str) -> &str {
     } else {
         l
     }
+}
+
+/// Each `.due` row with something on it as its first-seen epoch (0 when it has none) and its line.
+fn due_rows(text: &str) -> Vec<(f64, &str)> {
+    split_lines(text)
+        .filter(|l| !l.is_empty())
+        .map(|l| (l.split('\t').nth(2).map_or(0.0, awk_num), cut4(l)))
+        .collect()
+}
+
+/// The longest any due line has waited for its pass, in seconds: from the later of the time a
+/// pass was owed it (the last pass start, DEBOUNCE_MIN after it for a line the debounce can hold)
+/// and its first-due (the `.due` row's first-seen epoch, 0 when it has none). Timed from the pass
+/// start alone, a watch line first due under one runner tick before the run that passed it read as
+/// stuck (shepherd-stuck at 10:35 on 2026-12-18, the pass started 10:35:06).
+fn waited(
+    rows: &[(f64, &str)],
+    now: f64,
+    start: f64,
+    urgent: &crate::ere::Ere,
+    debounce: i64,
+) -> f64 {
+    rows.iter()
+        .map(|&(seen, l)| {
+            let hold = if urgent.is_match(l) { 0 } else { debounce };
+            now - (start + hold as f64 * 60.0).max(seen)
+        })
+        .fold(f64::NEG_INFINITY, f64::max)
 }
 
 /// `date -u '+%F %H:%M'` of `t`.
@@ -609,6 +639,10 @@ mod tests {
         assert_eq!(cut4("a\tb\tc\td\te"), "d");
         assert_eq!(cut4("a\tb"), "");
         assert_eq!(cut4("plain"), "plain");
+        assert_eq!(
+            due_rows("k\tr\t7\tx\n\nplain\n"),
+            [(7.0, "x"), (0.0, "plain")]
+        );
     }
 
     #[test]
@@ -629,6 +663,27 @@ mod tests {
                    - 01:00 UTC 01-01 nudged no colon\n\
                    ## heading";
         assert_eq!(log_verbs(log, now), ["nudged", "takeover-failed"]);
+    }
+
+    #[test]
+    fn a_line_waits_from_its_first_due_not_the_last_pass() {
+        let re = crate::ere::Ere::new(URGENT_RE);
+        let (start, now, stuck) = (0.0, 70.0 * 60.0, 60.0 * 60.0);
+        // the last pass 70m ago, a watch line first due 50s ago, under one tick before the run
+        // that starts its pass: 0 minutes waited, so STUCK_MIN 60 trips no shepherd-stuck
+        let fresh = [(now - 50.0, "watch: x tripped (high)")];
+        let w = waited(&fresh, now, start, &re, 30);
+        assert_eq!((w / 60.0).floor(), 0.0);
+        assert!(w <= stuck);
+        // Negative control: due since before that pass, it waits from the pass start and trips
+        let old = [(start - 600.0, "watch: x tripped (high)")];
+        assert_eq!(waited(&old, now, start, &re, 30), now);
+        assert!(waited(&old, now, start, &re, 30) > stuck);
+        // a held line is owed its pass DEBOUNCE_MIN after the last one started, or at its first-due
+        let held = [(start - 600.0, "escalate NEEDS: a")];
+        assert_eq!(waited(&held, now, start, &re, 30), 40.0 * 60.0);
+        let later = [(now - 60.0, "escalate NEEDS: a"), (now - 50.0, "watch: y")];
+        assert_eq!(waited(&later, now, start, &re, 30), 60.0);
     }
 
     #[test]

@@ -283,7 +283,7 @@ phases_word() { sess_store phases-word -- "$1" "$2" "$3" "$4"; }
 #                 own:<slug>[,<slug>...] while one runs here, moved:<slug> (<where>) once it is done,
 #                 requeued or running in another session,
 #                 review:<slug> pr <n|-> parked here in review (<n>, the item's PR, is handed off),
-#                 handed:<slug> pr <n> when another open item names the open PR in its pr: or is its land step (handed_item), handed:row:<id> pr <n>
+#                 handed:<slug> pr <n> when another open item names the open PR in its pr: or open_pr: or is its land step (handed_item), handed:row:<id> pr <n>
 #                 when the item was returned to its gated board row and the row names the PR (handed back), or ->
 #                [<landing wait: "train #T", the open landing train the OPEN PR rides (train_of), "the landing queue" (queued_in),
 #                 "slot holder #H", the PR whose slot refused it (slot_refuser), "lapsed train #T" when nothing lands
@@ -540,7 +540,7 @@ handed_item() {
 }
 
 # pr_owner <queue lines: q_row> <clone|-> <sibling repo|-> <pr> [<session id> <server:tmux session> [<fields: pr, '' for
-# none> [<own slugs, comma list|->]]] -> the slug of the first open item whose pr: lists the PR or that is a land step
+# none> [<own slugs, comma list|->]]] -> the slug of the first open item whose pr: (the given fields, e.g. "pr open_pr") lists the PR or that is a land step
 # of it, else nothing. The read: handed.rs pr_owner.
 pr_owner() { sess_store pr-owner --fields "${7-pr}" -- "${2:--}" "${3:--}" "${4:-}" "${8:--}" "${5:-}" "${6:-}" <<<"$1"; }
 

@@ -250,7 +250,7 @@ EOF
   assert_failure 1
   run grep -- '--action land-failed' "$LOG"
   assert_success
-  assert_output --partial '--item ship --pr o/r#42 --why checks: Checks'
+  assert_output --partial '--item ship --id ship it --pr o/r#42 --why checks: Checks'
   : >"$LOG"
   run "$LAND" 42 --item ship --dry-run --no-such-flag
   assert_failure 2
