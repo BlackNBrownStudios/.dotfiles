@@ -150,7 +150,7 @@ load 'common'
 @test "prs: a ledger cause is one repo's, so a listed repo retires only its own row; a refused retire is said, never fails (P6)" {
   run bash -c 'source "$1"; ledger_cause "o/r"; ledger_cause "forge.example/o/my repo--x"' _ "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
   assert_output $'ledger:o/r:unlisted\nledger:forge.example/o/my_repo-_x:unlisted'
-  run bash -c 'source "$1"; source "$2"; notes() { echo "board locked" >&2; return 1; }; listed_repo o/r' _ "$REPO_ROOT/.local/src/agent-land/lib/core.sh" "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
+  run bash -c 'source "$1"; notes() { echo "board locked" >&2; return 1; }; listed_repo o/r' _ "$REPO_ROOT/.local/src/agent-land/agent-land"
   assert_success
   assert_output 'prs: the agent-runtime fix(ledger) row for o/r was not retired (board locked)'
 }
@@ -331,7 +331,7 @@ step_cmds() {
   run cat "$SANDBOX/aq.add"
   # hc-1337: an apply needs rbw, SOPS and the hosts' keys, which only this machine holds, so its item never goes to a worker
   assert_output "add --project r --priority high --from item:ship --slug $s --tags needs:cluster check(deploy): $step (left by o/r#42)"
-  # ar-8836: the title's kind ends in no PR (kinds.json exit), so a clean run closed with none reads unrated, not no-pr (OUTCOME_JQ)
+  # ar-8836: the title's kind ends in no PR (kinds.json exit), so a clean run closed with none reads unrated, not no-pr (fleet src/queue/outcome.rs)
   kind=${output#* --tags needs:cluster }; kind=${kind%%(*}
   jq -e --arg k "$kind" '.[$k].exit // "pr" | . != "pr"' "$REPO_ROOT/.config/fleet-dispatch/kinds.json" >/dev/null || fail "after-merge items are $kind, whose exit is pr"
   # ar-5865: without agent-land's pull the add went board-only to the outbox, and no apply ran

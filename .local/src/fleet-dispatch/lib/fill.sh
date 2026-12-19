@@ -541,8 +541,7 @@ stranded_merged() {
 # needs: line in its details asks to start N days after the fix it waits on merged (`needs: ... start no
 # sooner than 2 days after its merge`): the latest close of those rows' ok items (slug the row id, as
 # promote files them; the close comes minutes after the merge) plus N days. Prints nothing when no needs:
-# line asks it, that time has passed, or none of them closed ok (a row ticked by hand, an item pruned, a gate
-# cleared as stacked on an open PR): with no merge time to count from, the gate that cleared decides, as
+# line asks it, that time has passed, or none of them closed ok (a row ticked by hand, an item pruned): with no merge time to count from, the gate that cleared decides, as
 # before. N is read in base 10, so `08 days` is eight, never a bad octal. Why: the #after/ alone
 # cleared at the close, so ar-9045, a check of two days of runs after ar-9044's #5667, started 3 h after
 # it and the human returned it with #at/ by hand (ar-9405).
@@ -595,7 +594,7 @@ promote_wait() {
 # row's: its add --plan --repeat would re-queue the phases that landed. PROMOTE_TYPE overrides the type the item takes
 # from the row's words (route_rows files a shaping item as check, whose exit is report, ar-8837); a plan row ignores it.
 promote() {
-  local c="$1" tags="$2" task="$3" repeat="${4-}" qmode="${5-}" prof project lane key area line out id slug flag=() rc=0 g q gwait gates=() rm=() stacks='' htags=() passed=() restart='' closed=''
+  local c="$1" tags="$2" task="$3" repeat="${4-}" qmode="${5-}" prof project lane key area line out id slug flag=() rc=0 g q gwait gates=() rm=() htags=() passed=() restart='' closed=''
   prof=$(jq -r .profile <<<"$c"); project=$(jq -r .project <<<"$c"); lane=$(jq -r .owner <<<"$c")
   key=$(jq -r .key <<<"$c"); area=$(jq -r '.area // empty' <<<"$c")
   ! promote_held "$project" "$key" "$(jq -r '.text // empty' <<<"$c")" || return 1; [ "$lane" = agent ] && flag=(--owner agent)
@@ -629,9 +628,6 @@ promote() {
     [ -n "${START_NOW:-}" ] || promote_wait "$prof" "$project" "${flag[*]}" "$key" "${gates[@]}" || return 1
     for g in "${gates[@]}"; do
       rm+=(--remove "$g")
-      # An #after/ that cleared as stacked leaves the item `after:` that item: it starts on its PR's
-      # head (cmd_start) and agent-land merges it once that item closed ok.
-      [ -z "${GATE_STACK[$g]:-}" ] || stacks="${stacks:+$stacks,}${GATE_STACK[$g]}"
       for q in ${GATE_Q[$g]:-}; do [[ "$q" == at:[0-9][0-9]:* ]] || tags="${tags:+$tags }$q"; done
     done
   fi
@@ -697,10 +693,10 @@ promote() {
     out=$gone rc=1
   elif [ -n "$plan" ]; then
     out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --priority "$(row_priority "$line" "$project")" \
-        --from "board:$project:$id" ${tags:+--tags "$tags"} ${stacks:+--after "$stacks"} ${repeat:+--repeat} 2>&1) || rc=$?
+        --from "board:$project:$id" ${tags:+--tags "$tags"} ${repeat:+--repeat} 2>&1) || rc=$?
   else
     out=$(AGENT_QUEUE_START=0 agent-queue add --project "$project" --priority "$(row_priority "$line" "$project")" --from "board:$project:$id" --slug "$id" \
-        ${qmode:+--mode "$qmode"} ${title:+--title "$title"} ${tags:+--tags "$tags"} ${stacks:+--after "$stacks"} ${repeat:+--repeat} -- "$task" 2>&1) || rc=$?
+        ${qmode:+--mode "$qmode"} ${title:+--title "$title"} ${tags:+--tags "$tags"} ${repeat:+--repeat} -- "$task" 2>&1) || rc=$?
   fi
   if [ "$rc" -ne 0 ]; then promote_refused; return 1; fi
   # The `<state> <slug> -> <file>` line, not the first: a warning on add's stderr may come before it.

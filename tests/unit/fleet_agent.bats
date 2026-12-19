@@ -308,7 +308,7 @@ collect_tree() {
 
 @test "collect-tools copies every tool the installer builds to its path under .local/src, and fails naming one with no build (ar-10569)" {
   collect_tree agent-panel/target/release/agent-panel agent-web/target/release/agent-web hub-tui/target/release/hub \
-    hub-core/target/release/hub-cases hub-core/target/release/agent-action timebox/target/release/timebox
+    hub-core/target/release/hub-cases kblab/target/release/kblab timebox/target/release/timebox
   run "$REPO_ROOT/containers/fleet-agent/collect-tools.sh" "$DOT" "$BATS_TEST_TMPDIR/out"
   assert_failure 1
   assert_output --partial 'collect-tools: no build of .local/src/fleet/target/release/agent-queue'

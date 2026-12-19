@@ -124,7 +124,8 @@ env:
 # repo; the shell-test-harness skill, section 5). A fork's pull request always runs hosted, so a stranger's code
 # never runs on the home LAN, and its shards all go hosted (SHARD_FORK). No label routes a run:
 # every other job of a same-repo PR takes &pool (ci.md, Runners), but rust, which takes the &pool
-# choice with LINUX_RUNNER_RUST, its 4-core set. fleet-agent.yml's image job copies the &pool
+# choice with LINUX_RUNNER_RUST, its 4-core set, and ui, which takes it with LINUX_RUNNER_UI when that
+# is set (its fast-disk set). fleet-agent.yml's image job copies the &pool
 # choice (ci_gate.bats pins it, ci_rust_runner.bats the rust job).
 # tests/unit/ci_gate.bats fails on a job with any other runs-on. The other exception is the fast
 # shards: the weights job counts the GitHub-hosted slots free right now (the repo variable
@@ -979,7 +980,10 @@ jobs:
     name: ui tier (tmux ${{ matrix.tmux }}, container)
     needs: [image, picks, queue-bin]
     if: ${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && needs.picks.outputs.ui == 'true' }}
-    runs-on: *pool
+    # The &pool choice with the repo variable LINUX_RUNNER_UI in place of the pool when it is set: the
+    # home set held to the hosts that pull the full test image fast (home-config arc-repo-dotfiles-ui,
+    # label ui, hc-2269). Unset, it is the pool; the pool off or a fork, GitHub-hosted. ci_gate.bats pins it.
+    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT && (vars.LINUX_RUNNER_UI || vars.LINUX_RUNNER_LIGHT) || '"ubuntu-24.04"') }}
     timeout-minutes: 25
     env:
       TEST_IMAGE_KIND: full   # tmux, fzf and the agent-panel build
@@ -1349,7 +1353,7 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
 
   # The fleet tools' fronts (.local/src/fleet, the Rust port's crate): .local/bin/agent-queue,
-  # .local/bin/claude-acct, .local/bin/agent-ask, .local/bin/fleet-bench and .local/bin/fleet-sessions link to its built binaries, which a fresh checkout lacks, and the lean and
+  # .local/bin/agent-land, .local/bin/claude-acct, .local/bin/agent-ask, .local/bin/fleet-bench and .local/bin/fleet-sessions link to its built binaries, which a fresh checkout lacks, and the lean and
   # editors images have no toolchain. This job builds them once in the rust stage, or restores them
   # from a cache keyed on the crate and the bash whose hashes they embed, and hands them to every bats
   # job as an artifact (.github/actions/queue-bin). It runs beside weights, both after image, so a bats
@@ -1410,6 +1414,7 @@ jobs:
       - name: The fronts match this checkout's bash
         run: |
           tests/docker.sh --run .local/src/fleet/target/release/agent-queue --version
+          tests/docker.sh --run .local/src/fleet/target/release/agent-land --version
           tests/docker.sh --run .local/src/fleet/target/release/claude-acct --version
           tests/docker.sh --run .local/src/fleet/target/release/agent-ask --version
           tests/docker.sh --run .local/src/fleet/target/release/fleet-bench --version
@@ -1447,7 +1452,11 @@ jobs:
   # fail-before-base), where queue-bin's build differs from the base's, and only fail-before waits on
   # it. Not a gate: a base that does not build uploads nothing, the base's links then dangle, and
   # fail-before's verdict says so for any case that runs one. Every front the base names that it did
-  # not copy is named in a ::warning:: on the run, all of them when the build fails (ar-10175).
+  # not copy is named in a ::warning:: on the run, all of them when the build fails (ar-10175). The
+  # base tip is a main commit, and queue-bin saved its fronts under fleet-bin.sh's key when that
+  # commit ran in the merge queue, so this job looks the base's key up first and builds cold only on
+  # a miss (ar-10062). The gate on picks' fail-before-base stays: a hit saves the build, but a pod
+  # per fix pull request is what the gate saves, and a miss is the 10-minute cold build.
   queue-bin-base:
     name: the merge base's fleet fronts
     needs: [image, picks]
@@ -1470,14 +1479,37 @@ jobs:
       - name: The merge base's tree
         shell: bash -eo pipefail {0}
         run: mkdir base && git archive HEAD^1 | tar -x -C base
+      # The key of the base tip's fronts, from the base's own fleet-bin.sh over its own tree, as
+      # queue-bin keyed and saved them when that commit ran: a pull request that edits the input
+      # list still finds the base's copy. The key is assigned before it is echoed, so a HEAD^1 that
+      # does not resolve fails here with fleet-bin.sh's message, not as an empty key in the restore.
+      - name: The base's fronts' key
+        id: key
+        run: |
+          git show HEAD^1:.github/actions/fleet-bin/fleet-bin.sh >"$RUNNER_TEMP/fleet-bin-base.sh"
+          key=$(bash "$RUNNER_TEMP/fleet-bin-base.sh" key HEAD^1)
+          echo "key=$key" >>"$GITHUB_OUTPUT"
+          { echo 'paths<<EOF'; .github/actions/fleet-bin/fleet-bin.sh fronts; echo EOF; } >>"$GITHUB_OUTPUT"
+      - name: Restore the base's front binaries
+        id: bin
+        uses: ./.github/actions/cargo-cache
+        with:
+          name: fleet-bin
+          paths: ${{ steps.key.outputs.paths }}
+          key: ${{ steps.key.outputs.key }}
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      - name: Say whether the base's fronts came from the cache
+        run: echo "queue-bin-base - the base's fronts ${{ steps.bin.outputs.cache-hit == 'true' && 'came from the registry (cache hit)' || 'are not in the registry (cache miss), so the build below makes them' }}, key ${{ steps.key.outputs.key }}" | tee -a "$GITHUB_STEP_SUMMARY"
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
-      # No cargo cache, as in queue-bin: a --release build reuses none of its debug artifacts.
+      # No cargo cache for the build, as in queue-bin: a --release build reuses none of its debug artifacts.
       - name: Build the merge base's fronts
         id: build
+        if: steps.bin.outputs.cache-hit != 'true'
         continue-on-error: true
         env:
           DOCKER_NETWORK: bridge
@@ -1489,7 +1521,7 @@ jobs:
       # a warning of its own and still uploaded, since fail-before's crate_borrow runs its exec'd verbs.
       - name: The base's fronts match its bash
         id: match
-        if: steps.build.outcome == 'success'
+        if: steps.build.outcome == 'success' || steps.bin.outputs.cache-hit == 'true'
         continue-on-error: true
         run: |
           fronts=$(.github/actions/fleet-bin/fleet-bin.sh fronts)

@@ -311,6 +311,30 @@ load 'agent_land_head_catchup'
 }
 
 
+@test "strict base, an up-to-date PR whose only pending status is one the base names a queue wait: no wait (ar-9892)" {
+  fake_sleep
+  strict_base
+  printf '# waits for a turn, runs nothing\nLanding lane\n' >"$NOTES_FIXTURE/queue-statuses"
+  printf '%s\n' '[{"number":50,"isDraft":false,"headRefOid":"5050505050505050","statusCheckRollup":[{"__typename":"StatusContext","context":"Landing lane","state":"PENDING"},{"__typename":"CheckRun","status":"COMPLETED"}]}]' >"$NOTES_FIXTURE/open.seq"
+  printf '0\n1\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  second_wait
+  no_turn_wait
+}
+
+
+@test "strict base, an up-to-date PR with a pending status the base does not name a queue wait: in flight, waited for (ar-9892)" {
+  fake_sleep
+  strict_base
+  printf 'Landing lane\n' >"$NOTES_FIXTURE/queue-statuses"
+  printf '%s\n' '[{"number":50,"isDraft":false,"headRefOid":"5050505050505050","statusCheckRollup":[{"__typename":"StatusContext","context":"Landing lane","state":"PENDING"},{"__typename":"StatusContext","context":"deploy-preview","state":"PENDING"}]}]' >"$NOTES_FIXTURE/open.seq"
+  printf '0\n1\n2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_line 'fetch: #50, up to date with origin/main with its checks pending, lands first; waiting for it before this merge-up'
+  second_wait
+}
+
+
 @test "no strict checks, an overlap merge-up carries the landing trailer, so other landers yield to its run (ar-7346)" {
   printf '0\n1\n0\n' >"$NOTES_FIXTURE/behind.seq"
   own_lines_move

@@ -264,7 +264,7 @@ queue_section() {
 # finished in the last BENCH_QUEUE_DAYS days (the model= fleet-dispatch stamped at start) joined to
 # their sessions' outcomes (cost_usd, escaped PRs), and model-lane's runs in the same days by the model
 # and run type of the harness they ran on (redo). Each item's verdict is the outcome agent-queue stamped on it at close
-# (OUTCOME_JQ there: landed, no-pr, unrated, failed, cancelled); a cancel counts against no pairing.
+# (fleet src/queue/outcome.rs: landed, no-pr, unrated, failed, cancelled); a cancel counts against no pairing.
 # An item started before fleet-dispatch stamped model= takes the model its sessions spent most on
 # (cost_by_model), or with no cost the one their rows name most (models), as the alias an item names
 # (claude-opus-5-5 is opus); unrecorded is an item none of whose sessions has an outcomes row. A hand session's
@@ -390,6 +390,33 @@ nearest_promotion_line() {
       else "- Nearest to promotion: no trainee pair waits on a promotion bar" end' <<<"$out"
 }
 
+# trainee_days <now>: one line for each of the last 7 UTC days, newest first: the trainee items landed that day (done
+# items with outcome landed, finished that day, that name a trainee or whose lane_run is a lane trainee run in
+# BENCH_LANE_LOG, the pairs table's own join), and on a day with none the floor's causes from
+# BENCH_TRAINEE_FLOOR_LOG (fleet-dispatch trainee_floor_record), so a day that landed nothing says why after the
+# journal that held it rolled (ar-10582). An unreadable queue reads ?.
+trainee_days() {
+  local since items lanes
+  since=$(date -u -d "@$(( $1 - 6 * 86400 ))" +%F)
+  items=$(bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_MODELS" --since "$since" 2>/dev/null) || { echo "- Last 7 days: ? (the queue's done items unreadable)"; return 0; }
+  lanes=$(jq -cnR '[inputs | fromjson? | objects | select(.lane == "trainee") | .id | strings]' "$BENCH_LANE_LOG" 2>/dev/null) || lanes='[]'
+  echo "- Last 7 days (UTC), trainee items landed, else why the floor started no trainee run that day:"
+  jq -rnR --arg now "$1" --rawfile floor <(cat "$BENCH_TRAINEE_FLOOR_LOG" 2>/dev/null) --slurpfile lanes <(printf '%s\n' "$lanes") '
+    ($lanes[0] | map({(.): true}) | add // {}) as $trainee_run
+    | [inputs | fromjson? | objects | select(.outcome == "landed" and (.trainee != null or $trainee_run[.lane_run // ""]))
+       | (.finished // "")[0:10]] as $landed
+    | [$floor | split("\n")[] | fromjson? | objects] as $causes
+    | range(0; 7) as $i
+    | (($now | tonumber) - $i * 86400 | strftime("%Y-%m-%d")) as $d
+    | ([$landed[] | select(. == $d)] | length) as $n
+    | if $n > 0 then "  - \($d): \($n) landed"
+      else ([$causes[] | select((.ts // "")[0:10] == $d) | "\(.why) (\(.host))"] | reduce .[] as $c ([]; if index([$c]) then . else . + [$c] end)) as $w
+        | "  - \($d): 0 landed; " + (if $w == [] then "no floor cause recorded"
+            elif ($w | length) > 3 then ($w[-3:] | join("; ")) + "; and \(($w | length) - 3) earlier"
+            else ($w | join("; ")) end)
+      end' <<<"$items"
+}
+
 # trainee_section <now>: the trainee ladder in the scorecard. Per pair (lane trainee in model-lane's log,
 # the models table's own join): runs, approved (the batch review's ok), rejected (redo), landed (done ok
 # with a PR, outcome landed). Then the pool and the floor as fleet-dispatch reads them (BENCH_TRAINEE_CMD),
@@ -398,13 +425,14 @@ trainee_section() {
   local j p rows
   echo "## Trainee"
   echo
-  echo "Free-model pairs on easy rows, over the last ${BENCH_QUEUE_DAYS} days: runs logged under lane trainee (a promoted pair's direct runs log there too, with no review), approved and rejected by the batch review or the run's own outcome, landed is done ok with a PR, split by what the review changed first (the item's \`review_fix\`: none, small; a landing the review did not record counts in neither, and a rejected diff is the Rejected column). Pool is the open agent-board rows a trainee takes, with the commonest refusal; floor is whether dispatch starts trainee runs at the time this scorecard ran, and why not (\`fleet-dispatch trainee-pool\`). Nearest to promotion is the pair and class that fails the fewest bars of \`model-lane score --dry\`, with each bar it fails."
+  echo "Free-model pairs on easy rows, over the last ${BENCH_QUEUE_DAYS} days: runs logged under lane trainee (a promoted pair's direct runs log there too, with no review), approved and rejected by the batch review or the run's own outcome, landed is done ok with a PR, split by what the review changed first (the item's \`review_fix\`: none, small; a landing the review did not record counts in neither, and a rejected diff is the Rejected column). Pool is the open agent-board rows a trainee takes, with the commonest refusal; floor is whether dispatch starts trainee runs at the time this scorecard ran, and why not (\`fleet-dispatch trainee-pool\`). Nearest to promotion is the pair and class that fails the fewest bars of \`model-lane score --dry\`, with each bar it fails. Last 7 days counts the trainee items landed each UTC day, and on a day with none names why the floor started no trainee run, each cause with the host whose pass logged it (\`trainee-floor.jsonl\` in the dispatch store)."
   echo
   if p=$($BENCH_TRAINEE_CMD 2>/dev/null) && bench_store trainee-pool <<<"$p" 2>/dev/null; then :
   else
     echo "- Pool and floor: ? (fleet-dispatch trainee-pool unreadable)"
   fi
   nearest_promotion_line
+  trainee_days "$1"
   j=$(models_json "$1" lane) || { echo "- Pairs: ? (queue, outcomes or run-type profiles unreadable)"; return 0; }
   echo
   rows=$(bench_store trainee-pairs <<<"$j" 2>/dev/null) || { echo "- Pairs: no trainee runs in the window"; return 0; }

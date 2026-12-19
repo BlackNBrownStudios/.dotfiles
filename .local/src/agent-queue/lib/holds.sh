@@ -2,20 +2,22 @@
 # agent-queue lib/holds.sh: the one-line wrappers of the Rust hold, gate, gate-writer and admission ops (src/queue/hold.rs, gate.rs, writers.rs, admit.rs: start_gate, pending_gates, add_gates, cmd_gate, check_tags, pull_ok ...), and the ask and PR reads the verbs share.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# hold_run <op> <arg>... -- a hold or gate op of the store core with the world it reads: the programs and
+# hold_call <op> <arg>... -- a hold, gate or items op of the store core with the world it reads: the programs and
 # settings the entry names (AQ_HOLD, AQ_PRESENCE, AQ_SCHEDULES, the PR cache, the desk's start window,
-# the priority words, AGENT_QUEUE_NOW). Its glue is
-# this entry (cmd_glue). Fd 8 is closed: a probe it runs must not keep the queue lock held. The exit is the
-# op's: hold_store and gate_store read it.
-hold_run() {
+# the priority words, AGENT_QUEUE_NOW). Its glue is this entry (cmd_glue). The exit is the op's.
+hold_call() {
   local op="$1"; shift
   aq_store "$op" "$@" --asks "$AQ_ASKS" --ask-bin "$AQ_ASK" --hold-bin "$AQ_HOLD" --presence "$AQ_PRESENCE" \
     --schedules "$AQ_SCHEDULES" --pr-cache "$AQ_PR_CACHE" --pr-ttl "$AQ_PR_TTL" --desk-start-min "$AQ_DESK_START_MIN" \
-    --prio-words "${PRIO_WORDS[*]}" --glue "$SPLIT_DIR/agent-queue" --map "$AQ_MAP" ${AGENT_QUEUE_NOW:+--now "$AGENT_QUEUE_NOW"} 8>&-
+    --prio-words "${PRIO_WORDS[*]}" --glue "$SPLIT_DIR/agent-queue" ${AGENT_QUEUE_NOW:+--now "$AGENT_QUEUE_NOW"}
 }
 
+# hold_run <op> <arg>... -- hold_call with fd 8 closed: a probe the op runs must not keep the queue lock held.
+# hold_store and gate_store read its exit; items_call (lib/list.sh) hands fd 8 over to an op that lets it go itself.
+hold_run() { hold_call "$@" 8>&-; }
+
 # hold_store <op> <arg>... -- a hold op of the store core (src/queue/hold.rs: hold-for, pr-state,
-# pr-state-now, hold-pending, stack-pr). No hold op answers no, so exit 1 is fatal too: a failed evaluation must never
+# pr-state-now, hold-pending). No hold op answers no, so exit 1 is fatal too: a failed evaluation must never
 # read as no hold.
 hold_store() {
   hold_run "$@" || { local rc=$?; store_rc "$((rc == 1 ? 2 : rc))"; }
@@ -40,32 +42,10 @@ after_status() {
   [ -n "$(find_item "$1")" ] || AST="$(done_status "$1")"
 }
 
-# holds_load <key>... -- one hold-for record a key on stdin (<after>\x1f<tags>\x1f<file>\x1f<item file>), and
-# sets HB_WHY[<key>], HB_DEAD[<key>] and HB_STACK[<key>] (the item's hold: why it cannot start, 1 when that
-# can never release, and "<slug>=<PR>" for a validate item stacked on the open PR it reviews: no hold) from
-# one hold-for call, which the caller declares. A listing asks every hold in one evaluation, so
-# a probe (presence, the rbw listing, a PR's state, an agent-hold check) runs once, never a fork per item (ar-7868).
-holds_load() {
-  local out
-  out="$(hold_store hold-for)" || return
-  holds_apply "$out" "$@"
-}
-
-# holds_apply <hold-for answer> <key>... -- sets HB_WHY, HB_DEAD and HB_STACK of each key from that answer, in
-# order: holds_load's read, for a caller that ran the call itself (items_json runs it in the background).
-holds_apply() {
-  local out="$1" why dead stk i=1
-  shift
-  while IFS=$'\x1f' read -r -d $'\x1e' why dead stk; do
-    HB_WHY[${!i}]="$why" HB_DEAD[${!i}]="$dead" HB_STACK[${!i}]="$stk"
-    i=$((i + 1))
-  done <<<"$out"
-}
-
 # start_gate <slug> <after> <tags> <verb> <fix> [<item file>] -- a start by hand (add --running, move
 # running of a queued item) waits on what holds the item, as the queue does: a live or dead after: or a
 # tag gate that is not clear refuses it, naming <fix> (ar-3260). <item file>: the queued item, for
-# the stack check; none for an add. The rules, each with its why, are src/queue/hold.rs (Eval::hold).
+# a validate item's stack check; none for an add. The rules, each with its why, are src/queue/hold.rs (Eval::hold).
 # gate: aq-hold-for
 start_gate() { gate_store start-gate "$1" "$2" "$3" "$4" "$5" "${6-}"; }
 
@@ -92,7 +72,7 @@ gate_board_tag() {
 # folded into. outbox/<slug> is pending while a follow-up from that item waits in the outbox or an inbox.
 # One `notes board --json --id` read and one rbw list serve every tag; --all also reads the open board for
 # its tags. --all answers every gate tag on the board's open rows, and only those: fleet-dispatch's one call
-# a pass (a board it cannot read fails it). --json: one {tag, state, why, queue, stack} line per tag, queue
+# a pass (a board it cannot read fails it). --json: one {tag, state, why, queue} line per tag, queue
 # the hold tags it means, which fleet-dispatch promote puts on the row's item. With --all, a held hold/ tag
 # also gets a clear line with `row` for each open row carrying it that the hold grants. Exit 0 when every
 # gate is clear, else 3.
@@ -142,7 +122,7 @@ dead_ask_tag() {
 pr_state() { hold_store "pr-state${2:+-now}" "$1"; }
 
 # gate_row <row> <profile> <lane> <tag>... -- add those gate tags to the board row through notes
-# (`ptask tag --add`), as unstart_row writes it. Fails when notes does, with the command in GATE_HINT.
+# (`ptask tag --add`), as unstart_row writes it (fleet src/queue/setrows.rs). Fails when notes does, with the command in GATE_HINT.
 gate_row() {
   local rc=0
   GATE_HINT="$(gate_store gate-row "$@")" || rc=$?

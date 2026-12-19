@@ -365,7 +365,7 @@ load 'common'
 }
 
 @test "within one desk class the head is the urgent item, and one held by its after: is passed over (ar-2359)" {
-  # desk_head reads slug, after, tags and priority by column from header_rows: this pins each.
+  # desk_head reads slug, after, tags and priority from the items engine's --heads listing (src/queue/items.rs): this pins each.
   export AGENT_HOLD_DIR="$SANDBOX/holds" AGENT_QUEUE_NOW=12:00
   printf '#!/usr/bin/env bash\necho "here 5 tmux"\n' > "$SANDBOX/bin/fleet-presence"; chmod +x "$SANDBOX/bin/fleet-presence"
   "$AQ" add --project game --slug blocker "still live" >/dev/null

@@ -846,8 +846,8 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
 }
 
 @test "end to end: a red gate line is CI running while its item is after: an open item, red once that item is done (ar-4314)" {
-  # 2026-11-21 unity-core-playground #3076 and #3083 read STALLED CI red: each item was stacked on an open
-  # item, so agent-land held it (exit 4) before a gate was dispatched and Checks' Merge gate line stayed red.
+  # 2026-11-21 unity-core-playground #3076 and #3083 read STALLED CI red: each item was after: an open
+  # item, held before a gate was dispatched, and Checks' Merge gate line stayed red.
   landed_fixture
   local oid; oid="$(git -C "$SANDBOX/wt" rev-parse HEAD)"
   export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
@@ -869,7 +869,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
   ledger feat/x '[]'; open_pr FAIL 78
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .reason <<<"$output")" = 'PR #9 CI red' ]
-  # a queued dependency holds it too: stack_gate refuses any after: item not closed ok (ar-4420)
+  # a queued dependency holds it too: a live after: holds until it closes ok (ar-4420)
   rm -r "$HOME/.agent/queue/review" "$HOME/.agent/queue/running"; chained_item queued dep-item
   ledger feat/x '[]'; open_pr FAIL 77
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
@@ -897,7 +897,7 @@ pr() { r "${6:-Gate guard}" "$2" "s$3" "$4" guard.yml | jq -c --arg b "$1" --arg
   jq -e '.blockers | index("PR #9 open, waiting on after: dep-item")' <<<"$output" >/dev/null
   [ "$(jq -r .landing_queue <<<"$output")" = null ]
 
-  # a queued after: prereq also blocks agent-land's stack_gate
+  # a queued after: prereq holds it too
   rm -r "$HOME/.agent/queue/review"; chained_item queued dep-item
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" = WORKING ]

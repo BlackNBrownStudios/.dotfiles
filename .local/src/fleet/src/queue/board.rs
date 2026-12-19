@@ -173,24 +173,38 @@ pub fn outbox_regate(b: &Board, slug: &str, blocker: bool) -> Option<bool> {
     }
 }
 
-/// The `#from/<writer>` tags of one line, lower-cased, trailing dots and dashes trimmed.
+/// The `#from/<writer>` tags of one line, lower-cased, trailing dots and dashes trimmed, less any
+/// writer the line itself waits on (`#outbox/<writer>`): a session's plan phase added `--after
+/// outbox/<its own item>` is stamped `#from/<that item>` by notes, yet it is the row waiting on that
+/// follow-up, never the follow-up, so it neither keeps the gate pending nor clears it (ar-10402).
 fn line_writers(line: &str) -> Vec<String> {
+    let waits = line_tags(line, "#outbox/");
+    line_tags(line, "#from/")
+        .into_iter()
+        .filter(|w| !waits.contains(w))
+        .collect()
+}
+
+/// The values of one line's `<prefix><value>` tags (prefix like `#from/`, matched in any case, led by
+/// a space or the line's start), lower-cased, trailing dots and dashes trimmed.
+fn line_tags(line: &str, prefix: &str) -> Vec<String> {
     let mut out = Vec::new();
+    let n = prefix.len();
     let mut i = 0;
     while let Some(at) = line[i..].find('#') {
         let p = i + at;
-        let is_from = line
-            .get(p..p + 6)
-            .is_some_and(|t| t.eq_ignore_ascii_case("#from/"));
+        let is_tag = line
+            .get(p..p + n)
+            .is_some_and(|t| t.eq_ignore_ascii_case(prefix));
         let lead = line[..p]
             .chars()
             .next_back()
             .is_none_or(char::is_whitespace);
-        if !is_from || !lead {
+        if !is_tag || !lead {
             i = p + 1;
             continue;
         }
-        let rest = &line[p + 6..];
+        let rest = &line[p + n..];
         let len = rest
             .bytes()
             .take_while(|b| b.is_ascii_alphanumeric() || b"._-".contains(b))
@@ -202,7 +216,7 @@ fn line_writers(line: &str) -> Vec<String> {
                     .to_ascii_lowercase(),
             );
         }
-        i = p + 6 + len;
+        i = p + n + len;
     }
     out
 }
@@ -339,6 +353,26 @@ mod tests {
         );
         let w: Vec<_> = outbox_writers(&b).into_iter().collect();
         assert_eq!(w, ["ab.cd", "ar-12", "up"]);
+    }
+
+    #[test]
+    fn a_line_waiting_on_its_own_writer_is_no_follow_up_of_it() {
+        // A plan phase a session added --after outbox/<its item>: notes stamps #from/<that item>.
+        let b = board(
+            "",
+            r##"{"raw":"- feat(x): P3 runs #from/ar-1 #outbox/AR-1 #high"},{"raw":"- y #from/ar-2 #outbox/ar-1"}"##,
+        );
+        let w: Vec<_> = outbox_writers(&b).into_iter().collect();
+        assert_eq!(w, ["ar-2"], "the waiter keeps no gate pending on itself");
+        // NEGATIVE CONTROL: the real follow-up beside it still holds the gate, and filing it clears it.
+        let real = board(
+            "",
+            r##"{"raw":"- fix(ci): the disk floor #from/ar-1"},{"raw":"- feat(x): P3 #from/ar-1 #outbox/ar-1"}"##,
+        );
+        assert!(outbox_writers(&real).contains("ar-1"));
+        assert_eq!(outbox_regate(&real, "ar-1", false), Some(false));
+        let left = board("", r##"{"raw":"- feat(x): P3 #from/ar-1 #outbox/ar-1"}"##);
+        assert_eq!(outbox_regate(&left, "ar-1", false), Some(true));
     }
 
     #[test]

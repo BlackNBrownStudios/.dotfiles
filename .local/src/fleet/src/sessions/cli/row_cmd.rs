@@ -10,7 +10,7 @@
 
 use super::super::row::{self, AskPass, AskRow, ItemRow, WaitRow};
 use super::super::waits;
-use super::{file_text, need, now, only, pass_with, stdin_text, words};
+use super::{file_text, need, now, only, pass_with, words};
 use crate::call::{emit, Call};
 use std::cell::OnceCell;
 use std::path::Path;
@@ -98,7 +98,7 @@ fn item_line(c: &Call) -> Result<Vec<String>, String> {
         me,
     };
     let prs = file_text(c, "--prs")?;
-    let f = row::row_item(&p, &stdin_text(c)?, &prs, &r, need(c, "--canary")?, now());
+    let f = row::row_item(&p, &c.stdin_text()?, &prs, &r, need(c, "--canary")?, now());
     Ok(vec![
         f.rel, f.slug, f.row, f.by, f.carried, f.landers, f.canary, f.landed,
     ])

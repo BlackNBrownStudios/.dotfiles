@@ -116,6 +116,22 @@ pub(super) struct Setting {
     pub(super) map: PathBuf,
 }
 
+impl Setting {
+    /// The lib an item event sources for its dispatch wake (item_event's --wake-lib).
+    pub(super) fn wake_lib(&self) -> String {
+        self.bin
+            .join("../lib/dispatch-wake.sh")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// The bash entry's `glue <args>` (lib/glue.sh): a bash helper a native verb still reads, its stdout
+    /// with trailing newlines cut.
+    pub(super) fn glue(&self, args: &[&str]) -> (i32, String) {
+        probe(&self.entry, &[&["glue"], args].concat())
+    }
+}
+
 fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
@@ -262,7 +278,7 @@ fn from_known(from: &str) -> bool {
 }
 
 /// The priority words as a message reads them: `urgent, high, normal or low`.
-fn prio_list() -> String {
+pub(super) fn prio_list() -> String {
     let w = agent_core::priority::words();
     match w.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
@@ -384,7 +400,6 @@ pub(super) fn world_args(s: &Setting) -> Vec<String> {
         ("--desk-start-min", DESK_START_MIN.into()),
         ("--prio-words", agent_core::priority::words().join(" ")),
         ("--glue", path(s.entry.clone())),
-        ("--map", path(s.map.clone())),
     ];
     if let Some(now) = env("AGENT_QUEUE_NOW") {
         v.push(("--now", now));
@@ -721,6 +736,7 @@ fn queue_holds(a: &Args, caller: &Caller, phase: &Phase) -> bool {
 
 fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> Vec<String> {
     let v: Vec<(&str, String)> = vec![
+        ("--map", s.map.to_string_lossy().into_owned()),
         ("--project", a.project.clone()),
         ("--mode", a.mode.clone()),
         ("--priority", a.priority.clone()),
@@ -764,21 +780,15 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         ),
         ("--sid", env("CLAUDE_CODE_SESSION_ID").unwrap_or_default()),
         ("--aq-by", x.aq_by.clone()),
-        (
-            "--wake-lib",
-            s.bin
-                .join("../lib/dispatch-wake.sh")
-                .to_string_lossy()
-                .into_owned(),
-        ),
+        ("--wake-lib", s.wake_lib()),
     ];
     v.into_iter()
         .flat_map(|(k, x)| [k.to_string(), x])
         .collect()
 }
 
-/// A --running add that overlaps a live item: a queued one records `overlaps:` this item, so
-/// dispatch skips it while this one runs, and a running one's session is told. Best effort: a
+/// A --running add that overlaps a live item: a queued one records `overlaps:` this item, a fact
+/// dispatch holds no start on, and a running one's session is told. Best effort: a
 /// failure is a stderr line, never a failed add.
 fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
     if rec.overlap.is_empty() || !a.running {

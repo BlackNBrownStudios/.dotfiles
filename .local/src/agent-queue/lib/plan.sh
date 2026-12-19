@@ -248,21 +248,22 @@ add_plan_load() {
 # add_plan's second step: the phases an earlier add left on a board row or in the queue, checked against the chain, and --after
 # read as add reads it (add_gates: an item slug, a finished item or an open board row id).
 add_plan_scan() {
-  # A phase an earlier add filed on its board row behind a gate (plan_gated_rows) waits there: a second add keeps
-  # it on that row (rowof: its slug -> row id) and files only the phases on no row and in no item, so a line
-  # added to a filed chain mid-flight is filed once. A gated row naming the plan with no phase number on it
+  # A phase an earlier add filed on its board row (plan_phase_rows), open behind a gate or with its gate taken off,
+  # waits there: a second add keeps it on that row (rowof: its slug -> row id) and files only the phases on no row
+  # and in no item, so a line added to a filed chain mid-flight is filed once. A started row's phase is its item's
+  # (rowup: its slug -> <project>:<row id>, promoted_holder). A gated row naming the plan with no phase number on it
   # (the plan's own row) refuses the add, as the chain is not filed yet.
-  rowof=() rowph=()
+  rowof=() rowph=() rowup=()
   board="$(notes board --json 2>/dev/null)" || board=''
-  mid="$(plan_gated_rows "$board" | jq -rs --arg p "$planf" "$PLAN_ITEMS_JQ"' .[] | select(names_plan($p)) | [.slug, (.task | gsub("[\t\n]"; " "))] | @tsv')"
-  local mid_id mid_task mid_ph re='(^|[[:space:]])Phases? ([0-9]+( and [0-9]+)*) of the plan ' plain=''
-  while IFS=$'\t' read -r mid_id mid_task; do
+  # The epic the plan names, which a phase row is a child of: put on each phase too (add_plan_queue).
+  pepic="$(plan_epic "$planf")"
+  local mid_id mid_state mid_gated mid_ph mid_proj plain=''
+  while IFS=$'\x1f' read -r mid_id mid_state mid_gated mid_ph mid_proj; do
     [ -n "$mid_id" ] || continue
-    if [[ "$mid_task" =~ $re ]]; then
-      mid_ph="${BASH_REMATCH[2]// and / }"
-      rowof["$prefix-p${mid_ph%% *}"]="$mid_id" rowph["$mid_id"]="$mid_ph"
-    else plain+="${plain:+ }$mid_id"; fi
-  done <<<"$mid"
+    if [ -z "$mid_ph" ]; then [ -z "$mid_gated" ] || [ "$mid_state" != open ] || plain+="${plain:+ }$mid_id"
+    elif [ "$mid_state" = open ]; then rowof["$prefix-p${mid_ph%% *}"]="$mid_id" rowph["$mid_id"]="$mid_ph"
+    else rowup["$prefix-p${mid_ph%% *}"]="$mid_proj:$mid_id" rowph["$mid_id"]="$mid_ph"; fi
+  done < <(plan_phase_rows "$board" "$planf" "$pepic")
   # gate: none
   [ -z "$plain" ] || die "phases of $planf already wait on the board: rows $plain (nothing was added; queue a phase that is not on one with a plain add)"
   # Each open phase a live item already holds, under any slug (phases_holder), is kept on that item and the
@@ -284,10 +285,10 @@ add_plan_scan() {
   fresh=()
   while IFS=$'\t' read -r s dep ph text _; do
     by="$(phases_holder "$ph")" || exit $?
+    [ -n "$by" ] || by="$(phase_row_holder "$s" "$ph")" || exit $?
     if [ -n "$by" ]; then holder[$s]="$by"
     elif [ -n "${rowof[$s]:-}" ]; then
-      # gate: none
-      [ "${rowph[${rowof[$s]}]}" = "$ph" ] || die "row ${rowof[$s]} holds phases ${rowph[${rowof[$s]}]} of $planf, which gives $s phases $ph now (nothing was added; keep each filed phase's P<N> label)"
+      [ "${rowph[${rowof[$s]}]}" = "$ph" ] || plan_row_split "$s" "${rowof[$s]}" "$ph" "$text"
     elif [[ " $taken " == *" $s "* ]]; then
       plan_claimless_holder "$s" "$ph" || die "$s is queued with other phases than $planf gives it now (nothing was added)"
       holder[$s]="$s"
@@ -304,6 +305,123 @@ add_plan_scan() {
   # gate: none
   [ ${#fresh[@]} -gt 0 ] || die "the phases of $planf${picked:+ named by --phase} are already queued or filed:$( [ ${#holder[@]} = 0 ] || printf ' %s' "$(printf '%s\n' "${holder[@]}" | sort -u | paste -sd' ')")${rowof[*]:+$([ ${#holder[@]} = 0 ] || echo ,) rows $(printf '%s\n' "${rowof[@]}" | sort -V | paste -sd' ')} (nothing was added)"
   for s in "${fresh[@]}"; do [ -z "$(find_item "$s")" ] || die "already in the queue: $s (nothing was added)"; done
+}
+
+# plan_phase_rows <board json> <plan> <epic> -> "<id> US <state> US <1 when gated> US <phases> US <project>" (US the unit
+# separator: read collapses an empty tab field) for each open or started board row that stands for phases of <plan>:
+# its details carry add_plan's brief naming the plan's file ("Phases 4 and 5 of the plan <path>/<file>": "4 5"), or,
+# with a brief naming no plan, it is a child of the plan's epic (#of/<epic>) whose title carries plan_phase_title's
+# label with the plan's whole heading ("(P4, <heading>)", "(P4+5, <heading>)"), as a row triage retitled keeps it.
+# The heading is what tells this plan's P1 from another's under one epic (48 plans share ar-1282), and a cut one
+# ("Fix CI" of "Fix CI flake") could be another plan's whole one, so a plan with no heading, a cut one or a bare
+# "(P4)" label matches by brief alone. A row whose brief names the plan with no phase number prints
+# none. Nothing when the board was not read.
+plan_phase_rows() {
+  jq -r --arg p "$2" --arg e "${3,,}" --arg h "$(printf '%s\0' "$2" | plan_headings | cut -f2)" "$PLAN_ITEMS_JQ $BOARD_GATED_JQ"'.rows[]? | select(.id != null and (.state == "open" or .state == "doing"))
+    | ((.details // []) | if type == "array" then join(" ") else tostring end | gsub("[\t\n]"; " ")) as $d
+    | (if ({task: $d} | names_plan($p)) then (first($d | capture("(^|\\s)Phases? (?<n>[0-9]+( and [0-9]+)*) of the plan ").n | gsub(" and "; " ")) // "")
+      elif $e != "" and $h != "" and ($d | contains(" of the plan ") | not) and any(.tags[]?; ascii_downcase == "of/" + $e)
+      then first(.text // "" | capture("\\(P(?<n>[0-9]+([+][0-9]+)*), (?<h>[^)]+)\\)") | select(.h == $h) | .n | gsub("[+]"; " "))
+      else empty end) as $ph
+    | [.id, .state, (if gated then "1" else "" end), $ph, (.project // "")] | join("\u001f")' <<<"$1" 2>/dev/null || true
+}
+
+# phase_row_holder <slug> <phases> -> the item of the started row add_plan_scan read as <phases> (promoted_holder), or
+# nothing for a phase on an open row (plan_row_split owns its phase mismatch) or on none. Refuses the add when the
+# started row add_plan_scan read for <slug> holds other phases than <phases>.
+phase_row_holder() {
+  local r="${rowup[$1]:-}"
+  [ -n "$r" ] || return 0
+  r="${r##*:}"
+  # gate: none
+  [ "${rowph[$r]}" = "$2" ] || die "row $r holds phases ${rowph[$r]} of $planf, which gives $1 phases $2 now (nothing was added; keep each filed phase's P<N> label)"
+  promoted_holder "${rowup[$1]}" "$2"
+}
+
+# promoted_holder <project>:<row id> <phases> -> the item that works the started board row add_plan_scan read as <phases>
+# of the plan (rowup): the live item on that row (live_owner row: one promoted from it is named after it, from:
+# board:<row>; a hand session's carries row:), else the row's item that closed ok; nothing, with a warning, when the
+# row's item is here and closed not ok (a stale started row, so the phase is queued afresh). Refuses the add when no
+# item here works it: a row promoted on another host reaches this queue when store-sync pulls its item. Why: ar-10172,
+# promoted on razer-laptop, was pulled here 20 s after an add --plan that queued its phase 1 again and gated phase 3 on
+# the copy (ar-10444).
+promoted_holder() {
+  local id="${1##*:}" own
+  own="$(live_owner row "$1" "")" || exit $?
+  own="${own%%$'\t'*}"
+  [ -n "$own" ] || [ -z "$(finished_ok "$id" "" "board:$1")" ] || own="$id"
+  if [ -n "$own" ]; then printf '%s\n' "$own"
+  elif [ -n "$(find_item "$id" any)" ]; then
+    echo "agent-queue: row $id stands for phases $2 of $planf and is started, but its item $id closed not ok: queued the phase afresh (notes ptask ${1%%:*} unstart $id returns the row)" >&2
+  else
+    die "row $id stands for phases $2 of $planf and is started, but no item in this queue works it: an item promoted on another host is here once store-sync pulls it, so run the same add again then; if no host works it, notes ptask ${1%%:*} unstart $id and run it again (nothing was added)"
+  fi
+}
+
+# plan_row_split <slug> <row id> <phases> <brief>: add_plan_scan found row <row id>, filed for phases joined by
+# (with N), holding more phases than the plan gives <slug> now. When the plan gives each phase the row drops
+# elsewhere (another gated row, a live item, landed or ticked), the split is done and the row is narrowed to
+# <phases> (add_plan_narrow, before anything is written); a dropped phase nothing holds, or a phase the row
+# lacks, may be a renumbered line, so that refuses, naming the row and its fix. Why: ar-10460 kept P124-127
+# after P125-127 got their own rows, and every add --plan of that plan was refused (ar-10497).
+plan_row_split() {
+  local s=$1 id=$2 ph=$3 was=${rowph[$2]} d r own extra='' loose='' ticked why proj prof lane
+  for d in $ph; do [[ " $was " == *" $d "* ]] || extra+=" $d"; done
+  if [ -z "$extra" ]; then
+    ticked=" $(plan_phase_list "$planf" | jq -r '[.[] | select(.state == "done") | .n | tostring] | join(" ")') "
+    for d in $was; do
+      [[ " $ph " != *" $d "* ]] && [ -z "${landed[$d]:-}" ] && [[ "$ticked" != *" $d "* ]] || continue
+      for r in "${!rowph[@]}"; do [ "$r" = "$id" ] || [[ " ${rowph[$r]} " != *" $d "* ]] || continue 2; done
+      own="$(live_owner plan "$planf#$d" "")" || exit $?
+      [ -n "${own%%$'\t'*}" ] || loose+=" $d"
+    done
+    # The row's details with its joined brief line (the one the scan read) swapped for <brief>; none when no line reads so.
+    if [ -z "$loose" ] && nbrief[$s]="$(jq -er --arg id "$id" --arg p "$(basename "$planf")" --arg b "$4" --arg re '(^|\s)Phases? [0-9]+( and [0-9]+)* of the plan ' '
+      first(.rows[]? | select(.id == $id)) | (.details // []) | (if type == "array" then . else [tostring] end)
+      | reduce .[] as $l ({o: [], hit: false}; if (.hit | not) and ($l | test($re)) and ($l | contains($p))
+          then .o += [$b] | .hit = true else .o += [$l] end) | select(.hit) | .o | join("\n")' <<<"$board")"; then
+      narrow[$s]="$ph"; return 0
+    fi
+  fi
+  if [ -n "$extra" ]; then why="and phase(s)$extra are not on that row"
+  elif [ -n "$loose" ]; then why="and phase(s)$loose it would drop are on no other row or item"
+  else why="and no one detail line of the row names those phases and the plan's file, so it cannot be narrowed here"; fi
+  IFS=$'\x1f' read -r proj prof lane < <(plan_row_where "$id") || true
+  # gate: none
+  die "row $id holds phases $was of $planf, which gives $s phases $ph now, $why (nothing was added; keep each filed phase's P<N> label, or, if the plan split the row, narrow it: notes ${prof:+--profile $prof }ptask ${proj:-<project>} $([ "${lane:-agent}" = agent ] && echo '--owner agent ')edit $id --allow-unbriefed --brief '<the brief for phases $ph>')"
+}
+
+# plan_row_where <row id> -> "<project>\x1f<profile>\x1f<lane>" of that row on add_plan's board read. A unit
+# separator, not a tab: read collapses an empty whitespace field, so no profile would shift the lane.
+plan_row_where() {
+  jq -r --arg id "$1" 'first(.rows[]? | select(.id == $id) | [.project, (.profile // ""), (.owner // "agent")]) | join("\u001f")' <<<"$board" 2>/dev/null || true
+}
+
+# add_plan_narrow: each row plan_row_split found split by the plan gets the brief it built (the plan's brief for
+# its phases now in place of the joined one, its other detail lines kept), and its P label (`(P124+125` -> `(P124`) in its
+# text, so the next add --plan reads it as the plan does. Runs after every check and before any phase is written.
+# A dry run prints the narrowing. A brief that cannot be written refuses the add; a label only warns, as the
+# scan reads the brief.
+add_plan_narrow() {
+  local s id was ph proj prof lane flag text out
+  for s in "${!narrow[@]}"; do
+    id="${rowof[$s]}" was="${rowph[${rowof[$s]}]}" ph="${narrow[$s]}"
+    if [ -n "$dry" ]; then echo "would narrow row $id ($s) from phases ${was// / and } to ${ph// / and } of $planf"; continue; fi
+    IFS=$'\x1f' read -r proj prof lane < <(plan_row_where "$id") || true
+    flag=(); [ "${lane:-agent}" != agent ] || flag=(--owner agent)
+    # gate: none
+    out="$(notes ${prof:+--profile "$prof"} ptask "${proj:-?}" "${flag[@]}" edit "$id" --allow-unbriefed "--brief=${nbrief[$s]}" 2>&1)" ||
+      die "row $id holds phases $was of $planf, which gives $s phases $ph now, and its brief was not narrowed: ${out##*$'\n'} (nothing was added)"
+    rowph[$id]="$ph"
+    text="$(jq -r --arg id "$id" 'first(.rows[]? | select(.id == $id) | .text) // ""' <<<"$board")"
+    for out in "," ")"; do
+      [[ "$text" == *"(P${was// /+}$out"* ]] || continue
+      notes ${prof:+--profile "$prof"} ptask "$proj" "${flag[@]}" edit "$id" "--text=${text/"(P${was// /+}$out"/"(P${ph// /+}$out"}" >/dev/null 2>&1 ||
+        echo "agent-queue: row $id still reads (P${was// /+}: notes ${prof:+--profile $prof }ptask $proj ${flag[*]} edit $id --text '<its text with (P${ph// /+}>'" >&2
+      break
+    done
+    echo "agent-queue: narrowed row $id ($s) from phases ${was// / and } to ${ph// / and } of $planf, as the plan split them" >&2
+  done
 }
 
 # plan_claimless_holder <slug> <phases>: the live item <slug> of add_plan's plan holds the one phase <phases> its slug
@@ -474,13 +592,14 @@ add_plan_start() {
 
 # add_plan: add --plan (cmd_add_plan), reading its locals (the markers: plan_groups, above).
 add_plan() {
-  local groups taken subs prefix rows ranked board mid mid_id mid_task re plain s d dep ph text wait fresh ln lsl s0 ph0 open
+  local groups taken subs prefix rows ranked board plain s d dep ph text wait fresh ln lsl s0 ph0 open
   local n total why by skipped added out rc held pend filed at ptags pprio pwhy f pepic
   # each starts empty, not unset: `local -A x` leaves x unset, and bash 5.3 under set -u calls ${#x[@]} of it unbound (add_plan_scan's refusal reads ${#holder[@]})
-  local -A rowof=() rowph=() landed=() key=() item_key=() landed_as=() holder=() unpicked=()
+  local -A rowof=() rowph=() rowup=() landed=() key=() item_key=() landed_as=() holder=() unpicked=() narrow=() nbrief=()
   local kph kat
   add_plan_load
   add_plan_scan
+  add_plan_narrow
   add_plan_landed
   add_plan_queue
   add_plan_start
@@ -503,9 +622,7 @@ plan_gate_kept() {
   [ ${#tags[@]} -gt 0 ] || return 0
   if [ -n "$dry" ]; then echo "would gate row $id ($s) on ${tags[*]}"; return 0; fi
   local proj prof lane
-  # A unit separator, not a tab: read collapses an empty whitespace field, so no profile would shift the lane.
-  IFS=$'\x1f' read -r proj prof lane < <(jq -r --arg id "$id" 'first(.rows[]? | select(.id == $id)
-    | [.project, (.profile // ""), (.owner // "agent")]) | join("\u001f")' <<<"$board" 2>/dev/null) || true
+  IFS=$'\x1f' read -r proj prof lane < <(plan_row_where "$id") || true
   # gate: none
   gate_row "${proj:-?}:$id" "${prof:-}" "${lane:-agent}" "${tags[@]}" ||
     die "the phases above $s are filed, but its row $id is not gated on them: $GATE_HINT"

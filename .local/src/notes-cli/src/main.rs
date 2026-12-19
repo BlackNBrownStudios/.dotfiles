@@ -1390,6 +1390,10 @@ fn main() -> Result<()> {
 }
 
 #[cfg(test)]
+#[path = "../tests/support/exec_stub.rs"]
+mod exec_stub;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

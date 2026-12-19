@@ -42,15 +42,13 @@ fn settings_bin() -> PathBuf {
     // `NOTES_TEST_TRIAGE=1` reads it off, so the writer files its own row (ar-7422).
     let agentctl = dir.join("agentctl");
     let stub = "#!/bin/sh\n[ \"$*\" = \"enabled inbox-triage\" ] && exit \"${NOTES_TEST_TRIAGE:-0}\"\nexit 2\n";
-    if fs::read_to_string(&agentctl).ok().as_deref() != Some(stub) {
-        use std::os::unix::fs::PermissionsExt;
+    if fs::read_to_string(&agentctl).ok() != Some(crate::exec_stub::script(stub)) {
         let tmp = dir.join(format!(
             ".agentctl.{}.{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
-        fs::write(&tmp, stub).unwrap();
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::exec_stub::write_exec(&tmp, stub);
         fs::rename(&tmp, &agentctl).unwrap();
     }
     dir

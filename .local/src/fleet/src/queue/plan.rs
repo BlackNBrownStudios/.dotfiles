@@ -698,7 +698,7 @@ pub fn labelled(list: &[Phase]) -> String {
         .join(" ")
 }
 
-/// phase_close_check's open phases: the open lines an item's keys find (by key), or with no keys its
+/// close-check's open phases (close.rs): the open lines an item's keys find (by key), or with no keys its
 /// phase numbers, space-joined. None for keys that are not a list.
 pub fn open_of(list: &[Phase], words: &str, keys: &Value) -> Option<String> {
     let keyed = match keys {
