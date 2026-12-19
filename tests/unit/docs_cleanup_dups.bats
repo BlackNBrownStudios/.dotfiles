@@ -275,9 +275,7 @@ stock_remote() {
 }
 
 @test "a Forgejo fetch the configured helpers cannot answer answers from forgejo-token alone; one they answer, or a github.com fetch, carries no helper" {
-  cp "$BATS_TEST_DIRNAME/../../.local/bin/git-credential-forgejo" "$BIN/"
   printf '#!/usr/bin/env bash\necho forge.example\n' > "$BIN/fleet-forge"
-  printf '#!/usr/bin/env bash\necho tok-123\n' > "$BIN/forgejo-token"
   # git is a stub over the real one: it records each call, CRED_RC is the configured helpers' answer to
   # `credential fill`, and an https fetch succeeds with no network.
   real_git="$(command -v git)"
@@ -306,7 +304,19 @@ STUB
   assert_output 0
   run compgen -G "$AGENTCTL_INBOX/*/stock.txt"
   assert_success
-  # The helper answers get from forgejo-token and stores nothing.
+  # Negative control: where the configured helpers answer (the workstation's store), the fetch runs as configured.
+  rm -f "$HOME/git.args"
+  CRED_RC=0 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  assert_success
+  run grep -c 'credential\.' <(grep ' fetch ' "$HOME/git.args")
+  assert_output 0
+}
+
+@test "git-credential-forgejo answers get with forgejo-token for an https host fleet-forge lists, and nothing else" {
+  cp "$BATS_TEST_DIRNAME/../../.local/bin/git-credential-forgejo" "$BIN/"
+  printf '#!/usr/bin/env bash\necho tok-123\n' > "$BIN/forgejo-token"
+  printf '#!/usr/bin/env bash\necho forge.example\n' > "$BIN/fleet-forge"
+  chmod +x "$BIN"/*
   run "$BIN/git-credential-forgejo" get <<< $'protocol=https\nhost=forge.example\n'
   assert_success
   assert_output $'username=fleet-worker\npassword=tok-123'
@@ -320,10 +330,4 @@ STUB
   run "$BIN/git-credential-forgejo" get <<< $'protocol=http\nhost=forge.example\n'
   assert_success
   assert_output ''
-  # Negative control: where the configured helpers answer (the workstation's store), the fetch runs as configured.
-  rm -f "$HOME/git.args"
-  CRED_RC=0 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
-  assert_success
-  run grep -c 'credential\.' <(grep ' fetch ' "$HOME/git.args")
-  assert_output 0
 }
