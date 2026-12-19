@@ -33,6 +33,7 @@ pub mod items;
 pub mod lists;
 pub mod lock;
 pub mod miss;
+pub mod moveverbs;
 pub mod order;
 pub mod outcome;
 pub mod owners;

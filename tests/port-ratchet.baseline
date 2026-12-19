@@ -47,7 +47,7 @@ storeop	.local/src/agent-land/lib/item.sh	1	P17
 storeop	.local/src/agent-queue/agent-queue	1	P94
 storeop	.local/src/agent-queue/lib/core.sh	20	P94
 storeop	.local/src/agent-queue/lib/holds.sh	6	P94
-storeop	.local/src/agent-queue/lib/move.sh	6	P94
+storeop	.local/src/agent-queue/lib/move.sh	1	P94
 storeop	.local/src/agent-queue/lib/plan.sh	2	P94
 storeop	.local/src/agent-queue/lib/set.sh	2	P94
 storeop	.local/src/agent-queue/lib/settle.sh	12	P94

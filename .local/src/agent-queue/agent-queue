@@ -119,7 +119,7 @@
 #       and with --status ok, one line: a close that stamps no-pr records it as close_why: and in the item-moved event, and a session or script
 #       (CLAUDE_CODE_SESSION_ID or AGENT_QUEUE_ITEM set, as cancel's who) closing ok with no PR is refused without it; the human at a terminal owes
 #       none (ar-9097). done --status ok --end landed_by_other --why "landed by <owner>/<repo>#N", the close of an item whose work another
-#       PR landed, names that PR (required with no pr:) on the item's note and reads unrated, not no-pr (ok_close_check, ar-8838)
+#       PR landed, names that PR (required with no pr:) on the item's note and reads unrated, not no-pr (fleet src/queue/moveverbs.rs, ar-8838)
 #       An untyped plan item closed ok with no PR whose plan ticks each of its phases "no PR" or "board only" is stamped
 #       type: check first (close-stamp), so its outcome is unrated, not no-pr, and it owes no --why
 #       move <slug> running of a queued item is refused while its hold is pending (after:, a tag gate), as add --running --after is
@@ -149,7 +149,7 @@
 #   requeue <slug> --hold <resource> [--class c]   a started item back to queued, held on that agent-hold
 #       resource (hold:<res>): dispatch starts it once that frees
 #   handoff <slug> --note <file> [--dir <checkout>]   a running item to a fresh session with its work pushed: salvage: (or its pr:),
-#       handoff: <note>, back to queued with end_reason: handoff (unrated), AGENT_HANDOFF_MAX (2) per item; see cmd_handoff
+#       handoff: <note>, back to queued with end_reason: handoff (unrated), AGENT_HANDOFF_MAX (2) per item; see fleet src/queue/moveverbs.rs
 #   start <slug>   start a queued item's session now, through add's start guards (a low one, a desk wait or the dispatch hold keep it queued)
 #   ask-holds [<id>]   `<slug or row id><TAB><ask id><TAB><releasing options>` per active item, and per open board row gated
 #       #ask/<id>, held on an ask (that ask only, given one)
@@ -173,7 +173,7 @@
 # clear; only a wait on a board row (--after <row-id>) is filed as its board row carrying the gate, and
 # exits AQ_EX_HELD (src/queue/add.rs, writers.rs board_gates). A plan phase held on another phase goes to its row gated #after/ once
 # both have rows (fleet-dispatch reap_held_rows). An item that closes ok pulls the rows
-# gated #after/<its row> at once (pull_after, fleet-dispatch pull-after). A low one, or a machine
+# gated #after/<its row> at once (fleet src/queue/moveverbs.rs pull_after, fleet-dispatch pull-after). A low one, or a machine
 # filer's, waits for a dispatch pass, which starts the queue in priority order. AGENT_QUEUE_START=0 only queues, a pull included.
 # Weight: heavy holds two of fleet-dispatch's run units, light one; see weight_of (src/queue/addsteps.rs).
 # A partial: yes item stays open until agent-land without --partial finishes it; if its session ends first, reap requeues it once for that.
@@ -413,24 +413,8 @@ SETTABLE=" asked asker title project mode run priority tags type after agent sta
 # watch that still trips exits AQ_EX_WATCH_OPEN, which fleet-dispatch reap reads by its code. So does a
 # red item whose cause triage still lists, closed with no merge and no proves_at (the same op).
 AQ_EX_WATCH_OPEN=6
-# cmd_move's done ok on an item whose open_pr: waits on a validate item still active exits
-# AQ_EX_VALIDATE_OPEN, so a closer parks it in review and the verdict lands it (ar-8576).
-AQ_EX_VALIDATE_OPEN=7
-# cmd_move's done ok with no pr: and no report: on a plan phase whose box is still open exits AQ_EX_PHASE_OPEN
-# (phase_close_check), so a closer with no session to tick it requeues the item for its next start (ar-9096).
-AQ_EX_PHASE_OPEN=9
-
-# lane_outcome <lane_run> <from> <to> <status> [end] [cause] [note] [item from] -- the model-lane run a dispatch start
-# logged gets what became of it and why (CAUSES, lib/end-reasons.sh): done ok is ok and done failed is
-# failed (close), and a started item put back in the queue is redo, with the cause its mover passed
-# (--cause) or requeue. Every close goes through move (agent-land, the reap, a hand close), so this is the
-# one place outcomes are reported. A run whose end says nothing about the model (UNRATED_ENDS, its own
-# cause), a cancel and an UNRATED_CAUSES requeue file the run unrated: counted, never scored. A failed run
-# carries its why: `(end <reason>)` as trainee_empty_why writes it, else the item's note, so `fleet-dispatch rollup`
-# files no "end with no reason recorded" row for a reaped run (ar-4263: the reap's done failed --end
-# stopped). A canary closed failed with no end is the oracle's verdict (fleet-dispatch canary-close): its
-# run is filed unrated, so a task every model fails never counts against the lane. A redo gets none here: trainee-reject filed the reviewer's, which a why would replace. A
-# model-lane error never fails the move.
+# A done ok's other refusals, exit 7 (its validate item still active) and 9 (a phase box still open), are
+# close-check's (fleet src/queue/close.rs), which the native move returns (src/queue/moveverbs.rs).
 
 [[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
 
@@ -458,14 +442,14 @@ trap 'exit 1' "$AQ_TWIN_SIG"
 # store-sync-fresh (ar-3439: a worker's claim started an item 12 seconds after origin held the
 # dispatcher's start, 2026-12-03).
 case "${1:-}" in
-  claim | cancel | drop | return | move | requeue | handoff | start | reopen) fresh_item "${2:-}" ;;
+  cancel | drop | return | start | reopen) fresh_item "${2:-}" ;;
 esac
 command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
   # A work machine queues nothing, and a client's project is refused off its machine (src/queue/additem.rs add_guard).
   # add is the native verb (fleet src/queue/add.rs, add --plan: planadd.rs), never run through this entry.
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
-  claim | cancel | drop | return | reclose | link | move | requeue | handoff | start | reopen | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  cancel | drop | return | reclose | link | start | reopen | gate) v="$1"; shift; "cmd_$v" "$@" ;;
   drop-evidence | glue | outbox-filed | settle-after | phases-resolve) v="${1//-/_}"; shift; "cmd_$v" "$@" ;;
   release-waiting | held-tasks) hold_run "$@" ;;
   backfill-briefs) shift; aq_store backfill-briefs --entry "$0" --map "$AQ_MAP" --in-session "$(caller_in_session && echo 1)" -- "$@" ;;
