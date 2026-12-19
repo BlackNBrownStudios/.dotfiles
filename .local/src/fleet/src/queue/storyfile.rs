@@ -169,6 +169,32 @@ impl Target<'_> {
         .0 == 0
     }
 
+    /// A held add's new row an `after/`, `at/` or `ask/` gate holds goes off the board into its sheet's
+    /// `## Waiting`, as `gate_row` moves a gated twin, so no open Tasks row is held (ar-10591). A move that fails
+    /// leaves the row open and held on the board, which `agent-queue held-tasks` names; said with the command.
+    fn wait(&self, id: &str, said: &mut Said) {
+        let waits = self
+            .gate_tags
+            .iter()
+            .any(|g| super::waiting::waiting_gate(g.trim_start_matches('#')));
+        if !waits {
+            return;
+        }
+        let (rc, out) = call(
+            self.n,
+            &self.lab,
+            &["ptask", &self.project, "--owner", "agent", "wait", id],
+        );
+        if rc != 0 {
+            said.err.push(format!(
+                "agent-queue: story row {id} on {} stays on the board, held: {}; move it by hand: notes ptask {} --owner agent wait {id}",
+                self.project,
+                last_line(&out),
+                self.project
+            ));
+        }
+    }
+
     fn no_row(&self, said: &mut Said, tail: &str) {
         said.err.push(format!(
             "agent-queue: no story row filed on {}: {tail}",
@@ -405,6 +431,9 @@ fn added(t: &Target, rc: i32, out: &str, id: &str, brief: &str, said: &mut Said)
                 said.err.push(format!(
                     "agent-queue: story row {id} on {project} could not be started"
                 ));
+            }
+            if t.keep {
+                t.wait(id, said);
             }
             return true;
         }
@@ -933,6 +962,49 @@ mod tests {
         );
         assert!(s.out.is_empty());
         assert_eq!(s.err, ["agent-queue: the open row ar-5 on ar did not take its gates, so nothing was filed: notes ptask tag ar:ar-5"]);
+    }
+
+    /// ar-10591: a held add's new row an after/, at/ or ask/ gate holds goes into its sheet's Waiting at once.
+    #[test]
+    fn a_held_add_on_a_waiting_gate_moves_its_row_into_waiting() {
+        let add = |gates: &str, wait_rc: i32| {
+            let n = Fake::new(&[
+                ("--owner agent add", 0, "row ar-9"),
+                ("--owner agent wait", wait_rc, "no open row ar-9"),
+            ]);
+            let s = file_story(
+                &n,
+                &reg(),
+                &free,
+                &Filing {
+                    keep: "1",
+                    gates,
+                    ..filing()
+                },
+            );
+            (n, s)
+        };
+        let (n, s) = add("after/ar-1", 0);
+        assert!(n.saw("home|ptask ar --owner agent wait ar-9"));
+        assert_eq!(s.out, ["ar\thome\tar-9"]);
+        assert!(s.err.is_empty(), "{:?}", s.err);
+        let (_, s) = add("at/2026-12-22/0900", 1);
+        assert_eq!(s.out, ["ar\thome\tar-9"], "the row is still the item's");
+        assert_eq!(s.err, ["agent-queue: story row ar-9 on ar stays on the board, held: no open row ar-9; move it by hand: notes ptask ar --owner agent wait ar-9"]);
+        // NEGATIVE CONTROL: a gate that is no Waiting family, or a row that is started, stays on the board.
+        let (n, _) = add("hold/x", 0);
+        assert!(!n.saw("--owner agent wait"));
+        let n = Fake::new(&[("--owner agent add", 0, "row ar-9")]);
+        file_story(
+            &n,
+            &reg(),
+            &free,
+            &Filing {
+                gates: "after/ar-1",
+                ..filing()
+            },
+        );
+        assert!(!n.saw("--owner agent wait") && n.saw("--owner agent start ar-9"));
     }
 
     /// ar-9798: a held add (the next pass of a stream) whose words notes matched to the pass under way

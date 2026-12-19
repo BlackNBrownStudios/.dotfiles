@@ -142,12 +142,37 @@ pub struct Watch {
     /// `EVIDENCE_LINES` lines.
     #[serde(rename = "evidence")]
     pub probe_output: String,
+    /// Paused (`<name>.yaml.paused`, `watch-companion-loop pause`): its state is the one frozen at
+    /// the pause and its hue grey. Only `every_watch` lists the paused.
+    pub paused: bool,
+    /// The quarantine in force on it; only `every_watch` reads them.
+    pub quarantine: Option<Quarantine>,
+}
+
+/// A red its owner has taken on: `<quarantine>/<name>.quarantine`, one line `UNTIL OWNER AT WHY` that
+/// `watch-companion-loop quarantine` writes, in force while UNTIL (epoch) is ahead.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Quarantine {
+    pub until: String,
+    pub owner: String,
+    pub why: Shown,
 }
 
 /// The longest a watch's reason runs on one hover or table cell, in characters.
 pub const REASON_CHARS: usize = 140;
 
 impl Watch {
+    /// It is live and its state file says `state`: a paused watch's state is the one it froze at,
+    /// so it reads none.
+    pub fn reads(&self, state: &str) -> bool {
+        !self.paused && self.state.eq_ignore_ascii_case(state)
+    }
+
+    /// A quarantine can be taken on it now: it reads red (TRIP or ERROR).
+    pub fn can_quarantine(&self) -> bool {
+        self.reads("TRIP") || self.reads("ERROR")
+    }
+
     /// The hue of a watch: `TRIP` red only at a red severity (`alerts::sev_hue`, urgent), else
     /// amber; `ERROR` (it could not check) amber; `OK` green; anything else (`new`) grey.
     pub fn level_of(state: &str, severity: &str) -> crate::vocab::Level {
@@ -215,9 +240,9 @@ impl Extras {
     }
 }
 
-/// The watches whose state file says TRIP: the one count of tripped watches.
+/// The live watches whose state file says TRIP: the one count of tripped watches.
 pub fn tripped(watches: &[Watch]) -> usize {
-    watches.iter().filter(|w| w.state == "TRIP").count()
+    watches.iter().filter(|w| w.reads("TRIP")).count()
 }
 
 /// The page for `name`, timers read from systemd.
@@ -697,17 +722,68 @@ pub(crate) fn field(yaml: &str, key: &str) -> String {
 
 /// Every `<watches>/*.yaml` with its `<state>/<name>.*` files, TRIP and ERROR first, then by name.
 pub fn watches(dir: &Path, state: &Path) -> Result<Vec<Watch>, String> {
+    let mut out = files(dir, state, ".yaml")?;
+    let rank = |w: &Watch| match w.state.as_str() {
+        "TRIP" => 0,
+        "ERROR" => 1,
+        _ => 2,
+    };
+    out.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.watch.cmp(&b.watch)));
+    Ok(out)
+}
+
+/// Every watch, as Alerts' Watches lists them: the live ones as `watches` orders them, each with
+/// the quarantine in force at `now` in `quarantine` (`quarantine_dir`), then the paused by name.
+pub fn every_watch(
+    dir: &Path,
+    state: &Path,
+    quarantine: &Path,
+    now: i64,
+) -> Result<Vec<Watch>, String> {
+    let mut out = watches(dir, state)?;
+    for w in &mut out {
+        w.quarantine = quarantine_of(quarantine, &w.watch, now);
+    }
+    let mut paused = files(dir, state, ".yaml.paused")?;
+    paused.sort_by(|a, b| a.watch.cmp(&b.watch));
+    for w in &mut paused {
+        w.paused = true;
+        w.level = crate::vocab::Level::Neutral;
+    }
+    out.extend(paused);
+    Ok(out)
+}
+
+/// The quarantine on `name` still in force at `now`, or none: a missing or empty file is none (the
+/// loop empties it when the quarantine ends), a past UNTIL is none, and a file that does not parse is
+/// none too, so the watch reads as the loop reads it (fleet-bench's `watch::quarantine_open`).
+fn quarantine_of(dir: &Path, name: &str, now: i64) -> Option<Quarantine> {
+    let text = std::fs::read_to_string(dir.join(format!("{name}.quarantine"))).ok()?;
+    let mut f = text.lines().next()?.splitn(4, ' ');
+    let until: i64 = f.next()?.parse().ok()?;
+    let owner = f.next()?.to_string();
+    let _at = f.next()?;
+    let why = f.next().unwrap_or("").trim();
+    (until > now).then(|| Quarantine {
+        until: crate::settings::at(until),
+        owner,
+        why: Shown::note(why),
+    })
+}
+
+/// Every `<dir>/<name><ext>` watch file with its `<state>/<name>.*` files, unordered.
+fn files(dir: &Path, state: &Path, ext: &str) -> Result<Vec<Watch>, String> {
     let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let read = |n: &str, ext: &str| {
-        std::fs::read_to_string(state.join(format!("{n}.{ext}")))
+    let read = |n: &str, kind: &str| {
+        std::fs::read_to_string(state.join(format!("{n}.{kind}")))
             .map(|s| s.trim().to_string())
             .unwrap_or_default()
     };
-    let mut out: Vec<Watch> = rd
+    let out: Vec<Watch> = rd
         .flatten()
         .filter_map(|e| {
             let p = e.path();
-            let name = p.file_name()?.to_str()?.strip_suffix(".yaml")?.to_string();
+            let name = p.file_name()?.to_str()?.strip_suffix(ext)?.to_string();
             let yaml = std::fs::read_to_string(&p).unwrap_or_default();
             let severity = yaml
                 .lines()
@@ -735,15 +811,10 @@ pub fn watches(dir: &Path, state: &Path) -> Result<Vec<Watch>, String> {
                     .collect::<Vec<_>>()
                     .join("\n"),
                 watch: name,
+                ..Watch::default()
             })
         })
         .collect();
-    let rank = |w: &Watch| match w.state.as_str() {
-        "TRIP" => 0,
-        "ERROR" => 1,
-        _ => 2,
-    };
-    out.sort_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.watch.cmp(&b.watch)));
     Ok(out)
 }
 
@@ -1336,3 +1407,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod every_watch_tests;

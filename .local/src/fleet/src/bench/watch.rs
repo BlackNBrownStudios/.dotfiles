@@ -184,6 +184,15 @@ pub fn is_stage_red(l: &str) -> bool {
         .is_some_and(is_space)
 }
 
+/// The subject of the first `FAIL <subject>[ (<label>)]: <stages>` line, the line llm-probe prints a
+/// failing route (`FAIL free-step (step-5-preview): chat`), as written: a number in it is part of the
+/// name (`free-llama-3` is not `free-llama-4`). An indented stage line (`  chat    FAIL: ...`) or a
+/// free-text line (`FAIL  jq is not installed`) is not one. None when no line is one.
+pub fn fail_subject(lines: &[String]) -> Option<String> {
+    let re = Ere::new(r"^FAIL ([^[:space:]:]+)( \([^)]*\))?: ");
+    lines.iter().map(|l| re.group(l, 1)).find(|s| !s.is_empty())
+}
+
 /// watch_red_lines: the red lines a watch's evidence (`<name>.out`) names, as written, in order:
 /// each `RED` line of a probe that prints one OK or RED line a stage; else, for a probe that prints
 /// a status row a vendor (`<name> OK|LOW|EXPIRED|NO_CREDS probe=<p> [detail=...]`), its worst rows

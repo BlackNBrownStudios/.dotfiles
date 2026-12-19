@@ -168,7 +168,7 @@ for _t in FLEET_IDLE_MIN FLEET_IDLE_CLOSE_MIN AGENT_BROWSER_CAP AGENT_BROWSER_ID
   [[ "${!_t}" =~ ^[0-9]+$ ]] || { echo "fleet-sessions: $_t is not a whole number (the session.$_t setting, else the $_t env)" >&2; exit 1; }
 done
 : "${FLEET_API_ERROR_IDLE_MIN:=2}" # an idle session this many minutes past its own stop line (an API Error, a resume that killed its gate) is stopped, not working
-: "${FLEET_TIME_USE_CONF:=$HOME/.config/agent-panel/time-use.conf}" # agent-panel's gate, test and build texts (the store's open-outputs, resume-killed-gate and live-wait)
+: "${FLEET_TIME_USE_CONF:=$HOME/.config/agent-panel/time-use.conf}" # agent-panel's gate, test and build texts (the store's row-waits, resume-killed-gate and live-wait)
 : "${FLEET_SHELL_STALE_MIN:=120}" # a background shell this long past the last entry is not work:
                                   # a real gate wait is under an hour, a forgotten ugrep is not
 # FLEET_GATE_LOGS, the files a running gate writes to under its worktree, is set in fleet-worker-panel.sh, which a worker reads too.

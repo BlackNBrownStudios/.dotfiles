@@ -736,7 +736,11 @@ def row_state:
   . as $row | .id as $id | "\(.project)\t\(.id)" as $k | ($c[$k] // null) as $r | ($r.off // "") as $off
   | [(.tags_cased // .tags // [])[] | . as $t | ($g["\($t)@\($id)"] // $g[$t]) | select(. != null and .st != "clear") | . + {t: $t}] as $open
   | (first($jv[$k] // empty | select($r != null and (.line == "*" or .line == $r.line) and (.dsig == "*" or .dsig == $r.dsig))) // null) as $v
-  | (if $v.skip == true and ($r.gated // false) != true then $v else null end) as $skip
+  # A gated row is committed work, so its skip is dropped, save a compliance skip, of any text since, no sign-off lifts (compliance_held, ar-10537).
+  | ($jv[$k] // null) as $jk
+  | (if ($r.gated // false) != true then (if $v.skip == true then $v else null end)
+     elif $jk.skip == true and $jk.rule == "compliance" and $r.signed != true then $jk
+     else null end) as $skip
   | ((.type // "") != "epic" and (bench_keyed | not) and "\(.type)(\(.area))" != "check(epics)") as $movable
   | (if $skip != null and $movable then skip_move($skip) else null end) as $sm
   | [if $r.plan == true or any((.tags_cased // .tags // [])[]; . == "plan") then "#plan" else empty end,
@@ -1043,7 +1047,7 @@ unowned_record() {
 
 # row_state_facts <dir> -- what cmd_row_state reads besides the board, as files (the candidate and verdict maps are too
 # big for an argument), beside the linked.txt, story.txt and offp.json its caller writes: cands.json ({"<project>\t<key>":
-# {off, nobody, plan, gated, line, dsig, ahead, ahead_area}}, every row suggest lists, verdicts aside but for the area), judged.json (per row, its latest
+# {off, nobody, plan, gated, signed, line, dsig, ahead, ahead_area}}, every row suggest lists, verdicts aside but for the area), judged.json (per row, its latest
 # in-force verdict as latest_verdicts reads it, when that holds the row: failed runs held at DISPATCH_FIX_TRIES or by
 # hold, `failed: true`; or a judge's skip under a rule the policy still has, `skip: true` with its rule, the capability
 # it names when not agent-only (cap), whether the rest of it reads as one the judge would start (fits: S or M, clear,
@@ -1070,7 +1074,7 @@ row_state_facts() {
     { echo "unreadable: picks over the candidates did not parse"; return 2; }
   jq -sc --slurpfile ahead "$1/ahead.json" '
     map("\(.project)\t\(.key)" as $k
-      | {key: $k, value: ({off, nobody, plan, gated, line, dsig}
+      | {key: $k, value: ({off, nobody, plan, gated, signed, line, dsig}
           + ($ahead[0][$k] // {}))})
     | from_entries' "$1/cands.jsonl" > "$1/cands.json" ||
     { echo "unreadable: fleet-dispatch candidates did not parse"; return 2; }

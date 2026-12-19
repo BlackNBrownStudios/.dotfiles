@@ -22,7 +22,8 @@
 # slept until 16:45, ar-7518). On the lease holder a worker's close can arrive by both; the pull's
 # line comes within one store-sync of the close. The feed also carries each intake-ledger line a pull brought in,
 # so a peer's triage filing a coordinator's outbox line (its #from/ on the text) reaches it too (ar-10400: ar-10172,
-# filed on razer-laptop from #from/ffa8ec4e, never woke the workstation's coordinator for 19h).
+# filed on razer-laptop from #from/ffa8ec4e, never woke the workstation's coordinator for 19h), and each dispatch, promote
+# or land step a peer wrote, so a coordinator off the lease holder sees its requeues, holds and reaps (ar-10587).
 # A cursor (the ts of the last event read) makes each re-arm replay what landed while unarmed.
 # Follow mode also writes session-<CLAUDE_CODE_SESSION_ID>.pid (its pid and the plan) while it runs.
 set -euo pipefail

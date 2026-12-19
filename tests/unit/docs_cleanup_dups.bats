@@ -273,3 +273,61 @@ stock_remote() {
   assert [ -s "$HOME/.agent/bench/stock.last" ]
   cmp "$BATS_TEST_TMPDIR/published" "$HOME/.agent/bench/stock.last"
 }
+
+@test "a Forgejo fetch the configured helpers cannot answer answers from forgejo-token alone; one they answer, or a github.com fetch, carries no helper" {
+  printf '#!/usr/bin/env bash\necho forge.example\n' > "$BIN/fleet-forge"
+  # git is a stub over the real one: it records each call, CRED_RC is the configured helpers' answer to
+  # `credential fill`, and an https fetch succeeds with no network.
+  real_git="$(command -v git)"
+  cat > "$BIN/git" <<STUB
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "\$HOME/git.args"
+case " \$* " in
+  *" credential fill "*) cat > /dev/null; exit "\${CRED_RC:-128}" ;;
+  *" fetch "*https://*) exit 0 ;;
+esac
+exec "$real_git" "\$@"
+STUB
+  chmod +x "$BIN"/*
+  mkdir -p "$HOME/.config/agentctl"
+  printf 'priv https://forge.example/o/priv.git\nconf https://forge.example/o/conf.git\npub https://github.com/o/pub.git\n' > "$HOME/.config/agentctl/copy-stock-repos"
+  DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  assert_success
+  helper="-c credential.https://forge.example.helper= -c credential.https://forge.example.helper=$BIN/git-credential-forgejo"
+  run grep -cx 'credential fill' "$HOME/git.args"
+  assert_output 1 # asked once a scan, not once a repo
+  run grep -cF -- "$helper -C $HOME/.cache/agentctl/copy-stock/" "$HOME/git.args"
+  assert_output 2
+  run grep -F 'https://github.com/o/pub.git' "$HOME/git.args"
+  assert_output --regexp '^-C '
+  run grep -c 'credential\.' <(grep -F github.com "$HOME/git.args")
+  assert_output 0
+  run compgen -G "$AGENTCTL_INBOX/*/stock.txt"
+  assert_success
+  # Negative control: where the configured helpers answer (the workstation's store), the fetch runs as configured.
+  rm -f "$HOME/git.args"
+  CRED_RC=0 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  assert_success
+  run grep -c 'credential\.' <(grep ' fetch ' "$HOME/git.args")
+  assert_output 0
+}
+
+@test "git-credential-forgejo answers get with forgejo-token for an https host fleet-forge lists, and nothing else" {
+  cp "$BATS_TEST_DIRNAME/../../.local/bin/git-credential-forgejo" "$BIN/"
+  printf '#!/usr/bin/env bash\necho tok-123\n' > "$BIN/forgejo-token"
+  printf '#!/usr/bin/env bash\necho forge.example\n' > "$BIN/fleet-forge"
+  chmod +x "$BIN"/*
+  run "$BIN/git-credential-forgejo" get <<< $'protocol=https\nhost=forge.example\n'
+  assert_success
+  assert_output $'username=fleet-worker\npassword=tok-123'
+  run "$BIN/git-credential-forgejo" store <<< $'protocol=https\nhost=forge.example\nusername=u\npassword=p\n'
+  assert_success
+  assert_output ''
+  # A host fleet-forge does not list, or plain http, never gets the token, however wide the helper is set.
+  run "$BIN/git-credential-forgejo" get <<< $'protocol=https\nhost=github.com\n'
+  assert_success
+  assert_output ''
+  run "$BIN/git-credential-forgejo" get <<< $'protocol=http\nhost=forge.example\n'
+  assert_success
+  assert_output ''
+}

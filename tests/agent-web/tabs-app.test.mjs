@@ -235,3 +235,18 @@ test("the outbox doc is read live and never kept in this browser", async () => {
   await p.answer({ "/api/outbox": { doc: { path: "/n/outbox.md", hash: "aa", text: "one", waiting: 1 }, handled: [], counts: "" } });
   assert.deepEqual([...p.store.keys()].filter((k) => k.endsWith(":/api/outbox")), []);
 });
+
+test("the tab-open counter sends one hit per tab or inner tab shown, and none for a view change on the open one", async () => {
+  const p = page();
+  await p.show("projects");
+  await p.show("projects", "", "q=x");
+  p.run(`innerGo("projects", "sprints"); innerGo("projects", "sprints")`);
+  await p.show("home");
+  await p.show("projects", "list");
+  const hit = (tab, inner) => `/api/tab-hit?tab=${tab}&inner=${inner}`;
+  assert.deepEqual(p.hits, [hit("projects", "list"), hit("projects", "sprints"), hit("home", ""), hit("projects", "list")]);
+  // NEGATIVE CONTROL: an inner tab of a tab that is not open is no open of it.
+  p.run(`innerGo("sessions", "runners")`);
+  assert.equal(p.hits.length, 4);
+  assert.ok(!p.sent.some((x) => x.startsWith("/api/tab-hit")), "a hit is no read of the tab's");
+});

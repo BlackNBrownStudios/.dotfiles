@@ -505,13 +505,7 @@ fn run(c: &Ctx, env: &Env, verb: &str, a: Args) -> Result<i32, i32> {
         file.display(),
         r.key
     );
-    sys::record(
-        env,
-        &r.key,
-        &parked_msg(c, &r, &ck),
-        Some("parked"),
-        &ck.sid,
-    );
+    sys::record(&r.key, &parked_msg(c, &r, &ck), Some("parked"), &ck.sid);
     if r.a.cancel_ci {
         // It names any run left and the retry.
         ci::cancel_ci(&Real(env), &env.wt_root.to_string_lossy(), &file);

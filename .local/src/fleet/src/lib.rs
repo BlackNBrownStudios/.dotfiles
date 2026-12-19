@@ -1,6 +1,8 @@
 //! The fleet tools in Rust. Each tool keeps its old name as a `[[bin]]` and is ported verb by verb
 //! (the strangler plan, `~/.agent/plans/_live/plesa-wlak-me-through-expressive-hamster.md`): its
 //! front runs a ported verb natively and execs the bash entry for every other.
+// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
+#![warn(unused_crate_dependencies)]
 
 pub mod acct;
 pub mod ask;

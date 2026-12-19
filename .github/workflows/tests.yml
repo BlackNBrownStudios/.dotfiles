@@ -380,7 +380,11 @@ jobs:
       # minutes (the retry too: the worst case is 4 of the job's 10) and a step after it runs the same
       # checkout once more only when the first failed, with a warning so a stall that the retry
       # rescues still shows. The action deletes the workspace's contents before it starts ("Deleting the
-      # contents of", clean: true), so the retry does not reuse the killed attempt's .git.
+      # contents of", clean: true), so the retry does not reuse the killed attempt's .git. The retry's
+      # "fatal: ambiguous argument 'HEAD'" is that action's own reset of the killed attempt's repo, which
+      # has no commit; it recreates the repo ("Unable to clean or reset") and is not the fault. The fault
+      # in run 50422650350 (2026-12-19 01:05-01:40Z, ar-10595) was both attempts' `git checkout` going
+      # silent for the 2 minutes, before the low-speed pair above.
       - id: checkout
         uses: actions/checkout@v4
         timeout-minutes: 2
@@ -1732,7 +1736,12 @@ jobs:
       - name: Start the job's clock
         run: echo "LINT_START_S=$(date +%s)" >>"$GITHUB_ENV"
       # A stalled checkout fails here, as in queue-bin. measured: p99 17 s, max 32 s (queue-bin's note).
-      - uses: actions/checkout@v4
+      # The two steps below run after a red lint, but not after a red checkout: the action empties the
+      # workspace, so tests/docker.sh was not there and each ended `exit code 127` under "Executing the
+      # custom container implementation failed", which read as a second fault in the pod's container hook
+      # and hid the checkout (run 50422650350, ar-10595; ci_gate.bats checks every such step).
+      - id: checkout
+        uses: actions/checkout@v4
         timeout-minutes: 2
         with:
           # The copy and shape step diffs the PR merge commit against its first parent, the base tip.
@@ -1783,7 +1792,7 @@ jobs:
       # agent-land checks that each such row is open and names what it covers. A body that cannot
       # be read counts as empty, so a PR with nothing to escape still passes.
       - name: copy and shape (shape-grow)
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.checkout.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           PR_API: ${{ github.event.pull_request.url }}
@@ -1795,7 +1804,7 @@ jobs:
       # gitleaks over the lines the pull request adds (tests/secret-scan.sh, whose header holds the rule).
       # A pull request only: it scans the lines the change adds, and main's history was scanned as each PR.
       - name: secret scan (gitleaks)
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.checkout.outcome == 'success' }}
         run: tests/docker.sh --run tests/secret-scan.sh
 
   # A fix's new or changed bats tests must fail on the merge base for the bug's reason

@@ -1,15 +1,17 @@
 //! A row's first reads (`super::super::row`), each one `\x1f`-separated line:
-//! - `row-waits --gates G --conf F --close-self SID --wait J --procs P -- PLAN STATUS DOING HOST
-//!   SID OJOB TRANSCRIPT CWD CPID`: plan, inplan (each 0 or 1) and the open job. P holds the
-//!   row's processes as `pid<TAB>args` lines, read before the op starts (proc_lines); J is a
-//!   worker's wait, read in their place.
+//! - `row-waits --gates G --conf F --close-self SID --wait J --snap S --panel P --idle-min N
+//!   --logs L -- PLAN STATUS DOING HOST SID OJOB TRANSCRIPT CWD CPID IDLE TARGET`: plan, inplan
+//!   (each 0 or 1), the open job, the detached gate (probes::detached_gate, empty for none) and
+//!   the idle minutes the bucket reads (probes::gate_log_idle). The row's processes are read
+//!   only when a wait needs them, from the pass's /proc snapshot at prefix S, or a worker's wait
+//!   J in their place; P is the local agent-panel rows' file, N FLEET_IDLE_MIN, L FLEET_GATE_LOGS.
 //! - `row-asks --cache C --asks R --host H -- TARGET PANE HOST SID ME STARTED`: item, own asks,
 //!   ask ids (comma list), asks, heavy (0 or 1) and parked, over the pass inputs in C (row::AskPass).
 //! - `row-item` (a pass op, plus `--canary RE --prs P`) `-- ITEM SLUGS SID ME`, the row's queue
 //!   lines on stdin and session_prs' JSON in P: rel, slug, row, by, carried, landers, canary and landed.
 
 use super::super::row::{self, AskPass, AskRow, ItemRow, WaitRow};
-use super::super::waits;
+use super::super::{probes, waits};
 use super::{file_text, need, now, only, pass_with, words};
 use crate::call::{emit, Call};
 use std::cell::OnceCell;
@@ -32,29 +34,101 @@ fn bit(b: bool) -> String {
 fn waits_line(c: &Call) -> Result<Vec<String>, String> {
     only(
         c,
-        &["--gates", "--conf", "--close-self", "--wait", "--procs"],
+        &[
+            "--gates",
+            "--conf",
+            "--close-self",
+            "--wait",
+            "--snap",
+            "--panel",
+            "--idle-min",
+            "--logs",
+        ],
     )?;
-    let [plan, status, doing, host, sid, ojob, tx, cwd, cpid] = words::<9>(c)?;
-    let (gates, conf) = (need(c, "--gates")?, need(c, "--conf")?);
+    let wd = words::<11>(c)?;
+    let [plan, status, doing, host, sid, ojob, tx, cwd, cpid, _, _] = wd;
+    let (gates, conf, wait) = (need(c, "--gates")?, need(c, "--conf")?, need(c, "--wait")?);
     let local = host == "-";
-    let procs = waits::wait_procs(&file_text(c, "--procs")?, need(c, "--wait")?);
     let r = WaitRow {
         plan: plan == "1",
         status,
         doing,
         local,
         me: local && sid == need(c, "--close-self")?,
-        listed: !need(c, "--wait")?.is_empty(),
+        listed: !wait.is_empty(),
         ojob,
     };
+    // A worker's row with no wait has no processes here: its cwd is a path on the worker.
+    let snap = need(c, "--snap")?;
     let found = OnceCell::new();
+    let live = || {
+        *found.get_or_init(|| {
+            let procs = if local || !wait.is_empty() {
+                probes::session_procs(snap, cwd, cpid, wait)
+            } else {
+                Vec::new()
+            };
+            waits::live_wait(&procs, gates, conf)
+        })
+    };
     let w = row::row_waits(
         &r,
-        || *found.get_or_init(|| waits::live_wait(&procs, gates, conf)),
+        live,
         || waits::watched_gate(tx, gates, Some(cwd).filter(|d| !d.is_empty())),
         || waits::self_wait(if cpid.is_empty() { "0" } else { cpid }),
     );
-    Ok(vec![bit(w.plan), bit(w.inplan), w.ojob])
+    let [ojob, detached, bidle] = gate_cells(c, &wd, &w.ojob, live)?;
+    Ok(vec![bit(w.plan), bit(w.inplan), ojob, detached, bidle])
+}
+
+/// The open job past a detached gate, that gate's kind (empty for none) and the idle minutes
+/// the bucket reads, from the row's words and the open job row_waits found.
+fn gate_cells(
+    c: &Call,
+    wd: &[&str; 11],
+    ojob: &str,
+    live: impl FnOnce() -> Option<&'static str>,
+) -> Result<[String; 3], String> {
+    let [_, status, _, host, _, _, tx, cwd, _, idle, target] = *wd;
+    let num = |what: &str, v: &str| {
+        v.parse::<i64>()
+            .map_err(|_| format!("row-waits: {what} {v:?} is not a number"))
+    };
+    let home = std::env::var("HOME").unwrap_or_default();
+    let k = probes::Knobs {
+        idle_min: num("--idle-min", need(c, "--idle-min")?)?,
+        logs: need(c, "--logs")?,
+        conf: need(c, "--conf")?,
+        panel: need(c, "--panel")?,
+        home: &home,
+        now: now(),
+    };
+    let p = probes::Row {
+        local: host == "-",
+        status,
+        ojob,
+        cwd,
+        target,
+        idle: num("IDLE", idle)?,
+        tx,
+        wait: need(c, "--wait")?,
+    };
+    let detached = probes::detached_gate(&p, &k, live);
+    let ojob = detached.unwrap_or(ojob);
+    let p = match detached {
+        Some(_) => probes::Row {
+            status: "detached",
+            ojob,
+            ..p
+        },
+        None => p,
+    };
+    let bidle = probes::gate_log_idle(&p, &k);
+    Ok([
+        ojob.to_string(),
+        detached.unwrap_or("").to_string(),
+        bidle.to_string(),
+    ])
 }
 
 fn asks_line(c: &Call) -> Result<Vec<String>, String> {
@@ -114,10 +188,14 @@ mod tests {
 
     #[test]
     fn the_row_reads_take_their_words_and_refuse_a_short_row() {
-        let waits =
-            "row-waits --gates g --conf /no/conf --close-self s --wait x --procs /dev/null --";
-        assert_eq!(run_line(&format!("{waits} 0 idle - - s - - - 0")), 0);
-        assert_eq!(run_line(&format!("{waits} 0 idle - - s - -")), EX_USAGE);
+        let waits = "row-waits --gates g --conf /no/conf --close-self s --wait x --snap /no/snap \
+            --panel /no/panel --idle-min 20 --logs l --";
+        assert_eq!(run_line(&format!("{waits} 0 idle - - s - - - 0 5 t")), 0);
+        assert_eq!(run_line(&format!("{waits} 0 idle - - s - - - 0")), EX_USAGE);
+        assert_eq!(
+            run_line(&format!("{waits} 0 idle - - s - - - 0 x t")),
+            EX_USAGE
+        );
         let asks = "row-asks --cache /no/cache --asks /no/asks --host h --";
         assert_eq!(run_line(&format!("{asks} hub/s:1 %1 - sid hub:s -")), 0);
         assert_eq!(run_line(&format!("{asks} hub/s:1 %1")), EX_USAGE);

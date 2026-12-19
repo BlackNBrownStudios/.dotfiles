@@ -424,26 +424,26 @@ pipeline_fixture() {
 A=1793278800
 episode() { jq -r --arg k "$1" 'select("\(.rule) \(.scope)" == $k) | .episode' "$FLEET_BENCH_DIR/findings.jsonl" | sort -un | wc -l; }
 
-stub_prom() {
+stub_prom() { printf '%s\n' "$1" > "$SANDBOX/prom-body"; stub_curl; }
+
+# stub_vm <body>: VictoriaMetrics (vm_q at CC_VM_URL) answers through the same curl, which runs <body>
+# for a vm.test URL and logs its args to vm.log
+stub_vm() { export CC_VM_URL=http://vm.test; printf '%s\n' "$1" > "$SANDBOX/vm-body"; stub_curl; }
+
+# stub_curl: one curl for both stores, so a test can stub Prometheus and VictoriaMetrics apart; a store with
+# no body is down (exit 7)
+stub_curl() {
   unset BENCH_PROM_TSV
   cat > "$SANDBOX/bin/curl" <<EOF
 #!/usr/bin/env bash
-printf '%s\n' "\$*" >> "$SANDBOX/curl.log"
-$1
+case "\$*" in
+  *http://vm.test/*) printf '%s\n' "\$*" >> "$SANDBOX/vm.log"; body="$SANDBOX/vm-body" ;;
+  *) printf '%s\n' "\$*" >> "$SANDBOX/curl.log"; body="$SANDBOX/prom-body" ;;
+esac
+[ -r "\$body" ] || exit 7
+. "\$body"
 EOF
   chmod +x "$SANDBOX/bin/curl"
-}
-
-# stub_vm <body>: VictoriaMetrics (vm_q) answers through a kubectl that runs <body>, logging its args
-stub_vm() {
-  unset BENCH_PROM_TSV
-  export CC_KUBE_CONTEXT=test CC_VM_SERVICE=monitoring/victoria-metrics:8428
-  cat > "$SANDBOX/bin/kubectl" <<EOF
-#!/usr/bin/env bash
-printf '%s\n' "\$*" >> "$SANDBOX/kubectl.log"
-$1
-EOF
-  chmod +x "$SANDBOX/bin/kubectl"
 }
 
 # sources_fixture: two Claude accounts, Codex and a gateway key; VictoriaMetrics has points for all but
