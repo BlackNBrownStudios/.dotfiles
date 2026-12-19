@@ -125,6 +125,24 @@ fn xdg(kind: &str, dot: &str, home: &Path) -> PathBuf {
     env_set(&format!("XDG_{kind}_HOME")).map_or_else(|| home.join(dot), PathBuf::from)
 }
 
+/// The pace settings in PACE's order (each but the last readable, else exit 1), where
+/// BURN_OVER_PCT comes from, and the live source.* overrides as key=value lines (sources.rs reads
+/// them so).
+fn pace_settings(lib: &Path) -> Result<(Vec<String>, String, String), i32> {
+    let s = settings_of(lib).ok_or(1)?;
+    let v = values(&s, &PACE);
+    if v[..PACE.len() - 1].iter().any(String::is_empty) {
+        return Err(1);
+    }
+    let overrides = s.overrides("source").map_err(|e| {
+        say("claude-acct", &e);
+        1
+    })?;
+    let overrides: Vec<String> = overrides.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    let src = s.source("pace.BURN_OVER_PCT").unwrap_or_default();
+    Ok((v, src, overrides.join("\n")))
+}
+
 /// Where the report verbs read and write and the settings they judge by, read once: the
 /// environment (CLAUDE_ACCT_* overriding each path, the clock and this host's name) and the pace
 /// settings in force.
@@ -185,24 +203,7 @@ impl Env {
             now,
         };
         let rate_ttl = seconds("CLAUDE_ACCT_RATE_TTL", RATE_TTL).map_err(fail)?;
-        let s = settings_of(&lib).ok_or(1)?;
-        let v = values(&s, &PACE);
-        if v[..PACE.len() - 1].iter().any(String::is_empty) {
-            return Err(1);
-        }
-        // where BURN_OVER_PCT comes from, and the live source.* overrides as key=value lines
-        // (sources.rs reads them so)
-        let burn_over_src = s.source("pace.BURN_OVER_PCT").unwrap_or_default();
-        let overrides = s
-            .overrides("source")
-            .map_err(|e| {
-                say("claude-acct", &e);
-                1
-            })?
-            .iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect::<Vec<_>>()
-            .join("\n");
+        let (v, burn_over_src, overrides) = pace_settings(&lib)?;
         let weights = weights(&v).map_err(fail)?;
         Ok(Env {
             probe,

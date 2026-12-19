@@ -50,12 +50,7 @@ const COMMON: [&str; 6] = [
     "--caller-pid",
 ];
 
-/// A whole number written as digits alone, as `^[0-9]+$` reads one.
-pub(crate) fn whole(s: &str) -> Option<u64> {
-    (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| s.parse().ok())
-        .flatten()
-}
+pub(crate) use agent_core::whole;
 
 /// Refuse a flag the op does not read: the common ones, the hold world and its own.
 pub(crate) fn only_world(c: &Call, own: &[&str]) -> Result<(), String> {

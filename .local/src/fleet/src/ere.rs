@@ -60,10 +60,7 @@ fn locale() {
     });
 }
 
-/// Whether `s` is a non-empty run of ASCII digits, as a bash `[[ $s =~ ^[0-9]+$ ]]` reads it.
-pub fn digits(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
-}
+pub use agent_core::digits;
 
 /// A `\w` character, one a `\b` stands beside: a letter, digit or underscore.
 pub fn word_char(c: char) -> bool {

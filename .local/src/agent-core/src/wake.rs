@@ -9,6 +9,7 @@
 //! of one session is the human's and never draws on it (the repo CLAUDE.md "Hard limits on budgets").
 
 use crate::settings::{say, Settings};
+use crate::whole;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -20,16 +21,10 @@ pub const SETTLE_KEY: &str = "pace.WAKE_SETTLE_MIN";
 /// The batch and window in force, and the ledger of wakes taken inside the window.
 pub struct Wake {
     /// The two numbers as read: None when either is missing or not whole, which wakes nobody.
-    pub limits: Option<(i64, i64)>,
+    limits: Option<(u64, u64)>,
     /// The conf they were read from, for the refusal.
     conf: String,
     ledger: PathBuf,
-}
-
-fn whole(v: &str) -> Option<i64> {
-    (!v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| v.parse().ok())
-        .flatten()
 }
 
 /// Whether the machine has room for a wake by fleet-assess's probe: false while it reads HOLD
@@ -89,9 +84,18 @@ impl Wake {
         format!("no wake: WAKE_BUDGET or WAKE_SETTLE_MIN is not a whole number in {} or its override (settings get {BUDGET_KEY})", self.conf)
     }
 
+    /// The budget in words, or why there is none.
+    pub fn words(&self) -> String {
+        match self.limits {
+            Some((n, min)) => format!("the wake budget is {n} per {min} min"),
+            None => self.refusal(),
+        }
+    }
+
     /// The ledger's lines inside the settle window ending `now`.
-    fn window(&self, now: i64, settle: i64) -> Vec<String> {
-        let since = now - settle * 60;
+    fn window(&self, now: i64, settle: u64) -> Vec<String> {
+        let since =
+            now.saturating_sub(i64::try_from(settle.saturating_mul(60)).unwrap_or(i64::MAX));
         std::fs::read_to_string(&self.ledger)
             .unwrap_or_default()
             .lines()
@@ -107,7 +111,7 @@ impl Wake {
 
     /// How many may wake at `now`: none while `room_ok` says HOLD or the numbers are unreadable
     /// (said behind `tool`), else what the batch has left in the settle window.
-    pub fn room_at(&self, now: i64, room_ok: &dyn Fn() -> bool, tool: &str) -> i64 {
+    pub fn room_at(&self, now: i64, room_ok: &dyn Fn() -> bool, tool: &str) -> u64 {
         let Some((budget, settle)) = self.limits else {
             say(tool, &self.refusal());
             return 0;
@@ -115,11 +119,11 @@ impl Wake {
         if !room_ok() {
             return 0;
         }
-        (budget - self.window(now, settle).len() as i64).max(0)
+        budget.saturating_sub(self.window(now, settle).len() as u64)
     }
 
     /// `room_at` now, by fleet-assess.
-    pub fn room(&self, tool: &str) -> i64 {
+    pub fn room(&self, tool: &str) -> u64 {
         self.room_at(crate::now(), &assess_ok, tool)
     }
 
@@ -148,7 +152,7 @@ impl Wake {
         if lock.lock().is_err() {
             return false;
         }
-        if self.room_at(now, room_ok, tool) <= 0 {
+        if self.room_at(now, room_ok, tool) == 0 {
             return false;
         }
         let settle = self.limits.map_or(0, |(_, m)| m);
@@ -175,7 +179,7 @@ impl Wake {
 mod tests {
     use super::*;
 
-    fn wake(tag: &str, limits: Option<(i64, i64)>) -> (PathBuf, Wake) {
+    fn wake(tag: &str, limits: Option<(u64, u64)>) -> (PathBuf, Wake) {
         let dir = std::env::temp_dir().join(format!("wake-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let w = Wake {

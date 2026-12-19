@@ -471,10 +471,7 @@ fn unpark_all(c: &Ctx, env: &Env) -> i32 {
         println!("claude-acct: unpark: left to its owner: {o}");
     }
     if left > 0 {
-        let budget = match wake.limits {
-            Some((n, min)) => format!("the wake budget is {n} per {min} min"),
-            None => wake.refusal(),
-        };
+        let budget = wake.words();
         println!("claude-acct: unpark: {left} stay parked: {budget}, none while fleet-assess reads HOLD; run unpark --all again then");
     }
     rc

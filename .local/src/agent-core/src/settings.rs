@@ -10,6 +10,7 @@
 //! An error comes back as the words settings.sh prints after its `${0##*/}: ` prefix; the caller
 //! adds its own name ([`say`]).
 
+use crate::{digits, truthy};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -105,10 +106,6 @@ fn s(v: Option<&Value>) -> String {
     }
 }
 
-fn truthy(v: Option<&Value>) -> bool {
-    !matches!(v, None | Some(Value::Null) | Some(Value::Bool(false)))
-}
-
 /// awk's `v + 0`: the number its leading numeric prefix reads as, 0 when none.
 fn num(v: &str) -> f64 {
     let t = v.trim_start();
@@ -119,12 +116,8 @@ fn num(v: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
-fn digits(v: &str) -> bool {
-    !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())
-}
-
 /// `^-?(0|[1-9][0-9]*)$`: no leading zero, as bash arithmetic reads 08 as a bad octal.
-fn whole(v: &str) -> bool {
+fn int_ok(v: &str) -> bool {
     let d = v.strip_prefix('-').unwrap_or(v);
     digits(d) && (d == "0" || !d.starts_with('0'))
 }
@@ -219,6 +212,50 @@ fn row_shape(k: &str, v: &str, f: &str, u: &str) -> bool {
     key && !v.is_empty() && digits(f) && (u.is_empty() || digits(u))
 }
 
+impl Conf {
+    /// One `confs` entry of the registry.
+    fn of(c: &Value) -> Conf {
+        let form = [
+            ("json", Form::Json),
+            ("yaml", Form::Yaml),
+            ("opts", Form::Opts),
+        ]
+        .into_iter()
+        .find(|(k, _)| truthy(c.get(*k)))
+        .map(|(_, f)| f);
+        Conf {
+            path: s(c.get("path")),
+            env: s(c.get("env")),
+            dir: s(c.get("dir")),
+            file: s(c.get("file")),
+            form,
+            prefix: s(c.get("prefix")),
+        }
+    }
+}
+
+impl Row {
+    /// One `settings` row of the registry.
+    fn of(r: &Value) -> Row {
+        Row {
+            ty: s(r.get("type")),
+            min: s(r.get("min")),
+            max: s(r.get("max")),
+            values: s(r.get("values")),
+            conf: s(r.get("conf")),
+            default: r
+                .as_object()
+                .filter(|o| o.contains_key("default"))
+                .map(|o| s(o.get("default"))),
+            path: s(r.get("path")),
+            who: s(r.get("who")),
+            rule: s(r.get("rule")),
+            file: s(r.get("file")),
+            reason: s(r.get("reason")),
+        }
+    }
+}
+
 impl Settings {
     /// The registry at `paths.registry`, or the line naming it when it cannot be read.
     pub fn load(paths: Paths) -> Result<Settings, String> {
@@ -230,30 +267,11 @@ impl Settings {
         };
         let text = std::fs::read_to_string(&paths.registry).map_err(|_| bad())?;
         let doc: Value = serde_json::from_str(&text).map_err(|_| bad())?;
-        let mut confs = HashMap::new();
-        if let Some(o) = doc.get("confs").and_then(Value::as_object) {
-            for (name, c) in o {
-                let form = [
-                    ("json", Form::Json),
-                    ("yaml", Form::Yaml),
-                    ("opts", Form::Opts),
-                ]
-                .into_iter()
-                .find(|(k, _)| truthy(c.get(*k)))
-                .map(|(_, f)| f);
-                confs.insert(
-                    name.clone(),
-                    Conf {
-                        path: s(c.get("path")),
-                        env: s(c.get("env")),
-                        dir: s(c.get("dir")),
-                        file: s(c.get("file")),
-                        form,
-                        prefix: s(c.get("prefix")),
-                    },
-                );
-            }
-        }
+        let confs = doc
+            .get("confs")
+            .and_then(Value::as_object)
+            .map(|o| o.iter().map(|(n, c)| (n.clone(), Conf::of(c))).collect())
+            .unwrap_or_default();
         let mut keys = Vec::new();
         let mut rows = HashMap::new();
         for r in doc
@@ -262,22 +280,7 @@ impl Settings {
             .ok_or_else(bad)?
         {
             let key = s(r.get("key"));
-            let row = Row {
-                ty: s(r.get("type")),
-                min: s(r.get("min")),
-                max: s(r.get("max")),
-                values: s(r.get("values")),
-                conf: s(r.get("conf")),
-                default: r
-                    .as_object()
-                    .filter(|o| o.contains_key("default"))
-                    .map(|o| s(o.get("default"))),
-                path: s(r.get("path")),
-                who: s(r.get("who")),
-                rule: s(r.get("rule")),
-                file: s(r.get("file")),
-                reason: s(r.get("reason")),
-            };
+            let row = Row::of(r);
             keys.push(key.clone());
             rows.insert(key, row);
         }
@@ -333,10 +336,10 @@ impl Settings {
             return false;
         };
         match r.ty.as_str() {
-            "int" => whole(v),
+            "int" => int_ok(v),
             "float" => {
                 let (i, f) = v.split_once('.').unwrap_or((v, "1"));
-                whole(i) && digits(f)
+                int_ok(i) && digits(f)
             }
             "bool" => v == "true" || v == "false",
             "enum" => !v.is_empty() && among(&r.values, v),

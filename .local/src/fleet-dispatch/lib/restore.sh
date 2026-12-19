@@ -354,8 +354,7 @@ restore_world() {
     # lost record for a batch (agent-core wake take) and comes back with its prompt then, never at an empty one
     # nobody nudges.
     # Once one is refused the rest are too: later panes would read the same HOLD or spent batch.
-    [ -z "$prompt" ] || [ -n "$wake_no" ] || agent-core wake take restore "$id" || wake_no=1
-    if [ -n "$prompt" ] && [ -n "$wake_no" ]; then
+    if [ -n "$prompt" ] && { [ -n "$wake_no" ] || ! agent-core wake take restore "$id"; } && wake_no=1; then
       echo "$srv:$sess:$win: waits for a wake batch${item:+ (queue item $item)}"; RESTORE_OWED+=("$id"); owed=$((owed + 1)); continue
     fi
     # Its tree first, once its wake batch is due, so an owed pane's tree is not cut early.
