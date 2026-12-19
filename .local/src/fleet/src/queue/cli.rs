@@ -10,9 +10,9 @@
 //! coupling): `name US dir` a line, and the name of DIR (the dir itself, `default` for none).
 
 use super::{
-    addops, addstepops, admission, admitops, asks, briefops, cancel, gateops, hold, itemevent,
-    items, lock, miss, outcome, owners, phaseresolve, planfile, planops, rowparent, setops,
-    setrows, store, story, storyops, tags, takesops,
+    addops, addstepops, admission, admitops, asks, briefops, cancel, close, gateops, hold,
+    itemevent, items, lock, miss, outcome, owners, phaseresolve, planfile, planops, rowparent,
+    setops, setrows, store, story, storyops, tags, takesops,
 };
 use crate::call::Call;
 use crate::clock;
@@ -698,6 +698,7 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| noted(&c, &planfile::OPS, planfile::run))
             .or_else(|| c.route(&phaseresolve::OPS, phaseresolve::run))
             .or_else(|| c.route(&outcome::OPS, outcome::run))
+            .or_else(|| c.route(&close::OPS, close::run))
             .or_else(|| setops::op(&c))
             .or_else(|| noted(&c, &rowparent::OPS, rowparent::run))
         {

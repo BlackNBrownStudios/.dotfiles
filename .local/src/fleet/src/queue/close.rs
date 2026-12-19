@@ -1,0 +1,761 @@
+//! The close side of `move` and `cancel` (lib/move.sh, lib/settle.sh): the checks a close ok passes
+//! and what a close writes past the move. The bash keeps the flow (the lock, the forge read of a
+//! landed_by_other --why, the watch and red checks, the move itself) and calls these:
+//!
+//! - `close-check <file> --end E --why W --glue <entry> --kinds .. --unrated ..`: whether done ok may
+//!   close the item, read from the queue with no gh call. Refused: a `pr:` with no `merged:` (an ok close
+//!   strands the open PR: nothing reads the item again and its after: items start on work that never
+//!   landed, #1145, #1146); an `open_pr:` waiting on its validate item's verdict, which lands it (closed
+//!   ok first it is stamped no-pr and the verdict has no item to land, #5194 sat 18 h, ar-8576), exit 7;
+//!   a phase item whose phase is still open in its plan, exit 9 ([`open_phase`]); a landed_by_other close
+//!   with no `pr:` and no --why naming the PR; and a close by a session or script (cancel_who) that would
+//!   stamp no-pr with no --why (ar-9097: the reason sat in a body, a plan or a transcript).
+//! - `close-stamp <file> --status S [--why W] [--as A] [--end E] [--glue <entry>] --held`: status:,
+//!   finished: and what the close records past them, in one write, the caller holding the lock: a
+//!   cancel's cancelled_by:, cancel_why: and cancel_as:; a failed close's reason in note: ([`fail_note`])
+//!   and its end_reason: (`stopped` when none says how the run ended, ar-8501, ar-9764); for a close ok
+//!   its kind ([`phase_is_check`]) and its --why, a landed_by_other one on its note ahead of any it had,
+//!   any other as close_why:. A landed or cancelled close drops end_reason: (landed_by_other keeps it),
+//!   and every close drops a close_why: from an earlier one.
+//! - `lane-note <file>`: the note model-lane files with a run's outcome: the item's, but not the
+//!   placeholder a failed close with no reason gets, which says nothing about the run.
+//! - `cancel-check --why W [--as A]`: a cancel's --why is one line, a cancel --as has a --why to drop the
+//!   row with, and a session or script cancels with a reason (the human at a terminal owes none).
+//! - `cancel-why [<file>] --why W [--ask ID] [--quote Q] [--as A]`: the reason a cancel records, with
+//!   the ask or the human's words that settled it. With the item's file it first refuses a session's
+//!   plain cancel of an item that works a board row: reap reads it as a failed run and the next fill
+//!   starts the row again while the work is moot or owned elsewhere (ar-8161).
+//!
+//! Exit: 0 done; 1 a refusal (its words on stderr); 7 an open PR waiting on its validate item; 9 a phase
+//! still open; 64 a bad call; 74 a write that failed.
+
+use super::cli::{EX_IOERR, EX_NO};
+use super::items::header_last;
+use super::outcome::{outcome, Rule};
+use super::plan::{self, Phase};
+use super::{gate, hold, setverbs, store};
+use crate::ask::set::write_header;
+use crate::call::{emit, Call};
+use crate::clock;
+use crate::ere::Ere;
+use crate::json::{self, Value};
+use std::path::Path;
+
+pub(crate) const OPS: [(&str, &[&str]); 5] = [
+    (
+        "close-check",
+        &["--end", "--why", "--glue", "--kinds", "--unrated"],
+    ),
+    (
+        "close-stamp",
+        &["--status", "--why", "--as", "--end", "--glue", "--held"],
+    ),
+    ("lane-note", &[]),
+    ("cancel-check", &["--why", "--as"]),
+    ("cancel-why", &["--why", "--ask", "--quote", "--as"]),
+];
+
+const EX_VALIDATE_OPEN: i32 = 7; // mechanism: AQ_EX_VALIDATE_OPEN, the exit the bash entry names
+const EX_PHASE_OPEN: i32 = 9; // mechanism: AQ_EX_PHASE_OPEN
+/// The note a failed close with no reason gets; lane-note leaves it out.
+const NO_REASON: &str = "closed failed with no reason given";
+/// A plan line that declares its phase needed no PR: "(no PR: ...)", ", no PR", "no PR:" or "board
+/// only" (the phase brief, plan_item_rows), so a phase whose prose only mentions "no PR" ("items with no
+/// PR open") is not one.
+const NO_PR: &str = r"\(no PR\b|[-,;] no PR\b|\bno PR[:)]|\bboard only\b";
+
+pub(crate) fn run(c: &Call) -> Result<i32, String> {
+    op(c, &setverbs::who())
+}
+
+/// The op, `who` the session or item a close is attributed to (empty for a terminal).
+fn op(c: &Call, who: &str) -> Result<i32, String> {
+    let at = |name: &str| c.flag(name).unwrap_or("");
+    match c.op.as_str() {
+        "close-check" => close_check(c, who),
+        "close-stamp" => close_stamp(c, who),
+        "lane-note" => {
+            let n = store::field(Path::new(c.word(0, "an item file")?), "note");
+            emit(if n.starts_with(NO_REASON) { "" } else { &n });
+            Ok(0)
+        }
+        "cancel-check" => Ok(match cancel_refusal(at("--why"), at("--as"), who) {
+            Some(m) => refuse(&m, EX_NO),
+            None => 0,
+        }),
+        "cancel-why" => {
+            if let Some(f) = c.words.first() {
+                if let Some(m) = row_refusal(
+                    f,
+                    at("--as"),
+                    &format!("{}{}", at("--ask"), at("--quote")),
+                    who,
+                ) {
+                    return Ok(refuse(&m, EX_NO));
+                }
+            }
+            emit(cancel_why(at("--why"), at("--ask"), at("--quote")));
+            Ok(0)
+        }
+        _ => unreachable!("OPS lists only the ops above"),
+    }
+}
+
+fn refuse(msg: &str, rc: i32) -> i32 {
+    eprintln!("agent-queue: {msg}");
+    rc
+}
+
+/// The plan's checklist as plan_phase_list reads it (`<glue> glue plan-phases <plan>`); none when it
+/// cannot be read.
+fn plan_list(glue: &str, plan: &str) -> Option<Vec<Phase>> {
+    let (rc, out) = hold::run(glue, &["glue", "plan-phases", plan], &[]);
+    if rc != 0 {
+        return None;
+    }
+    plan::phases(&out).ok()
+}
+
+/// Whether an untyped plan item closed ok with no PR takes kind check: its plan ticks every phase it ran
+/// as needing none ([`NO_PR`]). A phase is typed only by the `type(area):` its line leads with, so a
+/// human's board or data phase read as kind pr and its clean close as a no-pr miss: 50 of 202 no-pr
+/// closes in the 7 days to 2026-12-11 (ar-8838). A typed item keeps its kind, so a declared fix closed
+/// with no PR still counts.
+fn phase_is_check(f: &Path, glue: &str) -> bool {
+    let get = |k: &str| store::field(f, k);
+    if !get("type").is_empty() || !get("pr").is_empty() {
+        return false;
+    }
+    let (plan, phases) = (get("plan"), get("phases"));
+    if plan.is_empty() || phases.is_empty() {
+        return false;
+    }
+    let Some(list) = plan_list(glue, &plan) else {
+        return false;
+    };
+    let no_pr = Ere::icase(NO_PR);
+    let ws: Vec<&str> = phases.split(' ').filter(|w| !w.is_empty()).collect();
+    !ws.is_empty()
+        && ws.iter().all(|w| {
+            let m: Vec<&Phase> = list.iter().filter(|p| plan::n_text(&p.n) == *w).collect();
+            m.len() == 1 && m[0].state == "done" && no_pr.is_match(&m[0].name)
+        })
+}
+
+/// The refusal of an `open_pr:` that waits on its validate item's verdict, none when the item has a
+/// `pr:`, no open PR or no validate item, or that item reviews another PR (a split item's other repo, an
+/// older PR). A validate item that cannot be read is no refusal.
+fn validate_open(dir: &Path, f: &Path, slug: &str) -> Option<String> {
+    let get = |k: &str| store::field(f, k);
+    let (op, vi) = (get("open_pr"), get("validate"));
+    if !get("pr").is_empty() || op.is_empty() || vi.is_empty() {
+        return None;
+    }
+    let vf = gate::find_item(dir, &vi).ok().flatten()?;
+    let rp = store::field(&vf, "review_pr").to_lowercase();
+    let ops = format!(" {} ", op.to_lowercase());
+    if !rp.is_empty() && !ops.contains(&format!(" {rp} ")) && !ops.contains(&format!("#{rp} ")) {
+        return None;
+    }
+    let state = store::state_of(dir, &vf.to_string_lossy());
+    Some(format!(
+        "{slug} has open_pr:{op} waiting on its validate item {vi} ({state}): done ok would stamp it no-pr and strand the PR. It lands through {vi}'s verdict (agent-land records the merge and closes {slug}), so move it to review meanwhile (agent-queue move {slug} review)"
+    ))
+}
+
+/// The open phases of a phase item closed ok with no `pr:` and no `report:`, as "N M" and its plan; none
+/// when it is done there. A phase item has plan: and phases: (phase_keys: when add --plan filed it, which
+/// the caller's phases_resolve has found again, so a line moved or reworded is judged by its key), else
+/// carries add_plan's brief, "Phase N of the plan <path>:". Closed with its box open, the phase has no
+/// item left to run it (ar-8827, ar-9064); a legit no-PR phase ticks it "(no PR: <why>)" first. A line
+/// not found, keys that are not a list, or a plan that is gone is not judged.
+fn open_phase(f: &Path, glue: &str) -> Option<(String, String)> {
+    let get = |k: &str| store::field(f, k);
+    if !get("pr").is_empty() || !get("report").is_empty() {
+        return None;
+    }
+    let mut plan = get("plan");
+    let (mut ph, mut keys) = (String::new(), String::new());
+    if !plan.is_empty() {
+        ph = get("phases");
+        keys = get("phase_keys");
+    }
+    if ph.is_empty() {
+        let body = hold::body(f);
+        if let Some((path, ns)) = hold::phase_brief_numbers(&body) {
+            plan = path.to_string();
+            ph = ns.join(" ");
+        }
+    }
+    if plan.is_empty() || ph.is_empty() || !Path::new(&plan).is_file() {
+        return None;
+    }
+    let list = plan_list(glue, &plan)?;
+    let keys = match keys.as_str() {
+        "" => Value::Null,
+        k => json::parse(k)?,
+    };
+    let open = plan::open_of(&list, &ph.replace(',', " "), &keys)?;
+    (!open.is_empty()).then_some((open, plan))
+}
+
+fn close_check(c: &Call, who: &str) -> Result<i32, String> {
+    let f = Path::new(c.word(0, "an item file")?);
+    let dir = Path::new(c.need("--dir")?);
+    let glue = c.need("--glue")?;
+    let (end, why) = (c.flag("--end").unwrap_or(""), c.flag("--why").unwrap_or(""));
+    let get = |k: &str| store::field(f, k);
+    let slug = get("slug");
+    let pr = get("pr");
+    if !pr.is_empty() && get("merged").is_empty() {
+        return Ok(refuse(&format!(
+            "{slug} has pr:{pr} and no merged:, so done ok would close it with the PR open: land it with agent-land <N>, which records the merge, or move it to review until the PR merges (fleet-dispatch reap closes it then)"
+        ), EX_NO));
+    }
+    if let Some(m) = validate_open(dir, f, &slug) {
+        return Ok(refuse(&m, EX_VALIDATE_OPEN));
+    }
+    if let Some((open, plan)) = open_phase(f, glue) {
+        return Ok(refuse(&format!(
+            "{slug} is phase {open} of {plan}, still \"- [ ]\" there, and has no pr:, so done ok would close it with nothing left to run that phase. A stopped phase is held: agent-ask post --task {slug}, which reap holds the item on once its session is gone, or an after: hold on the item that unblocks it (one-shot references/landing.md \"Blocked on another queue item\"). A phase that needed no change ticks its box \"(no PR: <why>)\" first; work no longer wanted closes done --status cancelled --why \"<why>\""
+        ), EX_PHASE_OPEN));
+    }
+    let lbo = end == "landed_by_other";
+    // A landed_by_other close has its proof: pr: (settle_landed records the phases' PR first) or a --why
+    // the bash read as merged at the forge.
+    if lbo && pr.is_empty() && why.is_empty() {
+        return Ok(refuse(&format!(
+            "{slug} closes as landed_by_other with no pr:, so --why names the merged PR that landed it: --why \"landed by <owner>/<repo>#N\""
+        ), EX_NO));
+    }
+    // The close's why: only a session or script owes one, and an item close-stamp types check never
+    // reads no-pr.
+    if !why.is_empty() || who.is_empty() || phase_is_check(f, glue) {
+        return Ok(0);
+    }
+    let rule = Rule::of(c)?;
+    let Some(mut h) = header_last(&f.to_string_lossy()) else {
+        return Ok(0);
+    };
+    h.insert("status".into(), "ok".into());
+    h.insert(
+        "end_reason".into(),
+        if lbo { end.into() } else { String::new() },
+    );
+    if outcome(&h, &rule) != Some("no-pr") {
+        return Ok(0);
+    }
+    Ok(refuse(&format!(
+        "{slug} is a {} item with no pr:, so done ok stamps it no-pr: say why it opened no PR, one line: agent-queue move {slug} done --status ok --why \"<what made a PR unneeded, and what proves it>\"; a PR's work closes through agent-land <N>",
+        get("type")
+    ), EX_NO))
+}
+
+/// The note a failed close records (note_add's field, which agent-queue show prints): --why when the
+/// caller has one, else none when an --end, an end_reason: or a note set before the close already says
+/// why, else that the close gave none and who closed it, so no failed item ends with no reason
+/// (ar-9031: 29 of 30 sampled failed items had none). A note a --why replaces stays after `; was: `.
+fn fail_note(f: &Path, end: &str, why: &str, who: &str) -> Option<String> {
+    let old = store::field(f, "note");
+    let was = old.split_once("; was: ").map_or(old.as_str(), |(_, w)| w);
+    let note = if !why.is_empty() {
+        why.to_string()
+    } else if !end.is_empty() || !was.is_empty() || !store::field(f, "end_reason").is_empty() {
+        return None;
+    } else if who.is_empty() {
+        NO_REASON.to_string()
+    } else {
+        format!("{NO_REASON} ({who})")
+    };
+    Some(if was.is_empty() {
+        note
+    } else {
+        format!("{note}; was: {was}")
+    })
+}
+
+fn close_stamp(c: &Call, who: &str) -> Result<i32, String> {
+    let file = c.word(0, "an item file")?;
+    let f = Path::new(file);
+    if c.flag("--held").is_none() {
+        return Err("close-stamp: the caller holds the exclusive lock (--held)".into());
+    }
+    let status = c.need("--status")?;
+    let at = |name: &str| c.flag(name).unwrap_or("");
+    let (why, end) = (at("--why"), at("--end"));
+    let mut set: Vec<(String, String)> = vec![
+        ("status".into(), status.into()),
+        ("finished".into(), clock::utc_z(clock::now())),
+    ];
+    let mut put = |k: &str, v: &str| {
+        if !v.is_empty() {
+            set.push((k.into(), v.into()));
+        }
+    };
+    let mut drop = vec!["close_why"];
+    match status {
+        "cancelled" => {
+            put("cancelled_by", who);
+            put("cancel_why", why);
+            put("cancel_as", at("--as"));
+            drop.push("end_reason");
+        }
+        "failed" => {
+            if let Some(n) = fail_note(f, end, why, who) {
+                put("note", &n);
+            }
+            // Every failed close says how its run ended, but a canary's failure is its oracle's verdict.
+            let stopped =
+                store::field(f, "end_reason").is_empty() && store::field(f, "from") != "canary";
+            put(
+                "end_reason",
+                if end.is_empty() && stopped {
+                    "stopped"
+                } else {
+                    end
+                },
+            );
+        }
+        "ok" => {
+            if phase_is_check(f, c.need("--glue")?) {
+                put("type", "check");
+            }
+            let lbo = end == "landed_by_other";
+            if lbo {
+                let old = store::field(f, "note");
+                if !why.is_empty() {
+                    put(
+                        "note",
+                        &if old.is_empty() {
+                            why.to_string()
+                        } else {
+                            format!("{why}; was: {old}")
+                        },
+                    );
+                }
+                put("end_reason", end);
+            } else {
+                drop.retain(|k| *k != "close_why" || why.is_empty());
+                put("close_why", why);
+                drop.push("end_reason");
+            }
+        }
+        s => {
+            return Err(format!(
+                "close-stamp: --status is ok, failed or cancelled, not {s}"
+            ))
+        }
+    }
+    Ok(match write_header(f, &set, &drop) {
+        Ok(()) => 0,
+        Err(e) => refuse(
+            &format!("could not stamp the close on {file}: {e}"),
+            EX_IOERR,
+        ),
+    })
+}
+
+/// A cancel's flags refused: a --why of two lines, a cancel --as with no --why to drop its row with, and
+/// a session's or script's cancel with no reason.
+fn cancel_refusal(why: &str, as_: &str, who: &str) -> Option<String> {
+    if why.contains('\n') {
+        Some("--why is one line".into())
+    } else if !as_.is_empty() && why.is_empty() {
+        Some(format!(
+            "--as {as_} drops the item's board row with its --why: give --why \"<what did it, or what it duplicates>\""
+        ))
+    } else if why.is_empty() && !who.is_empty() {
+        Some("a cancel from a session or script needs --why \"<reason>\": who cancelled it and why stay on the item".into())
+    } else {
+        None
+    }
+}
+
+/// A session's or script's cancel of an item with a board row that says nothing ending the row: no
+/// --as, and no --ask or --quote (the human's words, which fleet-dispatch reap also drops the row on).
+/// Reap reads such a cancel as a failed run and hands the row back, so the next fill started work that
+/// was moot or owned elsewhere (ar-8161: validate items cancelled for a moved head, re-promoted 11-28 to
+/// 12-05). The human at a terminal or the Queue tab is not held.
+fn row_refusal(f: &str, as_: &str, words: &str, who: &str) -> Option<String> {
+    if !as_.is_empty() || !words.is_empty() || who.is_empty() {
+        return None;
+    }
+    let row = hold::item_row(f);
+    if row.is_empty() {
+        return None;
+    }
+    let slug = store::field(Path::new(f), "slug");
+    Some(format!(
+        "{slug} works board row {row}, and a plain cancel hands that row back to run again: --as done|duplicate|moot --why \"<what did it, what it duplicates, or why it is no longer needed>\" drops the row; to hand it back behind what holds it, agent-queue return {slug} --why \"<why>\" --gate <tag> (owned by another item: --gate after/<that item's row id>)"
+    ))
+}
+
+/// The reason with the ask or the human's words that settled it, one space between parts.
+fn cancel_why(why: &str, ask: &str, quote: &str) -> String {
+    let ask = (!ask.is_empty()).then(|| format!("(ask {ask})"));
+    let quote = (!quote.is_empty()).then(|| format!("(the human: '{quote}')"));
+    [Some(why.to_string()), ask, quote]
+        .into_iter()
+        .flatten()
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::cli::SWITCHES;
+    use super::*;
+    use crate::test_util::{write, Scratch};
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+
+    /// The queue at `<scratch>/q`, a plan at `<scratch>/mp.md` whose list is `mp.md.json`, a glue entry
+    /// that prints it, and kinds.json with `report` ending in a report.
+    struct World {
+        s: Scratch,
+        plan: String,
+        glue: String,
+    }
+
+    fn world(name: &str) -> World {
+        let s = Scratch::new(name);
+        let plan = s.0.join("mp.md");
+        write(&plan, "# mp\n");
+        let glue = s.0.join("bin/agent-queue");
+        write(&glue, "#!/bin/sh\ncat \"$3.json\"\n");
+        fs::set_permissions(&glue, fs::Permissions::from_mode(0o755)).unwrap();
+        write(&s.0.join("kinds.json"), r#"{"report":{"exit":"report"}}"#);
+        World {
+            plan: plan.display().to_string(),
+            glue: glue.display().to_string(),
+            s,
+        }
+    }
+
+    impl World {
+        fn q(&self) -> PathBuf {
+            self.s.0.join("q")
+        }
+
+        /// The plan's lines as `(state, name, n)`.
+        fn lines(&self, ls: &[(&str, &str, u32)]) {
+            let items: Vec<String> = ls
+                .iter()
+                .map(|(st, name, n)| format!(r#"{{"state":"{st}","name":"{name}","n":{n}}}"#))
+                .collect();
+            write(
+                Path::new(&format!("{}.json", self.plan)),
+                &format!("[{}]", items.join(",")),
+            );
+        }
+
+        fn item(&self, state: &str, slug: &str, head: &str, body: &str) -> String {
+            let f = self.q().join(format!("{state}/20261206-100000-{slug}.md"));
+            write(&f, &format!("slug: {slug}\n{head}---\n{body}\n"));
+            f.display().to_string()
+        }
+
+        /// The exit of the op on `args` with the common flags, closed by `who`.
+        fn exit(&self, who: &str, args: &[&str]) -> i32 {
+            let mut v: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            let kinds = self.s.0.join("kinds.json").display().to_string();
+            v.extend(["--dir".into(), self.q().display().to_string()]);
+            if args[0].starts_with("close-") {
+                v.extend(["--glue".into(), self.glue.clone()]);
+            }
+            if args[0] == "close-stamp" {
+                v.push("--held".into());
+            }
+            if args[0] == "close-check" {
+                v.extend([
+                    "--kinds".into(),
+                    kinds,
+                    "--unrated".into(),
+                    "landed_by_other".into(),
+                ]);
+            }
+            let c = Call::parse(&v, &SWITCHES).unwrap();
+            c.owned(&OPS).unwrap().unwrap();
+            op(&c, who).unwrap()
+        }
+    }
+
+    fn head(f: &str, k: &str) -> String {
+        store::field(Path::new(f), k)
+    }
+
+    #[test]
+    fn a_close_ok_with_an_open_pr_or_a_validate_verdict_pending_is_refused() {
+        let w = world("close-pr");
+        let f = w.item("running", "a", "pr: o/r#1\n", "t");
+        assert_eq!(
+            w.exit("", &["close-check", &f, "--end", "", "--why", ""]),
+            EX_NO
+        );
+        let f = w.item(
+            "running",
+            "b",
+            "pr: o/r#1\nmerged: 2026-12-06T10:00:00Z\n",
+            "t",
+        );
+        assert_eq!(w.exit("", &["close-check", &f]), 0);
+        let f = w.item("running", "c", "open_pr: o/r#5\nvalidate: c-v\n", "t");
+        w.item("queued", "c-v", "review_pr: O/R#5\n", "v");
+        assert_eq!(w.exit("", &["close-check", &f]), EX_VALIDATE_OPEN);
+        let f = w.item("running", "d", "open_pr: o/r#5\nvalidate: d-v\n", "t");
+        w.item("queued", "d-v", "review_pr: o/other#9\n", "v");
+        assert_eq!(
+            w.exit("", &["close-check", &f]),
+            0,
+            "a validate item of another PR is no verdict on this one"
+        );
+        let f = w.item("running", "e", "open_pr: o/r#5\nvalidate: gone\n", "t");
+        assert_eq!(
+            w.exit("", &["close-check", &f]),
+            0,
+            "a validate item that is gone holds nothing"
+        );
+    }
+
+    #[test]
+    fn a_phase_item_closes_ok_only_once_its_box_is_ticked() {
+        let w = world("close-phase");
+        w.lines(&[
+            ("open", "P1 build it", 1),
+            ("done", "P2 rows (no PR: board only)", 2),
+        ]);
+        let head1 = format!("plan: {}\nphases: 1\n", w.plan);
+        let f = w.item("running", "p1", &head1, "t");
+        assert_eq!(w.exit("", &["close-check", &f]), EX_PHASE_OPEN);
+        let f = w.item("running", "p1r", &format!("{head1}report: r.md\n"), "t");
+        assert_eq!(
+            w.exit("", &["close-check", &f]),
+            0,
+            "a report is the phase's output"
+        );
+        let brief = format!("Phase 1 of the plan {}: build it", w.plan);
+        let f = w.item("running", "pb", "", &brief);
+        assert_eq!(
+            w.exit("", &["close-check", &f]),
+            EX_PHASE_OPEN,
+            "the brief names the phase"
+        );
+        let f = w.item(
+            "running",
+            "p2",
+            &format!("plan: {}\nphases: 2\n", w.plan),
+            "t",
+        );
+        assert_eq!(
+            w.exit("s1", &["close-check", &f]),
+            0,
+            "a no-PR phase owes no why: it closes as a check"
+        );
+        let keyed = format!("plan: {}\nphases: 1\nphase_keys: [\"zzz\"]\n", w.plan);
+        let f = w.item("running", "pk", &keyed, "t");
+        assert_eq!(
+            w.exit("", &["close-check", &f]),
+            0,
+            "keys that find no open line judge nothing"
+        );
+    }
+
+    #[test]
+    fn a_session_says_why_a_close_ok_opened_no_pr() {
+        let w = world("close-why");
+        let f = w.item("running", "w", "type: fix\n", "t");
+        assert_eq!(w.exit("s1", &["close-check", &f]), EX_NO);
+        assert_eq!(
+            w.exit("", &["close-check", &f]),
+            0,
+            "the human at a terminal owes none"
+        );
+        assert_eq!(
+            w.exit("s1", &["close-check", &f, "--why", "already fixed"]),
+            0
+        );
+        let f = w.item("running", "r", "type: report\n", "t");
+        assert_eq!(
+            w.exit("s1", &["close-check", &f]),
+            0,
+            "a report kind never reads no-pr"
+        );
+        let f = w.item("running", "l", "type: fix\n", "t");
+        assert_eq!(
+            w.exit("", &["close-check", &f, "--end", "landed_by_other"]),
+            EX_NO
+        );
+        assert_eq!(
+            w.exit(
+                "s1",
+                &[
+                    "close-check",
+                    &f,
+                    "--end",
+                    "landed_by_other",
+                    "--why",
+                    "landed by o/r#3"
+                ]
+            ),
+            0
+        );
+    }
+
+    #[test]
+    fn close_stamp_writes_each_status_record_in_one_write() {
+        let w = world("close-stamp");
+        let f = w.item("running", "c", "end_reason: waited\nclose_why: old\n", "t");
+        let args = &[
+            "close-stamp",
+            &f,
+            "--status",
+            "cancelled",
+            "--why",
+            "moot (ask h2)",
+            "--as",
+            "moot",
+        ];
+        assert_eq!(w.exit("s1", args), 0);
+        let got: Vec<String> = [
+            "status",
+            "cancelled_by",
+            "cancel_why",
+            "cancel_as",
+            "end_reason",
+            "close_why",
+        ]
+        .iter()
+        .map(|k| head(&f, k))
+        .collect();
+        assert_eq!(got, ["cancelled", "s1", "moot (ask h2)", "moot", "", ""]);
+        assert!(!head(&f, "finished").is_empty());
+
+        let f = w.item("running", "f", "note: one; was: zero\n", "t");
+        assert_eq!(
+            w.exit(
+                "s1",
+                &["close-stamp", &f, "--status", "failed", "--why", "broke"]
+            ),
+            0
+        );
+        assert_eq!(
+            (head(&f, "note"), head(&f, "end_reason")),
+            ("broke; was: zero".into(), "stopped".into())
+        );
+        let f = w.item("running", "g", "", "t");
+        assert_eq!(w.exit("s1", &["close-stamp", &f, "--status", "failed"]), 0);
+        assert_eq!(head(&f, "note"), format!("{NO_REASON} (s1)"));
+        let f = w.item("running", "h", "from: canary\n", "t");
+        assert_eq!(
+            w.exit("", &["close-stamp", &f, "--status", "failed", "--end", ""]),
+            0
+        );
+        assert_eq!(
+            (head(&f, "note"), head(&f, "end_reason")),
+            (NO_REASON.into(), "".into())
+        );
+        let f = w.item("running", "i", "", "t");
+        assert_eq!(
+            w.exit(
+                "",
+                &["close-stamp", &f, "--status", "failed", "--end", "crashed"]
+            ),
+            0
+        );
+        assert_eq!(
+            (head(&f, "note"), head(&f, "end_reason")),
+            ("".into(), "crashed".into())
+        );
+
+        w.lines(&[("done", "P2 rows (no PR: board only)", 2)]);
+        let f = w.item(
+            "running",
+            "k",
+            &format!("plan: {}\nphases: 2\nend_reason: x\n", w.plan),
+            "t",
+        );
+        assert_eq!(
+            w.exit(
+                "s1",
+                &["close-stamp", &f, "--status", "ok", "--why", "rows filed"]
+            ),
+            0
+        );
+        let got: Vec<String> = ["type", "close_why", "end_reason"]
+            .iter()
+            .map(|k| head(&f, k))
+            .collect();
+        assert_eq!(got, ["check", "rows filed", ""]);
+        let f = w.item("running", "l", "note: earlier\n", "t");
+        let args = &[
+            "close-stamp",
+            &f,
+            "--status",
+            "ok",
+            "--why",
+            "landed by o/r#3",
+            "--end",
+            "landed_by_other",
+        ];
+        assert_eq!(w.exit("s1", args), 0);
+        let got: Vec<String> = ["type", "note", "end_reason", "close_why"]
+            .iter()
+            .map(|k| head(&f, k))
+            .collect();
+        assert_eq!(
+            got,
+            ["", "landed by o/r#3; was: earlier", "landed_by_other", ""]
+        );
+    }
+
+    #[test]
+    fn the_lane_note_leaves_out_the_no_reason_placeholder() {
+        let w = world("close-lane");
+        let f = w.item("done", "a", &format!("note: {NO_REASON} (s1)\n"), "t");
+        assert_eq!(w.exit("", &["lane-note", &f]), 0);
+        assert_eq!(
+            fail_note(Path::new(&f), "", "", "s1"),
+            None,
+            "a note already there says why"
+        );
+        assert_eq!(
+            fail_note(Path::new(&f), "", "broke", "s1"),
+            Some(format!("broke; was: {NO_REASON} (s1)"))
+        );
+    }
+
+    #[test]
+    fn a_cancel_says_why_and_ends_its_row() {
+        assert_eq!(
+            cancel_refusal("a\nb", "", ""),
+            Some("--why is one line".into())
+        );
+        assert!(cancel_refusal("", "moot", "").is_some());
+        assert!(cancel_refusal("", "", "s1").is_some());
+        assert_eq!(
+            cancel_refusal("", "", ""),
+            None,
+            "the human at a terminal owes no reason"
+        );
+        assert_eq!(cancel_why("moot", "h2", ""), "moot (ask h2)");
+        assert_eq!(
+            cancel_why("", "", "NO CANCEL IT"),
+            "(the human: 'NO CANCEL IT')"
+        );
+        let w = world("close-cancel");
+        let f = w.item("running", "r", "row: agent-runtime:ar-1\n", "t");
+        assert_eq!(w.exit("s1", &["cancel-why", &f, "--why", "x"]), EX_NO);
+        assert_eq!(
+            w.exit("s1", &["cancel-why", &f, "--why", "x", "--as", "moot"]),
+            0
+        );
+        assert_eq!(w.exit("", &["cancel-why", &f, "--why", "x"]), 0);
+        assert_eq!(
+            w.exit("s1", &["cancel-why", "--why", "x"]),
+            0,
+            "a return names no file"
+        );
+    }
+}

@@ -158,15 +158,21 @@ fn starts_word(s: &str, i: usize) -> bool {
     i == 0 || s[..i].ends_with(|c: char| c.is_ascii_whitespace() || c == '\x0b')
 }
 
-/// `s` past its leading digits, at least one.
-fn past_digits(s: &str) -> Option<&str> {
+/// `s` split after its leading digits, at least one: the number and the rest.
+fn split_digits(s: &str) -> Option<(&str, &str)> {
     let e = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
-    (e > 0).then(|| &s[e..])
+    (e > 0).then(|| s.split_at(e))
 }
 
 /// PHASE_BRIEF_RE's plan: the `/<path>.md` of the first "Phase N[ and M] of the plan <path>:" in
 /// `text` (a phase brief), the path running to its first `:`.
 pub fn phase_brief(text: &str) -> Option<&str> {
+    phase_at(text, starts_word).map(|(path, _)| path)
+}
+
+/// [`phase_brief`] with the phase numbers it names, "Phases 4 and 5" -> `["4", "5"]` (phase_close_check
+/// reads a brief's phases from there when the item has no `phases:`).
+pub fn phase_brief_numbers(text: &str) -> Option<(&str, Vec<&str>)> {
     phase_at(text, starts_word)
 }
 
@@ -176,22 +182,24 @@ pub fn phase_line(l: &str) -> bool {
     phase_at(l, |s, i| i == 0 || s[..i].ends_with([' ', '\t'])).is_some()
 }
 
-/// The plan path of the first "Phase" in `text` that `start` accepts as a word start and that runs on
-/// as a phase brief's "Phase N[ and M] of the plan /<path>.md:".
-fn phase_at(text: &str, start: impl Fn(&str, usize) -> bool) -> Option<&str> {
+/// The plan path and phase numbers of the first "Phase" in `text` that `start` accepts as a word start
+/// and that runs on as a phase brief's "Phase N[ and M] of the plan /<path>.md:".
+fn phase_at(text: &str, start: impl Fn(&str, usize) -> bool) -> Option<(&str, Vec<&str>)> {
     text.match_indices("Phase").find_map(|(i, _)| {
         if !start(text, i) {
             return None;
         }
         let r = &text[i + 5..];
         let r = r.strip_prefix('s').unwrap_or(r).strip_prefix(' ')?;
-        let mut r = past_digits(r)?;
-        while let Some(x) = r.strip_prefix(" and ").and_then(past_digits) {
+        let (n, mut r) = split_digits(r)?;
+        let mut ns = vec![n];
+        while let Some((n, x)) = r.strip_prefix(" and ").and_then(split_digits) {
+            ns.push(n);
             r = x;
         }
         let r = r.strip_prefix(" of the plan ")?;
         let path = &r[..r.find(':')?];
-        (path.starts_with('/') && path.len() > 4 && path.ends_with(".md")).then_some(path)
+        (path.starts_with('/') && path.len() > 4 && path.ends_with(".md")).then_some((path, ns))
     })
 }
 
