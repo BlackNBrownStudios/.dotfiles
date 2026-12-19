@@ -230,8 +230,8 @@ def claude_start_script(name):
     """sh, on agent-web's host: start the walk's claude in tmux session `name` of CLAUDE_SERVER, typed into
     the pane's shell (a park exits claude and keeps the pane, an unpark types its resume there), step the
     folder trust prompt and wait for its answer (claude-acct trust, bounded by CLAUDE_ACCT_MOVE_TIMEOUT),
-    and print `<pane> <window index> <session id>`, the id from the running sessions `agent-core live files` lists.
-    Under bash, for its process substitution, whatever sh the host has."""
+    and print `<pane> <window index> <session id>`, the id from the running sessions `agent-core live files` lists
+    (a failed list exits 1 naming it, never "no registry entry"). Under bash, for its herestring, whatever sh the host has."""
     q, srv = shlex.quote(name), shlex.quote(CLAUDE_SERVER)
     launch = shlex.quote(f"claude-acct run --model {CLAUDE_MODEL} --setting-sources project {shlex.quote(CLAUDE_ASK)}")
     return "exec bash -c " + shlex.quote(f"""set -eu
@@ -242,9 +242,10 @@ set -- $pw
 tmux -L {srv} send-keys -t "$1" -l {launch}
 tmux -L {srv} send-keys -t "$1" Enter
 claude-acct trust {srv} "$1" {shlex.quote(CLAUDE_SAID)} >&2 || {{ echo "its pane never showed the answer {CLAUDE_SAID}" >&2; exit 1; }}
+fs=$("$HOME/.local/bin/agent-core" live files) || {{ echo "agent-core live files failed, so its session id is unknown" >&2; exit 1; }}
 s=$(while IFS= read -r f; do
   jq -r --arg n "$n" --arg p "$1" 'select((.tmux // "") | startswith($n + ":") and endswith("." + $p)) | .sessionId' "$f" 2>/dev/null || true
-done < <("$HOME/.local/bin/agent-core" live files) | head -n 1)
+done <<<"$fs" | head -n 1)
 [ -n "$s" ] || {{ echo "its claude in $1 has no live session registry entry (agent-core live files)" >&2; exit 1; }}
 printf '%s %s %s\\n' "$1" "$2" "$s"
 """)
