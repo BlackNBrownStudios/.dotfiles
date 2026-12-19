@@ -5,47 +5,7 @@
 
 bats_require_minimum_version 1.5.0
 
-setup() {
-  load '../vendor/bats-support/load'
-  load '../vendor/bats-assert/load'
-  load '../helpers/sandbox'
-  sandbox_init basic
-  PULL="$REPO_ROOT/.local/bin/dotfiles-autopull"
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
-  unset DOTFILES DOTFILES_PRIVATE DOTFILES_AUTOPULL_INTERVAL CLAUDE_SKILLS
-  PUB="$HOME/.dotfiles" PRIV="$HOME/.dotfiles-private"
-  # A --bg fork escapes a service's cgroup through systemd-run; a test reads this fixture, never the
-  # runner's own cgroup, which on CI is a service.
-  export DOTFILES_AUTOPULL_CGROUP="$SANDBOX/cgroup"
-  echo '0::/user.slice/user-1000.slice/user@1000.service/app.slice/tmux-spawn-1.scope' >"$DOTFILES_AUTOPULL_CGROUP"
-  pair pub "$PUB"
-  pair priv "$PRIV"
-}
-
-# pair <name> <checkout> -> a bare origin, the checkout cloned from it, and $SANDBOX/<name>-up, a
-# second clone that pushes the "merged" commits
-pair() {
-  git init -q --bare -b main "$SANDBOX/$1.git"
-  git clone -q "$SANDBOX/$1.git" "$SANDBOX/$1-up" 2>/dev/null
-  printf 'v1\n' >"$SANDBOX/$1-up/f"
-  git -C "$SANDBOX/$1-up" add f && git -C "$SANDBOX/$1-up" commit -qm v1 && git -C "$SANDBOX/$1-up" push -q origin HEAD:main
-  git clone -q "$SANDBOX/$1.git" "$2"
-}
-
-# merge <name> <content> -> origin's main gets a commit that sets f to <content>
-merge() {
-  printf '%s\n' "$2" >"$SANDBOX/$1-up/f"
-  git -C "$SANDBOX/$1-up" commit -qam "$2" && git -C "$SANDBOX/$1-up" push -q origin HEAD:main
-}
-
-# add_upstream <name> <path> <content> -> origin's main gets a commit that adds <path>
-add_upstream() {
-  mkdir -p "$SANDBOX/$1-up/$(dirname "$2")"
-  printf '%s\n' "$3" >"$SANDBOX/$1-up/$2"
-  git -C "$SANDBOX/$1-up" add "$2" && git -C "$SANDBOX/$1-up" commit -qm "add $2" && git -C "$SANDBOX/$1-up" push -q origin HEAD:main
-}
-
-head_of() { git -C "$1" rev-parse HEAD; }
+load 'dotfiles_autopull'
 
 @test "--now from a worktree of the public repo fast-forwards ~/.dotfiles first, then ~/.dotfiles-private (ar-10035)" {
   git -C "$PUB" worktree add -q "$SANDBOX/pub-wt" -b feat
@@ -202,11 +162,11 @@ STUB
   assert_called 'systemctl --user daemon-reload'
 }
 
-# wanted <timer> <ActiveState> <InactiveExitTimestampMonotonic> -> a link in timers.target.wants that
-# the systemctl stub serves as a loaded timer in that state
+# wanted <unit> <ActiveState> <InactiveExitTimestampMonotonic> [target] -> a link in <target>.wants
+# (timers.target by default) that the systemctl stub serves as a loaded unit in that state
 wanted() {
-  mkdir -p "$HOME/.config/systemd/user/timers.target.wants"
-  : >"$HOME/.config/systemd/user/timers.target.wants/$1"
+  mkdir -p "$HOME/.config/systemd/user/${4:-timers.target}.wants"
+  : >"$HOME/.config/systemd/user/${4:-timers.target}.wants/$1"
   printf 'loaded\n' >"$NOTES_FIXTURE/systemctl.show.$1.LoadState"
   printf '%s\n' "$2" >"$NOTES_FIXTURE/systemctl.show.$1.ActiveState"
   printf '%s\n' "$3" >"$NOTES_FIXTURE/systemctl.show.$1.InactiveExitTimestampMonotonic"
@@ -237,6 +197,24 @@ wanted() {
   assert_success
   refute_line --partial 'timers.target.wants'
   assert_not_called 'systemctl --user start'
+}
+
+@test "a pass starts a path unit linked into default.target.wants after boot, never a wanted service there" {
+  printf '#!/bin/sh\n' >"$SANDBOX/deploy-stub" && chmod +x "$SANDBOX/deploy-stub"
+  export DOTFILES_DEPLOY="$SANDBOX/deploy-stub"
+  wanted fleet-promote.path inactive 0 default.target
+  wanted fleet-dispatch-kick.path active 5632982 default.target
+  wanted llama-server.service inactive 0 default.target
+  # Before default.target is up the pass starts nothing.
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_not_called 'systemctl --user start'
+  : >"$NOTES_FIXTURE/systemctl.active.default.target"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line '~: started fleet-promote.path, linked into default.target.wants after this user manager started'
+  assert_called 'systemctl --user start -- fleet-promote.path'
+  refute_line --partial 'llama-server'
 }
 
 @test "a wanted timer that will not start is named with the command to run" {
@@ -650,46 +628,6 @@ git_spy() {
   assert_output --partial '~/.dotfiles-private: detached HEAD, left alone'
 }
 
-# The build tree every Rust tool builds in (build_at): the sources under src/, each crate's target dir
-# under target/<crate path>.
-build_dir() { printf '%s\n' "$XDG_CACHE_HOME/dotfiles-autopull/build"; }
-
-# rust_tool <crate> <bin> <mtime> -> origin's main and the checkout track $PUB/.local/src/<crate>, whose
-# target/release holds a built <bin> dated @<mtime>, linked from ~/.local/bin as build_local_rust_tools
-# links it; `cargo` is a stub that logs its arguments and directory and exits 101 when
-# $SANDBOX/cargo.fail exists, or writes each of the crate's binaries anew into $CARGO_TARGET_DIR when
-# $SANDBOX/cargo.builds exists (a crate or path dependency changed), else writes nothing (a no-op build).
-rust_tool() {
-  local crate="$PUB/.local/src/$1" up="$SANDBOX/pub-up"
-  mkdir -p "$up/.local/src/$1" "$HOME/.local/bin"
-  : >"$up/.local/src/$1/Cargo.toml"
-  git -C "$up" add .local && git -C "$up" commit -qm "crate $1" && git -C "$up" push -q origin HEAD:main
-  git -C "$PUB" pull -q --ff-only
-  mkdir -p "$crate/target/release"
-  : >"$crate/target/release/$2" && touch -d "@$3" "$crate/target/release/$2"
-  ln -sfn "$crate/target/release/$2" "$HOME/.local/bin/$2"
-  printf '%s %s\n' "$1" "$2" >>"$SANDBOX/bins"
-  cat >"$SANDBOX/bin/cargo" <<'STUB'
-#!/bin/sh
-printf 'cargo %s in %s\n' "$*" "$PWD" >>"$NOTES_FIXTURE/calls.log"
-[ -e "$SANDBOX/cargo.fail" ] && { echo 'error[E0425]: stub'; exit 101; }
-[ -e "$SANDBOX/cargo.builds" ] || exit 0
-echo "built ${PWD##*/} with the checkout at f=$(cat "$PUB/f")" >>"$NOTES_FIXTURE/calls.log"
-mkdir -p "$CARGO_TARGET_DIR/release"
-awk -v c="${PWD##*/}" '$1 == c { print $2 }' "$SANDBOX/bins" | while read -r b; do
-  printf 'built from f=%s at %s\n' "$(cat ../../../f)" "$(date +%s%N)" >"$CARGO_TARGET_DIR/release/$b"
-done
-STUB
-  chmod +x "$SANDBOX/bin/cargo"
-  export SANDBOX PUB
-}
-
-# unit <bin> <state> <started> -> the systemctl stub serves <bin>.service as <state> since @<started>
-unit() {
-  printf '%s\n' "$2" >"$NOTES_FIXTURE/systemctl.show.$1.service.ActiveState"
-  printf '@%s\n' "$3" >"$NOTES_FIXTURE/systemctl.show.$1.service.ActiveEnterTimestamp"
-}
-
 @test "a fast-forward that changes a crate rebuilds its tool and restarts the unit running the old binary" {
   rust_tool agent-web agent-web 500
   rust_tool hub-tui hub 500
@@ -702,8 +640,9 @@ unit() {
   assert_line '~: rebuilt agent-web (cargo build --release)'
   assert_line '~: rebuilt hub (cargo build --release)'
   assert_line '~: restarted agent-web.service on the new agent-web'
-  assert_called "cargo build --release --quiet in $(build_dir)/src/.local/src/agent-web"
-  assert_called "cargo build --release --quiet in $(build_dir)/src/.local/src/hub-tui"
+  # Neither is a crate bash is pinned to, so both build in the after round's own tree, once the pass let the lock go.
+  assert_called "cargo build --release --quiet in $(build_dir)/after/src/.local/src/agent-web"
+  assert_called "cargo build --release --quiet in $(build_dir)/after/src/.local/src/hub-tui"
   assert_called 'systemctl --user restart agent-web.service'
   assert_not_called 'systemctl --user restart hub.service'
   # The restart leaves its reason for agent-web's stop hook (agent-web-exit, ar-9578); hub was not restarted.
@@ -712,7 +651,7 @@ unit() {
 }
 
 @test "a moving pass builds the incoming head before the fast-forward and puts each binary in place right after it, so the checkout never runs its new bash with an old binary (ar-9873)" {
-  rust_tool fleet agent-queue 500
+  rust_tool fleet agent-queue 500 front
   touch "$SANDBOX/cargo.builds"
   merge pub v2
   run "$PULL" --now "$PUB"
@@ -748,6 +687,66 @@ unit() {
   assert_success
   run cat "$SANDBOX/cargo.env"
   assert_output "$(printf '%s\n' 'jobs=2 nice=19' 'jobs=1 nice=19' 'jobs=3 nice=19')"
+}
+
+@test "the deploy step runs at a build's priority, nice 19, as every build does (hc-2234)" {
+  printf '#!/bin/sh\nnice >"%s/deploy.nice"\n' "$SANDBOX" >"$SANDBOX/deploy"
+  chmod +x "$SANDBOX/deploy"
+  DOTFILES_DEPLOY="$SANDBOX/deploy" run "$PULL" --now "$PUB"
+  assert_success
+  assert_equal "$(cat "$SANDBOX/deploy.nice")" 19
+}
+
+@test "a pass whose pre-merge build finds another pass waiting gives way, and the next pass never does: it builds and moves (hc-2234)" {
+  command -v setsid >/dev/null 2>&1 || skip 'no setsid here'
+  rust_tool fleet agent-queue 500 front
+  touch "$SANDBOX/cargo.builds"
+  merge pub v2
+  local c="$XDG_CACHE_HOME/dotfiles-autopull"
+  mkdir -p "$c"
+  exec 7>>"$c/waiting-$(basename "$PUB").lock" && flock -n 7
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --index 0 --regexp '^~/\.dotfiles: a newer pass is waiting, so main stays at [0-9a-f]{8} and that pass moves it past [0-9a-f]{8}$'
+  refute_output --partial 'rebuilt'
+  assert_not_called 'built fleet'
+  assert_equal "$(cat "$PUB/f")" v1
+  # Still a pass waiting, but this one follows a pass that gave way: it builds the head and moves.
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --index 0 '~: rebuilt agent-queue (cargo build --release)'
+  assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
+  assert_equal "$(cat "$PUB/f")" v2
+  # The first pass's backstop request queued behind the place; that pass pulled after it asked, so it runs none.
+  exec 7>&-
+  timeout 60 flock -x "$c/bg.lock" true
+  run grep -F "(background): done; pulled by the pass before it, which fetched after this request" "$c/autopull.log"
+  assert_success
+  # Negative control: with no pass waiting, a moving pass builds and moves as it always did.
+  merge pub v3
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
+  assert_equal "$(cat "$PUB/f")" v3
+}
+
+@test "a pass that gave way to a waiter that dies before it pulls still gets its checkout moved, by its own backstop request (hc-2234, ar-10344)" {
+  command -v setsid >/dev/null 2>&1 || skip 'no setsid here'
+  rust_tool fleet agent-queue 500 front
+  touch "$SANDBOX/cargo.builds"
+  merge pub v2
+  local c="$XDG_CACHE_HOME/dotfiles-autopull"
+  mkdir -p "$c"
+  exec 7>>"$c/waiting-$(basename "$PUB").lock" && flock -n 7
+  run "$PULL" --now "$PUB"
+  assert_line --index 0 --partial 'a newer pass is waiting'
+  assert_equal "$(cat "$PUB/f")" v1
+  # The waiter dies without taking the lock; the backstop request takes its place and runs the pass.
+  exec 7>&-
+  timeout 60 flock -x "$c/bg.lock" true
+  assert_equal "$(cat "$PUB/f")" v2
+  run grep -E '\] --now .+ \(background\): done; ~/\.dotfiles: fast-forwarded main' "$c/autopull.log"
+  assert_success
 }
 
 @test "an autopull build runs in its own scope with a MemoryMax of half of MemTotal, at most that many jobs of BUILD_JOB_MB, and the oom killer's first pick (hc-2246)" {
@@ -881,7 +880,7 @@ deploy_check() {
   assert_success
   refute_line --partial 'rebuilt'
   refute_line --partial 'restarted'
-  assert_called "cargo build --release --quiet in $(build_dir)/src/.local/src/agent-web"
+  assert_called "cargo build --release --quiet in $(build_dir)/after/src/.local/src/agent-web"
   assert_not_called 'systemctl --user restart'
   assert [ ! -e "$XDG_RUNTIME_DIR/unit-stop-reason/agent-web.service" ]
   touch -d @2000 "$PUB/.local/src/agent-web/target/release/agent-web"
@@ -970,7 +969,7 @@ BODY
   assert_success
   assert_line --partial 'fast-forwarded main'
   assert_line --partial '~: cargo build of agent-web failed (exit 101), the binary on disk stays; report in'
-  # Failed before the fast-forward, so the pass's own build of the new head does not try or say it again.
+  # Built once a pass, in the after round, so it is tried and said once.
   run grep -c 'cargo build of agent-web failed' <<<"$output"
   assert_output 1
   assert_equal "$(grep -c '^cargo build' "$NOTES_FIXTURE/calls.log")" 1
@@ -991,7 +990,7 @@ BODY
   ln -sfn "$SANDBOX/elsewhere/.local/src/x/target/release/x" "$HOME/.local/bin/x"
   run "$PULL" --now "$PUB"
   assert_success
-  assert_called "in $(build_dir)/src/.local/src/agent-web"
+  assert_called "in $(build_dir)/after/src/.local/src/agent-web"
   assert_not_called "in $SANDBOX/elsewhere"
 }
 
@@ -1019,7 +1018,7 @@ BODY
 }
 
 @test "a pulled file is linked right after the fast-forward, before the pass's own builds, and a pass whose builds change nothing deploys once (ar-6981)" {
-  rust_tool agent-web agent-web 500
+  rust_tool fleet agent-queue 500 front
   printf '#!/bin/sh\necho deploy >>"$NOTES_FIXTURE/calls.log"\necho "  linked    ~/.local/bin/new-tool -> ~/.dotfiles/.local/bin/new-tool"\n' >"$SANDBOX/deploy-stub"
   chmod +x "$SANDBOX/deploy-stub"
   export DOTFILES_DEPLOY="$SANDBOX/deploy-stub"
@@ -1029,7 +1028,7 @@ BODY
   assert_line --index 1 '~: linked 1 missing file(s) into $HOME (dotfiles-deploy --apply --missing)'
   run grep -E '^(cargo|deploy)' "$NOTES_FIXTURE/calls.log"
   # The incoming head's build runs before the move, so it leaves no pulled file unlinked.
-  local build="cargo build --release --quiet in $(build_dir)/src/.local/src/agent-web"
+  local build="cargo build --release --quiet in $(build_dir)/src/.local/src/fleet"
   assert_output "$(printf '%s\n' "$build" deploy "$build")"
 }
 
@@ -1145,7 +1144,7 @@ STUB
   [ ! -e "$PUB/.local/src/fleet" ] || fail 'a crate the merge never brought was put in the checkout'
 }
 
-@test "a failed build still restarts a unit older than the binary on disk, and an empty budget builds nothing" {
+@test "a failed build still restarts a unit older than the binary on disk, and an empty budget holds back only the staged builds (ar-10369)" {
   rust_tool agent-web agent-web 2000
   unit agent-web active 1000
   touch "$SANDBOX/cargo.fail"
@@ -1154,11 +1153,15 @@ STUB
   assert_line --partial '~: cargo build of agent-web failed (exit 101)'
   assert_line '~: restarted agent-web.service on the new agent-web'
   rm "$SANDBOX/cargo.fail"
+  rust_tool fleet agent-queue 500 front
   : >"$NOTES_FIXTURE/calls.log"
   DOTFILES_AUTOPULL_BUILD_SECS=0 run "$PULL" --now "$PUB"
   assert_success
-  assert_line '~: build budget of 0s spent, agent-web not rebuilt'
-  assert_not_called 'cargo build'
+  assert_line '~: build budget of 0s spent, agent-queue not rebuilt'
+  assert_not_called "cargo build --release --quiet in $(build_dir)/src/"
+  # agent-web builds after the pass, on no budget: on ctl-hel1 the budget cut it every pass, and the next pass started it over (ar-10369).
+  assert_called "cargo build --release --quiet in $(build_dir)/after/src/.local/src/agent-web"
+  refute_line --partial 'agent-web not rebuilt'
 }
 
 # notes_install <live> -> notes as notes-bootstrap installs it: a tracked notes-cli crate (rust_tool, so
@@ -1253,13 +1256,18 @@ hold_lock() {
   assert_equal "$(cat "$PUB/f")" v2
 }
 
-@test "the build runs under the pass lock, and the shell pass skips silently while another holds it, stamp unwritten (ar-7)" {
+@test "a staged build runs under the pass lock and any other after it, under the after lock, each holding the one build slot, and the shell pass skips silently while another holds the pass lock, stamp unwritten (ar-7, ar-10369)" {
   command -v flock >/dev/null 2>&1 || skip 'no flock here'
+  rust_tool fleet agent-queue 500 front
   rust_tool agent-web agent-web 500
-  sed -i '2i flock -n "$XDG_CACHE_HOME/dotfiles-autopull/pass.lock" true || echo "cargo under the pass lock" >>"$NOTES_FIXTURE/calls.log"' "$SANDBOX/bin/cargo"
+  sed -i '2i c="$XDG_CACHE_HOME/dotfiles-autopull"; flock -n "$c/pass.lock" true && p=free || p=held; flock -n "$c/after.lock" true && a=free || a=held; flock -n "$c/build/build.lock" true && b=free || b=held; echo "cargo in ${PWD##*/}: pass lock $p, after lock $a, build slot $b" >>"$NOTES_FIXTURE/calls.log"' "$SANDBOX/bin/cargo"
   run "$PULL" --now "$PUB"
   assert_success
-  assert_called 'cargo under the pass lock'
+  assert_called 'cargo in fleet: pass lock held, after lock free, build slot held'
+  assert_called 'cargo in agent-web: pass lock free, after lock held, build slot held'
+  assert_not_called 'cargo in agent-web: pass lock held'
+  run grep -E '\] --now .+: the pass held the pass lock [0-9]+s$' "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  assert_success
   merge pub v2
   before=$(head_of "$PUB")
   hold_lock
@@ -1269,6 +1277,50 @@ hold_lock() {
   assert_output ''
   assert_equal "$(head_of "$PUB")" "$before"
   [ ! -e "$XDG_CACHE_HOME/dotfiles-autopull/last-pull" ] || fail 'a skipped shell pass wrote the stamp'
+}
+
+@test "a pass that ends while an after round runs leaves the build to that round, which goes round once more and builds the head the pass moved to (ar-10369)" {
+  command -v flock >/dev/null 2>&1 || skip 'no flock here'
+  rust_tool agent-web agent-web 500
+  touch "$SANDBOX/cargo.builds"
+  # The first agent-web build lands v3 and runs a whole pass while its own round holds the after lock.
+  cat >"$SANDBOX/nested" <<NESTED
+#!/usr/bin/env bash
+[ ! -e "$SANDBOX/nested.done" ] || exit 0
+touch "$SANDBOX/nested.done"
+printf 'v3\n' >"$SANDBOX/pub-up/f"
+git -C "$SANDBOX/pub-up" commit -qam v3 && git -C "$SANDBOX/pub-up" push -q origin HEAD:main
+"$PULL" --now "$PUB" >"$SANDBOX/nested.out"
+NESTED
+  chmod +x "$SANDBOX/nested"
+  sed -i "2i [ \"\${PWD##*/}\" != agent-web ] || \"$SANDBOX/nested\"" "$SANDBOX/bin/cargo"
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  assert_success
+  # The nested pass moved to v3 and built nothing itself: the round running took its request.
+  run cat "$SANDBOX/nested.out"
+  assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
+  refute_line --partial 'rebuilt'
+  run grep -c '^built agent-web ' "$NOTES_FIXTURE/calls.log"
+  assert_output 2
+  run cat "$PUB/.local/src/agent-web/target/release/agent-web"
+  assert_output --partial 'built from f=v3 '
+}
+
+@test "an autopull build waits for the build slot an install holds, and builds nothing once the wait runs out (ar-10550)" {
+  command -v flock >/dev/null 2>&1 || skip 'no flock here'
+  rust_tool agent-web agent-web 500
+  local slot="$XDG_CACHE_HOME/dotfiles-autopull/build/build.lock"
+  mkdir -p "${slot%/*}"
+  exec {held}>>"$slot"
+  flock "$held"
+  merge pub v2
+  DOTFILES_AUTOPULL_AFTER_SECS=1 run "$PULL" --now "$PUB"
+  exec {held}>&-
+  assert_success
+  assert_line --partial "waiting for the host's build slot"
+  assert_line '~: another build held the build slot past 1s, agent-web not rebuilt'
+  assert_not_called 'cargo build'
 }
 
 # runner <name> <kind> <mtime> -> an agentctl conf for <name> whose COMMAND runs ~/.local/bin/<name>,

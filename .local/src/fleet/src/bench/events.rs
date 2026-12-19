@@ -10,7 +10,8 @@
 //! key, so the same line added twice counts once. A line whose key triage later files or joins to
 //! a row (a `filed` or `dup` with an id, to or from the project) arrives as that event under the
 //! row's id instead, and one dropped from the outbox (a triage verdict or a page edit) or from
-//! the project's Inbox intake moved it to (the gate's verdict) never arrived. The key is the join
+//! the project's Inbox intake moved it to (the gate's verdict) never arrived. A closer joins by its
+//! stamped key or its own words folded, so a key stamped with a marker's words still joins. The key is the join
 //! notes-cli steps.rs moves a line by: the event's key, else its text folded by agent_core
 //! `lines::fold_line` (a `filed` event logs no key).
 
@@ -51,9 +52,11 @@ fn parse(text: &str, project: &str) -> Vec<Value> {
         .filter_map(json::parse)
         .filter(|v| matches!(v, Value::Obj(_)))
         .collect();
+    // A closer leaves its line by its stamped key and by its own words folded: a key stamped
+    // before fold_line cut marker comments (ar-10349) kept a cause marker's words.
     let left: HashSet<String> = (ev.iter())
         .filter(|v| left_outbox(v, project))
-        .map(line_key)
+        .flat_map(|v| [line_key(v), fold_line(v.at("text").as_str().unwrap_or(""))])
         .collect();
     (ev.iter())
         .filter_map(|v| kept(v, project, &left))
@@ -256,6 +259,8 @@ mod tests {
             r#"{"action":"dropped","from":"agent-runtime","to":"","lane":"","key":"fix x gate","stage":"intake"}"#.into(),
             out("#agent #p:agent-runtime fix(x): another's gate", Some("fix x theirs")),
             r#"{"action":"dropped","from":"home-config","to":"","lane":"","key":"fix x theirs","stage":"intake"}"#.into(),
+            out("#agent #p:agent-runtime check(watch): w tripped since 2026-12-18", Some("check watch w tripped since 2026 12 18")),
+            r##"{"action":"filed","from":"agent-runtime","to":"agent-runtime","lane":"agent","id":"ar-60","text":"#agent check(watch): w tripped since 2026-12-18 #normal <!-- cause:w origin:fleet-bench -->","key":"check watch w tripped since 2026 12 18 cause w origin fleet bench"}"##.into(),
             out("#agent #p:agent-runtime fix(x): first keyless", Some("")),
             out("#agent #p:agent-runtime fix(x): second keyless", None),
         ]
@@ -271,6 +276,7 @@ mod tests {
                 "line:fix x other",
                 "ar-50",
                 "line:fix x theirs",
+                "ar-60",
                 "line:fix x first keyless",
                 "line:fix x second keyless",
             ]

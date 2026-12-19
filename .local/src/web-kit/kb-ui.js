@@ -50,7 +50,7 @@ const kbUi = (() => {
     }).join("")}</table>`;
 
   // A page head (ui.md rule 7): the view's title and count on the left, its one primary action
-  // (html, a button) on the right. The title is a secHead, so the sidebar outline still finds it.
+  // (html, a button) on the right. The title is a secHead.
   const pageHead = (id, title, n, action, level) =>
     `<div class="kb-phead">${secHead(id, title, n, level)}${action ? `<div class="kb-pact">${action}</div>` : ""}</div>`;
 

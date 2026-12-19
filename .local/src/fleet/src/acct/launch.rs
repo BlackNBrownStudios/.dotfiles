@@ -56,7 +56,7 @@ pub fn main(args: &[OsString]) -> Option<i32> {
 }
 
 /// The usage rows of every account, one JSON object a line, from the bash entry (`accounts-json`,
-/// its `usage_json nospend`). A line that is not JSON is skipped; a feed that fails gives the rows it
+/// its `store usage --nospend`). A line that is not JSON is skipped; a feed that fails gives the rows it
 /// printed first, as the bash pipeline read them.
 pub(crate) fn accounts_json(c: &Ctx) -> Vec<Value> {
     let out = crate::output(

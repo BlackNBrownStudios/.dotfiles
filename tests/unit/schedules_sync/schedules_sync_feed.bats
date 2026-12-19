@@ -616,6 +616,19 @@ repos/o/game/contents/config/ci?ref=main (conditional)'
   assert_output true
 }
 
+@test "quarantine: on a machine without the artifactStore's clone the lane has its report and no nightly read, with no error" {
+  game_files; quarantine_files; nightly_artifacts; nightly_runs
+  jq --arg c "$SANDBOX/no-clone" '.paths = {($c): "game"}' "$PROJECT_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP"
+  TZ=UTC run "$SUBJECT"
+  assert_success
+  refute_output --partial 'artifact store'
+  # no run is judged summary-less, so a later pass with the clone still reads them
+  run jq -c '.repos[0] | [.report.entries, .nightly, .no_summary, .error]' "$QUAR"
+  assert_output '[2,null,[],null]'
+  run cat "$SANDBOX/clone/store/calls"
+  assert_failure
+}
+
 @test "negative control: a nightly read that fails keeps the last good lane with the error, and the pass still exits 0" {
   game_files; quarantine_files; nightly_artifacts; nightly_runs
   TZ=UTC run "$SUBJECT"

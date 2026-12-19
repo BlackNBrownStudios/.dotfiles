@@ -22,6 +22,7 @@
 #                                     shepherd lease: fleet-shepherd holds)
 #   fleet-sessions label <who> [+name|-name|^name ...]  set, clear, flip or (no ops) print a
 #                                     session's labels; each change also lands on its tmux window
+#                                     (a gone session, by its full id: -name only, ar-10529)
 #   fleet-sessions tick               --write after a fetch, plus the stage changes since the
 #                                     last tick appended to watch.log (fleet-state.service, every
 #                                     minute and on each ask change); the hub Sessions tab. Only

@@ -1,4 +1,4 @@
-//! What one kind of source answered, in the usage JSON `usage-row` reads: the Claude plan's
+//! What one kind of source answered, in the usage JSON the usage pass (fetch.rs) reads: the Claude plan's
 //! rate-limit headers (`ratelimit`), a LiteLLM key or team budget (`budget`), and a Codex sessions
 //! dir's rollouts (`codex`, and `refused_since` for its cache).
 //!

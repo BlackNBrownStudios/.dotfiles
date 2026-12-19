@@ -17,10 +17,7 @@ pub(super) fn prefix(f: &Path) -> Vec<Value> {
     let Ok(text) = outcomes::read(f) else {
         return Vec::new();
     };
-    json::stream(&text)
-        .map_while(Result::ok)
-        .map(|(v, _)| v)
-        .collect()
+    json::values(&text)
 }
 
 /// `{k: {"7d": w(7), "28d": w(28)}}` for each key `w` returns, in its order.

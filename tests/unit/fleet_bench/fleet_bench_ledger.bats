@@ -92,7 +92,7 @@ asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$S
   assert_failure
 }
 
-@test "ledger: worktrees_held counts come from the newest worktree-gc row; ? with no row, a stale one or a bad one" {
+@test "ledger: worktrees_held counts come from the newest fresh worktree-gc row; ? with no row, a stale one or a bad one" {
   kpi_setup
   export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl"
   run "$SUBJECT" ledger
@@ -112,6 +112,29 @@ asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$S
   printf 'not json\n' > "$WORKTREE_GC_LOG"
   run "$SUBJECT" ledger
   assert_line 'worktrees_held_over_7d=?'
+}
+
+@test "ledger: worktrees_held reads each host's newest worktree-gc row and the worst host, whichever wrote last" {
+  kpi_setup
+  export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl"
+  export BENCH_NOW=$(date +%s); now=$BENCH_NOW
+  # a's older row (60) gives way to its newer 12; b's 49 and its newest 7d count stand; c's empty tree reads 0
+  printf '%s\n' "{\"epoch\":$((now - 86400)),\"host\":\"a\",\"held\":60,\"held_over_7d\":30}" \
+    "{\"epoch\":$((now - 240)),\"host\":\"b\",\"held\":49,\"held_over_7d\":6}" \
+    "{\"epoch\":$((now - 300)),\"host\":\"a\",\"held\":12,\"held_over_7d\":9}" \
+    "{\"epoch\":$((now - 60)),\"host\":\"c\",\"held\":0,\"held_over_7d\":0}" > "$WORKTREE_GC_LOG"
+  run "$SUBJECT" ledger
+  assert_line 'worktrees_held=49'
+  assert_line 'worktrees_held_over_7d=9'
+  # the same rows in another append order read the same
+  tac "$WORKTREE_GC_LOG" > "$SANDBOX/rev" && mv "$SANDBOX/rev" "$WORKTREE_GC_LOG"
+  run "$SUBJECT" ledger
+  assert_line 'worktrees_held=49'
+  assert_line 'worktrees_held_over_7d=9'
+  # a fresh host whose row lacks a count reads ?, not the other hosts' number
+  printf '%s\n' "{\"epoch\":$now,\"host\":\"d\",\"trees\":3}" >> "$WORKTREE_GC_LOG"
+  run "$SUBJECT" ledger
+  assert_line 'worktrees_held=?'
 }
 
 @test "kpi: worktrees_held_over_7d trips past its --check bound" {

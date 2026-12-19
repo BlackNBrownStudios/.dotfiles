@@ -102,14 +102,12 @@ floor_short() { grep -- '--action floor-short' "$NOTES_FIXTURE/calls.log" 2>/dev
 }
 
 
-@test "share_let_go: a project floor counts as gated, so the share cap lets go only for a requested or cleanup floor" {
-  run -1 share_let_go "project:game gated" 0
-  run share_let_go "project:game gated" 1
-  assert_output 0
-  run share_let_go "requested project:game gated" 0
-  assert_output 1
-  run share_let_go "gated" 1
-  assert_output 0
+@test "fill_brought: a project floor counts as committed rows, so a pass they alone brought starts nothing new unless the fill promoted some" {
+  run -1 fill_brought "project:game gated" 0
+  run -1 fill_brought "gated" 0
+  run -0 fill_brought "project:game gated" 1
+  run -0 fill_brought "requested project:game gated" 0
+  run -0 fill_brought "" 0
 }
 
 

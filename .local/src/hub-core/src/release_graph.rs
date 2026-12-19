@@ -123,10 +123,14 @@ impl Line {
 
 impl Ahead {
     /// `v1.1.2 waiting to cut (3 commits)`; `3 commits not cut, no cut workflow` when no lane cuts
-    /// the project; empty with nothing past the tag or nothing counted. `newest` is the newest tag's
+    /// the project; `next cut not counted: <why>` when the count failed, so a pile it could not
+    /// read is never shown as none; empty with nothing past the tag. `newest` is the newest tag's
     /// bare version: an open version that equals it (the roll has not run yet) is not named.
     pub fn text(&self, newest: &str) -> String {
-        if self.error.is_some() || self.sha.is_none() || self.commits == 0 {
+        if let Some(e) = &self.error {
+            return format!("next cut not counted: {}", e.full());
+        }
+        if self.sha.is_none() || self.commits == 0 {
             return String::new();
         }
         let commits = agent_core::fmt::counted(self.commits as usize, "commit");
@@ -348,6 +352,8 @@ pub struct LabVersion {
 pub struct Facts<'a> {
     /// The runs ledger.
     pub runs: Option<&'a [Run]>,
+    /// The job archive (`builds::Paths::jobs`): whether a run's deploy jobs ran (`deployJobs`).
+    pub jobs: Option<&'a std::path::Path>,
     pub links: Option<&'a Links>,
     /// The PR store's sync record.
     pub synced: Option<&'a HashMap<String, Synced>>,
@@ -1082,11 +1088,12 @@ impl<'a> Graph<'a> {
         let trackers: Trackers = reg.map_or(vec![], |r| r.trackers().collect());
         let targets = registry_targets(&trackers);
         let mut out = unnamed_environments(links, &targets);
-        let (found, deploys_to) = deploy_workflows(reg, links, &targets);
+        let (found, deploys_to, deploy_jobs) = deploy_workflows(reg, links, &targets);
         out.extend(found);
         if let Some(runs) = f.runs {
             let from = links.since.max(now - CHECK_SECS);
-            out.extend(self.unreleased_deploys(runs, from, &trackers, &deploys_to));
+            let declared = (&deploys_to, &deploy_jobs);
+            out.extend(self.unreleased_deploys(runs, from, &trackers, declared, f.jobs));
         }
         out.extend(self.line_findings(links, now));
         out
@@ -1177,9 +1184,7 @@ pub fn audit(runner: &dyn Runner, now: i64) -> (Vec<String>, Vec<String>) {
         Default::default()
     });
     // The done items since the date, not only today's: a PR landed yesterday names its row there.
-    use chrono::TimeZone;
-    let since_day = chrono::Local
-        .timestamp_opt(snap.links.since, 0)
+    let since_day = chrono::TimeZone::timestamp_opt(&chrono::Local, snap.links.since, 0)
         .single()
         .map(|d| d.format("%Y-%m-%d").to_string());
     let items = match since_day.filter(|_| snap.links.since > 0) {
@@ -1194,7 +1199,8 @@ pub fn audit(runner: &dyn Runner, now: i64) -> (Vec<String>, Vec<String>) {
     let (prs, e) = read_prs(&dir);
     errors.extend(e);
     let synced = read_sync(&dir).map_err(|e| errors.push(e)).ok();
-    let ledger = builds::read(&builds::Paths::from_env(), None, now);
+    let paths = builds::Paths::from_env();
+    let ledger = builds::read(&paths, None, now);
     // The ledger's read reads the PR store too: one line per fault.
     for e in ledger.errors.iter().map(|e| e.full().to_string()) {
         if !errors.contains(&e) {
@@ -1225,6 +1231,7 @@ pub fn audit(runner: &dyn Runner, now: i64) -> (Vec<String>, Vec<String>) {
     });
     let facts = Facts {
         runs: Some(&ledger.rows),
+        jobs: Some(&paths.jobs),
         links: Some(&snap.links),
         synced: synced.as_ref(),
     };
