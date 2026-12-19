@@ -56,7 +56,7 @@ storeop	.local/src/fleet-bench/fleet-bench	1	P152
 storeop	.local/src/fleet-bench/lib/board.sh	4	P152
 storeop	.local/src/fleet-bench/lib/canary-harvest.sh	1	P152
 storeop	.local/src/fleet-bench/lib/canary.sh	6	P152
-storeop	.local/src/fleet-bench/lib/chain.sh	18	P152
+storeop	.local/src/fleet-bench/lib/chain.sh	17	P152
 storeop	.local/src/fleet-bench/lib/core.sh	5	P152
 storeop	.local/src/fleet-bench/lib/epic-idle.sh	1	P152
 storeop	.local/src/fleet-bench/lib/findings.sh	12	P152
