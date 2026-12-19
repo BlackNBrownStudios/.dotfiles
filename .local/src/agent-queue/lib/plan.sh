@@ -260,7 +260,7 @@ add_plan_scan() {
   local mid_id mid_state mid_gated mid_ph mid_proj plain=''
   while IFS=$'\x1f' read -r mid_id mid_state mid_gated mid_ph mid_proj; do
     [ -n "$mid_id" ] || continue
-    if [ -z "$mid_ph" ]; then [ -z "$mid_gated" ] || plain+="${plain:+ }$mid_id"
+    if [ -z "$mid_ph" ]; then [ -z "$mid_gated" ] || [ "$mid_state" != open ] || plain+="${plain:+ }$mid_id"
     elif [ "$mid_state" = open ]; then rowof["$prefix-p${mid_ph%% *}"]="$mid_id" rowph["$mid_id"]="$mid_ph"
     else rowup["$prefix-p${mid_ph%% *}"]="$mid_proj:$mid_id" rowph["$mid_id"]="$mid_ph"; fi
   done < <(plan_phase_rows "$board" "$planf" "$pepic")
@@ -317,7 +317,7 @@ add_plan_scan() {
 # "(P4)" label matches by brief alone. A row whose brief names the plan with no phase number prints
 # none. Nothing when the board was not read.
 plan_phase_rows() {
-  jq -r --arg p "$2" --arg e "${3,,}" --arg h "$(plan_heading "$2")" "$PLAN_ITEMS_JQ $BOARD_GATED_JQ"'.rows[]? | select(.id != null and (.state == "open" or .state == "doing"))
+  jq -r --arg p "$2" --arg e "${3,,}" --arg h "$(printf '%s\0' "$2" | plan_headings | cut -f2)" "$PLAN_ITEMS_JQ $BOARD_GATED_JQ"'.rows[]? | select(.id != null and (.state == "open" or .state == "doing"))
     | ((.details // []) | if type == "array" then join(" ") else tostring end | gsub("[\t\n]"; " ")) as $d
     | (if ({task: $d} | names_plan($p)) then (first($d | capture("(^|\\s)Phases? (?<n>[0-9]+( and [0-9]+)*) of the plan ").n | gsub(" and "; " ")) // "")
       elif $e != "" and $h != "" and ($d | contains(" of the plan ") | not) and any(.tags[]?; ascii_downcase == "of/" + $e)
