@@ -434,17 +434,17 @@ check_owner_copies() { # <doc> <file>...
   refute_output --partial "agent-merge-proof.sh"
 }
 
-@test "negative controls for the landed predicate and the agentctl state dir: an ok-with-a-PR test and a one-name default are found; OUTCOME_JQ and the two-name default are not" {
+@test "negative controls for the landed predicate and the agentctl state dir: an ok-with-a-PR test and a one-name default are found; the outcome stamp and the two-name default are not" {
   local t="$BATS_TEST_TMPDIR"
   printf '%s\n' '  jq '"'"'select(.status == "ok" and (.pr // "") != "")'"'"'' > "$t/landed"
   printf '%s\n' 'STATE_DIR="${AGENTCTL_STATE:-$HOME/.local/state/agentctl}"' > "$t/one-old"
   printf '%s\n' 'STATE="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}"' > "$t/one-new"
   printf '%s\n' '  printf "%s" "${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}"' > "$t/both"
-  run check_owner_copies "$DOC" "$REPO_ROOT/.local/src/agent-queue/agent-queue" "$t/landed" "$t/one-old" "$t/one-new" "$t/both"
+  run check_owner_copies "$DOC" "$REPO_ROOT/.local/src/fleet/src/queue/outcome.rs" "$t/landed" "$t/one-old" "$t/one-new" "$t/both"
   assert_failure
   for f in landed one-old one-new; do assert_output --partial "$t/$f:1:"; done
   refute_output --partial "$t/both"
-  refute_output --partial "agent-queue:"
+  refute_output --partial "outcome.rs:"
 }
 
 @test "fact-owners check passes on the real tree: every copy is owned or debt, the pin holds, the generated rules and schema tags hold" {

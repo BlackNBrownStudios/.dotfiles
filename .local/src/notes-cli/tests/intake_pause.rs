@@ -8,6 +8,8 @@ use std::process::{Command, Output};
 #[path = "support/caller.rs"]
 mod caller;
 use caller::as_writer;
+#[path = "support/exec_stub.rs"]
+mod exec_stub;
 
 struct Home(PathBuf);
 
@@ -54,9 +56,7 @@ impl Home {
         let bin = root.join("bin");
         fs::create_dir_all(&bin).unwrap();
         let stub = bin.join("project-stage-check");
-        fs::write(&stub, "#!/bin/sh\necho 'unknown project' >&2\nexit 2\n").unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+        exec_stub::write_exec(&stub, "#!/bin/sh\necho 'unknown project' >&2\nexit 2\n");
         Home(root)
     }
 

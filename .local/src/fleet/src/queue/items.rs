@@ -312,6 +312,12 @@ fn rec_kv(r: &Read1) -> Value {
     o
 }
 
+/// Item file `f`'s header keys as its record holds them, each repeated key's last value (rec_kv's
+/// rule); none when the file is gone. The outcome stamp reads an item through it (outcome.rs).
+pub(crate) fn header_last(f: &str) -> Option<HashMap<String, String>> {
+    Some(read_item("", f, None, true)?.kv.into_iter().collect())
+}
+
 /// An item's object: its header keys, weight, state, file, task and comments, its side, and what
 /// derive reads from them.
 fn item(r: &Read1, x: Option<&Side>) -> Value {

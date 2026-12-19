@@ -384,7 +384,6 @@ pub(super) fn world_args(s: &Setting) -> Vec<String> {
         ("--desk-start-min", DESK_START_MIN.into()),
         ("--prio-words", agent_core::priority::words().join(" ")),
         ("--glue", path(s.entry.clone())),
-        ("--map", path(s.map.clone())),
     ];
     if let Some(now) = env("AGENT_QUEUE_NOW") {
         v.push(("--now", now));
@@ -721,6 +720,7 @@ fn queue_holds(a: &Args, caller: &Caller, phase: &Phase) -> bool {
 
 fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> Vec<String> {
     let v: Vec<(&str, String)> = vec![
+        ("--map", s.map.to_string_lossy().into_owned()),
         ("--project", a.project.clone()),
         ("--mode", a.mode.clone()),
         ("--priority", a.priority.clone()),

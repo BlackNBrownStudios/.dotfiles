@@ -318,6 +318,8 @@ HEADROOM="$DIR/headroom.json"   # the last real pass's `headroom --json`, which 
 HEADROOM_PUSH=agentctl/dispatch/headroom.json   # where each pass pushes HEADROOM on every peer, under its state root (headroom_push, fleet_put)
 PASS_STEPS_LOG="$DIR/pass-steps.jsonl"   # each real pass's step times, a stopped one's too (pass_steps_record), in the synced store so a worker reads them
 PASS_STEPS_KEEP=200   # mechanism: about two days of passes at the 15-minute timer, a file of some 60 KB
+TRAINEE_FLOOR_LOG="$DIR/trainee-floor.jsonl"   # {ts, host, why}: why the trainee floor started no trainee run, a line when a host's cause changes or a new UTC day starts (trainee_floor_record), in the synced store so the scorecard reads each day's causes after a lease move or a journal roll
+TRAINEE_FLOOR_KEEP_DAYS=14   # mechanism: twice the scorecard's 7-day Trainee readout, so a store merge a day late still finds its days
 PASS_STALE_MIN=45   # a pass's headroom older than this is no answer for stats (headroom_last) # mechanism: three passes of the dispatch timer, so one missed pass is no gap
 : "${DISPATCH_KEPT_MIN:=$PASS_STALE_MIN}"   # mechanism: headroom and hosts answer from the last pass's snapshot while it is younger than this (kept_read), as stats does; 0 reads now (the tests)
 ROUND_STEPS_LOG="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/round-steps.jsonl"   # one line a start round (round_steps_say): its phase seconds and each host's launch and pull, which `stats --kick` reads; local, not in the synced store, since a kick writes one every round
@@ -580,7 +582,7 @@ declare -gA REAP_HOST=()
 # HUMAN_ASK_JQ (lib/human-ask.sh) holds the item tests: human_ask reads `asker:`, which dispatch stamps at promote from
 # notes' chain event log (asker_map, below).
 
-# The one canary predicate: `from: canary`, the field `fleet-triage canary queue` sets and agent-queue's OUTCOME_JQ reads (847 of 847
+# The one canary predicate: `from: canary`, the field `fleet-triage canary queue` sets and agent-queue's outcome stamp (fleet src/queue/outcome.rs) reads (847 of 847
 # items agree with the tag it also writes, 2026-11-29). is_canary, canary_top_up, live_canaries and host_takers use it.
 # shellcheck disable=SC2016
 CANARY_JQ='def canary_item: (.from // "") == "canary";'

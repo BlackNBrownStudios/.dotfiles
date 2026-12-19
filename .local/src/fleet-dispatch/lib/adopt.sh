@@ -221,26 +221,21 @@ human_merges_pr() {
     { [ "$2" = land ] && jq -e '(" " + (.tags // "") + " ") | contains(" legal-pr ") or contains(" auth-pr ")' <<<"$1" >/dev/null; }
 }
 
-# stack_held <slug> <item json> <color> <cause> -- own_parked_pr's owner waits: the item is after: a live item
-# (queued, running, review). A lander (cause land or conflict) waits on that alone: agent-land's stack_gate
-# exits 4 until that item closes ok, so a lander now spends a try for nothing. Its session wound down on that
-# exit 4; the first pass after the after: item closes ok starts the lander. A fix-ci try (cause fix-ci) waits
-# only while the PR is red on nothing but checks red on its base too (base_red_only): that red is the base's,
-# which the after: item is fixing, and a try each pass found nothing of the branch's to fix, spent its
-# DISPATCH_FIX_TRIES and asked the human (ar-10115). A red of its own still gets fix-ci, so it is green when
-# that item lands. Says it once on the item's note. Fails when no after: item is live.
+# stack_held <slug> <item json> -- own_parked_pr's fix-ci try waits: the item is after: a live item (queued,
+# running, review), which its own session set to wait on the item fixing its base (fix-ci step 3), and the PR is
+# red on nothing but checks red on its base too (base_red_only): that red is the base's, which the after: item is
+# fixing, and a try each pass found nothing of the branch's to fix, spent its DISPATCH_FIX_TRIES and asked the
+# human (ar-10115). A red of its own still gets fix-ci, so it is green when that item lands. Says it once on the
+# item's note. Fails when no after: item is live.
 stack_held() {
   local a on='' pr note base
   for a in $(jq -r '.after // ""' <<<"$2"); do
     [[ ! "$(item_state "$a")" =~ ^(queued|running|review)$ ]] || { on=$a; break; }
   done
   [ -n "$on" ] || return 1
+  base=$(base_red_only "$2") || return 1
   pr=$(jq -r '.pr // ""' <<<"$2")
-  note="PR $pr $3, stacked: its lander starts once $on closes ok"
-  if [ "$4" = fix-ci ]; then
-    base=$(base_red_only "$2") || return 1
-    note="PR $pr red only on checks red on $base too, stacked: its fix-ci starts once $on closes ok"
-  fi
+  note="PR $pr red only on checks red on $base too, stacked: its fix-ci starts once $on closes ok"
   [ "$(jq -r '.note // ""' <<<"$2")" = "$note" ] || { agent-queue set "$1" "note=$note" >/dev/null; logline "queue item $1: $note"; }
   return 0
 }
@@ -394,10 +389,8 @@ pr_snap_live() {
 # and the reverse (#2182 sat in review green with nobody on it). A lander that asks the human is held
 # on its ask by settle_item before this runs. A session reap cannot witness (`unrecorded`, a cloud run)
 # is never read as gone here. A red that is only the merge gate's re-gate waits on the gate (regate_wait),
-# and an item that another live item outranks on the same PR (pr_twin_owner) gets no owner. A green or
-# conflicting PR whose item is after: a live item gets no lander until that item closes ok (ar-5878: a
-# stacked chain's sessions waited in place on agent-land's exit 4 for 13h, since winding down spent a land try).
-# A red one gets no fix-ci try then either while its every red check is red on its base too (stack_held, ar-10115).
+# and an item that another live item outranks on the same PR (pr_twin_owner) gets no owner. A red PR whose item is
+# after: a live item gets no fix-ci try while its every red check is red on its base too (stack_held, ar-10115).
 # The ask is posted only when pr_open_at_filing's live gh read still finds the PR open at that head.
 own_parked_pr() {
   local slug=$1 it=$3 head=$4 kind=gate owner verb color cause tries human howners esc open pr project note where why='' clear=()
@@ -423,7 +416,7 @@ own_parked_pr() {
   ! human_merges_pr "$it" "$owner" "$color" || return 0
   # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
   [ "$color" != green ] || [ -z "$(live_validate "$slug" "$it")" ] || return 0
-  [ -n "$head" ] && [ "$2" != unrecorded ] && { { [ "$owner" != land ] && [ "$cause" != fix-ci ]; } || ! stack_held "$slug" "$it" "$color" "$cause"; } || return 0
+  [ -n "$head" ] && [ "$2" != unrecorded ] && { [ "$cause" != fix-ci ] || ! stack_held "$slug" "$it"; } || return 0
   case $cause in fix-ci) ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0 ;; land) ! queue_stall_held "$slug" it "$head" || return 0 ;; esac
   IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
   tries=${tries%% *}

@@ -500,8 +500,24 @@ trainee_floor_why() {
 }
 
 # trainee_floor_log <why> -- a line on why the trainee floor started no trainee run, or none on some harness: said, and
-# written to the journal (logline) except on a dry run. Said alone, the lines of 2026-12-02 (0 trainee runs) and 12-06 were lost (ar-8512).
-trainee_floor_log() { say "trainee floor: $1"; [ "$DRY" = 1 ] || logline "trainee floor: $1"; }
+# written to the journal (logline) and TRAINEE_FLOOR_LOG (trainee_floor_record) except on a dry run. Said alone, the lines
+# of 2026-12-02 (0 trainee runs) and 12-06 were lost (ar-8512).
+trainee_floor_log() { say "trainee floor: $1"; [ "$DRY" = 1 ] || { logline "trainee floor: $1"; trainee_floor_record "$1"; }; }
+
+# trainee_floor_record <why> -- a {ts, host, why} line in TRAINEE_FLOOR_LOG when why differs from this host's last line or
+# that line is from an earlier UTC day, so a steady cause is one line a day, not one a pass; lines older than
+# TRAINEE_FLOOR_KEEP_DAYS go. The journal holds only the lease holder's lines and rolls: 12-06 and 12-10 landed no trainee
+# run and no journal kept why, while this file syncs with the store and the scorecard reads each day's causes (ar-10582).
+trainee_floor_record() {
+  local now host=${FLEET_HOST:-$(hostname)} line
+  now=$(date -u +%FT%TZ)
+  jq -enR --arg h "$host" --arg d "${now%%T*}" --arg w "$1" \
+    '[inputs | fromjson? | objects | select(.host == $h)] | last | . != null and (.ts // "")[0:10] == $d and .why == $w' \
+    "$TRAINEE_FLOOR_LOG" >/dev/null 2>&1 && return 0
+  line=$(jq -cn --arg ts "$now" --arg h "$host" --arg w "$1" '{ts: $ts, host: $h, why: $w}') || return 0
+  { jq -cR --arg c "$(date -u -d "-$TRAINEE_FLOOR_KEEP_DAYS days" +%F)" 'fromjson? | objects | select((.ts // "")[0:10] >= $c)' "$TRAINEE_FLOOR_LOG" 2>/dev/null
+    printf '%s\n' "$line"; } > "$TRAINEE_FLOOR_LOG.$$" && mv -f "$TRAINEE_FLOOR_LOG.$$" "$TRAINEE_FLOOR_LOG" || rm -f "$TRAINEE_FLOOR_LOG.$$"
+}
 
 # trainee_floor_start -- keep the trainee slots busy (each source's room, lanes.yaml max_waiting) past the
 # pace target: the free keys sat at 0% on 11-18 while every pass ran over it. First the owner of a

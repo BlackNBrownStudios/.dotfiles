@@ -621,8 +621,7 @@ here_clone_why() {
   [ -n "$dir" ] || return 0
   [ -d "$dir" ] || { echo "this machine has no checkout of $dir"; return 0; }
   on=$(jq -r '.stacked_on // empty' <<<"$1")
-  # Stacked on several PRs is stack_base's to refuse.
-  [ -n "$on" ] && [[ "$on" != *" "* ]] || return 0
+  [ -n "$on" ] || return 0
   ref=${on#*=}
   stack_dir "$ref" "$p" "$dir" >/dev/null || echo "this machine has no checkout of ${ref%#*}, whose open PR #${ref##*#} it is stacked on"
 }
