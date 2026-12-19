@@ -4,7 +4,9 @@
 //! as done, `- [ ]` does not; only unindented items are phases. A superseded plan's open phases
 //! are another plan's now: they count as done and list as deferred.
 
-use crate::json::Value;
+use crate::ere::{self, Ere};
+use crate::json::{self, Value};
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 /// One phase of the checklist: `done`, `deferred` or `open`, and its name (tabs as spaces).
@@ -16,7 +18,7 @@ pub struct Phase {
 
 /// The file's text, or nothing for a path that is not a file. Bytes that are not UTF-8 read as
 /// U+FFFD, as jq reads them.
-fn read(file: &str) -> Option<String> {
+pub(crate) fn read(file: &str) -> Option<String> {
     let p = Path::new(file);
     if !p.is_file() {
         return None;
@@ -124,7 +126,7 @@ pub fn counts(file: &str) -> [String; 3] {
 }
 
 /// The leading run of ASCII digits in `s`, by its length.
-fn digits(s: &str) -> usize {
+fn digit_run(s: &str) -> usize {
     s.bytes().take_while(u8::is_ascii_digit).count()
 }
 
@@ -138,7 +140,7 @@ fn ends_word(s: &str, at: usize) -> bool {
 /// A sub-phase label: `3b.`, `3b:` or `3b)` leading the name, or `P3b` as a word.
 fn sub_label(name: &str) -> Option<&str> {
     let b = name.as_bytes();
-    let d = digits(name);
+    let d = digit_run(name);
     if d > 0
         && b.get(d).is_some_and(u8::is_ascii_lowercase)
         && b.get(d + 1).is_some_and(|c| b".:)".contains(c))
@@ -146,7 +148,7 @@ fn sub_label(name: &str) -> Option<&str> {
         return Some(&name[..=d]);
     }
     let rest = name.strip_prefix(['P', 'p'])?;
-    let d = digits(rest);
+    let d = digit_run(rest);
     let lettered = d > 0 && rest.as_bytes().get(d).is_some_and(u8::is_ascii_lowercase);
     (lettered && ends_word(rest, d + 1)).then(|| &rest[..=d])
 }
@@ -154,7 +156,7 @@ fn sub_label(name: &str) -> Option<&str> {
 /// A numbered label, `P3` as a word.
 fn number_label(name: &str) -> Option<f64> {
     let rest = name.strip_prefix(['P', 'p'])?;
-    let d = digits(rest);
+    let d = digit_run(rest);
     (d > 0 && ends_word(rest, d)).then(|| rest[..d].parse().ok())?
 }
 
@@ -254,6 +256,313 @@ pub fn pointer(file: &str, home: &str) -> Option<(String, u64)> {
     }
     let real = std::fs::canonicalize(&path).map_or(path, |r| r.to_string_lossy().into_owned());
     Some((real, n))
+}
+
+/// `/^```/`: a line that opens or closes a code fence, inside which an `epic:` line is an example.
+fn fence(l: &str) -> bool {
+    l.starts_with("```")
+}
+
+/// An `epic: new epic(<system>): <outcome>` line (planning.md, Epic:): the proposal from `epic(` on.
+fn proposal(l: &str) -> Option<&str> {
+    let r = l
+        .strip_prefix("epic:")?
+        .trim_start_matches(space)
+        .strip_prefix("new")?;
+    let p = r.trim_start_matches(space);
+    (p.len() < r.len() && p.starts_with("epic(")).then_some(p)
+}
+
+/// plan_epic_new: the epic a plan proposes on its first `epic: new` line outside code fences, its
+/// trailing space cut.
+pub fn epic_new(text: &str) -> Option<String> {
+    let mut f = false;
+    for l in records(text) {
+        if fence(l) {
+            f = !f;
+        } else if let Some(p) = proposal(l).filter(|_| !f) {
+            return Some(p.trim_end_matches(space).to_string());
+        }
+    }
+    None
+}
+
+/// `_EPIC_LINE_AWK` (key `epic`): the `<code>-<N>` that opens the first `epic:` line outside code
+/// fences that has one, so an example in a fence is no epic.
+pub fn epic_id(text: &str) -> Option<String> {
+    let mut f = false;
+    for l in records(text) {
+        if fence(l) {
+            f = !f;
+            continue;
+        }
+        let Some(r) = l.strip_prefix("epic:").filter(|_| !f) else {
+            continue;
+        };
+        let r = r.trim_start_matches([' ', '\t']);
+        let code = r
+            .bytes()
+            .take_while(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            .count();
+        let n = r[code..].strip_prefix('-').map_or(0, digit_run);
+        if code > 0 && n > 0 {
+            return Some(r[..code + 1 + n].to_string());
+        }
+    }
+    None
+}
+
+/// plan_epic_tag: `#plan/<file name without .md>`, the tag an approval puts on a proposal and its
+/// verdict is found by.
+pub fn epic_tag(file: &str) -> String {
+    let b = file.rsplit('/').next().unwrap_or(file);
+    format!("#plan/{}", b.strip_suffix(".md").unwrap_or(b))
+}
+
+/// `^[a-z][a-z0-9]*-[0-9]+$`: the id a settled `epic:` line holds.
+pub fn is_epic_id(s: &str) -> bool {
+    s.split_once('-').is_some_and(|(code, n)| {
+        code.starts_with(|c: char| c.is_ascii_lowercase())
+            && code
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            && ere::digits(n)
+            && !n.is_empty()
+    })
+}
+
+/// plan_epic_board over what `notes board --json --epics` printed: for each of `tags` that an epic
+/// row names as a word of its text or of a `was: ` detail line (triage's file and dup verdicts keep the
+/// proposal's words there), that row's id. Each value of the feed read in turn, `.done` before
+/// `.rows`, a later epic overwriting, so an open epic wins over a closed one, then the last in sheet
+/// order. The board is the synced vault: a plan approved on one machine reads the epic inbox-triage
+/// filed on another (ar-8334). A feed that stops parsing gives what came before it.
+pub fn board_epics(feed: &str, tags: &[String]) -> HashMap<String, String> {
+    let want: BTreeSet<&str> = tags.iter().map(String::as_str).collect();
+    let mut hit = HashMap::new();
+    for v in json::stream(feed) {
+        let Ok((v, _)) = v else { break };
+        for r in v.at("done").items().iter().chain(v.at("rows").items()) {
+            let id = r.at("id");
+            if r.at("type").as_str() != Some("epic") || !id.truthy() || id.as_str() == Some("") {
+                continue;
+            }
+            let was = r
+                .at("details")
+                .items()
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|d| d.starts_with("was: "));
+            let words = r.at("text").as_str().into_iter().chain(was);
+            for w in words.flat_map(str::split_whitespace) {
+                if want.contains(w) {
+                    hit.insert(w.to_string(), id.text());
+                }
+            }
+        }
+    }
+    hit
+}
+
+/// `(^|\s)epic\(`: a text that opens an epic row.
+fn opens_epic(t: &str) -> bool {
+    t.match_indices("epic(")
+        .any(|(i, _)| i == 0 || t[..i].ends_with(char::is_whitespace))
+}
+
+/// A value jq's `(.k // "") != ""` holds.
+fn set(e: &Value, k: &str) -> bool {
+    let v = e.at(k);
+    v.truthy() && v.as_str() != Some("")
+}
+
+/// plan_epic_verdict's read of the record (the events of `notes log --trace <tag> --json`): `none`
+/// with no event whose text holds `tag` as a word; else the last that filed it (a dup with an id, an
+/// epic row added on a lane with an id) or dropped it, as `epic <id>` or `dropped <why>`, `pending`
+/// with neither yet. None for an event jq could not read (not an object, a text that is not a
+/// string): the record reads as unknown.
+pub fn verdict(events: &[Value], tag: &str) -> Option<String> {
+    let mut mine = Vec::new();
+    for e in events {
+        let t = match e.at("text") {
+            _ if !matches!(e, Value::Obj(_) | Value::Null) => return None,
+            v if !v.truthy() => "",
+            Value::Str(s) => s.as_str(),
+            _ => return None,
+        };
+        if t.split_whitespace().any(|w| w == tag) {
+            mine.push(e);
+        }
+    }
+    if mine.is_empty() {
+        return Some("none".into());
+    }
+    let act = |e: &Value, a: &str| e.at("action").as_str() == Some(a);
+    let last = mine.into_iter().rfind(|e| {
+        (act(e, "dup") && set(e, "id"))
+            || (act(e, "added")
+                && set(e, "lane")
+                && set(e, "id")
+                && opens_epic(e.at("text").as_str().unwrap_or("")))
+            || act(e, "dropped")
+    });
+    let no_why = Value::Str("no why".into());
+    Some(match last {
+        None => "pending".into(),
+        Some(v) if act(v, "dropped") => format!("dropped {}", v.or("why", &no_why).text()),
+        Some(v) => format!("epic {}", v.at("id").text()),
+    })
+}
+
+/// plan_epic_settle's text: the first `epic: new` line outside code fences reads `epic: <id>`, so
+/// the epic reads from the plan itself once settled, not from a log that keeps a week. Each line ends
+/// in a newline, as awk prints it.
+pub fn settle_text(text: &str, id: &str) -> String {
+    let (mut f, mut done) = (false, false);
+    let mut out = String::with_capacity(text.len() + id.len());
+    for l in records(text) {
+        f ^= fence(l);
+        if !f && !done && proposal(l).is_some() {
+            done = true;
+            out.push_str("epic: ");
+            out.push_str(id);
+        } else {
+            out.push_str(l);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// A `rows:` token that is a row id, any case (`grep -xiE '[a-z0-9]+-[0-9]+'`).
+fn row_id(t: &str) -> bool {
+    t.split_once('-').is_some_and(|(c, n)| {
+        !c.is_empty() && c.bytes().all(|b| b.is_ascii_alphanumeric()) && ere::digits(n)
+    })
+}
+
+/// plan_rows: each `<code>-<N>` on the plan's first `rows:` line, lowercase, sorted, once each: the
+/// open rows the plan answers (a request row like ucp-134), which close once its last phase lands
+/// (plan_rows_due), so the row the human filed closes with the work and not by hand.
+pub fn rows(text: &str) -> Vec<String> {
+    let Some(l) = records(text).find_map(|l| l.strip_prefix("rows:")) else {
+        return Vec::new();
+    };
+    let ids: BTreeSet<String> = l
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .filter(|t| row_id(t))
+        .map(str::to_ascii_lowercase)
+        .collect();
+    ids.into_iter().collect()
+}
+
+/// plan_rows_add's text: `id` on the first `rows:` line, or a new `rows: <id>` line under the first
+/// `epic:` line, else the first `# ` title, else at the top, so agent-land closes that row with the
+/// plan's last phase; None when it is on the line already. Trailing blank lines are cut and one
+/// newline ends it, as the bash's `$(...)` and printf wrote it.
+pub fn rows_add_text(text: &str, id: &str) -> Option<String> {
+    if rows(text).iter().any(|r| r == id) {
+        return None;
+    }
+    let mut lines: Vec<String> = records(text).map(String::from).collect();
+    let first = |p: &str| lines.iter().position(|l| l.starts_with(p));
+    match first("rows:") {
+        Some(i) => lines[i] = format!("{} {id}", lines[i].trim_end_matches(space)),
+        None => {
+            let at = first("epic:").or_else(|| first("# ")).map_or(0, |i| i + 1);
+            lines.insert(at, format!("rows: {id}"));
+        }
+    }
+    let joined = lines.join("\n");
+    Some(format!("{}\n", joined.trim_end_matches('\n')))
+}
+
+/// title_clean: `#`, `<`, `>` and every character outside printable ASCII dropped, each run of
+/// spaces one, none at either end, or a title would add tags or a marker.
+pub fn title_clean(s: &str) -> String {
+    let kept: String = s
+        .chars()
+        .filter(|c| (' '..='~').contains(c) && !matches!(c, '#' | '<' | '>'))
+        .collect();
+    kept.split(' ')
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `_PLAN_HEADING_AWK` for one plan (plan_heading): its first `# ` heading outside a leading `---`
+/// front matter block and code fences (``` or ~~~, indented too), cleaned (title_clean); None for a
+/// plan with none.
+pub fn heading(text: &str) -> Option<String> {
+    let (mut fm, mut fenced) = (false, false);
+    for (i, l) in records(text).enumerate() {
+        let rule = l.strip_prefix("---").is_some_and(|r| r.chars().all(space));
+        if fm || (i == 0 && rule) {
+            fm = i == 0 || !rule;
+            continue;
+        }
+        let t = l.trim_start_matches(space);
+        if t.starts_with("```") || t.starts_with("~~~") {
+            fenced = !fenced;
+            continue;
+        }
+        let Some(h) = l.strip_prefix('#').filter(|_| !fenced) else {
+            continue;
+        };
+        let name = h.trim_start_matches(' ');
+        if name.len() < h.len() && name.starts_with(|c: char| !space(c)) {
+            return Some(title_clean(name)).filter(|h| !h.is_empty());
+        }
+    }
+    None
+}
+
+/// title_cut: a clean (ASCII) title cut to `room` characters at a word, the separators it then ends
+/// in dropped; the whole title when it fits.
+fn title_cut(h: &str, room: usize) -> &str {
+    if h.len() <= room {
+        return h;
+    }
+    let mut c = &h[..room];
+    if h.as_bytes()[room] != b' ' {
+        c = c.rfind(' ').map_or(c, |i| &c[..i]);
+    }
+    c.trim_end_matches([' ', ':', ',', ';', '-'])
+}
+
+/// plan_phase_title: the title of a phase's story row, the phase name then `(P<n>, <heading>)`. The
+/// name leads and the heading is cut to what is left of the 80 characters (dropped under 12), so the
+/// row says the work, never the session slug the plan file is named for (2026-11-24, ar-5462).
+/// `phases` is the item's `phases:` value ("2" or "2 3").
+pub fn phase_title(heading: Option<&str>, phases: &str, name: &str) -> String {
+    let name = title_clean(name);
+    let tag = format!("P{}", phases.replace(' ', "+"));
+    let room = 80 - name.len() as i64 - tag.len() as i64 - 5;
+    match heading {
+        Some(h) if room >= 12 => format!("{name} ({tag}, {})", title_cut(h, room as usize)),
+        _ => format!(
+            "{} ({tag})",
+            title_cut(&name, 80usize.saturating_sub(tag.len() + 3))
+        ),
+    }
+}
+
+/// phase_takes, a list for each line of `text`: each board row the phase line says it takes
+/// (`takes ucp-2701`, `takes board row ucp-2701`, `takes row ucp-2701`), lowercase, once each in
+/// order. agent-queue add --plan ranks the phase by those rows, and agent-land closes them when it
+/// merges. A bare `takes <row-id>` in prose names no row (an id needs digits), so a plan that
+/// documents the marker is safe.
+pub fn phase_takes(line: &str) -> Vec<String> {
+    let marker = Ere::icase("(^|[^a-z])takes (board )?(row )?[a-z]{2,4}-[0-9]+");
+    let mut ids: Vec<String> = Vec::new();
+    // a match ends in its id, the one word of it with no space
+    for m in marker.each(line) {
+        let id = m.rsplit(' ').next().unwrap_or("").to_ascii_lowercase();
+        if !id.is_empty() && !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    ids
 }
 
 #[cfg(test)]
@@ -389,5 +698,148 @@ mod tests {
         let bare = plan(&s, "bare.md", &format!("Phase of {canon}\n"));
         assert_eq!(pointer(&bare, &home), None);
         assert_eq!(pointer("/no/such/stub.md", &home), None);
+    }
+
+    #[test]
+    fn phase_title_leads_with_the_phase_name_then_its_tag_and_heading_cut_to_80() {
+        // ar-5462: the phase name leads, then (P<n>, heading); never the session slug
+        let h = heading("# Pasted intake gate\n\n## Phases\n");
+        assert_eq!(h.as_deref(), Some("Pasted intake gate"));
+        let t = phase_title(h.as_deref(), "2", "Intake gate");
+        assert_eq!(t, "Intake gate (P2, Pasted intake gate)");
+        assert_eq!(
+            phase_title(h.as_deref(), "4 5", "Fourth; Fifth"),
+            "Fourth; Fifth (P4+5, Pasted intake gate)"
+        );
+        // a long heading is cut at a word to what the phase name leaves; the name is never cut for it
+        let long = heading(&format!("# {}\n", "word ".repeat(30)));
+        let t = phase_title(long.as_deref(), "3", "Intake gate");
+        assert!(
+            t.len() <= 80 && t.starts_with("Intake gate (P3, word word ") && t.ends_with("word)"),
+            "{t}"
+        );
+        // a name that leaves under 12 drops the heading; one over 80 is cut with its tag whole
+        let x = "x".repeat(70);
+        assert_eq!(phase_title(long.as_deref(), "3", &x), format!("{x} (P3)"));
+        let t = phase_title(long.as_deref(), "3", &"word ".repeat(30));
+        assert!(t.len() <= 80 && t.ends_with("word (P3)"), "{t}");
+        // a name carrying a tag, a marker or non-ASCII is cleaned as the heading is
+        let t = phase_title(long.as_deref(), "3", "wire #after/lv-2 <gate> \u{e9}");
+        assert_eq!(&t[..30], "wire after/lv-2 gate (P3, word");
+        // NEGATIVE CONTROL: a plan with no heading gets the name and the tag only
+        assert_eq!(
+            phase_title(heading("## Phases\n").as_deref(), "2", "Intake gate"),
+            "Intake gate (P2)"
+        );
+    }
+
+    #[test]
+    fn heading_skips_front_matter_fences_and_subheadings() {
+        assert_eq!(
+            heading("---\ntitle: x\n---\n# Real <one> #tag\n").as_deref(),
+            Some("Real one tag")
+        );
+        assert_eq!(heading("---\n# in front matter\n"), None);
+        assert_eq!(
+            heading("  ~~~\n# no\n  ~~~\n## sub\n#nospace\n#  Two\t \n").as_deref(),
+            Some("Two")
+        );
+        assert_eq!(heading("# \u{e9}\n# later\n"), None);
+        assert_eq!(title_cut("a: b, c;- d", 8), "a: b");
+    }
+
+    #[test]
+    fn the_epic_lines_are_read_outside_code_fences() {
+        let t = "```\nepic: new epic(x): example\nepic: ar-9\n```\nepic: new  epic(ui): a lobby  \nepic: gm-12abc\n";
+        assert_eq!(epic_new(t).as_deref(), Some("epic(ui): a lobby"));
+        assert_eq!(epic_id(t).as_deref(), Some("gm-12"));
+        assert_eq!(epic_new("epic: newepic(x)\nepic: new thing\n"), None);
+        assert_eq!(epic_id("epic:\tar-1x\n").as_deref(), Some("ar-1"));
+        assert_eq!(epic_id("epic: ar-\nEpic: ar-2\n"), None);
+        assert_eq!(epic_tag("/p/_live/my-plan.md"), "#plan/my-plan");
+        assert_eq!(epic_tag("notes"), "#plan/notes");
+        let settled = settle_text(
+            "a\n```\nepic: new epic(x): f\n```\nepic: new epic(y): z\nepic: new epic(w): q",
+            "ab-1",
+        );
+        assert_eq!(
+            settled,
+            "a\n```\nepic: new epic(x): f\n```\nepic: ab-1\nepic: new epic(w): q\n"
+        );
+        assert!(is_epic_id("gm-12") && is_epic_id("a1-0"));
+        assert!(
+            !is_epic_id("1a-2")
+                && !is_epic_id("ab-")
+                && !is_epic_id("Ab-1")
+                && !is_epic_id("ab-1-2")
+        );
+    }
+
+    #[test]
+    fn board_epics_index_the_tags_an_epic_row_names_the_later_one_winning() {
+        let tags: Vec<String> = ["#plan/a", "#plan/b"].map(String::from).to_vec();
+        let feed = r##"{"done": [{"id": "gm-1", "type": "epic", "text": "old #plan/a"}],
+            "rows": [{"id": "gm-2", "type": "epic", "text": "epic(x) #plan/a"},
+                     {"id": "", "type": "epic", "text": "#plan/b"},
+                     {"id": "gm-3", "type": "fix", "text": "#plan/b"},
+                     {"id": "gm-4", "type": "epic", "text": "y", "details": ["was: z #plan/b", "#plan/a"]}]}
+            {"rows": [{"id": "gm-5", "type": "epic", "text": "#plan/b"}]} not json"##;
+        let hit = board_epics(feed, &tags);
+        assert_eq!(hit.get("#plan/a").map(String::as_str), Some("gm-2"));
+        assert_eq!(hit.get("#plan/b").map(String::as_str), Some("gm-5"));
+        assert!(board_epics("", &tags).is_empty());
+    }
+
+    #[test]
+    fn verdict_reads_the_last_filing_or_drop_of_the_events_naming_the_tag() {
+        let ev = |s: &str| json::stream(s).map(|v| v.unwrap().0).collect::<Vec<_>>();
+        let es = ev(
+            r##"{"action":"added","lane":"agent","id":"gm-6","text":"fix(x): #plan/a"}
+            {"action":"added","lane":"","id":"gm-7","text":"epic(x): #plan/a"}"##,
+        );
+        assert_eq!(verdict(&es, "#plan/a").as_deref(), Some("pending"));
+        let es =
+            ev(r##"{"action":"added","lane":"agent","id":7,"text":"x epic(y) #plan/a"} null"##);
+        assert_eq!(verdict(&es, "#plan/a").as_deref(), Some("epic 7"));
+        let es = ev(r##"{"action":"dropped","text":"#plan/a"}"##);
+        assert_eq!(verdict(&es, "#plan/a").as_deref(), Some("dropped no why"));
+        assert_eq!(verdict(&es, "#plan/ab").as_deref(), Some("none"));
+        assert_eq!(verdict(&ev(r##"{"text": 3}"##), "#plan/a"), None);
+        assert_eq!(verdict(&ev("[1]"), "#plan/a"), None);
+    }
+
+    #[test]
+    fn rows_reads_the_first_rows_line_and_rows_add_writes_one() {
+        assert_eq!(
+            rows("x\nrows: ar-1, AR-02 x-y 12-3 a-1-2 ar-1\nrows: zz-9\n"),
+            ["12-3", "ar-02", "ar-1"]
+        );
+        assert!(rows("# t\n").is_empty());
+        assert_eq!(
+            rows_add_text("# t\nrows: ar-1 \t\n", "ar-2").as_deref(),
+            Some("# t\nrows: ar-1 ar-2\n")
+        );
+        assert_eq!(rows_add_text("# t\nrows: ar-1\n", "ar-1"), None);
+        // under the epic: line, else the title, else the top; trailing blank lines cut
+        assert_eq!(
+            rows_add_text("# t\n\nepic: ar-5\nbody\n\n\n", "ar-3").as_deref(),
+            Some("# t\n\nepic: ar-5\nrows: ar-3\nbody\n")
+        );
+        assert_eq!(
+            rows_add_text("x\n# t\nbody", "ar-3").as_deref(),
+            Some("x\n# t\nrows: ar-3\nbody\n")
+        );
+        assert_eq!(rows_add_text("", "ar-3").as_deref(), Some("rows: ar-3\n"));
+    }
+
+    #[test]
+    fn phase_takes_reads_the_marker_once_each_in_order() {
+        let got = phase_takes("takes ar-12 and takes board row UCP-2701, takes ar-12");
+        assert_eq!(got, ["ar-12", "ucp-2701"]);
+        assert!(phase_takes("nothing").is_empty());
+        let got = phase_takes("Retakes ab-1 (Takes row ab-3) takes abcde-1 takes row-5");
+        assert_eq!(got, ["ab-3", "row-5"]);
+        // NEGATIVE CONTROL: the marker documented in prose names no row
+        assert!(phase_takes("a phase `takes <row-id>` closes it").is_empty());
     }
 }

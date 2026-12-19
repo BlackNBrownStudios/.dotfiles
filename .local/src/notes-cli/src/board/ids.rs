@@ -139,7 +139,7 @@ pub fn print_ids(ids: &[String]) -> Result<i32> {
 /// `notes board --json --epics` - only the epic rows of every project of every profile, as
 /// `{today, rows, done}` in `--json`'s row shape, order and ranking: `rows` the open ones, `done`
 /// each sheet's `### Done` ones, newest close first. READ-ONLY. For a caller that reads epics alone
-/// (`plan_epic_board`): the whole feed ranks, counts and serializes every row, 1.7 s on
+/// (`plan_epic_verdicts`, `board_epics` in the fleet crate's plans.rs): the whole feed ranks, counts and serializes every row, 1.7 s on
 /// hp-victus (ar-9144). It walks the profiles and projects as [`print_json`] does: a profile or
 /// project rule added there belongs here too.
 pub fn print_epics() -> Result<i32> {
