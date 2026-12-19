@@ -28,8 +28,9 @@ pub const EX_DATAERR: i32 = 65; // mechanism: sysexits
 pub const EX_IOERR: i32 = 74; // mechanism: sysexits
 pub use crate::call::EX_TEMPFAIL; // LOCK_BUSY in the bash entry
 
-pub(crate) const SWITCHES: [&str; 8] = [
+pub(crate) const SWITCHES: [&str; 9] = [
     "--shared",
+    "--dry-run",
     "--held",
     "--board-gate",
     "--json",
