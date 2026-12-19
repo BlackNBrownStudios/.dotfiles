@@ -27,7 +27,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// What `show --sid` exits with when no copy names the session the dispatcher started for the item.
-const SHOW_UNSEEN: i32 = 3;
+const SHOW_UNSEEN: i32 = 3; // mechanism: the exit code agent-queue's callers branch on, not an operator choice
 
 /// The entry's env: the aging step in minutes, the clock the aging reads (epoch, when the env gives
 /// one), and the class mix's cache file.
