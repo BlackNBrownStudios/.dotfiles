@@ -432,7 +432,7 @@ close_plan_rows_on_item() {
 row_live_owner() {
   local feed hit
   feed="$(notes ${3:+--profile "$3"} board --json --id "$2" 2>/dev/null)" || { echo unread; return 0; }
-  hit="$(takes_feed "$1" "$2" "$feed")"
+  hit="$(printf '%s' "$feed" | aq_store takes-feed --board "$1" --id "$2")" || store_rc $?
   printf '%s\n' "${hit#*$'\x1f'}"
 }
 
