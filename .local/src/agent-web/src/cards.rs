@@ -112,8 +112,8 @@ const COLD_WAIT: Duration = Duration::from_millis(250); // mechanism: a page ans
 const READ_EVERY: i64 = 300;
 
 /// Every card, in `cards::ORDER`: Needs you and Main red, then the grid, and when it was read.
-/// The widget takes all of it whole; the Overview and the site roots take it drawn
-/// (`Card::drawn`), each site's own (`cards::site`). Home reads only Work's (`get`).
+/// The widget takes all of it whole; the Overview takes it drawn (`Card::drawn`), each section
+/// its site's own (`cards::site`). Home reads only Work's (`get`).
 /// Each read is kept with its time (`last`), for a reader that answers in a bounded time, and a
 /// read within `READ_EVERY` of the last one answers that one. One runs at a time (`FLIGHT`), so
 /// the warm-up, the push and the widget behind one in flight take its answer instead of each

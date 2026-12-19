@@ -1,8 +1,8 @@
 // Unit tests for the Overview tab (.local/src/agent-web/static/overview.js), run by `node --test`
 // from tests/unit/agent_web_queue.bats. The page's real scripts load into one vm context, as the
 // browser loads them; only the DOM is a stub. The read itself is hub_core::vitals, tested in Rust;
-// this checks how /api/vitals', /api/overview's and /api/directory's answers are drawn and that the tab reads only while it shows,
-// on the Overview and on the Agents and Ops roots, which draw their own section of the same read.
+// this checks how /api/vitals', /api/overview's and /api/directory's answers are drawn and that the tab reads only while it shows.
+// The Agents and Ops roots are gone: the vitals lead the Overview's Agents section.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -16,8 +16,7 @@ const el = () => new Proxy({}, {
   set: (t, k, v) => { t[k] = v; return true; },
 });
 const box = Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll: () => [] });
-const ROOTS = new Set(["kblab", "agents", "ops"]);
-const doc = { getElementById: (id) => (ROOTS.has(id) ? box : el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [] };
+const doc = { getElementById: (id) => (id === "kblab" ? box : el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [] };
 const reads = [];
 let vitalsNow = null;
 let secsNow = null;
@@ -75,21 +74,12 @@ const draw = async (d, secs = sections(), dir = dirAnswer([])) => {
   await settled(); await settled();
   return box.innerHTML;
 };
-// A site root, as draw() opens the Overview.
-const drawRoot = async (id, d, secs = sections()) => {
-  vitalsNow = d; secsNow = secs; reads.length = 0;
-  run(`st.tab = '${id}'; queryStale(() => true)`);
-  run(`TABS.${id}`).show();
-  await settled(); await settled();
-  return box.innerHTML;
-};
-
 test("the Overview is Work, Agents and Ops, each heading opening its first tab and each card its tab", async () => {
   const h = await draw(answer(vitals()));
   assert.ok(reads.includes("/api/overview") && reads.includes("/api/vitals"), reads.join(" "));
   assert.doesNotMatch(h, /Work -&gt;<\/a>/, "no strip: the switcher and the headings open each site");
-  assert.match(h, /<a class="seclink" href="#agents"><h2 class="sec" id="sec-agents">Agents<\/h2><\/a>/);
-  assert.match(h, /<a class="seclink" href="#infra"><h2 class="sec bad" id="sec-ops">Ops<\/h2><\/a>/, "a red card marks its section");
+  assert.match(h, /<a class="seclink" href="#flow"><h2 class="sec" id="sec-agents">Agents<\/h2><\/a>/, "Agents opens on Flow");
+  assert.match(h, /<a class="seclink" href="#alerts"><h2 class="sec bad" id="sec-ops">Ops<\/h2><\/a>/, "Ops opens on Alerts; a red card marks its section");
   assert.match(h, /<a class="kt" href="#sessions"/);
   assert.match(h, /<a class="kt" href="#infra"/);
   assert.match(h, /<a class="seclink" href="#home"><h2 class="sec warn" id="sec-work">Work<\/h2><\/a>/);
@@ -98,39 +88,31 @@ test("the Overview is Work, Agents and Ops, each heading opening its first tab a
   assert.doesNotMatch(h, /Money|money/);
 });
 
-test("the Overview's vitals are one line under the Agents heading, linking to the Agents root", async () => {
+test("the vitals lead the Agents section whole, the off rows open, before its cards", async () => {
   const h = await draw(answer(vitals()));
-  assert.match(h, /id="sec-agents">.*<div class="cline warn"><a href="#agents\/vitals">vitals: 1 of 2 off target -&gt;<\/a><\/div>.*id="sec-ops"/);
-  assert.doesNotMatch(h, /sec-vitals|cline vital/, "the rows are the root's");
-  assert.match(await draw(answer(vitals({ head: { role: "sub", text: "2 of 2 on target" }, all_ok: true }))), /<div class="cline"><a href="#agents\/vitals">vitals: 2 of 2 on target -&gt;/, "on target is not amber");
-});
-
-test("the Agents root draws the vitals whole, the off rows open, then only its own cards", async () => {
-  const h = await drawRoot("agents", answer(vitals()));
-  assert.deepEqual([...reads].sort(), ["/api/overview", "/api/vitals"], "a root reads only what it draws");
-  assert.match(h, />Agents</);
-  assert.ok(h.indexOf("sec-vitals") < h.indexOf('data-card="sessions"'), "the vitals lead");
-  assert.match(h, /<a class="kt" href="#sessions"/);
-  assert.doesNotMatch(h, /href="#infra"|href="#projects"|sec-work|sec-ops/, "another site's cards stay on the Overview");
+  const a = h.indexOf('id="sec-agents"');
+  assert.ok(a < h.indexOf("sec-vitals") && h.indexOf("sec-vitals") < h.indexOf('data-card="sessions"') && h.indexOf('data-card="sessions"') < h.indexOf('id="sec-ops"'), "under Agents, before its cards");
   assert.match(h, /<details class="cfold" data-k="vitals" id="sec-vitals" open><summary><span class="warn">vitals: 1 of 2 off target<\/span><\/summary>/);
   assert.match(h, /<div class="cline vital"><b>Cost<\/b> \$12.54 per merged item<\/div>/);
   assert.match(h, /<div class="cline vital warn"><b>Outcome<\/b> Oldest request 340h, limit 72h; 12 unverified, limit 0<\/div>/);
+  // NEGATIVE CONTROL: no link to the retired Agents root's vitals.
+  assert.doesNotMatch(h, /#agents\/vitals/);
 });
 
 test("an unread vital is dim, so it never looks like a healthy row", async () => {
   const rows = [row("Cost", "neutral", ["? per merged item"])];
-  assert.match(await drawRoot("agents", answer(vitals({ rows }))), /<div class="cline vital muted"><b>Cost<\/b> \? per merged item<\/div>/);
+  assert.match(await draw(answer(vitals({ rows }))), /<div class="cline vital muted"><b>Cost<\/b> \? per merged item<\/div>/);
 });
 
 test("vitals all on target are one green line, and the trend is one click away", async () => {
-  const h = await drawRoot("agents", answer(vitals({ head: { role: "sub", text: "2 of 2 on target" }, all_ok: true })));
+  const h = await draw(answer(vitals({ head: { role: "sub", text: "2 of 2 on target" }, all_ok: true })));
   assert.match(h, /<div class="cline" id="sec-vitals">vitals: 2 of 2 on target<\/div>/);
   assert.doesNotMatch(h, /cline vital/, "green is one line (dashboards rule 4)");
-  assert.match(await drawRoot("agents", answer(vitals(), { grafana: "https://g" })), /<\/details><div class="cline"> <a class="glink" href="https:\/\/g\/d\/kb-agents-overview"/, "the trend link sits beside the fold, never in its summary");
+  assert.match(await draw(answer(vitals(), { grafana: "https://g" })), /<\/details><div class="cline"> <a class="glink" href="https:\/\/g\/d\/kb-agents-overview"/, "the trend link sits beside the fold, never in its summary");
 });
 
 test("no vitals read is said, never drawn as green", async () => {
-  assert.match(await drawRoot("agents", answer(null)), /<div class="cline warn" id="sec-vitals">vitals: Prometheus answered, but no vitals could be read from it\./);
+  assert.match(await draw(answer(null)), /id="sec-agents">.*<div class="cline warn" id="sec-vitals">vitals: Prometheus answered, but no vitals could be read from it\./);
 });
 
 test("a section with no card says no data, never an empty grid", async () => {
@@ -154,37 +136,11 @@ test("a card not read marks its section amber, never as healthy as a green one",
 test("a failed vitals read says so under Agents, and the vitals show with the sections unread", async () => {
   await draw(answer(vitals()));
   run("ovst.data = null; ovst.err = 'prometheus: timeout'; drawOverview()");
-  assert.match(box.innerHTML, /id="sec-agents">.*<div class="cline warn"><a href="#agents\/vitals">vitals: prometheus: timeout -&gt;/);
+  assert.match(box.innerHTML, /id="sec-agents">.*<div class="cline warn" id="sec-vitals">vitals: prometheus: timeout<\/div>/);
   run("ovst.err = null; drawOverview()");
-  assert.match(box.innerHTML, /<div class="cline warn"><a href="#agents\/vitals">vitals: reading\.\.\. -&gt;/);
+  assert.match(box.innerHTML, /<div class="cline muted" id="sec-vitals">vitals: reading\.\.\.<\/div>/);
   run(`ovst.data = ${JSON.stringify(answer(vitals()))}; ovst.secs = null; ovst.secsErr = 'boom'; drawOverview()`);
-  assert.match(box.innerHTML, /href="#agents\/vitals".*boom/, "the vitals stay up when the sections fail");
-  run("ovst.data = null; ovst.err = 'prometheus: timeout'; st.tab = 'agents'; drawSite('agents')");
-  assert.match(box.innerHTML, /<div class="cline warn" id="sec-vitals">vitals: prometheus: timeout<\/div>/, "and on the root");
-});
-
-test("the Ops root draws only its cards, no vitals, keeping the last read under a failed one", async () => {
-  const h = await drawRoot("ops", answer(vitals()));
-  assert.deepEqual(reads, ["/api/overview"], "Ops has no vitals to read");
-  assert.match(h, />Ops</);
-  assert.match(h, /<a class="kt" href="#infra".*<a class="kt" href="#alerts"/);
-  assert.doesNotMatch(h, /vitals|href="#sessions"/);
-  run("ovst.secsErr = 'boom'; drawSite('ops')");
-  assert.match(box.innerHTML, /boom, showing the last read.*href="#infra"/);
-  run("ovst.secs = null; ovst.secsErr = null; drawSite('ops')");
-  assert.match(box.innerHTML, /Reading\.\.\./);
-  assert.match(await drawRoot("ops", answer(vitals()), [{ site: "ops", title: "Ops", cards: [] }]), /<div class="empty">no data<\/div>/);
-});
-
-test("the Ops root lists Infra above Alerts, each under its own heading, red first", async () => {
-  const ops = { site: "ops", title: "Ops", cards: [card("alerts", "Alerts", { tone: "bad" }), card("health", "Health"), card("ci", "CI", { tone: "bad" }), card("releases", "Releases")],
-    groups: [{ title: "Infra", cards: ["ci", "health"] }, { title: "Alerts", cards: ["alerts"] }, { title: "Delivery", cards: ["releases"] }] };
-  const h = await drawRoot("ops", answer(vitals()), [ops]);
-  const at = (t) => h.indexOf(`>${t}</h2>`);
-  assert.ok(at("Infra") > 0 && at("Infra") < at("Alerts") && at("Alerts") < at("Delivery"), "Infra, Alerts, then Delivery");
-  assert.ok(h.indexOf('href="#ci"') < h.indexOf('href="#health"'), "the red card leads its heading");
-  assert.ok(h.indexOf('href="#health"') < at("Alerts") && at("Alerts") < h.indexOf('href="#alerts"'), "each card under its heading");
-  assert.match(h, /<h2 class="sec bad" id="sec-ops-infra">Infra<\/h2>/, "a red card marks its heading");
+  assert.match(box.innerHTML, /id="sec-vitals".*boom/, "the vitals stay up when the sections fail");
 });
 
 test("the Directory comes last: one table of every system, its section a facet, each opening in a new tab", async () => {

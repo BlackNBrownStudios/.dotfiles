@@ -91,7 +91,7 @@ for (const site of Object.keys(ORIGINS)) {
   });
 }
 
-for (const hash of ["#flow", "#sessions", "#kblab", "#home", "#reports", "#infra", "#settings", "#nope", "#queue", "#fleet", "#jobs"]) {
+for (const hash of ["#flow", "#sessions", "#kblab", "#home", "#reports", "#infra", "#settings", "#nope", "#queue", "#fleet", "#jobs", "#agents", "#ops"]) {
   for (const site of Object.keys(ORIGINS)) {
     test(`${site} opened at ${hash} settles after at most one hop`, async () => {
       const seen = await browse(ORIGINS[site] + "/" + hash);

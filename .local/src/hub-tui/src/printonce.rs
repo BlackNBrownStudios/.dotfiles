@@ -112,11 +112,8 @@ pub(crate) fn read_home_once(a: &mut App, tab: Option<Tab>) {
         // Done's detail on the rail draws today's merges by hour from the day record.
         a.boards = Some(app::Boards::read(&a.files, None));
     }
-    // Home and the Agents root count the queue too, so it is read for them as well.
-    if matches!(
-        tab,
-        None | Some(Tab::Home | Tab::Overview | Tab::Agents | Tab::Flow)
-    ) {
+    // Home and the Overview count the queue too, so it is read for them as well.
+    if matches!(tab, None | Some(Tab::Home | Tab::Overview | Tab::Flow)) {
         a.queue = Some(hub_core::queue::Queue::read(
             &hub_core::session_actions::System,
         ));
