@@ -320,6 +320,23 @@ mod tests {
             backend_argv(item, &v(&["x", "--json"]), "item show").unwrap(),
             v(&["show", "x", "--json"])
         );
+        let hold = leaf("hold", "list");
+        assert!(backend_argv(hold, &v(&["--json"]), "hold list")
+            .unwrap_err()
+            .contains("hold list has no --json yet"));
+        assert_eq!(
+            backend_argv(hold, &v(&[]), "hold list").unwrap(),
+            v(&["list"])
+        );
+    }
+
+    #[test]
+    fn a_backend_fills_its_target_and_keeps_its_confirm_word() {
+        let t = Tree::build();
+        let leaf = |n: &str, w: &str| match &t.noun(n).unwrap().verb(w).unwrap().leaf {
+            Leaf::Backend(b) => *b,
+            Leaf::Row(_) => panic!("{n} {w} is a row"),
+        };
         let board = leaf("board", "list");
         assert_eq!(
             backend_argv(
@@ -356,14 +373,6 @@ mod tests {
             backend_argv(leaf("item", "list"), &v(&["--yes"]), "item list").unwrap(),
             v(&["list", "--yes"]),
             "a leaf with no confirm passes --yes to its tool"
-        );
-        let hold = leaf("hold", "list");
-        assert!(backend_argv(hold, &v(&["--json"]), "hold list")
-            .unwrap_err()
-            .contains("hold list has no --json yet"));
-        assert_eq!(
-            backend_argv(hold, &v(&[]), "hold list").unwrap(),
-            v(&["list"])
         );
     }
 

@@ -44,14 +44,16 @@ pub struct Backend {
     pub confirm: Confirm,
 }
 
+type W = &'static str;
+
 /// One backend leaf, in `Backend`'s field order, asking for no confirm.
 pub const fn backend(
-    noun: &'static str,
-    verb: &'static str,
-    bin: &'static str,
-    argv: &'static [&'static str],
-    usage: &'static str,
-    describe: &'static str,
+    noun: W,
+    verb: W,
+    bin: W,
+    argv: &'static [W],
+    usage: W,
+    describe: W,
     json: Json,
 ) -> Backend {
     Backend {
