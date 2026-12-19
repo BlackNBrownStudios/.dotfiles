@@ -5,7 +5,8 @@
 //! line only for a phase that takes one) and plan-phase-title (`<key>\t<phases>\t<name>` in, its title out).
 //!
 //! Exit: 0 done (the answer on stdout); 1 a refusal (plan-epic-settle's file or id, plan-rows-add's
-//! file, a plan-epic-propose that filed nothing: its sentence on stdout either way); 64 a bad call.
+//! file, a plan-epic-propose that filed nothing: its sentence on stdout either way); 3 a
+//! plan-epic-settle with an old id whose plan has no `epic: <old>` line; 64 a bad call.
 
 use super::addops::stdin_text;
 use super::cli::EX_NO;
@@ -123,6 +124,17 @@ pub(crate) fn settle(file: &str, id: &str) -> bool {
     std::fs::write(file, plans::settle_text(&text, id)).is_ok()
 }
 
+/// plan_epic_settle with an old id (plan_epic_follow): the plan's `epic: <old>` line reads
+/// `epic: <id>` (plans::follow_text). 0 written; 3 no such line, the file untouched; 1 no file, one
+/// not UTF-8, an id that is not one, or a failed write.
+fn follow(file: &str, id: &str, old: &str) -> i32 {
+    let ids = plans::is_epic_id(id) && plans::is_epic_id(old);
+    let Some(text) = editable(file).filter(|_| ids) else {
+        return 1;
+    };
+    plans::follow_text(&text, old, id).map_or(3, |t| i32::from(std::fs::write(file, t).is_err()))
+}
+
 /// The id notes printed for a row it added: `<!-- id:<code>-<N> -->`.
 fn filed_id(out: &str) -> Option<&str> {
     out.match_indices("<!-- id:").find_map(|(i, m)| {
@@ -208,7 +220,10 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
         }),
         "plan-epic-tag" => lines(c.words.iter().map(|f| plans::epic_tag(f))),
         "plan-epic-verdicts" => lines(verdicts(n, c.flag("--board"), c.flag("--log"), &c.words)),
-        "plan-epic-settle" => i32::from(!settle(w(0, "a plan file")?, w(1, "an epic id")?)),
+        "plan-epic-settle" => match c.words.get(2) {
+            Some(old) => follow(w(0, "a plan file")?, w(1, "an epic id")?, old),
+            None => i32::from(!settle(w(0, "a plan file")?, w(1, "an epic id")?)),
+        },
         "plan-epic-propose" => {
             let (rc, said) = propose(
                 n,
@@ -393,6 +408,9 @@ mod tests {
         // an id the plan cannot take, or no plan, settles nothing
         assert!(!settle(&ps[1], "Gm-1"));
         assert!(!settle("/no/such/plan.md", "gm-1"));
+        assert_eq!(follow("/no/such/plan.md", "gm-2", "gm-1"), 1);
+        assert_eq!(follow(&ps[1], "gm-2", "Gm-1"), 1);
+        assert_eq!(follow(&ps[1], "gm-2", "zz-404"), 3);
         assert_eq!(
             filed_id("x <!-- id:ab-1-2 --> <!-- id:cd-3 -->"),
             Some("cd-3")

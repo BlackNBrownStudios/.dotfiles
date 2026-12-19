@@ -434,6 +434,37 @@ pub fn settle_text(text: &str, id: &str) -> String {
     out
 }
 
+/// plan_epic_follow's text: the first `epic: <old>` line outside code fences, the id ending at a
+/// space or the line's end, reads `epic: <id>`, any words after the old id kept; None when no line
+/// names it (ar-10171).
+pub fn follow_text(text: &str, old: &str, id: &str) -> Option<String> {
+    let (mut f, mut done) = (false, false);
+    let mut out = String::with_capacity(text.len() + id.len());
+    for l in records(text) {
+        f ^= fence(l);
+        match (!f && !done).then(|| names_epic(l, old)).flatten() {
+            Some(rest) => {
+                done = true;
+                out.push_str("epic: ");
+                out.push_str(id);
+                out.push_str(rest);
+            }
+            None => out.push_str(l),
+        }
+        out.push('\n');
+    }
+    done.then_some(out)
+}
+
+/// What follows `old` on an `epic: <old>` line whose id ends at a space or the line's end.
+fn names_epic<'a>(l: &'a str, old: &str) -> Option<&'a str> {
+    let r = l
+        .strip_prefix("epic:")?
+        .trim_start_matches(space)
+        .strip_prefix(old)?;
+    (r.is_empty() || r.starts_with(space)).then_some(r)
+}
+
 /// A `rows:` token that is a row id, any case (`grep -xiE '[a-z0-9]+-[0-9]+'`).
 fn row_id(t: &str) -> bool {
     t.split_once('-').is_some_and(|(c, n)| {
@@ -766,6 +797,16 @@ mod tests {
             settled,
             "a\n```\nepic: new epic(x): f\n```\nepic: ab-1\nepic: new epic(w): q\n"
         );
+        let followed = follow_text(
+            "```\nepic: ab-1\n```\nepic:\tab-12\nepic: ab-1 (words)\nepic: ab-1",
+            "ab-1",
+            "ab-2",
+        );
+        assert_eq!(
+            followed.as_deref(),
+            Some("```\nepic: ab-1\n```\nepic:\tab-12\nepic: ab-2 (words)\nepic: ab-1\n")
+        );
+        assert_eq!(follow_text("epic: ab-12\n", "ab-1", "ab-2"), None);
         assert!(is_epic_id("gm-12") && is_epic_id("a1-0"));
         assert!(
             !is_epic_id("1a-2")
