@@ -24,6 +24,9 @@ load 'fleet_dispatch_run_trainee'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial 'trainee floor: shut'
   assert_output --regexp 'trainee floor: the batch review and a trainee PR.s owner \(claude\) wait: load [0-9.]+ .*over the [0-9.]+ pace.*; the trainee slots still fill'
+  # The journal (logger stubbed to FLEET_DISPATCH_JOURNAL) holds it too, not only the pass's stdout (ar-10581).
+  run grep -c "trainee floor: the batch review and a trainee PR's owner (claude) wait: load" "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
   assert_output --regexp 'machine pace: t-one \(load [0-9.]+ .*, and no fleet worker takes it\), the trainee floor.s item waits'
   refute_output --partial 'started queue item'
   assert_not_called 'opencode run'
@@ -84,6 +87,9 @@ load 'fleet_dispatch_run_trainee'
   # While it is open no second batch is filed.
   TRAINEE_LANE="$lane,\"max_waiting\":5,\"review_batch\":1}" run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'trainee floor: 2 diff(s) wait for the batch review already open'
+  # Each reason no batch is filed reaches the journal, so a day with no batch review names why (ar-10581).
+  run grep -cF 'trainee floor: 2 diff(s) wait for the batch review already open' "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
   # Short of review_batch, a trainee at max_waiting (its 3 rows in review, w-pr counted) makes the batch due.
   agent-queue move "$b" done --status ok >/dev/null
   TRAINEE_LANE="$lane,\"max_waiting\":2,\"review_batch\":9}" run "$REPO_ROOT/.local/bin/fleet-dispatch" run
