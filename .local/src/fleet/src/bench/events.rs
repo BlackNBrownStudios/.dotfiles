@@ -14,11 +14,17 @@
 //! stamped key or its own words folded, so a key stamped with a marker's words still joins. The key is the join
 //! notes-cli steps.rs moves a line by: the event's key, else its text folded by agent_core
 //! `lines::fold_line` (a `filed` event logs no key).
+//!
+//! Each event also keeps `session`, the session whose follow-up its line is (churn's followups):
+//! an `added` line's own writer when a Claude session wrote it (the record's `session_id`), and a
+//! `filed` line's outbox writer, joined by the same key, since triage writes the `filed` event and
+//! a hand session that triages the outbox files other sessions' lines (ar-10530). The writer is
+//! the record's `by`, the name the line's `#from/` tag carries (notes-cli ingest.rs `writer`).
 
 use super::churn::{session_id, set};
 use crate::json::{self, Value};
 use agent_core::lines::fold_line;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// The actions that say where a row came from or how it ended.
@@ -33,7 +39,7 @@ const KEYS: [&str; 8] = ["action", "id", "ts", "by", "origin", "why", "pr", "tex
 pub(super) const LINE_ID: &str = "line:";
 
 /// The events of `project`'s agent lane in the log at `f`, in file order, each as its eight keys
-/// (null where it lacks one). `Err` when the log cannot be read.
+/// (null where it lacks one) and its `session`. `Err` when the log cannot be read.
 pub fn read(f: &Path, project: &str) -> Result<Vec<Value>, String> {
     let bytes = std::fs::read(f).map_err(|e| format!("{}: {e}", f.display()))?;
     Ok(parse(&String::from_utf8_lossy(&bytes), project))
@@ -42,7 +48,7 @@ pub fn read(f: &Path, project: &str) -> Result<Vec<Value>, String> {
 /// grep's `"action":"(added|...)"` on each line, then `fromjson? | objects` and the select: a line
 /// that is not a JSON object, or not an event of this project's agent lane (see the module
 /// header), is skipped.
-fn parse(text: &str, project: &str) -> Vec<Value> {
+pub(super) fn parse(text: &str, project: &str) -> Vec<Value> {
     let pats: Vec<String> = ACTIONS
         .iter()
         .map(|a| format!("\"action\":\"{a}\""))
@@ -58,19 +64,50 @@ fn parse(text: &str, project: &str) -> Vec<Value> {
         .filter(|v| left_outbox(v, project))
         .flat_map(|v| [line_key(v), fold_line(v.at("text").as_str().unwrap_or(""))])
         .collect();
+    let authors: HashMap<String, Value> = (ev.iter())
+        .filter(|v| {
+            v.at("action").as_str() == Some("added") && v.at("from").as_str() == Some("outbox")
+        })
+        .filter_map(|v| Some((line_key(v), author(v)?)))
+        .collect();
     (ev.iter())
         .filter_map(|v| kept(v, project, &left))
         .map(|(v, id)| {
-            Value::Obj(
-                KEYS.iter()
-                    .map(|k| match (*k, &id) {
-                        ("id", Some(id)) => (k.to_string(), Value::Str(id.clone())),
-                        _ => (k.to_string(), v.at(k).clone()),
-                    })
-                    .collect(),
-            )
+            let mut kv: Vec<(String, Value)> = (KEYS.iter())
+                .map(|k| match (*k, &id) {
+                    ("id", Some(id)) => (k.to_string(), Value::Str(id.clone())),
+                    _ => (k.to_string(), v.at(k).clone()),
+                })
+                .collect();
+            kv.push(("session".into(), session(v, &authors)));
+            Value::Obj(kv)
         })
         .collect()
+}
+
+/// The writer of a line a Claude session wrote (`session_id` set); `None` for a runner's or the
+/// human's.
+fn author(v: &Value) -> Option<Value> {
+    set(v.at("session_id")).then(|| v.at("by").clone())
+}
+
+/// The session whose follow-up the event's line is (see the module header); null for none.
+fn session(v: &Value, authors: &HashMap<String, Value>) -> Value {
+    match v.at("action").as_str() {
+        Some("added") => author(v),
+        Some("filed") => authors.get(&line_key(v)).cloned(),
+        _ => None,
+    }
+    .unwrap_or(Value::Null)
+}
+
+/// Whether the text carries an `#origin/` word before its marker comment: a line agent-queue or a
+/// plan filed through the outbox, which the `filed` event triage writes carries as its `origin`.
+pub(super) fn origin_tag(v: &Value) -> bool {
+    words(v).any(|w| {
+        w.get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("#origin/"))
+    })
 }
 
 /// The event as this project's agent lane keeps it, with the `line:` id an outbox add takes;
@@ -228,9 +265,9 @@ mod tests {
         assert_eq!(
             got,
             [
-                r#"{"action":"added","id":"g-1","ts":"t1","by":"s","origin":null,"why":null,"pr":null,"text":null}"#,
-                r#"{"action":"settled","id":"g-3","ts":null,"by":null,"origin":null,"why":null,"pr":"o/r#1","text":null}"#,
-                r#"{"action":"moved","id":"g-4","ts":null,"by":null,"origin":null,"why":null,"pr":null,"text":null}"#,
+                r#"{"action":"added","id":"g-1","ts":"t1","by":"s","origin":null,"why":null,"pr":null,"text":null,"session":null}"#,
+                r#"{"action":"settled","id":"g-3","ts":null,"by":null,"origin":null,"why":null,"pr":"o/r#1","text":null,"session":null}"#,
+                r#"{"action":"moved","id":"g-4","ts":null,"by":null,"origin":null,"why":null,"pr":null,"text":null,"session":null}"#,
             ],
             "a line passes grep on its first action and is kept whatever its last is; spaced JSON does not"
         );
@@ -281,6 +318,61 @@ mod tests {
                 "line:fix x second keyless",
             ]
         );
+    }
+
+    #[test]
+    fn a_line_triage_files_keeps_the_session_that_wrote_it_to_the_outbox() {
+        // action|id|writer|session_id|text: a `filed` event is triage's or a hand session's.
+        let log = [
+            "added||ar-7|5dee|#from/ar-7 fix(x): an item's line",
+            "filed|ar-1|inbox-triage||#from/ar-7 fix(x): an item's line",
+            "added||5dee01b6|5dee|#from/5dee01b6 fix(x): a hand session's",
+            "filed|ar-2|c4f3ea78|c4f3|#from/5dee01b6 fix(x): a hand session's",
+            "added||fleet-bench||#from/fleet-bench fix(x): a runner's line",
+            "filed|ar-3|inbox-triage||#from/fleet-bench fix(x): a runner's line",
+            "filed|ar-4|c4f3ea78|c4f3|fix(x): no outbox line in the record",
+            "added||ar-8|5dee|#from/ar-8 fix(x): still in the outbox",
+        ];
+        let got: Vec<String> = (parse(&log.map(event).join("\n"), "agent-runtime").iter())
+            .map(|v| format!("{} {}", v.at("id").text(), v.at("session").text()))
+            .collect();
+        let want = [
+            "ar-1 ar-7",
+            "ar-2 5dee01b6",
+            "ar-3 null",
+            "ar-4 null",
+            "line:fix x still in the outbox ar-8",
+        ];
+        assert_eq!(got, want, "the outbox writer, never the triager");
+    }
+
+    /// An outbox event from `action|id|writer|session_id|text`; a `filed` one lands on agent-runtime.
+    fn event(f: &str) -> String {
+        let [a, id, by, sid, text] = f.splitn(5, '|').collect::<Vec<_>>()[..] else {
+            panic!("{f}")
+        };
+        let (to, lane) = if a == "filed" {
+            ("agent-runtime", "agent")
+        } else {
+            ("", "")
+        };
+        let sid = if sid.is_empty() {
+            String::new()
+        } else {
+            format!(r#","session_id":"{sid}""#)
+        };
+        format!(
+            r##"{{"action":"{a}","from":"outbox","to":"{to}","lane":"{lane}","id":"{id}","text":"#agent #p:agent-runtime {text}","by":"{by}"{sid}}}"##
+        )
+    }
+
+    #[test]
+    fn an_origin_tag_is_read_before_the_marker() {
+        let t = |s: &str| origin_tag(&Value::Obj(vec![("text".into(), Value::Str(s.into()))]));
+        assert!(t("#agent #origin/plan P2 x"));
+        assert!(t("#ORIGIN/agent-queue check(x)"));
+        assert!(!t("fix(x): no origin <!-- #origin/plan -->"));
+        assert!(!t("fix(x): #originals"));
     }
 
     #[test]
