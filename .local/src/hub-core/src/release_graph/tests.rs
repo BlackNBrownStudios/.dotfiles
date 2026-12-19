@@ -1079,6 +1079,95 @@ fn a_pr_on_no_items_record_reaches_its_item_by_its_body() {
 }
 
 #[test]
+fn a_pr_maps_by_any_item_its_takes_or_its_trains_members() {
+    let since = 1_794_384_000; // 2026-11-11
+    let now = since + 5000;
+    let mut t = tag("app-v1.3.0", "1.3.0", since + 10);
+    t.prs = vec![20, 21, 22, 25];
+    let mut lines = HashMap::new();
+    lines.insert(
+        "app".to_string(),
+        Line {
+            kind: "release".into(),
+            repo: Some("Acme/app".into()),
+            tags: vec![t],
+            ..Default::default()
+        },
+    );
+    let human = |n| Pr {
+        author: Some("kb".into()),
+        ..pr("Acme/app", n, "x", "2026-11-05T00:00:00Z", None, None)
+    };
+    let prs = vec![human(20), human(21), human(22), human(25)];
+    let bare = |slug: &str, pr: &str| Item {
+        row_id: None,
+        ..item(slug, "app", pr, "lab:s", "")
+    };
+    let promoted = |slug: &str, pr: &str, row: &str| Item {
+        from: Some(format!("board:{row}")),
+        ..bare(slug, pr)
+    };
+    let train = |slug: &str, pr: &str, body: &str| Item {
+        from: Some("auto:train".into()),
+        item_text: body.into(),
+        ..bare(slug, pr)
+    };
+    let items = vec![
+        // 20: the human item has no row, the adopt item that also names it does.
+        bare("human-20", "Acme/app#20"),
+        item("adopt-20", "app", "Acme/app#20", "lab:s", "app:a-20"),
+        // 21: a land item carries its row on takes: and has no row:.
+        Item {
+            takes: Some("app:a-21".into()),
+            ..bare("land-21", "Acme/app#21")
+        },
+        // 22: a train whose members each have a row; 25: one member (26) has none.
+        train("train-22", "Acme/app#22", "land train #22: #23 #24\nmore words"),
+        promoted("m-23", "Acme/app#23", "app:a-23"),
+        promoted("m-24", "Acme/app#24", "app:a-24"),
+        train("train-25", "Acme/app#25", "land train #25: #23 #26"),
+        bare("m-26", "Acme/app#26"),
+    ];
+    let live = HashMap::new();
+    let g = Graph::new(Inputs {
+        lines: &lines,
+        channels: &[],
+        items: &items,
+        prs: &prs,
+        live: &live,
+        registry: None,
+        since,
+        run_tags: &[],
+    });
+    let mut links = Links {
+        since,
+        ..Default::default()
+    };
+    links.versions.insert(
+        "app".into(),
+        Versions {
+            list: vec![],
+            error: None,
+        },
+    );
+    let facts = Facts {
+        links: Some(&links),
+        ..Default::default()
+    };
+    let rows: Vec<String> = g
+        .check(&facts, now)
+        .into_iter()
+        .filter(|l| l.contains("board row"))
+        .collect();
+    assert_eq!(rows, ["app app-v1.3.0: acme/app#25 has no board row"]);
+    assert_eq!(g.pr_rows("Acme/app", 20), [("app", "a-20")]);
+    assert_eq!(g.pr_rows("Acme/app", 21), [("app", "a-21")]);
+    assert_eq!(g.pr_rows("Acme/app", 22), [("app", "a-23"), ("app", "a-24")]);
+    // A train with one member that maps to no row does not map.
+    assert!(g.pr_rows("Acme/app", 25).is_empty());
+}
+
+#[test]
 fn the_link_checks_skip_what_came_before_the_line_starts() {
     let since = 1_794_384_000; // 2026-11-11
     let now = since + 5000;

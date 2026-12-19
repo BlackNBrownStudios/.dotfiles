@@ -529,6 +529,22 @@ pub fn pr_ref(s: &str) -> Option<(Option<String>, u64)> {
     }
 }
 
+/// The member PRs of a train item (`from: auto:train`), read from its body's first line,
+/// `land train #N: #a #b ...`, in its train PR's repo. None for any other item, or a body that
+/// names no member.
+fn train_members(it: &Item) -> Option<Vec<u64>> {
+    if it.from.as_deref() != Some("auto:train") {
+        return None;
+    }
+    let first = it.item_text.trim_start().lines().next()?;
+    let (_, list) = first.strip_prefix("land train #")?.split_once(':')?;
+    let members: Vec<u64> = list
+        .split_whitespace()
+        .map_while(|w| w.strip_prefix('#')?.parse().ok())
+        .collect();
+    Some(members).filter(|m| !m.is_empty())
+}
+
 /// The repo and run id a run's page names: `.../<owner>/<repo>/actions/runs/<id>[/...]`.
 fn run_of(url: &str) -> Option<(String, u64)> {
     let segs: Vec<&str> = url.split('/').collect();
@@ -596,6 +612,8 @@ pub struct Graph<'a> {
     on_branch: HashMap<(String, String), Vec<usize>>,
     merged_as: HashMap<(String, String), usize>,
     item_of: HashMap<(String, u64), usize>,
+    /// Every item that names the PR: on its record or by the PR body's `Item:` line.
+    items_of: HashMap<(String, u64), Vec<usize>>,
     item_refs: Vec<(usize, String, u64)>,
     bare: Vec<Bare>,
     deployed_by: HashMap<(String, u64), RunRelease>,
@@ -610,6 +628,7 @@ impl<'a> Graph<'a> {
             on_branch: HashMap::new(),
             merged_as: HashMap::new(),
             item_of: HashMap::new(),
+            items_of: HashMap::new(),
             item_refs: vec![],
             bare: vec![],
             deployed_by: HashMap::new(),
@@ -673,8 +692,9 @@ impl<'a> Graph<'a> {
                     .get(&key)
                     .is_some_and(|&o| g.i.items[o].merged.is_some() && it.merged.is_none());
                 if !keep {
-                    g.item_of.insert(key, n);
+                    g.item_of.insert(key.clone(), n);
                 }
+                g.items_of.entry(key).or_default().push(n);
                 g.item_refs.push((n, repo, num));
             }
         }
@@ -687,9 +707,16 @@ impl<'a> Graph<'a> {
                 .map(|(n, it)| (it.slug.as_str(), n))
                 .collect();
         for p in g.i.prs {
-            if let Some(&n) = p.item_ids.iter().find_map(|s| slug_at.get(s.as_str())) {
-                g.item_of.entry((repo_key(&p.repo), p.number)).or_insert(n);
+            let key = (repo_key(&p.repo), p.number);
+            let named: Vec<usize> = p
+                .item_ids
+                .iter()
+                .filter_map(|s| slug_at.get(s.as_str()).copied())
+                .collect();
+            if let Some(&n) = named.first() {
+                g.item_of.entry(key.clone()).or_insert(n);
             }
+            g.items_of.entry(key).or_default().extend(named);
         }
         for (project, line) in g.i.lines {
             let Some(repo) = line.repo.as_deref().map(repo_key) else {
@@ -763,6 +790,43 @@ impl<'a> Graph<'a> {
         self.item_of
             .get(&(repo_key(repo), n))
             .map(|&i| &self.i.items[i])
+    }
+
+    /// The board rows PR `n` of `repo` works: the row of every item that names it; with none, the
+    /// rows of a train's members when every member has one (an `auto:train` item, whose body leads
+    /// `land train #N: #a #b`, carries no row of its own), one level deep.
+    pub(crate) fn pr_rows(&self, repo: &str, n: u64) -> Vec<(&str, &str)> {
+        let own = self.own_rows(repo, n);
+        if !own.is_empty() {
+            return own;
+        }
+        let key = (repo_key(repo), n);
+        let items = self.items_of.get(&key).into_iter().flatten();
+        let mut out = vec![];
+        for members in items.filter_map(|&i| train_members(&self.i.items[i])) {
+            let rows: Vec<Vec<(&str, &str)>> =
+                members.iter().map(|&m| self.own_rows(repo, m)).collect();
+            if !rows.is_empty() && rows.iter().all(|r| !r.is_empty()) {
+                for r in rows.into_iter().flatten() {
+                    if !out.contains(&r) {
+                        out.push(r);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The rows of the items that name PR `n` of `repo` themselves, deduplicated.
+    fn own_rows(&self, repo: &str, n: u64) -> Vec<(&str, &str)> {
+        let mut out = vec![];
+        let items = self.items_of.get(&(repo_key(repo), n)).into_iter().flatten();
+        for r in items.filter_map(|&i| self.i.items[i].board_row()) {
+            if !out.contains(&r) {
+                out.push(r);
+            }
+        }
+        out
     }
 
     /// run -> owner: the live session on its branch, else the session of its PR's item.
@@ -863,13 +927,13 @@ impl<'a> Graph<'a> {
     /// release -> rows: the board rows of the items that name the tag's PRs.
     fn rows(&self, repo: Option<&str>, prs: &[u64]) -> Vec<String> {
         let mut out: Vec<String> = vec![];
+        let Some(repo) = repo else { return out };
         for n in prs {
-            let row = repo
-                .and_then(|r| self.item(r, *n))
-                .and_then(|it| it.board_row())
-                .map(|(p, id)| format!("{p}:{id}"));
-            if let Some(row) = row.filter(|r| !out.contains(r)) {
-                out.push(row);
+            for (p, id) in self.pr_rows(repo, *n) {
+                let row = format!("{p}:{id}");
+                if !out.contains(&row) {
+                    out.push(row);
+                }
             }
         }
         out

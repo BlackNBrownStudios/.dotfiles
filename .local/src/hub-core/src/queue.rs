@@ -471,13 +471,15 @@ impl Item {
     }
 
     /// The board row the item works as (project, id): its `row:`, else the row it was promoted
-    /// from (`from: board:<project>:<id>`), the same order as agent-queue's `item_row`.
+    /// from (`from: board:<project>:<id>`), the order of agent-queue's `item_row`, else the
+    /// first row it `takes:` (a land item filed for a PR carries its row there and no `row:`).
     pub fn board_row(&self) -> Option<(&str, &str)> {
         let row = self
             .row_id
             .as_deref()
             .filter(|r| !r.is_empty())
-            .or_else(|| self.from.as_deref()?.strip_prefix("board:"))?;
+            .or_else(|| self.from.as_deref()?.strip_prefix("board:"))
+            .or_else(|| self.takes_list().next())?;
         row.split_once(':')
             .filter(|(p, id)| !p.is_empty() && !id.is_empty())
     }
