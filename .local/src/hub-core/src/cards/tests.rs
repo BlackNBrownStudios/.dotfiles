@@ -190,21 +190,22 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
         costs: Some(Err("prometheus: timeout")),
         ..Default::default()
     });
+    let at = |tab: &str| g.iter().find(|c| c.tab == tab).unwrap();
     // Done answers once the queue is read: the shipped count is its headline, and with no day-log
     // record the PRs merged are a dash, never 0.
-    assert_eq!((g[6].tab, g[6].big.full()), ("done", "0"));
-    assert_eq!(g[6].level, Level::Warn);
+    assert_eq!((at("done").tab, at("done").big.full()), ("done", "0"));
+    assert_eq!(at("done").level, Level::Warn);
     assert_eq!(
-        g[6].parts.last().map(|p| p.value.full()),
+        at("done").parts.last().map(|p| p.value.full()),
         Some(crate::reading::NOT_READ)
     );
     assert_eq!((g[0].big.full(), g[0].unit.as_str()), ("-", "reading"));
     assert_eq!(g[0].level, Level::Nodata);
     assert_eq!(
         (
-            g[8].tab,
-            g[8].big.full(),
-            g[8].error.as_ref().map(Shown::full)
+            at("costs").tab,
+            at("costs").big.full(),
+            at("costs").error.as_ref().map(Shown::full)
         ),
         ("costs", "NO DATA", Some("prometheus: timeout"))
     );
@@ -213,7 +214,7 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
         .iter()
         .all(|c| c.link.href() == format!("#{}", opens(c.tab))));
     assert_eq!(
-        (g[6].link.href(), g[0].link.href()),
+        (at("done").link.href(), at("health").link.href()),
         ("#flow".to_string(), "#infra".to_string())
     );
 }
