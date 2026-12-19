@@ -192,11 +192,15 @@ remote) case "$2" in
   *) cat "$NOTES_FIXTURE/${*: -1}.url.of.$key" 2>/dev/null || cat "$NOTES_FIXTURE/${*: -1}.url" 2>/dev/null || cat "$NOTES_FIXTURE/origin.url" 2>/dev/null || echo git@github.com:o/r.git ;;
   esac ;;
 # remote.tip: origin's tip of the asked branch, as `git ls-remote` prints it (nothing when absent)
-# remote.fail: the call fails (no network); a decoy ref that only tail-matches comes first
+# remote.fail: the call fails (no network); remote.fail.of.<key>: only that checkout's call fails (its forge is down)
+# a decoy ref that only tail-matches comes first
 # heads.of.<dir's basename>: the branches `git -C <dir> ls-remote --heads origin <item> '<item>-*'` lists, as printed
-ls-remote) [ ! -f "$NOTES_FIXTURE/remote.fail" ] || { echo 'fatal: unable to access' >&2; exit 128; }
+ls-remote) [ ! -f "$NOTES_FIXTURE/remote.fail" ] && [ ! -f "$NOTES_FIXTURE/remote.fail.of.$key" ] || { echo 'fatal: unable to access' >&2; exit 128; }
   [ "$2" != --heads ] || { cat "$NOTES_FIXTURE/heads.of.$(basename "$dir")" 2>/dev/null || true; exit 0; }
   [ ! -f "$NOTES_FIXTURE/remote.tip" ] || printf 'ffffffffffffffff\trefs/heads/x/%s\n%s\t%s\n' "$3" "$(cat "$NOTES_FIXTURE/remote.tip")" "$3" ;;
+# cached.of.<key>: the heads that checkout's last fetch cached, as `for-each-ref refs/remotes/origin/` prints them for
+# pair_cached_heads ("<oid>\trefs/heads/<b>"; nothing when absent: never fetched)
+for-each-ref) cat "$NOTES_FIXTURE/cached.of.$key" 2>/dev/null || true ;;
 # worktree.list: what `git worktree list --porcelain` prints (nothing when absent)
 worktree) cat "$NOTES_FIXTURE/worktree.list" 2>/dev/null || true ;;
 # not.ancestor: the merge commit is not on the base branch (merge_proof refuses)
