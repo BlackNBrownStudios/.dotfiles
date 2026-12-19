@@ -3,7 +3,7 @@
 // this tab holds the full pass, what Binks owes (each line the last `fleet-shepherd check` handed to a pass: its role, how
 // long it has been due, and whether the last pass left it unhandled) and every rundown and chat
 // answer the shepherd kept (`fleet-shepherd log --rundown`, one file each in
-// ~/.agent/shepherd/rundowns). The chat is the shepherd's own session:
+// ~/.agent/shepherd/rundowns), which Reports' Rundowns inner tab draws. The chat is the shepherd's own session:
 // opening it shows its transcript and a box that types into its pane, so an answer it gives there
 // is also kept as a rundown. The lines a pass skipped on purpose, with why, are the shepherd's
 // skips in Log's Actions section.
@@ -12,15 +12,15 @@
 const RUNDOWNS_PRE = "rd";
 const shst = { data: null, err: null, open: new Set() };
 
-// One read answers both places it shows: Sessions' Shepherd inner tab and Log's Rundowns, at the
-// Rundowns page (Log's `rd` keys) the URL names. A failed re-read keeps the last answer.
-const shepPath = () => { const q = tblParams(st.views.log, RUNDOWNS_PRE).toString(); return "/api/shepherd" + (q ? "?" + q : ""); };
+// One read answers both places it shows: Sessions' Shepherd inner tab and Reports' Rundowns, at the
+// Rundowns page (Reports' `rd` keys) the URL names. A failed re-read keeps the last answer.
+const shepPath = () => { const q = tblParams(st.views.reports, RUNDOWNS_PRE).toString(); return "/api/shepherd" + (q ? "?" + q : ""); };
 function shepTake(p) {
   if (p.data !== undefined && p.path === shepPath()) shst.data = p.data;
   shst.err = p.err;
 }
 // Read again (after a skip, a page picked).
-const refreshShepherd = () => { queryStale("/api/shepherd"); return Promise.all([shepLogQ.read(), shepSessQ.read()]); };
+const refreshShepherd = () => { queryStale("/api/shepherd"); return Promise.all([shepRepQ.read(), shepSessQ.read()]); };
 
 // A stamp as the reader's local time; the file keeps UTC.
 function shepWhen(stamp) {
@@ -78,20 +78,22 @@ function renderShepherd() {
   abKeep(() => paint(el, `<div class="ovbar">${chat}</div>${pass}`));
 }
 
-// Log's Rundowns section: the shepherd's kept sum-ups, newest first, the page the server sent
-// (hub_core::layout::page_rows("rundowns") a page) under its pager.
-function renderLogRundowns() {
+// Reports' Rundowns inner tab: the shepherd's kept sum-ups, a report to the human, newest first,
+// the page the server sent (hub_core::layout::page_rows("rundowns") a page) under its pager.
+// reports.js draws it in its inner tab's group.
+const rundownsShown = () => st.tab === "reports" && innerShown("reports", homeOf("reports", "rundowns"));
+function rundownsHtml() {
   const d = shst.data;
-  const el = $("log-rundowns"), head = pageHead("", "Rundowns", d?.rundowns.length ? `${d.rundowns_table.shown} newest` : null);
-  paint(el, head + (shst.err ? errPanel(shst.err, { card: true }) : !d ? '<div class="empty">Loading.</div>'
+  const head = secHead("rundowns", "Rundowns", d?.rundowns.length ? `${d.rundowns_table.shown} newest` : null);
+  return head + (shst.err ? errPanel(shst.err, { card: true }) : !d ? '<div class="empty">Loading.</div>'
     : d.rundowns.length ? `<div data-tbl="${RUNDOWNS_PRE}">` +
       d.rundowns.map(rundownCard).join("") + tblPager(d.rundowns_table) + `</div>`
-    : '<div class="empty">No rundowns kept yet. The shepherd writes one with <code>fleet-shepherd log --rundown</code> each time it sums up the fleet or answers you in its session.</div>'));
+    : '<div class="empty">No rundowns kept yet. The shepherd writes one with <code>fleet-shepherd log --rundown</code> each time it sums up the fleet or answers you in its session.</div>');
 }
 // Each place reads only while it shows (rule 10), again on the shepherd's event; a link or Back
 // that moved the Rundowns page since the last read reads it again.
-const shepLogQ = queryTab("log", { shown: () => logShows("rundowns"), reads: () => [shepPath()], got: shepTake, draw: renderLogRundowns, kinds: ["shepherd"] });
-LOG_PARTS.push({ sec: "rundowns", show: shepLogQ.show, onEvent: shepLogQ.onEvent });
+// TABS.reports calls it.
+const shepRepQ = queryTab("reports", { shown: rundownsShown, reads: () => [shepPath()], got: shepTake, draw: () => renderReports(), kinds: ["shepherd"] });
 // Sessions' Shepherd inner tab (TABS.sessions calls it); a session coming or going moves the chat line.
 const shepSessQ = queryTab("sessions", { shown: () => !st.sel && sessShows("shepherd"), reads: () => [shepPath()], got: shepTake, draw: renderShepherd, kinds: ["shepherd", "sessions"] });
 
@@ -103,13 +105,13 @@ $("scroll").addEventListener("click", (e) => {
     if (a) openAgent(a);
   }
 });
-$("log-rundowns").addEventListener("click", (e) => {
+$("reports").addEventListener("click", (e) => {
   if (tblOf(e) !== RUNDOWNS_PRE) return;
   const v = tblPatch(e);
-  if (v) { setQuery(tblSet(st.views.log, v, RUNDOWNS_PRE)); shepLogQ.read(); }
+  if (v) { setQuery(tblSet(st.views.reports, v, RUNDOWNS_PRE)); shepRepQ.read(); }
 });
 // Remember which rundowns are open, so a re-render after a new one keeps the reader's place.
-$("log-rundowns").addEventListener("toggle", (e) => {
+$("reports").addEventListener("toggle", (e) => {
   const f = e.target.dataset && e.target.dataset.file;
   if (f) { if (e.target.open) shst.open.add(f); else shst.open.delete(f); }
 }, true);

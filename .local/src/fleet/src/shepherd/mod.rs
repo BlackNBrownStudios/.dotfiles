@@ -12,6 +12,7 @@ mod checks;
 pub mod cli;
 mod close;
 mod conf;
+pub(crate) use conf::settings_bash;
 mod due;
 mod ghost;
 mod infra;
@@ -81,7 +82,11 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    pub fn libs(&self) -> PathBuf {
+        self.bin.join("../lib")
+    }
+
     pub fn lib(&self, name: &str) -> PathBuf {
-        self.bin.join("../lib").join(name)
+        self.libs().join(name)
     }
 }

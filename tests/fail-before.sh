@@ -7,7 +7,7 @@
 # The files are tests/unit/*.bats and tests/integ/*.bats that HEAD adds or changes against the merge
 # base. The cases are the @test blocks whose lines the diff touches; a file whose diff touches no case
 # but adds or changes a line other than a comment outside them (a setup or helper change) counts every case in it. Each file, as HEAD has it and until one settles the check, runs in a worktree of
-# the merge base, so the test meets the code before the fix. At least one case must fail there, and
+# the merge base, with the bats helpers (tests/**/*.bash) HEAD adds or changes, so the test meets the code before the fix. At least one case must fail there, and
 # not from a structural cause: a failure whose output matches a line of fail-before.patterns (a
 # missing command, file or helper, a syntax error) shows that the base lacks what the test calls,
 # not that it has the bug. A case that passes, skips, or never runs on the base does not count. The
@@ -109,6 +109,11 @@ if [ -d "${FAIL_BEFORE_BASE_BUILD:-}" ]; then
 elif [ -n "$(crate_links "$tree/base")" ]; then
   echo "fail-before: no base build at FAIL_BEFORE_BASE_BUILD (${FAIL_BEFORE_BASE_BUILD:-unset}), so the base's links into a crate's build dangle"
 fi
+
+# A bats helper (tests/**/*.bash) is part of the tests that load it: one HEAD adds or changes runs with
+# them, or a case that loads a helper the fix split out never runs on the base (PR #6419, ar-10550).
+git -C "$ROOT" diff --no-renames --name-only --diff-filter=AM "$mb" HEAD -- 'tests/*.bash' |
+  while read -r h; do mkdir -p "$tree/base/${h%/*}" && git -C "$ROOT" show "HEAD:$h" >"$tree/base/$h"; done
 
 total=0 real=0 ran=0
 while read -r f; do

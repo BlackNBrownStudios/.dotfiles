@@ -27,7 +27,8 @@
 #       runs-here) and total memory over FLEET_READY_MEM_FLOOR_MB (16384), or FLEET_READY_NOPLACE_MEM_FLOOR_MB
 #       (7168) on a home whose roster row says fleet_place: false; and its user slice: a kernel OOM kill at the slice's
 #       MemoryMax in FLEET_READY_OOM_WINDOW_S (a day), or tmpfs over FLEET_READY_SHMEM_MAX_PCT (10) of it (slice_needs);
-#       and fewer cores than the fleet lease holder needs (`size`).
+#       and fewer cores than the fleet lease holder needs (`size`); and each project release-window cuts
+#       (RELEASE_CUT_CONF) with no git checkout here at its project-map path (release_needs).
 #   fleet-node size
 #       per lease (fleet, tools): the CPU-seconds each of its singletons (fleet-lease singletons) used in the last
 #       FLEET_SIZE_WINDOW_S (a day) of this machine's user journal, with the busiest 15 minutes, then the cores its holder
@@ -42,8 +43,8 @@
 #       whether this machine may take the tools lease, which runs the singleton lanes that need what a
 #       worker lacks: rbw unlocked, a codex login, the sops age key, ansible-playbook (lfs-store), the admin cluster contexts
 #       (each context in FLEET_TOOLS_CONTEXTS_FILE, default home-k3s, named by the default kubeconfig) and
-#       the mounts a `lease: tools` watch reads (each in FLEET_TOOLS_MOUNTS_FILE, default /mnt/nas/private,
-#       in the mount table); FLEET_TOOLS_ANSIBLE names the ansible command, default ansible-playbook. One line per lack, exit 1; nothing and exit 0
+#       the mounts a `lease: tools` watch reads (each in FLEET_TOOLS_MOUNTS_FILE, default none, in the mount
+#       table); FLEET_TOOLS_ANSIBLE names the ansible command, default ansible-playbook. One line per lack, exit 1; nothing and exit 0
 #       when it lacks none. Local reads only, no network: fleet-lease asks it before each take.
 #   fleet-node ready claude
 #       exit 0 when every Claude account has a token here: fleet-dispatch's kit check.
@@ -326,9 +327,10 @@ tool_needs() {
   names=$(bash -c '. "$1" >/dev/null 2>&1; local_rust_tools' _ "$f" | cut -d: -f1)
   [ -n "$names" ] || { echo "the installer at $f lists no local Rust tool (local_rust_tools)"; return 0; }
   for name in $names; do
+    # dotfiles-autopull's unlinked_tools skips agent-web too
     [ "$name" != agent-web ] || continue
     [ -x "$HOME/.local/bin/$name" ] ||
-      echo "$name is not linked in ~/.local/bin: the installer builds it (build_local_rust_tools; home-config's fleet-worker play runs it)"
+      echo "$name is not linked in ~/.local/bin: dotfiles-autopull's next pass builds and links it (link_unlinked), as the installer does (build_local_rust_tools)"
   done
   # Each crate_links tool (agent-queue, the fleet crate's front): stow links it and autopull builds it.
   # Its --version exits 3 when the build predates the checkout's bash, 78 with no entry.
@@ -588,8 +590,30 @@ holder_size() {
   done
 }
 
+# release_needs -> one line per project the release-window lane cuts (agentctl-release-cut's config) with no
+# git checkout at the path project-map names for it (project_cut_checkout_missing, project-name.sh): there release-cut cannot find its forge, and wave-roll
+# cannot read its tags. ctl-hel1 held the lease with no playground clone, release-cut FAILED every pass, and
+# v0.6.0 was never cut (2026-12-17, ar-10536). project-name.sh owns the path; it runs in its own bash so its
+# functions stay out of this script.
+release_needs() {
+  local conf="${RELEASE_CUT_CONF:-$HOME/.config/release-cut/projects.json}"
+  local hooks="$dotfiles/.config/shared-hooks/project-name.sh"
+  [ -r "$conf" ] || { echo "no release-cut config at $conf, so release-window cuts nothing here: stow the dotfiles"; return 0; }
+  jq -r 'keys[] | select(startswith("_") | not)' "$conf" 2>/dev/null | RELEASE_CUT_CONF="$conf" bash -c '
+    . "$1" >/dev/null 2>&1 || { echo "cannot source $1, so no release checkout was checked"; exit 0; }
+    while IFS= read -r p; do
+      d="$(project_cut_checkout_missing "$p")" || continue
+      if [ -z "$d" ]; then
+        echo "$p: project-map names no checkout for it, so release-window cannot cut it here (paths in project-map.json)"
+      else
+        echo "$p: no git checkout at $d, so release-window cannot cut it or read its tags here: clone $(project_repo_name "$p") there"
+      fi
+    done' _ "$hooks"
+  return 0
+}
+
 # owner_needs -> what the holder runs, read from its owners rather than listed here (ar-7433): razer-laptop
-# passed a hand-written list and held `fleet` without agent-action and timebox linked, the Sentinel dead-man
+# passed a hand-written list and held `fleet` without kblab and timebox linked, the Sentinel dead-man
 # URL, and the memory for agent-web beside 15 session units.
 owner_needs() {
   tool_needs
@@ -598,6 +622,7 @@ owner_needs() {
   memory_needs
   slice_needs
   cpu_needs
+  release_needs
 }
 
 # lease_files -> "<path>|<who reads it>" per key file a fleet-lease lane reads, the path asked of that
@@ -609,7 +634,7 @@ lease_files() {
   ml=$(PATH="$HOME/.local/bin:$PATH" command -v model-lane 2>/dev/null) || ml="$HOME/.local/bin/model-lane"
   au=$(PATH="$HOME/.local/bin:$PATH" command -v agent-usage 2>/dev/null) || au="$HOME/.local/bin/agent-usage"
   if p=$(PATH="$HOME/.local/bin:$PATH" "$ml" key-file 2>/dev/null) && [ -n "$p" ]; then
-    printf '%s|%s\n' "$p" "model-lane classify reads it, and without it every dispatch falls back to Opus"
+    printf '%s|%s\n' "$p" "model-lane classify reads it, and without it classify exits 3 and every dispatch starts on Opus, unrated"
   else
     printf '|%s\n' "model-lane cannot say where its gateway key is ($ml key-file): stow the private overlay at main"
   fi
@@ -675,13 +700,13 @@ peer_reach() {
 tools_contexts() { grep -vE '^[[:space:]]*(#|$)' "$FLEET_TOOLS_CONTEXTS_FILE" 2>/dev/null || echo home-k3s; }
 
 # The mounts a `lease: tools` Sentinel watch reads, one a line in a file the private overlay may stow; with
-# none, the private NAS share, which holds the off-box backups vaultwarden-backup-fresh checks. No fleet
-# worker mounts it, so razer-laptop, holding `fleet`, read that watch as TRIP for 13 days with every
-# nightly archive on the share (ar-7448).
+# no file, none. A watch that reads a mount names it here, or a worker without it takes the lease and reads
+# the watch as TRIP, as razer-laptop did for 13 days on the private NAS share (ar-7448). No watch reads a
+# mount since vaultwarden-backup-fresh moved to an ssh probe of asus (ar-10625).
 : "${FLEET_TOOLS_MOUNTS_FILE:=${XDG_CONFIG_HOME:-$HOME/.config}/fleet/tools-mounts}"
 
 # tools_mounts -> the paths the mount table must name.
-tools_mounts() { grep -vE '^[[:space:]]*(#|$)' "$FLEET_TOOLS_MOUNTS_FILE" 2>/dev/null || echo /mnt/nas/private; }
+tools_mounts() { grep -vE '^[[:space:]]*(#|$)' "$FLEET_TOOLS_MOUNTS_FILE" 2>/dev/null || true; }
 
 # tools_needs -> one line per thing this machine lacks to take the tools lease. Local reads only: the
 # renewer asks it each minute (fleet-lease), so nothing here may touch the network.
@@ -700,14 +725,17 @@ tools_needs() {
     grep -qxF "$ctx" <<<"$have" || echo "no admin kubeconfig context $ctx in ${KUBECONFIG:-$HOME/.kube/config}: home-config docs/host-access.md, Cluster admin from another machine"
   done < <(tools_contexts)
   # findmnt reads the mount table only, so an autofs mount counts without being woken over the network.
-  local m
-  if ! command -v findmnt >/dev/null 2>&1; then
+  local m mounts
+  mounts=$(tools_mounts)
+  if [ -z "$mounts" ]; then
+    :
+  elif ! command -v findmnt >/dev/null 2>&1; then
     echo "findmnt is not installed, so the tools mounts in $FLEET_TOOLS_MOUNTS_FILE cannot be checked"
   else
     while read -r m; do
       findmnt -rn --mountpoint "$m" >/dev/null 2>&1 ||
         echo "$m is not mounted (a lease: tools watch reads it): on the workstation it is the $(systemd-escape -p --suffix=automount "$m" 2>/dev/null || echo "$m") unit"
-    done < <(tools_mounts)
+    done <<<"$mounts"
   fi
   return 0
 }

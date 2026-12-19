@@ -1,4 +1,4 @@
-//! The intake review (the Flow tab's inbox section, `agentctl intake-review`): one row per line
+//! The intake review (the Flow tab's inbox section, `kblab intake review`): one row per line
 //! waiting in the outbox and in each project's `## Inbox`, with where it came from, how long it has
 //! waited, why it still waits and the answer a triage dry run kept for it, composed from the readers
 //! that own each part and copying none of their data. The buttons beside it are rows of
@@ -309,7 +309,7 @@ pub fn read(runner: &dyn Runner) -> Review {
     r
 }
 
-/// The review as `agentctl intake-review` prints it: a head line, then each line with its hash,
+/// The review as `kblab intake review` prints it: a head line, then each line with its hash,
 /// source and where it waits, and its kept answer under it.
 pub fn render(r: &Review) -> String {
     let kept = r.lines.iter().filter(|l| l.hash.is_some()).count();

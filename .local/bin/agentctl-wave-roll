@@ -19,6 +19,11 @@
 #   parent a game built from the playground with no `Version:` line of its own: notes reads the
 #          playground's (`version_parent` in the stats), so this never rolls it, and the
 #          pass-done line names each one it skipped.
+#   unread no tag read because the project's checkout does not exist on this host, so its tags
+#          cannot be read: this never rolls it (a cadence roll would skip a tag-owned version's
+#          cut, v0.6.0 on ctl-hel1, 2026-12-17); once it is due the pass-done line names it and
+#          its path, and the pass reads STALLED. `fleet-node ready` names the missing checkout of
+#          each project release-window cuts before the lease lands here.
 #
 # A timer, not a git hook: tags are pushed from CI, other machines and while this box is off,
 # and an event hook sees none of those. Comparing sheet to tags every pass catches them all.
@@ -109,7 +114,7 @@ fetch_tags() { # $1=project
 # at LEVEL (`auto` lets notes derive it), expected to open NEXT; logged, paged and counted.
 # A dry run only says what it would do. 0 rolled (or would), 1 the roll failed.
 rolled=0 recorded=0 failed=0
-parented=()
+parented=() unread=()
 roll() {
   local profile="$1" name="$2" level="$3" next="$4" why="$5" tag="${6:-}" open out cut_as opened stale
   open="$(notes --profile "$profile" ptask "$name" list 2>/dev/null | grep -c . || true)"
@@ -236,7 +241,7 @@ while read -r profile; do
       continue
     fi
     if ! is_ver "$ver" || ! has_sheet "${sheet:+$(dirname "$sheet")}"; then
-      [ "$owner" = sheet ] || log "skip $name: no versioned sheet (shipped $shipped)"
+      [ "$owner" != tag ] || log "skip $name: no versioned sheet (shipped $shipped)"
       continue
     fi
     if [ "$owner" = tag ]; then
@@ -250,6 +255,13 @@ while read -r profile; do
     else
       rel="$(jq -c '.release // {}' <<<"$st")"
       [ "$(jq -r '.due // false' <<<"$rel")" = true ] || continue
+      # Due, but with no checkout here no tag could be read, so the sheet may not own it: a roll now
+      # could skip a tag-owned version's cut. Counted only when due, so a quiet pass stays quiet.
+      if [ "$owner" = unread ]; then
+        unread+=("$name at $(project_repo_path "$name")")
+        [ "$DRY" = 0 ] || printf 'skip %s: due, but no checkout at %s here, so its tags are unread\n' "$name" "$(project_repo_path "$name")"
+        continue
+      fi
       if [ "$(jq -r '.backlog // false' <<<"$rel")" = true ]; then
         backfill "$profile" "$name" "$rel"
         continue
@@ -265,7 +277,7 @@ while read -r profile; do
 done < <(notes config --profiles 2>/dev/null)
 
 [ "$DRY" = 1 ] && exit 0
-log "pass done: $rolled rolled, $backfilled backfilled, $recorded tag notes recorded, $failed failed, $fetch_failed of $fetched tag fetches failed${parented[*]:+; versioned by their parent, not rolled: ${parented[*]}}"
+log "pass done: $rolled rolled, $backfilled backfilled, $recorded tag notes recorded, $failed failed, $fetch_failed of $fetched tag fetches failed${parented[*]:+; versioned by their parent, not rolled: ${parented[*]}}$(IFS=,; printf '%s' "${unread[*]:+; due, but no checkout here, so their tags are unread and they were not rolled: ${unread[*]}}")"
 
 # Publish a verdict, or the unit's PENDING is promoted to STALLED on stop and fleet-liveness
 # reads every quiet pass as a stall. Every fetch failing is a stall in its own right: the pass
@@ -275,6 +287,8 @@ log "pass done: $rolled rolled, $backfilled backfilled, $recorded tag notes reco
 if command -v proof_report >/dev/null 2>&1; then
   if [ "$failed" -gt 0 ]; then
     proof_outcome wave-roll STALLED "$failed roll(s) failed"
+  elif [ "${#unread[@]}" -gt 0 ]; then
+    proof_outcome wave-roll STALLED "due, but no checkout here for $(IFS=,; printf '%s' "${unread[*]}"): their tags are unread, so they were not rolled until it is cloned"
   elif [ "$fetched" -gt 0 ] && [ "$fetch_failed" = "$fetched" ]; then
     proof_outcome wave-roll STALLED "tag fetch failed for all $fetched repos: blind to remote tags"
   elif [ "$((rolled + backfilled + recorded))" -gt 0 ]; then

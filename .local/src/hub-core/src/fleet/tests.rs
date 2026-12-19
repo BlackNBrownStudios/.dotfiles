@@ -33,7 +33,7 @@ fn timestamps_with_and_without_a_colon_in_the_offset() {
 }
 
 #[test]
-fn a_judge_block_links_to_the_runner_whose_conf_names_it() {
+fn a_conf_names_the_extras_block_its_page_draws() {
     let c = parse_conf(
         "dj",
         "DETAIL=dispatch-verdicts\n",
@@ -41,18 +41,6 @@ fn a_judge_block_links_to_the_runner_whose_conf_names_it() {
         Path::new("/st"),
     );
     assert_eq!(c.extras_block, "dispatch-verdicts");
-    let w = |name: &str, detail: &str| Worker {
-        runner: name.into(),
-        extras_block: detail.into(),
-        ..Default::default()
-    };
-    let ws = [w("dream", ""), w("dispatch-judge", "dispatch-verdicts")];
-    assert_eq!(page_for(&ws, "dispatch-verdicts"), Some("dispatch-judge"));
-    assert_eq!(
-        page_for(&ws, "ask-judge"),
-        None,
-        "no conf names it, no link"
-    );
 }
 
 #[test]
@@ -80,16 +68,6 @@ fn a_conf_reads_its_keys_and_defaults_the_rest() {
     assert!(lane("SCORE=ask-answers\n").instructed());
     let p = lane("PROMPT=\"$HOME/p.md\"\n");
     assert_eq!(p.prompt_path, "/home/k/p.md");
-    let ws = workers(vec![p, c], &[], &HashMap::new(), &HashMap::new(), 0);
-    let got: Vec<(&str, bool)> = ws
-        .iter()
-        .map(|w| (w.runner.as_str(), w.instructed))
-        .collect();
-    assert_eq!(
-        got,
-        [("brief", false), ("j", true)],
-        "Log's Judges links a lane's page"
-    );
     let off = parse_conf("x", "ENABLED=no\n", "/home/k", Path::new("/st"));
     assert!(!off.enabled);
     assert_eq!(
@@ -772,8 +750,7 @@ fn a_conf_reads_its_caller() {
 }
 
 #[test]
-fn verdict_classes_come_from_agent_proof() {
-    assert_eq!(verdict_classes().len(), 2, "both class lines parse");
+fn word_ok_reads_agent_proofs_classes() {
     assert_eq!(word_ok("FAILED"), Some(false));
     assert_eq!(word_ok("STALLED"), Some(false));
     assert_eq!(word_ok("BLOCKED"), None);

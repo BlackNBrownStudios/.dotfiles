@@ -8,6 +8,8 @@ use std::process::{Command, Output};
 #[path = "support/caller.rs"]
 mod caller;
 use caller::as_writer;
+#[path = "support/exec_stub.rs"]
+mod exec_stub;
 
 struct Home(PathBuf);
 
@@ -54,9 +56,7 @@ impl Home {
         let bin = root.join("bin");
         fs::create_dir_all(&bin).unwrap();
         let stub = bin.join("project-stage-check");
-        fs::write(&stub, "#!/bin/sh\necho 'unknown project' >&2\nexit 2\n").unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+        exec_stub::write_exec(&stub, "#!/bin/sh\necho 'unknown project' >&2\nexit 2\n");
         Home(root)
     }
 
@@ -192,15 +192,15 @@ fn an_intake_hold_closes_no_board_and_a_paused_board_still_refuses() {
 }
 
 #[test]
-fn inbox_dispatch_and_share_are_head_tags_with_one_read_for_every_consumer() {
+fn inbox_and_dispatch_are_head_tags_with_one_read_for_every_consumer() {
     let h = Home::new();
     let read = |flag: &str| {
         let o = h.run(&["projects", flag, "demo"], &[]);
         String::from_utf8_lossy(&o.stdout).trim().to_string()
     };
     assert_eq!(
-        (read("--inbox"), read("--dispatch"), read("--share")),
-        ("on".into(), "on".into(), String::new())
+        (read("--inbox"), read("--dispatch")),
+        ("on".into(), "on".into())
     );
     let switches = |h: &Home| {
         let o = h.run(&["projects", "--switches"], &[]);
@@ -210,46 +210,20 @@ fn inbox_dispatch_and_share_are_head_tags_with_one_read_for_every_consumer() {
 
     ok(&h.run(&["projects", "--inbox", "demo", "--set", "off"], &[]));
     ok(&h.run(&["projects", "--dispatch", "demo", "--set", "off"], &[]));
-    ok(&h.run(&["projects", "--share", "demo", "--set", "30"], &[]));
     ok(&h.run(&["projects", "--intake", "demo", "--set", "paused"], &[]));
     let sheet = h.sheet();
-    for tag in [
-        "#inbox/off",
-        "#dispatch/off",
-        "#dispatch/share/30",
-        "#intake/paused",
-    ] {
+    for tag in ["#inbox/off", "#dispatch/off", "#intake/paused"] {
         assert!(sheet.contains(tag), "{tag} in {sheet}");
     }
     assert_eq!(
-        (read("--inbox"), read("--dispatch"), read("--share")),
-        ("off".into(), "off".into(), "30".into())
+        (read("--inbox"), read("--dispatch")),
+        ("off".into(), "off".into())
     );
     assert_eq!(
         switches(&h),
-        "demo\tintake\tpaused\ndemo\tinbox\toff\ndemo\tdispatch\toff\ndemo\tshare\t30\n"
+        "demo\tintake\tpaused\ndemo\tinbox\toff\ndemo\tdispatch\toff\n"
     );
 
-    // A new share replaces the old tag, never stacks beside it; none lifts the cap.
-    ok(&h.run(&["projects", "--share", "demo", "--set", "45"], &[]));
-    let sheet = h.sheet();
-    assert!(
-        sheet.contains("#dispatch/share/45") && !sheet.contains("#dispatch/share/30"),
-        "{sheet}"
-    );
-    // A hand-written tag outside 1 to 100 goes with the cap, so no stray share stays on the page.
-    let page = h.0.join("notes/projects/current/demo/README.md");
-    fs::write(
-        &page,
-        h.sheet().replacen(
-            "#dispatch/share/45",
-            "#dispatch/share/45 #dispatch/share/150",
-            1,
-        ),
-    )
-    .unwrap();
-    ok(&h.run(&["projects", "--share", "demo", "--set", "none"], &[]));
-    assert!(!h.sheet().contains("dispatch/share"), "{}", h.sheet());
     for (flag, v) in [("--inbox", "on"), ("--dispatch", "on")] {
         ok(&h.run(&["projects", flag, "demo", "--set", v], &[]));
     }
@@ -297,15 +271,37 @@ fn dispatch_takes_on_backfill_and_off_and_each_set_replaces_the_last() {
     assert!(!h.sheet().contains("#dispatch"), "{}", h.sheet());
 }
 
+/// A page still carrying the retired `#dispatch/share/N` tag reads as at its defaults, and the
+/// flag is gone.
+#[test]
+fn a_retired_share_tag_is_ignored_and_its_flag_is_gone() {
+    let h = Home::new();
+    let page = h.0.join("notes/projects/current/demo/README.md");
+    fs::write(
+        &page,
+        h.sheet().replacen(
+            "Version: v0.1.0",
+            "Version: v0.1.0 #dispatch/share/30 #inbox/off",
+            1,
+        ),
+    )
+    .unwrap();
+    let o = h.run(&["projects", "--switches"], &[]);
+    ok(&o);
+    // The head is read (inbox off shows); the retired tag beside it adds no row.
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "demo\tinbox\toff\n");
+    assert!(!h
+        .run(&["projects", "--share", "demo"], &[])
+        .status
+        .success());
+}
+
 #[test]
 fn a_switch_refuses_a_word_it_does_not_know() {
     let h = Home::new();
     for args in [
         ["projects", "--inbox", "demo", "--set", "paused"],
         ["projects", "--dispatch", "demo", "--set", "open"],
-        ["projects", "--share", "demo", "--set", "0"],
-        ["projects", "--share", "demo", "--set", "101"],
-        ["projects", "--share", "demo", "--set", "a-third"],
     ] {
         let o = h.run(&args, &[]);
         assert!(!o.status.success(), "{args:?} was taken");
@@ -342,6 +338,34 @@ impl Home {
              - [ ] fix(a1): the export stalls and the menu fails on resume #high #size/l #of/dm-1 #owner/agent <!-- id:dm-2 -->\n",
         )
         .unwrap();
+    }
+
+    /// `big_row` with the brief `agent-queue add --plan` writes on a phase's row: its phase line first.
+    fn phase_row(&self) {
+        let proj = self.0.join("notes/projects/current/demo");
+        fs::write(
+            proj.join("README.md"),
+            "# demo\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n- [ ] epic(a1): exports and the menu work <!-- id:dm-1 -->\n\
+             - [ ] fix(a1): the export stalls and the menu fails on resume (P9) #high #size/l #of/dm-1 #owner/agent <!-- id:dm-2 -->\n\
+             \x20 Phase 9 of the plan ~/.agent/plans/_live/port.md: finish. Read the plan whole, then do ONLY this phase.\n\
+             \x20 goal: the export ends and the menu opens\n\
+             \x20 check: both work\n",
+        )
+        .unwrap();
+    }
+
+    /// The brief lines under the row carrying `id:<id>`, trimmed.
+    fn brief(&self, id: &str) -> Vec<String> {
+        let tasks = self.tasks();
+        let mut lines = tasks.lines();
+        let needle = format!("id:{id} ");
+        lines
+            .find(|l| l.contains(&needle))
+            .unwrap_or_else(|| panic!("no {id}: {tasks}"));
+        lines
+            .take_while(|l| l.starts_with("  "))
+            .map(|l| l.trim().to_string())
+            .collect()
     }
 
     fn split(&self, env: &[(&str, &str)], rows: &[&str]) -> Output {
@@ -464,6 +488,77 @@ fn a_split_whose_rows_are_not_each_new_and_ready_writes_nothing() {
             && !board.contains("dm-3"),
         "{board}"
     );
+}
+
+#[test]
+fn a_split_of_a_plan_phase_row_gives_each_child_its_own_phase_line() {
+    const PORT: &str = "~/.agent/plans/_live/port.md";
+    let h = Home::new();
+    h.phase_row();
+    let first = EXPORT.replacen("stalls", "stalls (P9)", 1);
+    let second = MENU.replacen("resume", "resume (P94)", 1);
+    ok(&h.split(&SESSION, &[&first, &second]));
+    // The line agent-land reads a closed row's phase by (plan-phases.sh task_plan_phases), first in the brief.
+    assert_eq!(h.brief("dm-3")[0], format!("Phase 9 of the plan {PORT}"));
+    assert_eq!(h.brief("dm-4")[0], format!("Phase 94 of the plan {PORT}"));
+    assert!(h
+        .brief("dm-4")
+        .contains(&"goal: the menu opens after resume".to_string()));
+
+    // A rewrite in place (one --as) with no (P<N>) is the parent's phase.
+    let h = Home::new();
+    h.phase_row();
+    ok(&h.split(&SESSION, &[EXPORT]));
+    assert_eq!(h.brief("dm-3")[0], format!("Phase 9 of the plan {PORT}"));
+
+    // A child whose own brief names its phase keeps that line and gets no second one.
+    let h = Home::new();
+    h.phase_row();
+    let own = format!("{first}\n  Phase 7 of the plan {PORT}");
+    ok(&h.split(&SESSION, &[&own, &second]));
+    let brief = h.brief("dm-3");
+    assert_eq!(
+        brief.iter().filter(|l| l.contains("of the plan")).count(),
+        1,
+        "{brief:?}"
+    );
+    assert!(
+        brief.contains(&format!("Phase 7 of the plan {PORT}")),
+        "{brief:?}"
+    );
+}
+
+#[test]
+fn a_split_child_with_no_phase_of_its_own_carries_no_phase_line() {
+    // NEGATIVE CONTROL: in a split into several rows, a child with no (P<N>) is not the parent's
+    // phase alone, so it carries no line that would tick it when that child closes.
+    let h = Home::new();
+    h.phase_row();
+    let second = MENU.replacen("resume", "resume (P94)", 1);
+    ok(&h.split(&SESSION, &[EXPORT, &second]));
+    assert!(
+        !h.brief("dm-3").iter().any(|l| l.contains("of the plan")),
+        "{:?}",
+        h.brief("dm-3")
+    );
+    // NEGATIVE CONTROL: a parent whose brief names no plan phase gives its children none.
+    let h = Home::new();
+    h.big_row();
+    ok(&h.split(
+        &SESSION,
+        &[&EXPORT.replacen("stalls", "stalls (P9)", 1), MENU],
+    ));
+    assert!(!h.tasks().contains("of the plan"), "{}", h.tasks());
+    // NEGATIVE CONTROL: two children with the same (P<N>) both get none, so neither ticks the
+    // phase with the other still open.
+    let h = Home::new();
+    h.phase_row();
+    let menu = MENU.replacen("resume", "resume (P9)", 1);
+    ok(&h.split(
+        &SESSION,
+        &[&EXPORT.replacen("stalls", "stalls (P9)", 1), &menu],
+    ));
+    assert!(!h.tasks().contains("of the plan"), "{}", h.tasks());
 }
 
 #[test]

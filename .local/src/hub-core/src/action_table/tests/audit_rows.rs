@@ -1,0 +1,150 @@
+//! The one audit writer: a row run through [`run`] writes its line, whichever surface asked.
+
+use super::*;
+use crate::audit::Entry;
+use serde_json::json;
+use std::cell::RefCell;
+
+thread_local! {
+    static LINES: RefCell<Vec<Entry>> = const { RefCell::new(Vec::new()) };
+}
+
+fn catch(e: &Entry) {
+    LINES.with(|l| l.borrow_mut().push(e.clone()));
+}
+
+fn taken() -> Vec<Entry> {
+    LINES.with(|l| l.take())
+}
+
+fn who<'a>(actor: &'a str, via: &'static str) -> Audit<'a> {
+    Audit {
+        sink: catch,
+        ..Audit::new(actor, via)
+    }
+}
+
+fn ctx_for<'a>(fake: &'a Fake, audit: Option<Audit<'a>>) -> Ctx<'a> {
+    Ctx {
+        gather,
+        kind,
+        audit,
+        ..Ctx::new(fake)
+    }
+}
+
+#[test]
+fn an_action_from_each_surface_writes_one_line_under_that_surface() {
+    taken();
+    for via in ["cli", "hub", "web"] {
+        let fake = Fake(RefCell::new(vec![]));
+        let ctx = ctx_for(&fake, Some(who("ken", via)));
+        let park = find("item-requeue").unwrap();
+        run(&park, &args(&[("target", "a-1")]), true, &ctx).unwrap();
+        let lines = taken();
+        assert_eq!(lines.len(), 1, "{via}: {lines:?}");
+        let e = &lines[0];
+        assert_eq!(
+            (e.actor.as_str(), e.verb.as_str(), e.target.as_str()),
+            ("ken", "item.requeued", "a-1")
+        );
+        assert_eq!((e.via.as_str(), e.ok()), (via, true));
+        assert!(fake.0.borrow().len() == 1, "{via}: the row ran once");
+    }
+}
+
+#[test]
+fn a_row_refused_or_failed_is_one_failed_line_and_an_unconfirmed_one_none() {
+    taken();
+    let fake = Fake(RefCell::new(vec![]));
+    let ctx = ctx_for(&fake, Some(who("ken", "web")));
+    let park = find("item-requeue").unwrap();
+    run(&park, &args(&[]), true, &ctx).unwrap_err();
+    let lines = taken();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].result, "failed: item-requeue needs target");
+    // Negative control: a row that wants a confirm and has none asks a question, it is no action.
+    let need = table()
+        .into_iter()
+        .find(|d| d.confirm != Confirm::No && !d.is_view())
+        .unwrap();
+    run(&need, &args(&[]), false, &ctx).unwrap_err();
+    assert!(taken().is_empty());
+}
+
+#[test]
+fn a_view_or_a_context_with_no_actor_writes_nothing() {
+    taken();
+    let fake = Fake(RefCell::new(vec![]));
+    let ctx = ctx_for(&fake, Some(who("ken", "web")));
+    for v in table().into_iter().filter(Def::is_view) {
+        let _ = run(&v, &args(&[]), false, &ctx);
+    }
+    assert!(taken().is_empty(), "a view is a read");
+    let ctx = ctx_for(&fake, None);
+    run(
+        &find("item-requeue").unwrap(),
+        &args(&[("target", "a-1")]),
+        true,
+        &ctx,
+    )
+    .unwrap();
+    assert!(taken().is_empty(), "nobody asked on the record");
+}
+
+#[test]
+fn a_name_with_no_row_is_one_refusal_with_what_was_sent() {
+    taken();
+    let fake = Fake(RefCell::new(vec![]));
+    let ctx = ctx_for(&fake, Some(who("ken", "web")));
+    let sent = args(&[("target", "t"), ("hours", "8"), ("confirm", "1")]);
+    let f = run_named("gone", &sent, true, &ctx).unwrap_err();
+    assert_eq!(f.kind, Fail::Refused);
+    let lines = taken();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(
+        (lines[0].verb.as_str(), lines[0].target.as_str()),
+        ("action.refused", "t")
+    );
+    assert_eq!(lines[0].to, json!({"hours": "8"}));
+    assert!(!lines[0].ok());
+    assert!(fake.0.borrow().is_empty());
+}
+
+#[test]
+fn every_param_a_row_takes_is_recorded_and_text_only_as_its_length() {
+    let a = Audit::new("ken", "web");
+    let mut missing = vec![];
+    for d in table() {
+        for p in d.params {
+            let e = audited::entry(&d, &args(&[(p.name, "v")]), &a);
+            let key = if p.name == "text" { "chars" } else { p.name };
+            if e.target != "v" && e.to.get(key).is_none() {
+                missing.push(format!("{}.{}", d.name, p.name));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "not recorded: {missing:?}");
+    // Negative control: a field the row does not declare is not recorded.
+    let lock = find("sprint-lock").unwrap();
+    let e = audited::entry(&lock, &args(&[("target", "t"), ("nope", "v")]), &a);
+    assert_eq!((e.target.as_str(), &e.to), ("t", &serde_json::Value::Null));
+    let e = audited::entry(
+        &lock,
+        &args(&[
+            ("target", "dotfiles"),
+            ("profile", "personal"),
+            ("hours", "8"),
+        ]),
+        &a,
+    );
+    assert_eq!(
+        (e.verb.as_str(), e.target.as_str()),
+        ("project.sprint-locked", "personal dotfiles")
+    );
+    assert_eq!(e.to, json!({"hours": "8"}));
+    let say = find("shepherd-say").unwrap();
+    let e = audited::entry(&say, &args(&[("target", "t"), ("text", "land #12")]), &a);
+    assert_eq!(e.to, json!({"chars": 8}));
+    assert!(!serde_json::to_string(&e).unwrap().contains("land"));
+}

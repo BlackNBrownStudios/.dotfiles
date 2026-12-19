@@ -1,6 +1,6 @@
 "use strict";
 // The Home tab, the front page: what needs you, what changed since last night, what analysis
-// proposes, what runs, the spend and the health strip.
+// proposes, what runs and the spend. The work chain and its stall line are Flow's rail.
 // The list, the session counts and the spend are hub_core::home (/api/home), the same join the hub TUI's Home tab
 // draws; this file only lays them out. Needs you is the shared table (table.js, the view in the
 // URL); a row opens its record under it, an ask or an open dialog waiting.js's answer card, so it
@@ -15,7 +15,7 @@ const HOME_REFRESH_MS = 60e3;
 // `fix`: per area, what Queue a fix answered ({ ok, text }). `kept`: per read, when the
 // answer on screen was read while it is still what this browser kept (query.js), and `reading`
 // while the list's read runs; Home says how old it is until each read lands.
-const hst = { kept: {}, reading: false, propFrom: 0, data: null, err: null, cards: null, cardsErr: null, chain: null, chainErr: null, open: new Set(), prop: { open: null, err: null, readErr: null }, night: null, nightErr: null, fix: {}, close: {}, act: {}, want: null, wantFrom: 0, gone: null, scroll: null, unfold: false };
+const hst = { kept: {}, reading: false, propFrom: 0, data: null, err: null, cards: null, cardsErr: null, open: new Set(), prop: { open: null, err: null, readErr: null }, night: null, nightErr: null, fix: {}, close: {}, act: {}, want: null, wantFrom: 0, gone: null, scroll: null, unfold: false };
 
 // Since last night's answer: a new window offers every fix again; the last good read stays up
 // under a failed one.
@@ -42,7 +42,7 @@ const STREAM_PRE = "t";
 // repaints around a search or dropdown in use. A search in Proposals reads only that section.
 const needT = tblTab({
   tab: "home", id: "home-need", el: "home", pre: NEED_PRE, refresh: () => homeQ.read(), table: () => hst.data?.table,
-  head: () => needsHead(hst.data.table), body: () => needsBody(hst.data), render: () => renderHome(),
+  chips: true, head: () => needsHead(hst.data.table), body: () => needsBody(hst.data), render: () => renderHome(),
 });
 const propT = tblTab({
   tab: "home", id: "home-prop", el: "home", refresh: () => refreshProposals(), table: () => hst.data?.proposals_table,
@@ -82,17 +82,16 @@ function takeHome(p, path) {
   if (want && p.path === path && !p.kept && p.from > hst.wantFrom) { const k = `ask:${want}`; if (keys.has(k)) { hst.open.add(k); hst.scroll = k; if ((d.decisions ?? []).some((n) => needKey(n) === k)) { hst.unfold = true; askst.open.decide = true; } } else hst.gone = want; hst.want = null; }
 }
 
-// Home's five reads, all at once: the list, the status grid (/api/home/cards, hub_core::cards,
-// which reads nine tabs), Since last night (the slowest), the work chain (/api/home/chain,
-// hub_core::chain) and the Parked fold (waiting.js pkd). Each draws as it lands, and the last good
+// Home's four reads, all at once: the list, the status grid (/api/home/cards, hub_core::cards,
+// which reads nine tabs), Since last night (the slowest) and the Parked fold (waiting.js pkd). Each draws as it lands, and the last good
 // answer of each stays up under a failed re-read. The browser keeps them, so Home opened again
 // draws at once. The parked list is read here and nowhere else: no other tab draws it.
-const HOME_READS = { "/api/home/cards": ["cards", "cardsErr"], "/api/home/chain": ["chain", "chainErr"] };
+const HOME_READS = { "/api/home/cards": ["cards", "cardsErr"] };
 // The keys every Home event and tick reads again. The parked list is not one: only an asks event
 // (or a resync) changes it, and each read of it runs agent-ask on the server.
-const HOME_KEYS = ["/api/home", "/api/home/cards", "/api/briefing", "/api/home/chain"];
+const HOME_KEYS = ["/api/home", "/api/home/cards", "/api/briefing"];
 const homeQ = queryTab("home", {
-  reads: () => [homePath(), "/api/home/cards", "/api/briefing", "/api/home/chain", pkd.path()],
+  reads: () => [homePath(), "/api/home/cards", "/api/briefing", pkd.path()],
   got(p, path) {
     if (p.key === PARKED_API) { if (p.path === path || p.errPath === path) pkd.take(p); return; }
     // What this browser kept for another search is not this view's list.
@@ -113,23 +112,6 @@ const homeQ = queryTab("home", {
 });
 // Every Home read again (after a write).
 const refreshHome = () => homeQ.refresh();
-
-// One node of the strip: its count and word, a part of the count in brackets, and a link to the view
-// the node names. An unread count reads `-` and wears the node's tone (dashboards rule: never 0).
-function chainNode(n) {
-  const c = toneClass(n.tone), body = `<b>${esc(n.count ?? "-")}</b> ${esc(n.label)}${n.sub ? ` <span class="csub">(${esc(n.sub)})</span>` : ""}`;
-  return `<${n.to ? `a href="${esc(flowHref(n.to))}"` : "span"} class="cnode${c ? ` ${c}` : ""}" data-chain="${esc(n.key)}">${body}</${n.to ? "a" : "span"}>`;
-}
-
-// The strip, then a line for the worst node that is not ok: what is wrong and its first row.
-function chainHtml(c) {
-  const err = hst.chainErr ? `<div class="cline warn">${esc(hst.chainErr)}${c ? ", showing the last read" : ""}</div>` : "";
-  if (!c || !Array.isArray(c.nodes)) return err;
-  const bad = c.nodes.filter((n) => n.tone === "warn" || n.tone === "bad").sort((a, b) => (a.tone === "bad" ? 0 : 1) - (b.tone === "bad" ? 0 : 1))[0];
-  const why = bad ? `<div class="cline ${toneClass(bad.tone)}">${esc(bad.label)}: ${esc(bad.why ?? "")}${bad.rows[0] ? ` ${esc(bad.rows[0])}` : ""}</div>` : "";
-  return `<div class="chain">${c.nodes.map(chainNode).join('<span class="carrow" aria-hidden="true">&gt;</span>')}</div>${why}` +
-    (c.stale ? `<div class="cline muted">Chain as of ${esc(c.as_of ?? "an earlier read")}.</div>` : "") + (c.error ? `<div class="cline warn">${esc(c.error)}</div>` : "") + err;
-}
 
 // A search keystroke or a sort changes only the Proposals section, so it asks for that alone:
 // /api/home also reads the queue, its stats, the board and Prometheus (about 1.6s at load 20).
@@ -402,7 +384,7 @@ function drawHome() {
     [hst.err, ...h.errors].map(errText).filter(Boolean).map((e) => `<div class="cline warn">${esc(e)}</div>`).join("");
   const t = h.table;
   const body = tblPaged(t, () => needsBody(h));
-  const bar = t.total || t.q || t.state ? tblBar("home-need", t, "search, or kind:ask project:dotfiles -kind:red") : "";
+  const bar = t.total || t.q || t.state ? tblBar("home-need", t, "search, or kind:ask project:dotfiles -kind:red", "", "", true) : "";
   const needs = `<div data-tbl="${NEED_PRE}"><div id="home-need-head">${needsHead(t)}</div>${bar}<div id="home-need-body">${body}</div></div>`;
   // The cards lead at every width, so a long Needs list never buries them; a phone draws them two
   // across and compact (app.css).
@@ -410,7 +392,7 @@ function drawHome() {
   // A red Since last night leads the sections after Needs you (dashboards rule 4), whose head stays
   // in the first phone screen under the cards (the Needs-you pattern, tests/agent-web/phone/render.mjs).
   const night = nightSection(), red = !!hst.night && hst.night.rows.some((r) => r.level === "bad");
-  paint(el, head + errs + chainHtml(hst.chain) + grid + needs + (red ? night : "") + decideSection(h) + parkedSection() + (red ? "" : night) + propSection(h), askst.open);
+  paint(el, head + errs + grid + needs + (red ? night : "") + decideSection(h) + parkedSection() + (red ? "" : night) + propSection(h), askst.open);
 }
 // Session events re-render this often; keep a reply that is being typed, and a table's search
 // or dropdown in use, around which only that table's rows and chips repaint.

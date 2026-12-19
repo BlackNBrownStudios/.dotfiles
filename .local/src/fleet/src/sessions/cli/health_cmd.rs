@@ -3,7 +3,7 @@
 //! session does now, and its row's plan and slug words.
 
 use super::super::health::{self, Activity, Rules};
-use super::{exactly, need, only, pass_with, put, stdin_text, whole, words, NO_ANSWER};
+use super::{exactly, need, only, pass_with, put, whole, words, NO_ANSWER};
 use crate::call::{emit, Call};
 
 /// The flags `main_health` and `main_blame` take beside the pass's.
@@ -43,13 +43,13 @@ fn plain_op(c: &Call) -> Result<i32, String> {
             only(c, &["--partial", "--stale-hours"])?;
             exactly(c, 0)?;
             let (partial, h) = (need(c, "--partial")?, hours(c)?);
-            put(&health::main_state(&stdin_text(c)?, partial, h)?);
+            put(&health::main_state(&c.stdin_text()?, partial, h)?);
         }
         "pr-stuck" => {
             only(c, &["--runs", "--stale-hours"])?;
             exactly(c, 0)?;
             let n = health::stuck_runs(need(c, "--runs")?);
-            put(&health::pr_stuck(&stdin_text(c)?, n, hours(c)?)?);
+            put(&health::pr_stuck(&c.stdin_text()?, n, hours(c)?)?);
         }
         "phases-word" => {
             only(c, &[])?;

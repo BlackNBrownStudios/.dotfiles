@@ -44,11 +44,13 @@ above. One null night is quiet: Langfuse restarts and the next night fills the g
 
 check --gateway-errors reads the newest snapshot's langfuse.gateway.by_error: 1 when a class in
 TOKENS_GATEWAY_TRIP (default BadRequestError, comma separated) has at least TOKENS_GATEWAY_MIN (1)
-errors, 0 otherwise. Only the listed classes count: auth probes (HTTPException, KeyNotFoundError)
-and budget or rate limits (BudgetExceededError, ProxyRateLimitError) are the gateway doing its job,
-and a BadRequestError is a caller sending something the model API refuses. A null langfuse section
-is quiet here, since check --langfuse owns an unreadable reader. 2 as above. When SENTINEL_SINCE
-(the fix watermark watch-companion-loop passes) falls after the snapshot's day began, the same
+errors from callers, 0 otherwise. Only the listed classes count: auth probes (HTTPException,
+KeyNotFoundError) and budget or rate limits (BudgetExceededError, ProxyRateLimitError) are the
+gateway doing its job, and a BadRequestError is a caller sending something the model API refuses.
+A call llm-probe sent (probe_by_error, taken off by_error) is no caller: probing a route that
+refuses is its job, and the free-routes watch owns that route (ar-10126); the line names those
+apart. A null langfuse section is quiet here, since check --langfuse owns an unreadable reader.
+2 as above. When SENTINEL_SINCE (the fix watermark watch-companion-loop passes) falls after the snapshot's day began, the same
 rule runs on a live Langfuse read from that moment to now instead, so a resolved watch clears at
 once and trips again only on errors after the fix; 2 when that read fails.
 """
@@ -381,13 +383,16 @@ def langfuse_check(files, newest):
 
 
 def gateway_verdict(label, gw):
-    by_error = gw.get("by_error") or {}
-    hit = {c: by_error[c] for c in GATEWAY_TRIP if by_error.get(c, 0) >= GATEWAY_MIN}
+    by_error, probes = gw.get("by_error") or {}, gw.get("probe_by_error") or {}
+    callers = {c: by_error.get(c, 0) - probes.get(c, 0) for c in GATEWAY_TRIP}
+    hit = {c: n for c, n in callers.items() if n >= GATEWAY_MIN}
+    probed = ", ".join(f"{c} x{probes[c]}" for c in GATEWAY_TRIP if probes.get(c))
+    probed = f"; from llm-probe, not counted: {probed}" if probed else ""
     if not hit:
-        print(f"{label}: no {'/'.join(GATEWAY_TRIP)} in the gateway errors ({gw.get('errors', '?')} errors in {gw.get('calls', '?')} calls)")
+        print(f"{label}: no {'/'.join(GATEWAY_TRIP)} in the gateway errors ({gw.get('errors', '?')} errors in {gw.get('calls', '?')} calls{probed})")
         return 0
     others = gw.get("errors", 0) - sum(hit.values())
-    print(f"{label}: gateway " + ", ".join(f"{c} x{n}" for c, n in hit.items()) + f" ({others} other errors, not listed)")
+    print(f"{label}: gateway " + ", ".join(f"{c} x{n}" for c, n in hit.items()) + f" ({others} other errors, not listed{probed})")
     return 1
 
 

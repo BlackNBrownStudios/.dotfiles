@@ -15,7 +15,7 @@
 use super::addops::die;
 use super::addrun::{self, End, Record, EX_FINISHED};
 use super::cli::{self, EX_NO, SWITCHES};
-use super::{addcheck, additem, addops, addsteps, admission, admit, admitops, gate, store, story};
+use super::{addcheck, additem, addops, admission, admit, admitops, gate, store, story};
 use super::{hold, takes, writers};
 use crate::ask::relay::Caller;
 use crate::call::{Call, EX_TEMPFAIL};
@@ -113,10 +113,26 @@ pub(super) struct Setting {
     pub(super) dir: PathBuf,
     entry: PathBuf,
     bin: PathBuf,
-    map: PathBuf,
+    pub(super) map: PathBuf,
 }
 
-fn env(k: &str) -> Option<String> {
+impl Setting {
+    /// The lib an item event sources for its dispatch wake (item_event's --wake-lib).
+    pub(super) fn wake_lib(&self) -> String {
+        self.bin
+            .join("../lib/dispatch-wake.sh")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// The bash entry's `glue <args>` (lib/glue.sh): a bash helper a native verb still reads, its stdout
+    /// with trailing newlines cut.
+    pub(super) fn glue(&self, args: &[&str]) -> (i32, String) {
+        probe(&self.entry, &[&["glue"], args].concat())
+    }
+}
+
+pub(super) fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
 
@@ -262,7 +278,7 @@ fn from_known(from: &str) -> bool {
 }
 
 /// The priority words as a message reads them: `urgent, high, normal or low`.
-fn prio_list() -> String {
+pub(super) fn prio_list() -> String {
     let w = agent_core::priority::words();
     match w.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
@@ -384,7 +400,6 @@ pub(super) fn world_args(s: &Setting) -> Vec<String> {
         ("--desk-start-min", DESK_START_MIN.into()),
         ("--prio-words", agent_core::priority::words().join(" ")),
         ("--glue", path(s.entry.clone())),
-        ("--map", path(s.map.clone())),
     ];
     if let Some(now) = env("AGENT_QUEUE_NOW") {
         v.push(("--now", now));
@@ -424,7 +439,7 @@ pub fn verb(args: &[String]) -> i32 {
 
 /// The days the admission log keeps, as set: AGENT_QUEUE_HELD_DAYS (a test's), else
 /// queue.AQ_HELD_DAYS (the op checks it is a whole number above 0).
-fn held_days(s: &Setting) -> String {
+pub(super) fn held_days(s: &Setting) -> String {
     env("AGENT_QUEUE_HELD_DAYS")
         .unwrap_or_else(|| probe(&s.bin.join("settings"), &["get", "queue.AQ_HELD_DAYS"]).1)
 }
@@ -648,7 +663,7 @@ fn row_promote(row: &str, project: &str, reg: Option<&Registry>) -> String {
     let (board, prof) = reg.map_or_else(
         || (String::new(), String::new()),
         |r| {
-            let p = addsteps::project_of_code(r, code).unwrap_or(project);
+            let p = r.of_code(code).unwrap_or(project);
             let (b, l, _) = story::project_board(r, p);
             (b, l)
         },
@@ -712,8 +727,16 @@ struct Ctx {
 }
 
 /// The add-run flags (addrun::FLAGS) of this add: its values, the caller and the queue's settings.
+/// Dispatch's own adds, a plan's phases and a validate item (held on its author's item, which has no row
+/// for a board row to wait on) may wait in queued/ on a gate; anyone else's held add goes to its board row
+/// (addsteps::Admit queue_holds, ar-10197).
+fn queue_holds(a: &Args, caller: &Caller, phase: &Phase) -> bool {
+    caller.kind == "dispatch" || !phase.plan.is_empty() || a.from == "auto:validate"
+}
+
 fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> Vec<String> {
     let v: Vec<(&str, String)> = vec![
+        ("--map", s.map.to_string_lossy().into_owned()),
         ("--project", a.project.clone()),
         ("--mode", a.mode.clone()),
         ("--priority", a.priority.clone()),
@@ -741,6 +764,7 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         ("--land", flag(caller.land())),
         ("--pull", flag(caller.pull())),
         ("--pull-ok", flag(x.pull_ok)),
+        ("--queue-holds", flag(queue_holds(a, caller, phase))),
         ("--caller-item", caller.item.clone()),
         ("--me", env("AGENT_QUEUE_ITEM").unwrap_or_default()),
         ("--plan", phase.plan.clone()),
@@ -756,21 +780,15 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         ),
         ("--sid", env("CLAUDE_CODE_SESSION_ID").unwrap_or_default()),
         ("--aq-by", x.aq_by.clone()),
-        (
-            "--wake-lib",
-            s.bin
-                .join("../lib/dispatch-wake.sh")
-                .to_string_lossy()
-                .into_owned(),
-        ),
+        ("--wake-lib", s.wake_lib()),
     ];
     v.into_iter()
         .flat_map(|(k, x)| [k.to_string(), x])
         .collect()
 }
 
-/// A --running add that overlaps a live item: a queued one records `overlaps:` this item, so
-/// dispatch skips it while this one runs, and a running one's session is told. Best effort: a
+/// A --running add that overlaps a live item: a queued one records `overlaps:` this item, a fact
+/// dispatch holds no start on, and a running one's session is told. Best effort: a
 /// failure is a stderr line, never a failed add.
 fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
     if rec.overlap.is_empty() || !a.running {
