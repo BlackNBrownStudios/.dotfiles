@@ -43,6 +43,7 @@ prune_labels() { ledger_store prune-labels "$1"; }
 
 # label <who> [+name|-name|^name ...]: add, remove or flip labels, put them on the session's tmux window,
 # then print them. `label self` may not add the human's `manual`; a session held open takes `stay` (ar-4124).
+# A gone session, named by its full id, takes only -name: the let-go that clears coordinator-gone (ar-10529).
 label() { ledger_store label "$@"; }
 
 # tmux_project <state document>: per server, set both options on every session's window and clear
