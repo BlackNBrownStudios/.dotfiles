@@ -930,7 +930,7 @@ cmd_hosts() {
   [ -n "$json" ] || ! fleet-lease held >/dev/null 2>&1 || { room=$(holder_room)
     say "$FLEET_HOST holds the lease; its memory has room for ${room%% *} more session(s) of its own (${room#* }); the rest place on the workers"; }
   probe_hosts
-  queue=$(agent-queue list --json --state active 2>/dev/null)
+  queue=$(active_items)
   rows=$(host_rows "$queue")
   [ -n "$rows" ] || { [ -n "$json" ] || say "no fleet workers in $(fleet_inventory || echo the inventory)"; return 0; }
   if [ -n "$json" ]; then printf '%s\n' "$rows"

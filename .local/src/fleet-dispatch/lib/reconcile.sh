@@ -987,7 +987,7 @@ reap_archive() {
     mark="$DIR/archived/${slug//\//_}@${host:+$host:}$sess@$(jq -r '.started // "" | gsub("[^0-9A-Za-z]"; "")' <<<"$5" 2>/dev/null)"
     [ ! -e "$mark" ] || return 0 ;;
   esac
-  out=$(agent-queue list --json --state active 2>/dev/null |
+  out=$(active_items |
     jq -rs --arg me "$slug" --arg s "$2:$sess" --arg h "$host" \
       'first(.[] | select(.slug != $me and .state != "queued" and .session == $s and (.host // "") == $h) | .slug) // ""') ||
     { logline "reaped $sess: queue item $slug's tree not archived: the queue did not read"; return 0; }

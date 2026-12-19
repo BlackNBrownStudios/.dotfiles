@@ -62,7 +62,7 @@ tier3_pick() {
 # A waiting diff spends nothing on its source, so it holds no live slot (trainee-steady-queue P1); the live
 # ones are the source's (claude-acct room --source).
 ladder_counts() {
-  shared_read active-queue agent-queue list --json --state active 2>/dev/null | jq -sre --arg h "$1" '[.[] | select(.state != "queued" and .state != "running" and .agent == $h
+  shared_read active-queue active_items | jq -sre --arg h "$1" '[.[] | select(.state != "queued" and .state != "running" and .agent == $h
     and ((.trainee // .direct // "") | startswith($h + ":")))] | length'
 }
 
@@ -715,7 +715,7 @@ canary_top_up() {
   [ -z "$out" ] || say "canary top-up (keep $DISPATCH_CANARY_KEEP, $have queued, $want wanted$note): ${out//$'\n'/; }"
   # A top-up that failed (rc not 0: an unreadable queue or scores, a lane that could not queue) is not
   # stamped, so the next pass asks again; one that ran and queued nothing waits (canary_idle).
-  if grep -qE ': [1-9][0-9]* queued for ' <<<"$out"; then rm -f "$DIR/canary-idle"
+  if grep -qE ': [1-9][0-9]* queued for ' <<<"$out"; then rm -f "$DIR/canary-idle"; unset NEXT_QUEUED
   elif [ "$rc" = 0 ]; then printf '%s %s\n' "$(date +%Gw%V)" "$(date +%s)" >"$DIR/canary-idle"; fi
 }
 

@@ -80,16 +80,12 @@ tmux_project() {
 # letter and N ("21:30 s3" is the session's own median over 3 phases, "p16" the project's), its
 # calibration suffix dropped, anything else as it is. fleet-bench reads only its own files, so one call per tick is cheap; how
 # it estimates is its business (the fleet-bench skill), the board only shows the answer. [raw file] keeps
-# the bench's own lines for overdue_of, and a failed read is named unreadable there.
+# the bench's own lines for overdue_of, and a failed read is named unreadable there. The cells: tick.rs eta_cells.
 eta_cells() {
   local raw
   raw="$("${FLEET_BENCH:-fleet-bench}" eta --json 2>/dev/null)" || { [ -z "${1:-}" ] || unreadable "fleet-bench eta"; }
   [ -z "${1:-}" ] || printf '%s\n' "$raw" > "$1"
-  printf '%s\n' "$raw" | jq -r --arg today "$(date +%F)" '
-    select(type == "object" and .eta_epoch != null and (.finished | not))
-    | .eta_epoch as $e
-    | ($e | strflocaltime(if ($e | strflocaltime("%F")) == $today then "%H:%M" else "%a %H:%M" end)) as $at
-    | [.session_id, ([$at, (.basis // empty | sub("^(?<k>[a-z])[a-z]*-median\\((?<n>[0-9]+)\\)( .*)?$"; "\(.k)\(.n)"))] | join(" ")), $e] | @tsv' 2>/dev/null
+  printf '%s\n' "$raw" | sess_store eta-cells 2>/dev/null
   return 0 # no bench, or a failed read, is no estimate: the column reads -
 }
 
@@ -151,23 +147,8 @@ board_cells() {
 # transitions <previous cells file> <current cells file> -> one line per session that
 # appeared, left, or changed a stage cell: "target  ci pending -> fail, stage ... (reason)". The
 # new: and gone rows end in " sid=<session id>": a target like hub/dotfiles:3 is reused within a
-# day, so only the id ties a close to the shepherd nudge that preceded it (ar-2013).
-transitions() {
-  awk -F'\t' '
-    BEGIN { split("- - sync conflicts tree pr ci plan quality stage labels", name, " ") }
-    NR == FNR { prev[$1] = $0; next }
-    {
-      seen[$1] = 1
-      if (!($1 in prev)) { print $2 "  new: " $10 " (" $14 ") sid=" $1; print $2 "  project - -> " $21; next }
-      split(prev[$1], p, "\t"); out = ""
-      for (i = 3; i <= 11; i++)
-        if (p[i] != $i) out = out (out == "" ? "" : ", ") name[i] " " p[i] " -> " $i
-      # The project is the last cell, so a watch.state written before it has none: "-" is its old value.
-      if (p[21] != $21) out = out (out == "" ? "" : ", ") "project " (p[21] == "" ? "-" : p[21]) " -> " $21
-      if (out != "") print $2 "  " out (p[10] != $10 ? " (" $14 ")" : "")
-    }
-    END { for (s in prev) if (!(s in seen)) { split(prev[s], p, "\t"); print p[2] "  gone sid=" s } }' "$1" "$2"
-}
+# day, so only the id ties a close to the shepherd nudge that preceded it (ar-2013). The rule: tick.rs.
+transitions() { sess_store transitions -- "$1" "$2"; }
 
 # keep_blind <previous cells file> <current cells file> <blind file> -> the current cells with each
 # row a failed source fed put back to its previous cells, so tick logs no blink for it and the next
@@ -176,17 +157,8 @@ transitions() {
 # read with a gap: the previous rows it did not list are kept, not gone) or "*" (the local
 # agent-panel failed: it feeds every row, so every row keeps its previous cells). A blind row with
 # no previous cells waits for a good read before it is new. Any other row is logged as read: one
-# blind source no longer holds the whole fleet (ar-1116, 2026-11-08 20:27 to 11-09 03:10).
-keep_blind() {
-  awk -F'\t' '
-    FILENAME == ARGV[1] { blind[$1] = 1; next }
-    FILENAME == ARGV[2] { prev[$1] = $0; order[++n] = $1; next }
-    blind["*"] { next }
-    !($1 in blind) { print; seen[$1] = 1; next }
-    $1 in prev { print prev[$1]; seen[$1] = 1 }
-    END { if (blind["*"] || blind["+"]) for (i = 1; i <= n; i++) if (!(order[i] in seen)) print prev[order[i]] }
-  ' "$3" "$1" "$2"
-}
+# blind source no longer holds the whole fleet (ar-1116, 2026-11-08 20:27 to 11-09 03:10). The rule: tick.rs.
+keep_blind() { sess_store keep-blind -- "$1" "$2" "$3"; }
 
 # pass: one collect, its rows in PASS_ROWS, with $CACHE the scratch dir every helper of the pass
 # writes. collect runs as a job in its own process group (set -m; stdin is /dev/null, so no read in
@@ -616,35 +588,8 @@ json_rows() {
 # (phase_runner), not on every session on the plan file (ar-1497); a runner with no row of its own
 # leaves it on the plan row. One verdict a session, the longest open: {phase ("phase k/n"), name,
 # age_min, expected_min, limit_min, escalate_min (how long a nudge waits before it goes to the human:
-# a phase-length, at least the floor), basis, plan_target (the row whose plan it is)}.
-overdue_of() {
-  # bounded: a number, flag or timestamp; a number or flag with a null or zero default
-  jq -cn --argjson now "$1" --argjson floor "${FLEET_OVERDUE_MIN:-60}" --slurpfile r "$2" --slurpfile e "$3" '
-    ($r | map({key: .session_id, value: .}) | from_entries) as $rows
-    | ($r | map(.target | split(":")[0])) as $live
-    | [$e[] | objects
-       | select((.finished | not) and .phase_min != null and .phase_since_epoch != null
-                and $rows[.session_id] != null and .phases_done < .phases_total)
-       | $rows[.session_id] as $o
-       | select(($o.wait_min == null and $o.landing_queue == null) and ($o.phase_queued | not))
-       | ([2 * .phase_min, $floor] | max) as $limit | (($now - .phase_since_epoch) / 60 | floor) as $wall
-       | select($wall >= $limit)
-       | ($o.phase_runner // null) as $run
-       | (if $run == null or $run == ($o.target | split(":")[0]) or ($live | index($run) | not) then $o
-          else ($r | map(select((.target | split(":")[0]) == $run))[0]) end) as $at
-       | select($at != null and ($at.wait_min == null and $at.landing_queue == null) and $at.active_min != null)
-       | (if $at == $o then .phase_active_base else 0 end) as $base
-       | select($base != null)
-       | ([[$at.active_min - $base, 0] | max, $wall] | min) as $age
-       | select($age >= $limit)
-       | {key: $at.session_id,
-          value: {phase: "phase \(.phases_done + 1)/\(.phases_total)",
-                  name: (if $at == $o then ($o.next_phase // "-")
-                         else (([$o.phases[]? | select(.state == "open")][0].name) // $o.next_phase // "-") end),
-                  age_min: $age, expected_min: .phase_min, limit_min: $limit,
-                  escalate_min: ([.phase_min, $floor] | max), basis: (.basis // null), plan_target: $o.target}}]
-    | group_by(.key) | map(max_by(.value.age_min)) | from_entries'
-}
+# a phase-length, at least the floor), basis, plan_target (the row whose plan it is)}. The rule: tick.rs overdue.
+overdue_of() { sess_store overdue --now "$1" --floor "${FLEET_OVERDUE_MIN:-60}" -- "$2" "$3"; }
 
 # write_state <started epoch> <rows>: print the rows as --json does, and replace the state
 # document with them, each session carrying its eta cell (eta_cells, reused from tick's pass). The document is built beside the target and renamed into place, so a
@@ -662,47 +607,12 @@ write_state() {
   stopped="$(fleet-dispatch stopped --json 2>/dev/null)"
   tmp="$(mktemp "$dir/.state.XXXXXX")" || return 1
   # The rows and asks go in by file: 77 sessions came to 136 KB, past the kernel's 128 KB cap on one argument.
-  printf '%s' "$json" > "$CACHE/rows" && printf '%s' "$asks" > "$CACHE/asks" || return 1
+  printf '%s' "$json" > "$CACHE/rows" && printf '%s' "$asks" > "$CACHE/asks" && printf '%s' "$stopped" > "$CACHE/stopped" || return 1
   overdue_of "$t" "$CACHE/rows" "$CACHE/eta.json" > "$CACHE/overdue" || { unreadable "overdue verdicts"; echo '{}' > "$CACHE/overdue"; }
-  # bounded: a number, flag or timestamp
-  if ! jq -n --argjson t "$t" --arg me "${FLEET_HOST:-}" --arg unread "$(sort -u "$CACHE/unreadable" 2>/dev/null)" --arg silent "$(sort -u "$CACHE/silent" 2>/dev/null)" \
-       --arg order "$BUCKET_ORDER" --arg finished "$BUCKET_FINISHED" --arg progress "$BUCKET_IN_PROGRESS" --arg idle_line "$FLEET_IDLE_MIN" \
-       --rawfile asks "$CACHE/asks" --rawfile rows "$CACHE/rows" --arg stopped "$stopped" --rawfile eta "$CACHE/eta" --slurpfile od "$CACHE/overdue" '
-      ($rows | split("\n") | map(select(length > 0) | fromjson)) as $r
-      | ($eta | split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: {eta: .[1], at: (.[2] // "" | tonumber? // null)}})
-         | from_entries) as $e
-      | {schema: 2, generated_epoch: $t, generated_at: ($t | todate),
-         # The machine that wrote this (fleet-hosts.sh FLEET_HOST): a row with no host runs here.
-         host: (if $me == "" then null else $me end),
-         # idle_min: the idle line (FLEET_IDLE_MIN) past which a session reads idle; the waits rule of fleet-dispatch reads it (ar-4662).
-         vocab: {buckets: ($order | split(" ")), finished: ($finished | split(" ")), in_progress: ($progress | split(" ")), idle_min: ($idle_line | tonumber? // null)},
-         unreadable: ($unread | split("\n") | map(select(length > 0))),
-         silent: ($silent | split("\n") | map(select(length > 0) | fromjson)),
-         sessions: ($r | map(select(.bucket | IN("NIGHTLY", "CHECKOUT", "SHARED") | not)
-                     | if $e[.session_id] then .eta = $e[.session_id].eta | .eta_epoch = $e[.session_id].at else . end
-                     | .overdue = ($od[0][.session_id] // null))),
-         main: ($r | map(select(.bucket | IN("NIGHTLY", "CHECKOUT"))
-                     | {repo: .target, id: .session_id, reason, fact, nudged, escalated, owners, wait_until})),
-         shared: ($r | map(select(.bucket == "SHARED")
-                     | {test: .target, id: .session_id, reason, fact, nudged, escalated, owners})),
-         asks: [$asks | split("\n")[] | select(length > 0) | split("\t") | . as $c
-                | {id: .[0], project: .[1], kind: .[4], question: (.[5] // "" | .[0:160]),
-                   task: (if (.[7] // "") == "" then null else .[7] end), created: .[11],
-                   session: (if (.[12] // "") == "" then null else .[12] end),
-                   claude_session: (if (.[15] // "") == "" then null else .[15] end),
-                   recommend: (if (.[10] // "") == "" then null else .[10] end),
-                   judge: (if (.[16] // "") == "" then null else .[16] end)}
-                  # audit_of is set only on an audit: hub-core Needs you leaves those out
-                  | if ($c[32] // "") != "" then . + {audit_of: $c[32]} else . end
-                  # judge_level is the answer judge level (self, repo, fleet, critical): the briefing batches an ask below critical
-                  | if ($c[33] // "") != "" then . + {judge_level: $c[33]} else . end],
-         stopped: [$stopped | split("\n")[] | fromjson? | objects]}
-      # Every bucket with its count, zeros included: a reader that keys on the buckets present
-      # would keep the last non-zero count of a bucket after it empties (agent-mqtt-publish did).
-      # The shepherd pass (label shepherd) is listed but not counted: it is not an agent session.
-      | .counts = ((.sessions | map(select((.labels // []) | index("shepherd") | not) | .bucket)) as $b
-          | (($order | split(" ")) + $b | unique)
-          | map(. as $k | {key: $k, value: ($b | map(select(. == $k)) | length)}) | from_entries)' > "$tmp"; then
+  # The document (schema 2, its keys and their whys): tick.rs state_doc.
+  if ! sess_store state-doc --now "$t" --host "${FLEET_HOST:-}" --order "$BUCKET_ORDER" --finished "$BUCKET_FINISHED" \
+       --progress "$BUCKET_IN_PROGRESS" --idle-min "$FLEET_IDLE_MIN" -- "$CACHE/unreadable" "$CACHE/silent" "$CACHE/asks" \
+       "$CACHE/rows" "$CACHE/stopped" "$CACHE/eta" "$CACHE/overdue" > "$tmp"; then
     rm -f "$tmp"; echo "fleet-sessions: could not build $STATE_FILE" >&2; return 1
   fi
   exec 8>"$dir/.lock"

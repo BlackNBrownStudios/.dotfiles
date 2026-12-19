@@ -69,7 +69,7 @@ judge_work() {
   local items titles
   [ "$DISPATCH_TWIN_TOP" -gt 0 ] || return 0
   # bounded: a day count
-  items=$({ agent-queue list --json --state active && agent-queue list --json --state done --since "${DISPATCH_TWIN_DAYS}d"; } 2>/dev/null) ||
+  items=$({ active_items && agent-queue list --json --state done --since "${DISPATCH_TWIN_DAYS}d"; } 2>/dev/null) ||
     { say "judge: could not read the queue, so no row is shown the work near it"; return 0; }
   # Each row's text, then each item's title (else its task's first line), one a line, as the titles the row grammar's
   # home, `notes row parse`, reads out of them: no type, area, hashtag or stamp.
