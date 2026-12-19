@@ -162,3 +162,56 @@ fn a_waiting_child_still_holds_its_epic_open() {
     assert_eq!(v["open_of"]["dm-1"], 1, "{v}");
     assert_eq!(ids_of(&v["rows"]), ["dm-1"], "the child is not a board row");
 }
+
+/// A sheet whose Waiting holds dm-3, a child of the epic dm-1, and dm-4, gated on dm-2.
+fn held_kin(tag: &str) -> Home {
+    let h = Home::new(tag);
+    std::fs::write(
+        h.sheet_path(),
+        "# demo\nVersion: v0.1.0\n\n## Inbox\n- the sound stutters\n\n## Waiting\n\
+         - [ ] feat(ui): menu art #of/dm-1 <!-- id:dm-3 -->\n\
+         - [ ] fix(ui): sound lags #after/dm-2 #owner/agent <!-- id:dm-4 -->\n\n## Tasks\n\n\
+         - [ ] fix(ui): old sound path <!-- id:dm-2 -->\n\n### Epics\n\
+         - [ ] epic(ui): new menus <!-- id:dm-1 -->\n",
+    )
+    .unwrap();
+    h
+}
+
+#[test]
+fn a_drop_names_its_waiting_waiter_and_settles_its_waiting_child() {
+    let h = held_kin("waiting-kin");
+    let o = agent(&h, &["drop", "--why", "stale", "dm-2"]);
+    ok(&o);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("dm-4 waits on dm-2"), "{err}");
+
+    ok(&agent(
+        &h,
+        &["drop", "--why", "stale", "--children", "drop", "dm-1"],
+    ));
+    assert!(!h.waiting().contains("id:dm-3"), "{}", h.sheet());
+    // A closed row on the agent sheet rolls into the version's notes.
+    let notes =
+        std::fs::read_to_string(h.0.join("notes/projects/current/demo/agent/versions/v0.1.0.md"))
+            .unwrap();
+    let child = notes.lines().find(|l| l.contains("id:dm-3")).expect(&notes);
+    assert!(
+        child.starts_with("- [x]") && child.contains("dropped:"),
+        "{notes}"
+    );
+}
+
+#[test]
+fn a_filed_dup_and_an_owner_change_act_on_a_waiting_row_in_place() {
+    let h = held_kin("waiting-dup");
+    ok(&agent(&h, &["file", "--dup", "dm-4", "sound stutters"]));
+    ok(&agent(&h, &["owner", "dm-4", "human"]));
+    let held = h.waiting();
+    let row = held.lines().find(|l| l.contains("id:dm-4")).expect(&held);
+    assert!(!row.contains("#owner/agent"), "{held}");
+    assert!(
+        held.contains("sound stutters"),
+        "the inbox words join dm-4: {held}"
+    );
+}

@@ -103,12 +103,17 @@ pub(crate) fn move_row<P: Fn(&str) -> bool>(
     let lines: Vec<String> = std::iter::once(row.trim_start().to_string())
         .chain(block)
         .collect();
-    let out = if to == TASKS {
-        md::insert_under_heading(&rest, TASKS, &lines)
+    Some((land(&rest, to, &lines), row))
+}
+
+/// `content` with the row block `lines` placed in `## <to>`: at the top of Tasks, last in any
+/// other section, made above Tasks when the sheet has none.
+pub(crate) fn land(content: &str, to: &str, lines: &[String]) -> String {
+    if to == TASKS {
+        md::insert_under_heading(content, TASKS, lines)
     } else {
-        put_in(&rest, to, &lines)
-    };
-    Some((out, row))
+        put_in(content, to, lines)
+    }
 }
 
 /// Does a waiting row still belong in Waiting once a verb rewrote it as `line`? Only a row not
