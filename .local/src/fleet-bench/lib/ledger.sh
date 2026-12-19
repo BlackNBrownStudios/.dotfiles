@@ -551,7 +551,9 @@ rc_diff() {
 rules_gates() {
   local base="${1:-origin/main}" root="$GATE_ROOT" ids f n id mb out="" line files=() legacy=()
   ids=$(jq -r 'select(.id != null) | .id' "$RULES_REGISTER" 2>/dev/null)
-  for f in $GATE_TOOLS; do [ -f "$root/$f" ] && files+=("$f"); done
+  # an entry that is not a script in the repo (gone, or a link to a built binary) would drop that tool's
+  # refusals from the scan unseen, so it is a problem: list the bash file itself (.local/src/<tool>/<tool>)
+  for f in $GATE_TOOLS; do [ -f "$root/$f" ] && [ ! -L "$root/$f" ] && files+=("$f") || out+="missing gate tool: $f: GATE_TOOLS names no script file at this path; list the bash file that holds the refusals"$'\n'; done
   # a split tool's old single file, .local/bin/<tool>, is where its libs' refusals came from
   for f in "${files[@]}"; do [[ $f =~ ^\.local/src/([^/]+)/ ]] && legacy+=(".local/bin/${BASH_REMATCH[1]}"); done
   while IFS= read -r f; do files+=("$f"); done < <(cd "$root" 2>/dev/null && find "$GATE_HOOKS_DIR" -type f \( -name '*.py' -o -name '*.sh' \) 2>/dev/null | sort)
