@@ -398,8 +398,8 @@ stuck_rows() {
 # pick: the top-up is not happening. Else nothing. Rows waiting on a judge are board_starved's.
 low_starved() {
   local depth started n lw=$DISPATCH_LOW_WATER
-  depth=$(queue_depth)
-  [ "$depth" -lt "$lw" ] 2>/dev/null || return 0
+  depth=$(queue_depth) || { echo "runnable unreadable, so the low water cannot be checked"; return 0; }
+  [ "$depth" -lt "$lw" ] || return 0
   started=$(last_run_start)
   [ -z "$started" ] || [ "$started" -lt "$1" ] || return 0
   n=$(picks "$(all_open)" "$lw" | grep -c . || true)

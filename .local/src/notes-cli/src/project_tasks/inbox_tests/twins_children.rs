@@ -714,73 +714,6 @@ fn a_dup_moves_its_open_children_onto_the_kept_row_and_refuses_a_loop() {
     );
 }
 
-// ar-5747: a dropped row never closes done, so a row gated #after/ on it waits for good. A
-// --why drop names each waiter with its own lane's command, and leaves every row as it was.
-#[test]
-fn a_why_drop_names_each_waiter_with_its_lanes_command() {
-    let rows = |r: &[(&str, Lane)]| -> Vec<(String, Lane)> {
-        r.iter().map(|(l, lane)| (l.to_string(), *lane)).collect()
-    };
-    let notes = waiter_notes(
-        "scratch",
-        "sc-1",
-        &rows(&[
-            (
-                "- [ ] feat(ui): the menu #after/sc-9 <!-- id:sc-1 -->",
-                Lane::Agent,
-            ),
-            (
-                "- [ ] fix(ui): flicker #high #after/SC-1 <!-- id:sc-2 -->",
-                Lane::Agent,
-            ),
-            (
-                "- [ ] fix(ui): sound #after/sc-1 <!-- id:sc-3 -->",
-                Lane::Human,
-            ),
-            (
-                "- [ ] fix(ui): other #after/sc-10 <!-- id:sc-4 -->",
-                Lane::Agent,
-            ),
-        ]),
-    );
-    assert_eq!(notes.len(), 2, "{notes:?}");
-    assert!(
-        notes[0].starts_with("sc-2 waits on sc-1")
-            && notes[0].contains("notes ptask scratch --owner agent tag --remove after/sc-1 sc-2"),
-        "{}",
-        notes[0]
-    );
-    assert!(
-        notes[1].contains("notes ptask scratch tag --remove after/sc-1 sc-3"),
-        "{}",
-        notes[1]
-    );
-
-    let v = vault(
-        "why-waiters",
-        "",
-        "- [ ] feat(ui): the menu #high <!-- id:sc-1 -->\n\
-             - [ ] fix(ui): menu sound #high #after/sc-1 <!-- id:sc-5 -->\n",
-    );
-    let pick = Pick::Id("sc-1".into());
-    let go = drop(
-        &v.p,
-        &v.log,
-        "scratch",
-        &pick,
-        Some("stale"),
-        None,
-        Lane::Human,
-        None,
-    );
-    assert_eq!(go.unwrap(), 0);
-    assert!(row_of(&v, "sc-1").contains("dropped: stale"));
-    assert!(
-        row_of(&v, "sc-5").contains("#after/sc-1"),
-        "no row is retagged"
-    );
-}
-
 // ar-6522: a move to another project leaves the row's open children on its source sheet, where no
 // row may name a parent on the destination (ucp-2670 stayed under ucp-2590, which was then
 // dup-closed on unity-core). A bare move over them is refused, and a refusal of the move itself
@@ -1170,10 +1103,8 @@ fn a_parent_of_an_unverified_child_closes_unverified() {
 // moved" while an item was queued on it. A parent a live item holds is that item's to close, and
 // a dup target took the dropped row's work, so neither closes with its last child.
 fn stub_queue(v: &Vault, script: &str) {
-    use std::os::unix::fs::PermissionsExt;
     let bin = v.root.join("agent-queue");
-    fs::write(&bin, script).unwrap();
-    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::exec_stub::write_exec(&bin, script);
     super::super::QUEUE.with(|q| *q.borrow_mut() = bin.to_string_lossy().into_owned());
 }
 

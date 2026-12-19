@@ -157,6 +157,19 @@ load 'common'
   [ "$(field "$(item queued d)" after)" = "c b" ]
 }
 
+# ar-10417: p11 sat after p14 in a chain p11 <- p12 <- p13 <- p14, so none of the four could start.
+@test "set after= refuses a cycle through other items, and leaves the item as it was" {
+  "$AQ" add --project game --slug a --running "a" >/dev/null
+  "$AQ" add --project game --slug b --after a "b" >/dev/null
+  "$AQ" add --project game --slug c --after b "c" >/dev/null
+  run "$AQ" set a after=c
+  assert_failure
+  assert_output --partial "--after c: a would wait in a cycle (a -> c -> b -> a)"
+  [ -z "$(field "$(item running a)" after)" ]
+  run "$AQ" set c after=a,b
+  assert_success
+}
+
 # ar-10087: four validate items had after: cleared; each read free, was picked every pass, and start refused it.
 @test "set after= refuses to leave a validate item no author, and a validate item with none reads dead" {
   "$AQ" add --project game --slug a --running "a" >/dev/null
@@ -682,6 +695,7 @@ load 'common'
   jq -n '{rows: ([{id: "ar-1", state: "open", tags: ["after/ar-2", "size/s"]}, {id: "ar-2", state: "doing", tags: ["rbw/infra/x"]},
                  {id: "ar-9", state: "open", tags: ["after/ar-4"]},
                  {id: "ar-7", state: "open", tags: ["ask/abc12x/a"], tags_cased: ["ask/AbC12x/a"]}]),
+          waiting: [{id: "ar-8", state: "open", tags: ["after/ar-3"]}],
           done: [{id: "ar-3", state: "done", marker: "id:ar-3 done:2026-11-01", tags: ["rbw/infra/gone"]}],
           elsewhere: [{id: "ar-4", state: "done", marker: "id:ar-4 filed:2026-11-01 dropped: on the game sheet"},
                       {id: "ar-5", state: "open", version: "v0.9.0", marker: "id:ar-5"},
@@ -718,13 +732,14 @@ load 'common'
   assert_failure 3
   assert_output --partial "pending  after/ar-2: after ar-2 (notes board --json failed)"
   mv "$SANDBOX/good.json" "$NOTES_FIXTURE/board.json"
-  # --all: the open rows' gates only, no other tag and no closed row's: the open board, then one --id read.
+  # --all: the open rows' gates only, Waiting's included (ar-8's), no other tag and no closed row's: the
+  # open board with Waiting, then one --id read.
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" gate --json --all
   assert_failure 3
-  [ "$(jq -sr 'map(.tag) | sort | join(" ")' <<<"$output")" = "after/ar-2 after/ar-4 ask/AbC12x/a rbw/infra/x" ]
+  [ "$(jq -sr 'map(.tag) | sort | join(" ")' <<<"$output")" = "after/ar-2 after/ar-3 after/ar-4 ask/AbC12x/a rbw/infra/x" ]
   [ "$(st ask/AbC12x/a)" = "pending|ask AbC12x=a (pending)" ]
-  [ "$(grep -c '^notes board --json$' "$NOTES_FIXTURE/calls.log")" = 1 ]
+  [ "$(grep -c '^notes board --json --waiting$' "$NOTES_FIXTURE/calls.log")" = 1 ]
   [ "$(grep -c '^notes board --json --id' "$NOTES_FIXTURE/calls.log")" = 1 ]
   # Once ar-2 closes done, ar-1's gate clears.
   jq '.done += [.rows[1] | .state = "done" | .marker = "id:ar-2 done:2026-11-18"] | .rows |= map(select(.id != "ar-2"))' \
@@ -1103,13 +1118,18 @@ nrun() {
   assert_output "nightly:game (test.yml running)"
 }
 
-@test "every writer leaves a waiting item held in queued/ with no gate on a board row: an add, --plan, a set of tags= or after= and a move back to queued" {
+@test "a session's held add and --plan's later phases file gated board rows; dispatch's add, a set of tags= or after= and a move back to queued leave the item held in queued/ (ar-10197, ar-10518)" {
   story_notes; gate_rbw
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   echo 1 > "$NOTES_FIXTURE/story.seq"
+  # A session's add on a missing rbw item cannot start now: its row waits on the board, gated, and no item is written.
+  CLAUDE_CODE_SESSION_ID=s-1 run "$AQ" add --project level --priority low --tags rbw:infra/missing --slug hkey "chore(deploy): the human's key"
+  assert_failure 5
+  assert_output --partial "held hkey -> level:lv-1 (#rbw/infra/missing)"
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-hkey.md 2>/dev/null)" ] || fail "the held add wrote an item"
   : > "$NOTES_FIXTURE/calls.log"
-  # An add on a missing rbw item queues it held, its story row ungated and naming it.
-  CLAUDE_CODE_SESSION_ID=s-1 run "$AQ" add --project level --priority low --tags rbw:infra/missing --slug key "chore(deploy): the key"
+  # Dispatch's add on the same missing item queues it held, its story row ungated and naming it.
+  run "$AQ" add --project level --priority low --tags rbw:infra/missing --slug key "chore(deploy): the key"
   assert_success
   assert_equal "$("$AQ" show key --json | jq -r '"\(.state)|\(.hold)"')" "queued|rbw:infra/missing (not in rbw yet)"
   assert_called '--detail=item: key'
@@ -1117,11 +1137,14 @@ nrun() {
   run "$AQ" add --project level --after base --slug next "feat(menu): next"
   assert_success
   assert_equal "$("$AQ" show next --json | jq -r .hold)" "after base"
-  # A plan's chain is items: each phase waits on the one its line names by after:, no row id in between.
+  # --plan is the one writer that gates a board row: a later phase is its own row #after/ the row before
+  # (ar-10518, which reverses ar-3628 P3's item chain); only the first phase is an item.
   printf '# P\n\n## Phases\n\n- [ ] one\n- [ ] two (after 1; needs one)\n- [ ] three (after 2; needs two)\n' > "$SANDBOX/inv.md"
   run "$AQ" add --plan "$SANDBOX/inv.md" --project level
   assert_success
-  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | startswith("inv-"))) | map("\(.slug)=\(.hold // "")") | join(" ")')" "inv-p1= inv-p2=after inv-p1 inv-p3=after inv-p2"
+  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | startswith("inv-"))) | map("\(.slug)=\(.hold // "")") | join(" ")')" "inv-p1="
+  assert_line --regexp '^held inv-p2 -> level:lv-[0-9]+ \(#after/lv-[0-9]+\)$'
+  assert_line --regexp '^held inv-p3 -> level:lv-[0-9]+ \(#after/lv-[0-9]+\)$'
   # A set that gives a queued item a hold leaves it queued, held; with a row or without one.
   "$AQ" add --project level --slug other "feat(menu): other" >/dev/null
   "$AQ" add --project game --slug bare "bare" >/dev/null
@@ -1140,7 +1163,7 @@ nrun() {
   run "$AQ" move mv queued --if running
   assert_success
   assert_equal "$("$AQ" show mv --json | jq -r '"\(.state)|\(.hold)"')" "queued|rbw:infra/missing (not in rbw yet)"
-  # No writer put a gate on a board row.
+  # No writer but the session's add and --plan put a gate on a board row.
   assert_not_called '--add rbw/'
   assert_not_called '#rbw/'
   assert_not_called '#after/'
@@ -1206,7 +1229,7 @@ nrun() {
   assert_failure 3; assert_output --partial '"state":"pending"'
 }
 
-@test "a hand add --after an item running with an open PR waits in the queue until that item closed ok; so do a plan phase's add and a validate item's with no --pr, and a landing follow-up (ar-4537, ar-10426)" {
+@test "a hand add --after an item running with an open PR waits on its board row until that item closed ok; a dispatch add and a validate item's with no --pr wait in the queue, and a landing follow-up on its row (ar-4537, ar-10426, ar-10197)" {
   story_notes; stack_gh
   # The incident: base came from the board (no row: line), runs with an open PR recorded (a partial
   # landing leaves its other PRs so), and the human's own session adds a landing after it.
@@ -1217,14 +1240,15 @@ nrun() {
   export CLAUDE_CODE_ENTRYPOINT=cli
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --project level --after base --priority normal --slug hand "chore(x): land the fix after base lands"
-  assert_success
-  assert_equal "$("$AQ" show hand --json | jq -r '"\(.state)|\(.hold)|\(.stacked_on // "")"')" "queued|after base|"
-  assert_not_called '#after/'
+  assert_failure 5
+  assert_output --partial "held hand -> level:"
+  assert_output --partial "(#after/lv-1)"
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-hand.md 2>/dev/null)" ] || fail "the held add wrote an item"
   run grep -c "fleet-dispatch start" "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  # A plan phase's add with the same after: waits too: base's open PR is no base to build on (ar-10426).
+  # Dispatch's add with the same after: waits in the queue, unstacked: base's open PR is no base to build on (ar-10426).
   printf '# P\n' > "$SANDBOX/p.md"
-  run env CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --after base --slug phase "Phase 2 of the plan $SANDBOX/p.md: b"
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --after base --slug phase "Phase 2 of the plan $SANDBOX/p.md: b"
   assert_success
   assert_equal "$("$AQ" show phase --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "after base|"
   # A validate item names no PR to review here (no --pr), so it never stacks on base's: it waits (ar-7583).
@@ -1238,24 +1262,26 @@ nrun() {
   assert_output --partial "(#after/lv-1)"
 }
 
-@test "the human's own high add --after a running item with an open PR starts no session, a plan phase's too; an add with no after: starts at once (ar-8408, ar-10426)" {
+@test "the human's own high add --after a running item with an open PR starts no session and waits on its board row, a plan phase's text too; an add with no after: starts at once (ar-8408, ar-10426, ar-10197)" {
   story_notes; stack_gh
   "$AQ" add --project level --slug base --from board:level:lv-1 "a" >/dev/null
   "$AQ" move base running >/dev/null
   "$AQ" set base pr=Org/game#7 >/dev/null
   "$AQ" add --project level --slug other --from board:level:lv-2 "b" >/dev/null
-  # The human in their own interactive session: the caller whose add starts at once (caller_at_hand).
+  # The human in their own interactive session: the caller whose add starts at once (the hand caller).
   export AGENT_CALLER_FAKE='{"kind":"human","claude":true}'
   printf '# P\n' > "$SANDBOX/p.md"
   : > "$NOTES_FIXTURE/calls.log"
   # Priority high is the default and the one that starts at add: the hold is what keeps it queued.
   run "$AQ" add --project level --priority high --after base --slug hand "chore(x): follow base"
-  assert_success
-  assert_equal "$("$AQ" show hand --json | jq -r '"\(.state)|\(.hold)|\(.stacked_on // "")"')" "queued|after base|"
-  # A plan phase after base and a queued item waits on both: base's open PR is no base to build on (ar-10426).
+  assert_failure 5
+  assert_output --partial "(#after/lv-1)"
+  # A plan phase's text after base and a queued item waits on both rows: base's open PR is no base to build on (ar-10426).
   run "$AQ" add --project level --priority high --after "base other" --slug phase "Phase 2 of the plan $SANDBOX/p.md: b"
-  assert_success
-  assert_equal "$("$AQ" show phase --json | jq -r '"\(.state)|\(.hold)|\(.stacked_on // "")"')" "queued|after base other|"
+  assert_failure 5
+  assert_output --partial "#after/lv-1"
+  assert_output --partial "#after/lv-2"
+  for s in hand phase; do [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-$s.md 2>/dev/null)" ] || fail "the held add wrote $s"; done
   run grep -c "fleet-dispatch start" "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # NEGATIVE CONTROL: the same add with no after: starts at once, the start path this test reaches.
@@ -1267,7 +1293,7 @@ nrun() {
 }
 
 # validate-ar-7557-ff81bbf1 reviewed unity-core-playground#3750 after ar-7557 had closed on home-config#2045, so
-# stack_pr read no open PR and dispatch cut its worktree in dotfiles, the item's project repo.
+# the evaluator read no open PR and dispatch cut its worktree in dotfiles, the item's project repo.
 @test "a validate item stacks on the PR it reviews (add --pr, its review_pr:), whether its author is live or closed ok (ar-7583)" {
   story_notes; stack_gh
   echo OPEN > "$SANDBOX/pr-8"
@@ -1291,8 +1317,8 @@ nrun() {
   assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "|"
 }
 
-# ar-7583 left a fallback: a validate item whose review PR did not read OPEN stacked on its author's other open PR
-# (stack_pr). ar-6675 had .dotfiles#4130 under review and .dotfiles-private#33 open, so its review was cut in
+# ar-7583 left a fallback: a validate item whose review PR did not read OPEN stacked on its author's other open PR.
+# ar-6675 had .dotfiles#4130 under review and .dotfiles-private#33 open, so its review was cut in
 # .dotfiles-private; 14 reviews went to the other repo, and two of those trees became 160 MB bundles (2026-12-08).
 @test "a validate item whose review PR is unread or merged waits on its live author, never on the author's other open PR" {
   story_notes; stack_gh

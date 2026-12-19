@@ -126,7 +126,7 @@ fn refuse_dup_into_dead_work(p: &Profile, dup: Option<&str>) -> Result<()> {
     if let Some(dead) = dead_work(p, d)? {
         bail!(
             "{dead}, so a dup of it would close this row's work undelivered: if that work is \
-             gone, drop it with --why \"<why>\" (which names the rows waiting on it); if it moved, \
+             gone, drop it with --why \"<why>\" (which frees the rows waiting on it); if it moved, \
              --dup the row it moved to"
         );
     }

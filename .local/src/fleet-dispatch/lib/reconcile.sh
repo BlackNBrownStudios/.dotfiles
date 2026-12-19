@@ -383,7 +383,7 @@ settle_other_answer() {
   # The option it picks (agent-ask answer-names: "b", "b (human: ...)", "B"), and that option's meaning
   # from option_notes:, pipe-aligned with options:. The meaning is a skip only when it opens with one, so
   # "run it, do not cancel the deploy" is no skip.
-  pick=$(agent-ask answer-names "$aid" </dev/null 2>/dev/null)
+  pick=$(ask_read answer-names "$aid")
   if [ -n "$pick" ] && [[ $pick != *$'\n'* ]]; then
     IFS='|' read -r -a os <<<"$(sed -n '/^options: */{s///p;q;}' <<<"$ask")"
     IFS='|' read -r -a ns <<<"$(sed -n '/^option_notes: */{s///p;q;}' <<<"$ask")"
@@ -933,7 +933,7 @@ inbox_plan_items() {
 # inbox_shape_plan <line json> -> the one-phase plan inbox_plan_items queues for an Inbox line: the line, its details,
 # and what its session does (write a plan of S or M phases, queue it, and take the line off the Inbox, that plan its record).
 # Its phase is typed check(inbox-shape): check's kinds.json exit is report, not pr, so a close reads unrated, not no-pr
-# (OUTCOME_JQ; ar-8837). The area is its own, so it names no file a row of a real inbox area could share.
+# (fleet src/queue/outcome.rs; ar-8837). The area is its own, so it names no file a row of a real inbox area could share.
 inbox_shape_plan() {
   jq -r "$INBOX_SHAPE_PLAN_JQ" <<<"$1"
 }
@@ -987,7 +987,7 @@ reap_archive() {
     mark="$DIR/archived/${slug//\//_}@${host:+$host:}$sess@$(jq -r '.started // "" | gsub("[^0-9A-Za-z]"; "")' <<<"$5" 2>/dev/null)"
     [ ! -e "$mark" ] || return 0 ;;
   esac
-  out=$(agent-queue list --json --state active 2>/dev/null |
+  out=$(active_items |
     jq -rs --arg me "$slug" --arg s "$2:$sess" --arg h "$host" \
       'first(.[] | select(.slug != $me and .state != "queued" and .session == $s and (.host // "") == $h) | .slug) // ""') ||
     { logline "reaped $sess: queue item $slug's tree not archived: the queue did not read"; return 0; }

@@ -77,7 +77,7 @@ srcs() {
   printf '%s\n' "$rows" > "$NOTES_FIXTURE/sources.json"
 }
 
-# A harness's `ready` as the real map states it (lib launch-ready.sh): a Claude TUI pane waits on the text its mode shows,
+# A harness's `ready` as the real map states it (`agent-ask launch-ready`): a Claude TUI pane waits on the text its mode shows,
 # a headless run takes its brief as an argument. JSON, for jq --argjson or spliced into a jq program.
 READY_TUI='{"signal": "pane-text", "text": {"bypassPermissions": "bypass permissions on", "plan": "plan mode on"}}'
 READY_NONE='{"signal": "none", "why": "its brief is an argument of its command"}'
@@ -95,6 +95,8 @@ setup() {
   load "$tests_dir/helpers/sandbox"
   sandbox_init basic
   agent_conf_seed
+  # This machine is state, as in sandbox_fleet and fleet_sessions/common.bash, never the host it runs on: unpinned, fleet-hosts.sh sets FLEET_HOST to the hostname, so on razer-laptop the fixture's worker of that name read as this machine and `hosts` listed none (ar-10174). A test that plays the worker exports FLEET_HOST=razer-laptop itself.
+  export FLEET_HOST=state
   export FLEET_DISPATCH_DIR="$HOME/.agent/dispatch"
   export PLAN_CUTOVER_EPOCH=0   # every approval is after the cutover unless a test is about it, so no test reads the wall clock against the shipped moment (merry-wondering-gizmo P9)
   sandbox_worlds

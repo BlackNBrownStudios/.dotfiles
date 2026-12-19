@@ -64,23 +64,20 @@ pub(super) fn retarget(
 ) -> Option<(String, String, String)> {
     let aim = |l: &str| project_sweep::retag(l.trim_end(), to, Some(to) == cur).0;
     let named = !matches!(pick, Pick::Words(_));
-    let (new, matched) = md::edit_first_in_section(
-        content,
-        sheet::TASKS,
-        |l| {
-            pick.hits(l)
-                && (sheet::version_of(l, cur) != Some(to)
-                    || (named && !crate::epics::in_some_version(l)))
-        },
-        |l| Some(aim(l)),
-    )?;
+    let hit = |l: &str| {
+        pick.hits(l)
+            && (sheet::version_of(l, cur) != Some(to)
+                || (named && !crate::epics::in_some_version(l)))
+    };
+    let from = sheet::section_of(content, hit);
+    let (new, matched) = md::edit_first_in_section(content, from, hit, |l| Some(aim(l)))?;
     let aimed = aim(&matched);
     Some((new, matched, aimed))
 }
 
-/// The first open row matching `pick`, in sheet order.
+/// The first open row matching `pick`: Tasks in sheet order, then Waiting.
 pub(super) fn find_open(content: &str, pick: &Pick) -> Option<String> {
-    sheet::open_rows(content)
+    sheet::identity_rows(content)
         .into_iter()
         .find(|(_, l)| pick.hits(l))
         .map(|(_, l)| l.trim_end().to_string())
@@ -245,7 +242,7 @@ pub(crate) fn relane_in(
     details: &[String],
 ) -> Option<(String, String)> {
     let lines: Vec<&str> = content.lines().collect();
-    let span = md::section_span(&lines, sheet::TASKS)?;
+    let span = md::section_span(&lines, sheet::section_of(content, |l| pick.hits(l)))?;
     let i = span
         .clone()
         .find(|&i| md::is_open_task(lines[i]) && pick.hits(lines[i]))?;
@@ -422,8 +419,8 @@ pub(super) fn lift_into(
     }
     // The row's detail lines and child rows go with it: left behind, they would read as the
     // row above's.
-    let Some((cut, line, block)) =
-        md::cut_first_block_in_section(src, sheet::TASKS, |l| pick.hits(l))
+    let from = sheet::section_of(src, |l| pick.hits(l));
+    let Some((cut, line, block)) = md::cut_first_block_in_section(src, from, |l| pick.hits(l))
     else {
         return Ok(None);
     };
@@ -439,7 +436,8 @@ pub(super) fn lift_into(
     };
     let mut landed = vec![line.clone()];
     landed.extend(block);
-    let grown = md::insert_under_heading(dest, sheet::TASKS, &landed);
+    // A waiting row still waits on the destination.
+    let grown = sheet::land(dest, from, &landed);
     Ok(Some(Lifted {
         src: cut,
         dest: grown,
@@ -496,8 +494,9 @@ pub fn step(
     crate::window::refuse_queued(&proj, &line, writer, &format!("{dir_word} of"))?;
 
     let (retagged, note) = project_sweep::retag(&line, to, to == cur);
+    let from = sheet::section_of(&content, |l| pick.hits(l));
     let Some((new, _)) =
-        md::edit_first_in_section(&content, sheet::TASKS, |l| pick.hits(l), |_| Some(retagged))
+        md::edit_first_in_section(&content, from, |l| pick.hits(l), |_| Some(retagged))
     else {
         bail!("could not retag '{pick}'");
     };
@@ -1063,7 +1062,8 @@ pub(crate) fn proof_stamp(proof: Option<&str>, unverified: Option<&str>) -> Resu
 /// `notes ptask <name> drop --why "<why>" | --dup <id> <query>` - close the first matching open
 /// task undelivered. The row stays, ticked, with `dropped: <why>` or `dup:<id>` in its
 /// marker, so its id is never reused, its detail lines stay under it, and the sweep and roll
-/// treat it as any closed row. There is no delete.
+/// treat it as any closed row. There is no delete. A `--why` drop takes `#after/<id>` off each
+/// open row waiting on it ([`free_waiters`]).
 #[allow(clippy::too_many_arguments)]
 pub fn drop(
     p: &Profile,
@@ -1076,16 +1076,6 @@ pub fn drop(
     children: Option<&Children>,
 ) -> Result<i32> {
     let stamp = crate::board::id_rows::drop_stamp(p, why, dup)?;
-    // Read before any write, so the report cannot fail once the row is closed.
-    let waiters = match (dup, sheet_and_content(p, name)?) {
-        (None, Some((_, content))) => {
-            match find_open(&content, pick).and_then(|r| md::row_id(&r)) {
-                Some(id) => waiter_notes(name, &id, &live_rows_with_lane(p, name)?),
-                None => Vec::new(),
-            }
-        }
-        _ => Vec::new(),
-    };
     // A dup's children carry on under the row it duplicates, unless --children says otherwise.
     let onto_id = dup.map(|d| d.trim().to_lowercase());
     let onto = onto_id.clone().map(Children::Onto);
@@ -1104,10 +1094,13 @@ pub fn drop(
     let (code, matched) = edit(p, log, name, pick, "dropped", Some(&stamp), lane, |l| {
         Some(close(l))
     })?;
-    if matched.is_some() {
-        for w in &waiters {
-            eprintln!("{w}");
-        }
+    // A dup needs no regate: `agent-queue gate` follows a dup-closed row to its target.
+    if let Some(id) = matched
+        .as_deref()
+        .filter(|_| dup.is_none())
+        .and_then(md::row_id)
+    {
+        free_waiters(p, log, name, &id, &[]);
     }
     let day = chrono::Local::now().date_naive();
     close_spent_parents(

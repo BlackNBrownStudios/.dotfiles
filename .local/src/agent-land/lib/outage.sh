@@ -80,7 +80,7 @@ outage_pick() {
   pick=${AGENT_LAND_OUTAGE_PICK:-$top/tests/pick.sh}
   [ -x "$pick" ] || fail outage "$pick: this repo has no test pick, so no outage run can stand in for its CI"
   mb=$(git merge-base HEAD "$remote/$base" 2>&1) || fail outage "git merge-base HEAD $remote/$base: $(lastline "$mb")"
-  err=$(mktemp)
+  err=$(scratch_mktemp) || fail outage "mktemp: no scratch for the test pick"
   outage_files=''
   for t in unit integ rust notes ui; do
     if ! out=$("$pick" "$t" "$mb" 2>"$err"); then
@@ -94,7 +94,6 @@ outage_pick() {
     fi
     [ -z "$msg" ] || break
   done
-  rm -f "$err"
   [ -z "$msg" ] || fail outage "$msg"
   outage_files=${outage_files# }
 }
@@ -165,7 +164,7 @@ outage_recall() {
 # outage_record: a merge with an Outage-land line (outage_line) had no CI judge it, so one item, held
 # OUTAGE_RECHECK s, runs tests.yml on <base> once Actions is back, and a red there becomes a red item.
 # merge_step_add says a failed add with the command to run by hand; the merge stands. Its kind is check, whose
-# kinds.json exit is report, so a green run closed with no PR reads unrated, not no-pr (OUTCOME_JQ; ar-8942,
+# kinds.json exit is report, so a green run closed with no PR reads unrated, not no-pr (fleet src/queue/outcome.rs; ar-8942,
 # as ar-8836 did for after-deploy items).
 outage_record() {
   local slug at repo=${pr_ref%#*} project

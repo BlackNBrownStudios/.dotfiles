@@ -2,7 +2,7 @@
 # fleet-dispatch, a `run` pass: the queue, the board top-up, the pace target and the model-lane and source routing of a start.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them;
 # the fixtures and setup they share are in common.bash beside it.
-# One of seven files (fleet_dispatch_run.bats, then _part2 to _part7), split so CI shards can spread them: as one file it was
+# One of ten files (fleet_dispatch_run.bats, then _part2 to _part10), split so CI shards can spread them: as one file it was
 # a shard by itself (ar-5740, ar-8486). The setup and fixtures all use are in run.bash beside it.
 
 load 'run'
@@ -219,4 +219,43 @@ load 'run'
   assert_equal "$(qfield "$f" title)" 'fix(game): the bench is throwable'
   [[ " $(qfield "$f" tags) " == *" requested "* ]] || fail "the item lost its requested tag: $(qfield "$f" tags)"
   [ -z "$(qitem queued gm-2)" ] || fail "the floor promoted a row nobody requested"
+}
+
+
+# A command lists the active queue once and shares it, re-reading only after an item write (active_items, ar-10255:
+# one run pass listed it 7 times, each read 0.6 to 0.85 s).
+@test "active_items: a command answers from one read until an item write, a failed read keeps nothing" {
+  mkdir -p "$AGENT_QUEUE_DIR"/{queued,running,review}
+  touch -d '2026-01-01' "$AGENT_QUEUE_DIR"/{queued,running,review}   # so the write below moves the stamp whatever the clock's grain
+  SCRATCH=$BATS_TEST_TMPDIR/scratch; mkdir -p "$SCRATCH"
+  agent-queue() { echo read >>"$BATS_TEST_TMPDIR/reads"; [ ! -e "$BATS_TEST_TMPDIR/down" ] || return 1; echo '{"slug":"a"}'; }
+  reads() { wc -l <"$BATS_TEST_TMPDIR/reads"; }
+  assert_equal "$(active_items)" '{"slug":"a"}'
+  assert_equal "$(active_items)" '{"slug":"a"}'
+  assert_equal "$(reads)" 1
+  touch "$AGENT_QUEUE_DIR/running/x.md"
+  touch "$BATS_TEST_TMPDIR/down"
+  run active_items
+  assert_failure
+  run active_items
+  assert_failure
+  assert_equal "$(reads)" 3
+  rm "$BATS_TEST_TMPDIR/down"
+  assert_equal "$(active_items)" '{"slug":"a"}'
+  assert_equal "$(reads)" 4
+  run ls "$SCRATCH"
+  assert_output --regexp '^active\.[0-9.]+$'   # one copy a command, and no part file left
+  SCRATCH=''
+  active_items >/dev/null
+  assert_equal "$(reads)" 5
+}
+
+@test "run: a pass that moves no item lists the active queue once" {
+  game_ready
+  agent-queue add --project game --slug one "one"
+  agent-queue() { [ "$*" != 'list --json --state active' ] || echo read >>"$BATS_TEST_TMPDIR/reads"; command agent-queue "$@"; }
+  export -f agent-queue
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_success
+  assert_equal "$(wc -l <"$BATS_TEST_TMPDIR/reads")" 1
 }

@@ -1,13 +1,13 @@
 //! A plan's `## Phases` checklist as agent-queue reads it: the wait markers of each line, its key and
 //! its P<N> label, and the open phases grouped into queue items (`add --plan`). The one definition of
-//! each: the bash entry reaches them through the store ops of planops.rs, with the checklist that
-//! plan_phase_list (lib/plan-phases.sh, the one checklist reader) prints on their stdin.
+//! each: add --plan (planadd.rs, planrun.rs) reads them from the checklist plans.rs gives it.
 //!
 //! The markers a line carries: `(with N)` joins phase N's item, `(independent)` waits on --after alone
 //! as an unmarked line does, `(after N[, M]; needs <result>)` waits on the items of those earlier phases, `(at <date> <HH:MM>)`
 //! holds it to a time. A phase's key is its words without those markers and the PR ticks a landing
 //! appends, so it is found again when lines move or are reworded around it (ar-3190, ar-7789).
 
+use crate::ere::word_char;
 use crate::json::{self, Value};
 
 /// One checklist line as plan_phase_list gives it.
@@ -284,10 +284,6 @@ fn needs_tail(b: &[u8]) -> bool {
     }
     let j = skip_spaces(b, i + 5);
     j > i + 5 && j < b.len()
-}
-
-fn word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
 }
 
 /// `\b(<one of words>)\b` in `s`, case-insensitive: a word that stands alone.
@@ -701,7 +697,7 @@ pub fn labelled(list: &[Phase]) -> String {
         .join(" ")
 }
 
-/// phase_close_check's open phases: the open lines an item's keys find (by key), or with no keys its
+/// close-check's open phases (close.rs): the open lines an item's keys find (by key), or with no keys its
 /// phase numbers, space-joined. None for keys that are not a list.
 pub fn open_of(list: &[Phase], words: &str, keys: &Value) -> Option<String> {
     let keyed = match keys {

@@ -40,6 +40,12 @@ impl Row {
 #[derive(Debug, Default)]
 pub struct Board {
     pub rows: Vec<Row>,
+    /// The open rows of each sheet's `## Waiting`, when read with `--waiting` ([`read_live`]): held
+    /// off the board until their gates clear.
+    pub waiting: Vec<Row>,
+    /// The open Tasks rows aimed at a release past their project's open version, when read with
+    /// `--later` (`agent-queue held-tasks`).
+    pub later: Vec<Row>,
     /// The raw lines waiting in the outbox or a project's inbox.
     pub inbox: Vec<String>,
 }
@@ -103,6 +109,14 @@ pub fn parse(json: &str) -> Option<Board> {
             .get("rows")
             .map(|r| r.items().iter().map(row).collect())
             .unwrap_or_default(),
+        waiting: v
+            .get("waiting")
+            .map(|r| r.items().iter().map(row).collect())
+            .unwrap_or_default(),
+        later: v
+            .get("later")
+            .map(|r| r.items().iter().map(row).collect())
+            .unwrap_or_default(),
         inbox: v
             .get("inbox")
             .and_then(|i| i.get("lines"))
@@ -114,11 +128,22 @@ pub fn parse(json: &str) -> Option<Board> {
 /// `notes [--profile P] board --json [--id K]...`: none when notes fails, prints nothing or prints
 /// no JSON. `notes` is a program name or path.
 pub fn read(notes: &str, profile: &str, ids: &[String]) -> Option<Board> {
+    read_with(notes, profile, ids, &[])
+}
+
+/// [`read`] with `--waiting`: the board's rows and the rows held in Waiting, whose gates a pass
+/// reads with the board's to release them (plan ar-10439 P2).
+pub fn read_live(notes: &str, profile: &str) -> Option<Board> {
+    read_with(notes, profile, &[], &["--waiting"])
+}
+
+/// [`read`] with these feed flags (`--waiting`, `--later`).
+pub fn read_with(notes: &str, profile: &str, ids: &[String], flags: &[&str]) -> Option<Board> {
     let mut cmd = Command::new(notes);
     if !profile.is_empty() {
         cmd.args(["--profile", profile]);
     }
-    cmd.args(["board", "--json"]);
+    cmd.args(["board", "--json"]).args(flags);
     for id in ids {
         cmd.args(["--id", id]);
     }
@@ -129,10 +154,11 @@ pub fn read(notes: &str, profile: &str, ids: &[String]) -> Option<Board> {
     parse(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// Every gate tag of the open rows, each once, in code point order.
+/// Every gate tag of the open rows, Waiting's included, each once, in code point order.
 pub fn open_tags(b: &Board) -> Vec<String> {
     b.rows
         .iter()
+        .chain(&b.waiting)
         .filter(|r| r.open())
         .flat_map(|r| r.tags.iter().cloned())
         .collect::<BTreeSet<_>>()
@@ -173,24 +199,38 @@ pub fn outbox_regate(b: &Board, slug: &str, blocker: bool) -> Option<bool> {
     }
 }
 
-/// The `#from/<writer>` tags of one line, lower-cased, trailing dots and dashes trimmed.
+/// The `#from/<writer>` tags of one line, lower-cased, trailing dots and dashes trimmed, less any
+/// writer the line itself waits on (`#outbox/<writer>`): a session's plan phase added `--after
+/// outbox/<its own item>` is stamped `#from/<that item>` by notes, yet it is the row waiting on that
+/// follow-up, never the follow-up, so it neither keeps the gate pending nor clears it (ar-10402).
 fn line_writers(line: &str) -> Vec<String> {
+    let waits = line_tags(line, "#outbox/");
+    line_tags(line, "#from/")
+        .into_iter()
+        .filter(|w| !waits.contains(w))
+        .collect()
+}
+
+/// The values of one line's `<prefix><value>` tags (prefix like `#from/`, matched in any case, led by
+/// a space or the line's start), lower-cased, trailing dots and dashes trimmed.
+fn line_tags(line: &str, prefix: &str) -> Vec<String> {
     let mut out = Vec::new();
+    let n = prefix.len();
     let mut i = 0;
     while let Some(at) = line[i..].find('#') {
         let p = i + at;
-        let is_from = line
-            .get(p..p + 6)
-            .is_some_and(|t| t.eq_ignore_ascii_case("#from/"));
+        let is_tag = line
+            .get(p..p + n)
+            .is_some_and(|t| t.eq_ignore_ascii_case(prefix));
         let lead = line[..p]
             .chars()
             .next_back()
             .is_none_or(char::is_whitespace);
-        if !is_from || !lead {
+        if !is_tag || !lead {
             i = p + 1;
             continue;
         }
-        let rest = &line[p + 6..];
+        let rest = &line[p + n..];
         let len = rest
             .bytes()
             .take_while(|b| b.is_ascii_alphanumeric() || b"._-".contains(b))
@@ -202,7 +242,7 @@ fn line_writers(line: &str) -> Vec<String> {
                     .to_ascii_lowercase(),
             );
         }
-        i = p + 6 + len;
+        i = p + n + len;
     }
     out
 }
@@ -309,6 +349,22 @@ mod tests {
     }
 
     #[test]
+    fn the_open_tags_read_the_rows_held_in_waiting_too() {
+        let b = parse(
+            r#"{"rows":[{"id":"a-1","state":"open","tags":["after/a-9"]}],
+                "waiting":[{"id":"a-2","state":"open","section":"waiting","tags":["ask/k1","after/a-9"]},
+                           {"id":"a-3","state":"done","tags":["at/2026-12-20"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(b.waiting.len(), 2);
+        assert_eq!(open_tags(&b), ["after/a-9", "ask/k1"]);
+        assert!(
+            board("", "").waiting.is_empty(),
+            "no --waiting, no Waiting rows"
+        );
+    }
+
+    #[test]
     fn an_id_reads_open_then_done_then_dup_then_dropped() {
         let b = board(
             r#"{"id":"a","state":"done"},{"id":"a","state":"open"},
@@ -339,6 +395,26 @@ mod tests {
         );
         let w: Vec<_> = outbox_writers(&b).into_iter().collect();
         assert_eq!(w, ["ab.cd", "ar-12", "up"]);
+    }
+
+    #[test]
+    fn a_line_waiting_on_its_own_writer_is_no_follow_up_of_it() {
+        // A plan phase a session added --after outbox/<its item>: notes stamps #from/<that item>.
+        let b = board(
+            "",
+            r##"{"raw":"- feat(x): P3 runs #from/ar-1 #outbox/AR-1 #high"},{"raw":"- y #from/ar-2 #outbox/ar-1"}"##,
+        );
+        let w: Vec<_> = outbox_writers(&b).into_iter().collect();
+        assert_eq!(w, ["ar-2"], "the waiter keeps no gate pending on itself");
+        // NEGATIVE CONTROL: the real follow-up beside it still holds the gate, and filing it clears it.
+        let real = board(
+            "",
+            r##"{"raw":"- fix(ci): the disk floor #from/ar-1"},{"raw":"- feat(x): P3 #from/ar-1 #outbox/ar-1"}"##,
+        );
+        assert!(outbox_writers(&real).contains("ar-1"));
+        assert_eq!(outbox_regate(&real, "ar-1", false), Some(false));
+        let left = board("", r##"{"raw":"- feat(x): P3 #from/ar-1 #outbox/ar-1"}"##);
+        assert_eq!(outbox_regate(&left, "ar-1", false), Some(true));
     }
 
     #[test]

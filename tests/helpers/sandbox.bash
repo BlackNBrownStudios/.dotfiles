@@ -379,6 +379,8 @@ sandbox_stubs() {
   done
   # agent-ask is the built Rust front alone (no bash folder since ar-10168), as the repo has it.
   sandbox_split_tool agent-ask shared
+  # agent-core is the proof verbs agent-proof.sh calls (ar-10665), found on PATH like agent-ask.
+  sandbox_split_tool agent-core shared
 
   # The copies source ../lib/*.sh and the registry resolver relative to themselves, which
   # in a copy is $SANDBOX/lib. Point both at the repo's own.

@@ -600,6 +600,12 @@ pub(super) fn row_named(codes: &[String], text: &str) -> Option<String> {
     (rows.len() == 1).then(|| rows.remove(0))
 }
 
+/// The tracker codes row ids carry (`ar`, `ucp`): project-map `codes`, none when the map cannot be
+/// read.
+pub(super) fn project_codes() -> Vec<String> {
+    project_map::cached().map_or_else(Vec::new, |r| r.codes())
+}
+
 /// Every board row `text` names (`row_named`'s words), each once, in order.
 pub(super) fn rows_named(codes: &[String], text: &str) -> Vec<String> {
     let chars: Vec<char> = format!(" {text} ").chars().collect();
@@ -894,14 +900,7 @@ impl Expiry {
             return Err(2);
         }
         let n = |s: &String| s.parse::<i64>().unwrap_or(0);
-        let codes: Vec<String> =
-            sys::bash(&["project-name.sh"], "project_codes", &[], &Opt::quiet())
-                .out
-                .trim()
-                .split('|')
-                .filter(|c| !c.is_empty())
-                .map(str::to_string)
-                .collect();
+        let codes = project_codes();
         let answers = if codes.is_empty() {
             HashMap::new()
         } else {

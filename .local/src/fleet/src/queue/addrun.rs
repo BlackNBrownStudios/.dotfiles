@@ -28,15 +28,34 @@ use crate::call::Call;
 use crate::clock;
 use agent_core::admission::Table;
 use project_map::Registry;
+use std::cell::RefCell;
 use std::fs::File;
 use std::path::Path;
+
+thread_local! {
+    /// The `held <slug> -> <row>` or `inboxed <slug> -> inbox` line a board hold said last, for the plan
+    /// loop (planadd.rs), which adds each phase in this process and reads what became of it from here.
+    static HELD_OUT: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Remember a hold's stdout line for [`take_held`].
+fn keep_said(s: &admit::Said) {
+    if let Some(o) = &s.out {
+        HELD_OUT.with(|h| *h.borrow_mut() = Some(o.clone()));
+    }
+}
+
+/// The line the last board hold said on stdout, once; none when no hold said one since the last take.
+pub(super) fn take_held() -> Option<String> {
+    HELD_OUT.with(|h| h.borrow_mut().take())
+}
 
 /// AQ_EX_FINISHED: the slug's work already finished ok.
 pub(super) const EX_FINISHED: i32 = 4; // mechanism: the exit contract agent-queue add's callers read
 
 /// The call's flags: the add's values after the verb's parse, the caller's identity and the queue's
 /// settings; with the hold world and the lock's common flags besides.
-pub(super) const FLAGS: [&str; 41] = [
+pub(super) const FLAGS: [&str; 42] = [
     "--map",
     "--project",
     "--mode",
@@ -65,6 +84,7 @@ pub(super) const FLAGS: [&str; 41] = [
     "--land",
     "--pull",
     "--pull-ok",
+    "--queue-holds",
     "--caller-item",
     "--me",
     "--plan",
@@ -188,6 +208,7 @@ struct Add<'a> {
     under_way: bool,
     rows: String,
     gates: String,
+    held_board: bool,
     priority: String,
     priority_given: bool,
     takes: String,
@@ -289,7 +310,8 @@ impl Add<'_> {
     }
 
     /// add_hold: under the lock, the add refused when its slug is queued, its work owned or finished,
-    /// or its after: unknown; one the queue does not take files its board row instead (add_board_hold).
+    /// or its after: unknown; one the queue does not take, or that cannot start now (held_board), files
+    /// its board row instead (add_board_hold).
     /// The time it was added.
     fn hold(&self, land_pull: &dyn Fn() -> bool) -> Step<String> {
         let lock = self.lock()?;
@@ -315,7 +337,10 @@ impl Add<'_> {
                 return exit(EX_FINISHED);
             }
         }
-        if !self.rows.is_empty() || !(on(self.c, "--pull-ok") || (self.under_way && land_pull())) {
+        if self.held_board
+            || !self.rows.is_empty()
+            || !(on(self.c, "--pull-ok") || (self.under_way && land_pull()))
+        {
             let rc = self.board_hold(lock)?;
             return exit(rc);
         }
@@ -368,17 +393,15 @@ impl Add<'_> {
             Ok(s) => s,
             Err(e) => return die(&e),
         };
+        keep_said(&s);
         let rc = admitops::say(&s);
         if rc > 1 {
             return Ok(rc);
         }
         let kept = self.keep()?;
-        let rc = admitops::say(&admit::overflow_said(
-            &kept,
-            &self.r.project,
-            &self.r.slug,
-            gates,
-        ));
+        let said = admit::overflow_said(&kept, &self.r.project, &self.r.slug, gates);
+        keep_said(&said);
+        let rc = admitops::say(&said);
         Ok(if rc == 0 { admit::EX_HELD } else { rc })
     }
 
@@ -606,7 +629,7 @@ impl Add<'_> {
         if self.running() {
             eprintln!("agent-queue: {s} overlaps {o}, which already works a row like this one: agent-queue show {o}; check its work before you build the same thing");
         } else {
-            eprintln!("agent-queue: {s} overlaps {o}, which already works a row like this one; dispatch skips it while {o} is running or in review, unless it is urgent or red; agent-queue set {s} overlaps= clears it");
+            eprintln!("agent-queue: {s} overlaps {o}, which already works a row like this one: agent-queue show {o}; dispatch starts it anyway, so check its work first (a file both name waits on the file lock)");
         }
     }
 
@@ -648,6 +671,7 @@ impl Add<'_> {
     fn item_text(&self, now: &str, shape_sig: &str) -> String {
         let sid = self.sid();
         let account = addops::account("", sid);
+        let model = addops::model(self.f("--agent"), sid);
         let row = if self.has_story() {
             format!("{}:{}", self.sboard, self.srow)
         } else {
@@ -681,6 +705,7 @@ impl Add<'_> {
             host: f("--host"),
             sid,
             account: &account,
+            model: &model,
             row: &row,
             profile: &self.sprof,
             takes: &self.takes,
@@ -747,7 +772,7 @@ impl Add<'_> {
         };
         warned.iter().for_each(|l| eprintln!("{l}"));
         // A row filed before this add takes the --priority the human's own add named, since the order
-        // reads the row (row_prios). A session's add leaves a linked row as it is: every session names
+        // reads the row (storyprio::row_prios). A session's add leaves a linked row as it is: every session names
         // a priority (ar-2943), and its "low" would demote the human's #urgent row.
         if self.has_story() && self.priority_given && !on(self.c, "--in-session") {
             if let Some(l) = storyprio::row_prio_write(self.n, path, &self.priority) {
@@ -784,11 +809,13 @@ impl Add<'_> {
                 pull,
                 pulled,
                 rows_filed: self.f("--rows-filed"),
+                queue_holds: on(self.c, "--queue-holds"),
             },
             land_pull,
         )?;
         (self.from, self.after, self.under_way, self.rows, self.gates) =
             (got.from, got.after, got.under_way, got.rows, got.gates);
+        self.held_board = got.held_board;
         Ok(())
     }
 
@@ -861,6 +888,7 @@ impl<'a> Add<'a> {
             under_way: false,
             rows: String::new(),
             gates: String::new(),
+            held_board: false,
             priority: v(c, "--priority").into(),
             priority_given: on(c, "--priority-given"),
             takes: String::new(),

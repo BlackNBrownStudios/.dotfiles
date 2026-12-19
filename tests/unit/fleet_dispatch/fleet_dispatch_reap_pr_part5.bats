@@ -220,34 +220,6 @@ load 'fleet_dispatch_reap_pr'
 }
 
 
-@test "reap: a stacked PR parked in review gets no lander while its after: item is live, a red one still gets fix-ci, and the lander starts once that item closes ok (ar-5878)" {
-  local h1=1111111111111111111111111111111111111111
-  pr_item OPEN
-  run cmd_reap
-  started_item dep lab:game-agent-2 "" "" human review
-  agent-queue set fix-crash after=dep >/dev/null
-  fix_ended "$h1" PASS
-  run cmd_reap
-  assert_success
-  refute_output --partial 'land queue item fix-crash'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '"\(.state) \(.note)"')" 'review PR o/game#12 green, stacked: its lander starts once dep closes ok'
-  # in conflict with its base: still no lander, since agent-land would exit 4 all the same
-  fix_ended "$h1" PASS CONFLICTING
-  run cmd_reap
-  refute_output --partial 'land queue item fix-crash'
-  # red: fix-ci owns it while it waits, so it is green when dep lands
-  fix_ended "$h1" FAIL
-  run cmd_reap
-  assert_output --partial 'fix-ci queue item fix-crash'
-  # NEGATIVE CONTROL: once dep closed ok, the same green PR gets its lander on the next pass
-  agent-queue set fix-crash fix_tries= pr_owner= >/dev/null
-  agent-queue move dep done --status ok >/dev/null
-  fix_ended "$h1" PASS
-  run cmd_reap
-  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
-}
-
-
 # base_gh -- pr_item's gh, plus the PR's base and rollup ($NOTES_FIXTURE/pr.json, `pr view --json baseRefName,statusCheckRollup`)
 # and main's tip: its check runs ($NOTES_FIXTURE/main.runs) and commit statuses ($NOTES_FIXTURE/main.status), each read through the call's own -q/--jq.
 # base_red <PR conclusion> <main conclusion> writes them: the PR's `shell tests` job reads <PR conclusion> beside a green lint, and main's `shell tests` run <main conclusion>.
@@ -298,6 +270,17 @@ base_red() {
   assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h1:0:12}, try 1 of 2)"
 }
 
+@test "reap: a green PR parked in review gets its lander while its after: item is live: only a fix-ci try on its base's red waits (ar-10427)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  started_item dep lab:game-agent-2 "" "" human review
+  agent-queue set fix-crash after=dep >/dev/null
+  fix_ended "$h1" PASS
+  run cmd_reap
+  assert_success
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h1:0:12}, try 1 of 2)"
+}
 
 @test "reap: a legal-pr item's PR never gets a lander, green or in conflict, whatever its pr_owner reads; a red one still gets fix-ci (ar-7194)" {
   local h1=1111111111111111111111111111111111111111
@@ -430,26 +413,27 @@ p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/
 }
 
 
-# ar-10587: a green stacked PR held in review by stack_held got only a note (item-set, which coord-watch drops), so no
-# coordinator woke on the hold. It now writes one `parked` event naming the item, its row and its PR.
-@test "reap: a green stacked PR held in review writes one parked event naming its row, and coord-watch wakes on it (ar-10587)" {
+# ar-10587: a stacked PR held by stack_held got only a note (item-set, which coord-watch drops), so no coordinator
+# woke on the hold. It now writes one `parked` event naming the item, its row and its PR.
+@test "reap: a stacked PR held off fix-ci on its base's red writes one parked event naming its row, and coord-watch wakes on it (ar-10587)" {
   local h1=1111111111111111111111111111111111111111
   pr_item OPEN
+  base_gh
   run cmd_reap
   started_item dep lab:game-agent-2 "" "" human review
   agent-queue set fix-crash after=dep row=game:gm-9 >/dev/null
   printf '# plan\n## Follow-through\n- [ ] gm-9 the crash fix lands\n' > "$SANDBOX/coord.md"
-  fix_ended "$h1" PASS
+  base_red FAILURE failure
+  fix_ended "$h1" FAIL
   : > "$NOTES_FIXTURE/log.jsonl"
   run cmd_reap
   assert_success
-  refute_output --partial 'land queue item fix-crash'
+  refute_output --partial 'fix-ci queue item fix-crash'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
   run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID "$REPO_ROOT/.local/bin/coord-watch" filter "$SANDBOX/coord.md" < "$NOTES_FIXTURE/log.jsonl"
   assert_success
-  assert_output --regexp '^parked gm-9 item=fix-crash pr=o/game#12 \| PR o/game#12 green, stacked: its lander starts once dep closes ok$'
+  assert_output --regexp '^parked gm-9 item=fix-crash pr=o/game#12 \| PR o/game#12 red only on checks red on main too, stacked: its fix-ci starts once dep closes ok$'
   # NEGATIVE CONTROL: the next pass finds it held the same way and writes no second event, so the hold wakes once.
-  fix_ended "$h1" PASS
   : > "$NOTES_FIXTURE/log.jsonl"
   run cmd_reap
   assert_success

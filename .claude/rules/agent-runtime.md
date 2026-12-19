@@ -6,7 +6,6 @@ paths:
   - ".local/src/agent-land/**"
   - ".local/bin/fleet-*"
   - ".local/bin/claude-acct"
-  - ".local/src/claude-acct/**"
   - ".local/src/fleet-*/**"
   - ".local/src/fleet/**"
   - ".local/lib/session-outcomes.sh"
