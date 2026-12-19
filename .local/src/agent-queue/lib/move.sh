@@ -330,7 +330,7 @@ cmd_move() {
     # that no longer works it. `sessions:` stays: it is the history of who worked the item.
     # lane_run goes too: the next start logs a run of its own, and host: too, since the next start
     # may run it here, and compact_window, its A/B arm (compact_arm).
-    # `requeued` is when it went back: ITEM_JQ reads its ready time from there, since `started` is gone
+    # `requeued` is when it went back: the items engine (src/queue/items.rs) reads its ready time from there, since `started` is gone
     # and a restart a week later would otherwise read as a week of waiting since the predecessor finished.
     # `first_started` keeps the first start, set once: stats measures a chain handoff to it (ar-4436).
     queued) local st; st="$(fm_get "$f" started)"
