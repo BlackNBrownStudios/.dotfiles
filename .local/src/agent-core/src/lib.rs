@@ -11,8 +11,10 @@ pub mod account;
 pub mod admission;
 pub mod agent;
 pub mod asks;
+pub mod audit;
 pub mod board_feed;
 pub mod caller;
+pub mod capabilities;
 #[cfg(feature = "cli")]
 pub mod cli;
 pub mod cmd;
@@ -24,6 +26,7 @@ pub mod fmt;
 pub mod forge;
 pub mod heap;
 pub mod lines;
+pub mod machine_mode;
 pub mod names;
 pub mod parked;
 pub mod paths;

@@ -408,7 +408,6 @@
 .local/src/hub-core/src/app_status.rs STALE_SECS
 .local/src/hub-core/src/app_status.rs STEP
 .local/src/hub-core/src/app_status.rs UP_AFTER
-.local/src/hub-core/src/audit.rs TEXT_MAX
 .local/src/hub-core/src/bar.rs CANDIDATES_SENT
 .local/src/hub-core/src/bar.rs READY_SENT
 .local/src/hub-core/src/bar.rs SNAPSHOT_STALE_SECS
