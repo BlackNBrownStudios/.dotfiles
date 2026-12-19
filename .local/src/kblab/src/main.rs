@@ -3,6 +3,7 @@
 //! (`tree.rs`) that help and zsh completion are generated from. The grammar, exits, confirm and
 //! audit rules: `~/.local/src/docs/cli.md`.
 
+mod fleet;
 mod tree;
 
 use std::io::{BufRead, IsTerminal, Write};
@@ -13,7 +14,7 @@ use hub_core::action_table::{self, Args, Confirm, Ctx, Def};
 use hub_core::audit;
 use hub_core::session_actions::System;
 
-use tree::{Leaf, Tree};
+use tree::{Json, Leaf, Tree};
 
 /// What follows `kblab <noun> <verb>` for a row, parsed.
 #[derive(Debug, Default, PartialEq)]
@@ -139,17 +140,41 @@ fn run_row(def: &Def, words: &[String], at: &str) -> ExitCode {
     }
 }
 
-fn run_backend(b: &tree::Backend, words: &[String]) -> ExitCode {
+/// The argv a backend leaf runs for `words`, `--dry-run` left out, with its `--json` applied
+/// (`Json`); Err is a `--json` on a read that has none yet.
+fn backend_argv(b: &tree::Backend, words: &[String], at: &str) -> Result<Vec<String>, String> {
+    let json = words.iter().any(|w| w == "--json");
+    let (head, drop_json) = match b.json {
+        Json::Gap if json => {
+            return Err(format!(
+                "{at} has no --json yet: {} prints none (a gap, kblab gaps)",
+                b.bin
+            ))
+        }
+        Json::Swap(argv) if json => (argv, true),
+        _ => (b.argv, false),
+    };
+    Ok(head
+        .iter()
+        .map(|s| s.to_string())
+        .chain(
+            words
+                .iter()
+                .filter(|w| *w != "--dry-run" && !(drop_json && *w == "--json"))
+                .cloned(),
+        )
+        .collect())
+}
+
+fn run_backend(b: &tree::Backend, words: &[String], at: &str) -> ExitCode {
+    let argv = match backend_argv(b, words, at) {
+        Ok(a) => a,
+        Err(e) => return die(&e, 2),
+    };
     if words.iter().any(|w| w == "--dry-run") {
-        let rest: Vec<&str> = words
-            .iter()
-            .map(String::as_str)
-            .filter(|w| *w != "--dry-run")
-            .collect();
-        let argv = [&[b.bin][..], b.argv, &rest].concat();
-        return say(&format!("would run {}", argv.join(" ")));
+        return say(format!("would run {} {}", b.bin, argv.join(" ")).trim_end());
     }
-    let e = Command::new(b.bin).args(b.argv).args(words).exec();
+    let e = Command::new(b.bin).args(&argv).exec();
     die(&format!("{}: {e}", b.bin), 1)
 }
 
@@ -160,6 +185,13 @@ fn main() -> ExitCode {
     match first {
         "help" | "--help" | "-h" => return say(&tree::help(&t)),
         "--version" | "-V" => return say(&format!("kblab {}", env!("CARGO_PKG_VERSION"))),
+        "gaps" => {
+            return match argv.get(1).map(String::as_str) {
+                None => say(&tree::gaps(&t, false)),
+                Some("--json") if argv.len() == 2 => say(&tree::gaps(&t, true)),
+                _ => die("usage: kblab gaps [--json]", 2),
+            }
+        }
         "completion" => {
             return match argv.get(1).map(String::as_str) {
                 Some("zsh") if argv.len() == 2 => {
@@ -192,7 +224,7 @@ fn main() -> ExitCode {
     }
     match &verb.leaf {
         Leaf::Row(def) => run_row(def, rest, &format!("{first} {word}")),
-        Leaf::Backend(b) => run_backend(b, rest),
+        Leaf::Backend(b) => run_backend(b, rest, &format!("{first} {word}")),
     }
 }
 
@@ -240,6 +272,37 @@ mod tests {
         assert!(parse(&flush, &v(&["word"]))
             .unwrap_err()
             .contains("is not key=value"));
+    }
+
+    #[test]
+    fn a_backend_applies_its_json_and_leaves_out_dry_run() {
+        let t = Tree::build();
+        let leaf = |n: &str, w: &str| match &t.noun(n).unwrap().verb(w).unwrap().leaf {
+            Leaf::Backend(b) => *b,
+            Leaf::Row(_) => panic!("{n} {w} is a row"),
+        };
+        let day = leaf("day", "show");
+        assert_eq!(
+            backend_argv(day, &v(&["--date", "D", "--json", "--dry-run"]), "day show").unwrap(),
+            v(&["json", "--date", "D"])
+        );
+        assert_eq!(
+            backend_argv(day, &v(&["--date", "D"]), "day show").unwrap(),
+            v(&["show", "--date", "D"])
+        );
+        let item = leaf("item", "show");
+        assert_eq!(
+            backend_argv(item, &v(&["x", "--json"]), "item show").unwrap(),
+            v(&["show", "x", "--json"])
+        );
+        let hold = leaf("hold", "list");
+        assert!(backend_argv(hold, &v(&["--json"]), "hold list")
+            .unwrap_err()
+            .contains("hold list has no --json yet"));
+        assert_eq!(
+            backend_argv(hold, &v(&[]), "hold list").unwrap(),
+            v(&["list"])
+        );
     }
 
     #[test]
