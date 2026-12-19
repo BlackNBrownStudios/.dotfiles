@@ -154,8 +154,8 @@ add_gates() {
   gate_store add-gates "$1" "$2" "$3" --rows-filed "${AQ_ROWS_FILED-}" >/dev/null || exit 1
 }
 
-# check_after <slugs> [<own slug>] -- die on an `after:` slug no item has, or one naming the item
-# itself, since neither ever releases: add (add_gates, which add --plan calls too) and `set after=` check.
+# check_after <slugs> [<own slug>] -- die on an `after:` slug no item has, one naming the item itself, or one
+# that waits on it through other active items (a cycle), since none ever releases: add (add_gates, which add --plan calls too) and `set after=` check.
 # gate: aq-check-after
 check_after() { gate_store check-after "$1" "${2-}"; }
 
