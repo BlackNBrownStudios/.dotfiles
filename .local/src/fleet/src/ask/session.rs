@@ -94,9 +94,10 @@ pub(crate) fn live_row(sid: &str) -> Result<Option<Live>, i32> {
 }
 
 /// Whether a Claude process holding session `sid` is running (agent-core `live`, which reads
-/// each account's per-process files, so a card does not wait on `agent-panel list`).
-pub(crate) fn alive(sid: &str) -> bool {
-    agent_core::live::alive(&agent_core::live::rows(), &[sid])
+/// each account's per-process files, so a card does not wait on `agent-panel list`); `Err` when
+/// the registry cannot be listed, which each caller reads as it must (never as "not running").
+pub(crate) fn alive(sid: &str) -> std::io::Result<bool> {
+    agent_core::live::rows().map(|rows| agent_core::live::alive(&rows, &[sid]))
 }
 
 /// The Claude transcript of session `sid` in any account; None when it has none.

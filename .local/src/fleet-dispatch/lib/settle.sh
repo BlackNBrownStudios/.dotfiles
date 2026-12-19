@@ -301,7 +301,7 @@ reap_red_causes() {
 
 # host_claude_live <host> <session ids> -- exit 0 when a Claude process for one of those ids runs on that fleet
 # worker, 1 when the worker answers and none does, any other rc when it cannot tell: 255 ssh, 124 past the
-# worker panel read's bound (_FH_PANEL_SECS), 3 a worker with no /proc (macOS), where `agent-core live alive` would
+# worker panel read's bound (_FH_PANEL_SECS), 2 a registry agent-core cannot list, 3 a worker with no /proc (macOS), where `agent-core live alive` would
 # read every Claude as gone, 127 a worker whose fleet build lacks agent-core, 64 one whose agent-core predates the
 # live verbs. Each of those is "cannot tell", which keeps the item (host_item_gone's reap_seen).
 host_claude_live() {

@@ -100,6 +100,7 @@ impl Reader {
     /// The registry file of the live claude holding session `id`, in any account.
     fn entry(&self, id: &str) -> Option<Value> {
         let f = agent_core::live::rows()
+            .ok()?
             .into_iter()
             .find(|r| r.sid == id)?
             .file;

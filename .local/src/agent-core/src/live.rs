@@ -74,36 +74,41 @@ fn quoted(s: &str) -> Option<&str> {
     s.find('"').map(|n| &s[..n])
 }
 
+/// The entries of `dir`, sorted; none when it does not exist (a folder that is not there holds no
+/// registry file), Err for any other failure, which no caller may read as "no session".
+fn entries(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut out: Vec<PathBuf> = match std::fs::read_dir(dir) {
+        Ok(rd) => rd.map(|e| e.map(|e| e.path())).collect::<Result<_, _>>()?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e),
+    };
+    out.sort();
+    Ok(out)
+}
+
 /// The `sessions` folders of every account under `home`, each once (two `.claude*` links to one
 /// folder are one account), in name order.
-fn session_dirs(home: &Path) -> Vec<PathBuf> {
-    let mut names: Vec<_> = std::fs::read_dir(home)
-        .map(|rd| {
-            rd.flatten()
-                .filter(|e| e.file_name().to_string_lossy().starts_with(".claude"))
-                .map(|e| e.path().join("sessions"))
-                .collect()
-        })
-        .unwrap_or_default();
-    names.sort();
+fn session_dirs(home: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut seen = HashSet::new();
-    names
+    Ok(entries(home)?
         .into_iter()
-        .filter_map(|d| d.canonicalize().ok())
+        .filter(|e| {
+            e.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with(".claude"))
+        })
+        .filter_map(|e| e.join("sessions").canonicalize().ok())
         .filter(|d| d.is_dir() && seen.insert(d.clone()))
-        .collect()
+        .collect())
 }
 
 /// The running claudes of every account under `home`, checked against `proc`: one [`Row`] for each
-/// numerically named registry file whose pid is alive (the file's `"pid"`, else its name).
-pub fn rows_in(home: &Path, proc: &Path) -> Vec<Row> {
+/// numerically named registry file whose pid is alive (the file's `"pid"`, else its name). Err when
+/// `home` or an account's `sessions` folder cannot be listed: the running sessions are then unknown,
+/// never none. One registry file that cannot be read is skipped (it is being rewritten or removed).
+pub fn rows_in(home: &Path, proc: &Path) -> std::io::Result<Vec<Row>> {
     let mut out = Vec::new();
-    for dir in session_dirs(home) {
-        let mut files: Vec<_> = std::fs::read_dir(&dir)
-            .map(|rd| rd.flatten().map(|e| e.path()).collect())
-            .unwrap_or_default();
-        files.sort();
-        for file in files {
+    for dir in session_dirs(home)? {
+        for file in entries(&dir)? {
             let Some(name) = file
                 .file_name()
                 .and_then(|n| n.to_str())
@@ -132,11 +137,11 @@ pub fn rows_in(home: &Path, proc: &Path) -> Vec<Row> {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 /// [`rows_in`] for this `$HOME` and [`proc_root`].
-pub fn rows() -> Vec<Row> {
+pub fn rows() -> std::io::Result<Vec<Row>> {
     rows_in(&crate::session::home(), &proc_root())
 }
 
@@ -265,7 +270,7 @@ mod tests {
         s.session(".claude-bnb", "50.json", "");
         std::os::unix::fs::symlink(s.home().join(".claude-bnb"), s.home().join(".claude-link"))
             .unwrap();
-        let got = rows_in(&s.home(), &s.proc());
+        let got = rows_in(&s.home(), &s.proc()).unwrap();
         let want = vec![
             Row {
                 file: a.canonicalize().unwrap(),
@@ -290,7 +295,27 @@ mod tests {
     #[test]
     fn a_home_with_no_account_has_no_rows() {
         let s = Sandbox::new("empty");
-        assert!(rows_in(&s.home(), &s.proc()).is_empty());
-        assert!(rows_in(&s.root.join("nonexistent"), &s.proc()).is_empty());
+        assert!(rows_in(&s.home(), &s.proc()).unwrap().is_empty());
+        assert!(rows_in(&s.root.join("nonexistent"), &s.proc())
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn a_sessions_folder_that_cannot_be_listed_is_an_error_never_no_rows() {
+        use std::os::unix::fs::PermissionsExt;
+        let s = Sandbox::new("unreadable");
+        s.session(".claude", "10.json", r#"{"pid": 10, "sessionId": "aaa"}"#);
+        let dir = s.home().join(".claude/sessions");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
+        let listable = fs::read_dir(&dir).is_ok(); // root reads it anyway: nothing to prove there
+        let got = rows_in(&s.home(), &s.proc());
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        if !listable {
+            assert!(
+                got.is_err(),
+                "an unlistable registry is unknown, not empty: {got:?}"
+            );
+        }
     }
 }
