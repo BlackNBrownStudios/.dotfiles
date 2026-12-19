@@ -524,12 +524,7 @@ canary_matrix_section() {
   echo "Codex on every kind by stack, then each run mode (\`fleet-bench canary matrix\`, from \`~/.config/fleet-bench/matrix.json\`, a private file for its project names). P proven, F failing, X excluded, - no work on any harness in 30 days, . empty; n/m is passes of runs, from canary scores and Codex items."
   echo
   j=$(canary_matrix --json 2>/dev/null) || { echo "- task matrix: ? (matrix, scores or items unreadable)"; return 0; }
-  jq -r "$MATRIX_FMT_JQ"'.cells as $cs | .stacks as $st
-    | "| Kind | \($st | join(" | ")) |", "|---\($st | map("|---") | join(""))|",
-      (.kinds[] as $k | "| \($k) | \([$cs[] | select(.kind == $k) | mark] | join(" | ")) |"),
-      "", "| Mode | Status | Pass | Fail | Newest |", "|---|---|---|---|---|",
-      (.modes[] | "| \(.mode) | \(.status) | \(.pass) | \(.fail) | \(.evidence // .why // "-") |"),
-      "", "Excluded: \([.excluded[] | "\(.kind // .mode // .stack) (\(.why))"] | join("; ")). Empty cells: \(empties)."' <<<"$j"
+  bench_store canary-matrix-md <<<"$j"
 }
 
 # canary_dream [--days N] [--json] -> one row per model dream's sweeps ran on over the last N days

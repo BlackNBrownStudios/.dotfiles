@@ -528,6 +528,31 @@ pub fn sections_table(j: &Value, top: i64) -> String {
     out.iter().map(|l| format!("{l}\n")).collect()
 }
 
+/// review.sh's section_cfg: `[.trackers[] | objects | .sections // empty] | INDEX(.repo)`.
+pub fn section_cfg(map: &Value) -> Result<Value, String> {
+    let trackers = each(map.at("trackers")).map_err(|e| format!("project map: {e}"))?;
+    let mut out = Value::Obj(Vec::new());
+    for s in trackers.into_iter().filter(|t| matches!(t, Value::Obj(_))) {
+        let s = s.at("sections");
+        if s.truthy() {
+            out.put(&s.at("repo").text(), s.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// review.sh's review_start: `win` hours back from `t`, or the epoch on the pass file's first line
+/// when that is earlier, but never more than `days` back.
+pub fn review_start(t: i64, win: i64, days: i64, pass: &str) -> i64 {
+    let (s, floor) = (t - win * 3600, t - days * 86400);
+    let first = pass.split('\n').next().unwrap_or_default();
+    let digits = !first.is_empty() && first.bytes().all(|b| b.is_ascii_digit());
+    match first.parse::<i64>() {
+        Ok(c) if digits => c.max(floor).min(s),
+        _ => s,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -793,5 +818,27 @@ mod tests {
         assert_eq!(epoch(&one(r#""2026-12-07T00:00:00Z""#)), Ok(1_796_601_600));
         assert!(epoch(&Value::Null).is_err());
         assert!(epoch(&one(r#""2026-12-07T00:00:00+00:00""#)).is_err());
+    }
+
+    #[test]
+    fn section_cfg_indexes_sections_by_repo() {
+        let m = one(
+            r#"{"trackers":{"x":{"sections":{"repo":"o/a","gate":"g"}},"y":"skip","z":{"sections":null},"w":{"sections":{"repo":"o/a","gate":"h"}}}}"#,
+        );
+        assert_eq!(
+            section_cfg(&m).ok().map(|v| v.to_json()).as_deref(),
+            Some(r#"{"o/a":{"repo":"o/a","gate":"h"}}"#)
+        );
+        assert!(section_cfg(&one("{}")).is_err());
+    }
+
+    #[test]
+    fn review_start_clamps_the_pass() {
+        let (t, win, days) = (1_000_000, 24, 7);
+        assert_eq!(review_start(t, win, days, ""), t - 86400);
+        assert_eq!(review_start(t, win, days, "900000\n"), 900000);
+        assert_eq!(review_start(t, win, days, "1\n"), t - 7 * 86400);
+        assert_eq!(review_start(t, win, days, "999999\n"), t - 86400);
+        assert_eq!(review_start(t, win, days, "9x\n900000\n"), t - 86400);
     }
 }

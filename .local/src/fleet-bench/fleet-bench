@@ -1092,11 +1092,6 @@ MATRIX_JQ='
      | {mode: $md} + $c + {status: status($c; $ex; 1), why: ($ex.why // null)}],
    excluded: [$exs[] | select((.kind // null) as $x | ($m.kinds | index($x)) | not)]}'
 
-# The matrix json's renderers share these: a cell's mark with its passes of runs, and the empty count.
-MATRIX_FMT_JQ='def mark: {proven: "P", failing: "F", excluded: "X", "no work": "-", empty: "."}[.status]
-    + (if .pass + .fail > 0 then " \(.pass)/\(.pass + .fail)" else "" end);
-  def empties: [.cells[], .modes[] | select(.status == "empty")] | length; '
-
 # Sourceable for tests; runs main only when executed.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   # `store` is the binary's own verb (bench_store, lib/core.sh); reaching the bash means the binary predates it. 78 is EX_CONFIG.
