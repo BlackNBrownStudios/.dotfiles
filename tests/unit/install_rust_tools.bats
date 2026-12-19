@@ -51,6 +51,20 @@ stub() {
   assert_output 1
 }
 
+@test "an installer build holds the host's one build slot, so two installs and autopull never build at once (ar-10550)" {
+  command -v flock >/dev/null || skip 'no flock'
+  export XDG_CACHE_HOME="$HOME/.cache"
+  slot="$XDG_CACHE_HOME/dotfiles-autopull/build/build.lock"
+  # -E 9: a held lock exits 9, so a missing lock file (another exit) cannot read as held.
+  stub cargo 'flock -n -E 9 "'"$slot"'" true; echo "slot rc=$?" >>"'"$LOG"'"'
+  PATH="$BIN:$PATH" DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run build_local_rust_tools timebox
+  assert_success
+  run grep '^slot ' "$LOG"
+  assert_output 'slot rc=9'
+  # Released once the build's subshell exits.
+  flock -n "$slot" true || fail 'the slot stayed held after the build'
+}
+
 @test "with FLEET_PREBUILT_TOOLS a tool whose binary is in place is linked and not built; one without is built (ar-10569)" {
   rm "$HOME/.dotfiles"
   mkdir -p "$HOME/.dotfiles/.local/src/timebox/target/release" "$HOME/.dotfiles/.local/src/agent-panel" "$HOME/.dotfiles/.local/lib" "$HOME/.dotfiles/.local/bin"

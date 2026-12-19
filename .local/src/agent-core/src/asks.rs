@@ -113,10 +113,9 @@ impl Ask {
         }
     }
 
-    /// What the human's answer `said` means as one line for the brief of the item it released:
-    /// the question, the answer and the note of the option its first word picks (the last option
-    /// that word spells, any case, after one trailing `. , ; : !`).
-    pub fn decision_line(&self, said: &str) -> String {
+    /// The note of the option an answer `said` picks by its first word (the last option that word
+    /// spells, any case, after one trailing `. , ; : !`); empty for none.
+    pub fn picked_note(&self, said: &str) -> &str {
         let first = said.split(' ').next().unwrap_or_default();
         let pick = first
             .strip_suffix(['.', ',', ';', ':', '!'])
@@ -128,6 +127,13 @@ impl Ask {
                 meaning = notes.get(i).copied().unwrap_or("");
             }
         }
+        meaning
+    }
+
+    /// What the human's answer `said` means as one line for the brief of the item it released:
+    /// the question, the answer and the note of the option its first word picks (`picked_note`).
+    pub fn decision_line(&self, said: &str) -> String {
+        let meaning = self.picked_note(said);
         let tail = if meaning.is_empty() {
             String::new()
         } else {
@@ -539,6 +545,8 @@ mod tests {
         assert_eq!(a.decision_line("HOLD."), "Ship it? Answer: HOLD. (wait)");
         assert_eq!(a.decision_line("maybe"), "Ship it? Answer: maybe");
         assert_eq!(a.decision_line(""), "Ship it? Answer: ");
+        assert_eq!(a.picked_note("no."), "stop");
+        assert_eq!(a.picked_note("maybe"), "");
     }
 
     #[test]
