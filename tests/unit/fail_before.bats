@@ -367,3 +367,14 @@ for j in ("fail-before", "notes", "notes-bin", "rust"):
     print(j, jobs[j]["if"] == want, sorted(jobs[j]["needs"]) == sorted(["image", "picks"] + more))' "$SRC/../.github/workflows/tests.yml"
   assert_output "$(printf '%s\n' 'fail-before True True' 'notes True True' 'notes-bin True True' 'rust True True')"
 }
+
+@test "a bats helper the head adds runs with the cases that load it, so a fix that splits helpers out still fails on base (ar-10550)" {
+  printf '#!/bin/sh\necho $(($1 + $2))\n' >"$FIX/bin/sum.sh"
+  mkdir -p "$FIX/tests/helpers"
+  printf 'sum() { "$BATS_TEST_DIRNAME/../../bin/sum.sh" "$@"; }\n' >"$FIX/tests/helpers/summing.bash"
+  printf "load '../helpers/summing'\n\n@test \"sum adds through a helper\" {\n  run sum 1 2\n  [ \"\$output\" = 3 ]\n}\n" >"$FIX/tests/unit/sum.bats"
+  commit fix
+  run fail_before
+  assert_success
+  assert_output --partial 'fail-before: tests/unit/sum.bats: "sum adds through a helper": fails on base for the bug'"'"'s reason'
+}
