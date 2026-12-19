@@ -2,7 +2,7 @@
 # fleet-dispatch, a `run` pass against holds: held and idle machines, preemption, parked and busy sessions.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them;
 # the fixtures and setup they share are in common.bash beside it.
-# One of eleven files (fleet_dispatch_run_holds.bats, then _part2 to _part11), split so CI shards can spread them: as one file it was
+# One of thirteen files (fleet_dispatch_run_holds.bats, then _part2 to _part13), split so CI shards can spread them: as one file it was
 # a shard by itself (ar-5740, ar-8405, ar-8486). The setup and fixtures all use are in fleet_dispatch_run_holds.bash beside it.
 
 load 'fleet_dispatch_run_holds'

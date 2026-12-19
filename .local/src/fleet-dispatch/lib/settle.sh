@@ -50,7 +50,9 @@ reap_settle() {
   settle_row "$1" "$it"
   # Closed, its mark goes at once: an item put back (agent-queue reopen) starts with no miss on record.
   [ "$(item_state "$1" "$it")" != "done" ] || reap_seen "$1"
-  [ -n "${6:-}" ] || reap_archive "$1" "$2" "$3" "${7:-}" "$it"
+  # Only a host that does not answer (host_lost) keeps its tree: a reboot or OOM kill leaves the worker up, and the trees
+  # left there held slots every wt new scanned, 18 s of an hp-victus launch (ar-10366).
+  [ "${why%%$'\t'*}" = "host ${6:-} lost" ] || reap_archive "$1" "$2" "$3" "${7:-}" "$it"
 }
 
 # run_liveness <agent> <var> -- sets <var> to the witness a run of this agent is judged gone by: its run type's
@@ -876,7 +878,7 @@ settle_item() {
       agent-queue set "$1" "lost=$3${sids:+ $sids}" ${br:+"salvage=$br"} ${oom:+"oom=$oom"} >/dev/null ||
         logline "reaped $2: queue item $1 requeued, but lost: and salvage: did not record: its next brief starts from the trunk"
       note_add "$1" "$it" "session $2 $was; requeued from ${br:-${pr:-the trunk}}"
-      dispatch_event reaped "$(jq -r '.project // empty' <<<"$it")" "$cause" --item "$1" --why "item was $st"
+      dispatch_event reaped "$(jq -r '.project // empty' <<<"$it")" "$cause" --item "$1" --id "$(chain_row_key "$it")" --why "item was $st"
       logline "reaped $2: $cause, queue item $1 requeued from ${br:-${pr:-the trunk}}"
       echo "requeued queue item $1 ($said)"
       return 0
@@ -907,7 +909,7 @@ settle_item() {
     return 0 ;;
   esac
   # An item reap_stuck holds (a merged PR with no merge commit, or a red item whose watch or cause is still red) logs once, not every pass.
-  [ -e "$DIR/stuck/$1" ] || dispatch_event reaped "$(jq -r '.project // empty' <<<"$it")" "session $2 gone" --item "$1" --why "item was $st"
+  [ -e "$DIR/stuck/$1" ] || dispatch_event reaped "$(jq -r '.project // empty' <<<"$it")" "session $2 gone" --item "$1" --id "$(chain_row_key "$it")" --why "item was $st"
   if [ -n "$pr" ]; then
     case "$state" in
     MERGED)

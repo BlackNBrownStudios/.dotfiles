@@ -1,12 +1,11 @@
 //! The store ops of a plan file's own lines (plans.rs: its epic, rows, phase titles and taken rows),
-//! what plan-phases.sh's wrappers and lib/plan.sh call. A read that would run once a phase reads a line
+//! what plan-phases.sh's wrappers and add --plan call. A read that would run once a phase reads a line
 //! a phase on stdin, `<key>\t...` a line in and `<key>\t<answer>` a line out, so `add --plan` calls
 //! it once a pass: phase-takes (`<key>\t<phase name>` in, the rows it takes space-separated out, a
 //! line only for a phase that takes one) and plan-phase-title (`<key>\t<phases>\t<name>` in, its title out).
 //!
-//! Exit: 0 done (the answer on stdout); 1 a refusal (plan-epic-settle's file or id, plan-rows-add's
-//! file, a plan-epic-propose that filed nothing: its sentence on stdout either way); 3 a
-//! plan-epic-settle with an old id whose plan has no `epic: <old>` line; 64 a bad call.
+//! Exit: 0 done (the answer on stdout); 1 a refusal (plan-epic-settle's file or id, a plan-epic-propose that
+//! filed nothing: its sentence on stdout either way); 3 a plan-epic-settle with an old id whose plan has no `epic: <old>` line; 64 a bad call.
 
 use super::addops::stdin_text;
 use super::cli::EX_NO;
@@ -16,15 +15,13 @@ use crate::json::{self, Value};
 use crate::plans;
 use std::path::Path;
 
-pub(crate) const OPS: [(&str, &[&str]); 10] = [
+pub(crate) const OPS: [(&str, &[&str]); 8] = [
     ("plan-epic", &[]),
     ("plan-epic-new", &[]),
-    ("plan-epic-tag", &[]),
     ("plan-epic-verdicts", &["--board", "--log"]),
     ("plan-epic-settle", &[]),
     ("plan-epic-propose", &["--board", "--title"]),
     ("plan-rows", &[]),
-    ("plan-rows-add", &[]),
     ("plan-phase-title", &["--plan"]),
     ("phase-takes", &[]),
 ];
@@ -218,7 +215,6 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
             Some(f) => plans::read(f).and_then(|t| plans::epic_new(&t)),
             None => plans::epic_new(&stdin_text(&c.op)?),
         }),
-        "plan-epic-tag" => lines(c.words.iter().map(|f| plans::epic_tag(f))),
         "plan-epic-verdicts" => lines(verdicts(n, c.flag("--board"), c.flag("--log"), &c.words)),
         "plan-epic-settle" => match c.words.get(2) {
             Some(old) => follow(w(0, "a plan file")?, w(1, "an epic id")?, old),
@@ -237,7 +233,6 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
         "plan-rows" => {
             lines(plans::read(w(0, "a plan file")?).map_or(Vec::new(), |t| plans::rows(&t)))
         }
-        "plan-rows-add" => i32::from(!rows_add(w(0, "a plan file")?, w(1, "a row id")?)),
         "plan-phase-title" => {
             let h = plans::read(c.need("--plan")?).and_then(|t| plans::heading(&t));
             lines(keyed(&stdin_text(&c.op)?, |l| title(h.as_deref(), l)))

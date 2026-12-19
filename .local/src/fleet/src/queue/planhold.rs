@@ -1,0 +1,593 @@
+//! `agent-queue add --plan`, the scan: what the board and the queue already hold of the plan (add_plan_scan),
+//! the holder of a phase, and the narrowing of a board row the plan split (add_plan_narrow). Runs on the
+//! state planrun.rs's `Run` keeps.
+
+use super::addops;
+use super::cli;
+use super::gate;
+use super::hold;
+use super::planfile;
+use super::planrun::{Run, R};
+use super::planscan;
+use super::store;
+use super::story;
+use super::writers;
+use crate::ere::Ere;
+use crate::json::Value;
+use crate::plans;
+use std::path::Path;
+
+pub(super) fn base(p: &str) -> String {
+    Path::new(p)
+        .file_name()
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn word_in(list: &str, word: &str) -> bool {
+    list.split_whitespace().any(|w| w == word)
+}
+
+/// `s` as a literal in an ERE.
+fn quote(s: &str) -> String {
+    let mut o = String::new();
+    for c in s.chars() {
+        if "[]\\.*^$/+?(){}|".contains(c) {
+            o.push('\\');
+        }
+        o.push(c);
+    }
+    o
+}
+
+/// The phase numbers `body` names of the plan file `b`: "Phase 4 of the plan <file>", "P4 of <file>",
+/// "<file> phase p4".
+pub(super) fn named_phases(body: &str, b: &str) -> Vec<String> {
+    let q = quote(b);
+    let one = Ere::icase(&format!(
+        "(phases? [0-9]+( and [0-9]+)*|(^|[^[:alnum:]])p[0-9]+) of (the plan )?[^:]*{q}"
+    ));
+    let two = Ere::icase(&format!("[^[:space:]]*{q} phase p?[0-9]+"));
+    let digits = Ere::new("[0-9]+");
+    let mut out = Vec::new();
+    for line in body.lines() {
+        for m in one.each(line) {
+            let head = m.split(" of ").next().unwrap_or("");
+            out.extend(digits.each(head));
+        }
+        for m in two.each(line) {
+            let tail = m.rsplit("hase ").next().unwrap_or("");
+            out.extend(digits.each(tail));
+        }
+    }
+    out
+}
+
+impl Run<'_> {
+    /// plan_row_where: (project, profile, lane) of a row on the board this add read.
+    pub(super) fn row_where(&self, id: &str) -> (String, String, String) {
+        let Some(b) = &self.board else {
+            return Default::default();
+        };
+        for r in b.at("rows").items() {
+            if r.at("id").text() == id {
+                // jq's `// ""`: a null or missing field is empty, not the word.
+                let get = |k: &str| match r.at(k).text().as_str() {
+                    "null" => String::new(),
+                    t => t.to_string(),
+                };
+                let lane = get("owner");
+                return (
+                    r.at("project").text(),
+                    get("profile"),
+                    if lane.is_empty() {
+                        "agent".into()
+                    } else {
+                        lane
+                    },
+                );
+            }
+        }
+        Default::default()
+    }
+
+    /// phase_picked: the group is queued, as no --phase was given or it names one of `phases`.
+    pub(super) fn phase_picked(&self, phases: &str) -> bool {
+        self.picked.is_empty()
+            || phases
+                .split_whitespace()
+                .any(|p| self.picked.iter().any(|k| k == p))
+    }
+
+    /// phases_holder: the live item that holds every one of `phases`, none when no item does.
+    fn phases_holder(&self, phases: &str) -> R<String> {
+        let mut by = String::new();
+        let mut first = true;
+        for p in phases.split_whitespace() {
+            let own = self
+                .live_owner("plan", &format!("{}#{p}", self.planf), "")?
+                .into_iter()
+                .next()
+                .unwrap_or_default();
+            if first {
+                by = own;
+                first = false;
+            } else if own != by {
+                let head = phases.split_whitespace().next().unwrap_or("");
+                let none = |s: &str| {
+                    if s.is_empty() {
+                        "no item".to_string()
+                    } else {
+                        s.to_string()
+                    }
+                };
+                return Err(addops::die(format!(
+                    "phases {phases} of {} are one item now, but phase {head} is held by {} and phase {p} by {} (nothing was added)",
+                    self.planf,
+                    none(&by),
+                    none(&own)
+                )));
+            }
+        }
+        if !by.is_empty() {
+            if let Ok(Some(f)) = gate::find_item(&self.s.dir, &by) {
+                let held = store::field(&f, "phases");
+                if !store::field(&f, "plan").is_empty() && held != phases {
+                    return Err(addops::die(format!(
+                        "{by} is queued with other phases than {} gives it now: {held}, not {phases} (nothing was added)",
+                        self.planf
+                    )));
+                }
+            }
+        }
+        Ok(by)
+    }
+
+    /// promoted_holder: the item that works the started board row `proj:id` for `phases`.
+    fn promoted_holder(&self, row: &str, phases: &str) -> R<String> {
+        let (proj, id) = match row.split_once(':') {
+            Some((p, _)) => (p, row.rsplit(':').next().unwrap_or("")),
+            None => ("", row),
+        };
+        let mut own = self
+            .live_owner("row", row, "")?
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        if own.is_empty() && !self.finished_ok(id, "", &format!("board:{row}")).is_empty() {
+            own = id.to_string();
+        }
+        if !own.is_empty() {
+            return Ok(own);
+        }
+        if matches!(gate::find_any(&self.s.dir, id), Ok(Some(_))) {
+            eprintln!(
+                "agent-queue: row {id} stands for phases {phases} of {} and is started, but its item {id} closed not ok: queued the phase afresh (notes ptask {proj} unstart {id} returns the row)",
+                self.planf
+            );
+            return Ok(String::new());
+        }
+        Err(addops::die(format!(
+            "row {id} stands for phases {phases} of {} and is started, but no item in this queue works it: an item promoted on another host is here once store-sync pulls it, so run the same add again then; if no host works it, notes ptask {proj} unstart {id} and run it again (nothing was added)",
+            self.planf
+        )))
+    }
+
+    /// phase_row_holder: the item that works the started row an earlier add filed for `slug`.
+    fn phase_row_holder(&self, slug: &str, phases: &str) -> R<String> {
+        let Some(r) = self.rowup.get(slug) else {
+            return Ok(String::new());
+        };
+        let id = r.rsplit(':').next().unwrap_or("");
+        let held = self.rowph.get(id).map(String::as_str).unwrap_or("");
+        if held != phases {
+            return Err(addops::die(format!(
+                "row {r} holds phases {held} of {}, which gives {slug} phases {phases} now (nothing was added; keep each filed phase's P<N> label)",
+                self.planf
+            )));
+        }
+        self.promoted_holder(r, phases)
+    }
+
+    /// plan_claimless_holder: the live item `slug` holds the one phase its slug stands for, though it claims
+    /// none: no phases: field, and its task names no other phase of the plan.
+    fn claimless_holder(&self, slug: &str, phases: &str) -> bool {
+        if phases.contains(' ') {
+            return false;
+        }
+        let Ok(Some(f)) = gate::find_item(&self.s.dir, slug) else {
+            return false;
+        };
+        if !store::field(&f, "phases").is_empty() {
+            return false;
+        }
+        let body = hold::body(&f);
+        named_phases(&body, &base(&self.planf))
+            .iter()
+            .all(|n| n == phases)
+    }
+
+    /// plan_row_split: a filed row holds other phases than the plan gives `slug` now. Narrowed when the plan
+    /// only split it; a refusal otherwise.
+    fn row_split(&mut self, slug: &str, id: &str, phases: &str, brief: &str) -> R<()> {
+        let was = self.rowph.get(id).cloned().unwrap_or_default();
+        let extra: String = phases
+            .split_whitespace()
+            .filter(|d| !word_in(&was, d))
+            .map(|d| format!(" {d}"))
+            .collect();
+        let mut loose = String::new();
+        if extra.is_empty() {
+            let ticked: Vec<String> = plans::phase_list(&self.planf)
+                .iter()
+                .filter(|p| p.at("state").text() == "done")
+                .map(|p| p.at("n").text())
+                .collect();
+            for d in was.split_whitespace() {
+                if word_in(phases, d)
+                    || self.landed.get(d).is_some_and(|s| !s.is_empty())
+                    || ticked.iter().any(|t| t == d)
+                    || self.rowph.iter().any(|(r, ph)| r != id && word_in(ph, d))
+                {
+                    continue;
+                }
+                if self
+                    .live_owner("plan", &format!("{}#{d}", self.planf), "")?
+                    .is_empty()
+                {
+                    loose.push_str(&format!(" {d}"));
+                }
+            }
+            if loose.is_empty() {
+                if let Some(nb) = self.narrowed_brief(id, brief) {
+                    self.nbrief.insert(slug.to_string(), nb);
+                    self.narrow.push((slug.to_string(), phases.to_string()));
+                    return Ok(());
+                }
+            }
+        }
+        let why = if !extra.is_empty() {
+            format!("and phase(s){extra} are not on that row")
+        } else if !loose.is_empty() {
+            format!("and phase(s){loose} it would drop are on no other row or item")
+        } else {
+            "and no one detail line of the row names those phases and the plan's file, so it cannot be narrowed here".to_string()
+        };
+        Err(addops::die(format!(
+            "row {id} holds phases {was} of {}, which gives {slug} phases {phases} now, {why} (nothing was added; keep each filed phase's P<N> label, or, if the plan split the row, narrow it: notes {}edit {id} --allow-unbriefed --brief '<the brief for phases {phases}>')",
+            self.planf,
+            self.edit_prefix(id)
+        )))
+    }
+
+    /// The `[--profile P ]ptask <project> [--owner agent ]` words of the command that edits row `id`.
+    fn edit_prefix(&self, id: &str) -> String {
+        let (proj, prof, lane) = self.row_where(id);
+        let prof = if prof.is_empty() {
+            String::new()
+        } else {
+            format!("--profile {prof} ")
+        };
+        let proj = if proj.is_empty() {
+            "<project>".to_string()
+        } else {
+            proj
+        };
+        let owner = if lane.is_empty() || lane == "agent" {
+            "--owner agent "
+        } else {
+            ""
+        };
+        format!("{prof}ptask {proj} {owner}")
+    }
+
+    /// The row's details with its joined brief line (the one the scan read) swapped for `brief`.
+    fn narrowed_brief(&self, id: &str, brief: &str) -> Option<String> {
+        let b = self.board.as_ref()?;
+        let row = b
+            .at("rows")
+            .items()
+            .iter()
+            .find(|r| r.at("id").text() == id)?;
+        let d = row.at("details");
+        let lines: Vec<String> = match d {
+            Value::Arr(v) => v.iter().map(|l| l.text()).collect(),
+            Value::Null => Vec::new(),
+            o => vec![o.text()],
+        };
+        let re = Ere::new("(^|[[:space:]])Phases? [0-9]+( and [0-9]+)* of the plan ");
+        let p = base(&self.planf);
+        let mut hit = false;
+        let mut out = Vec::new();
+        for l in lines {
+            if !hit && re.is_match(&l) && l.contains(&p) {
+                out.push(brief.to_string());
+                hit = true;
+            } else {
+                out.push(l);
+            }
+        }
+        hit.then(|| out.join("\n"))
+    }
+
+    /// add_plan_scan: read the board and the queue for what the plan already has, and settle which phases are
+    /// fresh. Refuses before anything is written.
+    pub(super) fn scan(&mut self) -> R<()> {
+        let planf = self.planf.clone();
+        self.scan_board()?;
+        if !self.a.repeat {
+            for (n, slug) in planscan::plan_landed(&self.s.dir, &planf) {
+                self.landed.entry(n.to_string()).or_insert(slug);
+            }
+        }
+        for p in self.picked.clone() {
+            if !self.rows.iter().any(|r| word_in(&r.phases, &p)) {
+                return Err(addops::die(format!(
+                    "--phase {p}: {planf} has no open phase {p} (nothing was added)"
+                )));
+            }
+        }
+        let rows = self.rows.clone();
+        for r in &rows {
+            self.settle_row(r)?;
+        }
+        self.after_gate()?;
+        if self.fresh.is_empty() {
+            return Err(addops::die(self.nothing_fresh()));
+        }
+        for s in &self.fresh {
+            if matches!(gate::find_item(&self.s.dir, s), Ok(Some(_))) {
+                return Err(addops::die(format!(
+                    "already in the queue: {s} (nothing was added)"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// The board rows that stand for this plan's phases, sorted into open (`rowof`) and closed (`rowup`).
+    fn scan_board(&mut self) -> R<()> {
+        let planf = self.planf.clone();
+        self.board = story::board_all(self.n);
+        let pepic = planfile::epic(self.n, &planf).unwrap_or_default();
+        let mut plain: Vec<String> = Vec::new();
+        if let Some(b) = &self.board {
+            for r in planscan::phase_rows(b, &planf, &pepic) {
+                if r.id.is_empty() {
+                    continue;
+                }
+                if r.phases.is_empty() {
+                    if r.gated && r.state == "open" {
+                        plain.push(r.id);
+                    }
+                    continue;
+                }
+                let first = r.phases.split_whitespace().next().unwrap_or("");
+                let key = format!("{}-p{first}", self.prefix);
+                if r.state == "open" {
+                    self.rowof.insert(key, r.id.clone());
+                } else {
+                    self.rowup.insert(key, format!("{}:{}", r.project, r.id));
+                }
+                self.rowph.insert(r.id, r.phases);
+            }
+        }
+        if !plain.is_empty() {
+            return Err(addops::die(format!(
+                "phases of {planf} already wait on the board: rows {} (nothing was added; queue a phase that is not on one with a plain add)",
+                plain.join(" ")
+            )));
+        }
+        Ok(())
+    }
+
+    /// One phase row of the plan: held by an item, split by a board row, queued already, fresh, or not picked.
+    fn settle_row(&mut self, r: &super::planrun::Row) -> R<()> {
+        let planf = self.planf.clone();
+        let (s, ph) = (&r.slug, &r.phases);
+        let mut by = self.phases_holder(ph)?;
+        if by.is_empty() {
+            by = self.phase_row_holder(s, ph)?;
+        }
+        if !by.is_empty() {
+            self.holder.insert(s.clone(), by);
+        } else if let Some(id) = self.rowof.get(s).cloned() {
+            if self.rowph.get(&id) != Some(ph) {
+                self.row_split(s, &id, ph, &r.text)?;
+            }
+        } else if word_in(&self.taken.join(" "), s) {
+            if !self.claimless_holder(s, ph) {
+                return Err(addops::die(format!(
+                    "{s} is queued with other phases than {planf} gives it now (nothing was added)"
+                )));
+            }
+            self.holder.insert(s.clone(), s.clone());
+        } else if self.phase_picked(ph) {
+            self.fresh.push(s.clone());
+            self.check_deps(r)?;
+        } else {
+            self.unpicked.insert(s.clone(), ph.clone());
+        }
+        Ok(())
+    }
+
+    /// A fresh phase must not wait on an open phase no item holds and --phase does not name.
+    fn check_deps(&self, r: &super::planrun::Row) -> R<()> {
+        if r.dep == "base" {
+            return Ok(());
+        }
+        for d in r.dep.split(',').filter(|d| !d.is_empty()) {
+            let d = format!("{}-p{d}", self.prefix);
+            let Some(up) = self.unpicked.get(&d) else {
+                continue;
+            };
+            if self.finished_ok(&d, "", "").is_empty() && self.phases_landed_by(up).is_none() {
+                return Err(addops::die(format!(
+                    "phase {} of {} waits on {d}, the item of an open phase no item holds and --phase does not name: name that phase too, or mark the line (independent) or (after N; needs <result>) (nothing was added)",
+                    r.phases, self.planf
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// --after names items the first fresh phase must be able to wait on.
+    fn after_gate(&self) -> R<()> {
+        let after = &self.a.after;
+        if after.is_empty() {
+            return Ok(());
+        }
+        let first = self
+            .fresh
+            .first()
+            .cloned()
+            .unwrap_or_else(|| self.prefix.clone());
+        let w = super::add::call("add-run", &super::add::world_args(self.s), vec![])
+            .and_then(|c| cli::hold_world(&c));
+        let gated = w.and_then(|w| writers::add_gates(&w, &first, after, "", "").map(|_| ()));
+        gated.map_err(addops::die)
+    }
+
+    /// The refusal for a plan whose every phase is queued or filed already.
+    fn nothing_fresh(&self) -> String {
+        let mut hs: Vec<&String> = self.holder.values().collect();
+        hs.sort();
+        hs.dedup();
+        let held: String = hs.iter().map(|h| format!(" {h}")).collect();
+        let mut ids: Vec<&String> = self.rowof.values().collect();
+        ids.sort_by(|a, b| crate::ere::collate(a, b));
+        ids.dedup();
+        let rows = if ids.is_empty() {
+            String::new()
+        } else {
+            let sep = if self.holder.is_empty() { "" } else { "," };
+            format!(
+                "{sep} rows {}",
+                ids.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" ")
+            )
+        };
+        let named = if self.picked.is_empty() {
+            ""
+        } else {
+            " named by --phase"
+        };
+        format!(
+            "the phases of {}{named} are already queued or filed:{held}{rows} (nothing was added)",
+            self.planf
+        )
+    }
+
+    /// A narrowed row's text names its phases as `(P<a>+<b>,` or `(P..)`: rewrite that label to the new phases.
+    fn retag_row(&self, id: &str, was: &str, ph: &str, (proj, prof, lane): (&str, &str, &str)) {
+        let text = self
+            .board
+            .as_ref()
+            .and_then(|b| {
+                b.at("rows")
+                    .items()
+                    .iter()
+                    .find(|r| r.at("id").text() == id)
+                    .map(|r| r.at("text").text())
+            })
+            .unwrap_or_default();
+        let (wp, np) = (was.replace(' ', "+"), ph.replace(' ', "+"));
+        for suf in [",", ")"] {
+            let old = format!("(P{wp}{suf}");
+            if !text.contains(&old) {
+                continue;
+            }
+            let new = text.replacen(&old, &format!("(P{np}{suf}"), 1);
+            let t = format!("--text={new}");
+            let mut a2: Vec<&str> = vec!["ptask", proj];
+            if lane == "agent" {
+                a2.extend(["--owner", "agent"]);
+            }
+            a2.extend(["edit", id, &t]);
+            let (rc, _) = story::call(self.n, prof, &a2);
+            if rc != 0 {
+                let pf = if prof.is_empty() {
+                    String::new()
+                } else {
+                    format!("--profile {prof} ")
+                };
+                let fl = if lane == "agent" {
+                    "--owner agent "
+                } else {
+                    ""
+                };
+                eprintln!(
+                    "agent-queue: row {id} still reads (P{wp}: notes {pf}ptask {proj} {fl}edit {id} --text '<its text with (P{np}>'"
+                );
+            }
+            break;
+        }
+    }
+
+    /// add_plan_narrow: each row row_split found split by the plan gets the brief it built and its P label.
+    pub(super) fn narrow_rows(&mut self) -> R<()> {
+        let planf = self.planf.clone();
+        for (s, ph) in self.narrow.clone() {
+            let Some(id) = self.rowof.get(&s).cloned() else {
+                continue;
+            };
+            let was = self.rowph.get(&id).cloned().unwrap_or_default();
+            let (was_and, ph_and) = (was.replace(' ', " and "), ph.replace(' ', " and "));
+            if self.a.dry {
+                println!(
+                    "would narrow row {id} ({s}) from phases {was_and} to {ph_and} of {planf}"
+                );
+                continue;
+            }
+            let (proj, prof, lane) = self.row_where(&id);
+            let proj = if proj.is_empty() {
+                "?".to_string()
+            } else {
+                proj
+            };
+            let brief = format!(
+                "--brief={}",
+                self.nbrief.get(&s).cloned().unwrap_or_default()
+            );
+            let mut args: Vec<&str> = vec!["ptask", &proj];
+            if lane == "agent" {
+                args.extend(["--owner", "agent"]);
+            }
+            args.extend(["edit", &id, "--allow-unbriefed", &brief]);
+            let (rc, out) = story::merged(self.n, &prof, &args);
+            if rc != 0 {
+                return Err(addops::die(format!(
+                    "row {id} holds phases {was} of {planf}, which gives {s} phases {ph} now, and its brief was not narrowed: {} (nothing was added)",
+                    story::last_line(&out)
+                )));
+            }
+            self.rowph.insert(id.clone(), ph.clone());
+            self.retag_row(&id, &was, &ph, (&proj, &prof, &lane));
+            eprintln!(
+                "agent-queue: narrowed row {id} ({s}) from phases {was_and} to {ph_and} of {planf}, as the plan split them"
+            );
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_task_names_the_phases_of_its_plan() {
+        let b = "plan.md";
+        assert_eq!(
+            named_phases("Phase 4 of the plan /x/plan.md: do it", b),
+            ["4"]
+        );
+        assert_eq!(named_phases("P7 of plan.md", b), ["7"]);
+        assert_eq!(named_phases("see /x/plan.md phase p9", b), ["9"]);
+        assert!(named_phases("Phase 4 of the plan /x/other.md", b).is_empty());
+    }
+
+    #[test]
+    fn a_file_name_is_quoted_for_a_pattern() {
+        assert_eq!(quote("a.b"), "a\\.b");
+    }
+}

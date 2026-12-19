@@ -5,9 +5,10 @@
 //! gateway, models, usage-source, source-host, cost, accounts-json) with their I/O (cli) over the
 //! pure report computations (report); the source readers (Claude's rate-limit headers, a LiteLLM
 //! budget, Codex's rollouts; read) and the usage pass over them, its caches and the live counts
-//! (fetch, sources, lives).
+//! (fetch, sources, lives), and the inputs a dispatch round shares across its picks (base).
 
 pub mod accounts;
+pub mod base;
 pub mod cli;
 pub mod core;
 pub mod fetch;
