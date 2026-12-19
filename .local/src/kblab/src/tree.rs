@@ -14,22 +14,63 @@ pub enum Json {
     Pass,
     /// With `--json`, run this argv in place of the leaf's (`day-log json` for `day show`).
     Swap(&'static [&'static str]),
+    /// The tool prints JSON and nothing else; `--json` is accepted and left out of its argv.
+    Always,
     /// A read with no JSON form yet: `--json` exits 2 naming the gap, and `kblab gaps` lists it.
     Gap,
     /// Not a read: the words pass as given.
     No,
 }
 
+/// The argv slot the first word after the verb fills, for a tool that takes its target before
+/// its own verb (`kblab board list agent-runtime` runs `notes ptask agent-runtime list`).
+pub const TARGET: &str = "{target}";
+
 /// A verb another tool still owns: `kblab <noun> <verb> <rest>` execs `bin argv <rest>`.
+#[derive(Clone, Copy)]
 pub struct Backend {
     pub noun: &'static str,
     pub verb: &'static str,
+    /// A command on PATH, or `<repo>:<path>`: a script inside the checkout project-map names for
+    /// repo key `<repo>` (home-config's host scripts stay in home-config).
     pub bin: &'static str,
+    /// The tool's own words; a [`TARGET`] entry takes the first word after the verb.
     pub argv: &'static [&'static str],
     /// What follows the verb, as the tool's own help words it.
     pub usage: &'static str,
     pub describe: &'static str,
     pub json: Json,
+    /// How hard kblab asks before it runs the tool, as for a row; `--yes` gives it.
+    pub confirm: Confirm,
+}
+
+/// One backend leaf, in `Backend`'s field order, asking for no confirm.
+pub const fn backend(
+    noun: &'static str,
+    verb: &'static str,
+    bin: &'static str,
+    argv: &'static [&'static str],
+    usage: &'static str,
+    describe: &'static str,
+    json: Json,
+) -> Backend {
+    Backend {
+        noun,
+        verb,
+        bin,
+        argv,
+        usage,
+        describe,
+        json,
+        confirm: Confirm::No,
+    }
+}
+
+impl Backend {
+    /// This leaf asking for `confirm` before it runs.
+    pub const fn asks(self, confirm: Confirm) -> Backend {
+        Backend { confirm, ..self }
+    }
 }
 
 /// The words kblab answers itself, ahead of the tree; no noun may take one.
@@ -52,6 +93,7 @@ pub const BACKENDS: &[Backend] = &[
         usage: "<name>",
         describe: "Detailed status for one runner.",
         json: Json::Gap,
+        confirm: Confirm::No,
     },
     Backend {
         noun: "runner",
@@ -61,6 +103,7 @@ pub const BACKENDS: &[Backend] = &[
         usage: "<name> [-f]",
         describe: "Tail a runner's merged stdout, stderr and inbox; -f follows.",
         json: Json::No,
+        confirm: Confirm::No,
     },
     Backend {
         noun: "runner",
@@ -70,6 +113,7 @@ pub const BACKENDS: &[Backend] = &[
         usage: "<name>",
         describe: "Set its runner.<name>.ENABLED setting to yes and reload, which arms its timer.",
         json: Json::No,
+        confirm: Confirm::No,
     },
     Backend {
         noun: "runner",
@@ -80,6 +124,7 @@ pub const BACKENDS: &[Backend] = &[
         describe:
             "Set its runner.<name>.ENABLED setting to no and reload; the conf stays as it is.",
         json: Json::No,
+        confirm: Confirm::No,
     },
     Backend {
         noun: "runner",
@@ -89,6 +134,7 @@ pub const BACKENDS: &[Backend] = &[
         usage: "<name> | --dangling",
         describe: "The skill its conf names (SKILL=); --dangling lists those that name nothing.",
         json: Json::Gap,
+        confirm: Confirm::No,
     },
     Backend {
         noun: "runners",
@@ -98,6 +144,7 @@ pub const BACKENDS: &[Backend] = &[
         usage: "[--md | --rows | --json]",
         describe: "Runners grouped by lane: state, last verdict and age, next run, purpose.",
         json: Json::Pass,
+        confirm: Confirm::No,
     },
     Backend {
         noun: "runners",
@@ -107,6 +154,7 @@ pub const BACKENDS: &[Backend] = &[
         usage: "[--peek]",
         describe: "Exit 1 naming each runner not running at its times (the fleet-liveness probe).",
         json: Json::Gap,
+        confirm: Confirm::No,
     },
     Backend {
         noun: "budget",
@@ -116,6 +164,7 @@ pub const BACKENDS: &[Backend] = &[
         usage: "",
         describe: "Spend against each runner's caps today.",
         json: Json::Gap,
+        confirm: Confirm::No,
     },
 ];
 
@@ -136,6 +185,7 @@ impl Leaf {
     /// confirm, or the backend's own usage.
     pub fn usage(&self) -> String {
         match self {
+            Leaf::Backend(b) if b.confirm != Confirm::No => format!("{} [--yes]", b.usage),
             Leaf::Backend(b) => b.usage.to_string(),
             Leaf::Row(d) => {
                 let mut w: Vec<String> = d
@@ -188,7 +238,10 @@ pub struct Tree {
 
 impl Tree {
     pub fn build() -> Tree {
-        Tree::from(action_table::table(), &[BACKENDS, crate::fleet::FLEET])
+        Tree::from(
+            action_table::table(),
+            &[BACKENDS, crate::fleet::FLEET, crate::lab::LAB],
+        )
     }
 
     /// The rows under their audit noun, each at its verb less any `<noun>-` (`intake-apply` on
@@ -324,12 +377,7 @@ pub fn verb_help(n: &Noun, v: &Verb) -> String {
                 d.on.name()
             ));
             if d.confirm != Confirm::No {
-                let times = if d.confirm == Confirm::Twice {
-                    "twice"
-                } else {
-                    "once"
-                };
-                out.push(format!("asks for a confirm ({times}); --yes gives it"));
+                out.push(confirm_line(d.confirm));
             }
             if !d.cli.is_empty() {
                 out.push(format!("stands for: {}", d.cli.join(", ")));
@@ -342,13 +390,23 @@ pub fn verb_help(n: &Noun, v: &Verb) -> String {
             ));
             out.push(match b.json {
                 Json::Pass => "--json: the tool's own".to_string(),
+                Json::Always => "--json: the tool prints only JSON".to_string(),
                 Json::Swap(argv) => format!("--json: runs {} {}", b.bin, argv.join(" ")),
                 Json::Gap => "--json: none yet, a gap (kblab gaps)".to_string(),
                 Json::No => "--json: not a read".to_string(),
             });
+            if b.confirm != Confirm::No {
+                out.push(confirm_line(b.confirm));
+            }
         }
     }
     out.join("\n")
+}
+
+/// The help line for a leaf that asks before it runs.
+fn confirm_line(c: Confirm) -> String {
+    let times = if c == Confirm::Twice { "twice" } else { "once" };
+    format!("asks for a confirm ({times}); --yes gives it")
 }
 
 /// `kblab gaps`: each backend read with no `--json` yet, and what it runs.
@@ -408,6 +466,9 @@ pub fn zsh(t: &Tree) -> String {
             if let Leaf::Backend(b) = &v.leaf {
                 if !matches!(b.json, Json::Gap | Json::No) {
                     words.push("--json".into());
+                }
+                if b.confirm != Confirm::No {
+                    words.push("--yes".into());
                 }
             }
             if let Leaf::Row(d) = &v.leaf {
@@ -469,19 +530,37 @@ mod tests {
         ("lessons", &["../../bin/lessons"]),
         ("claude-recall", &["../claude-recall/claude-recall"]),
         ("day-log", &["../../bin/day-log"]),
+        (
+            "notes",
+            &["../notes-cli/src/main.rs", "../notes-cli/src/outbox_cmd.rs"],
+        ),
+        ("ticket", &[]),
+        ("work-update", &["../../bin/work-update"]),
+        ("work-deploy", &["../../bin/work-deploy"]),
+        ("kblab-app", &["../../bin/kblab-app"]),
+        ("kblab-menu", &["../../bin/kblab-menu"]),
     ];
 
     /// Whether `text` lists `word` as a subcommand of `bin`: a usage line that starts with it
     /// (`  list ...`, `#   bin list ...`), a shell case arm (`list)`,
-    /// `a|list)`) or a Rust verb table entry (`("list", ...)`).
+    /// `a|list)`), a Rust verb table entry (`("list", ...)`) or a clap derive variant (`List {`,
+    /// `PrLine(..)`, `Epics,`).
     fn lists(text: &str, bin: &str, word: &str) -> bool {
         let ends = |r: &str| r.is_empty() || r.starts_with([' ', '|', ')', '\t']);
+        let variant: String = word
+            .split('-')
+            .map(|p| p[..1].to_uppercase() + &p[1..])
+            .collect();
         text.lines().any(|line| {
             let l = line.trim_start_matches([' ', '\t', '#']);
             let l = l.strip_prefix(bin).map_or(l, str::trim_start);
             l.strip_prefix(word).is_some_and(ends)
                 || line.contains(&format!("|{word})"))
                 || line.contains(&format!("(\"{word}\","))
+                || line
+                    .trim_start()
+                    .strip_prefix(&variant)
+                    .is_some_and(|r| r.starts_with([' ', '(', ',']))
         })
     }
 
@@ -501,6 +580,11 @@ mod tests {
                     }
                     Leaf::Row(_) => {}
                     Leaf::Backend(b) => {
+                        // A script in another repo's checkout ships with that repo: CI cannot
+                        // read it, and `program` resolves it at run time.
+                        if b.bin.contains(':') {
+                            continue;
+                        }
                         let Some((_, paths)) = SHIPPED.iter().find(|(bin, _)| *bin == b.bin) else {
                             bad.push(format!("{at} runs {}, not a tool we ship", b.bin));
                             continue;
@@ -510,16 +594,26 @@ mod tests {
                                 "{at} is a read: its json is Pass, Swap, Always or Gap"
                             ));
                         }
-                        let (Some(sub), false) = (b.argv.first(), paths.is_empty()) else {
+                        if paths.is_empty() {
                             continue;
-                        };
+                        }
+                        // Its subcommand, and the verb after a target slot (`ptask <project> list`).
+                        let words = b.argv.iter().filter(|w| !w.starts_with('-'));
+                        let subs: Vec<&str> = words
+                            .clone()
+                            .take(1)
+                            .chain(words.skip_while(|w| **w != TARGET).skip(1).take(1))
+                            .copied()
+                            .collect();
                         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-                        let found = paths.iter().any(|p| {
-                            let text = std::fs::read_to_string(dir.join(p)).unwrap_or_default();
-                            lists(&text, b.bin, sub)
-                        });
-                        if !found {
-                            bad.push(format!("{at}: {} has no {sub} arm", paths.join(", ")));
+                        let texts: Vec<String> = paths
+                            .iter()
+                            .map(|p| std::fs::read_to_string(dir.join(p)).unwrap_or_default())
+                            .collect();
+                        for sub in subs {
+                            if !texts.iter().any(|t| lists(t, b.bin, sub)) {
+                                bad.push(format!("{at}: {} has no {sub} arm", paths.join(", ")));
+                            }
                         }
                     }
                 }
@@ -539,33 +633,35 @@ mod tests {
         let mut fake = action_table::find("flush").unwrap();
         fake.name = "no-such-row";
         const GONE: &[Backend] = &[
-            Backend {
-                noun: "runner",
-                verb: "nosuch",
-                bin: "agentctl",
-                argv: &["nosuch"],
-                usage: "",
-                describe: "",
-                json: Json::No,
-            },
-            Backend {
-                noun: "item",
-                verb: "list",
-                bin: "agent-queue",
-                argv: &["list"],
-                usage: "",
-                describe: "",
-                json: Json::No,
-            },
+            backend(
+                "runner",
+                "nosuch",
+                "agentctl",
+                &["nosuch"],
+                "",
+                "",
+                Json::No,
+            ),
+            backend("item", "list", "agent-queue", &["list"], "", "", Json::No),
+            backend(
+                "board",
+                "list",
+                "notes",
+                &["ptask", TARGET, "nolist"],
+                "",
+                "",
+                Json::Gap,
+            ),
         ];
         let bad = unresolved(&Tree::from(vec![fake], &[GONE]));
-        assert_eq!(bad.len(), 3, "{bad:#?}");
-        assert!(bad[0].contains("kblab item list is a read"), "{bad:#?}");
+        assert_eq!(bad.len(), 4, "{bad:#?}");
+        assert!(bad[0].contains("has no nolist arm"), "{bad:#?}");
+        assert!(bad[1].contains("kblab item list is a read"), "{bad:#?}");
         assert!(
-            bad[1].contains("kblab pager flush names row no-such-row"),
+            bad[2].contains("kblab pager flush names row no-such-row"),
             "{bad:#?}"
         );
-        assert!(bad[2].contains("has no nosuch arm"), "{bad:#?}");
+        assert!(bad[3].contains("has no nosuch arm"), "{bad:#?}");
     }
 
     #[test]
@@ -623,6 +719,30 @@ mod tests {
     }
 
     #[test]
+    fn the_lab_nouns_are_the_plans() {
+        let t = Tree::build();
+        for noun in ["board", "inbox", "work", "ops", "site"] {
+            assert!(t.noun(noun).is_some(), "kblab {noun}: {:?}", t.words());
+        }
+        let power = t.noun("ops").unwrap().verb("power").unwrap();
+        match &power.leaf {
+            Leaf::Backend(b) => {
+                assert_eq!(b.confirm, Confirm::Twice);
+                assert!(b.bin.starts_with("home-config:scripts/hosts/"), "{}", b.bin);
+            }
+            Leaf::Row(_) => panic!("ops power is home-config's host-power.py"),
+        }
+        let site = t.noun("site").unwrap();
+        let open = site.verb("open").unwrap();
+        assert!(verb_help(site, open).contains("runs: kblab-app section"));
+        let vh = verb_help(t.noun("ops").unwrap(), power);
+        assert!(
+            vh.contains("[--yes]") && vh.contains("asks for a confirm (twice)"),
+            "{vh}"
+        );
+    }
+
+    #[test]
     fn lists_reads_usage_lines_case_arms_and_verb_tables() {
         assert!(lists("  list [--json]", "x", "list"));
         assert!(lists("#   fleet-bench eta [--json]", "fleet-bench", "eta"));
@@ -631,6 +751,11 @@ mod tests {
         assert!(lists("    (\"show\", f),", "x", "show"));
         assert!(!lists("  listing things", "x", "list"));
         assert!(!lists("  shown", "x", "show"));
+        assert!(lists("    List {", "x", "list"));
+        assert!(lists("    Split(project_tasks::SplitArgs),", "x", "split"));
+        assert!(lists("    Epics,", "x", "epics"));
+        assert!(lists("    PrLine(Args),", "x", "pr-line"));
+        assert!(!lists("    Listing {", "x", "list"));
     }
 
     #[test]

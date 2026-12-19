@@ -7,6 +7,7 @@
 #![warn(unused_crate_dependencies, dead_code_pub_in_binary)]
 
 mod fleet;
+mod lab;
 mod tree;
 
 use std::io::{BufRead, IsTerminal, Write};
@@ -17,7 +18,8 @@ use hub_core::action_table::{self, Args, Confirm, Ctx, Def};
 use hub_core::audit;
 use hub_core::session_actions::System;
 
-use tree::{Json, Leaf, Tree};
+use project_map::Registry;
+use tree::{Json, Leaf, Tree, TARGET};
 
 /// What follows `kblab <noun> <verb>` for a row, parsed.
 #[derive(Debug, Default, PartialEq)]
@@ -52,13 +54,12 @@ fn parse(def: &Def, words: &[String]) -> Result<Call, String> {
     Ok(c)
 }
 
-/// Ask on the terminal: one prompt, a second for a `Twice` row. False on anything but y or yes.
-fn ask(d: &Def) -> bool {
-    let mut prompts = vec![format!("{}: {}? [y/N] ", d.label, d.describe)];
-    if d.confirm == Confirm::Twice {
+/// Ask on the terminal: one prompt, a second for a `Twice` leaf. False on anything but y or yes.
+fn ask(label: &str, describe: &str, name: &str, confirm: Confirm) -> bool {
+    let mut prompts = vec![format!("{label}: {describe}? [y/N] ")];
+    if confirm == Confirm::Twice {
         prompts.push(format!(
-            "{} cannot be picked back up. Really {}? [y/N] ",
-            d.name, d.name
+            "{name} cannot be picked back up. Really {name}? [y/N] "
         ));
     }
     let stdin = std::io::stdin();
@@ -94,6 +95,14 @@ fn die(e: &str, code: u8) -> ExitCode {
     ExitCode::from(code)
 }
 
+/// Whether a leaf that asks for `confirm` may run: it asks for none, `--yes` gave it, or a person
+/// at the terminal typed it.
+fn confirmed(confirm: Confirm, yes: bool, prompt: impl FnOnce() -> bool) -> bool {
+    confirm == Confirm::No
+        || yes
+        || (std::io::stdin().is_terminal() && std::io::stderr().is_terminal() && prompt())
+}
+
 fn run_row(def: &Def, words: &[String], at: &str) -> ExitCode {
     let c = match parse(def, words) {
         Ok(c) => c,
@@ -106,9 +115,9 @@ fn run_row(def: &Def, words: &[String], at: &str) -> ExitCode {
             .collect();
         return say(&line.join(" "));
     }
-    let confirmed = def.confirm == Confirm::No
-        || c.yes
-        || (std::io::stdin().is_terminal() && std::io::stderr().is_terminal() && ask(def));
+    let confirmed = confirmed(def.confirm, c.yes, || {
+        ask(def.label, def.describe, def.name, def.confirm)
+    });
     let actor = audit::local_actor();
     let ctx = Ctx::new(&System).audited(&actor, "cli");
     let r = action_table::run(def, &c.args, confirmed, &ctx).map_err(String::from);
@@ -122,8 +131,9 @@ fn run_row(def: &Def, words: &[String], at: &str) -> ExitCode {
     }
 }
 
-/// The argv a backend leaf runs for `words`, `--dry-run` left out, with its `--json` applied
-/// (`Json`); Err is a `--json` on a read that has none yet.
+/// The argv a backend leaf runs for `words`, `--dry-run` left out (and `--yes` when the leaf
+/// confirms), with its `--json` applied (`Json`) and its [`TARGET`] slot filled by the first word.
+/// Err is a `--json` on a read that has none yet, or a missing target.
 fn backend_argv(b: &tree::Backend, words: &[String], at: &str) -> Result<Vec<String>, String> {
     let json = words.iter().any(|w| w == "--json");
     let (head, drop_json) = match b.json {
@@ -134,18 +144,40 @@ fn backend_argv(b: &tree::Backend, words: &[String], at: &str) -> Result<Vec<Str
             ))
         }
         Json::Swap(argv) if json => (argv, true),
+        Json::Always => (b.argv, true),
         _ => (b.argv, false),
     };
-    Ok(head
-        .iter()
-        .map(|s| s.to_string())
-        .chain(
-            words
-                .iter()
-                .filter(|w| *w != "--dry-run" && !(drop_json && *w == "--json"))
-                .cloned(),
-        )
-        .collect())
+    let mut rest = words.iter().filter(|w| {
+        !(*w == "--dry-run"
+            || (drop_json && *w == "--json")
+            || (b.confirm != Confirm::No && matches!(w.as_str(), "--yes" | "-y")))
+    });
+    let mut out = Vec::new();
+    for w in head {
+        if *w != TARGET {
+            out.push(w.to_string());
+            continue;
+        }
+        match rest.next() {
+            Some(t) if !t.starts_with('-') => out.push(t.clone()),
+            _ => return Err(format!("{at} needs its target first: {}", b.usage)),
+        }
+    }
+    out.extend(rest.cloned());
+    Ok(out)
+}
+
+/// The program a backend's `bin` names: a command on PATH as given, or for `<repo>:<path>` that
+/// path inside the checkout project-map names for `<repo>` on this machine.
+fn program(reg: Option<&Registry>, bin: &str) -> Result<String, String> {
+    let Some((repo, path)) = bin.split_once(':') else {
+        return Ok(bin.to_string());
+    };
+    let reg = reg.ok_or_else(|| format!("{bin}: no project-map to find {repo} in"))?;
+    let dir = reg.checkout(repo).ok_or_else(|| {
+        format!("{bin}: no checkout of {repo} on this machine (project-map paths)")
+    })?;
+    Ok(dir.join(path).to_string_lossy().into_owned())
 }
 
 fn run_backend(b: &tree::Backend, words: &[String], at: &str) -> ExitCode {
@@ -156,8 +188,19 @@ fn run_backend(b: &tree::Backend, words: &[String], at: &str) -> ExitCode {
     if words.iter().any(|w| w == "--dry-run") {
         return say(format!("would run {} {}", b.bin, argv.join(" ")).trim_end());
     }
-    let e = Command::new(b.bin).args(&argv).exec();
-    die(&format!("{}: {e}", b.bin), 1)
+    let yes = words.iter().any(|w| w == "--yes" || w == "-y");
+    if !confirmed(b.confirm, yes, || ask(at, b.describe, at, b.confirm)) {
+        return die(
+            &format!("{at} asks for a confirm: run it again with --yes"),
+            1,
+        );
+    }
+    let bin = match program(Registry::load().as_ref(), b.bin) {
+        Ok(p) => p,
+        Err(e) => return die(&e, 1),
+    };
+    let e = Command::new(&bin).args(&argv).exec();
+    die(&format!("{bin}: {e}"), 1)
 }
 
 fn main() -> ExitCode {
@@ -277,6 +320,43 @@ mod tests {
             backend_argv(item, &v(&["x", "--json"]), "item show").unwrap(),
             v(&["show", "x", "--json"])
         );
+        let board = leaf("board", "list");
+        assert_eq!(
+            backend_argv(
+                board,
+                &v(&["agent-runtime", "--owner", "agent"]),
+                "board list"
+            )
+            .unwrap(),
+            v(&["ptask", "agent-runtime", "list", "--owner", "agent"])
+        );
+        assert!(backend_argv(board, &v(&["--owner", "agent"]), "board list")
+            .unwrap_err()
+            .contains("board list needs its target first"));
+        assert_eq!(
+            backend_argv(
+                leaf("board", "show"),
+                &v(&["--id", "ar-1", "--json"]),
+                "board show"
+            )
+            .unwrap(),
+            v(&["board", "--json", "--id", "ar-1"])
+        );
+        let power = leaf("ops", "power");
+        assert_eq!(
+            backend_argv(
+                power,
+                &v(&["h", "reboot", "--yes", "--why", "w"]),
+                "ops power"
+            )
+            .unwrap(),
+            v(&["h", "reboot", "--why", "w"])
+        );
+        assert_eq!(
+            backend_argv(leaf("item", "list"), &v(&["--yes"]), "item list").unwrap(),
+            v(&["list", "--yes"]),
+            "a leaf with no confirm passes --yes to its tool"
+        );
         let hold = leaf("hold", "list");
         assert!(backend_argv(hold, &v(&["--json"]), "hold list")
             .unwrap_err()
@@ -285,6 +365,26 @@ mod tests {
             backend_argv(hold, &v(&[]), "hold list").unwrap(),
             v(&["list"])
         );
+    }
+
+    #[test]
+    fn a_repo_bin_runs_from_the_checkout_project_map_names() {
+        let dir = std::env::temp_dir().join(format!("kblab-program-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let map = serde_json::json!({"paths": {dir.to_str().unwrap(): "home-config"}});
+        let reg = Registry::parse(&map.to_string()).unwrap();
+        assert_eq!(
+            program(Some(&reg), "home-config:scripts/hosts/host-power.py").unwrap(),
+            dir.join("scripts/hosts/host-power.py").to_str().unwrap()
+        );
+        assert!(program(Some(&reg), "binks-agent:x")
+            .unwrap_err()
+            .contains("no checkout of binks-agent"));
+        assert!(program(None, "home-config:x")
+            .unwrap_err()
+            .contains("no project-map"));
+        assert_eq!(program(None, "notes").unwrap(), "notes");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
