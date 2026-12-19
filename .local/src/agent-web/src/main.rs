@@ -63,6 +63,7 @@ mod sprints;
 mod stack;
 mod stages;
 mod suites;
+mod tab_hits;
 mod tasks;
 mod widget;
 mod worklog;
@@ -413,7 +414,7 @@ fn router(state: Shared) -> Router {
         .merge(reports::routes())
         .merge(settings::routes().merge(action::routes()))
         .merge(outbox::routes().merge(queue::routes()))
-        .merge(alerts::routes())
+        .merge(alerts::routes().merge(tab_hits::routes()))
         .route("/api/shepherd", get(shepherd::get))
         .route("/api/outcomes", get(outcomes::ranked))
         .route("/api/outcomes/card", get(outcomes::card))

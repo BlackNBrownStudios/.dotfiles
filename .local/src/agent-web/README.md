@@ -174,6 +174,16 @@ Push: the Tilecast app registers for pushes on its own when the document names `
 
 The two Forgejo calls (token exchange, `GET /api/v1/user`) run through `curl` with the secret on stdin, so no HTTP client library is linked in.
 
+## Tab opens
+
+Each tab or inner tab the page shows appends one JSON line to `~/.local/state/agent-web/tab-hits.jsonl`: `at` in epoch seconds, `tab`, and `inner` (empty for a tab with no inner tabs). The page sends `GET /api/tab-hit` on each open (`tabHit` in `static/app.js`), and `src/tab_hits.rs` keeps only ids hub-core's `layout::TABS` names, from a request the browser marks `Sec-Fetch-Site: same-origin` (another page's link or image counts nothing). A view change inside the open tab is not counted again; a reload is. The file is per host, on whichever machine served the page. To count opens, most first:
+
+```sh
+jq -r '[.tab, .inner] | map(select(. != "")) | join("/")' ~/.local/state/agent-web/tab-hits.jsonl | sort | uniq -c | sort -rn
+```
+
+Put `select(.at > now - 30*86400) |` before the `[` for the last 30 days. A line is about 50 bytes, so even a thousand opens a day is under 20 MB a year: no logrotate rule, since rotating would drop the counts the file exists for. A failed write logs `tab hit not recorded` to the journal.
+
 ## Run
 
 ```sh
