@@ -42,10 +42,14 @@ pub fn one_line(text: &str) -> String {
 /// is cut where it starts, mid-word too, and ends at the first character no tag holds, because
 /// the record writes `tag#v0.5.6` where the sheet has `tag #v0.5.5/#v0.5.6`, and a tag put before
 /// a `)` reads `both #c1123);` where the line said `both);`. Not `md::tag_span`: its tags stop at
-/// the `:` of a `#p:<project>` tag, which this cut must take whole.
+/// the `:` of a `#p:<project>` tag, which this cut must take whole. A marker comment
+/// (`<!-- cause:... -->`, to its `-->` or the line's end) is cut whole the same way: intake stamps
+/// a fleet-bench line's cause marker as it moves the line to the Inbox, so a key that kept its
+/// words left each such outbox line open for good and churn counted it filed twice (ar-10349).
 pub fn fold_line(text: &str) -> String {
     let mut words = String::new();
-    let mut chars = text.chars().peekable();
+    let bare = without_markers(text);
+    let mut chars = bare.chars().peekable();
     while let Some(c) = chars.next() {
         if c == '#' {
             while chars
@@ -64,4 +68,38 @@ pub fn fold_line(text: &str) -> String {
         words = text.trim().to_string();
     }
     words
+}
+
+/// `text` with each `<!-- ... -->` comment cut, an unclosed one to the end.
+fn without_markers(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains("<!--") {
+        return text.into();
+    }
+    let (mut out, mut rest) = (String::new(), text);
+    while let Some(i) = rest.find("<!--") {
+        out.push_str(&rest[..i]);
+        out.push(' ');
+        rest = rest[i..].find("-->").map_or("", |j| &rest[i + j + 3..]);
+    }
+    out.push_str(rest);
+    out.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fold_line;
+
+    #[test]
+    fn a_marker_comment_folds_out_like_a_tag() {
+        let added = "#agent #p:ar check(watch): churn tripped since 2026-12-18 #size/s";
+        let moved = "#agent check(watch): churn tripped since 2026-12-18 #size/s #normal \
+                     <!-- cause:check.watch:churn+tripped+since origin:fleet-bench -->";
+        assert_eq!(fold_line(added), fold_line(moved));
+        assert_eq!(
+            fold_line(added),
+            "check watch churn tripped since 2026 12 18"
+        );
+        assert_eq!(fold_line("a <!-- id:x --> b <!-- open"), "a b");
+        assert_eq!(fold_line("ship it <!-- since --> #high"), "ship it");
+    }
 }
