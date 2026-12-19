@@ -495,8 +495,8 @@ fn sitting(queued: &[&Value], run: &[Value]) -> Result<Value, String> {
     ]))
 }
 
-/// Every tag of the done items, one value per use.
-fn done_tags(done: &[&Value]) -> Result<Vec<Value>, String> {
+/// `done_by_tag`: the done items counted by each tag they carry.
+fn done_by_tag(done: &[&Value]) -> Result<Value, String> {
     let mut tags = Vec::new();
     for it in done {
         tags.extend(
@@ -506,7 +506,39 @@ fn done_tags(done: &[&Value]) -> Result<Vec<Value>, String> {
                 .map(|t| Value::Str(t.into())),
         );
     }
-    Ok(tags)
+    count_by(&tags.iter().collect::<Vec<_>>(), |t| Ok(t.clone()))
+}
+
+/// `added_per_day`: the items queued on or after `since`, by the day they were queued.
+fn added_per_day(all: &[&Value], since: &str) -> Result<Value, String> {
+    let mut added = Vec::new();
+    for it in all {
+        if let Value::Str(d) = day10(or_empty(it, "queued"))? {
+            if d.as_str() >= since {
+                added.push(*it);
+            }
+        }
+    }
+    count_by(&added, |it| day10(it.at("queued")))
+}
+
+/// `run_minutes_median`: started to finished over the done items.
+fn run_minutes(done: &[&Value]) -> Result<Value, String> {
+    let mut run_m = Vec::new();
+    for it in done {
+        run_m.extend(mins(it.at("started"), it.at("finished"))?);
+    }
+    Ok(median(run_m))
+}
+
+/// `by_end`: the done items with an end reason, counted by it.
+fn by_end(done: &[&Value]) -> Result<Value, String> {
+    let ended: Vec<&Value> = done
+        .iter()
+        .copied()
+        .filter(|it| set(it, "end_reason"))
+        .collect();
+    count_by(&ended, |it| Ok(it.at("end_reason").clone()))
 }
 
 fn tally(items: &[Value], since: &str, fix: i64, flow: Value, now: f64) -> Result<Value, String> {
@@ -526,25 +558,6 @@ fn tally(items: &[Value], since: &str, fix: i64, flow: Value, now: f64) -> Resul
         .collect();
     let unknown = Value::Str("unknown".into());
     let w = waits(&all)?;
-    let mut run_m = Vec::new();
-    for it in &done {
-        run_m.extend(mins(it.at("started"), it.at("finished"))?);
-    }
-    let mut added = Vec::new();
-    for it in &all {
-        if let Value::Str(d) = day10(or_empty(it, "queued"))? {
-            if d.as_str() >= since {
-                added.push(*it);
-            }
-        }
-    }
-    let ended: Vec<&Value> = done
-        .iter()
-        .copied()
-        .filter(|it| set(it, "end_reason"))
-        .collect();
-    let tags = done_tags(&done)?;
-    let tag_refs: Vec<&Value> = tags.iter().collect();
     Ok(Value::obj(vec![
         ("since", Value::Str(since.into())),
         (
@@ -563,12 +576,9 @@ fn tally(items: &[Value], since: &str, fix: i64, flow: Value, now: f64) -> Resul
         ),
         ("chain", chain(&all, fix, now)?),
         ("sitting", sitting(&queued, &run)?),
-        (
-            "added_per_day",
-            count_by(&added, |it| day10(it.at("queued")))?,
-        ),
+        ("added_per_day", added_per_day(&all, since)?),
         ("recent", recent(&all, &done, now)?),
-        ("run_minutes_median", median(run_m)),
+        ("run_minutes_median", run_minutes(&done)?),
         ("to_pr_minutes_median", to_pr(&done)?),
         (
             "per_day",
@@ -580,11 +590,8 @@ fn tally(items: &[Value], since: &str, fix: i64, flow: Value, now: f64) -> Resul
             grouped(&done, |it| Ok(it.at("project").clone()), outcomes)?,
         ),
         ("by_source", grouped(&done, source, outcomes)?),
-        (
-            "by_end",
-            count_by(&ended, |it| Ok(it.at("end_reason").clone()))?,
-        ),
-        ("done_by_tag", count_by(&tag_refs, |t| Ok((*t).clone()))?),
+        ("by_end", by_end(&done)?),
+        ("done_by_tag", done_by_tag(&done)?),
     ]))
 }
 

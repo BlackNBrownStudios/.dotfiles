@@ -12,16 +12,12 @@ use super::board;
 use super::items::sids;
 use super::kpi::{put, round_to, Obj};
 use crate::clock::epoch;
-use crate::json::{self, Value};
+use crate::json::{self, count, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 fn text(s: &str) -> Value {
     Value::Str(s.into())
-}
-
-fn count(n: usize) -> Value {
-    Value::Num(n as f64)
 }
 
 fn opt(s: &Option<String>) -> Value {

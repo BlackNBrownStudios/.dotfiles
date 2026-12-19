@@ -10,7 +10,7 @@ use super::ledger::die;
 use super::sys::{self, cmd};
 use crate::acct::accounts::env_set;
 use crate::acct::park::sys::bridge_out;
-use crate::json::{self, Value};
+use crate::json::{count as num, Value};
 use std::path::{Path, PathBuf};
 
 /// The due lines that start a pass on the next run, past the debounce: a red (nightly, shared,
@@ -179,7 +179,7 @@ impl Reader {
             id => (self.status(id), Value::Str(self.attach(&pass))),
         };
         let verbs = log_verbs(&sys::slurp(&self.file("log.md")), now);
-        let n = |w: &str| json::count(verbs.iter().filter(|v| *v == w).count());
+        let n = |w: &str| num(verbs.iter().filter(|v| *v == w).count());
         let due_text = sys::slurp(&self.file(".due"));
         let due = lines(&due_text);
         let due_lines: Vec<&str> = split_lines(&due_text).map(cut4).collect();
@@ -199,24 +199,18 @@ impl Reader {
         let stuck_why = self.stuck_why(due, &due_lines, age, streak)?;
         let fnum = |v: Option<f64>| v.map_or(Value::Null, Value::Num);
         Ok(Value::obj(vec![
-            ("state", json::count(due)),
-            ("due", json::count(due)),
-            ("unhandled", json::count(unhandled)),
+            ("state", num(due)),
+            ("due", num(due)),
+            ("unhandled", num(unhandled)),
             ("unhandled_checks", Value::Num(streak)),
-            (
-                "skipped",
-                json::count(lines(&sys::slurp(&self.file(".skipped")))),
-            ),
-            (
-                "paged",
-                json::count(lines(&sys::slurp(&self.file(".paged")))),
-            ),
+            ("skipped", num(lines(&sys::slurp(&self.file(".skipped"))))),
+            ("paged", num(lines(&sys::slurp(&self.file(".paged"))))),
             ("nudges_24h", n("nudged")),
             ("escalations_24h", n("escalated")),
             ("skips_24h", n("skipped")),
             ("takeovers_24h", n("takeover")),
             ("takeovers_failed_24h", n("takeover-failed")),
-            ("passes_24h", json::count(passes_24h)),
+            ("passes_24h", num(passes_24h)),
             ("pass_running", Value::Bool(!pass.id.is_empty())),
             ("pass_id", opt(&pass.id)),
             ("pass_status", opt(&st)),
