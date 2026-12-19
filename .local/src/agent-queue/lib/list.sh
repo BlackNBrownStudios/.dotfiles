@@ -170,8 +170,8 @@ items_own() { own=""; [ "${AQ_HELD-}" != shared ] || [ "${AQ_LOCK_PID-}" != "$BA
 # Blocked heading and derives everything else as a full listing does (ar-9435). --rows derives no hold or
 # weight, for a writer that reads header keys, state, file and task alone (collect_rows). --heads <keys> reads
 # the header alone and keeps those keys, deriving only `by` and `row` when named (class_started, list --keys;
-# ar-7521). Each --order, --classes, --age-step, --age-now, --mix-cache or --feed <value> that follows goes to
-# item-list as it is (snap_json --order). The lock is let go by the op, or here when it never got it.
+# ar-7521). Each --order, --classes, --age-step, --age-now, --mix-cache, --feed, --states, --date or --since <value> that follows goes to
+# item-list as it is (snap_json --order); --states <words> lists those states' files itself, so no file is named. The lock is let go by the op, or here when it never got it.
 items_json() {
   local args=() rc own
   items_own
@@ -181,12 +181,16 @@ items_json() {
     --heads) args+=(--heads "${2:?}"); shift 2 ;;
   esac
   while :; do
-    case "${1-}" in --order | --classes | --age-step | --age-now | --mix-cache | --feed) args+=("$1" "$2"); shift 2 ;; *) break ;; esac
+    case "${1-}" in --order | --classes | --age-step | --age-now | --mix-cache | --feed | --states | --date | --since) args+=("$1" "$2"); shift 2 ;; *) break ;; esac
   done
   local filter="$1"
   shift
-  [ $# -gt 0 ] || { unlock_read; jq -nc "[] | $filter"; return; }
-  printf '%s\n' "$@" | items_call "$own" item-list "${args[@]}" | jq -c "$filter"
+  if [[ " ${args[*]} " == *" --states "* ]]; then
+    items_call "$own" item-list "${args[@]}" </dev/null | jq -c "$filter"
+  else
+    [ $# -gt 0 ] || { unlock_read; jq -nc "[] | $filter"; return; }
+    printf '%s\n' "$@" | items_call "$own" item-list "${args[@]}" | jq -c "$filter"
+  fi
   rc=$?
   unlock_read
   return "$rc"
@@ -229,10 +233,9 @@ class_cfg() {
 # and a write rewrites it by one, so a race miscounts one item at worst, and a second lock wait per listing
 # would double every list's wait under load (a held lock made each 10 s on 2026-11-18).
 class_started() {
-  local cfg=$1 FILES=() files
-  files=$(aq_store item-files done --since "$(window_day "$cfg")" running review) || return
-  mapfile -t FILES < <(printf %s "$files")
-  items_json --heads "$CLASS_KEYS $STARTED_KEYS" "$CLASS_JQ $STARTED_JQ $cfg"' as $cfg | started_counts($cfg)' "${FILES[@]}"
+  local cfg=$1
+  items_json --heads "$CLASS_KEYS $STARTED_KEYS" --states "done running review" --since "$(window_day "$cfg")" \
+    "$CLASS_JQ $STARTED_JQ $cfg"' as $cfg | started_counts($cfg)'
 }
 
 # window_day <cfg> -> the first day of the mix window: window_days back, today counting as one.
@@ -244,7 +247,7 @@ window_day() { since_day "$(($(jq -r '.window_days // 7' <<<"$1") - 1))"; }
 # before the filter (item-list --order, src/queue/order.rs): rank, each row's board priority, aging by AQ_AGE_STEP from AQ_AGE_NOW or the wall clock, and, when the states
 # hold queued, the class mix over class_cfg, read before the lock as the mix has always read it.
 snap_json() {
-  local rows="" brief="" heads="" order="" cfg="" ord=() filter files took="" FILES=()
+  local rows="" brief="" heads="" order="" cfg="" ord=() filter states=() days=() a
   [ "$1" != --brief ] || { brief=--brief; shift; }
   [ "$1" != --order ] || { order=1; shift; }
   [ "$1" != --rows ] || { rows=--rows; shift; }
@@ -257,10 +260,12 @@ snap_json() {
     [[ " $* " != *" queued "* ]] || cfg="$(class_cfg)" || cfg=""
     [ -z "$cfg" ] || ord+=(--classes "$cfg")
   fi
-  [ -n "${AQ_HELD-}" ] || { lock_read; took=1; }
-  files=$(aq_store item-files "$@") || { [ -z "$took" ] || unlock_read; return 1; }
-  mapfile -t FILES < <(printf %s "$files")
-  if [ -n "$heads" ]; then items_json --heads "$heads" "$filter" "${FILES[@]}"; else items_json $brief $rows "${ord[@]}" "$filter" "${FILES[@]}"; fi
+  while [ $# -gt 0 ]; do
+    a=$1
+    case "$a" in --date | --since) days+=("$a" "$2"); shift 2 ;; *) states+=("$a"); shift ;; esac
+  done
+  [ -n "${AQ_HELD-}" ] || lock_read
+  if [ -n "$heads" ]; then items_json --heads "$heads" --states "${states[*]}" "${days[@]}" "$filter"; else items_json $brief $rows "${ord[@]}" --states "${states[*]}" "${days[@]}" "$filter"; fi
 }
 
 # collect <states...> [--date D] [--since D] -> a JSON array of items, in queue order.

@@ -1,12 +1,13 @@
 //! The items engine: an item file read as the JSON object every reader of the queue takes (`list
 //! --json`, stats, show, the hub, dispatch), and a listing of files read as one array. The bash
 //! items_json and item_json (lib/list.sh) call these two ops and run their jq filter over the answer; list, next and show
-//! (lists.rs) call `list_value` and `one_value` in process, and `item-files` (`files_in`) is the files a listing reads.
+//! (lists.rs) call `list_value` and `one_value` in process, and `files_in` is the files a listing reads.
 //! `--order <states...>` sorts the listing into the queue order before it is printed (order's doc,
 //! with its --classes, --mix-cache, --age-step, --age-now and --feed).
 //!
-//! `item-list [--brief] [--bare | --heads <keys>]`: the files named one a line on stdin -> one JSON array,
-//! the listed active files in their order, then the listed done ones. `item-one <file>` -> that item's
+//! `item-list [--brief] [--bare | --heads <keys>] [--states <words> [--date D] [--since D]]`: the files named one a
+//! line on stdin, or with --states the item files in those states (`files_in`: each state oldest first, done one
+//! day or every day from --since on, which wins) -> one JSON array, the listed active files in their order, then the listed done ones. `item-one <file>` -> that item's
 //! object, exit 1 when the file is no item (gone, or an active file with no `slug:` header).
 //! `--unlock-fd <n>`: the bash's shared lock on fd n is let go once the active files are read, before
 //! done/ and any hold probe: the lock covers the active states alone, and done/ holds most of the
@@ -72,7 +73,7 @@ use crate::json::Value;
 use project_map::Registry;
 
 /// The ops, each with whether it reads the hold world, and its own flags.
-const OPS: [(&str, bool, &[&str]); 3] = [
+const OPS: [(&str, bool, &[&str]); 2] = [
     (
         "item-list",
         true,
@@ -87,10 +88,12 @@ const OPS: [(&str, bool, &[&str]); 3] = [
             "--age-step",
             "--age-now",
             "--feed",
+            "--states",
+            "--date",
+            "--since",
         ],
     ),
     ("item-one", true, &["--unlock-fd"]),
-    ("item-files", false, &["--date", "--since"]),
 ];
 
 /// One item file as read: its header pairs in order, the first value of each key, and its body.
@@ -688,11 +691,26 @@ fn derived(
 /// deriving only `by` and `row` when named, for a count over header keys (class_started) or a month
 /// of done items (list --keys).
 fn op_item_list(c: &Call) -> Result<i32, String> {
-    let mut text = Vec::new();
-    std::io::stdin()
-        .read_to_end(&mut text)
-        .map_err(|e| format!("item-list: stdin: {e}"))?;
-    let out = list_value(c, &String::from_utf8_lossy(&text), || unlock(c))?;
+    let text = match c.flag("--states") {
+        Some(states) => {
+            let states: Vec<String> = states.split_whitespace().map(String::from).collect();
+            let files = files_in(
+                Path::new(c.need("--dir")?),
+                &states,
+                c.flag("--date"),
+                c.flag("--since"),
+            );
+            files.join("\n")
+        }
+        None => {
+            let mut text = Vec::new();
+            std::io::stdin()
+                .read_to_end(&mut text)
+                .map_err(|e| format!("item-list: stdin: {e}"))?;
+            String::from_utf8_lossy(&text).into_owned()
+        }
+    };
+    let out = list_value(c, &text, || unlock(c))?;
     println!("{}", Value::Arr(out).to_json());
     Ok(0)
 }
@@ -846,16 +864,6 @@ pub(super) fn files_in(
     out
 }
 
-/// `item-files <state>... [--date D] [--since D]`: the item files in those states, one a line, the
-/// list class_started reads and `list` hands item-list.
-fn op_item_files(c: &Call) -> Result<i32, String> {
-    let dir = Path::new(c.need("--dir")?);
-    for f in files_in(dir, &c.words, c.flag("--date"), c.flag("--since")) {
-        println!("{f}");
-    }
-    Ok(0)
-}
-
 /// The op `c` names, none when it is not one of these.
 pub fn op(c: &Call) -> Option<Result<i32, String>> {
     if let Err(e) = c.owned_world(&OPS)? {
@@ -864,7 +872,6 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
     Some(match c.op.as_str() {
         "item-list" => op_item_list(c),
         "item-one" => op_item_one(c),
-        "item-files" => op_item_files(c),
         _ => unreachable!("OPS lists every op"),
     })
 }

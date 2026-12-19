@@ -245,7 +245,7 @@ slugify() { printf '%s' "$1" | aq_store slugify --max "${2:-40}" || store_rc $?;
 
 # since_day <value> -> the local day a --since names: YYYY-MM-DD as given, Nd or N that many days
 # ago (up to 4 digits: date reads a longer run, like 20261114, as a time of day); anything else
-# dies. item-files compares days as strings, so an unparsed `7d` sorted after every day and read
+# dies. item-list --states compares days as strings, so an unparsed `7d` sorted after every day and read
 # no done item: stats said done_24h 0 against 274 (ar-2430).
 since_day() {
   if [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && date -d "$1" +%F >/dev/null 2>&1; then
