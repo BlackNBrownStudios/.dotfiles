@@ -70,6 +70,8 @@ HELD_JQ='
 #     stack, such as two open PRs).
 #   - held by the core-only policy (outside_mark's `core-only:` outside_hold): the row carries no tag for it, since
 #     every promote path runs core_gate (row_start_gate) and refuses the row until the project or its epic changes.
+#     core_pull runs this on the board save that parks the item; the timed pass is the resync of a save it missed.
+#     A return of one writes the promote `refused` event with core_gate's reason (ar-10596).
 #   - held by an `at:` more than HELD_AT_NEAR_H out: gated #at/<day>/<time>.
 #   - held on a gate its own row carries (`takes <row>, whose gate ... waits`, auto:plans' phase item), or on an rbw
 #     entry not yet added: the row keeps or takes the gate (ar-10554).
@@ -85,18 +87,19 @@ reap_held_rows() {
   # bounded: an hour count
   if ! roots=$(agent-queue list --json --brief --state active 2>/dev/null | jq -rs --argjson h "$HELD_AT_NEAR_H" "$HELD_JQ"'
     gates as $g | shared as $sh | map(select(.state == "queued")) as $q
-    | [$q[] | select(returnable($g; $sh)) | {slug, deps: (deps // []), why: returnable_why}] | keep($q) as $c
+    | [$q[] | select(returnable($g; $sh)) | {slug, row, deps: (deps // []), why: returnable_why}] | keep($q) as $c
     | ($c | map(.slug)) as $cs
-    | $c[] | select(any(.deps[]; IN($cs[])) | not) | [.slug, .why] | @tsv' 2>"$err"); then
+    | $c[] | select(any(.deps[]; IN($cs[])) | not) | [.slug, .why, .row] | @tsv' 2>"$err"); then
     logline "reap: held queue items were not read: $(tail -n 1 "$err")"
   fi
   rm -f "$err"
-  while IFS=$'\t' read -r slug why; do
+  while IFS=$'\t' read -r slug why row; do
     [ -n "$slug" ] || continue
     stamp="$d/$slug"
     if out=$(AQ_RETURN_QUEUED=1 agent-queue return "$slug" --why "held in the queue ($why): it waits on its board row, which carries its gate" </dev/null 2>&1); then
       rm -f "$stamp"
       logline "reap: held item $slug returned to its board row ($why)${out:+: ${out//$'\n'/; }}"
+      [[ $why != core-only:* ]] || promote_event refused "${row%%:*}" "${row#*:}" --id "${row#*:}" --why "$why"
       continue
     fi
     # A return that closed the item but left a row started or ungated says so: the item is no longer queued.
@@ -110,6 +113,20 @@ reap_held_rows() {
     mkdir -p "$d" && printf '%s\n' "${out##*$'\n'}" > "$stamp"
     logline "reap: held item $slug stays queued: agent-queue return failed: ${out##*$'\n'}"
   done <<<"$roots"
+}
+
+# core_pull -- the event side of the core-only policy (ar-10596): a queued item whose row a core project (#dispatch/core)
+# parks goes back to that row the moment the switch or the row changes, so a start checks none. fill_wake runs it on each
+# board save, where a project switched to #dispatch/core, a row parked and a row re-parented under a non-core epic all
+# arrive (their sheets are the README.md the save flag watches). outside_mark runs core_gate on each queued item and
+# reap_held_rows returns the ones it marked, the same eligibility as the pass (a row, no PR, no hold, no red, validate or
+# shaping tag, a row no other live item works); the rest stay marked, which the age excludes. It reads the board as
+# origin has it, never the 20 s copy, and nothing when it is behind. The switches load once a process, so a save that
+# lands during a round is the pass's resync.
+core_pull() {
+  [ -n "${DISPATCH_CORE_PROJECTS:-}" ] || return 0
+  local DISPATCH_FEED_TTL=0; stores_fresh board 'core pull: the board could not be brought up to origin, so no queued item was checked' || return 0
+  outside_mark; reap_held_rows
 }
 
 # held_queued <cut epoch> -> one line for each queued item reap_held_rows would return (returnable, keep), or one

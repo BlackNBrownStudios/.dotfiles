@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# claude-acct report (lib/report.sh): the room verdict, status, textfile, live sessions and burn, and pace.conf, the one source of the pace rule.
+# claude-acct report (the fleet crate, src/acct/cli.rs): the room verdict, status, textfile, live sessions and burn, and pace.conf, the one source of the pace rule.
 # claude-acct reads no network: usage is seeded as cache files and curl is stubbed. The setup and stubs every claude_acct_*.bats loads are in claude_acct/common.bash.
 # shard-seconds: 55 (estimate from the test count of claude_acct.bats, which main run 46508954763 did not measure; tests/shard.sh reads it until main's table lists this file)
 
@@ -170,33 +170,6 @@ load 'common'
   [ "$(field alt .working <<<"$output")" = 3 ]
 }
 
-@test "store: the core the libs call answers one process, one dir, one account's email and refuses a call it does not know" {
-  mkdir -p "$SANDBOX/proc/7" "$SANDBOX/proc/8"
-  printf 'A=1\0CLAUDE_CONFIG_DIR=%s/\0' "$ALT" > "$SANDBOX/proc/7/environ"
-  printf 'ANTHROPIC_BASE_URL=https://llm.example\0' > "$SANDBOX/proc/8/environ"
-  src
-  run acct_store config-dir 7; assert_output "$ALT"
-  run acct_store config-dir 8; assert_output ''
-  run acct_store gateway 8; assert_output https://llm.example
-  run acct_store gateway 7; assert_output ''
-  run acct_store gateway 99; assert_output ''
-  run acct_store norm-dir "$HOME/.claude/"; assert_output ''
-  run acct_store norm-dir "$ALT/"; assert_output "$ALT"
-  run acct_store email "$ALT"; assert_output ''
-  echo '{"oauthAccount":{"emailAddress":"alt@example.com"}}' > "$ALT/.claude.json"
-  echo '{"oauthAccount":{"emailAddress":"main@example.com"}}' > "$HOME/.claude.json"
-  run acct_store email "$ALT"; assert_output alt@example.com
-  run acct_store email ''; assert_output main@example.com
-  run acct_store gateway ../x; assert_failure 64
-  run acct_store nope; assert_failure 64
-}
-
-@test "store: a core that cannot run gives no usage rows, never an idle fleet" {
-  src
-  ACCT_BIN="$SANDBOX/no-front"
-  run -127 acct_usage usage --nospend  # the missing front: sh's own 127
-}
-
 @test "textfile: publishes each account, marks a failed read, and leaves no temp file" {
   export CLAUDE_ACCT_NOW=$NOW
   week main 30 84
@@ -344,50 +317,6 @@ load 'common'
   # a hand start is told, never refused
   run --separate-stderr "$ACCT" pick
   assert_success
-}
-
-@test "the session rate comes from Prometheus, is cached, falls back when unreadable, and a pick never asks" {
-  cat > "$SANDBOX/bin/curl" <<'STUB'
-#!/usr/bin/env bash
-case "$*" in *working_cost*) echo '{"status":"success","data":{"result":[{"metric":{},"value":[0,"0.31"]}]}}' ;; *) exit 22 ;; esac
-STUB
-  export CC_PROM_URL=http://prom.test
-  # a pick (nospend) never asks Prometheus, so `cl` off the LAN does not wait
-  run bash -c "source '$ACCT_SRC'; acct_usage session-rate --nospend"
-  assert_output "$(sed -n "s/^CLAUDE_SESSION_RATE=//p" "$REPO_ROOT/.config/claude-acct/pace.conf")"
-  [ ! -e "$XDG_CACHE_HOME/claude-acct/session_rate" ]
-  run bash -c "source '$ACCT_SRC'; acct_usage session-rate"
-  assert_output 0.31
-  touch -d '-1 day' "$XDG_CACHE_HOME/claude-acct/session_rate"
-  run bash -c "source '$ACCT_SRC'; acct_usage session-rate --nospend"
-  assert_output 0.31
-  touch "$XDG_CACHE_HOME/claude-acct/session_rate"
-  printf '#!/usr/bin/env bash\nexit 22\n' > "$SANDBOX/bin/curl"
-  run bash -c "source '$ACCT_SRC'; acct_usage session-rate"
-  assert_output 0.31
-  rm "$XDG_CACHE_HOME/claude-acct/session_rate"
-  run bash -c "source '$ACCT_SRC'; acct_usage session-rate"
-  assert_output "$(sed -n "s/^CLAUDE_SESSION_RATE=//p" "$REPO_ROOT/.config/claude-acct/pace.conf")"
-  # a source keeps the queue-item rate: the Claude one is a different unit (ar-1018)
-  run bash -c "source '$ACCT_SRC'; acct_usage session-rate --source codex"
-  assert_output "$(sed -n "s/^SESSION_RATE=//p" "$REPO_ROOT/.config/claude-acct/pace.conf")"
-}
-
-@test "the session rate collapses each account to one series, so a new metric label still has a partner 6h back" {
-  cat > "$SANDBOX/bin/curl" <<'STUB'
-#!/usr/bin/env bash
-printf '%s\n' "$@" >> "$SANDBOX/prom.args"
-echo '{"status":"success","data":{"result":[{"metric":{},"value":[0,"0.06"]}]}}'
-STUB
-  export CC_PROM_URL=http://prom.test SANDBOX
-  run bash -c "source '$ACCT_SRC'; acct_usage session-rate; acct_usage session-rate --source codex"
-  assert_success
-  run grep -cF 'max by (account) (claude_account_week_used_percent{kind=~"claude|"} offset 6h)' "$SANDBOX/prom.args"
-  assert_output 1
-  run grep -cF 'max by (account) (claude_account_week_used_percent{account="codex"} offset 6h)' "$SANDBOX/prom.args"
-  assert_output 1
-  run grep -cF 'avg_over_time((max by (account) (claude_account_working_cost{account="codex"}))[6h:5m]) and on (account)' "$SANDBOX/prom.args"
-  assert_output 1
 }
 
 @test "room: today's numbers refuse main and take alt" {
@@ -848,7 +777,8 @@ STUB
   assert_failure 1
   [[ "$(field main .room.slack <<< "$output")" == 5 ]]
   [[ "$(field main .room.reserve <<< "$output")" == 10 ]]
-  run grep -nE 'CLAUDE_ACCT_(PACE_SLACK|RESERVE|BURN_OVER)_PCT:-' "$(tool_file claude-acct)"
+  f=$(acct_rust); [ -s "$f" ]
+  run grep -nE 'var(_os)?\("CLAUDE_ACCT_(PACE_SLACK|RESERVE|BURN_OVER)_PCT"' "$f"
   assert_failure
 }
 
@@ -936,16 +866,15 @@ STUB
   assert_failure 3
 }
 
-@test "no second copy: the pace numbers and the room rule are written once, in pace.conf and store usage" {
+@test "no second copy: the pace numbers and the room rule are written once, in pace.conf and the usage row" {
   # a literal default beside the conf, or a second pace comparison in the verbs, is a second source
-  run grep -nE 'SLACK_PCT:-[0-9]|RESERVE_PCT:-[0-9]|SESSION_RATE:-[0-9]' "$(tool_file claude-acct)"
+  f=$(acct_rust); [ -s "$f" ]
+  run grep -nE 'const (PACE_)?SLACK|const RESERVE|const (CLAUDE_)?SESSION_RATE' "$f"
   assert_failure
-  # the pace comparison lives once, in the Rust row; no bash file carries it
-  run grep -rnE '\$u > \$g \+ \$slack' "$(dirname "$(tool_file claude-acct)")"
-  assert_failure
+  # the pace comparison lives once, in the Rust row
   [[ "$(grep -cE 'used <= gone \+ slack' "$REPO_ROOT/.local/src/fleet/src/acct/usage.rs")" == 1 ]]
   # the plain used-past-gone flag is gone: it called an account over that dispatch still starts on
-  run grep -n 'over_pace' "$(tool_file claude-acct)"
+  run grep -n '"over_pace"' "$f"
   assert_failure
   [[ "$(grep -c 'RESERVE_PCT=' "$REPO_ROOT/.config/claude-acct/pace.conf")" == 1 ]]
 }

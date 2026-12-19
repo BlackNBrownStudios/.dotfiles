@@ -77,7 +77,7 @@ srcs() {
   printf '%s\n' "$rows" > "$NOTES_FIXTURE/sources.json"
 }
 
-# A harness's `ready` as the real map states it (lib launch-ready.sh): a Claude TUI pane waits on the text its mode shows,
+# A harness's `ready` as the real map states it (`agent-ask launch-ready`): a Claude TUI pane waits on the text its mode shows,
 # a headless run takes its brief as an argument. JSON, for jq --argjson or spliced into a jq program.
 READY_TUI='{"signal": "pane-text", "text": {"bypassPermissions": "bypass permissions on", "plan": "plan mode on"}}'
 READY_NONE='{"signal": "none", "why": "its brief is an argument of its command"}'

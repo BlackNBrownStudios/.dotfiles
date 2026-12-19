@@ -1,11 +1,13 @@
 //! The items engine: an item file read as the JSON object every reader of the queue takes (`list
 //! --json`, stats, show, the hub, dispatch), and a listing of files read as one array. The bash
-//! items_json and item_json (lib/list.sh) call these two ops and run their jq filter over the answer.
+//! items_json and item_json (lib/list.sh) call these two ops and run their jq filter over the answer; list, next and show
+//! (lists.rs) call `list_value` and `one_value` in process, and `files_in` is the files a listing reads.
 //! `--order <states...>` sorts the listing into the queue order before it is printed (order's doc,
 //! with its --classes, --mix-cache, --age-step, --age-now and --feed).
 //!
-//! `item-list [--brief] [--bare | --heads <keys>]`: the files named one a line on stdin -> one JSON array,
-//! the listed active files in their order, then the listed done ones. `item-one <file>` -> that item's
+//! `item-list [--brief] [--bare | --heads <keys>] [--states <words> [--date D] [--since D]]`: the files named one a
+//! line on stdin, or with --states the item files in those states (`files_in`: each state oldest first, done one
+//! day or every day from --since on, which wins) -> one JSON array, the listed active files in their order, then the listed done ones. `item-one <file>` -> that item's
 //! object, exit 1 when the file is no item (gone, or an active file with no `slug:` header).
 //! `--unlock-fd <n>`: the bash's shared lock on fd n is let go once the active files are read, before
 //! done/ and any hold probe: the lock covers the active states alone, and done/ holds most of the
@@ -56,7 +58,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
 use std::os::fd::FromRawFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::addops::map;
 use super::addsteps::weight_of;
@@ -86,6 +88,9 @@ const OPS: [(&str, bool, &[&str]); 2] = [
             "--age-step",
             "--age-now",
             "--feed",
+            "--states",
+            "--date",
+            "--since",
         ],
     ),
     ("item-one", true, &["--unlock-fd"]),
@@ -686,6 +691,37 @@ fn derived(
 /// deriving only `by` and `row` when named, for a count over header keys (class_started) or a month
 /// of done items (list --keys).
 fn op_item_list(c: &Call) -> Result<i32, String> {
+    let text = match c.flag("--states") {
+        Some(states) => {
+            let states: Vec<String> = states.split_whitespace().map(String::from).collect();
+            let files = files_in(
+                Path::new(c.need("--dir")?),
+                &states,
+                c.flag("--date"),
+                c.flag("--since"),
+            );
+            files.join("\n")
+        }
+        None => {
+            let mut text = Vec::new();
+            std::io::stdin()
+                .read_to_end(&mut text)
+                .map_err(|e| format!("item-list: stdin: {e}"))?;
+            String::from_utf8_lossy(&text).into_owned()
+        }
+    };
+    let out = list_value(c, &text, || unlock(c))?;
+    println!("{}", Value::Arr(out).to_json());
+    Ok(0)
+}
+
+/// The `item-list` array for the files `text` names one a line, as `c`'s flags ask. `release` lets the
+/// caller's shared lock go once the active files are read, before done/ and any hold probe.
+pub(super) fn list_value(
+    c: &Call,
+    text: &str,
+    release: impl FnOnce() -> Result<(), String>,
+) -> Result<Vec<Value>, String> {
     let dir = c.need("--dir")?;
     let brief_task = c.flag("--brief").is_some();
     let keys: Option<Vec<String>> = c
@@ -696,16 +732,11 @@ fn op_item_list(c: &Call) -> Result<i32, String> {
     let keep: Option<Vec<String>> = keys
         .as_ref()
         .map(|k| k.iter().chain(&need).cloned().collect());
-    let mut text = Vec::new();
-    std::io::stdin()
-        .read_to_end(&mut text)
-        .map_err(|e| format!("item-list: stdin: {e}"))?;
-    let text = String::from_utf8_lossy(&text);
     let done_pre = format!("{dir}/done/");
     let (old, act): (Vec<&str>, Vec<&str>) = text.lines().partition(|f| f.starts_with(&done_pre));
     let read = |f: &&str| read_item(dir, f, keep.as_deref(), brief_task);
     let act: Vec<Read1> = act.iter().filter_map(read).collect();
-    unlock(c)?;
+    release()?;
     // What of done/ the listing needs: the slugs the listed items wait on.
     let mut want: HashSet<String> = HashSet::new();
     if !bare {
@@ -723,12 +754,10 @@ fn op_item_list(c: &Call) -> Result<i32, String> {
     } else {
         out = derived(c, dir, &act, &old, want)?;
     }
-    let out = match c.flag("--order") {
-        Some(words) => super::order::apply(c, dir, words, out)?,
-        None => out,
-    };
-    println!("{}", Value::Arr(out).to_json());
-    Ok(0)
+    match c.flag("--order") {
+        Some(words) => super::order::apply(c, dir, words, out),
+        None => Ok(out),
+    }
 }
 
 /// The --heads listing of `files` (active first, then done) as item-list --heads reads it, for the
@@ -756,12 +785,26 @@ fn heads_rows(act: &[Read1], old: &[Read1], keys: &[String], need: &[String]) ->
 /// `item-one <file>`: one item asks the store for its own `after:` items instead of reading the
 /// whole queue's index, once the lock is let go, as a listing reads done/.
 fn op_item_one(c: &Call) -> Result<i32, String> {
-    let dir = c.need("--dir")?;
     let f = c.word(0, "an item file")?;
-    let r = read_item(dir, f, None, false);
-    unlock(c)?;
-    let Some(r) = items_of(dir, r.into_iter().collect()).pop() else {
+    let Some(v) = one_value(c, f, || unlock(c))? else {
         return Ok(EX_NO);
+    };
+    println!("{}", v.to_json());
+    Ok(0)
+}
+
+/// The `item-one` object for item file `f`, none when the file is no item. `release` lets the caller's
+/// shared lock go once the file is read.
+pub(super) fn one_value(
+    c: &Call,
+    f: &str,
+    release: impl FnOnce() -> Result<(), String>,
+) -> Result<Option<Value>, String> {
+    let dir = c.need("--dir")?;
+    let r = read_item(dir, f, None, false);
+    release()?;
+    let Some(r) = items_of(dir, r.into_iter().collect()).pop() else {
+        return Ok(None);
     };
     let after = r.first("after");
     let mut fin = HashMap::new();
@@ -786,8 +829,39 @@ fn op_item_one(c: &Call) -> Result<i32, String> {
             .hold(r.first("after"), r.first("tags"), f, "", false);
         (x.hold, x.stack) = (h.why, h.stack);
     }
-    println!("{}", item(&r, x.any().then_some(&x)).to_json());
-    Ok(0)
+    Ok(Some(item(&r, x.any().then_some(&x))))
+}
+
+/// The item files in `states`, each state oldest first: an active state's files, and for done one day
+/// (`date`, today by default) or every day from `since` on, which wins (list_files' rule).
+pub(super) fn files_in(
+    dir: &Path,
+    states: &[String],
+    date: Option<&str>,
+    since: Option<&str>,
+) -> Vec<String> {
+    let path = |p: PathBuf| p.to_string_lossy().into_owned();
+    let mut out = Vec::new();
+    for s in states {
+        if s != "done" {
+            out.extend(store::items_in(&dir.join(s)).into_iter().map(path));
+        } else if let Some(since) = since {
+            for day in store::done_days(dir) {
+                let name = day.file_name().map(|n| n.to_string_lossy().into_owned());
+                if name.is_some_and(|n| n.as_str() >= since) {
+                    out.extend(store::items_in(&day).into_iter().map(path));
+                }
+            }
+        } else {
+            let day = date.map_or_else(|| clock::local_day(clock::now()), String::from);
+            out.extend(
+                store::items_in(&dir.join("done").join(day))
+                    .into_iter()
+                    .map(path),
+            );
+        }
+    }
+    out
 }
 
 /// The op `c` names, none when it is not one of these.

@@ -13,12 +13,12 @@ cmd_claim() {
   lock
   # `any`: a task split across repos lands its second PR on a done item, from another session.
   f="$(find_item "$slug" any)"; [ -n "$f" ] || die "no item: $slug"
-  # The caller's own session names its account when the item has none; a --sid caller (fleet-dispatch
-  # start) records the account it launched on itself. An item another harness worked (agent: codex,
-  # claude-cloud) keeps none: a Claude session landing it did not do its work.
-  case "$(fm_get "$f" agent)" in ''|claude)
-    [ -z "$own" ] || [ -n "$(fm_get "$f" account)" ] || fm_set "$f" account "$(claude_account)" ;;
-  esac
+  # The caller's own session names its account and model (read off its transcript) when the item has none
+  # (`store own-stamps`, which skips an item another harness worked); a --sid caller (fleet-dispatch start)
+  # records the account and model it launched on itself. fleet-bench sources and models read both (ar-10437).
+  local stamps=''; [ -z "$own" ] || stamps=$(own_stamps "$f" "$sid")
+  # shellcheck disable=SC2086 # key value words, none with a space
+  [ -z "$stamps" ] || fm_set "$f" $stamps
   if names_sid "$f" "$sid"; then
     echo "$slug: $sid already claimed"
   else
