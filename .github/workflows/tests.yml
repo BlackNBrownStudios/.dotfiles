@@ -384,7 +384,7 @@ jobs:
       # "fatal: ambiguous argument 'HEAD'" is that action's own reset of the killed attempt's repo, which
       # has no commit; it recreates the repo ("Unable to clean or reset") and is not the fault. The fault
       # in run 50422650350 (2026-12-19 01:05-01:40Z, ar-10595) was both attempts' `git checkout` going
-      # silent for the 2 minutes, before the low-speed pair above; no failure of the kind since.
+      # silent for the 2 minutes, before the low-speed pair above.
       - id: checkout
         uses: actions/checkout@v4
         timeout-minutes: 2

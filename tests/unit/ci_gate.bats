@@ -1382,11 +1382,11 @@ for name, job in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
             cid = step.get("id") or "<no id>"
             continue
         cond = str(step.get("if", ""))
-        if cid and "run" in step and ("!cancelled()" in cond or "always()" in cond) and ".outcome ==" not in cond:
+        if cid and ("run" in step or str(step.get("uses", "")).startswith("./")) and ("!cancelled()" in cond or "always()" in cond or "failure()" in cond) and ".outcome ==" not in cond:
             print("%s: %s" % (name, step.get("name", step["run"][:40])))' "$1"
 }
 
-@test "no step runs repo code after a failed checkout under !cancelled() without naming its outcome" {
+@test "tests.yml: no step runs repo code after a failed checkout under !cancelled() without naming its outcome" {
   run after_checkout_unguarded "$WF"
   assert_success
   assert_output ''
