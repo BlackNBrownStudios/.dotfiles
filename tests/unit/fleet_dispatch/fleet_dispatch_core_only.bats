@@ -55,24 +55,61 @@ keys() { jq -r 'select(.project == "'"$1"'") | .key' <<<"$output" | sort | paste
 }
 
 # 2026-12-09: dodginballs feat items queued before the project went core-only started anyway, as only promote read the verdict.
-@test "core-only: a queued item whose row the core project parks waits at the start, while a core item and a hand item still start (ar-8752)" {
+# ar-10596: the switch or the park pulls the item out of the queue on the board save, and a start reads no core verdict.
+@test "core-only: a board save returns the core project's queued items whose rows it parks to those rows, and a core item, a hand item and a PR item stay and start (ar-8752, ar-10596)" {
   core_board
   export ACCT_FLEET_CAP=4
   agent-queue add --project game --slug feat-item "feat(game): a new mode" >/dev/null
   agent-queue add --project game --slug core-item "fix(game): the story load hangs" >/dev/null
   agent-queue add --project game --slug hand-item "feat(game): a hand add with no row" >/dev/null
+  agent-queue add --project game --slug pr-item "feat(game): a new mode with a PR" >/dev/null
   agent-queue set feat-item row=game:game-2 >/dev/null
   agent-queue set core-item row=game:game-1 >/dev/null
-  # NEGATIVE CONTROL first: with no core switch the pass starts all three.
+  agent-queue set pr-item row=game:game-6 open_pr=o/game#9 >/dev/null
+  queued() { agent-queue list --json --state queued 2>/dev/null | jq -r '.slug' | sort | paste -sd,; }
+  # NEGATIVE CONTROL first: with no core switch the pull returns nothing.
   export DISPATCH_CORE_PROJECTS=''
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_success
-  assert_equal "$(grep -o 'would start queue item [a-z-]*' <<<"$output" | sort | paste -sd,)" 'would start queue item core-item,would start queue item feat-item,would start queue item hand-item'
+  : > "$NOTES_FIXTURE/calls.log"
+  core_pull
+  assert_equal "$(queued)" 'core-item,feat-item,hand-item,pr-item'
   export DISPATCH_CORE_PROJECTS=game
+  core_pull
+  # The feat row is parked, so its item is back on the row, with the promote refused event; the core item, the hand item
+  # (no row) and the item holding its own PR (row_kind) stay.
+  assert_equal "$(queued)" 'core-item,hand-item,pr-item'
+  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-feat-item.md)" end_reason)" returned
+  grep -q 'reap: held item feat-item returned to its board row (core-only: game starts core work only)' "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the return"
+  grep -q -- '--stage promote --action refused --from game .*--id game-2 --why core-only: game starts core work only' "$NOTES_FIXTURE/calls.log" || fail "no promote refused event: $(cat "$NOTES_FIXTURE/calls.log")"
+  # A second pull has nothing left to return and writes no second event.
+  : > "$NOTES_FIXTURE/calls.log"
+  core_pull
+  [ "$(grep -c -- '--action refused' "$NOTES_FIXTURE/calls.log" || true)" = 0 ] || fail "a second pull wrote another refused event"
+}
+
+# ar-10596: the start recheck is gone, so an item the pull missed is no start-time skip and writes no core-only item event.
+@test "core-only: a start reads no core verdict, so a queued item on a parked row starts and writes no core-only skip (ar-10596)" {
+  core_board
+  export ACCT_FLEET_CAP=4
+  agent-queue add --project game --slug feat-item "feat(game): a new mode" >/dev/null
+  agent-queue set feat-item row=game:game-2 >/dev/null
+  export DISPATCH_CORE_PROJECTS=game
+  : > "$NOTES_FIXTURE/calls.log"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_success
-  assert_output --partial 'queue item feat-item waits: core-only: game starts core work only, and a feat row is not core'
-  assert_equal "$(grep -o 'would start queue item [a-z-]*' <<<"$output" | sort | paste -sd,)" 'would start queue item core-item,would start queue item hand-item'
+  assert_output --partial 'would start queue item feat-item'
+  refute_output --partial 'waits: core-only'
+  ! grep -q 'gate=core-only' "$NOTES_FIXTURE/calls.log" || fail "a start wrote a core-only skip"
+}
+
+# ar-10596: a board that gives no core verdict must not read every row as parked and return the queue.
+@test "core-only: a board with no readable verdicts returns no queued item" {
+  core_board
+  agent-queue add --project game --slug feat-item "feat(game): a new mode" >/dev/null
+  agent-queue set feat-item row=game:game-2 >/dev/null
+  export DISPATCH_CORE_PROJECTS=game
+  core_row_ids() { :; }
+  core_pull
+  assert_equal "$(agent-queue list --json --state queued 2>/dev/null | jq -r '.slug')" feat-item
 }
 
 # 2026-12-11: four unity-core-playground items the core-only switch parked sat 790m with a ready and tripped queue-age (ar-4554).
