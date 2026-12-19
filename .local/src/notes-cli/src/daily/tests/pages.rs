@@ -733,17 +733,13 @@ fn the_inbox_page_shows_where_each_line_went_and_what_waits() {
 
 #[test]
 fn the_triage_score_is_judge_evals_cell_for_the_pages_profile_or_none() {
-    use std::os::unix::fs::PermissionsExt;
     let root = std::env::temp_dir().join(format!("inbox-score-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let p = crate::config::test_profile(&root.to_string_lossy());
     let stub = |name: &str, body: &str| {
         let f = root.join(name);
-        let probe = "[ -z \"$STUB_PROBE\" ] || exit 0";
-        std::fs::write(&f, format!("#!/usr/bin/env bash\n{probe}\n{body}\n")).unwrap();
-        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
-        crate::config::test_exec_ready(&f, &[("STUB_PROBE", "1")]);
+        crate::exec_stub::write_exec(&f, &format!("#!/usr/bin/env bash\n{body}\n"));
         f.to_string_lossy().into_owned()
     };
     let limit = std::time::Duration::from_secs(20);

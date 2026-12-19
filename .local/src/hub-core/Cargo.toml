@@ -11,10 +11,6 @@ path = "src/lib.rs"
 name = "hub-cases"
 path = "src/bin/hub-cases.rs"
 
-[[bin]]
-name = "agent-action"
-path = "src/bin/agent-action.rs"
-
 [features]
 # The site list fixture (`sites::TEST_LIST`), for a dependent crate's tests.
 fixtures = []

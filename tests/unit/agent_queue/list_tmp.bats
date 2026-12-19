@@ -30,8 +30,8 @@ setup() {
   assert_output ''
 }
 
-# The listing's last jq (items_json's) stops on a fifo once the records file is written, so the kill lands while the
-# temps exist; the stub says so on a second fifo. Both fifos are outside the run's TMPDIR. The listing runs in its own
+# The listing's filter jq (items_json's `jq -c .` over item-list --order, collect's read) stops on a fifo once the row
+# feed is made, so the kill lands while that temp exists; the stub says so on a second fifo. Both fifos are outside the run's TMPDIR. The listing runs in its own
 # process group (setsid), the way timeout runs it.
 list_stopped() {
   local real_jq fd line
@@ -40,7 +40,7 @@ list_stopped() {
   mkfifo "$reached" "$go"
   cat > "$SANDBOX/bin/jq" <<STUB
 #!/usr/bin/env bash
-case " \$* " in *" -Rsc "*) echo stopped > "$reached"; read -r _ < "$go" ;; esac
+[ "\$*" != "-c ." ] || { echo stopped > "$reached"; read -r _ < "$go"; }
 exec "$real_jq" "\$@"
 STUB
   chmod +x "$SANDBOX/bin/jq"
@@ -50,7 +50,7 @@ STUB
   read -r -t 60 -u "$fd" line
   exec {fd}<&-
   [ "$line" = stopped ]
-  # The leak window: the records dump and the row feed exist now.
+  # The leak window: the row feed exists now.
   run find "$RUN_TMP" -type f
   refute_output ''
 }
