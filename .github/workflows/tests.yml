@@ -1685,6 +1685,9 @@ jobs:
     runs-on: *job-pod
     container: *job-image
     timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read  # the pull request's title (rule 16) and body (shape-grow), as in picks
     env:
       TEST_IMAGE_KIND: lean   # shellcheck and the house rules
     steps:
@@ -1719,16 +1722,18 @@ jobs:
           LINT_GUARD: 900         # the job's timeout-minutes, in seconds
           LINT_STOP_MARGIN: 120   # the stop's report and the steps after it
           # Rule 16's lines rule (tests/lint.sh) reads the PR title, from the API when the step runs and
-          # not from the event, so a re-run after a retitle sees the new one. Off a PR it is empty, which
-          # skips the rule; a title that cannot be read is no fix, so the strict rule applies.
+          # not from the event, so a re-run after a retitle sees the new one; when the API cannot be read
+          # the event's title is used, as in picks. Off a PR it is empty, which skips the rule.
           GH_TOKEN: ${{ github.token }}
           PR_API: ${{ github.event.pull_request.url }}
+          EVENT_TITLE: ${{ github.event.pull_request.title }}
         run: |
           set -o pipefail
           LINT_PR_TITLE=
           if [[ -n $PR_API ]]; then
-            LINT_PR_TITLE=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$PR_API" | jq -r '.title // ""') \
-              || { echo "lint: could not read the PR title, so rule 16 reads it as no fix"; LINT_PR_TITLE='(unreadable)'; }
+            pr=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$PR_API") &&
+              LINT_PR_TITLE=$(jq -er '.title' <<<"$pr") ||
+              { echo "::warning::lint: could not read the PR title, so the event's is used"; LINT_PR_TITLE=$EVENT_TITLE; }
           fi
           export LINT_PR_TITLE
           now=$(date +%s)
