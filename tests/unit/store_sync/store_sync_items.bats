@@ -1255,6 +1255,42 @@ hold() {
   assert_equal "$(wc -l < "$feed_a")" 2
 }
 
+# ar-10400: ar-10172 was filed on razer-laptop by inbox-triage from a coordinator's outbox line (#from/ffa8ec4e).
+# The filing went to that host's chain record and its synced intake ledger only, so the workstation's
+# coordinator slept 19h. The pull feed carries the ledger line, re-stamped at the pull, and coord-watch wakes on it.
+@test "a pull that brings a peer's intake-ledger filing feeds it re-stamped, and coord-watch armed after its stamp wakes on its #from/ (ar-10400)" {
+  peer a; peer b
+  local feed_a="$SANDBOX/a/.sync/pulled.jsonl" feed_b="$SANDBOX/b/.sync/pulled.jsonl" stamp='2026-12-17T13:20:20.995698179-08:00'
+  mkdir -p "$SANDBOX/b/intake/razer-laptop"
+  jq -nc --arg ts "$stamp" '{ts: $ts, action: "filed", from: "agent-runtime", to: "agent-runtime", lane: "agent",
+      text: "#agent #from/ffa8ec4e #origin/plan feat(agent-runtime): kblab crate (P1) #normal", id: "ar-10172",
+      why: "model: plan phase row", row: "feat(dispatch): kblab crate (P1)", by: "inbox-triage", stage: "intake"}' \
+    > "$SANDBOX/b/intake/razer-laptop/2026-12-17.jsonl"
+  # Negative control: a file under intake/ that is not a ledger day feeds nothing.
+  echo '{"action":"filed","text":"#from/ffa8ec4e stray"}' > "$SANDBOX/b/intake/razer-laptop/notes.jsonl"
+  run on b
+  assert_success
+  [ ! -e "$feed_b" ] || fail "the clone that wrote the ledger line fed its own write: $(cat "$feed_b")"
+  run on a
+  assert_success
+  # A pull that feeds nothing writes no feed file, which is the bug: read it as empty.
+  local fed; fed=$(jq -c '[.action, .id, .by, .why]' "$feed_a" 2>/dev/null || :)
+  assert_equal "$fed" "[\"filed\",\"ar-10172\",\"inbox-triage\",\"model: plan phase row; pulled by store-sync from razer-laptop, stamped $stamp\"]"
+  local pulled; pulled=$(jq -r .ts "$feed_a")
+  [[ "$pulled" > "$stamp" ]] || fail "the line kept its own stamp, which a watch armed after it drops: $pulled"
+  # coord-watch, armed after the filing's stamp and before the pull, as the kblab coordinator was.
+  printf '# p\n## Follow-through\n- [ ] ar-10162 the epic\n' > "$SANDBOX/plan.md"
+  run env AGENT_QUEUE_ITEM= CLAUDE_CODE_SESSION_ID=ffa8ec4e-0000-0000-0000-000000000000 \
+    "$REPO_ROOT/.local/bin/coord-watch" filter "$SANDBOX/plan.md" --since '2026-12-17T13:21:00.0-08:00' < "$feed_a"
+  assert_success
+  assert_output --partial 'filed ar-10172 to=agent-runtime why=model: plan phase row; pulled by store-sync from razer-laptop'
+  # Negative control: another session's watch does not wake on it.
+  run env AGENT_QUEUE_ITEM= CLAUDE_CODE_SESSION_ID=0badc0de-0000-0000-0000-000000000000 \
+    "$REPO_ROOT/.local/bin/coord-watch" filter "$SANDBOX/plan.md" < "$feed_a"
+  assert_success
+  assert_output ''
+}
+
 @test "a sync keeps the machine-local dispatch files out of the shared store (dispatch-event-wake)" {
   export FLEET_DISPATCH_DIR="$SANDBOX/a/dispatch"
   peer a
@@ -1269,6 +1305,14 @@ hold() {
   assert_line 'dispatch/log.md'
   refute_line 'dispatch/.wake'
   refute_line 'dispatch/.kick'
+  mkdir -p "$SANDBOX/a/bench"
+  : > "$SANDBOX/a/bench/chain.ready.lock"; : > "$SANDBOX/a/bench/chain.ready.42.tmp"; echo 1 > "$SANDBOX/a/bench/chain.ready.tsv"
+  run on a
+  assert_success
+  run git -C "$SANDBOX/a" ls-files bench
+  assert_line 'bench/chain.ready.tsv'
+  refute_line 'bench/chain.ready.lock'
+  refute_line 'bench/chain.ready.42.tmp'
 }
 
 @test "a short-bodied queue item moved on the fleet home while a worker edits its queued copy merges at the new path, whichever syncs first (ar-4101)" {

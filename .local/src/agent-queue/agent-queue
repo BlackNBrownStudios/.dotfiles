@@ -90,7 +90,7 @@
 #   phases-resolve --all   each queued add --plan item follows its plan lines as they read now: phases: where its lines
 #       sit, phase_keys: their words, and a queued item's after: the wait its first line's marker gives (its plan's other phases only;
 #       a P<N> label finds a line whose words changed; an after: set by hand stays). show and the move to running do the same for one item; fleet-dispatch reap runs --all
-#   plan-drift   each phase a done item landed ok (plan:/phases:, or its task's "Phase N of the plan") whose box in its plan
+#   plan-drift   each phase a done item landed (ok with pr:, report: or landed_by_other, not partial; plan:/phases:, or its task's "Phase N of the plan") whose box in its plan
 #       is still open: "<plan> P<n> <slug> <pr>" a line, exit 1 with any. Ticks nothing; reap logs it, the queue-plan-drift watch reds on it
 #   gate [--json] (--all | <tag>...)   each board gate tag clear, pending (why) or dead; exit 3 unless all clear.
 #       Board forms: after/<row-id> at/[<YYYY-MM-DD>/]<HHMM> rbw/<folder>/<name> ask/<id>[/<option>...] pr/<owner>/<repo>/<N>
@@ -261,14 +261,7 @@ unset AGENT_QUEUE_BY
 AQ_ASK="${AGENT_ASK:-$AQ_BIN/agent-ask}"
 # How far back cancel --quote takes the human's words: agent-hold's HUMAN_QUOTE_SECS, the same hour.
 AQ_HUMAN_QUOTE_SECS=3600
-# A word of the human's that asks for a cancel (cancel_guard --quote), case-blind: cancel or drop, and the
-# misspellings typed in a hurry (cancle, ccancle, cnacle). 2026-12-05: the human typed 'yes ccancle it' and
-# then 'CANCLE IT NOW', and both read as no answer.
-AQ_CANCEL_WORD='(^|[^a-z])(c+a*n+a*c+[a-z]*l[a-z]*|drop(ped|s)?)([^a-z]|$)'
-# Words in a quote that say the human did not ask for the cancel (quote_check).
-AQ_CANCEL_NOT="(^|[^a-z])(not|don'?t|never|keep)([^a-z]|\$)"
-# The answers that cancel the human's work (cancel_guard): an ask's option of this name, answered with it.
-AQ_CANCEL_ANSWERS='cancel|drop'
+# The cancel words (cancel_guard, quote_check) are the matchers in fleet src/queue/cancel.rs.
 # review: its session ended or stopped at an open PR, which reap closes on the merge. A wait on the human
 # is no state: a live session in a dialog is a session status (fleet-sessions NEEDS), and an item whose run
 # stopped on an ask waits in queued/ held on its ask:<id> tag (holds.sh), so Needs you reads the asks.
@@ -477,7 +470,7 @@ ITEM_JQ="$REC_JQ$DERIVE_JQ"'def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $
 # Queue order: a `red` item first (something is broken), then an urgent one, then a `sprint` one (its row
 # is held by an open sprint, fleet-dispatch promote), then the human's own asks (human_ask), then priority; inside each of those buckets the
 # class mix (MIX_JQ) when AQ_CLASSES is on; then queued time. No project rank: the order comes from the
-# item and its row, and a project's share of starts is fleet-dispatch's DISPATCH_PROJECT_SHARE cap.
+# item and its row; load and cost alone bound how many start (fleet-dispatch pace_target).
 # The one queue order: every reader (next, list, fleet-dispatch next_items) takes it as is, so a lower
 # tier (after aging, below) starts only when no item of a higher one can: a pass takes the first it can place.
 # `after` and other tags hold, not reorder. Cleanup gets its turns from the mix's cleanup share.
@@ -619,7 +612,7 @@ PLAN_LOCK_TRIES="${AGENT_QUEUE_PLAN_LOCK_TRIES:-6}" # mechanism: a retry bound a
 # settable: they are what the item is. `from` is, so a project rename can move a board origin, and
 # `title` is, so an item whose plan changed stops showing its old title (one line, as add --title
 # writes it). The board row's own words are its sheet's: `notes ptask edit`.
-SETTABLE=" asked asker title project mode run priority tags type after agent started review finished session window account model effort context size lane_run end_reason salvage branch lost oom plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries headless_land partial_parked own_pr takeover_tries provider_tries rerun_tries regate_wait queue_stall queue_stall_given steps_read pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin owner profile from touches row takes host routed canary trainee direct review_fix proves_at validate review_pr verdict verdict_head share_door compact_window outside_hold outside_cleared overlaps intake "
+SETTABLE=" asked asker title project mode run priority tags type after agent started review finished session window account model effort context size lane_run end_reason salvage branch lost oom plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries headless_land partial_parked own_pr takeover_tries provider_tries rerun_tries regate_wait queue_stall queue_stall_given steps_read pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin owner profile from touches row takes host routed canary trainee direct review_fix proves_at validate review_pr verdict verdict_head compact_window outside_hold outside_cleared overlaps intake "
 
 # watch_close_check <slug>: a red item for a Sentinel watch (`check(watch): <w>`) closes ok only while
 # its watch reads OK, the check agent-land's watch_gate runs (lib/watch-item.sh), so a close by hand
@@ -682,7 +675,7 @@ OUTCOME_JQ='def outcome($exits; $unrated):
 # writer is never left unpushed.
 # `store` is the binary's own verb (the store core); reaching the bash means the binary predates it.
 [ "${1:-}" != store ] || { echo "agent-queue: store: the fleet build is older than this bash; rebuild it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit "$EX_CONFIG"; }
-AQ_READ_VERBS="list next show stats mix gate admission plan-drift drop-evidence credit-of overlaps owner-check grant-names human-work glue"
+AQ_READ_VERBS="list next show stats mix gate admission plan-drift drop-evidence credit-of overlaps owner-check grant-names glue"
 aq_read=''
 for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; break; }; done
 [ -n "$aq_read" ] || store_hook
@@ -713,7 +706,6 @@ case "${1:-}" in
   owner-check) shift; cmd_owner_check "$@" ;;
   grant-names) shift; cmd_grant_names "$@" ;;
   glue) shift; cmd_glue "$@" ;;
-  human-work) shift; cmd_human_work "$@" ;;
   outbox-filed) shift; cmd_outbox_filed "$@" ;;
   settle-after) shift; cmd_settle_after "$@" ;;
   phases-resolve) shift; cmd_phases_resolve "$@" ;;

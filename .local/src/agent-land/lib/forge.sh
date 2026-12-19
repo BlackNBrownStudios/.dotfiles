@@ -106,7 +106,9 @@ pr_merge() {
     now=$(date +%s) && since=$(date -u -d "@$((now - 120))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null ||
       date -u -r "$((now - 120))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) && [ -n "$since" ] ||
       { echo "pr_merge: no enqueue time for #$pr (date +%s, then -d @N for GNU or -r N for BSD, failed), so it was not enqueued" >&2; return 1; }
-    gh pr merge "$pr" "${R[@]}" "$method" --auto --match-head-commit "$1" && pr_queue_wait "$1" "$since"
+    # Only pr_queue_wait's conflict returns 3 (merge_conflicted); a failed enqueue is 1 whatever gh exits.
+    gh pr merge "$pr" "${R[@]}" "$method" --auto --match-head-commit "$1" || return 1
+    pr_queue_wait "$1" "$since"
     return
   fi
   [ -n "$fj" ] || { gh pr merge "$pr" "${R[@]}" "$method" ${admin[@]+"${admin[@]}"} --match-head-commit "$1"; return; }
@@ -155,7 +157,7 @@ pr_queued_id() {
 # 0), or its entry is gone with no auto-merge left to re-enter it on two reads in a row (GitHub clears
 # auto-merge as it enqueues, and isInMergeQueue can lag it): the queue removed it, and status 1 with
 # the removal's reason (only from an event at or after SINCE, the enqueue: an older one is an earlier
-# entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red (queue_removed words it); with no such event and no merge_group run since SINCE it says the PR never entered the queue, and a removal for a conflict (reason merge_conflict) reads no run and says to merge <base> in. A PR whose mergeable reads CONFLICTING is never enqueued, though its auto-merge stays set (GitHub never enqueues a dirty PR, #6146 waited out CHECKS_WAIT_TIMEOUT on it): it reads as removed, and with no removal event it reads no run and says to merge <base> in (ar-10351).
+# entry's) and the failed jobs of the PR's newest merge_group run, so the lander fixes that red (queue_removed words it); with no such event and no merge_group run since SINCE it says the PR never entered the queue, and a removal for a conflict (reason merge_conflict) reads no run and says to merge <base> in. A PR whose mergeable reads CONFLICTING is never enqueued, though its auto-merge stays set (GitHub never enqueues a dirty PR, #6146 waited out CHECKS_WAIT_TIMEOUT on it): it reads as removed, and with no removal event it reads no run and says to merge <base> in (ar-10351). Both conflicts return status 3, which agent-land exits on as queue_conflict's exit 3 (merge_conflicted, ar-10224).
 # That verdict needs a good read of the run list: a failed read (not the network's) exits 1 naming gh's error and the
 # removal reason if any, never "never entered".
 # A PR closed while queued says so. A read lost to the network is read again; the wait is capped by CHECKS_WAIT_TIMEOUT. Progress
@@ -180,7 +182,7 @@ pr_queue_wait() {
         ev=$(jq -r --arg s "$since" '[.data.repository.pullRequest.timelineItems.nodes[] | select((.createdAt // $s) >= $s)]
           | if length == 0 then "" else (.[-1] | [.reason // "no reason given", .actor.login // ""] | @tsv) end' <<<"$out")
         why=${ev%%$'\t'*} who=${ev#*$'\t'}
-        [ -n "$why" ] || [ "$(jq -r .data.repository.pullRequest.mergeable <<<"$out")" != CONFLICTING ] || { echo "#$pr never entered $base's merge queue: its head conflicts with $base (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR, though its auto-merge stays set; merge origin/$base in, resolve, push, then re-run agent-land" >&2; return 1; }
+        [ -n "$why" ] || [ "$(jq -r .data.repository.pullRequest.mergeable <<<"$out")" != CONFLICTING ] || { echo "#$pr never entered $base's merge queue: its head conflicts with $base (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR, though its auto-merge stays set; merge origin/$base in, resolve, push, then re-run agent-land" >&2; return 3; }
         jobs='its merge_group run is not found' run='' rstatus='' rconc='' red='' hand='' sel='' readerr=''
         if [ "$why" = merge_conflict ]; then :
         elif ! runs=$(gh run list "${R[@]}" --event merge_group --limit 200 --json databaseId,headBranch,status,conclusion,createdAt 2>&1); then
@@ -205,6 +207,7 @@ pr_queue_wait() {
           fi
         fi
         queue_removed "$why" "$who" "$run" "$hand" "$readerr" "$jobs" >&2
+        [ "$why" != merge_conflict ] || return 3
         return 1 ;;
       *) net_error "$out" || { echo "reading #$pr's merge queue entry: $(lastline "$out")" >&2; return 1; } ;;
       esac
@@ -447,7 +450,52 @@ pr_open_listed() {
 # A private Forgejo org reads 404 there too (assumed: none shares a GitHub owner's name).
 # Any other failure, including an unanswered lookup, goes on to the search, which refuses loudly, never passes on an empty list.
 # One host: the listed hosts are one instance under its LAN and public names, and a Forgejo landing asks the host it already holds a token for.
+# A live read that fails while the forgejo hold stands for the item (PAIR_HOLD, the fleet's word that the forge is down)
+# falls back to the PR store's last snapshot (fj_store_open_prs), so a landing goes through while Forgejo is down. With
+# no hold it fails as before: a missing token or this machine's network is a fault to fix, and the forge, up for
+# everyone else, may hold a PR opened since the snapshot.
 fj_open_prs() {
+  local live
+  live=$(fj_open_prs_live "$1") && { printf '%s' "$live"; return 0; }
+  held_for_item "$PAIR_HOLD" || { printf '%s' "$live"; return 1; }
+  fj_store_open_prs "$1" "$(lastline "$live")"
+}
+
+# fj_store_open_prs OWNER WHY: OWNER's open PRs in each Forgejo repo the PR store syncs, in fj_open_prs's shape, from the
+# store's last snapshot (schedules-sync prs --stale-ok), each body the store's first Item: line, as first_item reads a
+# body. WHY is the failed live read; stderr says the store answered for it and how old the snapshot is. While Forgejo
+# is down nothing can open a PR on it, so the snapshot lags only by what changed since the store's last good sync (its
+# passes run every 10 minutes; --stale-ok refuses once none has run in 30, as its rows would then predate the outage by
+# however long the store was stopped). One of OWNER's repos with no store file, or a store that cannot be read, fails
+# with WHY first, and the caller refuses as before. An OWNER none of whose repos the store syncs reads none open. Why: a public dotfiles landing stopped at this read
+# whenever the private forge was down; #5973 made the overlay gate read its cached main, and this read had no cache
+# (ar-9975, from ar-9726).
+fj_store_open_prs() {
+  local out err rc=0 gone aged rows
+  err=$(scratch_mktemp) || { echo "$2; the PR store was not read: no scratch file"; return 1; }
+  out=$("${SCHEDULES_SYNC:-schedules-sync}" prs all --state open --stale-ok --by-repo 2>"$err") || rc=$?
+  # stderr names a repo per line, "<host>/<owner>/<repo>: ...": one of OWNER's not read fails, one read stale is said.
+  gone=$(awk -v o="${1,,}" '{ n = tolower($1); sub(/:$/, "", n) } split(n, p, "/") == 3 && p[2] == o && !/\(--stale-ok\)$/' "$err")
+  aged=$(awk -v o="${1,,}" '{ n = tolower($1); sub(/:$/, "", n) } split(n, p, "/") == 3 && p[2] == o && /\(--stale-ok\)$/' "$err")
+  # No answer is no snapshot, never an empty one.
+  if [ "$rc" -gt 1 ] || [ -z "$out" ]; then
+    gone=${gone:-$(lastline "$(<"$err")")}
+    gone=${gone:-schedules-sync prs exited $rc with no answer}
+  fi
+  rm -f "$err"
+  [ -z "$gone" ] || { echo "$2; the PR store cannot stand in for it: $(lastline "$gone")"; return 1; }
+  # bounded: the store's open PRs, one row each
+  rows=$(jq -c --arg o "${1,,}" 'if type != "object" then error("not a repo map") else [to_entries[].value[]
+    | select(.forge == "forgejo" and ((.repo | split("/"))[1] // "" | ascii_downcase) == $o)
+    | {number, repository: {nameWithOwner: (.repo | split("/")[1:] | join("/"))},
+       body: (((.items // [])[0] // "") | if . == "" then "" else "Item: " + . end)}] end' <<<"$out" 2>&1) ||
+    { echo "$2; the PR store cannot stand in for it: schedules-sync prs: $(lastline "$rows")"; return 1; }
+  echo "agent-land: $2; read $1's open Forgejo PRs from the PR store's last snapshot instead${aged:+ (${aged//$'\n'/; })}" >&2
+  printf '%s' "$rows"
+}
+
+# fj_open_prs_live OWNER: fj_open_prs's read of Forgejo itself.
+fj_open_prs_live() {
   local host hosts out rows all='' page=1
   host=${fj%%/*}
   if [ -z "$host" ]; then hosts=$(so_forgejo_hosts) || { echo "the Forgejo host list could not be read (fleet-forge, above)"; return 1; }; read -r host _ <<<"$hosts"; fi

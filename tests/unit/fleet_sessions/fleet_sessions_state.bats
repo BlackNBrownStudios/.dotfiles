@@ -1014,37 +1014,8 @@ J
   assert_output "$(cat "$SANDBOX/prev")"
 }
 
-@test "an ask counts only for the Claude session that asked, never by tmux session name" {
-  ASK_ROOT="$HOME/.agent/asks"; mkdir -p "$ASK_ROOT/demo"
-  printf 'id: a\nstatus: pending\nsession: dotfiles\nclaude_session: sid-asker\n' > "$ASK_ROOT/demo/a.md"
-  run asks_for sid-asker
-  assert_output a
-  run asks_for sid-neighbour
-  assert_output ''
-  # an ask with no owner blocks nobody, including a later session that reuses its tmux name
-  printf 'id: b\nstatus: pending\nsession: dotfiles\nclaude_session: \n' > "$ASK_ROOT/demo/b.md"
-  printf 'id: c\nstatus: pending\nsession: dotfiles\n' > "$ASK_ROOT/demo/c.md"
-  run asks_for sid-neighbour
-  assert_output ''
-  run asks_for ''
-  assert_output ''
-  printf 'id: d\nstatus: answered\nsession: dotfiles\nclaude_session: sid-asker\n' > "$ASK_ROOT/demo/d.md"
-  run asks_for sid-asker
-  assert_output a
-  # agent-ask decides what is pending and what is parked: a parked ask still holds its session, which waits on
-  # the human's later step (ar-7872), and pending_asks marks it with its date; one whose date has passed is plain pending
-  printf 'id: e\nstatus: pending\nsession: dotfiles\nclaude_session: sid-asker\nparked_until: 2999-01-01T00:00:00Z\n' > "$ASK_ROOT/demo/e.md"
-  printf 'id: f\nstatus: pending\nsession: dotfiles\nclaude_session: sid-asker\nparked_until: 2000-01-01T00:00:00Z\n' > "$ASK_ROOT/demo/f.md"
-  run sort <<<"$(asks_for sid-asker)"
-  assert_output "$(printf 'a\ne\nf')"
-  run parked_of a,e,f
-  assert_output 1
-  run parked_of a,f
-  assert_output 0
-  # a blocker ask is every session's it names, each owner line, not only its first
-  printf 'id: g\nstatus: pending\nsession: dotfiles\nclaude_session: sid-one\nclaude_session: sid-two\n' > "$ASK_ROOT/demo/g.md"
-  run asks_for sid-two
-  assert_output g
+@test "the pending asks: a store that cannot be read is a failed read, no store is no asks" {
+  # whose ask is whose (by Claude session, never by tmux name), parked ones and blocker owners: facts.rs
   # a store that cannot be read is a failed read, never an empty one; no store is no asks
   : > "$HOME/not-a-dir"
   ASK_ROOT="$HOME/not-a-dir" run pending_asks
@@ -1052,11 +1023,6 @@ J
   assert_output ''
   ASK_ROOT="$HOME/no-store" run pending_asks
   assert_success
-  assert_output ''
-  # A pass's one read of the store is the answer, an empty read included.
-  PENDING_ASKS=$'sid-asker\tother' run asks_for sid-asker
-  assert_output other
-  PENDING_ASKS='' run asks_for sid-asker
   assert_output ''
 }
 
