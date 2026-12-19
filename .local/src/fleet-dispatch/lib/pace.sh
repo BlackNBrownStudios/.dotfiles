@@ -141,13 +141,13 @@ held_return() {
   return 0
 }
 
-# held_mark -- each queued item runnable leaves out (runnable_held) gets a skipped event naming its gate: files (another
-# item holds a file it names, or an earlier queued one naming it goes first) or live (a run of its own is live). item_skip
-# writes one an item a gate, so an item held pass after pass writes one. Run after the pass.
-# Why: those items never reached a pick, so nothing named them: validate-ar-9120-19fe819e sat queued 3h behind the
-# lock rule on 2026-12-15 with no line saying why (ar-9880).
+# held_mark -- each queued item runnable leaves out (runnable_held) gets a skipped event naming its gate: files (another item holds a
+# file it names, or an earlier queued one naming it goes first) or live (a run of its own is live). item_skip writes one an item a gate,
+# so an item held pass after pass writes one. Run after the pass; a failed runnable_held read names nothing and says so on stderr.
+# Why: those items never reached a pick, so nothing named them: validate-ar-9120-19fe819e sat queued 3h behind the lock rule on 2026-12-15 with no line saying why (ar-9880).
 held_mark() {
-  local it by project
+  local it by project held
+  held=$(runnable_held) || { echo "held_mark: runnable_held failed, so no held item is named this pass" >&2; return 0; }
   while IFS= read -r it; do
     [ -n "$it" ] || continue
     # A client's project hidden here gets pick's hidden event, by slug: its headline and area stay off the chain log.
@@ -159,7 +159,7 @@ held_mark() {
       files) item_skip "$it" files "$(item_headline "$it") (lock $(jq -r '.held.lock // ""' <<<"$it") is held by $by)" ;;
       live) item_skip "$it" live "$(item_headline "$it") (session $by is still live)" ;;
     esac
-  done < <(runnable_held 2>/dev/null)
+  done <<<"$held"
   return 0
 }
 
