@@ -274,6 +274,64 @@ fn fail_note(f: &Path, end: &str, why: &str, who: &str) -> Option<String> {
     })
 }
 
+/// The header keys a close sets past status and finished, and the keys it drops.
+type Stamp = (Vec<(String, String)>, Vec<&'static str>);
+
+/// The (key, value) pairs of a header write, an empty value skipped.
+fn pairs(kv: &[(&str, &str)]) -> Vec<(String, String)> {
+    kv.iter()
+        .filter(|(_, v)| !v.is_empty())
+        .map(|(k, v)| ((*k).into(), (*v).into()))
+        .collect()
+}
+
+/// A cancelled close: who cancelled it, why and as what, its end_reason dropped.
+fn stamp_cancelled(why: &str, as_: &str, who: &str) -> Stamp {
+    let set = pairs(&[
+        ("cancelled_by", who),
+        ("cancel_why", why),
+        ("cancel_as", as_),
+    ]);
+    (set, vec!["close_why", "end_reason"])
+}
+
+/// A failed close: its note (fail_note) and how its run ended. Every failed close says how its run
+/// ended, but a canary's failure is its oracle's verdict.
+fn stamp_failed(f: &Path, end: &str, why: &str, who: &str) -> Stamp {
+    let note = fail_note(f, end, why, who).unwrap_or_default();
+    let stopped = end.is_empty()
+        && store::field(f, "end_reason").is_empty()
+        && store::field(f, "from") != "canary";
+    let end = if stopped { "stopped" } else { end };
+    (
+        pairs(&[("note", &note), ("end_reason", end)]),
+        vec!["close_why"],
+    )
+}
+
+/// An ok close: type check for a check phase. A landed_by_other close keeps its why as the note (an
+/// older note after `; was: `) and its end_reason; any other keeps its why as close_why and drops
+/// end_reason.
+fn stamp_ok(f: &Path, end: &str, why: &str, check: bool) -> Stamp {
+    let ty = if check { "check" } else { "" };
+    if end != "landed_by_other" {
+        let drop = if why.is_empty() {
+            vec!["close_why", "end_reason"]
+        } else {
+            vec!["end_reason"]
+        };
+        return (pairs(&[("type", ty), ("close_why", why)]), drop);
+    }
+    let old = store::field(f, "note");
+    let note = match (why.is_empty(), old.is_empty()) {
+        (true, _) => String::new(),
+        (false, true) => why.to_string(),
+        (false, false) => format!("{why}; was: {old}"),
+    };
+    let set = pairs(&[("type", ty), ("note", &note), ("end_reason", end)]);
+    (set, vec!["close_why"])
+}
+
 fn close_stamp(c: &Call, who: &str) -> Result<i32, String> {
     let file = c.word(0, "an item file")?;
     let f = Path::new(file);
@@ -283,69 +341,21 @@ fn close_stamp(c: &Call, who: &str) -> Result<i32, String> {
     let status = c.need("--status")?;
     let at = |name: &str| c.flag(name).unwrap_or("");
     let (why, end) = (at("--why"), at("--end"));
-    let mut set: Vec<(String, String)> = vec![
-        ("status".into(), status.into()),
-        ("finished".into(), clock::utc_z(clock::now())),
-    ];
-    let mut put = |k: &str, v: &str| {
-        if !v.is_empty() {
-            set.push((k.into(), v.into()));
-        }
-    };
-    let mut drop = vec!["close_why"];
-    match status {
-        "cancelled" => {
-            put("cancelled_by", who);
-            put("cancel_why", why);
-            put("cancel_as", at("--as"));
-            drop.push("end_reason");
-        }
-        "failed" => {
-            if let Some(n) = fail_note(f, end, why, who) {
-                put("note", &n);
-            }
-            // Every failed close says how its run ended, but a canary's failure is its oracle's verdict.
-            let stopped =
-                store::field(f, "end_reason").is_empty() && store::field(f, "from") != "canary";
-            put(
-                "end_reason",
-                if end.is_empty() && stopped {
-                    "stopped"
-                } else {
-                    end
-                },
-            );
-        }
-        "ok" => {
-            if phase_is_check(f, c.need("--glue")?) {
-                put("type", "check");
-            }
-            let lbo = end == "landed_by_other";
-            if lbo {
-                let old = store::field(f, "note");
-                if !why.is_empty() {
-                    put(
-                        "note",
-                        &if old.is_empty() {
-                            why.to_string()
-                        } else {
-                            format!("{why}; was: {old}")
-                        },
-                    );
-                }
-                put("end_reason", end);
-            } else {
-                drop.retain(|k| *k != "close_why" || why.is_empty());
-                put("close_why", why);
-                drop.push("end_reason");
-            }
-        }
+    let (more, drop) = match status {
+        "cancelled" => stamp_cancelled(why, at("--as"), who),
+        "failed" => stamp_failed(f, end, why, who),
+        "ok" => stamp_ok(f, end, why, phase_is_check(f, c.need("--glue")?)),
         s => {
             return Err(format!(
                 "close-stamp: --status is ok, failed or cancelled, not {s}"
             ))
         }
-    }
+    };
+    let mut set = pairs(&[
+        ("status", status),
+        ("finished", &clock::utc_z(clock::now())),
+    ]);
+    set.extend(more);
     Ok(match write_header(f, &set, &drop) {
         Ok(()) => 0,
         Err(e) => refuse(
@@ -486,6 +496,10 @@ mod tests {
         store::field(Path::new(f), k)
     }
 
+    fn heads(f: &str, keys: &[&str]) -> Vec<String> {
+        keys.iter().map(|k| head(f, k)).collect()
+    }
+
     #[test]
     fn a_close_ok_with_an_open_pr_or_a_validate_verdict_pending_is_refused() {
         let w = world("close-pr");
@@ -604,7 +618,7 @@ mod tests {
     }
 
     #[test]
-    fn close_stamp_writes_each_status_record_in_one_write() {
+    fn a_cancelled_close_stamps_who_why_and_as_in_one_write() {
         let w = world("close-stamp");
         let f = w.item("running", "c", "end_reason: waited\nclose_why: old\n", "t");
         let args = &[
@@ -618,19 +632,24 @@ mod tests {
             "moot",
         ];
         assert_eq!(w.exit("s1", args), 0);
-        let got: Vec<String> = [
+        let keys = [
             "status",
             "cancelled_by",
             "cancel_why",
             "cancel_as",
             "end_reason",
             "close_why",
-        ]
-        .iter()
-        .map(|k| head(&f, k))
-        .collect();
-        assert_eq!(got, ["cancelled", "s1", "moot (ask h2)", "moot", "", ""]);
+        ];
+        assert_eq!(
+            heads(&f, &keys),
+            ["cancelled", "s1", "moot (ask h2)", "moot", "", ""]
+        );
         assert!(!head(&f, "finished").is_empty());
+    }
+
+    #[test]
+    fn a_failed_close_always_says_why_and_how_its_run_ended() {
+        let w = world("close-fail");
 
         let f = w.item("running", "f", "note: one; was: zero\n", "t");
         assert_eq!(
@@ -668,7 +687,11 @@ mod tests {
             (head(&f, "note"), head(&f, "end_reason")),
             ("".into(), "crashed".into())
         );
+    }
 
+    #[test]
+    fn an_ok_close_keeps_its_why_and_types_a_check_phase() {
+        let w = world("close-ok");
         w.lines(&[("done", "P2 rows (no PR: board only)", 2)]);
         let f = w.item(
             "running",
@@ -683,11 +706,8 @@ mod tests {
             ),
             0
         );
-        let got: Vec<String> = ["type", "close_why", "end_reason"]
-            .iter()
-            .map(|k| head(&f, k))
-            .collect();
-        assert_eq!(got, ["check", "rows filed", ""]);
+        let keys = ["type", "close_why", "end_reason"];
+        assert_eq!(heads(&f, &keys), ["check", "rows filed", ""]);
         let f = w.item("running", "l", "note: earlier\n", "t");
         let args = &[
             "close-stamp",
@@ -700,12 +720,9 @@ mod tests {
             "landed_by_other",
         ];
         assert_eq!(w.exit("s1", args), 0);
-        let got: Vec<String> = ["type", "note", "end_reason", "close_why"]
-            .iter()
-            .map(|k| head(&f, k))
-            .collect();
+        let keys = ["type", "note", "end_reason", "close_why"];
         assert_eq!(
-            got,
+            heads(&f, &keys),
             ["", "landed by o/r#3; was: earlier", "landed_by_other", ""]
         );
     }

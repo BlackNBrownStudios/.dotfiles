@@ -207,10 +207,7 @@ cmd_move() {
   if [ "$to" = running ] && [ "$from" = queued ] && [ -z "$(fm_get "$f" session)" ]; then
     start_gate "$slug" "$(fm_get "$f" after)" "$(fm_get "$f" tags)" start "dispatch starts it once that clears, or clear it first (agent-queue set $slug after= or tags= without it)" "$f"
   fi
-  if [ "$status" = cancelled ]; then
-    cancel_guard "$f" "$ask"
-    why="$(aq_store cancel-why "$f" --why "$why" --ask "$ask" --as "$as")" || store_rc $? || exit 1
-  fi
+  if [ "$status" = cancelled ]; then cancel_guard "$f" "$ask"; why="$(aq_store cancel-why "$f" --why "$why" --ask "$ask" --as "$as")" || store_rc $? || exit 1; fi
   if [ "$to" = done ] && [ "$status" = ok ] && [ "$(fm_get "$f" partial)" = yes ]; then
     die "$slug has a partial landing; finish with agent-land <N> without --partial before closing it ok"
   fi
@@ -246,9 +243,7 @@ cmd_move() {
         if [ -n "$tags" ]; then fm_set "$f" tags "$tags"; else header_del "$f" tags; fi ;;
       esac ;;
     review) fm_set "$f" review "$(now_utc)" ;;
-    # close-stamp (fleet src/queue/close.rs) writes the close in one header write: status, finished, end_reason (a
-    # landed or cancelled run has none, but landed_by_other keeps it, and a failed one with none reads `stopped`), and
-    # its why. lane_outcome still reads the caller's --end, so the model-lane why stays the close's own.
+    # close-stamp (fleet src/queue/close.rs) writes the close, end_reason and why in one header write; lane_outcome reads the caller's --end.
     done) aq_store close-stamp "$f" --status "$status" --why "$why" --as "$as" --end "$end" --glue "$SPLIT_DIR/agent-queue" --held 8>&- || store_rc $? || exit 1
       case "$status:$end" in ok:landed_by_other) ;; ok:* | cancelled:*) end="" ;; esac ;;
   esac
