@@ -11,3 +11,5 @@ git_tag_date  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh
 git_version_max  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh and regen-project-index.sh
 lab_feed_fields  # private: .claude/skills/memory/lab-status/regen-project-index.sh
 watch_uncovered  # private: .local/src/watch-companion-loop/quarantine.sh
+proof_changed  # private: .local/bin/agentctl-project-index and agentctl-lab-sync
+proof_watch  # private: .local/bin/agentctl-nightly-sync, agentctl-project-index and agentctl-lab-sync
