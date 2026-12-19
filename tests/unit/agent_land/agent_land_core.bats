@@ -1,16 +1,17 @@
 #!/usr/bin/env bats
-# agent-land lib/core.sh: die, fail and the land_failed record, aq_retry, land_item_json, net_error and net_retry, iso_epoch, and the usage exit.
-# Each case runs the lib in a child bash (land) with agent-queue stubbed on PATH and chain_event logging; the setup is in common.bash beside it.
+# agent-land's shared plumbing (the entry's functions above its first step): die, fail and the land_failed record, aq_retry, land_item_json, net_error and net_retry, iso_epoch, and the usage exit.
+# net_error and iso_epoch are thin wrappers over `agent-land store` (fleet src/land/); their full cases are the crate's tests, and the ones here prove the wrapper reaches it.
+# Each case runs the functions in a child bash (land) with agent-queue stubbed on PATH and chain_event logging; the setup is in common.bash beside it.
 # shard-seconds: 7 (an estimate, never measured)
 
 load 'common'
 
-# land <script>: runs <script> in a fresh bash with lib/core.sh and fmt.sh (JQ_EPOCH) sourced, as the entry point has them, the entry's knobs at test values and
+# land <script>: runs <script> in a fresh bash with the entry sourced (it stops before any step), the entry's knobs at test values and
 # chain_event logging its args to chain.log. A child, so the lib's fail never replaces bats-support's here.
 land() {
-  bash -c '. "$4"; . "$1"; CHAIN_LOG=$2 QUEUE_BUSY=75 QUEUE_TRIES=3 CHECKS_NET_TRIES=2 CHECKS_POLL=0
+  bash -c '. "$1"; CHAIN_LOG=$2 QUEUE_BUSY=75 QUEUE_TRIES=3 CHECKS_NET_TRIES=2 CHECKS_POLL=0
     chain_event() { printf "%s\n" "$*" >>"$CHAIN_LOG"; }
-    eval "$3"' _ "$REPO_ROOT/.local/src/agent-land/lib/core.sh" "$BATS_TEST_TMPDIR/chain.log" "$1" "$REPO_ROOT/.local/lib/fmt.sh"
+    eval "$3"' _ "$REPO_ROOT/.local/src/agent-land/agent-land" "$BATS_TEST_TMPDIR/chain.log" "$1"
 }
 
 # queue_seq <rc>...: agent-queue exits with each rc in turn (the last repeats), printing out:<n> and err:<n> on each call.
@@ -115,14 +116,11 @@ STUB
   assert_equal "$output" ''
 }
 
-@test "core net_error: a reset, refusal, timeout or 5xx on the last line is a network error; a 4xx, a 501 or one on an earlier line is not" {
-  for e in 'read: connection reset by peer' 'dial tcp: Connection refused' 'i/o timeout' 'net/http: TLS handshake timeout' \
-    'context deadline exceeded' 'unexpected EOF' 'gh: Server Error (HTTP 500)' 'HTTP 502' 'HTTP 503' 'HTTP 504' \
-    'forgejo: the proxy in front of Forgejo refused the call'; do
-    E="first line"$'\n'"$e" run land 'net_error "$E"'
-    [ "$status" -eq 0 ] || fail "not a network error: $e"
-  done
-  for e in 'gh: Not Found (HTTP 404)' 'API rate limit exceeded (HTTP 403)' 'HTTP 501' '' $'HTTP 502\nno checks reported on the branch'; do
+@test "core net_error: a 5xx on the last line is a network error; a 4xx, or a 5xx on an earlier line, is not" {
+  E=$'first line\ngh: Server Error (HTTP 502)' run land 'net_error "$E"'
+  assert_success
+  # NEGATIVE CONTROL: the same 5xx above a last line that is no network error, and a 4xx
+  for e in $'HTTP 502\nno checks reported on the branch' 'gh: Not Found (HTTP 404)'; do
     E="$e" run land 'net_error "$E"'
     [ "$status" -eq 1 ] || fail "read as a network error: $e"
   done
@@ -139,23 +137,111 @@ STUB
   assert_equal "$stderr" 'agent-land: checks failed: lost the connection to the API 3 times: HTTP 504'
 }
 
-@test "core iso_epoch: GitHub's Z and Forgejo's offset, fractional seconds or not, read as one instant; junk fails; agent-land calls no date -d (ar-9207)" {
+@test "core iso_epoch: GitHub's Z and Forgejo's offset read as one instant; junk fails; agent-land calls no date -d (ar-9207)" {
   # BSD date (the mac-mini) has no -d, so --supersedes read no time there, the outage item's at: hold was empty and a merge-queue wait had no since.
   local t
-  for t in 2026-11-11T03:00:00Z 2026-11-11T04:30:00.123+01:30 2026-11-10T22:00:00-05:00; do
+  for t in 2026-11-11T03:00:00Z 2026-11-11T04:30:00.123+01:30; do
     run land "iso_epoch $t"
     assert_success
     assert_output 1794366000
   done
-  # NEGATIVE CONTROL: no time, a date alone and a stray suffix fail, so the caller dies, never compares an empty string
-  for t in junk 2026-11-11 2026-11-11T03:00; do
-    run land "iso_epoch $t"
-    assert_failure
-    assert_output ''
-  done
-  run land "iso_epoch ''"
+  # NEGATIVE CONTROL: a date alone fails, so the caller dies, never compares an empty string
+  run land "iso_epoch 2026-11-11"
   assert_failure
+  assert_output ''
   # forge.sh's pr_merge is the one exception: its date -d has a BSD -r fallback and fails loud on neither (ar-9118).
   run grep -rnE --exclude=forge.sh '^[^#]*\bdate( +-[A-Za-z]+)* +(-d|--date)\b' "$REPO_ROOT/.local/src/agent-land"
   assert_failure
+}
+
+# land_hold: a run in a linked worktree locks it until it exits (ar-9822). The run is a child that holds, says so on `ready`, and
+# waits in the tree on `go`: both are fifos, so the case waits on the run itself and never on a clock.
+land_hold_run() {
+  # A child that fails still writes `ready`, so a broken land_hold fails the assertions below and never hangs the read.
+  mkfifo "$BATS_TEST_TMPDIR/ready" "$BATS_TEST_TMPDIR/go"
+  land "cd '$1' && pr=42; . '$REPO_ROOT/.local/lib/scratch.sh'; land_hold; echo held >'$BATS_TEST_TMPDIR/ready'; read -r _ <'$BATS_TEST_TMPDIR/go'" &
+  run_pid=$!
+  read -r _ <"$BATS_TEST_TMPDIR/ready"
+}
+
+land_hold_repo() {
+  export PATH="${PATH#"$SANDBOX/bin:"}"   # real git: the sandbox's git is a stub that logs
+  main=$BATS_TEST_TMPDIR/main wt=$BATS_TEST_TMPDIR/wt/repo-land-42
+  git init -q "$main"
+  git -C "$main" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git -C "$main" worktree add -q --detach "$wt"
+}
+
+@test "land_hold: a worktree with a landing in it is git-locked, so a hand git worktree remove refuses it, and the exit takes the lock off" {
+  land_hold_repo
+  land_hold_run "$wt"
+  grep -q '^agent-land pid [0-9]*: #42 ' "$main/.git/worktrees/repo-land-42/locked"
+  # The 2026-12-15 fault: a clean tree with a process in it, removed by a hand `git worktree remove`.
+  run git -C "$main" worktree remove "$wt"
+  assert_failure
+  run git -C "$main" worktree remove --force "$wt"
+  assert_failure
+  [ -d "$wt" ]
+  echo go >"$BATS_TEST_TMPDIR/go"
+  wait "$run_pid"
+  [ ! -e "$main/.git/worktrees/repo-land-42/locked" ]
+  run git -C "$main" worktree remove "$wt"
+  assert_success
+  [ ! -e "$wt" ]
+}
+
+@test "land_hold: a run in a tree an earlier run locked takes the lock over, and the earlier run's exit leaves it held" {
+  land_hold_repo
+  git -C "$main" worktree lock --reason 'agent-land pid 1: #42 is landing in it' "$wt"
+  land_hold_run "$wt"
+  grep -q "^agent-land pid [0-9]*: #42 " "$main/.git/worktrees/repo-land-42/locked"
+  ! grep -q '^agent-land pid 1:' "$main/.git/worktrees/repo-land-42/locked"
+  run git -C "$main" worktree remove "$wt"
+  assert_failure
+  echo go >"$BATS_TEST_TMPDIR/go"
+  wait "$run_pid"
+  [ ! -e "$main/.git/worktrees/repo-land-42/locked" ]
+}
+
+@test "land_hold: a main checkout and a tree another tool locked are left as they are" {
+  land_hold_repo
+  run land "cd '$main' && pr=42 && . '$REPO_ROOT/.local/lib/scratch.sh' && land_hold"
+  assert_success
+  [ -z "$(git -C "$main" worktree list --porcelain | grep '^locked')" ]
+  git -C "$main" worktree lock --reason 'the train reuses it' "$wt"
+  land_hold_run "$wt"
+  grep -qx 'the train reuses it' "$main/.git/worktrees/repo-land-42/locked"
+  echo go >"$BATS_TEST_TMPDIR/go"
+  wait "$run_pid"
+  grep -qx 'the train reuses it' "$main/.git/worktrees/repo-land-42/locked"
+}
+
+@test "core land_store: a store that cannot answer (an op the build lacks, exit 64) stops the landing from a \$(...) and a pipe, never reads as no; once merged it fails with the record" {
+  mkdir -p "$BATS_TEST_TMPDIR/stale"
+  printf '#!/bin/sh\necho "agent-land: store: no op" >&2\nexit 64\n' >"$BATS_TEST_TMPDIR/stale/agent-land"
+  chmod +x "$BATS_TEST_TMPDIR/stale/agent-land"
+  local stale="LAND_BIN=$BATS_TEST_TMPDIR/stale;"
+  run --separate-stderr land "$stale"' wt=$(branch_worktree main); echo "after: $wt"'
+  assert_failure 2
+  assert_output ''
+  [[ "$stderr" == *"agent-land: store branch-worktree at $BATS_TEST_TMPDIR/stale/agent-land exited 64; build the fleet crate"* ]]
+  run --separate-stderr land "$stale"' if net_error "connection reset"; then echo retry; else echo answer; fi; echo after'
+  assert_failure 2
+  assert_output ''
+  [ ! -e "$BATS_TEST_TMPDIR/chain.log" ]
+  # Once merged, from a $(...) and in the run's own shell: fail's record and re-run hint, never a bare exit 2.
+  local merged="project=game pr=42 item=ship pr_landed=1 merged=1 repo=o/r pr_ref=o/r#42;"
+  run --separate-stderr land "$stale $merged"' wt=$(branch_worktree main); echo "after: $wt"'
+  assert_failure 1
+  assert_output ''
+  [[ "$stderr" == *"agent-land: store failed: the store could not answer (the line above); #42 is merged and only its record is left: re-run agent-land 42 --repo o/r --item ship to finish it"* ]]
+  run --separate-stderr land "$stale $merged"' iso_epoch 2026-01-01T00:00:00Z; echo after'
+  assert_failure 1
+  assert_output ''
+  [[ "$stderr" == *"agent-land: store failed: store iso-epoch at $BATS_TEST_TMPDIR/stale/agent-land exited 64; build the fleet crate"*"re-run agent-land 42 --repo o/r --item ship to finish it" ]]
+  [ "$(grep -c 'land-failed game o/r#42 --item ship --pr o/r#42 --why merged, but store: ' "$BATS_TEST_TMPDIR/chain.log")" = 2 ]
+  # A real "no" (exit 1) stays a no.
+  run land 'net_error "HTTP 404: Not Found" || echo no'
+  assert_success
+  assert_output no
 }

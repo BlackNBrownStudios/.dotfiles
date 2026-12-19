@@ -621,8 +621,7 @@ here_clone_why() {
   [ -n "$dir" ] || return 0
   [ -d "$dir" ] || { echo "this machine has no checkout of $dir"; return 0; }
   on=$(jq -r '.stacked_on // empty' <<<"$1")
-  # Stacked on several PRs is stack_base's to refuse.
-  [ -n "$on" ] && [[ "$on" != *" "* ]] || return 0
+  [ -n "$on" ] || return 0
   ref=${on#*=}
   stack_dir "$ref" "$p" "$dir" >/dev/null || echo "this machine has no checkout of ${ref%#*}, whose open PR #${ref##*#} it is stacked on"
 }
@@ -930,7 +929,7 @@ cmd_hosts() {
   [ -n "$json" ] || ! fleet-lease held >/dev/null 2>&1 || { room=$(holder_room)
     say "$FLEET_HOST holds the lease; its memory has room for ${room%% *} more session(s) of its own (${room#* }); the rest place on the workers"; }
   probe_hosts
-  queue=$(agent-queue list --json --state active 2>/dev/null)
+  queue=$(active_items)
   rows=$(host_rows "$queue")
   [ -n "$rows" ] || { [ -n "$json" ] || say "no fleet workers in $(fleet_inventory || echo the inventory)"; return 0; }
   if [ -n "$json" ]; then printf '%s\n' "$rows"

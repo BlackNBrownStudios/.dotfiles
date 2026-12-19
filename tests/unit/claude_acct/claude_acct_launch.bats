@@ -66,7 +66,7 @@ load 'common'
 @test "a null five_hour window still scores on the weekly one" {
   printf '{"five_hour":null,"seven_day":{"utilization":65.0}}\n' > "$XDG_CACHE_HOME/claude-acct/main.json"
   printf '{"five_hour":null,"seven_day":{"utilization":32.0}}\n' > "$XDG_CACHE_HOME/claude-acct/alt.json"
-  { env SHELLOPTS=xtrace "$ACCT" accounts-json 2>&1 >/dev/null | rg -a '[+] json=|[+] rc=|store usage-row|[+] state=' | cut -c1-330 | sed 's/^/DEBUGP76 /' >&3; "$ACCT" --version >&3 2>&1; type -a bash >&3; bash --version | head -1 >&3; jq --version >&3; } || true
+  { env SHELLOPTS=xtrace "$ACCT" accounts-json 2>&1 >/dev/null | rg -a '[+] json=|[+] rc=|store usage|[+] state=' | cut -c1-330 | sed 's/^/DEBUGP76 /' >&3; "$ACCT" --version >&3 2>&1; type -a bash >&3; bash --version | head -1 >&3; jq --version >&3; } || true
   run "$ACCT" pick
   assert_success
   assert_line "$ALT"
@@ -449,7 +449,10 @@ scoped_pid() { awk '/^bus: PIDs$/ { n = NR + 3 } NR == n { print $2 }' <<<"$outp
   assert_failure 2
   run "$ACCT" check expiry
   assert_failure 2
-  ! grep -vE '^[[:space:]]*#' "$(tool_file claude-acct)" | grep -qF credentials.json
+  f=$(acct_rust); [ -s "$f" ]
+  grep -vE '^[[:space:]]*//' "$f" > "$f.code"
+  run grep -nF credentials.json "$f.code"
+  assert_failure
 }
 
 @test "token: prints the account's token, by name or by dir, and main for an empty arg" {

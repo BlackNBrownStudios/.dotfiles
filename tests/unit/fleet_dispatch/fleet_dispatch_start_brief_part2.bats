@@ -406,6 +406,20 @@ load 'common'
 }
 
 
+# ar-10375: classify exits 3 with no fallback row on a host with no gateway key, so the start names it in the journal.
+@test "a hand start whose model-lane has no gateway key starts opus and says so in the journal" {
+  game_ready
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"; exit 3'
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
+  assert_success
+  assert_called 'claude --model opus'
+  assert_not_called 'model-lane log'
+  grep -q '^queue item fix-menu starts with no lane pick: model-lane classify has no gateway key on this host' "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the missing key"
+}
+
+
 @test "an explicit --model wins over the lane: no classify, no log" {
   game_ready
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null

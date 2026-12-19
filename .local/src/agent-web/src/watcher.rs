@@ -407,7 +407,7 @@ pub(super) const QUEUE_EVENT: &str = r#"{"kind":"queue"}"#;
 /// The outbox or notes' ingest log moved, which `notes` appends each row write to: the board
 /// feed and its stats read afresh.
 pub(super) const OUTBOX_EVENT: &str = r#"{"kind":"outbox"}"#;
-/// A runner ledger moved: Runners, a runner's page, Log's Judges and the judge-eval cache read afresh.
+/// A runner ledger moved: Runners, a runner's page and the judge-eval cache read afresh.
 pub(super) const FLEET_EVENT: &str = r#"{"kind":"fleet"}"#;
 /// `settings` wrote the overrides file: the Settings tab and Costs' allowance line read afresh.
 pub(super) const SETTINGS_EVENT: &str = r#"{"kind":"settings"}"#;

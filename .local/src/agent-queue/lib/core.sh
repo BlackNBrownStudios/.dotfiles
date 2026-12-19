@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-queue lib/core.sh: Small helpers every verb shares: die, the calls into the Rust store core (aq_store: lock, find_item, latest_done, state_of, move_to), the caller's session, account and host identity (hand_start, hand_host), the item frontmatter and row readers (fm_body, item_row, item_event, mark_row), slugs, priority ranks, the memo cache and project resolution.
+# agent-queue lib/core.sh: Small helpers every verb shares: die, the calls into the Rust store core (aq_store: lock, find_item, latest_done, state_of, move_to), the caller's session, account and host identity (hand_start, hand_host), the item frontmatter and row readers (fm_body, item_row, item_event, mark_row), slugs, priority ranks and project resolution.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 die() { echo "agent-queue: $*" >&2; exit 1; }
@@ -61,12 +61,13 @@ lock() {
 }
 
 # Reads share the lock, so a list never sees an item a writer is moving between active states. done/ is read after
-# the lock is let go (items_json): an item reopened in that gap is in neither list, and its `after:` dependents
-# read its older done status; dispatch re-checks a start under the exclusive lock.
+# the lock is let go (src/queue/items.rs): an item reopened in that gap is in neither list, and its `after:`
+# dependents read its older done status; dispatch re-checks a start under the exclusive lock. AQ_LOCK_PID is the
+# shell that took it, so only that shell hands it to an op to let go (items_own, below).
 lock_read() {
   [ -d "$AQ_DIR" ] || return 0
   take_lock --shared
-  AQ_HELD=shared
+  AQ_HELD=shared AQ_LOCK_PID=$BASHPID
 }
 
 # take_lock [--shared]: the gate, then .lock on fd 8, each within LOCK_WAIT (the entry's LOCK_BUSY says why).
@@ -79,8 +80,8 @@ take_lock() {
   }
 }
 
-# unlock -- let the lock go. A shared one is let go once the item files are read (items_json,
-# item_json): what a listing derives from them (holds, order, sizes) asks gh, rbw, asks and notes for
+# unlock -- let the lock go. A shared one is let go once the item files are read (the items ops, src/queue/items.rs,
+# and item_json and collect_rows after them): what a listing derives from them (holds, order, sizes) asks gh, rbw, asks and notes for
 # seconds, and a writer gives up after LOCK_WAIT (ar-2427).
 unlock() {
   exec 8>&-
@@ -88,6 +89,48 @@ unlock() {
 }
 
 unlock_read() { [ "${AQ_HELD-}" != shared ] || unlock; }
+
+# items_call <own> <op> <arg>... -- an items op of the store core (src/queue/items.rs) with the hold world (hold_call).
+# <own> is 1 when the calling shell holds the shared lock itself (items_own, read before any pipe or $(...) forks):
+# the op then gets fd 8 and lets the lock go once the active files are read (--unlock-fd), before done/ and the
+# hold probes, since the lock covers the active states alone and a writer gives up after LOCK_WAIT (ar-5532). Any
+# other caller's fd 8 is closed, as hold_run closes it. Exit 1 is the op's no (item-one: no item); any other
+# failure stops the command (store_rc).
+items_call() {
+  local own="$1"; shift
+  if [ -n "$own" ]; then hold_call "$@" --unlock-fd 8 || store_rc $?; else hold_call "$@" 8>&- || store_rc $?; fi
+}
+
+# items_own -> sets the caller's own to 1 when this shell, not a subshell of it, holds the shared lock (lock_read
+# sets AQ_LOCK_PID), else empty. Let go from a subshell's copy of fd 8, the lock would be gone under a caller that
+# still reads by it. A variable, not stdout: a $(...) is a subshell, whose BASHPID is never the lock's.
+items_own() { own=""; [ "${AQ_HELD-}" != shared ] || [ "${AQ_LOCK_PID-}" != "$BASHPID" ] || own=1; }
+
+# item_json <file> [<var>] -> that item as one JSON object (the store's item-one), on stdout or, given a var, into
+# it; exit 1 when the file is no item. A caller under the shared lock that wants the object in a variable passes
+# the var: in a $(...) the op is the subshell's, which cannot let this shell's lock go, and the caller held
+# the lock through every hold the item derives (show --points held it through notes board, ar-5532).
+item_json() {
+  local out own
+  items_own
+  out="$(items_call "$own" item-one "$1")" || { unlock_read; return 1; }
+  unlock_read
+  if [ -n "${2-}" ]; then printf -v "$2" '%s' "$out"; else printf '%s\n' "$out"; fi
+}
+
+# collect_rows <states...> -> a JSON array of those states' items for a writer that reads only an item's slug, row
+# and plan under the exclusive lock (link_row, add_plan): the store's item-list --bare, which derives no hold,
+# weight, ready or order (those asked gh, rbw and asks for every queued item, about 2.5 s on 611 items, ar-2544).
+# With no lock held it takes the shared one for the read, which the op lets go.
+collect_rows() {
+  local own rc
+  [ -n "${AQ_HELD-}" ] || lock_read
+  items_own
+  items_call "$own" item-list --bare --states "$*" </dev/null
+  rc=$?
+  unlock_read
+  return "$rc"
+}
 
 # item_write_ok <file> -- an item write is made with the queue lock held exclusively by this process;
 # anything else dies, naming the calls that got here. The path is the caller's to find under that lock,
@@ -118,7 +161,7 @@ state_of() { aq_store state "$1" || store_rc $?; }  # file -> its state, from it
 items_in() { aq_store items "$1" || store_rc $?; }  # state-dir -> item files, oldest first
 
 # move_to <file> <state> -> the new path. done/ is dated by today, and a name already there (the same
-# slug finished twice in a day) gets a numeric suffix; queue_index done reads the slug back from it.
+# slug finished twice in a day) gets a numeric suffix; the items engine (src/queue/items.rs done_fins) reads the slug back from it.
 move_to() {
   item_write_ok "$1"
   aq_store move "$1" "$2" || store_rc $?
@@ -140,10 +183,9 @@ names_sid() { case " $(fm_get "$1" sessions) " in *" $2 "*) return 0 ;; esac; re
 # day-log, Langfuse) keys on. Claude Code exports it to every command it runs.
 claude_sid() { [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && printf '%s\n' "$CLAUDE_CODE_SESSION_ID"; }
 
-# The caller's Claude account as fleet-dispatch start records it: its name in the accounts file
-# (`store account-name`, agent-core's account.rs). fleet-bench sources puts a landed item on a source by its `account:`, and a hand
-# session's outcome row, the other way to one, lands only when the session ends.
-claude_account() { aq_store account-name "${CLAUDE_CONFIG_DIR:-}" || store_rc $?; }
+# The account and model an own claim stamps on item file $1 for session $2, as `key value` words
+# (`store own-stamps`, agent-core's account.rs and transcript; empty for an item another harness worked).
+own_stamps() { aq_store own-stamps "$1" "$2" || store_rc $?; }
 
 # The caller's worktree session (`<repo>-agent-N`) on any world, else nothing, so a hand start on
 # hub or work records itself as it does on lab. An item's session is what cancel and the reap act
@@ -216,7 +258,7 @@ fm_part() {
 fm_body() { fm_part "$1" task; }
 fm_comments() { fm_part "$1" comments; }
 
-# item_row <file> -> the "<board>:<key>" of the row the item works, as ITEM_JQ reads `row`: its
+# item_row <file> -> the "<board>:<key>" of the row the item works, as the items engine reads `row` (src/queue/items.rs derive_row): its
 # `row:`, else the board row it was promoted from (`from: board:`), else nothing. Every reader of an
 # item file's row goes through it, so a promoted item (`from: board:`, a promote's add by dispatch or
 # by the human's `fleet-dispatch start`/`promote`) marks and closes its row like a `row:` one.
@@ -242,22 +284,9 @@ item_event() {
 # Rust: fleet src/queue/takes.rs. The text goes on stdin: a task text can pass the 128 KiB one argument may hold.
 slugify() { printf '%s' "$1" | aq_store slugify --max "${2:-40}" || store_rc $?; }
 
-# memo <key> <cmd...> -> sets MEMO_V to the command's output, cached in LIST_MEMO when the caller
-# (items_json) set LIST_MEMO_ON: a cache that lives for one listing, so a listing asks each project's
-# weight once (weight_of; the holds have their own, src/queue/hold.rs). Without one it just runs the
-# command. Sets a variable, not stdout, so the cache survives the call. 8>&-: a command run under the
-# queue lock must not hold the lock's fd, or a daemon it starts holds the lock for its whole life
-# (2026-11-16, rbw-agent after a boot).
-memo() {
-  local k="$1"; shift
-  if [ -z "${LIST_MEMO_ON-}" ]; then MEMO_V="$("$@" 8>&-)"; return; fi
-  [ -n "${LIST_MEMO[$k]+x}" ] || LIST_MEMO[$k]="$("$@" 8>&-)"
-  MEMO_V="${LIST_MEMO[$k]}"
-}
-
 # since_day <value> -> the local day a --since names: YYYY-MM-DD as given, Nd or N that many days
 # ago (up to 4 digits: date reads a longer run, like 20261114, as a time of day); anything else
-# dies. list_files compares days as strings, so an unparsed `7d` sorted after every day and read
+# dies. item-list --states compares days as strings, so an unparsed `7d` sorted after every day and read
 # no done item: stats said done_24h 0 against 274 (ar-2430).
 since_day() {
   if [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && date -d "$1" +%F >/dev/null 2>&1; then
@@ -298,6 +327,18 @@ project_of_cwd() { aq_store cwd-project --map "$AQ_MAP" || store_rc $?; }
 # Profile and code are empty when that board has no sheet. The store op project-board is the one reader (fleet src/queue/story.rs).
 aq_project_board() { aq_store project-board --project "$1" --map "$AQ_MAP" || store_rc $?; }
 
+# return_files_row <item file> -> rc 0 when a return of the item files it a new row (return_chain), so its work
+# waits on the board and is not lost (ar-10197): it has none, no machine filer (from: auto:*) files it again when
+# due, and its project's rows go on a lab sheet (aq_project_board names a profile). Otherwise a return of it with
+# no row is the cancel guard's (human-work reads the same test).
+return_files_row() {
+  local b
+  [ -z "$(item_row "$1")" ] && [[ "$(fm_get "$1" from)" != auto:* ]] || return 1
+  b="$(aq_project_board "$(fm_get "$1" project)")" || return 1
+  b=${b#*$'\t'}
+  [ -n "${b%%$'\t'*}" ]
+}
+
 # notes runs with 8>&- wherever it is called, since much of it runs under a queue lock (item_event, mark_row,
 # the row edits): a board write spawns a detached lab-refresh (notes-cli lab_refresh::kick) that would hold .lock
 # through an inherited fd 8 after its holder let go (take_lock, ar-5532). Defined only with notes on PATH, so
@@ -310,6 +351,10 @@ if type -P notes >/dev/null; then notes() { command notes "$@" 8>&-; }; fi
 # mark_row <file> <run|start> -- the item's board row records its queue state: `run` adds run:MMDD (the sweep
 # puts the row in Now), `start` takes it off again (Next up); each row it `takes:` is marked first (mark_takes).
 mark_row() { aq_story mark-row --file "$1" --verb "$2" || store_rc $?; }
+
+# unstart_takes <board>:<id>... -- each taken row un-started under its own profile and owner, unless a live item still
+# takes or works it (live_owner row); a row no longer open is left. rc 1 when notes failed, naming each row (src/queue/setrows.rs).
+unstart_takes() { aq_story unstart-takes --rows "$*" ${AQ_HELD:+--held} || store_rc $?; }
 
 # mark_takes <file> <run|start> -- mark_row's verb on each row the item takes.
 mark_takes() { aq_story mark-takes --file "$1" --verb "$2" || store_rc $?; }
@@ -362,7 +407,7 @@ store_hook() {
 # decides on it. Run outside the queue lock: fresh can run a full sync, whose merges call agent-queue.
 # Same guards as store_hook, and a slug that is not a word reads nothing. Fresh bounds its own wait on
 # the sync lock, so it is never killed mid-merge. Callers: each transition (the entry point), a show --sid whose copy does not name that session, and a show
-# that finds no item (cmd_show).
+# that finds no item (src/queue/lists.rs fresh_item runs the same store-sync call).
 fresh_item() {
   [[ "$AQ_DIR/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] || [[ "${1:-}" != [A-Za-z0-9]* ]] ||
     AGENT_STORE_HOOK=1 store-sync fresh "$1" 8>&- </dev/null >/dev/null 2>&1 || true

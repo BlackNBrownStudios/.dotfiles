@@ -226,7 +226,6 @@ const FLOW_CACHES = [...TASK_CACHES, "queue-verdict"];
 const QUERY_READY = {
   "/api/home": ["home", "infra", "queue"],
   "/api/home/cards": ["home", "infra", "queue", "session-table", "alerts", "schedules", "projects", "releases-card", "flow-counts"],
-  "/api/home/chain": ["queue"],
   "/api/briefing": ["briefing"],
   "/api/flow": FLOW_CACHES,
   "/api/log/intake/hours": ["intake"],
@@ -270,7 +269,6 @@ const QUERY_READY = {
   "/api/dispatch/now": ["session-capacity", "queue", "queue-stats", "settings"],
   "/api/sessions/snapshot": ["session-snapshot"],
   "/api/watch": ["watch"],
-  "/api/outcomes": ["ranked"],
   "/api/coverage": ["departments"],
   "/api/stages": ["stages"],
   "/api/stages/requirements": ["stages"],

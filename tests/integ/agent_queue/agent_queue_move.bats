@@ -365,7 +365,7 @@ load 'common'
 }
 
 @test "within one desk class the head is the urgent item, and one held by its after: is passed over (ar-2359)" {
-  # desk_head reads slug, after, tags and priority by column from header_rows: this pins each.
+  # desk_head reads slug, after, tags and priority from the items engine's --heads listing (src/queue/items.rs): this pins each.
   export AGENT_HOLD_DIR="$SANDBOX/holds" AGENT_QUEUE_NOW=12:00
   printf '#!/usr/bin/env bash\necho "here 5 tmux"\n' > "$SANDBOX/bin/fleet-presence"; chmod +x "$SANDBOX/bin/fleet-presence"
   "$AQ" add --project game --slug blocker "still live" >/dev/null
@@ -978,6 +978,35 @@ notes --profile bnb ptask game --owner agent run gm-9"
   run "$AQ" move cas review --if running
   assert_success
   [ -f "$(item review cas)" ]
+}
+
+# agent-land's exit 5 parked p2, ar-10175 and ar-8095 in review with open_pr: alone; reap reads pr:, so each sat until
+# a hand set pr= (2026-12-17, ar-10218).
+@test "a move to review with no pr: records the open_pr: its landing set, so reap reads its PR with no hand edit (ar-10218)" {
+  "$AQ" add --project game --running --slug rv "rv" >/dev/null
+  "$AQ" set rv open_pr=o/game#21 >/dev/null
+  "$AQ" move rv review --if running >/dev/null
+  assert_equal "$(jq -r '[.state, .pr, .open_pr] | join("|")' <<<"$("$AQ" show rv --json)")" "review|o/game#21|o/game#21"
+  run "$AQ" list --state review --json
+  assert_equal "$(jq -r 'select(.slug == "rv") | .pr' <<<"$output")" o/game#21
+  # NEGATIVE CONTROL: a pr: already recorded (a split item's first PR) is kept, and no open_pr: records none.
+  "$AQ" add --project game --running --slug rk "rk" >/dev/null
+  "$AQ" set rk pr=o/game#7 open_pr=o/private#8 >/dev/null
+  "$AQ" move rk review >/dev/null
+  assert_equal "$(jq -r .pr <<<"$("$AQ" show rk --json)")" o/game#7
+  # A list (one PR per repo) is recorded whole.
+  "$AQ" add --project game --running --slug rl "rl" >/dev/null
+  "$AQ" set rl "open_pr=o/game#8 o/app#1" >/dev/null
+  "$AQ" move rl review >/dev/null
+  assert_equal "$(jq -r .pr <<<"$("$AQ" show rl --json)")" "o/game#8 o/app#1"
+  "$AQ" add --project game --running --slug rn "rn" >/dev/null
+  "$AQ" move rn review >/dev/null
+  assert_equal "$(jq -r '.pr // ""' <<<"$("$AQ" show rn --json)")" ""
+  # A validate item reviews its author's PR and owns none.
+  "$AQ" add --project game --running --slug validate-rv-abc12345 "review rv" >/dev/null
+  "$AQ" set validate-rv-abc12345 review_pr=o/game#21 open_pr=o/game#21 >/dev/null
+  "$AQ" move validate-rv-abc12345 review >/dev/null
+  assert_equal "$(jq -r '.pr // ""' <<<"$("$AQ" show validate-rv-abc12345 --json)")" ""
 }
 
 @test "move back to queued drops where the item ran and keeps who worked it" {
