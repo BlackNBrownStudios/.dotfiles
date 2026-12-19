@@ -3,23 +3,14 @@
 
 use super::*;
 
-/// The gate families a row waits on: what `release` reads clear before it puts the row back.
-const WAITING_GATES: [&str; 3] = ["after/", "at/", "ask/"];
-
-/// Does the row carry a gate that holds it in Waiting?
-fn holds(line: &str) -> bool {
-    md::find_hashtags(line)
-        .iter()
-        .any(|t| WAITING_GATES.iter().any(|g| t.starts_with(g)))
-}
-
 /// `notes ptask <name> wait [--unstart] <id>`: the open `## Tasks` row with this id moved, its whole
 /// block with it, to the end of `## Waiting` (made above Tasks when the sheet has none). The held
 /// writers (agent-queue's hold, return and story filing) call it right after they gate a row, so a
-/// gated row is never runnable board. A row with no `#after/`, `#at/` or `#ask/` gate is refused
-/// (exit 1): nothing would ever release it. A started row stays on the board, as a started row in
-/// Waiting would be moved straight back (`sheet::settle_waiting`), unless `unstart` un-starts it
-/// (`[ ]`, its `run:` stamp gone) in the same write. A row already open in Waiting is waiting
+/// gated row is never runnable board. The gates are theirs to judge, as `release`'s are
+/// fleet-dispatch's, so this checks none: a row parked with no gate is released on the next pass.
+/// A started row stays on the board, as a started row in Waiting would be moved straight back
+/// (`sheet::settle_waiting`), unless `unstart` un-starts it (`[ ]`, its `run:` stamp gone) in the
+/// same write. A row already open in Waiting is waiting
 /// already (exit 0, nothing written); no open row with the id exits 1.
 pub fn wait(
     p: &Profile,
@@ -48,10 +39,6 @@ pub fn wait(
         eprintln!("no open row {id} in {name}'s Tasks or Waiting");
         return Ok(1);
     };
-    if !holds(row) {
-        eprintln!("{id} carries no #after/, #at/ or #ask/ gate, so nothing would release it");
-        return Ok(1);
-    }
     let started = md::is_in_progress(row);
     if started && !unstart {
         println!("{id} is started, so it stays on the board");

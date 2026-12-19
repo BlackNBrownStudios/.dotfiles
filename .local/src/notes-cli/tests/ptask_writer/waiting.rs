@@ -280,9 +280,7 @@ fn wait_moves_a_gated_row_whole_into_waiting_once() {
     ok(&agent(&h, &["release", "dm-1"]));
     assert_eq!(ids_of(&h.feed(&[])["rows"]), ["dm-1", "dm-2"]);
 
-    // A row no gate holds would never be released, and no row is a fault.
-    let o = agent(&h, &["wait", "dm-2"]);
-    assert_eq!(o.status.code(), Some(1), "{}", h.sheet());
+    // No open row with the id is a fault.
     let o = agent(&h, &["wait", "dm-9"]);
     assert_eq!(o.status.code(), Some(1), "{}", h.sheet());
 }
