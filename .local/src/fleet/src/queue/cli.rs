@@ -191,8 +191,18 @@ pub(crate) fn read_shared<T>(
     dir: &Path,
     read: impl FnOnce() -> T,
 ) -> Result<Result<T, i32>, String> {
+    read_shared_with(c, dir, |_| read())
+}
+
+/// `read_shared`, its reader handed `release`, which lets the lock go early (a no-op when none is
+/// held): the listing's active files are read under the lock, done/ after it (ar-5532).
+pub(crate) fn read_shared_with<T>(
+    c: &Call,
+    dir: &Path,
+    read: impl FnOnce(&dyn Fn()) -> T,
+) -> Result<Result<T, i32>, String> {
     if c.flag("--held").is_some() || !dir.is_dir() {
-        return Ok(Ok(read()));
+        return Ok(Ok(read(&|| {})));
     }
     let t = c.taker()?;
     let f = File::create(dir.join(".lock"))
@@ -200,9 +210,8 @@ pub(crate) fn read_shared<T>(
     Ok(
         match lock::take(&t, f, lock::Mode::Shared).map_err(|e| e.to_string())? {
             lock::Took::Held(held) => {
-                let v = read();
-                drop(held);
-                Ok(v)
+                let held = std::cell::RefCell::new(Some(held));
+                Ok(read(&|| drop(held.borrow_mut().take())))
             }
             lock::Took::Busy => Err(busy_named(&t)),
         },
@@ -241,29 +250,46 @@ pub(super) fn twins(slug: &str, copies: &[PathBuf]) -> String {
 fn op_find(c: &Call) -> Result<i32, String> {
     let dir: PathBuf = c.need("--dir")?.into();
     let slug = c.word(0, "a slug")?;
-    let copies = match active_checked(c, &dir, slug)? {
+    let any = c.words.get(1).map(String::as_str) == Some("any");
+    let sid = c.flag("--sid");
+    if sid.is_some() && !any {
+        return Err("find: --sid is for find <slug> any".into());
+    }
+    Ok(match find_item(c, &dir, slug, any, sid)? {
+        Ok(f) => paths(f),
+        Err(rc) => rc,
+    })
+}
+
+/// The item file `find` names: the active copy of `slug`, or with `any` the latest done one; with `sid`
+/// an active copy that does not name it gives way to the latest done one that does. `Err(rc)` is the
+/// exit of a lock that stayed busy or of twins (said on stderr); an `Ok(None)` is no file.
+pub(super) fn find_item(
+    c: &Call,
+    dir: &Path,
+    slug: &str,
+    any: bool,
+    sid: Option<&str>,
+) -> Result<Result<Option<PathBuf>, i32>, String> {
+    let copies = match active_checked(c, dir, slug)? {
         Ok(copies) => copies,
-        Err(busy) => return Ok(busy),
+        Err(busy) => return Ok(Err(busy)),
     };
     if copies.len() > 1 {
         eprintln!("agent-queue: {}", twins(slug, &copies));
-        return Ok(EX_DATAERR);
+        return Ok(Err(EX_DATAERR));
     }
-    let any = c.words.get(1).map(String::as_str) == Some("any");
-    if let Some(sid) = c.flag("--sid") {
-        if !any {
-            return Err("find: --sid is for find <slug> any".into());
-        }
+    if let Some(sid) = sid {
         if !copies.first().is_some_and(|f| store::names_sid(f, sid)) {
-            if let Some(f) = store::latest_done_of(&dir, slug, sid) {
-                return Ok(paths([f]));
+            if let Some(f) = store::latest_done_of(dir, slug, sid) {
+                return Ok(Ok(Some(f)));
             }
         }
     }
     if copies.is_empty() && any {
-        return Ok(paths(store::latest_done(&dir, slug)));
+        return Ok(Ok(store::latest_done(dir, slug)));
     }
-    Ok(paths(copies))
+    Ok(Ok(copies.into_iter().next()))
 }
 
 /// `lock-miss --log L [--hours H] [--max N]`: the report line; exit 1 over the bound, 2 when the

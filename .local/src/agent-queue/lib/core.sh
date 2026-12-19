@@ -245,7 +245,7 @@ slugify() { printf '%s' "$1" | aq_store slugify --max "${2:-40}" || store_rc $?;
 
 # since_day <value> -> the local day a --since names: YYYY-MM-DD as given, Nd or N that many days
 # ago (up to 4 digits: date reads a longer run, like 20261114, as a time of day); anything else
-# dies. list_files compares days as strings, so an unparsed `7d` sorted after every day and read
+# dies. item-files compares days as strings, so an unparsed `7d` sorted after every day and read
 # no done item: stats said done_24h 0 against 274 (ar-2430).
 since_day() {
   if [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && date -d "$1" +%F >/dev/null 2>&1; then
@@ -366,7 +366,7 @@ store_hook() {
 # decides on it. Run outside the queue lock: fresh can run a full sync, whose merges call agent-queue.
 # Same guards as store_hook, and a slug that is not a word reads nothing. Fresh bounds its own wait on
 # the sync lock, so it is never killed mid-merge. Callers: each transition (the entry point), a show --sid whose copy does not name that session, and a show
-# that finds no item (cmd_show).
+# that finds no item (src/queue/lists.rs fresh_item runs the same store-sync call).
 fresh_item() {
   [[ "$AQ_DIR/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] || [[ "${1:-}" != [A-Za-z0-9]* ]] ||
     AGENT_STORE_HOOK=1 store-sync fresh "$1" 8>&- </dev/null >/dev/null 2>&1 || true
