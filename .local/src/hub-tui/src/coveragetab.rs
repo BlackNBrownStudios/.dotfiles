@@ -551,7 +551,13 @@ pub(crate) mod tests {
     fn coverage_says_its_head_then_one_row_a_product_and_the_legend_at_80_columns() {
         let p = Palette::default();
         let c = coverage();
-        let (l, at) = page(Some(&c), &ProjView::default(), p, 80);
+        // NEGATIVE CONTROL: without the Ladder's `t` the table marks no line.
+        assert_eq!(page(Some(&c), &ProjView::default(), p, 80).1, None);
+        let keys = ProjView {
+            cfocus: true,
+            ..Default::default()
+        };
+        let (l, at) = page(Some(&c), &keys, p, 80);
         let t = text(&l);
         assert!(t.iter().all(|s| crate::fit::len(s) <= 80), "{t:#?}");
         assert!(

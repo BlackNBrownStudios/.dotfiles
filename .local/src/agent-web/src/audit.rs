@@ -545,7 +545,7 @@ mod tests {
                 continue;
             };
             let handlers = handlers.split("))").next().unwrap_or("");
-            let handlers = handlers.replace("routing::", "");
+            let handlers = handlers.replace("axum::", "").replace("routing::", "");
             for m in ["post", "put", "patch", "delete"] {
                 let at_start = handlers
                     .trim_start_matches([',', ' ', '\n'])
@@ -601,14 +601,17 @@ mod tests {
             ROUTES.len(),
             "a ROUTES entry main.rs no longer routes: {found:?}"
         );
-        // Negative control: the scan sees a route of each shape main.rs uses.
-        let fake =
-            r#".route("/api/x", post(x)).route("/api/y", get(a).put(b)).route("/api/z", get(z))"#;
+        // Negative control: the scan sees a route of each shape the sources use, a handler
+        // named bare, by `routing::` or by `axum::routing::`.
+        let fake = r#".route("/api/x", post(x)).route("/api/y", get(a).put(b)).route("/api/z", get(z))
+            .route("/api/v", routing::post(v)).route("/api/w", axum::routing::delete(w))"#;
         assert_eq!(
             mutating_routes(fake),
             [
                 ("POST".to_string(), "/api/x".to_string()),
-                ("PUT".into(), "/api/y".into())
+                ("PUT".into(), "/api/y".into()),
+                ("POST".into(), "/api/v".into()),
+                ("DELETE".into(), "/api/w".into())
             ]
         );
     }

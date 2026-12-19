@@ -766,7 +766,7 @@ fn printed_infra_shows_every_inner_tab_under_the_strip() {
 
 /// Infra's inner-tab strip as it opens, on Machines.
 const INFRA_STRIP_TOP: &str =
-    "[Machines] Runners  Runs  Pipelines  Tests  Jobs  Providers   <- -> switch";
+    "[Machines] CI runners  Runs  Pipelines  Tests  Jobs  Providers   <- -> switch";
 
 #[test]
 fn infra_ends_on_providers_and_right_wraps_to_machines() {
@@ -776,7 +776,7 @@ fn infra_ends_on_providers_and_right_wraps_to_machines() {
     assert_eq!(a.infra_inner, "providers");
     let s = screen(&mut a, 160, 200);
     assert!(
-        top(&s).starts_with(" Machines  Runners  Runs  Pipelines  Tests  Jobs [Providers]"),
+        top(&s).starts_with(" Machines  CI runners  Runs  Pipelines  Tests  Jobs [Providers]"),
         "{s}"
     );
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Right))));
@@ -813,7 +813,7 @@ fn infra_leads_with_its_strip_and_left_right_switch() {
     let right = || Msg::Input(Event::Key(KeyEvent::from(KeyCode::Right)));
     a.handle(right());
     let s = screen(&mut a, 160, 200);
-    assert!(top(&s).starts_with(" Machines [Runners]"), "{s}");
+    assert!(top(&s).starts_with(" Machines [CI runners]"), "{s}");
     assert!(
         s.contains("CI RUNNERS") && !s.contains("JOB KINDS  all"),
         "{s}"
@@ -832,7 +832,7 @@ fn infra_leads_with_its_strip_and_left_right_switch() {
     a.handle(right());
     let s = screen(&mut a, 160, 200);
     assert!(
-        top(&s).starts_with(" Machines  Runners  Runs  Pipelines  Tests [Jobs]"),
+        top(&s).starts_with(" Machines  CI runners  Runs  Pipelines  Tests [Jobs]"),
         "{s}"
     );
     assert!(
@@ -911,7 +911,7 @@ fn infra_draws_its_strip_first_while_prometheus_is_still_read() {
     a.infra = None;
     let body: Vec<String> = a.body(160, None).0.iter().map(crate::fit::plain).collect();
     assert!(
-        body[0].starts_with("[Machines] Runners  Runs  Pipelines  Tests  Jobs"),
+        body[0].starts_with("[Machines] CI runners  Runs  Pipelines  Tests  Jobs"),
         "{body:?}"
     );
     assert_eq!(body[1], "Reading Prometheus...");
@@ -930,7 +930,7 @@ fn infra_strip_counts_red_ci_lines_on_runners_and_red_pipelines() {
             .unwrap()
     };
     assert!(
-        strip(&a).starts_with("[Machines] Runners  Runs  Pipelines  Tests  Jobs"),
+        strip(&a).starts_with("[Machines] CI runners  Runs  Pipelines  Tests  Jobs"),
         "{}",
         strip(&a)
     );
@@ -938,7 +938,7 @@ fn infra_strip_counts_red_ci_lines_on_runners_and_red_pipelines() {
         i.ci.red = hub_core::display::Shown::notes(["queued job needs gpu"]);
     }
     assert!(
-        strip(&a).starts_with("[Machines] Runners 1  Runs"),
+        strip(&a).starts_with("[Machines] CI runners 1  Runs"),
         "{}",
         strip(&a)
     );

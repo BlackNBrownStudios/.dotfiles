@@ -967,7 +967,7 @@ pub(crate) mod tests {
         v.inner = "watches";
         let (s, _) = page(&v, &a, 160);
         assert!(
-            s.contains("WATCHES  2: 0 tripped, 0 error, 2 ok, 0 new\n  +2 ok (w shows them)"),
+            s.contains("WATCHES  2: 0 tripped, 0 error, 2 ok, 0 new, 0 paused, 0 quarantined\n  +2 ok (w shows them)"),
             "{s}"
         );
         assert!(!s.contains("LAST RUN"), "{s}");
