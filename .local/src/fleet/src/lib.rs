@@ -92,7 +92,6 @@ pub mod front {
     pub fn bash_hash(tool: &str) -> Option<&'static str> {
         match tool {
             "agent-queue" => Some(env!("FLEET_BASH_HASH_AGENT_QUEUE")),
-            "claude-acct" => Some(env!("FLEET_BASH_HASH_CLAUDE_ACCT")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-sessions" => Some(env!("FLEET_BASH_HASH_FLEET_SESSIONS")),
             _ => None,
@@ -484,9 +483,7 @@ mod tests {
     }
 
     #[test]
-    fn skew_is_none_for_the_claude_acct_it_was_built_against_and_refuses_a_stranger() {
-        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../claude-acct");
-        assert_eq!(front::skew(&here).unwrap(), None);
+    fn skew_refuses_a_folder_that_is_no_fleet_tool() {
         let s = Scratch::new("stranger");
         let dir = s.0.join("agent-land");
         write(&dir.join("agent-land"), "");
@@ -509,7 +506,7 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        for other in ["claude-acct", "fleet-bench", "fleet-sessions"] {
+        for other in ["fleet-bench", "fleet-sessions"] {
             assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
         }
         assert_eq!(front::bash_hash("agent-land"), None);
@@ -518,5 +515,6 @@ mod tests {
             "agent-ask is all Rust: no bash to be stale against"
         );
         assert!(front::version_line("fleet-shepherd").ends_with(" bash none"));
+        assert!(front::version_line("claude-acct").ends_with(" bash none"));
     }
 }

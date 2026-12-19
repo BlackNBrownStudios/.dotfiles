@@ -7,7 +7,7 @@ paths:
   - ".local/bin/agentctl*"
   - ".local/src/agent-run/**"
   - ".local/bin/claude-acct"
-  - ".local/src/claude-acct/**"
+  - ".local/src/fleet/src/acct/**"
   - ".local/bin/fleet-dispatch"
   - ".local/src/fleet-dispatch/**"
 metadata:
