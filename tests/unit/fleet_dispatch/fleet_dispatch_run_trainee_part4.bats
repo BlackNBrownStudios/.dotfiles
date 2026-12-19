@@ -100,8 +100,9 @@ load 'fleet_dispatch_run_trainee'
 
 
 # 2026-12-02 had 0 trainee runs and the dispatch log no trainee line: the floor's why was said on the pass's
-# stdout alone. Each reason a pass starts no trainee run goes to the journal too (ar-8512).
-@test "trainee floor: a pass with no trainee run writes its why to the journal, a dry pool and a shut floor; a pass that starts one writes none (ar-8512)" {
+# stdout alone. Each reason a pass starts no trainee run goes to the journal too (ar-8512), and to trainee-floor.jsonl in the
+# synced store once a cause or a day, so a day's cause outlives a lease move and a journal roll (ar-10582).
+@test "trainee floor: a pass with no trainee run writes its why to the journal and the store's trainee-floor.jsonl, a dry pool and a shut floor, a steady cause once a day; a pass that starts one writes none (ar-8512, ar-10582)" {
   trainee_ready
   export ACCT_FLEET_CAP=6 DISPATCH_LOW_WATER=0
   fleet_state 8
@@ -116,6 +117,21 @@ load 'fleet_dispatch_run_trainee'
   assert_output --partial 'trainee floor: gotrain has a slot, and no queued or board row is one it takes'
   run grep -c 'trainee floor: gotrain has a slot, and no queued or board row is one it takes' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
+  floor="$FLEET_DISPATCH_DIR/trainee-floor.jsonl"
+  run jq -c '{host, why}' "$floor"
+  assert_output '{"host":"state","why":"gotrain has a slot, and no queued or board row is one it takes"}'
+  # The same cause on the next pass: a second journal line, no second store line.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  run grep -c 'trainee floor: gotrain has a slot' "$FLEET_DISPATCH_JOURNAL"
+  assert_output 2
+  run wc -l < "$floor"
+  assert_output 1
+  # A new UTC day writes the steady cause again, so each day has its line.
+  jq -c --arg ts "$(date -u -d yesterday +%FT%TZ)" '.ts = $ts' "$floor" > "$floor.new" && mv "$floor.new" "$floor"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  run jq -r '.ts[0:10]' "$floor"
+  assert_output "$(date -u -d yesterday +%F)
+$(date -u +%F)"
   # A row it takes starts: no trainee floor line.
   : > "$FLEET_DISPATCH_JOURNAL"
   row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #pts/1 #low $T <!-- id:tr-ok -->"
@@ -130,4 +146,6 @@ load 'fleet_dispatch_run_trainee'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   run grep -c 'trainee floor: shut, infra: k3s nodes red' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
+  run jq -r .why "$floor"
+  assert_line --index 2 'shut, infra: k3s nodes red'
 }
