@@ -539,19 +539,30 @@ holder_need() {
     awk -v m="$FLEET_READY_CPU_MARGIN" '$1 > 0 { c = $1 / 900 * m; printf "%d %d %s %d\n", (c == int(c) ? c : int(c) + 1), $1, $3, $2 }'
 }
 
-# home_cores -> this machine's cores as its fleet- units get them, the one count publish, ready and size read: the
-# AllowedCPUs that home-config's agent-host-budget drop-in (50-agent-cpus.conf) gives fleet-node-publish, at most every
-# CPU, else every CPU. The lease's singletons run under that cap. nproc alone counts the caller's own cpuset, the cap
-# inside the publish unit and every CPU in a login shell, so ctl-hel1 published 2 while a hand ready said 4 (ar-10645).
+# home_cores -> this machine's cores as its agent units get them, the one count publish, ready and size read (ar-10645):
+# the kernel cpuset (EffectiveCPUs) of app-agentctl.slice, where the lanes and the lease's singletons run; with that
+# slice not running, its AllowedCPUs (home-config agent-host-budget's 50-agent-cpus.conf) where the user manager has the
+# cpuset controller; else every CPU. AllowedCPUs alone is recorded even where nothing is pinned (razer-laptop,
+# 2026-11-18, fleet-assess). nproc alone counts the caller's own cpuset, the cap inside the publish unit and every CPU in
+# a login shell, so ctl-hel1 published 2 while a hand ready said 4. rc 1 with no CPU count at all (macOS), rc 2 when
+# no user manager answers (no user bus over ssh): the count is unknown, never every CPU in its place.
+# FLEET_NODE_USER_CGROUP moves the user manager's cgroup directory, for the tests.
 home_cores() {
-  local all set n
+  local all show eff alw set n cg="${FLEET_NODE_USER_CGROUP:-/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service}"
   all=$(nproc --all 2>/dev/null) && [[ "$all" =~ ^[0-9]+$ ]] || return 1
-  set=$(timeout 10 systemctl --user show -p AllowedCPUs --value fleet-node-publish.service 2>/dev/null) || set=
-  # bounded: a cpu list such as 2-3 or 2-11 18-27; anything else (no user manager, a stub) is no cap
-  [[ "$set" =~ ^[0-9][0-9,\ -]*$ ]] || { echo "$all"; return 0; }
+  show=$(timeout 10 systemctl --user show -p EffectiveCPUs -p AllowedCPUs app-agentctl.slice 2>/dev/null) || return 2
+  eff=$(sed -n 's/^EffectiveCPUs=//p' <<<"$show") alw=$(sed -n 's/^AllowedCPUs=//p' <<<"$show")
+  if [ -n "$eff" ]; then set=$eff
+  elif [ -n "$alw" ] && grep -qw cpuset "$cg/cgroup.controllers" 2>/dev/null; then set=$alw
+  else echo "$all"; return 0; fi
+  # bounded: a cpu list such as 2-3 or 2-11 18-27
+  [[ "$set" =~ ^[0-9][0-9,\ -]*$ ]] || return 2
   n=$(tr ', ' '\n\n' <<<"$set" | awk -F- 'NF == 1 && $1 != "" { n++ } NF == 2 { n += $2 - $1 + 1 } END { print n + 0 }')
   if [ "$n" -gt 0 ] && [ "$n" -lt "$all" ]; then echo "$n"; else echo "$all"; fi
 }
+
+# HOME_CORES_UNKNOWN: what a caller says when home_cores returns 2.
+HOME_CORES_UNKNOWN='no user manager answers systemctl --user, so the cores the agent units get are unknown here'
 
 # cpu_needs -> a line when this machine has fewer cores than the fleet lease's holder needs (holder_need): a home
 # under it runs the lease's singletons flat out at their busiest quarter hour, Sentinel among them.
@@ -560,7 +571,7 @@ cpu_needs() {
   hn=$(holder_need fleet) || { echo "FLEET_READY_CPU_MARGIN is '$FLEET_READY_CPU_MARGIN', not a number"; return 0; }
   [ -n "$hn" ] || return 0
   read -r cores peak host at <<<"$hn"
-  have=$(home_cores) || return 0
+  have=$(home_cores) || { [ $? != 2 ] || echo "fleet-node: $HOME_CORES_UNKNOWN, so the core need is unchecked" >&2; return 0; }
   [ "$have" -lt "$cores" ] || return 0
   awk -v have="$have" -v c="$cores" -v p="$peak" -v h="$host" -v at="$(date -d "@$at" '+%m-%d %H:%M')" -v m="$FLEET_READY_CPU_MARGIN" 'BEGIN {
     printf "this machine has %d cores and the fleet lease holder needs %d: its singletons used %d CPU-s in the 15 min from %s on %s, %.1f cores busy, times FLEET_READY_CPU_MARGIN (%s); fleet-node size lists them by unit\n",
@@ -596,8 +607,9 @@ holder_size() {
       rec="$READY_DIR/$h"
       # bounded: a number, flag or timestamp
       p=$(jq -r '.cores // 0' "$rec" 2>/dev/null) || p=0
-      if [ "$h" = "$FLEET_HOST" ]; then p=$(home_cores) || p=0; fi
-      if [ "${p:-0}" = 0 ]; then echo "  $h: has published no core count (fleet-node publish there)"
+      if [ "$h" = "$FLEET_HOST" ]; then p=$(home_cores) || { [ $? = 2 ] && p=unknown || p=0; }; fi
+      if [ "$p" = unknown ]; then echo "  $h: $HOME_CORES_UNKNOWN"
+      elif [ "${p:-0}" = 0 ]; then echo "  $h: has published no core count (fleet-node publish there)"
       elif [ "$p" -lt "$cores" ]; then echo "  $h: $p cores, under it: not ready to hold the lease"
       else echo "  $h: $p cores"; fi
     done
@@ -807,7 +819,7 @@ publish() {
     [[ "$m" =~ ^peak\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]] && cpu=$(jq -c --arg l "$lease" --argjson p "${BASH_REMATCH[1]}" --argjson at "${BASH_REMATCH[2]}" --argjson t "${BASH_REMATCH[3]}" \
       '.[$l] = {peak_cpu_s: $p, peak_at: $at, window_cpu_s: $t}' <<<"$cpu")
   done
-  cores=$(home_cores) || cores=0
+  cores=$(home_cores) || { [ $? != 2 ] || echo "fleet-node: $HOME_CORES_UNKNOWN, so cores is published as 0" >&2; cores=0; }
   now=$(date +%s)
   # bounded: a number, flag or timestamp
   rec=$(jq -cn --arg host "$FLEET_HOST" --slurpfile cand <(printf '%s\n' "$cand") --arg needs "$needs" --arg tneeds "$tneeds" --argjson at "$now" --argjson oom_at "$oom_at" \
