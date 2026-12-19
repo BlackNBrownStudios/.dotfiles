@@ -175,7 +175,7 @@ fj_pr_close() {
 # dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
 # rerun on the chain log; it has no queue item or session of its own, so it names itself. Its other
 # steps go under their own stage of the registry (flow.json): promote_event, settle_event. An event naming a
-# queue item names its board row too (chain_event_row, ar-10586).
+# queue item names its board row too (chain_event_row, ar-10586); a caller that holds the item passes --id itself.
 dispatch_event() { chain_event_row dispatch "$@" --by fleet-dispatch; }
 # promote_event <action> <project> <text> [record flags...] -> a row promoted (board -> queue) or refused.
 promote_event() { chain_event promote "$@" --by fleet-dispatch; }
