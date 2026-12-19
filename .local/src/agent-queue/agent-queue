@@ -579,9 +579,8 @@ case "${1:-}" in
   # add is the native verb (fleet src/queue/add.rs), which execs this entry only for add --plan.
   add) shift; aq_store add-guard --map "$AQ_MAP" -- "$@" || exit 1; cmd_add_plan "$@" ;;
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
-  list | next | show | claim | cancel | drop | return | reclose | place | retask | link | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  list | next | show | claim | cancel | drop | return | reclose | link | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
   drop-evidence) shift; cmd_drop_evidence "$@" ;;
-  rehome) shift; cmd_rehome "$@" ;;
   overlaps) shift; cmd_overlaps "$@" ;;
   owner-check) shift; cmd_owner_check "$@" ;;
   glue) shift; cmd_glue "$@" ;;

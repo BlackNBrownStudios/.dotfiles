@@ -311,6 +311,10 @@ if type -P notes >/dev/null; then notes() { command notes "$@" 8>&-; }; fi
 # puts the row in Now), `start` takes it off again (Next up); each row it `takes:` is marked first (mark_takes).
 mark_row() { aq_story mark-row --file "$1" --verb "$2" || store_rc $?; }
 
+# unstart_takes <board>:<id>... -- each taken row un-started under its own profile and owner, unless a live item still
+# takes or works it (live_owner row); a row no longer open is left. rc 1 when notes failed, naming each row (src/queue/setrows.rs).
+unstart_takes() { aq_story unstart-takes --rows "$*" ${AQ_HELD:+--held} || store_rc $?; }
+
 # mark_takes <file> <run|start> -- mark_row's verb on each row the item takes.
 mark_takes() { aq_story mark-takes --file "$1" --verb "$2" || store_rc $?; }
 

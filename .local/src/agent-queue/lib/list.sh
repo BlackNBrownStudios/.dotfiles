@@ -496,7 +496,7 @@ snap_json() {
 collect() { snap_json "$(order_filter "$@")" "$@"; }
 
 # collect_rows <states...> -> collect for a writer that reads only an item's slug, row and plan
-# under the exclusive lock (link_row, repoint_row, add_plan): no hold, weight, ready or order is
+# under the exclusive lock (link_row, add_plan): no hold, weight, ready or order is
 # derived, which asked gh, rbw and asks for every queued item, about 2.5 s on 611 items (ar-2544).
 collect_rows() { snap_json --rows . "$@"; }
 

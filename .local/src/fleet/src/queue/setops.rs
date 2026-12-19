@@ -1,7 +1,7 @@
-//! The pure parts of set.sh and settle.sh as store ops: what `set` accepts for a field (`set-check`),
-//! the order `place` writes (`place-step`, `place-plan`) and which queued items follow a returned one
-//! (`chain-of`). The bash verbs call them
-//! through one-line wrappers until they are ported whole (the strangler seam of P4 to P85).
+//! The pure parts of set.sh and settle.sh: what `set` accepts for a field (`set-check`), which queued
+//! items follow a returned one (`chain-of`), both store ops the bash verbs call through one-line wrappers
+//! until they are ported whole (the strangler seam of P4 to P85), and the order native `place` writes
+//! (step_target, place_plan; src/queue/rowverbs.rs).
 //!
 //! Exit: 0 done (the answer on stdout, none when there is none); 1 a refusal as die said it
 //! (`agent-queue: <why>` on stderr) or a map that cannot be read; 64 a bad call.
@@ -14,12 +14,7 @@ use std::io::Read;
 use std::path::Path;
 
 /// The ops and their own flags.
-pub const OPS: [(&str, &[&str]); 4] = [
-    ("set-check", &[]),
-    ("place-step", &["--slug", "--mode"]),
-    ("place-plan", &["--slug", "--after"]),
-    ("chain-of", &["--slug", "--file"]),
-];
+pub const OPS: [(&str, &[&str]); 2] = [("set-check", &[]), ("chain-of", &["--slug", "--file"])];
 
 pub(super) fn stdin() -> String {
     let mut b = Vec::new();
@@ -172,7 +167,8 @@ fn pos_of(v: &Value) -> Option<u64> {
     (!t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())).then(|| t.parse().unwrap_or(u64::MAX))
 }
 
-fn rows(snap: &str) -> Result<Vec<Row>, String> {
+/// A `collect queued` snapshot, a JSON array in queue order, as its rows.
+pub(super) fn rows(snap: &str) -> Result<Vec<Row>, String> {
     let v = json::parse(snap).ok_or("could not read the queue")?;
     Ok(v.items()
         .iter()
@@ -261,28 +257,6 @@ pub fn place_plan(rows: &[Row], slug: &str, after: &str) -> Result<Vec<(String, 
         .filter(|(i, s)| cur(s) != (*i as u64) + 1)
         .map(|(i, s)| (s.to_string(), i + 1))
         .collect())
-}
-
-fn op_place_step(c: &Call) -> Result<i32, String> {
-    let rows = rows(&stdin())?;
-    match step_target(&rows, c.need("--slug")?, c.need("--mode")?) {
-        Ok(t) => {
-            println!("{t}");
-            Ok(0)
-        }
-        Err(e) => Ok(die(e)),
-    }
-}
-
-fn op_place_plan(c: &Call) -> Result<i32, String> {
-    let rows = rows(&stdin())?;
-    match place_plan(&rows, c.need("--slug")?, c.need("--after")?) {
-        Ok(plan) => {
-            plan.iter().for_each(|(s, p)| println!("{s} {p}"));
-            Ok(0)
-        }
-        Err(e) => Ok(die(e)),
-    }
 }
 
 /// credit_of: the project that owns the most of `paths` among the registry projects whose tracker
@@ -387,8 +361,6 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
     }
     Some(match c.op.as_str() {
         "set-check" => op_set_check(c),
-        "place-step" => op_place_step(c),
-        "place-plan" => op_place_plan(c),
         "chain-of" => op_chain_of(c),
         _ => unreachable!("OPS lists every op"),
     })

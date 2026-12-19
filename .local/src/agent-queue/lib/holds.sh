@@ -122,7 +122,7 @@ dead_ask_tag() {
 pr_state() { hold_store "pr-state${2:+-now}" "$1"; }
 
 # gate_row <row> <profile> <lane> <tag>... -- add those gate tags to the board row through notes
-# (`ptask tag --add`), as unstart_row writes it. Fails when notes does, with the command in GATE_HINT.
+# (`ptask tag --add`), as unstart_row writes it (fleet src/queue/setrows.rs). Fails when notes does, with the command in GATE_HINT.
 gate_row() {
   local rc=0
   GATE_HINT="$(gate_store gate-row "$@")" || rc=$?

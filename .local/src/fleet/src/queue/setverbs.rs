@@ -2,8 +2,8 @@
 //! Each refusal says what the bash verb said (`agent-queue: <why>` on stderr, exit 1); a lock that
 //! stays busy exits 75. A verb that writes an item takes the exclusive queue lock, writes under it
 //! and lets it go before notes writes a row, as the bash did (ar-3025), then syncs the store as the
-//! entry's store_hook did. `set`, `link`, `rehome`, `retask`, `place` and settle.sh's verbs are still
-//! the bash entry's (plan phases P165 to P167).
+//! entry's store_hook did. `place`, `retask` and `rehome` are rowverbs.rs, on these helpers; `set`, `link`
+//! and settle.sh's verbs are still the bash entry's (plan phases P166 and P167).
 
 use super::add::{self, Setting};
 use super::addops::die;
@@ -23,7 +23,7 @@ fn env(k: &str) -> String {
 }
 
 /// The exclusive queue lock, as lock took it; `Err` is the exit when it cannot be had.
-fn exclusive(s: &Setting) -> Result<File, i32> {
+pub(super) fn exclusive(s: &Setting) -> Result<File, i32> {
     let c = add::call("lock", &add::world_args(s), vec![]).map_err(die)?;
     match cli::take_exclusive(&c, &s.dir) {
         Ok(Ok(f)) => Ok(f),
@@ -34,7 +34,7 @@ fn exclusive(s: &Setting) -> Result<File, i32> {
 
 /// find_item: the slug's active item (with `any`, else its latest finished one); a slug in two
 /// active files is refused, as store_rc stopped the command.
-fn find(s: &Setting, slug: &str, any: bool) -> Result<Option<PathBuf>, i32> {
+pub(super) fn find(s: &Setting, slug: &str, any: bool) -> Result<Option<PathBuf>, i32> {
     if any {
         gate::find_any(&s.dir, slug)
     } else {
@@ -44,7 +44,7 @@ fn find(s: &Setting, slug: &str, any: bool) -> Result<Option<PathBuf>, i32> {
 }
 
 /// item_event item-set: the chain record of a write to the item, with the --why it names.
-fn item_set(s: &Setting, f: &Path, why: &str) {
+pub(super) fn item_set(s: &Setting, f: &Path, why: &str) {
     let aq_by = env("AGENT_QUEUE_BY");
     let wake = s.wake_lib();
     itemevent::record(&Event {
@@ -59,13 +59,13 @@ fn item_set(s: &Setting, f: &Path, why: &str) {
 }
 
 /// fm_set under the lock: the header lines `kv` written in one rename.
-fn set_header(f: &Path, kv: &[(&str, &str)]) -> Result<(), i32> {
+pub(super) fn set_header(f: &Path, kv: &[(&str, &str)]) -> Result<(), i32> {
     let pairs: Vec<_> = kv.iter().map(|(k, v)| pair(k, v)).collect();
     write_header(f, &pairs, &[]).map_err(|e| die(format!("{}: {e}", f.display())))
 }
 
 /// A verb's run, then the store synced when it wrote (the entry's store_hook).
-fn synced(run: impl FnOnce(&Setting) -> i32) -> i32 {
+pub(super) fn synced(run: impl FnOnce(&Setting) -> i32) -> i32 {
     let s = match setting() {
         Ok(s) => s,
         Err(rc) => return rc,
