@@ -94,13 +94,7 @@ load 'common'
   rm -rf "$CACHE"; mkdir -p "$CACHE"; touch "$LEDGER_DIR/PRS_FAIL"
   run item_open_prs "$q" ucp-671
   [ "$output" = - ]
-  # session_carried joins them with the items filed from it; only an own: answer reads the store
-  q="$q"$'\n''{"slug":"fix-1","state":"running","from":"item:ucp-671","sessions":"sidB"}'
-  rm -rf "$CACHE"; mkdir -p "$CACHE"; rm -f "$LEDGER_DIR/PRS_FAIL"
-  run session_carried "$q" sidA own:ucp-671 lab:me ucp-671
-  assert_output 'fix-1,o/r#2506'
-  run session_carried "$q" sidA 'moved:ucp-671 moved on (done)' lab:me ucp-671
-  [ "$output" = - ]
+  # session_carried, which joins them with the items filed from it: own_prs.rs
   # the bucket: carried by the open PR is WORKING; none is the old STALLED
   run b idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - 'own:ucp-671' - - - 'o/r#2506'
   assert_output 'WORKING clean, nothing on the branch, no plan file, its item ucp-671 is carried by live items: o/r#2506'
@@ -116,11 +110,8 @@ load 'common'
   local q='{"slug":"ar-9624","state":"running","sessions":"sidA","pr":"o/r#5801","pr_owner":"land","land_tries":"1 abc"}
 {"slug":"ar-1","state":"running","sessions":"sidA","pr":"o/r#5801"}
 {"slug":"ar-2","state":"review","sessions":"sidA","pr":"o/r#5801","pr_owner":"land"}' bkt blk
-  # the lander's own PR is its own landing, not someone else's: it carries nothing
-  run session_carried "$q" sidA own:ar-9624 lab:me ar-9624
-  [ "$output" = - ]
-  run item_landers "$q" ar-9624,ar-1,ar-2
-  assert_output 'ar-9624'
+  # the lander's own PR is its own landing, not someone else's: it carries nothing (own_prs.rs session_carried), and
+  # only ar-9624 is a lander (handoffs.rs item_landers)
   bkt="$(b idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - own:ar-9624 - - - - - ar-9624)"
   [ "$bkt" = 'DONE clean, nothing on the branch, its lander item ar-9624 ended its turn: reap hands it back to own_parked_pr' ]
   blk="$(work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - own:ar-9624 - - - - - ar-9624)"
@@ -831,14 +822,7 @@ load 'common'
   hold_item 'sid-poster sid-9'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .asks <<<"$output")" = 0 ]
-  # handed_asks itself: a sibling's ask this session never joined, and a row with no session id, hand over as before
-  PENDING_ASKS=$'sid-poster\tJn1\nsid-9\tJn1\nsid-old\tSb1'
-  run handed_asks $'Jn1\tsid-poster\nSb1\t' sid-9
-  assert_output 'Sb1'
-  run handed_asks $'Jn1\tsid-poster\nSb1\t' ''
-  assert_output $'Jn1\nSb1'
-  run handed_asks $'Jn1\tsid-poster\nSb1\t' sid-poster
-  assert_output $'Jn1\nSb1'
+  # handed_asks itself, a sibling's ask and a row with no session id: facts.rs
 }
 
 @test "end to end: a fleet worker's row joins its running item, which records the bare server:session, by session id (ar-5878)" {

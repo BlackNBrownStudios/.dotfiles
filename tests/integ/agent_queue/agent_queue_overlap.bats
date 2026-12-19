@@ -152,9 +152,10 @@ STUB
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
   assert_success
   refute_output --partial overlaps
-  local p
-  for p in my-plan-p2 my-plan-p4 my-plan-p6; do [ -z "$(field "$(item queued "$p")" overlaps)" ] || fail "$p records an overlap with its own plan"; done
-  [ "$(field "$(item queued my-plan-p4)" after)" = my-plan-p2 ]
+  # P2 is the one queued item; P4 and P6 are board rows gated #after/ the row before (ar-10518).
+  [ -z "$(field "$(item queued my-plan-p2)" overlaps)" ] || fail "my-plan-p2 records an overlap with its own plan"
+  assert_line --partial "held my-plan-p4 -> level:"
+  assert_line --partial "held my-plan-p6 -> level:"
   # NEGATIVE CONTROL: an add of no plan, like the same rows, records the first held.
   AGENT_QUEUE_START=0 run "$AQ" add --project level --slug loose "chore: one more thing"
   assert_success

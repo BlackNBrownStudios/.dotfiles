@@ -85,7 +85,7 @@ pub(crate) fn refuse_carried_cause(text: &str) -> Result<()> {
 /// The open row of `content` with cause `c`: the same id from the same writer, since two writers'
 /// ids are two namespaces.
 pub(super) fn cause_twin<'a>(content: &'a str, c: &Cause) -> Option<&'a str> {
-    sheet::open_rows(content)
+    sheet::identity_rows(content)
         .into_iter()
         .map(|(_, l)| l)
         .find(|l| Cause::of(l).as_ref() == Some(c))
@@ -222,7 +222,7 @@ pub fn retire(
         return Ok(0);
     };
     let keep: HashSet<&str> = r.keep.iter().map(|k| k.trim()).collect();
-    let gone: Vec<(&str, Cause)> = sheet::open_rows(&content)
+    let gone: Vec<(&str, Cause)> = sheet::identity_rows(&content)
         .into_iter()
         .filter(|(_, l)| !md::is_in_progress(l))
         .filter_map(|(_, l)| Cause::of(l).map(|c| (l, c)))
@@ -293,4 +293,17 @@ pub fn stamp_cause(
         had.is_none().then(|| c.stamp(l))
     };
     Ok(edit(p, log, name, pick, "edited", None, lane, stamp)?.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_waiting_row_is_its_causes_twin() {
+        let c = Cause::of("<!-- cause:w1 origin:watch -->").unwrap();
+        let sheet =
+            "## Waiting\n- [ ] fix: w1 trips <!-- id:ar-1 cause:w1 origin:watch -->\n\n## Tasks\n";
+        assert!(cause_twin(sheet, &c).is_some_and(|l| l.contains("id:ar-1")));
+    }
 }

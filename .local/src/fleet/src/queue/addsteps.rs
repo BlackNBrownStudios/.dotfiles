@@ -250,6 +250,9 @@ pub struct Admit<'a> {
     pub pulled: bool,
     /// AQ_ROWS_FILED, as add_gates reads it.
     pub rows_filed: &'a str,
+    /// The caller's own machinery may queue an item still held: dispatch's adds (a validate item waits
+    /// on its author) and a plan's phases (fleet-dispatch reap_held_rows returns them once rows exist).
+    pub queue_holds: bool,
 }
 
 /// The add admitted: what cmd_add's locals become.
@@ -264,12 +267,17 @@ pub struct Admitted {
     pub hold: String,
     /// The board gate tags of an add filed as its row.
     pub gates: String,
+    /// A pulled add that cannot start now: it goes to the board with `gates`, not into queued/.
+    pub held_board: bool,
 }
 
 /// add_admit: whether an add may be filed at all, and what it waits on. A --running record is already
 /// started: an `after:` it names must have closed ok. Any other add, but a board pull of its own row
 /// (promote judged that row's gates the moment before), is gated (add_gates): on queue items it waits in
-/// queued/, and on a board row, or with no pull_ok signal, as its row with board gates. `land_pull`: the
+/// queued/, and on a board row, or with no pull_ok signal, as its row with board gates. A pulled add the
+/// human or agent-land makes (not `queue_holds`, not a job, which no row can carry) that waits on anything
+/// goes to the board too: the queue holds only work that can start now (the human, 2026-12-18, ar-10197).
+/// `land_pull`: the
 /// admission row of a land step is on, asked only for a land step. A queue item's session adding with no
 /// --from is from the item.
 pub fn admit(w: &World, a: &Admit, land_pull: impl FnOnce() -> bool) -> Result<Admitted, String> {
@@ -303,7 +311,8 @@ pub fn admit(w: &World, a: &Admit, land_pull: impl FnOnce() -> bool) -> Result<A
         let g = writers::add_gates(w, a.slug, &after, a.tags, a.rows_filed)?;
         let pulled = a.pulled || (out.under_way && land_pull());
         admit::job_keep_gates(a.mode, pulled, &g.rows)?;
-        if !g.rows.is_empty() || !pulled {
+        out.held_board = a.pulled && !a.queue_holds && a.mode != "job" && !g.hold.is_empty();
+        if !g.rows.is_empty() || !pulled || out.held_board {
             let p = writers::Pending {
                 slug: a.slug,
                 after: &g.items,
@@ -543,6 +552,7 @@ mod tests {
             pull: false,
             pulled: true,
             rows_filed: "",
+            queue_holds: true,
         }
     }
 
@@ -562,6 +572,32 @@ mod tests {
         a.after = "nosuch";
         let e = admit(&w, &a, || false).unwrap_err();
         assert!(e.contains("no item has that slug"), "{e}");
+    }
+
+    #[test]
+    fn admit_sends_a_held_pulled_add_to_the_board_with_its_gate() {
+        let s = Scratch::new("addsteps-held");
+        let w = world(&s);
+        item(&w, "queued", "dep", "row: ar:ar-7\n");
+        item(&w, "queued", "rowless", "");
+        let mut a = add();
+        (a.after, a.queue_holds) = ("dep", false);
+        let got = admit(&w, &a, || unreachable!("no land step")).unwrap();
+        assert!(got.held_board, "the human's add waits on dep: {got:?}");
+        assert!(got.gates.split(' ').any(|g| g == "after/ar-7"), "{got:?}");
+        a.after = "rowless";
+        let e = admit(&w, &a, || unreachable!()).unwrap_err();
+        assert!(e.starts_with("cannot hold new on the board"), "{e}");
+        // NEGATIVE CONTROL: a job keeps its hold in queued/ (no row carries --run), dispatch's own add
+        // and a plan's phase are the reap's, and an add that can start now is queued.
+        (a.after, a.mode) = ("dep", "job");
+        assert!(!admit(&w, &a, || unreachable!()).unwrap().held_board);
+        (a.mode, a.queue_holds) = ("oneshot", true);
+        assert!(!admit(&w, &a, || unreachable!()).unwrap().held_board);
+        done(&w, "ok1", "ok", "");
+        (a.after, a.queue_holds) = ("ok1", false);
+        let got = admit(&w, &a, || unreachable!()).unwrap();
+        assert_eq!((got.held_board, got.gates.as_str()), (false, ""));
     }
 
     #[test]
