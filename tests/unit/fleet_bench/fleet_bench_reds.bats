@@ -247,6 +247,7 @@ load 'common'
   run "$SUBJECT" reds --json
   assert_equal "$(jq -r '.outcome' <<<"$output")" "still red"
   # the ledger dates the merge before the quarantine was taken: owned
+  mkdir -p "$FLEET_BENCH_DIR"
   jq -cn --argjson m $((T0 - 5400)) '{repo: "o/r", number: 9, merged_epoch: $m}' > "$FLEET_BENCH_DIR/pr-ci.jsonl"
   run "$SUBJECT" reds --json
   assert_equal "$(jq -r '.outcome' <<<"$output")" owned
