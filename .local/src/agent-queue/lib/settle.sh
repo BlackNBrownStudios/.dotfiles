@@ -380,7 +380,8 @@ return_chain() {
 }
 
 # return_row_back <i> -- return_chain's item <i> back on its board row: the gates go on while the row is still
-# started, so no pass can pick it open without them, then the row is un-started (or dropped). rc 1, said, when
+# started, so no pass can pick it open without them, then the row is un-started (or dropped); one an after/, at/
+# or ask/ gate holds is un-started into its sheet's Waiting in the same write (unstart_row). rc 1, said, when
 # the row did not take its gates (it stays started rather than open with nothing to wait on) or was not moved.
 # Reads return_chain's chain, rows, profs, lanes, gates, drop, why and did.
 return_row_back() {
@@ -393,7 +394,7 @@ return_row_back() {
   # Un-started (dropped with --drop) through notes; the row a shaped-in-place return hands back (AQ_SHAPED_ROW) is cleaned
   # of its shaping first, and one that cannot be stays started (setrows.rs unstart_row, ar-8899). rc 1 prints the command by hand.
   local hint rc=0
-  hint="$(aq_story unstart-row --row "${rows[i]}" --profile "${profs[i]}" --owner "${lanes[i]}" ${drop:+--why "$why"} --shaped "${AQ_SHAPED_ROW:-}")" || rc=$?
+  hint="$(aq_story unstart-row --row "${rows[i]}" --profile "${profs[i]}" --owner "${lanes[i]}" ${drop:+--why "$why"} --shaped "${AQ_SHAPED_ROW:-}" --gates "${gates[i]}")" || rc=$?
   [ "$rc" -le 1 ] || store_rc "$rc"
   [ "$rc" -eq 0 ] || { echo "agent-queue: ${chain[i]} is returned, but its board row ${rows[i]#*:} on ${rows[i]%%:*} was not $did: $hint" >&2; return 1; }
 }
