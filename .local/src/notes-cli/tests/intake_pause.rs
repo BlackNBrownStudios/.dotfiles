@@ -490,6 +490,37 @@ fn a_split_whose_rows_are_not_each_new_and_ready_writes_nothing() {
     );
 }
 
+// ar-10531: a split closes its row dropped, so a row gated #after/ on it would wait for good; it
+// now waits on the rows that carry the work.
+#[test]
+fn a_split_moves_its_after_gate_onto_the_new_rows() {
+    let h = Home::new();
+    h.big_row();
+    let readme = h.0.join("notes/projects/current/demo/README.md");
+    let board = fs::read_to_string(&readme).unwrap();
+    fs::write(
+        &readme,
+        format!("{board}- [ ] fix(a3): the menu sound #high #size/s #after/dm-2 #owner/agent <!-- id:dm-9 -->\n"),
+    )
+    .unwrap();
+    ok(&h.split(&SESSION, &[EXPORT, MENU]));
+    let board = h.tasks();
+    let waiter = board
+        .lines()
+        .find(|l| l.contains("id:dm-9 "))
+        .unwrap_or_else(|| panic!("no dm-9: {board}"));
+    assert!(!waiter.contains("#after/dm-2"), "{waiter}");
+    let new: Vec<&str> = board
+        .lines()
+        .filter(|l| l.contains("#from/dm-2"))
+        .filter_map(|l| l.split("<!-- id:").nth(1)?.split(' ').next())
+        .collect();
+    assert_eq!(new.len(), 2, "{board}");
+    for id in new {
+        assert!(waiter.contains(&format!("#after/{id}")), "{waiter}");
+    }
+}
+
 #[test]
 fn a_split_of_a_plan_phase_row_gives_each_child_its_own_phase_line() {
     const PORT: &str = "~/.agent/plans/_live/port.md";

@@ -5,6 +5,7 @@
 //! for the report verbs (cli.rs). Every reading is cached under the probe's cache dir for its TTL.
 
 use super::accounts::{accounts_in, env_set, stdout_of, Ctx};
+use super::base::{self, Base, RowRead};
 use super::lives::{self, Weights};
 use super::read;
 use super::route::{source_host, written_ago, Probe};
@@ -547,83 +548,128 @@ impl Reader<'_> {
         rows
     }
 
-    /// What every row of a pass reads alike: the scaled slack and reserves, the 24 h spend, the
-    /// live sessions, the over factor, the Claude session rate and each source's live count.
-    fn pass(&self, rows: &[Source], nospend: bool, all: bool) -> Result<Pass, String> {
+    /// The inputs of a pass, read now: the scaled slack and reserves, the 24 h spend, the claudes
+    /// live now, (`all`) the running queue items' harnesses, and each row's reading, rate, read time
+    /// and email. None of these moves with a pick of a dispatch round (base.rs).
+    fn inputs(&self, rows: &[Source], nospend: bool, all: bool) -> Result<Base, String> {
         let own: Vec<&str> = rows
             .iter()
             .filter(|s| !s.reserve.is_empty())
             .map(|s| s.reserve.as_str())
             .collect();
         let scaled = self.scaled(&own);
-        let srclive = if all {
-            lives::source_counts(
-                self.probe.harnesses().as_ref(),
-                &lives::running_agents(),
-                &lives::pending_harnesses(),
-            )
-        } else {
-            Value::Obj(Vec::new())
+        let claude_rate = match rows.iter().any(|s| s.kind == "claude") {
+            true => self.session_rate(nospend, None),
+            false => String::new(),
         };
-        Ok(Pass {
-            nospend,
-            slack: number("slack", &scaled[0])?,
-            reserve: number("reserve", &scaled[1])?,
-            default_reserve: number("--reserve", &self.reserve)?,
-            own: scaled[2..].to_vec(),
+        Ok(Base {
+            key: base_key(nospend),
+            scaled,
             spend: if nospend {
                 Value::Null
             } else {
                 self.spend_24h()
             },
-            lives: self.weights.lives(&self.proc, &self.home, self.probe.now),
-            over: usage::over_factor(&self.burn_over)?,
-            claude_rate: match rows.iter().any(|s| s.kind == "claude") {
-                true => self.session_rate(nospend, None),
-                false => String::new(),
+            running: if all {
+                lives::running_agents()
+            } else {
+                Vec::new()
             },
+            lives: self.weights.live(&self.proc, &self.home, self.probe.now),
+            rows: rows
+                .iter()
+                .map(|s| self.read_row(s, nospend, &claude_rate))
+                .collect(),
+        })
+    }
+
+    /// The pass's inputs: with CLAUDE_ACCT_BASE naming a file on a full pass (`all`, no `only`, the
+    /// one a dispatch round's picks each make), the base kept there when it fits this pass, else
+    /// read now and kept there (base.rs); read now otherwise.
+    fn base(&self, rows: &[Source], nospend: bool, all: bool, only: &str) -> Result<Base, String> {
+        let Some(file) = env_set("CLAUDE_ACCT_BASE").filter(|_| all && only.is_empty()) else {
+            return self.inputs(rows, nospend, all);
+        };
+        let file = PathBuf::from(file);
+        let names: Vec<&str> = rows.iter().map(|s| s.name.as_str()).collect();
+        if let Some(b) = base::load(&file).filter(|b| b.fits(&base_key(nospend), &names)) {
+            return Ok(b);
+        }
+        let t = std::time::Instant::now();
+        let b = self.inputs(rows, nospend, all)?;
+        base::save(&file, &b, t.elapsed().as_secs_f64());
+        Ok(b)
+    }
+
+    /// What every row of a pass weighs alike: the inputs' scaled slack and reserves and spend, the
+    /// over factor, and the live sessions and each source's live count with the round's pending
+    /// starts (CLAUDE_ACCT_PENDING) added, so each pick counts the picks before it.
+    fn pass(&self, b: &Base, all: bool) -> Result<Pass, String> {
+        let srclive = if all {
+            let pend = lives::pending_harnesses();
+            lives::source_counts(self.probe.harnesses().as_ref(), &b.running, &pend)
+        } else {
+            Value::Obj(Vec::new())
+        };
+        let mut live = b.lives.clone();
+        live.extend(lives::pending_lives());
+        Ok(Pass {
+            slack: number("slack", &b.scaled[0])?,
+            reserve: number("reserve", &b.scaled[1])?,
+            default_reserve: number("--reserve", &self.reserve)?,
+            own: b.scaled[2..].to_vec(),
+            spend: b.spend.clone(),
+            lives: live,
+            over: usage::over_factor(&self.burn_over)?,
             srclive,
         })
     }
 
-    /// Row `s`'s reading and the rate its sessions burn: an account's own probe and the Claude
-    /// rate, a source's reading and its rate (a dollar budget has no pace: the default).
-    fn reading(&self, s: &Source, p: &Pass) -> (Option<Value>, String) {
+    /// Row `s`'s inputs: an account's own probe, the Claude rate and its email, a source's reading
+    /// and its rate (a dollar budget has no pace: the default); an unread account's read time is
+    /// its cache file's age, which outlives the TTL.
+    fn read_row(&self, s: &Source, nospend: bool, claude_rate: &str) -> RowRead {
         let (text, rate) = if s.kind == "claude" {
-            (self.fetch(&s.name), p.claude_rate.clone())
+            (self.fetch(&s.name), claude_rate.to_string())
         } else if s.kind.starts_with("litellm-") {
             (self.fetch_source(s), self.session_rate.clone())
         } else {
-            let rate = self.session_rate(p.nospend, Some(&s.name));
+            let rate = self.session_rate(nospend, Some(&s.name));
             (self.fetch_source(s), rate)
         };
-        (text.and_then(|t| object_of(&s.name, &t)), rate)
-    }
-
-    /// `(live, working, cost, email)` of row `s`: an account's sessions and its email, a source's
-    /// running and pending harnesses, counted alike.
-    fn live_of(&self, s: &Source, p: &Pass) -> (f64, f64, f64, String) {
-        if s.kind != "claude" {
-            let n = p.srclive.at(&s.name).as_f64().unwrap_or(0.0);
-            return (n, n, n, String::new());
-        }
-        let (l, w, c) = lives::count(&p.lives, &s.reference);
-        let dir = match s.reference.as_str() {
-            "" => self.home.clone(),
-            d => PathBuf::from(d),
-        };
-        (l, w, c, super::core::email_of(&dir.join(".claude.json")))
-    }
-
-    /// One usage row (usage.rs) of `s`; `own` is its own reserve as the level scaled it.
-    fn row(&self, s: &Source, p: &Pass, own: Option<&str>) -> Result<Value, String> {
-        let (usage, rate) = self.reading(s, p);
-        // the cache file outlives its TTL, so its age is when the account was last read
+        let usage = text.and_then(|t| object_of(&s.name, &t));
         let read_at = match (&usage, s.kind.as_str()) {
             (None, "claude") => mtime(&self.cache().join(format!("{}.json", s.name))),
             _ => String::new(),
         };
-        let (live, working, cost, email) = self.live_of(s, p);
+        let email = match (s.kind.as_str(), s.reference.as_str()) {
+            ("claude", "") => super::core::email_of(&self.home.join(".claude.json")),
+            ("claude", d) => super::core::email_of(&Path::new(d).join(".claude.json")),
+            _ => String::new(),
+        };
+        RowRead {
+            name: s.name.clone(),
+            usage,
+            rate,
+            read_at,
+            email,
+        }
+    }
+
+    /// `(live, working, cost)` of row `s`: an account's sessions, a source's running and pending
+    /// harnesses, counted alike.
+    fn live_of(&self, s: &Source, p: &Pass) -> (f64, f64, f64) {
+        if s.kind != "claude" {
+            let n = p.srclive.at(&s.name).as_f64().unwrap_or(0.0);
+            return (n, n, n);
+        }
+        lives::count(&p.lives, &s.reference)
+    }
+
+    /// One usage row (usage.rs) of `s` from its inputs `r`; `own` is its own reserve as the level
+    /// scaled it.
+    fn row(&self, s: &Source, r: &RowRead, p: &Pass, own: Option<&str>) -> Result<Value, String> {
+        let (live, working, cost) = self.live_of(s, p);
         let (room_reserve, reserve) = match own {
             None => (p.reserve, p.default_reserve),
             Some(scaled) => (
@@ -631,7 +677,7 @@ impl Reader<'_> {
                 number(&format!("{}'s reserve", s.name), &s.reserve)?,
             ),
         };
-        let rate = number("the session rate", &rate).unwrap_or_else(|e| {
+        let rate = number("the session rate", &r.rate).unwrap_or_else(|e| {
             eprintln!("claude-acct: {}: {e}", s.name);
             0.0
         });
@@ -639,15 +685,15 @@ impl Reader<'_> {
             name: s.name.clone(),
             kind: s.kind.clone(),
             dir: s.reference.clone(),
-            email,
-            state: if usage.is_some() { "ok" } else { "unread" }.into(),
+            email: r.email.clone(),
+            state: if r.usage.is_some() { "ok" } else { "unread" }.into(),
             parent: s.parent.clone(),
             max_live: s.max_live.clone(),
             alert: s.alert.clone(),
             basis: s.basis.clone(),
             run_usd: s.run_usd.clone(),
             rpd: s.rpd.clone(),
-            read_at,
+            read_at: r.read_at.clone(),
             live,
             working,
             cost,
@@ -659,33 +705,42 @@ impl Reader<'_> {
             room_reserve,
             week: WEEK,
             over: p.over,
-            usage: usage.unwrap_or(Value::Obj(Vec::new())),
+            usage: r.usage.clone().unwrap_or(Value::Obj(Vec::new())),
         }))
     }
 
     /// One usage row per account the accounts file lists, then (`all`) per row of the sources
     /// file, each limited to the names `only` lists when it lists any. `nospend` asks Prometheus
     /// nothing (no 24 h spend, the kept or default rates). Rows in the usage-row model (usage.rs),
-    /// folded onto their parents under `all`.
+    /// folded onto their parents under `all`. The inputs may come from a dispatch round's base
+    /// (`base`); the pending starts and the verdict are this call's own.
     pub fn usage(&self, nospend: bool, all: bool, only: &str) -> Result<Vec<Value>, String> {
         let rows = self.rows_of(all, only);
         if rows.is_empty() {
             return Ok(Vec::new()); // a pass with no rows reads nothing, so nothing can fail it
         }
-        let p = self.pass(&rows, nospend, all)?;
+        let b = self.base(&rows, nospend, all, only)?;
+        let p = self.pass(&b, all)?;
         let mut own = p.own.iter();
         let mut out = Vec::new();
         for s in &rows {
             let mine = (!s.reserve.is_empty()).then(|| own.next().map_or("", String::as_str));
-            out.push(self.row(s, &p, mine)?);
+            let r = b
+                .row(&s.name)
+                .ok_or_else(|| format!("{}: no inputs read", s.name))?;
+            out.push(self.row(s, r, &p, mine)?);
         }
         Ok(if all { usage::fold(out) } else { out })
     }
 }
 
+/// The pass shape a base is read for: a nospend pass keeps no spend and reads the kept rates.
+fn base_key(nospend: bool) -> String {
+    format!("nospend={nospend}")
+}
+
 /// What every row of one usage pass shares (`Reader::pass`).
 struct Pass {
-    nospend: bool,
     slack: f64,
     reserve: f64,
     default_reserve: f64,
@@ -694,7 +749,6 @@ struct Pass {
     spend: Value,
     lives: Vec<lives::Life>,
     over: f64,
-    claude_rate: String,
     srclive: Value,
 }
 

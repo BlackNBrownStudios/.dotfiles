@@ -721,7 +721,7 @@ EOF
   # the plan grew: two phases are kept as queued, two are new
   chain_plan pp
   sed -i '/^from: /i after: pp-p1' "$(item queued pp-p2)"
-  # a hand add, so the start guard (caller_at_hand) is open and only --dry-run can stop it
+  # a hand add, so the start guard (the hand caller) is open and only --dry-run can stop it
   unset AGENT_CALLER_FAKE; export CLAUDE_CODE_ENTRYPOINT=cli
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --plan "$SANDBOX/pp.md" --project level --from human --priority high --dry-run

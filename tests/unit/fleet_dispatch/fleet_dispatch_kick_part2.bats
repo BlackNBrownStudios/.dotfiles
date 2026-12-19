@@ -140,3 +140,32 @@ exec claude-acct-room "$@"'
   # Each round removes its share when its picks end.
   assert_equal "$(find "$SANDBOX/share" -mindepth 1 -maxdepth 1 -name 'fleet-dispatch.*' | wc -l)" 0
 }
+
+# ar-10060: a round's picks read claude-acct's room inputs once (CLAUDE_ACCT_BASE) and each its own verdict over them.
+@test "the picks of a round share one room input read (CLAUDE_ACCT_BASE), which the starts step names, and each round reads its own" {
+  five_items
+  acct main:ok
+  # The room stub keeps claude-acct's base contract: a missing base is an input read, written with its seconds.
+  mv "$SANDBOX/bin/claude-acct" "$SANDBOX/bin/claude-acct-room"
+  stub claude-acct 'if [ "$1 ${2:-}" = "room --json" ]; then
+  echo "${CLAUDE_ACCT_BASE:-none}" >> "$NOTES_FIXTURE/base.log"
+  [ -z "${CLAUDE_ACCT_BASE:-}" ] || [ -e "$CLAUDE_ACCT_BASE" ] || { : > "$CLAUDE_ACCT_BASE"; echo 0.40 >> "$CLAUDE_ACCT_BASE.reads"; }
+fi
+exec claude-acct-room "$@"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_equal "$(running_n)" 5
+  # One round picks all five, each pick reading the room once (ar-9668): five reads over one base, one input read.
+  assert_equal "$(grep -cv '^none$' "$NOTES_FIXTURE/base.log")" 5
+  assert_equal "$(grep -v '^none$' "$NOTES_FIXTURE/base.log" | sort -u | wc -l)" 1
+  assert_output --regexp 'kick steps: .*starts \(5, 1 room input read 0\.40s\) [0-9]+s'
+  # Negative control: the base dies with the round, so each round reads its inputs afresh and each label counts its
+  # own read: here the round's read adds g5, a wake its serve beside the round's launches picks over a base of its own.
+  agent-queue add --project game --slug g4 "game 4" >/dev/null
+  stub agent-hold "case \"\$*\" in 'check dispatch'*) [ ! -s '$NOTES_FIXTURE/base.log' ] || [ -e '$SANDBOX/g5.done' ] || { : > '$SANDBOX/g5.done'; agent-queue add --project game --slug g5 'game 5' >/dev/null; };; esac; exit 0"
+  : > "$NOTES_FIXTURE/base.log"
+  ACCT_FLEET_CAP=7 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick   # room for two more beside the five
+  assert_success
+  assert_output --regexp "kick steps: .*beside the round's launches: starts, 1 room input read 0\.40s [0-9]+s, starts \(2, 1 room input read 0\.40s\) "
+  assert_equal "$(grep -v '^none$' "$NOTES_FIXTURE/base.log" | sort -u | wc -l)" 2
+}
