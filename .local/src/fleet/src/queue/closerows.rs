@@ -29,11 +29,12 @@ use super::addcheck::reopened;
 use super::items::header_last;
 use super::owners::Item;
 use super::rowparent;
-use super::setrows::{items, takes_feed};
+use super::setrows::{agent_lane, hint_head, items, ptask, split, takes_feed};
 use super::story::{self, last_line, Notes};
 use crate::call::{emit, Call};
 use crate::json::{self, Value};
 use crate::{clock, ere, plans};
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
 
@@ -45,16 +46,19 @@ pub(crate) const OPS: [(&str, &[&str]); 3] = [
 
 pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     let (slug, file) = (c.need("--slug")?, c.need("--file")?);
+    c.need("--dir")?;
     let head = header_last(file).unwrap_or_default();
-    let active = items(c)?;
     let linked = c.flag("--linked").is_some();
     let home = std::env::var("HOME").unwrap_or_default();
+    // Read the queue (under its lock) only once a closer has a row to close, and once for both.
+    let read = OnceCell::new();
+    let active = || read.get_or_init(|| items(c).ok().flatten()).as_deref();
     let mut said = Vec::new();
     if c.op != "close-plan-rows" {
-        said.extend(close_row(n, slug, &head, linked, active.as_deref()));
+        said.extend(close_row(n, slug, &head, linked, &active));
     }
     if c.op != "close-row" {
-        said.extend(close_plan_rows(n, slug, &head, &home, active.as_deref()));
+        said.extend(close_plan_rows(n, slug, &head, &home, &active));
     }
     for line in said {
         match line {
@@ -66,7 +70,10 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
 }
 
 /// One line a closer says: `Ok` for stdout, `Err` for a warning on stderr.
-type Said = Vec<Result<String, String>>;
+type Said = Result<String, String>;
+
+/// The active items, read on first call; none when the queue could not be read.
+type Active<'a> = dyn Fn() -> Option<&'a [Item]> + 'a;
 
 /// `key` of an item header, or "".
 fn kv<'a>(head: &'a HashMap<String, String>, key: &str) -> &'a str {
@@ -84,26 +91,15 @@ fn item_row(head: &HashMap<String, String>) -> String {
     }
 }
 
-/// `notes [--profile <p>] <rest>` as the hint a warning ends with.
-fn hint(prof: &str, rest: &str) -> String {
-    let p = if prof.is_empty() {
-        String::new()
+/// The notes words before a `ptask` verb with the profile in them, as rowparent::unstart takes them:
+/// `[--profile <p>] ptask <board> [--owner agent]`.
+fn ptask_words<'a>(prof: &'a str, board: &'a str, agent: bool) -> Vec<&'a str> {
+    let mut w = if prof.is_empty() {
+        Vec::new()
     } else {
-        format!("--profile {prof} ")
+        vec!["--profile", prof]
     };
-    format!("notes {p}{rest}")
-}
-
-/// The notes words before a `ptask` verb: `[--profile <p>] ptask <board> [--owner agent]`.
-fn ptask<'a>(prof: &'a str, board: &'a str, agent: bool) -> Vec<&'a str> {
-    let mut w = Vec::new();
-    if !prof.is_empty() {
-        w.extend(["--profile", prof]);
-    }
-    w.extend(["ptask", board]);
-    if agent {
-        w.extend(["--owner", "agent"]);
-    }
+    w.extend(ptask(board, agent, &[]));
     w
 }
 
@@ -112,53 +108,49 @@ fn close_row(
     slug: &str,
     head: &HashMap<String, String>,
     linked: bool,
-    active: Option<&[Item]>,
-) -> Said {
+    active: &Active,
+) -> Option<Said> {
     let row = item_row(head);
     let (prof, owner) = (kv(head, "profile"), kv(head, "owner"));
     let pr = if linked { "" } else { kv(head, "pr") };
     if row.is_empty() || !pr.is_empty() {
-        return Vec::new();
+        return None;
     }
-    let agent = matches!(owner, "" | "agent");
-    let flag = if agent { "--owner agent" } else { "" };
-    let (board, key) = row.split_once(':').unwrap_or((&row, &row));
-    let done_hint = hint(
-        prof,
-        &format!("ptask {board} {flag} done {key} --proof item:{slug}"),
+    let agent = agent_lane(owner);
+    let (board, key) = split(&row);
+    let done_hint = format!(
+        "{} done {key} --proof item:{slug}",
+        hint_head(prof, board, agent)
     );
     // The item is in done/ by now, so every active item naming the row is another one, a --repeat
     // rerun under the same slug included (fleet-dispatch close_row tells that by file).
-    let Some(active) = active else {
-        return vec![Err(format!("agent-queue: {slug} is done, but the queue could not be read, so its board row {key} on {board} is left open: {done_hint}"))];
+    let Some(active) = active() else {
+        return Some(Err(format!("agent-queue: {slug} is done, but the queue could not be read, so its board row {key} on {board} is left open: {done_hint}")));
     };
     let lower = row.to_lowercase();
     if let Some(other) = active.iter().find(|i| i.row.to_lowercase() == lower) {
-        return vec![Ok(format!(
+        return Some(Ok(format!(
             "{slug}: board row {key} left open, {} still works it",
             other.slug
-        ))];
+        )));
     }
     if agent {
-        if let Some(said) = owner_gate(n, slug, board, key, prof) {
-            return vec![said];
+        if let Some(said) = owner_gate(n, slug, board, key, prof, &done_hint) {
+            return Some(said);
         }
     }
-    let words = ptask(prof, board, agent);
+    let words = ptask_words(prof, board, agent);
     let proof = format!("item:{slug}");
     let mut args = words.clone();
     args.extend(["done", key, "--proof", &proof]);
     let (rc, out) = story::merged(n, "", &args);
     if rc == 0 {
-        return vec![Ok(format!("{slug}: board row {key} closed"))];
+        return Some(Ok(format!("{slug}: board row {key} closed")));
     }
     if let Some(line) = rowparent::unstart(n, slug, key, &out, &words) {
-        return vec![Ok(line)];
+        return Some(Ok(line));
     }
-    if !still_open(n, &words, key) {
-        return Vec::new();
-    }
-    vec![Err(format!("agent-queue: {slug} is done, but its board row {key} on {board} may still be open ({}): {done_hint}", last_line(&out)))]
+    still_open(n, &words, key).then(|| Err(format!("agent-queue: {slug} is done, but its board row {key} on {board} may still be open ({}): {done_hint}", last_line(&out))))
 }
 
 /// A row handed back to the human since the item started (ptask owner <id> human) is the human's now:
@@ -170,12 +162,13 @@ fn owner_gate(
     board: &str,
     key: &str,
     prof: &str,
-) -> Option<Result<String, String>> {
+    done_hint: &str,
+) -> Option<Said> {
     match live_owner(n, board, key, prof).as_deref() {
         Some("human") => Some(Ok(format!(
             "{slug}: board row {key} left open, the human owns it now"
         ))),
-        Some("unread") => Some(Err(format!("agent-queue: {slug} is done, but notes board --json did not read, so board row {key} on {board} is left open: {}", hint(prof, &format!("ptask {board} --owner agent done {key} --proof item:{slug}"))))),
+        Some("unread") => Some(Err(format!("agent-queue: {slug} is done, but notes board --json did not read, so board row {key} on {board} is left open: {done_hint}"))),
         _ => None,
     }
 }
@@ -214,8 +207,8 @@ fn close_plan_rows(
     slug: &str,
     head: &HashMap<String, String>,
     home: &str,
-    active: Option<&[Item]>,
-) -> Said {
+    active: &Active,
+) -> Vec<Said> {
     let plan = match kv(head, "plan") {
         "" => return Vec::new(),
         p => plans::canon(p, home),
@@ -228,7 +221,7 @@ fn close_plan_rows(
         pr => format!("pr:{pr}"),
     };
     let (rc, out) = story::call(n, "", &["board", "--json"]);
-    let Some(active) = active.filter(|_| rc == 0) else {
+    let Some(active) = active().filter(|_| rc == 0) else {
         return vec![Err(format!("agent-queue: {slug} closed the last phase of {plan}, but the board or the queue could not be read, so its rows are left open: {}", ids.join(" ")))];
     };
     let feed = json::parse(&out).unwrap_or(Value::Null);
@@ -255,13 +248,11 @@ fn close_plan_rows(
             continue;
         }
         let agent = owner == "agent";
-        let mut args = ptask(&prof, &proj, agent);
-        args.extend(["done", id, "--proof", &proof]);
-        said.push(if story::call(n, "", &args).0 == 0 {
+        let args = ptask(&proj, agent, &["done", id, "--proof", &proof]);
+        said.push(if story::call(n, &prof, &args).0 == 0 {
             Ok(format!("{slug}: board row {id} closed"))
         } else {
-            let flag = if agent { "--owner agent" } else { "" };
-            let cmd = hint(&prof, &format!("ptask {proj} {flag} done {id} --proof {proof}"));
+            let cmd = format!("{} done {id} --proof {proof}", hint_head(&prof, &proj, agent));
             Err(format!("agent-queue: {slug} closed the last phase of {plan}, but its row {id} on {proj} did not close: {cmd}"))
         });
     }
@@ -281,6 +272,11 @@ mod tests {
             .collect()
     }
 
+    /// An empty queue, as the active items.
+    fn none() -> Option<&'static [Item]> {
+        Some(&[])
+    }
+
     fn item(slug: &str, row: &str, takes: &str) -> Item {
         let text = format!("slug: {slug}\nrow: {row}\ntakes: {takes}\n---\nx\n");
         Item::parse("running", &text).unwrap()
@@ -290,8 +286,8 @@ mod tests {
     fn close_row_closes_an_agent_row_with_the_item_as_proof() {
         let n = Fake::new(&[]);
         let h = head(&[("row", "ar:ar-7"), ("profile", "p")]);
-        let said = close_row(&n, "s", &h, false, Some(&[]));
-        assert_eq!(said, vec![Ok("s: board row ar-7 closed".to_string())]);
+        let said = close_row(&n, "s", &h, false, &none);
+        assert_eq!(said, Some(Ok("s: board row ar-7 closed".to_string())));
         assert!(n.saw("|--profile p ptask ar --owner agent done ar-7 --proof item:s"));
         assert!(n.saw("p|board --json --id ar-7"));
     }
@@ -300,35 +296,31 @@ mod tests {
     fn close_row_leaves_a_row_with_a_pr_another_item_or_the_human() {
         let n = Fake::new(&[]);
         let pr = head(&[("row", "ar:ar-7"), ("pr", "o/r#1")]);
-        assert!(close_row(&n, "s", &pr, false, Some(&[])).is_empty());
+        assert!(close_row(&n, "s", &pr, false, &none).is_none());
         assert!(n.calls.borrow().is_empty());
         let other = [item("t", "AR:ar-7", "")];
-        let said = close_row(
-            &n,
-            "s",
-            &head(&[("from", "board:ar:ar-7")]),
-            false,
-            Some(&other),
-        );
+        let said = close_row(&n, "s", &head(&[("from", "board:ar:ar-7")]), false, &|| {
+            Some(&other[..])
+        });
         assert_eq!(
             said,
-            vec![Ok(
+            Some(Ok(
                 "s: board row ar-7 left open, t still works it".to_string()
-            )]
+            ))
         );
         let feed = r#"{"rows":[{"project":"ar","id":"ar-7","state":"open","owner":"human"}]}"#;
         let n = Fake::new(&[("board --json", 0, feed)]);
-        let said = close_row(&n, "s", &pr, true, Some(&[]));
+        let said = close_row(&n, "s", &pr, true, &none);
         assert_eq!(
             said,
-            vec![Ok(
+            Some(Ok(
                 "s: board row ar-7 left open, the human owns it now".to_string()
-            )]
+            ))
         );
         assert!(!n.saw(" done "));
-        let said = close_row(&Fake::new(&[]), "s", &pr, true, None);
+        let said = close_row(&Fake::new(&[]), "s", &pr, true, &|| None);
         assert!(
-            matches!(&said[..], [Err(e)] if e.ends_with("notes ptask ar --owner agent done ar-7 --proof item:s"))
+            matches!(&said, Some(Err(e)) if e.ends_with("notes ptask ar --owner agent done ar-7 --proof item:s"))
         );
     }
 
@@ -336,20 +328,20 @@ mod tests {
     fn close_row_warns_only_while_the_board_still_lists_the_row() {
         let h = head(&[("row", "ar:ar-7"), ("owner", "human")]);
         let n = Fake::new(&[(" done ", 1, "no\nrefused"), ("list --all", 0, "ar-70 x")]);
-        assert!(close_row(&n, "s", &h, false, Some(&[])).is_empty());
+        assert!(close_row(&n, "s", &h, false, &none).is_none());
         assert!(!n.saw("board --json"));
         let n = Fake::new(&[
             (" done ", 1, "no\nrefused"),
             ("list --all", 0, "x id:ar-7 y"),
         ]);
-        let said = close_row(&n, "s", &h, false, Some(&[]));
-        assert_eq!(said, vec![Err("agent-queue: s is done, but its board row ar-7 on ar may still be open (refused): notes ptask ar  done ar-7 --proof item:s".to_string())]);
+        let said = close_row(&n, "s", &h, false, &none);
+        assert_eq!(said, Some(Err("agent-queue: s is done, but its board row ar-7 on ar may still be open (refused): notes ptask ar  done ar-7 --proof item:s".to_string())));
         let n = Fake::new(&[
             (" done ", 1, "1 open child row(s) (ar-8)"),
             (" unstart ", 0, ""),
         ]);
-        let said = close_row(&n, "s", &h, false, Some(&[]));
-        assert!(matches!(&said[..], [Ok(l)] if l.contains("un-started")));
+        let said = close_row(&n, "s", &h, false, &none);
+        assert!(matches!(&said, Some(Ok(l)) if l.contains("un-started")));
     }
 
     fn plan(s: &Scratch, ticked: &str) -> String {
@@ -368,7 +360,7 @@ mod tests {
         let feed = r#"{"rows":[{"project":"ar","id":"ar-7","owner":"agent","profile":""},{"project":"ar","id":"ar-8"}]}"#;
         let n = Fake::new(&[("board --json", 0, feed)]);
         let h = head(&[("plan", &p), ("pr", "o/r#5 o/r#6")]);
-        let said = close_plan_rows(&n, "s", &h, "/nohome", Some(&[]));
+        let said = close_plan_rows(&n, "s", &h, "/nohome", &none);
         assert_eq!(
             said,
             vec![
@@ -380,7 +372,7 @@ mod tests {
         assert!(n.saw("|ptask ar done ar-8 --proof pr:o/r#5"));
         let n = Fake::new(&[("board --json", 0, feed)]);
         let busy = [item("t", "ar:ar-7", ""), item("u", "", "ar-8")];
-        assert!(close_plan_rows(&n, "s", &h, "/nohome", Some(&busy)).is_empty());
+        assert!(close_plan_rows(&n, "s", &h, "/nohome", &|| Some(&busy[..])).is_empty());
     }
 
     #[test]
@@ -388,10 +380,10 @@ mod tests {
         let s = Scratch::new("closerows-open");
         let p = plan(&s, " ");
         let n = Fake::new(&[]);
-        assert!(close_plan_rows(&n, "s", &head(&[("plan", &p)]), "/nohome", Some(&[])).is_empty());
+        assert!(close_plan_rows(&n, "s", &head(&[("plan", &p)]), "/nohome", &none).is_empty());
         assert!(n.calls.borrow().is_empty());
         let p = plan(&s, "x");
-        let said = close_plan_rows(&n, "s", &head(&[("plan", &p)]), "/nohome", None);
+        let said = close_plan_rows(&n, "s", &head(&[("plan", &p)]), "/nohome", &|| None);
         assert!(matches!(&said[..], [Err(e)] if e.ends_with("left open: ar-7 ar-8")));
         let n = Fake::new(&[
             (
@@ -401,7 +393,7 @@ mod tests {
             ),
             (" done ", 1, ""),
         ]);
-        let said = close_plan_rows(&n, "s", &head(&[("plan", &p)]), "/nohome", Some(&[]));
+        let said = close_plan_rows(&n, "s", &head(&[("plan", &p)]), "/nohome", &none);
         assert!(
             matches!(&said[..], [Err(e)] if e.ends_with("did not close: notes ptask ar  done ar-7 --proof item:s"))
         );

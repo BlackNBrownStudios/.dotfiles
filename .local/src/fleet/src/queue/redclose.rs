@@ -18,7 +18,7 @@
 //! The helpers are twins of lib/watch-item.sh's (red_causes, red_cause_needs, item_watch, watch_quarantine,
 //! watch_probe, watch_route_owned), which agent-land and fleet-dispatch still read: change both together.
 //!
-//! Exit: 0 the close may go on (notes on stderr); 6 refused (why on stderr); 65 twin copies; 75 the watch loop
+//! Exit: 0 the close may go on (notes on stderr); 6 refused (why on stderr); 1 twin copies (said on stderr); 75 the watch loop
 //! could not take its lock (re-run); 64 a bad call.
 
 use super::cli::{find_item, EX_TEMPFAIL};
@@ -87,7 +87,8 @@ pub(crate) fn run(c: &Call) -> Result<i32, String> {
     let slug = c.need("--slug")?;
     let dir = Path::new(c.need("--dir")?);
     let f = match find_item(c, dir, slug, false, None)? {
-        Err(rc) => return Ok(rc),
+        // Twins exit 1, as store_rc ends a move that finds them; a busy lock keeps its 75.
+        Err(rc) => return Ok(if rc == EX_TEMPFAIL { rc } else { 1 }),
         Ok(None) => return Ok(0),
         Ok(Some(f)) => f,
     };

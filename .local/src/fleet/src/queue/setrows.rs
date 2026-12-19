@@ -18,13 +18,12 @@ use crate::call::Call;
 use crate::json::{self, Value};
 use std::path::Path;
 
-pub(crate) const OPS: [(&str, &[&str]); 4] = [
+pub(crate) const OPS: [(&str, &[&str]); 3] = [
     (
         "unstart-row",
         &["--row", "--profile", "--owner", "--why", "--shaped"],
     ),
     ("unstart-takes", &["--rows", "--held"]),
-    ("takes-feed", &["--board", "--id"]),
     (
         "repoint-row",
         &[
@@ -43,17 +42,17 @@ pub(crate) const OPS: [(&str, &[&str]); 4] = [
 const SHAPE_LEAD: &str = "Shape agent row ";
 
 /// `<board>:<id>` split at its first colon, as `${row%%:*}` and `${row#*:}` split it.
-fn split(row: &str) -> (&str, &str) {
+pub(super) fn split(row: &str) -> (&str, &str) {
     row.split_once(':').unwrap_or((row, row))
 }
 
 /// The agent lane's flag: an owner that is empty or `agent` writes the agent sheet.
-fn agent_lane(owner: &str) -> bool {
+pub(super) fn agent_lane(owner: &str) -> bool {
     matches!(owner, "" | "agent")
 }
 
 /// `notes ptask <board> [--owner agent] <rest...>` as the argument list story::call takes.
-fn ptask<'a>(board: &'a str, agent: bool, rest: &[&'a str]) -> Vec<&'a str> {
+pub(super) fn ptask<'a>(board: &'a str, agent: bool, rest: &[&'a str]) -> Vec<&'a str> {
     let mut a = vec!["ptask", board];
     if agent {
         a.extend(["--owner", "agent"]);
@@ -64,7 +63,7 @@ fn ptask<'a>(board: &'a str, agent: bool, rest: &[&'a str]) -> Vec<&'a str> {
 
 /// The words a hint gives for `notes [--profile <p> ]ptask <board> <flag> `: `${flag[*]}` reads empty for the
 /// human lane, so the hint keeps its two spaces there, as the bash printed it.
-fn hint_head(prof: &str, board: &str, agent: bool) -> String {
+pub(super) fn hint_head(prof: &str, board: &str, agent: bool) -> String {
     let p = if prof.is_empty() {
         String::new()
     } else {
@@ -327,7 +326,6 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     match c.op.as_str() {
         "unstart-row" => op_unstart_row(c, n),
         "unstart-takes" => op_unstart_takes(c, n),
-        "takes-feed" => op_takes_feed(c),
         "repoint-row" => op_repoint_row(c, n),
         _ => unreachable!("an op outside OPS"),
     }
@@ -363,14 +361,6 @@ fn op_unstart_takes(c: &Call, n: &dyn Notes) -> Result<i32, String> {
             Ok(EX_NO)
         }
     }
-}
-
-fn op_takes_feed(c: &Call) -> Result<i32, String> {
-    let feed = json::parse(&super::setops::stdin()).unwrap_or(Value::Null);
-    if let Some((prof, owner)) = takes_feed(&feed, c.need("--board")?, c.need("--id")?) {
-        println!("{prof}\x1f{owner}");
-    }
-    Ok(0)
 }
 
 fn op_repoint_row(c: &Call, n: &dyn Notes) -> Result<i32, String> {
