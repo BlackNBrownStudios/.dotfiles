@@ -57,56 +57,62 @@ impl Notes for Real {
             cmd.args(["--profile", prof]);
         }
         cmd.args(args);
-        for (k, v) in &x.env {
-            cmd.env(k, v);
-        }
-        cmd.stdin(if x.stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        });
-        let ended = |rc: Option<i32>, out: &[u8]| {
-            (
-                rc.unwrap_or(127),
-                String::from_utf8_lossy(out)
-                    .trim_end_matches('\n')
-                    .to_string(),
-            )
-        };
-        if !x.merged {
-            cmd.stdout(Stdio::piped()).stderr(Stdio::null());
-            let Ok(mut child) = crate::spawn(&mut cmd) else {
-                return (127, String::new());
-            };
-            feed(&mut child, x.stdin);
-            return match child.wait_with_output() {
-                Ok(o) => ended(status_code(&o.status), &o.stdout),
-                Err(_) => (127, String::new()),
-            };
-        }
-        let Ok((mut rd, wr)) = std::io::pipe() else {
-            return (127, String::new());
-        };
-        let Ok(wr2) = wr.try_clone() else {
-            return (127, String::new());
-        };
-        cmd.stdout(wr).stderr(wr2);
-        let spawned = crate::spawn(&mut cmd);
-        // The command holds the write ends: dropped, the read below ends when the child does.
-        drop(cmd);
-        let Ok(mut child) = spawned else {
-            return (127, String::new());
-        };
-        feed(&mut child, x.stdin);
-        let mut buf = Vec::new();
-        let _ = std::io::Read::read_to_end(&mut rd, &mut buf);
-        let rc = child.wait().ok().and_then(|s| status_code(&s));
-        ended(rc, &buf)
+        exec(cmd, x)
     }
 
     fn gate(&self, row: &str, prof: &str, lane: &str, tags: &[String]) -> (String, bool) {
         writers::gate_row(row, prof, lane, tags)
     }
+}
+
+/// Run `cmd` with the call's env and stdin: its exit (127 when it cannot start, 128 + the signal that
+/// killed it) and its stdout with the trailing newlines cut, stderr joined when `merged`, else dropped.
+pub(super) fn exec(mut cmd: Command, x: &Extra) -> (i32, String) {
+    for (k, v) in &x.env {
+        cmd.env(k, v);
+    }
+    cmd.stdin(if x.stdin.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    });
+    let ended = |rc: Option<i32>, out: &[u8]| {
+        (
+            rc.unwrap_or(127),
+            String::from_utf8_lossy(out)
+                .trim_end_matches('\n')
+                .to_string(),
+        )
+    };
+    if !x.merged {
+        cmd.stdout(Stdio::piped()).stderr(Stdio::null());
+        let Ok(mut child) = crate::spawn(&mut cmd) else {
+            return (127, String::new());
+        };
+        feed(&mut child, x.stdin);
+        return match child.wait_with_output() {
+            Ok(o) => ended(status_code(&o.status), &o.stdout),
+            Err(_) => (127, String::new()),
+        };
+    }
+    let Ok((mut rd, wr)) = std::io::pipe() else {
+        return (127, String::new());
+    };
+    let Ok(wr2) = wr.try_clone() else {
+        return (127, String::new());
+    };
+    cmd.stdout(wr).stderr(wr2);
+    let spawned = crate::spawn(&mut cmd);
+    // The command holds the write ends: dropped, the read below ends when the child does.
+    drop(cmd);
+    let Ok(mut child) = spawned else {
+        return (127, String::new());
+    };
+    feed(&mut child, x.stdin);
+    let mut buf = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut rd, &mut buf);
+    let rc = child.wait().ok().and_then(|s| status_code(&s));
+    ended(rc, &buf)
 }
 
 fn status_code(s: &std::process::ExitStatus) -> Option<i32> {

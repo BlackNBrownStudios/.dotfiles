@@ -3,7 +3,8 @@
 //! (unstart_takes, its feed reader takes_feed), and re-point an item to another row (repoint_row). Each writes
 //! through notes, the rows' one writer; the item is the state, so a row a write cannot reach warns and the
 //! item's write stands. The native verbs call them directly; the bash verbs still left (cmd_set, settle.sh's
-//! return, move.sh's row_live_owner) call the store ops below until they are ported (plan phases P166, P167).
+//! return) call the store ops below until they are ported (plan phases P166, P167); closerows reads the
+//! active items and the feed owner through items and takes_feed.
 //!
 //! Exit: 0 done (lines for the caller on stdout, warnings on stderr); 1 the write failed (unstart-row prints
 //! the command to run by hand on stdout; unstart-takes names each row on stderr); 64 a bad call.
@@ -314,7 +315,7 @@ pub fn repoint_row(
 
 /// The active items, read under the shared queue lock unless the caller holds one (`--held`); none when the
 /// read failed or the lock stayed busy, as a `$(collect_rows ...)` that failed read.
-fn items(c: &Call) -> Result<Option<Vec<Item>>, String> {
+pub(super) fn items(c: &Call) -> Result<Option<Vec<Item>>, String> {
     let dir = Path::new(c.need("--dir")?);
     Ok(match read_shared(c, dir, || owners::active_items(dir)) {
         Ok(Ok(v)) => Some(v),
