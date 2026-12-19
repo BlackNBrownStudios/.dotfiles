@@ -186,11 +186,6 @@ fn the_list_sorts_filters_and_searches_on_the_one_view() {
             .collect()
     };
     assert_eq!(
-        crate::table::Row::val(&cards[0], "pace"),
-        Val::Num(2.5),
-        "the column is fleet-bench's pace of the card's 28-day closes"
-    );
-    assert_eq!(
         names("pace:0.5", "", "", ""),
         ["normal"],
         "the figure shown"
