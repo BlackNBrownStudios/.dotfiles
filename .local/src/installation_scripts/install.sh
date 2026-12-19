@@ -84,6 +84,18 @@ show_menu() {
     esac
 }
 
+usage() {
+    echo "Usage: install.sh [--yes] [--no-sudo] [--list] [--dry-run] [--only a,b | --with a,b] [--without a,b] [--skip-steps f,g]"
+    echo "  -y, --yes              Ask nothing: proceed, and every prompt takes its default"
+    echo "  --no-sudo, --no-root   Skip every step that needs a root password"
+    echo "  --list                 Show this OS's modules and which run by default"
+    echo "  --dry-run              Print the steps that would run, install nothing"
+    echo "  --only a,b             Run just these modules (e.g. --only music)"
+    echo "  --with a,b             Add opt-in modules to the default set"
+    echo "  --without a,b          Drop modules from the default set"
+    echo "  --skip-steps f,g       Skip single steps (function names, see --dry-run) of the selected modules"
+}
+
 # Main execution
 main() {
     # Parse flags. --no-sudo / --no-root makes the install run without a root
@@ -99,33 +111,18 @@ main() {
                 echo -e "${YELLOW}--no-sudo: privileged steps will be skipped (no root password needed)${NC}"
                 shift
                 ;;
-            --only|--with|--without)
-                [[ -n "${2:-}" ]] || { echo -e "${RED}$1 needs a module list, e.g. $1 music${NC}"; exit 1; }
+            --only|--with|--without|--skip-steps)
+                [[ -n "${2:-}" ]] || { echo -e "${RED}$1 needs a list, e.g. $1 music${NC}"; exit 1; }
                 set -- "$1=$2" "${@:3}"
                 ;;
             --only=*)    export INSTALL_ONLY="${1#*=}"; shift ;;
             --with=*)    export INSTALL_WITH="${1#*=}"; shift ;;
             --without=*) export INSTALL_WITHOUT="${1#*=}"; shift ;;
-            --skip-steps)
-                [[ -n "${2:-}" ]] || { echo -e "${RED}--skip-steps needs a step list, e.g. --skip-steps build_fleet_tools${NC}"; exit 1; }
-                set -- "--skip-steps=$2" "${@:3}"
-                ;;
             --skip-steps=*) export INSTALL_SKIP_STEPS="${1#*=}"; shift ;;
             --list)      INSTALL_MODE=list; shift ;;
             --dry-run)   INSTALL_MODE=dry-run; shift ;;
             -y|--yes)    export INSTALL_YES=1; shift ;;
-            -h|--help)
-                echo "Usage: install.sh [--yes] [--no-sudo] [--list] [--dry-run] [--only a,b | --with a,b] [--without a,b] [--skip-steps f,g]"
-                echo "  -y, --yes              Ask nothing: proceed, and every prompt takes its default"
-                echo "  --no-sudo, --no-root   Skip every step that needs a root password"
-                echo "  --list                 Show this OS's modules and which run by default"
-                echo "  --dry-run              Print the steps that would run, install nothing"
-                echo "  --only a,b             Run just these modules (e.g. --only music)"
-                echo "  --with a,b             Add opt-in modules to the default set"
-                echo "  --without a,b          Drop modules from the default set"
-                echo "  --skip-steps f,g       Skip single steps (function names, see --dry-run) of the selected modules"
-                exit 0
-                ;;
+            -h|--help)   usage; exit 0 ;;
             *)
                 echo -e "${YELLOW}Ignoring unknown argument: $1${NC}"
                 shift
