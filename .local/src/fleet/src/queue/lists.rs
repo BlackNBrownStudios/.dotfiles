@@ -201,7 +201,8 @@ fn snap(s: &Setting, env: &Env, sel: &Sel, how: &How) -> Result<Vec<Value>, i32>
 
 /// `notes` is on PATH.
 fn notes_on_path() -> bool {
-    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("notes").is_file()))
+    std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("notes").is_file()))
 }
 
 /// `notes board --json --id <key>...` over the keys of the rows `items` work (each id once), none when
@@ -291,7 +292,10 @@ fn sizing_join(items: Vec<Value>, feed: Option<&Path>) -> Vec<Value> {
 fn table(items: Vec<Value>) -> Result<Vec<String>, String> {
     const ORDER: [&str; 4] = ["review", "running", "queued", "done"];
     let items = json::sort_by(items, |i| {
-        match ORDER.iter().position(|s| Some(*s) == i.at("state").as_str()) {
+        match ORDER
+            .iter()
+            .position(|s| Some(*s) == i.at("state").as_str())
+        {
             Some(n) => Value::Num(n as f64),
             None => Value::Null,
         }
@@ -337,12 +341,18 @@ fn emit_lines(lines: &[String]) {
     super::reads::print(lines);
 }
 
-/// `agent-queue list [--json] [--points] [--cached] [--brief] [--keys K,K] [--state S] [--date D] [--since V]`.
-pub fn list(args: &[String]) -> i32 {
-    let env = match env() {
-        Ok(e) => e,
-        Err(rc) => return rc,
-    };
+/// What `list` was asked for.
+struct ListArgs {
+    json_out: bool,
+    points: bool,
+    brief: bool,
+    keys: String,
+    state: String,
+    sel: Sel,
+}
+
+/// `list`'s options, and the states `--state` names.
+fn list_args(args: &[String]) -> Result<ListArgs, i32> {
     let (mut json_out, mut points, mut brief) = (false, false, false);
     let (mut keys, mut state) = (String::new(), "active".to_string());
     let (mut date, mut since) = (None, None);
@@ -360,92 +370,110 @@ pub fn list(args: &[String]) -> i32 {
             // A stale open-PR list answers, refreshed behind the read (glue.sh pr_list_refresh_bg).
             "--cached" => std::env::set_var("AQ_PR_STALE_OK", "1"),
             "--brief" => brief = true,
-            "--keys" => match value(a) {
-                Ok(v) => keys = v.replace(',', " "),
-                Err(rc) => return rc,
-            },
-            "--state" => match value(a) {
-                Ok(v) => state = v,
-                Err(rc) => return rc,
-            },
-            "--date" => match value(a) {
-                Ok(v) => date = Some(v),
-                Err(rc) => return rc,
-            },
-            "--since" => match value(a).and_then(|v| since_day(&v)) {
-                Ok(v) => since = Some(v),
-                Err(rc) => return rc,
-            },
-            other => return die(format!("unknown option: {other}")),
+            "--keys" => keys = value(a)?.replace(',', " "),
+            "--state" => state = value(a)?,
+            "--date" => date = Some(value(a)?),
+            "--since" => since = Some(value(a).and_then(|v| since_day(&v))?),
+            other => return Err(die(format!("unknown option: {other}"))),
         }
     }
-    let states: Vec<&str> = match state.as_str() {
-        "active" => vec!["review", "running", "queued"],
-        "all" => vec!["review", "running", "queued", "done"],
-        "queued" | "running" | "review" | "done" => vec![state.as_str()],
-        _ => return die("--state is queued, running, review, done, active or all"),
+    let states: &[&str] = match state.as_str() {
+        "active" => &["review", "running", "queued"],
+        "all" => &["review", "running", "queued", "done"],
+        "queued" => &["queued"],
+        "running" => &["running"],
+        "review" => &["review"],
+        "done" => &["done"],
+        _ => {
+            return Err(die(
+                "--state is queued, running, review, done, active or all",
+            ))
+        }
     };
     let sel = Sel {
         states: states.iter().map(|s| s.to_string()).collect(),
         date,
         since,
     };
-    if !json_out {
-        points = true;
-    }
+    // The text listing always reads the sizes.
+    let points = points || !json_out;
     if (brief || !keys.is_empty()) && !(json_out && !points) {
-        return die("--brief and --keys are for --json alone: --points reads the sizes, which need no body cut either way");
+        return Err(die("--brief and --keys are for --json alone: --points reads the sizes, which need no body cut either way"));
     }
+    Ok(ListArgs {
+        json_out,
+        points,
+        brief,
+        keys,
+        state,
+        sel,
+    })
+}
+
+/// The listing in queue order with each item's size and points joined from its board row. The order's
+/// board read covers every row a live item works, so with no done item listed the sizes join from that
+/// read instead of a second one (ar-9524).
+fn read_sized(s: &Setting, env: &Env, sel: &Sel) -> Result<Vec<Value>, i32> {
+    let feed = (!sel.has("done"))
+        .then(|| std::env::temp_dir().join(format!("agent-queue-feed-{}", std::process::id())));
+    if let Some(f) = &feed {
+        let _ = std::fs::remove_file(f);
+    }
+    let how = How::Order {
+        brief: false,
+        feed: feed.as_deref(),
+    };
+    let read = snap(s, env, sel, &how).map(|items| sizing_join(items, feed.as_deref()));
+    if let Some(f) = &feed {
+        let _ = std::fs::remove_file(f);
+    }
+    read
+}
+
+/// `agent-queue list [--json] [--points] [--cached] [--brief] [--keys K,K] [--state S] [--date D] [--since V]`.
+pub fn list(args: &[String]) -> i32 {
+    let env = match env() {
+        Ok(e) => e,
+        Err(rc) => return rc,
+    };
+    let a = match list_args(args) {
+        Ok(a) => a,
+        Err(rc) => return rc,
+    };
     let s = match setting() {
         Ok(s) => s,
         Err(rc) => return rc,
     };
     // A queue that cannot be read is a failure, never an empty list: a reader that acts on what is
     // missing (plans_orphaned) would read every item as gone.
-    if !points {
-        let how = if keys.is_empty() {
-            How::Order { brief, feed: None }
-        } else {
-            How::Heads(&keys)
-        };
-        return match snap(&s, &env, &sel, &how) {
-            Ok(items) => {
-                emit_lines(&items.iter().map(Value::to_json).collect::<Vec<_>>());
-                0
-            }
-            Err(rc) => rc,
-        };
-    }
-    // The order's board read covers every row a live item works, so with no done item listed the sizes
-    // join from that read instead of a second one (ar-9524).
-    let feed = (!sel.has("done"))
-        .then(|| std::env::temp_dir().join(format!("agent-queue-feed-{}", std::process::id())));
-    if let Some(f) = &feed {
-        let _ = std::fs::remove_file(f);
-    }
-    let read = snap(
-        &s,
-        &env,
-        &sel,
-        &How::Order {
-            brief: false,
-            feed: feed.as_deref(),
-        },
-    );
-    let read = read.map(|items| sizing_join(items, feed.as_deref()));
-    if let Some(f) = &feed {
-        let _ = std::fs::remove_file(f);
-    }
-    let items = match read {
+    let items = if a.points {
+        read_sized(&s, &env, &a.sel)
+    } else if a.keys.is_empty() {
+        snap(
+            &s,
+            &env,
+            &a.sel,
+            &How::Order {
+                brief: a.brief,
+                feed: None,
+            },
+        )
+    } else {
+        snap(&s, &env, &a.sel, &How::Heads(&a.keys))
+    };
+    let items = match items {
         Ok(i) => i,
         Err(rc) => return rc,
     };
-    if json_out {
+    if a.json_out {
         emit_lines(&items.iter().map(Value::to_json).collect::<Vec<_>>());
         return 0;
     }
     if items.is_empty() {
-        println!("queue: nothing {}", state.replacen("active", "queued, running or review", 1));
+        println!(
+            "queue: nothing {}",
+            a.state.replacen("active", "queued, running or review", 1)
+        );
         return 0;
     }
     match table(items) {
@@ -473,7 +501,15 @@ pub fn next(args: &[String]) -> i32 {
         date: None,
         since: None,
     };
-    let items = match snap(&s, &env, &sel, &How::Order { brief: false, feed: None }) {
+    let items = match snap(
+        &s,
+        &env,
+        &sel,
+        &How::Order {
+            brief: false,
+            feed: None,
+        },
+    ) {
         Ok(i) => i,
         Err(rc) => return rc,
     };
@@ -546,7 +582,13 @@ pub fn show(args: &[String]) -> i32 {
     }
 }
 
-fn show_in(s: &Setting, slug: &str, json_out: bool, points: bool, sid: &str) -> Result<i32, String> {
+fn show_in(
+    s: &Setting,
+    slug: &str,
+    json_out: bool,
+    points: bool,
+    sid: &str,
+) -> Result<i32, String> {
     let dir = s.dir.as_path();
     let world = add::world_args(s);
     let c = add::call("find", &world, vec![])?;
@@ -561,18 +603,14 @@ fn show_in(s: &Setting, slug: &str, json_out: bool, points: bool, sid: &str) -> 
     };
     // An item this clone lacks may be on origin, and a copy that does not name the --sid session is the
     // same case: a hit never reads origin, a miss costs one fetch (ar-8035, ar-9389).
-    let first = cli::read_shared_with(&c, dir, |release| {
-        pass(&ch, dir, &ask, true, release)
-    })?;
+    let first = cli::read_shared_with(&c, dir, |release| pass(&ch, dir, &ask, true, release))?;
     let mut pass2 = match first {
         Err(rc) => return Ok(rc),
         Ok(p) => p?,
     };
     if matches!(pass2, Pass::Stale) {
         fresh_item(dir, slug);
-        let again = cli::read_shared_with(&c, dir, |release| {
-            pass(&ch, dir, &ask, false, release)
-        })?;
+        let again = cli::read_shared_with(&c, dir, |release| pass(&ch, dir, &ask, false, release))?;
         pass2 = match again {
             Err(rc) => return Ok(rc),
             Ok(p) => p?,
@@ -604,14 +642,12 @@ fn show_in(s: &Setting, slug: &str, json_out: bool, points: bool, sid: &str) -> 
 /// The shared-lock read: find the item (`any` finished copy), and when it is the copy asked for, load what
 /// is printed. On the `first` pass a miss, or a copy that does not name `sid`, is `Stale`; the second pass
 /// finds with the session and checks it is not the run fleet-dispatch started for this item.
-fn pass(
-    ch: &Call,
-    dir: &Path,
-    ask: &Ask,
-    first: bool,
-    release: &dyn Fn(),
-) -> Result<Pass, String> {
-    let Ask { slug, sid, json_out } = *ask;
+fn pass(ch: &Call, dir: &Path, ask: &Ask, first: bool, release: &dyn Fn()) -> Result<Pass, String> {
+    let Ask {
+        slug,
+        sid,
+        json_out,
+    } = *ask;
     let f = match cli::find_item(ch, dir, slug, true, if first { None } else { sid })? {
         Err(rc) => return Ok(Pass::Rc(rc)),
         Ok(f) => f,
