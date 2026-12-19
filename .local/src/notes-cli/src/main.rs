@@ -910,6 +910,13 @@ enum PtaskCmd {
         /// The row's id, as `ar-142`
         id: String,
     },
+    /// The open row with this id out of `## Waiting` onto the top of `## Tasks`, its block whole,
+    /// once fleet-dispatch reads every gate it carries clear. A row already on Tasks is a no-op;
+    /// no such row exits 1
+    Release {
+        /// The row's id, as `ar-142`
+        id: String,
+    },
     /// An open row that is not work yet back to the project's `## Inbox` for the planner: its
     /// text and details become an Inbox line ending `(was <id>)`, and the row is dropped
     /// `moved: inbox (<why>)`. Refuses a started row and a row with open children

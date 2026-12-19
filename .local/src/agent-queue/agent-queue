@@ -80,6 +80,10 @@
 #       except a pr: on the item's own PR (pr:/open_pr:), which waits on the item's own merge and is dropped (`set tags=` refuses it too);
 #       an after: slug with no board row refuses the return
 #   outbox-filed <slug> <board>:<id> [profile=<p>] [blocker=yes]   inbox-triage filed the follow-up `#from/<slug>` as that row: each open row gated #outbox/<slug> takes #after/<id> instead
+#   release-waiting [--dry-run]   each open row in a sheet's Waiting whose gates all cleared (after, at, ask and the rest, as `gate` reads them) moves whole to the top of its Tasks (`notes ptask release`), once;
+#       a row any gate still holds stays put. --dry-run prints what it would move and what holds the rest. Exit 1 a release failed, 2 the board could not be read
+#   held-tasks   the held-Tasks invariant: exit 1 naming each open Tasks or Later row an after, at or ask gate still holds (it belongs in Waiting),
+#       2 when the board or an after/ row's state could not be read, 0 with the rows read when none is held
 #   settle-after <slug> [<ask id>] | --all   the queued items after: an item that closed failed (move done --status failed runs it):
 #       returned to their rows as above, cancel_cause: naming the failed item and each row gated after/<its row>, when that row has
 #       tries left (fleet-dispatch row-tries), every item has a row and none is the human's work; else one ask for the chain
@@ -488,7 +492,7 @@ AQ_EX_PHASE_OPEN=9
 # writer is never left unpushed.
 # `store` is the binary's own verb (the store core); reaching the bash means the binary predates it.
 [ "${1:-}" != store ] || { echo "agent-queue: store: the fleet build is older than this bash; rebuild it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit "$EX_CONFIG"; }
-AQ_READ_VERBS="stats mix gate admission plan-drift drop-evidence overlaps owner-check glue"
+AQ_READ_VERBS="stats mix gate admission plan-drift drop-evidence overlaps owner-check glue release-waiting held-tasks"
 aq_read=''
 for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; break; }; done
 [ -n "$aq_read" ] || store_hook
@@ -512,14 +516,8 @@ case "${1:-}" in
   add) shift; aq_store add-guard --map "$AQ_MAP" -- "$@" || exit 1; cmd_add_plan "$@" ;;
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
   claim | cancel | drop | return | reclose | link | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
-  drop-evidence) shift; cmd_drop_evidence "$@" ;;
-  overlaps) shift; cmd_overlaps "$@" ;;
-  owner-check) shift; cmd_owner_check "$@" ;;
-  glue) shift; cmd_glue "$@" ;;
-  outbox-filed) shift; cmd_outbox_filed "$@" ;;
-  settle-after) shift; cmd_settle_after "$@" ;;
-  phases-resolve) shift; cmd_phases_resolve "$@" ;;
-  plan-drift) shift; cmd_plan_drift "$@" ;;
+  drop-evidence | overlaps | owner-check | glue | outbox-filed | settle-after | phases-resolve | plan-drift) v="${1//-/_}"; shift; "cmd_$v" "$@" ;;
+  release-waiting | held-tasks) hold_run "$@" ;;
   backfill-briefs) shift; aq_store backfill-briefs --entry "$0" --map "$AQ_MAP" --in-session "$(caller_in_session && echo 1)" -- "$@" ;;
   backfill-outcome) shift; outcome_store outcome-backfill -- "$@" ;;
   -h | --help | '') sed -n '2,/^# >>> tool libs/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
