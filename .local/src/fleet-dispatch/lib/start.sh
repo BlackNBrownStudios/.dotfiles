@@ -643,7 +643,7 @@ item_comments() {
 human_words() { ask_decisions "$2"; item_comments "$1"; }
 
 # cause_line <item> <tags>: a `cause` item's brief (fleet-triage triage queues one, the owner, for a red that came
-# back after TRIAGE_CAUSE_BACKS closes of its family): every close of its cause, or of its alert on any host, before
+# back after TRIAGE_CAUSE_BACKS closes of its family): every close of its cause, or of its alert on any label, before
 # it was queued, read from the queue now (fleet-triage triage --backs; a superset of those triage counted to the
 # trip), each merged PR body holding that fix's probe output before and after (fix-red step 5), and the watch's
 # probe output file when it has one. A queue it cannot read still gets the task, pointing at fleet-bench reds.
@@ -657,7 +657,7 @@ cause_line() {
   fixes=$(awk -F'\t' '$1 != "probe" { printf "%s%s (item %s, finished %s)", (n++ ? ", " : ""), ($2 == "-" ? "no merge, it cleared" : $2), $1, $3 }' <<<"$out")
   probe=$(awk -F'\t' '$1 == "probe" { print $2 }' <<<"$out")
   [ -n "$fixes" ] && fixes=": $fixes" || fixes=" (fleet-bench reds lists them, cause:$c)"
-  echo "Its red came back after each earlier close$fixes. So this is its cause item, the one owner of the loop: triage queues no other item for it (an alert's other hosts included) while this is open. Each merged PR body holds that fix's probe output before and after (fix-red step 5)${probe:+; the probe output now is in $probe}. Before any fix, do the root-cause pass of fix-red section 3 across all of them: what they share and why each did not hold, said on the item. A red that keeps returning often means the check is wrong (its bound, window or what it counts$rule), not the system: say so on the item when it is. Close it only with that cause fixed; if the red comes back after this closes, triage queues nothing more and asks the human, with what you wrote on the note."
+  echo "Its red came back after each earlier close$fixes. So this is its cause item, the one owner of the loop: triage queues no other item for it (an alert's other labels firing with it included) while this is open. Each merged PR body holds that fix's probe output before and after (fix-red step 5)${probe:+; the probe output now is in $probe}. Before any fix, do the root-cause pass of fix-red section 3 across all of them: what they share and why each did not hold, said on the item. A red that keeps returning often means the check is wrong (its bound, window or what it counts$rule), not the system: say so on the item when it is. Close it only with that cause fixed; if the red comes back after this closes, triage queues nothing more and asks the human, with what you wrote on the note."
 }
 
 # final_line <slug> <tags>: a `final` item's brief (fleet-bench triage queues one once a red's escalation did not hold):
@@ -1017,8 +1017,10 @@ doc_ask_brief() {
   echo "That ask is the deliverable, not a wait: once the item holds both, the shepherd reads this session as done."
 }
 
-# start_merged <slug> <item json> -- a queued item whose recorded pr: its forge reads MERGED (item_pr_state, with a
-# merge commit) is done ok with that merge recorded, and its row closes on merge proof (close_row): returns 0. It
+# start_merged <slug> <item json> [pr state line] -- a queued item whose pr: its forge reads MERGED (item_pr_state, with
+# a merge commit; the line a caller already read, when given) is done ok with that pr: and merge recorded, and its row
+# closes on merge proof (close_row open: a row handed back while it was held closes too): returns 0. The reap calls it
+# for a queued item held from starting (settle_queued_merged), its pr: the union of pr: and open_pr:. It
 # also returns 0, the item left queued, when that close finds a lock busy (below): no session starts either way.
 # Returns 1 when the PR is open, closed unmerged, unreadable or has no merge commit, so the start goes on; cmd_start
 # then exits 4 (no session started, the item taken: start_item reads that as another start's), and a validate item,
@@ -1031,10 +1033,11 @@ doc_ask_brief() {
 start_merged() {
   local info state oid rc=0 wait=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S}
   [ -n "$(jq -r '.pr // ""' <<<"$2")" ] && ! jq -e '(.tags // "") | split(" ") | index("validate")' <<<"$2" >/dev/null || return 1
-  info=$(item_pr_state "$1" "$2") || return 1
+  info=${3:-$(item_pr_state "$1" "$2")} || return 1
   read -r state oid _ <<<"$info"; oid=${oid#-} oid=${oid//,/ }
   [ "$state" = MERGED ] && [ -n "$oid" ] && own_record "$1" "$2" || return 1
-  agent-queue set "$1" "merged=$oid" >/dev/null || return 1
+  # Proven: the forge read each of these PRs merged just now.
+  AQ_PR_PROVEN=1 agent-queue set "$1" "pr=$(jq -r .pr <<<"$2")" "merged=$oid" >/dev/null || return 1
   SENTINEL_LOCK_WAIT=$wait agent-queue move "$1" done --status ok --if queued >/dev/null || rc=$?
   if [ "$rc" = "$EX_TEMPFAIL" ]; then
     agent-queue set "$1" merged= >/dev/null; REAP_WATCH_BUSY=0
@@ -1044,7 +1047,7 @@ start_merged() {
   [ "$rc" = 0 ] || { agent-queue set "$1" merged= >/dev/null; return 1; }
   logline "start: queue item $1 not started: its PR $(jq -r .pr <<<"$2") merged; closed done"
   say "start: $1 not started: its PR $(jq -r .pr <<<"$2") already merged; closed done"
-  close_row "$1" || true
+  close_row "$1" open || true
 }
 
 # job_runner <run> -> the runner name, the first word of a job item's run:.
@@ -1213,7 +1216,7 @@ reap_jobs() {
       job_close "$slug" failed "runner $name left no run record $DISPATCH_REAP_GRACE s after the start: its start was skipped (a runners hold) or the unit failed; agentctl status $name" running "$name" &&
         job_fail_session "$it" "$name" "$t" "with no run record"
     fi
-  done < <(agent-queue list --json --state active 2>/dev/null | jq -c 'select(.state == "running" and .mode == "job")')
+  done < <(active_items | jq -c 'select(.state == "running" and .mode == "job")')
   return 0
 }
 
@@ -1274,7 +1277,7 @@ row_restart() {
   [ -n "$id" ] || return 1
   it=$(agent-queue show "$id" --json 2>/dev/null) || return 1
   st=$(jq -r '.state + (if (.status // "") != "" then " " + .status else "" end)' <<<"$it")
-  active=$(agent-queue list --json --state active 2>/dev/null) ||
+  active=$(active_items) ||
     { echo "row $id is started and its queue item $id is $st, but the queue could not be read to see what works the row"; return 1; }
   live=$(jq -r --arg r "$1:$id" --arg s "$id" 'select(.row == $r and .slug != $s) | .slug' <<<"$active" | paste -sd' ')
   [ -z "$live" ] || { echo "row $id is started, its queue item $id is $st, and queue item $live works it: fleet-dispatch start --item $live"; return 1; }

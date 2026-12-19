@@ -46,7 +46,7 @@
 #                        # exit 1 when the gateway cannot be read, 3 when the source is none or not a litellm-key row
 #   claude-acct usage-source <name>
 #                        # one source row's usage JSON, read on this host; exit 3 when no row has the name. Another
-#                        # host's claude-acct asks the host a row's host= names for it (store read-remote)
+#                        # host's claude-acct asks the host a row's host= names for it (store fetch-source)
 #   claude-acct source-host <name>
 #                        # the host that reads the source when its host= names others than this one, else nothing
 #   claude-acct check tokens # a line per token that is missing, expired or inside TOKEN_WARN_DAYS (pace.conf; token-expiry reads them), exit 1, 2 when rbw cannot be read
@@ -57,7 +57,7 @@
 #                        # its use UNDERUSE_GAP_PCT points or more under its week gone (pace.conf)
 #   claude-acct cost     # {"<session id>": dollars} over CLAUDE_ACCT_COST_WINDOW (7d), from
 #                        # Prometheus; exit 2 when it cannot be read. fleet-shepherd's budgets read it
-#   claude-acct accounts-json  # one usage row per account a line (usage_json nospend), what pick ranks
+#   claude-acct accounts-json  # one usage row per account a line (store usage --nospend), what pick ranks
 #   claude-acct link     # share the main ~/.claude setup into every other account dir, and mark
 #                        # first-run done in each account (hasCompletedOnboarding)
 #   claude-acct plans-store [--init]
@@ -94,7 +94,7 @@
 #
 # Accounts: ~/.config/claude-acct/accounts, one `name dir` per line (`-` = default).
 # Sources: ~/.config/claude-acct/sources, one `name kind ref [reserve=N] [rpm=N run_rpm=N] [run_usd=N] [rpd=N] [parent=name] [priority=must|low] [host=a,b]`
-# per line (host: the hosts that read the row, by hostname, CLAUDE_ACCT_HOST overriding it; any other host asks the first of them, store read-remote), for every source that is not a Claude account (read by this script only; cl and
+# per line (host: the hosts that read the row, by hostname, CLAUDE_ACCT_HOST overriding it; any other host asks the first of them, store fetch-source), for every source that is not a Claude account (read by this script only; cl and
 # agent-panel read accounts). Kinds: codex (ref: the Codex sessions dir; the plan's rate limits come
 # from the newest rollout), agy (ref: an AI Pro quota group's bucket stem; its windows from
 # `agy -p /usage`), litellm-key (ref: a key file; its budget from /key/info), litellm-team
@@ -106,19 +106,17 @@
 # a source has room only when its parent does. A harness is tied to its source by `source` in
 # harnesses.json. Every kind is normalized to the one usage row, so room, status and the textfile
 # treat all sources alike. Each source is in exactly one of the two files. Each cap token (not run_rpm,
-# parent or host) is the setting source.<name>.<opt>: a live override of it wins over the line (sources()).
+# parent or host) is the setting source.<name>.<opt>: a live override of it wins over the line (store sources).
 # One account per session via CLAUDE_CONFIG_DIR, signed in by its setup token: a long-lived token in
 # rbw (`claude-acct setup-token`) that every launch exports as CLAUDE_CODE_OAUTH_TOKEN. There is no
 # /login and no .credentials.json read: nothing here signs an account in any other way.
 # Only setup-token writes a credential, and only into rbw. docs/operations/claude-acct-tokens.md.
-# Usage comes from the rate-limit headers of one 1-token call on the account's setup token (fetch),
-# so each answer is cached for CLAUDE_ACCT_TTL seconds.
+# Usage comes from the rate-limit headers of one 1-token call on the account's setup token (store usage,
+# src/acct/fetch.rs), so each answer is cached for CLAUDE_ACCT_TTL seconds.
 
 # >>> tool libs: sources this tool's libs (docs/architecture.md "Fleet code")
 SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 SPLIT_BIN=$SPLIT_DIR/../../bin
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/usage.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/report.sh"
 # <<< tool libs
@@ -132,20 +130,17 @@ ACCT_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 HARNESSES="${CLAUDE_ACCT_HARNESSES:-${XDG_CONFIG_HOME:-$HOME/.config}/agentctl/harnesses.json}"
 CACHE="${CLAUDE_ACCT_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/claude-acct}"
 TTL="${CLAUDE_ACCT_TTL:-300}"
-NUM_RE='^[0-9]*\.?[0-9]+$'   # a sources-file number: rpm, run_rpm, run_usd
-MAIN_DIR="$HOME/.claude"
 usage() { sed -n '3,/^$/s/^# \{0,1\}//p' "$0"; }
 PROC="${CLAUDE_ACCT_PROC:-/proc}"
 # acct_store <op> [word...] -> `claude-acct store <op>`, the Rust core (the fleet crate's src/acct/): which
-# account a pid runs under (config-dir, gateway), the live claudes (live), an account's email, a dir as
-# accounts() spells it (norm-dir), and the accounts file (accounts, accounts-file: agent-core's account.rs
-# is its one reader). The front serves it natively and never checks skew; its failure is the caller's
+# account a pid runs under (config-dir, gateway), an account's email, a dir as the accounts file spells it
+# (norm-dir), and the accounts file (accounts, accounts-file: agent-core's account.rs is its one reader). The front serves it natively and never checks skew; its failure is the caller's
 # (the unbuilt front: cargo build --release --locked --manifest-path .local/src/fleet/Cargo.toml).
 acct_store() { "$ACCT_BIN/claude-acct" store "$1" --proc "$PROC" --home "$HOME" "${@:2}"; }
 # now_s -> the clock a report reads: CLAUDE_ACCT_NOW, else date +%s (the mac-mini bash may predate 5)
 now_s() { printf '%s' "${CLAUDE_ACCT_NOW:-$(date +%s)}"; }
 # acct_route <op> [word...] -> a gateway or route probe in the Rust core (src/acct/route.rs): source-host,
-# read-remote, gateway-get, gateway-refused, route-refused, route-paced, route-rpd. It reads the cache, its TTL,
+# gateway-get, route-refused, route-paced, route-rpd. It reads the cache, its TTL,
 # harnesses.json, this host's name and the clock from these flags, and Prometheus through prom.sh; the PROM_TIMEOUT
 # prefix exports the guard to the store and its prom.sh bridge only. date +%s, since the mac-mini bash may predate 5.
 acct_route() { acct_probe "$1" -- "${@:2}"; }
@@ -156,8 +151,14 @@ acct_probe() {
     PROM_TIMEOUT=$PROM_TIMEOUT acct_store "$1" --cache "$CACHE" --ttl "$TTL" --harnesses "$HARNESSES" --lib "$ACCT_BIN/../lib" --sources "$SRC_CONF" \
         --me "${CLAUDE_ACCT_HOST:-${HOSTNAME%%.*}}" --now "$(now_s)" "${@:2}"
 }
-# accounts -> "name US dir" per account (US = \037, never collapsed like a tab), dir empty for the main one.
-accounts() { acct_store accounts; }
+# acct_usage <op> [flag value...] [-- word...]: the usage readers' store ops (src/acct/fetch.rs) with the pace settings this
+# entry read: usage [--nospend] [--all] [--only NAMES] (a row a line), sources, alert-ready, fetch-source NAME,
+# session-rate [--nospend] [--source NAME]. A flag given again after these wins (--ttl 0 reads every account live).
+acct_usage() {
+    acct_probe "$1" --slack "$PACE_SLACK_PCT" --reserve "$RESERVE_PCT" --session-rate "$SESSION_RATE" \
+        --claude-rate "$CLAUDE_SESSION_RATE" --weight-sonnet "$MODEL_WEIGHT_SONNET" --weight-haiku "$MODEL_WEIGHT_HAIKU" \
+        --active-min "$ACTIVE_MIN" --overrides "$SOURCE_OVERRIDES" --alert "$SOURCE_ALERT" --rate-ttl "$RATE_TTL" "${@:2}"
+}
 # A front that cannot say it (unbuilt, or built before the op) stops every verb here, not later as an
 # empty account list and a sources file read from the cwd.
 ACCOUNTS_FILE=$(acct_store accounts-file) && [[ -n "$ACCOUNTS_FILE" ]] || {
@@ -165,26 +166,16 @@ ACCOUNTS_FILE=$(acct_store accounts-file) && [[ -n "$ACCOUNTS_FILE" ]] || {
     exit 78
 }
 SRC_CONF="${CLAUDE_ACCT_SOURCES:-$(dirname "$ACCOUNTS_FILE")/sources}"
-MESSAGES_URL="https://api.anthropic.com/v1/messages"
-
-# --- source readers -------------------------------------------------------------------
-# Each kind prints the usage endpoint's shape, `seven_day` being the source's one window and
-# `five_hour` its short one, plus window (seconds), paced (false for a dollar budget, which is a
-# ceiling and not a weekly allowance), reached, usd_used and usd_max when the kind has them. That is
-# the only per-kind code; usage_json treats every row alike. Exit 1 when the source cannot be read.
 
 # --- usage -----------------------------------------------------------------------------
 # The weekly percent is what stops work, so pace is read against it: under the line the account
 # can keep this use up until it resets. Dollars are the OTel list-price estimate, for scale only.
-WEEK=604800
 # The numbers are the pace.* settings, read only through settings_get (lib/settings.sh: the pace.conf
 # line, or an override laid over it), so every reader of the verdict sees the same value (the machine-mode level scales them, by column name). A dispatch floor lifts the pace reason from the
 # published verdict (room.reasons), never by moving the slack.
 # shellcheck source=../lib/settings.sh
 . "$ACCT_BIN/../lib/settings.sh"
-# shellcheck source=../lib/machine-mode.sh
-. "$ACCT_BIN/../lib/machine-mode.sh"   # level_scale, for room
-# The pace numbers and the live source.* overrides (laid over the sources file's caps by sources()),
+# The pace numbers and the live source.* overrides (laid over the sources file's caps by the usage store ops, src/acct/sources.rs),
 # or exit 1 naming the registry. help skips this; the verbs a host without
 # the private registry needs (link, plans-store, token, like the fleet-agent image at build) are the
 # binary's own and never reach this entry.
@@ -205,7 +196,7 @@ case "${1:-}" in
     BURN_OVER_SRC="$(settings_source pace.BURN_OVER_PCT)"
     [[ -n "$PACE_SLACK_PCT" && -n "$RESERVE_PCT" && -n "$SESSION_RATE" && -n "$CLAUDE_SESSION_RATE" && -n "$MODEL_WEIGHT_SONNET" && -n "$MODEL_WEIGHT_HAIKU" && -n "$ACTIVE_MIN" && -n "$CLAUDE_ACCT_BURN_OVER_PCT" ]] || exit 1
     SOURCE_OVERRIDES="$(settings_overrides source)" || exit 1
-    SOURCE_OVERRIDES="${SOURCE_OVERRIDES//$'\t'/=}"   # key=value words, as sources() reads them
+    SOURCE_OVERRIDES="${SOURCE_OVERRIDES//$'\t'/=}"   # key=value words, as --overrides takes them
     # The sources `check pace` calls over pace; unreadable (settings_get names why on stderr), none does, and
     # room and dispatch never read it.
     SOURCE_ALERT="$(settings_get source.ALERT)"
@@ -224,17 +215,14 @@ PROM_TIMEOUT="${PROM_TIMEOUT:-5}" # mechanism: a guard on a dead endpoint
 # documents it): one definition for the fleet line, check pace, room --json and the textfile's
 # claude_fleet_* series (hub-core burn.rs reads those and does not re-sum the rows).
 
-# --- the process facts usage.sh reads ---------------------------------------------------
 # Park, unpark, move, cancel-ci and trust are the binary's own (.local/src/fleet/src/acct/park/),
 # and never reach this entry.
-
-REGISTRY="$MAIN_DIR/sessions"
 
 # Sourceable for tests; the dispatch runs only when executed.
 [[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
 
 case "${1:-}" in
-    accounts-json) usage_json nospend ;;
+    accounts-json) acct_usage usage --nospend ;;
     status) shift; cmd_status "$@" ;;
     textfile) shift; cmd_textfile "$@" ;;
     gateway) shift; cmd_gateway "$@" ;;
