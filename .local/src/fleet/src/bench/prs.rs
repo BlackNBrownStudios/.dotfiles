@@ -110,13 +110,8 @@ fn item_refs(i: &Value) -> Vec<String> {
 
 /// The queue item that owns each PR ref (`item_refs`, by `canon_ref`, lowercased: dispatch's pr_twin_pick matches
 /// refs in any case), the one furthest along: running, queued, then any other; the
-/// first of equals. A review item stacked on a live one (`stacked_on`) says so in `stacked`. An item
-/// with a ref whose state is no string fails, as jq fails to index `{running: 0, ...}` with it.
-fn owners(
-    items: &[Value],
-    forgejo: &[String],
-    open: &[String],
-) -> Result<HashMap<String, (u8, Value)>, String> {
+/// first of equals. An item with a ref whose state is no string fails, as jq fails to index `{running: 0, ...}` with it.
+fn owners(items: &[Value], forgejo: &[String]) -> Result<HashMap<String, (u8, Value)>, String> {
     let mut own: HashMap<String, (u8, Value)> = HashMap::new();
     for i in items {
         let refs = item_refs(i);
@@ -144,9 +139,6 @@ fn owners(
         {
             who.put("human_merges", Value::Bool(true));
         }
-        if let Some(on) = stacked_on(i, items, forgejo, open) {
-            who.put("stacked", Value::Str(on));
-        }
         for r in refs {
             let r = canon_ref(&r, forgejo).to_ascii_lowercase();
             if own.get(&r).is_none_or(|(k, _)| rank < *k) {
@@ -155,30 +147,6 @@ fn owners(
         }
     }
     Ok(own)
-}
-
-/// The `after:` item a review item waits behind, as fleet-dispatch `stack_held` holds its lander
-/// (agent-land exits 4 until that item closes ok): one queued or running, or in review
-/// with a PR (`pr:` or `open_pr:`) still open, which this report classes in its own right. So the red is the stack's head, not
-/// each PR stacked on it; a blocker in review with no open PR holds nothing, and the stack reads
-/// stranded. None for an item not in review.
-fn stacked_on(i: &Value, items: &[Value], forgejo: &[String], open: &[String]) -> Option<String> {
-    if i.at("state").as_str() != Some("review") {
-        return None;
-    }
-    str_or_empty(i, "after").split_whitespace().find_map(|a| {
-        let b = items.iter().find(|x| x.at("slug").as_str() == Some(a))?;
-        let live = match b.at("state").as_str()? {
-            "queued" | "running" => true,
-            "review" => ["pr", "open_pr"]
-                .iter()
-                .flat_map(|f| str_or_empty(b, f).split([' ', ',']))
-                .filter(|r| !r.is_empty())
-                .any(|r| open.contains(&canon_ref(r, forgejo).to_ascii_lowercase())),
-            _ => false,
-        };
-        live.then(|| a.to_owned())
-    })
 }
 
 fn idle_h(t: i64, at: &Value) -> Result<Value, String> {
@@ -206,9 +174,7 @@ fn class_pr(
     );
     let state = p.at("owner").at("state").as_str().unwrap_or("");
     let enqueued = p.at("merge_queue").truthy();
-    let orphan = !enqueued
-        && (*p.at("owner") == Value::Null
-            || state == "review" && !p.at("owner").at("stacked").truthy());
+    let orphan = !enqueued && (*p.at("owner") == Value::Null || state == "review");
     let worked = worked(&p);
     let checks = p.at("checks").as_str();
     // A green PR whose running item has not landed it past blocked_h is stuck too: a live item is no
@@ -249,13 +215,11 @@ fn class_pr(
     Ok(p)
 }
 
-/// A PR someone works: its item runs or is queued, its review item is stacked on a live one, or it sits
+/// A PR someone works: its item runs or is queued, or it sits
 /// in GitHub's merge queue, which lands it with no session and reads its mergeable UNKNOWN until then.
 fn worked(p: &Value) -> bool {
     let state = p.at("owner").at("state").as_str().unwrap_or("");
-    matches!(state, "running" | "queued")
-        || p.at("owner").at("stacked").truthy()
-        || p.at("merge_queue").truthy()
+    matches!(state, "running" | "queued") || p.at("merge_queue").truthy()
 }
 
 /// A GitHub PR nobody works, idle past blocked_h and classed none, whose mergeable reads UNKNOWN: the
@@ -283,12 +247,7 @@ pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
         ("blocked_h", r.lim.or("pr_blocked_h_max", &n(4.0)).clone()),
         ("window_d", r.lim.or("pr_window_d", &n(30.0)).clone()),
     ]);
-    let open = r
-        .prs
-        .iter()
-        .filter_map(|p| p.at("ref").as_str().map(str::to_ascii_lowercase))
-        .collect::<Vec<_>>();
-    let own = owners(&r.items, &r.forgejo, &open)?;
+    let own = owners(&r.items, &r.forgejo)?;
     let prs = r
         .prs
         .iter()
@@ -565,12 +524,10 @@ mod tests {
         assert_eq!(pr_repos(&r.prs).unwrap(), ["a", "off"]);
         assert_eq!(pr_repos(&vals(r##"{"ref":"#1"}"##)).unwrap(), ["null"]);
         // jq fails to index the ranks with a missing state, but only for an item with a ref
-        assert!(owners(&vals(r#"{"slug":"i","pr":"o/a#2"}"#), &[], &[]).is_err());
-        assert!(
-            owners(&vals(r#"{"slug":"i","pr":"","state":null}"#), &[], &[])
-                .unwrap()
-                .is_empty()
-        );
+        assert!(owners(&vals(r#"{"slug":"i","pr":"o/a#2"}"#), &[]).is_err());
+        assert!(owners(&vals(r#"{"slug":"i","pr":"","state":null}"#), &[])
+            .unwrap()
+            .is_empty());
         // a draft never reads the window, so a window that is no number still classes it aged
         let draft = PrsIn {
             prs: vals(
@@ -600,25 +557,21 @@ mod tests {
     }
 
     #[test]
-    fn a_land_step_and_a_review_item_stacked_on_a_live_one_own_their_prs() {
+    fn a_land_step_owns_its_pr_and_an_after_on_a_live_item_works_no_review_pr() {
         // Each PR conflicting and idle 48h, so with no owner it is stranded and with a review
-        // owner it is stranded too: the two owners dispatch counts (pr_twin_pick, stack_held).
+        // owner it is stranded too: a review item after a live one no longer waits on it to land
+        // (agent-land has no stacked refusal since ar-10427), so its PR is the review item's red.
         let pr = |n: u32| {
             format!(
                 r#"{{"ref":"o/a#{n}","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-06T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"CONFLICTING","checks":"SUCCESS"}}"#
             )
         };
         let items = r#"{"slug":"land-1","state":"queued","title":null,"task":"\n  Land PR O/A#1 (branch b): agent-land 1\nmore","after":"x"}
-{"slug":"s2","state":"review","pr":"O/a#2","after":"gone b3"}
+{"slug":"s2","state":"review","pr":"O/a#2","after":"b3"}
 {"slug":"b3","state":"running","pr":"o/a#3"}
-{"slug":"s4","state":"review","pr":"o/a#4","after":"s2"}
-{"slug":"s5","state":"review","pr":"o/a#5","after":"b6"}
-{"slug":"b6","state":"review","open_pr":"o/a#99"}
-{"slug":"s7","state":"review","pr":"o/a#7","after":"d8"}
-{"slug":"d8","state":"done"}
-{"slug":"t9","state":"queued","title":"landing o/a#9"}"#;
+{"slug":"t4","state":"queued","title":"landing o/a#4"}"#;
         let r = PrsIn {
-            prs: vals(&(1..=9).map(pr).collect::<Vec<_>>().join("\n")),
+            prs: vals(&(1..=4).map(pr).collect::<Vec<_>>().join("\n")),
             items: vals(items),
             branches: Vec::new(),
             lim: one("{}"),
@@ -645,18 +598,11 @@ mod tests {
             got,
             [
                 r#"o/a#1 {"slug":"land-1","state":"queued"} none"#,
-                r#"o/a#2 {"slug":"s2","state":"review","stacked":"b3"} none"#,
-                // the stack's head, green and idle past blocked_h with its running item: the one red
+                r#"o/a#2 {"slug":"s2","state":"review"} stranded"#,
+                // green and idle past blocked_h with its running item
                 r#"o/a#3 {"slug":"b3","state":"running"} blocked"#,
-                // stacked on s2, a review item whose own PR is open: the red is s2's, if any
-                r#"o/a#4 {"slug":"s4","state":"review","stacked":"s2"} none"#,
-                // NEGATIVE CONTROLS: a blocker in review with no open PR, or closed, holds nothing
-                r#"o/a#5 {"slug":"s5","state":"review"} stranded"#,
-                "o/a#6 null stranded",
-                r#"o/a#7 {"slug":"s7","state":"review"} stranded"#,
-                "o/a#8 null stranded",
-                // not the word land
-                "o/a#9 null stranded",
+                // NEGATIVE CONTROL: not the word land
+                "o/a#4 null stranded",
             ]
         );
     }
