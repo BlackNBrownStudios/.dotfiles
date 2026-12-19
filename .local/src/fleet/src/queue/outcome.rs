@@ -32,6 +32,7 @@
 
 use super::cli::{take_exclusive, whole, EX_IOERR, EX_NO};
 use super::items::header_last;
+use super::store;
 use crate::ask::set::write_header;
 use crate::call::Call;
 use crate::clock;
@@ -160,34 +161,16 @@ fn op_of(c: &Call, r: &Rule) -> Result<i32, String> {
     Ok(0)
 }
 
-/// The done item files of the days from `since` on (done/<day>/*.md, by name), a dot name skipped.
+/// The done item files of the days from `since` on (done/<day>/*.md, as the store lists them).
 fn done_since(dir: &Path, since: &str) -> Vec<PathBuf> {
-    let names = |d: &Path| -> Vec<String> {
-        let mut v: Vec<String> = std::fs::read_dir(d)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| !n.starts_with('.'))
-            .collect();
-        v.sort();
-        v
-    };
-    let done = dir.join("done");
-    let mut out = Vec::new();
-    for day in names(&done) {
-        let d = done.join(&day);
-        if day.as_str() < since || !d.is_dir() {
-            continue;
-        }
-        out.extend(
-            names(&d)
-                .into_iter()
-                .filter(|n| n.ends_with(".md"))
-                .map(|n| d.join(n)),
-        );
-    }
-    out
+    store::done_days(dir)
+        .iter()
+        .filter(|d| {
+            d.file_name()
+                .is_some_and(|n| n.to_string_lossy().as_ref() >= since)
+        })
+        .flat_map(|d| store::items_in(d))
+        .collect()
 }
 
 fn op_backfill(c: &Call, r: &Rule) -> Result<i32, String> {
