@@ -476,7 +476,7 @@ core_gate() {
   dispatch_off_project "${DISPATCH_CORE_PROJECTS:-}" "$1" || return 0
   local CORE_ROW=$CORE_ROW feed
   row_kind_set "$3"
-  [ -n "$CORE_ROW" ] || { feed=$(promote_feed) || return 1; CORE_ROW=$(core_row_ids "$feed"); }
+  [ -n "$CORE_ROW" ] || { feed=$(promote_feed) && CORE_ROW=$(core_row_ids "$feed") && [ -n "$CORE_ROW" ] || return 1; }   # no verdict reads every row as parked
   core_off_set "$1" "$2" "$KIND"
 }
 
