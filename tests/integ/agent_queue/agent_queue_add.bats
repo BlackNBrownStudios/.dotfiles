@@ -387,30 +387,31 @@ load 'common'
 @test "add --plan skips a phase whose slug finished ok and queues the rest after it; all landed is refused" {
   story_notes
   printf '%s\n' '## Phases' '- [ ] P1 one' '- [ ] P2 two (after 1; needs one)' > "$SANDBOX/rq.md"
-  # P2 names P1, so it waits in the queue on P1 by item after:, never as a gate on P1's board row.
+  # P2 names P1, so it is its own board row gated #after/ P1's story row, not an item (ar-10518).
   run env AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq
   assert_success
-  [ "$(field "$(item queued rq-p2)" after)" = rq-p1 ] || fail "p2 does not wait on p1"
-  refute_output --partial "#after/"
+  [ -n "$(item queued rq-p1)" ] || fail "p1 was not queued"
+  [ -z "$(item queued rq-p2)" ] || fail "p2 was queued as an item, not filed as its gated row"
+  assert_line "held rq-p2 -> level:lv-10 (#after/lv-9)"
   AQ_PR_PROVEN=1 "$AQ" set rq-p1 pr=o/r#1 merged=abc1 >/dev/null
   AGENT_QUEUE_START=0 "$AQ" move rq-p1 done --status ok >/dev/null
-  "$AQ" cancel rq-p2 >/dev/null
   run "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq
   assert_success
   assert_output --partial "skipped rq-p1 already finished ok"
   assert_output --partial "tick its box in $SANDBOX/rq.md"
   [ -z "$(item queued rq-p1)" ] || fail "a landed phase was queued again"
+  # A landed phase has no live row to gate on, so P2 is an item after it, which an ok after: releases at once.
   [ "$(field "$(item queued rq-p2)" after)" = rq-p1 ] || fail "p2 does not go after the landed p1"
   AQ_PR_PROVEN=1 "$AQ" set rq-p2 pr=o/r#2 merged=abc2 >/dev/null
   AGENT_QUEUE_START=0 "$AQ" move rq-p2 done --status ok >/dev/null
   run "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq
   assert_failure 4
   [ -z "$(ls "$AGENT_QUEUE_DIR/queued" 2>/dev/null)" ] || fail "a landed phase was queued again"
-  # negative control: --repeat queues every phase as new work, P2 again after P1
+  # negative control: --repeat queues every phase as new work, P2 again a row gated after P1's
   run "$AQ" add --plan "$SANDBOX/rq.md" --project level --slug rq --repeat
   assert_success
   [ -n "$(item queued rq-p1)" ]
-  [ "$(field "$(item queued rq-p2)" after)" = rq-p1 ] || fail "the repeated p2 does not wait on p1"
+  assert_line --regexp '^held rq-p2 -> level:lv-[0-9]+ \(#after/lv-9\)$'
 }
 
 @test "add --plan skips a phase another item landed under its own slug, named in its task or its plan: field (ar-1613)" {
