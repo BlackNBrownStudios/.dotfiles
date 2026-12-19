@@ -194,6 +194,11 @@ triage_pass() {
 # whole line when the pass ends, so a slow pass names its slow step (ar-4911: 6 to 16 min a pass).
 pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s"; PASS_MARK=$SECONDS; }
 
+# room_reads_said -> ", <n> room input read(s) <s>s": the claude-acct room inputs the rounds since the last call read
+# (room_reads, start_round_pick), for the step's pass_mark label; nothing when none did. Why: the label says whether the
+# round's picks shared one read (ar-10060), where pass-steps.jsonl keeps it.
+room_reads_said() { awk 'NF { n++; s += $1 } END { if (n) printf ", %d room input read%s %.2fs", n, (n > 1 ? "s" : ""), s }' <<<"${room_reads:-}"; room_reads=''; }
+
 # pass_steps_record <stopped 0|1> [held] -- one {ts, host, secs, stopped, steps, open, outcome, gate, started, held} line for a real
 # pass in PASS_STEPS_LOG, the last PASS_STEPS_KEEP kept: its pass_mark steps, and `open` the seconds since the last mark,
 # the step still running when systemd stopped it. outcome and gate are those of the pass's last passes.jsonl line
@@ -537,7 +542,7 @@ kick_start() {
   local items; items=$(next_items --points) || { settle FAILED "kick: the queue's runnable items could not be read"; return 1; }; pass_mark queue
   [ -n "$items" ] || { settle NOOP "kick: nothing queued to start"; return 0; }
   SETTLED=''; run_queue "$items" "$room"; local rc=$?
-  pass_mark "starts (${STARTED:-0})"
+  pass_mark "starts (${STARTED:-0}$(room_reads_said))"
   # The round's outcome lines are run_queue's: a start settles one naming its item, a stop its reason. Only a
   # clean end with neither is settled here, so the unit declares an outcome and agentctl does not read the
   # silent run as STALLED; a summary line after a start or a stop was a second outcome for one round (ar-6548).
@@ -616,7 +621,7 @@ kick_serve() {
   why=$(gate)
   [ -z "$why" ] || { say "kick: $why beside the $LAUNCHING_N launching, the next round reads it with them done"; return 0; }
   start_items "$(pass_order "$items")" "$room" || return 2
-  pass_mark "${KICK_ROUND}starts"
+  pass_mark "${KICK_ROUND}starts$(room_reads_said)"
   return 0
 }
 
@@ -754,7 +759,7 @@ cmd_run() {
   # only (low_water_floors).
   local items rc depth want cgap rgap pgaps lw=$DISPATCH_LOW_WATER only='' wake_loop=''; pass_queue && items=$NEXT_QUEUED || { settle FAILED "the queue's runnable items could not be read"; return 1; }
   if [ -n "$items" ]; then
-    wake_loop=1; HELD_FALLS_THROUGH=1 run_queue "$items" "$room"; rc=$?; wake_loop=''; pass_mark "queue (${STARTED:-0} started)"
+    wake_loop=1; HELD_FALLS_THROUGH=1 run_queue "$items" "$room"; rc=$?; wake_loop=''; pass_mark "queue (${STARTED:-0} started$(room_reads_said))"
     if [ -z "$QUEUE_HELD$CHECKOUT_HELD" ]; then
       [ "$rc" -eq 0 ] && [ "$RUN_GATED" = 0 ] || return "$rc"
       pass_queue && depth=$(queue_depth) || { settle FAILED "after its starts, the queue's runnable items could not be read"; return 1; }
