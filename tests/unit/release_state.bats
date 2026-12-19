@@ -483,6 +483,16 @@ MD
   run "$RS" refresh web
   assert_success
   assert_equal "$(jq -c --arg h "$(git -C "$CLONE" rev-parse HEAD)" '.releases.web.ahead | [.ref, .commits, .cut_workflow, .head == $h]' "$RELEASE_STATE_DIR/state.json")" '["origin/main",2,"cut-web.yml",true]'
+  # A shallow clone grafted past the tag names the clone, not a tag off the branch (the tools host's
+  # platform checkout, 2026-12-18). Removing the graft restores the count.
+  git -C "$CLONE" rev-parse HEAD~1 > "$CLONE/.git/shallow"
+  run "$RS" refresh web
+  assert_success
+  run jq -r '.releases.web.ahead | "\(.commits) \(.error)"' "$RELEASE_STATE_DIR/state.json"
+  assert_output --regexp '^null /.* is a shallow clone$'
+  rm "$CLONE/.git/shallow"
+  "$RS" refresh web >/dev/null 2>&1
+  assert_equal "$(jq -c '.releases.web.ahead.commits' "$RELEASE_STATE_DIR/state.json")" 2
   # A newest tag off the branch (a hotfix line) is an error, not the branch's whole history.
   git -C "$CLONE" checkout -q -b hotfix web-v1.0.0
   ship "hotfix (#4)" web-v1.0.1

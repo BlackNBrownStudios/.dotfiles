@@ -1,11 +1,11 @@
 #!/usr/bin/env bats
-# fleet-dispatch, dispatch_switches: the off list and the project shares are tags on the project
+# fleet-dispatch, dispatch_switches: the off list is a tag on the project
 # pages, read once with `notes projects --switches` (ar-6946). One of the
 # tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in fleet_dispatch/common.bash.
 
 load 'common'
 
-@test "the off list and the project shares are the project pages' tags: switches read once, sorted, a project two profiles share once, the environment wins, a failed read exits 78" {
+@test "the off list is the project pages' tags: switches read once, sorted, a project two profiles share once, the environment wins, a stale share tag sets nothing, a failed read exits 78" {
   cat > "$SANDBOX/switches" <<'SW'
 #!/bin/sh
 printf 'unity-core\tdispatch\toff\nhome-config\tshare\t30\nhome-config\tshare\t30\nfinance\tdispatch\toff\nfinance\tinbox\toff\ngame\tintake\tpaused\n'
@@ -15,14 +15,13 @@ SW
   unset DISPATCH_OFF_PROJECTS DISPATCH_PROJECT_SHARE
   dispatch_conf_load
   assert_equal "$DISPATCH_OFF_PROJECTS" "finance unity-core"
-  assert_equal "$DISPATCH_PROJECT_SHARE" "home-config:30"
-  # A value the environment (or the conf) already holds is kept; the other still comes from the pages.
-  unset DISPATCH_PROJECT_SHARE
+  # A share tag left on a page caps nothing: load and cost alone bound starts (2026-12-18).
+  [ -z "${DISPATCH_PROJECT_SHARE+x}" ] || fail "a share tag set DISPATCH_PROJECT_SHARE=$DISPATCH_PROJECT_SHARE"
+  # A value the environment (or the conf) already holds is kept.
   DISPATCH_OFF_PROJECTS=app
   dispatch_conf_load
   assert_equal "$DISPATCH_OFF_PROJECTS" app
-  assert_equal "$DISPATCH_PROJECT_SHARE" "home-config:30"
-  run env -u DISPATCH_OFF_PROJECTS -u DISPATCH_PROJECT_SHARE DISPATCH_SWITCHES_CMD=false "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  run env -u DISPATCH_OFF_PROJECTS DISPATCH_SWITCHES_CMD=false "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_failure 78
   assert_output --partial "false failed, so which projects are off"
 }

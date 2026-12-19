@@ -7,14 +7,16 @@
 use std::path::Path;
 
 /// What `find` returns for the first line, of an open row (not ticked `[x]`) of a lab sheet or the
-/// outbox, its own or its indented `was:` line, that it answers `Some` for. A row is `- [c]` then a space or the line's end.
+/// outbox, its own or its indented `was:` line, that it answers `Some` for; `find` gets the row's own
+/// line, then the line it is asked about (the same line for the row's own). A row is `- [c]` then a space or the line's end.
 /// The `was:` line carries the open mark of the row above: inbox-triage retitles a row and keeps the
 /// original there. A blank, whitespace-only or unindented line ends the row; other detail lines
 /// keep it. A file that cannot be read has no open row: a caller that must not read a closed row from
 /// a failure checks `sheets_readable` first.
-pub fn find_open_row<T>(notes: &Path, find: &dyn Fn(&str) -> Option<T>) -> Option<T> {
+pub fn find_open_row<T>(notes: &Path, find: &dyn Fn(&str, &str) -> Option<T>) -> Option<T> {
     let open_row = |text: &str| {
         let mut open = false;
+        let mut head = "";
         text.lines().find_map(|l| {
             let t = l.trim_start();
             let mark = t.strip_prefix("- [").and_then(|r| {
@@ -24,14 +26,15 @@ pub fn find_open_row<T>(notes: &Path, find: &dyn Fn(&str) -> Option<T>) -> Optio
             });
             if let Some(m) = mark {
                 open = !matches!(m, 'x' | 'X');
-                return if open { find(t) } else { None };
+                head = t;
+                return if open { find(t, t) } else { None };
             }
             if t.is_empty() || t.len() == l.len() {
                 open = false;
                 return None;
             }
             if open && t.starts_with("was: ") {
-                find(t)
+                find(head, t)
             } else {
                 None
             }
@@ -62,7 +65,7 @@ pub fn find_open_row<T>(notes: &Path, find: &dyn Fn(&str) -> Option<T>) -> Optio
 
 /// `find_open_row` for a test that needs no value: true while some open row line satisfies `has`.
 pub fn open_row_has(notes: &Path, has: &dyn Fn(&str) -> bool) -> bool {
-    find_open_row(notes, &|t| has(t).then_some(())).is_some()
+    find_open_row(notes, &|_, t| has(t).then_some(())).is_some()
 }
 
 /// The sheets' directory reads, so a row not found is a row closed or gone, never one unread.
@@ -82,6 +85,43 @@ pub fn ask_row_open(notes: &Path, id: &str) -> bool {
     open_row_has(notes, &|t| t.contains(&needle))
 }
 
+/// The board id of the open row `ask_row_open` finds for the ask `id`: what an item held on that
+/// ask waits on, by the id the human sees. A row inbox-triage retitled keeps the ask only on its
+/// `was:` line, so the id is the row's own (ar-10523). None for no open row, or one with no id yet.
+pub fn ask_row_id(notes: &Path, id: &str) -> Option<String> {
+    let needle = format!("(agent-ask {id};");
+    find_open_row(notes, &|head, t| {
+        t.contains(&needle).then(|| row_id(head)).flatten()
+    })
+}
+
+/// A row's id, the `id:<code>-<n>` token in its marker comment (notes README "The task row"), e.g.
+/// `ar-142`. None when the row has no id yet.
+pub fn row_id(line: &str) -> Option<String> {
+    marker_token(line, "id:")
+        .filter(|id| is_row_id(id))
+        .map(str::to_string)
+}
+
+/// The value of the first `<key>value` token in a row's trailing marker (`key` ends in `:`).
+pub fn marker_token<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let t = line.trim_end().strip_suffix("-->")?;
+    t[t.rfind("<!--")? + 4..]
+        .split_whitespace()
+        .find_map(|tok| tok.strip_prefix(key))
+}
+
+/// True when `s` is shaped like a row id: 2-4 lowercase letters, a hyphen, a number.
+pub fn is_row_id(s: &str) -> bool {
+    let Some((code, n)) = s.split_once('-') else {
+        return false;
+    };
+    (2..=4).contains(&code.len())
+        && code.bytes().all(|b| b.is_ascii_lowercase())
+        && !n.is_empty()
+        && n.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// The id `<lead><id>;` names on one line: `lead` is the row's words up to and with `(agent-ask `,
 /// and the id is what runs to the `;`. None when the line has no such lead or the id is no id.
 pub fn ask_named(line: &str, lead: &str) -> Option<String> {
@@ -96,7 +136,7 @@ pub fn ask_named(line: &str, lead: &str) -> Option<String> {
 
 /// The ask an open row names after `lead` (`ask_named`): the first open row found, for the join of a repost of the same action.
 pub fn open_row_ask(notes: &Path, lead: &str) -> Option<String> {
-    find_open_row(notes, &|t| ask_named(t, lead))
+    find_open_row(notes, &|_, t| ask_named(t, lead))
 }
 
 #[cfg(test)]
@@ -177,6 +217,24 @@ mod tests {
         assert!(ask_row_open(&n, "Ab12"));
         std::fs::write(&sheet, under("- [ ]x", "was:")).unwrap();
         assert!(!ask_row_open(&n, "Ab12"));
+        std::fs::remove_dir_all(&n).unwrap();
+    }
+
+    #[test]
+    fn an_ask_row_id_is_the_open_rows_own_id_found_by_its_line_or_its_was_line() {
+        let n = tree("rowid");
+        let sheet = n.join("lab/projects/current/demo/README.md");
+        let retitled = |mark: &str| {
+            format!("- [{mark}] run(deploy): run the deploy-key script #high <!-- id:ar-8847 filed:2026-12-10 carried:1 -->\n  was: run(dotfiles): Will you run the deploy-key script? (agent-ask SI3C4D; close this row when done) #high\n")
+        };
+        std::fs::write(&sheet, retitled(" ")).unwrap();
+        assert_eq!(ask_row_id(&n, "SI3C4D").as_deref(), Some("ar-8847"));
+        std::fs::write(&sheet, retitled("x")).unwrap();
+        assert_eq!(ask_row_id(&n, "SI3C4D"), None);
+        // A row that carries the ask on its own line names its own id; one with no id yet names none.
+        std::fs::write(&sheet, "- [ ] run(demo): plug in the drive? (agent-ask Ab12; close this row when done) <!-- id:dm-1 -->\n- [ ] run(demo): fetch it (agent-ask Cd34; close this row when done)\n").unwrap();
+        assert_eq!(ask_row_id(&n, "Ab12").as_deref(), Some("dm-1"));
+        assert_eq!(ask_row_id(&n, "Cd34"), None);
         std::fs::remove_dir_all(&n).unwrap();
     }
 

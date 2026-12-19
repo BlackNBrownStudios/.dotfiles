@@ -8,6 +8,8 @@ use std::process::{Command, Output};
 #[path = "support/caller.rs"]
 mod caller;
 use caller::as_writer;
+#[path = "support/exec_stub.rs"]
+mod exec_stub;
 
 struct Home(PathBuf);
 
@@ -54,9 +56,7 @@ impl Home {
         let bin = root.join("bin");
         fs::create_dir_all(&bin).unwrap();
         let stub = bin.join("project-stage-check");
-        fs::write(&stub, "#!/bin/sh\necho 'unknown project' >&2\nexit 2\n").unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+        exec_stub::write_exec(&stub, "#!/bin/sh\necho 'unknown project' >&2\nexit 2\n");
         Home(root)
     }
 
@@ -344,6 +344,34 @@ impl Home {
         .unwrap();
     }
 
+    /// `big_row` with the brief `agent-queue add --plan` writes on a phase's row: its phase line first.
+    fn phase_row(&self) {
+        let proj = self.0.join("notes/projects/current/demo");
+        fs::write(
+            proj.join("README.md"),
+            "# demo\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n- [ ] epic(a1): exports and the menu work <!-- id:dm-1 -->\n\
+             - [ ] fix(a1): the export stalls and the menu fails on resume (P9) #high #size/l #of/dm-1 #owner/agent <!-- id:dm-2 -->\n\
+             \x20 Phase 9 of the plan ~/.agent/plans/_live/port.md: finish. Read the plan whole, then do ONLY this phase.\n\
+             \x20 goal: the export ends and the menu opens\n\
+             \x20 check: both work\n",
+        )
+        .unwrap();
+    }
+
+    /// The brief lines under the row carrying `id:<id>`, trimmed.
+    fn brief(&self, id: &str) -> Vec<String> {
+        let tasks = self.tasks();
+        let mut lines = tasks.lines();
+        let needle = format!("id:{id} ");
+        lines
+            .find(|l| l.contains(&needle))
+            .unwrap_or_else(|| panic!("no {id}: {tasks}"));
+        lines
+            .take_while(|l| l.starts_with("  "))
+            .map(|l| l.trim().to_string())
+            .collect()
+    }
+
     fn split(&self, env: &[(&str, &str)], rows: &[&str]) -> Output {
         let mut args = vec!["ptask", "demo", "--owner", "agent", "split", "dm-2"];
         for r in rows {
@@ -464,6 +492,77 @@ fn a_split_whose_rows_are_not_each_new_and_ready_writes_nothing() {
             && !board.contains("dm-3"),
         "{board}"
     );
+}
+
+#[test]
+fn a_split_of_a_plan_phase_row_gives_each_child_its_own_phase_line() {
+    const PORT: &str = "~/.agent/plans/_live/port.md";
+    let h = Home::new();
+    h.phase_row();
+    let first = EXPORT.replacen("stalls", "stalls (P9)", 1);
+    let second = MENU.replacen("resume", "resume (P94)", 1);
+    ok(&h.split(&SESSION, &[&first, &second]));
+    // The line agent-land reads a closed row's phase by (plan-phases.sh task_plan_phases), first in the brief.
+    assert_eq!(h.brief("dm-3")[0], format!("Phase 9 of the plan {PORT}"));
+    assert_eq!(h.brief("dm-4")[0], format!("Phase 94 of the plan {PORT}"));
+    assert!(h
+        .brief("dm-4")
+        .contains(&"goal: the menu opens after resume".to_string()));
+
+    // A rewrite in place (one --as) with no (P<N>) is the parent's phase.
+    let h = Home::new();
+    h.phase_row();
+    ok(&h.split(&SESSION, &[EXPORT]));
+    assert_eq!(h.brief("dm-3")[0], format!("Phase 9 of the plan {PORT}"));
+
+    // A child whose own brief names its phase keeps that line and gets no second one.
+    let h = Home::new();
+    h.phase_row();
+    let own = format!("{first}\n  Phase 7 of the plan {PORT}");
+    ok(&h.split(&SESSION, &[&own, &second]));
+    let brief = h.brief("dm-3");
+    assert_eq!(
+        brief.iter().filter(|l| l.contains("of the plan")).count(),
+        1,
+        "{brief:?}"
+    );
+    assert!(
+        brief.contains(&format!("Phase 7 of the plan {PORT}")),
+        "{brief:?}"
+    );
+}
+
+#[test]
+fn a_split_child_with_no_phase_of_its_own_carries_no_phase_line() {
+    // NEGATIVE CONTROL: in a split into several rows, a child with no (P<N>) is not the parent's
+    // phase alone, so it carries no line that would tick it when that child closes.
+    let h = Home::new();
+    h.phase_row();
+    let second = MENU.replacen("resume", "resume (P94)", 1);
+    ok(&h.split(&SESSION, &[EXPORT, &second]));
+    assert!(
+        !h.brief("dm-3").iter().any(|l| l.contains("of the plan")),
+        "{:?}",
+        h.brief("dm-3")
+    );
+    // NEGATIVE CONTROL: a parent whose brief names no plan phase gives its children none.
+    let h = Home::new();
+    h.big_row();
+    ok(&h.split(
+        &SESSION,
+        &[&EXPORT.replacen("stalls", "stalls (P9)", 1), MENU],
+    ));
+    assert!(!h.tasks().contains("of the plan"), "{}", h.tasks());
+    // NEGATIVE CONTROL: two children with the same (P<N>) both get none, so neither ticks the
+    // phase with the other still open.
+    let h = Home::new();
+    h.phase_row();
+    let menu = MENU.replacen("resume", "resume (P9)", 1);
+    ok(&h.split(
+        &SESSION,
+        &[&EXPORT.replacen("stalls", "stalls (P9)", 1), &menu],
+    ));
+    assert!(!h.tasks().contains("of the plan"), "{}", h.tasks());
 }
 
 #[test]

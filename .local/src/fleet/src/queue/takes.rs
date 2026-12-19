@@ -291,14 +291,19 @@ pub fn mark_row(n: &dyn Notes, f: &str, verb: &str) -> Vec<String> {
     warn
 }
 
-/// The text of a row with its tags dropped but `#size/`, as jq's `gsub("(^|\\s)#(?!size/)\\S+"; "")`
-/// cut each (a tag at the start, or one whitespace char and the tag after it), then runs of whitespace
-/// one space and the ends trimmed.
+/// The tags a row keeps in shape_sig: the ones a shaper writes that change how dispatch judges the
+/// row (fleet-dispatch policy.md), so a shaping fix that is only such a tag reads as a reshape
+/// (ar-10107). Gate tags (`#after/`, `#at/`, `#ask/`) stay out: fleet code adds and clears them while
+/// an item runs, and a shaper that gates a row returns it with `--gate`, which skips this check.
+const SHAPE_TAGS: [&str; 3] = ["size/", "needs/", "tier/"];
+
+/// The text of a row with its tags dropped but SHAPE_TAGS: each tag at the start, or one whitespace
+/// char and the tag after it, is cut, then runs of whitespace go to one space and the ends are trimmed.
 fn shape_words(text: &str) -> String {
     // The end of the tag whose `#` is at `at`, when one is there.
     let tag_end = |at: usize| -> Option<usize> {
         let r = text.get(at..)?.strip_prefix('#')?;
-        if r.starts_with("size/") {
+        if SHAPE_TAGS.iter().any(|t| r.starts_with(t)) {
             return None;
         }
         let end = r.find(char::is_whitespace).unwrap_or(r.len());
@@ -513,7 +518,7 @@ mod tests {
     }
 
     #[test]
-    fn shape_words_drop_tags_but_size_and_squeeze_space() {
+    fn shape_words_drop_tags_but_shape_tags_and_squeeze_space() {
         assert_eq!(
             shape_words("#a fix  the #b hub #size/m #c"),
             "fix the hub #size/m"
@@ -521,6 +526,35 @@ mod tests {
         assert_eq!(shape_words("  x\t#t\ty  "), "x y");
         assert_eq!(shape_words("a#b c # d"), "a#b c # d");
         assert_eq!(shape_words(""), "");
+        assert_eq!(
+            shape_words("#a fix #needs/cluster #tier/2 #after/ar-9 #why/x"),
+            "fix #needs/cluster #tier/2"
+        );
+        // NEGATIVE CONTROL: a tag that only starts like a kept one is dropped
+        assert_eq!(shape_words("fix #sizes/x #needsmore #tiering"), "fix");
+    }
+
+    #[test]
+    fn shape_sig_changes_when_shaping_only_adds_a_needs_tag() {
+        // pmp-508: tagging #needs/cluster was the whole shaping fix, and return refused it as unchanged.
+        let feed = |text: &str| {
+            format!(r#"{{"rows":[{{"project":"ar","id":"ar-1","state":"open","text":"{text}"}}]}}"#)
+        };
+        let sig = |text: &str| {
+            let f = feed(text);
+            shape_sig(
+                &Fake::new(&[("board --json --id ar-1", 0, f.as_str())]),
+                "ar",
+                "ar-1",
+            )
+        };
+        let was = sig("Fix the hub #size/s #why/x");
+        assert!(was.is_some());
+        assert_ne!(sig("Fix the hub #size/s #why/x #needs/cluster"), was);
+        assert_ne!(sig("Fix the hub #size/s #why/x #tier/2"), was);
+        // NEGATIVE CONTROL: a gate tag fleet code moves, or one dispatch does not judge by, leaves it
+        assert_eq!(sig("Fix the hub #size/s #why/x #after/ar-9"), was);
+        assert_eq!(sig("Fix the hub #size/s #why/x #area/hub"), was);
     }
 
     #[test]

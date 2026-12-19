@@ -194,11 +194,15 @@ remote) case "$2" in
   *) cat "$NOTES_FIXTURE/${*: -1}.url.of.$key" 2>/dev/null || cat "$NOTES_FIXTURE/${*: -1}.url" 2>/dev/null || cat "$NOTES_FIXTURE/origin.url" 2>/dev/null || echo git@github.com:o/r.git ;;
   esac ;;
 # remote.tip: origin's tip of the asked branch, as `git ls-remote` prints it (nothing when absent)
-# remote.fail: the call fails (no network); a decoy ref that only tail-matches comes first
+# remote.fail: the call fails (no network); remote.fail.of.<key>: only that checkout's call fails (its forge is down)
+# a decoy ref that only tail-matches comes first
 # heads.of.<dir's basename>: the branches `git -C <dir> ls-remote --heads origin <item> '<item>-*'` lists, as printed
-ls-remote) [ ! -f "$NOTES_FIXTURE/remote.fail" ] || { echo 'fatal: unable to access' >&2; exit 128; }
+ls-remote) [ ! -f "$NOTES_FIXTURE/remote.fail" ] && [ ! -f "$NOTES_FIXTURE/remote.fail.of.$key" ] || { echo 'fatal: unable to access' >&2; exit 128; }
   [ "$2" != --heads ] || { cat "$NOTES_FIXTURE/heads.of.$(basename "$dir")" 2>/dev/null || true; exit 0; }
   [ ! -f "$NOTES_FIXTURE/remote.tip" ] || printf 'ffffffffffffffff\trefs/heads/x/%s\n%s\t%s\n' "$3" "$(cat "$NOTES_FIXTURE/remote.tip")" "$3" ;;
+# cached.of.<key>: the heads that checkout's last fetch cached, as `for-each-ref refs/remotes/origin/` prints them for
+# pair_cached_heads ("<oid>\trefs/heads/<b>"; nothing when absent: never fetched)
+for-each-ref) cat "$NOTES_FIXTURE/cached.of.$key" 2>/dev/null || true ;;
 # worktree.list: what `git worktree list --porcelain` prints (nothing when absent)
 worktree) cat "$NOTES_FIXTURE/worktree.list" 2>/dev/null || true ;;
 # not.ancestor: the merge commit is not on the base branch (merge_proof refuses)
@@ -219,7 +223,9 @@ merge-tree) [ ! -f "$NOTES_FIXTURE/tree.conflicts" ] || { : >"$NOTES_FIXTURE/mer
   [ "$2" != --write-tree ] || cat "$NOTES_FIXTURE/merge.tree" 2>/dev/null || echo 0123456789abcdef ;;
 # after-merge: the base's .agent-land/after-merge (none when absent); any other show prints nothing
 # role-targets: the merged commit's .agent-land/role-targets (none when absent)
+# queue-statuses: the base's .agent-land/queue-statuses (none when absent)
 show) case "$2" in *:.agent-land/after-merge) cat "$NOTES_FIXTURE/after-merge" 2>/dev/null || exit 128 ;;
+  *:.agent-land/queue-statuses) cat "$NOTES_FIXTURE/queue-statuses" 2>/dev/null || exit 128 ;;
   *:.agent-land/role-targets) cat "$NOTES_FIXTURE/role-targets" 2>/dev/null || exit 128 ;; esac ;;
 # tree/: the files of the commit git archive packs (an empty tar when absent)
 archive) mkdir -p "$NOTES_FIXTURE/tree"; tar -C "$NOTES_FIXTURE/tree" -cf - . ;;
@@ -517,7 +523,12 @@ case "$method $path" in
 'GET git/commits/'*) n=$(cat "$F/fj.mirror.lacks" 2>/dev/null || echo 0)
   [ "$n" -eq 0 ] || { echo $((n - 1)) >"$F/fj.mirror.lacks"; echo '{"message":"object does not exist"}'; echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22; }
   echo '{}' ;;
-'GET branch_protections') cat "$F/fj.protections" 2>/dev/null || echo '[]' ;;
+# fj.protections.403: the token is no repo admin, so the rules read is refused (home-config, ar-10593)
+'GET branch_protections') [ ! -f "$F/fj.protections.403" ] || { echo '{"message":"user should be an owner or a collaborator with admin write of a repository"}'; echo 'curl: (22) The requested URL returned error: 403' >&2; exit 22; }
+  cat "$F/fj.protections" 2>/dev/null || echo '[]' ;;
+# fj.branch: the base's own branch read, which needs no admin; fj.branch.fail: it fails too
+'GET branches/'*) [ ! -f "$F/fj.branch.fail" ] || { echo 'curl: (7) Failed to connect' >&2; exit 7; }
+  cat "$F/fj.branch" 2>/dev/null || echo '{"name":"main","protected":false,"enable_status_check":false}' ;;
 # fj.prior.json: an earlier Forgejo PR, #1641 (in o/r or o/hc), that the item records
 'GET pulls/1641') cat "$F/fj.prior.json" ;;
 # fj.search.json: the owner's open PRs (page 1; later pages none); fj.search.fail: the search fails;

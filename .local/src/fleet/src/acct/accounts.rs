@@ -44,11 +44,7 @@ impl Ctx {
 
     /// `(name, dir)` per account line (account.rs's `parse`): dir empty for the main one.
     pub fn accounts(&self) -> Vec<(String, String)> {
-        let text = std::fs::read(&self.accounts_file).unwrap_or_default();
-        account::parse(&String::from_utf8_lossy(&text), &self.home)
-            .into_iter()
-            .map(|a| (a.name, a.dir))
-            .collect()
+        accounts_in(&self.accounts_file, &self.home)
     }
 
     /// That account's dir (empty for main), or the line `dir_of` prints for a name the file lacks.
@@ -96,6 +92,16 @@ impl Ctx {
 pub fn accounts_lines(list: &[account::Account]) -> String {
     list.iter()
         .map(|a| format!("{}\x1f{}\n", a.name, a.dir))
+        .collect()
+}
+
+/// `(name, dir)` per line of the accounts file `file`, dirs read against `home`; none when it
+/// cannot be read.
+pub fn accounts_in(file: &Path, home: &Path) -> Vec<(String, String)> {
+    let text = std::fs::read(file).unwrap_or_default();
+    account::parse(&String::from_utf8_lossy(&text), home)
+        .into_iter()
+        .map(|a| (a.name, a.dir))
         .collect()
 }
 
