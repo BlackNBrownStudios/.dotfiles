@@ -545,6 +545,37 @@ EOF
   assert_output --partial "COMPLETE: origin at"
 }
 
+@test "an item requeued while a sync merges is in one state directory after it, as no merge runs in the working tree (ar-10566)" {
+  peer a; peer b
+  local q="$SANDBOX/b/queue" n=20261218-133619-ar-10545.md
+  mkdir -p "$q/running" "$q/queued"
+  printf 'slug: ar-10545\nsession: lab:dotfiles-agent-14\nstarted: 2026-12-18T23:20:53Z\n---\ntask\n' > "$q/running/$n"
+  on b --now
+  echo 'state: a' > "$SANDBOX/a/queue/other.md"
+  on a --now
+  echo 'state: b' > "$q/item.md"
+  git -C "$SANDBOX/b" commit -q -am b
+  # The requeue lands mid-merge: inside a merge strategy (where a `git merge` in the working tree runs it, and a
+  # failed one puts back the stash it took first: razer-laptop, 2026-12-18, ar-10545), or just before a fast-forward.
+  mkdir -p "$SANDBOX/bin"
+  cat > "$SANDBOX/bin/requeue" <<EOF
+#!/usr/bin/env bash
+[ -e "$q/running/$n" ] || exit 0
+{ sed -n '/^---\$/q;p' "$q/running/$n" | grep -v '^started:'; printf 'end_reason: provider\n'; sed -n '/^---\$/,\$p' "$q/running/$n"; } > "$q/queued/$n"
+rm "$q/running/$n"
+EOF
+  printf '#!/usr/bin/env bash\n"%s/bin/requeue"\nexit 2\n' "$SANDBOX" > "$SANDBOX/bin/git-merge-requeue"
+  local real; real=$(command -v git)
+  printf '#!/usr/bin/env bash\ncase " $* " in *" merge "*" --ff-only "*) "%s/bin/requeue" ;; esac\nexec "%s" "$@"\n' "$SANDBOX" "$real" > "$SANDBOX/bin/git"
+  chmod +x "$SANDBOX/bin/requeue" "$SANDBOX/bin/git-merge-requeue" "$SANDBOX/bin/git"
+  git -C "$SANDBOX/b" config pull.twohead requeue
+  PATH="$SANDBOX/bin:$PATH" run on b --now
+  assert_equal "$(cd "$q" && ls queued running | grep -c ar-10545)" 1
+  grep -qx 'end_reason: provider' "$q/queued/$n"
+  assert_success
+  assert_equal "$(show "$ORIGIN" queue/other.md)" "state: a"
+}
+
 @test "an origin with unrelated history stops the sync like a conflict, never a silent retry" {
   peer b
   local other="$SANDBOX/other"
