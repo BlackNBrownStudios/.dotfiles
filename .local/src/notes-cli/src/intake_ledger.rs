@@ -5,7 +5,9 @@
 //! workstation's record missed every row razer's inbox-triage filed (2026-12-07). It also keeps the
 //! improvements `notes improve` wrote (no host's record held another's: 90 lines reached
 //! `improvements.md` from 2026-12-08 on and `notes log` showed none, ar-8792) and the verdicts that
-//! turned a proposal away, which the keyed outbox dedupe reads on every host.
+//! turned a proposal away, which the keyed outbox dedupe reads on every host. And it keeps the
+//! dispatch steps ([`is_dispatch_step`]), which store-sync's pull feed hands to coord-watch
+//! on every other host.
 
 use crate::config::Profile;
 use crate::ingest::{self, Event};
@@ -27,6 +29,21 @@ fn is_improvement(e: &Event) -> bool {
     e.action == "improvement" && !e.to.is_empty()
 }
 
+/// The chain steps ([`crate::ingest::Event::is_intake`] is false) a coordinator acts on that no
+/// queue move carries: fleet-dispatch's starts, reaps, holds and skips (`dispatch`), its promotions
+/// (`promote`), and the merges and settles (`land`). The `queue` stage's moves reach every host as
+/// store-sync's own feed lines already.
+const DISPATCH_STAGES: [&str; 3] = ["dispatch", "promote", "land"];
+
+/// Whether `e` is a dispatch step ([`DISPATCH_STAGES`]). Only the writing host's record
+/// holds one: the lease holder imports its workers' lines and no host imports the holder's, so a
+/// coordinator on any other machine never saw a requeue, a reap, a hold or a failed land (ar-10587).
+fn is_dispatch_step(e: &Event) -> bool {
+    e.stage
+        .as_deref()
+        .is_some_and(|s| DISPATCH_STAGES.contains(&s))
+}
+
 /// The local days of ledger files a host keeps: `notes log --days 7` plus a day of zone skew.
 pub(crate) const KEEP_DAYS: i64 = 8; // mechanism: covers a week's log read plus a day of zone skew
 
@@ -46,11 +63,12 @@ fn dir(p: &Profile) -> Option<std::path::PathBuf> {
 /// filed on a board, an improvement kept in a project's `improvements.md`, or a verdict that turned
 /// away a proposal an automated writer made
 /// ([`crate::outbox::turns_away`], a line with its `#from/` tag: the person's own capture stays
-/// off the synced store). The keyed dedupe reads it ([`verdicts_elsewhere`]), so a row one host's
+/// off the synced store), or a dispatch step ([`is_dispatch_step`]). The keyed dedupe reads it ([`verdicts_elsewhere`]), so a row one host's
 /// triage dropped is not proposed again from another (ar-8529). The first write of a day deletes this host's files past [`KEEP_DAYS`]. Best
 /// effort, like [`ingest::record`], which calls it.
 pub(crate) fn note(p: &Profile, e: &Event) {
-    let row = (e.lane == "agent" && !board_of(e).is_empty()) || is_improvement(e);
+    let row =
+        (e.lane == "agent" && !board_of(e).is_empty()) || is_improvement(e) || is_dispatch_step(e);
     if !row && !(crate::outbox::turns_away(e) && e.text.contains("#from/")) {
         return;
     }
@@ -389,6 +407,44 @@ mod tests {
         let today = chrono::Local::now().date_naive();
         assert!(elsewhere(&here, today, today).is_empty());
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_dispatch_step_is_ledgered_and_stays_out_of_the_logs_rows() {
+        // ar-10587: a reap's requeue on the lease holder reached only its own record, so a
+        // coordinator on another machine never woke on it.
+        let dir = std::env::temp_dir().join(format!("gate-ledger-chain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = crate::config::test_profile(dir.to_str().unwrap());
+        let step = |stage: &str, action: &str| {
+            let mut e = Event::new(action, "game", "", "PR green with nobody on it");
+            e.stage = Some(stage.into());
+            e.item = Some("fix-crash".into());
+            e
+        };
+        // NEGATIVE CONTROL: an agent-queue write and a row write are no dispatch step this keeps.
+        note(&p, &step("queue", "item-moved"));
+        note(&p, &step("backlog", "started"));
+        assert!(!super::dir(&p).unwrap().exists());
+        for (stage, action) in [
+            ("dispatch", "requeued"),
+            ("dispatch", "parked"),
+            ("promote", "promoted"),
+            ("land", "land-failed"),
+        ] {
+            note(&p, &step(stage, action));
+        }
+        let day = chrono::Local::now().date_naive();
+        let kept =
+            std::fs::read_to_string(super::dir(&p).unwrap().join(format!("{day}.jsonl"))).unwrap();
+        assert_eq!(kept.lines().count(), 4, "{kept}");
+        // On another host it is no row that host's log counts as admitted.
+        let theirs = p.intake_ledger.join("holder-host");
+        std::fs::create_dir_all(&theirs).unwrap();
+        std::fs::write(theirs.join(format!("{day}.jsonl")), &kept).unwrap();
+        assert!(elsewhere(&p, day, day).is_empty());
+        assert_eq!(for_trace(&p, day, day).len(), 4);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

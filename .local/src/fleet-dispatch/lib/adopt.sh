@@ -228,20 +228,22 @@ human_merges_pr() {
 # only while the PR is red on nothing but checks red on its base too (base_red_only): that red is the base's,
 # which the after: item is fixing, and a try each pass found nothing of the branch's to fix, spent its
 # DISPATCH_FIX_TRIES and asked the human (ar-10115). A red of its own still gets fix-ci, so it is green when
-# that item lands. Says it once on the item's note. Fails when no after: item is live.
+# that item lands. Says it once on the item's note and once as a `parked` event naming the item, its row and its PR:
+# a note is item-set, which coord-watch drops, so a green stacked PR held in review woke no coordinator (ar-10587).
+# Fails when no after: item is live.
 stack_held() {
-  local a on='' pr note base
+  local a on='' pr note base project row old
   for a in $(jq -r '.after // ""' <<<"$2"); do
     [[ ! "$(item_state "$a")" =~ ^(queued|running|review)$ ]] || { on=$a; break; }
   done
   [ -n "$on" ] || return 1
-  pr=$(jq -r '.pr // ""' <<<"$2")
+  IFS=$'\x1f' read -r pr project row old < <(jq -r '[.pr // "", .project // "", (.row // "" | sub(".*:"; "")), .note // ""] | join("\u001f")' <<<"$2")
   note="PR $pr $3, stacked: its lander starts once $on closes ok"
   if [ "$4" = fix-ci ]; then
     base=$(base_red_only "$2") || return 1
     note="PR $pr red only on checks red on $base too, stacked: its fix-ci starts once $on closes ok"
   fi
-  [ "$(jq -r '.note // ""' <<<"$2")" = "$note" ] || { agent-queue set "$1" "note=$note" >/dev/null; logline "queue item $1: $note"; }
+  [ "$old" = "$note" ] || { agent-queue set "$1" "note=$note" >/dev/null; logline "queue item $1: $note"; dispatch_event parked "$project" "$note" --item "$1" ${row:+--id "$row"} --pr "$pr"; }
   return 0
 }
 
