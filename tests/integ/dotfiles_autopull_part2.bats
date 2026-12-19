@@ -90,4 +90,10 @@ load 'dotfiles_autopull'
   # Linked, it is a tool like any other: a later pass says nothing about linking it.
   run "$PULL" --now "$PUB"
   refute_line --partial 'linked newt'
+  # agent-web is the holder's (web_needs): a home without its link builds none.
+  rm "$HOME/.local/bin/agent-web"
+  : >"$NOTES_FIXTURE/calls.log"
+  run "$PULL" --now "$PUB"
+  assert_not_called "src/.local/src/agent-web"
+  assert [ ! -e "$HOME/.local/bin/agent-web" ]
 }

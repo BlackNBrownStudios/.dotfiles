@@ -424,7 +424,9 @@ rust_targets() {
 }
 
 # unlinked_tools -> "<name><TAB><its built binary path in the public checkout>" per tool the installer builds
-# (its local_rust_tools, the list fleet-node ready reads) that has nothing at ~/.local/bin/<name> here.
+# (its local_rust_tools, the list fleet-node ready reads) that has nothing at ~/.local/bin/<name> here, but
+# agent-web: as in fleet-node's tool_needs, only the holder serves it and the fleet-worker play installs it
+# (web_needs), so a home without it builds none.
 # rust_targets lists each, so the after round builds it, and link_unlinked links it once built: #6321 added
 # kblab to that list, and with no link nothing built it on any home, so every lease home read not ready
 # (ar-10550).
@@ -433,6 +435,7 @@ unlinked_tools() {
   [ -r "$f" ] || return 0
   bash -c '. "$1" >/dev/null 2>&1; local_rust_tools' _ "$f" | while IFS= read -r entry; do
     name=${entry%%:*}
+    [ "$name" != agent-web ] || continue
     [ -e "$BIN_DIR/$name" ] || [ -L "$BIN_DIR/$name" ] || printf '%s\t%s\n' "$name" "${REPOS[0]}/${entry#*:}/target/release/$name"
   done
 }
