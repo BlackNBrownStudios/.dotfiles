@@ -763,7 +763,7 @@ prompt_rows() {
   # and bash-stdout/stderr are skipped. A slash command shows as its name and arguments, wherever the harness put
   # <command-name>; a `!cmd` as "! cmd"; a paste as its text. Any other prompt, `<div>` too, shows.
   local hp
-  hp=$(agent-ask harness-prefixes) || { echo "sessions: no harness notices (agent-ask harness-prefixes)" >&2; return 1; }
+  hp=$(agent-ask harness-prefixes) || { echo "sessions: no harness notices (agent-ask harness-prefixes gave none: the table is empty, or the binary is older than the verb)" >&2; return 1; }
   # bounded: a number, flag or timestamp
   jq -r --argjson hp "$hp" 'select(.type == "user" and (.isSidechain | not) and (.isMeta | not)
                 and (.isCompactSummary | not) and .timestamp != null)

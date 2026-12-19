@@ -156,7 +156,7 @@ sweep_board() {
   local board="$1" repos="$2" since msgs text open_rows prs prompt wd out rc line quote row tier size
   local done_is human tags asked floor; shift 2
   since="$ASK_SWEEP_DIR/since/$board"
-  HP="$(agent-ask harness-prefixes)" || { FAULT=1; say "$board: no harness notices (agent-ask harness-prefixes)"
+  HP="$(agent-ask harness-prefixes)" || { FAULT=1; say "$board: no harness notices (agent-ask harness-prefixes gave none: the table is empty, or the binary is older than the verb)"
     proof_why "$board: harness-prefixes table missing or empty"; return 1; }
   # Oldest first up to ASK_SWEEP_MSG_BYTES: the prompt is one argument, and Linux limits one to
   # 128 KB. What does not fit is past the watermarks this call moves, so the next run reads it.

@@ -250,7 +250,14 @@ fn resumable_verb(args: &[String]) -> i32 {
 /// fleet types or a notice the harness submits: what `settle-session` checks), 1 when neither
 /// does, 2 with the reason on stderr when a table has no entries.
 fn typed_verb(args: &[String]) -> i32 {
-    match agent_core::prefixes::typed_by_fleet(&args.join(" ")) {
+    use agent_core::prefixes as p;
+    let (read, text): (fn(&str) -> Result<bool, String>, String) =
+        match args.first().map(String::as_str) {
+            Some("--fleet") => (p::fleet_typed_checked, args[1..].join(" ")),
+            Some("--harness") => (p::harness_text_checked, args[1..].join(" ")),
+            _ => (p::typed_by_fleet, args.join(" ")),
+        };
+    match read(&text) {
         Ok(true) => 0,
         Ok(false) => 1,
         Err(why) => {

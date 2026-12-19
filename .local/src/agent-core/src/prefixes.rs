@@ -101,22 +101,36 @@ pub fn harness_prefixes_json() -> Option<String> {
     (!table.is_empty()).then(|| serde_json::json!(table).to_string())
 }
 
-/// Whether the tables say a prompt is not the human typing (`harness_text`, then `fleet_typed`):
-/// Ok(true) one says so, Ok(false) neither does, Err(why) a table has no entries, so a caller can
-/// fail closed instead of reading the text as the human.
-pub fn typed_by_fleet(text: &str) -> Result<bool, String> {
+fn no_entries(src: &str) -> String {
+    format!("typed-prefixes: no entries in {src}")
+}
+
+/// `fleet_typed`, but Err(why) when the typed table has no entries, so a caller can fail closed
+/// instead of reading the text as the human.
+pub fn fleet_typed_checked(text: &str) -> Result<bool, String> {
     let t = tables();
-    let empty = |src: &str| format!("typed-prefixes: no entries in {src}");
-    if t.harness.is_empty() {
-        return Err(empty(&t.harness_src));
-    }
-    if harness_text(text) {
-        return Ok(true);
-    }
     if t.typed.is_empty() {
-        return Err(empty(&t.typed_src));
+        return Err(no_entries(&t.typed_src));
     }
     Ok(fleet_typed(text))
+}
+
+/// `harness_text`, but Err(why) when the harness table has no entries.
+pub fn harness_text_checked(text: &str) -> Result<bool, String> {
+    let t = tables();
+    if t.harness.is_empty() {
+        return Err(no_entries(&t.harness_src));
+    }
+    Ok(harness_text(text))
+}
+
+/// Whether the tables say a prompt is not the human typing (`harness_text`, then `fleet_typed`):
+/// Ok(true) one says so, Ok(false) neither does, Err(why) a table has no entries.
+pub fn typed_by_fleet(text: &str) -> Result<bool, String> {
+    if harness_text_checked(text)? {
+        return Ok(true);
+    }
+    fleet_typed_checked(text)
 }
 
 #[cfg(test)]
@@ -196,5 +210,15 @@ mod tests {
         let (text, src) = source("PREFIXES_TEST_TABLE", "task kept\n", "default");
         assert_eq!((text.as_str(), src.as_str()), ("task kept\n", "default"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn each_table_answers_for_itself() {
+        // A fleet-typed text is not harness text, and a notice is not fleet-typed.
+        assert_eq!(fleet_typed_checked("/wind-down"), Ok(true));
+        assert_eq!(harness_text_checked("/wind-down"), Ok(false));
+        let notice = "<task-notification> <task-id>x</task-id>";
+        assert_eq!(harness_text_checked(notice), Ok(true));
+        assert_eq!(fleet_typed_checked(notice), Ok(false));
     }
 }

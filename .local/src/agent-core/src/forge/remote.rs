@@ -279,11 +279,14 @@ mod tests {
     #[test]
     fn a_linked_worktree_is_linked_and_a_main_checkout_or_a_plain_directory_is_not() {
         let root = std::env::temp_dir().join(format!("linked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
         let main = root.join("main");
         let linked = root.join("linked");
         std::fs::create_dir_all(&main).unwrap();
         let run = |dir: &Path, args: &[&str]| {
             let ok = Command::new("git")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
                 .arg("-C")
                 .arg(dir)
                 .args(["-c", "user.name=t", "-c", "user.email=t@t"])

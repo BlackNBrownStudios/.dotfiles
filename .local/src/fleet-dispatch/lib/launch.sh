@@ -84,7 +84,7 @@ new_sid() {
 # map that cannot say is said, and the pane is not waited on (it is launched by then).
 set_ready() {
   local why
-  ready=$(ask_read launch-ready "$HARNESSES" "$1" "$2") || { why=$ready; ready=''; say "start: $1's ready is unknown, so its pane is not waited on: $why"; }
+  ready=$(ask_read launch-ready "$HARNESSES" "$1" "$2") || { why=${ready:-no answer from agent-ask launch-ready, a binary older than the verb? rebuild it}; ready=''; say "start: $1's ready is unknown, so its pane is not waited on: $why"; }
 }
 
 # launch_mode <harness> <mode> -- set the caller's flags and ready: claude's flags for that mode, and the

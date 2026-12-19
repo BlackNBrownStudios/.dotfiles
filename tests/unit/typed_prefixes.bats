@@ -16,10 +16,10 @@ setup() {
   TYPED_PREFIXES="$REPO_ROOT/.config/agent-panel/typed-prefixes.conf"
 }
 
-# agent-ask typed <text>: rc 0 for text the tables say is not the human (a fleet prompt or harness text), 1 for the human,
-# 2 for a table with no entries.
-fleet_typed() { agent-ask typed "$1"; }
-harness_text() { agent-ask typed "$1"; }
+# agent-ask typed --fleet|--harness <text>: rc 0 for text that table says is not the human, 1 for the human,
+# 2 for a table with no entries. Each reads its own table, so a text in the wrong one fails.
+fleet_typed() { agent-ask typed --fleet "$1"; }
+harness_text() { agent-ask typed --harness "$1"; }
 
 # The literal text each writer types, up to its first expansion: one line per text.
 writer_texts() {
@@ -92,6 +92,9 @@ EOF
   for p in 'a' 'yes, arm it' 'why did the [Cross-session idle notice] cancel it?' 'Caveat: only if CI is green'; do
     run -1 harness_text "$p"
   done
+  # The tables stay apart: a notice is not fleet-typed, and a fleet prompt is not harness text.
+  run -1 fleet_typed '<task-notification> <task-id>x</task-id>'
+  run -1 harness_text '/wind-down'
 }
 
 @test "a missing harness table says so with its own status" {
