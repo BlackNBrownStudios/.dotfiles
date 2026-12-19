@@ -16,29 +16,8 @@ impl Graph<'_> {
                 let Some((repo, num)) = pr_ref(word) else {
                     continue;
                 };
-                let repo = match repo {
-                    Some(r) => r,
-                    None => {
-                        // One repo mirrored on two forges is still one repo.
-                        let mut repos: Vec<String> = self
-                            .i
-                            .registry
-                            .map_or(vec![], |r| r.repos(&it.project))
-                            .iter()
-                            .map(|r| repo_key(r))
-                            .collect();
-                        repos.dedup();
-                        if let [one] = &repos[..] {
-                            one.clone()
-                        } else {
-                            self.bare.push(Bare {
-                                slug: it.slug.clone(),
-                                project: it.project.clone(),
-                                repos: repos.len(),
-                            });
-                            continue;
-                        }
-                    }
+                let Some(repo) = repo.or_else(|| self.one_repo(it)) else {
+                    continue;
                 };
                 // A PR two items name is the one that landed it: the item that says merged.
                 let key = (repo.clone(), num);
@@ -53,9 +32,38 @@ impl Graph<'_> {
                 self.item_refs.push((n, repo, num));
             }
         }
-        // A PR merged outside `agent-land --item` (a train, a hand merge) is on no item's record,
-        // but its body's `Item:` line still names the item it served.
-        let slug_at: HashMap<&str, usize> = items
+        self.index_bodies();
+    }
+
+    /// The one repo a bare `pr:N` of `it` reads through, its project's; None (kept in `bare`)
+    /// for a project with none or several.
+    fn one_repo(&mut self, it: &Item) -> Option<String> {
+        // One repo mirrored on two forges is still one repo.
+        let mut repos: Vec<String> = self
+            .i
+            .registry
+            .map_or(vec![], |r| r.repos(&it.project))
+            .iter()
+            .map(|r| repo_key(r))
+            .collect();
+        repos.dedup();
+        if let [one] = &repos[..] {
+            return Some(one.clone());
+        }
+        self.bare.push(Bare {
+            slug: it.slug.clone(),
+            project: it.project.clone(),
+            repos: repos.len(),
+        });
+        None
+    }
+
+    /// A PR merged outside `agent-land --item` (a train, a hand merge) is on no item's record,
+    /// but its body's `Item:` line still names the item it served.
+    fn index_bodies(&mut self) {
+        let slug_at: HashMap<&str, usize> = self
+            .i
+            .items
             .iter()
             .enumerate()
             .map(|(n, it)| (it.slug.as_str(), n))
