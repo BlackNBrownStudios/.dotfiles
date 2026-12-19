@@ -10,7 +10,7 @@ use super::ledger::die;
 use super::sys::{self, cmd};
 use crate::acct::accounts::env_set;
 use crate::acct::park::sys::bridge_out;
-use crate::json::Value;
+use crate::json::{count as num, Value};
 use std::path::{Path, PathBuf};
 
 /// The due lines that start a pass on the next run, past the debounce: a red (nightly, shared,
@@ -361,10 +361,6 @@ impl Reader {
         let (size, key) = size_of(task);
         Ok((size, self.setting(&format!("BUDGET_{key}"))?))
     }
-}
-
-fn num(n: usize) -> Value {
-    Value::Num(n as f64)
 }
 
 /// A value as jq's string interpolation writes it: a string bare, anything else as JSON.

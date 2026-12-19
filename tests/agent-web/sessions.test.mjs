@@ -31,7 +31,7 @@ const ctx = vm.createContext({
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] }),
   localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "waiting.js", "watch.js", "actions.js", "shepherd.js", "sessions.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "table.js", "waiting.js", "watch.js", "actions.js", "shepherd.js", "sessions.js", "reports.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 const agent = (target, o) => ({ target, session: target + "-id", status: "idle", summary: { text: "" }, project: "dotfiles", ...o });
 const state = (target, bucket, o) => ({ target, session_id: target + "-id", bucket, topic: `task of ${target}`, idle_min: 5, ...o });
@@ -59,9 +59,9 @@ const ROWS = [
 const TABLE = { q: "", state: "", shown: 3, total: 3, facets: [{ key: "project", clear: "", on: [], values: [{ q: "project:dotfiles", value: "dotfiles", n: 3, pct: 50, on: false }] }],
   states: [{ name: "live", n: 2 }, { name: "running", n: 0 }, { name: "needs you", n: 1, tone: "bad" }, { name: "stalled", n: 1, tone: "warn" }, { name: "ended today", n: 1, tone: "ok", means: note("ended today") }, { name: "all", n: 3 }],
   columns: ["bucket", "project", "task", "by", "pr", "phases", "idle", "ctx", "acct", "harness", "close", "item", "source", "session", "machine"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "asc" })) };
-const CAP = { parts: [{ name: { role: "chip", text: "LIVE" }, value: { role: "chip", text: "38" }, sub: { role: "sub", text: "14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other" }, text: { role: "note", text: "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other" }, warn: false, action: null, confirm: { role: "note", text: "" } },
-  { name: { role: "chip", text: "DISPATCH" }, value: { role: "chip", text: "on" }, sub: { role: "sub", text: "next 13:01" }, text: { role: "note", text: "dispatch on, next 13:01" }, warn: false, action: null, confirm: { role: "note", text: "" } },
-  { name: { role: "chip", text: "SHEPHERD" }, value: { role: "chip", text: "stopped" }, sub: { role: "sub", text: "" }, text: { role: "note", text: "shepherd timer stopped" }, warn: true, action: "runners-reload", confirm: { role: "note", text: "Reload the runners?" } }], live: 38, unlinked: 21, errors: ["fleet-dispatch headroom: exit 1"] };
+const CAP = { parts: [{ text: { role: "note", text: "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other" }, warn: false, quiet: true, action: null, confirm: { role: "note", text: "" } },
+  { text: { role: "note", text: "dispatch on, next 13:01" }, warn: false, quiet: true, action: null, confirm: { role: "note", text: "" } },
+  { text: { role: "note", text: "shepherd timer stopped" }, warn: true, quiet: false, action: "runners-reload", confirm: { role: "note", text: "Reload the runners?" } }], live: 38, unlinked: 21, errors: ["fleet-dispatch headroom: exit 1"] };
 // GET /api/action's rows the tests press (hub-core action_table::table, serialized).
 const ROWS_ACT = [
   { name: "runners-reload", label: "Reload", describe: "re-arm the timers", danger: false, confirm: "once", on: "runners", params: [] },
@@ -86,15 +86,12 @@ function setup() {
   run(`querySet("/api/watch", wst.data); querySet("/api/sessions/capacity", sst.cap); querySet(sst.path(), sst.data)`);
 }
 
-test("the header is hub-core's parts as typed tiles: a stopped timer is amber with a Reload, and nothing runs until confirmed", async () => {
+test("the header draws only the parts with something to act on: a stopped timer is amber with a Reload, and nothing runs until confirmed", async () => {
   setup();
   run("sst.render()");
   let html = boxes["ov-sessions"].innerHTML;
-  assert.match(html, /<div class="kb-tiles roomy stats">/);
-  assert.match(html, /<div class="kb-tile" style="--c:var\(--b-working\)"><span class="tl">LIVE<\/span><span class="tv">38<\/span><span class="ts1">14 hand, 18 dispatched \(0\/40 run units, 3 per pass\), 6 other<\/span><\/div>/);
-  assert.match(html, /<span class="tl">DISPATCH<\/span><span class="tv">on<\/span><span class="ts1">next 13:01<\/span>/);
-  assert.doesNotMatch(html, / \| /, "no run-on line of parts");
-  assert.match(html, /<div class="kb-tile" style="--c:var\(--b-stalled\)"><span class="tl">SHEPHERD<\/span><span class="tv">stopped<\/span><span class="ts1"> <span class="abar" data-abar="cap:2"><button class="btn sm" data-abn="runners-reload"[^>]*>Reload<\/button>/);
+  assert.doesNotMatch(html, /kb-tiles roomy stats|LIVE|DISPATCH|dispatch on/, "the live count is the table's own chip and an on timer says nothing, so no tile restates them");
+  assert.match(html, /<div class="capline"><span class="capwarn">shepherd timer stopped<\/span> <span class="abar" data-abar="cap:2"><button class="btn sm" data-abn="runners-reload"[^>]*>Reload<\/button>/);
   assert.equal(html.match(/data-abn/g).length, 1, "a running timer has no button");
   assert.match(html, /21 of 38 live sessions have no queue item <button class="btn sm" data-unlinked>Show/);
   assert.match(html, /fleet-dispatch headroom: exit 1/, "what could not be read says so");
@@ -237,18 +234,18 @@ test("a due line's Skip bar is keyed by the line's key, so a check that moves it
   assert.deepEqual(bars, ["due:nudge STALLED: hub/a:1 idle Nm", "due:nudge STALLED: hub/a:1 idle Nm#2"]);
 });
 
-test("the table is the server's rows in its order, with the overview tiles and the facet", () => {
+test("the table is the server's rows in its order, with the state chips and the facet", () => {
   setup();
   run("sst.render()");
   const html = boxes["ov-sessions"].innerHTML;
   const order = ["hub/b:1", "lab/x:1", "ucp-394"].map((k) => html.indexOf(`data-key="${k}"`));
   assert.ok(order.every((i) => i >= 0), html);
   assert.deepEqual([...order].sort((a, b) => a - b), order);
-  assert.match(html, /<button class="kb-tile" data-tone="ok" data-ts="ended today" title="ended today"><span class="tl">ended today<\/span><span class="tv">1<\/span>/);
-  assert.doesNotMatch(html, /data-ts="live"|sessions-chips|class="seg fseg"/, "the tiles are the chips, so the small chip row is gone");
-  assert.match(html, /<button class="kb-tile on[^"]*"(?: data-tone="\w+")? data-ts=""[^>]*><span class="tl">live<\/span>/, "live, the opening view, is the lit first tile");
-  assert.match(html, /<button class="kb-tile" data-ts="all"/, "the ended rows are one tile away, under all");
-  assert.ok(html.indexOf("stiles") < html.indexOf("tqbar"), "the overview row sits on the search bar");
+  assert.match(html, /<button class="" data-ts="ended today" title="ended today">ended today <span class="n">1<\/span><\/button>/);
+  assert.doesNotMatch(html, /kb-tile/, "the bucket column already says each row's state, so the states are chips, not tiles");
+  assert.match(html, /<div class="seg fseg"><button class="on" data-ts="">live <span class="n">2<\/span>/, "live, the opening view, is the lit first chip");
+  assert.match(html, /<button class="" data-ts="all">all <span class="n">3<\/span>/, "the ended rows are one chip away, under all");
+  assert.ok(html.indexOf("seg fseg") < html.indexOf("tqbar"), "the chip row sits on the search bar");
   assert.match(html, /<input type="checkbox" data-tq data-fv="dotfiles" value="project:dotfiles"> <span>dotfiles<\/span> <span class="n">3 \(50%\)<\/span>/);
   assert.match(html, /#12 open <b class="ci pass">PASS<\/b>/);
   assert.match(html, /<td class="n">2\/4<\/td><td class="n">3m<\/td><td class="n">-<\/td><td>a<\/td>/);
@@ -274,13 +271,13 @@ test("a row says what the columns do not: parked, no session here, and where an 
 const PAGE = { name: "ucp-394", session_id: "s9", target: "", bucket: "DONE", task: { role: "name", text: "the <task>" }, idle: { role: "sub", text: "ended" }, errors: [{ role: "note", text: "notes board: exit 1" }], outcome: "card of s9",
   parts: [{ label: "Queue item", text: { role: "note", text: "ucp-394 (done, high)" }, link: "#queue", warn: false }, { label: "PR", text: { role: "note", text: "#1915 merged" }, link: "https://github.com/o/r/pull/1915", warn: false }, { label: "Asks", text: { role: "note", text: "1 open: ship?" }, link: null, warn: true }] };
 
-test("the overview has no spend tile (Costs owns it), and the tile in force clears the filter", () => {
+test("the overview has no spend tile (Costs owns it), and the chip in force clears the filter", () => {
   setup();
   run(`sst.data = { ...sst.data, table: { ...sst.data.table, state: "stalled", shown: 1 } }`);
   run("sst.render()");
   const html = boxes["ov-sessions"].innerHTML;
   assert.doesNotMatch(html, /SPEND/);
-  assert.match(html, /<button class="kb-tile on" data-tone="warn" data-ts="">/);
+  assert.match(html, /<button class="on" data-ts="">stalled <span class="n">1<\/span>/);
 });
 
 test("an opened session starts on its conversation, not its Details page", () => {
@@ -519,7 +516,7 @@ test("PARKED and CHAT have a colour of their own; a retired bucket takes CHAT's 
   }
 });
 
-test("under the table the last day starts shut with its lane count; the shepherd is its own inner tab, the changes and the rundowns are Log's", () => {
+test("under the table the last day starts shut with its lane count; the shepherd is its own inner tab, the changes are Log's and the rundowns Reports'", () => {
   setup();
   run("sst.render()");
   const html = boxes["ov-sessions"].innerHTML;
@@ -606,30 +603,6 @@ test("CTX meters a known window and says - for an unknown one, never 0%", () => 
   assert.doesNotMatch(stalled, /%</);
 });
 
-test("Log's ranked sessions are a shared table: the week worst first under tblHead, and an open row shows its card", () => {
-  setup();
-  run(`st.tab = "log"; st.arg = "ranked"; st.views = {}; rkt.data = null; ost.open = null; ost.cards = {}`);
-  run("sst.render()");
-  assert.doesNotMatch(boxes["ov-sessions"].innerHTML, /data-k="ranked"/, "the ranking is Log's, not the Sessions overview's");
-  run("rkt.render()");
-  assert.doesNotMatch(boxes["log-ranked"].innerHTML, /by friction/, "no prose head: the summary is the title");
-  assert.match(boxes["log-ranked"].innerHTML, /Loading\./, "nothing is read until the section opens");
-  const cols = ["friction", "session", "project", "wall", "cost", "prs", "why"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc" }));
-  run(`rkt.data = __d; ost.open = __d.rows[0].session_id; ost.cards[ost.open] = __d.card;`, { card: "fix the gate (6f296b73)\n  Time      work 2h05",
-    table: { q: "", state: "all", shown: 2, total: 2, columns: cols, facets: [], states: [{ name: "all", n: 2 }] },
-    rows: [
-      { session_id: "6f296b73-b7a5", project: "dotfiles", title: { role: "name", text: "fix the gate" }, friction: 11, why: { role: "note", text: "9 nudges" }, cost_usd: 41.2, duration_s: 22200, prs_merged: 24, prs_open: 0, prs_closed_unmerged: 1 },
-      { session_id: "aa11bb22-cc", project: "hub", title: { role: "title", text: "t" }, friction: 1, why: { role: "note", text: "1 denied" }, cost_usd: null, duration_s: null, prs_merged: 0, prs_open: 0, prs_closed_unmerged: 0 },
-    ] });
-  run("rkt.render()");
-  const html = boxes["log-ranked"].innerHTML;
-  assert.match(html, /title="sort by friction"/, "the headers are the served summary's, sortable");
-  assert.match(html, /<tr class="click" data-sid="6f296b73-b7a5"><td class="n">11<\/td><td>fix the gate <span class="muted">6f296b73<\/span>/);
-  assert.match(html, /<td class="n">6h10m<\/td><td class="n">\$41\.20<\/td><td class="n">24\/25<\/td>/);
-  assert.match(html, /<pre class="joblog">fix the gate \(6f296b73\)\n  Time/);
-  assert.equal(html.match(/joblog/g).length, 1, "only the open row shows a card");
-});
-
 test("an open session's facts are one line linking to the page, which shows the card itself", () => {
   setup();
   run("st.sel = st.agents[0]");
@@ -645,28 +618,34 @@ test("an open session's facts are one line linking to the page, which shows the 
   assert.equal(boxes.facts.hidden, true);
 });
 
-test("Log's Rundowns draw the page the server sent under its pager, every card shut until opened, and ask for the URL's page", async () => {
+test("Reports' Rundowns draw the page the server sent under its pager, every card shut until opened, and ask for the URL's page", async () => {
   const shst = vm.runInContext("shst", ctx), per = 30;
   Object.assign(shst, { data: null, err: null });
-  run('st.tab = "log"; st.arg = homeOf("log", "rundowns")[0]; st.views.log = "rdpg=2"');
-  ctx.renderLogRundowns();
-  assert.match(boxes["log-rundowns"].innerHTML, /Loading/, "the first render, before any data, says Loading");
+  run('st.tab = "reports"; st.arg = homeOf("reports", "rundowns")[0]; st.views.reports = "rdpg=2"');
+  assert.match(run("rundownsHtml()"), /Loading/, "the first render, before any data, says Loading");
   const rundowns = Array.from({ length: 3 }, (_, i) => ({ file: `r${per + i}.md`, title: { role: "title", text: `rundown-${per + i}` }, stamp: "2026-11-12 12:00 UTC", body: "a long sum-up" }));
   const fetch0 = ctx.fetch, asked = [];
   ctx.fetch = async (url) => { asked.push(url); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ rundowns, rundowns_table: { shown: per + 3, pager: { page: 2, pages: 2, per } }, stats: null, ledger: { due: [] } }) }; };
   await run("refreshShepherd()");
   ctx.fetch = fetch0;
   assert.deepEqual(asked, ["/api/shepherd?rdpg=2"]);
-  run('st.tab = "log"');
-  ctx.renderLogRundowns();
-  const h = boxes["log-rundowns"].innerHTML;
+  run('st.tab = "reports"');
+  const h = run("rundownsHtml()");
   assert.equal((h.match(/<details class="kb-card rd"/g) || []).length, 3, "every card the server sent");
   assert.doesNotMatch(h, /<details class="kb-card rd" open/, "the newest starts shut too (dashboards rule 4)");
   assert.match(h, /33 newest/);
   assert.match(h, /data-tbl="rd"[\s\S]*class="tpager"[\s\S]*rows 31-33 of 33/);
   assert.doesNotMatch(h, /data-all|older</);
+  // The reports' read out or failed: the rundowns still draw, the "reading" sits in Today's and Archive's groups.
+  const rps = vm.runInContext("rps", ctx), rps0 = { data: rps.data, err: rps.err };
+  Object.assign(rps, { data: null, err: "502 from /api/reports" });
+  run("renderReports()");
+  const page = boxes.reports.innerHTML;
+  assert.equal((page.match(/<details class="kb-card rd"/g) || []).length, 3, "the rundowns draw without the reports' read");
+  assert.match(page, /<div data-in="today" hidden><div class="kb-card err">502 from \/api\/reports/, "the read's error is in Today's group, hidden on Rundowns");
+  Object.assign(rps, rps0);
   Object.assign(shst, { data: null });
-  run('st.tab = "sessions"; st.arg = ""; st.views.log = ""');
+  run('st.tab = "sessions"; st.arg = ""; st.views.reports = ""');
 });
 
 test("a session opened here that wrote since carries the accent dot; the one in view and one never opened have none", () => {

@@ -3,8 +3,8 @@
 // table (the shared one, table.js), its KIND (lead or a lane) explained by the legend above it
 // (lanes.tsv, read by hub-core); a row opens its runner's page, and a lead's UNDER counts the live
 // sessions it oversees, which are the Sessions inner tab's rows. Who pays, where the tokens go and
-// what Langfuse sees are Costs' (costs.js). The judges' verdict lists are Log's Judges' verdicts
-// section. From /api/fleet (hub-core `fleet`, the same reader as the hub's Runners).
+// what Langfuse sees are Costs' (costs.js). A judge's verdicts are on its runner page. From
+// /api/fleet (hub-core `fleet`, the same reader as the hub's Runners).
 // `#sessions/runners/<runner>` is one runner's page, read from /api/fleet/runner only when it opens
 // (hub-core `fleet::runner`); app.js routes the retired `#fleet/<runner>` there.
 
@@ -24,8 +24,8 @@ const fst = tblTab({
 });
 
 // The answer judge's verdicts are a table of their own (`v` keys, hub_core::fleet::AskVerdict),
-// filtered on the server so the tiles count every verdict, not only the rows it sends: Log's
-// Judges section (vst) and the ask-judge runner page, which keeps them in the Sessions URL.
+// filtered on the server so the tiles count every verdict, not only the rows it sends: the
+// ask-judge runner page, which keeps them in the Sessions URL.
 const VERDICTS_PRE = "v";
 
 // The runner page's lists, each a table under its own view keys in the Sessions URL beside
@@ -38,7 +38,7 @@ const rst = { name: "", data: null, err: null, log: null, sel: "", open: new Set
 
 // The conf is a glance at the runner's file, its key/value lines: the server's `shown` of them
 // (agent-web RUNNER_ROWS), the rest drawn in place on its "+N more" (data-more). A list that lists
-// in Log ends in a link there (onLog).
+// in Log (the ingest steps, in Actions) ends in a link there (onLog).
 const pageRows = (list, key) => firstRows(list, rst.open.has(key) ? null : rst.data.shown);
 const moreButton = (n, key, word = "more") => (n > 0 ? `<button class="btn sm" data-more="${key}">+${n} ${word}</button>` : "");
 const pageMore = (list, key) => moreButton(list.length - pageRows(list, key).length, key);
@@ -128,22 +128,16 @@ const firstRows = (list, cap) => (cap == null ? list : list.slice(0, cap));
 
 const DISPATCH_COLS = { when: ["when", "n"], project: ["project"], owner: ["owner"], row: ["row"], verdict: ["verdict"], tier: ["tier", "n"], defined: ["defined"], reason: ["reason"] };
 
-// The dispatch judge's verdicts the server kept (Dispatch::view), newest first. Log's tblTab draws
-// the pager under it; the runner page's first few end in a link to Log, and their head is fixed
-// (`fixed`): it has no view to change there.
-function dispatchList(d, fixed = false) {
+// The dispatch judge's verdicts the server kept (Dispatch::view), newest first: the runner page's
+// first few, under a fixed head (it has no view to change there).
+function dispatchList(d) {
   const t = d.table;
   const rows = d.recent.map((v) => `<tr><td class="n">${when(v.ts)}</td><td>${esc(v.project)}</td><td>${esc(v.owner || "-")}</td><td>${cut(v.key)}</td>` +
     `<td><span class="chip sm" style="--c:${verdictColor(v.verdict)}">${esc(v.verdict)}</span></td><td class="n">${v.tier ?? "-"}</td>` +
     `<td>${v.clear == null ? "-" : v.clear ? "yes" : "no"}</td><td class="wrap muted">${clamp2(esc(v.reason.text), shownFull(v.reason))}</td></tr>`).join("");
-  return rows ? tblPanel(tblHead(t, DISPATCH_COLS, fixed), rows, "", { data: { list: "dispatch" } })
+  return rows ? tblPanel(tblHead(t, DISPATCH_COLS, true), rows, "", { data: { list: "dispatch" } })
     : `<div class="panel kb-scroll" data-list="dispatch"><div class="empty">${t.total ? "No verdict matches." : "No verdicts yet."}</div></div>`;
 }
-
-// The runner whose page draws a judge's tiles is the one whose conf names that extras block
-// (DETAIL=); no such conf, no link. Log's verdict headers link there.
-const pageFor = (d, detail) => (d.workers || []).find((w) => w.detail === detail)?.name;
-const pageLink = (name, label) => name ? `<a href="${hrefTo("runner", name)}">${label}</a>` : label;
 
 // judge-eval's numbers under the judge's current prompt; nothing is recounted here.
 function judgeTiles(j) {
@@ -172,8 +166,7 @@ const judgeWeek = (j) => `<div class="muted">7d: ${share(j.week.live_pct)} answe
 
 const VERDICT_COLS = { when: ["when", "n"], project: ["project"], type: ["type"], said: ["said"], question: ["question"], why: ["why"], you: ["you", "", true] };
 
-// The page of verdicts the server kept (Judge::view), newest first. Log's tblTab draws the pager
-// under it; the runner page ends its first page in a link to Log.
+// The page of verdicts the server kept (Judge::view), newest first: the runner page's first.
 function judgeRows(j) {
   const t = j.table;
   // Why, built once as its parts (the rule, the quoted evidence, the reason): the title is their
@@ -259,15 +252,13 @@ function runnerExtras(x) {
   switch (x.kind) {
     case "dispatch-verdicts":
       return secHead("", "Dispatch judge") + dispatchTiles(x.dispatch) +
-        dispatchList(x.dispatch, true) +
-        (x.dispatch.table.shown > x.dispatch.recent.length ? onLog(hrefTo("section", "log/verdicts")) : "");
+        dispatchList(x.dispatch);
     case "ask-judge": {
-      const t = x.judge.table, v = tblParams(st.views.sessions, VERDICTS_PRE).toString();
+      const t = x.judge.table;
       const cells = runnerList(rst.data, "cells", `<div class="empty">No verdicts under prompt ${esc(x.judge.prompt || "none")}.</div>`);
       return secHead("", "Answer judge") + judgeTiles(x.judge) +
         cfold("cells", "By type and level (self, repo, fleet), under the current prompt", cells, rst.folds) + judgeWeek(x.judge) +
-        `<div data-tbl="${VERDICTS_PRE}">${tblTiles(t)}${judgeRows(x.judge)}</div>` +
-        (t.shown > x.judge.verdicts.length ? onLog(withQuery(hrefTo("section", "log/verdicts"), v), t.shown) : "");
+        `<div data-tbl="${VERDICTS_PRE}">${tblTiles(t)}${judgeRows(x.judge)}</div>`;
     }
     case "ingest": {
       const kinds = Object.keys(x.counts_7d).sort();
@@ -353,40 +344,6 @@ function renderRunner(el) {
   paint(el, h, rst.folds);
 }
 
-// Log's Judges' verdicts section: the dispatch judge's verdicts, then everything the answer judge
-// said, with why and what you did, each a table of its own under its tiles and search. The server
-// pages each at the verdicts size: the dispatch list under the `d` keys (`dspT`), the answer judge's
-// under the `v` keys (`vst`). Both read /api/fleet, so `vst` asks with the dispatch keys too and
-// `dspT` draws the answer it got.
-const DISPATCH_PRE = "d";
-const vst = tblTab({
-  tab: "log", id: "verd", el: "log-verdicts", pre: VERDICTS_PRE, api: "/api/fleet", wait: "Loading.",
-  params: (p) => { for (const [k, v] of tblParams(st.views.log, DISPATCH_PRE)) p.set(k, v); },
-  shown: () => logShows("verdicts"), hint: "search a question, project, rule or answer",
-  table: (t) => t.data?.judge?.table,
-  after: (t) => { dspT.err = t.err; dspT.render(); },
-  head: (t) => verdictsHead(t.data), body: (t) => judgeRows(t.data.judge),
-  wrap: (h) => `<div data-tbl="${VERDICTS_PRE}">${h}</div>`,
-});
-const dspT = tblTab({
-  tab: "log", id: "disp", el: "log-dispatch", pre: DISPATCH_PRE, refresh: () => vst.refresh(), wait: "Loading.",
-  shown: () => logShows("verdicts"), hint: "search, or verdict:skip project:dotfiles",
-  table: () => vst.data?.dispatch?.table,
-  head: () => dispatchHead(vst.data), body: () => dispatchList(vst.data.dispatch),
-  wrap: (h) => `<div data-tbl="${DISPATCH_PRE}">${h}</div>`,
-});
-
-// Every lane whose runner page carries its instructions (hub-core Conf::instructed), one link each.
-function instructedLine(d) {
-  const ws = (d.workers || []).filter((w) => w.instructed);
-  return ws.length ? `<div class="cline">Each one's instructions, on its runner page: ${ws.map((w) => pageLink(w.name, esc(w.name))).join(", ")}</div>` : "";
-}
-
-// Log's Judges page: its head, then the dispatch judge's list and the answer judge's under it.
-const dispatchHead = (d) => pageHead("", "Judges") + instructedLine(d) + `<h3 class="sub">${pageLink(pageFor(d, "dispatch-verdicts"), "Dispatch judge")} <span class="n">${tblCount(d.dispatch.table)}</span></h3>`;
-
-const verdictsHead = (d) => `<h3 class="sub">${pageLink(pageFor(d, "ask-judge"), "Answer judge")} <span class="n">${tblCount(d.judge.table)}</span></h3>${judgeWeek(d.judge)}`;
-
 $("scroll").addEventListener("click", (e) => {
   const t = e.target;
   if (st.sel || !t.closest("#ov-runners")) return;
@@ -404,10 +361,6 @@ $("scroll").addEventListener("click", (e) => {
   const row = t.closest("tr.wr");
   if (row) location.hash = row.dataset.href;
 });
-
-// Log's verdicts read while their section shows, again on a fleet, ask or session event.
-const verdQ = tblReads([vst, dspT], { shown: () => logShows("verdicts"), kinds: ["fleet", "asks", "sessions"] });
-LOG_PARTS.push({ sec: "verdicts", show: verdQ.show, onEvent: verdQ.onEvent });
 
 // Runners reads the table, or the runner page open, while it shows: again on their events (the chain
 // record, which dispatch's day and the ingest page read, pushes as `outbox`), and on

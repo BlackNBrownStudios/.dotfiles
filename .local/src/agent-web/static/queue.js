@@ -63,7 +63,7 @@ const qst = tblTab({
 // The tab's sections (hub_core::layout, assets.rs `the_flow_page_is_one_table_under_the_rail`):
 // a link to one (`#flow/state?s=running`, `#flow/candidates`, `#flow/inbox`) scrolls there, never
 // names an item.
-const Q_SECS = ["flow", "state", "inbox", "candidates", "gates", "controls"];
+const Q_SECS = ["flow", "state", "inbox", "candidates", "gates", "intake", "controls"];
 // The states the one table lists, by their chip, each with the stage its read is under
 // (`/api/tasks/<stage>`), and back. The keys are one per
 // stage, since query.js keys a read by its path. Active is every in-progress stage together
@@ -81,6 +81,9 @@ const qUrlState = () => {
 };
 const Q_KEYS = Object.values(Q_STAGE).map((s) => `/api/tasks/${s}`);
 const Q_CANDS = "/api/tasks/backlog";
+// The intake trace's read, drawn by intake.js under Flow's intake panel. It is declared here, since
+// flowQ names it at load and queue.js loads before intake.js.
+const INTAKE_TRACE_API = "/api/log/intake";
 // A tasks row as the table draws it: the item's view when an item works it (`detail`, what the
 // opened row, its actions and History read), else the row's own facts (a closed board row in done).
 const qOf = (r) => (r.detail ? { ...r.detail, _row: r }
@@ -204,8 +207,9 @@ function qSync() {
 function qTakeArg() {
   if (st.tab !== "flow") return;
   if (Q_SECS.includes(st.arg.toLowerCase())) { st.section = st.arg.toLowerCase(); st.arg = ""; }
-  const panel = { candidates: "backlog", inbox: "inbox", gates: "intake", controls: "dispatch" }[st.section];
-  if (panel) { qfl.node = panel; st.section = "state"; }
+  const panel = { candidates: "backlog", inbox: "inbox", gates: "intake", intake: "intake", controls: "dispatch" }[st.section];
+  // The intake trace has its own head under the gates, so its link scrolls there.
+  if (panel) { qfl.node = panel; if (st.section !== "intake") st.section = "state"; }
 }
 // The table's read: the picked chip's stage (up next with none) and the view, an old `s=stuck` as
 // running's stuck filter; a link to an item (`#flow/<slug>`) asks for the page that holds it
@@ -856,8 +860,8 @@ $("flow").addEventListener("keydown", (e) => {
 // rail's answer opens reads as it lands, still beside the table's read.
 const flowQ = queryTab("flow", {
   reads: () => [qPath(), "/api/flow", !qst.projects.length && "/api/queue/projects",
-    lnt.path(), qCandShown() && qcd.path(), qInboxShown() && tri.path(), qIntakeShown() && "/api/log/intake/hours", (qIntakeShown() || qDispatchShown()) && settingsPath(), (qIntakeShown() || qDispatchShown()) && settingsProjectsPath(), qDispatchShown() && DNOW_PATH],
-  keys: [...Q_KEYS, "/api/flow", "/api/queue/projects", LANES_API, Q_CANDS, TRI_API, "/api/log/intake/hours", "/api/settings", "/api/settings/projects", "/api/dispatch/now"],
+    lnt.path(), qCandShown() && qcd.path(), qInboxShown() && tri.path(), qIntakeShown() && "/api/log/intake/hours", qIntakeShown() && intakeTab.path(), (qIntakeShown() || qDispatchShown()) && settingsPath(), (qIntakeShown() || qDispatchShown()) && settingsProjectsPath(), qDispatchShown() && DNOW_PATH],
+  keys: [...Q_KEYS, "/api/flow", "/api/queue/projects", LANES_API, Q_CANDS, TRI_API, "/api/log/intake/hours", INTAKE_TRACE_API, "/api/settings", "/api/settings/projects", "/api/dispatch/now"],
   got(p, path) {
     if (Q_KEYS.includes(p.key)) return qTake(p, path);
     if (p.key === "/api/flow") { if (p.data !== undefined) qfl.data = p.data; qfl.err = p.err; if (st.tab === "flow" && p.data) qSync(); return; }
@@ -866,6 +870,7 @@ const flowQ = queryTab("flow", {
     if (p.key === Q_CANDS) return qcd.take(p);
     if (p.key === TRI_API) return tri.take(p);
     if (p.key === "/api/log/intake/hours") { if (p.data !== undefined) fin.hours = p.data; fin.err = p.err; return; }
+    if (p.key === INTAKE_TRACE_API) { if (p.path === intakeTab.path() || p.errPath === intakeTab.path()) intakeTab.take(p); return; }
     if (p.key === "/api/settings") { if (p.data !== undefined) sset.data = p.data; sset.err = p.err; }
     if (p.key === "/api/settings/projects") { if (p.data !== undefined) sset.projects = p.data; sset.projectsErr = p.err; }
     if (p.key === "/api/dispatch/now") { if (p.data !== undefined) dnow.data = p.data; dnow.err = p.err; }
@@ -874,7 +879,7 @@ const flowQ = queryTab("flow", {
     renderQueue();
     qCandPaint();
     if (qInboxShown()) triRender();
-    if (qIntakeShown()) intakePaint();
+    if (qIntakeShown()) { intakePaint(); intakeTab.render(); }
     if (qDispatchShown()) dispatchPaint();
   },
   // A pick or a filter reads only the table: the rail moves when the queue does. fleet-dispatch

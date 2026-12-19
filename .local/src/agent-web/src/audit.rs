@@ -9,7 +9,6 @@ use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use hub_core::action_table;
 use hub_core::audit::{self, Entry};
 use serde_json::{Map, Value};
 
@@ -87,40 +86,6 @@ fn s<'a>(f: &'a Map<String, Value>, k: &str) -> &'a str {
     f.get(k).and_then(Value::as_str).unwrap_or("")
 }
 
-/// The params an `/api/action` row is aimed at, recorded as its target in this order.
-const ACTION_TARGET: [&str; 4] = ["profile", "target", "line", "session_id"];
-
-/// An `/api/action` row records its target params as the target and every other param it
-/// declares as `to`, read from the row (`action_table::Def::params`), so a new row's params are
-/// recorded with no list here to keep up. A name with no row is `action.refused`, with the fields
-/// sent. Free text typed into a session (`fleet-shepherd say`'s `text`) is recorded as its
-/// length, as `/api/send` records it.
-fn action_row(actor: &str, f: &Map<String, Value>) -> Option<Entry> {
-    let def = action_table::find(s(f, "name"));
-    let action = def
-        .as_ref()
-        .map_or_else(|| "action.refused".into(), action_table::audit_action);
-    let sent: Vec<&str> = match &def {
-        Some(d) => d.params.iter().map(|p| p.name).collect(),
-        None => f
-            .keys()
-            .map(String::as_str)
-            .filter(|k| !["name", "confirm"].contains(k))
-            .collect(),
-    };
-    let mut fields = f.clone();
-    if let Some(text) = fields.remove("text") {
-        let chars = text.as_str().map_or(0, |t| t.chars().count());
-        fields.insert("chars".into(), chars.into());
-    }
-    let to: Vec<&str> = sent
-        .into_iter()
-        .map(|k| if k == "text" { "chars" } else { k })
-        .filter(|k| !ACTION_TARGET.contains(k))
-        .collect();
-    Some(built(actor, &action, &ACTION_TARGET, &to, &fields))
-}
-
 /// The entry for `action` on `fields`: the `target` fields that are set, joined, and the `to`
 /// fields that are set.
 fn built(
@@ -155,9 +120,20 @@ fn built(
 /// satisfies `every_mutating_route_is_named`.
 const SIGNIN_KEY: &str = "/login/key";
 
+/// A row's line is written by the action table (`hub_core::action_table::run`), under the actor
+/// this layer finds ([`Actor`]).
+const ACTION_PREFIX: &str = "/api/action/";
+
+/// The signed-in login a write came from, left on the request for a handler that records its own
+/// line through the action table.
+#[derive(Clone)]
+pub struct Actor(pub String);
+
 pub const ROUTES: &[Route] = &[
     own("POST", "/api/send", sent),
-    own("POST", "/api/action/{name}", action_row),
+    // `action_table::run` writes the line of a row, so `layer` skips `ACTION_PREFIX`; this entry
+    // only satisfies `every_mutating_route_is_named`.
+    route("POST", "/api/action/{name}", |_| String::new(), &[], &[]),
     route(
         "POST",
         "/api/asks/answer",
@@ -446,6 +422,12 @@ pub async fn layer(State(s): State<Shared>, req: Request, next: Next) -> Respons
     let Some(actor) = crate::signed_in(&s, req.headers()).or_else(keyed) else {
         return unsigned(req, next).await;
     };
+    // The action table records a row's line itself, ok or failed, under this actor.
+    if req.uri().path().starts_with(ACTION_PREFIX) {
+        let mut req = req;
+        req.extensions_mut().insert(Actor(actor));
+        return next.run(req).await;
+    }
     let (parts, body) = req.into_parts();
     let bytes = match to_bytes(body, BODY_MAX).await {
         Ok(b) => b,
@@ -614,88 +596,7 @@ mod tests {
     }
 
     #[test]
-    fn every_param_an_action_row_takes_is_recorded() {
-        let mut missing = vec![];
-        for d in action_table::table() {
-            for p in d.params {
-                let body = serde_json::json!({ p.name: "v", "confirm": true }).to_string();
-                let e = entry(
-                    "ken",
-                    &Method::POST,
-                    &format!("/api/action/{}", d.name),
-                    body.as_bytes(),
-                );
-                let key = if p.name == "text" { "chars" } else { p.name };
-                if e.target != "v" && e.to.get(key).is_none() {
-                    missing.push(format!("{}.{}", d.name, p.name));
-                }
-            }
-        }
-        assert!(missing.is_empty(), "not recorded: {missing:?}");
-        // Negative control: a field no row declares is not recorded.
-        let e = entry(
-            "ken",
-            &Method::POST,
-            "/api/action/sprint-lock",
-            br#"{"target":"t","nope":"v"}"#,
-        );
-        assert_eq!((e.target.as_str(), &e.to), ("t", &Value::Null));
-        // A name with no row records what was sent; text typed into a session only its length.
-        let e = entry(
-            "ken",
-            &Method::POST,
-            "/api/action/gone",
-            br#"{"target":"t","hours":"8","confirm":true}"#,
-        );
-        assert_eq!(e.verb, "action.refused");
-        assert_eq!(e.to, serde_json::json!({"hours": "8"}));
-        let e = entry(
-            "ken",
-            &Method::POST,
-            "/api/action/shepherd-say",
-            br#"{"target":"t","text":"land #12","confirm":true}"#,
-        );
-        assert_eq!(e.to, serde_json::json!({"chars": 8}));
-    }
-
-    #[test]
-    fn a_project_action_names_its_profile_and_project() {
-        let e = entry(
-            "ken",
-            &Method::POST,
-            "/api/action/sprint-lock",
-            br#"{"target":"dotfiles","profile":"personal","hours":"8","confirm":true}"#,
-        );
-        assert_eq!(
-            (e.verb.as_str(), e.target.as_str()),
-            ("project.sprint-locked", "personal dotfiles")
-        );
-        assert_eq!(e.to, serde_json::json!({"hours": "8"}));
-    }
-
-    #[test]
     fn a_request_names_its_action_target_and_what_was_asked() {
-        let e = entry(
-            "ken",
-            &Method::POST,
-            "/api/action/approve-plan",
-            br#"{"target":"hub:agent-4"}"#,
-        );
-        assert_eq!(
-            (e.verb.as_str(), e.target.as_str(), &e.to),
-            ("session.plan-approved", "hub:agent-4", &Value::Null)
-        );
-        let e = entry(
-            "ken",
-            &Method::POST,
-            "/api/action/move",
-            br#"{"target":"hub:agent-4","account":"bnb","confirm":true}"#,
-        );
-        assert_eq!(
-            (e.verb.as_str(), e.target.as_str()),
-            ("session.moved", "hub:agent-4")
-        );
-        assert_eq!(e.to, serde_json::json!({"account": "bnb"}));
         let e = entry(
             "ken",
             &Method::POST,
@@ -727,32 +628,8 @@ mod tests {
     }
 
     #[test]
-    fn a_notes_action_names_the_row_it_acts_on_and_where_it_goes() {
-        let e = entry(
-            "ken",
-            &Method::POST,
-            "/api/action/focus-move",
-            br#"{"target":"- [ ] a","to":"work","confirm":true}"#,
-        );
-        assert_eq!(
-            (e.verb.as_str(), e.target.as_str()),
-            ("note.focus-moved", "- [ ] a")
-        );
-        assert_eq!(e.to, serde_json::json!({"to": "work"}));
-    }
-
-    #[test]
     fn an_encoded_name_reads_as_the_handler_reads_it() {
-        let e = entry(
-            "ken",
-            &Method::POST,
-            "/api/action/p%61rk",
-            br#"{"target":"hub:agent-4","confirm":true}"#,
-        );
-        assert_eq!(
-            (e.verb.as_str(), e.target.as_str()),
-            ("session.parked", "hub:agent-4")
-        );
+        assert_eq!(decoded("p%61rk"), "park");
         assert_eq!(decoded("a%2"), "a%2", "a cut escape is kept");
         assert_eq!(decoded("%E2%9C%93"), "\u{2713}");
     }

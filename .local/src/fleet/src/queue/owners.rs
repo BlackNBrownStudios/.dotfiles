@@ -1,8 +1,8 @@
 //! Who already holds a piece of work: the one reader of the queue for "is this taken" (the bash
-//! `live_owner`, `cmd_overlaps` and `row_last_done`, and the plan phase a task names). An add, a set, a plan's
+//! `live_owner`, the native `overlaps` and `owner-check` (tallies) and `row_last_done`, and the plan phase a task names). An add, a set, a plan's
 //! queueing and notes' overlap report all ask it, so one red, one row, one PR and one plan phase
 //! each have one live item. It reads the active item files as `collect_rows` listed them (the
-//! header's last value of a key wins, `row` as ITEM_JQ derives it), under the shared lock the store op
+//! header's last value of a key wins, `row` as items.rs derive_row derives it), under the shared lock the store op
 //! takes unless the caller passes `--held`.
 
 use super::store;
@@ -36,7 +36,7 @@ pub struct Item {
 }
 
 impl Item {
-    /// The item in `text`, or `None` for a file with no `slug:` value (item_recs skips one).
+    /// The item in `text`, or `None` for a file with no `slug:` value (items.rs skips one too).
     /// A header line is `<key>:<value>` with a key of one character or more, the value's leading
     /// spaces cut; the header ends at the first line that is exactly `---`.
     pub fn parse(state: &str, text: &str) -> Option<Item> {
@@ -341,10 +341,10 @@ pub fn active_items(dir: &Path) -> Vec<Item> {
         .collect()
 }
 
-/// SKIP_AWK's answer for an active file with no `slug:` header: say so on stderr at every read, and
+/// The one answer for an active file with no `slug:` header (here and items.rs): say so on stderr at every read, and
 /// log `<time>\t<file>\tno slug header` to `<dir>/headerless.log` once per file (dispatch drops
 /// stderr, so the log is the record a human finds). An unwritable log is silent.
-fn skip_headerless(dir: &Path, f: &Path) {
+pub(crate) fn skip_headerless(dir: &Path, f: &Path) {
     let log = dir.join("headerless.log");
     let file = f.display().to_string();
     eprintln!(
@@ -362,7 +362,7 @@ fn skip_headerless(dir: &Path, f: &Path) {
             .append(true)
             .open(&log)
             .and_then(|mut w| {
-                let now = clock::utc_iso(clock::now());
+                let now = clock::utc_z(clock::now());
                 writeln!(w, "{now}\t{file}\tno slug header")
             });
     }
@@ -413,7 +413,7 @@ pub fn owners<'a>(items: &'a [Item], q: &Ask) -> Result<Vec<&'a Item>, String> {
     Ok(out)
 }
 
-/// cmd_overlaps: `<id><TAB><slug><TAB><state><TAB><sessions>` for each row id an item works or
+/// overlaps: `<id><TAB><slug><TAB><state><TAB><sessions>` for each row id an item works or
 /// takes, none of `me` (the item filing) and none of their plans or `own_plan` (one plan's phases
 /// share words by design).
 pub fn overlaps(items: &[Item], me: &[&str], own_plan: &str, ids: &[&str]) -> Vec<String> {

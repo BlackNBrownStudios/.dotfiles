@@ -564,7 +564,7 @@ pub struct OpenCi<'a> {
 /// branch does not share. A PR queued for the landing slot (queued_in) waits as a queued gate shell
 /// does: a red that is only the gate line is the slot refusing it, and any other red is the PR's own
 /// (ar-1285). A PR whose item waits on an `after:` item that is not done (`chain`, chain_hold) waits
-/// the same way: its gate is not dispatched until that item lands (ar-4314), and so does one the
+/// the same way: the queue holds it until that item lands (ar-4314), and so does one the
 /// slot holder refused (slot_refuser, ar-3596): when that refusal alone turns its FAIL to PENDING
 /// (no gate on its head runs), the holder goes in `<prs_key>.refused` for pr_wait. A red whose jobs
 /// ran no steps is NOSTART. A checkout that lands on Forgejo (forge_of) has Forgejo task ids in

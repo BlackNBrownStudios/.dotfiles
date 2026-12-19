@@ -17,7 +17,7 @@
 # resume) is declined by a harness that states it false, whose why_not the facts contract already requires.
 # `claude` is an entry too, for its `ready` and the capabilities it has (P4 of the harness-adapters plan, ar-6693): it is
 # the baseline, so the facts, modes and launcher clauses skip it, and the Claude baseline test below holds it to them.
-# Every harness, claude included, states `ready` (lib launch-ready.sh: when its launched pane takes the brief), checked
+# Every harness, claude included, states `ready` (agent-ask launch-ready: when its launched pane takes the brief), checked
 # by ready_problems: a Claude TUI pane waits on pane-text, every other launcher's run has its brief as an argument (none).
 # The real map is checked where the private overlay is (the Stop fast tier); public CI skips that one
 # test, and the fixture map and negative controls below run everywhere.
@@ -140,13 +140,13 @@ problems() {
     | select({resume: .value.resume, reports: .value.reports} != $a.f) | "\(.key): states other facts than \($a.key) on the same launcher"' "$map"
 }
 
-# ready_problems <map> -> one line per harness whose `ready` launch_ready cannot read, or does not fit its launcher:
+# ready_problems <map> -> one line per harness whose `ready` agent-ask launch-ready cannot read, or does not fit its launcher:
 # a Claude TUI pane (claude, claude-lazer and its siblings) waits on the text its bypass mode shows, and every other
 # launcher's run takes its brief as an argument, so it states `none`.
 ready_problems() {
   local map="$1" h out s l
   for h in $(jq -r '.harnesses | keys[]' "$map"); do
-    out=$(bash -c '. "$1/.local/lib/launch-ready.sh"; launch_ready "$2" "$3" bypassPermissions' _ "$REPO_ROOT" "$map" "$h") ||
+    out=$("$REPO_ROOT/.local/bin/agent-ask" launch-ready "$map" "$h" bypassPermissions) ||
       { echo "$h ready: $out"; continue; }
     l=$(jq -r --arg h "$h" '.harnesses[$h].launcher // $h' "$map")
     s=$(jq -r --arg h "$h" '.harnesses[$h].ready.signal' "$map")
@@ -368,7 +368,7 @@ modes_map() {
       | .harnesses["claude-lazer"].modes = ["interactive"] | .harnesses["lazer-reserve"].modes = ["interactive"]' "$SANDBOX/harnesses.json" > "$SANDBOX/m.json"
 }
 
-@test "the real harnesses.json states a ready for every harness, claude included, that launch_ready reads and the launcher fits" {
+@test "the real harnesses.json states a ready for every harness, claude included, that agent-ask launch-ready reads and the launcher fits" {
   [ -f "$MAP" ] || skip "no private overlay map at $MAP"
   run ready_problems "$MAP"
   assert_success

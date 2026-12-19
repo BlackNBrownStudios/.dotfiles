@@ -555,7 +555,7 @@ esac'
   assert_equal "$(jq -c '[.models[] | [.class, .run_type, .done]] | sort' <<<"$output")" '[["fix/s","codex",1],["unclassed","codex",1]]'
 }
 
-@test "kpi: one parity_bad_gap line per non-claude pair, its non-landing share less claude's, null below parity_min_n, and --check trips over the bound (ar-5362)" {
+@test "kpi: one parity_bad_gap line per non-claude pair, its non-landing share less claude's in 7d and 28d, null below parity_min_n, and --check trips over the bound (ar-5362)" {
   kpi_setup
   export BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl" BENCH_DONE_ITEMS_CMD=done-stub
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$ITEMS" > "$SANDBOX/bin/done-stub"
@@ -573,8 +573,8 @@ esac'
   } > "$ITEMS"
   run "$SUBJECT" kpi --json
   assert_success
-  assert_equal "$(jq -c 'to_entries | map(select(.key | startswith("parity_bad_gap_")) | {kpi: .key, v: .value["7d"], n: .value.n, bad_rate: .value.bad_rate, claude_rate: .value.claude_rate, max: .value.threshold}) | sort_by(.kpi)' <<<"$output")" \
-    '[{"kpi":"parity_bad_gap_agy_gemini","v":null,"n":2,"bad_rate":1,"claude_rate":0,"max":0.2},{"kpi":"parity_bad_gap_codex_sol","v":0.75,"n":4,"bad_rate":0.75,"claude_rate":0,"max":0.2}]'
+  assert_equal "$(jq -c 'to_entries | map(select(.key | startswith("parity_bad_gap_")) | {kpi: .key, v: .value["7d"], w: .value["28d"], n: .value.n, bad_rate: .value.bad_rate, claude_rate: .value.claude_rate, max: .value.threshold}) | sort_by(.kpi)' <<<"$output")" \
+    '[{"kpi":"parity_bad_gap_agy_gemini","v":null,"w":null,"n":2,"bad_rate":1,"claude_rate":0,"max":0.2},{"kpi":"parity_bad_gap_codex_sol","v":0.75,"w":0.75,"n":4,"bad_rate":0.75,"claude_rate":0,"max":0.2}]'
   run "$SUBJECT" kpi --check '^parity_bad_gap_'
   assert_failure 1
   assert_line 'parity_bad_gap_codex_sol 0.75 (max 0.2)'
@@ -582,6 +582,32 @@ esac'
   # negative control: the pair lands as often as claude and the same scope is quiet
   sed -i 's/"slug":"x\([234]\)".*/"slug":"x\1","model":"sol","agent":"codex","status":"ok","pr":"o\/r#2\1","outcome":"landed"}/' "$ITEMS"
   run "$SUBJECT" kpi --check '^parity_bad_gap_'
+  assert_success
+}
+
+@test "kpi: unrecorded_model_share is the unrecorded row's share of the models window, an item no model ran is in no row, and --check trips over the bound (ar-10437)" {
+  kpi_setup
+  export BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl" BENCH_DONE_ITEMS_CMD=done-stub
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$ITEMS" > "$SANDBOX/bin/done-stub"
+  chmod +x "$SANDBOX/bin/done-stub"
+  : > "$BENCH_LANE_LOG"
+  printf '%s\n' unrecorded_model_share_max=0.02 >> "$KPI_THRESHOLDS"
+  {
+    echo '{"slug":"a","model":"sonnet","status":"ok","pr":"o/r#1","sessions":"s1","outcome":"landed"}'
+    # a session with no outcome row and no model=: the model is lost
+    echo '{"slug":"b","status":"ok","pr":"o/r#2","sessions":"s2","outcome":"landed"}'
+    # no model= and no session: no model ran it, so it counts on neither side
+    echo '{"slug":"c","status":"cancelled","end_reason":"returned","outcome":"cancelled"}'
+  } > "$ITEMS"
+  run "$SUBJECT" kpi --json
+  assert_success
+  assert_equal "$(jq -c '.unrecorded_model_share | [.["7d"], .n, .threshold]' <<<"$output")" '[0.5,2,0.02]'
+  run "$SUBJECT" kpi --check '^unrecorded_model_share'
+  assert_failure 1
+  assert_line 'unrecorded_model_share 0.5 (max 0.02)'
+  # negative control: b's add stamped its model, and the same check is quiet
+  sed -i 's/"slug":"b",/"slug":"b","model":"opus",/' "$ITEMS"
+  run "$SUBJECT" kpi --check '^unrecorded_model_share'
   assert_success
 }
 
@@ -725,9 +751,10 @@ esac'
   run env BENCH_NOW=$T0 "$SUBJECT" models --json
   assert_success
   # a: sonnet $2.9 beats opus $1 over its two sessions; b: no cost, its row names opus;
-  # c and d: no outcomes row, so unrecorded (negative control); e: a stamped model= wins;
+  # c: no outcomes row, so unrecorded; d: no model= and no session, so no model ran it and it is in no row
+  # (ar-10437, negative control); e: a stamped model= wins;
   # f: a stamped full id is the same opus row; g: zero costs and <synthetic> are skipped, so sonnet
-  assert_equal "$(jq -c '[.models[] | select(.done > 0) | [.model, .done]]' <<<"$output")" '[["haiku",1],["opus",2],["sonnet",2],["unrecorded",2]]'
+  assert_equal "$(jq -c '[.models[] | select(.done > 0) | [.model, .done]]' <<<"$output")" '[["haiku",1],["opus",2],["sonnet",2],["unrecorded",1]]'
 }
 
 @test "models: a run model-lane voided is not rated, a line that does not parse voids nothing, and its item keeps the lane it logged under" {
@@ -771,7 +798,9 @@ esac'
     echo '{"slug":"b","model":"sonnet","status":"ok","pr":"o/r#2","sessions":"s2 s3","outcome":"landed"}'
     echo '{"slug":"c","model":"sonnet","status":"failed","sessions":"s4","outcome":"failed"}'
     echo '{"slug":"d","model":"sonnet","status":"cancelled","outcome":"cancelled"}'
-    echo '{"slug":"e","status":"ok","pr":"o/r#3","outcome":"landed"}'
+    echo '{"slug":"e","status":"ok","pr":"o/r#3","sessions":"s9","outcome":"landed"}'
+    # no model= and no session: no model ran it, so it is in no row, unrecorded included (ar-10437)
+    echo '{"slug":"f","status":"ok","pr":"o/r#4","outcome":"landed"}'
   } > "$ITEMS"
   now_iso=$(date -u -d "@$T0" +%FT%T+00:00); old_iso=$(date -u -d "@$((T0 - 8 * 86400))" +%FT%T+00:00)
   {
@@ -813,6 +842,9 @@ esac'
     } > "$AGENT_QUEUE_DIR/running/20261103-100000-$1.md"
     if [ "$3" = cancelled ]; then "$aq" cancel "$1" >/dev/null; else "$aq" move "$1" done --status "$3" ${6:+--end "$6"} >/dev/null; fi
   }
+  # shipped_today counts what finished since local midnight, so it holds only when no midnight falls
+  # between the closes and the stats read (2026-12-19T00:00Z: dotfiles#6393 read short of 2 across it)
+  local day; day=$(date +%F)
   close fixed fix ok o/r#1               # landed
   close checked check ok o/r#2           # landed: a check that opened a PR
   close clean check ok -                 # unrated: a check's exit is a report
@@ -827,7 +859,7 @@ esac'
   # every reader of the fixture: 2 landed, never the canary's PR nor the unmerged check
   run "$aq" stats --json --since 2000-01-01
   assert_success
-  assert_equal "$(jq -c '.recent.shipped_today' <<<"$output")" 2
+  [ "$(date +%F)" != "$day" ] || assert_equal "$(jq -c '.recent.shipped_today' <<<"$output")" 2
   run "$SUBJECT" models --json
   assert_success
   assert_equal "$(jq -c '[.models[] | select(.done > 0) | [.done, .canary, .landed, .no_pr, .failed, .unrated]]' <<<"$output")" '[[6,1,2,1,1,2]]'

@@ -4,7 +4,7 @@
 # "<task>"` stores no title) starts with the word land and names each PR it lands as <owner>/<repo>#<n> or its forge
 # pull URL, or its pr: does: the rule the queue admits it by (fleet src/queue/admit.rs land_step, which also wants each
 # PR OPEN; the readers ask only about an open PR). A bare #<n> names no repo, so a headline with one is no step. It
-# rarely carries the PR in pr: (agent-queue check_pr_claim takes only a PR whose body names the item). Readers: fleet-dispatch pr_twin_owner (reap starts no second lander); fleet-bench prs and fleet-sessions pr_owner (the
+# rarely carries the PR in pr: (agent-queue check_pr_claim takes only a PR whose body names the item). Readers: fleet-dispatch pr_twin_owner (reap starts no second lander while the step is queued, running, or in review with its session live); fleet-bench prs and fleet-sessions pr_owner (the
 # close verdict reads the PR handed to it) read its Rust twin (admit.rs land_step_refs), so a land step owns its PR there too. Why: agent-33 sat keep on #5733 behind hold:forgejo
 # while land-ar-9360-once-git-kblab-me-answers owned its landing (ar-9523). A def only: callers prepend the file's text.
 def land_step_refs:
