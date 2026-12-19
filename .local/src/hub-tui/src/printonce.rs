@@ -164,6 +164,8 @@ pub(crate) fn print_own_tab(a: &mut App, o: Once, out: &mut impl Write) -> Optio
 fn once_flow(a: &mut App, section: Option<String>) {
     a.tab = Tab::Flow;
     a.line.pipeline = Some(hub_core::pipeline::read());
+    // The rail's inbox and Board counts: the board feed's, as the live app reads it.
+    a.tasks = Some(hub_core::tasks::feed(&hub_core::session_actions::System));
     // The Candidates fold, with its `as of`: fleet-dispatch's snapshot, a file read.
     a.candidates = Some(hub_core::queue::candidates(&a.files.candidates));
     // `--tab 'flow candidates'` opens the fold, as the tab request does.

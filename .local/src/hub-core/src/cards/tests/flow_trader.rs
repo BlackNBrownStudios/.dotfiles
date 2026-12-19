@@ -177,15 +177,23 @@ fn a_stopped_inbox_is_red_and_one_past_its_bound_amber() {
 }
 
 #[test]
-fn the_inbox_card_takes_the_chips_tone_stale_snapshot_and_hold_included() {
-    // A stale snapshot: the chip is amber, so is the card, and it says why.
+fn the_inbox_card_takes_the_chips_tone_and_a_stale_snapshot_tints_neither() {
+    // The inbox count is the board feed's, not the snapshot's: a stale snapshot leaves the chip
+    // and the card green, with no "stale" row (NEGATIVE CONTROL for the old amber).
     let stale = crate::flow::Rail {
         stale: true,
         ..one(inbox_node(Some("1400")))
     };
     let c = crate::cards::inbox(&stale);
-    assert_eq!(c.level, Level::Warn);
-    assert_eq!(c.lists[0].rows[0].text, "the snapshot is stale");
+    assert_eq!(c.level, Level::Ok);
+    assert!(
+        c.lists
+            .iter()
+            .flat_map(|l| &l.rows)
+            .all(|r| !r.text.full().contains("stale")),
+        "{:?}",
+        c.lists
+    );
     // The arrow leaving the inbox held: the chip is red, so is the card.
     let held = crate::flow::Rail {
         links: vec![crate::flow::Link {
