@@ -114,8 +114,7 @@ reap_held_rows() {
 # lands during a round is the pass's resync.
 core_pull() {
   [ -n "${DISPATCH_CORE_PROJECTS:-}" ] || return 0
-  local DISPATCH_FEED_TTL=0
-  stores_fresh board 'core pull: the board could not be brought up to origin, so no queued item was checked' || return 0
+  local DISPATCH_FEED_TTL=0; stores_fresh board 'core pull: the board could not be brought up to origin, so no queued item was checked' || return 0
   outside_mark; reap_held_rows
 }
 
