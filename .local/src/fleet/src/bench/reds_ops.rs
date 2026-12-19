@@ -247,6 +247,23 @@ fn lines_flag(c: &Call, flag: &str) -> Result<Vec<String>, Fail> {
         .collect())
 }
 
+/// reds-json's `--ledger` and `--moved` files as the merge epoch of each PR and the moved-repo map.
+/// A ledger not written yet (a fresh store) is none and so is an unreadable map; any other failure
+/// to read the ledger is a fault.
+fn ledger_facts(c: &Call) -> Result<(json::Value, json::Value), Fail> {
+    let ledger = match std::fs::read(need(c, "--ledger")?) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(Fail::Read(format!("--ledger: {e}"))),
+    };
+    let moved = std::fs::read(need(c, "--moved")?)
+        .ok()
+        .and_then(|b| json::parse(&String::from_utf8_lossy(&b)))
+        .unwrap_or(json::Value::Obj(Vec::new()));
+    let merged_at = reds::merged_at(&String::from_utf8_lossy(&ledger), &moved);
+    Ok((merged_at, moved))
+}
+
 /// reds-json: reds_json's rows from the items on stdin and what reds.sh gathered.
 fn reds_json(c: &Call) -> Result<(), Fail> {
     flags_only(
@@ -278,16 +295,7 @@ fn reds_json(c: &Call) -> Result<(), Fail> {
     let live = lines_flag(c, "--live")?;
     let holds = board::values(Path::new(need(c, "--holds")?)).map_err(Fail::Read)?;
     let (routed, quarantined) = (lines_flag(c, "--routed")?, lines_flag(c, "--quarantined")?);
-    // a ledger not written yet (a fresh store) is none; any other failure to read it is a fault
-    let ledger = match std::fs::read(need(c, "--ledger")?) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(e) => return Err(Fail::Read(format!("--ledger: {e}"))),
-    };
-    let moved = std::fs::read(need(c, "--moved")?)
-        .ok()
-        .and_then(|b| json::parse(&String::from_utf8_lossy(&b)))
-        .unwrap_or(json::Value::Obj(Vec::new()));
+    let (merged_at, moved) = ledger_facts(c)?;
     let rowed = reds::rowed(&lines_flag(c, "--rowed")?);
     let watches = reds::watch_trips(Path::new(need(c, "--watch-state")?));
     let items = stdin_value()?;
@@ -299,7 +307,7 @@ fn reds_json(c: &Call) -> Result<(), Fail> {
         parsed: reds::parsed(&titles, &String::from_utf8_lossy(&parse)).map_err(Fail::Read)?,
         alerted: reds::routed(&routed),
         quarantined: reds::quarantined(&quarantined),
-        merged_at: reds::merged_at(&String::from_utf8_lossy(&ledger), &moved),
+        merged_at,
         moved,
         rowed,
         now: now as f64,
