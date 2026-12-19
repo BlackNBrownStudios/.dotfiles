@@ -19,7 +19,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const HELP: &str = include_str!("usage.txt");
+const VERBS_HELP: &str = include_str!("usage.txt");
 
 /// Seconds a cached usage answer or route verdict is kept, when CLAUDE_ACCT_TTL is unset.
 const TTL: i64 = 300; // mechanism: the cache lifetime a probe call is worth, no operator choice
@@ -274,12 +274,12 @@ pub fn run(args: &[String]) -> i32 {
         Some((v, r)) => (v.as_str(), r),
     };
     if matches!(verb, "" | "-h" | "--help") {
-        print!("{HELP}");
+        print!("{VERBS_HELP}");
         return 0;
     }
     if !VERBS.contains(&verb) {
         eprintln!("claude-acct: unknown verb '{verb}'");
-        eprint!("{HELP}");
+        eprint!("{VERBS_HELP}");
         return 1;
     }
     let local = match crate::front::local() {
@@ -549,21 +549,12 @@ fn gateway(env: &Env, args: &[String]) -> i32 {
         }
     };
     let h = env.probe.harnesses();
-    let reader = h
-        .as_ref()
-        .map(|h| h.at("gateway").at("reader_key_file"))
-        .filter(|r| r.truthy())
-        .map(Value::text);
-    let Some(reader) = reader else {
+    let Some(reader) = reader_key(h.as_ref(), &env.home) else {
         eprintln!(
             "claude-acct: gateway: {} names no gateway.reader_key_file",
             env.probe.harnesses.display()
         );
         return 1;
-    };
-    let reader = match reader.strip_prefix('~') {
-        Some(rest) => format!("{}{rest}", env.home.display()),
-        None => reader,
     };
     let unchanged = |why: &str| {
         eprintln!(
@@ -606,6 +597,20 @@ fn gateway(env: &Env, args: &[String]) -> i32 {
     }
 }
 
+/// The viewer key's file harnesses.json names (gateway.reader_key_file), a leading `~` read as
+/// home; None when it names none.
+fn reader_key(h: Option<&Value>, home: &Path) -> Option<String> {
+    let reader = h?.at("gateway").at("reader_key_file");
+    let reader = reader.truthy().then(|| reader.text())?;
+    Some(match reader.strip_prefix('~') {
+        Some(rest) => format!("{}{rest}", home.display()),
+        None => reader,
+    })
+}
+
+/// `room --source`'s usage line, shared by `room` and `room_source`.
+const ROOM_SOURCE: &str = "claude-acct room --source <name> [--model <gateway model>] [--json]";
+
 /// `room [--json | --source <name> ...]`: where an automatic start may go. Only automatic starts
 /// ask this: `cl`, a running session and a hand start are never refused. The verdict is each usage
 /// row's `room` object (fetch.rs); report.rs picks the best account whose room is ok and says why
@@ -613,13 +618,12 @@ fn gateway(env: &Env, args: &[String]) -> i32 {
 /// over them) and the fleet sum. Exit 1 when none has room, 2 when none has room and one cannot be
 /// read, 3 for a call it does not take.
 fn room(env: &Env, args: &[String]) -> i32 {
-    const USAGE: &str = "claude-acct room --source <name> [--model <gateway model>] [--json]";
     let json = match args.first().map(String::as_str) {
         None => false,
         Some("--json") => true,
         Some("--source") => {
             return match args.get(1) {
-                None => need(USAGE),
+                None => need(ROOM_SOURCE),
                 Some(name) => room_source(env, name, &args[2..]),
             }
         }
@@ -660,7 +664,6 @@ fn room(env: &Env, args: &[String]) -> i32 {
 /// A refused parent says which pool; with --model the model's own route can refuse it too: the
 /// deployment window, the window's pace at the source's run_usd and the daily request cap.
 fn room_source(env: &Env, name: &str, args: &[String]) -> i32 {
-    const USAGE: &str = "claude-acct room --source <name> [--model <gateway model>] [--json]";
     let (mut json, mut model) = (false, String::new());
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -668,10 +671,10 @@ fn room_source(env: &Env, name: &str, args: &[String]) -> i32 {
             "--json" => json = true,
             "--model" => match it.next() {
                 Some(m) => model = m.clone(),
-                None => return need(USAGE),
+                None => return need(ROOM_SOURCE),
             },
             _ => {
-                eprintln!("usage: {USAGE}");
+                eprintln!("usage: {ROOM_SOURCE}");
                 return 3;
             }
         }
@@ -844,9 +847,24 @@ mod tests {
     #[test]
     fn the_help_names_every_report_verb() {
         for v in VERBS {
-            assert!(HELP.contains(&format!("claude-acct {v}")), "{v}");
+            assert!(VERBS_HELP.contains(&format!("claude-acct {v}")), "{v}");
         }
-        assert!(HELP.is_ascii());
+        assert!(VERBS_HELP.is_ascii());
+    }
+
+    #[test]
+    fn the_reader_key_reads_home_for_a_tilde_and_is_none_when_unnamed() {
+        let home = Path::new("/h");
+        let h = |v: &str| json::parse(v).unwrap();
+        let named = h(r#"{"gateway":{"reader_key_file":"~/.config/k"}}"#);
+        assert_eq!(
+            reader_key(Some(&named), home).as_deref(),
+            Some("/h/.config/k")
+        );
+        let abs = h(r#"{"gateway":{"reader_key_file":"/etc/k"}}"#);
+        assert_eq!(reader_key(Some(&abs), home).as_deref(), Some("/etc/k"));
+        assert_eq!(reader_key(Some(&h(r#"{"gateway":{}}"#)), home), None);
+        assert_eq!(reader_key(None, home), None);
     }
 
     #[test]
