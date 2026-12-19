@@ -18,9 +18,20 @@ Then add the box to `fleet_workers` in home-config's inventory with `fleet_agent
 ## Build and test it
 
 ```bash
-docker build -f containers/fleet-agent/Containerfile -t fleet-agent:dev .   # from the repo root, about 5 min
+docker build -f containers/fleet-agent/Containerfile -t fleet-agent:dev .   # from the repo root, builds every stage
+IMAGE=fleet-agent GITHUB_SHA=$(git rev-parse HEAD) containers/fleet-agent/build.sh build   # what CI runs: pulls base and tools when the registry has them
 tests/fleet-agent-smoke.sh fleet-agent:dev                                 # what CI runs; throwaway volumes only
 ```
+
+The image is three stages (`Containerfile`), because the same work ran 10 to 30 times slower on a crowded light-pool node and 8 of 40 runs hit the job's 45 minute limit (apt 227-300 s against 16 s, firefox-esr 13 min against 33 s, agent-panel 9 min against 18 s; ar-10569). A dind pod starts with no layer cache, so each stage is a registry image named by a content key:
+
+| Stage | Holds | Key (`stage-key.sh`) | Image |
+| --- | --- | --- | --- |
+| `base` | debian, the user, `install.sh --only base,fleet` minus the Rust builds: apt packages (firefox-esr too), the Rust toolchain, node, claude, codex, opencode, agy, tmux, pnpm, uv, kubectl | the Containerfile, the Debian installer and its package lists, `say.sh`, the tmux patch | `fleet-agent-base:<key>` |
+| `tools` | the Rust tools' binaries only (`collect-tools.sh`) | the Containerfile, the crates under `.local/src`, the installer's build functions, the crate links | `fleet-agent-tools:<key>` |
+| `image` | `base`, this commit's tree stowed (`--only fleet,dotfiles`), the tools copied in | none: every commit | `fleet-agent:<sha>`, `:latest` |
+
+`build.sh build` pulls each stage image for its key and builds it only when the registry has none (or the pull fails, as a fork PR's token does), so a PR that touches only `fleet-node` or the smoke pulls two images and stows. A main push pushes each stage as soon as it is built (a cold build that then times out still leaves its stages for the rerun; the PR that merged it already built and smoked them), the daily run and the final image only after the smoke passes (`build.sh push`). The daily `schedule` run (`FLEET_AGENT_REFRESH=1`) builds `base` fresh under the same key, so the harnesses and apt packages stay at most a day old. A change to the installer, the Debian package lists or a crate moves its key, and the first run after it (a PR, or main) pays that stage's build once. The build functions skip a tool with a binary in place when `FLEET_PREBUILT_TOOLS` is set, and `install.sh --skip-steps` drops the steps a stage already ran.
 
 `~/.dotfiles` inside is a snapshot of one commit's files with no git history (`~/.fleet-agent-rev` names the commit and the build time), so the installer skips submodules and git hooks there, and nothing pulls it. `fleet-node ready` reads such a snapshot as behind once the image is older than 10 days (`FLEET_IMAGE_MAX_AGE_S`): the image pin's weekly Renovate bump, plus the build's day and two for the merge and the play.
 
@@ -46,6 +57,8 @@ HOME is one volume because Claude rewrites `~/.claude.json` by rename, so a moun
 | `fleet-dispatch hosts --live` says the worker has no `~/.notes` clone | the vault was never cloned there | run `.local/src/git/notes-sync-bootstrap.sh` in the container |
 | Every account signed out after a `docker volume rm` | the logins were in that volume | sign in again; `fleet-agent down` never removes volumes |
 | `nproc` inside reads the whole box | started without `fleet-agent` | `fleet-agent down && fleet-agent up`; it sets a cpuset |
+| The image job runs near its 45 minute limit, or `build.sh` logs `base built as ...` on every run | the stage's key moves on each run, or its image was never pushed (a package created private by another owner, a push that failed) | `containers/fleet-agent/stage-key.sh base` twice on one tree must agree; `docker pull ghcr.io/<owner>/fleet-agent-base:<key>` from a runner shows the registry's answer; the image is pushed by the first main run after the key moves |
+| A stage image is wrong (a broken base, tools missing a binary) | it was pushed under its key and every later run pulls it | fix the input so the key moves, or delete that tag of the `fleet-agent-base` or `fleet-agent-tools` package; the next main run rebuilds and pushes it |
 | `fleet-agent up` says it could not pull and there is no local copy | this box cannot reach ghcr.io, or the package was made private | check `curl -sI https://ghcr.io/v2/` from the box; a private package needs `docker login ghcr.io` with a token that can read packages |
 | ssh is refused after the host's authorized_keys changed | the entrypoint copies it at start | `docker restart fleet-agent` |
 | `docker logs fleet-agent` shows `the sync failed` | a stow conflict or rsync error in the home volume; the box still booted | ssh in, clear the conflicting file, `docker restart fleet-agent`; the sync reruns until it completes |

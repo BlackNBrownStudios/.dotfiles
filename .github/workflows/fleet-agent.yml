@@ -5,7 +5,9 @@ name: fleet-agent image
 # (tests/fleet-agent-smoke.sh). A PR runs it only for the image, what its build runs (fleet-node install ->
 # installation_scripts) and what the smoke drives (fleet-node, claude-acct, fleet-hosts.sh); a push to main also
 # runs it for the tools the image only carries (fleet-dispatch, agent-web, agent-panel, skill-deploy, wt), so a
-# break there shows on main and never reaches :latest, and costs no PR run (ar-7176). The image
+# break there shows on main and never reaches :latest, and costs no PR run (ar-7176). Its two heavy stages, the
+# installs (base) and the Rust tools (tools), are images keyed by their inputs and pulled when they exist, so a
+# run repeats neither on a crowded node (ar-10569; containers/fleet-agent/README.md, "Build and test it"). The image
 # snapshots the whole tree, so the daily `schedule` run republishes :latest with every other change main
 # took that day. Only main runs push, tagged with the commit sha and latest.
 on:
@@ -71,19 +73,26 @@ jobs:
       - name: Free disk
         if: runner.environment == 'github-hosted'
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
-      # docker build, not buildx's container driver: --load there exports a second copy.
-      - name: Build
-        run: |
-          docker build -f containers/fleet-agent/Containerfile \
-            --build-arg FLEET_REV="$GITHUB_SHA" -t "$IMAGE:$GITHUB_SHA" -t "$IMAGE:latest" .
-      - name: Smoke - a fresh node reads not ready, a signed-in one ready
-        run: tests/fleet-agent-smoke.sh "$IMAGE:$GITHUB_SHA"
-      # The sha tag first, :latest once it is complete; a transient registry error retries (push.sh).
-      - name: Push
-        if: github.ref == 'refs/heads/main'
+      # The stage images (base, tools) are pulled as the key of their inputs names them and built only where the
+      # key has none (containers/fleet-agent/build.sh). A fork's token reads no package: its pull fails and the
+      # stage builds.
+      - name: Registry login
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
-        run: |
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
-          containers/fleet-agent/push.sh "$IMAGE:$GITHUB_SHA" "$IMAGE:latest"
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+      # docker build, not buildx's container driver: --load there exports a second copy. The daily run builds
+      # base fresh, so the harnesses and apt packages it carries stay at most a day old.
+      - name: Build
+        env:
+          FLEET_AGENT_REFRESH: ${{ github.event_name == 'schedule' && '1' || '' }}
+          FLEET_AGENT_PUSH_STAGES: ${{ github.ref == 'refs/heads/main' && github.event_name != 'schedule' && '1' || '' }}
+        run: containers/fleet-agent/build.sh build
+      - name: Smoke - a fresh node reads not ready, a signed-in one ready
+        run: tests/fleet-agent-smoke.sh "$IMAGE:$GITHUB_SHA"
+      # The stages built here first, then the sha tag, :latest once it is complete; a transient registry error
+      # retries (push.sh). After the smoke, so a stage that does not make a worker is never what a later run
+      # starts from.
+      - name: Push
+        if: github.ref == 'refs/heads/main'
+        run: containers/fleet-agent/build.sh push
