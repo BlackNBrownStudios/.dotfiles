@@ -153,7 +153,7 @@ setup() {
   assert_success
 }
 
-@test "agent-web nav.js, the sidebar's outline: node unit tests pass" {
+@test "agent-web app.js navigation and the sidebar that lists tabs only: node unit tests pass" {
   run node --test "$BATS_TEST_DIRNAME/../agent-web/nav.test.mjs"
   assert_success
 }
