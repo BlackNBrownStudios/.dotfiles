@@ -11,8 +11,8 @@
 
 use super::{
     addops, addstepops, admission, admitops, asks, briefops, cancel, gateops, hold, itemevent,
-    lock, miss, owners, phaseresolve, planfile, planops, rowparent, setops, store, story, storyops,
-    tags, takesops,
+    lock, miss, owners, ownstamps, phaseresolve, planfile, planops, rowparent, setops, store,
+    story, storyops, tags, takesops,
 };
 use crate::call::Call;
 use crate::clock;
@@ -701,6 +701,7 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| c.route(&planops::OPS, planops::run))
             .or_else(|| noted(&c, &planfile::OPS, planfile::run))
             .or_else(|| c.route(&phaseresolve::OPS, phaseresolve::run))
+            .or_else(|| c.route(&ownstamps::OPS, ownstamps::run))
             .or_else(|| setops::op(&c))
             .or_else(|| noted(&c, &rowparent::OPS, rowparent::run))
         {

@@ -153,6 +153,30 @@ pub fn fleet_info(path: &Path) -> FleetInfo {
     }
 }
 
+/// The model the session's last main-thread turn ran on, as the alias a queue item names
+/// (`model_alias`); empty when no turn records one yet. agent-queue stamps it on an item a hand
+/// session starts, as fleet-dispatch start stamps the model it launched with.
+pub fn main_model(path: &Path) -> String {
+    match last_usage(&read(path)).1 {
+        m if m.is_empty() => m,
+        m => model_alias(&m),
+    }
+}
+
+/// The alias a queue item and the models report name a model by: `claude-opus-4-1` is `opus`;
+/// any other name is itself.
+pub fn model_alias(m: &str) -> String {
+    let Some(rest) = m.strip_prefix("claude-") else {
+        return m.to_string();
+    };
+    let f = rest.bytes().take_while(u8::is_ascii_lowercase).count();
+    if f > 0 && rest.as_bytes().get(f) == Some(&b'-') {
+        rest[..f].to_string()
+    } else {
+        m.to_string()
+    }
+}
+
 /// One-line summary of the most recent turn, for the chooser row.
 pub fn last_event(path: &Path) -> String {
     last_event_in(&read(path))
@@ -408,5 +432,29 @@ mod tests {
         assert_eq!(info.model, "claude-opus-5-5");
         assert_eq!(info.plan_file, "/h/.claude/plans/mine.md");
         fs::remove_file(&p).ok();
+    }
+
+    #[test]
+    fn main_model_is_the_last_main_turns_alias() {
+        let p = tmpfile(
+            "model",
+            &[
+                r#"{"type":"assistant","message":{"model":"claude-sonnet-5-5","usage":{"input_tokens":1}}}"#,
+                r#"{"type":"assistant","message":{"model":"claude-opus-5-5","usage":{"input_tokens":2}}}"#,
+                r#"{"type":"assistant","isSidechain":true,"message":{"model":"claude-haiku-5-5","usage":{"input_tokens":5}}}"#,
+            ],
+        );
+        assert_eq!(main_model(&p), "opus");
+        fs::remove_file(&p).ok();
+        assert_eq!(main_model(Path::new("/no/such/file.jsonl")), "");
+    }
+
+    #[test]
+    fn a_model_alias_is_its_family() {
+        assert_eq!(model_alias("claude-opus-4-1"), "opus");
+        assert_eq!(model_alias("claude-sonnet-5-5"), "sonnet");
+        assert_eq!(model_alias("claude-4-opus"), "claude-4-opus");
+        assert_eq!(model_alias("claude-opus"), "claude-opus");
+        assert_eq!(model_alias("gpt-5"), "gpt-5");
     }
 }
