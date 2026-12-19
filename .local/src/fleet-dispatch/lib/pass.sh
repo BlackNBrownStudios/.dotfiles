@@ -191,7 +191,7 @@ triage_pass() {
 }
 
 # pass_mark <step> -- add "<step> <s>s", the seconds since the last mark, to PASS_TIMES; main says the
-# whole line when the pass ends, so a slow pass names its slow step (ar-4911: 6 to 16 min a pass). room_reads_said: a starts step's label names the claude-acct room input reads its rounds made (room_reads, start_round_pick; its caller clears it), so it says whether a round's picks shared one (ar-10060).
+# whole line when the pass ends, so a slow pass names its slow step (ar-4911: 6 to 16 min a pass). room_reads_said: a starts step's label names the room input reads of claude-acct its rounds made (room_reads, start_round_pick; its caller clears it), so it says whether a round's picks shared one (ar-10060).
 pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s"; PASS_MARK=$SECONDS; }
 room_reads_said() { awk 'NF { n++; s += $1 } END { if (n) printf ", %d room input read%s %.2fs", n, (n > 1 ? "s" : ""), s }' <<<"${room_reads:-}"; }
 
