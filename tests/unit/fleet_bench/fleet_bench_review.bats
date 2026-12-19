@@ -681,11 +681,12 @@ lane_fixture() {
   lane_fixture
   run "$SUBJECT" prs --json
   assert_success
-  [ "$(jq -c '[.prs[] | [.ref, .lane_holder, .class]]' <<<"$output")" = \
-    '[["o/ucp#4017",4012,"none"],["o/ucp#4012",null,"blocked"],["o/ucp#4020",null,"blocked"]]' ]
+  [ "$(jq -c '[.prs[] | [.ref, .checks, .lane_holder, .class]]' <<<"$output")" = \
+    '[["o/ucp#4017","LANE",4012,"none"],["o/ucp#4012","PENDING",null,"blocked"],["o/ucp#4020","PENDING",null,"blocked"]]' ]
   run "$SUBJECT" prs
   assert_success
   assert_line --partial 'o/ucp#4012 idle 5h, no item, checks pending'
+  refute_output --partial 'o/ucp#4017 idle'
   # NEGATIVE CONTROL: the same wait with the holder's own PR gone from the open list pages as before
   jq -c '.data.search.nodes |= map(select(.number != 4012))' "$SANDBOX/search.json" > "$SANDBOX/s2" && mv "$SANDBOX/s2" "$SANDBOX/search.json"
   run "$SUBJECT" prs --json

@@ -3,6 +3,7 @@
 //! KPI limits, the off and Forgejo repos, and each unread PR's own read of `mergeable`). Each prints
 //! what the jq it replaced printed, byte for byte.
 
+use super::lane;
 use super::review::{epoch, number, split};
 use super::vals::{n, str_or_empty};
 use crate::json::{self, Value};
@@ -13,7 +14,7 @@ use std::collections::HashMap;
 
 /// A PR's repo name as adopt-prs resolves it: `.ref | split("#")[0] | split("/") | last`; none
 /// where jq's is null.
-fn repo_name(pr: &Value) -> Result<Option<&str>, String> {
+pub(super) fn repo_name(pr: &Value) -> Result<Option<&str>, String> {
     let r = pr.at("ref").as_str().filter(|r| !r.is_empty());
     let r = r.ok_or_else(|| format!("a PR with no ref: {}", pr.to_json()))?;
     let head = r.split('#').next().unwrap_or("");
@@ -70,7 +71,7 @@ fn reread(p: &Value, reads: &[String]) -> Value {
 /// (`host/owner/repo#N`), while agent-land and the queue record every PR as `owner/repo#N`, so a
 /// bare ref of a Forgejo repo names its Forgejo PR, never the GitHub mirror's PR of that number
 /// (ar-9023). Any other ref is itself.
-fn canon_ref(r: &str, forgejo: &[String]) -> String {
+pub(super) fn canon_ref(r: &str, forgejo: &[String]) -> String {
     let Some((repo, n)) = r.split_once('#') else {
         return r.to_owned();
     };
@@ -176,8 +177,7 @@ fn class_pr(
     let enqueued = p.at("merge_queue").truthy();
     let orphan = !enqueued && (*p.at("owner") == Value::Null || state == "review");
     let worked = worked(&p);
-    let checks = p.at("checks").as_str().map(str::to_owned);
-    let checks = checks.as_deref();
+    let checks = p.at("checks").as_str();
     // A green PR whose running item has not landed it past blocked_h is stuck too: a live item is no
     // proof of progress. On 2026-12-15, 30 such PRs sat 1 to 6 days after a forge outage while every
     // watch read their running item as the owner at work. One the human merges waits on them.
@@ -187,16 +187,7 @@ fn class_pr(
     // A PR in GitHub's merge queue is landing with no session, whatever its item or head's rollup
     // reads: #6074 sat at queue position 1 with its running item's session ended and was classed
     // blocked (ar-10350).
-    // A PR whose only pending check is the Landing lane waits for another open PR that holds it, and
-    // that holder is classed on its own row: ucp#4017 read as CI that never started while #4012 held
-    // the lane (ar-10620). A holder that is not open, or sits on a row no watch pages (aged, off, mirror),
-    // left the status stale, so that PR is stuck and `lane_holder` is cleared for the report.
-    let waits_on_lane = checks == Some("PENDING") && lane_holder_open(&p, t, b, r)?;
-    if !waits_on_lane && p.at("lane_holder").as_f64().is_some() {
-        p.put("lane_holder", Value::Null);
-    }
-    let stuck = !enqueued
-        && (matches!(checks, Some("PENDING" | "EXPECTED")) && !waits_on_lane || unlanded)
+    let stuck = !enqueued && (matches!(checks, Some("PENDING" | "EXPECTED")) || unlanded)
         || !worked
             && (matches!(checks, Some("FAILURE" | "ERROR"))
                 || p.at("mergeable").as_str() == Some("CONFLICTING"));
@@ -223,37 +214,6 @@ fn class_pr(
     };
     p.put("class", Value::Str(class.into()));
     Ok(p)
-}
-
-/// True when `p` waits only on the Landing lane (`lane_holder`, the PR number its status names, set by
-/// prs_search) and that holder is another PR of this open list and repo whose own row the watches read:
-/// not a draft or a PR past the window (aged), not off, not a Forgejo mirror, and not itself waiting
-/// on the lane (two waiters naming each other hold nothing).
-fn lane_holder_open(p: &Value, t: i64, b: &Value, r: &PrsIn) -> Result<bool, String> {
-    let Some(holder) = p.at("lane_holder").as_f64() else {
-        return Ok(false);
-    };
-    let me = p.at("ref").as_str().unwrap_or("");
-    let Some((repo, _)) = me.split_once('#') else {
-        return Ok(false);
-    };
-    let want = format!("{repo}#{holder}").to_ascii_lowercase();
-    if want == me.to_ascii_lowercase() {
-        return Ok(false);
-    }
-    let Some(o) = r.prs.iter().find(|o| {
-        o.at("ref")
-            .as_str()
-            .is_some_and(|x| x.to_ascii_lowercase() == want)
-    }) else {
-        return Ok(false);
-    };
-    let oref = o.at("ref").as_str().unwrap_or("");
-    Ok(o.at("lane_holder").as_f64().is_none()
-        && !o.at("draft").truthy()
-        && (t - epoch(o.at("created"))?) as f64 <= number(b.at("window_d"))? * 86_400.0
-        && canon_ref(oref, &r.forgejo) == oref
-        && !repo_name(o)?.is_some_and(|n| r.off.iter().any(|x| x == n)))
 }
 
 /// A PR someone works: its item runs or is queued, or it sits
@@ -292,7 +252,15 @@ pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
     let prs = r
         .prs
         .iter()
-        .map(|p| class_pr(&reread(p, &r.mergeable), t, &b, &own, r))
+        .map(|p| {
+            class_pr(
+                &lane::settle(&reread(p, &r.mergeable), t, &b, r)?,
+                t,
+                &b,
+                &own,
+                r,
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let mut branches = Vec::new();
     for br in &r.branches {
@@ -503,105 +471,6 @@ mod tests {
         assert_eq!(
             owned("MERGEABLE", false, h30, "PENDING", running),
             ("blocked".into(), false)
-        );
-    }
-
-    #[test]
-    fn a_pr_waiting_only_on_the_landing_lane_is_the_holders_to_answer_for_ar10620() {
-        // (ref, class) of each PR, all idle 5h past blocked_h
-        let classes = |rows: &[(&str, &str, &str)]| {
-            let lines: Vec<String> = rows
-                .iter()
-                .map(|(r, checks, holder)| {
-                    format!(
-                        r#"{{"ref":"{r}","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"{checks}","lane_holder":{holder}}}"#
-                    )
-                })
-                .collect();
-            let r = PrsIn {
-                prs: vals(&lines.join("\n")),
-                items: Vec::new(),
-                branches: Vec::new(),
-                lim: one("{}"),
-                off: Vec::new(),
-                forgejo: Vec::new(),
-                mergeable: Vec::new(),
-            };
-            let out = prs(1_796_688_000, &r).unwrap();
-            out.at("prs")
-                .items()
-                .iter()
-                .map(|p| {
-                    (
-                        p.at("ref").as_str().unwrap().to_owned(),
-                        p.at("class").as_str().unwrap().to_owned(),
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
-        let want = |v: &[(&str, &str)]| {
-            v.iter()
-                .map(|(r, c)| ((*r).to_owned(), (*c).to_owned()))
-                .collect::<Vec<_>>()
-        };
-        // #4017 waits on #4012, which is open and whose own CI is pending: the holder is the one blocked
-        assert_eq!(
-            classes(&[
-                ("o/u#4017", "PENDING", "4012"),
-                ("o/u#4012", "PENDING", "null")
-            ]),
-            want(&[("o/u#4017", "none"), ("o/u#4012", "blocked")])
-        );
-        // NEGATIVE CONTROLS: a holder that is not open (a stale status), the PR naming itself, and the
-        // same pending PR with no lane holder are all blocked as before
-        assert_eq!(
-            classes(&[("o/u#4017", "PENDING", "4012")]),
-            want(&[("o/u#4017", "blocked")])
-        );
-        assert_eq!(
-            classes(&[("o/u#4017", "PENDING", "4017")]),
-            want(&[("o/u#4017", "blocked")])
-        );
-        assert_eq!(
-            classes(&[
-                ("o/u#4017", "PENDING", "null"),
-                ("o/u#4012", "SUCCESS", "null")
-            ]),
-            want(&[("o/u#4017", "blocked"), ("o/u#4012", "none")])
-        );
-        // two waiters naming each other hold nothing
-        assert_eq!(
-            classes(&[
-                ("o/u#4017", "PENDING", "4012"),
-                ("o/u#4012", "PENDING", "4017")
-            ]),
-            want(&[("o/u#4017", "blocked"), ("o/u#4012", "blocked")])
-        );
-        // a holder the watches never page on (a draft) hides nothing
-        let draft = r#"{"ref":"o/u#4012","branch":"x","draft":true,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS","lane_holder":null}
-{"ref":"o/u#4017","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"PENDING","lane_holder":4012}"#;
-        let r = PrsIn {
-            prs: vals(draft),
-            items: Vec::new(),
-            branches: Vec::new(),
-            lim: one("{}"),
-            off: Vec::new(),
-            forgejo: Vec::new(),
-            mergeable: Vec::new(),
-        };
-        let out = prs(1_796_688_000, &r).unwrap();
-        assert_eq!(
-            out.at("prs").items()[1].at("class").as_str(),
-            Some("blocked")
-        );
-        assert_eq!(*out.at("prs").items()[1].at("lane_holder"), Value::Null);
-        // a holder in another repo is no holder here
-        assert_eq!(
-            classes(&[
-                ("o/u#4017", "PENDING", "4012"),
-                ("o/v#4012", "SUCCESS", "null")
-            ]),
-            want(&[("o/u#4017", "blocked"), ("o/v#4012", "none")])
         );
     }
 
