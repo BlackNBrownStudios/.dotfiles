@@ -89,55 +89,10 @@ fn band1(c: &Call) -> Result<bool, Fail> {
             );
             print(&chain::kv_overlay(need(c, "--keys")?, &over, &base))?;
         }
-        "queue-view" => {
-            flags_only(c, &["--states", "--since"])?;
-            let rows = stdin_values()?;
-            let (kept, err) = items::queue_view(&rows, need(c, "--states")?, need(c, "--since")?);
-            print_lines(&kept)?;
-            if let Some(e) = err {
-                return Err(Fail::Read(e));
-            }
-        }
+        "queue-view" => queue_view(c)?,
         "canary-tasks" => canary_tasks(c)?,
-        "respond-log" => {
-            flags_only(
-                c,
-                &["--file", "--now", "--fact", "--actor", "--action", "--ref"],
-            )?;
-            let rec = records::respond(
-                json_flag(c, "--now")?,
-                need(c, "--fact")?,
-                need(c, "--actor")?,
-                need(c, "--action")?,
-                need(c, "--ref")?,
-            );
-            append(need(c, "--file")?, &rec)?;
-        }
-        "harvest-log" => {
-            let f = [
-                "--file",
-                "--now",
-                "--week",
-                "--id",
-                "--project",
-                "--pr",
-                "--kept",
-                "--why",
-                "--retry",
-            ];
-            flags_only(c, &f)?;
-            let rec = records::harvest(Harvest {
-                epoch: json_flag(c, "--now")?,
-                week: need(c, "--week")?,
-                id: need(c, "--id")?,
-                project: need(c, "--project")?,
-                pr: need(c, "--pr")?,
-                kept: json_flag(c, "--kept")?,
-                why: need(c, "--why")?,
-                retry: json_flag(c, "--retry")?.truthy(),
-            });
-            append(need(c, "--file")?, &rec)?;
-        }
+        "respond-log" => respond_log(c)?,
+        "harvest-log" => harvest_log(c)?,
         "claimed" => {
             flags_only(c, &[])?;
             let rows = stdin_values()?;
@@ -158,6 +113,59 @@ fn band1(c: &Call) -> Result<bool, Fail> {
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+/// queue-view: the `agent-queue list --state all` lines on stdin cut to --states, done ones to
+/// those finished on or after --since; the lines kept print even when an item fails the read.
+fn queue_view(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--states", "--since"])?;
+    let rows = stdin_values()?;
+    let (kept, err) = items::queue_view(&rows, need(c, "--states")?, need(c, "--since")?);
+    print_lines(&kept)?;
+    err.map_or(Ok(()), |e| Err(Fail::Read(e)))
+}
+
+/// respond-log: one response row appended to --file.
+fn respond_log(c: &Call) -> Result<(), Fail> {
+    flags_only(
+        c,
+        &["--file", "--now", "--fact", "--actor", "--action", "--ref"],
+    )?;
+    let rec = records::respond(
+        json_flag(c, "--now")?,
+        need(c, "--fact")?,
+        need(c, "--actor")?,
+        need(c, "--action")?,
+        need(c, "--ref")?,
+    );
+    append(need(c, "--file")?, &rec)
+}
+
+/// harvest-log: one harvest decision appended to --file; --now, --kept and --retry are JSON.
+fn harvest_log(c: &Call) -> Result<(), Fail> {
+    let f = [
+        "--file",
+        "--now",
+        "--week",
+        "--id",
+        "--project",
+        "--pr",
+        "--kept",
+        "--why",
+        "--retry",
+    ];
+    flags_only(c, &f)?;
+    let rec = records::harvest(Harvest {
+        epoch: json_flag(c, "--now")?,
+        week: need(c, "--week")?,
+        id: need(c, "--id")?,
+        project: need(c, "--project")?,
+        pr: need(c, "--pr")?,
+        kept: json_flag(c, "--kept")?,
+        why: need(c, "--why")?,
+        retry: json_flag(c, "--retry")?.truthy(),
+    });
+    append(need(c, "--file")?, &rec)
 }
 
 /// local-figures: chain_local's lines after the doctor's, the dups command's answer on stdin and
