@@ -1149,8 +1149,9 @@ pub fn inner_count(inner: &Inner, flagged: &[&str]) -> usize {
 }
 
 /// Why a tab's groups are not sound: `sections` must be each inner tab's, in that order, which
-/// puts every section in exactly one place.
-pub fn groups_check(tab: &Tab) -> Result<(), String> {
+/// puts every section in exactly one place. The layout tests hold every tab to it.
+#[cfg(test)]
+fn groups_check(tab: &Tab) -> Result<(), String> {
     if tab.inner.is_empty() {
         return Ok(());
     }

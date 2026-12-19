@@ -595,10 +595,6 @@ pub fn job_in(held: Record, run: &Run, id: u64) -> Result<Job, String> {
         .ok_or_else(|| format!("job {id} is not a job of run {}", run.id))
 }
 
-pub fn job_of(o: &Env, run: &Run, rec: Option<&Record>, id: u64) -> Result<Job, String> {
-    job_in(record_of(o, run, rec)?, run, id)
-}
-
 fn prev_run<'a>(b: &'a Builds, run: &Run) -> Option<&'a Run> {
     let me = timed_as(&run.workflow, &run.path);
     b.rows

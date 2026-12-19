@@ -1,0 +1,153 @@
+#!/usr/bin/env bats
+# tests/lint-dead-code.py, the match behind tests/lint.sh rule 15: dead code no compiler reports fails unless
+# tests/dead-code.baseline names it, and a baseline line that no dead item needs fails too (ar-10441). Each case
+# builds a small git repo, so the tree's own code never decides a case.
+
+setup() {
+  load '../vendor/bats-support/load'
+  load '../vendor/bats-assert/load'
+  LINT="$BATS_TEST_DIRNAME/../lint-dead-code.py"
+  R="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$R/.local/lib" "$R/.local/bin" "$R/.local/src/k/src" "$R/tests"
+  printf '%s\n' 'gone_fn() { :; }' 'used_fn() {' '  gone_fn' '}' >"$R/.local/lib/a.sh"
+  printf '%s\n' 'used_fn' 'cargo run --manifest-path .local/src/k/Cargo.toml' >"$R/.local/bin/tool"
+  printf '%s\n' 'Run `tool`.' >"$R/README.md"
+  printf '%s\n' 'pub fn live_rs() {}' >"$R/.local/src/k/src/lib.rs"
+  printf '%s\n' 'fn main() { k::live_rs(); }' >"$R/.local/src/k/src/main.rs"
+  B="$BATS_TEST_TMPDIR/base"
+  : >"$B"
+}
+
+lint() { git -C "$R" init -q && git -C "$R" add -A && run python3 -I "$LINT" --root "$R" --baseline "$B"; }
+
+rs() { printf '%s\n' "$@" >>"$R/.local/src/k/src/lib.rs"; }
+
+@test "a function called from outside tests passes, and one called from another lib function does too" {
+  lint
+  assert_success
+  assert_output ''
+}
+
+@test "sh-fn, the negative control: a function nothing calls fails, and adding a caller passes it" {
+  printf '%s\n' 'dead_fn() { :; }' >>"$R/.local/lib/a.sh"
+  lint
+  assert_failure
+  assert_output 'sh-fn dead_fn: defined in .local/lib, called nowhere outside tests/ (.local/lib/a.sh): delete it, or give it a caller'
+  printf '%s\n' 'x=$(dead_fn)' >>"$R/.local/bin/tool"
+  lint
+  assert_success
+}
+
+@test "sh-fn: a test, a comment line or a .md file is no caller" {
+  printf '%s\n' 'dead_fn() { :; }' >>"$R/.local/lib/a.sh"
+  printf '%s\n' 'dead_fn' >"$R/tests/t.bats"
+  printf '%s\n' '  # dead_fn is described here' '// dead_fn in a Rust comment' >>"$R/.local/bin/tool"
+  printf '%s\n' 'Run `dead_fn`.' >"$R/doc.md"
+  lint
+  assert_failure
+  assert_output --partial 'sh-fn dead_fn: defined'
+}
+
+@test "sh-fn: a longer name is not a call, and a backslash escape ends a word" {
+  printf '%s\n' 'pre_fn() { :; }' 'wp_main() { :; }' >>"$R/.local/lib/a.sh"
+  printf '%s\n' 'pre_fn_set' "bash -c \"\$lib\"\$'\\nwp_main' x" >>"$R/.local/bin/tool"
+  lint
+  assert_failure
+  assert_output --partial 'sh-fn pre_fn: defined'
+  refute_output --partial 'wp_main'
+}
+
+@test "sh-fn: a case arm or a --flag line is not a comment" {
+  printf '%s\n' 'chk_fn() { :; }' 'arg_fn() { :; }' >>"$R/.local/lib/a.sh"
+  printf '%s\n' '  --retag) chk_fn "$2" ;;' '    --arg s "$(arg_fn)"' >>"$R/.local/bin/tool"
+  lint
+  assert_success
+}
+
+@test "rs-pub, the negative control: a library pub fn only its cfg(test) mod calls fails; a caller in a bin passes it" {
+  rs 'pub fn dead_rs() -> u8 { 1 }' '#[cfg(test)]' 'mod tests {' '    #[test]' '    fn t() { assert_eq!(super::dead_rs(), 1); }' '}'
+  lint
+  assert_failure
+  assert_output 'rs-pub dead_rs: a pub fn in a library crate, called nowhere outside test code (.local/src/k/src/lib.rs): delete it, or give it a caller'
+  printf '%s\n' 'fn other() { let _ = k::dead_rs(); }' >>"$R/.local/src/k/src/main.rs"
+  lint
+  assert_success
+}
+
+@test "rs-pub: code after a mid-file cfg(test) item still calls, and a brace in a string or char does not end the item" {
+  rs 'pub fn after_rs() {}' '#[cfg(test)]' 'const T: &str = "{ ; }";' '#[cfg(test)]' 'fn helper() { let _ = (r#"{"a":"}"#, '"'{'"'); }' 'pub fn caller() { after_rs(); }'
+  printf '%s\n' 'fn x() { k::caller(); }' >>"$R/.local/src/k/src/main.rs"
+  lint
+  assert_success
+}
+
+@test "rs-pub: a use line, a comment or a tests/ file is no caller; a string is (serde's serialize_with)" {
+  rs 'pub fn reexp_rs() {}' 'pub use crate::reexp_rs as again;' '// reexp_rs in a comment' 'pub fn ser_rs() {}' '#[serde(serialize_with = "crate::ser_rs")]' 'pub struct S;'
+  mkdir -p "$R/.local/src/k/tests"
+  printf '%s\n' 'fn t() { k::reexp_rs(); }' >"$R/.local/src/k/tests/it.rs"
+  lint
+  assert_failure
+  assert_output 'rs-pub reexp_rs: a pub fn in a library crate, called nowhere outside test code (.local/src/k/src/lib.rs): delete it, or give it a caller'
+}
+
+@test "rs-pub: a file a cfg(test) mod declares, and an item gated on test and a feature, are test code" {
+  mkdir -p "$R/.local/src/k/src/inner"
+  rs 'mod inner;' 'pub use inner::*;'
+  printf '%s\n' '#[cfg(test)]' 'mod test_util;' '#[cfg(any(test, feature = "fixtures"))]' 'pub fn fixture_rs() {}' >"$R/.local/src/k/src/inner/mod.rs"
+  printf '%s\n' 'pub fn tmpfile() {}' >"$R/.local/src/k/src/inner/test_util.rs"
+  lint
+  assert_success
+}
+
+@test "rs-pub: a bin's own pub fn is rustc's to report, not this lint's" {
+  printf '%s\n' 'pub fn bin_only() {}' >>"$R/.local/src/k/src/main.rs"
+  mkdir -p "$R/.local/src/k/src/bin"
+  printf '%s\n' 'pub fn other_bin() {}' 'fn main() {}' >"$R/.local/src/k/src/bin/b.rs"
+  lint
+  assert_success
+}
+
+@test "py-fn: a top-level def nothing outside tests names fails, a private one and a nested one are not checked" {
+  printf '%s\n' 'def dead_py():' '    def inner(): pass' 'def live_py(): pass' 'def _private(): pass' >"$R/.local/lib/m.py"
+  printf '%s\n' 'live_py' >>"$R/.local/bin/tool"
+  printf '%s\n' 'dead_py' >"$R/tests/test_m.py"
+  lint
+  assert_failure
+  assert_output 'py-fn dead_py: a top-level def, called nowhere outside tests/ (.local/lib/m.py): delete it, or give it a caller'
+}
+
+@test "bin and src-dir: one nothing names fails; a doc that names it, or a dotted name, passes it" {
+  printf '%s\n' x >"$R/.local/bin/dead-tool"
+  printf '%s\n' x >"$R/.local/bin/unit-tool"
+  mkdir -p "$R/.local/src/gone"
+  printf '%s\n' 'gone gone' >"$R/.local/src/gone/x"
+  printf '%s\n' 'dead-tool-x gone-x' >"$R/tests/t.bats"
+  printf '%s\n' 'ExecStart=unit-tool.sh' >"$R/a.service"
+  lint
+  assert_failure
+  assert_line 'bin dead-tool: in .local/bin, named by no other tracked file outside tests/ (.local/bin/dead-tool): delete it, or give it a caller'
+  assert_line 'src-dir gone: in .local/src, named by no tracked file outside it and tests/ (.local/src/gone): delete it, or give it a caller'
+  refute_output --partial 'unit-tool'
+  printf '%s\n' 'Run `dead-tool`; it reads .local/src/gone.' >"$R/doc.md"
+  lint
+  assert_success
+}
+
+@test "the baseline excuses a dead item by kind, and a line no dead item needs fails" {
+  printf '%s\n' 'dead_fn() { :; }' >>"$R/.local/lib/a.sh"
+  printf '%s\n' '# why each stays' 'sh-fn dead_fn  # private: a caller this lint cannot read' >"$B"
+  lint
+  assert_success
+  printf '%s\n' 'sh-fn used_fn  # stale' 'rs-pub dead_fn' >>"$B"
+  lint
+  assert_failure
+  assert_line 'sh-fn used_fn: in ../base but no longer dead: delete its line'
+  assert_line 'rs-pub dead_fn: in ../base but no longer dead: delete its line'
+}
+
+@test "a baseline line with no kind is an error, not a silent pass" {
+  printf '%s\n' 'dead_fn  # the old form' >"$B"
+  lint
+  assert_failure
+  assert_output --partial "want '<kind> <name>  # why'"
+}
