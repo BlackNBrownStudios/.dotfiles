@@ -27,6 +27,21 @@ pub fn question(id: &str) -> String {
         .map_or_else(String::new, |a| a.get("question").to_string())
 }
 
+/// The word that, leading an answer or the note of the option it picks, names other board rows
+/// for delivery to reopen in the asker's place (the fleet's ask/named.rs).
+pub const REOPEN: &str = "reopen";
+
+/// Whether `text`'s first word is [`REOPEN`] (any case, marks around it aside) and ends no sentence:
+/// "reopen ar-1" and "Reopen, ar-1" lead with it, "reopen. ar-1 waits" and "do not reopen ar-1" do
+/// not.
+pub fn leads_with_reopen(text: &str) -> bool {
+    text.split_whitespace().next().is_some_and(|w| {
+        !w.ends_with(['.', ';', ':', '!', '?'])
+            && w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-')
+                .eq_ignore_ascii_case(REOPEN)
+    })
+}
+
 /// One ask file: its flat `key: value` lines in file order. A line is a field when it holds `": "`
 /// after a non-empty key (the key is the text before the first one). [`Ask::get`] reads a key's
 /// first line, as `load_ask` and `agent-ask list` always did; [`Ask::all`] reads every line of
@@ -99,6 +114,27 @@ impl Ask {
     /// carries). The row's close answers it (ask::answer in the fleet crate).
     pub fn routed(&self) -> bool {
         self.get("status") == "cancelled" && !self.get("routed_row").is_empty()
+    }
+
+    /// The answer delivery runs: a human's given beside the judge's or a hold's
+    /// (`delivery_answer`), else the ask's own `answer:`.
+    pub fn delivered_answer(&self) -> &str {
+        match self.get("delivery_answer") {
+            "" => self.get("answer"),
+            beside => beside,
+        }
+    }
+
+    /// Whether the answer's delivery is still to run: queued, or claimed and running.
+    pub fn delivery_open(&self) -> bool {
+        matches!(self.get("delivery"), "queued" | "delivering")
+    }
+
+    /// Whether the answer delivery runs, or the note of the option it picks, leads with
+    /// [`REOPEN`]: delivery may reopen other rows in the asker's place (the fleet's ask/named.rs).
+    pub fn answer_reopens(&self) -> bool {
+        let said = self.delivered_answer();
+        leads_with_reopen(said) || leads_with_reopen(self.picked_note(said))
     }
 
     /// The ask's `id:`, else the file name's stem.
@@ -547,6 +583,31 @@ mod tests {
         assert_eq!(a.decision_line(""), "Ship it? Answer: ");
         assert_eq!(a.picked_note("no."), "stop");
         assert_eq!(a.picked_note("maybe"), "");
+    }
+
+    #[test]
+    fn an_answer_reopens_when_it_or_its_picked_note_leads_with_reopen() {
+        assert!(leads_with_reopen("reopen ar-1"));
+        assert!(leads_with_reopen("Reopen, ar-1 and ar-2"));
+        assert!(!leads_with_reopen("reopen. ar-1 waits"));
+        assert!(!leads_with_reopen("do not reopen ar-1"));
+        assert!(!leads_with_reopen("reopened"));
+        assert!(!leads_with_reopen(""));
+        let a =
+            Ask::parse("options: back|skip\noption_notes: reopen ar-1 first|go on\nanswer: back");
+        assert!(
+            a.answer_reopens(),
+            "the picked option's note leads with reopen"
+        );
+        let a =
+            Ask::parse("options: back|skip\noption_notes: reopen ar-1 first|go on\nanswer: skip");
+        assert!(!a.answer_reopens());
+        // A human's answer beside the judge's is the one delivery runs.
+        let a = Ask::parse("answer: skip\ndelivery_answer: reopen ar-1\ndelivery: queued");
+        assert_eq!(a.delivered_answer(), "reopen ar-1");
+        assert!(a.answer_reopens() && a.delivery_open());
+        assert!(!Ask::parse("delivery: done").delivery_open());
+        assert!(!Ask::parse("delivery: failed").delivery_open());
     }
 
     #[test]

@@ -178,7 +178,9 @@ can start a real run by answering a gate.
 An answer that names another row after "reopen" ("reopen ar-1", in the answer or in the note of the
 option it picks) starts that row, not the asker (ask/named.rs, ar-10562): delivery reopens the row,
 or files a board row saying it could not, tags the asking row #after/<row>, returns each held item to
-its row behind it, and marks the resume spent without running it.
+its row behind it, and marks the resume spent without running it. Until that delivery has run, the
+ask still holds the asking row's #ask/ gate and its held items (agent-queue ask_pending), so no
+dispatch pass starts the asker first (ar-10567).
 
 A gate/approval is just an ask with kind=gate or kind=approval (options default approve|hold),
 e.g. "PR #1036 is green, merge it?". A gate is a session's own stop, and the judge rules on it as
