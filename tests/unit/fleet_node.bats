@@ -1020,7 +1020,7 @@ slice_fixture() {
 }
 
 # cpu_fixture <sentinel CPU-s> <fleet-state CPU-s> -> the fleet lease's singletons, sentinel and fleet-state, a 4-core
-# nproc, and a user journal (FLEET_NODE_ULOG) in which fleet-state's run used the given CPU-s in the 15 minutes from
+# nproc with no AllowedCPUs cap, and a user journal (FLEET_NODE_ULOG) in which fleet-state's run used the given CPU-s in the 15 minutes from
 # $B and sentinel, still running, the given CPU-s over the hour to $B + 900; an unlisted unit and a run older than
 # the window add nothing.
 cpu_fixture() {
@@ -1030,6 +1030,9 @@ cpu_fixture() {
   printf 'agentctl@sentinel.service\nfleet-state.service\n' >"$SANDBOX/singletons-fleet"
   printf '#!/bin/sh\necho "$(cat "%s/nproc" 2>/dev/null || echo 4)"\n' "$SANDBOX" >"$SANDBOX/bin/nproc"
   chmod +x "$SANDBOX/bin/nproc"
+  # agent-host-budget's cap on fleet-node-publish (home_cores): $SANDBOX/allowed, none when absent.
+  printf '#!/bin/sh\ncase "$*" in *AllowedCPUs*fleet-node-publish.service*) cat "%s/allowed" 2>/dev/null ;; esac\n' "$SANDBOX" >"$SANDBOX/bin/systemctl"
+  chmod +x "$SANDBOX/bin/systemctl"
   export FLEET_NODE_ULOG="$SANDBOX/ulog"
   {
     echo "$((B + 900)).000001 node1 systemd[1500]: fleet-state.service: Consumed $(($2 / 60 - 1))min 60s CPU time over 15min wall clock time, 1.2G memory peak."
@@ -1090,6 +1093,36 @@ cpu_fixture() {
   FLEET_READY_CPU_MARGIN=two run "$FLEET_NODE" ready
   assert_failure 1
   assert_output --partial "FLEET_READY_CPU_MARGIN is 'two', not a number"
+}
+
+@test "publish, ready and size count the CPUs the fleet- units get, not the caller's nproc (ar-10645)" {
+  lease_ready_all
+  stub_store_sync
+  mkdir -p "$HOME/.agent/.sync" && touch "$HOME/.agent/.sync/peer"
+  cpu_fixture 900 1800
+  printf 'node1\n' >"$SANDBOX/homes"
+  echo 8 >"$SANDBOX/nproc"
+  # The cap on ctl-hel1 (2026-12-19).
+  echo 2-3 >"$SANDBOX/allowed"
+  run "$FLEET_NODE" publish
+  run jq -c '.cores' "$HOME/.agent/lease-ready/node1"
+  assert_output 2
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial 'this machine has 2 cores and the fleet lease holder needs 5'
+  run "$FLEET_NODE" size
+  assert_line '  node1: 2 cores, under it: not ready to hold the lease'
+  # A list in systemd's other form, and one past the online CPUs, which counts every CPU.
+  echo '0-1 4 6-7' >"$SANDBOX/allowed"
+  run "$FLEET_NODE" size
+  assert_line '  node1: 5 cores'
+  echo 0-31 >"$SANDBOX/allowed"
+  run "$FLEET_NODE" size
+  assert_line '  node1: 8 cores'
+  # No cap (an empty AllowedCPUs) is every CPU.
+  : >"$SANDBOX/allowed"
+  run "$FLEET_NODE" size
+  assert_line '  node1: 8 cores'
 }
 
 @test "publish records this machine's cores and each lease's busiest 15 minutes, and a peak in the same whole core rewrites nothing" {
