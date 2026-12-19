@@ -42,9 +42,7 @@ EOF
 # queue read as $QUEUE (one item a line; none by default).
 land_gate() {
   . "$REPO_ROOT/.local/lib/scratch.sh"   # scratch_mktemp, which the entry sources; no SCRATCH, so the system temp dir
-  . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
-  . "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
-  . "$REPO_ROOT/.local/src/agent-land/lib/item.sh"
+  source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
   it=$1 partial=${2:-0} done_as=${3:-} item=ar-x queue_read=1 queue_items=${QUEUE:-}
   fail() { printf 'agent-land: %s failed: %s\n' "$1" "$2" >&2; exit 1; }
   quarantine_gate

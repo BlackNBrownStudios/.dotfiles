@@ -20,7 +20,8 @@ load 'common'
 
 # ar-7266: a phase another piece of work landed had no way to close, so its session cancelled the item and the cancel
 # guard asked the human "drop the duplicate?". NEGATIVE CONTROLS: an open line, an unmerged PR, the item's own PR and no plan.
-@test "reap: a plan item whose phase lines are ticked with merged PRs closes ok, landed_by_other; an open line, an unmerged PR, its own PR or no plan leaves it (ar-7266)" {
+# The item whose own PR merged closes done ok on that PR (settle_queued_merged, ar-10522), never landed_by_other.
+@test "reap: a plan item whose phase lines are ticked with merged PRs closes ok, landed_by_other; an open line, an unmerged PR or no plan leaves it, and its own merged PR closes it as its own (ar-7266, ar-10522)" {
   pr_item OPEN
   rm "$(qitem running fix-crash)"
   plan="$SANDBOX/landed-plan.md"
@@ -45,8 +46,9 @@ load 'common'
   f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-lp-p13.md)
   assert_equal "$(qfield "$f" status)|$(qfield "$f" end_reason)|$(qfield "$f" outcome)|$(qfield "$f" pr)|$(qfield "$f" merged)" "ok|landed_by_other|unrated|o/game#12|$OID"
   [ ! -e "$FLEET_DISPATCH_DIR/landed-wait/lp-p13" ] || fail "the closed item's wait stamp was kept"
-  for s in lp-p2 lp-p4 lp-own noplan; do [ -n "$(qitem queued "$s")" ] || fail "$s closed"; done
-  assert_equal "$(agent-queue show lp-own --json | jq -r '.pr // ""')" ""
+  for s in lp-p2 lp-p4 noplan; do [ -n "$(qitem queued "$s")" ] || fail "$s closed"; done
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-lp-own.md)
+  assert_equal "$(qfield "$f" status)|$(qfield "$f" end_reason)|$(qfield "$f" pr)|$(qfield "$f" merged)" "ok||o/game#12|$OID"
   run cmd_reap
   assert_equal "$(grep -c 'queue item lp-own: .*it records a PR of its own, o/game#12' "$FLEET_DISPATCH_JOURNAL")" 1
 }

@@ -59,9 +59,9 @@ const ROWS = [
 const TABLE = { q: "", state: "", shown: 3, total: 3, facets: [{ key: "project", clear: "", on: [], values: [{ q: "project:dotfiles", value: "dotfiles", n: 3, pct: 50, on: false }] }],
   states: [{ name: "live", n: 2 }, { name: "running", n: 0 }, { name: "needs you", n: 1, tone: "bad" }, { name: "stalled", n: 1, tone: "warn" }, { name: "ended today", n: 1, tone: "ok", means: note("ended today") }, { name: "all", n: 3 }],
   columns: ["bucket", "project", "task", "by", "pr", "phases", "idle", "ctx", "acct", "harness", "close", "item", "source", "session", "machine"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "asc" })) };
-const CAP = { parts: [{ name: { role: "chip", text: "LIVE" }, value: { role: "chip", text: "38" }, sub: { role: "sub", text: "14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other" }, text: { role: "note", text: "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other" }, warn: false, action: null, confirm: { role: "note", text: "" } },
-  { name: { role: "chip", text: "DISPATCH" }, value: { role: "chip", text: "on" }, sub: { role: "sub", text: "next 13:01" }, text: { role: "note", text: "dispatch on, next 13:01" }, warn: false, action: null, confirm: { role: "note", text: "" } },
-  { name: { role: "chip", text: "SHEPHERD" }, value: { role: "chip", text: "stopped" }, sub: { role: "sub", text: "" }, text: { role: "note", text: "shepherd timer stopped" }, warn: true, action: "runners-reload", confirm: { role: "note", text: "Reload the runners?" } }], live: 38, unlinked: 21, errors: ["fleet-dispatch headroom: exit 1"] };
+const CAP = { parts: [{ text: { role: "note", text: "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other" }, warn: false, quiet: true, action: null, confirm: { role: "note", text: "" } },
+  { text: { role: "note", text: "dispatch on, next 13:01" }, warn: false, quiet: true, action: null, confirm: { role: "note", text: "" } },
+  { text: { role: "note", text: "shepherd timer stopped" }, warn: true, quiet: false, action: "runners-reload", confirm: { role: "note", text: "Reload the runners?" } }], live: 38, unlinked: 21, errors: ["fleet-dispatch headroom: exit 1"] };
 // GET /api/action's rows the tests press (hub-core action_table::table, serialized).
 const ROWS_ACT = [
   { name: "runners-reload", label: "Reload", describe: "re-arm the timers", danger: false, confirm: "once", on: "runners", params: [] },
@@ -86,15 +86,12 @@ function setup() {
   run(`querySet("/api/watch", wst.data); querySet("/api/sessions/capacity", sst.cap); querySet(sst.path(), sst.data)`);
 }
 
-test("the header is hub-core's parts as typed tiles: a stopped timer is amber with a Reload, and nothing runs until confirmed", async () => {
+test("the header draws only the parts with something to act on: a stopped timer is amber with a Reload, and nothing runs until confirmed", async () => {
   setup();
   run("sst.render()");
   let html = boxes["ov-sessions"].innerHTML;
-  assert.match(html, /<div class="kb-tiles roomy stats">/);
-  assert.match(html, /<div class="kb-tile" style="--c:var\(--b-working\)"><span class="tl">LIVE<\/span><span class="tv">38<\/span><span class="ts1">14 hand, 18 dispatched \(0\/40 run units, 3 per pass\), 6 other<\/span><\/div>/);
-  assert.match(html, /<span class="tl">DISPATCH<\/span><span class="tv">on<\/span><span class="ts1">next 13:01<\/span>/);
-  assert.doesNotMatch(html, / \| /, "no run-on line of parts");
-  assert.match(html, /<div class="kb-tile" style="--c:var\(--b-stalled\)"><span class="tl">SHEPHERD<\/span><span class="tv">stopped<\/span><span class="ts1"> <span class="abar" data-abar="cap:2"><button class="btn sm" data-abn="runners-reload"[^>]*>Reload<\/button>/);
+  assert.doesNotMatch(html, /kb-tiles roomy stats|LIVE|DISPATCH|dispatch on/, "the live count is the table's own chip and an on timer says nothing, so no tile restates them");
+  assert.match(html, /<div class="capline"><span class="capwarn">shepherd timer stopped<\/span> <span class="abar" data-abar="cap:2"><button class="btn sm" data-abn="runners-reload"[^>]*>Reload<\/button>/);
   assert.equal(html.match(/data-abn/g).length, 1, "a running timer has no button");
   assert.match(html, /21 of 38 live sessions have no queue item <button class="btn sm" data-unlinked>Show/);
   assert.match(html, /fleet-dispatch headroom: exit 1/, "what could not be read says so");
@@ -237,18 +234,18 @@ test("a due line's Skip bar is keyed by the line's key, so a check that moves it
   assert.deepEqual(bars, ["due:nudge STALLED: hub/a:1 idle Nm", "due:nudge STALLED: hub/a:1 idle Nm#2"]);
 });
 
-test("the table is the server's rows in its order, with the overview tiles and the facet", () => {
+test("the table is the server's rows in its order, with the state chips and the facet", () => {
   setup();
   run("sst.render()");
   const html = boxes["ov-sessions"].innerHTML;
   const order = ["hub/b:1", "lab/x:1", "ucp-394"].map((k) => html.indexOf(`data-key="${k}"`));
   assert.ok(order.every((i) => i >= 0), html);
   assert.deepEqual([...order].sort((a, b) => a - b), order);
-  assert.match(html, /<button class="kb-tile" data-tone="ok" data-ts="ended today" title="ended today"><span class="tl">ended today<\/span><span class="tv">1<\/span>/);
-  assert.doesNotMatch(html, /data-ts="live"|sessions-chips|class="seg fseg"/, "the tiles are the chips, so the small chip row is gone");
-  assert.match(html, /<button class="kb-tile on[^"]*"(?: data-tone="\w+")? data-ts=""[^>]*><span class="tl">live<\/span>/, "live, the opening view, is the lit first tile");
-  assert.match(html, /<button class="kb-tile" data-ts="all"/, "the ended rows are one tile away, under all");
-  assert.ok(html.indexOf("stiles") < html.indexOf("tqbar"), "the overview row sits on the search bar");
+  assert.match(html, /<button class="" data-ts="ended today" title="ended today">ended today <span class="n">1<\/span><\/button>/);
+  assert.doesNotMatch(html, /kb-tile/, "the bucket column already says each row's state, so the states are chips, not tiles");
+  assert.match(html, /<div class="seg fseg"><button class="on" data-ts="">live <span class="n">2<\/span>/, "live, the opening view, is the lit first chip");
+  assert.match(html, /<button class="" data-ts="all">all <span class="n">3<\/span>/, "the ended rows are one chip away, under all");
+  assert.ok(html.indexOf("seg fseg") < html.indexOf("tqbar"), "the chip row sits on the search bar");
   assert.match(html, /<input type="checkbox" data-tq data-fv="dotfiles" value="project:dotfiles"> <span>dotfiles<\/span> <span class="n">3 \(50%\)<\/span>/);
   assert.match(html, /#12 open <b class="ci pass">PASS<\/b>/);
   assert.match(html, /<td class="n">2\/4<\/td><td class="n">3m<\/td><td class="n">-<\/td><td>a<\/td>/);
@@ -274,13 +271,13 @@ test("a row says what the columns do not: parked, no session here, and where an 
 const PAGE = { name: "ucp-394", session_id: "s9", target: "", bucket: "DONE", task: { role: "name", text: "the <task>" }, idle: { role: "sub", text: "ended" }, errors: [{ role: "note", text: "notes board: exit 1" }], outcome: "card of s9",
   parts: [{ label: "Queue item", text: { role: "note", text: "ucp-394 (done, high)" }, link: "#queue", warn: false }, { label: "PR", text: { role: "note", text: "#1915 merged" }, link: "https://github.com/o/r/pull/1915", warn: false }, { label: "Asks", text: { role: "note", text: "1 open: ship?" }, link: null, warn: true }] };
 
-test("the overview has no spend tile (Costs owns it), and the tile in force clears the filter", () => {
+test("the overview has no spend tile (Costs owns it), and the chip in force clears the filter", () => {
   setup();
   run(`sst.data = { ...sst.data, table: { ...sst.data.table, state: "stalled", shown: 1 } }`);
   run("sst.render()");
   const html = boxes["ov-sessions"].innerHTML;
   assert.doesNotMatch(html, /SPEND/);
-  assert.match(html, /<button class="kb-tile on" data-tone="warn" data-ts="">/);
+  assert.match(html, /<button class="on" data-ts="">stalled <span class="n">1<\/span>/);
 });
 
 test("an opened session starts on its conversation, not its Details page", () => {

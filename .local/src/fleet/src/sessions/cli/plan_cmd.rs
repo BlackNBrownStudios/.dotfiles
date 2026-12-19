@@ -2,7 +2,7 @@
 //! (`super::super::plan_items`), the open phases of its plan the queue's items hold.
 
 use super::super::plan_items::{self, Row};
-use super::{only, pass_of, stdin_text, words};
+use super::{only, pass_of, words};
 use crate::call::{emit, Call};
 
 /// `plan-pointer -- FILE` or, a pass op, `plan-items -- PLAN LIST OWN MINE SID TARGET` with the
@@ -24,7 +24,7 @@ pub(super) fn op(c: &Call) -> Result<i32, String> {
             sid,
             target,
         };
-        plan_items::plan_items(&p, &row, &stdin_text(c)?, &home)
+        plan_items::plan_items(&p, &row, &c.stdin_text()?, &home)
     };
     if !cell.is_empty() {
         emit(cell);

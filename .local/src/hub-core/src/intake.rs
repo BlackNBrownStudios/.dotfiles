@@ -1,4 +1,4 @@
-//! The intake view (`agentctl intake`, the `intake` row of `action_table`): what waits to be filed
+//! The intake view (`kblab intake view`, the `intake` row of `action_table`): what waits to be filed
 //! and what gates it, one line a part, composed from the readers that own each part and copying
 //! none of their data. A part that cannot be read says why on its own line; the rest still print.
 //!
