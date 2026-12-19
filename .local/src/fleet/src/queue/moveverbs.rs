@@ -1,26 +1,26 @@
-//! The move.sh verbs that run native: `move`, `claim`, `requeue` and `handoff`, over the store ops the
+//! agent-queue `move`, native, over the store ops the
 //! bash called one by one (close-check, close-stamp, outcome-stamp, phases-resolve, red-close-check,
 //! close-done-rows), now called in process. Each refusal says what the bash verb said (`agent-queue: <why>`
-//! on stderr, exit 1); a lock that stays busy exits 75. A verb takes the exclusive queue lock for its writes
+//! on stderr, exit 1); a lock that stays busy exits 75. claim, requeue and handoff (handverbs.rs) move through
+//! move_locked and report. A verb takes the exclusive queue lock for its writes
 //! and lets it go before model-lane and notes run (the "from -> to" line, the run's outcome, the board mark):
 //! notes waits on its own ptask.lock with no bound, so a move that held the queue lock through them held every
 //! writer behind a board write (195 lock misses on 2026-11-25, ar-3025). Then the store is synced as the
-//! entry's store_hook did. Two bash helpers are still glue (lib/glue.sh): the cancel guard (`cancel-guard`,
-//! the ask store and the forge) and handoff's head check (`handoff-head`, git and the forge's remote).
+//! entry's store_hook did. The cancel guard is still glue (lib/glue.sh `cancel-guard`: the ask store and the
+//! forge).
 //!
 //! The exits a caller reads: 3 an `--if` state that no longer holds, 6 a red's watch that still trips
 //! (red-close-check), 7 a close ok whose validate item is still active, 9 a plan phase whose box is open
 //! (close-check), 8 an owned row, 75 a busy lock.
 
 use super::add::{self, Setting};
-use super::addcheck::{self, Checks};
 use super::addops::die;
 use super::close::{cancel_refusal, cancel_why, lane_note, row_refusal};
 use super::itemevent::{self, Event};
-use super::setverbs::{exclusive, find, item_set, synced, who};
+use super::setverbs::{env, exclusive, find, synced, who};
 use super::{
-    cli, closerows, gate, hold, lists, outcome, owners, ownstamps, phaseresolve, redclose, store,
-    story, takes, writers,
+    cli, closerows, gate, hold, lists, outcome, phaseresolve, redclose, store, story, takes,
+    writers,
 };
 use crate::ask::set::{pair, write_header, Pair};
 use crate::call::{Call, EX_TEMPFAIL};
@@ -30,14 +30,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const MOVE_USAGE: &str = "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate|moot] [--ask id] [--if state]";
-const CLAIM_USAGE: &str = "usage: agent-queue claim <slug> [--sid id]";
-const REQUEUE_USAGE: &str = "usage: agent-queue requeue <slug> --hold <resource> [--class <class>]";
-const HANDOFF_USAGE: &str = "usage: agent-queue handoff <slug> --note <file> [--dir <checkout>] [--await <owner>/<repo>#<N>]";
 /// The exit of a move whose `--if` state no longer holds: the caller read the item a moment ago, and it
 /// moved on since.
 const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract move --if's callers read
-/// AGENT_HANDOFF_MAX unset: the handoffs one item may make before its run finishes where it is.
-const HANDOFF_MAX: u64 = 2; // mechanism: the bash body's default, AGENT_HANDOFF_MAX overrides it
 /// The headers a move back to queued drops. Back in the queue, the item runs nowhere: the next start
 /// launches a fresh session and records it, and until then a stale `session:` points shepherd and
 /// fleet-sessions at a window that no longer works it. `sessions:` stays: it is the history of who worked
@@ -56,12 +51,8 @@ const REQUEUE_DROPS: [&str; 10] = [
     "pos",
 ];
 
-fn env(k: &str) -> String {
-    std::env::var(k).unwrap_or_default()
-}
-
 /// A store op's exit as the wrapper's store_rc ended the verb: a busy lock keeps its 75, any other is 1.
-fn fatal(rc: i32) -> i32 {
+pub(super) fn fatal(rc: i32) -> i32 {
     if rc == EX_TEMPFAIL {
         EX_TEMPFAIL
     } else {
@@ -75,7 +66,7 @@ fn op_call(s: &Setting, op: &str, more: Vec<String>) -> Result<Call, i32> {
 }
 
 /// The hold world the start gate, hold_pending and the PR state read.
-fn world(s: &Setting) -> Result<hold::World, i32> {
+pub(super) fn world(s: &Setting) -> Result<hold::World, i32> {
     add::call("hold", &add::world_args(s), vec![])
         .and_then(|c| cli::hold_world(&c))
         .map_err(die)
@@ -89,7 +80,7 @@ fn owned(v: &[&str]) -> Vec<String> {
 /// name, the ones that say nothing about the model, the causes only a mover knows (--cause), and the
 /// causes that file a run unrated.
 #[derive(Debug, Default)]
-struct Ends {
+pub(super) struct Ends {
     reasons: Vec<String>,
     unrated: Vec<String>,
     causes: Vec<String>,
@@ -122,7 +113,7 @@ impl Ends {
         }
     }
 
-    fn read(s: &Setting) -> Result<Ends, i32> {
+    pub(super) fn read(s: &Setting) -> Result<Ends, i32> {
         let p = s.lib("end-reasons.conf");
         std::fs::read_to_string(&p)
             .map(|t| Ends::parse(&t))
@@ -155,21 +146,21 @@ fn kinds() -> String {
 
 /// One move: the item, the state it goes to, and its flags as given.
 #[derive(Debug, Default, PartialEq)]
-struct Move {
-    slug: String,
-    to: String,
-    status: String,
+pub(super) struct Move {
+    pub(super) slug: String,
+    pub(super) to: String,
+    pub(super) status: String,
     /// `--end`: why the run ended (end_reason:).
-    end: String,
+    pub(super) end: String,
     /// `--cause`: why a started item goes back to the queue, for model-lane.
-    cause: String,
+    pub(super) cause: String,
     /// `--if`: the compare of a compare-and-set. The move happens only while the item is still in the state
     /// the caller read, so a pass that read it a moment ago never undoes a move made since (a requeue, the
     /// session's own close).
-    expect: String,
-    why: String,
-    ask: String,
-    as_: String,
+    pub(super) expect: String,
+    pub(super) why: String,
+    pub(super) ask: String,
+    pub(super) as_: String,
 }
 
 /// move's words, each checked as the bash parsed them. Err is the refusal.
@@ -223,6 +214,12 @@ fn move_args(args: &[String], ends: &Ends) -> Result<Move, String> {
         }
         i += 2;
     }
+    move_valid(&m)?;
+    Ok(m)
+}
+
+/// A move's state and the flags it needs: a known state, --cause only back to queued, a close's status.
+fn move_valid(m: &Move) -> Result<(), String> {
     if !matches!(m.to.as_str(), "queued" | "running" | "review" | "done") {
         return Err(format!(
             "state is queued, running, review or done, not {}",
@@ -235,7 +232,7 @@ fn move_args(args: &[String], ends: &Ends) -> Result<Move, String> {
     if m.to == "done" && !matches!(m.status.as_str(), "ok" | "failed" | "cancelled") {
         return Err("move to done needs --status ok, failed or cancelled".into());
     }
-    Ok(m)
+    Ok(())
 }
 
 /// close_flags: --why, --as and --ask record a cancel (cancel_refusal); --why alone, one line, also says why
@@ -325,32 +322,17 @@ fn start_holds(tags: &str) -> Option<(String, String)> {
     Some((first.to_string(), rest.join(" ")))
 }
 
-/// requeue's tags: `hold:<res>` added once, and with a class, every desk: class replaced by that one (one
-/// class per item).
-fn requeue_tags(tags: &str, res: &str, cls: &str) -> String {
-    let tag = format!("hold:{res}");
-    let mut words: Vec<String> = tags.split_whitespace().map(String::from).collect();
-    if !words.contains(&tag) {
-        words.push(tag);
-    }
-    if !cls.is_empty() {
-        words.retain(|w| !w.starts_with("desk:"));
-        words.push(format!("desk:{cls}"));
-    }
-    words.join(" ")
-}
-
 /// What a move under the lock did: where the item was and is now, the model-lane run it carried, and the
 /// end its outcome reads (none for a close ok, but one landed_by_other, and for a cancel).
 #[derive(Debug)]
-struct Moved {
+pub(super) struct Moved {
     from: String,
-    dest: PathBuf,
+    pub(super) dest: PathBuf,
     run: String,
     end: String,
 }
 
-fn event(s: &Setting, action: &str, f: &Path, to: &str, why: &str) {
+pub(super) fn event(s: &Setting, action: &str, f: &Path, to: &str, why: &str) {
     itemevent::record(&Event {
         action,
         file: &f.to_string_lossy(),
@@ -362,7 +344,7 @@ fn event(s: &Setting, action: &str, f: &Path, to: &str, why: &str) {
     });
 }
 
-fn write(f: &Path, pairs: &[Pair], drop: &[&str]) -> Result<(), i32> {
+pub(super) fn write(f: &Path, pairs: &[Pair], drop: &[&str]) -> Result<(), i32> {
     write_header(f, pairs, drop).map_err(|e| die(format!("{}: {e}", f.display())))
 }
 
@@ -418,7 +400,7 @@ fn ok_close_check(s: &Setting, f: &Path, m: &Move, why: &str, ends: &Ends) -> Re
 /// The move itself, under the exclusive lock the caller holds: its checks, the header writes of the state it
 /// goes to, the close's stamps, the rename and its event. Ok(None) is an item already in that state (said on
 /// stdout); Err the verb's exit.
-fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<Moved>, i32> {
+pub(super) fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<Moved>, i32> {
     let slug = &m.slug;
     let f = find(s, slug, false)?.ok_or_else(|| die(format!("nothing active with slug {slug}")))?;
     let fs = f.to_string_lossy().into_owned();
@@ -434,18 +416,43 @@ fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<Moved>, i32>
         println!("{slug} already {}", m.to);
         return Ok(None);
     }
+    let why = move_gates(s, m, &f, &from, ends)?;
+    let run = store::field(&f, "lane_run");
+    let end = state_write(s, m, &f, &why)?;
+    if m.to != "done" && !end.is_empty() {
+        write(&f, &[pair("end_reason", &end)], &[])?;
+    }
+    if m.to == "done" {
+        stamp_outcome(s, &fs, ends)?;
+    }
+    let day = clock::local_day(clock::now());
+    let dest = store::move_to(&s.dir, &f, &m.to, &day)
+        .map_err(|e| die(format!("could not move {fs}: {e}")))?;
+    event(s, "item-moved", &dest, &m.to, &moved_said(&from, m, &why));
+    Ok(Some(Moved {
+        from,
+        dest,
+        run,
+        end,
+    }))
+}
+
+/// The move's checks before any write, under the lock: a start's holds, a cancel's guard and row refusal,
+/// a close ok's partial landing and close-check. Ok is the why the move records (a cancel's names its ask).
+fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Result<String, i32> {
+    let (slug, fs) = (&m.slug, f.to_string_lossy().into_owned());
     // A start waits on what holds it, as the queue does: a queued item whose after: is live or dead, or whose
     // tag gate is not clear, is not started by hand ahead of it (ar-3260). A review item already started, so
     // its move back to running is a resume and reads no gate. Nor does a queued item that records a session:
     // fleet-dispatch start set it after the launch, and judged the hold before it, so a gh or rbw blip read
     // here would leave that live session on an item still queued.
-    if m.to == "running" && from == "queued" && store::field(&f, "session").is_empty() {
+    if m.to == "running" && from == "queued" && store::field(f, "session").is_empty() {
         let fix = format!("dispatch starts it once that clears, or clear it first (agent-queue set {slug} after= or tags= without it)");
         writers::start_gate(
             &world(s)?,
             slug,
-            &store::field(&f, "after"),
-            &store::field(&f, "tags"),
+            &store::field(f, "after"),
+            &store::field(f, "tags"),
             "start",
             &fix,
             &fs,
@@ -466,13 +473,20 @@ fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<Moved>, i32>
             .to_string();
     }
     let close_ok = m.to == "done" && m.status == "ok";
-    if close_ok && store::field(&f, "partial") == "yes" {
+    if close_ok && store::field(f, "partial") == "yes" {
         return Err(die(format!("{slug} has a partial landing; finish with agent-land <N> without --partial before closing it ok")));
     }
     if close_ok {
-        ok_close_check(s, &f, m, &why, ends)?;
+        ok_close_check(s, f, m, &why, ends)?;
     }
-    let run = store::field(&f, "lane_run");
+    Ok(why)
+}
+
+/// The header writes of the state the item goes to, and a close's stamps (close-stamp, close.rs, writes the
+/// close, end_reason and why in one header write). Ok is the end the outcome reads: the caller's --end, none
+/// for a close ok (but one landed_by_other) or a cancel.
+fn state_write(s: &Setting, m: &Move, f: &Path, why: &str) -> Result<String, i32> {
+    let fs = f.to_string_lossy().into_owned();
     let now = clock::utc_z(clock::now());
     let mut end = m.end.clone();
     match m.to.as_str() {
@@ -481,50 +495,30 @@ fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<Moved>, i32>
         // predecessor finished. `first_started` keeps the first start, set once: stats measures a chain
         // handoff to it (ar-4436).
         "queued" => {
-            let st = store::field(&f, "started");
+            let st = store::field(f, "started");
             let mut pairs = Vec::new();
             if !st.is_empty() {
                 pairs.push(pair("requeued", &now));
-                if store::field(&f, "first_started").is_empty() {
+                if store::field(f, "first_started").is_empty() {
                     pairs.push(pair("first_started", &st));
                 }
             }
-            write(&f, &pairs, &REQUEUE_DROPS)?;
+            write(f, &pairs, &REQUEUE_DROPS)?;
         }
-        "running" => {
-            if store::field(&f, "started").is_empty() {
-                write(&f, &[pair("started", &now)], &[])?;
-            }
-            phases_resolve(s, &fs, !env("AQ_RESOLVE_QUIET").is_empty())?;
-            // A new run has not ended yet: the last run's reason goes, and a place (ar-8246) ends with the start.
-            match start_holds(&store::field(&f, "tags")) {
-                Some((desk, tags)) if tags.is_empty() => write(
-                    &f,
-                    &[pair("desk_start", &desk)],
-                    &["end_reason", "pos", "tags"],
-                )?,
-                Some((desk, tags)) => write(
-                    &f,
-                    &[pair("desk_start", &desk), pair("tags", &tags)],
-                    &["end_reason", "pos"],
-                )?,
-                None => write(&f, &[], &["end_reason", "pos"])?,
-            }
-        }
+        "running" => start_write(s, f, &now)?,
         "review" => {
             let mut pairs = vec![pair("review", &now)];
-            let field = |k: &str| store::field(&f, k);
+            let field = |k: &str| store::field(f, k);
             if let Some(pr) = review_pr(&field("pr"), &field("review_pr"), &field("open_pr")) {
                 pairs.push(pair("pr", &pr));
             }
-            write(&f, &pairs, &[])?;
+            write(f, &pairs, &[])?;
         }
         // close-stamp (close.rs) writes the close, end_reason and why in one header write; the run's outcome
         // reads the caller's --end.
         _ => {
             let more = owned(&[
-                &fs, "--status", &m.status, "--why", &why, "--as", &m.as_, "--end", &m.end,
-                "--held",
+                &fs, "--status", &m.status, "--why", why, "--as", &m.as_, "--end", &m.end, "--held",
             ]);
             match super::close::run(&op_call(s, "close-stamp", more)?) {
                 Ok(0) => {}
@@ -536,15 +530,33 @@ fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<Moved>, i32>
             }
         }
     }
-    if m.to != "done" && !end.is_empty() {
-        write(&f, &[pair("end_reason", &end)], &[])?;
+    Ok(end)
+}
+
+/// A start's writes: `started` once, the plan phases found again, and the last run's end, place and hold
+/// tags gone (a new run has not ended yet; a place, ar-8246, ends with the start).
+fn start_write(s: &Setting, f: &Path, now: &str) -> Result<(), i32> {
+    if store::field(f, "started").is_empty() {
+        write(f, &[pair("started", now)], &[])?;
     }
-    if m.to == "done" {
-        stamp_outcome(s, &fs, ends)?;
+    phases_resolve(s, &f.to_string_lossy(), !env("AQ_RESOLVE_QUIET").is_empty())?;
+    match start_holds(&store::field(f, "tags")) {
+        Some((desk, tags)) if tags.is_empty() => write(
+            f,
+            &[pair("desk_start", &desk)],
+            &["end_reason", "pos", "tags"],
+        ),
+        Some((desk, tags)) => write(
+            f,
+            &[pair("desk_start", &desk), pair("tags", &tags)],
+            &["end_reason", "pos"],
+        ),
+        None => write(f, &[], &["end_reason", "pos"]),
     }
-    let day = clock::local_day(clock::now());
-    let dest = store::move_to(&s.dir, &f, &m.to, &day)
-        .map_err(|e| die(format!("could not move {fs}: {e}")))?;
+}
+
+/// The item-moved event's why: `<from> -> <to>`, the status in brackets and the move's why after a colon.
+fn moved_said(from: &str, m: &Move, why: &str) -> String {
     let status = if m.status.is_empty() {
         String::new()
     } else {
@@ -555,19 +567,7 @@ fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<Moved>, i32>
     } else {
         format!(": {why}")
     };
-    event(
-        s,
-        "item-moved",
-        &dest,
-        &m.to,
-        &format!("{from} -> {}{status}{said}", m.to),
-    );
-    Ok(Some(Moved {
-        from,
-        dest,
-        run,
-        end,
-    }))
+    format!("{from} -> {}{status}{said}", m.to)
 }
 
 /// stamp_outcome: the done item's outcome: from its own header (outcome.rs), with the lock held. Its own no
@@ -648,7 +648,7 @@ fn lane_outcome(
 /// lane run's outcome filed with model-lane (an error never fails the move), and its board row's section
 /// following it: Now while it runs, Next up once back in the queue; review keeps the mark, as the item
 /// started. The item's file now.
-fn report(s: &Setting, m: &Move, mv: &Moved, ends: &Ends) -> PathBuf {
+pub(super) fn report(s: &Setting, m: &Move, mv: &Moved, ends: &Ends) -> PathBuf {
     let dest = gate::find_any(&s.dir, &m.slug)
         .ok()
         .flatten()
@@ -829,498 +829,6 @@ fn pull_after(dest: &Path) {
     }
 }
 
-/// The caller's tmux session, window and fleet host (`glue hand-session`: hand_start, hand_host), as add
-/// --running records a hand start. Err is the exit; the glue said why.
-fn hand(s: &Setting) -> Result<(String, String, String), i32> {
-    let (rc, out) = s.glue(&["hand-session"]);
-    if rc != 0 {
-        return Err(fatal(rc));
-    }
-    let mut f = out.splitn(3, '\t').map(str::to_string);
-    Ok((
-        f.next().unwrap_or_default(),
-        f.next().unwrap_or_default(),
-        f.next().unwrap_or_default(),
-    ))
-}
-
-/// The host: header pair or drop of a hand start: rewritten with each own claim, so a stale one from an
-/// earlier run never pairs with this machine's run.
-fn host_write(f: &Path, host: &str, mut pairs: Vec<Pair>) -> Result<(), i32> {
-    if host.is_empty() {
-        write(f, &pairs, &["host"])
-    } else {
-        pairs.push(pair("host", host));
-        write(f, &pairs, &[])
-    }
-}
-
-/// `agent-queue claim <slug> [--sid id]`: add a Claude session to the sessions that worked this item, done or
-/// not. Run by fleet-dispatch start for the id it launches with, and by agent-land; adding one already there is
-/// a no-op. The caller's own claim (no --sid) of a queued item also starts it: running, with its tmux session
-/// and window, recorded as add --running records a hand start, since a queued item is dispatch's to start and
-/// it started a second session on one (diversity-p4, trader #132 and #133, 2026-11-11, ar-1693). A --sid
-/// claim is a starter's record. An own claim of a running item with no tmux session (a resume in a hub window
-/// or main checkout, maybe on another machine) re-points host: to this machine instead, as the newest session
-/// is the one working it: reap judges such an item by its host's Claude (host_item_gone), so a host: left on
-/// the first machine would settle the item once that machine's Claude ended (ar-4935 P3 review). A running
-/// item with a tmux session keeps its host:, which names where that session lives.
-pub fn claim(args: &[String]) -> i32 {
-    let Some(slug) = args.first().filter(|s| !s.is_empty()) else {
-        return die(CLAIM_USAGE);
-    };
-    let (sid, own) = match args.get(1).map(String::as_str) {
-        Some("--sid") => match args.get(2).filter(|v| !v.is_empty()) {
-            Some(v) => (v.clone(), false),
-            None => return die("--sid needs a value"),
-        },
-        None | Some("") => match env("CLAUDE_CODE_SESSION_ID") {
-            v if !v.is_empty() => (v, true),
-            _ => return die("no Claude session: pass --sid"),
-        },
-        Some(_) => return die(CLAIM_USAGE),
-    };
-    if !sid
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    {
-        return die(format!("not a session id: {sid}"));
-    }
-    synced(|s| {
-        lists::fresh_item(&s.dir, slug);
-        let ends = match Ends::read(s) {
-            Ok(e) => e,
-            Err(rc) => return rc,
-        };
-        match claim_locked(s, slug, &sid, own, &ends) {
-            Ok(Some((m, mv))) => {
-                report(s, &m, &mv, &ends);
-                0
-            }
-            Ok(None) => 0,
-            Err(rc) => rc,
-        }
-    })
-}
-
-/// claim under the lock: the session recorded, and an own claim's start. Some is the start's move, which the
-/// caller reports once the lock is gone.
-fn claim_locked(
-    s: &Setting,
-    slug: &str,
-    sid: &str,
-    own: bool,
-    ends: &Ends,
-) -> Result<Option<(Move, Moved)>, i32> {
-    let _lock = exclusive(s)?;
-    // `any`: a task split across repos lands its second PR on a done item, from another session.
-    let f = find(s, slug, true)?.ok_or_else(|| die(format!("no item: {slug}")))?;
-    // The caller's own session names its account and model (read off its transcript) when the item has
-    // none (`store own-stamps`, which skips an item another harness worked); a --sid caller (fleet-dispatch
-    // start) records the account and model it launched on itself. fleet-bench sources and models read both
-    // (ar-10437).
-    if own {
-        let stamps = ownstamps::own_stamps(&f, sid);
-        let pairs: Vec<Pair> = stamps
-            .chunks(2)
-            .map(|kv| pair(&kv[0], kv.get(1).map_or("", String::as_str)))
-            .collect();
-        if !pairs.is_empty() {
-            write(&f, &pairs, &[])?;
-        }
-    }
-    if store::names_sid(&f, sid) {
-        println!("{slug}: {sid} already claimed");
-    } else {
-        let cur = store::field(&f, "sessions");
-        let all = if cur.is_empty() {
-            sid.to_string()
-        } else {
-            format!("{cur} {sid}")
-        };
-        write(&f, &[pair("sessions", &all)], &[])?;
-        event(s, "item-claimed", &f, "", sid);
-        println!("{slug}: claimed by {sid}");
-    }
-    if !own {
-        return Ok(None);
-    }
-    match store::state_of(&s.dir, &f.to_string_lossy()).as_str() {
-        "queued" => {}
-        "running" if store::field(&f, "session").is_empty() => {
-            let (_, _, host) = hand(s)?;
-            host_write(&f, &host, vec![])?;
-            return Ok(None);
-        }
-        _ => return Ok(None),
-    }
-    area_held(s, &f, slug)?;
-    let m = Move {
-        slug: slug.to_string(),
-        to: "running".into(),
-        ..Move::default()
-    };
-    let Some(mv) = move_locked(s, &m, ends)? else {
-        return Ok(None);
-    };
-    let (session, window, host) = hand(s)?;
-    let mut pairs = Vec::new();
-    if !session.is_empty() {
-        pairs.push(pair("session", &session));
-    }
-    if !window.is_empty() {
-        pairs.push(pair("window", &window));
-    }
-    host_write(&mv.dest, &host, pairs)?;
-    Ok(Some((m, mv)))
-}
-
-/// area_held: a warning when another active item of the project already holds the item's area. Dispatch never
-/// picks a row on a held area (fleet-dispatch queue_areas); a start by hand (add --running, a session's own
-/// claim) is the human's call, so it is told who holds it and goes ahead. Read under the lock this process
-/// holds.
-fn area_held(s: &Setting, f: &Path, slug: &str) -> Result<(), i32> {
-    let (project, area) = (store::field(f, "project"), store::field(f, "area"));
-    if area.is_empty() {
-        return Ok(());
-    }
-    let me = env("AGENT_QUEUE_ITEM");
-    let q = Checks {
-        slug,
-        me: &me,
-        project: &project,
-        area: &area,
-        ..Checks::default()
-    };
-    let said = addcheck::check(&owners::active_items(&s.dir), &q, &q.steps()).map_err(die)?;
-    if let Some(l) = &said.err {
-        eprintln!("{l}");
-    }
-    match said.rc {
-        0 => Ok(()),
-        rc => Err(rc),
-    }
-}
-
-/// `agent-queue requeue <slug> --hold <resource> [--class <class>]`: put an active item back in the queue,
-/// held on an agent-hold resource: the item gains `hold:<resource>` and waits in queued/ (hold_for), and
-/// dispatch starts it once the resource frees. For a session that finds a resource it needs held by another
-/// (`agent-hold claim` said busy). A wait on the human is no requeue (ar-7309): a run posts its ask
-/// (`agent-ask post --task <slug>`) and stops, and fleet-dispatch reap puts the item on its board row behind
-/// the ask, or holds it in queued/ on the ask (ask_home, an `ask:<id>` tag). Not a redo: the model did nothing
-/// wrong, so its lane run is dropped, not reported to model-lane, as a cancel is. The session that asked is
-/// not closed: it is the caller, and stops.
-pub fn requeue(args: &[String]) -> i32 {
-    let Some(slug) = args.first().filter(|s| !s.is_empty()) else {
-        return die(REQUEUE_USAGE);
-    };
-    let (mut res, mut cls) = (String::new(), String::new());
-    let mut i = 1;
-    while i < args.len() {
-        let val = |need: &str| match args.get(i + 1) {
-            Some(v) if !v.is_empty() => Ok(v.clone()),
-            _ => Err(need.to_string()),
-        };
-        let got = match args[i].as_str() {
-            "--hold" => val("--hold needs a resource").map(|v| res = v),
-            "--class" => val("--class needs a class (agent-hold classes)").map(|v| cls = v),
-            _ => Err(REQUEUE_USAGE.to_string()),
-        };
-        if let Err(e) = got {
-            return die(e);
-        }
-        i += 2;
-    }
-    if res.is_empty() {
-        return die(REQUEUE_USAGE);
-    }
-    synced(|s| {
-        lists::fresh_item(&s.dir, slug);
-        let w = match world(s) {
-            Ok(w) => w,
-            Err(rc) => return rc,
-        };
-        if !cls.is_empty() {
-            if let Err(e) = gate::check_tags(&w, &format!("desk:{cls}"), None, "", false) {
-                return die(e);
-            }
-        }
-        let shaped = !res.is_empty()
-            && res
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-            && res != "."
-            && res != "..";
-        if !shaped {
-            return die(format!(
-                "not an agent-hold resource: {res} (letters, digits, . _ -)"
-            ));
-        }
-        // A free resource would restart the item at once: the caller claims it instead.
-        if hold::Eval::new(&w).hold_pending(&res, "").is_empty() {
-            return die(format!(
-                "{res} is not held: claim it (agent-hold claim {res}) instead of requeueing"
-            ));
-        }
-        let ends = match Ends::read(s) {
-            Ok(e) => e,
-            Err(rc) => return rc,
-        };
-        match requeue_locked(s, slug, &res, &cls, &ends) {
-            Ok(moved) => {
-                if let Some((m, mv)) = moved {
-                    report(s, &m, &mv, &ends);
-                }
-                println!("{slug}: requeued behind hold:{res}: it waits in the queue, and dispatch starts it once that clears");
-                0
-            }
-            Err(rc) => rc,
-        }
-    })
-}
-
-/// requeue under the lock: the tags and the lane run's drop, then the move back to queued; a move that is
-/// refused puts both back. Some is the move, which the caller reports once the lock is gone.
-fn requeue_locked(
-    s: &Setting,
-    slug: &str,
-    res: &str,
-    cls: &str,
-    ends: &Ends,
-) -> Result<Option<(Move, Moved)>, i32> {
-    let _lock = exclusive(s)?;
-    let f = find(s, slug, false)?.ok_or_else(|| die(format!("nothing active with slug {slug}")))?;
-    let tags = store::field(&f, "tags");
-    let want = requeue_tags(&tags, res, cls);
-    if want != tags {
-        write(&f, &[pair("tags", &want)], &[])?;
-        item_set(s, &f, &format!("tags={want}"));
-    }
-    let run = store::field(&f, "lane_run");
-    write(&f, &[], &["lane_run"])?;
-    if store::state_of(&s.dir, &f.to_string_lossy()) == "queued" {
-        return Ok(None);
-    }
-    let m = Move {
-        slug: slug.to_string(),
-        to: "queued".into(),
-        ..Move::default()
-    };
-    match move_locked(s, &m, ends) {
-        Ok(mv) => Ok(mv.map(|mv| (m, mv))),
-        Err(_) => {
-            let mut pairs = Vec::new();
-            if !tags.is_empty() {
-                pairs.push(pair("tags", &tags));
-            }
-            if !run.is_empty() {
-                pairs.push(pair("lane_run", &run));
-            }
-            let drop: &[&str] = if tags.is_empty() { &["tags"] } else { &[] };
-            write(&f, &pairs, drop)?;
-            item_set(s, &f, &format!("tags={tags}"));
-            Err(1)
-        }
-    }
-}
-
-/// handoff's flags: the note, the checkout and the PR an --await waits on.
-#[derive(Debug, Default, PartialEq)]
-struct Handoff {
-    slug: String,
-    note: String,
-    dir: String,
-    wait: String,
-}
-
-fn handoff_args(args: &[String], cwd: &str) -> Result<Handoff, String> {
-    let Some(slug) = args.first().filter(|s| !s.is_empty()) else {
-        return Err(HANDOFF_USAGE.into());
-    };
-    let mut h = Handoff {
-        slug: slug.clone(),
-        dir: cwd.to_string(),
-        ..Handoff::default()
-    };
-    let mut i = 1;
-    while i < args.len() {
-        let val = |need: &str| match args.get(i + 1) {
-            Some(v) if !v.is_empty() => Ok(v.clone()),
-            _ => Err(need.to_string()),
-        };
-        match args[i].as_str() {
-            "--note" => h.note = val("--note needs a file")?,
-            "--dir" => h.dir = val("--dir needs a checkout")?,
-            "--await" => h.wait = val("--await needs <owner>/<repo>#<N>")?,
-            _ => return Err(HANDOFF_USAGE.into()),
-        }
-        i += 2;
-    }
-    if !h.wait.is_empty() && (h.wait.contains(char::is_whitespace) || !hold::whole_ref(&h.wait)) {
-        return Err(format!("--await takes <owner>/<repo>#<N>, not {}", h.wait));
-    }
-    if h.note.is_empty() {
-        return Err(HANDOFF_USAGE.into());
-    }
-    Ok(h)
-}
-
-/// The note's real path, refused when it is missing or empty, or outside HOME, which outlives a reboot:
-/// /tmp is tmpfs, and the next run may start after one.
-fn handoff_note(note: &str, home: &str) -> Result<String, String> {
-    let full = std::fs::metadata(note).is_ok_and(|m| m.len() > 0);
-    let real = std::fs::canonicalize(note).ok().filter(|_| full).ok_or_else(|| {
-        format!("--note {note} is missing or empty: write what is done, what is next and what you learned there first")
-    })?;
-    let real = real.to_string_lossy().into_owned();
-    let home = std::fs::canonicalize(home)
-        .map(|h| h.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| home.to_string());
-    if !real.starts_with(&format!("{home}/")) {
-        return Err(format!("--note {real} is outside $HOME, where it can be gone before the next run reads it: put it in your plan file (~/.claude/plans/)"));
-    }
-    Ok(real)
-}
-
-/// handoff --await's pr: an item already recording PRs keeps them, the awaited one added once.
-fn await_prs(cur: &str, wait: &str) -> String {
-    if cur.split_whitespace().any(|r| r == wait) {
-        cur.to_string()
-    } else if cur.is_empty() {
-        wait.to_string()
-    } else {
-        format!("{cur} {wait}")
-    }
-}
-
-/// `agent-queue handoff <slug> --note <file> [--dir <checkout>] [--await <owner>/<repo>#<N>]`: a running
-/// item's session passes the item to a fresh session, so the work goes on without the context the long run
-/// carries (lever 2 of plan lets-do-a-thoruoghou-abundant-teapot, P4). The work must be on origin first: a
-/// checkout with uncommitted changes, or a head with work the trunk lacks that origin does not have, is
-/// refused, so nothing is lost with the old window (`glue handoff-head`). That head becomes `salvage:`
-/// (salvage_line in the next brief), unless the item has a PR, which the next brief continues (pr_line). The
-/// note becomes `handoff:`, which the next brief names first (handoff_line). The item goes back to queued with
-/// end_reason: handoff, an unrated end (lib/end-reasons.conf), and `handoffs:` counts them: AGENT_HANDOFF_MAX (2)
-/// per item, so a run that keeps handing off finishes where it is instead.
-///
-/// --await <owner>/<repo>#<N> (lever 1 of the same plan, ar-6496): the session is waiting on that open PR's
-/// checks and ends before the wait passes the prompt-cache TTL, since a wake after it rewrites the whole
-/// context. The item goes to review with `pr:` set instead of queued, so no fresh session starts at once only
-/// to wait again: fleet-dispatch own_parked_pr starts a lander on a green PR or a fix-ci session on a red one
-/// once its session is gone, and the next brief reads the note (handoff_line). `awaiting:` records the PR for
-/// that brief, and it is the item's PR for the owner pass. An open PR has no merge to list, so merged: goes, as
-/// set drops it on a new pr: and agent-land's partial record leaves it empty beside an open ref: a partial's
-/// merge kept beside the open PR put the lists out of step and the final landing died in settle_prior
-/// (ar-9229). Dropped on every --await, so an item already out of step is repaired; the final landing reads
-/// each merge from the forge instead. A partial item (one PR merged with --partial) hands off the same way:
-/// reap's settle_partial parks it on that PR (awaits_checks) instead of requeueing it.
-pub fn handoff(args: &[String]) -> i32 {
-    let cwd = std::env::current_dir()
-        .map(|d| d.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let mut h = match handoff_args(args, &cwd) {
-        Ok(h) => h,
-        Err(e) => return die(e),
-    };
-    h.note = match handoff_note(&h.note, &env("HOME")) {
-        Ok(n) => n,
-        Err(e) => return die(e),
-    };
-    synced(|s| {
-        lists::fresh_item(&s.dir, &h.slug);
-        let (rc, head) = s.glue(&["handoff-head", &h.dir]);
-        if rc != 0 {
-            return fatal(rc);
-        }
-        let max = env("AGENT_HANDOFF_MAX").parse().unwrap_or(HANDOFF_MAX);
-        let ends = match Ends::read(s) {
-            Ok(e) => e,
-            Err(rc) => return rc,
-        };
-        let (m, mv, n) = match handoff_locked(s, &h, head, max, &ends) {
-            Ok(v) => v,
-            Err(rc) => return rc,
-        };
-        report(s, &m, &mv, &ends);
-        let (slug, note) = (&h.slug, &h.note);
-        if h.wait.is_empty() {
-            println!("{slug}: handed off ({n} of {max}); end this session now (/wind-down auto): the next start reads {note}");
-        } else {
-            println!("{slug}: handed off ({n} of {max}) to wait on {} in review; end this session now with /wind-down, not auto (the PR is open): dispatch starts a lander or a fix-ci session when its checks finish, and it reads {note}", h.wait);
-        }
-        0
-    })
-}
-
-/// handoff under the lock: the move first, so one that is refused leaves the item as it was, its handoffs
-/// unspent; then its handoff stamps. The move, which the caller reports once the lock is gone, and the
-/// handoff's number.
-fn handoff_locked(
-    s: &Setting,
-    h: &Handoff,
-    head: String,
-    max: u64,
-    ends: &Ends,
-) -> Result<(Move, Moved, u64), i32> {
-    let slug = &h.slug;
-    let _lock = exclusive(s)?;
-    let f = find(s, slug, false)?.ok_or_else(|| die(format!("nothing active with slug {slug}")))?;
-    let st = store::state_of(&s.dir, &f.to_string_lossy());
-    if st != "running" {
-        return Err(die(format!(
-            "{slug} is {st}, not running: only a running item hands off"
-        )));
-    }
-    let n: u64 = store::field(&f, "handoffs").parse().unwrap_or(0);
-    if n >= max {
-        return Err(die(format!(
-            "{slug} has handed off {n} times (AGENT_HANDOFF_MAX {max}): finish it in this session"
-        )));
-    }
-    let mut sv = head;
-    if !store::field(&f, "pr").is_empty() || !h.wait.is_empty() {
-        sv.clear();
-    }
-    let m = Move {
-        slug: slug.clone(),
-        to: if h.wait.is_empty() {
-            "queued"
-        } else {
-            "review"
-        }
-        .into(),
-        end: "handoff".into(),
-        expect: "running".into(),
-        ..Move::default()
-    };
-    let mv = move_locked(s, &m, ends)?.ok_or(1)?;
-    let f = &mv.dest;
-    let n = n + 1;
-    let mut pairs = vec![pair("handoff", &h.note), pair("handoffs", &n.to_string())];
-    let mut drop = Vec::new();
-    // An older salvage: (a lost run's) is not this head: the next start begins from the trunk or the PR instead.
-    if sv.is_empty() {
-        drop.push("salvage");
-    } else {
-        pairs.push(pair("salvage", &sv));
-    }
-    if h.wait.is_empty() {
-        drop.push("awaiting");
-    } else {
-        pairs.push(pair("awaiting", &h.wait));
-        pairs.push(pair("pr", &await_prs(&store::field(f, "pr"), &h.wait)));
-        drop.push("merged");
-    }
-    write(f, &pairs, &drop)?;
-    let from = if sv.is_empty() {
-        String::new()
-    } else {
-        format!(", from {sv}")
-    };
-    item_set(s, f, &format!("handoff {n} of {max}: {}{from}", h.note));
-    Ok((m, mv, n))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1471,16 +979,6 @@ mod tests {
     }
 
     #[test]
-    fn requeue_adds_its_hold_once_and_one_class() {
-        assert_eq!(requeue_tags("", "gpu", ""), "hold:gpu");
-        assert_eq!(requeue_tags("a hold:gpu", "gpu", ""), "a hold:gpu");
-        assert_eq!(
-            requeue_tags("desk:cpu a", "gpu", "gpu"),
-            "a hold:gpu desk:gpu"
-        );
-    }
-
-    #[test]
     fn lane_outcomes_file_as_the_bash_filed_them() {
         let e = ends();
         let of = |from: &str, to: &str, st: &str, end: &str, cause: &str, item: &str| {
@@ -1534,52 +1032,5 @@ mod tests {
         assert_eq!(of("queued", "running", "", "", "", ""), None);
         assert_eq!(of("running", "review", "", "handoff", "", ""), None);
         assert_eq!(of("queued", "queued", "", "", "", ""), None);
-    }
-
-    #[test]
-    fn handoff_args_need_a_note_and_a_pr_shaped_await() {
-        let h = handoff_args(&argv(&["a", "--note", "n.md", "--await", "o/r#3"]), "/w").unwrap();
-        assert_eq!((h.dir.as_str(), h.wait.as_str()), ("/w", "o/r#3"));
-        assert_eq!(
-            handoff_args(&argv(&["a"]), "/w").unwrap_err(),
-            HANDOFF_USAGE
-        );
-        assert_eq!(
-            handoff_args(&argv(&["a", "--note"]), "/w").unwrap_err(),
-            "--note needs a file"
-        );
-        assert_eq!(
-            handoff_args(&argv(&["a", "--note", "n", "--await", "o/r"]), "/w").unwrap_err(),
-            "--await takes <owner>/<repo>#<N>, not o/r"
-        );
-    }
-
-    #[test]
-    fn a_handoff_note_lives_under_home_and_has_words() {
-        let s = crate::test_util::Scratch::new("handoff-note");
-        let home = s.0.join("home");
-        std::fs::create_dir_all(&home).unwrap();
-        let (h, out) = (home.to_string_lossy(), s.0.join("out.md"));
-        let note = home.join("note.md");
-        std::fs::write(&note, "done, next, learned\n").unwrap();
-        std::fs::write(&out, "x\n").unwrap();
-        std::fs::write(home.join("empty.md"), "").unwrap();
-        assert!(handoff_note(&note.to_string_lossy(), &h)
-            .unwrap()
-            .ends_with("/home/note.md"));
-        assert!(handoff_note(&out.to_string_lossy(), &h)
-            .unwrap_err()
-            .contains("is outside $HOME"));
-        assert!(handoff_note(&home.join("empty.md").to_string_lossy(), &h)
-            .unwrap_err()
-            .contains("is missing or empty"));
-        assert!(handoff_note(&home.join("gone.md").to_string_lossy(), &h).is_err());
-    }
-
-    #[test]
-    fn await_keeps_the_prs_and_adds_its_own_once() {
-        assert_eq!(await_prs("", "o/r#3"), "o/r#3");
-        assert_eq!(await_prs("o/r#1", "o/r#3"), "o/r#1 o/r#3");
-        assert_eq!(await_prs("o/r#3 o/r#1", "o/r#3"), "o/r#3 o/r#1");
     }
 }

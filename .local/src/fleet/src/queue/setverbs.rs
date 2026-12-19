@@ -18,7 +18,7 @@ use std::fs::File;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-fn env(k: &str) -> String {
+pub(super) fn env(k: &str) -> String {
     std::env::var(k).unwrap_or_default()
 }
 

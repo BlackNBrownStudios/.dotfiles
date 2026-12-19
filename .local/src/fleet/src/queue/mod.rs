@@ -26,6 +26,7 @@ pub mod closerows;
 pub mod gate;
 pub mod gateops;
 pub mod glob;
+pub mod handverbs;
 pub mod hold;
 pub mod humanwork;
 pub mod itemevent;

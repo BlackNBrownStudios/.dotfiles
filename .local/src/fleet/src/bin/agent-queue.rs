@@ -1,7 +1,7 @@
 //! agent-queue's front. `--version`, `store` (the store core the bash wrappers call), `add`
 //! (src/queue/add.rs), the read verbs `mine`, `ask-holds` and `lock-miss` (src/queue/reads.rs) and
 //! `human-work` (src/queue/humanwork.rs), the read verbs `list`, `next` and `show` (src/queue/lists.rs), `stats` (src/queue/stats.rs), `mix`, `admission`, `overlaps` and `owner-check` (src/queue/tallies.rs), the set verbs `comment`, `bump`, `attribute`, `credit-of` and
-//! `grant-names` (src/queue/setverbs.rs) and `place`, `retask` and `rehome` (src/queue/rowverbs.rs), `move`, `claim`, `requeue` and `handoff` (src/queue/moveverbs.rs) and `plan-drift` (src/queue/plandrift.rs) are native; every other verb is the bash entry's, exec'd with the same arguments, so the bash tool runs
+//! `grant-names` (src/queue/setverbs.rs) and `place`, `retask` and `rehome` (src/queue/rowverbs.rs), `move` (src/queue/moveverbs.rs), `claim`, `requeue` and `handoff` (src/queue/handverbs.rs) and `plan-drift` (src/queue/plandrift.rs) are native; every other verb is the bash entry's, exec'd with the same arguments, so the bash tool runs
 //! exactly as it did when the link pointed at it.
 
 fn main() {
@@ -32,9 +32,9 @@ fn main() {
             ("retask", fleet::queue::rowverbs::retask),
             ("rehome", fleet::queue::rowverbs::rehome),
             ("move", fleet::queue::moveverbs::move_),
-            ("claim", fleet::queue::moveverbs::claim),
-            ("requeue", fleet::queue::moveverbs::requeue),
-            ("handoff", fleet::queue::moveverbs::handoff),
+            ("claim", fleet::queue::handverbs::claim),
+            ("requeue", fleet::queue::handverbs::requeue),
+            ("handoff", fleet::queue::handverbs::handoff),
         ],
     )
 }
