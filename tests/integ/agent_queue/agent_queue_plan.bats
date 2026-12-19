@@ -849,7 +849,8 @@ EOF
   assert_success
   assert_output --partial "now points at phase 117 of"
   grep -qx "Phase 117 of $P" "$own"
-  ! grep -q "^Phase 89 " "$own"
+  run grep -c "^Phase 89 " "$own"
+  assert_output 0
   [ -e "$own.queued" ]
 }
 
