@@ -1,9 +1,9 @@
-//! The store ops of a plan's checklist (plan.rs): what lib/plan.sh and move.sh call with the list
+//! The store ops of a plan's checklist (plan.rs): what lib/plan.sh calls with the list
 //! plan_phase_list prints on stdin (plan-item-rows: plan-groups' output).
 //!
 //! Exit: 0 done (the answer on stdout); 1 a refusal: plan-groups' marker error (its words alone on
 //! stderr, which the wrapper puts after the plan's name), or no answer (a phase number that names no
-//! line or two, keys that are not a list of strings); 64 a bad call.
+//! line or two); 64 a bad call.
 
 use super::admitops::v;
 use super::cli::EX_NO;
@@ -11,20 +11,11 @@ use super::plan::{self, Group};
 use crate::call::{emit, Call};
 use crate::json::{self, Value};
 
-pub(crate) const OPS: [(&str, &[&str]); 4] = [
+pub(crate) const OPS: [(&str, &[&str]); 3] = [
     ("plan-groups", &[]),
     ("plan-item-rows", &["--prefix", "--plan"]),
     ("plan-keys", &["--phases"]),
-    ("plan-open", &["--phases", "--keys"]),
 ];
-
-/// The JSON of a flag, null when it is empty.
-fn json_flag(c: &Call, name: &str) -> Result<Value, String> {
-    match v(c, name) {
-        "" => Ok(Value::Null),
-        t => json::parse(t).ok_or(format!("{}: {name} is not JSON", c.op)),
-    }
-}
 
 /// An answer, or exit 1 with nothing said.
 fn answer(out: Option<String>) -> i32 {
@@ -62,11 +53,6 @@ pub(crate) fn run(c: &Call) -> Result<i32, String> {
             plan::keys_of(&list, v(c, "--phases"))
                 .map(|ks| Value::Arr(ks.into_iter().map(Value::Str).collect()).to_json()),
         ),
-        "plan-open" => answer(plan::open_of(
-            &list,
-            v(c, "--phases"),
-            &json_flag(c, "--keys")?,
-        )),
         _ => unreachable!("OPS lists only the ops above"),
     })
 }

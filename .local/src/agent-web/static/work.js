@@ -16,7 +16,7 @@ const wrk = tblTab({
   params: (p) => { if (workDay()) p.set("wday", workDay()); },
   days: () => ({ key: "day", on: workDay(), windows: WORK_WINDOWS, date: true }),
   reset: () => syncDay(),
-  head: (t) => workHead(t), body: (t) => workBody(t.data), tail: () => workTail(),
+  head: (t) => workHead(t), body: (t) => workBody(t.data),
 });
 
 // A time today reads as its clock; an older one keeps its month and day. Today is the server's,
@@ -45,11 +45,6 @@ function workBody(d) {
   return d.rows.length
     ? tblPanel(tblHead(d.table, WORK_COLS), d.rows.map((r) => workRow(r, d.today)))
     : `<div class="empty">${d.table.total ? "No work matches." : "Nothing in this window."}</div>`;
-}
-
-// A live task is Flow's: the tail points at the backlog on the Tasks tab.
-function workTail() {
-  return `<div class="muted small">Not started yet lives on the <a href="#tasks?q=stage:backlog">Tasks</a> tab, under backlog.</div>`;
 }
 
 const workQ = tblReads(wrk, { tab: "log-work", kinds: ["queue", "log"] });

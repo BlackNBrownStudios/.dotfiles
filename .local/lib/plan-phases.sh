@@ -14,6 +14,10 @@ plan_store_ready() {
   [ -n "${_PP_DISPATCH-}" ] || { d=$(store_dir dispatch) || return 2; _PP_DISPATCH=$d; }
 }
 plan_store_ready 2>/dev/null || true
+# _pp_store <op> [args]: agent-queue's store door for the plan-file reads ported to Rust (crate::plans, its ops
+# in queue/planfile.rs), by the binary beside this lib's checkout, so a worktree's lib runs that worktree's build.
+_PP_AQ="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/agent-queue"
+_pp_store() { "$_PP_AQ" store "$@"; }
 
 # The one parse of the checklist: `- [x]` landed and `- [-]` deferred count as done, `- [ ]`
 # does not. Only unindented items are phases; an indented item is a step inside one.
@@ -121,8 +125,7 @@ ROW_OWNED_JQ="$PLAN_ITEMS_JQ"'def row_plan: (.details // []) | if type == "array
 
 # A jq def, the one test of an urgent or high chain successor: a queue item with an `after:` key that is a plan
 # phase (a `plan:` line or a phase brief, agent-queue's PHASE_BRIEF_RE) or a `validate` item. It is the next step of work already started, and chain-lag times its handoff
-# (chain_handoff_p90_max). Read by agent-queue's ORDER (first in its tier) and fleet-dispatch's SHARE_JQ (the
-# `chain` share door) and fleet-dispatch pass_order, so the order and the gates agree on which items they are (ar-4436).
+# (chain_handoff_p90_max). Read by agent-queue's order (first in its tier; fleet src/queue/order.rs chain_high is its port, pinned to this text by a drift test, so change both together) and fleet-dispatch pass_order, so the order and the gates agree on which items they are (ar-4436).
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
 CHAIN_JQ='def chain_high: (.after // "") != "" and ((.priority // "") | test("^(urgent|high)$"))
   and ((.plan // "") != "" or ((.tags // "") | if type == "array" then join(" ") else tostring end | " \(.) " | contains(" validate "))
@@ -223,22 +226,12 @@ plan_session_phases() {
 # plan_epic <plan file> -> the `<code>-<N>` of the plan's lowercase `epic:` line, or nothing. An
 # `epic: new` proposal reads as the epic inbox-triage filed or joined it to (plan_epic_verdict), and
 # as nothing while it waits or once it was dropped. epic_plans applies the same rule to many plans at once.
-plan_epic() {
-  local id v
-  id=$(_epic_line epic "$1")
-  if [ -n "$id" ]; then printf '%s\n' "$id"; return 0; fi
-  v=$(plan_epic_verdict "$1")
-  [[ "$v" != "epic "* ]] || printf '%s\n' "${v#epic }"
-}
+plan_epic() { _pp_store plan-epic -- "$1"; }
 
 # plan_epic_new [<plan file>] -> the epic a plan proposes on its `epic: new epic(<system>): <outcome>`
 # line (planning.md, Epic:), outside code fences, or nothing. Reads stdin with no file:
 # plan-standard.sh holds the plan as text.
-plan_epic_new() {
-  [ $# -eq 0 ] || [ -f "$1" ] || return 0
-  awk '/^```/ { f = !f; next } !f && /^epic:[[:space:]]*new[[:space:]]+epic\(/ {
-    sub(/^epic:[[:space:]]*new[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); print; exit }' "$@"
-}
+plan_epic_new() { _pp_store plan-epic-new -- "$@"; }
 
 # plan_overlap_ids [<plan file>] -> each row id on the `Overlap:` line of the plan's `## Reviewed` and the
 # lines under it, up to the next label (`Existing:`, any capitalized word and a colon) or heading. An
@@ -294,93 +287,49 @@ plan_project() {
 }
 
 # plan_epic_tag <plan file>... -> `#plan/<slug>` for each, one a line: the tag plan-approved.sh puts on a proposal
-# and plan_epic_verdict finds its verdict by. No fork, as plan_epic_verdicts tags dozens of plans a read.
-plan_epic_tag() { local f b; for f; do b=${f##*/}; printf '#plan/%s\n' "${b%.md}"; done; }
+# and plan_epic_verdict finds its verdict by.
+plan_epic_tag() { _pp_store plan-epic-tag -- "$@"; }
 
 # plan_epic_verdict <plan file> -> where its `epic: new` proposal stands, newest verdict first: "epic <id>" once
-# the epic is filed or joined (read from the board, see plan_epic_board), "dropped <why>" once triage dropped it,
+# the epic is filed or joined (read from the board, plan_epic_verdicts), "dropped <why>" once triage dropped it,
 # "pending" while its line waits, "none" when nothing was proposed, "unknown" when the record could not be read
 # (notes missing or failing; with --json, nothing matched is an empty stream and exit 0, ingest.rs trace()). The
 # last three come from the chain event log of the tag the approval put on it (`notes log --trace '#plan/<slug>'`,
 # plan-approved.sh), which only the machine that ran inbox-triage holds. Nothing for a plan with no `epic: new` line.
 plan_epic_verdict() { plan_epic_verdicts "$1" | cut -f2-; }
 
-# plan_epic_board <tag>... -> "tag \t id" for each plan tag that an epic row of the board names: the epic's own
-# text, or a `was:` detail line (triage's file and dup verdicts keep the proposal's words there, so the row holds
-# its `#plan/<slug>`). The board is the synced notes vault, so a plan approved on one machine reads the epic that
-# inbox-triage filed on another (ar-8334: razer ruled a plan a dup of ar-8003 and the workstation read pending
-# for 25 minutes from its own log). An open epic wins over a closed one, then the last in sheet order. A closed epic
-# the sweep already rolled into versions/ is not in the feed, and a board that cannot be read prints nothing:
-# the caller then reads the log. One pass over the epics' words indexes the asked tags, the later epic
-# overwriting: a scan of every epic per tag was 0.8 s of each fleet-bench epics read over 35 tags (ar-8371).
-# It reads `notes board --json --epics`, the epic rows alone: the whole feed was 1.7 s on hp-victus, the epics
-# 0.35 s (ar-9144). --board <file> takes that read from a caller that started it earlier (epic_plans, ar-8853).
-plan_epic_board() {
-  local board=
-  if [ "${1:-}" = --board ]; then board=$2; shift 2; fi
-  # shellcheck disable=SC2016  # literal jq
-  { if [ -n "$board" ]; then cat -- "$board"; else notes board --json --epics; fi; } 2>/dev/null | jq -r --args '
-    ($ARGS.positional | map({key: ., value: true}) | from_entries) as $want
-    | reduce (((.done // []) + (.rows // []))[] | select(.type == "epic" and (.id // "") != "")) as $r ({};
-        reduce ([$r.text // "", (($r.details // [])[] | strings | select(startswith("was: ")))][] | splits("\\s+")
-                | select($want[.])) as $t (.; .[$t] = $r.id))
-    | . as $hit | $ARGS.positional[] | select($hit[.] != null) | "\(.)\t\($hit[.])"' "$@" 2>/dev/null
-}
-
-# plan_epic_verdicts <plan file>... -> "file \t verdict" (plan_epic_verdict) for each plan with an `epic: new`
-# line. One board read settles every plan whose epic is filed; the rest read the record once: many plans trace
-# the tags' shared prefix `#plan/`, whose events hold every one of theirs, and each verdict reads only the
-# events whose words hold its own tag. A trace per plan was 0.47 s each, ten of them on every fleet-bench epics
-# read (ar-7871). One awk pass finds the plans with that line (plan_epic_new's test), not a fork per plan.
-# --board <file>: plan_epic_board's. --log <file>, after it: the `notes log --trace '#plan/' --json` read a caller
-# started earlier (epic_plans, ar-9942); a file that is not there is a record that could not be read.
+# plan_epic_verdicts [--board <file>] [--log <file>] <plan file>... -> "file \t verdict" (plan_epic_verdict) for
+# each plan with an `epic: new` line. One board read (`notes board --json --epics`, or --board's file a caller
+# started earlier) settles every plan whose epic row names its tag; the rest read the chain record once (`notes
+# log --trace`, or --log's file; one that is not there is a record that could not be read). Rust: verdicts in
+# .local/src/fleet/src/queue/planfile.rs, verdict and board_epics in plans.rs (ar-7871, ar-8334, ar-9942).
 plan_epic_verdicts() {
-  local f have=() files=() tags=() rest=() restags=() board=() trace log i t id logf=
-  local -A filed=()
-  if [ "${1:-}" = --board ]; then board=(--board "$2"); shift 2; fi
-  if [ "${1:-}" = --log ]; then logf=$2; shift 2; fi
-  for f; do [ ! -f "$f" ] || have+=("$f"); done
-  [ "${#have[@]}" -gt 0 ] || return 0
-  mapfile -t files < <(awk 'FNR == 1 { fc = 0 } /^```/ { fc = !fc; next } !fc && /^epic:[[:space:]]*new[[:space:]]+epic\(/ { print FILENAME; nextfile }' "${have[@]}")
-  [ "${#files[@]}" -gt 0 ] || return 0
-  mapfile -t tags < <(plan_epic_tag "${files[@]}")
-  while IFS=$'\t' read -r t id; do filed[$t]=$id; done < <(plan_epic_board "${board[@]}" "${tags[@]}")
-  for i in "${!files[@]}"; do
-    if [ -n "${filed[${tags[i]}]:-}" ]; then printf '%s\tepic %s\n' "${files[i]}" "${filed[${tags[i]}]}"
-    else rest+=("${files[i]}"); restags+=("${tags[i]}"); fi
-  done
-  [ "${#rest[@]}" -gt 0 ] || return 0
-  if [ "${#rest[@]}" -eq 1 ]; then trace=${restags[0]}; else trace='#plan/'; fi
-  # a record read the caller started earlier holds the prefix's events, which every plan's own filter reads alike
-  if { [ -n "$logf" ] && [ -f "$logf" ] && log=$(cat -- "$logf"); } || { [ -z "$logf" ] && log=$(notes log --trace "$trace" --json 2>/dev/null); }; then :; else
-    for f in "${rest[@]}"; do printf '%s\tunknown\n' "$f"; done
-    return 0
-  fi
-  # shellcheck disable=SC2016  # literal jq
-  jq -rsc --args 'def verdict($t): map(select((.text // "") | contains($t) and any(splits("\\s+"); . == $t)))
-      | if length == 0 then "none" else
-          (map(select((.action == "dup" and (.id // "") != "")
-                   or (.action == "added" and (.lane // "") != "" and (.id // "") != "" and (.text | test("(^|\\s)epic\\(")))
-                   or .action == "dropped")) | last) as $v
-          | if $v == null then "pending"
-            elif $v.action == "dropped" then "dropped \($v.why // "no why")"
-            else "epic \($v.id)" end
-        end;
-    $ARGS.positional as $a | ($a | length / 2) as $n
-    | range(0; $n) as $i | "\($a[$i])\t" + verdict($a[$n + $i])' "${rest[@]}" "${restags[@]}" <<<"$log" 2>/dev/null \
-    || for f in "${rest[@]}"; do printf '%s\tunknown\n' "$f"; done
+  local a=()
+  if [ "${1:-}" = --board ]; then a+=(--board "$2"); shift 2; fi
+  if [ "${1:-}" = --log ]; then a+=(--log "$2"); shift 2; fi
+  _pp_store plan-epic-verdicts "${a[@]}" -- "$@"
 }
 
-# plan_epic_settle <plan file> <id>: the plan's `epic: new` line becomes `epic: <id>`, so the epic reads
-# from the plan itself once settled, not from a log that keeps a week (notes log --trace).
-plan_epic_settle() {
-  local tmp
-  [ -f "$1" ] && [[ "$2" =~ ^[a-z][a-z0-9]*-[0-9]+$ ]] || return 1
-  tmp=$(mktemp "$1.XXXXXX") || return 1
-  awk -v id="$2" '/^```/ { f = !f } !f && !done && /^epic:[[:space:]]*new[[:space:]]+epic\(/ { print "epic: " id; done = 1; next } { print }' "$1" >"$tmp" &&
-    cat "$tmp" >"$1"
-  local rc=$?
-  rm -f "$tmp"
+# plan_epic_settle <plan file> <id> [<old id>]: the plan's `epic: new` line becomes `epic: <id>`, so the epic
+# reads from the plan itself once settled, not from a log that keeps a week (notes log --trace). With <old id>,
+# the id on its `epic: <old id>` line does, any words after it kept (plan_epic_follow), status 3 and the file
+# untouched when it has no such line. Rust: settle and follow in .local/src/fleet/src/queue/planfile.rs.
+plan_epic_settle() { _pp_store plan-epic-settle -- "$@"; }
+
+# plan_epic_follow <old id> <new id> <slug>: each plan of the store named <slug>.md (the `#plan/<slug>` tag
+# plan_epic_propose puts on the epic row it files) whose `epic:` line names <old id> names <new id> instead,
+# one rewritten file printed a line. store-sync runs it when a merge renumbered that epic row, since the
+# other host's row keeps the old id (ar-10171: the kblab plan pointed at a telemetry row). Status 1 when a
+# rewrite failed, 2 when this host has no plan store to read (plan_store_ready) or no agent-queue build to
+# rewrite it, which no retry mends.
+plan_epic_follow() {
+  local f rc=0
+  [[ "$3" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || return 1
+  plan_store_ready && [ -x "$_PP_AQ" ] || return 2
+  while IFS= read -r -d '' f; do
+    plan_epic_settle "$f" "$2" "$1"
+    case $? in 0) printf '%s\n' "$f" ;; 3) ;; *) rc=1 ;; esac
+  done < <(find "$PLAN_STORE" -type f -name "$3.md" -print0 2>/dev/null)
   return "$rc"
 }
 
@@ -390,24 +339,7 @@ plan_epic_settle() {
 # (agent-queue add --plan holds the phases until inbox-triage's verdict), both status 0; or why it was not
 # filed, status 1, so a caller never queues a plan whose epic is not there. The caller
 # sourced project-name.sh (project_board) and holds the session id notes' intake reads.
-plan_epic_propose() {
-  local plan="$1" project="$2" title="$3" board tag text out rc id=''
-  board=$(project_board "$project")
-  [ -n "$board" ] || { echo "epic: new $title was not proposed: this project has no board. Name an epic by id on the epic: line."; return 1; }
-  tag=$(plan_epic_tag "$plan")
-  text="$title $tag"
-  out=$(notes ptask "$board" add -- "$text" 2>&1)
-  rc=$?
-  [[ "$out" =~ '<!-- id:'([a-z][a-z0-9]*-[0-9]+)' -->' ]] && id=${BASH_REMATCH[1]}
-  case "$rc" in
-    0) if [ -z "$id" ]; then echo "epic: new was filed on $board but its id was not in the output, so the plan still says epic: new. Find it with notes log --trace '$tag' and write epic: <id>. Output: $out"; return 1
-       elif plan_epic_settle "$plan" "$id"; then echo "epic: new filed as $id on $board, and the plan's line now reads epic: $id."
-       else echo "epic: new filed as $id on $board, but the plan could not be rewritten: write epic: $id on its epic: line."; return 1
-       fi ;;
-    4) echo "epic: new went to the outbox for inbox-triage: agent-queue add --plan holds its phases until the verdict, which notes log --trace '$tag' shows." ;;
-    *) echo "epic: new was not filed (notes exit $rc). Fix the plan (name the twin on the epic: line), then run: notes ptask $board add -- \"$text\", and write its id on the epic: line. Output: $out"; return 1 ;;
-  esac
-}
+plan_epic_propose() { _pp_store plan-epic-propose --board "$(project_board "$2")" --title "$3" -- "$1"; }
 
 # The plan stores an epic's plans are read from, in order. The first file of a name wins, so a plan
 # in ~/.claude/plans (the _live store) is read once; ~/.agent/plans adds the plans only a project holds.
@@ -450,7 +382,7 @@ epic_plans() {
   done
   [ "${#files[@]}" -gt 0 ] || return 0
   tmp=$(mktemp -d) || return 1
-  # an `epic: new` plan's verdict reads the board's epics (plan_epic_board): start it now, beside the parsers below,
+  # an `epic: new` plan's verdict reads the board's epics (plan_epic_verdicts --board): start it now, beside the parsers below,
   # and not after them (ar-8853). A plan inside a code fence makes this a read no verdict uses, never a missed one.
   if grep -qE '^epic:[[:space:]]*new[[:space:]]+epic\(' "${files[@]}" 2>/dev/null; then
     notes board --json --epics >"$tmp/board" 2>/dev/null &
@@ -482,10 +414,7 @@ epic_plans() {
 # plan_rows <plan file> -> each `<code>-<N>` on the plan's lowercase `rows:` line, one a line: the
 # open rows the plan answers (a request row like ucp-134), which close once the plan's last phase
 # lands (plan_rows_due), so the row the human filed closes with the work and not by hand.
-plan_rows() {
-  [ -f "$1" ] || return 0
-  sed -nE '/^rows: *(.*)$/{s//\1/p;q;}' "$1" | tr -cs 'A-Za-z0-9-' '\n' | { grep -xiE '[a-z0-9]+-[0-9]+' || true; } | tr 'A-Z' 'a-z' | sort -u
-}
+plan_rows() { _pp_store plan-rows -- "$1"; }
 
 # plan_rows_due <plan file> -> its rows (plan_rows) once nothing of the plan is left to run, the one test of
 # when a plan's rows close: agent-land once it ticks the last phase, and agent-queue when an item closes ok on a
@@ -499,21 +428,13 @@ plan_rows_due() {
   printf '%s\n' "$ids"
 }
 
-# phase_takes <phase text> -> each board row the phase line says it takes (`takes ucp-2701`, `takes board
-# row ucp-2701`, `takes row ucp-2701`), lowercase, one a line. The one reader of that marker: agent-queue
-# add --plan ranks the phase by those rows, and agent-land closes them when the phase merges. A bare
-# `takes <row-id>` in prose names no row (an id needs digits), so a plan that documents the marker is safe.
-phase_takes() {
-  printf '%s\n' "$1" | { grep -oiE '(^|[^a-z])takes (board )?(row )?[a-z]{2,4}-[0-9]+' || true; } |
-    { grep -oiE '[a-z]{2,4}-[0-9]+$' || true; } | tr 'A-Z' 'a-z' | awk '!seen[$0]++'
-}
-
 # plan_taken_rows <plan file> -> each board row the plan owns, one a line: what every phase line takes, ticked
-# or not (phase_takes), and its `rows:` line (plan_rows), which its last phase closes. The one taken-row
-# query: agent-land's loose_gate and the loose-row detector read it.
+# or not (`takes ucp-2701`, `takes board row ucp-2701`, `takes row ucp-2701`; the store op phase-takes, one
+# phase a line, which add --plan also ranks phases by), and its `rows:` line (plan_rows), which its last phase
+# closes. The one taken-row query: agent-land's loose_gate and the loose-row detector read it.
 plan_taken_rows() {
   [ -f "$1" ] || return 0
-  { phase_takes "$(awk -v mode=list -v sup=0 "$_PLAN_PHASES_AWK" "$1" | cut -f2-)"; plan_rows "$1"; } | sort -u
+  { awk -v mode=list -v sup=0 "$_PLAN_PHASES_AWK" "$1" | _pp_store phase-takes | cut -f2 | tr ' ' '\n'; plan_rows "$1"; } | sort -u
 }
 
 # item_filed_rows <item> -> each agent-lane board row queue item <item> filed in the record's week (KEEP_DAYS in notes-cli ingest.rs), one id
@@ -740,22 +661,7 @@ plan_loose_phase_text() {
 # plan_rows_add <plan file> <row id> -- put <row id> on the plan's `rows:` line, a new line under its
 # `epic:` line (else its title, else the top) when it has none, so agent-land closes that row with
 # the plan's last phase. A row already on it is left as is. Written in place, so a link stays a link.
-plan_rows_add() {
-  [ -f "$1" ] || return 1
-  ! grep -qxF -- "$2" <<<"$(plan_rows "$1")" || return 0
-  local out
-  out="$(awk -v id="$2" -v has="$(grep -c '^rows:' "$1")" '
-    has > 0 { if (!done && /^rows:/) { sub(/[[:space:]]*$/, ""); $0 = $0 " " id; done = 1 } print; next }
-    { line[NR] = $0 }
-    END {
-      if (has > 0) exit
-      for (i = 1; i <= NR && !at; i++) if (line[i] ~ /^epic:/) at = i
-      for (i = 1; i <= NR && !at; i++) if (line[i] ~ /^# /) at = i
-      if (!at) print "rows: " id
-      for (i = 1; i <= NR; i++) { print line[i]; if (i == at) print "rows: " id }
-    }' "$1")" || return 1
-  printf '%s\n' "$out" > "$1"
-}
+plan_rows_add() { _pp_store plan-rows-add -- "$1" "$2"; }
 
 # plan_row_task <plan file> -> the brief of the one board row `agent-queue add --plan` filed, before
 # ar-5605, when it might not queue: the plan's absolute path in one fixed sentence, which
@@ -764,55 +670,22 @@ plan_row_task() {
   printf "Run the open phases of the approved plan %s in order, one PR each, marking each done in the plan's ## Phases." "$1"
 }
 
-# plan_heading <plan file> -> the plan's first `# ` heading (outside a leading `---` frontmatter block
-# and code fences) as one title-safe line, or nothing. `#`, `<` and `>` are dropped, or the heading
-# would add tags or a marker. The one reading of a plan's name for a board row's title.
-# The one heading parse, for one plan (plan_heading) or thousands in one awk (plan_headings): the first
-# `# ` line outside front matter and code fences. bulk=1 prefixes the file and cleans as title_clean does.
+# The one heading parse for thousands of plans in one awk (plan_headings, sessions): the first `# ` line outside
+# a leading `---` front matter block and code fences, `#`, `<`, `>` and non-ASCII dropped, spaces squeezed.
+# A phase row's title reads the same heading in Rust (heading and phase_title in .local/src/fleet/src/plans.rs,
+# the store op plan-phase-title): change both together.
 _PLAN_HEADING_AWK='
   FNR == 1 { fm = 0; fence = 0; if (/^---[[:space:]]*$/) { fm = 1; next } }
   fm { if (/^---[[:space:]]*$/) fm = 0; next }
   /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
   !fence && /^# +[^[:space:]]/ {
     sub(/^# +/, "")
-    if (!bulk) { print; nextfile }
     gsub(/[#<>]/, ""); gsub(/[^ -~]/, ""); gsub(/  +/, " "); sub(/^ /, ""); sub(/ $/, "")
     print FILENAME "\t" $0; nextfile
   }'
-plan_heading() {
-  awk "$_PLAN_HEADING_AWK" "$1" 2>/dev/null | title_clean
-}
 
 # plan_headings < NUL-separated plan paths -> "path \t heading" per plan that has a heading.
-plan_headings() { LC_ALL=C xargs -0 -r awk -v bulk=1 "$_PLAN_HEADING_AWK" 2>/dev/null; }
-
-# title_clean < text -> one title-safe line: `#`, `<`, `>` and non-ASCII dropped, spaces squeezed.
-title_clean() {
-  LC_ALL=C tr -d '#<>' | LC_ALL=C tr -cd '\40-\176' | sed 's/  */ /g; s/^ //; s/ $//'
-}
-
-# title_cut <text> <room> -> the text cut to <room> characters at a word, trailing separators dropped.
-title_cut() {
-  local h="$1" room="$2"
-  [ "${#h}" -gt "$room" ] || { printf '%s\n' "$h"; return 0; }
-  if [ "${h:room:1}" = ' ' ]; then h="${h:0:room}"; else h="${h:0:room}"; h="${h% *}"; fi
-  sed 's/[ :,;-]*$//' <<<"$h"
-}
-
-# plan_phase_title <plan file> <phases> <phase name> -> the title of a phase's story row: the phase
-# name, then `(P<n>, <plan heading>)`. The name leads and the heading is cut to what is left of the 80
-# characters (dropped under 12), so the row says the work, never the session slug the plan file is
-# named for. <phases> is the item's `phases:` value ("2" or "2 3"). Why: rows read "<slug> P2: Intake
-# gate" and the human could not tell the plan from the slug (2026-11-24, ar-5462).
-plan_phase_title() {
-  local tag h room name
-  name=$(title_clean <<<"$3")
-  tag="P${2// /+}"
-  h=$(plan_heading "$1")
-  room=$((80 - ${#name} - ${#tag} - 5))
-  if [ -n "$h" ] && [ "$room" -ge 12 ]; then printf '%s (%s, %s)\n' "$name" "$tag" "$(title_cut "$h" "$room")"; return 0; fi
-  printf '%s (%s)\n' "$(title_cut "$name" $((80 - ${#tag} - 3)))" "$tag"
-}
+plan_headings() { LC_ALL=C xargs -0 -r awk "$_PLAN_HEADING_AWK" 2>/dev/null; }
 
 # plan_row_plan <text> -> the plan a plan row's brief names (plan_row_task), whether or not that file
 # still exists (a caller that queues it checks); nothing for any other text.

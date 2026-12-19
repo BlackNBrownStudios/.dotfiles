@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-land: which item a PR lands on: the session item, --item, --supersedes, --repo, the merge proof, attribution, stacked items and partial ownership.
+# agent-land: which item a PR lands on: the session item, --item, --supersedes, --repo, the merge proof, attribution and partial ownership.
 # gh, git and notes are stubbed; every call lands in calls.log in order. The setup and fixtures are in common.bash beside it.
 
 load 'common'

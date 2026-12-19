@@ -338,7 +338,7 @@ pub(super) fn print_hits(hits: &[Hit]) {
 /// `notes doctor` reports twins by, so a twin is refused at the writer instead of found later.
 pub(super) fn open_twin<'a>(content: &'a str, text: &str) -> Option<&'a str> {
     let key = md::task_key(&format!("- [ ] {text}"));
-    sheet::open_rows(content)
+    sheet::identity_rows(content)
         .into_iter()
         .map(|(_, l)| l)
         .find(|l| md::task_key(l) == key)
@@ -363,7 +363,7 @@ pub(super) fn near_twin<'a>(content: &'a str, text: &str, from: Option<&str>) ->
     }
     let own = names(&line);
     let lines: Vec<&str> = content.lines().collect();
-    sheet::open_rows(content)
+    sheet::identity_rows(content)
         .into_iter()
         .find(|&(n, l)| {
             let (k, have) = title_words(l);
@@ -593,7 +593,7 @@ pub(super) const NEAR_DUP: usize = 80;
 /// callers read as already filed, and so drops a row.
 pub(super) fn pr_twin<'a>(content: &'a str, text: &str) -> Option<(&'a str, u64)> {
     let want = landed_pr(&format!("- [ ] {text}"))?;
-    sheet::open_rows(content)
+    sheet::identity_rows(content)
         .into_iter()
         .map(|(_, l)| l)
         .find(|l| landed_pr(l).as_ref() == Some(&want))

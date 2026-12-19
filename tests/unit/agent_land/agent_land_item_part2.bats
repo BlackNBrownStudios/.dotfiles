@@ -305,39 +305,16 @@ EOS
   assert_output 0
 }
 
-@test "an item stacked on a dependency that has not closed ok is refused with exit 4: nothing merged, the open PR recorded on it (ar-3852)" {
+@test "agent-land gates nothing on after:: the queue holds a live after: before the item starts, so a landing merges and clears open_pr (ar-10427)" {
   item base
   item tidy-loader
   agent-queue set tidy-loader after=base
-  CLAUDE_CODE_SESSION_ID=sid-l run "$LAND" 42 --item tidy-loader
-  assert_failure 4
-  assert_output --partial 'is stacked on base'
-  assert_output --partial 'end this session (/wind-down, not auto)'
-  run grep -c 'pr merge\|pr checks' "$LOG"
-  assert_output 0
-  run agent-queue show tidy-loader --json
-  assert_equal "$(jq -r '"\(.state) \(.open_pr)"' <<<"$output")" 'running o/r#42'
-  # NEGATIVE CONTROL: once the dependency closed ok the same landing goes through and clears open_pr.
-  agent-queue move base done --status ok
   CLAUDE_CODE_SESSION_ID=sid-l run "$LAND" 42 --item tidy-loader
   assert_success
   assert_line 'landed #42'
+  refute_output --partial 'is stacked on'
   run agent-queue show tidy-loader --json
   assert_equal "$(jq -r '"\(.state) \(.status) \(.pr) \(.open_pr // "")"' <<<"$output")" 'done ok o/r#42 '
-}
-
-@test "an item stacked on a dependency that closed unmerged is refused too, never merged" {
-  item base
-  item tidy-loader
-  agent-queue set tidy-loader after=base
-  agent-queue move base done --status failed
-  run "$LAND" 42 --item tidy-loader
-  assert_failure 4
-  # a dead dependency is said as dead, never as a lander to wait for (ar-5878)
-  assert_output --partial 'which closed failed, so it never releases'
-  refute_output --partial 'end this session'
-  run grep -c 'pr merge' "$LOG"
-  assert_output 0
 }
 
 @test "a --partial landing hands open_pr: back to the item's other open PR (ar-3852, ar-9167)" {
