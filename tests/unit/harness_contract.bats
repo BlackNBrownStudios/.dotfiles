@@ -75,7 +75,7 @@ read_facts() {
       # ladder sourcing fleet-dispatch would ask notes for, the one the fleet_dispatch tests give it. Its tuning is the fixture conf and its tier-3 regexes the repo's classes.json.
       end=$(HOME="$w" DISPATCH_CONF="$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json" LAB_STAGES="draft dev alpha beta prod" DISPATCH_OPENCODE_DB="$w/oc.db" DISPATCH_HARNESSES="$2" \
         DISPATCH_OPENCODE_SESSION_JQ="$REPO_ROOT/.local/lib/opencode-session.jq" \
-        bash -c '. "$1/.local/bin/fleet-dispatch" && item_oc_end "$(jq -cn --arg s "$2" "{sessions: \$s}")" 0' \
+        bash -c '. "$1/.local/src/fleet-dispatch/fleet-dispatch" && item_oc_end "$(jq -cn --arg s "$2" "{sessions: \$s}")" 0' \
         _ "$REPO_ROOT" "$(jq -r .session_id <<<"$row")")
       jq -c --arg end "$end" '{end_reason: (if $end == "" then null else $end end), tokens: .tokens.total, cost: .cost_usd}' <<<"$row" ;;
     agy)
@@ -89,7 +89,7 @@ read_facts() {
         jq -sc '(map(select(.session_id == "agy_1"))[0]) + (map(select(.session_id == "agy_2"))[0] | {metrics})')
       end=$(HOME="$w" DISPATCH_CONF="$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json" LAB_STAGES="draft dev alpha beta prod" DISPATCH_AGY_RUNS="$w/r" DISPATCH_HARNESSES="$2" \
         DISPATCH_AGY_RESULT_JQ="$REPO_ROOT/.local/lib/agy-result.jq" \
-        bash -c '. "$1/.local/bin/fleet-dispatch" && item_agy_end "{\"sessions\": \"agy_1\"}" 0' _ "$REPO_ROOT")
+        bash -c '. "$1/.local/src/fleet-dispatch/fleet-dispatch" && item_agy_end "{\"sessions\": \"agy_1\"}" 0' _ "$REPO_ROOT")
       jq -c --arg end "$end" '{end_reason: (if $end == "" then null else $end end), tokens: .tokens.total, cost: .cost_usd,
         hard_errors: .metrics.hard_errors, tests: .metrics.activity.test_runs, effort}' <<<"$row" ;;
     claude-lazer)
@@ -98,7 +98,7 @@ read_facts() {
       cp "$FIX/claude-api-error.jsonl" "$w/p/-proj/cl-contract.jsonl"
       local end
       end=$(HOME="$w" DISPATCH_CONF="$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json" LAB_STAGES="draft dev alpha beta prod" DISPATCH_CLAUDE_PROJECTS="$w/p" DISPATCH_HARNESSES="$2" \
-        bash -c '. "$1/.local/bin/fleet-dispatch" && item_claude_end "{\"sessions\": \"cl-contract\"}"' _ "$REPO_ROOT")
+        bash -c '. "$1/.local/src/fleet-dispatch/fleet-dispatch" && item_claude_end "{\"sessions\": \"cl-contract\"}"' _ "$REPO_ROOT")
       bash -c '. "$1/.local/lib/session-outcomes.sh" && so_transcript_metrics "$2"' _ "$REPO_ROOT" "$FIX/claude-transcript.jsonl" |
         jq -c --arg end "$end" '{end_reason: (if $end == "" then null else $end end), tokens: .activity.tokens, hard_errors, tests: .activity.test_runs}' ;;
     *) echo '{}' ;;
