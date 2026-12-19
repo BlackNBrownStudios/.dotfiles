@@ -6,8 +6,7 @@ mod proof;
 
 use std::io::Write;
 
-/// The usage error (sysexits EX_USAGE).
-pub(crate) const EX_USAGE: i32 = 64; // mechanism: the sysexits code, an exit contract
+pub(crate) use crate::call::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!("agent-core: {msg} (groups: proof)");

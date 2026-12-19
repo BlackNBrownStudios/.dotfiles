@@ -20,7 +20,6 @@ bridge	.local/src/fleet/src/shepherd/score.rs	1	P176
 bridge	.local/src/fleet/src/shepherd/sys.rs	2	P173,P175
 bridge	.pass.sh	2	keep: a script the shepherd writes and runs per pass, matched by name in ps, not a sourced lib
 bridge	agent-merge-proof.sh	1	keep: wt (.local/src/tmux) and .claude/hooks source it on work machines, which build no Rust; git glue
-bridge	agent-proof.sh	1	keep: proof.rs include_str!s the AGENT_VERDICTS line, data the lib keeps for its jq and hub readers, not a sourced lib
 bridge	agent-store.sh	1	P169
 bridge	audit.sh	1	P169
 bridge	budget.sh	1	P176

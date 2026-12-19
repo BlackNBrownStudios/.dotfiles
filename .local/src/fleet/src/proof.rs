@@ -5,26 +5,15 @@
 //! agent-proof.sh, whose functions are thin wrappers over `agent-core proof` ([`crate::core_cli`]);
 //! fleet-shepherd calls it in process.
 //!
-//! The verdict vocabulary and its classes stay as lines in agent-proof.sh, which hub-core's
-//! fleet.rs, the jq readers and [`is_verdict`] here all parse.
+//! The verdict vocabulary and its classes stay as lines in agent-proof.sh, read here through
+//! [`agent_core::verdicts`].
 
+use crate::bench::watch::cat;
 use crate::ere::Ere;
+use agent_core::verdicts::{is_bad as bad, is_verdict};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-
-/// agent-proof.sh, home of the verdict vocabulary (`AGENT_VERDICTS`).
-const AGENT_PROOF: &str = include_str!("../../../lib/agent-proof.sh");
-
-/// Whether `word` is in agent-proof.sh's `AGENT_VERDICTS` line: every last-outcome on the fleet
-/// is one of those (plus agentctl's transient PENDING).
-pub fn is_verdict(word: &str) -> bool {
-    AGENT_PROOF
-        .lines()
-        .find_map(|l| l.strip_prefix("AGENT_VERDICTS='"))
-        .and_then(|l| l.split('\'').next())
-        .is_some_and(|words| words.split_whitespace().any(|w| w == word))
-}
 
 /// Phrases that mean the model produced a plan instead of the work: definitive in a headless run,
 /// which has nobody to approve anything.
@@ -38,10 +27,6 @@ pub const NOOP_RE: &str =
 
 /// How many distinct reasons one outcome line carries; the rest are counted.
 const WHY_MAX: usize = 3; // mechanism: the width of one outcome line, a display limit
-
-fn bad(v: &str) -> bool {
-    matches!(v, "FAILED" | "STALLED")
-}
 
 /// What a report reads from the runner's environment, each empty value read as unset.
 #[derive(Default, Clone)]
@@ -58,12 +43,9 @@ pub struct Env {
     pub ask_root: PathBuf,
 }
 
-fn var(k: &str) -> String {
-    std::env::var(k).unwrap_or_default()
-}
-
 impl Env {
     pub fn from_env() -> Env {
+        let var = |k: &str| std::env::var(k).unwrap_or_default();
         let state = [var("AGENTCTL_STATE_DIR"), var("AGENTCTL_STATE")]
             .into_iter()
             .find(|s| !s.is_empty())
@@ -97,16 +79,6 @@ fn stamp(f: &Path) -> String {
 fn mtime(f: &Path) -> Option<i64> {
     use std::os::unix::fs::MetadataExt;
     fs::symlink_metadata(f).ok().map(|m| m.mtime())
-}
-
-/// A file read as `$(cat f)` reads it: None when unreadable, its trailing newlines gone.
-fn cat(f: &Path) -> Option<String> {
-    let b = fs::read(f).ok()?;
-    Some(
-        String::from_utf8_lossy(&b)
-            .trim_end_matches('\n')
-            .to_string(),
-    )
 }
 
 /// What a run is checked against: when it started and each watched file's stamp before it.
@@ -284,44 +256,9 @@ pub fn report(env: &Env, name: &str, verdict: &str, detail: &str, whys: &[String
     if fs::create_dir_all(&dir).is_err() {
         return;
     }
-    // The bad streak: FAILED and STALLED reports in a row; a WORKED or NOOP ends it. fleet-liveness
-    // pages on a streak, not one pass, because last-outcome changes only on the runner's next pass
-    // (a daily runner whose fix merged stayed red 12h, #3686, ar-7123). A BLOCKED pass did no work, so
-    // it leaves the count. Written before last-outcome, so a reader never sees a new bad verdict
-    // without its count.
-    if bad(verdict) {
-        let given = &env.bad_streak;
-        let streak = if !given.starts_with('0') && !given.is_empty() && crate::ere::digits(given) {
-            given.clone()
-        } else {
-            streak_carry(env, name);
-            let old = cat(&dir.join("bad_streak"))
-                .filter(|s| crate::ere::digits(s))
-                .and_then(|s| s.parse::<u64>().ok())
-                .unwrap_or(0);
-            (old + 1).to_string()
-        };
-        let _ = fs::write(dir.join("bad_streak"), streak);
-    } else if verdict != "BLOCKED" {
-        let _ = fs::remove_file(dir.join("bad_streak"));
-    }
+    streak_write(env, name, &dir, verdict);
     let _ = fs::write(dir.join("last-outcome"), verdict);
-    // The standing hold: held_since is the first BLOCKED pass of an unbroken run, held_why the
-    // latest one's reason. A WORKED pass ends it whatever gate it went past (ar-4387), a NOOP unless
-    // it never read the gates (PROOF_HELD_KEEP=1); FAILED and STALLED say nothing about the gate.
-    match verdict {
-        "BLOCKED" => {
-            let since = dir.join("held_since");
-            if fs::metadata(&since).map(|m| m.len()).unwrap_or(0) == 0 {
-                let _ = fs::write(&since, format!("{}\n", crate::clock::now()));
-            }
-            let held = if why.is_empty() { "unrecorded" } else { &why };
-            let _ = fs::write(dir.join("held_why"), held);
-        }
-        "WORKED" => hold_end(env, name),
-        "NOOP" if !env.held_keep => hold_end(env, name),
-        _ => {}
-    }
+    hold_write(env, name, &dir, verdict, &why);
     let line = format!(
         "[{}] outcome={verdict} {detail}\n",
         crate::clock::local_is(crate::clock::now())
@@ -331,6 +268,49 @@ pub fn report(env: &Env, name: &str, verdict: &str, detail: &str, whys: &[String
         .append(true)
         .open(dir.join("activity.log"))
         .and_then(|mut f| f.write_all(line.as_bytes()));
+}
+
+/// The bad streak: FAILED and STALLED reports in a row; a WORKED or NOOP ends it. fleet-liveness
+/// pages on a streak, not one pass, because last-outcome changes only on the runner's next pass
+/// (a daily runner whose fix merged stayed red 12h, #3686, ar-7123). A BLOCKED pass did no work, so
+/// it leaves the count. Written before last-outcome, so a reader never sees a new bad verdict
+/// without its count.
+fn streak_write(env: &Env, name: &str, dir: &Path, verdict: &str) {
+    if bad(verdict) {
+        let given = &env.bad_streak;
+        let streak = if !given.starts_with('0') && !given.is_empty() && crate::ere::digits(given) {
+            given.clone()
+        } else {
+            streak_carry(env, name);
+            let old = cat(&dir.join("bad_streak").to_string_lossy())
+                .filter(|s| crate::ere::digits(s))
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0);
+            (old + 1).to_string()
+        };
+        let _ = fs::write(dir.join("bad_streak"), streak);
+    } else if verdict != "BLOCKED" {
+        let _ = fs::remove_file(dir.join("bad_streak"));
+    }
+}
+
+/// The standing hold: held_since is the first BLOCKED pass of an unbroken run, held_why the
+/// latest one's reason. A WORKED pass ends it whatever gate it went past (ar-4387), a NOOP unless
+/// it never read the gates (PROOF_HELD_KEEP=1); FAILED and STALLED say nothing about the gate.
+fn hold_write(env: &Env, name: &str, dir: &Path, verdict: &str, why: &str) {
+    match verdict {
+        "BLOCKED" => {
+            let since = dir.join("held_since");
+            if fs::metadata(&since).map(|m| m.len()).unwrap_or(0) == 0 {
+                let _ = fs::write(&since, format!("{}\n", crate::clock::now()));
+            }
+            let held = if why.is_empty() { "unrecorded" } else { why };
+            let _ = fs::write(dir.join("held_why"), held);
+        }
+        "WORKED" => hold_end(env, name),
+        "NOOP" if !env.held_keep => hold_end(env, name),
+        _ => {}
+    }
 }
 
 /// For a runner whose one line of words is its reason when the pass failed, stalled or was
@@ -354,7 +334,7 @@ pub fn streak_carry(env: &Env, name: &str) {
     if dir.join("bad_streak").symlink_metadata().is_ok() {
         return;
     }
-    if cat(&dir.join("last-outcome")).is_some_and(|v| bad(&v)) {
+    if cat(&dir.join("last-outcome").to_string_lossy()).is_some_and(|v| bad(&v)) {
         let _ = fs::write(dir.join("bad_streak"), "1");
     }
 }
@@ -371,7 +351,7 @@ pub fn hold_end(env: &Env, name: &str) {
 /// over; a hold for another reason is left to its own gate. A called runner needs this: a call that
 /// succeeds writes no outcome line, so no WORKED pass would end its budget hold.
 pub fn unhold(env: &Env, name: &str, why: &str) {
-    let Some(held) = cat(&env.dir(name).join("held_why")) else {
+    let Some(held) = cat(&env.dir(name).join("held_why").to_string_lossy()) else {
         return;
     };
     let held = format!("; {held}; ");
@@ -541,16 +521,6 @@ mod tests {
         assert_eq!(read(dir.join("last-outcome")), "FAILED");
         assert!(read(dir.join("activity.log"))
             .contains("outcome=FAILED x why: invalid verdict 'DONE'\n"));
-    }
-
-    #[test]
-    fn the_vocabulary_is_agent_proofs_line() {
-        for w in ["WORKED", "NOOP", "BLOCKED", "FAILED", "STALLED"] {
-            assert!(is_verdict(w), "{w}");
-        }
-        for w in ["DONE", "PENDING", "worked", "", "WORKED NOOP"] {
-            assert!(!is_verdict(w), "{w}");
-        }
     }
 
     #[test]
