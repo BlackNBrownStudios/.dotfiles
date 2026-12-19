@@ -59,6 +59,8 @@ pub fn inbox_edit(p: &Profile, log: &Logger, name: &str, pick: &Pick, to: &str) 
         return no_line(name, pick);
     };
     write_sheet(&path, &out)?;
+    // A refused line waits until its words change, so new words wake the triager.
+    inbox_changed(p);
     log.info("ptask", &format!("edited a line of {name}'s inbox"));
     println!("edited {} -> {}", line.text, to.trim());
     Ok(0)
