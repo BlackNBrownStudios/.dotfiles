@@ -193,23 +193,13 @@ _test_pick_expand() {
   [ -n "${_TEST_PICK_EXT_FOR+x}" ] && [ "$_TEST_PICK_EXT_FOR" = "${TEST_PICK_BASE-}:$1" ] && return 0
   _TEST_PICK_EXT_FOR="${TEST_PICK_BASE-}:$1" _TEST_PICK_EXT="$1" _TEST_PICK_COND_WORDS="" _TEST_PICK_CALLS="" _TEST_PICK_OWN=""
   _TEST_PICK_LIBS="" _TEST_PICK_VERB_ENT="" _TEST_PICK_VERB_NAMES="" _TEST_PICK_VERB_PARENTS="" _TEST_PICK_VERB_NO="" _TEST_PICK_VERB_GUARD="" _TEST_PICK_VERB_CHG=""
-  local pkg l names more orig=$1 top="" whole="" funcs="" touched="" deps scope depth close="" reached hit="" miss="" entries="" quiet=""
-  # A changed stub's callers count as changed (_test_pick_helpers).
-  _test_pick_helpers "$1"
-  [ -z "$_TEST_PICK_STUB_CALLERS" ] || set -- "$(printf '%s\n%s\n' "$1" "$_TEST_PICK_STUB_CALLERS" | grep -v '^$' | sort -u)"
-  _TEST_PICK_EXT=$1
-  pkg="$(_test_pick_pkg_entries "$1")"
+  local pkg l names orig=$1 top="" whole="" funcs="" touched="" deps scope depth close="" reached hit="" miss="" entries="" quiet=""
+  _test_pick_with_callers "$1" && set -- "$_TEST_PICK_EXT" && pkg="$(_test_pick_pkg_entries "$1")"
   [ -z "$pkg" ] || _TEST_PICK_EXT="$(printf '%s\n%s\n%s\n' "$_TEST_PICK_EXT" "$pkg" "$(_test_pick_links "$pkg")" | grep -v '^$' | sort -u)"
   while read -r l; do
     [ -n "$l" ] || continue
     case $l in *.sh) ;; *) _test_pick_bash_entry "$l" || continue ;; esac
-    # A stub's caller reads as a change to each function that names the stub; a file in both lists, to both sets.
-    names= more=
-    if grep -qxF "$l" <<<"$orig" && ! names="$(_test_pick_touched "$l")"; then whole+=$l$'\n' && continue; fi
-    if grep -qxF "$l" <<<"$_TEST_PICK_STUB_CALLERS"; then
-      more="$(_test_pick_naming "$l")" || { whole+=$l$'\n' && continue; }
-      names="$(printf '%s\n%s\n' "$names" "$more" | grep -v '^$' | sort -u)" || true
-    fi
+    names="$(_test_pick_lib_names "$l" "$orig")" || { whole+=$l$'\n' && continue; }
     _TEST_PICK_LIBS+=$l$'\n'
     [ -z "$names" ] || funcs+=$l$'\n' touched+=$names$'\n'
     # A tool's entry read function by function is judged by the verbs its dispatcher runs for a
@@ -583,6 +573,23 @@ _test_pick_touched() {
     /^-/ { if (substr($0, 2) !~ /^[[:space:]]*(#|$)/ || (1, o) in H) { ml[++nm] = substr($0, 2); mo[nm] = o }; o++; next }
     /^\+/ { if (substr($0, 2) !~ /^[[:space:]]*(#|$)/ || (2, n) in H) { pl[++np] = substr($0, 2); pn[np] = n }; n++ }
     END { flush(); if (top) exit 1; for (k in out) print k }' <(printf '%s\n' "$old") <(printf '%s\n' "$new") <(printf '%s\n' "$diff")
+}
+
+# _test_pick_with_callers <changed>: sets _TEST_PICK_EXT to <changed> plus the scripts that call a
+# changed stub (_test_pick_helpers): a stub's caller counts as changed.
+_test_pick_with_callers() {
+  _test_pick_helpers "$1"
+  _TEST_PICK_EXT="$(printf '%s\n%s\n' "$1" "$_TEST_PICK_STUB_CALLERS" | grep -v '^$' | sort -u)" || true
+}
+
+# _test_pick_lib_names <lib> <changed as given>: the touched function names of <lib>, one a line: its own
+# diff's (_test_pick_touched) when the change lists it, and, for a stub's caller, each function that names
+# the stub (_test_pick_naming); a file in both lists gets both sets. Status 1 when either reads the whole file.
+_test_pick_lib_names() {
+  local names="" more=""
+  if grep -qxF "$1" <<<"$2" && ! names="$(_test_pick_touched "$1")"; then return 1; fi
+  if grep -qxF "$1" <<<"$_TEST_PICK_STUB_CALLERS"; then more="$(_test_pick_naming "$1")" || return 1; fi
+  printf '%s\n%s\n' "$names" "$more" | grep -v '^$' | sort -u || true
 }
 
 # _test_pick_naming <file>: the functions of <file> whose code names a changed stub (_TEST_PICK_STUBS), one a
@@ -1300,6 +1307,21 @@ _test_pick_hop_hit() {
   return 1
 }
 
+# _test_pick_shared <changed>: succeeds when the change touches the shared harness every test loads
+# (TEST_PICK_HARNESS_RE) or a helper a file of it names (_TEST_PICK_HELPER_FULL).
+_test_pick_shared() {
+  grep -qE "$TEST_PICK_HARNESS_RE" <<<"$1" && return 0
+  _test_pick_helpers "$1"
+  [ -n "$_TEST_PICK_HELPER_FULL" ]
+}
+
+# _test_pick_helper_hit <test code>: succeeds when the test's code loads or names a changed helper, or
+# runs, stubs or reaches through a helper function a changed stub (_test_pick_helpers).
+_test_pick_helper_hit() {
+  [ -n "$_TEST_PICK_HELPER_RE" ] && grep -qE "$_TEST_PICK_HELPER_RE" <<<"$1" && return 0
+  [ -n "$_TEST_PICK_STUB_RE" ] && grep -qE "$_TEST_PICK_STUB_RE" <<<"$1"
+}
+
 # _test_pick_own <test path>: succeeds for a test under tests/<tier>/<tool>/ of a tool whose own lib
 # reached a touched name of a lib many files source (_TEST_PICK_OWN).
 _test_pick_own() {
@@ -1307,9 +1329,7 @@ _test_pick_own() {
 }
 
 test_picked() {
-  grep -qE "$TEST_PICK_HARNESS_RE" <<<"$1" && return 0
-  _test_pick_helpers "$1"
-  [ -z "$_TEST_PICK_HELPER_FULL" ] || return 0
+  _test_pick_shared "$1" && return 0
   # The scripts that source a changed lib count as changed files, not as changed directories: the
   # ancestor-directory check at the end keeps the list as given, or `.local/bin/` in a test would
   # pick it for every lib change.
@@ -1378,9 +1398,6 @@ test_picked() {
   local var ref code
   _test_pick_aliases
   code="$(uncomment <<<"$text")"
-  # A changed helper the test loads or names, or a changed stub it runs, stubs or reaches through a helper function.
-  [ -n "$_TEST_PICK_HELPER_RE" ] && grep -qE "$_TEST_PICK_HELPER_RE" <<<"$code" && return 0
-  [ -n "$_TEST_PICK_STUB_RE" ] && grep -qE "$_TEST_PICK_STUB_RE" <<<"$code" && return 0
   if [ -n "$_TEST_PICK_ALIAS_RE" ]; then
     while read -r var ref; do
       code+=$'\n'"\$REPO_ROOT/$ref" text+=$'\n'"\$REPO_ROOT/$ref"
@@ -1388,7 +1405,7 @@ test_picked() {
       awk 'NR==FNR {u[$1]; next} ($1 in u)' - <(printf '%s\n' "$_TEST_PICK_ALIASES"))
   fi
   _test_pick_names "$1"
-  _test_pick_hop_hit "$code" && return 0
+  { _test_pick_helper_hit "$code" || _test_pick_hop_hit "$code"; } && return 0
   local named=$text
   [ -z "${_TEST_PICK_LIBS-}" ] || named="$(_test_pick_unpoint <<<"$text")"
   [ -n "$_TEST_PICK_PATHS" ] && _test_pick_path_named "$1" "$named" && return 0
