@@ -21,9 +21,11 @@ The rules:
 1. bridge and storeop: each file's count equals its row in the baseline (tests/port-ratchet.baseline),
    and each row names what retires it: `P<n>` (a phase of the port's plan) or `keep: <why>`. A count
    over its row, or a file with no row, fails: a new bridge or store-op call is the inside-out port the
-   plan rejected. A count under its row fails too, until the row is lowered: the baseline only shrinks,
-   and a PR that retires a site says so. With --base, a row above its count at REV, or a row REV did
-   not have, fails: the baseline is not raised to pass.
+   plan rejected. A count under its row passes and prints the 'lower its row to N' hint: every port
+   merge lowers counts, so failing a shrink raced each port PR in the merge queue against every other
+   (ar-10458). The PR that retires a site lowers its row when it can, else a later sweep does. With
+   --base, a row above its count at REV, or a row REV did not have, fails: the baseline is not raised
+   to pass.
 2. lines: with --base and a PR title (--title), a tool's lines may not rise over REV's, unless the title
    is a `fix` (a fix to live bash is not blocked; a feature is written in Rust). No title (a merge
    queue run, a local run with none given) skips this rule and says so.
@@ -170,8 +172,9 @@ def parse_rows(text, where):
 
 
 def self_test():
-    """The negative controls, in a scratch repo: a planted bridge, store-op call and raised row fail, the
-    same tree with its rows passes, and a feat that grows a tool's bash fails where a fix passes."""
+    """The negative controls, in a scratch repo: a planted bridge, store-op call, raised row and count over
+    its row fail, the same tree with its rows passes, a count under its row passes with the hint, and a
+    feat that grows a tool's bash fails where a fix passes."""
     import shutil
     import tempfile
     me = os.path.abspath(__file__)
@@ -206,8 +209,15 @@ def self_test():
         checks.append(("rows added over a base without them fail", run("--base", "HEAD") == 1))
         commit("rows")
         put("tests/port-ratchet.baseline", head + rows.replace("y.sh\t1", "y.sh\t2"))
-        checks.append(("a raised row fails", run() == 1))
+        checks.append(("a row raised over the base fails", run("--base", "HEAD") == 1))
         put("tests/port-ratchet.baseline", head + rows)
+        put(".local/src/fleet/src/x.rs", 'fn f() {\n    c.args(["-c", r#". "$1" && g"#]);\n}\n')
+        shrink = subprocess.run([sys.executable, me, "--root", d], capture_output=True, text=True)
+        checks.append(("a count under its row passes with the hint",
+                       shrink.returncode == 0 and "y.sh: 0 site(s), the baseline says 1: lower its row to 0" in shrink.stdout))
+        put(".local/src/fleet/src/x.rs", 'fn f() {\n    c.args(["-c", r#". "$1" && g"#]);\n    c.arg(lib("y.sh"));\n    c.arg(lib("y.sh"));\n}\n')
+        checks.append(("a count over its row fails", run() == 1))
+        put(".local/src/fleet/src/x.rs", 'fn f() {\n    c.args(["-c", r#". "$1" && g"#]);\n    c.arg(lib("y.sh"));\n}\n')
         put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; }\ng() { :; }\n')
         checks.append(("a feat that grows a tool's bash fails", run("--base", "HEAD", "--title", "feat(q): more") == 1))
         checks.append(("a fix that grows it passes", run("--base", "HEAD", "--title", "fix(q): more") == 0))
@@ -260,7 +270,7 @@ def main():
         elif n > want:
             out.append(f"{kind} {path}: {n} site(s), the baseline allows {want}. The port adds no {kind}; port the callee instead")
         elif n < want:
-            out.append(f"{kind} {path}: {n} site(s), the baseline says {want}: lower its row to {n} (tests/lint-port-ratchet.py --write-baseline)")
+            print(f"port-ratchet: {kind} {path}: {n} site(s), the baseline says {want}: lower its row to {n} (tests/lint-port-ratchet.py --write-baseline)")
     if a.base:
         base_text = read_at(root, os.path.relpath(bl_path, root), a.base)
         base_rows, _ = parse_rows(base_text, f"{a.base}:baseline")
