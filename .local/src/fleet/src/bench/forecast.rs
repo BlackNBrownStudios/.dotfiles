@@ -51,7 +51,7 @@ fn pct(mut v: Vec<f64>, q: f64) -> Value {
 }
 
 /// jq's `max` over values: the last largest in jq order, null of none.
-fn max_of<'a>(vs: impl Iterator<Item = &'a Value>) -> Value {
+pub(super) fn max_of<'a>(vs: impl Iterator<Item = &'a Value>) -> Value {
     vs.fold(None, |m: Option<&Value>, v| match m {
         Some(m) if json::cmp(v, m).is_lt() => Some(m),
         _ => Some(v),

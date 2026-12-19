@@ -3,6 +3,7 @@
 //! model, and the context ablation's verdict over the graded scores. The cli arm reads the files
 //! and the words; this module is the jq each verb ran.
 
+use super::forecast::max_of;
 use super::kpi::{graded, ratio, Canary};
 use super::vals::{add, cnt, entry_key, items, or_dash, s};
 use crate::json::{self, Value};
@@ -23,6 +24,41 @@ pub fn cost_rows(doc: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// The token snapshots (`YYYY-MM-DD.json`) from `since` on, in name order: their fleet_cost rows,
+/// and the files that would not parse to a value, each costing its own day only.
+pub fn snapshots(dir: &str, since: &str) -> (Vec<Value>, Vec<String>) {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .map(|d| {
+            d.filter_map(|e| e.ok()?.file_name().into_string().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.retain(|n| {
+        let b = n.as_bytes();
+        n.len() == 15
+            && n.ends_with(".json")
+            && [0, 1, 2, 3, 5, 6, 8, 9]
+                .iter()
+                .all(|&i| b[i].is_ascii_digit())
+            && b[4] == b'-'
+            && b[7] == b'-'
+            && n[..10] >= *since
+    });
+    names.sort();
+    let (mut rows, mut bad) = (Vec::new(), Vec::new());
+    for n in names {
+        let f = format!("{dir}/{n}");
+        match super::outcomes::read(std::path::Path::new(&f))
+            .ok()
+            .and_then(|t| json::parse(&t))
+        {
+            Some(d) if d.truthy() => rows.extend(cost_rows(d.at("fleet_cost"))),
+            _ => bad.push(f),
+        }
+    }
+    (rows, bad)
+}
+
 /// The entry's `by_sid`: each session's dollars added up over its rows.
 fn by_sid(rows: &[Value]) -> HashMap<String, Value> {
     let mut groups: HashMap<String, Vec<&Value>> = HashMap::new();
@@ -40,15 +76,8 @@ fn by_sid(rows: &[Value]) -> HashMap<String, Value> {
 /// trial.tsv's own cost column is not read.
 pub fn dream(trial: &str, since: &str, snap: &[Value], live: &[Value]) -> Vec<Value> {
     let (snap, live) = (by_sid(snap), by_sid(live));
-    let best = |sid: &str| {
-        [snap.get(sid), live.get(sid)]
-            .into_iter()
-            .flatten()
-            .filter(|v| **v != Value::Null)
-            .max_by(|a, b| json::cmp(a, b))
-            .cloned()
-            .unwrap_or(Value::Null)
-    };
+    // jq's max: null sorts below any number, so a missing day loses to the other
+    let best = |sid: &str| max_of([snap.get(sid), live.get(sid)].into_iter().flatten());
     let num_or_0 = |t: &str| json::tonumber(t).unwrap_or(Value::Num(0.0));
     let sweeps: Vec<[Value; 5]> = trial
         .split('\n')
@@ -169,16 +198,18 @@ fn lane_row(l: &[&Pass], from: &str, to: &str) -> Value {
 /// %H:%M`), each cut to the span every lane ran, so a lane's counts are not over a longer stretch
 /// than another's; promote the canary model only on equal scores. Err is the line the verb fails on: lanes that never ran together, or a count
 /// column that is not a number.
-pub fn shepherd(passes: &str, since: &str, days: &str) -> Result<Vec<Value>, String> {
+pub fn shepherd(passes: &str, since: &str, days: i64) -> Result<Vec<Value>, String> {
     let lanes = json::group_by(passes_since(passes, since)?, |p| s(&p.model));
-    let Some(from) = lanes.iter().map(|l| span(l).0).max() else {
+    let spans: Vec<(&str, &str)> = lanes.iter().map(|l| span(l)).collect();
+    let Some(from) = spans.iter().map(|s| s.0).max() else {
         return Ok(Vec::new());
     };
-    let to = lanes.iter().map(|l| span(l).1).min().unwrap_or("");
+    let to = spans.iter().map(|s| s.1).min().unwrap_or("");
     if from > to {
         let each: Vec<String> = lanes
             .iter()
-            .map(|l| format!("{} {} to {}", l[0].model, span(l).0, span(l).1))
+            .zip(&spans)
+            .map(|(l, (a, b))| format!("{} {a} to {b}", l[0].model))
             .collect();
         return Err(format!(
             "the lanes share no span ({}): they never ran together in these {days} days",
@@ -233,7 +264,7 @@ const ORDER: [&str; 3] = ["minimal", "domain", "full"];
 fn cell(rows: &[Canary], c: &str, reps: f64, want: f64) -> Value {
     let cr: Vec<&Canary> = rows
         .iter()
-        .filter(|g| g.row.at("context") == &s(c))
+        .filter(|g| g.row.at("context").as_str() == Some(c))
         .collect();
     let by_id = json::group_by(cr.iter().filter(|g| g.pass != Value::Null).collect(), |g| {
         g.row.at("id").clone()
@@ -292,18 +323,21 @@ pub fn ablate(cfg: &Value, k: Vec<Value>) -> Value {
     let tasks = cfg.at("tasks").items();
     let reps = cfg.at("reps").as_f64().unwrap_or(0.0);
     let want = tasks.len() as f64 * reps;
-    let (claude, none) = (s("claude"), s(""));
+    let claude = s("claude");
     let rows: Vec<Canary> = graded(k)
         .into_iter()
         .filter(|g| {
             g.row.or("harness", &claude) == &claude
                 && tasks.contains(g.row.at("id"))
-                && ORDER.iter().any(|c| g.row.or("context", &none) == &s(c))
+                && g.row
+                    .at("context")
+                    .as_str()
+                    .is_some_and(|x| ORDER.contains(&x))
         })
         .collect();
     let cells: Vec<Value> = ORDER.iter().map(|c| cell(&rows, c, reps, want)).collect();
     let complete = cells.iter().all(|c| c.at("runs").f() >= want);
-    let kept = kept(&cells, cfg.at("min_gain_pts").as_f64().unwrap_or(0.0));
+    let pick = kept(&cells, cfg.at("min_gain_pts").as_f64().unwrap_or(0.0));
     let rule = format!(
         "a larger condition is kept over the smaller one kept so far only at {} points or more; ties go to less text",
         cfg.at("min_gain_pts").text()
@@ -314,8 +348,8 @@ pub fn ablate(cfg: &Value, k: Vec<Value>) -> Value {
         ("reps", cfg.at("reps").clone()),
         ("conditions", Value::Arr(cells)),
         ("complete", Value::Bool(complete)),
-        ("verdict", s(if complete { ORDER[kept] } else { "pending" })),
-        ("provisional", s(ORDER[kept])),
+        ("verdict", s(if complete { ORDER[pick] } else { "pending" })),
+        ("provisional", s(ORDER[pick])),
     ])
 }
 
@@ -400,7 +434,7 @@ mod tests {
                       2026-11-06 10:45\tp4\tWORKED\tx\n\
                       2026-11-06 10:50\tp5\tWORKED\tx\t-\t1\t0\t0\t0\t0\n\
                       2026-11-06 11:30\tp6\tWORKED\tx\topus\t1\t1\t3\t0\t0\n";
-        let got: Vec<String> = shepherd(passes, "2026-10-31 12:00", "7")
+        let got: Vec<String> = shepherd(passes, "2026-10-31 12:00", 7)
             .unwrap()
             .iter()
             .map(Value::to_json)
@@ -415,11 +449,11 @@ mod tests {
         let apart = "2026-11-06 10:00\tp1\tW\tx\topus\t2\t0\t0\t0\t1\n\
                      2026-11-06 11:00\tp2\tW\tx\tsonnet\t2\t0\t2\t0\t1\n";
         assert_eq!(
-            shepherd(apart, "", "7").unwrap_err(),
+            shepherd(apart, "", 7).unwrap_err(),
             "the lanes share no span (opus 2026-11-06 10:00 to 2026-11-06 10:00, sonnet 2026-11-06 11:00 to 2026-11-06 11:00): they never ran together in these 7 days"
         );
-        assert!(shepherd("", "", "7").unwrap().is_empty());
-        assert!(shepherd("a\tp\tW\tx\topus\tx\t0\t0\t0\t0", "", "7").is_err());
+        assert!(shepherd("", "", 7).unwrap().is_empty());
+        assert!(shepherd("a\tp\tW\tx\topus\tx\t0\t0\t0\t0", "", 7).is_err());
     }
 
     fn run(cond: &str, epoch: u32, pass: bool) -> Value {

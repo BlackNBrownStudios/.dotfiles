@@ -3,6 +3,7 @@
 //! with the floor's causes. The bash keeps the queue reads; this is the jq that joined them.
 
 use super::pipeline::epoch;
+use super::vals::cnt;
 use crate::clock;
 use crate::json::{self, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -121,14 +122,18 @@ fn owed(rm: &[Room], re: &[f64], closes: Vec<f64>, look: f64) -> Vec<(usize, f64
     let mut by_line: BTreeMap<usize, Vec<(f64, f64)>> = BTreeMap::new();
     for f in closes {
         let i = lb(re, f);
-        let Some(j) = (i..n).find(|&k| re[k] <= f + look && rm[k].owed > 0.0) else {
+        // the room log is sorted, so the search stops at the first line past the look-ahead
+        let Some(j) = (i..n)
+            .take_while(|&k| re[k] <= f + look)
+            .find(|&k| rm[k].owed > 0.0)
+        else {
             continue;
         };
         let before = if j > i { re[j - 1] } else { f };
         let t0 = f.max(before).max(rm[j].w.unwrap_or(f));
         by_line.entry(j).or_default().push((f, t0));
     }
-    let mut owed: Vec<(usize, f64, f64)> = by_line
+    let mut list: Vec<(usize, f64, f64)> = by_line
         .into_iter()
         .flat_map(|(j, mut g)| {
             g.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -136,8 +141,8 @@ fn owed(rm: &[Room], re: &[f64], closes: Vec<f64>, look: f64) -> Vec<(usize, f64
             g.into_iter().map(move |(f, t0)| (j, f, t0))
         })
         .collect();
-    owed.sort_by(|a, b| a.2.total_cmp(&b.2));
-    owed
+    list.sort_by(|a, b| a.2.total_cmp(&b.2));
+    list
 }
 
 /// close_start_kpi's `{close_to_start_p90_s: {"7d", "28d", n, unserved}}`: the seconds from a
@@ -166,6 +171,7 @@ pub fn close_start(c: &CloseStart) -> Value {
         })
         .collect();
     let win = |days: f64| gaps.iter().filter(move |g| g.0 > t - days * 86400.0);
+    let week: Vec<_> = win(7.0).collect();
     let tenure_short = c.ten.unwrap_or(0) as f64 > t - 28.0 * 86400.0;
     let p28 = if tenure_short {
         Value::Null
@@ -175,13 +181,10 @@ pub fn close_start(c: &CloseStart) -> Value {
     Value::obj(vec![(
         "close_to_start_p90_s",
         Value::obj(vec![
-            ("7d", p90(win(7.0).map(|g| g.1).collect())),
+            ("7d", p90(week.iter().map(|g| g.1).collect())),
             ("28d", p28),
-            ("n", Value::Num(win(7.0).count() as f64)),
-            (
-                "unserved",
-                Value::Num(win(7.0).filter(|g| g.2).count() as f64),
-            ),
+            ("n", cnt(week.len())),
+            ("unserved", cnt(week.iter().filter(|g| g.2).count())),
         ]),
     )])
 }
@@ -197,9 +200,8 @@ fn objects(text: &str) -> impl Iterator<Item = Value> + '_ {
 /// that day (a done item landed that names a trainee or whose lane_run the lane log calls a
 /// trainee run), and on a day with none the floor's causes, the last three and a count before.
 pub fn trainee_days(now: i64, items: &str, lanes: &str, floor: &str) -> String {
-    let trainee = Value::Str("trainee".into());
     let runs: HashSet<String> = objects(lanes)
-        .filter(|l| l.at("lane") == &trainee)
+        .filter(|l| l.at("lane").as_str() == Some("trainee"))
         .filter_map(|l| l.at("id").as_str().map(String::from))
         .collect();
     let landed: Vec<String> = objects(items)

@@ -9,7 +9,7 @@ use super::{
     values_of, whole, Call, Fail,
 };
 use crate::bench::kpi_logs::{self, CloseStart};
-use crate::bench::{canary as can, forecast, kpi, prom, review, vals, waits};
+use crate::bench::{canary as can, forecast, kpi, outcomes, prom, review, vals, waits};
 use crate::json::{self, Value};
 
 /// The ops; false for an op that is not one.
@@ -45,7 +45,7 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
         "close-start" => close_start(c)?,
         "trainee-days" => {
             flags_only(c, &["--now", "--lanes", "--floor"])?;
-            let read = |f| std::fs::read_to_string(need(c, f)?).or(Ok::<_, Fail>(String::new()));
+            let read = |f| Ok::<_, Fail>(lossy(need(c, f)?).unwrap_or_default());
             let (lanes, floor) = (read("--lanes")?, read("--floor")?);
             let now = whole::<i64>(c, "--now")?;
             print(&kpi_logs::trainee_days(
@@ -240,13 +240,12 @@ fn dream(
 ) -> Result<i32, Fail> {
     known_flags(c, &["--trial", "--tokens-dir", "--live", "--now"])?;
     let trial = need(c, "--trial")?;
-    let Ok(text) = std::fs::read_to_string(trial) else {
+    let Some(text) = lossy(trial) else {
         return say(&format!("no sweeps recorded yet ({trial})"), 0);
     };
     let since = crate::clock::utc_z(ago)[..10].to_string();
-    let (snap, warn) = snapshots(need(c, "--tokens-dir")?, &since);
-    let live = std::fs::read_to_string(need(c, "--live")?)
-        .ok()
+    let (snap, warn) = can::snapshots(need(c, "--tokens-dir")?, &since);
+    let live = lossy(need(c, "--live")?)
         .and_then(|t| json::parse(&t))
         .map_or(Vec::new(), |d| can::cost_rows(&d));
     for f in warn {
@@ -266,11 +265,11 @@ fn shepherd(
 ) -> Result<i32, Fail> {
     known_flags(c, &["--passes", "--now"])?;
     let passes = need(c, "--passes")?;
-    let Ok(text) = std::fs::read_to_string(passes) else {
+    let Some(text) = lossy(passes) else {
         return say(&format!("no {passes}"), 1);
     };
     let since = crate::clock::utc_z(ago)[..16].replacen('T', " ", 1);
-    match can::shepherd(&text, &since, &days.to_string()) {
+    match can::shepherd(&text, &since, days) {
         Ok(rows) => out(&rows, json, can::shepherd_line).map(|()| 0),
         Err(e) => say(&e, 1),
     }
@@ -278,60 +277,32 @@ fn shepherd(
 
 /// A canary verb's rows: one compact line each, or each row's text line.
 fn out(rows: &[Value], json: bool, line: fn(&Value) -> String) -> Result<(), Fail> {
-    match json {
-        true => print_lines(rows),
-        false => print(&rows.iter().map(line).collect::<String>()),
+    if json {
+        print_lines(rows)
+    } else {
+        print(&rows.iter().map(line).collect::<String>())
     }
-}
-
-/// The token snapshots (`YYYY-MM-DD.json`) from `since` on, in name order: their fleet_cost rows,
-/// and the files that would not parse to a value, each costing its own day only.
-fn snapshots(dir: &str, since: &str) -> (Vec<Value>, Vec<String>) {
-    let mut names: Vec<String> = std::fs::read_dir(dir)
-        .map(|d| {
-            d.filter_map(|e| e.ok()?.file_name().into_string().ok())
-                .collect()
-        })
-        .unwrap_or_default();
-    names.retain(|n| {
-        let b = n.as_bytes();
-        n.len() == 15
-            && n.ends_with(".json")
-            && [0, 1, 2, 3, 5, 6, 8, 9]
-                .iter()
-                .all(|&i| b[i].is_ascii_digit())
-            && b[4] == b'-'
-            && b[7] == b'-'
-            && n[..10] >= *since
-    });
-    names.sort();
-    let (mut rows, mut bad) = (Vec::new(), Vec::new());
-    for n in names {
-        let f = format!("{dir}/{n}");
-        match std::fs::read_to_string(&f)
-            .ok()
-            .and_then(|t| json::parse(&t))
-        {
-            Some(d) if d.truthy() => rows.extend(can::cost_rows(d.at("fleet_cost"))),
-            _ => bad.push(f),
-        }
-    }
-    (rows, bad)
 }
 
 /// canary ablate over the registered task set and the score rows.
 fn ablate(c: &Call, json: bool, say: impl Fn(&str, i32) -> Result<i32, Fail>) -> Result<i32, Fail> {
     let path = need(c, "--ablation")?;
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let Some(text) = lossy(path) else {
         return say(&format!("no task set at {path}"), 2);
     };
     let Some(cfg) = json::parse(&text).filter(can::ablation_ok) else {
         return say(&format!("{path} needs tasks, reps and min_gain_pts"), 2);
     };
     let v = can::ablate(&cfg, values_of(c, "--canary")?);
-    print(&match json {
-        true => v.to_pretty() + "\n",
-        false => can::ablate_text(&v),
+    print(&if json {
+        v.to_pretty() + "\n"
+    } else {
+        can::ablate_text(&v)
     })?;
     Ok(0)
+}
+
+/// A file's text, a bad byte read as U+FFFD as jq reads it; none when it cannot be read.
+fn lossy(p: &str) -> Option<String> {
+    outcomes::read(std::path::Path::new(p)).ok()
 }

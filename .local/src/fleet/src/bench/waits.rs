@@ -2,17 +2,19 @@
 //! a burst's jobs waited for a runner, per run and runner kind. The bash reads the job archive and
 //! the run ledger; this is the jq that joined them.
 
+use super::forecast::max_of;
 use super::kpi::median;
 use super::pipeline::epoch;
-use super::vals::{add, cnt, entry_key, or_dash, s};
+use super::vals::{add, cnt, entry_key, opt, or_dash, s};
 use crate::json::{self, Value};
+use std::collections::{BTreeSet, HashMap};
 
 /// One kind's jobs of a run: taken by a runner, still queued, cancelled before any runner, and
 /// the longest wait (none when no wait is counted).
 fn kind(js: &[&Value], to: i64) -> Value {
     let ran = |j: &&&Value| j.at("runner_name") != &Value::Null;
     let queued = |j: &&&Value| !ran(j) && j.at("conclusion") == &Value::Null;
-    let unrun = |j: &&&Value| !ran(j) && j.at("conclusion") == &s("cancelled");
+    let unrun = |j: &&&Value| !ran(j) && j.at("conclusion").as_str() == Some("cancelled");
     let waits = js
         .iter()
         .filter(|j| ran(j) && j.at("started_at") != &Value::Null)
@@ -27,25 +29,20 @@ fn kind(js: &[&Value], to: i64) -> Value {
         ("n", cnt(js.iter().filter(ran).count())),
         ("queued", cnt(js.iter().filter(queued).count())),
         ("unrun", cnt(js.iter().filter(unrun).count())),
-        ("max", max.map_or(Value::Null, |m| Value::Num(m as f64))),
+        ("max", opt(max.map(|m| m as f64))),
     ])
 }
 
-/// The run ledger's branch by run id, a repeated id taking its last line in its first place.
-fn branches(runs: &Value) -> Vec<(String, Value)> {
-    let mut br: Vec<(String, Value)> = Vec::new();
-    for r in runs.items() {
-        let k = r.at("id").text();
-        match br.iter_mut().find(|(b, _)| *b == k) {
-            Some(slot) => slot.1 = r.at("branch").clone(),
-            None => br.push((k, r.at("branch").clone())),
-        }
-    }
-    br
+/// The run ledger's branch by run id, a repeated id taking its last line.
+fn branches(runs: &Value) -> HashMap<String, &Value> {
+    runs.items()
+        .iter()
+        .map(|r| (r.at("id").text(), r.at("branch")))
+        .collect()
 }
 
 /// One run's row, its jobs named `job*` split by runner kind; none when it has no such job.
-fn run_row(r: &Value, br: &[(String, Value)], job: &str, to: i64) -> Option<Value> {
+fn run_row(r: &Value, br: &HashMap<String, &Value>, job: &str, to: i64) -> Option<Value> {
     let js: Vec<&Value> = r
         .at("jobs")
         .items()
@@ -55,15 +52,10 @@ fn run_row(r: &Value, br: &[(String, Value)], job: &str, to: i64) -> Option<Valu
     if js.is_empty() {
         return None;
     }
-    let id = r.at("run_id").text();
-    let dash = s("-");
     let branch = br
-        .iter()
-        .rev()
-        .find(|(k, _)| *k == id)
-        .map(|(_, b)| b)
+        .get(&r.at("run_id").text())
         .filter(|b| b.truthy())
-        .unwrap_or(&dash);
+        .map_or_else(|| s("-"), |b| (*b).clone());
     let kinds = json::group_by(js, |j| j.at("kind").clone())
         .into_iter()
         .map(|g| (entry_key(g[0].at("kind")), kind(&g, to)))
@@ -72,7 +64,7 @@ fn run_row(r: &Value, br: &[(String, Value)], job: &str, to: i64) -> Option<Valu
         ("run", r.at("run_id").clone()),
         ("attempt", r.at("attempt").clone()),
         ("created", r.at("created_at").clone()),
-        ("branch", branch.clone()),
+        ("branch", branch),
         ("kinds", Value::Obj(kinds)),
     ]))
 }
@@ -80,15 +72,13 @@ fn run_row(r: &Value, br: &[(String, Value)], job: &str, to: i64) -> Option<Valu
 /// Each runner kind over the runs, by name: the runs it ran in, the median and top of their
 /// longest waits, and the unrun and queued jobs added up.
 fn kinds_sum(rows: &[Value]) -> Vec<(String, Value)> {
-    let mut keys: Vec<String> = rows
+    let keys: BTreeSet<String> = rows
         .iter()
         .flat_map(|r| match r.at("kinds") {
             Value::Obj(kv) => kv.iter().map(|(k, _)| k.clone()).collect(),
             _ => Vec::new(),
         })
         .collect();
-    keys.sort();
-    keys.dedup();
     keys.into_iter()
         .map(|k| {
             let ks: Vec<&Value> = rows
@@ -101,10 +91,7 @@ fn kinds_sum(rows: &[Value]) -> Vec<(String, Value)> {
                 .map(|v| v.at("max"))
                 .filter(|m| m.truthy())
                 .collect();
-            let top = maxes
-                .iter()
-                .max_by(|a, b| json::cmp(a, b))
-                .map_or(Value::Null, |m| (*m).clone());
+            let top = max_of(maxes.iter().copied());
             let v = Value::obj(vec![
                 ("runs", cnt(ks.len())),
                 ("median", median(maxes)),
