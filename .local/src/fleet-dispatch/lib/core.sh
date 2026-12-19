@@ -386,9 +386,8 @@ on_host() {
 # claude_pid_live <session ids> -- exit 0 when a Claude process recorded for one of those ids is
 # running (`agent-core live alive`: its ~/.claude*/sessions/<pid>.json names the id, the pid is alive and not a
 # zombie, and a recorded procStart matches, so a reused pid is not a session).
-# agent-panel is a view of those files and can leave a live Claude out; the process is what makes a
-# session gone. A failed read (agent-core missing or unbuilt: rc 126/127) counts as live, so no caller
-# resumes, restores or reaps a session it could not see.
+# agent-panel is a view of those files and can leave a live Claude out; the process is what makes a session gone.
+# A failed read (agent-core missing or unbuilt: rc 126/127) counts as live, so no caller resumes, restores or reaps it.
 claude_pid_live() {
   local -a ids; local rc=0; read -ra ids <<<"$1"
   "$HERE/agent-core" live alive "${ids[@]}" || rc=$?
