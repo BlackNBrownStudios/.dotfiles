@@ -43,7 +43,7 @@ fn env() -> Result<Env, i32> {
         .ok()
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| "120".into());
-    if step.is_empty() || !step.bytes().all(|b| b.is_ascii_digit()) {
+    if !crate::ere::digits(&step) {
         return Err(die(format!(
             "AGENT_QUEUE_AGE_STEP must be whole minutes (0 turns aging off): {step}"
         )));
@@ -92,7 +92,7 @@ fn since_day(v: &str) -> Result<String, i32> {
         return Ok(v.to_string());
     }
     let digits = v.strip_suffix('d').unwrap_or(v);
-    if (1..=4).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()) {
+    if (1..=4).contains(&digits.len()) && crate::ere::digits(digits) {
         if let (Ok(n), Some(today)) = (
             digits.parse::<i64>(),
             clock::day_num(&clock::local_day(clock::now())),
@@ -199,12 +199,6 @@ fn snap(s: &Setting, env: &Env, sel: &Sel, how: &How) -> Result<Vec<Value>, i32>
     }
 }
 
-/// `notes` is on PATH.
-fn notes_on_path() -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("notes").is_file()))
-}
-
 /// `notes board --json --id <key>...` over the keys of the rows `items` work (each id once), none when
 /// there is no id.
 fn board_ids(keys: &[String]) -> Option<String> {
@@ -261,7 +255,7 @@ fn sizing_join(items: Vec<Value>, feed: Option<&Path>) -> Vec<Value> {
         .iter()
         .filter_map(|i| i.at("row").as_str().map(String::from))
         .collect();
-    if keys.is_empty() || !notes_on_path() {
+    if keys.is_empty() || !super::writers::on_path("notes") {
         return items;
     }
     let from_feed = feed
@@ -335,10 +329,6 @@ fn table(items: Vec<Value>) -> Result<Vec<String>, String> {
         lines.push(row.join("\t"));
     }
     Ok(lines)
-}
-
-fn emit_lines(lines: &[String]) {
-    super::reads::print(lines);
 }
 
 /// What `list` was asked for.
@@ -466,7 +456,7 @@ pub fn list(args: &[String]) -> i32 {
         Err(rc) => return rc,
     };
     if a.json_out {
-        emit_lines(&items.iter().map(Value::to_json).collect::<Vec<_>>());
+        super::reads::print(&items.iter().map(Value::to_json).collect::<Vec<_>>());
         return 0;
     }
     if items.is_empty() {
@@ -478,7 +468,7 @@ pub fn list(args: &[String]) -> i32 {
     }
     match table(items) {
         Ok(lines) => {
-            emit_lines(&lines);
+            super::reads::print(&lines);
             0
         }
         Err(e) => die(e),
