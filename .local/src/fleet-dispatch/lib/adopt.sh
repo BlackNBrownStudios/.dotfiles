@@ -547,8 +547,9 @@ adopt_task() {
 # and once that session parks it in review/, own_parked_pr's tries and escalation carry it. On 2026-11-28
 # 34 of the 43 stranded PRs had no item, and only a red session working the whole pile by hand ever
 # owned one, so the pile grew back after each (ar-4011). A blocked PR (idle past pr_blocked_h_max on a conflict or a
-# red) is the same PR sooner, and pr-blocked tripped on it with nobody to own it (ar-9893). GitHub PRs only, since
-# both briefs read and land through gh. A PR whose item (pr-<owner>-<repo>-<N>) exists in any state has had
+# red) is the same PR sooner, and pr-blocked tripped on it with nobody to own it (ar-9893). A GitHub PR, or a Forgejo
+# one, which fleet-bench names host/owner/repo#N: its item records the bare owner/repo#N, as every Forgejo item does
+# (ar-9902). A PR on neither forge is left alone. A PR whose item (pr-<owner>-<repo>-<N>) exists in any state has had
 # its owner: it stays on the watch for a red session, never adopted twice. Once it queues any owner it rechecks
 # each of ADOPT_WATCHES (adopt_recheck), as agent-land does on an adopted PR's merge (watch_gate_adopt).
 cmd_adopt_prs() {
@@ -565,7 +566,10 @@ cmd_adopt_prs() {
     { say "adopt-prs: fleet-bench prs could not be read, so no PR was adopted"; return 1; }
   while IFS=$'\x1f' read -r ref url checks mergeable title class; do
     [ -n "$ref" ] || continue
-    [[ "$url" == https://github.com/* ]] || continue
+    # fleet-bench keeps a Forgejo PR's host so the GitHub mirror's same number is a different PR; the item takes the
+    # bare owner/repo#N, which so_pr_view and the briefs read on Forgejo.
+    if [[ "$ref" == */*/*#* ]]; then ref=${ref#*/}
+    elif [[ "$url" != https://github.com/* ]]; then continue; fi
     # The same choice as own_parked_pr: a conflict needs its base merged in first, whatever its checks read.
     why=''
     case "$mergeable:$checks" in
@@ -585,8 +589,8 @@ cmd_adopt_prs() {
     if [ -n "$dry" ]; then
       echo "would adopt $ref as $slug (${owner/fix/fix-ci}$why)"; continue
     fi
-    head=$(gh pr view "${ref##*#}" -R "$repo" --json headRefOid -q .headRefOid 2>/dev/null) && [ -n "$head" ] ||
-      { logline "adopt-prs: PR $ref is $class, but gh did not read its head; the next probe tries again"; continue; }
+    head=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$project")" headRefOid .headRefOid 2>/dev/null) && [ -n "$head" ] ||
+      { logline "adopt-prs: PR $ref is $class, but its forge did not give its head; the next probe tries again"; continue; }
     rc=0
     out=$(adopt_task "$ref" "$title" | AGENT_QUEUE_START=0 agent-queue add \
       --project "$project" --slug "$slug" --tags adopt --from auto:adopt 2>&1) || rc=$?

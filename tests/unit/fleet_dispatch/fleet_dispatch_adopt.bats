@@ -104,7 +104,24 @@ prs_stub() {
   assert_output --partial 'the files of PR o/game#24 could not be read (the diff of o/game#24 is too big for GitHub to list and no checkout was given to read it from)'
 }
 
-@test "adopt-prs: pending checks, a non-GitHub PR, an unmapped repo and a PR whose item closed are left alone" {
+@test "adopt-prs: a stranded Forgejo PR (host/owner/repo#N) gets an owner item recorded as the bare owner/repo#N, its head read by so_pr_view, never gh pr view (ar-9902)" {
+  project game beta "$SANDBOX/repos/game"
+  : > "$SANDBOX/prs.jsonl"
+  stranded git.example/o/game#9 SUCCESS UNKNOWN https://git.example/o/game/pulls/9
+  stranded git.example/o/game#10 FAILURE UNKNOWN https://git.example/o/game/pulls/10
+  prs_stub
+  so_pr_view() { echo "so_pr_view $1 $3 $4" >> "$NOTES_FIXTURE/calls.log"; echo fedcba9876543210fedcba9876543210fedcba98; }
+  run cmd_adopt_prs
+  assert_success
+  assert_output "$(printf '%s\n' 'adopted o/game#9 as pr-o-game-9 (land)' 'adopted o/game#10 as pr-o-game-10 (fix-ci)')"
+  local h=fedcba9876543210fedcba9876543210fedcba98
+  assert_equal "$(agent-queue show pr-o-game-9 --json | jq -r '[.state, .mode, .pr, .pr_owner, .land_tries, .tags] | join("|")')" "queued|oneshot|o/game#9|land|1 $h|adopt"
+  assert_equal "$(agent-queue show pr-o-game-10 --json | jq -r '[.state, .pr, .pr_owner, .fix_tries] | join("|")')" "queued|o/game#10|fix|1 $h"
+  assert_called 'so_pr_view o/game#9 headRefOid .headRefOid'
+  assert_not_called 'gh pr view'
+}
+
+@test "adopt-prs: pending checks, a PR on neither forge, an unmapped repo and a PR whose item closed are left alone" {
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"
   stranded o/game#4 PENDING MERGEABLE
