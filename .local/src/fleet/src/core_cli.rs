@@ -20,8 +20,7 @@ use std::process::Command;
 use agent_core::fleet_state::{self, STALE_KEY};
 use agent_core::{live, paths, session, vocab};
 
-/// The usage error (sysexits EX_USAGE).
-const EX_USAGE: i32 = 64; // mechanism: the sysexits code, an exit contract
+use crate::call::EX_USAGE;
 
 fn usage(msg: &str) -> i32 {
     eprintln!("agent-core: {msg} (verbs: live rows|files|ids|alive, transcript, state file|stale-secs|rows|refresh)");
