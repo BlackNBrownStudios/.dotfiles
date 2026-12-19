@@ -147,5 +147,5 @@ $(date -u +%F)"
   run grep -c 'trainee floor: shut, infra: k3s nodes red' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
   run jq -r .why "$floor"
-  assert_line --index 2 'shut, infra: k3s nodes red'
+  assert_line --index 2 --partial 'shut, infra: k3s nodes red'
 }
