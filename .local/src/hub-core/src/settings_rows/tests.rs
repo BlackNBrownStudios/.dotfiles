@@ -116,7 +116,6 @@ fn project(
     intake: &'static str,
     inbox: &'static str,
     dispatch: &'static str,
-    share: Option<u32>,
 ) -> ProjectRow {
     ProjectRow {
         profile: "personal".into(),
@@ -125,7 +124,6 @@ fn project(
         intake: intake.into(),
         inbox: inbox.into(),
         dispatch: dispatch.into(),
-        share,
         prio: if name == "game" {
             "focus".into()
         } else {
@@ -137,10 +135,10 @@ fn project(
 
 fn projects() -> Vec<ProjectRow> {
     vec![
-        project("dotfiles", "open", "on", "on", None),
-        project("game", "paused", "on", "on", Some(40)),
-        project("notes", "open", "off", "off", None),
-        project("unity", "open", "on", "backfill", None),
+        project("dotfiles", "open", "on", "on"),
+        project("game", "paused", "on", "on"),
+        project("notes", "open", "off", "off"),
+        project("unity", "open", "on", "backfill"),
     ]
 }
 
@@ -163,7 +161,7 @@ fn the_intake_chips_keep_a_paused_board_and_an_inbox_off() {
 }
 
 #[test]
-fn the_dispatch_chips_keep_an_off_a_capped_and_a_focused_project() {
+fn the_dispatch_chips_keep_an_off_a_core_a_backfill_and_a_focused_project() {
     let rows: Vec<DispatchSwitches> = projects().into_iter().map(DispatchSwitches).collect();
     let name = |r: &DispatchSwitches| r.0.project.clone();
     let v = View::new::<DispatchSwitches>("", "off", "", "");
@@ -171,21 +169,11 @@ fn the_dispatch_chips_keep_an_off_a_capped_and_a_focused_project() {
     let v = View::new::<DispatchSwitches>("", "backfill", "", "");
     assert_eq!(names(&v, &rows, name), ["unity"]);
     let mut with_core = rows.clone();
-    with_core.push(DispatchSwitches(project(
-        "dodgin", "open", "on", "core", None,
-    )));
+    with_core.push(DispatchSwitches(project("dodgin", "open", "on", "core")));
     let v = View::new::<DispatchSwitches>("", "core", "", "");
     assert_eq!(names(&v, &with_core, name), ["dodgin"]);
-    let v = View::new::<DispatchSwitches>("", "capped", "", "");
-    assert_eq!(names(&v, &rows, name), ["game"]);
     let v = View::new::<DispatchSwitches>("focus:focus", "", "", "");
     assert_eq!(names(&v, &rows, name), ["game"]);
-    let v = View::new::<DispatchSwitches>("", "", "share", "");
-    assert_eq!(
-        names(&v, &rows, name)[0],
-        "game",
-        "share sorts and a project with none goes last"
-    );
 }
 
 #[test]

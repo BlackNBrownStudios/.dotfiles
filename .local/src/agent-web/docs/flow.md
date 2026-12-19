@@ -86,6 +86,7 @@ A panel opens under the rail when a node or link is picked, `agent-web/static/fl
 | Stopped line | Is this runner stopped? | `hub-core/src/flow.rs stop_text`, from `fleet-dispatch stopped --json` in the snapshot | 10 min | A runner stopped by hand |
 | Dispatch now (`#flow/controls`) | What did the last pass do, under which limits? | `hub-core/src/pass_health.rs last` over the synced `pass-steps.jsonl` (host, run time, outcome and gate, starts, slowest step, stops in a row); limits from `headroom.json`; drawn by `agent-web/static/flow-dispatch.js dispatchNow` | read while the panel is open; capacity cached 60 s | A pass the unit stopped before it ended, and on which host, on every machine |
 | Intake panel | What came in and what intake did with it, per hour? | `hub-core/src/intake_trace.rs hours` via `agent-web/src/intake.rs hours`; drawn by `agent-web/static/flow-intake.js intakeHours` | 60 s cache | Intake refusing or not starting work |
+| Intake trace (`#flow/intake`, was Log's Intake) | Which steps did each line that came in take? | `hub-core/src/intake_trace.rs read` via `agent-web/src/intake.rs get`; drawn by `agent-web/static/intake.js intakeTrace` under the intake panel | kept per window until an `outbox` event or 60 s | A line the gate refused or left for you, and where a line stopped |
 
 ### Below the rail
 

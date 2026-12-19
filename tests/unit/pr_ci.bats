@@ -231,6 +231,46 @@ $(idjob 'fix tests fail on the base' CANCELLED 48233639630 148065306541 2026-12-
   assert_output ''
 }
 
+# ar-10623: #6377 run 50461303789: shards 16/64 and 20/64 ran 600 s on a starved ARC pod and ended with the container
+# hook's line alone, no "timed out" line, so the red read as the code's and fleet-dispatch never reran it.
+@test "pr_ci_steps: a shard whose only annotation is the container hook's failed exec is a rerunnable infra cut" {
+  local pr hook='Executing the custom container implementation failed. Please contact your self hosted runner administrator.'
+  pr=$(jq -sc '{statusCheckRollup: .}' <<<"$(idjob 'fast tier (unit 16/64)' FAILURE 50461303789 16 2026-12-18T10:00:00Z 2026-12-18T10:10:03Z)
+$(idjob 'fast tier (unit 20/64)' FAILURE 50461303789 20 2026-12-18T10:00:00Z 2026-12-18T10:10:05Z)
+$(idjob lint SUCCESS 50461303789 12 2026-12-18T10:00:00Z 2026-12-18T10:01:00Z)")
+  steps 16 success success failure
+  steps 20 success success failure
+  ann 16 "$hook"
+  ann 20 "$hook"
+  run stepped <<<"$pr"
+  assert_output 'FAIL true 3,3,-'
+  run jq -r "$CI_JQ"' red_runs' <<<"$(pr_ci_steps o/r <<<"$pr")"
+  assert_output 50461303789
+  # the line without GitHub's trailing sentence is the same cut
+  ann 16 'Executing the custom container implementation failed.'
+  run stepped <<<"$pr"
+  assert_output 'FAIL true 3,3,-'
+  # NEGATIVE CONTROL: the line alone on a job that ran under the guard (a script failing on its own, a bad
+  # entrypoint) is the code's, and so is it switched off
+  local quick
+  quick=$(jq -sc '{statusCheckRollup: .}' <<<"$(idjob 'fast tier (unit 16/64)' FAILURE 7 16 2026-12-18T10:00:00Z 2026-12-18T10:05:00Z)")
+  run stepped <<<"$quick"
+  assert_output 'FAIL false 3'
+  PR_CI_HOOK_CUT='' run stepped <<<"$pr"
+  assert_output 'FAIL false 3,3,-'
+  # a look-alike line (a prefix, other trailing text) is no hook line
+  run jq -rn --arg m 'Error: Executing the custom container implementation failed.' '$m | test($ENV.PR_CI_HOOK_CUT)'
+  assert_output false
+  # a test failure beside the hook's line, or on the other shard, is the code's
+  ann 16 "$hook" 'not ok 3 a pane keeps its title'
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 3,3,-'
+  ann 16 "$hook"
+  ann 20 'not ok 3 a pane keeps its title'
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 3,3,-'
+}
+
 # The cut line is the runner's for tests.yml's fast shard step at its guard, and no other step's (ar-10263).
 @test "PR_CI_PULL_CUT names the fast shard step at its own timeout-minutes, and no other step" {
   local min

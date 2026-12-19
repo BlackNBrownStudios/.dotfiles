@@ -207,12 +207,22 @@ fn lines(f: &Fleet, t: &DataTable, w: usize) -> Vec<String> {
         .collect()
 }
 
-/// The Runners table, then Log's verdicts section drawn from the same read.
+/// Both judges' counts and lists, as their runner pages' extras draw them.
+pub fn verdicts(f: &Fleet, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
+    let mut out = vec![dispatch_head(&f.dispatch, p, w)];
+    out.extend(dispatch_list(&f.dispatch, p, now, w));
+    out.push(Line::raw(""));
+    out.push(judge_head(&f.judge, p, w));
+    out.extend(judge_list(&f.judge, FOLD_ROWS, p, now, w));
+    out
+}
+
+/// The Runners table, then both judges' verdict lists drawn from the same read.
 fn text(f: &Fleet, w: usize) -> String {
     let p = Palette { no_color: true };
     lines(f, &DataTable::default(), w)
         .into_iter()
-        .chain(verdicts(f, "all", p, NOW, w).iter().map(plain))
+        .chain(verdicts(f, p, NOW, w).iter().map(plain))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -314,7 +324,7 @@ fn the_shepherd_page_shows_the_lease_and_each_line_due() {
         "unhandled: dotfiles-agent-3 stalled 40m",
         "15m",
         "trader-agent-1 landed #12",
-        "Log > Rundowns",
+        "Reports > Rundowns",
         "PASS",
         "stuck",
         "no pass for 3h",
@@ -452,32 +462,29 @@ fn an_empty_fleet_says_so() {
 }
 
 #[test]
-fn the_verdict_list_says_what_the_judge_said_and_why_under_each_filter() {
+fn the_verdict_list_says_what_the_judge_said_and_why() {
     let p = Palette { no_color: true };
-    let list = |filter| {
-        verdicts(&fixture(), filter, p, NOW, 200)
-            .iter()
-            .map(plain)
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    let all = list("all");
+    let all = verdicts(&fixture(), p, NOW, 200)
+        .iter()
+        .map(plain)
+        .collect::<Vec<_>>()
+        .join("\n");
     for want in [
         "7d: 25% answered, 40% would answer, 91% right",
-        "[all] answered would answer passed wrong",
         "ship_deploy",
         "\"CI green\" tests pass",
         "knowledge: only you know it",
     ] {
         assert!(all.contains(want), "{want:?} missing from\n{all}");
     }
-    let passed = list("passed");
     assert!(
-        passed.contains("which login?") && !passed.contains("land the fleet tab"),
-        "{passed}"
+        !all.contains("V: "),
+        "no filter key: the runner page lists every verdict\n{all}"
     );
-    assert!(list("wrong").contains("land the fleet tab"));
-    assert!(list("answered").contains("No verdicts here."));
+    assert!(
+        all.contains("which login?") && all.contains("land the fleet tab"),
+        "{all}"
+    );
 }
 
 /// dream's page: two runs (one failed), a status with a retry in its detail, an activity
@@ -799,6 +806,24 @@ fn a_narrow_runner_page_fits() {
         r.extras = x;
         for l in page_text(Some(&Ok(r.clone())), 40) {
             assert!(l.chars().count() <= 40, "{l:?}");
+        }
+    }
+}
+
+#[test]
+fn the_dispatch_table_heads_its_judge_column_defined() {
+    let p = Palette { no_color: true };
+    for w in [60, 160] {
+        let s = verdicts(&fixture(), p, NOW, w)
+            .iter()
+            .map(plain)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let head = s.lines().find(|l| l.starts_with("WHEN")).unwrap();
+        assert!(!head.contains("CLEAR"), "{s}");
+        if w == 160 {
+            assert!(head.contains("DEFINED"), "{s}");
+            assert!(s.lines().any(|l| l.contains("yes")), "{s}");
         }
     }
 }

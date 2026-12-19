@@ -98,7 +98,8 @@ setup() {
   # A NEW resolver anywhere under .local must join the list in this test rather than
   # quietly honouring one name. The count is also the empty-input guard: if the
   # grep matched nothing at all, this fails rather than reading as "all fine".
-  run bash -c "grep -rlE 'AGENTCTL_STATE_DIR:-\\\$\\{?AGENTCTL_STATE' '$REPO_ROOT'/.local | wc -l"
+  # -I: a built binary that embeds agent-proof.sh (agent_core::verdicts, include_str!) is no resolver.
+  run bash -c "grep -rlIE 'AGENTCTL_STATE_DIR:-\\\$\\{?AGENTCTL_STATE' '$REPO_ROOT'/.local | wc -l"
   assert_output '5'
 }
 

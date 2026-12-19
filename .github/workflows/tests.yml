@@ -528,8 +528,15 @@ jobs:
           base=$PICK_BASE
           [ ! -s "$RUNNER_TEMP/weights.tsv" ] || export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
           [ ! -s "$RUNNER_TEMP/fn-trace/fn-trace.tsv" ] || export PICK_FN_MAP=$RUNNER_TEMP/fn-trace/fn-trace.tsv
-          { tests/pick.sh unit $base && tests/pick.sh integ $base; } >"$RUNNER_TEMP/picked" 2>"$RUNNER_TEMP/why" ||
-            { cat "$RUNNER_TEMP/why"; exit 1; }
+          # unit and integ pick side by side, each into its own files: a pick walks its tier's files with forks, so the two in series took the sum of their times (unit about 4 times integ's) and used one core (ar-9359). Either one failing fails the step.
+          tests/pick.sh unit $base >"$RUNNER_TEMP/picked.unit" 2>"$RUNNER_TEMP/why.unit" & unit_pid=$!
+          tests/pick.sh integ $base >"$RUNNER_TEMP/picked.integ" 2>"$RUNNER_TEMP/why.integ" & integ_pid=$!
+          pick_ok=true
+          wait "$unit_pid" || pick_ok=false
+          wait "$integ_pid" || pick_ok=false
+          cat "$RUNNER_TEMP/why.unit" "$RUNNER_TEMP/why.integ" >"$RUNNER_TEMP/why"
+          $pick_ok || { cat "$RUNNER_TEMP/why"; exit 1; }
+          cat "$RUNNER_TEMP/picked.unit" "$RUNNER_TEMP/picked.integ" >"$RUNNER_TEMP/picked"
           if { [ -n "$HOSTED_CAP" ] || [ -n "$POOL_CAP" ]; } && [ -z "$SHARD_FORK" ]; then
             for v in HOSTED_CAP POOL_CAP; do
               [[ -z ${!v} || ${!v} =~ ^[0-9]+$ ]] || { echo "::error::$v '${!v}' is not a whole number of jobs"; exit 1; }
@@ -1713,6 +1720,9 @@ jobs:
     runs-on: *job-pod
     container: *job-image
     timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read  # the pull request's title (rule 16) and body (shape-grow), as in picks
     env:
       TEST_IMAGE_KIND: lean   # shellcheck and the house rules
     steps:
@@ -1746,7 +1756,20 @@ jobs:
         env:
           LINT_GUARD: 900         # the job's timeout-minutes, in seconds
           LINT_STOP_MARGIN: 120   # the stop's report and the steps after it
+          # Rule 16's lines rule (tests/lint.sh) reads the PR title, from the API when the step runs and
+          # not from the event, so a re-run after a retitle sees the new one; when the API cannot be read
+          # the event's title is used, as in picks. Off a PR it is empty, which skips the rule.
+          GH_TOKEN: ${{ github.token }}
+          PR_API: ${{ github.event.pull_request.url }}
+          EVENT_TITLE: ${{ github.event.pull_request.title }}
         run: |
+          LINT_PR_TITLE=
+          if [[ -n $PR_API ]]; then
+            pr=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$PR_API") &&
+              LINT_PR_TITLE=$(jq -er '.title' <<<"$pr") ||
+              { echo "::warning::lint: could not read the PR title, so the event's is used"; LINT_PR_TITLE=$EVENT_TITLE; }
+          fi
+          export LINT_PR_TITLE
           now=$(date +%s)
           began=${LINT_START_S:?the clock step did not run}
           ((began <= now && began > now - LINT_GUARD)) || began=$now

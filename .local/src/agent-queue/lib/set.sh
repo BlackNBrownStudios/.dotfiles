@@ -11,12 +11,13 @@ check_set_enum() {
 }
 
 # set_after_check <slug> <--file or empty> <after value> <key=value>... -- cmd_set's check of an after=: each slug
-# known and not the item (check_after), and never empty on a validate item, which reviews its after: author's PR:
+# known, not the item and not a cycle back to it (check_after), and never empty on a validate item, which reviews its after: author's PR:
 # cleared, it validates nothing and every start refuses it (ar-10087). Its tags are a tags= in the same set, else the
 # active item's; a --file record is done and starts nothing.
 set_after_check() {
   local slug=$1 file=$2 after a tags=''; after="$(word_list "$3")"; shift 3
-  check_after "$after" "$slug"
+  # A --file record is finished: it is no node of a live cycle, so only the slugs' existence is checked.
+  if [ -n "$file" ]; then check_after "$after"; else check_after "$after" "$slug"; fi
   [ -z "$file" ] && [ -z "$after" ] || return 0
   for a in "$@"; do case "$a" in tags=*) tags=" ${a#tags=} " ;; esac; done
   [ -n "$tags" ] || tags=" $(fm_get "$(find_item "$slug")" tags 2>/dev/null) "

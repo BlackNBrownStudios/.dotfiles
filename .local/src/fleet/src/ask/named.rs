@@ -72,14 +72,15 @@ pub(super) fn rows_to_reopen(env: &Env, ask: &Ask, answer: &str) -> Named {
     Named { rows, own }
 }
 
-/// The notes board `row` lives on: its code's project's board (project-name.sh `project_of_code`,
-/// then `project_board`, else that project), else the ask's own board for a code the map lacks.
+/// The notes board `row` lives on: its code's project's board (project-map `of_code`, then
+/// `board`, else that project), else the ask's own board for a code the map lacks.
 fn board_of_row(ask: &Ask, row: &str) -> String {
     let code = row.rsplit_once('-').map_or("", |(c, _)| c);
-    let script = r#"p=$(project_of_code "$1"); [ -n "$p" ] || exit 0; b=$(project_board "$p"); printf '%s' "${b:-$p}""#;
-    let r = sys::bash(&["project-name.sh"], script, &[code], &Opt::quiet());
-    Some(r.out.trim().to_string())
-        .filter(|b| r.ok() && !b.is_empty())
+    project_map::cached()
+        .and_then(|r| {
+            let p = r.of_code(code)?;
+            Some(r.board(p).unwrap_or_else(|| p.to_string()))
+        })
         .unwrap_or_else(|| board_of(ask))
 }
 

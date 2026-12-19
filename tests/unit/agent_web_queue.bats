@@ -78,7 +78,7 @@ setup() {
   assert_success
 }
 
-@test "agent-web Log Intake trace: node unit tests pass" {
+@test "agent-web Flow intake trace: node unit tests pass" {
   run node --test "$BATS_TEST_DIRNAME/../agent-web/intake.test.mjs"
   assert_success
 }

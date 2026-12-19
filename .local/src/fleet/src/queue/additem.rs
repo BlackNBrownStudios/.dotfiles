@@ -257,6 +257,8 @@ pub struct Item<'a> {
     pub host: &'a str,
     pub sid: &'a str,
     pub account: &'a str,
+    /// The model the session `sid` runs on (addops::model), empty when none reads.
+    pub model: &'a str,
     /// `<board>:<id>` of its story row, with the row's notes profile.
     pub row: &'a str,
     pub profile: &'a str,
@@ -304,6 +306,7 @@ impl Item<'_> {
             ("host", self.host, has(self.host)),
             ("sessions", self.sid, sid),
             ("account", self.account, sid),
+            ("model", self.model, sid && has(self.model)),
             ("row", self.row, row),
             ("owner", "agent", row),
             ("profile", self.profile, row),
@@ -576,6 +579,7 @@ mod tests {
             host: "h",
             sid: "id",
             account: "acct",
+            model: "opus",
             row: "ar:ar-1",
             profile: "pr",
             takes: "ar:ar-2",
@@ -590,7 +594,7 @@ mod tests {
             .collect();
         assert_eq!(
             keys.join(" "),
-            "slug project mode priority weight run title type area tags after overlaps intake review_pr plan phases phase_keys from agent queued started session window host sessions account row owner profile takes shape_sig"
+            "slug project mode priority weight run title type area tags after overlaps intake review_pr plan phases phase_keys from agent queued started session window host sessions account model row owner profile takes shape_sig"
         );
         assert!(
             t.contains("\narea: \n") && t.contains("\nphases: \n"),

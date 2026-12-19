@@ -278,6 +278,7 @@ fn cmd_ptask(
             let by = project_tasks::Writer::from_env(Some(&a.origin));
             project_tasks::retire(prof, log, &name, lane, &a, &by)
         }
+        PtaskCmd::Release { id } => project_tasks::release(prof, log, &name, &id, lane),
         _ => cmd_ptask_verb(&ctx, sub),
     }
 }
@@ -345,7 +346,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             project_tasks::step(prof, log, name, &pick(&query)?, 1, lane, writer)
         }
         PtaskCmd::Sweep { dry_run } => project_tasks::sweep(prof, log, name, dry_run, lane),
-        // File, Edit and Owner each have their own route in `cmd_ptask`.
+        // File, Edit, Owner, Retire and Release each have their own route in `cmd_ptask`.
         _ => unreachable!("routed by cmd_ptask"),
     }
 }
@@ -653,11 +654,6 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
         kick_if(set.is_some());
         return Ok(Some(0));
     }
-    if let Some(n) = &a.share {
-        projects::share(prof, log, n, set)?;
-        kick_if(set.is_some());
-        return Ok(Some(0));
-    }
     if let Some(n) = &a.target {
         projects::target(prof, log, n, set)?;
         kick_if(set.is_some());
@@ -665,7 +661,7 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
     }
     if let Some(n) = &a.commit {
         let w = project_tasks::Writer::from_env(None);
-        projects::commit_window(prof, log, n, (a.hours, a.slots), a.queue.as_deref(), &w)?;
+        projects::commit_window(prof, log, n, a.hours, a.queue.as_deref(), &w)?;
         return Ok(Some(0));
     }
     // Two values (name + destination), so it sits beside --stage, not in the lifecycle tuple.

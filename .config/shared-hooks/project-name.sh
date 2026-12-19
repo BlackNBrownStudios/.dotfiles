@@ -366,6 +366,11 @@ project_release_tags_since() {
 #           built from the playground whose sheet has no `Version:` line. Its version is the
 #           parent's, so nothing rolls it. [parent] is `version_parent` from
 #           `notes projects --stats --json`, the one place the rule lives (projects::version_parent_dir).
+#   unread  no release tag read for a project release-window cuts, because no git checkout of it is
+#           here (project_cut_checkout_missing): its tags are cut, so neither the sheet nor "no tag" may
+#           be taken to own it. Nothing rolls it. Why: ctl-hel1 held the fleet lease with no playground
+#           checkout and wave-roll read "no tag" as `sheet`, rolling v0.6.0 -> v0.6.1 with nothing cut
+#           (2026-12-17, ar-10536). A project release-window does not cut stays `sheet` with or without a clone.
 #   sheet   no release tag: the sheet's counter, cut on its stage's cadence
 # [shipped] is project_release_version's answer when the caller has it, so tags are read once.
 project_version_owner() {
@@ -373,7 +378,21 @@ project_version_owner() {
   if [ $# -ge 2 ]; then shipped="$2"; else shipped="$(project_release_version "$1")"; fi
   if [ -n "$shipped" ]; then echo tag
   elif [ -n "${3:-}" ]; then echo parent
+  elif project_cut_checkout_missing "$1" >/dev/null; then echo unread
   else echo sheet; fi
+}
+
+# project_cut_checkout_missing <project> -> 0, printing the project-map path (nothing when it maps
+# none), when release-window cuts the project (a key of agentctl-release-cut's RELEASE_CUT_CONF) and
+# no git checkout of it is at that path; 1 otherwise. The one test for "this host cannot cut it or read
+# its tags", which project_version_owner (`unread`) and `fleet-node ready` both ask. Only a cut project
+# counts: a sheet project with no clone here (home-config on a VPS) has no tag to miss.
+project_cut_checkout_missing() {
+  local conf="${RELEASE_CUT_CONF:-$HOME/.config/release-cut/projects.json}" d
+  jq -e --arg n "$1" 'has($n)' "$conf" >/dev/null 2>&1 || return 1
+  d="$(project_repo_path "$1" 2>/dev/null)"
+  [ -n "$d" ] && [ -e "$d/.git" ] && return 1
+  printf '%s' "$d"
 }
 
 # project_lab_names <repo> -> every project belonging to that repo, one per line.
