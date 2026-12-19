@@ -31,13 +31,12 @@ runs:
     - if: steps.bin.outputs.cache-hit != 'true'
       uses: ./.github/actions/cargo-cache
       with:
-        key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
-        restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-
+        key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
+        restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-
         registry: ${{ inputs.registry }}
         registry-password: ${{ inputs.registry-password }}
     - if: steps.bin.outputs.cache-hit != 'true'
       shell: bash
       env:
         DOCKER_NETWORK: bridge
-        CARGO_INCREMENTAL: 0
       run: tests/docker.sh --run cargo build --locked --manifest-path .local/src/notes-cli/Cargo.toml --features fixtures

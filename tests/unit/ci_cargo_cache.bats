@@ -64,3 +64,18 @@ release_cached() {
   run release_cached "$BATS_TEST_TMPDIR/rel-wf.yml" "$ACT"
   assert_output 'rust:'
 }
+
+# unhashed <file>...: each cargo cache key or restore-keys line that does not hash tests/cargo-ci.env
+unhashed() { grep -hE '^ +(key|restore-keys): cargo-target-' "$@" | grep -vF "'tests/cargo-ci.env'" || true; }
+
+@test "the cargo cache key and its prefix hash tests/cargo-ci.env, the profile every CI cargo run takes" {
+  # tests/docker.sh gives every CI cargo run those settings; a change to them under an unchanged key
+  # restored artifacts of the old profile, rebuilt every crate, and main never saved a new cache (ar-10636).
+  [ "$(cat "$WF" "$ACT" | grep -cE '^ +(key|restore-keys): cargo-target-')" -eq 4 ]
+  run unhashed "$WF" "$ACT"
+  assert_output ''
+  # Negative control: a key that drops the file is named.
+  sed "/: cargo-target-/ s/, 'tests\/cargo-ci.env'//" "$ACT" >"$BATS_TEST_TMPDIR/nohash.yml"
+  run unhashed "$BATS_TEST_TMPDIR/nohash.yml"
+  [ "$(wc -l <<<"$output")" -eq 2 ]
+}

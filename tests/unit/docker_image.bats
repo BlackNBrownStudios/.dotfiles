@@ -7,7 +7,7 @@ setup() {
   load '../vendor/bats-assert/load'
   T="$BATS_TEST_TMPDIR/repo"
   mkdir -p "$T/tests/vendor/bats-core/bin" "$T/.local/src/tmux/patched" "$T/bin"
-  cp "$BATS_TEST_DIRNAME/../docker.sh" "$BATS_TEST_DIRNAME/../cpus.sh" "$T/tests/"
+  cp "$BATS_TEST_DIRNAME/../docker.sh" "$BATS_TEST_DIRNAME/../cpus.sh" "$BATS_TEST_DIRNAME/../cargo-ci.env" "$T/tests/"
   echo 'FROM scratch' > "$T/tests/Dockerfile"
   echo 1.99.1 > "$T/tests/rust-toolchain"
   echo 'patch' > "$T/.local/src/tmux/patched/a.patch"
@@ -31,7 +31,7 @@ FAKE
   # The copy plays a host's docker.sh, so not the in-image one a job-pod job runs (ar-6016).
   # A host that is itself cgroup-limited must not shape the count tests/cpus.sh gives.
   export CGROUP_CPU_MAX="$BATS_TEST_TMPDIR/no-cpu-max"
-  unset CI CI_CPU_MILLI CARGO_BUILD_JOBS RUST_JOBS COCKPIT_TEST_IMAGE TEST_IMAGE_KIND TMUX_REF TMUX_STOCK FZF_REF COCKPIT_TEST_DISPOSABLE GITHUB_ACTIONS
+  unset CI CI_CPU_MILLI CARGO_BUILD_JOBS RUST_JOBS CARGO_INCREMENTAL CARGO_PROFILE_DEV_DEBUG COCKPIT_TEST_IMAGE TEST_IMAGE_KIND TMUX_REF TMUX_STOCK FZF_REF COCKPIT_TEST_DISPOSABLE GITHUB_ACTIONS
 }
 
 @test "the tag changes when the Dockerfile, the context or a build arg changes" {
@@ -257,4 +257,30 @@ FAKE
   assert_success
   run grep -vxF '/' "$LOG.jobs"
   assert_failure
+}
+
+# Rust pods sharing a node wrote every test binary's debuginfo to one saturated disk (ar-10636), and
+# the cargo cache key hashes tests/cargo-ci.env, so every CI cargo run must take exactly its settings.
+@test "on CI every docker run takes tests/cargo-ci.env's settings, and off CI none" {
+  touch "$BATS_TEST_TMPDIR/present"
+  printf 'X_ONE=1\nX_TWO=two\n' >"$T/tests/cargo-ci.env"
+  sed -i 's/echo "\$CARGO_BUILD_JOBS\/\$RUST_JOBS"/echo "$X_ONE\/$X_TWO"/' "$T/bin/docker"
+  CI=true run "$T/tests/docker.sh" --run x y
+  assert_success
+  run grep -cE '^run .*--env X_ONE --env X_TWO ' "$LOG"
+  assert_output 1
+  run sort -u "$LOG.jobs"
+  assert_output '1/two'
+  rm -f "$LOG" "$LOG.jobs"
+  run "$T/tests/docker.sh" --run x y
+  assert_success
+  run grep -c -- '--env X_' "$LOG"
+  assert_output 0
+  run sort -u "$LOG.jobs"
+  assert_output '/'
+}
+
+@test "the repo's tests/cargo-ci.env turns off CI debuginfo and incremental state" {
+  run grep -cxE 'CARGO_PROFILE_DEV_DEBUG=0|CARGO_INCREMENTAL=0' "$BATS_TEST_DIRNAME/../cargo-ci.env"
+  assert_output 2
 }
