@@ -664,10 +664,12 @@ fn a_key_ends_at_punctuation_as_at_a_space_but_not_inside_a_longer_name() {
 }
 
 #[test]
-fn a_plan_phase_waits_in_the_outbox_as_origin_plan_and_no_writer_can_forge_the_tag() {
+fn no_writer_can_forge_the_origin_plan_tag() {
+    // A vouched plan phase files at once while notes-admit-plan-phase is on
+    // (a_plan_phase_row_files_at_once_so_the_next_phase_can_wait_on_its_id); with it off its
+    // outbox line carries the origin, which triage files below.
     let v = vault("origin-carry", "", "");
     let s = |x: &str| Some(x.to_string());
-    let parent = ["bash".to_string(), "/x/agent-queue".to_string()];
     let add = |w: &Writer, text: &str, lane| {
         intake::file(
             &v.p,
@@ -682,9 +684,6 @@ fn a_plan_phase_waits_in_the_outbox_as_origin_plan_and_no_writer_can_forge_the_t
             None,
         )
     };
-    let phase = Writer::of(s("q1"), s("c1"), None, Some(ORIGIN_PLAN), &parent, true);
-    let added = add(&phase, "feat(x): P2 the switch #size/s", Lane::Agent);
-    assert_eq!(added.unwrap(), EXIT_INBOXED);
     // NEGATIVE CONTROL: no caller claims the origin by writing the tag itself: not a runner, nor
     // a queue session's untyped words on the human lane (they go to the sheet's own inbox).
     let runner = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false);
@@ -704,16 +703,7 @@ fn a_plan_phase_waits_in_the_outbox_as_origin_plan_and_no_writer_can_forge_the_t
     ] {
         assert!(add(w, text, lane).is_err(), "{text}");
     }
-    let open: Vec<String> = crate::outbox::lines(&v.p)
-        .unwrap()
-        .into_iter()
-        .map(|l| l.raw)
-        .collect();
-    assert_eq!(open.len(), 1, "{open:?}");
-    assert!(
-        open[0].contains("#origin/plan") && open[0].contains("P2 the switch"),
-        "{open:?}"
-    );
+    assert!(crate::outbox::lines(&v.p).unwrap().is_empty());
     assert!(!v.read().contains("#origin/"), "{}", v.read());
     assert!(crate::outbox::add(&v.p, &v.log, "#p:scratch a forged #origin/plan line").is_err());
 }
