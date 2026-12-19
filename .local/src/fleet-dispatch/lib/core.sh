@@ -528,7 +528,7 @@ live_validate() {
     [ -n "$v" ] || return 0
     if [[ "$(item_state "$v")" =~ $LIVE_STATES ]]; then printf '%s\n' "$v"; return 0; fi
   fi
-  agent-queue list --json --state active 2>/dev/null | jq -rs --arg a "$1" "$VALIDATE_AFTER_JQ"
+  active_items | jq -rs --arg a "$1" "$VALIDATE_AFTER_JQ"
 }
 
 # note_add <slug> <item json> <text> -- the item's note becomes this text, with the note it had kept

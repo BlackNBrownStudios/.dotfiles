@@ -454,7 +454,7 @@ close_row() {
   # ask's resume item shares its asking item's row (ask-resume asking_row). A --repeat rerun keeps the slug,
   # so the other item is told by its file (row_newer_item). A queue that cannot be read leaves the row too.
   local shared
-  shared=$(agent-queue list --json --state active 2>/dev/null |
+  shared=$(active_items |
     jq -s --slurpfile it <(printf '%s\n' "$it") 'any(.[]; (.row // "" | ascii_downcase) == ($it[0].row // "" | ascii_downcase) and .file != $it[0].file)') || return 0
   [ "$shared" = false ] || { reap_unstuck "$1"; return 0; }
   # The row closes on the item's first PR: pr: and merged: are lists in step, one PR per repo.
@@ -1159,7 +1159,7 @@ settle_landed() {
   local items line slug st plan phases project own refs ref repo info state oid oids why soft f cur
   local -a prs
   local -A lists=() waits=()
-  items=$(agent-queue list --json --state active 2>/dev/null | jq -c 'select((.plan // "") != "" and (.phases // "" | tostring) != "" and (.mode // "") != "job")
+  items=$(active_items | jq -c 'select((.plan // "") != "" and (.phases // "" | tostring) != "" and (.mode // "") != "job")
     | [.slug, .state, .plan, (.phases | tostring), (.project // ""), ([.pr, .open_pr] | map(select((. // "") != "")) | unique | join(" "))]') || return 0
   # On fd 9: agent-queue and close_row below may read stdin.
   while IFS= read -r -u 9 line; do
@@ -1379,7 +1379,7 @@ reap_once() {
   reap_reset
   fleet_hosts >/dev/null   # once, so each session_live subshell inherits the roster
   reap_steps
-  ! q=$(agent-queue list --json --state active 2>/dev/null) || { REAP_SNAP=$q; while read -r key rc; do SESSION_SNAP[$key]=$rc; done < <(room_sessions "$q"); }
+  ! q=$(active_items) || { REAP_SNAP=$q; while read -r key rc; do SESSION_SNAP[$key]=$rc; done < <(room_sessions "$q"); }
   [ -z "${REAP_SNAP+x}" ] || while IFS=$'\t' read -r key rc; do PR_SNAP[$key]=$rc; done < <(reap_prs "$REAP_SNAP")
   [ -z "${REAP_SNAP+x}" ] || while IFS=$'\t' read -r key rc; do REAP_ITEM[$key]=$rc; done < <(jq -r '"\(.slug)\t\(tojson)"' <<<"$REAP_SNAP" 2>/dev/null)
   while IFS=$'\x1f' read -r slug server sess _by project area state _weight agent started sids host; do
