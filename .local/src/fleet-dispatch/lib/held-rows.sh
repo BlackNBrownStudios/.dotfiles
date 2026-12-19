@@ -18,6 +18,12 @@ HELD_AT_NEAR_H=24
 #   gates: over every active item, slug -> it has a row and no PR, so an #after/ gate on its row can stand in for it.
 #   far_at: its hold is an `at:YYYY-MM-DDTHH:MM` more than $h hours out; local times both, so string order is time order.
 #   core_held: dispatch's outside_mark recorded the core-only policy on it and it has no hold of its own.
+#   takes_held: the hold is `takes <row>, whose gate #<tag> waits: ...` (hold.rs taken_wait): an item that takes a
+#     row, such as auto:plans' phase item, waits on a gate its own row already carries, so a return closes the item
+#     and the row keeps the gate. A `never clears` or unreadable gate is no such hold: it needs a person.
+#   rbw_held: the hold is `rbw:<folder>/<name> (not in rbw yet)`, the entry the human has not added: the row waits
+#     gated #rbw/<folder>/<name> (tags.rs board_tag) and promote queues it once rbw lists it. A listing that could
+#     not be read is no such hold, so a locked rbw moves nothing.
 #   shared: over every active item, row -> two or more items name it. return un-starts the row with no owner check,
 #     so an item whose row another live item works (an ask-resume item on its asker's row) is never returned.
 #   returnable($g; $sh): row_kind, its row in no $sh, and held after items $g gates, core-only, or far_at;
@@ -38,8 +44,11 @@ HELD_JQ='
   def shared: [.[] | (.row // "") | select(. != "")] | group_by(.) | map(select(length > 1) | {key: .[0], value: true}) | from_entries;
   def far_at: hold | test("^at:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$") and .[3:] > (now + $h * 3600 | strflocaltime("%Y-%m-%dT%H:%M"));
   def core_held: hold == "" and ((.outside_hold // "") | startswith("core-only:"));
-  def returnable($g; $sh): row_kind and ($sh[.row] | not) and (deps as $d | if $d != null then all($d[]; $g[.] == true) else core_held or far_at end);
+  def takes_held: hold | test("^takes [^ ,]+, whose gate #[^ ]+ waits: ");
+  def rbw_held: hold | test("^rbw:[^ ]+ \\(not in rbw yet\\)$");
+  def returnable($g; $sh): row_kind and ($sh[.row] | not) and (deps as $d | if $d != null then all($d[]; $g[.] == true) else core_held or far_at or takes_held or rbw_held end);
   def returnable_why: if deps != null then "waits after \(deps | join(" "))" elif core_held then .outside_hold | split(",")[0]
+    elif takes_held or rbw_held then hold
     else "held until \(hold[3:])" end;
   def keep($q): . as $s | ($s | map(.slug)) as $in
     | ($s | map(select(.slug as $x | all($q[]; (.slug | IN($in[])) or ([(.after // "") | tostring | scan("[^ ,]+")] | index([$x])) == null))))
@@ -62,6 +71,8 @@ HELD_JQ='
 #   - held by the core-only policy (outside_mark's `core-only:` outside_hold): the row carries no tag for it, since
 #     every promote path runs core_gate (row_start_gate) and refuses the row until the project or its epic changes.
 #   - held by an `at:` more than HELD_AT_NEAR_H out: gated #at/<day>/<time>.
+#   - held on a gate its own row carries (`takes <row>, whose gate ... waits`, auto:plans' phase item), or on an rbw
+#     entry not yet added: the row keeps or takes the gate (ar-10554).
 # Only a chain's root is returned: return takes the queued items after it, each gated #after/ on the one before.
 # Never a red, validate or shaping item, one with its own PR (row_kind), or one a queued item outside the set waits
 # after (that one would go too).
