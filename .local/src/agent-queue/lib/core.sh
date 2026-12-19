@@ -141,10 +141,9 @@ names_sid() { case " $(fm_get "$1" sessions) " in *" $2 "*) return 0 ;; esac; re
 # day-log, Langfuse) keys on. Claude Code exports it to every command it runs.
 claude_sid() { [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && printf '%s\n' "$CLAUDE_CODE_SESSION_ID"; }
 
-# The caller's Claude account as fleet-dispatch start records it: its name in the accounts file
-# (`store account-name`, agent-core's account.rs). fleet-bench sources puts a landed item on a source by its `account:`, and a hand
-# session's outcome row, the other way to one, lands only when the session ends.
-claude_account() { aq_store account-name "${CLAUDE_CONFIG_DIR:-}" || store_rc $?; }
+# The account and model an own claim stamps on item file $1 for session $2, as `key value` words
+# (`store own-stamps`, agent-core's account.rs and transcript; empty for an item another harness worked).
+own_stamps() { aq_store own-stamps "$1" "$2" || store_rc $?; }
 
 # The caller's worktree session (`<repo>-agent-N`) on any world, else nothing, so a hand start on
 # hub or work records itself as it does on lab. An item's session is what cancel and the reap act
