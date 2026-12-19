@@ -123,10 +123,14 @@ impl Line {
 
 impl Ahead {
     /// `v1.1.2 waiting to cut (3 commits)`; `3 commits not cut, no cut workflow` when no lane cuts
-    /// the project; empty with nothing past the tag or nothing counted. `newest` is the newest tag's
+    /// the project; `next cut not counted: <why>` when the count failed, so a pile it could not
+    /// read is never shown as none; empty with nothing past the tag. `newest` is the newest tag's
     /// bare version: an open version that equals it (the roll has not run yet) is not named.
     pub fn text(&self, newest: &str) -> String {
-        if self.error.is_some() || self.sha.is_none() || self.commits == 0 {
+        if let Some(e) = &self.error {
+            return format!("next cut not counted: {}", e.full());
+        }
+        if self.sha.is_none() || self.commits == 0 {
             return String::new();
         }
         let commits = agent_core::fmt::counted(self.commits as usize, "commit");
