@@ -34,8 +34,9 @@ park_ask() {
 
 # queue_stub: AGENT_ASK_QUEUE_CMD as a logging agent-queue: no live item records a session (mine
 # fails, unless AQ_MINE names one), an add prints its slug running (AQ_REFUSE: it files nothing), a show
-# prints state AQ_SHOW, tags AQ_TAGS and after AQ_AFTER (no AQ_SHOW: it fails), a move fails under
-# AQ_MOVE_FAIL, and any other call succeeds silent.
+# prints state AQ_SHOW, tags AQ_TAGS, after AQ_AFTER and row AQ_ROW (no AQ_SHOW: it fails), a move fails under
+# AQ_MOVE_FAIL, ask-holds prints AQ_HOLDS (slug TAB ask id TAB options lines), and any other call
+# succeeds silent.
 queue_stub() {
   # agent-ask runs the command unquoted, so the stub lives outside the sandbox (its path has a space).
   cat >"$BATS_TEST_TMPDIR/aq-stub" <<'STUB'
@@ -46,8 +47,10 @@ case "$1" in
   add) [ -z "${AQ_REFUSE:-}" ] || exit 1
        while [ $# -gt 0 ]; do [ "$1" = --slug ] && { echo "running $2 -> running/$2.md"; exit 0; }; shift; done; exit 1 ;;
   list) echo '[]' ;;
-  show) [ -n "${AQ_SHOW:-}" ] || exit 1; printf '{"state":"%s","tags":"%s","after":"%s"}\n' "$AQ_SHOW" "${AQ_TAGS:-}" "${AQ_AFTER:-}" ;;
+  show) [ -n "${AQ_SHOW:-}" ] || exit 1
+        printf '{"state":"%s","tags":"%s","after":"%s"%s}\n' "$AQ_SHOW" "${AQ_TAGS:-}" "${AQ_AFTER:-}" "${AQ_ROW:+,\"row\":\"$AQ_ROW\"}" ;;
   move) [ -z "${AQ_MOVE_FAIL:-}" ] || exit 3 ;;
+  ask-holds) printf '%s' "${AQ_HOLDS:-}" ;;
 esac
 exit 0
 STUB

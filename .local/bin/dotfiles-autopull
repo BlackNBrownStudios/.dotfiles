@@ -13,8 +13,9 @@
 #                                   lease holder's `fleet-dispatch record` runs it on every host for any landing.
 #                                   It counts as done once a pass that fetched after it asked has pulled
 #   dotfiles-autopull --flight-secs print the longest a fetched merge waits for a pass to check it out:
-#                                   the lock wait, then that pass's builds before its fast-forward; the
-#                                   grace dotfiles-drift gives a merge before it counts it as BEHIND
+#                                   the lock wait, then that pass's builds, and the builds of the pass
+#                                   it may give way to, before the fast-forward; the grace
+#                                   dotfiles-drift gives a merge before it counts it as BEHIND
 #
 # Stow serves the main checkouts, so a merged change is live only once its checkout moves, and a
 # file it adds or moves to the other repo only once it has a link: every pass, moved or not (another
@@ -92,6 +93,8 @@ AFTER_SECS="${DOTFILES_AUTOPULL_AFTER_SECS:-3600}" # mechanism: a guard on a hun
 BUILD_JOBS="${DOTFILES_AUTOPULL_BUILD_JOBS:-}"
 # One deadline for every staged build of a pass, the pre-merge one included, fixed when the pass takes the lock (pass_start).
 BUILD_DEADLINE=''
+# Set for the pre-merge build of an incoming head (pull), the one build that gives way (give_way).
+STAGING=''
 CHECK_SECS="${DOTFILES_AUTOPULL_CHECK_SECS:-600}" # mechanism: a guard on a hung deploy check
 BIN_DIR="${DOTFILES_AUTOPULL_BIN:-$HOME/.local/bin}"
 # Where every Rust tool is built (build_at): the public checkout's sources at the head being built and
@@ -105,13 +108,14 @@ BUILD_TREE=$BUILD_DIR
 # shellcheck source=../lib/unit-stop-reason.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/unit-stop-reason.sh"   # restart_stale's reason
 # shellcheck source=../lib/build-scope.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/build-scope.sh"   # building's scope, jobs and nice
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/build-scope.sh"   # building's scope, jobs and nice; the deploy's nice
 LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # a --now pass waits this long for the one before it
 # A merge fetched while a pass holds the lock waits up to LOCK_SECS for it, then up to BUILD_SECS for its own
 # pass's staged builds (the deadline pass_start fixes). ctl-hel1, 2026-12-18: agent-web and hub-core, built
 # under the lock then, spent the budget each pass, and merges reached the checkout 1150 to 1889s after they
-# were fetched, past LOCK_SECS (ar-10035); they build after the lock now (ar-10369).
-[ "${1:-}" = --flight-secs ] && { echo "$((LOCK_SECS + BUILD_SECS))"; exit 0; }
+# were fetched, past LOCK_SECS (ar-10035); they build after the lock now (ar-10369). That pass may give way
+# to one more pass (give_way), whose staged builds take one more budget before the move.
+[ "${1:-}" = --flight-secs ] && { echo "$((LOCK_SECS + 2 * BUILD_SECS))"; exit 0; }
 
 command -v git >/dev/null 2>&1 || exit 0
 
@@ -154,12 +158,14 @@ log_report() {
 # attach_missing -> one line when it linked or pruned anything or failed, nothing otherwise. A move can add a
 # tracked file and stow never runs on pull, so link every deploy path (both checkouts) that resolves
 # to nothing. Runs every pass, moved or not, before the builds, and again after them when they
-# changed a binary (attach_all). A failure's report goes to the log.
+# changed a binary (attach_all). It runs at a build's priority (idle_argv), so it yields to sessions.
+# A failure's report goes to the log.
 attach_missing() {
   local out rc n m what
   # The manager check needs no deploy, so a host without one still reloads a stale unit.
   [ -x "$DEPLOY" ] || { attach_manager ''; return 0; }
-  out=$(capped "$DEPLOY_SECS" "$DEPLOY" --apply --missing 2>&1)
+  idle_argv "$DEPLOY" --apply --missing
+  out=$(capped "$DEPLOY_SECS" "${IDLE_ARGV[@]}" 2>&1)
   rc=$?
   n=$(printf '%s\n' "$out" | grep -c '^  linked ')
   m=$(printf '%s\n' "$out" | grep -c '^  pruned ')
@@ -471,6 +477,7 @@ build_at() {
   while IFS=$'\t' read -r crate bins; do
     rel=${crate#"${REPOS[0]}"/}
     grep -qxF "$rev $rel" "$BUILD_TREE/failed" 2>/dev/null && continue
+    [ -z "$STAGING" ] || ! give_way || return 0
     if [ "$2" = staged ]; then left=$((deadline - $(date +%s))); else left=$AFTER_SECS; fi
     if ! command -v cargo >/dev/null 2>&1; then
       announce "~: cargo not found, $bins not rebuilt"
@@ -504,18 +511,18 @@ build_at() {
 }
 
 # build_crate <dir> <target dir> staged|after <deadline> -> cargo build --release in <dir>, its output on
-# stdout, once it holds the host's one build slot ($BUILD_DIR/build.lock), so a staged build and an
-# after build never run at once: each scope may hold half of MemTotal (build_mem_mb), and two would
-# fill a small host's slice as one build did in hc-2246. A staged build's wait comes out of its budget;
-# returns 75 when the wait leaves it none. No flock (macOS): no wait.
+# stdout, once it holds the host's one build slot (build_slot), so a staged build, an after build and an
+# install's build never run at once: each scope may hold half of MemTotal (build_mem_mb), and two fill
+# a small host's slice (hc-2246, ar-10550). A staged build's wait comes out of its budget; returns 75
+# when the wait leaves it none.
 build_crate() {
   local left=$AFTER_SECS
-  cd "$1" && mkdir -p "$BUILD_DIR" && exec 7>>"$BUILD_DIR/build.lock" || return 1
+  cd "$1" || return 1
   [ "$3" != staged ] || left=$(($4 - $(date +%s)))
-  ! command -v flock >/dev/null 2>&1 || flock -w "$left" 7 || return 75
+  build_slot "$left" || return
   [ "$3" != staged ] || left=$(($4 - $(date +%s)))
   [ "$left" -gt 0 ] || return 75
-  building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet 2>&1
+  building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet 2>&1 7>&-
 }
 
 # install_built <rev> -> one line per tool whose binary it replaced, setting REBUILT. For each crate
@@ -559,6 +566,9 @@ install_built() {
 attach_rust() {
   local BUILT=''
   BUILD_DEADLINE=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}
+  # A pass that gave way leaves the staged build tree to the waiting pass: building HEAD here would set it
+  # back to the old head, and cargo would rebuild what the move touches twice.
+  gave_way && return 0
   build_at HEAD staged
   install_built HEAD
   restart_built < <(rust_targets HEAD staged)
@@ -686,6 +696,7 @@ attach_all() {
   attach_runners
   attach_timers
   attach_bench
+  backstop
 }
 
 # attach_work -> what work-deploy --apply --quiet printed: nothing unless it changed a link, met a
@@ -736,6 +747,53 @@ pass_start() {
   PASS_T0=$(date +%s)
   BUILD_DEADLINE=$((PASS_T0 + BUILD_SECS))
   rm -f "$BUILD_DIR/failed"
+  PREV_GAVE_WAY=''
+  [ ! -e "$GAVE_WAY" ] || PREV_GAVE_WAY=1
+  rm -f "$GAVE_WAY"
+}
+
+# Giving way: a pass whose pre-merge build is under way when another --bg pass queues for the lock (it
+# holds a waiting-<checkout>.lock place, a landing asked after this pass took the lock) stops that build
+# before its next crate and leaves the checkout where it is. The waiting pass fetches later, so it moves
+# every checkout to a head at least as new and builds that once; finishing this build compiled crates the
+# next pass compiles again from the same budget, and a hub cargo build ran out the 900s budget on
+# ctl-hel1 while landings queued behind it (2026-12-18, hc-2234). A pass gives way only when the pass
+# before it did not ($GAVE_WAY, holding the pid of the pass that gave way), so a stream of landings
+# delays a move by one pass at most and never starves it.
+GAVE_WAY="$CACHE_DIR/gave-way"
+PREV_GAVE_WAY=''
+
+# waiter_queued -> succeeds when another pass holds a waiting place for any checkout.
+waiter_queued() {
+  local r p f
+  command -v flock >/dev/null 2>&1 || return 1
+  for r in "${REPOS[@]}"; do
+    p=$(phys "$r") || continue
+    f="$CACHE_DIR/waiting-${p##*/}.lock"
+    [ -e "$f" ] || continue
+    flock -n "$f" true 2>/dev/null || return 0
+  done
+  return 1
+}
+
+# give_way -> succeeds, recording it, when this pass may give way to a waiting one and one waits.
+give_way() {
+  [ -z "$PREV_GAVE_WAY" ] && waiter_queued || return 1
+  echo "$$" >"$GAVE_WAY" 2>/dev/null
+}
+
+# gave_way -> succeeds when this pass gave way.
+gave_way() { [ "$(cat "$GAVE_WAY" 2>/dev/null)" = "$$" ]; }
+
+# backstop -> in a pass that gave way, a detached request of its own for the public checkout, as agent-land
+# files one. The waiter it gave way to can die before it pulls (razer-laptop 2026-12-18, ar-10344); the
+# request then runs the pass itself, and once the waiter pulled it runs none (pulled_since). It leaves this
+# pass's lock marker and waiting place behind, so it queues as any other request does (code review, hc-2234).
+backstop() {
+  gave_way || return 0
+  env -u DOTFILES_AUTOPULL_LOCKED -u DOTFILES_AUTOPULL_BG -u DOTFILES_AUTOPULL_ASKED \
+    bash "${BASH_SOURCE[0]}" --now "${REPOS[0]}" --bg >/dev/null 2>&1 8>&- ||
+    log "~: gave way, and the backstop request did not start; the next landing or shell pass moves the checkout"
 }
 
 # restore_no_work <checkout> <name> <refused merge output> -> succeeds when it restored every file
@@ -860,7 +918,11 @@ pull() {
     return
   fi
   # The merge waits for this build by design: until then the checkout stays whole on the old head.
-  [ -z "$stage" ] || in_the_way "$repo" "$up" || build_at "$up" staged
+  [ -z "$stage" ] || in_the_way "$repo" "$up" || STAGING=1 build_at "$up" staged
+  if [ -n "$stage" ] && gave_way; then
+    announce "$name: a newer pass is waiting, so $branch stays at ${head:0:8} and that pass moves it past ${up:0:8}"
+    return
+  fi
   if out=$(git -C "$repo" merge --ff-only "$up" 2>&1) ||
     { restore_no_work "$repo" "$name" "$out" && out=$(git -C "$repo" merge --ff-only "$up" 2>&1); }; then
     [ -z "$stage" ] || install_built "$up"

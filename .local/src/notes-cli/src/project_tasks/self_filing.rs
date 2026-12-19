@@ -155,9 +155,20 @@ impl Writer {
     /// `item:` detail starts [`WALK_ITEM`]), while `notes-admit-walk` is on. The walk tags that row
     /// and drops it before it ends, which it cannot do to an outbox line (ask HyR3Vo, ar-9999).
     /// The `epic: new` of a plan the human approved in this session files at once too
-    /// ([`Writer::approved_plan_epic`]).
+    /// ([`Writer::approved_plan_epic`]), and so does a plan's phase row ([`Writer::plan_phase_row`]).
     pub(super) fn inboxes_row(&self, text: &str, details: &[String]) -> bool {
-        self.inboxes() && !self.walk_story(details) && !self.approved_plan_epic(text)
+        self.inboxes()
+            && !self.walk_story(details)
+            && !self.approved_plan_epic(text)
+            && !self.plan_phase_row()
+    }
+
+    /// A phase row of `agent-queue add --plan` (the vouched `--origin plan`), while
+    /// `notes-admit-plan-phase` is on: the add gates each later phase's row on the row before it
+    /// (`#after/<id>`), and an outbox line has no id to gate on, so the whole chain would be queued
+    /// as items instead (ar-10518). The plan is the record, and a phase never went through triage.
+    fn plan_phase_row(&self) -> bool {
+        self.name.as_deref() == Some(ORIGIN_PLAN) && admission::exempt(admission::ADMIT_PLAN_PHASE)
     }
 
     /// A session the human opened filing the `epic: new` of a plan the human approved in it, while

@@ -771,6 +771,66 @@ unit() {
   assert_output "$(printf '%s\n' 'jobs=2 nice=19' 'jobs=1 nice=19' 'jobs=3 nice=19')"
 }
 
+@test "the deploy step runs at a build's priority, nice 19, as every build does (hc-2234)" {
+  printf '#!/bin/sh\nnice >"%s/deploy.nice"\n' "$SANDBOX" >"$SANDBOX/deploy"
+  chmod +x "$SANDBOX/deploy"
+  DOTFILES_DEPLOY="$SANDBOX/deploy" run "$PULL" --now "$PUB"
+  assert_success
+  assert_equal "$(cat "$SANDBOX/deploy.nice")" 19
+}
+
+@test "a pass whose pre-merge build finds another pass waiting gives way, and the next pass never does: it builds and moves (hc-2234)" {
+  command -v setsid >/dev/null 2>&1 || skip 'no setsid here'
+  rust_tool fleet agent-queue 500 front
+  touch "$SANDBOX/cargo.builds"
+  merge pub v2
+  local c="$XDG_CACHE_HOME/dotfiles-autopull"
+  mkdir -p "$c"
+  exec 7>>"$c/waiting-$(basename "$PUB").lock" && flock -n 7
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --index 0 --regexp '^~/\.dotfiles: a newer pass is waiting, so main stays at [0-9a-f]{8} and that pass moves it past [0-9a-f]{8}$'
+  refute_output --partial 'rebuilt'
+  assert_not_called 'built fleet'
+  assert_equal "$(cat "$PUB/f")" v1
+  # Still a pass waiting, but this one follows a pass that gave way: it builds the head and moves.
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --index 0 '~: rebuilt agent-queue (cargo build --release)'
+  assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
+  assert_equal "$(cat "$PUB/f")" v2
+  # The first pass's backstop request queued behind the place; that pass pulled after it asked, so it runs none.
+  exec 7>&-
+  timeout 60 flock -x "$c/bg.lock" true
+  run grep -F "(background): done; pulled by the pass before it, which fetched after this request" "$c/autopull.log"
+  assert_success
+  # Negative control: with no pass waiting, a moving pass builds and moves as it always did.
+  merge pub v3
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
+  assert_equal "$(cat "$PUB/f")" v3
+}
+
+@test "a pass that gave way to a waiter that dies before it pulls still gets its checkout moved, by its own backstop request (hc-2234, ar-10344)" {
+  command -v setsid >/dev/null 2>&1 || skip 'no setsid here'
+  rust_tool fleet agent-queue 500 front
+  touch "$SANDBOX/cargo.builds"
+  merge pub v2
+  local c="$XDG_CACHE_HOME/dotfiles-autopull"
+  mkdir -p "$c"
+  exec 7>>"$c/waiting-$(basename "$PUB").lock" && flock -n 7
+  run "$PULL" --now "$PUB"
+  assert_line --index 0 --partial 'a newer pass is waiting'
+  assert_equal "$(cat "$PUB/f")" v1
+  # The waiter dies without taking the lock; the backstop request takes its place and runs the pass.
+  exec 7>&-
+  timeout 60 flock -x "$c/bg.lock" true
+  assert_equal "$(cat "$PUB/f")" v2
+  run grep -E '\] --now .+ \(background\): done; ~/\.dotfiles: fast-forwarded main' "$c/autopull.log"
+  assert_success
+}
+
 @test "an autopull build runs in its own scope with a MemoryMax of half of MemTotal, at most that many jobs of BUILD_JOB_MB, and the oom killer's first pick (hc-2246)" {
   rust_tool fleet agent-queue 500
   printf '#!/bin/sh\nprintf "jobs=%%s\\n" "$CARGO_BUILD_JOBS" >>"%s/cargo.env"\n' "$SANDBOX" >"$SANDBOX/bin/cargo"
@@ -1327,6 +1387,22 @@ NESTED
   assert_output 2
   run cat "$PUB/.local/src/agent-web/target/release/agent-web"
   assert_output --partial 'built from f=v3 '
+}
+
+@test "an autopull build waits for the build slot an install holds, and builds nothing once the wait runs out (ar-10550)" {
+  command -v flock >/dev/null 2>&1 || skip 'no flock here'
+  rust_tool agent-web agent-web 500
+  local slot="$XDG_CACHE_HOME/dotfiles-autopull/build/build.lock"
+  mkdir -p "${slot%/*}"
+  exec {held}>>"$slot"
+  flock "$held"
+  merge pub v2
+  DOTFILES_AUTOPULL_AFTER_SECS=1 run "$PULL" --now "$PUB"
+  exec {held}>&-
+  assert_success
+  assert_line --partial "waiting for the host's build slot"
+  assert_line '~: another build held the build slot past 1s, agent-web not rebuilt'
+  assert_not_called 'cargo build'
 }
 
 # runner <name> <kind> <mtime> -> an agentctl conf for <name> whose COMMAND runs ~/.local/bin/<name>,
