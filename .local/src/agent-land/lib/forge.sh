@@ -588,12 +588,20 @@ pr_wait_checks() {
 # GitHub names), each as checks_policy leaves it; strict and required start at yes and no.
 # Forgejo: the protection rule named BASE. enable_status_check refuses a head without passing
 # statuses (required), block_on_outdated_branch a head that is behind (strict); none: neither.
+# Reading the rules takes repo admin, which a fleet token lacks (a 403 on home-config, ar-10593), so
+# an unread rule falls back to BASE's own branch read: its enable_status_check gives required, and
+# strict is no, since Forgejo's merge itself refuses a head block_on_outdated_branch finds behind.
 pr_branch_policy() {
   local repo=$1 base=$2 out
   if [ -n "$fj" ]; then
-    out=$(so_forgejo_get "$fj" branch_protections 2>/dev/null) || return 0
-    ! jq -e --arg b "$base" 'any(.[]; .rule_name == $b and .enable_status_check)' <<<"$out" >/dev/null 2>&1 || required=yes
-    jq -e --arg b "$base" 'any(.[]; .rule_name == $b and .block_on_outdated_branch)' <<<"$out" >/dev/null 2>&1 || strict=no
+    if out=$(so_forgejo_get "$fj" branch_protections 2>/dev/null); then
+      ! jq -e --arg b "$base" 'any(.[]; .rule_name == $b and .enable_status_check)' <<<"$out" >/dev/null 2>&1 || required=yes
+      jq -e --arg b "$base" 'any(.[]; .rule_name == $b and .block_on_outdated_branch)' <<<"$out" >/dev/null 2>&1 || strict=no
+      return 0
+    fi
+    out=$(so_forgejo_get "$fj" "branches/$base" 2>/dev/null) || return 0
+    ! jq -e '.enable_status_check == true' <<<"$out" >/dev/null 2>&1 || required=yes
+    strict=no
     return 0
   fi
   out=$(gh api "repos/$repo/rules/branches/$base" 2>/dev/null) || return 0
