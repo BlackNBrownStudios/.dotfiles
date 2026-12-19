@@ -481,7 +481,7 @@ fi
 
 # RULE 16: the Rust port adds no bridge and no store-op call, and a non-fix change grows no ported tool's bash.
 # tests/lint-port-ratchet.py holds the counts and rules, tests/port-ratchet.baseline the sites left and the
-# phase that retires each; it only shrinks, but for the storeop rows a grow row lets rise (the re-cut port, P144 on). Its --self-test is the negative control. The lines rule reads the PR
+# phase that retires each; it only shrinks, but a tool's phase-retired storeop rows may rise in a PR that shrinks its bash (the re-cut port, P144 on). Its --self-test is the negative control. The lines rule reads the PR
 # title (LINT_PR_TITLE, which CI sets) against rule 5's base; with no title it is skipped and says so.
 if command -v python3 >/dev/null 2>&1; then
   if ! tests/lint-port-ratchet.py --self-test; then
