@@ -28,8 +28,8 @@
 //! Inside its tier a ready urgent or high chain successor (chain_high, lib/plan-phases.sh, by the
 //! row's priority) goes first, ahead of the class mix (ar-4436).
 //!
-//! A queued item ages (ar-4554): it ranks one tier higher for each `--age-step` minutes (120 unless
-//! given; 0 turns aging off) since its `ready` (a held item has none, so it ages from when its hold
+//! A queued item ages (ar-4554): it ranks one tier higher for each `--age-step` minutes
+//! (AGENT_QUEUE_AGE_STEP, 120 by default; 0 turns aging off) since its `ready` (a held item has none, so it ages from when its hold
 //! lifts), never above high, so a low item ranks with the highs after two steps. Its priority line is
 //! not rewritten. Aging and the chain-successor rule order work inside the asks bucket and inside the
 //! unasked one; an ask of any priority outranks an aged or chain item that is not one. `--age-now`
