@@ -5,8 +5,8 @@
 use super::forecast::max_of;
 use super::kpi::median;
 use super::pipeline::epoch;
-use super::vals::{add, cnt, entry_key, opt, or_dash, s};
-use crate::json::{self, Value};
+use super::vals::{add, cnt, entry_key, opt, s};
+use crate::json::{self, or_dash, Value};
 use std::collections::{BTreeSet, HashMap};
 
 /// One kind's jobs of a run: taken by a runner, still queued, cancelled before any runner, and

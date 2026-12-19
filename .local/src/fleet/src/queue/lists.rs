@@ -1,7 +1,7 @@
 //! The queue's listings that run native: `list`, `next` and `show`, over the items engine (items.rs):
 //! each reads the item files under the shared queue lock, lets it go once the active files are read, and
-//! prints what lib/list.sh printed. The bash entry still builds the same views for the verbs not yet
-//! ported (mix, stats, admission), through `agent-queue store item-list`.
+//! prints what the bash lib/list.sh printed. `snap`, `env` and `since_day` are also what the native stats,
+//! mix and admission (stats.rs, tallies.rs) and place (rowverbs.rs) read the queue with.
 //!
 //! `list` reads one snapshot (`snap`): the files of the states asked for, ordered as `--order` says
 //! (order.rs), or cut to some keys (`--heads`). With `--points`, or no `--json`, each item then joins the
@@ -33,14 +33,14 @@ const SHOW_UNSEEN: i32 = 3; // mechanism: the exit code agent-queue's callers br
 
 /// The entry's env: the aging step in minutes, the clock the aging reads (epoch, when the env gives
 /// one), and the class mix's cache file.
-struct Env {
+pub(super) struct Env {
     age_step: String,
     age_now: Option<i64>,
     mix_cache: String,
 }
 
 /// The env as the entry reads it, else the exit of the refusal it printed.
-fn env() -> Result<Env, i32> {
+pub(super) fn env() -> Result<Env, i32> {
     let step = std::env::var("AGENT_QUEUE_AGE_STEP")
         .ok()
         .filter(|v| !v.is_empty())
@@ -89,7 +89,7 @@ fn is_minute(s: &str) -> bool {
 }
 
 /// A `--since` value as a day: `YYYY-MM-DD` as given, `7d` or `7` as that many days back.
-fn since_day(v: &str) -> Result<String, i32> {
+pub(super) fn since_day(v: &str) -> Result<String, i32> {
     if v.len() == 10 && clock::day_num(v).is_some() {
         return Ok(v.to_string());
     }
@@ -108,10 +108,10 @@ fn since_day(v: &str) -> Result<String, i32> {
 }
 
 /// The states a listing reads, and the one-day or since cut on done.
-struct Sel {
-    states: Vec<String>,
-    date: Option<String>,
-    since: Option<String>,
+pub(super) struct Sel {
+    pub(super) states: Vec<String>,
+    pub(super) date: Option<String>,
+    pub(super) since: Option<String>,
 }
 
 impl Sel {
@@ -133,19 +133,22 @@ impl Sel {
 }
 
 /// How a snapshot is cut.
-enum How<'a> {
+pub(super) enum How<'a> {
+    /// Whole items in file order, each with what a full listing derives (hold, weight, ready).
+    Plain,
     /// Only these keys (space-separated) of each item.
     Heads(&'a str),
     /// Whole items in queue order; `feed` is the file the order's board read goes to.
     Order { brief: bool, feed: Option<&'a Path> },
 }
 
-/// The items of `sel` as the bash snap_json read them: the files listed and the active ones read under the
+/// The items of `sel` as the bash snap_json (lib/list.sh, gone in P156) read them: the files listed and the active ones read under the
 /// shared lock, the done ones after it. The class config is read before the lock, as the mix has always
 /// read it.
-fn snap(s: &Setting, env: &Env, sel: &Sel, how: &How) -> Result<Vec<Value>, i32> {
+pub(super) fn snap(s: &Setting, env: &Env, sel: &Sel, how: &How) -> Result<Vec<Value>, i32> {
     let mut more: Vec<String> = Vec::new();
     match how {
+        How::Plain => {}
         How::Heads(keys) => more.extend(["--heads".into(), keys.to_string()]),
         How::Order { brief, feed } => {
             if *brief {

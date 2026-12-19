@@ -90,7 +90,8 @@ release_jq() {
 
 # A TMPDIR that is gone stops only a verb that makes a temp: the rest warn and run.
 @test "with no usable TMPDIR a verb that makes no temp still runs, and says why on stderr" {
-  TMPDIR="$SANDBOX/gone" run --separate-stderr agent-queue overlaps gm-9
+  TMPDIR="$SANDBOX/gone" run --separate-stderr agent-queue --help
   assert_success
+  assert_output --partial 'agent-queue'
   [[ "$stderr" == *"no scratch dir under $SANDBOX/gone"* ]]
 }
