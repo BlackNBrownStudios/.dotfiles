@@ -239,15 +239,15 @@ ledger_local() {
   # that held (session-outcomes lessons); ? when none has a verdict yet or the cache cannot be read
   echo "lesson_held_share=$($BENCH_LESSONS_CMD 2>/dev/null | jq -er '(.held + .recurring) as $n
     | if $n > 0 then .held / $n * 100 | round / 100 else "?" end' 2>/dev/null || echo '?')"
-  # worktrees_held, worktrees_held_over_7d: trees held with nobody in them, and those idle past 7 days, from
-  # the newest worktree-gc row; ? with no row, one older than WORKTREE_GC_STALE_H, or one dated in the future
-  # bounded: a number, flag or timestamp; a numeric setting
-  jq -nrR --argjson t "$t" --argjson h "$WORKTREE_GC_STALE_H" '
-    ([inputs] | last // "" | try fromjson catch null) as $r
-    | if ($r | type) == "object" and ($r.epoch | numbers) != null and $r.epoch > $t - $h * 3600 and $r.epoch <= $t + 3600
-      then "worktrees_held=\($r.held // "?")", "worktrees_held_over_7d=\($r.held_over_7d // "?")"
-      else "worktrees_held=?", "worktrees_held_over_7d=?" end' < <(tail -n 1 "$WORKTREE_GC_LOG" 2>/dev/null)
+  # worktrees_held, worktrees_held_over_7d: trees held with nobody in them, and those idle past 7 days, the worst
+  # roster host read against the bar (set from one host's count). ? when a host is dark or its row lacks the count,
+  # so no number stands in for a host it did not see; worktrees_gc_dark names the dark hosts, ? with no roster
+  worktrees_store "$t"
 }
+
+# worktrees_store <now> [--check] -> worktrees_held's ledger lines, or with --check its unreadable: line and rc 2, from each
+# fleet roster host's (fleet_hosts, every one runs agentctl-gc) newest worktree-gc row (bench/worktrees.rs, ar-10555).
+worktrees_store() { declare -F fleet_hosts >/dev/null || . "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/fleet-hosts.sh" || return 1; bench_store worktrees --log "$WORKTREE_GC_LOG" --hosts "$(fleet_hosts | jq -sc 'map(.name)')" --now "$1" --stale-h "$WORKTREE_GC_STALE_H" "${@:2}"; }
 
 # ledger_systems -> systems_no_skill: registry systems no skill's metadata.system names (skill-drift
 # --systems); report-only, so it is outside the chain (no watch reads it) and improve never picks it

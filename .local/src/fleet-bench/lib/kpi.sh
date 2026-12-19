@@ -137,6 +137,10 @@ close_unreadable() {
   return 2
 }
 
+# worktrees_unreadable <kpi json> -- rc 2 and an unreadable: line when <kpi json> holds a worktrees_held KPI and a
+# roster host's worktree-gc stopped writing, or the roster is unreadable (worktrees_store --check): either reads ?, never clear.
+worktrees_unreadable() { ! jq -e 'has("worktrees_held") or has("worktrees_held_over_7d")' <<<"$1" >/dev/null 2>&1 || worktrees_store "$(now)" --check; }
+
 # kpi_canary -> the canary score rows file, or /dev/null when there are none
 kpi_canary() { [ -s "$CANARY" ] && printf '%s' "$CANARY" || printf /dev/null; }
 
@@ -657,8 +661,8 @@ cmd_kpi() {
     [ "$t" != "{}" ] || { say "kpi: no KPI matches $re"; return 2; }
     # close_to_start_p90_s off the lease holder is UNKNOWN too: its room log is the holder's (close_unreadable);
     # a breach of another KPI it matched still reads 1, and names the unknown one as well.
-    kpi_past "$t" || { close_unreadable "$t"; return 1; }
-    close_unreadable "$t" || return 2
+    kpi_past "$t" || { close_unreadable "$t"; worktrees_unreadable "$t"; return 1; }
+    close_unreadable "$t" && worktrees_unreadable "$t" || return 2
     # a chain KPI it could not count is UNKNOWN to Sentinel, never clear (chain_check)
     [ -z "${KPI_CHECK_CHAIN:-}" ] || chain_check "$(jq -c --arg k "$KPI_CHECK_CHAIN" 'with_entries(select(.key | IN($k | splits(" "))))' <<<"$t")" "$KPI_CHECK_COUNTS"
     return

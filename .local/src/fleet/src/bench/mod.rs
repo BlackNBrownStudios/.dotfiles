@@ -43,6 +43,7 @@ pub mod triage;
 pub mod vals;
 pub mod wants;
 pub mod watch;
+pub mod worktrees;
 
 /// A reader's result: its value, or why jq would have failed.
 pub(crate) type R<T> = Result<T, String>;
