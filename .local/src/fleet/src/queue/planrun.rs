@@ -707,10 +707,11 @@ impl<'a> Run<'a> {
             return Ok(());
         }
         let prio = &self.a.priority;
-        if !(plantakes::raised(&self.ranked, prio)
-            || writers::waits_turn(&base(&self.planf), prio).is_none())
-        {
-            return Ok(());
+        if !plantakes::raised(&self.ranked, prio) {
+            if let Some(m) = writers::waits_turn(&base(&self.planf), prio) {
+                println!("{m}");
+                return Ok(());
+            }
         }
         let c = add::call("add-run", &add::world_args(self.s), vec![]).map_err(addops::die)?;
         let w = cli::hold_world(&c).map_err(addops::die)?;

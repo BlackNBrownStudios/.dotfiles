@@ -477,7 +477,7 @@ AQ_EX_PHASE_OPEN=9
 # writer is never left unpushed.
 # `store` is the binary's own verb (the store core); reaching the bash means the binary predates it.
 [ "${1:-}" != store ] || { echo "agent-queue: store: the fleet build is older than this bash; rebuild it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit "$EX_CONFIG"; }
-AQ_READ_VERBS="stats mix gate admission plan-drift drop-evidence overlaps owner-check glue release-waiting held-tasks"
+AQ_READ_VERBS="stats mix gate admission drop-evidence overlaps owner-check glue release-waiting held-tasks"
 aq_read=''
 for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; break; }; done
 [ -n "$aq_read" ] || store_hook
