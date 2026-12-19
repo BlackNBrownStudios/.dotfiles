@@ -12,7 +12,7 @@
 // (the action table's `promote`) opens the PR that makes it the default. Recent changes at the foot
 // is every key's history on the shared table, read when asked.
 // Intake's gates (the intake and queue settings, each project's intake and inbox) are drawn on
-// Flow's intake link (flow-intake.js), and dispatch's settings with each project's dispatch, share
+// Flow's intake link (flow-intake.js), and dispatch's settings with each project's dispatch
 // and focus on Flow's dispatch link (flow-dispatch.js), both from this page's read, with these
 // editors; each panel's projects are a shared table with its own view keys, which this read
 // carries. While Flow shows, settingsRender repaints them. A project switch posts
@@ -63,8 +63,6 @@ function settingsTally(d) {
   return `<div class="panel"><div>${bits.map(esc).join(", ")}</div>${warn.map((w) => `<div>${w}</div>`).join("")}` +
     `<div class="muted fold">Precedence: a window in force, then the standing override, then the default in the registry. An override can last a span or a window; a standing one lasts until it is ended. <code>settings</code> on the command line is the same store.</div></div>`;
 }
-
-const SETTINGS_SHARES = [["none", "no cap"], ...[10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100].map((n) => [String(n), `${n}%`])];
 
 // Promote: the action table's `promote` (`settings promote KEY`), which opens a PR; its words (the PR) show on the key.
 async function settingsPromote(key) {

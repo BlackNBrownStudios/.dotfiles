@@ -203,24 +203,6 @@ fn before_the_first_answer_it_says_it_is_reading() {
 }
 
 #[test]
-fn a_failed_fleet_bench_draws_the_fallbacks() {
-    let (tx, _rx) = std::sync::mpsc::channel();
-    let mut a = log_app(tx);
-    a.forecast = Some(Forecast::read_with("hub-test-no-such-fleet-bench"));
-    a.runner = Arc::new(Fake::default());
-    a.handle(key('f'));
-    let s = screen(&mut a, 160, 200);
-    assert!(
-        s.contains("No forecast: hub-test-no-such-fleet-bench"),
-        "{s}"
-    );
-    assert!(
-        s.contains("no baseline yet: fleet-bench forecast --baseline <label>"),
-        "{s}"
-    );
-}
-
-#[test]
 fn a_tab_request_switches_the_running_board() {
     let mut a = app(Tab::Home);
     // Entering Runners and Sessions read the fleet and fleet-bench; mark them already reading

@@ -337,7 +337,7 @@ impl App {
             Tab::Costs => format!(
                 "<-/-> view  b/B cut  w window  / query  s sort  S asc/desc  K keys  y spend  g cut  V open group  v row  , / . day  u tokens  U day/7d  l langfuse  e sections  t/T sort them  x clear  o Grafana  j/k PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
             ),
-            Tab::Reports => format!("<-/-> Today/Archive  j/k scroll  r refresh  {tabs} tabs  q quit"),
+            Tab::Reports => format!("<-/-> Today/Archive/Rundowns  j/k scroll  r refresh  {tabs} tabs  q quit"),
             Tab::Daily if self.daily_outbox => {
                 "Enter edit in $EDITOR  o/Esc the note  j/k PgUp/PgDn ^d/^u scroll  r refresh  Tab pages  q quit".into()
             }
@@ -349,16 +349,15 @@ impl App {
                 format!("j/k pick a day  Enter open it  Esc back  {tabs} tabs  q quit")
             }
             // Each inner tab's own keys only where they act: the day's on Day, a table's on
-            // Work and Actions, the verdict filter on Judges.
+            // Work and Actions.
             Tab::Log => format!(
-                "<-/-> view  {}h days  {}W work  A actions  a c s v w f go to  {}n/N section  j/k PgUp/PgDn ^d/^u scroll  r refresh  {tabs} tabs  q quit",
+                "<-/-> view  {}h days  {}W work  A actions  a c go to  n/N section  j/k PgUp/PgDn ^d/^u scroll  r refresh  {tabs} tabs  q quit",
                 match (self.log_shows("day"), self.day.is_some()) {
                     (true, true) => "[ ] day  t today  ",
                     (true, false) => "[ ] day  ",
                     _ => "",
                 },
                 if self.log_shows("work") || self.log_shows("actions") { "Enter table  " } else { "" },
-                if self.log_shows("verdicts") { "V verdict filter  " } else { "" },
             ),
             Tab::Flow if self.qv.menu.is_some() => crate::actmenu::HINT.into(),
             Tab::Flow if self.qv.table.typing.is_some() => QUERY_HINT.into(),
@@ -516,8 +515,7 @@ impl App {
                 (l, at)
             }
             // One row per session (its controls, stage and ETA), the selected one's detail and
-            // the asks, under the strip; the changes, the forecast and the ranked sessions are
-            // Log's.
+            // the asks, under the strip; the changes are Log's.
             (Tab::Sessions, b, _) => self.sessions_page(b.as_ref(), now, w),
             _ => self.reads_body(now, w),
         };
@@ -711,10 +709,7 @@ impl App {
                 outboxtab::lines(self.outbox.as_ref(), self.outbox_said.as_ref(), self.p, w),
                 vec![],
             ),
-            (Tab::Reports, ..) => (
-                reportstab::lines(self.reports.as_ref(), self.on.reports, self.p, w),
-                vec![],
-            ),
+            (Tab::Reports, b, _) => (self.reports_page(b.as_ref(), w), vec![]),
             // The daily note's Focus lanes, read-only (focustab.rs).
             (Tab::Daily, ..) => match &self.focus {
                 None => self.reading("the daily note"),
@@ -742,6 +737,16 @@ impl App {
             (_, _, None) => self.infra_reading(w),
             (_, _, Some(i)) => self.infra_body(i, now, w),
         }
+    }
+
+    /// Reports' inner tab shown: Rundowns lists the board files' read, Today and Archive the
+    /// reports'.
+    fn reports_page(&self, b: Option<&Boards>, w: usize) -> Vec<Line<'static>> {
+        if self.on.reports == "rundowns" {
+            let kept = b.map(|b| (&b.rundowns[..], b.rundowns_total));
+            return reportstab::rundowns(self.reports.as_ref(), kept, self.p, w);
+        }
+        reportstab::lines(self.reports.as_ref(), self.on.reports, self.p, w)
     }
 
     /// Infra with a machine's or a pool's page open: the strip, then that page.
@@ -987,17 +992,11 @@ impl App {
         let count = match name {
             "actions" => self.actions.as_ref().map(|g| g.actions.len()),
             "changes" => Some(b.watch.transitions.len()),
-            "rundowns" => Some(b.rundowns_total),
-            "ranked" => match &self.ranked {
-                Some(Ok(r)) => Some(r.len()),
-                _ => None,
-            },
             _ => None,
         };
         let count = count.map_or(String::new(), |n| format!(" ({n})"));
         let keys = match name {
             "actions" => "  Enter filters",
-            "verdicts" => "  V filters",
             _ => "",
         };
         let mut l = vec![crate::fit::clip_line(
@@ -1011,17 +1010,7 @@ impl App {
                 Some(g) => logtab::actions(g, &self.actions_table, self.p, now, w),
             },
             "changes" => fleet::changes(&b.watch, self.p, now, w),
-            "intake" => logtab::intake_note(self.p, w),
-            "rundowns" => logtab::rundowns(&b.rundowns, b.rundowns_total, self.p, w),
-            "verdicts" => match &self.fleet {
-                None => reading("the fleet"),
-                Some(f) => fleettab::verdicts(f, ASK_FILTERS[self.ask_filter], self.p, now, w),
-            },
-            "forecast" => match &self.forecast {
-                None => reading("fleet-bench forecast"),
-                Some(f) => forecast::page(f, self.p, now, w),
-            },
-            _ => self.ranked_lines(w),
+            _ => vec![],
         });
         l
     }

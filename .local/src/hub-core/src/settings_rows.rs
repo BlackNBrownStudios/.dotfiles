@@ -232,15 +232,15 @@ impl Row for IntakeSwitches {
     }
 }
 
-/// Flow's dispatch link: each project's dispatch switch, share and focus. `capped` is a project
-/// with a share, `focus` one whose release windows run as sprints.
+/// Flow's dispatch link: each project's dispatch switch and focus. `focus` is a project whose
+/// release windows run as sprints.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct DispatchSwitches(pub ProjectRow);
 
 impl Row for DispatchSwitches {
-    const COLUMNS: &'static [&'static str] = &["project", "stage", "dispatch", "share", "focus"];
-    const STATES: &'static [&'static str] = &["all", "off", "core", "backfill", "capped", "focus"];
+    const COLUMNS: &'static [&'static str] = &["project", "stage", "dispatch", "focus"];
+    const STATES: &'static [&'static str] = &["all", "off", "core", "backfill", "focus"];
     const FACETS: &'static [&'static str] = &["stage", "dispatch", "focus"];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["stage"];
@@ -254,7 +254,6 @@ impl Row for DispatchSwitches {
         let r = &self.0;
         project_val(r, col).unwrap_or_else(|| match col {
             "dispatch" => cell(&r.dispatch),
-            "share" => r.share.map(f64::from).into(),
             "focus" => cell(&r.prio),
             _ => Val::None,
         })
@@ -263,7 +262,6 @@ impl Row for DispatchSwitches {
     fn in_state(&self, state: &str) -> bool {
         match state {
             "off" | "core" | "backfill" => self.0.dispatch == state,
-            "capped" => self.0.share.is_some(),
             "focus" => self.0.prio == "focus",
             _ => false,
         }

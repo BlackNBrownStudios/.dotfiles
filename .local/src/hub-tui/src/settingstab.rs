@@ -548,7 +548,6 @@ mod tests {
                         intake: "paused".into(),
                         inbox: "on".into(),
                         dispatch: "off".into(),
-                        share: Some(30),
                         prio: "focus".into(),
                         focus_until: "12-01 14:30".into(),
                         ..ProjectRow::default()

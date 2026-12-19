@@ -420,7 +420,6 @@ fn the_sessions_tab_is_one_row_per_session_with_a_confirm() {
         lines[6].contains("dotfiles-agent-9") && lines[6].contains("parked"),
         "{s}"
     );
-    assert!(!s.contains("FORECAST"), "the forecast is Log's: {s}");
     assert!(lines[29].contains("j/k pick  Enter detail  / query"), "{s}");
     // HARNESS gives way before YOU and ASK; a wide screen names each row's.
     let wide = screen(&mut a, 220, 30);
@@ -617,7 +616,7 @@ fn the_detail_draws_the_page_for_its_row_and_drops_one_for_a_row_left_since() {
 }
 
 #[test]
-fn the_forecasts_etas_are_the_sessions_rows_and_its_bands_a_log_fold() {
+fn the_forecasts_etas_are_the_sessions_rows() {
     let mut a = app(Tab::Sessions);
     let mut b = boards();
     b.watch.state["sessions"][0]["target"] = "hub/dotfiles:8".into();
@@ -625,68 +624,6 @@ fn the_forecasts_etas_are_the_sessions_rows_and_its_bands_a_log_fold() {
     a.handle(Msg::Forecast(Box::new(forecast::tests::fixture())));
     let s = screen(&mut a, 200, 60);
     assert!(s.contains("late 5h35m"), "the forecast's ETA wins: {s}");
-    assert!(!s.contains("FORECAST"), "the bands are Log's: {s}");
-    let (tx, _rx) = std::sync::mpsc::channel();
-    let mut a = log_app(tx);
-    a.runner = Arc::new(Fake::default());
-    a.forecast = Some(forecast::tests::fixture());
-    assert!(
-        !screen(&mut a, 200, 160).contains("FORECAST"),
-        "Work does not draw it"
-    );
-    a.handle(key('f'));
-    assert_eq!(a.log_inner, "ranked", "f opens the inner tab holding it");
-    let s = screen(&mut a, 200, 160);
-    assert!(s.contains("FORECAST"), "{s}");
-    assert!(s.contains("not draining (in 10.63/h, out 6.88/h)"), "{s}");
-    assert!(s.contains("BURN-UP 24h"), "{s}");
-    assert!(
-        s.find("RANKED SESSIONS") < s.find("FORECAST"),
-        "Ranked leads: {s}"
-    );
-}
-
-#[test]
-fn the_ranked_sessions_are_read_only_when_their_inner_tab_opens() {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let mut a = log_app(tx);
-    let fake = Arc::new(Fake::default());
-    a.runner = fake.clone();
-    let s = screen(&mut a, 200, 80);
-    assert!(!s.contains("RANKED SESSIONS"), "{s}");
-    assert!(
-        fake.0.lock().unwrap().is_empty(),
-        "nothing is read while another inner tab shows"
-    );
-    a.handle(key('w'));
-    // The worker sends Ranked when the read ends: wait for that message, not a timer.
-    loop {
-        match rx.recv().unwrap() {
-            Msg::Ranked(r) => {
-                a.handle(Msg::Ranked(r));
-                break;
-            }
-            m => a.handle(m),
-        }
-    }
-    assert_eq!(
-        fake.0.lock().unwrap().as_slice(),
-        ["agentctl-session-outcomes worst --json --days 7 -n 20"]
-    );
-    assert!(screen(&mut a, 200, 80).contains("No session with friction this week."));
-    a.handle(Msg::Ranked(Ok(vec![Ranked {
-        session_id: "6f296b73-b7a5".into(),
-        project: "dotfiles".into(),
-        title: hub_core::display::Shown::name("fix the gate"),
-        friction: 11,
-        why: hub_core::display::Shown::note("9 nudges"),
-        prs_merged: Some(1),
-        ..Ranked::default()
-    }])));
-    let s = screen(&mut a, 200, 80);
-    assert!(s.contains("RANKED SESSIONS (1)"), "{s}");
-    assert!(s.contains(" 11  6f296b73  dotfiles"), "{s}");
-    assert!(s.contains("agentctl-session-outcomes card <id>"), "{s}");
 }
 
 #[test]
@@ -695,15 +632,11 @@ fn log_is_a_strip_of_inner_tabs_each_drawing_only_its_own_sections() {
     let mut a = log_app(tx);
     a.runner = Arc::new(Fake::default());
     // Each inner tab in strip order, the headings it draws, and one it must not.
-    let pages: [(&str, &[&str], &str); 8] = [
+    let pages: [(&str, &[&str], &str); 4] = [
         ("[Work]", &["WORK ("], "HISTORY ("),
         ("[Day]", &["HISTORY (0)  h lists the days"], "WORK ("),
         ("[Actions]", &["ACTIONS  Enter filters"], "CHANGES ("),
         ("[Changes]", &["CHANGES ("], "ACTIONS"),
-        ("[Intake]", &["INTAKE TRACE"], "CHANGES ("),
-        ("[Rundowns]", &["RUNDOWNS (0)"], "INTAKE TRACE"),
-        ("[Judges]", &["JUDGES' VERDICTS  V filters"], "RUNDOWNS"),
-        ("[Ranked]", &["RANKED SESSIONS", "FORECAST"], "JUDGES"),
     ];
     for (open, heads, not) in pages {
         let s = screen(&mut a, 160, 200);
@@ -722,9 +655,9 @@ fn log_is_a_strip_of_inner_tabs_each_drawing_only_its_own_sections() {
         assert!(!s.contains(not), "{open} draws {not}: {s}");
         a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Right))));
     }
-    assert_eq!(a.log_inner, "work", "Right wraps from Ranked to Work");
+    assert_eq!(a.log_inner, "work", "Right wraps from Changes to Work");
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Left))));
-    assert_eq!(a.log_inner, "ranked", "Left wraps back");
+    assert_eq!(a.log_inner, "changes", "Left wraps back");
     // h opens the day list on Day, Esc brings the day back.
     a.handle(key('h'));
     assert!(a.log_days && a.log_inner == "day");
@@ -769,23 +702,6 @@ fn the_days_keys_act_only_on_day() {
 }
 
 #[test]
-fn capital_v_steps_the_verdict_filter_only_while_judges_shows() {
-    let (tx, _rx) = std::sync::mpsc::channel();
-    let mut a = log_app(tx);
-    a.tab = Tab::Log;
-    let key = |a: &mut App, c| a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Char(c)))));
-    key(&mut a, 'V');
-    assert_eq!(a.ask_filter, 0);
-    a.log_go("judges");
-    key(&mut a, 'V');
-    assert_eq!(ASK_FILTERS[a.ask_filter], "answered");
-    for _ in 1..ASK_FILTERS.len() {
-        key(&mut a, 'V');
-    }
-    assert_eq!(a.ask_filter, 0);
-}
-
-#[test]
 fn logs_actions_table_takes_its_keys_and_gives_them_back() {
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut a = log_app(tx);
@@ -805,7 +721,7 @@ fn logs_actions_table_takes_its_keys_and_gives_them_back() {
     a.handle(key('f'));
     a.handle(key('f'));
     assert_eq!(a.actions_table.view.state, "failed");
-    assert_eq!(a.log_inner, "actions", "f is the chip, not the Ranked tab");
+    assert_eq!(a.log_inner, "actions", "f is the table's chip");
     let s = screen(&mut a, 160, 60);
     assert!(s.contains("row failed") && !s.contains("row nudge"), "{s}");
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Esc))));
@@ -814,13 +730,12 @@ fn logs_actions_table_takes_its_keys_and_gives_them_back() {
         "the first Esc clears the view"
     );
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Esc))));
-    a.handle(key('f'));
-    assert_eq!(a.log_inner, "ranked", "the keys went back to Log");
-    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Left))));
+    a.handle(key('c'));
+    assert_eq!(a.log_inner, "changes", "the keys went back to Log");
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
     assert!(
-        a.log_inner == "judges" && !a.log_actions && !a.log_work,
-        "Enter on Judges is no table's"
+        a.log_inner == "changes" && !a.log_actions && !a.log_work,
+        "Enter on Changes is no table's"
     );
     a.handle(key('A'));
     a.handle(key('/'));
@@ -840,8 +755,8 @@ fn logs_actions_table_takes_its_keys_and_gives_them_back() {
         a.log_inner, "actions",
         "coming back shows the inner tab it left"
     );
-    a.handle(key('f'));
-    assert_eq!(a.log_inner, "ranked", "leaving the tab left the table");
+    a.handle(key('c'));
+    assert_eq!(a.log_inner, "changes", "leaving the tab left the table");
     a.handle(key('a'));
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
     assert!(a.log_actions, "Enter on Actions gives its table the keys");
@@ -899,7 +814,7 @@ fn logs_work_table_leads_takes_its_keys_and_steps_its_window() {
     );
     a.handle(key('W'));
     a.handle(key('f'));
-    assert_eq!(a.log_inner, "work", "f is the chip, not the Ranked tab");
+    assert_eq!(a.log_inner, "work", "f is the table's chip");
     assert_eq!(a.work_table.view.state, "done");
     a.handle(key('d'));
     a.handle(key('d'));
@@ -910,8 +825,8 @@ fn logs_work_table_leads_takes_its_keys_and_steps_its_window() {
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Esc))));
     assert!(a.work_table.is_default(), "the first Esc clears the view");
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Esc))));
-    a.handle(key('f'));
-    assert_eq!(a.log_inner, "ranked", "the keys went back to Log");
+    a.handle(key('c'));
+    assert_eq!(a.log_inner, "changes", "the keys went back to Log");
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Right))));
     a.handle(key('/'));
     a.handle(key('q'));
@@ -937,18 +852,23 @@ fn hub_tab_actions_opens_logs_actions_inner_tab() {
     let (t, q) = crate::tabreq::parse("history").unwrap();
     a.handle(Msg::Tab(t, q));
     assert!(a.log_days && a.log_inner == "day");
-    // An inner tab's own name, and a section's, open that inner tab.
-    for (req, inner) in [
-        ("log judges", "judges"),
-        ("log verdicts", "judges"),
-        ("log forecast", "ranked"),
-        ("forecast", "ranked"),
+    // What left Log opens its new home: Rundowns on Reports, Intake on Flow, the judges'
+    // verdicts on their runner pages, Ranked on the Day.
+    for (req, tab) in [
+        ("log rundowns", Tab::Reports),
+        ("log intake", Tab::Flow),
+        ("log judges", Tab::Sessions),
+        ("log verdicts", Tab::Sessions),
+        ("forecast", Tab::Sessions),
+        ("log ranked", Tab::Log),
     ] {
         a.runner = Arc::new(Fake::default());
         let (t, q) = crate::tabreq::parse(req).unwrap();
+        assert_eq!(t, tab, "{req}");
         a.handle(Msg::Tab(t, q));
-        assert_eq!(a.log_inner, inner, "{req}");
+        assert_eq!(a.tab, tab, "{req}");
     }
+    assert_eq!(a.log_inner, "day", "Ranked opens the Day");
 }
 
 #[test]

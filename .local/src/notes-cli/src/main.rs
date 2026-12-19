@@ -612,12 +612,8 @@ struct ProjectsArgs {
     /// that qualifies, --set on puts it back
     #[arg(long, value_name = "NAME")]
     dispatch: Option<String>,
-    /// Print the percent a project may take of dispatch's starts in its window (empty: no cap);
-    /// with --set 30, cap it at that whole percent (1 to 100), --set none lifts the cap
-    #[arg(long, value_name = "NAME")]
-    share: Option<String>,
     /// Every project with a switch off its default, as `name<TAB>field<TAB>value` (`intake paused`,
-    /// `inbox off`, `dispatch off`, `core` or `backfill`, `share 30`): the one read dispatch and inbox-triage take
+    /// `inbox off`, `dispatch off`, `core` or `backfill`): the one read dispatch and inbox-triage take
     #[arg(long)]
     switches: bool,
     /// Every profile's projects on a live focus, as `name<TAB>focus`
@@ -641,16 +637,13 @@ struct ProjectsArgs {
     /// With --prio --set focus: how long the focus lasts (default 4, at most 24); past its end the project is off focus
     #[arg(long, value_name = "H", requires = "hours_with")]
     hours: Option<f64>,
-    /// With --commit --hours: run at most N of the sprint's rows at once, inside the live target (sprint skill)
-    #[arg(long, value_name = "N", requires_all = ["commit", "hours"])]
-    slots: Option<u32>,
     /// With --commit --hours: queue a sprint behind the open one while it runs: the patch after
     /// the last sprint already queued, so any number chain, or the version named
     /// (`--queue v0.5.5` relocks that one). It takes the rows tagged #v<that version> and starts
     /// at the cut of the window before it. A roll opens the next one as it is
     #[arg(long, value_name = "VERSION", num_args = 0..=1, default_missing_value = "", requires = "hours")]
     queue: Option<String>,
-    /// The value to write, for --stage / --group / --prio / --intake / --inbox / --dispatch / --share / --target. Omit to read.
+    /// The value to write, for --stage / --group / --prio / --intake / --inbox / --dispatch / --target. Omit to read.
     #[arg(long, value_name = "VALUE")]
     set: Option<String>,
     /// Print (creating if absent) the path to a version's agent note,

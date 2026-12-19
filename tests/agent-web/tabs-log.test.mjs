@@ -1,4 +1,4 @@
-// Log's inner tabs (Day, Work, Actions, Intake), Daily's note and Projects' Sprints and Ladder
+// Log's inner tabs (Day, Work, Actions), Daily's note and Projects' Sprints and Ladder
 // on query.js, run by `node --test` from tests/unit/agent_web_queue.bats: each draws what this
 // browser kept at once, reads each of its paths once on a show, and (but Daily) a show again
 // within the stale time reads nothing. The page is tabkit.mjs's.
@@ -42,11 +42,6 @@ test("Log's Work draws the kept rows at once and reads once", async () => {
 test("Log's Actions draws the kept ledger at once and reads once", async () => {
   const acts = { actions: [{ at: 1793942659, actor: "shepherd", verb: "nudge", text: { role: "note", text: "kept-action" }, priority: null, source: "shepherd" }], errors: [], table: table(["when", "actor", "verb", "prio", "source", "text"]) };
   await keptAndOnce({ tab: "log", arg: "actions", shows: "actions", want: "kept-action", kept: { "/api/actions": { path: "/api/actions?hours=24", v: acts } }, reads: ["/api/actions"], fresh: { "/api/actions": acts } });
-});
-
-test("Log's Intake draws the kept trace at once and reads once", async () => {
-  const intake = { rows: [{ when: 1764500000, state: "landed", reached: "pr", project: "notes", line: { role: "note", text: "kept-intake-line" }, steps: [] }], errors: [], table: table(["when", "state", "reached", "project", "line"]) };
-  await keptAndOnce({ tab: "log", arg: "intake", shows: "log-intake", want: "kept-intake-line", kept: { "/api/log/intake": intake }, reads: ["/api/log/intake"], fresh: { "/api/log/intake": intake } });
 });
 
 test("Daily draws the kept note at once, reads it once a show, and again on every show (nothing watches ~/.notes)", async () => {
