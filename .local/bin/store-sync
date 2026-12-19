@@ -995,6 +995,7 @@ state_rank() {
 record_kept_closes() {
   local p n st f slug
   local -A closes=() seen=()
+  [ -n "$2" ] || return 0
   while IFS= read -r p; do closes[${p##*/}]=$p; done < <(g ls-tree -r --name-only HEAD -- queue/done | sort)
   f=$(scratch_mktemp) || return 0
   while IFS= read -r p; do
@@ -1197,13 +1198,14 @@ paths_to_commit() {
     <(printf '%s\n' "${files[@]}") <(comm -23 <(printf '%s\n' "$dirty") <(g ls-tree -r -z --name-only HEAD | tr '\0' '\n' | sort -u))
 }
 
-# merge_ref <ref> <message>: merge <ref> into HEAD, the way sync_one and join's carry_old do. The merge is tried in
-# memory first (merge-tree runs the same merge drivers), so a conflict never touches the working tree. A conflicted
-# `git merge` had to be aborted, and a queue write landing on a file it brought in made the abort fail and left
-# MERGE_HEAD behind, which every later sync read as a person's merge (razer-laptop, 2026-11-20, ar-3439).
+# merge_ref <ref> <message>: merge <ref> into HEAD, the way sync_one and join's carry_old do. The merge runs in
+# memory (merge-tree runs the same merge drivers), and HEAD fast-forwards to its commit, so no `git merge` merges in
+# the working tree. A conflicted one had to be aborted, and a queue write on a file it brought in made the abort fail
+# and left MERGE_HEAD behind (razer-laptop, 2026-11-20, ar-3439). A clean one the working tree refused put back the
+# stash it took at its start, so an item agent-queue moved while it ran came back at its old path, one item in two
+# states (razer-laptop, 2026-12-18, ar-10545); a refused fast-forward writes nothing (ar-10566).
 # 0 merged; 2 a conflict (any non-zero merge-tree exit merge_settle does not settle: unrelated histories too), its
-# first files in CONFLICT_FILES; 3 the working tree refused it, git's line in MERGE_ERR; 4 that refused merge could
-# not be aborted.
+# first files in CONFLICT_FILES; 3 the working tree refused it, git's line in MERGE_ERR.
 merge_ref() {
   local ref="$1" msg="$2" tree trc err MERGED DROPPED
   MERGE_ERR='' CONFLICT_FILES=''
@@ -1217,18 +1219,13 @@ merge_ref() {
       return 3
     fi
     record_kept_closes "$ref" "$DROPPED"
-  elif [ "$trc" != 0 ]; then
+  elif [ "$trc" = 0 ]; then
+    MERGE_ERR="git commit-tree of the merged tree failed"
+    return 3
+  else
     CONFLICT_FILES=$(printf '%s\n' "$tree" | awk 'NR>1 && NF && NR<=6' | tr '\n' ' ')
     [ "$trc" = 1 ] || CONFLICT_FILES="(git merge-tree exit $trc) "
     return 2
-  # Clean in memory, so this merge fails when the working tree refuses it (a write here on a
-  # path it changes); the next round commits that write and tries again.
-  elif ! err=$(g -c core.hooksPath=/dev/null merge -q --no-edit -m "$msg" "$ref" 2>&1); then
-    MERGE_ERR=$(printf '%s' "$err" | grep -m1 -E '^(error|fatal)' | cut -c1-200)
-    if g rev-parse -q --verify MERGE_HEAD >/dev/null && ! g merge --abort >/dev/null 2>&1; then
-      return 4
-    fi
-    return 3
   fi
   return 0
 }
@@ -1258,8 +1255,6 @@ sync_one() {
         record_conflict "$CONFLICT" "$(g rev-parse HEAD) $ref"
         return 2 ;;
       3) return 3 ;;
-      4) log "ERROR: store-sync's own merge of $r could not be aborted (a write landed on a file it brought in); in $STORE: git merge --abort, or finish the merge, then store-sync"
-        exit 1 ;;
     esac
   fi
   rm -f "$CONFLICT"
@@ -1268,8 +1263,8 @@ sync_one() {
 }
 
 # commit_and_merge <remote> <ref>: sync_one's commit of the local edits <ref> also changed, then its merge
-# of <ref>, run under write_lock. 0 merged; 5 the conflict CONFLICT recorded, again; 2, 3 (PUSH_ERR set)
-# and 4 as merge_ref; 3 too when the commit or the fast-forward failed.
+# of <ref>, run under write_lock. 0 merged; 5 the conflict CONFLICT recorded, again; 2 and 3 (PUSH_ERR set)
+# as merge_ref; 3 too when the commit or the fast-forward failed.
 commit_and_merge() {
   local r="$1" ref="$2" files=()
   mapfile -t files < <(paths_to_commit "$ref")
@@ -1285,7 +1280,6 @@ commit_and_merge() {
     case $? in
       2) return 2 ;;
       3) PUSH_ERR="merging $r: $MERGE_ERR"; return 3 ;;
-      4) return 4 ;;
     esac
   fi
 }
