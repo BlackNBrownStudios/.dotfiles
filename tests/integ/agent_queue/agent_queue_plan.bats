@@ -835,6 +835,24 @@ EOF
   [ "$(plan_phase_list "$SANDBOX/look.md" | jq -c 'map(.n)')" = '[1,2,3]' ]
 }
 
+# The stub that replaces a session's own plan names the phase the add queued, not the plan's first open one
+# (ar-10606: queuing P117 wrote "Phase 89" into ar-8090's plan while the item read phases 117).
+@test "add --plan --phase from a session that is not working a phase: its own plan becomes a stub at the phase it queued, not the plan's first open phase (ar-10606)" {
+  story_notes
+  P="$SANDBOX/big.md"
+  printf '# B\n\n## Phases\n\n- [x] P1 one (#1)\n- [ ] P89 eighty-nine\n- [ ] P117 one-seventeen\n' > "$P"
+  "$AQ" add --running --project level --slug sess "queue the rest of big.md" >/dev/null
+  own="$HOME/.claude/plans/sess.md"
+  mkdir -p "${own%/*}"
+  printf '# my own plan\n\n## Phases\n\n- [ ] queue it\n' > "$own"
+  AGENT_QUEUE_ITEM=sess run "$AQ" add --plan "$P" --project level --phase P117
+  assert_success
+  assert_output --partial "now points at phase 117 of"
+  grep -qx "Phase 117 of $P" "$own"
+  ! grep -q "^Phase 89 " "$own"
+  [ -e "$own.queued" ]
+}
+
 # A phase session finds work its plan needs and adds it as a phase line (planning.md, Found work:): the add
 # again keeps what is filed, files the new line once and gates the phase that names it on that line's row.
 @test "add --plan on a filed chain, from a dispatched phase's own session: the new phase line is queued on the row it takes, held on its item, and the later phase's row waits on it (ar-6672)" {

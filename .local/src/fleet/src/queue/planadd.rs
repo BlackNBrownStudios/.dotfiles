@@ -94,8 +94,9 @@ fn newer_than(plan: &str, started: &str) -> bool {
 
 /// A session that queued a plan at another path than its own leaves its own open phases behind, so it reads
 /// WORKING and never closes (ar-5445). Its file becomes a pointer at the queued plan and the text it had is
-/// kept as `<file>.queued`.
-fn own_plan_pointer(s: &add::Setting, plan: &str) {
+/// kept as `<file>.queued`. The stub names the first open phase this add queued: with `--phase` that is the
+/// first of `picked`, not the plan's first open phase (ar-10606: P117 was queued and the stub read Phase 89).
+fn own_plan_pointer(s: &add::Setting, plan: &str, picked: &[String]) {
     let Some(item) = add::env("AGENT_QUEUE_ITEM") else {
         return;
     };
@@ -125,7 +126,9 @@ fn own_plan_pointer(s: &add::Setting, plan: &str) {
         return;
     }
     let Some(first) = plans::phase_list(plan).into_iter().find(|p| {
-        p.at("state").text() == "open" && matches!(p.at("n"), Value::Num(_) | Value::Lit(..))
+        p.at("state").text() == "open"
+            && matches!(p.at("n"), Value::Num(_) | Value::Lit(..))
+            && (picked.is_empty() || picked.contains(&p.at("n").text()))
     }) else {
         return;
     };
@@ -255,7 +258,7 @@ pub(super) fn add_plan(args: &[String], s: &add::Setting) -> i32 {
     // A --phase add from a session that works a phase of this plan is that session splitting its own
     // phase, which it still works: its plan stays its own.
     if !a.dry && !(!picked.is_empty() && own_phase_session(s, &planf)) {
-        own_plan_pointer(s, &realpath_m(&planf));
+        own_plan_pointer(s, &realpath_m(&planf), &picked);
     }
     0
 }
