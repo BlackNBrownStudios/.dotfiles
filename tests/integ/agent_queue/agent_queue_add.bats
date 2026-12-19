@@ -107,7 +107,7 @@ load 'common'
 }
 
 @test "list and show read a hand-edited header the way fm_get does" {
-  # The listing reads headers in awk (queue_index, item_recs), the verbs in fm_get: a hold and a
+  # The listing reads headers in the items engine (src/queue/items.rs), the verbs in fm_get: a hold and a
   # weight take a key's first line, with or without a space after the colon.
   mkdir -p "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/done/2026-11-07"
   printf 'slug: a\nproject: game\npriority: high\nqueued: 2026-11-07T01:00:00Z\nafter:gone\nafter: b\n:odd\n::x\n---\ntask a\n\nmore\n\n' \
@@ -126,7 +126,7 @@ load 'common'
 }
 
 @test "show and list give an item the same hold, ready and derived weight" {
-  # show reads one item (item_json), a listing the whole queue's index (items_json).
+  # show reads one item (item-one), a listing the whole queue (item-list); both are src/queue/items.rs.
   mkdir -p "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/done/2026-11-07"
   hdr='project: game\npriority: high\nqueued: 2026-11-07T01:00:00Z\n'
   printf "slug: b\n${hdr}finished: 2026-11-07T02:00:00Z\nstatus: ok\nweight: light\n---\nb\n" \

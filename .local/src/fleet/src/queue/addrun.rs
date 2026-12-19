@@ -612,7 +612,7 @@ impl Add<'_> {
         if self.running() {
             eprintln!("agent-queue: {s} overlaps {o}, which already works a row like this one: agent-queue show {o}; check its work before you build the same thing");
         } else {
-            eprintln!("agent-queue: {s} overlaps {o}, which already works a row like this one; dispatch skips it while {o} is running or in review, unless it is urgent or red; agent-queue set {s} overlaps= clears it");
+            eprintln!("agent-queue: {s} overlaps {o}, which already works a row like this one: agent-queue show {o}; dispatch starts it anyway, so check its work first (a file both name waits on the file lock)");
         }
     }
 

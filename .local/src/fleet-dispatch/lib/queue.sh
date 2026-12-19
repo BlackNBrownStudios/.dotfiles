@@ -614,7 +614,7 @@ held_pass_why() {
     END { if (k > 1) for (i = 1; i <= k; i++) print n[o[i]] "\t" o[i] (pc[o[i]] == 0 ? "" : " in " pj[o[i]] (pc[o[i]] > 3 ? "/" pc[o[i]] - 3 " more" : "")) }' <<<"$4" \
     | sort -s -t$'\t' -k1,1nr | awk -F'\t' '{ printf "%s%s on %s", (NR > 1 ? ", " : ""), $1, $2 }')
   if [ "$1" = 1 ]; then lead='run units'
-  elif [ $(( $2 + $3 )) = 0 ]; then [[ $'\n'"$4" != *$'\n'checkout$'\t'* ]] || { lead='no checkout here' lk=checkout; }; [[ $'\n'"$4" != *$'\n'harness$'\t'* ]] || { lead='harness login elsewhere' lk=harness; }; [[ $'\n'"$4" != *$'\n'slot$'\t'* ]] || { lead='no free worktree slot' lk=slot; }; [[ $'\n'"$4" != *$'\n'overlap$'\t'* ]] || lead='live work overlaps'; [[ $'\n'"$4" != *$'\n'login$'\t'* ]] || lead='tools lease elsewhere'; [[ $'\n'"$4" != *$'\n'scope$'\t'* ]] || lead='workflow scope'; [[ $'\n'"$4" != *$'\n'oom$'\t'* ]] || lead='oom-killed here'
+  elif [ $(( $2 + $3 )) = 0 ]; then [[ $'\n'"$4" != *$'\n'checkout$'\t'* ]] || { lead='no checkout here' lk=checkout; }; [[ $'\n'"$4" != *$'\n'harness$'\t'* ]] || { lead='harness login elsewhere' lk=harness; }; [[ $'\n'"$4" != *$'\n'slot$'\t'* ]] || { lead='no free worktree slot' lk=slot; }; [[ $'\n'"$4" != *$'\n'login$'\t'* ]] || lead='tools lease elsewhere'; [[ $'\n'"$4" != *$'\n'scope$'\t'* ]] || lead='workflow scope'; [[ $'\n'"$4" != *$'\n'oom$'\t'* ]] || lead='oom-killed here'
   elif [ "$2" -ge "$3" ]; then lead=cluster lk=cluster
   fi
   if [ -n "$lk" ]; then
@@ -638,22 +638,9 @@ held_waits() {
   else echo "$n other items wait on run units or machine pace"; fi
 }
 
-# overlap_why <item json> -> why the item waits on live work its row overlaps (`overlaps: <slug>`, agent-queue
-# add_overlap, ar-7421): that item is running or in review. Nothing for none, for an urgent, red or interrupt
-# item, or once that item is queued again or closed in any way. Read each pass and never stored as a hold, so
-# a cancelled or failed item frees this one on the next pass instead of taking it down, as an after: would (dead_root).
-overlap_why() {
-  local o st
-  [[ "$1" == *'"overlaps":"'?* ]] || return 0
-  o=$(jq -r 'select(.priority != "urgent" and ((" \(.tags // "") ") | test(" #?(red|interrupt) ") | not)) | .overlaps // empty' <<<"$1")
-  [ -n "$o" ] || return 0
-  st=$(agent-queue show "$o" --json 2>/dev/null | jq -r '.state // empty')
-  case "$st" in running | review) echo "its row overlaps $o's, which is $st (agent-queue set $(jq -r .slug <<<"$1") overlaps= clears it)" ;; esac
-}
-
 # pick_holds <item json> -- pick_item's holds on an item with a place, read in turn until one holds: the tools
 # lease for a needs:cluster item, or one in a repo the forge bot only reads, or the fleet lease for a needs:lease one, placed where it is not (lease_why, its place in pick_item's host), the cluster
-# for cluster work, then live work its row overlaps (overlap_why), then, for a start here, a checkout of its repo here (here_clone_why)
+# for cluster work, then, for a start here, a checkout of its repo here (here_clone_why)
 # and its harness's login here (here_harness_why), and a free worktree slot of its repo here (slot_full). It sets pick_item's why, cause
 # and kind and counts the hold in chit (bash scope is dynamic), and reads the cluster once a pick (cread).
 pick_holds() {
@@ -666,8 +653,6 @@ pick_holds() {
     [ "$cread" = 1 ] || { cwords=$(cluster_words); cread=1; }
     [ -z "$cwords" ] || { why="$cwords, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)"; chit=$(( chit + 1 )) cause=$cwords kind=cluster; return; }
   fi
-  why=$(overlap_why "$1")
-  [ -z "$why" ] || { cause='live work overlaps' kind=overlap; return; }
   [ -z "$host" ] || return 0
   why=$(here_clone_why "$1")
   # A stacked item is never placed (host_agent), so no worker could take it.
@@ -714,7 +699,7 @@ units_why() {
 # PICK_FULL is 1 when units alone held them all. On the trainee floor the items are only the floor's, so
 # PICK_WHY says the floor's item waits, not every queue item.
 pick_item() {
-  local items="$1" it why need free host mwhy='' mread=0 uwait=0 held=() waits="every queue item waits" reserved='' kept=''
+  local items="$1" it why need free host mwhy='' mread=0 uwait=0 held=() waits="every queue item waits" reserved=''
   local HOST_AGENT_IT='' HOST_AGENT_IS='' ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0 ACCT_RC=0 cwhy mhit=0 chit=0 cread=0 cwords='' cause kind causes=''
   [ ${#HOST_PROBE[@]} -eq 0 ] || acct_room || ACCT_RC=$?   # in this shell: with fleet workers, the account room each item's route reads (host_agent) a pick
   if [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}" != 00 ]; then waits="the trainee floor's item waits"; fi
@@ -730,7 +715,7 @@ pick_item() {
     elif ! oom_here "$it" && [ "$need" -le "$free" ] && holder_takes "$it" "$need" && { { [ ${#HOST_PROBE[@]} -eq 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ]; } || { [ "$mread" = 1 ] || { mwhy=$(machine_why); mread=1; }; [ -z "$mwhy" ]; }; }; then
       host=''   # no worker but the workstation takes it, or each is full or held: it starts here
     elif host=$(place_host "$it" last) || oom_here "$it"; then [ -n "$host" ] || why="its run was OOM-killed on $FLEET_HOST, and no other fleet worker takes it (agent-queue set $(jq -r .slug <<<"$it") oom= clears it)" cause='oom-killed here' kind=oom   # the workstation, a worker while another peer holds the lease, goes last; with none, an item OOM-killed here waits
-    elif why=$(units_why "$it" "$need" "$free"); then uwait=$(( need > free ? 1 : 2 ))   # 2: this machine's memory, which no unit kept or reserved for it frees
+    elif why=$(units_why "$it" "$need" "$free"); then uwait=$(( need > free ? 1 : 2 ))   # 2: this machine's memory, which no unit reserved for it frees
     elif cwhy=$(lease_why "$it" -) && [ -n "$cwhy" ]; then why="$mwhy, and $cwhy"; mhit=$(( mhit + 1 )) cause='machine pace' kind=machine
     else why="$mwhy, and no fleet worker takes it"; mhit=$(( mhit + 1 )) cause='machine pace' kind=machine
     fi
@@ -739,12 +724,8 @@ pick_item() {
     # keeps the free ones: a later item that would use them waits too, or a stream of light items starves a heavy one.
     if [ -n "$reserved" ] && [ -z "$why" ] && [ -z "$host" ] && ! runs_now "$it"; then
       why="the $free free run units wait for $(runs_now_label "$PICK_RESERVED") $reserved"
-    elif [ -n "$kept" ] && [ -z "$why" ] && [ -z "$host" ] && ! runs_now "$it" && ! short_item "$it"; then
-      why="the $free free run units wait for $kept, its class under min_live"
     elif [ -z "$reserved" ] && [ "$uwait" = 1 ] && [ "$need" -le "$TARGET" ] && runs_now "$it"; then
       reserved=$(jq -r .slug <<<"$it") PICK_RESERVED=$it
-    elif [ -z "$kept" ] && [ "$uwait" = 1 ] && [ "$need" -le "$TARGET" ] && short_item "$it"; then
-      kept=$(jq -r .slug <<<"$it")
     fi
     if [ -z "$why" ]; then
       PICKED=$it PLACE_HOST=$host

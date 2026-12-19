@@ -11,8 +11,8 @@
 
 use super::{
     addops, addstepops, admission, admitops, asks, briefops, cancel, gateops, hold, itemevent,
-    lock, miss, owners, phaseresolve, planfile, planops, rowparent, setops, store, story, storyops,
-    tags, takesops,
+    items, lock, miss, owners, phaseresolve, planfile, planops, rowparent, setops, store, story,
+    storyops, tags, takesops,
 };
 use crate::call::Call;
 use crate::clock;
@@ -28,13 +28,15 @@ pub const EX_DATAERR: i32 = 65; // mechanism: sysexits
 pub const EX_IOERR: i32 = 74; // mechanism: sysexits
 pub use crate::call::EX_TEMPFAIL; // LOCK_BUSY in the bash entry
 
-pub(crate) const SWITCHES: [&str; 6] = [
+pub(crate) const SWITCHES: [&str; 8] = [
     "--shared",
     "--held",
     "--board-gate",
     "--json",
     "--all",
     "--quiet",
+    "--brief",
+    "--bare",
 ];
 /// The flags every wrapper passes, whatever the op reads of them.
 const COMMON: [&str; 6] = [
@@ -335,7 +337,12 @@ fn op_ask_pending(c: &Call) -> Result<i32, String> {
     let names = |id: &str| asks::answer_names(&bin, &root, id);
     println!(
         "{}",
-        asks::pending(Some(&root), c.word(0, "an ask spec")?, &names)
+        asks::pending(
+            Some(&root),
+            &agent_core::sheet_rows::notes_dir(),
+            c.word(0, "an ask spec")?,
+            &names
+        )
     );
     Ok(0)
 }
@@ -681,6 +688,7 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| addops::op(&c))
             .or_else(|| addstepops::op(&c))
             .or_else(|| itemevent::op(&c))
+            .or_else(|| items::op(&c))
             .or_else(|| noted(&c, &storyops::OPS, storyops::run))
             .or_else(|| noted(&c, &takesops::OPS, takesops::run))
             .or_else(|| briefops::op(&c))

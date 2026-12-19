@@ -271,15 +271,20 @@ queue_by_hand() {
 # pr_open_pending: the open, non-draft PRs on <base> other than this one whose run is in flight: a
 # check run not completed, a status posted pending, or no check on the head yet (a push seconds old
 # registers its runs after it). EXPECTED, a required status nobody has posted, may wait on a person,
-# so it is not in flight. One "<number> <head oid>" a line (landing_turn). GitHub only.
+# so it is not in flight, nor is a pending status the base's QUEUE_STATUSES_FILE names (one context a
+# line): that PR waits for a turn in the repo's own landing queue, maybe behind this one, and lands
+# nothing until it gets it (unity-core-playground's "Landing lane" held a train's merge-up 3600 s, ar-9892).
+# One "<number> <head oid>" a line (landing_turn). GitHub only.
 pr_open_pending() {
   [ -z "$fj" ] || return 0
-  local out
+  local out waits
   out=$(gh pr list "${R[@]}" --base "$base" --state open --limit 100 --json number,isDraft,headRefOid,statusCheckRollup 2>/dev/null) || return 1
+  waits=$(git show "$remote/$base:$QUEUE_STATUSES_FILE" 2>/dev/null | grep -v -E '^[[:space:]]*(#|$)' | jq -Rn '[inputs]') || waits='[]'
   # bounded: a number, flag or timestamp
-  jq -r --argjson n "$pr" '.[] | select(.number != $n and (.isDraft | not))
+  jq -r --argjson n "$pr" --argjson waits "${waits:-[]}" '.[] | select(.number != $n and (.isDraft | not))
     | select((.statusCheckRollup | length) == 0 or any(.statusCheckRollup[]?;
-        (.__typename == "CheckRun" and .status != "COMPLETED") or (.__typename == "StatusContext" and .state == "PENDING")))
+        (.__typename == "CheckRun" and .status != "COMPLETED")
+        or (.__typename == "StatusContext" and .state == "PENDING" and (.context as $c | any($waits[]; . == $c) | not))))
     | "\(.number) \(.headRefOid)"' <<<"$out"
 }
 
