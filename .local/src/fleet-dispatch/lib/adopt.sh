@@ -232,22 +232,18 @@ human_merges_pr() {
 # a note is item-set, which coord-watch drops, so a green stacked PR held in review woke no coordinator (ar-10587).
 # Fails when no after: item is live.
 stack_held() {
-  local a on='' pr note base
+  local a on='' pr note base project row old
   for a in $(jq -r '.after // ""' <<<"$2"); do
     [[ ! "$(item_state "$a")" =~ ^(queued|running|review)$ ]] || { on=$a; break; }
   done
   [ -n "$on" ] || return 1
-  pr=$(jq -r '.pr // ""' <<<"$2")
+  IFS=$'\x1f' read -r pr project row old < <(jq -r '[.pr // "", .project // "", (.row // "" | sub(".*:"; "")), .note // ""] | join("\u001f")' <<<"$2")
   note="PR $pr $3, stacked: its lander starts once $on closes ok"
   if [ "$4" = fix-ci ]; then
     base=$(base_red_only "$2") || return 1
     note="PR $pr red only on checks red on $base too, stacked: its fix-ci starts once $on closes ok"
   fi
-  [ "$(jq -r '.note // ""' <<<"$2")" != "$note" ] || return 0
-  agent-queue set "$1" "note=$note" >/dev/null; logline "queue item $1: $note"
-  local project row
-  IFS=$'\x1f' read -r project row < <(jq -r '[.project // "", (.row // "" | sub(".*:"; ""))] | join("\u001f")' <<<"$2")
-  dispatch_event parked "$project" "$note" --item "$1" ${row:+--id "$row"} --pr "$pr"
+  [ "$old" = "$note" ] || { agent-queue set "$1" "note=$note" >/dev/null; logline "queue item $1: $note"; dispatch_event parked "$project" "$note" --item "$1" ${row:+--id "$row"} --pr "$pr"; }
   return 0
 }
 
