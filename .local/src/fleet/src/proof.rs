@@ -8,12 +8,21 @@
 //! The verdict vocabulary and its classes stay as lines in agent-proof.sh, read here through
 //! [`agent_core::verdicts`].
 
-use crate::bench::watch::cat;
 use crate::ere::Ere;
 use agent_core::verdicts::{is_bad as bad, is_verdict};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+
+/// `$(cat <path>)` of one of NAME's state files: its text less trailing newlines, `None` unread. Not
+/// bench::watch::cat: that would put the bench module in agent-core's build closure (tests/pick.sh).
+fn read_state(path: &Path) -> Option<String> {
+    fs::read(path).ok().map(|b| {
+        String::from_utf8_lossy(&b)
+            .trim_end_matches('\n')
+            .to_string()
+    })
+}
 
 /// Phrases that mean the model produced a plan instead of the work: definitive in a headless run,
 /// which has nobody to approve anything.
@@ -282,7 +291,7 @@ fn streak_write(env: &Env, name: &str, dir: &Path, verdict: &str) {
             given.clone()
         } else {
             streak_carry(env, name);
-            let old = cat(&dir.join("bad_streak").to_string_lossy())
+            let old = read_state(&dir.join("bad_streak"))
                 .filter(|s| crate::ere::digits(s))
                 .and_then(|s| s.parse::<u64>().ok())
                 .unwrap_or(0);
@@ -334,7 +343,7 @@ pub fn streak_carry(env: &Env, name: &str) {
     if dir.join("bad_streak").symlink_metadata().is_ok() {
         return;
     }
-    if cat(&dir.join("last-outcome").to_string_lossy()).is_some_and(|v| bad(&v)) {
+    if read_state(&dir.join("last-outcome")).is_some_and(|v| bad(&v)) {
         let _ = fs::write(dir.join("bad_streak"), "1");
     }
 }
@@ -351,7 +360,7 @@ pub fn hold_end(env: &Env, name: &str) {
 /// over; a hold for another reason is left to its own gate. A called runner needs this: a call that
 /// succeeds writes no outcome line, so no WORKED pass would end its budget hold.
 pub fn unhold(env: &Env, name: &str, why: &str) {
-    let Some(held) = cat(&env.dir(name).join("held_why").to_string_lossy()) else {
+    let Some(held) = read_state(&env.dir(name).join("held_why")) else {
         return;
     };
     let held = format!("; {held}; ");

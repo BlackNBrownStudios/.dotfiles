@@ -204,7 +204,7 @@ load 'pick'
   # dependency embeds (agent-core's priorities.json) rebuild the fronts too.
   for f in .local/src/agent-core/src/lib.rs .local/lib/board-keys.sh .config/priority/priorities.json; do
     PICK_CHANGED=$f run --separate-stderr "$SUBJECT" integ HEAD
-    [[ "$stderr" == *"rebuilds .local/bin/agent-ask .local/bin/agent-land .local/bin/agent-queue"* ]] || fail "$f: stderr: $stderr"
+    [[ "$stderr" == *"rebuilds .local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue"* ]] || fail "$f: stderr: $stderr"
     assert_line integ/agent_queue/agent_queue_holds.bats
   done
   PICK_CHANGED=.local/src/agent-queue/agent-queue run --separate-stderr "$SUBJECT" integ HEAD

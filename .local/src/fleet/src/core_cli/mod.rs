@@ -6,7 +6,7 @@ mod proof;
 
 use std::io::Write;
 
-pub(crate) use crate::call::EX_USAGE;
+use crate::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!("agent-core: {msg} (groups: proof)");
