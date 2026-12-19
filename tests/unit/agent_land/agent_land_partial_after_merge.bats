@@ -150,7 +150,7 @@ load 'common'
 @test "prs: a ledger cause is one repo's, so a listed repo retires only its own row; a refused retire is said, never fails (P6)" {
   run bash -c 'source "$1"; ledger_cause "o/r"; ledger_cause "forge.example/o/my repo--x"' _ "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
   assert_output $'ledger:o/r:unlisted\nledger:forge.example/o/my_repo-_x:unlisted'
-  run bash -c 'source "$1"; source "$2"; notes() { echo "board locked" >&2; return 1; }; listed_repo o/r' _ "$REPO_ROOT/.local/src/agent-land/lib/core.sh" "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
+  run bash -c 'source "$1"; notes() { echo "board locked" >&2; return 1; }; listed_repo o/r' _ "$REPO_ROOT/.local/src/agent-land/agent-land"
   assert_success
   assert_output 'prs: the agent-runtime fix(ledger) row for o/r was not retired (board locked)'
 }

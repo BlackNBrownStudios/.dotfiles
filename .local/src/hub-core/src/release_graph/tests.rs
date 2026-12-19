@@ -773,6 +773,66 @@ fn a_tag_ships_by_its_own_or_a_later_release_and_odd_ones_only_by_their_own() {
     }
 }
 
+/// The link facts of `the_link_checks_name_each_gap_from_the_day_they_are_held`'s app and lib.
+fn app_links(since: i64) -> Links {
+    let v = |version: &str, rolled: i64, prs: Vec<u64>| LabVersion {
+        version: version.into(),
+        rolled: Some(rolled),
+        prs,
+        ..Default::default()
+    };
+    let mut links = Links {
+        since,
+        ..Default::default()
+    };
+    links.environments.insert(
+        "app".into(),
+        Envs {
+            slug: "Acme/app".into(),
+            names: vec!["app-prod".into(), "production".into()],
+            error: None,
+        },
+    );
+    let wf = |p: &str, deploy| Workflow {
+        path: format!(".github/workflows/{p}"),
+        deploy,
+    };
+    links.workflows.insert(
+        "app".into(),
+        Workflows {
+            branch: "main".into(),
+            files: vec![
+                wf("deploy.yml", true),
+                wf("deploy-early.yml", true),
+                wf("image.yml", true),
+                wf("ci.yml", false),
+                wf("bad.yml", false),
+                wf("odd.yml", false),
+            ],
+            error: None,
+        },
+    );
+    links.versions.insert(
+        "app".into(),
+        Versions {
+            // v1.1.0 predates the day; v1.4.0's #11 is in the earlier app-v1.3.0, a late close.
+            list: vec![
+                v("v1.1.0", since - 50, vec![]),
+                v("v1.4.0", since + 5, vec![11, 13]),
+            ],
+            error: None,
+        },
+    );
+    links.versions.insert(
+        "lib".into(),
+        Versions {
+            list: vec![v("v0.1.0", since - 50, vec![])],
+            error: None,
+        },
+    );
+    links
+}
+
 #[test]
 fn the_link_checks_name_each_gap_from_the_day_they_are_held() {
     let since = 1_794_384_000; // 2026-11-11
@@ -787,7 +847,10 @@ fn the_link_checks_name_each_gap_from_the_day_they_are_held() {
                     ".github/workflows/deploy.yml": ["app-prod"],
                     ".github/workflows/gone.yml": "retired",
                     ".github/workflows/bad.yml": ["nope"],
-                    ".github/workflows/odd.yml": 3}},
+                    ".github/workflows/odd.yml": 3},
+                  "deployJobs": {
+                    ".github/workflows/deploy.yml": [],
+                    ".github/workflows/gone.yml": ["upload"]}},
                 "early": {"repo": "app", "type": "app"},
                 "lib": {"github": "Acme/lib", "type": "app"}}}"#,
     )
@@ -860,61 +923,7 @@ fn the_link_checks_name_each_gap_from_the_day_they_are_held() {
         "agent-runtime:ar-1",
     )];
     items[0].finished = Some(ts(now - 10));
-    let v = |version: &str, rolled: i64, prs: Vec<u64>| LabVersion {
-        version: version.into(),
-        rolled: Some(rolled),
-        prs,
-        ..Default::default()
-    };
-    let mut links = Links {
-        since,
-        ..Default::default()
-    };
-    links.environments.insert(
-        "app".into(),
-        Envs {
-            slug: "Acme/app".into(),
-            names: vec!["app-prod".into(), "production".into()],
-            error: None,
-        },
-    );
-    let wf = |p: &str, deploy| Workflow {
-        path: format!(".github/workflows/{p}"),
-        deploy,
-    };
-    links.workflows.insert(
-        "app".into(),
-        Workflows {
-            branch: "main".into(),
-            files: vec![
-                wf("deploy.yml", true),
-                wf("deploy-early.yml", true),
-                wf("image.yml", true),
-                wf("ci.yml", false),
-                wf("bad.yml", false),
-                wf("odd.yml", false),
-            ],
-            error: None,
-        },
-    );
-    links.versions.insert(
-        "app".into(),
-        Versions {
-            // v1.1.0 predates the day; v1.4.0's #11 is in the earlier app-v1.3.0, a late close.
-            list: vec![
-                v("v1.1.0", since - 50, vec![]),
-                v("v1.4.0", since + 5, vec![11, 13]),
-            ],
-            error: None,
-        },
-    );
-    links.versions.insert(
-        "lib".into(),
-        Versions {
-            list: vec![v("v0.1.0", since - 50, vec![])],
-            error: None,
-        },
-    );
+    let links = app_links(since);
     let deploy_run = |id, conclusion: &str| Run {
         path: ".github/workflows/deploy.yml".into(),
         result: Some(conclusion.into()),
@@ -942,6 +951,7 @@ fn the_link_checks_name_each_gap_from_the_day_they_are_held() {
     });
     let facts = Facts {
         runs: Some(&runs),
+        jobs: None,
         links: Some(&links),
         synced: Some(&synced),
     };
@@ -960,6 +970,8 @@ fn the_link_checks_name_each_gap_from_the_day_they_are_held() {
                 "app app-steam: deployed: manual with no reason",
                 "app app-v1.3.0: acme/app#14 has no board row",
                 "app app-v1.3.0: no lab version v1.3.0",
+                "app deployJobs .github/workflows/deploy.yml: give the names of the jobs that deploy, as the job archive records them",
+                "app deployJobs .github/workflows/gone.yml: not a workflow deployWorkflows maps to targets",
                 "app deployWorkflows .github/workflows/bad.yml: \"nope\" is no registry target",
                 "app deployWorkflows .github/workflows/gone.yml: not a workflow on origin/main",
                 "app deployWorkflows .github/workflows/odd.yml: give the targets it deploys, or a reason it deploys none",
@@ -1251,6 +1263,119 @@ fn a_deploy_run_on_the_proof_tag_that_recorded_no_deployment_is_no_red() {
         reds,
         ["Acme/app run 70 (.github/workflows/deploy.yml) deployed and resolves to no release"]
     );
+}
+
+const PLATFORM: &str = "Acme/platform";
+const STORE_WF: &str = ".github/workflows/mobile-local-release.yml";
+
+/// The deploy-runs reds of `PLATFORM`'s `STORE_WF` runs `ids`, a workflow whose `deployJobs` are
+/// submit-ios and submit-android, read with the job archive at `jobs`.
+fn store_deploy_reds(ids: &[u64], jobs: Option<&std::path::Path>) -> Vec<String> {
+    let since = 1_794_384_000;
+    let ts = chrono::DateTime::from_timestamp(since + 20, 0)
+        .unwrap()
+        .to_rfc3339();
+    let reg = Registry::parse(&format!(
+        r#"{{"trackers": {{"platform": {{"github": "{PLATFORM}", "type": "app",
+                "targets": [{{"id": "pmp-android-internal", "pinned": {{"deployed": true}}}}],
+                "deployWorkflows": {{"{STORE_WF}": ["pmp-android-internal"]}},
+                "deployJobs": {{"{STORE_WF}": ["submit-ios", "submit-android"]}}}}}}}}"#
+    ))
+    .unwrap();
+    let mut links = Links {
+        since,
+        ..Default::default()
+    };
+    let files = vec![Workflow {
+        path: STORE_WF.into(),
+        deploy: true,
+    }];
+    let branch = "main".to_string();
+    let error = None;
+    links.workflows.insert(
+        "platform".into(),
+        Workflows {
+            branch,
+            files,
+            error,
+        },
+    );
+    let runs: Vec<Run> = ids
+        .iter()
+        .map(|&id| Run {
+            forge: "github".into(),
+            attempt: 1,
+            path: STORE_WF.into(),
+            result: Some("success".into()),
+            ..run(PLATFORM, id, "main", "s", &ts)
+        })
+        .collect();
+    let (lines, live) = (HashMap::new(), HashMap::new());
+    let g = Graph::new(Inputs {
+        lines: &lines,
+        channels: &[],
+        items: &[],
+        prs: &[],
+        live: &live,
+        registry: Some(&reg),
+        since,
+        run_tags: &[],
+    });
+    let facts = Facts {
+        runs: Some(&runs),
+        jobs,
+        links: Some(&links),
+        ..Default::default()
+    };
+    let reds = g.check(&facts, since + 5000).into_iter();
+    reds.filter(|l| l.contains(" run ")).collect()
+}
+
+/// One job archive line: run `id` of `PLATFORM`, attempt 1, with `jobs` as (name, conclusion).
+fn job_record(id: u64, complete: bool, jobs: &[(&str, &str)]) -> String {
+    let jobs: Vec<String> = jobs
+        .iter()
+        .map(|(n, c)| format!(r#"{{"id":1,"name":"{n}","conclusion":"{c}"}}"#))
+        .collect();
+    format!(
+        r#"{{"forge":"github","repo":"{PLATFORM}","run_id":{id},"attempt":1,"complete":{complete},"jobs":[{}]}}"#,
+        jobs.join(",")
+    )
+}
+
+/// The platform monorepo's mobile-local-release.yml: a dispatch with submit=false builds and skips
+/// every submit job (run 50408300939, 2026-12-18), so it deployed nothing and resolves to no
+/// release by right; run 47725673565's submit-android succeeded and recorded no Deployment, a red.
+/// The job archive lacks run 1, holds run 2 only partly read, and holds run 3 without submit-ios,
+/// a name that matches no job: each still counts.
+#[test]
+fn a_deploy_run_counts_only_when_one_of_its_deploy_jobs_succeeded() {
+    let skipped = [
+        ("build-android", "success"),
+        ("submit-ios", "skipped"),
+        ("submit-android", "skipped"),
+    ];
+    let shipped = [("submit-ios", "skipped"), ("submit-android", "success")];
+    let dir = std::env::temp_dir().join(format!("hub-deploy-jobs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let archive = dir.join("jobs.jsonl");
+    let lines = [
+        job_record(50408300939, true, &skipped),
+        job_record(47725673565, true, &shipped),
+        job_record(2, false, &skipped[..1]),
+        job_record(3, true, &skipped[2..]),
+    ];
+    std::fs::write(&archive, lines.join("\n")).unwrap();
+    let ids = [50408300939, 47725673565, 1, 2, 3];
+    let red =
+        |id: u64| format!("{PLATFORM} run {id} ({STORE_WF}) deployed and resolves to no release");
+    let counted = store_deploy_reds(&ids, Some(&archive));
+    assert_eq!(counted, [red(1), red(2), red(3), red(47725673565)]);
+    // With no archive to read, nothing shows a run deployed nothing, so every one counts.
+    let unread = store_deploy_reds(&ids, None);
+    let all = [1, 2, 3, 47725673565, 50408300939].map(red);
+    assert_eq!(unread, all);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

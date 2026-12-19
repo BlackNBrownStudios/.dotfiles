@@ -124,6 +124,12 @@ impl Setting {
             .to_string_lossy()
             .into_owned()
     }
+
+    /// The bash entry's `glue <args>` (lib/glue.sh): a bash helper a native verb still reads, its stdout
+    /// with trailing newlines cut.
+    pub(super) fn glue(&self, args: &[&str]) -> (i32, String) {
+        probe(&self.entry, &[&["glue"], args].concat())
+    }
 }
 
 fn env(k: &str) -> Option<String> {

@@ -59,6 +59,14 @@ impl Call {
             .ok_or(format!("{} needs {what}", self.op))
     }
 
+    /// All of stdin as text, lossy on bad UTF-8; a read error names the op.
+    pub fn stdin_text(&self) -> Result<String, String> {
+        let mut b = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::stdin(), &mut b)
+            .map_err(|e| format!("{}: stdin: {e}", self.op))?;
+        Ok(String::from_utf8_lossy(&b).into_owned())
+    }
+
     /// A file's text, lossy UTF-8, its error naming the op and `label`.
     pub fn read_file(&self, label: &str, path: &str) -> Result<String, String> {
         std::fs::read(path)
