@@ -230,8 +230,8 @@ peer_calls() {
 }
 
 # peer_merge <dir> <lanes>: the peers peer_calls read, as {read: [host], unread: {host: why}} in <dir>/peers, each
-# unread one said on stderr; every call read joins <dir>/calls, one per call id (a call is one line on one machine,
-# and the lease holder's read may carry it too).
+# unread one said on stderr; each peer's calls join <dir>/calls, less any whose id was read already (a call is one
+# line on one machine, and the lease holder's read may carry it too).
 peer_merge() {
   local d="$1" h hs why peers='{"read":[],"unread":{}}' files=()
   if [ -s "$d/peers.roster.rc" ]; then
@@ -250,7 +250,11 @@ peer_merge() {
     done
   done < "$d/peers.list"
   printf '%s\n' "$peers" > "$d/peers"
-  jq -sc 'add // [] | map(select(.id == null)) + (map(select(.id != null)) | unique_by(.id))' "$d/calls" "${files[@]}" > "$d/calls.all" &&
+  # Deduped across sources only: this machine's file is taken as it is, and a peer's call joins unless its id was read already.
+  jq -sc 'def k: .id | tostring;
+    reduce (.[1:][][]) as $c ({out: .[0], seen: (.[0] | map(select(.id != null) | {(k): true}) | add // {})};
+      if $c.id != null and .seen[$c | k] then . else .out += [$c] | if $c.id != null then .seen[$c | k] = true else . end end) | .out' \
+    "$d/calls" "${files[@]}" > "$d/calls.all" &&
     mv -f -- "$d/calls.all" "$d/calls"
 }
 
