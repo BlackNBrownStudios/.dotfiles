@@ -191,12 +191,8 @@ triage_pass() {
 }
 
 # pass_mark <step> -- add "<step> <s>s", the seconds since the last mark, to PASS_TIMES; main says the
-# whole line when the pass ends, so a slow pass names its slow step (ar-4911: 6 to 16 min a pass).
+# whole line when the pass ends, so a slow pass names its slow step (ar-4911: 6 to 16 min a pass). room_reads_said: a starts step's label names the claude-acct room input reads its rounds made (room_reads, start_round_pick; its caller clears it), so it says whether a round's picks shared one (ar-10060).
 pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s"; PASS_MARK=$SECONDS; }
-
-# room_reads_said -> ", <n> room input read(s) <s>s": the claude-acct room inputs the rounds since the last call read
-# (room_reads, start_round_pick, which each caller clears after its pass_mark), for the label; nothing when none did. Why: the label says whether the
-# round's picks shared one read (ar-10060), where pass-steps.jsonl keeps it.
 room_reads_said() { awk 'NF { n++; s += $1 } END { if (n) printf ", %d room input read%s %.2fs", n, (n > 1 ? "s" : ""), s }' <<<"${room_reads:-}"; }
 
 # pass_steps_record <stopped 0|1> [held] -- one {ts, host, secs, stopped, steps, open, outcome, gate, started, held} line for a real
