@@ -147,21 +147,9 @@ pub mod front {
         }
     }
 
-    /// The checkout `local` (`<checkout>/.local`) belongs to, found as settings.sh finds its repo:
-    /// the real path of `lib/settings.sh` less three parts, so a stowed `lib/` that is a real dir of
-    /// per-file links still names the checkout and not `$HOME`. The root a settings conf `path` is under.
-    pub fn checkout(local: &Path) -> PathBuf {
-        local
-            .join("lib/settings.sh")
-            .canonicalize()
-            .ok()
-            .and_then(|f| f.ancestors().nth(3).map(Path::to_path_buf))
-            .unwrap_or_else(|| local.parent().unwrap_or(local).to_path_buf())
-    }
-
     /// The settings layer as settings.sh reads it, from this binary's checkout; Err says why.
     pub fn settings() -> Result<agent_core::settings::Settings, String> {
-        agent_core::settings::Settings::from_env(&checkout(&local()?))
+        agent_core::settings::Settings::from_env(&agent_core::settings::checkout(&local()?))
     }
 
     /// The bash tool's folder for a binary at `<root>/.local/src/fleet/target/release/<bin>`:
@@ -507,24 +495,6 @@ mod tests {
             .map(|p| p.strip_prefix(&dir).unwrap().display().to_string())
             .collect();
         assert_eq!(names, ["claude-acct", "lib/core.sh", "park-ci.sh"]);
-    }
-
-    #[test]
-    fn checkout_follows_settings_sh_through_a_lib_dir_of_links() {
-        let s = Scratch::new("stow");
-        let repo = s.0.join("dotfiles");
-        write(&repo.join(".local/lib/settings.sh"), "");
-        let home = s.0.join("home/.local/lib");
-        fs::create_dir_all(&home).unwrap();
-        std::os::unix::fs::symlink(
-            repo.join(".local/lib/settings.sh"),
-            home.join("settings.sh"),
-        )
-        .unwrap();
-        let want = repo.canonicalize().unwrap();
-        assert_eq!(front::checkout(&s.0.join("home/.local")), want);
-        assert_eq!(front::checkout(&repo.join(".local")), want);
-        assert_eq!(front::checkout(&s.0.join("none/.local")), s.0.join("none"));
     }
 
     #[test]

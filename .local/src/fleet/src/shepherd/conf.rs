@@ -58,7 +58,7 @@ fn settings(local: &std::path::Path) -> Result<(Vec<String>, String), i32> {
         say("fleet-shepherd", &e);
         1
     };
-    let s = Settings::from_env(&crate::front::checkout(local)).map_err(fail)?;
+    let s = Settings::from_env(&agent_core::settings::checkout(local)).map_err(fail)?;
     let v = SETTINGS
         .iter()
         .map(|k| s.require(&format!("runner.shepherd.FLEET_SHEPHERD_{k}")))

@@ -248,7 +248,7 @@ pub fn ghost_runs(ctx: &Ctx) -> i32 {
 fn ghost_switch(ctx: &Ctx) -> bool {
     let key = "runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL";
     let local = ctx.bin.join("..");
-    let setting = agent_core::settings::Settings::from_env(&crate::front::checkout(&local))
+    let setting = agent_core::settings::Settings::from_env(&agent_core::settings::checkout(&local))
         .and_then(|s| s.get(key))
         .map_err(|e| agent_core::settings::say("fleet-shepherd", &e))
         .ok();

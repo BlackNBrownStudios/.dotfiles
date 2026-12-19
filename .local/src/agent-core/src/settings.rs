@@ -45,6 +45,18 @@ impl Paths {
     }
 }
 
+/// The checkout `local` (`<checkout>/.local`) belongs to, settings.sh's `SETTINGS_REPO` default: the
+/// real path of its `lib/settings.sh` less three parts, so a stowed `lib/` that is a real dir of
+/// per-file links still names the checkout and not `$HOME`. Else `local`'s parent.
+pub fn checkout(local: &Path) -> PathBuf {
+    local
+        .join("lib/settings.sh")
+        .canonicalize()
+        .ok()
+        .and_then(|f| f.ancestors().nth(3).map(Path::to_path_buf))
+        .unwrap_or_else(|| local.parent().unwrap_or(local).to_path_buf())
+}
+
 /// Print each line of a settings error as settings.sh does, behind the caller's name.
 pub fn say(tool: &str, e: &str) {
     for l in e.lines() {
@@ -732,6 +744,26 @@ mod tests {
         };
         let s = Settings::load(paths).unwrap();
         (Fx { dir }, s)
+    }
+
+    #[test]
+    fn checkout_follows_settings_sh_through_a_lib_dir_of_links() {
+        let root = std::env::temp_dir().join(format!("settings-stow-{}", std::process::id()));
+        let _f = Fx { dir: root.clone() };
+        let repo = root.join("dotfiles");
+        std::fs::create_dir_all(repo.join(".local/lib")).unwrap();
+        std::fs::write(repo.join(".local/lib/settings.sh"), "").unwrap();
+        let home = root.join("home/.local/lib");
+        std::fs::create_dir_all(&home).unwrap();
+        std::os::unix::fs::symlink(
+            repo.join(".local/lib/settings.sh"),
+            home.join("settings.sh"),
+        )
+        .unwrap();
+        let want = repo.canonicalize().unwrap();
+        assert_eq!(checkout(&root.join("home/.local")), want);
+        assert_eq!(checkout(&repo.join(".local")), want);
+        assert_eq!(checkout(&root.join("none/.local")), root.join("none"));
     }
 
     #[test]

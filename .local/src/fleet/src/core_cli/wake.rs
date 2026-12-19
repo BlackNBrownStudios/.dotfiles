@@ -15,7 +15,7 @@ pub fn run(args: &[String]) -> i32 {
             1
         })?;
         Ok(Wake::from_env(
-            &crate::front::checkout(&local),
+            &agent_core::settings::checkout(&local),
             "agent-core",
         ))
     };

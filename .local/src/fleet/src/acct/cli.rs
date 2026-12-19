@@ -57,7 +57,7 @@ const PACE: [&str; 9] = [
 /// said why.
 fn settings_of(lib: &Path) -> Option<Settings> {
     let local = lib.parent().unwrap_or(lib);
-    Settings::from_env(&crate::front::checkout(local))
+    Settings::from_env(&agent_core::settings::checkout(local))
         .map_err(|e| say("claude-acct", &e))
         .ok()
 }

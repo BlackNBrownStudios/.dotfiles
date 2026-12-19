@@ -62,7 +62,7 @@ pub(super) fn read_pass(ledger: &Path) -> Pass {
 
 impl Reader {
     pub fn new(local: PathBuf, ledger: PathBuf) -> Reader {
-        let settings_at = Paths::from_env(&crate::front::checkout(&local));
+        let settings_at = Paths::from_env(&agent_core::settings::checkout(&local));
         Reader {
             local,
             ledger,
