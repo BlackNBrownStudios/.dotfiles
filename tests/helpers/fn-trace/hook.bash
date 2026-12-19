@@ -6,22 +6,24 @@
 # tests/fn-trace.sh builds the function-to-test map pick.sh reads from those files
 # (tests/pick-trace.sh, test_pick_trace).
 #
-# A function is recorded when it returns, or when a process or subshell ends with it on the stack: by
-# `exit`, wrapped to write the stack first; by set -e, through an ERR trap (set -E carries it into
-# functions); or at an EXIT action a script sets, which the `trap` wrapper runs after the recorder, with
-# the exit status it would have seen (agent-queue's core.sh sets one). The hook sets no EXIT trap of its
-# own: in a non-interactive bash any EXIT trap makes bash catch TERM and the other terminating signals,
-# and a TERM that lands just before an `exec` is then lost, so the exec'd program runs on
-# (path_trace.bats' kill test hung at its timeout under trace; 268 of 300 kills lost in a repro, 0 without
-# the trap). functrace (set -T) makes the RETURN trap fire in every function, so no repo script may set a
-# RETURN trap of its own (tests/lint.sh rule 8): it would replace this one, and under functrace it fires
-# on each nested return. Limits: a process started with a cleared environment (env -i, which the map
-# builder marks the test for), a copy of a repo script outside the repo that sandbox_split_tool did not
-# make (PICK_TRACE_COPIES), a script run by sh or zsh, a function a process ends inside by a signal, or a
-# script that sets an ERR trap of its own (none does; set -E would carry it into its functions) is not
-# recorded, or not fully. A path outside the repo is resolved here (a link in a sandbox); a link or `..`
-# inside it by the map builder. Each function is written once a process. It lives in a directory of its
-# own so run-bats.sh can keep its frames out of bats' failure traces (BATS_DEBUG_EXCLUDE_PATHS).
+# A function is recorded when it returns, or when a process or subshell ends with it on the stack by
+# `exit`, wrapped to write the stack first, or at an EXIT action a script sets, which the `trap` wrapper
+# runs after the recorder, with the exit status it would have seen (agent-queue's core.sh sets one). The
+# hook sets no EXIT or ERR trap of its own, so a traced bash forks and takes signals as an untraced one:
+# in a non-interactive bash any EXIT trap makes bash catch TERM and the other terminating signals, and a
+# TERM that lands just before an `exec` is then lost, so the exec'd program runs on (path_trace.bats'
+# kill test hung at its timeout under trace; 268 of 300 kills lost in a repro, 0 without the trap); and
+# an ERR trap that set -E carries into subshells stops each from exec'ing its last command, so a kill of
+# `$!` ends the subshell's bash and leaves the command running (coord_watch.bats' --until test left its
+# tail behind and the file hung). functrace (set -T) makes the RETURN trap fire in every function, so no
+# repo script may set a RETURN trap of its own (tests/lint.sh rule 8): it would replace this one, and
+# under functrace it fires on each nested return. Limits: a process started with a cleared environment
+# (env -i, which the map builder marks the test for), a copy of a repo script outside the repo that
+# sandbox_split_tool did not make (PICK_TRACE_COPIES), a script run by sh or zsh, or a function a
+# process ends inside by set -e or a signal, with no EXIT action of the script's own, is not recorded.
+# A path outside the repo is resolved here (a link in a sandbox); a link or `..` inside it by the map
+# builder. Each function is written once a process. It lives in a directory of its own so run-bats.sh
+# can keep its frames out of bats' failure traces (BATS_DEBUG_EXCLUDE_PATHS).
 [ -n "${PICK_TRACE_DIR-}" ] && [ -n "${PICK_TRACE_ROOT-}" ] || return 0
 declare -gA _PICK_TRACE_SEEN=() _PICK_TRACE_REAL=()
 # _pick_trace <first frame> [<end frame>]: write the repo frames from the first index of the stack to the
@@ -81,10 +83,6 @@ set -T
 # once. The trap runs in the returning function's frame, so it is frame 1 inside _pick_trace. The key's
 # leading space keeps the stack of a top-level `source` from being an empty subscript.
 builtin trap '[[ -n ${_PICK_TRACE_SEEN["${BASH_SOURCE[0]-} ${FUNCNAME[0]-}"]+x} ]] || _pick_trace 1 2' RETURN
-# ERR fires on each failed command outside a condition, so the stack a set -e process dies with is written
-# before it goes; elsewhere it costs a walk of the stack and writes nothing new. bash keeps $? across it.
-set -E
-builtin trap '_pick_trace 1' ERR
 _pick_trace_rc() { return "$1"; }
 # exit: the builtin, after writing the stack it exits with (frame 2, its caller's, on). The status is
 # the one given, or the last command's, as the builtin's.
