@@ -558,7 +558,41 @@ fn title_cut(h: &str, room: usize) -> &str {
     if h.as_bytes()[room] != b' ' {
         c = c.rfind(' ').map_or(c, |i| &c[..i]);
     }
-    c.trim_end_matches([' ', ':', ',', ';', '-'])
+    title_balance(c.trim_end_matches([' ', ':', ',', ';', '-']))
+}
+
+/// title_balance: the title, or when a cut left a `(` or a backtick span open, the text before the
+/// first one left open, the separators it then ends in dropped; the title whole when nothing would be
+/// left. Why: a phase name cut to 80 read `runs (playground branch `readmit-multi-ucp-3444` (P3)`
+/// (ar-10402).
+fn title_balance(t: &str) -> &str {
+    let (mut depth, mut open, mut tick) = (0usize, 0usize, None::<usize>);
+    for (i, c) in t.char_indices() {
+        match c {
+            '`' => tick = if tick.is_some() { None } else { Some(i) },
+            _ if tick.is_some() => {}
+            '(' => {
+                if depth == 0 {
+                    open = i;
+                }
+                depth += 1;
+            }
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    let paren = (depth > 0).then_some(open);
+    let cut = match (paren, tick) {
+        (Some(p), Some(k)) => Some(p.min(k)),
+        (p, k) => p.or(k),
+    };
+    let Some(cut) = cut else { return t };
+    let s = t[..cut].trim_end_matches([' ', ':', ',', ';', '-']);
+    if s.is_empty() {
+        t
+    } else {
+        s
+    }
 }
 
 /// plan_phase_title: the title of a phase's story row, the phase name then `(P<n>, <heading>)`. The
@@ -567,13 +601,14 @@ fn title_cut(h: &str, room: usize) -> &str {
 /// `phases` is the item's `phases:` value ("2" or "2 3").
 pub fn phase_title(heading: Option<&str>, phases: &str, name: &str) -> String {
     let name = title_clean(name);
+    let name = title_balance(&name);
     let tag = format!("P{}", phases.replace(' ', "+"));
     let room = 80 - name.len() as i64 - tag.len() as i64 - 5;
     match heading {
         Some(h) if room >= 12 => format!("{name} ({tag}, {})", title_cut(h, room as usize)),
         _ => format!(
             "{} ({tag})",
-            title_cut(&name, 80usize.saturating_sub(tag.len() + 3))
+            title_cut(name, 80usize.saturating_sub(tag.len() + 3))
         ),
     }
 }
@@ -762,6 +797,32 @@ mod tests {
             phase_title(heading("## Phases\n").as_deref(), "2", "Intake gate"),
             "Intake gate (P2)"
         );
+    }
+
+    #[test]
+    fn a_cut_never_leaves_a_paren_or_a_backtick_span_open() {
+        let bare = heading("## Phases\n");
+        // the P3 name of ucp-readmit-extended.md as the queue hands it over, already cut to 80
+        let n = "Multi two-process proof runs (playground branch `readmit-multi-ucp-3444`, multi";
+        assert_eq!(
+            phase_title(bare.as_deref(), "3", n),
+            "Multi two-process proof runs (P3)"
+        );
+        assert_eq!(
+            phase_title(
+                bare.as_deref(),
+                "3",
+                "Run the gate on `scripts/ci-gate.sh --lane"
+            ),
+            "Run the gate on (P3)"
+        );
+        assert_eq!(title_cut("Fix the (very long) parser", 15), "Fix the");
+        // NEGATIVE CONTROL: closed spans stay whole, and a name that is one open span stays as it is
+        assert_eq!(
+            phase_title(bare.as_deref(), "3", "Gate (P2 first) on `ci-gate.sh`"),
+            "Gate (P2 first) on `ci-gate.sh` (P3)"
+        );
+        assert_eq!(title_balance("(all of it"), "(all of it");
     }
 
     #[test]

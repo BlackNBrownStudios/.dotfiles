@@ -77,6 +77,8 @@ cmd_drop() {
     [ "$(fm_get "$tf" project)" = "$(fm_get "$f" project)" ] \
       || die "$slug: --dup-of $twin: $twin is a $(fm_get "$tf" project) item and $slug a $(fm_get "$f" project) one, so it is no duplicate"
   fi
+  # The evidence proves the item needs no run, never that its own open PR has an owner.
+  cancel_pr_guard "$f"
   cancel_close "$f" "$note" "$(cancel_who)" "$(dead_cause "$f")" "" "$as"
   unlock
 }
@@ -144,7 +146,10 @@ cancel_close() {
   # the record (ar-4902: four cancels that killed their caller left no item-cancelled line). Its window
   # when it recorded one (a hand start), its session only when fleet-dispatch made it (`origin:`), else
   # nothing. tmux-close spares world sessions.
-  if [ -n "$session" ] && [ "$was" != queued ]; then
+  # Nothing of a trainee row in review: its run ended when it left its diff, so the session: it recorded is a past run's name, and the batch
+  # review that lands or rejects the row may be running in it (2026-12-15: dropping ar-9372 killed dotfiles-agent-69, the review, ar-9820).
+  # trainee: outlives a reject, which sets agent=claude (ladder_back), so a claude run on such a row still owns its session.
+  if [ -n "$session" ] && [ "$was" != queued ] && ! { [ "$was" = review ] && [ -n "$(fm_get "$dest" trainee)" ] && [ "$(fm_get "$dest" agent)" != claude ]; }; then
     # Never the caller's own: a session returning or cancelling its own item died mid-command, before what it
     # chained after (2026-11-24 22:45Z: dotfiles-agent-22 died in `return`, its `add --after` never ran, and
     # ar-5199 sat with no item for 2h, ar-5293). It winds itself down.
@@ -916,6 +921,31 @@ cancel_answer() { aq_store cancel-answer <<<"$1" || store_rc $?; }
 cancel_word() { aq_store cancel-word <<<"$1" || store_rc $?; }
 cancel_not() { aq_store cancel-not <<<"$1" || store_rc $?; }
 
+# cancel_pr_guard <file> -> die when a session or script cancels an item that lists a PR still open which no other
+# live item owns: nothing reads a closed item's PRs again, so the PR is stranded (ar-9849: private #302 and #453,
+# bnb-game-servers#67 and tilecast#47 sat so). Not landed is each open_pr: ref, and each pr: ref while merged: is
+# empty (agent-land empties it while any of them is open). A PR merged or closed passes, and so does one another live
+# item lists (live_owner pr), as the PR was handed to it; one its forge cannot read holds, since it may be open. A
+# validate item lists the PR it reviews and owns none, so it is not held. Under the writer's lock, as every caller
+# holds it; the state is read now (a MERGED one stays cached), as the retry after closing or landing the PR must see
+# it, and only an item with such a PR asks. The human at a terminal or the Queue tab is not held, as in cancel_guard.
+cancel_pr_guard() {
+  local slug refs ref st own
+  [ -n "$(cancel_who)" ] || return 0
+  [[ " $(fm_get "$1" tags) " != *" validate "* ]] || return 0
+  slug="$(fm_get "$1" slug)"
+  refs="$(fm_get "$1" open_pr)"
+  [ -n "$(fm_get "$1" merged)" ] || refs+=" $(fm_get "$1" pr)"
+  for ref in $(tr ' ' '\n' <<<"$refs" | grep -E '^[^/[:space:]]+/[^#[:space:]]+#[0-9]+$' | sort -uf); do
+    st="$(pr_state "$ref" now || true)"
+    case "$st" in MERGED | CLOSED) continue ;; esac
+    own="$(live_owner pr "$ref" "$slug")" || die "$slug: could not check the queue for another item owning PR $ref"
+    [ -z "$own" ] || continue
+    # gate: aq-cancel-guard
+    die "$slug lists PR $ref, ${st:-unreadable} here, and no other live item owns it, so closing $slug strands it: land it (agent-land ${ref##*#} --item $slug), close it (gh pr close ${ref##*#} -R ${ref%#*}) and cancel again, hand it to the live item that takes it over (agent-queue set <that item> open_pr=$ref, its PR body naming that item), or move $slug to review until it merges (fleet-dispatch reap closes it then)"
+  done
+}
+
 # cancel_guard <file> <ask> -> die when a session or script cancels work the human asked for (human_work)
 # without an answered ask that names the item: an answer about other work is not one about this. Any
 # --ask is checked so, since the item records it as the decision. The judge never gives such an ask a
@@ -926,6 +956,7 @@ cancel_not() { aq_store cancel-not <<<"$1" || store_rc $?; }
 # items, one by looping a dead chain.
 cancel_guard() {
   local slug pend f by ans names
+  cancel_pr_guard "$1"
   slug="$(fm_get "$1" slug)"
   if [ -n "$2" ]; then
     [[ "$2" =~ ^[A-Za-z0-9_-]+$ ]] || die "--ask takes an ask id, not $2"

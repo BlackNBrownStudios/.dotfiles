@@ -192,15 +192,15 @@ fn an_intake_hold_closes_no_board_and_a_paused_board_still_refuses() {
 }
 
 #[test]
-fn inbox_dispatch_and_share_are_head_tags_with_one_read_for_every_consumer() {
+fn inbox_and_dispatch_are_head_tags_with_one_read_for_every_consumer() {
     let h = Home::new();
     let read = |flag: &str| {
         let o = h.run(&["projects", flag, "demo"], &[]);
         String::from_utf8_lossy(&o.stdout).trim().to_string()
     };
     assert_eq!(
-        (read("--inbox"), read("--dispatch"), read("--share")),
-        ("on".into(), "on".into(), String::new())
+        (read("--inbox"), read("--dispatch")),
+        ("on".into(), "on".into())
     );
     let switches = |h: &Home| {
         let o = h.run(&["projects", "--switches"], &[]);
@@ -210,46 +210,20 @@ fn inbox_dispatch_and_share_are_head_tags_with_one_read_for_every_consumer() {
 
     ok(&h.run(&["projects", "--inbox", "demo", "--set", "off"], &[]));
     ok(&h.run(&["projects", "--dispatch", "demo", "--set", "off"], &[]));
-    ok(&h.run(&["projects", "--share", "demo", "--set", "30"], &[]));
     ok(&h.run(&["projects", "--intake", "demo", "--set", "paused"], &[]));
     let sheet = h.sheet();
-    for tag in [
-        "#inbox/off",
-        "#dispatch/off",
-        "#dispatch/share/30",
-        "#intake/paused",
-    ] {
+    for tag in ["#inbox/off", "#dispatch/off", "#intake/paused"] {
         assert!(sheet.contains(tag), "{tag} in {sheet}");
     }
     assert_eq!(
-        (read("--inbox"), read("--dispatch"), read("--share")),
-        ("off".into(), "off".into(), "30".into())
+        (read("--inbox"), read("--dispatch")),
+        ("off".into(), "off".into())
     );
     assert_eq!(
         switches(&h),
-        "demo\tintake\tpaused\ndemo\tinbox\toff\ndemo\tdispatch\toff\ndemo\tshare\t30\n"
+        "demo\tintake\tpaused\ndemo\tinbox\toff\ndemo\tdispatch\toff\n"
     );
 
-    // A new share replaces the old tag, never stacks beside it; none lifts the cap.
-    ok(&h.run(&["projects", "--share", "demo", "--set", "45"], &[]));
-    let sheet = h.sheet();
-    assert!(
-        sheet.contains("#dispatch/share/45") && !sheet.contains("#dispatch/share/30"),
-        "{sheet}"
-    );
-    // A hand-written tag outside 1 to 100 goes with the cap, so no stray share stays on the page.
-    let page = h.0.join("notes/projects/current/demo/README.md");
-    fs::write(
-        &page,
-        h.sheet().replacen(
-            "#dispatch/share/45",
-            "#dispatch/share/45 #dispatch/share/150",
-            1,
-        ),
-    )
-    .unwrap();
-    ok(&h.run(&["projects", "--share", "demo", "--set", "none"], &[]));
-    assert!(!h.sheet().contains("dispatch/share"), "{}", h.sheet());
     for (flag, v) in [("--inbox", "on"), ("--dispatch", "on")] {
         ok(&h.run(&["projects", flag, "demo", "--set", v], &[]));
     }
@@ -297,15 +271,37 @@ fn dispatch_takes_on_backfill_and_off_and_each_set_replaces_the_last() {
     assert!(!h.sheet().contains("#dispatch"), "{}", h.sheet());
 }
 
+/// A page still carrying the retired `#dispatch/share/N` tag reads as at its defaults, and the
+/// flag is gone.
+#[test]
+fn a_retired_share_tag_is_ignored_and_its_flag_is_gone() {
+    let h = Home::new();
+    let page = h.0.join("notes/projects/current/demo/README.md");
+    fs::write(
+        &page,
+        h.sheet().replacen(
+            "Version: v0.1.0",
+            "Version: v0.1.0 #dispatch/share/30 #inbox/off",
+            1,
+        ),
+    )
+    .unwrap();
+    let o = h.run(&["projects", "--switches"], &[]);
+    ok(&o);
+    // The head is read (inbox off shows); the retired tag beside it adds no row.
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "demo\tinbox\toff\n");
+    assert!(!h
+        .run(&["projects", "--share", "demo"], &[])
+        .status
+        .success());
+}
+
 #[test]
 fn a_switch_refuses_a_word_it_does_not_know() {
     let h = Home::new();
     for args in [
         ["projects", "--inbox", "demo", "--set", "paused"],
         ["projects", "--dispatch", "demo", "--set", "open"],
-        ["projects", "--share", "demo", "--set", "0"],
-        ["projects", "--share", "demo", "--set", "101"],
-        ["projects", "--share", "demo", "--set", "a-third"],
     ] {
         let o = h.run(&args, &[]);
         assert!(!o.status.success(), "{args:?} was taken");

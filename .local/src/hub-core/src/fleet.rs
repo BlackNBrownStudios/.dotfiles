@@ -1,5 +1,5 @@
 //! The agentctl runners, read once for both surfaces (Sessions' Runners inner tab on agent-web and
-//! the hub TUI, and Log's Judges): who is working, what each runner did, and how the two judges
+//! the hub TUI): who is working, what each runner did, and how the two judges
 //! call it. What it costs (the
 //! accounts, where the tokens go) is `crate::costs`. Nothing here keeps a
 //! copy; each part reads the file or series its writer owns:
@@ -152,25 +152,10 @@ pub struct Worker {
     pub cost_estimated: bool,
     /// Its lane's counted score from judge-eval; None when judge-eval lists no such lane.
     pub score: Option<RunnerScore>,
-    /// The extras block its page draws, the conf's `DETAIL=` (`runner::DETAILS`); empty for none.
-    /// The judge tiles link to the runner whose block they summarise.
-    #[serde(rename = "detail")]
-    pub extras_block: String,
-    /// Its page carries its instructions (`Conf::instructed`): Log's Judges links it.
-    pub instructed: bool,
     /// 1 for a supervisor (the conf's `TIER=1`), else 2.
     pub tier: u8,
     /// The live sessions a tier 1 runner counts: `sessions` or `dispatched` (the conf's `OVERSEES=`).
     pub oversees: String,
-}
-
-/// The runner whose page draws the `detail` extras block (`DETAIL=` in its conf), for a link
-/// from a summary of that block; None when no conf names it.
-pub fn page_for<'a>(workers: &'a [Worker], detail: &str) -> Option<&'a str> {
-    workers
-        .iter()
-        .find(|w| w.extras_block == detail)
-        .map(|w| w.runner.as_str())
 }
 
 /// Fewer finished runs than this in the week say nothing about a usual length.
@@ -1039,14 +1024,12 @@ pub fn workers(
         .map(|c| {
             let mine: Vec<&Job> = runs.iter().filter(|j| j.job == c.runner).collect();
             let mut w = Worker {
-                instructed: c.instructed(),
                 next: timers
                     .get(&format!("{AGENTCTL_PREFIX}{}.service", c.runner))
                     .copied()
                     .filter(|&n| n > 0),
                 why: activity.get(&c.runner).cloned(),
                 called_by: Some(c.caller).filter(|v| !v.is_empty()),
-                extras_block: c.extras_block,
                 tier: c.tier,
                 oversees: c.oversees,
                 runner: c.runner,

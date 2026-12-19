@@ -379,6 +379,8 @@ EOF
   assert_failure 5
   run agent-queue show crit --json
   assert_equal "$(jq -r '"\(.state) \(.validate) \(.sessions)"' <<<"$output")" 'review validate-crit-01234567 s-author'
+  # Parked in review on its PR: pr: names it, so reap reads it with no hand edit (ar-10218).
+  assert_equal "$(jq -r '"\(.pr) \(.open_pr)"' <<<"$output")" 'o/r#42 o/r#42'
 
   fm validate-crit-01234567 'sessions: s-validator'
   review_json success 'validate-crit-01234567: read the diff, tests green'

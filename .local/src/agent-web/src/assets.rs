@@ -754,7 +754,8 @@ mod tests {
     #[test]
     fn the_flow_page_is_one_table_under_the_rail() {
         // The rail picks a state and one table lists it: the layout keeps the rail, that table, the
-        // inbox's waiting lines, the candidates and the intake and dispatch link panels.
+        // inbox's waiting lines, the candidates, the intake and dispatch link panels and the
+        // intake trace under the intake panel.
         let tab = hub_core::layout::resolve("flow").expect("flow");
         assert_eq!(
             tab.sections,
@@ -764,6 +765,7 @@ mod tests {
                 hub_core::flow::INBOX_TABLE,
                 "candidates",
                 "gates",
+                "intake",
                 "controls"
             ]
         );
@@ -1248,8 +1250,7 @@ mod tests {
             }
         }
         // Log's sections are index.html's `sec-` anchors, which log.js puts in their inner tab's
-        // group by id; one log.js draws (the day's history) it wraps where it draws it. The
-        // forecast is the TUI's alone, as `log_folds_are_the_layout` says.
+        // group by id; one log.js draws (the day's history) it wraps where it draws it.
         let log_js = include_str!("../static/log.js");
         assert!(
             log_js.contains(r#"innerHide("log", el.id.slice(4), el)"#),
@@ -1260,7 +1261,7 @@ mod tests {
             let id = format!("id=\"sec-{s}\"");
             let drawn = log_js.contains(&format!("innerWrap(\"log\", \"{s}\", `<div {id}"));
             assert!(
-                *s == "forecast" || index.contains(&id) || drawn,
+                index.contains(&id) || drawn,
                 "Log's {s} has no {id} in its inner tab's group"
             );
         }
@@ -1298,12 +1299,12 @@ mod tests {
     fn log_folds_are_the_layout() {
         // Rule 8 for sections: each folded Log section in hub_core::layout is a `sec-<name>`
         // fold in index.html, in its order. The day and its history are the day view
-        // (log.js); the forecast's burn-up and baseline are the TUI's alone so far.
+        // (log.js).
         let html = include_str!("index.html");
         let log = hub_core::layout::resolve("log").expect("log is a tab");
         let mut at = 0;
         for s in log.sections {
-            if ["day", "history", "forecast"].contains(s) {
+            if ["day", "history"].contains(s) {
                 continue;
             }
             let id = format!("id=\"sec-{s}\"");

@@ -784,15 +784,22 @@ lab_states() {
   # gf-3 was filed from sess-c but already waits on gb-3, so gating gb-3 on it would be a cycle.
   row game agent gf-3 "- [ ] fix(game): filed, after the returned row $T #from/sess-c #after/gb-3 <!-- id:gf-3 -->"
   row game agent gb-3 "- [ ] fix(game): returned, its follow-up behind it $T #outbox/sess-c <!-- id:gb-3 -->"
-  run moves_of gb-1 gb-2 gb-3
-  assert_output $'gb-1 waits false ungate\ngb-2 waits false ungate\ngb-3 waits false ungate'
+  # ar-10402: two plan phases sess-d added --after outbox/sess-d carry notes' #from/sess-d too: each is a waiter, so
+  # each waits on the real follow-up gf-4 and never on the other.
+  row game agent gf-4 "- [ ] fix(game): the disk floor $T #from/sess-d <!-- id:gf-4 -->"
+  row game agent gw-1 "- [ ] feat(game): P3 runs $T #from/sess-d #outbox/sess-d <!-- id:gw-1 -->"
+  row game agent gw-2 "- [ ] feat(game): P6 runs $T #from/sess-d #outbox/sess-d <!-- id:gw-2 -->"
+  run moves_of gb-1 gb-2 gb-3 gw-1 gw-2
+  assert_output $'gb-1 waits false ungate\ngb-2 waits false ungate\ngb-3 waits false ungate\ngw-1 waits false ungate\ngw-2 waits false ungate'
   run cmd_row_state --dry-run --json
   assert_equal "$(jq -r '.rows[] | select(.key == "gb-1") | .why' <<<"$output")" \
     '#outbox/sess-a waits on an outbox line no longer there (triage filed it and the rewrite missed, or it was dropped): route takes the gate off, and the judge reads the row again (or gates it on the open rows that took over that work)'
   run cmd_route
   assert_success
-  assert_output --partial 'routed 3 unowned row(s) to their owner'
+  assert_output --partial 'routed 5 unowned row(s) to their owner'
   grep -qxF 'notes --profile bnb ptask game --owner agent tag --remove outbox/sess-a --add after/gf-1 gb-1' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  grep -qxF 'notes --profile bnb ptask game --owner agent tag --remove outbox/sess-d --add after/gf-4 gw-1' "$NOTES_FIXTURE/calls.log"
+  grep -qxF 'notes --profile bnb ptask game --owner agent tag --remove outbox/sess-d --add after/gf-4 gw-2' "$NOTES_FIXTURE/calls.log"
   grep -qxF 'notes --profile bnb ptask game --owner agent tag --remove outbox/sess-b gb-2' "$NOTES_FIXTURE/calls.log"
   grep -qxF 'notes --profile bnb ptask game --owner agent tag --remove outbox/sess-c gb-3' "$NOTES_FIXTURE/calls.log"
   run moves_of gb-1 gb-2

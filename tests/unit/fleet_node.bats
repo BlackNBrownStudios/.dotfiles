@@ -97,6 +97,9 @@ owners_all() {
   : >"$FLEET_NODE_KLOG"
   mkdir -p "$HOME/.agent/watches"
   export AGENT_STORE_DIR="$HOME/.agent"
+  # No project for release-window to cut, so no release checkout is needed (release_needs has its own test).
+  export RELEASE_CUT_CONF="$SANDBOX/release-cut.json"
+  echo '{"_doc": "fixture"}' >"$RELEASE_CUT_CONF"
 }
 
 # lease_keys_all -> each key file a fleet-lease lane reads, its path asked of a model-lane stub, a harness map,
@@ -154,6 +157,27 @@ lease_keys_all() {
   # Every can-i went to home-k3s through the scoped kubeconfig, never kubectl's own.
   run grep -c "^KUBECONFIG=$FLEET_KUBECONFIG_SCOPED --context home-k3s .*auth can-i" "$SANDBOX/kubectl.log"
   assert_output "$N_NEEDS"
+}
+
+@test "ready names each project release-window cuts with no git checkout here, and passes one that has it (ar-10536)" {
+  lease_ready_all
+  mkdir -p "$SANDBOX/game/.git"
+  export PROJECT_MAP_FILE="$SANDBOX/project-map.json"
+  jq -n --arg g "$SANDBOX/game" --arg x "$SANDBOX/not-cloned-here" \
+    '{paths: {($g): "game", ($x): "ghost-repo"}, trackers: {ghost: {repo: "ghost-repo"}}}' >"$PROJECT_MAP_FILE"
+  echo '{"_doc": "x", "game": {}, "ghost": {}, "nomap": {}}' >"$RELEASE_CUT_CONF"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "ghost: no git checkout at $SANDBOX/not-cloned-here, so release-window cannot cut it or read its tags here: clone ghost-repo there"
+  assert_output --partial 'nomap: project-map names no checkout for it'
+  refute_output --partial 'game:'
+  refute_output --partial '_doc'
+  # Cloned, ghost needs nothing more.
+  mkdir -p "$SANDBOX/not-cloned-here/.git"
+  echo '{"game": {}, "ghost": {}}' >"$RELEASE_CUT_CONF"
+  run "$FLEET_NODE" ready
+  assert_success
+  assert_output ''
 }
 
 @test "one account with no token is enough to fail ready claude" {
@@ -422,7 +446,7 @@ $HOME/.local/state/agentctl/langfuse-api.key"
   rm "$SO_LF_KEY_FILE"
   run "$FLEET_NODE" ready
   assert_failure 1
-  assert_line "$HOME/.local/state/model-lane/litellm.key is missing, unreadable or blank: model-lane classify reads it, and without it every dispatch falls back to Opus. Copy it from the workstation at the same path, mode 600 (fleet-node files lists each)"
+  assert_line "$HOME/.local/state/model-lane/litellm.key is missing, unreadable or blank: model-lane classify reads it, and without it classify exits 3 and every dispatch starts on Opus, unrated. Copy it from the workstation at the same path, mode 600 (fleet-node files lists each)"
   assert_line --partial "$HOME/.local/state/agentctl/eval-reader.key is missing, unreadable or blank: session-outcomes"
   assert_line --partial "$HOME/.local/state/agentctl/langfuse-api.key is missing, unreadable or blank: agent-usage langfuse"
   assert_equal "${#lines[@]}" 3
