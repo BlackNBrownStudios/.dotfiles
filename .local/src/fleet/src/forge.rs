@@ -16,14 +16,12 @@
 //! stdin when the caller already holds one (fleet_forge sends bash's SO_FORGEJO_TOKEN there, so it is
 //! in no environment), else forgejo-token beside this checkout.
 
+use crate::EX_USAGE;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 
 use agent_core::forge::api::{self, Client, Curl, Fail};
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
-
-/// The usage error (sysexits EX_USAGE).
-const EX_USAGE: i32 = 64; // mechanism: the sysexits code, an exit contract
 
 fn usage(msg: &str) -> i32 {
     eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, marked, canonical, repo-name, failover-file, failover-on, auth, get, pages, statuses, pr, checks)");

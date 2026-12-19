@@ -6,21 +6,30 @@
 # tests/fn-trace.sh builds the function-to-test map pick.sh reads from those files
 # (tests/pick-trace.sh, test_pick_trace).
 #
-# A function is recorded when it returns, or when the process or a subshell exits with it on the stack:
-# `trap` is wrapped so an EXIT action a script sets runs after the recorder, with the exit status it would
-# have seen (agent-queue's core.sh sets one), and `exit` so a subshell, which has no EXIT trap, records too. functrace (set -T) makes the RETURN trap fire in every
-# function, so no repo script may set a RETURN trap of its own (tests/lint.sh rule 8): it would
-# replace this one, and under functrace it fires on each nested return. Limits: a process started
-# with a cleared environment (env -i, which the map builder marks the test for), a copy of a repo
-# script outside the repo that sandbox_split_tool did not make (PICK_TRACE_COPIES), a script run by sh or zsh, or a subshell ended by set -e or a signal rather
-# than `exit` is not recorded. A path outside the repo is resolved here (a link in a sandbox); a link or `..`
-# inside it by the map builder. Each function is written once a process. It lives in a directory of
-# its own so run-bats.sh can keep its frames out of bats' failure traces (BATS_DEBUG_EXCLUDE_PATHS).
+# A function is recorded when it returns, or when a process or subshell ends with it on the stack by
+# `exit`, wrapped to write the stack first, or at an EXIT action a script sets, which the `trap` wrapper
+# runs after the recorder, with the exit status it would have seen (agent-queue's core.sh sets one). The
+# hook sets no EXIT or ERR trap of its own, so a traced bash forks and takes signals as an untraced one:
+# in a non-interactive bash any EXIT trap makes bash catch TERM and the other terminating signals, and a
+# TERM that lands just before an `exec` is then lost, so the exec'd program runs on (path_trace.bats'
+# kill test hung at its timeout under trace; 268 of 300 kills lost in a repro, 0 without the trap); and
+# an ERR trap that set -E carries into subshells stops each from exec'ing its last command, so a kill of
+# `$!` ends the subshell's bash and leaves the command running (coord_watch.bats' --until test left its
+# tail behind and the file hung). functrace (set -T) makes the RETURN trap fire in every function, so no
+# repo script may set a RETURN trap of its own (tests/lint.sh rule 8): it would replace this one, and
+# under functrace it fires on each nested return. Limits: a process started with a cleared environment
+# (env -i, which the map builder marks the test for), a copy of a repo script outside the repo that
+# sandbox_split_tool did not make (PICK_TRACE_COPIES), a script run by sh or zsh, or a function a
+# process ends inside by set -e or a signal, with no EXIT action of the script's own, is not recorded.
+# A path outside the repo is resolved here (a link in a sandbox); a link or `..` inside it by the map
+# builder. Each function is written once a process. It lives in a directory of its own so run-bats.sh
+# can keep its frames out of bats' failure traces (BATS_DEBUG_EXCLUDE_PATHS).
 [ -n "${PICK_TRACE_DIR-}" ] && [ -n "${PICK_TRACE_ROOT-}" ] || return 0
 declare -gA _PICK_TRACE_SEEN=() _PICK_TRACE_REAL=()
-# _pick_trace <first frame> [<end frame>]: write the repo frames from the first index of the stack
-# to the end one (default: all), the script's top level (main) and `source` left out, for the test
-# file this process runs. A `bash -c` process has no main frame, so its bottom frame is a function.
+# _pick_trace <first frame> [<end frame>]: write the repo frames from the first index of the stack to the
+# end one (default: all) that this process has not written yet, the script's top level (main) and `source`
+# left out, for the test file this process runs. A `bash -c` process has no main frame, so its bottom
+# frame is a function.
 _pick_trace() {
   local _pt_t=${BATS_TEST_FILENAME-} _pt_i _pt_n=${#FUNCNAME[@]} _pt_s _pt_f _pt_out=
   [ "${FUNCNAME[_pt_n - 1]}" != main ] || _pt_n=$((_pt_n - 1))
@@ -28,6 +37,7 @@ _pick_trace() {
   case $_pt_t in "$PICK_TRACE_ROOT"/tests/*) _pt_t=${_pt_t#"$PICK_TRACE_ROOT"/tests/} ;; *) return 0 ;; esac
   for ((_pt_i = $1; _pt_i < _pt_n; _pt_i++)); do
     _pt_s=${BASH_SOURCE[_pt_i]} _pt_f=${FUNCNAME[_pt_i]}
+    [ -z "${_PICK_TRACE_SEEN["$_pt_s $_pt_f"]+x}" ] || continue
     _PICK_TRACE_SEEN["$_pt_s $_pt_f"]=1
     [ -n "$_pt_f" ] && [ "$_pt_f" != source ] || continue
     case $_pt_s in /*) ;; *) _pt_s=$PWD/$_pt_s ;; esac
@@ -45,8 +55,7 @@ _pick_trace() {
       "$PICK_TRACE_ROOT"/*) _pt_out+=${_pt_s#"$PICK_TRACE_ROOT"/}$'\t'$_pt_f$'\n' ;;
     esac
   done
-  # At exit the file is made even when empty: tests/fn-trace.sh reads a test with no file as not run.
-  [ -z "$_pt_out" ] && [ -n "${2-}" ] || printf '%s' "$_pt_out" >>"$PICK_TRACE_DIR/${_pt_t//\//%}.trace" 2>/dev/null || :
+  [ -z "$_pt_out" ] || printf '%s' "$_pt_out" >>"$PICK_TRACE_DIR/${_pt_t//\//%}.trace" 2>/dev/null || :
 }
 # _pick_trace_real <path outside the repo>: the file it is, and a file of a copy of a repo directory
 # (PICK_TRACE_COPIES, `<copy>/\t<repo dir>/` lines, set by sandbox_split_tool) as the repo file it copies:
@@ -63,26 +72,29 @@ _pick_trace_real() {
   done
   printf '%s' "$_pt_r"
 }
+# The test's file is made at load, even if it stays empty: tests/fn-trace.sh reads a test with no file
+# as not run.
+case ${BATS_TEST_FILENAME-} in
+  "$PICK_TRACE_ROOT"/tests/*) _pt_t=${BATS_TEST_FILENAME#"$PICK_TRACE_ROOT"/tests/} && : >>"$PICK_TRACE_DIR/${_pt_t//\//%}.trace" 2>/dev/null || : ;;
+esac
+unset _pt_t
 set -T
 # The trap's own text passes over a function this process has seen return, so each one costs a call
-# once. The trap runs in the returning function's frame, so it is frame 1 inside _pick_trace; the
-# EXIT trap writes the whole stack the process exits with. The key's leading space keeps the stack
-# of a top-level `source` from being an empty subscript.
+# once. The trap runs in the returning function's frame, so it is frame 1 inside _pick_trace. The key's
+# leading space keeps the stack of a top-level `source` from being an empty subscript.
 builtin trap '[[ -n ${_PICK_TRACE_SEEN["${BASH_SOURCE[0]-} ${FUNCNAME[0]-}"]+x} ]] || _pick_trace 1 2' RETURN
-builtin trap '_pick_trace 1' EXIT
 _pick_trace_rc() { return "$1"; }
-# exit: the builtin, except that a subshell ($(...), ( ), a pipeline stage) writes its stack first: a
-# subshell does not inherit the EXIT trap, so a function that exits inside one (`v=$(die)`) was never
-# recorded (code-review). The main process leaves it to the EXIT trap. The status is the one given, or
-# the last command's, as the builtin's.
+# exit: the builtin, after writing the stack it exits with (frame 2, its caller's, on). The status is
+# the one given, or the last command's, as the builtin's.
 exit() {
   local _pt_rc=$?
-  [ "$BASHPID" = "$$" ] || _pick_trace 2
+  _pick_trace 2
   builtin exit "${@:-$_pt_rc}"
 }
-# trap: the builtin, except that an action set on EXIT keeps the recorder ahead of it. The action runs
-# in both branches of an if on the saved status, so its first command reads the exit status in $?
-# and set -e cannot stop the trap before it runs. `trap - EXIT` or `trap '' EXIT` leaves the recorder.
+# trap: the builtin, except that an action set on EXIT keeps the recorder ahead of it, for a process
+# that ends without `exit` with a function on its stack. The action runs in both branches of an if on
+# the saved status, so its first command reads the exit status in $? and set -e cannot stop the trap
+# before it runs. `trap - EXIT` and `trap '' EXIT` go to the builtin.
 trap() {
   local _pt_a _pt_s
   [ "${1-}" != -- ] || shift
@@ -94,7 +106,7 @@ trap() {
     case ${_pt_s^^} in
       EXIT | SIGEXIT | 0)
         if [ "$_pt_a" = - ] || [ -z "$_pt_a" ]; then
-          builtin trap '_pick_trace 1' EXIT
+          builtin trap -- "$_pt_a" EXIT
         else
           builtin trap "_pick_trace_x=\$?; _pick_trace 1; if _pick_trace_rc \"\$_pick_trace_x\"; then
 $_pt_a

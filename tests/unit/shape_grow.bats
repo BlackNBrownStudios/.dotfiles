@@ -446,6 +446,49 @@ rsf() { { printf 'fn %s() -> u32 {\n' "$2"; for w in "${@:3}"; do printf '    le
   assert_output 'c.rs:1 copy function read_rows, also a.rs:1'
 }
 
+# fleetfn <file> <who> -> the three pub Rust fns #6114 (ar-10527) added copies of in a second module, `<who>` the
+# parameter each one names its context by (env in acct/park, ctx in shepherd), as the crates spell them
+fleetfn() {
+  mkdir -p "$(dirname "$R/$1")"
+  cat >"$R/$1" <<EOF
+/// Take the pane out of any tmux mode (tmux-pane.sh).
+pub fn leave_mode($2: &Ctx, server: &str, pane: &str) -> bool {
+    bridge_run(&$2.lib("tmux-pane.sh"), "leave_mode", &[server, pane])
+}
+
+/// Each value of a JSON-lines text.
+pub(super) fn values(text: &str) -> Vec<Value> {
+    json::stream(text)
+        .map_while(Result::ok)
+        .map(|(v, _)| v)
+        .collect()
+}
+
+pub fn append(p: &Path, line: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(p)?;
+    f.write_all(line.as_bytes())
+}
+EOF
+}
+
+@test "copy: pub and pub(super) Rust fns pasted into a second module under another context name are each listed (ar-10527)" {
+  cnf 'block-lines 6'; fleetfn src/acct/park/sys.rs env; a=$(commit)
+  fleetfn src/shepherd/sys.rs ctx; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_line 'src/shepherd/sys.rs:2 copy function leave_mode, also src/acct/park/sys.rs:2'
+  assert_line 'src/shepherd/sys.rs:7 copy function values, also src/acct/park/sys.rs:7'
+  assert_line 'src/shepherd/sys.rs:14 copy function append, also src/acct/park/sys.rs:14'
+  # the fix: a re-export, and a namesake that does another job
+  printf 'pub use crate::acct::park::sys::leave_mode;\npub fn values(n: u32) -> u32 {\n    let x = n + 1;\n    x * 2\n}\n' >"$R/src/shepherd/sys.rs"; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  assert_success
+}
+
 @test "copy: a Rust test module split out of a src file adds no copy; a crate's tests/ file and a code file still do" {
   cnf 'block-lines 6'
   mkdir -p "$R/c/src/a/tests" "$R/c/src/a/inbox_tests" "$R/c/tests"

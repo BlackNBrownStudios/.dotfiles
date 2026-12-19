@@ -2,6 +2,7 @@
 //! until the verbs that call them are ported.
 
 pub mod board;
+pub mod canary;
 pub mod chain;
 pub mod churn;
 pub mod cli;
@@ -16,6 +17,7 @@ pub mod holds;
 pub mod inflow;
 pub mod items;
 pub mod kpi;
+pub mod kpi_logs;
 pub mod landed;
 pub mod lead;
 pub mod ledger;
@@ -28,11 +30,14 @@ pub mod pipeline;
 pub mod prom;
 pub mod prs;
 pub mod queue;
+pub mod ready;
 pub mod reds;
 pub mod reds_ops;
 pub mod requests;
 pub mod review;
 pub mod routes;
+pub mod rules;
+pub mod rules_ops;
 pub mod sample;
 pub mod scorecard;
 pub mod sizes;
@@ -40,7 +45,9 @@ pub mod skills;
 pub mod sources;
 pub mod startup;
 pub mod triage;
+pub mod unrecorded;
 pub mod vals;
+pub mod waits;
 pub mod wants;
 pub mod watch;
 

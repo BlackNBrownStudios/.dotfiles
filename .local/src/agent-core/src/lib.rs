@@ -23,10 +23,12 @@ pub mod fleet_state;
 pub mod fmt;
 pub mod forge;
 pub mod heap;
+pub mod launch_ready;
 pub mod lines;
 pub mod names;
 pub mod parked;
 pub mod paths;
+pub mod prefixes;
 pub mod priority;
 pub mod procmap;
 pub mod send;
@@ -36,6 +38,7 @@ pub mod stages;
 pub mod store;
 pub mod tmux;
 pub mod transcript;
+pub mod verdicts;
 pub mod vocab;
 
 /// Epoch seconds now, 0 on a clock before 1970: the one clock read of the crate.

@@ -770,3 +770,38 @@ EOF
   assert_equal "$(session_project demo)" demo
   assert_equal "$(session_project agent-7)" agent-7
 }
+
+# ar-10536: ctl-hel1 held the fleet lease with no playground checkout; "no tag" read as `sheet` and
+# wave-roll rolled v0.6.0 -> v0.6.1 with nothing cut.
+@test "project_version_owner: a cut project with no tag and no git checkout here is unread, never sheet (ar-10536)" {
+  local gone="$SANDBOX/not-cloned-here"
+  printf '{"paths": {"%s": "ghost", "%s/sheet-only": "sheet-only"}, "trackers": {}}\n' "$gone" "$SANDBOX" > "$MAP"
+  export RELEASE_CUT_CONF="$SANDBOX/release-cut.json"
+  echo '{"_doc": "x", "ghost": {}, "unmapped": {}}' > "$RELEASE_CUT_CONF"
+  run project_version_owner ghost "" ""
+  assert_output unread
+  run project_cut_checkout_missing ghost
+  assert_success
+  assert_output "$gone"
+  run project_version_owner unmapped "" ""
+  assert_output unread
+  run project_version_owner ghost "" playground
+  assert_output parent
+  run project_version_owner ghost v1.0.0 ""
+  assert_output tag
+  # A directory left with no .git (a failed clone) still cannot be read.
+  mkdir -p "$gone"
+  run project_version_owner ghost "" ""
+  assert_output unread
+  # Cloned, it is the sheet's until its first tag.
+  mkdir -p "$gone/.git"
+  run project_version_owner ghost "" ""
+  assert_output sheet
+  run project_cut_checkout_missing ghost
+  assert_failure
+  # NEGATIVE CONTROL: a project release-window does not cut keeps the sheet with no clone here.
+  run project_version_owner sheet-only "" ""
+  assert_output sheet
+  run project_version_owner notes-only "" ""
+  assert_output sheet
+}

@@ -190,8 +190,6 @@ pub struct ProjectRow {
     /// core rows of a core project, and a backfill project's only once no other board has a row
     /// that qualifies.
     pub dispatch: Cow<'static, str>,
-    /// The most of the starts dispatch gives it, in percent; none with no cap.
-    pub share: Option<u32>,
     /// `focus` while the page carries a live `#prio/focus`, else `normal`.
     pub prio: Cow<'static, str>,
     /// When the focus ends (`MM-DD HH:MM`), while `prio` is focus.
@@ -532,7 +530,6 @@ pub fn projects_group(stats: Result<Vec<Stats>, String>) -> ProjectsGroup {
                     .copied()
                     .unwrap_or("on")
                     .into(),
-                share: s.share,
                 prio: if s.prio == "focus" {
                     "focus".into()
                 } else {
@@ -1135,7 +1132,7 @@ mod tests {
     {
         let stats: Vec<Stats> = serde_json::from_str(
             r#"[{"profile":"bnb","name":"zed","stage":"live","intake":"open","inbox":"on","dispatch":"on"},
-                {"profile":"bnb","name":"apo","intake":"paused","inbox":"off","dispatch":"off","share":30},
+                {"profile":"bnb","name":"apo","intake":"paused","inbox":"off","dispatch":"off"},
                 {"profile":"acme","name":"web"}]"#,
         )
         .unwrap();
@@ -1148,14 +1145,14 @@ mod tests {
         assert_eq!(names, [("acme", "web"), ("bnb", "apo"), ("bnb", "zed")]);
         let apo = &g.rows[1];
         assert_eq!(
-            (&*apo.intake, &*apo.inbox, &*apo.dispatch, apo.share),
-            ("paused", "off", "off", Some(30))
+            (&*apo.intake, &*apo.inbox, &*apo.dispatch),
+            ("paused", "off", "off")
         );
         // a notes that sends none of the switches reads every one at its default
         let web = &g.rows[0];
         assert_eq!(
-            (&*web.intake, &*web.inbox, &*web.dispatch, web.share),
-            ("open", "on", "on", None)
+            (&*web.intake, &*web.inbox, &*web.dispatch),
+            ("open", "on", "on")
         );
         // A focus is a project's prio and its end; a project off focus reads normal with no end.
         let stats: Vec<Stats> = serde_json::from_str(

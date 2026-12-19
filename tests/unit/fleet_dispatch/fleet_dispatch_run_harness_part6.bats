@@ -6,13 +6,13 @@ load 'fleet_dispatch_run_harness'
 load 'fleet_dispatch_run_harness_part2'
 
 
-# A stacked item's worktree is cut here from its dependency's open PR head (stack_base), and a --host
-# start refuses it with rc 2, which would fail the pass: plan phases chain through after:, so it stays here.
-@test "a plan phase stacked on an open PR stays here; the same item unstacked goes to a worker" {
-  run host_agent '{"slug": "p2", "plan": "p.md", "weight": "heavy", "stacked_on": "p1=o/r#7"}'
+# A validate item's worktree is cut here from the open PR it reviews (stack_base), and a --host start
+# refuses it with rc 2, which would fail the pass, so it stays here.
+@test "a validate item stacked on the PR it reviews stays here; the same item unstacked goes to a worker" {
+  run host_agent '{"slug": "validate-p2", "plan": "p.md", "weight": "heavy", "stacked_on": "p1=o/r#7"}'
   assert_success
   assert_output ''
-  run host_agent '{"slug": "p2", "plan": "p.md", "weight": "heavy"}'
+  run host_agent '{"slug": "validate-p2", "plan": "p.md", "weight": "heavy"}'
   assert_output claude
 }
 

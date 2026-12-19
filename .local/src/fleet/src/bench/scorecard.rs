@@ -6,10 +6,10 @@
 use super::board::values;
 use super::cli::{first_at, flags_only, need, print, whole, Fail};
 use super::kpi::{median, tot};
-use super::vals::{round1, round2, s};
+use super::vals::{add, round1, round2, s};
 use crate::call::Call;
 use crate::clock;
-use crate::json::{self, Value};
+use crate::json::{self, or_dash, Value};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::Path;
@@ -36,16 +36,6 @@ fn gt(v: &Value, x: f64) -> bool {
     json::cmp(v, &Value::Num(x)) == Ordering::Greater
 }
 
-/// jq's `add`: null is its identity, so none or only nulls add to null, and one number keeps its text.
-fn add<'a>(vs: impl IntoIterator<Item = &'a Value>) -> Value {
-    vs.into_iter()
-        .fold(Value::Null, |a, v| match (a.as_f64(), v.as_f64()) {
-            (_, None) => a,
-            (None, Some(_)) => v.clone(),
-            (Some(x), Some(y)) => Value::Num(x + y),
-        })
-}
-
 /// `add // 0` on a list, as a value.
 fn add_or0<'a>(vs: impl IntoIterator<Item = &'a Value>) -> Value {
     match add(vs) {
@@ -64,15 +54,6 @@ fn hm(v: &Value) -> String {
     match v.as_f64() {
         Some(t) => clock::local_hm(t as i64),
         None => "-".into(),
-    }
-}
-
-/// `a // "-"`: a value unless it is null or false.
-fn or_dash(v: &Value) -> String {
-    if v.truthy() {
-        v.text()
-    } else {
-        "-".into()
     }
 }
 

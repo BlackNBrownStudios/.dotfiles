@@ -180,15 +180,22 @@ pr_twin_owner() {
   agent-queue list --json 2>/dev/null | pr_twin_pick "$1" "$refs" "$2"
 }
 
-# pr_twin_pick <slug> <refs json> <item json> -- pr_twin_owner's pick from stdin's queue items.
+# pr_twin_pick <slug> <refs json> <item json> -- pr_twin_owner's pick from stdin's queue items. A land step in review whose
+# session is gone (session_live) and that holds no PR of its own owns nothing, so its parked item's second lander starts
+# (ar-9850: ar-8863's step sat in review with no pr: and held its land try 2).
 pr_twin_pick() {
-  jq -rs --arg s "$1" --slurpfile refs <(printf '%s\n' "$2") --arg q "$(jq -r '.queued // ""' <<<"$3")" "${LAND_STEP_JQ:?land-step.jq not loaded}"'
+  local snap s sess host gone=''
+  snap=$(cat)
+  while IFS=$'\t' read -r s sess host; do session_live "${sess#*:}" "${sess%%:*}" "$host" || gone+=" $s"; done < <(jq -rs --slurpfile refs <(printf '%s\n' "$2") "${LAND_STEP_JQ:?land-step.jq not loaded}"'
+    .[] | select(.state == "review" and (.pr // "") == "" and (.open_pr // "") == "" and (. as $i | any($refs[0][]; . as $r | $i | lands_pr($r))))
+    | [.slug, .session // "", .host // ""] | @tsv' <<<"$snap")
+  jq -rs --arg s "$1" --arg gone "$gone " --slurpfile refs <(printf '%s\n' "$2") --arg q "$(jq -r '.queued // ""' <<<"$3")" "$LAND_STEP_JQ"'
     def words: [(.pr // ""), (.open_pr // "") | ascii_downcase | split(" ")[] | select(. != "")];
-    [.[] | select(.slug != $s and ((" " + (.tags // "") + " ") | contains(" validate ") | not))
+    [.[] | select(.slug != $s and ((" " + (.tags // "") + " ") | contains(" validate ") | not) and (.slug as $x | $gone | contains(" " + $x + " ") | not))
       | select(. as $i | any(words[]; . as $w | $refs[0] | any(. == $w)) or any($refs[0][]; . as $r | $i | lands_pr($r)))] as $on
     | (($on | map(select(.state | test("^(queued|running)$"))) | first)
        // ($on | map(select(.state == "review" and [(.queued // ""), .slug] < [$q, $s])) | sort_by([(.queued // ""), .slug]) | first))
-    | .slug // empty'
+    | .slug // empty' <<<"$snap"
 }
 
 # fix_human_escalated <stamp> <owner> <head> -- whether the `fix_human: <head> <owner>...` stamp (own_parked_pr
@@ -214,26 +221,21 @@ human_merges_pr() {
     { [ "$2" = land ] && jq -e '(" " + (.tags // "") + " ") | contains(" legal-pr ") or contains(" auth-pr ")' <<<"$1" >/dev/null; }
 }
 
-# stack_held <slug> <item json> <color> <cause> -- own_parked_pr's owner waits: the item is after: a live item
-# (queued, running, review). A lander (cause land or conflict) waits on that alone: agent-land's stack_gate
-# exits 4 until that item closes ok, so a lander now spends a try for nothing. Its session wound down on that
-# exit 4; the first pass after the after: item closes ok starts the lander. A fix-ci try (cause fix-ci) waits
-# only while the PR is red on nothing but checks red on its base too (base_red_only): that red is the base's,
-# which the after: item is fixing, and a try each pass found nothing of the branch's to fix, spent its
-# DISPATCH_FIX_TRIES and asked the human (ar-10115). A red of its own still gets fix-ci, so it is green when
-# that item lands. Says it once on the item's note. Fails when no after: item is live.
+# stack_held <slug> <item json> -- own_parked_pr's fix-ci try waits: the item is after: a live item (queued,
+# running, review), which its own session set to wait on the item fixing its base (fix-ci step 3), and the PR is
+# red on nothing but checks red on its base too (base_red_only): that red is the base's, which the after: item is
+# fixing, and a try each pass found nothing of the branch's to fix, spent its DISPATCH_FIX_TRIES and asked the
+# human (ar-10115). A red of its own still gets fix-ci, so it is green when that item lands. Says it once on the
+# item's note. Fails when no after: item is live.
 stack_held() {
   local a on='' pr note base
   for a in $(jq -r '.after // ""' <<<"$2"); do
     [[ ! "$(item_state "$a")" =~ ^(queued|running|review)$ ]] || { on=$a; break; }
   done
   [ -n "$on" ] || return 1
+  base=$(base_red_only "$2") || return 1
   pr=$(jq -r '.pr // ""' <<<"$2")
-  note="PR $pr $3, stacked: its lander starts once $on closes ok"
-  if [ "$4" = fix-ci ]; then
-    base=$(base_red_only "$2") || return 1
-    note="PR $pr red only on checks red on $base too, stacked: its fix-ci starts once $on closes ok"
-  fi
+  note="PR $pr red only on checks red on $base too, stacked: its fix-ci starts once $on closes ok"
   [ "$(jq -r '.note // ""' <<<"$2")" = "$note" ] || { agent-queue set "$1" "note=$note" >/dev/null; logline "queue item $1: $note"; }
   return 0
 }
@@ -387,10 +389,8 @@ pr_snap_live() {
 # and the reverse (#2182 sat in review green with nobody on it). A lander that asks the human is held
 # on its ask by settle_item before this runs. A session reap cannot witness (`unrecorded`, a cloud run)
 # is never read as gone here. A red that is only the merge gate's re-gate waits on the gate (regate_wait),
-# and an item that another live item outranks on the same PR (pr_twin_owner) gets no owner. A green or
-# conflicting PR whose item is after: a live item gets no lander until that item closes ok (ar-5878: a
-# stacked chain's sessions waited in place on agent-land's exit 4 for 13h, since winding down spent a land try).
-# A red one gets no fix-ci try then either while its every red check is red on its base too (stack_held, ar-10115).
+# and an item that another live item outranks on the same PR (pr_twin_owner) gets no owner. A red PR whose item is
+# after: a live item gets no fix-ci try while its every red check is red on its base too (stack_held, ar-10115).
 # The ask is posted only when pr_open_at_filing's live gh read still finds the PR open at that head.
 own_parked_pr() {
   local slug=$1 it=$3 head=$4 kind=gate owner verb color cause tries human howners esc open pr project note where why='' clear=()
@@ -416,15 +416,15 @@ own_parked_pr() {
   ! human_merges_pr "$it" "$owner" "$color" || return 0
   # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
   [ "$color" != green ] || [ -z "$(live_validate "$slug" "$it")" ] || return 0
-  [ -n "$head" ] && [ "$2" != unrecorded ] && { { [ "$owner" != land ] && [ "$cause" != fix-ci ]; } || ! stack_held "$slug" "$it" "$color" "$cause"; } || return 0
+  [ -n "$head" ] && [ "$2" != unrecorded ] && { [ "$cause" != fix-ci ] || ! stack_held "$slug" "$it"; } || return 0
   case $cause in fix-ci) ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0 ;; land) ! queue_stall_held "$slug" it "$head" || return 0 ;; esac
   IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
   tries=${tries%% *}
   [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
-  # Owners printed: the stamp is for this head, whether or not it names $owner; none: no stamp, or another head's. Stamped and out of tries, it waits while its ask is open (or unread), or recorded none (a row's stamp); one answered whose retry left this head asks again, as an approval.
+  # Owners printed: the stamp is for this head, whether or not it names $owner; none: no stamp, or another head's. Stamped and out of tries, it waits while an ask for it is open (or unread); with none it asks again, as an approval, when it recorded one, else a first ask: ask_stuck records each ask it posts, so a stamp with none is a row's from before ar-9811, which nothing ever released (ar-9901).
   howners=$(fix_human_escalated "$human" "$owner" "$head") && esc=1 || esc=''
   if [ -n "$howners" ]; then
-    [ -z "$esc" ] || [ "$tries" -lt "$DISPATCH_FIX_TRIES" ] || { [ -n "$(jq -r '.ask // ""' <<<"$it")" ] && open=$(item_ask "$slug" "$it") && [ -z "$open" ] && howners=$(xargs <<<"${howners/"$owner"/}") && kind=approval; } || return 0
+    [ -z "$esc" ] || [ "$tries" -lt "$DISPATCH_FIX_TRIES" ] || { open=$(item_ask "$slug" "$it") && [ -z "$open" ] && howners=$(xargs <<<"${howners/"$owner"/}") && { [ -z "$(jq -r '.ask // ""' <<<"$it")" ] || kind=approval; }; } || return 0
     # A head-only stamp goes back written out in full, so the item names its owners.
     clear=("fix_human=$head $howners")
   elif [ -n "$human" ]; then tries=0 howners='' clear=(fix_human= fix_tries= land_tries= queue_stall= queue_stall_given=)
@@ -440,7 +440,7 @@ own_parked_pr() {
       "note=PR $pr $color at ${head:0:12}; $verb try $((tries + 1)) of $DISPATCH_FIX_TRIES" >/dev/null || return 0
     agent-queue move "$slug" queued --cause "$cause" --if review >/dev/null || return 0
     logline "reaped $2: queue item $slug requeued for $verb, PR $pr $color at ${head:0:12} (try $((tries + 1)) of $DISPATCH_FIX_TRIES)"
-    dispatch_event requeued "$project" "PR $color with nobody on it: $verb try $((tries + 1))" --item "$slug" --pr "$pr" --sha "$head"
+    dispatch_event requeued "$project" "PR $color with nobody on it: $verb try $((tries + 1))" --item "$slug" --id "$(chain_row_key "$it")" --pr "$pr" --sha "$head"
     echo "$verb queue item $slug (PR $pr $color at ${head:0:12}, try $((tries + 1)) of $DISPATCH_FIX_TRIES)"
     return 0
   fi
@@ -602,7 +602,7 @@ cmd_adopt_prs() {
       { say "adopt-prs: queued $slug but could not stamp its PR $ref, so it is cancelled"
         agent-queue move "$slug" done --status cancelled --why "adopt-prs could not stamp its PR $ref" >/dev/null; continue; }
     logline "adopt-prs: queued $slug to ${owner/fix/fix-ci} $class PR $ref"
-    dispatch_event requeued "$project" "$class PR with no item: ${owner/fix/fix-ci} try 1" --item "$slug" --pr "$ref" --sha "$head"
+    dispatch_event requeued "$project" "$class PR with no item: ${owner/fix/fix-ci} try 1" --item "$slug" --id "$(chain_row_key "$it")" --pr "$ref" --sha "$head"
     echo "adopted $ref as $slug (${owner/fix/fix-ci})"; adopted=1
   done <<<"$prs"
   [ -z "$adopted" ] || adopt_recheck
@@ -774,4 +774,42 @@ partial_rest_merged() {
   done
   n=$(date -d "$2" +%s 2>/dev/null) && [ "$last" -gt "$n" ] || return 1
   echo "$refs"
+}
+
+# partial_rest_void <item json> -> partial_waits_on's refs, space-joined, when none is left to land: each was closed
+# unmerged with no change against its base (no changed file, additions and deletions 0), so its content landed
+# through another PR. An open one never counts: gh can read 0/0 before it has computed a new PR's diff. Fails when
+# one is open, merged or has a change, its forge cannot be read (so_pr_view) or gives no changedFiles (a fleet-forge
+# older than ar-10147), or a ref names no repo. Why: p18r's rest kblack0610/.dotfiles-private#338 held only rows
+# #495 had landed, so both its lander tries had nothing to merge, and it sat parked in review after its own
+# .dotfiles#5230 merged (12-16 to 12-17, ar-10147).
+partial_rest_void() {
+  local refs ref line st files add del project
+  project=$(jq -r '.project // ""' <<<"$1")
+  refs=$(partial_waits_on "$1") || return 1
+  for ref in $refs; do
+    [[ "$ref" == */*#* ]] || return 1
+    line=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$project")" state,changedFiles,additions,deletions \
+      '[.state, (.changedFiles // "-"), (.additions // "-"), (.deletions // "-")] | map(tostring) | join(" ")') || return 1
+    read -r st files add del _ <<<"$line"
+    [ "$st" = CLOSED ] && [ "$files" = 0 ] && [ "$add" = 0 ] && [ "$del" = 0 ] || return 1
+  done
+  echo "$refs"
+}
+
+# partial_void <slug> <session> -- settle_item's partial whose rest is void (partial_rest_void) is no partial: those refs
+# leave pr: and open_pr:, partial: clears, and settle_item goes on with the PRs left, which landed, so it closes on
+# them; merged: goes, as agent-queue set drops it on a new pr:, and settle_item reads the merge again. Rewrites
+# settle_item's it to match the item. Fails, the item untouched, when the
+# rest is not void, no PR is left, or the item cannot be rewritten.
+partial_void() {
+  local void pr open
+  void=$(partial_rest_void "$it") || return 1
+  IFS=$'\x1f' read -r pr open < <(jq -r --arg v " ${void,,} " 'def keep: [split(" ")[] | select(. != "") | . as $r
+    | select($v | contains(" " + ($r | ascii_downcase) + " ") | not)] | join(" ");
+    [(.pr // "" | keep), (.open_pr // "" | keep)] | join("\u001f")' <<<"$it")
+  [ -n "$pr" ] && AQ_PR_PROVEN=1 agent-queue set "$1" "pr=$pr" "open_pr=$open" partial= >/dev/null || return 1
+  it=$(jq -c --arg p "$pr" --arg o "$open" '.pr = $p | .open_pr = $o | .partial = "" | del(.merged)' <<<"$it")
+  note_add "$1" "$it" "session $2 ended; $void closed with no change left to land, so it settles on $pr"
+  logline "reaped $2: queue item $1: its partial rest $void closed with no change left to land; it settles on $pr"
 }

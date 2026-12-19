@@ -93,8 +93,9 @@ pub fn answer_names(ask_bin: &str, root: &Path, id: &str) -> Result<String, Unre
 
 /// Why the ask `spec` (`<id>[=<option>[+<option>]]`) still holds an item: empty once it is
 /// answered, with one of those options when named. `root` is None for an asks root that is no
-/// directory (a host whose asks are not synced: never "no such ask", which reads dead).
-pub fn pending(root: Option<&Path>, spec: &str, names: Names) -> String {
+/// directory (a host whose asks are not synced: never "no such ask", which reads dead). `notes`
+/// is the notes dir whose sheets a routed ask's row is on (`sheet_rows::notes_dir`).
+pub fn pending(root: Option<&Path>, notes: &Path, spec: &str, names: Names) -> String {
     let (id, want) = match spec.split_once('=') {
         Some((i, w)) => (i, w),
         None => (spec, ""),
@@ -109,7 +110,13 @@ pub fn pending(root: Option<&Path>, spec: &str, names: Names) -> String {
         return "no such ask".into();
     };
     if ask.get("status") != "answered" {
-        return unanswered(&ask);
+        return unanswered(&ask, notes);
+    }
+    // An answer that may reopen other rows in the asker's place holds until its delivery has run:
+    // delivery gates the asker `#after/<row>` and returns its items behind the rows, so a pass in
+    // between would promote the asker the answer did not restart (ar-10567).
+    if ask.answer_reopens() && ask.delivery_open() {
+        return REOPENING.into();
     }
     // Any answer releases: the human's, the judge's or an agent's. Who may answer is agent-ask's
     // call, so the gate does not ask again.
@@ -119,16 +126,31 @@ pub fn pending(root: Option<&Path>, spec: &str, names: Names) -> String {
     named_want(&ask, id, want, names)
 }
 
+/// What `pending` says of an answered ask whose answer leads with "reopen" while its delivery is
+/// still to run: it holds, and is not dead, since delivery ends the wait either way.
+pub const REOPENING: &str = "reopen answer still delivering, to reopen the rows it names";
+
 /// What `pending` says of an ask agent-ask routed to the human's sheet as an action (cancelled with
 /// `routed_row:`): it stands for the act while that row is open, so it holds, and is not dead. The
 /// row's close answers it `done` (agent-ask `settle_released`), which releases the item (ar-8849).
+/// The open row's board id follows when a sheet has it, so the hold names the row it waits on
+/// (ar-10523).
 pub const ROUTED: &str = "routed to the human's sheet, waiting on its row";
 
-/// Why an ask not answered holds an item: its status, or ROUTED for a routed ask. One cancelled
-/// after it was routed (`routed_cancelled:`) stands for nothing, so it reads cancelled: dead.
-fn unanswered(ask: &Ask) -> String {
+/// Whether `why` (an answer of `pending`) is ROUTED, with or without its row's id.
+pub fn is_routed(why: &str) -> bool {
+    why.strip_prefix(ROUTED)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+}
+
+/// Why an ask not answered holds an item: its status, or ROUTED and its row for a routed ask. One
+/// cancelled after it was routed (`routed_cancelled:`) stands for nothing, so it reads cancelled: dead.
+fn unanswered(ask: &Ask, notes: &Path) -> String {
     if ask.routed() && ask.get("routed_cancelled").is_empty() {
-        return ROUTED.into();
+        return match agent_core::sheet_rows::ask_row_id(notes, ask.get("routed_row")) {
+            Some(rid) => format!("{ROUTED} {rid}"),
+            None => ROUTED.into(),
+        };
     }
     let st = ask.get("status");
     if st.is_empty() { "unreadable" } else { st }.into()
@@ -219,7 +241,7 @@ mod tests {
     }
 
     fn why(s: &Scratch, spec: &str) -> String {
-        pending(Some(&s.0), spec, &no_names)
+        pending(Some(&s.0), &s.0.join("notes"), spec, &no_names)
     }
 
     #[test]
@@ -237,7 +259,7 @@ mod tests {
         let s = root_with("ask-hold", &ask("answered", Some("hold"), Some("hold|now")));
         // agent-ask's answer-names reads the answer `hold` as the option hold
         let names = |_: &str| Ok("hold".to_string());
-        let said = |spec: &str| pending(Some(&s.0), spec, &names);
+        let said = |spec: &str| pending(Some(&s.0), &s.0.join("notes"), spec, &names);
         assert_eq!(said("X1=now"), "answered hold, not now");
         assert!(dead(&said("X1=now")));
         // the item's own tag names every option: any answer wakes it
@@ -278,6 +300,82 @@ mod tests {
         assert!(dead(&why(&s, "X1")));
     }
 
+    // ar-10567: the answer is recorded at once and delivered seconds later; a dispatch pass in that
+    // window read the ask released and promoted the asker before delivery gated it on the named row.
+    #[test]
+    fn an_answer_naming_reopen_holds_the_asker_and_its_items_until_delivery_ran() {
+        let answered = |answer: &str, delivery: &str| {
+            ask("answered", Some(answer), Some("reopen|skip")).replace(
+                "---\nbody",
+                &format!("option_notes: reopen ar-1 first|go on\ndelivery: {delivery}\n---\nbody"),
+            )
+        };
+        for (n, delivery) in ["queued", "delivering"].iter().enumerate() {
+            let s = root_with(
+                &format!("ask-reopen-{n}"),
+                &answered("reopen ar-1", delivery),
+            );
+            // the asker row's #ask/X1 gate and its held item's ask:X1=reopen tag
+            assert_eq!(why(&s, "X1"), REOPENING, "delivery {delivery}");
+            assert_eq!(why(&s, "X1=reopen"), REOPENING);
+            assert!(!dead(REOPENING));
+            // the picked option's note names the row
+            let s = root_with(
+                &format!("ask-reopen-note-{n}"),
+                &answered("reopen", delivery),
+            );
+            assert_eq!(why(&s, "X1"), REOPENING);
+        }
+        // Once delivery ran, the #after/<row> gates hold the asker and the ask releases as before.
+        for (n, delivery) in ["done", "failed"].iter().enumerate() {
+            let s = root_with(
+                &format!("ask-reopen-ran-{n}"),
+                &answered("reopen ar-1", delivery),
+            );
+            assert_eq!(why(&s, "X1"), "");
+        }
+        // An answer that does not lead with reopen releases at once, delivery queued or not.
+        let s = root_with("ask-reopen-skip", &answered("skip", "queued"));
+        assert_eq!(why(&s, "X1"), "");
+        let s = root_with(
+            "ask-reopen-prose",
+            &answered("skip, do not reopen ar-1", "queued"),
+        );
+        assert_eq!(why(&s, "X1"), "");
+    }
+
+    #[test]
+    fn an_item_held_on_a_routed_ask_names_the_sheet_row_it_waits_on() {
+        // The case of ar-10523: ask SI3C4D was routed (cancelled, routed_row: SI3C4D) and
+        // inbox-triage retitled its row to ar-8847, keeping the ask only on the row's was: line.
+        let s = Scratch::new("ask-routed-row");
+        let ask = "---\nid: SI3C4D\nstatus: cancelled\nrouted_row: SI3C4D\nclosed_reason: routed at sweep: an action, not a decision: sheet row (in the outbox for the agent-runtime sheet), hold human-SI3C4D\n---\n";
+        write(&s.0.join("dotfiles/SI3C4D.md"), ask);
+        let sheet =
+            s.0.join("notes/lab/projects/current/agent-runtime/README.md");
+        let row = |mark: &str| {
+            format!("- [{mark}] run(deploy): run the deploy-key script for bnb-game-servers #high <!-- id:ar-8847 filed:2026-12-10 carried:1 -->\n  was: #from/ar-8575-p2 run(dotfiles): Will you run the deploy-key script? (agent-ask SI3C4D; close this row when done) #high #why/blocks-work\n")
+        };
+        write(&sheet, &row(" "));
+        let held = why(&s, "SI3C4D");
+        assert_eq!(held, format!("{ROUTED} ar-8847"));
+        assert!(is_routed(&held) && !dead(&held));
+        // Closed, the row names nothing: the close answers the ask done, which releases the item.
+        write(&sheet, &row("x"));
+        assert_eq!(why(&s, "SI3C4D"), ROUTED);
+        // Cancelled after it was routed, the ask stands for nothing: dead, never repointed.
+        write(&sheet, &row(" "));
+        write(
+            &s.0.join("dotfiles/SI3C4D.md"),
+            &ask.replace(
+                "routed_row: SI3C4D\n",
+                "routed_row: SI3C4D\nrouted_cancelled: 2026-12-18T00:00:00Z\n",
+            ),
+        );
+        assert_eq!(why(&s, "SI3C4D"), "cancelled");
+        assert!(!is_routed("cancelled") && !is_routed(&format!("{ROUTED}x")));
+    }
+
     #[test]
     fn a_status_less_ask_is_unreadable_and_not_dead() {
         let s = root_with("ask-unread", "---\nid: X1\n---\n");
@@ -304,7 +402,7 @@ mod tests {
         assert_eq!(why(&s, "X1=GO+stop"), "");
         // agent-ask names the option an answer picks: "go", so "stop" is not it.
         let go = |_: &str| Ok("go".to_string());
-        let said = pending(Some(&s.0), "X1=stop", &go);
+        let said = pending(Some(&s.0), &s.0.join("notes"), "X1=stop", &go);
         assert_eq!(said, "answered go, not stop");
         assert!(dead(&said));
     }
@@ -329,15 +427,15 @@ mod tests {
     fn answer_names_decides_a_free_text_answer_and_its_failure_holds() {
         let s = root_with("ask-names", &ask("answered", Some("sure"), Some("go|stop")));
         let one = |_: &str| Ok("stop".to_string());
-        assert_eq!(pending(Some(&s.0), "X1=stop", &one), "");
+        assert_eq!(pending(Some(&s.0), &s.0.join("notes"), "X1=stop", &one), "");
         let many = |_: &str| Ok("go\nstop".to_string());
         assert_eq!(
-            pending(Some(&s.0), "X1=stop", &many),
+            pending(Some(&s.0), &s.0.join("notes"), "X1=stop", &many),
             "answered sure, not stop"
         );
         let fail = |_: &str| Err(Unreadable);
         assert_eq!(
-            pending(Some(&s.0), "X1=stop", &fail),
+            pending(Some(&s.0), &s.0.join("notes"), "X1=stop", &fail),
             "answered sure, its option unreadable"
         );
         assert!(!dead("answered sure, its option unreadable"));
@@ -361,10 +459,18 @@ mod tests {
         assert_eq!(why(&s, "bad id"), "not an ask id");
         assert!(dead("not an ask id"));
         assert_eq!(
-            pending(Some(&s.0.join("nowhere")), "X1", &no_names),
+            pending(
+                Some(&s.0.join("nowhere")),
+                &s.0.join("notes"),
+                "X1",
+                &no_names
+            ),
             "asks unreadable"
         );
-        assert_eq!(pending(None, "X1", &no_names), "asks unreadable");
+        assert_eq!(
+            pending(None, &s.0.join("notes"), "X1", &no_names),
+            "asks unreadable"
+        );
         assert!(!dead("asks unreadable"));
     }
 
