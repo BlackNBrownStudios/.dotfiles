@@ -2,8 +2,8 @@
 //! (the bash `landed_phase_rows`, `plan_landed`), the board rows that stand for a plan's phases
 //! (`plan_phase_rows`), and the `plan-drift` check that an open box has a landed item.
 
-use super::{owners, store};
-use crate::json::Value;
+use super::{owners, plan, store};
+use crate::json::{self, Value};
 use crate::plans;
 use std::collections::HashMap;
 use std::fs;
@@ -71,6 +71,8 @@ struct Rec {
     slug: String,
     plan: String,
     phases: String,
+    /// The `phase_keys:` add --plan wrote: the words of its phase lines, a JSON list.
+    keys: String,
     pr: String,
     task: String,
 }
@@ -115,13 +117,37 @@ fn record(text: &str) -> Option<Rec> {
         slug: get("slug"),
         plan: get("plan"),
         phases: get("phases"),
+        keys: get("phase_keys"),
         pr: get("pr"),
         task,
     })
 }
 
+/// Each plan's checklist by its realpath, read once; none for a plan that is gone or unreadable.
+type Lists = HashMap<String, Option<Vec<plan::Phase>>>;
+
+/// The numbers an item's `phase_keys:` find in its plan now, each key by the match phases-resolve
+/// uses (plan::resolve: its words, else its P<N> label when one line carries it), so a phase inserted
+/// mid-list after the item closed does not shift it onto another line's box (ar-10542). A key that
+/// finds no line, or two, lands nothing. None when the item has no keys, they are not a list of
+/// strings, or the plan cannot be read: its `phases:` numbers stand.
+fn keyed_phases(keys: &str, list: Option<&[plan::Phase]>) -> Option<String> {
+    let Some(Value::Arr(ks)) = json::parse(keys) else {
+        return None;
+    };
+    let list = list.filter(|_| !ks.is_empty())?;
+    let mut ns = Vec::new();
+    for k in ks {
+        let now = plan::resolve(list, &Value::Arr(vec![k]))?;
+        if let Some((n, _)) = now.split_once('\t') {
+            ns.push(n.to_string());
+        }
+    }
+    Some(ns.join(" "))
+}
+
 /// The phases each ok close landed, by the plan's realpath.
-fn rows_of(rec: &Rec) -> Vec<Landed> {
+fn rows_of(rec: &Rec, lists: &mut Lists) -> Vec<Landed> {
     let srcs = if rec.plan.is_empty() {
         owners::task_plan_phases(&rec.task)
     } else {
@@ -130,6 +156,18 @@ fn rows_of(rec: &Rec) -> Vec<Landed> {
     let mut out = Vec::new();
     for (path, phases) in srcs {
         let canon = realpath_m(&expand_home(&path));
+        let keyed = if rec.plan.is_empty() || rec.keys.is_empty() {
+            None
+        } else {
+            let list = lists.entry(canon.clone()).or_insert_with(|| {
+                Path::new(&canon)
+                    .is_file()
+                    .then(|| plan::phases(&Value::Arr(plans::phase_list(&canon)).to_json()).ok())
+                    .flatten()
+            });
+            keyed_phases(&rec.keys, list.as_deref())
+        };
+        let phases = keyed.unwrap_or(phases);
         for p in phases.split([',', ' ']).filter(|p| !p.is_empty()) {
             if !p.bytes().all(|c| c.is_ascii_digit()) {
                 continue;
@@ -160,13 +198,14 @@ fn done_files(dir: &Path) -> Vec<PathBuf> {
 
 /// The phases the done items landed whose file text passes `keep`.
 fn landed_where(dir: &Path, keep: impl Fn(&str) -> bool) -> Vec<Landed> {
+    let mut lists = Lists::new();
     done_files(dir)
         .iter()
         .filter_map(|f| fs::read(f).ok())
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .filter(|t| keep(t))
         .filter_map(|t| record(&t))
-        .flat_map(|r| rows_of(&r))
+        .flat_map(|r| rows_of(&r, &mut lists))
         .collect()
 }
 
@@ -419,7 +458,7 @@ mod tests {
     #[test]
     fn a_done_item_lands_only_with_proof() {
         let ok = "slug: a\nstatus: ok\npr: o/r#1\nplan: /x/p.md\nphases: 1 2\n---\ntask\n";
-        let r = rows_of(&record(ok).unwrap());
+        let r = rows_of(&record(ok).unwrap(), &mut Lists::new());
         assert_eq!(r.len(), 2);
         assert_eq!((r[1].n, r[1].pr.as_str()), (2, "o/r#1"));
         assert!(record("slug: a\nstatus: ok\nplan: /x/p.md\nphases: 1\n---\nt\n").is_none());
@@ -430,8 +469,38 @@ mod tests {
     #[test]
     fn a_hand_queued_item_lands_the_phase_its_task_names() {
         let t = "slug: a\nstatus: ok\npr: o/r#1\n---\nPhase 3 of the plan /x/p.md: do it\n";
-        let r = rows_of(&record(t).unwrap());
+        let r = rows_of(&record(t).unwrap(), &mut Lists::new());
         assert_eq!((r.len(), r[0].n), (1, 3));
+    }
+
+    #[test]
+    fn phase_keys_find_their_lines_where_they_sit_now() {
+        let list: Vec<plan::Phase> = [
+            "the reader",
+            "a new step",
+            "the writer (o/r#2)",
+            "the writer",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, name)| plan::Phase {
+            state: "done".into(),
+            name: name.to_string(),
+            n: Value::Num((i + 1) as f64),
+        })
+        .collect();
+        let at = |keys: &str| keyed_phases(keys, Some(&list));
+        assert_eq!(at(r#"["the reader"]"#).as_deref(), Some("1"));
+        // "the writer" is on two lines now and "gone" on none: neither lands a phase.
+        assert_eq!(
+            at(r#"["the reader","the writer","gone"]"#).as_deref(),
+            Some("1")
+        );
+        // No keys, keys that are not strings, or no plan: phases: stands.
+        assert_eq!(at("[]"), None);
+        assert_eq!(at("[1]"), None);
+        assert_eq!(at(""), None);
+        assert_eq!(keyed_phases(r#"["the reader"]"#, None), None);
     }
 
     #[test]
