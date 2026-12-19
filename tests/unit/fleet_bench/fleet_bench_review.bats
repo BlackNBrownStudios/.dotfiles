@@ -671,7 +671,8 @@ lane_fixture() {
       node(4017; [{name: "Checks (harness)", status: "COMPLETED"}, lane(4012)]),
       node(4012; [{name: "Checks (harness)", status: "IN_PROGRESS"}]),
       node(4020; [lane(3999)])]}}}' > "$SANDBOX/search.json"
-  printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/search.json" > "$SANDBOX/bin/gh"
+  # gh api graphql --paginate ... --jq <expr>: the file read through the expression, as gh does
+  printf '#!/usr/bin/env bash\nwhile [ $# -gt 0 ]; do [ "$1" = --jq ] && q=$2; shift; done\njq -c "$q" "%s"\n' "$SANDBOX/search.json" > "$SANDBOX/bin/gh"
   chmod +x "$SANDBOX/bin/gh"
   items_stub '{"slug":"z","state":"done"}'
   export BENCH_PRS_CMD=prs_search BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0 BENCH_MERGEABLE_CMD=true
