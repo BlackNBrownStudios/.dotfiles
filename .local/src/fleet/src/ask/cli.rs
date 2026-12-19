@@ -251,13 +251,18 @@ fn resumable_verb(args: &[String]) -> i32 {
 /// does, 2 with the reason on stderr when a table has no entries.
 fn typed_verb(args: &[String]) -> i32 {
     use agent_core::prefixes as p;
-    let (read, text): (fn(&str) -> Result<bool, String>, String) =
-        match args.first().map(String::as_str) {
-            Some("--fleet") => (p::fleet_typed_checked, args[1..].join(" ")),
-            Some("--harness") => (p::harness_text_checked, args[1..].join(" ")),
-            _ => (p::typed_by_fleet, args.join(" ")),
-        };
-    match read(&text) {
+    let table = args.first().map(String::as_str);
+    let text = if matches!(table, Some("--fleet" | "--harness")) {
+        args[1..].join(" ")
+    } else {
+        args.join(" ")
+    };
+    let read = match table {
+        Some("--fleet") => p::fleet_typed_checked(&text),
+        Some("--harness") => p::harness_text_checked(&text),
+        _ => p::typed_by_fleet(&text),
+    };
+    match read {
         Ok(true) => 0,
         Ok(false) => 1,
         Err(why) => {
