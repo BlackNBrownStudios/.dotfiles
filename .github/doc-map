@@ -14,3 +14,6 @@
 .local/lib/priority.sh .local/src/docs/priority.md
 # gate-guard's own rules are summed up in ci.md, Gate correctness.
 .local/bin/gate-guard .local/src/docs/ci.md
+# The list store verbs: the registry and its check.
+.config/notes/stores.json .local/src/docs/stores.md
+.local/bin/store-verbs-check .local/src/docs/stores.md

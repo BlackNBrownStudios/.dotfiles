@@ -1690,6 +1690,9 @@ jobs:
       - name: Inbox triager session and planner, on the real notes
         if: matrix.part == 'plan'
         run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage/inbox_triage_session.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
+      - name: List store verbs, on the real notes and fleet fronts
+        if: matrix.part == 'plan'
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/store_verbs_live.bats" BATS_FLAGS="--print-output-on-failure"
       # The pre-push hook's negative control needs the pinned toolchain, which the fast tier's lean
       # image lacks (it skips there), so it runs here, in the rust image.
       - name: Pre-push hook, rust fmt and clippy refusals
