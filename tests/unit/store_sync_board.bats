@@ -22,6 +22,8 @@ setup() {
   printf 'id:ar-6818\n' > "$seed/$P/.ids"
   printf '# agent-runtime\n\n## Inbox\n\n## Tasks\n### Now\n- [ ] base row #c1 <!-- id:ar-6818 -->\n  its note\n\n## Later\n- [ ] tail row <!-- id:ar-6700 -->\n' > "$seed/$P/README.md"
   printf '# Outbox\n\n## Outbox\n- [ ] first\n' > "$seed/outbox.md"
+  # notes-cli's outbox and captures locks, tracked in the real store as here.
+  : > "$seed/.outbox.lock"; : > "$seed/.captures.lock"
   git -C "$seed" add -A && git -C "$seed" commit -q -m seed
   git -C "$seed" push -q "$ORIGIN" master
   git clone -q "$ORIGIN" "$SANDBOX/a"; git clone -q "$ORIGIN" "$SANDBOX/b"
@@ -147,6 +149,87 @@ origin_file() { git -C "$ORIGIN" show "master:$1"; }
   run origin_file outbox.md
   assert_line "- [ ] from a"
   assert_line "- [ ] from b"
+}
+
+# notes_append <name> <line>: append a line as notes-cli's outbox append does: under its outbox lock,
+# a read of the whole file and an atomic rename of the new one, its temp file outside the clone so no sync commits it.
+notes_append() {
+  flock "$SANDBOX/$1/.outbox.lock" sh -c 'cat "$1" > "$2" && printf "%s\n" "$3" >> "$2" && mv "$2" "$1"' _ "$SANDBOX/$1/outbox.md" "$SANDBOX/outbox-$1.tmp" "$2"
+}
+
+@test "each working-tree merge of the notes store holds every notes-cli write lock (ar-10532)" {
+  # A git on PATH that, at each `git merge` (the step that rewrites the working tree), records whether
+  # each lock is free to a new holder, as a notes writer would find it.
+  local real shim="$SANDBOX/shim" rec="$SANDBOX/merges" m n
+  real=$(command -v git)
+  mkdir -p "$shim"
+  printf '%s\n' '#!/usr/bin/env bash' \
+    'a=("$@"); i=0' \
+    'while [ "$i" -lt "${#a[@]}" ]; do case "${a[$i]}" in -C|-c) i=$((i + 2)) ;; *) break ;; esac; done' \
+    'if [ "${a[$i]:-}" = merge ]; then while IFS= read -r l; do if flock -n "$l" true; then echo "free $l"; else echo "held $l"; fi; done <<< "$MERGE_LOCKS" >> "$MERGE_REC"; fi' \
+    "exec $real \"\$@\"" > "$shim/git"
+  chmod +x "$shim/git"
+  export MERGE_REC="$rec"
+  printf -- '- [ ] from a\n' >> "$SANDBOX/a/outbox.md"
+  sync_on a >/dev/null
+  printf -- '- [ ] from b\n' >> "$SANDBOX/b/outbox.md"
+  # b merges a's line beside its own; then a, with no edit of its own, fast-forwards to b's merge.
+  for m in b a; do
+    mkdir -p "$SANDBOX/home-$m/.local/state/notes"
+    # One a line: the sandbox path has a space in it.
+    MERGE_LOCKS="$SANDBOX/$m/.outbox.lock"$'\n'"$SANDBOX/$m/.captures.lock"
+    for n in ptask backlog report phone improvements; do MERGE_LOCKS+=$'\n'"$SANDBOX/home-$m/.local/state/notes/$n.lock"; done
+    export MERGE_LOCKS
+    PATH="$shim:$PATH" run sync_on "$m"
+    assert_success
+  done
+  run cat "$rec"
+  refute_output --partial "free"
+  assert_equal "$(wc -l < "$rec")" 14
+  for m in a b; do
+    assert_line "held $SANDBOX/home-$m/.local/state/notes/ptask.lock"
+    assert_line "held $SANDBOX/$m/.outbox.lock"
+    assert_line "held $SANDBOX/home-$m/.local/state/notes/backlog.lock"
+  done
+}
+
+@test "store-sync's notes write locks name every lock notes-cli takes over a vault file (ar-10532)" {
+  # Each lock notes-cli names: a `LOCK` const under its state dir, or a literal `*.lock` file. ingest's
+  # (`with_extension("lock")`) guards a file outside the vault, so no literal of it is here.
+  local want held
+  want=$(grep -rhoE '"[.a-z_]+\.lock"|LOCK: &str = "[a-z_]+"' "$REPO_ROOT/.local/src/notes-cli/src" | sed -E 's/.*"([.a-z_]+)"$/\1/; /\.lock$/!s/$/.lock/' | sort -u)
+  [ -n "$want" ]
+  held=$(sed -n '/^    WRITE_LOCKS=("/,/)$/p' "$BIN" | grep -oE '/[.a-z_]+\.lock"' | tr -d '/"' | sort -u)
+  run comm -23 <(printf '%s\n' "$want") <(printf '%s\n' "$held")
+  assert_output ""
+}
+
+@test "an outbox appended in a loop while syncs merge another host's lines keeps every line (ar-10532)" {
+  local stop="$SANDBOX/stop" wrote="$SANDBOX/wrote" pid k
+  # The appender writes until told to stop; no pacing, so its writes land inside every step of a sync.
+  ( i=0; while [ ! -e "$stop" ] && [ "$i" -lt 3000 ]; do
+      i=$((i + 1)); notes_append a "- [ ] a line $i" && printf -- '- [ ] a line %s\n' "$i" >> "$wrote"
+    done ) &
+  pid=$!
+  for k in 1 2 3 4 5 6; do
+    printf -- '- [ ] b line %s\n' "$k" >> "$SANDBOX/b/outbox.md"
+    run sync_on b
+    assert_success
+    run sync_on a
+    assert_success
+  done
+  : > "$stop"
+  wait "$pid"
+  run sync_on a
+  assert_success
+  [ -s "$wrote" ]
+  # Every appended line is in the working tree and in what a pushed, and so is each of b's.
+  run comm -23 <(sort "$wrote") <(sort "$SANDBOX/a/outbox.md")
+  assert_output ""
+  run comm -23 <(sort "$wrote") <(origin_file outbox.md | sort)
+  assert_output ""
+  run origin_file outbox.md
+  for k in 1 2 3 4 5 6; do assert_line "- [ ] b line $k"; done
 }
 
 # consume_vs_append <consumer> <appender>: both hosts hold two outbox lines; the consumer takes them out, as

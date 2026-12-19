@@ -434,7 +434,7 @@ def import_closure(start, listing, read):
 
 
 def store_of(repo):
-    """The lister path of a repo whose project-map tracker declares an `artifactStore` (a path
+    """(clone, lister path) of a repo whose project-map tracker declares an `artifactStore` (a path
     inside the tracker's clone, the `paths` entry naming it), else None."""
     pmap = read_map()
     for name, t in (pmap.get("trackers") or {}).items():
@@ -443,7 +443,7 @@ def store_of(repo):
             rel = t["artifactStore"]
             if not clone or os.path.isabs(rel) or ".." in rel.split("/"):
                 raise GhError(f"{repo}: artifactStore {rel}: needs a path inside a clone listed in `paths`")
-            return os.path.join(clone, rel)
+            return clone, os.path.join(clone, rel)
     return None
 
 
@@ -473,9 +473,10 @@ def run_artifacts(repo, run_id):
     """The live artifacts of one run in the home store, through the repo's `artifactStore` lister.
     A repo that declares none has none to read: GitHub holds no test artifacts since
     unity-core-playground #3063 (gh-artifacts-nas P4)."""
-    script = store_of(repo)
-    if not script:
+    store = store_of(repo)
+    if not store:
         return []
+    script = store[1]
     lines = (l.split() for l in store_call(repo, script, "ls", "", "--run", str(run_id)).splitlines())
     return [{"name": f[0], "store": script, "run": run_id} for f in lines if len(f) == 4]
 
@@ -514,6 +515,9 @@ def last_nightly(repo, base, runs_last, old):
                              and r.get("conclusion") not in ("cancelled", "skipped"))
     runs = sorted(newest.values(), key=lambda r: (r.get("created_at") or "", r["id"]), reverse=True)
     had, skip, no_summary = old.get("nightly"), set(old.get("no_summary") or []), []
+    store = store_of(repo)
+    if store and not os.path.isdir(store[0]):
+        return had, sorted(skip)  # no clone here (a worker): nothing to read, no run judged
     for r in runs[:NIGHT_LOOKS]:
         key = f"{r['id']}:{r['attempt']}"
         if had and (had.get("run_id"), had.get("attempt")) == (r["id"], r["attempt"]):

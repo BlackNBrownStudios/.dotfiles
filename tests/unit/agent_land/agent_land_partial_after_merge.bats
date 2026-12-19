@@ -289,6 +289,24 @@ step_cmds() {
   refute_output --partial -- '--mode job'
 }
 
+# ar-10258: home-config#2514's `ssh <host> <cmd> '<arg>'` check lost its quotes on the remote shell, whose glob then
+# exited 1 with "no matches found" on a healthy host.
+@test "deploy: an ssh step with a quoted arg after the host draws a warning naming the safe form, on the landing and in its item (ar-10258)" {
+  aq_add_stub; step_cmds ssh
+  printf '%s\n' 'The change.' '' "After deploy: ssh hp-victus systemctl --user is-active 'agent-*'" \
+    "After deploy: ssh hp-victus \"systemctl --user is-active 'agent-*'\"" "After deploy: ssh -p 22 hp-victus 'ls \"/x?\"'" \
+    'After deploy: ssh hp-victus ls | grep -c "x?"' 'After deploy: notes doctor --tag "a b"' '' 'Item: ship' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "deploy: warning: ssh hp-victus systemctl --user is-active 'agent-*': It passes a quoted arg after ssh <host>: ssh joins its args into one string the remote shell parses again, so the quotes are lost and a ? * [ or {} in it globs (no matches found on a healthy host, home-config#2514). Safe form: the whole remote command as one quoted word, ssh <host> \"<cmd with inner 'quotes'>\"."
+  assert_line 'landed #42'
+  # NEGATIVE CONTROL: the whole remote command quoted (with an option before the host), a quote only in a local pipe and a step with no ssh draw none
+  assert_equal "$(grep -c '^deploy: warning:' <<<"$output")" 1
+  # the step's item carries it too, so whoever runs or retries the step reads the safe form
+  run awk '/It passes a quoted arg after ssh/ { print n + 0 } /^---$/ { n++ }' "$SANDBOX/aq.task"
+  assert_output 0
+}
+
 # ar-5861: home-config merged 23 ansible role changes that reached no host until ConvergenceDrift fired on five.
 @test "after-merge: a step the repo's after-merge file names for a changed path is added once per merge (ar-5861)" {
   local step='apply ansible to the drifted hosts' sha s
@@ -353,7 +371,8 @@ step_cmds() {
 
 # ar-5918: the item named no role, and one queued for a role swallowed a later merge of another.
 # hc-1185: one item a role, each naming the hosts and tags its apply runs.
-@test "after-merge: a {role} step adds one item per changed role with its role-targets command, and a queued one carries only the roles it names (ar-5918, hc-1185)" {
+# ar-10524: a role with a command is a deploy-step job item, which runs the command with --check --diff first.
+@test "after-merge: a {role} step adds one item per changed role with its role-targets command, a job item when it has one, and a queued one carries only the roles it names (ar-5918, hc-1185, ar-10524)" {
   local tpl='apply ansible role {role}' sha
   sha=$(printf '%s' "$tpl" | sha1sum | cut -c1-7)
   s() { printf 'after-merge-%s-%s-%s-r' "$sha" "${2:-42}" "$(printf '%s' "$1" | sha1sum | cut -c1-5)"; }
@@ -363,7 +382,7 @@ step_cmds() {
   cat >"$NOTES_FIXTURE/tree/targets.sh" <<'EOS'
 sed -n 's|^ansible/roles/\([^/]*\)/.*|\1|p' | sort -u | while read -r r; do
   case "$r" in ghost) echo "# $r: no site.yml play applies it to an inventory host" ;;
-  *) echo "ansible-playbook playbooks/site.yml --limit h-$r --tags $r  # $r" ;; esac
+  *) echo "cd ansible && ansible-playbook playbooks/site.yml --limit h-$r --tags $r  # $r" ;; esac
 done
 EOS
   printf '%s\n' '# the targets command' 'bash targets.sh' >"$NOTES_FIXTURE/role-targets"
@@ -384,17 +403,20 @@ EOS
   printf '%s\n' ansible/roles/time-sync/tasks/main.yml apps/x.yaml ansible/roles/ci-host/tasks/main.yml ansible/roles/ci-host/defaults/main.yml ansible/roles/ghost/tasks/main.yml ansible/roles/fleet-worker/README.md >"$NOTES_FIXTURE/files"
   run "$LAND" 42 --item ship
   assert_success
-  assert_line "after-merge: added $(s ci-host): apply ansible role ci-host"
-  assert_line "after-merge: added $(s time-sync): apply ansible role time-sync"
+  assert_line "after-merge: added $(s ci-host) as a job (deploy-step $(s ci-host)): apply ansible role ci-host"
+  assert_line "after-merge: added $(s time-sync) as a job (deploy-step $(s time-sync)): apply ansible role time-sync"
   # a role no play runs files no item: there is nothing to apply
   assert_line "after-merge: ghost reaches no host (no site.yml play applies it to an inventory host), so #42 adds no item for it"
   run cat "$SANDBOX/aq.add"
-  assert_output "add --project r --priority high --from item:ship --slug $(s ci-host) --tags needs:cluster check(deploy): apply ansible role ci-host (left by o/r#42)
-add --project r --priority high --from item:ship --slug $(s time-sync) --tags needs:cluster check(deploy): apply ansible role time-sync (left by o/r#42)"
+  assert_output "add --project r --priority high --from item:ship --slug $(s ci-host) --tags needs:cluster --mode job --run deploy-step $(s ci-host) check(deploy): apply ansible role ci-host (left by o/r#42)
+add --project r --priority high --from item:ship --slug $(s time-sync) --tags needs:cluster --mode job --run deploy-step $(s time-sync) check(deploy): apply ansible role time-sync (left by o/r#42)"
+  # the job's task carries the line deploy-step reads its repo and merge from
+  run grep -m1 -F 'leaves this step for every merge that changes' "$SANDBOX/aq.task"
+  assert_output --regexp '^o/r#42 \(merge [0-9a-f]+\) changed .* leaves this step for every merge that changes [^ ]+: apply ansible role '
   for r in ci-host time-sync; do
     run grep -cx "Roles: $r" "$SANDBOX/aq.task"
     assert_output 1
-    run grep -cx "Command: ansible-playbook playbooks/site.yml --limit h-$r --tags $r" "$SANDBOX/aq.task"
+    run grep -cx "Command: cd ansible && ansible-playbook playbooks/site.yml --limit h-$r --tags $r" "$SANDBOX/aq.task"
     assert_output 1
   done
   # a second run on the same merge files nothing new
@@ -410,9 +432,22 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   run "$LAND" 42 --item ship
   assert_success
   assert_line "after-merge: .agent-land/role-targets exited 3 (broken), so its roles' items carry no command"
+  # NEGATIVE CONTROL: with no command the item is a session, which works out what to apply
   assert_line "after-merge: added $(s ci-host): apply ansible role ci-host"
   run grep -c '^Command:' "$SANDBOX/aq.task"
   assert_output 0
+  run cat "$SANDBOX/aq.add"
+  refute_output --partial -- '--mode job'
+  # NEGATIVE CONTROL: a command that does not read as one shell command line, or a role name that is not one word, stays a session with its Command: line
+  : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs" >"$SANDBOX/aq.task"
+  printf '%s\n' 'echo "then check the hosts by hand  # ci-host"' >"$NOTES_FIXTURE/role-targets"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: added $(s ci-host): apply ansible role ci-host"
+  run grep -cx 'Command: then check the hosts by hand' "$SANDBOX/aq.task"
+  assert_output 1
+  run cat "$SANDBOX/aq.add"
+  refute_output --partial -- '--mode job'
   # with no role-targets file the role items still go out, one each, with no command
   rm "$NOTES_FIXTURE/role-targets"
   # a queued item naming both roles carries the next merge of either
@@ -446,6 +481,9 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_line "after-merge: added after-merge-$sha-42-r: apply ansible role all"
   run grep -c . "$SANDBOX/aq.add"
   assert_output 1
+  # NEGATIVE CONTROL: the item for all roles carries no command, so it is a session
+  run cat "$SANDBOX/aq.add"
+  refute_output --partial -- '--mode job'
   # a queued item with no Roles line (one filed by hand) covers no role, so the merge still gets its item
   : >"$SANDBOX/aq.add" >"$SANDBOX/aq.slugs"
   "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-40-r" 'check(deploy): by hand' >/dev/null
