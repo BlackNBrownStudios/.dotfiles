@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# claude-acct usage sources (lib/usage.sh): the gateway rows of sources.conf (teams, keys, route budgets), the gateway snapshot, models, and check pace and underuse.
+# claude-acct usage sources (store usage, src/acct/fetch.rs): the gateway rows of sources.conf (teams, keys, route budgets), the gateway snapshot, models, and check pace and underuse.
 # claude-acct reads no network: usage is seeded as cache files and curl is stubbed. The setup and stubs every claude_acct_*.bats loads are in claude_acct/common.bash.
 # shard-seconds: 59 (estimate from the test count of claude_acct.bats, which main run 46508954763 did not measure; tests/shard.sh reads it until main's table lists this file)
 
@@ -793,7 +793,7 @@ rpd_reads() { jq -nc --arg n "$1" '{status: "success", data: {resultType: "vecto
   [[ "$stderr" == *"codex2: rpd caps a gateway route, so a codex source has none"* ]] || fail "$stderr"
 }
 
-# queue_items <item json>... -- agent-queue answers source_live (--state running) and store route-paced
+# queue_items <item json>... -- agent-queue answers the srclive count (lives.rs, --state running) and store route-paced
 # (--state all --since) from these items, and nothing else
 queue_items() {
   printf '%s\n' "$@" > "$SANDBOX/queue.jsonl"

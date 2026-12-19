@@ -183,8 +183,10 @@ fn class_pr(
     let unlanded = checks == Some("SUCCESS")
         && state == "running"
         && *p.at("owner").at("human_merges") != Value::Bool(true);
-    let stuck = matches!(checks, Some("PENDING" | "EXPECTED"))
-        || unlanded
+    // A PR in GitHub's merge queue is landing with no session, whatever its item or head's rollup
+    // reads: #6074 sat at queue position 1 with its running item's session ended and was classed
+    // blocked (ar-10350).
+    let stuck = !enqueued && (matches!(checks, Some("PENDING" | "EXPECTED")) || unlanded)
         || !worked
             && (matches!(checks, Some("FAILURE" | "ERROR"))
                 || p.at("mergeable").as_str() == Some("CONFLICTING"));
@@ -406,13 +408,14 @@ mod tests {
     #[test]
     fn a_pr_in_the_merge_queue_is_worked_never_stranded_blocked_or_unread() {
         // (class, unread) of an ownerless PR idle 5h past its commit
-        let class = |mergeable: &str, queue: bool, at: i64| {
+        // (class, unread) of the PR with its checks and items (one per line)
+        let owned = |mergeable: &str, queue: bool, at: i64, checks: &str, items: &str| {
             let pr = format!(
-                r#"{{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"{mergeable}","merge_queue":{queue},"checks":"SUCCESS"}}"#
+                r#"{{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"{mergeable}","merge_queue":{queue},"checks":"{checks}"}}"#
             );
             let r = PrsIn {
                 prs: vals(&pr),
-                items: Vec::new(),
+                items: vals(items),
                 branches: Vec::new(),
                 lim: one("{}"),
                 off: Vec::new(),
@@ -427,14 +430,39 @@ mod tests {
                 .to_string();
             (c, !out.at("unread").items().is_empty())
         };
+        let class =
+            |mergeable: &str, queue: bool, at: i64| owned(mergeable, queue, at, "SUCCESS", "");
         let (h5, h30) = (1_796_688_000, 1_796_688_000 + 25 * 3_600);
         assert_eq!(class("UNKNOWN", true, h5), ("none".into(), false));
         assert_eq!(class("UNKNOWN", true, h30), ("none".into(), false));
         assert_eq!(class("CONFLICTING", true, h5), ("none".into(), false));
+        // ar-10350: #6074 at queue position 1, its running item's session ended, read green and then
+        // pending, and was classed blocked
+        let running = r#"{"slug":"i","state":"running","pr":"o/a#1"}"#;
+        assert_eq!(
+            owned("UNKNOWN", true, h30, "SUCCESS", running),
+            ("none".into(), false)
+        );
+        assert_eq!(
+            owned("UNKNOWN", true, h30, "PENDING", running),
+            ("none".into(), false)
+        );
+        assert_eq!(
+            owned("UNKNOWN", true, h30, "PENDING", ""),
+            ("none".into(), false)
+        );
         // NEGATIVE CONTROLS: the same PR out of the queue is unread, blocked or stranded
         assert_eq!(class("UNKNOWN", false, h5), ("none".into(), true));
         assert_eq!(class("CONFLICTING", false, h5), ("blocked".into(), false));
         assert_eq!(class("MERGEABLE", false, h30), ("stranded".into(), false));
+        assert_eq!(
+            owned("MERGEABLE", false, h30, "SUCCESS", running),
+            ("blocked".into(), false)
+        );
+        assert_eq!(
+            owned("MERGEABLE", false, h30, "PENDING", running),
+            ("blocked".into(), false)
+        );
     }
 
     #[test]

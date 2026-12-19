@@ -439,6 +439,23 @@ world_wt_private() {
   assert_output --regexp 'MIRROR +private +\.local/bin/svc'
 }
 
+@test "--missing costs no readlink per deployed path: the copy checks it drops are never run (hc-2234)" {
+  # A readlink stub counts the calls. Every pass of autopull runs --missing, and the per-path
+  # readlink forks of the copy checks cost ctl-hel1 about 35s a pass, all of it dropped after.
+  local real; real=$(command -v readlink)
+  printf '#!/bin/sh\necho x >>"%s/readlink.calls"\nexec %s "$@"\n' "$SANDBOX" "$real" >"$SANDBOX/bin/readlink"
+  chmod +x "$SANDBOX/bin/readlink"
+  world
+  calls() { : >"$SANDBOX/readlink.calls"; run "$DEPLOY" "$@"; assert_success; wc -l <"$SANDBOX/readlink.calls"; }
+  local few_m few_c many_m many_c i
+  few_m=$(calls --check --missing) few_c=$(calls --check)
+  for i in 1 2 3 4 5 6 7 8 9 10; do radd "$PUB" ".local/bin/t$i" "t$i" && link ".local/bin/t$i" "$PUB"; done
+  many_m=$(calls --check --missing) many_c=$(calls --check)
+  assert_equal "$many_m" "$few_m"
+  # Negative control: the full check does read every path, so the stub sees the ten new ones.
+  [ "$many_c" -ge $((few_c + 10)) ] || fail "--check made $few_c then $many_c readlink calls; the stub counts nothing"
+}
+
 @test "--missing --apply with nothing missing does nothing and says so" {
   world
   run "$DEPLOY" --apply --missing

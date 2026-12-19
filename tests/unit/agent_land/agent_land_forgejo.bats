@@ -101,8 +101,47 @@ load 'common'
   assert_output 1
 }
 
-@test "Forgejo: the base moves on again during the merged-up head's checks: merged up and re-checked again, not landed behind it (ar-6115)" {
+@test "Forgejo: the base moves on by one commit during the checks on files the head does not change: that green head lands behind it, no merge-up and no second run (ar-10593)" {
   forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' apps/litellm/README.md >"$NOTES_FIXTURE/base.files"
+  printf '%s\n' ansible/inventory.yml >"$NOTES_FIXTURE/head.files"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'fetch: origin/main moved on by 1 during the checks; landing that green head behind it (no strict checks on main)'
+  assert_line 'landed #42'
+  run grep -c '^checks: green$' <<<"$output"
+  assert_output 1
+  run grep -c '^git push -q origin' "$LOG"
+  assert_output 0
+  run grep -c '^git merge -q --no-edit .*origin/main$' "$LOG"
+  assert_output 0
+  run grep -c 'POST pulls/42/merge' "$LOG"
+  assert_output 1
+}
+
+@test "Forgejo: a base move on a file the head changes, far from the head's lines (home-config#2590), lands the green head behind it, though the token cannot read the rules (ar-10593)" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  : >"$NOTES_FIXTURE/fj.protections.403"
+  echo '{"name":"main","protected":true,"enable_status_check":true,"status_check_contexts":["checks / *"]}' >"$NOTES_FIXTURE/fj.branch"
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
+  printf '%s\n' docs/runbooks/fleet-worker.md .forgejo/workflows/checks.yaml >"$NOTES_FIXTURE/base.files"
+  printf '%s\n' docs/runbooks/fleet-worker.md ansible/inventory.yml >"$NOTES_FIXTURE/head.files"
+  printf '%s\n' '@@ -213,0 +214 @@' >"$NOTES_FIXTURE/hunks.base"
+  printf '%s\n' '@@ -9 +9 @@' '@@ -58 +58 @@' '@@ -62,2 +62,2 @@' >"$NOTES_FIXTURE/hunks.head"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'fetch: origin/main moved on by 1 during the checks; landing that green head behind it (no strict checks on main)'
+  assert_line 'landed #42'
+  run grep -c '^git push -q origin' "$LOG"
+  assert_output 0
+}
+
+@test "Forgejo: a base that moves on again by lines near the head's own during the merged-up head's checks is merged up and re-checked, not landed behind it (ar-6115)" {
+  forgejo
+  own_lines_move
   printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
   printf '0\n1\n3\n0\n' >"$NOTES_FIXTURE/behind.seq"
   run "$LAND" 42 --item ship
@@ -121,29 +160,20 @@ load 'common'
   [ "$(grep -n '^curl GET commits/.*/status' "$LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n '^curl POST pulls/42/merge' "$LOG" | cut -d: -f1)" ]
 }
 
-@test "Forgejo: a base that keeps moving through FJ_CATCHUP_MAX merged-up runs exits 3 with nothing merged (ar-6115)" {
+@test "Forgejo: a base that keeps changing the head's lines through CATCHUP_OVERLAP_WAITS runs exits 3 with nothing merged (ar-6115)" {
   forgejo
-  export AGENT_LAND_FJ_CATCHUP_MAX=2
+  own_lines_move
   printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
   printf '0\n' >"$NOTES_FIXTURE/behind.seq"
   printf '1\n' >"$NOTES_FIXTURE/behind"
   run "$LAND" 42 --item ship
   assert_failure 3
-  assert_output --partial 'origin/main moved on by 1 during each of 2 merged-up check runs'
-  assert_output --partial 'nothing merged'
+  assert_output --partial 'agent-land: origin/main moved on by 1 after 3 checks runs, and it changes files the head changes (.local/bin/agent-land): merge it, push and re-run once it settles'
   refute_output --partial 'landing that green head behind it'
   run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
-  assert_output 2
+  assert_output 3
   run grep -c 'pulls/42/merge' "$LOG"
   assert_output 0
-}
-
-@test "Forgejo --dry-run says a moved base is merged up and re-checked, landed behind only when the pick clears it (ar-6115)" {
-  forgejo
-  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
-  run "$LAND" 42 --item ship --dry-run
-  assert_success
-  assert_output --partial 'fetch: on Forgejo a base that moved on during the checks is merged up and re-checked every time'
 }
 
 @test "a Forgejo check that failed stops at checks, naming it; nothing merged" {
@@ -206,6 +236,35 @@ load 'common'
   run "$LAND" 42 --item ship
   assert_success
   assert_line 'checks: none reported'
+}
+
+@test "a Forgejo token that cannot read the rules reads the base's branch: it requires statuses, so a head with none is refused (ar-10593)" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  echo '[]' >"$NOTES_FIXTURE/fj.status"
+  export AGENT_LAND_CHECKS_TRIES=1 AGENT_LAND_CHECKS_POLL=0
+  : >"$NOTES_FIXTURE/fj.protections.403"
+  echo '{"name":"main","protected":true,"enable_status_check":true}' >"$NOTES_FIXTURE/fj.branch"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'origin/main requires checks, so Forgejo would refuse the merge'
+  run grep -c 'pulls/42/merge' "$LOG"
+  assert_output 0
+}
+
+@test "a Forgejo base whose rules and branch both go unread counts as strict: a move during the checks is merged up and re-checked, never landed behind (ar-10593)" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  : >"$NOTES_FIXTURE/fj.protections.403"
+  : >"$NOTES_FIXTURE/fj.branch.fail"
+  printf '0\n1\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_output --partial 'landing that green head behind it'
+  assert_line 'fetch: merged origin/main (1 behind) into the head and pushed it'
+  assert_line 'landed #42'
+  run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
+  assert_output 1
 }
 
 @test "a Forgejo merge refusal ends with Forgejo's reason, not only curl's status line" {

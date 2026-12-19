@@ -1,0 +1,829 @@
+//! The usage readers and their caches: each Claude account's plan windows (one 1-token call on the
+//! messages endpoint, whose ratelimit headers carry them), each source's reading (Codex rollouts,
+//! agy's /usage, the gateway's key and team budgets, or the host= row's own host), the session
+//! rate Prometheus measures, the 24 h spend, and the loop that turns them into usage rows (usage.rs)
+//! for the `usage` store op. Every reading is cached under the probe's cache dir for its TTL.
+
+use super::accounts::{accounts_in, env_set, stdout_of, Ctx};
+use super::lives::{self, Weights};
+use super::park::sys::bridge_out;
+use super::read;
+use super::route::{source_host, written_ago, Probe};
+use super::sources::{self, Conf, Source};
+use super::token;
+use super::usage::{self, Inputs};
+use crate::json::{self, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// The window a reading without its own length covers: a week, in seconds.
+const WEEK: i64 = 604800; // mechanism: the plan window is a week, no operator choice.
+
+const MESSAGES_URL: &str = "https://api.anthropic.com/v1/messages";
+
+/// What the readers work from: the probe (cache, TTL, harnesses.json, the bash libs, the clock),
+/// the sources file and this host's name, the process table and home, and the settings the entry
+/// read from pace.conf and the live overrides, as it passed them.
+pub struct Reader<'a> {
+    pub probe: &'a Probe,
+    pub sources: String,
+    pub me: String,
+    pub proc: PathBuf,
+    pub home: PathBuf,
+    /// PACE_SLACK_PCT and RESERVE_PCT as written, scaled by the machine-mode level per pass.
+    pub slack: String,
+    pub reserve: String,
+    /// The default rate of a source session, and of a Claude one, when Prometheus has none.
+    pub session_rate: String,
+    pub claude_rate: String,
+    pub weights: Weights,
+    pub overrides: String,
+    pub alert: String,
+    /// How long a measured session rate is kept, seconds.
+    pub rate_ttl: i64,
+}
+
+/// The cache file's text when it is nonempty and written less than `ttl` seconds ago.
+fn fresh(p: &Path, ttl: i64) -> Option<String> {
+    let text = fs::read_to_string(p).ok().filter(|t| !t.is_empty())?;
+    written_ago(p).is_some_and(|a| a < ttl).then_some(text)
+}
+
+/// The first line of `text` less its CR, `no answer` when it has none: why a probe got no headers.
+fn first_line(text: &str) -> String {
+    let l = text.lines().next().unwrap_or("").replace('\r', "");
+    if l.is_empty() {
+        "no answer".into()
+    } else {
+        l
+    }
+}
+
+/// The probe call's body: the haiku model harnesses.json names, and Claude Code's own system line
+/// (any other call is refused 429 with no headers).
+pub fn probe_body(harnesses: Option<&Value>) -> Option<String> {
+    let model = harnesses?.at("models").at("claude").at("haiku").as_str()?;
+    let msg = Value::obj(vec![
+        ("role", Value::Str("user".into())),
+        ("content", Value::Str("hi".into())),
+    ]);
+    Some(
+        Value::obj(vec![
+            ("model", Value::Str(model.into())),
+            ("max_tokens", Value::Num(1.0)),
+            (
+                "system",
+                Value::Str("You are Claude Code, Anthropic's official CLI for Claude.".into()),
+            ),
+            ("messages", Value::Arr(vec![msg])),
+        ])
+        .to_json(),
+    )
+}
+
+/// The first JSON document of agy's answer, null when it has none.
+fn first_doc(out: &str) -> Result<Value, String> {
+    let mut first = None;
+    for doc in json::stream(out) {
+        let Ok((v, _)) = doc else {
+            return Err("/usage answered no JSON".into());
+        };
+        first.get_or_insert(v);
+    }
+    Ok(first.unwrap_or(Value::Null))
+}
+
+fn window(b: &Value) -> Option<&str> {
+    b.at("window").as_str()
+}
+
+fn remaining(b: &Value) -> Option<f64> {
+    b.at("remaining_fraction").as_f64()
+}
+
+/// The buckets of `stem` in a /usage answer: those whose id is `<stem>-<window>`.
+fn stem_buckets<'a>(u: &'a Value, stem: &str) -> Vec<&'a Value> {
+    u.at("command")
+        .at("data")
+        .at("groups")
+        .items()
+        .iter()
+        .flat_map(|g| g.at("buckets").items())
+        .filter(|b| b.at("id").as_str() == Some(&format!("{stem}-{}", b.at("window").text())))
+        .collect()
+}
+
+/// Why the buckets of `stem` cannot be read: no weekly one, a window of another name, or one
+/// with no remaining fraction.
+fn bucket_fault(b: &[&Value], stem: &str) -> Option<String> {
+    if b.iter().all(|x| window(x) != Some("weekly")) {
+        return Some(format!("no bucket {stem}-weekly in /usage"));
+    }
+    if b.iter()
+        .any(|x| !matches!(window(x), Some("weekly" | "5h")))
+    {
+        let names = Value::Arr(b.iter().map(|x| x.at("window").clone()).collect());
+        return Some(format!(
+            "a window of unknown name {} in {stem}",
+            names.to_json()
+        ));
+    }
+    b.iter()
+        .any(|x| remaining(x).is_none())
+        .then(|| format!("a bucket of {stem} with no remaining_fraction"))
+}
+
+/// agy's `/usage` answer read into the usage endpoint's shape for the `<stem>-weekly` and
+/// `<stem>-5h` buckets, or why it cannot be.
+pub fn agy_usage(out: &str, stem: &str) -> Result<Value, String> {
+    let u = first_doc(out)?;
+    if u.at("status").as_str() != Some("SUCCESS") {
+        let (nothing, none) = (Value::Str("nothing".into()), Value::Str(String::new()));
+        return Err(format!(
+            "/usage answered {}: {}",
+            u.or("status", &nothing).text(),
+            u.or("error", &none).text()
+        ));
+    }
+    let b = stem_buckets(&u, stem);
+    if let Some(why) = bucket_fault(&b, stem) {
+        return Err(why);
+    }
+    let win = |w: &str| {
+        b.iter()
+            .find(|x| window(x) == Some(w))
+            .map_or(Value::Null, |x| {
+                let used = ((1.0 - remaining(x).unwrap_or(0.0)) * 1000.0).round() / 10.0;
+                Value::obj(vec![
+                    ("utilization", Value::Num(used)),
+                    ("resets_at", x.at("reset_time").clone()),
+                ])
+            })
+    };
+    let reached = b.iter().any(|x| remaining(x).is_some_and(|f| f <= 0.0));
+    Ok(Value::obj(vec![
+        ("plan", Value::Null),
+        ("five_hour", win("5h")),
+        ("seven_day", win("weekly")),
+        ("paced", Value::Bool(true)),
+        ("reached", Value::Bool(reached)),
+    ]))
+}
+
+/// The Prometheus query of the measured session rate: week percent per working session-hour over
+/// the last 6 h, of the Claude accounts or of one source. Only the accounts the numerator has a
+/// 6h-old sample for count their working sessions.
+pub fn rate_query(source: Option<&str>) -> String {
+    let sel = match source {
+        Some(s) => format!("account=\"{s}\""),
+        None => "kind=~\"claude|\"".into(),
+    };
+    format!(
+        "sum(clamp_min(max by (account) (claude_account_week_used_percent{{{sel}}}) - max by (account) (claude_account_week_used_percent{{{sel}}} offset 6h), 0)) / sum(avg_over_time((max by (account) (claude_account_working_cost{{{sel}}}))[6h:5m]) and on (account) max by (account) (claude_account_week_used_percent{{{sel}}} offset 6h)) / 6"
+    )
+}
+
+/// A Prometheus sample's value as a number (its value pair's second item, a string).
+fn prom_num(r: &Value) -> Option<f64> {
+    match r.at("value").items().get(1)? {
+        Value::Str(s) => s.trim().parse().ok(),
+        other => other.as_f64(),
+    }
+}
+
+/// The first result of a Prometheus answer as a number.
+fn first_result(text: &str) -> Option<f64> {
+    let v = json::parse(text)?;
+    prom_num(v.at("data").at("result").items().first()?)
+}
+
+/// Dollars each email spent in the last 24 h, from a Prometheus answer; `None` when it is not one.
+pub fn spend_of(text: &str) -> Option<Value> {
+    let v = json::parse(text)?;
+    let mut out = Value::Obj(Vec::new());
+    for r in v.at("data").at("result").items() {
+        let none = Value::Str(String::new());
+        let key = r.at("metric").or("user_email", &none).text();
+        out.put(&key, Value::Num(prom_num(r)?));
+    }
+    Some(out)
+}
+
+/// The installed Claude Code's version, for the probe's User-Agent; read once per process, `2`
+/// when `claude --version` says nothing.
+fn claude_version() -> &'static str {
+    static VER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    VER.get_or_init(|| {
+        stdout_of(
+            Command::new("claude")
+                .arg("--version")
+                .stderr(Stdio::null()),
+        )
+        .and_then(|v| v.split_whitespace().next().map(str::to_string))
+        .unwrap_or_else(|| "2".into())
+    })
+}
+
+/// The response headers of one probe call with token `tok` and `body`, empty when curl gave none.
+/// The token goes in on stdin (-K -): argv is readable by every process on the machine.
+fn probe_headers(tok: &str, body: &str) -> String {
+    let mut curl = Command::new("curl");
+    curl.args(["-sS", "-m", "10", "-K", "-", "-D", "-", "-o", "/dev/null"])
+        .arg(MESSAGES_URL)
+        .args(["-H", "anthropic-version: 2023-06-01"])
+        .args(["-H", "anthropic-beta: oauth-2025-04-20"])
+        .arg("-H")
+        .arg(format!(
+            "User-Agent: claude-cli/{} (external, cli)",
+            claude_version()
+        ))
+        .args(["-H", "x-app: cli", "-H", "content-type: application/json"])
+        .args(["-d", body])
+        .stderr(Stdio::null());
+    let header = format!("header = \"Authorization: Bearer {tok}\"\n");
+    token::run_with_stdin(&mut curl, header.as_bytes(), Stdio::piped())
+        .map(|(_, out)| String::from_utf8_lossy(&out).into_owned())
+        .unwrap_or_default()
+}
+
+/// `m` on stderr under `who`, and no reading.
+fn say(who: &str, m: &str) -> Option<String> {
+    eprintln!("claude-acct: {who}: {m}");
+    None
+}
+
+fn number(what: &str, v: &str) -> Result<f64, String> {
+    v.trim()
+        .parse()
+        .map_err(|_| format!("{what} is not a number: {v}"))
+}
+
+impl Reader<'_> {
+    fn cache(&self) -> &Path {
+        &self.probe.cache
+    }
+
+    /// `body` written to `<cache>/<file>` through a temp file beside it, so a reader never sees half
+    /// of it; false when it could not be.
+    fn keep(&self, file: &str, body: &str) -> bool {
+        let tmp = self.cache().join(format!(".{file}.{}", std::process::id()));
+        let ok = fs::create_dir_all(self.cache()).is_ok()
+            && fs::write(&tmp, body).is_ok()
+            && fs::rename(&tmp, self.cache().join(file)).is_ok();
+        if !ok {
+            let _ = fs::remove_file(&tmp);
+        }
+        ok
+    }
+
+    /// Account `name`'s windows, in the usage endpoint's shape. The usage endpoint refuses the
+    /// setup token (403), but every call on the messages endpoint answers with the plan's windows
+    /// in its anthropic-ratelimit-unified-* headers, so one 1-token call reads them; a call refused
+    /// at the limit still carries them. No token is no call: the token reader's own line (rbw
+    /// locked) says why, so a failed read names its fix.
+    pub fn fetch(&self, name: &str) -> Option<String> {
+        let file = format!("{name}.json");
+        if let Some(t) = fresh(&self.cache().join(&file), self.probe.ttl) {
+            return Some(t);
+        }
+        let exe = crate::front::own_exe().ok()?;
+        let ctx = Ctx::new(&crate::front::bash_dir(&exe, "claude-acct").ok()?);
+        let tok = token::token_of(&ctx, name)?;
+        let Some(body) = probe_body(self.probe.harnesses().as_ref()) else {
+            eprintln!(
+                "claude-acct: {name} usage read failed: {} names no models.claude.haiku for the probe",
+                self.probe.harnesses.display()
+            );
+            return None;
+        };
+        let hdrs = probe_headers(&tok, &body);
+        match read::ratelimit(&hdrs) {
+            Some(v) => {
+                let text = format!("{}\n", v.to_json());
+                self.keep(&file, &text);
+                Some(text)
+            }
+            None => {
+                eprintln!(
+                    "claude-acct: {name} usage read failed: {}",
+                    first_line(&hdrs)
+                );
+                None
+            }
+        }
+    }
+
+    /// agy's /usage for the buckets of `stem`. A failed read is remembered for TTL
+    /// (`agy-<stem>.failed`, its reason), so a machine where agy is logged out costs one wait a TTL.
+    pub fn read_agy(&self, stem: &str) -> Option<String> {
+        let failed = self.cache().join(format!("agy-{stem}.failed"));
+        if failed.is_file() {
+            if let Some(a) = written_ago(&failed).filter(|a| *a < self.probe.ttl) {
+                let why = fs::read_to_string(&failed).unwrap_or_default();
+                eprintln!(
+                    "claude-acct: agy: {why} (read {a} s ago; retried after {} s)",
+                    self.probe.ttl
+                );
+                return None;
+            }
+        }
+        fs::create_dir_all(self.cache()).ok()?;
+        let bound = env_set("CLAUDE_ACCT_AGY_TIMEOUT").unwrap_or_else(|| "30".into()); // mechanism: a guard on a hung agy call
+        let agy = env_set("CLAUDE_ACCT_AGY").unwrap_or_else(|| "agy".into());
+        let out = crate::output(
+            Command::new("timeout")
+                .args([
+                    "-k",
+                    "5",
+                    &bound,
+                    &agy,
+                    "--output-format",
+                    "json",
+                    "-p",
+                    "/usage",
+                ])
+                .current_dir(self.cache())
+                .stdin(Stdio::null())
+                .stderr(Stdio::null()),
+        );
+        let read = match out {
+            Ok(o) if o.status.success() => agy_usage(&String::from_utf8_lossy(&o.stdout), stem),
+            out => {
+                use std::os::unix::process::ExitStatusExt;
+                let rc = out.map_or(127, |o| {
+                    o.status
+                        .code()
+                        .unwrap_or_else(|| 128 + o.status.signal().unwrap_or(0))
+                });
+                Err(format!(
+                    "/usage failed or timed out (exit {rc}): not logged in, or not installed"
+                ))
+            }
+        };
+        match read {
+            Ok(v) => {
+                let _ = fs::remove_file(&failed);
+                Some(format!("{}\n", v.to_json()))
+            }
+            Err(why) => {
+                let _ = fs::write(&failed, &why);
+                eprintln!("claude-acct: agy: {why}");
+                None
+            }
+        }
+    }
+
+    /// The reading of a source that is not a Claude account, cached for TTL (a Codex one only until
+    /// Codex refuses a run, which its rollouts show at once). A host= row is read on its host.
+    pub fn fetch_source(&self, s: &Source) -> Option<String> {
+        let (name, kind, r) = (&s.name, s.kind.as_str(), &s.reference);
+        let file = format!("{name}.json");
+        let cache = self.cache().join(&file);
+        if let Some(t) = fresh(&cache, self.probe.ttl) {
+            if !(kind == "codex" && read::refused_since(Path::new(r), &cache)) {
+                return Some(t);
+            }
+        }
+        let src = fs::read_to_string(&self.sources).unwrap_or_default();
+        let out = match source_host(&src, &self.me, name) {
+            Some(host) => self.probe.read_remote(&host, name, &self.sources)?,
+            None => self.read_source(s)?,
+        };
+        let out = out.trim_end_matches('\n');
+        if out.is_empty() {
+            return None;
+        }
+        let text = format!("{out}\n");
+        self.keep(&file, &text).then_some(text)
+    }
+
+    fn read_source(&self, s: &Source) -> Option<String> {
+        let r = &s.reference;
+        match s.kind.as_str() {
+            "codex" => match read::codex(r, self.probe.now as f64, WEEK as f64) {
+                Ok(v) => Some(v.to_json()),
+                Err(e) => say("codex", &e),
+            },
+            kind @ ("litellm-key" | "litellm-team") => self.read_litellm(&s.name, kind, r),
+            "agy" => self.read_agy(r),
+            kind => say(
+                &s.name,
+                &format!("unknown kind '{kind}' (codex, agy, litellm-key, litellm-team)"),
+            ),
+        }
+    }
+
+    /// A gateway budget: the key's own (`litellm-key`) or its team's, with the refusal the
+    /// gateway's log shows for the key's first model.
+    fn read_litellm(&self, name: &str, kind: &str, r: &str) -> Option<String> {
+        if fs::File::open(r).is_err() {
+            return say(name, &format!("no key file {r}"));
+        }
+        let get = |path: &str, field: &str| {
+            self.probe
+                .gateway_get(r, path)
+                .and_then(|t| json::parse(&t))
+                .map(|v| v.at(field).clone())
+                .filter(Value::truthy)
+        };
+        let Some(info) = get("/key/info", "info") else {
+            return say(name, "could not read the key's info from the gateway");
+        };
+        let models = info.at("models").items();
+        let model = models.first().filter(|m| m.truthy()).map(Value::text);
+        let refused = (self.probe).gateway_refused(r, model.as_deref().unwrap_or(""), &kind[8..]);
+        let refused = json::parse(refused.trim()).unwrap_or(Value::Null);
+        if kind == "litellm-key" {
+            return read::budget(&info, &refused).map(|v| v.to_json());
+        }
+        let team = info.at("team_id");
+        if !team.truthy() {
+            return say(name, "the key is in no team");
+        }
+        let team = team.text();
+        get(&format!("/team/info?team_id={team}"), "team_info")
+            .and_then(|t| read::budget(&t, &refused))
+            .map(|v| v.to_json())
+            .or_else(|| {
+                say(
+                    name,
+                    &format!("could not read team {team} from the gateway"),
+                )
+            })
+    }
+
+    /// The account names (a source may not take one) and the rows of the sources file, with the
+    /// warnings its parse gave; none when there is no sources file.
+    pub fn source_rows(&self) -> (Vec<Source>, Vec<String>) {
+        let Ok(text) = fs::read_to_string(&self.sources) else {
+            return (Vec::new(), Vec::new());
+        };
+        let names: Vec<String> = self.accounts().into_iter().map(|(n, _)| n).collect();
+        let home = self.home.to_string_lossy();
+        let conf = Conf {
+            path: &self.sources,
+            accounts: &names,
+            home: &home,
+            overrides: &self.overrides,
+            alert: &self.alert,
+        };
+        sources::parse(&text, &conf)
+    }
+
+    fn accounts(&self) -> Vec<(String, String)> {
+        accounts_in(&agent_core::account::accounts_file(), &self.home)
+    }
+
+    /// The week percent one working session burns an hour: Prometheus's measure over the last 6 h,
+    /// of the Claude accounts or of `source`, kept for RATE_TTL; the pace.conf default when it has
+    /// none in (0, 10). `nospend` asks Prometheus nothing and reads a kept one at any age.
+    pub fn session_rate(&self, nospend: bool, source: Option<&str>) -> String {
+        let (file, dflt) = match source {
+            Some(s) => (format!("session_rate.{s}"), &self.session_rate),
+            None => ("session_rate".to_string(), &self.claude_rate),
+        };
+        let path = self.cache().join(&file);
+        let kept = fs::read_to_string(&path).ok().filter(|t| !t.is_empty());
+        if let Some(t) = kept {
+            if nospend || written_ago(&path).is_some_and(|a| a < self.rate_ttl) {
+                return t.trim_end_matches('\n').to_string();
+            }
+        }
+        if nospend {
+            return dflt.clone();
+        }
+        let r = self
+            .probe
+            .prom_q(&rate_query(source), None)
+            .and_then(|t| first_result(&t))
+            .filter(|r| *r > 0.0 && *r < 10.0)
+            .map_or_else(|| dflt.clone(), json::num);
+        self.keep(&file, &format!("{r}\n"));
+        r
+    }
+
+    fn spend_24h(&self) -> Value {
+        self.probe
+            .prom_q(
+                "sum by (user_email) (increase(claude_code_cost_usage_USD_total[24h]))",
+                None,
+            )
+            .and_then(|t| spend_of(&t))
+            .unwrap_or(Value::Null)
+    }
+
+    /// Slack and reserve scaled by the machine-mode level (the room verdict is for automatic
+    /// starts; pick's rank, which `cl` uses, keeps the conf's own reserve), then each source's own
+    /// reserve scaled the same way, in one call; why not when the level cannot be read.
+    fn scaled(&self, own: &[&str]) -> Result<Vec<String>, String> {
+        let mut args = vec![
+            "CLAUDE_ACCT_PACE_SLACK_PCT",
+            &self.slack,
+            "CLAUDE_ACCT_RESERVE_PCT",
+            &self.reserve,
+        ];
+        for r in own {
+            args.extend(["CLAUDE_ACCT_RESERVE_PCT", r]);
+        }
+        let lib = self.probe.lib.join("machine-mode.sh");
+        let got: Vec<String> = bridge_out(&lib, "level_scale", &args, &[])
+            .map(|o| o.split_whitespace().map(str::to_string).collect())
+            .unwrap_or_default();
+        if got.len() != 2 + own.len() {
+            return Err(format!(
+                "the machine-mode level could not be read ({})",
+                lib.display()
+            ));
+        }
+        Ok(got)
+    }
+
+    /// The rows a pass reads: each account, then (`all`) each source row, each limited to the
+    /// names `only` lists when it lists any.
+    fn rows_of(&self, all: bool, only: &str) -> Vec<Source> {
+        let mut rows: Vec<Source> = self
+            .accounts()
+            .into_iter()
+            .filter(|(n, _)| sources::wants(only, n))
+            .map(|(name, dir)| Source {
+                name,
+                kind: "claude".into(),
+                reference: dir,
+                ..Source::default()
+            })
+            .collect();
+        if all {
+            let (src, warn) = self.source_rows();
+            warn.iter().for_each(|w| eprintln!("{w}"));
+            rows.extend(src.into_iter().filter(|s| sources::wants(only, &s.name)));
+        }
+        rows
+    }
+
+    /// What every row of a pass reads alike: the scaled slack and reserves, the 24 h spend, the
+    /// live sessions, the over factor, the Claude session rate and each source's live count.
+    fn pass(&self, rows: &[Source], nospend: bool, all: bool) -> Result<Pass, String> {
+        let own: Vec<&str> = rows
+            .iter()
+            .filter(|s| !s.reserve.is_empty())
+            .map(|s| s.reserve.as_str())
+            .collect();
+        let scaled = self.scaled(&own)?;
+        let srclive = if all {
+            lives::source_counts(
+                self.probe.harnesses().as_ref(),
+                &lives::running_agents(),
+                &lives::pending_harnesses(),
+            )
+        } else {
+            Value::Obj(Vec::new())
+        };
+        Ok(Pass {
+            nospend,
+            slack: number("slack", &scaled[0])?,
+            reserve: number("reserve", &scaled[1])?,
+            default_reserve: number("--reserve", &self.reserve)?,
+            own: scaled[2..].to_vec(),
+            spend: if nospend {
+                Value::Null
+            } else {
+                self.spend_24h()
+            },
+            lives: self.weights.lives(&self.proc, &self.home, self.probe.now),
+            over: usage::over_factor()?,
+            claude_rate: match rows.iter().any(|s| s.kind == "claude") {
+                true => self.session_rate(nospend, None),
+                false => String::new(),
+            },
+            srclive,
+        })
+    }
+
+    /// Row `s`'s reading and the rate its sessions burn: an account's own probe and the Claude
+    /// rate, a source's reading and its rate (a dollar budget has no pace: the default).
+    fn reading(&self, s: &Source, p: &Pass) -> (Option<Value>, String) {
+        let (text, rate) = if s.kind == "claude" {
+            (self.fetch(&s.name), p.claude_rate.clone())
+        } else if s.kind.starts_with("litellm-") {
+            (self.fetch_source(s), self.session_rate.clone())
+        } else {
+            let rate = self.session_rate(p.nospend, Some(&s.name));
+            (self.fetch_source(s), rate)
+        };
+        (text.and_then(|t| object_of(&s.name, &t)), rate)
+    }
+
+    /// `(live, working, cost, email)` of row `s`: an account's sessions and its email, a source's
+    /// running and pending harnesses, counted alike.
+    fn live_of(&self, s: &Source, p: &Pass) -> (f64, f64, f64, String) {
+        if s.kind != "claude" {
+            let n = p.srclive.at(&s.name).as_f64().unwrap_or(0.0);
+            return (n, n, n, String::new());
+        }
+        let (l, w, c) = lives::count(&p.lives, &s.reference);
+        let dir = match s.reference.as_str() {
+            "" => self.home.clone(),
+            d => PathBuf::from(d),
+        };
+        (l, w, c, super::core::email_of(&dir.join(".claude.json")))
+    }
+
+    /// One usage row (usage.rs) of `s`; `own` is its own reserve as the level scaled it.
+    fn row(&self, s: &Source, p: &Pass, own: Option<&str>) -> Result<Value, String> {
+        let (usage, rate) = self.reading(s, p);
+        // the cache file outlives its TTL, so its age is when the account was last read
+        let read_at = match (&usage, s.kind.as_str()) {
+            (None, "claude") => mtime(&self.cache().join(format!("{}.json", s.name))),
+            _ => String::new(),
+        };
+        let (live, working, cost, email) = self.live_of(s, p);
+        let (room_reserve, reserve) = match own {
+            None => (p.reserve, p.default_reserve),
+            Some(scaled) => (
+                number("reserve", scaled)?,
+                number(&format!("{}'s reserve", s.name), &s.reserve)?,
+            ),
+        };
+        let rate = number("the session rate", &rate).unwrap_or_else(|e| {
+            eprintln!("claude-acct: {}: {e}", s.name);
+            0.0
+        });
+        Ok(usage::row(&Inputs {
+            name: s.name.clone(),
+            kind: s.kind.clone(),
+            dir: s.reference.clone(),
+            email,
+            state: if usage.is_some() { "ok" } else { "unread" }.into(),
+            parent: s.parent.clone(),
+            max_live: s.max_live.clone(),
+            alert: s.alert.clone(),
+            basis: s.basis.clone(),
+            run_usd: s.run_usd.clone(),
+            rpd: s.rpd.clone(),
+            read_at,
+            live,
+            working,
+            cost,
+            spend: p.spend.clone(),
+            now: self.probe.now,
+            reserve,
+            rate,
+            slack: p.slack,
+            room_reserve,
+            week: WEEK,
+            over: p.over,
+            usage: usage.unwrap_or(Value::Obj(Vec::new())),
+        }))
+    }
+
+    /// One usage row per account the accounts file lists, then (`all`) per row of the sources
+    /// file, each limited to the names `only` lists when it lists any. `nospend` asks Prometheus
+    /// nothing (no 24 h spend, the kept or default rates). Rows in the usage-row model (usage.rs),
+    /// folded onto their parents under `all`.
+    pub fn usage(&self, nospend: bool, all: bool, only: &str) -> Result<Vec<Value>, String> {
+        let rows = self.rows_of(all, only);
+        if rows.is_empty() {
+            return Ok(Vec::new()); // a pass with no rows reads nothing, so nothing can fail it
+        }
+        let p = self.pass(&rows, nospend, all)?;
+        let mut own = p.own.iter();
+        let mut out = Vec::new();
+        for s in &rows {
+            let mine = (!s.reserve.is_empty()).then(|| own.next().map_or("", String::as_str));
+            out.push(self.row(s, &p, mine)?);
+        }
+        Ok(if all { usage::fold(out) } else { out })
+    }
+}
+
+/// What every row of one usage pass shares (`Reader::pass`).
+struct Pass {
+    nospend: bool,
+    slack: f64,
+    reserve: f64,
+    default_reserve: f64,
+    /// Each source's own reserve as the level scaled it, in row order.
+    own: Vec<String>,
+    spend: Value,
+    lives: Vec<lives::Life>,
+    over: f64,
+    claude_rate: String,
+    srclive: Value,
+}
+
+/// A reading parsed, when it is a JSON object; said on stderr when it is not.
+fn object_of(name: &str, text: &str) -> Option<Value> {
+    match json::parse(text) {
+        Some(v @ Value::Obj(_)) => Some(v),
+        _ => {
+            eprintln!(
+                "claude-acct: {name}: its reading is not a JSON object: {}",
+                json::head(text.trim_end(), 80)
+            );
+            None
+        }
+    }
+}
+
+/// The file's mtime in epoch seconds, empty when it is not there.
+fn mtime(p: &Path) -> String {
+    fs::metadata(p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(String::new(), |d| d.as_secs().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn agy(groups: &str) -> String {
+        format!(
+            r#"{{"status":"SUCCESS","command":{{"data":{{"groups":[{{"buckets":{groups}}}]}}}}}}"#
+        )
+    }
+
+    #[test]
+    fn agy_reads_the_weekly_and_5h_buckets_of_its_stem() {
+        let out = agy(
+            r#"[{"id":"g-weekly","window":"weekly","remaining_fraction":0.7,"reset_time":"T1"},
+                {"id":"g-5h","window":"5h","remaining_fraction":0,"reset_time":"T2"},
+                {"id":"o-weekly","window":"weekly","remaining_fraction":0.1}]"#,
+        );
+        assert_eq!(
+            agy_usage(&out, "g").unwrap().to_json(),
+            r#"{"plan":null,"five_hour":{"utilization":100,"resets_at":"T2"},"seven_day":{"utilization":30,"resets_at":"T1"},"paced":true,"reached":true}"#
+        );
+    }
+
+    #[test]
+    fn agy_says_why_it_cannot_read_an_answer() {
+        assert_eq!(agy_usage("", "g").unwrap_err(), "/usage answered nothing: ");
+        assert_eq!(
+            agy_usage("nope", "g").unwrap_err(),
+            "/usage answered no JSON"
+        );
+        assert_eq!(
+            agy_usage(r#"{"status":"ERROR","error":"denied"}"#, "g").unwrap_err(),
+            "/usage answered ERROR: denied"
+        );
+        assert_eq!(
+            agy_usage(
+                &agy(r#"[{"id":"g-5h","window":"5h","remaining_fraction":1}]"#),
+                "g"
+            )
+            .unwrap_err(),
+            "no bucket g-weekly in /usage"
+        );
+        let odd = r#"[{"id":"g-weekly","window":"weekly","remaining_fraction":1},{"id":"g-day","window":"day","remaining_fraction":1}]"#;
+        assert_eq!(
+            agy_usage(&agy(odd), "g").unwrap_err(),
+            r#"a window of unknown name ["weekly","day"] in g"#
+        );
+        let bare = r#"[{"id":"g-weekly","window":"weekly"}]"#;
+        assert_eq!(
+            agy_usage(&agy(bare), "g").unwrap_err(),
+            "a bucket of g with no remaining_fraction"
+        );
+    }
+
+    #[test]
+    fn the_probe_names_the_haiku_model_and_claude_codes_system_line() {
+        let h = json::parse(r#"{"models":{"claude":{"haiku":"claude-haiku-x"}}}"#).unwrap();
+        assert_eq!(
+            probe_body(Some(&h)).unwrap(),
+            r#"{"model":"claude-haiku-x","max_tokens":1,"system":"You are Claude Code, Anthropic's official CLI for Claude.","messages":[{"role":"user","content":"hi"}]}"#
+        );
+        assert_eq!(probe_body(Some(&json::parse("{}").unwrap())), None);
+        assert_eq!(probe_body(None), None);
+    }
+
+    #[test]
+    fn the_rate_query_selects_the_claude_accounts_or_one_source() {
+        let q = rate_query(None);
+        assert!(q.starts_with(
+            r#"sum(clamp_min(max by (account) (claude_account_week_used_percent{kind=~"claude|"})"#
+        ));
+        assert!(q.ends_with(r#"offset 6h)) / 6"#));
+        assert!(
+            rate_query(Some("codex")).contains(r#"claude_account_working_cost{account="codex"}"#)
+        );
+    }
+
+    #[test]
+    fn prometheus_answers_read_as_a_rate_and_a_spend() {
+        let a = r#"{"data":{"result":[{"metric":{"user_email":"a@x"},"value":[1,"0.25"]},{"metric":{},"value":[1,"2"]}]}}"#;
+        assert_eq!(first_result(a), Some(0.25));
+        assert_eq!(spend_of(a).unwrap().to_json(), r#"{"a@x":0.25,"":2}"#);
+        assert_eq!(first_result(r#"{"data":{"result":[]}}"#), None);
+        assert_eq!(spend_of("nope"), None);
+    }
+
+    #[test]
+    fn a_probe_with_no_headers_says_what_came_back() {
+        assert_eq!(first_line("HTTP/2 429\r\nx: y"), "HTTP/2 429");
+        assert_eq!(first_line(""), "no answer");
+    }
+}

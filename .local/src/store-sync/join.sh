@@ -74,9 +74,7 @@ carry_old() {
     case $? in
       0) log "JOIN: merged the old store's writes; left out $paths path(s) and $rows row(s) origin had deleted, which stay in $old" ;;
       2) log "JOIN: the old store's writes conflict with the new clone in ${CONFLICT_FILES:-some files}; they stay in $old" ;;
-      3) log "JOIN: the merge of the old store's writes was refused (${MERGE_ERR:-git}); they stay in $old" ;;
-      *) log "ERROR: the join's merge of the old store's writes was refused and could not be aborted; in $STORE: git merge --abort, then store-sync (the writes stay in $old)"
-        exit 1 ;;
+      *) log "JOIN: the merge of the old store's writes was refused (${MERGE_ERR:-git}); they stay in $old" ;;
     esac
   fi
 }

@@ -65,6 +65,11 @@ pub fn digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// A `\w` character, one a `\b` stands beside: a letter, digit or underscore.
+pub fn word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
 /// `a` against `b` in the locale's collation, ties (and a string holding a NUL) broken by bytes, as
 /// GNU sort orders lines; under C or POSIX this is byte order.
 pub fn collate(a: &str, b: &str) -> Ordering {
@@ -159,6 +164,18 @@ impl Ere {
                 }
             }
         })
+    }
+
+    /// Each match's text, leftmost longest, left to right, as `grep -oE` prints a line's.
+    pub fn each(&self, text: &str) -> Vec<String> {
+        let hits = std::cell::RefCell::new(Vec::new());
+        self.sed(text, true, |_, t, g| {
+            if let Some((a, b)) = g[0].filter(|(a, b)| a < b) {
+                hits.borrow_mut()
+                    .push(String::from_utf8_lossy(&t[a..b]).into_owned());
+            }
+        });
+        hits.into_inner()
     }
 
     /// The match loop of [`Ere::replace`], `emit` writing each match's replacement from the text's

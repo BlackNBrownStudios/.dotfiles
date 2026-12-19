@@ -135,9 +135,6 @@ dead_ask_tag() {
   return 0
 }
 
-# ask_options <id> -> the ask's answer vocabulary, one option per line; nothing when it has none.
-ask_options() { aq_store ask-options "$1" --asks "$AQ_ASKS" || store_rc $?; }
-
 # pr_state <owner/repo#N> [now] -> the PR's state (MERGED, OPEN, CLOSED), or nothing when its forge cannot say,
 # cached as src/queue/hold.rs pr_state says (MERGED for good, any other answer AQ_PR_TTL seconds). With `now`, for a proof that
 # it merged (landed_pr, drop --done-by), only a cached MERGED answers and any other state is read from its forge now
@@ -234,8 +231,8 @@ admit_run() {
 # else queue.AQ_HELD_DAYS. The op checks it is a whole number above 0 (admit.rs held_days).
 held_days_setting() { printf '%s' "${AGENT_QUEUE_HELD_DAYS:-$(settings_get queue.AQ_HELD_DAYS)}"; }
 
-# (AQ_ITEM_PLAN, set by add --plan alone: the entry point unsets it): the plan is work already given, and its
-# phases chain by item after:, which a board row cannot carry once the row goes through intake. The kind is what
+# (AQ_ITEM_PLAN, set by add --plan alone: the entry point unsets it): the plan is work already given; its first
+# phase goes in as an item and each later one is a row gated #after/ the one before (ar-10518). The kind is what
 # `agent-panel caller` derives from the cgroup and the claude ancestor (lib/caller.sh), never a variable the
 # caller sets: before ar-6691 any shell passed with AGENT_QUEUE_PULL=dispatch. Any other add, a dispatch-run
 # agent's or a filer's, is filed on the board instead and exits AQ_EX_HELD (admit.rs board_hold).

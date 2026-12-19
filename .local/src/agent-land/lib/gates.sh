@@ -334,6 +334,16 @@ merge_failed() {
   fail merge "$1"
 }
 
+# merge_conflicted MSG: the merge queue read the PR conflicting with <base> (pr_queue_wait status 3: mergeable
+# CONFLICTING with auto-merge set, which GitHub never enqueues, or a merge_conflict removal). It exits 3 as
+# queue_conflict does, so the session merges <base> in and re-runs, never a re-run of an exit 1 (#6095, ar-10224).
+merge_conflicted() {
+  validate_merge_handoff "$1"
+  printf 'agent-land: %s\n' "$1" >&2
+  land_failed conflict "$1"
+  exit 3
+}
+
 validate_merge_handoff() {
   [ "$verdict" = pass ] || return 0
   [[ "$1" != *"was closed while in"* ]] || return 0
@@ -664,7 +674,7 @@ split_gate() {
   local hits open
   # gate: al-split-gate
   hits=$(pr_open_naming "$item") ||
-    { pair_held_requeue "the search for open PRs naming $item"; die "split: the search for open PRs naming $item failed, nothing touched: $(lastline "$hits"); re-run"; }
+    { pair_held_requeue "the search for open PRs naming $item" "$(lastline "$hits")"; die "split: the search for open PRs naming $item failed, nothing touched: $(lastline "$hits"); re-run"; }
   open=$(jq -r --arg s "$item" --arg me "${pr_ref,,}" --arg f "$(pr_forge)" "$FIRST_ITEM_JQ"' .[]
     | select(first_item == $s)
     | select(.forge != $f or (.repository.nameWithOwner + "#" + (.number | tostring) | ascii_downcase) != $me)
@@ -683,21 +693,29 @@ split_gate() {
 # public #5420 while its private half sat on ar-8413-compact-bound with no PR, so queue doc stayed red on every
 # private PR until #385 merged it (2026-12-10, ar-8778). A pair checkout that is absent is said and skipped; one whose
 # origin or PRs cannot be read refuses, as every split gate does, and --partial is the way out.
+# A Forgejo pair whose origin cannot be listed while the forgejo hold stands for the item (PAIR_HOLD: the private forge
+# is down) is read from its last snapshot instead: the checkout's cached origin heads (pair_cached_heads) and the PR
+# store's PRs of each branch (store_branch_prs), never the forge, so a public landing goes through while it is down
+# (ar-9975). Either one missing, or no hold, refuses as before.
 pair_branch_gate() {
-  local pair out ref b prs bare=()
+  local pair out ref b prs store='' bare=()
   case "${pr_ref%#*}" in
   */.dotfiles) pair=${OVERLAY_PRIVATE:-$PRIV} ;;
   */.dotfiles-private) pair=$PUB ;;
   *) return 0 ;;
   esac
   is_repo_root "$pair" || { echo "split: no checkout of the pair repo at $pair, so its pushed branches for $item are unread" >&2; return 0; }
-  out=$(git -C "$pair" ls-remote --heads origin "$item" "$item-*" 2>&1) ||
-    { pair_held_requeue "listing the branches of $pair"; die "split: listing the branches of $pair named for $item failed, nothing touched: $(lastline "$out"); re-run"; }
+  if ! out=$(git -C "$pair" ls-remote --heads origin "$item" "$item-*" 2>&1); then
+    held_for_item "$PAIR_HOLD" && store=$(pair_cached_heads "$pair" "$(lastline "$out")") ||
+      { pair_held_requeue "listing the branches of $pair" "$store"; die "split: listing the branches of $pair named for $item failed, nothing touched: $(lastline "$out")${store:+; $store}; re-run"; }
+    out=$(sed 1d <<<"$store") store=${store%%$'\n'*}
+  fi
   while read -r _ ref; do
     # ls-remote matches a pattern against the tail of a ref, so wip/<item> and the like come back too: only a head named for the item counts.
     [ "$ref" = "refs/heads/$item" ] || [[ "$ref" == "refs/heads/$item-"* ]] || continue
     b=${ref#refs/heads/}
-    prs=$(so_branch_prs "$pair" "$b") || { pair_held_requeue "reading the PRs of $pair's branch $b"; die "split: reading the PRs of $pair's branch $b failed, nothing touched; re-run"; }
+    if [ -n "$store" ]; then prs=$(store_branch_prs "$store" "$b"); else prs=$(so_branch_prs "$pair" "$b"); fi ||
+      { pair_held_requeue "reading the PRs of $pair's branch $b" "${store:+the PR store: $(lastline "$prs")}"; die "split: reading the PRs of $pair's branch $b failed, nothing touched${store:+ (the PR store: $(lastline "$prs"))}; re-run"; }
     [ "$(jq length <<<"$prs")" -gt 0 ] || bare+=("$b")
   done <<<"$out"
   [ "${#bare[@]}" -eq 0 ] && return 0
@@ -705,10 +723,46 @@ pair_branch_gate() {
   die "$(basename "$pair") has ${bare[*]} pushed with no PR, so $item's other half is not open, and a full landing would close it: open that PR with \"Item: $item\" on its first line (or delete the branch if it is no work of $item's), then re-run; or land #$pr --partial (agent-land $pr${repo:+ --repo $repo} --item $item --partial) and finish the item with that PR"
 }
 
+# pair_cached_heads PAIR WHY: the forge-down read of PAIR's heads named for the item, from the refs its last fetch cached
+# (refs/remotes/origin/*: dotfiles-autopull fetches every head of both checkouts), WHY the failed ls-remote. Its first
+# line is PAIR's PR store name (HOST/OWNER/REPO), the rest the heads as ls-remote prints them; stderr says what was
+# read. rc 1 with the reason on stdout when PAIR is not on Forgejo (GitHub's PRs have no stand-in here) or has no
+# cached head at all (never fetched). While its forge is down nothing can push to it, so the cache lags only by what
+# was pushed after the last good fetch (dotfiles-autopull's timer, every 15 minutes); a deleted branch it still holds
+# refuses, as the gate says. No fetch time is named: a failed fetch rewrites FETCH_HEAD empty, so its mtime is the
+# outage's, and git records no time of the last good one.
+pair_cached_heads() {
+  local repo refs
+  repo=$(so_forgejo_repo "$1" 2>/dev/null) && [ -n "$repo" ] || { echo "$1 is not on Forgejo, so it has no PR store stand-in"; return 1; }
+  # As ls-remote prints a head: refs/remotes/origin/<b> reads refs/heads/<b>.
+  refs=$(git -C "$1" for-each-ref --format='%(objectname)%09refs/heads/%(refname:lstrip=3)' refs/remotes/origin/ 2>/dev/null) || refs=''
+  [ -n "$refs" ] || { echo "$1 has no cached origin heads"; return 1; }
+  echo "split: listing the branches of $1 failed ($2) under the $PAIR_HOLD hold, so the gate reads its cached origin heads and their PRs from the PR store" >&2
+  printf '%s\n%s\n' "$repo" "$refs"
+}
+
+# store_branch_prs STORE BRANCH: the PRs of BRANCH in any state, as so_branch_prs lists them, from the PR store's last
+# snapshot of STORE (HOST/OWNER/REPO; schedules-sync prs --stale-ok); stderr names a snapshot past 30 minutes. A store
+# with no answer fails, the reason on stdout.
+store_branch_prs() {
+  local out err rc=0
+  err=$(scratch_mktemp) || { echo "no scratch file"; return 1; }
+  out=$("${SCHEDULES_SYNC:-schedules-sync}" prs "$1" --state all --branch "$2" --stale-ok 2>"$err") || rc=$?
+  if [ "$rc" -ne 0 ] || [ -z "$out" ]; then
+    out=$(lastline "$(<"$err")"); rm -f "$err"
+    echo "${out:-schedules-sync prs $1 exited $rc with no answer}"; return 1
+  fi
+  [ ! -s "$err" ] || echo "split: $(lastline "$(<"$err")")" >&2
+  rm -f "$err"
+  jq -ce 'if type == "array" then [.[] | {number, state, headRefOid: .head_sha, repo: (.repo | split("/")[1:] | join("/"))}] else error("not a PR list") end' <<<"$out" 2>&1 ||
+    { echo "schedules-sync prs $1: not a PR list"; return 1; }
+}
+
 # PAIR_HOLD: the agent-hold resource set while the private forge cannot be read (agent-hold set forgejo).
 PAIR_HOLD="${AGENT_LAND_PAIR_HOLD:-forgejo}"
 
-# pair_held_requeue WHAT: a read of a dotfiles landing's forges (WHAT names it) failed. While PAIR_HOLD is in
+# pair_held_requeue WHAT [WHY]: a read of a dotfiles landing's forges (WHAT names it) failed, and WHY says why no
+# snapshot stood in for it (pair_branch_gate). While PAIR_HOLD is in
 # force for the item, that is the outage the hold names and a re-run cannot pass, so the item's own session parks
 # it behind the hold (hold_requeue, exit 6). A hand session or a dry run is refused with the requeue command. No
 # hold in force (or a requeue that fails) returns, and the caller refuses as before. Why: on 2026-12-13 sessions
@@ -717,8 +771,8 @@ PAIR_HOLD="${AGENT_LAND_PAIR_HOLD:-forgejo}"
 pair_held_requeue() {
   case "${pr_ref%#*}" in */.dotfiles | */.dotfiles-private) ;; *) return 0 ;; esac
   held_for_item "$PAIR_HOLD" || return 0
-  if own_run; then hold_requeue "$PAIR_HOLD" "$1 failed"; return 0; fi
-  die "$1 failed while ${held_line#held: }, nothing touched: re-run once it is released, or put $item behind it (agent-queue requeue $item --hold $PAIR_HOLD) and end the session"
+  if own_run; then hold_requeue "$PAIR_HOLD" "$1 failed${2:+ ($2)}"; return 0; fi
+  die "$1 failed while ${held_line#held: }${2:+ ($2)}, nothing touched: re-run once it is released, or put $item behind it (agent-queue requeue $item --hold $PAIR_HOLD) and end the session"
 }
 
 # held_for_item RES [NAMES]: rc 0 while hold RES stands for the item as dispatch reads it (agent-hold check --no-caller, with

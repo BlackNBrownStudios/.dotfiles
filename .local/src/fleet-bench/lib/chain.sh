@@ -134,15 +134,24 @@ chain_counts() {
   par_go spent reds_spent
   par_go pipeline chain_pipeline "$t"
   par_go epics chain_epics "$t"
+  par_go ready chain_ready "$t" --wait "$CHAIN_LOCK_WAIT_S" --count
   par_wait
   cat "$PAR/links" "$PAR/epics" "$PAR/rel"
   if [ -n "$(lead_untrusted "$(cat "$PAR/links")")" ] || [ ! -s "$PAR/lead" ]; then echo "request_to_live_h=?"
   else jq -r '"request_to_live_h=\(.p50 // "-")"' "$PAR/lead"; fi
-  for s in board prio local plans routes queue reds spent pipeline; do cat "$PAR/$s"; done
+  for s in board prio local plans routes queue reds spent pipeline ready; do cat "$PAR/$s"; done
+}
+
+# chain_ready <now> <flags> -> `store ready-unstarted` over the last dispatch pass's row-state, its room line and its
+# candidates: the ready_unstarted_h line with --wait <s> --count (the first sightings in $DIR/chain.ready.tsv, kept as
+# orphan_held keeps its own), the RED lines of the rows past a bound with --reds <h> (chain_check).
+chain_ready() {
+  local t=$1 d=${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}; shift
+  bench_store ready-unstarted --dir "$DIR" --now "$t" --gap "$CHAIN_ORPHAN_GAP_S" --state "$d/row-state.json" --room "$BENCH_ROOM_LOG" --candidates "$d/candidates.jsonl" "$@"
 }
 
 # reap_grace -> the seconds the reap leaves a landing's two writes alone (DISPATCH_REAP_GRACE): a row must stay orphaned
-# across counts that long before board_orphan_started counts it (orphans_held), and an item must have finished that long
+# across counts that long before board_orphan_started counts it (chain_links), and an item must have finished that long
 # ago before merged_open_rows counts its open row, since every landing moves its item to done before it closes the row
 # (agent-land, agent-queue close_row_on_item, fleet-dispatch close_row) and a count between the two read a landing still
 # running as a lost close (ar-6521). Unset or unreadable is 0, the strict count: an over-count, never a hidden one (ar-6517).
@@ -158,31 +167,13 @@ ORPHAN_STARTED_JQ='
   def orphan_started($items; $gated):
     map(select(.owner == "agent" and .state == "doing" and (row_owned($items + $gated) | not)));'
 
-# orphan_held <now> <rows json array> [flags] -> the rows seen orphaned for reap_grace or longer, one a line (`store orphan-held`:
+# orphan_held <now> --rows <json array> [flags] -> the rows seen orphaned for reap_grace or longer, one a line (`store orphan-held`:
 # the first-sighting file $DIR/chain.orphans.tsv, which --wait <s> rewrites under its own lock, so two counts at once lose no
-# sighting; --count prints their number). A file written CHAIN_ORPHAN_GAP_S or more before <now> holds none, since the counts
+# sighting; --count prints their number; with no --rows it turns chain-links' lines on stdin). A file written CHAIN_ORPHAN_GAP_S or more before <now> holds none, since the counts
 # between say nothing of whether a row stayed an orphan.
 orphan_held() {
-  local t=$1 rows=$2; shift 2
-  bench_store orphan-held --dir "$DIR" --now "$t" --gap "$CHAIN_ORPHAN_GAP_S" --grace "$(reap_grace)" --rows "$rows" "$@"
-}
-
-# orphans_held <now>: chain_links' lines through, with board_orphan_started's rows (a JSON array) turned into the count
-# of those seen orphaned on every count for reap_grace or longer, the orphan pass's own first-sighting rule
-# (unstart_orphans; orphan_held keeps the sightings), so a row that stops being one drops out. The KPI joins the queue
-# and the board, each written and synced on its own, so one read can catch a row between two writes (a close after its
-# item's move to done, a start before its add, a gated owner missing from one read of a board a sync is rewriting); each
-# such window got its own grace (ar-6517, 8 fixes) and the next one tripped the watch again, while an orphan the reap
-# would act on stays one. Sightings it cannot keep read ?.
-orphans_held() {
-  local t=$1 links rows n='?'
-  links=$(cat)
-  rows=$(sed -n 's/^board_orphan_started=\(\[.*\]\)$/\1/p' <<<"$links")
-  if [ -n "$rows" ]; then
-    n=$(orphan_held "$t" "$rows" --wait "$CHAIN_LOCK_WAIT_S" --count) || n='?'
-    links=$(sed "s/^board_orphan_started=.*/board_orphan_started=$n/" <<<"$links")
-  fi
-  printf '%s\n' "$links"
+  local t=$1; shift
+  bench_store orphan-held --dir "$DIR" --now "$t" --gap "$CHAIN_ORPHAN_GAP_S" --grace "$(reap_grace)" "$@"
 }
 
 # stores_behind -> nothing while every store sync is current, else the probe's first red line (BENCH_SYNC_CMD, store-sync-fresh's
@@ -225,7 +216,7 @@ orphan_started_rows() {
   board=$(links_feed) || return 1
   items=$(links_read $BENCH_ITEMS_CMD) || return 1
   rows=$(orphan_started_json "$items" "$board") || return 1
-  orphan_held "$t" "$rows"
+  orphan_held "$t" --rows "$rows"
 }
 
 # projects_rollup -> the projects rollup (an array), nothing when it is not one
@@ -297,7 +288,13 @@ chain_links() {
   [ -r "$CI" ] && links_src --ci links_ci
   links_rules "$rt" || return 1
   links=$(bench_store chain-links --now "$t" --days "$CHAIN_DAYS" --fix "$FIX_SINCE" --grace "$(reap_grace)" "${args[@]}") || return 1
-  [ -n "$links" ] && orphans_held "$t" <<<"$links" | orphans_unless_behind
+  # board_orphan_started's rows (a JSON array) become the count of those seen orphaned on every count for reap_grace or longer,
+  # the orphan pass's own first-sighting rule (unstart_orphans; orphan_held keeps the sightings, ? when it cannot), so a row
+  # that stops being one drops out. The KPI joins the queue and the board, each written and synced on its own, so one read can
+  # catch a row between two writes (a close after its item's move to done, a start before its add, a gated owner missing from
+  # one read of a board a sync is rewriting); each such window got its own grace (ar-6517, 8 fixes) and the next one tripped
+  # the watch again, while an orphan the reap would act on stays one.
+  [ -n "$links" ] && orphan_held "$t" --wait "$CHAIN_LOCK_WAIT_S" <<<"$links" | orphans_unless_behind
 }
 
 # chain_release <now> -> release_overdue and version_tag_drift

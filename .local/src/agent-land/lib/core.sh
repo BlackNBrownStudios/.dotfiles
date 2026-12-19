@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-land lib/core.sh: Shared plumbing: usage, die and fail with the land_failed record, aq_retry, land_item_json, the checkout it works from when this cwd is not one of the PR's repo (land_home, land_head_wt, land_clone, land_clone_reap), and the network-error retry (net_error, net_retry); the forge calls are in lib/forge.sh.
+# agent-land lib/core.sh: Shared plumbing: usage, die and fail with the land_failed record, the fresh-code re-run after a merge (rerun_if_moved), aq_retry, land_item_json, the checkout it works from when this cwd is not one of the PR's repo (land_home, land_head_wt, land_clone, land_clone_reap), and the network-error retry (net_error, net_retry); the forge calls are in lib/forge.sh.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 usage() {
@@ -37,6 +37,35 @@ fail() {
 }
 
 lastline() { printf '%s' "$1" | tail -n 1; }
+
+# land_src_sum: one checksum over the code this run sourced at its start (the entry point, its libs, ../lib). Never a
+# failure: a file mid-replace by an autopull reads as changed code, not a silent exit under set -e and pipefail.
+land_src_sum() { { cat -- "$SPLIT_DIR/agent-land" "$SPLIT_DIR"/lib/*.sh "$LAND_BIN"/../lib/*.sh || true; } 2>/dev/null | cksum; }
+
+# rerun_if_moved: called once the PR merged. A landing waits minutes in its checks and the merge queue, and
+# dotfiles-autopull may move the checkout this run's code came from meanwhile, rebuilding notes beside it, so
+# the record steps would run the old libs against the new binary: #6158 renamed `notes ptask --agent` while
+# #6163 was queued, and its retire and board close failed on clap's usage error (ar-10322). Changed code
+# finishes the record as a fresh run of the merged path, the re-run fail() names: the merge-only flags go,
+# --item and --repo are pinned, and prior_open rides along for a --partial hand-back. Once per landing.
+rerun_if_moved() {
+  [ -z "${AGENT_LAND_RERUN:-}" ] && [ "$(land_src_sum)" != "$LAND_SRC" ] || return 0
+  local a=() i=0 rc=0
+  while [ "$i" -lt "${#LAND_ARGV[@]}" ]; do
+    case "${LAND_ARGV[i]}" in
+    --verdict | --note) i=$((i + 2)) && continue ;;
+    --admin | --outage | --ran-checks | --merge-commit) i=$((i + 1)) && continue ;;
+    esac
+    a+=("${LAND_ARGV[i]}") && i=$((i + 1))
+  done
+  [ -z "$item" ] || a+=(--item "$item")
+  [ -n "${fj:-}" ] || [ -z "$repo" ] || a+=(--repo "$repo")
+  echo "merge: agent-land's code changed on disk during this run, so a fresh run records #$pr"
+  AGENT_LAND_RERUN=1 AGENT_LAND_PRIOR_OPEN=${prior_open:-} "$SPLIT_DIR/agent-land" "${a[@]}" || rc=$?
+  # The fresh run starts inside this run's clone, so it never set clone_dir: a landing reaps it here, as the entry point's end would.
+  [ "$rc" -ne 0 ] || land_clone_reap
+  exit "$rc"
+}
 
 # iso_epoch TIME: the epoch seconds of an ISO TIME (GitHub's Z, Forgejo's +hh:mm, fractional seconds or not), or a
 # failure on anything else. fmt.sh's JQ_EPOCH (the entry point sources it), not date -d, which BSD date (the mac-mini) lacks (ar-9207).
