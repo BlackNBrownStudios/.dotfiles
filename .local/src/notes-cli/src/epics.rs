@@ -420,7 +420,11 @@ impl Index {
                 Vec::new()
             };
             let rows: Vec<(usize, &str)> = match note {
-                None => md::section_numbered(t, sheet::TASKS),
+                // A waiting row is still a child, and still a parent's name.
+                None => [sheet::TASKS, sheet::WAITING]
+                    .into_iter()
+                    .flat_map(|h| md::section_numbered(t, h))
+                    .collect(),
                 Some(_) => t.lines().enumerate().map(|(i, l)| (i + 1, l)).collect(),
             };
             for (n, l) in rows {

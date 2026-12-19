@@ -78,9 +78,9 @@ pub(super) fn retarget(
     Some((new, matched, aimed))
 }
 
-/// The first open row matching `pick`, in sheet order.
+/// The first open row matching `pick`: Tasks in sheet order, then Waiting.
 pub(super) fn find_open(content: &str, pick: &Pick) -> Option<String> {
-    sheet::open_rows(content)
+    sheet::identity_rows(content)
         .into_iter()
         .find(|(_, l)| pick.hits(l))
         .map(|(_, l)| l.trim_end().to_string())

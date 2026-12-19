@@ -615,7 +615,8 @@ pub fn rebrief(
         bail!("'{name}' has no task sheet yet");
     };
     let details = [brief.to_string()];
-    let Some(new) = md::replace_brief(&content, sheet::TASKS, |l| pick.hits(l), &details) else {
+    let from = sheet::section_of(&content, |l| pick.hits(l));
+    let Some(new) = md::replace_brief(&content, from, |l| pick.hits(l), &details) else {
         eprintln!("no open task matches '{pick}' in {name}");
         return Ok(1);
     };
@@ -695,8 +696,9 @@ pub fn retext(
         let Some((_, content)) = sheet_and_content(p, name)? else {
             bail!("'{name}' has no task sheet yet");
         };
+        let from = sheet::section_of(&content, |l| pick.hits(l));
         let Some((_, line)) =
-            md::edit_first_in_section(&content, sheet::TASKS, |l| pick.hits(l), |l| Some(l.into()))
+            md::edit_first_in_section(&content, from, |l| pick.hits(l), |l| Some(l.into()))
         else {
             eprintln!("no open task matches '{pick}' in {name}");
             return Ok(1);
@@ -728,7 +730,7 @@ pub fn retext(
             let found = sheet_and_content(p, name)?.and_then(|(_, content)| {
                 md::edit_first_in_section(
                     &content,
-                    sheet::TASKS,
+                    sheet::section_of(&content, |l| pick.hits(l)),
                     |l| pick.hits(l),
                     |l| Some(l.into()),
                 )
@@ -829,7 +831,8 @@ pub(super) fn write_details(
     let Some((sheet, content)) = sheet_and_content(p, name)? else {
         bail!("'{name}' has no task sheet yet");
     };
-    let Some(new) = md::append_details(&content, sheet::TASKS, |l| pick.hits(l), details) else {
+    let from = sheet::section_of(&content, |l| pick.hits(l));
+    let Some(new) = md::append_details(&content, from, |l| pick.hits(l), details) else {
         eprintln!("no open task matches '{pick}' in {name}");
         return Ok(Some(1));
     };

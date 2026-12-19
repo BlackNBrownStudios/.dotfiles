@@ -1,4 +1,5 @@
-//! [`later_rows`]: the feed's `later`, each sheet's open rows aimed past its open version.
+//! [`later_rows`] and [`waiting_rows`]: the feed's `later` and `waiting`, open rows that are off
+//! the open version's board: aimed past its version, or held in the sheet's `## Waiting`.
 
 use super::*;
 
@@ -25,6 +26,40 @@ pub(super) fn later_rows(
         }
     }
     out
+}
+
+/// The open rows of one project dir's `## Waiting` ([`crate::sheet::waiting_rows`]), as feed rows
+/// whose `section` is `waiting`: rows held off the board until their gates clear. `rows` never
+/// holds them, so a reader that wants them asks for these by name.
+pub(super) fn waiting_rows(
+    profile: &str,
+    project: &str,
+    dir: &std::path::Path,
+    today: chrono::NaiveDate,
+) -> Vec<FeedRow> {
+    let Some((path, content, cur)) = read_sheet(dir) else {
+        return Vec::new();
+    };
+    let lines: Vec<&str> = content.lines().collect();
+    crate::sheet::waiting_rows(&content)
+        .into_iter()
+        .map(|(n, l)| {
+            let v = crate::projects::version_or_default(crate::sheet::version_of(l, cur));
+            let row = (n, l.trim_end(), md::brief_details(&lines, n - 1));
+            waits(row_of(
+                (profile, project, Lane::Human, &v, &path),
+                row,
+                today,
+            ))
+        })
+        .collect()
+}
+
+/// `r` marked as a `## Waiting` row: its `section` is `waiting`, whatever its line would sort
+/// under on the board.
+pub(super) fn waits(mut r: FeedRow) -> FeedRow {
+    r.section = Some("waiting");
+    r
 }
 
 #[cfg(test)]

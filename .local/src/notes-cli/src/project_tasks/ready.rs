@@ -69,7 +69,8 @@ pub(super) fn left_unbriefed(
     hits: impl Fn(&str) -> bool,
 ) -> Option<(String, &'static str)> {
     let lines: Vec<&str> = content.lines().collect();
-    let i = md::section_span(&lines, sheet::TASKS)?.find(|&i| hits(lines[i]))?;
+    let from = sheet::section_of(content, &hits);
+    let i = md::section_span(&lines, from)?.find(|&i| hits(lines[i]))?;
     let l = lines[i].trim_start();
     (md::is_open_task(l)
         && crate::agent_sheet::owner(l) == Lane::Agent
@@ -77,18 +78,19 @@ pub(super) fn left_unbriefed(
     .then(|| (md::task_text(l), NO_BRIEF))
 }
 
-/// The row with id `id` in `content`'s `## Tasks`, open or closed, and its own detail lines.
+/// The row with id `id` in `content`'s `## Tasks` (open or closed), else in `## Waiting`, and
+/// its own detail lines.
 pub(super) fn row_with_brief(content: &str, id: &str) -> Option<(String, Vec<String>)> {
     let lines: Vec<&str> = content.lines().collect();
-    let span = md::section_span(&lines, sheet::TASKS)?;
-    span.into_iter().find_map(|i| {
+    let spans = [sheet::TASKS, sheet::WAITING].map(|h| md::section_span(&lines, h));
+    spans.into_iter().flatten().flatten().find_map(|i| {
         let l = lines[i];
         (l.trim_start().starts_with("- [") && md::row_id(l).as_deref() == Some(id))
             .then(|| (l.trim().to_string(), md::brief_details(&lines, i)))
     })
 }
 
-/// The detail lines of `row` (found by its id) in `content`'s `## Tasks`; none when it has no id.
+/// The detail lines of `row` (found by its id, [`row_with_brief`]); none when it has no id.
 pub(super) fn brief_of(content: &str, row: &str) -> Vec<String> {
     md::row_id(row)
         .and_then(|id| row_with_brief(content, &id))

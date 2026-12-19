@@ -45,9 +45,9 @@ mod ids;
 mod open_of;
 pub use ids::*;
 use open_of::open_parents;
-// The open rows aimed past the open version: the feed's `later`, with --later.
+// The open rows off the open version's board: the feed's `later` (--later) and `waiting` (--waiting).
 mod later;
-use later::later_rows;
+use later::{later_rows, waiting_rows, waits};
 // Which rows Today counts, and the test that pins it to the hub's AGENTS chip.
 mod agent_board;
 // Running (`run:`) vs queued: the split of the totals' `doing`.
@@ -704,6 +704,11 @@ struct Feed {
     /// flag sees the feed it always had.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     later: Vec<FeedRow>,
+    /// With `--waiting` only: every open row of each sheet's `## Waiting` ([`waiting_rows`]), in
+    /// `rows`' shape with `section` `waiting`: rows held off the board until their gates clear.
+    /// Absent when empty; `rows` never holds them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    waiting: Vec<FeedRow>,
     /// One line per open release window ([`sprint_lines`]), the words every surface shows beside
     /// `totals.sprint`, their sum.
     sprints: Vec<FeedSprint>,

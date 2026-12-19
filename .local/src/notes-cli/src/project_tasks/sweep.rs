@@ -582,7 +582,8 @@ where
         after.borrow_mut().clone_from(&new);
         Some(new.unwrap_or_else(|| l.to_string()))
     };
-    match md::edit_first_in_section(&content, sheet::TASKS, |l| pick.hits(l), write) {
+    let from = sheet::section_of(&content, |l| pick.hits(l));
+    match md::edit_first_in_section(&content, from, |l| pick.hits(l), write) {
         Some((_, matched)) if after.borrow().is_none() => {
             println!("unchanged {}", matched.trim());
             Ok((0, Some(matched)))
@@ -599,6 +600,10 @@ where
                     );
                 }
             }
+            let new = match after.borrow().as_deref() {
+                Some(line) => sheet::settle_waiting(new, from, line),
+                None => new,
+            };
             write_sheet(&sheet, &new)?;
             log.info("ptask", &format!("{verb} in {} ({name})", sheet.display()));
             let mut ev = crate::ingest::Event::row(verb, name, "", lane.name(), &matched);
@@ -651,8 +656,8 @@ pub(super) fn refuse_rewrite(
         return Ok(());
     };
     let keep = |l: &str| Some(l.to_string());
-    let Some((_, line)) = md::edit_first_in_section(&content, sheet::TASKS, |l| pick.hits(l), keep)
-    else {
+    let from = sheet::section_of(&content, |l| pick.hits(l));
+    let Some((_, line)) = md::edit_first_in_section(&content, from, |l| pick.hits(l), keep) else {
         return Ok(());
     };
     let after = md::one_priority(&rewrite(&line));
