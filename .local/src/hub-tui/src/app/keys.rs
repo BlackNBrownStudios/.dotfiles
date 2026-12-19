@@ -253,14 +253,14 @@ impl App {
                 queuetab::Ask::Bump(slug, prio) => {
                     let e =
                         entry("queue.bumped", &slug).to(serde_json::json!({ "priority": prio }));
-                    self.queue_act(format!("bump {slug} to {prio}"), e, move |r| {
+                    self.queue_act(format!("bump {slug} to {prio}"), Some(e), move |r| {
                         hub_core::queue::bump(r, &slug, prio)
                     });
                     true
                 }
                 queuetab::Ask::Promote(label, w) => {
                     let e = w.audit_entry(&hub_core::audit::local_actor(), "hub");
-                    self.queue_act(label, e, move |r| hub_core::tasks::apply(r, &w));
+                    self.queue_act(label, Some(e), move |r| hub_core::tasks::apply(r, &w));
                     true
                 }
                 queuetab::Ask::Follow(l) => {
