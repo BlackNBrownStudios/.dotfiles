@@ -25,8 +25,9 @@ mark() {
   esac
 }
 
-# release_left <rows>: a session that left NEEDS drops its NEEDS escalation, so its next ask pages once.
-release_left() { ledger_store release-left <<<"$1"; }
+# release_left <rows>: a session that left NEEDS drops its NEEDS escalation, so its next ask pages once,
+# and a repo whose main read green this pass ($CACHE's main_<slug>) drops its NIGHTLY entry (ar-10615).
+release_left() { ledger_store release-left "${CACHE:-}" <<<"$1"; }
 
 # escalate <sid> <fact>: put the fact on the human's list; a finding's page goes to fleet-bench too.
 escalate() { ledger_store escalate "$@"; }

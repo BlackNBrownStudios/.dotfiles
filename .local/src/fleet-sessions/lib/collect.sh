@@ -515,7 +515,8 @@ nightly_item_owners() {
 # A repo's PR-only workflow that fails to start on every PR (pr_stuck, health.rs) is a second NIGHTLY row, id prstuck-<repo slug>,
 # due at once and ownerless: it is no base red, so no session's row reads it as main_red (ar-9632).
 # One NIGHTLY row per red repo seen this pass. Its ledger id is main-<repo slug>, so the shepherd
-# escalates a nightly red once per fact; owners are the live sessions whose merge is a suspect, nudged
+# escalates a nightly red once per fact, and a red that shrinks as some of its workflows go green is
+# the fact already paged (sessions::ledger narrowed_red, ar-10615); owners are the live sessions whose merge is a suspect, nudged
 # on their own STALLED rows, and the sessions running a nightly item for that repo (nightly_item_owners).
 # Its nudged and escalated cells read that ledger, as every row's do. A red a later run may already have
 # cleared waits for that run until main_health's settle epoch, its wait_until (ar-7198).
