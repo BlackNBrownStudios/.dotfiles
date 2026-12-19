@@ -154,6 +154,68 @@ STUB
   assert_failure
 }
 
+# land_hold: a run in a linked worktree locks it until it exits (ar-9822). The run is a child that holds, says so on `ready`, and
+# waits in the tree on `go`: both are fifos, so the case waits on the run itself and never on a clock.
+land_hold_run() {
+  # A child that fails still writes `ready`, so a broken land_hold fails the assertions below and never hangs the read.
+  mkfifo "$BATS_TEST_TMPDIR/ready" "$BATS_TEST_TMPDIR/go"
+  land "cd '$1' && pr=42; . '$REPO_ROOT/.local/lib/scratch.sh'; land_hold; echo held >'$BATS_TEST_TMPDIR/ready'; read -r _ <'$BATS_TEST_TMPDIR/go'" &
+  run_pid=$!
+  read -r _ <"$BATS_TEST_TMPDIR/ready"
+}
+
+land_hold_repo() {
+  export PATH="${PATH#"$SANDBOX/bin:"}"   # real git: the sandbox's git is a stub that logs
+  main=$BATS_TEST_TMPDIR/main wt=$BATS_TEST_TMPDIR/wt/repo-land-42
+  git init -q "$main"
+  git -C "$main" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git -C "$main" worktree add -q --detach "$wt"
+}
+
+@test "land_hold: a worktree with a landing in it is git-locked, so a hand git worktree remove refuses it, and the exit takes the lock off" {
+  land_hold_repo
+  land_hold_run "$wt"
+  grep -q '^agent-land pid [0-9]*: #42 ' "$main/.git/worktrees/repo-land-42/locked"
+  # The 2026-12-15 fault: a clean tree with a process in it, removed by a hand `git worktree remove`.
+  run git -C "$main" worktree remove "$wt"
+  assert_failure
+  run git -C "$main" worktree remove --force "$wt"
+  assert_failure
+  [ -d "$wt" ]
+  echo go >"$BATS_TEST_TMPDIR/go"
+  wait "$run_pid"
+  [ ! -e "$main/.git/worktrees/repo-land-42/locked" ]
+  run git -C "$main" worktree remove "$wt"
+  assert_success
+  [ ! -e "$wt" ]
+}
+
+@test "land_hold: a run in a tree an earlier run locked takes the lock over, and the earlier run's exit leaves it held" {
+  land_hold_repo
+  git -C "$main" worktree lock --reason 'agent-land pid 1: #42 is landing in it' "$wt"
+  land_hold_run "$wt"
+  grep -q "^agent-land pid [0-9]*: #42 " "$main/.git/worktrees/repo-land-42/locked"
+  ! grep -q '^agent-land pid 1:' "$main/.git/worktrees/repo-land-42/locked"
+  run git -C "$main" worktree remove "$wt"
+  assert_failure
+  echo go >"$BATS_TEST_TMPDIR/go"
+  wait "$run_pid"
+  [ ! -e "$main/.git/worktrees/repo-land-42/locked" ]
+}
+
+@test "land_hold: a main checkout and a tree another tool locked are left as they are" {
+  land_hold_repo
+  run land "cd '$main' && pr=42 && . '$REPO_ROOT/.local/lib/scratch.sh' && land_hold"
+  assert_success
+  [ -z "$(git -C "$main" worktree list --porcelain | grep '^locked')" ]
+  git -C "$main" worktree lock --reason 'the train reuses it' "$wt"
+  land_hold_run "$wt"
+  grep -qx 'the train reuses it' "$main/.git/worktrees/repo-land-42/locked"
+  echo go >"$BATS_TEST_TMPDIR/go"
+  wait "$run_pid"
+  grep -qx 'the train reuses it' "$main/.git/worktrees/repo-land-42/locked"
+}
+
 @test "core land_store: a store that cannot answer (an op the build lacks, exit 64) stops the landing from a \$(...) and a pipe, never reads as no; once merged it fails with the record" {
   mkdir -p "$BATS_TEST_TMPDIR/stale"
   printf '#!/bin/sh\necho "agent-land: store: no op" >&2\nexit 64\n' >"$BATS_TEST_TMPDIR/stale/agent-land"
