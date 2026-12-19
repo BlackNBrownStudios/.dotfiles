@@ -505,10 +505,7 @@ trainee_floor_why() {
 # pass changes, so a steady cause is one line a day; an empty one records nothing (a batch filed is no floor cause). Said
 # alone, the lines of 2026-12-02 (0 trainee runs) and 12-06 were lost (ar-8512), and 12-14 to 12-15 held every trainee at
 # max_waiting with no batch filed and no journal line on why (ar-10581).
-trainee_floor_log() {
-  say "trainee floor: $1"; [ "$DRY" = 1 ] && return 0
-  logline "trainee floor: $1"; [ -z "${2-$1}" ] || trainee_floor_record "${2-$1}"
-}
+trainee_floor_log() { say "trainee floor: $1"; [ "$DRY" = 1 ] || { logline "trainee floor: $1"; [ -z "${2-$1}" ] || trainee_floor_record "${2-$1}"; }; }
 
 # trainee_floor_record <why> -- a {ts, host, why} line in TRAINEE_FLOOR_LOG unless this host recorded the same why this UTC
 # day, so a steady cause is one line a day, not one a pass, even when a pass logs two causes in turn; lines older than
@@ -549,9 +546,7 @@ trainee_floor_start() {
   cwhy=$(machine_here_why)
   [ -n "$cwhy" ] || { cwhy=$(acct_room; [ $? = 2 ] && printf 'account usage unreadable (%s)' "$ACCT_WHY"); cwait="unreadable account usage"; }
   if [ -n "$cwhy" ]; then rc=$FLOOR_SHUT
-    [ -z "$(trainee_waiting)$(trainee_land_items)" ] ||
-      trainee_floor_log "the batch review and a trainee PR's owner (claude) wait: $cwhy; the trainee slots still fill" \
-        "the batch review and a trainee PR's owner (claude) wait on $cwait"
+    [ -z "$(trainee_waiting)$(trainee_land_items)" ] || trainee_floor_log "the batch review and a trainee PR's owner (claude) wait: $cwhy; the trainee slots still fill" "the batch review and a trainee PR's owner (claude) wait on $cwait"
   else
     trainee_land_start; rc=$?
     case "$rc" in 0 | "$FLOOR_SHUT") ;; *) trainee_floor_log "a trainee PR's owner did not start (rc $rc); the trainee slots still fill" ;; esac
@@ -908,8 +903,7 @@ trainee_batch_start() {
     why=", as the oldest has waited ${age}h (DISPATCH_TRAINEE_REVIEW_HOURS=$DISPATCH_TRAINEE_REVIEW_HOURS)"
   fi
   [ "$n" -ge "$want" ] || [ -n "$why" ] ||
-    { trainee_floor_log "$n of review_batch $want diffs wait, the oldest $aged of DISPATCH_TRAINEE_REVIEW_HOURS=$DISPATCH_TRAINEE_REVIEW_HOURS, and no trainee holds its max_waiting diffs" \
-        "$n of review_batch $want diffs wait, none past DISPATCH_TRAINEE_REVIEW_HOURS=$DISPATCH_TRAINEE_REVIEW_HOURS, and no trainee holds its max_waiting diffs"; return "$FLOOR_SHUT"; }
+    { trainee_floor_log "$n of review_batch $want diffs wait, the oldest $aged of DISPATCH_TRAINEE_REVIEW_HOURS=$DISPATCH_TRAINEE_REVIEW_HOURS, and no trainee holds its max_waiting diffs" "$n of review_batch $want diffs wait, none past DISPATCH_TRAINEE_REVIEW_HOURS=$DISPATCH_TRAINEE_REVIEW_HOURS, and no trainee holds its max_waiting diffs"; return "$FLOOR_SHUT"; }
   model=$(jq -r '.reviewer_model // empty' <<<"$TRAINEE_CONF")
   [ -n "$model" ] || { trainee_floor_log "$n diff(s) wait, and lanes.yaml names no trainee reviewer"; return "$FLOOR_SHUT"; }
   slug="trainee-batch-$(date +%Y%m%d-%H%M%S)"
