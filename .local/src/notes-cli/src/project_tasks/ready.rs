@@ -82,7 +82,7 @@ pub(super) fn left_unbriefed(
 /// its own detail lines.
 pub(super) fn row_with_brief(content: &str, id: &str) -> Option<(String, Vec<String>)> {
     let lines: Vec<&str> = content.lines().collect();
-    let spans = [sheet::TASKS, sheet::WAITING].map(|h| md::section_span(&lines, h));
+    let spans = sheet::LIVE.map(|h| md::section_span(&lines, h));
     spans.into_iter().flatten().flatten().find_map(|i| {
         let l = lines[i];
         (l.trim_start().starts_with("- [") && md::row_id(l).as_deref() == Some(id))

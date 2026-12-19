@@ -285,7 +285,7 @@ impl Pick {
     /// on. None when the sheet has neither section.
     fn hits_in<'a>(&self, content: &'a str) -> Option<Vec<&'a str>> {
         let lines: Vec<&str> = content.lines().collect();
-        let spans: Vec<_> = [sheet::TASKS, sheet::WAITING]
+        let spans: Vec<_> = sheet::LIVE
             .into_iter()
             .filter_map(|h| md::section_span(&lines, h))
             .collect();

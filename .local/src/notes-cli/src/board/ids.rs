@@ -49,36 +49,26 @@ fn sheet_rows_by_id(
     // Over the open version's rows, as the open feed lifts them (`open_rows_for_dir`).
     let current = crate::sheet::current_rows(&content, cur);
     let lifts = crate::rank::Lifts::of(current.into_iter().map(|(_, l)| l));
-    let open = crate::sheet::open_rows(&content)
+    let feed = |row: Row| {
+        let v = crate::projects::version_or_default(crate::sheet::version_of(row.1, cur));
+        let fed = row_of((profile, project, Lane::Human, &v, &path), row, today);
+        lifted(fed, &lifts, today, None)
+    };
+    let fed_from = |rows: Vec<(usize, &str)>| {
+        let picked = rows.into_iter().filter(|(_, l)| wanted(l));
+        picked
+            .map(|(n, l)| feed((n, l, md::brief_details(&lines, n - 1))))
+            .collect::<Vec<_>>()
+    };
+    let open = fed_from(crate::sheet::open_rows(&content));
+    let waiting = fed_from(crate::sheet::waiting_rows(&content))
         .into_iter()
-        .filter(|(_, l)| wanted(l))
-        .map(|(n, l)| (n, l, md::brief_details(&lines, n - 1)));
-    let held: Vec<usize> = crate::sheet::waiting_rows(&content)
-        .into_iter()
-        .filter(|(_, l)| wanted(l))
-        .map(|(n, _)| n)
-        .collect();
-    let waiting = held
-        .iter()
-        .map(|&n| (n, lines[n - 1], md::brief_details(&lines, n - 1)));
+        .map(waits);
     let done = project_tasks::done_rows(&content)
         .into_iter()
         .filter(|r| wanted(lines[r.start]))
-        .map(|r| (r.start + 1, lines[r.start], closed_block(&lines, &r)));
-    open.chain(waiting)
-        .chain(done)
-        .map(|row| {
-            let n = row.0;
-            let v = crate::projects::version_or_default(crate::sheet::version_of(row.1, cur));
-            let fed = row_of((profile, project, Lane::Human, &v, &path), row, today);
-            let fed = lifted(fed, &lifts, today, None);
-            if held.contains(&n) {
-                waits(fed)
-            } else {
-                fed
-            }
-        })
-        .collect()
+        .map(|r| feed((r.start + 1, lines[r.start], closed_block(&lines, &r))));
+    open.into_iter().chain(waiting).chain(done).collect()
 }
 
 /// The rows of one project dir whose id is in `ids`, wherever they sit: open in any version or

@@ -421,7 +421,7 @@ impl Index {
             };
             let rows: Vec<(usize, &str)> = match note {
                 // A waiting row is still a child, and still a parent's name.
-                None => [sheet::TASKS, sheet::WAITING]
+                None => sheet::LIVE
                     .into_iter()
                     .flat_map(|h| md::section_numbered(t, h))
                     .collect(),

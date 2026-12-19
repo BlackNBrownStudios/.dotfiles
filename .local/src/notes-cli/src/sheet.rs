@@ -36,6 +36,8 @@ pub(crate) const TASKS: &str = "Tasks";
 pub(crate) const INBOX: &str = "Inbox";
 /// The heading TEXT of the section held rows wait in, off the board (module doc).
 pub(crate) const WAITING: &str = "Waiting";
+/// The sections a live row sits in, Tasks first: what a row's identity is read from.
+pub(crate) const LIVE: [&str; 2] = [TASKS, WAITING];
 
 /// The sections a sheet ends in: the ONE place their shape is written. `## Tasks` opens on the
 /// empty `- [ ] ` slot to type a row on, the shape its sweep keeps (`project_sweep::sections`).
@@ -51,15 +53,16 @@ pub(crate) fn has_tasks(content: &str) -> bool {
 
 /// Every open row of the section with its 1-based line number, whatever release it is aimed at.
 pub(crate) fn open_rows(content: &str) -> Vec<(usize, &str)> {
-    md::section_numbered(content, TASKS)
-        .into_iter()
-        .filter(|(_, l)| md::is_open_task(l))
-        .collect()
+    open_in(content, TASKS)
 }
 
 /// Every open row of `## Waiting` with its 1-based line number. No board view reads these.
 pub(crate) fn waiting_rows(content: &str) -> Vec<(usize, &str)> {
-    md::section_numbered(content, WAITING)
+    open_in(content, WAITING)
+}
+
+fn open_in<'a>(content: &'a str, heading: &str) -> Vec<(usize, &'a str)> {
+    md::section_numbered(content, heading)
         .into_iter()
         .filter(|(_, l)| md::is_open_task(l))
         .collect()
@@ -68,9 +71,7 @@ pub(crate) fn waiting_rows(content: &str) -> Vec<(usize, &str)> {
 /// The open rows of Tasks, then of Waiting: what a row's identity is checked against (id lookup,
 /// twin checks, epic parents), so a waiting row is never filed twice or lost to its id.
 pub(crate) fn identity_rows(content: &str) -> Vec<(usize, &str)> {
-    let mut rows = open_rows(content);
-    rows.extend(waiting_rows(content));
-    rows
+    LIVE.iter().flat_map(|h| open_in(content, h)).collect()
 }
 
 /// The section a row verb acts in: Waiting when the first line `hits` accepts is there and no
@@ -112,7 +113,7 @@ pub(crate) fn move_row<P: Fn(&str) -> bool>(
 
 /// Does a waiting row still belong in Waiting once a verb rewrote it as `line`? Only a row not
 /// yet started does; a started or closed one is the board's, where the sweep files a close.
-pub(crate) fn still_waits(line: &str) -> bool {
+fn still_waits(line: &str) -> bool {
     md::is_open_task(line) && line.trim_start().starts_with("- [ ]")
 }
 
