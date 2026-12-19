@@ -6,13 +6,16 @@
 
 use crate::tree::{Backend, Json};
 
+type W = &'static str;
+
+/// One row of the table below, in `Backend`'s field order.
 const fn b(
-    noun: &'static str,
-    verb: &'static str,
-    bin: &'static str,
-    argv: &'static [&'static str],
-    usage: &'static str,
-    describe: &'static str,
+    noun: W,
+    verb: W,
+    bin: W,
+    argv: &'static [W],
+    usage: W,
+    describe: W,
     json: Json,
 ) -> Backend {
     Backend {
