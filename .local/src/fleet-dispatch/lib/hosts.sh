@@ -717,13 +717,13 @@ place_ahead() {
   place_host "$1" first || place_host "$1" || { ! here_runs "$1" && place_host "$1" last; }
 }
 
-# place_verdict <item json> <verdict json> -- move the pick (PLACE_HOST, '' for here) to a worker that runs the harness its
+# place_verdict <item json> <verdict json> -> the worker the pick (PLACE_HOST, '' for here) moves to, none when it stays: one that runs the harness its
 # fresh verdict routes it to (route_unplaced), when where it was placed does not (place_harness_why). pick_item places by
 # host_agent, which reads only lane_cached, and lane_cache keeps only the verdicts no source took, so a routable item was
 # placed for claude and route then refused its trial: from 2026-12-18T13:32Z to 12-19T15:35Z every sonnet feat/m pick
 # that ran claude was placed on hp-victus (no codex) or here (no codex login), and codex:sol ran only on picks the
 # workstation took (ar-10376). Roomiest taker first, then the workstation (place_host last); with none it stays, and route
-# goes down the verdict's candidates. start_item_prep calls it between lane_pick and route, before round_picks books units.
+# goes down the verdict's candidates. start_item_prep calls it between lane_pick and route and keeps the move in r_host, which round_picks books units on.
 place_verdict() {
   [ -n "$2" ] && [ ${#HOST_PROBE[@]} -gt 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] || return 0   # mechanism: the trainee floor's own mark
   [ -n "${PLACE_HOST:-}" ] || [ -n "$(host_agent "$1")" ] || return 0   # it stays here by design (host_agent)
@@ -732,9 +732,9 @@ place_verdict() {
   [ -z "$(resume_thread "$1" "$h")" ] || return 0
   place_harness_why "$h" "$(harness_source "$h")" || return 0
   slug=$(jq -r .slug <<<"$1")
-  if host=$(HOST_AGENT_IT=$1 HOST_AGENT_IS=$h; place_host "$1" || place_host "$1" last); then
+  if host=$(local HOST_AGENT_IT=$1 HOST_AGENT_IS=$h; place_host "$1" || place_host "$1" last); then
     say "queue item $slug moves from $from to $host: its lane verdict runs it on $h, and $pwhy"
-    PLACE_HOST=$host
+    echo "$host"
   else
     say "queue item $slug stays on $from: its lane verdict runs it on $h, $pwhy, and no fleet worker that runs $h has room"
   fi

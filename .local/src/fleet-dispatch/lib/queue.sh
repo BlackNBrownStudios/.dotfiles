@@ -264,8 +264,8 @@ round_picks() {
     start_item_prep "$PICKED" "$i"; rc=$?
     [ "$rc" -ne 3 ] || { usage=1; room_flush 1; return 0; }   # a fault, not a hold: what fit stays owed (room_flush)
     [ "$rc" -eq 0 ] || continue
-    r_it[i]=$PICKED r_host[i]=$PLACE_HOST
-    start_units "$PICKED" "$PLACE_HOST" -1
+    r_it[i]=$PICKED   # r_host: start_item_prep's, the pick's place or the worker place_verdict moved it to
+    start_units "$PICKED" "${r_host[i]}" -1
     room_picks=$(( ${room_picks:-0} + 1 ))   # the room read's starts: what it owed (room_flush) # mechanism: a count, from none
     START_PENDING=$(( START_PENDING + 1 )) CLAUDE_ACCT_PENDING+="${r_harness[i]}"$'\t'"${r_acct[i]}"$'\n'
   done
@@ -894,17 +894,17 @@ start_run() {
 }
 
 # start_item_prep <item json> <i> -- past the gates: route it (route) and say where it starts, into slot <i> of
-# start_items' round arrays (r_slug, r_harness, r_floor, r_verdict, r_acct, r_model) for start_item_launch
+# start_items' round arrays (r_slug, r_host, r_harness, r_floor, r_verdict, r_acct, r_model) for start_item_launch
 # and start_item_done. The quick part of a start, run one item at a time; the launch runs beside the round's others.
 # rc 0 when it is ready to launch (a dry run says what it would start and is ready too). rc 3 when usage cannot
 # be read, which ends the pass: the next item could not be routed either. rc 5 when no candidate it may run on
 # has room (an Opus item while only lazer-reserve has room, a pinned harness whose source is spent), its
 # project is hidden here: the pass goes on to the next item, which may.
 start_item_prep() {
-  local it="$1" i="$2" slug verdict='' cached floor='' harness=claude rrc=0
+  local it="$1" i="$2" slug verdict='' cached floor='' harness=claude rrc=0 moved
   local ACCT_ROWS='' ACCT_DIR='' ACCT_WHY ACCT_PAST_PACE ACCT_RC=0 SHORT_PASS=${SHORT_PASS:-0}
   slug=$(jq -r .slug <<<"$it")
-  r_slug[i]=$slug r_harness[i]='' r_floor[i]='' r_verdict[i]='' r_acct[i]='' r_model[i]=''
+  r_slug[i]=$slug r_host[i]=${PLACE_HOST:-} r_harness[i]='' r_floor[i]='' r_verdict[i]='' r_acct[i]='' r_model[i]=''
   # A client's work project is hidden here (project_visible); agent-queue add refuses one, and this
   # catches an item queued before that guard or written by hand (ar-6083).
   local project; project=$(jq -r '.project // ""' <<<"$it")
@@ -933,9 +933,9 @@ start_item_prep() {
     [ "${TRAINEE_PASS:-0}" = 1 ] || [ "$(jq -r '.claude_only // false' <<<"$cached")" = "$([ "$rrc" = 2 ] && echo true || echo false)" ] || lane_cache "$slug" "$cached" "$(( rrc == 2 ))"   # mechanism: the trainee floor's own mark
   else
     item_pinned "$it" || cloud_routed "$slug" || verdict=$(lane_pick "$slug" claude)
-    place_verdict "$it" "$verdict"
+    moved=$(place_verdict "$it" "$verdict"); r_host[i]=${moved:-${r_host[i]}}
     # A broken router is not a fact about the item: the next pass asks again.
-    route "$it" "$verdict" || rrc=$?
+    PLACE_HOST=${r_host[i]} route "$it" "$verdict" || rrc=$?
     [ "$rrc" = 0 ] || [ -z "$verdict" ] || lane_cache "$slug" "$verdict" "$(( rrc == 2 ))"
   fi
   if [ -z "$ROUTE_HARNESS" ]; then
