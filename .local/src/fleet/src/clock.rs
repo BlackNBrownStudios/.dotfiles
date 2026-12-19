@@ -194,7 +194,6 @@ pub fn local_is(t: i64) -> String {
     format!("{}{}", iso(t, true), offset(t, ":"))
 }
 
-/// The local zone's offset at `t`, `+HHMM`, its hours and minutes split by `sep`.
 /// The local zone's offset from UTC at `t`, in seconds east: jq's `(t | localtime | mktime) - t`.
 pub fn gmtoff(t: i64) -> i64 {
     #[allow(clippy::unnecessary_cast)] // c_long is i32 on 32-bit targets
@@ -202,6 +201,7 @@ pub fn gmtoff(t: i64) -> i64 {
     off
 }
 
+/// The local zone's offset at `t`, `+HHMM`, its hours and minutes split by `sep`.
 fn offset(t: i64, sep: &str) -> String {
     let off = gmtoff(t);
     let (sign, a) = if off < 0 { ('-', -off) } else { ('+', off) };

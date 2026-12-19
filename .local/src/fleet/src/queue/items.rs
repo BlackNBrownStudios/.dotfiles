@@ -105,32 +105,12 @@ fn hdr(line: &str) -> Option<(&str, &str)> {
     Some((&line[..i], line[i + 1..].trim_start_matches(' ')))
 }
 
-/// The state an item file's path names: done for a file under `<dir>/done/`, else its directory.
-fn state_of(dir: &str, f: &str) -> String {
-    if f.starts_with(&format!("{dir}/done/")) {
-        return "done".into();
-    }
-    let parent = f.rfind('/').map_or(f, |i| &f[..i]);
-    parent
-        .rfind('/')
-        .map_or(parent, |i| &parent[i + 1..])
-        .into()
-}
-
-/// The text a file holds, its lines, the empty piece after a last newline dropped; none for a file
-/// that cannot be read (gone by the time it is read: moved or finished after the listing).
-fn lines_of(f: &str) -> Option<String> {
-    fs::read(f)
-        .ok()
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-}
-
 /// Read item file `f`. `keep`: only these header keys in the record, and the header alone (--heads);
 /// the first values still read every key. `brief`: the task cut (brief). A file gone by the time it
 /// is read is no item: read as one, it kept its listed state and lost every header, and stats
 /// crashed on its missing queued: (ar-1405).
 fn read_item(dir: &str, f: &str, keep: Option<&[String]>, brief_task: bool) -> Option<Read1> {
-    let text = lines_of(f)?;
+    let text = String::from_utf8_lossy(&fs::read(f).ok()?).into_owned();
     let mut lines: Vec<&str> = text.split('\n').collect();
     if lines.last() == Some(&"") {
         lines.pop();
@@ -166,7 +146,7 @@ fn read_item(dir: &str, f: &str, keep: Option<&[String]>, brief_task: bool) -> O
     };
     Some(Read1 {
         file: f.to_string(),
-        state: state_of(dir, f),
+        state: store::state_of(Path::new(dir), f),
         kv,
         first,
         slugged,
@@ -742,12 +722,17 @@ fn op_item_one(c: &Call) -> Result<i32, String> {
     let Some(r) = items_of(dir, r.into_iter().collect()).pop() else {
         return Ok(EX_NO);
     };
+    let after = r.first("after");
+    let mut fin = HashMap::new();
+    if !after.is_empty() {
+        done_fins(
+            dir,
+            &after.split_whitespace().map(String::from).collect(),
+            &mut fin,
+        );
+    }
     let mut x = Side {
-        afin: after_fin(r.first("after"), |s| {
-            store::latest_done(Path::new(dir), s)
-                .map(|d| store::field(&d, "finished"))
-                .unwrap_or_default()
-        }),
+        afin: after_fin(after, |s| fin.get(s).cloned().unwrap_or_default()),
         ..Side::default()
     };
     if r.first("weight").is_empty() {
@@ -804,13 +789,6 @@ mod tests {
         assert_eq!(hdr("slug:  a: b"), Some(("slug", "a: b")));
         assert_eq!(hdr(":x"), None);
         assert_eq!(hdr("plain"), None);
-    }
-
-    #[test]
-    fn state_reads_the_path() {
-        assert_eq!(state_of("/q", "/q/done/20261218/a.md"), "done");
-        assert_eq!(state_of("/q", "/q/queued/a.md"), "queued");
-        assert_eq!(state_of("/q", "a.md"), "a.md");
     }
 
     #[test]
