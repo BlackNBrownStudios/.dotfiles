@@ -27,8 +27,8 @@
 //! - The shepherd ledger and the labels (ledger), each taking `--ledger L --closed C --nudges N
 //!   --labels B --state S` (the entry's LEDGER, CLOSED, NUDGES, LABELS, STATE_FILE) and reading the
 //!   ones it needs: `nudged SID FACT` and `escalated SID FACT` (exit 1 for no), `mark SID FACT`,
-//!   `mark-close SID`, `mark-release SID`, `escalate --bench B SID FACT`, `release-left` (rows on
-//!   stdin), `labels-of SID`, `resolve-sid --panel P WHO`, `label --panel P WHO OP...`,
+//!   `mark-close SID`, `mark-release SID`, `escalate --bench B SID FACT`, `release-left [CACHE]` (rows on
+//!   stdin; with the pass cache, also each green repo's NIGHTLY entry), `labels-of SID`, `resolve-sid --panel P WHO`, `label --panel P WHO OP...`,
 //!   `prune-labels --grace-h H CELLS`. A refusal exits with the bash function's own code and line.
 //! - The fact reads (facts): `pending-asks --root R` (exit 1 when the store cannot be read);
 //!   `heavy-panes --assess A`,
@@ -760,11 +760,16 @@ fn ledger_op(c: &Call) -> Result<i32, String> {
         )),
         "escalate" => l.escalate(w(0), w(1), need(c, "--bench")?, t),
         "release-left" => {
-            exactly(c, 0)?;
+            if c.words.len() > 1 {
+                return Err("usage: release-left [pass cache dir] < rows".into());
+            }
             let mut rows = String::new();
             std::io::Read::read_to_string(&mut std::io::stdin(), &mut rows)
                 .map_err(|e| format!("release-left: stdin: {e}"))?;
             l.release_left(&rows);
+            if !w(0).is_empty() {
+                l.release_green(&super::health::green_mains(Path::new(w(0))));
+            }
             Ok(())
         }
         _ => labels_op(c, &l, t)?,

@@ -125,7 +125,7 @@ fn same_fact(was: &str, fact: &str) -> bool {
 /// new one to hand a pass (2026-12-19: shell tests went green, `fleet-agent image @93587bfe` read
 /// unpaged and was handed twice, ar-10615). Range words are left out, as `range not in clone` and
 /// the suspects move with the clone; a new workflow or a new red sha is still a new fact. The
-/// claim lasts until the repo reads green (release_left's GREEN rows), so a red back later is new.
+/// claim lasts until the repo reads green (release_green), so a red back later is new.
 fn narrowed_red(paged: &str, fact: &str) -> bool {
     fn reds(fact: &str) -> Option<(&str, Vec<&str>)> {
         let (repo, wfs) = fact.strip_prefix("NIGHTLY ")?.split_once(" red: ")?;
@@ -328,10 +328,25 @@ impl Ledger<'_> {
         Ok(())
     }
 
+    /// Drop the NIGHTLY entry, nudge and page, of each `main-<slug>` id (health::green_mains: a repo
+    /// whose main read green this pass), so a red back later is a new fact, even at a sha a
+    /// scheduled run tests again (ar-10615).
+    pub fn release_green(&self, sids: &[String]) {
+        for sid in sids.iter().filter(|s| s.starts_with("main-")) {
+            let p = under(self.dir, sid);
+            if valid_sid(sid).is_err() {
+                continue;
+            }
+            if let Err(e) = fs::remove_file(&p) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("fleet-sessions: could not release {}: {e}", p.display());
+                }
+            }
+        }
+    }
+
     /// For each row (bucket, target, sid, tab-separated) of a session that left NEEDS, drop its NEEDS
-    /// escalation, so its next ask pages once. Its nudge and its close claim stay. A GREEN row
-    /// (green_mains) is a repo whose main read green: its NIGHTLY entry goes, nudge and page, so a red
-    /// back later is a new fact, even at a sha a scheduled run tests again (ar-10615).
+    /// escalation, so its next ask pages once. Its nudge and its close claim stay.
     pub fn release_left(&self, rows: &str) {
         for row in rows.lines() {
             let f: Vec<&str> = row.split('\t').filter(|s| !s.is_empty()).collect();
@@ -339,16 +354,6 @@ impl Ledger<'_> {
                 continue;
             };
             let p = under(self.dir, sid);
-            if b == "GREEN" {
-                if sid.starts_with("main-") && valid_sid(sid).is_ok() {
-                    if let Err(e) = fs::remove_file(&p) {
-                        if e.kind() != std::io::ErrorKind::NotFound {
-                            eprintln!("fleet-sessions: could not release {}: {e}", p.display());
-                        }
-                    }
-                }
-                continue;
-            }
             if b == "NEEDS" || valid_sid(sid).is_err() || !p.is_file() {
                 continue;
             }
@@ -806,23 +811,32 @@ mod tests {
             "STALLED x red: a @1",
             "STALLED x red: a @1 (y)"
         ));
+    }
+
+    #[test]
+    fn a_nudge_covers_a_shrunk_red_and_a_green_main_releases_its_entry() {
+        let f = Fix::new("ledger-green");
         with(&f, |l| {
             // a nudge to the owners of the wide red covers the narrowed one, so no mark drops the page
             l.mark("main-o", "NIGHTLY o red: Image @a1 (#5), Tests @a1 (#5)", T)
                 .unwrap();
+            l.escalate(
+                "main-o",
+                "NIGHTLY o red: Image @a1 (#5), Tests @a1 (#5)",
+                "true",
+                T,
+            )
+            .unwrap();
             assert!(l.nudged("main-o", "NIGHTLY o red: Image @a1 (#5)"));
             // main reads green: the entry goes, so the same red back at that sha is new
-            l.release_left(&format!("GREEN\t-\t{sid}\nGREEN\t-\tsid-9\n"));
-            assert!(!l.escalated(
-                sid,
-                "NIGHTLY .dotfiles red: fleet-agent image @93587bfe (7 PRs since green)"
-            ));
-            // NEGATIVE CONTROL: GREEN releases only a main- entry
+            l.release_green(&["main-o".into(), "sid-9".into()]);
+            assert!(!l.escalated("main-o", "NIGHTLY o red: Image @a1 (#5)"));
+            assert!(!l.nudged("main-o", "NIGHTLY o red: Image @a1 (#5)"));
+            // NEGATIVE CONTROL: only a main- entry is released
             l.escalate("sid-9", "STALLED PR #9 CI red @feat/x", "true", T)
                 .unwrap();
-            l.release_left("GREEN\t-\tsid-9\n");
+            l.release_green(&["sid-9".into()]);
             assert!(l.escalated("sid-9", "STALLED PR #9 CI red @feat/x"));
-            assert!(l.nudged("main-o", "NIGHTLY o red: Image @a1 (#5)"));
         });
     }
 
