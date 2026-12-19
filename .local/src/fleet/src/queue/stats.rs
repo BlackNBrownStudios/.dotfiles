@@ -16,6 +16,7 @@
 use super::addops::die;
 use super::lists::{self, How, Sel};
 use super::reads::{print, setting};
+use super::store::ACTIVE;
 use crate::clock;
 use crate::json::{self, Value};
 use agent_core::priority;
@@ -96,9 +97,11 @@ pub fn stats(args: &[String]) -> i32 {
         (Err(rc), _) | (_, Err(rc)) => return rc,
     };
     let sel = Sel {
-        states: ["queued", "running", "review", "done"]
-            .map(String::from)
-            .to_vec(),
+        states: ACTIVE
+            .iter()
+            .chain(&["done"])
+            .map(|s| s.to_string())
+            .collect(),
         date: None,
         since: Some(since.clone()),
     };
@@ -134,8 +137,8 @@ fn ep(v: &Value) -> Result<i64, String> {
     }
 }
 
-/// `mins($a; $b)`: whole minutes from a to b, none when either is null or false.
-fn mins(a: &Value, b: &Value) -> Result<Option<i64>, String> {
+/// jq's `mins($a; $b)`: whole minutes from a to b, none when either is null or false.
+fn minutes_between(a: &Value, b: &Value) -> Result<Option<i64>, String> {
     if !a.truthy() || !b.truthy() {
         return Ok(None);
     }
@@ -234,7 +237,7 @@ fn count_by(
 fn waits(items: &[&Value]) -> Result<Vec<i64>, String> {
     let mut out = Vec::new();
     for it in items {
-        out.extend(mins(it.at("ready"), it.at("started"))?);
+        out.extend(minutes_between(it.at("ready"), it.at("started"))?);
     }
     Ok(out)
 }
@@ -253,7 +256,7 @@ fn has_pr(it: &Value) -> bool {
 fn to_pr(items: &[&Value]) -> Result<Value, String> {
     let mut m = Vec::new();
     for it in items.iter().filter(|it| has_pr(it)) {
-        m.extend(mins(it.at("queued"), it.at("finished"))?);
+        m.extend(minutes_between(it.at("queued"), it.at("finished"))?);
     }
     Ok(median(m))
 }
@@ -318,7 +321,7 @@ fn handoffs(items: &[&Value]) -> Result<Vec<Handoff>, String> {
         } else {
             continue;
         };
-        if let Some(m) = mins(it.at(ready), it.at(start))? {
+        if let Some(m) = minutes_between(it.at(ready), it.at(start))? {
             out.push(Handoff {
                 p: it.or("priority", &high).clone(),
                 m,
@@ -526,7 +529,7 @@ fn added_per_day(all: &[&Value], since: &str) -> Result<Value, String> {
 fn run_minutes(done: &[&Value]) -> Result<Value, String> {
     let mut run_m = Vec::new();
     for it in done {
-        run_m.extend(mins(it.at("started"), it.at("finished"))?);
+        run_m.extend(minutes_between(it.at("started"), it.at("finished"))?);
     }
     Ok(median(run_m))
 }
@@ -595,13 +598,10 @@ fn tally(items: &[Value], since: &str, fix: i64, flow: Value, now: f64) -> Resul
     ]))
 }
 
-/// `dur`: minutes as `-`, `Nm`, or whole hours from 120 on.
-fn dur(v: &Value) -> String {
-    match v.as_f64() {
-        None if matches!(v, Value::Null) => "-".into(),
-        Some(m) if m >= 120.0 => format!("{}h", json::num((m / 60.0).floor())),
-        _ => format!("{}m", v.text()),
-    }
+/// An age in minutes as `agent_core::fmt::age` writes it, `-` for none.
+fn age_cell(v: &Value) -> String {
+    v.as_f64()
+        .map_or_else(|| "-".into(), |m| agent_core::fmt::age((m * 60.0) as i64))
 }
 
 /// `pairs`: `key value, ...`.
@@ -674,13 +674,13 @@ fn lines(v: &Value) -> Result<Vec<String>, String> {
     let mut sit = format!(
         "sitting: {} can start, oldest {}",
         s.at("runnable").text(),
-        dur(oldest.at("minutes"))
+        age_cell(oldest.at("minutes"))
     );
     if runnable > 0.0 {
         sit += &format!(
             " ({}), median {}",
             oldest.at("slug").text(),
-            dur(s.at("runnable_age_minutes_median"))
+            age_cell(s.at("runnable_age_minutes_median"))
         );
     }
     sit += &format!("; {} held", s.at("held").text());

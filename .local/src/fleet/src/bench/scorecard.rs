@@ -6,10 +6,10 @@
 use super::board::values;
 use super::cli::{first_at, flags_only, need, print, whole, Fail};
 use super::kpi::{median, tot};
-use super::vals::{add, or_dash, round1, round2, s};
+use super::vals::{add, round1, round2, s};
 use crate::call::Call;
 use crate::clock;
-use crate::json::{self, Value};
+use crate::json::{self, or_dash, Value};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::Path;
@@ -216,7 +216,7 @@ fn depth_row(r: &Value) -> String {
         a.at("test_runs").text(),
         a.at("ci_polls").text(),
         calls.text(),
-        json::or_dash(a.at("api_messages")),
+        or_dash(a.at("api_messages")),
         num1(tokens / 1_000_000.0)
     )
 }
@@ -356,7 +356,7 @@ fn epics(ej: &Value, t: i64, win: f64) -> String {
                 e.at("title").text(),
                 hm(sc.at("landed_epoch")),
                 hm(sc.at("pred_p50")),
-                json::or_dash(sc.at("ratio")),
+                or_dash(sc.at("ratio")),
                 sc.at("verdict").text()
             )
         },
@@ -391,7 +391,7 @@ fn epic_project(p: &Value) -> String {
     if gt(acc.at("scored"), 0.0) {
         out += &format!(
             ", median ratio {}, {} on time, {} within the slow end",
-            json::or_dash(acc.at("median_ratio")),
+            or_dash(acc.at("median_ratio")),
             acc.at("on_time").text(),
             acc.at("within_slow").text()
         );
