@@ -12,7 +12,7 @@
 # it retained as agents/<host>/summary/projects (every few minutes; a call here every minute cost
 # about 9 CPU-s on each bar, ar-7707), and the newest `as_of` wins. Its `figures` are the Projects card's
 # (in flight, the project count), which hub drops on a partial read, so those then read -. The
-# Board count is `board_backlog`, hub's `flow::backlog_count`, the chain's Board node. The other
+# Board count is `board_backlog`, the feed's `totals.backlog` (hub's `flow::Board`), the chain's Board node. The other
 # board figures are the notes feed's `totals` as hub passes them: `board_open` (every open agent row,
 # running and queued ones too; the hover's detail), `board_human`, `board_profiles` (both per org), `board_running`, `board_queued`,
 # `board_waiting`, `board_epics` and `board_7d`; a project's rows are its `agent_tiers.board`.
