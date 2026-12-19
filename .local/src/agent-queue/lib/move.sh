@@ -136,7 +136,7 @@ review_pr_from_open() {
 # moment ago never undoes a move made since (a requeue, the session's own close).
 cmd_move() {
   local slug="${1:?usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--if state]}" to="${2:?usage: agent-queue move <slug> <state>}"
-  local status="" end="" cause="" expect="" why="" ask="" as="" f from dest run tags rc
+  local status="" end="" cause="" expect="" why="" ask="" as="" f from dest run tags
   shift 2
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -155,14 +155,13 @@ cmd_move() {
     case "$status" in ok | failed | cancelled) ;; *) die "move to done needs --status ok, failed or cancelled" ;; esac
   fi
   close_flags "$slug" "$to:$status:$end" "$why" "$ask" "$as"
-  # The watch probe runs outside the lock, after the --if compare (made again under the lock below), so a
-  # caller whose item moved on meanwhile reads 3, not the watch's 6 (ar-5414).
+  # red-close-check (queue/redclose.rs; its exit is move's: 6 refused, 75 busy) runs outside the lock, after the --if compare (made again
+  # under the lock below), so a caller whose item moved on meanwhile reads 3, not the watch's 6 (ar-5414).
   if [ "$to" = done ] && [ "$status" = ok ] && [ -z "${AQ_LOCKED-}" ]; then
     lock_read; f="$(find_item "$slug")"; unlock_read
     [ -z "$expect" ] || [ -z "$f" ] || [ "$(state_of "$f")" = "$expect" ] || { echo "agent-queue: $slug is $(state_of "$f"), not $expect: left as it is" >&2; return 3; }
     [ "$end" != landed_by_other ] || [ -z "$why" ] || landed_pr "$slug" "$why"
-    # A red item's two checks, its watch's then its cause's (queue/redclose.rs); a refusal exits AQ_EX_WATCH_OPEN.
-    aq_store red-close-check --slug "$slug" || { rc=$?; [ "$rc" != "$AQ_EX_WATCH_OPEN" ] || exit "$AQ_EX_WATCH_OPEN"; store_rc "$rc"; }
+    aq_store red-close-check --slug "$slug" || exit $?
   fi
   [ -n "${AQ_LOCKED-}" ] || lock
   f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
@@ -241,9 +240,7 @@ cmd_move() {
     return 0
   fi
   [ "$to" = done ] && [ "$status" = ok ] || return 0
-  # The rows an item closed ok closes: its own and, on a plan with nothing left to run, the plan's (queue/closerows.rs).
-  aq_story close-row --slug "$slug" --file "$dest" ${AQ_HELD:+--held} || store_rc $?
-  aq_story close-plan-rows --slug "$slug" --file "$dest" ${AQ_HELD:+--held} || store_rc $?
+  aq_story close-done-rows --slug "$slug" --file "$dest" ${AQ_HELD:+--held} || store_rc $?
   pull_after "$slug" "$dest"
 }
 

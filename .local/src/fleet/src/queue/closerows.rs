@@ -19,6 +19,8 @@
 //! (ar-6517: db-613 stayed started over a finished plan). A row another active item works (its row or
 //! takes) closes with that item, and a row reopened since the plan's last tick is new work.
 //!
+//! `close-done-rows --slug <s> --file <item>`: both, as cmd_move's done ok runs them.
+//!
 //! Each prints `<slug>: board row <id> closed` per row it closed, which settle's reclose reads, and
 //! warns on stderr with the notes command that closes a row it left open. Exit: 0; 64 a bad call;
 //! 75 the lock was busy.
@@ -35,27 +37,25 @@ use crate::{clock, ere, plans};
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
 
-pub(crate) const OPS: [(&str, &[&str]); 2] = [
+pub(crate) const OPS: [(&str, &[&str]); 3] = [
     ("close-row", &["--slug", "--file", "--linked", "--held"]),
     ("close-plan-rows", &["--slug", "--file", "--held"]),
+    ("close-done-rows", &["--slug", "--file", "--held"]),
 ];
 
 pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     let (slug, file) = (c.need("--slug")?, c.need("--file")?);
     let head = header_last(file).unwrap_or_default();
     let active = items(c)?;
-    let said = if c.op == "close-row" {
-        close_row(
-            n,
-            slug,
-            &head,
-            c.flag("--linked").is_some(),
-            active.as_deref(),
-        )
-    } else {
-        let home = std::env::var("HOME").unwrap_or_default();
-        close_plan_rows(n, slug, &head, &home, active.as_deref())
-    };
+    let linked = c.flag("--linked").is_some();
+    let home = std::env::var("HOME").unwrap_or_default();
+    let mut said = Vec::new();
+    if c.op != "close-plan-rows" {
+        said.extend(close_row(n, slug, &head, linked, active.as_deref()));
+    }
+    if c.op != "close-row" {
+        said.extend(close_plan_rows(n, slug, &head, &home, active.as_deref()));
+    }
     for line in said {
         match line {
             Ok(l) => emit(&l),
@@ -139,18 +139,9 @@ fn close_row(
             other.slug
         ))];
     }
-    // A row handed back to the human since the item started (ptask owner <id> human) is the
-    // human's now: `done` by id finds it whoever owns it, so closing it would tick the human's row
-    // on an agent item's say-so (ar-8755). A feed that does not read leaves the row open too.
     if agent {
-        match live_owner(n, board, key, prof).as_deref() {
-            Some("human") => {
-                return vec![Ok(format!("{slug}: board row {key} left open, the human owns it now"))]
-            }
-            Some("unread") => {
-                return vec![Err(format!("agent-queue: {slug} is done, but notes board --json did not read, so board row {key} on {board} is left open: {}", hint(prof, &format!("ptask {board} --owner agent done {key} --proof item:{slug}"))))]
-            }
-            _ => {}
+        if let Some(said) = owner_gate(n, slug, board, key, prof) {
+            return vec![said];
         }
     }
     let words = ptask(prof, board, agent);
@@ -168,6 +159,25 @@ fn close_row(
         return Vec::new();
     }
     vec![Err(format!("agent-queue: {slug} is done, but its board row {key} on {board} may still be open ({}): {done_hint}", last_line(&out)))]
+}
+
+/// A row handed back to the human since the item started (ptask owner <id> human) is the human's now:
+/// `done` by id finds it whoever owns it, so closing it would tick the human's row on an agent item's
+/// say-so (ar-8755). A feed that does not read leaves the row open too. Either says why; none closes on.
+fn owner_gate(
+    n: &dyn Notes,
+    slug: &str,
+    board: &str,
+    key: &str,
+    prof: &str,
+) -> Option<Result<String, String>> {
+    match live_owner(n, board, key, prof).as_deref() {
+        Some("human") => Some(Ok(format!(
+            "{slug}: board row {key} left open, the human owns it now"
+        ))),
+        Some("unread") => Some(Err(format!("agent-queue: {slug} is done, but notes board --json did not read, so board row {key} on {board} is left open: {}", hint(prof, &format!("ptask {board} --owner agent done {key} --proof item:{slug}"))))),
+        _ => None,
+    }
 }
 
 /// The owner (`agent` or `human`) of the open or started row `key` on `board` in the board feed now;
@@ -196,17 +206,7 @@ fn still_open(n: &dyn Notes, words: &[&str], key: &str) -> bool {
     let mut args = words.to_vec();
     args.extend(["list", "--all"]);
     let (rc, out) = story::call(n, "", &args);
-    rc != 0 || has_word(&out, &id)
-}
-
-/// `grep -wF <w>`: `w` in `text` with no word character on either side.
-fn has_word(text: &str, w: &str) -> bool {
-    !w.is_empty()
-        && text.match_indices(w).any(|(i, _)| {
-            let before = text[..i].chars().next_back();
-            let after = text[i + w.len()..].chars().next();
-            !before.is_some_and(ere::word_char) && !after.is_some_and(ere::word_char)
-        })
+    rc != 0 || ere::has_word(&out, &id)
 }
 
 fn close_plan_rows(
@@ -257,16 +257,13 @@ fn close_plan_rows(
         let agent = owner == "agent";
         let mut args = ptask(&prof, &proj, agent);
         args.extend(["done", id, "--proof", &proof]);
-        if story::call(n, "", &args).0 == 0 {
-            said.push(Ok(format!("{slug}: board row {id} closed")));
+        said.push(if story::call(n, "", &args).0 == 0 {
+            Ok(format!("{slug}: board row {id} closed"))
         } else {
             let flag = if agent { "--owner agent" } else { "" };
-            let cmd = hint(
-                &prof,
-                &format!("ptask {proj} {flag} done {id} --proof {proof}"),
-            );
-            said.push(Err(format!("agent-queue: {slug} closed the last phase of {plan}, but its row {id} on {proj} did not close: {cmd}")));
-        }
+            let cmd = hint(&prof, &format!("ptask {proj} {flag} done {id} --proof {proof}"));
+            Err(format!("agent-queue: {slug} closed the last phase of {plan}, but its row {id} on {proj} did not close: {cmd}"))
+        });
     }
     said
 }
@@ -353,14 +350,6 @@ mod tests {
         ]);
         let said = close_row(&n, "s", &h, false, Some(&[]));
         assert!(matches!(&said[..], [Ok(l)] if l.contains("un-started")));
-    }
-
-    #[test]
-    fn has_word_reads_as_grep_w() {
-        assert!(has_word("a lv-9 b", "lv-9"));
-        assert!(!has_word("lv-90", "lv-9"));
-        assert!(has_word("x lv-90 lv-9", "lv-9"));
-        assert!(!has_word("", "lv-9"));
     }
 
     fn plan(s: &Scratch, ticked: &str) -> String {
