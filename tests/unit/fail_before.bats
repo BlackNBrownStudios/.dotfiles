@@ -122,10 +122,10 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
   assert_output --partial 'fail-before: no base build at FAIL_BEFORE_BASE_BUILD (unset)'
 }
 
-@test "a new test that fails on base only because its helper is missing fails the check" {
-  mkdir -p "$FIX/tests/helpers"
-  printf 'want() { [ "$1" = "$2" ]; }\n' >"$FIX/tests/helpers/want.bash"
-  printf 'setup() {\n  load ../helpers/want\n}\n\n@test "sum adds, by the helper" {\n  run "$BATS_TEST_DIRNAME/../../bin/sum.sh" 1 2\n  want "$output" 3\n}\n' >"$FIX/tests/unit/sum.bats"
+@test "a new test that fails on base only because a file it loads from outside tests/ is missing fails the check" {
+  # A file outside tests/ is code under test, so the base runs without the head's copy.
+  printf 'want() { [ "$1" = "$2" ]; }\n' >"$FIX/bin/want.bash"
+  printf 'setup() {\n  load ../../bin/want\n}\n\n@test "sum adds, by the helper" {\n  run "$BATS_TEST_DIRNAME/../../bin/sum.sh" 1 2\n  want "$output" 3\n}\n' >"$FIX/tests/unit/sum.bats"
   commit fix
   run fail_before
   assert_failure 1
