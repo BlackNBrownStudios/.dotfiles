@@ -813,6 +813,9 @@ esac'
     } > "$AGENT_QUEUE_DIR/running/20261103-100000-$1.md"
     if [ "$3" = cancelled ]; then "$aq" cancel "$1" >/dev/null; else "$aq" move "$1" done --status "$3" ${6:+--end "$6"} >/dev/null; fi
   }
+  # shipped_today counts what finished since local midnight, so it holds only when no midnight falls
+  # between the closes and the stats read (2026-12-19T00:00Z: dotfiles#6393 read short of 2 across it)
+  local day; day=$(date +%F)
   close fixed fix ok o/r#1               # landed
   close checked check ok o/r#2           # landed: a check that opened a PR
   close clean check ok -                 # unrated: a check's exit is a report
@@ -827,7 +830,7 @@ esac'
   # every reader of the fixture: 2 landed, never the canary's PR nor the unmerged check
   run "$aq" stats --json --since 2000-01-01
   assert_success
-  assert_equal "$(jq -c '.recent.shipped_today' <<<"$output")" 2
+  [ "$(date +%F)" != "$day" ] || assert_equal "$(jq -c '.recent.shipped_today' <<<"$output")" 2
   run "$SUBJECT" models --json
   assert_success
   assert_equal "$(jq -c '[.models[] | select(.done > 0) | [.done, .canary, .landed, .no_pr, .failed, .unrated]]' <<<"$output")" '[[6,1,2,1,1,2]]'
