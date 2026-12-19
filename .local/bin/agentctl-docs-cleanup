@@ -95,8 +95,15 @@ snap dups --dups --check --json
 STOCK_REPOS="${COPY_STOCK_REPOS:-$HOME/.config/agentctl/copy-stock-repos}"
 STOCK_MIRRORS="${COPY_STOCK_MIRRORS:-$HOME/.cache/agentctl/copy-stock}"
 STOCK_REF=refs/stock/tip
+# A fleet worker's global helper (`store`) has no entry for Forgejo; home-config sets the one that answers
+# with its bot token only in the clones it makes, never in these mirrors (ar-10226: ctl-hel1 "could not read
+# Username"). So the scan asks the configured helpers once per Forgejo host (`fleet-forge hosts`): where they
+# answer (the workstation's `store`) a fetch runs as configured; where they do not, a fetch from that host
+# resets them and answers from forgejo-token alone (git-credential-forgejo), so `store` never saves a copy of
+# the token in ~/.git-credentials. A host fleet-forge does not list never gets the token.
 stock_scan() {
-    local name url m mirrors=()
+    local name url m host hosts= mirrors=() auth=()
+    local -A asked=() # host -> the configured helpers' exit on it: 0 they answer
     [ -r "$STOCK_REPOS" ] || { echo "no $STOCK_REPOS"; return 2; }
     while read -r name url _; do
         [ -n "$name" ] || continue
@@ -104,9 +111,19 @@ stock_scan() {
         # The mirror's dir name is the repo's key prefix in the baseline (shape-grow repo_name: `-` reads `_`).
         m="$STOCK_MIRRORS/$name.git"
         [ -d "$m" ] || git init -q --bare "$m" || return 2
+        auth=() host=${url#https://} host=${host%%/*}
+        if [ "https://$host" != "$url" ]; then
+            [ -n "$hosts" ] || hosts=" $("$HERE/fleet-forge" hosts) " || echo "copy-stock: fleet-forge hosts failed, so no fetch answers with forgejo-token"
+            if [[ $hosts == *" $host "* ]]; then
+                # mechanism: a hang guard on a helper that waits on an unlock; a stored answer takes under 1 s.
+                [ -n "${asked[$host]-}" ] || { printf 'url=https://%s\n\n' "$host" \
+                    | GIT_TERMINAL_PROMPT=0 timeout 60 git credential fill > /dev/null 2>&1; asked[$host]=$?; }
+                [ "${asked[$host]}" = 0 ] || auth=(-c "credential.https://$host.helper=" -c "credential.https://$host.helper=$HERE/git-credential-forgejo")
+            fi
+        fi
         # mechanism: a hang guard on one fetch (each takes 1-40 s, 2026-12-07), so the worst case is 180 s a repo, 13 repos 39 min; no operator choice.
         GIT_TERMINAL_PROMPT=0 timeout 180 \
-            git -C "$m" fetch -q --depth 1 --no-tags "$url" "+HEAD:$STOCK_REF" \
+            git "${auth[@]}" -C "$m" fetch -q --depth 1 --no-tags "$url" "+HEAD:$STOCK_REF" \
             || { echo "copy-stock: fetch of $name ($url) failed"; return 2; }
         mirrors+=("$m")
     done < <(sed -e 's/#.*//' "$STOCK_REPOS")

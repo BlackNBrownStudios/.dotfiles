@@ -846,6 +846,37 @@ final_item() {
 # 2026-11-27 (ar-6018): tries count per trip, so a watch whose fixes kept merging and not holding got a fresh fix
 # item every trip: fleet-liveness had 12 came-back fixes in 7 days and dotfiles-gate-budget 11.
 # 2026-12-07: a cause item a day while the last held 24h gave fleet-bottleneck 9 merged fixes in 7 days, still red.
+# free-routes keyed every route on its name, so four different NIM routes failing in a week read as
+# one fix that kept coming back (ar-9891); its FAIL lines now key one cause a failing route (ar-10551).
+@test "triage: a watch keyed on its FAIL subjects: another route failing after two closes is a new cause, not a loop" {
+  log_triage_setup
+  watch free-routes TRIP -25200 high
+  route 'watch.: (free-routes) tripped' agent fix-red 'fix the route the FAIL line names'
+  local glm step old older
+  glm=$(printf '%s' 'check(watch):free-routes red:FAIL free-glm' | sha256sum | cut -c1-8)
+  step=$(printf '%s' 'check(watch):free-routes red:FAIL free-step' | sha256sum | cut -c1-8)
+  old=$(date -u -d "@$((T0 - 90000))" +%FT%TZ); older=$(date -u -d "@$((T0 - 180000))" +%FT%TZ)
+  fix_item() { jq -cn --arg t "red watch cause:$glm" --arg slug "$1" --arg q "$2" --arg pr "$3" \
+    '{slug: $slug, tags: $t, state: "done", status: "ok", queued: $q, finished: $q, pr: $pr, merged: "abc"}' >> "$ITEMS"; }
+  # two merged fixes of free-glm before this trip
+  fix_item ar-1 "$older" o/r#5; fix_item ar-2 "$old" o/r#6
+  # this trip free-step fails: its own cause, a fresh first try with no loop owner
+  printf 'TRIP exit 1 (want 0)\nPASS free-glm (glm-5)\n  chat    FAIL: 000 in 120s\nFAIL free-step (step-5-preview): chat\n' \
+    > "$TRIAGE_WATCH_STATE/free-routes.out"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_output --partial '1 queued as red fixes'
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --project agent-runtime --tags red watch cause:$step --raw "
+  # NEGATIVE CONTROL: free-glm failing again is the fix that came back: one cause item naming both closes
+  : > "$PLOG"
+  printf 'TRIP exit 1 (want 0)\nFAIL free-glm (glm-5): chat\n' > "$TRIAGE_WATCH_STATE/free-routes.out"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run cat "$PLOG"
+  assert_output --regexp "^--agent --project agent-runtime --model opus --tags red watch cause:$glm cause retry:ar-1,ar-2 --raw "
+}
+
 @test "triage: a red that came back after two closes in the window is a loop: one cause item, then nothing more but one ask" {
   log_triage_setup
   watch links TRIP -25200 high

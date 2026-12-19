@@ -5,6 +5,8 @@
 //! lookup over the same index, and `tests/fixtures/project-names.tsv` is read by a test of each,
 //! so the two cannot diverge. The index order and lookup rule: `docs/operations/release-state.md`,
 //! "Project identity".
+// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
+#![warn(unused_crate_dependencies)]
 
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -572,7 +574,7 @@ impl Registry {
     }
 
     /// `ciStages` on the tracker `name`: the project's CI workflows by run name (`Checks`,
-    /// `Tests (affected)`), in pipeline order, the order Releases > Flow draws its CI lanes in.
+    /// `Tests (affected)`), in pipeline order, the order Releases > Timeline draws its CI lanes in.
     /// Empty when the tracker declares none.
     pub fn ci_stages(&self, name: &str) -> Vec<String> {
         self.tracker(name)

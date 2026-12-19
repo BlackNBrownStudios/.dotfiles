@@ -379,7 +379,7 @@ pub struct App {
     #[serde(rename = "line")]
     pub tag_line: String,
     /// The repo its tags are in (`owner/repo`, the line's), empty with no line: what joins a
-    /// game's app to its repo's project on Releases > Flow (`hub_core::lanes`).
+    /// game's app to its repo's project on Releases > Timeline (`hub_core::lanes`).
     pub repo: String,
     /// Where its release line starts (the registry's `releaseFrom`, [`Line::from`]); empty when
     /// it has none, so all of its history is legacy.

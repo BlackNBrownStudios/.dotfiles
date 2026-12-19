@@ -261,6 +261,21 @@ mod tests {
         assert!(unready_block(Lane::Human, &block).is_none());
     }
 
+    /// agent-queue add --plan files a gated phase's row with one `--detail` holding its brief line
+    /// and its goal: and check: lines (fleet `plan::goal_check`), and no `item:` line: the row is
+    /// ready, so it waits on the board instead of the Inbox (ar-10634).
+    #[test]
+    fn a_gated_plan_phase_row_with_its_goal_and_check_is_ready() {
+        let detail = "Phase 4 of the plan /p/plan.md: four. Read the plan whole.\ngoal: four, merged as the plan lays out\ncheck: the plan's Phases checklist ticks phase 4 with the PR that landed it, and its checks ran green";
+        let mut block = d(&["- [ ] fix(a): four (P4, A plan) #after/dm-3 <!-- id:dm-4 -->"]);
+        block.extend(md::detail_lines("", &d(&[detail])));
+        assert!(unready_block(Lane::Agent, &block).is_none(), "{block:?}");
+        // NEGATIVE CONTROL: the brief line alone, as the add filed it before, waits in the Inbox.
+        let bare = d(&[&block[0], &format!("  {}", detail.lines().next().unwrap())]);
+        let (_, why) = unready_block(Lane::Agent, &bare).expect("no brief");
+        assert!(why.starts_with("no brief"), "{why}");
+    }
+
     #[test]
     fn a_started_row_is_owned_and_a_queue_that_cannot_be_asked_owns_nothing() {
         assert!(owned(

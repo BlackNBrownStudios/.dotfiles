@@ -500,7 +500,7 @@ test("showing the tab reads the view in the URL, which a Projects badge links to
 });
 
 
-// Inner tabs: Apps (the table and an opened app) and Flow, over hub_core::layout's groups.
+// Inner tabs: Apps (the table and an opened app) and Timeline (id flow), over hub_core::layout's groups.
 const shownIn = (h, id) => !new RegExp(`data-in="${id}" hidden`).test(h) && new RegExp(`data-in="${id}"`).test(h);
 const relOn = (arg) => { run(`st.arg = ${JSON.stringify(arg)}; st.section = null`); show(); return box.innerHTML; };
 
@@ -588,7 +588,7 @@ test("Flow reads /api/releases/lanes only while it shows, draws CI and Release l
   assert.ok(asked.includes("/api/releases/lanes?project=&window="), asked.join(" "));
   let h = box.innerHTML;
   assert.ok(shownIn(h, "flow") && !shownIn(h, "apps"));
-  assert.match(h, /<div class="kb-phead"><h2 class="sec">Flow<\/h2><\/div><div class="cline"><select class="rel-flow"/, "Flow's page head, then its pickers (ui.md rule 7)");
+  assert.match(h, /<div class="kb-phead"><h2 class="sec">Timeline<\/h2><\/div><div class="cline"><select class="rel-flow"/, "Timeline's page head, then its pickers (ui.md rule 7)");
   assert.match(h, /<option selected>unity-core-playground<\/option>/);
   assert.match(h, /<button class="on" data-flow-win="7d">7d<\/button>/);
   assert.match(h, /<input type="date" class="tdate" data-flow-from value="" min="\d{4}-\d\d-\d\d" max=/, "no day pair is picked on a named window");

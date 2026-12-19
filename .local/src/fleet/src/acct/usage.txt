@@ -35,6 +35,13 @@ the report verbs in cli.rs):
                        # prints every account's verdict (ok, reason, every refusal, why, points
                        # past the line, capped)
                        # exit 1 when none has room, 2 when none has room and one cannot be read
+                       # CLAUDE_ACCT_PENDING ("harness TAB dir" lines) counts the starts a dispatch
+                       # round picked and has not launched live on their account or source.
+                       # CLAUDE_ACCT_BASE=FILE (room --json and status --json, every row): the
+                       # inputs no pick changes (readings, rates, live sessions, running items) come
+                       # from FILE, or are read and written to FILE when it is missing, each such
+                       # read's seconds a line of FILE.reads; the pending starts and the verdict
+                       # are each call's own, so one read serves a whole round
   claude-acct room --source <name> [--model <gateway model>] [--json]
                        # the verdict of one source (a Claude account or a row of the sources file)
                        # as one sentence (--json: its row); exit 0 room, 1 refused, 2 unread, 3 no such source;

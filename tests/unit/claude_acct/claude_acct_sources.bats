@@ -866,6 +866,40 @@ EOS
   assert_equal "$(field main '[.live, .working]' <<<"$output" | jq -c .) $(field alt '[.live, .working]' <<<"$output" | jq -c .)" '[1,1] [2,2]'
 }
 
+# ar-10060: a dispatch round's picks share one read of the room inputs (CLAUDE_ACCT_BASE), and each pick's verdict still
+# counts the picks before it (CLAUDE_ACCT_PENDING), so a shared base never overcommits an account.
+@test "room --json over a round's shared inputs (CLAUDE_ACCT_BASE) reads them once and refuses the second of two picks on a one-slot account (ar-10060)" {
+  src_setup
+  session_rates 1   # one working session burns 1 point an hour
+  week main 30 84   # 70 points over 84h sustain 0.83 an hour (BURN_OVER_PCT 0): one session commits it
+  week alt 99 84    # alt is in its reserve, so main is the only account with room
+  local base="$BATS_TEST_TMPDIR/acct-base"
+  # Pick one: no base yet, so the inputs are read live and kept, one read counted.
+  CLAUDE_ACCT_BASE=$base run --separate-stderr "$ACCT" room --json
+  assert_success
+  assert_equal "$(jq -r .pick <<<"$output")" main
+  assert_equal "$(wc -l < "$base.reads")" 1
+  # main's week moves after the base was read: the round's picks still read the kept inputs.
+  week main 99 84
+  # Pick two: pick one pending on main takes its one slot, over the same inputs (no second read).
+  CLAUDE_ACCT_BASE=$base CLAUDE_ACCT_PENDING=$'claude\t\n' run --separate-stderr "$ACCT" room --json
+  assert_failure 1
+  assert_equal "$(field main '[.live, .room.reason]' <<<"$output" | jq -c .)" '[1,"committed"]'
+  assert_equal "$(wc -l < "$base.reads")" 1
+  # Negative controls: with nothing pending the kept inputs still give main room, and without the base the live read
+  # sees main's week in its reserve.
+  CLAUDE_ACCT_BASE=$base run --separate-stderr "$ACCT" room --json
+  assert_success
+  assert_equal "$(jq -r .pick <<<"$output")" main
+  run --separate-stderr "$ACCT" room --json
+  assert_failure 1
+  assert_equal "$(field main .room.reason <<<"$output")" reserve
+  # A pass of another shape (room --source reads its row alone) reads live and leaves the base as it was.
+  CLAUDE_ACCT_BASE=$base run --separate-stderr "$ACCT" room --source main
+  assert_failure 1
+  assert_equal "$(wc -l < "$base.reads")" 1
+}
+
 # 2026-11-19: the go canary lane started 8 runs into one $2.85 window, each refused at its first message (ar-3902).
 @test "sources: room --source --model paces a priced route at its budget over run_usd, counting the runs started on it in its window, canaries too" {
   src_setup

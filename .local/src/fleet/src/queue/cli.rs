@@ -10,9 +10,9 @@
 //! coupling): `name US dir` a line, and the name of DIR (the dir itself, `default` for none).
 
 use super::{
-    addops, addstepops, admission, admitops, asks, briefops, cancel, close, gateops, hold,
-    itemevent, items, lock, miss, outcome, owners, ownstamps, phaseresolve, planfile, rowparent,
-    setops, setrows, store, story, storyops, tags, takesops,
+    addops, addstepops, admission, admitops, asks, briefops, cancel, close, closerows, gateops,
+    hold, itemevent, items, lock, miss, outcome, owners, ownstamps, phaseresolve, planfile,
+    redclose, rowparent, setops, setrows, store, story, storyops, tags, takesops,
 };
 use crate::call::Call;
 use crate::clock;
@@ -28,7 +28,7 @@ pub const EX_DATAERR: i32 = 65; // mechanism: sysexits
 pub const EX_IOERR: i32 = 74; // mechanism: sysexits
 pub use crate::call::EX_TEMPFAIL; // LOCK_BUSY in the bash entry
 
-pub(crate) const SWITCHES: [&str; 9] = [
+pub(crate) const SWITCHES: [&str; 10] = [
     "--shared",
     "--dry-run",
     "--held",
@@ -38,6 +38,7 @@ pub(crate) const SWITCHES: [&str; 9] = [
     "--quiet",
     "--brief",
     "--bare",
+    "--linked",
 ];
 /// The flags every wrapper passes, whatever the op reads of them.
 const COMMON: [&str; 6] = [
@@ -685,6 +686,8 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| c.route(&ownstamps::OPS, ownstamps::run))
             .or_else(|| setops::op(&c))
             .or_else(|| noted(&c, &rowparent::OPS, rowparent::run))
+            .or_else(|| noted(&c, &closerows::OPS, closerows::run))
+            .or_else(|| c.route(&redclose::OPS, redclose::run))
         {
             return r;
         }

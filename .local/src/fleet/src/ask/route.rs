@@ -152,13 +152,11 @@ pub fn capability_unkeyed(env: &Env, ask: &Ask, keys: &[&str], note: bool) -> Op
     ))
 }
 
-fn keys_of(env: &Env) -> String {
-    sys::ok(
-        &["capabilities.sh"],
-        "capability_keys \"$1\"",
-        &[env.ctx.s("AGENT_ASK_CAPABILITIES_DOC")],
-    )
-    .unwrap_or_default()
+/// The human-only table's keys (agent_core::capabilities), none when the doc cannot be read.
+fn keys_of(env: &Env) -> Vec<String> {
+    agent_core::capabilities::keys(std::path::Path::new(
+        env.ctx.s("AGENT_ASK_CAPABILITIES_DOC"),
+    ))
 }
 
 /// The ask is an action the human must do that no check refuses: a physical one, or a credential
@@ -170,7 +168,7 @@ fn action_routable(env: &Env, ask: &Ask) -> bool {
         _ => return false,
     }
     let keys = keys_of(env);
-    let keys: Vec<&str> = keys.lines().collect();
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
     capability_unkeyed(env, ask, &keys, false).is_none()
 }
 
@@ -237,7 +235,10 @@ pub fn route_physical(env: &Env, file: &Path, when: &str) -> bool {
 /// (`action_routable` routes only an ask that names one). With no table read, the first key named.
 fn routed_capability(env: &Env, ask: &Ask) -> Option<String> {
     let keys = keys_of(env);
-    routed_key(ask.get("context"), &keys.lines().collect::<Vec<_>>())
+    routed_key(
+        ask.get("context"),
+        &keys.iter().map(String::as_str).collect::<Vec<_>>(),
+    )
 }
 
 /// `routed_capability` over a context and the human-only `keys` read.
@@ -430,7 +431,7 @@ pub fn route_knowledge(env: &Env, file: &Path, kind: &str, extra: &str) -> i32 {
 /// and the asker told which key to name. Whether it was refused.
 fn refused_unkeyed(env: &Env, ask: &Ask) -> bool {
     let keys = keys_of(env);
-    let list: Vec<&str> = keys.lines().collect();
+    let list: Vec<&str> = keys.iter().map(String::as_str).collect();
     let Some(held) = capability_unkeyed(env, ask, &list, true) else {
         return false;
     };

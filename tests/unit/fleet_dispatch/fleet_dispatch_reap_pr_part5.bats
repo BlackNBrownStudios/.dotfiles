@@ -411,3 +411,33 @@ p=${url##*page=}; [ -f "$NOTES_FIXTURE/fj.page$p" ] && exec cat "$NOTES_FIXTURE/
   run cmd_reap
   assert_output --partial 'asked about queue item fix-crash'
 }
+
+
+# ar-10587: a stacked PR held by stack_held got only a note (item-set, which coord-watch drops), so no coordinator
+# woke on the hold. It now writes one `parked` event naming the item, its row and its PR.
+@test "reap: a stacked PR held off fix-ci on its base's red writes one parked event naming its row, and coord-watch wakes on it (ar-10587)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  base_gh
+  run cmd_reap
+  started_item dep lab:game-agent-2 "" "" human review
+  agent-queue set fix-crash after=dep row=game:gm-9 >/dev/null
+  printf '# plan\n## Follow-through\n- [ ] gm-9 the crash fix lands\n' > "$SANDBOX/coord.md"
+  base_red FAILURE failure
+  fix_ended "$h1" FAIL
+  : > "$NOTES_FIXTURE/log.jsonl"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'fix-ci queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID "$REPO_ROOT/.local/bin/coord-watch" filter "$SANDBOX/coord.md" < "$NOTES_FIXTURE/log.jsonl"
+  assert_success
+  assert_output --regexp '^parked gm-9 item=fix-crash pr=o/game#12 \| PR o/game#12 red only on checks red on main too, stacked: its fix-ci starts once dep closes ok$'
+  # NEGATIVE CONTROL: the next pass finds it held the same way and writes no second event, so the hold wakes once.
+  : > "$NOTES_FIXTURE/log.jsonl"
+  run cmd_reap
+  assert_success
+  run env -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID "$REPO_ROOT/.local/bin/coord-watch" filter "$SANDBOX/coord.md" < "$NOTES_FIXTURE/log.jsonl"
+  assert_success
+  assert_output ''
+}

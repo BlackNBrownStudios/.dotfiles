@@ -220,7 +220,7 @@ land_clone() {
     echo "clone: no checkout of $repo here; working from $clone_dir on its default branch (the PR has no same-repo branch to enter)"
     return 0
   fi
-  out=$(host_creds git fetch -q origin "+refs/heads/$ref:refs/remotes/origin/$ref" 2>&1) || {
+  out=$(host_creds repo_fetch . 0 origin "+refs/heads/$ref:refs/remotes/origin/$ref") || {
     echo "clone: no checkout of $repo here; working from $clone_dir on its default branch: fetching $ref failed ($(lastline "$out"))"
     return 0
   }

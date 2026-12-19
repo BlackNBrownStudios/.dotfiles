@@ -12,6 +12,10 @@
 # submodules with it (`git submodule update --checkout --recursive`, which fetches a missing commit);
 # a dirty one, one on a branch, or one on any other commit is somebody's work and stays where it is.
 # One "submodule:" line for each one moved or left; it always returns 0, so a caller never fails on it.
+
+# shellcheck source=origin-repo.sh
+declare -F repo_fetch >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/origin-repo.sh" || return 1 # repo_fetch, for submodule_pins_back
+
 submodule_follow() {
   local old=$1 new=${2:-HEAD} top meta path omode nmode osha nsha at out
   top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
@@ -75,7 +79,7 @@ submodule_pins_back() {
     if [ ! -e "$sub/.git" ]; then
       verdict=unread
     else
-      has_commits "$sub" "$nsha" "$bsha" || GIT_TERMINAL_PROMPT=0 git -C "$sub" fetch -q 2>/dev/null || true
+      has_commits "$sub" "$nsha" "$bsha" || GIT_TERMINAL_PROMPT=0 repo_fetch "$sub" 0 >/dev/null 2>&1 || true
       if ! has_commits "$sub" "$nsha" "$bsha"; then
         verdict=unread
       elif git -C "$sub" merge-base --is-ancestor "$bsha" "$nsha"; then

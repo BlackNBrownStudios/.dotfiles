@@ -283,7 +283,7 @@ phases_word() { sess_store phases-word -- "$1" "$2" "$3" "$4"; }
 #                 own:<slug>[,<slug>...] while one runs here, moved:<slug> (<where>) once it is done,
 #                 requeued or running in another session,
 #                 review:<slug> pr <n|-> parked here in review (<n>, the item's PR, is handed off),
-#                 handed:<slug> pr <n> when another open item names the open PR in its pr: or is its land step (handed_item), handed:row:<id> pr <n>
+#                 handed:<slug> pr <n> when another open item names the open PR in its pr: or open_pr: or is its land step (handed_item), handed:row:<id> pr <n>
 #                 when the item was returned to its gated board row and the row names the PR (handed back), or ->
 #                [<landing wait: "train #T", the open landing train the OPEN PR rides (train_of), "the landing queue" (queued_in),
 #                 "slot holder #H", the PR whose slot refused it (slot_refuser), "lapsed train #T" when nothing lands
@@ -291,7 +291,7 @@ phases_word() { sess_store phases-word -- "$1" "$2" "$3" "$4"; }
 #                [<cron: yes when a recurring cron the session scheduled is still live (wake_facts), or ->]
 #                [<merged PRs: work_blockers' 23rd, - here>]
 #                [<carried: the live items its own running items filed (carried_by) and the open PRs they record (item_open_prs, "<repo>#<n>"), comma-separated, or ->]
-#                [<detached: an idle session's gate, test or queue process (detached_gate) runs detached: the session's next
+#                [<detached: an idle session's gate, test or queue process (probes.rs detached_gate) runs detached: the session's next
 #                 wake-up (wake_facts' wake, not tied to the gate's end), none when it has none, or - when no such process runs>]
 #                [<landers: its own running items own_parked_pr stamped pr_owner: land (handoffs.rs item_landers), comma-separated, or ->]
 #   -> "BUCKET reason"
@@ -319,20 +319,13 @@ handed_off() { bucket_store handed-off "$@"; }
 
 # The gate, wait, wake and handoff reads are fleet-sessions' `store` ops (src/sessions/waits.rs, tasks.rs, wakes.rs and
 # handoffs.rs document each); these wrappers pass this pass's settings.
-# proc_lines <cwd> [<claude pid>] [<worker wait>] -> wp_procs' pick from this pass's snapshot (collect sets PROC_SNAP, so a
-# pass reads /proc once), the processes the store's live-wait and queue-procs read; nothing for a worker's row, whose
-# procs come in <worker wait>. Callers capture it before the store starts: a live read in a pipe could list the store.
-proc_lines() { [ -n "${3:-}" ] || wp_procs "${PROC_SNAP:-}" "$1" "${2:-0}"; }
-# live_wait <cwd> [<claude pid>] [<worker wait>] -> queue, gate, test, build or checkout when such a process runs, else nothing.
-live_wait() { local p; p="$(proc_lines "$@")"; sess_store live-wait --gates "$FLEET_QUEUE_GATES" --conf "$FLEET_TIME_USE_CONF" --wait "${3:-}" <<<"$p"; }
+# live_wait <cwd> [<claude pid>] [<worker wait>] -> queue, gate, test, build or checkout when such a process runs, else nothing;
+# the op reads the processes from this pass's /proc snapshot (collect sets PROC_SNAP) or the worker's wait (probes.rs).
+live_wait() { sess_store live-wait --gates "$FLEET_QUEUE_GATES" --conf "$FLEET_TIME_USE_CONF" --snap "${PROC_SNAP:-}" --wait "${3:-}" -- "$1" "${2:-0}"; }
 # watched_gate <transcript> [<cwd>] -> queue or ended for an open pgrep loop on a FLEET_QUEUE_GATES gate, else nothing.
 watched_gate() { sess_store watched-gate --gates "$FLEET_QUEUE_GATES" --cwd "${2:-}" -- "${1:--}"; }
 # self_wait <claude pid> -> hung or wait for a tail --pid or gh event listen under that claude, else nothing.
 self_wait() { sess_store self-wait -- "${1:-0}"; }
-# open_tasks <transcript> -> "<tool_use id><TAB><output file>" of each open background Bash task.
-open_tasks() { sess_store open-tasks -- "${1:--}"; }
-# open_outputs <transcript> -> the output file of each open background task that runs a time-use.conf gate or test.
-open_outputs() { sess_store open-outputs --conf "$FLEET_TIME_USE_CONF" -- "${1:--}"; }
 # resume_killed_gate <transcript> -> "<kind> <text>\t<minute>" when a resume killed a background gate or test.
 resume_killed_gate() { sess_store resume-killed-gate --conf "$FLEET_TIME_USE_CONF" -- "${1:--}"; }
 # pending_wakes <transcript> <claude start epoch|-> <now epoch> -> "<kind>\t<id>\t<at epoch|->" of each live wake, soonest first.
@@ -540,7 +533,7 @@ handed_item() {
 }
 
 # pr_owner <queue lines: q_row> <clone|-> <sibling repo|-> <pr> [<session id> <server:tmux session> [<fields: pr, '' for
-# none> [<own slugs, comma list|->]]] -> the slug of the first open item whose pr: lists the PR or that is a land step
+# none> [<own slugs, comma list|->]]] -> the slug of the first open item whose pr: (the given fields, e.g. "pr open_pr") lists the PR or that is a land step
 # of it, else nothing. The read: handed.rs pr_owner.
 pr_owner() { sess_store pr-owner --fields "${7-pr}" -- "${2:--}" "${3:--}" "${4:-}" "${8:--}" "${5:-}" "${6:-}" <<<"$1"; }
 

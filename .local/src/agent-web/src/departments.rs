@@ -52,8 +52,6 @@ struct Grid<'a> {
     red: usize,
     amber: usize,
     off: usize,
-    /// Products with a red cell: the strip's count.
-    failing: usize,
     departments: Vec<[&'a str; 2]>,
     table: Summary,
 }
@@ -88,7 +86,6 @@ fn grid(c: &Coverage, q: &CoverageQuery) -> serde_json::Value {
         red: c.red,
         amber: c.amber,
         off: c.off,
-        failing: c.failing(),
         departments: c
             .departments
             .iter()
@@ -221,7 +218,6 @@ mod tests {
         let all = grid(&c, &CoverageQuery::default());
         assert_eq!(all["rows"].as_array().unwrap().len(), 2);
         assert_eq!(all["head"], "1 red cell  |  9 off cells");
-        assert_eq!(all["failing"], 1);
         assert_eq!(all["rows"][0]["cells"]["legal"], "red");
         assert_eq!(all["rows"][0]["tones"]["legal"], "bad");
         assert_eq!(all["departments"][2], serde_json::json!(["legal", "Legal"]));
