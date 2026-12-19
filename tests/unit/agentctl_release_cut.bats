@@ -50,6 +50,8 @@ case "$*" in
   "--profile p projects --commit game") echo "$*" >> "$FX/committed"
     [ -e "$FX/commit.fail" ] && { echo "error: game has no Version: line, so no open window" >&2; exit 1; }
     cp "$FX/board.opened" "$FX/board.json"; echo "game v1.2.0: 2 row(s) committed of capacity 3, due 2026-11-20" ;;
+  # An owner-tagged project's ship row: logged to $FX/ptask, exit $FX/ptask.rc (default 4, to the outbox).
+  "--profile p ptask game add"*) echo "$*" >> "$FX/ptask"; exit "$(cat "$FX/ptask.rc" 2>/dev/null || echo 4)" ;;
   *) exit 1 ;;
 esac
 EOF
@@ -344,6 +346,91 @@ board() {
   run "$BIN"
   assert_failure
   assert_output --partial 'the cut.yml run 99 succeeded, but no v1.2.0 tag is on origin'
+  # A project without tags_by files no ship row for it (pmp-497).
+  [ ! -e "$F/ptask" ]
+}
+
+# owner_conf [KEYS]: the game as an owner-tagged project: its cut workflow is a
+# dry run, so a passing run leaves no tag ($FX/notag). KEYS replace the tags_by and ship_command pair.
+owner_conf() {
+  local keys="${1:-\"tags_by\": \"owner\", \"ship_command\": \"./scripts/release/deploy.sh ship all\"}"
+  printf '{"game": {"cut_workflow": "cut.yml", "cut_hour": "22:00", %s,\n  "tests": {"workflow": "test.yml", "title": "Tests (all)"}}}\n' "$keys" > "$F/conf.json"
+  touch "$F/notag"
+}
+
+@test "an owner-tagged project's passing cut with no tag files one ship row with no fail or page; the next pass files none and cuts no newer sha; the owner's tag reads tagged (pmp-497)" {
+  owner_conf
+  board - g-1:done
+  run "$BIN"
+  assert_success
+  assert_output --partial 'game v1.2.0: the cut.yml run 99 passed and the owner pushes the tag; filed the ship row: ship game v1.2.0: ./scripts/release/deploy.sh ship all'
+  refute_output --partial FAILED
+  assert_equal "$(cat "$F/ptask")" '--profile p ptask game add ship game v1.2.0: ./scripts/release/deploy.sh ship all --origin release-cut --cause release-cut:ship:game@v1.2.0'
+  run grep -c -- "-p high" "$F/paged"; assert_output 0
+  # A second pass, with a newer green commit that a keyless project would cut again at: no row, no dispatch.
+  printf 'tested-sha-ddd 5 2026-11-19T06:00:00Z 120\n' > "$F/store.5"
+  echo '[{"status":"completed","conclusion":"success"}]' > "$F/cutruns"
+  run "$BIN"
+  assert_success
+  assert_output --partial "its ship row is filed, waiting on the owner's v1.2.0 tag"
+  assert_equal "$(wc -l < "$F/ptask")" 1
+  assert_equal "$(wc -l < "$F/dispatched")" 1
+  run grep -c -- "-p high" "$F/paged"; assert_output 0
+  # The owner pushes the tag: that pass reports it tagged, once, and the next is a plain no-op.
+  echo 1 > "$F/tag"
+  run "$BIN"
+  assert_success
+  assert_output --partial 'game v1.2.0: the owner pushed its v1.2.0 tag; the roll follows it'
+  run "$BIN"
+  assert_success
+  assert_output --partial 'tag already on origin, nothing to cut'
+  assert_equal "$(wc -l < "$F/dispatched")" 1
+  assert_equal "$(wc -l < "$F/ptask")" 1
+}
+
+@test "an owner-tagged cut that passed after its pass stopped waiting files the ship row on the next pass, not a second cut; a failed run still fails and pages (pmp-497)" {
+  owner_conf
+  board - g-1:done
+  echo 124 > "$F/runend"
+  run "$BIN"
+  assert_failure
+  [ ! -e "$F/ptask" ]
+  printf 'tested-sha-ddd 5 2026-11-19T06:00:00Z 120\n' > "$F/store.5"
+  echo '[{"status":"completed","conclusion":"success"}]' > "$F/cutruns"
+  run "$BIN"
+  assert_success
+  assert_output --partial 'game v1.2.0: the cut.yml run dispatched at ccc passed and the owner pushes the tag; filed the ship row'
+  assert_equal "$(wc -l < "$F/dispatched")" 1
+  assert_equal "$(wc -l < "$F/ptask")" 1
+  # A failed run is a failure whoever pushes the tag.
+  rm -rf "$AGENTCTL_INBOX" "$F/ptask" "$F/paged" "$F/cutruns"
+  echo 1 > "$F/runend"
+  run "$BIN"
+  assert_failure
+  assert_output --partial 'FAILED game v1.2.0: the cut.yml run 99 ended without success and made no tag'
+  grep -qF -- '-d release-cut:cutfailed-game@v1.2.0' "$F/paged"
+  [ ! -e "$F/ptask" ]
+}
+
+@test "tags_by owner with no ship_command, a tags_by that is not owner, or a ship row notes refuses fails the pass (pmp-497)" {
+  owner_conf '"tags_by": "owner"'
+  board - g-1:done
+  run "$BIN"
+  assert_failure
+  assert_output --partial 'its config has tags_by owner and no ship_command, so no ship row is filed'
+  [ ! -e "$F/ptask" ]
+  rm -rf "$AGENTCTL_INBOX" "$F/dispatched"
+  owner_conf '"tags_by": "workflow"'
+  run "$BIN"
+  assert_failure
+  assert_output --partial "FAILED game: tags_by 'workflow' is not \"owner\""
+  [ ! -e "$F/dispatched" ]
+  owner_conf
+  echo 1 > "$F/ptask.rc"
+  run "$BIN"
+  assert_failure
+  assert_output --partial 'notes ptask add of its ship row failed (exit 1)'
+  [ ! -e "$AGENTCTL_INBOX/shiprow/game@v1.2.0" ]
 }
 
 @test "the budget clock starts when the cut run leaves the queue: a long wait for a runner is no FAILED, a run past its budget once started is (ar-8613)" {

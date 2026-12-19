@@ -237,7 +237,8 @@ await_cut() {
        case $? in
          0) actions+=("$name $ver tagged"); log "the $wf run $id for $name $ver succeeded; the roll follows its tag ($why)"; return 0 ;;
          75) fail_rc 75 "$name $ver: the $wf run $id succeeded; its $PREFIX$ver tag is read next pass ($why)$(forge_said)" ;;
-         1) fail "$name $ver: the $wf run $id succeeded, but no $PREFIX$ver tag is on origin ($why)" ;;
+         1) if [ "$TAGS_BY" = owner ]; then ship_row "$name" "$ver" "the $wf run $id passed" "$why"; return; fi
+            fail "$name $ver: the $wf run $id succeeded, but no $PREFIX$ver tag is on origin ($why)" ;;
          *) fail "$name $ver: the $wf run $id succeeded, but whether its $PREFIX$ver tag is on origin cannot be read ($why)$(forge_said)" ;;
        esac ;;
     1) fail "$name $ver: the $wf run $id ended without success and made no tag ($why)"
@@ -248,6 +249,29 @@ await_cut() {
     *) fail "$name $ver: cannot read the $wf run $id (gh-run-wait exit $rc) ($why)" ;;
   esac
   return 1
+}
+
+# ship_row NAME VER RAN WHY: an owner-tagged project (`tags_by: "owner"`: its cut workflow is a dry run and
+# the owner pushes the tag) whose cut run passed (RAN) with no tag yet: file one human-sheet row naming its
+# `ship_command`, once per version (STATE/shiprow/NAME@VER), with no fail and no page, and wait on the
+# owner's tag; the pass that finds the tag reports it tagged (cut_release). Why: a project whose tag ruleset
+# only the owner passes had a passing cut with no tag fail every pass (pmp-497).
+ship_row() {
+  local name="$1" ver="$2" ran="$3" why="$4" mark="$STATE/shiprow/$1@$2" text rc
+  [ ! -e "$mark" ] || { say "$name $ver: $ran; its ship row is filed, waiting on the owner's $PREFIX$ver tag ($why)"; return 0; }
+  [ -n "$SHIP_CMD" ] || { fail "$name $ver: $ran, but its config has tags_by owner and no ship_command, so no ship row is filed ($why)"; return 1; }
+  text="ship $name $ver: $SHIP_CMD"
+  if [ "$DRY" = 1 ]; then log "would file for $name: $text ($ran; $why)"; actions+=("would file $name $ver ship row"); return 0; fi
+  notes --profile "$profile" ptask "$name" add "$text" --origin release-cut --cause "release-cut:ship:$name@$ver" </dev/null >/dev/null 2>&1
+  rc=$?
+  # 0 filed, 4 waits in the outbox for inbox-triage, 3 an open twin holds it: each means the row exists.
+  case $rc in
+    0 | 3 | 4) ;;
+    *) fail "$name $ver: $ran, but notes ptask add of its ship row failed (exit $rc) ($why)"; return 1 ;;
+  esac
+  mkdir -p "${mark%/*}" && : > "$mark"
+  filed=$((filed + 1)); actions+=("filed $name $ver ship row")
+  log "$name $ver: $ran and the owner pushes the tag; filed the ship row: $text ($why)"
 }
 
 # cut_inputs_changed REPO WF CFG HEAD: print, space-separated, the files BRANCH changed since HEAD (the
@@ -296,9 +320,18 @@ cut_release() {
   wf="$(jq -r '.cut_workflow' <<<"$cfg")" tt="$(jq -r '.tests.title // .tests.workflow' <<<"$cfg")"
   tag_on_origin "$repo" "$PREFIX$ver"; rc=$?
   case $rc in
-    0) say "$name $ver: tag already on origin, nothing to cut ($why)"; return 0 ;;
+    0) if [ -e "$STATE/shiprow/$name@$ver" ] && [ "$DRY" = 0 ]; then
+         # The owner pushed the tag this lane filed a ship row for: reported once, then a plain no-op.
+         rm -f -- "$STATE/shiprow/$name@$ver"
+         actions+=("$name $ver tagged"); log "$name $ver: the owner pushed its $PREFIX$ver tag; the roll follows it ($why)"
+       else
+         say "$name $ver: tag already on origin, nothing to cut ($why)"
+       fi
+       return 0 ;;
     2 | 75) fail_rc "$rc" "$name $ver: cannot ask $(fj "$repo" && echo Forgejo || echo GitHub) whether tag $PREFIX$ver exists$(forge_said)"; return 1 ;;
   esac
+  # An owner-tagged version whose cut passed waits on the owner's tag: no newer green sha cuts it again.
+  [ "$TAGS_BY" != owner ] || [ ! -e "$STATE/shiprow/$name@$ver" ] || { ship_row "$name" "$ver" "its cut run passed" "$why"; return; }
   sha="$(green_sha "$name" "$repo" "$cfg")" && [ -n "$sha" ] || {
     fail_rc "$?" "$name $ver: no green $tt run on $BRANCH to cut at ($why)" &&
     notify "nogreen-$name@$ver" "release cut blocked: $name $ver" "$name $ver is due to cut ($why), but $BRANCH has no green $tt run."
@@ -323,6 +356,12 @@ cut_release() {
     fail_rc "$rc" "$name $ver: cannot list $wf runs on $repo (is it on $BRANCH?) ($why)" &&
     notify "nowf-$name@$ver" "release cut blocked: $name $ver" "$name $ver is due to cut ($why), but $wf runs on $repo cannot be listed."
     return 1
+  fi
+  # This lane dispatched VER (at any sha) and the newest cut run passed: an owner-tagged project's tag
+  # is the owner's, so it files its ship row and waits rather than cut again at a newer green sha.
+  if [ "$TAGS_BY" = owner ] && [ -e "$mark" ] && [ "$last" = success ]; then
+    ship_row "$name" "$ver" "the $wf run dispatched at $(cut -f1 "$mark" | cut -c1-10) passed" "$why"
+    return
   fi
   if [ "$(cut -f1 "$mark" 2>/dev/null)" = "$sha" ]; then
     # Dispatched at this SHA and no tag: a newer green SHA retries; a failed run is news, unless main
@@ -527,6 +566,10 @@ while IFS= read -r name; do
   # tag of version v1.2.0 is <tag_prefix>v1.2.0 (binks: binks-v1.2.0). Globals the functions read.
   BRANCH="$(project_field "$name" branch)"; BRANCH="${BRANCH:-main}"
   PREFIX="$(jq -r '.tag_prefix // empty' <<<"$cfg")"
+  # Who pushes the tag: the cut workflow (no key), or the owner (`owner`: the workflow is a dry run, and a
+  # passing one files the `ship_command` row, ship_row).
+  TAGS_BY="$(jq -r '.tags_by // empty' <<<"$cfg")" SHIP_CMD="$(jq -r '.ship_command // empty' <<<"$cfg")"
+  [ -z "$TAGS_BY" ] || [ "$TAGS_BY" = owner ] || { fail "$name: tags_by '$TAGS_BY' is not \"owner\" (absent: the cut workflow pushes the tag)"; continue; }
   repo="$(repo_of "$name")" || {
     case $? in
       2) fail "$name: its checkout lands on Forgejo, but no remote is on a host in SO_FORGEJO_HOSTS" ;;
