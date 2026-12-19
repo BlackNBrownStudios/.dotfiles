@@ -27,7 +27,12 @@ pub fn flow(rail: &crate::flow::Rail, needs: Option<usize>) -> Card {
         }
     }
     for n in &rail.nodes {
-        let level = node_level(n);
+        let level = match &n.count {
+            None => Level::Nodata,
+            Some(_) if n.stopped => Level::Red,
+            Some(_) if n.hot => Level::Warn,
+            Some(_) => Level::Ok,
+        };
         let value = n.count.clone().unwrap_or_else(|| NO_DATA.into());
         levels.push(level);
         c = c.part(&crate::reading::upper_first(n.label.full()), value, level);
@@ -48,17 +53,6 @@ pub fn flow(rail: &crate::flow::Rail, needs: Option<usize>) -> Card {
     levels.extend(head.iter().map(|h| h.level));
     c.level = worst_of(&levels);
     c.rows("Flow", head.into_iter().collect())
-}
-
-/// A rail node's tone: no data when its count was not read, red when stopped, amber past its
-/// age bound, else green. The Flow card's parts and the Inbox card share it.
-fn node_level(n: &crate::flow::Node) -> Level {
-    match &n.count {
-        None => Level::Nodata,
-        Some(_) if n.stopped => Level::Red,
-        Some(_) if n.hot => Level::Warn,
-        Some(_) => Level::Ok,
-    }
 }
 
 /// Inbox: the rail's inbox node as a card, the phone's Chain view (the top bar's inbox chip, which
@@ -90,17 +84,28 @@ pub fn inbox(rail: &crate::flow::Rail) -> Card {
         return c;
     };
     c.big = Shown::note(n.count.as_deref().unwrap_or("-"));
-    c.level = node_level(n);
+    // The chip's own tone (`chain::tone_of`), so card and chip agree: unread, stopped or held,
+    // past its bound, or a stale snapshot. An unread count is no data on a card, never red.
+    let held = crate::chain::rail_hold(rail, "inbox");
+    let (tone, why) = crate::chain::tone_of("inbox", n, held, rail.stale);
+    c.level = match n.count {
+        None => Level::Nodata,
+        Some(_) => tone.into(),
+    };
     if let Some(e) = unread {
         c.error = Some(Shown::note(e.full()));
         if matches!(c.level, Level::Ok | Level::Nodata) {
             c.level = Level::Warn;
         }
     }
+    // The why leads the rows, except the stop, which is its own row, and the unread, which the
+    // dash already says.
+    let why = why.filter(|_| n.count.is_some() && n.stop.is_none());
     let lines = n
         .stop
         .iter()
         .map(|s| row(s.full(), "", Level::Red, None))
+        .chain(why.map(|w| row(w, "", c.level, None)))
         .chain(
             n.facts
                 .iter()

@@ -162,8 +162,10 @@ fn an_inbox_count_unread_is_a_dash_never_a_green_zero() {
 
 #[test]
 fn a_stopped_inbox_is_red_and_one_past_its_bound_amber() {
+    // A live node sets both (`flow.rs`: `stopped: stop.is_some()`).
     let stopped = crate::flow::Node {
         stopped: true,
+        stop: Some(crate::display::Shown::note("intake stopped")),
         ..inbox_node(Some("9"))
     };
     assert_eq!(crate::cards::inbox(&one(stopped)).level, Level::Red);
@@ -172,4 +174,28 @@ fn a_stopped_inbox_is_red_and_one_past_its_bound_amber() {
         ..inbox_node(Some("9"))
     };
     assert_eq!(crate::cards::inbox(&one(hot)).level, Level::Warn);
+}
+
+#[test]
+fn the_inbox_card_takes_the_chips_tone_stale_snapshot_and_hold_included() {
+    // A stale snapshot: the chip is amber, so is the card, and it says why.
+    let stale = crate::flow::Rail {
+        stale: true,
+        ..one(inbox_node(Some("1400")))
+    };
+    let c = crate::cards::inbox(&stale);
+    assert_eq!(c.level, Level::Warn);
+    assert_eq!(c.lists[0].rows[0].text, "the snapshot is stale");
+    // The arrow leaving the inbox held: the chip is red, so is the card.
+    let held = crate::flow::Rail {
+        links: vec![crate::flow::Link {
+            from: "inbox".into(),
+            stop: Some(crate::display::Shown::note("triage held")),
+            ..rail().links[0].clone()
+        }],
+        ..one(inbox_node(Some("4")))
+    };
+    let c = crate::cards::inbox(&held);
+    assert_eq!(c.level, Level::Red);
+    assert_eq!(c.lists[0].rows[0].text, "triage held");
 }
