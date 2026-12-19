@@ -50,6 +50,7 @@ pr_list_refresh_bg() {
 # TTL: a proof of a merge (hold.rs pr_state_now) reads the PR itself (ar-10270). `rbw-listing`: rbw_listing. `pr-known <refs>`:
 # check_pr_known, refused as it dies. `hand-session [<session>]`: the session, window and host a --running add records, tab
 # separated: with no session, this process's own (hand_start, hand_host); the session qualified with its world (qualified).
+# `plan-phases <plan>`: plan_phase_list, the checklist's one reader, for the phases-resolve op (src/queue/phaseresolve.rs).
 cmd_glue() {
   # gate: none
   local dir list session='' window='' host=''
@@ -66,7 +67,9 @@ cmd_glue() {
       else IFS=$'\t' read -r session window < <(hand_start); host="$(hand_host)"; fi
       session="$(qualified "$session")" || exit 1
       printf '%s\t%s\t%s\n' "$session" "$window" "$host" ;;
-    *) die "usage: agent-queue glue pr-state <ref> [--now] | rbw-listing | pr-known <refs> | hand-session [<session>]" ;;
+    plan-phases) [ $# -eq 2 ] || die "usage: agent-queue glue plan-phases <plan>"
+      plan_phase_list "$2" ;;
+    *) die "usage: agent-queue glue pr-state <ref> [--now] | rbw-listing | pr-known <refs> | hand-session [<session>] | plan-phases <plan>" ;;
   esac
 }
 

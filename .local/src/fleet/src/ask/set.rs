@@ -1,11 +1,13 @@
-//! The ask's field writer: `fm_set`'s rules (frontmatter.sh) for a flat file, in one locked rewrite.
-//! A key's first line is replaced in place and its later repeats dropped, a key the file lacks is
-//! appended at the end, every other line is kept, and the file is replaced by a temp file renamed
-//! over it, so a reader sees the old ask or the new one. An ask is flat (`FM_FLAT=1`): a `---`
-//! line ends nothing. This file is the asks store's one native writer (stores.json): state.rs and
-//! drop.rs write through its lock, its rewrite and its marker touch. The temp file sits beside the
-//! ask (the readers take `*.md` only), so the rename is on one filesystem and a killed process
-//! leaves no cut-short ask.
+//! The one native `fm_set` (frontmatter.sh): its rules in one locked rewrite. A key's first line is
+//! replaced in place and its later repeats dropped, a key the file lacks is added, every other line is
+//! kept, and the file is replaced by a temp file renamed over it, so a reader sees the old file or the
+//! new one. An ask is flat (`FM_FLAT=1`): a `---` line ends nothing and a new key goes at the end. A
+//! queue item has a header ([`write_header`]): its first `---` ends it, a new key goes just above that
+//! line, and `header_del`'s drop (core.sh) runs in the same rewrite. This file is the asks store's one
+//! native writer (stores.json): state.rs and drop.rs write through its lock, its rewrite and its marker
+//! touch; the queue's phases-resolve (queue/phaseresolve.rs) writes an item through it. The temp file
+//! sits beside the file (the readers take `*.md` only), so the rename is on one filesystem and a killed
+//! process leaves no cut-short file.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -80,9 +82,11 @@ fn refused(pairs: &[Pair]) -> Option<String> {
     })
 }
 
-/// `text` with `pairs` written by fm_set's rules. A key given twice writes its last value, where
-/// its first would go. A line is a key's when it starts with `<key>:` (a space after it or not).
-fn with_fields(text: &[u8], pairs: &[Pair]) -> Vec<u8> {
+/// `text` with `pairs` written by fm_set's rules and `drop`'s lines removed. A key given twice writes
+/// its last value, where its first would go. A line is a key's when it starts with `<key>:` (a space
+/// after it or not). `flat`: a `---` line ends nothing; else the first one ends the header, the keys
+/// not yet written go just above it, and the lines below it are kept as they are.
+fn with_fields<'a>(text: &[u8], pairs: &'a [Pair], drop: &[&str], flat: bool) -> Vec<u8> {
     let value = |k: &str| {
         pairs
             .iter()
@@ -90,38 +94,52 @@ fn with_fields(text: &[u8], pairs: &[Pair]) -> Vec<u8> {
             .find(|(p, _)| p == k)
             .map_or("", |(_, v)| v.as_str())
     };
-    let mut done: Vec<&str> = Vec::new();
+    let keyed =
+        |line: &[u8], k: &str| line.starts_with(k.as_bytes()) && line.get(k.len()) == Some(&b':');
+    let mut done: Vec<&'a str> = Vec::new();
     let mut out = Vec::with_capacity(text.len() + 64);
     let put = |out: &mut Vec<u8>, k: &str| {
         out.extend_from_slice(format!("{k}: {}\n", value(k)).as_bytes());
+    };
+    let flush = |out: &mut Vec<u8>, done: &mut Vec<&'a str>| {
+        for (k, _) in pairs {
+            if !done.contains(&k.as_str()) {
+                put(out, k);
+                done.push(k);
+            }
+        }
     };
     let mut lines: Vec<&[u8]> = text.split(|&b| b == b'\n').collect();
     if lines.last() == Some(&&b""[..]) {
         lines.pop();
     }
+    let mut body = false;
     for line in lines {
-        let key = pairs
-            .iter()
-            .map(|(k, _)| k.as_str())
-            .find(|k| line.starts_with(k.as_bytes()) && line.get(k.len()) == Some(&b':'));
-        match key {
-            Some(k) => {
+        if !flat && !body && line == b"---" {
+            flush(&mut out, &mut done);
+            body = true;
+        }
+        if !body {
+            if drop.iter().any(|k| keyed(line, k)) {
+                continue;
+            }
+            if let Some(k) = pairs
+                .iter()
+                .map(|(k, _)| k.as_str())
+                .find(|k| keyed(line, k))
+            {
                 if !done.contains(&k) {
                     put(&mut out, k);
                     done.push(k);
                 }
-            }
-            None => {
-                out.extend_from_slice(line);
-                out.push(b'\n');
+                continue;
             }
         }
+        out.extend_from_slice(line);
+        out.push(b'\n');
     }
-    for (k, _) in pairs {
-        if !done.contains(&k.as_str()) {
-            put(&mut out, k);
-            done.push(k);
-        }
+    if !body {
+        flush(&mut out, &mut done);
     }
     out
 }
@@ -132,7 +150,7 @@ pub fn write(file: &Path, pairs: &[Pair]) -> io::Result<()> {
     if let Some(why) = refused(pairs) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
     }
-    rewrite(file, |text| with_fields(text, pairs))
+    rewrite(file, |text| with_fields(text, pairs, &[], true))
 }
 
 /// Write `pairs` and remove `drop`'s lines in one rename, with the lock already held: no reader
@@ -143,8 +161,18 @@ pub fn write_dropping(file: &Path, pairs: &[Pair], drop: &[String]) -> io::Resul
     }
     rewrite(file, |text| {
         let kept = super::drop::without_keys(&String::from_utf8_lossy(text), drop);
-        with_fields(kept.as_bytes(), pairs)
+        with_fields(kept.as_bytes(), pairs, &[], true)
     })
+}
+
+/// Write `pairs` into a file with a header (a queue item) and drop `drop`'s header lines, in one
+/// rename, with the lock already held: fm_set's rules and header_del's (core.sh) as the bash wrote
+/// them. A refused pair writes nothing (`InvalidInput`), and so does a file that is gone (`NotFound`).
+pub fn write_header(file: &Path, pairs: &[Pair], drop: &[&str]) -> io::Result<()> {
+    if let Some(why) = refused(pairs) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, why));
+    }
+    rewrite(file, |text| with_fields(text, pairs, drop, false))
 }
 
 /// [`write`] under the project's lock; `held`: the caller holds it already.
@@ -165,7 +193,7 @@ mod tests {
     }
 
     fn set(text: &str, kv: &[(&str, &str)]) -> String {
-        String::from_utf8(with_fields(text.as_bytes(), &p(kv))).unwrap()
+        String::from_utf8(with_fields(text.as_bytes(), &p(kv), &[], true)).unwrap()
     }
 
     #[test]
@@ -202,9 +230,31 @@ mod tests {
         );
         let raw = b"k: \xff\xfe\nb: 1\n";
         assert_eq!(
-            with_fields(raw, &p(&[("b", "2")])),
+            with_fields(raw, &p(&[("b", "2")]), &[], true),
             b"k: \xff\xfe\nb: 2\n".to_vec(),
             "bytes that are not UTF-8 pass through"
+        );
+    }
+
+    #[test]
+    fn a_header_ends_at_its_first_rule_where_a_new_key_goes_and_a_drop_stops() {
+        let head = |text: &str, kv: &[(&str, &str)], drop: &[&str]| {
+            String::from_utf8(with_fields(text.as_bytes(), &p(kv), drop, false)).unwrap()
+        };
+        let item = "slug: a-p4\nafter: a-p3\nphases: 4\n---\nphases: 9 in the body\nafter: body\n";
+        assert_eq!(
+            head(item, &[("phases", "5"), ("phase_keys", "[]")], &["after"]),
+            "slug: a-p4\nphases: 5\nphase_keys: []\n---\nphases: 9 in the body\nafter: body\n",
+            "fm_set and header_del touch the header alone"
+        );
+        assert_eq!(
+            head("slug: x\n", &[("after", "y")], &[]),
+            "slug: x\nafter: y\n",
+            "with no rule line a new key goes at the end"
+        );
+        assert_eq!(
+            head("a: 1\nafter_by_hand: 1\n---\n", &[], &["after"]),
+            "a: 1\nafter_by_hand: 1\n---\n"
         );
     }
 

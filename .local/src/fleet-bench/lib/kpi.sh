@@ -75,8 +75,10 @@ churn_reads() {
 # beside its round's launches, which took all its room: pass_room) is no read of the room, so it ends no close and
 # owes none: the starts it left to land are the ones the earlier line owed. The log is the lease holder's, so
 # the KPI covers its tenure: lines and closes from before it began are a past tenure's, whose last line may still
-# owe a start the next holder made elsewhere (the 2026-12-15 razer -> cachyos handoff, ar-9899); {} when the log or
-# the queue is unreadable, or off the holder (close_tenure).
+# owe a start the next holder made elsewhere (the 2026-12-15 razer -> cachyos handoff, ar-9899). 28d reads null
+# while the tenure is shorter, never the tenure's p90 again (ar-10435); 7d, the bar's reading, counts the tenure's
+# closes, so a handoff never blinds the bar for a week; {} when the log or the queue is unreadable, or off the
+# holder (close_tenure).
 close_start_kpi() {
   local since done act ten
   [ -s "$BENCH_ROOM_LOG" ] && ten=$(close_tenure) || { echo '{}'; return 0; }
@@ -84,8 +86,8 @@ close_start_kpi() {
   [ -n "$ten" ] && [ "$ten" -gt "$since" ] && since=$ten
   done=$(bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_CLOSE" --since "$(date -d "@$(( since - 86400 ))" +%F)" 2>/dev/null) || { echo '{}'; return 0; }
   act=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) || { echo '{}'; return 0; }
-  # bounded: t, s and look are numbers; the items go by --slurpfile
-  jq -nc --argjson t "$1" --argjson s "$since" --argjson look "$BENCH_CLOSE_LOOK_S" --slurpfile rl "$BENCH_ROOM_LOG" \
+  # bounded: t, s, ten and look are numbers; the items go by --slurpfile
+  jq -nc --argjson t "$1" --argjson s "$since" --argjson ten "${ten:-null}" --argjson look "$BENCH_CLOSE_LOOK_S" --slurpfile rl "$BENCH_ROOM_LOG" \
      --slurpfile d <(printf '%s\n' "$done") --slurpfile a <(printf '%s\n' "$act") "$JQ_LIB"'
     def lb($x): . as $v | [0, length] | until(.[0] >= .[1]; ((.[0] + .[1]) / 2 | floor) as $m
       | if $v[$m] < $x then [$m + 1, .[1]] else [.[0], $m] end) | .[0];
@@ -109,7 +111,7 @@ close_start_kpi() {
           else .out += [{f: $c.f, gap: ($end - $c.t0), u: ($end < $t)}] end)
     | .out as $g
     | def w($x): [$g[] | select(.f > $t - $x * 86400)];
-      w(7) as $a | {close_to_start_p90_s: {"7d": ($a | map(.gap) | p90), "28d": (w(28) | map(.gap) | p90), n: ($a | length), unserved: ($a | map(select(.u)) | length)}}' 2>/dev/null || echo '{}'
+      w(7) as $a | {close_to_start_p90_s: {"7d": ($a | map(.gap) | p90), "28d": (if ($ten // 0) > $t - 28 * 86400 then null else w(28) | map(.gap) | p90 end), n: ($a | length), unserved: ($a | map(select(.u)) | length)}}' 2>/dev/null || echo '{}'
 }
 
 # close_tenure -- rc 0 when this machine's BENCH_ROOM_LOG is the one close_to_start_p90_s counts: it holds the
@@ -148,15 +150,16 @@ kpi_tokens() {
 }
 
 # parity_kpi <now> -> one {parity_bad_gap_<run type>_<model>: {7d, 28d, n, bad_rate, claude_rate}} per pair of a run type
-# other than the default profile (claude) over the models window (models_json's done non-canary items): its non-landing share, the done items
-# that did not land (no PR, failed, a limit or other unrated end) over all of them, less claude's own share, so
-# a check or doc item that opens no PR weighs the same on both sides. A pair with under parity_min_n (kpi-thresholds, 10)
-# done items has a null gap, never a rate on a handful. `parity_bad_gap_max` bounds every one (ar-5362).
+# other than the default profile (claude) with a done item in either window, 7d the models window (models_json's done non-canary
+# items) and 28d the same report over 28 days: its non-landing share, the done items that did not land (no PR, failed, a limit
+# or other unrated end) over all of them, less claude's own share over that window, so a check or doc item that opens no PR
+# weighs the same on both sides. A window with under parity_min_n (kpi-thresholds, 10) done items of the pair has a null gap,
+# never a rate on a handful. n, bad_rate and claude_rate are the 7d window's. `parity_bad_gap_max` bounds every one (ar-5362).
 parity_kpi() {
   local min=10
   run_types_ok || { echo '{}'; return 0; }
   [ -r "$KPI_THRESHOLDS" ] && min=$(kpi_lines | sed -n 's/^parity_min_n=\([0-9][0-9]*\)$/\1/p' | tail -1)
-  models_json "$1" "" 2>/dev/null | bench_store parity-kpi --min "${min:-10}" --run-types "$DISPATCH_RUN_TYPES" || echo '{}'
+  models_json "$1" "" 2>/dev/null | bench_store parity-kpi --min "${min:-10}" --run-types "$DISPATCH_RUN_TYPES" --wide <(BENCH_QUEUE_DAYS=28 models_json "$1" "" 2>/dev/null) || echo '{}'
 }
 
 

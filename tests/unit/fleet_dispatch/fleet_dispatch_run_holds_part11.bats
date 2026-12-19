@@ -41,104 +41,27 @@ load 'fleet_dispatch_run_holds'
   assert_not_called 'wt new'
 }
 
-
-# ar-6531: agent-runtime read 77% of starts against its cap (2026-11-25) with no way to see which door
-# each start came through. SHARE_JQ is the one home of what counts; share_door_of names the door.
-@test "project share: share_door_of names each start's door; red, continuation, a sourced canary and the human's own pass a full share, a plain item, an agent's #requested and a Claude canary are held and start only as let-go" {
-  local it want got
-  share_state() { :; }
-  SHARE_STATE='{"full":true,"total":2,"projects":{"game":{"cap":30,"n":2,"full":true}},"sourced":["agy"]}'
-  while IFS='|' read -r want it; do
-    got=$(share_door_of "$it")
-    [ "$got" = "$want" ] || fail "door of $it: wanted $want, got $got"
-    if [ "$want" = let-go ]; then
-      [[ "$(share_why "$it")" == "project share: "* ]] || fail "a gated item passed the full share: $it"
-    else
-      [ -z "$(share_why "$it")" ] || fail "a $want item was held: $(share_why "$it")"
-    fi
-  done <<'ITEMS'
-red|{"slug":"a","project":"game","tags":"red watch"}
-continuation|{"slug":"b","project":"game","pr":"o/game#1"}
-continuation|{"slug":"b2","project":"game","requeued":"2026-11-29T10:00:00Z"}
-canary|{"slug":"c","project":"game","from":"canary","tags":"canary","agent":"agy"}
-let-go|{"slug":"d","project":"game","from":"canary","tags":"canary"}
-let-go|{"slug":"e","project":"game","tags":"requested","asker":"agent"}
-human|{"slug":"f","project":"game","tags":"requested"}
-human|{"slug":"g","project":"game","priority":"urgent","from":"human"}
-let-go|{"slug":"g2","project":"game","priority":"urgent","from":"session"}
-let-go|{"slug":"h","project":"game","priority":"high","from":"board:ar-1"}
-ITEMS
-  [ "$(HUMAN_PASS=1 share_door_of '{"slug":"h","project":"game"}')" = "human floor" ] || fail "a human floor start is not human floor"
-  [ "$(TRAINEE_PASS=1 share_door_of '{"slug":"h","project":"game"}')" = trainee ] || fail "a trainee floor start is not trainee"
-  SHARE_STATE='{"full":false,"total":2,"projects":{"game":{"cap":90,"n":1,"full":false}}}'
-  [ "$(share_door_of '{"slug":"h","project":"game"}')" = gated ] || fail "an item under its cap is not gated"
-}
-
-
-@test "project share: a pass's start records its door; headroom splits a project's starts by door, hand starts and --running adds on their own line; a requeue drops the door" {
-  two_items
-  share_history 1 1
-  agent-queue add --project game --slug by-hand "a hand start" >/dev/null
-  agent-queue move by-hand running >/dev/null; agent-queue set by-hand origin=hand >/dev/null
-  export DISPATCH_PROJECT_SHARE=game:90
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
-  assert_output --partial 'project share: game 2 of 3 items started in 24h'
-  assert_output --partial '    through the cap: none; passed it: none'
-  assert_output --partial '    outside a pass: hand 1, running add 1'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started game-agent-1: game: fix-game'
-  assert_equal "$(qfield "$(qitem running fix-game)" share_door)" gated
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
-  assert_output --partial '    through the cap: gated 1; passed it: none'
-  assert_output --partial '    outside a pass: hand 1, running add 1'
-  # Back in the queue, the next start records its own door.
-  agent-queue move fix-game queued >/dev/null
-  assert_equal "$(qfield "$(qitem queued fix-game)" share_door)" ""
-}
-
-
-# A sprint locked `--slots N` (the feed's `slots`) runs at most N of its `sprint` items at once: the next waits
-# for one to end, while another project's item takes the start; under the slots, or locked without them, it starts.
-@test "sprint slots: a sprint running its 3 slots holds its 4th row; without slots, or under them, the row starts" {
+# 2026-12-18 (ar-4935, the human): a sprint orders the queue and holds no slots. Its rows go first, ahead
+# of a higher non-sprint item, and with every other row of it running none waits for one to end.
+@test "a sprint item starts before a non-sprint one with no slot held idle" {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
-  local i
+  local i first
   for i in 1 2 3; do
     started_item "sp-$i" "lab:game-agent-l$i" '' '' "board:game:sp-$i"
     sed -i "/^mode:/a tags: sprint" "$AGENT_QUEUE_DIR"/running/*-sp-$i.md
     sed -i 's/^agent: claude/agent: claude\nby: dispatch/' "$AGENT_QUEUE_DIR"/running/*-sp-$i.md
   done
   printf 'game-agent-l1\ngame-agent-l2\ngame-agent-l3\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  sprints() { jq -nc --argjson s "$1" '[{project: "game", queued: false, slots: $s,
-    tasks: ([range(1; 4) | {id: "sp-\(.)", state: "doing"}] + [range(4; 6) | {id: "sp-\(.)", state: "open"}])}]' > "$NOTES_FIXTURE/board.sprints"; }
-  sprints 3
-  agent-queue add --project game --slug sp-4 --priority high --tags sprint --from board:game:sp-4 "sprint row 4" >/dev/null
-  agent-queue add --project app --slug fix-app --priority low "fix the app" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_output --partial 'queue item sp-4 waits: sprint slots: the open sprint of game runs 3 of its 3 (notes projects --commit --slots)'
+  # The feed of a sprint locked before slots went still says 3; it holds nothing.
+  jq -nc '[{project: "game", queued: false, slots: 3,
+    tasks: ([range(1; 4) | {id: "sp-\(.)", state: "doing"}] + [{id: "sp-4", state: "open"}])}]' > "$NOTES_FIXTURE/board.sprints"
+  agent-queue add --project app --slug fix-app --priority high "fix the app" >/dev/null
+  agent-queue add --project game --slug sp-4 --priority low --tags sprint --from board:game:sp-4 "sprint row 4" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --regexp 'started [^ ]+: app: fix-app'
-  refute_output --partial ': game: sp-4'
-  [ -n "$(qitem queued sp-4)" ] || fail "the 4th sprint row started past the sprint's 3 slots"
-  # Negative control: the same sprint locked without slots starts the row as before.
-  sprints null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --regexp 'started [^ ]+: game: sp-4'
   refute_output --partial 'sprint slots'
-  # Under its slots (2 of the 3 live), the next row starts.
-  sprints 3
-  printf 'game-agent-l1\ngame-agent-l2\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  agent-queue add --project game --slug sp-5 --priority high --tags sprint --from board:game:sp-5 "sprint row 5" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --regexp 'started [^ ]+: game: sp-5'
-  # A red sprint row passes full slots, as it passes the project share.
-  printf 'game-agent-l1\ngame-agent-l2\ngame-agent-l3\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
-  agent-queue add --project game --slug sp-red --priority high --tags "sprint red" --from board:game:sp-4 "sprint red row" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  refute_output --partial 'sp-red waits: sprint slots'
-  assert_output --partial 'sp-red'
+  [ -n "$(qitem running sp-4)" ] || fail "the sprint row waited while its sprint ran 3 rows: $output"
+  first=$(grep -m1 -oE 'started [^ ]+: [a-z]+: [a-z0-9-]+' <<<"$output")
+  [[ "$first" == *": game: sp-4" ]] || fail "a non-sprint item started ahead of the sprint row: $first"
 }

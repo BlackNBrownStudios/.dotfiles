@@ -511,7 +511,7 @@ start_fresh() {
   # `direct:` marks a direct run the same way, for its landing.
   trn=''; [ -n "$drc" ] || [ "$harness" = claude ] || [ -z "$(harness_sandbox "$harness")" ] || is_canary "$it" || trn="$harness:$model"
   local run_on; fleet_hosts >/dev/null; run_on=$(run_host "$host")   # the roster read here, so the subshell inherits it
-  start_record "$item" "$server" "$session" "$host" "session=$server:$session" "account=$acct" "origin=$origin" "model=$model" "agent=$harness" "routed=$(start_routed "$it" "$harness")" ${size:+"size=$size"} ${run_on:+"host=$run_on"} ${trn:+"trainee=$trn"} ${drc:+"direct=$drc"} ${START_SHARE_DOOR:+"share_door=$START_SHARE_DOOR"} ${carm:+"compact_window=$carm"} ||
+  start_record "$item" "$server" "$session" "$host" "session=$server:$session" "account=$acct" "origin=$origin" "model=$model" "agent=$harness" "routed=$(start_routed "$it" "$harness")" ${size:+"size=$size"} ${run_on:+"host=$run_on"} ${trn:+"trainee=$trn"} ${drc:+"direct=$drc"} ${carm:+"compact_window=$carm"} ||
     { exec 7>&- 8>&-; return 1; }
   start_mark record
   # The id was chosen above, so the claim is made here and not in the session's own start, where
@@ -643,7 +643,7 @@ item_comments() {
 human_words() { ask_decisions "$2"; item_comments "$1"; }
 
 # cause_line <item> <tags>: a `cause` item's brief (fleet-triage triage queues one, the owner, for a red that came
-# back after TRIAGE_CAUSE_BACKS closes of its family): every close of its cause, or of its alert on any host, before
+# back after TRIAGE_CAUSE_BACKS closes of its family): every close of its cause, or of its alert on any label, before
 # it was queued, read from the queue now (fleet-triage triage --backs; a superset of those triage counted to the
 # trip), each merged PR body holding that fix's probe output before and after (fix-red step 5), and the watch's
 # probe output file when it has one. A queue it cannot read still gets the task, pointing at fleet-bench reds.
@@ -657,7 +657,7 @@ cause_line() {
   fixes=$(awk -F'\t' '$1 != "probe" { printf "%s%s (item %s, finished %s)", (n++ ? ", " : ""), ($2 == "-" ? "no merge, it cleared" : $2), $1, $3 }' <<<"$out")
   probe=$(awk -F'\t' '$1 == "probe" { print $2 }' <<<"$out")
   [ -n "$fixes" ] && fixes=": $fixes" || fixes=" (fleet-bench reds lists them, cause:$c)"
-  echo "Its red came back after each earlier close$fixes. So this is its cause item, the one owner of the loop: triage queues no other item for it (an alert's other hosts included) while this is open. Each merged PR body holds that fix's probe output before and after (fix-red step 5)${probe:+; the probe output now is in $probe}. Before any fix, do the root-cause pass of fix-red section 3 across all of them: what they share and why each did not hold, said on the item. A red that keeps returning often means the check is wrong (its bound, window or what it counts$rule), not the system: say so on the item when it is. Close it only with that cause fixed; if the red comes back after this closes, triage queues nothing more and asks the human, with what you wrote on the note."
+  echo "Its red came back after each earlier close$fixes. So this is its cause item, the one owner of the loop: triage queues no other item for it (an alert's other labels firing with it included) while this is open. Each merged PR body holds that fix's probe output before and after (fix-red step 5)${probe:+; the probe output now is in $probe}. Before any fix, do the root-cause pass of fix-red section 3 across all of them: what they share and why each did not hold, said on the item. A red that keeps returning often means the check is wrong (its bound, window or what it counts$rule), not the system: say so on the item when it is. Close it only with that cause fixed; if the red comes back after this closes, triage queues nothing more and asks the human, with what you wrote on the note."
 }
 
 # final_line <slug> <tags>: a `final` item's brief (fleet-bench triage queues one once a red's escalation did not hold):
@@ -1061,6 +1061,42 @@ job_ledger() {
     "$d/runs.jsonl" 2>/dev/null || :   # no ledger yet (jq exits 2) is no finished run
 }
 
+# job_run_output <runner> <since epoch> [lines] -> the last [lines] (40) of what that run (job_ledger's) wrote to stdout and
+# stderr, from the byte ranges its ledger line names in agentctl's appended logs; nothing when none reads.
+job_run_output() {
+  local d r so eo se ee
+  d=$( . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null && proof_state_dir) || return 0
+  # bounded: one since-epoch, as in job_ledger
+  r=$(jq -rn --arg n "$1" --argjson s "$2" \
+    'first(inputs | select(.name == $n and (.started // 0) >= $s) | [.out[0], .out[1], .err[0], .err[1]] | map(. // 0 | tostring) | join(" "))' \
+    "$d/runs.jsonl" 2>/dev/null) || return 0
+  read -r so eo se ee <<<"$r"
+  { [ "${eo:-0}" -le "${so:-0}" ] || dd if="$d/$1.stdout.log" iflag=skip_bytes,count_bytes skip="$so" count="$((eo - so))" status=none 2>/dev/null
+    [ "${ee:-0}" -le "${se:-0}" ] || dd if="$d/$1.stderr.log" iflag=skip_bytes,count_bytes skip="$se" count="$((ee - se))" status=none 2>/dev/null; } | tail -n "${3:-40}"
+}
+
+# job_fail_session <item json> <runner> <since epoch> <why> -- a failed job of a runner whose conf sets JOB_FAIL=session
+# files one oneshot item from it: the job's own title and task, its tags less at: (that hold was the job's), and the
+# run's output, queued for a session (AGENT_QUEUE_START=0: the pass starts it under its gates). Only a close that moved
+# the item calls it, so a later pass files none again. Why: an After deploy: step runs as a job with no session, and only
+# a failed one needs a model to read why (deploy-step, ar-10195).
+job_fail_session() {
+  local conf slug tags out task
+  conf="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/$2.conf"
+  grep -qsxE "JOB_FAIL=[\"']?session[\"']?" "$conf" || return 0
+  slug=$(jq -r .slug <<<"$1")
+  tags=$(jq -r '.tags // "" | split(" ") | map(select(. != "" and (startswith("at:") | not))) | join(" ")' <<<"$1")
+  out=$(job_run_output "$2" "$3")
+  task=$(jq -r '.task // ""' <<<"$1")$'\n\n'"Its job item $slug (runner $2) ended $4, so it is yours: find why, fix it, run the step and prove what it changed."
+  [ -z "$out" ] || task+=$'\n'"The run's output, last 40 lines:"$'\n'"$out"
+  if AGENT_QUEUE_START=0 agent-queue add --project "$(jq -r .project <<<"$1")" --priority "$(jq -r '.priority // "high"' <<<"$1")" \
+    --from "item:$slug" --slug "${slug:0:36}-fix" ${tags:+--tags "$tags"} -- "$task" >/dev/null 2>&1; then
+    logline "reaped job $slug: failed, filed ${slug:0:36}-fix for a session with its output"
+  else
+    logline "reaped job $slug: failed, and filing its session item ${slug:0:36}-fix was refused; file it by hand"
+  fi
+}
+
 # job_unit_live <runner> -- the runner's unit is active, starting or stopping (its stop report still runs).
 job_unit_live() {
   case "$(systemctl --user show -p ActiveState --value "agentctl@$1.service" 2>/dev/null)" in active | activating | reloading | deactivating) return 0 ;; *) return 1 ;; esac
@@ -1159,6 +1195,7 @@ start_job_item() {
 # reap_jobs -- close each running job item whose runner has a finished run since the item started (job_ledger), by
 # that run's outcome word; one with none past DISPATCH_REAP_GRACE and no live unit is closed failed (the run
 # was skipped by a pause or the stop switch, or the unit failed before it wrote a record), never left running.
+# A failed one may file a session (job_fail_session).
 reap_jobs() {
   local it slug name started t word st
   while IFS= read -r it; do
@@ -1170,11 +1207,13 @@ reap_jobs() {
     word=$(job_ledger "$name" "$t")
     if [ -n "$word" ]; then
       case "$word" in WORKED | NOOP) st=ok ;; *) st=failed ;; esac
-      job_close "$slug" "$st" "runner $name ended $word" running "$name"
+      job_close "$slug" "$st" "runner $name ended $word" running "$name" &&
+        { [ "$st" = ok ] || job_fail_session "$it" "$name" "$t" "$word"; }
     elif past_reap_grace "$started" && ! job_unit_live "$name"; then
-      job_close "$slug" failed "runner $name left no run record $DISPATCH_REAP_GRACE s after the start: its start was skipped (a runners hold) or the unit failed; agentctl status $name" running "$name"
+      job_close "$slug" failed "runner $name left no run record $DISPATCH_REAP_GRACE s after the start: its start was skipped (a runners hold) or the unit failed; agentctl status $name" running "$name" &&
+        job_fail_session "$it" "$name" "$t" "with no run record"
     fi
-  done < <(agent-queue list --json --state active 2>/dev/null | jq -c 'select(.state == "running" and .mode == "job")')
+  done < <(active_items | jq -c 'select(.state == "running" and .mode == "job")')
   return 0
 }
 
@@ -1235,7 +1274,7 @@ row_restart() {
   [ -n "$id" ] || return 1
   it=$(agent-queue show "$id" --json 2>/dev/null) || return 1
   st=$(jq -r '.state + (if (.status // "") != "" then " " + .status else "" end)' <<<"$it")
-  active=$(agent-queue list --json --state active 2>/dev/null) ||
+  active=$(active_items) ||
     { echo "row $id is started and its queue item $id is $st, but the queue could not be read to see what works the row"; return 1; }
   live=$(jq -r --arg r "$1:$id" --arg s "$id" 'select(.row == $r and .slug != $s) | .slug' <<<"$active" | paste -sd' ')
   [ -z "$live" ] || { echo "row $id is started, its queue item $id is $st, and queue item $live works it: fleet-dispatch start --item $live"; return 1; }

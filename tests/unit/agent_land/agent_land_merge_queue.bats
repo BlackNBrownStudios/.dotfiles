@@ -139,19 +139,25 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
 
 # ar-10351 (#6146): GitHub never enqueues a CONFLICTING PR, and its auto-merge stays set, so the wait must not sit out
 # CHECKS_WAIT_TIMEOUT: it returns on the second read and says to merge the base in, reading no merge_group run.
-@test "a CONFLICTING PR with auto-merge requested was never enqueued: pr_queue_wait returns at once and says merge main in (ar-10351)" {
+# ar-10224 (#6095): it exits 3, the conflict exit, after one QUEUE_POLL, never 1, and records the stop as a conflict.
+@test "a CONFLICTING PR with auto-merge requested was never enqueued: agent-land exits 3 at once and says merge main in (ar-10351, ar-10224)" {
   queue_base
   printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
   conflicting='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":{"enabledAt":"2026-12-08T00:00:00Z"},"mergeable":"CONFLICTING","timelineItems":{"nodes":[]}}'
   printf '%s\n' "$conflicting" "$conflicting" >"$NOTES_FIXTURE/queue.seq"
   fake_sleep
   run "$LAND" 42 --item ship
-  assert_failure 1
+  assert_failure 3
   assert_output --partial "#42 never entered main's merge queue: its head conflicts with main (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR, though its auto-merge stays set; merge origin/main in, resolve, push, then re-run agent-land"
+  refute_output --partial 'merge failed'
   refute_output --partial 'still in main'
   refute_output --partial 'fix the red'
   run grep -c '^gh run list.*merge_group' "$LOG"
   assert_output 0
+  run grep -c '^sleep 30$' "$LOG"
+  assert_output 1
+  run grep -- '--action land-failed' "$LOG"
+  assert_output --partial '--why conflict: #42 never entered'
 }
 
 @test "a merge_conflict removal (#5743) says merge origin/main in and re-run, never 'fix the red', reading no merge_group run" {
@@ -162,7 +168,7 @@ REMOVED='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelin
   echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-bbbb","status":"completed","conclusion":"failure"}]' >"$NOTES_FIXTURE/queue.runs"
   fake_sleep
   run "$LAND" 42 --item ship
-  assert_failure 1
+  assert_failure 3
   assert_output --partial "#42 left main's merge queue unmerged (merge_conflict): its head conflicts with main or an entry ahead of it in the queue, no red to fix; merge origin/main in (once that entry lands), resolve, push, then re-run agent-land"
   refute_output --partial 'fix the red'
   refute_output --partial 'fix-ci'

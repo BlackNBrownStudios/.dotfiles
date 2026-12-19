@@ -228,3 +228,37 @@ set_in_loop() { export SETTINGS_OVERRIDES="$SANDBOX/overrides"; printf 'human.in
   assert_success
   assert_equal "$(cat "$calls")" 'row_state_write '
 }
+
+# recursive-fern P1 (ar-4935): promote runs on a board save (fleet-promote.path), not only in the 15-min pass.
+@test "fill --wake tops the queue up on a board save outside the pass lock and reports WORKED; a save mid-run gets one more round; promote held or another promote running queues nothing" {
+  setup_rows
+  export DISPATCH_LOW_WATER=1 DISPATCH_PROMOTE_WAKE="$BATS_TEST_TMPDIR/board.changed"
+  : > "$DISPATCH_PROMOTE_WAKE"
+  mkdir -p "$DIR"; exec 9>"$DIR/.lock"; flock -n 9   # a pass holds its lock: the wake does not wait on it
+  run cmd_fill --wake
+  exec 9>&-
+  assert_success
+  assert_output --partial 'fill --wake: promote: 1 row(s) queued on a board save'
+  assert_equal "$(agent-queue list --state queued --json | jq -s length)" 1
+  assert_not_called 'wt new'
+  # A save during the round (the stub touches the flag in its first round) gets one more round, DISPATCH_PROMOTE_ROUNDS at most.
+  rm "$AGENT_QUEUE_DIR"/queued/*.md
+  export DISPATCH_LOW_WATER=2 DISPATCH_PROMOTE_ROUNDS=2
+  saved_mid_round() {   # in run's subshell, so the stub leaves the real top_up_fill to the rest of the test
+    top_up_fill() { echo round >> "$BATS_TEST_TMPDIR/rounds"; [ -e "$BATS_TEST_TMPDIR/saved" ] || { : > "$BATS_TEST_TMPDIR/saved"; touch -d '+1 min' "$DISPATCH_PROMOTE_WAKE"; }; }
+    cmd_fill --wake
+  }
+  run saved_mid_round
+  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/rounds")" 2
+  # NEGATIVE CONTROL: another promote holds .promote, so this one queues nothing.
+  exec 8>"$DIR/.promote"; flock -n 8
+  run cmd_fill --wake
+  exec 8>&-
+  assert_output --partial 'fill --wake: promote: another promote is running'
+  assert_equal "$(queued_slugs)" ''
+  # NEGATIVE CONTROL: promote held, a save queues nothing.
+  hold_stages promote
+  run cmd_fill --wake
+  assert_output --partial 'fill --wake: promote: promote is held'
+  assert_equal "$(queued_slugs)" ''
+}

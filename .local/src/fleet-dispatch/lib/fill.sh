@@ -83,11 +83,16 @@ fill_now() { fill_day "$1"; }
 # judge_once -- judge the open rows no verdict covers, once a pass, however many fills ask. A dry
 # run never judges: it names what the cache says, and verdicts.jsonl stays as it was. A budget stop
 # is not a failed fill: the cached verdicts still pick, and settle names the stop.
+# One judge at a time across the pass and a promote on a board save (fill_wake), under $DIR/.judge: the rows are read
+# after the wait, so a row the other just judged is not asked about twice.
 judge_once() {
+  local fd
   if [ -z "${JUDGE_RC:-}" ]; then
     JUDGE_RC=0
     if [ "$DRY" != 1 ]; then
+      mkdir -p "$DIR"; exec {fd}>"$DIR/.judge"; flock "$fd"
       judge "$(OFF_SAY=1 unjudged_rows)"; JUDGE_RC=$?
+      exec {fd}>&-
     fi
   fi
   [ "$JUDGE_RC" = "$EX_BUDGET" ] || return "$JUDGE_RC"
@@ -126,12 +131,14 @@ row_task() {
 # held the pass's starts: the dispatch hold, a closed gate or a full pace target stops starts only. Only
 # the promote hold and a board behind origin (fill_day) stop it (the human, 2026-12-01: nothing stops
 # board -> queue; 2026-12-06 removed the queue cap that was the one other stop). The run verb calls it after the pass, under its lock, just before the judge (main).
+# rc 2 when the queue cannot be read, so fill_wake does not call it the judge's failure.
 top_up_fill() {
   local want
   # The pass's own fill already took every row the board offered, and the judge ran once a pass: a second
   # walk this pass would find the same rows (a sibling picks left out for a promoted row's area waits for the next pass), about 20s for none (ar-7459).
   if [ -n "${FILL_DRAINED:-}" ]; then say "top-up: this pass's fill took every row the board offers, so the board is not walked again"; return 0; fi
-  want=$(( DISPATCH_LOW_WATER - $(queue_depth) ))
+  local depth; pass_queue && depth=$(queue_depth) || { say "top-up: the queue's runnable items could not be read, so no row is promoted"; return 2; }
+  want=$(( DISPATCH_LOW_WATER - depth ))
   [ "$want" -gt 0 ] || return 0
   say "top-up: the queue is under the low water $DISPATCH_LOW_WATER, so $want row(s) may be promoted whatever holds starts"
   fill_day "$want"
@@ -168,7 +175,7 @@ fill_promote_held() {
 # row's item is tagged `cleanup` (the floor counts them), and every item `tier<N>` (item_tier). With
 # `cleanup`, `requested`, `gated`, `sprint`, `ask` or `project:<name>` (the floors: over the low water, and sprint_top_up's and ask_top_up's on every
 # pass) every scan under it, the judge's included when this pass has not judged yet, reads only those rows
-# (floor_row). A full project share leaves no row out: it holds starts, never the queue. FILL_DRAINED is
+# (floor_row). FILL_DRAINED is
 # set when a real fill with no floor took every pick day_picks offered, which top_up_fill reads.
 fill_day() {
   local picked c tags pl CLEANUP_ONLY=${CLEANUP_ONLY:-} REQUESTED_ONLY=${REQUESTED_ONLY:-}
@@ -208,12 +215,17 @@ fill_day() {
       promote "$c" "$tags" "$(row_task "$c")"
     fi
   done <<<"$picked"
+  [ "$FILLED" = 0 ] || [ "$DRY" = 1 ] || unset NEXT_QUEUED   # promoted rows changed the queue (pass_queue)
   { [ -z "${2:-}" ] || [ -n "${FLOOR_PROJECTS:-}" ]; } && floor_shortfall "$filled_projects"   # the main fill or a project floor: say what a project floor lacks
   return 0
 }
 
 # item_tag_depth <tag> -> the runnable items carrying <tag>: what a class top-up (cleanup, requested) measures.
-item_tag_depth() { runnable 2>/dev/null | jq -c --arg t " $1 " 'select((" " + (.tags // "") + " ") | contains($t))' | grep -c . || true; }
+# rc 1, said on stderr, when the queue cannot be read.
+item_tag_depth() {
+  local q; q=$(queued_items) || { echo "item_tag_depth: the queue's runnable items could not be read" >&2; return 1; }
+  jq -c --arg t " $1 " 'select((" " + (.tags // "") + " ") | contains($t))' <<<"$q" | grep -c . || true
+}
 
 # project_gaps -> one `<gap> <project>...` line per classes.json class that names `projects` and sets a
 # min_live (unity, trader), while its projects' live items (the active list less review) and runnable ones
@@ -225,7 +237,7 @@ item_tag_depth() { runnable 2>/dev/null | jq -c --arg t " $1 " 'select((" " + (.
 # the mix is off or either read fails.
 project_gaps() {
   local mix active
-  mix=$(agent-queue mix --json 2>/dev/null) && active=$(agent-queue list --json --state active 2>/dev/null) || return 0
+  mix=$(agent-queue mix --json 2>/dev/null) && active=$(active_items) || return 0
   jq -rs --slurpfile m <(printf '%s\n' "$mix") 'if $m[0].on != true then empty else . as $it
     | $m[0].classes[] | select(.min_live > 0 and ((.projects // []) | length) > 0) | .projects as $ps
     | ([$it[] | select((.project // "") as $p | any($ps[]; . == $p)) | select((.mode // "") != "job")
@@ -298,7 +310,8 @@ class_gap() {
   local min; min=$(agent-queue mix --json 2>/dev/null | jq -r --arg c "$1" 'if .on == true then [.classes[] | select(.name == $c) | .min_live][0] // 0 else 0 end' 2>/dev/null) || min=0
   [[ "$min" =~ ^[0-9]+$ ]] || min=0
   [ "$min" -gt 0 ] || { echo 0; return; }
-  local gap=$(( min - $(item_tag_depth "$2") )); [ "$gap" -gt 0 ] || gap=0
+  local depth; depth=$(item_tag_depth "$2") || return 1
+  local gap=$(( min - depth )); [ "$gap" -gt 0 ] || gap=0
   echo "$gap"
 }
 
@@ -327,7 +340,7 @@ take_epic() {
   plans=$(epic_plans | jq -r --arg e "$id" 'select(.epic == $e and any(.phases[]; .state == "open")) | .file')
   if [ -n "$plans" ]; then
     # In flight: an active item names the plan, or a phase it filed waits on its board row (plan_gated_rows).
-    orphans=$(plans_orphaned) && active=$(agent-queue list --json --state active 2>/dev/null) ||
+    orphans=$(plans_orphaned) && active=$(active_items) ||
       { say "skip $project: epic $id: the plan ledger, sessions or queue cannot be read, so its plans' chains cannot be"; return 1; }
     items=$({ printf '%s\n' "$active"; plan_gated_rows "$board" 2>/dev/null; } | jq -sc .)
     while IFS= read -r f; do
@@ -465,7 +478,7 @@ promote_refused() {
 # with the cluster login and rbw; #needs/workflow-scope and #needs/lease give their needs: tags the same way.
 # An add writes each needs: tag on the row it files (agent-queue file_story), so a row inboxed through the
 # outbox keeps it (ar-9651). A `check(alert): ` row is a `red alert` item whichever path promotes it, as
-# triage_promote tags it: every red rule (pass_order, share_exempt, is_red, the red brief) reads the tag, and
+# triage_promote tags it: every red rule (pass_order, is_red, the red brief) reads the tag, and
 # alert rows promoted by a fill or by hand sat behind later plain items for hours untagged (ar-8873). A task (the row's
 # words and brief) that names .github/workflows may push a workflow change, which GitHub refuses from a gh token with no
 # workflow scope, so its item is needs:workflow-scope from its first start (workflow_scope_why): ar-9120 started on
@@ -879,17 +892,62 @@ take_approved_rows() {
   done 3<<<"$rows"
 }
 
-# cmd_fill [--dry-run] [--json] -- by hand: promote up to DISPATCH_LOW_WATER picks into the queue, no
+# fill_wake_mtime -> the mtime of DISPATCH_PROMOTE_WAKE, the board-save flag agentctl-inbox-triage --watch writes.
+fill_wake_mtime() { stat -c %y "$DISPATCH_PROMOTE_WAKE" 2>/dev/null; }
+
+# fill_wake -- `fill --wake`, run by agentctl@fleet-promote (fleet-promote.path) on each board save: the pass's
+# top-up (top_up_fill) on the event, so a row that turns ready is queued in about a minute, not at the next
+# timed pass; that pass stays as the resync. Never under the pass's .lock: a kick that finds it held stands
+# down (cmd_kick). Its own .promote keeps one at a time, judge_once's .judge keeps it off the pass's judge,
+# and agent-queue add refuses a second live item for a row. PathChanged= drops a save that lands while the
+# unit runs, so a save during a round gets one more, DISPATCH_PROMOTE_ROUNDS at most; the pass reads one later.
+fill_wake() {
+  local fd seen round=0 promoted=0
+  mkdir -p "$DIR"; exec {fd}>"$DIR/.promote"
+  if ! flock -n "$fd"; then
+    fill_wake_outcome NOOP "promote: another promote is running"; return 0
+  fi
+  while [ "$round" -lt "$DISPATCH_PROMOTE_ROUNDS" ]; do
+    round=$((round + 1)) seen=$(fill_wake_mtime)
+    local JUDGE_RC='' FILLED=0 FILL_DRAINED='' FILL_HELD=''   # this round's, read by the fill it calls
+    local trc=0; top_up_fill || trc=$?
+    case $trc in
+      0) ;;
+      2) fill_wake_outcome FAILED "promote: the queue's runnable items could not be read, so no row was promoted"; return 1 ;;
+      *) fill_wake_outcome FAILED "promote: the judge failed (${JUDGE_WHY:-no reason given}), so no row was promoted"; return 1 ;;
+    esac
+    promoted=$((promoted + FILLED))
+    [ -z "$FILL_HELD" ] || { fill_wake_outcome NOOP "promote: $FILL_HELD"; return 0; }
+    [ "$(fill_wake_mtime)" != "$seen" ] || break
+  done
+  if [ "$promoted" -gt 0 ]; then fill_wake_outcome WORKED "promote: $promoted row(s) queued on a board save"
+  else fill_wake_outcome NOOP "promote: a board save queued no row"; fi
+}
+
+# fill_wake_outcome <verdict> <words> -- the fleet-promote unit's own outcome, never the pass's (settle, KICK); by hand
+# it publishes nothing (proof_runner_outcome).
+fill_wake_outcome() {
+  say "fill --wake: $2"
+  # shellcheck source=/dev/null
+  . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || return 0
+  proof_runner_outcome "$1" "$2" 2>/dev/null || true
+}
+
+# cmd_fill [--dry-run] [--json] [--wake] -- by hand: promote up to DISPATCH_LOW_WATER picks into the queue, no
 # gate. --dry-run is the order a pass would promote rows in, with no judge call and no write:
 # `ready` rows are day_picks (cached verdicts only, a live area skipped, tier-3 rows included), then
-# `unjudged` rows, which no current verdict covers and the next pass judges first.
+# `unjudged` rows, which no current verdict covers and the next pass judges first. --wake: fill_wake.
 cmd_fill() {
-  local ready unj dry=0 json=''
+  local ready unj dry=0 json='' wake=''
   while [ $# -gt 0 ]; do
-    case "$1" in --dry-run) dry=1 ;; --json) json=1 ;; *) say "fill: unknown argument: $1"; return 2 ;; esac
+    case "$1" in --dry-run) dry=1 ;; --json) json=1 ;; --wake) wake=1 ;; *) say "fill: unknown argument: $1"; return 2 ;; esac
     shift
   done
   load_gates; load_pool_idle   # once, so each subshell of the fill reads the same gates and pools
+  if [ -n "$wake" ]; then
+    [ "$dry" = 0 ] || { say "fill: --wake takes no --dry-run"; return 2; }
+    local DRY=0; fill_wake; return
+  fi
   if [ "$dry" = 0 ]; then
     DRY=0; mkdir -p "$DIR"; exec 9>"$DIR/.lock"
     flock -n 9 || { say "fill: another pass is running"; return 0; }

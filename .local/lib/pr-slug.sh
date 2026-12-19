@@ -26,3 +26,15 @@ validate_item_slug() {
   [ $((${#pre} + 9)) -le 40 ] || { pre=${pre:0:24}; pre="${pre%-}-$(sha1sum <<<"$1" | cut -c1-6)"; }
   printf '%s-%s\n' "$pre" "${head:0:8}"
 }
+
+# deploy_item_slug <pr> <step> <owner/repo> prints after-deploy-<pr>-<sha1 of step:7>-<repo>, the item one After
+# deploy: step is filed as, in agent-queue's own form (src/queue/takes.rs slugify): lowercase, each run outside
+# [a-z0-9] one "-", cut at 40. The repo goes last, so the cut takes it first; the hash is of the step alone, so
+# moving its at: adds none twice. Why: the raw `.dotfiles` put "...-.dotfiles" in --run while the item was filed
+# "...-dotfiles", so deploy-step found no item (ar-10195 review).
+deploy_item_slug() {
+  local slug
+  slug=$(tr 'A-Z' 'a-z' <<<"after-deploy-$1-$(printf '%s' "$2" | sha1sum | cut -c1-7)-${3##*/}" | sed -E 's/[^a-z0-9]+/-/g; s/^-//; s/-$//')
+  slug=${slug:0:40}
+  printf '%s\n' "${slug%-}"
+}
