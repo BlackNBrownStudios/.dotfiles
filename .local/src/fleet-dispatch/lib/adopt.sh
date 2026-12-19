@@ -553,7 +553,7 @@ adopt_task() {
 # its owner: it stays on the watch for a red session, never adopted twice. Once it queues any owner it rechecks
 # each of ADOPT_WATCHES (adopt_recheck), as agent-land does on an adopted PR's merge (watch_gate_adopt).
 cmd_adopt_prs() {
-  local dry='' prs ref url checks mergeable title class repo project slug owner why head it out rc as=() adopted=''
+  local dry='' prs ref fj url checks mergeable title class repo project slug owner why head dir it out rc as=() adopted=''
   case "$*" in
   '') ;;
   --dry-run) dry=1 ;;
@@ -568,7 +568,8 @@ cmd_adopt_prs() {
     [ -n "$ref" ] || continue
     # fleet-bench keeps a Forgejo PR's host so the GitHub mirror's same number is a different PR; the item takes the
     # bare owner/repo#N, which so_pr_view and the briefs read on Forgejo.
-    if [[ "$ref" == */*/*#* ]]; then ref=${ref#*/}
+    fj=''
+    if [[ "$ref" == */*/*#* ]]; then fj=${ref%#*} ref=${ref#*/}
     elif [[ "$url" != https://github.com/* ]]; then continue; fi
     # The same choice as own_parked_pr: a conflict needs its base merged in first, whatever its checks read.
     why=''
@@ -589,7 +590,12 @@ cmd_adopt_prs() {
     if [ -n "$dry" ]; then
       echo "would adopt $ref as $slug (${owner/fix/fix-ci}$why)"; continue
     fi
-    head=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$project")" headRefOid .headRefOid 2>/dev/null) && [ -n "$head" ] ||
+    dir=$(so_pr_dir "$ref" "$project")
+    # The bare ref is read where so_ref_forgejo says, as the briefs and agent-land read it: one it does not resolve to
+    # this Forgejo repo would be worked on the GitHub mirror's same-numbered PR, so it waits for the remote or map to name it.
+    [ -z "$fj" ] || [ "$(so_ref_forgejo "$ref" "$dir" 2>/dev/null)" = "$fj" ] ||
+      { logline "adopt-prs: PR $fj#${ref##*#} is $class, but neither a remote of ${dir:-no checkout} nor the project map names $fj, so its bare ref would read another forge"; continue; }
+    head=$(so_pr_view "$ref" "$dir" headRefOid .headRefOid 2>/dev/null) && [ -n "$head" ] ||
       { logline "adopt-prs: PR $ref is $class, but its forge did not give its head; the next probe tries again"; continue; }
     rc=0
     out=$(adopt_task "$ref" "$title" | AGENT_QUEUE_START=0 agent-queue add \

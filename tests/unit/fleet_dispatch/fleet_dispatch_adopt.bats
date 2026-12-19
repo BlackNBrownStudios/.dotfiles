@@ -104,16 +104,22 @@ prs_stub() {
   assert_output --partial 'the files of PR o/game#24 could not be read (the diff of o/game#24 is too big for GitHub to list and no checkout was given to read it from)'
 }
 
-@test "adopt-prs: a stranded Forgejo PR (host/owner/repo#N) gets an owner item recorded as the bare owner/repo#N, its head read by so_pr_view, never gh pr view (ar-9902)" {
+@test "adopt-prs: a stranded Forgejo PR (host/owner/repo#N) gets an owner item recorded as the bare owner/repo#N, its head read by so_pr_view, never gh pr view; one whose bare ref resolves to no Forgejo repo is left alone (ar-9902)" {
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"
   stranded git.example/o/game#9 SUCCESS UNKNOWN https://git.example/o/game/pulls/9
   stranded git.example/o/game#10 FAILURE UNKNOWN https://git.example/o/game/pulls/10
+  # #11's bare ref resolves to no Forgejo repo (no remote or map names it), so it would be read on the GitHub mirror.
+  stranded git.example/o/game#11 SUCCESS UNKNOWN https://git.example/o/game/pulls/11
   prs_stub
+  so_ref_forgejo() { [ "${1##*#}" = 11 ] || echo "git.example/${1%#*}"; }
   so_pr_view() { echo "so_pr_view $1 $3 $4" >> "$NOTES_FIXTURE/calls.log"; echo fedcba9876543210fedcba9876543210fedcba98; }
   run cmd_adopt_prs
   assert_success
   assert_output "$(printf '%s\n' 'adopted o/game#9 as pr-o-game-9 (land)' 'adopted o/game#10 as pr-o-game-10 (fix-ci)')"
+  [ -z "$(agent-queue show pr-o-game-11 --json 2>/dev/null)" ] || fail "pr-o-game-11 was adopted on a ref that reads another forge"
+  run cat "$FLEET_DISPATCH_JOURNAL"
+  assert_output --partial 'adopt-prs: PR git.example/o/game#11 is stranded, but neither a remote of'
   local h=fedcba9876543210fedcba9876543210fedcba98
   assert_equal "$(agent-queue show pr-o-game-9 --json | jq -r '[.state, .mode, .pr, .pr_owner, .land_tries, .tags] | join("|")')" "queued|oneshot|o/game#9|land|1 $h|adopt"
   assert_equal "$(agent-queue show pr-o-game-10 --json | jq -r '[.state, .pr, .pr_owner, .fix_tries] | join("|")')" "queued|o/game#10|fix|1 $h"
