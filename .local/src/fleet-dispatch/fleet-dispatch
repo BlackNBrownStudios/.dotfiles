@@ -521,6 +521,10 @@ def red_skip($c): .verdict == "skip" and .rule == "unclear" and .agent_only == t
 # it clear, so picks starts it and suggest lists it as dispatch.
 def red_unclear($c): red_skip($c) and (.tier | type) == "number" and ($c.tier | type) == "number" and .tier <= $c.tier;
 def holds($c): .line == $c.line and (.dsig == null or .dsig == $c.dsig);
+# compliance_held($c): this verdict, the latest in force on gated $c, is a compliance skip no sign-off on $c lifts
+# (`signed`, signed_ok). It holds whatever the text since: adding the gate tag changed the row sig, and a gated row is
+# never judged again, so the skip is all that says a human must sign off. A cleared #after/ or #pr/ is none (ar-10537).
+def compliance_held($c): . != null and .verdict == "skip" and .rule == "compliance" and $c.signed != true;
 # usable($rs): a judged verdict (not error or failed) naming a rule the policy still defines, whatever policy it was made under
 def usable($rs): (.verdict == "dispatch" or .verdict == "skip") and (.rule as $r | $rs | index($r) != null);
 def eff_size($d): if (.row_size // "") != "" then .row_size else ($d.size // "") end;

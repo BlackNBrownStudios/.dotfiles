@@ -4,6 +4,7 @@
 pub mod board;
 pub mod canary;
 pub mod chain;
+pub mod chain_local;
 pub mod churn;
 pub mod cli;
 pub mod epic_idle;
@@ -31,6 +32,7 @@ pub mod prom;
 pub mod prs;
 pub mod queue;
 pub mod ready;
+pub mod records;
 pub mod reds;
 pub mod reds_ops;
 pub mod requests;

@@ -9,7 +9,9 @@
 #       --any-prompt counts verdicts under every prompt; --days keeps the last N days.
 #       Every scoring verb: a lane whose calls one machine makes (a singleton, or a call lane whose CALLER is one) has
 #       them in that lease holder's calls.jsonl: off the holder they are read there over ssh, and a
-#       holder that does not answer is a refusal naming it (exit 1), never 0 calls.
+#       holder that does not answer is a refusal naming it (exit 1), never 0 calls. A lane every machine makes
+#       (ask-judge, whose CALLER agent-ask runs everywhere) has calls on each: every fleet peer's are read there
+#       too, and a peer that does not answer is named (stderr, the report, --json .peers.unread), never dropped unsaid.
 #   judge-eval prompts [lane|--all]
 #       what each lane is told and held to, in full: for every runner conf with a SCORE= or PROMPT=
 #       (the default is all of them), the conf's header comment, model, scoring truth, each PROMPT
@@ -21,7 +23,7 @@
 #   judge-eval kpi [--json]
 #       fleet-bench's judge KPIs over 7 and 28 days, every prompt, both windows scored from one read of the sources.
 #   judge-eval calls <lane>...
-#       this machine's calls of those lanes, as one JSON array: what a run off the holder reads.
+#       this machine's calls of those lanes, as one JSON array: what a run off the holder, or on a peer, reads.
 #   SENTINEL_SINCE (an epoch, set by a Sentinel probe) starts every window no earlier than a watch's fix.
 #   judge-eval log [answered|would-answer|passed|wrong] [--level L] [--human-only] [--days N] [--limit N] [--json]
 #       the answer judge's verdicts, newest first and under any prompt: what it said, why, the
@@ -148,9 +150,13 @@ SCORES="$({ "$JUDGE_EVAL_REVIEW_CMD" lanes 2>/dev/null | awk 'length { print $0 
   jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}')"
 AGENTS="$(jq -r 'keys | join(" ")' <<<"$SCORES")"
 
-# Seconds a read of a lease holder's calls waits over ssh (FLEET_SSH_DEADLINE) before the run refuses, naming the holder.
+# Seconds a read of a lease holder's or a peer's calls waits over ssh (FLEET_SSH_DEADLINE) before the run names it unread.
 # measured: 0.9s for a hop to razer-laptop and its judge-eval start (2026-12-18); agentctl list waits 20s on the same hop.
-JUDGE_EVAL_HOLDER_READ_S=20
+JUDGE_EVAL_HOST_READ_S=20
+# The fleet peers (fleet_peers: the roster, this machine left out) and the command that runs one command on one
+# of them; a test sets both. A peer runs only `judge-eval calls`, which reads no peer, so the read never recurses.
+: "${JUDGE_EVAL_PEERS:=fleet_peers}"
+: "${JUDGE_EVAL_PEER_RUN:=fleet-host-run}"
 
 
 # lane_lease <lane> -> the lease its calls are made under, nothing when every machine makes its own. A
@@ -185,13 +191,81 @@ calls_where() {
   done
 }
 
+# hop_why <host> <file>: why a read on <host> whose stderr and exit code are <file>.err and <file>.rc came back empty.
+# ssh's own failure (rc 255) is named by its one reader; any other is the host's own first line.
+hop_why() {
+  local rc why
+  rc="$(cat "$2.rc" 2>/dev/null)"
+  if [ "$rc" = 255 ]; then why="$(fleet_ssh_why "$1" "$(cat "$2.err")")"
+  else why="$(head -n 1 "$2.err" 2>/dev/null)"; fi
+  printf '%s' "${why:-no answer (exit ${rc:-none})}"
+}
+
+# every_node <lanes> -> those of <lanes> no lease holds (lane_lease names none): every machine makes their calls.
+every_node() {
+  local a out=""
+  for a in $1; do [ -n "$(lane_lease "$a")" ] || out+=" $a"; done
+  printf '%s' "${out# }"
+}
+
+# HOST_RE: a roster name, the only kind a peer's file names in the scratch dir are made from.
+HOST_RE='^[A-Za-z0-9._-]+$'
+
+# peer_calls <dir> <lanes>: each fleet peer's calls of <lanes> (every_node's), read on the peer side by side, each
+# under the hop deadline: calls.peer.<host>, its stderr and exit code in .err and .rc beside it, and the hosts in
+# peers.list. A roster that does not read leaves its stderr in peers.roster.err and its code in peers.roster.rc.
+peer_calls() {
+  local d="$1" h hs
+  # shellcheck disable=SC2086 # a command with its words, as the test's stub sets it
+  $JUDGE_EVAL_PEERS > "$d/peers.list" 2> "$d/peers.roster.err" || { echo "$?" > "$d/peers.roster.rc"; return 0; }
+  while read -r -a hs; do
+    for h in "${hs[@]}"; do
+      [[ "$h" =~ $HOST_RE ]] || continue
+      # shellcheck disable=SC2086 # the runner's words, and the lanes, one word each
+      { FLEET_SSH_DEADLINE="$JUDGE_EVAL_HOST_READ_S" $JUDGE_EVAL_PEER_RUN "$h" judge-eval calls $2 </dev/null > "$d/calls.peer.$h" 2> "$d/calls.peer.$h.err"
+        echo "$?" > "$d/calls.peer.$h.rc"; } &
+    done
+  done < "$d/peers.list"
+  wait
+}
+
+# peer_merge <dir> <lanes>: the peers peer_calls read, as {read: [host], unread: {host: why}} in <dir>/peers, each
+# unread one said on stderr; each peer's calls join <dir>/calls, less any whose id was read already (a call is one
+# line on one machine, and the lease holder's read may carry it too).
+peer_merge() {
+  local d="$1" h hs why peers='{"read":[],"unread":{}}' files=()
+  if [ -s "$d/peers.roster.rc" ]; then
+    why="the fleet roster did not read ($(head -n 1 "$d/peers.roster.err"))"
+    say "$why, so the calls of $2 are this machine's own"
+    peers="$(jq -c --arg w "$why" '.unread.roster = $w' <<<"$peers")"
+  fi
+  while read -r -a hs; do
+    for h in "${hs[@]}"; do
+      if ! [[ "$h" =~ $HOST_RE ]]; then why="not a roster host name"
+      elif jq -e 'type == "array"' "$d/calls.peer.$h" >/dev/null 2>&1; then
+        peers="$(jq -c --arg h "$h" '.read += [$h]' <<<"$peers")"; files+=("$d/calls.peer.$h"); continue
+      else why="$(hop_why "$h" "$d/calls.peer.$h")"; fi
+      say "the calls of $2 on $h could not be read ($why), so the verdicts judged there read as under no prompt"
+      peers="$(jq -c --arg h "$h" --arg w "$why" '.unread[$h] = $w' <<<"$peers")"
+    done
+  done < "$d/peers.list"
+  printf '%s\n' "$peers" > "$d/peers"
+  # Deduped across sources only: this machine's file is taken as it is, and a peer's call joins unless its id was read already.
+  jq -sc 'def k: .id | tostring;
+    reduce (.[1:][][]) as $c ({out: .[0], seen: (.[0] | map(select(.id != null) | {(k): true}) | add // {})};
+      if $c.id != null and .seen[$c | k] then . else .out += [$c] | if $c.id != null then .seen[$c | k] = true else . end end) | .out' \
+    "$d/calls" "${files[@]}" > "$d/calls.all" &&
+    mv -f -- "$d/calls.all" "$d/calls"
+}
+
 # eval_collect <dir> <agents>: every source the scoring reads, one file each in <dir>, read once per run
 # however many windows it scores. The reads are independent, so they run side by side. <agents> are the
 # lanes the run scores: the review rows (git and PR store reads, up to 30s) are read only when one of
 # them is review-fixed.
 eval_collect() {
-  local d="$1" want="$2" f h l lanes where why here=""
+  local d="$1" want="$2" f h l lanes where why here="" every
   declare -A held=()
+  : > "$d/peers.list"
   judge_ask_docs "$ASKS_ROOT" | jq -sc 'map(select((.judge // "") != ""))' > "$d/asks" &
   # The lanes another machine makes the calls of are read there, one hop per lease; the rest here.
   # Each hop's answer is calls.held.<lease>, its stderr and exit code in .err and .rc beside it.
@@ -200,11 +274,14 @@ eval_collect() {
     [ -n "$h" ] || continue
     for f in $lanes; do held[$f]=1; done
     # shellcheck disable=SC2086 # the lanes are one word each
-    { FLEET_SSH_DEADLINE="$JUDGE_EVAL_HOLDER_READ_S" fleet-host-run "$h" judge-eval calls $lanes > "$d/calls.held.$l" 2> "$d/calls.held.$l.err"
+    { FLEET_SSH_DEADLINE="$JUDGE_EVAL_HOST_READ_S" fleet-host-run "$h" judge-eval calls $lanes > "$d/calls.held.$l" 2> "$d/calls.held.$l.err"
       echo "$?" > "$d/calls.held.$l.rc"; } &
   done <<<"$where"
   for f in $AGENTS; do [ -n "${held[$f]:-}" ] || here+=" $f"; done
   calls_json "${here# }" > "$d/calls" 2>/dev/null &
+  # The lanes every machine makes have calls on each: a verdict judged on a peer names a call only the peer has.
+  every="$(every_node "$want")"
+  [ -z "$every" ] || peer_calls "$d" "$every" &
   jq -sc '[.[] | objects]' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$d/verdicts" 2>/dev/null &
   $JUDGE_EVAL_QUEUE_CMD 2>/dev/null | jq -sc '[.[] | objects | select(((.from // "") | startswith("board:")) or .row != null)]' > "$d/queue" 2>/dev/null &
   $JUDGE_EVAL_INGEST_CMD 2>/dev/null | jq -sc --arg sweepre "$SWEEP_ROW_RE" '[.[] | objects | select(.id != null) | select((.action | IN("filed", "planned", "edited",
@@ -228,15 +305,15 @@ eval_collect() {
   while IFS=$'\t' read -r h l lanes; do
     [ -n "$h" ] || continue
     if ! jq -e 'type == "array"' "$d/calls.held.$l" >/dev/null 2>&1; then
-      # ssh's own failure (rc 255) is named by its one reader; any other is the holder's own first line.
-      if [ "$(cat "$d/calls.held.$l.rc")" = 255 ]; then why="$(fleet_ssh_why "$h" "$(cat "$d/calls.held.$l.err")")"
-      else why="$(head -n 1 "$d/calls.held.$l.err")"; fi
-      say "the calls of $lanes are on $h, which holds the $l lease, and could not be read there (${why:-no answer}): run judge-eval on $h"
+      why="$(hop_why "$h" "$d/calls.held.$l")"
+      say "the calls of $lanes are on $h, which holds the $l lease, and could not be read there ($why): run judge-eval on $h"
       return 1
     fi
     say "the calls of $lanes are read on $h, which holds the $l lease"
     jq -sc 'add' "$d/calls" "$d/calls.held.$l" > "$d/calls.all" && mv -f -- "$d/calls.all" "$d/calls"
   done <<<"$where"
+  [ -s "$d/calls" ] || echo '[]' > "$d/calls"
+  peer_merge "$d" "$every"
   for f in asks calls verdicts queue ingest reviews; do [ -s "$d/$f" ] || echo '[]' > "$d/$f"; done
   answer_picks "$(jq -c '.[]' "$d/asks")" > "$d/picks"
 }
@@ -250,7 +327,7 @@ eval_jq() {
   # bounded: harness names, one per harness; arithmetic, one number; the live policy rules, one line per rule in the policy doc; a number, flag or timestamp; an epoch second or a count; a numeric setting; the unrated end reasons, a handful; the judge levels, a few words
   jq -n --slurpfile A "$d/asks" --slurpfile C "$d/calls" --slurpfile V "$d/verdicts" \
     --slurpfile Q "$d/queue" --slurpfile P "$d/picks" --slurpfile S "$d/shas" \
-    --slurpfile I "$d/ingest" --slurpfile R "$d/reviews" --argjson src "$src" --argjson settle "$((SETTLE_H * 3600))" \
+    --slurpfile I "$d/ingest" --slurpfile R "$d/reviews" --slurpfile N "$d/peers" --argjson src "$src" --argjson settle "$((SETTLE_H * 3600))" \
     --arg sweepre "$SWEEP_ROW_RE" --argjson live "$(live_rules | jq -Rsc 'split("\n") | map(select(length > 0))')" \
     --arg want "$want" --argjson any "$any" --arg days "$days" --argjson now "$(date +%s)" --argjson wm "$WATERMARK" \
     --arg hard "$JUDGE_HARD_STOPS" --argjson unrated "$(unrated_json)" --argjson levels "$LEVELS_JSON" \
@@ -509,6 +586,8 @@ JQ_EVAL="$JQ_EPOCH"'
              # A reviewer has no prompt of ours to cut at: every finding counts.
              or ($src[$agent] // "") == "review-fixed");
   {at: $now, scope: {prompt: (if $any == 1 then "any" else "current" end), days: (if $days == "" then null else ($days | tonumber) end)},
+   # The fleet peers whose calls of the every-node lanes were read, and each one that was not, with why.
+   peers: $N[0],
    agents: [($want | split(" "))[] as $ag
      | ($lane[$ag] // [] | map(select(inscope($ag)))) as $mine
      | ($calls | map(select(.agent == $ag and (.e as $e | $since == null or ($e != null and $e >= $since))
@@ -582,6 +661,9 @@ report() {
       + (.scored | lpad(7)) + ((.precision | p) + (if .precision == null then "" else " [\(.precision_lo)-\(.precision_hi)]" end) | lpad(18))
       + (.recall | p | lpad(7)) + (.false_defer_pct | p | lpad(8)) + (.kappa | n | lpad(7)) + (.p95_ms | ms | lpad(7)) + (.cost_per_verdict | money(3) | lpad(7));
     "scope: \(.scope.prompt) prompt\(if .scope.days then ", last \(.scope.days) days" else "" end)",
+    (.peers | select((.read | length) + (.unread | length) > 0)
+      | "peers: read \(if .read == [] then "none" else .read | join(", ") end)"
+        + (.unread | to_entries | if length == 0 then "" else "; not read \(map("\(.key) (\(.value))") | join(", ")), so verdicts judged there read as under no prompt" end)),
     (.agents[] | "",
       # A reviewer runs on no prompt of ours and goes live nowhere: it reports, a human acts.
       (.score == "review-fixed") as $rv

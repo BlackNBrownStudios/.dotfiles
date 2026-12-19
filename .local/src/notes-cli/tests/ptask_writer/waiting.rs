@@ -179,12 +179,13 @@ fn held_kin(tag: &str) -> Home {
 }
 
 #[test]
-fn a_drop_names_its_waiting_waiter_and_settles_its_waiting_child() {
+fn a_drop_frees_its_waiting_waiter_and_settles_its_waiting_child() {
     let h = held_kin("waiting-kin");
     let o = agent(&h, &["drop", "--why", "stale", "dm-2"]);
     ok(&o);
     let err = String::from_utf8_lossy(&o.stderr);
-    assert!(err.contains("dm-4 waits on dm-2"), "{err}");
+    assert!(err.contains("dm-4 waited on dm-2"), "{err}");
+    assert!(!h.sheet().contains("#after/dm-2"), "{}", h.sheet());
 
     ok(&agent(
         &h,
@@ -249,4 +250,69 @@ fn release_moves_a_waiting_row_whole_to_the_top_of_tasks_once() {
     // No open row with the id is a fault.
     let o = agent(&h, &["release", "dm-9"]);
     assert_eq!(o.status.code(), Some(1), "{}", h.sheet());
+}
+
+#[test]
+fn wait_moves_a_gated_row_whole_into_waiting_once() {
+    let h = Home::new("waiting-wait");
+    ok(&agent(
+        &h,
+        &[
+            "add",
+            "fix(ui): the pause menu flickers on resume #size/s #after/ar-9",
+        ],
+    ));
+    ok(&agent(&h, &["add", "fix(ui): sound lags #size/s"]));
+    let o = agent(&h, &["wait", "dm-1"]);
+    ok(&o);
+    assert!(
+        String::from_utf8_lossy(&o.stdout).starts_with("waiting - [ ] fix(ui): the pause menu"),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    let sheet = h.sheet();
+    assert!(h.waiting().contains("id:dm-1"), "{sheet}");
+    assert!(sheet.find("## Waiting") < sheet.find("## Tasks"), "{sheet}");
+    assert_eq!(ids_of(&h.feed(&[])["rows"]), ["dm-2"]);
+
+    // A rerun writes nothing; release puts it back, block whole.
+    ok(&agent(&h, &["wait", "dm-1"]));
+    assert_eq!(h.sheet(), sheet);
+    ok(&agent(&h, &["release", "dm-1"]));
+    assert_eq!(ids_of(&h.feed(&[])["rows"]), ["dm-1", "dm-2"]);
+
+    // No open row with the id is a fault.
+    let o = agent(&h, &["wait", "dm-9"]);
+    assert_eq!(o.status.code(), Some(1), "{}", h.sheet());
+}
+
+#[test]
+fn wait_leaves_a_started_row_on_the_board_unless_told_to_unstart_it() {
+    let h = Home::new("waiting-wait-started");
+    ok(&agent(
+        &h,
+        &[
+            "add",
+            "fix(ui): the pause menu flickers on resume #size/s #ask/q-1",
+        ],
+    ));
+    ok(&agent(&h, &["run", "dm-1"]));
+    let o = agent(&h, &["wait", "dm-1"]);
+    ok(&o);
+    assert!(
+        String::from_utf8_lossy(&o.stdout).contains("stays on the board"),
+        "{}",
+        String::from_utf8_lossy(&o.stdout)
+    );
+    assert!(!h.sheet().contains("## Waiting\n- "), "{}", h.sheet());
+
+    ok(&agent(&h, &["wait", "--unstart", "dm-1"]));
+    let held = h.waiting();
+    let row = held
+        .lines()
+        .find(|l| l.contains("id:dm-1"))
+        .unwrap_or_default();
+    assert!(row.starts_with("- [ ] "), "un-started: {held}");
+    assert!(!row.contains("run:"), "its run stamp gone: {held}");
+    assert!(ids_of(&h.feed(&[])["rows"]).is_empty(), "{}", h.sheet());
 }

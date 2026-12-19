@@ -286,7 +286,7 @@ const UA_MAX: usize = 200;
 const IP_MAX: usize = 64;
 
 /// Appends the hit as one line in one write, so lines from two hits at once never interleave.
-fn append(f: &Path, hit: &serde_json::Value) -> std::io::Result<()> {
+pub(crate) fn append(f: &Path, hit: &serde_json::Value) -> std::io::Result<()> {
     if let Some(dir) = f.parent() {
         std::fs::create_dir_all(dir)?;
     }

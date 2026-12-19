@@ -6,6 +6,7 @@ use super::addops;
 use super::cli;
 use super::gate;
 use super::hold;
+use super::plan;
 use super::planfile;
 use super::planrun::{Run, R};
 use super::planscan;
@@ -289,25 +290,7 @@ impl Run<'_> {
             .items()
             .iter()
             .find(|r| r.at("id").text() == id)?;
-        let d = row.at("details");
-        let lines: Vec<String> = match d {
-            Value::Arr(v) => v.iter().map(|l| l.text()).collect(),
-            Value::Null => Vec::new(),
-            o => vec![o.text()],
-        };
-        let re = Ere::new("(^|[[:space:]])Phases? [0-9]+( and [0-9]+)* of the plan ");
-        let p = base(&self.planf);
-        let mut hit = false;
-        let mut out = Vec::new();
-        for l in lines {
-            if !hit && re.is_match(&l) && l.contains(&p) {
-                out.push(brief.to_string());
-                hit = true;
-            } else {
-                out.push(l);
-            }
-        }
-        hit.then(|| out.join("\n"))
+        narrowed(row.at("details"), &base(&self.planf), brief)
     }
 
     /// add_plan_scan: read the board and the queue for what the plan already has, and settle which phases are
@@ -393,7 +376,7 @@ impl Run<'_> {
             self.holder.insert(s.clone(), by);
         } else if let Some(id) = self.rowof.get(s).cloned() {
             if self.rowph.get(&id) != Some(ph) {
-                self.row_split(s, &id, ph, &r.text)?;
+                self.row_split(s, &id, ph, &r.task())?;
             }
         } else if word_in(&self.taken.join(" "), s) {
             if !self.claimless_holder(s, ph) {
@@ -570,6 +553,43 @@ impl Run<'_> {
     }
 }
 
+/// A row's `details` with its brief line (one naming phases of plan file `p`) swapped for `brief`;
+/// none when no line names them. The row's goal: and check: lines that plan::goal_check wrote go
+/// with it, so a narrowed row's goal names its phases now; a goal or check written by hand stays,
+/// and then the brief's line of that key is left out.
+fn narrowed(d: &Value, p: &str, brief: &str) -> Option<String> {
+    let lines: Vec<String> = match d {
+        Value::Arr(v) => v.iter().map(|l| l.text()).collect(),
+        Value::Null => Vec::new(),
+        o => vec![o.text()],
+    };
+    let hand = |k: &str| {
+        lines
+            .iter()
+            .any(|l| l.starts_with(k) && !plan::goal_check_line(l))
+    };
+    let kept: Vec<&str> = brief
+        .lines()
+        .filter(|l| {
+            !["goal: ", "check: "]
+                .iter()
+                .any(|k| l.starts_with(k) && hand(k))
+        })
+        .collect();
+    let re = Ere::new("(^|[[:space:]])Phases? [0-9]+( and [0-9]+)* of the plan ");
+    let mut hit = false;
+    let mut out = Vec::new();
+    for l in &lines {
+        if !hit && re.is_match(l) && l.contains(p) {
+            out.push(kept.join("\n"));
+            hit = true;
+        } else if !plan::goal_check_line(l) {
+            out.push(l.clone());
+        }
+    }
+    hit.then(|| out.join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -584,6 +604,45 @@ mod tests {
         assert_eq!(named_phases("P7 of plan.md", b), ["7"]);
         assert_eq!(named_phases("see /x/plan.md phase p9", b), ["9"]);
         assert!(named_phases("Phase 4 of the plan /x/other.md", b).is_empty());
+    }
+
+    #[test]
+    fn a_narrowed_row_swaps_its_brief_line_and_the_goal_and_check_add_wrote() {
+        let goal3 = "goal: two; three, merged as the plan lays out";
+        let check3 = "check: the plan's Phases checklist ticks phases 2 and 3 with the PR that landed them, and its checks ran green";
+        let d = Value::Arr(
+            [
+                "why: split",
+                "Phases 2 and 3 of the plan /x/plan.md: two; three.",
+                goal3,
+                check3,
+                "item: a-p2",
+            ]
+            .map(|l| Value::Str(l.into()))
+            .to_vec(),
+        );
+        let brief = format!(
+            "Phase 2 of the plan /x/plan.md: two.\n{}",
+            plan::goal_check("2", "two")
+        );
+        assert_eq!(
+            narrowed(&d, "plan.md", &brief).unwrap(),
+            format!("why: split\n{brief}\nitem: a-p2")
+        );
+        assert_eq!(narrowed(&d, "other.md", &brief), None);
+        // A check written by hand stays, and the brief's own check: is left out; its goal: still swaps.
+        let mut v = d.items().to_vec();
+        v[3] = Value::Str("check: the dashboard shows X live".into());
+        let got = narrowed(&Value::Arr(v), "plan.md", &brief).unwrap();
+        assert!(got.contains("check: the dashboard shows X live"), "{got}");
+        assert!(
+            !got.contains("ticks phase 2") && !got.contains(goal3),
+            "{got}"
+        );
+        assert!(
+            got.contains("goal: two, merged as the plan lays out"),
+            "{got}"
+        );
     }
 
     #[test]

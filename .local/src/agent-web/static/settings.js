@@ -17,12 +17,12 @@
 // editors; each panel's projects are a shared table with its own view keys, which this read
 // carries. While Flow shows, settingsRender repaints them. A project switch posts
 // /api/settings/project, which `notes projects` writes. The app flags moved to Releases, Flags.
-// Switches and Watches are settings-live.js.
+// Switches is settings-live.js; a watch's pause and quarantine are on Alerts' Watches.
 
 // The overrides file pushes (watcher.rs SETTINGS_EVENT), so the timed re-read (queryTab ms) is only the stale-days clock.
 const SETTINGS_REFRESH_MS = 300e3;
 // The inner tabs each source feeds: the registry, and settings-live.js's switches.
-const SETTINGS_REG = ["fleet", "bars"], SETTINGS_LIVE = ["switches", "watches"];
+const SETTINGS_REG = ["fleet", "bars"], SETTINGS_LIVE = ["switches"];
 const settingsPart = () => innerOf("settings", st.arg)[0];
 const settingsShows = (parts) => st.tab === "settings" && parts.includes(settingsPart());
 
@@ -133,11 +133,11 @@ const settingsFocus = () => {
 };
 
 // The strip, the toast, and the one inner tab that shows; the others are drawn when they show.
-// A table's search or dropdown in use (settings-live.js's Holds and Watches) repaints only its rows.
+// A table's search or dropdown in use (settings-live.js's Holds) repaints only its rows.
 function settingsRender() {
   if (st.tab === "flow") { intakePaint(); dispatchPaint(); return; }
   const el = $("settings");
-  if (!el || st.tab !== "settings" || [fleetT, barsT, liveHoldT, liveWatchT, recentT].some((t) => t.repaint())) return;
+  if (!el || st.tab !== "settings" || [fleetT, barsT, liveHoldT, recentT].some((t) => t.repaint())) return;
   const f = settingsFocus();
   const reg = (draw) => (!sset.data ? readPanel(sset.err, "Reading the settings...")
     : stalePanel(sset.err) + (sset.data.error ? errPanel(errText(sset.data.error), { card: true }) : draw(sset.data)));
@@ -145,7 +145,6 @@ function settingsRender() {
     fleet: () => innerWrap("settings", "settings", reg(settingsBody)),
     bars: () => innerWrap("settings", "bars", reg(settingsBars)),
     switches: () => innerWrap("settings", "switches", settingsLiveBody(settingsSwitches)),
-    watches: () => innerWrap("settings", "watches", settingsLiveBody(settingsWatches)),
   };
   paint(el, innerStrip("settings") + pageHead("", "Settings") + settingsToast() + parts[settingsPart()](), sset.open);
   if (f) el.querySelector(f[0])?.focus();

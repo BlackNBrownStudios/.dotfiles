@@ -55,6 +55,15 @@ impl Row {
             at: next(),
         }
     }
+
+    /// The task its add carries: the phase brief line, then its goal: and check: lines.
+    pub fn task(&self) -> String {
+        format!(
+            "{}\n{}",
+            self.text,
+            plan::goal_check(&self.phases, &self.title)
+        )
+    }
 }
 
 /// Counts of one queue pass: items done so far, phases skipped, held on a board row, and the total.
@@ -505,7 +514,7 @@ impl<'a> Run<'a> {
             v.push("--repeat".into());
         }
         v.push("--".into());
-        v.push(r.text.clone());
+        v.push(r.task());
         v
     }
 

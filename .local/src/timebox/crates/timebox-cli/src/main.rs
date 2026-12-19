@@ -3,6 +3,9 @@
 //! mutates files under `~/.local/state/timebox/` and exits. Elapsed time is computed, so
 //! nothing runs in the background; the Waybar poll (`timebox status --json`) both renders
 //! the countdown and flushes any laps that have come due.
+// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses,
+// and on a pub item only tests call (a bin exports nothing, so pub hides no caller).
+#![warn(unused_crate_dependencies, dead_code_pub_in_binary)]
 
 mod config;
 mod notify;

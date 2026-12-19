@@ -611,6 +611,35 @@ file_rollup() {
   done <<<"$old"
 }
 
+# mirror_repo <checkout path>: print the shallow bare mirror of an uncloned repo, fetched now. The URL
+# is the repo key's `forgejo` slug on project-map's `forges.forgejo` host, else its `github` slug on
+# github.com; the branch its `branch`, else the remote's HEAD. One mirror per repo key, named for the
+# checkout so `basename "$ROOT"` reads the same, under STAGE_CHECK_MIRRORS. The fetch goes over this
+# host's credentials (host_creds) with LFS smudge off, under a lock per mirror, so overlapping runs
+# (project-map-doctor, a --file run and its --json child) wait their turn instead of failing on git's
+# ref or shallow lock. rc 1, said on stderr, with no slug or a failed fetch: a stale mirror is never
+# judged as today's tree.
+MIRROR_REF=refs/stage-check/tip
+mirror_repo() {
+  local key url branch m
+  key="$(project_repo_name "$NAME")"
+  url="$(jq -r --arg k "$key" '(.forges.forgejo // "") as $h | .trackers[$k] | objects
+    | if (.forgejo // "") != "" and $h != "" then "https://\($h)/\(.forgejo).git"
+      elif (.github // "") != "" then "https://github.com/\(.github).git" else empty end' "$(project_map_file)")"
+  [ -n "$url" ] || { echo "project-stage-check: $1 is not checked out here, and project-map gives \"$key\" no forgejo or github slug to fetch it from" >&2; return 1; }
+  branch="$(project_field "$key" branch)"
+  m="${STAGE_CHECK_MIRRORS:-${XDG_CACHE_HOME:-$HOME/.cache}/project-stage-check}/$key/$(basename "$1")"
+  mkdir -p "$m" || return 1
+  # mechanism: a hang guard on the lock wait and on one fetch; measured: a whole run, its fetch
+  # included, took 1 to 10 s for each of the five uncloned repos, cold and warm (2026-12-18).
+  ( flock -w 120 9 || exit 1
+    [ -f "$m/HEAD" ] || git init -q --bare "$m" || exit 1
+    GIT_LFS_SKIP_SMUDGE=1 host_creds timeout 120 git -C "$m" fetch -q --depth 1 --no-tags "$url" "+${branch:-HEAD}:$MIRROR_REF"
+  ) 9>"$m.lock" >&2 \
+    || { echo "project-stage-check: $1 is not checked out here, and the fetch of $url into $m failed" >&2; return 1; }
+  printf '%s\n' "$m"
+}
+
 STAGES_DOC="${STAGES_DOC:-$HOME/.local/src/docs/stages.md}"
 SYSTEMS_DOC="${SYSTEMS_DOC:-$HOME/.local/src/docs/systems.md}"
 DOC="$STAGES_DOC"; [ -z "$SYSTEMS$LIST" ] || DOC="$SYSTEMS_DOC"
@@ -670,8 +699,17 @@ else
     *) echo "project-stage-check: cannot read the targets of \"$NAME\" from $(project_map_file)" >&2; exit 2 ;;
   esac
 fi
+[ -n "$LAB" ] || [ -n "$TYPE" ] || { echo "project-stage-check: no lab dir and no project-map type for \"$NAME\"" >&2; exit 2; }
 REPO="$(project_repo_path "$NAME" 2>/dev/null || true)"
 REPO="${REPO/#\~/$HOME}"
+# MIRROR: a repo the map names but this machine has not cloned is read from a shallow bare mirror of
+# its forge's default branch (mirror_repo), so the check runs from any machine. A --file run leaves
+# it to the --json run it starts, and --list reads no repo.
+MIRROR=""
+if [ -z "$LIST$FILE" ] && [ -n "$REPO" ] && [ ! -d "$REPO" ]; then
+  MIRROR="$(mirror_repo "$REPO")" || exit 2
+  REPO="$MIRROR"
+fi
 # A project inside a monorepo (`trackers.<name>.path`, as apps/<app>) keeps its own
 # README, docs and CHANGELOG there; the predicates run from that root.
 sub="$(project_field "$NAME" path)"
@@ -687,7 +725,8 @@ ROOT="${REPO:+$REPO${sub:+/$sub}}"
 DOC_SUB="$sub" docs="$(project_field "$NAME" docs)"
 if [ -n "$docs" ]; then docs="${docs#./}"; docs="${docs%/}"; [ "$docs" != . ] || docs=""; DOC_SUB="$docs"; fi
 DOC_REF="" DOC_REMOTE=origin
-if [ -z "$LIST" ] && [ -n "$REPO" ] && [ -d "$REPO" ]; then
+[ -z "$MIRROR" ] || DOC_REF="$(git -C "$MIRROR" rev-parse --verify -q "$MIRROR_REF")" || { echo "project-stage-check: the mirror $MIRROR has no $MIRROR_REF" >&2; exit 2; }
+if [ -z "$LIST$MIRROR" ] && [ -n "$REPO" ] && [ -d "$REPO" ]; then
   DOC_REMOTE="$(so_forge_remote "$REPO")"
   case "$?" in
     0) DOC_REMOTE="${DOC_REMOTE%% *}" ;;
@@ -697,12 +736,10 @@ if [ -z "$LIST" ] && [ -n "$REPO" ] && [ -d "$REPO" ]; then
     *) echo "project-stage-check: $REPO: which remote it lands on could not be read (so_forge_remote, above), so no doc is judged" >&2; exit 2 ;;
   esac
 fi
-if [ -z "$LIST" ] && [ -n "$REPO" ] && [ -d "$REPO" ] && git -C "$REPO" remote get-url "$DOC_REMOTE" >/dev/null 2>&1; then
+if [ -z "$LIST$MIRROR" ] && [ -n "$REPO" ] && [ -d "$REPO" ] && git -C "$REPO" remote get-url "$DOC_REMOTE" >/dev/null 2>&1; then
   DOC_REF="$(MERGE_PROOF_REMOTE="$DOC_REMOTE" merge_proof_ref "$REPO")" && DOC_REF="$(git -C "$REPO" rev-parse --verify -q "refs/remotes/$DOC_REF")" \
     || { DOC_REF=""; echo "project-stage-check: $REPO: its $DOC_REMOTE remote has no default branch fetched (merge_proof_ref), so docs are read from its working tree (git -C $REPO fetch $DOC_REMOTE)" >&2; }
 fi
-[ -n "$LIST" ] || [ -z "$REPO" ] || [ -d "$REPO" ] || { echo "project-stage-check: $REPO is not checked out here" >&2; exit 2; }
-[ -n "$LAB" ] || [ -n "$TYPE" ] || { echo "project-stage-check: no lab dir and no project-map type for \"$NAME\"" >&2; exit 2; }
 if [ -n "$FILE" ] && [ -n "$JSON" ]; then
   JSON_OUT="$(mktemp)"; trap 'rm -f "$JSON_OUT"' EXIT
   (file_gaps) >&2; rc=$?
@@ -719,7 +756,8 @@ applies() {
 
 # With no project folder, predicates run from an empty dir, never the repo root or lab.
 EMPTY="$(mktemp -d)"; trap 'rmdir "$EMPTY"' EXIT
-CHECK_DIR="$ROOT"; [ -d "$CHECK_DIR" ] || CHECK_DIR="$EMPTY"
+# A mirror is a bare repo with no working tree: a predicate reads it through the helpers only.
+CHECK_DIR="$ROOT"; [ -z "$MIRROR" ] && [ -d "$CHECK_DIR" ] || CHECK_DIR="$EMPTY"
 
 # The doc helpers a predicate calls (stages.md, "Requirements"), each relative to the docs folder
 # (`trackers.<name>.docs`, else ROOT).

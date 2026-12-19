@@ -77,11 +77,11 @@ impl Weights {
         }
     }
 
-    /// Every claude spending an account (core::live) and every claude a dispatch pass has
-    /// pending, the pending ones working at weight 1.
-    pub fn lives(&self, proc: &Path, home: &Path, now: i64) -> Vec<Life> {
+    /// Every claude spending an account now (core::live), each marked and weighed: what no pick of a
+    /// dispatch round changes, so the round reads it once (base.rs).
+    pub fn live(&self, proc: &Path, home: &Path, now: i64) -> Vec<Life> {
         let reg = home.join(".claude/sessions");
-        let mut out: Vec<Life> = core::live(proc, home)
+        core::live(proc, home)
             .into_iter()
             .map(|(pid, dir)| {
                 let text = std::fs::read(reg.join(format!("{pid}.json"))).unwrap_or_default();
@@ -93,19 +93,22 @@ impl Weights {
                     weight: self.of(&model_of(&cmdline)),
                 }
             })
-            .collect();
-        out.extend(
-            pending(&pending_text())
-                .into_iter()
-                .filter(|(h, _)| h == "claude")
-                .map(|(_, dir)| Life {
-                    dir,
-                    mark: Mark::Working,
-                    weight: 1.0,
-                }),
-        );
-        out
+            .collect()
     }
+}
+
+/// Every claude a dispatch round has pending (CLAUDE_ACCT_PENDING), each working at weight 1: what
+/// each pick adds to the round's live sessions.
+pub fn pending_lives() -> Vec<Life> {
+    pending(&pending_text())
+        .into_iter()
+        .filter(|(h, _)| h == "claude")
+        .map(|(_, dir)| Life {
+            dir,
+            mark: Mark::Working,
+            weight: 1.0,
+        })
+        .collect()
 }
 
 /// `(live, working, cost)` of the account whose dir is `dir`: every session on it, the working

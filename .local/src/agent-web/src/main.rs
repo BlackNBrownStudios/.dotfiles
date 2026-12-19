@@ -9,6 +9,9 @@
 //!
 //! Served behind the home cluster ingress (home-config `apps/agents`),
 //! which only proxies; Sign in with Forgejo (see `auth`) is the real gate.
+// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses,
+// and on a pub item only tests call (a bin exports nothing, so pub hides no caller).
+#![warn(unused_crate_dependencies, dead_code_pub_in_binary)]
 
 mod alerts;
 mod asks;
@@ -62,6 +65,7 @@ mod sprints;
 mod stack;
 mod stages;
 mod suites;
+mod tab_hits;
 mod tasks;
 mod widget;
 mod worklog;
@@ -412,7 +416,7 @@ fn router(state: Shared) -> Router {
         .merge(reports::routes())
         .merge(settings::routes().merge(action::routes()))
         .merge(outbox::routes().merge(queue::routes()))
-        .merge(alerts::routes())
+        .merge(alerts::routes().merge(tab_hits::routes()))
         .route("/api/shepherd", get(shepherd::get))
         .route("/api/costs", get(costs::get))
         .route("/api/actions", get(feed::get))
@@ -1135,7 +1139,7 @@ async fn releases_version(State(s): State<Shared>, Query(q): Query<infra::ViewQu
     }
 }
 
-/// Releases > Flow's lanes (`hub_core::lanes`).
+/// Releases > Timeline's lanes (`hub_core::lanes`).
 async fn releases_lanes(
     State(s): State<Shared>,
     Query(q): Query<releases::LanesQuery>,

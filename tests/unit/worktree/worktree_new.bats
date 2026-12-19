@@ -559,7 +559,7 @@ STUB
   assert_equal "$(wc -l <"$SANDBOX/fetches")" 1
   # a killed fetch prints nothing of its own, so the cause names the bound
   timeout() { return 124; }
-  run wt_fetch "$MAIN" 7 origin
+  run repo_fetch "$MAIN" 7 origin
   assert_failure
   assert_output 'timed out after 7s'
 }

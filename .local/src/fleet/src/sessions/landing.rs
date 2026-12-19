@@ -156,6 +156,10 @@ pub enum Keep {
     Live,
 }
 
+/// The item fields that list a PR: `pr:`, and `open_pr:`, which agent-land sets before its checks
+/// (a stacked item's base holds its PR there, ar-10339).
+pub const PR_FIELDS: &str = "pr open_pr";
+
 /// What `open_pr_owner` looks for: `pr`, `<owner/repo>#<n>` lowercased; the item `fields` that list
 /// PRs, space-separated; the `own` item slugs (comma list, `-` for none); this session's `sid` and
 /// `<server:tmux session>` `me` (empty for none). A live owner may also be a land step of the PR.
@@ -268,7 +272,7 @@ fn base_red_owner(q: &str, dir: &str, pr: &str, own: &str) -> Option<String> {
     let ask = Ask {
         pr: &pr,
         keep: Keep::NotDone,
-        fields: "pr open_pr",
+        fields: PR_FIELDS,
         own,
         sid: "",
         me: "",
