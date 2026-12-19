@@ -262,6 +262,14 @@ pub struct ItemFacts {
     pub at: String,
 }
 
+/// Where item_of's `moved:<slug> moved on (<at>)` says the item went; `-` for any other relation.
+fn moved_at(item: &str) -> String {
+    item.rsplit_once(" moved on (")
+        .map_or("-".into(), |(_, at)| {
+            none(at.strip_suffix(')').unwrap_or(at).to_string())
+        })
+}
+
 fn none(s: String) -> String {
     if s.is_empty() {
         "-".into()
@@ -351,9 +359,7 @@ pub fn row_item(p: &Pass, q: &str, prs: &str, r: &ItemRow, canary: &str, now: i6
     let first = |slug: &str| queue.iter().find(|v| v.at("slug").as_str() == Some(slug));
     f.rel = rel.into();
     f.slug = r.slugs.split(',').next().unwrap_or("").into();
-    if let Some((_, at)) = r.item.rsplit_once(" moved on (") {
-        f.at = none(at.strip_suffix(')').unwrap_or(at).to_string());
-    }
+    f.at = moved_at(r.item);
     if let Some(it) = first(&f.slug) {
         let from = it.at("from").as_str().unwrap_or("");
         let row = match it.at("row") {
