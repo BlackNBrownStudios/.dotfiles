@@ -57,6 +57,8 @@
 .local/src/project-map .config/shared-hooks/project-name.sh
 .local/src/project-map tests/fixtures/project-names.json
 .local/src/project-map tests/fixtures/project-names.tsv
+.local/src/project-map tests/fixtures/project-relations.json
+.local/src/project-map tests/fixtures/project-relations.tsv
 .local/src/project-map tests/fixtures/project-visibility.json
 .local/src/project-map tests/fixtures/project-visibility.tsv
 .local/src/notes-cli   .config/priority/priorities.json
