@@ -92,6 +92,24 @@ fn newer_than(plan: &str, started: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// The open numbered phase the stub names: the first of `queued_phases` that reads open; when none does
+/// (done since, or numbered another way), the plan's first open phase, so the session's own open phases are
+/// still replaced.
+fn pointed_phase(phases: Vec<Value>, queued_phases: &[String]) -> Option<Value> {
+    let mut open: Vec<Value> = phases
+        .into_iter()
+        .filter(|p| {
+            p.at("state").text() == "open"
+                && matches!(p.at("n"), Value::Num(_) | Value::Lit(..))
+        })
+        .collect();
+    let at = open
+        .iter()
+        .position(|p| queued_phases.contains(&p.at("n").text()))
+        .unwrap_or(0);
+    (at < open.len()).then(|| open.swap_remove(at))
+}
+
 /// A session that queued a plan at another path than its own leaves its own open phases behind, so it reads
 /// WORKING and never closes (ar-5445). Its file becomes a pointer at the queued plan and the text it had is
 /// kept as `<file>.queued`. The stub names the first open phase this add queued: with `--phase` that is the
@@ -125,20 +143,7 @@ fn own_plan_pointer(s: &add::Setting, plan: &str, queued_phases: &[String]) {
     {
         return;
     }
-    let open: Vec<_> = plans::phase_list(plan)
-        .into_iter()
-        .filter(|p| {
-            p.at("state").text() == "open"
-                && matches!(p.at("n"), Value::Num(_) | Value::Lit(..))
-        })
-        .collect();
-    // The first open phase this add queued; when none of them reads as open (done since, or numbered
-    // another way), the plan's first open phase, so the session's own open phases are still replaced.
-    let Some(first) = open
-        .iter()
-        .find(|p| queued_phases.contains(&p.at("n").text()))
-        .or(open.first())
-    else {
+    let Some(first) = pointed_phase(plans::phase_list(plan), queued_phases) else {
         return;
     };
     let (n, name) = (first.at("n").text(), first.at("name").text());
@@ -275,6 +280,26 @@ pub(super) fn add_plan(args: &[String], s: &add::Setting) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn open(n: i64) -> Value {
+        let mut m = Value::Obj(Vec::new());
+        if let Value::Obj(o) = &mut m {
+            o.push(("state".into(), Value::Str("open".into())));
+            o.push(("n".into(), Value::Num(n as f64)));
+        }
+        m
+    }
+
+    #[test]
+    fn the_stub_names_the_queued_phase_else_the_first_open_one() {
+        let want = |q: &[&str]| {
+            let q: Vec<String> = q.iter().map(|s| s.to_string()).collect();
+            pointed_phase(vec![open(89), open(117)], &q).map(|p| p.at("n").text())
+        };
+        assert_eq!(want(&["117"]).as_deref(), Some("117"));
+        assert_eq!(want(&[]).as_deref(), Some("89"));
+        assert_eq!(want(&["5"]).as_deref(), Some("89"));
+    }
 
     #[test]
     fn phases_are_numbers_with_or_without_a_p() {
