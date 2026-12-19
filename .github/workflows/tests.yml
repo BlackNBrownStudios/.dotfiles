@@ -1276,8 +1276,8 @@ jobs:
     steps:
       - *group-alive
       # Capped and retried like &text-only, and as lean: the full checkout (every binary, no step
-      # guard) took 325, 676 and 817 s on three rust pods at once, 2026-12-19 01:27-01:44Z, each in
-      # one silent `git fetch` the low-speed pair never cut, and the last ran into this job's 20 min
+      # guard) took 325, 676 and 817 s on three rust pods, 2026-12-19 01:27-01:44Z, when every pool fetched slowly, each in
+      # one slow `git fetch` the low-speed pair (it cuts only a silent one) never cut, and the last ran into this job's 20 min
       # cap (runs 50420694753, 50392566515, 50411117659; ar-10597). measured: 54 rust checkouts
       # since 12-12, p50 6 s, max 22 s, so 2 minutes is the hang guard. The list is &text-only's
       # plus the last line: agent-web compiles in web-kit's fonts (include_bytes!), so every file
