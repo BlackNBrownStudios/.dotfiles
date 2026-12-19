@@ -141,6 +141,10 @@ names_sid() { case " $(fm_get "$1" sessions) " in *" $2 "*) return 0 ;; esac; re
 # day-log, Langfuse) keys on. Claude Code exports it to every command it runs.
 claude_sid() { [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && printf '%s\n' "$CLAUDE_CODE_SESSION_ID"; }
 
+# The account and model an own claim stamps on item file $1 for session $2, as `key value` words
+# (`store own-stamps`, agent-core's account.rs and transcript; empty for an item another harness worked).
+own_stamps() { aq_store own-stamps "$1" "$2" || store_rc $?; }
+
 # The caller's worktree session (`<repo>-agent-N`) on any world, else nothing, so a hand start on
 # hub or work records itself as it does on lab. An item's session is what cancel and the reap act
 # on, so a checkout session (hub:dotfiles, hub:tools: one session, many conversations) never

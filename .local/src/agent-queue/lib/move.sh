@@ -16,7 +16,7 @@ cmd_claim() {
   # The caller's own session names its account and model (read off its transcript) when the item has none
   # (`store own-stamps`, which skips an item another harness worked); a --sid caller (fleet-dispatch start)
   # records the account and model it launched on itself. fleet-bench sources and models read both (ar-10437).
-  local stamps=''; [ -z "$own" ] || stamps=$(aq_store own-stamps "$f" "$sid") || store_rc $?
+  local stamps=''; [ -z "$own" ] || stamps=$(own_stamps "$f" "$sid")
   # shellcheck disable=SC2086 # key value words, none with a space
   [ -z "$stamps" ] || fm_set "$f" $stamps
   if names_sid "$f" "$sid"; then
