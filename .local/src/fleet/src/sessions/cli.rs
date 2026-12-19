@@ -87,6 +87,8 @@
 //!   `main-health -- DIR` and `main-blame -- DIR PR` (exit 1 for none); with them plus `--edit-re
 //!   RE`, `activity -- STATUS JOB DOING DIR BRANCH HEAD NOW`; and `phases-word -- PLAN INPLAN DONE
 //!   TOTAL`, `own-slugs -- OWNER` (no newline).
+//! - The tick reads (tick): `transitions`, `keep-blind`, `eta-cells`, `overdue` and `state-doc`,
+//!   whose words `cli/tick_cmd.rs` lists.
 //!
 //! A transcript that is `-`, empty or unreadable reads no task and no wake.
 
@@ -107,6 +109,7 @@ pub use crate::call::EX_USAGE;
 mod health_cmd;
 mod plan_cmd;
 mod row_cmd;
+mod tick_cmd;
 
 /// The op found nothing to say: the bash function it replaced returned 1.
 const NO_ANSWER: i32 = 1; // mechanism: the exit code the replaced bash functions returned for "no answer"
@@ -204,6 +207,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         | "off-default-checkouts" => gitfacts_op(c),
         "main-state" | "pr-stuck" | "main-health" | "main-blame" | "activity" | "phases-word"
         | "own-slugs" => health_cmd::op(c),
+        "transitions" | "keep-blind" | "eta-cells" | "overdue" | "state-doc" => tick_cmd::op(c),
         op => Err(format!("no op {op}")),
     }
 }
@@ -820,9 +824,7 @@ fn stdin_text(c: &Call) -> Result<String, String> {
 /// The text of the file a flag names (a bash process substitution, `/dev/fd/N`).
 fn file_text(c: &Call, name: &str) -> Result<String, String> {
     let f = need(c, name)?;
-    std::fs::read(f)
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-        .map_err(|e| format!("{}: {name} {f}: {e}", c.op))
+    c.read_file(&format!("{name} {f}"), f)
 }
 
 /// The pending asks (`facts`); which of them a row holds is row_asks'.

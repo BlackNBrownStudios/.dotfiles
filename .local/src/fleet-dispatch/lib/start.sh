@@ -1017,8 +1017,10 @@ doc_ask_brief() {
   echo "That ask is the deliverable, not a wait: once the item holds both, the shepherd reads this session as done."
 }
 
-# start_merged <slug> <item json> -- a queued item whose recorded pr: its forge reads MERGED (item_pr_state, with a
-# merge commit) is done ok with that merge recorded, and its row closes on merge proof (close_row): returns 0. It
+# start_merged <slug> <item json> [pr state line] -- a queued item whose pr: its forge reads MERGED (item_pr_state, with
+# a merge commit; the line a caller already read, when given) is done ok with that pr: and merge recorded, and its row
+# closes on merge proof (close_row open: a row handed back while it was held closes too): returns 0. The reap calls it
+# for a queued item held from starting (settle_queued_merged), its pr: the union of pr: and open_pr:. It
 # also returns 0, the item left queued, when that close finds a lock busy (below): no session starts either way.
 # Returns 1 when the PR is open, closed unmerged, unreadable or has no merge commit, so the start goes on; cmd_start
 # then exits 4 (no session started, the item taken: start_item reads that as another start's), and a validate item,
@@ -1031,10 +1033,11 @@ doc_ask_brief() {
 start_merged() {
   local info state oid rc=0 wait=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S}
   [ -n "$(jq -r '.pr // ""' <<<"$2")" ] && ! jq -e '(.tags // "") | split(" ") | index("validate")' <<<"$2" >/dev/null || return 1
-  info=$(item_pr_state "$1" "$2") || return 1
+  info=${3:-$(item_pr_state "$1" "$2")} || return 1
   read -r state oid _ <<<"$info"; oid=${oid#-} oid=${oid//,/ }
   [ "$state" = MERGED ] && [ -n "$oid" ] && own_record "$1" "$2" || return 1
-  agent-queue set "$1" "merged=$oid" >/dev/null || return 1
+  # Proven: the forge read each of these PRs merged just now.
+  AQ_PR_PROVEN=1 agent-queue set "$1" "pr=$(jq -r .pr <<<"$2")" "merged=$oid" >/dev/null || return 1
   SENTINEL_LOCK_WAIT=$wait agent-queue move "$1" done --status ok --if queued >/dev/null || rc=$?
   if [ "$rc" = "$EX_TEMPFAIL" ]; then
     agent-queue set "$1" merged= >/dev/null; REAP_WATCH_BUSY=0
@@ -1044,7 +1047,7 @@ start_merged() {
   [ "$rc" = 0 ] || { agent-queue set "$1" merged= >/dev/null; return 1; }
   logline "start: queue item $1 not started: its PR $(jq -r .pr <<<"$2") merged; closed done"
   say "start: $1 not started: its PR $(jq -r .pr <<<"$2") already merged; closed done"
-  close_row "$1" || true
+  close_row "$1" open || true
 }
 
 # job_runner <run> -> the runner name, the first word of a job item's run:.

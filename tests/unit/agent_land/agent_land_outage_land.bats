@@ -71,6 +71,13 @@ EOF
 
 land_outage() { run "$LAND" 42 --item ship --outage "$@"; }
 
+# outage_board: dotfiles' rows go on agent-runtime's lab sheet, whose add prints row ar-90, so a held add files its row.
+outage_board() {
+  jq -n '{paths: {"/ws/.dotfiles": "dotfiles"}, trackers: {dotfiles: {owner: "agent-runtime"}, "agent-runtime": {code: "ar", lab: "personal", repo: "dotfiles"}}}' >"$SANDBOX/aq-map.json"
+  export AGENT_QUEUE_PROJECT_MAP="$SANDBOX/aq-map.json"
+  printf -- '- [ ] check(ci): run tests.yml <!-- id:ar-90 -->\n' >"$NOTES_FIXTURE/ptask.agent.added"
+}
+
 # refused <step text> [<runs>] [<step>]: the land stopped at <step> (outage) naming it, with no merge and
 # <runs> worker runs so far in the case (0)
 refused() {
@@ -82,9 +89,10 @@ refused() {
   assert_output "${2:-0}"
 }
 
-@test "--outage in an Actions incident: the pick runs on a worker, not the workstation, then it merges with --admin, writes Outage-land and queues tests.yml on main" {
+@test "--outage in an Actions incident: the pick runs on a worker, not the workstation, then it merges with --admin, writes Outage-land and files tests.yml on main as a row held to its time" {
   outage_on
   : >"$NOTES_FIXTURE/ci.shape"
+  outage_board
   land_outage
   assert_success
   assert_line 'outage: GitHub: Actions delayed (major)'
@@ -115,17 +123,18 @@ refused() {
   [ "$(grep -n '^gh pr edit' "$LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n '^gh pr merge' "$LOG" | cut -d: -f1)" ]
   run grep -c 'Outage-land: GitHub: Actions delayed (major), w1, 3 tests' "$NOTES_FIXTURE/body"
   assert_output 1
-  run agent-queue show outage-ci-42-r
-  assert_success
-  assert_line 'state: queued'
-  assert_line 'project: dotfiles'
-  assert_line --regexp '^tags: .*at:[0-9-]+T[0-9:]+'
-  assert_output --partial 'check(ci): run tests.yml on main for o/r#42'
+  # Held to a time, it cannot start now: it waits on its board row with the at: gate, not in the queue (ar-10197).
+  run grep -cF 'ptask agent-runtime --owner agent add --detail=check(ci): run tests.yml on main for o/r#42' "$LOG"
+  assert_output 1
+  run grep -cE '#at/[0-9-]+/[0-9]+' "$LOG"
+  assert_output 1
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/*/*-outage-ci-42-r.md 2>/dev/null)" ] || fail "the held recheck entered the queue"
   # ar-8942: a green run closed with no PR is no miss; under a ci title (exit pr) it was stamped no-pr.
   # A real add types the item from its title (notes row parse); the sandbox's notes stub parses no row, so set it.
   export DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json"
-  kind=$(grep -m1 -oE '^[a-z]+\([^)]*\): run tests\.yml' <<<"$output"); kind=${kind%%(*}
+  kind=$(grep -m1 -oE 'add --detail=[a-z]+\([^)]*\): run tests\.yml' "$LOG"); kind=${kind#add --detail=}; kind=${kind%%(*}
   [ "$kind" = check ]
+  agent-queue add --project dotfiles --slug outage-ci-42-r 'check(ci): run tests.yml on main for o/r#42' >/dev/null
   agent-queue set outage-ci-42-r "type=$kind" >/dev/null
   agent-queue move outage-ci-42-r done --status ok >/dev/null
   run agent-queue show outage-ci-42-r
@@ -243,8 +252,9 @@ refused() {
   refused 'the head has no workflow, so no GitHub check gates it'
 }
 
-@test "--outage replaces an earlier Outage-land line, and a re-run on the merged PR still queues tests.yml from it" {
+@test "--outage replaces an earlier Outage-land line, and a re-run on the merged PR still files tests.yml from it" {
   outage_on
+  outage_board
   printf 'The change.\n\nOutage-land: GitHub: old, w9, 1 tests\n' >"$NOTES_FIXTURE/body"
   : >"$NOTES_FIXTURE/ci.shape"
   land_outage
@@ -252,13 +262,13 @@ refused() {
   run grep '^Outage-land:' "$NOTES_FIXTURE/body"
   assert_output 'Outage-land: GitHub: Actions delayed (major), w1, 3 tests'
   # a record step that failed after the merge is re-run without --outage: the body's line still queues the run
-  rm "$AGENT_QUEUE_DIR"/*/*-outage-ci-42-r.md
+  : >"$LOG"
   run "$LAND" 42 --item ship
   assert_success
   assert_line 'merge: #42 already MERGED, recording it'
-  assert_line --partial 'outage: added outage-ci-42-r: tests.yml on main once Actions is back'
-  run agent-queue show outage-ci-42-r
-  assert_output --partial 'merged at fedcba987654 by agent-land --outage (Outage-land: GitHub: Actions delayed (major), w1, 3 tests)'
+  assert_line --partial 'outage: outage-ci-42-r filed on the dotfiles board, the queue takes it from there: tests.yml on main once Actions is back'
+  run grep -cF 'o/r#42 merged at fedcba987654 by agent-land --outage (Outage-land: GitHub: Actions delayed (major), w1, 3 tests)' "$LOG"
+  assert_output 1
 }
 
 @test "--outage --dry-run prints the gate and the worker command, and runs neither" {

@@ -17,6 +17,8 @@ mod hand;
 mod ingest;
 #[path = "ptask_writer/ready.rs"]
 mod ready;
+#[path = "ptask_writer/waiting.rs"]
+mod waiting;
 use caller::as_writer;
 
 struct Home(PathBuf);
