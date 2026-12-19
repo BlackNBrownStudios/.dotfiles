@@ -1,6 +1,5 @@
 use super::*;
 use crate::fit::plain;
-use hub_core::flow::Board;
 use hub_core::home::Level;
 use hub_core::queue::Stats;
 use hub_core::queue_verdict::{Line as VerdictLine, Verdict};
@@ -60,6 +59,17 @@ fn stages() -> hub_core::stage_switch::Stages {
     hub_core::stage_switch::Stages::of(Ok(agent_core::stages::fixture()), &Default::default())
 }
 
+/// The rail over `q` alone: no snapshot and no board feed read.
+fn rail_of(q: &Queue) -> Rail {
+    Rail::build(
+        Some(q),
+        None,
+        hub_core::flow::Board::default(),
+        &stages(),
+        now(),
+    )
+}
+
 fn text(q: &Queue, v: &QueueView, w: usize) -> String {
     text_with(q, v, None, w)
 }
@@ -69,11 +79,7 @@ fn text_with(q: &Queue, v: &QueueView, c: Option<&Result<Candidates, String>>, w
         q,
         v,
         c,
-        (
-            &Rail::build(Some(q), None, Board::default(), &stages(), now()),
-            false,
-            None,
-        ),
+        (&rail_of(q), false, None),
         Palette { no_color: true },
         now(),
         w,
@@ -202,7 +208,7 @@ fn each_median_sits_on_the_rail_state_it_measures_not_the_heading() {
         !s.contains("done since") && !s.contains("to PR median"),
         "{s}"
     );
-    let rail = Rail::build(Some(&q), None, Board::default(), &stages(), now());
+    let rail = rail_of(&q);
     let facts = |k: &str| {
         rail.nodes
             .iter()
@@ -234,11 +240,7 @@ fn the_flow_verdict_lines_wear_their_level_under_the_step_they_name() {
             q,
             &all(),
             None,
-            (
-                &Rail::build(Some(q), None, Board::default(), &stages(), now()),
-                false,
-                None,
-            ),
+            (&rail_of(q), false, None),
             p,
             now(),
             160,
@@ -663,11 +665,7 @@ fn every_row_the_view_keeps_is_drawn_and_a_frame_formats_one_screen() {
             &q,
             v,
             None,
-            (
-                &Rail::build(Some(&q), None, Board::default(), &stages(), now()),
-                false,
-                None,
-            ),
+            (&rail_of(&q), false, None),
             Palette { no_color: true },
             now(),
             120,

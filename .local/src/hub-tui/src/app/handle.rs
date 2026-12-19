@@ -98,8 +98,7 @@ impl App {
             self.read_schedules();
         }
         if self.tab == Tab::Flow {
-            self.read_pipeline();
-            self.read_tasks();
+            self.read_rail();
         }
         if self.tab == Tab::Log {
             self.read_log_tab();
@@ -721,8 +720,7 @@ impl App {
         }
         if self.tab == Tab::Flow {
             self.read_folds();
-            self.read_pipeline();
-            self.read_tasks();
+            self.read_rail();
         }
         if self.tab == Tab::Sessions {
             self.reread_sessions_shown();

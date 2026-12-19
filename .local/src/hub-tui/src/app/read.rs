@@ -1146,6 +1146,13 @@ impl App {
         }
     }
 
+    /// The Flow rail's reads: the snapshot (strips, ages, link moves) and the board feed (its inbox
+    /// and Board counts).
+    pub fn read_rail(&mut self) {
+        self.read_pipeline();
+        self.read_tasks();
+    }
+
     /// Home's reads beside the fleet state: the human-sheet rows, the proposals and, at most
     /// every `briefing::NIGHT_REFRESH`, Since last night.
     pub fn read_home(&mut self) {
