@@ -1236,8 +1236,7 @@ lane_log() {
 # eval_log <slug> <task> <harness> <model> -- a gateway run logs under lane eval: the human picked the
 # pairing, and an experiment must not count against the lane that shares its model. Its role is lane_log's.
 eval_log() {
-  local id role
-  role=$(row_area "$2")
+  local id role; role=$(row_area "$2")
   id=$(model-lane log --item "$1" --task "$2" --lane eval --by human --harness "$3" --picked "$4" --ran "$4" ${role:+--role "$role"} 2>/dev/null) && [ -n "$id" ] ||
     { logline "model-lane log failed for queue item $1; it runs unrated"; return 0; }
   agent-queue set "$1" "lane_run=$id" >/dev/null || logline "could not stamp lane_run=$id on queue item $1"
