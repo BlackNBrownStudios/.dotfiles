@@ -653,10 +653,9 @@ EOF
 # pins_back runs the shipped gate, with origin/main at main, from the current directory.
 pins_back() {
   . "$REPO_ROOT/.local/lib/submodule-follow.sh"
-  . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
-  . "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
+  source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
   remote=origin base=main pr=42
-  # The failure line as core.sh prints it, without its record on the pipeline.
+  # The failure line as the entry prints it, without its record on the pipeline.
   fail() { printf 'agent-land: %s failed: %s\n' "$1" "$2" >&2; exit 1; }
   git update-ref refs/remotes/origin/main main
   pin_gate

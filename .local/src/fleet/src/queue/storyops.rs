@@ -17,9 +17,8 @@ use project_map::Registry;
 use std::cell::RefCell;
 use std::path::Path;
 
-pub(crate) const OPS: [(&str, &[&str]); 10] = [
+pub(crate) const OPS: [(&str, &[&str]); 8] = [
     ("project-board", &["--project", "--map"]),
-    ("row-brief", &["--words", "--body"]),
     (
         "file-story",
         &[
@@ -55,7 +54,6 @@ pub(crate) const OPS: [(&str, &[&str]); 10] = [
     ),
     ("board-row-priority", &["--project", "--row", "--default"]),
     ("row-prio-write", &["--file", "--priority"]),
-    ("row-prios", &["--states", "--feed"]),
     (
         "takes-warn",
         &[
@@ -115,10 +113,6 @@ pub(super) fn row_owner(
 pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     match c.op.as_str() {
         "project-board" => Ok(project_board(c)),
-        "row-brief" => {
-            print!("{}", story::row_brief(v(c, "--words"), v(c, "--body")));
-            Ok(0)
-        }
         "file-story" => file_story(c, n),
         "link-row" => link_row(c, n),
         "prior-story" => prior_story(c, n),
@@ -252,21 +246,6 @@ fn prio_op(c: &Call, n: &dyn Notes) -> Result<i32, String> {
                 eprintln!("{l}");
             }
         }
-        "row-prios" => {
-            let dir = Path::new(c.need("--dir")?);
-            let states: Vec<&str> = v(c, "--states").split_whitespace().collect();
-            if let Some((j, feed)) = storyprio::row_prios(n, dir, &states) {
-                // --feed: the board read itself, for the listing's sizes (sizing_join) to reuse. A
-                // failed write costs only that reuse: sizing_join reads the board itself.
-                let f = v(c, "--feed");
-                if !f.is_empty() {
-                    if let Err(e) = std::fs::write(f, feed) {
-                        eprintln!("row-prios: {f}: {e}");
-                    }
-                }
-                println!("{j}");
-            }
-        }
         "takes-warn" => {
             let names = Names {
                 plan: v(c, "--plan"),
@@ -326,10 +305,6 @@ mod tests {
             ),
             1
         );
-        assert_eq!(
-            exit(d, &["row-brief", "--words", "a", "--body", "-a\nb"]),
-            0
-        );
         // A project with no lab refuses a linked row, as `die` did.
         let link = [
             "--held",
@@ -349,7 +324,6 @@ mod tests {
             ),
             0
         );
-        assert_eq!(exit(d, &["row-prios", "--states", "queued running"]), 0);
         assert_eq!(go("prior-story", &["--slug", "x", "--project", "nolab"]), 0);
         // A flag the op does not take is a bad call.
         assert_eq!(
@@ -357,7 +331,7 @@ mod tests {
             crate::call::EX_USAGE
         );
         assert_eq!(
-            exit(d, &["row-brief", "--title", "x"]),
+            exit(d, &["project-board", "--title", "x"]),
             crate::call::EX_USAGE
         );
     }

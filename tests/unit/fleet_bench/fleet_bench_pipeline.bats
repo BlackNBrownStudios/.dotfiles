@@ -549,6 +549,24 @@ pipeline_flow_fixture() {
   assert_failure 2
 }
 
+@test "pipeline --check held: an at: hold within 24h passes and one further out trips it, the bound being the reap's (ar-10544)" {
+  export BENCH_NOW=1797681600 # 2026-12-19T12:00:00Z
+  # the bound is the hours the reap returns by (held-rows.sh), so a change there fails here until the check follows
+  h=$(sed -n 's/^HELD_AT_NEAR_H=\([0-9]*\).*/\1/p' "$BATS_TEST_DIRNAME/../../../.local/src/fleet-dispatch/lib/held-rows.sh")
+  near=$(date -d "@$((BENCH_NOW + h * 3600))" +%Y-%m-%dT%H:%M)
+  past=$(date -d "@$((BENCH_NOW + h * 3600 + 60))" +%Y-%m-%dT%H:%M)
+  items_stub "$(item a queued high human "{\"hold\":\"at:$near\"}")"
+  export BENCH_ITEMS_CMD=items-stub
+  run "$SUBJECT" pipeline --check held
+  assert_success
+  assert_output ''
+  # NEGATIVE CONTROL: the same hold a minute past the bound
+  items_stub "$(item a queued high human "{\"hold\":\"at:$past\"}")"
+  run "$SUBJECT" pipeline --check held
+  assert_failure 1
+  assert_output "1 queued with a pending gate, which belongs on its board row: a (at:$past)"
+}
+
 @test "pipeline --check owner: an active item no session owns trips it; owned and queued items pass; an unreadable list exits 2" {
   items_stub "$(item a queued high human)" "$(item b running high human '{"session":"lab/x:1"}')" \
     "$(item c review high human '{"sessions":"lab/y:1"}')"

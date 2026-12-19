@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # .github/actions/fleet-bin/fleet-bin.sh: the key the fleet fronts are kept under in the LAN registry
-# (ar-9054), and a fetch that fails loudly when the registry has no exact copy. No registry runs
+# (ar-9054), and a fetch that fails loudly when the registry has no exact copy or cannot be reached. No registry runs
 # here: the dead one is a closed loopback port.
 
 bats_require_minimum_version 1.5.0
@@ -23,14 +23,15 @@ setup() {
 commit() { git -C "$REPO" add -A && git -C "$REPO" commit -q -m "$1"; }
 key() { (cd "$REPO" && "$SUBJECT" key "$@"); }
 
-@test "inputs and fronts list paths under the repo, the seven fronts by name" {
+@test "inputs and fronts list paths under the repo, the eight fronts by name" {
   run "$SUBJECT" inputs
   assert_success
   assert_line tests/rust-toolchain
   assert_line .local/src/fleet
   run "$SUBJECT" fronts
   assert_success
-  assert_equal "${#lines[@]}" 7
+  assert_equal "${#lines[@]}" 8
+  assert_line .local/src/fleet/target/release/agent-land
   assert_line .local/src/fleet/target/release/fleet-bench
   assert_line .local/src/fleet/target/release/fleet-forge
 }
@@ -57,12 +58,26 @@ key() { (cd "$REPO" && "$SUBJECT" key "$@"); }
   assert_output --partial 'nosuchrev is not a commit'
 }
 
-@test "fetch with no copy in the registry fails with an error, and a bad call is a usage error" {
-  export REGISTRY=127.0.0.1:1 PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR"
+@test "fetch from a registry that answers with no copy says the registry holds no fronts" {
+  # A curl stub stands in for a registry with no repo yet: tags/list answers 404.
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\nprintf 404\n' >"$BATS_TEST_TMPDIR/bin/curl"
+  chmod +x "$BATS_TEST_TMPDIR/bin/curl"
+  export REGISTRY=registry.test:1 PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR" PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   run "$SUBJECT" fetch "$REPO" fleet-bench
   assert_failure 1
   assert_output --partial '::error::fleet-bin: the registry holds no fronts for'
   assert_output --partial "$(key)"
+  refute_output --partial 'could not read'
+}
+
+@test "fetch from a registry it cannot reach names the runner and the cause, and a bad call is a usage error" {
+  export REGISTRY=127.0.0.1:1 PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR" RUNNER_NAME=seat-1
+  run "$SUBJECT" fetch "$REPO" fleet-bench
+  assert_failure 1
+  assert_output --partial '::error::fleet-bin: runner seat-1 could not read the fronts for'
+  assert_output --partial 'from the LAN registry 127.0.0.1:1: listing http://127.0.0.1:1/v2/kblab-ci/dotfiles/fleet-bin failed: curl: (7)'
+  refute_output --partial 'holds no fronts'
   run find "$RUNNER_TEMP" -maxdepth 1 \( -name 'fleet-bin.*' -o -name 'cargo-cache.*' \)
   assert_output ''
   run "$SUBJECT" fetch "$REPO"

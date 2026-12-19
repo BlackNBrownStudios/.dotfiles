@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_reap_settle.bats (see its header): the reap steps and the starved branch of lib/held-rows.sh, which keep a held item out of the queue (ar-10197).
-# shard-seconds: 30 (estimated from part3's per-test times for its after-rows test; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_reap_settle.bats (see its header): the reap steps and the starved branch of lib/held-rows.sh, which keep a held item out of the queue (ar-10197), and settle_queued_merged, which closes a held item whose PR merged (ar-10522).
+# shard-seconds: 40 (estimated from part3's per-test times for its after-rows test, plus one reap test for ar-10522; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -79,4 +79,39 @@ load 'common'
   grep -qx held "$starve_marks" || fail "the held branch was not marked"
   run starve_reason "$starve_marks"
   assert_output --partial 'queue items held over'
+}
+
+
+# ucp-4534: requeued to land unity-core-playground#3821 (open_pr: and pr:), then held queued by core-only, it sat 6 days
+# after the PR merged, since the reap read the PR of no queued item (ar-10522). NEGATIVE CONTROLS: an open PR, a split
+# whose second PR is still open, a partial item and a job stay queued with no merged: recorded.
+@test "reap: a queued item held by a start gate whose PR merged closes done ok with merged: and its row; an open PR, a split, a partial or a job waits (ucp-4534, ar-10522)" {
+  pr_item MERGED
+  q="$AGENT_QUEUE_DIR/queued"; mkdir -p "$q"
+  mv "$AGENT_QUEUE_DIR"/running/*-fix-crash.md "$q/"
+  sed -i '/^session: /d; /^started: /d; /^queued: /a open_pr: o/game#12\npr_owner: land\noutside_hold: core-only: game starts core work only, and the row is not core' "$q"/*-fix-crash.md
+  # w <slug> <header line>... -- a queued item with those header lines.
+  w() { local s=$1; shift; queued_item "$s" high 2026-12-11T14:59:05Z; for h in "$@"; do sed -i "/^queued: /a $h" "$q"/*-"$s".md; done; }
+  w opn 'open_pr: o/game#7'
+  w split 'pr: o/game#12' 'open_pr: o/game#7'
+  w part 'pr: o/game#12' 'partial: yes'
+  w job 'pr: o/game#12'
+  sed -i 's/^mode: oneshot$/mode: job/' "$q"/*-job.md
+  printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.12"; printf 'OPEN -\n' > "$NOTES_FIXTURE/pr.7"
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/pr.$3"'
+  run cmd_reap
+  assert_success
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md) || fail "the held item whose PR merged is still $(ls "$AGENT_QUEUE_DIR"/*/*-fix-crash.md)"
+  assert_equal "$(qfield "$f" status)|$(qfield "$f" pr)|$(qfield "$f" merged)" "ok|o/game#12|$OID"
+  assert_output --partial 'fix-crash not started: its PR o/game#12 already merged; closed done'
+  assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
+  grep -qF 'start: queue item fix-crash not started: its PR o/game#12 merged; closed done' "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the close"
+  for s in opn split part job; do
+    [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"
+    [ -z "$(qfield "$(qitem queued "$s")" merged)" ] || fail "$s recorded merged:"
+  done
+  # A second pass closes nothing again.
+  run cmd_reap
+  assert_success
+  refute_output --partial 'already merged; closed done'
 }

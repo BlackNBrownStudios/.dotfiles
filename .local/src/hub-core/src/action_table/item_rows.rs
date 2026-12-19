@@ -37,7 +37,7 @@ const FIRST: Param = Param {
 };
 
 /// The human's place in the queue: a queued row dragged between two rows of the table. agent-queue
-/// owns the order (its `place` writes `pos:`, ORDER reads it), so the row only names the slug it
+/// owns the order (its `place` writes `pos:`, the order reads it), so the row only names the slug it
 /// goes after, or `first`. A drag is the human's own move and puts back by another drag, so no confirm.
 fn item_place() -> Def {
     Def {

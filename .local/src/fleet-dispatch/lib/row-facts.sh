@@ -215,15 +215,15 @@ policy_rules() { judge_rules "$DISPATCH_POLICY" | jq -Rsc 'split("\n") | map(sel
 detail_sig_set() { if [ "$1" = '""' ]; then DSIG=none; else sig_set "$1"; DSIG=$SIG; fi; }
 
 # load_gates -- SCOPE_HOLDS, `agent-hold scopes` (resource, repo, path, granted per --scope entry of a hold in
-# force, which scope_off_set reads), and GATE_ST, GATE_WHY, GATE_Q and GATE_STACK by board gate tag: its state (clear, pending or dead),
-# hold_for's words, its queue form, and the slug of the item an #after/ gate cleared as stacked on (its open PR), for every gate an open row carries, from one
+# force, which scope_off_set reads), and GATE_ST, GATE_WHY and GATE_Q by board gate tag: its state (clear, pending or dead),
+# hold_for's words and its queue form, for every gate an open row carries, from one
 # `agent-queue gate --json --all` (the one evaluator; it reads rbw and the board once). Once a pass:
 # each entry point calls it before its subshells, as fleet_hosts, and load_extras when none did. A
 # read that failed leaves GATES_FAILED, and then no board row starts (cmd_candidates, t3_rows): any
 # row could carry a gate that is not clear.
 load_gates() {
   [ -z "${GATES_LOADED:-}" ] || return 0
-  declare -gA GATE_ST=() GATE_WHY=() GATE_Q=() GATE_STACK=()
+  declare -gA GATE_ST=() GATE_WHY=() GATE_Q=()
   GATES_LOADED=1 GATES_FAILED='' SCOPE_HOLDS=''
   local out rc=0
   SCOPE_HOLDS=$("${DISPATCH_AGENT_HOLD:-$HERE/agent-hold}" scopes 2>/dev/null) || {
@@ -240,18 +240,18 @@ load_gates() {
   gates_record "$out"
 }
 
-# gates_record <agent-queue gate --json lines> -- GATE_ST, GATE_WHY, GATE_Q and GATE_STACK from each line; a
+# gates_record <agent-queue gate --json lines> -- GATE_ST, GATE_WHY and GATE_Q from each line; a
 # tag that is no gate (state none) is left out.
 gates_record() {
-  local t s w q k r
+  local t s w q r
   # A unit separator, not a tab: a tab is IFS whitespace, and read folds an empty why into the next field.
   # A line naming a row (a held #hold/ the hold grants that row by its row, epic or plan id) is keyed
   # <tag>@<row id>, which gate_wait reads for that row before the tag's own state.
-  while IFS=$'\x1f' read -r t s w q k r; do
+  while IFS=$'\x1f' read -r t s w q r; do
     [ -n "$t" ] && [ "$s" != none ] || continue
     [ -z "$r" ] || t="$t@$r"
-    GATE_ST[$t]=$s GATE_WHY[$t]=$w GATE_Q[$t]=$q GATE_STACK[$t]=$k
-  done < <(jq -r '"\(.tag)\u001f\(.state)\u001f\(.why)\u001f\(.queue)\u001f\(.stack // "")\u001f\(.row // "")"' <<<"$1")
+    GATE_ST[$t]=$s GATE_WHY[$t]=$w GATE_Q[$t]=$q
+  done < <(jq -r '"\(.tag)\u001f\(.state)\u001f\(.why)\u001f\(.queue)\u001f\(.row // "")"' <<<"$1")
 }
 
 # gate_wait <gate tags> [<row id>] -> why the row may not start yet, one clause a gate that is not clear;
@@ -696,7 +696,7 @@ row_lane() {
 }
 
 # row_priority <raw line> [project] -> the queue priority the row asks for: a bare row is normal, the
-# row grammar's default, and a cleanup row is high whatever its #low (agent-queue's ORDER ranks it so).
+# row grammar's default, and a cleanup row is high whatever its #low (agent-queue's order, item-list --order, ranks it so).
 # row_priority_set sets PRIORITY; prio_word_set <rank> <cleanup_row> sets it from the two, which a walk has.
 prio_word_set() {
   PRIORITY=${PRIO_WORDS[$1]:-${PRIO_WORDS[PRIO_DEFAULT_RANK]}}

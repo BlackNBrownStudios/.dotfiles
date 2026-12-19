@@ -150,10 +150,12 @@ test("the model cut draws the server's columns, order and sort, with its evaluat
 
 test("the head says spend, the live gauges and how old each source is", () => {
   const h = show(board());
-  assert.match(h, /spend 7d[\s\S]*\$40\.00[\s\S]*7 nightly days to 11-14, 9 sessions/);
+  assert.match(h, /<span class="tl">spend 7d<\/span><span class="tv">\$40\.00<\/span><\/div>/, "a tile is its figure: what a window counts is the README's, not a sub line");
+  assert.doesNotMatch(h, /nightly days to|7d and 30d are whole nightly days/, "no caption explains the tiles");
   assert.match(h, /spend 30d<\/span><span class="tv">-<\/span><span class="ts1"><span class="warn">no nightly day in 30d</, "a window with no nightly day says so, never \$0");
   assert.doesNotMatch(h, /LAZER (POOL|RESERVE|GLM)/, "the pool and its keys are Burn rows, not tiles");
-  assert.match(h, /lazer direct<\/span><span class="tv">\$1\.25<\/span><span class="ts1"><span class="warn">\+1 unpriced<\/span>, opencode lazer\/\*, nightly; other direct use unseen</);
+  assert.match(h, /lazer direct<\/span><span class="tv">\$1\.25<\/span><span class="ts1"><span class="warn">\+1 unpriced<\/span><\/span>/, "only the warning is a sub line");
+  assert.match(show(board({ direct: { usd: 1.25, unpriced: 0, note: "opencode lazer/*" } })), /lazer direct<\/span><span class="tv">\$1\.25<\/span><\/div>/);
   assert.match(h, /<span class="warn">calls no data<\/span>/, "a stale source is amber");
   assert.match(h, /<span class="muted">token snapshot /);
 });
@@ -680,7 +682,7 @@ test("the fleet figure is Spend's first tile, and its coverage words sit under t
     foot: sh("% is of the whole fleet's figure for the day. \"est.\" is priced from tokens at rates fitted to measured sessions.") };
   const h = show(board({ fleet_cost, day: liveDay() }));
   assert.ok(h.indexOf("fleet 24h") < h.indexOf("spend 7d") && h.indexOf("sec-sessions") < h.indexOf("sec-burn"), "the whole figure is the first answer");
-  assert.match(h, /<span class="tl">fleet 24h<\/span><span class="tv">about \$849<\/span><span class="ts1">whole fleet, API cash \$310, subscription burn \$538, as of /, "a shared tile");
+  assert.match(h, /<span class="tl">fleet 24h<\/span><span class="tv">about \$849<\/span><\/div>/, "a shared tile, its figure only while fresh");
   assert.match(h, /<div class="muted">71% of tokens estimated: 280 of 458 sessions/, "the live day carries the coverage words");
   assert.match(h, /not in the total/);
   assert.match(h, /% is of the whole fleet&#39;s figure for the day/);
@@ -715,7 +717,7 @@ test("the spend table opens grouped with the total row on top; a group row opens
   assert.ok(t.indexOf("<td>total</td>") < t.indexOf("<td>queue items</td>"), "the total row is on top");
   assert.match(t, /<tr class="allrow"><td>total<\/td><td class="n">4<\/td><td class="n">\$120<\/td><td class="n">92%<\/td><td class="n">\$30\.00<\/td><td class="n">25%<\/td><\/tr>/);
   assert.match(t, /<tr data-grp="queue items" class=""><td>queue items<\/td>/, "a group row opens it");
-  assert.match(t, /\+\$10 not in a session row \(helper calls and the gateway\)/);
+  assert.doesNotMatch(t, /not in a session row/, "the total row says the day's sum; the gap's caption is the README's");
   assert.doesNotMatch(t, /data-sid/, "groups, not sessions");
   assert.match(t, /<div data-tbl="gr"><div id="costs-grp-tiles"><\/div><div class="tqbar"><input id="costs-grp-q" data-tsearch/, "the groups search and sort under their own keys");
   assert.doesNotMatch(t, /data-grp=""/, "nowhere to go back to from the groups");

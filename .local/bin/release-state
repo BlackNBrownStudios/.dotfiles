@@ -730,9 +730,14 @@ ahead() {
     jq -nc --arg r "$ref" --arg t "$tag" '{ref: $r, error: "cannot count \($t)..\($r)"}'
     return
   fi
-  # A newest tag off the branch (a hotfix line) would count the branch's whole history.
+  # A newest tag off the branch (a hotfix line) would count the branch's whole history. In a shallow
+  # clone a tag older than the graft reads as off the branch too, so that is named as the cause.
   if ! git -C "$dir" merge-base --is-ancestor "$tag" "$head" 2>/dev/null; then
-    jq -nc --arg r "$ref" --arg t "$tag" '{ref: $r, error: "\($t) is not on \($r)"}'
+    if [ "$(git -C "$dir" rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
+      jq -nc --arg r "$ref" --arg d "$dir" '{ref: $r, error: "\($d) is a shallow clone"}'
+    else
+      jq -nc --arg r "$ref" --arg t "$tag" '{ref: $r, error: "\($t) is not on \($r)"}'
+    fi
     return
   fi
   cut="$(jq -r --arg p "$proj" '.[$p] | objects | .cut_workflow // empty' "$RELEASE_CUT_CONF" 2>/dev/null || true)"

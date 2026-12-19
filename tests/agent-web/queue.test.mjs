@@ -216,10 +216,14 @@ test("a stage a session claimed reads held with no switch, and its panel names w
   assert.deepEqual([posted, prompts], [[], []]);
 });
 
-test("a state draws its strip lines under its sublines, and a state with none draws no extra line", () => {
-  const html = drawStrip(rail({ nodes: { review: { strip: ["24h in 40, out 31", "wait p50 6h, p90 19h", "600h of work, 96%", "land failed, checks: gate 31"].map((t) => sh("note", t)) } } }));
-  assert.match(html, /data-rail="review"[^]*?<span class="rsub">24h in 40, out 31<\/span><span class="rsub">wait p50 6h, p90 19h<\/span><span class="rsub">600h of work, 96%<\/span><span class="rsub">land failed, checks: gate 31<\/span><\/button>/);
-  assert.doesNotMatch(drawStrip(rail()), /24h in/);
+test("a state's strip lines are its picked panel's, the rail node is its number and word, and a state with none draws no extra line", () => {
+  const r = rail({ nodes: { review: { strip: ["24h in 40, out 31", "wait p50 6h, p90 19h", "600h of work, 96%", "land failed, checks: gate 31"].map((t) => sh("note", t)) } } });
+  const html = drawStrip(r, null, "review");
+  assert.match(html, /<div class="rlines"><span class="rsub">24h in 40, out 31<\/span><span class="rsub">wait p50 6h, p90 19h<\/span><span class="rsub">600h of work, 96%<\/span><span class="rsub">land failed, checks: gate 31<\/span><\/div>/);
+  assert.match(html, /data-rail="review" aria-pressed="true"><span class="rdot"><\/span><span class="rcount">[^<]*<\/span><span class="rlabel">[^<]*<\/span><\/button>/, "the node draws no line under its word");
+  // NEGATIVE CONTROL: with no panel open the strip is nowhere on the page.
+  assert.doesNotMatch(drawStrip(r), /24h in/);
+  assert.doesNotMatch(drawStrip(rail(), null, "review"), /24h in/);
 });
 
 test("the lanes fold lists each live item's time per stage on the shared table, a row opening its item, and says when unread", () => {
@@ -245,7 +249,8 @@ test("amber is a state past its bound, red one nothing can leave, and a problem 
   assert.match(html, /class="rnode hot" data-rail="queued"/);
   assert.match(html, /class="rnode stopped" data-rail="review"/);
   assert.match(html, /class="rnode" data-rail="running"/);
-  assert.match(html, /<span class="rsub hot">past bound<\/span><span class="rsub">23 ready<\/span>/, "the sublines under up next, amber the one past its bound");
+  assert.doesNotMatch(html, /class="rsub/, "no subline on the rail");
+  assert.match(drawStrip(rail(), null, "queued"), /<div class="rlines"><span class="rsub hot">past bound<\/span><span class="rsub">23 ready<\/span><\/div>/, "up next's sublines in its panel, amber the one past its bound");
 });
 
 test("a picked state opens its moves, the subline another page owns and its problems, five at most behind a count", () => {
@@ -398,7 +403,7 @@ test("the page is one table, the picked state's, under its panel: no section per
   assert.doesNotMatch(h, /id="sec-(needs|waiting|stuck|running|pr|next|table|candidates)"|class="csec"/, "no section per state, no Candidates fold");
   assert.match(h, /<h2 class="sec" id="sec-flow">Flow<\/h2><div class="kb-pact">/, "the head has no count: the rail is the count");
   assert.doesNotMatch(h, /qdone|shipped|Done \d/, "finished work is the done state's, on Log");
-  assert.match(h, /<div id="sec-state" class="spanel kb-card"><div class="fhead rhead"><div class="ftitle"><h3 class="sec warn">up next <span class="n">272<\/span><\/h3><span class="cchip state warn">Past bound<\/span><\/div><\/div><div class="rfacts"><dl><dt>Age<\/dt><dd>p90 23m, oldest 23m, limit 7h<\/dd><dt>Wait median<\/dt><dd>12m<\/dd><\/dl><\/div>/, "the picked state's panel heads the table, its median among its facts");
+  assert.match(h, /<div id="sec-state" class="spanel kb-card"><div class="fhead rhead"><div class="ftitle"><h3 class="sec warn">up next <span class="n">272<\/span><\/h3><span class="cchip state warn">Past bound<\/span><\/div><\/div><div class="rlines">(<span class="rsub[^"]*">[^<]*<\/span>)+<\/div><div class="rfacts"><dl><dt>Age<\/dt><dd>p90 23m, oldest 23m, limit 7h<\/dd><dt>Wait median<\/dt><dd>12m<\/dd><\/dl><\/div>/, "the picked state's panel heads the table, its median among its facts");
   assert.ok(h.indexOf('id="sec-state"') < h.indexOf('id="qt-q"'), "the panel, then the table");
   assert.doesNotMatch(h, /data-qonly|data-ts=|class="kb-tile/, "up next has no stuck filter and the table no chips");
   assert.deepEqual(heads(h), ["title", "priority", "project", "#", "waited", "waiting on"]);
@@ -1365,12 +1370,12 @@ test("the rail's head is its own sentence; a verdict line is said under its entr
   assert.doesNotMatch(drawStrip(rail(), null, "dispatch"), /class="muted fq"/, "no question, no empty line");
 });
 
-test("on a PR's panel links its oldest PR off the page and leaves its land failures as sublines", () => {
+test("on a PR's panel links its oldest PR off the page and leaves its land failures as a line", () => {
   const URL = "https://github.com/o/r/pull/7";
   const subs = [{ text: sh("note", "failed checks: fast tier 19"), to: null, hot: false },
     { text: sh("note", "oldest r#7, 2.0d"), to: null, href: URL, hot: false }];
   const h = drawStrip(rail({ nodes: { review: { subs } } }), null, "review");
-  assert.match(h, /<span class="rsub">failed checks: fast tier 19<\/span><span class="rsub">oldest r#7, 2\.0d<\/span>/, "both under the node");
+  assert.match(h, /<div class="rlines"><span class="rsub">failed checks: fast tier 19<\/span><\/div>/, "the failures are a line in the panel, the PR its link, never both");
   assert.match(h, /<div class="ract"><a class="glink" href="https:\/\/github\.com\/o\/r\/pull\/7">oldest r#7, 2\.0d<\/a>/, "the oldest PR is a link in the panel");
   // NEGATIVE CONTROL: a subline with no href and no view is no link.
   assert.doesNotMatch(h, /<a class="glink"[^>]*>failed checks/);
