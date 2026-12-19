@@ -116,6 +116,12 @@ rs() { printf '%s\n' "$@" >>"$R/.local/src/k/src/lib.rs"; }
   assert_output 'py-fn dead_py: a top-level def, called nowhere outside tests/ (.local/lib/m.py): delete it, or give it a caller'
 }
 
+@test "py-fn: a bare call line is a caller, not a shell definition" {
+  printf '%s\n' 'def helper(): pass' 'def main():' '    helper()' 'main()' >"$R/.local/lib/m.py"
+  lint
+  assert_success
+}
+
 @test "bin and src-dir: one nothing names fails; a doc that names it, or a dotted name, passes it" {
   printf '%s\n' x >"$R/.local/bin/dead-tool"
   printf '%s\n' x >"$R/.local/bin/unit-tool"

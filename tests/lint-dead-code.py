@@ -36,7 +36,8 @@ import subprocess
 import sys
 from collections import Counter
 
-SH_DEF = re.compile(r'^\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\)')
+# A body brace or paren after the () marks a definition: a bare `cleanup()` call line in Python or awk is a caller.
+SH_DEF = re.compile(r'^\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(\)\s*[{(]')
 PY_DEF = re.compile(r'^def\s+([A-Za-z][A-Za-z0-9_]*)\s*\(')
 RS_DEF = re.compile(r'\bpub\s+(?:(?:const|async|unsafe|extern)\s+)*fn\s+([A-Za-z_][A-Za-z0-9_]*)')
 WORD = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')

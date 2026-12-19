@@ -309,12 +309,10 @@ fn a_job_is_only_found_among_the_jobs_of_the_run() {
     let gh = Fake::new(Ok(JOBS));
     let o = env(&b, &p, &d, &gh, None);
     let r = run_of(9, "abc1234", "green", 0);
-    let job_of = |rec: Option<&Record>, id| record_of(&o, &r, rec).and_then(|held| job_in(held, &r, id));
+    let job_of =
+        |rec: Option<&Record>, id| record_of(&o, &r, rec).and_then(|held| job_in(held, &r, id));
     assert_eq!(job_of(None, 5).unwrap().job, "a");
-    assert_eq!(
-        job_of(None, 6).unwrap_err(),
-        "job 6 is not a job of run 9"
-    );
+    assert_eq!(job_of(None, 6).unwrap_err(), "job 6 is not a job of run 9");
     let rec = Record {
         jobs: vec![job("z", Some("success"), 9)],
         ..Default::default()
