@@ -159,10 +159,17 @@ end)
 
 -- The guitar sound in the open REAPER: the Boss Katana or the amp sims. guitar-mode is the audio
 -- repo's bin/guitar-mode, linked by its install.sh; its answer, or why REAPER did not switch,
--- comes back as a notification, since a keybind has no terminal.
+-- comes back as a notification, since a keybind has no terminal. No link (the laptop): no
+-- leaves, as for INPUTS; a new link shows on the next config reload.
+local GUITAR_MODE = (os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")) .. "/audio/guitar-mode"
+
 k.submap("pinbar-guitar", function()
-    for _, l in ipairs({ { "k", "katana", "katana" }, { "a", "amp sim", "amp-sim" } }) do
-        leaf(l[1], l[2], 'notify-send -t 4000 guitar "$(~/.config/audio/guitar-mode ' .. l[3] .. ' 2>&1)"')
+    local f = io.open(GUITAR_MODE, "r")
+    if f then
+        f:close()
+        for _, l in ipairs({ { "k", "katana", "katana" }, { "a", "amp sim", "amp-sim" } }) do
+            leaf(l[1], l[2], "notify-send -t 4000 guitar \"$(" .. GUITAR_MODE .. " " .. l[3] .. " 2>&1)\"")
+        end
     end
     exits("pinbar")
 end)
