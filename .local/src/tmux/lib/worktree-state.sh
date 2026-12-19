@@ -296,6 +296,8 @@ wt_queue_claim() {
 # wt_foreign_lock <path> -- print the reason of a git lock on linked worktree <path> that is not
 # wt's own hold; rc 1 when it has no lock or only wt's. wt's is told by the prefix of
 # WT_HOLD_REASON, so rewording the rest of it, or a slot an older wt locked, still reads as wt's.
+# agent-land's lock (land_hold) names its run, `agent-land pid <N>: ...`: one whose pid is gone was left by a
+# run killed past its trap, so it reads as no lock and reap takes it off, never a tree held for good (ar-9822).
 wt_foreign_lock() {
   local gd reason
   [ -f "$1/.git" ] || return 1
@@ -305,6 +307,7 @@ wt_foreign_lock() {
   [ -f "$gd/locked" ] || return 1
   reason=$(<"$gd/locked") || return 1
   [[ "$reason" != "${WT_HOLD_REASON%%:*}:"* ]] || return 1
+  if [[ "$reason" =~ ^agent-land\ pid\ ([0-9]+): ]] && [ ! -d "${WT_PROC_ROOT:-/proc}/${BASH_REMATCH[1]}" ]; then return 1; fi
   printf '%s' "$reason"
 }
 

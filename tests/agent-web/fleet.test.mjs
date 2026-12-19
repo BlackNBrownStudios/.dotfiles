@@ -20,16 +20,9 @@ const scrollClicks = [];
 const scroll = Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll: () => [], addEventListener: (ev, f) => { if (ev === "click") scrollClicks.push(f); } });
 const click = (e) => { for (const f of scrollClicks) f(e); };
 const box = Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll: () => [], addEventListener() {} });
-const logClicks = [];
-const logClick = (e) => logClicks.forEach((f) => f(e));
-const logBox = Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll: () => [], addEventListener: (ev, f) => { if (ev === "click") logClicks.push(f); } });
-// Log's dispatch list is its own table beside the answer judge's (#log-dispatch).
-const dispClicks = [];
-const dispClick = (e) => dispClicks.forEach((f) => f(e));
-const dispBox = Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll: () => [], addEventListener: (ev, f) => { if (ev === "click") dispClicks.push(f); } });
 const part = () => Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll: () => [] });
 const parts = { "runners-body": part(), "runners-tiles": part(), "runners-facets": part(), "runners-head": part() };
-const doc = { getElementById: (id) => (id === "ov-runners" ? box : id === "scroll" ? scroll : id === "log-verdicts" ? logBox : id === "log-dispatch" ? dispBox : parts[id] || el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, body: el() };
+const doc = { getElementById: (id) => (id === "ov-runners" ? box : id === "scroll" ? scroll : parts[id] || el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, body: el() };
 const ctx = vm.createContext({
   console,
   document: doc,
@@ -48,7 +41,7 @@ const shown = (role, text) => ({ role, text });
 const call = (id, o = {}) => ({ id, at: 1793942659, ms: 3222, ok: true, model: "claude-sonnet-5-5", cost: 0.0871, tokens: 30457, link: `https://lf/project/P/sessions/${id}`, ...o });
 const worker = (name, registry) => ({
   name, lane: "observe", description: shown("note", ""), schedule: "", enabled: true, state: "idle", running_since: null, usual_s: null, overdue: false, last: null,
-  runs_24h: 0, failed_24h: 0, why: null, next: null, score: null, detail: "",
+  runs_24h: 0, failed_24h: 0, why: null, next: null, score: null,
   registry: {
     kind: "call", trigger: shown("sub", "called by its caller"), role: "distill", role_desc: shown("note", "reads and returns data"),
     caps: shown("note", "write no, task no, bash no, mcp none"), model: "claude-sonnet-5-5", effect: "acts",
@@ -96,75 +89,8 @@ const data = {
 
 
 // A click on a verdict tile, inside the verdicts' block (data-tbl="v").
-// A verdict tile: on Log under #log-verdicts, on a runner page inside #ov-runners.
+// A verdict tile, on a runner page inside #ov-runners.
 const verdictTile = (ts) => ({ type: "click", target: { dataset: {}, closest: (sel) => (sel === "#ov-runners" ? {} : sel === "[data-tbl]" ? { dataset: { tbl: "v" } } : sel === "[data-ts]" ? { dataset: { ts } } : null) } });
-
-test("Log lists every answer verdict with why and what you did, under tiles the server counted, and a tile is a view key", async () => {
-  const s = vm.runInContext("st", ctx);
-  Object.assign(s, { tab: "log", arg: "judges" });
-  s.views.log = "";
-  const vs = vm.runInContext("vst", ctx);
-  vs.data = { ...data, judge: { ...judge, table: { ...judge.table, pager: { page: 1, pages: 40, per: 3 } } } };
-  vs.render();
-  const h = logBox.innerHTML;
-  assert.match(h, /7d: 25% answered, 40% would answer, 91% right/);
-  assert.match(h, /<b>knowledge<\/b> &quot;your login&quot; only you know/);
-  assert.match(h, /<td>ship_deploy<\/td>/);
-  assert.match(h, /class="cchip bad">b</);
-  // The tiles are the server's counts over all 120 verdicts, and the head says the count.
-  assert.match(h, /<div data-tbl="v"><div id="verd-tiles"><div class="kb-tiles stiles kb-scroll">/);
-  assert.match(h, /<button class="kb-tile" data-tone="bad" data-ts="wrong"><span class="tl">wrong<\/span><span class="tv">7<\/span><\/button>/);
-  assert.match(h, /data-ts="would answer"><span class="tl">would answer<\/span><span class="tv">50<\/span>/);
-  assert.match(h, /Answer judge <span class="n">120<\/span><\/h3>/);
-  assert.match(h, /<input id="verd-q" data-tsearch/);
-  assert.match(h, /class="tpager"[\s\S]*rows 1-3 of 120/, "the rows the server left out are on its other pages");
-  assert.doesNotMatch(h, /data-said|class="seg fseg"/, "no client chips");
-  const asked = [];
-  const was = ctx.fetch;
-  ctx.fetch = async (url) => { asked.push(url); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => data }; };
-  logClick(verdictTile("passed"));
-  await new Promise((r) => setImmediate(r));
-  assert.deepEqual(asked, ["/api/fleet?vs=passed"]);
-  assert.match(s.views.log, /vs=passed/);
-  ctx.fetch = was;
-  s.views.log = "";
-  Object.assign(s, { tab: "sessions", arg: "runners" });
-});
-
-// A page pick in one of Log's verdict lists: the pager button inside that list's block.
-const pagePick = (tbl, pg) => ({ type: "click", target: { dataset: {}, closest: (sel) => (sel === "[data-tbl]" ? { dataset: { tbl } } : sel === "[data-tpg]" ? { dataset: { tpg: pg } } : null) } });
-
-test("Log's verdict lists draw the server's pages under their pagers, clamp long text, and each page pick reads only its own list", async () => {
-  const s = vm.runInContext("st", ctx), vs = vm.runInContext("vst", ctx), per = 20;
-  Object.assign(s, { tab: "log", arg: "judges" });
-  s.views.log = "";
-  const verdicts = Array.from({ length: per }, (_, i) => ({ ...judge.verdicts[0], id: `v${i}`, question: shown("note", `question-${i}?`) }));
-  const recent = Array.from({ length: per }, (_, i) => ({ ts: 1793942659, project: "p", key: `row-${i}`, verdict: "skip", reason: shown("note", "tier 3"), tier: 3, clear: false }));
-  vs.data = { ...data, judge: { ...judge, verdicts, table: { ...judge.table, shown: per + 4, pager: { page: 1, pages: 2, per } } },
-    dispatch: { ...data.dispatch, recent, table: dispatchTable(per + 2, per + 2, { page: 1, pages: 2, per }) } };
-  vs.render();
-  vm.runInContext("dspT", ctx).render();
-  const h = logBox.innerHTML, dh = dispBox.innerHTML;
-  assert.match(dh, /Dispatch judge <span class="n">22<\/span>/);
-  assert.match(dh, new RegExp(`<div data-tbl="d">[\\s\\S]*row-${per - 1}<[\\s\\S]*class="tpager"[\\s\\S]*rows 1-20 of 22`), "the dispatch list draws its page under its pager");
-  assert.match(dh, /<input id="disp-q" data-tsearch/, "the dispatch list has its own search");
-  assert.match(h, /<div data-tbl="v">[\s\S]*class="tpager"[\s\S]*rows 1-20 of 24/, "the answer judge's pager");
-  assert.doesNotMatch(h, /data-all|>\+\d+ older</);
-  assert.match(h, /<td class="wrap"><div class="c2" title="question-0\?">question-0\?<\/div><\/td>/, "a long question clamps to two lines");
-  const asked = [], was = ctx.fetch;
-  ctx.fetch = async (url) => { asked.push(url); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => vs.data }; };
-  dispClick(pagePick("d", "2"));
-  await new Promise((r) => setImmediate(r));
-  assert.equal(s.views.log, "dpg=2");
-  assert.deepEqual(asked, ["/api/fleet?dpg=2"], "the dispatch page, and the answer judge on its first");
-  logClick(pagePick("v", "2"));
-  await new Promise((r) => setImmediate(r));
-  assert.deepEqual(asked.slice(1), ["/api/fleet?vpg=2&dpg=2"], "the answer page keeps the dispatch page");
-  ctx.fetch = was;
-  vs.data = data;
-  s.views.log = "";
-  Object.assign(s, { tab: "sessions", arg: "runners" });
-});
 
 // The table: hub_core::fleet::who's rows, and the Summary hub_core::table sends beside them.
 const st = vm.runInContext("st", ctx);
@@ -519,9 +445,8 @@ test("a runner page's lists are tables paged by the server, each under its own k
   const d = await openPage("dispatch-judge", { "dispatch-judge": runnerPage("dispatch-judge", { shown: 1, extras: { kind: "dispatch-verdicts", dispatch: disp } }) });
   assert.match(d, /row one/);
   assert.doesNotMatch(d, /row two/);
-  // A list Log also holds ends in a link to it there, in place of a +N more.
-  assert.match(d, /<a href="#log\/verdicts">all on Log<\/a>/);
-  assert.doesNotMatch(d, /data-more="dispatch"/);
+  // The judges' lists are the server's first rows: no +N more, and no link to Log, which holds no judge list.
+  assert.doesNotMatch(d, /data-more="dispatch"|on Log</);
   const step = base.extras.steps[0];
   const steps = await openPage("inbox-triage", { "inbox-triage": runnerPage("inbox-triage", { shown: 1, extras: { ...base.extras, steps: [step, { ...step, text: "the second step" }] } }) });
   assert.doesNotMatch(steps, /the second step/, "the intake steps stop at the server's page");
@@ -577,17 +502,12 @@ test("an unknown runner shows the server's words, and a judge page carries the m
   assert.match(j, /land it\?/);
   // Its verdicts are the same table: tiles counted on the server, a tile a `v` key on Fleet's URL.
   assert.match(j, /<div data-tbl="v"><div class="kb-tiles stiles kb-scroll">.*data-ts="passed"><span class="tl">passed<\/span><span class="tv">30<\/span>/);
-  // The server sent the first page; the rest are Log's, under the same answer filter.
-  assert.match(j, /<\/div><div class="muted more"><a href="#log\/verdicts">all 120 on Log<\/a><\/div>/);
-  assert.doesNotMatch(j, /data-more="verdicts"| older<\/div>/, "no cut list and no +N older under the verdicts");
-  st.views.sessions = "vs=wrong";
-  ctx.renderRunners();
-  assert.match(box.innerHTML, /<a href="#log\/verdicts\?vs=wrong">all 120 on Log<\/a>/);
-  st.views.sessions = "";
+  // The server sent the first page; `judge-eval` lists the rest.
+  assert.doesNotMatch(j, /data-more="verdicts"| older<\/div>|on Log</, "no cut list, no +N older and no Log link under the verdicts");
   asked = [];
   click(verdictTile("wrong"));
   await flush();
-  assert.deepEqual(asked, ["/api/fleet/runner?name=ask-judge&vs=wrong"]);
+  assert.deepEqual(asked.filter((u) => u.startsWith("/api/fleet")), ["/api/fleet/runner?name=ask-judge&vs=wrong"]);
   st.views.sessions = "";
   ctx.setTab("sessions", "runners", ""); // leaving the page forgets what it opened
   // One row per type and level, judge-eval's numbers, between the tiles and the verdict list.
@@ -599,29 +519,14 @@ test("an unknown runner shows the server's words, and a judge page carries the m
   ctx.setTab("sessions", "runners", "");
 });
 
-test("a judge has no tile on the Runners table, and Log's verdict headers link to the runner whose DETAIL= draws it", () => {
+test("a judge has no tile on the Runners table: its tiles are on its runner page", () => {
   const fs = vm.runInContext("fst", ctx);
-  // The links follow the confs: a renamed runner moves the link, no name is hard-coded.
-  const judges = { ...fleetData, workers: [{ ...data.workers[0], detail: "ask-judge" }, { ...worker("dispatch-judge"), detail: "dispatch-verdicts" }] };
+  const judges = { ...fleetData, workers: [data.workers[0], worker("dispatch-judge")] };
   onRunners();
   fs.data = judges;
   ctx.renderRunners();
   assert.doesNotMatch(box.innerHTML, /<div class="kb-tile"/, "the judges' tiles moved to their pages");
-  st.tab = "log";
-  st.arg = "judges";
-  const vs = vm.runInContext("vst", ctx);
-  vs.data = judges;
-  vs.render();
-  const ds = vm.runInContext("dspT", ctx);
-  ds.render();
-  assert.match(dispBox.innerHTML, /<a href="#sessions\/runners\/dispatch-judge">Dispatch judge<\/a>/);
-  assert.match(logBox.innerHTML, /<a href="#sessions\/runners\/ask-judge">Answer judge<\/a>/);
-  // Negative control: no conf names the block, so the header is plain, not a dead link.
-  vs.data = fleetData;
-  vs.render();
-  ds.render();
-  assert.match(dispBox.innerHTML, /<h3 class="sub">Dispatch judge <span/);
-  onRunners();
+  fs.data = fleetData;
 });
 
 test("COST 24H is a runner's dollars linking to Costs, and none is a dash, never $0", () => {

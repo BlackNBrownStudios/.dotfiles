@@ -269,7 +269,6 @@ const QUERY_READY = {
   "/api/dispatch/now": ["session-capacity", "queue", "queue-stats", "settings"],
   "/api/sessions/snapshot": ["session-snapshot"],
   "/api/watch": ["watch"],
-  "/api/outcomes": ["ranked"],
   "/api/coverage": ["departments"],
   "/api/stages": ["stages"],
   "/api/stages/requirements": ["stages"],

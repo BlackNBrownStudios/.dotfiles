@@ -435,28 +435,23 @@ fn the_intake_key_toggles_and_writes_through_the_cli_only() {
 }
 
 #[test]
-fn the_other_switches_take_their_own_words_and_a_share_a_percent() {
+fn the_other_switches_take_their_own_words() {
     let r = Argv(Default::default());
     for (field, value) in [
         ("inbox", "off"),
         ("dispatch", "on"),
         ("dispatch", "backfill"),
         ("dispatch", "core"),
-        ("share", "30"),
-        ("share", "none"),
     ] {
         set_switch(&r, "bnb", "demo", field, value).unwrap();
     }
-    assert_eq!(r.0.borrow()[2], "--share");
+    assert_eq!(r.0.borrow()[2], "--dispatch");
     r.0.borrow_mut().clear();
     for (field, value) in [
         ("inbox", "paused"),
         ("dispatch", "maybe"),
-        ("share", "0"),
-        ("share", "101"),
-        ("share", "-5"),
-        ("share", "30.5"),
-        ("share", "on"),
+        ("share", "30"),
+        ("share", "none"),
     ] {
         assert!(
             set_switch(&r, "bnb", "demo", field, value).is_err(),
@@ -1482,7 +1477,7 @@ fn a_built_page_reads_back_the_same_so_a_restart_can_load_it() {
 fn stats_read_back_whole() {
     let rows: Vec<Stats> = serde_json::from_value(serde_json::json!([{
         "profile": "personal", "name": "db", "stage": "beta", "prio": "focus",
-        "share": 40, "focus_until": "2026-12-09 10:00", "version": "v1.2.0", "goal": "ship",
+        "focus_until": "2026-12-09 10:00", "version": "v1.2.0", "goal": "ship",
         "progress": {"open": 3, "done": 5, "open_weight": 4, "done_weight": 6, "last_closed": "2026-12-07"},
         "status": "On track", "status_date": "2026-12-07",
         "status_parts": {"done": "AI skins (#412).", "needs": "nothing."},

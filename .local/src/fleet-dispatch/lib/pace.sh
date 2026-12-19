@@ -165,7 +165,7 @@ held_mark() {
 
 # outside_mark -- records on each queued item what holds it from outside dispatch's own wait, as agent-queue's
 # `outside_hold`: another open red ("cluster <fleet-shepherd infra>" for cluster work), or the human's core-only
-# policy for its row (core_gate's reason, the words start_item_prep refuses it with). It clears the mark with an
+# policy for its row (core_gate's reason, the words core_pull returns it with). It clears the mark with an
 # `outside_cleared` stamp once nothing holds it, so `ready` and the queued age count only the wait dispatch itself
 # owns (ask eUUTE6, ar-4554). The item keeps no hold, so the pass weighs it as before and starts it once it may.
 # A board that cannot be read leaves an item's mark as it was.
