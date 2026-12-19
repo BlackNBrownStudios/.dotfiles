@@ -18,7 +18,8 @@ candidates_drop() {
 # launch anything); never two on an area, held by an active item or picked now; in RANK_JQ order.
 # A triage_queued red is triage_promote's, so neither picks nor t3_ready takes one.
 # A `gated` row (cmd_candidates: its gates all cleared) is committed work: no verdict or size
-# is asked of it, only the tier ceiling, and a `failed` verdict (its session died) still holds it. It
+# is asked of it, only the tier ceiling; a `failed` verdict (its session died) still holds it, and so does a
+# compliance skip no answered #ask/<id>/<option> on it lifts (compliance_held, ar-10537). It
 # keeps the area a verdict named, so the area rule still holds it; with none it is its own (area_key).
 picks() {
   local cands="$1" room="$2" ranked
@@ -38,7 +39,7 @@ picks_ranked() {
     ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
     | map(select(triage_queued | not) | . as $c | $by[[.project, .owner, .key] | tostring] as $d
       | if $c.gated == true then
-          select(($d == null or $d.verdict != "failed") and ($c.tier | type) == "number" and $c.tier <= $max) | . + {area: row_area($d; $games)}
+          select(($d == null or $d.verdict != "failed") and ($d | compliance_held($c) | not) and ($c.tier | type) == "number" and $c.tier <= $max) | . + {area: row_area($d; $games)}
         else
           ($c | triage_red) as $red
           | select($d != null and ($d.verdict == "dispatch" or ($d | red_unclear($c)))
@@ -1060,14 +1061,14 @@ t3_rows() {
 # area on the row. A dispatch it read as tier 1 or 2 is a day worker's (picks), unless the row's own tier
 # (`row_tier`: a #tier/3 tag, a ci/infra type, or untagged where no untagged worker reads the lane) is 3: no day worker takes that row, and policy.md "Tier"
 # sends a tier 3 row the judge dispatches to this gate (ar-6987: ar-4224, nc-30, ar-2869 sat 189-645h).
-# A `gated` row needs no verdict, as in picks: only a `failed` one (its session died) holds it.
+# A `gated` row needs no verdict, as in picks: only a `failed` one (its session died) or a compliance_held skip holds it.
 t3_ready() {
   [ -n "$1" ] || return 0
   # bounded: one line per dispatch policy rule; project area names, one per project
   jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson prules "$(policy_rules)" --argjson games "$(game_areas <<<"$1")" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
     ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
     | .[] | select(triage_queued | not) | . as $c | $by[[.project, .owner, .key] | tostring] as $d
-    | if $c.gated == true then select($d == null or $d.verdict != "failed") | . + {area: row_area($d; $games)}
+    | if $c.gated == true then select(($d == null or $d.verdict != "failed") and ($d | compliance_held($c) | not)) | . + {area: row_area($d; $games)}
       else
         select($d != null and $d.verdict == "dispatch" and ($d.tier == 3 or $c.row_tier == 3)
           and (eff_size($d) | IN("S", "M")) and $d.clear == true and $d.agent_only == true

@@ -290,20 +290,32 @@ approved_fixture() {
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$HOME/.agent/asks/game"
   printf 'id: ok1\nstatus: answered\nanswered_by: human\nkind: question\nanswer: a: take it\nquestion: q?\noptions: a|b\n' > "$HOME/.agent/asks/game/ok1.md"
-  # take_approved_rows' move: same id, the answer tag kept, so the row is committed work and no skip holds it
-  row game agent gm-1 "- [ ] docs(security): draft the audit note gm-1 #ask/ok1/a $T <!-- id:gm-1 -->"
+  # take_approved_rows' move: same id, the answer tag added after the judge's skip, so the row is committed work and no skip holds it
+  row game agent gm-1 "- [ ] docs(security): draft the audit note gm-1 $T <!-- id:gm-1 -->"
   # NEGATIVE CONTROL: pmp-422, re-filed with #requested and no answer tag (an agent may write #requested): held
   row game agent gm-2 "- [ ] docs(security): draft the privacy note gm-2 #requested $T <!-- id:gm-2 -->"
   # NEGATIVE CONTROL: no sign-off on the row at all
   row game agent gm-3 "- [ ] feat(game): privacy check gm-3 $T <!-- id:gm-3 -->"
+  # NEGATIVE CONTROL (ar-10537): an #after/ gate added after the skip and since cleared makes the row gated, which is no sign-off: held
+  row game agent gm-0 "- [ ] feat(game): the base gm-0 $T <!-- id:gm-0 -->"
+  row game agent gm-4 "- [ ] docs(security): the privacy note after the base gm-4 $T <!-- id:gm-4 -->"
   local k
-  for k in gm-1 gm-2 gm-3; do SKIPV_CAP='' skipv "$k" compliance; done
+  for k in gm-1 gm-2 gm-3 gm-4; do SKIPV_CAP='' skipv "$k" compliance; done
+  sed -i -e 's|<!-- id:gm-1 -->|#ask/ok1/a &|' -e 's|<!-- id:gm-4 -->|#after/gm-0 &|' "$NOTES_FIXTURE/rows.game.agent"
+  notes ptask game --owner agent done gm-0
   stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
   stub agentctl 'exit 0'
   kpi_bar 0
   run moves
-  assert_output $'gm-1 -\ngm-2 sheet\ngm-3 sheet'
-  # the signed-off row reads as neither the human's nor a shaping item's, and names no compliance skip
+  assert_output $'gm-1 -\ngm-2 sheet\ngm-3 sheet\ngm-4 sheet'
+  # both rows read gated, and the tag changed their text, so no skip holds them out of the candidates; picks takes only the signed-off one
+  local cands
+  cands=$(cmd_candidates)
+  assert_equal "$(jq -r 'select(.key == "gm-1" or .key == "gm-4") | "\(.key) \(.gated) \(.gates)"' <<<"$cands" | sort)" $'gm-1 true ask/ok1/a\ngm-4 true after/gm-0'
+  run jq -r '.[].key' <<<"$(picks_ranked "$cands")"
+  assert_output 'gm-1'
+  run jq -r '.key' <<<"$(t3_ready "$cands")"
+  assert_output 'gm-1'
   run jq -c '.rows[] | select(.key == "gm-1") | [(.state | IN("human", "shaping")), ((.why // "") | test("compliance"))]' <<<"$({ cmd_row_state --dry-run --json || true; })"
   assert_output '[false,false]'
 }

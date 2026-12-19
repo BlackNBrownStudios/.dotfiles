@@ -732,7 +732,7 @@ judged_keys() {
 # that no verdict holds, with its details. A #plan row waits for inbox-plan and is left out; suggest
 # shows it as blocked, and so a row with a gate not yet clear (gate_wait), shown as its `gate_wait`;
 # an agent-owned row (`owner`: its #owner/ tag, else its sheet) whose gates all cleared is `gated`: committed
-# work, which picks takes with no verdict (a human-owned row is still judged, since only the verdict says the
+# work, which picks takes with no verdict save `failed` or a compliance skip no answered #ask/<id>/<option> in `gates` lifts (compliance_held, ar-10537) (a human-owned row is still judged, since only the verdict says the
 # human's row is agent work). `owner` also picks the worker and is the verdict key (ar-7683); `lane` is the owner the
 # list was read by, where every write goes. When the
 # gates could not be read (GATES_FAILED) it lists no row but under suggest. CLEANUP_ONLY,
