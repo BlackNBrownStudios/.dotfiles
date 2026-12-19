@@ -109,3 +109,67 @@ fn the_trader_card_sums_its_accounts_only_when_every_one_was_read() {
     assert!(c.error.is_some());
     assert!(crate::cards::trader(&[]).error.is_some());
 }
+
+fn inbox_node(count: Option<&str>) -> crate::flow::Node {
+    crate::flow::Node {
+        key: "inbox".into(),
+        count: count.map(Into::into),
+        ..Default::default()
+    }
+}
+
+fn one(node: crate::flow::Node) -> crate::flow::Rail {
+    crate::flow::Rail {
+        nodes: vec![node],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn the_inbox_card_is_the_rails_inbox_node() {
+    let rail = rail();
+    let node = rail.nodes.iter().find(|n| n.key == "inbox").unwrap();
+    let c = crate::cards::inbox(&rail);
+    assert_eq!((c.tab, c.unit.as_str()), ("inbox", "waiting"));
+    assert_eq!(
+        Some(c.big.full()),
+        node.count.as_deref(),
+        "the chip's count"
+    );
+    let c = crate::cards::inbox(&one(inbox_node(Some("4"))));
+    assert_eq!((c.big.full(), c.level), ("4", Level::Ok));
+}
+
+#[test]
+fn an_inbox_count_unread_is_a_dash_never_a_green_zero() {
+    let c = crate::cards::inbox(&one(inbox_node(None)));
+    assert_eq!((c.big.full(), c.level), ("-", Level::Nodata));
+    // A rail with no inbox state, or one that failed, says why.
+    let c = crate::cards::inbox(&crate::flow::Rail::default());
+    assert_eq!((c.big.full(), c.level), ("-", Level::Warn));
+    assert!(c.error.is_some());
+    let failed = crate::flow::Rail {
+        error: Some(crate::display::Shown::note("snapshot: timed out")),
+        ..one(inbox_node(Some("4")))
+    };
+    let c = crate::cards::inbox(&failed);
+    assert_eq!(c.level, Level::Warn);
+    assert!(c.error.unwrap().full().contains("timed out"));
+    // Still building: reading, never a number.
+    let g = grid(&Reads::default());
+    assert_eq!(g.iter().find(|c| c.tab == "inbox").unwrap().big, "-");
+}
+
+#[test]
+fn a_stopped_inbox_is_red_and_one_past_its_bound_amber() {
+    let stopped = crate::flow::Node {
+        stopped: true,
+        ..inbox_node(Some("9"))
+    };
+    assert_eq!(crate::cards::inbox(&one(stopped)).level, Level::Red);
+    let hot = crate::flow::Node {
+        hot: true,
+        ..inbox_node(Some("9"))
+    };
+    assert_eq!(crate::cards::inbox(&one(hot)).level, Level::Warn);
+}

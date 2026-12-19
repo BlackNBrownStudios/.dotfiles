@@ -27,12 +27,7 @@ pub fn flow(rail: &crate::flow::Rail, needs: Option<usize>) -> Card {
         }
     }
     for n in &rail.nodes {
-        let level = match &n.count {
-            None => Level::Nodata,
-            Some(_) if n.stopped => Level::Red,
-            Some(_) if n.hot => Level::Warn,
-            Some(_) => Level::Ok,
-        };
+        let level = node_level(n);
         let value = n.count.clone().unwrap_or_else(|| NO_DATA.into());
         levels.push(level);
         c = c.part(&crate::reading::upper_first(n.label.full()), value, level);
@@ -53,6 +48,65 @@ pub fn flow(rail: &crate::flow::Rail, needs: Option<usize>) -> Card {
     levels.extend(head.iter().map(|h| h.level));
     c.level = worst_of(&levels);
     c.rows("Flow", head.into_iter().collect())
+}
+
+/// A rail node's tone: no data when its count was not read, red when stopped, amber past its
+/// age bound, else green. The Flow card's parts and the Inbox card share it.
+fn node_level(n: &crate::flow::Node) -> Level {
+    match &n.count {
+        None => Level::Nodata,
+        Some(_) if n.stopped => Level::Red,
+        Some(_) if n.hot => Level::Warn,
+        Some(_) => Level::Ok,
+    }
+}
+
+/// Inbox: the rail's inbox node as a card, the phone's Chain view (the top bar's inbox chip, which
+/// reads the same node through `chain.rs`). The big number is the node's count, `-` when unread;
+/// the rows are the node's own lines, the ones the chip's dropdown shows. A rail with no inbox
+/// node, or one not read, says why and is never green.
+pub fn inbox(rail: &crate::flow::Rail) -> Card {
+    let mut c = Card::new(
+        "inbox",
+        "Inbox",
+        "The Flow rail's inbox node: lines waiting for triage",
+    );
+    c.unit = "waiting".into();
+    let unread = rail.error.as_ref().or(rail.stages_error.as_ref());
+    let Some(n) = rail.nodes.iter().find(|n| n.key == "inbox") else {
+        c.big = Shown::note("-");
+        c.level = if rail.reading {
+            Level::Nodata
+        } else {
+            Level::Warn
+        };
+        if !rail.reading {
+            let why = unread.map_or_else(
+                || "no inbox state on the rail".into(),
+                |e| e.full().to_string(),
+            );
+            c.error = Some(Shown::note(&why));
+        }
+        return c;
+    };
+    c.big = Shown::note(n.count.as_deref().unwrap_or("-"));
+    c.level = node_level(n);
+    if let Some(e) = unread {
+        c.error = Some(Shown::note(e.full()));
+        if matches!(c.level, Level::Ok | Level::Nodata) {
+            c.level = Level::Warn;
+        }
+    }
+    let lines = n
+        .stop
+        .iter()
+        .map(|s| row(s.full(), "", Level::Red, None))
+        .chain(
+            n.facts
+                .iter()
+                .map(|f| row(f.label.full(), f.value.full(), Level::Ok, None)),
+        );
+    c.list("Inbox", lines)
 }
 
 /// The worst of `levels`: red, then amber, then no data, then green; no data when there are none.
