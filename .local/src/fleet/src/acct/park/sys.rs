@@ -57,8 +57,12 @@ impl Env {
         }
     }
 
+    pub fn libs(&self) -> PathBuf {
+        self.local.join("lib")
+    }
+
     pub fn lib(&self, name: &str) -> PathBuf {
-        self.local.join("lib").join(name)
+        self.libs().join(name)
     }
 }
 
@@ -188,14 +192,15 @@ pub fn bridge_run(lib: &Path, func: &str, args: &[&str]) -> bool {
     crate::status(&mut bridge_cmd(lib, func, args)).is_ok_and(|s| s.success())
 }
 
-/// Take the pane out of any tmux mode before keys are typed into it (tmux-pane.sh).
-pub fn leave_mode(env: &Env, server: &str, pane: &str) -> bool {
-    bridge_run(&env.lib("tmux-pane.sh"), "leave_mode", &[server, pane])
+/// Take the pane out of any tmux mode before keys are typed into it (tmux-pane.sh in the shared
+/// bash `libs` dir, which the fleet's park and shepherd each find their own way).
+pub fn leave_mode(libs: &Path, server: &str, pane: &str) -> bool {
+    bridge_run(&libs.join("tmux-pane.sh"), "leave_mode", &[server, pane])
 }
 
-/// Every tmux server there is, one name a line (tmux-servers.sh).
-pub fn tmux_servers(env: &Env) -> Vec<String> {
-    bridge_out(&env.lib("tmux-servers.sh"), "tmux_servers_all", &[], &[])
+/// Every tmux server there is, one name a line (tmux-servers.sh in the shared bash `libs` dir).
+pub fn tmux_servers(libs: &Path) -> Vec<String> {
+    bridge_out(&libs.join("tmux-servers.sh"), "tmux_servers_all", &[], &[])
         .map(|o| o.lines().map(str::to_string).collect())
         .unwrap_or_default()
 }
@@ -519,7 +524,7 @@ pub fn trust_step(env: &Env, server: &str, pane: &str) -> bool {
     if !screen.contains(YES) {
         return false;
     }
-    if !leave_mode(env, server, pane) {
+    if !leave_mode(&env.libs(), server, pane) {
         return true;
     }
     let selected = screen.match_indices(YES).any(|(i, _)| {

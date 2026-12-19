@@ -12,11 +12,11 @@ load 'fleet_dispatch_run_holds'
   HOST_PROBE=()
   place_host() { return 1; }
   fleet-shepherd() { echo "infra: k3s nodes red"; }
-  overlap_why() { [ "$(jq -r .project <<<"$1")" != game ] || echo "its row overlaps x's, which is running"; }
+  here_clone_why() { [ "$(jq -r .project <<<"$1")" != game ] || echo "this machine has no checkout of x"; }
   TARGET=4 DRY=0 UNITS_FREE=4
-  # Live work holds the first item, the cluster the next two: the cluster leads, counts first.
+  # No checkout holds the first item, the cluster the next two: the cluster leads, counts first.
   pick_item "$db"$'\n'"$hc1"$'\n'"$hc2" && fail "an item was picked"
-  assert_equal "$PICK_WHY" "cluster for home-config: 2 on infra: k3s nodes red in home-config, 1 on live work overlaps in game; db-1 (its row overlaps x's, which is running), hc-1 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), hc-2 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), no item waits on run units or machine pace"
+  assert_equal "$PICK_WHY" "cluster for home-config: 2 on infra: k3s nodes red in home-config, 1 on no checkout here in game; db-1 (this machine has no checkout of x, and no fleet worker with one takes it now), hc-1 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), hc-2 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), no item waits on run units or machine pace"
   assert_equal "$(held_clears "$(held_short "$PICK_WHY")")" "Clears when fleet-shepherd infra reads the k3s cluster green"
   # Negative control: one cause alone gets no tally, as before.
   pick_item "$hc1"$'\n'"$hc2" && fail "an item was picked"

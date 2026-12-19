@@ -1412,7 +1412,8 @@ Usage:
   agentctl liveness [--peek]     Exit 1 naming each runner not running at its times (the fleet-liveness probe); --peek shows each fault at once and counts no pass
   agentctl logs <name> [-f]      Tail merged stdout+stderr+inbox (use -f to follow)
   agentctl reload [--if-stale]   Rescan agents/, regenerate timers, daemon-reload; --if-stale only when a timer lags its conf
-  agentctl <action> [k=v ...]    Any other word is a row of the action table the hub and agent-web run (agent-action; rows below; a row named like a subcommand above, stop, runs as agent-action stop)
+
+The front door is kblab: `kblab help` lists its nouns, these verbs and the action table's rows.
 
 Configs live at ~/.config/agentctl/agents/<name>.conf.
 See ~/.config/agentctl/README.md for the schema.
@@ -1433,7 +1434,6 @@ The status contract (what a headless runner publishes, and readers consume):
   kill takes the whole cgroup) is finished by agentctl-missed@.service
   (OnFailure=), which runs `report --lifecycle missed`; an OOM kill reads FAILED.
 EOF
-    if command -v agent-action >/dev/null; then echo; agent-action list || true; fi
 }
 
 # budget [<name> raise <usd> [calls]]: spend against each runner's caps (lib/budget.sh), or
@@ -1493,6 +1493,5 @@ case "${1:-}" in
     logs)              shift; cmd_logs "$@" ;;
     reload)            shift; cmd_reload "$@" ;;
     help|--help|-h|"") cmd_help ;;
-    *)  command -v agent-action >/dev/null || die "unknown subcommand: $1 (see 'agentctl help'; agent-action, which runs the action table's rows, is not on PATH: build_local_rust_tools agent-action)"
-        exec agent-action "$@" ;;
+    *)  die "unknown subcommand: $1 (see 'agentctl help'; the action table's rows run as kblab <noun> <verb>, kblab help lists them)" ;;
 esac

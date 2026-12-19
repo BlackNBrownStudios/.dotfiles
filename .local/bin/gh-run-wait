@@ -6,8 +6,9 @@
 #
 # The forge is the one the repo lands on, as agent-land picks it (so_forgejo_repo): a checkout that lands on
 # Forgejo, or GH_REPO in gh's HOST/OWNER/REPO form, is read from Forgejo's API, where <run-id> is the
-# number in the run's page URL (.../actions/runs/<N>); else gh reads GitHub. gh sees only a Forgejo repo's
-# GitHub mirror, which runs nothing, so every read there failed (forgejo plan P5, ar-1815).
+# number in the run's page URL (.../actions/runs/<N>) or the run's own id from the API; else gh reads
+# GitHub. gh sees only a Forgejo repo's GitHub mirror, which runs nothing, so every read there failed
+# (forgejo plan P5, ar-1815). A bare OWNER/REPO in GH_REPO is GitHub's by gh's own form: for Forgejo give HOST/OWNER/REPO.
 #
 # A run expected under 10 minutes: run it in the foreground with `timeout: 600000` (past it the harness
 # backgrounds the call, still running). Longer or unknown: start it with run_in_background and act on its completion notice. agent-panel's time-use.conf
@@ -33,7 +34,7 @@ FIRST_READS=3           # a run `gh workflow run` just started can 404 for secon
 STARTED=0
 [ "${1:-}" != --started ] || { STARTED=1; shift; }
 case "${1:-}" in
-  '' | -h | --help) echo "usage: [GH_REPO=<owner>/<repo>|<host>/<owner>/<repo>] gh-run-wait [--started] <run-id> [label]" >&2; exit 2 ;;
+  '' | -h | --help) echo "usage: [GH_REPO=<owner>/<repo>|<host>/<owner>/<repo>] gh-run-wait [--started] <run-id: a run page number or API id> [label]" >&2; exit 2 ;;
 esac
 [[ "$1" =~ ^[0-9]+$ ]] || { echo "gh-run-wait: run id must be a number, got '$1'" >&2; exit 2; }
 id="$1" label="${2:-run $1}"
@@ -54,25 +55,50 @@ if [ -n "$FJ_REPO" ]; then
   so_forgejo_auth "$FJ_REPO" || { echo "gh-run-wait: $SO_FORGEJO_ERR" >&2; exit 3; }
 fi
 
-# run_read -> "<status> <url> <conclusion>" as gh prints it: a Forgejo run's own status is its result once
-# it is done (success, failure, cancelled, skipped), so it reads as completed with that conclusion. A run
-# Forgejo does not list yet is a failed read, as a GitHub 404 is; so is a reply for another run, since
-# the run_number filter is the server's and the read checks it (index_in_repo is the number in the URL).
+# run_read sets out="<status> <url> <conclusion>" as gh prints it: a Forgejo run's own status is its result
+# once it is done (success, failure, cancelled, skipped), so it reads as completed with that conclusion. A
+# run Forgejo does not list yet is a failed read, as a GitHub 404 is. A Forgejo <run-id> is the number in the
+# run's page URL (index_in_repo), else the run's own id, the "id" its API prints (and `gh`-style tools hand
+# back; bd-102 passed 26766, page 389). The URL number wins when both name a run; FJ_MODE pins whichever
+# answered first, so a repo that grows to that number later cannot move the wait to another run. It is set
+# here, not in a $(...) subshell, so it holds from one poll to the next.
+FJ_MODE='' out=''
+fj_run_fmt='if (.status | IN("success", "failure", "cancelled", "skipped")) then "completed \(.html_url) \(.status)"
+  else "\(.status) \(.html_url) " end'
 run_read() {
+  out=
   if [ -z "$FJ_REPO" ]; then
-    gh run view "$id" --json status,conclusion,url --jq '"\(.status) \(.url) \(.conclusion)"'
+    out=$(gh run view "$id" --json status,conclusion,url --jq '"\(.status) \(.url) \(.conclusion)"')
     return
   fi
-  # bounded: a number, flag or timestamp
-  so_forgejo_get "$FJ_REPO" "actions/runs?run_number=$id&limit=1" | jq -re --argjson n "$id" '.workflow_runs[0] // empty | select(.index_in_repo == $n)
-    | if (.status | IN("success", "failure", "cancelled", "skipped")) then "completed \(.html_url) \(.status)"
-      else "\(.status) \(.html_url) " end'
+  # The reply must be for the run asked: the run_number filter is the server's, so index_in_repo (the
+  # number in the URL) is checked, and so is the id of a by-id reply.
+  local list
+  if [ "$FJ_MODE" != id ]; then
+    # bounded: $id is digits only
+    list=$(so_forgejo_get "$FJ_REPO" "actions/runs?run_number=$id&limit=1") || return 1   # a failed read is not "no such run"
+    # bounded: $id is digits only
+    out=$(jq -re --argjson n "$id" ".workflow_runs[0] // empty | select(.index_in_repo == \$n) | $fj_run_fmt" <<<"$list") && { FJ_MODE=index; return 0; }
+    # Only a list that answered, with no run of that number, can mean the number is an id: a 502 or a timeout above never gets here.
+    jq -e '.workflow_runs | type == "array"' <<<"$list" >/dev/null || return 1
+  fi
+  [ "$FJ_MODE" != index ] || return 1
+  # bounded: $id is digits only
+  out=$(so_forgejo_get "$FJ_REPO" "actions/runs/$id" | jq -re --argjson n "$id" \
+    "select(.id == \$n) | $fj_run_fmt") && {
+    FJ_MODE=id
+    read -r _ list _ <<<"$out"
+    echo "gh-run-wait: $id is no run's page number here, so it is read as the run's API id (its page is ${list##*/})" >&2
+    return 0
+  }
+  out=
+  return 1
 }
 
 echo "$label: waiting on run $id$([ "$STARTED" = 0 ] || echo ' to start'), one read every ${POLL_SECS}s"
 errors=0 status=unread read_ok=
 while :; do
-  if out="$(run_read)"; then
+  if run_read; then
     errors=0 read_ok=1
     read -r status url conclusion <<<"$out"   # an open run's conclusion is "", so it goes last
     # Still queued: GitHub's queued, waiting, pending and requested, Forgejo's waiting and blocked. Any
@@ -89,7 +115,7 @@ while :; do
     [ "$?" != 75 ] || { echo "gh-run-wait: gh deferred the read of run $id (exit 75, its message above)" >&2; exit 75; }
     errors=$((errors + 1))
     if [ -z "$read_ok" ] && [ "$errors" -ge "$FIRST_READS" ]; then
-      echo "gh-run-wait: cannot read run $id (the forge's error above; another repo, or a GitHub run of a Forgejo checkout, needs GH_REPO=<owner>/<repo>)" >&2; exit 3
+      echo "gh-run-wait: cannot read run $id (the forge's error above; another repo, or a GitHub run of a Forgejo checkout, needs GH_REPO=<owner>/<repo>; a Forgejo repo's HOST/OWNER/REPO; the run id is its page number or API id)" >&2; exit 3
     fi
     if [ "$errors" -ge "$MAX_ERRORS" ]; then
       echo "gh-run-wait: $MAX_ERRORS reads of run $id failed in a row (the forge's errors above)" >&2

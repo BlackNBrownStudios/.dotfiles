@@ -1,6 +1,6 @@
 "use strict";
-// Sessions' Sessions inner tab, with no session open: the overview tiles, the capacity header, the
-// table and the folds under it. Rows, counts and the header come from hub-core (`session_table`, `capacity`)
+// Sessions' Sessions inner tab, with no session open: the capacity header, the table and the folds
+// under it. Rows, counts and the header come from hub-core (`session_table`, `capacity`)
 // through /api/sessions/*, and the server filters and sorts by the view in the URL (table.js). Any
 // row opens that session's conversation, `#sessions/sessions/<id>` (hub_core::links Kind::Session); its Details page is hub-core's
 // `session_page` through /api/sessions/page, and a session on a pane here also has its Screen.
@@ -11,7 +11,7 @@ const sst = tblTab({
   // With a session open beside the list and no page asked for, the server sends the page holding it.
   params: (p) => { if (sideWanted() && !p.has("pg")) p.set("sel", sessionId(st.sel)); },
   shown: () => !st.sel && sessShows("sessions"), got: (t) => setBuckets(t.data.buckets), after: () => renderSide(), open: () => wst.open,
-  head: () => sessionsHead(), body: (t) => sessionsBody(t.data), tail: () => overviewFolds(),
+  chips: true, head: () => sessionsHead(), body: (t) => sessionsBody(t.data), tail: () => overviewFolds(),
 });
 
 const SESSION_COLS = { bucket: ["bucket"], activity: ["activity"], project: ["project"], task: ["task"], by: ["started by"], pr: ["PR/CI"], phases: ["phases", "n"], idle: ["idle", "n"], ctx: ["ctx", "n"], acct: ["acct"], harness: ["harness"], close: ["close"], machine: ["machine"] };
@@ -33,17 +33,20 @@ function snapLine() {
   const bar = actBar("fleet", names, {}, () => { refreshSnap(); refreshCapacity(); });
   return `<div class="capline"><span class="${v && !v.down ? "muted" : "capwarn"}"${v ? ` title="${esc(shownFull(v.text))}"` : ""}>${esc(said)}</span> ${bar}</div>`;
 }
-// A part with an action (a stopped timer's Reload) carries its action-table row and the confirm's
-// words. Its bar is keyed by the part's place, since its text moves with the timer's last run.
-// The part is a typed tile (hub_core::capacity::Part: name, value, unit line), its button under the line.
+// One header line per part with something to act on (hub_core::capacity::Part, `quiet` false): a
+// held dispatch, a stuck shepherd, a stopped or unread timer. A quiet part is left out: the live
+// count is the table's own chip, a timer that is on says nothing. A part with an action (a stopped
+// timer's Reload) carries its action-table row and the confirm's words; its bar is keyed by the
+// part's place, since its text moves with the timer's last run.
 function capPart(p, i) {
+  if (p.quiet) return "";
   const act = p.action ? " " + actBar(`cap:${i}`, [p.action], {}, refreshCapacity, { ask: shownFull(p.confirm) }) : "";
-  return statTile({ ...p, name: shownFull(p.name) }, act);
+  return `<div class="capline"><span class="${p.warn ? "capwarn" : "muted"}">${esc(shownFull(p.text))}</span>${act}</div>`;
 }
 
 function sessionsHead() {
   const c = sst.cap;
-  const line = c ? `<div class="kb-tiles roomy stats">${c.parts.map(capPart).join("")}</div>` : '<div class="capline muted">Reading capacity.</div>';
+  const line = c ? c.parts.map(capPart).join("") : '<div class="capline muted">Reading capacity.</div>';
   const bad = [sst.capErr, sst.snapErr, ...(sst.data?.errors || []), ...(c?.errors || [])];
   const unlinked = c && c.unlinked ? `<div class="capline muted">${c.unlinked} of ${c.live} live sessions have no queue item <button class="btn sm" data-unlinked>Show</button></div>` : "";
   return `${line}${unlinked}` + snapLine() + errPanels(bad);
@@ -186,7 +189,7 @@ function renderSide(scroll = false) {
   if (!d || !d.table) { el.innerHTML = readPanel(sst.err, "Loading the sessions."); return; }
   // The list scrolls in its own column over the table's page, with the table's pager under it.
   const rows = d.rows || [];
-  paint(el, `<div class="seg fseg">${tblChips(d.table)}</div>` + (rows.length ? rows.map(sideRow).join("") + tblPager(d.table) : '<div class="muted">No sessions match.</div>'));
+  paint(el, tblChipRow(d.table) + (rows.length ? rows.map(sideRow).join("") + tblPager(d.table) : '<div class="muted">No sessions match.</div>'));
   if (scroll) el.querySelector(".srow.on")?.scrollIntoView({ block: "nearest" });
 }
 

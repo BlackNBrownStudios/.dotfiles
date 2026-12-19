@@ -1376,7 +1376,7 @@ fn a_window_reads_its_build_off_its_cut_row() {
 }
 
 // A blocker ranks at the most urgent open row waiting on it (ar-10390 P1): the open feed and the
-// id lookup agent-queue's order reads (row_prios) print the same lifted priority and rank.
+// id lookup agent-queue's order reads (item-list --order, storyprio::row_prios) print the same lifted priority and rank.
 #[test]
 fn a_blocker_prints_the_priority_of_the_rows_waiting_on_it() {
     let dir = sheet(

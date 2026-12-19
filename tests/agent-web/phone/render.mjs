@@ -384,8 +384,8 @@ async function panelCheck(browser, page0, css) {
 }
 
 // The rail check (app.css .rail, max-width 640px): at 420px and 360px every entry of Flow's rail is one line
-// for its count and its name, side by side, with its sublines under them (ar-8424: they were squeezed beside
-// them, a character per line); the page never runs sideways. --control lets the items shrink in one row again.
+// for its count and its name, side by side, and a link's state word under them (ar-8424: sublines were squeezed
+// beside them, a character per line; a state's sublines are its panel's now); the page never runs sideways. --control lets the items shrink in one row again.
 const RAIL_WIDTHS = [420, 360];
 const RAIL_CONTROL_CSS = ".rnode { flex-wrap: nowrap !important; } .rcount, .rlabel { white-space: normal !important; flex: 1 1 0 !important; min-width: 0 !important; } .rnode > .rsub { flex: 1 1 0 !important; }";
 async function railCheck(browser, page0, css) {

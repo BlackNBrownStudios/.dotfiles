@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # coord-watch - the event stream a /coordinate session waits on: one line per chain event
-# (~/.local/state/notes/ingest.jsonl) or synced queue move (store-sync's pulled.jsonl) on a row, item
+# (~/.local/state/notes/ingest.jsonl) or synced queue move or triage verdict (store-sync's pulled.jsonl) on a row, item
 # or PR the session still tracks.
 #
 #   coord-watch --until <plan.md> [--from <writer>]...   print the first events, then exit 0 (exit 3: no open line, 4: the record ended first)
@@ -20,7 +20,9 @@
 # item a pull brought into a new state, so a close on any peer of the store reaches a coordinator on
 # any other (2026-12-03: hc-1467 closed on razer-laptop at 11:06 and the workstation's coordinator
 # slept until 16:45, ar-7518). On the lease holder a worker's close can arrive by both; the pull's
-# line comes within one store-sync of the close.
+# line comes within one store-sync of the close. The feed also carries each intake-ledger line a pull brought in,
+# so a peer's triage filing a coordinator's outbox line (its #from/ on the text) reaches it too (ar-10400: ar-10172,
+# filed on razer-laptop from #from/ffa8ec4e, never woke the workstation's coordinator for 19h).
 # A cursor (the ts of the last event read) makes each re-arm replay what landed while unarmed.
 # Follow mode also writes session-<CLAUDE_CODE_SESSION_ID>.pid (its pid and the plan) while it runs.
 set -euo pipefail
