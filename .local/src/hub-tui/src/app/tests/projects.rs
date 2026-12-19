@@ -418,7 +418,7 @@ fn the_tabs_are_the_layout_and_each_digit_its_place() {
 }
 
 #[test]
-fn the_reports_tab_reads_on_entering_and_left_right_switch_today_and_archive() {
+fn the_reports_tab_reads_on_entering_and_left_right_step_today_archive_and_rundowns() {
     let (tx, rx) = std::sync::mpsc::channel();
     let mut a = with_tx(Tab::Home, tx);
     a.runner = Arc::new(Fake::default());
@@ -444,6 +444,8 @@ fn the_reports_tab_reads_on_entering_and_left_right_switch_today_and_archive() {
     a.handle(right());
     assert_eq!(a.on.reports, "archive");
     assert!(screen(&mut a, 100, 20).contains("Nothing archived yet."));
+    a.handle(right());
+    assert_eq!(a.on.reports, "rundowns");
     a.handle(right());
     assert_eq!(a.on.reports, "today", "it wraps");
     // A request names the inner tab: a past day is Archive's.
