@@ -7,7 +7,7 @@
 # Why: a build in the caller's session scope shares the slice's MemoryMax with every session, and the
 # kernel kills by score, not by who filled it: agent-web's rustc at 2.8 GB and 1.9 GB filled ctl-hel1's
 # 6 GB user@1000 and the kernel killed hub (2026-12-17 21:15, hc-2246, ar-10035).
-# Sourcing it has no side effects; bash only (BUILD_ARGV is an array).
+# Sourcing it has no side effects; bash only (BUILD_ARGV and IDLE_ARGV are arrays).
 
 # What one parallel job of a build holds at its peak, which caps the jobs by the build's memory budget
 # (build_mem_mb). measured: agent-web's rustc held 2.8 GB RSS at the 2026-12-17 21:15 OOM on ctl-hel1 (hc-2246).
@@ -61,9 +61,19 @@ build_argv() {
       fi ;;
   esac
   if command -v choom >/dev/null 2>&1; then set -- choom -n 1000 -- "$@"; fi
-  if command -v ionice >/dev/null 2>&1; then set -- ionice -c3 -t "$@"; fi
   if [ -n "$mem" ] && [ -S "${XDG_RUNTIME_DIR:-/nonexistent}/bus" ] && command -v systemd-run >/dev/null 2>&1 && build_scope_ok; then
     set -- systemd-run --user --scope --quiet --collect -p "MemoryMax=${mem}M" -p MemorySwapMax=0 "$@"
   fi
-  BUILD_ARGV=(env CARGO_BUILD_JOBS="$jobs" nice -n 19 "$@")
+  idle_argv "$@"
+  BUILD_ARGV=(env CARGO_BUILD_JOBS="$jobs" "${IDLE_ARGV[@]}")
+}
+
+# idle_argv <cmd...>: sets IDLE_ARGV to <cmd> at nice 19 and in the idle IO class, the priority every
+# build runs at (build_argv), and the one for a host-wide step that yields to sessions without a build's
+# scope or job cap (dotfiles-autopull's dotfiles-deploy). ionice -t runs it even where the class cannot
+# be set; macOS has no ionice. Why: autopull's deploy ran at nice 0 every pass, 84 to 98% of a core for
+# 45s+ on ctl-hel1's 4 CPUs (2026-12-18, hc-2234).
+idle_argv() {
+  if command -v ionice >/dev/null 2>&1; then set -- ionice -c3 -t "$@"; fi
+  IDLE_ARGV=(nice -n 19 "$@")
 }
