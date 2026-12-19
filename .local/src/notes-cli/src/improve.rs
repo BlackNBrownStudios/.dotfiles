@@ -86,7 +86,17 @@ fn health(text: &str) -> Option<&'static str> {
         "s", "ms", "sec", "secs", "second", "seconds", "min", "mins", "minute", "minutes", "h",
         "hr", "hours", "x", "%", "times", "mb", "gb",
     ];
-    let low = text.to_ascii_lowercase();
+    // The row's own words: a tag is bookkeeping, so the slug of `#plan/agent-stuck-fix` names no
+    // fault and no stage (ar-10733). A `#` before a digit is a ref (`#6404`), kept.
+    let low = text
+        .to_ascii_lowercase()
+        .split_whitespace()
+        .filter(|w| {
+            !w.strip_prefix('#')
+                .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_alphabetic()))
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
     let words: Vec<&str> = low
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -764,6 +774,23 @@ mod tests {
         }
         let n = fs::read_to_string(&f).unwrap().matches("\n- ").count();
         assert_eq!(n, kept.len());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// ar-10733: a tag's words are bookkeeping, not the row's own, so a plan slug with `stuck` in it
+    /// names no broken behaviour; the same words in the prose still do.
+    #[test]
+    fn a_fault_word_in_a_tag_slug_is_kept_and_in_the_prose_is_refused() {
+        let (root, p, log) = project("tag-slug");
+        let tagged = "tidy the panel wording #plan/agent-stuck-fix #size/s";
+        assert_eq!(health_of(tagged), None, "{tagged}");
+        assert_eq!(save(&p, &log, "demo", None, tagged, None).unwrap(), 0);
+        let prose = "tidy the panel wording, the agent is stuck";
+        assert_eq!(health_of(prose), Some("fixes broken behaviour"), "{prose}");
+        assert_eq!(
+            save(&p, &log, "demo", None, prose, None).unwrap(),
+            HEALTH_EXIT
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
