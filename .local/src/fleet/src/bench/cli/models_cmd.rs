@@ -18,7 +18,7 @@
 //!   off the models report.
 
 use super::{flags_only, moved, need, print, stdin_value, text_of, whole, Fail};
-use crate::bench::{board, live, models, outcomes};
+use crate::bench::{board, live, models, outcomes, unrecorded};
 use crate::call::Call;
 use crate::json::{self, Value};
 use std::collections::HashSet;
@@ -180,7 +180,9 @@ fn parity_op(c: &Call) -> Result<(), Fail> {
         Some(j) => {
             let wide = super::first_at(c, "--wide")?;
             let mut o = models::parity(&j, &wide, min, &rt);
-            if let (Value::Obj(kv), Value::Obj(u)) = (&mut o, models::unrecorded_share(&j, &wide)) {
+            if let (Value::Obj(kv), Value::Obj(u)) =
+                (&mut o, unrecorded::unrecorded_share(&j, &wide))
+            {
                 kv.extend(u);
             }
             print(&(o.to_json() + "\n"))
