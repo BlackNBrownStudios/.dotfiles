@@ -153,3 +153,21 @@ STUB
   run grep -rnE --exclude=forge.sh '^[^#]*\bdate( +-[A-Za-z]+)* +(-d|--date)\b' "$REPO_ROOT/.local/src/agent-land"
   assert_failure
 }
+
+@test "core land_store: a store that cannot answer (a build older than the bash, exit 3) stops the landing from a \$(...) and a pipe, never reads as no" {
+  mkdir -p "$BATS_TEST_TMPDIR/stale"
+  printf '#!/bin/sh\necho "agent-land: store: build is older than the bash" >&2\nexit 3\n' >"$BATS_TEST_TMPDIR/stale/agent-land"
+  chmod +x "$BATS_TEST_TMPDIR/stale/agent-land"
+  local stale="LAND_BIN=$BATS_TEST_TMPDIR/stale; trap 'exit 2' \"\$LAND_STORE_SIG\";"
+  run --separate-stderr land "$stale"' wt=$(branch_worktree main); echo "after: $wt"'
+  assert_failure 2
+  assert_output ''
+  [[ "$stderr" == *"agent-land: store branch-worktree at $BATS_TEST_TMPDIR/stale/agent-land exited 3; build the fleet crate"* ]]
+  run --separate-stderr land "$stale"' if net_error "connection reset"; then echo retry; else echo answer; fi; echo after'
+  assert_failure 2
+  assert_output ''
+  # A real "no" (exit 1) stays a no.
+  run land 'net_error "HTTP 404: Not Found" || echo no'
+  assert_success
+  assert_output no
+}

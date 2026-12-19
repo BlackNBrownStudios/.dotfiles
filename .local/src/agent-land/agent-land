@@ -67,8 +67,19 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # .local/bin: where the sibling tools and ../lib are. A tool folder gets it from SPLIT_BIN (the tool libs block).
 LAND_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "$0")")}
 
-# land_store OP ...: the logic ported to Rust (fleet src/land/), run by this tool's own front.
-land_store() { "$LAND_BIN/agent-land" store "$@"; }
+# land_store OP ...: the logic ported to Rust (fleet src/land/), run by this tool's own front. Exit 1 is the op's own
+# "no". Any other exit (127 no build, 3 a build older than the bash an autopull just pulled, 64 an op it lacks) stops
+# the whole landing, from inside a $(...) or a pipe too (LAND_STORE_SIG, as agent-queue's store_rc), so no caller
+# reads a store that cannot answer as "not a network error" or "no worktree".
+LAND_STORE_SIG=USR1
+land_store() {
+  local rc=0
+  "$LAND_BIN/agent-land" store "$@" || rc=$?
+  [ "$rc" -gt 1 ] || return "$rc"
+  printf 'agent-land: store %s at %s exited %s; build the fleet crate (cargo build --release --features front in .local/src/fleet)\n' "$1" "$LAND_BIN/agent-land" "$rc" >&2
+  [ "$BASHPID" = "$$" ] || kill -s "$LAND_STORE_SIG" "$$"
+  exit 2
+}
 
 lastline() { printf '%s' "$1" | tail -n 1; }
 
@@ -287,10 +298,9 @@ rerun_if_moved() {
 [[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
 
 set -euo pipefail
-# The store ops answer inside conditions (net_error, branch_worktree), where a binary that cannot run reads as "no".
-# So prove it runs once, up front: a missing build (exit 127) or one older than this entry (exit 3) stops here.
-land_store iso-epoch -- 1970-01-01T00:00:00Z >/dev/null ||
-  die "the agent-land store at $LAND_BIN/agent-land does not run; build the fleet crate (cargo build --release --features front in .local/src/fleet)"
+trap 'exit 2' "$LAND_STORE_SIG"
+# Prove the store runs once, before any step: a missing or stale build stops here, not mid-landing (land_store).
+land_store iso-epoch -- 1970-01-01T00:00:00Z >/dev/null
 # shellcheck source=../../lib/scratch.sh
 . "$LAND_BIN/../lib/scratch.sh"   # SCRATCH: the run's temp files, gone however it ends (lint.sh rule 10)
 scratch_open agent-land || { echo "agent-land: no scratch dir in ${TMPDIR:-/tmp}, so nothing was landed" >&2; exit 1; }
