@@ -78,7 +78,7 @@ fn board_of_reads_the_feeds_inbox_total_and_backlog() {
     .unwrap();
     assert_eq!(Board::of(Some(&feed)), LIVE);
     assert_eq!(Board::of(None), Board::default());
-    // A feed from a notes that predates either field counts nothing, never 0.
+    // A feed with no `inbox` or `totals` object counts nothing, never 0.
     let old: crate::tasks::Feed =
         serde_json::from_value(serde_json::json!({"day": "2026-12-19", "rows": [], "done": []}))
             .unwrap();

@@ -660,8 +660,10 @@ fn sourced(
 /// waiting`) and `backlog` the agent rows no item has picked up (`totals.backlog`, the Board
 /// count). The chain, Home, tmux, the phone, agent-web's cards and the bar's Projects chip all
 /// draw these, read from the feed when they draw, so no surface recounts them or shows
-/// fleet-bench's older copy. Each is None when the feed is unread or predates the field, which
-/// every surface draws as `-` or `?`, never 0.
+/// fleet-bench's older copy. Each is None when the feed is unread or carries no `inbox` or
+/// `totals` object, which every surface draws as `-` or `?`, never 0. Inside `totals` a missing
+/// `backlog` reads 0 (serde default): notes-cli writes the one agent-core `Totals`, so its feed
+/// always carries it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Board {
     pub inbox: Option<u64>,
