@@ -1,0 +1,18 @@
+[package]
+name = "kblab"
+version = "0.1.0"
+edition = "2021"
+description = "The one front door: kblab <noun> <verb>, a typed tree over the action table rows and the verbs other tools still own"
+
+[[bin]]
+name = "kblab"
+path = "src/main.rs"
+
+[dependencies]
+hub-core = { path = "../hub-core" }
+serde_json = "1"
+
+[profile.release]
+strip = true
+opt-level = "z"
+lto = true

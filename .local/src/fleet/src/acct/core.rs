@@ -109,6 +109,30 @@ mod tests {
     }
 
     #[test]
+    fn one_process_names_its_account_dir_as_the_accounts_file_spells_it_and_its_gateway() {
+        let s = Scratch::new("one");
+        let home = Path::new("/h");
+        proc_with(
+            &s.0,
+            "7",
+            "claude\n",
+            b"A=1\0CLAUDE_CONFIG_DIR=/h/.claude-alt/\0",
+        );
+        proc_with(
+            &s.0,
+            "8",
+            "claude\n",
+            b"ANTHROPIC_BASE_URL=https://llm.example\0",
+        );
+        assert_eq!(config_dir_of(&s.0, home, "7"), "/h/.claude-alt");
+        assert_eq!(config_dir_of(&s.0, home, "8"), "");
+        assert_eq!(gateway_of(&s.0, "8"), "https://llm.example");
+        assert_eq!(gateway_of(&s.0, "7"), "");
+        assert_eq!(gateway_of(&s.0, "99"), "");
+        assert_eq!(gateway_of(&s.0, "../x"), "");
+    }
+
+    #[test]
     fn email_of_reads_the_oauth_account_and_is_empty_for_anything_else() {
         let s = Scratch::new("email");
         let f = s.0.join(".claude.json");

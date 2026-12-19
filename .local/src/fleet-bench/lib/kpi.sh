@@ -86,32 +86,8 @@ close_start_kpi() {
   [ -n "$ten" ] && [ "$ten" -gt "$since" ] && since=$ten
   done=$(bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_CLOSE" --since "$(date -d "@$(( since - 86400 ))" +%F)" 2>/dev/null) || { echo '{}'; return 0; }
   act=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) || { echo '{}'; return 0; }
-  # bounded: t, s, ten and look are numbers; the items go by --slurpfile
-  jq -nc --argjson t "$1" --argjson s "$since" --argjson ten "${ten:-null}" --argjson look "$BENCH_CLOSE_LOOK_S" --slurpfile rl "$BENCH_ROOM_LOG" \
-     --slurpfile d <(printf '%s\n' "$done") --slurpfile a <(printf '%s\n' "$act") "$JQ_LIB"'
-    def lb($x): . as $v | [0, length] | until(.[0] >= .[1]; ((.[0] + .[1]) / 2 | floor) as $m
-      | if $v[$m] < $x then [$m + 1, .[1]] else [.[0], $m] end) | .[0];
-    def owed: [.r, .m] | min;
-    def open: owed > 0;
-    [$rl[] | objects | {e: (.ts | epoch), r: (.runnable // 0), m: .room, w: .wake}
-     | select(.e != null and .e >= $s and .e <= $t and (.m | numbers))] | sort_by(.e) as $rm
-    | ($rm | map(.e)) as $re | ($rm | length) as $n
-    | [$d[], $a[] | select((.mode // "") != "job") | {slug, e: (.started, .first_started | epoch | numbers)} | select(.e <= $t)]
-      | unique | map(.e) | sort as $st
-    | [$d[] | select((.mode // "") != "job") | {f: (.finished | epoch), b: (.started | epoch)}
-       | select(.f != null and .b != null and .f > $s and .f <= $t and .f - .b > 120) | .f] | sort
-    | map(. as $f | ($re | lb($f)) as $i
-          | first(range($i; $n) | select($re[.] <= $f + $look and ($rm[.] | open))) as $j
-          | {f: $f, j: $j, t0: ([$f, (if $j > $i then $re[$j - 1] else $f end), ($rm[$j].w | numbers // $f)] | max)})
-    | group_by(.j) | map(sort_by(.t0) | .[:($rm[.[0].j] | owed)]) | add // [] | sort_by(.t0)
-    | reduce .[] as $c ({p: 0, out: []};
-        (first(range($c.j + 1; $n) | select($rm[.] | open | not) | $re[.]) // $t) as $end
-        | ([($st | lb($c.t0)), .p] | max) as $k
-        | if $k < ($st | length) and $st[$k] <= $end then .p = $k + 1 | .out += [{f: $c.f, gap: ($st[$k] - $c.t0)}]
-          else .out += [{f: $c.f, gap: ($end - $c.t0), u: ($end < $t)}] end)
-    | .out as $g
-    | def w($x): [$g[] | select(.f > $t - $x * 86400)];
-      w(7) as $a | {close_to_start_p90_s: {"7d": ($a | map(.gap) | p90), "28d": (if ($ten // 0) > $t - 28 * 86400 then null else w(28) | map(.gap) | p90 end), n: ($a | length), unserved: ($a | map(select(.u)) | length)}}' 2>/dev/null || echo '{}'
+  bench_store close-start --now "$1" --since "$since" --ten "$ten" --look "$BENCH_CLOSE_LOOK_S" --room "$BENCH_ROOM_LOG" \
+    --done <(printf '%s\n' "$done") --act <(printf '%s\n' "$act") 2>/dev/null || echo '{}'
 }
 
 # close_tenure -- rc 0 when this machine's BENCH_ROOM_LOG is the one close_to_start_p90_s counts: it holds the
@@ -150,15 +126,18 @@ kpi_tokens() {
 }
 
 # parity_kpi <now> -> one {parity_bad_gap_<run type>_<model>: {7d, 28d, n, bad_rate, claude_rate}} per pair of a run type
-# other than the default profile (claude) over the models window (models_json's done non-canary items): its non-landing share, the done items
-# that did not land (no PR, failed, a limit or other unrated end) over all of them, less claude's own share, so
-# a check or doc item that opens no PR weighs the same on both sides. A pair with under parity_min_n (kpi-thresholds, 10)
-# done items has a null gap, never a rate on a handful. `parity_bad_gap_max` bounds every one (ar-5362).
+# other than the default profile (claude) with a done item in either window, 7d the models window (models_json's done non-canary
+# items) and 28d the same report over 28 days: its non-landing share, the done items that did not land (no PR, failed, a limit
+# or other unrated end) over all of them, less claude's own share over that window, so a check or doc item that opens no PR
+# weighs the same on both sides. A window with under parity_min_n (kpi-thresholds, 10) done items of the pair has a null gap,
+# never a rate on a handful. n, bad_rate and claude_rate are the 7d window's. `parity_bad_gap_max` bounds every one (ar-5362).
+# The same object carries unrecorded_model_share {7d, 28d, n}: the `unrecorded` pairing's done and returned items over
+# every pairing's in each window, held by `unrecorded_model_share_max` (ar-10437).
 parity_kpi() {
   local min=10
   run_types_ok || { echo '{}'; return 0; }
   [ -r "$KPI_THRESHOLDS" ] && min=$(kpi_lines | sed -n 's/^parity_min_n=\([0-9][0-9]*\)$/\1/p' | tail -1)
-  models_json "$1" "" 2>/dev/null | bench_store parity-kpi --min "${min:-10}" --run-types "$DISPATCH_RUN_TYPES" || echo '{}'
+  models_json "$1" "" 2>/dev/null | bench_store parity-kpi --min "${min:-10}" --run-types "$DISPATCH_RUN_TYPES" --wide <(BENCH_QUEUE_DAYS=28 models_json "$1" "" 2>/dev/null) || echo '{}'
 }
 
 
@@ -173,8 +152,8 @@ kpi_json() {
   local cm=${3:-}
   [ -n "$cm" ] || cm=$(kpi_live "$1")
   kpi_store kpi-json --at "$1" \
-    --counts <(kv_json <<<"$2") --limits <(kpi_limits) --live <(printf '%s\n' "$cm") --counted-keys "$KPI_NOW" \
-    --live-keys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_STARTUP $KPI_SANDBOX $KPI_POOL $KPI_CLOSE $KPI_CHURN" --owner-keys "$KPI_OWNERS"
+    --counts <(bench_store kv-json <<<"$2") --limits <(kpi_limits) --live <(printf '%s\n' "$cm") --counted-keys "$KPI_NOW" \
+    --live-keys "$KPI_COMMS $KPI_JUDGE $KPI_ASKS $KPI_STARTUP $KPI_SANDBOX $KPI_POOL $KPI_CLOSE unrecorded_model_share $KPI_CHURN" --owner-keys "$KPI_OWNERS"
 }
 
 # kpi_trend <now> <days> -> one object a day, oldest first: {date, <kpi>: its 7d value as of that
@@ -186,12 +165,7 @@ kpi_table() { bench_store kpi-table --days "$BENCH_QUEUE_DAYS" <<<"$1"; }
 
 # vitals_json <kpi json> -> the BENCH_VITALS rows in their order, each with the question it answers. A key
 # kpi_json does not carry stays as a row with no value: a dropped row reads as a healthy one.
-vitals_json() {
-  local vit
-  vit=$(bench_store vitals --spec "$BENCH_VITALS") || return 1
-  # bounded: one {question, kpi} per BENCH_VITALS word, a handful of conf names
-  jq -c --argjson vit "$vit" '. as $k | [$vit[] | {"7d": null, "28d": null, threshold: null, bound: null, status: "-", now: false} + ($k[.kpi] // {}) + .]' <<<"$1"
-}
+vitals_json() { bench_store vitals --spec "$BENCH_VITALS" <<<"$1"; }
 
 # vitals_table <kpi json> -> the front page: the scorecard's first table and `kpi --vitals`
 vitals_table() {
@@ -261,10 +235,13 @@ queue_section() {
 # finished in the last BENCH_QUEUE_DAYS days (the model= fleet-dispatch stamped at start) joined to
 # their sessions' outcomes (cost_usd, escaped PRs), and model-lane's runs in the same days by the model
 # and run type of the harness they ran on (redo). Each item's verdict is the outcome agent-queue stamped on it at close
-# (OUTCOME_JQ there: landed, no-pr, unrated, failed, cancelled); a cancel counts against no pairing.
+# (fleet src/queue/outcome.rs: landed, no-pr, unrated, failed, cancelled); a cancel counts against no pairing.
 # An item started before fleet-dispatch stamped model= takes the model its sessions spent most on
 # (cost_by_model), or with no cost the one their rows name most (models), as the alias an item names
-# (claude-opus-5-5 is opus); unrecorded is an item none of whose sessions has an outcomes row.
+# (claude-opus-5-5 is opus); unrecorded is an item none of whose sessions has an outcomes row. A hand session's
+# add --running or own claim stamps model= from its transcript (agent-queue store session-model), as dispatch's start
+# does. An item with no model= and no session ran on no model (returned before it started, dropped as done by another
+# PR, worked by a script such as a merge train) and is in no row.
 # An item's gateway_cost_usd beats its sessions' sum: one is metered dollars, the other a list-price
 # estimate. A session counts once per row, however many items of a chain it ran. source says which
 # a row's cost is, and mixed means it holds both. cost_per_pr divides by priced, the landed items with a known cost: a landed item with none would pass as free and pull
@@ -384,6 +361,17 @@ nearest_promotion_line() {
       else "- Nearest to promotion: no trainee pair waits on a promotion bar" end' <<<"$out"
 }
 
+# trainee_days <now>: one line for each of the last 7 UTC days, newest first: the trainee items landed that day (done
+# items with outcome landed, finished that day, that name a trainee or whose lane_run is a lane trainee run in
+# BENCH_LANE_LOG, the pairs table's own join), and on a day with none the floor's causes from
+# BENCH_TRAINEE_FLOOR_LOG (fleet-dispatch trainee_floor_record), so a day that landed nothing says why after the
+# journal that held it rolled (ar-10582). An unreadable queue reads ?.
+trainee_days() {
+  local items
+  items=$(bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_MODELS" --since "$(date -u -d "@$(( $1 - 6 * 86400 ))" +%F)" 2>/dev/null) || { echo "- Last 7 days: ? (the queue's done items unreadable)"; return 0; }
+  bench_store trainee-days --now "$1" --lanes "$BENCH_LANE_LOG" --floor "$BENCH_TRAINEE_FLOOR_LOG" <<<"$items"
+}
+
 # trainee_section <now>: the trainee ladder in the scorecard. Per pair (lane trainee in model-lane's log,
 # the models table's own join): runs, approved (the batch review's ok), rejected (redo), landed (done ok
 # with a PR, outcome landed). Then the pool and the floor as fleet-dispatch reads them (BENCH_TRAINEE_CMD),
@@ -392,13 +380,14 @@ trainee_section() {
   local j p rows
   echo "## Trainee"
   echo
-  echo "Free-model pairs on easy rows, over the last ${BENCH_QUEUE_DAYS} days: runs logged under lane trainee (a promoted pair's direct runs log there too, with no review), approved and rejected by the batch review or the run's own outcome, landed is done ok with a PR, split by what the review changed first (the item's \`review_fix\`: none, small; a landing the review did not record counts in neither, and a rejected diff is the Rejected column). Pool is the open agent-board rows a trainee takes, with the commonest refusal; floor is whether dispatch starts trainee runs at the time this scorecard ran, and why not (\`fleet-dispatch trainee-pool\`). Nearest to promotion is the pair and class that fails the fewest bars of \`model-lane score --dry\`, with each bar it fails."
+  echo "Free-model pairs on easy rows, over the last ${BENCH_QUEUE_DAYS} days: runs logged under lane trainee (a promoted pair's direct runs log there too, with no review), approved and rejected by the batch review or the run's own outcome, landed is done ok with a PR, split by what the review changed first (the item's \`review_fix\`: none, small; a landing the review did not record counts in neither, and a rejected diff is the Rejected column). Pool is the open agent-board rows a trainee takes, with the commonest refusal; floor is whether dispatch starts trainee runs at the time this scorecard ran, and why not (\`fleet-dispatch trainee-pool\`). Nearest to promotion is the pair and class that fails the fewest bars of \`model-lane score --dry\`, with each bar it fails. Last 7 days counts the trainee items landed each UTC day, and on a day with none names why the floor started no trainee run, each cause with the host whose pass logged it (\`trainee-floor.jsonl\` in the dispatch store)."
   echo
   if p=$($BENCH_TRAINEE_CMD 2>/dev/null) && bench_store trainee-pool <<<"$p" 2>/dev/null; then :
   else
     echo "- Pool and floor: ? (fleet-dispatch trainee-pool unreadable)"
   fi
   nearest_promotion_line
+  trainee_days "$1"
   j=$(models_json "$1" lane) || { echo "- Pairs: ? (queue, outcomes or run-type profiles unreadable)"; return 0; }
   echo
   rows=$(bench_store trainee-pairs <<<"$j" 2>/dev/null) || { echo "- Pairs: no trainee runs in the window"; return 0; }
@@ -606,14 +595,6 @@ cmd_sizes() {
   return "$rc"
 }
 
-# kpi_past <json>: one line per KPI in it past its threshold, and exit 1 when any is: what each
-# --check prints.
-kpi_past() {
-  jq -re 'to_entries | map(select(.value.status == "past")
-    | "\(.key) \(.value["7d"]) (\(.value.bound) \(.value.threshold))") | if length == 0 then empty else .[] end' <<<"$1" && return 1
-  return 0
-}
-
 cmd_kpi() {
   local json=0 vitals=0 at='' trend='' check='' re='' t
   local KPI_CHECK_CHAIN   # unset: kpi_now counts the chain now (ledger_counts)
@@ -657,7 +638,7 @@ cmd_kpi() {
     [ "$t" != "{}" ] || { say "kpi: no KPI matches $re"; return 2; }
     # close_to_start_p90_s off the lease holder is UNKNOWN too: its room log is the holder's (close_unreadable);
     # a breach of another KPI it matched still reads 1, and names the unknown one as well.
-    kpi_past "$t" || { close_unreadable "$t"; return 1; }
+    bench_store kpi-past <<<"$t" || { close_unreadable "$t"; return 1; }
     close_unreadable "$t" || return 2
     # a chain KPI it could not count is UNKNOWN to Sentinel, never clear (chain_check)
     [ -z "${KPI_CHECK_CHAIN:-}" ] || chain_check "$(jq -c --arg k "$KPI_CHECK_CHAIN" 'with_entries(select(.key | IN($k | splits(" "))))' <<<"$t")" "$KPI_CHECK_COUNTS"

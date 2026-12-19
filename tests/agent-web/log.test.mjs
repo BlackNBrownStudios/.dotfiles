@@ -130,7 +130,7 @@ test("Log reads only the inner tab it shows, and an event for a hidden one waits
   fetched.length = 0;
   vm.runInContext(`
     showUrl = () => {};
-    for (const sec of ["work", "actions", "verdicts"]) {
+    for (const sec of ["work", "actions", "changes"]) {
       const q = queryTab("log-t-" + sec, { reads: () => ["/api/t-" + sec], draw() {}, kinds: ["x"], shown: () => logShows(sec) });
       LOG_PARTS.push({ sec, show: q.show, onEvent: q.onEvent });
     }
@@ -141,18 +141,18 @@ test("Log reads only the inner tab it shows, and an event for a hidden one waits
   vm.runInContext(`TABS.log.onEvent({ kind: "x" })`, ctx);
   await settle();
   assert.equal(reads(), "work work", "an event re-reads the inner tab shown, not the hidden ones");
-  vm.runInContext(`innerGo("log", "judges")`, ctx);
+  vm.runInContext(`innerGo("log", "changes")`, ctx);
   await settle();
-  assert.equal(reads(), "work work verdicts", "opening Judges reads the verdicts");
+  assert.equal(reads(), "work work changes", "opening Changes reads the changes");
   vm.runInContext(`innerGo("log", "work")`, ctx);
   await settle();
-  assert.equal(reads(), "work work verdicts", "Work was read and nothing changed since");
+  assert.equal(reads(), "work work changes", "Work was read and nothing changed since");
   vm.runInContext(`TABS.log.onEvent({ kind: "x" })`, ctx);
   await settle();
-  vm.runInContext(`innerGo("log", "judges")`, ctx);
+  vm.runInContext(`innerGo("log", "changes")`, ctx);
   await settle();
-  assert.equal(reads(), "work work verdicts work verdicts", "the event while Judges was hidden is read when it opens");
-  assert.match(vm.runInContext(`$("log-strip").innerHTML`, ctx), /data-itab="work".*data-itab="judges".*data-itab="ranked"/);
+  assert.equal(reads(), "work work changes work changes", "the event while Changes was hidden is read when it opens");
+  assert.match(vm.runInContext(`$("log-strip").innerHTML`, ctx), /data-itab="work".*data-itab="day".*data-itab="actions".*data-itab="changes"/);
 });
 
 test("an old #log link with Actions' view opens Actions; Work's keys and an inner tab's name keep theirs", () => {

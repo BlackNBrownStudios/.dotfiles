@@ -129,6 +129,22 @@ written() { printf 'filed feat(menu): menus\n  - [ ] feat(menu): menus #size/s <
   assert_output --partial 'not moved to #after/lv-9'
 }
 
+# ar-10402: session ar-10387 ran `agent-queue add --plan ... --after outbox/ar-10387`; notes stamped the phase's line
+# #from/ar-10387, so it read as the follow-up it waits on.
+@test "a filed line that waits on its own writer (#outbox/<writer>) is no follow-up: no row moves onto it, and it is no blocker (ar-10402)" {
+  regate_outbox level '- [ ] #agent #from/ar-10387 feat(x): P3 runs #high #outbox/AR-10387 #why/blocks-work' lv-9
+  [ ! -e "$LOG/aq" ]
+  local board='{"rows":[{"id":"lv-3","project":"level","state":"open","tags":["outbox/ar-10387"]}],"inbox":{"lines":[]}}'
+  run blocker_of '- [ ] #from/ar-10387 feat(x): P3 runs #outbox/ar-10387 #why/blocks-work' "$board"
+  assert_failure
+  # NEGATIVE CONTROL: the real follow-up from the same item is still filed as the blocker and moves the gate.
+  run blocker_of '- [ ] #from/ar-10387 fix(ci): the disk floor #why/blocks-work' "$board"
+  assert_output 'level lv-3'
+  regate_outbox level '- [ ] #agent #from/ar-10387 fix(ci): the disk floor #high' lv-10
+  run cat "$LOG/aq"
+  assert_output 'outbox-filed ar-10387 level:lv-10 profile=bnb'
+}
+
 # ar-9700: agent-land added after-deploy-2431-36100b9-home-config on agent-runtime (the landed item ar-9669's
 # project); its story row went to the outbox, and triage filed it from agent-runtime's inbox onto home-config as
 # hc-2138, then linked it as agent-runtime:hc-2138. The item's close missed the row and dispatch promoted it again.

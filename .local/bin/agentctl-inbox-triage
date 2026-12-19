@@ -66,6 +66,8 @@ LIB="$HERE/../lib"
 # shellcheck source=/dev/null
 . "$LIB/agent-proof.sh"
 # shellcheck source=/dev/null
+. "$LIB/ask-store.sh" # ask_file, for lib/ask.sh's ask_project_of
+# shellcheck source=/dev/null
 . "$HERE/../src/agent-run/lib/budget.sh"
 # shellcheck source=/dev/null
 . "$LIB/md-render.sh"

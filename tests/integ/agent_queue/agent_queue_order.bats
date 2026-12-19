@@ -3,6 +3,7 @@
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
 # shard-seconds: 18 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
+bats_require_minimum_version 1.5.0
 load 'common'
 
 @test "list puts a red item first, then priority, then queued time, with no cleanup key" {
@@ -238,18 +239,20 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
 
 @test "list fails, never prints an empty queue, when the queue cannot be read" {
   "$AQ" add --project game --slug a-item "a"
-  # The one read every listing goes through (items_json) fails; every other jq is the real one.
-  real="$(command -v jq)"
-  printf '#!/usr/bin/env bash\n[ "${1:-}" = -Rsc ] && exit 5\nexec %q "$@"\n' "$real" > "$SANDBOX/bin/jq"
-  chmod +x "$SANDBOX/bin/jq"
-  run "$AQ" list --json
+  # The one read every listing goes through (the items engine, src/queue/items.rs item-list) fails: a PR
+  # cache age that is not a number stops its hold world, which a queued item needs, so the op errors.
+  export AGENT_QUEUE_PR_TTL=soon
+  run --separate-stderr "$AQ" list --json
   assert_failure
-  assert_output --partial "could not read the queue"
-  run "$AQ" list
+  assert_output ''
+  [[ "$stderr" == *"--pr-ttl is a whole number"* ]]
+  run --separate-stderr "$AQ" list
   assert_failure
-  run "$AQ" next
+  assert_output ''
+  run --separate-stderr "$AQ" next
   assert_failure
-  assert_output --partial "could not read the queue"
+  assert_output ''
+  [[ "$stderr" == *"--pr-ttl is a whole number"* ]]
 }
 
 @test "a project's #prio, focus or a retired ladder word, reorders no item: urgent, then queued time" {

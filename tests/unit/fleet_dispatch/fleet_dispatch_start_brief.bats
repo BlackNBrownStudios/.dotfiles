@@ -74,7 +74,7 @@ load 'common'
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "row not started"
-  # The record agent-queue's cancel_why writes for cancel --quote (an answered ask reads "(ask <id>)").
+  # The record agent-queue's cancel-why writes for cancel --quote (an answered ask reads "(ask <id>)").
   agent-queue cancel gm-1 --why "no fable (the human: 'CANCLE IT NOW')"
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap

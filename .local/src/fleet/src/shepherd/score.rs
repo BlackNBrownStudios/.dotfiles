@@ -1,4 +1,4 @@
-//! Scoring the pass a run replaces: its verdict by the shared agent-proof verdict over log.md and
+//! Scoring the pass a run replaces: its verdict by the shared proof verdict (crate::proof) over log.md and
 //! its own turns, its passes.tsv line with the canary lane's columns, its cost line, and what the
 //! human said to it, handed to the next pass.
 
@@ -7,22 +7,8 @@ use super::rows::s;
 use super::{sys, Ctx};
 use crate::ere::Ere;
 use crate::json::Value;
-use std::path::{Path, PathBuf};
-
-/// The verdict and outcome lib every runner shares; a run without it scores and publishes nothing.
-pub fn proof_lib() -> PathBuf {
-    agent_core::session::home().join(".local/lib/agent-proof.sh")
-}
-
-/// `script` run by bash with agent-proof.sh sourced, `args` its `$1...`: its stdout, its stderr
-/// dropped. agent-proof keeps its fingerprint in shell variables, so a watch and its mark, or a
-/// restore and its verdict, are one call.
-pub fn proof(script: &str, args: &[&str]) -> sys::Out {
-    let full = format!(". \"$0\" 2>/dev/null || exit 9\n{script}");
-    let mut c = sys::cmd(&["bash", "-c", &full]);
-    c.arg(proof_lib()).args(args);
-    sys::run(c)
-}
+use crate::proof::{Env, Watch};
+use std::path::Path;
 
 /// The first eight characters of a session id, as every message names a pass.
 pub fn short(id: &str) -> &str {
@@ -133,18 +119,16 @@ fn verdict(ctx: &Ctx, id: &str, tp: Option<&Path>) -> String {
     let log = ctx.ledger.join(format!(".score-{id}"));
     let _ = std::fs::write(&log, tp.map(tool_log).unwrap_or_default());
     let mark = ctx.ledger.join(format!(".proof-{id}"));
-    let watched = ctx.ledger.join("log.md");
-    let out = proof(
-        "proof_restore \"$1\" || proof_watch \"$2\"\nAGENT_PROOF_STALL_RE='^tool:ExitPlanMode$|would you like me to proceed' proof_verdict \"$3\" 0",
-        &[&mark.to_string_lossy(), &watched.to_string_lossy(), &log.to_string_lossy()],
-    );
+    let watch = Watch::restore(&mark).unwrap_or_else(|| Watch::new(&[ctx.ledger.join("log.md")]));
+    let stall = "^tool:ExitPlanMode$|would you like me to proceed";
+    let (word, _) = watch.verdict(Some(&log), "0", stall, &Env::from_env());
     let _ = std::fs::remove_file(&log);
-    out.out
+    word.to_string()
 }
 
 /// score_pass: `(verdict, detail)` for the finished pass, recorded in passes.tsv with its lane's
 /// columns and its cost, its files gone. A pass given nothing has no move to log: NOOP. A `why` is a
-/// pass that never finished: STALLED. None without agent-proof, which scores.
+/// pass that never finished: STALLED.
 pub fn score_pass(
     ctx: &Ctx,
     id: &str,
@@ -152,10 +136,7 @@ pub fn score_pass(
     n: usize,
     why: &str,
     due: &str,
-) -> Option<(String, String)> {
-    if !proof_lib().is_file() {
-        return None;
-    }
+) -> (String, String) {
     let tp = crate::ask::session::transcript(id);
     let verdict = match (why.is_empty(), n) {
         (false, _) => "STALLED".to_string(),
@@ -186,7 +167,7 @@ pub fn score_pass(
     ] {
         let _ = std::fs::remove_file(ctx.ledger.join(f));
     }
-    Some((verdict, detail))
+    (verdict, detail)
 }
 
 /// A file's mtime in epoch seconds.

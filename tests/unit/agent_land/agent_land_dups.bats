@@ -34,13 +34,12 @@ EOF
 }
 
 # land [pr_ref]: dups_gate as agent-land calls it, from the PR's checkout, under its errexit and pipefail.
-# The sandbox repo stands in for the stowed public checkout (STOWED overrides it).
+# The sandbox repo stands in for the stowed public checkout (STOWED overrides it); the entry's lib/dotfiles-repos.sh sets PUB_STOWED and PRIV_STOWED, so the stand-ins are put back after it.
 land() {
   cd "$T/pub"
   T=$T SKILL_DRIFT=$T/skill-drift PUB_STOWED=${STOWED-$T/pub} PRIV_STOWED=$T/none bash -c 'set -eo pipefail
     . "$0/../../../lib/scratch.sh"; scratch_open agent-land || exit 1
-    . "$0/core.sh"
-    . "$0/gates.sh"
+    pub=$PUB_STOWED priv=$PRIV_STOWED; . "$0/../agent-land"; PUB_STOWED=$pub PRIV_STOWED=$priv
     dry=1 pr=42 pr_ref=$1 item=ar-x remote=origin base=main
     dups_gate' "$REPO_ROOT/.local/src/agent-land/lib" "${1:-BlackNBrownStudios/.dotfiles#42}"
 }
@@ -129,7 +128,7 @@ pair() {
   WT=$(git -C "$T/wt" rev-parse --show-toplevel)
   cd "$T/wt"
   T=$T SKILL_DRIFT=$T/skill-drift PUB_STOWED=$T/pub PRIV_STOWED=$T/none run bash -c 'set -eo pipefail
-    . "$0/../../../lib/scratch.sh"; scratch_open agent-land || exit 1; . "$0/core.sh"; . "$0/gates.sh"
+    . "$0/../../../lib/scratch.sh"; scratch_open agent-land || exit 1; pub=$PUB_STOWED priv=$PRIV_STOWED; . "$0/../agent-land"; PUB_STOWED=$pub PRIV_STOWED=$priv
     dry=1 pr=42 pr_ref=o/.dotfiles#42 item=ar-x remote=origin base=main
     dups_gate' "$REPO_ROOT/.local/src/agent-land/lib"
   assert_success

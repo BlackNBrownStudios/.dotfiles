@@ -52,9 +52,7 @@ land() {
   cd "$T/pub"
   T=$T bash -c 'set -eo pipefail
     . "$0/../../../lib/scratch.sh"
-    . "$0/core.sh"
-    . "$0/gates.sh"
-    . "$0/overlay.sh"
+    . "$0/../agent-land"
     pr_open_naming() { printf %s "${2-}" >"$T/owner"; cat "$T/hits.json"; }
     dry=1 pr=42 pr_ref=$1 item=hc-x remote=origin base=main head=$(git rev-parse HEAD)
     overlay_gate' "$REPO_ROOT/.local/src/agent-land/lib" "${1:-o/r#42}"

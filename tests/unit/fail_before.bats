@@ -122,10 +122,10 @@ fail_before() { env -u BATS_TEST_FILENAME -u BATS_TEST_DIRNAME -u BATS_TEST_NAME
   assert_output --partial 'fail-before: no base build at FAIL_BEFORE_BASE_BUILD (unset)'
 }
 
-@test "a new test that fails on base only because its helper is missing fails the check" {
-  mkdir -p "$FIX/tests/helpers"
-  printf 'want() { [ "$1" = "$2" ]; }\n' >"$FIX/tests/helpers/want.bash"
-  printf 'setup() {\n  load ../helpers/want\n}\n\n@test "sum adds, by the helper" {\n  run "$BATS_TEST_DIRNAME/../../bin/sum.sh" 1 2\n  want "$output" 3\n}\n' >"$FIX/tests/unit/sum.bats"
+@test "a new test that fails on base only because a file it loads from outside tests/ is missing fails the check" {
+  # A file outside tests/ is code under test, so the base runs without the head's copy.
+  printf 'want() { [ "$1" = "$2" ]; }\n' >"$FIX/bin/want.bash"
+  printf 'setup() {\n  load ../../bin/want\n}\n\n@test "sum adds, by the helper" {\n  run "$BATS_TEST_DIRNAME/../../bin/sum.sh" 1 2\n  want "$output" 3\n}\n' >"$FIX/tests/unit/sum.bats"
   commit fix
   run fail_before
   assert_failure 1
@@ -366,4 +366,15 @@ for j in ("fail-before", "notes", "notes-bin", "rust"):
     more = {"fail-before": ["queue-bin", "queue-bin-base"], "notes": ["notes-bin", "queue-bin"]}.get(j, [])
     print(j, jobs[j]["if"] == want, sorted(jobs[j]["needs"]) == sorted(["image", "picks"] + more))' "$SRC/../.github/workflows/tests.yml"
   assert_output "$(printf '%s\n' 'fail-before True True' 'notes True True' 'notes-bin True True' 'rust True True')"
+}
+
+@test "a bats helper the head adds runs with the cases that load it, so a fix that splits helpers out still fails on base (ar-10550)" {
+  printf '#!/bin/sh\necho $(($1 + $2))\n' >"$FIX/bin/sum.sh"
+  mkdir -p "$FIX/tests/helpers"
+  printf 'sum() { "$BATS_TEST_DIRNAME/../../bin/sum.sh" "$@"; }\n' >"$FIX/tests/helpers/summing.bash"
+  printf "load '../helpers/summing'\n\n@test \"sum adds through a helper\" {\n  run sum 1 2\n  [ \"\$output\" = 3 ]\n}\n" >"$FIX/tests/unit/sum.bats"
+  commit fix
+  run fail_before
+  assert_success
+  assert_output --partial 'fail-before: tests/unit/sum.bats: "sum adds through a helper": fails on base for the bug'"'"'s reason'
 }

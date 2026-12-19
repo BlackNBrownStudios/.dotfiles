@@ -62,6 +62,9 @@ pub use closing::*;
 mod unfile;
 pub use unfile::*;
 
+mod release;
+pub use release::*;
+
 mod split;
 pub use split::*;
 
@@ -281,9 +284,27 @@ impl Pick {
         Ok(())
     }
 
+    /// The lines of `## Tasks`, then of `## Waiting`, this pick hits: every row a verb could act
+    /// on. None when the sheet has neither section.
+    fn hits_in<'a>(&self, content: &'a str) -> Option<Vec<&'a str>> {
+        let lines: Vec<&str> = content.lines().collect();
+        let spans: Vec<_> = sheet::LIVE
+            .into_iter()
+            .filter_map(|h| md::section_span(&lines, h))
+            .collect();
+        (!spans.is_empty()).then(|| {
+            spans
+                .into_iter()
+                .flatten()
+                .map(|i| lines[i])
+                .filter(|l| self.hits(l))
+                .collect()
+        })
+    }
+
     /// The pick a verb on `sheet` acts on, refused when it could act on the wrong row (nc-47).
     /// [`Pick::sole_in`] refuses twin exact lines. Words that hit more than one open row of
-    /// `## Tasks` are refused with each row's id, unless exactly one of them is those words
+    /// `## Tasks` or `## Waiting` are refused with each row's id, unless exactly one of them is those words
     /// whole (its [`md::task_key`]), which is picked by its line. An id on two open rows is
     /// refused. A missing sheet passes: the verb itself reports that.
     pub(crate) fn resolve_in(self, sheet: &Path) -> Result<Pick> {
@@ -294,15 +315,9 @@ impl Pick {
         let Ok(content) = fs::read_to_string(sheet) else {
             return Ok(self);
         };
-        let lines: Vec<&str> = content.lines().collect();
-        let Some(span) = md::section_span(&lines, sheet::TASKS) else {
+        let Some(rows) = self.hits_in(&content) else {
             return Ok(self);
         };
-        let rows: Vec<&str> = lines[span]
-            .iter()
-            .copied()
-            .filter(|l| self.hits(l))
-            .collect();
         self.sole_among(&rows, sheet)
     }
 
@@ -316,15 +331,9 @@ impl Pick {
         let Ok(content) = fs::read_to_string(sheet) else {
             return Ok(self);
         };
-        let lines: Vec<&str> = content.lines().collect();
-        let Some(span) = md::section_span(&lines, sheet::TASKS) else {
+        let Some(hits) = self.hits_in(&content) else {
             return Ok(self);
         };
-        let hits: Vec<&str> = lines[span]
-            .iter()
-            .copied()
-            .filter(|l| self.hits(l))
-            .collect();
         let owned: Vec<&str> = hits
             .iter()
             .copied()

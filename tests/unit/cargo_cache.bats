@@ -72,7 +72,8 @@ $P-20261105T000000Z-${K}0"
     run "$SUBJECT" "$mode"
     assert_success
     assert_output --partial '::warning::cargo cache: registry miss, listing http://127.0.0.1:1/'
-    assert_equal "$(cat "$GITHUB_OUTPUT")" cache-hit=false
+    assert_regex "$(sed -n 1p "$GITHUB_OUTPUT")" '^cache-miss=listing http://127\.0\.0\.1:1/v2/kblab-ci/dotfiles/cargo-target failed: curl: '
+    assert_equal "$(sed -n 2p "$GITHUB_OUTPUT")" cache-hit=false
   done
   run "$SUBJECT" save
   assert_failure 1

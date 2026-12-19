@@ -60,7 +60,7 @@ bench_read() {
 # day, set by chain_share under with_reads) a view of `--state S [--since D] [--brief]` with D at or after that day is cut
 # from one `--state all --since BENCH_QUEUE_SINCE` listing read through bench_read, by list_files' rule: a live item by its
 # state, a done one by the day directory it finished in, today's with no --since. A --brief view keeps the whole task, a
-# superset no done reader reads (ar-9435). A cut view keeps the listing's order, not agent-queue's ORDER for those states (done
+# superset no done reader reads (ar-9435). A cut view keeps the listing's order, not agent-queue's order for those states (done
 # items share its class-mix interleave): no chain counter reads an item's place, only sets and counts. A --keys read (a month of headers), --date or an older day lists on its own:
 # one 28-day full listing is 14.6 CPU-s, more than the seven listings it would replace, 17 CPU-s (ar-9440).
 queue_view() {
@@ -201,11 +201,8 @@ kpi_now() {
 # reading of them; nothing for an unreadable file, so a caller keeps its no-bars path
 kpi_lines() { settings_kpi_lines "$KPI_THRESHOLDS"; }
 
-# kv_json -> key=value lines on stdin as one object; a value that is not a number is null
-kv_json() { jq -Rn '[inputs | select(length > 0) | split("=") | {key: .[0], value: (.[1] | tonumber? // null)}] | from_entries'; }
-
-# kpi_limits -> the bars as one object (kpi_lines | kv_json), {} when KPI_THRESHOLDS is unreadable: what each store op's --limits reads
-kpi_limits() { if [ -r "$KPI_THRESHOLDS" ]; then kpi_lines | kv_json; else echo '{}'; fi; }
+# kpi_limits -> the bars as one object (kpi_lines | store kv-json), {} when KPI_THRESHOLDS is unreadable: what each store op's --limits reads
+kpi_limits() { if [ -r "$KPI_THRESHOLDS" ]; then kpi_lines | bench_store kv-json; else echo '{}'; fi; }
 
 effect_lines() { cat "$EFFECT" 2>/dev/null || true; }
 

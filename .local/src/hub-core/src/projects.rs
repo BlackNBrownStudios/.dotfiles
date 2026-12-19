@@ -126,8 +126,6 @@ pub struct Stats {
     /// while it carries `#dispatch/core` (only its core rows start), `backfill` while it carries
     /// `#dispatch/backfill` (taken once no other board has a row), else `on`.
     pub dispatch: String,
-    /// The percent of `#dispatch/share/<percent>`: the most of the starts dispatch gives it.
-    pub share: Option<u32>,
     /// When the focus ends (`YYYY-MM-DD HH:MM`), while `prio` is focus; past it notes reads empty.
     pub focus_until: Option<String>,
     pub version: Option<String>,
@@ -329,7 +327,7 @@ pub fn set_prio(
 /// project's switches (`SWITCHES`), each a tag on its page. A paused intake takes no new agent row
 /// but the person's own words; `inbox off` leaves its inbox lines waiting; `dispatch off` starts
 /// none of its rows, `dispatch core` only its core rows, `dispatch backfill` only once no other
-/// board has a row that qualifies; a `share` caps its part of the starts.
+/// board has a row that qualifies.
 pub fn set_switch(
     runner: &dyn Runner,
     profile: &str,
