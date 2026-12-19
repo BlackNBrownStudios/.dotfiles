@@ -1,7 +1,7 @@
 //! `agent-queue human-work <ask id> [--answer <answer>]`: each active item the human asked for that the
 //! ask, once answered, could take off the queue past cancel_guard, one slug a line. Two things take
 //! one: the ask's resume command (an `agent-queue cancel`, a `move --status cancelled`, a `return
-//! --drop`, or a `return` of an item with no board row, with the chain a return takes), and the ask
+//! --drop`, or a `return` of an item with no board row and none filed for it, with the chain a return takes), and the ask
 //! naming the item while it offers a cancel or drop option, the answer cancel_guard reads. With
 //! `--answer`, the naming counts unless that answer drops nothing (`answer_spares`): keep, park or
 //! return takes nothing off the queue, so agent-ask lets the judge give it. The resume's count on any
@@ -222,7 +222,7 @@ fn resume_slugs(s: &super::add::Setting, line: &str) -> BTreeSet<String> {
             ("return", "drop") => setops::chain_of(&s.dir.join("queued"), &t.slug, &g),
             ("return", _) => setops::chain_of(&s.dir.join("queued"), &t.slug, &g)
                 .into_iter()
-                .filter(|(_, f)| hold::item_row(f).is_empty())
+                .filter(|(_, f)| hold::item_row(f).is_empty() && !return_files_row(s, f))
                 .collect(),
             _ => continue,
         };
@@ -234,6 +234,22 @@ fn resume_slugs(s: &super::add::Setting, line: &str) -> BTreeSet<String> {
         );
     }
     out
+}
+
+/// core.sh `return_files_row`: a return of the item files it a new row, so its work waits on the board
+/// and is not lost (ar-10197): it has none, no machine filer (`from: auto:*`) files it again when due, and
+/// its project's rows go on a lab sheet. Otherwise a return of it with no row is the cancel guard's.
+fn return_files_row(s: &super::add::Setting, f: &str) -> bool {
+    project_map::Registry::from_path(&s.map).is_some_and(|reg| files_row(&reg, f))
+}
+
+fn files_row(reg: &project_map::Registry, f: &str) -> bool {
+    let item = Path::new(f);
+    hold::item_row(f).is_empty()
+        && !store::field(item, "from").starts_with("auto:")
+        && !super::story::project_board(reg, &store::field(item, "project"))
+            .1
+            .is_empty()
 }
 
 /// The active items the ask's text names whole, of those the human asked for.
@@ -398,6 +414,30 @@ mod tests {
         assert!(!answer_spares(&keys, ""));
         assert!(!answer_spares(&keys, "park\ncancel it"));
         assert!(!answer_spares(&[], "keep"));
+    }
+
+    #[test]
+    fn a_return_files_a_row_for_an_item_with_none_on_a_lab_sheet() {
+        use crate::queue::storytest::reg;
+        let d = std::env::temp_dir().join(format!("hw-files-row-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let item = |name: &str, head: &str| {
+            let f = d.join(name);
+            std::fs::write(&f, format!("{head}\n---\n")).unwrap();
+            f.display().to_string()
+        };
+        let r = reg();
+        assert!(files_row(&r, &item("a.md", "project: ar\nfrom: human")));
+        assert!(!files_row(
+            &r,
+            &item("b.md", "project: ar\nfrom: human\nrow: home:1")
+        ));
+        assert!(!files_row(
+            &r,
+            &item("c.md", "project: ar\nfrom: auto:sweep")
+        ));
+        assert!(!files_row(&r, &item("d.md", "project: nolab\nfrom: human")));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

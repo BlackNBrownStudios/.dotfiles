@@ -198,7 +198,7 @@ run on the base that uploaded playmode-summary: its KNOWN count (summary.txt's "
 summed), the tests results.py says "known red now passes" (now_passing_tests) and the ones it
 marks KNOWN, failed (known_tests), in the test-runs-* artifacts, read once per run attempt from the home
 artifact store through the `artifactStore` lister the repo's project-map tracker declares in its `paths`
-clone (a repo with none has no nightly read: GitHub holds no test artifacts);
+clone (a repo with none has no nightly read: GitHub holds no test artifacts; on a machine without that clone the lane keeps its last nightly, with no error);
 a quarantined test in neither did not run. A repo without the files is listed under "absent" and asked
 again a day later. A lane whose read fails keeps its last numbers with `error` set; a quarantine
 failure never changes the exit status.
