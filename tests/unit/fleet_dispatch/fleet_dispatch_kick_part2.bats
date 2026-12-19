@@ -159,9 +159,13 @@ exec claude-acct-room "$@"'
   assert_equal "$(grep -cv '^none$' "$NOTES_FIXTURE/base.log")" 5
   assert_equal "$(grep -v '^none$' "$NOTES_FIXTURE/base.log" | sort -u | wc -l)" 1
   assert_output --regexp 'kick steps: .*starts \(5, 1 room input read 0\.40s\) [0-9]+s'
-  # Negative control: the base dies with the round, so a second kick reads its inputs afresh.
+  # Negative control: the base dies with the round, so each round reads its inputs afresh and each label counts its
+  # own read: here the round's read adds g5, a wake its serve beside the round's launches picks over a base of its own.
   agent-queue add --project game --slug g4 "game 4" >/dev/null
-  ACCT_FLEET_CAP=6 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick   # room for one more beside the five
+  stub agent-hold "case \"\$*\" in 'check dispatch'*) [ ! -s '$NOTES_FIXTURE/base.log' ] || [ -e '$SANDBOX/g5.done' ] || { : > '$SANDBOX/g5.done'; agent-queue add --project game --slug g5 'game 5' >/dev/null; };; esac; exit 0"
+  : > "$NOTES_FIXTURE/base.log"
+  ACCT_FLEET_CAP=7 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick   # room for two more beside the five
   assert_success
-  assert_output --regexp 'kick steps: .*starts \(1, 1 room input read 0\.40s\)'
+  assert_output --regexp "kick steps: .*beside the round's launches: starts, 1 room input read 0\.40s [0-9]+s, starts \(2, 1 room input read 0\.40s\) "
+  assert_equal "$(grep -v '^none$' "$NOTES_FIXTURE/base.log" | sort -u | wc -l)" 2
 }

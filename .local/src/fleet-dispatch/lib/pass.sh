@@ -195,9 +195,9 @@ triage_pass() {
 pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s"; PASS_MARK=$SECONDS; }
 
 # room_reads_said -> ", <n> room input read(s) <s>s": the claude-acct room inputs the rounds since the last call read
-# (room_reads, start_round_pick), for the step's pass_mark label; nothing when none did. Why: the label says whether the
+# (room_reads, start_round_pick, which each caller clears after its pass_mark), for the label; nothing when none did. Why: the label says whether the
 # round's picks shared one read (ar-10060), where pass-steps.jsonl keeps it.
-room_reads_said() { awk 'NF { n++; s += $1 } END { if (n) printf ", %d room input read%s %.2fs", n, (n > 1 ? "s" : ""), s }' <<<"${room_reads:-}"; room_reads=''; }
+room_reads_said() { awk 'NF { n++; s += $1 } END { if (n) printf ", %d room input read%s %.2fs", n, (n > 1 ? "s" : ""), s }' <<<"${room_reads:-}"; }
 
 # pass_steps_record <stopped 0|1> [held] -- one {ts, host, secs, stopped, steps, open, outcome, gate, started, held} line for a real
 # pass in PASS_STEPS_LOG, the last PASS_STEPS_KEEP kept: its pass_mark steps, and `open` the seconds since the last mark,
@@ -542,7 +542,7 @@ kick_start() {
   local items; items=$(next_items --points) || { settle FAILED "kick: the queue's runnable items could not be read"; return 1; }; pass_mark queue
   [ -n "$items" ] || { settle NOOP "kick: nothing queued to start"; return 0; }
   SETTLED=''; run_queue "$items" "$room"; local rc=$?
-  pass_mark "starts (${STARTED:-0}$(room_reads_said))"
+  pass_mark "starts (${STARTED:-0}$(room_reads_said))"; room_reads=''   # cleared here: the label reads it in a subshell
   # The round's outcome lines are run_queue's: a start settles one naming its item, a stop its reason. Only a
   # clean end with neither is settled here, so the unit declares an outcome and agentctl does not read the
   # silent run as STALLED; a summary line after a start or a stop was a second outcome for one round (ar-6548).
@@ -586,7 +586,7 @@ kick_serve() {
   # (start_round_one), so the serve takes them again from the fresh read (round_wait's rcs).
   local slugs='' KICK_SERVING=1 LAUNCHING_ACCT='' LAUNCHING_N=0
   local -a launching=()   # the slugs of the launches still running
-  local round_of=${KICK_ROUND:-} KICK_ROUND="beside the round's launches: "   # round_of: the round it serves beside
+  local round_of=${KICK_ROUND:-} KICK_ROUND="beside the round's launches: " room_reads=''   # round_of: the round it serves beside; room_reads: its own label's
   # The round's own per-pass state (pass_reset) is its, not the serve's.
   local HUMAN_PASS=0 RUN_GATED=0 QUEUE_HELD='' CHECKOUT_HELD='' NO_ROOM=''
   local -a NO_ROUTE=()
@@ -759,7 +759,7 @@ cmd_run() {
   # only (low_water_floors).
   local items rc depth want cgap rgap pgaps lw=$DISPATCH_LOW_WATER only='' wake_loop=''; pass_queue && items=$NEXT_QUEUED || { settle FAILED "the queue's runnable items could not be read"; return 1; }
   if [ -n "$items" ]; then
-    wake_loop=1; HELD_FALLS_THROUGH=1 run_queue "$items" "$room"; rc=$?; wake_loop=''; pass_mark "queue (${STARTED:-0} started$(room_reads_said))"
+    wake_loop=1; HELD_FALLS_THROUGH=1 run_queue "$items" "$room"; rc=$?; wake_loop=''; pass_mark "queue (${STARTED:-0} started$(room_reads_said))"; room_reads=''
     if [ -z "$QUEUE_HELD$CHECKOUT_HELD" ]; then
       [ "$rc" -eq 0 ] && [ "$RUN_GATED" = 0 ] || return "$rc"
       pass_queue && depth=$(queue_depth) || { settle FAILED "after its starts, the queue's runnable items could not be read"; return 1; }

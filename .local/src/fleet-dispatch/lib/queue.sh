@@ -223,7 +223,7 @@ start_units() {
 # (pick_stop said or settled why). Each pick reads `claude-acct room --json` once (PICK_ACCT_ROWS, acct_rows) for its
 # gate, pick_item and start_item_prep: each read was its own, about 0.5 s on razer, and 34 of them filled 13 s of a
 # 9-pick round's 31 s (2026-12-14, ar-9668). The read is taken with the round's earlier picks pending, as theirs were,
-# over the inputs the round's first read kept (CLAUDE_ACCT_BASE, claude-acct's README): each pick's verdict is its own,
+# over the inputs the round's first read kept (CLAUDE_ACCT_BASE, claude-acct's help): each pick's verdict is its own,
 # its inputs one read a round, whose count and seconds (room_reads) the queue step's label names (ar-10060).
 # The round's picks share one read each of what no pick of it changes (PICK_SHARE, shared_read): the github budget,
 # the queue's ladder rows and each route's own room; the started events are the command's one record read (record_read).
