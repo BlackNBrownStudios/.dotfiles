@@ -3,16 +3,9 @@
 //! the samples, and the git fetch and log over each line printed here.
 
 use super::reds::key;
-use super::vals::each;
+use super::review::unique_vals;
+use super::vals::{each, entry_key};
 use crate::json::{self, Value};
-
-/// `from_entries`' key: a string as itself, any other value as its JSON.
-fn entry_key(v: &Value) -> String {
-    match v {
-        Value::Str(s) => s.clone(),
-        v => v.to_json(),
-    }
-}
 
 /// `$obj[$k]` for a string key; a non-string key fails, as jq's index does.
 fn at<'a>(obj: &'a Value, k: &Value) -> Result<&'a Value, String> {
@@ -81,7 +74,7 @@ pub fn merge_paths(
         }
     }
     let mut lines = Vec::new();
-    for n in json_unique(names) {
+    for n in unique_vals(names) {
         let low = downcase(&n)?;
         let alias = key(index, &low)?;
         let k = if alias.truthy() { alias } else { &n };
@@ -103,14 +96,7 @@ pub fn merge_paths(
         };
         lines.push(Value::Str(line));
     }
-    Ok(json_unique(lines).iter().map(|l| l.text() + "\n").collect())
-}
-
-/// jq's `unique`: sorted in jq's order, each value once.
-fn json_unique(mut v: Vec<Value>) -> Vec<Value> {
-    v.sort_by(json::cmp);
-    v.dedup_by(|a, b| json::cmp(a, b) == std::cmp::Ordering::Equal);
-    v
+    Ok(unique_vals(lines).iter().map(|l| l.text() + "\n").collect())
 }
 
 #[cfg(test)]

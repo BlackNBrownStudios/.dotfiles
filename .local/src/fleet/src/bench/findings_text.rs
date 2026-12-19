@@ -18,6 +18,11 @@ fn records(text: &str) -> Vec<&str> {
     }
 }
 
+/// A tab-separated field, "" past the last.
+fn field<'a>(r: &[&'a str], i: usize) -> &'a str {
+    r.get(i).copied().unwrap_or("")
+}
+
 /// cmd_health's table, one `part state detail` line per row (a `!` row a stale flows name), then
 /// its verdict line; true when a row is a TRIP or an ERROR, which the verb exits 1 on.
 pub fn health_text(rows: &str) -> (String, bool) {
@@ -25,44 +30,51 @@ pub fn health_text(rows: &str) -> (String, bool) {
         .iter()
         .map(|r| r.split('\t').collect())
         .collect();
-    fn f<'a>(r: &[&'a str], i: usize) -> &'a str {
-        r.get(i).copied().unwrap_or("")
-    }
-    let (mut n, mut stale, mut c) = (0, 0, HashMap::<&str, i64>::new());
-    let (mut bad, mut q) = (Vec::new(), Vec::new());
-    for r in &recs {
-        if f(r, 0) == "!" {
-            stale += 1;
-            continue;
-        }
-        n += 1;
-        *c.entry(f(r, 1)).or_default() += 1;
-        match f(r, 1) {
-            "TRIP" | "ERROR" => bad.push(f(r, 0)),
-            "TRIP/Q" => q.push(f(r, 0)),
-            _ => {}
-        }
-    }
-    let k = |s: &str| c.get(s).copied().unwrap_or(0);
     let w = recs
         .iter()
-        .filter(|r| f(r, 0) != "!")
-        .map(|r| f(r, 0).chars().count())
+        .filter(|r| field(r, 0) != "!")
+        .map(|r| field(r, 0).chars().count())
         .max()
         .unwrap_or(0);
     let mut out = String::new();
     for r in &recs {
-        out += &match f(r, 0) {
+        out += &match field(r, 0) {
             "!" => format!(
                 "{:<w$}  {:<9}  {} names {}\n",
                 "?",
                 "STALE",
-                f(r, 1),
-                f(r, 2)
+                field(r, 1),
+                field(r, 2)
             ),
-            a => format!("{a:<w$}  {:<9}  {}\n", f(r, 1), f(r, 2)),
+            a => format!("{a:<w$}  {:<9}  {}\n", field(r, 1), field(r, 2)),
         };
     }
+    out += &health_verdict(&recs);
+    let down = rows
+        .split('\n')
+        .any(|l| l.contains("\tTRIP\t") || l.contains("\tERROR\t"));
+    (out, down)
+}
+
+/// cmd_health's verdict line: RED on a TRIP or an ERROR, GAPS on anything unwatched, quarantined,
+/// pending or stale, else GREEN, with each count and the parts down or quarantined.
+fn health_verdict(recs: &[Vec<&str>]) -> String {
+    let (mut n, mut stale, mut c) = (0, 0, HashMap::<&str, i64>::new());
+    let (mut bad, mut q) = (Vec::new(), Vec::new());
+    for r in recs {
+        if field(r, 0) == "!" {
+            stale += 1;
+            continue;
+        }
+        n += 1;
+        *c.entry(field(r, 1)).or_default() += 1;
+        match field(r, 1) {
+            "TRIP" | "ERROR" => bad.push(field(r, 0)),
+            "TRIP/Q" => q.push(field(r, 0)),
+            _ => {}
+        }
+    }
+    let k = |s: &str| c.get(s).copied().unwrap_or(0);
     let v = if k("TRIP") + k("ERROR") > 0 {
         "RED"
     } else if k("UNCOVERED") + k("TRIP/Q") + k("PENDING") + stale > 0 {
@@ -70,7 +82,7 @@ pub fn health_text(rows: &str) -> (String, bool) {
     } else {
         "GREEN"
     };
-    out += &format!(
+    let mut out = format!(
         "fleet health {v}: {n} parts, {} OK, {} TRIP, {} ERROR, {} UNCOVERED",
         k("OK"),
         k("TRIP"),
@@ -91,11 +103,7 @@ pub fn health_text(rows: &str) -> (String, bool) {
     if stale > 0 {
         out += &format!(", {stale} stale flows names");
     }
-    out.push('\n');
-    let down = rows
-        .split('\n')
-        .any(|l| l.contains("\tTRIP\t") || l.contains("\tERROR\t"));
-    (out, down)
+    out + "\n"
 }
 
 /// The episodes in jq's order of their `episode`.

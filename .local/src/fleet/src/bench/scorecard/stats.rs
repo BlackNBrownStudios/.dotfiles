@@ -2,17 +2,10 @@
 //! the window or merging a PR since a time, its sample row beside its merged PRs' totals. The bash
 //! keeps the reads (window_stats, ci_window).
 
+use crate::bench::vals::{self, entry_key};
 use crate::json::{self, Value};
 
-/// `from_entries`' key: a string as itself, any other value as its JSON.
-fn entry_key(v: &Value) -> String {
-    match v {
-        Value::Str(s) => s.clone(),
-        v => v.to_json(),
-    }
-}
-
-/// `map(.k // 0) | add`: one value as it is, more summed, none null.
+/// `map(.k // 0) | add`.
 fn add(rows: &[Value], k: &str) -> Value {
     let vs: Vec<Value> = rows
         .iter()
@@ -21,11 +14,7 @@ fn add(rows: &[Value], k: &str) -> Value {
             _ => Value::Num(0.0),
         })
         .collect();
-    match vs.as_slice() {
-        [] => Value::Null,
-        [v] => v.clone(),
-        vs => Value::Num(vs.iter().map(Value::f).sum()),
-    }
+    vals::add(&vs)
 }
 
 /// Each sample row by session, its minute columns dropped.
