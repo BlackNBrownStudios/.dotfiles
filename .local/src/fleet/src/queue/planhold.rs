@@ -253,6 +253,15 @@ impl Run<'_> {
         } else {
             "and no one detail line of the row names those phases and the plan's file, so it cannot be narrowed here".to_string()
         };
+        Err(addops::die(format!(
+            "row {id} holds phases {was} of {}, which gives {slug} phases {phases} now, {why} (nothing was added; keep each filed phase's P<N> label, or, if the plan split the row, narrow it: notes {}edit {id} --allow-unbriefed --brief '<the brief for phases {phases}>')",
+            self.planf,
+            self.edit_prefix(id)
+        )))
+    }
+
+    /// The `[--profile P ]ptask <project> [--owner agent ]` words of the command that edits row `id`.
+    fn edit_prefix(&self, id: &str) -> String {
         let (proj, prof, lane) = self.row_where(id);
         let prof = if prof.is_empty() {
             String::new()
@@ -269,10 +278,7 @@ impl Run<'_> {
         } else {
             ""
         };
-        Err(addops::die(format!(
-            "row {id} holds phases {was} of {}, which gives {slug} phases {phases} now, {why} (nothing was added; keep each filed phase's P<N> label, or, if the plan split the row, narrow it: notes {prof}ptask {proj} {owner}edit {id} --allow-unbriefed --brief '<the brief for phases {phases}>')",
-            self.planf
-        )))
+        format!("{prof}ptask {proj} {owner}")
     }
 
     /// The row's details with its joined brief line (the one the scan read) swapped for `brief`.

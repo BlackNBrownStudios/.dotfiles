@@ -313,6 +313,32 @@ fn label_phases(text: &str, heading: &str) -> Option<String> {
     (!h.is_empty() && h == heading).then(|| r[..end].replace('+', " "))
 }
 
+/// A board row's details as one line: the joined list, or its text.
+fn details_text(r: &Value) -> String {
+    let det = r.at("details");
+    let d = if det.items().is_empty() {
+        det.text()
+    } else {
+        det.items()
+            .iter()
+            .map(|x| x.text())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    d.replace(['\t', '\n'], " ")
+}
+
+/// Whether a tag holds the row back: after, at, ask, pr, hold, rbw, nightly or outbox.
+fn is_gated(tags: &[String]) -> bool {
+    tags.iter().any(|t| {
+        [
+            "after", "at", "ask", "pr", "hold", "rbw", "nightly", "outbox",
+        ]
+        .iter()
+        .any(|g| t.strip_prefix(g).is_some_and(|x| x.starts_with('/')))
+    })
+}
+
 /// plan_phase_rows: each open or started board row that stands for phases of `plan`, by its brief
 /// naming the plan's file or, under the plan's epic, a title label carrying the plan's heading.
 pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow> {
@@ -327,17 +353,7 @@ pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow>
         if id.is_empty() || !matches!(state.as_str(), "open" | "doing") {
             continue;
         }
-        let det = r.at("details");
-        let d = if det.items().is_empty() {
-            det.text()
-        } else {
-            det.items()
-                .iter()
-                .map(|x| x.text())
-                .collect::<Vec<_>>()
-                .join(" ")
-        }
-        .replace(['\t', '\n'], " ");
+        let d = details_text(r);
         let tags: Vec<String> = r.at("tags").items().iter().map(|t| t.text()).collect();
         let holder = owners::Item {
             task: d.clone(),
@@ -359,13 +375,7 @@ pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow>
         } else {
             continue;
         };
-        let gated = tags.iter().any(|t| {
-            [
-                "after", "at", "ask", "pr", "hold", "rbw", "nightly", "outbox",
-            ]
-            .iter()
-            .any(|g| t.strip_prefix(g).is_some_and(|x| x.starts_with('/')))
-        });
+        let gated = is_gated(&tags);
         out.push(PhaseRow {
             id,
             state,
