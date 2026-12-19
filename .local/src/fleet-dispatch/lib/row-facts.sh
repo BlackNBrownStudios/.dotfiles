@@ -728,25 +728,26 @@ judged_keys() {
     else empty end | @tsv' "$VERDICTS" 2>/dev/null
 }
 
-# signed_set <gates> -> SIGNED=1 when a cleared gate is the human's sign-off (policy.md compliance): an answered
+# signed_ok <gates> -> 0 when a cleared gate is the human's sign-off (policy.md compliance): an answered
 # #ask/<id>/<option> (never /left, /line or /project), or a bare #ask/<sheet> a decision sheet the human answered left
 # as its start (settle_sheet_line); any other bare #ask/<id> clears on any answer, so it signs nothing (ar-10537).
-signed_set() {
-  local g; SIGNED=''
+signed_ok() {
+  local g
   for g in $1; do
     case "$g" in
       ask/*/left | ask/*/line | ask/*/project | ask/*/*/*) ;;
-      ask/*/*) SIGNED=1; return ;;
-      ask/?*) [[ "$(human_decision "${g#ask/}")" == "$SHEET_Q"* ]] && { SIGNED=1; return; } ;;
+      ask/*/*) return 0 ;;
+      ask/?*) [[ "$(human_decision "${g#ask/}")" != "$SHEET_Q"* ]] || return 0 ;;
     esac
   done
+  return 1
 }
 
 # cmd_candidates -> one JSON line per open row a worker takes (with SUGGEST=1, every agent row too)
 # that no verdict holds, with its details. A #plan row waits for inbox-plan and is left out; suggest
 # shows it as blocked, and so a row with a gate not yet clear (gate_wait), shown as its `gate_wait`;
 # an agent-owned row (`owner`: its #owner/ tag, else its sheet) whose gates all cleared is `gated`: committed
-# work, which picks takes with no verdict save `failed` or a compliance skip no sign-off lifts (`signed`, signed_set; compliance_held, ar-10537) (a human-owned row is still judged, since only the verdict says the
+# work, which picks takes with no verdict save `failed` or a compliance skip no sign-off lifts (`signed`, signed_ok; compliance_held, ar-10537) (a human-owned row is still judged, since only the verdict says the
 # human's row is agent work). `owner` also picks the worker and is the verdict key (ar-7683); `lane` is the owner the
 # list was read by, where every write goes. When the
 # gates could not be read (GATES_FAILED) it lists no row but under suggest. CLEANUP_ONLY,
@@ -803,7 +804,6 @@ cmd_candidates() {
           [ -z "$gwait" ] || [ "${SUGGEST:-0}" = 1 ] || continue
           row_owner_set "$text" "$lane"; own=$OWNER fgates=''; [ "$own" != agent ] || [ -n "$gwait" ] || fgates=$gates
           ! floor_pass || floor_row "$name" "$text" "$fgates" "$key" || continue
-          signed=''; [ -z "$fgates" ] || { signed_set "$fgates"; signed=$SIGNED; }
           nobody=''
           if [ -n "$poff" ] || ! row_worker "$table" "$own" "$text"; then
             # suggest shows the agent rows no worker takes too, after the ones one does.
@@ -822,7 +822,7 @@ cmd_candidates() {
           cleanup_row_set "$name" "$text"; cleanup=$CLEANUP
           prio_word_set "$prio" "$cleanup"; priority=$PRIORITY
           row_sprint_set "$name" "$key"; sprint=$SPRINT uncommitted=$UNCOMMITTED
-          row_size_set "$text"; rsize=$SIZE
+          row_size_set "$text"; rsize=$SIZE signed=''; ! signed_ok "$fgates" || signed=1
           recs+="$key$ROW_US$text$ROW_US$dj$ROW_US$dsig$ROW_US$planned$ROW_US$plan$ROW_US$line$ROW_US$prio$ROW_US"
           recs+="$priority$ROW_US$tier$ROW_US$worker$ROW_US$rank$ROW_US$cleanup$ROW_US$sprint$ROW_US$uncommitted$ROW_US$nobody$ROW_US"
           recs+="$kind$ROW_US${KIND_RANK[${kind:-_}]:-1}$ROW_US${FLT["$name"$'\t'"$lane"$'\t'"$key"]:-0}$ROW_US$rsize$ROW_US$off$ROW_US"

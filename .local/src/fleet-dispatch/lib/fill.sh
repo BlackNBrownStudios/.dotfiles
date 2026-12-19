@@ -1034,8 +1034,7 @@ t3_rows() {
         cleanup_row_set "$name" "$text"; cleanup=$CLEANUP
         prio_word_set "$prio" "$cleanup"; priority=$PRIORITY
         row_sprint_set "$name" "$key"; sprint=$SPRINT uncommitted=$UNCOMMITTED
-        row_size_set "$text"; rsize=$SIZE
-        signed=''; [ -z "$gates" ] || { signed_set "$gates"; signed=$SIGNED; }
+        row_size_set "$text"; rsize=$SIZE signed=''; ! signed_ok "$gates" || signed=1
         recs+="$key$ROW_US$text$ROW_US$dj$ROW_US$dsig$ROW_US$planned$ROW_US$body$ROW_US$line$ROW_US$prio$ROW_US$priority$ROW_US"
         recs+="$n$ROW_US$rsize$ROW_US$cleanup$ROW_US${RNK["$name"$'\t'agent$'\t'"$key"]:-null}$ROW_US$sprint$ROW_US$uncommitted$ROW_US$gates$ROW_US${t:-$untier}$ROW_US$signed$ROW_RS"
       done <<<"$board"
