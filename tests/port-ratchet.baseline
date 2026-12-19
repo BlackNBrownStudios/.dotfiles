@@ -4,7 +4,7 @@
 # else `keep: <why>`). It only shrinks: the PR that retires a site lowers its row (--write-baseline prints it).
 # P157 split the shared-lib bridges by lib: P169 to P176 port them, `keep:` marks what runs a program or only names one.
 bridge	.local/src/fleet/src/acct/link.rs	1	P169
-bridge	.local/src/fleet/src/acct/park/sys.rs	2	P169,P170,P174
+bridge	.local/src/fleet/src/acct/park/sys.rs	2	P169,P170
 bridge	.local/src/fleet/src/ask/sys.rs	1	P176
 bridge	.local/src/fleet/src/queue/itemevent.rs	1	P143
 bridge	.local/src/fleet/src/sessions/fills.rs	1	P115
@@ -14,12 +14,11 @@ bridge	.local/src/fleet/src/sessions/handed.rs	1	P115
 bridge	.local/src/fleet/src/sessions/own_prs.rs	1	P115
 bridge	.local/src/fleet/src/sessions/runs.rs	1	P115
 bridge	.local/src/fleet/src/shepherd/conf.rs	1	P170
-bridge	.local/src/fleet/src/shepherd/pass.rs	1	P174,P176
-bridge	.local/src/fleet/src/shepherd/score.rs	2	P174,P176
+bridge	.local/src/fleet/src/shepherd/pass.rs	1	P176
+bridge	.local/src/fleet/src/shepherd/score.rs	1	P176
 bridge	.local/src/fleet/src/shepherd/sys.rs	2	P173,P175
 bridge	.pass.sh	2	keep: a script the shepherd writes and runs per pass, matched by name in ps, not a sourced lib
-bridge	agent-merge-proof.sh	1	P174
-bridge	agent-proof.sh	1	P174
+bridge	agent-merge-proof.sh	1	keep: wt (.local/src/tmux) and .claude/hooks source it on work machines, which build no Rust; git glue
 bridge	agent-store.sh	1	P169
 bridge	audit.sh	1	P169
 bridge	budget.sh	1	P176
@@ -33,11 +32,9 @@ bridge	dispatch-wake.sh	2	P143
 bridge	fleet-hosts.sh	7	P175
 bridge	fleet-state-doc.sh	1	P173
 bridge	judge.sh	5	P176
-bridge	launch-ready.sh	1	P172
 bridge	live-sessions.sh	4	P173
 bridge	machine-mode.sh	1	P169
 bridge	mem0.sh	1	P169
-bridge	origin-repo.sh	1	P172
 bridge	panel-palette.sh	3	P173
 bridge	prom.sh	2	P173
 bridge	run.sh	1	keep: a process name park's text matches in a command line, not a sourced lib
@@ -45,7 +42,6 @@ bridge	settings.sh	10	P170
 bridge	suite.sh	1	keep: a process name park's text matches in a command line, not a sourced lib
 bridge	tmux-pane.sh	1	keep: runs tmux (leave copy mode) on the pane machine, glue
 bridge	tmux-servers.sh	1	keep: lists the tmux servers of the pane machine, glue
-bridge	typed-prefixes.sh	1	P172
 bridge	wake-pace.sh	2	P170
 bridge	wind-down.sh	2	keep: a program the shepherd runs on the pane machine, not a sourced lib
 storeop	.local/bin/judge-eval	3	keep: an eval harness outside the port reads agent-ask live-rules as a program
@@ -61,8 +57,6 @@ storeop	.local/src/agent-queue/lib/move.sh	6	P94
 storeop	.local/src/agent-queue/lib/plan.sh	12	P94
 storeop	.local/src/agent-queue/lib/set.sh	2	P94
 storeop	.local/src/agent-queue/lib/settle.sh	12	P94
-storeop	.local/src/claude-acct/claude-acct	2	P121
-storeop	.local/src/claude-acct/lib/report.sh	10	P121
 storeop	.local/src/fleet-bench/chain-check.sh	1	P152
 storeop	.local/src/fleet-bench/fleet-bench	1	P152
 storeop	.local/src/fleet-bench/lib/board.sh	4	P152

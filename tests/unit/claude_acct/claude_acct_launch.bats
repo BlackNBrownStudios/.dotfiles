@@ -449,7 +449,10 @@ scoped_pid() { awk '/^bus: PIDs$/ { n = NR + 3 } NR == n { print $2 }' <<<"$outp
   assert_failure 2
   run "$ACCT" check expiry
   assert_failure 2
-  ! grep -vE '^[[:space:]]*#' "$(tool_file claude-acct)" | grep -qF credentials.json
+  f=$(acct_rust); [ -s "$f" ]
+  grep -vE '^[[:space:]]*//' "$f" > "$f.code"
+  run grep -nF credentials.json "$f.code"
+  assert_failure
 }
 
 @test "token: prints the account's token, by name or by dir, and main for an empty arg" {

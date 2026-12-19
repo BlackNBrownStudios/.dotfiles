@@ -585,6 +585,32 @@ esac'
   assert_success
 }
 
+@test "kpi: unrecorded_model_share is the unrecorded row's share of the models window, an item no model ran is in no row, and --check trips over the bound (ar-10437)" {
+  kpi_setup
+  export BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl" BENCH_DONE_ITEMS_CMD=done-stub
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$ITEMS" > "$SANDBOX/bin/done-stub"
+  chmod +x "$SANDBOX/bin/done-stub"
+  : > "$BENCH_LANE_LOG"
+  printf '%s\n' unrecorded_model_share_max=0.02 >> "$KPI_THRESHOLDS"
+  {
+    echo '{"slug":"a","model":"sonnet","status":"ok","pr":"o/r#1","sessions":"s1","outcome":"landed"}'
+    # a session with no outcome row and no model=: the model is lost
+    echo '{"slug":"b","status":"ok","pr":"o/r#2","sessions":"s2","outcome":"landed"}'
+    # no model= and no session: no model ran it, so it counts on neither side
+    echo '{"slug":"c","status":"cancelled","end_reason":"returned","outcome":"cancelled"}'
+  } > "$ITEMS"
+  run "$SUBJECT" kpi --json
+  assert_success
+  assert_equal "$(jq -c '.unrecorded_model_share | [.["7d"], .n, .threshold]' <<<"$output")" '[0.5,2,0.02]'
+  run "$SUBJECT" kpi --check '^unrecorded_model_share'
+  assert_failure 1
+  assert_line 'unrecorded_model_share 0.5 (max 0.02)'
+  # negative control: b's add stamped its model, and the same check is quiet
+  sed -i 's/"slug":"b",/"slug":"b","model":"opus",/' "$ITEMS"
+  run "$SUBJECT" kpi --check '^unrecorded_model_share'
+  assert_success
+}
+
 @test "models --by class,lane: an item takes the lane its lane_run logged under, even a run older than the window; none is unrouted; lane alone matches redo by lane, a run with no lane joining unrouted" {
   export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl"
   export BENCH_DONE_ITEMS_CMD=done-stub
@@ -725,9 +751,10 @@ esac'
   run env BENCH_NOW=$T0 "$SUBJECT" models --json
   assert_success
   # a: sonnet $2.9 beats opus $1 over its two sessions; b: no cost, its row names opus;
-  # c and d: no outcomes row, so unrecorded (negative control); e: a stamped model= wins;
+  # c: no outcomes row, so unrecorded; d: no model= and no session, so no model ran it and it is in no row
+  # (ar-10437, negative control); e: a stamped model= wins;
   # f: a stamped full id is the same opus row; g: zero costs and <synthetic> are skipped, so sonnet
-  assert_equal "$(jq -c '[.models[] | select(.done > 0) | [.model, .done]]' <<<"$output")" '[["haiku",1],["opus",2],["sonnet",2],["unrecorded",2]]'
+  assert_equal "$(jq -c '[.models[] | select(.done > 0) | [.model, .done]]' <<<"$output")" '[["haiku",1],["opus",2],["sonnet",2],["unrecorded",1]]'
 }
 
 @test "models: a run model-lane voided is not rated, a line that does not parse voids nothing, and its item keeps the lane it logged under" {
@@ -771,7 +798,9 @@ esac'
     echo '{"slug":"b","model":"sonnet","status":"ok","pr":"o/r#2","sessions":"s2 s3","outcome":"landed"}'
     echo '{"slug":"c","model":"sonnet","status":"failed","sessions":"s4","outcome":"failed"}'
     echo '{"slug":"d","model":"sonnet","status":"cancelled","outcome":"cancelled"}'
-    echo '{"slug":"e","status":"ok","pr":"o/r#3","outcome":"landed"}'
+    echo '{"slug":"e","status":"ok","pr":"o/r#3","sessions":"s9","outcome":"landed"}'
+    # no model= and no session: no model ran it, so it is in no row, unrecorded included (ar-10437)
+    echo '{"slug":"f","status":"ok","pr":"o/r#4","outcome":"landed"}'
   } > "$ITEMS"
   now_iso=$(date -u -d "@$T0" +%FT%T+00:00); old_iso=$(date -u -d "@$((T0 - 8 * 86400))" +%FT%T+00:00)
   {

@@ -43,6 +43,7 @@ pub mod skills;
 pub mod sources;
 pub mod startup;
 pub mod triage;
+pub mod unrecorded;
 pub mod vals;
 pub mod wants;
 pub mod watch;
