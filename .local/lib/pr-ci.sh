@@ -34,8 +34,9 @@
 # A FAILURE that carries pullCut (pr_ci_steps adds it) is a cut too: every failure annotation of the job is
 # PR_CI_PULL_CUT's, the test image the registry did not serve, so the job stopped before any test ran (PR 5268
 # run 48233639630 spent fix-ci tries on it, ar-8724), or the fast shard's test step cut at its own
-# timeout-minutes, its tests' guard since the job's stopped counting the pod's start and stop (ar-10263), or the
-# same cut on an ARC pod, whose hook reports it as a failed container exec (ar-10623).
+# timeout-minutes, its tests' guard since the job's stopped counting the pod's start and stop (ar-10263), or
+# the same cut on an ARC pod, which ends with PR_CI_HOOK_CUT's line alone and no runner "timed out" line, and only
+# when the job ran PR_CI_HOOK_CUT_S or longer (ar-10623: #6377 run 50461303789, shards 16/64 and 20/64 at 600 s).
 # pull_cut is that reading.
 # red_runs -> the Actions run ids of the red checks, comma-separated, - for none (what a rerun reruns).
 # PR_CI_NO_VERDICT: an ERE over workflow names whose checks say nothing about the PR's own branch, left
@@ -58,10 +59,14 @@ export PR_CI_REGATE="${PR_CI_REGATE-^re-gate: }"
 # test-image action's (.github/actions/test-image) line when a pool pod's pull of the image ran out its cap,
 # or the runner's line (actions/runner StepsRunner.cs) for tests.yml's `Fast tier shard` step cut at its
 # timeout-minutes, that step alone: a checkout stall's line stays beside a bats red, which adds no line of
-# its own (unit/pr_ci.bats pins the name). Or the container hook's line (actions-runner-controller's k8s hook)
-# when the exec into the job pod is cut: a shard cut at its step guard on a starved ARC pod ends with that
-# line and no "timed out" line of the runner's (#6377 run 50461303789, shards 16/64 and 20/64 at 600 s, ar-10623). Empty: off.
-export PR_CI_PULL_CUT="${PR_CI_PULL_CUT-^(registry did not serve .* [(]cap [0-9]+ s[)]|The action 'Fast tier shard' has timed out after [0-9]+ minutes[.]\$|Executing the custom container implementation failed[.]( Please contact your self hosted runner administrator[.])?\$)}"
+# its own (unit/pr_ci.bats pins the name). Empty: off.
+export PR_CI_PULL_CUT="${PR_CI_PULL_CUT-^(registry did not serve .* [(]cap [0-9]+ s[)]|The action 'Fast tier shard' has timed out after [0-9]+ minutes[.]\$)}"
+# PR_CI_HOOK_CUT: an ERE over a red job's failure annotations, the k8s container hook's line when the exec into the
+# job pod is cut. It names no step and any failed exec of a pod can produce it, so alone it is no verdict: it counts
+# as a cut (pullCut "hook") only for a job that ran PR_CI_HOOK_CUT_S seconds or more, the fast shard step's guard
+# (tests.yml SHARD_GUARD, 600), which a script failing on its own does not reach with that line alone. Empty: off.
+export PR_CI_HOOK_CUT="${PR_CI_HOOK_CUT-^Executing the custom container implementation failed[.]( Please contact your self hosted runner administrator[.])?\$}"
+export PR_CI_HOOK_CUT_S="${PR_CI_HOOK_CUT_S-600}"
 # pr_ci_regate <owner/repo> <red job ids> -> true when every red check is an Actions job whose failure
 # annotations, less the runner's own "Process completed with exit code" line, are all PR_CI_REGATE's: a
 # re-gate red and nothing else. A check that is not a job (-), a job with no such annotation, any other
@@ -101,14 +106,17 @@ pr_ci_steps() {
     p=false
     if [ "$n" -gt 0 ] && [ -n "$PR_CI_PULL_CUT" ]; then
       p=$(set -o pipefail; pr_ci_failures "$1" "$id" |
-        jq -r 'length > 0 and all((contains("\n") | not) and test($ENV.PR_CI_PULL_CUT))') || { p=unread unread=1; }
+        jq -r 'def one(re): length > 0 and all((contains("\n") | not) and test(re));
+          if one($ENV.PR_CI_PULL_CUT) then "true"
+          elif ($ENV.PR_CI_HOOK_CUT // "") != "" and one($ENV.PR_CI_PULL_CUT + "|" + $ENV.PR_CI_HOOK_CUT) then "hook"
+          else "false" end') || { p=unread unread=1; }
     fi
     m+="$id $n $p"$'\n'
   done
   out=$(jq -c --slurpfile m <(jq -Rn '[inputs | select(. != "") | split(" ") | {key: .[0], value: {n: (.[1] | tonumber), p: .[2]}}] | from_entries' <<<"$m") \
     '$m[0] as $m | .statusCheckRollup |= (. // [] | map((first((.detailsUrl // "") | capture("/job/(?<j>[0-9]+)") | .j) // null) as $j
     | if .conclusion == "FAILURE" and $j != null and $m[$j] != null
-      then . + {stepCount: $m[$j].n} + ({"true": {pullCut: true}, "unread": {pullCut: "unread"}}[$m[$j].p] // {}) else . end))' <<<"$pr") || return 1
+      then . + {stepCount: $m[$j].n} + ({"true": {pullCut: true}, "hook": {pullCut: "hook"}, "unread": {pullCut: "unread"}}[$m[$j].p] // {}) else . end))' <<<"$pr") || return 1
   [ -n "$unread" ] || { printf '%s\n' "$out"; return 0; }
   # An unread job decides the verdict when the red reads infra with it a pull cut and not without it (ar-8724 review:
   # a lost runner's red beside its gate, whose annotations gh failed to read, must still read infra).
@@ -144,7 +152,9 @@ CI_JQ='def red_re: "FAIL|ERROR|CANCEL|TIMED_OUT|ACTION_REQUIRED";
           | if length == 0 then "-" else join(",") end;
   def no_step: (.conclusion // .state // "") == "FAILURE" and .stepCount == 0;
   def job_unstarted: {conclusion: ((.conclusion // "") | ascii_upcase), stepCount: ((.steps // []) | length)} | no_step;
-  def pull_cut: (.conclusion // .state // "") == "FAILURE" and .pullCut == true;
+  def ran_s: ((.completedAt | fromdateiso8601) - (.startedAt | fromdateiso8601)) // 0;
+  def pull_cut: (.conclusion // .state // "") == "FAILURE"
+    and (.pullCut == true or (.pullCut == "hook" and (try ran_s catch 0) >= ($ENV.PR_CI_HOOK_CUT_S | tonumber)));
   def infra: ci == "FAIL" and ([checks[] | . + {_run: run_of, _c: (.conclusion // .state // "")} | select(._c | test(red_re))
       | ._cut = ((._c | test("CANCEL|TIMED_OUT")) or no_step or pull_cut)] as $r
     | ($r | map(select(._cut))) as $cut

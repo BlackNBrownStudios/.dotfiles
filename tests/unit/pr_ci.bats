@@ -250,7 +250,18 @@ $(idjob lint SUCCESS 50461303789 12 2026-12-18T10:00:00Z 2026-12-18T10:01:00Z)")
   ann 16 'Executing the custom container implementation failed.'
   run stepped <<<"$pr"
   assert_output 'FAIL true 3,3,-'
-  # NEGATIVE CONTROL: a test failure beside the hook's line, or on the other shard, is the code's
+  # NEGATIVE CONTROL: the line alone on a job that ran under the guard (a script failing on its own, a bad
+  # entrypoint) is the code's, and so is it switched off
+  local quick
+  quick=$(jq -sc '{statusCheckRollup: .}' <<<"$(idjob 'fast tier (unit 16/64)' FAILURE 7 16 2026-12-18T10:00:00Z 2026-12-18T10:05:00Z)")
+  run stepped <<<"$quick"
+  assert_output 'FAIL false 3'
+  PR_CI_HOOK_CUT='' run stepped <<<"$pr"
+  assert_output 'FAIL false 3,3,-'
+  # a look-alike line (a prefix, other trailing text) is no hook line
+  run jq -rn --arg m 'Error: Executing the custom container implementation failed.' '$m | test($ENV.PR_CI_HOOK_CUT)'
+  assert_output false
+  # a test failure beside the hook's line, or on the other shard, is the code's
   ann 16 "$hook" 'not ok 3 a pane keeps its title'
   run stepped <<<"$pr"
   assert_output 'FAIL false 3,3,-'
