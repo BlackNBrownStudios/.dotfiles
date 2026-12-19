@@ -66,7 +66,7 @@ load 'fleet_dispatch_reap_pr'
   # The settle goes under the land stage, where the registry (flow.json) folds it.
   run grep -o 'stage [a-z]* --action [a-z]* --from game --item fix-crash.* -- .*' "$NOTES_FIXTURE/calls.log"
   assert_output - <<OUT
-stage dispatch --action reaped --from game --item fix-crash --why item was running --by fleet-dispatch -- session game-agent-1 gone
+stage dispatch --action reaped --from game --item fix-crash --why item was running --id fix crash --by fleet-dispatch -- session game-agent-1 gone
 stage land --action settled --from game --item fix-crash --id fix crash --pr o/game#12 --sha $OID --by fleet-dispatch -- row closed on merge proof
 OUT
 }

@@ -19,3 +19,11 @@ chain_event() {
     echo "chain_event: $stage $action not recorded: ${err:-notes ingest record failed}" >&2
   return 0
 }
+
+# chain_row_key <item json> -> the key of the board row a queue item works (ar-10586), the --id an event naming
+# that item carries so a coord-watch ledger naming the row id matches it: its row:, else a from: board:, past the
+# profile (agent-queue's item_row; its own item events add it in itemevent.rs). Empty for no row or no item.
+chain_row_key() {
+  jq -r '((.from // "") | tostring | if startswith("board:") then .[6:] else "" end) as $board
+    | (.row // "") | (if . != "" then . else $board end) | sub("^[^:]*:"; "")' <<<"${1:-{\}}" 2>/dev/null || true
+}

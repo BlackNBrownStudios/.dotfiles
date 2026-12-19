@@ -174,8 +174,19 @@ fj_pr_close() {
 
 # dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
 # rerun on the chain log; it has no queue item or session of its own, so it names itself. Its other
-# steps go under their own stage of the registry (flow.json): promote_event, settle_event.
-dispatch_event() { chain_event dispatch "$@" --by fleet-dispatch; }
+# steps go under their own stage of the registry (flow.json): promote_event, settle_event. An event naming a
+# queue item (--item) and no row (--id) names the item's row too (chain_row_key), so a coord-watch ledger that
+# names the row id matches it (ar-10586).
+dispatch_event() {
+  local a prev='' slug='' key=''
+  for a in "${@:4}"; do
+    [ "$prev" != --item ] || slug=$a
+    [ "$a" != --id ] || { slug=''; break; }
+    prev=$a
+  done
+  [ -z "$slug" ] || key=$(chain_row_key "$(agent-queue show "$slug" --json 2>/dev/null)")
+  chain_event dispatch "$@" ${key:+--id "$key"} --by fleet-dispatch
+}
 # promote_event <action> <project> <text> [record flags...] -> a row promoted (board -> queue) or refused.
 promote_event() { chain_event promote "$@" --by fleet-dispatch; }
 # settle_event <project> <text> [record flags...] -> a row closed or handed back once its item ended
