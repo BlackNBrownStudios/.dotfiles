@@ -113,8 +113,7 @@ close_unreadable() {
   return 2
 }
 
-# worktrees_unreadable <kpi json> -- rc 2 and an unreadable: line when <kpi json> holds a worktrees_held KPI and a
-# roster host's worktree-gc stopped writing, or the roster is unreadable (worktrees_store --check): either reads ?, never clear.
+# worktrees_unreadable <kpi json> -- rc 2 and an unreadable: line when it holds a worktrees_held KPI and a roster host's worktree-gc is dark or the roster unread
 worktrees_unreadable() { ! jq -e 'has("worktrees_held") or has("worktrees_held_over_7d")' <<<"$1" >/dev/null 2>&1 || worktrees_store "$(now)" --check; }
 
 # kpi_canary -> the canary score rows file, or /dev/null when there are none

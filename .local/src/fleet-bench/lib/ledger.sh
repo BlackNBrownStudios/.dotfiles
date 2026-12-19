@@ -239,14 +239,11 @@ ledger_local() {
   # that held (session-outcomes lessons); ? when none has a verdict yet or the cache cannot be read
   echo "lesson_held_share=$($BENCH_LESSONS_CMD 2>/dev/null | jq -er '(.held + .recurring) as $n
     | if $n > 0 then .held / $n * 100 | round / 100 else "?" end' 2>/dev/null || echo '?')"
-  # worktrees_held, worktrees_held_over_7d: trees held with nobody in them, and those idle past 7 days, the worst
-  # roster host read against the bar (set from one host's count). ? when a host is dark or its row lacks the count,
-  # so no number stands in for a host it did not see; worktrees_gc_dark names the dark hosts, ? with no roster
+  # worktrees_held, worktrees_held_over_7d: the worst roster host against the bar; ? when a host is dark or lacks the count, never a number for a host unseen (worktrees_gc_dark names it)
   worktrees_store "$t"
 }
 
-# worktrees_store <now> [--check] -> worktrees_held's ledger lines, or with --check its unreadable: line and rc 2, from each
-# fleet roster host's (fleet_hosts, every one runs agentctl-gc) newest worktree-gc row (bench/worktrees.rs, ar-10555).
+# worktrees_store <now> [--check] -> worktrees_held's ledger lines (--check: its unreadable: line, rc 2) from each roster host's newest worktree-gc row (bench/worktrees.rs, ar-10555)
 worktrees_store() { declare -F fleet_hosts >/dev/null || . "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/fleet-hosts.sh" || return 1; bench_store worktrees --log "$WORKTREE_GC_LOG" --hosts "$(fleet_hosts | jq -sc 'map(.name)')" --now "$1" --stale-h "$WORKTREE_GC_STALE_H" "${@:2}"; }
 
 # ledger_systems -> systems_no_skill: registry systems no skill's metadata.system names (skill-drift

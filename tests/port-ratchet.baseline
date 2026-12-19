@@ -67,7 +67,7 @@ storeop	.local/src/fleet-bench/lib/epic-idle.sh	1	P152
 storeop	.local/src/fleet-bench/lib/findings.sh	11	P152
 storeop	.local/src/fleet-bench/lib/forecast.sh	12	P152
 storeop	.local/src/fleet-bench/lib/kpi.sh	32	P152
-storeop	.local/src/fleet-bench/lib/ledger.sh	10	P149
+storeop	.local/src/fleet-bench/lib/ledger.sh	11	P149
 storeop	.local/src/fleet-bench/lib/reds.sh	23	P152
 storeop	.local/src/fleet-bench/lib/review.sh	11	P152
 storeop	.local/src/fleet-bench/lib/routes.sh	2	P152
