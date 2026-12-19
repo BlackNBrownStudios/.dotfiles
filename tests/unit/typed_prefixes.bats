@@ -2,8 +2,8 @@
 # .config/agent-panel/typed-prefixes.conf is the one table of prompts the fleet types into a session
 # as if the human had. A writer whose text the table misses reads as the human typing: the session
 # is held open for the human keep (agent-panel) and its asks are settled by the fleet's own prompt
-# (agent-ask settle-session, the 2026-11-16 /wind-down incident). agent-panel's cargo test holds the
-# Rust reader to the same golden.
+# (agent-ask settle-session, the 2026-11-16 /wind-down incident). agent-core's cargo test (prefixes.rs)
+# holds the Rust reader to the same golden; this file holds claude-recall to it and the writers to the table.
 
 bats_require_minimum_version 1.5.0
 
@@ -13,8 +13,13 @@ setup() {
   load '../helpers/sandbox'
   load '../helpers/tool_text'
   sandbox_init basic
-  . "$REPO_ROOT/.local/lib/typed-prefixes.sh"
+  TYPED_PREFIXES="$REPO_ROOT/.config/agent-panel/typed-prefixes.conf"
 }
+
+# agent-ask typed <text>: rc 0 for text the tables say is not the human (a fleet prompt or harness text), 1 for the human,
+# 2 for a table with no entries.
+fleet_typed() { agent-ask typed "$1"; }
+harness_text() { agent-ask typed "$1"; }
 
 # The literal text each writer types, up to its first expansion: one line per text.
 writer_texts() {
@@ -39,8 +44,8 @@ every_writer_typed() {
   [ "$n" -ge 8 ] || { echo "found $n writer texts, want 8"; return 1; }
 }
 
-@test "the shell reader and claude-recall agree with the shared golden" {
-  local want p t got
+@test "claude-recall agrees with the shared golden" {
+  local want p
   run python3 -I - "$REPO_ROOT/.local/src/claude-recall" "$REPO_ROOT/tests/fixtures/typed-prompts.tsv" <<'EOF'
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -55,12 +60,6 @@ for ln in open(sys.argv[2], encoding="utf-8"):
 EOF
   assert_success
   assert_output ''
-  while IFS=$'\t' read -r want p; do
-    [[ -z "$want" || "$want" == \#* ]] && continue
-    t=$(printf '%b' "$p")
-    if fleet_typed "$t"; then got=fleet; else got=human; fi
-    [ "$got" = "$want" ] || { echo "typed-prefixes.sh: want $want, got $got: $p"; return 1; }
-  done < "$REPO_ROOT/tests/fixtures/typed-prompts.tsv"
 }
 
 @test "every writer types a text the table calls fleet-typed" {

@@ -80,11 +80,11 @@ new_sid() {
 }
 
 # set_ready <harness> <mode> -- set the caller's ready: the text the harness's pane shows once <mode> is on,
-# from the `ready` its harnesses.json entry states (lib launch-ready.sh), empty when there is none to wait for. A
+# from the `ready` its harnesses.json entry states (`agent-ask launch-ready`), empty when there is none to wait for. A
 # map that cannot say is said, and the pane is not waited on (it is launched by then).
 set_ready() {
   local why
-  ready=$(launch_ready "$HARNESSES" "$1" "$2") || { why=$ready; ready=''; say "start: $1's ready is unknown, so its pane is not waited on: $why"; }
+  ready=$(agent-ask launch-ready "$HARNESSES" "$1" "$2") || { why=$ready; ready=''; say "start: $1's ready is unknown, so its pane is not waited on: $why"; }
 }
 
 # launch_mode <harness> <mode> -- set the caller's flags and ready: claude's flags for that mode, and the
