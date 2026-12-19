@@ -173,16 +173,20 @@ fn move_args(args: &[String], ends: &Ends) -> Result<Move, String> {
         to: to.clone(),
         ..Move::default()
     };
-    let mut i = 2;
-    while i < args.len() {
-        let val = |need: &str| match args.get(i + 1) {
-            Some(v) if !v.is_empty() => Ok(v.clone()),
-            _ => Err(need.to_string()),
-        };
-        match args[i].as_str() {
-            "--status" => m.status = val("--status needs a value")?,
+    let need = [
+        ("--status", "--status needs a value"),
+        ("--end", "--end needs a reason"),
+        ("--if", "--if needs a state"),
+        ("--cause", "--cause needs a cause"),
+        ("--why", "--why needs a reason"),
+        ("--ask", "--ask needs an ask id"),
+        ("--as", "--as needs done, duplicate or moot"),
+    ];
+    for (flag, v) in flag_values(&args[2..], &need, MOVE_USAGE)? {
+        match flag {
+            "--status" => m.status = v,
             "--end" => {
-                m.end = val("--end needs a reason")?;
+                m.end = v;
                 if !ends.reasons.contains(&m.end) {
                     return Err(format!(
                         "end_reason is one of: {}, not {}",
@@ -191,9 +195,9 @@ fn move_args(args: &[String], ends: &Ends) -> Result<Move, String> {
                     ));
                 }
             }
-            "--if" => m.expect = val("--if needs a state")?,
+            "--if" => m.expect = v,
             "--cause" => {
-                m.cause = val("--cause needs a cause")?;
+                m.cause = v;
                 if !ends.causes.contains(&m.cause) {
                     return Err(format!(
                         "--cause is one of {} (lib/end-reasons.conf), not {}",
@@ -202,20 +206,38 @@ fn move_args(args: &[String], ends: &Ends) -> Result<Move, String> {
                     ));
                 }
             }
-            "--why" => m.why = val("--why needs a reason")?,
-            "--ask" => m.ask = val("--ask needs an ask id")?,
-            "--as" => {
-                m.as_ = val("--as needs done, duplicate or moot")?;
+            "--why" => m.why = v,
+            "--ask" => m.ask = v,
+            _ => {
+                m.as_ = v;
                 if !matches!(m.as_.as_str(), "done" | "duplicate" | "moot") {
                     return Err(format!("--as is done, duplicate or moot, not {}", m.as_));
                 }
             }
-            _ => return Err(MOVE_USAGE.into()),
         }
-        i += 2;
     }
     move_valid(&m)?;
     Ok(m)
+}
+
+/// A verb's `--flag value` pairs, each flag one `need` names (any other is the usage) and each value given
+/// and not empty (else that flag's need). Ok is the pairs in order, each flag as `need` spells it.
+pub(super) fn flag_values<'a>(
+    args: &[String],
+    need: &[(&'a str, &str)],
+    usage: &str,
+) -> Result<Vec<(&'a str, String)>, String> {
+    let mut out = Vec::new();
+    for (i, a) in args.iter().enumerate().step_by(2) {
+        let Some(&(flag, msg)) = need.iter().find(|(f, _)| f == a) else {
+            return Err(usage.into());
+        };
+        match args.get(i + 1) {
+            Some(v) if !v.is_empty() => out.push((flag, v.clone())),
+            _ => return Err(msg.into()),
+        }
+    }
+    Ok(out)
 }
 
 /// A move's state and the flags it needs: a known state, --cause only back to queued, a close's status.

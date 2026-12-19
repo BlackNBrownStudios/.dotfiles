@@ -7,7 +7,9 @@
 use super::add::Setting;
 use super::addcheck::{self, Checks};
 use super::addops::die;
-use super::moveverbs::{event, fatal, move_locked, report, world, write, Ends, Move, Moved};
+use super::moveverbs::{
+    event, fatal, flag_values, move_locked, report, world, write, Ends, Move, Moved,
+};
 use super::setverbs::{env, exclusive, find, item_set, synced};
 use super::{gate, hold, lists, owners, ownstamps, store};
 use crate::ask::set::{pair, Pair};
@@ -272,18 +274,15 @@ fn requeue_args(args: &[String]) -> Result<(String, String, String), String> {
         return Err(REQUEUE_USAGE.into());
     };
     let (mut res, mut cls) = (String::new(), String::new());
-    let mut i = 1;
-    while i < args.len() {
-        let val = |need: &str| match args.get(i + 1) {
-            Some(v) if !v.is_empty() => Ok(v.clone()),
-            _ => Err(need.to_string()),
-        };
-        match args[i].as_str() {
-            "--hold" => res = val("--hold needs a resource")?,
-            "--class" => cls = val("--class needs a class (agent-hold classes)")?,
-            _ => return Err(REQUEUE_USAGE.into()),
+    let need = [
+        ("--hold", "--hold needs a resource"),
+        ("--class", "--class needs a class (agent-hold classes)"),
+    ];
+    for (flag, v) in flag_values(&args[1..], &need, REQUEUE_USAGE)? {
+        match flag {
+            "--hold" => res = v,
+            _ => cls = v,
         }
-        i += 2;
     }
     if res.is_empty() {
         return Err(REQUEUE_USAGE.into());
@@ -364,19 +363,17 @@ fn handoff_args(args: &[String], cwd: &str) -> Result<Handoff, String> {
         dir: cwd.to_string(),
         ..Handoff::default()
     };
-    let mut i = 1;
-    while i < args.len() {
-        let val = |need: &str| match args.get(i + 1) {
-            Some(v) if !v.is_empty() => Ok(v.clone()),
-            _ => Err(need.to_string()),
-        };
-        match args[i].as_str() {
-            "--note" => h.note = val("--note needs a file")?,
-            "--dir" => h.dir = val("--dir needs a checkout")?,
-            "--await" => h.wait = val("--await needs <owner>/<repo>#<N>")?,
-            _ => return Err(HANDOFF_USAGE.into()),
+    let need = [
+        ("--note", "--note needs a file"),
+        ("--dir", "--dir needs a checkout"),
+        ("--await", "--await needs <owner>/<repo>#<N>"),
+    ];
+    for (flag, v) in flag_values(&args[1..], &need, HANDOFF_USAGE)? {
+        match flag {
+            "--note" => h.note = v,
+            "--dir" => h.dir = v,
+            _ => h.wait = v,
         }
-        i += 2;
     }
     if !h.wait.is_empty() && (h.wait.contains(char::is_whitespace) || !hold::whole_ref(&h.wait)) {
         return Err(format!("--await takes <owner>/<repo>#<N>, not {}", h.wait));
