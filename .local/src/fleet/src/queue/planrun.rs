@@ -217,26 +217,9 @@ impl<'a> Run<'a> {
             &planf,
         )?;
         self.taken = self.live_owner("plan", &planf, &add::env("AGENT_QUEUE_ITEM").unwrap_or_default())?;
-        let subs: Vec<String> = list
-            .iter()
-            .filter(|p| p.state == "open" && matches!(p.n, Value::Str(_)))
-            .map(|p| plan::n_text(&p.n))
-            .collect();
-        if !subs.is_empty() {
-            eprintln!(
-                "agent-queue: skipped open sub-phase(s) {} of {planf}: queue each as an item of its own",
-                subs.join(" ")
-            );
-        }
+        Self::say_subphases(&list, &planf);
         if gs.is_empty() {
-            let sup = if plans::superseded(&planf) {
-                " (the plan is superseded: its phases are another plan's)"
-            } else {
-                ""
-            };
-            return Err(addops::die(format!(
-                "--plan {planf}: no unchecked phase in its ## Phases checklist{sup}"
-            )));
+            return Err(Self::no_phases(&planf));
         }
         let name = if self.a.slug.is_empty() {
             base(&planf).trim_end_matches(".md").to_string()
@@ -260,6 +243,33 @@ impl<'a> Run<'a> {
             .collect();
         self.ranked = plantakes::rank(self.n, &items, &self.a.priority, &planf)?;
         self.check_keep()
+    }
+
+    /// Open sub-phases are never queued by the plan add: say so.
+    fn say_subphases(list: &[plan::Phase], planf: &str) {
+        let subs: Vec<String> = list
+            .iter()
+            .filter(|p| p.state == "open" && matches!(p.n, Value::Str(_)))
+            .map(|p| plan::n_text(&p.n))
+            .collect();
+        if !subs.is_empty() {
+            eprintln!(
+                "agent-queue: skipped open sub-phase(s) {} of {planf}: queue each as an item of its own",
+                subs.join(" ")
+            );
+        }
+    }
+
+    /// The exit for a plan with no unchecked phase.
+    fn no_phases(planf: &str) -> i32 {
+        let sup = if plans::superseded(planf) {
+            " (the plan is superseded: its phases are another plan's)"
+        } else {
+            ""
+        };
+        addops::die(format!(
+            "--plan {planf}: no unchecked phase in its ## Phases checklist{sup}"
+        ))
     }
 
     /// The project: --project or the one this directory is, resolved to a checkout.
