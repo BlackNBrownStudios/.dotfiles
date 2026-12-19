@@ -555,7 +555,7 @@ esac'
   assert_equal "$(jq -c '[.models[] | [.class, .run_type, .done]] | sort' <<<"$output")" '[["fix/s","codex",1],["unclassed","codex",1]]'
 }
 
-@test "kpi: one parity_bad_gap line per non-claude pair, its non-landing share less claude's, null below parity_min_n, and --check trips over the bound (ar-5362)" {
+@test "kpi: one parity_bad_gap line per non-claude pair, its non-landing share less claude's in 7d and 28d, null below parity_min_n, and --check trips over the bound (ar-5362)" {
   kpi_setup
   export BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl" BENCH_DONE_ITEMS_CMD=done-stub
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$ITEMS" > "$SANDBOX/bin/done-stub"
@@ -573,8 +573,8 @@ esac'
   } > "$ITEMS"
   run "$SUBJECT" kpi --json
   assert_success
-  assert_equal "$(jq -c 'to_entries | map(select(.key | startswith("parity_bad_gap_")) | {kpi: .key, v: .value["7d"], n: .value.n, bad_rate: .value.bad_rate, claude_rate: .value.claude_rate, max: .value.threshold}) | sort_by(.kpi)' <<<"$output")" \
-    '[{"kpi":"parity_bad_gap_agy_gemini","v":null,"n":2,"bad_rate":1,"claude_rate":0,"max":0.2},{"kpi":"parity_bad_gap_codex_sol","v":0.75,"n":4,"bad_rate":0.75,"claude_rate":0,"max":0.2}]'
+  assert_equal "$(jq -c 'to_entries | map(select(.key | startswith("parity_bad_gap_")) | {kpi: .key, v: .value["7d"], w: .value["28d"], n: .value.n, bad_rate: .value.bad_rate, claude_rate: .value.claude_rate, max: .value.threshold}) | sort_by(.kpi)' <<<"$output")" \
+    '[{"kpi":"parity_bad_gap_agy_gemini","v":null,"w":null,"n":2,"bad_rate":1,"claude_rate":0,"max":0.2},{"kpi":"parity_bad_gap_codex_sol","v":0.75,"w":0.75,"n":4,"bad_rate":0.75,"claude_rate":0,"max":0.2}]'
   run "$SUBJECT" kpi --check '^parity_bad_gap_'
   assert_failure 1
   assert_line 'parity_bad_gap_codex_sol 0.75 (max 0.2)'

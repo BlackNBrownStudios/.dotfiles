@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# claude-acct usage sources (lib/usage.sh): the Codex and agy rows of sources.conf: rollouts, windows, refusals and their cache.
+# claude-acct usage sources (store usage, src/acct/fetch.rs): the Codex and agy rows of sources.conf: rollouts, windows, refusals and their cache.
 # claude-acct reads no network: usage is seeded as cache files and curl is stubbed. The setup and stubs every claude_acct_*.bats loads are in claude_acct/common.bash.
 # shard-seconds: 29 (estimate from the test count of claude_acct.bats, which main run 46508954763 did not measure; tests/shard.sh reads it until main's table lists this file)
 
@@ -460,7 +460,7 @@ agy_usage() {
   printf '{"payload":{"type":"token_count","rate_limits":{"plan_type":"plus","primary":{"used_percent":1,"window_minutes":300,"resets_at":%s},"secondary":{"used_percent":1,"window_minutes":10080,"resets_at":%s},"rate_limit_reached_type":null}}}\n' \
     $((NOW + 3600)) $((NOW + 84 * 3600)) | codex_log "$HOME/.codex/sessions/2026/11/rollout-a.jsonl"
   week main 30 84
-  # agent-queue answers only the call source_live makes, with n running codex items
+  # agent-queue answers only the call the srclive count makes (lives.rs running_agents), with n running codex items
   queue_running() {
     printf '#!/usr/bin/env bash\n[[ "$*" == "list --json --state running" ]] || exit 2\nfor i in $(seq 1 %s); do echo "{\\"slug\\":\\"c$i\\",\\"agent\\":\\"codex\\"}"; done\n' "$1" > "$SANDBOX/bin/agent-queue"
     chmod +x "$SANDBOX/bin/agent-queue"

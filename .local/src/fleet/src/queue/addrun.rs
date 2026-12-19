@@ -36,7 +36,7 @@ pub(super) const EX_FINISHED: i32 = 4; // mechanism: the exit contract agent-que
 
 /// The call's flags: the add's values after the verb's parse, the caller's identity and the queue's
 /// settings; with the hold world and the lock's common flags besides.
-pub(super) const FLAGS: [&str; 41] = [
+pub(super) const FLAGS: [&str; 42] = [
     "--map",
     "--project",
     "--mode",
@@ -65,6 +65,7 @@ pub(super) const FLAGS: [&str; 41] = [
     "--land",
     "--pull",
     "--pull-ok",
+    "--queue-holds",
     "--caller-item",
     "--me",
     "--plan",
@@ -188,6 +189,7 @@ struct Add<'a> {
     under_way: bool,
     rows: String,
     gates: String,
+    held_board: bool,
     priority: String,
     priority_given: bool,
     takes: String,
@@ -289,7 +291,8 @@ impl Add<'_> {
     }
 
     /// add_hold: under the lock, the add refused when its slug is queued, its work owned or finished,
-    /// or its after: unknown; one the queue does not take files its board row instead (add_board_hold).
+    /// or its after: unknown; one the queue does not take, or that cannot start now (held_board), files
+    /// its board row instead (add_board_hold).
     /// The time it was added.
     fn hold(&self, land_pull: &dyn Fn() -> bool) -> Step<String> {
         let lock = self.lock()?;
@@ -315,7 +318,10 @@ impl Add<'_> {
                 return exit(EX_FINISHED);
             }
         }
-        if !self.rows.is_empty() || !(on(self.c, "--pull-ok") || (self.under_way && land_pull())) {
+        if self.held_board
+            || !self.rows.is_empty()
+            || !(on(self.c, "--pull-ok") || (self.under_way && land_pull()))
+        {
             let rc = self.board_hold(lock)?;
             return exit(rc);
         }
@@ -786,11 +792,13 @@ impl Add<'_> {
                 pull,
                 pulled,
                 rows_filed: self.f("--rows-filed"),
+                queue_holds: on(self.c, "--queue-holds"),
             },
             land_pull,
         )?;
         (self.from, self.after, self.under_way, self.rows, self.gates) =
             (got.from, got.after, got.under_way, got.rows, got.gates);
+        self.held_board = got.held_board;
         Ok(())
     }
 
@@ -863,6 +871,7 @@ impl<'a> Add<'a> {
             under_way: false,
             rows: String::new(),
             gates: String::new(),
+            held_board: false,
             priority: v(c, "--priority").into(),
             priority_given: on(c, "--priority-given"),
             takes: String::new(),

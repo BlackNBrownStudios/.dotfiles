@@ -3,7 +3,8 @@
 # dispatch (its plan: and phases:, else its task's "Phase N of the plan <file>" line), whose box in that plan is
 # still `- [ ]`, is one "<plan> P<n> <slug> <pr>" line and exit 1. The port plan sat with five landed phases
 # unticked because a writer skipped the tick and nothing read the two records against each other.
-# Negative control: the same store with every landed box ticked reads clean.
+# Negative control: the same store with every landed box ticked reads clean. Only an ok close with proof lands a
+# phase (a pr:, a report: or landed_by_other, and not partial: yes): a no-PR ok close with its box open did no work (ar-10505).
 
 setup() {
   load '../../vendor/bats-support/load'
@@ -74,4 +75,24 @@ done_item() {
   assert_output --partial "phase 1 of mp.md already landed on item ar-1"
   assert_output --partial "phase 2 of mp.md already landed on item ar-2"
   assert_output --partial "would queue mp-p3"
+}
+
+@test "a no-PR ok close or a partial landing lands no phase, so it is no drift and add --plan queues it; a report or landed_by_other lands one" {
+  plan x x ' '
+  done_item ar-3 ok 'close_why: re-planned' "Phase 3 of the plan $PLAN: docs"
+  run agent-queue plan-drift
+  assert_success
+  run agent-queue add --plan "$PLAN" --project game --dry-run
+  assert_output --partial "would queue mp-p3"
+  done_item ar-3 ok "pr: BNB/x#3"$'\n'"partial: yes" "Phase 3 of the plan $PLAN: docs"
+  run agent-queue plan-drift
+  assert_success
+  done_item ar-3 ok "end_reason: landed_by_other" "Phase 3 of the plan $PLAN: docs"
+  run agent-queue plan-drift
+  assert_failure 1
+  assert_output "$CANON"$'\tP3\tar-3\t-'
+  done_item ar-3 ok "report: r.md" "Phase 3 of the plan $PLAN: docs"
+  run agent-queue plan-drift
+  assert_failure 1
+  assert_output "$CANON"$'\tP3\tar-3\t-'
 }

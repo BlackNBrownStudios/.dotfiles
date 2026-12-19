@@ -150,17 +150,18 @@ kpi_tokens() {
 }
 
 # parity_kpi <now> -> one {parity_bad_gap_<run type>_<model>: {7d, 28d, n, bad_rate, claude_rate}} per pair of a run type
-# other than the default profile (claude) over the models window (models_json's done non-canary items): its non-landing share, the done items
-# that did not land (no PR, failed, a limit or other unrated end) over all of them, less claude's own share, so
-# a check or doc item that opens no PR weighs the same on both sides. A pair with under parity_min_n (kpi-thresholds, 10)
-# done items has a null gap, never a rate on a handful. `parity_bad_gap_max` bounds every one (ar-5362). The same
-# object carries unrecorded_model_share {7d, 28d: null, n}: the `unrecorded` pairing's done and returned items over
-# every pairing's, held by `unrecorded_model_share_max` (ar-10437).
+# other than the default profile (claude) with a done item in either window, 7d the models window (models_json's done non-canary
+# items) and 28d the same report over 28 days: its non-landing share, the done items that did not land (no PR, failed, a limit
+# or other unrated end) over all of them, less claude's own share over that window, so a check or doc item that opens no PR
+# weighs the same on both sides. A window with under parity_min_n (kpi-thresholds, 10) done items of the pair has a null gap,
+# never a rate on a handful. n, bad_rate and claude_rate are the 7d window's. `parity_bad_gap_max` bounds every one (ar-5362).
+# The same object carries unrecorded_model_share {7d, 28d, n}: the `unrecorded` pairing's done and returned items over
+# every pairing's in each window, held by `unrecorded_model_share_max` (ar-10437).
 parity_kpi() {
   local min=10
   run_types_ok || { echo '{}'; return 0; }
   [ -r "$KPI_THRESHOLDS" ] && min=$(kpi_lines | sed -n 's/^parity_min_n=\([0-9][0-9]*\)$/\1/p' | tail -1)
-  models_json "$1" "" 2>/dev/null | bench_store parity-kpi --min "${min:-10}" --run-types "$DISPATCH_RUN_TYPES" || echo '{}'
+  models_json "$1" "" 2>/dev/null | bench_store parity-kpi --min "${min:-10}" --run-types "$DISPATCH_RUN_TYPES" --wide <(BENCH_QUEUE_DAYS=28 models_json "$1" "" 2>/dev/null) || echo '{}'
 }
 
 

@@ -1154,9 +1154,46 @@ pub fn trainee_pairs(j: &Value) -> Result<Option<String>, String> {
 }
 
 /// parity_kpi: one `parity_bad_gap_<run type>_<model>` per pair of a run type other than the
-/// default over the models window: its non-landing share less the default type's own, null under
-/// `min` done items.
-pub fn parity(j: &Value, min: f64, rt: &RunTypes) -> Value {
+/// default with a done item in either models window, `j` the queue window's report (7d) and `wide`
+/// the 28-day one (null when unread): in each window its non-landing share less the default type's
+/// own over that window, null under `min` done items. `n`, `bad_rate` and `claude_rate` are the
+/// 7d window's.
+pub fn parity(j: &Value, wide: &Value, min: f64, rt: &RunTypes) -> Value {
+    let (narrow, wide) = (gaps(j, min, rt), gaps(wide, min, rt));
+    let mut o: Obj = Vec::new();
+    for key in narrow.iter().chain(&wide).map(|g| &g.key) {
+        if o.iter().any(|(k, _)| k == key) {
+            continue;
+        }
+        let of = |w: &[Gap]| w.iter().rev().find(|g| &g.key == key).cloned();
+        let (n7, n28) = (of(&narrow), of(&wide));
+        let mut v = Vec::new();
+        if let Some(g) = &n7 {
+            v.push(("n".into(), g.n.clone()));
+            v.push(("bad_rate".into(), g.bad.clone()));
+            v.push(("claude_rate".into(), g.base.clone()));
+        }
+        let gap = |g: Option<Gap>| g.map_or(Value::Null, |g| g.gap);
+        v.push(("7d".into(), gap(n7)));
+        v.push(("28d".into(), gap(n28)));
+        put(&mut o, key, Value::Obj(v));
+    }
+    Value::Obj(o)
+}
+
+/// One pair's reading over one models window.
+#[derive(Clone)]
+struct Gap {
+    key: String,
+    n: Value,
+    bad: Value,
+    base: Value,
+    gap: Value,
+}
+
+/// Every pair of a run type other than the default with a done item in a models report, read
+/// against that report's default type.
+fn gaps(j: &Value, min: f64, rt: &RunTypes) -> Vec<Gap> {
     let models = j.at("models").items();
     let num = |r: &Value, k: &str| r.at(k).as_f64().unwrap_or(0.0);
     let base: Vec<&Value> = models
@@ -1165,68 +1202,69 @@ pub fn parity(j: &Value, min: f64, rt: &RunTypes) -> Value {
         .collect();
     let done: f64 = base.iter().map(|r| num(r, "done")).sum();
     let cr = (done != 0.0).then(|| 1.0 - base.iter().map(|r| num(r, "landed")).sum::<f64>() / done);
-    let mut o: Obj = Vec::new();
-    for r in models
+    let rate = |x: f64| cut(x, 3);
+    models
         .iter()
         .filter(|r| r.at("run_type").as_str() != Some(&rt.default) && num(r, "done") > 0.0)
-    {
-        let mut key = String::from("parity_bad_gap_");
-        let mut gap = false;
-        for c in format!("{}_{}", r.at("run_type").text(), r.at("model").text()).chars() {
-            if c.is_ascii_alphanumeric() {
-                key.push(c.to_ascii_lowercase());
-                gap = false;
-            } else if !gap {
-                key.push('_');
-                gap = true;
+        .map(|r| {
+            let mut key = String::from("parity_bad_gap_");
+            let mut gap = false;
+            for c in format!("{}_{}", r.at("run_type").text(), r.at("model").text()).chars() {
+                if c.is_ascii_alphanumeric() {
+                    key.push(c.to_ascii_lowercase());
+                    gap = false;
+                } else if !gap {
+                    key.push('_');
+                    gap = true;
+                }
             }
-        }
-        let b = 1.0 - num(r, "landed") / num(r, "done");
-        let rate = |x: f64| cut(x, 3);
-        let v = Value::Obj(vec![
-            ("n".into(), r.at("done").clone()),
-            ("bad_rate".into(), rate(b)),
-            ("claude_rate".into(), cr.map_or(Value::Null, rate)),
-            (
-                "7d".into(),
-                match cr {
+            let b = 1.0 - num(r, "landed") / num(r, "done");
+            Gap {
+                key,
+                n: r.at("done").clone(),
+                bad: rate(b),
+                base: cr.map_or(Value::Null, rate),
+                gap: match cr {
                     Some(cr) if num(r, "done") >= min => rate(b - cr),
                     _ => Value::Null,
                 },
-            ),
-            ("28d".into(), Value::Null),
-        ]);
-        put(&mut o, &key, v);
-    }
-    Value::Obj(o)
+            }
+        })
+        .collect()
 }
 
 /// unrecorded_model_share: the `unrecorded` pairing's done and returned items, canaries apart,
-/// over every pairing's, in the models window: an item a model ran whose model no start or add
-/// stamped and no session outcome row names. 28d is null: the report reads one window. An empty
-/// window gives no key, so the row reads `-`.
-pub fn unrecorded_share(j: &Value) -> Value {
-    let models = j.at("models").items();
-    let n = |r: &Value| {
-        ["done", "returned"]
+/// over every pairing's: an item a model ran whose model no start or add stamped and no session
+/// outcome row names. 7d reads the models window `j` and 28d the 28-day report `wide` (null when
+/// it is unread or empty); n is the 7d window's. An empty 7d window gives no key, so the row reads `-`.
+pub fn unrecorded_share(j: &Value, wide: &Value) -> Value {
+    let share = |j: &Value| {
+        let models = j.at("models").items();
+        let n = |r: &Value| {
+            ["done", "returned"]
+                .iter()
+                .map(|k| r.at(k).as_f64().unwrap_or(0.0))
+                .sum::<f64>()
+        };
+        let all: f64 = models.iter().map(n).sum();
+        let lost: f64 = models
             .iter()
-            .map(|k| r.at(k).as_f64().unwrap_or(0.0))
-            .sum::<f64>()
+            .filter(|r| r.at("model").as_str() == Some("unrecorded"))
+            .map(n)
+            .sum();
+        (all != 0.0).then(|| (lost / all, all))
     };
-    let all: f64 = models.iter().map(n).sum();
-    if all == 0.0 {
+    let Some((s7, all)) = share(j) else {
         return Value::Obj(Vec::new());
-    }
-    let lost: f64 = models
-        .iter()
-        .filter(|r| r.at("model").as_str() == Some("unrecorded"))
-        .map(n)
-        .sum();
+    };
     Value::Obj(vec![(
         "unrecorded_model_share".into(),
         Value::Obj(vec![
-            ("7d".into(), cut(lost / all, 3)),
-            ("28d".into(), Value::Null),
+            ("7d".into(), cut(s7, 3)),
+            (
+                "28d".into(),
+                share(wide).map_or(Value::Null, |(s, _)| cut(s, 3)),
+            ),
             ("n".into(), Value::Num(all)),
         ]),
     )])
@@ -1422,9 +1460,42 @@ mod tests {
             .collect();
         assert_eq!(rows, ["opus:1", "sonnet:1", "unrecorded:2"]);
         assert_eq!(
-            unrecorded_share(&j).to_json(),
+            unrecorded_share(&j, &Value::Null).to_json(),
             r#"{"unrecorded_model_share":{"7d":0.5,"28d":null,"n":4}}"#
         );
-        assert_eq!(unrecorded_share(&v(r#"{"models":[]}"#)).to_json(), "{}");
+        assert_eq!(
+            unrecorded_share(&j, &j).to_json(),
+            r#"{"unrecorded_model_share":{"7d":0.5,"28d":0.5,"n":4}}"#
+        );
+        assert_eq!(unrecorded_share(&v(r#"{"models":[]}"#), &j).to_json(), "{}");
+    }
+
+    #[test]
+    fn a_parity_gap_reads_each_window_on_its_own_items_and_baseline() {
+        let w = |rows: &str| v(&format!(r#"{{"models":[{rows}]}}"#));
+        let claude = |done: u32, landed: u32| {
+            format!(r#"{{"run_type":"claude","model":"opus","done":{done},"landed":{landed}}}"#)
+        };
+        let pair = |m: &str, done: u32, landed: u32| {
+            format!(r#"{{"run_type":"codex","model":"{m}","done":{done},"landed":{landed}}}"#)
+        };
+        // sol: 4 done in 7d, under min 10; 12 in 28d. mini: only in 28d. idle: no done in either.
+        let d7 = w(&[claude(10, 10), pair("sol", 4, 1), pair("idle", 0, 0)].join(","));
+        let d28 = w(&[
+            claude(40, 30),
+            pair("sol", 12, 6),
+            pair("mini", 10, 10),
+            pair("idle", 0, 0),
+        ]
+        .join(","));
+        assert_eq!(
+            parity(&d7, &d28, 10.0, &rt()).to_json(),
+            r#"{"parity_bad_gap_codex_sol":{"n":4,"bad_rate":0.75,"claude_rate":0,"7d":null,"28d":0.25},"parity_bad_gap_codex_mini":{"7d":null,"28d":-0.25}}"#
+        );
+        // an unread 28d report reads every 28d gap null and keeps the 7d pairs
+        assert_eq!(
+            parity(&d7, &Value::Null, 4.0, &rt()).to_json(),
+            r#"{"parity_bad_gap_codex_sol":{"n":4,"bad_rate":0.75,"claude_rate":0,"7d":0.75,"28d":null}}"#
+        );
     }
 }
