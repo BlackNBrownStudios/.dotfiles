@@ -18,7 +18,7 @@ load 'agent_land_head_catchup'
   assert_output --partial "head failed: HEAD 01234567 is not the PR's head aaaaaaaa: run from the PR's checkout: /srv/wt/r-pr-42"
   run grep -c -- '--action land-failed' "$LOG"
   assert_output 0
-  run grep -c 'git fetch\|pr edit\|pr checks\|pr merge\|^notes' <(not_recorded)
+  run grep -c ' fetch -q\|pr edit\|pr checks\|pr merge\|^notes' <(not_recorded)
   assert_output 0
 }
 

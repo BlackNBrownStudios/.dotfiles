@@ -156,9 +156,9 @@ pub const TABS: [Tab; 16] = [
             "board",
             "sprints",
             "deliverables",
-            "coverage",
             "stages",
             "requirements",
+            "coverage",
         ],
         // The project list, every project's rows on one board (the Board tab until 2026-11-12),
         // every project's open and queued sprints with its last score (once Board's table,
@@ -186,15 +186,12 @@ pub const TABS: [Tab; 16] = [
                 title: "Deliverables",
                 sections: &["deliverables"],
             },
-            Inner {
-                id: "coverage",
-                title: "Coverage",
-                sections: &["coverage"],
-            },
+            // The stage ladder, then Coverage: every product's departments against what its stage
+            // requires (Coverage's own inner tab until 2026-12-18).
             Inner {
                 id: "ladder",
                 title: "Ladder",
-                sections: &["stages", "requirements"],
+                sections: &["stages", "requirements", "coverage"],
             },
         ],
     },
@@ -237,7 +234,7 @@ pub const TABS: [Tab; 16] = [
     // Every agent at work: the sessions (one row each, an opened one's page), the runners that
     // work on their own (agentctl's lanes and budgets, each with its page), and the shepherd's
     // pass. Runners keeps the `fleet` section id (Fleet was its own tab until 2026-11-12), so
-    // `#fleet` and `hub --tab fleet` land on it, as `ci` does on Infra's Runners.
+    // `#fleet` and `hub --tab fleet` land on it, as `ci` does on Infra's CI runners.
     Tab {
         id: "sessions",
         site: "agents",
@@ -389,16 +386,17 @@ pub const TABS: [Tab; 16] = [
     // the `settings` CLI is the one writer). Fleet is one shared table of every key whose
     // `settings_page::inner_of` is `fleet` (`settings_rows::SettingRow`, its section a column and a
     // facet); Bars is the KPI bars the same way; intake's and dispatch's are Flow's link
-    // panels (`gates`, `controls`), and home-config's app flags are Releases' Flags. Switches and
-    // Watches are the live state that has a writer of its own (holds, the pause, the machine mode, a
-    // Sentinel watch's pause: `hub_core::settings_live`), which the page reads and calls.
+    // panels (`gates`, `controls`), and home-config's app flags are Releases' Flags. Switches is
+    // the live state that has a writer of its own (holds, the machine mode:
+    // `hub_core::settings_live`), which the page reads and calls; a Sentinel watch's pause and
+    // quarantine are on Alerts' Watches.
     Tab {
         id: "settings",
         site: "agents",
         group: "Setup",
         title: "Settings",
         question: "What can I change on the fleet, and what is changed from its default?",
-        sections: &["settings", "bars", "switches", "watches"],
+        sections: &["settings", "bars", "switches"],
         inner: &[
             Inner {
                 id: "fleet",
@@ -414,11 +412,6 @@ pub const TABS: [Tab; 16] = [
                 id: "switches",
                 title: "Switches",
                 sections: &["switches"],
-            },
-            Inner {
-                id: "watches",
-                title: "Watches",
-                sections: &["watches"],
             },
         ],
     },
@@ -488,7 +481,7 @@ pub const TABS: [Tab; 16] = [
             },
             Inner {
                 id: "runners",
-                title: "Runners",
+                title: "CI runners",
                 sections: &["ci", "waiting", "local"],
             },
             Inner {
@@ -518,7 +511,7 @@ pub const TABS: [Tab; 16] = [
             },
         ],
     },
-    // The channels (`hub_core::releases`) and each opened row, then Flow: one project's CI and
+    // The channels (`hub_core::releases`) and each opened row, then Timeline: one project's CI and
     // release runs as swimlanes over a window (`hub_core::lanes`). Every CI run, the ones tied to a
     // release included, is Infra's Runs (`release:*`); the Apps page ends in a linked count of them.
     Tab {
@@ -538,7 +531,7 @@ pub const TABS: [Tab; 16] = [
             },
             Inner {
                 id: "flow",
-                title: "Flow",
+                title: "Timeline",
                 sections: &["swimlanes"],
             },
             // home-config's app flags (`hub_core::app_flags`): what each app's flag file says on
@@ -706,6 +699,10 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     // Fleet's KPI section: the scorecard's bars are targets, not controls, so they have their own
     // inner tab and Fleet reads as its systems (2026-12-08, the human: "seems like giant list").
     ("settings", "settings-kpi", "settings", "bars"),
+    // Settings' Watches inner tab: one Watches table, Alerts', with each watch's pause and
+    // quarantine on its row (2026-12-18, P3 of after-teh-kblab-refafotdc-cached-teacup.md).
+    ("settings", "watches", "alerts", "watches"),
+    ("settings", "settings-watches", "alerts", "watches"),
     // Home's Running list: Flow's one table under the running chip holds every running item,
     // with its session (2026-11-23, p1 of waht-noise-would-you-jolly-cosmos.md).
     ("home", "running", "flow", "state"),
@@ -803,6 +800,8 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("#settings/settings-kinds", "#flow/controls"),
     ("#settings/settings-apps", "#releases/flags"),
     ("#settings/settings-kpi", "#settings/bars"),
+    ("#settings/watches", "#alerts/watches"),
+    ("#settings/settings-watches", "#alerts/watches"),
     ("#settings/set-apps", "#releases/flags"),
     ("#settings/apps", "#releases/flags"),
     ("#home/vitals", "#kblab/agents"),
@@ -1099,7 +1098,7 @@ pub fn resolve(name: &str) -> Option<&'static Tab> {
 }
 
 /// The section a retired name opens on its new tab, when that name is one of the tab's
-/// sections (`ci` -> Infra's Runners head) or its `MOVED` row names one (`today` -> Log's
+/// sections (`ci` -> Infra's CI runners head) or its `MOVED` row names one (`today` -> Log's
 /// Day), so an old link lands where its content went.
 pub fn section(name: &str) -> Option<&'static str> {
     let n = name.trim().to_ascii_lowercase();
@@ -1139,8 +1138,9 @@ pub fn inner_count(inner: &Inner, flagged: &[&str]) -> usize {
 }
 
 /// Why a tab's groups are not sound: `sections` must be each inner tab's, in that order, which
-/// puts every section in exactly one place.
-pub fn groups_check(tab: &Tab) -> Result<(), String> {
+/// puts every section in exactly one place. The layout tests hold every tab to it.
+#[cfg(test)]
+fn groups_check(tab: &Tab) -> Result<(), String> {
     if tab.inner.is_empty() {
         return Ok(());
     }

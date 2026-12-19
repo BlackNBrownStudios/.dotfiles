@@ -66,8 +66,8 @@ const summary = (n, cols, chips = {}) => ({
 });
 const cut = (rows, cols, chips) => ({ rows, table: summary(rows.length, cols, chips) });
 // What settings.rs answers for a page or the live switches written here in their old one-list
-// shape: the projects as Flow's two tables, the holds and watches each with its table and the
-// holds' `held`. Data already in the served shape passes through.
+// shape: the projects as Flow's two tables, the holds with its table and
+// `held`. Data already in the served shape passes through.
 // /api/settings carries no projects (they are Flow's own read, /api/settings/projects): a test's page keeps them for its helpers.
 // Its Fleet and Bars keys are each one table of SettingRow rows (an item plus its section's title),
 // and its groups only Flow's (intake, dispatch).
@@ -86,7 +86,6 @@ const servedProjects = (p) => {
 const servedLive = (l) => (!l || l.holds.table ? l : {
   ...l,
   holds: { ...l.holds, ...cut(l.holds.rows, ["resource", "kind", "by", "since", "until", "why"], { standing: l.holds.rows.filter((r) => r.level === "warn").length }), held: l.holds.rows.map(({ resource, by, until, level }) => ({ resource, by, until, level })) },
-  watches: { ...l.watches, ...cut(l.watches.rows, ["watch", "state", "severity", "system", "checks", "quarantine"]) },
 });
 const sched = (o) => ({ value: "300", from: "-", until: "-", by: "hand", state: "In force", start: null, can_end: true, ...o });
 const item = (o) => ({
@@ -407,8 +406,7 @@ test("each inner tab draws and reads only its own source, and each read runs onl
   await tick(); await tick();
   assert.deepEqual(reads(), ["/api/settings"], "Fleet reads the registry alone");
   assert.doesNotMatch(box.innerHTML, /data-in="switches"/, "Fleet draws no other part");
-  // Watches shares Switches' read, which is still fresh: it draws from it and reads nothing.
-  for (const [id, want, sec] of [["switches", ["/api/settings/live"], "settings-switches"], ["watches", [], "settings-watches"]]) {
+  for (const [id, want, sec] of [["switches", ["/api/settings/live"], "settings-switches"]]) {
     asked = [];
     run(`innerGo("settings", "${id}")`);
     await tick(); await tick();
@@ -418,8 +416,8 @@ test("each inner tab draws and reads only its own source, and each read runs onl
   }
   run(`innerGo("settings", "fleet")`);
   assert.equal(run("settingsShows(SETTINGS_LIVE)"), false);
-  run(`innerGo("settings", "watches")`);
-  assert.equal(run("settingsShows(SETTINGS_LIVE)"), true, "the live read keeps running on Watches");
+  run(`innerGo("settings", "switches")`);
+  assert.equal(run("settingsShows(SETTINGS_LIVE)"), true, "the live read runs on Switches");
   run("st.tab = 'stack'");
   assert.equal(run("settingsShows(SETTINGS_LIVE)"), false, "and stops once the tab is left");
   run("st.tab = 'settings'; st.arg = ''");
@@ -560,18 +558,16 @@ test("every old Settings link to dispatch's controls opens Flow's dispatch panel
 });
 
 const holdRow = (o) => ({ resource: "dispatch", kind: "resource", by: "human", since: "Mon 08:00", until: "Mon 12:00", reason: shown("deploy window"), can_release: true, level: "ok", ...o });
-const watchRow = (o) => ({ name: "disk", state: "OK", level: "ok", severity: "high", system: "fleet", what: shown("The disk is under 90 percent"), paused: false, quarantine: null, can_quarantine: false, ...o });
 const live = (o = {}) => ({
   holds: { error: null, hours: [1, 4, 12, 24], rows: [], on_flow: [] },
   mode: { error: null, mode: "full", level: "high", by: "clock", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: false, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }] },
-  watches: { error: null, tripped: 0, paused: 0, quarantined: 0, hours: [4, 24, 72, 168], rows: [watchRow()] },
   ...o,
 });
 const showLive = (l, arg = "switches") => {
   nowLive = l; now = page([item()]);
   run(`st.tab = 'settings'; st.arg = '${arg}'`);
   Object.assign(run("sset"), { data: served(now), err: null, open: {}, draft: {}, msg: {}, hist: {} });
-  Object.assign(run("slive"), { data: servedLive(l), err: null, msg: {}, ask: "", draft: { hours: "4", holdReason: "", qHours: "24", qWhy: "" }, qopen: "", toast: null, lease: { out: "", err: "" } });
+  Object.assign(run("slive"), { data: servedLive(l), err: null, msg: {}, ask: "", draft: { hours: "4", holdReason: "" }, toast: null, lease: { out: "", err: "" } });
   run("settingsRender()");
   asked = [];
   answer = () => done;
@@ -580,12 +576,12 @@ const showLive = (l, arg = "switches") => {
 const lclick = (lk, la = "", yes = false) => click({ lk, la, ...(yes ? { yes: "" } : {}) });
 const posted = () => asked.filter(([u, b]) => b !== undefined);
 
-test("the strip has the four inner tabs, neither Intake nor Projects, and Switches and Watches each draw in their own group", () => {
+test("the strip has the three inner tabs, neither Intake, Projects nor Watches (on Alerts), and Switches draws in its own group", () => {
   const h = showLive(live());
-  assert.deepEqual([...h.matchAll(/data-itab="(\w+)"/g)].map((m) => m[1]), ["fleet", "bars", "switches", "watches"]);
+  assert.deepEqual([...h.matchAll(/data-itab="(\w+)"/g)].map((m) => m[1]), ["fleet", "bars", "switches"]);
   assert.match(h, /<div data-in="switches"[^>]*><h2 class="sec" id="sec-settings-switches">Switches/);
   assert.doesNotMatch(h, /Fleet pause|agentctl pause/, "the runners hold is the stop, shown under Holds");
-  assert.match(showLive(live(), "watches"), /<div data-in="watches"[^>]*><h2 class="sec" id="sec-settings-watches">Watches <span class="n">1<\/span>/);
+  assert.doesNotMatch(h, /data-qopen|\/api\/settings\/watch/, "a watch's pause and quarantine are on Alerts");
 });
 
 // The Hold form names its resource: a stage's hold is its switch on Flow, so none is the default.
@@ -743,57 +739,6 @@ test("the machine mode row links Infra and CI", () => {
   assert.match(h, /<a href="#infra\/machines">Infra<\/a> and <a href="#ci">CI<\/a>/);
 });
 
-test("a watch's pause asks first and its resume does not, each posting the name and the state wanted", async () => {
-  let h = showLive(live({ watches: { error: null, tripped: 1, paused: 1, quarantined: 0, hours: [4, 24], rows: [watchRow({ state: "TRIP", level: "bad" }), watchRow({ name: "lag", paused: true })] } }), "watches");
-  assert.match(h, /1 tripped, 1 paused|2 watches, 1 tripped, 1 paused/);
-  assert.match(h, /<span class="cchip state">Paused \(was OK\)<\/span>/);
-  lclick("watch-pause", "disk");
-  assert.deepEqual(posted(), []);
-  lclick("watch-pause", "disk", true);
-  await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[0], ["/api/settings/watch", JSON.stringify({ name: "disk", paused: true })]);
-  asked = [];
-  lclick("watch-resume", "lag");
-  await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[0], ["/api/settings/watch", JSON.stringify({ name: "lag", paused: false })]);
-});
-
-test("a red watch takes a quarantine with a span and a reason, and a quarantined one ends it", async () => {
-  const red = watchRow({ name: "disk", state: "TRIP", level: "bad", can_quarantine: true });
-  const held = watchRow({ name: "lag", state: "TRIP", level: "bad", can_quarantine: true, quarantine: { until: "Tue 1 Dec 14:30", owner: "human", why: shown("waits on the vendor") } });
-  const calm = watchRow({ name: "ok-one" });
-  let h = showLive(live({ watches: { error: null, tripped: 2, paused: 0, quarantined: 1, hours: [4, 24, 72, 168], rows: [red, held, calm] } }), "watches");
-  assert.match(h, /2 tripped, 0 paused, 1 quarantined/);
-  assert.equal(h.match(/data-qopen="disk"/g).length, 1, "only the red, unquarantined watch offers one");
-  assert.doesNotMatch(h, /data-qopen="ok-one"/);
-  assert.match(h, /quarantined until Tue 1 Dec 14:30 by human/);
-  assert.match(h, /TRIP\/Q/, "a quarantined red is marked");
-  assert.match(h, /data-lk="unquarantine" data-la="lag"/);
-  click({ qopen: "disk" });
-  h = box.innerHTML;
-  assert.match(h, /<option value="168">7 days<\/option>/);
-  assert.match(h, /data-lf="qWhy"/);
-  fire("input", { type: "input", target: { dataset: { lf: "qHours" }, value: "72" } });
-  fire("input", { type: "input", target: { dataset: { lf: "qWhy" }, value: "  waits on the upstream fix " } });
-  lclick("quarantine", "disk");
-  await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[0], ["/api/settings/quarantine", JSON.stringify({ name: "disk", hours: 72, why: "waits on the upstream fix" })]);
-  assert.equal(run("slive.qopen"), "", "the form closes once it was taken");
-  asked = [];
-  lclick("unquarantine", "lag");
-  await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[0], ["/api/settings/unquarantine", JSON.stringify({ name: "lag" })]);
-  // Negative control: a refusal stays under the watches, and the form stays open with its words.
-  showLive(live({ watches: { error: null, tripped: 1, paused: 0, quarantined: 0, hours: [4, 24], rows: [red] } }), "watches");
-  click({ qopen: "disk" });
-  fire("input", { type: "input", target: { dataset: { lf: "qWhy" }, value: "flaky" } });
-  answer = () => refuse("no watch named disk");
-  lclick("quarantine", "disk");
-  await tick(); await tick(); await tick();
-  assert.match(box.innerHTML, /no watch named disk/);
-  assert.equal(run("slive.qopen"), "disk");
-});
-
 test("a project's focus on Flow's dispatch panel is a pick on the Projects tab's own route: normal clears it, focus takes a length", async () => {
   const on = { profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", prio: "focus", focus_until: "12-01 14:30" };
   const off = { ...on, name: "calm", prio: "normal", focus_until: "" };
@@ -914,18 +859,6 @@ test("Renew lease asks, runs the action table's renew and shows what fleet-lease
   answer = () => done;
 });
 
-test("a quarantine with no reason typed posts nothing and says so under the watches, the form open", async () => {
-  const red = watchRow({ name: "disk", state: "TRIP", level: "bad", can_quarantine: true });
-  showLive(live({ watches: { error: null, tripped: 1, paused: 0, quarantined: 0, hours: [4, 24], rows: [red] } }), "watches");
-  click({ qopen: "disk" });
-  fire("input", { type: "input", target: { dataset: { lf: "qWhy" }, value: "   " } });
-  lclick("quarantine", "disk");
-  await tick(); await tick(); await tick();
-  assert.deepEqual(posted(), [], "a blank reason is not sent");
-  assert.match(box.innerHTML, /id="live-msg-watch">Say what the red waits on\./);
-  assert.equal(run("slive.qopen"), "disk", "the form stays open");
-});
-
 test("a failed re-read of the switches keeps them and says above them that they were not read", () => {
   showLive(live());
   run(`slive.err = "Could not read settings (HTTP 502)."; settingsRender()`);
@@ -945,7 +878,7 @@ test("a mode write whose re-read fails toasts with no Undo and says why", async 
   assert.doesNotMatch(box.innerHTML, /data-undo/);
 });
 
-test("Holds and Watches are shared tables, each reading the live switches with its own view keys and the other's kept", async () => {
+test("Holds is a shared table, reading the live switches with its own view keys", async () => {
   const h = showLive(live({ holds: { ...live().holds, rows: [holdRow({ resource: "unity" })] } }));
   assert.match(h, /<div data-tbl="h">/, "the holds' bar and rows are one block with their prefix");
   assert.match(h, /id="set-holds-q"/, "the holds have a search box");
@@ -955,10 +888,6 @@ test("Holds and Watches are shared tables, each reading the live switches with i
   run(`liveHoldT.view({ q: "kind:claim" })`);
   await tick(); await tick();
   assert.ok(asked.some(([u]) => u === "/api/settings/live?hq=kind%3Aclaim"), JSON.stringify(asked));
-  asked = [];
-  run(`liveWatchT.view({ s: "red" })`);
-  await tick(); await tick();
-  assert.ok(asked.some(([u]) => u === "/api/settings/live?hq=kind%3Aclaim&ws=red"), JSON.stringify(asked));
   run("st.views.settings = ''");
 });
 

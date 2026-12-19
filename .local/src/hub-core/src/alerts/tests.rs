@@ -1260,3 +1260,51 @@ fn the_alerts_tab_sends_its_tone_a_nodata_tab_neutral() {
         assert_eq!(v["tone"], tone, "{level:?}");
     }
 }
+
+/// A watch as Alerts' table holds one, paused or quarantined (Settings' Watches until 2026-12-18).
+fn held_watch(name: &str, state: &str, system: &str, paused: bool, quarantined: bool) -> Watch {
+    Watch {
+        watch: name.into(),
+        state: state.into(),
+        system: system.into(),
+        what: crate::display::Shown::note(&format!("{name} checks the {system} queue")),
+        paused,
+        quarantine: quarantined.then(|| runner::Quarantine {
+            until: "12-08 10:00".into(),
+            owner: "human".into(),
+            why: crate::display::Shown::note("waits on the runner fix"),
+        }),
+        ..Watch::default()
+    }
+}
+
+#[test]
+fn a_paused_watch_is_under_paused_only_and_a_quarantined_one_keeps_its_state_too() {
+    use crate::table::View;
+    let ws = vec![
+        held_watch("ci-red", "TRIP", "ci", false, true),
+        held_watch("disk-full", "ERROR", "infra", false, false),
+        held_watch("queue-age", "OK", "fleet", false, false),
+        held_watch("old-probe", "TRIP", "ci", true, false),
+    ];
+    let names = |q: &str, s: &str| {
+        View::new::<Watch>(q, s, "", "")
+            .apply(&ws)
+            .iter()
+            .map(|w| w.watch.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names("", "trip"),
+        ["ci-red"],
+        "a paused watch is not tripped"
+    );
+    assert_eq!(names("", "paused"), ["old-probe"]);
+    assert_eq!(names("", "quarantined"), ["ci-red"]);
+    assert_eq!(names("system:ci", ""), ["ci-red", "old-probe"]);
+    assert_eq!(
+        names("runner fix", ""),
+        ["ci-red"],
+        "a word finds a quarantine's why"
+    );
+}

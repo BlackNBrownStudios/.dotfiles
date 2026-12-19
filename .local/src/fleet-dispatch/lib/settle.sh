@@ -50,7 +50,9 @@ reap_settle() {
   settle_row "$1" "$it"
   # Closed, its mark goes at once: an item put back (agent-queue reopen) starts with no miss on record.
   [ "$(item_state "$1" "$it")" != "done" ] || reap_seen "$1"
-  [ -n "${6:-}" ] || reap_archive "$1" "$2" "$3" "${7:-}" "$it"
+  # Only a host that does not answer (host_lost) keeps its tree: a reboot or OOM kill leaves the worker up, and the trees
+  # left there held slots every wt new scanned, 18 s of an hp-victus launch (ar-10366).
+  [ "${why%%$'\t'*}" = "host ${6:-} lost" ] || reap_archive "$1" "$2" "$3" "${7:-}" "$it"
 }
 
 # run_liveness <agent> <var> -- sets <var> to the witness a run of this agent is judged gone by: its run type's
@@ -243,7 +245,7 @@ reap_move() { local -x AGENT_QUEUE_BY=$REAP_BY; agent-queue move "$@"; }
 watch_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == 'fix(red): '* ]]; }
 
 # reap_close_ok <slug> <item json> <session> <state> <what> -> 0 once the item closed done ok. A red
-# watch item closes ok only once its watch reads OK (agent-queue watch_close_check): until then it waits
+# watch item closes ok only once its watch reads OK (agent-queue red-close-check): until then it waits
 # in review, each pass trying the close again, and after DISPATCH_ORPHAN_HOURS one row says <what> did
 # not clear it (reap_stuck), so a fix that did not hold is not left there. Each pass's close is the
 # recheck, so the item closes on the first pass after its watch reads OK. 1 on any refusal; the watch
@@ -271,7 +273,7 @@ reap_close_ok() {
     reap_move "$1" review --if "$4" >/dev/null && note_add "$1" "$2" "session $3 ended; $5 and its open PR waits on its validate item's verdict, whose agent-land closes it"
   fi
   [ "$rc" = 6 ] || return 1
-  # exit 6 is a watch that still trips, or for a red item with no watch its cause triage still lists (red_close_check)
+  # exit 6 is a watch that still trips, or for a red item with no watch its cause triage still lists (red-close-check)
   still="its watch still trips"; [ -n "$(json_watch "$2")" ] || still="its cause is still red"
   if [ "$4" != review ]; then
     reap_move "$1" review --if "$4" >/dev/null || return 1
@@ -282,7 +284,7 @@ reap_close_ok() {
   return 1
 }
 
-# reap_red_causes <item json> -> the file of this pass's red causes list when red_close_check reads it for the item
+# reap_red_causes <item json> -> the file of this pass's red causes list when red-close-check reads it for the item
 # (red_cause_needs), for its close's RED_CAUSES_FILE; nothing for any other item. The first such close of a pass reads
 # the list into $DIR/red-causes, which cmd_reap removes a pass, so N parked red items cost one read of about 8 s, not N
 # (code-review of ar-9813). A list that cannot be read is said once and leaves the file empty: the pass's closes find
@@ -876,7 +878,7 @@ settle_item() {
       agent-queue set "$1" "lost=$3${sids:+ $sids}" ${br:+"salvage=$br"} ${oom:+"oom=$oom"} >/dev/null ||
         logline "reaped $2: queue item $1 requeued, but lost: and salvage: did not record: its next brief starts from the trunk"
       note_add "$1" "$it" "session $2 $was; requeued from ${br:-${pr:-the trunk}}"
-      dispatch_event reaped "$(jq -r '.project // empty' <<<"$it")" "$cause" --item "$1" --why "item was $st"
+      dispatch_event reaped "$(jq -r '.project // empty' <<<"$it")" "$cause" --item "$1" --id "$(chain_row_key "$it")" --why "item was $st"
       logline "reaped $2: $cause, queue item $1 requeued from ${br:-${pr:-the trunk}}"
       echo "requeued queue item $1 ($said)"
       return 0
@@ -907,7 +909,7 @@ settle_item() {
     return 0 ;;
   esac
   # An item reap_stuck holds (a merged PR with no merge commit, or a red item whose watch or cause is still red) logs once, not every pass.
-  [ -e "$DIR/stuck/$1" ] || dispatch_event reaped "$(jq -r '.project // empty' <<<"$it")" "session $2 gone" --item "$1" --why "item was $st"
+  [ -e "$DIR/stuck/$1" ] || dispatch_event reaped "$(jq -r '.project // empty' <<<"$it")" "session $2 gone" --item "$1" --id "$(chain_row_key "$it")" --why "item was $st"
   if [ -n "$pr" ]; then
     case "$state" in
     MERGED)
@@ -1005,8 +1007,8 @@ settle_closed() {
 # <sha>). The comment with the close is the newest one made at most DISPATCH_CLOSE_COMMENT_S before closedAt
 # (gh pr close -c posts it a second before), so an older note or any reply after the close is no reason. rc 1 for
 # any other item, a close with no such comment or one that cites none; rc 2 when the PR cannot be read, so reap
-# waits for the next pass instead of failing it. GitHub only, as adopt-prs is: so_forgejo_pr carries no
-# closedAt or comments, so a Forgejo PR's close reads as citing none (rc 1) and fails as before. The comment
+# waits for the next pass instead of failing it. GitHub only, though adopt-prs adopts Forgejo PRs too (ar-9902):
+# so_forgejo_pr carries no closedAt or comments, so a Forgejo PR's close reads as citing none (rc 1) and fails. The comment
 # goes on the row's id comment, so "<!--", "-->" and non-ASCII are blanked.
 adopt_close_decision() {
   local raw text id ask ans slug about

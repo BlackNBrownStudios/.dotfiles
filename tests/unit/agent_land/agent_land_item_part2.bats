@@ -227,6 +227,18 @@ other_checkout() {
   assert_equal "$(jq -r '"\(.state) \(.project)"' <<<"$output")" 'done dotfiles'
 }
 
+@test "a file list past a pipe's buffer with no project map credits nothing and is no failure (#6372 CI)" {
+  # attribute exits 0 unread when the map is no file; piped to it under pipefail, the writer's
+  # SIGPIPE read as "not credited ()", a race only a busy runner lost. 5000 paths always lose it.
+  item wide
+  export AGENT_QUEUE_PROJECT_MAP="$SANDBOX/no-map.json"
+  seq -f 'docs/wide/file-%05g.md' 5000 >"$NOTES_FIXTURE/files"
+  run "$LAND" 42 --item wide
+  assert_success
+  assert_line 'item: wide done with pr:o/r#42'
+  refute_output --partial 'not credited'
+}
+
 @test "a lock timeout on the item step is retried: the item still gets the PR and moves to done" {
   item tidy-loader
   lock_busy set 2

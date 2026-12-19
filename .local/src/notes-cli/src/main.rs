@@ -4,6 +4,9 @@
 //!
 //! Everything here is pure Rust (chrono for dates) so behaviour is identical on
 //! macOS and Linux — no GNU-vs-BSD `date`/`sed`/`stat` divergence.
+// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses,
+// and on a pub item only tests call (a bin exports nothing, so pub hides no caller).
+#![warn(unused_crate_dependencies, dead_code_pub_in_binary)]
 
 mod admission;
 mod agent_sheet;
@@ -914,6 +917,17 @@ enum PtaskCmd {
     /// once fleet-dispatch reads every gate it carries clear. A row already on Tasks is a no-op;
     /// no such row exits 1
     Release {
+        /// The row's id, as `ar-142`
+        id: String,
+    },
+    /// The open row with this id off `## Tasks` to the end of `## Waiting`, its block whole: what
+    /// a held writer runs right after it gates a row. Refuses a row with no `#after/`, `#at/` or
+    /// `#ask/` gate; a started row stays on the board unless --unstart; a row already waiting is
+    /// a no-op; no such row exits 1
+    Wait {
+        /// Un-start a started row (`[ ]`, its `run:` stamp gone) and move it in one write
+        #[arg(long)]
+        unstart: bool,
         /// The row's id, as `ar-142`
         id: String,
     },

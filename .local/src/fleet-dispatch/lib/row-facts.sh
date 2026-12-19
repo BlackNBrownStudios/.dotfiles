@@ -728,11 +728,26 @@ judged_keys() {
     else empty end | @tsv' "$VERDICTS" 2>/dev/null
 }
 
+# signed_ok <gates> -> 0 when a cleared gate is the human's sign-off (policy.md compliance): an answered
+# #ask/<id>/<option> (never /left, /line or /project), or a bare #ask/<sheet> a decision sheet the human answered left
+# as its start (settle_sheet_line); any other bare #ask/<id> clears on any answer, so it signs nothing (ar-10537).
+signed_ok() {
+  local g
+  for g in $1; do
+    case "$g" in
+      ask/*/left | ask/*/line | ask/*/project | ask/*/*/*) ;;
+      ask/*/*) return 0 ;;
+      ask/?*) [[ "$(human_decision "${g#ask/}")" != "$SHEET_Q"* ]] || return 0 ;;
+    esac
+  done
+  return 1
+}
+
 # cmd_candidates -> one JSON line per open row a worker takes (with SUGGEST=1, every agent row too)
 # that no verdict holds, with its details. A #plan row waits for inbox-plan and is left out; suggest
 # shows it as blocked, and so a row with a gate not yet clear (gate_wait), shown as its `gate_wait`;
 # an agent-owned row (`owner`: its #owner/ tag, else its sheet) whose gates all cleared is `gated`: committed
-# work, which picks takes with no verdict (a human-owned row is still judged, since only the verdict says the
+# work, which picks takes with no verdict save `failed` or a compliance skip no sign-off lifts (`signed`, signed_ok; compliance_held, ar-10537) (a human-owned row is still judged, since only the verdict says the
 # human's row is agent work). `owner` also picks the worker and is the verdict key (ar-7683); `lane` is the owner the
 # list was read by, where every write goes. When the
 # gates could not be read (GATES_FAILED) it lists no row but under suggest. CLEANUP_ONLY,
@@ -741,7 +756,7 @@ judged_keys() {
 # command, and a pass's one judge read, so not once per read), and suggest lists its agent rows with that reason.
 cmd_candidates() {
   local judged table prof name sheet _v stage draft scope repo lane key text rank worker tier line today nobody active poff recs
-  local x planned dj dsig plan off kind board gates gwait pidle fgates prio priority cleanup sprint uncommitted rsize own
+  local x planned dj dsig plan off kind board gates gwait pidle fgates prio priority cleanup sprint uncommitted rsize own signed
   today=${DISPATCH_TODAY:-$(date +%F)}
   judged=$(judged_keys)
   table=$(workers)
@@ -807,11 +822,11 @@ cmd_candidates() {
           cleanup_row_set "$name" "$text"; cleanup=$CLEANUP
           prio_word_set "$prio" "$cleanup"; priority=$PRIORITY
           row_sprint_set "$name" "$key"; sprint=$SPRINT uncommitted=$UNCOMMITTED
-          row_size_set "$text"; rsize=$SIZE
+          row_size_set "$text"; rsize=$SIZE signed=''; ! signed_ok "$fgates" || signed=1
           recs+="$key$ROW_US$text$ROW_US$dj$ROW_US$dsig$ROW_US$planned$ROW_US$plan$ROW_US$line$ROW_US$prio$ROW_US"
           recs+="$priority$ROW_US$tier$ROW_US$worker$ROW_US$rank$ROW_US$cleanup$ROW_US$sprint$ROW_US$uncommitted$ROW_US$nobody$ROW_US"
           recs+="$kind$ROW_US${KIND_RANK[${kind:-_}]:-1}$ROW_US${FLT["$name"$'\t'"$lane"$'\t'"$key"]:-0}$ROW_US$rsize$ROW_US$off$ROW_US"
-          recs+="${RNK["$name"$'\t'"$lane"$'\t'"$key"]:-null}$ROW_US$gates$ROW_US$gwait$ROW_US${RLD["$name"$'\t'"$lane"$'\t'"$key"]:-}$ROW_US$own$ROW_RS"
+          recs+="${RNK["$name"$'\t'"$lane"$'\t'"$key"]:-null}$ROW_US$gates$ROW_US$gwait$ROW_US${RLD["$name"$'\t'"$lane"$'\t'"$key"]:-}$ROW_US$own$ROW_US$signed$ROW_RS"
         done <<<"$board"
         [ -z "$recs" ] || jq -Rsc --arg profile "$prof" --arg project "$name" --arg stage "$stage" \
           --arg repo "$repo" --arg today "$today" \
@@ -821,7 +836,7 @@ cmd_candidates() {
             | .[8] as $priority | (.[9] | fromjson) as $tier | .[10] as $worker | (.[11] | fromjson) as $wrank
             | (.[12] | fromjson) as $cleanup | (.[13] | fromjson) as $sprint | (.[14] | fromjson) as $uncommitted
             | .[15] as $nobody | .[16] as $kind | (.[17] | fromjson) as $krank | (.[18] | fromjson) as $fault | .[19] as $rsize
-            | .[20] as $off | (.[21] | fromjson) as $frank | .[22] as $gates | .[23] as $gwait | .[24] as $rdue | .[25] as $owner
+            | .[20] as $off | (.[21] | fromjson) as $frank | .[22] as $gates | .[23] as $gwait | .[24] as $rdue | .[25] as $owner | .[26] as $signed
             | {profile: $profile, project: $project, stage: $stage, owner: $owner, key: $key,
               text: $text, repo: $repo, prio: $prio, priority: $priority, tier: $tier, line: $line,
               worker: $worker, wrank: $wrank, frank: $frank, cleanup: $cleanup, sprint: $sprint, uncommitted: $uncommitted, details: $details, dsig: $dsig, planned: ($planned == 1),
@@ -830,7 +845,7 @@ cmd_candidates() {
               + (if $off != "" then {off: $off} else {} end)
               + (if $rdue != "" then {release_due: $rdue} else {} end)
               + (if $pidle != "" then {pool_idle: $pidle} else {} end)
-              + (if $gwait != "" then {gate_wait: $gwait} elif $gates != "" and $owner == "agent" then {gated: true, gates: $gates} else {} end)
+              + (if $gwait != "" then {gate_wait: $gwait} elif $gates != "" and $owner == "agent" then {gated: true, gates: $gates, signed: ($signed != "")} else {} end)
               + (if $nobody != "" then {nobody: $nobody, active: $active[0]} else {} end) | rank_fields($today))' <<<"$recs"
       done
     done < <(notes --profile "$prof" projects 2>/dev/null)

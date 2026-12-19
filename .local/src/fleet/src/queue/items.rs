@@ -1,6 +1,6 @@
 //! The items engine: an item file read as the JSON object every reader of the queue takes (`list
 //! --json`, stats, show, the hub, dispatch), and a listing of files read as one array. The bash
-//! items_json and item_json (lib/list.sh) call these two ops and run their jq filter over the answer; list, next and show
+//! collect_rows (lib/core.sh) calls item-list; list, next and show
 //! (lists.rs) call `list_value` and `one_value` in process, and `files_in` is the files a listing reads.
 //! `--order <states...>` sorts the listing into the queue order before it is printed (order's doc,
 //! with its --classes, --mix-cache, --age-step, --age-now and --feed).

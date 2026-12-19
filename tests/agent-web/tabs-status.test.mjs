@@ -21,7 +21,6 @@ const settingsPage = (error) => ({
 const live = (error) => ({
   holds: { error, hours: [1, 4], rows: [], held: [], on_flow: [], table },
   mode: { error: null, mode: "full", level: "high", by: "clock", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: false, modes: [{ name: "full", level: "high" }] },
-  watches: { error, tripped: 0, paused: 0, quarantined: 0, hours: [4, 24], rows: [], table },
 });
 
 // Sessions (sessions.rs): the table, the header's capacity, the spin-down marker, the watch feed.
@@ -39,7 +38,6 @@ const CASES = [
   { tab: "kblab", shows: "kblab", key: "/api/overview", kept: secs, reads: ["/api/vitals", "/api/overview", "/api/directory"], fresh: { "/api/vitals": vitals, "/api/directory": { rows: [], skipped: [], unlisted: [], table } } },
   { tab: "settings", arg: "fleet", shows: "settings", key: "/api/settings", kept: settingsPage, reads: ["/api/settings"] },
   { tab: "settings", arg: "switches", shows: "settings", key: "/api/settings/live", kept: live, reads: ["/api/settings/live"] },
-  { tab: "settings", arg: "watches", shows: "settings", key: "/api/settings/live", kept: live, reads: ["/api/settings/live"] },
   { tab: "sessions", arg: "sessions", shows: "ov-sessions", key: "/api/sessions/table", kept: sessTable,
     reads: ["/api/sessions/table", "/api/sessions/capacity", "/api/sessions/snapshot", "/api/watch"],
     fresh: { "/api/sessions/capacity": cap, "/api/sessions/snapshot": { down: false, text: { role: "note", text: "up" } }, "/api/watch": watch("") } },

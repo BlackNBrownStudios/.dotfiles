@@ -85,29 +85,23 @@ impl App {
         let gather = self.seams.gather;
         match run {
             Run::Table { name, args } => {
-                let def = action_table::find(name);
                 let target = args.get("target").cloned().unwrap_or_default();
-                let action = def
-                    .as_ref()
-                    .map_or_else(|| "action.refused".into(), action_table::audit_action);
-                let e = entry(&action, &target).to(serde_json::json!(args));
-                self.queue_act(label, e, move |r| {
-                    let def = def.ok_or_else(|| format!("no action {name}"))?;
+                self.queue_act(label, None, move |r| {
                     let mut args = args;
-                    if def.on == action_table::Record::Session {
+                    if action_table::find(name)
+                        .is_some_and(|d| d.on == action_table::Record::Session)
+                    {
                         let at = crate::queuetab::acts::session_of(&gather(r), &target)?;
                         args.insert("target".into(), at);
                     }
-                    let ctx = action_table::Ctx {
-                        gather,
-                        ..action_table::Ctx::new(r)
-                    };
-                    action_table::run(&def, &args, true, &ctx).map_err(String::from)
+                    let actor = hub_core::audit::local_actor();
+                    let ctx = super::table_ctx(r, gather, &actor);
+                    action_table::run_named(name, &args, true, &ctx).map_err(String::from)
                 });
             }
             Run::Board(w) => {
                 let e = w.audit_entry(&hub_core::audit::local_actor(), "hub");
-                self.queue_act(label, e, move |r| hub_core::tasks::apply(r, &w));
+                self.queue_act(label, Some(e), move |r| hub_core::tasks::apply(r, &w));
             }
             Run::Switch {
                 profile,
@@ -117,7 +111,7 @@ impl App {
             } => {
                 let e = entry("settings.project-set", &project)
                     .to(serde_json::json!({ "profile": profile, "field": field, "value": value }));
-                self.queue_act(label, e, move |r| {
+                self.queue_act(label, Some(e), move |r| {
                     hub_core::projects::set_switch(r, &profile, &project, field, value)
                 });
             }

@@ -679,16 +679,19 @@ EOF
     bash -e clock.sh && bash -e base.sh && set -a && . "$d/env" && set +a && bash -e step.sh)
 }
 
+# The unit and integ picks run side by side (ar-10070), so their calls reach calls.log in either order: read them sorted.
+sorted_calls() { grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log" | LC_ALL=C sort; }
+
 @test "a pull request picks against its first parent, a merge queue run against its fetched group base; the schedule and a manual run pick every file, and no push trigger is left" {
   run run_step "$WF" weights plan pull_request
   assert_success
-  run grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_output "$(printf '%s\n' 'pick unit HEAD^1' 'pick integ HEAD^1')"
+  run sorted_calls
+  assert_output "$(printf '%s\n' 'pick integ HEAD^1' 'pick unit HEAD^1')"
   # A merge queue run fetches the main tip its group sits on and picks what the whole group can affect (plan ci-queue-run-pick P2).
   run run_step "$WF" weights plan merge_group
   assert_success
-  run grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
-  assert_output "$(printf '%s\n' 'git fetch --no-tags --depth=1 --filter=blob:none origin base0000' 'pick unit base0000' 'pick integ base0000')"
+  run sorted_calls
+  assert_output "$(printf '%s\n' 'git fetch --no-tags --depth=1 --filter=blob:none origin base0000' 'pick integ base0000' 'pick unit base0000')"
   run python3 -I -c 'import sys, yaml
 s = [s for s in yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["steps"] if s.get("id") == "base"][0]
 print(s["env"]["QUEUE_BASE"])' "$WF"
@@ -711,8 +714,8 @@ print(s["env"]["QUEUE_BASE"])' "$WF"
   for ev in schedule workflow_dispatch; do
     run run_step "$WF" weights plan "$ev"
     assert_success
-    run grep -E '^(pick|git|gh) ' "$BATS_TEST_TMPDIR/w/calls.log"
-    assert_output "$(printf '%s\n' 'pick unit' 'pick integ')"
+    run sorted_calls
+    assert_output "$(printf '%s\n' 'pick integ' 'pick unit')"
   done
   # The schedule is the only run on main that is not manual (ci.md: the full suite runs on main at least every three hours).
   run python3 -I -c 'import sys, yaml
@@ -1364,4 +1367,32 @@ job = yaml.safe_load(open(sys.argv[1]))["jobs"]["fast"]
 print(next(s for s in job["steps"] if s.get("name") == "Fast tier shard")["env"]["SHARD_STOP"])' "$WF"
   assert_success
   assert_output "\${{ github.event_name == 'merge_group' || (github.ref == 'refs/heads/main' && github.event_name != 'pull_request') }}"
+}
+
+# A step that runs repo code after a checkout, under !cancelled() or always(), runs after a red
+# checkout too, on the workspace the action emptied: tests/docker.sh was missing and the step ended
+# exit 127 under "Executing the custom container implementation failed", which hid the checkout
+# (run 50422650350, ar-10595). Each such step names a step outcome, the checkout's or one that follows it.
+after_checkout_unguarded() {
+  python3 -I -c 'import sys, yaml
+for name, job in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
+    cid = None
+    for step in job.get("steps", []):
+        if str(step.get("uses", "")).startswith("actions/checkout@"):
+            cid = step.get("id") or "<no id>"
+            continue
+        cond = str(step.get("if", ""))
+        if cid and ("run" in step or str(step.get("uses", "")).startswith("./")) and ("!cancelled()" in cond or "always()" in cond or "failure()" in cond) and ".outcome ==" not in cond:
+            print("%s: %s" % (name, step.get("name", step["run"][:40])))' "$1"
+}
+
+@test "tests.yml: no step runs repo code after a failed checkout under !cancelled() without naming its outcome" {
+  run after_checkout_unguarded "$WF"
+  assert_success
+  assert_output ''
+  # Negative control: the lint job's steps with their guard dropped are named.
+  sed "s/ \&\& steps.checkout.outcome == 'success' }}/ }}/" "$WF" >"$BATS_TEST_TMPDIR/unguarded.yml"
+  run after_checkout_unguarded "$BATS_TEST_TMPDIR/unguarded.yml"
+  assert_success
+  assert_output --partial 'secret scan (gitleaks)'
 }

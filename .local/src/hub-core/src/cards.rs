@@ -20,7 +20,7 @@ mod health;
 mod need_card;
 mod trader_card;
 pub use bar_card::{bar, with_bar};
-pub use flow_card::flow;
+pub use flow_card::{flow, inbox};
 pub use health::health;
 pub use need_card::needs;
 pub use trader_card::trader;
@@ -212,14 +212,14 @@ impl Card {
 
 /// The tab a card id opens, always on the card's own site (`an_overview_card_opens_a_tab_on_its_own_site`):
 /// Needs you is Home's own list, Done today is the queue's done items (the Flow tab), Health the
-/// Infra tab; CI and Main red are `ci`, the retired tab name that lands on Infra's Runners tab
+/// Infra tab; CI and Main red are `ci`, the retired tab name that lands on Infra's CI runners tab
 /// (`layout::RETIRED`, `layout::section`); every other card is its tab's.
 fn opens(id: &str) -> &str {
     match id {
         "needs" => "home",
         // A red nightly is CI's, on the ops site, like the CI card.
         "red" => "ci",
-        "done" | "queue" => "flow",
+        "done" | "queue" | "inbox" => "flow",
         "health" => "infra",
         // The paper accounts have no tab of their own: the widget's tap opens the Overview's Agents
         // section (`agents` is a retired name that lands there, `layout::section`).
@@ -798,7 +798,7 @@ fn done_deploys(
 /// CI: the jobs running now and the ones waiting, from the CI glance the bar's `CI run N wait N`
 /// and the phone's CI row read, the runners up of the roster, the queued jobs no runner takes
 /// and what is stuck. Red only on a runner down, a job no runner takes or a stuck run
-/// (`Glance::alert`'s rule plus Alerts' stuck runs), never queue depth. It opens Infra's Runners tab.
+/// (`Glance::alert`'s rule plus Alerts' stuck runs), never queue depth. It opens Infra's CI runners tab.
 pub fn ci(i: &crate::infra::Infra) -> Card {
     const COUNTED: &str = "CI running is the jobs on a runner now, Queued the jobs waiting and \
          Runners up the runners up of the roster, all from the CI glance; No runner is the \
@@ -1302,13 +1302,14 @@ pub fn main_red(home: &crate::home::Home) -> Card {
 /// The card order on every surface. Needs you and Main red lead the widgets; Home draws only its
 /// site's cards of it (`home`): Needs you, Board and Projects on the web, Board and Projects in
 /// the TUI, whose Needs you is its list. After Needs you and Health, Flow sums the work chain on
-/// one card and the cards follow it, board to done (`chain.rs`, the Home head's order); Trader
+/// one card and the cards follow it, inbox to done (`chain.rs`, the Home head's order); Trader
 /// sits beside Costs, money in beside money out.
 pub const ORDER: &[&str] = &[
     "needs",
     "red",
     "health",
     "flow",
+    "inbox",
     "board",
     "queue",
     "sessions",
@@ -1344,8 +1345,9 @@ pub const SECTION: &[(&str, &str)] = &[
     ("projects", "work"),
 ];
 
-/// Cards only the phone widget draws: Bar's status pills and Trader's paper P&L (ar-7320 P4).
-pub const WIDGET_ONLY: &[&str] = &["trader", "bar"];
+/// Cards only the phone widget draws: Bar's status pills, Trader's paper P&L (ar-7320 P4) and
+/// Inbox, the Chain view's card (the web and TUI show the inbox count on the Flow card).
+pub const WIDGET_ONLY: &[&str] = &["inbox", "trader", "bar"];
 
 /// The Overview section `card` sits in, or none for an id no card has.
 pub fn section(card: &str) -> Option<&'static str> {
@@ -1463,6 +1465,10 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         match r.rail {
             None => Card::reading("flow", "Flow"),
             Some(rail) => flow(rail, r.needs),
+        },
+        match r.rail {
+            None => Card::reading("inbox", "Inbox"),
+            Some(rail) => inbox(rail),
         },
         one(r.board, "board", "Board", board),
         one(r.queue, "queue", "Queue", |q| queue(q, r.pipeline, r.now)),

@@ -154,7 +154,7 @@ chain_ready() {
 # reap_grace -> the seconds the reap leaves a landing's two writes alone (DISPATCH_REAP_GRACE): a row must stay orphaned
 # across counts that long before board_orphan_started counts it (chain_links), and an item must have finished that long
 # ago before merged_open_rows counts its open row, since every landing moves its item to done before it closes the row
-# (agent-land, agent-queue close_row_on_item, fleet-dispatch close_row) and a count between the two read a landing still
+# (agent-land, agent-queue close-row, fleet-dispatch close_row) and a count between the two read a landing still
 # running as a lost close (ar-6521). Unset or unreadable is 0, the strict count: an over-count, never a hidden one (ar-6517).
 reap_grace() {
   local g
@@ -242,11 +242,7 @@ links_read() { bench_read "$@" 2>/dev/null | jq -sc .; }
 items_owned() {
   local items
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) || return 1
-  jq -sc '(map(.slug // empty)) as $live
-    | (map(select((.tags // "") | split(" ") | index("validate")) | .after // empty)) as $vafter | .[]
-    | if .state == "review" and (((.validate // "") as $v | $v != "" and ($live | index([$v])))
-        or (.slug as $s | ($s // "") != "" and ($vafter | index([$s]))))
-      then . + {validate_live: true} else . end' <<<"$items"
+  bench_store items-owned <<<"$items"
 }
 
 # items_owned_array -> items_owned slurped into one JSON array, for chain_links
@@ -334,19 +330,13 @@ doctor_fails() {
 
 # chain_local <now> -> doctor_fail, estimated_token_share, copy_stock_over and fn_over_cap, read from local files, and dup_pairs, counted now
 chain_local() {
-  local t=$1 dups at df
+  local t=$1 dups rc df
   if df=$(doctor_fails); then echo "doctor_fail=$(grep -c . <<<"$df")"; else echo "doctor_fail=?"; fi
-  # older than four tries is an estimator that stopped, not today's share
-  # bounded: arithmetic, one number
-  echo "estimated_token_share=$(jq -r --argjson oldest "$((t - BENCH_FLEET_COST_EVERY_MIN * 240))" 'if (.as_of_epoch // 0) < $oldest then "?" else .coverage.estimated_token_share // "?" end' "$BENCH_FLEET_COST_FILE" 2>/dev/null || echo '?')"
-  if dups=$($BENCH_DUPS_CMD 2>/dev/null | jq -er '.pairs | numbers' 2>/dev/null); then echo "dup_pairs=$dups"; else echo "dup_pairs=?"; fi
-  # the last night's scan, whichever host held the lease: a scan that could not run removed it, and one older than
-  # BENCH_STOCK_MAX_AGE_H (a runner that stopped, or a night that failed before its scan) reads ?, never as now
-  at=$(sed -n '1s/^# scanned \([0-9][0-9]*\) .*/\1/p' "$BENCH_STOCK_LAST" 2>/dev/null)
-  if [ -z "$at" ] || [ $((t - at)) -gt $((BENCH_STOCK_MAX_AGE_H * 3600)) ]; then printf 'copy_stock_over=?\nfn_over_cap=?\n'; return 0; fi
-  echo "copy_stock_over=$(grep -c '^over ' "$BENCH_STOCK_LAST")"
-  # a night from before shape-grow printed the count has no line, so it reads ?, never 0
-  awk -F= '/^[^ =]+_fn_over_cap=[0-9]+$/ { n += $2; seen = 1 } END { print "fn_over_cap=" (seen ? n : "?") }' "$BENCH_STOCK_LAST"
+  dups=$($BENCH_DUPS_CMD 2>/dev/null); rc=$?
+  # a fleet-cost share older than four tries is an estimator that stopped, not today's share; the last night's scan
+  # (whichever host held the lease) older than BENCH_STOCK_MAX_AGE_H, or one from before shape-grow printed its count, reads ?
+  bench_store local-figures --now "$t" --cost "$BENCH_FLEET_COST_FILE" --cost-oldest "$((t - BENCH_FLEET_COST_EVERY_MIN * 240))" \
+    --stock "$BENCH_STOCK_LAST" --stock-max-s "$((BENCH_STOCK_MAX_AGE_H * 3600))" --dups-rc "$rc" <<<"$dups"
 }
 
 # chain_routes -> routes_unresolved
@@ -657,8 +647,7 @@ chain_snapshot() {
   FIX_SINCE=0
   base=$(chain_cached "$t" "$DIR/chain.0.counts" chain_counts "${rest[@]}") || return 1
   # the watermarked lines of the fix keys win over the full count's; a line of any other key comes from the full count
-  awk -F= -v keys="$CHAIN_FIX_KEYS" 'BEGIN { n = split(keys, a, " "); for (i = 1; i <= n; i++) fix[a[i]] }
-    NR == FNR { if ($1 in fix) { seen[$1]; print }; next } !($1 in seen)' <(printf '%s\n' "$over") <(printf '%s\n' "$base")
+  bench_store kv-overlay --keys "$CHAIN_FIX_KEYS" --over <(printf '%s\n' "$over") --base <(printf '%s\n' "$base")
 }
 
 # chain [--json|--check] [--kpi <key>] -- the KPI_CHAIN rows of the KPI table, counted now. --check
@@ -704,5 +693,5 @@ cmd_prio_defaults() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads cmd_prio_defaults "$@"; return; }
   pd=$(prio_defaults) && [ -n "$pd" ] || { say "prio-defaults: the board feed or the lease holder's chain record cannot be read"; return 1; }
   if [ "${1:-}" = --json ]; then printf '%s\n' "$pd"
-  else jq -r '"prio_default \(.total)", (.origins[] | "  \(.origin) \(.n)  \(.ids | join(" "))")' <<<"$pd"; fi
+  else bench_store prio-defaults-text <<<"$pd"; fi
 }

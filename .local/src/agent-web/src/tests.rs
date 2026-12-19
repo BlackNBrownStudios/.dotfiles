@@ -788,7 +788,7 @@ mod phone_routes {
         })
     }
 
-    fn audit_log() -> String {
+    pub(super) fn audit_log() -> String {
         std::fs::read_to_string(stubs().join("audit.jsonl")).unwrap_or_default()
     }
 
@@ -1479,6 +1479,7 @@ fn a_put_or_a_delete_is_a_write_and_a_read_or_typing_is_not() {
         assert!(!is_write(&m, "/api/focus"), "{m} reads");
     }
 }
+mod action_audit;
 mod handoff;
 mod health;
 mod kept_probe;

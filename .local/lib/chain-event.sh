@@ -19,3 +19,25 @@ chain_event() {
     echo "chain_event: $stage $action not recorded: ${err:-notes ingest record failed}" >&2
   return 0
 }
+
+# chain_row_key <item json> -> the key of the board row a queue item works (ar-10586), the --id an event naming
+# that item carries so a coord-watch ledger naming the row id matches it: its row:, else a from: board:, past the
+# profile (agent-queue's item_row; its own item events add it in itemevent.rs). Empty for no row or no item.
+chain_row_key() {
+  jq -r '((.from // "") | tostring | if startswith("board:") then .[6:] else "" end) as $board
+    | (.row // "") | (if . != "" then . else $board end) | sub("^[^:]*:"; "")' <<<"${1:-{\}}" 2>/dev/null || true
+}
+
+# chain_event_row <stage> <action> <from> <text> [flags...] -> chain_event, plus --id <row key> when the flags name a
+# queue item (--item <slug>) and no --id: fleet-dispatch's dispatch events (ar-10586). agent-land holds the item, so it
+# calls chain_row_key itself.
+chain_event_row() {
+  local a prev='' slug='' key=''
+  for a in "${@:5}"; do
+    [ "$prev" != --item ] || slug=$a
+    [ "$a" != --id ] || { slug=''; break; }
+    prev=$a
+  done
+  [ -z "$slug" ] || key=$(chain_row_key "$(agent-queue show "$slug" --json 2>/dev/null)")
+  chain_event "$@" ${key:+--id "$key"}
+}

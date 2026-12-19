@@ -18,7 +18,7 @@ mod test_util;
 mod time_use;
 mod usage;
 
-pub use ask::{asks_human_at, open_dialog_at, open_plan_at, open_question_at, Question};
+pub use ask::{asks_human_at, open_plan_at, open_question_at, Question};
 pub use human::{human_said_at, HumanSaid};
 pub use read::{clip, iso_epoch, str_of, tool_input};
 pub use said::{said_around_at, Said};
@@ -170,13 +170,9 @@ pub fn model_alias(m: &str) -> String {
     }
 }
 
-/// One-line summary of the most recent turn, for the chooser row.
-pub fn last_event(path: &Path) -> String {
-    last_event_in(&read(path))
-}
-
 const NO_EVENTS: &str = "(no events)";
 
+/// One-line summary of the most recent turn, for the chooser row.
 fn last_event_in(text: &str) -> String {
     match turns(text).last() {
         None => NO_EVENTS.to_string(),
@@ -286,7 +282,7 @@ mod tests {
                 r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"}]}}"#,
             ],
         );
-        assert_eq!(last_event(&p), "tool: Bash");
+        assert_eq!(last_event_in(&read(&p)), "tool: Bash");
         fs::remove_file(&p).ok();
     }
 
@@ -298,9 +294,12 @@ mod tests {
                 r#"{"type":"assistant","message":{"content":[{"type":"text","text":"hello  world"}]}}"#,
             ],
         );
-        assert_eq!(last_event(&p), "say: hello world");
+        assert_eq!(last_event_in(&read(&p)), "say: hello world");
         fs::remove_file(&p).ok();
-        assert_eq!(last_event(Path::new("/no/such/file.jsonl")), "(no events)");
+        assert_eq!(
+            last_event_in(&read(Path::new("/no/such/file.jsonl"))),
+            "(no events)"
+        );
     }
 
     #[test]

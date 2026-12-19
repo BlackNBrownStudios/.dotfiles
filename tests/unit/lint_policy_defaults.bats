@@ -72,7 +72,7 @@ lint() {
   assert_output --partial "B_SECS"
 }
 
-@test "a Rust int or float const is a default; a str const, one under tests/ or in a cfg(test) mod is not" {
+@test "a Rust int or float const is a default; a str const, one under tests/, in a tests.rs file or in a cfg(test) mod is not" {
   run lint lib.rs $'const PAGE_ROWS: usize = 20;\nconst NAME: &str = "x";\nconst SHARE: f64 = 0.8;'
   assert_failure 1
   assert_output --partial "lib.rs:1: PAGE_ROWS"
@@ -88,6 +88,12 @@ lint() {
   mkdir -p "$D/tests"
   run lint tests/it.rs 'const NOW: i64 = 5;'
   assert_success
+  run lint tests.rs 'const NOW: i64 = 5;'
+  assert_success
+  run lint every_watch_tests.rs 'const NOW: i64 = 5;'
+  assert_success
+  run lint contests.rs 'const NOW: i64 = 5;'
+  assert_failure 1
 }
 
 @test "a baseline line covers its default, and a line no default needs fails: the baseline only shrinks" {

@@ -102,6 +102,12 @@ load 'common'
   assert_not_called 'Second thing: details (P2, A plan) #high #after/'
   # The row carries the phase's whole brief, which is how promote knows it for the plan's phase.
   grep -qF "Phases 4 and 5 of the plan $SANDBOX/my-plan.md: Fourth thing; Fifth thing. Read the plan whole, then do ONLY these phases, on one branch" "$NOTES_FIXTURE/calls.log"
+  # Each held row's brief carries a goal: and a check: line, so notes' ready door keeps it on the board, not the Inbox (ar-10634).
+  # The check: line runs straight into --origin plan: no item: line, so the goal and check are the row's whole brief.
+  grep -qxF "goal: Fourth thing. More words; Fifth thing: shares the branch of 4, merged as the plan lays out" "$NOTES_FIXTURE/calls.log"
+  grep -qF "check: the plan's Phases checklist ticks phases 4 and 5 with the PR that landed them, and its checks ran green --origin plan -- Fourth thing." "$NOTES_FIXTURE/calls.log"
+  grep -qxF "goal: Sixth thing, merged as the plan lays out" "$NOTES_FIXTURE/calls.log"
+  grep -qF "check: the plan's Phases checklist ticks phase 6 with the PR that landed it, and its checks ran green --origin plan -- Sixth thing (P6, A plan)" "$NOTES_FIXTURE/calls.log"
   ! grep -qs "fleet-dispatch" "$NOTES_FIXTURE/calls.log"
 }
 
@@ -721,7 +727,7 @@ EOF
   # the plan grew: two phases are kept as queued, two are new
   chain_plan pp
   sed -i '/^from: /i after: pp-p1' "$(item queued pp-p2)"
-  # a hand add, so the start guard (caller_at_hand) is open and only --dry-run can stop it
+  # a hand add, so the start guard (the hand caller) is open and only --dry-run can stop it
   unset AGENT_CALLER_FAKE; export CLAUDE_CODE_ENTRYPOINT=cli
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --plan "$SANDBOX/pp.md" --project level --from human --priority high --dry-run

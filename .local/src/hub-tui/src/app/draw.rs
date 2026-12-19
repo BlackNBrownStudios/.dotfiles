@@ -170,11 +170,11 @@ impl App {
         _ if self.pv.sfocus && !self.pv.open => format!(
             "<- -> inner tabs  Esc back  r refresh  {tabs} tabs  q quit"
         ),
+        _ if self.pv.lfocus && self.pv.cfocus && !self.pv.open => format!(
+            "<- -> inner tabs  j/k pick  Enter open the product's page  t other table  / search  f chip  s sort  S flip  x clear  Esc back  r refresh  {tabs} tabs  q quit"
+        ),
         _ if self.pv.lfocus && !self.pv.open => format!(
             "<- -> inner tabs  j/k pick  Enter the project's Stage  t other table  / search  f chip  s sort  S flip  x clear  Esc back  r refresh  {tabs} tabs  q quit"
-        ),
-        _ if self.pv.cfocus && !self.pv.open => format!(
-            "<- -> inner tabs  j/k pick  Enter open the product's page  / search  f chip  s sort  S flip  x clear  Esc back  r refresh  {tabs} tabs  q quit"
         ),
         _ if self.pv.dfocus && !self.pv.open => format!(
             "<- -> inner tabs  j/k pick  Enter open the epic's project  / search  f chip  s sort  S flip  x clear  d/Esc back to projects  r refresh  {tabs} tabs  q quit"
@@ -596,7 +596,6 @@ impl App {
             l.push(projtab::top_strip(
                 self.feed(),
                 self.deliverables.as_ref(),
-                self.coverage.as_ref(),
                 self.ladder.as_ref(),
                 "all",
                 self.p,
@@ -1287,7 +1286,7 @@ impl App {
     }
 }
 
-/// Releases' Flow inner tab: the strip, then the lanes under it, scrolled by `flow_down`; with the
+/// Releases' Timeline inner tab: the strip, then the lanes under it, scrolled by `flow_down`; with the
 /// page height the keys step by.
 fn releases_flow(
     rv: &mut ReleasesView,

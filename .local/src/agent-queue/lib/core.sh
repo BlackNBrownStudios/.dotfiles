@@ -63,7 +63,7 @@ lock() {
 # Reads share the lock, so a list never sees an item a writer is moving between active states. done/ is read after
 # the lock is let go (src/queue/items.rs): an item reopened in that gap is in neither list, and its `after:`
 # dependents read its older done status; dispatch re-checks a start under the exclusive lock. AQ_LOCK_PID is the
-# shell that took it, so only that shell hands it to an op to let go (items_own, lib/list.sh).
+# shell that took it, so only that shell hands it to an op to let go (items_own, below).
 lock_read() {
   [ -d "$AQ_DIR" ] || return 0
   take_lock --shared
@@ -81,7 +81,7 @@ take_lock() {
 }
 
 # unlock -- let the lock go. A shared one is let go once the item files are read (the items ops, src/queue/items.rs,
-# and items_json and item_json after them): what a listing derives from them (holds, order, sizes) asks gh, rbw, asks and notes for
+# and collect_rows after them): what a listing derives from them (holds, order, sizes) asks gh, rbw, asks and notes for
 # seconds, and a writer gives up after LOCK_WAIT (ar-2427).
 unlock() {
   exec 8>&-
@@ -89,6 +89,36 @@ unlock() {
 }
 
 unlock_read() { [ "${AQ_HELD-}" != shared ] || unlock; }
+
+# items_call <own> <op> <arg>... -- an items op of the store core (src/queue/items.rs) with the hold world (hold_call).
+# <own> is 1 when the calling shell holds the shared lock itself (items_own, read before any pipe or $(...) forks):
+# the op then gets fd 8 and lets the lock go once the active files are read (--unlock-fd), before done/ and the
+# hold probes, since the lock covers the active states alone and a writer gives up after LOCK_WAIT (ar-5532). Any
+# other caller's fd 8 is closed, as hold_run closes it. Exit 1 is the op's no; any other
+# failure stops the command (store_rc).
+items_call() {
+  local own="$1"; shift
+  if [ -n "$own" ]; then hold_call "$@" --unlock-fd 8 || store_rc $?; else hold_call "$@" 8>&- || store_rc $?; fi
+}
+
+# items_own -> sets the caller's own to 1 when this shell, not a subshell of it, holds the shared lock (lock_read
+# sets AQ_LOCK_PID), else empty. Let go from a subshell's copy of fd 8, the lock would be gone under a caller that
+# still reads by it. A variable, not stdout: a $(...) is a subshell, whose BASHPID is never the lock's.
+items_own() { own=""; [ "${AQ_HELD-}" != shared ] || [ "${AQ_LOCK_PID-}" != "$BASHPID" ] || own=1; }
+
+# collect_rows <states...> -> a JSON array of those states' items for a writer that reads only an item's slug, row
+# and plan under the exclusive lock (link_row, add_plan): the store's item-list --bare, which derives no hold,
+# weight, ready or order (those asked gh, rbw and asks for every queued item, about 2.5 s on 611 items, ar-2544).
+# With no lock held it takes the shared one for the read, which the op lets go.
+collect_rows() {
+  local own rc
+  [ -n "${AQ_HELD-}" ] || lock_read
+  items_own
+  items_call "$own" item-list --bare --states "$*" </dev/null
+  rc=$?
+  unlock_read
+  return "$rc"
+}
 
 # item_write_ok <file> -- an item write is made with the queue lock held exclusively by this process;
 # anything else dies, naming the calls that got here. The path is the caller's to find under that lock,

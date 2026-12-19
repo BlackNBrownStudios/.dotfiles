@@ -514,7 +514,7 @@ start_fresh() {
   [ -z "$sid" ] || agent-queue claim "$item" --sid "$sid" >/dev/null || say "could not claim $sid on queue item $item"
   replay_record "$harness" "$item" "$server" "$session" "$host"
   start_log_lane "$item" "$it" "$harness" "$model" "$trn$drc" "$verdict"
-  dispatch_event started "$project" "$(item_headline "$it")" --item "$item" --to "$server:$session" --why "origin=$origin $model on $on"
+  dispatch_event started "$project" "$(item_headline "$it")" --item "$item" --id "$(chain_row_key "$it")" --to "$server:$session" --why "origin=$origin $model on $on"
   item_skip_clear "$item"
   start_mark events
   exec 7>&- 8>&-
@@ -926,7 +926,7 @@ land_brief() {
   fj=$(pr_fj "$1" "$pr"); frc=$?
   if [ -n "$fj" ]; then
     how="it is on Forgejo ($fj), not GitHub: gh reads the GitHub mirror, whose #${pr##*#} is another PR, so use no gh for it. Its title, body, branches and head: $(fj_pr_read "$fj" "${pr##*#}"); its checks: the same curl on https://${fj%%/*}/api/v1/repos/${fj#*/}/commits/<sha>/status; its diff: git fetch <remote> <base> <head> && git diff <remote>/<base>...<remote>/<head>, where <remote> is this checkout's remote on ${fj%%/*} (git remote -v)"
-    co=$(fj_pr_checkout "$fj" "${pr##*#}") close=" $(fj_pr_close "$fj" "${pr##*#}")"
+    co=$(fj_pr_checkout "$fj" "${pr##*#}") close=" $(fj_pr_close "$fj" "${pr##*#}" "$slug")"
   elif [ "$frc" != 0 ]; then
     how=$(pr_fj_unread "$frc") co="its head branch, once its forge is known"
   else

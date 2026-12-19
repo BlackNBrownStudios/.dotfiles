@@ -226,17 +226,18 @@ human_merges_pr() {
 # red on nothing but checks red on its base too (base_red_only): that red is the base's, which the after: item is
 # fixing, and a try each pass found nothing of the branch's to fix, spent its DISPATCH_FIX_TRIES and asked the
 # human (ar-10115). A red of its own still gets fix-ci, so it is green when that item lands. Says it once on the
-# item's note. Fails when no after: item is live.
+# item's note and once as a `parked` event naming the item, its row and its PR: a note is item-set, which
+# coord-watch drops, so a held PR woke no coordinator (ar-10587). Fails when no after: item is live.
 stack_held() {
-  local a on='' pr note base
+  local a on='' pr note base project old
   for a in $(jq -r '.after // ""' <<<"$2"); do
     [[ ! "$(item_state "$a")" =~ ^(queued|running|review)$ ]] || { on=$a; break; }
   done
   [ -n "$on" ] || return 1
   base=$(base_red_only "$2") || return 1
-  pr=$(jq -r '.pr // ""' <<<"$2")
+  IFS=$'\x1f' read -r pr project old < <(jq -r '[.pr // "", .project // "", .note // ""] | join("\u001f")' <<<"$2")
   note="PR $pr red only on checks red on $base too, stacked: its fix-ci starts once $on closes ok"
-  [ "$(jq -r '.note // ""' <<<"$2")" = "$note" ] || { agent-queue set "$1" "note=$note" >/dev/null; logline "queue item $1: $note"; }
+  [ "$old" = "$note" ] || { agent-queue set "$1" "note=$note" >/dev/null; logline "queue item $1: $note"; dispatch_event parked "$project" "$note" --item "$1" --pr "$pr"; }
   return 0
 }
 
@@ -440,7 +441,7 @@ own_parked_pr() {
       "note=PR $pr $color at ${head:0:12}; $verb try $((tries + 1)) of $DISPATCH_FIX_TRIES" >/dev/null || return 0
     agent-queue move "$slug" queued --cause "$cause" --if review >/dev/null || return 0
     logline "reaped $2: queue item $slug requeued for $verb, PR $pr $color at ${head:0:12} (try $((tries + 1)) of $DISPATCH_FIX_TRIES)"
-    dispatch_event requeued "$project" "PR $color with nobody on it: $verb try $((tries + 1))" --item "$slug" --pr "$pr" --sha "$head"
+    dispatch_event requeued "$project" "PR $color with nobody on it: $verb try $((tries + 1))" --item "$slug" --id "$(chain_row_key "$it")" --pr "$pr" --sha "$head"
     echo "$verb queue item $slug (PR $pr $color at ${head:0:12}, try $((tries + 1)) of $DISPATCH_FIX_TRIES)"
     return 0
   fi
@@ -541,18 +542,41 @@ adopt_task() {
   printf 'PR %s (%s) sat idle with no queue item, and its session has ended. Land it (fix-ci on a red or a conflict, then agent-land), or close it with a one-line comment naming what superseded it. Never close one whose branch holds work not on its base.\n' "$1" "$2"
 }
 
+# adopt_ref <fleet-bench ref> <url> -> the ref an adopt item records: a GitHub PR's as it is, a Forgejo PR's bare
+# owner/repo#N, as every Forgejo item records it (fleet-bench keeps the host, host/owner/repo#N, so the GitHub mirror's
+# same number is a different PR); rc 1 for a PR on neither forge or no ref.
+adopt_ref() {
+  if [[ "$1" == */*/*#* ]]; then printf '%s\n' "${1#*/}"
+  elif [[ "$2" == https://github.com/* ]]; then printf '%s\n' "$1"
+  else return 1; fi
+}
+
+# adopt_head <fleet-bench ref> <bare ref> <project> -> the PR's head sha, read by so_pr_view where so_ref_forgejo says,
+# as the briefs and agent-land read the bare ref; rc 1 with why on stdout when it is not read. A Forgejo PR whose bare
+# ref no remote of the checkout or the project map resolves to its repo is not read: its owner would work the GitHub
+# mirror's same-numbered PR, so it waits for the remote or the map to name it.
+adopt_head() {
+  local dir head
+  dir=$(so_pr_dir "$2" "$3")
+  [ "$1" = "$2" ] || [ "$(so_ref_forgejo "$2" "$dir" 2>/dev/null)" = "${1%#*}" ] ||
+    { echo "neither a remote of ${dir:-no checkout} nor the project map names ${1%#*}, so its bare ref would read another forge"; return 1; }
+  head=$(so_pr_view "$2" "$dir" headRefOid .headRefOid 2>/dev/null) && [ -n "$head" ] || { echo "its forge did not give its head"; return 1; }
+  printf '%s\n' "$head"
+}
+
 # cmd_adopt_prs [--dry-run] -- give each stranded or blocked PR that no queue item names the owner own_parked_pr
 # gives a parked one: a queued oneshot item stamped pr:, pr_owner and `<owner>_tries: 1 <head>[ conflict]`,
 # so item_brief hands its session land_brief (green, or in conflict with its base) or fix_ci_brief (red),
 # and once that session parks it in review/, own_parked_pr's tries and escalation carry it. On 2026-11-28
 # 34 of the 43 stranded PRs had no item, and only a red session working the whole pile by hand ever
 # owned one, so the pile grew back after each (ar-4011). A blocked PR (idle past pr_blocked_h_max on a conflict or a
-# red) is the same PR sooner, and pr-blocked tripped on it with nobody to own it (ar-9893). GitHub PRs only, since
-# both briefs read and land through gh. A PR whose item (pr-<owner>-<repo>-<N>) exists in any state has had
+# red) is the same PR sooner, and pr-blocked tripped on it with nobody to own it (ar-9893). A GitHub PR, or a Forgejo
+# one, which fleet-bench names host/owner/repo#N: its item records the bare owner/repo#N, as every Forgejo item does
+# (ar-9902). A PR on neither forge is left alone. A PR whose item (pr-<owner>-<repo>-<N>) exists in any state has had
 # its owner: it stays on the watch for a red session, never adopted twice. Once it queues any owner it rechecks
 # each of ADOPT_WATCHES (adopt_recheck), as agent-land does on an adopted PR's merge (watch_gate_adopt).
 cmd_adopt_prs() {
-  local dry='' prs ref url checks mergeable title class repo project slug owner why head it out rc as=() adopted=''
+  local dry='' prs full ref url checks mergeable title class repo project slug owner why head it out rc as=() adopted=''
   case "$*" in
   '') ;;
   --dry-run) dry=1 ;;
@@ -563,9 +587,8 @@ cmd_adopt_prs() {
   prs=$(fleet-bench prs --json 2>/dev/null | jq -r '.prs[] | select((.class == "stranded" or .class == "blocked") and .owner == null)
       | [.ref, .url // "", .checks // "", .mergeable // "", (.title // "" | gsub("[\r\n\u001f]+"; " ")), .class] | join("\u001f")') ||
     { say "adopt-prs: fleet-bench prs could not be read, so no PR was adopted"; return 1; }
-  while IFS=$'\x1f' read -r ref url checks mergeable title class; do
-    [ -n "$ref" ] || continue
-    [[ "$url" == https://github.com/* ]] || continue
+  while IFS=$'\x1f' read -r full url checks mergeable title class; do
+    ref=$(adopt_ref "$full" "$url") || continue
     # The same choice as own_parked_pr: a conflict needs its base merged in first, whatever its checks read.
     why=''
     case "$mergeable:$checks" in
@@ -585,8 +608,8 @@ cmd_adopt_prs() {
     if [ -n "$dry" ]; then
       echo "would adopt $ref as $slug (${owner/fix/fix-ci}$why)"; continue
     fi
-    head=$(gh pr view "${ref##*#}" -R "$repo" --json headRefOid -q .headRefOid 2>/dev/null) && [ -n "$head" ] ||
-      { logline "adopt-prs: PR $ref is $class, but gh did not read its head; the next probe tries again"; continue; }
+    head=$(adopt_head "$full" "$ref" "$project") ||
+      { logline "adopt-prs: PR $full is $class, but $head; the next probe tries again"; continue; }
     rc=0
     out=$(adopt_task "$ref" "$title" | AGENT_QUEUE_START=0 agent-queue add \
       --project "$project" --slug "$slug" --tags adopt --from auto:adopt 2>&1) || rc=$?
@@ -602,7 +625,7 @@ cmd_adopt_prs() {
       { say "adopt-prs: queued $slug but could not stamp its PR $ref, so it is cancelled"
         agent-queue move "$slug" done --status cancelled --why "adopt-prs could not stamp its PR $ref" >/dev/null; continue; }
     logline "adopt-prs: queued $slug to ${owner/fix/fix-ci} $class PR $ref"
-    dispatch_event requeued "$project" "$class PR with no item: ${owner/fix/fix-ci} try 1" --item "$slug" --pr "$ref" --sha "$head"
+    dispatch_event requeued "$project" "$class PR with no item: ${owner/fix/fix-ci} try 1" --item "$slug" --id "$(chain_row_key "$it")" --pr "$ref" --sha "$head"
     echo "adopted $ref as $slug (${owner/fix/fix-ci})"; adopted=1
   done <<<"$prs"
   [ -z "$adopted" ] || adopt_recheck

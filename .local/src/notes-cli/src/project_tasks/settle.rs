@@ -2,40 +2,85 @@
 
 use super::*;
 
-/// Every open row on the project's live sheets ([`live_sheets`]), with its owner.
-pub(super) fn live_rows_with_lane(p: &Profile, name: &str) -> Result<Vec<(String, Lane)>> {
-    let mut out = Vec::new();
-    for (path, _) in live_sheets(p, name)? {
-        let content = fs::read_to_string(&path)?;
-        out.extend(
-            sheet::identity_rows(&content)
-                .into_iter()
-                .map(|(_, l)| (l.to_string(), crate::agent_sheet::owner(l))),
-        );
+/// Move the `#after/<id>` gate of every open row on the project's live sheets off `id`, a row that
+/// just closed undelivered (a `--why` drop, a split): a dropped row never closes done, so the gate
+/// would never clear and queue-starved would page on the waiter for good. The gate moves onto
+/// `onto`, the rows now carrying `id`'s work (a split's children), or comes off when there are
+/// none; each row is recorded as `tagged`. Prints one line per row moved on stderr, naming the
+/// command that drops it should its work have gone with `id`. It runs once `id` is closed, so a
+/// failure is printed with the command that frees each waiter by hand, never returned: the close
+/// stands and the caller's own follow-up (a parent's close) still runs. A dup needs none:
+/// `agent-queue gate` follows a dup-closed row to the row it was folded into. Why: naming the
+/// waiters alone (ar-5747) left db-1019, db-1033 and mkt-51 starved on 2026-12-18 (ar-10531).
+pub(super) fn free_waiters(p: &Profile, log: &Logger, name: &str, id: &str, onto: &[String]) {
+    match regate_waiters(p, log, name, id, onto) {
+        Ok(lines) => lines.iter().for_each(|l| eprintln!("{l}")),
+        Err(e) => eprintln!(
+            "{id} is closed, but the rows gated #after/{id} on {name} could not be freed: {e}; \
+             free each with notes ptask {name} tag --remove after/{id} <row>"
+        ),
     }
-    Ok(out)
 }
 
-/// One line per open row in `rows` gated `#after/<id>`, for a `--why` drop of `id`: a dropped row
-/// never closes done, so that gate never clears, and only a person knows whether the waiter's work
-/// still stands. Each line names the command that frees it on its own lane. A dup needs none:
-/// `agent-queue gate` follows a dup-closed row to the row it was folded into. Why: ar-2856 was
-/// dropped on 2026-11-25 while ar-3032 waited on it, and queue-starved paged on the dead gate
-/// (ar-5747).
-pub(super) fn waiter_notes(name: &str, id: &str, rows: &[(String, Lane)]) -> Vec<String> {
-    let gate = format!("after/{id}");
-    rows.iter()
-        .filter(|(l, _)| md::row_id(l).as_deref() != Some(id))
-        .filter(|(l, _)| md::find_hashtags(l).contains(&gate))
-        .map(|(l, lane)| {
+fn regate_waiters(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    id: &str,
+    onto: &[String],
+) -> Result<Vec<String>> {
+    let gate = format!("after/{}", id.to_lowercase());
+    let add: Vec<String> = onto.iter().map(|c| format!("#after/{c}")).collect();
+    let change = std::iter::once(format!("-#{gate}"))
+        .chain(add.iter().map(|t| format!("+{t}")))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let waits =
+        |l: &str| md::row_id(l).as_deref() != Some(id) && md::find_hashtags(l).contains(&gate);
+    let regate = |l: &str| {
+        let off = md::find_hashtags_cased(l)
+            .into_iter()
+            .filter(|t| t.to_lowercase() == gate)
+            .fold(l.to_string(), |l, t| md::drop_tag(&l, &format!("#{t}")));
+        add.iter().fold(off, |l, t| md::add_tag(&l, t))
+    };
+    let freed = rewrite_rows(p, log, name, "tagged", &change, waits, regate)?;
+    Ok(freed
+        .iter()
+        .map(|l| {
             let wid = md::row_id(l).unwrap_or_else(|| md::task_text(l));
-            let flag = lane.flag();
-            format!(
-                "{wid} waits on {id} with #{gate}, which never clears now that {id} is dropped: \
-                 notes ptask {name}{flag} tag --remove {gate} {wid}, or drop {wid} if its work went with {id}"
-            )
+            let flag = crate::agent_sheet::owner(l).flag();
+            let now = if onto.is_empty() {
+                format!(
+                    "it came off; if {wid}'s work went with {id}: notes ptask {name}{flag} drop --why \"went with {id}\" {wid}"
+                )
+            } else {
+                format!("it now waits on {}", onto.join(", "))
+            };
+            format!("{wid} waited on {id} with #{gate}, which never clears now that {id} is dropped, so {now}")
         })
-        .collect()
+        .collect())
+}
+
+/// Close the children `hit` picks with `close` ([`rewrite_rows`]); a child closed `dropped:` frees
+/// its waiters ([`free_waiters`]), as its parent does. A child closed `dup:` needs none: it is
+/// followed by `agent-queue gate`, as its parent is.
+fn close_children(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    verb: &str,
+    stamp: &str,
+    hit: impl Fn(&str) -> bool,
+    close: impl Fn(&str) -> String,
+) -> Result<()> {
+    let closed = rewrite_rows(p, log, name, verb, stamp, hit, close)?;
+    if stamp.starts_with("dropped:") {
+        for child in closed.iter().filter_map(|l| md::row_id(l)) {
+            free_waiters(p, log, name, &child, &[]);
+        }
+    }
+    Ok(())
 }
 
 /// Refuse an epic the agent would own: the human owns epics, and dispatch would start one as a
@@ -203,7 +248,7 @@ pub(super) fn settle_children(
                 check(row)?;
                 refuse_row_edit(row, &written(row, close(row)))?;
             }
-            rewrite_rows(p, log, name, verb, stamp, |l| child_of(l, &ids), close)?;
+            close_children(p, log, name, verb, stamp, |l| child_of(l, &ids), close)?;
         }
     }
     Ok(())
@@ -304,9 +349,13 @@ pub(super) fn close_spent_parents(
         let hit = |l: &str| md::row_id(l).as_deref() == Some(id.as_str()) && !is_running(l);
         let rows = if spent.done == 0 {
             let stamp = "dropped: every child was dropped or moved";
-            rewrite_rows(p, log, &name, "dropped", stamp, hit, |l| {
+            let rows = rewrite_rows(p, log, &name, "dropped", stamp, hit, |l| {
                 md::add_marker(&closed(l), stamp)
-            })?
+            })?;
+            if !rows.is_empty() {
+                free_waiters(p, log, &name, &id, &[]);
+            }
+            rows
         } else {
             // The proof is on the children; one closed unverified leaves the parent unverified too.
             let ids = match spent.ids.join(" ") {

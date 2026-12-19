@@ -846,7 +846,7 @@ mod trader;
 pub struct InnerOn {
     /// Reports: Today or Archive.
     pub reports: &'static str,
-    /// Settings: Fleet, Bars, Switches or Watches.
+    /// Settings: Fleet, Bars or Switches.
     pub settings: &'static str,
     /// Settings' Fleet and Bars table views (`settingstab::Tables`).
     pub tables: crate::settingstab::Tables,
@@ -1207,6 +1207,25 @@ fn audited<T>(e: hub_core::audit::Entry, r: &Result<T, String>) {
         return;
     }
     hub_core::audit::record(&e);
+}
+
+/// The context an action-table row runs under from this terminal: the table (`action_table::run`)
+/// writes its audit line under `actor` as `hub`. This crate's tests drive rows with a fake runner,
+/// so there it records nothing.
+fn table_ctx<'a>(
+    runner: &'a dyn Runner,
+    gather: fn(&dyn Runner) -> Snapshot,
+    actor: &'a str,
+) -> action_table::Ctx<'a> {
+    let ctx = action_table::Ctx {
+        gather,
+        ..action_table::Ctx::new(runner)
+    };
+    if cfg!(test) {
+        ctx
+    } else {
+        ctx.audited(actor, "hub")
+    }
 }
 
 /// The card the views have open, by name and stage; None on the list or with All open.

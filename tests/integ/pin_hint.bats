@@ -41,7 +41,8 @@ EOF
     {submap: "pinbar", key: "u", dispatcher: "submap", arg: "pinbar-utils", has_description: true, description: "utils >"},
     {submap: "pinbar", key: "escape", dispatcher: "submap", arg: "reset", has_description: true, description: "exit"},
     {submap: "pinbar", key: "q", dispatcher: "submap", arg: "reset", has_description: true, description: "exit"},
-    {submap: "pinbar-git", key: "s", dispatcher: "exec", arg: "git status", has_description: true, description: "dotfiles git status"}
+    {submap: "pinbar-git", key: "s", dispatcher: "exec", arg: "git status", has_description: true, description: "dotfiles git status"},
+    {submap: "pinbar-guitar", key: "k", dispatcher: "exec", arg: "guitar-mode katana", has_description: true, description: "katana"}
   ]' > "$FX/binds.json"
 }
 
@@ -77,11 +78,18 @@ u utils >               esc/q exit"
   assert_equal "$(body)" "s dotfiles git status"
 }
 
+@test "any submap leader.lua adds shows, with no list in pin-hint.sh to extend" {
+  run "$HINT" guitar
+  assert_success
+  assert_equal "$(title)" " pin / guitar"
+  assert_equal "$(body)" "k katana"
+}
+
 @test "a submap with no described binds says so, not a blank popup" {
   run "$HINT" sync
   assert_success
   assert_equal "$(body)" "no described binds in submap pinbar-sync (hyprctl binds -j)"
-  run "$HINT" nope
+  run "$HINT" ../nope
   assert_failure 2
 }
 

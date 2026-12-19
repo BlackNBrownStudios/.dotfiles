@@ -565,16 +565,10 @@ fn the_board_is_projects_all_rows_and_its_old_name_lands_there() {
     let titles: Vec<&str> = projects.inner.iter().map(|i| i.title).collect();
     assert_eq!(
         titles,
-        [
-            "Projects",
-            "Board",
-            "Sprints",
-            "Deliverables",
-            "Coverage",
-            "Ladder"
-        ]
+        ["Projects", "Board", "Sprints", "Deliverables", "Ladder"]
     );
-    assert_eq!(at(Some("coverage")), Some("coverage"));
+    // Coverage was its own inner tab until 2026-12-18; its old links open the Ladder.
+    assert_eq!(at(Some("coverage")), Some("ladder"));
     assert!(!OFF_BAR.contains(&"board"), "no Board tab to leave off");
 }
 
@@ -584,7 +578,7 @@ fn infra_old_links_open_their_inner_tab() {
     let at = |w: Option<&str>| inner_tab(infra, w).map(|i| i.id);
     assert_eq!(at(None), Some("machines"));
     assert_eq!(at(Some("pools")), Some("machines"));
-    // `ci` is the Runners head's section, so the old CI inner tab's links open Runners.
+    // `ci` is the CI runners head's section, so the old CI inner tab's links open CI runners.
     assert_eq!(at(Some("ci")), Some("runners"));
     assert_eq!(at(Some("runners")), Some("runners"));
     assert_eq!(at(Some("waiting")), Some("runners"));
@@ -599,7 +593,7 @@ fn infra_old_links_open_their_inner_tab() {
         titles,
         [
             "Machines",
-            "Runners",
+            "CI runners",
             "Runs",
             "Pipelines",
             "Tests",
@@ -762,7 +756,8 @@ fn releases_and_costs_inner_tabs_and_home_has_no_spend() {
 fn vitals_head_the_overviews_agents_and_apps_are_releases_flags() {
     let rel = resolve("releases").unwrap();
     let titles: Vec<&str> = rel.inner.iter().map(|i| i.title).collect();
-    assert_eq!(titles, ["Apps", "Flow", "Flags"]);
+    // Timeline, not Flow: Flow is the agents site's tab.
+    assert_eq!(titles, ["Apps", "Timeline", "Flags"]);
     assert_eq!(inner_tab(rel, Some("flags")).map(|i| i.id), Some("flags"));
     // The old words land there.
     assert_eq!(
@@ -812,7 +807,7 @@ fn intakes_gates_are_flows_and_settings_has_no_intake() {
 fn dispatchs_controls_are_flows_and_settings_has_no_projects() {
     let set = resolve("settings").unwrap();
     let ids: Vec<&str> = set.inner.iter().map(|i| i.id).collect();
-    assert_eq!(ids, ["fleet", "bars", "switches", "watches"]);
+    assert_eq!(ids, ["fleet", "bars", "switches"]);
     assert!(
         !set.sections.contains(&"set-projects"),
         "{:?}",
@@ -841,6 +836,22 @@ fn dispatchs_controls_are_flows_and_settings_has_no_projects() {
     // the control: Fleet's other groups stay on Settings
     assert_eq!(moved("settings", "settings-pace"), None);
     assert_eq!(moved("settings", "settings-ci"), None);
+}
+
+#[test]
+fn watches_have_one_table_alerts_and_settings_has_none() {
+    let set = resolve("settings").unwrap();
+    assert!(!set.sections.contains(&"watches"));
+    assert!(set.inner.iter().all(|i| i.id != "watches"));
+    for old in ["watches", "settings-watches"] {
+        assert_eq!(
+            moved("settings", old).map(|(t, s)| (t.id, s)),
+            Some(("alerts", "watches")),
+            "{old}"
+        );
+    }
+    // the control: Settings' Switches stays
+    assert_eq!(moved("settings", "switches"), None);
 }
 
 #[test]

@@ -2,26 +2,32 @@
 //! `rehome`. Each refusal says what the bash verb said (`agent-queue: <why>` on stderr, exit 1); a lock
 //! that stays busy exits 75. A write takes the exclusive queue lock and lets it go before notes writes a
 //! row (ar-3025), then the store is synced as the entry's store_hook did. place reads the queue order
-//! through the bash entry (`glue queued-order`, collect's item-list --order), which reads the order's env and mix config.
+//! as `next` does (lists::snap, item-list --order with the entry's env and the class mix config).
 
 use super::add::Setting;
 use super::addops::die;
 use super::addsteps::project_resolve;
 use super::setverbs::{exclusive, find, item_set, set_header, synced};
 use super::story::{self, Notes};
-use super::{gate, hold, owners, setops, store};
+use super::{gate, hold, lists, owners, setops, store};
 use crate::ask::set::{rewrite, write_header};
 use project_map::Registry;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-/// `collect queued` through the bash entry, as place's rows: the queue in its order (item-list --order).
+/// The queued items in queue order (item-list --order), as place's rows.
 fn queued_rows(s: &Setting) -> Result<Vec<setops::Row>, i32> {
-    let (rc, snap) = s.glue(&["queued-order"]);
-    if rc != 0 {
-        return Err(die("could not read the queue"));
-    }
-    setops::rows(&snap).map_err(die)
+    let env = lists::env()?;
+    let sel = lists::Sel {
+        states: vec!["queued".into()],
+        date: None,
+        since: None,
+    };
+    let how = lists::How::Order {
+        brief: false,
+        feed: None,
+    };
+    Ok(setops::rows(&lists::snap(s, &env, &sel, &how)?))
 }
 
 /// The slug's item when it is queued, else none; a slug in two active files reads as none, as the bash's

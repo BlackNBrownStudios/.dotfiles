@@ -159,7 +159,7 @@ pub struct Chain {
     pub reached: Vec<Shown>,
     /// Where a part could not be read.
     pub notes: Vec<Shown>,
-    /// Its place on Releases > Flow.
+    /// Its place on Releases > Timeline.
     pub flow: Hop,
 }
 
@@ -593,10 +593,6 @@ pub fn job_in(held: Record, run: &Run, id: u64) -> Result<Job, String> {
         .into_iter()
         .find(|j| j.id == id)
         .ok_or_else(|| format!("job {id} is not a job of run {}", run.id))
-}
-
-pub fn job_of(o: &Env, run: &Run, rec: Option<&Record>, id: u64) -> Result<Job, String> {
-    job_in(record_of(o, run, rec)?, run, id)
 }
 
 fn prev_run<'a>(b: &'a Builds, run: &Run) -> Option<&'a Run> {

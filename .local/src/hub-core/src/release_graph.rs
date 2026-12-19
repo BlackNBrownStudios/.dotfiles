@@ -29,6 +29,7 @@ use crate::queue::{self, Item};
 use crate::releases::{self, Deploy, Release};
 use crate::session_actions::Runner;
 
+mod items;
 mod link_checks;
 use link_checks::{deploy_workflows, registry_targets, unnamed_environments, Trackers};
 
@@ -596,6 +597,8 @@ pub struct Graph<'a> {
     on_branch: HashMap<(String, String), Vec<usize>>,
     merged_as: HashMap<(String, String), usize>,
     item_of: HashMap<(String, u64), usize>,
+    /// Every item that names the PR: on its record or by the PR body's `Item:` line.
+    items_of: HashMap<(String, u64), Vec<usize>>,
     item_refs: Vec<(usize, String, u64)>,
     bare: Vec<Bare>,
     deployed_by: HashMap<(String, u64), RunRelease>,
@@ -610,6 +613,7 @@ impl<'a> Graph<'a> {
             on_branch: HashMap::new(),
             merged_as: HashMap::new(),
             item_of: HashMap::new(),
+            items_of: HashMap::new(),
             item_refs: vec![],
             bare: vec![],
             deployed_by: HashMap::new(),
@@ -638,59 +642,7 @@ impl<'a> Graph<'a> {
                 g.merged_as.insert((repo, sha.to_string()), n);
             }
         }
-        for (n, it) in g.i.items.iter().enumerate() {
-            for word in it.pr_refs() {
-                let Some((repo, num)) = pr_ref(word) else {
-                    continue;
-                };
-                let repo = match repo {
-                    Some(r) => r,
-                    None => {
-                        // One repo mirrored on two forges is still one repo.
-                        let mut repos: Vec<String> =
-                            g.i.registry
-                                .map_or(vec![], |r| r.repos(&it.project))
-                                .iter()
-                                .map(|r| repo_key(r))
-                                .collect();
-                        repos.dedup();
-                        if let [one] = &repos[..] {
-                            one.clone()
-                        } else {
-                            g.bare.push(Bare {
-                                slug: it.slug.clone(),
-                                project: it.project.clone(),
-                                repos: repos.len(),
-                            });
-                            continue;
-                        }
-                    }
-                };
-                // A PR two items name is the one that landed it: the item that says merged.
-                let key = (repo.clone(), num);
-                let keep = g
-                    .item_of
-                    .get(&key)
-                    .is_some_and(|&o| g.i.items[o].merged.is_some() && it.merged.is_none());
-                if !keep {
-                    g.item_of.insert(key, n);
-                }
-                g.item_refs.push((n, repo, num));
-            }
-        }
-        // A PR merged outside `agent-land --item` (a train, a hand merge) is on no item's record,
-        // but its body's `Item:` line still names the item it served.
-        let slug_at: HashMap<&str, usize> =
-            g.i.items
-                .iter()
-                .enumerate()
-                .map(|(n, it)| (it.slug.as_str(), n))
-                .collect();
-        for p in g.i.prs {
-            if let Some(&n) = p.item_ids.iter().find_map(|s| slug_at.get(s.as_str())) {
-                g.item_of.entry((repo_key(&p.repo), p.number)).or_insert(n);
-            }
-        }
+        g.index_items();
         for (project, line) in g.i.lines {
             let Some(repo) = line.repo.as_deref().map(repo_key) else {
                 continue;
@@ -863,13 +815,13 @@ impl<'a> Graph<'a> {
     /// release -> rows: the board rows of the items that name the tag's PRs.
     fn rows(&self, repo: Option<&str>, prs: &[u64]) -> Vec<String> {
         let mut out: Vec<String> = vec![];
+        let Some(repo) = repo else { return out };
         for n in prs {
-            let row = repo
-                .and_then(|r| self.item(r, *n))
-                .and_then(|it| it.board_row())
-                .map(|(p, id)| format!("{p}:{id}"));
-            if let Some(row) = row.filter(|r| !out.contains(r)) {
-                out.push(row);
+            for (p, id) in self.pr_rows(repo, *n) {
+                let row = format!("{p}:{id}");
+                if !out.contains(&row) {
+                    out.push(row);
+                }
             }
         }
         out
