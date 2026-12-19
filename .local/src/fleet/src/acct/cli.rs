@@ -6,7 +6,6 @@
 
 use super::fetch::Reader;
 use super::lives::Weights;
-use super::park::sys::bridge_rc_out;
 use super::report::{self, Refused};
 use super::route::{self, Probe};
 use super::sources::{self, Source};
@@ -15,6 +14,7 @@ use super::usage;
 use super::{accounts::env_set, launch};
 use crate::call::emit;
 use crate::json::{self, Value};
+use crate::shepherd::settings_bash;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -55,9 +55,7 @@ const PACE: [&str; 9] = [
 
 /// Each key's value as settings_get reads it (empty when unset or not of its type, said on
 /// stderr), then the tail script's own values; NUL after each.
-const SETTINGS: &str = r#". "$1" || exit 1
-shift
-for k in "$@"; do printf '%s\0' "$(settings_get "$k")"; done
+const SETTINGS: &str = r#"for k in "$@"; do printf '%s\0' "$(settings_get "$k")"; done
 "#;
 
 /// After the pace keys: where BURN_OVER_PCT comes from, and the live source.* overrides as
@@ -70,17 +68,7 @@ printf '%s\0' "${o//$'\t'/=}"
 /// The settings through lib/settings.sh, the one reader, in one bash: `keys`' values, then what
 /// `tail` prints. None when bash could not run it or it failed; settings.sh said why.
 fn settings(lib: &Path, keys: &[&str], tail: &str) -> Option<Vec<String>> {
-    let mut c = Command::new("bash");
-    c.args(["-c", &format!("{SETTINGS}{tail}"), "claude-acct"])
-        .arg(lib.join("settings.sh"))
-        .args(keys)
-        .stdin(Stdio::null())
-        .stderr(Stdio::inherit());
-    let o = crate::output(&mut c).ok()?;
-    if !o.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&o.stdout);
+    let text = settings_bash("claude-acct", lib, &format!("{SETTINGS}{tail}"), keys)?;
     let mut v: Vec<String> = text.split('\0').map(str::to_string).collect();
     v.pop();
     Some(v)
@@ -402,18 +390,31 @@ fn replace(dest: &Path, body: &[u8], mode: u32) -> std::io::Result<()> {
     wrote
 }
 
+/// The collector's directory as prom-textfile.sh's `prom_textfile_target` finds it with no dir
+/// given: PROM_TEXTFILE_DIR, else the first of PROM_TEXTFILE_DIRS (a PATH-style list) that exists,
+/// else the list's first; None when that is no directory, a machine with no collector.
+fn textfile_dir() -> Option<String> {
+    const DIRS: &str = "/var/lib/node_exporter/textfile:/var/lib/node-exporter-textfile";
+    let dir = env_set("PROM_TEXTFILE_DIR").unwrap_or_else(|| {
+        let list = env_set("PROM_TEXTFILE_DIRS").unwrap_or_else(|| DIRS.into());
+        let dirs: Vec<&str> = list.split(':').collect();
+        let pick = dirs.iter().find(|d| Path::new(d).is_dir()).or(dirs.first());
+        pick.map_or_else(String::new, |d| d.to_string())
+    });
+    Path::new(&dir).is_dir().then_some(dir)
+}
+
 /// `textfile [dir]`: `<dir>/claude_acct.prom` for node_exporter, written whole. With no dir it is
-/// the machine's collector dir (prom-textfile.sh), a machine with none is skipped, and it is a
+/// the machine's collector dir (`textfile_dir`), a machine with none is skipped, and it is a
 /// fleet singleton: the file holds every source and the fleet sum, and the hub merges the series
 /// by account, so only the fleet-lease holder publishes; on another machine `fleet-lease renew`
 /// removes the copy, and one that cannot tell leaves it (a fleet worker, with setup tokens only,
 /// read every source unread and blanked every Burn row, 2026-11-18).
 fn textfile(env: &Env, given: &str) -> i32 {
     let dir = if given.is_empty() {
-        let lib = env.lib.join("prom-textfile.sh");
-        match bridge_rc_out(&lib, "prom_textfile_target", &[], &[]) {
-            Some((0, d)) if !d.is_empty() => d,
-            _ => return 0,
+        match textfile_dir() {
+            Some(d) => d,
+            None => return 0,
         }
     } else {
         given.to_string()
