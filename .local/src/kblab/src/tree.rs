@@ -7,6 +7,19 @@ use std::collections::BTreeMap;
 
 use hub_core::action_table::{self, Confirm, Def};
 
+/// What `--json` does on a backend leaf (`docs/cli.md` rule 7).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Json {
+    /// The tool takes `--json` itself; it passes through with the rest.
+    Pass,
+    /// With `--json`, run this argv in place of the leaf's (`day-log json` for `day show`).
+    Swap(&'static [&'static str]),
+    /// A read with no JSON form yet: `--json` exits 2 naming the gap, and `kblab gaps` lists it.
+    Gap,
+    /// Not a read: the words pass as given.
+    No,
+}
+
 /// A verb another tool still owns: `kblab <noun> <verb> <rest>` execs `bin argv <rest>`.
 pub struct Backend {
     pub noun: &'static str,
@@ -16,12 +29,14 @@ pub struct Backend {
     /// What follows the verb, as the tool's own help words it.
     pub usage: &'static str,
     pub describe: &'static str,
+    pub json: Json,
 }
 
 /// The words kblab answers itself, ahead of the tree; no noun may take one.
 pub const BUILTINS: &[(&str, &str)] = &[
     ("help", "list the nouns and their verbs"),
     ("completion", "print the zsh completion"),
+    ("gaps", "list the reads whose tool has no --json yet"),
 ];
 
 /// agentctl's runner verbs a person runs. Its start, stop, restart, reload and budget raise are
@@ -36,6 +51,7 @@ pub const BACKENDS: &[Backend] = &[
         argv: &["status"],
         usage: "<name>",
         describe: "Detailed status for one runner.",
+        json: Json::Gap,
     },
     Backend {
         noun: "runner",
@@ -44,6 +60,7 @@ pub const BACKENDS: &[Backend] = &[
         argv: &["logs"],
         usage: "<name> [-f]",
         describe: "Tail a runner's merged stdout, stderr and inbox; -f follows.",
+        json: Json::No,
     },
     Backend {
         noun: "runner",
@@ -52,6 +69,7 @@ pub const BACKENDS: &[Backend] = &[
         argv: &["enable"],
         usage: "<name>",
         describe: "Set its runner.<name>.ENABLED setting to yes and reload, which arms its timer.",
+        json: Json::No,
     },
     Backend {
         noun: "runner",
@@ -61,6 +79,7 @@ pub const BACKENDS: &[Backend] = &[
         usage: "<name>",
         describe:
             "Set its runner.<name>.ENABLED setting to no and reload; the conf stays as it is.",
+        json: Json::No,
     },
     Backend {
         noun: "runner",
@@ -69,6 +88,7 @@ pub const BACKENDS: &[Backend] = &[
         argv: &["skill"],
         usage: "<name> | --dangling",
         describe: "The skill its conf names (SKILL=); --dangling lists those that name nothing.",
+        json: Json::Gap,
     },
     Backend {
         noun: "runners",
@@ -77,6 +97,7 @@ pub const BACKENDS: &[Backend] = &[
         argv: &["list"],
         usage: "[--md | --rows | --json]",
         describe: "Runners grouped by lane: state, last verdict and age, next run, purpose.",
+        json: Json::Pass,
     },
     Backend {
         noun: "runners",
@@ -85,6 +106,7 @@ pub const BACKENDS: &[Backend] = &[
         argv: &["liveness"],
         usage: "[--peek]",
         describe: "Exit 1 naming each runner not running at its times (the fleet-liveness probe).",
+        json: Json::Gap,
     },
     Backend {
         noun: "budget",
@@ -93,6 +115,7 @@ pub const BACKENDS: &[Backend] = &[
         argv: &["budget"],
         usage: "",
         describe: "Spend against each runner's caps today.",
+        json: Json::Gap,
     },
 ];
 
@@ -165,7 +188,7 @@ pub struct Tree {
 
 impl Tree {
     pub fn build() -> Tree {
-        Tree::from(action_table::table(), BACKENDS)
+        Tree::from(action_table::table(), &[BACKENDS, crate::fleet::FLEET])
     }
 
     /// The rows under their audit noun, each at its verb less any `<noun>-` (`intake-apply` on
@@ -173,7 +196,7 @@ impl Tree {
     /// item's repo) each take the row name less `<noun>-`, a row named for its noun keeping its
     /// verb. Then the backends. A word placed twice is left for the tree test to name, never
     /// dropped.
-    pub fn from(rows: Vec<Def>, backends: &'static [Backend]) -> Tree {
+    pub fn from(rows: Vec<Def>, backends: &[&'static [Backend]]) -> Tree {
         let less = |noun: &str, w: &'static str| -> &'static str {
             w.strip_prefix(noun)
                 .and_then(|r| r.strip_prefix('-'))
@@ -195,7 +218,7 @@ impl Tree {
                 leaf: Leaf::Row(d),
             });
         }
-        for b in backends {
+        for b in backends.iter().flat_map(|bs| bs.iter()) {
             nouns.entry(b.noun.to_string()).or_default().push(Verb {
                 word: b.verb.to_string(),
                 leaf: Leaf::Backend(b),
@@ -218,6 +241,21 @@ impl Tree {
 
     pub fn words(&self) -> Vec<&str> {
         self.nouns.iter().map(|n| n.word.as_str()).collect()
+    }
+
+    /// The backend reads with no `--json` yet (`Json::Gap`), as `(noun, verb, leaf)`: the list the
+    /// port closes.
+    pub fn gaps(&self) -> Vec<(&str, &str, &'static Backend)> {
+        self.nouns
+            .iter()
+            .flat_map(|n| n.verbs.iter().map(move |v| (n, v)))
+            .filter_map(|(n, v)| match &v.leaf {
+                Leaf::Backend(b) if b.json == Json::Gap => {
+                    Some((n.word.as_str(), v.word.as_str(), *b))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// Every noun and verb placed twice, as `noun verb`; the tree test names each.
@@ -297,9 +335,44 @@ pub fn verb_help(n: &Noun, v: &Verb) -> String {
                 out.push(format!("stands for: {}", d.cli.join(", ")));
             }
         }
-        Leaf::Backend(b) => out.push(format!("runs: {} {}", b.bin, b.argv.join(" "))),
+        Leaf::Backend(b) => {
+            out.push(format!(
+                "runs: {}",
+                [&[b.bin][..], b.argv].concat().join(" ")
+            ));
+            out.push(match b.json {
+                Json::Pass => "--json: the tool's own".to_string(),
+                Json::Swap(argv) => format!("--json: runs {} {}", b.bin, argv.join(" ")),
+                Json::Gap => "--json: none yet, a gap (kblab gaps)".to_string(),
+                Json::No => "--json: not a read".to_string(),
+            });
+        }
     }
     out.join("\n")
+}
+
+/// `kblab gaps`: each backend read with no `--json` yet, and what it runs.
+pub fn gaps(t: &Tree, json: bool) -> String {
+    let g = t.gaps();
+    if json {
+        let rows: Vec<serde_json::Value> = g
+            .iter()
+            .map(|(n, v, b)| {
+                let runs = [&[b.bin][..], b.argv].concat();
+                serde_json::json!({"noun": n, "verb": v, "runs": runs})
+            })
+            .collect();
+        return serde_json::Value::from(rows).to_string();
+    }
+    g.iter()
+        .map(|(n, v, b)| {
+            format!(
+                "kblab {n} {v}\t{}",
+                [&[b.bin][..], b.argv].concat().join(" ")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// A word for a zsh `_describe` spec: `:` and `'` escaped.
@@ -332,6 +405,11 @@ pub fn zsh(t: &Tree) -> String {
         s += "      )\n      _describe verb items\n      return\n    fi\n    case $words[3] in\n";
         for v in &n.verbs {
             let mut words: Vec<String> = vec!["--help".into(), "--dry-run".into()];
+            if let Leaf::Backend(b) = &v.leaf {
+                if !matches!(b.json, Json::Gap | Json::No) {
+                    words.push("--json".into());
+                }
+            }
             if let Leaf::Row(d) = &v.leaf {
                 words.push("--json".into());
                 if d.confirm != Confirm::No {
@@ -348,7 +426,7 @@ pub fn zsh(t: &Tree) -> String {
         }
         s += "    esac ;;\n";
     }
-    s += "  completion) (( CURRENT == 3 )) && compadd zsh ;;\n  esac\n}\ncompdef _kblab kblab\n";
+    s += "  completion) (( CURRENT == 3 )) && compadd zsh ;;\n  gaps) (( CURRENT == 3 )) && compadd -- --json ;;\n  esac\n}\ncompdef _kblab kblab\n";
     s
 }
 
@@ -356,9 +434,56 @@ pub fn zsh(t: &Tree) -> String {
 mod tests {
     use super::*;
 
-    /// The tools a backend may name, each one we ship, with its source in this repo. A bin not
-    /// here is unresolved until it is added with where it ships from.
-    const SHIPPED: &[(&str, &str)] = &[("agentctl", "../../bin/agentctl")];
+    /// The tools a backend may name, each one we ship, with the sources in this repo that list
+    /// its subcommands (its usage text, its case arms, a Rust front's verb table). No source: the
+    /// private overlay ships it, so CI cannot read its verbs. A bin not here is unresolved until
+    /// it is added with where it ships from.
+    const SHIPPED: &[(&str, &[&str])] = &[
+        ("agentctl", &["../../bin/agentctl"]),
+        (
+            "agent-queue",
+            &[
+                "../agent-queue/agent-queue",
+                "../fleet/src/bin/agent-queue.rs",
+            ],
+        ),
+        ("agent-ask", &["../fleet/src/ask/usage.txt"]),
+        ("agent-propose", &["../../bin/agent-propose"]),
+        ("agent-request", &["../../bin/agent-request"]),
+        ("agent-hold", &["../../bin/agent-hold"]),
+        ("fleet-sessions", &["../fleet-sessions/fleet-sessions"]),
+        ("sessions", &["../../bin/sessions"]),
+        ("fleet-dispatch", &["../fleet-dispatch/fleet-dispatch"]),
+        ("fleet-shepherd", &["../fleet/src/shepherd/usage.txt"]),
+        ("fleet-triage", &["../fleet-triage/fleet-triage"]),
+        ("fleet-bench", &["../fleet-bench/fleet-bench"]),
+        ("agent-usage", &["../../bin/agent-usage"]),
+        ("claude-acct", &["../fleet/src/acct/usage.txt"]),
+        ("agent-land", &["../agent-land/agent-land"]),
+        ("fleet-lease", &["../../bin/fleet-lease"]),
+        ("watch-companion-loop", &[]),
+        ("agent-notify", &[]),
+        ("release-state", &["../../bin/release-state"]),
+        ("settings", &["../../bin/settings"]),
+        ("machine-mode", &["../../bin/machine-mode"]),
+        ("lessons", &["../../bin/lessons"]),
+        ("claude-recall", &["../claude-recall/claude-recall"]),
+        ("day-log", &["../../bin/day-log"]),
+    ];
+
+    /// Whether `text` lists `word` as a subcommand of `bin`: a usage line that starts with it
+    /// (`  list ...`, `#   bin list ...`), a shell case arm (`list)`,
+    /// `a|list)`) or a Rust verb table entry (`("list", ...)`).
+    fn lists(text: &str, bin: &str, word: &str) -> bool {
+        let ends = |r: &str| r.is_empty() || r.starts_with([' ', '|', ')', '\t']);
+        text.lines().any(|line| {
+            let l = line.trim_start_matches([' ', '\t', '#']);
+            let l = l.strip_prefix(bin).map_or(l, str::trim_start);
+            l.strip_prefix(word).is_some_and(ends)
+                || line.contains(&format!("|{word})"))
+                || line.contains(&format!("(\"{word}\","))
+        })
+    }
 
     /// Every leaf that does not resolve: a word placed twice, a row the table lacks, a backend
     /// bin we do not ship or a subcommand its dispatch does not have, a noun hiding a built-in.
@@ -376,15 +501,25 @@ mod tests {
                     }
                     Leaf::Row(_) => {}
                     Leaf::Backend(b) => {
-                        let Some((_, path)) = SHIPPED.iter().find(|(bin, _)| *bin == b.bin) else {
+                        let Some((_, paths)) = SHIPPED.iter().find(|(bin, _)| *bin == b.bin) else {
                             bad.push(format!("{at} runs {}, not a tool we ship", b.bin));
                             continue;
                         };
-                        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
-                        let text = std::fs::read_to_string(&src).unwrap_or_default();
-                        let arm = format!("{})", b.argv[0]);
-                        if !text.lines().any(|l| l.trim_start().starts_with(&arm)) {
-                            bad.push(format!("{at}: {} has no {} arm", src.display(), b.argv[0]));
+                        if matches!(v.word.as_str(), "list" | "show") && b.json == Json::No {
+                            bad.push(format!(
+                                "{at} is a read: its json is Pass, Swap, Always or Gap"
+                            ));
+                        }
+                        let (Some(sub), false) = (b.argv.first(), paths.is_empty()) else {
+                            continue;
+                        };
+                        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+                        let found = paths.iter().any(|p| {
+                            let text = std::fs::read_to_string(dir.join(p)).unwrap_or_default();
+                            lists(&text, b.bin, sub)
+                        });
+                        if !found {
+                            bad.push(format!("{at}: {} has no {sub} arm", paths.join(", ")));
                         }
                     }
                 }
@@ -403,21 +538,34 @@ mod tests {
     fn a_leaf_naming_a_missing_row_or_subcommand_fails_the_check() {
         let mut fake = action_table::find("flush").unwrap();
         fake.name = "no-such-row";
-        const GONE: &[Backend] = &[Backend {
-            noun: "runner",
-            verb: "nosuch",
-            bin: "agentctl",
-            argv: &["nosuch"],
-            usage: "",
-            describe: "",
-        }];
-        let bad = unresolved(&Tree::from(vec![fake], GONE));
-        assert_eq!(bad.len(), 2, "{bad:#?}");
+        const GONE: &[Backend] = &[
+            Backend {
+                noun: "runner",
+                verb: "nosuch",
+                bin: "agentctl",
+                argv: &["nosuch"],
+                usage: "",
+                describe: "",
+                json: Json::No,
+            },
+            Backend {
+                noun: "item",
+                verb: "list",
+                bin: "agent-queue",
+                argv: &["list"],
+                usage: "",
+                describe: "",
+                json: Json::No,
+            },
+        ];
+        let bad = unresolved(&Tree::from(vec![fake], &[GONE]));
+        assert_eq!(bad.len(), 3, "{bad:#?}");
+        assert!(bad[0].contains("kblab item list is a read"), "{bad:#?}");
         assert!(
-            bad[0].contains("kblab pager flush names row no-such-row"),
+            bad[1].contains("kblab pager flush names row no-such-row"),
             "{bad:#?}"
         );
-        assert!(bad[1].contains("has no nosuch arm"), "{bad:#?}");
+        assert!(bad[2].contains("has no nosuch arm"), "{bad:#?}");
     }
 
     #[test]
@@ -472,6 +620,45 @@ mod tests {
         }
         assert!(t.noun("runners").unwrap().verb("reload").is_some());
         assert!(t.noun("budget").unwrap().verb("raise").is_some());
+    }
+
+    #[test]
+    fn lists_reads_usage_lines_case_arms_and_verb_tables() {
+        assert!(lists("  list [--json]", "x", "list"));
+        assert!(lists("#   fleet-bench eta [--json]", "fleet-bench", "eta"));
+        assert!(!lists("  improve [--json] | list [--json]", "x", "list"));
+        assert!(lists("    a|move)", "x", "move"));
+        assert!(lists("    (\"show\", f),", "x", "show"));
+        assert!(!lists("  listing things", "x", "list"));
+        assert!(!lists("  shown", "x", "show"));
+    }
+
+    #[test]
+    fn the_fleet_nouns_are_the_plans() {
+        let t = Tree::build();
+        for noun in [
+            "item", "ask", "hold", "session", "dispatch", "shepherd", "triage", "bench", "usage",
+            "acct", "land", "lease", "watch", "notify", "release", "setting", "lessons", "recall",
+            "day",
+        ] {
+            assert!(t.noun(noun).is_some(), "kblab {noun}: {:?}", t.words());
+        }
+        let show = t.noun("session").unwrap().verb("show").unwrap();
+        match &show.leaf {
+            Leaf::Backend(b) => assert_eq!((b.bin, b.argv), ("fleet-sessions", &["explain"][..])),
+            Leaf::Row(_) => panic!("session show is fleet-sessions explain"),
+        }
+    }
+
+    #[test]
+    fn the_gap_list_is_the_reads_with_no_json() {
+        let t = Tree::build();
+        let g = gaps(&t, false);
+        assert!(g.contains("kblab hold list\tagent-hold list"), "{g}");
+        assert!(!g.contains("kblab item list"), "{g}");
+        let j: serde_json::Value = serde_json::from_str(&gaps(&t, true)).unwrap();
+        assert_eq!(j.as_array().unwrap().len(), t.gaps().len());
+        assert!(t.gaps().iter().all(|(_, _, b)| b.json == Json::Gap));
     }
 
     #[test]
