@@ -11,6 +11,7 @@
 #   systemctl.show.<unit>.<Property>     the value for one property of one unit
 #   systemctl.show-all                   the whole output of `show '*'` (every loaded unit)
 #   systemctl.fail.<verb>                present: `<verb>` (start, ...) exits 1
+#   systemctl.start.<unit>.<Property>    on `start <unit>`, becomes systemctl.show.<unit>.<Property> (its state once started)
 # `show` with more than one -p prints a Prop=value block per unit, blank-line separated, as real show
 # does; Id is the unit's name unless its fixture says otherwise.
 # A missing file yields an empty value, which is exactly what real `show` does for a unit
@@ -34,6 +35,13 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "${args[0]:-}" ] && [ -e "$FIX/systemctl.fail.${args[0]}" ] && exit 1
+
+if [ "${args[0]:-}" = start ]; then
+  for u in "${args[@]:1}"; do
+    for f in "$FIX/systemctl.start.$u".*; do [ -e "$f" ] && cp "$f" "$FIX/systemctl.show.${f#"$FIX/systemctl.start."}"; done
+  done
+  exit 0
+fi
 
 # agentctl reads next-run times from `list-timers`; served whole from one fixture file.
 # exec, so a reader that closes the pipe early kills the stub with SIGPIPE like the real one.
