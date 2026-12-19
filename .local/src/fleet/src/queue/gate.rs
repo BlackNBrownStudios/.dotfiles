@@ -272,12 +272,13 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// `--all`: the open board's gate tags, which a board that cannot be read fails.
+    /// `--all`: the gate tags of the open board and of the rows held in Waiting, which a board that
+    /// cannot be read fails.
     pub fn all(w: &'a World) -> Result<(Self, Vec<String>), String> {
         let mut g = Engine::new(w);
         g.all = true;
         g.board_read = true;
-        g.board = board::read(NOTES, "", &[]);
+        g.board = board::read_live(NOTES, "");
         let b = g
             .board
             .as_ref()
@@ -431,7 +432,7 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// A clear line naming the row, for each open row carrying a held `hold/<res>` tag that the hold
+    /// A clear line naming the row, for each open row (Waiting's included) carrying a held `hold/<res>` tag that the hold
     /// grants by its row, epic or plan (hold::grant_names): one agent-hold check --for a tag with
     /// every such row's names. The tag's own line stays pending, so every other row carrying it still
     /// waits (2026-11-24, ar-5235).
@@ -445,6 +446,7 @@ impl<'a> Engine<'a> {
             let mut names: Vec<(&str, String)> = b
                 .rows
                 .iter()
+                .chain(&b.waiting)
                 .filter(|r| r.open() && r.tags.contains(t))
                 .filter_map(|r| {
                     let id = r.id.as_deref().filter(|i| !i.is_empty())?;
@@ -576,26 +578,17 @@ impl<'a> Taken<'a> {
     /// hold grants to the row (its id, epic or plan, as `gate --all` reads it for promote) is clear.
     pub fn wait(&mut self, keys: &[String]) -> Option<(String, bool)> {
         self.read(keys);
-        let Taken { g, rows } = self;
         let mut pending = None;
         for k in keys {
-            let Some(Some(row)) = rows.get(k) else {
+            let own = |t: &str| after_id(t).is_some_and(|id| keys.iter().any(|x| x == id));
+            let Some(lines) = self.held(k, &own) else {
                 pending.get_or_insert_with(|| {
                     format!("takes {k}, whose gates cannot be read (notes board --json failed)")
                 });
                 continue;
             };
-            for t in &row.tags {
-                if after_id(bare(t)).is_some_and(|id| keys.iter().any(|x| x == id)) {
-                    continue;
-                }
-                let Some(l) = g.line(t) else { continue };
-                let dead = match l.state {
-                    State::Dead => true,
-                    State::Pending if g.grants_row(&l.tag, &row.names) => continue,
-                    State::Pending => false,
-                    State::Clear | State::None => continue,
-                };
+            for l in lines {
+                let dead = l.state == State::Dead;
                 let verb = if dead { "never clears" } else { "waits" };
                 let why = format!("takes {k}, whose gate #{} {verb}: {}", l.tag, l.why);
                 if dead {
@@ -605,6 +598,53 @@ impl<'a> Taken<'a> {
             }
         }
         pending.map(|why| (why, false))
+    }
+
+    /// The gates of the row `k` that are not clear, in its tag order, past the tags `skip` names: a
+    /// held `hold/<res>` the hold grants the row is clear. None when its tags could not be read.
+    pub fn held(&mut self, k: &str, skip: &dyn Fn(&str) -> bool) -> Option<Vec<Line>> {
+        let Taken { g, rows } = self;
+        let row = rows.get(k)?.as_ref()?;
+        let mut out = Vec::new();
+        for t in row.tags.iter().filter(|t| !skip(bare(t))) {
+            let Some(l) = g.line(t) else { continue };
+            match l.state {
+                State::Clear | State::None => {}
+                State::Pending if g.grants_row(&l.tag, &row.names) => {}
+                State::Pending | State::Dead => out.push(l),
+            }
+        }
+        Some(out)
+    }
+
+    /// A Taken over board rows already read (the Waiting rows, the Tasks rows): each open row with an
+    /// id, its gates prepared in one evaluation. `states` seeds `after/` row states, so a test reads
+    /// no board.
+    pub fn of_rows(w: &'a World, rows: &[&board::Row], states: &[(&str, &str)]) -> Self {
+        let mut t = Taken::empty(w);
+        for (k, v) in states {
+            t.g.rows.insert((*k).into(), (*v).into());
+        }
+        let mut tags = Vec::new();
+        for r in rows.iter().filter(|r| r.open()) {
+            let Some(id) = r.id.as_deref().filter(|i| !i.is_empty()) else {
+                continue;
+            };
+            let names = row_grant_names(id, &r.brief, &r.tags);
+            let v = TakenRow {
+                tags: r.tags.clone(),
+                names,
+            };
+            t.rows.insert(id.into(), Some(v));
+            tags.extend(r.tags.iter().cloned());
+        }
+        t.g.prepare(&tags);
+        t
+    }
+
+    /// Whether an `after/` row's state could not be read, so its gate reads pending for that alone.
+    pub fn unread(&self) -> bool {
+        self.g.unread
     }
 
     /// A Taken that has read these rows (key, the open row's tags, None for a failed read) and whose

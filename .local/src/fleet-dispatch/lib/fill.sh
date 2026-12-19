@@ -905,6 +905,7 @@ fill_wake() {
   fi
   while [ "$round" -lt "$DISPATCH_PROMOTE_ROUNDS" ]; do
     round=$((round + 1)) seen=$(fill_wake_mtime)
+    core_pull   # a save may have switched a project to core or parked a row: no parked item waits in the queue (ar-10596)
     local JUDGE_RC='' FILLED=0 FILL_DRAINED='' FILL_HELD=''   # this round's, read by the fill it calls
     local trc=0; top_up_fill || trc=$?
     case $trc in
