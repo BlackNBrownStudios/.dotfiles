@@ -1291,6 +1291,43 @@ hold() {
   assert_output ''
 }
 
+# ar-10587: a dispatch step (fleet-dispatch's requeue, hold, reap; a land; a promote) reached only its writer's chain
+# record, and no host imports the lease holder's, so a coordinator anywhere else never woke on one. The writer's intake
+# ledger now keeps it (notes-cli intake_ledger.rs is_dispatch_step) and the pull feed carries it. On the lease holder a
+# worker's step also arrives by the holder's import, so a line the record already holds is not fed a second time.
+@test "a pull that brings the lease holder's dispatch step feeds it, coord-watch off the holder wakes on it, and a line the record holds already is not fed again (ar-10587)" {
+  peer a; peer b
+  local feed_a="$SANDBOX/a/.sync/pulled.jsonl" day=2026-12-18 requeued failed
+  requeued=$(jq -nc '{ts: "2026-12-18T17:20:00.000000000-08:00", action: "requeued", from: "game", to: "", lane: "",
+      text: "PR green with nobody on it: land try 1", by: "fleet-dispatch", stage: "dispatch", item: "fix-crash", pr: "o/game#12"}')
+  failed=$(jq -nc '{ts: "2026-12-18T17:21:00.000000000-08:00", action: "land-failed", from: "game", to: "", lane: "",
+      text: "checks red", by: "fix-other", stage: "land", item: "fix-other", pr: "o/game#13"}')
+  mkdir -p "$SANDBOX/b/intake/razer-laptop"
+  printf '%s\n%s\n' "$requeued" "$failed" > "$SANDBOX/b/intake/razer-laptop/$day.jsonl"
+  # a's own record holds the land-failed already, word for word, as the lease holder's import of a worker leaves it.
+  export PULLED_RECORD="$SANDBOX/a-record.jsonl"
+  printf '%s\n' '{"ts":"2026-12-18T17:00:00-08:00","action":"started"}' "$failed" > "$PULLED_RECORD"
+  run on b
+  assert_success
+  run on a
+  assert_success
+  run jq -c '[.action, .item, .pr, .by]' "$feed_a"
+  assert_output '["requeued","fix-crash","o/game#12","fleet-dispatch"]'
+  # coord-watch on a, off the lease holder, tracking the item: it wakes on the holder's requeue.
+  printf '# p\n## Follow-through\n- [ ] fix-crash the crash fix lands\n' > "$SANDBOX/plan.md"
+  run env AGENT_QUEUE_ITEM= CLAUDE_CODE_SESSION_ID= \
+    "$REPO_ROOT/.local/bin/coord-watch" filter "$SANDBOX/plan.md" --since '2026-12-18T17:25:00.0-08:00' < "$feed_a"
+  assert_success
+  assert_output --partial 'requeued fix-crash pr=o/game#12 why=pulled by store-sync from razer-laptop'
+  # NEGATIVE CONTROL: with no record holding it, the land-failed is fed (the dedupe, not the feed, held it back).
+  echo '{"ts":"2026-12-18T17:22:00.000000000-08:00","action":"land-failed","from":"game","text":"checks red again","by":"fix-other","stage":"land","item":"fix-other"}' \
+    >> "$SANDBOX/b/intake/razer-laptop/$day.jsonl"
+  run on b
+  run on a
+  assert_success
+  assert_equal "$(jq -r 'select(.action == "land-failed") | .text' "$feed_a")" 'checks red again'
+}
+
 @test "a sync keeps the machine-local dispatch files out of the shared store (dispatch-event-wake)" {
   export FLEET_DISPATCH_DIR="$SANDBOX/a/dispatch"
   peer a
