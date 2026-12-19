@@ -5,7 +5,7 @@
 //! is not text, a row with no facts) fails the call, as it failed the jq.
 
 use super::R;
-use crate::ere::word_char;
+use crate::ere::has_word;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 
@@ -79,15 +79,6 @@ fn home_sub(s: &str, home: &str) -> String {
 fn ends_md(s: &str) -> bool {
     let s = s.strip_suffix('\n').unwrap_or(s);
     s.ends_with(".md")
-}
-
-/// `\bWORD\b` somewhere in `s`.
-fn has_word(s: &str, word: &str) -> bool {
-    s.match_indices(word).any(|(i, _)| {
-        let before = s[..i].chars().next_back();
-        let after = s[i + word.len()..].chars().next();
-        !before.is_some_and(word_char) && !after.is_some_and(word_char)
-    })
 }
 
 /// A measure that counts or lists on its own: `\bwc\b|grep -c|\bstat\b|\bfind\b`.

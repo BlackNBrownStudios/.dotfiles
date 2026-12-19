@@ -1139,7 +1139,7 @@ async fn releases_version(State(s): State<Shared>, Query(q): Query<infra::ViewQu
     }
 }
 
-/// Releases > Flow's lanes (`hub_core::lanes`).
+/// Releases > Timeline's lanes (`hub_core::lanes`).
 async fn releases_lanes(
     State(s): State<Shared>,
     Query(q): Query<releases::LanesQuery>,

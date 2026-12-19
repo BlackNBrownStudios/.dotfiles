@@ -11,7 +11,7 @@ in_window() {
 }
 
 # ci_window <now> [since] -> the same rows, merged in the window
-ci_window() { in_window "$CI" merged_epoch "$@" | jq -c "$JQ_LIB"'select(claimed)'; }
+ci_window() { in_window "$CI" merged_epoch "$@" | bench_store claimed; }
 
 cmd_headline() {
   local t; t=$(now)
@@ -303,9 +303,7 @@ bottleneck_section() {
 
 # bottleneck_bound <name>: that bound in KPI_THRESHOLDS, nothing when it is unset or not a number.
 bottleneck_bound() {
-  local v
-  v=$(kpi_lines | sed -n "s/^$1=//p" | tail -1)
-  [[ "$v" =~ ^[0-9]+(\.[0-9]+)?$ ]] && printf '%s' "$v"
+  kpi_lines | bench_store kv-last --key "$1"
 }
 
 # bottleneck_check_now stalled|waiting <now>: each session whose unbroken run up to the newest sample is past

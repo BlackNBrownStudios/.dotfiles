@@ -71,7 +71,7 @@
 #       The check is the proof, so work the human asked for needs no --ask or --quote (cancel_guard), and agent-ask post refuses an approval whose item has this evidence (ar-8459)
 #   drop-evidence <slug> [--text <words>]    what the words give for an active item, one line each (`dup-of <slug>`: a live item of the same project the words name;
 #       `done-by <owner/repo#N>`: a merged PR they name); a lead for drop, not proof it is the same work; exit 1 when there is none
-#   reclose <board>:<key>   the row close a done item's move lost: when the row's newest done item closed ok with no PR and the row was not reopened since (row_reopened), close_row_on_item closes it, the item as proof, or un-starts a parent with open children; a row on a plan's rows: line that no item names goes by the newest done ok item on that plan (plan_row_last_done) once nothing of the plan is left to run. Exit 0 when it closed or un-started the row, 1 when it had nothing to close, 2 when the notes log could not be read.
+#   reclose <board>:<key>   the row close a done item's move lost: when the row's newest done item closed ok with no PR and the row was not reopened since (row_reopened), the close-row store op closes it, the item as proof, or un-starts a parent with open children; a row on a plan's rows: line that no item names goes by the newest done ok item on that plan (plan_row_last_done) once nothing of the plan is left to run. Exit 0 when it closed or un-started the row, 1 when it had nothing to close, 2 when the notes log could not be read.
 #   return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop]    send an item back to its board: closed cancelled with end_reason: returned, its row un-started
 #       (--drop: dropped), and every queued item after: it (transitively) goes back with it, cancel_cause: "returned with <slug>", never left dead;
 #       the chain record's item-cancelled event says "returned: <why>"; exit 1 when a row stayed started. Each --gate (a board gate tag
@@ -94,7 +94,7 @@
 #   phases-resolve --all   each queued add --plan item follows its plan lines as they read now: phases: where its lines
 #       sit, phase_keys: their words, and a queued item's after: the wait its first line's marker gives (its plan's other phases only;
 #       a P<N> label finds a line whose words changed; an after: set by hand stays). show and the move to running do the same for one item; fleet-dispatch reap runs --all
-#   plan-drift   each phase a done item landed (ok with pr:, report: or landed_by_other, not partial; plan:/phases:, or its task's "Phase N of the plan") whose box in its plan
+#   plan-drift   each phase a done item landed (ok with pr:, report: or landed_by_other, not partial; plan:/phases:, placed by phase_keys: when it has them, or its task's "Phase N of the plan") whose box in its plan
 #       is still open: "<plan> P<n> <slug> <pr>" a line, exit 1 with any. Ticks nothing; reap logs it, the queue-plan-drift watch reds on it
 #       --plan <file> [--after <text file>]: that plan alone; with --after, the lines writing that text over it would add
 #   gate [--json] (--all | <tag>...)   each board gate tag clear, pending (why) or dead; exit 3 unless all clear.
@@ -283,7 +283,7 @@ TMUX_CLOSE="${TMUX_CLOSE:-$AQ_BIN/tmux-close}"
 # waits at most twice it: a writer that queued at the gate behind other writers still has its whole wait
 # for the reads already in (ar-5532). A reader holds .lock only while it lists and reads the active item
 # files (the items engine src/queue/items.rs, which lets the locking shell's lock go itself), never done/ and never a hold it derives, so that wait is short. A shared
-# lock taken in a $(...) is let go there; one the caller holds stays held through it (item_json's var).
+# lock taken in a $(...) is let go there; one the caller holds stays held through it.
 # As with any writer-first lock, a holder must not wait on a child that takes the lock again, and a
 # child that can outlive the hold or stall in it (a daemon, a --bg sync, a hold's gh or rbw) runs with
 # 8>&- (the store-sync trap, every notes call), since an inherited fd 8 keeps .lock held after its holder lets go.
@@ -405,14 +405,14 @@ AQ_CLASSES="${AGENT_QUEUE_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}"
 # writes it). The board row's own words are its sheet's: `notes ptask edit`.
 SETTABLE=" asked asker title project mode run priority tags type after agent started review finished session window account model effort context size lane_run end_reason salvage branch lost oom plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries headless_land partial_parked own_pr takeover_tries provider_tries rerun_tries regate_wait queue_stall queue_stall_given steps_read pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin owner profile from touches row takes host routed canary trainee direct review_fix proves_at validate review_pr verdict verdict_head compact_window outside_hold outside_cleared overlaps intake "
 
-# watch_close_check <slug>: a red item for a Sentinel watch (`check(watch): <w>`) closes ok only while
+# The red-close-check store op (fleet queue/redclose.rs): a red item for a Sentinel watch (`check(watch): <w>`) closes ok only while
 # its watch reads OK, the check agent-land's watch_gate runs (lib/watch-item.sh), so a close by hand
 # cannot say a red is gone while it still trips (ar-2550 did, ar-5414). Run before the queue lock: a
 # probe can take a while. A PR that fixed one KPI of a many-KPI watch leaves the item in review. A
 # watch routed to alert or owned: is exempt (watch_route_owned), before any probe; one quarantined under an owner is probed, and watch_probe says the trip is quarantined and lets the close through, though cause_tries still reads that close as a try, not the owner's. The exemption and a skipped probe (no
 # loop here, a watch not known here) are said on stderr. A busy loop lock exits LOCK_BUSY, and a
 # watch that still trips exits AQ_EX_WATCH_OPEN, which fleet-dispatch reap reads by its code. So does a
-# red item whose cause triage still lists, closed with no merge and no proves_at (red_close_check, lib/move.sh).
+# red item whose cause triage still lists, closed with no merge and no proves_at (the same op).
 AQ_EX_WATCH_OPEN=6
 # cmd_move's done ok on an item whose open_pr: waits on a validate item still active exits
 # AQ_EX_VALIDATE_OPEN, so a closer parks it in review and the verdict lands it (ar-8576).

@@ -1,7 +1,8 @@
 //! What park, unpark and move read and run: /proc, the session registry, tmux, the park lock, the
-//! usage ranking and the audit and chain records. The bash libs other tools share (tmux-pane,
-//! tmux-servers, audit, chain-event, wake-pace, agent-merge-proof, claude-telemetry) are called
-//! through `bridge`, so each stays the one home of its own logic.
+//! usage ranking and the audit and chain records. The audit line goes through `agent_core::audit`
+//! and the chain record through `queue::itemevent`; the bash libs other tools share (tmux-pane,
+//! tmux-servers, wake-pace, agent-merge-proof, claude-telemetry) are called through `bridge`, so
+//! each stays the one home of its own logic.
 
 use super::text::{cut, dialog_choice, Dest, Shell};
 use crate::acct::accounts::{env_set, stdout_of, Ctx};
@@ -150,10 +151,7 @@ fn bridge_cmd(lib: &Path, func: &str, args: &[&str]) -> Command {
         .arg(lib)
         .arg(func)
         .args(args)
-        .stdin(Stdio::null())
-        // This process, not the bridge's bash, is audit_append's caller: the check on this
-        // variable is made here.
-        .env_remove("AGENT_AUDITED");
+        .stdin(Stdio::null());
     c
 }
 
@@ -215,25 +213,13 @@ pub fn merge_proof_branch(env: &Env, cwd: &str) -> Option<String> {
     )
 }
 
-/// A line on the operator audit log (audit.sh), unless this tool's caller records the change.
-pub fn audit_append(env: &Env, actor: &str, action: &str, target: &str, to: &str) {
-    if env_set("AGENT_AUDITED").is_some_and(|v| v == parent_pid().to_string()) {
-        return;
+/// A line on the operator audit log (agent_core::audit, via `cli`), unless this tool's caller
+/// records the change.
+pub fn audit_append(actor: &str, action: &str, target: &str, to: &str) {
+    use agent_core::audit;
+    if !audit::caller_records() {
+        audit::record(&audit::Entry::new(actor, action, target, "cli").to_text(to));
     }
-    bridge_run(
-        &env.lib("audit.sh"),
-        "audit_append",
-        &[actor, action, target, "ok", to],
-    );
-}
-
-extern "C" {
-    fn getppid() -> i32;
-}
-
-fn parent_pid() -> i32 {
-    // SAFETY: getppid takes no arguments and cannot fail.
-    unsafe { getppid() }
 }
 
 /// One wake from the bulk-wake budget (wake-pace.sh): false when it has none.
@@ -614,7 +600,7 @@ pub fn pwd_base() -> String {
 /// removed on unpark). With an action (`parked`, `unparked`) it is also a dispatch step on the
 /// notes ingest record, under the queue item that session works, so `notes log --item` shows the
 /// stop and the resume.
-pub fn record(env: &Env, key: &str, msg: &str, action: Option<&str>, sid: &str) {
+pub fn record(key: &str, msg: &str, action: Option<&str>, sid: &str) {
     let by = if env_set("TMUX").is_some() {
         tmux_read("", &["display-message", "-p", "#S"]).unwrap_or_default()
     } else {
@@ -635,7 +621,7 @@ pub fn record(env: &Env, key: &str, msg: &str, action: Option<&str>, sid: &str) 
             .stderr(Stdio::null()),
     );
     let act = action.map_or("park.dropped".to_string(), |a| format!("session.{a}"));
-    audit_append(env, &by, &act, key, msg);
+    audit_append(&by, &act, key, msg);
     let Some(action) = action else { return };
     let item = if sid.is_empty() {
         String::new()
@@ -647,22 +633,12 @@ pub fn record(env: &Env, key: &str, msg: &str, action: Option<&str>, sid: &str) 
         )
         .unwrap_or_default()
     };
-    let lib = env_set("CHAIN_EVENT_LIB").map_or_else(|| env.lib("chain-event.sh"), PathBuf::from);
-    bridge_run(
-        &lib,
-        "chain_event",
-        &[
-            "dispatch",
-            action,
-            "-",
-            msg,
-            "--item",
-            &item,
-            "--why",
-            key,
-            "--by",
-            "claude-acct",
-        ],
+    crate::queue::itemevent::chain_event(
+        "dispatch",
+        action,
+        "-",
+        msg,
+        &[("--item", &item), ("--why", key), ("--by", "claude-acct")],
     );
 }
 

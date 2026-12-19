@@ -559,7 +559,7 @@ json_rows() {
       in_manual_mode: ((.[65] // "0") == "1"),
       # fleet-dispatch restore reopened it: the quiet it had when its server was last seen (CLOSE_JQ).
       quiet_before_min: (if (.[66] // "-") == "-" then null else .[66] | tonumber end),
-      # The repo and PR the queue gate of the session lands, where its lander runs in another worktree (queue_gate_of).
+      # The repo and PR the queue gate of the session lands, where its lander runs in another worktree (probes.rs queue_gate_of).
       wait_repo: (if (.[67] // "-") == "-" then null else .[67] end),
       wait_pr: (if (.[68] // "-") == "-" then null else .[68] end), wait_project: (if (.[74] // "-") == "-" then null else .[74] end),
       # The model id running (agent-panel, from the last turn of the transcript), null before the first turn, never guessed.

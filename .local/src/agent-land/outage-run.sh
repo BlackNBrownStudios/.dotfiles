@@ -24,7 +24,7 @@ done
 [ "$probe" = 0 ] || exec docker info --format '{{.ServerVersion}}'
 ref=refs/agent-land/outage-$pr dir=${XDG_CACHE_HOME:-$HOME/.cache}/agent-land/outage-$pr-${sha:0:12}
 trap 'git -C "$clone" worktree remove --force "$dir" >/dev/null 2>&1; git -C "$clone" update-ref -d "$ref"; git -C "$clone" update-ref -d "$ref-base"' EXIT
-git -C "$clone" fetch -q origin "+refs/pull/$pr/head:$ref" "+$bsha:$ref-base" || { echo "git fetch of #$pr's head and base into $clone failed"; exit 3; }
+out=$(repo_fetch "$clone" 0 origin "+refs/pull/$pr/head:$ref" "+$bsha:$ref-base") || { echo "git fetch of #$pr's head and base into $clone failed: $out"; exit 3; }
 [ "$(git -C "$clone" rev-parse "$ref")" = "$sha" ] || { echo "#$pr's head on origin is not $sha"; exit 3; }
 git -C "$clone" worktree add -q --detach "$dir" "$bsha" || exit 3
 cd "$dir" || exit 3

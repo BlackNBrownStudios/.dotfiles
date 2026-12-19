@@ -1,7 +1,7 @@
 //! `link` and `plans-store`: every account shares the main `~/.claude` setup, opens on its prompt
 //! (first-run done), and `~/.claude/plans` is a link to `_live` in the plans store.
 
-use super::accounts::{stdout_of, write_new, Ctx};
+use super::accounts::{write_new, Ctx};
 use crate::clock;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -100,20 +100,6 @@ fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
     fs::File::open(dst)?.set_times(t)
 }
 
-/// The plans store's dir, from the store registry's own reader (`store_dir plans`, agent-store.sh),
-/// whose reason for a missing store reaches the caller's stderr. Read mode: the bash writer check
-/// names its caller by the sourcing file, which a Rust caller has none of; agent-core's
-/// `store_write_dir!` is that check here once the crate depends on it (P13).
-fn plans_root(c: &Ctx) -> Option<PathBuf> {
-    let root = stdout_of(
-        std::process::Command::new("bash")
-            .args(["-c", ". \"$1\" && store_dir plans", "_"])
-            .arg(c.local.join("lib/agent-store.sh"))
-            .stderr(std::process::Stdio::inherit()),
-    )?;
-    (!root.is_empty()).then(|| PathBuf::from(root))
-}
-
 /// `plans-store [--init]`: Claude Code writes plans to `~/.claude/plans`; the one store is `_live`
 /// in the plans store, which store-sync versions and carries to peers, and `~/.claude/plans` is a
 /// link to it. A project's entry in `<plans store>/<project>/` is a relative link `../_live/<name>`
@@ -121,7 +107,7 @@ fn plans_root(c: &Ctx) -> Option<PathBuf> {
 /// which on a peer means git brought it; the first machine passes `--init`. Two machines each
 /// creating `_live` would collide on every plan name in the merge. Exit 1 when it cannot.
 pub fn plans_store(c: &Ctx, init: bool) -> i32 {
-    let Some(root) = plans_root(c) else { return 1 };
+    let root = agent_core::store::path("plans");
     let live = root.join("_live");
     let main = c.main_dir.join("plans");
     if fs::read_link(&main).ok().as_deref() != Some(live.as_path()) {

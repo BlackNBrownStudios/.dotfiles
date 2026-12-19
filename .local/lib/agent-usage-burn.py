@@ -665,7 +665,7 @@ def _query(store, query, at):
 def prom(query, at, since=None):
     """One instant query at `at`. A window query names its start in `since`: one starting inside Prometheus's
     history (about a week) reads Prometheus, which every fleet host reaches; an older one reads VictoriaMetrics
-    (two years), which only a host with CC_KUBE_CONTEXT reaches. Either store down is a PromError, never the other."""
+    (two years), which a host reaches through CC_VM_URL. Either store down is a PromError, never the other."""
     if since is not None:
         if not _PROM_FROM:
             r = _query("prom_q", "min(prometheus_tsdb_lowest_timestamp_seconds)", dt.datetime.now().timestamp())

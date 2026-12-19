@@ -21,6 +21,8 @@ pub(crate) const PATH: &str = "/widget/setup";
 /// `?cards=` lists (`hub_core::cards::ORDER`), drawn in that order (`cards::pick`). A new view is a
 /// row here; a new domain is a card in `hub_core::cards` first.
 const WIDGETS: &[(&str, &str)] = &[
+    // The top bar's work pod, left to right (.config/noctalia/config.toml).
+    ("Chain", "needs,inbox,board,queue,sessions,ci,done"),
     ("Bar", "bar"),
     ("Flow", "flow,board"),
     ("Ops", "red,ci,alerts,health"),

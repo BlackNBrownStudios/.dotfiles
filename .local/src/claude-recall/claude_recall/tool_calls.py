@@ -331,11 +331,6 @@ def locate_call(name, inp):
     return (shape, paths) if found else (None, None)
 
 
-def locate_paths(name, inp):
-    """The paths locate_call's grep named, None when the call prints no line numbers."""
-    return locate_call(name, inp)[1]
-
-
 def same_file(p, printed):
     """True when a path a grep printed or was given names the absolute read path p."""
     printed = printed.rstrip("/")
