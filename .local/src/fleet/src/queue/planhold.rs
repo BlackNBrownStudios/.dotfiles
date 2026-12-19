@@ -24,7 +24,7 @@ pub(super) fn base(p: &str) -> String {
         .unwrap_or_default()
 }
 
-fn has(list: &str, word: &str) -> bool {
+fn word_in(list: &str, word: &str) -> bool {
     list.split_whitespace().any(|w| w == word)
 }
 
@@ -213,7 +213,7 @@ impl Run<'_> {
         let was = self.rowph.get(id).cloned().unwrap_or_default();
         let extra: String = phases
             .split_whitespace()
-            .filter(|d| !has(&was, d))
+            .filter(|d| !word_in(&was, d))
             .map(|d| format!(" {d}"))
             .collect();
         let mut loose = String::new();
@@ -224,10 +224,10 @@ impl Run<'_> {
                 .map(|p| p.at("n").text())
                 .collect();
             for d in was.split_whitespace() {
-                if has(phases, d)
+                if word_in(phases, d)
                     || self.landed.get(d).is_some_and(|s| !s.is_empty())
                     || ticked.iter().any(|t| t == d)
-                    || self.rowph.iter().any(|(r, ph)| r != id && has(ph, d))
+                    || self.rowph.iter().any(|(r, ph)| r != id && word_in(ph, d))
                 {
                     continue;
                 }
@@ -321,7 +321,7 @@ impl Run<'_> {
             }
         }
         for p in self.picked.clone() {
-            if !self.rows.iter().any(|r| has(&r.phases, &p)) {
+            if !self.rows.iter().any(|r| word_in(&r.phases, &p)) {
                 return Err(addops::die(format!(
                     "--phase {p}: {planf} has no open phase {p} (nothing was added)"
                 )));
@@ -395,7 +395,7 @@ impl Run<'_> {
             if self.rowph.get(&id) != Some(ph) {
                 self.row_split(s, &id, ph, &r.text)?;
             }
-        } else if has(&self.taken.join(" "), s) {
+        } else if word_in(&self.taken.join(" "), s) {
             if !self.claimless_holder(s, ph) {
                 return Err(addops::die(format!(
                     "{s} is queued with other phases than {planf} gives it now (nothing was added)"
