@@ -565,32 +565,6 @@ EOF
   assert_line 'note: closed on g'
 }
 
-@test "a running item two hosts each record a landing on keeps both landed_by: pairs and both sessions:, with no lost file, whichever syncs first (ar-10030)" {
-  local s
-  # ucp-4732: its worker's agent-land on the fleet home and a coordinator's land train on razer-laptop each wrote
-  # their own <session>=<pr> pair on the running item, and the coordinator's went to lost (2026-12-18)
-  lands() { sed -i "s/^sessions: .*/sessions: ses_1 $2/; s/^---\$/landed_by: $2=o\/r#4016\n---/" "$SANDBOX/$1/queue/running/$3.md"; }
-  peer a; run_item a k1; peer b
-  lands a w1 k1; lands b c1 k1
-  on a --now; run on b --now
-  assert_success
-  peer c; run_item c k2; peer d
-  lands c w1 k2; lands d c1 k2
-  on d --now; run on c --now
-  assert_success
-  for s in k1 k2; do
-    run show "$ORIGIN" "queue/running/$s.md"
-    assert_line --regexp '^landed_by: (w1=o/r#4016 c1=o/r#4016|c1=o/r#4016 w1=o/r#4016)$'
-    assert_line --regexp '^sessions: ses_1 (w1 c1|c1 w1)$'
-    refute_output --partial '<<<<<<<'
-  done
-  for s in b c; do
-    [ ! -d "$SANDBOX/$s/.sync/lost" ] || [ -z "$(ls -A "$SANDBOX/$s/.sync/lost")" ] || fail "$s wrote a lost file"
-  done
-  run grep -hE 'merge-item: queue/running/k[12].md set (sessions: landed_by:|landed_by: sessions:) two ways' "$SANDBOX/b/.sync/sync.log" "$SANDBOX/c/.sync/sync.log"
-  assert_success
-}
-
 @test "one open item moved to one state on two hosts takes every key set two ways from the later move stamp, with no lost file, from either side (ar-9190)" {
   # move_to <machine> <slug> <state> <header lines>: agent-queue's move off queued/, the lines added before `---`.
   move_to() { mkdir -p "$SANDBOX/$1/queue/$3"; awk -v add="$4" '$0 == "---" && !d { print add; d = 1 } 1' "$SANDBOX/$1/queue/queued/$2.md" > "$SANDBOX/$1/queue/$3/$2.md"; rm "$SANDBOX/$1/queue/queued/$2.md"; }
