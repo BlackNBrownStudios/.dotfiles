@@ -171,6 +171,7 @@ land_hold_run() {
 }
 
 land_hold_repo() {
+  export PATH="${PATH#"$SANDBOX/bin:"}"   # real git: the sandbox's git is a stub that logs
   main=$BATS_TEST_TMPDIR/main wt=$BATS_TEST_TMPDIR/wt/repo-land-42
   git init -q "$main"
   git -C "$main" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
