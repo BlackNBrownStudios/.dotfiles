@@ -6,75 +6,8 @@
 # BLOCKED pass of an unbroken run, and the latest one's reason); nothing while no hold stands (status.rs).
 held_state() { dispatch_store held-state 2>/dev/null; }
 
-# held_clears <why> -> what ends the hold, in the words of the gate that holds.
-held_clears() {
-  case "$1" in
-    "held"*) echo "Clears with agent-hold release dispatch" ;;
-    "no account has room"*) echo "Clears when an account is back under its pace" ;;
-    "account usage unreadable"*) echo "Clears when claude-acct reads usage again" ;;
-    "cluster"*) echo "Clears when fleet-shepherd infra reads the k3s cluster green" ;;
-    "fleet-assess says HOLD"* | "load "* | "machine pace"*) echo "Clears when the machine's load falls" ;;
-    "github budget"*) echo "Clears when the GitHub API budget refills" ;;
-    "budget: could not judge"*) echo "Clears when dispatch-judge's daily budget resets" ;;
-    *) echo "fleet-dispatch run --dry-run names the gate" ;;
-  esac
-}
-
-# stopped [--json] -- the pass's Stopped line (stopped_line, its rc), then, for a person, one line for each held
-# stage of the registry (stage_stopped): what the dispatcher stops, in one place. --json is the pass alone, since
-# Home shows each hold already.
-cmd_stopped() {
-  local rc=0
-  stopped_line "$@" || rc=$?
-  [ "${1:-}" = --json ] || stage_stopped
-  return "$rc"
-}
-
-# stage_stopped -- one line per held stage (stage_held, stage-hold.sh): "Promote held since <time> by <who>:
-# <reason>. Clears with agent-hold release promote." A registry that names no stage reads as one held line, and a
-# switch that cannot be read (no `since`) clears once it can, since there is no hold to release. While human.in_loop
-# is on every stage says "<Stage> held: human in loop. Clears when the human sets human.in_loop off.", the setting's
-# words, not a hold's.
-# The lines are the stage-stopped store op's (status.rs); the stage registry and agent-hold reads stay here.
-stage_stopped() {
-  local ids s out
-  ids=$(stage_ids); [ -n "$ids" ] || ids=registry
-  while IFS= read -r s; do
-    out=$(stage_held "$s") || continue
-    printf '%s\t%s\n' "$s" "$out"
-  done <<<"$ids" | dispatch_store stage-stopped
-}
-
-# stopped_line [--json] -- rc 1 and the Stopped line when a hold has stood DISPATCH_STARVED_MIN or longer:
-# "Dispatch stopped 13h05m: <why>. <what clears it>." It is the one line every surface shows (hub Home's
-# Stopped row through fleet-sessions, the briefing, queue-starved's probe), at most 160 characters;
-# --json is {runner, since, line, why, clears}: why is the whole held_short reason and clears what ends
-# it, uncut, for the pipeline snapshot (fleet-bench pipeline_json). Any start, a floor or kick start too,
-# ends the hold, so the line counts only passes that started nothing (agent-proof.sh, settle). A hold under the threshold, or none, prints
-# nothing and is rc 0.
-stopped_line() {
-  local since why full held clears head max line
-  read -r since why < <(held_state) || return 0
-  [ -n "$since" ] || return 0
-  held=$(( $(date +%s) - since ))
-  [ "$held" -ge $(( DISPATCH_STARVED_MIN * 60 )) ] || return 0
-  why=$(held_short "$why"); full=$why; clears=$(held_clears "$why")
-  . "$HERE/../lib/prom.sh"
-  head="Dispatch stopped $(prom_dur "$held"): "
-  max=$(( 160 - ${#head} - ${#clears} - 3 ))
-  # Too long for the one line: cut at the last clause that fits. --json carries the whole reason too.
-  while [ "${#why}" -gt "$max" ] && [[ "$why" == *[,\;]" "* ]]; do why=${why%[,;] *}; done
-  [ "${#why}" -le "$max" ] || why="${why:0:$max}"
-  line="$head$why. $clears."
-  if [ "${1:-}" = --json ]; then
-    # bounded: a number, flag or timestamp
-    jq -nc --arg line "$line" --argjson since "$since" --arg why "$full" --arg clears "$clears" \
-      '{runner: "fleet-dispatch", since: $since, line: $line, why: $why, clears: $clears}'
-  else
-    echo "$line"
-  fi
-  return 1
-}
+# stopped_line [--json] -> rc 1 and the Stopped line (or its JSON) when a hold has stood DISPATCH_STARVED_MIN or longer (the stopped-line store op, reads.rs).
+stopped_line() { dispatch_store stopped-line --min "$DISPATCH_STARVED_MIN" ${1:+json}; }
 
 # starved -- rc 1 when urgent or high queue items have been runnable (no hold) for over
 # DISPATCH_STARVED_MIN minutes and no run pass has started a queue item in that time: it names them

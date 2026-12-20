@@ -420,31 +420,8 @@ parked() { park_ledger "$@" >/dev/null; }
 # is_red <item json> -- the item carries the red tag.
 is_red() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" red "* ]]; }
 
-# item_tier <item json> -> the item's tier: what its title or task says (row_tier), else its `tier<N>`
-# tag (fill_day stamps one), else 3 for one on a harness project
-# (DISPATCH_CLEANUP_PROJECTS), else 1. The gate rides on the item, so an item a session or the human
-# queued by hand (`agent-queue add`, no judge) on a harness project still gets the tier-3 gate:
-# item_brief names it at start, agent-land checks it at land (`fleet-dispatch item-tier`).
-item_tier() {
-  local text t tags project
-  text=$(jq -r '[.title // empty, .task // empty] | join("\n")' <<<"$1")
-  t=$(row_tier "$text")
-  tags=" $(jq -r '.tags // ""' <<<"$1") "
-  project=$(jq -r '.project // ""' <<<"$1")
-  if [ -z "$t" ]; then
-    if [[ "$tags" =~ \ tier([1-9])\  ]]; then t=${BASH_REMATCH[1]}
-    elif [[ -n "$project" && " $DISPATCH_CLEANUP_PROJECTS " == *" $project "* ]]; then t=3
-    fi
-  fi
-  echo "${t:-1}"
-}
-
-# cmd_item_tier <slug> -- print item_tier for a queue item: agent-land's tier-3 check.
-cmd_item_tier() {
-  local it
-  it=$(agent-queue show "${1:?item-tier: needs a slug}" --json 2>/dev/null) && [ -n "$it" ] || { say "item-tier: no queue item $1"; return 1; }
-  item_tier "$it"
-}
+# item_tier <item json> -> the item's tier: its title or task, else its `tier<N>` tag, else 3 on a DISPATCH_CLEANUP_PROJECTS project, else 1 (the item-tier store op, reads.rs).
+item_tier() { dispatch_store item-tier --cleanup "$DISPATCH_CLEANUP_PROJECTS" <<<"$1"; }
 
 # rows <profile> <project> <lane> [all] -> "<key>\t<raw line>" for each OPEN row on the open version, or with
 # `all` on every release (notes' fifth column, the version, cut). The key is the row's id, which outlives an
@@ -775,21 +752,16 @@ main() {
     fill) shift; cmd_fill "$@" ;;
     promote) shift; cmd_promote "$@" ;;
     pull-after) shift; cmd_pull_after "$@" ;;
-    row-tries) shift; cmd_row_tries "$@" ;;
-    report) cmd_report ;;
-    verdicts) cmd_verdicts ;;
     route) shift; cmd_route "$@" ;;
     reap) cmd_reap ;;
     starved) starved_run ;;
     sprint-stalled) cmd_sprint_stalled ;;
     requested-stalled) cmd_requested_stalled ;; row-state) shift; cmd_row_state "$@" ;;   # one line: main() is at its shape-grow limit
     stats) shift; dispatch_stats "$@" ;;
-    stopped) shift; cmd_stopped "$@" ;;
     start) shift; cmd_start "$@" ;;
     record) shift; cmd_record "$@" ;;
     restore) shift; cmd_restore "$@" ;;
     headroom) shift; cmd_headroom "$@" ;;
-    item-tier) shift; cmd_item_tier "$@" ;;
     trainee-pool) shift; cmd_trainee_pool "$@" ;;
     provider-holds) cmd_provider_holds ;;
     trainee-review) shift; cmd_trainee_review "$@" ;;

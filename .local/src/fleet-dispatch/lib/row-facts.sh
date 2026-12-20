@@ -211,15 +211,8 @@ row_sigs_load() {
   sigs_load "${ts[@]+"${ts[@]}"}"
 }
 
-# policy_sig -> changes whenever the policy does. It dates a verdict (fresh or stale), it does not void
-# one: an old verdict stays in force while the rule it names is in the policy (usable) and the row's
-# line and details are unchanged, so it is not judged again. Re-judging every row after an edit spent
-# the judge's whole day budget on 1,076 unchanged rows by 06:20 (2026-11-07), and new rows waited for
-# the next day; a rule whose meaning changes gets a new id, which re-judges exactly its rows. Before
-# that, voiding verdicts left 0 of 1,414 to pick from for 9 hours (#1222). The worker registry is not
-# in it: picks re-reads workers.json and the tier ceiling on every pass. The capabilities.md acts are,
-# since the judge prompt lists them (the store op judge-acts, ar-7495).
-policy_sig() { { cat "$DISPATCH_POLICY" 2>/dev/null; capability_acts "$DISPATCH_CAPABILITIES_DOC"; } | dispatch_store sig; }
+# policy_sig -> changes whenever the policy does: it dates a verdict, it does not void one (the policy-sig store op, reads.rs).
+policy_sig() { dispatch_store policy-sig --policy "$DISPATCH_POLICY" --doc "$DISPATCH_CAPABILITIES_DOC"; }
 # skip_cut -> the epoch seconds a cached `skip` verdict's `at` must be at or after to stay in force
 # (IN_FORCE_JQ reads `at` with its offset), or nothing when DISPATCH_SKIP_TTL_HOURS is 0 and a skip
 # holds until its row, the policy or a failure changes.

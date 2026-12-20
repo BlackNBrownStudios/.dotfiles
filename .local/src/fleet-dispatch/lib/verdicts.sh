@@ -608,16 +608,3 @@ authpr_row() {
 
 # judge_failed -- the words a pass whose judge failed carries, with the judge's own reason.
 judge_failed() { printf 'could not judge the new rows%s' "${JUDGE_WHY:+ ($JUDGE_WHY)}"; }
-
-cmd_report() {
-  latest_verdicts | jq -r --arg sig "$(policy_sig)" '[.verdict, .size // "-", (.tier // "-" | tostring),
-      .project, .owner, .area // "-", .key, (.reason // "") + (if .verdict != "failed" and .policy != $sig then " (stale: policy changed)" else "" end)] | @tsv' |
-    sort | awk -F'\t' '{ printf "%-9s %-2s t%-2s %-16s %-6s %-12s %s\n           %s\n", $1, $2, $3, $4, $5, $6, substr($7, 1, 90), $8 }'
-}
-
-# cmd_verdicts -- latest_verdicts, each with plan: true when it is a skip by one of
-# DISPATCH_PLAN_RULES (a row row-state shapes); fleet-bench's next_up_blocked reads it
-cmd_verdicts() {
-  latest_verdicts | jq -c --arg rules "$DISPATCH_PLAN_RULES" \
-    '($rules | split(" ") | map(select(. != ""))) as $r | . + {plan: (.verdict == "skip" and ((.rule // "") | IN($r[])))}'
-}

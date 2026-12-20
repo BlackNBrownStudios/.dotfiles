@@ -371,16 +371,6 @@ restoring() {
   fi
 }
 
-# cmd_row_tries <project> <owner> <key> [<item>] -> the failed runs one row has left before its failures hold
-# it (in_force): DISPATCH_FIX_TRIES less the `failed` records since its last `cleared`, 0 once one with
-# hold: true is among them. The records <item> left (settle_row's "queue item <item> ended") are not
-# counted, so the caller counts that item's failure itself whether reap has recorded it yet or not.
-# agent-queue settle-after reads it to tell a failed phase that runs again from one that asks (ar-6144).
-cmd_row_tries() {
-  [ $# -ge 3 ] || { say "usage: fleet-dispatch row-tries <project> <owner> <key> [<item>]"; return 2; }
-  dispatch_store row-tries --file "$VERDICTS" --tries "$DISPATCH_FIX_TRIES" -- "$@"
-}
-
 # item_ask <slug> <item json> [open asks] -> the ask tag (`<id>[=<option>[+<option>]]`, ask_home) of the pending ask the item
 # waits on: the newest one filed for it (`agent-ask post --task <slug>`, by created), else the one its
 # `ask:` names, else the newest one with no task that one of its runs asked (the ask's first

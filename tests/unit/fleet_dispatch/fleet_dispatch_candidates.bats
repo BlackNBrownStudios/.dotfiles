@@ -906,11 +906,11 @@ load 'main'
 
 @test "verdicts: the latest verdict per row, plan true on a skip by a DISPATCH_PLAN_RULES rule (fleet-bench next_up_blocked)" {
   plan_fixture
-  run cmd_verdicts
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" verdicts
   assert_success
   assert_equal "$(jq -r 'select(.plan) | .key' <<<"$output" | sort | paste -sd,)" 'ga-1,ga-3,ga-5,ga-7,gh-1'
   # negative controls: a design skip and a dispatch are no split's to make
   assert_equal "$(jq -r 'select(.plan | not) | .key' <<<"$output" | sort | paste -sd,)" 'ga-2,ga-4'
-  DISPATCH_PLAN_RULES=bundle run cmd_verdicts
+  DISPATCH_PLAN_RULES=bundle run "$REPO_ROOT/.local/bin/fleet-dispatch" verdicts
   assert_equal "$(jq -r 'select(.plan) | .key' <<<"$output" | paste -sd,)" 'ga-7'
 }

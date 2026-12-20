@@ -5,6 +5,8 @@
 pub mod active;
 pub mod board;
 pub mod cli;
+#[cfg(feature = "front")]
+pub mod conf;
 pub mod held;
 pub mod hosts;
 pub mod kick;
@@ -15,6 +17,7 @@ pub mod lost;
 pub(crate) mod op;
 pub mod pace;
 pub mod pass_log;
+pub mod reads;
 pub mod records;
 pub mod restore;
 pub mod rollup;
@@ -25,6 +28,8 @@ pub mod startrows;
 pub mod starve;
 pub mod status;
 pub mod trainee;
+#[cfg(feature = "front")]
+pub mod verbs;
 pub mod verdicts;
 
 use crate::json::Value;
