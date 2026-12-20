@@ -61,6 +61,7 @@ load 'run'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'triage: Error: board refused the row'
   assert_output --partial 'triage: add failed for fix(runner): tmp-gc is'
+  assert_output --partial 'triage: board write failed for fix(runner): tmp-gc is'
   assert_output --partial 'triage: check(watch): links has no open board row, so no red item yet'
   refute_output --partial 'triage: 3 rows due'
 }
