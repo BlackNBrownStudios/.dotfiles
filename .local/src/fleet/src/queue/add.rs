@@ -984,4 +984,16 @@ mod tests {
         );
         assert!(human.hand("human", true) && !human.hand("session", true));
     }
+
+    #[test]
+    fn a_session_a_headless_run_and_an_unknown_caller_are_never_the_humans_hand() {
+        for j in [
+            r#"{"kind":"session","item":"a","claude":true}"#,
+            r#"{"kind":"machine","claude":true,"headless":true}"#,
+            r#"{"kind":"unknown"}"#,
+        ] {
+            let c = Caller::parse(j);
+            assert!(!c.hand("", false) && !c.hand("human", true), "{j}");
+        }
+    }
 }
