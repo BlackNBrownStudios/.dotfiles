@@ -7,6 +7,7 @@ pub mod board;
 pub mod cli;
 pub mod held;
 pub mod hosts;
+pub mod kick;
 pub mod ladder;
 pub mod launch;
 pub mod ledgers;
@@ -21,6 +22,7 @@ pub mod rowfacts;
 pub mod runnow;
 pub mod start;
 pub mod starve;
+pub mod status;
 pub mod trainee;
 pub mod verdicts;
 

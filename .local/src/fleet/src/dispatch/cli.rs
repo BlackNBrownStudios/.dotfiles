@@ -30,6 +30,8 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         .or_else(|| route(c, super::records::OPS))
         .or_else(|| route(c, super::active::OPS))
         .or_else(|| route(c, super::lost::OPS))
+        .or_else(|| route(c, super::kick::OPS))
+        .or_else(|| route(c, super::status::OPS))
         .unwrap_or_else(|| Err(format!("no op {}", c.op)))
 }
 

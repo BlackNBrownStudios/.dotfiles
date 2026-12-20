@@ -193,7 +193,7 @@ fn group_by<'a, T>(v: &[&'a T], key: impl Fn(&T) -> &Value) -> Vec<Vec<&'a T>> {
 }
 
 /// `pct($p)`: the nearest-rank value of the sorted list, null for none.
-fn pct(mut v: Vec<&Value>, p: f64) -> Value {
+pub(crate) fn pct(mut v: Vec<&Value>, p: f64) -> Value {
     v.sort_by(|a, b| json::cmp(a, b));
     match (v.len() as f64 * p).ceil() as usize {
         0 => Value::Null,
