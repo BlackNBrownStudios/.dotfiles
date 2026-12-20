@@ -1,6 +1,14 @@
-//! The test picker's reads of shell text (plan plesa-wlak-me-through-expressive-hamster P199):
-//! `tests/pick.sh` and `.local/lib/test-pick.sh` call them as `agent-core pick <verb>`. First of
-//! them, [`uncomment`], the comment strip test-pick.sh and release-state read every script through.
+//! The test picker's reads of shell text (plan plesa-wlak-me-through-expressive-hamster P199,
+//! P211): `tests/pick.sh`, `.local/lib/test-pick.sh` and `tests/pick-trace.sh` call them as
+//! `agent-core pick <verb>`. [`uncomment`] is the comment strip test-pick.sh and release-state read
+//! every script through; [`span`] reads a file's function spans, [`code`] a line as code, [`reads`]
+//! answers which functions a diff touches or names a word and whether a text calls one, and
+//! [`trace`] sums the function trace's scope.
+
+pub mod code;
+pub mod reads;
+pub mod span;
+pub mod trace;
 
 /// `text` without its shell comments, one output line per kept input line, each ending in `\n`:
 /// a line whose first non-blank is `#` is dropped, and a `#` that follows a blank outside quotes
@@ -48,13 +56,30 @@ fn code_of(line: &[u8]) -> Option<&[u8]> {
 }
 
 /// POSIX `[[:space:]]` in the C locale: space, tab, newline, vertical tab, form feed, carriage return.
-fn blank(b: u8) -> bool {
+pub(crate) fn blank(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
+}
+
+/// The records awk reads from `text`: its lines split at `\n`, a final newline ending the last one.
+pub(crate) fn records(text: &[u8]) -> Vec<&[u8]> {
+    let mut v: Vec<&[u8]> = text.split(|b| *b == b'\n').collect();
+    if text.is_empty() || text.ends_with(b"\n") {
+        v.pop();
+    }
+    v
 }
 
 #[cfg(test)]
 mod tests {
-    use super::uncomment;
+    use super::{records, uncomment};
+
+    #[test]
+    fn records_split_as_awk_reads_them() {
+        assert!(records(b"").is_empty());
+        assert_eq!(records(b"\n"), vec![&b""[..]]);
+        assert_eq!(records(b"a\n\nb"), vec![&b"a"[..], b"", b"b"]);
+        assert_eq!(records(b"a\n"), vec![&b"a"[..]]);
+    }
 
     fn un(s: &str) -> String {
         String::from_utf8(uncomment(s.as_bytes())).unwrap()
