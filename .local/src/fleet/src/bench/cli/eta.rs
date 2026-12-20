@@ -7,9 +7,10 @@
 //!   --flow F --default-min M --basis-min N --cal-min-n N --cal-lo X --cal-hi X --map F --live F
 //!   --pace F --scores F`: forecast_json's document, the schedule, band, drain and placed queue items
 //!   (forecast.rs); `forecast-text` prints that document, on stdin, as cmd_forecast's lines.
-//! - `epics-json --now EPOCH [--project P] --projects F --plans F --items F --fc F --map F --baselines F
+//! - `epics-json --now EPOCH [--project P] --projects F --plan-dirs DIRS --items F --fc F --map F --baselines F
 //!   --outcomes DIR --cal-min-n N --cal-lo X --cal-hi X`: epics_json's document (epics.rs) over what
-//!   it read: `--projects` epic_projects' array, `--plans` epic_plans' lines, `--items` the queue's
+//!   it read: `--projects` epic_projects' array, `--plan-dirs` the colon-separated plan stores whose
+//!   plans that name an epic are read here (queue::epicplans), `--items` the queue's
 //!   items as one array, `--fc` the forecast's `.items` or null, `--map` the project map (empty: none).
 //!   The baselines file (none when unreadable), each `DIR/<p>/epics/scores.jsonl` and the ETA
 //!   accuracy over those scores are read here; with `--project` the baselines and scores are that
@@ -20,6 +21,7 @@ use super::{
     stdin_value, stdin_values, text_of, values_of, whole, Call, Fail,
 };
 use crate::bench::{board, epics};
+use crate::queue::{epicplans, story::Real};
 use std::path::Path;
 
 pub(super) fn cal_of(c: &Call) -> Result<sample::Cal, String> {
@@ -146,7 +148,7 @@ fn epics_cmd(c: &Call) -> Result<(), Fail> {
         "--now",
         "--project",
         "--projects",
-        "--plans",
+        "--plan-dirs",
         "--items",
         "--fc",
         "--map",
@@ -168,10 +170,11 @@ fn epics_cmd(c: &Call) -> Result<(), Fail> {
         board::values_in(&epics::of_project(&base, project), "baselines").map_err(Fail::Read)?;
     let (projects, items) = (first_at(c, "--projects")?, first_at(c, "--items")?);
     let (fc, map) = (first_at(c, "--fc")?, first_at(c, "--map")?);
+    let plans = epicplans::read(&Real, need(c, "--plan-dirs")?);
     let doc = epics::epics(&epics::Input {
         t,
         projects: projects.items(),
-        plans: &values_of(c, "--plans")?,
+        plans: &plans,
         items: items.items(),
         fc: &fc,
         map: &map,

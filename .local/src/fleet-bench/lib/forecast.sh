@@ -352,7 +352,6 @@ epics_json() {
   local t="$1" PAR PAR_PIDS head= map=/dev/null
   par_open || return 1
   par_go pj epics_read_projects "${2:-}"
-  par_go plans epic_plans
   par_go items epics_read_items
   epics_warm_forecast
   par_go fc epics_read_forecast "$t"
@@ -367,8 +366,8 @@ epics_json() {
   [ -s "$PAR/items" ] || { say "epics: the agent queue could not be read"; echo '[]' >"$PAR/items"; }
   [ -s "$PAR/fc" ] || echo null >"$PAR/fc"
   [ -r "$BENCH_PROJECT_MAP" ] && map=$BENCH_PROJECT_MAP
-  # the join, the baselines, the scores and their accuracy: bench/epics.rs
-  bench_store epics-json --now "$t" ${2:+--project "$2"} --projects "$PAR/pj" --plans "$PAR/plans" --items "$PAR/items" \
+  # the plans (queue/epicplans.rs), the join, the baselines, the scores and their accuracy: bench/epics.rs
+  bench_store epics-json --now "$t" ${2:+--project "$2"} --projects "$PAR/pj" --plan-dirs "$PLAN_DIRS" --items "$PAR/items" \
     --fc "$PAR/fc" --map "$map" --baselines "$EPIC_BASELINES" --outcomes "$BENCH_OUTCOMES_DIR" "${CAL_FLAGS[@]}"
 }
 
