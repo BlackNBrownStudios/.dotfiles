@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# forge-pr <verb> [args...] - forge-pr.sh's PR reads and origin-repo.sh's host_creds as a program, for callers
+# that are not bash (agent-queue's glue probes, fleet src/queue/glue.rs). Each verb is one call of its
+# function and exits with its code, so the forge rules keep their one home in the shared libs; the reads
+# run gh, git and fleet-forge, glue that stays bash. Verbs:
+#   dir <ref> [<project>]                  so_pr_dir: the checkout the PR's repo has here, nothing for none
+#   view <ref> <checkout> <fields> <jq>    so_pr_view: exit 3 when there is no such PR
+#   ref-forge <ref> <checkout>             so_ref_forgejo: HOST/OWNER/REPO on Forgejo, exit 1 for gh
+#   creds <command> [args...]              host_creds: one git command over this host's credentials
+# PROJECT_NAME_LIB names another project-name.sh (a test's).
+set -uo pipefail
+HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+# shellcheck source=../../.config/shared-hooks/project-name.sh
+. "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
+# shellcheck source=../lib/forge-pr.sh
+. "$HERE/../lib/forge-pr.sh"
+
+usage() { echo "usage: forge-pr dir <ref> [<project>] | view <ref> <checkout> <fields> <jq> | ref-forge <ref> <checkout> | creds <command> [args...]" >&2; exit 2; }
+verb=${1:-}
+shift || usage
+case $verb:$# in
+  dir:1) so_pr_dir "$1" "" ;;
+  dir:2) so_pr_dir "$@" ;;
+  view:4) so_pr_view "$@" ;;
+  ref-forge:2) so_ref_forgejo "$@" ;;
+  creds:0) usage ;;
+  creds:*) host_creds "$@" ;;
+  *) usage ;;
+esac

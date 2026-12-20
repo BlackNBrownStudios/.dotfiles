@@ -11,7 +11,7 @@ mod hash;
 use std::path::{Path, PathBuf};
 
 /// Every file under `dir`: the `.rs` files and the data they `include_str!` (ask/defaults.conf,
-/// ask/usage.txt), so an edit to either changes FLEET_SRC_HASH.
+/// ask/usage.txt, queue/usage.txt), so an edit to either changes FLEET_SRC_HASH.
 fn src_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut entries: Vec<_> = std::fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("read {}: {e}", dir.display()))
@@ -27,9 +27,8 @@ fn src_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-const TOOLS: [&str; 5] = [
+const TOOLS: [&str; 4] = [
     "agent-land",
-    "agent-queue",
     "fleet-bench",
     "fleet-dispatch",
     "fleet-sessions",

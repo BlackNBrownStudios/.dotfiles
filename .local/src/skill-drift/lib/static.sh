@@ -227,13 +227,13 @@ check_heading() {
 }
 
 # agent-queue's add decides which adds may enter the queue: pull_ok admits --running, a plan's phases
-# (--plan), the board's own pull (a caller of kind dispatch or land, derived, never claimed) or caller_hand (no --from, or --from human).
+# (--plan), the board's own pull (a caller of kind dispatch or land, derived, never claimed) or the human's hand (fleet src/queue/add.rs Caller::hand: no --from, or --from human).
 # Any other --from is board-only, so an example that shows one as a queued item sends a
 # reader to an exit 5 with nothing started. Only a concrete --from value is decidable: a
 # placeholder (`--from <src>`, `--from "$x"`) names no source, and an add with no
 # --from depends on who calls it. A line that names the outcome (exit 5, Admission,
 # board-only), or a lead-in line ending in ":" right above it that does, is already
-# telling the truth. tests/unit/agent_queue/agent_queue_admission.bats pins pull_ok and caller_hand,
+# telling the truth. tests/unit/agent_queue/agent_queue_admission.bats pins pulls and Caller::hand,
 # so a change there points back here.
 check_admit() {
   local hit

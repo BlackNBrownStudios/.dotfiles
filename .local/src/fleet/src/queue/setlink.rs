@@ -306,7 +306,7 @@ fn pr_known(
     Ok(())
 }
 
-/// The forge reads of the PR checks, through the bash entry's glue (`entry`) until the forge client is native.
+/// The forge reads of the PR checks, through agent-queue's own glue verb (`entry`) until the forge client is native.
 struct Forge<'a>(&'a Path);
 
 impl Forge<'_> {

@@ -19,23 +19,8 @@ is() {
   AGENT_CALLER_FAKE="$fake" bash -c '. "$0"; "$@" && echo yes || echo no' "$LIB" "$@"
 }
 
-@test "caller: a terminal is the human, and a hand add is the human's" {
-  run is '{"kind":"human"}' caller_hand "" ""
-  assert_output yes
-  run is '{"kind":"human"}' caller_hand human human
-  assert_output yes
-  run is '{"kind":"human"}' caller_hand item:x item:x
-  assert_output no
+@test "caller: a terminal is the human, never the board's pull" {
   run is '{"kind":"human"}' caller_pull
-  assert_output no
-}
-
-@test "caller: a session, a headless run and an unknown caller are never the human's hand" {
-  run is '{"kind":"session","item":"a","claude":true}' caller_hand "" ""
-  assert_output no
-  run is '{"kind":"machine","claude":true,"headless":true}' caller_hand "" ""
-  assert_output no
-  run is '{"kind":"unknown"}' caller_hand "" ""
   assert_output no
 }
 

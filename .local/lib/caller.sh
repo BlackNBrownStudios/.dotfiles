@@ -61,7 +61,3 @@ caller_pull() { caller_load; [ "$CALLER_KIND" = dispatch ] || caller_land || cal
 
 # caller_start -> the human running the dispatcher by hand (`fleet-dispatch start`, `promote`): kind human, tool fleet-dispatch.
 caller_start() { caller_load; [ "$CALLER_KIND" = human ] && [ "$CALLER_TOOL" = fleet-dispatch ]; }
-
-# caller_hand <from> <from_given> -> true for the human's hand: the kind is human (a terminal, or a session they
-# opened: the derivation says which) and no --from but `human` is named.
-caller_hand() { caller_load; [ "$CALLER_KIND" = human ] && { [ -z "$2" ] || [ "$1" = human ]; }; }

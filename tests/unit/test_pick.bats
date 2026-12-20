@@ -2,7 +2,7 @@
 # .local/lib/test-pick.sh: which fast-tier test files a change can affect. tests/pick.sh (the PR
 # gate) and fleet-bench's hold check both read it, so a miss here is a test that skips and a red
 # that reaches main. The two tests that walk the most files are in test_pick_part2.bats and test_pick_part3.bats,
-# split off to keep each file under 175 s (ar-9431); the real agent-queue lazy_lib pick is in test_pick_part4.bats.
+# split off to keep each file under 175 s (ar-9431).
 
 setup() {
   bats_require_minimum_version 1.5.0
@@ -448,7 +448,8 @@ _lib_picks() {
   assert_output $'alpha-tool\nbeta-tool\ngamma-tool\ndelta-tool'
 }
 
-# agent-queue loads its libs with lazy_lib, in `{a,b}.sh` groups and on `\`-continued lines (ar-10305).
+# A lazy_lib line, in `{a,b}.sh` groups and on `\`-continued lines, is a source line (ar-10305); bash agent-queue was its
+# one user until P94 made it Rust, and a cleanup item retires the form.
 @test "picker: a lib that lazy_lib loads, in a {a,b} group or on a continued line, is sourced by its tool (ar-10305)" {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
   _lib_repo

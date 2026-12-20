@@ -175,9 +175,9 @@ _TEST_PICK_ENTRY_RE='^\.local/src/([^/]+)/\1$'
 _test_pick_bash_entry() { [ -f "$_TEST_PICK_REPO/$1" ] && grep -qE '^#!.*(bash|[/ ]sh)([[:space:]]|$)' <<<"$(head -n 1 "$_TEST_PICK_REPO/$1")"; }
 # More files than this source a lib, and a change to it is followed one file out (see _test_pick_close).
 _TEST_PICK_HOT=${_TEST_PICK_HOT:-40} # mechanism: the fan-out past which a full call closure picks most of the tier, set by measuring it
-# A line that sources a file: `. <path>`, `source <path>` or `lazy_lib <paths>` (agent-queue's core.sh: it
-# sources each on first call), after a command separator. Why: #5967 made agent-queue load its verb libs through
-# lazy_lib, and #6143's change to it picked no phase_close.bats (ar-10305).
+# A line that sources a file: `. <path>`, `source <path>` or `lazy_lib <paths>` (a stub that sources each on first
+# call), after a command separator. Why: #5967 made bash agent-queue load its verb libs through lazy_lib, and
+# #6143's change to it picked no phase_close.bats (ar-10305). That bash is gone (P94); a cleanup item retires the form.
 _TEST_PICK_SOURCE_RE='(^|[[:space:];&|({])(\.|source|lazy_lib)[[:space:]]'
 # _test_pick_srclines: stdin's lines as a source line is read, with each line ending in `\` joined to the next
 # and each `{a,b}` group expanded with the path and quoted-variable characters around it: `lazy_lib "$D"/lib/{add,set}.sh \`
@@ -350,8 +350,8 @@ _TEST_PICK_TAIL_AWK='
 # _test_pick_resolve: `<sourcer><TAB><tail>` lines on stdin to `<sourcer><TAB><file>`, each tracked
 # .sh file the tail can name: the ones whose path ends in the tail (every one of its basename when
 # none does), narrowed to the ones in the sourcer's own tree when any is there, its tool folder
-# (.local/src/<tool>/) or else its directory. agent-queue's `. "$SPLIT_DIR/lib/core.sh"` is its
-# own lib/core.sh, not fleet-dispatch's: read by basename, a one-function change to fleet-dispatch's
+# (.local/src/<tool>/) or else its directory. A tool's `. "$SPLIT_DIR/lib/core.sh"` is its
+# own lib/core.sh, not another tool's: read by basename, a one-function change to fleet-dispatch's
 # settle.sh pulled agent-queue (which sourced a settle.sh of its own then) and the 30 libs it sources into the call closure, and #4622 picked 173
 # of 338 unit files (ar-7619). A tail that names files outside the sourcer's tree keeps them all.
 _test_pick_resolve() {

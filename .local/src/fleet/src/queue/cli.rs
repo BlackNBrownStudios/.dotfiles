@@ -1,5 +1,5 @@
-//! `agent-queue store <op> ...`: the store core, called by the bash entry's one-line wrappers
-//! (lib/core.sh) until the verbs that call them are ported. Not a user verb.
+//! `agent-queue store <op> ...`: the store core, which the front's op verbs (front.rs) and the bash
+//! tools that read the queue call. Not a user verb.
 //!
 //! Exit: 0 done; 1 the op's own no (no such item); EX_TEMPFAIL the lock stayed busy (the miss is
 //! written); EX_DATAERR one item in two active files; EX_USAGE a call the op does not know;
@@ -417,7 +417,7 @@ fn op_owners(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// The world a hold op reads (hold::World), every flag of it passed by the bash `hold_store`.
+/// The world a hold op reads (hold::World), every flag of it passed by front.rs `held_op`.
 pub(crate) const HOLD_WORLD: [&str; 11] = [
     "--asks",
     "--ask-bin",

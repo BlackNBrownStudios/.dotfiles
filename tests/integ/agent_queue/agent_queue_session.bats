@@ -582,18 +582,9 @@ STUB
   [ "$(field "$r" note)" = x ]
 }
 
-@test "an item write with no queue lock dies and writes nothing, and AQ_LOCKED or AQ_HELD from the environment takes no lock's place (plan cheerful-stardust P12)" {
+@test "AQ_LOCKED or AQ_HELD from the environment takes no lock's place (plan cheerful-stardust P12)" {
   "$AQ" add --project game --slug solo "one item"
   f="$(item queued solo)"
-  # The functions without the entry point, from the bash entry (.local/bin/agent-queue is the Rust
-  # front, which no shell can source): a write that holds no lock is refused before it touches the file.
-  export AQ_SH="$REPO_ROOT/.local/src/agent-queue/agent-queue"
-  for w in 'fm_set "$1" note x' 'move_to "$1" running'; do
-    run bash -c '. "$AQ_SH"; '"$w" _ "$f"
-    assert_failure
-    assert_output --partial 'was to be written without the queue lock'
-  done
-  [ -z "$(field "$f" note)" ] && [ -f "$f" ] || fail "an unlocked write reached $f"
   # A move under another holder's lock waits on it (75 at the wait's end), whatever its environment says.
   exec {held}>"$AGENT_QUEUE_DIR/.lock"
   flock -x "$held"

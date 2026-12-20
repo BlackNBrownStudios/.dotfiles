@@ -532,10 +532,7 @@ mod tests {
         ("agentctl", &["../../bin/agentctl"]),
         (
             "agent-queue",
-            &[
-                "../agent-queue/agent-queue",
-                "../fleet/src/bin/agent-queue.rs",
-            ],
+            &["../fleet/src/queue/usage.txt", "../fleet/src/queue/front.rs"],
         ),
         ("agent-ask", &["../fleet/src/ask/usage.txt"]),
         ("agent-propose", &["../../bin/agent-propose"]),

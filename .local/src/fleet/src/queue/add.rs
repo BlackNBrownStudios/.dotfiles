@@ -7,8 +7,8 @@
 //! this process with its plan context handed in (`Phase`), so no environment claims a plan and no
 //! other caller can.
 //!
-//! The tmux and host probes of a --running add and the forge reads of the PR check of --pr are still
-//! bash, run as `agent-queue glue hand-session`, `glue pr-dir` and `glue pr-view` (lib/glue.sh).
+//! The tmux and host probes of a --running add and the forge reads of the PR check of --pr run as
+//! `agent-queue glue hand-session`, `glue pr-dir` and `glue pr-view` (glue.rs).
 
 use super::addops::die;
 use super::addrun::{self, End, Record, EX_FINISHED};
@@ -24,12 +24,12 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// The lock-wait default, seconds (the bash entry's LOCK_WAIT).
-const LOCK_WAIT_S: &str = "10"; // mechanism: the bash entry's default, AGENT_QUEUE_LOCK_WAIT overrides it
-/// The PR cache's freshness default, seconds (the bash entry's AQ_PR_TTL).
-const PR_TTL_S: &str = "120"; // mechanism: the bash entry's default, AGENT_QUEUE_PR_TTL overrides it
-/// Minutes a free desk resource waits for its best-ranked waiter (the bash entry's AQ_DESK_START_MIN).
-const DESK_START_MIN: &str = "10"; // mechanism: the bash entry's value
+/// The lock-wait default, seconds.
+const LOCK_WAIT_S: &str = "10"; // mechanism: the default AGENT_QUEUE_LOCK_WAIT overrides
+/// The PR cache's freshness default, seconds.
+const PR_TTL_S: &str = "120"; // mechanism: the default AGENT_QUEUE_PR_TTL overrides
+/// Minutes a free desk resource waits for its best-ranked waiter.
+const DESK_START_MIN: &str = "10"; // mechanism: the hold world's --desk-start-min
 
 /// A --running add with this caller: whose kind, item, session and tool decide its pulls.
 impl Caller {
@@ -111,7 +111,7 @@ pub(super) struct Args {
     pub(super) task: Vec<String>,
 }
 
-/// What the add reads besides its call: the queue's settings, as the bash entry sets them.
+/// What the add reads besides its call: the queue's settings, from the environment and defaults.
 pub(super) struct Setting {
     pub(super) dir: PathBuf,
     entry: PathBuf,
@@ -120,7 +120,8 @@ pub(super) struct Setting {
 }
 
 impl Setting {
-    /// The bash entry's path: a bash helper the plan add still reads runs through it.
+    /// This binary's own path: the glue program (`agent-queue glue <probe>`, glue.rs) a store op
+    /// runs for a read it leaves to the shared libs.
     pub(super) fn entry(&self) -> &Path {
         &self.entry
     }
@@ -135,13 +136,13 @@ impl Setting {
         self.bin.join(name)
     }
 
-    /// A shared lib beside the tools (`.local/lib/<name>`), as the bash entry sources it.
+    /// A shared lib beside the tools (`.local/lib/<name>`).
     pub(super) fn lib(&self, name: &str) -> PathBuf {
         self.bin.join("../lib").join(name)
     }
 
-    /// The bash entry's `glue <args>` (lib/glue.sh): a bash helper a native verb still reads, its stdout
-    /// with trailing newlines cut.
+    /// `agent-queue glue <args>` (glue.rs): a probe a native verb reads, its stdout with trailing
+    /// newlines cut.
     pub(super) fn glue(&self, args: &[&str]) -> (i32, String) {
         probe(&self.entry, &[&["glue"], args].concat())
     }
@@ -338,29 +339,47 @@ fn drop_phase_env() {
     }
 }
 
-/// The settings the bash entry sets, from the same environment and defaults.
+/// The queue's settings, from the environment and defaults. `exe` is this binary, at
+/// `<checkout>/.local/src/fleet/target/release/agent-queue`: the tools and shared libs of its
+/// checkout are found from it, never from a path baked in at build time.
 pub(super) fn settings(exe: &Path) -> Result<Setting, String> {
     let dir = match env("AGENT_QUEUE_DIR") {
         Some(d) => PathBuf::from(d),
         None => agent_core::store_write_dir!("queue").map_err(|e| e.to_string())?,
     };
-    let tool = front::bash_dir(exe, "agent-queue")?;
-    let bin = tool.join("../../bin");
+    let local = front::local_of(exe)?;
     let map = env("AGENT_QUEUE_PROJECT_MAP").map_or_else(project_map::map_path, PathBuf::from);
     Ok(Setting {
         dir,
-        entry: tool.join("agent-queue"),
-        bin,
+        entry: exe.to_path_buf(),
+        bin: local.join("bin"),
         map,
     })
 }
 
-/// The hold world's flags and the lock's, as hold_run and aq_store pass them.
-pub(super) fn world_args(s: &Setting) -> Vec<String> {
-    let home = agent_core::session::home();
-    let cache = env("XDG_CACHE_HOME").map_or_else(|| home.join(".cache"), PathBuf::from);
+/// The open-PR list cache the PR holds read (AGENT_QUEUE_PR_CACHE, else the user cache's
+/// `agent-queue/pr`).
+pub(super) fn pr_cache() -> PathBuf {
+    env("AGENT_QUEUE_PR_CACHE").map_or_else(
+        || {
+            env("XDG_CACHE_HOME")
+                .map_or_else(|| agent_core::session::home().join(".cache"), PathBuf::from)
+                .join("agent-queue/pr")
+        },
+        PathBuf::from,
+    )
+}
+
+/// Seconds a PR state and an open-PR list stay fresh (AGENT_QUEUE_PR_TTL).
+pub(super) fn pr_ttl() -> String {
+    env("AGENT_QUEUE_PR_TTL").unwrap_or_else(|| PR_TTL_S.into())
+}
+
+/// The lock's flags every store op takes (`cli::COMMON`): the store, the lock wait, the miss log
+/// and who holds the lock.
+pub(super) fn common_args(s: &Setting) -> Vec<String> {
     let path = |p: PathBuf| p.to_string_lossy().into_owned();
-    let mut v: Vec<(&str, String)> = vec![
+    [
         ("--dir", path(s.dir.clone())),
         (
             "--wait",
@@ -376,6 +395,24 @@ pub(super) fn world_args(s: &Setting) -> Vec<String> {
             "--caller-pid",
             std::os::unix::process::parent_id().to_string(),
         ),
+    ]
+    .into_iter()
+    .flat_map(|(k, x)| [k.to_string(), x])
+    .collect()
+}
+
+/// The lock's flags and the hold world's: see [`hold_world`].
+pub(super) fn world_args(s: &Setting) -> Vec<String> {
+    let mut out = common_args(s);
+    out.extend(hold_world(s));
+    out
+}
+
+/// The hold world's flags (`cli::HOLD_WORLD`): the programs and settings a hold, gate or items op
+/// reads, its glue this binary.
+pub(super) fn hold_world(s: &Setting) -> Vec<String> {
+    let path = |p: PathBuf| p.to_string_lossy().into_owned();
+    let mut v: Vec<(&str, String)> = vec![
         ("--asks", path(agent_core::asks::root())),
         (
             "--ask-bin",
@@ -387,14 +424,8 @@ pub(super) fn world_args(s: &Setting) -> Vec<String> {
             env("AGENT_QUEUE_PRESENCE").unwrap_or_else(|| "fleet-presence".into()),
         ),
         ("--schedules", path(s.bin.join("schedules-sync"))),
-        (
-            "--pr-cache",
-            env("AGENT_QUEUE_PR_CACHE").unwrap_or_else(|| path(cache.join("agent-queue/pr"))),
-        ),
-        (
-            "--pr-ttl",
-            env("AGENT_QUEUE_PR_TTL").unwrap_or_else(|| PR_TTL_S.into()),
-        ),
+        ("--pr-cache", path(pr_cache())),
+        ("--pr-ttl", pr_ttl()),
         ("--desk-start-min", DESK_START_MIN.into()),
         ("--prio-words", agent_core::priority::words().join(" ")),
         ("--glue", path(s.entry.clone())),
@@ -415,7 +446,7 @@ pub(super) fn call(op: &str, world: &[String], more: Vec<String>) -> Result<Call
     Call::parse(&argv, &SWITCHES)
 }
 
-/// `agent-queue add <args>`: the verb front::main_with runs.
+/// `agent-queue add <args>`.
 pub fn verb(args: &[String]) -> i32 {
     let exe = match front::own_exe() {
         Ok(e) => e,
@@ -725,6 +756,7 @@ pub(super) fn pulls(a: &Args, caller: &Caller, phase: &Phase) -> Result<bool, St
     .into_iter()
     .filter_map(|(on, s)| on.then_some(s))
     .collect();
+    // gate: aq-pull-ok
     if sig.is_empty() {
         return Ok(false);
     }
@@ -889,7 +921,7 @@ mod tests {
     fn the_add_run_call_holds_every_flag_the_steps_read() {
         let s = Setting {
             dir: "/q".into(),
-            entry: "/src/agent-queue/agent-queue".into(),
+            entry: "/src/fleet/target/release/agent-queue".into(),
             bin: "/bin".into(),
             map: "/map.json".into(),
         };
