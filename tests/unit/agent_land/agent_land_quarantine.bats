@@ -39,11 +39,11 @@ EOF
 }
 
 # land_gate <item json> [partial] [done_as]: the shipped gate against HEAD of the current checkout, the open
-# queue read as $QUEUE (one item a line; none by default).
+# queue the sandbox store (common's `item`; none by default).
 land_gate() {
   . "$REPO_ROOT/.local/lib/scratch.sh"   # scratch_mktemp, which the entry sources; no SCRATCH, so the system temp dir
   source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
-  it=$1 partial=${2:-0} done_as=${3:-} item=ar-x queue_read=1 queue_items=${QUEUE:-}
+  it=$1 partial=${2:-0} done_as=${3:-} item=ar-x
   fail() { printf 'agent-land: %s failed: %s\n' "$1" "$2" >&2; exit 1; }
   quarantine_gate
 }
@@ -119,7 +119,7 @@ OWNED=(
 
 @test "quarantine: a row another open item still works stays open, so its entries do not stop this landing" {
   play_repo "${OWNED[@]}"
-  QUEUE='{"slug":"ar-y","row":"agent-runtime:ar-2","takes":"unity:UCP-4542"}'
+  item ar-y board:agent-runtime:ar-2 '' '' unity:UCP-4542
   run land_gate '{"row":"agent-runtime:ar-1","takes":"unity:ucp-4542"}'
   assert_success
 }

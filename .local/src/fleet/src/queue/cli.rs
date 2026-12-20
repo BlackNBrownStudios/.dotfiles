@@ -406,6 +406,7 @@ fn op_owners(c: &Call) -> Result<i32, String> {
         value: c.need("--value")?,
         me: c.flag("--self").unwrap_or(""),
         own_plan: c.flag("--own-plan").unwrap_or(""),
+        ..owners::Ask::default()
     };
     let found = owners::owners(&items, &q)?;
     lines(

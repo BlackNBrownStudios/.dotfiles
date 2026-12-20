@@ -642,9 +642,6 @@ REVIEW_SHARE="${AGENT_LAND_REVIEW_SHARE:-$(agent-core settings get land.REVIEW_S
 
 # locate_row: the item's recorded row (`row`, "<board>:<key>") pointed at where it sits now. A row moved to another board or lane keeps its id, so the one open agent or human lane row carrying an id-shaped key wins, and row_board, row_lane, row_prof and row_moved say where; the recorded board answers when none does (a text key, a closed row, an unreadable feed). A second open row with the id is the moved one (ids are minted per board prefix).
 row_board='' row_lane='' row_prof='' row_key='' row_moved=''
-# read_open: queue_items <- every open queue item, one JSON object a line (agent-queue list --json, whose
-# `row` is agent-queue's one definition), read once per landing; rc 1 when the queue cannot be read.
-queue_items='' queue_read=''
 
 hand_plan
 if [ -n "$plan$phase" ]; then
@@ -961,9 +958,9 @@ elif [ "$done_as" = more ] || [ "$done_as" = again ]; then
 elif [ "${#b[@]}" -gt 0 ]; then
   # The PR is merged and the item done, so a row this cannot check is a line with the command, as in
   # close_rows, and the plan steps below still run.
-  if ! read_open; then
-    echo "board: agent-queue list failed, so \"${b[-3]}\" is not known free of another open item; close by hand: notes ${b[*]}"
-  elif other=$(row_worker "$(jq -r .row <<<"$it")") && [ -n "$other" ]; then
+  if ! other=$(row_worker "$(jq -r .row <<<"$it")"); then
+    echo "board: agent-queue owner-check failed, so \"${b[-3]}\" is not known free of another open item; close by hand: notes ${b[*]}"
+  elif [ -n "$other" ]; then
     echo "board: left \"${b[-3]}\" open, $other still works it (its landing closes it; if it is dropped: notes ${b[*]})"
   else
     locate_row

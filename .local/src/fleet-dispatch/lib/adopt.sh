@@ -158,44 +158,29 @@ queue_stall_held() {
   return 1
 }
 
-# pr_twin_owner <slug> <item json> -> the other live queue item that owns this one's PR: one queued or running
-# that names any PR of this item's pr: (in its pr: or open_pr:), else the item in review queued
-# first (slug order on a tie). Prints nothing when this item is the owner. `add --pr` refuses a twin
-# (agent-queue add_owners, src/queue/addcheck.rs), but `set pr=` never does, so two items can park on one PR: ucp-486 and
-# ucp-486-finish-landing both named #2127 and each got an owner (2026-11-29, ar-6427). A land step of the PR (its title,
-# .local/lib/land-step.jq lands_pr) names it too: it cannot carry it in pr:, and a blocked session files one to land its
-# item's PR behind the blocker, so a lander here would land around that hold (land-ar-9360-once-git-kblab-me-answers,
-# ar-9523). A validate item reviews a PR it does not own (live_owner pr), and a bare pr: names no repo to match.
-# Within a reap it picks from the reap's one read of the queue (REAP_SNAP), as live_validate does, and an owner
-# found there that has since closed sends it to a live read (LIVE_STATES: core.sh).
-pr_twin_owner() {
-  local refs twin
-  refs=$(jq -c '[.pr // "" | ascii_downcase | split(" ")[] | select(test("^[^/ ]+/[^/ ]+#[0-9]+$"))]' <<<"$2")
-  [ "$refs" != '[]' ] || return 0
-  if [ -n "${REAP_SNAP+x}" ]; then
-    twin=$(pr_twin_pick "$1" "$refs" "$2" <<<"$REAP_SNAP")
-    [ -n "$twin" ] || return 0
-    if [[ "$(item_state "$twin")" =~ $LIVE_STATES ]]; then printf '%s\n' "$twin"; return 0; fi
-  fi
-  agent-queue list --json 2>/dev/null | pr_twin_pick "$1" "$refs" "$2"
-}
-
-# pr_twin_pick <slug> <refs json> <item json> -- pr_twin_owner's pick from stdin's queue items. A land step in review whose
-# session is gone (session_live) and that holds no PR of its own owns nothing, so its parked item's second lander starts
+# pr_twin_owner <slug> <item json> -> the other live queue item that owns this one's PR, by agent-queue's one owner
+# rule (owner-check --twin, fleet src/queue/owners.rs): one queued or running that names any PR of this item's pr: (in
+# its pr: or open_pr:) or lands it, else the item in review queued first (slug order on a tie). Prints nothing when
+# this item is the owner, or the queue cannot be read. `add --pr` refuses a twin (agent-queue add_owners,
+# src/queue/addcheck.rs), but `set pr=` never does, so two items can park on one PR: ucp-486 and ucp-486-finish-landing
+# both named #2127 and each got an owner (2026-11-29, ar-6427). A land step of the PR (its title names it) owns it too:
+# it cannot carry it in pr:, and a blocked session files one to land its item's PR behind the blocker, so a lander here
+# would land around that hold (land-ar-9360-once-git-kblab-me-answers, ar-9523). A validate item reviews a PR it does
+# not own, and a bare pr: names no repo to match. A land step in review that holds no PR of its own (owner-check's
+# step column) and whose session is gone (session_live) owns nothing, so its parked item's second lander starts
 # (ar-9850: ar-8863's step sat in review with no pr: and held its land try 2).
-pr_twin_pick() {
-  local snap s sess host gone=''
-  snap=$(cat)
-  while IFS=$'\t' read -r s sess host; do session_live "${sess#*:}" "${sess%%:*}" "$host" || gone+=" $s"; done < <(jq -rs --slurpfile refs <(printf '%s\n' "$2") "${LAND_STEP_JQ:?land-step.jq not loaded}"'
-    .[] | select(.state == "review" and (.pr // "") == "" and (.open_pr // "") == "" and (. as $i | any($refs[0][]; . as $r | $i | lands_pr($r))))
-    | [.slug, .session // "", .host // ""] | @tsv' <<<"$snap")
-  jq -rs --arg s "$1" --arg gone "$gone " --slurpfile refs <(printf '%s\n' "$2") --arg q "$(jq -r '.queued // ""' <<<"$3")" "$LAND_STEP_JQ"'
-    def words: [(.pr // ""), (.open_pr // "") | ascii_downcase | split(" ")[] | select(. != "")];
-    [.[] | select(.slug != $s and ((" " + (.tags // "") + " ") | contains(" validate ") | not) and (.slug as $x | $gone | contains(" " + $x + " ") | not))
-      | select(. as $i | any(words[]; . as $w | $refs[0] | any(. == $w)) or any($refs[0][]; . as $r | $i | lands_pr($r)))] as $on
-    | (($on | map(select(.state | test("^(queued|running)$"))) | first)
-       // ($on | map(select(.state == "review" and [(.queued // ""), .slug] < [$q, $s])) | sort_by([(.queued // ""), .slug]) | first))
-    | .slug // empty' <<<"$snap"
+pr_twin_owner() {
+  local prs=() refs=() r _ref slug _state step sess host
+  read -ra prs <<<"$(jq -r '.pr // "" | ascii_downcase' <<<"$2")"
+  for r in "${prs[@]}"; do [[ $r =~ ^[^/\ ]+/[^/\ ]+#[0-9]+$ ]] && refs+=(--pr "$r"); done
+  [ "${#refs[@]}" -gt 0 ] || return 0
+  while IFS=$'\t' read -r _ref slug _state step sess host; do
+    [ "$sess" != - ] || sess=''
+    [ "$host" != - ] || host=''
+    [ "$step" = 1 ] && ! session_live "${sess#*:}" "${sess%%:*}" "$host" && continue
+    printf '%s\n' "$slug"
+    return 0
+  done < <(agent-queue owner-check --self "$1" --land-steps --twin --all "${refs[@]}" 2>/dev/null)
 }
 
 # fix_human_escalated <stamp> <owner> <head> -- whether the `fix_human: <head> <owner>...` stamp (own_parked_pr

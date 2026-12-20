@@ -351,6 +351,7 @@ fn takes_owned(items: &[Item], rows: &[String], slug: &str) -> Result<(), String
             value: t,
             me: slug,
             own_plan: "",
+            ..Ask::default()
         };
         if let Some(own) = owners::owners(items, &ask)?.first() {
             let id = t.split_once(':').map_or(t.as_str(), |(_, id)| id);
@@ -820,11 +821,18 @@ fn link_call(args: &[String]) -> Result<LinkCall, String> {
     })
 }
 
-/// --free: the active item, not this one, that already works the row.
+/// --free: the active item, not this one, that already works or takes the row (owners.rs `works_row`).
 fn row_worker<'a>(items: &'a [Item], row: &str, slug: &str) -> Option<&'a str> {
-    items
-        .iter()
-        .find(|it| it.row == row && it.slug != slug)
+    let ask = Ask {
+        kind: "row",
+        value: row,
+        me: slug,
+        ..Ask::default()
+    };
+    owners::owners(items, &ask)
+        .ok()?
+        .into_iter()
+        .next()
         .map(|it| it.slug.as_str())
 }
 
@@ -1150,5 +1158,11 @@ mod tests {
         let items = [item("ar-2", "ar:ar-9", "")];
         assert_eq!(row_worker(&items, "ar:ar-9", "ar-1"), Some("ar-2"));
         assert_eq!(row_worker(&items, "ar:ar-9", "ar-2"), None);
+        let taker = [item("ar-3", "", "ar:ar-7 ar:ar-9")];
+        assert_eq!(
+            row_worker(&taker, "AR:ar-9", "ar-1"),
+            Some("ar-3"),
+            "a row held only through takes: is worked"
+        );
     }
 }
