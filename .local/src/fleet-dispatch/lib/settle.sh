@@ -249,7 +249,7 @@ watch_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == 'fix(red): '* ]]
 # in review, each pass trying the close again, and after DISPATCH_ORPHAN_HOURS one row says <what> did
 # not clear it (reap_stuck), so a fix that did not hold is not left there. Each pass's close is the
 # recheck, so the item closes on the first pass after its watch reads OK. 1 on any refusal; the watch
-# refusal is agent-queue's exit 6 (AQ_EX_WATCH_OPEN); exit 7 (AQ_EX_VALIDATE_OPEN: its open PR waits on its validate
+# refusal is agent-queue's exit 6 (AQ_EX_WATCH_OPEN); exit 7 (fleet src/queue/close.rs EX_VALIDATE_OPEN: its open PR waits on its validate
 # item's verdict, ar-8576) parks it in review for that verdict's agent-land to close; any other leaves the item as it was.
 # An item reap already holds for its watch (watch_wait) is not probed again while the loop's own reading since that
 # hold began still trips (watch_close_held): each pass's recheck of one such item cost 85 s of a 165 s reap

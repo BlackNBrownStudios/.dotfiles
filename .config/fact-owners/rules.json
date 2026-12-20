@@ -5,12 +5,12 @@
       "name": "end-reason",
       "source": {
         "shell_var": [
-          ".local/lib/end-reasons.sh",
+          ".local/lib/end-reasons.conf",
           "UNRATED_ENDS"
         ]
       },
       "home": [
-        ".local/lib/end-reasons.sh"
+        ".local/lib/end-reasons.conf"
       ]
     },
     {

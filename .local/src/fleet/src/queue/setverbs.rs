@@ -18,7 +18,7 @@ use std::fs::File;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-fn env(k: &str) -> String {
+pub(super) fn env(k: &str) -> String {
     std::env::var(k).unwrap_or_default()
 }
 
@@ -73,6 +73,16 @@ pub(super) fn synced(run: impl FnOnce(&Setting) -> i32) -> i32 {
     let rc = run(&s);
     crate::ask::cli::sync_after(&s.dir);
     rc
+}
+
+/// A transition of the item its first word names, run as `synced` after this clone's copy of that item is
+/// brought up to origin: ahead of the verb's parse, as the bash entry's fresh_item was, so even a transition
+/// its words refuse reads origin first (ar-3439; store_sync_clone.bats).
+pub(super) fn transition(args: &[String], run: impl FnOnce(&Setting) -> i32) -> i32 {
+    synced(|s| {
+        super::lists::fresh_item(&s.dir, args.first().map_or("", String::as_str));
+        run(s)
+    })
 }
 
 /// The text a verb takes from its words, else from stdin when stdin is no terminal.
