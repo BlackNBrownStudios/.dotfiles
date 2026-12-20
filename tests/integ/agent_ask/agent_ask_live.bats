@@ -22,6 +22,28 @@ load 'common'
   assert_equal "$("$AGENT_ASK" count demo)" 0
 }
 
+@test "an answer at post to an ask posted with --file-answer files its row through delivery; a headless ask without it does not (ar-10761)" {
+  fake_judge "$(score ship_deploy "" "rules say fix failing CI yourself.")"
+  sandbox_runner_on ask-judge
+  export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
+  local opts='fix=fix the test in its own PR|wait=park until the row is fixed' id other
+  # 2026-12-19: fleet-triage's spent-cause ask zSyZIq was answered here, nothing read its stderr, and no row was filed
+  id=$(env -u CLAUDE_CODE_SESSION_ID "$AGENT_ASK" post --file-answer --project demo --options "$opts" --recommend fix \
+    --context 'a triage ask is the case under test' 'fix the flaky gate?' 2>/dev/null)
+  run "$AGENT_ASK" show "$id"
+  assert_line 'answered_by: judge'
+  assert_line 'delivery: queued'
+  # negative control: a dispatch ask names no session either, but its item reads the answer (ask_answered_requeue)
+  other=$(env -u CLAUDE_CODE_SESSION_ID "$AGENT_ASK" post --task ar-1 --project demo --options "$opts" --recommend fix \
+    --context 'a dispatch ask is the case under test' 'fix the flaky test?' 2>/dev/null)
+  run "$AGENT_ASK" show "$other"
+  assert_line 'answered_by: judge'
+  refute_line --partial 'delivery:'
+  "$AGENT_ASK" deliver --all 2>/dev/null
+  assert_called "(ask $id)"
+  assert_not_called "(ask $other)"
+}
+
 @test "an ask posted with --check is left to its check: the judge answers it neither at post nor on a sweep (ar-9091)" {
   # 2026-12-11 AZxnPM: its check exited 1, the judge answered it at post, and the gate it held read clear.
   fake_judge "$(score ship_deploy "" "rules say fix failing CI yourself.")"

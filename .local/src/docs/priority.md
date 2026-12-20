@@ -82,6 +82,8 @@ Fleet planes, by the same four words:
 
 The dispatch, sessions, views and notes rows are agent-runtime's own systems (its `systems` in `project-map.json`). Their high cell, and a fault in the runtime's own telemetry or CI gates that recurs or gives a wrong state, a false page or lost work, hold until the human ends their ask of 2026-11-24, runtime stability first (its switch was agent-runtime's `#prio/high`, retired in ar-5207); then such a fault is normal. Its telemetry, ci and tests otherwise take the base rows above.
 
+The `runtime-fault` reason also needs the row to name its live evidence: a red check or tripped watch, a FAILED run or a STALLED item, by id, date or count. Why: the 2026-12-19 board-cleanup pass read 48 rows carrying it and 13 (27%) named none (perf targets, a refactor, a hygiene row, a decision); those are normal or low.
+
 A fault or a feature with a named benefit is normal at least, under a "to standard" epic too; only the faults these tables list as low stay low (on 2026-11-24, 579 fix and 609 feat rows sat at low, filed so by their sessions). `project-stage-check --file` files its gap rows untagged for that rubric to judge, no longer `#low` by origin.
 
 ## The reason on every row

@@ -456,7 +456,8 @@ _test_pick_joined() {
   done)" || true
 }
 
-# The awk both readers below share: span(<file>, <line>, <text>) reads one line of a shell file into
+# The awk the close reads spans with (_test_pick_close), a twin of agent_core::pick::span, which the
+# readers below run, until P212 ports the close: span(<file>, <line>, <text>) reads one line of a shell file into
 # its function spans. sid[file, line] is the span the line sits in, fname[span] the names defined
 # there (a nested definition's name joins its outer one's), and bad[file] marks a file it cannot
 # read that way: a column-0 definition inside an open one (a body closed by an indented brace), or
@@ -542,40 +543,7 @@ _TEST_PICK_SPAN_AWK='
 # changed line is top-level code (an assignment, a default, a source line), when the diff cannot be
 # read (no base: fleet-bench's hold check; a lib added, deleted or emptied; a path the base..HEAD
 # diff does not cover, as a PICK_CHANGED list), or when span() cannot read either side.
-_test_pick_touched() {
-  local base=${TEST_PICK_BASE-} old new diff
-  [ -n "$base" ] || return 1
-  old="$(git -C "$_TEST_PICK_REPO" show "$base:$1" 2>/dev/null)" && [ -n "$old" ] || return 1
-  new="$(git -C "$_TEST_PICK_REPO" show "HEAD:$1" 2>/dev/null)" && [ -n "$new" ] || return 1
-  diff="$(git -C "$_TEST_PICK_REPO" diff -U0 --no-color --no-ext-diff "$base" HEAD -- "$1" 2>/dev/null)" && [ -n "$diff" ] || return 1
-  awk "$_TEST_PICK_SPAN_AWK"'
-    function mark(f, l,   k, nm, i) {
-      if (bad[f] || !((f, l) in sid)) { top = 1; return }
-      k = split(fname[sid[f, l]], nm, " "); for (i = 1; i <= k; i++) out[nm[i]]
-    }
-    # A line without its trailing comment, when the text before the ` #` has no open quote or backslash.
-    function ntc(s,   p) {
-      if (!match(s, /[[:space:]]#/)) return s
-      p = substr(s, 1, RSTART - 1)
-      if (p ~ /\\/ || gsub(/"/, "&", p) % 2 || gsub(/\047/, "&", p) % 2) return s
-      return p
-    }
-    # The code lines of a hunk are the touched ones unless the lines taken out and the lines put in
-    # differ only in their trailing comments.
-    function flush(   i, same) {
-      same = (nm == np)
-      for (i = 1; same && i <= nm; i++) if (ntc(ml[i]) != ntc(pl[i]) || (1, mo[i]) in H || (2, pn[i]) in H) same = 0
-      if (!same) { for (i = 1; i <= nm; i++) mark(1, mo[i]); for (i = 1; i <= np; i++) mark(2, pn[i]) }
-      nm = np = 0
-    }
-    FNR == 1 && ++side == 3 { finish() }
-    side < 3 { span(side, FNR, $0); next }
-    /^@@ / { flush(); split(substr($2, 2), a, ","); o = a[1]; split(substr($3, 2), a, ","); n = a[1]; hunk = 1; next }
-    !hunk { next }
-    /^-/ { if (substr($0, 2) !~ /^[[:space:]]*(#|$)/ || (1, o) in H) { ml[++nm] = substr($0, 2); mo[nm] = o }; o++; next }
-    /^\+/ { if (substr($0, 2) !~ /^[[:space:]]*(#|$)/ || (2, n) in H) { pl[++np] = substr($0, 2); pn[np] = n }; n++ }
-    END { flush(); if (top) exit 1; for (k in out) print k }' <(printf '%s\n' "$old") <(printf '%s\n' "$new") <(printf '%s\n' "$diff")
-}
+_test_pick_touched() { pick_core touched "$_TEST_PICK_REPO" "${TEST_PICK_BASE-}" "$1"; }
 
 # _test_pick_with_callers <changed>: sets _TEST_PICK_EXT to <changed> plus the scripts that call a
 # changed stub (_test_pick_helpers): a stub's caller counts as changed.
@@ -598,30 +566,10 @@ _test_pick_lib_names() {
 # line, as _test_pick_touched prints a diff's: a stub's change is a change to each function that runs it.
 # A name the line carries as data (code(): an echo's sentence) runs nothing. Status 1, the whole file, when
 # a top-level line names one or span() cannot read the file.
-_test_pick_naming() {
-  PICK_STUBS=$_TEST_PICK_STUBS awk "$_TEST_PICK_SPAN_AWK$_TEST_PICK_CODE_AWK"'
-    function bounded(s, w,   k, b, a) {
-      while ((k = index(s, w)) > 0) {
-        b = substr(s, k - 1, 1); a = substr(s, k + length(w), 1)
-        if ((k == 1 || b !~ /[A-Za-z0-9._-]/) && a !~ /[A-Za-z0-9._-]/) return 1
-        s = substr(s, k + length(w))
-      }
-      return 0
-    }
-    BEGIN { nw = split(ENVIRON["PICK_STUBS"], w, "\n") }
-    {
-      span(1, FNR, $0)
-      if ((1, FNR) in H) s = $0; else if ($0 ~ /^[[:space:]]*#/) next; else s = code(nocomment($0))
-      for (i = 1; i <= nw; i++) if (w[i] != "" && bounded(s, w[i])) hit[FNR] = 1
-    }
-    END {
-      finish(); if (bad[1]) exit 1
-      for (l in hit) { if (!((1, l) in sid)) exit 1; k = split(fname[sid[1, l]], nm, " "); for (i = 1; i <= k; i++) out[nm[i]] }
-      for (x in out) print x
-    }' "$_TEST_PICK_REPO/$1"
-}
+_test_pick_naming() { pick_core naming "$_TEST_PICK_STUBS" "$_TEST_PICK_REPO/$1"; }
 
-# The awk the call readers share. scan(<text>, <calls>, <built>) adds each word of the text that can
+# The awk the close and _test_pick_trace_read scan with, a twin of agent_core::pick::code's scan and
+# prefixes (_test_pick_calls) until P212 ports them. scan(<text>, <calls>, <built>) adds each word of the text that can
 # call a function to <calls>: a run of name characters not after a `/` or `$` (a path, a variable)
 # and not before a `/` or `=` (a path, an assignment), or the word of a `${name:-word}`; a word just
 # before a `$` also goes in <built>, a name built at run time (`"cmd_$v"`). prefixes(<name>, <arr>)
@@ -652,17 +600,9 @@ _TEST_PICK_TOK_AWK='
 # A word the line only carries as data (code(): a JSON string, a multi-word quote, a hyphenated
 # command's arguments) calls nothing. Why: ar-10059, the test text was read raw, so a test that
 # asserts '{"gate":""}' called gate for a change to fleet-dispatch.
-_test_pick_calls() {
-  [ -n "$_TEST_PICK_CALLS" ] || return 1
-  PICK_CALLS=$_TEST_PICK_CALLS awk "$_TEST_PICK_TOK_AWK$_TEST_PICK_CODE_AWK"'
-    BEGIN { k = split(ENVIRON["PICK_CALLS"], a, "\n"); for (i = 1; i <= k; i++) if (a[i] != "") { T[a[i]]; prefixes(a[i], P) } }
-    { split("", c); split("", b); scan(code(nocomment($0)), c, b)
-      for (t in c) if (t in T) { hit = 1; exit }
-      for (t in b) if (t in P) { hit = 1; exit } }
-    END { exit !hit }'
-}
+_test_pick_calls() { [ -n "$_TEST_PICK_CALLS" ] && { pick_core calls "$_TEST_PICK_CALLS" || [ "$?" -ne 1 ]; }; }
 
-# The awk that reads a shell line as code, shared by the close and _test_pick_calls.
+# The awk the close reads a shell line as code with, a twin of agent_core::pick::code until P212.
 _TEST_PICK_CODE_AWK='
     # nocomment(s): the line without a trailing comment: a `#` after a blank or separator outside
     # quotes. A word in one is prose (`. session-outcomes.sh   # forge_canonical, so_forgejo_*`).

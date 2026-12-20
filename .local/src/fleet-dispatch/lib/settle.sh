@@ -259,7 +259,7 @@ reap_close_ok() {
   else
     RED_CAUSES_FILE=$(reap_red_causes "$2") SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} reap_move "$1" "done" --status ok --if "$4" --why "reaped: ${5//$'\n'/ }" >/dev/null 2>&1 || rc=$?
   fi
-  [ "$rc" != 0 ] || { reap_unstuck "$1"; return 0; }
+  [ "$rc" != 0 ] || { reap_unstuck "$1"; merge_ask_drop "$2" "queue item $1 closed: $5"; return 0; }
   if [ "$rc" = "$EX_TEMPFAIL" ]; then
     [ -n "${REAP_WATCH_BUSY:-}" ] || logline "reap: queue item $1 left in $4 for the next pass: its close found a lock busy (exit 75: the queue's, or the Sentinel loop's, which it waits ${REAP_WATCH_WAIT_S}s for)"
     REAP_WATCH_BUSY=0; return 1
@@ -955,6 +955,7 @@ failed_end() { echo "${1:-stopped}"; }
 settle_closed() {
   local end=() decision
   [ -z "${6:-}" ] || end=(--end "$6")
+  merge_ask_drop "$3" "PR $4 closed"
   local rc=0
   decision=$(adopt_close_decision "$3" "$4") || rc=$?
   if [ "$rc" = 2 ]; then

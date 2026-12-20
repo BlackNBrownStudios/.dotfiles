@@ -1,12 +1,15 @@
-//! trainee.sh's depth 0: an item's points, whether its kind takes a trainee, and the kind of
-//! no-diff a trainee run declared.
+//! trainee.sh's depth 0 and 1: an item's points, whether its kind takes a trainee, the kind of
+//! no-diff a trainee run declared, the order the floor walks the trainee harnesses in and a trainee
+//! run's brief. The rest of trainee.sh's depth 1 (fetch, review, patch, reject) is process glue.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! item-points                            an item's points, from its row or its task's #pts/N, or nothing (trainee.sh)
 //! trainee-kind-ok --kinds F KIND         exit 0 when the kind registry F lets a trainee take KIND, else 1 (trainee.sh)
 //! no-diff-kind FILE                      the kind of no-diff FILE's first line declares, the file then removed; nothing with no file (trainee.sh)
+//! trainee-harnesses --conf JSON           the trainee lane's harnesses, least recently started first, from the run log on stdin (trainee.sh, P215)
+//! trainee-brief [--trees "a, b"]          a trainee run's brief for the item on stdin (trainee.sh, P215)
 
-use super::op::{item, line, Ops};
+use super::op::{item, json_of, line, lines, text_out, Ops};
 use crate::call::{emit, Call};
 use crate::ere::word_char;
 use crate::json::Value;
@@ -101,10 +104,72 @@ pub fn no_diff_kind(first: &[u8]) -> &'static str {
     }
 }
 
+/// The trainee harnesses of the lane config (`candidates[].harness`), one each, the one whose last
+/// trainee start in the run log (JSON lines; ts in one UTC format, so text order is time order) is
+/// oldest first, one never started before any, ties by name. A log line that is not a trainee start
+/// with a harness is skipped.
+pub fn harnesses(conf: &Value, runs: &str) -> Vec<String> {
+    let mut last: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
+    let parsed: Vec<Value> = runs.lines().filter_map(crate::json::parse).collect();
+    for r in &parsed {
+        let (Some("trainee"), Some(h)) = (r.at("lane").as_str(), r.at("harness").as_str()) else {
+            continue;
+        };
+        if h.is_empty() {
+            continue;
+        }
+        let ts = r.at("ts").as_str().unwrap_or("").to_string();
+        let e = last.entry(h).or_default();
+        if ts > *e {
+            *e = ts;
+        }
+    }
+    let mut hs: Vec<String> = conf
+        .at("candidates")
+        .items()
+        .iter()
+        .filter_map(|c| c.at("harness").as_str().map(str::to_string))
+        .collect();
+    hs.sort();
+    hs.dedup();
+    let when = |h: &String| last.get(h.as_str()).cloned().unwrap_or_default();
+    hs.sort_by(|a, b| when(a).cmp(&when(b)).then_with(|| a.cmp(b)));
+    hs
+}
+
+/// A trainee's run: the task, done in its worktree and left there. The sandbox lets it neither commit
+/// nor reach the queue, gh or the human, so its diff goes to review. `trees` names the directories
+/// holding a Cargo.toml or package.json (trainee_manifests), comma-joined.
+pub fn brief(it: &Value, trees: &str) -> String {
+    let trees = if trees.is_empty() {
+        String::new()
+    } else {
+        format!(" ({trees})")
+    };
+    // The review refuses a diff that touches any other file (trainee_diff_why): the third line says so
+    // before the run, not after it (ar-5117: six rejects on 11-23 to 11-25 had edited Rust, CSS, jq,
+    // an svg or a scratch json).
+    format!(
+        "{}\n\n\
+You run in a sandbox that sees this worktree alone: no skills, agent-queue, gh, push or human. Ignore any step above that needs one.\n\
+Make the smallest change in this worktree that fully does the task, run the repo's own tests for what you changed where they run here, and stop.\n\
+Edit only markdown files (anywhere) and shell or bats scripts (.sh, .bash, .zsh, .bats, or no extension with a shell shebang) in no directory holding a Cargo.toml or package.json{trees}, and leave no scratch file: the sandbox builds nothing else, and a diff touching any other file is rejected, however right it is. If the task needs another file, change nothing and write blocked in .no-diff.\n\
+Do not commit, push or open a pull request: leave your edits in the working tree. They are checked and landed, or the task is sent back, after you stop.\n\
+Before you stop, the worktree holds one of two things: your edits, or a file named .no-diff whose first line is already-fixed (the code already does what the task asks) or blocked (the task cannot be done without a decision from the human or access you lack). Your final message is thrown away: a run that stops with neither is rejected as a failure, even when its message says the task is done or cannot be done. Run each command in the foreground and wait for it: the run ends when you stop replying, so a test left running, or a check you plan to make later, is lost.\n",
+        it.at("task").text()
+    )
+}
+
 pub(crate) const OPS: &Ops = &[
     ("item-points", &[], 0, |c| Ok(line(points(&item(c)?)))),
     ("trainee-kind-ok", &["--kinds"], 1, trainee_kind_ok),
     ("no-diff-kind", &[], 1, no_diff_kind_op),
+    ("trainee-harnesses", &["--conf"], 0, |c| {
+        lines(harnesses(&json_of(c, "--conf")?, &c.stdin_text()?))
+    }),
+    ("trainee-brief", &["--trees"], 0, |c| {
+        Ok(text_out(&brief(&item(c)?, c.flag("--trees").unwrap_or(""))))
+    }),
 ];
 
 fn trainee_kind_ok(c: &Call) -> Result<i32, String> {
@@ -196,5 +261,33 @@ mod tests {
         assert_eq!(no_diff_kind(b"already fixedly"), "other");
         assert_eq!(no_diff_kind(b"done"), "other");
         assert_eq!(no_diff_kind(b""), "other");
+    }
+
+    #[test]
+    fn harnesses_put_the_least_recently_started_first() {
+        let conf = v(
+            r#"{"candidates":[{"harness":"opencode-go"},{"harness":"nim"},{"harness":"amp"},{"harness":"nim"},{"model":"x"}]}"#,
+        );
+        let runs = r#"{"lane":"trainee","harness":"nim","ts":"2026-12-01T00:00:00Z"}
+{"lane":"trainee","harness":"opencode-go","ts":"2026-12-02T00:00:00Z"}
+{"lane":"trainee","harness":"nim","ts":"2026-12-03T00:00:00Z"}
+not json
+{"lane":"sonnet","harness":"opencode-go","ts":"2026-12-09T00:00:00Z"}"#;
+        assert_eq!(harnesses(&conf, runs), ["amp", "opencode-go", "nim"]);
+        // NEGATIVE CONTROL: an empty log leaves name order; no candidates is none
+        assert_eq!(harnesses(&conf, ""), ["amp", "nim", "opencode-go"]);
+        assert!(harnesses(&v("{}"), runs).is_empty());
+    }
+
+    #[test]
+    fn brief_leads_with_the_task_and_names_the_trees() {
+        let b = brief(&v(r#"{"task":"fix x\nsecond line"}"#), "a, b");
+        assert!(b.starts_with("fix x\nsecond line\n\nYou run in a sandbox"));
+        assert!(b.contains("holding a Cargo.toml or package.json (a, b), and leave"));
+        assert_eq!(b.lines().count(), 8);
+        // NEGATIVE CONTROL: no trees adds no parenthesis; no task prints null as jq -r did
+        let b = brief(&v("{}"), "");
+        assert!(b.starts_with("null\n\n"));
+        assert!(b.contains("package.json, and leave"));
     }
 }
