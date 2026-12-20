@@ -312,7 +312,14 @@ impl App {
             Tab::Sessions if self.sessions_inner == "runners" => format!(
                 "<-/-> view  j/k pick  Enter open  / query  f state  s/S sort  x clear  PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit"
             ),
-            Tab::Sessions if matches!(self.sessions_inner, "shepherd" | "lanes") => format!(
+            Tab::Sessions if self.sessions_inner == "lanes" && self.lanes_table.typing.is_some() => {
+                "type a query (harness:codex vs_claude:below -model:x), Enter applies, Esc drops it"
+                    .into()
+            }
+            Tab::Sessions if self.sessions_inner == "lanes" => format!(
+                "<-/-> view  / query  f state  s/S sort  x clear  PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
+            ),
+            Tab::Sessions if self.sessions_inner == "shepherd" => format!(
                 "<-/-> view  j/k PgUp/PgDn scroll  r refresh  {tabs} tabs  q quit"
             ),
             Tab::Sessions if self.controls.table.typing.is_some() => {
@@ -523,7 +530,12 @@ impl App {
             }
             // Lanes: each harness and model's canary grade beside its real work, under the strip.
             "lanes" => {
-                let mut l = crate::lanestab::page(self.polls.lanes.data.as_ref(), self.p, w);
+                let mut l = crate::lanestab::page(
+                    self.polls.lanes.data.as_ref(),
+                    &self.lanes_table,
+                    self.p,
+                    w,
+                );
                 l.insert(0, self.sessions_strip(w));
                 (l, vec![("lanes", 1)])
             }

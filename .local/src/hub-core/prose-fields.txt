@@ -83,6 +83,7 @@ key command
 key completed_at
 key component # a ci domain part, the component label of cc:component_status (ci.rs)
 key consumer
+key context # a canary context condition, `minimal` (agent_lanes.rs)
 key context_md
 key count
 key coverage_state

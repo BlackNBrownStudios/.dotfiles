@@ -4,15 +4,15 @@
 //!
 //! | Column | Source |
 //! |---|---|
-//! | runs, pass (with its Wilson interval), claude, vs claude, min/run | `fleet-bench canary list --by harness,model --json`, one row per harness, model and effort |
+//! | runs, pass (with its Wilson interval), claude, vs claude, min/run | `fleet-bench canary list --by harness,model --json`, one row per harness, model, effort and context (a context other than full) |
 //! | items, landed, redo, $/PR | `fleet-bench models --json`, parsed and summed by `costs` (`parse_models`, `evals_of`, `summed`) |
 //!
 //! fleet-bench scores both; this module only joins them, so a lane's numbers equal the scorecard's
 //! Canary lanes section and the Costs tab's model cut. The join is costs' own: a models row joins a
 //! canary lane when its run type takes the lane's harness and it names the lane's model. The models
-//! rows carry no effort, so every effort of one model shows the same real work. A models row no
-//! canary lane joined is a lane of its own, under its run type's first harness, with no canary
-//! columns. Nothing either source lacks is shown as 0: it is `-`.
+//! rows carry no effort or context, so every effort and context of one model shows the same real
+//! work. A models row no canary lane joined is a lane of its own, under its run type's first
+//! harness, with no canary columns. Nothing either source lacks is shown as 0: it is `-`.
 //!
 //! Both commands take seconds, so the machine that renders a surface runs them at most once per
 //! `KEEP_SECS` for every surface on it (a file under `~/.cache/hub`); a failed read is never kept.
@@ -27,8 +27,15 @@ use crate::table::{Row, Val};
 /// How long one read serves every reader on this machine.
 pub const KEEP_SECS: i64 = 300; // mechanism: fleet-bench's windows are days; a lane moves no faster than its canary runs
 
-/// The canary command: one JSON object a line, one line per harness, model and effort.
-pub const CANARY_ARGV: [&str; 5] = ["fleet-bench", "canary", "list", "--by", "harness,model"];
+/// The canary command: one JSON object a line, one line per harness, model, effort and context.
+pub const CANARY_ARGV: [&str; 6] = [
+    "fleet-bench",
+    "canary",
+    "list",
+    "--by",
+    "harness,model",
+    "--json",
+];
 
 /// A Wilson interval, 0..1.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Default)]
@@ -44,6 +51,7 @@ struct Canary {
     harness: String,
     model: Option<String>,
     effort: Option<String>,
+    context: Option<String>,
     runs: u64,
     pass_rate: Option<f64>,
     pass_ci: Option<Ci>,
@@ -52,7 +60,7 @@ struct Canary {
     min_per_run: Option<f64>,
 }
 
-/// One lane: a harness, model and effort, with what its canaries and its real work say.
+/// One lane: a harness, model, effort and context, with what its canaries and its real work say.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct Lane {
     pub harness: String,
@@ -60,6 +68,9 @@ pub struct Lane {
     pub model: String,
     /// Empty for the lane's default effort, and on a lane with no canary runs.
     pub effort: String,
+    /// The canary's context condition other than full (`minimal`); empty for full and real work.
+    #[serde(default)]
+    pub context: String,
     /// Canary runs graded; None for a lane only real work knows.
     pub runs: Option<u64>,
     /// Canary pass rate, 0..1, and its interval.
@@ -84,6 +95,10 @@ fn pct(v: Option<f64>) -> String {
     v.map_or_else(|| "-".into(), crate::jobpods::percent)
 }
 
+fn num(v: Option<u64>) -> String {
+    v.map_or_else(|| "-".into(), |n| n.to_string())
+}
+
 fn dash(s: &str) -> String {
     if s.is_empty() {
         "-".into()
@@ -93,17 +108,26 @@ fn dash(s: &str) -> String {
 }
 
 impl Lane {
-    /// The lane's name as one word, `codex/sol@high`, the scorecard's spelling.
+    /// The lane's name as one word, `codex/sol@high#minimal`, the scorecard's spelling.
     pub fn name(&self) -> String {
         let model = if self.model.is_empty() {
             "default"
         } else {
             &self.model
         };
-        match self.effort.as_str() {
-            "" => format!("{}/{model}", self.harness),
-            e => format!("{}/{model}@{e}", self.harness),
-        }
+        let tag = |mark: &str, v: &str| {
+            if v.is_empty() {
+                String::new()
+            } else {
+                format!("{mark}{v}")
+            }
+        };
+        format!(
+            "{}/{model}{}{}",
+            self.harness,
+            tag("@", &self.effort),
+            tag("#", &self.context)
+        )
     }
 
     /// A column as both surfaces draw it: `-` for what neither source has, never 0.
@@ -112,11 +136,15 @@ impl Lane {
             "harness" => self.harness.clone(),
             "model" => dash(&self.model),
             "effort" => dash(&self.effort),
-            "runs" => self.runs.map_or_else(|| "-".into(), |n| n.to_string()),
+            "context" => dash(&self.context),
+            "runs" => num(self.runs),
             "pass" => match (self.pass, self.pass_ci) {
-                (Some(p), Some(c)) => {
-                    format!("{} ({:.0}-{:.0})", pct(Some(p)), c.lo * 100.0, c.hi * 100.0)
-                }
+                (Some(p), Some(c)) => format!(
+                    "{} ({:.0}-{:.0})",
+                    crate::jobpods::percent(p),
+                    c.lo * 100.0,
+                    c.hi * 100.0
+                ),
                 (p, _) => pct(p),
             },
             "claude" => pct(self.claude),
@@ -124,12 +152,10 @@ impl Lane {
             "min_run" => self
                 .min_per_run
                 .map_or_else(|| "-".into(), |m| format!("{m:.1}")),
-            "items" => self.items.map_or_else(|| "-".into(), |n| n.to_string()),
+            "items" => num(self.items),
             "landed" => pct(self.landed),
-            "redo" => self.redo.map_or_else(|| "-".into(), |n| n.to_string()),
-            "per_pr" => self
-                .per_pr
-                .map_or_else(|| "-".into(), |d| format!("${d:.2}")),
+            "redo" => num(self.redo),
+            "per_pr" => agent_core::fmt::usd_opt(self.per_pr),
             _ => String::new(),
         }
     }
@@ -152,6 +178,7 @@ impl Row for Lane {
         "harness",
         "model",
         "effort",
+        "context",
         "runs",
         "pass",
         "claude",
@@ -183,6 +210,7 @@ impl Row for Lane {
             "harness" => Val::word(&self.harness),
             "model" => Val::word(&self.model),
             "effort" => Val::word(&self.effort),
+            "context" => Val::word(&self.context),
             "vs_claude" => Val::word(&self.vs_claude),
             "runs" => n(self.runs),
             "pass" => Val::from(self.pass),
@@ -216,7 +244,7 @@ pub struct Lanes {
     pub errors: Vec<Shown>,
     /// fleet-bench's window for the real-work columns, in days.
     pub work_days: Option<u32>,
-    /// By harness, model and effort.
+    /// By harness, model, effort and context.
     pub rows: Vec<Lane>,
 }
 
@@ -230,21 +258,16 @@ fn parse_canary(out: &str) -> Result<Vec<Canary>, String> {
 /// The canary lanes with the models rows joined, then each models row no lane joined. `canary`
 /// or `evals` may be empty (a failed read): the other's rows still show.
 fn join(canary: Vec<Canary>, evals: &[Eval]) -> Vec<Lane> {
-    let mut joined = vec![false; evals.len()];
     let mut rows: Vec<Lane> = canary
         .into_iter()
         .map(|c| {
             let model = c.model.unwrap_or_default();
             let mine = costs::evals_of(evals, &c.harness, &costs::alias(&model), &model);
-            for e in &mine {
-                if let Some(i) = evals.iter().position(|x| std::ptr::eq(x, *e)) {
-                    joined[i] = true;
-                }
-            }
             let mut l = Lane {
                 harness: c.harness,
                 model,
                 effort: c.effort.unwrap_or_default(),
+                context: c.context.unwrap_or_default(),
                 runs: Some(c.runs),
                 pass: c.pass_rate,
                 pass_ci: c.pass_ci,
@@ -258,11 +281,16 @@ fn join(canary: Vec<Canary>, evals: &[Eval]) -> Vec<Lane> {
         })
         .collect();
     // `unrecorded` is an item with no outcomes row, not a model: it is no lane.
-    for (e, _) in evals
+    let alone: Vec<&Eval> = evals
         .iter()
-        .zip(&joined)
-        .filter(|(e, j)| !**j && e.model != "unrecorded")
-    {
+        .filter(|e| {
+            e.model != "unrecorded"
+                && !rows
+                    .iter()
+                    .any(|l| costs::joins(e, &l.harness, &costs::alias(&l.model), &l.model))
+        })
+        .collect();
+    for e in alone {
         let mut l = Lane {
             harness: e.harnesses.first().unwrap_or(&e.run_type).clone(),
             model: e.model.clone(),
@@ -271,18 +299,19 @@ fn join(canary: Vec<Canary>, evals: &[Eval]) -> Vec<Lane> {
         l.work(&[e]);
         rows.push(l);
     }
-    rows.sort_by(|a, b| (&a.harness, &a.model, &a.effort).cmp(&(&b.harness, &b.model, &b.effort)));
+    rows.sort_by(|a, b| {
+        (&a.harness, &a.model, &a.effort, &a.context)
+            .cmp(&(&b.harness, &b.model, &b.effort, &b.context))
+    });
     rows
 }
 
 /// Run both commands and join them. A source that fails is named in `errors`.
 pub fn gather(runner: &dyn Runner, now: i64) -> Lanes {
-    let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let argv = crate::session_actions::argv;
     let mut errors = vec![];
-    let mut canary_argv = argv(&CANARY_ARGV);
-    canary_argv.push("--json".into());
     let canary = runner
-        .run(&canary_argv)
+        .run(&argv(&CANARY_ARGV))
         .and_then(|out| parse_canary(&out))
         .unwrap_or_else(|e| {
             errors.push(Shown::note(&format!("fleet-bench canary list: {e}")));

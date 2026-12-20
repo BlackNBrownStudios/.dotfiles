@@ -53,11 +53,16 @@ pub fn summed(evals: &[&Eval]) -> Option<Summed> {
     })
 }
 
-/// The fleet-bench rows of one harness and model: the row's run type takes the harness and the
-/// row names the model by its `alias` or its whole name (`names_eval`). A blank alias joins none.
+/// Whether a fleet-bench row is one harness and model's: its run type takes the harness and it
+/// names the model by its `alias` or its whole name (`names_eval`). A blank alias joins none.
+pub fn joins(e: &Eval, harness: &str, alias: &str, model: &str) -> bool {
+    takes(e, harness) && names_eval(e, alias, model)
+}
+
+/// The fleet-bench rows of one harness and model (`joins`).
 pub fn evals_of<'a>(evals: &'a [Eval], harness: &str, alias: &str, model: &str) -> Vec<&'a Eval> {
     evals
         .iter()
-        .filter(|e| takes(e, harness) && names_eval(e, alias, model))
+        .filter(|e| joins(e, harness, alias, model))
         .collect()
 }

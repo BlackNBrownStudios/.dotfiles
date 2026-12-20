@@ -36,7 +36,7 @@ use crate::spend_work::{Classes, Facts};
 use crate::table::{self, Keys, Row, Summary, Val, View};
 
 mod evals;
-pub use evals::{evals_of, summed, Summed};
+pub use evals::{evals_of, joins, summed, Summed};
 
 /// A day in seconds: the unit the fleet, cost and outbound pages count windows and ages in.
 pub const DAY: i64 = 24 * 3600;
@@ -330,9 +330,8 @@ pub fn read(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
         grafana: crate::infra::grafana(),
         ..Costs::default()
     };
-    let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     match runner
-        .run(&argv(&MODELS_ARGV))
+        .run(&crate::session_actions::argv(&MODELS_ARGV))
         .and_then(|out| parse_models(&out))
     {
         Ok((evals, days)) => {

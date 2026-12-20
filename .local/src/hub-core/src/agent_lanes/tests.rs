@@ -126,6 +126,28 @@ fn a_lane_in_only_one_source_still_shows_and_lacks_the_others_columns() {
     );
 }
 
+/// fleet-bench keys a lane on its context too: a `minimal` run is a row of its own, named so.
+#[test]
+fn a_context_lane_is_its_own_row_named_with_its_context() {
+    const CTX: &str = r#"{"harness":"claude","model":"opus","effort":null,"runs":66,"pass_rate":0.682}
+{"harness":"claude","model":"opus","effort":null,"context":"minimal","runs":1,"pass_rate":1}
+"#;
+    let l = gather(&fake(Ok(CTX), Ok(MODELS)), 100);
+    let names: Vec<String> = l.rows.iter().map(Lane::name).collect();
+    assert_eq!(
+        names,
+        [
+            "claude/opus",
+            "claude/opus#minimal",
+            "codex/astra",
+            "codex/sol",
+            "opencode/glm"
+        ]
+    );
+    assert_eq!(lane(&l, "claude/opus#minimal").cell("context"), "minimal");
+    assert_eq!(lane(&l, "claude/opus").cell("context"), "-");
+}
+
 /// Negative control: a lane whose models row has no done items shows `-`, never 0.
 #[test]
 fn no_real_work_reads_as_a_dash_not_zero() {

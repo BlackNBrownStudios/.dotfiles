@@ -662,6 +662,8 @@ pub struct App {
     /// Sessions' Runners table: `/` query, `f` state, `s`/`S` sort, `x` clear (datatable), and
     /// the row j/k pick and Enter opens, an index into `fleettab::shown`.
     pub fleet_table: DataTable,
+    /// Sessions' Lanes table: `/` query, `f` state, `s`/`S` sort, `x` clear; no row is picked.
+    pub lanes_table: DataTable,
     /// A key moved the Runners selection: the next draw scrolls its row into view.
     fleet_follow: bool,
     /// The Sessions inner tab shown (`hub_core::layout`'s Sessions groups): Sessions, Runners,
@@ -928,6 +930,7 @@ impl App {
             focus: None,
             daily_outbox: false,
             fleet_table: DataTable::default(),
+            lanes_table: DataTable::default(),
             fleet_follow: false,
             sessions_inner: innertabs::first("sessions"),
             shepherd: None,
