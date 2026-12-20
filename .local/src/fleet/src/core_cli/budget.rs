@@ -19,6 +19,17 @@ fn refused(line: &str) -> i32 {
     EX_TEMPFAIL
 }
 
+/// `line` printed; exit 0.
+fn say(line: impl std::fmt::Display) -> i32 {
+    println!("{line}");
+    0
+}
+
+/// Two values on one line, as `read -r a b` takes them; exit 0.
+fn pair<A: std::fmt::Display, B: std::fmt::Display>((a, b): (A, B)) -> i32 {
+    say(format!("{a} {b}"))
+}
+
 pub fn run(args: &[String]) -> i32 {
     let Some((verb, rest)) = args.split_first() else {
         return usage("budget: no verb");
@@ -28,10 +39,7 @@ pub fn run(args: &[String]) -> i32 {
     let env = Env::from_env;
     match (verb.as_str(), a.as_slice()) {
         ("batch", [name, max]) => match max.parse() {
-            Ok(max) => {
-                println!("{}", budget::batch(&env(), name, max));
-                0
-            }
+            Ok(max) => say(budget::batch(&env(), name, max)),
             Err(_) => usage(&format!("budget batch: MAX is not a number: {max}")),
         },
         ("batch-note", [name, how @ ("capped" | "ok"), n]) => match n.parse() {
@@ -41,27 +49,12 @@ pub fn run(args: &[String]) -> i32 {
             }
             Err(_) => usage(&format!("budget batch-note: N is not a number: {n}")),
         },
-        ("raise", [name]) => {
-            let (usd, calls) = budget::raise(&env(), name);
-            println!("{usd} {calls}");
-            0
-        }
-        ("caps", [name]) => {
-            let (day, hour) = budget::caps(&env(), name);
-            println!("{day} {hour}");
-            0
-        }
-        ("spent", [name]) => {
-            let (usd, calls) = budget::spent(name);
-            println!("{usd} {calls}");
-            0
-        }
+        ("raise", [name]) => pair(budget::raise(&env(), name)),
+        ("caps", [name]) => pair(budget::caps(&env(), name)),
+        ("spent", [name]) => pair(budget::spent(name)),
         ("conf", [name]) => super::print_lines(budget::conf(name)),
         ("over", [name]) => match budget::over(&env(), name) {
-            Some(why) => {
-                println!("{why}");
-                0
-            }
+            Some(why) => say(why),
             None => 1,
         },
         ("page", [name, why]) => {
@@ -81,10 +74,7 @@ pub fn run(args: &[String]) -> i32 {
             print!("{}", budget::call_usd());
             0
         }
-        ("explain", []) => {
-            println!("{}", budget::explain(&env()));
-            0
-        }
+        ("explain", []) => say(budget::explain(&env())),
         (v, _) => usage(&format!("budget: bad verb or arguments: {v}")),
     }
 }

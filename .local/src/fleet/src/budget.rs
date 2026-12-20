@@ -8,11 +8,8 @@
 use crate::json;
 use crate::proof::{self, Env};
 use agent_core::shlib;
+use crate::var;
 use std::path::PathBuf;
-
-fn var(k: &str) -> String {
-    std::env::var(k).unwrap_or_default()
-}
 
 /// `$X`, else budget.sh's BUDGET_DEFAULT_<key>.
 fn env_or_default(k: &str, key: &str) -> String {

@@ -7,11 +7,8 @@
 
 use crate::json::{self, Value};
 use std::io::Write;
+use crate::var;
 use std::path::PathBuf;
-
-fn var(k: &str) -> String {
-    std::env::var(k).unwrap_or_default()
-}
 
 /// `AGENTCTL_CALLS`, else `${XDG_STATE_HOME:-~/.local/state}/agentctl/calls.jsonl`.
 pub fn path() -> PathBuf {
@@ -138,18 +135,7 @@ pub fn print_line(harness: &str, id: &str, ms: i64, rc: i32, r: &Value, text: &s
     } else {
         "ANTHROPIC_MODEL"
     });
-    let first_used = match r.at("modelUsage") {
-        Value::Obj(kv) => kv.iter().map(|(k, _)| k.as_str()).min().map(|k| s(k.into())),
-        _ => None,
-    };
     let usage = r.at("usage");
-    let is_error = if r.get("is_error").is_some() {
-        r.at("is_error").clone()
-    } else if r.get("error").is_some() {
-        Value::Bool(true)
-    } else {
-        Value::Null
-    };
     kept(vec![
         ("id", s(id.into())),
         ("agent", s(name())),
@@ -161,15 +147,12 @@ pub fn print_line(harness: &str, id: &str, ms: i64, rc: i32, r: &Value, text: &s
         ("duration_ms", Value::Num(ms as f64)),
         ("exit", Value::Num(rc as f64)),
         ("gen_ai.request.model", s(model)),
-        (
-            "gen_ai.response.model",
-            first_used.unwrap_or_else(|| r.at("model").clone()),
-        ),
+        ("gen_ai.response.model", response_model(r)),
         ("prompt", s(var("AGENT_PROMPT"))),
         ("prompt_sha", s(var("AGENT_PROMPT_SHA"))),
         ("session_id", r.at("session_id").clone()),
         ("subtype", r.at("subtype").clone()),
-        ("is_error", is_error),
+        ("is_error", is_error(r)),
         (
             "gen_ai.usage.input_tokens",
             usage.or("input_tokens", usage.at("prompt_tokens")).clone(),
@@ -190,6 +173,26 @@ pub fn print_line(harness: &str, id: &str, ms: i64, rc: i32, r: &Value, text: &s
         ),
     ])
     .to_json()
+}
+
+/// The model the reply names: the first of its `modelUsage` keys, else its `model`.
+fn response_model(r: &Value) -> Value {
+    match r.at("modelUsage") {
+        Value::Obj(kv) => kv.iter().map(|(k, _)| k.as_str()).min().map(|k| s(k.into())),
+        _ => None,
+    }
+    .unwrap_or_else(|| r.at("model").clone())
+}
+
+/// The reply's `is_error`, else true when it carries an `error`, else null.
+fn is_error(r: &Value) -> Value {
+    if r.get("is_error").is_some() {
+        r.at("is_error").clone()
+    } else if r.get("error").is_some() {
+        Value::Bool(true)
+    } else {
+        Value::Null
+    }
 }
 
 /// `agent-core calls record`: the reply printed, its line appended, and the exit the call ends

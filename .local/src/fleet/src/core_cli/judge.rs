@@ -8,16 +8,9 @@
 //! - `verdicts ASKS VERDICTS`: each judged verdict, one JSON line
 //! - `langfuse-events CALLS SINCE MARK`: verdict lines on stdin; one score event a line
 
-use super::usage;
+use super::{stdin, usage};
 use crate::judge;
-use std::io::Read;
 use std::path::Path;
-
-fn stdin() -> String {
-    let mut s = String::new();
-    let _ = std::io::stdin().read_to_string(&mut s);
-    s
-}
 
 pub fn run(args: &[String]) -> i32 {
     let Some((verb, rest)) = args.split_first() else {

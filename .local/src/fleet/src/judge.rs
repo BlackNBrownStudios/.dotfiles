@@ -210,6 +210,33 @@ fn first_said(vs: impl Iterator<Item = Value>) -> Value {
 /// `human_only` and its evidence, and `reason`, `answer` and `settled_by`. A bundle counts its
 /// worst item. None for any reply the schema does not allow, so a criterion left out can never
 /// read as answerable. The first JSON value of `reply` that is one is taken.
+/// The decision of the widest impact level in `levels` order, the last of them on a tie (jq's
+/// max_by); null with no decision.
+fn widest<'a>(ds: &'a [Value], levels: &[String]) -> &'a Value {
+    let rank = |d: &Value| {
+        let l = d.at("impact").at("level").as_str().unwrap_or("");
+        levels.iter().position(|x| x == l)
+    };
+    ds.iter()
+        .fold(None::<&Value>, |best, d| match best {
+            Some(b) if rank(d) < rank(b) => Some(b),
+            _ => Some(d),
+        })
+        .unwrap_or(&Value::Null)
+}
+
+/// The first evidence said for an `external` met or a `reversible` not met, over the decisions.
+fn human_only_said(ds: &[Value]) -> Value {
+    first_said(ds.iter().flat_map(|d| {
+        let ext = met(d, "external")
+            .truthy()
+            .then(|| d.at("external").at("evidence").clone());
+        let rev = (!met(d, "reversible").truthy())
+            .then(|| d.at("reversible").at("evidence").clone());
+        ext.into_iter().chain(rev)
+    }))
+}
+
 pub fn derive(reply: &str) -> Option<Value> {
     let human = words("HUMAN_CRITERIA");
     let needed = words("NEEDED_CRITERIA");
@@ -236,18 +263,7 @@ pub fn derive(reply: &str) -> Option<Value> {
         .iter()
         .find(|c| holds(c))
         .or_else(|| needed.iter().find(|c| !holds(c)));
-    let rank = |d: &Value| {
-        let l = d.at("impact").at("level").as_str().unwrap_or("");
-        levels.iter().position(|x| x == l)
-    };
-    // max_by: the last of the widest.
-    let top = ds
-        .iter()
-        .fold(None::<&Value>, |best, d| match best {
-            Some(b) if rank(d) < rank(b) => Some(b),
-            _ => Some(d),
-        })
-        .unwrap_or(&Value::Null);
+    let top = widest(ds, &levels);
     let human_only = holds("external") || !holds("reversible");
     let evidence = first_said(
         ds.iter()
@@ -258,14 +274,7 @@ pub fn derive(reply: &str) -> Option<Value> {
             .map(|d| d.at(by.map_or("grounded", String::as_str)).at("evidence").clone()),
     );
     let human_only_evidence = if human_only {
-        first_said(ds.iter().flat_map(|d| {
-            let ext = met(d, "external")
-                .truthy()
-                .then(|| d.at("external").at("evidence").clone());
-            let rev = (!met(d, "reversible").truthy())
-                .then(|| d.at("reversible").at("evidence").clone());
-            ext.into_iter().chain(rev)
-        }))
+        human_only_said(ds)
     } else {
         Value::Str(String::new())
     };

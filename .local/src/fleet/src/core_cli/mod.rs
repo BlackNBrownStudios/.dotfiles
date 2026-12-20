@@ -26,6 +26,14 @@ pub(crate) fn usage(msg: &str) -> i32 {
     EX_USAGE
 }
 
+/// All of stdin as text; an unreadable stdin reads as empty.
+pub(crate) fn stdin() -> String {
+    use std::io::Read;
+    let mut s = String::new();
+    let _ = std::io::stdin().read_to_string(&mut s);
+    s
+}
+
 /// Print each line, stopping quietly when the reader has gone.
 pub(crate) fn print_lines<I: IntoIterator<Item = String>>(lines: I) -> i32 {
     let mut out = std::io::stdout().lock();

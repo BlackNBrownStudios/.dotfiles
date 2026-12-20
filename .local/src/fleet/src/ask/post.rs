@@ -10,6 +10,7 @@ use super::sys::{self, run, Env, Opt};
 use super::view::{render_ask, Facts, Look};
 use super::{check, delay, floor, judge, options, route, scope, set, EX_BAD_CALL, EX_MISSING};
 use agent_core::asks::{self, Ask, Scope};
+use crate::var;
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -58,10 +59,6 @@ struct Post {
     wait: bool,
     question: String,
     owner: String,
-}
-
-fn var(k: &str) -> String {
-    std::env::var(k).unwrap_or_default()
 }
 
 /// `<owner/repo>:<cause>`, as the bash glob `?*/?*:?*` reads it.
