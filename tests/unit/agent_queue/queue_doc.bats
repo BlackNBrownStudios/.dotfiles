@@ -255,3 +255,51 @@ alert_named() {
   sed -i 's/^## What can stall the fleet, and what catches it$/## Stall catchers/' "$fx/.config/agentctl/SENTINEL.md"
   run alert_named "$DOC" "$fx"; assert_failure; assert_output --partial 'Reaches an agent column'
 }
+
+# conf_value <conf> <KEY>: the last KEY= value, its quotes dropped, as admit.rs conf_value reads it.
+conf_value() { sed -n "s/^$2=//p" "$1" | tail -n 1 | tr -d "\"'"; }
+
+# jobs_named <doc> <priv> <pub>: every runner agent-land files a job item for (`run="<runner> ...`) is named in
+# Job items, and every runner Job items names (`<runner>` (`agentctl-...`) is an overlay conf that admit.rs
+# job_check takes (a KIND neither call nor persistent, EFFECT=none, RESTART unset or no) whose COMMAND is a .local/bin script of either repo.
+# Why: agent-land filed `--run "deploy-step <slug>"` from #6288 while deploy-step.conf sat on an unlanded private
+# branch, so every one-command After deploy: step was refused and dropped (ar-10612).
+jobs_named() {
+  local body coded named r conf cmd
+  body=$(awk -v h='## Job items' '$0 == h {f=1; next} f && /^## / {exit} f' "$1")
+  coded=$(grep -ohE 'run="[a-z0-9-]+ \$' "$3"/.local/src/agent-land/lib/*.sh | sed -E 's/^run="([a-z0-9-]+) .*/\1/' | sort -u)
+  [ -n "$coded" ] || { echo "agent-land files no job item (run=\"<runner> \$slug\"): the pattern this check reads moved"; return 1; }
+  named=$(grep -oE '`[a-z0-9-]+` \(`agentctl-[a-z0-9-]+' <<<"$body" | sed -E 's/^`([^`]+)`.*/\1/' | sort -u)
+  for r in $coded; do
+    grep -qxF "$r" <<<"$named" || { echo "agent-land files job items for $r, which Job items does not name as \`$r\` (\`agentctl-$r ...\`)"; return 1; }
+  done
+  for r in $named; do
+    conf="$2/.config/agentctl/agents/$r.conf"
+    [ -f "$conf" ] || { echo "Job items names the runner $r, which has no agents/$r.conf: agent-queue refuses --run \"$r ...\""; return 1; }
+    case "$(conf_value "$conf" KIND)" in call | persistent) echo "$r is KIND=$(conf_value "$conf" KIND), which job_check refuses"; return 1 ;; esac
+    [ "$(conf_value "$conf" EFFECT)" = none ] || { echo "$r has EFFECT=$(conf_value "$conf" EFFECT), and job_check takes only EFFECT=none"; return 1; }
+    case "$(conf_value "$conf" RESTART)" in '' | no) ;; *) echo "$r has RESTART=$(conf_value "$conf" RESTART), which job_check refuses"; return 1 ;; esac
+    cmd=$(conf_value "$conf" COMMAND)
+    [ -x "$3/.local/bin/${cmd##*/}" ] || [ -x "$2/.local/bin/${cmd##*/}" ] || { echo "$r's COMMAND $cmd is a .local/bin script of neither repo"; return 1; }
+  done
+}
+
+@test "Job items: every runner agent-land files a job for is named there, and each runner named is a conf job_check takes" {
+  run jobs_named "$DOC" "$PRIV" "$PUB"
+  assert_success
+}
+
+@test "Job items negative control: a missing conf, an EFFECT a job cannot run, and a runner the section drops each fail" {
+  local fx="$BATS_TEST_TMPDIR/priv"
+  mkdir -p "$fx/.config/agentctl/agents"
+  cp "$DOC" "$fx/.config/agentctl/"
+  cp "$PRIV/.config/agentctl/agents/"*.conf "$fx/.config/agentctl/agents/"
+  ln -s "$PRIV/.local" "$fx/.local"
+  run jobs_named "$fx/.config/agentctl/QUEUE.md" "$fx" "$PUB"; assert_success
+  sed -i 's/^EFFECT=none$/EFFECT=draft/' "$fx/.config/agentctl/agents/deploy-step.conf"
+  run jobs_named "$fx/.config/agentctl/QUEUE.md" "$fx" "$PUB"; assert_failure; assert_output --partial 'deploy-step has EFFECT=draft'
+  rm "$fx/.config/agentctl/agents/deploy-step.conf"
+  run jobs_named "$fx/.config/agentctl/QUEUE.md" "$fx" "$PUB"; assert_failure; assert_output --partial 'deploy-step, which has no agents/deploy-step.conf'
+  sed -i '/^- `deploy-step` (`agentctl-deploy-step/d' "$fx/.config/agentctl/QUEUE.md"
+  run jobs_named "$fx/.config/agentctl/QUEUE.md" "$fx" "$PUB"; assert_failure; assert_output --partial 'agent-land files job items for deploy-step, which Job items does not name'
+}

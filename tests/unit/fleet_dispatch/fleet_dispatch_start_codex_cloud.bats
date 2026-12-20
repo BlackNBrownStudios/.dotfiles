@@ -49,7 +49,7 @@ load 'common'
   assert_called 'env -u CLAUDE_CONFIG_DIR -u LITELLM_MASTER_KEY CLAUDE_LAZER_KEY='
   mask_sid "$NOTES_FIXTURE/calls.log"
   assert_called 'AGENT_HARNESS=claude-lazer ANTHROPIC_CUSTOM_HEADERS=x-litellm-tags:\ queue:fix-menu claude-lazer --model sonnet --session-id SID --permission-mode bypassPermissions'
-  assert_called 'model-lane log --item fix-menu --task Fix the menu sides --lane eval --by human --harness claude-lazer --picked sonnet --ran sonnet'
+  assert_called 'model-lane log --item fix-menu --task Fix the menu sides --lane eval --by human --picked sonnet --ran sonnet --harness claude-lazer'
   assert_not_called 'claude-acct pick'
   f=$(qitem running fix-menu)
   assert_equal "$(qfield "$f" agent) $(qfield "$f" account)" 'claude-lazer eval'

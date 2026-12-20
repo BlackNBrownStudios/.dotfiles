@@ -193,6 +193,29 @@ pub fn main_health(p: &Pass, dir: &str, r: &Rules) -> String {
     head.join("\t")
 }
 
+/// The ledger id `main-<slug>` of each repo whose main read green this pass: an `OK` line in its
+/// `main_<slug>` under `cache`. A repo read UNKNOWN, or not read at all, is not in it, and neither is
+/// pass_fill's half-landed `main_<slug>.<pid>`.
+pub fn green_mains(cache: &Path) -> Vec<String> {
+    let Ok(dir) = std::fs::read_dir(cache) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = dir
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let slug = name.strip_prefix("main_")?;
+            if !slug.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                return None;
+            }
+            let text = std::fs::read_to_string(e.path()).ok()?;
+            (text.split(['\t', '\n']).next() == Some("OK")).then(|| format!("main-{slug}"))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
 /// main_health's line under pass_fill, its suspects in `blame`. Could not look is not green: a
 /// ledger or runs it cannot read is UNKNOWN, so the shepherd never reads a dead source as healthy.
 fn health_fill(p: &Pass, dir: &str, url: &str, blame: &Path, r: &Rules) -> String {
@@ -495,6 +518,62 @@ mod tests {
         assert_eq!(main_state("", RULES.partial, 72.0).unwrap(), "");
         assert!(main_state("{}", RULES.partial, 72.0).is_err());
         assert!(main_state(&runs, "(", 72.0).is_err());
+    }
+
+    /// 2026-12-19, .dotfiles main (ar-10615): fleet-agent image failed at 93587bfe and again at
+    /// f40aff09, then went green at 9ff87478 (run 50443867310). The ledger as the passes read it.
+    #[test]
+    fn the_fleet_agent_image_red_reads_green_once_9ff87478_succeeds() {
+        let run = |status: &str, conclusion: &str, at: &str, sha: &str, id: u64| {
+            format!(
+                r#"{{"workflowPath":".github/workflows/fleet-agent-image.yml","workflowName":"fleet-agent image","status":"{status}","conclusion":"{conclusion}","createdAt":"2026-12-19T{at}Z","headSha":"{sha}","event":"push","headBranch":"main","id":{id}}}"#
+            )
+        };
+        let before = [
+            run("completed", "success", "03:36:32", "9b486b32", 50438911000),
+            run("completed", "failure", "03:46:22", "93587bfe", 50439487488),
+            run(
+                "completed",
+                "cancelled",
+                "04:02:10",
+                "4d00d15b",
+                50440950000,
+            ),
+            run("completed", "failure", "04:03:34", "f40aff09", 50441067738),
+        ];
+        let mut red = before.to_vec();
+        red.push(run("in_progress", "", "04:32:55", "9ff87478", 50443867310));
+        // f40aff09 failed again, so 9ff87478 in flight holds nothing: the red line, no settle start
+        assert_eq!(
+            main_state(&arr(&red), RULES.partial, 72.0).unwrap(),
+            "fleet-agent image\t93587bfe\t9b486b32\t-\n"
+        );
+        let mut green = before.to_vec();
+        green.push(run(
+            "completed",
+            "success",
+            "04:32:55",
+            "9ff87478",
+            50443867310,
+        ));
+        green.push(run("in_progress", "", "04:43:38", "91e80c50", 50444845501));
+        assert_eq!(main_state(&arr(&green), RULES.partial, 72.0).unwrap(), "");
+    }
+
+    #[test]
+    fn green_mains_names_only_the_repos_read_green() {
+        let s = crate::test_util::Scratch::new("green-mains");
+        for (f, body) in [
+            ("main_a", "OK\n"),
+            ("main_b", "RED\tTests @r (#1)\tr\tb\t-\n"),
+            ("main_c", "UNKNOWN\t-\t-\tc\tledger\n"),
+            ("main_d.123", "OK\n"),
+            ("blame_e", "OK\n"),
+        ] {
+            std::fs::write(s.0.join(f), body).unwrap();
+        }
+        assert_eq!(green_mains(&s.0), vec!["main-a".to_string()]);
+        assert!(green_mains(&s.0.join("none")).is_empty());
     }
 
     #[test]

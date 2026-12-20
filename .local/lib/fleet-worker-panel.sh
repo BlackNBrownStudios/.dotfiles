@@ -8,7 +8,7 @@
 #
 # wp_main prints the worker's `agent-panel list --json` rows, each with `git`, its checkout's facts, and
 # `wait`, its live processes (wp_wait), and `end`, how its transcript ended (claude_end), in the same ssh call. fleet-sessions turns them into the row's git
-# facts (worker_git_facts) and live waits (live_wait, detached_gate, gate_log_idle) and looks its PR up in
+# facts (worker_git_facts) and live waits (src/fleet/src/sessions/probes.rs: live_wait, detached_gate, gate_log_idle) and looks its PR up in
 # this machine's PR store. Its exit is agent-panel's: 3 is a read with a gap, whose rows still
 # print; any other failure prints nothing. A row jq cannot read goes through as it came.
 #
@@ -335,11 +335,12 @@ wp_git() {
 }
 
 # Files under a session's worktree a running gate writes to: a write within the transcript's idle minutes is
-# activity (gate_log_idle, ar-42). Here so a worker reads the same list (wp_wait).
+# activity (probes.rs gate_log_idle, ar-42). Here so a worker reads the same list (wp_wait).
 : "${FLEET_GATE_LOGS:=Logs/gate.txt Logs/gate-and-land.out}"
 
 # proc_snapshot <prefix>: every process's "pid<TAB>ppid" in <prefix>.ppid and "pid<TAB>cwd" in <prefix>.cwd, each
-# moved into place whole and .cwd last, so a reader that sees .cwd (wp_procs, in another row shard) sees both.
+# moved into place whole and .cwd last, so a reader that sees .cwd (wp_procs, in another row shard) sees both. Its twin on
+# this machine is probes.rs Snap, which reads and writes the same files: a change here changes both.
 proc_snapshot() {
   local t="$1.$BASHPID"   # expanded here: a pipeline's redirection expands in its own process
   ps -e -o pid=,ppid= 2>/dev/null | awk '{ print $1 "\t" $2 }' > "$t.ppid"
@@ -350,8 +351,8 @@ proc_snapshot() {
 
 # wp_procs <snapshot prefix|""> <cwd> [<claude pid>] -> "pid<TAB>command line" of each process running in <cwd> or
 # below it, or below the claude whatever its cwd, less this shell's ancestors and a process with no argv. The
-# snapshot is proc_snapshot's, taken on first use; with no prefix the call takes and drops its own. fleet-sessions'
-# wait_procs (src/sessions/waits.rs) filters these lines; a worker sends them in its row's `wait` (wp_wait).
+# snapshot is proc_snapshot's, taken on first use; with no prefix the call takes and drops its own. A worker sends
+# these lines in its row's `wait` (wp_wait); fleet-sessions reads local rows with its twin, probes.rs procs_of.
 wp_procs() {
   local snap="$1" cwd root="${3:-0}" own="" kind pid cmd pick
   cwd="$(realpath "$2" 2>/dev/null)" || return 0
@@ -382,6 +383,7 @@ wp_procs() {
 # checkout_alone <cwd> <target> <rows: agent-panel lines> -> exit 0 when <cwd> is in a git checkout other than $HOME that no
 # other row (by its target) has its cwd in, above or below. A gate detached from its claude is tied to a session only by
 # its cwd, so a checkout another live row shares, or $HOME, which holds every worktree, names nobody's gate (detached_gate).
+# Twin: probes.rs checkout_alone, for local rows.
 checkout_alone() {
   local top
   [ -n "$1" ] || return 1   # git -C "" reads the current directory
@@ -392,7 +394,7 @@ checkout_alone() {
 }
 
 # gate_log_min <root> [<file>...] -> the minutes since the newest write to a FLEET_GATE_LOGS file under <root> or to
-# a <file>, or nothing when none exists (a write stamped in the future counts as none).
+# a <file>, or nothing when none exists (a write stamped in the future counts as none). Twin: probes.rs gate_log_min.
 gate_log_min() {
   local root="$1" f m age now min=""; shift
   local -a logs=()

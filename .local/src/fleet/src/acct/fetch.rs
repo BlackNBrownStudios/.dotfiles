@@ -7,7 +7,6 @@
 use super::accounts::{accounts_in, env_set, stdout_of, Ctx};
 use super::base::{self, Base, RowRead};
 use super::lives::{self, Weights};
-use super::park::sys::bridge_out;
 use super::read;
 use super::route::{source_host, written_ago, Probe};
 use super::sources::{self, Conf, Source};
@@ -517,28 +516,14 @@ impl Reader<'_> {
 
     /// Slack and reserve scaled by the machine-mode level (the room verdict is for automatic
     /// starts; pick's rank, which `cl` uses, keeps the conf's own reserve), then each source's own
-    /// reserve scaled the same way, in one call; why not when the level cannot be read.
-    fn scaled(&self, own: &[&str]) -> Result<Vec<String>, String> {
-        let mut args = vec![
-            "CLAUDE_ACCT_PACE_SLACK_PCT",
-            &self.slack,
-            "CLAUDE_ACCT_RESERVE_PCT",
-            &self.reserve,
+    /// reserve scaled the same way (agent_core::machine_mode).
+    fn scaled(&self, own: &[&str]) -> Vec<String> {
+        let mut pairs = vec![
+            ("CLAUDE_ACCT_PACE_SLACK_PCT", self.slack.as_str()),
+            ("CLAUDE_ACCT_RESERVE_PCT", self.reserve.as_str()),
         ];
-        for r in own {
-            args.extend(["CLAUDE_ACCT_RESERVE_PCT", r]);
-        }
-        let lib = self.probe.lib.join("machine-mode.sh");
-        let got: Vec<String> = bridge_out(&lib, "level_scale", &args, &[])
-            .map(|o| o.split_whitespace().map(str::to_string).collect())
-            .unwrap_or_default();
-        if got.len() != 2 + own.len() {
-            return Err(format!(
-                "the machine-mode level could not be read ({})",
-                lib.display()
-            ));
-        }
-        Ok(got)
+        pairs.extend(own.iter().map(|r| ("CLAUDE_ACCT_RESERVE_PCT", *r)));
+        agent_core::machine_mode::level_scale(&pairs)
     }
 
     /// The rows a pass reads: each account, then (`all`) each source row, each limited to the
@@ -572,7 +557,7 @@ impl Reader<'_> {
             .filter(|s| !s.reserve.is_empty())
             .map(|s| s.reserve.as_str())
             .collect();
-        let scaled = self.scaled(&own)?;
+        let scaled = self.scaled(&own);
         let claude_rate = match rows.iter().any(|s| s.kind == "claude") {
             true => self.session_rate(nospend, None),
             false => String::new(),

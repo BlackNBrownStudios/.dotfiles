@@ -29,7 +29,6 @@ fn ledger_session(file: &Path, text: &str) -> String {
 
 /// The ledger an unpark or move is working on, for the drops below.
 struct Ledger<'a> {
-    env: &'a Env,
     verb: &'a str,
     what: &'a str,
     file: &'a Path,
@@ -48,7 +47,7 @@ fn drop_ledger(l: &Ledger, lock: &mut Lock, why: &str, note: &str) -> i32 {
         l.file.display(),
         l.p.resume
     );
-    sys::record(l.env, l.what, &format!("dropped: {note}"), None, "");
+    sys::record(l.what, &format!("dropped: {note}"), None, "");
     i32::from(l.verb == "move")
 }
 
@@ -230,7 +229,6 @@ pub fn unpark_ledger(
         Err(code) => return code,
     };
     let l = Ledger {
-        env,
         verb,
         what: &what,
         file,
@@ -364,7 +362,6 @@ fn say_resumed(c: &Ctx, env: &Env, verb: &str, what: &str, p: &Parked, d: &Dest)
             d.name
         );
         sys::record(
-            env,
             what,
             &format!("moved from {} to {}", c.name_of(&p.from), d.name),
             Some("unparked"),
@@ -376,7 +373,6 @@ fn say_resumed(c: &Ctx, env: &Env, verb: &str, what: &str, p: &Parked, d: &Dest)
             d.name, d.note
         );
         sys::record(
-            env,
             what,
             &format!("unparked on {}", d.name),
             Some("unparked"),

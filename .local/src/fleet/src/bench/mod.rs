@@ -20,6 +20,7 @@ pub mod items;
 pub mod kpi;
 pub mod kpi_logs;
 pub mod landed;
+pub mod lane;
 pub mod lead;
 pub mod ledger;
 pub mod live;
@@ -46,12 +47,14 @@ pub mod sizes;
 pub mod skills;
 pub mod sources;
 pub mod startup;
+pub mod throughput;
 pub mod triage;
 pub mod unrecorded;
 pub mod vals;
 pub mod waits;
 pub mod wants;
 pub mod watch;
+pub mod worktrees;
 
 /// A reader's result: its value, or why jq would have failed.
 pub(crate) type R<T> = Result<T, String>;

@@ -198,7 +198,7 @@ ask_model() {
 }
 
 cmd_run() {
-  local max="$MAX_DRAFTS" items n id title=() total=0 made=0 sent=0 declined=0 failed=0 item prod chan kind trig why reply rc tmp
+  local max="$MAX_DRAFTS" items n id title=() total=0 made=0 sent=0 refused=0 declined=0 failed=0 item prod chan kind trig why reply rc tmp
   while [ $# -gt 0 ]; do
     case "$1" in
       --max) max="${2:-}"; shift 2 ;;
@@ -240,14 +240,20 @@ cmd_run() {
     if id="$("$MKT" draft --project "$prod" --channel "$chan" --kind "$kind" --trigger "$trig" --by "$NAME" \
         "${title[@]}" "$tmp/draft.md")"; then
       made=$((made + 1))
-      [ "$("$MKT" show "$id" | jq -r .state)" != sent ] || sent=$((sent + 1))
+      if [ "$("$MKT" show "$id" | jq -r .state)" = sent ]; then
+        sent=$((sent + 1))
+      elif [ "$(jq -r .auto_send <<<"$item")" = true ]; then
+        # The adapter refused (no rbw on this host, a missing account, the provider): the item is in
+        # review with its ask, and the run is red so the fault is not hidden behind that fallback.
+        refused=$((refused + 1)); echo "mkt-drafts: the auto send of $id ($prod $chan $trig) was refused" >&2
+      fi
     else
       failed=$((failed + 1)); echo "mkt-drafts: mkt draft failed for $prod $chan $trig" >&2
     fi
   done
   local left=$((total - made - declined - failed))
-  local words="$made drafted ($sent sent with no ask), $declined declined, $failed failed, $left left"
-  if [ "$failed" -gt 0 ] && [ "$made" = 0 ]; then proof_outcome "$NAME" FAILED "$words"; return 1; fi
+  local words="$made drafted ($sent sent with no ask, $refused auto sends refused), $declined declined, $failed failed, $left left"
+  if { [ "$failed" -gt 0 ] && [ "$made" = 0 ]; } || [ "$refused" -gt 0 ]; then proof_outcome "$NAME" FAILED "$words"; return 1; fi
   proof_outcome "$NAME" WORKED "$words"
 }
 

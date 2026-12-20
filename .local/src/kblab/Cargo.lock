@@ -201,6 +201,7 @@ name = "kblab"
 version = "0.1.0"
 dependencies = [
  "hub-core",
+ "project-map",
  "serde_json",
 ]
 

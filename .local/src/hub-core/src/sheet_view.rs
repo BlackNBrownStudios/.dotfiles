@@ -2,7 +2,8 @@
 //! sheet as it stands (nvim's virtual text) and writes nothing into it. Per project, one head line
 //! (stage, version, done share, version ETA); per row, the words beside it (its
 //! queue state, its forecast day, an epic's leaf rollup). Every number comes from `notes`
-//! (`board --json`, `projects --stats --json`) or `projects::forecast`; this module only says
+//! (`board --json`, `projects --stats --json`) or fleet-bench's row throughput (`throughput::row_days`,
+//! which [`forecast`] feeds the sheet's open leaf rows); this module only says
 //! them, so the sheet and the hub print the same words. Each line is a [`Shown`] sub, the muted
 //! line beside a record, so `hub ui-text` grades it as the other pages' texts.
 
@@ -10,7 +11,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::display::{Notes, Shown};
-use crate::projects::{self, Card, Stats};
+use crate::projects::{self, throughput, Card, Stats};
 use crate::tasks::{self, Feed, Row};
 
 /// One project's head line, for the sheets under `dir`.
@@ -158,9 +159,48 @@ pub fn join(mut feed: Feed, stats: Result<&[Stats], &str>, queue: &crate::queue:
         &[]
     });
     let today = today_of(&feed);
-    projects::forecast(&mut feed, stats, today);
+    forecast(&mut feed, stats, today);
     feed.queue_states(&queue.items);
     feed
+}
+
+/// Put a forecast day on each open leaf row of the projects `stats` covers: fleet-bench's
+/// [`throughput::row_days`] over the rows in the sheet's order (section, then rank) at each
+/// project's net rate, as days from `today`. A leaf is a row in an open section that no row
+/// names in `#of/`: an epic or parent weighs what its children weigh, so it adds nothing and
+/// gets no day. A project with no net rate gets no day, never a guess.
+fn forecast(feed: &mut Feed, stats: &[Stats], today: chrono::NaiveDate) {
+    let parents: std::collections::HashSet<String> =
+        feed.rows.iter().filter_map(|r| r.parent.clone()).collect();
+    let mut order: Vec<usize> = (0..feed.rows.len()).collect();
+    order.sort_by_key(|&i| {
+        let r = &feed.rows[i];
+        (tasks::section_order(r.section_id.as_deref()), r.rank)
+    });
+    let mut leaves = Vec::new();
+    let mut input = Vec::new();
+    for i in order {
+        let r = &mut feed.rows[i];
+        r.forecast = None;
+        let leaf = matches!(
+            r.section_id.as_deref(),
+            Some("now" | "next" | "board" | "backlog")
+        ) && r.id.as_ref().is_none_or(|id| !parents.contains(id));
+        let Some(project) = r.project.clone().filter(|_| leaf) else {
+            continue;
+        };
+        let rate = stats
+            .iter()
+            .find(|s| s.project == project && s.profile == r.profile)
+            .and_then(|s| {
+                throughput::net_rate(s.progress.closed_weight_28d, s.progress.filed_weight_28d)
+            });
+        leaves.push(i);
+        input.push(((r.profile.clone(), project), r.weight, rate));
+    }
+    for (i, days) in leaves.into_iter().zip(throughput::row_days(input)) {
+        feed.rows[i].forecast = days.map(|d| (today + chrono::Days::new(u64::from(d))).to_string());
+    }
 }
 
 /// What the hub's board reads: the task feed with its forecasts and queue states, so it draws
@@ -344,21 +384,21 @@ mod tests {
         );
         // Filings net out of the rate, as the version ETA nets them: 42 closed less 14 filed is
         // the same one a day.
-        projects::forecast(&mut feed, &[stats(42, 14)], day("2026-11-09"));
+        forecast(&mut feed, &[stats(42, 14)], day("2026-11-09"));
         assert_eq!(feed.rows[0].forecast.as_deref(), Some("2026-11-15"));
         // 28 closed less 14 filed is one every two days: db-5, sixth unit of work, on day 12.
-        projects::forecast(&mut feed, &[stats(28, 14)], day("2026-11-09"));
+        forecast(&mut feed, &[stats(28, 14)], day("2026-11-09"));
         assert_eq!(feed.rows[0].forecast.as_deref(), Some("2026-11-21"));
         // Negative control: no closes in 28 days, or filing as fast as closing, is no forecast,
         // never a guess.
         forecast_of(&mut feed, 0);
         assert!(feed.rows.iter().all(|r| r.forecast.is_none()));
-        projects::forecast(&mut feed, &[stats(28, 28)], day("2026-11-09"));
+        forecast(&mut feed, &[stats(28, 28)], day("2026-11-09"));
         assert!(feed.rows.iter().all(|r| r.forecast.is_none()));
     }
 
     fn forecast_of(feed: &mut Feed, closed: u32) {
-        projects::forecast(feed, &[stats(closed, 0)], day("2026-11-09"));
+        forecast(feed, &[stats(closed, 0)], day("2026-11-09"));
     }
 
     #[test]
