@@ -1063,13 +1063,13 @@ fn stops_op(c: &Call) -> Result<i32, String> {
             between(c, 3, 4)?;
             let w = |i: usize| c.words.get(i).map_or("", String::as_str);
             let conf_file = need(c, "--conf")?;
-            let tx = probes::transcript(w(0));
+            let tx = || probes::transcript(w(0));
             let conf = || {
                 std::fs::read(conf_file)
                     .ok()
                     .map(|b| String::from_utf8_lossy(&b).into_owned())
             };
-            if let Some(s) = stops::stopped_bucket(tx.as_deref(), w(1), w(2), w(3), conf) {
+            if let Some(s) = stops::stopped_bucket(tx, w(1), w(2), w(3), conf) {
                 emit(s);
             }
         }

@@ -120,9 +120,10 @@ pub fn api_error_stop(tx: Option<&str>, end: &str) -> Option<String> {
 /// for WORKING or a STALLED with no CI red (`red` is `-`) other than a conflicting or red PR, when
 /// its resume killed a background gate before it finished (tasks::resume_killed_gate, over the
 /// time-use conf `conf` reads). None otherwise, and for a worker's row (no transcript), which
-/// carries only the API Error stop.
+/// carries only the API Error stop. `tx` reads the transcript, called only for a bucket that can
+/// stop, so a row whose bucket cannot costs no read.
 pub fn stopped_bucket(
-    tx: Option<&str>,
+    tx: impl FnOnce() -> Option<String>,
     bucket: &str,
     red: &str,
     end: &str,
@@ -133,11 +134,8 @@ pub fn stopped_bucket(
             .strip_prefix(p)
             .is_some_and(|r| r.contains("clean, nothing on the branch"))
     };
-    if bucket.starts_with("WORKING") || ["STALLED", "LANDED", "UNCLEAR"].into_iter().any(clean) {
-        if let Some(s) = api_error_stop(tx, end) {
-            return Some(format!("STALLED turn ended on API Error {s}"));
-        }
-    }
+    let api =
+        bucket.starts_with("WORKING") || ["STALLED", "LANDED", "UNCLEAR"].into_iter().any(clean);
     let pr_fault = |suffix: &str| {
         bucket
             .strip_prefix("STALLED PR #")
@@ -148,10 +146,19 @@ pub fn stopped_bucket(
             && !pr_fault(" conflicts with the default branch")
             && !pr_fault(" CI red")
             && red == "-");
+    if !api && !resumes {
+        return None;
+    }
+    let tx = tx();
+    if api {
+        if let Some(s) = api_error_stop(tx.as_deref(), end) {
+            return Some(format!("STALLED turn ended on API Error {s}"));
+        }
+    }
     if !resumes {
         return None;
     }
-    let (k, at) = tasks::resume_killed_gate(tx?, &conf()?)?;
+    let (k, at) = tasks::resume_killed_gate(tx.as_deref()?, &conf()?)?;
     let (kind, what) = k.split_once(' ').unwrap_or((k.as_str(), k.as_str()));
     Some(format!(
         "STALLED resume killed its background {kind} ({what}) before it finished\t{at}"
@@ -416,7 +423,7 @@ mod tests {
     #[test]
     fn stopped_bucket_names_the_api_error_on_working_and_clean_buckets_only() {
         let tx = error_line("API Error: 529");
-        let said = |b: &str| stopped_bucket(Some(&tx), b, "-", "", || None);
+        let said = |b: &str| stopped_bucket(|| Some(tx.clone()), b, "-", "", || None);
         assert_eq!(
             said("WORKING editing"),
             Some("STALLED turn ended on API Error 529\t2026-12-18T09:41".into())
@@ -426,9 +433,27 @@ mod tests {
         assert_eq!(said("LANDED PR #4 merged"), None);
         assert_eq!(said("DONE"), None);
         assert_eq!(
-            stopped_bucket(None, "WORKING", "-", "provider\t500\tT", || None),
+            stopped_bucket(|| None, "WORKING", "-", "provider\t500\tT", || None),
             Some("STALLED turn ended on API Error 500\tT".into())
         );
+    }
+
+    #[test]
+    fn stopped_bucket_reads_no_transcript_for_a_bucket_that_cannot_stop() {
+        let read = std::cell::Cell::new(false);
+        for b in [
+            "DONE PR #3 merged",
+            "STALLED PR #3 CI red",
+            "LANDED PR #3 merged",
+            "CHAT",
+        ] {
+            let tx = || {
+                read.set(true);
+                Some(USER.to_string())
+            };
+            assert_eq!(stopped_bucket(tx, b, "-", "", || None), None, "{b}");
+        }
+        assert!(!read.get());
     }
 
     #[test]
@@ -439,12 +464,12 @@ mod tests {
             Some(GATE_CONF.to_string())
         };
         assert_eq!(
-            stopped_bucket(Some(USER), "STALLED PR #3 CI red", "-", "", conf),
+            stopped_bucket(|| Some(USER.into()), "STALLED PR #3 CI red", "-", "", conf),
             None
         );
         assert_eq!(
             stopped_bucket(
-                Some(USER),
+                || Some(USER.into()),
                 "STALLED PR #3 conflicts with the default branch",
                 "-",
                 "",
@@ -456,17 +481,29 @@ mod tests {
             None
         );
         assert_eq!(
-            stopped_bucket(Some(USER), "STALLED idle", "ci", "", || {
-                called.set(true);
-                None
-            }),
+            stopped_bucket(
+                || Some(USER.into()),
+                "STALLED idle",
+                "ci",
+                "",
+                || {
+                    called.set(true);
+                    None
+                }
+            ),
             None
         );
         assert_eq!(
-            stopped_bucket(None, "WORKING", "-", "", || {
-                called.set(true);
-                None
-            }),
+            stopped_bucket(
+                || None,
+                "WORKING",
+                "-",
+                "",
+                || {
+                    called.set(true);
+                    None
+                }
+            ),
             None
         );
         assert!(!called.get(), "no conf read where no resume is asked");
@@ -482,10 +519,13 @@ mod tests {
         );
         let conf = || Some(GATE_CONF.to_string());
         assert_eq!(
-            stopped_bucket(Some(tx), "STALLED idle 40m", "-", "", conf),
+            stopped_bucket(|| Some(tx.into()), "STALLED idle 40m", "-", "", conf),
             Some("STALLED resume killed its background gate (gh pr checks) before it finished\t2026-11-12T07:43".into())
         );
-        assert_eq!(stopped_bucket(Some(tx), "WORKING", "-", "", || None), None);
+        assert_eq!(
+            stopped_bucket(|| Some(tx.into()), "WORKING", "-", "", || None),
+            None
+        );
     }
 
     #[test]
