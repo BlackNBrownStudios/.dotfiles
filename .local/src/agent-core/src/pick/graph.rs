@@ -462,7 +462,7 @@ fn name_tails(t: &[u8], names: &BTreeSet<&[u8]>) -> Vec<Vec<u8>> {
 }
 
 /// The first index of `n` in `s`.
-fn find(s: &[u8], n: &[u8]) -> Option<usize> {
+pub(crate) fn find(s: &[u8], n: &[u8]) -> Option<usize> {
     if n.is_empty() {
         return Some(0);
     }

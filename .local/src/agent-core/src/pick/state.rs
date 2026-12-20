@@ -15,7 +15,7 @@
 //! in as a predicate, so it has one home.
 
 use super::close::close;
-use super::graph::{basename, read_lines, Repo};
+use super::graph::{basename, find, read_lines, Repo};
 use super::reads::{bounded, naming, touched};
 use super::{blank, records, uncomment};
 use std::cell::OnceCell;
@@ -115,11 +115,6 @@ pub fn word_hit(text: &[u8], words: &[&[u8]], dot: bool) -> bool {
         }
         false
     })
-}
-
-/// The first index of `n` (not empty) in `s`.
-fn find(s: &[u8], n: &[u8]) -> Option<usize> {
-    s.windows(n.len()).position(|w| w == n)
 }
 
 /// The path's directory part, `.` for none, as `dirname` prints it for a repo path.
@@ -231,23 +226,6 @@ pub fn names(repo: &Repo, changed: &[u8], libs: &[u8]) -> Vec<Var> {
         .iter()
         .filter(|f| path_bases.contains(basename(f)))
         .collect();
-    let fixtures: BTreeSet<&[u8]> = lines
-        .iter()
-        .filter_map(|l| l.strip_prefix(b"tests/fixtures/"))
-        .map(|r| r.split(|c| *c == b'/').next().unwrap_or_default())
-        .filter(|t| !t.is_empty())
-        .collect();
-    let fx = alternation(fixtures.iter().copied());
-    let fixtures_re = if fx.is_empty() {
-        fx
-    } else {
-        [
-            &b"(fixtures/|sandbox_init[[:space:]]+)("[..],
-            &fx,
-            b")($|[^A-Za-z0-9._-])",
-        ]
-        .concat()
-    };
     let narrowed = set_of(libs);
     let hop: BTreeSet<&[u8]> = lines
         .iter()
@@ -264,13 +242,52 @@ pub fn names(repo: &Repo, changed: &[u8], libs: &[u8]) -> Vec<Var> {
             alternation(paths.iter().map(Vec::as_slice)),
         ),
         ("_TEST_PICK_SHARED_FILES", joined(shared_files)),
-        ("_TEST_PICK_FIXTURES", fixtures_re),
+        ("_TEST_PICK_FIXTURES", fixtures_re(&lines)),
         ("_TEST_PICK_HOP", word_re(hop.iter().copied(), true)),
         (
             "_TEST_PICK_HOP_LIB",
             word_re(narrowed.iter().map(Vec::as_slice), true),
         ),
     ]
+}
+
+/// One ERE for a test that names a changed fixture set (`tests/fixtures/<set>/...`) as a path or
+/// by `sandbox_init <set>`; empty for none.
+fn fixtures_re(lines: &[&[u8]]) -> Vec<u8> {
+    let sets: BTreeSet<&[u8]> = lines
+        .iter()
+        .filter_map(|l| l.strip_prefix(b"tests/fixtures/"))
+        .map(|r| r.split(|c| *c == b'/').next().unwrap_or_default())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let fx = alternation(sets.iter().copied());
+    if fx.is_empty() {
+        return fx;
+    }
+    [
+        &b"(fixtures/|sandbox_init[[:space:]]+)("[..],
+        &fx,
+        b")($|[^A-Za-z0-9._-])",
+    ]
+    .concat()
+}
+
+/// The length of the shell name `[A-Za-z_][A-Za-z0-9_]*` that starts `s`, None for none.
+fn name_len(s: &[u8]) -> Option<usize> {
+    s.first()
+        .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
+        .then(|| {
+            s.iter()
+                .take_while(|c| c.is_ascii_alphanumeric() || **c == b'_')
+                .count()
+        })
+}
+
+/// Where the text after `kw` and its blanks starts, when `l` holds `kw` and a blank at `i`.
+fn after_word(l: &[u8], i: usize, kw: &[u8]) -> Option<usize> {
+    let k = i + kw.len();
+    (l[i..].starts_with(kw) && l.get(k).is_some_and(|c| blank(*c)))
+        .then(|| k + l[k..].iter().take_while(|c| blank(**c)).count())
 }
 
 /// The files a stub's caller can be by extension (an extensionless script with a shebang too).
@@ -283,26 +300,11 @@ const CODE_EXT: &[&[u8]] = &[
 fn fn_header(l: &[u8]) -> Option<(&[u8], &[u8])> {
     let at = |p: usize| {
         let s = &l[p..];
-        if !s
-            .first()
-            .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
-        {
-            return None;
-        }
-        let n = s
-            .iter()
-            .take_while(|c| c.is_ascii_alphanumeric() || **c == b'_')
-            .count();
+        let n = name_len(s)?;
         let k = n + s[n..].iter().take_while(|c| blank(**c)).count();
         s[k..].starts_with(b"()").then(|| (&s[..n], &s[k + 2..]))
     };
-    if l.starts_with(b"function") && l.get(8).is_some_and(|c| blank(*c)) {
-        let p = 8 + l[8..].iter().take_while(|c| blank(**c)).count();
-        if let Some(h) = at(p) {
-            return Some(h);
-        }
-    }
-    at(0)
+    after_word(l, 0, b"function").and_then(at).or_else(|| at(0))
 }
 
 /// The stubs and every helper function whose body names one, or names a function found so far,
@@ -393,65 +395,88 @@ pub fn helpers(repo: &Repo, changed: &[u8], harness: &dyn Fn(&[u8]) -> bool) -> 
         .iter()
         .map(|f| repo.read(f).map(|t| uncomment(&t)))
         .collect();
-    let (mut helper_re, mut full) = (vec![], false);
+    let helper_code: Vec<(&Vec<u8>, &Vec<u8>)> = hfiles
+        .iter()
+        .zip(&code)
+        .filter_map(|(f, t)| Some((f, t.as_ref()?)))
+        .collect();
     if !changed_helpers.is_empty() {
-        let bases: Vec<&[u8]> = changed_helpers.iter().map(|h| basename(h)).collect();
-        let mut rels: BTreeSet<Vec<u8>> = changed_helpers.iter().map(|h| h.to_vec()).collect();
-        for (f, text) in hfiles.iter().zip(&code) {
-            let Some(text) = text else { continue };
-            if changed_helpers.contains(&&f[..]) || !word_hit(text, &bases, true) {
-                continue;
-            }
-            if harness(f) {
-                full = true;
-            } else {
-                rels.insert(f.clone());
-            }
-        }
-        let rels: BTreeSet<&[u8]> = rels
-            .iter()
-            .map(|r| {
-                let r = r.strip_prefix(b"tests/").unwrap_or(r);
-                r.strip_suffix(b".bash").unwrap_or(r)
-            })
-            .collect();
-        let o = alternation(rels.iter().copied());
-        if !o.is_empty() {
-            helper_re = [&b"("[..], &o, b")(\\.bash)?($|[^A-Za-z0-9._-])"].concat();
-        }
+        let (re, full) = helper_re(&changed_helpers, &helper_code, harness);
+        vars[0].1 = re;
+        vars[4].1 = if full { b"1".to_vec() } else { vec![] };
     }
-    let (mut stub_re, mut callers) = (vec![], vec![]);
     if !stubs.is_empty() {
         let all: Vec<u8> = code.iter().flatten().flatten().copied().collect();
         let aliases = stub_aliases(&all, &stubs);
-        stub_re = word_re(aliases.iter().map(Vec::as_slice), true);
-        let re = word_re(stubs.iter().copied(), true);
-        let hits = repo
-            .git(&[b"grep", b"-lIE", &re, b"--", b".", b":!tests/"])
-            .unwrap_or_default();
-        for f in records(&hits) {
-            if [&b".rs"[..], b".js", b".mjs", b".ts"]
-                .iter()
-                .any(|e| f.ends_with(e))
-            {
-                callers.push(f.to_vec());
-                continue;
-            }
-            let Some(text) = repo.read(f) else { continue };
-            let by_ext = CODE_EXT.iter().any(|e| f.ends_with(e));
-            if !by_ext && (basename(f).contains(&b'.') || !text.starts_with(b"#!")) {
-                continue;
-            }
-            if word_hit(&uncomment(&text), &stubs, true) {
-                callers.push(f.to_vec());
-            }
+        vars[1].1 = word_re(aliases.iter().map(Vec::as_slice), true);
+        vars[3].1 = joined(stub_callers(repo, &stubs));
+    }
+    vars
+}
+
+/// `_TEST_PICK_HELPER_RE` for the changed helpers, and whether a harness file names one: each
+/// helper's uncommented `code` is read for a changed helper's basename.
+fn helper_re(
+    changed: &[&[u8]],
+    code: &[(&Vec<u8>, &Vec<u8>)],
+    harness: &dyn Fn(&[u8]) -> bool,
+) -> (Vec<u8>, bool) {
+    let bases: Vec<&[u8]> = changed.iter().map(|h| basename(h)).collect();
+    let mut rels: BTreeSet<&[u8]> = changed.iter().copied().collect();
+    let mut full = false;
+    for (f, text) in code {
+        if changed.contains(&&f[..]) || !word_hit(text, &bases, true) {
+            continue;
+        }
+        if harness(f) {
+            full = true;
+        } else {
+            rels.insert(f);
         }
     }
-    vars[0].1 = helper_re;
-    vars[1].1 = stub_re;
-    vars[3].1 = joined(&callers);
-    vars[4].1 = if full { b"1".to_vec() } else { vec![] };
-    vars
+    let rels: BTreeSet<&[u8]> = rels
+        .into_iter()
+        .map(|r| {
+            let r = r.strip_prefix(b"tests/").unwrap_or(r);
+            r.strip_suffix(b".bash").unwrap_or(r)
+        })
+        .collect();
+    let o = alternation(rels.iter().copied());
+    if o.is_empty() {
+        return (o, full);
+    }
+    (
+        [&b"("[..], &o, b")(\\.bash)?($|[^A-Za-z0-9._-])"].concat(),
+        full,
+    )
+}
+
+/// The tracked code outside tests/ that names one of `stubs`, outside a `#` comment; a Rust or JS
+/// file by the grep alone.
+fn stub_callers(repo: &Repo, stubs: &[&[u8]]) -> Vec<Vec<u8>> {
+    let re = word_re(stubs.iter().copied(), true);
+    let hits = repo
+        .git(&[b"grep", b"-lIE", &re, b"--", b".", b":!tests/"])
+        .unwrap_or_default();
+    let mut callers = vec![];
+    for f in records(&hits) {
+        if [&b".rs"[..], b".js", b".mjs", b".ts"]
+            .iter()
+            .any(|e| f.ends_with(e))
+        {
+            callers.push(f.to_vec());
+            continue;
+        }
+        let Some(text) = repo.read(f) else { continue };
+        let by_ext = CODE_EXT.iter().any(|e| f.ends_with(e));
+        if !by_ext && (basename(f).contains(&b'.') || !text.starts_with(b"#!")) {
+            continue;
+        }
+        if word_hit(&uncomment(&text), stubs, true) {
+            callers.push(f.to_vec());
+        }
+    }
+    callers
 }
 
 /// One `[[:space:]]*(export[[:space:]]+)?NAME="$REPO_ROOT/<path>"` line's name and path.
@@ -459,16 +484,7 @@ fn alias_line(l: &[u8]) -> Option<(&[u8], &[u8])> {
     let i = l.iter().take_while(|c| blank(**c)).count();
     let at = |p: usize| {
         let s = &l[p..];
-        if !s
-            .first()
-            .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
-        {
-            return None;
-        }
-        let n = s
-            .iter()
-            .take_while(|c| c.is_ascii_alphanumeric() || **c == b'_')
-            .count();
+        let n = name_len(s)?;
         let mut r = s[n..].strip_prefix(b"=\"$")?;
         r = r.strip_prefix(b"{").unwrap_or(r);
         r = r.strip_prefix(b"REPO_ROOT")?;
@@ -477,13 +493,7 @@ fn alias_line(l: &[u8]) -> Option<(&[u8], &[u8])> {
         let k = r.iter().take_while(|c| **c != b'"' && **c != b' ').count();
         (k > 0 && r.get(k) == Some(&b'"')).then(|| (&s[..n], &r[..k]))
     };
-    if l[i..].starts_with(b"export") && l.get(i + 6).is_some_and(|c| blank(*c)) {
-        let p = i + 6 + l[i + 6..].iter().take_while(|c| blank(**c)).count();
-        if let Some(a) = at(p) {
-            return Some(a);
-        }
-    }
-    at(i)
+    after_word(l, i, b"export").and_then(at).or_else(|| at(i))
 }
 
 /// `_test_pick_aliases`: `VAR repo-path` for each `VAR="$REPO_ROOT/<path>"` line of `texts` (the
@@ -642,9 +652,45 @@ pub fn expand(repo: &Repo, c: &Change, changed: &[u8]) -> Vec<Var> {
     let mut ext = set_of(changed);
     ext.extend(callers.iter().cloned());
     let list: Vec<Vec<u8>> = ext.iter().cloned().collect();
-    // A Python tool split into a package beside its entry: a change to a part is one to the entry.
-    let pkg: Set = list
-        .iter()
+    let pkg = pkg_entries(repo, &list);
+    ext.extend(x.links(&pkg));
+    ext.extend(pkg);
+    let mut l = read_libs(&x, &list, &orig, &callers);
+    // Only a file a script sources is matched apart: one nothing outside tests/ sources runs as a
+    // command, all of it.
+    l.libs.retain(|f| {
+        repo.sourcers(f, c.joined)
+            .iter()
+            .any(|s| !s.starts_with(b"tests/"))
+    });
+    let mut f = if l.names.is_empty() {
+        Followed::default()
+    } else {
+        follow(&x, &mut l)
+    };
+    if !l.whole.is_empty() {
+        f.hit.extend(x.fanout(&l.whole));
+    }
+    ext.extend(x.links(&f.hit));
+    ext.extend(std::mem::take(&mut f.hit));
+    let mut vars = verbs(&x, &f.out, &l.entries, &l.quiet, &mut ext);
+    let cond = cond_words(&x, &f.miss, &ext);
+    let calls: Vec<Vec<u8>> = f.out.n.into_iter().collect();
+    let mut head = vec![
+        ("_TEST_PICK_EXT", joined(&ext)),
+        ("_TEST_PICK_COND_WORDS", cond),
+        ("_TEST_PICK_CALLS", joined(&calls)),
+        ("_TEST_PICK_OWN", joined(&f.own)),
+        ("_TEST_PICK_LIBS", joined(&l.libs)),
+    ];
+    head.append(&mut vars);
+    head
+}
+
+/// A Python tool split into a package beside its entry: a change to a part is one to the entry,
+/// `.local/src/<tool>/<tool>`, for each changed `.py` under `.local/src/<tool>/` whose entry reads.
+fn pkg_entries(repo: &Repo, list: &[Vec<u8>]) -> Set {
+    list.iter()
         .filter_map(|f| {
             let r = f.strip_prefix(b".local/src/")?;
             let i = r.iter().position(|c| *c == b'/').filter(|i| *i > 0)?;
@@ -652,110 +698,133 @@ pub fn expand(repo: &Repo, c: &Change, changed: &[u8]) -> Vec<Var> {
             let e = [&b".local/src/"[..], &r[..i], b"/", &r[..i]].concat();
             repo.read(&e).map(|_| e)
         })
-        .collect();
-    ext.extend(x.links(&pkg));
-    ext.extend(pkg);
-    let (mut libs, mut funcs, mut entries, mut quiet, mut whole) =
-        (vec![], vec![], vec![], vec![], vec![]);
-    let mut names = BTreeSet::new();
-    for l in read_lines(&joined(&list)) {
+        .collect()
+}
+
+/// The changed bash libs and entries [`expand`] reads, sorted by how they read.
+#[derive(Default)]
+struct Libs {
+    /// Each one read by function ([`Ctx::lib_names`]).
+    libs: Vec<Vec<u8>>,
+    /// Those with a touched function.
+    funcs: Vec<Vec<u8>>,
+    /// The entries among `libs`, and those with no touched function.
+    entries: Vec<Vec<u8>>,
+    quiet: Vec<Vec<u8>>,
+    /// Each one read whole.
+    whole: Vec<Vec<u8>>,
+    /// Every touched function name.
+    names: BTreeSet<String>,
+}
+
+/// Each `.sh` file of `list`, and each entry ([`Change::entry`]) that is a bash script, read by
+/// function or whole.
+fn read_libs(x: &Ctx, list: &[Vec<u8>], orig: &HashSet<&[u8]>, callers: &Set) -> Libs {
+    let mut out = Libs::default();
+    for l in read_lines(&joined(list)) {
         let sh = l.ends_with(b".sh");
-        if l.is_empty() || !(sh || (c.entry)(l)) || !sh && !bash_entry(repo, l) {
+        if l.is_empty() || !(sh || (x.c.entry)(l)) || !sh && !bash_entry(x.repo, l) {
             continue;
         }
-        let Some(n) = x.lib_names(l, &orig, &callers) else {
-            whole.push(l.to_vec());
+        let Some(n) = x.lib_names(l, orig, callers) else {
+            out.whole.push(l.to_vec());
             continue;
         };
-        libs.push(l.to_vec());
+        out.libs.push(l.to_vec());
         if !n.is_empty() {
-            funcs.push(l.to_vec());
+            out.funcs.push(l.to_vec());
         }
         if !sh {
-            entries.push(l.to_vec());
+            out.entries.push(l.to_vec());
             if n.is_empty() {
-                quiet.push(l.to_vec());
+                out.quiet.push(l.to_vec());
             }
         }
-        names.extend(n);
+        out.names.extend(n);
     }
-    // Only a file a script sources is matched apart: one nothing outside tests/ sources runs as a
-    // command, all of it.
-    libs.retain(|l| {
-        repo.sourcers(l, c.joined)
-            .iter()
-            .any(|f| !f.starts_with(b"tests/"))
-    });
-    let mut out = Closed::default();
-    let (mut hit, mut miss, mut own) = (Set::new(), Set::new(), Set::new());
-    if !names.is_empty() {
-        let deps = x.fanout(&funcs);
-        let mut scope: Set = funcs.iter().cloned().collect();
-        scope.extend(deps.iter().cloned());
-        let sourced = repo.sourced(&joined(&scope));
-        scope.extend(sourced);
-        let depth = repo.depth(&joined(&funcs), c.hot, c.joined);
-        let touched: Vec<Vec<u8>> = names.iter().map(|n| n.as_bytes().to_vec()).collect();
-        out = Closed::read(&close(
-            repo,
-            &joined(&touched),
-            &joined(&scope),
-            &joined(&funcs),
-            depth.to_string().as_bytes(),
-        ));
-        if !out.f.is_empty() {
-            libs.retain(|l| !out.f.contains(l));
-            let mut top = out.f.clone();
-            top.extend(x.fanout(&out.f));
-            hit.extend(top.into_iter().filter(|f| deps.contains(f)));
-        }
-        hit.extend(out.r.iter().cloned());
-        if depth <= 1 {
-            own = out
-                .r
-                .iter()
-                .filter_map(|r| {
-                    let t = r.strip_prefix(b".local/src/")?;
-                    let i = t.iter().position(|c| *c == b'/').filter(|i| *i > 0)?;
-                    t[i..].starts_with(b"/lib/").then(|| {
-                        t[..i]
-                            .iter()
-                            .map(|c| if *c == b'-' { b'_' } else { *c })
-                            .collect()
-                    })
-                })
-                .collect();
-        }
-        miss = deps.into_iter().filter(|d| !hit.contains(d)).collect();
+    out
+}
+
+/// What the call closure of the touched names reaches.
+#[derive(Default)]
+struct Followed {
+    out: Closed,
+    /// The sourcers that join the change, the ones that do not, and the tools named for theirs.
+    hit: Set,
+    miss: Set,
+    own: Set,
+}
+
+/// The closure ([`close`]) of `l`'s touched names over the files that source its libs with a
+/// touched function, and what they source; a lib whose top-level code runs a touched name (`F`)
+/// leaves `l.libs` and its sourcers join whole.
+fn follow(x: &Ctx, l: &mut Libs) -> Followed {
+    let deps = x.fanout(&l.funcs);
+    let mut scope: Set = l.funcs.iter().cloned().collect();
+    scope.extend(deps.iter().cloned());
+    let sourced = x.repo.sourced(&joined(&scope));
+    scope.extend(sourced);
+    let depth = x.repo.depth(&joined(&l.funcs), x.c.hot, x.c.joined);
+    let touched: Vec<&[u8]> = l.names.iter().map(|n| n.as_bytes()).collect();
+    let out = Closed::read(&close(
+        x.repo,
+        &joined(&touched),
+        &joined(&scope),
+        &joined(&l.funcs),
+        depth.to_string().as_bytes(),
+    ));
+    let mut hit = Set::new();
+    if !out.f.is_empty() {
+        l.libs.retain(|f| !out.f.contains(f));
+        let mut top = out.f.clone();
+        top.extend(x.fanout(&out.f));
+        hit.extend(top.into_iter().filter(|f| deps.contains(f)));
     }
-    if !whole.is_empty() {
-        hit.extend(x.fanout(&whole));
-    }
-    ext.extend(x.links(&hit));
-    ext.extend(hit);
-    let mut vars = verbs(&x, &out, &entries, &quiet, &mut ext);
-    let cond = if miss.is_empty() {
-        vec![]
+    hit.extend(out.r.iter().cloned());
+    let own = if depth <= 1 {
+        own_tools(&out.r)
     } else {
-        let mut m = miss.clone();
-        m.extend(x.links(&miss));
-        let bases: BTreeSet<&[u8]> = m
-            .iter()
-            .filter(|f| !ext.contains(*f))
-            .map(|f| basename(f))
-            .collect();
-        word_re(bases, false)
+        Set::new()
     };
-    let calls: Vec<Vec<u8>> = out.n.into_iter().collect();
-    let mut head = vec![
-        ("_TEST_PICK_EXT", joined(&ext)),
-        ("_TEST_PICK_COND_WORDS", cond),
-        ("_TEST_PICK_CALLS", joined(&calls)),
-        ("_TEST_PICK_OWN", joined(&own)),
-        ("_TEST_PICK_LIBS", joined(&libs)),
-    ];
-    head.append(&mut vars);
-    head
+    let miss = deps.into_iter().filter(|d| !hit.contains(d)).collect();
+    Followed {
+        out,
+        hit,
+        miss,
+        own,
+    }
+}
+
+/// The tools whose own lib (`.local/src/<tool>/lib/...`) is among `r`, `-` read as `_`.
+fn own_tools(r: &Set) -> Set {
+    r.iter()
+        .filter_map(|r| {
+            let t = r.strip_prefix(b".local/src/")?;
+            let i = t.iter().position(|c| *c == b'/').filter(|i| *i > 0)?;
+            t[i..].starts_with(b"/lib/").then(|| {
+                t[..i]
+                    .iter()
+                    .map(|c| if *c == b'-' { b'_' } else { *c })
+                    .collect()
+            })
+        })
+        .collect()
+}
+
+/// `_TEST_PICK_COND_WORDS`: the basenames of the sourcers that missed (and their links) that are
+/// not in the change, as one bounded ERE.
+fn cond_words(x: &Ctx, miss: &Set, ext: &Set) -> Vec<u8> {
+    if miss.is_empty() {
+        return vec![];
+    }
+    let mut m = miss.clone();
+    m.extend(x.links(miss));
+    let bases: BTreeSet<&[u8]> = m
+        .iter()
+        .filter(|f| !ext.contains(*f))
+        .map(|f| basename(f))
+        .collect();
+    word_re(bases, false)
 }
 
 /// `(^|[;&|({[:space:]])main[[:space:]]+"$@"` on a line of `text`: the file runs its main.
@@ -789,14 +858,6 @@ fn calls_main(text: &[u8]) -> bool {
 /// changed ones, space-padded) and `_TEST_PICK_VERB_GUARD` (1 when each is safe to source). Why: a
 /// change to the one verb `record` of fleet-dispatch picked 99 of 112 fleet_dispatch files (ar-8506).
 fn verbs(x: &Ctx, out: &Closed, entries: &[Vec<u8>], quiet: &[Vec<u8>], ext: &mut Set) -> Vec<Var> {
-    let mut vars = vec![
-        ("_TEST_PICK_VERB_ENT", vec![]),
-        ("_TEST_PICK_VERB_NAMES", vec![]),
-        ("_TEST_PICK_VERB_PARENTS", vec![]),
-        ("_TEST_PICK_VERB_NO", vec![]),
-        ("_TEST_PICK_VERB_GUARD", vec![]),
-        ("_TEST_PICK_VERB_CHG", vec![]),
-    ];
     let vfiles: Set = out.v.iter().map(|(f, _)| f.clone()).collect();
     let afiles: Set = out.a.iter().map(|(f, _)| f.clone()).collect();
     let mut chg: Vec<Vec<u8>> = vec![];
@@ -810,8 +871,9 @@ fn verbs(x: &Ctx, out: &Closed, entries: &[Vec<u8>], quiet: &[Vec<u8>], ext: &mu
     for e in &chg {
         ext.remove(e);
     }
+    let mut v = Verbs::default();
     if vfiles.is_empty() && chg.is_empty() {
-        return vars;
+        return v.vars();
     }
     let mut all = vfiles.clone();
     all.extend(x.fanout(&vfiles));
@@ -819,9 +881,7 @@ fn verbs(x: &Ctx, out: &Closed, entries: &[Vec<u8>], quiet: &[Vec<u8>], ext: &mu
     let links = x.links(&all);
     all.extend(links);
     let ext_bases: HashSet<&[u8]> = ext.iter().map(|e| basename(e)).collect();
-    let (mut no, mut ents, mut par) = (Set::new(), Set::new(), Set::new());
-    let mut verb_chg = b" ".to_vec();
-    let mut guard = true;
+    (v.chg, v.guard) = (b" ".to_vec(), true);
     for e in &all {
         let base = basename(e);
         if base.contains(&b'.') || ext.contains(e) || ext_bases.contains(base) {
@@ -831,63 +891,81 @@ fn verbs(x: &Ctx, out: &Closed, entries: &[Vec<u8>], quiet: &[Vec<u8>], ext: &mu
         if !vfiles.contains(e) && !chg.contains(e) && !calls_main(&text) {
             continue;
         }
-        // The verbs of every dispatcher the entry shares a process with that none of the touched
-        // names reach: a verb is run when ANY dispatcher of the entry reaches a touched name by it.
-        let (mut va, mut aa) = (Set::new(), Set::new());
-        for f in &afiles {
-            if f != e && !x.fanout([f]).contains(e) {
-                continue;
-            }
-            va.extend(
-                out.v
-                    .iter()
-                    .filter(|(g, v)| g == f && !v.is_empty())
-                    .map(|(_, v)| v.clone()),
-            );
-            aa.extend(
-                out.a
-                    .iter()
-                    .filter(|(g, v)| g == f && !v.is_empty())
-                    .map(|(_, v)| v.clone()),
-            );
-        }
+        let (va, aa) = dispatcher_verbs(x, out, &afiles, e);
         if quiet.contains(e) && va.is_empty() {
-            no.insert([base, b" *"].concat());
+            v.no.insert([base, b" *"].concat());
         } else {
-            no.extend(
+            v.no.extend(
                 aa.iter()
                     .filter(|a| !va.contains(*a))
                     .map(|a| [base, b" ", a].concat()),
             );
         }
-        ents.insert(base.to_vec());
+        v.ents.insert(base.to_vec());
         if chg.contains(e) {
-            verb_chg.extend_from_slice(base);
-            verb_chg.push(b' ');
+            v.chg.extend_from_slice(base);
+            v.chg.push(b' ');
         }
         if find(&text, b"BASH_SOURCE[0]}\" = \"$0\"").is_none() {
-            guard = false;
+            v.guard = false;
         }
-        par.insert([base, b"\t", basename(dirname(e))].concat());
+        v.par.insert([base, b"\t", basename(dirname(e))].concat());
     }
-    if ents.is_empty() {
-        return vars;
+    v.vars()
+}
+
+/// The verbs (`V`) and labels (`A`) of every dispatcher entry `e` shares a process with (the
+/// file itself, or one whose sourcers include it): a verb is run when ANY dispatcher of the entry
+/// reaches a touched name by it.
+fn dispatcher_verbs(x: &Ctx, out: &Closed, afiles: &Set, e: &Vec<u8>) -> (Set, Set) {
+    let of = |pairs: &[(Vec<u8>, Vec<u8>)], f: &Vec<u8>| -> Vec<Vec<u8>> {
+        pairs
+            .iter()
+            .filter(|(g, v)| g == f && !v.is_empty())
+            .map(|(_, v)| v.clone())
+            .collect()
+    };
+    let (mut va, mut aa) = (Set::new(), Set::new());
+    for f in afiles {
+        if f != e && !x.fanout([f]).contains(e) {
+            continue;
+        }
+        va.extend(of(&out.v, f));
+        aa.extend(of(&out.a, f));
     }
-    vars = vec![
-        (
-            "_TEST_PICK_VERB_ENT",
-            alternation(ents.iter().map(Vec::as_slice)),
-        ),
-        ("_TEST_PICK_VERB_NAMES", joined(&ents)),
-        ("_TEST_PICK_VERB_PARENTS", joined(&par)),
-        ("_TEST_PICK_VERB_NO", joined(&no)),
-        (
-            "_TEST_PICK_VERB_GUARD",
-            if guard { b"1".to_vec() } else { vec![] },
-        ),
-        ("_TEST_PICK_VERB_CHG", verb_chg),
-    ];
-    vars
+    (va, aa)
+}
+
+/// The `_TEST_PICK_VERB_*` sets [`verbs`] builds.
+#[derive(Default)]
+struct Verbs {
+    ents: Set,
+    par: Set,
+    no: Set,
+    guard: bool,
+    chg: Vec<u8>,
+}
+
+impl Verbs {
+    /// Every one empty when no entry is judged by its verbs.
+    fn vars(self) -> Vec<Var> {
+        let none = self.ents.is_empty();
+        let or_none = |v: Vec<u8>| if none { vec![] } else { v };
+        vec![
+            (
+                "_TEST_PICK_VERB_ENT",
+                alternation(self.ents.iter().map(Vec::as_slice)),
+            ),
+            ("_TEST_PICK_VERB_NAMES", joined(&self.ents)),
+            ("_TEST_PICK_VERB_PARENTS", joined(&self.par)),
+            ("_TEST_PICK_VERB_NO", or_none(joined(&self.no))),
+            (
+                "_TEST_PICK_VERB_GUARD",
+                or_none(if self.guard { b"1".to_vec() } else { vec![] }),
+            ),
+            ("_TEST_PICK_VERB_CHG", or_none(self.chg)),
+        ]
+    }
 }
 
 #[cfg(test)]
