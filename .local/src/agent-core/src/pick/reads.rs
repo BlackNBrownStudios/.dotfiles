@@ -78,8 +78,8 @@ impl Touch<'_> {
 
 /// The functions the `-U0` `diff` from `old` to `new` touches, sorted: none when every changed line
 /// is a comment or blank, or one whose lines differ only in their trailing comments from the lines
-/// they replace. `None`, the whole file, when a changed line is top-level code or [`Spans`] cannot
-/// read either side.
+/// they replace (ar-8506: a reworded comment on one default picked 178 unit files). `None`, the
+/// whole file, when a changed line is top-level code or [`Spans`] cannot read either side.
 pub fn touched(old: &[u8], new: &[u8], diff: &[u8]) -> Option<BTreeSet<String>> {
     let mut sp = Spans::default();
     for text in [old, new] {
@@ -124,7 +124,7 @@ pub fn touched(old: &[u8], new: &[u8], diff: &[u8]) -> Option<BTreeSet<String>> 
 /// Whether `w` occurs in `s` with no name character (`[A-Za-z0-9._-]`) on either side. After a
 /// miss the search goes on past it, and a match at the start of the rest counts as bounded on
 /// the left, as the awk it replaced read it.
-fn bounded(mut s: &[u8], w: &[u8]) -> bool {
+pub(crate) fn bounded(mut s: &[u8], w: &[u8]) -> bool {
     let nm = |c: &u8| c.is_ascii_alphanumeric() || b"._-".contains(c);
     while let Some(k) = s.windows(w.len()).position(|x| x == w) {
         let left = k == 0 || !nm(&s[k - 1]);

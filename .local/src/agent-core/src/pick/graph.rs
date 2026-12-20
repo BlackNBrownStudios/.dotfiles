@@ -30,7 +30,7 @@ fn word_byte(c: u8) -> bool {
 }
 
 /// A file name character: `[A-Za-z0-9_.-]`.
-fn name_byte(c: u8) -> bool {
+pub(crate) fn name_byte(c: u8) -> bool {
     c.is_ascii_alphanumeric() || b"_.-".contains(&c)
 }
 
@@ -54,7 +54,7 @@ pub fn read_lines(text: &[u8]) -> Vec<&[u8]> {
 }
 
 /// The part of a path after its last `/`.
-fn basename(p: &[u8]) -> &[u8] {
+pub(crate) fn basename(p: &[u8]) -> &[u8] {
     p.iter()
         .rposition(|c| *c == b'/')
         .map_or(p, |i| &p[i + 1..])
@@ -328,8 +328,13 @@ impl<'a> Repo<'a> {
         (self.read)(f)
     }
 
-    fn git_lines(&self, args: &[&[u8]]) -> Vec<Vec<u8>> {
-        let out = (self.git)(args).unwrap_or_default();
+    /// `git <args>`'s stdout in the repo, None when it fails.
+    pub fn git(&self, args: &[&[u8]]) -> Option<Vec<u8>> {
+        (self.git)(args)
+    }
+
+    pub(crate) fn git_lines(&self, args: &[&[u8]]) -> Vec<Vec<u8>> {
+        let out = self.git(args).unwrap_or_default();
         records(&out).into_iter().map(<[u8]>::to_vec).collect()
     }
 
@@ -457,7 +462,7 @@ fn name_tails(t: &[u8], names: &BTreeSet<&[u8]>) -> Vec<Vec<u8>> {
 }
 
 /// The first index of `n` in `s`.
-fn find(s: &[u8], n: &[u8]) -> Option<usize> {
+pub(crate) fn find(s: &[u8], n: &[u8]) -> Option<usize> {
     if n.is_empty() {
         return Some(0);
     }

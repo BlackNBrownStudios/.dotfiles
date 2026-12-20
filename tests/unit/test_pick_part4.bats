@@ -26,7 +26,7 @@ setup() {
   # would fetch them from a remote the test has no network for.
   tree="$(GIT_INDEX_FILE="$BATS_TEST_TMPDIR/index" git -C "$REPO_ROOT" write-tree --missing-ok)"
   TEST_PICK_BASE="$(git -C "$REPO_ROOT" -c user.name=t -c user.email=t@t commit-tree -p HEAD -m base "$tree")"
-  run _test_pick_touched "$mv"
+  run pick_core touched "$_TEST_PICK_REPO" "$TEST_PICK_BASE" "$mv"
   assert_success
   assert_output cmd_phases_resolve
   run test_picked "$mv" tests/unit/agent_queue/phases_resolve.bats <"$REPO_ROOT/tests/unit/agent_queue/phases_resolve.bats"

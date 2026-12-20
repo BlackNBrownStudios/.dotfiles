@@ -1,5 +1,5 @@
 //! The touched names closed over calls through the function bodies of a set of shell files
-//! (`.local/lib/test-pick.sh` `_test_pick_close`). Each line is read by [`Spans`] for the function
+//! ([`super::state::expand`]'s closure). Each line is read by [`Spans`] for the function
 //! it sits in and by [`code`] for its words that can call, and a touched name reaches each body
 //! with such a word, whose own names are then touched, as far as `depth` files out.
 //!
@@ -636,7 +636,7 @@ impl Names {
     }
 }
 
-/// `_test_pick_close <touched> <files> <changed libs> <depth>`: prints `N <name>` for each touched
+/// `close <touched> <files> <changed libs> <depth>`: prints `N <name>` for each touched
 /// name a test can call, `R <file>` for each file with code that calls a touched name it can see,
 /// `F <file>` for each whose top-level code does, and the `V <file>\t<verb>` and `A <file>\t<verb>`
 /// lines of the dispatchers, each group sorted. `touched` and `changed` are one a line, `files`
