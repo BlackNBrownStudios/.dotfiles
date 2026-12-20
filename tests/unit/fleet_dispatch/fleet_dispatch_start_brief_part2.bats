@@ -499,53 +499,27 @@ load 'common'
 }
 
 
-@test "DISPATCH_COMPACT_WINDOW puts half the claude starts, by slug, on the earlier window and records each arm; 0 or a window claude ignores runs none" {
+@test "no start or resume sets a compaction window, even with a stale knob in the environment or a stale arm on the item" {
   game_ready
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-$$"'
-  # fix-save's slug cksum is odd (treated), fix-menu's even (control).
+  # fix-save's slug cksum is odd: the deleted A/B put it on the 130000 arm.
   agent-queue add --project game --slug fix-save --priority high "Fix the save" >/dev/null
-  agent-queue add --project game --slug fix-menu --priority high "Fix the menu" >/dev/null
   DISPATCH_COMPACT_WINDOW=130000 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-save
   assert_success
-  assert_equal "$(grep -c 'CLAUDE_CODE_AUTO_COMPACT_WINDOW=130000 .*claude --model' "$NOTES_FIXTURE/calls.log")" 1
-  assert_equal "$(qfield "$(qitem running fix-save)" compact_window)" 130000
-  DISPATCH_COMPACT_WINDOW=130000 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
-  assert_success
-  assert_equal "$(grep -c CLAUDE_CODE_AUTO_COMPACT_WINDOW "$NOTES_FIXTURE/calls.log")" 1
-  assert_equal "$(qfield "$(qitem running fix-menu)" compact_window)" control
-  # A requeue drops the arm: the next start records its own.
-  agent-queue move fix-save queued >/dev/null
-  assert_equal "$(qfield "$(qitem queued fix-save)" compact_window)" ''
-  # Off (the fixture's 0), or under claude's floor: no window on the line and no arm on the item.
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-save
-  assert_success
-  assert_equal "$(grep -c CLAUDE_CODE_AUTO_COMPACT_WINDOW "$NOTES_FIXTURE/calls.log")" 1
+  assert_called 'claude --model'
+  assert_not_called 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'
   assert_equal "$(qfield "$(qitem running fix-save)" compact_window)" ''
-  agent-queue move fix-save queued >/dev/null
-  DISPATCH_COMPACT_WINDOW=50000 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-save
-  assert_success
-  assert_output --partial 'DISPATCH_COMPACT_WINDOW=50000 is neither 0 nor a window of at least 100000 tokens'
-  assert_equal "$(grep -c CLAUDE_CODE_AUTO_COMPACT_WINDOW "$NOTES_FIXTURE/calls.log")" 1
-  assert_equal "$(qfield "$(qitem running fix-save)" compact_window)" ''
-}
-
-
-@test "start --resume keeps the compaction arm its start recorded, with the knob off" {
+  # An item an A/B start recorded keeps its header, and its resume still runs on the setting.
   project game beta "$SANDBOX/repos/game"
   started_item fix-crash lab:game-agent-9 run
-  agent-queue set fix-crash compact_window=130000 >/dev/null
+  # A header line written as the A/B wrote it: agent-queue set no longer takes the key.
+  sed -i '0,/^---$/s//compact_window: 130000\n---/' "$AGENT_QUEUE_DIR/running/20261103-100000-fix-crash.md"
   : > "$NOTES_FIXTURE/tmux.sessions.default"
+  : > "$NOTES_FIXTURE/calls.log"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --server default --session fix-crash \
     --cwd "$SANDBOX/repos/game" --resume abc-123 --item fix-crash
   assert_success
-  assert_called 'CLAUDE_CODE_AUTO_COMPACT_WINDOW=130000 '
-  started_item fix-load lab:game-agent-8 run
-  agent-queue set fix-load compact_window=control >/dev/null
-  : > "$NOTES_FIXTURE/calls.log"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --server default --session fix-load \
-    --cwd "$SANDBOX/repos/game" --resume abc-456 --item fix-load
-  assert_success
-  assert_called '--resume abc-456'
+  assert_called '--resume abc-123'
   assert_not_called 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'
 }
 
