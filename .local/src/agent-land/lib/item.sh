@@ -541,17 +541,24 @@ after_merge_add() {
 # misses in a week, ar-8836). Its area is deploy, not after-merge: `notes ptask` links a row to its area system's
 # standing epic, and after-merge is no system (hc-1842). A <run> makes it a job item (`--mode job --run <run>`) that
 # dispatch runs with no Claude session, as a command After deploy: step or an after-merge step with a Command: is
-# (ar-10195, ar-10524).
+# (ar-10195, ar-10524). A job add the queue refuses for its runner (`--run names no agentctl runner`: this host's
+# stowed confs lag a runner conf that just merged) goes in again as a session, which runs any step, and says why:
+# #6480 landed on hp-victus 13 minutes after deploy-step.conf merged, before its stow link, and its step was lost (ar-10744).
 merge_step_add() {
-  local out rc=0 title=${5:-"check(deploy): $4 (left by $pr_ref)"} job=()
-  [ -z "${7:-}" ] || job=(--mode job --run "$7")
+  local out rc=0 title=${5:-"check(deploy): $4 (left by $pr_ref)"} job=() run=${7:-} why=''
+  [ -z "$run" ] || job=(--mode job --run "$run")
   out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$2" --tags "$3" "${job[@]}" "$title"$'\n\n'"$6" 2>&1) || rc=$?
+  if [ -n "$run" ] && [ "$rc" -ne 0 ] && [[ "$(lastline "$out")" == "agent-queue: --run "* ]]; then
+    why=$(lastline "$out") run='' job=() rc=0
+    echo "$1: warning: $2 goes in as a session, not a job: $why" >&2
+    out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$2" --tags "$3" "$title"$'\n\n'"$6" 2>&1) || rc=$?
+  fi
   case "$rc" in
-    0) echo "$1: added $2${7:+ as a job ($7)}: $4" ;;
+    0) echo "$1: added $2${run:+ as a job ($run)}${why:+ as a session}: $4" ;;
     5) echo "$1: $2 filed on the $project board, the queue takes it from there: $4" ;;
     4) echo "$1: $2 already ran: $4" ;;
     *) if [[ "$out" == *"already in the queue"* ]]; then echo "$1: $2 already queued: $4"
-       else echo "$1: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $2 --tags '$3'${7:+ --mode job --run '$7'} '$title'" >&2; fi ;;
+       else echo "$1: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $2 --tags '$3'${run:+ --mode job --run '$run'} '$title'" >&2; fi ;;
   esac
 }
 
