@@ -263,7 +263,7 @@ EOF2
 
 @test "an item with no row links the row its PR body's Task: line names and closes it on landing" {
   item tidy-loader
-  printf 'The change.\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nTask: ar-1\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   jq -n '{rows: [{profile: "personal", project: "dotfiles", owner: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   run "$LAND" 42 --item tidy-loader
   assert_success
@@ -297,7 +297,7 @@ EOF
 
 @test "an item with no row links the row on another project named by Task: in its PR body" {
   item foamy-nyg-p16
-  printf 'The change.\nTask: ar-4306\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nTask: ar-4306\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-4306", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   run "$LAND" 42 --item foamy-nyg-p16
   assert_success
@@ -311,7 +311,7 @@ EOF
 
 @test "an item with no row whose Task: names no row on any board lands with nothing linked (ar-4231)" {
   item tidy-loader
-  printf 'The change.\nTask: ar-77\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nTask: ar-77\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   jq -n '{rows: [{profile: "personal", project: "dotfiles", owner: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   run "$LAND" 42 --item tidy-loader
   assert_success
@@ -325,7 +325,7 @@ EOF
 
 @test "an item with no row whose Task: names a row closed before it landed records that row and leaves it closed (ar-5591)" {
   item pr-o-r-42
-  printf 'The change.\nTask: ucp-1925\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nTask: ucp-1925\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   jq -n '{rows: [], done: [{profile: "bnb", project: "unity-core-playground", owner: "agent", id: "ucp-1925", state: "done"}]}' >"$NOTES_FIXTURE/board.json"
   run "$LAND" 42 --item pr-o-r-42
   assert_success
@@ -343,7 +343,7 @@ EOF
   item tidy-loader
   run "$LAND" 42 --item tidy-loader
   assert_success
-  printf 'The change.\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nTask: ar-1\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   jq -n '{rows: [{profile: "personal", project: "dotfiles", owner: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   : >"$LOG"
   echo https://github.com/o/p/pull/552 >"$NOTES_FIXTURE/url"
@@ -357,7 +357,7 @@ EOF
 }
 
 @test "an item that already has a row does not link a different row from Task: in the body" {
-  printf 'The change.\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nTask: ar-1\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   jq -n '{rows: [{profile: "personal", project: "dotfiles", owner: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   run "$LAND" 42 --item ship
   assert_success
@@ -454,7 +454,7 @@ EOF
   export TMUX="$SANDBOX/tmp/tmux-1000/default,123,0"
   item by-hand
   agent-queue set by-hand session=default:dotfiles-agent-9
-  printf 'The change.\n\nItem: by-hand\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nItem: by-hand\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42
   assert_success
   assert_line --index 8 'item: by-hand done with pr:o/r#42'

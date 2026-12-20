@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-land lib/gates.sh: The pre-merge gates: admin origin, workflow, hold, review and the --verdict review record, loose, the open_pr record, validate, pin, shape, watch, unlisted-repo and split.
+# agent-land lib/gates.sh: The pre-merge gates: admin origin, workflow, hold, review and the --verdict review record, loose, the open_pr record, validate, pin, shape, subtract, watch, unlisted-repo and split.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # --admin skips a required approving review, so only a session the human opened may ask for it: never a
@@ -90,11 +90,8 @@ hold_park() {
 review_gate() {
   tier=$("$LAND_BIN/fleet-dispatch" item-tier "$item" 2>/dev/null) || tier=3
   [ "$tier" = 3 ] || return 0
-  local line
-  line=$(grep -m1 '^Review: ' <<<"$body" || true)
-  [[ "$line" =~ ^Review:\ /code-review\ (low|medium|high|xhigh|max),\ *([^[:space:]].*)$ ]] &&
-    ! [[ "${BASH_REMATCH[2],,}" =~ ^(n/?a|none|-|tbd|todo)[[:space:].]*$ ]] ||
-    fail review "tier-3 item $item: no \"Review: /code-review <level>, <what it found and what you did>\" line in the PR body${line:+ (found: $line)}. Run /code-review high, fix or answer each finding, then add that line (~/.claude/skills/fix-red/SKILL.md step 5)"
+  local out
+  out=$(land_store body-review <<<"$body") || fail review "tier-3 item $item: $out"
   echo "review: present (tier 3)"
 }
 
@@ -516,6 +513,13 @@ shape_gate() {
     *) fail shape "shape-grow $mb HEAD: $(lastline "$out")" ;;
   esac
 }
+
+# subtract_gate: the body's one "Removed:" line names in backticks what the change deleted, each name on a
+# line or file the diff from the merge-base deletes, or says "Removed: none, <why>" (Subtract First, the
+# global CLAUDE.md; the store's body-removed op holds the rules and their why). Only review held it before,
+# and ports landed the new code beside the old (fleet-dispatch's dispatch PRs, 2026-12-20).
+# gate: al-subtract-gate
+subtract_gate() { local out; out=$(land_store body-removed -- "$remote/$base" <<<"$body") || fail subtract "$out"; echo "subtract: $out"; }
 
 # dups_gate: a dotfiles PR (a repo named in DUPS_REPOS) adds no line that restates another home's instruction,
 # the pairs fleet-bench's dup_pairs KPI counts against dup_pairs_max=0. Why: every chain-dup_pairs red since

@@ -72,7 +72,7 @@ load 'common'
 
 @test "the #1710 case: a tier-3 land whose PR's first run registers late waits for it and lands on its green" {
   ITEM_PROJECT=agent-runtime item prune 'human'
-  printf 'The change.\n\nReview: /code-review high, 2 findings fixed\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nReview: /code-review high, 2 findings fixed\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   for _ in 1 2 3; do printf "no checks reported on the 'x' branch\n"; done >"$NOTES_FIXTURE/checks.seq"
   echo green >>"$NOTES_FIXTURE/checks.seq"
   fake_sleep

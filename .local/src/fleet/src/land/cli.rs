@@ -18,7 +18,10 @@
 //!   `pr`, whose doc lists each.
 //! - The merge queue ops (pr-merge, pr-queue-wait, pr-dequeue, pr-queued-id, queue-stall-stamp):
 //!   `queue`, whose doc lists each.
+//! - The PR body lines the gates hold a landing to (body-review, body-removed): `body`, whose doc
+//!   lists each.
 
+use super::body;
 use super::open_prs::{self, Ctx, Live};
 use super::plumb::{self, Forge};
 use super::pr;
@@ -105,6 +108,9 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     }
     if arity(&queue::OPS, &c.op).is_some() {
         return queue::dispatch(c);
+    }
+    if arity(&body::OPS, &c.op).is_some() {
+        return body::dispatch(c);
     }
     match c.op.as_str() {
         "open-prs-naming" | "open-prs-listed" => open_prs(c),
