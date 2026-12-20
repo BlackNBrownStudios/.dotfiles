@@ -163,5 +163,5 @@ fi
 claude_launch_env() {
     local lan=off
     command -v claude_telemetry_launch >/dev/null 2>&1 && lan=on
-    AGENT_QUEUE_ITEM="${AGENT_QUEUE_ITEM:-}" OTEL_RESOURCE_ATTRIBUTES="${OTEL_RESOURCE_ATTRIBUTES:-}" _ct_core launch-env "$lan" "${1:-$PWD}"
+    _ct_core launch-env "$lan" "${OTEL_RESOURCE_ATTRIBUTES:-}" "${AGENT_QUEUE_ITEM:-}" "${1:-$PWD}"
 }

@@ -6,9 +6,9 @@
 //!   VALUE in turn, or dropped when VALUE is empty or missing; every other attribute kept in order
 //! - `launch CURRENT ITEM DIR`: CURRENT labelled for one claude start in DIR: project= for DIR and
 //!   queue.item= for ITEM, and with an ITEM service.name=claude-agentctl, agentctl.runner=fleet-dispatch
-//! - `launch-env on|off [DIR]`: the launch-line prefix for a claude started as a tmux pane command in
-//!   DIR (default the cwd), read from this process's env; `on` (the LAN guard passed) adds the
-//!   telemetry exports and the launch's OTEL_RESOURCE_ATTRIBUTES (from AGENT_QUEUE_ITEM)
+//! - `launch-env on|off CURRENT ITEM DIR`: the launch-line prefix for a claude started as a tmux pane
+//!   command, its exports read from this process's env; `on` (the LAN guard passed) adds the telemetry
+//!   exports and OTEL_RESOURCE_ATTRIBUTES as `launch CURRENT ITEM DIR` labels it
 //!
 //! Each prints one line and exits 0.
 
@@ -103,31 +103,14 @@ fn launch_env(env: &dyn Fn(&str) -> Option<String>, labels: Option<&str>) -> Str
     s
 }
 
-fn cwd() -> String {
-    std::env::current_dir()
-        .map(|d| d.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
 pub fn run(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     let line = match a.as_slice() {
         ["attr", current, edits @ ..] if !edits.is_empty() => edit(current, edits),
         ["launch", current, item, dir] => launch(current, item, &project_of(dir)),
-        ["launch-env", mode @ ("on" | "off"), rest @ ..] if rest.len() <= 1 => {
-            let env = |k: &str| std::env::var(k).ok();
-            let dir = rest
-                .first()
-                .filter(|d| !d.is_empty())
-                .map_or_else(cwd, |d| d.to_string());
-            let labels = (*mode == "on").then(|| {
-                launch(
-                    &env("OTEL_RESOURCE_ATTRIBUTES").unwrap_or_default(),
-                    &env("AGENT_QUEUE_ITEM").unwrap_or_default(),
-                    &project_of(&dir),
-                )
-            });
-            launch_env(&env, labels.as_deref())
+        ["launch-env", mode @ ("on" | "off"), current, item, dir] => {
+            let labels = (*mode == "on").then(|| launch(current, item, &project_of(dir)));
+            launch_env(&|k: &str| std::env::var(k).ok(), labels.as_deref())
         }
         [verb, ..] => {
             return usage(&format!(

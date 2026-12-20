@@ -88,14 +88,17 @@ pub fn api(base: &str, api: &str, params: &[(&str, &str)]) -> Result<String, Unr
     Ok(body.trim_end_matches('\n').to_string())
 }
 
+/// `api` on `key`'s endpoint; NoEndpoint when no setting names it.
+fn read(key: &str, path: &str, params: &[(&str, &str)]) -> Result<String, Unread> {
+    api(&config(key).ok_or(Unread::NoEndpoint)?, path, params)
+}
+
 /// An instant query of `key`'s endpoint, at `at` (epoch seconds) when given.
 fn instant(key: &str, query: &str, at: Option<&str>) -> Result<String, Unread> {
-    let base = config(key).ok_or(Unread::NoEndpoint)?;
-    let mut params = vec![("query", query)];
-    if let Some(t) = at.filter(|t| !t.is_empty()) {
-        params.push(("time", t));
+    match at.filter(|t| !t.is_empty()) {
+        Some(t) => read(key, "query", &[("query", query), ("time", t)]),
+        None => read(key, "query", &[("query", query)]),
     }
-    api(&base, "query", &params)
 }
 
 /// An instant query's JSON from Prometheus (`CC_PROM_URL`).
@@ -112,17 +115,13 @@ pub fn vm(query: &str, at: Option<&str>) -> Result<String, Unread> {
 
 /// A range query's JSON from Prometheus: `start` and `end` epochs, `step` in seconds.
 pub fn range(query: &str, start: &str, end: &str, step: &str) -> Result<String, Unread> {
-    let base = config("CC_PROM_URL").ok_or(Unread::NoEndpoint)?;
-    api(
-        &base,
-        "query_range",
-        &[
-            ("query", query),
-            ("start", start),
-            ("end", end),
-            ("step", step),
-        ],
-    )
+    let params = [
+        ("query", query),
+        ("start", start),
+        ("end", end),
+        ("step", step),
+    ];
+    read("CC_PROM_URL", "query_range", &params)
 }
 
 /// A JSON array (or object, by its values) of label values as one PromQL `=~` alternation, each value
