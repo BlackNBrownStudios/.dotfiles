@@ -9,7 +9,7 @@
 //!   or surplus Playwright browsers, one line each on stderr.
 //! - `repo-slug [--cache C] DIR`, `forge-of [--cache C] DIR`, `canonical-remote [--cache C] DIR`:
 //!   one answer per directory per pass, kept in C.
-//! - `default-base --cache C --main-cache M --ttl S --lib L DIR`: `<remote>/<default branch>`.
+//! - `default-base --cache C --main-cache M --ttl S DIR`: `<remote>/<default branch>`.
 //! - `fetch-once --cache C DIR`: one `git fetch` per repo per pass.
 //! - `train-of --key K --dir DIR PR OID`, `queued-in --key K PR`, `queue-place --key K PR`,
 //!   `landing --key K`, `merge-queued --key K PR`, `pr-item --key K PR`, `refused-wait --key K
@@ -21,7 +21,7 @@
 //! - The landing reads (landing): `train-lapse --key K --drivers D -- WAIT LAND HOST QWAIT JOB
 //!   DIR`, `critical-of --cache C --key K -- LAND IROW PR`, and over the queue lines on stdin
 //!   `pr-owner --fields F -- CLONE XR PR OWN SID ME`, `pr-wait --key K --queue-label L --cache C
-//!   --main-cache M --ttl S --lib LIB -- G STATE XR DIR CI PR OID CHAIN SLUGS HEALTH` (two lines:
+//!   --main-cache M --ttl S -- G STATE XR DIR CI PR OID CHAIN SLUGS HEALTH` (two lines:
 //!   the landing wait, then the wait) and `pr-not-here -- HOST STATE SLUGS DIR N BRANCH PRS
 //!   TRANSCRIPT PLAN [OTHERS]` (exit 1 for no). K is `prs_key`, empty for none.
 //! - The shepherd ledger and the labels (ledger), each taking `--ledger L --closed C --nudges N
@@ -378,13 +378,12 @@ fn git_op(c: &Call) -> Result<i32, String> {
             emit(git::canonical_remote(&c.words[0], cache));
         }
         "default-base" => {
-            only(c, &["--cache", "--main-cache", "--ttl", "--lib"])?;
+            only(c, &["--cache", "--main-cache", "--ttl"])?;
             exactly(c, 1)?;
             let base = git::Base {
                 cache: need(c, "--cache")?,
                 main_cache: need(c, "--main-cache")?,
                 ttl: whole(c, "--ttl")? as u64,
-                merge_proof_lib: need(c, "--lib")?,
             };
             emit(git::default_base(&c.words[0], &base).trim_end_matches('\n'));
         }
@@ -579,14 +578,7 @@ fn landing_op(c: &Call) -> Result<i32, String> {
 fn pr_wait_op(c: &Call) -> Result<i32, String> {
     only(
         c,
-        &[
-            "--key",
-            "--queue-label",
-            "--cache",
-            "--main-cache",
-            "--ttl",
-            "--lib",
-        ],
+        &["--key", "--queue-label", "--cache", "--main-cache", "--ttl"],
     )?;
     exactly(c, 10)?;
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
@@ -594,7 +586,6 @@ fn pr_wait_op(c: &Call) -> Result<i32, String> {
         cache: need(c, "--cache")?,
         main_cache: need(c, "--main-cache")?,
         ttl: whole(c, "--ttl")? as u64,
-        merge_proof_lib: need(c, "--lib")?,
     };
     let p = OpenPr {
         g: w(0),
@@ -631,7 +622,6 @@ const PASS_FLAGS: &[&str] = &[
     "--ci-lib",
     "--so-lib",
     "--map",
-    "--merge-lib",
     "--panel-lib",
     "--ttl",
     "--base-ttl",
@@ -663,7 +653,6 @@ fn pass_with<'a>(c: &'a Call, extra: &[&str]) -> Result<Pass<'a>, String> {
         ci_lib: need(c, "--ci-lib")?,
         so_lib: need(c, "--so-lib")?,
         map: need(c, "--map")?,
-        merge_lib: need(c, "--merge-lib")?,
         panel_lib: need(c, "--panel-lib")?,
         ttl: whole(c, "--ttl")? as u64,
         base_ttl: whole(c, "--base-ttl")? as u64,

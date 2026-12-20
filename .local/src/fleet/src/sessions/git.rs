@@ -151,9 +151,6 @@ pub struct Base<'a> {
     pub main_cache: &'a str,
     /// Seconds a name in the main cache is reused.
     pub ttl: u64,
-    /// The shared bash lib that holds `merge_proof_branch`, the one reader of a repo's default
-    /// branch when the forge does not say (fleet-states.md Owners).
-    pub merge_proof_lib: &'a str,
 }
 
 pub(super) fn age_secs(p: &Path) -> Option<u64> {
@@ -184,7 +181,7 @@ pub fn default_base(dir: &str, b: &Base) -> String {
             .trim_end_matches('\n')
             .to_string();
     }
-    let fill = || default_base_fill(dir, &rem, &key, b.merge_proof_lib);
+    let fill = || default_base_fill(dir, &rem, &key);
     let out = if b.cache.is_empty() {
         fill()
     } else {
@@ -194,7 +191,7 @@ pub fn default_base(dir: &str, b: &Base) -> String {
 }
 
 /// `default_base`'s one read a pass, with its trailing newline (the pass file's content).
-fn default_base_fill(dir: &str, rem: &str, key: &Path, lib: &str) -> String {
+fn default_base_fill(dir: &str, rem: &str, key: &Path) -> String {
     let gh = crate::output(
         Command::new("gh")
             .args([
@@ -230,7 +227,7 @@ fn default_base_fill(dir: &str, rem: &str, key: &Path, lib: &str) -> String {
     let branch = if confirmed {
         gh
     } else {
-        merge_proof_branch(lib, rem, dir)
+        merge_proof_branch(rem, dir)
     };
     // Only GitHub's answer outlives the pass: the symref may be the stale one, and a refused call
     // must not pin it.
@@ -244,30 +241,11 @@ fn default_base_fill(dir: &str, rem: &str, key: &Path, lib: &str) -> String {
     format!("{rem}/{branch}\n")
 }
 
-/// `merge_proof_branch` of the shared bash lib `lib` for `dir` on remote `rem`: the HEAD symref of
-/// the remote, else its develop, main or master. A bridge until that lib is ported; the rule stays
-/// in the one place every bash tool reads it from.
-pub(super) fn merge_proof_branch(lib: &str, rem: &str, dir: &str) -> String {
-    crate::output(
-        Command::new("bash")
-            .args([
-                "-c",
-                r#". "$1" && MERGE_PROOF_REMOTE="$2" merge_proof_branch "$3""#,
-                "_",
-                lib,
-                rem,
-                dir,
-            ])
-            .stdin(Stdio::null())
-            .stderr(Stdio::inherit()),
-    )
-    .ok()
-    .map(|o| {
-        String::from_utf8_lossy(&o.stdout)
-            .trim_end_matches('\n')
-            .to_string()
-    })
-    .unwrap_or_default()
+/// The default branch of `dir` on remote `rem` by its remote refs alone (agent_core::merge_proof,
+/// the Rust twin of agent-merge-proof.sh; MERGE_PROOF_BRANCH still overrides), empty when none.
+pub(super) fn merge_proof_branch(rem: &str, dir: &str) -> String {
+    agent_core::merge_proof::merge_proof_branch(dir, rem, &agent_core::merge_proof::env_branch())
+        .unwrap_or_default()
 }
 
 /// `dir`'s origin may be a GitHub repo (origin-repo.sh origin_on_github): its host is one

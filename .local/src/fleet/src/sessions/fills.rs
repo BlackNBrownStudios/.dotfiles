@@ -250,7 +250,6 @@ pub(crate) mod tests {
             ci_lib: "",
             so_lib: "",
             map: "",
-            merge_lib: "",
             panel_lib: "",
             ttl: 300,
             base_ttl: 3600,

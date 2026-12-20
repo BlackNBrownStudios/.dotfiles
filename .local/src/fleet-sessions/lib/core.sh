@@ -50,10 +50,9 @@ forge_of() {
 }
 
 # default_base <dir> -> <canonical remote>/<default branch>, kept in MAIN_CACHE for FLEET_BASE_TTL across passes
-# (`store default-base`, src/sessions/git.rs: GitHub's answer wins, merge_proof_branch is the offline fallback).
+# (`store default-base`, src/sessions/git.rs: GitHub's answer wins, agent_core merge_proof_branch is the offline fallback).
 default_base() {
-  sess_store default-base --cache "${CACHE:-}" --main-cache "$MAIN_CACHE" --ttl "$FLEET_BASE_TTL" \
-    --lib "$SESSIONS_BIN/../lib/agent-merge-proof.sh" "$1"
+  sess_store default-base --cache "${CACHE:-}" --main-cache "$MAIN_CACHE" --ttl "$FLEET_BASE_TTL" "$1"
 }
 
 # fetch_once <dir>: with FLEET_FETCH=1 (tick sets it), fetch the canonical remote once per repo per pass,
@@ -351,7 +350,7 @@ pass_store() {
     --train-branch "$FLEET_TRAIN_BRANCH" --slot-label "$FLEET_SLOT_LABEL" --queue-label "$FLEET_QUEUE_LABEL" \
     --urgent-label "$FLEET_URGENT_LABEL" --ci-lib "$SESSIONS_BIN/../lib/pr-ci.sh" \
     --so-lib "$SESSIONS_BIN/../lib/session-outcomes.sh" --map "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" \
-    --merge-lib "$SESSIONS_BIN/../lib/agent-merge-proof.sh" --panel-lib "$SESSIONS_BIN/../lib/fleet-worker-panel.sh" \
+    --panel-lib "$SESSIONS_BIN/../lib/fleet-worker-panel.sh" \
     --ttl "$FLEET_MAIN_TTL" --base-ttl "$FLEET_BASE_TTL" --idle-min "$FLEET_GREEN_IDLE_MIN" \
     --gated-re "${BOARD_GATED_RE:?plan-phases.sh is not sourced}" -- "$@"
 }
@@ -520,7 +519,7 @@ pr_wait() {
   local key=""
   if [ "$4" != - ] && key="$(prs_key "$4")"; then prs_fill "$4" "$key"; fi
   sess_store pr-wait --key "$key" --queue-label "$FLEET_QUEUE_LABEL" --cache "${CACHE:-}" --main-cache "$MAIN_CACHE" \
-    --ttl "$FLEET_BASE_TTL" --lib "$SESSIONS_BIN/../lib/agent-merge-proof.sh" -- "${@:1:8}" "${10:--}" "${11:--}" <<<"${9:-}"
+    --ttl "$FLEET_BASE_TTL" -- "${@:1:8}" "${10:--}" "${11:--}" <<<"${9:-}"
 }
 
 # handed_item <item_of's answer> <its relation> <pr state> <queue lines: q_row> <clone|-> <sibling repo|-> <pr> <dirty>
