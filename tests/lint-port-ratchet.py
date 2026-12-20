@@ -99,7 +99,7 @@ def code_line(line):
     return s and not s.startswith(("#", "//"))
 
 
-def rust_code(root, files, rev=None, under=CRATE):
+def crate_code_lines(root, files, rev=None, under=CRATE):
     """(path, line) for each code line of the crate's Rust files under <under>: not a test file, above the test module."""
     for path in files:
         if not path.startswith(under) or not path.endswith(".rs") or is_rust_test_file(path):
@@ -118,7 +118,7 @@ def rust_code(root, files, rev=None, under=CRATE):
 def bridges(root, files, rev=None):
     """Bridge sites keyed by the bash file named (its basename), else by the crate file of a sourcing script that names none."""
     counts = collections.Counter()
-    for path, line in rust_code(root, files, rev):
+    for path, line in crate_code_lines(root, files, rev):
         libs = LIB_LITERAL.findall(line)
         for lib in libs:
             counts[lib.rsplit("/", 1)[-1]] += 1
@@ -178,7 +178,7 @@ def ratio_conf(text):
 def port_counts(root, files, rev, ports):
     """tool -> (Rust code lines under its crate dir, its bash code lines) over <files> at <rev>."""
     bash = tool_lines(root, files, rev, code=True)
-    return {t: (sum(1 for _ in rust_code(root, files, rev, d)), bash[t]) for t, (_, _, d) in ports.items()}
+    return {t: (sum(1 for _ in crate_code_lines(root, files, rev, d)), bash[t]) for t, (_, _, d) in ports.items()}
 
 
 def ratio_findings(root, base, files, now_c, then_c):
