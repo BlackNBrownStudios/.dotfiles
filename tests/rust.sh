@@ -32,7 +32,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 # rustup calls it partial, and installing over it while another install runs fails with
 # "detected conflict". The list check comes first so the proxy never sees an unlisted toolchain,
 # which a rustup that ignores RUSTUP_AUTO_INSTALL would download. `--toolchain-ready` answers
-# only that, for tests that need the real toolchain (tests/unit/prepush_hook.bats).
+# only that, for tests that need the real toolchain (tests/unit/prepush_hook.bats); tests.yml's picks
+# step reads a call of it in a fix's changed test file and runs fail-before in the rust stage.
 toolchain_ready() {
   local tc
   tc="$(<tests/rust-toolchain)"

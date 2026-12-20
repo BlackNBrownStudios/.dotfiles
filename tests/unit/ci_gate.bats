@@ -445,8 +445,8 @@ kinds() {
   # so a job that loads more than it uses can run out its timeout in the restore (ar-5632).
   # The fast job's kind is its matrix's: lean, or editors for the files that run bun or nvim (the next test).
   assert_output "$(printf '%s\n' 'fail-before matrix' 'fast matrix' 'image lean,editors,rust,full,full,full,full,full' 'lint lean' 'notes rust' 'notes-bin rust' 'queue-bin rust' 'queue-bin-base rust' 'rust full' 'ui full')"
-  # The fail-before job's kind is an expression: editors, or rust when picks flags a changed file that reads NOTES_BIN.
-  run grep -F "TEST_IMAGE_KIND: \${{ needs.picks.outputs.fail-before-notes == 'true' && 'rust' || 'editors' }}" "$WF"
+  # The fail-before job's kind is an expression: editors, or rust when picks flags a changed file that reads NOTES_BIN or needs the toolchain.
+  run grep -F "TEST_IMAGE_KIND: \${{ (needs.picks.outputs.fail-before-notes == 'true' || needs.picks.outputs.fail-before-toolchain == 'true') && 'rust' || 'editors' }}" "$WF"
   assert_success
   # Each branch is a Dockerfile stage, so a typo cannot hide behind the "matrix" label.
   run grep -cE '^FROM .* AS (rust|editors)$' "$BATS_TEST_DIRNAME/../Dockerfile"
