@@ -16,8 +16,8 @@
 //! where a dispatch or shepherd pass is its runner's Run now and has no row of its own; P5:
 //! Sentinel's and the pager's, `watch-companion-loop` and `agent-notify`; P6: the session and fleet
 //! rows of `sessions`; P7: the project, setting and lease rows; P8: the notes capture rows, `notes`;
-//! P10 and P9: the intake view and the intake review's rows, `intake`), each `do` row with the CLI
-//! it replaces in `cli`.
+//! P10 and P9: the intake view and the intake review's rows, `intake`; the kblab plan's P6: agent-web's
+//! queue and settings writes, `write_rows`), each `do` row with the CLI it replaces in `cli`.
 //! `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to
 //! run a CLI command that has no row and is not on its `PENDING` list.
 
@@ -123,6 +123,9 @@ pub enum Kind {
     /// One line of free text up to `TEXT_MAX` (a capture, a title, a note's line as the page
     /// read it): no control character but a tab.
     Line,
+    /// Free text over several lines up to `BODY_MAX` (a queue item's task as the human typed
+    /// it): no control character but a newline, a carriage return or a tab.
+    Body,
     /// A switch: present as `1`, else absent.
     Flag,
     /// An intake line's kept answer, as `agentctl-inbox-triage --report` prints it: ten
@@ -848,6 +851,7 @@ fn project_and_setting_rows() -> Vec<Def> {
 
 mod hold_rows;
 mod item_rows;
+mod write_rows;
 
 /// Every action, in the order a page lists them.
 pub fn table() -> Vec<Def> {
@@ -862,6 +866,7 @@ pub fn table() -> Vec<Def> {
     t.extend(project_and_setting_rows());
     t.extend(intake::rows());
     t.extend(notes::rows());
+    t.extend(write_rows::rows());
     t
 }
 
@@ -874,6 +879,9 @@ const VALUE_MAX: usize = 200;
 /// A due line can be long, and `fleet-shepherd skip` refuses one cut short; a Focus row with its
 /// tags and marker comment runs past `VALUE_MAX` too.
 const TEXT_MAX: usize = 2000;
+/// measured: human-filed queue item files under ~/.agent/queue, n=1998: p50 1048 bytes, p99
+/// 2856, max 4912 (2026-12-20); the cap leaves room for a pasted log over three times the max.
+const BODY_MAX: usize = 16000; // mechanism: a bound on one typed task body, kept well above any task the add dialog holds
 
 fn valid(kind: Kind, v: &str) -> bool {
     let line = |max: usize| v.chars().count() <= max && !v.chars().any(char::is_control);
@@ -885,6 +893,12 @@ fn valid(kind: Kind, v: &str) -> bool {
         Kind::Arg => line(VALUE_MAX) && sessions::is_arg(v),
         Kind::Line => {
             v.chars().count() <= TEXT_MAX && !v.chars().any(|c| c.is_control() && c != '\t')
+        }
+        Kind::Body => {
+            v.chars().count() <= BODY_MAX
+                && !v
+                    .chars()
+                    .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
         }
         Kind::Flag => v == "1",
         Kind::Pr => is_pr(v),
@@ -991,6 +1005,7 @@ mod tests {
     mod hints;
     mod hold_rows;
     mod item_rows;
+    mod write_rows;
 
     use super::*;
     use std::cell::RefCell;

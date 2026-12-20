@@ -418,7 +418,7 @@ PY
 ALL_AUDITED='{"at":NOW,"action":"session.parked","target":"aw-walk/aw-walk-t:1","outcome":"ok"}
 {"at":NOW,"action":"session.unparked","target":"aw-walk-t:%9","outcome":"ok","via":"cli"}
 {"at":NOW,"action":"item.returned","target":"aw-walk-t","outcome":"ok"}
-{"at":NOW,"action":"queue.bumped","target":"aw-walk-t","outcome":"ok","to":"normal"}
+{"at":NOW,"action":"item.bumped","target":"aw-walk-t","outcome":"ok","to":"normal"}
 {"at":NOW,"action":"board.tagged","target":"- [ ] x <!-- id:ar-1 -->","outcome":"ok"}'
 
 @test "agent-web-shot --walk prints one line per control with its screenshot, in the order it drove them, and removes its item and row" {
@@ -503,7 +503,7 @@ PY
 }
 
 @test "agent-web-shot --walk says a refusal with its reason and exits 1 on a control that showed neither, or an ok with no audit line for its own item or row" {
-  WALK_AUDIT='{"at":NOW,"action":"queue.bumped","target":"aw-walk-t","outcome":"ok"}
+  WALK_AUDIT='{"at":NOW,"action":"item.bumped","target":"aw-walk-t","outcome":"ok"}
 {"at":1,"action":"board.tagged","target":"- [ ] x <!-- id:ar-1 -->","outcome":"ok"}
 {"at":NOW,"action":"board.tagged","target":"- [ ] y <!-- id:ar-10 -->","outcome":"ok"}' \
   WALK_PAGE='{"return-why":{"refused":"the item is not queued"},"return-no-why":{"fail":"Yes is enabled with no why typed"}}' run walk

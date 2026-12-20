@@ -102,7 +102,7 @@ test("Settings: a project's switch spins and locks the project's others; a setti
     draw: `setSeg("on", ["on", "backfill", "off"], setProj(${DEMO}, "dispatch"), "dispatch") + setToggle("open", ["open", "paused"], setProj(${DEMO}, "intake"), "intake")`,
   });
   await midWrite({
-    id: "set:pace.X:end:", start: `settingsAct("pace.X", "/api/settings/end", { key: "pace.X" }, null, "set:pace.X:end:")`,
+    id: "set:pace.X:end:", start: `settingsAct("pace.X", "setting-end", { target: "pace.X", from: "" }, null, "set:pace.X:end:")`,
     draw: `setrowEnd({ key: "pace.X", source: "override", schedule: [{ value: "4", from: "", until: "", by: "", state: "In force", can_end: true }] })`,
   });
   await midWrite({ id: "live:renew", start: `settingsRenew()`, draw: `settingsLeaseRow()` });

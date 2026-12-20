@@ -1303,7 +1303,7 @@ test("the head is the page head with Add to queue; the add form is the dialog's,
   run("(() => { const was = qSaveDraft; qSaveDraft = () => {}; qAdd(); qSaveDraft = was; })()");
   await settle();
   assert.equal(parts["q-new-msg"].textContent, "Pick a project.");
-  assert.equal(posted.filter((p) => p.startsWith("/api/queue ")).length, 0);
+  assert.equal(posted.filter((p) => p.startsWith("/api/action/item-add ")).length, 0);
 });
 
 // A page opened on a linked Flow view reads its stage's list once, with that view; any other tab still

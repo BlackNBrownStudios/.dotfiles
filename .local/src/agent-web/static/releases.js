@@ -401,8 +401,8 @@ async function relBuildQueue() {
   if (b.when === "at" && !/^\d\d:\d\d$/.test(b.at)) { relSay("Pick the time."); return; }
   b.done = ""; relSay("");
   try {
-    const out = await mutate({ route: "/api/queue", pending: REL_DLG, params: { project: REL_BUILD_PROJECT, mode: "job", priority: "normal", tags: relBuildTags(b), run: r.run }, invalidates: ["/api/tasks/queued", "/api/flow"], throws: true });
-    b.done = `Queued: ${((out && out.out) || r.run).split(" -> ")[0]}`;
+    const out = await mutate({ action: "item-add", pending: REL_DLG, params: { project: REL_BUILD_PROJECT, mode: "job", priority: "normal", tags: relBuildTags(b), run: r.run }, invalidates: ["/api/tasks/queued", "/api/flow"], throws: true });
+    b.done = `Queued: ${((out && out.output) || r.run).split(" -> ")[0]}`;
     // The item is queued: the fields start over, so a reopen cannot queue the same build twice.
     Object.assign(b, { version: "", sha: "", tag: "", players: [] });
     $(REL_DLG + "-body").innerHTML = relBuildFields();

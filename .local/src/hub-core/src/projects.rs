@@ -339,22 +339,31 @@ pub fn set_switch(
     field: &str,
     value: &str,
 ) -> Result<String, String> {
+    runner.run(&switch_argv(profile, name, field, value)?)
+}
+
+/// The argv for [`set_switch`], or why the profile, name, field or value is refused.
+pub(crate) fn switch_argv(
+    profile: &str,
+    name: &str,
+    field: &str,
+    value: &str,
+) -> Result<Vec<String>, String> {
     if !safe_name(profile) || !safe_name(name) || !switch_value_ok(field, value) {
         return Err(format!("refusing {field} {value} for {profile}/{name}"));
     }
-    runner.run(
-        &[
-            "notes",
-            "projects",
-            &format!("--{field}"),
-            name,
-            "--profile",
-            profile,
-            "--set",
-            value,
-        ]
-        .map(String::from),
-    )
+    Ok([
+        "notes",
+        "projects",
+        &format!("--{field}"),
+        name,
+        "--profile",
+        profile,
+        "--set",
+        value,
+    ]
+    .map(String::from)
+    .to_vec())
 }
 
 pub fn stats(runner: &dyn Runner) -> Result<Vec<Stats>, String> {

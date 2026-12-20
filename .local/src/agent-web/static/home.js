@@ -365,13 +365,13 @@ function nightSection() {
   return head(level) + errs + n.rows.map(nightRow).join("") + ok + `<div class="cline muted"><b>Since</b> ${esc(n.since_label.text)}</div>`;
 }
 
-// Queue a fix: the area's task, worded by hub-core, through the Flow tab's own POST.
+// Queue a fix: the area's task, worded by hub-core, through the Flow tab's own row (item-add).
 async function queueFix(name) {
   const r = hst.night && hst.night.rows.find((x) => x.name === name);
   if (!r || !r.fix || mutating(`fix:${name}`)) return;
   try {
-    const out = await mutate({ route: "/api/queue", params: { project: r.fix.project, task: r.fix.task }, pending: `fix:${name}`, invalidates: ["/api/tasks/queued", "/api/flow"], throws: true });
-    hst.fix[name] = { ok: true, text: `queued ${out.out || ""}`.trim() };
+    const out = await mutate({ action: "item-add", params: { project: r.fix.project, task: r.fix.task }, pending: `fix:${name}`, invalidates: ["/api/tasks/queued", "/api/flow"], throws: true });
+    hst.fix[name] = { ok: true, text: `queued ${out.output || ""}`.trim() };
   } catch (e) { hst.fix[name] = { ok: false, text: e.message }; }
   renderHome();
 }

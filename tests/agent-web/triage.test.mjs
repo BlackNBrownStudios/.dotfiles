@@ -138,7 +138,7 @@ test("each listed project's #inbox/off switch posts Settings' writer and reads a
   assert.match(h, /data-t="inbox" data-p="home\/game" data-v="on"[^>]*>game <span class="warn">off<\/span><\/button>/);
   assert.match(h, /every project in <a class="wl" href="#flow\/gates">Flow, intake<\/a>/);
   await click("inbox", 0, { dataset: { t: "inbox", p: "home/game", v: "on" } });
-  assert.deepEqual(posts, [["/api/settings/project", { profile: "home", name: "game", field: "inbox", value: "on" }]]);
+  assert.deepEqual(posts, [["/api/action/project-switch", { profile: "home", target: "game", field: "inbox", value: "on", confirm: true }]]);
   assert.match(panel.innerHTML, /game inbox on\./);
 });
 
