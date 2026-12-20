@@ -414,6 +414,9 @@ load 'common'
   assert_failure
   assert_output --partial 'pr=o/game#12: o/core#5 landed on part (landed_by), and this pr: drops it; list every PR, the landed ones too: agent-queue set part pr="o/core#5 o/game#12"'
   [ "$(field "$(item running part)" pr)" = o/core#5 ]
+  # A set that writes merged= too records landings (reap's landed-by-other close and its rollback): it passes.
+  AQ_PR_PROVEN=1 run "$AQ" set part pr=o/game#12 merged=abc1234
+  assert_success
   AQ_PR_PROVEN=1 run "$AQ" set part "pr=o/core#5 o/game#12"
   assert_success
   [ "$(field "$(item running part)" pr)" = "o/core#5 o/game#12" ]
