@@ -27,5 +27,7 @@ setup_suite() {
   unset CLAUDE_CONFIG_DIR GH_CONFIG_DIR CODEX_HOME GNUPGHOME \
     GH_TOKEN GITHUB_TOKEN GITHUB_PERSONAL_ACCESS_TOKEN \
     AGENT_QUEUE_ITEM AGENT_QUEUE_SID AGENTCTL_STATE AGENTCTL_STATE_DIR AGENTCTL_NAME AGENTCTL_INBOX PASS_TOOLS FLEET_HOSTS_JSON
-  mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"
+  # nvim's swap dir is made here, once: parallel headless nvims each made it on first use, and the
+  # one that lost the mkdir race failed E303 (notes_save_sweep, PR #6582's editors shard).
+  mkdir -p "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME/nvim/swap"
 }
