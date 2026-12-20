@@ -1,14 +1,18 @@
 //! The test picker's reads of shell text (plan plesa-wlak-me-through-expressive-hamster P199,
-//! P211): `tests/pick.sh`, `.local/lib/test-pick.sh` and `tests/pick-trace.sh` call them as
+//! P211, P212): `tests/pick.sh`, `.local/lib/test-pick.sh` and `tests/pick-trace.sh` call them as
 //! `agent-core pick <verb>`. [`uncomment`] is the comment strip test-pick.sh and release-state read
 //! every script through; [`span`] reads a file's function spans, [`code`] a line as code, [`reads`]
-//! answers which functions a diff touches or names a word and whether a text calls one, and
-//! [`trace`] sums the function trace's scope.
+//! answers which functions a diff touches or names a word and whether a text calls one, [`graph`]
+//! reads which files source which, [`close`] closes touched names over the calls of a set of files,
+//! [`trace`] sums the function trace's scope and [`trace_read`] reads a change against its map.
 
+pub mod close;
 pub mod code;
+pub mod graph;
 pub mod reads;
 pub mod span;
 pub mod trace;
+pub mod trace_read;
 
 /// `text` without its shell comments, one output line per kept input line, each ending in `\n`:
 /// a line whose first non-blank is `#` is dropped, and a `#` that follows a blank outside quotes

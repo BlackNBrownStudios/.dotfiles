@@ -61,82 +61,14 @@ _test_pick_trace_names() {
 # speak for, then either `W <why>` (the map cannot speak for the change) or `H <test>` for each test whose
 # run called a function the change reaches and `R <name>` for each function at HEAD that names a changed
 # one, to any depth (test_pick_trace).
-# A file's top-level code is read by its statements whose sum the map lacks (topnew()), so a new
+# A file's top-level code is read by its statements whose sum the map lacks (agent_core::pick::trace_read::topnew), so a new
 # default or source line does not send a change to the read when no changed statement names a
 # function the change reaches; a statement that can stop the script (a sum ending in `!`), changed
 # or gone, or a change to the order of the statements the map and HEAD share, reads all of them, as
 # it changes what runs after it. Limits: a statement gone is not read (its text is not in the map), a
 # function from outside the scope is not known to stop the script, and neither is a command failing
 # under `set -e`, as data flow is out of P5's reach.
-_test_pick_trace_read() {
-  local map=$1
-  [[ $map == /* ]] || map=$PWD/$map
-  (cd "$2" && awk -F'\t' "$_TEST_PICK_TOK_AWK"'
-    # topnew(<map sums>, <sums>, <ids>): the ids of the statements whose sum the map lacks (counted:
-    # two equal statements are two); all when one ending in `!` changed, the statements both hold
-    # are in another order (hk, mk), or the map predates P7.
-    function topnew(ms, hs, hi,   cnt, kept, a, b, c, m, nh, j, r, stp, hk, mk) {
-      m = split(ms, c, ","); for (j = 1; j <= m; j++) cnt[c[j]]++
-      nh = split(hs, a, ","); split(hi, b, ",")
-      for (j = 1; j <= nh; j++)
-        if (cnt[a[j]] > 0) { cnt[a[j]]--; kept[a[j]]++; hk = hk "," a[j] }
-        else { r = r "," b[j]; if (a[j] ~ /!$/) stp = 1 }
-      for (j in cnt) if (cnt[j] > 0 && j ~ /!$/) stp = 1
-      for (j = 1; j <= m; j++) if (kept[c[j]] > 0) { kept[c[j]]--; mk = mk "," c[j] }
-      return stp || hk != mk ? hi : substr(r, 2)
-    }
-    FILENAME == ARGV[1] {
-      if ($1 == "F") mapsum[$2 FS $3] = $4
-      else if ($1 == "T") mapt[$2] = $3
-      else if ($1 == "C") calls[$3 FS $4] = calls[$3 FS $4] "\n" $2
-      next
-    }
-    FILENAME == ARGV[2] {
-      if ($1 == "-") { print "W\tspan() cannot read " $2 " at HEAD"; bad = 1; exit }
-      k = $1 FS $2; ids[k] = $4
-      if (!(k in mapsum) || mapsum[k] != $3) { D[k]; if ($2 == "(top)") ids[k] = topnew((k in mapsum) ? mapsum[k] : "", $3, $4) }
-      next
-    }
-    { if (!($1 in mapt) || mapt[$1] == "-" || mapt[$1] != $2) print "S\t" $1 }
-    END {
-      if (bad) exit
-      n = split(ENVIRON["PICK_S0"], a, "\n")
-      for (i = 1; i <= n; i++) if (a[i] != "") {
-        split(a[i], kf, "\t"); k = kf[1] FS kf[2]
-        if (!(k in mapsum)) { print "W\t" kf[2] " in " kf[1] " is not in the map"; exit }
-        inS[k]; if (!(kf[2] in rname)) { rname[kf[2]]; q[++nq] = kf[2] }
-      }
-      # Who names what, for every function at HEAD: by[w] the functions with a word w that can call
-      # (scan()), bb[w] those that build a name from w (`"cmd_$v"`).
-      for (k in ids) {
-        split("", c); split("", b); m = split(ids[k], il, ",")
-        for (j = 1; j <= m; j++) while ((getline ln < il[j]) > 0) scan(ln, c, b)
-        for (j = 1; j <= m; j++) close(il[j])
-        for (t in c) by[t] = by[t] "\n" k
-        for (t in b) bb[t] = bb[t] "\n" k
-      }
-      # The functions at HEAD that name a changed one, to any depth (rname). One that also changed
-      # since the map joins the changed ones: the trace of a test that ran it predates the code that
-      # can now take it to the change, through a function that did not change too (validation). Its
-      # top-level code, or one new since the map, leaves the change to the read.
-      for (qi = 1; qi <= nq; qi++) {
-        t = q[qi]; l = by[t]; split("", P); prefixes(t, P); for (p in P) l = l bb[p]
-        m = split(l, kl, "\n")
-        for (j = 2; j <= m; j++) {
-          k = kl[j]; if (k in seen) continue
-          seen[k]; split(k, kf, FS)
-          if (k in D) {
-            if (kf[2] == "(top)") { print "W\ta top-level statement of " kf[1] " changed since the map and names " t; exit }
-            if (!(k in mapsum)) { print "W\t" kf[2] " in " kf[1] " is new since the map and names " t; exit }
-            inS[k]
-          }
-          if (kf[2] != "(top)" && !(kf[2] in rname)) { rname[kf[2]]; q[++nq] = kf[2] }
-        }
-      }
-      for (k in inS) { m = split(calls[k], tl, "\n"); for (j = 2; j <= m; j++) print "H\t" tl[j] }
-      for (t in rname) print "R\t" t
-    }' "$map" sums tests)
-}
+_test_pick_trace_read() { pick_core trace-read "$1" "$2" || printf 'W\tagent-core cannot run pick trace-read (status %s)\n' "$?"; }
 
 # _test_pick_trace_since <map sha> <base> <names>: each file outside the scope that changed from the map's
 # commit to the base and whose added lines name one of <names> (one a line) or a traced tool (fleet-dispatch,

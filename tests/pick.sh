@@ -367,9 +367,10 @@ fi
 # pick base's build (the weights and picks jobs), so a change to it is not what picked its own run.
 harness='^(tests/(bootstrap\.sh|cpus\.sh|pick\.sh|pick-trace\.sh)$|\.local/lib/(test-pick|crate-links|uncomment)\.sh$|\.local/src/agent-core/src/pick(\.rs$|/)|\.local/src/fleet/src/core_cli/pick\.rs$)'
 grep -qE "$harness|$TEST_PICK_HARNESS_RE" <<<"$changed" && full "the change touches the test harness"
-# An agent-core that is not built, or predates `pick uncomment`, would read every file as empty and
-# pick nothing that a name in its code reaches. uncomment's own stderr says which, and how to build it.
-uncomment </dev/null >/dev/null || full "the picker's agent-core ($_UNCOMMENT_CORE) does not run pick uncomment"
+# An agent-core that is not built, or predates `pick sourced` (P212, the source graph), would read
+# no file and pick nothing that a name in its code reaches. pick_core's own stderr says which, and how
+# to build it.
+pick_core sourced "$_TEST_PICK_REPO" "" >/dev/null || full "the picker's agent-core ($_UNCOMMENT_CORE) does not run pick sourced"
 _test_pick_helpers "$changed"
 [ -z "$_TEST_PICK_HELPER_FULL" ] || full "the change touches a helper the test harness runs"
 
