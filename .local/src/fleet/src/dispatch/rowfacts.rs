@@ -21,6 +21,7 @@ use super::op::{json_of, lines, text_out, Ops};
 use crate::call::{emit, Call};
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use crate::row_tags::said;
 use crate::sha256;
 use std::path::Path;
 
@@ -221,11 +222,6 @@ pub struct Holds<'a> {
     pub cleanup_not: &'a str,
     pub scopes: &'a str,
     pub repo: &'a str,
-}
-
-/// A text before its first `<!--`, the part a row says (`${x%%<!--*}`).
-fn said(text: &str) -> &str {
-    text.find("<!--").map_or(text, |i| &text[..i])
 }
 
 /// `s` as an ERE that matches it literally, as bash quotes a `"$w"` inside `=~`.
