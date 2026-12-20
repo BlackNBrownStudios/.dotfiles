@@ -241,6 +241,15 @@ load 'fleet_dispatch_reap_pr'
   run cmd_reap
   refute_output --partial 'merge ask'
   refute_output --partial 'land queue item fix-crash'
+  # cancelled at the same head (expire, or by hand), it asked nobody: the next pass asks again, still no lander
+  agent-ask cancel "$id" "idle" >/dev/null
+  run cmd_reap
+  assert_output --partial "merge ask "
+  refute_output --partial 'land queue item fix-crash'
+  read -r id2 at <<<"$(agent-queue show fix-crash --json | jq -r .merge_ask)"
+  assert_equal "$at" "$h1"
+  [ "$id2" != "$id" ] || fail 'the cancelled ask still stands for its head'
+  id=$id2
   # a push while it is pending: the new head is asked about and the old head's ask is cancelled
   fix_ended "$h2" PASS
   run cmd_reap

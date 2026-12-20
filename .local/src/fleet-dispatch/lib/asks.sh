@@ -57,13 +57,16 @@ MERGE_OPTS='approve=a lander merges the PR as it stands at this head|hold=it sta
 # old head's ask while it is pending. Filed with no --task: item_ask would park the review item on it (settle_item),
 # off its PR, and an answer would restart it as a PR-only draft. No --check either: agent-ask refuses one on an
 # approval, so reap cancels it when the PR merges or closes without it (merge_ask_drop). Nothing for another color, an
-# unrecorded session, a head it already asked about, or a PR pr_open_at_filing's live read no longer finds open at
+# unrecorded session, a head whose ask is not cancelled, or a PR pr_open_at_filing's live read no longer finds open at
 # <head>; a post no ask took is logged and asked again next pass.
 merge_ask() {
-  local pr project prof title at b p id
+  local pr project prof title old at b p id
   [ "$4" = green ] && [ -n "$3" ] && [ "$5" != unrecorded ] && human_approves_pr "$2" || return 0
-  IFS=$'\x1f' read -r pr project prof title at < <(jq -r '[.pr // "", .project // "", .profile // "", .title // "", (.merge_ask // "" | split(" ")[1] // "")] | join("\u001f")' <<<"$2")
-  [ "$at" != "$3" ] && pr_open_at_filing "$1" "$2" "$3" || return 0
+  IFS=$'\x1f' read -r pr project prof title old < <(jq -r '[.pr // "", .project // "", .profile // "", .title // "", .merge_ask // ""] | join("\u001f")' <<<"$2")
+  read -r old at <<<"$old"
+  # an ask cancelled at this head (expire, or by hand) asked nobody, so it asks again
+  [ "$at" = "$3" ] && [ "$(sed -n 's/^status: //p' <<<"$(ask_show "$old")")" != cancelled ] && return 0
+  pr_open_at_filing "$1" "$2" "$3" || return 0
   b=$(project_board "$project"); p=${b:-$project}
   if ! id=$(ask_post --kind approval --project "${p:-agent-runtime}" ${prof:+--profile "$prof"} --options "$MERGE_OPTS" \
       --recommend approve --why "its checks are green at this head; approve once its text reads right to you" \
