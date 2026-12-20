@@ -207,15 +207,21 @@ rust_inputs_missing() {
 
 # The picker reads a test's dependencies from the names in it, and a directory only as
 # `<dir>/`. A recursive grep, find, rg, git grep or git ls-files over $REPO_ROOT that names no
-# such directory depends on files the picker cannot see, so it belongs in this file.
+# such directory depends on files the picker cannot see, so it belongs in this file. A variable
+# set to the repo root (X=$(cd "$BATS_TEST_DIRNAME/../.." && pwd), X=$REPO_ROOT) counts as
+# $REPO_ROOT: the rust-inputs check scanned through root=$(cd ... && pwd -P), this guard missed it,
+# and it sat in unit/pick_part3.bats until #6029 merged red (ar-10271).
 @test "a test that scans the tree names its directory as the picker reads it, or lives here" {
-  local scan='git -C "?\$\{?REPO_ROOT\}?"? (grep|ls-files)|(grep -[A-Za-z]*[rR][A-Za-z]*|(^|[^A-Za-z_-])find|(^|[^A-Za-z_-])rg) [^|]*\$\{?REPO_ROOT'
-  local seen='\$\{?REPO_ROOT\}?"?/[^"'"'"' ]+/["'"'"' *);]'
-  local broad f hits bad=
+  local alias='s/^[[:space:]]*(local[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=("?\$\(cd "?\$\{?BATS_TEST_DIRNAME\}?\/\.\.\/\.\."? && pwd|"?\$\{?REPO_ROOT\}?"?([[:space:];]|$)).*/\2/p'
+  local broad f roots scan seen hits bad=
   broad=$(sed -n 's#^\([a-z]*/[^[:space:]#]*\.bats\).*#\1#p' "$REPO_ROOT/tests/broad.txt")
   cd "$REPO_ROOT/tests"
   for f in unit/*.bats integ/*.bats ui/*.bats; do
     grep -qxF "$f" <<<"$broad" && continue
+    roots=$(sed -nE "$alias" "$f" | grep -vx REPO_ROOT | sort -u | paste -sd'|')
+    roots=REPO_ROOT${roots:+|$roots}
+    scan='git -C "?\$\{?('"$roots"')\}?"? (grep|ls-files)|(grep -[A-Za-z]*[rR][A-Za-z]*|(^|[^A-Za-z_-])find|(^|[^A-Za-z_-])rg) [^|]*\$\{?('"$roots"')'
+    seen='\$\{?('"$roots"')\}?"?/[^"'"'"' ]+/["'"'"' *);]'
     hits=$(grep -nE -- "$scan" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | grep -vF -- '--error-unmatch' |
       grep -vE -- "$seen" | cut -d: -f1 | paste -sd,)
     [ -n "$hits" ] && bad+="$f:$hits"$'\n'
