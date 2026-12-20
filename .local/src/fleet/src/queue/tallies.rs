@@ -36,7 +36,7 @@ use super::order::{self, Counts};
 use super::reads::{locked, print, setting};
 use super::{admit, admitops, items, owners};
 use crate::clock;
-use crate::json::{self, Value};
+use crate::json::Value;
 use agent_core::admission::Table;
 
 /// owner-check's exit when a live item already owns what it asks about.
@@ -71,8 +71,7 @@ pub fn mix(args: &[String]) -> i32 {
         Ok(s) => s,
         Err(rc) => return rc,
     };
-    let (rc, text) = s.glue(&["class-cfg", "--mix"]);
-    let Some(cfg) = (rc == 0).then(|| json::parse(&text)).flatten() else {
+    let Some(cfg) = super::glue::class_cfg(true) else {
         let file = add::env("AGENT_QUEUE_CLASSES").unwrap_or_else(|| {
             format!(
                 "{}/.config/fleet-dispatch/classes.json",
@@ -445,6 +444,7 @@ fn owned(items: &[owners::Item], q: &OwnerAsks) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json;
 
     fn args(s: &str) -> Vec<String> {
         s.split(' ').map(String::from).collect()
