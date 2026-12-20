@@ -8,8 +8,10 @@ pub mod held;
 pub mod hosts;
 pub mod launch;
 pub mod restore;
+pub mod rollup;
 pub mod start;
 pub mod trainee;
+pub mod verdicts;
 
 use crate::json::Value;
 

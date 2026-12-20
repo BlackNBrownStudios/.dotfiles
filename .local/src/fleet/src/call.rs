@@ -14,6 +14,11 @@ pub struct Call {
     pub(crate) flags: Vec<(String, String)>,
 }
 
+/// The value of `flag`, or the refusal that names the op and the flag.
+pub fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
+    c.flag(flag).ok_or_else(|| format!("{} needs {flag}", c.op))
+}
+
 impl Call {
     /// `switches` are the flags that take no value. A bare `--` ends the flags: every argument after
     /// it is a word, so a text that opens with `--` is not read as one.
@@ -50,11 +55,6 @@ impl Call {
             Some((k, _)) => Err(format!("{}: no flag {k}", self.op)),
             None => Ok(()),
         }
-    }
-
-    /// The value of a flag the op cannot run without; its absence names the op and the flag.
-    pub fn need(&self, name: &str) -> Result<&str, String> {
-        self.flag(name).ok_or(format!("{} needs {name}", self.op))
     }
 
     pub fn word(&self, i: usize, what: &str) -> Result<&str, String> {

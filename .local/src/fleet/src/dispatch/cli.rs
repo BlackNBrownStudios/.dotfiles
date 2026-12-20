@@ -21,11 +21,18 @@
 //! host-fails --days N [--me H --ten E]   `agent-queue list --json --state done` -> each worker's failure rate; `{}` for a list that does not read (hosts.sh)
 //! draft-scope                            a board's `<id>\t<row text>` lines -> the ids a draft dispatches (fill.sh, row-facts.sh)
 //! item-cause --fallback KEY              an item's JSON -> the cause an ask about it is keyed by (adopt.sh, settle.sh)
+//! rollup-trainee --since S --stamps JSON --lane-runs FILE | rollup-ends --since S --stamps JSON (done items as JSON lines on stdin) | rollup-events --since S --stamps JSON --lane-events FILE
+//!                                        the causes of runs that did not land as `kind cid cause title n pairs hs why` lines; an unreadable log is exit 1 for rollup-trainee, nothing for rollup-events (ladder.sh)
+//! rollup-open CID... < board             `cid TAB text` for each cid an open fleet-dispatch row holds (ladder.sh)
+//! judge-schema --schema FILE --n N --rules JSON --caps JSON   the schema held to the call's rows (verdicts.sh)
+//! judge-missing --got FILE < rows        each row (JSON lines) no verdict line of FILE names (verdicts.sh)
+//! capability-names [CLASS...] < keys     the JSON array a verdict's `capability` is one of (verdicts.sh)
 
-use super::{board, held, hosts, launch, restore, start, trainee};
-use crate::call::{emit, front, say, Call};
+use super::{board, held, hosts, launch, restore, rollup, start, trainee, verdicts};
+use crate::call::{emit, front, need, say, Call};
 use crate::clock;
 use crate::json::{self, Value};
+use std::io::ErrorKind;
 
 /// The item's JSON on stdin: empty stdin is null; a text that does not parse refuses the call.
 fn item(c: &Call) -> Result<Value, String> {
@@ -121,23 +128,53 @@ const OPS: &[(&str, &[&str], usize, Op)] = &[
         Ok(0)
     }),
     ("item-cause", &["--fallback"], 0, |c| {
-        let fallback = c.need("--fallback")?;
+        let fallback = need(c, "--fallback")?;
         let item = json::parse(c.stdin_text()?.trim());
         emit(board::item_cause(item.as_ref(), fallback));
+        Ok(0)
+    }),
+    (
+        "rollup-trainee",
+        &["--since", "--stamps", "--lane-runs"],
+        0,
+        rollup_trainee,
+    ),
+    ("rollup-ends", &["--since", "--stamps"], 0, rollup_ends),
+    (
+        "rollup-events",
+        &["--since", "--stamps", "--lane-events"],
+        0,
+        rollup_events,
+    ),
+    ("rollup-open", &[], usize::MAX, |c| {
+        lines(rollup::open(&c.stdin_text()?, &c.words))
+    }),
+    (
+        "judge-schema",
+        &["--schema", "--n", "--rules", "--caps"],
+        0,
+        judge_schema,
+    ),
+    ("judge-missing", &["--got"], 0, |c| {
+        let got = c.read_file("verdicts", need(c, "--got")?)?;
+        lines(verdicts::missing(&c.stdin_text()?, &got))
+    }),
+    ("capability-names", &[], usize::MAX, |c| {
+        emit(verdicts::capability_names(&c.stdin_text()?, &c.words));
         Ok(0)
     }),
 ];
 
 /// A flag's value as a whole number; its absence or any other text refuses the call.
 fn int(c: &Call, flag: &str) -> Result<i64, String> {
-    let v = c.need(flag)?;
+    let v = need(c, flag)?;
     v.parse()
         .map_err(|_| format!("{}: {flag} {v} is not a whole number", c.op))
 }
 
 fn pass_held(c: &Call) -> Result<i32, String> {
     // an unreadable record is none, as the bash's `cat 2>/dev/null` read it
-    let rec = std::fs::read(c.need("--file")?).unwrap_or_default();
+    let rec = std::fs::read(need(c, "--file")?).unwrap_or_default();
     let items = json::values(&c.stdin_text()?);
     emit(held::pass_held(&String::from_utf8_lossy(&rec), &items).to_json());
     Ok(0)
@@ -164,6 +201,61 @@ fn host_fails(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
+fn json_of(c: &Call, flag: &str) -> Result<Value, String> {
+    json::parse(need(c, flag)?).ok_or(format!("{} {flag} is not JSON", c.op))
+}
+
+fn lines(out: Vec<String>) -> Result<i32, String> {
+    if !out.is_empty() {
+        emit(out.join("\n"));
+    }
+    Ok(0)
+}
+
+fn rollup_trainee(c: &Call) -> Result<i32, String> {
+    let log = c.read_file("lane runs", need(c, "--lane-runs")?)?;
+    lines(rollup::trainee(
+        &log,
+        need(c, "--since")?,
+        &json_of(c, "--stamps")?,
+    )?)
+}
+
+fn rollup_ends(c: &Call) -> Result<i32, String> {
+    let items = c.stdin_text()?;
+    lines(rollup::ends(
+        &items,
+        need(c, "--since")?,
+        &json_of(c, "--stamps")?,
+    )?)
+}
+
+fn rollup_events(c: &Call) -> Result<i32, String> {
+    let log = match std::fs::read(need(c, "--lane-events")?) {
+        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) => {
+            return Ok(0)
+        }
+        Err(e) => return Err(format!("{}: lane events: {e}", c.op)),
+    };
+    lines(rollup::events(
+        &log,
+        need(c, "--since")?,
+        &json_of(c, "--stamps")?,
+    )?)
+}
+
+fn judge_schema(c: &Call) -> Result<i32, String> {
+    let schema = c.read_file("schema", need(c, "--schema")?)?;
+    emit(verdicts::schema(
+        &schema,
+        json_of(c, "--n")?,
+        &json_of(c, "--rules")?,
+        json_of(c, "--caps")?,
+    )?);
+    Ok(0)
+}
+
 fn claude_only(c: &Call) -> Result<i32, String> {
     // jq -e read a text that is no JSON, or none, as false
     let text = c.stdin_text()?;
@@ -173,7 +265,7 @@ fn claude_only(c: &Call) -> Result<i32, String> {
 
 fn harness_key_file(c: &Call) -> Result<i32, String> {
     let h = c.word(0, "a harness")?;
-    let f = c.need("--harnesses")?;
+    let f = need(c, "--harnesses")?;
     let map = match std::fs::read_to_string(f).map(|t| json::parse(t.trim())) {
         Ok(Some(m)) => m,
         Ok(None) => return Err(format!("harness-key-file: {f} is no JSON value")),
