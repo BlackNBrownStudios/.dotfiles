@@ -1344,3 +1344,5 @@ pub fn history(line: &Line, channels: &[Release]) -> Vec<Shipment> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod uncut_tests;
