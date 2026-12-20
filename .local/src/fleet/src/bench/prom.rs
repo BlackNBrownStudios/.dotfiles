@@ -552,6 +552,44 @@ pub fn result_rows(ans: &Value, waiting: bool) -> Result<String, String> {
     Ok(out)
 }
 
+/// `reduce ... (.; .[a][b] = v)` over (a, b, v) rows: `{a: {b: v}}`, each key in its first place
+/// and holding its last value.
+pub(crate) fn nest(rows: impl IntoIterator<Item = (String, String, Value)>) -> Value {
+    let mut t: Vec<(String, Vec<(String, Value)>)> = Vec::new();
+    for (a, b, v) in rows {
+        let i = match t.iter().position(|(k, _)| *k == a) {
+            Some(i) => i,
+            None => {
+                t.push((a, Vec::new()));
+                t.len() - 1
+            }
+        };
+        let row = &mut t[i].1;
+        match row.iter_mut().find(|(k, _)| *k == b) {
+            Some(slot) => slot.1 = v,
+            None => row.push((b, v)),
+        }
+    }
+    Value::Obj(t.into_iter().map(|(k, r)| (k, Value::Obj(r))).collect())
+}
+
+/// core.sh's prom_snapshot: prom_rows' `metric, label, value` lines as `{metric: {label: value}}`.
+/// A line with fewer than three fields, or a value that reads as no number, fails it whole, as
+/// the jq's error did.
+pub fn snapshot(rows: &str) -> Result<Value, String> {
+    let rows = rows.strip_suffix('\n').unwrap_or(rows);
+    let mut out = Vec::new();
+    for line in rows.split('\n') {
+        let f: Vec<&str> = line.split('\t').collect();
+        let [a, b, v, ..] = f[..] else {
+            return Err(format!("prom row {line:?} has no value"));
+        };
+        let n = json::tonumber(v).ok_or_else(|| format!("{v:?} cannot be parsed as a number"))?;
+        out.push((a.to_string(), b.to_string(), n));
+    }
+    Ok(nest(out))
+}
+
 /// A field as awk compares a strnum: its number when the whole field reads as one (blanks around
 /// it allowed); none otherwise, a row this read leaves out.
 fn awk_num(s: &str) -> Option<f64> {
@@ -583,6 +621,15 @@ pub fn tsv_window(text: &str, t: f64, old: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_nests_rows_and_fails_on_a_short_one() {
+        let s = snapshot("cc:a\tx\t1\ncc:b\ty\t0.50\ncc:a\tz\t2\ncc:a\tx\t3\n").unwrap();
+        assert_eq!(s.to_json(), r#"{"cc:a":{"x":3,"z":2},"cc:b":{"y":0.50}}"#);
+        assert!(snapshot("cc:a\tx\n").is_err());
+        assert!(snapshot("cc:a\tx\tmany\n").is_err());
+        assert!(snapshot("").is_err());
+    }
 
     #[test]
     fn vitals_table_reads_as_the_jq_did() {

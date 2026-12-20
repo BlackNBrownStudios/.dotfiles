@@ -130,6 +130,23 @@ item_write_ok() {
   [ "${AQ_HELD-}" = excl ] || die "$1 was to be written without the queue lock (${FUNCNAME[*]:1}): nothing was written"
 }
 
+# outcome_store <op> <args>... -- a store op of the outcome stamp (fleet src/queue/outcome.rs, which holds the rule), with
+# what it reads past the item's header: kinds.json (fleet-dispatch's DISPATCH_KINDS), each kind's exit, and UNRATED_ENDS.
+# backfill-outcome calls it too.
+outcome_store() {
+  local op="$1"
+  shift
+  aq_store "$op" --kinds "${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}" --unrated "$UNRATED_ENDS" "$@"
+}
+
+# stamp_outcome <file> -- write the done item's outcome: from its own header, with the lock held. A cancel's close
+# calls it (cancel_close; a native move done stamps it in process), and so does a set on a done item, since status,
+# pr, type or from can change.
+stamp_outcome() {
+  item_write_ok "$1"
+  outcome_store outcome-stamp "$1" --held || store_rc $?
+}
+
 # find_item <slug> [any [<sid>]] -> the active item with that slug; `any` falls back to the latest finished
 # one, so `show` and `set` reach a done item; <sid> prefers the latest finished one naming that session when
 # the active copy does not. A slug with more than one active file is one item written twice: store_rc stops the command. With no lock held, the op looks again under the shared lock before

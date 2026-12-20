@@ -734,7 +734,7 @@ settle_answer() {
       ( lock; settle_chain "$slug" || { unlock; exit 0; }
         settle_unstamp || { unlock; exit 1; }
         unlock
-        ( cmd_reopen "$slug" --queue --why "retry: ask $aid on the ${#chain[@]} items after it" ); rc=$?
+        "$AQ_BIN/agent-queue" reopen "$slug" --queue --why "retry: ask $aid on the ${#chain[@]} items after it"; rc=$?
         lock; f="$(find_item "$slug")"; [ -z "$f" ] || fm_set "$f" settle_retry "$aid" || rc=1; unlock; exit "$rc" ) ;;
     return | drop)
       ( lock; settle_chain "$slug" || { unlock; exit 0; }
