@@ -129,9 +129,11 @@ pub(crate) fn evidenced(row: &str) -> Result<bool> {
     Ok(admitting(admission::table(), &reasons::load()?).contains(&s.as_str()))
 }
 
-/// The reasons a plan phase's split is admitted at below high: its passes are the phase's own fault
-/// or epic work, never a feature or polish the session thought of on the way (ar-5824 review).
-const SPLIT: [&str; 2] = ["fault", "epic-turn"];
+/// The reasons a plan phase's split is admitted at below high: its pass is the phase's own epic
+/// work, never a feature or polish the session thought of on the way (ar-5824 review). A normal
+/// fault it finds is a phase of its plan (`agent-queue add --plan --phase`, planning.md "Found
+/// work") or an improvement, so `fault` is not one (ar-10721: 11 such rows reached the board).
+const SPLIT: [&str; 1] = ["epic-turn"];
 
 /// Whether the gate's refusal of `row` is lifted by the pass it comes from: a plan phase's split
 /// ([`split_admits`]) or a verify pass's gap under its epic ([`verify_gap`]). `from` is the queue
@@ -515,20 +517,55 @@ mod tests {
             crate::project_tasks::origin_item("fix(rest): focus pass #normal"),
             None
         );
-        // A pass of the phase is its fault or epic work; polish or a feature from it is not.
-        assert!(split_reason(
-            "fix(views): focus pass over the 43 views rows #normal #why/fault"
-        ));
+        // A pass of the phase is its epic work; a normal fault, polish or a feature from it is not.
         assert!(split_reason(
             "feat(x): the next step #normal #why/epic-turn"
         ));
         for row in [
+            "fix(views): focus pass over the 43 views rows #normal #why/fault",
             "chore(ui): a nicer empty state #low #why/upkeep",
             "feat(ui): a new view #normal #why/feature",
             "fix(ui): no reason #normal",
         ] {
             assert!(!split_reason(row), "{row}");
         }
+    }
+
+    /// ar-10721: a plan phase's normal-priority fault follow-up is refused, as `intake_refusal`
+    /// judges it (the gate's refusal, lifted only by `pass_admits`); its epic pass and an evidenced
+    /// fault from the same phase still reach the board.
+    #[test]
+    fn a_plan_phase_fault_follow_up_is_refused_and_its_epic_pass_and_a_runtime_fault_pass() {
+        let root = std::env::temp_dir().join(format!("gate-split-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let p = crate::config::test_profile(&root.to_string_lossy());
+        std::fs::create_dir_all(&p.state_dir).unwrap();
+        let mut phase = Event::new("added", "agent-runtime", "", "feat(x): P2 the phase");
+        phase.id = Some("ar-5604".into());
+        phase.origin = Some(crate::project_tasks::ORIGIN_PLAN.into());
+        std::fs::write(
+            ingest::path(&p),
+            format!("{}\n", serde_json::to_string(&phase).unwrap()),
+        )
+        .unwrap();
+        let t = admission::fixture();
+        let refused = |row: &str| {
+            refusal_in(&t, &list(), "agent-runtime", row, None)
+                .filter(|_| !pass_admits(&p, Some("ar-5604"), row))
+        };
+        let fault = "- [ ] fix(hub): the clock test flakes #normal #why/fault";
+        let why = refused(fault).expect("a plan phase's normal fault is admitted");
+        assert!(why.contains(GATE_MARK), "{why}");
+        // NEGATIVE CONTROLS: the phase's epic pass and an evidenced fault pass, and the epic pass
+        // passes only by its plan phase, not from an item no plan filed.
+        let epic_turn = "- [ ] feat(x): the next step #normal #why/epic-turn";
+        assert_eq!(refused(epic_turn), None);
+        assert!(!pass_admits(&p, Some("ar-9"), epic_turn));
+        assert_eq!(
+            refused("- [ ] fix(hub): the clock stops every night #high #why/runtime-fault"),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
