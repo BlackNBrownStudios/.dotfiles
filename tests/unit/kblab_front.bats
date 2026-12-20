@@ -27,10 +27,11 @@ backends() {
 # views: the files that are a view of the fleet: the waybar modules and config, the Hyprland binds, the
 # tmux fleet and questions panels, agent-panel's sources, the nvim cockpit and the Termux tools.
 views() {
-  git -C "$REPO_ROOT" ls-files -- '.config/waybar/*.sh' '.config/waybar/config.*' '.local/lib/waybar-config.sh' \
-    '.config/hypr/conf/*.lua' '.local/src/tmux/fleet.sh' '.local/src/tmux/questions.sh' \
-    '.local/src/agent-panel/src/*.rs' '.config/nvim/local-plugins/notes.nvim/lua/notes/cockpit.lua' \
-    '.local/bin/termux-*' '.local/bin/notes-termux-bootstrap' | sort
+  git -C "$REPO_ROOT" ls-files -- "$REPO_ROOT/.config/waybar/"'*.sh' "$REPO_ROOT/.config/waybar/"'config.*' \
+    "$REPO_ROOT/.local/lib/"'waybar-config.sh' "$REPO_ROOT/.config/hypr/conf/"'*.lua' \
+    "$REPO_ROOT/.local/src/tmux/"'fleet.sh' "$REPO_ROOT/.local/src/tmux/"'questions.sh' \
+    "$REPO_ROOT/.local/src/agent-panel/src/"'*.rs' "$REPO_ROOT/.config/nvim/local-plugins/notes.nvim/lua/notes/"'cockpit.lua' \
+    "$REPO_ROOT/.local/bin/"'termux-*' "$REPO_ROOT/.local/bin/"'notes-termux-bootstrap' | sort
 }
 
 # uses <file>: how many lines of a view run a backend as a command (comments left out): the tool's name,
