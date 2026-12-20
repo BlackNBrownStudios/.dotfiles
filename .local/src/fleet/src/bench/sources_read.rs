@@ -13,9 +13,6 @@ use std::fs::{self, File};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// Seconds a VictoriaMetrics read may take when PROM_TIMEOUT is unset, as prom.sh's `_prom_get`.
-const VM_TIMEOUT: &str = "10"; // mechanism: a guard on a dead endpoint
-
 /// The settings and commands source_attr reads with.
 pub struct Reads<'a> {
     pub now: i64,
@@ -166,34 +163,18 @@ fn read_cached(cache: Option<&Path>, argv: &[String]) -> (i32, String) {
     (rc, fs::read_to_string(&out).unwrap_or_default())
 }
 
-/// core.sh vm_map: an instant query of VictoriaMetrics at `t` (prom.sh vm_q's curl) as
-/// `{<label>: value}`, a series with no such label under `-`; none when the endpoint is unset, does
-/// not answer success, or answers a value that is no number.
+/// core.sh vm_map: an instant query of VictoriaMetrics at `t` ([`agent_core::prom::api`], the reader
+/// prom.sh's vm_q wraps) as `{<label>: value}`, a series with no such label under `-`; none when the
+/// endpoint is unset, does not answer success, or answers a value that is no number.
 fn vm_map(base: Option<&str>, label: &str, q: &str, t: i64) -> Option<Value> {
     let base = base.filter(|b| !b.is_empty())?;
-    let timeout = std::env::var("PROM_TIMEOUT")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| VM_TIMEOUT.into());
-    let argv: Vec<String> = [
-        "curl",
-        "-sf",
-        "-m",
-        &timeout,
-        "-G",
-        &format!("{base}/api/v1/query"),
-        "--data-urlencode",
-        &format!("query={q}"),
-        "--data-urlencode",
-        &format!("time={t}"),
-    ]
-    .map(String::from)
-    .into();
-    vm_object(&ok_text(&argv)?, label)
+    let t = t.to_string();
+    let body = agent_core::prom::api(base, "query", &[("query", q), ("time", &t)]).ok()?;
+    vm_object(&body, label)
 }
 
 /// vm_map's jq over one answer: `[.data.result[] | {key: (.metric[$l] // "-"), value: (.value[1]
-/// | tonumber)}] | from_entries`, after `_prom_get`'s `.status == "success"`.
+/// | tonumber)}] | from_entries`, after the reader's `.status == "success"`.
 fn vm_object(text: &str, label: &str) -> Option<Value> {
     let v = json::parse(text)?;
     if v.at("status").as_str() != Some("success") {

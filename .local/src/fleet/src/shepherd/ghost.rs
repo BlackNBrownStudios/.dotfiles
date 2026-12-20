@@ -23,7 +23,7 @@ fn ghost_candidates(ctx: &Ctx) -> Result<Vec<(String, String)>, ()> {
         "github_actions_job_waiting{{stuck=\"true\",forge=\"github\"}} >= {}",
         ctx.ghost_age_h * 3600
     );
-    let json = sys::prom_q(&q).map_err(|_| ())?;
+    let json = agent_core::prom::q(&q, None).map_err(|_| ())?;
     let re = Ere::new(RUN_URL);
     let doc = crate::json::parse(&json).unwrap_or(Value::Null);
     let mut runs: Vec<(String, String)> = doc
@@ -298,7 +298,7 @@ fn sweep_holder(pool: &str) -> Result<Option<Holder>, ()> {
     let q = format!(
         "github_runner_state{{state=\"running\"}} and on (name) label_replace(ci_runner_job{{kind=\"{pool}\"}}, \"name\", \"$1\", \"runner\", \"(.+)\")"
     );
-    let json = sys::prom_q(&q).map_err(|_| ())?;
+    let json = agent_core::prom::q(&q, None).map_err(|_| ())?;
     let doc = crate::json::parse(&json).ok_or(())?;
     let Value::Arr(result) = doc.at("data").at("result") else {
         return Err(());

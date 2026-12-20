@@ -66,8 +66,9 @@ echo "$*" >> "$HOME/panel.calls"; exit "${STUB_PANEL_RC:-0}"'
 esac'
   # `skill <name>` reads the conf's SKILL=; STUB_SKILL stands for it (unset: the conf names none)
   stub agentctl 'if [ "$1" = skill ]; then echo "${STUB_SKILL-fleet-lead}"; else echo "$*" >> "$HOME/agentctl.calls"; fi'
-  export PROM_LIB="$HOME/prom-stub.sh"
-  cat > "$PROM_LIB" <<'STUB'
+  # The shepherd reads Prometheus in process (agent_core::prom) over curl at CC_PROM_URL.
+  export CC_PROM_URL=http://prom.test
+  prom_stub <<'STUB'
 prom_q() {
   [ -z "${STUB_PROM_FAIL:-}" ] || return 1
   printf '{"status":"success","data":{"result":%s}}' "${STUB_K3S:-[{\"metric\":{\"component\":\"nodes\"\},\"value\":[0,\"0\"]\}]}"
@@ -79,6 +80,14 @@ echo "holder=$FLEET_SHEPHERD_HOLDER account=${AGENTCTL_ACCOUNT:-}" >> "$HOME/run
 }
 
 stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"; }
+
+# prom_stub: a curl that answers a Prometheus read with the prom_q function on stdin, called with the
+# query curl was handed; prom_q's exit code is curl's.
+prom_stub() {
+  stub curl "$(cat)
+q=''; for a; do case \$a in query=*) q=\${a#query=} ;; esac; done
+prom_q \"\$q\""
+}
 
 # doc <sessions-json> [main-json]: with the vocab fleet-sessions writes, whose `finished` the shepherd reads
 doc() {

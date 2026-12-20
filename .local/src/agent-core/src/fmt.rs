@@ -47,7 +47,7 @@ pub fn tokens(n: Option<f64>) -> String {
     }
 }
 
-/// 45s, 36m, 2h28m, 3d4h, as `prom_dur` in `.local/lib/prom.sh`; `-` for no number.
+/// 45s, 36m, 2h28m, 3d4h (`prom_dur` in `.local/lib/prom.sh` prints it through [`crate::prom::dur`]); `-` for no number.
 pub fn dur_secs(secs: f64) -> String {
     if !secs.is_finite() || secs < 0.0 {
         return "-".into();
