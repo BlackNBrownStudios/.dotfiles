@@ -550,13 +550,13 @@ dispatch_land() {
   "${run[@]}" agent-land "$@"
 }
 
-# adopt_due -- a watch of ADOPT_WATCHES reads TRIP and has probed since the last adoption ($DIR/adopt-prs).
+# adopt_due -- a watch of ADOPT_WATCHES (agent-queue store adopt-watches, fleet src/queue/redclose.rs) reads TRIP and has probed since the last adoption ($DIR/adopt-prs).
 # A session that ends without landing its PR emits nothing, so the watch's probe is the one signal, and
 # one adoption a probe keeps this to the watch's cadence with no timer of its own. agent-land's recheck after it lands an
-# adopted PR (watch_gate_adopt) counts as a probe: a pass then adopts only PRs no item names yet.
+# adopted PR (its watch-gate store op) counts as a probe: a pass then adopts only PRs no item names yet.
 adopt_due() {
   local w
-  for w in $ADOPT_WATCHES; do [ "$(cat "$ADOPT_WATCH_DIR/$w.state" 2>/dev/null)" = TRIP ] && [ "$ADOPT_WATCH_DIR/$w.lastrun" -nt "$DIR/adopt-prs" ] && return 0; done; return 1
+  for w in $(agent-queue store adopt-watches); do [ "$(cat "$ADOPT_WATCH_DIR/$w.state" 2>/dev/null)" = TRIP ] && [ "$ADOPT_WATCH_DIR/$w.lastrun" -nt "$DIR/adopt-prs" ] && return 0; done; return 1
 }
 
 # adopt_task <ref> <title> -> the task of an item cmd_adopt_prs files: what land_brief and fix_ci_brief
@@ -598,7 +598,7 @@ adopt_head() {
 # one, which fleet-bench names host/owner/repo#N: its item records the bare owner/repo#N, as every Forgejo item does
 # (ar-9902). A PR on neither forge is left alone. A PR whose item (pr-<owner>-<repo>-<N>) exists in any state has had
 # its owner: it stays on the watch for a red session, never adopted twice. Once it queues any owner it rechecks
-# each of ADOPT_WATCHES (adopt_recheck), as agent-land does on an adopted PR's merge (watch_gate_adopt).
+# each of ADOPT_WATCHES (adopt_recheck), as agent-land does on an adopted PR's merge (its watch-gate store op).
 cmd_adopt_prs() {
   local dry='' prs full ref url checks mergeable title class repo project slug owner why head it out rc as=() adopted=''
   case "$*" in
@@ -664,8 +664,8 @@ cmd_adopt_prs() {
 # new probe for adopt_due. A unit still running from an earlier pass makes the start fail: that recheck covers this one.
 adopt_recheck() {
   systemd-run --user --unit=fleet-dispatch-adopt-recheck --collect --quiet --property=WorkingDirectory=/ "--setenv=PATH=$PATH" -- bash -c \
-    'for w in $1; do watch-companion-loop recheck "$w" >/dev/null 2>&1; done; touch "$2"' _ "$ADOPT_WATCHES" "$DIR/adopt-prs" >/dev/null 2>&1 ||
-    logline "adopt-prs: the recheck of $ADOPT_WATCHES did not start (its unit still running, or no user systemd), so the next probe reads them"
+    'for w in $1; do watch-companion-loop recheck "$w" >/dev/null 2>&1; done; touch "$2"' _ "$(agent-queue store adopt-watches)" "$DIR/adopt-prs" >/dev/null 2>&1 ||
+    logline "adopt-prs: the recheck of the adopt watches did not start (its unit still running, or no user systemd), so the next probe reads them"
 }
 
 # pr_event <ledger> -> what the PR of a why=pr ledger (its pr=<owner>/<repo>#<N>) did, read from the PR store
