@@ -64,6 +64,11 @@ pub(crate) fn blank(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
 }
 
+/// `s[p]` starts a word: the line start, or a blank or a byte of `set` before it.
+pub(crate) fn sep_before(s: &[u8], p: usize, set: &[u8]) -> bool {
+    p == 0 || blank(s[p - 1]) || set.contains(&s[p - 1])
+}
+
 /// The records awk reads from `text`: its lines split at `\n`, a final newline ending the last one.
 pub(crate) fn records(text: &[u8]) -> Vec<&[u8]> {
     let mut v: Vec<&[u8]> = text.split(|b| *b == b'\n').collect();

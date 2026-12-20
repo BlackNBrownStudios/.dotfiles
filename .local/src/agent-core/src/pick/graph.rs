@@ -10,7 +10,7 @@
 //! settle.sh pulled agent-queue and the 30 libs it sources into the call closure, and #4622 picked
 //! 173 of 338 unit files (ar-7619). Bytes, and sets in byte order.
 
-use super::{blank, records, uncomment};
+use super::{blank, records, sep_before, uncomment};
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -35,9 +35,7 @@ fn name_byte(c: u8) -> bool {
 }
 
 /// What a command word can follow: a blank or `;&|({`, or the line start.
-fn after_sep(s: &[u8], i: usize) -> bool {
-    i == 0 || blank(s[i - 1]) || b";&|({".contains(&s[i - 1])
-}
+const CMD_SEP: &[u8] = b";&|({";
 
 /// The lines of a `read -r` loop: each record less its leading and trailing blanks and tabs.
 pub fn read_lines(text: &[u8]) -> Vec<&[u8]> {
@@ -135,7 +133,7 @@ fn expand(line: &mut Vec<u8>) -> bool {
 /// phase_close.bats (ar-10305).
 pub fn sources(s: &[u8]) -> bool {
     (0..s.len()).any(|i| {
-        after_sep(s, i)
+        sep_before(s, i, CMD_SEP)
             && [&b"."[..], b"source", b"lazy_lib"]
                 .iter()
                 .any(|w| s[i..].starts_with(w) && s.get(i + w.len()).is_some_and(|c| blank(*c)))
@@ -146,7 +144,7 @@ pub fn sources(s: &[u8]) -> bool {
 /// variable (`. "$VAR"`).
 fn sources_var(s: &[u8]) -> bool {
     (0..s.len()).any(|i| {
-        if !after_sep(s, i) {
+        if !sep_before(s, i, CMD_SEP) {
             return false;
         }
         let Some(w) = [&b"."[..], b"source"]

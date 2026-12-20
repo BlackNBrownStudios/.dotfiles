@@ -22,7 +22,7 @@
 use super::code::{code, execs, nocomment, prefixes, runs, scan};
 use super::graph::{read_lines, Repo};
 use super::span::{skip_blank, Spans};
-use super::{blank, records};
+use super::{blank, records, sep_before};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// A body that can call: a file's top-level code, a function (its 1-based id) or a dispatcher arm.
@@ -86,10 +86,6 @@ impl Index {
             }
         }
     }
-}
-
-fn sep_before(s: &[u8], p: usize, set: &[u8]) -> bool {
-    p == 0 || blank(s[p - 1]) || set.contains(&s[p - 1])
 }
 
 /// `s[i..]` starts with `kw` and no `[A-Za-z0-9_]` follows it.
@@ -704,11 +700,11 @@ fn walk(w: &mut Walk, r: &Reader, files: &[Vec<u8>]) {
     while lv <= w.maxq {
         let mut qi = 0;
         while qi < w.q.len() {
-            let (n, sc, d) = w.q[qi].clone();
             qi += 1;
-            if d != lv {
+            if w.q[qi - 1].2 != lv {
                 continue;
             }
+            let (n, sc, d) = w.q[qi - 1].clone();
             for k in r.ix.idx.get(&n).into_iter().flatten() {
                 w.hit(r, files, *k, sc, d);
             }
