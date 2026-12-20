@@ -597,7 +597,7 @@ start_failed_end() {
 }
 
 # pick_holds <item json> -- pick_item's holds on an item with a place, read in turn until one holds: the tools
-# lease for a needs:cluster item, or one in a repo the forge bot only reads, or the fleet lease for a needs:lease one, placed where it is not (lease_why, its place in pick_item's host), the cluster
+# lease for a needs:cluster or needs:fleet-ssh item, or one in a repo the forge bot only reads, or the fleet lease for a needs:lease one, placed where it is not (lease_why, its place in pick_item's host), the cluster
 # for cluster work, then, for a start here, a checkout of its repo here (here_clone_why)
 # and its harness's login here (here_harness_why), and a free worktree slot of its repo here (slot_full). It sets pick_item's why, cause
 # and kind and counts the hold in chit (bash scope is dynamic), and reads the cluster once a pick (cread).
