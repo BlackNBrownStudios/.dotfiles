@@ -126,14 +126,14 @@ idle_of() { jq -c '[.projects[].epics[] | {key: .id, value: [.idle_h, .idle_coun
   board_rows '["of/gm-1"]'
   jq -cn '{slug: "q1", project: "game", mode: "oneshot", state: "review", row: "game:gm-3", pr: "o/r#7",
            merge_ask: "mAsk01 4bc4e3c", validate: "v1"},
-          {slug: "v1", project: "game", mode: "oneshot", state: "queued", after: "q1", review_pr: "o/r#7"}' > "$SANDBOX/all-items.jsonl"
+          {slug: "v1", project: "game", mode: "oneshot", state: "queued", after: "q1", review_pr: "o/r#7", hold: "after q1"}' > "$SANDBOX/all-items.jsonl"
   ask_line mAsk01 pending > "$ASKSALL"
   run "$SUBJECT" epics --json
   run jq -c '.projects[0].epics[0].blocked_by' <<<"$output"
   assert_output '["review q1 (o/r#7)","ask mAsk01","queued v1, #1 of 1"]'
-  # once the merge is approved and the validate item runs, review names only the running check
+  # once the merge is approved and the validate item runs, review names only the running check, found by its after: link
   ask_line mAsk01 answered "$(iso 60)" > "$ASKSALL"
-  jq -c 'if .slug == "v1" then .state = "running" else . end' "$SANDBOX/all-items.jsonl" > "$SANDBOX/i" && mv "$SANDBOX/i" "$SANDBOX/all-items.jsonl"
+  jq -c 'if .slug == "v1" then .state = "running" | .tags = "validate" else del(.validate) end' "$SANDBOX/all-items.jsonl" > "$SANDBOX/i" && mv "$SANDBOX/i" "$SANDBOX/all-items.jsonl"
   run "$SUBJECT" epics --json
   run jq -c '.projects[0].epics[0].blocked_by' <<<"$output"
   assert_output '["review q1 (o/r#7)","running v1"]'

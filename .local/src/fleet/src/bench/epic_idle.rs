@@ -98,6 +98,26 @@ const GATES: [&str; 8] = [
 ];
 
 /// `.k // ""` of an object as a string.
+/// Each board row's bare id to its `<project>:<id>` key, for an id one project alone holds: an id
+/// carries its project's code, so two projects sharing one is a feed fault, and that id then
+/// resolves to no row rather than to whichever row came last.
+fn unique_ids(rows: &[Value]) -> HashMap<String, String> {
+    let mut ids: HashMap<String, Option<String>> = HashMap::new();
+    for r in rows {
+        let k = format!("{}:{}", r.at("project").text(), r.at("id").text());
+        ids.entry(r.at("id").text())
+            .and_modify(|v| {
+                if v.as_deref() != Some(k.as_str()) {
+                    *v = None;
+                }
+            })
+            .or_insert(Some(k));
+    }
+    ids.into_iter()
+        .filter_map(|(id, k)| Some((id, k?)))
+        .collect()
+}
+
 fn field<'v>(v: &'v Value, k: &str) -> &'v str {
     v.at(k).as_str().unwrap_or("")
 }
@@ -201,16 +221,17 @@ impl<'a> Ctx<'a> {
             t,
             asks,
             rows: HashMap::new(),
-            ids: HashMap::new(),
+            ids: unique_ids(rows),
             active: HashMap::new(),
             queued: Vec::new(),
             all: HashMap::new(),
             on_row: HashMap::new(),
         };
         for r in rows {
-            let k = format!("{}:{}", r.at("project").text(), r.at("id").text());
-            c.ids.insert(r.at("id").text(), k.clone());
-            c.rows.insert(k, r);
+            c.rows.insert(
+                format!("{}:{}", r.at("project").text(), r.at("id").text()),
+                r,
+            );
         }
         for i in items {
             c.all.insert(field(i, "slug"), i);
@@ -318,12 +339,7 @@ impl<'a> Ctx<'a> {
                 .map(|i| i.at("pr"))
                 .filter(|v| v.truthy())
                 .map_or(String::new(), |v| format!(" ({})", v.text()));
-            let check = i
-                .and_then(|i| self.active.get(field(i, "validate")).copied())
-                .map(|v| match field(v, "state") {
-                    "running" => format!("running {}", field(v, "slug")),
-                    _ => self.rest(None, Some(v), &[]),
-                });
+            let check = i.and_then(|i| self.validate_step(i));
             [
                 vec![format!("review {slug}{pr}")],
                 wait,
@@ -344,6 +360,40 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// `queued <slug>, #<place> of <all queued>`.
+    fn queue_pos(&self, slug: &str) -> String {
+        let pos = self
+            .queued
+            .iter()
+            .position(|x| *x == slug)
+            .map_or(0, |x| x + 1);
+        format!("queued {slug}, #{pos} of {}", self.queued.len())
+    }
+
+    /// The step a review item's second-agent check adds: the item its `validate:` names, else a
+    /// live `validate` item filed `after:` it (the link chain_local reads too); a queued one by its
+    /// place, since its own hold only points back at the review.
+    fn validate_step(&self, review: &Value) -> Option<String> {
+        let slug = field(review, "slug");
+        let linked = |v: &&&Value| {
+            field(v, "after") == slug && field(v, "tags").split(' ').any(|t| t == "validate")
+        };
+        let v = self
+            .active
+            .get(field(review, "validate"))
+            .copied()
+            .or_else(|| {
+                let mut vs: Vec<&Value> = self.active.values().filter(linked).copied().collect();
+                vs.sort_by_key(|v| field(*v, "slug"));
+                vs.first().copied()
+            })?;
+        let vs = field(v, "slug");
+        Some(match field(v, "state") {
+            "queued" => self.queue_pos(vs),
+            st => format!("{st} {vs}"),
+        })
+    }
+
     /// The cause of a row nothing above holds: the queue's own hold, its queue position, a human
     /// owner, a gate tag, or no owner.
     fn rest(&self, r: Option<&Value>, i: Option<&Value>, g: &[&str]) -> String {
@@ -360,12 +410,7 @@ impl<'a> Ctx<'a> {
         if !hold.is_empty() {
             hold.into()
         } else if st == "queued" {
-            let pos = self
-                .queued
-                .iter()
-                .position(|x| *x == slug)
-                .map_or(0, |x| x + 1);
-            format!("queued {slug}, #{pos} of {}", self.queued.len())
+            self.queue_pos(slug)
         } else if owner != "agent" {
             format!("owner {owner}")
         } else {
@@ -374,7 +419,7 @@ impl<'a> Ctx<'a> {
     }
 
     /// The newest move across an epic's rows and items: a row's start, merge or close, an item's
-    /// start, review or finish, an answer to an ask they wait on.
+    /// start, review or finish, an answer to an ask they wait on (a merge ask's approval too).
     fn last_moved(
         &self,
         p: &str,
