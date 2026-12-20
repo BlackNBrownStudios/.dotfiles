@@ -7,7 +7,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/board-keys.sh"   # key_watch: the one parser of a watch red's key
 
 # red_causes -> the red causes triage would queue now, `<tags> TAB <key>` a line (`fleet-triage triage --causes`), for
-# agent-queue's red_close_check; RED_CAUSES_FILE, when set, is read instead (fleet-dispatch reap reads the list once a
+# agent-queue's red-close-check store op (fleet queue/redclose.rs, its twin); RED_CAUSES_FILE, when set, is read instead (fleet-dispatch reap reads the list once a
 # pass, reap_red_causes). rc non-zero when no fleet-triage is here, or the read fails or outlasts RED_CAUSES_TIMEOUT_S.
 : "${RED_CAUSES_TIMEOUT_S:=60}"   # mechanism: a bound on one read, past which the close goes through, no operator choice; measured: six reads took 7.5 to 10.1 s on the workstation at load 2.6 to 5 (2026-12-16)
 red_causes() {
@@ -23,7 +23,7 @@ red_causes() {
 : "${ADOPT_WATCHES:=pr-stranded pr-blocked}"
 
 # red_cause_needs <tags> <title> <merged> <proves_at> -> each cause: tag of a red item with no watch, merge or
-# proves_at, one a line: the causes red_close_check reads the list for. Nothing for any other item.
+# proves_at, one a line: the causes the red-close-check store op reads the list for. Nothing for any other item.
 red_cause_needs() {
   [[ " $1 " == *" red "* ]] && [ -z "$(item_watch "$1" "$2")$3$4" ] || return 0
   tr ' ' '\n' <<<"$1" | sed -n 's/^cause://p'

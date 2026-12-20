@@ -42,6 +42,8 @@ dispatch_conf_load() {
   fi
 }
 
+# The Rust front's store door: one op per call, rows on stdin (docs/architecture.md "Fleet code").
+dispatch_store() { "$SPLIT_BIN/fleet-dispatch" store "$@"; }
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/dispatch-conf.sh
 . "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, dispatch_switches, dispatch_off_project (dispatch_conf_load, off_project)
@@ -85,32 +87,18 @@ stage_of() {
 }
 
 # dispatchable <stage>: agents build from dev on; a draft is still a concept (only its stage rollup row and the rows under it
-# dispatch, draft_scope), and no stage is a question for the human, so it gets no session.
+# dispatch, draft-scope), and no stage is a question for the human, so it gets no session.
 dispatchable() { lab_stage_at_least "$1" dev; }
 
 # stage_scope <stage> -> rc 0 when the project dispatches, printing 1 for a stage below dev (a draft), which takes only its stage
-# rollup row and the rows under it (draft_scope) and nothing for the rest. The stage gate refuses a move up while that row's gaps
+# rollup row and the rows under it (the draft-scope op, fleet/src/dispatch/board.rs) and nothing for the rest. The stage gate refuses a move up while that row's gaps
 # stand, so a draft that dispatched nothing could never reach dev (ar-7190). No stage is not on the ladder: still the human's.
 stage_scope() {
   dispatchable "$1" && return 0
   lab_stage_at_least "$1" "${LAB_STAGES%% *}" && echo 1
 }
 
-# draft_scope <board: "<id>\t<row text>" lines> -> the ids a draft project's board dispatches, one a line: its stage rollup rows
-# and every row under one by `#of/`. A rollup is `chore(<area>): meet the <target> stage standard` (project-stage-check files it
-# `chore(stage)`; an older reconcile wrote the first gap's area, mkt-32). It is a parent once a child is filed under it, and
-# dispatch skips a parent, so the rollup alone left the draft's rows idle (ar-7218: gungan gs-4 over gs-18). Agent lane only: the
-# rollup is filed there, and a board is read a lane at a time. A closed rollup scopes nothing.
-draft_scope() {
-  awk -F'\t' '
-    { t = $2; sub(/^- \[.\] /, "", t)
-      if ($2 !~ /^- \[[xX]\]/ && t ~ /^chore\([^)]*\): meet the [a-z]+ stage standard/) in_scope[$1] = 1
-      if (match(tolower(t), /#of\/[a-z]+-[0-9]+/)) up[$1] = tolower(substr(t, RSTART + 4, RLENGTH - 4)) }
-    END { do { n = 0; for (k in up) if (!(k in in_scope) && (up[k] in in_scope)) { in_scope[k] = 1; n = 1 } } while (n)
-          for (k in in_scope) print k }' <<<"$1"
-}
-
-# in_draft_scope <scope: draft_scope's ids> <id> -> rc 0 when the id is one of them.
+# in_draft_scope <scope: the draft-scope op's ids> <id> -> rc 0 when the id is one of them.
 in_draft_scope() { [[ $'\n'"$1"$'\n' == *$'\n'"$2"$'\n'* ]]; }
 
 # off_project <project> -> why the project dispatches nothing whatever its stage, nothing when it may:
@@ -167,9 +155,10 @@ fj_pr_read() {
 fj_pr_checkout() {
   printf '%s' "git fetch <remote> <head> && git worktree add ~/.worktrees/<repo>-<head> -b <head> <remote>/<head>, where <remote> is this checkout's remote on ${1%%/*} (git remote -v) and <head> is .head.ref from $(fj_pr_read "$1" "$2")"
 }
-# fj_pr_close <fj> <N> -> how to comment on it and close it.
+# fj_pr_close <fj> <N> <slug> -> how to comment on it and close it: the close waits on the comment's 201, so a
+# refused comment (a token without write:issue, ar-9994) or a refused close fails the item, never a silent one.
 fj_pr_close() {
-  printf '%s' "through the Forgejo API, the token on curl's stdin as in the read: POST https://${1%%/*}/api/v1/repos/${1#*/}/issues/$2/comments with {\"body\": \"<reason>\"}, then PATCH https://${1%%/*}/api/v1/repos/${1#*/}/pulls/$2 with {\"state\": \"closed\"}"
+  printf '%s' "through the Forgejo API, the token on curl's stdin as in the read: POST https://${1%%/*}/api/v1/repos/${1#*/}/issues/$2/comments with {\"body\": \"<reason>\"}, reading its HTTP status (curl -w '%{http_code}'); only when that POST returns 201, PATCH https://${1%%/*}/api/v1/repos/${1#*/}/pulls/$2 with {\"state\": \"closed\"}, reading its status the same way. On any other POST status do not PATCH, and on a PATCH status other than 200: the PR is still open, so end the item naming that status, agent-queue move $3 done --status failed --why \"Forgejo <POST comment|PATCH close> on #$2 returned <status>, PR left open\""
 }
 
 # dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
@@ -299,6 +288,10 @@ row_kind_set() {
 
 row_kind() { row_kind_set "$1"; [ -z "$KIND" ] || printf '%s\n' "$KIND"; }
 
+# row_area <text> -> the area of a `type(area): title` line, the board row's area that session-outcomes stamps as an
+# outcome row's system; nothing for a line with no well-formed prefix. lane_log logs it as the run's role.
+row_area() { [ -z "$1" ] || printf '%s\n' "${1//$'\n'/ }" | notes row parse 2>/dev/null | awk -F'\t' '$2 != "" && $2 != "-" { print $2 }'; }
+
 # workers -> one line per worker in registry order: rank, name, max tier capped at the ceiling,
 # only_tag, lane, untagged. "-" stands for empty, because read collapses empty tab fields. The file with each
 # live workers.<name>.max_tier setting laid over it (settings_json_overlay), as load_kinds reads kinds.json; a
@@ -385,15 +378,20 @@ on_host() {
 }
 
 # claude_pid_live <session ids> -- exit 0 when a Claude process recorded for one of those ids is
-# running (live_session_alive: its ~/.claude*/sessions/<pid>.json names the id, the pid is alive and not a
+# running (`agent-core live alive`: its ~/.claude*/sessions/<pid>.json names the id, the pid is alive and not a
 # zombie, and a recorded procStart matches, so a reused pid is not a session).
-# agent-panel is a view of those files and can leave a live Claude out; the process is what makes a
-# session gone.
+# agent-panel is a view of those files and can leave a live Claude out; the process is what makes a session gone.
+# A failed read (agent-core missing or unbuilt: rc 126/127) counts as live, so no caller resumes, restores or reaps it.
 claude_pid_live() {
-  local -a ids
-  read -ra ids <<<"$1"
-  live_session_alive "${ids[@]}"
+  local -a ids; local rc=0; read -ra ids <<<"$1"
+  "$HERE/agent-core" live alive "${ids[@]}" || rc=$?
+  [ "$rc" -le 1 ] || echo "claude_pid_live: agent-core live alive failed (rc $rc), read as live" >&2
+  [ "$rc" != 1 ]
 }
+
+# live_ids -> the session ids of this machine's live Claude processes, one a line; rc 1 when agent-core
+# could not read them, so a caller never takes a failed read for "none live".
+live_ids() { "$HERE/agent-core" live ids || { echo "live_ids: agent-core live ids failed (rc $?)" >&2; return 1; }; }
 
 # park_ledger <tmux session> [<session ids>] -> the claude-acct park ledger that names the session, or one of
 # its windows: its claude exited on purpose. Given the item's Claude session ids, a ledger counts only when
@@ -563,7 +561,7 @@ item_board_row() { jq -r "select((.row // \"\") != \"\") | $BOARD_ROW_JQ" <<<"$1
 
 # next_items -> the queued items a pass may try, in agent-queue's order (red, urgent, sprint, the human's asks, priority, then the class mix and age),
 # one JSON object a line, whatever harness each runs on: start_item routes it to a source with room.
-# With --points each carries its board row's points, which a trainee reads (item_points): every caller
+# With --points each carries its board row's points, which a trainee reads (store item-points): every caller
 # that feeds a start passes it, and a count does not, so it pays no board read.
 # A failed read fails with runnable's error on stderr: a kick that hid it read every pass as "nothing queued to start" for hours.
 next_items() { runnable "$@"; }
@@ -699,13 +697,13 @@ runnable() { runnable_read kept "$@"; }
 runnable_held() { runnable_read held; }
 # runnable_read kept|held [--points] -- runnable's rule, once: kept lists what runnable lists, held the rest with why.
 runnable_read() {
-  local q
-  local holders
+  local q live holders
   q=$(agent-queue list --json ${2:+"$2"} --state queued 2>/dev/null) || { echo "runnable: agent-queue list failed" >&2; return 1; }
   holders=$(lock_holders) || { echo "runnable: lock_holders could not read the active items" >&2; return 1; }
+  live=$(live_ids) || return 1
   # The holders go by --rawfile: an open PR's every file is a lock (ar-10415), so one 530-file PR put the list past the
   # kernel's 128 KB cap on one argv entry and every read failed with "Argument list too long" (2026-12-18).
-  jq -sc --arg want "$1" --arg live " $(live_session_ids | paste -sd' ') " --rawfile holders <(printf '%s' "$holders") "$RUNNABLE_JQ$LOCK_JQ"'
+  jq -sc --arg want "$1" --arg live " $(paste -sd' ' <<<"$live") " --rawfile holders <(printf '%s' "$holders") "$RUNNABLE_JQ$LOCK_JQ"'
     ($holders | split("\n") | map(select(length > 0) | split("\t") | {slug: .[0], key: .[1]})) as $held |
     def lock_bound: (lock_keys | length > 0) and (in_flight | not) and (.tags | words | index("red")) == null;
     def live_run: first((.sessions // "") | split(" ")[] | select(. != "") | . as $s | select($live | contains(" " + $s + " "))) // null;
@@ -739,7 +737,7 @@ main() {
   case "${1:-}" in
     run)
       PASS_TIMES='' PASS_MARK=$SECONDS
-      shift; local room_line='' room_picks=0; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"   # the pass's last room read (room_record), once its picks are known; a failed pass held none
+      shift; local room_line='' room_picks=0 room_reads=''; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"   # the pass's last room read (room_record), once its picks are known; a failed pass held none
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
       # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red or the core-only policy says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
@@ -765,7 +763,7 @@ main() {
       [ -z "$past" ] || rm -f "$DIR/.beside-open"
       pass_steps_end "$ran" "$held"
       return "$rc" ;;
-    kick) local room_line='' room_picks=0 krc; trap 'room_flush 143; exit 143' TERM; cmd_kick; krc=$?; signal_exit TERM; room_flush "$krc"; return "$krc" ;;   # as run: the round's last room read; a stopped kick (its unit's stop) writes it too, owing what fit
+    kick) local room_line='' room_picks=0 room_reads='' krc; trap 'room_flush 143; exit 143' TERM; cmd_kick; krc=$?; signal_exit TERM; room_flush "$krc"; return "$krc" ;;   # as run: the round's last room read; a stopped kick (its unit's stop) writes it too, owing what fit
     candidates) load_pool_idle; OFF_SAY=1 cmd_candidates ;;
     covered) cmd_covered ;;
     suggest) shift; if [ "${1:-}" = --write ]; then candidates_write; else cmd_suggest "$@"; fi ;;

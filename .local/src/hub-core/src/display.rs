@@ -502,34 +502,21 @@ pub mod read {
     }
 }
 
-/// A number with its unit: `3 phases`, `1 phase`, `0/1 phases`.
+/// A number with its unit: `3 phases`, `1 phase`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Count {
     n: u64,
-    of: Option<u64>,
     unit: &'static str,
 }
 
 impl Count {
     pub fn of(n: u64, unit: &'static str) -> Count {
-        Count { n, of: None, unit }
+        Count { n, unit }
     }
 
-    pub fn out_of(n: u64, of: u64, unit: &'static str) -> Count {
-        Count {
-            n,
-            of: Some(of),
-            unit,
-        }
-    }
-
-    /// The count as a cell says it. A unit takes an `s` unless it is one (`1 phase`), or is
-    /// out of something (`0/1 phases`).
+    /// The count as a cell says it. A unit takes an `s` unless it is one (`1 phase`).
     pub fn shown(&self) -> String {
-        match self.of {
-            Some(of) => format!("{}/{of} {}s", self.n, self.unit),
-            None => fmt::counted(self.n as usize, self.unit),
-        }
+        fmt::counted(self.n as usize, self.unit)
     }
 }
 
@@ -990,7 +977,6 @@ mod tests {
     fn a_count_carries_its_unit_and_a_time_is_exact() {
         assert_eq!(Count::of(1, "phase").shown(), "1 phase");
         assert_eq!(Count::of(3, "phase").shown(), "3 phases");
-        assert_eq!(Count::out_of(0, 1, "phase").shown(), "0/1 phases");
         assert_eq!(When::ago(1000, 1300).text(), "5m ago");
         assert_eq!(When::clock(0).text().len(), 5);
     }

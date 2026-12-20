@@ -198,7 +198,7 @@ cmd_starved() {
 
 # starved_run -- `fleet-dispatch starved`: cmd_starved's output and rc, led on a trip by a `reason:` line naming the
 # branches it tripped on (starve_reason), which Sentinel puts in the page; every run rewrites STARVED_REC from those
-# branches (starve_record), which stats publishes for the hub's starve line.
+# branches (store op starve-record), which stats publishes for the hub's starve line.
 starved_run() {
   local rc=0 out starve_marks
   out=$(scratch_mktemp) || { echo "unreadable: no temp file for the probe's output"; return 2; }
@@ -211,7 +211,7 @@ starved_run() {
   # (row_state_failing): no hold or start writes it. On a trip they go before the probe's own lines, whose last
   # one triage files the red under; on a clean probe they replace the body, which said nothing starved.
   local lead rsf
-  lead=$(queue_twins)
+  lead=$(q=${AGENT_QUEUE_DIR:-$(store_dir queue 2>/dev/null)} && dispatch_store queue-twins --dir "$q")   # twins: fleet src/dispatch/starve.rs
   [ -z "$lead" ] || starve_mark twin
   rsf=$(row_state_failing)
   [ -z "$rsf" ] || { starve_mark rowstate; lead+="${lead:+$'\n'}$rsf"; }
@@ -222,42 +222,16 @@ starved_run() {
       printf '%s\n' "$lead" | cat - "$out" >"$out.t" && mv "$out.t" "$out"
     fi
   fi
-  [ "$rc" -gt 1 ] || starve_record "$starve_marks"
+  [ "$rc" -gt 1 ] || dispatch_store starve-record --file "$STARVED_REC" <"$starve_marks"
   [ "$rc" != 1 ] || starve_reason "$starve_marks"
   cat "$out"; rm -f "$out" "$starve_marks"
   return "$rc"
-}
-
-# queue_twins -> one line for each slug held in two or more active queue files, which agent-queue refuses every op
-# on ('one item in 2 active files'), so dispatch can never start it; nothing when there is none. Read from the
-# files' headers, as agent-queue's own lookup reads them. Two hosts adding one slug inside one sync gap made one
-# (store-sync slug_twins settles that kind at the merge), and nothing paged for 4h: validate-ar-8107-225b6ad6, 2026-12-08.
-queue_twins() {
-  local q f files=()
-  q=${AGENT_QUEUE_DIR:-$(store_dir queue 2>/dev/null)} || return 0
-  for f in "$q"/{queued,running,review}/*.md; do [ ! -e "$f" ] || files+=("$f"); done
-  [ "${#files[@]}" -gt 1 ] || return 0
-  awk 'FNR == 1 { fm = 1 } fm && /^---$/ { fm = 0 }
-    fm && sub(/^slug: */, "") { sub(/[ \t\r]+$/, ""); if ($0 != "") { n[$0]++; at[$0] = at[$0] " " FILENAME }; fm = 0 }
-    END { for (s in n) if (n[s] > 1) printf "%s is one item in %d active files:%s; agent-queue refuses every op on it, so no pass starts it: keep the right copy and delete the other\n", s, n[s], at[s] }' \
-    "${files[@]}" | sort
 }
 
 # starve_mark <branch>... -- notes each branch cmd_starved prints a trip for (hold, item, unjudged, low, fill, failing, stalled, held, twin, rowstate, or row:<key>
 # for each stuck or unowned row) in the marks file of the starved_run that called it; nothing outside one.
 starve_mark() {
   [ -z "${starve_marks:-}" ] || printf '%s\n' "$@" >>"$starve_marks"
-}
-
-# starve_record <marks file> -- STARVED_REC rewritten from those marks: starve_<branch> 0 or 1, starve_rows how many
-# rows, each counted once, and ts; through a temp file of its own, so two runs at once never mix their lines.
-starve_record() {
-  local tmp
-  mkdir -p "${STARVED_REC%/*}" && tmp=$(mktemp "$STARVED_REC.XXXXXX") || return 0
-  jq -cRn '[inputs] as $m | {ts: (now | floor)}
-    + ([("hold", "item", "unjudged", "low", "fill", "failing", "stalled", "held", "twin", "rowstate") as $b | {("starve_" + $b): (if any($m[]; . == $b) then 1 else 0 end)}] | add)
-    + {starve_rows: ($m | map(select(startswith("row:"))) | unique | length)}' <"$1" >"$tmp" &&
-    mv "$tmp" "$STARVED_REC" || rm -f "$tmp"
 }
 
 # starve_reason <marks file> -> the `reason:` line of a trip, its branches in the probe's words, or nothing when none
@@ -332,18 +306,7 @@ unowned_both() {
 # none. row-state off the lease holder prints it when the hop cannot reach the holder (holder_hop): the passes that write the
 # log run on the holder and it syncs to every machine, so a worker with no ssh to the holder still has a count
 # (verify-ar-4364 on hp-victus, ar-9268).
-unowned_last() {
-  local line
-  line=$(tail -n 20 "$UNOWNED_LOG" 2>/dev/null | jq -Rr 'fromjson? // empty' 2>/dev/null |
-    # bounded: an epoch and a minute count
-    jq -rs --argjson now "$(date +%s)" --argjson stale "$DISPATCH_STARVED_MIN" --arg log "$UNOWNED_LOG" '
-    map(select(type == "object" and (.board_unowned_rows | type) == "number")) | last // empty
-    | ((.ts // "" | tostring | fromdateiso8601?) // null) as $t
-    | (if $t == null then "age unknown" else ([($now - $t) / 60 | floor, 0] | max) as $m
-       | "\($m) min ago\(if $m > $stale then ", stale" else "" end)" end) as $age
-    | "last pass: board_unowned_rows=\(.board_unowned_rows) at \(.ts), \($age)\(if .over then ", above its bar" else "" end) (the synced KPI log \($log))"' 2>/dev/null)
-  echo "${line:-no last-pass count either: $UNOWNED_LOG has no usable record}"
-}
+unowned_last() { dispatch_store unowned-last --file "$UNOWNED_LOG" --stale "$DISPATCH_STARVED_MIN"; }
 
 # unowned_streak -> two lines when the last two pass records of UNOWNED_LOG (unowned_record) both read
 # board_unowned_rows above its bar, route ran after the first (promote not held), the latest is under
@@ -736,7 +699,11 @@ def row_state:
   . as $row | .id as $id | "\(.project)\t\(.id)" as $k | ($c[$k] // null) as $r | ($r.off // "") as $off
   | [(.tags_cased // .tags // [])[] | . as $t | ($g["\($t)@\($id)"] // $g[$t]) | select(. != null and .st != "clear") | . + {t: $t}] as $open
   | (first($jv[$k] // empty | select($r != null and (.line == "*" or .line == $r.line) and (.dsig == "*" or .dsig == $r.dsig))) // null) as $v
-  | (if $v.skip == true and ($r.gated // false) != true then $v else null end) as $skip
+  # A gated row is committed work, so its skip is dropped, save a compliance skip, of any text since, no sign-off lifts (compliance_held, ar-10537).
+  | ($jv[$k] // null) as $jk
+  | (if ($r.gated // false) != true then (if $v.skip == true then $v else null end)
+     elif $jk.skip == true and $jk.rule == "compliance" and $r.signed != true then $jk
+     else null end) as $skip
   | ((.type // "") != "epic" and (bench_keyed | not) and "\(.type)(\(.area))" != "check(epics)") as $movable
   | (if $skip != null and $movable then skip_move($skip) else null end) as $sm
   | [if $r.plan == true or any((.tags_cased // .tags // [])[]; . == "plan") then "#plan" else empty end,
@@ -1043,7 +1010,7 @@ unowned_record() {
 
 # row_state_facts <dir> -- what cmd_row_state reads besides the board, as files (the candidate and verdict maps are too
 # big for an argument), beside the linked.txt, story.txt and offp.json its caller writes: cands.json ({"<project>\t<key>":
-# {off, nobody, plan, gated, line, dsig, ahead, ahead_area}}, every row suggest lists, verdicts aside but for the area), judged.json (per row, its latest
+# {off, nobody, plan, gated, signed, line, dsig, ahead, ahead_area}}, every row suggest lists, verdicts aside but for the area), judged.json (per row, its latest
 # in-force verdict as latest_verdicts reads it, when that holds the row: failed runs held at DISPATCH_FIX_TRIES or by
 # hold, `failed: true`; or a judge's skip under a rule the policy still has, `skip: true` with its rule, the capability
 # it names when not agent-only (cap), whether the rest of it reads as one the judge would start (fits: S or M, clear,
@@ -1070,7 +1037,7 @@ row_state_facts() {
     { echo "unreadable: picks over the candidates did not parse"; return 2; }
   jq -sc --slurpfile ahead "$1/ahead.json" '
     map("\(.project)\t\(.key)" as $k
-      | {key: $k, value: ({off, nobody, plan, gated, line, dsig}
+      | {key: $k, value: ({off, nobody, plan, gated, signed, line, dsig}
           + ($ahead[0][$k] // {}))})
     | from_entries' "$1/cands.jsonl" > "$1/cands.json" ||
     { echo "unreadable: fleet-dispatch candidates did not parse"; return 2; }
@@ -1231,12 +1198,6 @@ hour_events() {
       else empty end' <<<"$log" 2>/dev/null
 }
 
-# starve_fresh -- the starved.json record as one JSON object without its ts, nothing when it is missing, unreadable or
-# older than twice DISPATCH_STARVED_MIN (a record from another host or an old trip must not name the branch).
-starve_fresh() {
-  jq -c --arg min "$DISPATCH_STARVED_MIN" 'select(.ts >= now - ($min | tonumber) * 120) | del(.ts)' "$STARVED_REC" 2>/dev/null
-}
-
 # stats -- one JSON object for the feed (agent-mqtt-publish summary/dispatch), numbers only where a
 # number will do, because mqtt2prom keeps nothing else: runnable items and the oldest one's age, by
 # all and by urgent (runnable_urgent, oldest_urgent_s: urgent items and fresh asks, runs_now, and only what a start would
@@ -1260,7 +1221,7 @@ starve_fresh() {
 # no pass is starting work rather than that a limit holds it (2026-12-17: four passes on ctl-hel1 ran out their 30 min in reap).
 # The starved verdict is not here: the queue-starved watch publishes it (watch/queue_starved), and
 # recomputing it here made stats take 18s of the publisher's lock (ar-2310). What it tripped on is the record the
-# last `starved` run wrote (STARVED_REC, starve_record): starve_hold, starve_item, starve_twin, starve_rowstate, starve_unjudged, starve_low, starve_fill, starve_failing, starve_stalled and starve_held as 0/1
+# last `starved` run wrote (STARVED_REC, store op starve-record): starve_hold, starve_item, starve_twin, starve_rowstate, starve_unjudged, starve_low, starve_fill, starve_failing, starve_stalled and starve_held as 0/1
 # and starve_rows a count, so the hub's starve line names its branch (queue_verdict.rs); left out when the record is
 # missing, unreadable or older than twice DISPATCH_STARVED_MIN (another host's, or a watch that stopped running).
 # stats --room prints only room_max_live, the pace target the last pass published ({} when stale), read from
@@ -1301,7 +1262,7 @@ dispatch_stats() {
     jq -Rsc --argjson now "$now" --argjson evok "$evok" --slurpfile q <(printf '%s\n' "$q") \
       --argjson pass "${pass:-null}" --argjson start "${started:-null}" --argjson flap "$DISPATCH_FLAP_MOVES" --argjson hr "${hr:-null}" --argjson aq "$aq" --slurpfile flow <(printf '%s\n' "$flow") --argjson board "${board:-null}" \
       --argjson low "$DISPATCH_LOW_WATER" \
-      --slurpfile starve <(starve_fresh) \
+      --slurpfile starve <(dispatch_store starve-fresh --file "$STARVED_REC" --min "$DISPATCH_STARVED_MIN" 2>/dev/null) \
       --argjson held "${held_since:-null}" --argjson cut "$(pass_steps_cut)" --argjson focus_n "$(wc -w <<<"$FOCUS_PROJECTS")" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
       [split("\n")[] | select(length > 0) | split(" ")] as $ev
       | ($q | map(select(runs_now($now; $h)))) as $u

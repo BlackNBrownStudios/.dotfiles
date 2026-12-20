@@ -55,6 +55,65 @@ pub fn flow(rail: &crate::flow::Rail, needs: Option<usize>) -> Card {
     c.rows("Flow", head.into_iter().collect())
 }
 
+/// Inbox: the rail's inbox node as a card, the phone's Chain view (the top bar's inbox chip, which
+/// reads the same node through `chain.rs`). The big number is the node's count, `-` when unread;
+/// the rows are the node's own lines, the ones the chip's dropdown shows. A rail with no inbox
+/// node, or one not read, says why and is never green.
+pub fn inbox(rail: &crate::flow::Rail) -> Card {
+    let mut c = Card::new(
+        "inbox",
+        "Inbox",
+        "The Flow rail's inbox node: lines waiting for triage",
+    );
+    c.unit = "waiting".into();
+    let unread = rail.error.as_ref().or(rail.stages_error.as_ref());
+    let Some(n) = rail.nodes.iter().find(|n| n.key == "inbox") else {
+        c.big = Shown::note("-");
+        c.level = if rail.reading {
+            Level::Nodata
+        } else {
+            Level::Warn
+        };
+        if !rail.reading {
+            let why = unread.map_or_else(
+                || "no inbox state on the rail".into(),
+                |e| e.full().to_string(),
+            );
+            c.error = Some(Shown::note(&why));
+        }
+        return c;
+    };
+    c.big = Shown::note(n.count.as_deref().unwrap_or("-"));
+    // The chip's own tone (`chain::tone_of`), so card and chip agree: unread, stopped or held, or
+    // past its bound. An unread count is no data on a card, never red.
+    let held = crate::chain::rail_hold(rail, "inbox");
+    let (tone, why) = crate::chain::tone_of(n, held);
+    c.level = match n.count {
+        None => Level::Nodata,
+        Some(_) => tone.into(),
+    };
+    if let Some(e) = unread {
+        c.error = Some(Shown::note(e.full()));
+        if matches!(c.level, Level::Ok | Level::Nodata) {
+            c.level = Level::Warn;
+        }
+    }
+    // The why leads the rows, except the stop, which is its own row, and the unread, which the
+    // dash already says.
+    let why = why.filter(|_| n.count.is_some() && n.stop.is_none());
+    let lines = n
+        .stop
+        .iter()
+        .map(|s| row(s.full(), "", Level::Red, None))
+        .chain(why.map(|w| row(w, "", c.level, None)))
+        .chain(
+            n.facts
+                .iter()
+                .map(|f| row(f.label.full(), f.value.full(), Level::Ok, None)),
+        );
+    c.list("Inbox", lines)
+}
+
 /// The worst of `levels`: red, then amber, then no data, then green; no data when there are none.
 pub(super) fn worst_of(levels: &[Level]) -> Level {
     let rank = |l: &Level| match l {

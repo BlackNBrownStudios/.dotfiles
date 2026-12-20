@@ -222,7 +222,7 @@ reap_stuck() {
   [ "$filed" != 1 ] || [ -n "$(jq -r '.ask // ""' <<<"$2" 2>/dev/null)" ] || filed=0
   if [ "$was" != "$5" ] || [ -z "$first" ]; then first=$now filed=0; logline "$4"; fi
   if [ "$filed" != 1 ] && [ $(( now - first )) -ge $(( $3 * 3600 )) ]; then
-    if where=$(ask_stuck "$1" "$2" "$(item_cause "$2" "$1")" "Dispatch cannot settle queue item $1 on its own; retry it with your direction, or close it?" "$5"); then
+    if where=$(ask_stuck "$1" "$2" "$(dispatch_store item-cause --fallback "$1" <<<"$2")" "Dispatch cannot settle queue item $1 on its own; retry it with your direction, or close it?" "$5"); then
       filed=1; logline "queue item $1: $where: $5"
       if [ "${6:-}" != stay ] && park=$(park_on_ask "$1" "$5"); then where+=", $park"; else park=''; fi
     fi
@@ -245,11 +245,11 @@ reap_move() { local -x AGENT_QUEUE_BY=$REAP_BY; agent-queue move "$@"; }
 watch_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == 'fix(red): '* ]]; }
 
 # reap_close_ok <slug> <item json> <session> <state> <what> -> 0 once the item closed done ok. A red
-# watch item closes ok only once its watch reads OK (agent-queue watch_close_check): until then it waits
+# watch item closes ok only once its watch reads OK (agent-queue red-close-check): until then it waits
 # in review, each pass trying the close again, and after DISPATCH_ORPHAN_HOURS one row says <what> did
 # not clear it (reap_stuck), so a fix that did not hold is not left there. Each pass's close is the
 # recheck, so the item closes on the first pass after its watch reads OK. 1 on any refusal; the watch
-# refusal is agent-queue's exit 6 (AQ_EX_WATCH_OPEN); exit 7 (AQ_EX_VALIDATE_OPEN: its open PR waits on its validate
+# refusal is agent-queue's exit 6 (AQ_EX_WATCH_OPEN); exit 7 (fleet src/queue/close.rs EX_VALIDATE_OPEN: its open PR waits on its validate
 # item's verdict, ar-8576) parks it in review for that verdict's agent-land to close; any other leaves the item as it was.
 # An item reap already holds for its watch (watch_wait) is not probed again while the loop's own reading since that
 # hold began still trips (watch_close_held): each pass's recheck of one such item cost 85 s of a 165 s reap
@@ -273,7 +273,7 @@ reap_close_ok() {
     reap_move "$1" review --if "$4" >/dev/null && note_add "$1" "$2" "session $3 ended; $5 and its open PR waits on its validate item's verdict, whose agent-land closes it"
   fi
   [ "$rc" = 6 ] || return 1
-  # exit 6 is a watch that still trips, or for a red item with no watch its cause triage still lists (red_close_check)
+  # exit 6 is a watch that still trips, or for a red item with no watch its cause triage still lists (red-close-check)
   still="its watch still trips"; [ -n "$(json_watch "$2")" ] || still="its cause is still red"
   if [ "$4" != review ]; then
     reap_move "$1" review --if "$4" >/dev/null || return 1
@@ -284,7 +284,7 @@ reap_close_ok() {
   return 1
 }
 
-# reap_red_causes <item json> -> the file of this pass's red causes list when red_close_check reads it for the item
+# reap_red_causes <item json> -> the file of this pass's red causes list when red-close-check reads it for the item
 # (red_cause_needs), for its close's RED_CAUSES_FILE; nothing for any other item. The first such close of a pass reads
 # the list into $DIR/red-causes, which cmd_reap removes a pass, so N parked red items cost one read of about 8 s, not N
 # (code-review of ar-9813). A list that cannot be read is said once and leaves the file empty: the pass's closes find
@@ -303,13 +303,13 @@ reap_red_causes() {
 
 # host_claude_live <host> <session ids> -- exit 0 when a Claude process for one of those ids runs on that fleet
 # worker, 1 when the worker answers and none does, any other rc when it cannot tell: 255 ssh, 124 past the
-# worker panel read's bound (_FH_PANEL_SECS), 3 a worker with no /proc (macOS), where live-sessions.sh would read
-# every Claude as gone. live-sessions.sh goes as text, as fleet_host_panel sends its library, so the worker runs
-# this machine's reader.
+# worker panel read's bound (_FH_PANEL_SECS), 2 a registry agent-core cannot list, 3 a worker with no /proc (macOS), where `agent-core live alive` would
+# read every Claude as gone, 127 a worker whose fleet build lacks agent-core, 64 one whose agent-core predates the
+# live verbs. Each of those is "cannot tell", which keeps the item (host_item_gone's reap_seen).
 host_claude_live() {
   local -a ids
   read -ra ids <<<"$2"
-  fleet_host_run "$1" timeout "$_FH_PANEL_SECS" bash -c '[ -r /proc/self/stat ] || exit 3'$'\n'"$(<"$HERE/../lib/live-sessions.sh")"$'\nlive_session_alive "$@"' host-claude-live "${ids[@]}" 2>/dev/null
+  fleet_host_run "$1" timeout "$_FH_PANEL_SECS" bash -c '[ -r /proc/self/stat ] || exit 3; exec agent-core live alive "$@"' host-claude-live "${ids[@]}" 2>/dev/null
 }
 
 # host_item_gone <slug> <host> <tmux session> <session ids> <started> <agent> -- exit 0 when reap settles an item
@@ -393,15 +393,7 @@ restoring() {
 # agent-queue settle-after reads it to tell a failed phase that runs again from one that asks (ar-6144).
 cmd_row_tries() {
   [ $# -ge 3 ] || { say "usage: fleet-dispatch row-tries <project> <owner> <key> [<item>]"; return 2; }
-  [ -f "$VERDICTS" ] || { echo "$DISPATCH_FIX_TRIES"; return 0; }
-  # bounded: a numeric setting
-  jq -rRn --arg p "$1" --arg l "$2" --arg k "$3" --arg it "${4:-}" --argjson tries "$DISPATCH_FIX_TRIES" '
-    [inputs | fromjson? | objects | select(.project == $p and .owner == $l and .key == $k)
-      | select(.verdict == "failed" or .verdict == "cleared")]
-    | ([to_entries[] | select(.value.verdict == "cleared") | .key] | max // -1) as $c
-    | [to_entries[] | select(.key > $c and .value.verdict == "failed") | .value
-      | select($it == "" or ((.reason // "") | startswith("queue item \($it) ended") | not))] as $n
-    | if any($n[]; .hold == true) then 0 else ([$tries - ($n | length), 0] | max) end' "$VERDICTS"
+  dispatch_store row-tries --file "$VERDICTS" --tries "$DISPATCH_FIX_TRIES" -- "$@"
 }
 
 # item_ask <slug> <item json> [open asks] -> the ask tag (`<id>[=<option>[+<option>]]`, ask_home) of the pending ask the item
@@ -868,7 +860,7 @@ settle_item() {
     # item with its work unfinished goes back to queued/, and the next pass starts it on a node
     # that answers. `salvage:` takes the branch the run's Stop hook last pushed (`branch:`), unless a PR
     # holds the work (pr_line), and `lost:` names the host and the run's Claude sessions: the new brief
-    # says where the run was (lost_line), and a session it names that wakes with its host is told to stop
+    # says where the run was (store lost-line), and a session it names that wakes with its host is told to stop
     # (10-git-workflow.sh). An OOM kill adds the host to `oom:`, the hosts place_host never sends the item back to (ar-9741). A review item is parked, not running: own_parked_pr owns its PR; one unread goes on below.
     if [ -n "${3:-}" ] && [ "$st" = running ] && [[ -n $state || -z $pr ]]; then
       local br sids cause said was oom=''; IFS=$'\t' read -r cause said was <<<"${4:-}"; [[ "$cause" != oom-killed* ]] || oom=$(jq -r --arg h "$3" '[(.oom // "") | splits(" +") | select(. != "")] + [$h] | unique | join(" ")' <<<"$it")
@@ -1007,8 +999,8 @@ settle_closed() {
 # <sha>). The comment with the close is the newest one made at most DISPATCH_CLOSE_COMMENT_S before closedAt
 # (gh pr close -c posts it a second before), so an older note or any reply after the close is no reason. rc 1 for
 # any other item, a close with no such comment or one that cites none; rc 2 when the PR cannot be read, so reap
-# waits for the next pass instead of failing it. GitHub only, as adopt-prs is: so_forgejo_pr carries no
-# closedAt or comments, so a Forgejo PR's close reads as citing none (rc 1) and fails as before. The comment
+# waits for the next pass instead of failing it. GitHub only, though adopt-prs adopts Forgejo PRs too (ar-9902):
+# so_forgejo_pr carries no closedAt or comments, so a Forgejo PR's close reads as citing none (rc 1) and fails. The comment
 # goes on the row's id comment, so "<!--", "-->" and non-ASCII are blanked.
 adopt_close_decision() {
   local raw text id ask ans slug about
@@ -1084,7 +1076,7 @@ item_with_branch_pr() {
 # whose session ended without closing it, after its Stop hook pushed work (`branch: <name>@<sha>`, push_item)
 # its trunk lacks: that work is taken over, not failed with it (ar-3741: the shepherd closes a stalled
 # window once its work is pushed). The item goes back to queued/ with `salvage:` on that head, so its next
-# start begins there (salvage_line, resume_thread), DISPATCH_FIX_TRIES times, counted on `takeover_tries:`
+# start begins there (store salvage-line, resume_thread), DISPATCH_FIX_TRIES times, counted on `takeover_tries:`
 # across heads, since a run that pushes and stops again is not converging. Returns 1, and the item fails
 # as before, for a branch with nothing to land (its head on the trunk), one the checkout cannot fetch, or
 # spent tries.

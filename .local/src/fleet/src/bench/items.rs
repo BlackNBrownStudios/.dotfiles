@@ -188,6 +188,39 @@ pub fn red_again(outcome: &Value) -> bool {
     matches!(outcome.as_str(), Some("still red" | "came back"))
 }
 
+/// core.sh's queue_view filter over `agent-queue list --state all`: an item whose state is one of
+/// `states` (space-separated), a done one only when its file sits in a day dir at or after `since`
+/// (`YYYY-MM-DD`). A done item with no file says the listing changed shape, so the read fails; as
+/// in jq, an item that fails is reported (the first such error) and the rest are still read.
+pub fn queue_view(items: &[Value], states: &str, since: &str) -> (Vec<Value>, Option<String>) {
+    let st = format!(" {states} ");
+    let keep = |it: &Value| -> Result<bool, String> {
+        let s = super::reds::key(it, "state")?;
+        if *s != Value::Str("done".into()) {
+            return Ok(st.contains(&format!(" {} ", s.text())));
+        }
+        if !st.contains(" done ") {
+            return Ok(false);
+        }
+        match it.at("file") {
+            Value::Str(f) => Ok(f.split('/').rev().nth(1).is_some_and(|d| d >= since)),
+            f if !f.truthy() => Err("queue_view: a done item with no file".into()),
+            f => Err(format!("{} cannot be split", f.to_json())),
+        }
+    };
+    let (mut out, mut err) = (Vec::new(), None);
+    for it in items {
+        match keep(it) {
+            Ok(true) => out.push(it.clone()),
+            Ok(false) => {}
+            Err(e) => {
+                err.get_or_insert(e);
+            }
+        }
+    }
+    (out, err)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,5 +282,43 @@ mod tests {
         assert_eq!(ep(&v(r#""soon""#)), None);
         assert_eq!(ep(&v(r#""2026-12-08T12:52:07.5Z""#)), Some(1_796_734_327));
         assert_eq!(ep(&v(r#""2026.12.08T12:52:07.5Z""#)), None);
+    }
+
+    #[test]
+    fn queue_view_keeps_the_states_and_done_days_asked_for() {
+        let items = json::values(
+            r#"{"slug":"a","state":"running"} {"slug":"b","state":"done","file":"/q/done/2026-12-18/b.md"}
+{"slug":"c","state":"done","file":"/q/done/2026-12-19/c.md"} {"slug":"d","state":"queued"} {"slug":"e","state":"done","file":"e.md"}"#,
+        );
+        let slugs = |(v, e): (Vec<Value>, Option<String>)| {
+            assert!(e.is_none());
+            v.iter()
+                .map(|i| i.at("slug").text())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(
+            slugs(queue_view(&items, "review running queued", "2026-12-19")),
+            "a d"
+        );
+        assert_eq!(
+            slugs(queue_view(
+                &items,
+                "review running queued done",
+                "2026-12-19"
+            )),
+            "a c d"
+        );
+        assert_eq!(slugs(queue_view(&items, "done", "2026-12-01")), "b c");
+        let bad = json::values(
+            r#"{"slug":"a","state":"running"} {"state":"done"} {"slug":"z","state":"running"}"#,
+        );
+        let (kept, err) = queue_view(&bad, "running done", "2026-12-01");
+        assert_eq!(
+            (kept.len(), err.as_deref()),
+            (2, Some("queue_view: a done item with no file"))
+        );
+        // with done not asked for, a done item's file is never read
+        assert!(queue_view(&bad, "running", "2026-12-01").1.is_none());
     }
 }

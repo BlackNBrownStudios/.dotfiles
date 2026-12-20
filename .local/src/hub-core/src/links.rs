@@ -350,11 +350,13 @@ pub const WEB_KINDS: &[(&str, Kind)] = &[
 ];
 
 /// The id the templates are cut from: letters only, so `component` leaves it as it is.
+#[cfg(any(test, feature = "fixtures"))]
 const PROBE: &str = "ID";
 
 /// `WEB_KINDS` as `(name, template)`: the kind's href for [`PROBE`] with `{}` in its place, or
 /// `{/}` when a slash in the id stays a slash. ui.js's `LINK_KINDS` is this, so the page cannot
-/// spell an address the resolver does not.
+/// spell an address the resolver does not: agent-web's asset test writes it into ui.js.
+#[cfg(any(test, feature = "fixtures"))]
 pub fn web_templates() -> Vec<(&'static str, String)> {
     WEB_KINDS
         .iter()

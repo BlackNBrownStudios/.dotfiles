@@ -18,7 +18,8 @@ candidates_drop() {
 # launch anything); never two on an area, held by an active item or picked now; in RANK_JQ order.
 # A triage_queued red is triage_promote's, so neither picks nor t3_ready takes one.
 # A `gated` row (cmd_candidates: its gates all cleared) is committed work: no verdict or size
-# is asked of it, only the tier ceiling, and a `failed` verdict (its session died) still holds it. It
+# is asked of it, only the tier ceiling; a `failed` verdict (its session died) still holds it, and so does a
+# compliance skip no sign-off on it lifts (compliance_held, ar-10537). It
 # keeps the area a verdict named, so the area rule still holds it; with none it is its own (area_key).
 picks() {
   local cands="$1" room="$2" ranked
@@ -33,12 +34,12 @@ picks() {
 # its one-row-an-area cut, so the first of an area is the one picks takes; day_ranked adds the tier-3 rows to it.
 picks_ranked() {
   # bounded: each project's game names, the policy's rule names and one integer
-  jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson games "$(game_areas <<<"$1")" --argjson prules "$(policy_rules)" --argjson max "$UNATTENDED_TIER_CEILING" \
+  jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson games "$(dispatch_store game-areas <<<"$1")" --argjson prules "$(policy_rules)" --argjson max "$UNATTENDED_TIER_CEILING" \
     --slurpfile v <(latest_verdicts) "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
     | map(select(triage_queued | not) | . as $c | $by[[.project, .owner, .key] | tostring] as $d
       | if $c.gated == true then
-          select(($d == null or $d.verdict != "failed") and ($c.tier | type) == "number" and $c.tier <= $max) | . + {area: row_area($d; $games)}
+          select(($d == null or $d.verdict != "failed") and ($d | compliance_held($c) | not) and ($c.tier | type) == "number" and $c.tier <= $max) | . + {area: row_area($d; $games)}
         else
           ($c | triage_red) as $red
           | select($d != null and ($d.verdict == "dispatch" or ($d | red_unclear($c)))
@@ -297,9 +298,8 @@ floor_short_event() {
 # floor_shorts_keep <projects> -- drop the FLOOR_SHORTS stamps of every project not in <projects> (the ones still short
 # this fill), so a floor that filled and falls short again writes a new event. A dry run keeps them.
 floor_shorts_keep() {
-  [ "${DRY:-0}" != 1 ] && [ -s "$FLOOR_SHORTS" ] || return 0   # mechanism: DRY is a dry run's own mark, never a setting
-  local tmp=$FLOOR_SHORTS.$BASHPID
-  awk -F'\t' -v keep=" $1 " 'index(keep, " " $1 " ")' "$FLOOR_SHORTS" > "$tmp" && mv -f "$tmp" "$FLOOR_SHORTS"
+  [ "${DRY:-0}" != 1 ] || return 0   # mechanism: DRY is a dry run's own mark, never a setting
+  dispatch_store shorts-keep --file "$FLOOR_SHORTS" --keep "$1"
 }
 
 # class_gap <class> <tag> -> how many runnable items carrying <tag> the class lacks under its classes.json
@@ -369,7 +369,7 @@ take_epic() {
   sheet=$(np "$prof" projects 2>/dev/null | awk -F'\t' -v p="$project" '$1 == p { print $2; exit }')
   stage=$(stage_of "$sheet") && [ -n "$stage" ] ||
     { say "skip $project: epic $id: its project's stage cannot be read, so whether its stories dispatch cannot be"; return 1; }
-  dispatchable "$stage" || { say "skip $project: epic $id: its project is at stage $stage, before dev, so dispatch starts none of its stories but the stage rollup row and the rows under it, which the board walks take (draft_scope)"; return 1; }
+  dispatchable "$stage" || { say "skip $project: epic $id: its project is at stage $stage, before dev, so dispatch starts none of its stories but the stage rollup row and the rows under it, which the board walks take (draft-scope)"; return 1; }
   why=$(off_project "$project")
   [ -z "$why" ] || { say "skip $project: epic $id: $why"; return 1; }
   load_kinds
@@ -745,7 +745,7 @@ promoted_log() {
 # is the add's caller (agent-panel caller): a machine or a session under fleet-dispatch adds as dispatch's own
 # pull does, as fleet-triage triage's reds do, and so does a one-shot the human started, on its item; the human
 # with no item is a hand start.
-# --model pins the item's model (claude_pin), as triage pins its escalation of a red to Opus.
+# --model pins the item's model (store claude-pin), as triage pins its escalation of a red to Opus.
 # --restart also takes a started row its own closed item left with no live one (row_restart): triage's
 # retry of a red whose last fix closed with no merge.
 cmd_promote() {
@@ -973,7 +973,7 @@ t3_held() {
   { t3_skip_into skip "$3"; [ -n "$skip" ] && ! authpr_row "$1" "$2" "${3%%<!--*}" "${4:-}"; } || row_human_owned "$3"
 }
 
-# t3_rows <judged> [judging] -> the open agent-owned rows on the agent board of every DISPATCH_PROFILES project at stage dev or later (a draft: its stage rollup row and the rows under it, draft_scope)
+# t3_rows <judged> [judging] -> the open agent-owned rows on the agent board of every DISPATCH_PROFILES project at stage dev or later (a draft: its stage rollup row and the rows under it, draft-scope)
 # that a worker may not take because of tier alone: no tier tag below 3 and not on the human-merge list
 # (t3_held), save an auth row authpr_row lets through (judging: unjudged_rows, so the judge sees it). `order` is the
 # row's place on its board, newest first; `rank` puts what the human asked for, then observer rows,
@@ -982,7 +982,7 @@ t3_held() {
 # `gated` (cmd_candidates); none when the gates could not be read (GATES_FAILED). ONLY_PROJECT: that project alone.
 t3_rows() {
   local judged="$1" judging="${2:-}" prof name sheet _v stage draft scope repo key text body t line n x planned dj dsig board gates pidle recs
-  local prio priority cleanup sprint uncommitted rsize
+  local prio priority cleanup sprint uncommitted rsize signed
   held_load "$judged"
   if ! declare -p DET >/dev/null 2>&1; then
     local -A DET=() PLN=() PAR=() RNK=() FLT=() GAT=() RLD=()
@@ -1003,7 +1003,7 @@ t3_rows() {
       [ -n "$repo" ] && [ -d "$repo" ] || continue
       pidle=$(pool_idle_of "$name")
       n=0
-      board=$(rows "$prof" "$name" agent); scope=${draft:+$(draft_scope "$board")}
+      board=$(rows "$prof" "$name" agent); scope=${draft:+$(dispatch_store draft-scope <<<"$board")}
       row_kinds_load <<<"$board"
       row_sigs_load <<<"$board"
       recs=''   # one record a row, one jq a board (ROW_RECS_JQ), as cmd_candidates
@@ -1033,9 +1033,9 @@ t3_rows() {
         cleanup_row_set "$name" "$text"; cleanup=$CLEANUP
         prio_word_set "$prio" "$cleanup"; priority=$PRIORITY
         row_sprint_set "$name" "$key"; sprint=$SPRINT uncommitted=$UNCOMMITTED
-        row_size_set "$text"; rsize=$SIZE
+        row_size_set "$text"; rsize=$SIZE signed=''; ! signed_ok "$gates" || signed=1
         recs+="$key$ROW_US$text$ROW_US$dj$ROW_US$dsig$ROW_US$planned$ROW_US$body$ROW_US$line$ROW_US$prio$ROW_US$priority$ROW_US"
-        recs+="$n$ROW_US$rsize$ROW_US$cleanup$ROW_US${RNK["$name"$'\t'agent$'\t'"$key"]:-null}$ROW_US$sprint$ROW_US$uncommitted$ROW_US$gates$ROW_US${t:-$untier}$ROW_RS"
+        recs+="$n$ROW_US$rsize$ROW_US$cleanup$ROW_US${RNK["$name"$'\t'agent$'\t'"$key"]:-null}$ROW_US$sprint$ROW_US$uncommitted$ROW_US$gates$ROW_US${t:-$untier}$ROW_US$signed$ROW_RS"
       done <<<"$board"
       [ -z "$recs" ] || jq -Rsc --arg project "$name" --arg stage "$stage" --arg repo "$repo" \
         --arg obs "$DISPATCH_T3_OBSERVER" --arg profile "$prof" --arg pidle "$pidle" \
@@ -1043,14 +1043,14 @@ t3_rows() {
           .[0] as $key | .[1] as $text | (.[2] | fromjson) as $details | .[3] as $dsig | (.[4] | fromjson) as $planned
           | .[5] as $body | .[6] as $line | (.[7] | fromjson) as $prio | .[8] as $priority | (.[9] | fromjson) as $order
           | .[10] as $rsize | (.[11] | fromjson) as $cleanup | (.[12] | fromjson) as $frank | (.[13] | fromjson) as $sprint
-          | (.[14] | fromjson) as $uncommitted | .[15] as $gates | .[16] as $rtier
+          | (.[14] | fromjson) as $uncommitted | .[15] as $gates | .[16] as $rtier | .[17] as $signed
           | {profile: $profile, project: $project, stage: $stage, owner: "agent", key: $key,
             text: $text, repo: $repo, prio: $prio, priority: $priority, tier: 3, row_tier: (if $rtier == "" then null else ($rtier | tonumber) end), line: $line, order: $order, wrank: 0, frank: $frank, row_size: $rsize,
             cleanup: $cleanup, sprint: $sprint, uncommitted: $uncommitted,
             details: $details, dsig: $dsig, planned: ($planned == 1),
             rank: (if ($body | test("(^| )#requested( |$)")) then -1 elif ($body | test($obs; "i")) then 0 else 1 end)}
             + (if $pidle != "" then {pool_idle: $pidle} else {} end)
-            + (if $gates != "" then {gated: true, gates: $gates} else {} end))' <<<"$recs"
+            + (if $gates != "" then {gated: true, gates: $gates, signed: ($signed != "")} else {} end))' <<<"$recs"
     done < <(notes --profile "$prof" projects 2>/dev/null)
   done
 }
@@ -1060,14 +1060,14 @@ t3_rows() {
 # area on the row. A dispatch it read as tier 1 or 2 is a day worker's (picks), unless the row's own tier
 # (`row_tier`: a #tier/3 tag, a ci/infra type, or untagged where no untagged worker reads the lane) is 3: no day worker takes that row, and policy.md "Tier"
 # sends a tier 3 row the judge dispatches to this gate (ar-6987: ar-4224, nc-30, ar-2869 sat 189-645h).
-# A `gated` row needs no verdict, as in picks: only a `failed` one (its session died) holds it.
+# A `gated` row needs no verdict, as in picks: only a `failed` one (its session died) or a compliance_held skip holds it.
 t3_ready() {
   [ -n "$1" ] || return 0
   # bounded: one line per dispatch policy rule; project area names, one per project
-  jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson prules "$(policy_rules)" --argjson games "$(game_areas <<<"$1")" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
+  jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson prules "$(policy_rules)" --argjson games "$(dispatch_store game-areas <<<"$1")" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
     ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
     | .[] | select(triage_queued | not) | . as $c | $by[[.project, .owner, .key] | tostring] as $d
-    | if $c.gated == true then select($d == null or $d.verdict != "failed") | . + {area: row_area($d; $games)}
+    | if $c.gated == true then select(($d == null or $d.verdict != "failed") and ($d | compliance_held($c) | not)) | . + {area: row_area($d; $games)}
       else
         select($d != null and $d.verdict == "dispatch" and ($d.tier == 3 or $c.row_tier == 3)
           and (eff_size($d) | IN("S", "M")) and $d.clear == true and $d.agent_only == true

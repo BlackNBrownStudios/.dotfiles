@@ -14,7 +14,7 @@ use serde::Serialize;
 
 use crate::bar::{BarCandidate, BarHost, BarSession, Count, Ready};
 use crate::display::Shown;
-use crate::flow::{Node, Rail, Target};
+use crate::flow::{Board, Node, Rail, Target};
 use crate::queue::{Closed, Queue, State};
 use crate::stage_switch::Stages;
 use crate::vocab::Level;
@@ -414,13 +414,13 @@ impl Chain {
         )
     }
 
-    /// The strip over the live registry and fleet-bench's snapshot, for a surface that holds
-    /// neither (agent-web's Home head, `hub phone`). A surface that already holds them (the
-    /// hub's Flow line) builds the Rail once and calls `strip`.
-    pub fn live(queue: &Queue, now: i64) -> Chain {
+    /// The strip over the live registry, fleet-bench's snapshot and the caller's board feed read
+    /// (the inbox and Board counts), for a surface that holds no Rail (`hub phone`). A surface
+    /// that already holds one (the hub's Flow line) builds the Rail once and calls `strip`.
+    pub fn live(queue: &Queue, feed: Option<&crate::tasks::Feed>, now: i64) -> Chain {
         let pipeline = crate::pipeline::read();
         let stages = Stages::read();
-        let rail = Rail::build(Some(queue), Some(&pipeline), &stages, now);
+        let rail = Rail::build(Some(queue), Some(&pipeline), Board::of(feed), &stages, now);
         Chain::strip(&rail, &stages, queue, now)
     }
 
@@ -464,7 +464,7 @@ impl Chain {
                 continue;
             };
             let held = leaving(stages, &st.id).and_then(|a| stages.stop(a));
-            let (tone, why) = tone_of(&st.id, r, held.clone(), rail.stale);
+            let (tone, why) = tone_of(r, held.clone());
             let mut rows = rows_of(&st.id, r, f);
             // The hold leads the dropdown unless the node's why already says it (its own stop is
             // that hold, or it has none and the hold is the why), so a line of why and first row
@@ -512,17 +512,29 @@ impl Chain {
     }
 }
 
-/// A node's tone and why: unread, stopped or held, past its age bound, a stale snapshot (the inbox
-/// and the backlog both count from it), else ok.
-fn tone_of(id: &str, r: &Node, held: Option<String>, stale: bool) -> (Level, Option<String>) {
+/// The hold on the arrow leaving state `id`, read off the Rail's links (`leaving` over the
+/// registry, for a reader with no `Stages`: the phone's Inbox card).
+pub(crate) fn rail_hold(rail: &Rail, id: &str) -> Option<String> {
+    let first = rail.nodes.first().map(|n| n.key.as_str());
+    rail.links
+        .iter()
+        .find(|l| {
+            l.from == id || (Some(id) == first && !rail.nodes.iter().any(|n| n.key == l.from))
+        })
+        .and_then(|l| l.stop.as_ref())
+        .map(|s| s.full().to_string())
+}
+
+/// A node's tone and why: unread, stopped or held, past its age bound, else ok. No count is the
+/// snapshot's (the inbox and the backlog are the board feed's, `flow::Board`), so its age tints none.
+/// The chain's chips and the phone's Inbox card.
+pub(crate) fn tone_of(r: &Node, held: Option<String>) -> (Level, Option<String>) {
     if r.count.is_none() {
         (Level::Bad, Some(crate::reading::NOT_READ.to_string()))
     } else if let Some(s) = r.stop.as_ref().map(|s| s.full().to_string()).or(held) {
         (Level::Bad, Some(s))
     } else if r.hot {
         (Level::Warn, Some("past its age bound".to_string()))
-    } else if matches!(id, "inbox" | "backlog") && stale {
-        (Level::Warn, Some("the snapshot is stale".to_string()))
     } else {
         (Level::Ok, None)
     }

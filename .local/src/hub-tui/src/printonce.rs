@@ -110,11 +110,8 @@ pub(crate) fn read_home_once(a: &mut App, tab: Option<Tab>) {
         // Done's detail on the rail draws today's merges by hour from the day record.
         a.boards = Some(app::Boards::read(&a.files, None));
     }
-    // Home and the Agents root count the queue too, so it is read for them as well.
-    if matches!(
-        tab,
-        None | Some(Tab::Home | Tab::Overview | Tab::Agents | Tab::Flow)
-    ) {
+    // Home and the Overview count the queue too, so it is read for them as well.
+    if matches!(tab, None | Some(Tab::Home | Tab::Overview | Tab::Flow)) {
         a.queue = Some(hub_core::queue::Queue::read(
             &hub_core::session_actions::System,
         ));
@@ -161,6 +158,8 @@ pub(crate) fn print_own_tab(a: &mut App, o: Once, out: &mut impl Write) -> Optio
 fn once_flow(a: &mut App, section: Option<String>) {
     a.tab = Tab::Flow;
     a.line.pipeline = Some(hub_core::pipeline::read());
+    // The rail's inbox and Board counts: the board feed's, as the live app reads it.
+    a.tasks = Some(hub_core::tasks::feed(&hub_core::session_actions::System));
     // The Candidates fold, with its `as of`: fleet-dispatch's snapshot, a file read.
     a.candidates = Some(hub_core::queue::candidates(&a.files.candidates));
     // `--tab 'flow candidates'` opens the fold, as the tab request does.

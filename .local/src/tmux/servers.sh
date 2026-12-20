@@ -54,8 +54,6 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/recent.sh" || exit 1
 # shellcheck source=../../lib/tmux-pane.sh
 . "${SELF%/*}/../../lib/tmux-pane.sh" || exit 1
-# shellcheck source=../../lib/fleet-state-doc.sh
-. "${SELF%/*}/../../lib/fleet-state-doc.sh" || exit 1   # state_stale_secs: how old the fleet state may be before Prefix+P stops trusting it
 
 # The servers we always offer, even when not yet running. DISCOVERED from
 # $MANIFEST_DIR/*.conf rather than hardcoded, so dropping in a manifest creates a
@@ -867,13 +865,15 @@ FLEET_EPOCH=0
 # bucket, idle minutes) and FLEET_SESSIONS. Agent state is read here, never recomputed.
 # Returns 1 when the document cannot be trusted: missing, old, or written by a pass that
 # could not read agent-panel, whose session list is empty rather than true. Every agent
-# would then look stranded, and the human closes what that list shows.
+# would then look stranded, and the human closes what that list shows. How old is old is
+# `agent-core state stale-secs`; without agent-core the document is not trusted.
 _fleet_load() {
   local file="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
-  local epoch target bucket idle name topic
+  local epoch max target bucket idle name topic
+  max="$("${SELF%/*}/../../bin/agent-core" state stale-secs)" || return 1
   epoch="$(jq -r 'select((.unreadable // []) | index("agent-panel") | not) | .generated_epoch // 0' \
     "$file" 2>/dev/null)"
-  [ -n "$epoch" ] && [ $(( $(date +%s) - epoch )) -le "$(state_stale_secs)" ] || return 1
+  [ -n "$epoch" ] && [ $(( $(date +%s) - epoch )) -le "$max" ] || return 1
   FLEET_EPOCH="$epoch"
   FLEET=() FLEET_SESSIONS=() FLEET_TOPIC=() FLEET_NAME=()
   while IFS=$'\t' read -r target bucket idle name topic; do

@@ -77,7 +77,7 @@ const strip = { firing: 2, fixes: 2, watches: 2 };
 // Watches' and History's summaries (hub_core::table over Watch and Action), each table's own.
 const watchesTable = { q: "", state: "", sort: "", dir: "", total: 3, shown: 3,
   states: [{ name: "all", n: 3 }, { name: "trip", n: 1, tone: "bad" }, { name: "error", n: 1, tone: "bad" }, { name: "new", n: 0 }, { name: "ok", n: 1, tone: "ok" }],
-  columns: ["name", "state", "severity", "project", "system", "since", "lastrun", "place"].map(col), facets: [] };
+  columns: ["name", "state", "severity", "project", "system", "since", "lastrun", "place", "quarantine"].map(col), facets: [] };
 // Fixes' summary (hub_core::table over Red): it opens on the open ones; `settled` holds the rest.
 const fixesTable = { q: "", state: "", sort: "", dir: "", total: 4, shown: 2, states: [{ name: "open", n: 2 }, { name: "settled", n: 2 }, { name: "all", n: 4 }],
   columns: ["outcome", "row", "red", "project", "queued"].map(col), facets: [] };
@@ -540,4 +540,83 @@ test("a failed read of the action table says so once in the head, where every bu
   run("AB.rows = actionRowsSet; AB.err = null");
   assert.doesNotMatch(show(data({ firing: mine, rows: mine })), /Actions not read/);
   run("AB.rows = null");
+});
+
+// A watch's pause and quarantine (moved from Settings' Watches, 2026-12-18): each row's last cell,
+// posted to /api/alerts/{watch,quarantine,unquarantine}.
+const pressW = (attrs) => {
+  const b = { disabled: false, dataset: {}, hasAttribute: (k) => k in attrs };
+  for (const [k, v] of Object.entries(attrs)) b.dataset[k.slice(5).replace(/-(.)/g, (_, c) => c.toUpperCase())] = v;
+  fire("click", { target: { closest: (sel) => (sel.includes("[data-wk]") ? b : null), dataset: {} } });
+};
+const typeW = (field, value) => fire("input", { target: { dataset: { wf: field }, value, hasAttribute: () => false } });
+const held = (name, o = {}) => ({ ...watch(name, "TRIP"), paused: false, quarantine: null, can_quarantine: true, ...o });
+const watchPosts = () => {
+  const posted = [];
+  ctx.fetch = async (url, o) => {
+    if (o?.method === "POST") posted.push([url, JSON.parse(o.body)]);
+    return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (o?.method === "POST" ? {} : data()) };
+  };
+  return posted;
+};
+const settleW = () => new Promise((r) => setTimeout(r, 0)).then(settle);
+
+test("a watch's pause asks first and its resume does not, each posting the name and the state wanted", async () => {
+  run("Object.assign(alHold, { qopen: '', qHours: '24', qWhy: '', ask: '', msg: {} })");
+  const was = ctx.fetch, posted = watchPosts();
+  try {
+    let h = show(data({ watches: [held("disk"), held("lag", { state: "OK", level: "ok", paused: true, can_quarantine: false })], counts: { ...counts, watches_paused: 1 } }), "watches");
+    assert.match(h, /paused \(was OK\)/i, "a paused watch shows the state it froze at");
+    assert.match(h, /1 paused/);
+    assert.match(h, /data-wk="resume" data-wn="lag"/);
+    pressW({ "data-wk": "pause", "data-wn": "disk" });
+    assert.deepEqual(posted, [], "the first click only asks");
+    assert.match(box.innerHTML, /Sure\? <button class="btn sm primary" data-wk="pause" data-wn="disk" data-yes>/);
+    pressW({ "data-wk": "pause", "data-wn": "disk", "data-yes": "" });
+    await settleW();
+    assert.deepEqual(posted.shift(), ["/api/alerts/watch", { name: "disk", paused: true }]);
+    pressW({ "data-wk": "resume", "data-wn": "lag" });
+    await settleW();
+    assert.deepEqual(posted.shift(), ["/api/alerts/watch", { name: "lag", paused: false }]);
+  } finally { ctx.fetch = was; }
+});
+
+test("a red watch takes a quarantine with a span and a reason, a quarantined one ends it, and a blank reason posts nothing", async () => {
+  run("Object.assign(alHold, { qopen: '', qHours: '24', qWhy: '', ask: '', msg: {} })");
+  const was = ctx.fetch, posted = watchPosts();
+  try {
+    const rows = [held("disk"), held("lag", { quarantine: { until: "Tue 1 Dec 14:30", owner: "human", why: { role: "note", text: "waits on the vendor" } } }), held("ok-one", { state: "OK", level: "ok", can_quarantine: false })];
+    let h = show(data({ watches: rows, quarantine_hours: [4, 24, 72, 168] }), "watches");
+    assert.equal(h.match(/data-wq="disk"/g).length, 1, "the red, unquarantined watch offers one");
+    assert.doesNotMatch(h, /data-wq="ok-one"|data-wq="lag"/);
+    assert.match(h, /until Tue 1 Dec 14:30 by human/);
+    assert.match(h, /TRIP\/Q/i, "a quarantined red is marked");
+    assert.match(h, /data-wk="unquarantine" data-wn="lag"/);
+    pressW({ "data-wq": "disk" });
+    h = box.innerHTML;
+    assert.match(h, /<option value="168">7 days<\/option>/);
+    assert.match(h, /data-wf="qWhy"/);
+    // A blank reason is refused in place, the form left open.
+    typeW("qWhy", "   ");
+    pressW({ "data-wk": "quarantine", "data-wn": "disk" });
+    await settleW();
+    assert.deepEqual(posted, []);
+    assert.match(box.innerHTML, /Say what the red waits on\./);
+    assert.equal(run("alHold.qopen"), "disk");
+    typeW("qHours", "72");
+    typeW("qWhy", "  waits on the upstream fix ");
+    pressW({ "data-wk": "quarantine", "data-wn": "disk" });
+    await settleW();
+    assert.deepEqual(posted.shift(), ["/api/alerts/quarantine", { name: "disk", hours: 72, why: "waits on the upstream fix" }]);
+    assert.equal(run("alHold.qopen"), "", "the form closes once it was taken");
+    pressW({ "data-wk": "unquarantine", "data-wn": "lag" });
+    await settleW();
+    assert.deepEqual(posted.shift(), ["/api/alerts/unquarantine", { name: "lag" }]);
+  } finally { ctx.fetch = was; }
+});
+
+test("every old Settings link to the watches opens Alerts' Watches", () => {
+  for (const old of ["watches", "settings-watches"]) assert.deepEqual([...run(`MOVED["settings/${old}"]`)], ["alerts", "watches"], old);
+  assert.equal(run("route('#settings/watches').tab"), "alerts");
+  assert.equal(run("route('#settings/watches').arg"), "watches");
 });

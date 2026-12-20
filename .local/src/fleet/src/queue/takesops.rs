@@ -5,7 +5,7 @@
 //! argument may hold (add-item reads it on stdin for the same reason).
 //!
 //! Exit: 0 done (lines for the caller on stdout, warnings on stderr); 1 a refusal as `die` said it
-//! (takes-resolve, add-takes), or no answer (shape-sig); 64 a bad call, and a queue that could not be
+//! (add-takes), or no answer (shape-sig); 64 a bad call, and a queue that could not be
 //! read (the wrapper's store_rc stops the command on it).
 
 use super::admitops::v;
@@ -16,17 +16,14 @@ use super::takes::{self, Refusal};
 use crate::call::Call;
 use std::path::Path;
 
-pub(crate) const OPS: [(&str, &[&str]); 8] = [
+pub(crate) const OPS: [(&str, &[&str]); 5] = [
     ("slugify", &["--max"]),
-    ("takes-resolve", &["--takes"]),
     (
         "add-takes",
         &["--takes", "--item-takes", "--own-plan", "--held"],
     ),
     ("item-takes", &["--file"]),
     ("mark-row", &["--file", "--verb"]),
-    ("mark-takes", &["--file", "--verb"]),
-    ("takes-do", &["--verb", "--rows"]),
     ("shape-sig", &["--project", "--key"]),
 ];
 
@@ -42,21 +39,6 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     let verb = v(c, "--verb");
     Ok(match c.op.as_str() {
         "slugify" => return slugify(c),
-        "takes-resolve" => {
-            let r = takes::takes_resolve(n, v(c, "--takes"), false);
-            match r.err {
-                Some(e) => {
-                    eprintln!("agent-queue: {e}");
-                    EX_NO
-                }
-                None => {
-                    for t in r.rows {
-                        println!("{t}");
-                    }
-                    0
-                }
-            }
-        }
         "add-takes" => return add_takes(c, n),
         "item-takes" => {
             for t in takes::item_takes(file) {
@@ -65,14 +47,6 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
             0
         }
         "mark-row" => warn(takes::mark_row(n, file, verb)),
-        "mark-takes" => warn(takes::mark_takes(n, file, verb)),
-        "takes-do" => {
-            let rows: Vec<String> = v(c, "--rows")
-                .split_whitespace()
-                .map(String::from)
-                .collect();
-            warn(takes::takes_do(n, verb, &rows))
-        }
         "shape-sig" => match takes::shape_sig(n, v(c, "--project"), v(c, "--key")) {
             Some(s) => {
                 println!("{s}");

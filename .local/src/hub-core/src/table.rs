@@ -551,7 +551,6 @@ fn settings_tables() -> Vec<PhoneTable> {
     vec![
         phone_table::<crate::settings_rows::SettingRow>(),
         phone_table::<crate::settings_live::HoldRow>(),
-        phone_table::<crate::settings_live::WatchRow>(),
         phone_table::<crate::settings_rows::IntakeSwitches>(),
         phone_table::<crate::settings_rows::DispatchSwitches>(),
         phone_table::<crate::settings_page::Event>(),

@@ -661,7 +661,7 @@ jq --arg e "$e" --arg s "$s" \
   <<<"${STUB_RUNS:-[]}" | jq -r "$q"
 EOF
   printf '%s\n' '#!/bin/bash' 'echo "git $*" >>"$W/calls.log"; exit "${STUB_FETCH_RC:-0}"' >"$d/bin/git"
-  printf '%s\n' '#!/bin/bash' 'echo "pick $*" >>"$W/calls.log"; [ "$1" = "${STUB_EMPTY_PICK:-}" ] || echo "$1/a.bats"' >"$d/tests/pick.sh"
+  printf '%s\n' '#!/bin/bash' 'echo "pick $*" >>"$W/calls.log"; [ -z "${PICK_DEADLINE_S+x}" ] || echo "pick-deadline=$PICK_DEADLINE_S" >>"$W/calls.log"; [ "$1" = "${STUB_EMPTY_PICK:-}" ] || echo "$1/a.bats"' >"$d/tests/pick.sh"
   printf '%s\n' '#!/bin/bash' 'echo "shard hosted-free=${SHARD_HOSTED_FREE-unset}" >>"$W/calls.log"; echo "[]"' >"$d/tests/shard.sh"
   printf '%s\n' '#!/bin/bash' 'echo "busy deadline=$HOSTED_BUSY_DEADLINE_S" >>"$W/calls.log"; echo "${STUB_BUSY_OUT:-}"; exit "${STUB_BUSY_RC:-0}"' >"$d/tests/hosted-busy.sh"
   printf '%s\n' '#!/bin/bash' 'echo "weights-run" >>"$W/calls.log"; echo "${STUB_WR_OUT:-}"; exit "${STUB_WR_RC:-0}"' >"$d/tests/weights-run.sh"
@@ -669,13 +669,19 @@ EOF
   # Only weights starts a clock (its plan step's hosted count reads it, ar-8947); another job runs none.
   : >"$d/clock.sh"
   [ "$2" != weights ] || job_step "$1" weights clock >"$d/clock.sh" || fail "no clock step read from $1"
+  # The job's own WEIGHTS_TIMEOUT_MIN, as its env gives the plan step, unless the test sets one.
+  local min=${WEIGHTS_TIMEOUT_MIN:-}
+  if [ "$2" = weights ] && [ -z "$min" ]; then
+    min=$(python3 -I -c 'import sys, yaml
+print(yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]["env"]["WEIGHTS_TIMEOUT_MIN"])' "$1") || fail "no WEIGHTS_TIMEOUT_MIN read from $1"
+  fi
   job_step "$1" "$2" base >"$d/base.sh"
   job_step "$1" "$2" "$3" >"$d/step.sh"
   [ -s "$d/step.sh" ] || fail "no $3 step read from $1"
   : >"$d/calls.log"
   : >"$d/env"
   (cd "$d" && export PATH="$d/bin:$PATH" W=$d GITHUB_EVENT_NAME=$4 GITHUB_REPOSITORY=o/r GITHUB_SHA=head0000 QUEUE_BASE=base0000 \
-    RUNNER_TEMP=$d GITHUB_OUTPUT=$d/out GITHUB_STEP_SUMMARY=$d/summary GITHUB_ENV=$d/env &&
+    RUNNER_TEMP=$d GITHUB_OUTPUT=$d/out GITHUB_STEP_SUMMARY=$d/summary GITHUB_ENV=$d/env WEIGHTS_TIMEOUT_MIN=$min &&
     bash -e clock.sh && bash -e base.sh && set -a && . "$d/env" && set +a && bash -e step.sh)
 }
 
@@ -734,7 +740,7 @@ print(sorted(on))' "$BATS_TEST_TMPDIR/pushy.yml"
 # under a count stub that gives up. The deadline is what timeout-minutes leaves after the clock step
 # less 30 s, so the fallback runs before the guard cuts the job (runs 48730403368, 48732841926, ar-8947).
 busy_deadline_faults() {
-  local min want got
+  local min want got picks
   min=$(python3 -I -c 'import sys, yaml
 j = yaml.safe_load(open(sys.argv[1]))["jobs"]["weights"]
 print(j["timeout-minutes"] if j["env"].get("WEIGHTS_TIMEOUT_MIN") == j["timeout-minutes"] else "")' "$1")
@@ -746,6 +752,12 @@ print(j["timeout-minutes"] if j["env"].get("WEIGHTS_TIMEOUT_MIN") == j["timeout-
   want=$((min * 60 - 30)) got=$(sed -n 's/^busy deadline=//p' "$BATS_TEST_TMPDIR/w/calls.log")
   # The clock step ran a moment before the plan step; 15 s covers a loaded pod and still tells it from 90.
   [[ $got =~ ^[0-9]+$ ]] && ((got <= want && got >= want - 15)) || echo "weights: the count's deadline is '$got', not about $want"
+  # Each pick stops by the guard less 90 s, so a slow one runs the whole tier before the guard cuts the job (ar-10627).
+  want=$((min * 60 - 90)) picks=$(sed -n 's/^pick-deadline=//p' "$BATS_TEST_TMPDIR/w/calls.log")
+  [ "$(grep -c . <<<"$picks")" -eq 2 ] || echo "weights: $(grep -c . <<<"$picks") of the 2 picks got a deadline"
+  for got in $picks; do
+    [[ $got =~ ^[0-9]+$ ]] && ((got <= want && got >= want - 15)) || echo "weights: a pick's deadline is '$got', not about $want"
+  done
 }
 
 @test "the hosted count gives up by what the weights job's guard leaves, and a count that gave up still ends the step green on the pool (ar-8947)" {
@@ -761,6 +773,9 @@ print(j["timeout-minutes"] if j["env"].get("WEIGHTS_TIMEOUT_MIN") == j["timeout-
   sed 's/^\( *export HOSTED_BUSY_DEADLINE_S=\).*/\190/' "$WF" >"$BATS_TEST_TMPDIR/fixed.yml"
   run busy_deadline_faults "$BATS_TEST_TMPDIR/fixed.yml"
   assert_output --partial "weights: the count's deadline is '90', not about"
+  sed 's/^\( *export PICK_DEADLINE_S=\).*/\1600/' "$WF" >"$BATS_TEST_TMPDIR/fixed-pick.yml"
+  run busy_deadline_faults "$BATS_TEST_TMPDIR/fixed-pick.yml"
+  assert_output --partial "weights: a pick's deadline is '600', not about"
   sed 's/^      WEIGHTS_TIMEOUT_MIN: \*weights-timeout$/      WEIGHTS_TIMEOUT_MIN: 3/' "$WF" >"$BATS_TEST_TMPDIR/unequal.yml"
   run busy_deadline_faults "$BATS_TEST_TMPDIR/unequal.yml"
   assert_output 'weights: WEIGHTS_TIMEOUT_MIN is not timeout-minutes'
@@ -1367,4 +1382,32 @@ job = yaml.safe_load(open(sys.argv[1]))["jobs"]["fast"]
 print(next(s for s in job["steps"] if s.get("name") == "Fast tier shard")["env"]["SHARD_STOP"])' "$WF"
   assert_success
   assert_output "\${{ github.event_name == 'merge_group' || (github.ref == 'refs/heads/main' && github.event_name != 'pull_request') }}"
+}
+
+# A step that runs repo code after a checkout, under !cancelled() or always(), runs after a red
+# checkout too, on the workspace the action emptied: tests/docker.sh was missing and the step ended
+# exit 127 under "Executing the custom container implementation failed", which hid the checkout
+# (run 50422650350, ar-10595). Each such step names a step outcome, the checkout's or one that follows it.
+after_checkout_unguarded() {
+  python3 -I -c 'import sys, yaml
+for name, job in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
+    cid = None
+    for step in job.get("steps", []):
+        if str(step.get("uses", "")).startswith("actions/checkout@"):
+            cid = step.get("id") or "<no id>"
+            continue
+        cond = str(step.get("if", ""))
+        if cid and ("run" in step or str(step.get("uses", "")).startswith("./")) and ("!cancelled()" in cond or "always()" in cond or "failure()" in cond) and ".outcome ==" not in cond:
+            print("%s: %s" % (name, step.get("name", step["run"][:40])))' "$1"
+}
+
+@test "tests.yml: no step runs repo code after a failed checkout under !cancelled() without naming its outcome" {
+  run after_checkout_unguarded "$WF"
+  assert_success
+  assert_output ''
+  # Negative control: the lint job's steps with their guard dropped are named.
+  sed "s/ \&\& steps.checkout.outcome == 'success' }}/ }}/" "$WF" >"$BATS_TEST_TMPDIR/unguarded.yml"
+  run after_checkout_unguarded "$BATS_TEST_TMPDIR/unguarded.yml"
+  assert_success
+  assert_output --partial 'secret scan (gitleaks)'
 }

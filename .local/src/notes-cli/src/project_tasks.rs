@@ -27,6 +27,9 @@ pub use settle::*;
 mod filing;
 pub use filing::*;
 
+mod inbox_verbs;
+pub use inbox_verbs::*;
+
 mod joining;
 use joining::*;
 
@@ -64,6 +67,9 @@ pub use unfile::*;
 
 mod release;
 pub use release::*;
+
+mod wait;
+pub use wait::*;
 
 mod split;
 pub use split::*;

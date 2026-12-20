@@ -588,31 +588,26 @@ fn left_right_walk_the_list_sprints_deliverables_coverage_and_ladder() {
     assert_eq!(on(&a), Some("deliverables"));
     assert!(!a.coverage_read.busy, "Coverage reads only once it shows");
     a.handle(arrow(KeyCode::Right));
-    assert_eq!(on(&a), Some("coverage"));
-    assert!(a.coverage_read.busy, "showing Coverage did not read it");
-    assert!(screen(&mut a, 140, 30).contains("Coverage  reading the department stores"));
+    assert_eq!(on(&a), Some("ladder"));
+    assert!(a.coverage_read.busy, "the Ladder reads Coverage too");
+    assert!(screen(&mut a, 140, 60).contains("Coverage  reading the department stores"));
     a.handle(arrow(KeyCode::Left));
     a.handle(arrow(KeyCode::Right));
     a.handle(Msg::Coverage(Box::default()));
-    assert!(
-        !a.coverage_read.busy,
-        "showing Coverage again during its read queued a second one"
-    );
-    a.handle(arrow(KeyCode::Right));
-    assert_eq!(on(&a), Some("ladder"));
+    assert!(!a.coverage_read.busy, "a second show queued a 2nd read");
     a.handle(arrow(KeyCode::Left));
+    a.handle(arrow(KeyCode::Right));
     assert!(
         !a.coverage_read.busy,
         "Coverage shown again read a fresh answer"
     );
     a.coverage_at = std::time::Instant::now().checked_sub(COVERAGE_REFRESH);
-    a.handle(arrow(KeyCode::Right));
     a.handle(arrow(KeyCode::Left));
+    a.handle(arrow(KeyCode::Right));
     assert!(
         a.coverage_read.busy,
         "a stale Coverage shown again was not read"
     );
-    a.handle(arrow(KeyCode::Right));
     a.handle(arrow(KeyCode::Right));
     assert_eq!(on(&a), Some("list"));
     a.handle(arrow(KeyCode::Left));
@@ -810,7 +805,7 @@ fn printed_infra_shows_every_inner_tab_under_the_strip() {
 
 /// Infra's inner-tab strip as it opens, on Machines.
 const INFRA_STRIP_TOP: &str =
-    "[Machines] Runners  Runs  Pipelines  Tests  Jobs  Providers   <- -> switch";
+    "[Machines] CI runners  Runs  Pipelines  Tests  Jobs  Providers   <- -> switch";
 
 #[test]
 fn infra_ends_on_providers_and_right_wraps_to_machines() {
@@ -820,7 +815,7 @@ fn infra_ends_on_providers_and_right_wraps_to_machines() {
     assert_eq!(a.infra_inner, "providers");
     let s = screen(&mut a, 160, 200);
     assert!(
-        top(&s).starts_with(" Machines  Runners  Runs  Pipelines  Tests  Jobs [Providers]"),
+        top(&s).starts_with(" Machines  CI runners  Runs  Pipelines  Tests  Jobs [Providers]"),
         "{s}"
     );
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Right))));
@@ -836,7 +831,7 @@ fn infra_leads_with_its_strip_and_left_right_switch() {
     let s = screen(&mut a, 160, 200);
     let bar = s.lines().next().unwrap();
     assert!(
-        bar.contains("Infra  Alerts") && !bar.contains("Machines"),
+        bar.contains("Alerts  Infra") && !bar.contains("Machines"),
         "{s}"
     );
     assert!(
@@ -857,7 +852,7 @@ fn infra_leads_with_its_strip_and_left_right_switch() {
     let right = || Msg::Input(Event::Key(KeyEvent::from(KeyCode::Right)));
     a.handle(right());
     let s = screen(&mut a, 160, 200);
-    assert!(top(&s).starts_with(" Machines [Runners]"), "{s}");
+    assert!(top(&s).starts_with(" Machines [CI runners]"), "{s}");
     assert!(
         s.contains("CI RUNNERS") && !s.contains("JOB KINDS  all"),
         "{s}"
@@ -876,7 +871,7 @@ fn infra_leads_with_its_strip_and_left_right_switch() {
     a.handle(right());
     let s = screen(&mut a, 160, 200);
     assert!(
-        top(&s).starts_with(" Machines  Runners  Runs  Pipelines  Tests [Jobs]"),
+        top(&s).starts_with(" Machines  CI runners  Runs  Pipelines  Tests [Jobs]"),
         "{s}"
     );
     assert!(
@@ -955,7 +950,7 @@ fn infra_draws_its_strip_first_while_prometheus_is_still_read() {
     a.infra = None;
     let body: Vec<String> = a.body(160, None).0.iter().map(crate::fit::plain).collect();
     assert!(
-        body[0].starts_with("[Machines] Runners  Runs  Pipelines  Tests  Jobs"),
+        body[0].starts_with("[Machines] CI runners  Runs  Pipelines  Tests  Jobs"),
         "{body:?}"
     );
     assert_eq!(body[1], "Reading Prometheus...");
@@ -974,7 +969,7 @@ fn infra_strip_counts_red_ci_lines_on_runners_and_red_pipelines() {
             .unwrap()
     };
     assert!(
-        strip(&a).starts_with("[Machines] Runners  Runs  Pipelines  Tests  Jobs"),
+        strip(&a).starts_with("[Machines] CI runners  Runs  Pipelines  Tests  Jobs"),
         "{}",
         strip(&a)
     );
@@ -982,7 +977,7 @@ fn infra_strip_counts_red_ci_lines_on_runners_and_red_pipelines() {
         i.ci.red = hub_core::display::Shown::notes(["queued job needs gpu"]);
     }
     assert!(
-        strip(&a).starts_with("[Machines] Runners 1  Runs"),
+        strip(&a).starts_with("[Machines] CI runners 1  Runs"),
         "{}",
         strip(&a)
     );
@@ -1115,7 +1110,7 @@ fn a_narrow_tab_bar_keeps_every_digit_and_the_open_tab_s_title() {
         .map(|s| s.content.as_ref())
         .collect();
     assert!(
-        bar.starts_with(" HUB  1  2  3  4  5  6  7  8  9  0  Alerts  Releases  Schedules "),
+        bar.starts_with(" HUB  1  2  3  4  5  6  7  8  9  0  Infra  Releases  Schedules "),
         "{bar:?}"
     );
     let wide: String = a
@@ -1141,14 +1136,14 @@ fn number_keys_switch_pages_and_q_quits() {
     a.handle(key('9'));
     assert_eq!(a.tab, Tab::Settings);
     a.handle(key('0'));
-    assert_eq!(a.tab, Tab::Infra, "0 opens the tenth tab");
-    // The ops tabs are past the tenth: Tab reaches them and no digit does.
+    assert_eq!(a.tab, Tab::Alerts, "0 opens the tenth tab");
+    // The ops tabs after Alerts are past the tenth: Tab reaches them and no digit does.
     assert_eq!(
-        (Tab::Alerts.digit(), Tab::by_digit('1')),
+        (Tab::Infra.digit(), Tab::by_digit('1')),
         (' ', Some(Tab::Overview))
     );
-    a.handle(Msg::Tab(Tab::Alerts, None));
-    assert_eq!((a.tab, a.seek), (Tab::Alerts, None));
+    a.handle(Msg::Tab(Tab::Infra, None));
+    assert_eq!((a.tab, a.seek), (Tab::Infra, None));
     a.handle(key('q'));
     assert!(a.quit);
 }
@@ -1331,25 +1326,25 @@ fn an_open_log_shows_its_tail_and_scrolls_back() {
     assert!(!screen(&mut a, 60, 20).contains("stale"));
 }
 
-/// Tab and Shift-Tab step every tab in layout order but Daily, so the off-bar roots are a key
-/// away: from Projects, Tab opens Tasks, then Agents; from Alerts, Tab opens Ops.
+/// Tab and Shift-Tab step every tab in layout order but Daily: from Projects, Tab opens Tasks,
+/// then Flow (the Agents root is gone); Alerts leads Ops, so Tab from Settings opens Alerts, then
+/// Infra. The retired `agents` and `ops` names open the Overview, where their cards are now.
 #[test]
-fn tab_reaches_the_off_bar_site_roots() {
+fn tab_steps_the_layout_and_the_retired_roots_open_the_overview() {
     let mut a = app(Tab::Projects);
     a.handle(arrow(KeyCode::Tab));
     assert_eq!(a.tab, Tab::Tasks);
     a.handle(arrow(KeyCode::Tab));
-    assert_eq!(a.tab, Tab::Agents);
-    a.handle(arrow(KeyCode::Tab));
     assert_eq!(a.tab, Tab::Flow);
-    let mut a = app(Tab::Alerts);
-    a.handle(arrow(KeyCode::BackTab));
-    assert_eq!(a.tab, Tab::Infra);
+    let mut a = app(Tab::Settings);
     a.handle(arrow(KeyCode::Tab));
     assert_eq!(a.tab, Tab::Alerts);
     a.handle(arrow(KeyCode::Tab));
-    assert_eq!(a.tab, Tab::Ops);
-    assert!(a.boards_shown(), "a root draws cards over the boards read");
+    assert_eq!(a.tab, Tab::Infra);
+    a.handle(arrow(KeyCode::BackTab));
+    assert_eq!(a.tab, Tab::Alerts);
+    assert_eq!(Tab::parse("agents"), Some(Tab::Overview));
+    assert_eq!(Tab::parse("Ops"), Some(Tab::Overview));
 }
 
 /// The tab bar's clock reads the App's pinned instant, not the wall clock: a test pins it, so

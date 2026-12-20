@@ -717,7 +717,7 @@ churn_fixture() {
   churn_fixture
   {
     ev added a1 "$(day 1)" s1 '{"origin": "plan"}'
-    ev added a2 "$(day 1)" 3e2471be '{}'
+    ev added a2 "$(day 1)" 3e2471be '{"session_id": "3e2471be-0000"}'
     ev added a3 "$(day 1)" inbox-triage '{"origin": "inbox-triage"}'
     ev done a1 "$(day 1)" s1 '{"pr": "o/r#1"}'
     ev done a2 "$(day 1)" s1 '{}'
@@ -731,13 +731,16 @@ churn_fixture() {
     ev added c1 "$(day 10)" s1 '{"origin": "plan"}'
     ev added c2 "$(day 10)" s1 '{"origin": "plan"}'
     ev done c1 "$(day 10)" s1 '{}'
+    # an item session's outbox line that inbox-triage files is that session's follow-up, never triage's (ar-10530)
+    ev added "" "$(day 1)" ar-7 '{"from": "outbox", "to": "", "lane": "", "session_id": "aaaa-0", "key": "fix x one", "text": "#agent #p:agent-runtime #from/ar-7 fix(x): one"}'
+    ev filed a5 "$(day 1)" inbox-triage '{"from": "outbox", "to": "agent-runtime", "text": "#agent #p:agent-runtime #from/ar-7 fix(x): one"}'
   } > "$BENCH_INGEST"
   { for n in 1 1 1 1 2 2 10 0 0 0 0 0; do day $n; done; } > "$SANDBOX/merges"
   run "$SUBJECT" kpi --json
   assert_success
-  # 7d is days 1 to 7: filed a1 a2 a3 a4 b1 (a1's re-file and today's x1 do not count), closed a1 a2, merges 6, one reopen, one follow-up (a2)
+  # 7d is days 1 to 7: filed a1 a2 a3 a4 b1 a5 (a1's re-file and today's x1 do not count), closed a1 a2, merges 6, one reopen, two follow-ups (a2, and a5 by its outbox line's session)
   run jq -c '[.churn_filed_per_closed, .churn_merges_per_day, .churn_reopens_per_day, .churn_followups_per_pr] | map(.["7d"])' <<<"$output"
-  assert_output '[2.5,0.857,0.143,0.167]'
+  assert_output '[3,0.857,0.143,0.333]'
   # the record began on day 10, so 28d has no month to read: null, never the 10-day mean again (ar-10435)
   run "$SUBJECT" kpi --json
   run jq -c '[.churn_filed_per_closed, .churn_merges_per_day, .churn_reopens_per_day, .churn_followups_per_pr] | map(.["28d"])' <<<"$output"
@@ -746,15 +749,15 @@ churn_fixture() {
   echo churn_filed_per_closed_max=1 >> "$KPI_THRESHOLDS"
   run "$SUBJECT" kpi --check '^churn_'
   assert_failure 1
-  assert_output 'churn_filed_per_closed 2.5 (max 1)'
+  assert_output 'churn_filed_per_closed 3 (max 1)'
   # the trend carries the columns, dated like the other rows
   run "$SUBJECT" kpi --trend 2 --json
   run jq -sc 'map(.churn_filed_per_closed)' <<<"$output"
-  assert_output '[null,2.5]'
+  assert_output '[null,3]'
   # a merge log that cannot be read leaves the merge rows null and the rest as they were (negative control)
   BENCH_CHURN_MERGES_CMD=false run "$SUBJECT" kpi --json
   run jq -c '[.churn_merges_per_day["7d"], .churn_followups_per_pr["7d"], .churn_filed_per_closed["7d"]]' <<<"$output"
-  assert_output '[null,null,2.5]'
+  assert_output '[null,null,3]'
   # no chain event log reads none, never 0
   BENCH_INGEST="$SANDBOX/none" run "$SUBJECT" kpi --json
   run jq -c '.churn_filed_per_closed["7d"]' <<<"$output"
@@ -846,22 +849,22 @@ churn_fixture() {
   echo '{"idle_pool": {"pools": ["unity", "heavy"], "busy_below": 0.5}}' > "$BENCH_CLASSES"
   stub_prom 'exit 7'   # Prometheus keeps about 52 h, so neither window may come from it
   stub_vm 'case "$*" in
-  *cc%3Apool_busy*7d%3A10m*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{},\"value\":[1,\"0.21349\"]}]}}" ;;
-  *cc%3Apool_busy*28d%3A10m*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{},\"value\":[1,\"0.5\"]}]}}" ;;
+  *cc:pool_busy*7d:10m*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{},\"value\":[1,\"0.21349\"]}]}}" ;;
+  *cc:pool_busy*28d:10m*) echo "{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{},\"value\":[1,\"0.5\"]}]}}" ;;
   *) exit 7 ;;
 esac'
   run "$SUBJECT" kpi --json
   assert_success
   run jq -c '.pool_busy_share | [.["7d"], .["28d"]]' <<<"$output"
   assert_output '[0.213,0.5]'
-  run grep -c 'pool%3D~%22unity%7Cheavy%22' "$SANDBOX/kubectl.log"
+  run grep -cF 'pool=~"unity|heavy"' "$SANDBOX/vm.log"
   assert_output 2
-  : > "$SANDBOX/kubectl.log"
+  : > "$SANDBOX/vm.log"
   echo '{}' > "$BENCH_CLASSES"
   run "$SUBJECT" kpi --json
   run jq -c '.pool_busy_share | [.["7d"], .["28d"]]' <<<"$output"
   assert_output '[null,null]'
-  run grep -c 'cc%3Apool_busy' "$SANDBOX/kubectl.log"
+  run grep -c 'cc:pool_busy' "$SANDBOX/vm.log"
   assert_output 0
 }
 

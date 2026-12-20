@@ -11,7 +11,8 @@ use crate::{
 };
 use crate::{
     ptask_add, ptask_close, ptask_move, ptask_tag, read_stdin, summarize_nightly, ClickupCmd, Cmd,
-    CommsCmd, FocusCmd, InboxCmd, MeetingCmd, OutboxCmd, ProjectsArgs, PtaskCmd, ZettelCmd,
+    CommsCmd, FocusCmd, InboxCmd, MeetingCmd, OutboxCmd, ProjectsArgs, PtaskCmd, PtaskInboxCmd,
+    ZettelCmd,
 };
 use anyhow::{bail, Result};
 
@@ -219,7 +220,10 @@ fn write_lock(prof: &Prof, sub: &Option<PtaskCmd>) -> Result<Option<crate::md::F
         | Some(
             PtaskCmd::List { .. }
             | PtaskCmd::Epics
-            | PtaskCmd::Inbox { .. }
+            | PtaskCmd::Inbox {
+                sub: None | Some(PtaskInboxCmd::Show { .. } | PtaskInboxCmd::Dropped { .. }),
+                ..
+            }
             | PtaskCmd::Similar { .. }
             | PtaskCmd::Propose { .. }
             | PtaskCmd::Redate { dry_run: true, .. }
@@ -279,6 +283,7 @@ fn cmd_ptask(
             project_tasks::retire(prof, log, &name, lane, &a, &by)
         }
         PtaskCmd::Release { id } => project_tasks::release(prof, log, &name, &id, lane),
+        PtaskCmd::Wait { unstart, id } => project_tasks::wait(prof, log, &name, &id, unstart, lane),
         _ => cmd_ptask_verb(&ctx, sub),
     }
 }
@@ -331,7 +336,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         PtaskCmd::Unstart { query } => {
             project_tasks::unstart(prof, log, name, &pick(&query)?, lane)
         }
-        PtaskCmd::Inbox { json } => project_tasks::inbox(prof, name, json),
+        PtaskCmd::Inbox { json, sub } => cmd_ptask_inbox(ctx, json, sub),
         PtaskCmd::Split(a) => project_tasks::split(prof, log, name, &a, lane),
         PtaskCmd::Propose { text } => {
             println!("{}", propose::proposed_row(&text.join(" "), name));
@@ -346,7 +351,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             project_tasks::step(prof, log, name, &pick(&query)?, 1, lane, writer)
         }
         PtaskCmd::Sweep { dry_run } => project_tasks::sweep(prof, log, name, dry_run, lane),
-        // File, Edit, Owner, Retire and Release each have their own route in `cmd_ptask`.
+        // File, Edit, Owner, Retire, Release and Wait each have their own route in `cmd_ptask`.
         _ => unreachable!("routed by cmd_ptask"),
     }
 }
@@ -356,7 +361,6 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
     let PtaskCmd::File {
         rows,
         dup,
-        skip,
         project,
         to,
         detail,
@@ -375,7 +379,6 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         want: want.as_deref().map(projects::want_channel).transpose()?,
         why,
         how: match dup {
-            _ if skip => project_tasks::How::Skip,
             Some(id) => project_tasks::How::Dup(id),
             None => project_tasks::How::Rows {
                 texts: rows,
@@ -384,13 +387,42 @@ fn cmd_ptask_file(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             },
         },
     };
+    project_tasks::file(ctx.prof, ctx.log, ctx.name, &inbox_pick(ctx, &query)?, &how)
+}
+
+/// The inbox line a query names: its words, or with `--exact` its whole line or whole words. An
+/// inbox line is no row yet, so it is never resolved against the board's rows.
+fn inbox_pick(ctx: &PtaskCtx, query: &[String]) -> Result<Pick> {
     let q = query.join(" ");
-    let pick = if ctx.exact {
-        Pick::Exact(q.trim().to_string())
+    if ctx.exact {
+        Ok(Pick::Exact(q.trim().to_string()))
     } else {
-        Pick::new(&q, false)?
-    };
-    project_tasks::file(ctx.prof, ctx.log, ctx.name, &pick, &how)
+        Pick::new(&q, false)
+    }
+}
+
+/// `notes ptask <name> inbox [verb]`: list the Inbox, or act on one of its lines.
+fn cmd_ptask_inbox(ctx: &PtaskCtx, json: bool, sub: Option<PtaskInboxCmd>) -> Result<i32> {
+    let (prof, log, name) = (ctx.prof, ctx.log, ctx.name);
+    match sub {
+        None => project_tasks::inbox(prof, name, json),
+        Some(PtaskInboxCmd::Add { detail, words }) => {
+            project_tasks::inbox_add(prof, log, name, &words.join(" "), &detail)
+        }
+        Some(PtaskInboxCmd::Show { query }) => {
+            project_tasks::inbox_show(prof, name, &inbox_pick(ctx, &query)?)
+        }
+        Some(PtaskInboxCmd::Edit { to, query }) => {
+            project_tasks::inbox_edit(prof, log, name, &inbox_pick(ctx, &query)?, &to)
+        }
+        Some(PtaskInboxCmd::Drop { why, query }) => {
+            project_tasks::inbox_drop(prof, log, name, &inbox_pick(ctx, &query)?, &why)
+        }
+        Some(PtaskInboxCmd::Restore { query }) => {
+            project_tasks::inbox_restore(prof, log, name, &inbox_pick(ctx, &query)?)
+        }
+        Some(PtaskInboxCmd::Dropped { json }) => project_tasks::inbox_dropped(prof, name, json),
+    }
 }
 
 /// `notes ptask <name> edit`: rewrite a row's text, or its brief.

@@ -6,8 +6,8 @@
 // then) as inner tabs (PROJECT_PAGE, `#projects/<profile>/<name>/<inner>`): Overview, a product's
 // department tabs (departments.js), its Rows with every row action board.js has, Deliverables
 // (scoped to it), Releases (its versions, apps and Legacy fold), Stage and Activity. Its inner tabs (INNER_TABS.projects) are this list,
-// Sprints, Deliverables, Coverage (departments.js) and
-// Ladder (ladder.js), each read only while it shows; an opened
+// Sprints, Deliverables and
+// Ladder (ladder.js's tables, then Coverage, departments.js), each read only while it shows; an opened
 // project's page sits under the list's. The numbers are counted, never judged: every line is hub_core's, word for
 // word. The list and an opened project's rows share st.views.projects, one at
 // a time, so a move between them leaves the view behind.
@@ -161,7 +161,7 @@ const P_TABS = INNER_TABS.projects.tabs.map((t) => t[0]);
 const pTab = () => (P_TABS.includes(st.arg) ? st.arg : "list");
 const pProj = () => (P_TABS.includes(st.arg) ? "" : st.arg);
 // Each inner tab's total, its table's once read: a count, not a flag, so it is never amber.
-const pCount = { sprints: null, deliverables: null, coverage: null, ladder: null };
+const pCount = { sprints: null, deliverables: null, ladder: null };
 function pStrip() {
   const tabs = INNER_TABS.projects.tabs.map(([id, title, secs]) =>
     [id, title + (pCount[id] == null ? "" : ` <span class="muted">${pCount[id]}</span>`), secs]);
@@ -820,9 +820,9 @@ function renderProjects() {
   innerHide("projects", "cards", $("p-cards"));
   innerHide("projects", "sprints", $("p-sprints"));
   innerHide("projects", "deliverables", $("p-dtop"));
-  innerHide("projects", "coverage", $("p-cov"));
   innerHide("projects", "stages", $("p-lstages"));
   innerHide("projects", "requirements", $("p-lreqs"));
+  innerHide("projects", "coverage", $("p-cov"));
   $("p-rows").hidden = !pst.open;
   if (!pst.open) {
     const top = pOn = pTab();
@@ -831,8 +831,7 @@ function renderProjects() {
       sprRender();
     }
     if (top === "list") pst.render(); else if (top === "deliverables") dst.render();
-    else if (top === "coverage") covst.render();
-    else if (top === "ladder") { ladst.render(); reqst.render(); }
+    else if (top === "ladder") { ladst.render(); reqst.render(); covst.render(); }
     return;
   }
   $("p-cards").hidden = true;

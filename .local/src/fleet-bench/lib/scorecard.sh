@@ -11,7 +11,7 @@ in_window() {
 }
 
 # ci_window <now> [since] -> the same rows, merged in the window
-ci_window() { in_window "$CI" merged_epoch "$@" | jq -c "$JQ_LIB"'select(claimed)'; }
+ci_window() { in_window "$CI" merged_epoch "$@" | bench_store claimed; }
 
 cmd_headline() {
   local t; t=$(now)
@@ -103,16 +103,7 @@ bench_stats() {
     shift
   done
   { [ "$json" = 1 ] && [[ "$since" =~ ^[0-9]+$ ]]; } || { echo "usage: fleet-bench stats --json [--since <epoch>]" >&2; return 2; }
-  jq -cn --slurpfile w <(has_progress && window_stats "$(now)" "$since") \
-     --slurpfile c <(ci_window 0 "$since") '
-    ($w | map({key: .session_id, value: del(.working_min, .waiting_min, .stalled_min)}) | from_entries) as $ws
-    | ($c | group_by(.session_id)
-       | map({key: .[0].session_id,
-              value: {prs: length, lines_added: (map(.additions // 0) | add), lines_deleted: (map(.deletions // 0) | add),
-                      ci_runs: (map(.ci_runs // 0) | add), ci_reds: (map(.ci_red // 0) | add)}})
-       | from_entries) as $ci
-    | (($ws | keys) + ($ci | keys) | unique)[] as $k
-    | {session_id: $k} + ($ws[$k] // {sampled: false}) + {merged: ($ci[$k] // null)}'
+  bench_store bench-stats --stats <(has_progress && window_stats "$(now)" "$since") --ci <(ci_window 0 "$since")
 }
 
 cmd_scorecard() {
@@ -303,9 +294,7 @@ bottleneck_section() {
 
 # bottleneck_bound <name>: that bound in KPI_THRESHOLDS, nothing when it is unset or not a number.
 bottleneck_bound() {
-  local v
-  v=$(kpi_lines | sed -n "s/^$1=//p" | tail -1)
-  [[ "$v" =~ ^[0-9]+(\.[0-9]+)?$ ]] && printf '%s' "$v"
+  kpi_lines | bench_store kv-last --key "$1"
 }
 
 # bottleneck_check_now stalled|waiting <now>: each session whose unbroken run up to the newest sample is past

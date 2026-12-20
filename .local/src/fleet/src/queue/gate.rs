@@ -90,9 +90,7 @@ pub fn find_item(dir: &Path, slug: &str) -> Result<Option<PathBuf>, String> {
     let mut c = store::active_copies(dir, slug);
     match c.len() {
         0 | 1 => Ok(c.pop()),
-        n => Err(format!(
-            "{slug} is one item in {n} active files; nothing was written. Keep the copy that is right and delete the other, then run the command again"
-        )),
+        _ => Err(super::cli::twins(slug, &c)),
     }
 }
 
@@ -136,6 +134,7 @@ pub fn check_tags(
     own_prs: &str,
     board_gate: bool,
 ) -> Result<(), String> {
+    // gate: aq-check-tags
     if tags.trim().is_empty() {
         return Ok(());
     }

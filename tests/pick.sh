@@ -12,7 +12,10 @@
 # the change from base to HEAD can affect, plus the tier's lines of tests/broad.txt; a change that
 # rebuilds a binary the tests run (a fleet front) counts as a change to its .local/bin link (fronts). It falls back
 # to the whole tier when the diff fails or is empty, or when the change touches what runs the
-# tests, since the picker cannot see what such a change affects. Two harness changes are narrower
+# tests, since the picker cannot see what such a change affects: what every test loads (test-pick.sh's
+# TEST_PICK_HARNESS_RE) and the picker. Any other file under tests/helpers picks the tests it reaches
+# (_test_pick_helpers: a helper the files that load it, a stub the files that run, stub or name it and
+# the tests of the code that runs it; ar-10251). Two harness changes are narrower
 # on the fast tiers (unit, integ): shard.sh picks the tests that name it, and tests.yml runs the
 # whole tier only when the change reaches its weights, image or fast job or what sits outside every
 # job (plan ar-7175 P4; a diff that cannot be read runs the whole tier). For rust it is the crates the
@@ -70,6 +73,19 @@ full() {
   printf '%s\n' "$all"
   exit 0
 }
+
+# PICK_DEADLINE_S=<seconds>: the pick runs under timeout, and one that runs past it (or a budget of
+# 0 or less) is the whole tier. timeout signals its whole process group, so the pick's forks die with
+# it and nothing holds the output open. Why: on a loaded pod a 31-file pick ran 227 s against 78 s
+# on another run, and the weights job's 5-minute guard cut it, turning the gate red (run 50462853859, ar-10627).
+if [ -n "${PICK_DEADLINE_S:-}" ]; then
+  [[ $PICK_DEADLINE_S =~ ^-?[0-9]+$ ]] || { echo "pick.sh: PICK_DEADLINE_S '$PICK_DEADLINE_S' is not a whole number of seconds" >&2; exit 2; }
+  [ "$PICK_DEADLINE_S" -gt 0 ] || full "no time was left for the pick (${PICK_DEADLINE_S} s)"
+  out=$(PICK_DEADLINE_S='' timeout -k 5 "$PICK_DEADLINE_S" "$DIR/pick.sh" "$@") && { [ -z "$out" ] || printf '%s\n' "$out"; exit 0; }
+  st=$?
+  [ "$st" -eq 124 ] || [ "$st" -eq 137 ] || exit "$st"
+  full "the pick ran past its ${PICK_DEADLINE_S} s deadline"
+fi
 
 # workflow_reaches_tier: status 0 when the change from base to HEAD touches tests.yml outside the
 # jobs that cannot reach a unit or integ file's result: its lines before `jobs:`, a job added or
@@ -346,7 +362,7 @@ fi
 if [ "$tier" = rust ]; then
   # The rust gate's own files, not the bats harness: a helper change cannot reach a crate. The
   # cargo cache's action is one: only a full run restores and saves through all of it.
-  harness='^(tests/(Makefile|pick\.sh|rust\.sh|rust-crates\.sh|rust-inputs\.txt|rust-toolchain)$|\.github/workflows/tests\.yml$|\.github/actions/(cargo-cache|notes-bin)/)'
+  harness='^(tests/(Makefile|pick\.sh|rust\.sh|rust-crates\.sh|rust-inputs\.txt|rust-toolchain|cargo-ci\.env)$|\.github/workflows/tests\.yml$|\.github/actions/(cargo-cache|notes-bin)/)'
   grep -qE "$harness" <<<"$changed" && full "the change touches the rust gate"
   # A crate's inputs: its own directory, plus its lines of rust-inputs.txt (files outside it that
   # its build or tests read; unit/pick_part3.bats checks the list against the sources).
@@ -366,8 +382,14 @@ if [ "$tier" = rust ]; then
   exit 0
 fi
 
-harness='^(tests/(helpers|vendor|fixtures/basic)/|tests/(Makefile|run-bats\.sh|bootstrap\.sh|cpus\.sh|pick\.sh|pick-trace\.sh|broad\.txt)$|\.local/lib/(test-pick|crate-links)\.sh$)'
-grep -qE "$harness" <<<"$changed" && full "the change touches the test harness"
+# shellcheck source=../.local/lib/test-pick.sh
+. "$DIR/../.local/lib/test-pick.sh"
+# What every test loads (TEST_PICK_HARNESS_RE) and the picker. Any other file under tests/helpers picks the
+# tests it reaches (_test_pick_helpers), and broad.txt is not here: its tier lines join every pick below.
+harness='^(tests/(bootstrap\.sh|cpus\.sh|pick\.sh|pick-trace\.sh)$|\.local/lib/(test-pick|crate-links)\.sh$)'
+grep -qE "$harness|$TEST_PICK_HARNESS_RE" <<<"$changed" && full "the change touches the test harness"
+_test_pick_helpers "$changed"
+[ -z "$_TEST_PICK_HELPER_FULL" ] || full "the change touches a helper the test harness runs"
 
 # shard.sh and tests.yml, the two harness files the fast tiers (unit, integ) take without running the
 # whole tier (plan ar-7175 P4: 39 of 398 main commits in 48 h touched the harness and ran all 31
@@ -409,14 +431,13 @@ if [ "$tier" = notes ] || [ "$tier" = ui ]; then
 fi
 
 given=$(wc -l <<<"$changed")
-rebuilt=$(fronts "$changed")
+# A changed stub's callers (_test_pick_helpers) include crate sources whose binaries run it.
+rebuilt=$(fronts "$(printf '%s\n%s\n' "$changed" "$_TEST_PICK_STUB_CALLERS" | grep . | sort -u)")
 if [ -n "$rebuilt" ]; then
   echo "$tier: the change rebuilds $(paste -sd' ' <<<"$rebuilt"), so the tests that run them count" >&2
   changed=$(printf '%s\n%s\n' "$changed" "$rebuilt" | sort -u)
 fi
 
-# shellcheck source=../.local/lib/test-pick.sh
-. "$DIR/../.local/lib/test-pick.sh"
 # shellcheck source=pick-trace.sh
 [ -z "${PICK_FN_MAP:-}" ] || . "$DIR/pick-trace.sh"
 # The base lets the picker read a changed lib's diff, so a sourcer joins only when it calls a

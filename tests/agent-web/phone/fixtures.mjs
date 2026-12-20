@@ -468,10 +468,12 @@ const alerts = {
   fix_rows: [{ slug: SLUGS[0], red: TEXT[0], outcome: "fixing", level: "warn", queued: iso(ago(30)), pr: "", pr_url: "", project: PROJECTS[0], row: null, links: [] }],
   fixes_table: table(1, ["outcome", "row", "red", "project", "queued"], ["open", "settled", "all"], { outcome: ["fixing"], project: PROJECTS.slice(0, 1) }),
   history: rows(3, (i) => ({ at: ago(30 + i * 60), actor: "sentinel", verb: "tripped", text: shown("note", `Sentinel: ${TEXT[i]}`), source: "agent-notify" })),
-  watches: rows(4, (i) => ({ name: SLUGS[i], state: pick(["TRIP", "ERROR", "OK", "new"], i), severity: "high", since: ago(40), lastrun: ago(2), place: TEXT[i] })),
-  counts: { firing: 7, tripped: 4, errors: 2, no_owner: 2, fixes_open: 1, fixes_settled: 0, history: 3, history_older: 0, watches: 4, watches_tripped: 1, watches_error: 1, watches_ok: 1, watches_new: 1, alertmanager: 1, alertmanager_alerts: 3 },
+  watches: rows(4, (i) => ({ name: SLUGS[i], state: pick(["TRIP", "ERROR", "OK", "new"], i), severity: "high", since: ago(40), lastrun: ago(2), place: TEXT[i], paused: i === 3,
+    quarantine: i === 0 ? { until: "Tue 1 Dec 14:30", owner: "human", why: shown("note", "waits on the upstream fix") } : null, can_quarantine: i === 1 })),
+  counts: { firing: 7, tripped: 4, errors: 2, no_owner: 2, fixes_open: 1, fixes_settled: 0, history: 3, history_older: 0, watches: 4, watches_tripped: 1, watches_error: 1, watches_ok: 1, watches_new: 1, watches_paused: 1, watches_quarantined: 1, alertmanager: 1, alertmanager_alerts: 3 },
   strip: { firing: 7, fixes: 1, watches: 3 },
-  watches_table: table(4, ["name", "state", "severity", "project", "system", "since", "lastrun", "place"], ["all", "trip", "error", "new", "ok"], { severity: ["high"], project: PROJECTS.slice(0, 2) }),
+  quarantine_hours: [4, 24, 72, 168],
+  watches_table: table(4, ["name", "state", "severity", "project", "system", "since", "lastrun", "place", "quarantine"], ["all", "trip", "error", "new", "ok", "quarantined", "paused"], { severity: ["high"], project: PROJECTS.slice(0, 2) }),
   history_table: table(3, ["when", "actor", "verb", "prio", "source", "text"], ["all", "loud", "failed"], { actor: ["sentinel"], verb: ["tripped"] }),
   pending: rows(2, (i) => ({ at: iso(ago(5 + i)), priority: pick(["high", "default"], i), title: shown("title", `Sentinel: ${TEXT[i]}`) })),
   pending_table: table(2, ["at", "priority", "title"], ["all", "page", "clear"], { priority: ["high", "default"] }),
@@ -633,15 +635,6 @@ const settingsLive = {
     held: [{ resource: "dispatch", by: "human", until: "Mon 30 Nov 12:00", level: "ok" }, { resource: "mac-desktop", by: "agent-23", until: "-", level: "ok" }],
   },
   mode: { error: null, mode: "quiet", level: "low", by: "hand", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: true, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }, { name: "night", level: "max" }] },
-  watches: {
-    error: null, tripped: 1, paused: 1, quarantined: 0, hours: [4, 24, 72, 168],
-    rows: [
-      { name: "disk-pressure", state: "TRIP", level: "bad", severity: "high", system: "fleet", what: shown("note", "The workstation disk is past 90 percent used"), paused: false, quarantine: null, can_quarantine: true },
-      { name: "gateway-latency", state: "OK", level: "ok", severity: "medium", system: "llm", what: shown("note", "The gateway answers within its p95 budget"), paused: false, quarantine: null, can_quarantine: false },
-      { name: "store-sync-lag", state: "OK", level: "neutral", severity: "low", system: "notes", what: shown("note", "The notes store syncs within ten minutes"), paused: true, quarantine: null, can_quarantine: false },
-    ],
-    table: table(3, ["watch", "state", "severity", "system", "checks", "quarantine"], ["all", "red", "paused"], { state: ["TRIP", "OK"], severity: ["high", "medium", "low"], system: ["fleet", "llm", "notes"] }),
-  },
 };
 
 // Releases: agent-web's releases::Shown, one row per hub_core::releases::App whose cells are
@@ -669,7 +662,7 @@ const builds = {
   more: 0, summary: "6 builds, 1 red", at: NOW, stale_after: 3600, errors: [],
   counts: { total: 6, running: 2, queued: 0, red: 2, recent_red: 2 }, look: true,
 };
-// Releases > Flow: hub_core::lanes::Flow over a 7d window; `keys` and `windows` copy lanes.rs KEYS
+// Releases > Timeline: hub_core::lanes::Flow over a 7d window; `keys` and `windows` copy lanes.rs KEYS
 // and WINDOWS, which a change there must follow.
 const LANE_KEYS = ["green", "red", "running", "queued", "other"];
 const seg = (i, key, a, b) => ({ a, b, key, title: shown("note", `${key} ${TEXT[i % TEXT.length].slice(0, 40)}`), link: "#infra/runs", n: 1 + (i % 3) });

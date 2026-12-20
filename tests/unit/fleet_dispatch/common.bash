@@ -192,7 +192,7 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   unset CLAUDE_AUTO_DROP_TOOLS
   # The prefix every launch line starts with (claude_launch_env, tested in claude_telemetry.bats).
   LAUNCH_ENV=$(bash -c '. "$HOME/.config/shared-hooks/claude-telemetry.sh" && claude_launch_env' 2>/dev/null)
-  source_untraced "$REPO_ROOT/.local/bin/fleet-dispatch"
+  source_untraced "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch"
 }
 
 # class_floors <requested min_live> <cleanup min_live> [game min_live] -> a classes.json mix with those
@@ -273,8 +273,8 @@ case "${args[0]}" in
     # `row parse`: a stand-in for the grammar's home (notes-cli), enough for these fixtures: type(area): with a type in kinds.json.
     # A last line with no newline is a line too, as notes-cli reads it (add-run sends one bare).
     while IFS= read -r l || [ -n "$l" ]; do
-      t=$(sed -nE 's/^(- \[.\] )?([a-z]+)\([a-z0-9-]+\):.*/\2/p' <<<"$l")
-      if [ -n "$t" ] && jq -e --arg t "$t" 'has($t)' "$DISPATCH_KINDS" >/dev/null 2>&1; then printf '%s\t-\t%s\t1\n' "$t" "$(sed -E 's/^(- \[.\] )?[a-z]+\([a-z0-9-]+\): *//' <<<"$l")"
+      t=$(sed -nE 's/^(- \[.\] )?([a-z]+)\([a-z0-9-]+\):.*/\2/p' <<<"$l"); a=$(sed -nE 's/^(- \[.\] )?[a-z]+\(([a-z0-9-]+)\):.*/\2/p' <<<"$l")
+      if [ -n "$t" ] && jq -e --arg t "$t" 'has($t)' "$DISPATCH_KINDS" >/dev/null 2>&1; then printf '%s\t%s\t%s\t1\n' "$t" "$a" "$(sed -E 's/^(- \[.\] )?[a-z]+\([a-z0-9-]+\): *//' <<<"$l")"
       else printf -- '-\t-\t%s\t0\n' "$l"; fi
     done ;;
   board)

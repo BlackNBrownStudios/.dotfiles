@@ -295,9 +295,9 @@ $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlK
 
 // hub_core::layout's tabs, in its order (its `TABS`), written here by agent-web's
 // the_mirrored_declarations test (`AGENT_WEB_REGEN=1`), which fails when this drifts. RETIRED_TABS is layout::RETIRED: an old `#name` still lands.
-const TAB_NAMES = ["kblab", "home", "daily", "reports", "projects", "tasks", "agents", "flow", "sessions", "log", "costs", "settings", "infra", "alerts", "ops", "releases", "schedules"];
-const TAB_SITE = { "kblab": "kblab", "home": "work", "daily": "work", "reports": "work", "projects": "work", "tasks": "work", "agents": "agents", "flow": "agents", "sessions": "agents", "log": "agents", "costs": "agents", "settings": "agents", "infra": "ops", "alerts": "ops", "ops": "ops", "releases": "ops", "schedules": "ops" };
-const RETIRED_TABS = { "waiting": "home", "asks": "home", "numbers": "home", "watch": "sessions", "shepherd": "sessions", "fleet": "sessions", "queue": "flow", "jobs": "infra", "ci": "infra", "machines": "infra", "today": "log", "history": "log", "actions": "log", "outbox": "daily", "focus": "daily", "board": "tasks", "stack": "flow" };
+const TAB_NAMES = ["kblab", "home", "daily", "reports", "projects", "tasks", "flow", "sessions", "log", "costs", "settings", "alerts", "infra", "releases", "schedules"];
+const TAB_SITE = { "kblab": "kblab", "home": "work", "daily": "work", "reports": "work", "projects": "work", "tasks": "work", "flow": "agents", "sessions": "agents", "log": "agents", "costs": "agents", "settings": "agents", "alerts": "ops", "infra": "ops", "releases": "ops", "schedules": "ops" };
+const RETIRED_TABS = { "waiting": "home", "asks": "home", "numbers": "home", "watch": "sessions", "shepherd": "sessions", "fleet": "sessions", "queue": "flow", "jobs": "infra", "ci": "infra", "machines": "infra", "today": "log", "history": "log", "actions": "log", "outbox": "daily", "focus": "daily", "board": "tasks", "stack": "flow", "agents": "kblab", "ops": "kblab" };
 // layout::MOVED: a section that left its tab (`#fleet/tokens`) opens on its new tab at that section,
 // and a third field is the view it opens with (`#infra/cloud` is Machines under its cloud chip).
 const MOVED = {
@@ -331,6 +331,8 @@ const MOVED = {
   "settings/settings-kinds": ["flow", "controls"],
   "settings/settings-apps": ["releases", "flags"],
   "settings/settings-kpi": ["settings", "bars"],
+  "settings/watches": ["alerts", "watches"],
+  "settings/settings-watches": ["alerts", "watches"],
   "home/running": ["flow", "state", "s=running"],
   "queue/table": ["flow", "state"],
   "queue/waiting": ["home", "needs"],
@@ -342,8 +344,11 @@ const MOVED = {
   "flow/running": ["flow", "state", "s=running"],
   "flow/pr": ["flow", "state", "s=on%20a%20PR"],
   "flow/next": ["flow", "state", "s=ready"],
-  "home/vitals": ["agents", "vitals"],
-  "kblab/vitals": ["agents", "vitals"],
+  "home/vitals": ["kblab", "agents"],
+  "kblab/vitals": ["kblab", "agents"],
+  "agents/vitals": ["kblab", "agents"],
+  "agents/": ["kblab", "agents"],
+  "ops/": ["kblab", "ops"],
   "settings/apps": ["releases", "flags"],
   "settings/set-apps": ["releases", "flags"],
   "daily/outbox-intake": ["flow", "inbox"],
@@ -355,7 +360,7 @@ const MOVED = {
 };
 // hub_core::layout's inner tabs: a strip of sub-views inside one tab, each a group of its sections.
 // assets.rs `inner_tabs_are_the_layout` fails when this line drifts.
-const INNER_TABS = {"reports":{"tabs":[["today","Today",["reports"]],["archive","Archive",["archive"]],["rundowns","Rundowns",["rundowns"]]]},"log":{"tabs":[["work","Work",["work"]],["day","Day",["day","history"]],["actions","Actions",["actions"]],["changes","Changes",["changes"]]]},"sessions":{"tabs":[["sessions","Sessions",["sessions","detail"]],["runners","Runners",["fleet"]],["shepherd","Shepherd",["shepherd"]]]},"projects":{"tabs":[["list","Projects",["cards"]],["sprints","Sprints",["sprints"]],["deliverables","Deliverables",["deliverables"]],["coverage","Coverage",["coverage"]],["ladder","Ladder",["stages","requirements"]]]},"releases":{"tabs":[["apps","Apps",["table","detail"]],["flow","Flow",["swimlanes"]],["flags","Flags",["flags"]]]},"alerts":{"tabs":[["firing","Firing",["health","firing"]],["fixes","Fixes",["fixes"]],["watches","Watches",["watches"]],["history","History",["history"]]]},"infra":{"tabs":[["machines","Machines",["machines","pools"]],["runners","Runners",["ci","waiting","local"]],["runs","Runs",["runs"]],["pipelines","Pipelines",["pipelines"]],["tests","Tests",["tests","quarantine"]],["jobs","Jobs",["jobs"]],["providers","Providers",["providers"]]]},"costs":{"tabs":[["spend","Spend",["totals","sessions","spend","table","sections"]],["limits","Limits",["burn","allowance","consumers"]],["tokens","Tokens",["tokens","langfuse"]],["budget","Budget",["budget"]]]},"settings":{"tabs":[["fleet","Fleet",["settings"]],["bars","Bars",["bars"]],["switches","Switches",["switches"]],["watches","Watches",["watches"]]]}};
+const INNER_TABS = {"reports":{"tabs":[["today","Today",["reports"]],["archive","Archive",["archive"]],["rundowns","Rundowns",["rundowns"]]]},"log":{"tabs":[["work","Work",["work"]],["day","Day",["day","history"]],["actions","Actions",["actions"]],["changes","Changes",["changes"]]]},"sessions":{"tabs":[["sessions","Sessions",["sessions","detail"]],["runners","Runners",["fleet"]],["shepherd","Shepherd",["shepherd"]]]},"projects":{"tabs":[["list","Projects",["cards"]],["sprints","Sprints",["sprints"]],["deliverables","Deliverables",["deliverables"]],["ladder","Ladder",["stages","requirements","coverage"]]]},"releases":{"tabs":[["apps","Apps",["table","detail"]],["flow","Timeline",["swimlanes"]],["flags","Flags",["flags"]]]},"alerts":{"tabs":[["firing","Firing",["health","firing"]],["fixes","Fixes",["fixes"]],["watches","Watches",["watches"]],["history","History",["history"]]]},"infra":{"tabs":[["machines","Machines",["machines","pools"]],["runners","CI runners",["ci","waiting","local"]],["runs","Runs",["runs"]],["pipelines","Pipelines",["pipelines"]],["tests","Tests",["tests","quarantine"]],["jobs","Jobs",["jobs"]],["providers","Providers",["providers"]]]},"costs":{"tabs":[["spend","Spend",["totals","sessions","spend","table","sections"]],["limits","Limits",["burn","allowance","consumers"]],["tokens","Tokens",["tokens","langfuse"]],["budget","Budget",["budget"]]]},"settings":{"tabs":[["fleet","Fleet",["settings"]],["bars","Bars",["bars"]],["switches","Switches",["switches"]]]}};
 // hub_core::layout::PROJECT_PAGE: an opened project's inner tabs (`#projects/<profile>/<name>/<id>`),
 // Overview first. assets.rs `project_page_is_the_layout` fails when this line drifts.
 const PROJECT_PAGE = [["overview","Overview",["p-needs","p-flight","p-systems"]],["sprint","Sprint",["p-sprint","p-sprint-past","p-sprint-across"]],["rows","Board",["p-rows"]],["deliverables","Deliverables",["p-build"]],["releases","Releases",["p-versions","p-apps","p-legacy"]],["stage","Stage",["p-stage"]],["activity","Activity",["p-shipped","p-timeline","p-note"]],["knowledge","Knowledge",["p-space-head","p-space-docs","p-space-repo","p-space-adrs","p-space-changelog","p-space-plans","p-space-lessons","p-space-sessions","p-space-outcomes","p-space-notes","p-space-work"]],["departments","Departments",["p-departments"]]];
@@ -537,6 +542,7 @@ function innerGo(tab, id) {
   st.arg = lastInner[tab] = id;
   st.page = "";
   showUrl();
+  if (st.tab === tab) tabHit(tab, id);
   // Leaving a record's page (`#infra/ci/<run>`) shows the inner tab's own sections again.
   if (page && st.tab === tab && TABS[tab]) TABS[tab].show();
   const board = $(tab);
@@ -632,6 +638,15 @@ function setTab(t, arg, query, page) {
   if (TABS[t]) TABS[t].show();
   drawnCheck();
   showUrl();
+  tabHit(t, INNER_TABS[t] ? innerOf(t, st.arg)[0] : "");
+}
+// Counts each tab or inner tab shown (countOpen, ui.js), not again for a view change on the one
+// already open.
+let lastHit = "";
+function tabHit(tab, inner) {
+  if (tab + "/" + inner === lastHit) return;
+  lastHit = tab + "/" + inner;
+  countOpen(tab, inner);
 }
 function urlFrag() {
   const t = st.tab, q = st.views[t];

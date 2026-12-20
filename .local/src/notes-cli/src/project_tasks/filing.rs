@@ -852,7 +852,8 @@ pub(crate) struct Filing {
     pub how: How,
 }
 
-/// The two ways an inbox line leaves.
+/// The two ways an inbox line becomes board rows. A line that asks for none leaves by
+/// `ptask <name> inbox drop` ([`inbox_drop`]).
 pub(crate) enum How {
     /// File it as these typed rows (more than one splits a pile; none files a typed line as
     /// written), aimed at `to`, each with `details` under it.
@@ -863,20 +864,17 @@ pub(crate) enum How {
     },
     /// It duplicates this open row: its words join that row as a detail line.
     Dup(String),
-    /// It asks for no row: the line leaves the inbox, recorded as `dropped` with the why.
-    Skip,
 }
 
-/// The 1-based sheet line of the inbox line `pick` names: the first whose text holds its words,
-/// or with `--exact` the one [`exact_line`] names.
-fn inbox_line(pick: &Pick, content: &str) -> Result<Option<usize>> {
-    let lines = sheet::lines_in(content, sheet::INBOX);
+/// The 1-based sheet line of the line of `lines` that `pick` names: the first whose text holds
+/// its words, or with `--exact` the one [`exact_line`] names.
+pub(super) fn picked_line(pick: &Pick, lines: &[sheet::InboxLine]) -> Result<Option<usize>> {
     match pick {
         Pick::Words(q) | Pick::Id(q) => Ok(lines
             .iter()
             .find(|l| l.text.to_lowercase().contains(q.as_str()))
             .map(|l| l.line)),
-        Pick::Exact(whole) => exact_line(&lines, whole),
+        Pick::Exact(whole) => exact_line(lines, whole),
     }
 }
 
@@ -964,14 +962,11 @@ pub(super) fn file_via(
     let Some((src, content)) = sheet_and_content(p, name)? else {
         bail!("'{name}' has no task sheet, so no inbox");
     };
-    let at = inbox_line(pick, &content)?;
+    let at = picked_line(pick, &sheet::inbox_lines(&content))?;
     let Some((rest, line)) = at.and_then(|n| sheet::take_inbox(&content, |l| l.line == n)) else {
         eprintln!("no inbox line matches '{pick}' in {name}");
         return Ok(1);
     };
-    if matches!(how.how, How::Skip) {
-        return drop_line(p, log, name, &src, &rest, &line, how);
-    }
     let as_is = files_as_written(&how.how);
     let details = filing_details(&line, as_is);
     let dest = resolve_dest(p, name, how, &line.text, &src, &rest)?;
@@ -992,7 +987,7 @@ pub(super) fn file_via(
                 return Ok(EXIT_INBOXED);
             }
         },
-        (None, None) => unreachable!("a dup names its row and a skip returned above"),
+        (None, None) => unreachable!("a dup names its row"),
     };
     let filed = Filed {
         new_dest,
@@ -1001,26 +996,6 @@ pub(super) fn file_via(
     };
     commit_filing(log, name, &src, &rest, &dest, &filed)?;
     report_filing(p, name, how, &line, &dest, &filed);
-    Ok(0)
-}
-
-/// The skip: `rest` (the sheet without `line`) written in one write, and a `dropped` event with
-/// the sweep's why.
-fn drop_line(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    src: &Path,
-    rest: &str,
-    line: &sheet::InboxLine,
-    how: &Filing,
-) -> Result<i32> {
-    write_sheet(src, rest)?;
-    let mut ev = crate::ingest::Event::new("dropped", name, "", &line.text);
-    ev.why = crate::ingest::set(how.why.as_deref());
-    crate::ingest::record(p, &ev);
-    log.info("ptask", &format!("dropped from {name}'s inbox"));
-    println!("dropped {}", line.text);
     Ok(0)
 }
 
@@ -1101,7 +1076,7 @@ pub(super) struct RowSpec<'a> {
 }
 
 impl<'a> RowSpec<'a> {
-    /// The spec of a Rows filing whose own detail lines are `details`; None for a dup or a skip.
+    /// The spec of a Rows filing whose own detail lines are `details`; None for a dup.
     pub(super) fn of(how: &'a How, details: &[String], as_is: bool) -> Option<Self> {
         let How::Rows {
             texts,

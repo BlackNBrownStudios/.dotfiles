@@ -102,6 +102,12 @@ load 'common'
   assert_not_called 'Second thing: details (P2, A plan) #high #after/'
   # The row carries the phase's whole brief, which is how promote knows it for the plan's phase.
   grep -qF "Phases 4 and 5 of the plan $SANDBOX/my-plan.md: Fourth thing; Fifth thing. Read the plan whole, then do ONLY these phases, on one branch" "$NOTES_FIXTURE/calls.log"
+  # Each held row's brief carries a goal: and a check: line, so notes' ready door keeps it on the board, not the Inbox (ar-10634).
+  # The check: line runs straight into --origin plan: no item: line, so the goal and check are the row's whole brief.
+  grep -qxF "goal: Fourth thing. More words; Fifth thing: shares the branch of 4, merged as the plan lays out" "$NOTES_FIXTURE/calls.log"
+  grep -qF "check: the plan's Phases checklist ticks phases 4 and 5 with the PR that landed them, and its checks ran green --origin plan -- Fourth thing." "$NOTES_FIXTURE/calls.log"
+  grep -qxF "goal: Sixth thing, merged as the plan lays out" "$NOTES_FIXTURE/calls.log"
+  grep -qF "check: the plan's Phases checklist ticks phase 6 with the PR that landed it, and its checks ran green --origin plan -- Sixth thing (P6, A plan)" "$NOTES_FIXTURE/calls.log"
   ! grep -qs "fleet-dispatch" "$NOTES_FIXTURE/calls.log"
 }
 
@@ -721,7 +727,7 @@ EOF
   # the plan grew: two phases are kept as queued, two are new
   chain_plan pp
   sed -i '/^from: /i after: pp-p1' "$(item queued pp-p2)"
-  # a hand add, so the start guard (caller_at_hand) is open and only --dry-run can stop it
+  # a hand add, so the start guard (the hand caller) is open and only --dry-run can stop it
   unset AGENT_CALLER_FAKE; export CLAUDE_CODE_ENTRYPOINT=cli
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --plan "$SANDBOX/pp.md" --project level --from human --priority high --dry-run
@@ -833,6 +839,25 @@ EOF
   # Names that only look like a label are phases with a place: `P2P sync`, `3D models`, `2D. Layout`.
   printf '## Phases\n\n- [ ] P2P sync\n- [ ] 3D models\n- [ ] 2D. Layout\n' > "$SANDBOX/look.md"
   [ "$(plan_phase_list "$SANDBOX/look.md" | jq -c 'map(.n)')" = '[1,2,3]' ]
+}
+
+# The stub that replaces a session's own plan names the phase the add queued, not the plan's first open one
+# (ar-10606: queuing P117 wrote "Phase 89" into ar-8090's plan while the item read phases 117).
+@test "add --plan --phase from a session that is not working a phase: its own plan becomes a stub at the phase it queued, not the plan's first open phase (ar-10606)" {
+  story_notes
+  P="$SANDBOX/big.md"
+  printf '# B\n\n## Phases\n\n- [x] P1 one (#1)\n- [ ] P89 eighty-nine\n- [ ] P117 one-seventeen\n' > "$P"
+  "$AQ" add --running --project level --slug sess "queue the rest of big.md" >/dev/null
+  own="$HOME/.claude/plans/sess.md"
+  mkdir -p "${own%/*}"
+  printf '# my own plan\n\n## Phases\n\n- [ ] queue it\n' > "$own"
+  AGENT_QUEUE_ITEM=sess run "$AQ" add --plan "$P" --project level --phase P117
+  assert_success
+  assert_output --partial "now points at phase 117 of"
+  grep -qx "Phase 117 of $P" "$own"
+  run grep -c "^Phase 89 " "$own"
+  assert_output 0
+  [ -e "$own.queued" ]
 }
 
 # A phase session finds work its plan needs and adds it as a phase line (planning.md, Found work:): the add

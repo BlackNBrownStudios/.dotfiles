@@ -1,12 +1,11 @@
-//! The pure parts of set.sh and settle.sh: what `set` accepts for a field (`set-check`), which queued
-//! items follow a returned one (`chain-of`), both store ops the bash verbs call through one-line wrappers
-//! until they are ported whole (the strangler seam of P4 to P85), and the order native `place` writes
-//! (step_target, place_plan; src/queue/rowverbs.rs).
+//! The pure parts of the set verbs and settle.sh: what `set` accepts for a field (check_field, read by
+//! setlink.rs), which queued items follow a returned one (`chain-of`, a store op settle.sh calls through a
+//! one-line wrapper until it is ported whole, plan P167), and the order native `place` writes (step_target,
+//! place_plan; src/queue/rowverbs.rs).
 //!
 //! Exit: 0 done (the answer on stdout, none when there is none); 1 a refusal as die said it
 //! (`agent-queue: <why>` on stderr) or a map that cannot be read; 64 a bad call.
 
-use super::addops::die;
 use super::{hold, store, writers};
 use crate::call::Call;
 use crate::json::{self, Value};
@@ -14,7 +13,7 @@ use std::io::Read;
 use std::path::Path;
 
 /// The ops and their own flags.
-pub const OPS: [(&str, &[&str]); 2] = [("set-check", &[]), ("chain-of", &["--slug", "--file"])];
+pub const OPS: [(&str, &[&str]); 1] = [("chain-of", &["--slug", "--file"])];
 
 pub(super) fn stdin() -> String {
     let mut b = Vec::new();
@@ -87,8 +86,8 @@ fn utc_time(v: &str) -> bool {
     (1..=days).contains(&d) && n(11, 13) < 24 && n(14, 16) < 60 && n(17, 19) < 60
 }
 
-/// The refusal for one `key=value` of a set, as cmd_set's checks said it; None for a pass. A key with
-/// no rule here passes (the rest are cmd_set's, which reads the forge, the item and the registry).
+/// The refusal for one `key=value` of a set, as set's checks say it; None for a pass. A key with
+/// no rule here passes (the rest are set's in setlink.rs, which reads the forge, the item and the registry).
 pub fn check_field(key: &str, raw: &str) -> Option<String> {
     let bad = |what: &str| Some(format!("{key} is {what}, not {raw}"));
     let word = |ok: &[&str]| ok.contains(&raw);
@@ -127,17 +126,6 @@ fn overlaps_slug(v: &str) -> bool {
                 && b.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'.' || c == b'-')
         }
     }
-}
-
-/// `set-check <key=value>...`: the first field whose value the set refuses; exit 1 saying why.
-fn op_set_check(c: &Call) -> Result<i32, String> {
-    for kv in &c.words {
-        let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
-        if let Some(why) = check_field(k, v) {
-            return Ok(die(why));
-        }
-    }
-    Ok(0)
 }
 
 /// One item of a queue snapshot, as `place` reads it.
@@ -355,10 +343,7 @@ fn op_chain_of(c: &Call) -> Result<i32, String> {
 
 /// The op `c` names, none when it is not one of these.
 pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    c.route(&OPS, |c| match c.op.as_str() {
-        "set-check" => op_set_check(c),
-        _ => op_chain_of(c),
-    })
+    c.route(&OPS, op_chain_of)
 }
 
 #[cfg(test)]
@@ -387,7 +372,7 @@ mod tests {
     }
 
     #[test]
-    fn fields_pass_as_cmd_set_said() {
+    fn fields_pass_as_set_says() {
         for (k, v) in [
             ("phases", ""),
             ("phases", "3 4"),
@@ -419,7 +404,7 @@ mod tests {
     }
 
     #[test]
-    fn fields_fail_with_the_words_cmd_set_said() {
+    fn fields_fail_with_the_words_set_says() {
         let said = |k: &str| match k {
             "phases" => "phases is plan checklist numbers such as 3 4, not ",
             "merged" => "merged is the merge commit sha of each PR in pr:, not ",

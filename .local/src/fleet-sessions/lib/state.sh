@@ -25,8 +25,9 @@ mark() {
   esac
 }
 
-# release_left <rows>: a session that left NEEDS drops its NEEDS escalation, so its next ask pages once.
-release_left() { ledger_store release-left <<<"$1"; }
+# release_left <rows>: a session that left NEEDS drops its NEEDS escalation, so its next ask pages once,
+# and a repo whose main read green this pass ($CACHE's main_<slug>) drops its NIGHTLY entry (ar-10615).
+release_left() { ledger_store release-left "${CACHE:-}" <<<"$1"; }
 
 # escalate <sid> <fact>: put the fact on the human's list; a finding's page goes to fleet-bench too.
 escalate() { ledger_store escalate "$@"; }
@@ -265,7 +266,7 @@ explain() { sess_store explain --state "$STATE_FILE" -- "${1:-}"; }
 close_view() {
   local as=()
   [ "${1:-}" != --json ] || as=(--json)
-  sess_store close-view --state "$STATE_FILE" --stale "$(state_stale_secs)" "${as[@]}"
+  sess_store close-view --state "$STATE_FILE" --stale "$("$SESSIONS_BIN/agent-core" state stale-secs)" "${as[@]}"
 }
 
 # close_self <rows>: this session's own verdict, from a fresh collect (CLOSE_SELF names it) and not
@@ -313,7 +314,7 @@ on_worker() {
 close_self_held() {
   local row cwd dirty=0 ahead=0 tx started wake
   # The holder's row for this session, or the line saying why there is none yet (views.rs holder_row).
-  row="$(sess_store holder-row --state "$STATE_FILE" --stale "$(state_stale_secs)" -- "$CLOSE_SELF")" \
+  row="$(sess_store holder-row --state "$STATE_FILE" --stale "$("$SESSIONS_BIN/agent-core" state stale-secs)" -- "$CLOSE_SELF")" \
     || { printf '%s\n' "$row"; return 1; }
   cwd="$(jq -r '.cwd // empty' <<<"$row")"
   if [ -d "$cwd" ] && git -C "$cwd" rev-parse --git-dir >/dev/null 2>&1; then
@@ -536,7 +537,7 @@ json_rows() {
       item: (if (.[46] // "-") == "-" then null else
         (.[46] | split(",")) as $s
         | {slug: $s[0], is: .[47], row: (if .[48] == "-" then null else .[48] end)}
-        + (if ($s | length) > 1 then {also: $s[1:]} else {} end) + (if (.[72] // "-") == "-" then {} else {canary: .[72]} end) end),
+        + (if ($s | length) > 1 then {also: $s[1:]} else {} end) + (if (.[72] // "-") == "-" then {} else {canary: .[72]} end) + (if (.[77] // "-") == "-" then {} else {at: .[77]} end) end),
       by: (if (.[25] // "-") | split(",") | index("shepherd") then null
            elif .[49] != "-" then .[49] else "hand" end),
       project: (if (.[50] // "") == "" then null else .[50] end),
@@ -559,7 +560,7 @@ json_rows() {
       in_manual_mode: ((.[65] // "0") == "1"),
       # fleet-dispatch restore reopened it: the quiet it had when its server was last seen (CLOSE_JQ).
       quiet_before_min: (if (.[66] // "-") == "-" then null else .[66] | tonumber end),
-      # The repo and PR the queue gate of the session lands, where its lander runs in another worktree (queue_gate_of).
+      # The repo and PR the queue gate of the session lands, where its lander runs in another worktree (probes.rs queue_gate_of).
       wait_repo: (if (.[67] // "-") == "-" then null else .[67] end),
       wait_pr: (if (.[68] // "-") == "-" then null else .[68] end), wait_project: (if (.[74] // "-") == "-" then null else .[74] end),
       # The model id running (agent-panel, from the last turn of the transcript), null before the first turn, never guessed.
@@ -687,5 +688,5 @@ list_view() {
   local worker=()
   # A worker runs no timer, and its own pass is blind (on_worker): only the lease holder's push helps.
   ! on_worker || worker=(--worker)
-  sess_store list-view --state "$STATE_FILE" --stale "$(state_stale_secs)" --order "$BUCKET_ORDER" "${worker[@]}"
+  sess_store list-view --state "$STATE_FILE" --stale "$("$SESSIONS_BIN/agent-core" state stale-secs)" --order "$BUCKET_ORDER" "${worker[@]}"
 }

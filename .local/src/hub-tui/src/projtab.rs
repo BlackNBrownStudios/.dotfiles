@@ -1,5 +1,5 @@
-//! The Projects tab: its inner tabs (`layout` Projects: the list, Sprints, Deliverables, Coverage,
-//! Ladder; Left/Right switch them, as agent-web's strip), the list one table row per lab project
+//! The Projects tab: its inner tabs (`layout` Projects: the list, Sprints, Deliverables, Ladder
+//! with Coverage under it; Left/Right switch them, as agent-web's strip), the list one table row per lab project
 //! with its open version's progress, built by `hub_core::projects` (the same rows and words as
 //! agent-web's), in flight first, on the shared `DataTable`. j/k pick a project, Enter opens its
 //! page (`layout::project_page`: its work tabs, then Departments with a chip per department, Rows being tasktab.rs),
@@ -82,7 +82,7 @@ pub struct ProjView {
     pub bv: DataTable,
     /// The Deliverables inner tab is shown (`d`), not the project list.
     pub dfocus: bool,
-    /// The Coverage inner tab is shown (coveragetab.rs), and its table's view.
+    /// The Ladder's keys are on its Coverage table (coveragetab.rs, `t`), and that table's view.
     pub cfocus: bool,
     pub cv: DataTable,
     /// The Ladder inner tab is shown (laddertab.rs), its tables' views, and whether the
@@ -253,7 +253,6 @@ impl ProjView {
             _ if self.open => return None,
             _ if self.sfocus => SPRINTS,
             _ if self.dfocus => DELIVERABLES,
-            _ if self.cfocus => COVERAGE,
             _ if self.lfocus => LADDER,
             _ => LIST,
         })
@@ -263,7 +262,7 @@ impl ProjView {
     pub fn set_top(&mut self, tv: &mut TaskView, id: &str) {
         self.sfocus = id == SPRINTS;
         self.dfocus = id == DELIVERABLES;
-        self.cfocus = id == COVERAGE;
+        self.cfocus = false;
         self.lfocus = id == LADDER;
         self.close(tv);
     }
@@ -299,10 +298,10 @@ impl ProjView {
         self.top() == Some(DELIVERABLES) || (self.top().is_none() && self.inner == DELIVERABLES)
     }
 
-    /// Coverage shows: its own inner tab, or an opened product's department or Overview (its
+    /// Coverage shows: under the Ladder, or an opened product's department or Overview (its
     /// department needs), which one read serves (dashboards rules 8 and 10).
     pub fn coverage_shown(&self) -> bool {
-        self.top() == Some(COVERAGE)
+        self.top() == Some(LADDER)
             || (self.top().is_none()
                 && (self.dept().is_some() || (self.inner == OVERVIEW && !self.tabs.is_empty())))
     }
@@ -609,17 +608,14 @@ const SPRINTS: &str = "sprints";
 const SPRINT: &str = "sprint";
 const DELIVERABLES: &str = "deliverables";
 const LADDER: &str = "ladder";
-const COVERAGE: &str = "coverage";
 
 /// The strip over the tab's inner tabs, each with its total once read: Sprints the feed's sprint
 /// rows, and Deliverables its epics as of its last read: it
 /// reads only while it shows, so its count waits for the first visit and then stays at that
-/// read until the next. Coverage counts the products with a red cell and Ladder its failing
-/// projects, as agent-web's do.
+/// read until the next. Ladder counts its failing projects, as agent-web's does.
 pub fn top_strip(
     feed: Option<&Feed>,
     dl: Option<&Result<Deliverables, String>>,
-    cov: Option<&Coverage>,
     ladder: Option<&Ladder>,
     on: &str,
     p: Palette,
@@ -631,7 +627,6 @@ pub fn top_strip(
                 .len()
         }),
         DELIVERABLES => dl.and_then(|d| d.as_ref().ok()).map(|d| d.rows.len()),
-        COVERAGE => cov.map(Coverage::failing),
         LADDER => ladder.map(|l| l.failing),
         _ => None,
     };
@@ -1076,7 +1071,7 @@ fn row(c: &Card, p: Palette) -> Vec<Cell> {
         c.progress.closed_weight_7d.to_string().into(),
         projects::window_cell(c).into(),
         projects::due_cell(c).into(),
-        format!("{:.1}", c.pace()).into(),
+        format!("{:.1}", projects::throughput::pace(c.progress.closed_28d)).into(),
         lit(c.running.len(), p.good()),
         lit(c.waiting, p.warn()),
         c.queued.to_string().into(),
@@ -1210,20 +1205,24 @@ pub fn page(
         SPRINTS
     } else if pv.dfocus {
         DELIVERABLES
-    } else if pv.cfocus {
-        COVERAGE
     } else if pv.lfocus {
         LADDER
     } else {
         LIST
     };
-    let mut out = vec![top_strip(feed, dl, cov, ladder, on, p, w), Line::raw("")];
+    let mut out = vec![top_strip(feed, dl, ladder, on, p, w), Line::raw("")];
     let (mut body, at) = if pv.sfocus {
         (sprints(pr, feed, p, w), None)
     } else if pv.lfocus {
-        crate::laddertab::page(ladder, pv, p, w)
-    } else if pv.cfocus {
-        crate::coveragetab::page(cov, pv, p, w)
+        let (mut l, lat) = crate::laddertab::page(ladder, pv, p, w);
+        let (mut c, cat) = crate::coveragetab::page(cov, pv, p, w);
+        let at = if pv.cfocus {
+            cat.map(|a| a + l.len())
+        } else {
+            lat
+        };
+        l.append(&mut c);
+        (l, at)
     } else if pv.dfocus {
         let dl = dl.map(|r| r.as_ref().map_err(String::as_str));
         let hint = "  Enter opens the epic's project, Esc back";

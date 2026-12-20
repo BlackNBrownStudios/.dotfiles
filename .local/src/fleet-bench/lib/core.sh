@@ -85,9 +85,7 @@ queue_view() {
   fi
   out=$(bench_read agent-queue list --json --cached --state all --since "$share") || return
   # a done item with no file says the listing changed shape: fail the read rather than count it in no window
-  jq -c --arg st " $states " --arg since "${since:-$(date +%F)}" '
-    .state as $s | select(if $s == "done" then ($st | contains(" done ")) and ((.file // error("queue_view: a done item with no file") | split("/"))[-2] >= $since)
-      else $st | contains(" \($s) ") end)' <<<"$out"
+  bench_store queue-view --states "$states" --since "${since:-$(date +%F)}" <<<"$out"
 }
 
 # chain_share <now> <counter> [<args>...] -> the counter run with every queue_view cut from one listing: back to the oldest
@@ -139,8 +137,7 @@ outcomes_by_session() {
 # read once the session was SO_FINAL_DAYS old, so past the window a revert is looked for in). A field only one
 # other reader needs is that reader's own keep: carried here, activity alone added 64 MB to the models slurp (ar-8478).
 outcomes_latest() {
-  outcomes_newest "" '{session_id, harness, cost_usd, cost_by_model, models, class, system,
-    prs: ((.final == true) as $f | .prs // [] | map({repo, number, state, final: $f, reverted: (.reverted == true), fixed: (.rework.verified == true)}))}'
+  (set -o pipefail; bench_store outcomes-newest --dir "$BENCH_OUTCOMES_DIR" | bench_store outcomes-latest)
 }
 
 # ci_claimed -> the pr-ci rows a session claims; a repo with sections also holds every other merged
@@ -227,15 +224,13 @@ prom_match_rows() {
 prom_rows() {
   local t="$1" out
   if [ -n "${BENCH_PROM_TSV:-}" ]; then
-    out=$(awk -F'\t' -v t="$t" -v old="$FINDING_SAMPLE_S" '$3 <= t && $3 > t - old { v[$1 "\t" $2] = $4 }
-      END { for (k in v) print k "\t" v[k] }' "$BENCH_PROM_TSV")
+    out=$(bench_store prom-window --now "$t" --old "$FINDING_SAMPLE_S" --file "$BENCH_PROM_TSV")
   else
-    out=$(prom_q "{__name__=~\"$FINDING_METRICS\"}" "$t" | jq -r '.data.result[]
-      | [.metric.__name__, (.metric.host // .metric.pool // "-"), (.value[1] | tonumber)] | @tsv') || return 1
+    out=$(prom_q "{__name__=~\"$FINDING_METRICS\"}" "$t" | bench_store prom-rows) || return 1
     # Which repos' jobs wait in each pool, as "<pool>/<repo>": a starved pool holds only the work
     # that feeds it. Unread, a starved pool names no repos, and whoever reads it must assume all.
     out+=$'\n'$(prom_q "count by (pool, repo) ($W (github_actions_job_waiting{stuck!=\"true\"}))" "$t" |
-      jq -r '.data.result[] | select(.metric.pool and .metric.repo) | ["cc:pool_waiting_repo", "\(.metric.pool)/\(.metric.repo)", (.value[1] | tonumber)] | @tsv' 2>/dev/null)
+      bench_store prom-rows --waiting 2>/dev/null)
     [ -n "${2:-}" ] && out+=$'\n'$(prom_match_rows)
     out=$(grep . <<<"$out")
   fi
@@ -246,7 +241,7 @@ prom_rows() {
 prom_snapshot() {
   local rows
   rows=$(prom_rows "$@") || return 1
-  jq -Rn 'reduce (inputs | split("\t")) as $r ({}; .[$r[0]][$r[1]] = ($r[2] | tonumber))' <<<"$rows"
+  bench_store prom-snapshot <<<"$rows"
 }
 
 # merge_rows <until> [since] -> project, merge epoch (tab-separated) for each project sampled in that
@@ -266,15 +261,8 @@ merge_rows() {
     if ! timeout 30 git -C "$path" fetch -q "${ref%%/*}" "${ref#*/}" 2>/dev/null; then printf '!%s\n' "$p"; continue; fi
     git -C "$path" log "$ref" --first-parent --since="$since" --until="$until" --format=%ct | sed "s/^/$p\t/"
   # bounded: a number, flag or timestamp; one entry per canonical project
-  done < <(jq -rn --argjson since "$since" --slurpfile m "$BENCH_PROJECT_MAP" \
-      --argjson idx "$(PROJECT_MAP_FILE="$BENCH_PROJECT_MAP" project_index_json)" '
-    ($m[0].paths | to_entries | map({key: .value, value: .key}) | from_entries) as $path
-    | [$idx | to_entries[] | {b: .key, p: ($path[.value] // "")} | select(.b != "" and .p != "")] as $bases
-    | [inputs | select(.epoch >= $since) | .project | select(. != "")] | unique
-    | [.[] | . as $n | ($path[$idx[$n | ascii_downcase] // $n] // "") as $direct
-       | if $direct != "" then "\($n) \($direct)"
-         else ([$bases[] | select(.b as $b | $n | ascii_downcase | startswith($b + "-"))] | max_by(.b | length)) as $hit
-           | if $hit then "\($hit.b) \($hit.p)" else "\($n) " end end] | unique[]' <(progress_cat))
+  done < <(progress_cat | bench_store merge-paths --since "$since" --map "$BENCH_PROJECT_MAP" \
+      --idx "$(PROJECT_MAP_FILE="$BENCH_PROJECT_MAP" project_index_json)")
 }
 
 # throughput_epoch <text> -> an epoch, from an epoch or anything `date -d` reads
@@ -303,13 +291,7 @@ canary_tasks() {
       files+=("$f")
     done
   fi
-  for f in ${files[@]+"${files[@]}"}; do
-    jq -ce 'select((.id | strings) and (.project | strings) and (.base | strings)
-                   and ((.merge | type == "string") or ((.oracle.script | type == "string") and (.oracle.answer.script | type == "string") and (.oracle.answer.cmd | type == "array")))
-                   and (.task | strings) and (.pts | numbers and . >= 1 and . == floor)
-                   and (.oracle.paths | arrays) and (.oracle.cmd | arrays))' "$f" 2>/dev/null ||
-      { say "canary: $f is not a task (id, project, base, merge or oracle.script with oracle.answer, task, pts, oracle.paths, oracle.cmd)"; return 2; }
-  done
+  [ ${#files[@]} -eq 0 ] || bench_store canary-tasks -- "${files[@]}" || return 2
 }
 
 canary_week() { date -d "@$(now)" +%Gw%V; }

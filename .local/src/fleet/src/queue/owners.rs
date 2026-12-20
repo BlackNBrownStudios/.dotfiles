@@ -1,7 +1,7 @@
 //! Who already holds a piece of work: the one reader of the queue for "is this taken" (the bash
 //! `live_owner`, the native `overlaps` and `owner-check` (tallies) and `row_last_done`, and the plan phase a task names). An add, a set, a plan's
 //! queueing and notes' overlap report all ask it, so one red, one row, one PR and one plan phase
-//! each have one live item. It reads the active item files as `collect_rows` listed them (the
+//! each have one live item. It reads the active item files as item-list lists them (the
 //! header's last value of a key wins, `row` as items.rs derive_row derives it), under the shared lock the store op
 //! takes unless the caller passes `--held`.
 
@@ -443,16 +443,6 @@ pub fn overlaps(items: &[Item], me: &[&str], own_plan: &str, ids: &[&str]) -> Ve
     out
 }
 
-/// The non-space run at the start of `s` that ends in `.md`, longest first, each with what follows.
-fn md_paths(s: &str) -> impl Iterator<Item = (&str, &str)> {
-    let run = s.find(char::is_whitespace).unwrap_or(s.len());
-    // At least one character before ".md", as `[^[:space:]]+\.md` needs.
-    (4..=run)
-        .rev()
-        .filter(move |&e| s.is_char_boundary(e) && s[..e].ends_with(".md"))
-        .map(move |e| (&s[..e], &s[e..]))
-}
-
 /// The leading digits of `s` and what follows, at least one digit.
 fn digits(s: &str) -> Option<(&str, &str)> {
     let e = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
@@ -465,21 +455,61 @@ pub fn task_plan_phase(line: &str) -> Option<(String, String)> {
     let first = ["Phase ", "P"].iter().find_map(|lead| {
         let (n, rest) = digits(line.strip_prefix(lead)?)?;
         let rest = rest.strip_prefix(" of ")?;
-        maybe(rest, "the plan ").find_map(|r| {
-            md_paths(r)
-                .find(|(_, t)| ends_ref(t))
-                .map(|(p, _)| (p.to_string(), n.to_string()))
-        })
+        maybe(rest, "the plan ")
+            .find_map(md_path_shortest)
+            .map(|p| (p.to_string(), n.to_string()))
     });
     first.or_else(|| {
         line.match_indices("Plan: ").find_map(|(at, m)| {
             let r = &line[at + m.len()..];
-            let (p, t) = md_paths(r).next()?;
-            let t = t.strip_prefix(" phase ")?;
-            let (n, _) = digits(t.strip_prefix('P').unwrap_or(t))?;
+            let p = md_path_then(r, |t| phase_after(t).is_some())?;
+            let (n, _) = phase_after(&r[p.len()..])?;
             Some((p.to_string(), n.to_string()))
         })
     })
+}
+
+/// The shortest start of `s` that ends in `.md` with `[.,;:) ]` or the end after it, so a directory with a
+/// space in it still reads (bash `_md_path`).
+fn md_path_shortest(s: &str) -> Option<&str> {
+    md_path_then(s, ends_ref)
+}
+
+/// The shortest start of `s` that ends in `.md` with `ok` true of what follows it (bash `_md_path`).
+fn md_path_then(s: &str, ok: impl Fn(&str) -> bool) -> Option<&str> {
+    s.match_indices(".md")
+        .map(|(i, _)| i + 3)
+        .find(|&e| e > 3 && ok(&s[e..]))
+        .map(|e| &s[..e])
+}
+
+/// The phase number and the rest of `t` when it opens " phase P3" or " phase 3".
+fn phase_after(t: &str) -> Option<(&str, &str)> {
+    let t = t.strip_prefix(" phase ")?;
+    digits(t.strip_prefix('P').unwrap_or(t))
+}
+
+/// task_plan_phases: each `(<plan file>, <phases>)` a task or row brief says it runs: its first line's
+/// `task_plan_phase`, else each line opening "Phases 6 and 7 of the plan <plan>" ("6 7"). A path is as
+/// written (a leading `~` unexpanded).
+pub(crate) fn task_plan_phases(task: &str) -> Vec<(String, String)> {
+    let first = task.split('\n').next().unwrap_or("");
+    if let Some((p, n)) = task_plan_phase(first) {
+        return vec![(p, n)];
+    }
+    task.split('\n')
+        .filter_map(|line| {
+            let r = line
+                .strip_prefix("Phases ")
+                .or_else(|| line.strip_prefix("Phase "))?;
+            let (nums, path) = r.split_once(" of the plan ")?;
+            let ok = nums
+                .split(" and ")
+                .all(|x| !x.is_empty() && x.bytes().all(|c| c.is_ascii_digit()));
+            let p = md_path_shortest(path).filter(|_| ok)?;
+            Some((p.to_string(), nums.replace(" and ", " ")))
+        })
+        .collect()
 }
 
 /// row_last_done: the newest done item naming the row `<board>:<key>`, by a whole line `row:
@@ -759,7 +789,11 @@ mod tests {
         let some = |p: &str, n: &str| Some((p.to_string(), n.to_string()));
         assert_eq!(tp("P6 of /p/x.md: do it"), some("/p/x.md", "6"));
         assert_eq!(tp("Phase 12 of the plan ~/p/x.md"), some("~/p/x.md", "12"));
-        assert_eq!(tp("P6 of /p/a.md.md now"), some("/p/a.md.md", "6"));
+        assert_eq!(
+            tp("P6 of /p/a.md.md now"),
+            some("/p/a.md", "6"),
+            "the shortest path, as bash _md_path reads it"
+        );
         assert_eq!(
             tp("Do it. Plan: /p/x.md phase P3 next"),
             some("/p/x.md", "3")
@@ -769,6 +803,15 @@ mod tests {
             tp("p6 of /p/x.md"),
             None,
             "the bash pattern is case-sensitive"
+        );
+        assert_eq!(
+            tp("P1 of /sb space/lp.md. Read it first."),
+            some("/sb space/lp.md", "1"),
+            "a directory with a space still reads"
+        );
+        assert_eq!(
+            tp("Plan: /sb space/x.md phase P2"),
+            some("/sb space/x.md", "2")
         );
         assert_eq!(tp("P6 of /p/x.mdx"), None);
         assert_eq!(tp("P of /p/x.md"), None);

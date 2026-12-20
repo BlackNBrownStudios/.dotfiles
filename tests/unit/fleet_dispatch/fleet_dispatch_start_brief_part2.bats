@@ -45,7 +45,7 @@ load 'common'
 # 2026-11-22 (ar-4654): a red's row whose item closed ok with no PR sat started 72h with no owner.
 @test "promote --restart files a fresh item for a row its item closed ok with no PR; one with a PR, or without --restart, is refused" {
   project game beta "$SANDBOX/repos/game"
-  # the ok close closes its row (close_row_on_item); the row is written after it, as one whose close failed
+  # the ok close closes its row (the close-row store op); the row is written after it, as one whose close failed
   agent-queue add --project game --slug gm-1 --from board:game:gm-1 'tidy the loader' >/dev/null
   agent-queue move gm-1 done --status ok >/dev/null 2>&1
   row game agent gm-1 '- [/] tidy the loader <!-- id:gm-1 -->'
@@ -456,8 +456,8 @@ load 'common'
   f=$(qitem running fix-menu)
   assert_equal "$(qfield "$f" model) $(qfield "$f" lane_run)" 'haiku '
   # A model a start recorded (the item has sessions) is no pin, so a requeued item is picked afresh.
-  assert_equal "$(claude_pin '{"model": "haiku", "sessions": "s1"}')" ''
-  assert_equal "$(claude_pin '{"agent": "codex", "model": "sol"}')" ''
+  assert_equal "$(dispatch_store claude-pin <<<'{"model": "haiku", "sessions": "s1"}')" ''
+  assert_equal "$(dispatch_store claude-pin <<<'{"agent": "codex", "model": "sol"}')" ''
 }
 
 
@@ -481,8 +481,8 @@ load 'common'
   assert_success
   assert_called 'claude --model haiku --effort low --setting-sources local --disable-slash-commands --settings \{\"disableAllHooks\":true\} --disallowedTools'
   # full is the normal launch: no flag at all.
-  assert_equal "$(claude_context '{"context": "full"}')$(claude_context '{}')" ''
-  assert_equal "$(claude_context '{"context": "domain"}')" ' --setting-sources project,local --disable-slash-commands --settings \{\"disableAllHooks\":true\}'
+  assert_equal "$(dispatch_store claude-context <<<'{"context": "full"}')$(dispatch_store claude-context <<<'{}')" ''
+  assert_equal "$(dispatch_store claude-context <<<'{"context": "domain"}')" ' --setting-sources project,local --disable-slash-commands --settings \{\"disableAllHooks\":true\}'
 }
 
 

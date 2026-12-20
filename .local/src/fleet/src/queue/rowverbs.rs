@@ -1,4 +1,4 @@
-//! The set.sh verbs that move an item in the order or re-point its row, native: `place`, `retask` and
+//! The set verbs that move an item in the order or re-point its row, native: `place`, `retask` and
 //! `rehome`. Each refusal says what the bash verb said (`agent-queue: <why>` on stderr, exit 1); a lock
 //! that stays busy exits 75. A write takes the exclusive queue lock and lets it go before notes writes a
 //! row (ar-3025), then the store is synced as the entry's store_hook did. place reads the queue order
@@ -47,7 +47,7 @@ fn queued_file(s: &Setting, slug: &str) -> Option<PathBuf> {
 /// ones whose number changes written. --first puts the item ahead of every placed one; --clear drops its place.
 /// --up and --down move it one step over the items a red does not head (setops step_target; ar-8544). The
 /// order is read before the lock, the writes take it, and an item that left queued in between is skipped. A
-/// start and a return to queued delete the pos (move.sh).
+/// start and a return to queued delete the pos (moveverbs.rs).
 pub fn place(args: &[String]) -> i32 {
     const USAGE: &str =
         "usage: agent-queue place <slug> (--after <slug> | --first | --up | --down | --clear)";

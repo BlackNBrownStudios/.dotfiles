@@ -70,7 +70,7 @@ harness_ready_why() {
   if [ -n "$probe" ]; then ready_probe_why "$probe" "$h"; return; fi
   cfg=$(jq -r --arg h "$h" '.harnesses[$h].config // "" | sub("^~"; env.HOME)' "$HARNESSES")
   [ -n "$cfg" ] && [ -r "$cfg" ] || { echo "its config ${cfg:-(none in the map)} is not readable"; return 1; }
-  key=$(harness_key_file "$h"); [ -r "$key" ] || { echo "its key file $key is not readable"; return 1; }
+  key=$(dispatch_store harness-key-file --harnesses "$HARNESSES" -- "$h"); [ -r "$key" ] || { echo "its key file $key is not readable"; return 1; }
 }
 
 # cmd_harness_ready <harness>... -- one line each: the name when this machine runs it (harness_ready_why),
@@ -218,7 +218,7 @@ harness_prep() {
   fi
   cdir=$(jq -r --arg h "$h" '.harnesses[$h].config_dir | sub("^~"; env.HOME)' "$HARNESSES")
   cfg=$(jq -r --arg h "$h" '.harnesses[$h].config | sub("^~"; env.HOME)' "$HARNESSES")
-  file=$(harness_key_file "$h")
+  file=$(dispatch_store harness-key-file --harnesses "$HARNESSES" -- "$h")
   mkdir -p "$cdir" || { say "start: no config_dir $cdir for $h"; return 1; }
   run=$(harness_run_dir "$HARNESSES" "$h")
   cfg=$(realpath -e -- "$cfg") || { say "start: no config $cfg for $h"; return 1; }
@@ -467,7 +467,7 @@ host_why() {
   fi
   acores=$(agent_cores "$1"); agent=${acores:+agent }; acores=${acores:-${cores:-1}}
   pend=$(awk -v b="$bcpu" -v y="$young" -v s="$DISPATCH_START_LOAD" 'BEGIN { print b + y * s }')
-  if over_pace "$load" "$acores" "$pend"; then
+  if dispatch_store over-pace --max "$MAX_LOAD" "$load" "$acores" "$pend"; then
     if awk -v b="$bcpu" 'BEGIN { exit !(b + 0 > 0) }'; then
       echo "$1: load $load plus the $bcpu cores its k3s pods book (hub booked), on $acores ${agent}cores, is over the $MAX_LOAD pace"
     elif [ "$young" -gt 0 ]; then
@@ -525,14 +525,16 @@ host_agent() {
   echo "$agent"
 }
 
-# route_unplaced <item json> -> the harness route picks with no host placed, from the item's cached verdict (lane_cached)
-# and the caller's account room (ACCT_RC, ACCT_ROWS), read now when it read none; the item's own agent when route picks none.
+# route_unplaced <item json> [verdict json] -> the harness route picks with no host placed, from <verdict> (place_verdict's
+# fresh one), else the item's cached verdict (lane_cached), and the caller's account room (ACCT_RC, ACCT_ROWS), read now
+# when it read none; the item's own agent when route picks none.
 # ROUTE_UNPLACED: it asks which harness the item runs on anywhere, so route skips the login-here check of a start here.
 route_unplaced() {
-  local PLACE_HOST='' ROUTE_HARNESS='' ROUTE_MODEL='' ROUTE_WHY='' ROUTE_UNPLACED=1
+  local PLACE_HOST='' ROUTE_HARNESS='' ROUTE_MODEL='' ROUTE_WHY='' ROUTE_UNPLACED=1 v=${2:-}
   local ACCT_RC=${ACCT_RC-} ACCT_ROWS=${ACCT_ROWS-} ACCT_DIR=${ACCT_DIR-} ACCT_WHY=${ACCT_WHY-} ACCT_PAST_PACE=${ACCT_PAST_PACE-}
   [ -n "$ACCT_RC" ] || { ACCT_RC=0; acct_room || ACCT_RC=$?; }
-  if route "$1" "$(lane_cached "$(jq -r .slug <<<"$1")")"; then echo "$ROUTE_HARNESS"; else jq -r '.agent // "claude"' <<<"$1"; fi
+  [ -n "$v" ] || v=$(lane_cached "$(jq -r .slug <<<"$1")")
+  if route "$1" "$v"; then echo "$ROUTE_HARNESS"; else jq -r '.agent // "claude"' <<<"$1"; fi
 }
 
 # host_lacks_clone <name> <dir> -- the worker's probe found no checkout at <dir> though the roster lists it
@@ -650,7 +652,7 @@ host_takers() {
   while IFS= read -r name; do
     host_runs "$name" "$agent" || continue
     ! host_lacks_clone "$name" "$dir" || continue
-    ! workflow_scope_item "$1" || host_has "${HOST_KIT[$name]:-}" ghwf || continue
+    ! dispatch_store item-tag needs:workflow-scope <<<"$1" || host_has "${HOST_KIT[$name]:-}" ghwf || continue
     echo "$name"
   # bounded: classes is at most ["canary","trainee"]
   done < <(fleet_peer_rows | jq -sr --arg d "$dir" --argjson c "$classes" --arg o "$only" 'map(select(.repos | index($d)) | select($o == "" or .name == $o)
@@ -713,6 +715,29 @@ place_host() {
 # run the item (here_runs). pick_item tries this machine's own room next, and the workstation last.
 place_ahead() {
   place_host "$1" first || place_host "$1" || { ! here_runs "$1" && place_host "$1" last; }
+}
+
+# place_verdict <item json> <verdict json> -> the worker the pick (PLACE_HOST, '' for here) moves to, none when it stays: one that runs the harness its
+# fresh verdict routes it to (route_unplaced), when where it was placed does not (place_harness_why). pick_item places by
+# host_agent, which reads only lane_cached, and lane_cache keeps only the verdicts no source took, so a routable item was
+# placed for claude and route then refused its trial: from 2026-12-18T13:32Z to 12-19T15:35Z every sonnet feat/m pick
+# that ran claude was placed on hp-victus (no codex) or here (no codex login), and codex:sol ran only on picks the
+# workstation took (ar-10376). Roomiest taker first, then the workstation (place_host last); with none it stays, and route
+# goes down the verdict's candidates. start_item_prep calls it between lane_pick and route and keeps the move in r_host, which round_picks books units on.
+place_verdict() {
+  [ -n "$2" ] && [ ${#HOST_PROBE[@]} -gt 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ] || return 0   # mechanism: the trainee floor's own mark
+  [ -n "${PLACE_HOST:-}" ] || [ -n "$(host_agent "$1")" ] || return 0   # it stays here by design (host_agent)
+  local h pwhy host slug HOST_AGENT_IT='' HOST_AGENT_IS='' from=${PLACE_HOST:-${FLEET_HOST:-this machine}}
+  h=$(route_unplaced "$1" "$2")
+  [ -z "$(resume_thread "$1" "$h")" ] || return 0
+  place_harness_why "$h" "$(harness_source "$h")" || return 0
+  slug=$(jq -r .slug <<<"$1")
+  if host=$(HOST_AGENT_IT=$1 HOST_AGENT_IS=$h; place_host "$1" || place_host "$1" last); then
+    say "queue item $slug moves from $from to $host: its lane verdict runs it on $h, and $pwhy"
+    echo "$host"
+  else
+    say "queue item $slug stays on $from: its lane verdict runs it on $h, $pwhy, and no fleet worker that runs $h has room"
+  fi
 }
 
 # oom_here <item json> -- an earlier run of the item was OOM-killed on this machine (`oom:` lists $FLEET_HOST): place_host
@@ -800,24 +825,12 @@ host_alerts() {
   awk -v h="$1" '$2 == h && $1 ~ /^[A-Za-z][A-Za-z0-9_]*$/ { print $1 }' "$d/$ALERTS_WATCH.out" 2>/dev/null | sort -u
 }
 
-# host_fails [<holder> <tenure epoch>] -> one JSON object, {"<worker>": {"failed": n, "total": n}}: the sessions that
-# ended on each worker in the last HOST_FAIL_DAYS days (a done item with a host:, none of them cancelled), and how
-# many of those outcomes were `failed`. The lease holder's own sessions carry no host: (or its own name, which settle
-# reads as none), and one the last holder started is no more this one's, so <holder> gets those started since its tenure
-# began (lease_tenure), compared as epochs since a start may carry fractional seconds; with a tenure
-# shorter than the window its entry carries `since`, that epoch, which the bar's line names in place of the window.
+# host_fails [<holder> <tenure epoch>] -> one JSON object, {"<worker>": {"failed": n, "total": n}}, over the last
+# HOST_FAIL_DAYS days of done items: the rule is fleet-dispatch's host-fails op (fleet/src/dispatch/hosts.rs).
 # {} when agent-queue does not answer, never a failure: the snapshot is then written without it.
 host_fails() {
-  local since
-  since=$(date -u -d "$HOST_FAIL_DAYS days ago" +%FT%TZ)
-  agent-queue list --json --state done --since "${HOST_FAIL_DAYS}d" 2>/dev/null | jq -cs --arg since "$since" --arg me "${1:-}" --arg ten "${2:-}" '
-    def rate: {failed: (map(select(.outcome == "failed")) | length), total: length};
-    map(select((.outcome // "") != "cancelled" and (.finished // "") >= $since))
-    | (map(select((.host // "") != "" and .host != $me)) | group_by(.host) | map({key: .[0].host, value: rate}) | from_entries)
-      + (($ten | tonumber? // null) as $t | if $me == "" or $t == null then {} else
-          {($me): (map(select((.host // "" | . == "" or . == $me)
-                     and ((.started // "" | sub("\\.[0-9]+"; "") | fromdateiso8601? // 0) >= $t))) | rate
-              + (if ($t | todate) > $since then {since: $t} else {} end))} end)' 2>/dev/null || echo '{}'
+  local q; q=$(agent-queue list --json --state done --since "${HOST_FAIL_DAYS}d" 2>/dev/null) || { echo '{}'; return 0; }
+  dispatch_store host-fails --days "$HOST_FAIL_DAYS" --me "${1:-}" --ten "${2:-}" <<<"$q" 2>/dev/null || echo '{}'
 }
 
 # lease_tenure -> the epoch this machine's tenure of the fleet lease began (fleet-lease tenure), when it
@@ -919,7 +932,7 @@ cmd_hosts() {
   for a in "$@"; do case $a in --json) json=1 ;; --live) live=1 ;; esac; done
   if [ -z "$live" ] && rows=$(kept_read "$HOSTS_SNAP" "$DISPATCH_KEPT_MIN" '.[] | select(.holder != true)'); then
     if [ -n "$json" ]; then [ -z "$rows" ] || printf '%s\n' "$rows"; return 0; fi
-    [ -n "$rows" ] && hosts_text <<<"$rows" || say "no fleet workers in the last snapshot"
+    [ -n "$rows" ] && dispatch_store hosts-text <<<"$rows" || say "no fleet workers in the last snapshot"
     kept_said "$HOSTS_SNAP" ', with the lease status, stuck starts and the queued items no worker can take'
     return 0
   fi
@@ -933,12 +946,7 @@ cmd_hosts() {
   rows=$(host_rows "$queue")
   [ -n "$rows" ] || { [ -n "$json" ] || say "no fleet workers in $(fleet_inventory || echo the inventory)"; return 0; }
   if [ -n "$json" ]; then printf '%s\n' "$rows"
-  else hosts_text <<<"$rows"; unplaced <<<"$queue"; fi
-}
-
-# hosts_text -> host_rows' JSON lines on stdin as one line a worker
-hosts_text() {
-  jq -r '"\(.name)\t\(.dest)\t\(if .place then "placed" else "not placed" end)\t\(.free // "-")/\(.max_live // "-") free\t\(if .why != "" then .why elif (.room_why // "") == "" then "open" else "open; \(.room_why)" end)\(if (.stuck // 0) > 0 then "; \(.stuck) stuck at start (no transcript past the reap grace)" else "" end)\(if .kit != [] then "; has \(.kit | join(", "))" else "" end)\(if .harness_ready != [] then "; runs \(.harness_ready | join(", "))" else "" end)\(if .harness_why != "" then "; cannot run \(.harness_why)" else "" end)\(if (.missing // []) != [] then "; no checkout of \(.missing | join(", "))" else "" end)\(if (.booked_why // "") != "" then "; \(.booked_why), so its room is the whole-machine check" elif (.booked.cpu // 0) > 0 or (.booked.mem_kb // 0) > 0 then "; its k3s pods book \(.booked.cpu) cores and \(.booked.mem_kb / 1048576 * 10 | round / 10) GiB" else "" end)"'
+  else dispatch_store hosts-text <<<"$rows"; unplaced <<<"$queue"; fi
 }
 
 # unplaced_lacking <roster json array> <dir> -> the workers listing <dir> that have no checkout of it, when every
@@ -981,7 +989,7 @@ unplaced() {
       why="no worker clones $dir"
     elif lacks=$(unplaced_lacking "$roster" "$dir") && [ -n "$lacks" ]; then
       why="${lacks}lists $dir but has no checkout there (its probe); run the fleet-worker play"
-    elif workflow_scope_item "$it" && ! unplaced_ghwf "$roster" "$dir"; then
+    elif dispatch_store item-tag needs:workflow-scope <<<"$it" && ! unplaced_ghwf "$roster" "$dir"; then
       why="held for the workflow scope (needs:workflow-scope): no worker lists ghwf in its kit; run gh auth refresh -s workflow on a worker that takes $(jq -r .project <<<"$it")"
     else
       why="no worker runs $agent ready"

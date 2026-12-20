@@ -261,6 +261,8 @@ propose() {
   refute_output --partial 'empty state'
   run tasks
   refute_output --partial 'empty state'
+  run dropped
+  assert_output --partial 'a nicer empty state for the lobby #agent #from/ab12cd34 <!-- box:_ at:0 dropped: improvement: kept in scratch improvements.md'
   run grep -c 'could also' "$HOME/.notes/outbox.md"
   assert_output 0
   run cat "$PROJ/scratch/improvements.md"
@@ -758,7 +760,7 @@ blocker_and_nice() {
 @test "epic proposal: an improvement verdict notes improve refuses as board work files the epic instead of leaving it for every later sweep to skip" {
   systems ui
   sheet '' ''
-  propose 'epic(ui): a pause menu the player can open #plan/menu-stuck-x'
+  propose 'epic(ui): a pause menu the player can open when stuck #plan/menu-x'
   answer '{"n": 1, "action": "improvement", "project": "scratch", "why": "polish"}'
   run "$TRIAGE"
   assert_success
@@ -767,8 +769,8 @@ blocker_and_nice() {
   assert_output --regexp 'epic\(ui\): a pause menu the player can open.*id:sc-[0-9]+'
   eid="$(grep -o 'epic(ui): a pause menu the player can open.*id:sc-[0-9]*' "$SHEET" | grep -o 'sc-[0-9]*$')"
   run events
-  assert_line --regexp "^dup \| $eid \| epic proposal: filed as new epic $eid; board work, not an improvement; model: polish \| .*#plan/menu-stuck-x"
-  refute_line --regexp '^left \| .*#plan/menu-stuck-x'
+  assert_line --regexp "^dup \| $eid \| epic proposal: filed as new epic $eid; board work, not an improvement; model: polish \| .*#plan/menu-x"
+  refute_line --regexp '^left \| .*#plan/menu-x'
   [ ! -e "$PROJ/scratch/improvements.md" ] || fail "kept as an improvement: $(cat "$PROJ/scratch/improvements.md")"
 }
 

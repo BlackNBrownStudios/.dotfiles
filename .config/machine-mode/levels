@@ -1,4 +1,5 @@
-# What each level multiplies, read by .local/lib/machine-mode.sh (level_scale).
+# What each level multiplies, read by .local/lib/machine-mode.sh (level_scale) and built into agent_core::machine_mode
+# (claude-acct's room), so an edit reaches claude-acct once autopull rebuilds it.
 # The first row names the conf key each column scales; a key not named here is never scaled.
 # A factor of 1 leaves the conf's value as it is, so mid is the confs' own numbers. An integer stays an
 # integer, and no factor takes a nonzero limit to 0, so no level turns a gate off.

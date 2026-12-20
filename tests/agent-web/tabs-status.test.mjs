@@ -1,5 +1,5 @@
 // The status tabs on static/query.js (tabkit.mjs), run by `node --test` from
-// tests/unit/agent_web_queue.bats: Overview and its Agents and Ops pages, Reports, Settings,
+// tests/unit/agent_web_queue.bats: Overview, Reports, Settings,
 // Sessions' inner tabs, Reports' Rundowns and Log's Changes each draw what this browser kept at
 // once, read each of their paths once on a show, and read nothing on a show again within the stale
 // time.
@@ -21,7 +21,6 @@ const settingsPage = (error) => ({
 const live = (error) => ({
   holds: { error, hours: [1, 4], rows: [], held: [], on_flow: [], table },
   mode: { error: null, mode: "full", level: "high", by: "clock", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: false, modes: [{ name: "full", level: "high" }] },
-  watches: { error, tripped: 0, paused: 0, quarantined: 0, hours: [4, 24], rows: [], table },
 });
 
 // Sessions (sessions.rs): the table, the header's capacity, the spin-down marker, the watch feed.
@@ -37,11 +36,8 @@ const shep = (word) => ({
 
 const CASES = [
   { tab: "kblab", shows: "kblab", key: "/api/overview", kept: secs, reads: ["/api/vitals", "/api/overview", "/api/directory"], fresh: { "/api/vitals": vitals, "/api/directory": { rows: [], skipped: [], unlisted: [], table } } },
-  { tab: "agents", shows: "agents", key: "/api/overview", kept: secs, reads: ["/api/overview", "/api/vitals"], fresh: { "/api/vitals": vitals } },
-  { tab: "ops", shows: "ops", key: "/api/overview", kept: secs, reads: ["/api/overview"] },
   { tab: "settings", arg: "fleet", shows: "settings", key: "/api/settings", kept: settingsPage, reads: ["/api/settings"] },
   { tab: "settings", arg: "switches", shows: "settings", key: "/api/settings/live", kept: live, reads: ["/api/settings/live"] },
-  { tab: "settings", arg: "watches", shows: "settings", key: "/api/settings/live", kept: live, reads: ["/api/settings/live"] },
   { tab: "sessions", arg: "sessions", shows: "ov-sessions", key: "/api/sessions/table", kept: sessTable,
     reads: ["/api/sessions/table", "/api/sessions/capacity", "/api/sessions/snapshot", "/api/watch"],
     fresh: { "/api/sessions/capacity": cap, "/api/sessions/snapshot": { down: false, text: { role: "note", text: "up" } }, "/api/watch": watch("") } },

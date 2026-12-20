@@ -4,10 +4,10 @@
 //! failed; a median the headline cannot take still fails, as it did.
 
 use super::board::values;
-use super::cli::{first_at, flags_only, need, print, whole, Fail};
+use super::cli::{first_at, flags_only, print, whole, Fail};
 use super::kpi::{median, tot};
 use super::vals::{add, round1, round2, s};
-use crate::call::Call;
+use crate::call::{need, Call};
 use crate::clock;
 use crate::json::{self, or_dash, Value};
 use std::cmp::Ordering;
@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 mod sess;
+pub mod stats;
 
 /// A number for arithmetic; one a row lacks reads 0.
 fn f(v: &Value) -> f64 {
@@ -456,14 +457,14 @@ fn wakes(w: &Value, target: &Value, win: &str) -> Result<String, String> {
 }
 
 /// `run_rows`: a run ledger line as {s, res, branch, repo}, `res` kept as whether it passed.
-struct Run {
-    s: f64,
-    passed: bool,
+pub(crate) struct Run {
+    pub(crate) s: f64,
+    pub(crate) passed: bool,
     branch: Value,
     repo: Value,
 }
 
-fn run_rows(text: &str) -> Vec<Run> {
+pub(crate) fn run_rows(text: &str) -> Vec<Run> {
     let row = |l: &str| {
         let cut: Vec<&str> = l.split('\t').collect();
         let field = |i: usize| cut.get(i).map_or(Value::Null, |x| s(x));
@@ -1054,6 +1055,16 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     Ok(true)
 }
 
+/// The JQ_LIB `claimed` filter scorecard.sh's ci_window put on the CI rows in its window: a row a
+/// session merged, its `session_id` neither missing, null, false nor empty.
+pub fn claimed(r: &Value) -> bool {
+    match r.at("session_id") {
+        Value::Null | Value::Bool(false) => false,
+        Value::Str(s) => !s.is_empty(),
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1377,5 +1388,17 @@ mod tests {
         let out = t.table();
         assert!(out.starts_with("Agent spend: the hub Costs figure is unreadable.\n"));
         assert!(out.contains("| p | 1 | 1.5 | 0.5 | 0 | - |"));
+    }
+
+    #[test]
+    fn claimed_wants_a_session_id() {
+        let c = |t: &str| claimed(&json::parse(t).unwrap());
+        assert!(c(r#"{"session_id":"a"}"#) && c(r#"{"session_id":0}"#));
+        assert!(
+            !c(r#"{"session_id":""}"#)
+                && !c(r#"{"session_id":null}"#)
+                && !c("{}")
+                && !c(r#"{"session_id":false}"#)
+        );
     }
 }

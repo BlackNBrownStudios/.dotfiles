@@ -70,7 +70,7 @@ fn named_project(args: &[String]) -> String {
     project
 }
 
-/// `client-refuse`: a client's work project (its tracker names a `client`) is refused on every
+/// client_refuse: a client's work project (its tracker names a `client`) is refused on every
 /// machine but that client's. A project that names no client is visible everywhere, and no
 /// profile is read for it.
 pub fn client_refuse(reg: Option<&Registry>, key: &str, m: &mut Machine) -> Result<(), String> {

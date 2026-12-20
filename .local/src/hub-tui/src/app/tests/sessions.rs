@@ -138,7 +138,11 @@ fn the_queue_tab_leads_with_the_line_and_its_keys_walk_it() {
         top(&mut a)
     );
     a.handle(Msg::Pipeline(Ok(None)));
-    assert!(has(&top(&mut a), "no snapshot"), "{:?}", top(&mut a));
+    assert!(
+        has(&top(&mut a), "snapshot: none written"),
+        "{:?}",
+        top(&mut a)
+    );
     // `]` walks on from dispatch to the state it feeds.
     press(&mut a, KeyCode::Char(']'));
     let t = top(&mut a);
@@ -964,7 +968,7 @@ fn four_opens_the_queue_tab_and_the_overview_counts_the_queue() {
     let lines: Vec<&str> = s.lines().collect();
     assert!(
         lines[0].contains(
-            "1 Overview  2 Home  3 Reports  4 Projects  5 Flow  6 Sessions  7 Log  8 Costs  9 Settings  0 Infra  Alerts  Releases  Schedules"
+            "1 Overview  2 Home  3 Reports  4 Projects  5 Flow  6 Sessions  7 Log  8 Costs  9 Settings  0 Alerts  Infra  Releases  Schedules"
         ),
         "{s}"
     );

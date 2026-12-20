@@ -1,6 +1,8 @@
 //! The fleet tools in Rust. Each tool keeps its old name as a `[[bin]]` and is ported verb by verb
 //! (the strangler plan, `~/.agent/plans/_live/plesa-wlak-me-through-expressive-hamster.md`): its
 //! front runs a ported verb natively and execs the bash entry for every other.
+// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
+#![warn(unused_crate_dependencies)]
 
 pub mod acct;
 pub mod ask;
@@ -9,11 +11,13 @@ pub mod board_keys;
 pub mod call;
 pub mod clock;
 pub mod core_cli;
+pub mod dispatch;
 pub mod ere;
 pub mod forge;
 pub mod hash;
 pub mod json;
 pub mod land;
+pub mod lane_runs;
 pub mod plans;
 pub mod proof;
 pub mod queue;
@@ -101,6 +105,7 @@ pub mod front {
             "agent-land" => Some(env!("FLEET_BASH_HASH_AGENT_LAND")),
             "agent-queue" => Some(env!("FLEET_BASH_HASH_AGENT_QUEUE")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
+            "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
             "fleet-sessions" => Some(env!("FLEET_BASH_HASH_FLEET_SESSIONS")),
             _ => None,
         }
@@ -514,7 +519,12 @@ mod tests {
         assert!(v.ends_with(&format!(" bash {bash}")), "{v}");
         assert_eq!(front::SRC_HASH.len(), 16);
         assert_eq!(bash.len(), 16);
-        for other in ["agent-land", "fleet-bench", "fleet-sessions"] {
+        for other in [
+            "agent-land",
+            "fleet-bench",
+            "fleet-dispatch",
+            "fleet-sessions",
+        ] {
             assert_ne!(Some(bash), front::bash_hash(other), "one hash a tool");
         }
         assert_eq!(front::bash_hash("fleet-forge"), None);

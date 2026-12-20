@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """The hard-coded policy lint: a policy-shaped default in code is a settings row, or says why it is not.
 
-    lint-policy-defaults.py [--registry FILE] [--baseline FILE] [--base REV] [--write-baseline] [FILE...]
+    lint-policy-defaults.py [--registry FILE] --base REV | --no-base
+    lint-policy-defaults.py [--registry FILE] FILE...
 
 A policy-shaped default is a shell `${NAME:-<number>}` or `${NAME:=<number>}`, or a Rust
 `const NAME: <int or float type> = ...`, in a tracked file under .local/bin, .local/lib or .local/src (no
 FILE: all of them). Out of scope: .md files, a link whose target is a scanned file, a .rs file under a
-tests/ directory or past a `#[cfg(test)]` that opens a `mod` (a test sets the numbers its cases need; no
-operator tunes them), and every other shape (a Duration const, a Python or TOML default). Each one must be one of:
+tests/ directory, named tests.rs or *_tests.rs (a test mod in its own file), or past a `#[cfg(test)]`
+that opens a `mod` (a test sets the numbers its cases need; no
+operator tunes them), and every other shape (a Duration const, a Python or TOML default). Each one is
+covered when it is:
 
 - a settings registry row of its tool: a row whose key ends in .NAME, or whose key behind its conf's
   prefix is NAME (dispatch.MAX_LOAD is DISPATCH_MAX_LOAD), and whose `file` is this file or
@@ -15,14 +18,15 @@ operator tunes them), and every other shape (a Duration const, a Python or TOML 
   For a shell default alone on its line, NAME may be the variable it is assigned to instead;
 - marked as mechanism: a `# mechanism: <reason>` (`// mechanism: <reason>` in Rust) comment on its line
   or the comment line right above, the line holding that one default, the number being how the code
-  works (a retry count, a poll interval, a display width), where an operator has nothing to choose;
-- in the baseline (tests/policy-defaults.baseline, one `<file> <NAME>` line per default), the ones that
-  were in the tree when the lint landed (plan deep-bubbling-barto P16).
+  works (a retry count, a poll interval, a display width), where an operator has nothing to choose.
 
-The baseline only shrinks. A baseline line that no default needs any more fails (delete it), and with
---base REV a line the baseline at REV did not have fails too: a new default gets a row or a marker,
-never a baseline line. --write-baseline prints the baseline the tree needs now, for the PR that
-shrinks it.
+The uncovered ones only shrink: with --base REV (tests/lint.sh passes its rule-5 base), a file holding
+more uncovered defaults of a NAME than it held at REV fails, naming both counts, with REV's registry
+read at REV. The ones in the tree when the lint landed (plan deep-bubbling-barto P16) stay until a PR
+gives each a row or a marker, and that PR edits nothing else, so no two PRs share a file to race on
+(ar-10691). With FILE arguments every uncovered default fails (there is no REV to count against). The
+whole tree needs --base, or --no-base (a checkout with no base: tests/lint.sh in a merge queue run), which
+skips this count and says so but still runs the start-path rule below; with neither it refuses, exit 2.
 
 The start-path rule (plan plsea-look-at-all-composed-chipmunk): in the files a dispatch start runs through
 (START_PATH), a time limit is one more shape: a ${NAME:-<n>} or ${NAME:=<n>} default, a NAME=$((...)) assignment,
@@ -30,7 +34,8 @@ a NAME=<n> assignment, or a literal `timeout <n>`, where NAME reads as a time (T
 carries `# measured: <evidence> p99 <N>s` on its line or in the comment block above, and a numeric limit is at least
 twice that p99. A mechanism: marker or a settings row does not pass it: #5454 set an assumed 90 s on `wt new
 --host` under a mechanism: marker, and starts that took 81 to 90 s failed 264 times (2026-12-11..13). The ones in
-the tree when the rule landed are in tests/start-path-limits.baseline, which only shrinks the same way. Exit 0
+the tree when the rule landed are in tests/start-path-limits.baseline, which only shrinks: a line no limit
+needs fails, and with --base so does a line the baseline at REV did not have. Exit 0
 clean, 1 on a finding, 2 on a usage or read error. Usage: settings.md, "Hard-coded
 policy lint". Why: a number an operator would tune, hidden in code, is a switch no page shows and no
 `who` guards (the plan's Context).
@@ -75,10 +80,9 @@ def tool_of(path):
     return os.path.splitext(os.path.basename(path))[0]
 
 
-def registry_rows(path):
+def registry_rows(text):
     """NAME -> the rows that speak for it: by their key's last part, and by their key behind its conf's prefix."""
-    with open(path, encoding="utf-8") as f:
-        reg = json.load(f)
+    reg = json.loads(text)
     confs = reg.get("confs") or {}
     rows = collections.defaultdict(list)
     for row in reg.get("settings") or []:
@@ -117,7 +121,7 @@ def hits(path, text):
     shell variable the default is assigned to and marked a mechanism: comment, each only for a line that
     holds one default."""
     rust = path.endswith(".rs")
-    if rust and "/tests/" in "/" + path:
+    if rust and ("/tests/" in "/" + path or re.search(r"(^|/|_)tests\.rs$", path)):
         return
     lines = text.splitlines()
     start = on_start_path(path)
@@ -152,11 +156,9 @@ def parse_baseline(text):
     return out
 
 
-def scan_defaults(root, files, whole, rows):
-    """(open, first line, counts): open counts each (file, NAME) default with no row and no marker."""
+def head_texts(root, files, whole):
+    """(path, rel, text) for each file to scan in the work tree; rel is the repo-relative path the checks read."""
     tracked = set(files) if whole else set()
-    open_hits, first = collections.Counter(), {}
-    counts = collections.Counter()
     for path in files:
         full = os.path.join(root, path) if whole else path
         if path.endswith(".md"):
@@ -176,6 +178,35 @@ def scan_defaults(root, files, whole, rows):
             raise
         # Under the root, the checks read the repo-relative path, so a checkout's own parents never count.
         rel = os.path.relpath(full, root) if os.path.abspath(full).startswith(root + os.sep) else path
+        yield path, rel, text
+
+
+def base_texts(root, base, head):
+    """(path, rel, text) for each file to scan at BASE: one changed since BASE read at BASE, the rest as
+    the work tree has them (unchanged, they read the same), so only the changed files cost a git call."""
+    changed = set(git_stdout(root, "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", base).splitlines())
+    now = {path: (rel, text) for path, rel, text in head}
+    for entry in git_stdout(root, "-c", "core.quotePath=false", "ls-tree", "-r", base, "--", *SCOPE).splitlines():
+        meta, path = entry.split("\t", 1)
+        if path.endswith(".md"):
+            continue
+        if path not in changed:
+            if path in now:  # else the work tree skips it too (a link to a scanned file, not UTF-8)
+                yield (path, *now[path])
+            continue
+        if meta.startswith("120000"):
+            continue  # a link changed since BASE: its target is counted on its own
+        try:
+            yield path, path, subprocess.run(["git", "-C", root, "show", f"{base}:{path}"], check=True, capture_output=True).stdout.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+
+
+def scan_defaults(texts, rows):
+    """(uncovered, first line, counts): uncovered counts each (file, NAME) default with no row and no marker."""
+    open_hits, first = collections.Counter(), {}
+    counts = collections.Counter()
+    for path, rel, text in texts:
         for name, alias, n, marked in hits(rel, text):
             counts["total"] += 1
             if has_row(rows, name, rel) or (alias and has_row(rows, alias, rel)):
@@ -255,26 +286,40 @@ def report_failure(head, items):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     ap.add_argument("--registry")
-    ap.add_argument("--baseline")
     ap.add_argument("--base")
-    ap.add_argument("--write-baseline", action="store_true")
+    ap.add_argument("--no-base", action="store_true")
     ap.add_argument("--start-baseline")
     ap.add_argument("--write-start-baseline", action="store_true")
     ap.add_argument("files", nargs="*")
     a = ap.parse_args()
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    baseline_path = a.baseline or os.path.join(root, "tests/policy-defaults.baseline")
     whole = not a.files
+    if whole and not a.base and not a.no_base and not a.write_start_baseline:
+        print("policy-defaults: refusing to pass - the whole tree is counted against --base REV, or --no-base skips the count (tests/lint.sh passes the merge base with origin/main; git fetch origin)", file=sys.stderr)
+        return 2
+    if a.base and a.no_base:
+        print("policy-defaults: --base and --no-base contradict", file=sys.stderr)
+        return 2
+    reg_rel = "tests/fixtures/settings/settings.json"
     try:
-        rows = registry_rows(a.registry or os.path.join(root, "tests/fixtures/settings/settings.json"))
-        with open(baseline_path, encoding="utf-8") as f:
-            baseline = parse_baseline(f.read())
+        with open(a.registry or os.path.join(root, reg_rel), encoding="utf-8") as f:
+            rows = registry_rows(f.read())
         files = git_stdout(root, "ls-files", "--", *SCOPE).splitlines() if whole else a.files
-        # An empty listing is a broken gate, not a clean tree; a short one leaves baseline lines stale.
+        # An empty listing is a broken gate, not a clean tree.
         if whole and not files:
             raise ValueError(f"no file listed under {', '.join(SCOPE)}")
-        open_hits, first, counts = scan_defaults(root, files, whole, rows)
-        grown = grown_since(root, a.base, baseline_path, baseline) if a.base else None
+        head = list(head_texts(root, files, whole))
+        open_hits, first, counts = scan_defaults(head, rows)
+        base_open = collections.Counter()
+        if whole and a.base:
+            git_stdout(root, "rev-parse", "--verify", "--quiet", f"{a.base}^{{commit}}")
+            base_rows = rows
+            if not a.registry:
+                try:
+                    base_rows = registry_rows(git_stdout(root, "show", f"{a.base}:{reg_rel}"))
+                except subprocess.CalledProcessError:
+                    pass  # a base older than the registry: its rows are the work tree's
+            base_open, _, _ = scan_defaults(base_texts(root, a.base, head), base_rows)
         start_path = a.start_baseline or os.path.join(root, "tests/start-path-limits.baseline")
         # No start baseline is an empty one: every start-path limit then needs its measured: marker.
         start_base = collections.Counter()
@@ -295,25 +340,12 @@ def main():
             print(f"{f} {name}\n" * k, end="")
         return 0
 
-    if a.write_baseline:
-        print("# The hard-coded policy defaults that were in the tree when tests/lint-policy-defaults.py landed,")
-        print("# one '<file> <NAME>' line per default. It only shrinks: give each a settings row or a mechanism:")
-        print("# marker, then delete its line. A new default never gets a line here.")
-        for (f, name), k in sorted(open_hits.items()):
-            print(f"{f} {name}\n" * k, end="")
-        return 0
-
     scanned = set(files)
-    new = open_hits - baseline
-    stale = collections.Counter({k: v for k, v in (baseline - open_hits).items() if whole or k[0] in scanned})
+    new = collections.Counter() if a.no_base and whole else open_hits - base_open
     if new:
-        report_failure("a hard-coded policy default with no settings row of its tool and no mechanism: marker",
-             [f"{f}:{first[(f, name)]}: {name}" + (f" ({k} more than the baseline)" if baseline[(f, name)] else "") for (f, name), k in sorted(new.items())])
+        report_failure("a hard-coded policy default with no settings row of its tool and no mechanism: marker" + (f", more than {a.base} had" if whole else ""),
+             [f"{f}:{first[(f, name)]}: {name}" + (f": {open_hits[(f, name)]} uncovered here, {base_open[(f, name)]} at {a.base}" if whole else "") for (f, name) in sorted(new)])
         print("  Read it from a settings row (settings_get), or mark it '# mechanism: <why it is no operator choice>'. See tests/lint-policy-defaults.py.", file=sys.stderr)
-    if stale:
-        report_failure("a baseline line no default needs any more (the baseline only shrinks, delete it)", [f"{f} {name}" for (f, name) in sorted(stale.elements())])
-    if grown:
-        report_failure(f"the baseline grew against {a.base} (a new default gets a row or a mechanism: marker)", [f"{f} {name}" for (f, name) in sorted(grown.elements())])
     s_new = s_open - start_base
     s_stale = collections.Counter({k: v for k, v in (start_base - s_open).items() if whole or k[0] in scanned})
     if s_new:
@@ -326,10 +358,10 @@ def main():
         report_failure("a start-path baseline line no limit needs any more (delete it)", [f"{f} {name}" for (f, name) in sorted(s_stale.elements())])
     if s_grown:
         report_failure(f"the start-path baseline grew against {a.base} (a new limit is measured instead)", [f"{f} {name}" for (f, name) in sorted(s_grown.elements())])
-    if new or stale or grown or s_new or s_short or s_stale or s_grown:
+    if new or s_new or s_short or s_stale or s_grown:
         return 1
     print(f"policy-defaults: {counts['total']} defaults, {counts['rows']} settings rows, {counts['marked']} marked mechanism, "
-          f"{sum(open_hits.values())} in the baseline" + ("" if a.base else "; no base, so the no-growth check did not run"))
+          f"{sum(open_hits.values())} uncovered" + (f", none new against {a.base}" if a.base else "; no base, so the count against it skipped" if whole else ""))
     return 0
 
 

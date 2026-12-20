@@ -51,6 +51,12 @@ async function reach(path, opts) {
     throw new Error(`agent-web did not answer ${path.split("?")[0]} (${(e && e.message) || e}). It may be restarting: retry in a few seconds.`);
   }
 }
+// One open of a tab or inner tab, to the tab-open counter (src/tab_hits.rs, README "Tab opens").
+// Not a query(): it is read by no tab and must not be cached or deduped as one. A lost hit costs
+// one count, so it is sent once, unawaited, and its answer ignored.
+function countOpen(tab, inner) {
+  reach(`/api/tab-hit?tab=${encodeURIComponent(tab)}&inner=${encodeURIComponent(inner)}`, { cache: "no-store" }).catch(() => {});
+}
 
 // How a sheet row closes (`notes ptask done` or `drop`), shared by the board's form and Home's sheet
 // cards: each verb's kinds with their labels, what an empty field is told, and the row a write names.

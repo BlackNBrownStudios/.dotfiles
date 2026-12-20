@@ -1,5 +1,5 @@
-//! The close side of `move` and `cancel` (lib/move.sh, lib/settle.sh): the checks a close ok passes
-//! and what a close writes past the move. The bash keeps the flow (the lock, the forge read of a
+//! The close side of `move` and `cancel` (src/queue/moveverbs.rs, lib/settle.sh): the checks a close ok
+//! passes and what a close writes past the move. The verb keeps the flow (the lock, the forge read of a
 //! landed_by_other --why, the watch and red checks, the move itself) and calls these:
 //!
 //! - `close-check <file> --end E --why W --glue <entry> --kinds .. --unrated ..`: whether done ok may
@@ -17,8 +17,6 @@
 //!   its kind ([`phase_is_check`]) and its --why, a landed_by_other one on its note ahead of any it had,
 //!   any other as close_why:. A landed or cancelled close drops end_reason: (landed_by_other keeps it),
 //!   and every close drops a close_why: from an earlier one.
-//! - `lane-note <file>`: the note model-lane files with a run's outcome: the item's, but not the
-//!   placeholder a failed close with no reason gets, which says nothing about the run.
 //! - `cancel-check --why W [--as A]`: a cancel's --why is one line, a cancel --as has a --why to drop the
 //!   row with, and a session or script cancels with a reason (the human at a terminal owes none).
 //! - `cancel-why [<file>] --why W [--ask ID] [--quote Q] [--as A]`: the reason a cancel records, with
@@ -33,7 +31,7 @@ use super::cli::{EX_IOERR, EX_NO};
 use super::items::header_last;
 use super::outcome::{outcome, Rule};
 use super::plan::{self, Phase};
-use super::{gate, hold, setverbs, store};
+use super::{board, gate, hold, setverbs, store};
 use crate::ask::set::write_header;
 use crate::call::{emit, Call};
 use crate::clock;
@@ -41,7 +39,7 @@ use crate::ere::Ere;
 use crate::json::{self, Value};
 use std::path::Path;
 
-pub(crate) const OPS: [(&str, &[&str]); 5] = [
+pub(crate) const OPS: [(&str, &[&str]); 4] = [
     (
         "close-check",
         &["--end", "--why", "--glue", "--kinds", "--unrated"],
@@ -50,14 +48,13 @@ pub(crate) const OPS: [(&str, &[&str]); 5] = [
         "close-stamp",
         &["--status", "--why", "--as", "--end", "--glue", "--held"],
     ),
-    ("lane-note", &[]),
     ("cancel-check", &["--why", "--as"]),
     ("cancel-why", &["--why", "--ask", "--quote", "--as"]),
 ];
 
-const EX_VALIDATE_OPEN: i32 = 7; // mechanism: AQ_EX_VALIDATE_OPEN, the exit the bash entry names
-const EX_PHASE_OPEN: i32 = 9; // mechanism: AQ_EX_PHASE_OPEN
-/// The note a failed close with no reason gets; lane-note leaves it out.
+const EX_VALIDATE_OPEN: i32 = 7; // mechanism: the exit a move's caller reads (moveverbs.rs, fleet-dispatch settle.sh)
+const EX_PHASE_OPEN: i32 = 9; // mechanism: the exit a move's caller reads (moveverbs.rs)
+/// The note a failed close with no reason gets; lane_note leaves it out.
 const NO_REASON: &str = "closed failed with no reason given";
 /// A plan line that declares its phase needed no PR: "(no PR: ...)", ", no PR", "no PR:" or "board
 /// only" (the phase brief, plan_item_rows), so a phase whose prose only mentions "no PR" ("items with no
@@ -74,11 +71,6 @@ fn op(c: &Call, who: &str) -> Result<i32, String> {
     match c.op.as_str() {
         "close-check" => close_check(c, who),
         "close-stamp" => close_stamp(c, who),
-        "lane-note" => {
-            let n = store::field(Path::new(c.word(0, "an item file")?), "note");
-            emit(if n.starts_with(NO_REASON) { "" } else { &n });
-            Ok(0)
-        }
         "cancel-check" => Ok(match cancel_refusal(at("--why"), at("--as"), who) {
             Some(m) => refuse(&m, EX_NO),
             None => 0,
@@ -98,6 +90,17 @@ fn op(c: &Call, who: &str) -> Result<i32, String> {
             Ok(0)
         }
         _ => unreachable!("OPS lists only the ops above"),
+    }
+}
+
+/// The note model-lane files with a run's outcome: the item's, but not the placeholder a failed close with
+/// no reason gets, which says nothing about the run.
+pub(super) fn lane_note(f: &Path) -> String {
+    let n = store::field(f, "note");
+    if n.starts_with(NO_REASON) {
+        String::new()
+    } else {
+        n
     }
 }
 
@@ -199,6 +202,59 @@ fn open_phase(f: &Path, glue: &str) -> Option<(String, String)> {
     (!open.is_empty()).then_some((open, plan))
 }
 
+/// The rows `notes ptask split` cut a row into: its marker reads `dropped: split -> <id>, <id>`.
+fn split_ids(parent: &board::Board) -> Vec<String> {
+    parent
+        .rows
+        .iter()
+        .filter_map(|r| r.marker.split_once("dropped: split -> "))
+        .flat_map(|(_, t)| {
+            // the ids are the leading comma-separated tokens; the first word that is no id ends them
+            let mut ids = Vec::new();
+            for w in t.split_whitespace() {
+                let id = w.trim_end_matches(',');
+                if id.is_empty() || id.starts_with('<') || id.contains(':') {
+                    break;
+                }
+                ids.push(id.to_string());
+                if !w.ends_with(',') {
+                    break;
+                }
+            }
+            ids
+        })
+        .collect()
+}
+
+/// Whether one of `kids` is still open or started with `#from/<slug>`.
+fn kid_open(kids: &board::Board, slug: &str) -> bool {
+    let want = format!("from/{}", slug.to_lowercase());
+    kids.rows
+        .iter()
+        .any(|r| r.open() && r.tags.iter().any(|t| t.to_lowercase() == want))
+}
+
+/// Whether the item's own board row was split (`notes ptask split` stamps it `dropped: split -> <ids>`)
+/// and one of those rows is still open or started with `#from/<slug>`: the phase's work lives there, so
+/// done ok is the right close (ar-10561: ucp-4706 was split as briefed, was refused, and closed cancelled
+/// as a duplicate, which reads as dropped work). The stamp is what tells a split from an outbox follow-up,
+/// which carries `#from/<slug>` too and must not excuse an open phase. An unreadable board is no
+/// children: the refusal stands.
+fn split_children_open(f: &Path, slug: &str) -> bool {
+    // `notes ptask split` stamps and tags by the row's id, which the item's slug need not be.
+    let row = hold::item_row(&f.to_string_lossy());
+    let id = row
+        .rsplit(':')
+        .next()
+        .filter(|k| !k.is_empty())
+        .unwrap_or(slug);
+    let Some(parent) = board::read(board::NOTES, "", &[id.to_string()]) else {
+        return false;
+    };
+    let ids = split_ids(&parent);
+    !ids.is_empty() && board::read(board::NOTES, "", &ids).is_some_and(|kids| kid_open(&kids, id))
+}
+
 fn close_check(c: &Call, who: &str) -> Result<i32, String> {
     let f = Path::new(c.word(0, "an item file")?);
     let dir = Path::new(c.need("--dir")?);
@@ -215,9 +271,9 @@ fn close_check(c: &Call, who: &str) -> Result<i32, String> {
     if let Some(m) = validate_open(dir, f, &slug) {
         return Ok(refuse(&m, EX_VALIDATE_OPEN));
     }
-    if let Some((open, plan)) = open_phase(f, glue) {
+    if let Some((open, plan)) = open_phase(f, glue).filter(|_| !split_children_open(f, &slug)) {
         return Ok(refuse(&format!(
-            "{slug} is phase {open} of {plan}, still \"- [ ]\" there, and has no pr:, so done ok would close it with nothing left to run that phase. A stopped phase is held: agent-ask post --task {slug}, which reap holds the item on once its session is gone, or an after: hold on the item that unblocks it (one-shot references/landing.md \"Blocked on another queue item\"). A phase that needed no change ticks its box \"(no PR: <why>)\" first; work no longer wanted closes done --status cancelled --why \"<why>\""
+            "{slug} is phase {open} of {plan}, still \"- [ ]\" there, and has no pr:, so done ok would close it with nothing left to run that phase. A phase split into rows (notes ptask split <its row>) closes ok while one of them is open. A stopped phase is held: agent-ask post --task {slug}, which reap holds the item on once its session is gone, or an after: hold on the item that unblocks it (one-shot references/landing.md \"Blocked on another queue item\"). A phase that needed no change ticks its box \"(no PR: <why>)\" first; work no longer wanted closes done --status cancelled --why \"<why>\""
         ), EX_PHASE_OPEN));
     }
     let lbo = end == "landed_by_other";
@@ -367,7 +423,7 @@ fn close_stamp(c: &Call, who: &str) -> Result<i32, String> {
 
 /// A cancel's flags refused: a --why of two lines, a cancel --as with no --why to drop its row with, and
 /// a session's or script's cancel with no reason.
-fn cancel_refusal(why: &str, as_: &str, who: &str) -> Option<String> {
+pub(super) fn cancel_refusal(why: &str, as_: &str, who: &str) -> Option<String> {
     if why.contains('\n') {
         Some("--why is one line".into())
     } else if !as_.is_empty() && why.is_empty() {
@@ -386,7 +442,7 @@ fn cancel_refusal(why: &str, as_: &str, who: &str) -> Option<String> {
 /// Reap reads such a cancel as a failed run and hands the row back, so the next fill started work that
 /// was moot or owned elsewhere (ar-8161: validate items cancelled for a moved head, re-promoted 11-28 to
 /// 12-05). The human at a terminal or the Queue tab is not held.
-fn row_refusal(f: &str, as_: &str, words: &str, who: &str) -> Option<String> {
+pub(super) fn row_refusal(f: &str, as_: &str, words: &str, who: &str) -> Option<String> {
     if !as_.is_empty() || !words.is_empty() || who.is_empty() {
         return None;
     }
@@ -401,7 +457,7 @@ fn row_refusal(f: &str, as_: &str, words: &str, who: &str) -> Option<String> {
 }
 
 /// The reason with the ask or the human's words that settled it, one space between parts.
-fn cancel_why(why: &str, ask: &str, quote: &str) -> String {
+pub(super) fn cancel_why(why: &str, ask: &str, quote: &str) -> String {
     let ask = (!ask.is_empty()).then(|| format!("(ask {ask})"));
     let quote = (!quote.is_empty()).then(|| format!("(the human: '{quote}')"));
     [Some(why.to_string()), ask, quote]
@@ -577,6 +633,37 @@ mod tests {
     }
 
     #[test]
+    fn a_split_row_excuses_its_open_phase_only_with_the_stamp_and_an_open_child() {
+        let parent = |m: &str| {
+            board::parse(&format!(
+                r#"{{"rows":[{{"id":"p5","state":"done","marker":"{m}"}}]}}"#
+            ))
+            .unwrap()
+        };
+        let kids = |st: &str, tag: &str| {
+            board::parse(&format!(
+                r#"{{"rows":[{{"id":"ar-1","state":"{st}","tags":["{tag}"]}}]}}"#
+            ))
+            .unwrap()
+        };
+        assert_eq!(
+            split_ids(&parent("id:p5 dropped: split -> ar-1, ar-2 <!-- x -->")),
+            ["ar-1", "ar-2"]
+        );
+        assert_eq!(
+            split_ids(&parent(
+                "id:p5 dropped: split -> ar-1, ar-2 closed:2026-12-18"
+            )),
+            ["ar-1", "ar-2"]
+        );
+        assert!(split_ids(&parent("id:p5 filed:2026-12-17")).is_empty());
+        assert!(kid_open(&kids("open", "from/UCP-p5"), "ucp-p5"));
+        assert!(kid_open(&kids("doing", "from/ucp-p5"), "ucp-p5"));
+        assert!(!kid_open(&kids("done", "from/ucp-p5"), "ucp-p5"));
+        assert!(!kid_open(&kids("open", "from/other"), "ucp-p5"));
+    }
+
+    #[test]
     fn a_session_says_why_a_close_ok_opened_no_pr() {
         let w = world("close-why");
         let f = w.item("running", "w", "type: fix\n", "t");
@@ -731,7 +818,9 @@ mod tests {
     fn the_lane_note_leaves_out_the_no_reason_placeholder() {
         let w = world("close-lane");
         let f = w.item("done", "a", &format!("note: {NO_REASON} (s1)\n"), "t");
-        assert_eq!(w.exit("", &["lane-note", &f]), 0);
+        assert_eq!(lane_note(Path::new(&f)), "");
+        let g = w.item("done", "b", "note: the gate was red\n", "t");
+        assert_eq!(lane_note(Path::new(&g)), "the gate was red");
         assert_eq!(
             fail_note(Path::new(&f), "", "", "s1"),
             None,

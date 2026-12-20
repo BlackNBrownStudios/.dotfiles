@@ -2,6 +2,8 @@
 //! hub TUI so the two surfaces cannot disagree. Everything here is synchronous and shells out
 //! to the tools that own the data (curl for Prometheus, systemctl and journalctl, gh,
 //! claude-acct, agent-queue, tmux); an async caller wraps it in `spawn_blocking`.
+// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
+#![warn(unused_crate_dependencies)]
 
 // fleet comes in without its `front` feature, whose build embeds a hash of every fleet bash tool:
 // with it, each bash edit rebuilds this crate, hub-tui and agent-web on every host (ar-10215).

@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # tests/pick.sh: the files one CI run of the fast tier tests. A pull request gets the picked set
 # plus tests/broad.txt; anything the picker cannot judge gets the whole tier, and says why.
-# The lib and tool-folder picks are in pick_part2.bats to pick_part5.bats, split off to keep each file under a pool shard's guard and 175 s.
+# The lib and tool-folder picks are in pick_part2.bats to pick_part8.bats, split off to keep each file under a pool shard's guard and 175 s.
 
 bats_require_minimum_version 1.5.0
 load 'pick'
@@ -28,7 +28,7 @@ load 'pick'
 
 @test "a change the picker cannot judge runs the whole tier, and says why" {
   local c
-  for c in tests/helpers/sandbox.bash tests/run-bats.sh tests/bootstrap.sh tests/cpus.sh tests/pick.sh tests/broad.txt .local/lib/test-pick.sh; do
+  for c in tests/helpers/sandbox.bash tests/helpers/suite_home.bash tests/helpers/fn-trace/hook.bash tests/run-bats.sh tests/bootstrap.sh tests/cpus.sh tests/pick.sh .local/lib/test-pick.sh; do
     PICK_CHANGED=$c run --separate-stderr "$SUBJECT" unit HEAD
     assert_success
     [ "$output" = "$ALL_UNIT" ]
@@ -78,4 +78,34 @@ load 'pick'
   n=$(workflow_line rust)
   PICK_CHANGED=.github/workflows/tests.yml PICK_WORKFLOW_DIFF=$(workflow_hunk $((n + 3))) run --separate-stderr "$SUBJECT" ui HEAD
   [[ "$stderr" == *"full: the change touches the test harness"* ]]
+}
+
+
+# ar-10627: a 227 s pick on a loaded pod was cut by the weights job's 5-minute guard and turned the
+# gate red. git here blocks on a fifo no one writes, so the pick never ends and only the deadline stops it.
+@test "a pick that runs past PICK_DEADLINE_S runs the whole tier, and says why" {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  mkfifo "$BATS_TEST_TMPDIR/never"
+  printf '#!/bin/sh\nread -r _ <"%s"\n' "$BATS_TEST_TMPDIR/never" >"$BATS_TEST_TMPDIR/bin/git"
+  chmod +x "$BATS_TEST_TMPDIR/bin/git"
+  PATH=$BATS_TEST_TMPDIR/bin:$PATH PICK_DEADLINE_S=1 run --separate-stderr "$SUBJECT" unit HEAD
+  assert_success
+  [ "$output" = "$ALL_UNIT" ]
+  [[ "$stderr" == *"full: the pick ran past its 1 s deadline"* ]]
+  # No time left: the whole tier at once. A bad budget is a usage error.
+  PICK_DEADLINE_S=-4 run --separate-stderr "$SUBJECT" unit HEAD
+  assert_success
+  [ "$output" = "$ALL_UNIT" ]
+  [[ "$stderr" == *"full: no time was left for the pick (-4 s)"* ]]
+  PICK_DEADLINE_S=soon run --separate-stderr "$SUBJECT" unit HEAD
+  assert_failure 2
+  # A pick inside its budget passes through as it is, an empty one with no blank line.
+  PICK_DEADLINE_S=60 run --separate-stderr "$SUBJECT" unit
+  assert_success
+  [ "$output" = "$ALL_UNIT" ]
+  [[ "$stderr" == *"full: not a pull request"* ]]
+  PICK_CHANGED=docs/architecture.md PICK_DEADLINE_S=60 run --separate-stderr "$SUBJECT" rust HEAD
+  assert_success
+  [ -z "$output" ]
+  [[ "$stderr" == *"rust: picked 0 of "* ]]
 }

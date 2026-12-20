@@ -53,6 +53,7 @@ land() {
   T=$T bash -c 'set -eo pipefail
     . "$0/../../../lib/scratch.sh"
     . "$0/../agent-land"
+    . "$0/../../../lib/origin-repo.sh"
     pr_open_naming() { printf %s "${2-}" >"$T/owner"; cat "$T/hits.json"; }
     dry=1 pr=42 pr_ref=$1 item=hc-x remote=origin base=main head=$(git rev-parse HEAD)
     overlay_gate' "$REPO_ROOT/.local/src/agent-land/lib" "${1:-o/r#42}"
@@ -199,4 +200,54 @@ forge_down() { git -C "$T/priv" remote set-url origin "$T/unreachable.git"; }
   run land
   assert_success
   assert_output --partial 'fetching private main failed (timed out after 1s)'
+}
+
+# core_head: private main gets row b, and the head adds a fleet crate, the checkout's .local/bin/agent-core link into its
+# target/release, and a suite that runs that link, as settings.sh does since P170 (ar-10754). cargo is a stub on PATH
+# that writes a dev build into CARGO_TARGET_DIR, or fails with CARGO_FAIL set; no user bus, so no systemd scope.
+core_head() {
+  printf 'a\nb\n' >"$T/priv/rows"
+  git -C "$T/priv" commit -qam 'row b' && git -C "$T/priv" push -q origin main 2>/dev/null
+  mkdir -p "$T/pub/.local/src/fleet" "$T/pub/.local/bin" "$T/bin"
+  echo '[package]' >"$T/pub/.local/src/fleet/Cargo.toml"
+  ln -s ../src/fleet/target/release/agent-core "$T/pub/.local/bin/agent-core"
+  printf 'jobs:\n  run: bats public/tests/unit/ids.bats public/tests/unit/core.bats\n' >"$T/pub/.github/workflows/queue-doc.yml"
+  cat >"$T/pub/tests/unit/core.bats" <<'BATS'
+@test "the checkout's agent-core runs, a copy and not a link" {
+  core=$BATS_TEST_DIRNAME/../../.local/src/fleet/target/release/agent-core
+  [ ! -L "$core" ]
+  [ "$("$BATS_TEST_DIRNAME/../../.local/bin/agent-core" settings get x)" = "core settings get x" ]
+}
+BATS
+  git -C "$T/pub" add -A && git -C "$T/pub" commit -qm 'settings.sh runs agent-core'
+  cat >"$T/bin/cargo" <<'SH'
+#!/usr/bin/env bash
+echo "$*" >>"$CARGO_LOG"
+[ -z "${CARGO_FAIL:-}" ] || { echo 'error: could not compile `fleet` (bin "agent-core")' >&2; exit 101; }
+mkdir -p "$CARGO_TARGET_DIR/debug" && printf '#!/bin/sh\necho core "$@"\n' >"$CARGO_TARGET_DIR/debug/agent-core" && chmod +x "$CARGO_TARGET_DIR/debug/agent-core"
+SH
+  chmod +x "$T/bin/cargo"
+  export PATH="$T/bin:$PATH" CARGO_LOG="$T/cargo.log" XDG_RUNTIME_DIR="$T/run"
+}
+
+@test "a head whose suite runs the checkout's agent-core gets it built in dev under the build slot, copied in, and lands" {
+  core_head
+  run land
+  assert_success
+  assert_output --partial 'the queue doc suites pass with #42'
+  # One build: the base has no fleet crate, and the head builds once across its runs.
+  assert_equal "$(wc -l <"$T/cargo.log")" 1
+  grep -q -- '--profile dev --locked --quiet --manifest-path .*/pub/.local/src/fleet/Cargo.toml --bin agent-core' "$T/cargo.log"
+  [ -x "$T/cache/agent-land/overlay-target/debug/agent-core" ]
+  [ -e "$T/cache/dotfiles-autopull/build/build.lock" ]
+}
+
+@test "an agent-core build that fails fails the gate, naming the rev and cargo's last line, never a pass" {
+  core_head
+  export CARGO_FAIL=1
+  head=$(git -C "$T/pub" rev-parse HEAD)
+  run land
+  assert_failure 1
+  assert_output --partial "overlay failed: building agent-core at ${head:0:8}: error: could not compile \`fleet\` (bin \"agent-core\")"
+  refute_output --partial 'suites pass'
 }

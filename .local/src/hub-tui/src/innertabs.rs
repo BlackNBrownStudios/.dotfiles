@@ -214,14 +214,8 @@ mod tests {
         let l = strip_totals(projects.inner, "list", total, Palette::default(), 80);
         let words: Vec<&str> = l.spans.iter().map(|s| s.content.trim()).collect();
         assert_eq!(
-            words[..5],
-            [
-                "[Projects]",
-                "Sprints 12",
-                "Deliverables",
-                "Coverage",
-                "Ladder"
-            ],
+            words[..4],
+            ["[Projects]", "Sprints 12", "Deliverables", "Ladder"],
             "no number until read"
         );
         let amber = Palette::default().warn().fg;

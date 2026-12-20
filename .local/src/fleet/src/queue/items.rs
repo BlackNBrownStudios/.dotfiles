@@ -1,11 +1,10 @@
 //! The items engine: an item file read as the JSON object every reader of the queue takes (`list
-//! --json`, stats, show, the hub, dispatch), and a listing of files read as one array. The bash
-//! item_json and collect_rows (lib/core.sh) call these two ops; list, next and show
+//! --json`, stats, show, the hub, dispatch), and a listing of files read as one array. List, next and show
 //! (lists.rs) call `list_value` and `one_value` in process, and `files_in` is the files a listing reads.
 //! `--order <states...>` sorts the listing into the queue order before it is printed (order's doc,
 //! with its --classes, --mix-cache, --age-step, --age-now and --feed).
 //!
-//! `item-list [--brief] [--bare | --heads <keys>] [--states <words> [--date D] [--since D]]`: the files named one a
+//! `item-list [--brief] [--heads <keys>] [--states <words> [--date D] [--since D]]`: the files named one a
 //! line on stdin, or with --states the item files in those states (`files_in`: each state oldest first, done one
 //! day or every day from --since on, which wins) -> one JSON array, the listed active files in their order, then the listed done ones. `item-one <file>` -> that item's
 //! object, exit 1 when the file is no item (gone, or an active file with no `slug:` header).
@@ -79,7 +78,6 @@ const OPS: [(&str, bool, &[&str]); 2] = [
         true,
         &[
             "--brief",
-            "--bare",
             "--heads",
             "--unlock-fd",
             "--order",
@@ -685,11 +683,9 @@ fn derived(
     Ok(out)
 }
 
-/// `item-list`: see the module doc. --bare derives no hold or weight and reads no done/, so its
-/// ready is not a wait: an item carries its header keys, state, file and task alone, for a writer
-/// that reads only those (collect_rows). --heads reads the header alone and keeps only those keys,
-/// deriving only `by` and `row` when named, for a count over header keys (class_started) or a month
-/// of done items (list --keys).
+/// `item-list`: see the module doc. --heads derives no hold or weight and reads the header alone,
+/// keeping only those keys and deriving only `by` and `row` when named, for a count over header
+/// keys (class_started) or a month of done items (list --keys).
 fn op_item_list(c: &Call) -> Result<i32, String> {
     let text = match c.flag("--states") {
         Some(states) => {
@@ -727,7 +723,7 @@ pub(super) fn list_value(
     let keys: Option<Vec<String>> = c
         .flag("--heads")
         .map(|k| k.split_whitespace().map(String::from).collect());
-    let bare = keys.is_some() || c.flag("--bare").is_some();
+    let bare = keys.is_some();
     let need = keys.as_deref().map(heads_need).unwrap_or_default();
     let keep: Option<Vec<String>> = keys
         .as_ref()

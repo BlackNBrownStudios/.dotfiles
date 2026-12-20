@@ -98,7 +98,7 @@ impl App {
             self.read_schedules();
         }
         if self.tab == Tab::Flow {
-            self.read_pipeline();
+            self.read_rail();
         }
         if self.tab == Tab::Log {
             self.read_log_tab();
@@ -660,7 +660,7 @@ impl App {
                     self.go(t);
                 }
             }
-            // Tab and Shift-Tab step through the tabs in layout order, the site roots off the bar too.
+            // Tab and Shift-Tab step through the tabs in layout order, those past the tenth digit too.
             KeyCode::Tab => self.go(self.tab.step(false)),
             KeyCode::BackTab => self.go(self.tab.step(true)),
             KeyCode::Char('r') => self.refresh_all(),
@@ -715,7 +715,7 @@ impl App {
         }
         if self.tab == Tab::Flow {
             self.read_folds();
-            self.read_pipeline();
+            self.read_rail();
         }
         if self.tab == Tab::Sessions {
             self.reread_sessions_shown();
@@ -885,7 +885,7 @@ impl App {
                     self.show_outbox(true);
                 }
             }
-            // `hub --tab 'reports archive'` or a day's date, `hub tab 'settings watches'`.
+            // `hub --tab 'reports archive'` or a day's date, `hub tab 'settings switches'`.
             (Tab::Reports | Tab::Settings, Some(q)) => self.name_inner(&q),
             // `hub tab 'infra runs pr:=o/r#7'`: the runs table under that query (a PR's CI runs).
             (Tab::Infra, Some(q)) if q.trim().starts_with("runs ") => {

@@ -9,6 +9,9 @@
 .local/src/agent-core  tests/fixtures/typed-prompts.tsv
 .local/src/agent-core  tests/fixtures/time-use-commands.tsv
 .local/src/agent-core  .config/agent-stores/stores.json
+.local/src/agent-core  .config/machine-mode/modes
+.local/src/agent-core  .config/machine-mode/levels
+.local/src/agent-core  .local/src/docs/capabilities.md
 .local/src/agent-panel .local/src/tmux/
 .local/src/agent-web   .local/src/web-kit/
 .local/src/agent-web   tests/agent-web/phone/
@@ -48,9 +51,10 @@
 .local/src/fleet       .local/src/agent-queue/
 .local/src/fleet       .local/src/agent-land/
 .local/src/fleet       .local/src/fleet-bench/
+.local/src/fleet       .local/src/fleet-dispatch/
 .local/src/fleet       .local/src/fleet-sessions/
+.local/src/fleet       .local/lib/end-reasons.conf
 .local/src/fleet       .local/lib/board-keys.sh
-.local/src/fleet       .local/lib/kept.jq
 .local/src/fleet       .local/lib/plan-phases.sh
 .local/src/fleet       .local/lib/human-ask.sh
 .local/src/project-map .config/shared-hooks/project-name.sh

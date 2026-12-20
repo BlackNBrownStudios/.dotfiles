@@ -463,7 +463,7 @@ EOF
   run "$LAND" 42 --repo o/p --item ship
   assert_failure 1
   assert_output --partial 'repo failed: #42 is o/p#42 (--repo), but this checkout'"'"'s origin is o/r: run from a checkout of o/p, or pass --repo o/r for o/r#42'
-  run grep -c '^gh pr edit\|^git fetch' "$LOG"
+  run grep -c '^gh pr edit\|^git -C . fetch' "$LOG"
   assert_output 0
   : >"$LOG"
   echo https://github.com/O/P/ >"$NOTES_FIXTURE/origin.url"

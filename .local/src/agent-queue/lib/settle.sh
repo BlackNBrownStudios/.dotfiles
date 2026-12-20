@@ -209,17 +209,17 @@ chain_of() { aq_store chain-of --slug "$1" --file "$2"; }
 # 2026-11-25; about 30 rows were un-started at 72h, started by the fill, refused as finished, and orphaned again).
 # A plan row, which no item's row: names, goes by the newest done item on its plan (plan_row_last_done): its close.
 cmd_reclose() {
-  local row="${1:?usage: agent-queue reclose <board>:<key>}" f rc=0 out close=close_row_on_item
+  local row="${1:?usage: agent-queue reclose <board>:<key>}" f rc=0 out close=close-row
   [ "${row#*:}" != "$row" ] || die "reclose: $row is not <board>:<key>"
   f="$(row_last_done "$row")"
   if [ -z "$f" ] || [ "$(fm_get "$f" status)" != ok ] || [ -n "$(fm_get "$f" pr)" ]; then
-    f="$(plan_row_last_done "${row#*:}")" close=close_plan_rows_on_item
+    f="$(plan_row_last_done "${row#*:}")" close=close-plan-rows
     [ -n "$f" ] && [ "$(fm_get "$f" status)" = ok ] || return 1
   fi
   row_reopened "$row" "$(fm_get "$f" finished)" "$(fm_get "$f" profile)" || rc=$?
   [ "$rc" != 0 ] || return 1
   [ "$rc" = 1 ] || return 2
-  out="$("$close" "$(fm_get "$f" slug)" "$f")"
+  out="$(aq_story "$close" --slug "$(fm_get "$f" slug)" --file "$f" ${AQ_HELD:+--held})" || store_rc $?
   [ -z "$out" ] || printf '%s\n' "$out"
   grep -qE -- ": board row ${row#*:} (closed\$|un-started, )" <<<"$out"
 }
@@ -361,7 +361,7 @@ return_chain() {
     elif [ "$i" -eq 0 ]; then cause="$(dead_cause "${files[i]}")"; else cause="returned with $slug"; fi
     cancel_close "${files[i]}" "$why" "$by" "$cause" returned
   done
-  # notes writes the rows and may call agent-queue: the lock goes first, as in cmd_move (ar-3025).
+  # notes writes the rows and may call agent-queue: the lock goes first, as in move (fleet src/queue/moveverbs.rs, ar-3025).
   unlock
   # A row that stays started reads as an orphan with no item: say so and exit 1, as reopen does.
   local rc=0 did=un-started; local -A filed=()
@@ -393,7 +393,7 @@ return_row_back() {
   # Un-started (dropped with --drop) through notes; the row a shaped-in-place return hands back (AQ_SHAPED_ROW) is cleaned
   # of its shaping first, and one that cannot be stays started (setrows.rs unstart_row, ar-8899). rc 1 prints the command by hand.
   local hint rc=0
-  hint="$(aq_story unstart-row --row "${rows[i]}" --profile "${profs[i]}" --owner "${lanes[i]}" ${drop:+--why "$why"} --shaped "${AQ_SHAPED_ROW:-}")" || rc=$?
+  hint="$(aq_story unstart-row --row "${rows[i]}" --profile "${profs[i]}" --owner "${lanes[i]}" ${drop:+--why "$why"} --shaped "${AQ_SHAPED_ROW:-}" --gates "${gates[i]}")" || rc=$?
   [ "$rc" -le 1 ] || store_rc "$rc"
   [ "$rc" -eq 0 ] || { echo "agent-queue: ${chain[i]} is returned, but its board row ${rows[i]#*:} on ${rows[i]%%:*} was not $did: $hint" >&2; return 1; }
 }
@@ -545,7 +545,7 @@ END { emit() }'
 
 # settle_regate <slug> -- re-gate each queued item that waits directly on the failed <slug> onto its taker
 # (settle_taker): the <slug> in its after: becomes the taker, and the record gets an item-set line. Every item
-# in the chain loses its dead_ask:. A plan phase's after: is marked by hand (after_by_hand, as cmd_set does), so
+# in the chain loses its dead_ask:. A plan phase's after: is marked by hand (after_by_hand, as set does), so
 # the next phases-resolve does not write the failed phase back. Returns 0 when a taker was found and every write
 # took, 1 otherwise (the caller then goes on to the return or the ask). The caller holds the lock and has settled
 # the chain (settle_chain). A pending ask the dead hold filed earlier is left to its resume, which finds nothing
@@ -734,7 +734,7 @@ settle_answer() {
       ( lock; settle_chain "$slug" || { unlock; exit 0; }
         settle_unstamp || { unlock; exit 1; }
         unlock
-        ( cmd_reopen "$slug" --queue --why "retry: ask $aid on the ${#chain[@]} items after it" ); rc=$?
+        "$AQ_BIN/agent-queue" reopen "$slug" --queue --why "retry: ask $aid on the ${#chain[@]} items after it"; rc=$?
         lock; f="$(find_item "$slug")"; [ -z "$f" ] || fm_set "$f" settle_retry "$aid" || rc=1; unlock; exit "$rc" ) ;;
     return | drop)
       ( lock; settle_chain "$slug" || { unlock; exit 0; }
@@ -1019,7 +1019,7 @@ quote_claim() {
   printf '%s\t%s\t%s\n' "$who" "$2" "$1" >> "$led"
 }
 
-# cancel_opt <flag> <value> -- one of cancel's options into the caller's why, ask or as (cmd_cancel, cmd_move).
+# cancel_opt <flag> <value> -- one of cancel's options into the caller's why, ask or as (cmd_cancel).
 # --as says the work needs no run: done (other work did it), duplicate (another item or row is the same
 # work) or moot (nothing needs doing any more: obsolete, superseded, overtaken by a change). fleet-dispatch reap drops the row of such a cancel with its cancel_why instead of handing it back
 # (cancel_drop), so a session's duplicate never sits open on the board (ar-7884).

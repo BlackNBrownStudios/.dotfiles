@@ -92,8 +92,6 @@ pub enum Opened {
 pub enum Tab {
     Overview,
     Home,
-    Agents,
-    Ops,
     Daily,
     Reports,
     Flow,
@@ -110,13 +108,12 @@ pub enum Tab {
 }
 
 impl Tab {
-    /// The site roots (the Overview, Home, Agents, Ops) draw the headline cards, so each keeps
-    /// the cards' reads fresh.
+    /// The Overview and Home draw the headline cards, so each keeps the cards' reads fresh.
     pub fn cards(self) -> bool {
-        matches!(self, Tab::Home | Tab::Overview | Tab::Agents | Tab::Ops)
+        matches!(self, Tab::Home | Tab::Overview)
     }
     /// hub-core's layout order, every page the TUI can show (`tabs_are_the_layout` checks).
-    pub const ALL: [Tab; 17] = [
+    pub const ALL: [Tab; 15] = [
         Tab::Overview,
         Tab::Home,
         // The daily note; `o` shows the outbox under it (`hub --tab outbox` opens it there).
@@ -125,23 +122,19 @@ impl Tab {
         Tab::Projects,
         // Every project's rows, off the bar: Tab from Projects reaches it.
         Tab::Tasks,
-        Tab::Agents,
         Tab::Flow,
         Tab::Sessions,
         Tab::Log,
         Tab::Costs,
         Tab::Settings,
-        Tab::Infra,
         Tab::Alerts,
-        Tab::Ops,
+        Tab::Infra,
         Tab::Releases,
         Tab::Schedules,
     ];
     /// The tabs on the bar, in `ALL`'s order; digit N opens `SHOWN[N - 1]` and 0 the tenth, past
     /// which a tab has no digit and Tab reaches it (`hub_core::layout::bar_digit`). Daily is left
-    /// off (asked 2026-11-06): agent-web keeps it, and `hub --tab daily` still opens it. So are the
-    /// Agents and Ops roots: the Overview draws their cards and the vitals on one screen, and a
-    /// place on the bar would cost Settings and Infra their digits; `hub --tab agents` opens one.
+    /// off (asked 2026-11-06): agent-web keeps it, and `hub --tab daily` still opens it.
     pub const SHOWN: [Tab; 13] = [
         Tab::Overview,
         Tab::Home,
@@ -152,8 +145,8 @@ impl Tab {
         Tab::Log,
         Tab::Costs,
         Tab::Settings,
-        Tab::Infra,
         Tab::Alerts,
+        Tab::Infra,
         Tab::Releases,
         Tab::Schedules,
     ];
@@ -161,8 +154,6 @@ impl Tab {
         match self {
             Tab::Overview => "Overview",
             Tab::Home => "Home",
-            Tab::Agents => "Agents",
-            Tab::Ops => "Ops",
             Tab::Daily => "Daily",
             Tab::Reports => "Reports",
             Tab::Flow => "Flow",
@@ -189,7 +180,7 @@ impl Tab {
         by_title(s).or_else(|| by_title(hub_core::layout::resolve(s)?.title))
     }
     /// The next tab in layout order (`ALL`), or the one before when `back`, wrapping, so the
-    /// off-bar site roots are reached too; Daily, which only agent-web lists, is stepped over.
+    /// tabs past the tenth digit and Tasks are reached too; Daily, which only agent-web lists, is stepped over.
     fn step(self, back: bool) -> Tab {
         let tabs: Vec<Tab> = Tab::ALL.into_iter().filter(|t| *t != Tab::Daily).collect();
         let at = tabs.iter().position(|t| *t == self).unwrap_or(0);
@@ -218,11 +209,8 @@ impl Tab {
         match self {
             Tab::Home => Some("kb-command-center"),
             Tab::Infra => Some("kb-ci-runners"),
-            Tab::Overview | Tab::Agents | Tab::Flow | Tab::Costs => {
-                Some(hub_core::costs::DASHBOARD)
-            }
+            Tab::Overview | Tab::Flow | Tab::Costs => Some(hub_core::costs::DASHBOARD),
             Tab::Daily
-            | Tab::Ops
             | Tab::Reports
             | Tab::Projects
             | Tab::Tasks
@@ -845,7 +833,7 @@ mod trader;
 pub struct InnerOn {
     /// Reports: Today or Archive.
     pub reports: &'static str,
-    /// Settings: Fleet, Bars, Switches or Watches.
+    /// Settings: Fleet, Bars or Switches.
     pub settings: &'static str,
     /// Settings' Fleet and Bars table views (`settingstab::Tables`).
     pub tables: crate::settingstab::Tables,
@@ -889,10 +877,13 @@ impl App {
         self.seams.now.unwrap_or_else(jobs::now)
     }
 
-    /// The Flow tab's rail over the queue `q` at `now`.
+    /// The Flow tab's rail over the queue `q` at `now`; the inbox and Board counts are the board
+    /// feed's (`tasks`, `-` until it is read).
     pub fn rail(&self, q: &hub_core::queue::Queue, now: i64) -> hub_core::flow::Rail {
         let l = &self.line;
-        hub_core::flow::Rail::build(Some(q), l.pipeline.as_ref(), &l.stages, now)
+        let feed = self.tasks.as_ref().and_then(|r| r.as_ref().ok());
+        let board = hub_core::flow::Board::of(feed);
+        hub_core::flow::Rail::build(Some(q), l.pipeline.as_ref(), board, &l.stages, now)
     }
 
     pub fn new(tab: Tab, tx: Sender<Msg>) -> App {

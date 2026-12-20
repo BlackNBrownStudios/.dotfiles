@@ -286,10 +286,6 @@ plan_project() {
   return 0
 }
 
-# plan_epic_tag <plan file>... -> `#plan/<slug>` for each, one a line: the tag plan-approved.sh puts on a proposal
-# and plan_epic_verdict finds its verdict by.
-plan_epic_tag() { _pp_store plan-epic-tag -- "$@"; }
-
 # plan_epic_verdict <plan file> -> where its `epic: new` proposal stands, newest verdict first: "epic <id>" once
 # the epic is filed or joined (read from the board, plan_epic_verdicts), "dropped <why>" once triage dropped it,
 # "pending" while its line waits, "none" when nothing was proposed, "unknown" when the record could not be read
@@ -657,11 +653,6 @@ plan_open_loose_rows() {
 plan_loose_phase_text() {
   jq -r --arg n "$2" '"P\($n) close out \(.row): \(.title) (takes \(.row)) (independent)"' <<<"$1"
 }
-
-# plan_rows_add <plan file> <row id> -- put <row id> on the plan's `rows:` line, a new line under its
-# `epic:` line (else its title, else the top) when it has none, so agent-land closes that row with
-# the plan's last phase. A row already on it is left as is. Written in place, so a link stays a link.
-plan_rows_add() { _pp_store plan-rows-add -- "$1" "$2"; }
 
 # plan_row_task <plan file> -> the brief of the one board row `agent-queue add --plan` filed, before
 # ar-5605, when it might not queue: the plan's absolute path in one fixed sentence, which

@@ -75,6 +75,8 @@ fn moves(e: &Event) -> Vec<Move> {
             .unwrap_or_default(),
         // A drop with no row id is triage dropping an intake line, which leaves the inbox.
         "dropped" if id.is_none() => vec![mv(line_key(e), None, Some("inbox"))],
+        // `ptask <p> inbox restore`: a dropped line back in its inbox.
+        "restored" if id.is_none() => vec![mv(line_key(e), Some("inbox"), None)],
         "done" | "dropped" | "archived" => id
             .map(|i| vec![mv(Key::Row(i), None, Some("backlog"))])
             .unwrap_or_default(),
@@ -730,6 +732,18 @@ mod tests {
         let inbox = get(&rows, "inbox");
         assert_eq!((inbox.open, inbox.in_24h, inbox.out_24h), (1, 3, 2));
         assert_eq!(get(&rows, "backlog").open, 1);
+    }
+
+    /// A restored line (`ptask <p> inbox restore`) waits in the inbox again.
+    #[test]
+    fn a_restored_line_is_open_in_the_inbox_again() {
+        let events = vec![
+            ev("11:00", "added", "outbox", "", "tidy the sweep #p:ar"),
+            ev("11:01", "moved", "outbox", "ar", "tidy the sweep"),
+            ev("11:02", "dropped", "ar", "", "tidy the sweep"),
+            ev("11:03", "restored", "ar", "", "tidy the sweep"),
+        ];
+        assert_eq!(get(&run(&events), "inbox").open, 1);
     }
 
     /// Intake stamps a cause marker on a fleet-bench line as it moves it to the Inbox; the filed

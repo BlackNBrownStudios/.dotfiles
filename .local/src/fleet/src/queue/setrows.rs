@@ -1,9 +1,10 @@
-//! The board-row writes of set.sh that follow an item off a row: un-start a row it left (unstart_row, with
+//! The board-row writes of set that follow an item off a row: un-start a row it left (unstart_row, with
 //! clear_shaping_row for the row a shaped-in-place return hands back), un-start the rows it no longer takes
 //! (unstart_takes, its feed reader takes_feed), and re-point an item to another row (repoint_row). Each writes
 //! through notes, the rows' one writer; the item is the state, so a row a write cannot reach warns and the
-//! item's write stands. The native verbs call them directly; the bash verbs still left (cmd_set, settle.sh's
-//! return, move.sh's row_live_owner) call the store ops below until they are ported (plan phases P166, P167).
+//! item's write stands. The native verbs call them directly; the bash verb still left (settle.sh's
+//! return) calls the store ops below until it is ported (plan phase P167); closerows reads the
+//! active items and the feed owner through items and takes_feed.
 //!
 //! Exit: 0 done (lines for the caller on stdout, warnings on stderr); 1 the write failed (unstart-row prints
 //! the command to run by hand on stdout; unstart-takes names each row on stderr); 64 a bad call.
@@ -17,13 +18,19 @@ use crate::call::Call;
 use crate::json::{self, Value};
 use std::path::Path;
 
-pub(crate) const OPS: [(&str, &[&str]); 4] = [
+pub(crate) const OPS: [(&str, &[&str]); 3] = [
     (
         "unstart-row",
-        &["--row", "--profile", "--owner", "--why", "--shaped"],
+        &[
+            "--row",
+            "--profile",
+            "--owner",
+            "--why",
+            "--shaped",
+            "--gates",
+        ],
     ),
     ("unstart-takes", &["--rows", "--held"]),
-    ("takes-feed", &["--board", "--id"]),
     (
         "repoint-row",
         &[
@@ -42,17 +49,17 @@ pub(crate) const OPS: [(&str, &[&str]); 4] = [
 const SHAPE_LEAD: &str = "Shape agent row ";
 
 /// `<board>:<id>` split at its first colon, as `${row%%:*}` and `${row#*:}` split it.
-fn split(row: &str) -> (&str, &str) {
+pub(super) fn split(row: &str) -> (&str, &str) {
     row.split_once(':').unwrap_or((row, row))
 }
 
 /// The agent lane's flag: an owner that is empty or `agent` writes the agent sheet.
-fn agent_lane(owner: &str) -> bool {
+pub(super) fn agent_lane(owner: &str) -> bool {
     matches!(owner, "" | "agent")
 }
 
 /// `notes ptask <board> [--owner agent] <rest...>` as the argument list story::call takes.
-fn ptask<'a>(board: &'a str, agent: bool, rest: &[&'a str]) -> Vec<&'a str> {
+pub(super) fn ptask<'a>(board: &'a str, agent: bool, rest: &[&'a str]) -> Vec<&'a str> {
     let mut a = vec!["ptask", board];
     if agent {
         a.extend(["--owner", "agent"]);
@@ -63,7 +70,7 @@ fn ptask<'a>(board: &'a str, agent: bool, rest: &[&'a str]) -> Vec<&'a str> {
 
 /// The words a hint gives for `notes [--profile <p> ]ptask <board> <flag> `: `${flag[*]}` reads empty for the
 /// human lane, so the hint keeps its two spaces there, as the bash printed it.
-fn hint_head(prof: &str, board: &str, agent: bool) -> String {
+pub(super) fn hint_head(prof: &str, board: &str, agent: bool) -> String {
     let p = if prof.is_empty() {
         String::new()
     } else {
@@ -187,7 +194,9 @@ pub struct Unstarted {
 /// unstart_row: un-start the board row `row` through notes on its profile and lane (the agent owner's flag as
 /// mark_row gives it); given a `why`, drop it undelivered instead (return --drop). `shaped`: the row a
 /// shaped-in-place return hands back (cmd_return), cleaned first (clear_shaping_row); one that cannot be stays
-/// started, so no pass reads it open with "Change no code" on it (ar-8899).
+/// started, so no pass reads it open with "Change no code" on it (ar-8899). `gates`, the tags a return just put
+/// on it (space-separated): one an `after/`, `at/` or `ask/` gate holds is un-started and moved into its
+/// sheet's `## Waiting` in one write (`ptask wait --unstart`), so it is never open and held on the board.
 pub fn unstart_row(
     n: &dyn Notes,
     row: &str,
@@ -195,10 +204,18 @@ pub fn unstart_row(
     owner: &str,
     why: &str,
     shaped: bool,
+    gates: &str,
 ) -> Unstarted {
     let (board, id) = split(row);
     let agent = agent_lane(owner);
-    let verb = if why.is_empty() { "unstart" } else { "drop" };
+    let waits = gates
+        .split_whitespace()
+        .any(|t| super::waiting::waiting_gate(t.trim_start_matches('#')));
+    let verb = match (why.is_empty(), waits) {
+        (false, _) => "drop",
+        (true, true) => "wait --unstart",
+        (true, false) => "unstart",
+    };
     let tail = if why.is_empty() { "" } else { " --why <why>" };
     let mut done = Unstarted {
         hint: format!("{} {verb} {id}{tail}", hint_head(prof, board, agent)),
@@ -213,7 +230,8 @@ pub fn unstart_row(
     if !n.present() {
         return done;
     }
-    let mut rest = vec![verb, id];
+    let mut rest: Vec<&str> = verb.split(' ').collect();
+    rest.push(id);
     if !why.is_empty() {
         rest.extend(["--why", why]);
     }
@@ -298,7 +316,7 @@ pub fn repoint_row(
         return said;
     };
     if !items.iter().any(|i| i.row == row && i.slug != slug) {
-        let u = unstart_row(n, row, prof, owner, "", false);
+        let u = unstart_row(n, row, prof, owner, "", false, "");
         if u.ok {
             said.out.push(format!(
                 "{slug}: board row {id} on {board} un-started, the item works another row"
@@ -313,8 +331,8 @@ pub fn repoint_row(
 }
 
 /// The active items, read under the shared queue lock unless the caller holds one (`--held`); none when the
-/// read failed or the lock stayed busy, as a `$(collect_rows ...)` that failed read.
-fn items(c: &Call) -> Result<Option<Vec<Item>>, String> {
+/// read failed or the lock stayed busy, as a failed item-list read.
+pub(super) fn items(c: &Call) -> Result<Option<Vec<Item>>, String> {
     let dir = Path::new(c.need("--dir")?);
     Ok(match read_shared(c, dir, || owners::active_items(dir)) {
         Ok(Ok(v)) => Some(v),
@@ -326,7 +344,6 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     match c.op.as_str() {
         "unstart-row" => op_unstart_row(c, n),
         "unstart-takes" => op_unstart_takes(c, n),
-        "takes-feed" => op_takes_feed(c),
         "repoint-row" => op_repoint_row(c, n),
         _ => unreachable!("an op outside OPS"),
     }
@@ -336,7 +353,7 @@ fn op_unstart_row(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     let row = c.need("--row")?;
     let shaped = !row.is_empty() && v(c, "--shaped") == row;
     let (prof, owner, why) = (v(c, "--profile"), v(c, "--owner"), v(c, "--why"));
-    let u = unstart_row(n, row, prof, owner, why, shaped);
+    let u = unstart_row(n, row, prof, owner, why, shaped, v(c, "--gates"));
     u.warn.iter().for_each(|l| eprintln!("{l}"));
     if u.ok {
         return Ok(0);
@@ -362,14 +379,6 @@ fn op_unstart_takes(c: &Call, n: &dyn Notes) -> Result<i32, String> {
             Ok(EX_NO)
         }
     }
-}
-
-fn op_takes_feed(c: &Call) -> Result<i32, String> {
-    let feed = json::parse(&super::setops::stdin()).unwrap_or(Value::Null);
-    if let Some((prof, owner)) = takes_feed(&feed, c.need("--board")?, c.need("--id")?) {
-        println!("{prof}\x1f{owner}");
-    }
-    Ok(0)
 }
 
 fn op_repoint_row(c: &Call, n: &dyn Notes) -> Result<i32, String> {
@@ -417,7 +426,7 @@ mod tests {
     #[test]
     fn unstart_row_unstarts_or_drops_and_says_the_command_by_hand() {
         let n = Fake::new(&[]);
-        let u = unstart_row(&n, "ar:ar-9", "lab", "", "", false);
+        let u = unstart_row(&n, "ar:ar-9", "lab", "", "", false, "");
         assert!(u.ok);
         assert_eq!(
             u.hint,
@@ -428,23 +437,32 @@ mod tests {
             ["lab|ptask ar --owner agent unstart ar-9"]
         );
         let n = Fake::new(&[("drop", 1, "")]);
-        let u = unstart_row(&n, "ar:ar-9", "", "human", "gone", false);
+        let u = unstart_row(&n, "ar:ar-9", "", "human", "gone", false, "after/ar-1");
         assert!(!u.ok);
         assert_eq!(u.hint, "notes ptask ar  drop ar-9 --why <why>");
         assert!(n.saw("ptask ar drop ar-9 --why gone"));
+        // A return that gated the row on a waiting gate un-starts it into Waiting in one write.
+        let n = Fake::new(&[]);
+        let u = unstart_row(&n, "ar:ar-9", "", "", "", false, "hold/x after/ar-1");
+        assert!(u.ok);
+        assert_eq!(u.hint, "notes ptask ar --owner agent wait --unstart ar-9");
+        assert_eq!(
+            *n.calls.borrow(),
+            ["|ptask ar --owner agent wait --unstart ar-9"]
+        );
     }
 
     #[test]
     fn a_shaped_row_is_cleaned_first_and_a_failed_clean_leaves_it_started() {
         let feed = r#"{"rows":[{"project":"ar","id":"ar-9","tags":["shaping","size/s"],"details":["keep me","Shape agent row ar-9: change no code"]}]}"#;
         let n = Fake::new(&[("board --json --id ar-9", 0, feed)]);
-        let u = unstart_row(&n, "ar:ar-9", "", "agent", "", true);
+        let u = unstart_row(&n, "ar:ar-9", "", "agent", "", true, "");
         assert!(u.ok, "{:?}", u.warn);
         assert!(n.saw("ptask ar --owner agent edit ar-9 --allow-unbriefed --brief=keep me"));
         assert!(n.saw("ptask ar --owner agent tag --remove shaping ar-9"));
         assert!(n.saw("ptask ar --owner agent unstart ar-9"));
         let n = Fake::new(&[("board --json --id ar-9", 0, feed), ("tag --remove", 1, "")]);
-        let u = unstart_row(&n, "ar:ar-9", "", "agent", "", true);
+        let u = unstart_row(&n, "ar:ar-9", "", "agent", "", true, "");
         assert!(!u.ok);
         assert_eq!(u.warn, ["agent-queue: row ar-9 on ar kept its #shaping tag: notes ptask ar --owner agent tag --remove shaping ar-9"]);
         assert!(
@@ -453,7 +471,7 @@ mod tests {
         );
         // A row with neither the tag nor the paragraph is no write.
         let n = Fake::new(&[("board --json --id ar-9", 0, r#"{"rows":[]}"#)]);
-        assert!(unstart_row(&n, "ar:ar-9", "", "", "", true).ok);
+        assert!(unstart_row(&n, "ar:ar-9", "", "", "", true, "").ok);
         assert!(!n.saw("edit") && !n.saw("tag --remove"));
     }
 

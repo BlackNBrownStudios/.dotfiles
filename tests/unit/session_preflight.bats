@@ -43,7 +43,7 @@ EOF
      "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$DEPLOY/"
 
   export AGENT_HOLD_DIR="$HOME/.agent/holds"
-  export FLEET_STATE_FILE="$SANDBOX/state.json" FLEET_STATE_DOC_LIB="$REPO_ROOT/.local/lib/fleet-state-doc.sh"
+  export FLEET_STATE_FILE="$SANDBOX/state.json" PREFLIGHT_AGENT_CORE="$REPO_ROOT/.local/bin/agent-core"
   unset AGENT_QUEUE_ITEM
 }
 

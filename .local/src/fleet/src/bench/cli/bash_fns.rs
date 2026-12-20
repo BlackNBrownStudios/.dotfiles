@@ -1,15 +1,22 @@
 //! Ops that each replace one fleet-bench bash function whole, its body now one call to the op
 //! (bash-callgraph's band 0, plan P144; canary-matrix-md joins them so a matrix cell's mark has
 //! one copy), or the jq of one in band 1 whose reads stay bash (plan P145: waits, close-start,
-//! trainee-days, vitals; the canary verbs are whole). The logic lives in its domain module; an
+//! trainee-days, vitals; the canary verbs are whole; plan P146, `band1`: the jq, awk and sed of
+//! chain, core, findings, canary-harvest and scorecard; plan P147, `band2`: those of canary, kpi,
+//! forecast and sample at depth 2 and 3). The logic lives in its domain module; an
 //! arm here reads the flags and stdin and prints.
 
 use super::{
-    first_at, flags_only, known_flags, need, print, print_lines, rows_at, stdin_value, text_of,
-    values_of, whole, Call, Fail,
+    first_at, flags_only, json_flag, known_flags, need, print, print_lines, rows_at, stdin_value,
+    stdin_values, text_of, values_of, whole, Call, Fail,
 };
+use crate::bench::chain_local::{self as chain, Local};
 use crate::bench::kpi_logs::{self, CloseStart};
-use crate::bench::{canary as can, forecast, kpi, outcomes, prom, review, vals, waits};
+use crate::bench::records::{self, Harvest};
+use crate::bench::{
+    canary as can, forecast, items, kpi, outcomes, prom, review, sample, scorecard,
+};
+use crate::bench::{vals, waits};
 use crate::json::{self, Value};
 
 /// The ops; false for an op that is not one.
@@ -56,13 +63,243 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
             ))?;
         }
         "vitals" => {
-            flags_only(c, &["--spec"])?;
+            flags_only(c, &["--spec", "--form"])?;
             let rows = prom::vital_rows(need(c, "--spec")?, &stdin_value()?).map_err(Fail::Read)?;
-            print(&(rows.to_json() + "\n"))?;
+            match c
+                .flag("--form")
+                .map_or(Ok("json"), |_| form(c, &["json", "table"]))?
+            {
+                "table" => print(&prom::vitals_table(&rows))?,
+                _ => print(&(rows.to_json() + "\n"))?,
+            }
+        }
+        _ => return band1(c),
+    }
+    Ok(true)
+}
+
+/// P146's ops, each the jq, awk or sed of one band-1 function whose reads stay bash.
+fn band1(c: &Call) -> Result<bool, Fail> {
+    match c.op.as_str() {
+        "items-owned" => {
+            flags_only(c, &[])?;
+            print_lines(&chain::items_owned(&stdin_values()?).map_err(Fail::Read)?)?;
+        }
+        "prio-defaults-text" => {
+            flags_only(c, &[])?;
+            print(&chain::prio_text(&stdin_value()?).map_err(Fail::Read)?)?;
+        }
+        "local-figures" => local_figures(c)?,
+        "kv-overlay" => {
+            flags_only(c, &["--keys", "--over", "--base"])?;
+            let (over, base) = (
+                text_of(Some(need(c, "--over")?))?,
+                text_of(Some(need(c, "--base")?))?,
+            );
+            print(&chain::kv_overlay(need(c, "--keys")?, &over, &base))?;
+        }
+        "queue-view" => queue_view(c)?,
+        "canary-tasks" => canary_tasks(c)?,
+        "respond-log" => respond_log(c)?,
+        "harvest-log" => harvest_log(c)?,
+        "claimed" => {
+            flags_only(c, &[])?;
+            let rows = stdin_values()?;
+            print_lines(
+                &rows
+                    .into_iter()
+                    .filter(scorecard::claimed)
+                    .collect::<Vec<_>>(),
+            )?;
+        }
+        "kv-last" => {
+            flags_only(c, &["--key"])?;
+            match vals::kv_last(&text_of(None)?, need(c, "--key")?) {
+                Some(v) => print(v)?,
+                None => return Err(Fail::No),
+            }
+        }
+        _ => return band2(c),
+    }
+    Ok(true)
+}
+
+/// P147's ops, each the jq, awk or sed of one band-2 or band-3 function whose reads stay bash.
+fn band2(c: &Call) -> Result<bool, Fail> {
+    match c.op.as_str() {
+        "canary-lanes" => canary_lanes(c)?,
+        "canary-list" => {
+            flags_only(c, &["--scores", "--form"])?;
+            let rows = can::task_list(&stdin_values()?, rows_at(c, "--scores")?);
+            match form(c, &["json", "text"])? {
+                "json" => print_lines(&rows)?,
+                _ => print(&row_lines(&rows, can::task_line))?,
+            }
+        }
+        "sample-rows" => {
+            flags_only(c, &["--t", "--holds"])?;
+            let holds = json::parse(need(c, "--holds")?)
+                .ok_or_else(|| Fail::Usage("sample-rows: --holds is no JSON".into()))?;
+            let rows = sample::session_rows(whole(c, "--t")?, &holds, &stdin_values()?);
+            print_lines(&rows.map_err(Fail::Read)?)?;
         }
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+/// `--form`, one of `forms`.
+fn form<'a>(c: &'a Call, forms: &[&str]) -> Result<&'a str, Fail> {
+    let f = need(c, "--form")?;
+    match forms.contains(&f) {
+        true => Ok(f),
+        false => Err(Fail::Usage(format!(
+            "{}: --form takes {}",
+            c.op,
+            forms.join(", ")
+        ))),
+    }
+}
+
+/// Each row's line, newline-ended.
+fn row_lines(rows: &[Value], line: fn(&Value) -> String) -> String {
+    rows.iter().map(|r| line(r) + "\n").collect()
+}
+
+/// canary-lanes: the lanes over the --scores file, joined to the newest outcome under --dir of
+/// each session it names; --by pts sizes them by the tasks on stdin.
+fn canary_lanes(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--scores", "--dir", "--by", "--form"])?;
+    let pts = match need(c, "--by")? {
+        "lane" => None,
+        "pts" => Some(stdin_values()?),
+        _ => return Err(Fail::Usage("canary-lanes: --by takes lane or pts".into())),
+    };
+    let scores = need(c, "--scores")?;
+    let ids = outcomes::ids(std::path::Path::new(scores)).map_err(Fail::Read)?;
+    let files = outcomes::files(std::path::Path::new(need(c, "--dir")?)).map_err(Fail::Read)?;
+    let os = outcomes::newest(&files, Some(&ids))
+        .map_err(Fail::Read)?
+        .values()
+        .map(|t| {
+            json::parse(t).ok_or_else(|| Fail::Read(format!("an outcome row is no JSON: {t}")))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let rows = can::lanes(rows_at(c, "--scores")?, &os, pts.as_deref());
+    match form(c, &["json", "text", "table"])? {
+        "json" => print_lines(&rows),
+        "text" => print(&row_lines(&rows, can::lane_line)),
+        _ => print(&row_lines(&rows, can::lane_table_row)),
+    }
+}
+
+/// queue-view: the `agent-queue list --state all` lines on stdin cut to --states, done ones to
+/// those finished on or after --since; the lines kept print even when an item fails the read.
+fn queue_view(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--states", "--since"])?;
+    let rows = stdin_values()?;
+    let (kept, err) = items::queue_view(&rows, need(c, "--states")?, need(c, "--since")?);
+    print_lines(&kept)?;
+    err.map_or(Ok(()), |e| Err(Fail::Read(e)))
+}
+
+/// respond-log: one response row appended to --file.
+fn respond_log(c: &Call) -> Result<(), Fail> {
+    flags_only(
+        c,
+        &["--file", "--now", "--fact", "--actor", "--action", "--ref"],
+    )?;
+    let rec = records::respond(
+        json_flag(c, "--now")?,
+        need(c, "--fact")?,
+        need(c, "--actor")?,
+        need(c, "--action")?,
+        need(c, "--ref")?,
+    );
+    append(need(c, "--file")?, &rec)
+}
+
+/// harvest-log: one harvest decision appended to --file; --now, --kept and --retry are JSON.
+fn harvest_log(c: &Call) -> Result<(), Fail> {
+    let f = [
+        "--file",
+        "--now",
+        "--week",
+        "--id",
+        "--project",
+        "--pr",
+        "--kept",
+        "--why",
+        "--retry",
+    ];
+    flags_only(c, &f)?;
+    let rec = records::harvest(Harvest {
+        epoch: json_flag(c, "--now")?,
+        week: need(c, "--week")?,
+        id: need(c, "--id")?,
+        project: need(c, "--project")?,
+        pr: need(c, "--pr")?,
+        kept: json_flag(c, "--kept")?,
+        why: need(c, "--why")?,
+        retry: json_flag(c, "--retry")?.truthy(),
+    });
+    append(need(c, "--file")?, &rec)
+}
+
+/// local-figures: chain_local's lines after the doctor's, the dups command's answer on stdin and
+/// its exit code in --dups-rc; a file that cannot be read reads `?`.
+fn local_figures(c: &Call) -> Result<(), Fail> {
+    let f = [
+        "--now",
+        "--cost",
+        "--cost-oldest",
+        "--stock",
+        "--stock-max-s",
+        "--dups-rc",
+    ];
+    flags_only(c, &f)?;
+    let (cost, stock) = (lossy(need(c, "--cost")?), lossy(need(c, "--stock")?));
+    let dups = text_of(None)?;
+    print(&chain::local_figures(&Local {
+        t: whole(c, "--now")?,
+        cost: cost.as_deref(),
+        cost_oldest: whole(c, "--cost-oldest")?,
+        dups: (need(c, "--dups-rc")? == "0").then_some(dups.as_str()),
+        stock: stock.as_deref(),
+        stock_max_s: whole(c, "--stock-max-s")?,
+    }))
+}
+
+/// canary-tasks <file>...: each file's tasks, one compact line each; a file with none, or one that
+/// cannot be read, does not parse or that the check cannot index, is no task, which ends the read.
+fn canary_tasks(c: &Call) -> Result<(), Fail> {
+    known_flags(c, &[])?;
+    let mut out = Vec::new();
+    for f in &c.words {
+        let before = out.len();
+        let read = lossy(f).is_some_and(|text| {
+            json::stream(&text).all(|r| match r.map(|(v, _)| (can::task_ok(&v), v)) {
+                Ok((Ok(true), v)) => {
+                    out.push(v);
+                    true
+                }
+                Ok((Ok(false), _)) => true,
+                _ => false,
+            })
+        });
+        if !read || out.len() == before {
+            print_lines(&out)?;
+            eprintln!("fleet-bench: canary: {f} is not a task (id, project, base, merge or oracle.script with oracle.answer, task, pts, oracle.paths, oracle.cmd)");
+            return Err(Fail::No);
+        }
+    }
+    print_lines(&out)
+}
+
+/// A record appended to a JSON-lines file as one compact line, as `jq -c ... >> file` did.
+fn append(path: &str, rec: &Value) -> Result<(), Fail> {
+    agent_core::files::append(std::path::Path::new(path), &(rec.to_json() + "\n"))
+        .map_err(|e| Fail::Read(format!("{path}: {e}")))
 }
 
 /// epic-freeze and epic-score: the epics document on stdin, as of --now.

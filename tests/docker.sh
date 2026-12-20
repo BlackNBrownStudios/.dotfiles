@@ -78,6 +78,17 @@ if [ "${1:-}" = "--image" ]; then
   exit 0
 fi
 
+# On CI every cargo run takes the settings in tests/cargo-ci.env (the cargo cache key hashes that
+# file), exported here, before the in-place branch below, and passed into a docker run by name.
+CARGO_CI_VARS=()
+if [ -n "${CI:-}" ]; then
+  set -a
+  # shellcheck source=cargo-ci.env
+  . "$HERE/cargo-ci.env"
+  set +a
+  mapfile -t CARGO_CI_VARS < <(sed -n 's/^\([A-Z_][A-Z0-9_]*\)=.*/\1/p' "$HERE/cargo-ci.env")
+fi
+
 # On CI every cargo run here takes the CPUs the run may use (tests/cpus.sh), not nproc: a runner
 # pod books 370m and sees the host's 24-32 cores, so cargo's own default ran 24-32 rustc in it
 # (ar-5586 for bats, ar-8475 for cargo). CARGO_BUILD_JOBS is the rustc jobs of one cargo and
@@ -216,7 +227,8 @@ fi
 # variable as a definition -- silently dropping --print-output-on-failure.
 # CI turns a missing prerequisite (the agent-panel build session_send.bats drives) from a skip
 # into a failure, so a red cannot hide as a skip there. JUNIT=1 writes the JUnit reports CI
-# uploads (tests/Makefile). RUST_JOBS, CARGO_BUILD_JOBS and CARGO_INCREMENTAL are cargo's (tests/rust.sh; the first two set above on CI),
+# uploads (tests/Makefile). RUST_JOBS and CARGO_BUILD_JOBS are cargo's (tests/rust.sh; set above on CI), as is each
+# name in tests/cargo-ci.env (CARGO_CI_VARS, CI only),
 # TILECAST_READ_TOKEN the Tilecast schema check's (tests/agent-web/tilecast-schema.sh). CI_CPU_MILLI
 # is the runner pod's CPU request: the container sees the host's cores, so tests/cpus.sh needs it.
 # SHARD_DEADLINE is the epoch second a main fast shard stops its bats run (tests/Makefile test-files),
@@ -227,7 +239,7 @@ fi
 # No path goes through: the checkout is /work in here, so a path is passed as /work/...
 # Each goes by name alone, so docker reads the value from this environment and a token never
 # sits in the docker command line.
-for v in BATS_FLAGS CI CI_CPU_MILLI FN_TRACE JUNIT RUST_JOBS CARGO_BUILD_JOBS CARGO_INCREMENTAL LINT_DEADLINE LINT_PR_TITLE SHARD_DEADLINE TILECAST_READ_TOKEN UI_FILES; do
+for v in BATS_FLAGS CI CI_CPU_MILLI FN_TRACE JUNIT RUST_JOBS CARGO_BUILD_JOBS LINT_DEADLINE LINT_PR_TITLE SHARD_DEADLINE TILECAST_READ_TOKEN UI_FILES "${CARGO_CI_VARS[@]}"; do
   [ -n "${!v:-}" ] && export "${v?}" && run_args+=(--env "$v")
 done
 

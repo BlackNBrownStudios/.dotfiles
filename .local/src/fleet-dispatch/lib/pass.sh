@@ -159,7 +159,7 @@ room_fits() {
     it=$(jq -cn --arg s "$slug" 'first(inputs | select(.slug == $s))' <<<"$1")
     need=$(weight_units "$w")
     HOST_AGENT_IT='' HOST_AGENT_IS=$(host_agent "$it"); HOST_AGENT_IT=$it   # read once: host_takers asks it again
-    key="$p $need $(cluster_login_item "$it" && echo cluster) $(workflow_scope_item "$it" && echo workflow) $(dispatch_lease_item "$it" && echo lease) $HOST_AGENT_IS"
+    key="$p $need $(cluster_login_item "$it" && echo cluster) $(dispatch_store item-tag needs:workflow-scope <<<"$it" && echo workflow) $(dispatch_store item-tag needs:lease <<<"$it" && echo lease) $HOST_AGENT_IS"
     [ -n "${places[$key]+set}" ] || places[$key]=$(for place in $(host_takers "$it"); do
         [ -n "${HOST_PROBE[$place]:-}" ] && [ -z "$(host_why "$place" "$need")" ] && echo "$place"; done; here_runs "$it" && echo .; true)
     for place in ${places[$key]}; do
@@ -191,8 +191,9 @@ triage_pass() {
 }
 
 # pass_mark <step> -- add "<step> <s>s", the seconds since the last mark, to PASS_TIMES; main says the
-# whole line when the pass ends, so a slow pass names its slow step (ar-4911: 6 to 16 min a pass).
+# whole line when the pass ends, so a slow pass names its slow step (ar-4911: 6 to 16 min a pass). room_reads_said: a starts step's label names the room input reads of claude-acct its rounds made (room_reads, start_round_pick; its caller clears it), so it says whether a round's picks shared one (ar-10060).
 pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s"; PASS_MARK=$SECONDS; }
+room_reads_said() { awk 'NF { n++; s += $1 } END { if (n) printf ", %d room input read%s %.2fs", n, (n > 1 ? "s" : ""), s }' <<<"${room_reads:-}"; }
 
 # pass_steps_record <stopped 0|1> [held] -- one {ts, host, secs, stopped, steps, open, outcome, gate, started, held} line for a real
 # pass in PASS_STEPS_LOG, the last PASS_STEPS_KEEP kept: its pass_mark steps, and `open` the seconds since the last mark,
@@ -213,11 +214,7 @@ pass_steps_record() {
 
 # pass_steps_cut -> how many of the newest PASS_STEPS_LOG passes in a row were stopped having started nothing (0 with
 # none or no log; a line from before `started` was recorded ends the run): stats publishes it as passes_cut.
-pass_steps_cut() {
-  [ -s "$PASS_STEPS_LOG" ] || { echo 0; return 0; }
-  jq -n '[inputs] | reverse | map(.stopped == true and .started == 0)
-    | first(range(length) as $i | select(.[$i] | not) | $i) // length' "$PASS_STEPS_LOG" 2>/dev/null || echo 0
-}
+pass_steps_cut() { dispatch_store steps-cut --file "$PASS_STEPS_LOG" 2>/dev/null || echo 0; }
 
 # pass_steps_end <ran> [held] -- the end of a pass: the TERM trap off, so a stop now records no finished pass as stopped, and for a
 # pass that ran (<ran> non-empty) the pass steps line said and, unless dry, recorded.
@@ -253,16 +250,7 @@ pass_cut_page() {
   [ -z "$since" ] || since=$(date -d "$since" +%H:%M 2>/dev/null)
   # unbounded here: the record is already written, and the unit's stop timeout ends a hung send
   agent-notify -p high -d dispatch-passes-cut -t "Dispatch is stuck on $h: 2 passes in a row stopped" \
-    "Nothing has started${since:+ since $since}: each pass hit its deadline. This one ran ${SECONDS}s, slowest step $(pass_slowest).${home:+ Move the lease: fleet-lease pin $home}" || :
-}
-
-# pass_slowest -> "<step> <N>s": the longest step of this pass, the one still running when it stopped included.
-pass_slowest() {
-  local last=${PASS_TIMES##*s, } open='the first step'
-  [ -z "$PASS_TIMES" ] || open="the step after ${last% *}"
-  { [ -z "$PASS_TIMES" ] || sed -E 's/([0-9]+s), /\1\n/g' <<<"$PASS_TIMES"
-    printf '%s %ss\n' "$open" "$(( SECONDS - PASS_MARK ))"; } |
-    awk '{ n = $NF + 0 } NR == 1 || n > m { m = n; s = $0 } END { print s }'
+    "Nothing has started${since:+ since $since}: each pass hit its deadline. This one ran ${SECONDS}s, slowest step $(dispatch_store slowest --times "$PASS_TIMES" --open "$(( SECONDS - PASS_MARK ))").${home:+ Move the lease: fleet-lease pin $home}" || :
 }
 
 # pass_reset -- the per-pass state a `run` pass and a `kick` start from.
@@ -537,7 +525,7 @@ kick_start() {
   local items; items=$(next_items --points) || { settle FAILED "kick: the queue's runnable items could not be read"; return 1; }; pass_mark queue
   [ -n "$items" ] || { settle NOOP "kick: nothing queued to start"; return 0; }
   SETTLED=''; run_queue "$items" "$room"; local rc=$?
-  pass_mark "starts (${STARTED:-0})"
+  pass_mark "starts (${STARTED:-0}$(room_reads_said))"; room_reads=''   # cleared here: the label reads it in a subshell
   # The round's outcome lines are run_queue's: a start settles one naming its item, a stop its reason. Only a
   # clean end with neither is settled here, so the unit declares an outcome and agentctl does not read the
   # silent run as STALLED; a summary line after a start or a stop was a second outcome for one round (ar-6548).
@@ -581,7 +569,7 @@ kick_serve() {
   # (start_round_one), so the serve takes them again from the fresh read (round_wait's rcs).
   local slugs='' KICK_SERVING=1 LAUNCHING_ACCT='' LAUNCHING_N=0
   local -a launching=()   # the slugs of the launches still running
-  local round_of=${KICK_ROUND:-} KICK_ROUND="beside the round's launches: "   # round_of: the round it serves beside
+  local round_of=${KICK_ROUND:-} KICK_ROUND="beside the round's launches: " room_reads=''   # round_of: the round it serves beside; room_reads: its own label's
   # The round's own per-pass state (pass_reset) is its, not the serve's.
   local HUMAN_PASS=0 RUN_GATED=0 QUEUE_HELD='' CHECKOUT_HELD='' NO_ROOM=''
   local -a NO_ROUTE=()
@@ -616,7 +604,7 @@ kick_serve() {
   why=$(gate)
   [ -z "$why" ] || { say "kick: $why beside the $LAUNCHING_N launching, the next round reads it with them done"; return 0; }
   start_items "$(pass_order "$items")" "$room" || return 2
-  pass_mark "${KICK_ROUND}starts"
+  pass_mark "${KICK_ROUND}starts$(room_reads_said)"
   return 0
 }
 
@@ -700,7 +688,7 @@ cmd_run() {
   GATES_LOADED=''; load_gates; pass_mark beside
   pace_target
   [ -z "$TOTAL_LIVE" ] || fresh_starts; pass_mark pace
-  [ -n "$TOTAL_LIVE" ] || { settle BLOCKED "live sessions unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $(state_stale_secs) s, or $DISPATCH_RUN_TYPES fails its check, so the pace target cannot be read"; head_skip state; return 0; }
+  [ -n "$TOTAL_LIVE" ] || { settle BLOCKED "live sessions unreadable: the fleet state document ($FLEET_STATE_FILE) is missing or older than $("$HERE/agent-core" state stale-secs) s, or $DISPATCH_RUN_TYPES fails its check, so the pace target cannot be read"; head_skip state; return 0; }
   say "pace target: $TOTAL_LIVE of $TARGET live sessions (the live ones plus the Opus sessions the Claude spend has spare at pace)$NEEDS_NOTE"
   unpark_preempted; unpark_pr_waits
   pass_room; pass_mark room; [ "$DRY" = 1 ] || { hosts_probe_write; pass_mark hosts; candidates_write || true; pass_mark candidates; }
@@ -754,7 +742,7 @@ cmd_run() {
   # only (low_water_floors).
   local items rc depth want cgap rgap pgaps lw=$DISPATCH_LOW_WATER only='' wake_loop=''; pass_queue && items=$NEXT_QUEUED || { settle FAILED "the queue's runnable items could not be read"; return 1; }
   if [ -n "$items" ]; then
-    wake_loop=1; HELD_FALLS_THROUGH=1 run_queue "$items" "$room"; rc=$?; wake_loop=''; pass_mark "queue (${STARTED:-0} started)"
+    wake_loop=1; HELD_FALLS_THROUGH=1 run_queue "$items" "$room"; rc=$?; wake_loop=''; pass_mark "queue (${STARTED:-0} started$(room_reads_said))"; room_reads=''
     if [ -z "$QUEUE_HELD$CHECKOUT_HELD" ]; then
       [ "$rc" -eq 0 ] && [ "$RUN_GATED" = 0 ] || return "$rc"
       pass_queue && depth=$(queue_depth) || { settle FAILED "after its starts, the queue's runnable items could not be read"; return 1; }

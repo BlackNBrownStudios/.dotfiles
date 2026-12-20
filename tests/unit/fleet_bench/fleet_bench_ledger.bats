@@ -94,19 +94,19 @@ asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$S
 
 @test "ledger: worktrees_held counts come from the newest fresh worktree-gc row; ? with no row, a stale one or a bad one" {
   kpi_setup
-  export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl"
+  export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl" FLEET_HOSTS_JSON='{"name":"a"}'
   run "$SUBJECT" ledger
   assert_line 'worktrees_held=?'
   assert_line 'worktrees_held_over_7d=?'
   export BENCH_NOW=$(date +%s); now=$BENCH_NOW
-  printf '%s\n' "{\"epoch\":$((now - 3 * 86400)),\"held\":50,\"held_over_7d\":40}" "{\"epoch\":$((now - 3600)),\"held\":36,\"held_over_7d\":17}" > "$WORKTREE_GC_LOG"
+  printf '%s\n' "{\"host\":\"a\",\"epoch\":$((now - 3 * 86400)),\"held\":50,\"held_over_7d\":40}" "{\"host\":\"a\",\"epoch\":$((now - 3600)),\"held\":36,\"held_over_7d\":17}" > "$WORKTREE_GC_LOG"
   run "$SUBJECT" ledger
   assert_line 'worktrees_held=36'
   assert_line 'worktrees_held_over_7d=17'
-  printf '%s\n' "{\"epoch\":$((now - 3 * 86400)),\"held\":36,\"held_over_7d\":17}" > "$WORKTREE_GC_LOG"
+  printf '%s\n' "{\"host\":\"a\",\"epoch\":$((now - 3 * 86400)),\"held\":36,\"held_over_7d\":17}" > "$WORKTREE_GC_LOG"
   run "$SUBJECT" ledger
   assert_line 'worktrees_held=?'
-  printf '%s\n' "{\"epoch\":$((now + 86400)),\"held\":36,\"held_over_7d\":17}" > "$WORKTREE_GC_LOG"
+  printf '%s\n' "{\"host\":\"a\",\"epoch\":$((now + 86400)),\"held\":36,\"held_over_7d\":17}" > "$WORKTREE_GC_LOG"
   run "$SUBJECT" ledger
   assert_line 'worktrees_held=?'
   printf 'not json\n' > "$WORKTREE_GC_LOG"
@@ -116,7 +116,7 @@ asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$S
 
 @test "ledger: worktrees_held reads each host's newest worktree-gc row and the worst host, whichever wrote last" {
   kpi_setup
-  export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl"
+  export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl" FLEET_HOSTS_JSON=$'{"name":"a"}\n{"name":"b"}\n{"name":"c"}'
   export BENCH_NOW=$(date +%s); now=$BENCH_NOW
   # a's older row (60) gives way to its newer 12; b's 49 and its newest 7d count stand; c's empty tree reads 0
   printf '%s\n' "{\"epoch\":$((now - 86400)),\"host\":\"a\",\"held\":60,\"held_over_7d\":30}" \
@@ -132,21 +132,57 @@ asks_order() { bash -c '. "$1"; ask_rows | jq -r "map(.id) | join(\" \")"' _ "$S
   assert_line 'worktrees_held=49'
   assert_line 'worktrees_held_over_7d=9'
   # a fresh host whose row lacks a count reads ?, not the other hosts' number
-  printf '%s\n' "{\"epoch\":$now,\"host\":\"d\",\"trees\":3}" >> "$WORKTREE_GC_LOG"
+  printf '%s\n' "{\"epoch\":$now,\"host\":\"c\",\"trees\":3}" >> "$WORKTREE_GC_LOG"
   run "$SUBJECT" ledger
   assert_line 'worktrees_held=?'
+  refute_line --partial 'worktrees_gc_dark='
+}
+
+@test "ledger and kpi --check: a roster host whose worktree-gc stopped writing reads ?, named dark, never a clear count" {
+  kpi_setup
+  export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl" FLEET_HOSTS_JSON=$'{"name":"a"}\n{"name":"b"}\n{"name":"c"}'
+  export BENCH_NOW=$(date +%s); now=$BENCH_NOW
+  printf '%s\n' worktrees_held_max=40 >> "$KPI_THRESHOLDS"
+  # b wrote 3 days ago and stopped; a and c write each night; a row with no host or off the roster stands for none
+  printf '%s\n' "{\"epoch\":$((now - 3 * 86400)),\"host\":\"b\",\"held\":49,\"held_over_7d\":30}" \
+    "{\"epoch\":$((now - 600)),\"host\":\"a\",\"held\":12,\"held_over_7d\":2}" \
+    "{\"epoch\":$((now - 300)),\"held\":49,\"held_over_7d\":30}" \
+    "{\"epoch\":$((now - 300)),\"host\":\"gone\",\"held\":5,\"held_over_7d\":1}" \
+    "{\"epoch\":$((now - 60)),\"host\":\"c\",\"held\":3,\"held_over_7d\":1}" > "$WORKTREE_GC_LOG"
+  run "$SUBJECT" ledger
+  assert_line 'worktrees_held=?'
+  assert_line 'worktrees_held_over_7d=?'
+  assert_line 'worktrees_gc_dark=b'
+  run "$SUBJECT" kpi --check worktrees_held
+  assert_failure 2
+  assert_output --partial 'unreadable: worktrees_held: no worktree-gc row in 48h from b'
+  # negative control: once b writes again the worst host reads, and the check is clear
+  printf '%s\n' "{\"epoch\":$now,\"host\":\"b\",\"held\":20,\"held_over_7d\":4}" >> "$WORKTREE_GC_LOG"
+  run "$SUBJECT" ledger
+  assert_line 'worktrees_held=20'
+  refute_line --partial 'worktrees_gc_dark='
+  run "$SUBJECT" kpi --check worktrees_held
+  assert_success
+  # no roster read: ? and an unreadable check, never the log's own hosts standing in for it
+  export FLEET_HOSTS_JSON=''
+  run "$SUBJECT" ledger
+  assert_line 'worktrees_held=?'
+  assert_line 'worktrees_gc_dark=?'
+  run "$SUBJECT" kpi --check worktrees_held
+  assert_failure 2
+  assert_output --partial 'fleet_hosts read no roster'
 }
 
 @test "kpi: worktrees_held_over_7d trips past its --check bound" {
   kpi_setup
   export BENCH_NOW=$(date +%s)
-  export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl"
+  export WORKTREE_GC_LOG="$SANDBOX/worktree-gc.jsonl" FLEET_HOSTS_JSON='{"name":"a"}'
   printf '%s\n' worktrees_held_over_7d_max=10 >> "$KPI_THRESHOLDS"
-  printf '%s\n' "{\"epoch\":$BENCH_NOW,\"held\":36,\"held_over_7d\":17}" > "$WORKTREE_GC_LOG"
+  printf '%s\n' "{\"host\":\"a\",\"epoch\":$BENCH_NOW,\"held\":36,\"held_over_7d\":17}" > "$WORKTREE_GC_LOG"
   run "$SUBJECT" kpi --check worktrees_held
   assert_failure
   assert_output --partial 'worktrees_held_over_7d 17 (max 10)'
-  printf '%s\n' "{\"epoch\":$BENCH_NOW,\"held\":9,\"held_over_7d\":2}" > "$WORKTREE_GC_LOG"
+  printf '%s\n' "{\"host\":\"a\",\"epoch\":$BENCH_NOW,\"held\":9,\"held_over_7d\":2}" > "$WORKTREE_GC_LOG"
   run "$SUBJECT" kpi --check worktrees_held
   assert_success
 }

@@ -21,9 +21,9 @@ pub struct Said {
 pub const EX_UNREAD: i32 = 2; // mechanism: an exit contract, as gate and dispatch-held read it
 
 /// The gate families a row waits in Waiting for, which no open Tasks row may carry unclear.
-const WAITING_GATES: [&str; 3] = ["after/", "at/", "ask/"];
+pub(crate) const WAITING_GATES: [&str; 3] = ["after/", "at/", "ask/"];
 
-fn waiting_gate(t: &str) -> bool {
+pub(crate) fn waiting_gate(t: &str) -> bool {
     WAITING_GATES.iter().any(|p| t.starts_with(p))
 }
 

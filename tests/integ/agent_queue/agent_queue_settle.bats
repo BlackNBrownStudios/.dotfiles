@@ -192,7 +192,7 @@ load 'common'
   run bash -c "'$AQ' list --json | jq -r '.slug + \" \" + (.hold // \"\")'"
   assert_output "rz "
   assert_called "ptask game --owner agent unstart gm-1"
-  assert_called "ptask game --owner agent unstart gm-2"
+  assert_called "ptask game --owner agent wait --unstart gm-2"
   assert_called "--action item-cancelled"
   assert_called "--by sess-9 --why returned: out of focus"
 }
@@ -314,8 +314,8 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   # Each row waits again on the row before it, the failed one included, and goes back un-started.
   assert_called "ptask game --owner agent tag --add after/gm-1 gm-2"
   assert_called "ptask game --owner agent tag --add after/gm-2 gm-3"
-  assert_called "ptask game --owner agent unstart gm-2"
-  assert_called "ptask game --owner agent unstart gm-3"
+  assert_called "ptask game --owner agent wait --unstart gm-2"
+  assert_called "ptask game --owner agent wait --unstart gm-3"
   assert_called "--by reaper --why returned: fa failed"
   [ -z "$(asks)" ]
   run bash -c "'$AQ' list --json | jq -r '.slug + \" \" + (.hold // \"\")'"
@@ -483,7 +483,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   [ "$(field "$(done_item hb)" end_reason)" = returned ]
   [ "$(field "$(done_item hb)" cancel_why)" = "ha failed (ask $id)" ]
   assert_called "ptask game --owner agent tag --add after/gm-1 gm-2"
-  assert_called "ptask game --owner agent unstart gm-2"
+  assert_called "ptask game --owner agent wait --unstart gm-2"
 }
 
 @test "a failed phase whose row has no tries left, or that has no row, asks instead of returning (ar-6144)" {
@@ -626,7 +626,7 @@ tags: validate" --project game --from shepherd "validate a"
   run "$AQ" settle-after --all
   assert_success
   [ "$(field "$(done_item db)" end_reason)" = returned ]
-  assert_called "ptask game --owner agent unstart gm-2"
+  assert_called "ptask game --owner agent wait --unstart gm-2"
   # NEGATIVE CONTROL: the item after an ok close is released and left alone.
   [ -n "$(item queued ob)" ]
   [ -z "$("$AQ" show ob --json | jq -r '.hold // ""')" ]
@@ -682,7 +682,9 @@ tags: validate" --project game --from shepherd "validate a"
   assert_called "ptask game --owner agent tag --add ask/o1/go gm-4"
   # A gate on an ask that does not exist goes nowhere: the row goes back with no gate.
   assert_not_called "ask/m1"
-  for r in gm-1 gm-2 gm-3 gm-4; do assert_called "ptask game --owner agent unstart $r"; done
+  # A gated row goes back into its sheet's Waiting; the row with no gate goes back on the board.
+  for r in gm-1 gm-2 gm-4; do assert_called "ptask game --owner agent wait --unstart $r"; done
+  assert_called "ptask game --owner agent unstart gm-3"
   assert_called "--why returned: its ask:c1=go hold never releases"
   [ -n "$(item queued dp)" ]
   assert_not_called "gm-5"

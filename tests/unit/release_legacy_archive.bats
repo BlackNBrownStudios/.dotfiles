@@ -180,3 +180,25 @@ section() { sed -n "/^## $1/,/^## /p" "$LAB/game/versions/legacy.md" | grep '^| 
   [ -f "$LAB/game/versions/legacy.md" ]
   [ ! -e "$RELEASE_ARCHIVE_DIR" ]
 }
+
+@test "monorepo app: a project whose repo project has no lab is archived alone, in its own lab" {
+  jq 'del(.trackers.game.lab)' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
+  mkdir -p "$LAB/kart/versions"
+  run "$ARC" kart
+  assert_success
+  assert_output --partial 'tags 1 legacy of 2, runs 2'
+  assert_output --partial 'deployments 2, statuses not read 0'
+  k="$LAB/kart/versions/legacy.md"
+  [ ! -e "$LAB/game/versions/legacy.md" ]
+  assert_equal "$(sed -n '/^## Tags/,/^## /p' "$k" | grep '^| v' | cut -d'|' -f2 | tr -d ' ')" 'v0.9.0-kart1'
+  # 13 has no tag and predates kart's line; 11, 15 and 16 are tags kart does not own; 14 follows the line.
+  assert_equal "$(sed -n '/^## Release runs/,/^## /p' "$k" | grep -o '^| \[[0-9]*\]' | tr -dc '0-9\n' | sort | paste -sd,)" '13,21'
+  # Only kart's own Deployments: the puzzle's, game's and web's are not this project's.
+  assert_equal "$(sed -n '/^## Deployments/,$p' "$k" | grep '^| kart' | cut -d'|' -f3 | tr -d ' ' | sort | paste -sd,)" 'abc1234,v0.9.0-kart1'
+  assert_equal "$(cat "$RELEASE_ARCHIVE_DIR/kart/21.zip")" "PKzip-of-21"
+  # Negative control: with the repo's lab back, the app is still sent to the repo project.
+  jq '.trackers.game.lab = "bnb"' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
+  run "$ARC" kart
+  assert_failure 2
+  assert_output --partial 'run it for game'
+}

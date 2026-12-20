@@ -28,11 +28,6 @@ trainee_harnesses() {
     | [$c.candidates[]?.harness] | unique | sort_by([($last[.] // ""), .])[]'
 }
 
-# item_points <item json> -> the item's points: its board row's now (`points`, which runnable joins
-# from the board), else the #pts/N its task was queued with, or nothing. The row is the one size store:
-# a row sized after it was queued kept its item off every trainee (2 of 606 queued tasks carry #pts).
-item_points() { jq -r 'first((.points | tostring | select(test("^[0-9]+$"))), ((.task // "") | match("#pts/([0-9]+)\\b"; "i").captures[0].string))' <<<"$1"; }
-
 # item_band <item json> -> the item's size band (s, m, l, xl) in lower case: its board row's now (`size`,
 # which runnable joins), else its task's #size/ tag (item_size), or nothing. A trainee reads it only when
 # the row has no points: the scoring runner (inbox-size, retired) was off from 2026-11-29, so 218 of 231 rows filed
@@ -46,13 +41,13 @@ item_band() { local b; b=$(jq -r '.size // empty | ascii_downcase' <<<"$1"); [ -
 # harness, one of its `candidates` with a ladder slot open (ladder_open_why). Its project is the
 # harness's `projects` allowlist (harness_project_why), checked beside this. These tiers stand in for
 # the harness's max_tier, which caps the runs no review gates (harness_tier_why). Its kind is one
-# kinds.json lets a trainee take (trainee_kind_ok): perf and ci rows need evidence the worktree
+# kinds.json lets a trainee take (store trainee-kind-ok): perf and ci rows need evidence the worktree
 # sandbox cannot read (a host's load, a runner's CPU) or a file it cannot build (workflow yaml), and
 # perf, ci and check rows landed 1 of 11 trainee tries to 2026-12-05 (ar-7625).
 trainee_why() {
   local it="$1" h="${2:-}" pts max open kind
   trainee_load
-  pts=$(item_points "$it")
+  pts=$(dispatch_store item-points <<<"$it")
   [ -n "$pts" ] || jq -e --arg b "$(item_band "$it")" '$b != "" and any(.sizes[]?; . == $b)' <<<"$TRAINEE_CONF" >/dev/null ||
     { jq -r '"it carries no #pts/N" + ((.sizes // []) | if length > 0 then ", and no #size/ a trainee takes (\(join(" ")))" else "" end)' <<<"$TRAINEE_CONF"; return 1; }
   max=$(jq -r '.points // empty' <<<"$TRAINEE_CONF")
@@ -60,7 +55,7 @@ trainee_why() {
   ladder_row_why "$it" "a trainee" "$(jq -r '(.tiers // [1]) | map(tostring) | join(" ")' <<<"$TRAINEE_CONF")" \
     "$(jq -r '.tier3_share // 0' <<<"$TRAINEE_CONF")" || return 1
   kind=$(item_kind "$it")
-  trainee_kind_ok "$kind" ||
+  dispatch_store trainee-kind-ok --kinds "$DISPATCH_KINDS" -- "$kind" ||
     { echo "its kind $kind is one no trainee takes (kinds.json trainee, or human_only)"; return 1; }
   [ -z "$pts" ] || [ "$pts" -le "$max" ] || { echo "it is $pts points, and a trainee takes $max at most"; return 1; }
   trainee_public_why "$it" || return 1
@@ -68,14 +63,6 @@ trainee_why() {
   jq -e --arg h "$h" 'any(.candidates[]?; .harness == $h)' <<<"$TRAINEE_CONF" >/dev/null ||
     { echo "$h is no trainee in lanes.yaml"; return 1; }
   ladder_open_why "$h"
-}
-
-# trainee_kind_ok <kind> -- rc 0 when kinds.json lets a trainee take a row of the kind: its `trainee`
-# flag, or with none, the kind is not `human_only`. No kind, a kind the registry lacks, or no registry
-# passes, as load_kinds lets such a row dispatch; a registry jq cannot read refuses.
-trainee_kind_ok() {
-  [ -n "$1" ] && [ -r "$DISPATCH_KINDS" ] || return 0
-  jq -e --arg k "$1" '.[$k] // {} | if .trainee == null then .human_only != true else .trainee == true end' "$DISPATCH_KINDS" >/dev/null 2>&1
 }
 
 # trainee_public_why <item json> -> why a trainee may not see or do the row, rc 1, or nothing. Its
@@ -207,7 +194,7 @@ cmd_trainee_review() {
   # The reset below discards what the diff saved, so it runs only in a linked worktree, never a main checkout.
   base=$(linked_base) || { say "trainee-review: $PWD is no linked worktree"; return 1; }
   # The marker is read and removed before the diff is saved, so it never counts as the run's diff.
-  nodiff=$(trainee_no_diff_kind)
+  nodiff=$(dispatch_store no-diff-kind .no-diff)
   mkdir -p "$TRAINEE_DIR" || { say "trainee-review: no $TRAINEE_DIR"; return 1; }
   patch="$TRAINEE_DIR/$slug.patch"
   git add -A && git diff --cached --binary "$base" >"$patch" && echo "$base" >"$TRAINEE_DIR/$slug.base" ||
@@ -239,20 +226,6 @@ cmd_trainee_review() {
   git reset -q --hard "$base" && git clean -fdq || say "trainee-review: could not put $PWD back at $base, so wt reap leaves it"
 }
 
-# trainee_no_diff_kind -> the kind of no-diff the trainee declared on the first line of .no-diff in the
-# worktree (trainee_brief): already-fixed, blocked, other for a file whose first word is neither, or nothing for
-# no file. The file is removed, so a diff never carries it. The kind is a word the run chose from the brief,
-# never read out of its message text.
-trainee_no_diff_kind() {
-  local f=.no-diff w=''
-  [ -f "$f" ] || return 0
-  # The first word of the first line, lower-case; "already fixed" and "already_fixed" read as already-fixed.
-  w=$(head -n1 "$f" | tr '[:upper:]_' '[:lower:]-' | sed -E 's/^[[:space:]]*already[[:space:]]+fixed/already-fixed/; s/^[[:space:]]*([a-z-]+).*/\1/')
-  rm -f "$f"
-  case "$w" in already-fixed | blocked) echo "$w" ;; *) echo other ;; esac
-  return 0
-}
-
 # trainee_end <item json> -> why the trainee's session ended (item_end), read where the run ran: the review runs there, so the
 # item's host is dropped and its record is read here.
 trainee_end() { item_end "$(jq -c 'del(.host)' <<<"$1")"; }
@@ -260,7 +233,7 @@ trainee_end() { item_end "$(jq -c 'del(.host)' <<<"$1")"; }
 # trainee_empty_why <item json> <trainee> [already-fixed|blocked|other] [end] -> the reject reason for a run that left no diff: what ended its
 # session (item_end) when that was not the model finishing its turn, else that it stopped with no diff and no .no-diff it could read, with the end it
 # had (stopped, or "not found": no record here). The review runs where the run ran, so the item's host is dropped. ar-4265's counts are in PR #3989;
-# rollup_causes counts "stopped with no diff and" as one cause. A turn ended on a test still running is the model's miss, rated as one.
+# the rollup trainee op counts "stopped with no diff and" as one cause. A turn ended on a test still running is the model's miss, rated as one.
 trainee_empty_why() {
   local end
   case "${3:-}" in
@@ -499,20 +472,23 @@ trainee_floor_why() {
   TRAINEE_GATE=1 floor_gate
 }
 
-# trainee_floor_log <why> -- a line on why the trainee floor started no trainee run, or none on some harness: said, and
-# written to the journal (logline) and TRAINEE_FLOOR_LOG (trainee_floor_record) except on a dry run. Said alone, the lines
-# of 2026-12-02 (0 trainee runs) and 12-06 were lost (ar-8512).
-trainee_floor_log() { say "trainee floor: $1"; [ "$DRY" = 1 ] || { logline "trainee floor: $1"; trainee_floor_record "$1"; }; }
+# trainee_floor_log <why> [<cause>] -- a line on why the trainee floor started no trainee run, or none on some harness, or
+# what the batch review did or why it was not filed: said, and written to the journal (logline) except on a dry run. The
+# cause, <why> when not given, goes to TRAINEE_FLOOR_LOG (trainee_floor_record): give one without the load, age or slug a
+# pass changes, so a steady cause is one line a day; an empty one records nothing (a batch filed is no floor cause). Said
+# alone, the lines of 2026-12-02 (0 trainee runs) and 12-06 were lost (ar-8512), and 12-14 to 12-15 held every trainee at
+# max_waiting with no batch filed and no journal line on why (ar-10581).
+trainee_floor_log() { say "trainee floor: $1"; [ "$DRY" = 1 ] || { logline "trainee floor: $1"; [ -z "${2-$1}" ] || trainee_floor_record "${2-$1}"; }; }
 
-# trainee_floor_record <why> -- a {ts, host, why} line in TRAINEE_FLOOR_LOG when why differs from this host's last line or
-# that line is from an earlier UTC day, so a steady cause is one line a day, not one a pass; lines older than
+# trainee_floor_record <why> -- a {ts, host, why} line in TRAINEE_FLOOR_LOG unless this host recorded the same why this UTC
+# day, so a steady cause is one line a day, not one a pass, even when a pass logs two causes in turn; lines older than
 # TRAINEE_FLOOR_KEEP_DAYS go. The journal holds only the lease holder's lines and rolls: 12-06 and 12-10 landed no trainee
 # run and no journal kept why, while this file syncs with the store and the scorecard reads each day's causes (ar-10582).
 trainee_floor_record() {
   local now host=${FLEET_HOST:-$(hostname)} line
   now=$(date -u +%FT%TZ)
   jq -enR --arg h "$host" --arg d "${now%%T*}" --arg w "$1" \
-    '[inputs | fromjson? | objects | select(.host == $h)] | last | . != null and (.ts // "")[0:10] == $d and .why == $w' \
+    'any(inputs | fromjson? | objects; .host == $h and (.ts // "")[0:10] == $d and .why == $w)' \
     "$TRAINEE_FLOOR_LOG" >/dev/null 2>&1 && return 0
   line=$(jq -cn --arg ts "$now" --arg h "$host" --arg w "$1" '{ts: $ts, host: $h, why: $w}') || return 0
   { jq -cR --arg c "$(date -u -d "-$TRAINEE_FLOOR_KEEP_DAYS days" +%F)" 'fromjson? | objects | select((.ts // "")[0:10] >= $c)' "$TRAINEE_FLOOR_LOG" 2>/dev/null
@@ -529,28 +505,28 @@ trainee_floor_record() {
 # is (trainee_floor_log): a silent starved floor goes unseen. Rc FLOOR_SHUT when nothing started.
 # Off with lanes.yaml trainee `candidates: []`.
 trainee_floor_start() {
-  local before=${STARTED:-0} why h hs=() shut=() dry=() queued board='' bread=0 bfail=0 it c key rc
+  local before=${STARTED:-0} why h hs=() shut=() dry=() queued board='' bread=0 bfail=0 it c key rc cwhy='' cwait="this machine's pace" slots="the trainee slots still fill"
   trainee_load
   mapfile -t hs < <(trainee_harnesses)
   trainee_floor_why; why=$FLOOR_WHY
-  # A shut floor is no dry pool: its hold or gate is what starved and the Stopped line name.
-  [ -z "$why" ] || { rm -f "$TRAINEE_DRY"; trainee_floor_log "shut, $why"; return "$FLOOR_SHUT"; }
-  # The batch review and a trainee PR's owner run on claude, which this machine's load (machine_here_why)
-  # and unreadable account usage hold, and the trainee's own gate skips: start_item would settle the
-  # whole pass BLOCKED on it. With no account room the owner waits in route and the batch review goes
-  # to reviewer_fallback (trainee_reviewer_pin).
-  local cwhy
-  cwhy=$(machine_here_why)
-  [ -n "$cwhy" ] || cwhy=$(acct_room; [ $? = 2 ] && printf 'account usage unreadable (%s)' "$ACCT_WHY")
+  # No trainee lane (candidates: []) is the floor's off switch: nothing of it starts, claude's part included.
+  [ "${#hs[@]}" -gt 0 ] || { rm -f "$TRAINEE_DRY"; trainee_floor_log "shut, $why"; return "$FLOOR_SHUT"; }
+  # The batch review and a trainee PR's owner run on claude under claude's own gates (hold, restore walk, github budget,
+  # this machine's pace, readable account usage), never FLOOR_WHY's gateway or cluster gate (ar-10580). With no account
+  # room the owner waits in route and the batch review goes to reviewer_fallback (trainee_reviewer_pin).
+  [ -z "$why" ] || { slots="the trainee floor is shut"; cwhy=$(TRAINEE_GATE=1 gate); [ -z "$cwhy" ] || cwait=$cwhy; }; cwhy=${cwhy:-$(machine_here_why)}
+  [ -n "$cwhy" ] || { cwhy=$(acct_room; [ $? = 2 ] && printf 'account usage unreadable (%s)' "$ACCT_WHY"); cwait="unreadable account usage"; }
   if [ -n "$cwhy" ]; then rc=$FLOOR_SHUT
-    [ -z "$(trainee_waiting)$(trainee_land_items)" ] || say "trainee floor: the batch review and a trainee PR's owner (claude) wait: $cwhy; the trainee slots still fill"
+    [ -z "$(trainee_waiting)$(trainee_land_items)" ] || trainee_floor_log "the batch review and a trainee PR's owner (claude) wait: $cwhy; $slots" "the batch review and a trainee PR's owner (claude) wait on $cwait"
   else
     trainee_land_start; rc=$?
-    case "$rc" in 0 | "$FLOOR_SHUT") ;; *) say "trainee floor: a trainee PR's owner did not start (rc $rc); the trainee slots still fill" ;; esac
+    case "$rc" in 0 | "$FLOOR_SHUT") ;; *) trainee_floor_log "a trainee PR's owner did not start (rc $rc); $slots" ;; esac
     trainee_batch_start; rc=$?
   fi
   # A batch that could not be filed or started is logged, never the end of the pass (the queue may be locked).
-  case "$rc" in 0 | "$FLOOR_SHUT") ;; *) say "trainee floor: the batch review did not file or start (rc $rc); the trainee slots still fill" ;; esac
+  case "$rc" in 0 | "$FLOOR_SHUT") ;; *) trainee_floor_log "the batch review did not file or start (rc $rc); $slots" ;; esac
+  # A shut floor is no dry pool: its hold or gate is what starved and the Stopped line name.
+  [ -z "$why" ] || { rm -f "$TRAINEE_DRY"; trainee_floor_log "shut, $why"; [ "${STARTED:-0}" -gt "$before" ] || return "$FLOOR_SHUT"; return 0; }   # mechanism: an unset STARTED is no start yet
   pass_queue && queued=$NEXT_QUEUED || { trainee_floor_log "the queue's runnable items could not be read"; settle FAILED "trainee floor: the queue's runnable items could not be read"; return 1; }
   local nb refused; refused=$(scratch_mktemp) || return 1
   for h in "${hs[@]}"; do
@@ -682,8 +658,8 @@ trainee_reason_key() {
 # worker takes (all_open) and the tier-3 rows (t3_rows), judged or not, since trainee_row_why is the trainee's rule and the promoted item still meets
 # item_tier and trainee_public_why. The judged rows alone (day_picks) were about 9 a day of 653 open
 # #pts/1-3 rows (2026-11-19). A verdict still holds a row as picks and t3_ready read it: `failed` (its
-# session died), and a `skip` the policy still defines for the row's current text, unless the row is
-# gated.
+# session died), a `skip` the policy still defines for the row's current text on an ungated row, and on a
+# gated row only a compliance_held skip (ar-10537).
 # A triage_queued red is triage_promote's, as in picks.
 trainee_rows() {
   local d prof w projects=() walks=() order
@@ -712,13 +688,13 @@ trainee_rows() {
   for prof in "${projects[@]}"; do [ -z "$prof" ] || walks+=("t3"$'\t'"$prof" "open"$'\t'"$prof"); done
   fan_out "$w" trainee_walk -- "${walks[@]}" >"$d/rows" || { echo "fleet-dispatch: trainee_rows: a board walk failed" >&2; rm -rf "$d"; return 1; }
   # bounded: one line per dispatch policy rule; project area names, one per project
-  jq -sc --slurpfile triage_queued <(triage_queued_json "$(cat "$d/rows")") --arg today "${DISPATCH_TODAY:-$(date +%F)}" --argjson prules "$(policy_rules)" --argjson games "$(game_areas <"$d/rows")" \
+  jq -sc --slurpfile triage_queued <(triage_queued_json "$(cat "$d/rows")") --arg today "${DISPATCH_TODAY:-$(date +%F)}" --argjson prules "$(policy_rules)" --argjson games "$(dispatch_store game-areas <"$d/rows")" \
     --slurpfile v <(latest_verdicts) --slurpfile b "$d/board" "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
     | ($b[0].rows // [] | map(select(.id != null) | {key: ([.project, .owner, .id] | tostring), value: ((.details // []) | join("\n"))}) | from_entries) as $briefs
     | map(select(.owner == "agent" and (triage_queued | not)) | . as $c | $by[[.project, .owner, .key] | tostring] as $d
-      | select($d == null or ($d.verdict != "failed" and ($c.gated == true or $d.verdict != "skip"
-          or (($d | usable($prules)) and ($d | holds($c))) == false)))
+      | select($d == null or ($d.verdict != "failed" and (if $c.gated == true then ($d | compliance_held($c) | not)
+          else $d.verdict != "skip" or (($d | usable($prules)) and ($d | holds($c))) == false end)))
       | . + {area: row_area($d; $games), brief: ($briefs[[.project, .owner, .key] | tostring] // "")}
       | if .why == null then rank_fields($today) else . end)
     | unique_by([.project, .key]) | rank | .[]' "$d/rows"
@@ -869,19 +845,19 @@ trainee_batch_start() {
   [ "$n" -gt 0 ] || return "$FLOOR_SHUT"
   batch=$(agent-queue list --json --points --state active 2>/dev/null | jq -c 'select((" " + (.tags // "") + " ") | contains(" trainee-batch "))')
   if [ -n "$batch" ] && jq -se 'any(.[]; .state != "queued")' <<<"$batch" >/dev/null; then
-    say "trainee floor: $n diff(s) wait for the batch review already open"; return "$FLOOR_SHUT"
+    trainee_floor_log "$n diff(s) wait for the batch review already open"; return "$FLOOR_SHUT"
   fi
   live=$(trainee_review_live)
-  [ -z "$live" ] || { say "trainee floor: $n diff(s) wait while $live, the trainee review running, finishes"; return "$FLOOR_SHUT"; }
+  [ -z "$live" ] || { trainee_floor_log "$n diff(s) wait while $live, the trainee review running, finishes"; return "$FLOOR_SHUT"; }
   if [ -n "$batch" ]; then
     batch=$(head -n 1 <<<"$batch"); slug=$(jq -r .slug <<<"$batch")
-    if [ "$DRY" = 1 ]; then say "trainee floor: would start $slug, the batch review still queued"; return "$FLOOR_SHUT"; fi
+    if [ "$DRY" = 1 ]; then trainee_floor_log "would start $slug, the batch review still queued"; return "$FLOOR_SHUT"; fi
     local before=${STARTED:-0} rc
     # Started as the pin leaves it: the item read above predates it.
     trainee_reviewer_pin "$slug" && batch=$(agent-queue show "$slug" --json --points) ||
-      { say "trainee floor: could not pin $slug to its reviewer"; return 1; }
+      { trainee_floor_log "could not pin $slug to its reviewer"; return 1; }
     BATCH_PASS=1 FLOOR_QUIET=1 UNITS_FREE=2 start_items "$batch" 1; rc=$?
-    [ "${STARTED:-0}" -gt "$before" ] || say "trainee floor: $slug, the batch review still queued, did not start this pass"
+    [ "${STARTED:-0}" -gt "$before" ] || trainee_floor_log "$slug, the batch review still queued, did not start this pass"
     return "$rc"
   fi
   if trainee_drop_landed "$waiting"; then
@@ -900,17 +876,17 @@ trainee_batch_start() {
     why=", as the oldest has waited ${age}h (DISPATCH_TRAINEE_REVIEW_HOURS=$DISPATCH_TRAINEE_REVIEW_HOURS)"
   fi
   [ "$n" -ge "$want" ] || [ -n "$why" ] ||
-    { say "trainee floor: $n of review_batch $want diffs wait, the oldest $aged of DISPATCH_TRAINEE_REVIEW_HOURS=$DISPATCH_TRAINEE_REVIEW_HOURS, and no trainee holds its max_waiting diffs"; return "$FLOOR_SHUT"; }
+    { trainee_floor_log "$n of review_batch $want diffs wait, the oldest $aged of DISPATCH_TRAINEE_REVIEW_HOURS=$DISPATCH_TRAINEE_REVIEW_HOURS, and no trainee holds its max_waiting diffs" "$n of review_batch $want diffs wait, none past DISPATCH_TRAINEE_REVIEW_HOURS=$DISPATCH_TRAINEE_REVIEW_HOURS, and no trainee holds its max_waiting diffs"; return "$FLOOR_SHUT"; }
   model=$(jq -r '.reviewer_model // empty' <<<"$TRAINEE_CONF")
-  [ -n "$model" ] || { say "trainee floor: $n diff(s) wait, and lanes.yaml names no trainee reviewer"; return "$FLOOR_SHUT"; }
+  [ -n "$model" ] || { trainee_floor_log "$n diff(s) wait, and lanes.yaml names no trainee reviewer"; return "$FLOOR_SHUT"; }
   slug="trainee-batch-$(date +%Y%m%d-%H%M%S)"
-  if [ "$DRY" = 1 ]; then say "trainee floor: would file and start $slug, a review of $n diff(s)"; return "$FLOOR_SHUT"; fi; unset NEXT_QUEUED   # the batch filed below changes the queue (pass_queue)
+  if [ "$DRY" = 1 ]; then trainee_floor_log "would file and start $slug, a review of $n diff(s)"; return "$FLOOR_SHUT"; fi; unset NEXT_QUEUED   # the batch filed below changes the queue (pass_queue)
   # A batch ends in verdicts on other runs' PRs, never a PR of its own: kind check, so its close reads unrated, not no-pr (ar-8838).
   AGENT_QUEUE_START=0 agent-queue add --from trainee --project "$(head -n 1 <<<"$waiting" | jq -r .project)" --priority high \
     --tags "trainee-review trainee-batch tier1" --slug "$slug" --title "check(trainee): review $n trainee diff(s)" \
     -- "$(trainee_batch_task "$slug" "$waiting")" >/dev/null &&
-    trainee_reviewer_pin "$slug" || { say "trainee floor: could not file $slug"; return 1; }
-  say "trainee floor: $slug reviews $n diff(s)$why"
+    trainee_reviewer_pin "$slug" || { trainee_floor_log "could not file $slug" "could not file the batch review"; return 1; }
+  trainee_floor_log "$slug reviews $n diff(s)$why" ""
   BATCH_PASS=1 FLOOR_QUIET=1 UNITS_FREE=2 start_items "$(agent-queue show "$slug" --json --points)" 1
 }
 

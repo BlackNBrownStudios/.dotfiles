@@ -10,6 +10,7 @@ mod ingest;
 mod load;
 mod snapshot;
 mod steps;
+pub mod view;
 
 pub use load::{json, Sources};
 

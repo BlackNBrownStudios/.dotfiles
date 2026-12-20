@@ -10,9 +10,9 @@
 //! coupling): `name US dir` a line, and the name of DIR (the dir itself, `default` for none).
 
 use super::{
-    addops, addstepops, admission, admitops, asks, briefops, cancel, close, gateops, hold,
-    itemevent, items, lock, miss, outcome, owners, ownstamps, phaseresolve, planfile, planops,
-    rowparent, setops, setrows, store, story, storyops, tags, takesops,
+    addops, addstepops, admission, admitops, asks, briefops, cancel, close, closerows, gateops,
+    hold, itemevent, items, lock, miss, outcome, owners, ownstamps, phaseresolve, planfile,
+    redclose, rowparent, setops, setrows, store, story, storyops, tags, takesops,
 };
 use crate::call::Call;
 use crate::clock;
@@ -37,10 +37,10 @@ pub(crate) const SWITCHES: [&str; 9] = [
     "--all",
     "--quiet",
     "--brief",
-    "--bare",
+    "--linked",
 ];
 /// The flags every wrapper passes, whatever the op reads of them.
-const COMMON: [&str; 6] = [
+pub(crate) const COMMON: [&str; 6] = [
     "--dir",
     "--wait",
     "--miss-log",
@@ -678,7 +678,6 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| noted(&c, &takesops::OPS, takesops::run))
             .or_else(|| briefops::op(&c))
             .or_else(|| c.route(&cancel::OPS, cancel::run))
-            .or_else(|| c.route(&planops::OPS, planops::run))
             .or_else(|| noted(&c, &planfile::OPS, planfile::run))
             .or_else(|| c.route(&phaseresolve::OPS, phaseresolve::run))
             .or_else(|| c.route(&outcome::OPS, outcome::run))
@@ -686,6 +685,8 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| c.route(&ownstamps::OPS, ownstamps::run))
             .or_else(|| setops::op(&c))
             .or_else(|| noted(&c, &rowparent::OPS, rowparent::run))
+            .or_else(|| noted(&c, &closerows::OPS, closerows::run))
+            .or_else(|| c.route(&redclose::OPS, redclose::run))
         {
             return r;
         }
@@ -761,7 +762,7 @@ mod tests {
 
     #[test]
     fn the_board_gate_is_a_switch_and_never_swallows_the_next_flag() {
-        let c = call("check-tags hold:x --board-gate --asks /a --ask-bin b");
+        let c = call("gate hold:x --board-gate --asks /a --ask-bin b");
         assert_eq!(c.words, ["hold:x"]);
         assert_eq!(
             (c.flag("--board-gate"), c.flag("--asks")),

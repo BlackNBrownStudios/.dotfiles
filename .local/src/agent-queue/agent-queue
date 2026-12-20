@@ -14,7 +14,7 @@
 #       --why names the reason of the story row (`notes ptask add --why`, a slug of priority-reasons.tsv): the row gets #why/<slug>, which the
 #       intake gate reads. Each reason names one priority: an add that names none files at it, and a --priority of another is
 #       refused before anything is written (add-why, fleet src/queue/additem.rs why_priority; ar-9974). A runner's row with none is kept as an improvement, never a row (agentctl-docs-cleanup files its knowledge pass with --why sot).
-#       A --plan add files each phase's row with its --why while the phase keeps the plan's priority, else with epic-turn at normal, else with none (phase_why, lib/plan.sh): a phase at high or low needs the plan's own --why to be ranked by it.
+#       A --plan add files each phase's row with its --why while the phase keeps the plan's priority, else with epic-turn at normal, else with none (phase_why, fleet src/queue/planrun.rs): a phase at high or low needs the plan's own --why to be ranked by it.
 #       --tags interrupt puts #interrupt on its story row (or an open twin), so a locked sprint takes it (notes' interrupt
 #       lane, window.rs): for a bounded machine filer whose row must start under any sprint (research-pick, one a night).
 #       --priority defaults to high only for an add by hand: one from a session (caller_in_session) names it, except --running, --want, --dry-run and --check. A --running add
@@ -32,7 +32,7 @@
 #       --mode job --run "<runner> [args]" queues no session: a dispatch pass runs `agentctl start <runner> -- <args>` (no model) once no hold stands
 #       (at:, night, after:, hold:), and reap closes the item on that run's own outcome word (fleet-dispatch reap_jobs, QUEUE.md "Job items"). --run is required with --mode job and refused without it.
 #       --takes names further open rows, of either owner, that the item's landing closes and no other item may work: the item's `takes:`, in a plan phase's `takes <row-id>` words
-#       (takes_resolve, mark_row starts each, return un-starts them, live_owner row sees them). set <slug> takes=<id>[,...] changes it.
+#       (takes.rs takes_resolve, mark_row starts each, return un-starts them, live_owner row sees them). set <slug> takes=<id>[,...] changes it.
 #       --row names the open agent board row this --running item works on: see src/queue/storyfile.rs link_row. Without --running it queues
 #       nothing and exits AQ_EX_HELD, naming `fleet-dispatch promote --row <id>`, the one door from board to queue (admit.rs row_door); the --running link
 #       writes the promote ledger's step `promoted` with why door=self (src/queue/addrun.rs write). With no --row,
@@ -71,7 +71,7 @@
 #       The check is the proof, so work the human asked for needs no --ask or --quote (cancel_guard), and agent-ask post refuses an approval whose item has this evidence (ar-8459)
 #   drop-evidence <slug> [--text <words>]    what the words give for an active item, one line each (`dup-of <slug>`: a live item of the same project the words name;
 #       `done-by <owner/repo#N>`: a merged PR they name); a lead for drop, not proof it is the same work; exit 1 when there is none
-#   reclose <board>:<key>   the row close a done item's move lost: when the row's newest done item closed ok with no PR and the row was not reopened since (row_reopened), close_row_on_item closes it, the item as proof, or un-starts a parent with open children; a row on a plan's rows: line that no item names goes by the newest done ok item on that plan (plan_row_last_done) once nothing of the plan is left to run. Exit 0 when it closed or un-started the row, 1 when it had nothing to close, 2 when the notes log could not be read.
+#   reclose <board>:<key>   the row close a done item's move lost: when the row's newest done item closed ok with no PR and the row was not reopened since (row_reopened), the close-row store op closes it, the item as proof, or un-starts a parent with open children; a row on a plan's rows: line that no item names goes by the newest done ok item on that plan (plan_row_last_done) once nothing of the plan is left to run. Exit 0 when it closed or un-started the row, 1 when it had nothing to close, 2 when the notes log could not be read.
 #   return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop]    send an item back to its board: closed cancelled with end_reason: returned, its row un-started
 #       (--drop: dropped), and every queued item after: it (transitively) goes back with it, cancel_cause: "returned with <slug>", never left dead;
 #       the chain record's item-cancelled event says "returned: <why>"; exit 1 when a row stayed started. Each --gate (a board gate tag
@@ -94,8 +94,9 @@
 #   phases-resolve --all   each queued add --plan item follows its plan lines as they read now: phases: where its lines
 #       sit, phase_keys: their words, and a queued item's after: the wait its first line's marker gives (its plan's other phases only;
 #       a P<N> label finds a line whose words changed; an after: set by hand stays). show and the move to running do the same for one item; fleet-dispatch reap runs --all
-#   plan-drift   each phase a done item landed (ok with pr:, report: or landed_by_other, not partial; plan:/phases:, or its task's "Phase N of the plan") whose box in its plan
+#   plan-drift   each phase a done item landed (ok with pr:, report: or landed_by_other, not partial; plan:/phases:, placed by phase_keys: when it has them, or its task's "Phase N of the plan") whose box in its plan
 #       is still open: "<plan> P<n> <slug> <pr>" a line, exit 1 with any. Ticks nothing; reap logs it, the queue-plan-drift watch reds on it
+#       --plan <file> [--after <text file>]: that plan alone; with --after, the lines writing that text over it would add
 #   gate [--json] (--all | <tag>...)   each board gate tag clear, pending (why) or dead; exit 3 unless all clear.
 #       Board forms: after/<row-id> at/[<YYYY-MM-DD>/]<HHMM> rbw/<folder>/<name> ask/<id>[/<option>...] pr/<owner>/<repo>/<N>
 #       hold/<resource> nightly/<repo>[/<YYYY-MM-DD>]; an at/ in neither form (a date-only at/2026-12-31) is dead, so dispatch holds its row (ar-10069); any other tag is "none". --all: every gate tag on the board's open rows
@@ -119,7 +120,7 @@
 #       and with --status ok, one line: a close that stamps no-pr records it as close_why: and in the item-moved event, and a session or script
 #       (CLAUDE_CODE_SESSION_ID or AGENT_QUEUE_ITEM set, as cancel's who) closing ok with no PR is refused without it; the human at a terminal owes
 #       none (ar-9097). done --status ok --end landed_by_other --why "landed by <owner>/<repo>#N", the close of an item whose work another
-#       PR landed, names that PR (required with no pr:) on the item's note and reads unrated, not no-pr (ok_close_check, ar-8838)
+#       PR landed, names that PR (required with no pr:) on the item's note and reads unrated, not no-pr (fleet src/queue/moveverbs.rs, ar-8838)
 #       An untyped plan item closed ok with no PR whose plan ticks each of its phases "no PR" or "board only" is stamped
 #       type: check first (close-stamp), so its outcome is unrated, not no-pr, and it owes no --why
 #       move <slug> running of a queued item is refused while its hold is pending (after:, a tag gate), as add --running --after is
@@ -149,7 +150,7 @@
 #   requeue <slug> --hold <resource> [--class c]   a started item back to queued, held on that agent-hold
 #       resource (hold:<res>): dispatch starts it once that frees
 #   handoff <slug> --note <file> [--dir <checkout>]   a running item to a fresh session with its work pushed: salvage: (or its pr:),
-#       handoff: <note>, back to queued with end_reason: handoff (unrated), AGENT_HANDOFF_MAX (2) per item; see cmd_handoff
+#       handoff: <note>, back to queued with end_reason: handoff (unrated), AGENT_HANDOFF_MAX (2) per item; see fleet src/queue/handverbs.rs
 #   start <slug>   start a queued item's session now, through add's start guards (a low one, a desk wait or the dispatch hold keep it queued)
 #   ask-holds [<id>]   `<slug or row id><TAB><ask id><TAB><releasing options>` per active item, and per open board row gated
 #       #ask/<id>, held on an ask (that ask only, given one)
@@ -167,13 +168,13 @@
 #   admission [--json] [--exemptions]    the runnable items, the adds sent to the board and the land steps let in in 7 days
 #   mix [--json]          each class of service: share, runnable, started in its window, and the starved ones
 #   lock-miss [--hours H] [--max N]   the queue lock timeouts in the last H hours (1) against N (3); exit 1 over it
-# Starts at add (fleet-dispatch start --item, see start_at_add): an urgent or high plan item, and, from
+# Starts at add (fleet-dispatch start --item, see fleet src/queue/writers.rs start_at_add): an urgent or high plan item, and, from
 # the human at hand (caller_at_hand), an urgent oneshot and each queued phase of an urgent or high --plan.
 # A held add waits in queued/ on its own after: and hold tags (src/queue/hold.rs), and dispatch starts it once they
 # clear; only a wait on a board row (--after <row-id>) is filed as its board row carrying the gate, and
 # exits AQ_EX_HELD (src/queue/add.rs, writers.rs board_gates). A plan phase held on another phase goes to its row gated #after/ once
 # both have rows (fleet-dispatch reap_held_rows). An item that closes ok pulls the rows
-# gated #after/<its row> at once (pull_after, fleet-dispatch pull-after). A low one, or a machine
+# gated #after/<its row> at once (fleet src/queue/moveverbs.rs pull_after, fleet-dispatch pull-after). A low one, or a machine
 # filer's, waits for a dispatch pass, which starts the queue in priority order. AGENT_QUEUE_START=0 only queues, a pull included.
 # Weight: heavy holds two of fleet-dispatch's run units, light one; see weight_of (src/queue/addsteps.rs).
 # A partial: yes item stays open until agent-land without --partial finishes it; if its session ends first, reap requeues it once for that.
@@ -192,7 +193,7 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/core.sh"
 # The verb libs load on first call (lazy_lib, core.sh): a start sourced all of them, about 40 ms (ar-9957).
-lazy_lib "$SPLIT_DIR"/lib/{holds,glue,plan,move,settle,set}.sh
+lazy_lib "$SPLIT_DIR"/lib/{holds,glue,plan,settle}.sh
 # <<< tool libs
 
 set -uo pipefail
@@ -282,7 +283,7 @@ TMUX_CLOSE="${TMUX_CLOSE:-$AQ_BIN/tmux-close}"
 # waits at most twice it: a writer that queued at the gate behind other writers still has its whole wait
 # for the reads already in (ar-5532). A reader holds .lock only while it lists and reads the active item
 # files (the items engine src/queue/items.rs, which lets the locking shell's lock go itself), never done/ and never a hold it derives, so that wait is short. A shared
-# lock taken in a $(...) is let go there; one the caller holds stays held through it (item_json's var).
+# lock taken in a $(...) is let go there; one the caller holds stays held through it.
 # As with any writer-first lock, a holder must not wait on a child that takes the lock again, and a
 # child that can outlive the hold or stall in it (a daemon, a --bg sync, a hold's gh or rbw) runs with
 # 8>&- (the store-sync trap, every notes call), since an inherited fd 8 keeps .lock held after its holder lets go.
@@ -322,7 +323,7 @@ AQ_EX_HELD=5
 # is read only from its own verb.
 AQ_EX_GATED=6
 # A promote's add (--from board:<project>:<id>), or an add whose story row (an open twin notes hands back, a --row
-# linked before the lock) another live item already works or takes (owner_check: src/queue/addcheck.rs, its from and story checks):
+# linked before the lock) another live item already works or takes (src/queue/addcheck.rs, its from and story checks):
 # nothing is written, and the row stays that item's. Two items on one row lose a close: agent-land leaves the row to
 # the other item's landing, and when that item is returned instead, the row goes back open with its work merged
 # (2026-12-01: ucp-3386 after #3553, ar-6521).
@@ -341,13 +342,6 @@ if [[ "${AGENT_QUEUE_NOW-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$ ]]
   AQ_AGE_NOW="$(date -d "$AGENT_QUEUE_NOW" +%s)" || { echo "agent-queue: AGENT_QUEUE_NOW cannot be read as a local time: $AGENT_QUEUE_NOW" >&2; exit 1; }
 fi
 AQ_ADMISSION_LOG="$AQ_DIR/admission.jsonl"
-
-# plan_phase_task <text> -- the task is a phase of an approved plan: the line add_plan writes into each
-# phase's brief ("Phase N of the plan <path>", "Phases N and M ..."), naming a plan file that exists,
-# which a phase it filed on its board row behind #after/ still carries when fleet-dispatch pull-after
-# pulls that row. add_plan writes the path through realpath, so it is absolute; the test files its brief
-# through add_plan itself.
-PHASE_BRIEF_RE='(^|[[:space:]])Phases? [0-9]+( and [0-9]+)* of the plan (/[^:]+\.md):'
 
 # A board row waits on its gate tags before it has an item (fleet-dispatch promotes it once `gate` says
 # all clear), and a returned item's holds go back onto its row as gate tags (return_gates). A hashtag
@@ -405,47 +399,17 @@ AQ_CLASSES="${AGENT_QUEUE_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}"
 # (the playground's games, dotfiles' agent-runtime and notes-cockpit): project_credit (addsteps.rs) at add,
 # attribute (fleet src/queue/setverbs.rs) at land. Both only move an item between projects that share one checkout.
 
-# plan_add_waiting: add_plan, rerun while the queue stays locked. Each take_lock already waits
-# LOCK_WAIT, so a rerun is the wait, not a delay: PLAN_LOCK_TRIES of them bound it. A rerun keeps the
-# items an earlier try queued (add_plan "kept"), so the chain ends whole, or short with the same add
-# resuming it (ar-2922: one busy queue left P1 only and every later phase was added by hand). A caller that
-# itself runs under a timeout sets AGENT_QUEUE_PLAN_LOCK_TRIES lower, so the add gives up before it is killed
-# (plan-approved.sh, whose hook timeout equals 6 tries of two LOCK_WAITs, ar-9990).
-PLAN_LOCK_TRIES="${AGENT_QUEUE_PLAN_LOCK_TRIES:-6}" # mechanism: a retry bound a caller sets from its own timeout, not an operator knob
-
-# The fields only the dispatcher and the session record. Identity fields (slug, queued) are not
-# settable: they are what the item is. `from` is, so a project rename can move a board origin, and
-# `title` is, so an item whose plan changed stops showing its old title (one line, as add --title
-# writes it). The board row's own words are its sheet's: `notes ptask edit`.
-SETTABLE=" asked asker title project mode run priority tags type after agent started review finished session window account model effort context size lane_run end_reason salvage branch lost oom plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries headless_land partial_parked own_pr takeover_tries provider_tries rerun_tries regate_wait queue_stall queue_stall_given steps_read pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin owner profile from touches row takes host routed canary trainee direct review_fix proves_at validate review_pr verdict verdict_head compact_window outside_hold outside_cleared overlaps intake "
-
-# watch_close_check <slug>: a red item for a Sentinel watch (`check(watch): <w>`) closes ok only while
+# The red-close-check store op (fleet queue/redclose.rs): a red item for a Sentinel watch (`check(watch): <w>`) closes ok only while
 # its watch reads OK, the check agent-land's watch_gate runs (lib/watch-item.sh), so a close by hand
 # cannot say a red is gone while it still trips (ar-2550 did, ar-5414). Run before the queue lock: a
 # probe can take a while. A PR that fixed one KPI of a many-KPI watch leaves the item in review. A
 # watch routed to alert or owned: is exempt (watch_route_owned), before any probe; one quarantined under an owner is probed, and watch_probe says the trip is quarantined and lets the close through, though cause_tries still reads that close as a try, not the owner's. The exemption and a skipped probe (no
 # loop here, a watch not known here) are said on stderr. A busy loop lock exits LOCK_BUSY, and a
 # watch that still trips exits AQ_EX_WATCH_OPEN, which fleet-dispatch reap reads by its code. So does a
-# red item whose cause triage still lists, closed with no merge and no proves_at (red_close_check, lib/move.sh).
+# red item whose cause triage still lists, closed with no merge and no proves_at (the same op).
 AQ_EX_WATCH_OPEN=6
-# cmd_move's done ok on an item whose open_pr: waits on a validate item still active exits
-# AQ_EX_VALIDATE_OPEN, so a closer parks it in review and the verdict lands it (ar-8576).
-AQ_EX_VALIDATE_OPEN=7
-# cmd_move's done ok with no pr: and no report: on a plan phase whose box is still open exits AQ_EX_PHASE_OPEN
-# (phase_close_check), so a closer with no session to tick it requeues the item for its next start (ar-9096).
-AQ_EX_PHASE_OPEN=9
-
-# lane_outcome <lane_run> <from> <to> <status> [end] [cause] [note] [item from] -- the model-lane run a dispatch start
-# logged gets what became of it and why (CAUSES, lib/end-reasons.sh): done ok is ok and done failed is
-# failed (close), and a started item put back in the queue is redo, with the cause its mover passed
-# (--cause) or requeue. Every close goes through move (agent-land, the reap, a hand close), so this is the
-# one place outcomes are reported. A run whose end says nothing about the model (UNRATED_ENDS, its own
-# cause), a cancel and an UNRATED_CAUSES requeue file the run unrated: counted, never scored. A failed run
-# carries its why: `(end <reason>)` as trainee_empty_why writes it, else the item's note, so `fleet-dispatch rollup`
-# files no "end with no reason recorded" row for a reaped run (ar-4263: the reap's done failed --end
-# stopped). A canary closed failed with no end is the oracle's verdict (fleet-dispatch canary-close): its
-# run is filed unrated, so a task every model fails never counts against the lane. A redo gets none here: trainee-reject filed the reviewer's, which a why would replace. A
-# model-lane error never fails the move.
+# A done ok's other refusals, exit 7 (its validate item still active) and 9 (a phase box still open), are
+# close-check's (fleet src/queue/close.rs), which the native move returns (src/queue/moveverbs.rs).
 
 [[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
 
@@ -458,7 +422,7 @@ AQ_EX_PHASE_OPEN=9
 # writer is never left unpushed.
 # `store` is the binary's own verb (the store core); reaching the bash means the binary predates it.
 [ "${1:-}" != store ] || { echo "agent-queue: store: the fleet build is older than this bash; rebuild it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit "$EX_CONFIG"; }
-AQ_READ_VERBS="gate plan-drift drop-evidence glue release-waiting held-tasks"
+AQ_READ_VERBS="gate drop-evidence glue release-waiting held-tasks"
 aq_read=''
 for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; break; }; done
 [ -n "$aq_read" ] || store_hook
@@ -473,18 +437,16 @@ trap 'exit 1' "$AQ_TWIN_SIG"
 # store-sync-fresh (ar-3439: a worker's claim started an item 12 seconds after origin held the
 # dispatcher's start, 2026-12-03).
 case "${1:-}" in
-  claim | cancel | drop | return | move | requeue | handoff | start | reopen) fresh_item "${2:-}" ;;
+  cancel | drop | return) fresh_item "${2:-}" ;;
 esac
 command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
   # A work machine queues nothing, and a client's project is refused off its machine (src/queue/additem.rs add_guard).
-  # add is the native verb (fleet src/queue/add.rs), which execs this entry only for add --plan.
-  add) shift; aq_store add-guard --map "$AQ_MAP" -- "$@" || exit 1; cmd_add_plan "$@" ;;
-  set) shift; client_set_guard "$@"; cmd_set "$@" ;;
-  claim | cancel | drop | return | reclose | link | move | requeue | handoff | start | reopen | gate) v="$1"; shift; "cmd_$v" "$@" ;;
-  drop-evidence | glue | outbox-filed | settle-after | phases-resolve | plan-drift) v="${1//-/_}"; shift; "cmd_$v" "$@" ;;
+  # add is the native verb (fleet src/queue/add.rs, add --plan: planadd.rs), never run through this entry.
+  cancel | drop | return | reclose | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  drop-evidence | glue | outbox-filed | settle-after | phases-resolve) v="${1//-/_}"; shift; "cmd_$v" "$@" ;;
   release-waiting | held-tasks) hold_run "$@" ;;
-  backfill-briefs) shift; aq_store backfill-briefs --entry "$0" --map "$AQ_MAP" --in-session "$(caller_in_session && echo 1)" -- "$@" ;;
+  backfill-briefs) shift; aq_store backfill-briefs --map "$AQ_MAP" --in-session "$(caller_in_session && echo 1)" -- "$@" ;;
   backfill-outcome) shift; outcome_store outcome-backfill -- "$@" ;;
   -h | --help | '') sed -n '2,/^# >>> tool libs/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
   *) die "unknown verb: $1 (try --help)" ;;

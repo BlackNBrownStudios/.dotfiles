@@ -4,6 +4,9 @@
 //!
 //! Everything here is pure Rust (chrono for dates) so behaviour is identical on
 //! macOS and Linux — no GNU-vs-BSD `date`/`sed`/`stat` divergence.
+// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses,
+// and on a pub item only tests call (a bin exports nothing, so pub hides no caller).
+#![warn(unused_crate_dependencies, dead_code_pub_in_binary)]
 
 mod admission;
 mod agent_sheet;
@@ -40,6 +43,7 @@ mod knowledge_registry;
 mod knowledge_repo;
 mod knowledge_retired;
 mod lab_refresh;
+mod line_store;
 mod live_plans;
 mod md;
 mod meeting;
@@ -196,8 +200,8 @@ enum Cmd {
         /// The query is one whole open task line, byte for byte (the `raw` field of
         /// `notes board --json`), not words from it. For a UI: a row edited since it was
         /// read matches nothing, so nothing is written and the exit is 1. Pass the line
-        /// after `--`, since it starts with `-`. `file` also takes an inbox line's whole
-        /// words, as `ptask inbox` prints them (its `text`)
+        /// after `--`, since it starts with `-`. `file` and the `inbox` verbs also take an
+        /// inbox line's whole words, as `ptask inbox` prints them (its `text`)
         #[arg(long)]
         exact: bool,
         #[command(subcommand)]
@@ -917,6 +921,17 @@ enum PtaskCmd {
         /// The row's id, as `ar-142`
         id: String,
     },
+    /// The open row with this id off `## Tasks` to the end of `## Waiting`, its block whole: what
+    /// a held writer runs right after it gates a row. Refuses a row with no `#after/`, `#at/` or
+    /// `#ask/` gate; a started row stays on the board unless --unstart; a row already waiting is
+    /// a no-op; no such row exits 1
+    Wait {
+        /// Un-start a started row (`[ ]`, its `run:` stamp gone) and move it in one write
+        #[arg(long)]
+        unstart: bool,
+        /// The row's id, as `ar-142`
+        id: String,
+    },
     /// An open row that is not work yet back to the project's `## Inbox` for the planner: its
     /// text and details become an Inbox line ending `(was <id>)`, and the row is dropped
     /// `moved: inbox (<why>)`. Refuses a started row and a row with open children
@@ -1045,11 +1060,14 @@ enum PtaskCmd {
     Split(project_tasks::SplitArgs),
     /// List the open epics on the human sheet, whichever release they aim at (TSV, as `list`)
     Epics,
-    /// List the lines waiting in `## Inbox`, oldest first (TSV `path<TAB>line<TAB>text`)
+    /// List the lines waiting in `## Inbox`, oldest first (TSV `path<TAB>line<TAB>text`), or
+    /// act on one: add, show, edit, drop to `## Dropped` with a why, restore, list what was dropped
     Inbox {
         /// One JSON array of `{line, raw, text, details}` instead
         #[arg(long)]
         json: bool,
+        #[command(subcommand)]
+        sub: Option<PtaskInboxCmd>,
     },
     /// The open rows closest to a text, best first (TSV `id<TAB>percent<TAB>text`, with
     /// `--epic` `id<TAB>percent<TAB>owner<TAB>text`), by the scoring a near-duplicate is refused
@@ -1066,9 +1084,6 @@ enum PtaskCmd {
         /// It duplicates this open row (its id): its words join that row as a detail line
         #[arg(long, value_name = "ID", conflicts_with_all = ["rows", "to", "detail"])]
         dup: Option<String>,
-        /// It asks for no row: the line leaves the inbox, recorded as `dropped` with `--why`
-        #[arg(long, conflicts_with_all = ["rows", "dup", "to", "detail", "want"])]
-        skip: bool,
         /// File it on this project's board instead (any profile)
         #[arg(long, value_name = "PROJECT")]
         project: Option<String>,
@@ -1086,6 +1101,55 @@ enum PtaskCmd {
         why: Option<String>,
         #[arg(required = true, num_args = 1..)]
         query: Vec<String>,
+    },
+}
+
+/// `notes ptask <name> inbox <verb>`: one line of the project's `## Inbox`. A query is words
+/// from the line, or with `ptask --exact` its whole line or whole words (as `inbox --json`
+/// prints `raw` and `text`).
+#[derive(Subcommand)]
+enum PtaskInboxCmd {
+    /// Add a line at the end of `## Inbox`, as a capture moved there would be
+    Add {
+        /// A detail line under it. Repeatable
+        #[arg(long, value_name = "LINE", allow_hyphen_values = true)]
+        detail: Vec<String>,
+        #[arg(required = true, num_args = 1..)]
+        words: Vec<String>,
+    },
+    /// Print the first matching line and its detail lines
+    Show {
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// Replace the first matching line's words; its bullet, marker and detail lines stay
+    Edit {
+        /// The line's new words
+        #[arg(long, value_name = "WORDS")]
+        to: String,
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// Move the first matching line to the sheet's `## Dropped`, stamped with the why, the day
+    /// and who; the sweep rolls it into the version note once the Done window passes it
+    Drop {
+        /// Why it asks for no row: `vague`, `dup <id>`, `done`, `stale`, `not-work`,
+        /// `planned: <plan>`, or any words
+        #[arg(long, value_name = "WHY")]
+        why: String,
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// Put the first matching `## Dropped` line back in `## Inbox` where it was
+    Restore {
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
+    /// List `## Dropped`, oldest first (TSV `day<TAB>by<TAB>why<TAB>text`)
+    Dropped {
+        /// One JSON array of `{line, text, why, day, by, details}` instead
+        #[arg(long)]
+        json: bool,
     },
 }
 

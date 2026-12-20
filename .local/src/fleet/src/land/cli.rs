@@ -9,7 +9,12 @@
 //!   nothing for none.
 //! - `branch-worktree -- BRANCH`: the worktree of the current repo that has BRANCH checked out,
 //!   nothing for none.
+//! - `open-prs-naming [--owner O] -- ITEM` and `open-prs-listed`: the open PRs a landing's gates
+//!   read (`open_prs`), a JSON list on stdout or the line saying why not with exit 1. Both take the
+//!   landing as `--pr-ref --fj --pub --priv`; naming reads a held Forgejo token on stdin and takes
+//!   `--store-ok` (a failed Forgejo read may read the PR store), listed reads naming's list on stdin.
 
+use super::open_prs::{self, Ctx, Live};
 use super::plumb::{self, Forge};
 use crate::call::{emit, front, Call};
 
@@ -33,9 +38,58 @@ fn forge(c: &Call) -> Result<Forge, String> {
     }
 }
 
+/// The landing flags both open-PR ops take.
+const OPEN_FLAGS: [&str; 4] = ["--pr-ref", "--fj", "--pub", "--priv"];
+
+/// The flags OP takes.
+fn takes(op: &str, k: &str) -> bool {
+    match op {
+        "origin-owner" => k == "--forge",
+        "open-prs-naming" => OPEN_FLAGS.contains(&k) || k == "--owner" || k == "--store-ok",
+        "open-prs-listed" => OPEN_FLAGS.contains(&k),
+        _ => false,
+    }
+}
+
+/// The open-PR search OP: its rows on stdout, or the line saying why not with exit 1.
+fn open_prs(c: &Call) -> Result<i32, String> {
+    let flag = |k: &str| c.flag(k).unwrap_or("").to_string();
+    let ctx = Ctx {
+        pr_ref: flag("--pr-ref"),
+        fj: flag("--fj"),
+        pub_dir: flag("--pub"),
+        priv_dir: flag("--priv"),
+        store_ok: c.flag("--store-ok").is_some(),
+    };
+    let got = if c.op == "open-prs-naming" {
+        words(c, 1)?;
+        let mut live = Live::new(&ctx.fj, crate::forge::held_token());
+        let owner = c.flag("--owner").filter(|o| !o.is_empty());
+        open_prs::naming(&mut live, &ctx, &c.words[0], owner)
+    } else {
+        words(c, 0)?;
+        open_prs::listed(
+            &mut Live::new(&ctx.fj, String::new()),
+            &ctx,
+            &c.stdin_text()?,
+        )
+    };
+    match got {
+        Ok(rows) => {
+            emit(crate::json::Value::Arr(rows).to_json());
+            Ok(0)
+        }
+        Err(why) => {
+            emit(why);
+            Ok(NO_ANSWER)
+        }
+    }
+}
+
 fn dispatch(c: &Call) -> Result<i32, String> {
-    c.refuse_unless(|k| c.op == "origin-owner" && k == "--forge")?;
+    c.refuse_unless(|k| takes(&c.op, k))?;
     match c.op.as_str() {
+        "open-prs-naming" | "open-prs-listed" => open_prs(c),
         "net-error" => {
             words(c, 0)?;
             Ok(if plumb::net_error(&c.stdin_text()?) {
@@ -77,8 +131,11 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     }
 }
 
+/// The flags that take no value.
+const SWITCHES: &[&str] = &["--store-ok"];
+
 pub fn run(args: &[String]) -> i32 {
-    front("agent-land", args, &[], dispatch)
+    front("agent-land", args, SWITCHES, dispatch)
 }
 
 #[cfg(test)]
@@ -86,7 +143,11 @@ mod tests {
     use super::*;
 
     fn call(args: &[&str]) -> Call {
-        Call::parse(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &[]).unwrap()
+        Call::parse(
+            &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            SWITCHES,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -114,5 +175,8 @@ mod tests {
         assert!(dispatch(&call(&["iso-epoch", "--forge", "gh", "--", "t"])).is_err());
         assert!(dispatch(&call(&["iso-epoch"])).is_err());
         assert!(dispatch(&call(&["bogus"])).is_err());
+        assert!(dispatch(&call(&["open-prs-listed", "--owner", "me"])).is_err());
+        assert!(dispatch(&call(&["open-prs-listed", "--store-ok"])).is_err());
+        assert!(dispatch(&call(&["open-prs-naming", "--pr-ref", "o/r#1"])).is_err());
     }
 }

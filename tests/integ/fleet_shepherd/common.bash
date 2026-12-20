@@ -18,9 +18,9 @@ setup() {
   echo '{"harnesses": {"claude": {"ready": {"signal": "pane-text", "text": {"bypassPermissions": "bypass permissions on"}}}}}' > "$HOME/.config/agentctl/harnesses.json"
   # `nudged` (fleet-shepherd say's ledger check) answers STUB_NUDGED: unset is a fact not yet nudged
   stub fleet-sessions 'echo "$*" >> "$HOME/sessions.calls"; [ "$1" != nudged ] || [ -n "${STUB_NUDGED:-}" ]'
-  # The start of fleet-state.service (state_refresh): it logs the start, runs $HOME/refresh.hook as the tick's
+  # The start of fleet-state.service (agent-core state refresh): it logs the start, runs $HOME/refresh.hook as the tick's
   # collect would see the fleet, and stamps the document generated the next second, as a tick started after the
-  # caller's act (state_refresh's since is the second after it); STUB_REFRESH_FAIL is a tick that wrote nothing.
+  # caller's act (state refresh's since is the second after it); STUB_REFRESH_FAIL is a tick that wrote nothing.
   stub state-refresh 'echo start >> "$HOME/refresh.calls"; [ -z "${STUB_REFRESH_FAIL:-}" ] || exit 1
 [ ! -x "$HOME/refresh.hook" ] || "$HOME/refresh.hook"
 jq ".generated_epoch = (now | floor) + 1" "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.r" 2>/dev/null && mv "$FLEET_STATE_FILE.r" "$FLEET_STATE_FILE" || rm -f "$FLEET_STATE_FILE.r"'

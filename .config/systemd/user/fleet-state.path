@@ -1,5 +1,9 @@
 [Unit]
 Description=Refresh the fleet state document when the ask queue changes
+# Only an agent-store peer watches (store-sync join writes this file; dotfiles-autopull starts a unit
+# skipped here once it exists). A CI-only host never joined, and there each run failed or wrote a stray
+# ~/.agent (ar-10533).
+ConditionPathExists=%h/.agent/.sync/peer
 
 # agent-ask rewrites ~/.agent/asks/.changed on every post, answer and cancel, so an ask shows
 # as NEEDS within seconds. fleet-bench's 10-minute sample is the backstop writer.
