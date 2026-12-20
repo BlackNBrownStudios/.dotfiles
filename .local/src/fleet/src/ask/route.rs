@@ -578,6 +578,7 @@ pub fn standing_settle(env: &Env, file: &Path, extra: &str, wait: bool) -> Optio
         env,
         file,
         &format!("Answered by a standing order ({key}): {ans}. The human accepted it after answering the same way every time; they can override in this session."),
+        wait,
     );
     let after = env.ask(file);
     Some(

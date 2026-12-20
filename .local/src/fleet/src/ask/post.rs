@@ -955,7 +955,7 @@ fn judge_step(env: &Env, file: &Path, kind: &str, extra: &str, wait: bool) -> Ou
     if let Some(s) = route::standing_settle(env, file, extra, wait) {
         return (format!("{s}\n"), 0);
     }
-    if delay::answer_live(env, file) {
+    if delay::answer_live(env, file, wait) {
         let a = env.ask(file);
         let out = if wait {
             a.get("answer").to_string()

@@ -310,6 +310,21 @@ EOF
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }' | paste -sd' ')" 'a b c e f'
 }
 
+@test "judged_keys reads the verdict picks reads: a row edited back to an older judged text is judged again (ucp-4659)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent ga-1 "- [ ] row ga-1 first text $T <!-- id:ga-1 -->"
+  verdict game agent ga-1 dispatch
+  local a; a=$(line_of game agent ga-1)
+  : > "$NOTES_FIXTURE/rows.game.agent"
+  row game agent ga-1 "- [ ] row ga-1 second text $T <!-- id:ga-1 -->"
+  verdict game agent ga-1 dispatch
+  local b; b=$(line_of game agent ga-1)
+  [ "$a" != "$b" ] || fail "the two texts share a line sig"
+  # 2026-12-18: the row went A -> B -> A; judged_keys read A's old verdict as judged while picks read B's
+  assert_equal "$(judged_keys | cut -f3,4)" "$(printf 'ga-1\t%s' "$b")"
+  assert_equal "$(latest_verdicts | jq -r .line)" "$b"
+}
+
 @test "run claims a row at the top of a board too big for one pipe buffer" {
   game_ready
   # A real board: grep -q stops at the first line while notes is still writing the rest.

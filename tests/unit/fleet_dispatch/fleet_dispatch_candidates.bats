@@ -761,6 +761,15 @@ load 'main'
   run cmd_suggest --json
   assert_success
   assert_equal "$(jq -r 'select(.key == "gr-1") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage queues it'
+  # 2026-12-20: a spent cause read "triage queues it" while triage queued nothing and its ask held it (ar-10761)
+  mkdir -p "$(dirname "$TRIAGE_SPENT_FILE")"
+  printf 'c1\tcheck(watch): game-gate-budget tripped since\tAsk1\nc3\tcheck(watch): game-gate-spread tripped since\t\n' > "$TRIAGE_SPENT_FILE"
+  run cmd_suggest --json
+  assert_success
+  assert_equal "$(jq -r 'select(.key == "gr-1") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage spent its cause: ask Ask1 decides it'
+  assert_equal "$(jq -r 'select(.key == "gr-3") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage spent its cause, and no ask holds it yet'
+  assert_equal "$(jq -r 'select(.key == "gr-5") | .blocked | join(";")' <<<"$output")" 'fleet-bench triage queues it'
+  rm "$TRIAGE_SPENT_FILE"
   # negative control: on a board triage does not file on, the fill is the row's only promoter
   export KPI_BOARD=agent-runtime
   run picks "$(all_open)" 5
@@ -771,7 +780,7 @@ load 'main'
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gr-3'
 }
 
-@test "picks, t3_ready and suggest leave a red filed as written (#from/fleet-bench first) to triage_promote; an unrouted keyed one still picks (ar-8987)" {
+@test "picks, t3_ready and suggest leave a red filed as written (#from/fleet-bench first) to triage_promote; an unrouted keyed one or a hand-filed check(watch) row still picks (ar-8987, ar-10559)" {
   echo '{"fleet": {"max_tier": 3}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"
   # 2026-12-11: the fill queued this alert row without its cause tag, so triage reopened it after its fix landed
@@ -779,27 +788,31 @@ load 'main'
   row game agent gt-2 "- [ ] #from/fleet-bench check(watch): game-gate-spread tripped since 2026-11-16, expected: x $T <!-- id:gt-2 -->"
   row game agent gt-3 "- [ ] #from/fleet-bench fix(hold): liveness-x went red $T <!-- id:gt-3 -->"
   row game agent gt-4 "- [ ] #from/fleet-bench check(lesson): guard 0123abcd: lesson recurred $T <!-- id:gt-4 -->"
+  # 2026-12-20: a hand-filed row matched the loose watch key, so the fill read it as triage's while triage, which reads
+  # keyed rows only, never queued it (ar-10559)
+  row game agent gt-5 "- [ ] #from/ar-10350 check(watch): no watch names a PR stuck in the merge queue $T <!-- id:gt-5 -->"
   : > "$NOTES_FIXTURE/board.rows"
-  for i in 1 2 3 4; do board_row game agent "gt-$i" '[]' '[]'; done
-  verdict game agent gt-1 dispatch; verdict game agent gt-2 dispatch S 3; verdict game agent gt-3 dispatch; verdict game agent gt-4 dispatch
+  for i in 1 2 3 4 5; do board_row game agent "gt-$i" '[]' '[]'; done
+  verdict game agent gt-1 dispatch; verdict game agent gt-2 dispatch S 3; verdict game agent gt-3 dispatch; verdict game agent gt-4 dispatch; verdict game agent gt-5 dispatch
   # the route table queues the hold row (triage_queued_json reads it by its key) and not the lesson guard
   export TRIAGE_ROUTES="$SANDBOX/triage-routes"
   printf '%s\tagent\t-\tfix it\t-\n' '^fix\(hold\): ' > "$TRIAGE_ROUTES"
   export KPI_BOARD=game
   run picks "$(all_open)" 5
   assert_success
-  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gt-4'
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gt-4,gt-5'
   run t3_ready "$(all_open)"
   assert_success
   assert_output ''
   run cmd_suggest --json
   assert_success
   assert_equal "$(jq -r 'select(.key == "gt-1" or .key == "gt-2" or .key == "gt-3") | .blocked | join(";")' <<<"$output" | sort -u)" 'fleet-bench triage queues it'
+  assert_equal "$(jq -r 'select(.key == "gt-5") | .blocked | join(";")' <<<"$output")" ''
   # negative control: on a board triage does not file on, the fill is each row's only promoter
   export KPI_BOARD=agent-runtime
   run picks "$(all_open)" 5
   assert_success
-  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gt-1,gt-3,gt-4'
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gt-1,gt-3,gt-4,gt-5'
   run t3_ready "$(all_open)"
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gt-2'

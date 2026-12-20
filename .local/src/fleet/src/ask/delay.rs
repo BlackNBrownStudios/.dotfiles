@@ -176,7 +176,7 @@ pub fn said(ask: &Ask, ans: &str) -> String {
 
 /// At post, answer the ask as its judge said when its rule is live and its wait is 0. The asker
 /// reads the answer on its stderr, not typed into its pane or filed.
-pub fn answer_live(env: &Env, file: &Path) -> bool {
+pub fn answer_live(env: &Env, file: &Path, wait: bool) -> bool {
     let cells = live(env);
     let ask = env.ask(file);
     let Some(ans) = live_answer(&cells, &ask) else {
@@ -191,18 +191,22 @@ pub fn answer_live(env: &Env, file: &Path) -> bool {
     ) {
         return false;
     }
-    told_at_post(env, file, &said(&env.ask(file), &ans));
+    told_at_post(env, file, &said(&env.ask(file), &ans), wait);
     true
 }
 
 /// An ask answered live at its own post: the asker reads `line` on stderr, and the answer goes to
-/// any other session waiting on it, then to its resume.
-pub fn told_at_post(env: &Env, file: &Path, line: &str) {
+/// any other session waiting on it, then to its resume. `wait`: the asker reads it on stdout.
+pub fn told_at_post(env: &Env, file: &Path, line: &str, wait: bool) {
     eprintln!("{line}");
     let ask = env.ask(file);
     // A session that joined the blocker ask during the judge's call reads the answer from no
-    // stderr: it goes out through delivery, past the asker, who has it here.
-    if env.sessions(&ask).len() > 1 {
+    // stderr: it goes out through delivery, past the asker, who has it here. So does the answer
+    // to a script that names no session, no resume and no wait: nothing reads its stderr, and
+    // delivery files the row a human's answer would. fleet-triage's spent-cause asks were answered
+    // here and filed nothing, so their reds stayed on the board with no work (zSyZIq, ar-10761).
+    let unread = unread_at_post(&ask, wait);
+    if env.sessions(&ask).len() > 1 || unread {
         fm_set(
             file,
             &[
@@ -221,6 +225,11 @@ pub fn told_at_post(env: &Env, file: &Path, line: &str) {
         "the asking session"
     };
     super::deliver::start_resume(env, ask.get("id"), who);
+}
+
+/// Whether no one reads an answer given at post: an asker with no session, no resume and no wait.
+fn unread_at_post(ask: &Ask, wait: bool) -> bool {
+    !wait && ask.get("claude_session").is_empty() && ask.get("resume").is_empty()
 }
 
 #[cfg(test)]
@@ -323,5 +332,15 @@ mod tests {
             said(&a, "a"),
             "Answered by the judge (t): a - it is so. Proceed; the human can override in this session."
         );
+    }
+
+    #[test]
+    fn an_answer_at_post_is_unread_only_by_a_script_with_no_session_resume_or_wait() {
+        let ask = |s: &str| Ask::parse(&format!("id: A1\nproject: demo\n{s}"));
+        // fleet-triage's spent-cause ask: no session, no resume, no wait (zSyZIq)
+        assert!(unread_at_post(&ask(""), false));
+        assert!(!unread_at_post(&ask(""), true));
+        assert!(!unread_at_post(&ask("claude_session: sid-1\n"), false));
+        assert!(!unread_at_post(&ask("resume: run:echo hi\n"), false));
     }
 }
