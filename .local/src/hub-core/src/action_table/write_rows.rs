@@ -1,15 +1,14 @@
-//! The queue and settings writes agent-web's pages make, once bespoke routes: a task queued
+//! The queue and settings writes agent-web's pages make: a task queued
 //! (Queue's Add, Home's "Queue a fix", a release job), a queued item's priority, a registry key set
 //! or ended, a project's switch and the machine mode. Each row builds its argv through the hub-core
 //! writer that checks it (`queue::add_argv`, `settings::set_argv`, `projects::switch_argv`,
-//! `settings_live::mode_argv`), so the checks stay in one place and only the route went.
+//! `settings_live::mode_argv`), so the checks stay in one place.
 
 use super::*;
 use crate::queue::{self, Add};
 use crate::settings::{End, Set};
 use crate::settings_live::ModeReq;
 
-/// The six rows.
 pub(super) fn rows() -> [Def; 6] {
     [
         item_add(),

@@ -1,4 +1,4 @@
-//! The queue and settings writes agent-web's pages once made through bespoke routes.
+//! The queue and settings write rows: item-add, item-bump, setting-set, setting-end, project-switch, machine-mode.
 
 use super::hold_rows::ran;
 use super::*;
