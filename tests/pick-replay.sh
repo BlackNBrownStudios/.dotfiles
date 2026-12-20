@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # pick-replay.sh - replay past main commits through a picker and total the bats seconds each run picks.
 #
-#   pick-replay.sh run    -o <outdir> [-n <count>] [-g <path ERE>] [-c <commits file>] [-p <picker rev>] [-j <jobs>]
+#   pick-replay.sh run    -o <outdir> [-n <count>] [-g <path ERE>] [-c <commits file>] [-p <picker rev>] [-k <agent-core>] [-j <jobs>]
 #   pick-replay.sh report -w <weights table> <outdir> [<outdir of a second picker>]
 #
 # run: for each of the newest <count> first-parent commits of origin/main (default 30) that touch a path
 #      matching <path ERE> (default every commit), or for each commit of <commits file>, checks the commit
-#      out in a scratch worktree, lays the picker files of <picker rev> (default HEAD) over it, and runs
+#      out in a scratch worktree, lays the picker files of <picker rev> (default HEAD) over it, with <agent-core>
+#      (the picker's Rust half, built at <picker rev>; default this checkout's build) as its agent-core, and runs
 #      `tests/pick.sh unit <commit>^`, which is what the weights job of a PR does. It writes
 #      <outdir>/commits and, per commit, <sha>.picked (one file a line), <sha>.why (the pick's stderr) and, once the pick exited 0, <sha>.done.
 #      One pick call takes 1 to 2 minutes, so a replay is <count> / <jobs> of those: run it in the background.
@@ -21,16 +22,21 @@ set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/.." && pwd -P)
 # The files that make up the picker: pick.sh sources test-pick.sh, which sources uncomment.sh, and
-# with a map tests/pick-trace.sh, which a picker rev older than the trace pick lacks.
+# with a map tests/pick-trace.sh, which a picker rev older than the trace pick lacks. uncomment.sh runs
+# agent-core's `pick uncomment`, the binary run_one lays in beside them (-k).
 PICKER_FILES='tests/pick.sh .local/lib/test-pick.sh .local/lib/uncomment.sh tests/pick-trace.sh'
 # The commits report's second set: a change to a fast fleet tool.
 FLEET_RE='^\.local/src/(agent-queue|fleet-dispatch)/'
 
 die() { echo "pick-replay: $*" >&2; exit 2; }
 
-run_one() { # <worktree> <sha> <picker rev> <outdir>
-  local wt=$1 sha=$2 rev=$3 out=$4 f
+run_one() { # <worktree> <sha> <picker rev> <outdir> <agent-core>
+  local wt=$1 sha=$2 rev=$3 out=$4 core=$5 f made=
   git -C "$wt" checkout -q --detach "$sha"
+  # The build the commit's .local/bin/agent-core link names, git-ignored, so the checkouts keep it.
+  mkdir -p "$wt/.local/src/fleet/target/release" && ln -sfn "$core" "$wt/.local/src/fleet/target/release/agent-core"
+  # A commit before the tracked link (a2f5344d23) gets one for this run, gone before the next checkout.
+  [ -L "$wt/.local/bin/agent-core" ] || { ln -s ../src/fleet/target/release/agent-core "$wt/.local/bin/agent-core" && made=1; }
   for f in $PICKER_FILES; do
     # Only pick-trace.sh may be missing at the rev; a failed read of any other picker file is a broken replay.
     if [ "$f" = tests/pick-trace.sh ] && ! git -C "$REPO" cat-file -e "$rev:$f" 2>/dev/null; then rm -f "$wt/$f"; continue; fi
@@ -39,14 +45,17 @@ run_one() { # <worktree> <sha> <picker rev> <outdir>
   chmod +x "$wt/tests/pick.sh"
   if (cd "$wt" && ./tests/pick.sh unit "$sha^" >"$out/$sha.picked" 2>"$out/$sha.why"); then : >"$out/$sha.done"; else echo "pick-replay: pick failed on $sha" >&2; fi
   git -C "$wt" checkout -q -- .
+  [ -z "$made" ] || rm -f "$wt/.local/bin/agent-core"
 }
 
 cmd_run() {
-  local out='' count=30 grep_re='' commits='' rev=HEAD jobs=4 o
-  while getopts o:n:g:c:p:j: o; do
-    case $o in o) out=$OPTARG ;; n) count=$OPTARG ;; g) grep_re=$OPTARG ;; c) commits=$OPTARG ;; p) rev=$OPTARG ;; j) jobs=$OPTARG ;; *) exit 2 ;; esac
+  local out='' count=30 grep_re='' commits='' rev=HEAD jobs=4 core=$REPO/.local/bin/agent-core o
+  while getopts o:n:g:c:p:k:j: o; do
+    case $o in o) out=$OPTARG ;; n) count=$OPTARG ;; g) grep_re=$OPTARG ;; c) commits=$OPTARG ;; p) rev=$OPTARG ;; k) core=$OPTARG ;; j) jobs=$OPTARG ;; *) exit 2 ;; esac
   done
   [ -n "$out" ] || die "run needs -o <outdir>"
+  core=$(readlink -f "$core") && "$core" pick uncomment </dev/null >/dev/null 2>&1 ||
+    die "the agent-core $core does not run pick uncomment; build the picker rev's: cargo build --release --manifest-path .local/src/fleet/Cargo.toml --bin agent-core"
   mkdir -p "$out" && out=$(cd "$out" && pwd -P)
   if [ -n "$commits" ]; then
     cp "$commits" "$out/commits"
@@ -65,7 +74,7 @@ cmd_run() {
     (
       i=0
       while read -r sha; do
-        [ $((i % jobs)) -eq "$slot" ] && { [ -e "$out/$sha.done" ] || run_one "$scratch-$slot" "$sha" "$rev" "$out"; }
+        [ $((i % jobs)) -eq "$slot" ] && { [ -e "$out/$sha.done" ] || run_one "$scratch-$slot" "$sha" "$rev" "$out" "$core"; }
         i=$((i + 1))
       done <"$out/commits"
     ) &

@@ -4,6 +4,7 @@
 //! `head` expects.
 
 mod hosts;
+mod pick;
 mod project;
 mod proof;
 mod session;
@@ -16,7 +17,9 @@ use std::io::Write;
 use crate::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
-    eprintln!("agent-core: {msg} (groups: hosts, project, proof, live, transcript, state, settings, wake)");
+    eprintln!(
+        "agent-core: {msg} (groups: hosts, pick, project, proof, live, transcript, state, settings, wake)"
+    );
     EX_USAGE
 }
 
@@ -39,6 +42,7 @@ pub fn run(args: &[String]) -> i32 {
     };
     let code = match group.as_str() {
         "hosts" => hosts::run(rest),
+        "pick" => pick::run(rest),
         "project" => project::run(rest),
         "proof" => proof::run(rest),
         "live" => session::live(rest),
@@ -66,6 +70,7 @@ mod tests {
         assert_eq!(code(&["bogus"]), EX_USAGE);
         assert_eq!(code(&["hosts"]), EX_USAGE);
         assert_eq!(code(&["hosts", "ref"]), EX_USAGE);
+        assert_eq!(code(&["pick"]), EX_USAGE);
         assert_eq!(code(&["project"]), EX_USAGE);
         assert_eq!(code(&["project", "slug"]), EX_USAGE);
         assert_eq!(code(&["live"]), EX_USAGE);

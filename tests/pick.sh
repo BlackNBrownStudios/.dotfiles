@@ -363,8 +363,13 @@ fi
 . "$DIR/../.local/lib/test-pick.sh"
 # What every test loads (TEST_PICK_HARNESS_RE) and the picker. Any other file under tests/helpers picks the
 # tests it reaches (_test_pick_helpers), and broad.txt is not here: its tier lines join every pick below.
-harness='^(tests/(bootstrap\.sh|cpus\.sh|pick\.sh|pick-trace\.sh)$|\.local/lib/(test-pick|crate-links)\.sh$)'
+# The picker's Rust half (agent-core pick, which uncomment.sh runs) is here too: CI picks with the
+# pick base's build (the weights and picks jobs), so a change to it is not what picked its own run.
+harness='^(tests/(bootstrap\.sh|cpus\.sh|pick\.sh|pick-trace\.sh)$|\.local/lib/(test-pick|crate-links|uncomment)\.sh$|\.local/src/agent-core/src/pick(\.rs$|/)|\.local/src/fleet/src/core_cli/pick\.rs$)'
 grep -qE "$harness|$TEST_PICK_HARNESS_RE" <<<"$changed" && full "the change touches the test harness"
+# An agent-core that is not built, or predates `pick uncomment`, would read every file as empty and
+# pick nothing that a name in its code reaches. uncomment's own stderr says which, and how to build it.
+uncomment </dev/null >/dev/null || full "the picker's agent-core ($_UNCOMMENT_CORE) does not run pick uncomment"
 _test_pick_helpers "$changed"
 [ -z "$_TEST_PICK_HELPER_FULL" ] || full "the change touches a helper the test harness runs"
 

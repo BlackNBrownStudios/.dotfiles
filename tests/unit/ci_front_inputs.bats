@@ -206,7 +206,7 @@ import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-bin-base"]["steps"]
 by = {s.get("id"): s for s in steps if s.get("id")}
 key = by.get("key", {}).get("run", "")
-if "git show HEAD^1:.github/actions/fleet-bin/fleet-bin.sh" not in key or 'fleet-bin-base.sh" key HEAD^1' not in key:
+if ".github/actions/fleet-bin/fleet-bin.sh base-key HEAD^1" not in key:
     print("the key step does not key the base tip with the base's own fleet-bin.sh (key HEAD^1)")
 if "key=$(" not in key or 'echo "key=$key"' not in key:
     print("the key step echoes the key from inside a substitution, which hides a failure")
@@ -236,7 +236,7 @@ PY
   assert_success
   assert_output ''
   # Negative controls: keyed by this run's tree (the PR's fronts for the base), the build always on, a hit never matched.
-  sed 's#fleet-bin-base\.sh" key HEAD^1#fleet-bin-base.sh" key#' "$WF" >"$BATS_TEST_TMPDIR/k.yml"
+  sed 's#fleet-bin\.sh base-key HEAD^1#fleet-bin.sh key HEAD^1#' "$WF" >"$BATS_TEST_TMPDIR/k.yml"
   run base_cache "$BATS_TEST_TMPDIR/k.yml"
   assert_output --partial 'the key step does not key the base tip with the base'"'"'s own'
   python3 -I - "$WF" >"$BATS_TEST_TMPDIR/b.yml" <<'PY'

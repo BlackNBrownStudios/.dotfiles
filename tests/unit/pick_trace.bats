@@ -20,7 +20,7 @@ fix_init() {
   mkdir -p "$FIX/tests/unit/fleet_dispatch" "$FIX/tests/helpers/fn-trace" "$FIX/.local/lib" "$FIX/.local/src/fleet-dispatch/lib" "$TRACE"
   cp "$SUBJECT" "$BATS_TEST_DIRNAME/../fn-trace.sh" "$BATS_TEST_DIRNAME/../pick-trace.sh" "$FIX/tests/"
   cp "$BATS_TEST_DIRNAME/../helpers/fn-trace/hook.bash" "$FIX/tests/helpers/fn-trace/"
-  cp "$BATS_TEST_DIRNAME/../../.local/lib/test-pick.sh" "$BATS_TEST_DIRNAME/../../.local/lib/uncomment.sh" "$FIX/.local/lib/"
+  picker_libs "$FIX"
   : >"$FIX/tests/broad.txt"
   cat >"$FIX/.local/src/fleet-dispatch/fleet-dispatch" <<'EOF'
 #!/usr/bin/env bash
