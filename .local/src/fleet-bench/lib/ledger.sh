@@ -243,8 +243,8 @@ ledger_local() {
   worktrees_store "$t"
 }
 
-# worktrees_store <now> [--check] -> worktrees_held's ledger lines (--check: its unreadable: line, rc 2) from each roster host's newest worktree-gc row (bench/worktrees.rs, ar-10555)
-worktrees_store() { declare -F fleet_hosts >/dev/null || . "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/fleet-hosts.sh" || return 1; bench_store worktrees --log "$WORKTREE_GC_LOG" --hosts "$(fleet_hosts | jq -sc 'map(.name)')" --now "$1" --stale-h "$WORKTREE_GC_STALE_H" "${@:2}"; }
+# worktrees_store <now> [--check] -> worktrees_held's ledger lines (--check: its unreadable: line, rc 2) from each roster host's newest worktree-gc row, the roster read in Rust (bench/worktrees.rs, ar-10555)
+worktrees_store() { bench_store worktrees --log "$WORKTREE_GC_LOG" --now "$1" --stale-h "$WORKTREE_GC_STALE_H" "${@:2}"; }
 
 # ledger_systems -> systems_no_skill: registry systems no skill's metadata.system names (skill-drift
 # --systems); report-only, so it is outside the chain (no watch reads it) and improve never picks it

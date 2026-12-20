@@ -11,7 +11,7 @@
 //!   project map whose `forges.forgejo` names the store's Forgejo host.
 //! - `auth REPO`: the token on stdout; rc 1 no token, rc 2 a host not listed, why on stderr.
 //! - `get REPO PATH [CURL ARG...]`: one call, curl's stderr and exit code, the body on stdout.
-//! - `pages REPO PATH [MAX]`, `statuses REPO SHA`: every item, one JSON array.
+//! - `pages REPO PATH [MAX]`: every item, one JSON array.
 //! - `pr REPO N`: gh's `pr view` shape, rc 3 when the forge lost the PR. `checks REPO SHA`: gh's
 //!   statusCheckRollup.
 //!
@@ -27,7 +27,7 @@ use agent_core::forge::api::{self, Client, Curl, Fail};
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
 
 fn usage(msg: &str) -> i32 {
-    eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, marked, canonical, repo-name, failover-file, failover-on, store-key, checkout-key, auth, get, pages, statuses, pr, checks)");
+    eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, marked, canonical, repo-name, failover-file, failover-on, store-key, checkout-key, auth, get, pages, pr, checks)");
     EX_USAGE
 }
 
@@ -49,7 +49,8 @@ fn token_bin() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("forgejo-token"))
 }
 
-fn fail(f: Fail) -> i32 {
+/// A failed forge read: its why on stderr (newline-ended), its exit code.
+pub(crate) fn fail(f: Fail) -> i32 {
     eprint!("{}", f.err);
     if !f.err.is_empty() && !f.err.ends_with('\n') {
         eprintln!();
@@ -195,7 +196,7 @@ fn store_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
 fn api_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
     let n = match verb {
         "auth" => 1,
-        "get" | "pages" | "statuses" | "checks" | "pr" => 2,
+        "get" | "pages" | "checks" | "pr" => 2,
         _ => return Err(usage(&format!("unknown verb {verb}"))),
     };
     need(verb, rest, n)?;
@@ -219,7 +220,6 @@ fn api_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
             r.rc
         }
         "pages" => print_json(api::json_line(&c.pages(repo, arg, max).map_err(fail)?)),
-        "statuses" => print_json(api::json_line(&c.statuses(repo, arg).map_err(fail)?)),
         "checks" => {
             let all = c.statuses(repo, arg).map_err(fail)?;
             let checks = api::checks(&all).map_err(|e| fail(Fail { rc: 1, err: e }))?;

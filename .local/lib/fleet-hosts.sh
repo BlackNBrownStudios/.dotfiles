@@ -21,17 +21,15 @@ _fh_lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=fan-out.sh
 declare -F fan_out >/dev/null || . "$_fh_lib/fan-out.sh"   # fan_out, the panel walk's reads at once
 : "${FLEET_HOST:=${HOSTNAME%%.*}}"   # this machine's short name
-: "${FLEET_HOSTS_GROUP:=fleet_workers}"
-: "${FLEET_CI_HOSTS_GROUP:=ci_hosts}"   # home-config's group of hosts that run CI
+: "${FLEET_HOSTS_GROUP:=fleet_workers}"   # held to hosts.rs DEFAULTS by tests/unit/fleet_hosts.bats; the other roster settings default there only
 : "${FLEET_SSH_TIMEOUT:=5}"   # seconds an ssh to a worker may take to connect, and may go silent
 : "${FLEET_FETCH_SECS:=20}"   # seconds fleet_roster_fetch may take before the roster stays as last fetched
-: "${FLEET_ROSTER_MAX_SECS:=900}"   # a roster last fetched longer ago is fetched before it is read: fleet-dispatch's pass cadence
-: "${FLEET_ROSTER_RETRY_SECS:=60}"   # after a failed fetch, seconds before a read tries again
 
 # The roster reads are Rust, `agent-core hosts <verb>` (.local/src/fleet/src/hosts.rs): the
 # inventory's ref and fetch, the YAML parse, the ssh failure reading and the panel document. Each
-# function below is a thin wrapper. This lib keeps the defaults above (other tools read them after
-# sourcing it) and passes them in; it keeps the one ssh path too (keep: fleet_host_run, _fh_ssh and
+# function below is a thin wrapper. The roster's settings default in hosts.rs (DEFAULTS); this lib
+# keeps FLEET_HOSTS_GROUP and FLEET_FETCH_SECS only because other bash tools read them after sourcing
+# it, and passes them in. It keeps the one ssh path too (keep: fleet_host_run, _fh_ssh and
 # the panel walk run ssh and tmux on a worker, with a deadline and wedged marks this shell owns).
 
 # _fh_core VERB ARGS... - one `agent-core hosts` call, the roster settings passed by name so an
@@ -42,9 +40,7 @@ _fh_core() {
     echo "fleet-hosts: agent-core is not on PATH; build it: cargo build --release --features front --manifest-path ~/.dotfiles/.local/src/fleet/Cargo.toml" >&2
     return 127
   }
-  FLEET_INVENTORY="${FLEET_INVENTORY-}" FLEET_HOSTS_GROUP="$FLEET_HOSTS_GROUP" \
-    FLEET_CI_HOSTS_GROUP="$FLEET_CI_HOSTS_GROUP" FLEET_FETCH_SECS="$FLEET_FETCH_SECS" \
-    FLEET_ROSTER_MAX_SECS="$FLEET_ROSTER_MAX_SECS" FLEET_ROSTER_RETRY_SECS="$FLEET_ROSTER_RETRY_SECS" \
+  FLEET_INVENTORY="${FLEET_INVENTORY-}" FLEET_HOSTS_GROUP="$FLEET_HOSTS_GROUP" FLEET_FETCH_SECS="$FLEET_FETCH_SECS" \
     agent-core hosts "$@"
 }
 
