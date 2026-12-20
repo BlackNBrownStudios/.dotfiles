@@ -510,10 +510,11 @@ trainee_floor_start() {
   trainee_load
   mapfile -t hs < <(trainee_harnesses)
   trainee_floor_why; why=$FLOOR_WHY
-  # The batch review and a trainee PR's owner run on claude, under claude's own gates (dispatch hold,
-  # restore walk, github budget, this machine's pace, readable account usage), never the trainee floor's
-  # gateway or cluster gate (FLOOR_WHY): only the trainee-harness starts below honour FLOOR_WHY (ar-10580).
-  # With no account room the owner waits in route and the batch review goes to reviewer_fallback (trainee_reviewer_pin).
+  # No trainee lane (candidates: []) is the floor's off switch: nothing of it starts, claude's part included.
+  [ "${#hs[@]}" -gt 0 ] || { rm -f "$TRAINEE_DRY"; trainee_floor_log "shut, $why"; return "$FLOOR_SHUT"; }
+  # The batch review and a trainee PR's owner run on claude under claude's own gates (hold, restore walk, github budget,
+  # this machine's pace, readable account usage), never FLOOR_WHY's gateway or cluster gate (ar-10580). With no account
+  # room the owner waits in route and the batch review goes to reviewer_fallback (trainee_reviewer_pin).
   [ -z "$why" ] || { slots="the trainee floor is shut"; cwhy=$(TRAINEE_GATE=1 gate); [ -z "$cwhy" ] || cwait=$cwhy; }; cwhy=${cwhy:-$(machine_here_why)}
   [ -n "$cwhy" ] || { cwhy=$(acct_room; [ $? = 2 ] && printf 'account usage unreadable (%s)' "$ACCT_WHY"); cwait="unreadable account usage"; }
   if [ -n "$cwhy" ]; then rc=$FLOOR_SHUT

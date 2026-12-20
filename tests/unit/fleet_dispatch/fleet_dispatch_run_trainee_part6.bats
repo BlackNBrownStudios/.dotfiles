@@ -125,7 +125,7 @@ load 'fleet_dispatch_run_trainee'
 # 2026-12-13..12-14: razer-laptop logged 139 "trainee floor: shut, infra: Prometheus not answering, and
 # the gateway is not ready" while 144 claude items started, and no trainee-batch item ran because the
 # early FLOOR_SHUT return preceded trainee_land_start and trainee_batch_start (ar-10580).
-@test "trainee_floor_start: a shut trainee floor still calls trainee_land_start and trainee_batch_start under claude's own gates, and starts no trainee harness (ar-10580)" {
+@test "trainee_floor_start: a shut trainee floor still calls trainee_land_start and trainee_batch_start under claude's own gates, and starts no trainee harness; no trainee lane starts nothing (ar-10580)" {
   trainee_ready
   acct main:ok
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
@@ -155,5 +155,13 @@ load 'fleet_dispatch_run_trainee'
   assert_equal "$status" "$FLOOR_SHUT"
   assert_line 'fleet-dispatch: trainee floor: the batch review and a trainee PR'"'"'s owner (claude) wait: held (agent-hold dispatch) by human: a test; the trainee floor is shut'
   assert_output --partial 'trainee floor: shut, infra: Prometheus not answering, and the gateway is not ready'
+  assert_equal "$(cat "$log")" ''
+  # No trainee lane (candidates: []) is the floor's off switch: claude's part does not start either.
+  stub agent-hold 'exit 0'
+  trainee_harnesses() { :; }
+  trainee_floor_why() { FLOOR_WHY='lanes.yaml has no trainee: lane (model-lane trainee)'; }
+  DRY=0 run trainee_floor_start
+  assert_equal "$status" "$FLOOR_SHUT"
+  assert_output --partial 'trainee floor: shut, lanes.yaml has no trainee: lane'
   assert_equal "$(cat "$log")" ''
 }
