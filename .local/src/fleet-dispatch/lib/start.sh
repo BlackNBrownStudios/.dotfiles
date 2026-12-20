@@ -298,8 +298,7 @@ start_load_item() {
     hold=$(jq -r '.hold // empty' <<<"$it")
     [ -z "$hold" ] || { say "start: $item waits on $hold; it starts once that clears"; exec 7>&-; return 7; }; start_merged "$item" "$it" && { exec 7>&-; return 4; }
     # start_merged drops a partial's fix or land try on a PR that merged (ar-10647), so the brief reads the item it left.
-    ! jq -e "$STALE_TRY_JQ" <<<"$it" >/dev/null ||
-      it=$(agent-queue show "$item" --json --points 2>/dev/null) || { say "start: no queue item: $item"; exec 7>&-; return 2; }
+    ! jq -e "$STALE_TRY_JQ" <<<"$it" >/dev/null || it=$(agent-queue show "$item" --json --points 2>/dev/null) || { say "start: no queue item: $item"; exec 7>&-; return 2; }
     hwhy=$(item_live_why "$it") && { say "start: $item $hwhy; it stays queued until that run ends"; exec 7>&-; return 6; }
     hwhy=''
   fi
@@ -955,12 +954,11 @@ STALE_TRY_JQ='(.partial // "") != "" and ((.fix_tries // "") + (.land_tries // "
 # session starts on its merged PR. Why: a kick held the dispatch lock 10 min per close while a 22 min Sentinel pass
 # ran, and every dispatch pass beside it was a NOOP (2026-11-29).
 start_merged() {
-  local info state oid rc=0 wait=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} was
+  local info state oid rc=0 wait=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} was=$(jq -r '.merged // ""' <<<"$2")
   [ -n "$(jq -r '.pr // ""' <<<"$2")" ] && ! jq -e '(.tags // "") | split(" ") | index("validate")' <<<"$2" >/dev/null || return 1
   info=${3:-$(item_pr_state "$1" "$2")} || return 1
   read -r state oid _ <<<"$info"; oid=${oid#-} oid=${oid//,/ }
   [ "$state" = MERGED ] && [ -n "$oid" ] && own_record "$1" "$2" || return 1
-  was=$(jq -r '.merged // ""' <<<"$2")
   # Proven: the forge read each of these PRs merged just now.
   AQ_PR_PROVEN=1 agent-queue set "$1" "pr=$(jq -r .pr <<<"$2")" "merged=$oid" >/dev/null || return 1
   SENTINEL_LOCK_WAIT=$wait agent-queue move "$1" done --status ok --if queued >/dev/null || rc=$?
@@ -969,16 +967,8 @@ start_merged() {
     logline "start: queue item $1 not started: its PR $(jq -r .pr <<<"$2") merged, and its close found a lock busy (exit 75, waited ${wait}s); it stays queued for the next pass"
     say "start: $1 not started: its PR $(jq -r .pr <<<"$2") merged but its close found a lock busy; it stays queued"; return 0
   fi
-  if [ "$rc" != 0 ]; then
-    agent-queue set "$1" "merged=$was" >/dev/null
-    jq -e "$STALE_TRY_JQ" <<<"$2" >/dev/null || return 1
-    if pr_owner_drop "$1" "$2"; then
-      logline "start: queue item $1: its PR $(jq -r .pr <<<"$2") merged but it does not close yet (a partial, exit $rc); its fix or land try on that PR dropped, so its run does the rest"
-    else
-      logline "start: queue item $1: its PR $(jq -r .pr <<<"$2") merged, and dropping its stale fix or land try did not write; its brief may name a merged PR"
-    fi
-    return 1
-  fi
+  [ "$rc" = 0 ] || { agent-queue set "$1" "merged=$was" >/dev/null; ! jq -e "$STALE_TRY_JQ" <<<"$2" >/dev/null ||
+    logline "start: queue item $1: its PR $(jq -r .pr <<<"$2") merged but it does not close yet (a partial, exit $rc); its fix or land try on that PR $(pr_owner_drop "$1" "$2" && echo 'dropped, so its run does the rest' || echo 'did not drop (agent-queue set failed): its brief may name a merged PR')"; return 1; }
   logline "start: queue item $1 not started: its PR $(jq -r .pr <<<"$2") merged; closed done"
   say "start: $1 not started: its PR $(jq -r .pr <<<"$2") already merged; closed done"
   close_row "$1" open || true

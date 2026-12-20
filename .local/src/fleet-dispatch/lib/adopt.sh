@@ -785,10 +785,9 @@ partial_owned() {
 # merged PR (land_brief: "in conflict at <head>") instead of its rest. pr_owner: human (a `legal-pr` or `auth-pr`
 # item's) stays. Returns agent-queue set's status, for the caller to log or ignore.
 pr_owner_drop() {
-  local slug=$1 it=$2; shift 2
-  local clear=("$@" fix_tries= land_tries= fix_human= queue_stall= queue_stall_given=)
-  [[ "$(jq -r '.pr_owner // ""' <<<"$it")" =~ ^(fix|land)$ ]] && clear+=(pr_owner=)
-  agent-queue set "$slug" "${clear[@]}" >/dev/null
+  local clear=("${@:3}" fix_tries= land_tries= fix_human= queue_stall= queue_stall_given=)
+  [[ "$(jq -r '.pr_owner // ""' <<<"$2")" =~ ^(fix|land)$ ]] && clear+=(pr_owner=)
+  agent-queue set "$1" "${clear[@]}" >/dev/null
 }
 
 # partial_unpark <slug> <item json> -- before settle_partial requeues a parked partial for its final landing,
