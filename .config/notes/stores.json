@@ -2,21 +2,20 @@
   "_doc": "The list stores and their verbs: each store, the command that prints its verbs (PROJECT is passed as is: notes prints help before it reads the name), the line each verb shows as there, and the store's word for each contract verb. A contract verb a store lacks is a gap in quarantine, grouped by the board row that closes it, with that row's owner, expiry and why; quarantine_pinned counts the gaps, so the list changes only in a diff that says so. store-verbs-check checks this file; ~/.local/src/docs/stores.md defines the verbs. Not the ~/.agent state stores of .config/agent-stores/stores.json.",
   "verbs": ["add", "list", "show", "edit", "drop", "restore", "dropped"],
   "quarantine_max_days": 14,
-  "quarantine_pinned": 35,
+  "quarantine_pinned": 30,
   "stores": {
     "board": {"holds": "the rows of a project's board on its sheet (notes ptask)", "help": ["notes", "ptask", "PROJECT", "--help"], "line": "^  {verb}(\\s|$)", "verbs": {"add": "add", "list": "list", "edit": "edit", "drop": "drop", "restore": "reopen"}},
-    "project-inbox": {"holds": "the lines waiting in a project sheet's ## Inbox", "help": ["notes", "ptask", "PROJECT", "--help"], "line": "^  {verb}(\\s|$)", "verbs": {"list": "inbox"}},
+    "project-inbox": {"holds": "the lines waiting in a project sheet's ## Inbox", "help": ["notes", "ptask", "PROJECT", "inbox", "--help"], "line": "^(  |Usage: notes ptask <NAME> ){verb}(\\s|$)", "verbs": {"add": "add", "list": "inbox", "show": "show", "edit": "edit", "drop": "drop", "restore": "restore", "dropped": "dropped"}},
     "outbox": {"holds": "the lines waiting in the daily outbox, outbox.md", "help": ["notes", "outbox", "--help"], "line": "^  {verb}(\\s|$)", "verbs": {"add": "add", "list": "list", "drop": "drop"}},
     "captures": {"holds": "quick captures in captures/<date>.md (notes inbox)", "help": ["notes", "inbox", "--help"], "line": "^  {verb}(\\s|$)", "verbs": {"add": "add", "list": "list"}},
     "reports": {"holds": "reports for the human in inbox/<date>/ (notes report)", "help": ["notes", "report", "--help"], "line": "^  {verb}(\\s|$)", "verbs": {"add": "add", "list": "list"}},
     "asks": {"holds": "the ask queue between the human and agents (agent-ask)", "help": ["agent-ask", "--help"], "line": "^  agent-ask {verb}(\\s|$)", "verbs": {"add": "post", "list": "list", "show": "show", "drop": "cancel"}},
-    "queue": {"holds": "the agent work queue's items (agent-queue)", "help": ["agent-queue", "--help"], "line": "^  {verb}(\\s|$)", "verbs": {"add": "add", "list": "list", "restore": "reopen"}},
+    "queue": {"holds": "the agent work queue's items (agent-queue)", "help": ["agent-queue", "--help"], "line": "^  {verb}(\\s|$)", "verbs": {"add": "add", "list": "list"}},
     "tickets": {"holds": "tickets in the tracker a repo names (ticket, over board, jira, clickup, linear, notion)", "repo": "dotfiles-private", "help": ["ticket", "--help"], "line": "^  ticket \\[--dry-run\\] {verb}(\\s|$)", "verbs": {"add": "create"}}
   },
   "quarantine": [
-    {"row": "ar-10725", "owner": "agent", "expires": "2027-01-02", "why": "P2 makes ptask inbox a store on line_store.rs; drop today is the flag file --skip", "gaps": {"project-inbox": ["add", "show", "edit", "drop", "restore", "dropped"]}},
     {"row": "ar-10726", "owner": "agent", "expires": "2027-01-02", "why": "P3 moves the outbox and captures onto line_store.rs; outbox show and put work on the whole file, not one line", "gaps": {"outbox": ["show", "edit", "restore", "dropped"], "captures": ["show", "edit", "drop", "restore", "dropped"]}},
     {"row": "ar-10729", "owner": "agent", "expires": "2027-01-02", "why": "P6: report read only marks a report read and archive moves whole days; agent-ask reopen restarts a session on an answer, it does not restore a cancelled ask", "gaps": {"reports": ["show", "edit", "drop", "restore", "dropped"], "asks": ["edit", "restore", "dropped"]}},
-    {"row": "ar-10730", "owner": "agent", "expires": "2027-01-02", "why": "P7 maps board rows, agent-queue and ticket onto the contract; agent-queue set takes key=value and its drop needs --dup-of or --done-by evidence, so neither is the contract's edit or drop", "gaps": {"board": ["show", "dropped"], "queue": ["show", "edit", "drop", "dropped"], "tickets": ["list", "show", "edit", "drop", "restore", "dropped"]}}
+    {"row": "ar-10730", "owner": "agent", "expires": "2027-01-02", "why": "P7 maps board rows, agent-queue and ticket onto the contract; agent-queue set takes key=value and its drop needs --dup-of or --done-by evidence, so neither is the contract's edit or drop; agent-queue reopen takes a falsely-done item back to running, not a dropped one back where it was", "gaps": {"board": ["show", "dropped"], "queue": ["show", "edit", "drop", "restore", "dropped"], "tickets": ["list", "show", "edit", "drop", "restore", "dropped"]}}
   ]
 }
