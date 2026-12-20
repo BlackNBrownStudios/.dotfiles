@@ -766,18 +766,18 @@ EOF
   export AGENT_STORE_DIR="$HOME/.agent"
   mkdir -p "$HOME/.agent/queue"
   PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" set nosuch note=x >/dev/null 2>&1 || true
-  PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" cancel nosuch >/dev/null 2>&1 || true
+  PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" drop nosuch >/dev/null 2>&1 || true
   run cat "$SANDBOX/hook.log"
   assert_equal "${#lines[@]}" 2
   assert_line --index 0 --partial "store-sync --now --bg"
   : > "$SANDBOX/hook.log"
   mkdir -p "$SANDBOX/elsewhere/queue"
   AGENT_QUEUE_DIR="$SANDBOX/elsewhere/queue" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" set nosuch note=x >/dev/null 2>&1 || true
-  AGENT_ASK_ROOT="$SANDBOX/elsewhere/asks" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" cancel nosuch >/dev/null 2>&1 || true
+  AGENT_ASK_ROOT="$SANDBOX/elsewhere/asks" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" drop nosuch >/dev/null 2>&1 || true
   assert_equal "$(cat "$SANDBOX/hook.log")" ""
   # Run under the hook's own sync (AGENT_STORE_HOOK), neither starts another one (ar-4050).
   AGENT_STORE_HOOK=1 PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" set nosuch note=x >/dev/null 2>&1 || true
-  AGENT_STORE_HOOK=1 PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" cancel nosuch >/dev/null 2>&1 || true
+  AGENT_STORE_HOOK=1 PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" drop nosuch >/dev/null 2>&1 || true
   assert_equal "$(cat "$SANDBOX/hook.log")" ""
 }
 
@@ -836,7 +836,7 @@ EOF
   # Each writer by a verb that arms its hook: neither list does (agent_queue_read_sync.bats, agent_ask_read_sync.bats).
   for w in agent-queue agent-ask; do
     : > "$SANDBOX/hook.log"
-    if [ "$w" = agent-queue ]; then WRITE_ARGS="set nosuch note=x"; else WRITE_ARGS="cancel nosuch"; fi
+    if [ "$w" = agent-queue ]; then WRITE_ARGS="set nosuch note=x"; else WRITE_ARGS="drop nosuch"; fi
     export WRITE_ARGS
     # shellcheck disable=SC2086 # WRITE_ARGS is a word list
     WRITER="$REPO_ROOT/.local/bin/$w" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/$w" $WRITE_ARGS >/dev/null 2>&1 || true

@@ -242,7 +242,7 @@ load 'fleet_dispatch_reap_pr'
   refute_output --partial 'merge ask'
   refute_output --partial 'land queue item fix-crash'
   # cancelled at the same head (expire, or by hand), it asked nobody: the next pass asks again, still no lander
-  agent-ask cancel "$id" "idle" >/dev/null
+  agent-ask drop "$id" "idle" >/dev/null
   run cmd_reap
   assert_output --partial "merge ask "
   refute_output --partial 'land queue item fix-crash'

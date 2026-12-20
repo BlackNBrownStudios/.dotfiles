@@ -1,4 +1,4 @@
-//! `agent-ask store drop`: remove some keys' lines from an ask file in one locked rewrite, so a
+//! `agent-ask store unset`: remove some keys' lines from an ask file in one locked rewrite, so a
 //! stale value cannot outlive its verdict, through set.rs's lock and rewrite.
 
 use super::set::{locked, rewrite};

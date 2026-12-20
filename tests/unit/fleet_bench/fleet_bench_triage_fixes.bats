@@ -423,10 +423,10 @@ final_item() {
   run cat "$PLOG"
   assert_output --regexp ' escalate retry:ar-1,ar-2,ar-3,ar-4 --raw '
   run cat "$ASKLOG"
-  assert_line --index 1 --regexp '^cancel Ask123 the red cleared or agents are trying it again'
+  assert_line --index 1 --regexp '^drop Ask123 the red cleared or agents are trying it again'
   run "$SUBJECT" ledger
   assert_line 'reds_spent=0'
-  # the next pass has no ask left to cancel
+  # the next pass has no ask left to drop
   : > "$ASKLOG"
   TRIAGE_FIX_TRIES=4 run "$SUBJECT_TRIAGE" triage
   [ ! -s "$ASKLOG" ]
@@ -534,11 +534,11 @@ final_item() {
   # host 5 cleared: the ask hosts 1-4 still share is not cancelled
   : > "$ASKLOG"
   run triage_spent_write "$(head -n 4 <<<"$spent")"$'\n'
-  run grep -c '^cancel ' "$ASKLOG"
+  run grep -c '^drop ' "$ASKLOG"
   assert_output 0
   # NEGATIVE CONTROL: the last of them cleared, so the ask needs the human no longer
   run triage_spent_write ''
-  run grep -c '^cancel Ask123 ' "$ASKLOG"
+  run grep -c '^drop Ask123 ' "$ASKLOG"
   assert_output 1
   # a post agent-ask routes to a sheet row (a physical step) keeps the routed ask's id (ar-8573)
   printf '#!/usr/bin/env bash\n[ "$1" != capability-keys ] || exec ask-stub "$@"\necho "agent-ask post: no ask filed: an action is the human'"'"'s to do. Filed sheet row hc-1. Ask Phy123 stands for it while the row is open; work that needs it waits on that ask." >&2\nexit 2\n' > "$SANDBOX/bin/ask-route"

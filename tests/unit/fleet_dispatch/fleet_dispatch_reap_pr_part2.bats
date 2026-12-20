@@ -58,7 +58,7 @@ load 'fleet_dispatch_reap_pr'
   assert_success
   assert_output ''
   # One open question per session (#990): the other-x ask closes before the run asks its own.
-  agent-ask cancel "$o" superseded >/dev/null
+  agent-ask drop "$o" superseded >/dev/null
   # Its run's own untagged ask holds it, on whatever project the run filed it (yaEAMh was home-config, its item agent-runtime).
   # post checks --project against the map agent-queue reads, so the other project is registered there.
   jq '.trackers.tools = {repo: null}' "$DISPATCH_PROJECT_MAP" > "$DISPATCH_PROJECT_MAP.tmp" && mv "$DISPATCH_PROJECT_MAP.tmp" "$DISPATCH_PROJECT_MAP"

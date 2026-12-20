@@ -276,7 +276,7 @@ text_entry() { echo '{"type":"assistant","message":{"role":"assistant","content"
   dropped="$("$AGENT_ASK" post --project demo 'three?')"
   "$AGENT_ASK" answer "$live" yes 2>/dev/null
   "$AGENT_ASK" answer "$resumed" yes 2>/dev/null
-  "$AGENT_ASK" cancel "$dropped" 'on the human sheet' 2>/dev/null
+  "$AGENT_ASK" drop "$dropped" 'on the human sheet' 2>/dev/null
   "$AGENT_ASK" deliver --all 2>/dev/null
   assert_not_called 'ptask'
 }

@@ -88,7 +88,10 @@ The design behind the verbs is ~/.config/agent-ask/README.md; (README "<section>
   agent-ask delivery-seen <id>        a failed delivery was read; take it off the boards
   agent-ask wait-delivered <id>       wait for the answer to go out (inotify, 120 s guard), then
                                       print done, failed or the state it is still in
-  agent-ask cancel <id> [reason...]   flip to cancelled
+  agent-ask drop <id> [reason...]     drop the ask (stored as status cancelled), stamped with who
+  agent-ask restore <id>              take a dropped ask back to pending
+  agent-ask edit <id> <text...>       rewrite a pending ask's question
+  agent-ask dropped [project|--all]   dropped asks, newest first: when, who, why, id, project, question
   agent-ask count [project|--all]     a project's pending asks, parked ones left out (for badges); --all is Home's Question count, ? when unread
   agent-ask resumable [project|--all] answered asks whose `resume` has not run yet
   agent-ask mark-resumed <id>         stamp `resumed_at`; the answer is consumed

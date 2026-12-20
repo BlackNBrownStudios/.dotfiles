@@ -504,7 +504,7 @@ lab_states() {
   refute_output --partial 'routed'
   run grep -c '#ask/sheet1/project' "$NOTES_FIXTURE/rows.lab.agent"
   assert_output 0
-  grep -q '^agent-ask cancel sheet1 ' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  grep -q '^agent-ask drop sheet1 ' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   # NEGATIVE CONTROL: with the board taking every gate, the same rows join one line
   rm "$NOTES_FIXTURE/tag.fail.lb-2"
   run cmd_route

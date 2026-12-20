@@ -436,7 +436,7 @@ fn one_per_session(env: &Env, owner: &str, blocker: &str) -> Res<()> {
             "agent-ask post: this session already has pending ask {mine}: \"{}\"",
             a.get("question")
         );
-        return no(&format!("One open question per session. Fold this decision into that one: agent-ask cancel {mine} superseded, then post one question that covers both (several decisions -> options like 'take-all=<each recommendation>|one-by-one=go through them here', the per-decision detail in --context). If {mine} is moot, cancel it and post this one."), EX_BAD_CALL);
+        return no(&format!("One open question per session. Fold this decision into that one: agent-ask drop {mine} superseded, then post one question that covers both (several decisions -> options like 'take-all=<each recommendation>|one-by-one=go through them here', the per-decision detail in --context). If {mine} is moot, drop it and post this one."), EX_BAD_CALL);
     }
     Ok(())
 }
