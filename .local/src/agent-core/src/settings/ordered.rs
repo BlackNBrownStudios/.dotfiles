@@ -44,7 +44,9 @@ impl From<&Value> for Doc {
     fn from(v: &Value) -> Doc {
         match v {
             Value::Array(a) => Doc::Arr(a.iter().map(Doc::from).collect()),
-            Value::Object(o) => Doc::Obj(o.iter().map(|(k, v)| (k.clone(), Doc::from(v))).collect()),
+            Value::Object(o) => {
+                Doc::Obj(o.iter().map(|(k, v)| (k.clone(), Doc::from(v))).collect())
+            }
             v => Doc::Leaf(v.clone()),
         }
     }
@@ -158,6 +160,9 @@ mod tests {
 
     #[test]
     fn a_repeated_key_keeps_its_place_and_last_value() {
-        assert_eq!(serde_json::to_string(&doc(r#"{"a":1,"b":2,"a":3}"#)).unwrap(), r#"{"a":3,"b":2}"#);
+        assert_eq!(
+            serde_json::to_string(&doc(r#"{"a":1,"b":2,"a":3}"#)).unwrap(),
+            r#"{"a":3,"b":2}"#
+        );
     }
 }

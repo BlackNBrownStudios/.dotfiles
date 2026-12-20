@@ -16,8 +16,9 @@ const STALE_DAYS: f64 = 14.0; // mechanism: the store judging its own overrides,
 
 /// SETTINGS_STALE_DAYS when set, else STALE_DAYS; Err when it is set and not a number.
 fn stale_days() -> Result<f64, &'static str> {
-    std::env::var("SETTINGS_STALE_DAYS")
-        .map_or(Ok(STALE_DAYS), |v| v.parse().map_err(|_| "SETTINGS_STALE_DAYS is not a number"))
+    std::env::var("SETTINGS_STALE_DAYS").map_or(Ok(STALE_DAYS), |v| {
+        v.parse().map_err(|_| "SETTINGS_STALE_DAYS is not a number")
+    })
 }
 
 /// What a verb answers: the bytes it prints, the error line it says on stderr, its exit.
