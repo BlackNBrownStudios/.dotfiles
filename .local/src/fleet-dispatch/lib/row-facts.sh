@@ -32,9 +32,9 @@ row_kinds_load() {
 }
 
 # row_holds_load <project> [<key> <text>] -- what holds each row of the board's `key TAB text` lines on
-# stdin, or the one row given, from one `store row-holds` call (P215): T3_OF by text and by its body past
-# `- [ ] ` ("tags US full", t3_skip_into), CLEANUP_OF by text on a DISPATCH_CLEANUP_PROJECTS project
-# (cleanup_row_set) and SCOPE_OFF by "project TAB key TAB text" while SCOPE_HOLDS has any (scope_off_set).
+# stdin, or the one row given, from one `store row-holds` call (P215): T3_OF by the text's body past
+# `- [ ] ` ("tags US full", t3_skip_into), CLEANUP_OF by "project TAB text" on a DISPATCH_CLEANUP_PROJECTS
+# project (cleanup_row_set) and SCOPE_OFF by scope_key while SCOPE_HOLDS has any (scope_off_set).
 # A call that fails or answers short says so and holds each row a pass: T3_OF and SCOPE_OFF name the failure.
 row_holds_load() {
   local p=$1 key text c='' ck='' i recs='' tags full cl scope KIND   # KIND local: a reader's caller keeps its own
@@ -63,9 +63,9 @@ row_holds_load() {
   for i in "${!texts[@]}"; do
     IFS=$ROW_US read -r tags full cl scope <<<"${out[$i]}"
     text=${texts[$i]}
-    T3_OF[$text]=$tags$ROW_US$full T3_OF[${text#- \[ \] }]=$tags$ROW_US$full
-    [ -z "$ck" ] || CLEANUP_OF[$text]=$cl
-    [ ${#sa[@]} -eq 0 ] || SCOPE_OFF[$p$'\t'${keys[$i]}$'\t'$text]=$scope
+    T3_OF[${text#- \[ \] }]=$tags$ROW_US$full
+    [ -z "$ck" ] || CLEANUP_OF[$p$'\t'$text]=$cl
+    [ ${#sa[@]} -eq 0 ] || SCOPE_OFF[$(scope_key "$p" "${keys[$i]}" "$text")]=$scope
   done
 }
 
@@ -107,10 +107,9 @@ row_worker() {
 # the body matches too) and the body names no shared infrastructure (DISPATCH_CLEANUP_NOT), else 1.
 # RANK_JQ's `cleanup`; the one source is `store row-holds` (CLEANUP_OF, row_holds_load). cleanup_row_set sets CLEANUP.
 cleanup_row_set() {
-  CLEANUP=1
-  [[ " $DISPATCH_CLEANUP_PROJECTS " == *" $1 "* ]] || return 0
-  [ -n "${CLEANUP_OF[$2]+x}" ] || row_holds_load "$1" - "$2"
-  CLEANUP=${CLEANUP_OF[$2]:-1}
+  local k=$1$'\t'$2
+  [[ " $DISPATCH_CLEANUP_PROJECTS " != *" $1 "* ]] || [ -n "${CLEANUP_OF[$k]+x}" ] || row_holds_load "$1" - "$2"
+  CLEANUP=${CLEANUP_OF[$k]:-1}
 }
 
 cleanup_row() { cleanup_row_set "$@"; echo "$CLEANUP"; }
@@ -131,9 +130,9 @@ untagged_reads() {
 # show-me-all-347-keen-karp P5). Without `tags`, DISPATCH_T3_SKIP_WORDS (empty is off) still matches the title,
 # until ask RZ6TvB is answered. The kind is parsed only when the list names one (row_kind_set may fork).
 t3_skip_into() {
-  local -n t3_o=$1; local t3_v
-  [ -n "${T3_OF[$2]+x}" ] || row_holds_load '' - "$2"
-  t3_v=${T3_OF[$2]:-}
+  local -n t3_o=$1; local t3_v t3_k=${2#- \[ \] }
+  [ -n "${T3_OF[$t3_k]+x}" ] || row_holds_load '' - "$2"
+  t3_v=${T3_OF[$t3_k]:-}
   if [ "${3:-}" = tags ]; then t3_o=${t3_v%%"$ROW_US"*}; else t3_o=${t3_v#*"$ROW_US"}; fi
 }
 
@@ -241,7 +240,6 @@ load_gates() {
   [ -z "${GATES_LOADED:-}" ] || return 0
   declare -gA GATE_ST=() GATE_WHY=() GATE_Q=()
   GATES_LOADED=1 GATES_FAILED='' SCOPE_HOLDS=''
-  SCOPE_OFF=()   # each verdict was read under the holds this read replaces
   local out rc=0
   SCOPE_HOLDS=$("${DISPATCH_AGENT_HOLD:-$HERE/agent-hold}" scopes 2>/dev/null) || {
     GATES_FAILED="agent-hold scopes failed"
@@ -485,8 +483,12 @@ row_off_set() {
   [ -n "$OFF" ] || [ -z "${SCOPE_HOLDS:-}" ] || scope_off_set "$1" "$2" "$3"
 }
 
+# scope_key <project> <key> <text> -> SCOPE_OFF's key: the row under the holds it was read with, so a
+# load_gates that re-reads SCOPE_HOLDS needs no reset.
+scope_key() { printf '%s\v%s\t%s\t%s' "$SCOPE_HOLDS" "$1" "$2" "$3"; }
+
 scope_off_set() {
-  local k=$1$'\t'$2$'\t'$3
+  local k; k=$(scope_key "$1" "$2" "$3")
   [ -n "${SCOPE_OFF[$k]+x}" ] || row_holds_load "$1" "$2" "$3"
   OFF=${SCOPE_OFF[$k]:-}
 }
