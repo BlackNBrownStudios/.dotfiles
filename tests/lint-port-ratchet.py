@@ -245,7 +245,7 @@ def self_test():
     return 1 if bad else 0
 
 
-def tool_of(key):
+def storeop_tool(key):
     """The tool of a storeop count under .local/src/<tool>/, else None: only those may be lifted (rule 1)."""
     parts = key[1].split("/")
     if key[0] == "storeop" and parts[:2] == [".local", "src"] and len(parts) > 3 and parts[2] in TOOLS:
@@ -253,7 +253,7 @@ def tool_of(key):
     return None
 
 
-def counts(root, files, rev=None):
+def site_counts(root, files, rev=None):
     out = {("bridge", p): n for p, n in bridges(root, files, rev).items()}
     out.update({("storeop", p): n for p, n in storeops(root, files, rev).items()})
     return out
@@ -278,10 +278,10 @@ def main():
     except subprocess.CalledProcessError as e:
         print(f"port-ratchet: {e}", file=sys.stderr)
         return 2
-    have = counts(root, files)
+    have = site_counts(root, files)
     now_c, then_c = sorted(changed & set(files)), sorted(changed & set(base_files))
     # Unchanged files count the same at REV, so the delta over the changed ones is the whole delta.
-    grew, was = counts(root, now_c), counts(root, then_c, a.base)
+    grew, was = site_counts(root, now_c), site_counts(root, then_c, a.base)
     now = tool_lines(root, files)
     cut_now, cut_then = tool_lines(root, now_c), tool_lines(root, then_c, a.base)
     then = {t: now[t] - cut_now[t] + cut_then[t] for t in TOOLS}
@@ -289,8 +289,8 @@ def main():
     up = {key: grew.get(key, 0) - was.get(key, 0) for key in set(grew) | set(was)}
     rise = collections.Counter()
     for key, n in up.items():
-        if tool_of(key) and n > 0:
-            rise[tool_of(key)] += n
+        if storeop_tool(key) and n > 0:
+            rise[storeop_tool(key)] += n
     # A tool whose bash shrinks by at least as many lines as its store-op calls rise: each call
     # stands for a body deleted, so a one-line cut buys one call, not a free hand.
     lifted = {t for t in TOOLS if 0 < rise[t] <= then[t] - now[t]}
@@ -299,8 +299,8 @@ def main():
     for key in sorted(k for k, n in up.items() if n > 0):
         kind, path = key
         n = have.get(key, 0)
-        if tool_of(key) in lifted:
-            print(f"port-ratchet: {kind} {path}: {n - up[key]} at {a.base} -> {n} here, allowed: {tool_of(key)} cuts {then[tool_of(key)] - now[tool_of(key)]} lines of bash for {rise[tool_of(key)]} store-op call(s)")
+        if storeop_tool(key) in lifted:
+            print(f"port-ratchet: {kind} {path}: {n - up[key]} at {a.base} -> {n} here, allowed: {storeop_tool(key)} cuts {then[storeop_tool(key)] - now[storeop_tool(key)]} lines of bash for {rise[storeop_tool(key)]} store-op call(s)")
             continue
         out.append(f"{kind} {path}: {n - up[key]} at {a.base} -> {n} here. The port adds no {kind}; port the callee instead")
     if a.title is not None:
