@@ -1,7 +1,7 @@
 //! Why a queue item's run ended (its `end_reason`), read from its harness's own record by the
 //! classifier the harness map or its run type names: a Codex rollout (codex-rollout.jq), an opencode
 //! session (opencode-session.jq), an agy run's log (agy-result.jq) or a Claude transcript
-//! (sessions::stops::claude_end), the one classifier for each. The verbs `item-end` and `record-end`
+//! (crate::claude_end), the one classifier for each. The verbs `item-end` and `record-end`
 //! are native (src/bin/fleet-dispatch.rs); reap and the trainee settle reach it by the store op.
 //!
 //! Its `fleet-dispatch store` op (cli.rs routes each call to this table):
@@ -202,7 +202,7 @@ fn claude_end(ids: &[String], projects: &str) -> Option<String> {
         .find_map(|id| glob(&format!("{projects}/*/{id}.jsonl")).into_iter().next())?;
     let text = std::fs::read(&t).unwrap_or_default();
     let text = String::from_utf8_lossy(&text);
-    match crate::sessions::stops::claude_end(&text) {
+    match crate::claude_end::claude_end(&text) {
         Some(e) => Some(e.reason.to_string()),
         None => text
             .contains("\"type\":\"assistant\"")

@@ -9,6 +9,7 @@ pub mod ask;
 pub mod bench;
 pub mod board_keys;
 pub mod call;
+pub mod claude_end;
 pub mod clock;
 pub mod core_cli;
 pub mod dispatch;
