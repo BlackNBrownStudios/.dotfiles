@@ -241,19 +241,16 @@ detail_sig_set() { if [ "$1" = '""' ]; then DSIG=none; else sig_set "$1"; DSIG=$
 load_gates() {
   [ -z "${GATES_LOADED:-}" ] || return 0
   declare -gA GATE_ST=() GATE_WHY=() GATE_Q=() GATE_SAY=()
-  GATES_LOADED=1 GATES_FAILED='' SCOPE_HOLDS=''
-  local out rc=0
-  SCOPE_HOLDS=$("${DISPATCH_AGENT_HOLD:-$HERE/agent-hold}" scopes 2>/dev/null) || {
-    GATES_FAILED="agent-hold scopes failed"
-    say "$GATES_FAILED, so no board row starts this pass"
-    return 0
-  }
-  out=$(agent-queue gate --json --all 2>/dev/null) || rc=$?
-  if [ "$rc" != 0 ] && [ "$rc" != 3 ]; then
-    GATES_FAILED="agent-queue gate --all failed (exit $rc)"
-    say "$GATES_FAILED, so no board row starts this pass"
-    return 0
+  GATES_LOADED=1
+  local out rc=0 fail=''
+  if ! SCOPE_HOLDS=$("${DISPATCH_AGENT_HOLD:-$HERE/agent-hold}" scopes 2>/dev/null); then
+    fail="agent-hold scopes failed"
+  else
+    out=$(agent-queue gate --json --all 2>/dev/null) || rc=$?
+    [ "$rc" = 0 ] || [ "$rc" = 3 ] || fail="agent-queue gate --all failed (exit $rc)"
   fi
+  GATES_FAILED=$fail
+  [ -z "$fail" ] || { say "$fail, so no board row starts this pass"; return 0; }
   gates_record "$out"
 }
 
