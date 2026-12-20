@@ -16,14 +16,17 @@ _TEST_PICK_TRACE_RE='^\.local/src/(fleet-dispatch|agent-queue)/'
 # files changed since the map (_test_pick_trace_since) grow toward the whole tree anyway (validation).
 _TEST_PICK_TRACE_DAYS=${PICK_FN_MAP_DAYS:-3} # mechanism: a safety bound tied to the daily sweep, not an operator choice
 
-# _test_pick_trace_files: the scope's files span() reads, at HEAD: its .sh files and bash entries.
+# _test_pick_trace_files: the scope's files span() reads, at HEAD: its .sh files and bash entries. An
+# entry `agent-core pick bash-entry` cannot judge (exit 64 or 127: older or not built) is kept: an over-read.
 _test_pick_trace_files() {
   local f
   git -C "$_TEST_PICK_REPO" ls-tree -r --name-only HEAD 2>/dev/null | { grep -E "$_TEST_PICK_TRACE_RE" || true; } |
     while read -r f; do
       case $f in
         *.sh) echo "$f" ;;
-        *) if [[ $f =~ $_TEST_PICK_ENTRY_RE ]] && _test_pick_bash_entry "$f"; then echo "$f"; fi ;;
+        *) [[ $f =~ $_TEST_PICK_ENTRY_RE ]] || continue
+          pick_core bash-entry "$_TEST_PICK_REPO" "$f"
+          [ $? = 1 ] || echo "$f" ;;
       esac
     done
 }
@@ -101,7 +104,7 @@ _test_pick_trace_since() {
 }
 
 # test_pick_trace <changed paths> <map>: what the trace map says of the change, for pick.sh. Each
-# changed file of the scope span() reads must be changed only inside functions (_test_pick_touched),
+# changed file of the scope span() reads must be changed only inside functions (`agent-core pick touched`),
 # each such function must be in the map, and so must each function that changed since the map (its
 # sum differs) and names a changed one at HEAD, directly or through other functions, which joins them;
 # a top-level statement that changed since the map and names one (_test_pick_trace_read), a scope file
@@ -125,9 +128,15 @@ test_pick_trace() {
     [ -n "$l" ] || continue
     case $l in
       *.sh) ;;
-      *) if ! [[ $l =~ $_TEST_PICK_ENTRY_RE ]] || ! _test_pick_bash_entry "$l"; then continue; fi ;;
+      *) [[ $l =~ $_TEST_PICK_ENTRY_RE ]] || continue
+        pick_core bash-entry "$_TEST_PICK_REPO" "$l"
+        case $? in
+          0) ;;
+          1) continue ;;
+          *) _TEST_PICK_TRACE_WHY="agent-core cannot tell whether $l is a bash entry"; return 0 ;;
+        esac ;;
     esac
-    names=$(_test_pick_touched "$l") || { _TEST_PICK_TRACE_WHY="$l changed outside its functions"; return 0; }
+    names=$(pick_core touched "$_TEST_PICK_REPO" "${TEST_PICK_BASE-}" "$l") || { _TEST_PICK_TRACE_WHY="$l changed outside its functions"; return 0; }
     covered+=$l$'\n'
     [ -z "$names" ] || s0+=$(awk -v f="$l" '{print f "\t" $0}' <<<"$names")$'\n'
   done < <(grep -E "$_TEST_PICK_TRACE_RE" <<<"$changed" || true)
@@ -161,5 +170,5 @@ test_pick_trace() {
   _TEST_PICK_TRACE_SINCE=$(_test_pick_trace_since "$sha" "$base" "$(sed -n 's/^R\t//p' <<<"$out")") ||
     { _TEST_PICK_TRACE_WHY="the change from the map's commit to the base cannot be read"; return 0; }
   _TEST_PICK_TRACE_REST=$(grep -vxFf <(printf '%s' "$covered") <<<"$changed" || true)
-  _TEST_PICK_TRACE_NAMED=$(_test_pick_trace_names <<<"$covered" | sort -u | _test_pick_word_re) || true
+  _TEST_PICK_TRACE_NAMED=$(_test_pick_trace_names <<<"$covered" | sort -u | pick_core word-re) || true
 }

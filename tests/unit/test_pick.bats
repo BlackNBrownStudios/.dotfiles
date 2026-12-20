@@ -49,11 +49,11 @@ setup() {
   _UNCOMMENT_CORE=$BATS_TEST_TMPDIR/core
   run _test_pick_calls <<<"echo nothing"
   assert_success
-  TEST_PICK_BASE=HEAD run -2 _test_pick_touched .local/lib/test-pick.sh
+  run -2 pick_core touched "$_TEST_PICK_REPO" HEAD .local/lib/test-pick.sh
   _UNCOMMENT_CORE=$BATS_TEST_TMPDIR/missing
   run _test_pick_calls <<<"echo nothing"
   assert_success
-  TEST_PICK_BASE=HEAD run -127 _test_pick_touched .local/lib/test-pick.sh
+  run -127 pick_core touched "$_TEST_PICK_REPO" HEAD .local/lib/test-pick.sh
   assert_output --partial 'is not built; build it'
 }
 

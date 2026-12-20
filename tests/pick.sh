@@ -425,7 +425,7 @@ fi
 # shellcheck source=pick-trace.sh
 [ -z "${PICK_FN_MAP:-}" ] || . "$DIR/pick-trace.sh"
 # The base lets the picker read a changed lib's diff, so a sourcer joins only when it calls a
-# function the change touched (_test_pick_touched).
+# function the change touched (`agent-core pick touched`).
 TEST_PICK_BASE=$base
 # With the function trace map of a full run (PICK_FN_MAP, tests.yml's weights job), a change to a fast
 # fleet tool's bash picks the tests whose run called a function it reaches, and the read above judges
