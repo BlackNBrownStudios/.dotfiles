@@ -8,7 +8,7 @@
 //!   landed, #1145, #1146); an `open_pr:` waiting on its validate item's verdict, which lands it (closed
 //!   ok first it is stamped no-pr and the verdict has no item to land, #5194 sat 18 h, ar-8576), exit 7;
 //!   a phase item whose phase is still open in its plan, exit 9 ([`open_phase`]); a landed_by_other close
-//!   with no `pr:` and no --why naming the PR; and a close by a session or script (cancel_who) that would
+//!   with no `pr:` and no --why naming the PR; and a close by a session or script (setverbs.rs who) that would
 //!   stamp no-pr with no --why (ar-9097: the reason sat in a body, a plan or a transcript).
 //! - `close-stamp <file> --status S [--why W] [--as A] [--end E] [--glue <entry>] --held`: status:,
 //!   finished: and what the close records past them, in one write, the caller holding the lock: a
@@ -17,12 +17,12 @@
 //!   its kind ([`phase_is_check`]) and its --why, a landed_by_other one on its note ahead of any it had,
 //!   any other as close_why:. A landed or cancelled close drops end_reason: (landed_by_other keeps it),
 //!   and every close drops a close_why: from an earlier one.
-//! - `cancel-check --why W [--as A]`: a cancel's --why is one line, a cancel --as has a --why to drop the
-//!   row with, and a session or script cancels with a reason (the human at a terminal owes none).
-//! - `cancel-why [<file>] --why W [--ask ID] [--quote Q] [--as A]`: the reason a cancel records, with
-//!   the ask or the human's words that settled it. With the item's file it first refuses a session's
-//!   plain cancel of an item that works a board row: reap reads it as a failed run and the next fill
-//!   starts the row again while the work is moot or owned elsewhere (ar-8161).
+//! - In process, for cancel, drop and return (cancelverbs.rs, returnverbs.rs): a cancel's --why is one line, a
+//!   cancel --as has a --why to drop the row with, and a session or script cancels with a reason
+//!   ([`cancel_refusal`]); the reason a cancel records, with the ask or the human's words that settled it
+//!   ([`cancel_why`]); and a session's plain cancel of an item that works a board row is refused: reap reads
+//!   it as a failed run and the next fill starts the row again while the work is moot or owned elsewhere
+//!   (ar-8161, [`row_refusal`]).
 //!
 //! Exit: 0 done; 1 a refusal (its words on stderr); 7 an open PR waiting on its validate item; 9 a phase
 //! still open; 64 a bad call; 74 a write that failed.
@@ -33,13 +33,13 @@ use super::outcome::{outcome, Rule};
 use super::plan::{self, Phase};
 use super::{board, gate, hold, setverbs, store};
 use crate::ask::set::write_header;
-use crate::call::{emit, Call};
+use crate::call::Call;
 use crate::clock;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use std::path::Path;
 
-pub(crate) const OPS: [(&str, &[&str]); 4] = [
+pub(crate) const OPS: [(&str, &[&str]); 2] = [
     (
         "close-check",
         &["--end", "--why", "--glue", "--kinds", "--unrated"],
@@ -48,8 +48,6 @@ pub(crate) const OPS: [(&str, &[&str]); 4] = [
         "close-stamp",
         &["--status", "--why", "--as", "--end", "--glue", "--held"],
     ),
-    ("cancel-check", &["--why", "--as"]),
-    ("cancel-why", &["--why", "--ask", "--quote", "--as"]),
 ];
 
 const EX_VALIDATE_OPEN: i32 = 7; // mechanism: the exit a move's caller reads (moveverbs.rs, fleet-dispatch settle.sh)
@@ -67,28 +65,9 @@ pub(crate) fn run(c: &Call) -> Result<i32, String> {
 
 /// The op, `who` the session or item a close is attributed to (empty for a terminal).
 fn op(c: &Call, who: &str) -> Result<i32, String> {
-    let at = |name: &str| c.flag(name).unwrap_or("");
     match c.op.as_str() {
         "close-check" => close_check(c, who),
         "close-stamp" => close_stamp(c, who),
-        "cancel-check" => Ok(match cancel_refusal(at("--why"), at("--as"), who) {
-            Some(m) => refuse(&m, EX_NO),
-            None => 0,
-        }),
-        "cancel-why" => {
-            if let Some(f) = c.words.first() {
-                if let Some(m) = row_refusal(
-                    f,
-                    at("--as"),
-                    &format!("{}{}", at("--ask"), at("--quote")),
-                    who,
-                ) {
-                    return Ok(refuse(&m, EX_NO));
-                }
-            }
-            emit(cancel_why(at("--why"), at("--ask"), at("--quote")));
-            Ok(0)
-        }
         _ => unreachable!("OPS lists only the ops above"),
     }
 }
@@ -852,16 +831,9 @@ mod tests {
         );
         let w = world("close-cancel");
         let f = w.item("running", "r", "row: agent-runtime:ar-1\n", "t");
-        assert_eq!(w.exit("s1", &["cancel-why", &f, "--why", "x"]), EX_NO);
-        assert_eq!(
-            w.exit("s1", &["cancel-why", &f, "--why", "x", "--as", "moot"]),
-            0
-        );
-        assert_eq!(w.exit("", &["cancel-why", &f, "--why", "x"]), 0);
-        assert_eq!(
-            w.exit("s1", &["cancel-why", "--why", "x"]),
-            0,
-            "a return names no file"
-        );
+        assert!(row_refusal(&f, "", "", "s1").is_some());
+        assert_eq!(row_refusal(&f, "moot", "", "s1"), None);
+        assert_eq!(row_refusal(&f, "", "", ""), None, "the human at a terminal");
+        assert_eq!(row_refusal(&f, "", "h2", "s1"), None, "an ask settled it");
     }
 }

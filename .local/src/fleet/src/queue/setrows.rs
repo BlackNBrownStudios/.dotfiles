@@ -2,12 +2,12 @@
 //! clear_shaping_row for the row a shaped-in-place return hands back), un-start the rows it no longer takes
 //! (unstart_takes, its feed reader takes_feed), and re-point an item to another row (repoint_row). Each writes
 //! through notes, the rows' one writer; the item is the state, so a row a write cannot reach warns and the
-//! item's write stands. The native verbs call them directly; the bash verb still left (settle.sh's
-//! return) calls the store ops below until it is ported (plan phase P167); closerows reads the
-//! active items and the feed owner through items and takes_feed.
+//! item's write stands. The native verbs call them directly, and a return's chain (returnchain.rs) runs
+//! unstart-takes as an op for its read of the rows' owners; closerows reads the active items and the feed owner
+//! through items and takes_feed.
 //!
-//! Exit: 0 done (lines for the caller on stdout, warnings on stderr); 1 the write failed (unstart-row prints
-//! the command to run by hand on stdout; unstart-takes names each row on stderr); 64 a bad call.
+//! Exit: 0 done (lines for the caller on stdout, warnings on stderr); 1 the write failed (unstart-takes names
+//! each row on stderr); 64 a bad call.
 
 use super::admitops::v;
 use super::cli::{read_shared, EX_NO};
@@ -18,18 +18,7 @@ use crate::call::Call;
 use crate::json::{self, Value};
 use std::path::Path;
 
-pub(crate) const OPS: [(&str, &[&str]); 3] = [
-    (
-        "unstart-row",
-        &[
-            "--row",
-            "--profile",
-            "--owner",
-            "--why",
-            "--shaped",
-            "--gates",
-        ],
-    ),
+pub(crate) const OPS: [(&str, &[&str]); 2] = [
     ("unstart-takes", &["--rows", "--held"]),
     (
         "repoint-row",
@@ -193,7 +182,7 @@ pub struct Unstarted {
 
 /// unstart_row: un-start the board row `row` through notes on its profile and lane (the agent owner's flag as
 /// mark_row gives it); given a `why`, drop it undelivered instead (return --drop). `shaped`: the row a
-/// shaped-in-place return hands back (cmd_return), cleaned first (clear_shaping_row); one that cannot be stays
+/// shaped-in-place return hands back (returnchain.rs), cleaned first (clear_shaping_row); one that cannot be stays
 /// started, so no pass reads it open with "Change no code" on it (ar-8899). `gates`, the tags a return just put
 /// on it (space-separated): one an `after/`, `at/` or `ask/` gate holds is un-started and moved into its
 /// sheet's `## Waiting` in one write (`ptask wait --unstart`), so it is never open and held on the board.
@@ -342,24 +331,10 @@ pub(super) fn items(c: &Call) -> Result<Option<Vec<Item>>, String> {
 
 pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     match c.op.as_str() {
-        "unstart-row" => op_unstart_row(c, n),
         "unstart-takes" => op_unstart_takes(c, n),
         "repoint-row" => op_repoint_row(c, n),
         _ => unreachable!("an op outside OPS"),
     }
-}
-
-fn op_unstart_row(c: &Call, n: &dyn Notes) -> Result<i32, String> {
-    let row = c.need("--row")?;
-    let shaped = !row.is_empty() && v(c, "--shaped") == row;
-    let (prof, owner, why) = (v(c, "--profile"), v(c, "--owner"), v(c, "--why"));
-    let u = unstart_row(n, row, prof, owner, why, shaped, v(c, "--gates"));
-    u.warn.iter().for_each(|l| eprintln!("{l}"));
-    if u.ok {
-        return Ok(0);
-    }
-    println!("{}", u.hint);
-    Ok(EX_NO)
 }
 
 fn op_unstart_takes(c: &Call, n: &dyn Notes) -> Result<i32, String> {

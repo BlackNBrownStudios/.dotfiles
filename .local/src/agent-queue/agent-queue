@@ -71,12 +71,12 @@
 #       The check is the proof, so work the human asked for needs no --ask or --quote (the cancel guard, fleet src/queue/cancelverbs.rs), and agent-ask post refuses an approval whose item has this evidence (ar-8459)
 #   drop-evidence <slug> [--text <words>]    what the words give for an active item, one line each (`dup-of <slug>`: a live item of the same project the words name;
 #       `done-by <owner/repo#N>`: a merged PR they name); a lead for drop, not proof it is the same work; exit 1 when there is none
-#   reclose <board>:<key>   the row close a done item's move lost: when the row's newest done item closed ok with no PR and the row was not reopened since (row_reopened), the close-row store op closes it, the item as proof, or un-starts a parent with open children; a row on a plan's rows: line that no item names goes by the newest done ok item on that plan (plan_row_last_done) once nothing of the plan is left to run. Exit 0 when it closed or un-started the row, 1 when it had nothing to close, 2 when the notes log could not be read.
+#   reclose <board>:<key>   the row close a done item's move lost: when the row's newest done item closed ok with no PR and the row was not reopened since (addcheck.rs reopened), the close-row store op closes it, the item as proof, or un-starts a parent with open children; a row on a plan's rows: line that no item names goes by the newest done ok item on that plan (plan_row_last_done) once nothing of the plan is left to run. Exit 0 when it closed or un-started the row, 1 when it had nothing to close, 2 when the notes log could not be read.
 #   return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop]    send an item back to its board: closed cancelled with end_reason: returned, its row un-started
 #       (--drop: dropped), and every queued item after: it (transitively) goes back with it, cancel_cause: "returned with <slug>", never left dead;
 #       the chain record's item-cancelled event says "returned: <why>"; exit 1 when a row stayed started. Each --gate (a board gate tag
 #       pending now) goes onto its row; a return of the caller's own item ($AGENT_QUEUE_ITEM) with a row needs one (ar-7205).
-#       Before a row is un-started, the holds its item still waits on are written onto it as gate tags (return_gates),
+#       Before a row is un-started, the holds its item still waits on are written onto it as gate tags (writers.rs pending_gates),
 #       except a pr: on the item's own PR (pr:/open_pr:), which waits on the item's own merge and is dropped (`set tags=` refuses it too);
 #       an after: slug with no board row refuses the return
 #   outbox-filed <slug> <board>:<id> [profile=<p>] [blocker=yes]   inbox-triage filed the follow-up `#from/<slug>` as that row: each open row gated #outbox/<slug> takes #after/<id> instead
@@ -138,7 +138,7 @@
 #   retask <slug> [task...]    replace a queued item's task (the brief its session gets) and its board row's brief, from args or stdin
 #   comment <slug> [--by <author>] [text...]    add a dated line to an active item's `## Comments` block, from args or stdin: its next run
 #       reads it (show --json `comments`, never in `task`). The author is --by (a caller with no session or item: the hub, agent-web,
-#       a script; `human` by default only at a terminal), else the calling session's id or item (cancel_who)
+#       a script; `human` by default only at a terminal), else the calling session's id or item (setverbs.rs who)
 #   attribute <slug> < changed-paths    credit the item to the registry project whose path owns most of its PR
 #   credit-of <project> < changed-paths  print what attribute would record ("<winner>\t<touches>"), writing nothing
 #   overlaps [--self <slug>]... <row id>...   each row id an active item works or takes, "<id>\t<slug>\t<state>\t<sessions>",
@@ -292,10 +292,10 @@ AQ_PROC_LOCKS="${AQ_PROC_LOCKS:-/proc/locks}"
 AQ_TWIN_SIG=USR1
 
 # finished_ok <slug> [<task>] [<from>] -> why an add is refused: the slug's latest done item closed ok,
-# or, from a board row, the newest done item under any slug on that row (row_last_done) closed ok. A
+# or, from a board row, the newest done item under any slug on that row (owners.rs row_last_done) closed ok. A
 # second item would do landed work again. A failed or cancelled one is a retry and passes, on the slug or
 # the row: an older ok item under a newer returned one is not the row's state (ar-6005 looped 15 times on
-# one). A row reopened after that ok item finished (row_reopened: fleet-triage triage reopens a red
+# one). A row reopened after that ok item finished (addcheck.rs reopened: fleet-triage triage reopens a red
 # that came back) is new work and passes; a log that cannot be read refuses, as before. A recurring
 # item (a nightly pass, a shared red that came back) is new work and says so with --repeat. A slug cut
 # from the task's words (pass the task) is refused only when the words are that item's too: two tasks
@@ -336,9 +336,9 @@ fi
 AQ_ADMISSION_LOG="$AQ_DIR/admission.jsonl"
 
 # A board row waits on its gate tags before it has an item (fleet-dispatch promotes it once `gate` says
-# all clear), and a returned item's holds go back onto its row as gate tags (return_gates). A hashtag
+# all clear), and a returned item's holds go back onto its row as gate tags (writers.rs pending_gates). A hashtag
 # has no colon (notes md.rs tag_span), so each board form is a queue hold with / for its punctuation:
-# gate_board_tag and the Rust queue_tag translate, and the Rust evaluator (hold.rs) stays the one evaluator.
+# the Rust board_tag and queue_tag (tags.rs) translate, and the Rust evaluator (hold.rs) stays the one evaluator.
 
 # ROW_TAGS_JQ: a board row's tags as written (notes board --json .tags_cased). .tags is lower-cased
 # for grouping, but a gate's value is data: an ask id (kxL6vp) or an rbw name keeps its case, and read
@@ -424,18 +424,11 @@ for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; bre
 # make no temp, and one that does fails at its own mktemp in the same TMPDIR.
 scratch_open agent-queue || echo "agent-queue: no scratch dir under ${TMPDIR:-/tmp}; a verb that makes a temp will fail" >&2
 trap 'exit 1' "$AQ_TWIN_SIG"
-# A transition reads origin's copy of its item first (fresh_item). Decided on a clone a sync interval
-# behind, a start, claim or close of an item another host had already moved went to lost/ and tripped
-# store-sync-fresh (ar-3439: a worker's claim started an item 12 seconds after origin held the
-# dispatcher's start, 2026-12-03).
-case "${1:-}" in
-  return) fresh_item "${2:-}" ;;
-esac
 command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
   # A work machine queues nothing, and a client's project is refused off its machine (src/queue/additem.rs add_guard).
   # add is the native verb (fleet src/queue/add.rs, add --plan: planadd.rs), never run through this entry.
-  return | reclose | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  gate) shift; cmd_gate "$@" ;;
   glue | outbox-filed | settle-after | phases-resolve) v="${1//-/_}"; shift; "cmd_$v" "$@" ;;
   release-waiting | held-tasks) hold_run "$@" ;;
   backfill-briefs) shift; aq_store backfill-briefs --map "$AQ_MAP" --in-session "$(caller_in_session && echo 1)" -- "$@" ;;

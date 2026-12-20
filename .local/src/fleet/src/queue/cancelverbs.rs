@@ -1,16 +1,12 @@
-//! agent-queue `cancel`, `drop` and `drop-evidence`, native, and the store ops of a cancel the bash verbs
-//! still call (return, reclose and settle-after in lib/settle.sh): cancel-guard, cancel-close, dead-cause and
-//! dead-root. The guards and stamps of P161 (close.rs: cancel-check, cancel-why, close-stamp, the row refusal)
-//! are called in process. Each refusal says what the bash verb said (`agent-queue: <why>` on stderr, exit 1); a
-//! lock that stays busy exits 75. A verb takes the exclusive queue lock for its writes (drop-evidence the shared
-//! one, for its item reads only). drop's --done-by check and `agent-ask said` run before the lock; the open-PR
-//! guard reads the forge under it, as the bash verb did.
+//! agent-queue `cancel`, `drop` and `drop-evidence`, native, and the store ops of a cancel settle-after's bash
+//! still calls (lib/settle.sh): dead-root and return-chain (run in returnchain.rs). A cancel's close and the cause an item is already
+//! dead of are called in process here and by a return (returnchain.rs), as are the guards and stamps of P161
+//! (close.rs: cancel_refusal, cancel_why, close-stamp, the row refusal). Each refusal says what the bash verb
+//! said (`agent-queue: <why>` on stderr, exit 1); a lock that stays busy exits 75. A verb takes the exclusive
+//! queue lock for its writes (drop-evidence the shared one, for its item reads only). drop's --done-by check and
+//! `agent-ask said` run before the lock; the open-PR guard reads the forge under it, as the bash verb did.
 //!
-//! The store ops: cancel-guard <file> --ask <id> --quote <words> exits 0 when the cancel may go on;
-//! cancel-close <file> --why --by --cause --end --aq-by closes an active item as cancelled (the caller holds
-//! the lock and has checked --why); dead-cause <file> prints why the item is already dead, nothing when it is
-//! not; dead-root <file> prints `<slug> <status>` of the first after: slug that closed other than ok, exit 1
-//! when none did.
+//! The store ops: dead-root <file> prints `<slug> <status>` of the first after: slug that closed other than ok, exit 1 when none did.
 
 use super::add::Setting;
 use super::addops::die;
@@ -43,15 +39,23 @@ const PR_REF: &str = "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+";
 const PR_URL: &str = "://[^/ ]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+";
 
 /// The ops, each with whether it reads the hold world, and its own flags.
-const OPS: [(&str, bool, &[&str]); 4] = [
-    ("cancel-guard", true, &["--ask", "--quote"]),
-    (
-        "cancel-close",
-        true,
-        &["--why", "--by", "--cause", "--end", "--aq-by", "--held"],
-    ),
-    ("dead-cause", true, &[]),
+const OPS: [(&str, bool, &[&str]); 2] = [
     ("dead-root", true, &[]),
+    (
+        "return-chain",
+        true,
+        &[
+            "--slug",
+            "--why",
+            "--ask",
+            "--drop",
+            "--failed",
+            "--cause",
+            "--files",
+            "--aq-by",
+            "--unlock-fd",
+        ],
+    ),
 ];
 
 /// The op `c` names, none when it is not one of these.
@@ -63,32 +67,12 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
 }
 
 fn run_op(c: &Call) -> Result<i32, String> {
+    if c.op == "return-chain" {
+        return super::returnchain::run_op(c);
+    }
     let w = hold_world(c)?;
     let f = Path::new(c.word(0, "an item file")?);
-    let v = |k: &str| c.flag(k).unwrap_or("");
-    let rc = |r: Result<(), i32>| r.err().unwrap_or(0);
     Ok(match c.op.as_str() {
-        "cancel-guard" => rc(guard(&w, f, v("--ask"), v("--quote"))),
-        "cancel-close" => {
-            let mut s = match reads::setting() {
-                Ok(s) => s,
-                Err(rc) => return Ok(rc),
-            };
-            s.dir = w.dir.clone();
-            let shut = Close {
-                why: v("--why"),
-                by: v("--by"),
-                cause: v("--cause"),
-                end: v("--end"),
-                as_: "",
-                aq_by: v("--aq-by"),
-            };
-            rc(close(&s, f, &shut))
-        }
-        "dead-cause" => {
-            print!("{}", dead_cause(&w, f));
-            0
-        }
         "dead-root" => match dead_root(&w, f) {
             Some((s, st)) => {
                 print!("{s} {st}");
@@ -101,7 +85,7 @@ fn run_op(c: &Call) -> Result<i32, String> {
 }
 
 /// A flag's value, `${2:?<need>}`: refused when it is missing or empty.
-fn value<'a>(args: &'a [String], i: usize, need: &str) -> Result<&'a str, i32> {
+pub(super) fn value<'a>(args: &'a [String], i: usize, need: &str) -> Result<&'a str, i32> {
     match args.get(i + 1) {
         Some(v) if !v.is_empty() => Ok(v),
         _ => Err(die(need)),
@@ -417,13 +401,13 @@ fn pr_refs(text: &str) -> Vec<String> {
 
 /// A cancel's close: its why (checked), who cancelled it, the cause it was already dead of, the end of a
 /// return, its cancel_as:, and the entry's AGENT_QUEUE_BY.
-struct Close<'a> {
-    why: &'a str,
-    by: &'a str,
-    cause: &'a str,
-    end: &'a str,
-    as_: &'a str,
-    aq_by: &'a str,
+pub(super) struct Close<'a> {
+    pub(super) why: &'a str,
+    pub(super) by: &'a str,
+    pub(super) cause: &'a str,
+    pub(super) end: &'a str,
+    pub(super) as_: &'a str,
+    pub(super) aq_by: &'a str,
 }
 
 /// The close of a verb's own cancel or drop: the cause it was already dead of, no end, the entry's
@@ -443,7 +427,7 @@ fn close_as(s: &Setting, w: &World, f: &Path, why: &str, by: &str, as_: &str) ->
 /// Close an active item as cancelled: its window or session when it owns one, then status, cancelled_by:,
 /// cancel_why:, cancel_as:, cancel_cause: and, for a return, end_reason:. The caller holds the lock and has
 /// checked the why.
-fn close(s: &Setting, f: &Path, c: &Close) -> Result<(), i32> {
+pub(super) fn close(s: &Setting, f: &Path, c: &Close) -> Result<(), i32> {
     let fs = f.to_string_lossy().into_owned();
     let slug = store::field(f, "slug");
     let owned = Owned::read(s, f);
@@ -628,7 +612,7 @@ fn dead_root(w: &World, f: &Path) -> Option<(String, String)> {
 /// Why an item about to be cancelled is already dead, from the file alone: the first slug in its after: that
 /// closed other than ok, and what that item recorded: its own cancel_cause: when it was itself a cascade, so the
 /// root cause is carried down a chain, else who closed it and why. Empty when no after: slug closed dead.
-fn dead_cause(w: &World, f: &Path) -> String {
+pub(super) fn dead_cause(w: &World, f: &Path) -> String {
     let Some((s, st)) = dead_root(w, f) else {
         return String::new();
     };

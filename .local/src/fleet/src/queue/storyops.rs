@@ -3,11 +3,11 @@
 //! nothing, as the shell variable it stands for held it.
 //!
 //! Exit: 0 done (lines for the caller on stdout, warnings on stderr); 1 a refusal as `die` said it
-//! (link-row), or no answer (project-board); 64 a bad call, and a queue that could not be read (the wrapper's
+//! (link-row); 64 a bad call, and a queue that could not be read (the wrapper's
 //! store_rc stops the command on it).
 
 use super::admitops::v;
-use super::cli::{read_shared, EX_NO};
+use super::cli::read_shared;
 use super::owners;
 use super::story::{self, Notes, Said};
 use super::storyfile::{self, Filing};
@@ -17,8 +17,7 @@ use project_map::Registry;
 use std::cell::RefCell;
 use std::path::Path;
 
-pub(crate) const OPS: [(&str, &[&str]); 8] = [
-    ("project-board", &["--project", "--map"]),
+pub(crate) const OPS: [(&str, &[&str]); 7] = [
     (
         "file-story",
         &[
@@ -112,7 +111,6 @@ pub(super) fn row_owner(
 
 pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     match c.op.as_str() {
-        "project-board" => Ok(project_board(c)),
         "file-story" => file_story(c, n),
         "link-row" => link_row(c, n),
         "prior-story" => prior_story(c, n),
@@ -125,13 +123,6 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
         ))),
         _ => prio_op(c, n),
     }
-}
-
-fn project_board(c: &Call) -> i32 {
-    let Some(r) = registry(c) else { return EX_NO };
-    let (b, l, k) = story::project_board(&r, v(c, "--project"));
-    println!("{b}\t{l}\t{k}");
-    0
 }
 
 /// The values of an add as file_story takes them.
@@ -291,20 +282,6 @@ mod tests {
             a.extend(extra);
             exit(d, &a)
         };
-        assert_eq!(go("project-board", &["--project", "dotfiles"]), 0);
-        assert_eq!(
-            exit(
-                d,
-                &[
-                    "project-board",
-                    "--project",
-                    "x",
-                    "--map",
-                    "/nonexistent.json"
-                ]
-            ),
-            1
-        );
         // A project with no lab refuses a linked row, as `die` did.
         let link = [
             "--held",
@@ -328,10 +305,6 @@ mod tests {
         // A flag the op does not take is a bad call.
         assert_eq!(
             exit(d, &["takes-warn", "--nope", "x"]),
-            crate::call::EX_USAGE
-        );
-        assert_eq!(
-            exit(d, &["project-board", "--title", "x"]),
             crate::call::EX_USAGE
         );
     }

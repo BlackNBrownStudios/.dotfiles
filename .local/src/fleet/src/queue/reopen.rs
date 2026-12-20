@@ -39,7 +39,7 @@ const REOPEN_USAGE: &str =
 const START_USAGE: &str = "usage: agent-queue start <slug>";
 /// The close's own headers, which a reopen takes off.
 const CLOSE_DROPS: [&str; 4] = ["status", "finished", "outcome", "close_why"];
-/// The cancel stamps a return (cmd_return) left, off with a returned close.
+/// The cancel stamps a return (returnverbs.rs) left, off with a returned close.
 const RETURN_DROPS: [&str; 5] = [
     "end_reason",
     "cancelled_by",
@@ -207,7 +207,7 @@ fn unland_pr(
     ))
 }
 
-/// is_returned: the item closed returned to its board row (cmd_return), not cancelled for good.
+/// is_returned: the item closed returned to its board row (returnverbs.rs), not cancelled for good.
 fn is_returned(f: &Path) -> bool {
     store::field(f, "status") == "cancelled" && store::field(f, "end_reason") == "returned"
 }
