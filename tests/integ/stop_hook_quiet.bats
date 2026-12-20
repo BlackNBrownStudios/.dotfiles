@@ -28,7 +28,8 @@ setup() {
 
   # The subject sources this by absolute $HOME path, mirroring the stow layout.
   mkdir -p "$HOME/.config/shared-hooks"
-  cp "$REPO_ROOT/.config/shared-hooks/"{project-name.sh,stop-session-changes.py} "$HOME/.config/shared-hooks/"
+  cp "$REPO_ROOT/.config/shared-hooks/stop-session-changes.py" "$HOME/.config/shared-hooks/"
+  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
   mkdir -p "$HOME/.local/lib"
   ln -s "$REPO_ROOT/.local/lib/settings.sh" "$HOME/.local/lib/settings.sh"   # a link: it runs the agent-core beside its real path
   ln -s "$REPO_ROOT/.local/lib/agent-store.sh" "$HOME/.local/lib/agent-store.sh"   # settings.sh resolves its store through it

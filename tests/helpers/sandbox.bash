@@ -379,11 +379,8 @@ sandbox_stubs() {
   done
   # agent-ask is the built Rust front alone (no bash folder since ar-10168), as the repo has it.
   sandbox_split_tool agent-ask shared
-  # agent-core is the shared verbs the bash libs call (proof, live sessions, transcripts, the state doc, the roster), found on PATH like agent-ask; settings.sh and project-name.sh call the repo's own build beside them instead.
+  # agent-core is the shared verbs the bash libs call (proof, live sessions, transcripts, the state doc, the roster), found on PATH like agent-ask; settings.sh and project-name.sh call the build beside them, so a test that deploys either links it from the repo rather than copying it.
   sandbox_split_tool agent-core shared
-  # A test that copies project-name.sh into $HOME/.config/shared-hooks has $HOME as the checkout beside it, as a stowed host
-  # does (~/.local/bin/agent-core), so $HOME/.local/bin holds the repo's build for it.
-  mkdir -p "$HOME/.local/bin" && ln -sfn "$REPO_ROOT/.local/bin/agent-core" "$HOME/.local/bin/agent-core"
 
   # The copies source ../lib/*.sh and the registry resolver relative to themselves, which
   # in a copy is $SANDBOX/lib. Point both at the repo's own.
