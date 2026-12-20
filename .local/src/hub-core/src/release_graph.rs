@@ -345,6 +345,9 @@ pub struct LabVersion {
     pub prs: Vec<u64>,
     /// Its place on the line, as [`Tag::provenance`].
     pub provenance: String,
+    /// The version its rows moved to when the roll closed this one with no cut (`<!-- uncut:
+    /// v0.6.1 -->` in the note); None for a version that was cut.
+    pub uncut: Option<String>,
 }
 
 /// What [`Graph::check`] holds the graph to beyond the stores it joins. A field left empty

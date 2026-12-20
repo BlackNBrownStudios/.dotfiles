@@ -217,7 +217,8 @@ fn unmatched_glob(p: &str, line: &Line, versions: &[LabVersion]) -> Option<Strin
 }
 
 /// The lab versions frozen since `since` whose line has no tag, and the rows whose PR the line's
-/// tags do not ship in that version.
+/// tags do not ship in that version. A version the roll recorded as closed uncut (`uncut`) needs
+/// no tag, and its rows ship in the version they moved to or an earlier one.
 fn version_findings(p: &str, line: &Line, versions: &[LabVersion], since: i64) -> Vec<String> {
     let mut out = vec![];
     let frozen = versions
@@ -225,12 +226,14 @@ fn version_findings(p: &str, line: &Line, versions: &[LabVersion], since: i64) -
         .filter(|v| v.rolled.is_some_and(|r| r >= since) && !legacy(&v.provenance));
     for v in frozen {
         let bare = v.version.trim_start_matches('v');
-        if !line.tags.iter().any(|t| t.version == bare) {
+        let uncut = v.uncut.as_deref().map(|u| u.trim_start_matches('v'));
+        if uncut.is_none() && !line.tags.iter().any(|t| t.version == bare) {
             out.push(format!("{p} lab {}: no tag of the line", v.version));
         }
+        let ships_in = uncut.unwrap_or(bare);
         for n in &v.prs {
             match line.tags.iter().find(|t| t.prs.contains(n)) {
-                Some(t) if !shipped_by(&t.version, bare) => out.push(format!(
+                Some(t) if !shipped_by(&t.version, ships_in) => out.push(format!(
                     "{p} lab {}: row PR #{n} shipped in {}",
                     v.version, t.tag
                 )),
