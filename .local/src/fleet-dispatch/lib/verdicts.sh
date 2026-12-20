@@ -9,7 +9,7 @@
 # verdict held runner-score red for 24h. A row the calls could not judge gets an `error` verdict
 # saying why: the call failed, the reply named no rule of the policy, or both calls left it out.
 judge() {
-  local cands="$1" verdicts cid rc missing left rules caps
+  local cands="$1" verdicts cid rc missing left rules caps psig
   [ -n "$cands" ] || return 0
   # Over the cap, each project's best-ranked row (RANK_JQ) in turn, then each one's second, and so
   # on: in rank order alone the cap re-judged the same agent-runtime rows and never reached notes-cockpit.
@@ -27,13 +27,14 @@ judge() {
   [ -z "$DISPATCH_SCHEMA" ] || jq -e '.properties.verdicts.type == "array"' "$DISPATCH_SCHEMA" >/dev/null 2>&1 ||
     { JUDGE_WHY="no readable schema with a verdicts array at $DISPATCH_SCHEMA"; say "$JUDGE_WHY"; return 1; }
   mkdir -p "$DIR"
+  psig=$(policy_sig)
   cid=$(judge_call_id)
-  judge_ask "$cands" "$cid" "$rules" "$caps"; rc=$?
+  judge_ask "$cands" "$cid" "$rules" "$caps" "$psig"; rc=$?
   # A budget stop is no verdict on any row, so it leaves no error line and they are judged again.
   if [ "$rc" = "$EX_BUDGET" ]; then touch "$VERDICTS"; say "judge $JUDGE_WHY"; return "$rc"; fi
   # A pass that could not judge must not read as "no row qualifies".
   if [ "$rc" != 0 ] || [ -z "$JUDGE_VERDICTS" ]; then
-    dispatch_store verdict-errors --reason "$JUDGE_WHY" --call "$cid" --policy "$(policy_sig)" <<<"$cands" >> "$VERDICTS"
+    dispatch_store verdict-errors --reason "$JUDGE_WHY" --call "$cid" --policy "$psig" <<<"$cands" >> "$VERDICTS"
     say "judge $JUDGE_WHY for $(wc -l <<<"$cands") row(s)${JUDGE_REPLY:+: $JUDGE_REPLY}"; return 1
   fi
   verdicts=$JUDGE_VERDICTS
@@ -43,18 +44,18 @@ judge() {
   [ -n "$missing" ] || return 0
   say "judge: the reply left out $(wc -l <<<"$missing") row(s), asking again for them"
   cid=$(judge_call_id)
-  judge_ask "$missing" "$cid" "$rules" "$caps"; rc=$?
+  judge_ask "$missing" "$cid" "$rules" "$caps" "$psig"; rc=$?
   # A retry stopped at its budget leaves no error line either; the pass names the stop (settle).
   if [ "$rc" = "$EX_BUDGET" ]; then JUDGE_WHY="the retry for $(wc -l <<<"$missing") left-out row(s) $JUDGE_WHY"; say "judge: $JUDGE_WHY"; return "$rc"; fi
   if [ "$rc" != 0 ]; then
-    dispatch_store verdict-errors --reason "the reply had no verdict for this row, and the retry $JUDGE_WHY" --call "$cid" \
-      --policy "$(policy_sig)" <<<"$missing" >> "$VERDICTS"
+    dispatch_store verdict-errors --reason "the reply had no verdict for this row, and the retry $JUDGE_WHY" \
+      --call "$cid" --policy "$psig" <<<"$missing" >> "$VERDICTS"
     return 0
   fi
   [ -z "$JUDGE_VERDICTS" ] || { printf '%s\n' "$JUDGE_VERDICTS" >> "$VERDICTS"; size_back "$missing" "$JUDGE_VERDICTS"; }
   left=$(dispatch_store judge-missing --got <(printf '%s\n' "$JUDGE_VERDICTS") <<<"$missing") || left=$missing
   [ -z "$left" ] || dispatch_store verdict-errors --reason "neither the reply nor its retry had a verdict for this row" \
-    --call "$cid" --policy "$(policy_sig)" <<<"$left" >> "$VERDICTS"
+    --call "$cid" --policy "$psig" <<<"$left" >> "$VERDICTS"
 }
 
 # judge_work <rows> -> the prompt block that lists, under each numbered row, the DISPATCH_TWIN_TOP queue items of its
@@ -93,7 +94,7 @@ judge_work() {
     { say "judge: could not match the rows to the queue, so no row is shown the work near it"; return 0; }
 }
 
-# judge_ask <rows> <call id> <policy rule ids> <capability names> -- one model call for <rows>; on success sets
+# judge_ask <rows> <call id> <policy rule ids> <capability names> <policy sig> -- one model call for <rows>; on success sets
 # JUDGE_VERDICTS to the reply's verdict lines for <rows> (a rule the policy lacks is an `error` line, a
 # capability not among the names is recorded empty;
 # a verdict on a row not asked is dropped, so a retry cannot re-record one judged already), else
@@ -137,7 +138,7 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
     else
       # The reply is the schema's one object (SCHEMA in the agent's conf); prose yields no verdicts.
       JUDGE_VERDICTS=$(dispatch_store judge-rows --rows <(printf '%s\n' "$1") --call "$2" --rules "$3" --caps "$4" \
-        --policy "$(policy_sig)" <<<"$out")
+        --policy "$5" <<<"$out")
       [ -n "$JUDGE_VERDICTS" ] || { why="the reply had no verdicts"; JUDGE_REPLY=${out:0:200}; }
     fi
   fi

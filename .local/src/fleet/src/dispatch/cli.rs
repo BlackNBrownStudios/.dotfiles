@@ -160,17 +160,19 @@ const OPS: &[(&str, &[&str], usize, Op)] = &[
         &["--reason", "--call", "--policy"],
         0,
         |c| {
-            let at = clock::local_is(clock::now());
-            let s = stamp(c, &at)?;
-            lines(verdicts::errors(&c.stdin_text()?, need(c, "--reason")?, &s))
+            lines(verdicts::errors(
+                &c.stdin_text()?,
+                need(c, "--reason")?,
+                &stamp(c)?,
+            ))
         },
     ),
 ];
 
 /// The stamp of a judge call's lines: now, and the call's `--policy` and `--call`.
-fn stamp<'a>(c: &'a Call, at: &'a str) -> Result<verdicts::Stamp<'a>, String> {
+fn stamp(c: &Call) -> Result<verdicts::Stamp<'_>, String> {
     Ok(verdicts::Stamp {
-        at,
+        at: clock::local_is(clock::now()),
         policy: need(c, "--policy")?,
         call: need(c, "--call")?,
     })
@@ -178,13 +180,12 @@ fn stamp<'a>(c: &'a Call, at: &'a str) -> Result<verdicts::Stamp<'a>, String> {
 
 fn judge_rows(c: &Call) -> Result<i32, String> {
     let rows = c.read_file("rows", need(c, "--rows")?)?;
-    let at = clock::local_is(clock::now());
     lines(verdicts::judged(
         &c.stdin_text()?,
         &rows,
         &json_of(c, "--rules")?,
         &json_of(c, "--caps")?,
-        &stamp(c, &at)?,
+        &stamp(c)?,
     ))
 }
 

@@ -121,7 +121,7 @@ pub fn missing(rows: &str, got: &str) -> Vec<String> {
 
 /// What each line a judge call writes carries besides its row: when, under which policy, by which call.
 pub struct Stamp<'a> {
-    pub at: &'a str,
+    pub at: String,
     pub policy: &'a str,
     pub call: &'a str,
 }
@@ -136,15 +136,15 @@ fn elems(v: &Value) -> Vec<&Value> {
 }
 
 /// The error line of `row`: `{project, owner, key, verdict: "error", reason, at, policy, line, judge_call}`.
-fn error(row: &Value, reason: String, line: Value, s: &Stamp) -> String {
+fn error(row: &Value, reason: &str, line: Value, s: &Stamp) -> String {
     let f = |k: &'static str| (k, row.at(k).clone());
     Value::obj(vec![
         f("project"),
         f("owner"),
         f("key"),
         ("verdict", Value::Str("error".into())),
-        ("reason", Value::Str(reason)),
-        ("at", Value::Str(s.at.into())),
+        ("reason", Value::Str(reason.into())),
+        ("at", Value::Str(s.at.clone())),
         ("policy", Value::Str(s.policy.into())),
         ("line", line),
         ("judge_call", Value::Str(s.call.into())),
@@ -158,8 +158,7 @@ pub fn errors(rows: &str, reason: &str, s: &Stamp) -> Vec<String> {
     json::values(rows)
         .iter()
         .map_while(|r| {
-            matches!(r, Value::Obj(_))
-                .then(|| error(r, reason.to_string(), r.at("line").clone(), s))
+            matches!(r, Value::Obj(_)).then(|| error(r, reason, r.at("line").clone(), s))
         })
         .collect()
 }
@@ -178,6 +177,7 @@ pub fn judged(reply: &str, rows: &str, rules: &Value, caps: &Value, s: &Stamp) -
         }
     }
     let cand = |k: &str| cands.iter().find(|c| key(c) == k);
+    let (rules, caps) = (elems(rules), elems(caps));
     let mut out = Vec::new();
     for v in json::values(reply) {
         match v {
@@ -189,41 +189,32 @@ pub fn judged(reply: &str, rows: &str, rules: &Value, caps: &Value, s: &Stamp) -
             let named = ["project", "owner", "key"]
                 .iter()
                 .all(|k| matches!(x.at(k), Value::Str(_)));
-            let ruled = ["dispatch", "skip"]
-                .iter()
-                .any(|d| x.at("verdict").as_str() == Some(*d));
-            let k = key(x);
-            let Some(c) = cand(&k).filter(|_| named && ruled) else {
+            let ruled = matches!(x.at("verdict").as_str(), Some("dispatch" | "skip"));
+            if !(named && ruled) {
                 continue;
-            };
-            out.push(verdict_line(x, c, rules, caps, s));
+            }
+            if let Some(c) = cand(&key(x)) {
+                out.push(verdict_line(x, c, &rules, &caps, s));
+            }
         }
     }
     out
 }
 
-/// jq's `. // ""`: null and false read as the empty string.
-fn or_empty(v: &Value) -> Value {
-    match v {
-        Value::Null | Value::Bool(false) => Value::Str(String::new()),
-        other => other.clone(),
-    }
-}
-
 /// One kept verdict `x` on candidate `c`: its fields with the candidate's line and dsig, a
 /// capability `caps` does not name recorded empty, or an error line when `rules` lacks its rule.
-fn verdict_line(x: &Value, c: &Value, rules: &Value, caps: &Value, s: &Stamp) -> String {
-    let rule = x.at("rule");
-    if !elems(rules).contains(&rule) {
-        let why = format!("rule {} is not in the policy", or_empty(rule).to_json());
-        return error(x, why, c.at("line").clone(), s);
+fn verdict_line(x: &Value, c: &Value, rules: &[&Value], caps: &[&Value], s: &Stamp) -> String {
+    let empty = Value::Str(String::new());
+    if !rules.contains(&x.at("rule")) {
+        let why = format!(
+            "rule {} is not in the policy",
+            x.or("rule", &empty).to_json()
+        );
+        return error(x, &why, c.at("line").clone(), s);
     }
-    let cap = or_empty(x.at("capability"));
-    let cap = if elems(caps).contains(&&cap) {
-        cap
-    } else {
-        Value::Str(String::new())
-    };
+    let cap = Some(x.or("capability", &empty))
+        .filter(|v| caps.contains(v))
+        .unwrap_or(&empty);
     let f = |k: &'static str| (k, x.at(k).clone());
     Value::obj(vec![
         f("project"),
@@ -234,11 +225,11 @@ fn verdict_line(x: &Value, c: &Value, rules: &Value, caps: &Value, s: &Stamp) ->
         f("area"),
         f("clear"),
         f("agent_only"),
-        ("capability", cap),
+        ("capability", cap.clone()),
         f("verdict"),
         f("rule"),
         f("reason"),
-        ("at", Value::Str(s.at.into())),
+        ("at", Value::Str(s.at.clone())),
         ("policy", Value::Str(s.policy.into())),
         ("line", c.at("line").clone()),
         ("dsig", c.at("dsig").clone()),
@@ -340,25 +331,27 @@ mod tests {
         assert_eq!(missing(rows, "\n").len(), 2);
     }
 
-    const S: Stamp = Stamp {
-        at: "2026-12-19T10:00:00-08:00",
-        policy: "sig",
-        call: "c1",
-    };
+    fn s() -> Stamp<'static> {
+        Stamp {
+            at: "2026-12-19T10:00:00-08:00".into(),
+            policy: "sig",
+            call: "c1",
+        }
+    }
 
     #[test]
     fn errors_name_each_row_with_its_line_and_the_stamp() {
         let rows = "{\"project\":\"p\",\"owner\":\"o\",\"key\":\"a\",\"line\":\"L\",\"tier\":1}\n";
         assert_eq!(
-            errors(rows, "the reply had no verdicts", &S),
+            errors(rows, "the reply had no verdicts", &s()),
             vec![
                 r#"{"project":"p","owner":"o","key":"a","verdict":"error","reason":"the reply had no verdicts","at":"2026-12-19T10:00:00-08:00","policy":"sig","line":"L","judge_call":"c1"}"#
             ]
         );
         // NEGATIVE CONTROL: no rows is no lines, and a row that is no object ends them
-        assert!(errors("\n", "x", &S).is_empty());
+        assert!(errors("\n", "x", &s()).is_empty());
         assert_eq!(
-            errors("{\"key\":\"a\"} 3 {\"key\":\"b\"}", "x", &S).len(),
+            errors("{\"key\":\"a\"} 3 {\"key\":\"b\"}", "x", &s()).len(),
             1
         );
     }
@@ -379,7 +372,7 @@ mod tests {
             verdict("a", r#","tier":1,"capability":"pay","reason":"small""#),
             verdict("b", r#","capability":"nope""#)
         );
-        let got = judged(&reply, &rows, &j(r#"["fits"]"#), &j(r#"["","pay"]"#), &S);
+        let got = judged(&reply, &rows, &j(r#"["fits"]"#), &j(r#"["","pay"]"#), &s());
         assert_eq!(
             got,
             vec![
@@ -394,7 +387,15 @@ mod tests {
         let rows = cand("a");
         let rules = j(r#"["fits"]"#);
         let caps = j(r#"[""]"#);
-        let one = |v: &str| judged(&format!("{{\"verdicts\":[{v}]}}"), &rows, &rules, &caps, &S);
+        let one = |v: &str| {
+            judged(
+                &format!("{{\"verdicts\":[{v}]}}"),
+                &rows,
+                &rules,
+                &caps,
+                &s(),
+            )
+        };
         assert!(one(&verdict("zz", "")).is_empty());
         assert!(
             one(r#"{"project":"g","owner":"h","key":"a","verdict":"maybe","rule":"fits"}"#)
@@ -424,23 +425,23 @@ mod tests {
         let v = verdict("a", "");
         // verdicts as an object's values, a null value passed by, text after a value ends the stream
         let reply = format!("null {{\"verdicts\":{{\"x\":{v}}}}} junk {{\"verdicts\":[{v}]}}");
-        assert_eq!(judged(&reply, &rows, &rules, &caps, &S).len(), 1);
+        assert_eq!(judged(&reply, &rows, &rules, &caps, &s()).len(), 1);
         // a value that is no object ends it, as jq's `.verdicts` errors there
         let reply = format!("[1] {{\"verdicts\":[{v}]}}");
-        assert!(judged(&reply, &rows, &rules, &caps, &S).is_empty());
+        assert!(judged(&reply, &rows, &rules, &caps, &s()).is_empty());
         // the marker-wrapped reply of old yields nothing
         assert!(judged(
             &format!("DISPATCH-VERDICTS-START\n{v}\n"),
             &rows,
             &rules,
             &caps,
-            &S
+            &s()
         )
         .is_empty());
         // NEGATIVE CONTROL: rows that are not all JSON objects keep nothing, as jq -s failed on them
         let reply = format!("{{\"verdicts\":[{v}]}}");
-        assert!(judged(&reply, &format!("{rows}oops\n"), &rules, &caps, &S).is_empty());
-        assert_eq!(judged(&reply, &rows, &rules, &caps, &S).len(), 1);
+        assert!(judged(&reply, &format!("{rows}oops\n"), &rules, &caps, &s()).is_empty());
+        assert_eq!(judged(&reply, &rows, &rules, &caps, &s()).len(), 1);
     }
 
     #[test]
