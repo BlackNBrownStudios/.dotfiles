@@ -100,7 +100,7 @@ judge_work() {
 # JUDGE_WHY to why and returns the call's code (EX_BUDGET for a budget stop). JUDGE_REPLY is the
 # reply's head, for the log line of a reply with no verdicts.
 judge_ask() {
-  local rows n prompt wd out rc err why="" schema=()
+  local rows n prompt wd out rc=1 err why="" schema=()
   JUDGE_VERDICTS='' JUDGE_REPLY=''
   # Rows are numbered and counted: on 2026-11-07 two 40-row passes came back with 39 verdicts,
   # each dropping one row whole (hc-122, ar-269), and a dropped row is asked for again.
@@ -126,18 +126,23 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
     dispatch_store judge-schema --schema "$DISPATCH_SCHEMA" --n "$n" --rules "$3" --caps "$4" > "$wd/schema.json" || { rm -rf -- "$wd"; why="could not read the schema at $DISPATCH_SCHEMA"; }
     schema=(--schema "$wd/schema.json")
   fi
-  [ -z "$why" ] || { JUDGE_WHY=$why; return 1; }
-  # shellcheck disable=SC2086 # the command is a word list by design (overridable in tests)
-  out=$(cd "$wd" && AGENTCTL_CALL_ID="$2" $DISPATCH_JUDGE_CMD ${schema[@]+"${schema[@]}"} -p "$prompt" 2>"$wd/err")
-  rc=$?
-  err=$(head -c 200 "$wd/err" | tr '\n' ' ')
-  rm -rf -- "$wd"
-  if [ "$rc" = "$EX_BUDGET" ]; then JUDGE_WHY="stopped at its budget"; return "$rc"; fi
-  if [ "$rc" != 0 ]; then JUDGE_WHY="call failed (exit $rc)${err:+: $err}"; return "$rc"; fi
-  # The reply is the schema's one object (SCHEMA in the agent's conf); prose yields no verdicts.
-  JUDGE_VERDICTS=$(dispatch_store judge-rows --rows <(printf '%s\n' "$1") --call "$2" --rules "$3" --caps "$4" \
-    --policy "$(policy_sig)" <<<"$out")
-  [ -n "$JUDGE_VERDICTS" ] || { JUDGE_WHY="the reply had no verdicts"; JUDGE_REPLY=${out:0:200}; }
+  if [ -z "$why" ]; then
+    # shellcheck disable=SC2086 # the command is a word list by design (overridable in tests)
+    out=$(cd "$wd" && AGENTCTL_CALL_ID="$2" $DISPATCH_JUDGE_CMD ${schema[@]+"${schema[@]}"} -p "$prompt" 2>"$wd/err")
+    rc=$?
+    err=$(head -c 200 "$wd/err" | tr '\n' ' ')
+    rm -rf -- "$wd"
+    if [ "$rc" = "$EX_BUDGET" ]; then why="stopped at its budget"
+    elif [ "$rc" != 0 ]; then why="call failed (exit $rc)${err:+: $err}"
+    else
+      # The reply is the schema's one object (SCHEMA in the agent's conf); prose yields no verdicts.
+      JUDGE_VERDICTS=$(dispatch_store judge-rows --rows <(printf '%s\n' "$1") --call "$2" --rules "$3" --caps "$4" \
+        --policy "$(policy_sig)" <<<"$out")
+      [ -n "$JUDGE_VERDICTS" ] || { why="the reply had no verdicts"; JUDGE_REPLY=${out:0:200}; }
+    fi
+  fi
+  [ -z "$why" ] || JUDGE_WHY=$why
+  return "$rc"
 }
 
 # size_back <candidates> <verdicts> -- tag each unsized row (with an id) the judge sized with that

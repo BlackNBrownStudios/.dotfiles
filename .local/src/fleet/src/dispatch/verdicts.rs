@@ -196,49 +196,55 @@ pub fn judged(reply: &str, rows: &str, rules: &Value, caps: &Value, s: &Stamp) -
             let Some(c) = cand(&k).filter(|_| named && ruled) else {
                 continue;
             };
-            let cap = match x.at("capability") {
-                Value::Null | Value::Bool(false) => Value::Str(String::new()),
-                other => other.clone(),
-            };
-            let cap = if elems(caps).contains(&&cap) {
-                cap
-            } else {
-                Value::Str(String::new())
-            };
-            let rule = x.at("rule");
-            if !elems(rules).contains(&rule) {
-                let shown = match rule {
-                    Value::Null | Value::Bool(false) => Value::Str(String::new()),
-                    other => other.clone(),
-                };
-                let why = format!("rule {} is not in the policy", shown.to_json());
-                out.push(error(x, why, c.at("line").clone(), s));
-                continue;
-            }
-            let f = |k: &'static str| (k, x.at(k).clone());
-            let line = Value::obj(vec![
-                f("project"),
-                f("owner"),
-                f("key"),
-                f("tier"),
-                f("size"),
-                f("area"),
-                f("clear"),
-                f("agent_only"),
-                ("capability", cap),
-                f("verdict"),
-                f("rule"),
-                f("reason"),
-                ("at", Value::Str(s.at.into())),
-                ("policy", Value::Str(s.policy.into())),
-                ("line", c.at("line").clone()),
-                ("dsig", c.at("dsig").clone()),
-                ("judge_call", Value::Str(s.call.into())),
-            ]);
-            out.push(line.to_json());
+            out.push(verdict_line(x, c, rules, caps, s));
         }
     }
     out
+}
+
+/// jq's `. // ""`: null and false read as the empty string.
+fn or_empty(v: &Value) -> Value {
+    match v {
+        Value::Null | Value::Bool(false) => Value::Str(String::new()),
+        other => other.clone(),
+    }
+}
+
+/// One kept verdict `x` on candidate `c`: its fields with the candidate's line and dsig, a
+/// capability `caps` does not name recorded empty, or an error line when `rules` lacks its rule.
+fn verdict_line(x: &Value, c: &Value, rules: &Value, caps: &Value, s: &Stamp) -> String {
+    let rule = x.at("rule");
+    if !elems(rules).contains(&rule) {
+        let why = format!("rule {} is not in the policy", or_empty(rule).to_json());
+        return error(x, why, c.at("line").clone(), s);
+    }
+    let cap = or_empty(x.at("capability"));
+    let cap = if elems(caps).contains(&&cap) {
+        cap
+    } else {
+        Value::Str(String::new())
+    };
+    let f = |k: &'static str| (k, x.at(k).clone());
+    Value::obj(vec![
+        f("project"),
+        f("owner"),
+        f("key"),
+        f("tier"),
+        f("size"),
+        f("area"),
+        f("clear"),
+        f("agent_only"),
+        ("capability", cap),
+        f("verdict"),
+        f("rule"),
+        f("reason"),
+        ("at", Value::Str(s.at.into())),
+        ("policy", Value::Str(s.policy.into())),
+        ("line", c.at("line").clone()),
+        ("dsig", c.at("dsig").clone()),
+        ("judge_call", Value::Str(s.call.into())),
+    ])
+    .to_json()
 }
 
 /// The prompt's block of human-only acts, `- key: act` each, or nothing when there are none.
