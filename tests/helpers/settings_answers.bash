@@ -64,7 +64,10 @@ settings_answer_of() {
       if $f == "settings_json_overlay" and $rc == 0
       then fromjson | tojson
       else . end;
-    def norm: split($home) | join("<home>") | split($sb) | join("<sandbox>") | split($repo) | join("<repo>");
+    # a whole path only: CI mounts the repo at /work, which workers.json starts with
+    def esc: gsub("(?<c>[.\\[\\](){}*+?^$|\\\\])"; "\\\(.c)");
+    def named($p; $t): gsub(($p | esc) + "(?![A-Za-z0-9_-])"; $t);
+    def norm: named($home; "<home>") | named($sb; "<sandbox>") | named($repo; "<repo>");
     .call[0] as $f | {call, env, stdin} | with_entries(select(.value != null))
     + {rc: $rc, out: ($out | norm | settings_answer_json($f; $rc)), err: ($err | norm), files: ($files | norm)}' <<< "$line"
 }
