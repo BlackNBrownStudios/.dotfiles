@@ -203,7 +203,7 @@ forge_down() { git -C "$T/priv" remote set-url origin "$T/unreachable.git"; }
 }
 
 # core_head: private main gets row b, and the head adds a fleet crate, the checkout's .local/bin/agent-core link into its
-# target/release, and a suite that runs that link, as settings.sh does since P170 (ar-10754). cargo is a stub on PATH
+# target/release, and a suite that runs that link, as the settings callers do since P170 (ar-10754). cargo is a stub on PATH
 # that writes a dev build into CARGO_TARGET_DIR, or fails with CARGO_FAIL set; no user bus, so no systemd scope.
 core_head() {
   printf 'a\nb\n' >"$T/priv/rows"
@@ -219,7 +219,7 @@ core_head() {
   [ "$("$BATS_TEST_DIRNAME/../../.local/bin/agent-core" settings get x)" = "core settings get x" ]
 }
 BATS
-  git -C "$T/pub" add -A && git -C "$T/pub" commit -qm 'settings.sh runs agent-core'
+  git -C "$T/pub" add -A && git -C "$T/pub" commit -qm 'the suite runs agent-core'
   cat >"$T/bin/cargo" <<'SH'
 #!/usr/bin/env bash
 echo "$*" >>"$CARGO_LOG"

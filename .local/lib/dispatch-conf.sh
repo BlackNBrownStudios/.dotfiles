@@ -6,8 +6,6 @@
 # The backfill list is the #dispatch/backfill tags (dispatch_switches_backfill): fleet-dispatch alone reads it, and takes those rows only when no other board has one that qualifies.
 # The core list is the #dispatch/core tags (dispatch_switches_core): fleet-dispatch alone reads it, and starts only the core rows of those projects (row_off_set, and core_pull returns an item already queued on a parked row). agentctl-release-cut and fleet-bench read the off list alone, so a core project counts as on for both.
 
-# shellcheck source=settings.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/settings.sh"   # settings_overrides, settings_conf_name: the live dispatch.* layer
 
 # dispatch_conf_pairs <conf> -> one KEY=VALUE line per live dispatch.* override (`settings set dispatch.<NAME>`,
 # .local/src/docs/settings.md), then one per bare DISPATCH_* line of <conf>, in file order, its quotes taken off;
@@ -16,9 +14,9 @@
 # unreadable registry): the override layer unread would run the conf's numbers as if none were set.
 dispatch_conf_pairs() {
   local ov k v
-  ov=$(settings_overrides dispatch) || return 1
+  ov=$(agent-core settings overrides dispatch) || return 1
   while IFS=$'\t' read -r k v; do
-    [ -z "$k" ] || printf '%s=%s\n' "$(settings_conf_name "$k")" "$v"
+    [ -z "$k" ] || printf '%s=%s\n' "$(agent-core settings conf-name "$k")" "$v"
   done <<<"$ov"
   sed -n "s/^\(DISPATCH_[A-Z0-9_]*\)=[\"']\{0,1\}\([^\"']*\)[\"']\{0,1\}[[:space:]]*$/\1=\2/p" "$1" 2>/dev/null
   return 0

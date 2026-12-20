@@ -239,7 +239,7 @@ load_kinds() {
   [ -r "$DISPATCH_KINDS" ] || { say "no kind registry at $DISPATCH_KINDS: every kind ranks alike and dispatches"; return 0; }
   # The file with each live kinds.<kind>.enabled setting laid over it; fill and row-state read KIND_ON, so a
   # kind turned off by hand moves its rows in the same pass.
-  doc=$(settings_json_overlay kinds "$DISPATCH_KINDS") || exit "$EX_CONFIG"
+  doc=$(agent-core settings json-overlay kinds "$DISPATCH_KINDS") || exit "$EX_CONFIG"
   # "-" stands for empty, because read collapses empty tab fields; join, not @tsv, so a cleanup
   # pattern keeps its backslashes.
   while IFS=$'\t' read -r k r e on x c; do
@@ -299,11 +299,11 @@ row_area() { [ -z "$1" ] || printf '%s\n' "${1//$'\n'/ }" | notes row parse 2>/d
 
 # workers -> one line per worker in registry order: rank, name, max tier capped at the ceiling,
 # only_tag, lane, untagged. "-" stands for empty, because read collapses empty tab fields. The file with each
-# live workers.<name>.max_tier setting laid over it (settings_json_overlay), as load_kinds reads kinds.json; a
+# live workers.<name>.max_tier setting laid over it (agent-core settings json-overlay), as load_kinds reads kinds.json; a
 # malformed override row prints nothing, so every caller's "no workers" stop names it.
 workers() {
   # bounded: a numeric setting
-  settings_json_overlay workers "$DISPATCH_WORKERS" | jq -r --argjson c "$UNATTENDED_TIER_CEILING" 'to_entries | to_entries[] | .key as $rank | .value
+  agent-core settings json-overlay workers "$DISPATCH_WORKERS" | jq -r --argjson c "$UNATTENDED_TIER_CEILING" 'to_entries | to_entries[] | .key as $rank | .value
     | [$rank, .key, ([.value.max_tier // 0, $c] | min | floor),
        (.value.only_tag // "-"), (.value.lane // "-"), (.value.untagged // false)] | @tsv' 2>/dev/null
 }

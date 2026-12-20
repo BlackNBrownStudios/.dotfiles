@@ -13,8 +13,6 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/lib/settings.sh"
 }
 
 # hook_surfaces ROOT -> the key each public surface under ROOT would have, hook.<name>: its file's name
@@ -38,16 +36,16 @@ source_caps() {
 }
 
 # source_rows -> each source.<name>.<opt> registry row: source.ALERT is the group's one switch, no cap on a line
-source_rows() { settings_keys source | grep -E '^source\.[^.]+\.[^.]+$' | sort -u; }
+source_rows() { agent-core settings keys source | grep -E '^source\.[^.]+\.[^.]+$' | sort -u; }
 
 # has_row KEY -> exit 0 when a registry row is KEY or under it; a guard's row may drop the -guard
-has_row() { _settings_core has-row "$1" || _settings_core has-row "${1%-guard}"; }
+has_row() { agent-core settings has-row "$1" || agent-core settings has-row "${1%-guard}"; }
 
 # uncovered ROOT -> each surface under ROOT with no row and no pending entry
 uncovered() {
   local s
   while IFS= read -r s; do
-    has_row "$s" || settings_covers "$s" || echo "$s"
+    has_row "$s" || agent-core settings covers "$s" || echo "$s"
   done < <(hook_surfaces "$1")
 }
 
@@ -96,9 +94,9 @@ uncovered() {
 
 @test "each name in source.ALERT's default is a source in the claude-acct sources file" {
   local names bad=""
-  [[ -n "$(settings_default source.ALERT)" ]] || fail "source.ALERT has no default"
+  [[ -n "$(agent-core settings default source.ALERT)" ]] || fail "source.ALERT has no default"
   names=$(awk '!/^#/ && NF { print $1 }' "$REPO_ROOT/.config/claude-acct/sources")
-  for n in $(settings_default source.ALERT | tr , ' '); do
+  for n in $(agent-core settings default source.ALERT | tr , ' '); do
     [[ "$n" == all || "$n" == none ]] || grep -qxF -- "$n" <<<"$names" || bad+="$n "
   done
   [[ -z "$bad" ]] || fail "source.ALERT names no source: $bad"

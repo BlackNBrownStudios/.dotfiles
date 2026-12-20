@@ -48,10 +48,10 @@ pr_list_refresh_bg() {
 # (default 3) inside the window. Only mix checks starve_days, so
 # a bad watch setting never turns the order off. Any other file fails, printing nothing (a file that is not
 # JSON: jq's error). `on` is the setting classes.on: the file's value, or a live `settings set classes.on` laid
-# over it (settings_json_overlay), whose malformed row fails it too, named on stderr.
+# over it (agent-core settings json-overlay), whose malformed row fails it too, named on stderr.
 class_cfg() {
   local doc
-  [ -r "$AQ_CLASSES" ] && doc=$(settings_json_overlay classes "$AQ_CLASSES") || return 1
+  [ -r "$AQ_CLASSES" ] && doc=$(agent-core settings json-overlay classes "$AQ_CLASSES") || return 1
   # bounded: the literal true or false
   jq -ce --argjson mix "$([ "${1:-}" = --mix ] && echo true || echo false)" 'def days: type == "number" and . >= 1 and . == floor;
     select(($mix or .on == true) and (.classes | type) == "array" and (.classes | length) > 0 and (.window_days // 7 | days)
