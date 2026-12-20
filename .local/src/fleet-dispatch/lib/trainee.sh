@@ -28,11 +28,6 @@ trainee_harnesses() {
     | [$c.candidates[]?.harness] | unique | sort_by([($last[.] // ""), .])[]'
 }
 
-# item_points <item json> -> the item's points: its board row's now (`points`, which runnable joins
-# from the board), else the #pts/N its task was queued with, or nothing. The row is the one size store:
-# a row sized after it was queued kept its item off every trainee (2 of 606 queued tasks carry #pts).
-item_points() { jq -r 'first((.points | tostring | select(test("^[0-9]+$"))), ((.task // "") | match("#pts/([0-9]+)\\b"; "i").captures[0].string))' <<<"$1"; }
-
 # item_band <item json> -> the item's size band (s, m, l, xl) in lower case: its board row's now (`size`,
 # which runnable joins), else its task's #size/ tag (item_size), or nothing. A trainee reads it only when
 # the row has no points: the scoring runner (inbox-size, retired) was off from 2026-11-29, so 218 of 231 rows filed
@@ -46,13 +41,13 @@ item_band() { local b; b=$(jq -r '.size // empty | ascii_downcase' <<<"$1"); [ -
 # harness, one of its `candidates` with a ladder slot open (ladder_open_why). Its project is the
 # harness's `projects` allowlist (harness_project_why), checked beside this. These tiers stand in for
 # the harness's max_tier, which caps the runs no review gates (harness_tier_why). Its kind is one
-# kinds.json lets a trainee take (trainee_kind_ok): perf and ci rows need evidence the worktree
+# kinds.json lets a trainee take (store trainee-kind-ok): perf and ci rows need evidence the worktree
 # sandbox cannot read (a host's load, a runner's CPU) or a file it cannot build (workflow yaml), and
 # perf, ci and check rows landed 1 of 11 trainee tries to 2026-12-05 (ar-7625).
 trainee_why() {
   local it="$1" h="${2:-}" pts max open kind
   trainee_load
-  pts=$(item_points "$it")
+  pts=$(dispatch_store item-points <<<"$it")
   [ -n "$pts" ] || jq -e --arg b "$(item_band "$it")" '$b != "" and any(.sizes[]?; . == $b)' <<<"$TRAINEE_CONF" >/dev/null ||
     { jq -r '"it carries no #pts/N" + ((.sizes // []) | if length > 0 then ", and no #size/ a trainee takes (\(join(" ")))" else "" end)' <<<"$TRAINEE_CONF"; return 1; }
   max=$(jq -r '.points // empty' <<<"$TRAINEE_CONF")
@@ -60,7 +55,7 @@ trainee_why() {
   ladder_row_why "$it" "a trainee" "$(jq -r '(.tiers // [1]) | map(tostring) | join(" ")' <<<"$TRAINEE_CONF")" \
     "$(jq -r '.tier3_share // 0' <<<"$TRAINEE_CONF")" || return 1
   kind=$(item_kind "$it")
-  trainee_kind_ok "$kind" ||
+  dispatch_store trainee-kind-ok --kinds "$DISPATCH_KINDS" -- "$kind" ||
     { echo "its kind $kind is one no trainee takes (kinds.json trainee, or human_only)"; return 1; }
   [ -z "$pts" ] || [ "$pts" -le "$max" ] || { echo "it is $pts points, and a trainee takes $max at most"; return 1; }
   trainee_public_why "$it" || return 1
@@ -68,14 +63,6 @@ trainee_why() {
   jq -e --arg h "$h" 'any(.candidates[]?; .harness == $h)' <<<"$TRAINEE_CONF" >/dev/null ||
     { echo "$h is no trainee in lanes.yaml"; return 1; }
   ladder_open_why "$h"
-}
-
-# trainee_kind_ok <kind> -- rc 0 when kinds.json lets a trainee take a row of the kind: its `trainee`
-# flag, or with none, the kind is not `human_only`. No kind, a kind the registry lacks, or no registry
-# passes, as load_kinds lets such a row dispatch; a registry jq cannot read refuses.
-trainee_kind_ok() {
-  [ -n "$1" ] && [ -r "$DISPATCH_KINDS" ] || return 0
-  jq -e --arg k "$1" '.[$k] // {} | if .trainee == null then .human_only != true else .trainee == true end' "$DISPATCH_KINDS" >/dev/null 2>&1
 }
 
 # trainee_public_why <item json> -> why a trainee may not see or do the row, rc 1, or nothing. Its
@@ -207,7 +194,7 @@ cmd_trainee_review() {
   # The reset below discards what the diff saved, so it runs only in a linked worktree, never a main checkout.
   base=$(linked_base) || { say "trainee-review: $PWD is no linked worktree"; return 1; }
   # The marker is read and removed before the diff is saved, so it never counts as the run's diff.
-  nodiff=$(trainee_no_diff_kind)
+  nodiff=$(dispatch_store no-diff-kind .no-diff)
   mkdir -p "$TRAINEE_DIR" || { say "trainee-review: no $TRAINEE_DIR"; return 1; }
   patch="$TRAINEE_DIR/$slug.patch"
   git add -A && git diff --cached --binary "$base" >"$patch" && echo "$base" >"$TRAINEE_DIR/$slug.base" ||
@@ -237,20 +224,6 @@ cmd_trainee_review() {
     say "trainee-review: $slug's diff is $patch; it waits for the next batch review"
   fi
   git reset -q --hard "$base" && git clean -fdq || say "trainee-review: could not put $PWD back at $base, so wt reap leaves it"
-}
-
-# trainee_no_diff_kind -> the kind of no-diff the trainee declared on the first line of .no-diff in the
-# worktree (trainee_brief): already-fixed, blocked, other for a file whose first word is neither, or nothing for
-# no file. The file is removed, so a diff never carries it. The kind is a word the run chose from the brief,
-# never read out of its message text.
-trainee_no_diff_kind() {
-  local f=.no-diff w=''
-  [ -f "$f" ] || return 0
-  # The first word of the first line, lower-case; "already fixed" and "already_fixed" read as already-fixed.
-  w=$(head -n1 "$f" | tr '[:upper:]_' '[:lower:]-' | sed -E 's/^[[:space:]]*already[[:space:]]+fixed/already-fixed/; s/^[[:space:]]*([a-z-]+).*/\1/')
-  rm -f "$f"
-  case "$w" in already-fixed | blocked) echo "$w" ;; *) echo other ;; esac
-  return 0
 }
 
 # trainee_end <item json> -> why the trainee's session ended (item_end), read where the run ran: the review runs there, so the
