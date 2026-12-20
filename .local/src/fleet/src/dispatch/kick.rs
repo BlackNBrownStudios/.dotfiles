@@ -8,6 +8,7 @@
 //!                                        the stats --kick object: the lag summary, the rounds of F as round_steps (status.sh)
 
 use super::op::Ops;
+use crate::bench::lead::index;
 use crate::bench::sizes::pct;
 use crate::call::{emit, need, whole, Call};
 use crate::clock;
@@ -78,30 +79,53 @@ fn p50_90(v: &[Value]) -> Value {
     Value::obj(vec![("p50_s", near(v, 0.5)), ("p90_s", near(v, 0.9))])
 }
 
-/// The lag program: the joined log lines on stdin (`<host> [<ts>] outcome=... [wake <epoch> ...]`)
-/// as the summary of the starts inside the last `days` days at `now`; `unread` names each host whose
-/// logs did not read whole.
-fn lag(log: &str, now: i64, days: i64, unread: &[String]) -> Value {
-    struct Ev<'a> {
-        h: &'a str,
-        t: Option<i64>,
-        o: &'a str,
-        w: i64,
-        start: bool,
-        msg: &'a str,
-    }
-    let all: Vec<Ev> = log
-        .split('\n')
-        .filter_map(line)
-        .map(|l| Ev {
+/// One log line as the lag program reads it: its time an epoch (None when it does not read), and
+/// whether it names a start.
+struct Ev<'a> {
+    h: &'a str,
+    t: Option<i64>,
+    o: &'a str,
+    w: i64,
+    start: bool,
+    msg: &'a str,
+}
+
+impl<'a> Ev<'a> {
+    fn of(l: Line<'a>) -> Ev<'a> {
+        Ev {
             h: l.h,
             t: clock::epoch(l.ts),
             o: l.o,
             w: l.w,
             start: l.msg.starts_with("kick: started queue item "),
             msg: l.msg,
-        })
+        }
+    }
+}
+
+/// kick_split: the starts whose line names its kick's begin, counted, and each one's lag split in
+/// two, sorted: before the kick began (its begin minus the wake) and inside it (the line's time
+/// minus the later of the two), each clamped at 0.
+fn kick_split(st: &[&Ev]) -> (usize, Vec<i64>, Vec<i64>) {
+    let split: Vec<(i64, &Ev)> = st
+        .iter()
+        .filter_map(|e| Some((kick_begin(e.msg)?, *e)))
         .collect();
+    let mut before: Vec<i64> = split.iter().map(|(k, e)| (k - e.w).max(0)).collect();
+    let mut inside: Vec<i64> = split
+        .iter()
+        .map(|(k, e)| (e.t.unwrap_or(0) - k.max(&e.w)).max(0))
+        .collect();
+    before.sort_unstable();
+    inside.sort_unstable();
+    (split.len(), before, inside)
+}
+
+/// The lag program: the joined log lines on stdin (`<host> [<ts>] outcome=... [wake <epoch> ...]`)
+/// as the summary of the starts inside the last `days` days at `now`; `unread` names each host whose
+/// logs did not read whole.
+fn lag(log: &str, now: i64, days: i64, unread: &[String]) -> Value {
+    let all: Vec<Ev> = log.split('\n').filter_map(line).map(Ev::of).collect();
     let from = now - days * 86400;
     // null >= $from is false in jq: a line whose time does not read is in no window
     let ev: Vec<&Ev> = all
@@ -127,17 +151,7 @@ fn lag(log: &str, now: i64, days: i64, unread: &[String]) -> Value {
     for g in json::group_by(st.clone(), |e| Value::Str(e.h.to_string())) {
         hosts.push((g[0].h.to_string(), Value::Num(g.len() as f64)));
     }
-    let split: Vec<(i64, &Ev)> = st
-        .iter()
-        .filter_map(|e| Some((kick_begin(e.msg)?, *e)))
-        .collect();
-    let mut before: Vec<i64> = split.iter().map(|(k, e)| (k - e.w).max(0)).collect();
-    let mut inside: Vec<i64> = split
-        .iter()
-        .map(|(k, e)| (e.t.unwrap_or(0) - k.max(&e.w)).max(0))
-        .collect();
-    before.sort_unstable();
-    inside.sort_unstable();
+    let (split, before, inside) = kick_split(&st);
     let full = covered >= days as f64 && unread.is_empty();
     Value::obj(vec![
         ("days", Value::Num(days as f64)),
@@ -157,7 +171,7 @@ fn lag(log: &str, now: i64, days: i64, unread: &[String]) -> Value {
             "unread",
             Value::Arr(unread.iter().map(|h| Value::Str(h.clone())).collect()),
         ),
-        ("split_starts", Value::Num(split.len() as f64)),
+        ("split_starts", Value::Num(split as f64)),
         ("before_kick", p50_90(&nums(&before))),
         ("in_kick", p50_90(&nums(&inside))),
         ("full_window", Value::Bool(full)),
@@ -171,15 +185,6 @@ fn pct_of(v: Vec<&Value>) -> Value {
         ("p50_s", pct(v.clone(), 0.5)),
         ("p90_s", pct(v, 0.9)),
     ])
-}
-
-/// jq's `.[key]` on an object or null; any other value is jq's error, which fails the program.
-fn index<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
-    match v {
-        Value::Null => Ok(&Value::Null),
-        Value::Obj(_) => Ok(v.at(key)),
-        _ => Err(format!("cannot index {} with {key:?}", v.to_json())),
-    }
 }
 
 /// `keys` of an object; any other value fails the program (null has no keys).
@@ -414,6 +419,10 @@ mod tests {
         // NEGATIVE CONTROL: an unread host keeps the window short however long it reaches
         let v = lag(&text, NOW, 7, &["peer".to_string()]);
         assert_eq!(pick(&v, &["full_window", "unread"]), r#"false,["peer"]"#);
+    }
+
+    #[test]
+    fn no_log_is_no_starts_and_no_window() {
         let v = lag("", NOW, 7, &[]);
         assert_eq!(
             pick(&v, &["starts", "p50_s", "max_s", "covered_days"]),

@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 /// jq's `.key`: the value, null for a missing key or a null, an error for any other non-object.
-pub(super) fn index<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
+pub(crate) fn index<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
     match v {
         Value::Obj(_) | Value::Null => Ok(v.at(key)),
         _ => Err(format!("cannot index {} with \"{key}\"", v.to_json())),

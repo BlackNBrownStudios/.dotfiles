@@ -45,25 +45,16 @@ pub(super) const OPS: &Ops = &[
     }),
 ];
 
-/// `$(cat f)`: the file's text less its trailing newlines; None when it cannot be read.
-fn cat(f: &Path) -> Option<String> {
-    let b = std::fs::read(f).ok()?;
-    Some(
-        String::from_utf8_lossy(&b)
-            .trim_end_matches('\n')
-            .to_string(),
-    )
-}
-
 /// held_state: `<since> <why>` from the runner state agent-proof.sh keeps under `dir` (the first
 /// BLOCKED pass of an unbroken run, and the latest one's reason); None while no hold stands, which
 /// a `held_since` that is not all digits also reads as.
 pub fn held_state(dir: &Path) -> Option<String> {
-    let since = cat(&dir.join("held_since"))?;
+    let cat = |f: &str| crate::bench::watch::cat(&dir.join(f).to_string_lossy());
+    let since = cat("held_since")?;
     if since.is_empty() || !since.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let why = cat(&dir.join("held_why")).unwrap_or_default();
+    let why = cat("held_why").unwrap_or_default();
     Some(format!("{since} {why}"))
 }
 
