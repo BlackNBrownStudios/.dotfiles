@@ -60,7 +60,7 @@ load 'main'
   assert_equal "$(jq -c '[.key, .line, .dsig]' <<<"$output")" "$want"
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gm-1,gm-3'
   # One single hash, the policy's (judged_keys), however many rows: the rows' come in `store sigs` batches.
-  assert_equal "$(grep -cx sig "$SANDBOX/store.calls")" 1
+  assert_equal "$(grep -cx policy-sig "$SANDBOX/store.calls")" 1
   grep -qx sigs "$SANDBOX/store.calls"
   # held: a verdict's exact line and dsig, its line with any details, or a failure's "*" for both.
   held_load "$(printf '%s\n' $'p\tagent\tk1\tL\tD' $'p\tagent\tk2\tL\t*' $'p\tagent\tk3\t*\t*')"
