@@ -91,16 +91,17 @@ pub fn attr(r: &Reads) -> Result<Value, String> {
     sources::report(&i)
 }
 
-/// A BENCH_*_CMD's words, split on blanks as bash splits the unquoted variable; a leading
-/// `queue_view` is that function's own listing (items::queue_view_argv).
+/// A BENCH_*_CMD's words, split on blanks as bash splits the unquoted variable: the words bash
+/// ran, and so the read cache's key.
 fn words(cmd: &str) -> Vec<String> {
-    let w: Vec<String> = cmd.split_whitespace().map(String::from).collect();
-    items::queue_view_argv(&w).unwrap_or(w)
+    cmd.split_whitespace().map(String::from).collect()
 }
 
 /// The command's exit status (127 when it cannot start, as bash's) and stdout, stdin and stderr
-/// closed as par_go and no_stderr ran it.
-fn run(argv: &[String]) -> (i32, String) {
+/// closed as par_go and no_stderr ran it; a leading `queue_view` runs that function's own listing
+/// (items::queue_view_argv).
+fn run(words: &[String]) -> (i32, String) {
+    let argv = items::queue_view_argv(words).unwrap_or_else(|| words.to_vec());
     let Some((prog, args)) = argv.split_first() else {
         return (127, String::new());
     };
@@ -126,7 +127,8 @@ fn ok_text(argv: &[String]) -> Option<String> {
 
 /// core.sh bench_read without --once: under a read cache each distinct command line runs once
 /// (`read.<sha1 of each word and a NUL>` with `.out`, `.ok`, `.rc` and `.lock` beside it, the
-/// lock held over the run and the read), a failed read is not kept, so the next caller runs it
+/// lock held over the run and the read), keyed by the words as bash wrote them, `queue_view` and
+/// all, so bash's bench_read of the same line finds it; a failed read is not kept, so the next caller runs it
 /// again; with none the command just runs. A cache it cannot lock reads as a failure, as bash's.
 fn read_cached(cache: Option<&Path>, argv: &[String]) -> (i32, String) {
     let Some(dir) = cache else {
@@ -274,6 +276,14 @@ mod tests {
         // bash's key: sha1 over each word and a NUL
         let key = crate::sha1::hex(format!("sh\0-c\0{}\0", argv(0)[2]).as_bytes());
         assert!(s.0.join(format!("read.{key}.ok")).exists());
+        // a queue_view line keys as bash wrote it: the answer bash's bench_read cached is read,
+        // and nothing runs
+        let key = crate::sha1::hex(b"queue_view\0--state\0done\0");
+        let f = s.0.join(format!("read.{key}"));
+        fs::write(with_suffix(&f, ".out"), "seeded\n").unwrap();
+        fs::write(with_suffix(&f, ".ok"), "").unwrap();
+        let qv: Vec<String> = ["queue_view", "--state", "done"].map(String::from).into();
+        assert_eq!(read_cached(Some(&s.0), &qv), (0, "seeded\n".into()));
         assert_eq!(run(&[]).0, 127);
         assert_eq!(run(&["/no/such/cmd".into()]).0, 127);
     }
@@ -281,26 +291,25 @@ mod tests {
     #[test]
     fn a_failed_source_list_leaves_the_rest_null_and_bad_items_fail_the_object() {
         let s = Scratch::new("bench-sources-attr");
-        let r = |items: &str| {
-            let items_cmd = format!("echo {items}");
+        let r = |items_cmd: &str| {
             attr(&Reads {
                 now: 1_800_000_000,
                 days: 28,
                 step: 15,
                 sources_cmd: "false",
                 holds_cmd: "echo {}",
-                items_cmd: &items_cmd,
+                items_cmd,
                 vm: None,
                 harnesses: Path::new("/no/such"),
                 outcomes_dir: &s.0,
                 cache: None,
             })
         };
-        let j = r("").unwrap();
+        let j = r("true").unwrap();
         assert_eq!(
             j.at("read").to_json(),
             r#"{"sources":false,"points":false,"points_start":false,"usd":false,"holds":false}"#
         );
-        assert!(r("{").is_err(), "done items that are not JSON");
+        assert!(r("echo {").is_err(), "done items that are not JSON");
     }
 }
