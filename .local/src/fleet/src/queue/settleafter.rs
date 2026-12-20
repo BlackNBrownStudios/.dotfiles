@@ -31,6 +31,7 @@ use super::returnchain::{return_chain, Ret};
 use super::setops::chain_of;
 use super::setverbs::{env, exclusive, find, item_set, set_header, synced};
 use super::{reads, store, takes, writers};
+use crate::acct::park::text::cut;
 use crate::ask::set::write_header;
 use crate::clock;
 use agent_core::files::{flock_within, Mode};
@@ -140,21 +141,9 @@ impl Settle<'_> {
             let why = format!("{slug} failed, so there is nothing left to validate");
             return Ok(self.return_failed(slug, &why, "", true));
         }
-        let mut have = dead_ask_of(&c.items);
-        let row = hold::item_row(&c.sf.to_string_lossy());
-        let end = store::field(&c.sf, "end_reason");
-        let finished = epoch(&store::field(&c.sf, "finished"));
-        let rowless = slugs(&c.items, |f| hold::item_row(f).is_empty());
-        let human = slugs(&c.items, |f| {
-            let p = Path::new(f);
-            hold::human_work(&store::field(p, "from"), &store::field(p, "tags"))
-        });
+        let f = Facts::of(&c);
         drop(lock);
-        // An ask filed before this close was about an earlier failure of <slug> (a repeat that failed again): it
-        // decides nothing now.
-        if !have.is_empty() && self.ask_created(&have) < finished {
-            have.clear();
-        }
+        let have = self.prior_ask(&f);
         if !aid.is_empty() && aid != have {
             return Ok(0);
         }
@@ -170,17 +159,15 @@ impl Settle<'_> {
                 return Ok(0);
             }
         }
-        let id = row_key(&row);
-        let mut why = String::new();
-        if row.is_empty() {
-            why = format!("{slug} has no board row to run again");
-        }
-        if !rowless.is_empty() {
-            why = format!("{rowless} has no board row to go back to");
-        }
-        if !human.is_empty() {
-            why = format!("{human} is work the human asked for");
-        }
+        self.return_or_ask(slug, &c, &f, guard)
+    }
+
+    /// The chain after the failed `slug` goes back to its rows, or, when something stops that (no_return_why, a
+    /// row with no tries left), gets one ask. The settle lock `guard` goes before the return, which files no ask.
+    fn return_or_ask(&self, slug: &str, c: &Failed, f: &Facts, guard: File) -> Result<i32, i32> {
+        let (row, rowless, end) = (&f.row, &f.rowless, &f.end);
+        let id = row_key(row);
+        let mut why = no_return_why(slug, f);
         let mut left = None;
         if why.is_empty() {
             left = self.tries(&c.sf);
@@ -189,7 +176,7 @@ impl Settle<'_> {
             }
         }
         if !why.is_empty() {
-            return self.ask_chain(slug, &why, &row, !rowless.is_empty(), &end);
+            return self.ask_chain(slug, &why, row, !rowless.is_empty(), end);
         }
         if left.is_none() {
             eprintln!("agent-queue: the tries left on {slug}'s row {id} could not be read (fleet-dispatch row-tries), so the items after it go back to the board, where that row's own retry gate still holds it");
@@ -200,18 +187,32 @@ impl Settle<'_> {
         if rc == 0 {
             return Ok(0);
         }
-        // A return that refused before closing anything (an after: with no board form) leaves the items queued:
-        // ask, or every tick refuses again. Its refusal is said above it.
+        self.ask_after_refusal(slug, rc, f)?;
+        Ok(rc)
+    }
+
+    /// A return that refused before closing anything (an after: with no board form) leaves the items queued:
+    /// ask, or every tick refuses again. Its refusal is said above it.
+    fn ask_after_refusal(&self, slug: &str, rc: i32, f: &Facts) -> Result<(), i32> {
         if let Some(_g) = self.settle_lock_quiet() {
             let none = reads::locked(self.s, || self.failed(slug))?
                 .map_or(true, |c| c.is_none_or(|c| dead_ask_of(&c.items).is_empty()));
             if none {
                 let why =
                     format!("returning them failed (exit {rc}, its refusal said by settle-after)");
-                let _ = self.ask_chain(slug, &why, &row, !rowless.is_empty(), &end);
+                let _ = self.ask_chain(slug, &why, &f.row, !f.rowless.is_empty(), &f.end);
             }
         }
-        Ok(rc)
+        Ok(())
+    }
+
+    /// The chain's dead_ask: that still decides it: none when no item names one, or when it was filed before this
+    /// close, about an earlier failure of the item (a repeat that failed again).
+    fn prior_ask(&self, f: &Facts) -> String {
+        if f.have.is_empty() || self.ask_created(&f.have) < f.finished {
+            return String::new();
+        }
+        f.have.clone()
     }
 
     /// settle_chain: the queued items after the done-failed `slug`; none when `slug` is live again, did not close
@@ -417,32 +418,7 @@ impl Settle<'_> {
         let note = store::field(&c.sf, "note");
         let list = names(&c.items);
         let n = c.items.len();
-        let (mut opts, rec);
-        if !rowless {
-            let mut wait = if row.is_empty() {
-                format!("no longer waiting on {slug}, which has no row")
-            } else {
-                format!("each waiting on the row {} of {slug} to land", row_key(row))
-            };
-            if why.contains("no tries left") {
-                wait += ", which its failures hold until the ask about that row is answered retry";
-            }
-            opts = format!("return=send {list} back to their board rows, {wait}, to be judged and started again");
-            rec = "return";
-        } else {
-            let again = store::field(&c.sf, "settle_retry");
-            opts = format!("retry=queue {slug} again as it is, so {list} start once it lands");
-            if !again.is_empty() {
-                opts += &format!(" (it failed again after the retry ask {again} answered)");
-            }
-            let spent = !row.is_empty() && self.tries(&c.sf) == Some(0);
-            rec = if again.is_empty() && !spent {
-                "retry"
-            } else {
-                "drop"
-            };
-        }
-        opts += &format!("|drop=drop {list} from the queue and close their board rows undelivered");
+        let (opts, rec) = self.chain_options(slug, why, row, rowless, &c.sf, &list);
         let mut ctx = format!("A queue item is one task an agent session works; a board row is that task's line on the board, which dispatch turns into an item. {slug} ({}) closed failed", cut(&title, 120));
         if !end.is_empty() {
             ctx += &format!(" (end {end})");
@@ -464,6 +440,46 @@ impl Settle<'_> {
                 Ok(0)
             }
         }
+    }
+
+    /// The chain ask's options and the one recommended: return while every item after `slug` has a row, else
+    /// retry (once, while its row has tries left) or drop.
+    fn chain_options(
+        &self,
+        slug: &str,
+        why: &str,
+        row: &str,
+        rowless: bool,
+        sf: &Path,
+        list: &str,
+    ) -> (String, &'static str) {
+        let (mut opts, rec);
+        if !rowless {
+            let mut wait = if row.is_empty() {
+                format!("no longer waiting on {slug}, which has no row")
+            } else {
+                format!("each waiting on the row {} of {slug} to land", row_key(row))
+            };
+            if why.contains("no tries left") {
+                wait += ", which its failures hold until the ask about that row is answered retry";
+            }
+            opts = format!("return=send {list} back to their board rows, {wait}, to be judged and started again");
+            rec = "return";
+        } else {
+            let again = store::field(sf, "settle_retry");
+            opts = format!("retry=queue {slug} again as it is, so {list} start once it lands");
+            if !again.is_empty() {
+                opts += &format!(" (it failed again after the retry ask {again} answered)");
+            }
+            let spent = !row.is_empty() && self.tries(sf) == Some(0);
+            rec = if again.is_empty() && !spent {
+                "retry"
+            } else {
+                "drop"
+            };
+        }
+        opts += &format!("|drop=drop {list} from the queue and close their board rows undelivered");
+        (opts, rec)
     }
 
     /// settle_post: the id of the gate ask a settle files about the chain of `slug`, in `file`'s project and profile,
@@ -516,21 +532,7 @@ impl Settle<'_> {
         .env_remove("AGENTCTL_NAME")
         .stdin(Stdio::null());
         let out = crate::output(&mut cmd).map_err(|e| format!("{}: {e}", self.w.ask_bin))?;
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let aid = stdout
-            .trim_end_matches('\n')
-            .rsplit('\n')
-            .next()
-            .unwrap_or("");
-        if asks::is_id(aid) {
-            return Ok(aid.to_string());
-        }
-        let err = String::from_utf8_lossy(&out.stderr);
-        Err(err
-            .lines()
-            .find(|l| !l.is_empty())
-            .unwrap_or("")
-            .to_string())
+        posted(&out.stdout, &out.stderr)
     }
 
     /// settle_stamp: each queued item after the failed `slug` that does not name the ask yet gets dead_ask: <aid>,
@@ -937,6 +939,66 @@ fn names_word(text: &str, w: &str) -> bool {
         .any(|x| x == w)
 }
 
+/// What a failed item's settle reads of it and its chain under the queue lock.
+struct Facts {
+    /// The dead_ask: the chain's items name.
+    have: String,
+    row: String,
+    end: String,
+    finished: i64,
+    /// The items after it with no board row, and the ones that are the human's work.
+    rowless: String,
+    human: String,
+}
+
+impl Facts {
+    fn of(c: &Failed) -> Self {
+        Facts {
+            have: dead_ask_of(&c.items),
+            row: hold::item_row(&c.sf.to_string_lossy()),
+            end: store::field(&c.sf, "end_reason"),
+            finished: epoch(&store::field(&c.sf, "finished")),
+            rowless: slugs(&c.items, |f| hold::item_row(f).is_empty()),
+            human: slugs(&c.items, |f| {
+                let p = Path::new(f);
+                hold::human_work(&store::field(p, "from"), &store::field(p, "tags"))
+            }),
+        }
+    }
+}
+
+/// Why the chain after the failed `slug` cannot go back to its rows, the weightiest reason first: an item after
+/// it is the human's work, one has no row, or the failed item has none. Empty when none holds.
+fn no_return_why(slug: &str, f: &Facts) -> String {
+    if !f.human.is_empty() {
+        format!("{} is work the human asked for", f.human)
+    } else if !f.rowless.is_empty() {
+        format!("{} has no board row to go back to", f.rowless)
+    } else if f.row.is_empty() {
+        format!("{slug} has no board row to run again")
+    } else {
+        String::new()
+    }
+}
+
+/// What agent-ask post printed: the ask id, its stdout's last line; else the first line of its stderr.
+fn posted(stdout: &[u8], stderr: &[u8]) -> Result<String, String> {
+    let stdout = String::from_utf8_lossy(stdout);
+    let aid = stdout
+        .trim_end_matches('\n')
+        .rsplit('\n')
+        .next()
+        .unwrap_or("");
+    if asks::is_id(aid) {
+        return Ok(aid.to_string());
+    }
+    Err(String::from_utf8_lossy(stderr)
+        .lines()
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .to_string())
+}
+
 /// `after` with `slug` replaced by `taker`, each word once (word_list).
 fn regated(after: &str, slug: &str, taker: &str) -> String {
     let swapped: Vec<&str> = after
@@ -949,11 +1011,6 @@ fn regated(after: &str, slug: &str, taker: &str) -> String {
 /// An answer's first word with one trailing sentence mark cut: the word matched against the options.
 fn first_word(answer: &str) -> &str {
     asks::bare(answer.split(' ').next().unwrap_or(""))
-}
-
-/// At most `n` characters of `s`, as `${s:0:n}` cuts.
-fn cut(s: &str, n: usize) -> String {
-    s.chars().take(n).collect()
 }
 
 fn or_nothing(s: &str) -> &str {
@@ -1030,8 +1087,11 @@ mod tests {
     }
 
     #[test]
-    fn cut_counts_characters() {
-        assert_eq!(cut("abcdef", 3), "abc");
-        assert_eq!(cut("ab", 3), "ab");
+    fn posted_reads_the_id_from_the_last_stdout_line_else_the_first_stderr_line() {
+        assert_eq!(posted(b"posted\nkxL6vp\n", b""), Ok("kxL6vp".into()));
+        assert_eq!(
+            posted(b"", b"\nagent-ask: no such project\nmore\n"),
+            Err("agent-ask: no such project".into())
+        );
     }
 }
