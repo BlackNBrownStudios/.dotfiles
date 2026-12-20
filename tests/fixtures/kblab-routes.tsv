@@ -28,6 +28,8 @@ agent-propose accept	kblab ask accept
 agent-propose list	kblab ask proposals
 agent-propose reject	kblab ask reject
 agent-queue add	kblab item add
+agent-queue add --plan	kblab item plan
+agent-queue bump	kblab item bump
 agent-queue cancel	kblab item cancel
 agent-queue cancel	kblab session cancel
 agent-queue comment	kblab item comment
@@ -113,6 +115,7 @@ kblab-menu	kblab site pick
 lessons archive	kblab lessons archive
 lessons pick	kblab lessons list
 machine-mode	kblab setting mode
+machine-mode	kblab setting mode-set
 notes backlog --add	kblab note backlog-file
 notes board	kblab board open
 notes board --json	kblab board show
@@ -128,6 +131,7 @@ notes outbox move	kblab intake outbox-move
 notes outbox tags	kblab inbox tags
 notes projects --commit	kblab project sprint-lock
 notes projects --release	kblab project version-release
+notes projects --set	kblab project switch
 notes projects --stage	kblab project stage
 notes projects --target	kblab project target
 notes ptask inbox drop	kblab intake inbox-drop
@@ -157,7 +161,7 @@ sessions plans	kblab recall plans
 sessions resume	kblab session resume
 sessions search	kblab session search
 settings	kblab setting list
-settings end	kblab setting drop
+settings end	kblab setting end
 settings get	kblab setting show
 settings history	kblab setting history
 settings promote	kblab setting promote
