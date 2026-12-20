@@ -106,17 +106,7 @@ fn file_claims(text: &str) -> Vec<Claim> {
                     kind(u) == Some("tool_use")
                         && u.get("name").and_then(Value::as_str) == Some("Bash")
                 }) {
-                    let c = u
-                        .get("input")
-                        .and_then(|i| i.get("command"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("");
-                    if let (true, Some(id)) = (pr_cmd(c), u.get("id").and_then(Value::as_str)) {
-                        pr_ids.insert(id.to_string());
-                    }
-                    for (repo, n) in looked_at(c) {
-                        looked.insert((repo, n));
-                    }
+                    bash_call(u, &mut pr_ids, &mut looked);
                 }
             }
             Some("user") => {
@@ -128,19 +118,7 @@ fn file_claims(text: &str) -> Vec<Claim> {
                     }
                 }
             }
-            Some("pr-link") => {
-                let n = r.get("prNumber").and_then(Value::as_u64);
-                let repo = r
-                    .get("prRepository")
-                    .and_then(Value::as_str)
-                    .filter(|s| is_slug(s));
-                if let (Some(number), Some(repo)) = (n, repo) {
-                    linked.push(Claim {
-                        repo: repo.to_string(),
-                        number,
-                    });
-                }
-            }
+            Some("pr-link") => linked.extend(linked_claim(&r)),
             _ => {}
         }
     }
@@ -149,6 +127,32 @@ fn file_claims(text: &str) -> Vec<Claim> {
             && !looked.contains(&(String::new(), c.number))
     }));
     prs
+}
+
+/// A Bash tool_use: its id when its command opens or merges a PR, and the PRs the command looks at.
+fn bash_call(u: &Value, pr_ids: &mut HashSet<String>, looked: &mut HashSet<(String, u64)>) {
+    let c = u
+        .get("input")
+        .and_then(|i| i.get("command"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if let (true, Some(id)) = (pr_cmd(c), u.get("id").and_then(Value::as_str)) {
+        pr_ids.insert(id.to_string());
+    }
+    looked.extend(looked_at(c));
+}
+
+/// A pr-link record's PR, when it has a number and an `owner/repo` repository.
+fn linked_claim(r: &Value) -> Option<Claim> {
+    let number = r.get("prNumber").and_then(Value::as_u64)?;
+    let repo = r
+        .get("prRepository")
+        .and_then(Value::as_str)
+        .filter(|s| is_slug(s))?;
+    Some(Claim {
+        repo: repo.to_string(),
+        number,
+    })
 }
 
 fn kind(v: &Value) -> Option<&str> {
@@ -430,68 +434,17 @@ fn pr_refs(t: &str) -> Vec<Claim> {
     scan(
         t,
         "https://github.com/",
-        |i| {
-            let (o, r, n, e) = owner_repo_number(t, i, '/', "/pull/")?;
-            Some((
-                Claim {
-                    repo: format!("{o}/{r}"),
-                    number: n?,
-                },
-                e,
-            ))
-        },
+        |i| slug_ref(t, i, '/', "/pull/"),
         &mut out,
     );
     scan(
         t,
         "erged pull request ",
-        |i| {
-            let (o, r, n, e) = owner_repo_number(t, i, '#', "#")?;
-            Some((
-                Claim {
-                    repo: format!("{o}/{r}"),
-                    number: n?,
-                },
-                e,
-            ))
-        },
+        |i| slug_ref(t, i, '#', "#"),
         &mut out,
     );
     let mut forgejo = Vec::new();
-    scan(
-        t,
-        "http",
-        |i| {
-            let p = if t[i..].starts_with("s://") {
-                i + 4
-            } else {
-                i + t[i..].starts_with("://").then_some(3)?
-            };
-            let host_end = run(t, p, |ch| ch != '/' && ch != '"' && !ch.is_whitespace());
-            if host_end == p || at(t, host_end) != Some('/') {
-                return None;
-            }
-            let part = |s: usize| {
-                Some(run(t, s, |ch| {
-                    ch != '/' && ch != '"' && !ch.is_whitespace()
-                }))
-                .filter(|&e| e > s)
-            };
-            let o = part(host_end + 1)?;
-            let r = part(o + 1).filter(|_| at(t, o) == Some('/'))?;
-            let d0 = t[r..].starts_with("/pulls/").then_some(r + 7)?;
-            let d = run(t, d0, |ch| ch.is_ascii_digit());
-            (d > d0).then_some(())?;
-            Some((
-                Claim {
-                    repo: t[p..r].to_string(),
-                    number: t[d0..d].parse().ok()?,
-                },
-                d,
-            ))
-        },
-        &mut forgejo,
-    );
+    scan(t, "http", |i| forgejo_ref(t, i), &mut forgejo);
     // github.com's /pulls/ is its API, read by R1's /pull/ form; the match still consumes its text
     out.extend(
         forgejo
@@ -501,6 +454,49 @@ fn pr_refs(t: &str) -> Vec<Claim> {
     out.sort();
     out.dedup();
     out
+}
+
+/// `O/R<mid>N` at `i` (`sep` ends the repo): the claim and where its match ends.
+fn slug_ref(t: &str, i: usize, sep: char, mid: &str) -> Option<(Claim, usize)> {
+    let (o, r, n, e) = owner_repo_number(t, i, sep, mid)?;
+    Some((
+        Claim {
+            repo: format!("{o}/{r}"),
+            number: n?,
+        },
+        e,
+    ))
+}
+
+/// `[s]://HOST/O/R/pulls/N` at `i`, just past "http": the claim, its repo `HOST/O/R`, and where it ends.
+fn forgejo_ref(t: &str, i: usize) -> Option<(Claim, usize)> {
+    let p = if t[i..].starts_with("s://") {
+        i + 4
+    } else {
+        i + t[i..].starts_with("://").then_some(3)?
+    };
+    let host_end = run(t, p, |ch| ch != '/' && ch != '"' && !ch.is_whitespace());
+    if host_end == p || at(t, host_end) != Some('/') {
+        return None;
+    }
+    let part = |s: usize| {
+        Some(run(t, s, |ch| {
+            ch != '/' && ch != '"' && !ch.is_whitespace()
+        }))
+        .filter(|&e| e > s)
+    };
+    let o = part(host_end + 1)?;
+    let r = part(o + 1).filter(|_| at(t, o) == Some('/'))?;
+    let d0 = t[r..].starts_with("/pulls/").then_some(r + 7)?;
+    let d = run(t, d0, |ch| ch.is_ascii_digit());
+    (d > d0).then_some(())?;
+    Some((
+        Claim {
+            repo: t[p..r].to_string(),
+            number: t[d0..d].parse().ok()?,
+        },
+        d,
+    ))
 }
 
 /// Every non-overlapping match of `lit` plus what `rest` reads after it, left to right; `rest` takes the
