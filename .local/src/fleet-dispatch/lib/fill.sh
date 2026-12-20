@@ -975,7 +975,7 @@ t3_held() {
 # `gated` (cmd_candidates); none when the gates could not be read (GATES_FAILED). ONLY_PROJECT: that project alone.
 t3_rows() {
   local judged="$1" judging="${2:-}" prof name sheet _v stage draft scope repo key text body t line n x planned dj dsig board gates pidle recs
-  local prio priority cleanup sprint uncommitted rsize signed
+  local prio priority cleanup sprint uncommitted rsize signed t3tier _w
   held_load "$judged"
   if ! declare -p DET >/dev/null 2>&1; then
     local -A DET=() PLN=() PAR=() RNK=() FLT=() GAT=() RLD=()
@@ -983,8 +983,6 @@ t3_rows() {
   fi
   [ -z "${GATES_FAILED:-}" ] || return 0
   load_kinds
-  # An untagged row on a lane no untagged worker reads is tier 3 by nobody_why_set's same test, so its row_tier says so.
-  local untier=''; untagged_reads "$(workers)" agent || untier=3
   for prof in $DISPATCH_PROFILES; do
     while IFS=$'\t' read -r name sheet _v _; do
       [ -n "$name" ] || continue
@@ -997,14 +995,16 @@ t3_rows() {
       pidle=$(pool_idle_of "$name")
       n=0
       board=$(rows "$prof" "$name" agent); scope=${draft:+$(dispatch_store draft-scope <<<"$board")}
-      board_facts_load "$name" "$board"
+      board_facts_load "$name" agent "$board"
       recs=''   # one record a row, one jq a board (ROW_RECS_JQ), as cmd_candidates
       while IFS=$'\t' read -r key text; do
         [ -n "$key" ] || continue
         n=$(( n + 1 ))
         case "$text" in '- [ ]'*) ;; *) continue ;; esac
         [ -z "$draft" ] || in_draft_scope "$scope" "$key" || continue
-        row_tier_set "$text"; t=$TIER
+        [ -n "${WF[$key]+x}" ] || continue
+        # t3tier: an untagged row on a lane no untagged worker reads is tier 3, as the walk's nobody says
+        IFS=$ROW_US read -r _w t t3tier _w _w _w _w _w line dsig prio priority rsize <<<"${WF[$key]}"
         [ -z "$t" ] || [ "$t" = 3 ] || continue
         body=${text#- \[ \] }
         t3_held "$name" "$key" "$body" "$judging" && continue   # human-merge (save an auth-pr row), or the human's
@@ -1016,18 +1016,13 @@ t3_rows() {
         # an untagged one stays with the worker path, where the board worker takes it.
         [ -z "$gates" ] || [ "$t" = 3 ] || continue
         ! floor_pass || floor_row "$name" "$text" "$gates" "$key" || continue
-        row_sig_set "$text"; line=$SIG
         x=${DET["$name"$'\t'agent$'\t'"$key"]:-$'0\t""'}
         planned=${x%%$'\t'*} dj=${x#*$'\t'}
-        detail_sig_set "$dj"; dsig=$DSIG
         held "$name" agent "$key" "$line" "$dsig" && continue
-        prio_text_rank_set "$text"; prio=$PRIO
-        cleanup_row_set "$name" "$text"; cleanup=$CLEANUP
-        prio_word_set "$prio" "$cleanup"; priority=$PRIORITY
-        row_sprint_set "$name" "$key"; sprint=$SPRINT uncommitted=$UNCOMMITTED
-        row_size_set "$text"; rsize=$SIZE signed=''; ! signed_ok "$gates" || signed=1
+        cleanup=${CLEANUP_OF[$name$'\t'$text]:-1}
+        row_sprint_set "$name" "$key"; sprint=$SPRINT uncommitted=$UNCOMMITTED signed=''; ! signed_ok "$gates" || signed=1
         recs+="$key$ROW_US$text$ROW_US$dj$ROW_US$dsig$ROW_US$planned$ROW_US$body$ROW_US$line$ROW_US$prio$ROW_US$priority$ROW_US"
-        recs+="$n$ROW_US$rsize$ROW_US$cleanup$ROW_US${RNK["$name"$'\t'agent$'\t'"$key"]:-null}$ROW_US$sprint$ROW_US$uncommitted$ROW_US$gates$ROW_US${t:-$untier}$ROW_US$signed$ROW_RS"
+        recs+="$n$ROW_US$rsize$ROW_US$cleanup$ROW_US${RNK["$name"$'\t'agent$'\t'"$key"]:-null}$ROW_US$sprint$ROW_US$uncommitted$ROW_US$gates$ROW_US$t3tier$ROW_US$signed$ROW_RS"
       done <<<"$board"
       [ -z "$recs" ] || jq -Rsc --arg project "$name" --arg stage "$stage" --arg repo "$repo" \
         --arg obs "$DISPATCH_T3_OBSERVER" --arg profile "$prof" --arg pidle "$pidle" \

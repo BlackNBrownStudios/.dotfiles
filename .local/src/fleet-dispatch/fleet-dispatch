@@ -472,9 +472,8 @@ unset DET PLN PAR RNK FLT GAT RLD
 ROW_US=$'\x1f' ROW_RS=$'\x1e'
 ROW_RECS_JQ='def rows_recs(f): split("\u001e")[:-1][] | split("\u001f") | . as $r | try f catch ("fleet-dispatch: board row \($r[0]) left out: \(.)\n" | stderr | empty);'
 
-# SIG_OF[<string>]: its sig, as `store sig` prints it, for the strings a board read hashed in one batch
-# (sigs_load), so a walk's row_sig and detail_sig_set cost no fork; a string not in it is hashed on the spot.
-declare -gA SIG_OF=()
+# WF[<key>]: the open row's facts on the board a walk reads (walk_facts_load, one `store walk-facts` call a board).
+declare -gA WF=()
 
 # Row facts from `notes board --json`, whose parser owns them. details_json: the row's detail lines
 # as one JSON string, cut to DISPATCH_DETAIL_CHARS. planned: inbox-plan wrote it a `goal:`.

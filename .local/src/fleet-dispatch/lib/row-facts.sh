@@ -4,17 +4,6 @@
 
 # A row's rank is priority.sh's prio_text_rank_set (PRIO): a bare row is the row grammar's default, as the queue gets it.
 
-# row_tier <text> -> 1|2|3, or nothing when the row carries no tier. A row typed or scoped ci
-# or infra (`ci:`, `ci(area):`, `fix(ci):`) is tier 3 however it is tagged. row_tier_set sets TIER
-# (empty, rc 1, for none).
-row_tier_set() {
-  local body="${1#- \[?\] }"
-  TIER=''
-  case "${body,,}" in ci:* | ci\(* | infra:* | infra\(* | *\(ci\):* | *\(infra\):*) TIER=3; return 0 ;; esac
-  tag_of "$1" tier
-  case "$TAG" in 1 | 2 | 3) TIER=$TAG ;; *) return 1 ;; esac
-}
-
 # row_kinds_load -- the `key TAB text` lines of `rows` on stdin: every text's type into ROW_KIND with
 # one `notes row parse`, which answers a line per line. A parse that fails or answers short loads
 # nothing and says so, and row_kind then parses row by row.
@@ -31,8 +20,30 @@ row_kinds_load() {
   for i in "${!texts[@]}"; do ROW_KIND[${texts[$i]}]=${types[$i]}; done
 }
 
-# board_facts_load <project> <rows> -- a walk's per-board reads, one call each: kinds, holds and sigs.
-board_facts_load() { row_kinds_load <<<"$2"; row_holds_load "$1" <<<"$2"; row_sigs_load <<<"$2"; }
+# board_facts_load <project> <lane> <rows> -- a walk's per-board reads, one call each: kinds, holds and the row facts.
+board_facts_load() { row_kinds_load <<<"$3"; row_holds_load "$1" <<<"$3"; walk_facts_load "$1" "$2" <<<"$3"; }
+
+# walk_facts_load <project> <lane> -- the open rows of the board's `key TAB text` lines on stdin: each one's
+# facts into WF by key, from one `store walk-facts` call (walk.rs has the fields), fed what row_holds_load
+# and load_extras read (T3_OF, CLEANUP_OF, DET). A call that fails or answers short says so and leaves
+# WF empty, so the walk passes its rows by. row_fact <field> <text> [cleanup] reads one fact of one row.
+walk_facts_load() {
+  local key text d recs='' i
+  local -a keys=() out=()
+  WF=()
+  while IFS=$'\t' read -r key text; do
+    [[ $text == '- [ ]'* ]] || continue
+    keys+=("$key") d=${DET["$1"$'\t'"$2"$'\t'"$key"]:-$'0\t""'}
+    recs+="$key$ROW_US$text$ROW_US${T3_OF[${text#- \[ \] }]:-$ROW_US}$ROW_US${CLEANUP_OF[$1$'\t'$text]:-1}$ROW_US${d#*$'\t'}$ROW_RS"
+  done
+  [ ${#keys[@]} -gt 0 ] || return 0
+  recs=$(printf '%s' "$recs" | dispatch_store walk-facts --lane "$2" --file "$DISPATCH_WORKERS" --ceiling "$UNATTENDED_TIER_CEILING")
+  mapfile -d "$ROW_RS" -t out < <(printf '%s' "$recs")
+  [ ${#out[@]} -eq ${#keys[@]} ] || { say "store walk-facts failed or answered short, so its board's rows wait a pass"; return 0; }
+  for i in "${!keys[@]}"; do WF[${keys[$i]}]=${out[$i]}; done
+}
+
+row_fact() { printf '%s' "-$ROW_US$2$ROW_US$ROW_US$ROW_US${3:-1}$ROW_US$ROW_RS" | dispatch_store walk-facts --lane agent | cut -d "$ROW_US" -f "$1"; }
 
 # row_holds_load <project> [<key> <text>] -- what holds each row of the board's `key TAB text` lines on
 # stdin, or the one row given, from one `store row-holds` call (P215): T3_OF by the text's body past
@@ -82,28 +93,6 @@ kind_off_set() {
 
 kind_off() { kind_off_set "$1"; [ -z "$KIND_OFF" ] || echo "$KIND_OFF"; }
 
-# row_worker <workers> <owner> <row text> -> sets W_RANK, W_NAME and W_TIER for the first worker
-# that may take the row, rc 1 when none may. <owner> is who does the row (row_owner_set: its #owner/
-# tag, else its sheet), which a worker's `lane` names. A row with no tier tag counts as the highest tier
-# an untagged worker takes, and the judge must read it no higher.
-row_worker() {
-  local owner="$2" text="$3" tag row_t t rank name max only wlane untagged skip
-  t3_skip_into skip "$text" tags; [ -z "$skip" ] || return 1   # #needs/human-merge: the human merges it, at any tier
-  tag_of "$text" worker; tag=$TAG
-  row_tier_set "$text"; row_t=$TIER
-  while IFS=$'\t' read -r rank name max only wlane untagged; do
-    if [ "$untagged" = true ]; then [ -z "$tag" ] || continue; else [ "$tag" = "$name" ] || continue; fi
-    [ "$only" = - ] || [[ " $text " == *" #$only "* ]] || continue
-    [ "$wlane" = - ] || [ "$wlane" = "$owner" ] || continue
-    t=$row_t
-    [ -n "$t" ] || [ "$untagged" != true ] || t=$max
-    [ -n "$t" ] && [ "$t" -le "$max" ] || continue
-    W_RANK=$rank W_NAME=$name W_TIER=$t
-    return 0
-  done <<<"$1"
-  return 1
-}
-
 # cleanup_row <project> <row text> -> 0 when the row cleans up an AI system: its project is in
 # DISPATCH_CLEANUP_PROJECTS and its kind is cleanup in kinds.json (KIND_CLEANUP: true, or a pattern
 # the body matches too) and the body names no shared infrastructure (DISPATCH_CLEANUP_NOT), else 1.
@@ -115,15 +104,6 @@ cleanup_row_set() {
 }
 
 cleanup_row() { cleanup_row_set "$@"; echo "$CLEANUP"; }
-
-# untagged_reads <workers> <owner> -> 0 when an untagged worker reads that owner's rows (its `lane`, or every one), else 1.
-untagged_reads() {
-  local rank name max only wlane untagged
-  while IFS=$'\t' read -r rank name max only wlane untagged; do
-    [ "$untagged" = true ] && { [ "$wlane" = - ] || [ "$wlane" = "$2" ]; } && return 0
-  done <<<"$1"
-  return 1
-}
 
 # t3_skip_into <var> <row text> [tags] -> <var> (the caller's local): what puts the row on the human-merge
 # list, empty when nothing does.
@@ -138,78 +118,8 @@ t3_skip_into() {
   if [ "${3:-}" = tags ]; then t3_o=${t3_v%%"$ROW_US"*}; else t3_o=${t3_v#*"$ROW_US"}; fi
 }
 
-# nobody_why <workers> <owner> <row text> -> why no worker takes a row row_worker turned
-# down, the first of: its kind or a tag puts it on the human-merge list (t3_skip_into); it is tier 3, or
-# untiered where no untagged worker reads its lane, so the tier-3 gate takes it (t3_rows) unless a
-# DISPATCH_T3_SKIP_WORDS word keeps it with the human; no untagged
-# worker reads its lane; its tier is past the unattended ceiling (a human-owned row); or its tags and
-# tier fit none. A project off_project names never gets here: candidates gives that reason instead.
-# An auth row (authpr_row) the judge dispatched under auth-pr is the gate's, so status leaves it off the human sheet.
-# nobody_why_set <workers> <lane> <text> [project] [key] sets NOBODY.
-nobody_why_set() {
-  local lane="$2" text="$3" covers=0 t skip via=''   # lane: the row's owner (row_worker)
-  ! untagged_reads "$1" "$lane" || covers=1
-  row_tier_set "$text"; t=$TIER
-  if [ "$lane" = agent ]; then
-    t3_skip_into skip "$text" tags
-    if [ -z "$skip" ] && { [ "$t" = 3 ] || { [ -z "$t" ] && [ "$covers" = 0 ]; }; }; then
-      t3_skip_into skip "$text"
-      [ -z "$skip" ] || [ -z "${5:-}" ] || ! authpr_row "${4:-}" "$5" "${text%%<!--*}" || { skip='' via=' under auth-pr, as a PR the human merges'; }
-    fi
-    if [ -n "$skip" ]; then NOBODY="tier3 skip: $skip"; return 0; fi
-    if [ "$t" = 3 ] || [ -n "$via" ]; then NOBODY="tier3 only: the tier-3 gate takes it$via"; return 0; fi
-    if [ -z "$t" ] && [ "$covers" = 0 ]; then NOBODY="tier3 only: no day worker reads the $lane lane"; return 0; fi
-  fi
-  if [ "$covers" = 0 ]; then NOBODY="no untagged worker reads the $lane lane"; return 0; fi
-  if [ -n "$t" ] && [ "$t" -gt "$UNATTENDED_TIER_CEILING" ]; then NOBODY="tier $t: past the unattended ceiling"; return 0; fi
-  NOBODY="no worker takes its tags or tier"
-}
-
-nobody_why() { nobody_why_set "$@"; echo "$NOBODY"; }
-
-# sigs_load <string>... -- their sigs into SIG_OF with one `store sigs` call; a string with a newline is
-# left to sig_set. A call that fails or answers short loads nothing, and sig_set then hashes string by string.
-sigs_load() {
-  local -a ss=() hs=()
-  local s i
-  for s in "$@"; do [ -n "$s" ] && [[ "$s" != *$'\n'* ]] && [ -z "${SIG_OF[$s]+x}" ] && ss+=("$s"); done
-  [ ${#ss[@]} -gt 0 ] || return 0
-  mapfile -t hs < <(printf '%s\n' "${ss[@]}" | dispatch_store sigs)
-  [ ${#hs[@]} -eq ${#ss[@]} ] || return 0
-  for i in "${!ss[@]}"; do SIG_OF[${ss[$i]}]=${hs[$i]}; done
-}
-
-# sig_set <string> -> sets SIG, the sig of the string: SIG_OF's, else hashed now.
-sig_set() {
-  if [ -n "$1" ] && [ -n "${SIG_OF[$1]+x}" ]; then SIG=${SIG_OF[$1]}; else SIG=$(printf '%s' "$1" | dispatch_store sig); fi
-}
-
-# row_sig <row text> -> a verdict's cache key: the sig of the text the judge rules on, whitespace
-# squeezed. The trailing <!-- --> comment, #of/ links and the priority tags (#urgent #high #normal #low) are
-# left out: no verdict field reads them, and triage's --backlog --link and --priority passes add them
-# to hundreds of rows at once. The type(area) prefix stays: area is judged. sig_text sets SIG_TEXT, the
-# text it hashes; row_sig_set sets SIG.
-sig_text() {
-  local w o="" t=()
-  read -ra t <<<"${1%%<!--*}"
-  for w in "${t[@]+"${t[@]}"}"; do
-    case "$w" in '#of/'*|'#urgent'|'#high'|'#normal'|'#low') ;; *) o+="${o:+ }$w" ;; esac
-  done
-  SIG_TEXT=$o
-}
-
-row_sig_set() { sig_text "$1"; sig_set "$SIG_TEXT"; }
-
-row_sig() { row_sig_set "$1"; echo "$SIG"; }
-
-# row_sigs_load -- the `key TAB text` lines of `rows` on stdin: every text's row_sig into SIG_OF, in one
-# batch (sigs_load), as row_kinds_load loads their kinds.
-row_sigs_load() {
-  local key text
-  local -a ts=()
-  while IFS=$'\t' read -r key text; do [ -z "$text" ] || { sig_text "$text"; ts+=("$SIG_TEXT"); }; done
-  sigs_load "${ts[@]+"${ts[@]}"}"
-}
+# row_sig <row text> -> a verdict's cache key: the sig of the text the judge rules on (walk.rs sig_text).
+row_sig() { row_fact 9 "$1"; }
 
 # policy_sig -> changes whenever the policy does. It dates a verdict (fresh or stale), it does not void
 # one: an old verdict stays in force while the rule it names is in the policy (usable) and the row's
@@ -227,9 +137,6 @@ skip_cut() { [ "$DISPATCH_SKIP_TTL_HOURS" = 0 ] || echo $(( $(date +%s) - DISPAT
 
 # policy_rules -> the policy's rule ids as a JSON array, for ROW_JQ's usable
 policy_rules() { judge_rules "$DISPATCH_POLICY" | jq -Rsc 'split("\n") | map(select(length > 0))'; }
-
-# detail_sig_set <details json> -- sets DSIG, the dsig of a row's details; "none" for a row with none.
-detail_sig_set() { if [ "$1" = '""' ]; then DSIG=none; else sig_set "$1"; DSIG=$SIG; fi; }
 
 # load_gates -- SCOPE_HOLDS, `agent-hold scopes` (resource, repo, path, granted per --scope entry of a hold in
 # force, which scope_off_set reads), and GATE_ST, GATE_WHY and GATE_Q by board gate tag: its state (clear, pending or dead),
@@ -323,10 +230,6 @@ load_extras() {
   done < <(jq -r --argjson n "$DISPATCH_DETAIL_CHARS" "$ROW_JQ"'
     .rows[]? | select(.id != null)
     | "\(.project)\t\(.owner)\t\(.id)\t\(.rank // "-")\t\(if .fault == true then 1 else 0 end)\t\(.release_due // "-")\t\(if plan_tagged then 1 else 0 end)\t\(if planned then 1 else 0 end)\t\(details_json($n))"' <<<"$board")
-  # Every row's dsig in one batch, so a walk hashes no details row by row (ar-4512).
-  local -a ds=()
-  for d in "${DET[@]}"; do d=${d#*$'\t'}; [ "$d" = '""' ] || ds+=("$d"); done
-  sigs_load "${ds[@]+"${ds[@]}"}"
   # A feed with no open_of (a notes built before it) knows no parent: its key `-` (no row id) holds
   # every row off in row_off_set, since a parent read as a leaf runs empty.
   while read -r i; do
@@ -674,21 +577,8 @@ row_lane() {
 }
 
 # row_priority <raw line> [project] -> the queue priority the row asks for: a bare row is normal, the
-# row grammar's default, and a cleanup row is high whatever its #low (agent-queue's order, item-list --order, ranks it so).
-# row_priority_set sets PRIORITY; prio_word_set <rank> <cleanup_row> sets it from the two, which a walk has.
-prio_word_set() {
-  PRIORITY=${PRIO_WORDS[$1]:-${PRIO_WORDS[PRIO_DEFAULT_RANK]}}
-  [ "$1" != "$((${#PRIO_WORDS[@]} - 1))" ] || [ "$2" != 0 ] || PRIORITY=high   # the last word, #low, is high on a cleanup row
-}
-
-row_priority_set() {
-  local c=1
-  prio_text_rank_set "$1"
-  if [ "$PRIO" = "$((${#PRIO_WORDS[@]} - 1))" ] && [ -n "${2:-}" ]; then cleanup_row_set "$2" "$1"; c=$CLEANUP; fi
-  prio_word_set "$PRIO" "$c"
-}
-
-row_priority() { row_priority_set "$@"; echo "$PRIORITY"; }
+# row grammar's default, and a cleanup row is high whatever its #low (walk.rs priority).
+row_priority() { local c=1; [ -z "${2:-}" ] || { cleanup_row_set "$2" "$1"; c=$CLEANUP; }; row_fact 12 "$1" "$c"; }
 
 # judged_keys -> "<project>\t<lane>\t<key>\t<line sig>\t<details sig>" for the verdict in force on each row
 # (latest_verdicts, the one picks reads): made under the current policy, or a dispatch or skip whose rule the policy
@@ -732,12 +622,11 @@ signed_ok() {
 # that can hold one (floor_project); ONLY_PROJECT reads that one project alone (trainee_rows' split). A project off_project names is no candidate: it says why under OFF_SAY (the `candidates`
 # command, and a pass's one judge read, so not once per read), and suggest lists its agent rows with that reason.
 cmd_candidates() {
-  local judged table prof name sheet _v stage draft scope repo lane key text rank worker tier line today nobody active poff recs
-  local x planned dj dsig plan off kind board gates gwait pidle fgates prio priority cleanup sprint uncommitted rsize own signed
+  local judged prof name sheet _v stage draft scope repo lane key text rank worker tier line today nobody active poff recs
+  local x planned dj dsig plan off kind board gates gwait pidle fgates prio priority cleanup sprint uncommitted rsize own signed t3tier wtier authpr
   today=${DISPATCH_TODAY:-$(date +%F)}
   judged=$(judged_keys)
-  table=$(workers)
-  [ -n "$table" ] || return 0
+  [ -n "$(workers)" ] || return 0
   held_load "$judged"
   # A caller that walks many times (trainee_rows) declares and loads the extras once for every walk.
   if ! declare -p DET >/dev/null 2>&1; then
@@ -762,7 +651,7 @@ cmd_candidates() {
       [ "${SUGGEST:-0}" = 1 ] && [ -n "$(git -C "$repo" log -1 --since=24.hours --format=%h 2>/dev/null)" ] && active=true
       for lane in human agent; do
         board=$(rows "$prof" "$name" "$lane"); scope=${draft:+$(dispatch_store draft-scope <<<"$board")}
-        board_facts_load "$name" "$board"
+        board_facts_load "$name" "$lane" "$board"
         # Each value below comes from a _set helper, never $(...): a row costs no subshell (ar-4512).
         # A row's fields go into one record (ROW_RS, ROW_US) and one jq a board builds every object:
         # a jq a row was 3,704 forks a pass and most of a walk's time (ar-4911).
@@ -778,27 +667,24 @@ cmd_candidates() {
           gates=${GAT["$name"$'\t'"$lane"$'\t'"$key"]:-}
           gwait=''; [ -z "$gates" ] || gwait=$(gate_wait "$gates" "$key")
           [ -z "$gwait" ] || [ "${SUGGEST:-0}" = 1 ] || continue
-          row_owner_set "$text" "$lane"; own=$OWNER fgates=''; [ "$own" != agent ] || [ -n "$gwait" ] || fgates=$gates
+          [ -n "${WF[$key]+x}" ] || continue
+          IFS=$ROW_US read -r own tier t3tier rank worker wtier nobody authpr line dsig prio priority rsize <<<"${WF[$key]}"
+          fgates=''; [ "$own" != agent ] || [ -n "$gwait" ] || fgates=$gates
           ! floor_pass || floor_row "$name" "$text" "$fgates" "$key" || continue
-          nobody=''
-          if [ -n "$poff" ] || ! row_worker "$table" "$own" "$text"; then
+          if [ -n "$poff" ] || [ -z "$worker" ]; then
             # suggest shows the agent rows no worker takes too, after the ones one does.
             [ "${SUGGEST:-0}" = 1 ] && [ "$own" = agent ] || continue
-            rank=99 worker=''; row_tier_set "$text"; tier=${TIER:-null}
-            if [ -n "$poff" ]; then nobody=$poff; else nobody_why_set "$table" "$own" "$text" "$name" "$key"; nobody=$NOBODY; fi
+            rank=99 worker='' tier=${tier:-null}
+            # an auth row the judge dispatched under auth-pr is the gate's (authpr_row, which reads the verdicts)
+            if [ -n "$poff" ]; then nobody=$poff; elif [ -n "$authpr" ] && authpr_row "$name" "$key" "${text%%<!--*}"; then nobody=$authpr; fi
           else
-            rank=$W_RANK worker=$W_NAME tier=$W_TIER
+            nobody='' tier=$wtier
           fi
-          row_sig_set "$text"; line=$SIG
           x=${DET["$name"$'\t'"$lane"$'\t'"$key"]:-$'0\t""'}
           planned=${x%%$'\t'*} dj=${x#*$'\t'}
-          detail_sig_set "$dj"; dsig=$DSIG
           held "$name" "$lane" "$key" "$line" "$dsig" && continue
-          prio_text_rank_set "$text"; prio=$PRIO
-          cleanup_row_set "$name" "$text"; cleanup=$CLEANUP
-          prio_word_set "$prio" "$cleanup"; priority=$PRIORITY
-          row_sprint_set "$name" "$key"; sprint=$SPRINT uncommitted=$UNCOMMITTED
-          row_size_set "$text"; rsize=$SIZE signed=''; ! signed_ok "$fgates" || signed=1
+          cleanup=${CLEANUP_OF[$name$'\t'$text]:-1}
+          row_sprint_set "$name" "$key"; sprint=$SPRINT uncommitted=$UNCOMMITTED signed=''; ! signed_ok "$fgates" || signed=1
           recs+="$key$ROW_US$text$ROW_US$dj$ROW_US$dsig$ROW_US$planned$ROW_US$plan$ROW_US$line$ROW_US$prio$ROW_US"
           recs+="$priority$ROW_US$tier$ROW_US$worker$ROW_US$rank$ROW_US$cleanup$ROW_US$sprint$ROW_US$uncommitted$ROW_US$nobody$ROW_US"
           recs+="$kind$ROW_US${KIND_RANK[${kind:-_}]:-1}$ROW_US${FLT["$name"$'\t'"$lane"$'\t'"$key"]:-0}$ROW_US$rsize$ROW_US$off$ROW_US"
@@ -894,7 +780,7 @@ unlisted_projects() {
 # of them is filed where the worker reads.
 cmd_covered() {
   local prof name sheet repo _v
-  untagged_reads "$(workers)" agent || return 0
+  workers --reads agent || return 0
   for prof in $DISPATCH_PROFILES; do
     while IFS=$'\t' read -r name sheet _v _; do
       [ -n "$name" ] && [ -z "$(BACKFILL_OPEN=1 off_project "$name")" ] && dispatchable "$(stage_of "$sheet")" || continue

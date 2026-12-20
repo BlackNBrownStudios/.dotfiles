@@ -3,12 +3,11 @@
 //! that reads rows takes a whole pass's on stdin, so the bash caller makes one store call per pass,
 //! never one per row. P215 adds the tier-3 skips, cleanup verdict and scope hold the per-row setters
 //! read (t3_skip_into, cleanup_row_set, scope_off_set), one call a board (row_holds_load); a row read
-//! outside such a walk (tier3_pick, row_priority's lowest rank) costs one call. The other setters a walk
-//! calls per row (row_tier_set, kind_off_set, prio_word_set and the rest) stay bash until their walk
-//! is Rust: a store call there would be a spawn per row.
+//! outside such a walk (tier3_pick, row_priority's lowest rank) costs one call. The pure row facts a
+//! walk reads (tier, worker, sigs, priority) are walk.rs's, one call a board (P240).
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! sig | sigs                             the 12-hex sha256 of all of stdin, or of each newline-ended line of it (row-facts.sh)
+//! sig                                    the 12-hex sha256 of all of stdin (row-facts.sh)
 //! game-areas < candidates                `{project: [game...]}` for each candidate repo with an Assets/Games (row-facts.sh)
 //! sprint-rows < board                    `row TAB p TAB id TAB 1|2` per sprint row, then `project TAB p` per sprint project (row-facts.sh)
 //! gate-lines < gate --json lines         `key US state US why US queue` per gate tag, a row hold keyed tag@row (row-facts.sh)
@@ -28,14 +27,6 @@ use std::path::Path;
 /// `sig`: the first 12 hex digits of the SHA-256 of `data`, as `sha256sum | cut -c1-12` printed.
 pub fn sig(data: &[u8]) -> String {
     sha256::hex(data)[..12].to_string()
-}
-
-/// `sigs_load`'s hasher: the sig of each newline-ended line; a last piece with no newline is left
-/// out, as the python hasher it replaces split.
-pub fn sigs(data: &[u8]) -> Vec<String> {
-    let mut parts: Vec<&[u8]> = data.split(|b| *b == b'\n').collect();
-    parts.pop();
-    parts.into_iter().map(sig).collect()
 }
 
 /// A JSON stream's values up to the first whose `.key` jq cannot read (anything but an object or
@@ -381,7 +372,6 @@ pub(crate) const OPS: &Ops = &[
         emit(sig(&c.stdin_bytes()?));
         Ok(0)
     }),
-    ("sigs", &[], 0, |c| lines(sigs(&c.stdin_bytes()?))),
     ("game-areas", &[], 0, |c| {
         emit(game_areas(&c.stdin_text()?).to_json());
         Ok(0)
@@ -453,17 +443,11 @@ mod tests {
     use crate::test_util::Scratch;
 
     #[test]
-    fn sig_is_the_sha256sum_prefix_and_sigs_hash_each_ended_line() {
+    fn sig_is_the_sha256sum_prefix() {
         // printf '' | sha256sum; printf 'abc' | sha256sum
         assert_eq!(sig(b""), "e3b0c44298fc");
         assert_eq!(sig(b"abc"), "ba7816bf8f01");
-        assert_eq!(
-            sigs(b"abc\n\nabc\n"),
-            ["ba7816bf8f01", "e3b0c44298fc", "ba7816bf8f01"]
-        );
-        // NEGATIVE CONTROL: a last piece with no newline is no line, and no input is no sig
-        assert_eq!(sigs(b"abc\nabc"), ["ba7816bf8f01"]);
-        assert!(sigs(b"").is_empty());
+        // NEGATIVE CONTROL: a trailing newline is hashed, so it changes the sig
         assert_ne!(sig(b"abc\n"), sig(b"abc"));
     }
 
