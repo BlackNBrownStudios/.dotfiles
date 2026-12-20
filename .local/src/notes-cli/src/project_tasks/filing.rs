@@ -182,6 +182,16 @@ pub struct Writer {
 }
 
 impl Writer {
+    /// The one word a `## Dropped` stamp names this writer by: `human` at a terminal, else the
+    /// vouched runner, else `agent`.
+    pub(crate) fn stamp_name(self) -> String {
+        if self.person {
+            "human".into()
+        } else {
+            self.name.unwrap_or_else(|| "agent".into())
+        }
+    }
+
     /// This process's writer, from its environment and its parent's argv.
     pub fn from_env(origin: Option<&str>) -> Writer {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
@@ -868,7 +878,7 @@ pub(crate) enum How {
 
 /// The 1-based sheet line of the line of `lines` that `pick` names: the first whose text holds
 /// its words, or with `--exact` the one [`exact_line`] names.
-pub(super) fn picked_line(pick: &Pick, lines: &[sheet::InboxLine]) -> Result<Option<usize>> {
+pub(crate) fn picked_line(pick: &Pick, lines: &[sheet::InboxLine]) -> Result<Option<usize>> {
     match pick {
         Pick::Words(q) | Pick::Id(q) => Ok(lines
             .iter()
