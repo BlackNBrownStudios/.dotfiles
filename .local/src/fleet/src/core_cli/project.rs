@@ -26,12 +26,17 @@ fn answer(reg: Option<&Registry>, verb: &str, args: &[&str]) -> Option<Vec<Strin
         ("codes", []) => vec![reg.map(|r| r.codes().join("|")).unwrap_or_default()],
         ("board", [name]) => some(reg.and_then(|r| r.board(name))),
         ("slug", [name]) => vec![reg.map_or_else(|| project_map::slug_of(name), |r| r.slug(name))],
-        ("for-path", [path]) => vec![reg.map_or_else(
-            || project_map::bare_name(path),
-            |r| r.project_for_path(&absolute(path)),
-        )],
+        ("for-path", [path]) => vec![for_path(reg, path)],
         _ => return None,
     })
+}
+
+/// The project `path` belongs to: the registry's answer, else its last path segment.
+pub(super) fn for_path(reg: Option<&Registry>, path: &str) -> String {
+    reg.map_or_else(
+        || project_map::bare_name(path),
+        |r| r.project_for_path(&absolute(path)),
+    )
 }
 
 /// `path` as given when absolute, else under the cwd.

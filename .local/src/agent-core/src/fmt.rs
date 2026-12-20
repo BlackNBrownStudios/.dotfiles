@@ -47,7 +47,7 @@ pub fn tokens(n: Option<f64>) -> String {
     }
 }
 
-/// 45s, 36m, 2h28m, 3d4h, as `prom_dur` in `.local/lib/prom.sh`; `-` for no number.
+/// 45s, 36m, 2h28m, 3d4h; `-` for no number.
 pub fn dur_secs(secs: f64) -> String {
     if !secs.is_finite() || secs < 0.0 {
         return "-".into();
@@ -59,6 +59,13 @@ pub fn dur_secs(secs: f64) -> String {
         3600..=86399 => format!("{}h{:02}m", s / 3600, s % 3600 / 60),
         _ => format!("{}d{}h", s / 86400, s % 86400 / 3600),
     }
+}
+
+/// Seconds as text (`prom_dur`'s argument in `.local/lib/prom.sh`, through `agent-core prom dur`) as
+/// [`dur_secs`]: the whole part before any `.`, and `-` for anything that is not a number.
+pub fn dur_text(text: &str) -> String {
+    let whole = text.split('.').next().unwrap_or("");
+    crate::whole(whole).map_or_else(|| "-".into(), |s| dur_secs(s as f64))
 }
 
 /// [`dur_secs`] of minutes; `-` for none.
@@ -204,5 +211,22 @@ mod tests {
         assert_eq!(plural(1, "fix", "fixes"), "1 fix");
         assert_eq!(plural(2, "fix", "fixes"), "2 fixes");
         assert_eq!(plural(0, "PR", "PRs"), "0 PRs");
+    }
+
+    #[test]
+    fn a_duration_reads_as_prom_dur_did() {
+        for (s, want) in [
+            ("45", "45s"),
+            ("2160", "36m"),
+            ("8880.9", "2h28m"),
+            ("273600", "3d4h"),
+            ("0", "0s"),
+            ("", "-"),
+            ("-5", "-"),
+            ("abc", "-"),
+            (".5", "-"),
+        ] {
+            assert_eq!(dur_text(s), want, "{s:?}");
+        }
     }
 }

@@ -3,8 +3,9 @@
 //! the pane taken or opened, and the one pass left on the pass server.
 
 use super::{ledger, routes, sys, Ctx};
-use crate::acct::accounts::{env_set, shell_quote, which};
+use crate::acct::accounts::{env_set, which};
 use crate::json::Value;
+use agent_core::conf::shell_quote;
 use agent_core::session::home;
 use std::collections::HashSet;
 use std::path::Path;

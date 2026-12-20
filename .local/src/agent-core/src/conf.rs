@@ -1,5 +1,6 @@
-//! A shell conf (`KEY=value` lines agentctl sources) read without a shell, and the one link built
-//! from one: the Langfuse sessions page. hub-core's fleet tab and `agent-ask trace` read them here.
+//! A shell conf (`KEY=value` lines agentctl sources) read without a shell, a value quoted for one
+//! (`shell_quote`), and the one link built from one: the Langfuse sessions page. hub-core's fleet tab
+//! and `agent-ask trace` read them here.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -11,6 +12,44 @@ pub fn unquote(s: &str) -> &str {
         .and_then(|x| x.strip_suffix('"'))
         .or_else(|| s.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')))
         .unwrap_or(s)
+}
+
+/// `s` as one shell word for a line a shell reads, `printf %q` style: bare when every byte is safe,
+/// else backslashed, or `$'...'` when it holds a control character.
+pub fn shell_quote(s: &str) -> String {
+    if s.is_empty() {
+        return "''".into();
+    }
+    // `#` and `~` are special only as a word's first byte, as bash's %q has them.
+    let safe = |i: usize, c: char| {
+        c.is_ascii_alphanumeric()
+            || "_./-,:=+@%".contains(c)
+            || !c.is_ascii()
+            || (i > 0 && (c == '#' || c == '~'))
+    };
+    if s.chars().any(|c| c.is_control()) {
+        let mut out = String::from("$'");
+        for c in s.chars() {
+            match c {
+                '\'' | '\\' => {
+                    out.push('\\');
+                    out.push(c);
+                }
+                c if c.is_control() => out.push_str(&format!("\\{:03o}", c as u32)),
+                c => out.push(c),
+            }
+        }
+        out.push('\'');
+        return out;
+    }
+    let mut out = String::with_capacity(s.len());
+    for (i, c) in s.chars().enumerate() {
+        if !safe(i, c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// A conf's (or a role's) `KEY=value` lines as agentctl sources them, in file order. Quotes are
@@ -68,5 +107,17 @@ mod tests {
         assert_eq!(kv["A"], "/h/z");
         assert_eq!(kv["B"], "y");
         assert_eq!(assignments(t, "/h").len(), 3);
+    }
+
+    #[test]
+    fn shell_quote_is_one_word() {
+        assert_eq!(shell_quote("/h/.claude-b"), "/h/.claude-b");
+        assert_eq!(shell_quote(""), "''");
+        assert_eq!(shell_quote("a b'c"), "a\\ b\\'c");
+        assert_eq!(shell_quote("~x"), "\\~x");
+        assert_eq!(shell_quote("o/r#1"), "o/r#1");
+        assert_eq!(shell_quote("#x"), "\\#x");
+        assert_eq!(shell_quote("a~b"), "a~b");
+        assert_eq!(shell_quote("a\nb"), "$'a\\012b'");
     }
 }
