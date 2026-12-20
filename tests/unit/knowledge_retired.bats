@@ -2,7 +2,7 @@
 # knowledge-retired: the retired list comes from git history alone. A host that left the
 # home-config inventory on its mainline's remote ref is retired, one still in it is not; a command
 # deleted from .local/bin is retired unless it came back, is a skill now, or is a bare word. The repos are
-# throwaway git checkouts in the test dir; project_repo_path is a stub that points at one.
+# throwaway git checkouts in the test dir; a project map in it names the home-config one.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -26,9 +26,11 @@ setup() {
   inv mac-mini
   git -C "$HC" remote add origin "$T/hc.git"
   git -C "$HC" push -q -u origin main
-  export HC
-  project_repo_path() { printf '%s' "$HC"; }
-  export -f project_repo_path
+  # The roster reads go through agent-core (the tracked link to this checkout's release build),
+  # which finds home-config in the project map.
+  printf '{"paths": {"%s": "home-config"}}\n' "$HC" > "$T/project-map.json"
+  export HC AGENT_QUEUE_PROJECT_MAP="$T/project-map.json"
+  PATH="$BATS_TEST_DIRNAME/../../.local/bin:$PATH"
 
   D="$T/dots"
   git init -q "$D"

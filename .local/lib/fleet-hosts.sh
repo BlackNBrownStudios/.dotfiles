@@ -73,8 +73,9 @@ fleet_roster_fresh() { _fh_core fresh "$1"; }
 # when the file or group is missing. Read once per shell (FLEET_HOSTS_JSON): a caller that loops over
 # it, or runs fleet_host_run in one, calls fleet_hosts >/dev/null first, so the subshells inherit it.
 fleet_hosts() {
-  [ -n "${FLEET_HOSTS_JSON+x}" ] || FLEET_HOSTS_JSON=$(_fh_core list) || FLEET_HOSTS_JSON=''
-  [ -z "$FLEET_HOSTS_JSON" ] || printf '%s\n' "$FLEET_HOSTS_JSON"
+  local j
+  [ -n "${FLEET_HOSTS_JSON+x}" ] || { j=$(_fh_core list) && FLEET_HOSTS_JSON=$j; }
+  [ -z "${FLEET_HOSTS_JSON-}" ] || printf '%s\n' "$FLEET_HOSTS_JSON"
 }
 
 # fleet_cap_hosts -> one fleet_hosts-shaped line per inventory host, in any group, that sets
@@ -118,9 +119,14 @@ fleet_lease_here() {
 # fleet_ssh_why <host> <stderr> -> one line naming why a fleet_host_run to <host> that exited 255 failed,
 # read from what it wrote on stderr; rc 0 for a fault on this machine's side (no ssh-agent, a refused
 # key, an unknown host key, a roster address it does not resolve), rc 1 for a host down, slow, not on
-# the roster, or a failure no ssh line explains. The one reader of ssh's failure text: fleet-node
+# the roster, or a failure no ssh line explains, rc 127 with no agent-core. The one reader of ssh's failure text: fleet-node
 # peer_reach names only the rc-0 kind, fleet-dispatch holder_hop names any.
-fleet_ssh_why() { _fh_core ssh-why "$1" "$2"; }
+fleet_ssh_why() {
+  local rc=0
+  _fh_core ssh-why "$1" "$2" || rc=$?
+  [ "$rc" != 127 ] || printf '%s failed over ssh, and with no agent-core here nothing read why\n' "$1"
+  return "$rc"
+}
 
 # fleet_host <name> -> that host's roster line; rc 1 when the roster does not list it.
 fleet_host() { fleet_hosts | jq -c --arg n "$1" 'select(.name == $n)' 2>/dev/null | grep -m1 .; }

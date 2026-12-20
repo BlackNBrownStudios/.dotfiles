@@ -106,6 +106,15 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
   [[ "$stderr" == "fleet-hosts: agent-core is not on PATH; build it: cargo build"* ]]
 }
 
+@test "with no agent-core a roster list is not cached as empty, and an ssh failure still reads as a line" {
+  unset FLEET_HOSTS_JSON
+  PATH="$SANDBOX/nowhere:/usr/bin:/bin" fleet_hosts 2>/dev/null
+  [ -z "${FLEET_HOSTS_JSON+x}" ]
+  PATH="$SANDBOX/nowhere:/usr/bin:/bin" run -127 --separate-stderr fleet_ssh_why h 'Connection refused'
+  assert_failure 127
+  assert_output 'h failed over ssh, and with no agent-core here nothing read why'
+}
+
 @test "sourced from a shell that is not bash, the library refuses to load and names fleet-host-run (ar-7882)" {
   # dash on the CI runner, zsh (Claude's Bash tool here) where there is no dash.
   local sh; for sh in dash zsh ''; do command -v "$sh" >/dev/null && break; done

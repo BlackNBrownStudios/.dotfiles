@@ -281,6 +281,54 @@ fn py_repr(y: &Yaml) -> String {
     }
 }
 
+/// The tree as PyYAML (YAML 1.1) read it, which yaml_rust2 (YAML 1.2) does not: its bool words
+/// (yes, no, on, off in three cases) as bools and its `<<` merge keys applied, the explicit keys winning
+/// and an earlier merge source over a later one. A quoted "no" turns too, since the loader keeps no
+/// quote style; the inventory quotes none.
+fn yaml11(y: Yaml) -> Yaml {
+    match y {
+        Yaml::String(s) => match s.as_str() {
+            "yes" | "Yes" | "YES" | "true" | "True" | "TRUE" | "on" | "On" | "ON" => {
+                Yaml::Boolean(true)
+            }
+            "no" | "No" | "NO" | "false" | "False" | "FALSE" | "off" | "Off" | "OFF" => {
+                Yaml::Boolean(false)
+            }
+            _ => Yaml::String(s),
+        },
+        Yaml::Array(a) => Yaml::Array(a.into_iter().map(yaml11).collect()),
+        Yaml::Hash(h) => {
+            let mut out = yaml_rust2::yaml::Hash::new();
+            let mut own = Vec::new();
+            let set = |out: &mut yaml_rust2::yaml::Hash, k: Yaml, v: Yaml| match out.get_mut(&k) {
+                Some(slot) => *slot = v,
+                None => {
+                    out.insert(k, v);
+                }
+            };
+            for (k, v) in h {
+                let v = yaml11(v);
+                if k.as_str() != Some("<<") {
+                    own.push((yaml11(k), v));
+                    continue;
+                }
+                let srcs = match v {
+                    Yaml::Array(a) => a.into_iter().rev().collect(),
+                    v => vec![v],
+                };
+                for src in srcs {
+                    if let Yaml::Hash(m) = src {
+                        m.into_iter().for_each(|(k, v)| set(&mut out, k, v));
+                    }
+                }
+            }
+            own.into_iter().for_each(|(k, v)| set(&mut out, k, v));
+            Yaml::Hash(out)
+        }
+        y => y,
+    }
+}
+
 /// Python truthiness: null, false, zero and empty are false.
 fn truthy(y: &Yaml) -> bool {
     match y {
@@ -409,7 +457,7 @@ fn list_field<'a>(v: &'a Vars, k: &str, host: &str) -> Result<&'a [Yaml], String
 /// YAML or a field cannot be read.
 pub fn parse(text: &str, group: &str) -> Result<Vec<Value>, String> {
     let docs = YamlLoader::load_from_str(text).map_err(|e| e.to_string())?;
-    let doc = docs.into_iter().next().unwrap_or(Yaml::Null);
+    let doc = yaml11(docs.into_iter().next().unwrap_or(Yaml::Null));
     let root = key(&doc, "all")
         .filter(|r| truthy(r))
         .cloned()
@@ -753,6 +801,23 @@ all:
         assert!(truthy(&Yaml::String("0".into())));
         assert_eq!(port(&Yaml::Real("22.9".into())), Some(22));
         assert_eq!(expand_home("~other/x"), "~other/x");
+    }
+
+    #[test]
+    fn yaml_1_1_bool_words_and_merge_keys_read_as_python_read_them() {
+        let inv = "all:\n  children:\n    w:\n      vars:\n        base: &b {ansible_user: one, fleet_place: no}\n      hosts:\n        h:\n          <<: *b\n          ansible_user: two\n        g:\n          <<: [{fleet_first: x}, {fleet_first: y, ansible_port: 2200}]\n          fleet_place: on\n";
+        let hs = parse(inv, "w").unwrap();
+        assert_eq!(names(&hs), ["h", "g"]);
+        assert_eq!(hs[0].at("dest").text(), "two@h");
+        assert_eq!(hs[0].at("place").to_json(), "false");
+        assert_eq!(hs[1].at("first").to_json(), r#"["x"]"#);
+        assert_eq!(hs[1].at("port").to_json(), "2200");
+        assert_eq!(hs[1].at("place").to_json(), "true");
+        assert_eq!(yaml11(Yaml::String("NO".into())), Yaml::Boolean(false));
+        assert_eq!(
+            yaml11(Yaml::String("nope".into())),
+            Yaml::String("nope".into())
+        );
     }
 
     #[test]
