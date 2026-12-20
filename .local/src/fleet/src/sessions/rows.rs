@@ -496,6 +496,26 @@ struct Episode {
 /// order). Of two fingerprints on as many branches, the one first to reach that count in
 /// first-failure order is the test's.
 pub fn shared_rows(ledgers: &[String], cwds: &str, cfg: &SharedCfg) -> Vec<Shared> {
+    let sids = cwd_sids(cwds);
+    let win = match cfg.min % 60 {
+        0 => format!("{}h", cfg.min / 60),
+        _ => format!("{}m", cfg.min),
+    };
+    let own = (!cfg.own.is_empty()).then(|| ere::Ere::new(cfg.own));
+    let mut out: Vec<Shared> = episodes(ledgers, cfg)
+        .into_iter()
+        .filter(|(test, _)| !own.as_ref().is_some_and(|re| re.is_match(test)))
+        .filter_map(|(test, e)| shared_of(test, &e, &sids, cfg.branches, &win))
+        .collect();
+    let joined = |s: &Shared| format!("{}\t{}\t{}\t{}\t{}", s.test, s.start, s.n, s.keys, s.owners);
+    out.sort_by(|a, b| ere::collate(&joined(a), &joined(b)));
+    out
+}
+
+/// Each test's episode, in first-failure order, from the ledgers' lines sorted as `sort -k1,1n`
+/// sorts them: an episode starts after a quiet gap longer than the window, and only failures in
+/// the window add a branch.
+fn episodes(ledgers: &[String], cfg: &SharedCfg) -> Vec<(String, Episode)> {
     let w = cfg.min * 60;
     let mut lines: Vec<(i64, &str)> = ledgers
         .iter()
@@ -519,14 +539,7 @@ pub fn shared_rows(ledgers: &[String], cwds: &str, cfg: &SharedCfg) -> Vec<Share
             "-" | "" => cell(1),
             b => b,
         };
-        let i = match tests.iter().position(|(n, _)| n == t) {
-            Some(i) => i,
-            None => {
-                tests.push((t.to_string(), Episode::default()));
-                tests.len() - 1
-            }
-        };
-        let e = &mut tests[i].1;
+        let e = slot(&mut tests, t);
         if e.last.is_none_or(|last| at - last > w) {
             e.start = at;
         }
@@ -534,14 +547,7 @@ pub fn shared_rows(ledgers: &[String], cwds: &str, cfg: &SharedCfg) -> Vec<Share
         if at < cfg.now - w {
             continue;
         }
-        let j = match e.branches.iter().position(|(k, _)| k == key) {
-            Some(j) => j,
-            None => {
-                e.branches.push((key.to_string(), Branch::default()));
-                e.branches.len() - 1
-            }
-        };
-        let b = &mut e.branches[j].1;
+        let b = slot(&mut e.branches, key);
         if !b.worktrees.iter().any(|x| x == cell(1)) {
             b.worktrees.push(cell(1).to_string());
         }
@@ -550,6 +556,24 @@ pub fn shared_rows(ledgers: &[String], cwds: &str, cfg: &SharedCfg) -> Vec<Share
             fp => fp.to_string(),
         };
     }
+    tests.retain(|(_, e)| !e.branches.is_empty());
+    tests
+}
+
+/// The value under `key` in an insertion-ordered list, added as its default when absent.
+fn slot<'a, T: Default>(list: &'a mut Vec<(String, T)>, key: &str) -> &'a mut T {
+    let i = match list.iter().position(|(k, _)| k == key) {
+        Some(i) => i,
+        None => {
+            list.push((key.to_string(), T::default()));
+            list.len() - 1
+        }
+    };
+    &mut list[i].1
+}
+
+/// The live sessions in each worktree, from `cwds` read sorted.
+fn cwd_sids(cwds: &str) -> HashMap<&str, Vec<&str>> {
     let mut cw: Vec<&str> = cwds.lines().collect();
     cw.sort_by(|a, b| ere::collate(a, b));
     let mut sids: HashMap<&str, Vec<&str>> = HashMap::new();
@@ -558,64 +582,62 @@ pub fn shared_rows(ledgers: &[String], cwds: &str, cfg: &SharedCfg) -> Vec<Share
         let (dir, sid) = (f.next().unwrap_or(""), f.next().unwrap_or(""));
         sids.entry(dir).or_default().extend(sid.split_whitespace());
     }
-    let win = match cfg.min % 60 {
-        0 => format!("{}h", cfg.min / 60),
-        _ => format!("{}m", cfg.min),
-    };
-    let own = (!cfg.own.is_empty()).then(|| ere::Ere::new(cfg.own));
-    let mut out: Vec<Shared> = tests
-        .into_iter()
-        .filter(|(_, e)| !e.branches.is_empty())
-        .filter_map(|(test, e)| {
-            let mut count: HashMap<&str, usize> = HashMap::new();
-            let (mut top, mut g) = (0, "");
-            for (_, b) in e.branches.iter().filter(|(_, b)| !b.fp.is_empty()) {
-                let c = count.entry(&b.fp).or_default();
-                *c += 1;
-                if *c > top {
-                    (top, g) = (*c, &b.fp);
-                }
-            }
-            let kept: Vec<&(String, Branch)> = e
-                .branches
-                .iter()
-                .filter(|(_, b)| b.fp.is_empty() || b.fp == g)
-                .collect();
-            let (mut seen, mut owners): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
-            for (_, b) in &kept {
-                for wt in b.worktrees.iter().flat_map(|x| x.split_whitespace()) {
-                    if seen.contains(&wt) {
-                        continue;
-                    }
-                    seen.push(wt);
-                    for s in sids.get(wt).into_iter().flatten() {
-                        if !owners.contains(s) {
-                            owners.push(s);
-                        }
-                    }
-                }
-            }
-            (kept.len() >= cfg.branches).then(|| Shared {
-                start: e.start,
-                n: kept.len(),
-                keys: kept
-                    .iter()
-                    .map(|(k, _)| k.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                owners: match owners.is_empty() {
-                    true => "-".into(),
-                    false => owners.join(","),
-                },
-                win: win.clone(),
-                test,
-            })
-        })
-        .filter(|s| !own.as_ref().is_some_and(|re| re.is_match(&s.test)))
+    sids
+}
+
+/// `test`'s SHARED row when the branches of its top fingerprint, with the unknown ones, number
+/// `branches` or more.
+fn shared_of(
+    test: String,
+    e: &Episode,
+    sids: &HashMap<&str, Vec<&str>>,
+    branches: usize,
+    win: &str,
+) -> Option<Shared> {
+    let mut count: HashMap<&str, usize> = HashMap::new();
+    let (mut top, mut g) = (0, "");
+    for (_, b) in e.branches.iter().filter(|(_, b)| !b.fp.is_empty()) {
+        let c = count.entry(&b.fp).or_default();
+        *c += 1;
+        if *c > top {
+            (top, g) = (*c, &b.fp);
+        }
+    }
+    let kept: Vec<&(String, Branch)> = e
+        .branches
+        .iter()
+        .filter(|(_, b)| b.fp.is_empty() || b.fp == g)
         .collect();
-    let joined = |s: &Shared| format!("{}\t{}\t{}\t{}\t{}", s.test, s.start, s.n, s.keys, s.owners);
-    out.sort_by(|a, b| ere::collate(&joined(a), &joined(b)));
-    out
+    if kept.len() < branches {
+        return None;
+    }
+    let (mut seen, mut owners): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
+    for wt in kept
+        .iter()
+        .flat_map(|(_, b)| b.worktrees.iter().flat_map(|x| x.split_whitespace()))
+    {
+        if seen.contains(&wt) {
+            continue;
+        }
+        seen.push(wt);
+        for s in sids.get(wt).into_iter().flatten() {
+            if !owners.contains(s) {
+                owners.push(s);
+            }
+        }
+    }
+    let keys: Vec<&str> = kept.iter().map(|(k, _)| k.as_str()).collect();
+    Some(Shared {
+        test,
+        start: e.start,
+        n: kept.len(),
+        keys: keys.join(", "),
+        owners: match owners.is_empty() {
+            true => "-".into(),
+            false => owners.join(","),
+        },
+        win: win.to_string(),
+    })
 }
 
 #[cfg(test)]
