@@ -38,7 +38,12 @@ fn now() -> Result<i64, String> {
 }
 
 /// The bench dir, to read: `FLEET_BENCH_DIR`, else the bench store.
-fn bench_dir() -> Result<PathBuf, String> {
+fn bench_dir() -> PathBuf {
+    env("FLEET_BENCH_DIR").map_or_else(|| agent_core::store::path("bench"), PathBuf::from)
+}
+
+/// The bench dir, to write (`respond`, the one verb here that does): the store's own writer check.
+fn bench_write_dir() -> Result<PathBuf, String> {
     match env("FLEET_BENCH_DIR") {
         Some(d) => Ok(d.into()),
         None => agent_core::store_write_dir!("bench").map_err(|e| e.to_string()),
@@ -108,7 +113,7 @@ fn findings_verb(args: &[String]) -> i32 {
         }
     };
     let open = || -> Result<Vec<Value>, String> {
-        let (t, dir) = (now()?, bench_dir()?);
+        let (t, dir) = (now()?, bench_dir());
         let last = std::fs::read_to_string(dir.join("findings.last")).ok();
         let last = last.and_then(|s| s.trim().parse().ok()).unwrap_or(0);
         let store = stored(&dir.join("findings.jsonl"))?;
@@ -142,7 +147,7 @@ fn findings_verb(args: &[String]) -> i32 {
                 cell("rule"),
                 cell("scope"),
                 format!("since {}", flow::hm(r.at("episode"))),
-                cell("conclusion") + &cost
+                cell("conclusion") + &crate::json::tsv_escape(&cost)
             );
         }
     }
@@ -160,7 +165,7 @@ fn respond_verb(args: &[String]) -> i32 {
         return 2;
     }
     let write = || -> Result<(), String> {
-        let (t, dir) = (now()?, bench_dir()?);
+        let (t, dir) = (now()?, bench_write_dir()?);
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let rec = records::respond(Value::Num(t as f64), fact, actor, action, rf);
         agent_core::files::append(&dir.join("responses.jsonl"), &(rec.to_json() + "\n"))
@@ -186,7 +191,7 @@ fn loop_verb(args: &[String]) -> i32 {
         return 2;
     }
     let read = || -> Result<(i64, Vec<Value>), String> {
-        let (t, dir) = (now()?, bench_dir()?);
+        let (t, dir) = (now()?, bench_dir());
         Ok((t, episodes(&dir, t, t - LOOP_WINDOW_S, &limits()?)?))
     };
     let (t, rows) = match read() {
@@ -197,7 +202,10 @@ fn loop_verb(args: &[String]) -> i32 {
         Some("--json") => rows.iter().map(|r| r.to_json() + "\n").collect(),
         // the daily briefing's Needs you line: one sentence per dark episode still firing, nothing when none
         Some(_) if rows.is_empty() => String::new(),
-        Some(_) => findings_text::loop_firing(t, &rows).unwrap_or_default(),
+        Some(_) => match findings_text::loop_firing(t, &rows) {
+            Ok(s) => s,
+            Err(e) => return fail(&e),
+        },
         None if rows.is_empty() => "loop: no finding episodes in 7d\n".to_string(),
         None => match findings_text::loop_text(&rows) {
             Ok(s) => s,
