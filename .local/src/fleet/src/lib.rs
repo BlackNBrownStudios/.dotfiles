@@ -151,6 +151,11 @@ pub mod front {
         }
     }
 
+    /// The settings layer as settings.sh reads it, from this binary's checkout; Err says why.
+    pub fn settings() -> Result<agent_core::settings::Settings, String> {
+        agent_core::settings::Settings::from_env(&agent_core::settings::checkout(&local()?))
+    }
+
     /// The bash tool's folder for a binary at `<root>/.local/src/fleet/target/release/<bin>`:
     /// `<root>/.local/src/<tool>`. Resolved from the binary itself, never from a path baked in at
     /// build time, so a CI artifact built in one checkout runs in another. `exe` is canonical.

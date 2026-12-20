@@ -303,7 +303,10 @@ held_settle() {
 # (start_item_launch), then replay each one's output and finish it in pick order (start_round_one). Until a launch
 # has worked this pass, or while launches fail, a wave is no more than the failures DISPATCH_LAUNCH_FAIL_RUN has
 # left: a launch fault every item would hit (tmux down, no disk) fails that many, as the serial loop did, not the
-# whole room at once (ar-4554); once one works the next wave is every pick left. Between waves the gate and
+# whole room at once (ar-4554); once one works the next wave is every pick left. A pass or kick that has started
+# nothing yet takes the whole round in its first wave when the last launches on every host it places a pick on
+# worked within DISPATCH_LAUNCH_TRUST_S (launch_trusted, launch_note): pass_reset zeroes STARTED every kick, so a
+# round of 4+ starts paid two launch times, the second wave adding one to every start's line (ar-10363). Between waves the gate and
 # kick_yields are read again, as a pick after the first reads them, and a stop gives the picks not launched back
 # (their units) and drops them from the round. rc 1 when DISPATCH_LAUNCH_FAIL_RUN launches failed in a
 # row with none started between: the pass stops. The store syncs of its worker starts are the round's, one push
@@ -318,7 +321,7 @@ held_settle() {
 start_round_run() {
   local d i a rc stop=0 h post='' rs_t=$SECONDS wave why served serve=1   # served, serve: round_wait's, kept across waves
   local -a pids rcs pre=() todo
-  local -A pull=() left=() rs=()
+  local -A pull=() left=() rs=() w_bad=()   # w_bad: launch_note's, a host whose launch failed this round
   if ! d=$(scratch_mktemp -d); then
     say "start: no temp dir for the round's launches"
     for i in "${!r_it[@]}"; do start_units "${r_it[i]}" "${r_host[i]}" 1; done
@@ -330,7 +333,7 @@ start_round_run() {
   todo=("${!r_it[@]}")
   while [ "${#todo[@]}" -gt 0 ]; do
     wave=${#todo[@]}
-    if [ "${STARTED:-0}" -eq 0 ] || [ "$fails" -gt 0 ]; then   # mechanism: no start counted yet is none
+    if { [ "${STARTED:-0}" -eq 0 ] && ! launch_trusted; } || [ "$fails" -gt 0 ]; then   # mechanism: no start counted yet is none
       [ "$wave" -le $(( fail_run - fails )) ] || wave=$(( fail_run - fails ))
       [ "$wave" -ge 1 ] || wave=1
     fi
@@ -367,6 +370,29 @@ start_round_run() {
   [ "$DRY" = 1 ] || round_steps_say
   rm -rf "$d"
   [ "$stop" = 0 ]
+}
+
+# launch_note <host> <ok|fail> -- LAUNCH_LAST.<host> says how this round's launches on that host went (local for a
+# pick placed here), each as start_round_one finishes it: fail once one failed there (start_round_run's w_bad keeps it
+# for the round), else ok once one started there; a pick another start took says nothing. A dry run writes none, and
+# a failed write is no failure of the round: the next kick reads no launch to judge by and keeps the ar-4554 cap.
+launch_note() {
+  local p="$LAUNCH_LAST.${1//\//_}"
+  [ "$DRY" != 1 ] || return 0
+  if [ "$2" = fail ]; then w_bad[$1]=1; else [ -z "${w_bad[$1]:-}" ] || return 0; fi
+  { mkdir -p "${p%/*}" && printf '%s %s\n' "$2" "$(date +%s)" > "$p.$$" && mv -f "$p.$$" "$p"; } 2>/dev/null || rm -f "$p.$$"
+}
+
+# launch_trusted -- every host start_items' round places a pick on (local for none) has a LAUNCH_LAST.<host> that says
+# ok and is at most DISPATCH_LAUNCH_TRUST_S old: the last launches there worked, so start_round_run's first wave need
+# not cap at DISPATCH_LAUNCH_FAIL_RUN. No record, a torn one, a fail or an old ok is no launch to judge by.
+launch_trusted() {
+  local i v t h
+  for i in "${!r_it[@]}"; do
+    h=${r_host[i]:-local}
+    read -r v t 2>/dev/null < "$LAUNCH_LAST.${h//\//_}" || return 1
+    [ "$v" = ok ] && [[ "$t" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - t )) -le "$DISPATCH_LAUNCH_TRUST_S" ] || return 1
+  done
 }
 
 # round_slot_hold -- start_round_run's picks not yet launched (todo) whose repo a wave found with no free worktree slot
@@ -566,12 +592,13 @@ start_round_one() {
   if [ "$rc" -ne 0 ]; then
     start_units "$PICKED" "$PLACE_HOST" 1
     [ "$rc" -ne 4 ] || { taken=$((taken + 1)); return 0; }
-    START_FAILED="${START_FAILED:+$START_FAILED }${r_slug[i]}"; fails=$((fails + 1))
+    START_FAILED="${START_FAILED:+$START_FAILED }${r_slug[i]}"; fails=$((fails + 1)); launch_note "${PLACE_HOST:-local}" fail
     # Something started earlier in this process: the pass is WORKED, the failure said.
     [ "${STARTED:-0}" -eq 0 ] || settle WORKED "started ${STARTED} queue item(s), then one launch failed: $START_FAILED_WHY"
     [ "$fails" -lt "$fail_run" ]; return
   fi
   fails=0 STARTED=$(( ${STARTED:-0} + 1 )) n=$((n + 1)); unset NEXT_QUEUED   # the start changed the queue (pass_queue)
+  launch_note "${PLACE_HOST:-local}" ok
   [ -z "${KICK_SERVING:-}" ] || serve_started+=" ${r_slug[i]}"   # round_wait's: the round it serves beside skips these
   if [ "${HUMAN_PASS:-0}" = 1 ]; then
     local plan; plan=$(jq -r '.plan // ""' <<<"$PICKED")
@@ -821,8 +848,7 @@ unpark_preempted() {
     units=$(weight_units "${w:-light}")
     [ "$units" -le "$free" ] || break
     if [ "$DRY" = 1 ]; then say "would unpark $key"; free=$(( free - units )); continue; fi
-    # A bulk wake: each takes one from the shared budget (wake-pace.sh), the rest wait for a later pass.
-    wake_take preempt "$key" || { say "unpark $key waits for the wake budget"; break; }
+    wake_take preempt "$key" || { say "unpark $key $WAKE_REFUSED"; break; }   # a bulk wake; the rest wait for a later pass
     if out=$(claude-acct unpark "$key" 2>&1); then
       say "unparked $key"
     else

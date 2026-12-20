@@ -637,6 +637,7 @@ fn shepherd_part(l: &Ledger, live: Option<&Value>) -> Part {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::settings::Paths;
     use serde_json::json;
     use std::path::PathBuf;
 
@@ -733,22 +734,35 @@ mod tests {
         found.map_or("", |x| x.text.full())
     }
 
-    /// The shared libs the shepherd reads its budgets from: every size costs $25. Written once,
-    /// as tests run in parallel and one could source it mid-write.
-    fn libs() -> PathBuf {
+    /// The checkout's `.local` and a settings registry the shepherd reads its budgets from: every
+    /// size costs $25. Written once, as tests run in parallel and one could read it mid-write.
+    fn libs() -> (PathBuf, Paths) {
         static LOCAL: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-        LOCAL
+        let d = LOCAL
             .get_or_init(|| {
                 let d = std::env::temp_dir().join(format!("hub-page-local-{}", std::process::id()));
                 std::fs::create_dir_all(d.join("lib")).unwrap();
-                std::fs::write(
-                    d.join("lib/settings.sh"),
-                    "settings_require() { echo 25; }\n",
-                )
-                .unwrap();
+                let rows: Vec<String> = ["BUDGET_S", "BUDGET_M", "BUDGET_L", "BUDGET_USD", "STUCK_MIN"]
+                    .iter()
+                    .map(|k| format!(r#"{{"key": "runner.shepherd.FLEET_SHEPHERD_{k}", "type": "int", "default": 25}}"#))
+                    .collect();
+                let body = format!(r#"{{"confs": {{}}, "settings": [{}]}}"#, rows.join(", "));
+                std::fs::write(d.join("settings.json"), body).unwrap();
                 d
             })
-            .clone()
+            .clone();
+        let paths = Paths {
+            registry: d.join("settings.json"),
+            overrides: d.join("overrides"),
+            repo: d.clone(),
+            now: 0,
+        };
+        (d, paths)
+    }
+
+    fn reader(ledger: PathBuf) -> Reader {
+        let (local, paths) = libs();
+        Reader::new(local, ledger).with_settings(paths)
     }
 
     /// A ledger directory of its own for each test, which run in parallel.
@@ -756,13 +770,13 @@ mod tests {
         let d = std::env::temp_dir().join(format!("hub-page-{test}-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join(SID), body).unwrap();
-        Reader::new(libs(), d)
+        reader(d)
     }
 
     /// No shepherd file for any session.
     fn no_ledger() -> Reader {
         let d = std::env::temp_dir().join(format!("hub-page-none-{}", std::process::id()));
-        Reader::new(libs(), d)
+        reader(d)
     }
 
     /// A registry with no session in it, so no transcript is named.

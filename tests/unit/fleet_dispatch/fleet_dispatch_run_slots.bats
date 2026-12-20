@@ -26,6 +26,9 @@ load 'run'
   agent-queue add --project game --slug fix-game-4 --priority high "fix the game a fourth time" >/dev/null
   agent-queue move fix-app done --status ok >/dev/null
   : > "$NOTES_FIXTURE/game.log"
+  # fix-app's start wrote an ok launch record, which lets a first wave take the whole round (ar-10363); without it
+  # the first wave is capped, so the hold between waves (round_slot_hold) is what keeps the fourth off wt new.
+  rm -f "${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/launch-last.local"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   refute_output --partial 'could not start'

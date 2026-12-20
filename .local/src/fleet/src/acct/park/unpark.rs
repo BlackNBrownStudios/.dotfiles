@@ -415,6 +415,27 @@ fn window_ledgers(env: &Env, session: &str, window: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// One wake from the budget for `k`: a fault (the budget unreadable or unrecorded) is said, sets
+/// `rc`, and wakes nobody, as no room does.
+fn took(env: &Env, k: &str, rc: &mut i32) -> bool {
+    sys::wake(env).take("unpark", k).unwrap_or_else(|e| {
+        eprintln!("claude-acct: unpark: {e}");
+        *rc = 1;
+        false
+    })
+}
+
+/// The line for the `left` that stay parked: the budget and when to try again, or why there is none.
+fn say_left(env: &Env, left: usize) {
+    if left == 0 {
+        return;
+    }
+    match sys::wake(env).words() {
+        Ok(b) => println!("claude-acct: unpark: {left} stay parked: {b}, none while fleet-assess reads HOLD; run unpark --all again then"),
+        Err(e) => println!("claude-acct: unpark: {left} stay parked: the wake budget is unreadable: {e}"),
+    }
+}
+
 /// `unpark --all`: every ledger this verb owns (why=park), taken from the shared wake budget; a
 /// preempt, a pr park or another owner's is left to it.
 fn unpark_all(c: &Ctx, env: &Env) -> i32 {
@@ -437,7 +458,7 @@ fn unpark_all(c: &Ctx, env: &Env) -> i32 {
             owned.push(o);
             continue;
         }
-        // wake_take refuses every later call once it refuses one: skip the lock wait for those.
+        // A bulk walk's later items would read the same HOLD or spent batch: skip their lock wait.
         if refused {
             left += 1;
             continue;
@@ -453,7 +474,7 @@ fn unpark_all(c: &Ctx, env: &Env) -> i32 {
             n -= 1;
             continue;
         }
-        if sys::wake_take(env, "unpark", &k) {
+        if took(env, &k, &mut rc) {
             if unpark_ledger(c, env, "unpark", &f, &mut lock, None, "") != 0 {
                 rc = 1;
             }
@@ -469,10 +490,7 @@ fn unpark_all(c: &Ctx, env: &Env) -> i32 {
     for o in &owned {
         println!("claude-acct: unpark: left to its owner: {o}");
     }
-    if left > 0 {
-        let (budget, min) = sys::wake_limits(env);
-        println!("claude-acct: unpark: {left} stay parked: the wake budget is {budget} per {min} min, none while fleet-assess reads HOLD; run unpark --all again then");
-    }
+    say_left(env, left);
     rc
 }
 

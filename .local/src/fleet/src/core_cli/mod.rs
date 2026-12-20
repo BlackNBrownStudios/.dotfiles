@@ -6,14 +6,16 @@
 mod hosts;
 mod proof;
 mod session;
+mod settings;
 pub mod state;
+mod wake;
 
 use std::io::Write;
 
 use crate::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
-    eprintln!("agent-core: {msg} (groups: hosts, proof, live, transcript, state)");
+    eprintln!("agent-core: {msg} (groups: hosts, proof, live, transcript, state, settings, wake)");
     EX_USAGE
 }
 
@@ -40,6 +42,8 @@ pub fn run(args: &[String]) -> i32 {
         "live" => session::live(rest),
         "transcript" => session::transcript(rest),
         "state" => state::run(rest),
+        "settings" => settings::run(rest),
+        "wake" => wake::run(rest),
         g => usage(&format!("unknown group '{g}'")),
     };
     let _ = std::io::stdout().flush();

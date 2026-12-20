@@ -2,8 +2,10 @@
 //! workflows no PR can start, a checkout's main health and the reds a PR is blamed for, what a
 //! session does now, and its row's plan and slug words.
 
+use super::super::bucket::Rule;
 use super::super::health::{self, Activity, Rules};
-use super::{exactly, need, only, pass_with, put, whole, words, NO_ANSWER};
+use super::super::stops::{self, Edits};
+use super::{exactly, names_of, need, only, pass_with, put, whole, words, NO_ANSWER};
 use crate::call::{emit, Call};
 
 /// The flags `main_health` and `main_blame` take beside the pass's.
@@ -14,6 +16,16 @@ const RULE_FLAGS: &[&str] = &[
     "--settle-min",
     "--suspects-max",
     "--pr-stuck-runs",
+];
+
+/// The bucket rule's flags edited-blockers takes beside RULE_FLAGS; `--bucket-idle-min` is
+/// FLEET_IDLE_MIN, since the pass's own `--idle-min` is FLEET_GREEN_IDLE_MIN.
+const BUCKET_FLAGS: &[&str] = &[
+    "--bucket-idle-min",
+    "--stale-min",
+    "--hung",
+    "--ended",
+    "--canary",
 ];
 
 /// MAIN_STALE_HOURS: any finite number, as jq read it.
@@ -66,7 +78,8 @@ fn plain_op(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// The health ops: main-state, pr-stuck, main-health, main-blame, activity, phases-word, own-slugs.
+/// The health ops: main-state, pr-stuck, main-health, main-blame, activity, phases-word, own-slugs,
+/// and edited-blockers, which reads main's health in each repository a session edited.
 pub(super) fn op(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "main-health" => {
@@ -99,6 +112,26 @@ pub(super) fn op(c: &Call) -> Result<i32, String> {
                 edit_re: need(c, "--edit-re")?,
             };
             emit(health::activity(&p, &a));
+        }
+        "edited-blockers" => {
+            let flags: Vec<&str> = RULE_FLAGS.iter().chain(BUCKET_FLAGS).copied().collect();
+            let p = pass_with(c, &flags)?;
+            let [cwd, edited, sid, tops, names] = words::<5>(c)?;
+            let rule = Rule {
+                idle_min: whole(c, "--bucket-idle-min")?,
+                stale_min: whole(c, "--stale-min")?,
+                hung: need(c, "--hung")?.to_string(),
+                ended: need(c, "--ended")?.to_string(),
+                canary: need(c, "--canary")?.to_string(),
+            };
+            let e = Edits {
+                cwd,
+                edited,
+                sid,
+                tops,
+                names: names_of(c, names)?,
+            };
+            put(&stops::edited_work_blockers(&p, &rules(c)?, &rule, &e));
         }
         _ => return plain_op(c),
     }

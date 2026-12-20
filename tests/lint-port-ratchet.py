@@ -53,7 +53,7 @@ TOOLS = ("agent-queue", "agent-land", "fleet-dispatch", "fleet-sessions", "fleet
 # A shell -c script that sources the lib it is handed: `. "$1"`, `. \"$1\"`, `. "$0"`.
 SOURCES = re.compile(r'\.\s+\\?"\$[0-9]\\?"')
 # A bash file named in a string literal: the lib a bridge sources (`sys::bash(&["fleet-hosts.sh"], ..)`,
-# `env.lib("wake-pace.sh")`), or a script Rust runs. Every bridge names its lib somewhere, so a new lib
+# `env.lib("tmux-pane.sh")`), or a script Rust runs. Every bridge names its lib somewhere, so a new lib
 # crossed is a new literal; a new call through an existing bridge helper (pane_run, sys::ok) is not
 # counted, and the helper retires with its lib.
 LIB_LITERAL = re.compile(r'([\w./-]+\.sh)"')

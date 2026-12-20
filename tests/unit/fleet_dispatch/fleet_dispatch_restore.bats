@@ -633,7 +633,7 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *dotfiles-autopull*) echo "pulled o
   run "$REPO_ROOT/.local/bin/fleet-dispatch" restore
   assert_success
   assert_equal "$(grep -c 'restore\\ reopened' "$NOTES_FIXTURE/calls.log")" 3
-  assert_output --partial 'hub:dotfiles:w4: waits for a wake batch (queue item item-4)'
+  assert_output --partial 'hub:dotfiles:w4: waits for the wake budget (queue item item-4)'
   assert_output --partial 'hub: 2 wait for a wake batch'
   assert_output --partial 'restore: 2 wait for a wake batch of at most 3'
   assert_not_called 'holds the restore lock'
@@ -690,4 +690,15 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *dotfiles-autopull*) echo "pulled o
   rm "$NOTES_FIXTURE/hot"
   run restore_tick
   assert_called 'systemctl --user start --no-block fleet-restore.service'
+}
+
+@test "the minute record says an unreadable wake budget each tick and starts no batch on it" {
+  paced_restore 0
+  echo 2 > "$FLEET_DISPATCH_DIR/panes/.restore-owed"
+  stub agent-core 'echo "agent-core: wake: pace.WAKE_BUDGET is not set" >&2; exit 2'
+  run restore_tick
+  assert_success
+  assert_output --partial 'restore: the wake budget is unreadable (agent-core wake room exit 2), so 2 still wait'
+  refute_output --partial 'integer expression'
+  assert_not_called 'fleet-restore'
 }

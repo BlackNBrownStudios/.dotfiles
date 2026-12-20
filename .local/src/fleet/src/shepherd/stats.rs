@@ -2,16 +2,17 @@
 //! publishes and the hub reads in process through [`Reader`]), `stuck` (the Sentinel watch
 //! shepherd-stuck's check), `passes [n]` and `budget <task text>`. Each reads the ledger as it is
 //! and writes nothing. The settings, the live sessions and tmux are read through their own homes:
-//! settings.sh, agent-core's `live` and the tmux server.
+//! agent_core::settings, agent-core's `live` and the tmux server.
 
 use super::budget::size_of;
 use super::conf;
 use super::ledger::die;
 use super::sys::{self, cmd};
 use crate::acct::accounts::env_set;
-use crate::acct::park::sys::bridge_out;
 use crate::json::{count as num, Value};
+use agent_core::settings::{Paths, Settings};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// The due lines that start a pass on the next run, past the debounce: a red (nightly, shared,
 /// infra, a tripped watch), a STALLED row (past fleet-sessions' stall threshold already) and a
@@ -28,10 +29,12 @@ pub fn urgent_re() -> String {
     env_set("FLEET_SHEPHERD_URGENT_RE").unwrap_or_else(|| URGENT_RE.to_string())
 }
 
-/// The ledger and the checkout's `.local` (its `lib/` holds settings.sh).
+/// The ledger and where the settings layer lives, its registry read once, on the first setting a
+/// verb needs.
 pub struct Reader {
-    local: PathBuf,
     ledger: PathBuf,
+    settings_at: Paths,
+    settings: OnceLock<Result<Settings, String>>,
 }
 
 /// `.pass`: `<id> <start epoch> <due count> <pane>`, split as `read -r` splits it.
@@ -57,7 +60,22 @@ pub(super) fn read_pass(ledger: &Path) -> Pass {
 
 impl Reader {
     pub fn new(local: PathBuf, ledger: PathBuf) -> Reader {
-        Reader { local, ledger }
+        let settings_at = Paths::from_env(&agent_core::settings::checkout(&local));
+        Reader {
+            ledger,
+            settings_at,
+            settings: OnceLock::new(),
+        }
+    }
+
+    /// The same reader over the settings layer at `at` (a test's registry).
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn with_settings(self, at: Paths) -> Reader {
+        Reader {
+            settings_at: at,
+            settings: OnceLock::new(),
+            ..self
+        }
     }
 
     /// The ledger the shepherd writes: FLEET_SHEPHERD_DIR, else the shepherd store
@@ -75,15 +93,16 @@ impl Reader {
         self.ledger.join(name)
     }
 
-    fn lib(&self, name: &str) -> PathBuf {
-        self.local.join("lib").join(name)
-    }
-
-    /// The setting runner.shepherd.FLEET_SHEPHERD_<key>, read when a verb needs it.
+    /// The setting runner.shepherd.FLEET_SHEPHERD_<key>, read when a verb needs it. Its error is one
+    /// line: it lands in a one-line field of the hub's shepherd card.
     fn setting(&self, key: &str) -> Result<String, String> {
         let full = format!("runner.shepherd.FLEET_SHEPHERD_{key}");
-        bridge_out(&self.lib("settings.sh"), "settings_require", &[&full], &[])
-            .ok_or_else(|| format!("no readable value for {full}"))
+        self.settings
+            .get_or_init(|| Settings::load(self.settings_at.clone()))
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|s| s.get(&full))
+            .map_err(|e| format!("no readable value for {full}: {}", e.replace('\n', "; ")))
     }
 
     fn minutes(&self, key: &str) -> Result<i64, String> {

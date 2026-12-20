@@ -15,8 +15,9 @@
 //! triage reads it as a try too and it needs proves_at the same way. The list takes seconds, hence before the
 //! lock; one that cannot be read is said on stderr and lets the close through, as a watch not known here does.
 //!
-//! The helpers are twins of lib/watch-item.sh's (red_causes, red_cause_needs, item_watch, watch_quarantine,
-//! watch_probe, watch_route_owned), which agent-land and fleet-dispatch still read: change both together.
+//! The helpers are twins of lib/watch-item.sh's (red_causes, red_cause_needs, item_watch, json_watch, watch_quarantine,
+//! watch_probe, watch_route_owned, watch_close_held), which agent-land and fleet-dispatch still read: change both
+//! together. json_watch and watch_close_held serve fleet-sessions' watch_wait_text (sessions/stops.rs).
 //!
 //! Exit: 0 the close may go on (notes on stderr); 6 refused (why on stderr); 1 twin copies (said on stderr); 75 the watch loop
 //! could not take its lock (re-run); 64 a bad call.
@@ -28,7 +29,8 @@ use super::writers;
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
 use crate::call::Call;
 use crate::ere::Ere;
-use std::path::Path;
+use crate::json::Value;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub(crate) const OPS: [(&str, &[&str]); 1] = [("red-close-check", &["--slug", "--held"])];
@@ -37,12 +39,12 @@ pub(crate) const OPS: [(&str, &[&str]); 1] = [("red-close-check", &["--slug", "-
 const EX_WATCH_OPEN: i32 = 6;
 
 /// The programs the checks ask: on PATH, and a run's exit and output (stderr joined when `merged`, else dropped).
-pub(super) trait Progs {
+pub(crate) trait Progs {
     fn on_path(&self, prog: &str) -> bool;
     fn run(&self, prog: &str, args: &[&str], merged: bool) -> (i32, String);
 }
 
-struct Real;
+pub(crate) struct Real;
 
 impl Progs for Real {
     fn on_path(&self, prog: &str) -> bool {
@@ -192,6 +194,58 @@ fn item_watch(tags: &str, title: &str) -> Option<String> {
         return None;
     }
     key_watch(&Ere::new(WATCH_KEY_ERE), title).filter(|w| !w.is_empty())
+}
+
+/// json_watch: item_watch of a queue item's JSON: its tags, and its title or else its task's first line.
+pub(crate) fn json_watch(item: &Value) -> Option<String> {
+    let tags = if item.at("tags").truthy() {
+        item.at("tags").text()
+    } else {
+        String::new()
+    };
+    let title = if item.at("title").truthy() {
+        item.at("title").text()
+    } else {
+        let task = item.at("task").as_str().unwrap_or("");
+        task.split('\n').next().unwrap_or("").to_string()
+    };
+    item_watch(&tags, &title)
+}
+
+/// Where Sentinel keeps each watch's `<w>.state` and `<w>.lastrun`: SENTINEL_STATE, else the watch-companion
+/// state dir.
+pub(crate) fn sentinel_state() -> PathBuf {
+    match std::env::var_os("SENTINEL_STATE").filter(|v| !v.is_empty()) {
+        Some(d) => PathBuf::from(d),
+        None => {
+            let home = std::env::var_os("HOME").unwrap_or_default();
+            Path::new(&home).join(".local/state/watch-companion")
+        }
+    }
+}
+
+/// watch_close_held: true while watch `w` would refuse its red item's close: its state reads TRIP or ERROR (a probe
+/// that errors refuses it too), from a run at or after `epoch` when one is given, and triage routes it to neither
+/// `alert` nor `owned:` and no owner holds it in quarantine. A trip older than `epoch` is the one a fix already
+/// answered.
+pub(crate) fn watch_close_held(p: &dyn Progs, st: &Path, w: &str, epoch: &str) -> bool {
+    let read =
+        |ext: &str| std::fs::read_to_string(st.join(format!("{w}.{ext}"))).unwrap_or_default();
+    if !matches!(read("state").trim_end_matches('\n'), "TRIP" | "ERROR") {
+        return false;
+    }
+    if !epoch.is_empty() {
+        let num = |s: &str| {
+            (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| s.parse::<u128>().ok())
+                .flatten()
+        };
+        match (num(read("lastrun").trim_end_matches('\n')), num(epoch)) {
+            (Some(at), Some(e)) if at >= e => {}
+            _ => return false,
+        }
+    }
+    route_owned(p, w).is_none() && quarantine(p, w).is_none()
 }
 
 /// red_cause_needs: each cause: tag of a red item with no watch, merge or proves_at; nothing for any other item.
@@ -479,5 +533,68 @@ mod tests {
             p.calls.borrow().is_empty(),
             "the file is read instead of triage"
         );
+    }
+
+    #[test]
+    fn json_watch_reads_tags_and_the_title_or_the_tasks_first_line() {
+        let item = |j: &str| crate::json::parse(j).unwrap();
+        let titled = item(r#"{"tags":"red watch","title":"check(watch): queue-age tripped"}"#);
+        assert_eq!(json_watch(&titled).as_deref(), Some("queue-age"));
+        let tasked = item(r#"{"tags":"red","task":"check(watch): gw-errors tripped\nmore"}"#);
+        assert_eq!(json_watch(&tasked).as_deref(), Some("gw-errors"));
+        let plain = item(r#"{"tags":"fix","title":"check(watch): queue-age tripped"}"#);
+        assert_eq!(json_watch(&plain), None);
+        assert_eq!(json_watch(&item("{}")), None);
+    }
+
+    /// A Sentinel state dir holding `w`'s state and, when given, its lastrun.
+    fn state_dir(tag: &str, state: &str, lastrun: Option<&str>) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("redclose-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("qa.state"), format!("{state}\n")).unwrap();
+        if let Some(at) = lastrun {
+            std::fs::write(d.join("qa.lastrun"), format!("{at}\n")).unwrap();
+        }
+        d
+    }
+
+    #[test]
+    fn a_tripped_or_erroring_watch_holds_the_close_unless_routed_or_quarantined() {
+        let none = fake(&[], &[]);
+        let trip = state_dir("trip", "TRIP", None);
+        assert!(watch_close_held(&none, &trip, "qa", ""));
+        let error = state_dir("error", "ERROR", None);
+        assert!(watch_close_held(&none, &error, "qa", ""));
+        let ok = state_dir("ok", "OK", None);
+        let quiet = fake(&[], &[]);
+        assert!(!watch_close_held(&quiet, &ok, "qa", ""));
+        assert!(quiet.calls.borrow().is_empty(), "an OK state costs no call");
+        assert!(!watch_close_held(&none, &trip, "other", ""));
+        let routed = fake(&[], &[("--route", 0, "watch qa\talert")]);
+        assert!(!watch_close_held(&routed, &trip, "qa", ""));
+        let unrouted = fake(&[], &[("--route", 0, "watch qa\tqueue")]);
+        assert!(watch_close_held(&unrouted, &trip, "qa", ""));
+        let held = fake(&[], &[("quarantined", 0, "qa\t2026-12-30\tagent-3\twhy")]);
+        assert!(!watch_close_held(&held, &trip, "qa", ""));
+        let ownerless = fake(&[], &[("quarantined", 0, "qa\t2026-12-30\t-\twhy")]);
+        assert!(watch_close_held(&ownerless, &trip, "qa", ""));
+        for d in [trip, error, ok] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    #[test]
+    fn with_an_epoch_only_a_reading_at_or_after_it_holds() {
+        let none = fake(&[], &[]);
+        let d = state_dir("epoch", "TRIP", Some("200"));
+        assert!(watch_close_held(&none, &d, "qa", "200"));
+        assert!(watch_close_held(&none, &d, "qa", "150"));
+        assert!(!watch_close_held(&none, &d, "qa", "201"));
+        assert!(!watch_close_held(&none, &d, "qa", "x1"));
+        let unread = state_dir("unread", "TRIP", None);
+        assert!(!watch_close_held(&none, &unread, "qa", "1"));
+        for d in [d, unread] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
     }
 }

@@ -14,7 +14,7 @@ use super::usage;
 use super::{accounts::env_set, launch};
 use crate::call::emit;
 use crate::json::{self, Value};
-use crate::shepherd::settings_bash;
+use agent_core::settings::{say, Settings};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -40,7 +40,7 @@ const VERBS: [&str; 10] = [
     "cost",
 ];
 
-/// The pace settings, in the order the settings bridge prints them; the first eight must be set.
+/// The pace settings, in the order Env reads them; the first eight must be set.
 const PACE: [&str; 9] = [
     "pace.PACE_SLACK_PCT",
     "pace.RESERVE_PCT",
@@ -53,25 +53,25 @@ const PACE: [&str; 9] = [
     "source.ALERT",
 ];
 
-/// Each key's value as settings_get reads it (empty when unset or not of its type, said on
-/// stderr), then the tail script's own values; NUL after each.
-const SETTINGS: &str = r#"for k in "$@"; do printf '%s\0' "$(settings_get "$k")"; done
-"#;
+/// The settings layer of the checkout whose `.local/lib` is `lib`, read in process; None having
+/// said why.
+fn settings_of(lib: &Path) -> Option<Settings> {
+    let local = lib.parent().unwrap_or(lib);
+    Settings::from_env(&agent_core::settings::checkout(local))
+        .map_err(|e| say("claude-acct", &e))
+        .ok()
+}
 
-/// After the pace keys: where BURN_OVER_PCT comes from, and the live source.* overrides as
-/// key=value words (sources.rs reads them so).
-const SETTINGS_TAIL: &str = r#"printf '%s\0' "$(settings_source pace.BURN_OVER_PCT)"
-o=$(settings_overrides source) || exit 1
-printf '%s\0' "${o//$'\t'/=}"
-"#;
-
-/// The settings through lib/settings.sh, the one reader, in one bash: `keys`' values, then what
-/// `tail` prints. None when bash could not run it or it failed; settings.sh said why.
-fn settings(lib: &Path, keys: &[&str], tail: &str) -> Option<Vec<String>> {
-    let text = settings_bash("claude-acct", lib, &format!("{SETTINGS}{tail}"), keys)?;
-    let mut v: Vec<String> = text.split('\0').map(str::to_string).collect();
-    v.pop();
-    Some(v)
+/// Each key's value as settings_get reads it: empty when unset or not of its type, said on stderr.
+fn values(s: &Settings, keys: &[&str]) -> Vec<String> {
+    keys.iter()
+        .map(|k| {
+            s.get(k).unwrap_or_else(|e| {
+                say("claude-acct", &e);
+                String::new()
+            })
+        })
+        .collect()
 }
 
 /// This host's short name, as bash's `${HOSTNAME%%.*}`: CLAUDE_ACCT_HOST wins. Err when the
@@ -125,6 +125,24 @@ fn xdg(kind: &str, dot: &str, home: &Path) -> PathBuf {
     env_set(&format!("XDG_{kind}_HOME")).map_or_else(|| home.join(dot), PathBuf::from)
 }
 
+/// The pace settings in PACE's order (each but the last readable, else exit 1), where
+/// BURN_OVER_PCT comes from, and the live source.* overrides as key=value lines (sources.rs reads
+/// them so).
+fn pace_settings(lib: &Path) -> Result<(Vec<String>, String, String), i32> {
+    let s = settings_of(lib).ok_or(1)?;
+    let v = values(&s, &PACE);
+    if v[..PACE.len() - 1].iter().any(String::is_empty) {
+        return Err(1);
+    }
+    let overrides = s.overrides("source").map_err(|e| {
+        say("claude-acct", &e);
+        1
+    })?;
+    let overrides: Vec<String> = overrides.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    let src = s.source("pace.BURN_OVER_PCT").unwrap_or_default();
+    Ok((v, src, overrides.join("\n")))
+}
+
 /// Where the report verbs read and write and the settings they judge by, read once: the
 /// environment (CLAUDE_ACCT_* overriding each path, the clock and this host's name) and the pace
 /// settings in force.
@@ -149,7 +167,7 @@ pub struct Env {
 
 impl Env {
     /// The environment and the settings, or exit 1 having said why. `local` is
-    /// `<checkout>/.local`, whose `lib/` holds settings.sh and the bash bridges.
+    /// `<checkout>/.local`, whose `lib/` holds the bash bridges (the settings are read in process).
     pub fn load(local: &Path) -> Result<Env, i32> {
         let fail = |e: String| {
             eprintln!("claude-acct: {e}");
@@ -185,12 +203,7 @@ impl Env {
             now,
         };
         let rate_ttl = seconds("CLAUDE_ACCT_RATE_TTL", RATE_TTL).map_err(fail)?;
-        let mut v = settings(&lib, &PACE, SETTINGS_TAIL).ok_or(1)?;
-        if v.len() != PACE.len() + 2 || v[..PACE.len() - 1].iter().any(String::is_empty) {
-            return Err(1);
-        }
-        let overrides = v.pop().unwrap_or_default();
-        let burn_over_src = v.pop().unwrap_or_default();
+        let (v, burn_over_src, overrides) = pace_settings(&lib)?;
         let weights = weights(&v).map_err(fail)?;
         Ok(Env {
             probe,
@@ -758,7 +771,9 @@ fn check(env: &mut Env, what: &str, names: &[String]) -> i32 {
         }
         "underuse" => {
             const KEYS: [&str; 2] = ["pace.UNDERUSE_HOURS", "pace.UNDERUSE_GAP_PCT"];
-            let v = settings(&env.lib, &KEYS, "").unwrap_or_default();
+            let v = settings_of(&env.lib)
+                .map(|s| values(&s, &KEYS))
+                .unwrap_or_default();
             let num = |i: usize| v.get(i).and_then(|s| s.trim().parse::<f64>().ok());
             let (Some(hours), Some(gap)) = (num(0), num(1)) else {
                 return 2;

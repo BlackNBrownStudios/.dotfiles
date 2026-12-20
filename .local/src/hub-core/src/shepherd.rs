@@ -11,8 +11,8 @@ use crate::display::{Notes, Shown};
 use agent_core::fmt::dur_secs;
 pub use fleet_tools::shepherd::stats::Reader;
 
-/// The shepherd's reader over the ledger at `ledger`, with the shared lib settings.sh under
-/// `~/.local/lib`, where `fleet-shepherd` on PATH finds it too.
+/// The shepherd's reader over the ledger at `ledger`, with the settings layer of the checkout's
+/// `~/.local`, where `fleet-shepherd` on PATH finds it too.
 pub fn reader(ledger: std::path::PathBuf) -> Reader {
     Reader::new(agent_core::session::home().join(".local"), ledger)
 }
