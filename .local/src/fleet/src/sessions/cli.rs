@@ -1244,21 +1244,20 @@ fn own_prs_op(c: &Call) -> Result<i32, String> {
                 emit("[]");
                 return Ok(0);
             }
-            let claims = match agent_core::transcript::prs::session_prs(path) {
-                Ok(claims) => claims,
+            let joined = match agent_core::transcript::prs::session_prs(path) {
                 Err(e) => {
                     eprintln!("fleet-sessions: session-prs: {e}");
-                    p.unreadable("PR claims");
-                    p.blind_row();
-                    emit("[]");
-                    return Ok(0);
+                    Err("PR claims")
+                }
+                Ok(claims) => {
+                    let hosts = agent_core::forge::remote::Hosts::from_env();
+                    own_prs::session_prs(&p, &claims, &hosts).ok_or("PR claims (project map)")
                 }
             };
-            let hosts = agent_core::forge::remote::Hosts::from_env();
-            match own_prs::session_prs(&p, &claims, &hosts) {
-                Some(prs) => emit(prs),
-                None => {
-                    p.unreadable("PR claims (project map)");
+            match joined {
+                Ok(prs) => emit(prs),
+                Err(what) => {
+                    p.unreadable(what);
                     p.blind_row();
                     emit("[]");
                 }

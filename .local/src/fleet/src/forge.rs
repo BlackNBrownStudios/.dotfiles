@@ -171,6 +171,20 @@ fn local_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
             println!("{}", remote::failover_file(&rest[0], &state()).display());
             Ok(0)
         }
+        "canon-claims" => {
+            need(verb, rest, 2)?;
+            let (map, file) = (Path::new(&rest[0]), Path::new(&rest[1]));
+            Ok(match canon_claims(map, file, &Hosts::from_env()) {
+                Ok(out) => {
+                    print!("{out}");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("fleet-forge: canon-claims: {e}");
+                    1
+                }
+            })
+        }
         _ => store_verb(verb, rest),
     }
 }
@@ -178,23 +192,11 @@ fn local_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
 /// A verb that reads a PR-store key off the project map MAP (its first argument); any other goes
 /// to [`api_verb`].
 fn store_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
-    if !matches!(verb, "store-key" | "checkout-key" | "canon-claims") {
+    if !matches!(verb, "store-key" | "checkout-key") {
         return api_verb(verb, rest);
     }
     need(verb, rest, 2)?;
     let (map, arg) = (Path::new(&rest[0]), &rest[1]);
-    if verb == "canon-claims" {
-        return Ok(match canon_claims(map, Path::new(arg), &Hosts::from_env()) {
-            Ok(out) => {
-                print!("{out}");
-                0
-            }
-            Err(e) => {
-                eprintln!("fleet-forge: canon-claims: {e}");
-                1
-            }
-        });
-    }
     let hosts = Hosts::from_env();
     let found = if verb == "store-key" {
         Some(remote::store_key(arg, &remote::store_host(map), &hosts))
@@ -218,15 +220,10 @@ fn canon_claims(map: &Path, file: &Path, hosts: &Hosts) -> Result<String, String
     let mut out = String::new();
     for v in json::stream(&text) {
         let (mut v, _) = v.map_err(|at| format!("{}: not JSON at byte {at}", file.display()))?;
-        if let Value::Obj(kv) = &mut v {
-            // `.prs` is the last value a repeated key has, as `at` reads it
-            if let Some((_, Value::Arr(prs))) = kv.iter_mut().rev().find(|(k, _)| k == "prs") {
-                for claim in prs {
-                    if let Value::Obj(ckv) = claim {
-                        if let Some((_, Value::Str(r))) = ckv.iter_mut().rev().find(|(k, _)| k == "repo") {
-                            *r = remote::store_key(r, &store, hosts);
-                        }
-                    }
+        if let Some(Value::Arr(prs)) = last_mut(&mut v, "prs") {
+            for claim in prs {
+                if let Some(Value::Str(r)) = last_mut(claim, "repo") {
+                    *r = remote::store_key(r, &store, hosts);
                 }
             }
         }
@@ -234,6 +231,14 @@ fn canon_claims(map: &Path, file: &Path, hosts: &Hosts) -> Result<String, String
         out.push('\n');
     }
     Ok(out)
+}
+
+/// An object's value for `key`, the last when it repeats, as `at` reads it (`put` edits the first).
+fn last_mut<'a>(v: &'a mut crate::json::Value, key: &str) -> Option<&'a mut crate::json::Value> {
+    match v {
+        crate::json::Value::Obj(kv) => kv.iter_mut().rev().find(|(k, _)| k == key).map(|(_, v)| v),
+        _ => None,
+    }
 }
 
 /// A verb that calls the API for `REPO` (its first argument); any other is a usage error.

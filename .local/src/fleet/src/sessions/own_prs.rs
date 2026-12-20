@@ -66,41 +66,29 @@ fn open_refs<'a>(p: &Pass, refs: impl Iterator<Item = &'a str>) -> BTreeSet<Stri
 /// (remote::store_key). None, the row blind, when the map exists and cannot be read (ar-2786).
 pub fn session_prs(p: &Pass, claims: &[Claim], hosts: &Hosts) -> Option<String> {
     let store = remote::store_host_read(Path::new(p.map))?;
-    let claims: Vec<Value> = claims
+    let keyed: Vec<(String, u64)> = claims
         .iter()
-        .map(|c| {
-            Value::obj(vec![
-                ("repo", Value::Str(remote::store_key(&c.repo, &store, hosts))),
-                ("number", Value::Num(c.number as f64)),
-            ])
-        })
+        .map(|c| (remote::store_key(&c.repo, &store, hosts), c.number))
         .collect();
-    let mut states: HashMap<String, HashMap<String, Value>> = HashMap::new();
-    for c in &claims {
-        let Some(repo) = c.at("repo").as_str() else {
-            continue;
-        };
-        if states.contains_key(repo) {
-            continue;
-        }
-        let by_n = pr_states(p, repo)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|s| (s.at("number").text(), s))
-            .collect();
-        states.insert(repo.to_string(), by_n);
+    let mut states: HashMap<&str, HashMap<String, Value>> = HashMap::new();
+    for (repo, _) in &keyed {
+        states.entry(repo).or_insert_with(|| {
+            pr_states(p, repo)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|s| (s.at("number").text(), s))
+                .collect()
+        });
     }
-    let joined = claims.into_iter().map(|mut c| {
-        let s = c
-            .at("repo")
-            .as_str()
-            .and_then(|r| states.get(r))
-            .and_then(|m| m.get(&c.at("number").text()))
-            .cloned()
-            .unwrap_or(Value::Null);
-        c.put("state", s.at("state").clone());
-        c.put("merged_at", s.at("mergedAt").clone());
-        c
+    let joined = keyed.iter().map(|(repo, n)| {
+        let s = states.get(repo.as_str()).and_then(|m| m.get(&n.to_string()));
+        let field = |k: &str| s.map_or(Value::Null, |s| s.at(k).clone());
+        Value::obj(vec![
+            ("repo", Value::Str(repo.clone())),
+            ("number", Value::Num(*n as f64)),
+            ("state", field("state")),
+            ("merged_at", field("mergedAt")),
+        ])
     });
     Some(Value::Arr(joined.collect()).to_json())
 }

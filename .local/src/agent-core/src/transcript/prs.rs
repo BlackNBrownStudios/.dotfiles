@@ -17,7 +17,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use super::read::{content_blocks, text_of};
 use super::time_use::{past_wrapper, unquoted, COMMAND_STARTS};
+use crate::paths::{self, JSONL};
 
 /// One claimed PR. A GitHub repo is `owner/repo`; a Forgejo one is `host/owner/repo`, told by its URL
 /// shape, `/pulls/N` on a host that is not github.com. Ordered by number, then repo, as jq's `unique`
@@ -46,7 +48,7 @@ impl PartialOrd for Claim {
 pub fn session_prs(transcript: &Path) -> Result<Vec<Claim>, String> {
     let mut all = file_claims(&read_lossy(transcript)?);
     let base = transcript.to_string_lossy();
-    let dir = PathBuf::from(format!("{}/subagents", base.strip_suffix(".jsonl").unwrap_or(&base)));
+    let dir = PathBuf::from(format!("{}/subagents", paths::stem(&base, JSONL)));
     if dir.is_dir() {
         subagent_claims(&dir, &mut all)?;
     }
@@ -78,7 +80,7 @@ fn subagent_claims(dir: &Path, all: &mut Vec<Claim>) -> Result<(), String> {
         let kind = entry.file_type().map_err(unreadable)?;
         if kind.is_dir() {
             subagent_claims(&path, all)?;
-        } else if kind.is_file() && path.extension().is_some_and(|x| x == "jsonl") {
+        } else if kind.is_file() && paths::has_suffix(&path, JSONL) {
             all.extend(file_claims(&read_lossy(&path)?));
         }
     }
@@ -91,11 +93,13 @@ fn file_claims(text: &str) -> Vec<Claim> {
     let (mut pr_ids, mut looked) = (HashSet::new(), HashSet::new());
     let (mut prs, mut linked) = (Vec::new(), Vec::new());
     for line in text.split('\n').filter(|l| may_claim(l)) {
-        let Ok(Value::Object(r)) = serde_json::from_str::<Value>(line) else {
+        let Ok(r) = serde_json::from_str::<Value>(line) else {
             continue;
         };
-        let content = r.get("message").and_then(|m| m.get("content"));
-        let parts = || content.and_then(Value::as_array).into_iter().flatten();
+        if !r.is_object() {
+            continue;
+        }
+        let parts = || content_blocks(&r).iter();
         match r.get("type").and_then(Value::as_str) {
             Some("assistant") => {
                 for u in parts().filter(|u| kind(u) == Some("tool_use") && u.get("name").and_then(Value::as_str) == Some("Bash")) {
@@ -104,7 +108,7 @@ fn file_claims(text: &str) -> Vec<Claim> {
                         pr_ids.insert(id.to_string());
                     }
                     for (repo, n) in looked_at(c) {
-                        looked.insert(format!("{repo}#{n}"));
+                        looked.insert((repo, n));
                     }
                 }
             }
@@ -128,27 +132,13 @@ fn file_claims(text: &str) -> Vec<Claim> {
         }
     }
     prs.extend(linked.into_iter().filter(|c| {
-        let n = c.number;
-        !looked.contains(&format!("{}#{n}", c.repo.to_ascii_lowercase())) && !looked.contains(&format!("#{n}"))
+        !looked.contains(&(c.repo.to_ascii_lowercase(), c.number)) && !looked.contains(&(String::new(), c.number))
     }));
     prs
 }
 
 fn kind(v: &Value) -> Option<&str> {
     v.get("type").and_then(Value::as_str)
-}
-
-/// A tool result's text: a string, or its parts' string `text` joined by newlines.
-fn text_of(v: Option<&Value>) -> String {
-    match v {
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Array(a)) => a
-            .iter()
-            .filter_map(|p| p.get("text").and_then(Value::as_str))
-            .collect::<Vec<_>>()
-            .join("\n"),
-        _ => String::new(),
-    }
 }
 
 /// `owner/repo`, the shape a pr-link record's repository must have.
@@ -189,10 +179,6 @@ fn gh_then_pr(b: &[u8]) -> bool {
 
 // --- the scan, hand-ported from SO_PR_JQ's regexes: `\s` is char::is_whitespace, `\w` alphanumeric or `_` ---
 
-fn is_ws(c: char) -> bool {
-    c.is_whitespace()
-}
-
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
@@ -207,7 +193,7 @@ fn run(s: &str, i: usize, ok: impl Fn(char) -> bool) -> usize {
 }
 
 fn skip_ws(s: &str, i: usize) -> usize {
-    run(s, i, is_ws)
+    run(s, i, char::is_whitespace)
 }
 
 /// `\b` after `i`: the end, or a char that is no word char.
@@ -224,7 +210,7 @@ fn word_starts(s: &str, i: usize) -> bool {
 /// after a shell separator, `sh -c` or `ssh host`, past assignments and wrappers like env, sudo, timeout,
 /// xargs), so a search or quoted pattern naming it is not one; or a curl POST to a Forgejo `.../pulls` or
 /// `.../pulls/N/merge` URL (a POST to a PR's comments or reviews is not one).
-pub fn pr_cmd(c: &str) -> bool {
+fn pr_cmd(c: &str) -> bool {
     starts(c).into_iter().any(|e| past_wrappers_gh(c, skip_ws(c, e))) || curl_pr_write(c)
 }
 
@@ -282,7 +268,7 @@ fn ssh_ends(c: &str, q: usize, out: &mut Vec<usize>) {
         return;
     }
     loop {
-        let word_end = run(c, w, |ch| !is_ws(ch));
+        let word_end = run(c, w, |ch| !ch.is_whitespace());
         if word_end == w {
             return;
         }
@@ -332,7 +318,7 @@ fn wrapper_ends(c: &str, pos: usize) -> Vec<usize> {
             };
             if let Some(e) = closed("$(", ')').or_else(|| closed("\"", '"')).or_else(|| closed("'", '\'')) {
                 i = e;
-            } else if let Some(ch) = at(c, i).filter(|&ch| !is_ws(ch)) {
+            } else if let Some(ch) = at(c, i).filter(|&ch| !ch.is_whitespace()) {
                 i += ch.len_utf8();
             } else {
                 break;
@@ -343,7 +329,7 @@ fn wrapper_ends(c: &str, pos: usize) -> Vec<usize> {
     out.extend(PR_WRAPPERS.iter().filter(|w| t.starts_with(**w)).map(|w| pos + w.len()));
     if t.starts_with("timeout") {
         let n = skip_ws(c, pos + 7);
-        let e = run(c, n, |ch| !is_ws(ch));
+        let e = run(c, n, |ch| !ch.is_whitespace());
         if n > pos + 7 && e > n {
             out.push(e);
         }
@@ -353,7 +339,7 @@ fn wrapper_ends(c: &str, pos: usize) -> Vec<usize> {
         out.push(q);
         loop {
             let n = skip_ws(c, q);
-            let e = run(c, n, |ch| !is_ws(ch));
+            let e = run(c, n, |ch| !ch.is_whitespace());
             if n == q || at(c, n) != Some('-') || e <= n + 1 {
                 break;
             }
@@ -367,7 +353,7 @@ fn wrapper_ends(c: &str, pos: usize) -> Vec<usize> {
 /// A curl that POSTs to `.../pulls` or `.../pulls/N/merge`.
 fn curl_pr_write(c: &str) -> bool {
     let curl = c.match_indices("curl").any(|(i, _)| word_starts(c, i) && word_ends(c, i + 4));
-    let url_end = |q: usize| at(c, q).is_none_or(|ch| is_ws(ch) || "\"'?".contains(ch));
+    let url_end = |q: usize| at(c, q).is_none_or(|ch| ch.is_whitespace() || "\"'?".contains(ch));
     let pulls = c.match_indices("/pulls").any(|(i, _)| {
         let q = i + 6;
         url_end(q) || {
@@ -381,13 +367,13 @@ fn curl_pr_write(c: &str) -> bool {
 /// `(-X\s*|--request[=\s]+)POST\b`, or `\s(-d|--data[a-z-]*)([=\s@'"]|$)`.
 fn post(c: &str) -> bool {
     let post_at = |q: usize| c[q..].starts_with("POST") && word_ends(c, q + 4);
-    let data_end = |q: usize| at(c, q).is_none_or(|ch| is_ws(ch) || "=@'\"".contains(ch));
+    let data_end = |q: usize| at(c, q).is_none_or(|ch| ch.is_whitespace() || "=@'\"".contains(ch));
     c.match_indices("-X").any(|(i, _)| post_at(skip_ws(c, i + 2)))
         || c.match_indices("--request").any(|(i, _)| {
-            let n = run(c, i + 9, |ch| ch == '=' || is_ws(ch));
+            let n = run(c, i + 9, |ch| ch == '=' || ch.is_whitespace());
             n > i + 9 && post_at(n)
         })
-        || c.char_indices().filter(|&(_, ch)| is_ws(ch)).any(|(i, ch)| {
+        || c.char_indices().filter(|&(_, ch)| ch.is_whitespace()).any(|(i, ch)| {
             let d = i + ch.len_utf8();
             (c[d..].starts_with("-d") && data_end(d + 2))
                 || (c[d..].starts_with("--data")
@@ -397,7 +383,7 @@ fn post(c: &str) -> bool {
 
 /// The PRs a call's output names: `github.com/O/R/pull/N`, "[Mm]erged pull request O/R#N", and
 /// `http[s]://HOST/O/R/pulls/N` on a host that is not github.com, each scanned left to right.
-pub fn pr_refs(t: &str) -> Vec<Claim> {
+fn pr_refs(t: &str) -> Vec<Claim> {
     let mut out = Vec::new();
     scan(t, "https://github.com/", |i| {
         let (o, r, n, e) = owner_repo_number(t, i, '/', "/pull/")?;
@@ -410,11 +396,11 @@ pub fn pr_refs(t: &str) -> Vec<Claim> {
     let mut forgejo = Vec::new();
     scan(t, "http", |i| {
         let p = if t[i..].starts_with("s://") { i + 4 } else { i + t[i..].starts_with("://").then_some(3)? };
-        let host_end = run(t, p, |ch| ch != '/' && ch != '"' && !is_ws(ch));
+        let host_end = run(t, p, |ch| ch != '/' && ch != '"' && !ch.is_whitespace());
         if host_end == p || at(t, host_end) != Some('/') {
             return None;
         }
-        let part = |s: usize| Some(run(t, s, |ch| ch != '/' && ch != '"' && !is_ws(ch))).filter(|&e| e > s);
+        let part = |s: usize| Some(run(t, s, |ch| ch != '/' && ch != '"' && !ch.is_whitespace())).filter(|&e| e > s);
         let o = part(host_end + 1)?;
         let r = part(o + 1).filter(|_| at(t, o) == Some('/'))?;
         let d0 = t[r..].starts_with("/pulls/").then_some(r + 7)?;
@@ -448,11 +434,11 @@ fn scan(t: &str, lit: &str, rest: impl Fn(usize) -> Option<(Claim, usize)>, out:
 
 /// `([^/\s]+)/([^SEP\s]+)MID([0-9]+)` at `i`: owner, repo, the number (None past u64), where it ends.
 fn owner_repo_number<'a>(t: &'a str, i: usize, sep: char, mid: &str) -> Option<(&'a str, &'a str, Option<u64>, usize)> {
-    let o = run(t, i, |ch| ch != '/' && !is_ws(ch));
+    let o = run(t, i, |ch| ch != '/' && !ch.is_whitespace());
     if o == i || at(t, o) != Some('/') {
         return None;
     }
-    let r = run(t, o + 1, |ch| ch != sep && !is_ws(ch));
+    let r = run(t, o + 1, |ch| ch != sep && !ch.is_whitespace());
     if r == o + 1 || !t[r..].starts_with(mid) {
         return None;
     }
@@ -505,9 +491,9 @@ fn named_pr(args: &str) -> Option<(String, u64)> {
         .unwrap_or_default();
     let no_repo = replace_each(args, |i| repo_flag(args, i).map(|(_, e)| e));
     let bare = replace_each(&no_repo, |i| {
-        let d = i + at(&no_repo, i).filter(|&ch| is_ws(ch))?.len_utf8();
+        let d = i + at(&no_repo, i).filter(|&ch| ch.is_whitespace())?.len_utf8();
         (at(&no_repo, d) == Some('-')).then_some(())?;
-        Some(run(&no_repo, d + 1, |ch| !is_ws(ch))).filter(|&e| e > d + 1)
+        Some(run(&no_repo, d + 1, |ch| !ch.is_whitespace())).filter(|&e| e > d + 1)
     });
     let t = &bare[skip_ws(&bare, 0)..];
     let (ur, digits) = match pull_url(t).and_then(|(ur, rest)| number_arg(rest).map(|n| (Some(ur), n))) {
@@ -520,7 +506,7 @@ fn named_pr(args: &str) -> Option<(String, u64)> {
 /// `(-R|--repo)[=\s]+(\S+)` at `i`: the value's span and the match's end.
 fn repo_flag(s: &str, i: usize) -> Option<((usize, usize), usize)> {
     let q = ["-R", "--repo"].iter().find(|f| s[i..].starts_with(**f)).map(|f| i + f.len())?;
-    let k = run(s, q, |ch| ch == '=' || is_ws(ch));
+    let k = run(s, q, |ch| ch == '=' || ch.is_whitespace());
     let v = if k == q {
         return None;
     } else if k < s.len() {
@@ -529,7 +515,7 @@ fn repo_flag(s: &str, i: usize) -> Option<((usize, usize), usize)> {
         // At the end the value can only be a trailing `=` the gap gave back.
         s[q + 1..k].rfind('=').map(|j| q + 1 + j)?
     };
-    let e = run(s, v, |ch| !is_ws(ch));
+    let e = run(s, v, |ch| !ch.is_whitespace());
     Some(((v, e), e))
 }
 
@@ -555,7 +541,7 @@ fn replace_each(s: &str, end_at: impl Fn(usize) -> Option<usize>) -> String {
 /// `https?://HOST/(O/R)/pull/` at the start: `O/R` and what follows.
 fn pull_url(t: &str) -> Option<(String, &str)> {
     let r = t.strip_prefix("https://").or_else(|| t.strip_prefix("http://"))?;
-    let part = |s: &str| Some(run(s, 0, |ch| ch != '/' && !is_ws(ch))).filter(|&e| e > 0);
+    let part = |s: &str| Some(run(s, 0, |ch| ch != '/' && !ch.is_whitespace())).filter(|&e| e > 0);
     let h = part(r)?;
     let r = r[h..].strip_prefix('/')?;
     let o = part(r)?;
