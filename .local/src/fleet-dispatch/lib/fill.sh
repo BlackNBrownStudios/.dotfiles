@@ -975,7 +975,7 @@ t3_held() {
 # `gated` (cmd_candidates); none when the gates could not be read (GATES_FAILED). ONLY_PROJECT: that project alone.
 t3_rows() {
   local judged="$1" judging="${2:-}" prof name sheet _v stage draft scope repo key text body t line n x planned dj dsig board gates pidle recs
-  local prio priority cleanup sprint uncommitted rsize signed t3tier _w
+  local prio priority cleanup sprint uncommitted rsize signed t3tier _w wrc=0
   held_load "$judged"
   if ! declare -p DET >/dev/null 2>&1; then
     local -A DET=() PLN=() PAR=() RNK=() FLT=() GAT=() RLD=()
@@ -995,7 +995,7 @@ t3_rows() {
       pidle=$(pool_idle_of "$name")
       n=0
       board=$(rows "$prof" "$name" agent); scope=${draft:+$(dispatch_store draft-scope <<<"$board")}
-      board_facts_load "$name" agent "$board"
+      board_facts_load "$name" agent "$board" || wrc=1
       recs=''   # one record a row, one jq a board (ROW_RECS_JQ), as cmd_candidates
       while IFS=$'\t' read -r key text; do
         [ -n "$key" ] || continue
@@ -1040,6 +1040,7 @@ t3_rows() {
             + (if $gates != "" then {gated: true, gates: $gates, signed: ($signed != "")} else {} end))' <<<"$recs"
     done < <(notes --profile "$prof" projects 2>/dev/null)
   done
+  return "$wrc"
 }
 
 # t3_ready <rows> -> the t3_rows whose verdict, under a policy that still defines its rule and for the row's current

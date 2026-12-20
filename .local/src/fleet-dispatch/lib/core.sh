@@ -414,13 +414,14 @@ is_red() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" red "* ]]; }
 
 # item_tier <item json> -> the item's tier: what its title or task says (walk.rs tier), else its `tier<N>`
 # tag (fill_day stamps one), else 3 for one on a harness project
-# (DISPATCH_CLEANUP_PROJECTS), else 1. The gate rides on the item, so an item a session or the human
+# (DISPATCH_CLEANUP_PROJECTS), else 1. A store call that fails warns, prints 3 and returns 1: an unreadable tier
+# is 3, as agent-land reads it. The gate rides on the item, so an item a session or the human
 # queued by hand (`agent-queue add`, no judge) on a harness project still gets the tier-3 gate:
 # item_brief names it at start, agent-land checks it at land (`fleet-dispatch item-tier`).
 item_tier() {
   local text t tags project
   text=$(jq -r '[.title // empty, .task // empty] | join("\n")' <<<"$1")
-  t=$(row_fact 2 "$text")
+  t=$(row_fact 2 "$text") || { warn "item-tier: store walk-facts failed, so the item counts as tier 3"; echo 3; return 1; }
   tags=" $(jq -r '.tags // ""' <<<"$1") "
   project=$(jq -r '.project // ""' <<<"$1")
   if [ -z "$t" ]; then

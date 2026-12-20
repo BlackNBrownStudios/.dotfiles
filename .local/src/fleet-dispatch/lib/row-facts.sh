@@ -25,8 +25,10 @@ board_facts_load() { row_kinds_load <<<"$3"; row_holds_load "$1" <<<"$3"; walk_f
 
 # walk_facts_load <project> <lane> -- the open rows of the board's `key TAB text` lines on stdin: each one's
 # facts into WF by key, from one `store walk-facts` call (walk.rs has the fields), fed what row_holds_load
-# and load_extras read (T3_OF, CLEANUP_OF, DET). A call that fails or answers short says so and leaves
-# WF empty, so the walk passes its rows by. row_fact <field> <text> [cleanup] reads one fact of one row.
+# and load_extras read (T3_OF, CLEANUP_OF, DET). A call that fails or answers short warns, leaves WF empty
+# and returns 1: the walk passes that board's rows by and fails at its end, so its caller reads the walk as
+# unreadable (fill_day, the status sheet). row_fact <field> <text> [cleanup] reads one fact of one row and
+# fails when the store does, so item_tier never reads a failed call as no tier.
 walk_facts_load() {
   local key text d recs='' i
   local -a keys=() out=()
@@ -39,11 +41,11 @@ walk_facts_load() {
   [ ${#keys[@]} -gt 0 ] || return 0
   recs=$(printf '%s' "$recs" | dispatch_store walk-facts --lane "$2" --file "$DISPATCH_WORKERS" --ceiling "$UNATTENDED_TIER_CEILING")
   mapfile -d "$ROW_RS" -t out < <(printf '%s' "$recs")
-  [ ${#out[@]} -eq ${#keys[@]} ] || { say "store walk-facts failed or answered short, so its board's rows wait a pass"; return 0; }
+  [ ${#out[@]} -eq ${#keys[@]} ] || { warn "store walk-facts failed or answered short, so $1's $2 rows wait a pass"; return 1; }
   for i in "${!keys[@]}"; do WF[${keys[$i]}]=${out[$i]}; done
 }
 
-row_fact() { printf '%s' "-$ROW_US$2$ROW_US$ROW_US$ROW_US${3:-1}$ROW_US$ROW_RS" | dispatch_store walk-facts --lane agent | cut -d "$ROW_US" -f "$1"; }
+row_fact() { local r; r=$(printf '%s' "-$ROW_US$2$ROW_US$ROW_US$ROW_US${3:-1}$ROW_US$ROW_RS" | dispatch_store walk-facts --lane agent) && cut -d "$ROW_US" -f "$1" <<<"$r"; }
 
 # row_holds_load <project> [<key> <text>] -- what holds each row of the board's `key TAB text` lines on
 # stdin, or the one row given, from one `store row-holds` call (P215): T3_OF by the text's body past
@@ -623,7 +625,7 @@ signed_ok() {
 # command, and a pass's one judge read, so not once per read), and suggest lists its agent rows with that reason.
 cmd_candidates() {
   local judged prof name sheet _v stage draft scope repo lane key text rank worker tier line today nobody active poff recs
-  local x planned dj dsig plan off kind board gates gwait pidle fgates prio priority cleanup sprint uncommitted rsize own signed t3tier wtier authpr
+  local x planned dj dsig plan off kind board gates gwait pidle fgates prio priority cleanup sprint uncommitted rsize own signed t3tier wtier authpr wrc=0
   today=${DISPATCH_TODAY:-$(date +%F)}
   judged=$(judged_keys)
   [ -n "$(workers)" ] || return 0
@@ -651,7 +653,7 @@ cmd_candidates() {
       [ "${SUGGEST:-0}" = 1 ] && [ -n "$(git -C "$repo" log -1 --since=24.hours --format=%h 2>/dev/null)" ] && active=true
       for lane in human agent; do
         board=$(rows "$prof" "$name" "$lane"); scope=${draft:+$(dispatch_store draft-scope <<<"$board")}
-        board_facts_load "$name" "$lane" "$board"
+        board_facts_load "$name" "$lane" "$board" || wrc=1
         # Each value below comes from a _set helper, never $(...): a row costs no subshell (ar-4512).
         # A row's fields go into one record (ROW_RS, ROW_US) and one jq a board builds every object:
         # a jq a row was 3,704 forks a pass and most of a walk's time (ar-4911).
@@ -712,6 +714,7 @@ cmd_candidates() {
       done
     done < <(notes --profile "$prof" projects 2>/dev/null)
   done
+  return "$wrc"
 }
 
 # floor_pass -> 0 when fill_day reads the board for its floors' rows alone (CLEANUP_ONLY, REQUESTED_ONLY,

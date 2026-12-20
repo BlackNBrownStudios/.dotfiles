@@ -68,6 +68,19 @@ load 'main'
   ! held p human k3 M E
 }
 
+@test "candidates: a failed walk-facts call fails the walk loud, and item_tier reads one as tier 3, never a quiet tier 1" {
+  project game beta "$SANDBOX/repos/game"
+  row game human 'fix crash' "- [ ] fix crash $T"
+  dispatch_store() { [ "$1" != walk-facts ] || return 1; "$SPLIT_BIN/fleet-dispatch" store "$@"; }
+  run cmd_candidates
+  assert_failure
+  assert_output --partial "store walk-facts failed or answered short, so game's human rows wait a pass"
+  run item_tier '{"project": "game", "title": "fix: x"}'
+  assert_failure
+  assert_line 3
+  assert_output --partial 'counts as tier 3'
+}
+
 @test "candidates: a dev project is built by agents; a project with no stage is not" {
   project build dev "$SANDBOX/repos/game"
   project unset '' "$SANDBOX/repos/app"
