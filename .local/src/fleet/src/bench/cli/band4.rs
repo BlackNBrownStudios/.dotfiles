@@ -25,11 +25,12 @@
 
 use super::band2::each_text;
 use super::{
-    first_at, flags_only, json_flag, need, print, print_lines, stdin_values, text_of, Call, Fail,
+    first_at, flags_only, json_flag, print, print_lines, stdin_values, text_of, Call, Fail,
 };
 use crate::bench::pipeline::view;
 use crate::bench::throughput_view::{self, Reads};
 use crate::bench::{chain_view, forecast, harvest, prom};
+use crate::call::need;
 use crate::json::{self, Value};
 use std::io::Write;
 
