@@ -21,7 +21,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "pass-held" => {
             only(c, &["--file"])?;
-            let rec = std::fs::read(need(c, "--file")?).unwrap_or_default();
+            let rec = std::fs::read(c.need("--file")?).unwrap_or_default();
             let items = json::values(&c.stdin_text()?);
             emit(held::pass_held(&String::from_utf8_lossy(&rec), &items).to_json());
         }
@@ -56,7 +56,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         }
         "item-cause" => {
             only(c, &["--fallback"])?;
-            let fallback = need(c, "--fallback")?;
+            let fallback = c.need("--fallback")?;
             let item = json::parse(c.stdin_text()?.trim());
             emit(board::item_cause(item.as_ref(), fallback));
         }
@@ -69,12 +69,8 @@ fn only(c: &Call, flags: &[&str]) -> Result<(), String> {
     c.refuse_unless(|k| flags.contains(&k))
 }
 
-fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
-    c.flag(flag).ok_or(format!("{} needs {flag}", c.op))
-}
-
 fn int(c: &Call, flag: &str) -> Result<i64, String> {
-    let v = need(c, flag)?;
+    let v = c.need(flag)?;
     v.parse()
         .map_err(|_| format!("{}: {flag} {v} is not a whole number", c.op))
 }

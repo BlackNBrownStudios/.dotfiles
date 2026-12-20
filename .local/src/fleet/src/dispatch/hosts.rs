@@ -57,24 +57,33 @@ fn host_line(r: &Value) -> String {
     if let Some(m) = list("missing") {
         s += &format!("; no checkout of {m}");
     }
+    s + &booked_note(r)
+}
+
+/// What k3s books on a worker: why its room is the whole-machine check, else the cores and GiB its
+/// pods book, else nothing.
+fn booked_note(r: &Value) -> String {
+    let empty = Value::Str(String::new());
+    let zero = Value::Num(0.0);
     let booked = r.at("booked");
     let (cpu, mem) = (booked.or("cpu", &zero), booked.or("mem_kb", &zero));
     if *r.or("booked_why", &empty) != empty {
-        s += &format!(
+        format!(
             "; {}, so its room is the whole-machine check",
             r.at("booked_why").text()
-        );
+        )
     } else if json::cmp(cpu, &zero) == Ordering::Greater
         || json::cmp(mem, &zero) == Ordering::Greater
     {
         let gib = (booked.at("mem_kb").f() / 1_048_576.0 * 10.0).round() / 10.0;
-        s += &format!(
+        format!(
             "; its k3s pods book {} cores and {} GiB",
             booked.at("cpu").text(),
             json::num(gib)
-        );
+        )
+    } else {
+        String::new()
     }
-    s
 }
 
 /// `host-fails`: the done items on stdin (`agent-queue list --json --state done`) as one object,

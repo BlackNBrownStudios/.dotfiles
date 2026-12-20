@@ -95,10 +95,6 @@ impl Call {
         })
     }
 
-    pub(crate) fn need(&self, name: &str) -> Result<&str, String> {
-        self.flag(name).ok_or(format!("{} needs {name}", self.op))
-    }
-
     fn pid(&self, name: &str) -> Result<u32, String> {
         self.need(name)?
             .parse()

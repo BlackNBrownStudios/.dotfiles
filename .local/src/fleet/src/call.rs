@@ -52,6 +52,11 @@ impl Call {
         }
     }
 
+    /// The value of a flag the op cannot run without; its absence names the op and the flag.
+    pub fn need(&self, name: &str) -> Result<&str, String> {
+        self.flag(name).ok_or(format!("{} needs {name}", self.op))
+    }
+
     pub fn word(&self, i: usize, what: &str) -> Result<&str, String> {
         self.words
             .get(i)
