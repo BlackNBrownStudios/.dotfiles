@@ -26,7 +26,7 @@
 //! broken goes first. The human's own asks (human_ask, lib/human-ask.sh: a #requested item whose asker
 //! is not an agent) rank after urgent and sprint and before every unasked high, whatever priority they
 //! carry (plan snug-bentley P3, the human's 2026-11-28 start order: urgent, then requested, then high).
-//! Inside its tier a ready urgent or high chain successor (chain_high, lib/plan-phases.sh, by the
+//! Inside its tier a ready urgent or high chain successor (chain_high, by the
 //! row's priority) goes first, ahead of the class mix (ar-4436).
 //!
 //! A queued item ages (ar-4554): it ranks one tier higher for each `--age-step` minutes
@@ -196,7 +196,7 @@ fn untagged(it: &Value, t: &str) -> Result<bool, String> {
 }
 
 /// `(.k // "")` as the string a regex test reads; a value no regex can read is jq's error.
-fn str_or_empty<'a>(it: &'a Value, k: &str) -> Result<&'a str, String> {
+pub(crate) fn str_or_empty<'a>(it: &'a Value, k: &str) -> Result<&'a str, String> {
     match it.at(k) {
         Value::Null | Value::Bool(false) => Ok(""),
         Value::Str(s) => Ok(s),
@@ -210,7 +210,7 @@ fn strip_nl(s: &str) -> &str {
 }
 
 /// lib/human-ask.sh `human_ask`: a #requested item whose asker is not an agent.
-fn human_ask(it: &Value) -> Result<bool, String> {
+pub(crate) fn human_ask(it: &Value) -> Result<bool, String> {
     let tags = format!(" {} ", str_or_empty(it, "tags")?);
     if !(tags.contains(" requested ") || tags.contains(" #requested ")) {
         return Ok(false);
@@ -218,9 +218,9 @@ fn human_ask(it: &Value) -> Result<bool, String> {
     Ok(it.or("asker", &Value::Null).as_str() != Some("agent"))
 }
 
-/// lib/plan-phases.sh `chain_high`: an urgent or high item that waits on an `after:` and works a
+/// The one test of a chain successor: an urgent or high item that waits on an `after:` and works a
 /// plan (a `plan:`, a validate tag, or a task that names its phases of a plan).
-fn chain_high(it: &Value) -> Result<bool, String> {
+pub(crate) fn chain_high(it: &Value) -> Result<bool, String> {
     let empty = Value::Str(String::new());
     if *it.or("after", &empty) == empty {
         return Ok(false);
@@ -1173,16 +1173,10 @@ mod tests {
         assert!(!count_line("{"));
     }
 
-    /// The ports of chain_high and human_ask mirror the jq defs fleet-dispatch still reads; this
-    /// fails when either def changes, so both change together.
+    /// The port of human_ask mirrors the jq def fleet-dispatch still reads; this fails when the
+    /// def changes, so both change together.
     #[test]
     fn the_ported_jq_defs_are_unchanged() {
-        let chain = include_str!("../../../../lib/plan-phases.sh");
-        assert!(chain.contains(
-            r#"CHAIN_JQ='def chain_high: (.after // "") != "" and ((.priority // "") | test("^(urgent|high)$"))
-  and ((.plan // "") != "" or ((.tags // "") | if type == "array" then join(" ") else tostring end | " \(.) " | contains(" validate "))
-    or ((.task // "") | test("(^|\\s)Phases? [0-9]+( and [0-9]+)* of the plan /[^:]+\\.md:")));'"#
-        ));
         let ask = include_str!("../../../../lib/human-ask.sh");
         assert!(ask
             .contains(r#"def requested: ((" " + (.tags // "") + " ") | test(" #?requested "));"#));

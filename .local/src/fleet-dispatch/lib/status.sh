@@ -256,10 +256,7 @@ starve_reason() {
 # starved_items <cut epoch> <runnable queue> -- sets the caller's `items` to the lines of the
 # urgent, high and run-now items queued before <cut> (cmd_starved), oldest first; fails when the queue does not parse.
 starved_items() {
-  # bounded: a number, flag or timestamp; an epoch second or a count; a numeric setting
-  items=$(jq -rs --argjson cut "$1" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
-    [.[] | select((.priority == "urgent" or .priority == "high" or runs_now($now; $h)) and .t != null and .t < $cut)]
-    | sort_by(.t) | .[] | "\(.slug) (\(.priority)\(if ((" " + (.tags // "") + " ") | contains(" red ")) then ", red" else "" end)\(if .priority != "urgent" and fresh_ask($now; $h) then ", ask" else "" end), queued \(.queued))"' <<<"$2") || return 1
+  items=$(dispatch_store starved-items --cut "$1" --now "$(date +%s)" --fresh-h "$DISPATCH_ASK_FRESH_H" <<<"$2") || return 1
 }
 
 # starved_side <stuck_rows lines> [<unowned_streak lines>] [<fill_held_streak line>] [<starts_failing line>] -> the
@@ -1189,13 +1186,7 @@ kick_lag_read() {
 hour_events() {
   local log
   log=$(record_read) || return 1
-  # bounded: one epoch second; the reap writer's one-word name
-  jq -r --argjson since "$(( $1 - 3600 ))" --arg reap "$REAP_BY" "$JQ_EPOCH"'select(((try (.ts | epoch) catch null) // 0) >= $since)
-    | if .stage == "queue" and .action == "item-moved" and .by == $reap
-        and ((.why // "") | test("^[a-z]+ -> [a-z]+")) and ((.why | split(" ")[0]) != "queued")
-      then "move \(.item // .id) \(.why | split(" ")[0]) \(.why | split(" ")[2])"
-      elif .stage == "dispatch" and .action == "started" and .item != null then "start \(.item) - running"
-      else empty end' <<<"$log" 2>/dev/null
+  dispatch_store hour-events --since "$(( $1 - 3600 ))" --reap "$REAP_BY" <<<"$log" 2>/dev/null
 }
 
 # stats -- one JSON object for the feed (agent-mqtt-publish summary/dispatch), numbers only where a
