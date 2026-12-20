@@ -10,6 +10,7 @@ pub mod launch;
 pub mod pace;
 pub mod restore;
 pub mod rollup;
+pub mod rowfacts;
 pub mod start;
 pub mod trainee;
 pub mod verdicts;
