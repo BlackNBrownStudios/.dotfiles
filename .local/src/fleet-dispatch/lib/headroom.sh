@@ -50,7 +50,7 @@ headroom_now() {
   jq -cn --argjson runnable "$runnable" --argjson live "$live" --argjson hand "$hand" --argjson max_live "$TARGET" --argjson units_max "$units_max" --argjson workers_free "$remote" --argjson own_free "$UNITS_FREE" --arg room_why "${room#* }" --argjson hosts "$(host_sizes)" \
     --arg total_live "${TOTAL_LIVE:-}" --arg needs "${NEEDS_LIVE:-}" --arg working "${WORKING_LIVE:-}" \
     --arg level "$LEVEL" --argjson could "$could" --argjson cores "$cores" \
-    --arg load "${load:-}" --arg load1 "${load1#-}" --arg busy "${busy#-}" --argjson starts "$starts" --argjson pend "$pend" --arg max_load "$MAX_LOAD" --arg held "$why" --arg gid "$([ -z "$why" ] || gate_id "$why")" \
+    --arg load "${load:-}" --arg load1 "${load1#-}" --arg busy "${busy#-}" --argjson starts "$starts" --argjson pend "$pend" --arg max_load "$MAX_LOAD" --arg held "$why" --arg gid "$([ -z "$why" ] || dispatch_store gate-id -- "$why")" \
     --arg focus "$FOCUS_PROJECTS" --argjson focus_runnable "${focus_runnable:-0}" \
     --argjson starved_min "$DISPATCH_STARVED_MIN" '
     def num: if . == "" then null else tonumber end;
@@ -68,7 +68,7 @@ headroom_now() {
             elif ($total_live | tonumber) >= $max_live then "pace target: \($total_live) live sessions, the pace target is \($max_live)"
             elif $live >= $units_max and $workers_free <= 0 then "run units: every one of the \($units_max) is used\(if $room_why != "" and $units_max < $max_live then " (this machine'"'"'s memory: \($room_why))" else "" end), and no worker has one free"
             elif $runnable == 0 then "nothing runnable" else null end)}
-    # The pass-wide hold as its gates.tsv id (gate_id), so the feed (numbers only) can carry it as a 0/1 per id.
+    # The pass-wide hold as its gates.tsv id (`store gate-id`), so the feed (numbers only) can carry it as a 0/1 per id.
     | .held_kind = (if $gid != "" then $gid else .held // "" | if . == "" or . == "nothing runnable" then null
         elif startswith("live sessions unreadable") then "state" elif startswith("pace target") then "pace"
         elif startswith("run units") then "units" else null end end)
@@ -106,10 +106,7 @@ queue_depth() {
 
 # last_run_start -> the epoch of the last queue item a run pass started: the newest dispatch `started` event of the
 # last two days whose why opens `origin=run`, from the chain record.
-last_run_start() {
-  record_read | jq -rs "$JQ_EPOCH"'
-    [.[] | select(.stage == "dispatch" and .action == "started" and ((.why // "") | startswith("origin=run "))) | .ts | epoch] | max // empty'
-}
+last_run_start() { record_read | dispatch_store last-run-start; }
 
 # headroom_last [snapshot] -> the last pass's headroom (HEADROOM, else the snapshot given), while it is younger than
 # PASS_STALE_MIN: an old one is no answer (null then).

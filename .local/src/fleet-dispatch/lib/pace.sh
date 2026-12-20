@@ -40,11 +40,7 @@ weight_units() { [ "$1" = heavy ] && echo 2 || echo 1; }
 
 # units_on <host> < live_runs -> the run units those sessions hold on that fleet worker, or on this
 # machine when <host> is empty.
-units_on() {
-  local u=0 w h
-  while read -r _ w h; do [ -n "$w" ] && [ "$h" = "$1" ] && u=$(( u + $(weight_units "$w") )); done
-  echo "$u"
-}
+units_on() { dispatch_store units-on --host "$1"; }
 
 # live_units -> the run units the runner's live sessions hold on this machine, out of the pace target.
 live_units() { live_runs | units_on ''; }
@@ -462,27 +458,17 @@ shared_read() {
 # the start goes past an account's pace. rc 1 when none may, 2 when none may and an account cannot
 # be read, or claude-acct gave no answer.
 acct_room() {
-  local lift=false floor='' pick unread
+  local floor='' out rc=0 unread
   ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0
   ACCT_ROWS=$(acct_rows)
-  if ! jq -e '.accounts | type == "array"' <<<"$ACCT_ROWS" >/dev/null 2>&1; then
-    ACCT_ROWS='' ACCT_WHY="claude-acct room --json gave no answer"; return 2
-  fi
   if human_floor_open; then floor=human; elif short_floor_open; then floor=class; fi
-  [ -z "$floor" ] || lift=true
-  # bounded: lift is true or false
-  pick=$(jq -r --argjson lift "$lift" '[(.pick as $p | .accounts[] | select(.name == $p) | "0 \(.dir)"),
-      (select($lift) | .accounts | sort_by(.rank)[] | select(.room.reasons == ["pace"]) | "1 \(.dir)")]
-    | first // empty' <<<"$ACCT_ROWS")
-  if [ -n "$pick" ]; then ACCT_PAST_PACE=${pick%% *} ACCT_DIR=${pick#* }; return 0; fi
-  # With a floor open and an account past its pace, say why the floor did not lift it.
-  # bounded: lift is true or false, floor one of two names
-  IFS=$'\x1f' read -r unread ACCT_WHY < <(jq -r --argjson lift "$lift" --arg floor "$floor" '
-    [any(.accounts[]; .state == "unread"),
-       (.why // "claude-acct gave no reason")
-       + (if $lift and any(.accounts[].room.reasons[]?; . == "pace")
-          then "; the \($floor) floor lifts an account refused for its pace alone, and every one past its pace has another refusal" else "" end)]
-    | map(tostring) | join("\u001f")' <<<"$ACCT_ROWS")
+  out=$(dispatch_store acct-pick --floor "$floor" <<<"$ACCT_ROWS") || rc=$?
+  case $rc in
+    0) ACCT_PAST_PACE=${out%% *} ACCT_DIR=${out#* }; return 0 ;;
+    2) ACCT_ROWS='' ACCT_WHY="claude-acct room --json gave no answer"; return 2 ;;
+  esac
+  # With a floor open and an account past its pace, the why says why the floor did not lift it.
+  IFS=$'\x1f' read -r unread ACCT_WHY <<<"$out"
   [ "$unread" = true ] && return 2
   return 1
 }
@@ -586,9 +572,7 @@ record_unread() { echo "the chain record (notes log --days 2 --json) could not b
 started_epochs() {
   local log
   log=$(record_read) || return 1
-  # bounded: two epoch seconds
-  jq -r --argjson now "$1" --argjson c "$(( $1 - WAKE_SETTLE_MIN * 60 ))" "$JQ_EPOCH"'
-    select(.stage == "dispatch" and .action == "started") | ((try (.ts | epoch) catch null) // $now) | select(. >= $c)' <<<"$log" 2>/dev/null
+  dispatch_store started-epochs --now "$1" --settle-min "$WAKE_SETTLE_MIN" <<<"$log" 2>/dev/null
 }
 
 # pending_load [<cores>] -> "<starts> <load>": the sessions started in the last WAKE_SETTLE_MIN minutes (pace.conf, agent-core wake: the one settle window)
@@ -639,14 +623,7 @@ pace_cores() { env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc 2>/dev/null || e
 # agent cpuset holds (home-config agent-host-budget), so starts went on while that cpuset queued and
 # NodeLoadHigh fired (2026-11-30, ar-7003). Iowait counts busy: a CPU waiting on a disk has no room a new
 # session's git and installs would not fight for.
-cpu_jiffies() {
-  awk -v allow="$(cpu_set)" '
-    BEGIN { n = split(allow, r, ","); for (i = 1; i <= n; i++) if (split(r[i], e, "-") == 2) { for (k = e[1] + 0; k <= e[2] + 0; k++) ok[k] = 1 } else if (r[i] != "") ok[r[i] + 0] = 1 }
-    function add(k) { b[k] += $2 + $3 + $4 + $6 + $7 + $8 + $9; t[k] += $2 + $3 + $4 + $5 + $6 + $7 + $8 + $9 }
-    $1 == "cpu" { add("all"); next }
-    $1 ~ /^cpu[0-9]+$/ { per = 1; if ((substr($1, 4) + 0) in ok) add("set") }
-    END { k = per ? "set" : "all"; if (k in t) printf "%.0f %.0f %s\n", b[k], t[k], allow == "" ? "-" : allow }' "$DISPATCH_PROC_STAT" 2>/dev/null
-}
+cpu_jiffies() { dispatch_store cpu-jiffies --allow "$(cpu_set)" 2>/dev/null <"$DISPATCH_PROC_STAT"; }
 
 # cpu_sample -- add this machine's /proc/stat reading to DISPATCH_CPU_SAMPLES, "<epoch> <busy> <total>
 # <set>" a line, oldest first, keeping those of the last CPU_SPAN_MAX seconds. The minute record
@@ -769,14 +746,7 @@ cluster_words() { fleet-shepherd infra 2>/dev/null; }
 # live step needs rbw, the SOPS age key and the fleet ssh aliases, and three ran on razer-laptop, which
 # has none (asks lwG1vz and TFs3Mt, row hc-1300, 2026-11-28; hc-1337, ar-7354).
 # It starts only on the machine with the login, the tools lease holder (fleet_tools_host, fleet-hosts.sh).
-cluster_login_item() {
-  [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:cluster "* ]] && return 0
-  [[ "$(jq -r '.from // ""' <<<"$1")" == research:* ]] && dispatch_store cluster-item --projects "$DISPATCH_CLUSTER_PROJECTS" <<<"$1" && return 0
-  local words   # a here-string, not a pipe into grep -q: pipefail reads its SIGPIPE as no match
-  [ -n "${DISPATCH_CLUSTER_WORDS:-}" ] || return 1   # an empty ERE matches every title
-  words=$(jq -r '[.title, .task] | map(. // "") | join(" ")' <<<"$1")
-  grep -Eqi -- "$DISPATCH_CLUSTER_WORDS" <<<"$words"
-}
+cluster_login_item() { dispatch_store cluster-login --projects "$DISPATCH_CLUSTER_PROJECTS" --words "${DISPATCH_CLUSTER_WORDS:-}" <<<"$1"; }
 
 # bot_grants [dir...] -> one "<dir>|<host/owner/repo> <permission>|<why unread>" line a checkout: the grant the forge bot
 # DISPATCH_FORGE_BOT (fleet-worker, whose token every fleet worker pushes and merges with) holds on the Forgejo repo the
@@ -941,19 +911,6 @@ gate() {
   esac
   [ "${#why[@]}" -eq 0 ] && return
   out=$(printf '%s; ' "${why[@]}"); echo "${out%; }"
-}
-
-# gate_id <gate's why> -> the gate id (DISPATCH_GATES) of its first reason, which an item it holds waits on: the words
-# gate itself writes, so the two change together.
-gate_id() {
-  case "${1%%; *}" in
-    'held (agent-hold dispatch)'*) echo hold ;;
-    'a restore walk '*) echo restore ;;
-    *', and no other source has room') echo room ;;
-    'account usage unreadable'*) echo usage ;;
-    github*) echo github ;;
-    *) echo machine ;;
-  esac
 }
 
 # low_water_floors <requested gap> <cleanup gap> [project gaps] -> the classes a run pass over the low water still
