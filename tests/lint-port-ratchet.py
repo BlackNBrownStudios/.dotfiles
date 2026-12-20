@@ -44,8 +44,9 @@ import re
 import subprocess
 import sys
 
+from ratchet_git import ratchet_git, read_at, scratch_commit, scratch_put, scratch_run
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".local", "lib"))
-from ratchet_git import ratchet_git, read_at, scratch_commit, scratch_put, scratch_run  # noqa: E402
 from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
 
 CRATE = ".local/src/fleet/src/"

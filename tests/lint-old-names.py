@@ -35,8 +35,7 @@ import shlex
 import subprocess
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".local", "lib"))
-from ratchet_git import ratchet_git, read_at, scratch_commit, scratch_put, scratch_run  # noqa: E402
+from ratchet_git import ratchet_git, read_at, scratch_commit, scratch_put, scratch_run
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 ROUTES = os.path.join(HERE, "fixtures", "kblab-routes.tsv")
