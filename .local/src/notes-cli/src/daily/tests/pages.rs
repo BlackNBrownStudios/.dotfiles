@@ -713,6 +713,7 @@ fn the_inbox_page_shows_where_each_line_went_and_what_waits() {
 
 ## Handled today
 - 2 filed, 1 joined, 1 planned, 1 added by sessions, 1 moved to a project inbox, 2 left, 2 refused; each line and where it went: `notes log`
+- dropped today: 0; list: `notes outbox dropped`, `notes ptask <project> inbox dropped`, `notes inbox dropped`
 
 ## Waiting in project inboxes
 - [[demo/README|demo]]: 1 waiting
@@ -729,6 +730,32 @@ fn the_inbox_page_shows_where_each_line_went_and_what_waits() {
         "the guide line:\n{out}"
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn dropped_today_reads_synced_stores_and_ignores_old_and_restored_lines() {
+    let root = std::env::temp_dir().join(format!("inbox-dropped-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let p = crate::config::test_profile(&root.to_string_lossy());
+    fs::create_dir_all(&p.captures).unwrap();
+    let today = d("2026-12-20");
+    let gone = "## Dropped\n- gone <!-- at:0 dropped: stale 2026-12-20 by another-host -->\n- old <!-- at:0 dropped: stale 2026-12-19 by human -->\n- undated\n";
+    fs::create_dir_all(p.outbox.parent().unwrap()).unwrap();
+    fs::write(&p.outbox, format!("## Outbox\n- restored\n\n{gone}")).unwrap();
+    fs::write(p.captures.join("2026-12-19.md"), gone).unwrap();
+    let sheet = root.join("demo.md");
+    fs::write(
+        &sheet,
+        format!("## Tasks\n- [x] board row <!-- dropped: stale 2026-12-20 by human -->\n\n{gone}"),
+    )
+    .unwrap();
+    let sheets = std::collections::HashMap::from([("demo".into(), sheet.clone())]);
+    assert_eq!(dropped_today(&p, &sheets, today).unwrap(), 3);
+    fs::write(&sheet, "## Inbox\n- restored\n").unwrap();
+    assert_eq!(dropped_today(&p, &sheets, today).unwrap(), 2);
+    fs::write(&sheet, [0xff]).unwrap();
+    assert!(dropped_today(&p, &sheets, today).is_err());
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

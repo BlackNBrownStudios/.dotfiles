@@ -846,6 +846,7 @@ struct InboxDay {
     moved: usize,
     left: usize,
     refused: usize,
+    dropped: Result<usize>,
     /// Each ask intake made of the human, once per text.
     asks: Vec<InboxAsk>,
     /// What intake last did with each outbox line it did not file (`refused` or `not filed`),
@@ -1012,6 +1013,7 @@ fn collect_inbox(p: &Profile, dirs: &[(String, PathBuf)]) -> InboxDay {
         .filter(|(_, count)| *count > 0)
         .collect();
     let mut day = InboxDay {
+        dropped: dropped_today(p, &sheets, today_date),
         captures: inbox_captures(p, &today),
         reports: crate::report::inbox_lines(p, today_date),
         decisions: decisions(dirs, &|n| inbox_name(&links, n)),
@@ -1078,9 +1080,43 @@ fn outbox_rows(day: &InboxDay) -> Vec<status::Row> {
         .collect()
 }
 
+/// Count the synced store entries, including drops another host made without a local event.
+fn dropped_today(
+    p: &Profile,
+    sheets: &std::collections::HashMap<String, PathBuf>,
+    today: NaiveDate,
+) -> Result<usize> {
+    let count = |text: &str| {
+        crate::line_store::dropped(text)
+            .iter()
+            .filter(|d| d.on == Some(today))
+            .count()
+    };
+    let mut total = 0;
+    for path in std::iter::once(&p.outbox).chain(sheets.values()) {
+        match fs::read_to_string(path) {
+            Ok(text) => total += count(&text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
+        }
+    }
+    for (_, content) in crate::inbox::files(p)? {
+        total += count(&content);
+    }
+    Ok(total)
+}
+
+fn dropped_row(day: &InboxDay) -> status::Row {
+    let count = match &day.dropped {
+        Ok(n) => n.to_string(),
+        Err(e) => format!("not read ({e:#})"),
+    };
+    row(false, 0, format!("dropped today: {count}; list: `notes outbox dropped`, `notes ptask <project> inbox dropped`, `notes inbox dropped`"), vec![])
+}
+
 /// The inbox page for the day [`collect_inbox`] read. It reads nothing itself.
 fn render_inbox(day: &InboxDay, score: Option<&str>) -> status::Page {
-    let mut rows: Vec<status::Row> = Vec::new();
+    let mut rows: Vec<status::Row> = vec![dropped_row(day)];
     for ask in &day.asks {
         let from = inbox_name(&day.links, &ask.from);
         rows.push(row(

@@ -73,6 +73,19 @@ Read from the lease holder's MQTT topics (`summary_dispatch`, `runner_fleet_disp
 | Gate vocabulary | Which gate holds work? | The `.config/fleet-dispatch/gates.tsv` ids, one list: `fleet-dispatch/lib/headroom.sh` `held_kind` and the `dispatch.room_held_<id>` facts (`hub-core/src/queue_verdict.rs HELD_FACT`), and `pick_item`'s kinds through `fleet-dispatch/lib/core.sh pass_held` | 30 s | none since P3 deleted the `GATES` list (slots, load, account, assess, other) |
 | Flapping, shepherd and account lines | Is a writer undoing reap, are shepherd lines unhandled, has an account no room? | `from_series` | 30 s | Those faults, each on its own line |
 
+### Inbox controls
+
+The inbox panel has Inbox and Dropped views. Edit changes a waiting line's words and preserves its details. Drop moves it into its store's `## Dropped` section with a reason. Dropped shows that saved section, including drops synced from another host; Restore returns a line to its original store. The selected view and its filters stay in the URL.
+
+`GET /api/intake/dropped` reads `notes outbox dropped --json` and each project's `inbox dropped --json` verb with its profile. The shared table uses the `d` query prefix. The read is cached for 60 seconds and cleared by outbox/settings events and intake writes. Failed sources show errors beside the rows that could be read.
+
+Every write uses the existing action table: `outbox-edit`, `inbox-edit`, `outbox-drop`, `inbox-drop`, `outbox-restore` and `inbox-restore`. These run the store's CLI with `--exact` and the displayed raw line. Project actions also carry profile and sheet owner. A changed line is refused instead of selecting a different line by a saved position.
+
+| Symptom | Check | Action |
+|---|---|---|
+| Edit or Restore says no line matches | Another writer changed or restored the displayed line | Reload the view and choose the current line |
+| Dropped lists a source error | The named CLI could not read that store | Run the shown command, fix its reported error, then reload |
+
 ### Panels
 
 A panel opens under the rail when a node or link is picked, `agent-web/static/flow.js railPanel`, with the snapshot's age on top (`agent-web/static/flow.js railSnap`).

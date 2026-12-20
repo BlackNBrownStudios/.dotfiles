@@ -38,6 +38,7 @@ mod heap;
 mod hosts;
 mod infra;
 mod intake;
+mod intake_dropped;
 mod jobs;
 mod logbench;
 mod outbox;
@@ -140,6 +141,7 @@ struct AppState {
     jobs: jobs::Cache,
     actions: feed::Cache,
     intake: intake::Cache,
+    dropped: intake_dropped::Cache,
     /// The inbox lines the task list joins (`outbox::ReviewCache`).
     inbox: outbox::ReviewCache,
     /// Daily's outbox "Handled today" (`outbox::handled`).
@@ -225,6 +227,7 @@ fn new_state(
         restarts: restarts::Sources::load(),
         actions: feed::Cache::new(events.subscribe()),
         intake: intake::Cache::new(events.subscribe()),
+        dropped: intake_dropped::Cache::new(events.subscribe()),
         inbox: outbox::ReviewCache::new(events.subscribe()),
         steps: outbox::StepsCache::new(events.subscribe()),
         bench: logbench::Cache::new(events.subscribe()),
@@ -340,6 +343,7 @@ fn health_routes() -> Router<Shared> {
 fn log_routes() -> Router<Shared> {
     Router::new()
         .route("/api/log/intake", get(intake::get))
+        .route("/api/intake/dropped", get(intake_dropped::get))
         .route("/api/log/intake/hours", get(intake::hours))
         .route("/api/log/bench", get(logbench::get))
         .route("/api/outbox/handled", get(outbox::handled))
@@ -561,6 +565,7 @@ async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
         s.home.clear();
         s.watch.clear();
         s.inbox.clear();
+        s.dropped.clear();
         s.steps.clear();
         projects::GATHERED.clear();
         projects::written();

@@ -477,6 +477,7 @@ mod tests {
 
     fn waiting(from: &str, owner: Option<&str>, hash: Option<&str>, off: bool) -> Line {
         Line {
+            profile: "home".into(),
             from: from.into(),
             owner: owner.map(Into::into),
             raw_line: "- a want".into(),
