@@ -239,11 +239,7 @@ item_tag_depth() {
 project_gaps() {
   local mix active
   mix=$(agent-queue mix --json 2>/dev/null) && active=$(active_items) || return 0
-  jq -rs --slurpfile m <(printf '%s\n' "$mix") 'if $m[0].on != true then empty else . as $it
-    | $m[0].classes[] | select(.min_live > 0 and ((.projects // []) | length) > 0) | .projects as $ps
-    | ([$it[] | select((.project // "") as $p | any($ps[]; . == $p)) | select((.mode // "") != "job")
-        | select(.state != "review" and (.state != "queued" or .hold == null))] | length) as $n
-    | select(.min_live > $n) | "\(.min_live - $n) \($ps | join(" "))" end' <<<"$active" 2>/dev/null || true
+  dispatch_store project-gaps --mix "$mix" <<<"$active" 2>/dev/null || true
 }
 
 # floor_shortfall <filled projects> -- at the end of fill_day, given the projects of the rows it promoted: for each class of project_gaps (`<gap> <project>...`, a class's gap counted
@@ -288,12 +284,8 @@ floor_shortfall() {
 # floor_shortfall again in the same pass), as skipped events go by change of gate. A dry run writes nothing.
 floor_short_event() {
   [ "${DRY:-0}" != 1 ] || return 0   # mechanism: DRY is a dry run's own mark, never a setting
-  local now tmp=$FLOOR_SHORTS.$BASHPID; now=$(date +%s)   # tmp set here: a simple command's redirect expands $BASHPID in its child
-  # mechanism: 86400, the day a day-window reader of the record (record_day, notes log --days 1) looks back
-  awk -F'\t' -v p="$1" -v n="$2" -v cut="$(( now - 86400 ))" '$1 == p && $2 == n && $3 >= cut { f = 1 } END { exit !f }' "$FLOOR_SHORTS" 2>/dev/null && return 0
+  dispatch_store shorts-mark --file "$FLOOR_SHORTS" "$1" "$2" || return 0
   dispatch_event floor-short "$1" "$3"
-  mkdir -p "${FLOOR_SHORTS%/*}" || return 0
-  { awk -F'\t' -v p="$1" '$1 != p' "$FLOOR_SHORTS" 2>/dev/null; printf '%s\t%s\t%s\n' "$1" "$2" "$now"; } > "$tmp" && mv -f "$tmp" "$FLOOR_SHORTS"
 }
 # floor_shorts_keep <projects> -- drop the FLOOR_SHORTS stamps of every project not in <projects> (the ones still short
 # this fill), so a floor that filled and falls short again writes a new event. A dry run keeps them.

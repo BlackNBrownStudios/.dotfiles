@@ -23,7 +23,7 @@ setup() {
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   DOC="$REPO_ROOT/.local/src/docs/fleet-states.md"
   SESSIONS="$(tool_file fleet-sessions)"
-  SESSIONS_RS="$(rust_text sessions/bucket.rs)"   # the classifier, ported to the fleet crate (ar-8094)
+  SESSIONS_RS="$(rust_text sessions/bucket.rs sessions/rows.rs)"   # the classifier (ar-8094) and the NIGHTLY rows (P111), ported to the fleet crate
   SHEPHERD="$REPO_ROOT/.local/src/fleet/src/shepherd"   # the due lines: due.rs and checks.rs
   SVG="$REPO_ROOT/.local/src/docs/fleet-close-flow.svg"
   GEN="$REPO_ROOT/.local/bin/close-flow-svg"
@@ -44,7 +44,7 @@ rows() {
 # in the bash, and each Rust string that opens with a bucket word (`"WORKING busy"`, `format!("STALLED ...`): session_bucket
 # and its helpers
 emitted() {
-  { grep -oE "echo \"[A-Z]{4,} |printf '(NIGHTLY|CHECKOUT|SHARED)" "$1"; grep -oE '"[A-Z]{4,} ' "$2"; } | grep -oE '[A-Z]{4,}' | sort -u
+  { grep -oE "echo \"[A-Z]{4,} |printf '(NIGHTLY|CHECKOUT|SHARED)" "$1"; grep -oE '"[A-Z]{4,}( |\\t)' "$2"; } | grep -oE '[A-Z]{4,}' | sort -u
 }
 
 check_words() { # <doc> <fleet-sessions> <its Rust>

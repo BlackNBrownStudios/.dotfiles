@@ -261,24 +261,11 @@ host_booking() {
   jq -r --arg n "$1" '(.[$n] // {}) as $b | "\((($b.cpu // 0) * 100 | round) / 100) \(($b.mem // 0) / 1024 | floor)"' <<<"$HOST_BOOKED" 2>/dev/null || echo '0 0'
 }
 
-# mem_figure -> the mean kB of the settled sessions (s lines older than WAKE_SETTLE_MIN) in the cmd_mem sections on
-# stdin, or nothing when there are none or their mean is under 1 kB (a cgroup with no memory accounting reads 0, and
-# mem_room divides by the figure).
-mem_figure() { awk -v s="$(( WAKE_SETTLE_MIN * 60 ))" '$1 == "s" && $3 >= s { t += $2; n++ } END { if (n && t / n >= 1) printf "%d\n", t / n }'; }
-
-# session_kb [<mem section>] [<fleet kB>] -> the memory, kB, one session is charged: the mean settled session in <mem
-# section> (one machine's cmd_mem), else <fleet kB> (probe_hosts: the mean over every worker it read), else 1 GiB, a
-# guess no reading backs.
-session_kb() {
-  local f
-  f=$(mem_figure <<<"${1:-}"); echo "${f:-${2:-1048576}}"
-}
-
 # mem_room <mem section> [booked kB] [fleet kB] -> "<slots> <young> <share %> <why>": the sessions one machine's memory holds now,
 # from its cmd_mem section. Its room is the lesser of MemAvailable above the DISPATCH_HOST_MEM_MIN_PCT floor of
 # MemTotal less what its k3s pods book but do not use (the booking less the pods' own memory; all of it when that is
 # unread), and its user slice's MemoryMax (a fleet-agent container's own cgroup memory.max, which cmd_mem reads in its place) above the same floor less what the slice holds. From either the young
-# sessions (started within WAKE_SETTLE_MIN) are charged the per-session figure (session_kb) less what each holds yet,
+# sessions (started within WAKE_SETTLE_MIN) are charged the per-session figure (`store mem-figure`) less what each holds yet,
 # as pending_load charges a start's CPU, and the reserve (the lease's singletons, room for each to double) comes off.
 # slots is that room over the figure, young how many sessions are young, share the room over its bound's capacity
 # above the floor (room_share), why the arithmetic. Why: a booking taken whole off a MemAvailable that already counts
@@ -287,7 +274,7 @@ session_kb() {
 # holds, the why names that tmpfs, so a starved pass says what holds the room (ar-10135); a worker on an older
 # fleet-dispatch sends no shmem field and reads as before.
 mem_room() {
-  awk -v f="$(session_kb "$1" "${3:-}")" -v b="${2:-0}" -v fl="$DISPATCH_HOST_MEM_MIN_PCT" -v settle="$(( WAKE_SETTLE_MIN * 60 ))" '
+  awk -v f="$(dispatch_store mem-figure --settle "$(( WAKE_SETTLE_MIN * 60 ))" --default "${3:-1048576}" <<<"$1")" -v b="${2:-0}" -v fl="$DISPATCH_HOST_MEM_MIN_PCT" -v settle="$(( WAKE_SETTLE_MIN * 60 ))" '
     function g(k) { return sprintf("%.1f", k / 1048576) }
     $1 == "mem" { t = $2; a = $3; p = $4; m = $5; s = $6; r = $7; h = $8 }
     $1 == "s" && $3 < settle { n++; if (f > $2) y += f - $2 }
@@ -320,13 +307,7 @@ host_row() { fleet_peer_rows | jq -c --arg n "$1" 'select(.name == $n)'; }
 
 # agent_cores <name> -> how many CPUs its inventory agent_cpus names, the set home-config's agent-host-budget pins its
 # sessions to; nothing with none.
-agent_cores() { cpuset_count "$(host_row "$1" | jq -r '.agent_cpus // "" | tostring')"; }
-
-# cpuset_count <list> -> how many CPUs a cpuset list ("1-7,9-15") names; nothing for an empty or malformed one.
-cpuset_count() {
-  [[ "$1" =~ ^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$ ]] || return 0
-  awk -v s="$1" 'BEGIN { n = split(s, r, ","); for (i = 1; i <= n; i++) c += split(r[i], e, "-") == 2 ? e[2] - e[1] + 1 : 1; print c }'
-}
+agent_cores() { dispatch_store cpuset-count "$(host_row "$1" | jq -r '.agent_cpus // "" | tostring')"; }
 
 # probe_hosts [worker] -- one ssh to each placed worker, all at once; with <worker>, only that one, placed or
 # not (hand_host_why: a hand start asks the one worker it names). In turn, a kick's first probe waited out each
@@ -384,7 +365,7 @@ probe_hosts() {
     fi
   done
   [ -z "$d" ] || { bot_grants_keep "$gpid" "$d/grants"; rm -rf "$d"; }
-  fig=$( (( ${#mem[@]} )) && printf '%s\n' "${mem[@]}" | mem_figure)
+  fig=$( (( ${#mem[@]} )) && printf '%s\n' "${mem[@]}" | dispatch_store mem-figure --settle "$(( WAKE_SETTLE_MIN * 60 ))")
   for name in "${!HOST_PROBE[@]}"; do HOST_ROOM[$name]=$(host_room "$name" "${mem[$name]:-}" "$fig"); done
 }
 

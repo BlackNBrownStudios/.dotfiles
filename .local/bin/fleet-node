@@ -272,12 +272,12 @@ board_needs() {
   esac
 }
 
-# web_needs -> what agent-web lacks here: the holder serves it (home-config fleet-worker tasks/peer.yml).
+# web_needs -> what agent-web lacks here: the holder serves it (home-config fleet-worker tasks/peer.yml; oauth.json from tasks/agent-web-token.yml).
 web_needs() {
   # The path its unit runs, not PATH: over ssh, PATH has no ~/.local/bin.
   [ -x "$HOME/.local/bin/agent-web" ] || echo "agent-web is not installed: the home-config fleet-worker play builds it"
   [ -s "$HOME/.config/agent-web/oauth.json" ] ||
-    echo "write ~/.config/agent-web/oauth.json (0600) from rbw item agent-web-oauth-client"
+    echo "agent-web has no ~/.config/agent-web/oauth.json: the home-config fleet-worker play writes it from SOPS (--tags fleet-worker)"
   if [ ! -e "$HOME/.config/systemd/user/agent-web.service" ] || [ ! -e "$HOME/.config/agent-web/env" ]; then
     echo "agent-web's unit and env file are not stowed: stow the private overlay"
   fi

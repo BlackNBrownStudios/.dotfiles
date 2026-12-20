@@ -764,18 +764,21 @@ landed_phases() {
     done | awk '!seen[$0]++') || land_phases=''
 }
 
-# plan_tick <plan> <phase text> [<tmp>]: "- [ ] <phase>..." becomes "- [x] <phase>... (#<pr>)", under a lock on the plan
+# plan_tick <plan> <phase text>: "- [ ] <phase>..." becomes "- [x] <phase>... (#<pr>)", under a lock on the plan
 # file, the one plan_phase_append takes: a phase fleet-dispatch appends between the read and the write would be lost (ar-9122).
+# A phase that opens with a `P<N>` label matches the open line with that label, whatever its words now say; any other
+# matches by prefix. rc 2 when no open line matches, nothing changed: a tick that matched nothing answered 0, so the
+# landing said "ticked" over an open box (plesa P99 #6269, ar-10608).
 plan_tick() {
-  local t
+  local t rc
   t=$(scratch_mktemp) || return 1
   ( flock -w 10 9 || exit 1
     P="- [ ] $2" PR="$pr" awk '
-      index($0, ENVIRON["P"]) == 1 { sub(/^- \[ \]/, "- [x]"); $0 = $0 " (#" ENVIRON["PR"] ")" }
-      { print }' "$1" >"$t" && cat "$t" >"$1" ) 9<"$1"
-  local rc=$?
-  rm -f "$t"
-  return "$rc"
+      function lab(s) { if (s !~ /^- \[ \] [Pp][0-9]+([^0-9A-Za-z]|$)/) return ""; s = substr(s, 7); sub(/[^0-9A-Za-z].*$/, "", s); return tolower(s) }
+      (lab(ENVIRON["P"]) == "" ? index($0, ENVIRON["P"]) == 1 : lab($0) == lab(ENVIRON["P"])) { sub(/^- \[ \]/, "- [x]"); $0 = $0 " (#" ENVIRON["PR"] ")"; n++ }
+      { print }
+      END { exit n ? 0 : 2 }' "$1" >"$t" && cat "$t" >"$1" ) 9<"$1"
+  rc=$?; rm -f "$t"; return "$rc"
 }
 
 # tick_landed_phases: each phase landed_phases found still open is ticked with this PR, and its plan's rows close when

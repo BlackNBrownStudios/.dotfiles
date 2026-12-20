@@ -136,28 +136,17 @@ so_canon_claims() {
 }
 
 # so_store_key MAP KEY - one PR-store key (host/owner/repo, or owner/repo) with a Forgejo alias host
-# mapped to the store's, through so_canon_claims' one alias rule. A key it cannot map is printed as given.
-so_store_key() {
-  local out
-  out=$(jq -nc --arg k "$2" '{prs: [{repo: $k}]}' | so_canon_claims "$1" 2>/dev/null | jq -r '.prs[0].repo // empty' 2>/dev/null) &&
-    [ -n "$out" ] || out=$2
-  printf '%s\n' "$out"
-}
+# mapped to MAP's store host, so_canon_claims' alias rule (agent-core forge::remote store_key). A key it
+# cannot map is printed as given.
+so_store_key() { fleet_forge store-key "$1" "$2"; }
 
 # so_checkout_store_key CHECKOUT - the PR-store key of the repo CHECKOUT lands on (so_forgejo_repo, the rule
-# agent-land shares): its Forgejo repo under the store's host (so_store_key), else origin's (origin_store_name).
-# rc 1, and nothing, when there is none: no origin, or a Forgejo-canonical clone with no Forgejo remote (a
-# mirror-only clone, whose PRs the store does not hold). fleet-sessions, worktree gc and fleet-bench rules
-# --changed read a checkout's PRs from the store under this key.
+# agent-land shares): its Forgejo repo under the store's host, else origin's (store_name). rc 1, and nothing,
+# when there is none: no origin, or a Forgejo-canonical clone with no Forgejo remote (a mirror-only clone,
+# whose PRs the store does not hold). fleet-sessions, worktree gc and fleet-bench rules --changed read a
+# checkout's PRs from the store under this key (agent-core forge::remote checkout_store_key).
 so_checkout_store_key() {
-  local fj rc=0
-  [ -n "$1" ] || return 1
-  fj=$(so_forgejo_repo "$1") || rc=$?
-  case "$rc" in
-    0) so_store_key "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" "$fj" ;;
-    1) origin_store_name "$1" ;;
-    *) return 1 ;;
-  esac
+  [ -n "${1:-}" ] && fleet_forge checkout-key "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" "$1"
 }
 
 # so_mapped_repos MAP - the PR-store keys of the repos the project map lists, one per line, lower-cased:
