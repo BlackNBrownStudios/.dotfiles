@@ -656,9 +656,8 @@ locate_row() {
 # when the queue cannot be read. A row two items name closes with the last of them to land, never under the
 # other. The rule is agent-queue's one owner rule (owner-check, fleet src/queue/owners.rs `works_row`) (ar-1793).
 row_worker() {
-  local out rc=0 me=()
-  [ -z "$item" ] || me=(--self "$item")
-  out=$(aq_retry owner-check "${me[@]}" --row "$1" 2>/dev/null) || rc=$?
+  local out rc=0
+  out=$(aq_retry owner-check ${item:+--self "$item"} --row "$1" 2>/dev/null) || rc=$?
   case $rc in 0) ;; 3) cut -f2 <<<"$out" ;; *) return 1 ;; esac
 }
 
@@ -692,10 +691,8 @@ close_rows() {
     if [ -z "$hit" ]; then echo "rows: $id is not one open row on any board, left as is"; continue; fi
     IFS=$'\x1f' read -r prof proj lane <<<"$hit"
     flag=(); [ "$lane" = agent ] && flag=(--owner agent)
-    if ! other=$(row_worker "$proj:$id"); then
-      echo "rows: agent-queue owner-check failed, so $id is not known free of another open item; close by hand: notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr}"
-      continue
-    elif [ -n "$other" ]; then
+    other=$(row_worker "$proj:$id") || { echo "rows: agent-queue owner-check failed, so $id is not known free of another open item; close by hand: notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr}"; continue; }
+    if [ -n "$other" ]; then
       echo "rows: $id left open, $other still works it (if it is dropped: notes --profile $prof ptask $proj ${flag[*]:+${flag[*]} }done $id --proof pr:${pr_ref:-$pr})"
       continue
     fi

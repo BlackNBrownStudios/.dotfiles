@@ -381,6 +381,19 @@ pub fn owner_check(args: &[String]) -> i32 {
     let Ok(items) = locked(&s, || owners::active_items(&s.dir)) else {
         return 1;
     };
+    match owned(&items, &q) {
+        Err(e) => die(e),
+        Ok(lines) if lines.is_empty() => 0,
+        Ok(lines) => {
+            lines.iter().for_each(|l| println!("{l}"));
+            OWNED
+        }
+    }
+}
+
+/// owner-check's lines for `items`: the first owner of the first owned ask, or with --all each
+/// owner of any ask once, PR owners ranked together (owners.rs `rank_key`), as the module says.
+fn owned(items: &[owners::Item], q: &OwnerAsks) -> Result<Vec<String>, String> {
     let mut all: Vec<(&str, &owners::Item)> = Vec::new();
     for (kind, value) in &q.asks {
         let ask = owners::Ask {
@@ -392,21 +405,18 @@ pub fn owner_check(args: &[String]) -> i32 {
             twin: q.twin,
             ..owners::Ask::default()
         };
-        match owners::owners(&items, &ask) {
-            Ok(found) if q.all => all.extend(found.into_iter().map(|it| (value.as_str(), it))),
-            Ok(found) => {
-                if let Some(it) = found.first() {
-                    println!("{value}\t{}\t{}\t{}", it.slug, it.state, it.session);
-                    return OWNED;
-                }
+        let found = owners::owners(items, &ask)?;
+        if !q.all {
+            if let Some(it) = found.first() {
+                return Ok(vec![format!(
+                    "{value}\t{}\t{}\t{}",
+                    it.slug, it.state, it.session
+                )]);
             }
-            Err(e) => return die(e),
+            continue;
         }
+        all.extend(found.into_iter().map(|it| (value.as_str(), it)));
     }
-    if all.is_empty() {
-        return 0;
-    }
-    // One PR item's refs rank together: queued and running owners of any of them before review ones.
     all.sort_by_key(|(_, it)| owners::rank_key(it));
     let dash = |s: &str| {
         if s.is_empty() {
@@ -416,21 +426,20 @@ pub fn owner_check(args: &[String]) -> i32 {
         }
     };
     let mut seen: Vec<&str> = Vec::new();
+    let mut out = Vec::new();
     for (value, it) in all {
         if seen.contains(&it.slug.as_str()) {
             continue;
         }
         seen.push(&it.slug);
-        println!(
-            "{value}\t{}\t{}\t{}\t{}\t{}",
-            it.slug,
-            it.state,
-            u8::from(it.step_only()),
-            dash(&it.session),
-            dash(&it.host)
-        );
+        let step = u8::from(it.step_only());
+        let (sess, host) = (dash(&it.session), dash(&it.host));
+        out.push(format!(
+            "{value}\t{}\t{}\t{step}\t{sess}\t{host}",
+            it.slug, it.state
+        ));
     }
-    OWNED
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -439,6 +448,42 @@ mod tests {
 
     fn args(s: &str) -> Vec<String> {
         s.split(' ').map(String::from).collect()
+    }
+
+    #[test]
+    fn owner_check_all_lists_each_owner_once_ranked_with_a_step_marked() {
+        let it =
+            |st: &str, head: &str| owners::Item::parse(st, &format!("{head}\n---\nt")).unwrap();
+        let items = [
+            it(
+                "review",
+                "slug: me\nqueued: 2026-12-13T10:00:00Z\npr: o/r#1 o/r#2",
+            ),
+            it(
+                "review",
+                "slug: a-step\nqueued: 2026-12-13T10:00:00Z\ntitle: land o/r#1\nsession: lab:s9",
+            ),
+            it("running", "slug: b\npr: o/r#2 o/r#1\nhost: box"),
+        ];
+        let q = owner_asks(&args(
+            "--self me --land-steps --twin --all --pr o/r#1 --pr o/r#2",
+        ))
+        .unwrap();
+        assert_eq!(
+            owned(&items, &q).unwrap(),
+            [
+                "o/r#1\tb\trunning\t0\t-\tbox",
+                "o/r#1\ta-step\treview\t1\tlab:s9\t-"
+            ]
+        );
+        let first = owner_asks(&args("--self me --pr o/r#2")).unwrap();
+        assert_eq!(owned(&items, &first).unwrap(), ["o/r#2\tb\trunning\t"]);
+        let none = owner_asks(&args("--self a-step --land-steps --twin --all --pr o/r#1")).unwrap();
+        assert_eq!(
+            owned(&items, &none).unwrap(),
+            ["o/r#1\tb\trunning\t0\t-\tbox"],
+            "me, queued later, is no owner"
+        );
     }
 
     #[test]
