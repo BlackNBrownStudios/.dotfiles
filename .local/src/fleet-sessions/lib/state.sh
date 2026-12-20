@@ -25,8 +25,9 @@ mark() {
   esac
 }
 
-# release_left <rows>: a session that left NEEDS drops its NEEDS escalation, so its next ask pages once.
-release_left() { ledger_store release-left <<<"$1"; }
+# release_left <rows>: a session that left NEEDS drops its NEEDS escalation, so its next ask pages once,
+# and a repo whose main read green this pass ($CACHE's main_<slug>) drops its NIGHTLY entry (ar-10615).
+release_left() { ledger_store release-left "${CACHE:-}" <<<"$1"; }
 
 # escalate <sid> <fact>: put the fact on the human's list; a finding's page goes to fleet-bench too.
 escalate() { ledger_store escalate "$@"; }
@@ -536,7 +537,7 @@ json_rows() {
       item: (if (.[46] // "-") == "-" then null else
         (.[46] | split(",")) as $s
         | {slug: $s[0], is: .[47], row: (if .[48] == "-" then null else .[48] end)}
-        + (if ($s | length) > 1 then {also: $s[1:]} else {} end) + (if (.[72] // "-") == "-" then {} else {canary: .[72]} end) end),
+        + (if ($s | length) > 1 then {also: $s[1:]} else {} end) + (if (.[72] // "-") == "-" then {} else {canary: .[72]} end) + (if (.[77] // "-") == "-" then {} else {at: .[77]} end) end),
       by: (if (.[25] // "-") | split(",") | index("shepherd") then null
            elif .[49] != "-" then .[49] else "hand" end),
       project: (if (.[50] // "") == "" then null else .[50] end),
@@ -559,7 +560,7 @@ json_rows() {
       in_manual_mode: ((.[65] // "0") == "1"),
       # fleet-dispatch restore reopened it: the quiet it had when its server was last seen (CLOSE_JQ).
       quiet_before_min: (if (.[66] // "-") == "-" then null else .[66] | tonumber end),
-      # The repo and PR the queue gate of the session lands, where its lander runs in another worktree (queue_gate_of).
+      # The repo and PR the queue gate of the session lands, where its lander runs in another worktree (probes.rs queue_gate_of).
       wait_repo: (if (.[67] // "-") == "-" then null else .[67] end),
       wait_pr: (if (.[68] // "-") == "-" then null else .[68] end), wait_project: (if (.[74] // "-") == "-" then null else .[74] end),
       # The model id running (agent-panel, from the last turn of the transcript), null before the first turn, never guessed.

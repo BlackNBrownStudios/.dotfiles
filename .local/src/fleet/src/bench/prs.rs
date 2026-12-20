@@ -3,6 +3,7 @@
 //! KPI limits, the off and Forgejo repos, and each unread PR's own read of `mergeable`). Each prints
 //! what the jq it replaced printed, byte for byte.
 
+use super::lane;
 use super::review::{epoch, number, split};
 use super::vals::{n, str_or_empty};
 use crate::json::{self, Value};
@@ -13,7 +14,7 @@ use std::collections::HashMap;
 
 /// A PR's repo name as adopt-prs resolves it: `.ref | split("#")[0] | split("/") | last`; none
 /// where jq's is null.
-fn repo_name(pr: &Value) -> Result<Option<&str>, String> {
+pub(super) fn repo_name(pr: &Value) -> Result<Option<&str>, String> {
     let r = pr.at("ref").as_str().filter(|r| !r.is_empty());
     let r = r.ok_or_else(|| format!("a PR with no ref: {}", pr.to_json()))?;
     let head = r.split('#').next().unwrap_or("");
@@ -70,7 +71,7 @@ fn reread(p: &Value, reads: &[String]) -> Value {
 /// (`host/owner/repo#N`), while agent-land and the queue record every PR as `owner/repo#N`, so a
 /// bare ref of a Forgejo repo names its Forgejo PR, never the GitHub mirror's PR of that number
 /// (ar-9023). Any other ref is itself.
-fn canon_ref(r: &str, forgejo: &[String]) -> String {
+pub(super) fn canon_ref(r: &str, forgejo: &[String]) -> String {
     let Some((repo, n)) = r.split_once('#') else {
         return r.to_owned();
     };
@@ -251,7 +252,15 @@ pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
     let prs = r
         .prs
         .iter()
-        .map(|p| class_pr(&reread(p, &r.mergeable), t, &b, &own, r))
+        .map(|p| {
+            class_pr(
+                &lane::settle(&reread(p, &r.mergeable), t, &b, r)?,
+                t,
+                &b,
+                &own,
+                r,
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let mut branches = Vec::new();
     for br in &r.branches {

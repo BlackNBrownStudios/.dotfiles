@@ -14,7 +14,7 @@ fn every_tab_is_on_one_site_and_each_site_is_one_run_of_the_tabs() {
     assert_eq!(seen, SITES.iter().map(|s| s.id).collect::<Vec<_>>());
     assert_eq!(
         site_tabs("ops").map(|t| t.id).collect::<Vec<_>>(),
-        ["infra", "alerts", "ops", "releases", "schedules"]
+        ["alerts", "infra", "releases", "schedules"]
     );
 }
 
@@ -51,7 +51,6 @@ fn each_group_is_one_run_inside_its_site() {
             .map(|t| (t.group, t.id))
             .collect::<Vec<_>>(),
         [
-            ("", "agents"),
             ("Live", "flow"),
             ("Live", "sessions"),
             ("Record", "log"),
@@ -105,6 +104,9 @@ fn a_retired_name_or_a_title_resolves_to_its_tab() {
     assert_eq!(resolve("actions").map(|t| t.id), Some("log"));
     assert_eq!(resolve("fleet").map(|t| t.id), Some("sessions"));
     assert_eq!(resolve("Costs").map(|t| t.id), Some("costs"));
+    // The Agents and Ops roots are the Overview's sections now.
+    assert_eq!(resolve("agents").map(|t| t.id), Some("kblab"));
+    assert_eq!(resolve("Ops").map(|t| t.id), Some("kblab"));
     assert_eq!(resolve("nope"), None);
 }
 
@@ -255,11 +257,14 @@ fn every_old_hash_opens_its_new_home() {
 }
 
 #[test]
-fn infra_leads_ops_then_alerts_leads_with_what_is_firing() {
+fn alerts_leads_ops_with_what_is_firing() {
+    // The ops host opens on its first tab: Alerts, then Infra (P4 of
+    // after-teh-kblab-refafotdc-cached-teacup.md, the Ops root gone).
     let at = |id: &str| TABS.iter().position(|t| t.id == id).unwrap();
-    assert_eq!(at("infra") + 1, at("alerts"));
-    assert_eq!(at("alerts") + 1, at("ops"));
-    assert_eq!(TABS[at("infra") - 1].site, "agents");
+    assert_eq!(at("alerts") + 1, at("infra"));
+    assert_eq!(TABS[at("alerts") - 1].site, "agents");
+    assert_eq!(site_tabs("ops").next().map(|t| t.id), Some("alerts"));
+    assert_eq!(site_tabs("agents").next().map(|t| t.id), Some("flow"));
     let alerts = resolve("alerts").unwrap();
     assert_eq!(
         alerts.sections,
@@ -296,8 +301,8 @@ fn the_sites_are_overview_work_agents_ops_one_subject_each() {
         [
             "kblab: kblab",
             "work: home daily reports projects tasks",
-            "agents: agents flow sessions log costs stack settings",
-            "ops: infra alerts ops releases schedules",
+            "agents: flow sessions log costs stack settings",
+            "ops: alerts infra releases schedules",
         ]
     );
     // The number row: Overview 1, Home 2, Reports 3, Projects 4, Flow 5, Sessions 6, Log 7,
@@ -374,6 +379,12 @@ fn a_retired_name_that_became_a_section_opens_that_section() {
         Some("board"),
         "the old Board tab is Projects' Board"
     );
+    assert_eq!(
+        section("agents"),
+        Some("agents"),
+        "the Agents root is its section"
+    );
+    assert_eq!(section("ops"), Some("ops"), "the Ops root is its section");
     assert_eq!(section("focus"), None, "Daily has no focus section");
     assert_eq!(section("infra"), None, "a live tab is not a section");
     assert_eq!(section("waiting"), None, "Home has no waiting section");
@@ -742,7 +753,7 @@ fn releases_and_costs_inner_tabs_and_home_has_no_spend() {
 }
 
 #[test]
-fn vitals_are_the_agents_roots_and_apps_are_releases_flags() {
+fn vitals_head_the_overviews_agents_and_apps_are_releases_flags() {
     let rel = resolve("releases").unwrap();
     let titles: Vec<&str> = rel.inner.iter().map(|i| i.title).collect();
     // Timeline, not Flow: Flow is the agents site's tab.
@@ -753,10 +764,13 @@ fn vitals_are_the_agents_roots_and_apps_are_releases_flags() {
         resolve("kblab").unwrap().sections,
         ["work", "agents", "ops", "directory"]
     );
-    assert_eq!(
-        moved("kblab", "vitals").map(|(t, s)| (t.id, s)),
-        Some(("agents", "vitals"))
-    );
+    for tab in ["home", "kblab", "agents"] {
+        assert_eq!(
+            moved(tab, "vitals").map(|(t, s)| (t.id, s)),
+            Some(("kblab", "agents")),
+            "{tab}"
+        );
+    }
     for (tab, old) in [
         ("home", "vitals"),
         ("kblab", "vitals"),

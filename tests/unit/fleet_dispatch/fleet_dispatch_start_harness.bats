@@ -42,7 +42,7 @@ trainee_start_ready() {
   assert_called 'OPENCODE_CONFIG='
   assert_called '</dev/null'
   assert_not_called 'claude --model'
-  assert_called 'model-lane log --item fix-menu --task Fix the menu sides --lane eval --by human --harness opencode --picked qwen --ran qwen'
+  assert_called 'model-lane log --item fix-menu --task Fix the menu sides --lane eval --by human --picked qwen --ran qwen --harness opencode'
   f=$(qitem running fix-menu)
   assert_equal "$(qfield "$f" agent) $(qfield "$f" model) $(qfield "$f" account) $(qfield "$f" lane_run)" 'opencode qwen eval run-9'
   grep -q 'ses_eval' <<<"$(qfield "$f" sessions)" || fail "the run's session id is not on the item"

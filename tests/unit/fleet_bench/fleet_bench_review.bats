@@ -657,6 +657,43 @@ STUB
   export BENCH_PRS_CMD=prs-stub BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0 BENCH_MERGEABLE_CMD=mergeable-stub
 }
 
+# lane_fixture: three of the repo's open PRs through prs_search's own jq (a gh stand-in answers the graphql
+# search), each idle 5h. #4017 is pending only on the Landing lane, which #4012 holds; #4012 is open and its own
+# CI is still running (a stuck holder); #4020 waits on #3999, which is not open (a stale status).
+lane_fixture() {
+  local c=$(date -u -d "@$((T0 - 5 * 3600))" +%Y-%m-%dT%H:%M:%SZ)
+  jq -cn --arg c "$c" '
+    def lane($n): {context: "Landing lane", state: "PENDING", description: "waiting for lane, #\($n) holds it"};
+    def node($n; $nodes): {number: $n, title: "t", isDraft: false, createdAt: $c, updatedAt: $c, mergeable: "MERGEABLE", isInMergeQueue: false,
+      url: "u", headRefName: "b\($n)", repository: {nameWithOwner: "o/ucp"},
+      commits: {nodes: [{commit: {committedDate: $c, statusCheckRollup: {state: "PENDING", contexts: {totalCount: ($nodes | length), nodes: $nodes}}}}]}};
+    {data: {search: {pageInfo: {hasNextPage: false}, nodes: [
+      node(4017; [{name: "Checks (harness)", status: "COMPLETED"}, lane(4012)]),
+      node(4012; [{name: "Checks (harness)", status: "IN_PROGRESS"}]),
+      node(4020; [lane(3999)])]}}}' > "$SANDBOX/search.json"
+  # gh api graphql --paginate ... --jq <expr>: the file read through the expression, as gh does
+  printf '#!/usr/bin/env bash\nwhile [ $# -gt 0 ]; do [ "$1" = --jq ] && q=$2; shift; done\njq -c "$q" "%s"\n' "$SANDBOX/search.json" > "$SANDBOX/bin/gh"
+  chmod +x "$SANDBOX/bin/gh"
+  items_stub '{"slug":"z","state":"done"}'
+  export BENCH_PRS_CMD=prs_search BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0 BENCH_MERGEABLE_CMD=true
+}
+
+@test "prs: a PR pending only on the Landing lane another open PR holds is not blocked as CI that never started; a stuck holder, or a holder no longer open, still is (ar-10620)" {
+  lane_fixture
+  run "$SUBJECT" prs --json
+  assert_success
+  [ "$(jq -c '[.prs[] | [.ref, .checks, .lane_holder, .class]]' <<<"$output")" = \
+    '[["o/ucp#4017","LANE",4012,"none"],["o/ucp#4012","PENDING",null,"blocked"],["o/ucp#4020","PENDING",null,"blocked"]]' ]
+  run "$SUBJECT" prs
+  assert_success
+  assert_line --partial 'o/ucp#4012 idle 5h, no item, checks pending'
+  refute_output --partial 'o/ucp#4017 idle'
+  # NEGATIVE CONTROL: the same wait with the holder's own PR gone from the open list pages as before
+  jq -c '.data.search.nodes |= map(select(.number != 4012))' "$SANDBOX/search.json" > "$SANDBOX/s2" && mv "$SANDBOX/s2" "$SANDBOX/search.json"
+  run "$SUBJECT" prs --json
+  [ "$(jq -c '[.prs[] | [.ref, .class]]' <<<"$output")" = '[["o/ucp#4017","blocked"],["o/ucp#4020","blocked"]]' ]
+}
+
 @test "prs --check: a PR no live item owns is stranded after a day idle, one that cannot land and nobody works, or green that its running item never lands, is blocked after 4h" {
   prs_fixture
   run "$SUBJECT" prs --json

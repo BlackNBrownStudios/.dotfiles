@@ -1049,7 +1049,7 @@ fn row(c: &Card, p: Palette) -> Vec<Cell> {
         c.progress.closed_weight_7d.to_string().into(),
         projects::window_cell(c).into(),
         projects::due_cell(c).into(),
-        format!("{:.1}", c.pace()).into(),
+        format!("{:.1}", projects::throughput::pace(c.progress.closed_28d)).into(),
         lit(c.running.len(), p.good()),
         lit(c.waiting, p.warn()),
         c.queued.to_string().into(),

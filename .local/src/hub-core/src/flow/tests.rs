@@ -5,15 +5,25 @@ use crate::queue::{Item, Stats, LIST_FAILED};
 use crate::queue_verdict::{Line, Verdict};
 use crate::settings_live::Holds;
 
+mod feed_counts;
 mod held;
 mod pile;
 mod promote;
 pub(crate) mod rail;
-mod snapshot_counts;
 
 /// The fixture registry with nothing held.
 pub(crate) fn stages() -> Stages {
     Stages::of(Ok(agent_core::stages::fixture()), &Holds::default())
+}
+
+/// The board feed's two counts the fixture rails draw: 4 lines waiting, 312 agent rows on Board.
+/// The fixture snapshot's inbox and backlog steps carry the same figures, so a test that reads
+/// them still lines up; `the_inbox_and_backlog_read_the_feed_never_the_snapshot` tells them apart.
+pub(crate) fn fed() -> Board {
+    Board {
+        inbox: Some(4),
+        backlog: Some(312),
+    }
 }
 
 pub(crate) fn pipe(ratio: f64) -> Pipeline {
@@ -126,7 +136,7 @@ fn stuck() -> Pipeline {
 }
 
 pub(crate) fn build(q: Option<&Queue>, p: Option<Pipeline>, st: &Stages) -> Rail {
-    Rail::build(q, p.map(|p| Ok(Some(p))).as_ref(), st, 0)
+    Rail::build(q, p.map(|p| Ok(Some(p))).as_ref(), fed(), st, 0)
 }
 
 fn node_at<'a>(r: &'a Rail, key: &str) -> &'a Node {
@@ -250,6 +260,7 @@ pub(super) fn fresh() -> Rail {
     Rail::build(
         Some(&shipped(queue(), now)),
         Some(&Ok(Some(p))),
+        fed(),
         &stages(),
         now,
     )
@@ -733,19 +744,6 @@ fn a_verdict_line_or_a_bound_is_said_on_its_entry_never_as_the_head() {
 }
 
 #[test]
-fn the_backlog_is_the_snapshots_count_the_board_feed_made() {
-    let r = build(Some(&queue()), Some(pipe(0.5)), &stages());
-    assert_eq!(node_at(&r, "backlog").count.as_deref(), Some("312"));
-    // NEGATIVE CONTROL: no snapshot, or one with no backlog step, is no count, never 0.
-    let unread = build(Some(&queue()), None, &stages());
-    assert_eq!(node_at(&unread, "backlog").count, None);
-    let mut p = pipe(0.5);
-    p.steps.retain(|s| s.stage != "backlog");
-    let no_step = build(Some(&queue()), Some(p), &stages());
-    assert_eq!(node_at(&no_step, "backlog").count, None);
-}
-
-#[test]
 fn the_promote_link_counts_its_moves_and_land_its_failures() {
     let mut p = pipe(0.5);
     let a = p.stages.iter_mut().find(|s| s.stage == "promote").unwrap();
@@ -903,20 +901,27 @@ fn a_parts_problems_are_its_parents() {
 #[test]
 fn negative_control_nothing_read_is_dash_never_zero() {
     let now = 1_794_010_893;
-    let none = Rail::build(None, None, &stages(), now);
+    let none = Rail::build(None, None, Board::default(), &stages(), now);
     assert!(none.reading);
     assert!(none.nodes.iter().all(|n| n.count.is_none()));
     assert!(none.links.iter().all(|l| l.count.is_none()));
     let mut p = pipe(0.5);
     p.as_of = Some(now - STALE_SECS - 1);
-    assert!(Rail::build(None, Some(&Ok(Some(p.clone()))), &stages(), now).stale);
+    assert!(Rail::build(None, Some(&Ok(Some(p.clone()))), fed(), &stages(), now).stale);
     p.as_of = None;
-    assert!(Rail::build(None, Some(&Ok(Some(p))), &stages(), now).stale);
-    let bad = Rail::build(Some(&queue()), Some(&Err("broken".into())), &stages(), now);
+    assert!(Rail::build(None, Some(&Ok(Some(p))), fed(), &stages(), now).stale);
+    // A failed snapshot and an unread feed: the queue still counts, the inbox reads dash.
+    let bad = Rail::build(
+        Some(&queue()),
+        Some(&Err("broken".into())),
+        Board::default(),
+        &stages(),
+        now,
+    );
     assert_eq!(bad.error.as_ref().map(|s| s.full()), Some("broken"));
     assert_eq!(node_at(&bad, "inbox").count, None);
     assert_eq!(node_at(&bad, "queued").count.as_deref(), Some("3"));
-    assert!(Rail::build(None, Some(&Ok(None)), &stages(), now).absent);
+    assert!(Rail::build(None, Some(&Ok(None)), fed(), &stages(), now).absent);
 }
 
 #[test]
@@ -983,7 +988,7 @@ fn up_next_says_its_ready_part_and_running_its_stuck_part() {
     let now = chrono::DateTime::parse_from_rfc3339("2026-11-06T12:00:00Z")
         .unwrap()
         .timestamp();
-    let at_rest = Rail::build(Some(&q), None, &stages(), now);
+    let at_rest = Rail::build(Some(&q), None, fed(), &stages(), now);
     assert!(node_at(&at_rest, "running").subs.is_empty());
     q.sessions = Some(std::collections::HashMap::from([(
         "a".to_string(),
@@ -992,7 +997,7 @@ fn up_next_says_its_ready_part_and_running_its_stuck_part() {
             ..Default::default()
         },
     )]));
-    let r = Rail::build(Some(&q), None, &stages(), now);
+    let r = Rail::build(Some(&q), None, fed(), &stages(), now);
     assert_eq!(subs(node_at(&r, "queued")), ["1 ready"]);
     let running = node_at(&r, "running");
     assert_eq!(subs(running), ["1 stuck"]);
@@ -1091,7 +1096,7 @@ fn negative_control_a_snapshot_that_could_not_count_says_so_and_never_zero() {
         .map(|s| s.full())
         .unwrap()
         .contains("no counts for them"));
-    let none = Rail::build(Some(&queue()), Some(&Ok(None)), &stages(), 0);
+    let none = Rail::build(Some(&queue()), Some(&Ok(None)), fed(), &stages(), 0);
     assert!(none.moves_note.is_none());
     // A planted loop the snapshot did not count lands on its state and reads `-`.
     let mut reg = agent_core::stages::fixture();
@@ -1347,7 +1352,7 @@ fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figur
         },
         0,
     );
-    let rail = Rail::build_counted(Some(&q), None, &stages(), 0, Some(&counts));
+    let rail = Rail::build_counted(Some(&q), None, fed(), &stages(), 0, Some(&counts));
     let listed = |s: &str| {
         let p = tasks::preset(s, today).unwrap();
         View::new::<Row>(&p, "", "", "").apply(&rows).len()
@@ -1355,7 +1360,7 @@ fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figur
     assert_eq!(listed("backlog"), 2, "the human's row is no agent backlog");
     assert!(!rail.nodes.is_empty());
     // Each queue node reads its list; done, inbox and backlog read their one figure (ar-8423).
-    for n in (rail.nodes.iter()).filter(|n| !SNAPSHOT_COUNTED.contains(&n.key.as_str())) {
+    for n in (rail.nodes.iter()).filter(|n| !SOURCED.contains(&n.key.as_str())) {
         assert_eq!(n.count, Some(listed(&n.key).to_string()), "{}", n.key);
     }
     let shipped_today = q.done_today(0).unwrap().shipped.to_string();
@@ -1366,7 +1371,7 @@ fn a_queue_rail_count_is_its_stage_lists_total_and_the_snapshot_states_one_figur
         "the bar's shipped count, not the 217 its table lists"
     );
     // The control: with the queue unread, done says it does not know, never the list's 217.
-    let unread = Rail::build_counted(None, None, &stages(), 0, Some(&counts));
+    let unread = Rail::build_counted(None, None, fed(), &stages(), 0, Some(&counts));
     assert_eq!(node_at(&unread, "done").count, None);
 }
 
