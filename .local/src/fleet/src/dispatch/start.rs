@@ -1,0 +1,198 @@
+//! start.sh's depth 0: the lines a start's brief reads off its item, and the `routed:` it records.
+
+use super::key_text;
+use crate::json::Value;
+
+/// The comments left on the item since its last run started, oldest first and the last five at
+/// most, under their header, or none. The cutoff is `started` (a re-attach of the live run) else
+/// `first_started` (a requeued item: the queue drops `started` then), so a run is not read its own
+/// earlier words again; an item that never ran gets them all. A requeued item keeps its FIRST start
+/// (the queue stores no later one), so a twice-requeued item may replay a comment it already acted
+/// on: a repeat costs less than a lost direction, so the cutoff is inclusive too. agent-queue
+/// comment writes them, `show --json` and `list --json` return them as `comments` (agent-queue
+/// docs/contract.md "Comments").
+pub fn comments(it: &Value) -> Vec<String> {
+    let head19 = |s: &str| s.chars().take(19).collect::<String>();
+    let none = Value::Str(String::new());
+    let since = match it.or("started", it.or("first_started", &none)) {
+        Value::Str(s) => head19(s),
+        _ => return vec![],
+    };
+    let all: Vec<&Value> = match it.at("comments") {
+        Value::Arr(a) => a.iter().collect(),
+        Value::Obj(kv) => kv.iter().map(|(_, v)| v).collect(),
+        v if !v.truthy() => vec![],
+        _ => return vec![],
+    };
+    let mut kept = vec![];
+    for c in all {
+        // jq stops on a comment or an `at` it cannot slice, and then says nothing at all
+        if !matches!(c, Value::Obj(_) | Value::Null) {
+            return vec![];
+        }
+        match c.at("at") {
+            Value::Str(at) if head19(at) >= since => kept.push(c),
+            Value::Str(_) | Value::Null => {}
+            _ => return vec![],
+        }
+    }
+    if kept.is_empty() {
+        return vec![];
+    }
+    let mut out = vec!["Comments left on this item since its run began, oldest first (one you already acted on may repeat; the newest wins); a human comment is a direction to follow:".to_string()];
+    out.extend(kept[kept.len().saturating_sub(5)..].iter().map(|c| {
+        format!(
+            "  {} {}: {}",
+            c.at("at").text(),
+            c.at("by").text(),
+            c.at("text").text()
+        )
+    }));
+    out
+}
+
+/// An earlier run of the item handed it to this fresh session to keep its context small
+/// (agent-queue handoff, `handoff:` its note): the new session reads that note before anything else.
+/// An item handed off with --await (agent-land ended its checks wait before the cache TTL, ar-6496)
+/// has `awaiting:` its PR: the session that starts on that PR's checks finishing is a lander or a
+/// fix-ci session, and the note holds the landing command to re-run.
+pub fn handoff_line(it: &Value) -> Option<String> {
+    let note = key_text(it, "handoff");
+    if note.is_empty() {
+        return None;
+    }
+    let aw = key_text(it, "awaiting");
+    Some(if aw.is_empty() {
+        format!("An earlier run of this item handed it to this fresh session to keep context small (agent-queue handoff): read {note} first. It says what is done, what is next and what that run learned; do not redo what it finished, and keep that file as this run's plan.")
+    } else {
+        format!("An earlier run of this item ended its wait on the checks of {aw} before the prompt cache lapsed (agent-queue handoff --await): read {note} first. It holds the landing command that run was waiting on; with the checks finished, re-run it (agent-land merges a green PR and records it on the item) or fix the PR first when they are red.")
+    })
+}
+
+/// An earlier run of the item pushed its unfinished work (`salvage:` <branch>@<sha>, from
+/// agent-codex or, for a run lost with its host, settle_item) and this start does not resume that
+/// run: the new session starts from that work.
+pub fn salvage_line(it: &Value) -> Option<String> {
+    let sv = key_text(it, "salvage");
+    if sv.is_empty() {
+        return None;
+    }
+    let (branch, sha) = match sv.rfind('@') {
+        Some(i) => (&sv[..i], &sv[i + 1..]),
+        None => (sv.as_str(), sv.as_str()),
+    };
+    Some(format!("An earlier run of this item left its unfinished work on branch {branch} at {sha} on origin: start from it, not from the trunk (git fetch origin {branch} && git reset --keep {sha}, on this worktree's branch). If a PR is already open from {branch}, push to that branch instead of opening a second one."))
+}
+
+/// An earlier run of the item was lost with its host or to its memory (settle_item, `lost:` <host>
+/// ...): the new session hears where it ran and the status note that run left (after `; was: ` in
+/// `note`), the only account of how far it got past its last push. Its work is on salvage_line's
+/// branch or pr_line's PR, or nowhere.
+pub fn lost_line(it: &Value) -> Option<String> {
+    let lost = key_text(it, "lost");
+    if lost.is_empty() {
+        return None;
+    }
+    let host = lost.split(' ').next().unwrap_or("");
+    let note = key_text(it, "note");
+    let said = match note.split_once("; was: ") {
+        Some((_, n)) if !n.is_empty() => format!(" Its last note: {n}"),
+        _ => String::new(),
+    };
+    Some(format!("An earlier run of this item on {host} was lost when that machine stopped answering, rebooted or ran out of memory: anything it had not pushed is gone with it.{said}"))
+}
+
+/// The `routed:` a start of the item on `harness` records: none on claude, so an earlier route's
+/// record cannot make a later hand pin of that harness read as no pin; else the item's own, which
+/// start_item sets for a routed start.
+pub fn routed(it: &Value, harness: &str) -> String {
+    if harness == "claude" {
+        String::new()
+    } else {
+        key_text(it, "routed")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::json::parse;
+
+    fn v(s: &str) -> Value {
+        parse(s).unwrap()
+    }
+
+    #[test]
+    fn comments_since_the_run_began_are_the_last_five_under_their_header() {
+        let it = v(r#"{"started":"2026-12-01T10:00:00Z","comments":[
+            {"at":"2026-12-01T09:00:00Z","by":"h","text":"old"},
+            {"at":"2026-12-01T10:00:00+00:00","by":"h","text":"c1"},
+            {"at":"2026-12-01T11:00:00Z","by":"h","text":"c2"},
+            {"at":"2026-12-01T12:00:00Z","by":"a","text":"c3"},
+            {"at":"2026-12-01T13:00:00Z","by":"a","text":"c4"},
+            {"at":"2026-12-01T14:00:00Z","by":"a","text":"c5"},
+            {"at":"2026-12-01T15:00:00Z","by":"h","text":"c6"}]}"#);
+        let out = comments(&it);
+        assert_eq!(out.len(), 6);
+        assert!(out[0].starts_with("Comments left on this item since its run began"));
+        assert_eq!(out[1], "  2026-12-01T11:00:00Z h: c2");
+        assert_eq!(out[5], "  2026-12-01T15:00:00Z h: c6");
+        // an item that never ran gets them all; first_started is the cutoff of a requeued one
+        assert_eq!(
+            comments(&v(r#"{"comments":[{"at":"x","by":"h","text":"t"}]}"#)).len(),
+            2
+        );
+        let rq = v(
+            r#"{"first_started":"2026-12-02","comments":[{"at":"2026-12-01","by":"h","text":"t"}]}"#,
+        );
+        // NEGATIVE CONTROL: comments before the cutoff, or none, print nothing
+        assert!(comments(&rq).is_empty());
+        assert!(comments(&v(r#"{"started":"2026"}"#)).is_empty());
+        assert!(comments(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn handoff_line_names_the_note_and_the_awaited_pr() {
+        let plain = handoff_line(&v(r#"{"handoff":"/p/n.md"}"#)).unwrap();
+        assert!(plain.contains("(agent-queue handoff): read /p/n.md first."));
+        let aw = handoff_line(&v(r#"{"handoff":"/p/n.md","awaiting":"o/r#5"}"#)).unwrap();
+        assert!(aw.starts_with("An earlier run of this item ended its wait on the checks of o/r#5"));
+        // NEGATIVE CONTROL: no handoff, no line, whatever else it awaits
+        assert_eq!(
+            handoff_line(&v(r#"{"awaiting":"o/r#5","handoff":""}"#)),
+            None
+        );
+    }
+
+    #[test]
+    fn salvage_line_splits_branch_and_sha_at_the_last_at() {
+        let l = salvage_line(&v(r#"{"salvage":"agent/a@b@abc123"}"#)).unwrap();
+        assert!(l.contains("on branch agent/a@b at abc123 on origin"));
+        assert!(l.contains("git fetch origin agent/a@b && git reset --keep abc123"));
+        // NEGATIVE CONTROL: none, no line
+        assert_eq!(salvage_line(&v(r#"{"salvage":null}"#)), None);
+    }
+
+    #[test]
+    fn lost_line_names_the_host_and_the_note_after_was() {
+        let l = lost_line(&v(
+            r#"{"lost":"razer 2026-12-01","note":"lost; was: pushed phase 1; was: x"}"#,
+        ))
+        .unwrap();
+        assert!(l.starts_with("An earlier run of this item on razer was lost"));
+        assert!(l.ends_with("gone with it. Its last note: pushed phase 1; was: x"));
+        let bare = lost_line(&v(r#"{"lost":"asus","note":"no marker"}"#)).unwrap();
+        assert!(bare.ends_with("gone with it."));
+        // NEGATIVE CONTROL: no lost, no line
+        assert_eq!(lost_line(&v(r#"{"note":"a; was: b"}"#)), None);
+    }
+
+    #[test]
+    fn routed_is_none_on_claude_and_the_item_s_own_elsewhere() {
+        let it = v(r#"{"routed":"qwen"}"#);
+        assert_eq!(routed(&it, "qwen"), "qwen");
+        assert_eq!(routed(&v("{}"), "qwen"), "");
+        // NEGATIVE CONTROL: claude records none, whatever the item says
+        assert_eq!(routed(&it, "claude"), "");
+    }
+}

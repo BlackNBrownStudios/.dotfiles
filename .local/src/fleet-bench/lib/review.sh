@@ -229,9 +229,7 @@ prs_forgejo() {
   repos=$(forgejo_repos) || return 1
   while IFS= read -r r; do
     [ -n "$r" ] || continue
-    pr_store "$r" --state open --checks | jq -c --arg r "$r" '($r | split("/")[1]) as $o | .[] | select(.author == $o) | {ref: "\($r)#\(.number)", branch, title, draft,
-      created: .created_at, updated: .updated_at, commit: .updated_at, mergeable: "UNKNOWN", url,
-      checks: ({NONE: "NONE", PENDING: "PENDING", FAIL: "FAILURE", PASS: "SUCCESS"}[.ci // "NONE"] // "NONE")}' || return 1
+    pr_store "$r" --state open --checks | bench_store forgejo-prs --repo "$r" || return 1
   done <<<"$repos"
 }
 
@@ -339,16 +337,9 @@ cmd_prs() {
   json=$(prs_json "$(now)") || { echo "unreadable: the open PRs (gh, the Forgejo PR store), the branches or the queue items"; return 2; }
   case "${1:-}" in
     --json) printf '%s\n' "$json" ;;
-    --check) out=$(jq -r --arg c "$2" "$PRS_LINE"'
-        (if $c == "branches" then .branches | sort_by(-.idle_h)
-           | if length == 0 then empty else "\(length) unowned branch\(if length > 1 then "es" else "" end)", (.[] | "RED \(branch_line)") end
-         else [.prs[] | select(.class == $c)] | sort_by(-.idle_h)
-           | if length == 0 then empty else "\(length) \($c) PR\(if length > 1 then "s" else "" end)", (.[] | "RED \(line)") end end), (.unread | select(length > 0 and $c == "blocked") | "GitHub has not computed whether \(join(", ")) conflict with the base yet (each was read on its own, which starts the compute: the next probe reads it)")' <<<"$json") \
+    --check) out=$(bench_store prs-check --class "$2" <<<"$json") \
         || { echo "unreadable: fleet-bench prs could not class the PRs"; return 2; }
       [ -z "$out" ] || { [[ "$out" == *"RED "* ]] || { echo "unreadable: $out"; return 2; }; printf '%s\n' "$out"; return 1; } ;;
-    *) jq -r "$PRS_LINE"'"open PRs: \(.prs | length), stranded after \(.bounds.idle_h)h with no live item, blocked after \(.bounds.blocked_h)h idle, aged past \(.bounds.window_d)d or a draft, off when its project is off (#dispatch/off) or a client project hidden here, mirror when it is a GitHub mirror PR of a Forgejo repo; idle counts from the last commit",
-        (["stranded", "blocked", "aged", "off", "mirror"][] as $c | [.prs[] | select(.class == $c)] | sort_by(-.idle_h)
-          | "", "\($c): \(length)", (.[] | "  " + line)),
-        "", "unowned branches (land, open a PR or delete): \(.branches | length)", (.branches | sort_by(-.idle_h) | (.[:20][] | "  " + branch_line), if length > 20 then "  and \(length - 20) more: fleet-bench prs --check branches" else empty end)' <<<"$json" ;;
+    *) bench_store prs-text <<<"$json" ;;
   esac
 }

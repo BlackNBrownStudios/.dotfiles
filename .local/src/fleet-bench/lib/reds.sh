@@ -340,7 +340,7 @@ reds_items() { reds_queue_lines "$1" | bench_store reds-items; }
 # stream: 4k items (9 MB) were slurped and parsed again by five jq passes on every read, 195 of
 # them red, and agent-web re-runs this on each queue write (agent-web-bug-bash-1207).
 red_cleanup_items() {
-  reds_queue_lines "$1" | jq -cn "$JQ_LIB"'[inputs | select(tagged("red") or tagged("cleanup"))]'
+  reds_queue_lines "$1" | bench_store red-cleanup-items
 }
 
 # reds_live <hold_reds records> -> the row key of each thing red right now, one a line: every triage

@@ -28,9 +28,7 @@ pub(crate) fn is_ifs(c: char) -> bool {
 
 /// `say`: one line to stderr under fleet-bench's prefix, nothing under SAY_QUIET=1.
 pub(super) fn say(msg: &str) {
-    if std::env::var("SAY_QUIET").as_deref() != Ok("1") {
-        eprintln!("fleet-bench: {msg}");
-    }
+    crate::call::say("fleet-bench", msg);
 }
 
 /// `IFS=$'\t' read -r` into `n` fields: tab is IFS whitespace, so a run of tabs is one separator and

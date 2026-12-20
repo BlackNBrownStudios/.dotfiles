@@ -75,7 +75,7 @@ pub(super) fn split(s: &str, by: char) -> Vec<&str> {
 }
 
 /// `unique` (or `unique_by`'s first of each group): sorted by `cmp`, one of each equal run.
-fn unique_vals(mut v: Vec<Value>) -> Vec<Value> {
+pub(super) fn unique_vals(mut v: Vec<Value>) -> Vec<Value> {
     v.sort_by(json::cmp);
     v.dedup_by(|a, b| json::cmp(a, b) == Ordering::Equal);
     v

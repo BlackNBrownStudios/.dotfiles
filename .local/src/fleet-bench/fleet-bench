@@ -845,13 +845,6 @@ PRS_GRAPHQL='query($q: String!, $endCursor: String) {
   }
 }'
 
-# prs_line <pr> (jq def): one line naming the PR (a Forgejo ref carries its host) and why it is in its class
-PRS_LINE='def why: [(if .checks | IN("FAILURE", "ERROR") then "checks red" elif .checks == "LANE" then "waiting on the Landing lane (#\(.lane_holder))" elif .checks | IN("PENDING", "EXPECTED") then "checks pending" else empty end),
-    (if .mergeable == "CONFLICTING" then "conflicts" else empty end),
-    (if .checks == "SUCCESS" and .mergeable != "CONFLICTING" and .owner.state == "running" and .owner.human_merges != true then "green, not landed" else empty end)] | join(", ");
-  def branch_line: "\(.repo) \(.branch) (\(.kind)) idle \(.idle_h)h";
-  def line: "\(.ref) idle \(.idle_h)h\(if .owner then ", item \(.owner.slug) (\(.owner.state))" else ", no item" end)\(why | if . == "" then "" else ", \(.)" end): \(.title[:70])";'
-
 # ---------------------------------------------------------------- rules
 
 # The rule register: one JSON row per rule, its kind, the number it rests on, a confidence and a
