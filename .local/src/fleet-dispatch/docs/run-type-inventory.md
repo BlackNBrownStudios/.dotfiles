@@ -67,9 +67,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `ladder_row_why` | branch | a canary, verify, validate or review item never takes a ladder run | item_match | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `live_canaries` | branch | selects the live items whose from is canary | item_match | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `provider_hold_scan` | branch | a trainee or direct run that ended on the provider holds its harness | end_reason | ar-3981 |
-| `.local/src/fleet-dispatch/lib/ladder.sh` | `rollup_causes` | branch | the rollup reads the trainee lane's redo and failed outcomes | judged_by | open |
-| `.local/src/fleet-dispatch/lib/ladder.sh` | `rollup_ends` | branch | keys ends by harness:model, claude when no harness is set | default | open |
-| `.local/src/fleet-dispatch/lib/ladder.sh` | `rollup_events` | branch | the rollup reads demoted and retired events of the trainee lane | judged_by | open |
+| `.local/src/fleet-dispatch/lib/ladder.sh` | `rollup_part` | branch | the rollup reads the trainee lane's redo and failed outcomes, the ends keyed by harness:model, and the lane events (the Rust ops in src/dispatch/rollup.rs hold the keys) | judged_by | open |
 | `.local/src/fleet-dispatch/lib/launch.sh` | `agy_parts` | owner | the agy command line and its resume line | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/launch.sh` | `cloud_routed` | branch | a claude or claude-cloud item tagged cloud-ok runs in a cloud session | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/launch.sh` | `gateway_launch` | branch | the launch arms: claude-lazer, opencode, agy, codex each build their own command | harnesses | keep |
@@ -167,8 +165,8 @@ These files read a run type too. Their rows are checked for existence only, so a
 | `.local/src/fleet/src/queue/add.rs` | `parse` | default | an item's agent defaults to claude | default | keep |
 | `.local/src/fleet/src/queue/admit.rs` | `board_hold` | branch | a canary or trainee item waits on no gate | item_match | keep |
 | `.local/src/fleet/src/queue/admit.rs` | `row_guard` | branch | --row refuses a canary or trainee origin | item_match | keep |
-| `.local/src/agent-queue/lib/move.sh` | `cmd_claim` | branch | a claim by a claude item records its account, another harness's does not | default | keep |
-| `.local/src/agent-queue/lib/move.sh` | `lane_outcome` | branch | a failed canary with no end is unrated: canary-close gives its verdict | judged_by | ar-3981 |
+| `.local/src/fleet/src/queue/handverbs.rs` | `claim_locked` | branch | a claim by a claude item records its account, another harness's does not | default | keep |
+| `.local/src/fleet/src/queue/moveverbs.rs` | `lane_outcome` | branch | a failed canary with no end is unrated: canary-close gives its verdict | judged_by | ar-3981 |
 | `.local/src/agent-run/agentctl-run` | `(top)` | branch | a call context outside claude needs a role | - | keep |
 | `.local/src/agent-run/lib/role.sh` | `role_family_of` | name | a model id with codex or luna is the openai family | - | keep |
 | `.local/src/agent-run/lib/route.sh` | `route_apply` | branch | an openai-native route is the Codex CLI's own login | harnesses | keep |

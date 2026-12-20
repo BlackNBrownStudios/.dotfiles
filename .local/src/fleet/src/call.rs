@@ -14,6 +14,11 @@ pub struct Call {
     pub(crate) flags: Vec<(String, String)>,
 }
 
+/// The value of `flag`, or the refusal that names the op and the flag.
+pub fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
+    c.flag(flag).ok_or_else(|| format!("{} needs {flag}", c.op))
+}
+
 impl Call {
     /// `switches` are the flags that take no value. A bare `--` ends the flags: every argument after
     /// it is a word, so a text that opens with `--` is not read as one.
@@ -90,11 +95,6 @@ pub fn front(
             EX_USAGE
         }
     }
-}
-
-/// A flag's value, or a refusal naming the op and the flag.
-pub fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
-    c.flag(flag).ok_or_else(|| format!("{} needs {flag}", c.op))
 }
 
 /// A flag's value parsed as a number, or a refusal naming the op and the flag.

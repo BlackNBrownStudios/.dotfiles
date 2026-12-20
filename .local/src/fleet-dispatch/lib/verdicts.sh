@@ -9,13 +9,15 @@
 # verdict held runner-score red for 24h. A row the calls could not judge gets an `error` verdict
 # saying why: the call failed, the reply named no rule of the policy, or both calls left it out.
 judge() {
-  local cands="$1" verdicts cid rc missing rules caps
+  local cands="$1" verdicts cid rc missing left rules caps
   [ -n "$cands" ] || return 0
   # Over the cap, each project's best-ranked row (RANK_JQ) in turn, then each one's second, and so
   # on: in rank order alone the cap re-judged the same agent-runtime rows and never reached notes-cockpit.
   # Within a round a cleanup row goes first, and rank already puts it first in its project; ahead of
   # the rounds it took every slot from a project with no cleanup (review of #1222).
-  rules=$(policy_rules) caps=$(capability_names)
+  rules=$(policy_rules)
+  # shellcheck disable=SC2086 # the classes are a word list
+  caps=$(dispatch_store capability-names -- $DISPATCH_HUMAN_CLASSES <<<"$(capability_keys "$DISPATCH_CAPABILITIES_DOC")")
   # bounded: a numeric setting
   cands=$(jq -sc --argjson max "$DISPATCH_JUDGE_MAX" "$RANK_JQ"'
       rank | to_entries | group_by(.value.project)
@@ -37,7 +39,7 @@ judge() {
   verdicts=$JUDGE_VERDICTS
   printf '%s\n' "$verdicts" >> "$VERDICTS"
   size_back "$cands" "$verdicts"
-  missing=$(judge_missing "$cands" "$verdicts")
+  missing=$(dispatch_store judge-missing --got <(printf '%s\n' "$verdicts") <<<"$cands") || { say "judge: could not check which rows the reply left out"; return 1; }
   [ -n "$missing" ] || return 0
   say "judge: the reply left out $(wc -l <<<"$missing") row(s), asking again for them"
   cid=$(judge_call_id)
@@ -49,7 +51,8 @@ judge() {
     return 0
   fi
   [ -z "$JUDGE_VERDICTS" ] || { printf '%s\n' "$JUDGE_VERDICTS" >> "$VERDICTS"; size_back "$missing" "$JUDGE_VERDICTS"; }
-  verdict_errors "$(judge_missing "$missing" "$JUDGE_VERDICTS")" "neither the reply nor its retry had a verdict for this row" "$cid" >> "$VERDICTS"
+  left=$(dispatch_store judge-missing --got <(printf '%s\n' "$JUDGE_VERDICTS") <<<"$missing") || left=$missing
+  verdict_errors "$left" "neither the reply nor its retry had a verdict for this row" "$cid" >> "$VERDICTS"
 }
 
 # judge_acts -> the prompt block that lists each human-only key with its act (capability_acts), so a verdict's
@@ -125,7 +128,7 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
   # Claude Code checks the reply against this schema and hands a short one back to the model in
   # the same call, so a dropped row is usually answered there; judge asks once more for the rest.
   if [ -z "$why" ] && [ -n "$DISPATCH_SCHEMA" ]; then
-    judge_schema "$n" "$3" "$4" > "$wd/schema.json" || { rm -rf -- "$wd"; why="could not read the schema at $DISPATCH_SCHEMA"; }
+    dispatch_store judge-schema --schema "$DISPATCH_SCHEMA" --n "$n" --rules "$3" --caps "$4" > "$wd/schema.json" || { rm -rf -- "$wd"; why="could not read the schema at $DISPATCH_SCHEMA"; }
     schema=(--schema "$wd/schema.json")
   fi
   [ -z "$why" ] || { JUDGE_WHY=$why; return 1; }
@@ -152,30 +155,6 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
         else {project, owner, key, verdict: "error", reason: "rule \(.rule // "" | tojson) is not in the policy",
               at, policy, line, judge_call} end')
   [ -n "$JUDGE_VERDICTS" ] || { JUDGE_WHY="the reply had no verdicts"; JUDGE_REPLY=${out:0:200}; }
-}
-
-# judge_schema <n> <policy rule ids> <capability names> -> the conf's schema held to <n> verdicts, each `rule`
-# one of the policy's ids and each `capability` one of the names. The rule enum: "(stage)" (now stage-limit),
-# copied with the policy's parentheses, was an error verdict on 2026-11-14 that kept runner-score red for a day.
-judge_schema() {
-  # bounded: a number, flag or timestamp; one line per policy rule; one cap per rule
-  jq --argjson n "$1" --argjson rules "$2" --argjson caps "$3" '.properties.verdicts += {minItems: $n, maxItems: $n}
-    | if ($rules | length) > 0 then .properties.verdicts.items.properties.rule += {enum: $rules} else . end
-    | if .properties.verdicts.items.properties.capability then .properties.verdicts.items.properties.capability += {enum: $caps} else . end' "$DISPATCH_SCHEMA"
-}
-
-# capability_names -> the JSON array a verdict's `capability` is one of: empty (no person), each key of the
-# human-only table of capabilities.md, and each decision class of DISPATCH_HUMAN_CLASSES. A doc that cannot
-# be read leaves the classes, so the judge can still name a person.
-capability_names() {
-  # shellcheck disable=SC2086 # the classes are a word list
-  printf '%s\n' "$(capability_keys "$DISPATCH_CAPABILITIES_DOC")" $DISPATCH_HUMAN_CLASSES | jq -Rsc '[""] + (split("\n") | map(select(length > 0)) | unique)'
-}
-
-# judge_missing <rows> <verdicts> -> each of <rows> no verdict line names.
-judge_missing() {
-  jq -c --slurpfile got <(printf '%s\n' "$(jq -sc 'map([.project, .owner, .key] | tostring)' <<<"$2")") \
-    'select(([.project, .owner, .key] | tostring) as $k | any($got[0][]; . == $k) | not)' <<<"$1"
 }
 
 # size_back <candidates> <verdicts> -- tag each unsized row (with an id) the judge sized with that
