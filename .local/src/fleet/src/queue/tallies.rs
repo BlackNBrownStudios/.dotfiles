@@ -17,10 +17,15 @@
 //!   row is like (notes project_tasks/overlap.rs, ar-7421). Never an overlap: a --self item or AQ_OVERLAP_SELF (the
 //!   item filing), and any item of their plan or of AQ_OVERLAP_PLAN (the plan of an add --plan phase filing): one
 //!   plan's phases share words by design. A queue it cannot read exits non-zero, which notes warns on.
-//! - `owner-check [--self <slug>] [--cause <id>] [--pr <ref>] [--row <board>:<id>]...`: the first live item other
-//!   than --self that owns the cause, the PR or a row, exit 3; the board door refuses an automated filing on 3, so
-//!   one red or one PR has one live item and no second row (notes project_tasks/intake.rs, ar-9810). A queue it
-//!   cannot read exits 1.
+//! - `owner-check [--self <slug>] [--self-file <path>] [--land-steps] [--twin] [--all] [--cause <id>] [--pr <ref>]
+//!   [--row <board>:<id>]...`: the first live item other than --self (and the file at --self-file) that owns
+//!   the cause, the PR or a row by owners.rs's rule, exit 3; the board door refuses an automated filing on 3, so
+//!   one red or one PR has one live item and no second row (notes project_tasks/intake.rs, ar-9810). With
+//!   --land-steps a land step owns the PR it names; with --twin --self stays parked on the PR, so a review item
+//!   queued after it owns none (owners.rs `Ask`); with --all every owner of every ask prints, PR owners in
+//!   owners.rs `rank` order, each line `<value> <slug> <state> <step> <session> <host>` (tabs, `-` for none), its
+//!   step 1 when it owns only while its session lives (`step_only`, which the caller probes: dispatch's
+//!   pr_twin_owner). Agent-land's row_worker and dispatch's close_row ask it of a row. A queue it cannot read exits 1.
 //!
 //! overlaps and owner-check read the active items once, under one shared lock.
 
@@ -37,7 +42,7 @@ use agent_core::admission::Table;
 /// owner-check's exit when a live item already owns what it asks about.
 const OWNED: i32 = 3; // mechanism: the exit code agent-queue's callers branch on, not an operator choice
 
-const OWNER_USAGE: &str = "usage: agent-queue owner-check [--self <slug>] [--cause <id>] [--pr <owner>/<repo>#<N>] [--row <board>:<id>]...";
+const OWNER_USAGE: &str = "usage: agent-queue owner-check [--self <slug>] [--self-file <path>] [--land-steps] [--twin] [--all] [--cause <id>] [--pr <owner>/<repo>#<N>] [--row <board>:<id>]...";
 const OVERLAPS_USAGE: &str = "usage: agent-queue overlaps [--self <slug>]... <row id>...";
 
 /// The queued items no hold keeps, as the plain listing reads them.
@@ -289,10 +294,15 @@ pub fn overlaps(args: &[String]) -> i32 {
     0
 }
 
-/// owner-check's asks: who is asking (--self), then each (kind, value) in the order given.
-#[derive(Debug, PartialEq)]
+/// owner-check's asks: who is asking (--self, --self-file), whether a land step owns its PR and
+/// every owner prints, then each (kind, value) in the order given.
+#[derive(Debug, PartialEq, Default)]
 struct OwnerAsks {
     me: String,
+    me_file: String,
+    steps: bool,
+    twin: bool,
+    all: bool,
     asks: Vec<(&'static str, String)>,
 }
 
@@ -310,19 +320,30 @@ fn pr_ref(v: &str) -> bool {
 
 /// owner-check's arguments, else the refusal to print.
 fn owner_asks(args: &[String]) -> Result<OwnerAsks, String> {
-    let mut out = OwnerAsks {
-        me: String::new(),
-        asks: Vec::new(),
-    };
-    for pair in args.chunks(2) {
-        let [flag, v] = pair else {
+    let mut out = OwnerAsks::default();
+    let mut args = args.iter();
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--land-steps" => {
+                out.steps = true;
+                continue;
+            }
+            "--twin" => {
+                out.twin = true;
+                continue;
+            }
+            "--all" => {
+                out.all = true;
+                continue;
+            }
+            _ => {}
+        }
+        let Some(v) = args.next().filter(|v| !v.is_empty()) else {
             return Err(OWNER_USAGE.into());
         };
-        if v.is_empty() {
-            return Err(OWNER_USAGE.into());
-        }
         match flag.as_str() {
             "--self" => out.me = v.clone(),
+            "--self-file" => out.me_file = v.clone(),
             "--cause" => out.asks.push((
                 "cause",
                 format!("cause:{}", v.strip_prefix("cause:").unwrap_or(v)),
@@ -346,7 +367,8 @@ fn owner_asks(args: &[String]) -> Result<OwnerAsks, String> {
 }
 
 /// `agent-queue owner-check ...`: the first ask a live item (not --self) owns prints
-/// `<value>\t<slug>\t<state>\t<session>` and exits 3; none exits 0; a queue that cannot be read exits 1.
+/// `<value>\t<slug>\t<state>\t<session>` and exits 3 (with --all every owner prints, as the module
+/// says); none exits 0; a queue that cannot be read exits 1.
 pub fn owner_check(args: &[String]) -> i32 {
     let q = match owner_asks(args) {
         Ok(q) => q,
@@ -359,24 +381,65 @@ pub fn owner_check(args: &[String]) -> i32 {
     let Ok(items) = locked(&s, || owners::active_items(&s.dir)) else {
         return 1;
     };
+    match owned(&items, &q) {
+        Err(e) => die(e),
+        Ok(lines) if lines.is_empty() => 0,
+        Ok(lines) => {
+            lines.iter().for_each(|l| println!("{l}"));
+            OWNED
+        }
+    }
+}
+
+/// owner-check's lines for `items`: the first owner of the first owned ask, or with --all each
+/// owner of any ask once, PR owners ranked together (owners.rs `rank_key`), as the module says.
+fn owned(items: &[owners::Item], q: &OwnerAsks) -> Result<Vec<String>, String> {
+    let mut all: Vec<(&str, &owners::Item)> = Vec::new();
     for (kind, value) in &q.asks {
         let ask = owners::Ask {
             kind,
             value,
             me: &q.me,
-            own_plan: "",
+            me_file: &q.me_file,
+            steps: q.steps,
+            twin: q.twin,
+            ..owners::Ask::default()
         };
-        match owners::owners(&items, &ask) {
-            Ok(found) => {
-                if let Some(it) = found.first() {
-                    println!("{value}\t{}\t{}\t{}", it.slug, it.state, it.session);
-                    return OWNED;
-                }
+        let found = owners::owners(items, &ask)?;
+        if !q.all {
+            if let Some(it) = found.first() {
+                return Ok(vec![format!(
+                    "{value}\t{}\t{}\t{}",
+                    it.slug, it.state, it.session
+                )]);
             }
-            Err(e) => return die(e),
+            continue;
         }
+        all.extend(found.into_iter().map(|it| (value.as_str(), it)));
     }
-    0
+    all.sort_by_key(|(_, it)| owners::rank_key(it));
+    let dash = |s: &str| {
+        if s.is_empty() {
+            "-".to_string()
+        } else {
+            s.to_string()
+        }
+    };
+    let mut seen: Vec<&str> = Vec::new();
+    let mut out = Vec::new();
+    for (value, it) in all {
+        if seen.contains(&it.slug.as_str()) {
+            continue;
+        }
+        seen.push(&it.slug);
+        let step = u8::from(it.step_only());
+        let (sess, host) = (dash(&it.session), dash(&it.host));
+        out.push(format!(
+            "{value}\t{}\t{}\t{step}\t{sess}\t{host}",
+            it.slug, it.state
+        ));
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -385,6 +448,42 @@ mod tests {
 
     fn args(s: &str) -> Vec<String> {
         s.split(' ').map(String::from).collect()
+    }
+
+    #[test]
+    fn owner_check_all_lists_each_owner_once_ranked_with_a_step_marked() {
+        let it =
+            |st: &str, head: &str| owners::Item::parse(st, &format!("{head}\n---\nt")).unwrap();
+        let items = [
+            it(
+                "review",
+                "slug: me\nqueued: 2026-12-13T10:00:00Z\npr: o/r#1 o/r#2",
+            ),
+            it(
+                "review",
+                "slug: a-step\nqueued: 2026-12-13T10:00:00Z\ntitle: land o/r#1\nsession: lab:s9",
+            ),
+            it("running", "slug: b\npr: o/r#2 o/r#1\nhost: box"),
+        ];
+        let q = owner_asks(&args(
+            "--self me --land-steps --twin --all --pr o/r#1 --pr o/r#2",
+        ))
+        .unwrap();
+        assert_eq!(
+            owned(&items, &q).unwrap(),
+            [
+                "o/r#1\tb\trunning\t0\t-\tbox",
+                "o/r#1\ta-step\treview\t1\tlab:s9\t-"
+            ]
+        );
+        let first = owner_asks(&args("--self me --pr o/r#2")).unwrap();
+        assert_eq!(owned(&items, &first).unwrap(), ["o/r#2\tb\trunning\t"]);
+        let none = owner_asks(&args("--self a-step --land-steps --twin --all --pr o/r#1")).unwrap();
+        assert_eq!(
+            owned(&items, &none).unwrap(),
+            ["o/r#1\tb\trunning\t0\t-\tbox"],
+            "me, queued later, is no owner"
+        );
     }
 
     #[test]
@@ -406,7 +505,21 @@ mod tests {
             owner_asks(&args("--cause ar-3")).unwrap().asks[0].1,
             "cause:ar-3"
         );
-        for bad in ["--self me", "--cause", "--cause ", "--bogus x", ""] {
+        let q = owner_asks(&args(
+            "--land-steps --twin --self-file f.md --pr o/r#1 --all",
+        ))
+        .unwrap();
+        assert!(q.steps && q.twin && q.all);
+        assert_eq!((q.me_file.as_str(), q.asks.len()), ("f.md", 1));
+        for bad in [
+            "--self me",
+            "--cause",
+            "--cause ",
+            "--bogus x",
+            "",
+            "--all",
+            "--pr o/r#1 --self-file",
+        ] {
             assert_eq!(owner_asks(&args(bad)).unwrap_err(), OWNER_USAGE, "{bad:?}");
         }
         for pr in ["o/r", "o/r#", "o/r/x#1", "o r/x#1", "/r#1", "o/r#1x"] {

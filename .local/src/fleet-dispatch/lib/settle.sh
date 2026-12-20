@@ -421,13 +421,14 @@ close_row() {
   [ "$lane" = agent ] && flag=(--owner agent)
   line=$(row_line "$prof" "$project" "$lane" "$key")
   [[ $line == '- [/]'* || ( "${2:-}" = open && $line == '- [ ]'* ) ]] || { reap_unstuck "$1"; return 0; }
-  # A row another open item names closes with that item's landing, as agent-land's row_worker leaves it: an
-  # ask's resume item shares its asking item's row (ask-resume asking_row). A --repeat rerun keeps the slug,
-  # so the other item is told by its file (row_newer_item). A queue that cannot be read leaves the row too.
-  local shared
-  shared=$(active_items |
-    jq -s --slurpfile it <(printf '%s\n' "$it") 'any(.[]; (.row // "" | ascii_downcase) == ($it[0].row // "" | ascii_downcase) and .file != $it[0].file)') || return 0
-  [ "$shared" = false ] || { reap_unstuck "$1"; return 0; }
+  # A row another open item works or takes closes with that item's landing, as agent-land's row_worker leaves it:
+  # an ask's resume item shares its asking item's row (ask-resume asking_row). The rule is agent-queue's
+  # owner-check (fleet src/queue/owners.rs). A --repeat rerun keeps the slug, so the other item is told by its
+  # file (row_newer_item), or by its slug when it has none. A queue that cannot be read leaves the row too.
+  local src=0 self=(--self "$1") mine
+  mine=$(jq -r '.file // ""' <<<"$it"); [ -z "$mine" ] || self=(--self-file "$mine")
+  agent-queue owner-check "${self[@]}" --row "$(jq -r .row <<<"$it")" >/dev/null 2>&1 || src=$?
+  case $src in 0) ;; 3) reap_unstuck "$1"; return 0 ;; *) echo "close_row: agent-queue owner-check exit $src, $key left open" >&2; return 0 ;; esac
   # The row closes on the item's first PR: pr: and merged: are lists in step, one PR per repo.
   oid=$(jq -r '.merged // "" | split(" ")[0] // empty' <<<"$it"); pr=$(jq -r '.pr // "" | split(" ")[0] // empty' <<<"$it")
   dir=$(so_pr_dir "$pr" "$project")
@@ -1374,7 +1375,7 @@ session_reused() {
 
 # reap_once reads the active queue once for its loop, as pass_room reads one for its counts (ar-7539): the items
 # listed (reap_items), their worker sessions asked one ssh a host (SESSION_SNAP), and the candidates live_validate
-# and pr_twin_owner pick from (REAP_SNAP). Each item read the whole queue again and asked its session on its own
+# picks from (REAP_SNAP). Each item read the whole queue again and asked its session on its own
 # ssh: 355 s of a 468 s reap on razer-laptop with 58 items in review (2026-12-12, ar-9334). A read that fails lists
 # live. host_down is asked only for an item listed running, the only one settle_item reads it for: its
 # journal read is an ssh, and every review item gone on a worker paid one each pass (ar-9334). The review items'
