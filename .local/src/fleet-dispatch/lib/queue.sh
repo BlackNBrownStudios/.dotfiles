@@ -14,7 +14,7 @@ runs_now() {
 # are not red (runs_now; an open sprint's urgent rows among them), then each item that holds a red's cause (a
 # `cause:` tag a red session handed it, fix-red section 6), then the ready urgent or high chain successors
 # (chain_high: a plan's next phase, a validate item), then the short items
-# (short_item), then the rest in agent-queue's order. Each start still reads the full gate (load, memory, weekly
+# (`store short-item`), then the rest in agent-queue's order. Each start still reads the full gate (load, memory, weekly
 # pace, reserve, budget, holds): the red, chain, plan-load and sprint floors that started these past it are gone,
 # so the order is all they keep (plan floors-obey-load P1, the human 2026-12-08). A short item ahead of the rest
 # matters because reds and cleanup took a pass's start cap before a class under its min_live (ar-4890: 1 unity of
@@ -167,7 +167,7 @@ start_items() {
 # reads a verdict) while no Claude account has room (acct_room rc 1), each held as "room" (item_skip) with one say line
 # and one NO_ROUTE entry for them all. Routed, each was refused the same way, one at a time: about 3 s an item through
 # pick_item and start_item_prep, so a kick round over about 100 of them ran 47 min (ar-8640). An item pinned to a
-# harness routes as before, and a short item (short_item) too unless the class floor is already open (SHORT_PASS),
+# harness routes as before, and a short item (`store short-item`) too unless the class floor is already open (SHORT_PASS),
 # as its own start may lift an account refused for its pace alone. Read once a call: an account a close frees mid-call
 # takes them at the next pass or kick round. Not in a dry run, which routes nothing, nor on the trainee floor. The cache
 # is the day's, so the first round of a day routes each item once more, as it asks model-lane again.
@@ -641,11 +641,11 @@ held_waits() {
 # and kind and counts the hold in chit (bash scope is dynamic), and reads the cluster once a pick (cread).
 pick_holds() {
   why=$(lease_why "$1" "$host")
-  [ -z "$why" ] || { kind=login; if dispatch_lease_item "$1"; then cause='fleet lease'; elif cluster_login_item "$1"; then cause='cluster login'; else cause='bot grant'; fi; return; }
+  [ -z "$why" ] || { kind=login; if dispatch_store item-tag needs:lease <<<"$1"; then cause='fleet lease'; elif cluster_login_item "$1"; then cause='cluster login'; else cause='bot grant'; fi; return; }
   why=$(workflow_scope_why "$1" "$host")
   [ -z "$why" ] || { cause='workflow scope' kind=scope; return; }
   # Cluster work waits while the cluster (`fleet-shepherd infra`) is red or unreadable; nothing else does.
-  if cluster_item "$1"; then
+  if dispatch_store cluster-item --projects "$DISPATCH_CLUSTER_PROJECTS" <<<"$1"; then
     [ "$cread" = 1 ] || { cwords=$(cluster_words); cread=1; }
     [ -z "$cwords" ] || { why="$cwords, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)"; chit=$(( chit + 1 )) cause=$cwords kind=cluster; return; }
   fi
@@ -912,7 +912,7 @@ start_item_prep() {
     say "queue item $slug is in $project, a client's work project hidden on this machine: never started here"; item_skip "$it" hidden "$slug"; return 5   # the slug, not the headline: a client's words stay off this chain log
   fi
   if [ "$DRY" = 1 ]; then say "would start queue item $slug: $(jq -r '"\(.project) \(.mode) \(.priority)"' <<<"$it")"; return 0; fi
-  ! short_item "$it" || SHORT_PASS=1
+  ! dispatch_store short-item <<<"$it" || SHORT_PASS=1
   # Read again here, as launch does: in a round it is the pick's own read (PICK_ACCT_ROWS, start_round_pick), seconds
   # old, never an earlier pick's. ACCT_WHY names the closest account and why its verdict refuses, as in gate. ACCT_ROWS
   # is local, so a later gate reads afresh after this start.
