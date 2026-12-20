@@ -259,7 +259,7 @@ reap_close_ok() {
   else
     RED_CAUSES_FILE=$(reap_red_causes "$2") SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} reap_move "$1" "done" --status ok --if "$4" --why "reaped: ${5//$'\n'/ }" >/dev/null 2>&1 || rc=$?
   fi
-  [ "$rc" != 0 ] || { reap_unstuck "$1"; return 0; }
+  [ "$rc" != 0 ] || { reap_unstuck "$1"; merge_ask_drop "$2" "queue item $1 closed: $5"; return 0; }
   if [ "$rc" = "$EX_TEMPFAIL" ]; then
     [ -n "${REAP_WATCH_BUSY:-}" ] || logline "reap: queue item $1 left in $4 for the next pass: its close found a lock busy (exit 75: the queue's, or the Sentinel loop's, which it waits ${REAP_WATCH_WAIT_S}s for)"
     REAP_WATCH_BUSY=0; return 1
@@ -513,9 +513,9 @@ settle_row() {
 }
 
 # cancel_drop <item json> <profile> <project> <key> [--owner agent] -- an item cancelled as the end of the work, not
-# of a run: on the human's words (cancel --ask, an answered ask, or --quote; agent-queue's cancel-why ends the
+# of a run: on the human's words (cancel --ask, an answered ask, or --quote; agent-queue's cancel_why ends the
 # why with "(ask <id>)" or "(the human: '...')"), or by a session that found it done, a duplicate or moot (cancel
-# --as, cancel_as:; agent-queue refuses a session's plain cancel of a row item, cancel-why). Its row is dropped with the cancel_why, no failure recorded, so it is never judged again.
+# --as, cancel_as:; agent-queue refuses a session's plain cancel of a row item, close.rs row_refusal). Its row is dropped with the cancel_why, no failure recorded, so it is never judged again.
 # A return (end_reason returned, which may carry an ask too) only handed the row back, so it and any other end
 # return 1, doing nothing. A drop notes refuses leaves the row started and is reported once by reap_stuck; the
 # next pass tries again. ar-7645: the Fable phase the human cancelled ("CANCLE IT NOW") was un-started here and
@@ -955,6 +955,7 @@ failed_end() { echo "${1:-stopped}"; }
 settle_closed() {
   local end=() decision
   [ -z "${6:-}" ] || end=(--end "$6")
+  merge_ask_drop "$3" "PR $4 closed"
   local rc=0
   decision=$(adopt_close_decision "$3" "$4") || rc=$?
   if [ "$rc" = 2 ]; then

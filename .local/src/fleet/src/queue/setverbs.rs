@@ -3,7 +3,7 @@
 //! stays busy exits 75. A verb that writes an item takes the exclusive queue lock, writes under it
 //! and lets it go before notes writes a row, as the bash did (ar-3025), then syncs the store as the
 //! entry's store_hook did. `place`, `retask` and `rehome` are rowverbs.rs and `set` and `link` setlink.rs,
-//! on these helpers; settle.sh's verbs are still the bash entry's (plan phase P167).
+//! on these helpers, and so are cancel, drop and drop-evidence (cancelverbs.rs).
 
 use super::add::{self, Setting};
 use super::addops::die;
@@ -96,7 +96,7 @@ fn words_or_stdin(words: &[String]) -> String {
     }
 }
 
-/// cancel_who: the calling session's id, else the item it works; nothing at a terminal.
+/// who: the calling session's id, else the item it works; nothing at a terminal.
 pub(crate) fn who() -> String {
     match env("CLAUDE_CODE_SESSION_ID") {
         s if !s.is_empty() => s,

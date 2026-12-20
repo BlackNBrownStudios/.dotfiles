@@ -362,8 +362,8 @@ load 'common'
   assert_failure
 }
 
-# cancel_guard holds exactly the active items from the human or a #requested row.
-@test "cancel_guard holds the items the human asked for, and no other" {
+# cancel's guard (cancelverbs.rs guard) holds exactly the active items from the human or a #requested row.
+@test "cancel's guard holds the items the human asked for, and no other" {
   "$AQ" add --project game --slug typed --from human "chore(x): the human typed it" >/dev/null
   "$AQ" add --project game --from board:game:g2-9 --slug asked --tags "ui requested" "chore(x): a #requested row" >/dev/null
   "$AQ" add --project game --from shepherd --slug agents "chore(x): an agent's own" >/dev/null

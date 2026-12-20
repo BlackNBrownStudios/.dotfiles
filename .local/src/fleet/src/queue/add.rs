@@ -130,6 +130,11 @@ impl Setting {
         self.lib("dispatch-wake.sh").to_string_lossy().into_owned()
     }
 
+    /// A tool beside this binary (`.local/bin/<name>`).
+    pub(super) fn tool(&self, name: &str) -> PathBuf {
+        self.bin.join(name)
+    }
+
     /// A shared lib beside the tools (`.local/lib/<name>`), as the bash entry sources it.
     pub(super) fn lib(&self, name: &str) -> PathBuf {
         self.bin.join("../lib").join(name)

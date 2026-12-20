@@ -5,6 +5,7 @@
 # split off to keep each file under 175 s (ar-9431); the real agent-queue lazy_lib pick is in test_pick_part4.bats.
 
 setup() {
+  bats_require_minimum_version 1.5.0
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
@@ -35,6 +36,25 @@ setup() {
   _UNCOMMENT_CORE=/bin/false
   run _test_pick_shared tests/helpers/store.bash
   assert_success
+}
+
+# The span readers run through pick_core too (P211): an agent-core that fails or is not built reads as
+# a call and as the whole file, never as no call or no function. The first run is the negative control.
+@test "picker: a span reader whose agent-core fails over-reads, never reads nothing (P211)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _TEST_PICK_CALLS=gate
+  run _test_pick_calls <<<"echo nothing"
+  assert_failure
+  printf '#!/bin/sh\nexit 2\n' >"$BATS_TEST_TMPDIR/core" && chmod +x "$BATS_TEST_TMPDIR/core"
+  _UNCOMMENT_CORE=$BATS_TEST_TMPDIR/core
+  run _test_pick_calls <<<"echo nothing"
+  assert_success
+  TEST_PICK_BASE=HEAD run -2 _test_pick_touched .local/lib/test-pick.sh
+  _UNCOMMENT_CORE=$BATS_TEST_TMPDIR/missing
+  run _test_pick_calls <<<"echo nothing"
+  assert_success
+  TEST_PICK_BASE=HEAD run -127 _test_pick_touched .local/lib/test-pick.sh
+  assert_output --partial 'is not built; build it'
 }
 
 # A test that globs a directory names no file in it: stop_hook_quiet.bats greps

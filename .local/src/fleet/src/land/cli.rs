@@ -16,14 +16,22 @@
 //! - The PR reads and writes of the forge adapter (fj-detect, fj-send, pr-view, pr-edit-body,
 //!   pr-files, pr-statuses, pr-post-status, pr-head-checks, branch-policy, mirror-of, mirror-sync):
 //!   `pr`, whose doc lists each.
+//! - The merge queue ops (pr-merge, pr-queue-wait, pr-dequeue, pr-queued-id, queue-stall-stamp):
+//!   `queue`, whose doc lists each.
 
 use super::open_prs::{self, Ctx, Live};
 use super::plumb::{self, Forge};
 use super::pr;
+use super::queue;
 use crate::call::{emit, front, Call};
 
 /// The op's answer is "no": the bash function it replaced returned 1.
 pub(super) const NO_ANSWER: i32 = 1; // mechanism: the exit code the replaced bash functions returned for "no"
+
+/// The words OP takes when OPS, one module's ops with their words, holds it.
+pub(super) fn arity(ops: &[(&str, usize)], op: &str) -> Option<usize> {
+    ops.iter().find(|(o, _)| *o == op).map(|(_, n)| *n)
+}
 
 pub(super) fn words(c: &Call, n: usize) -> Result<(), String> {
     if c.words.len() == n {
@@ -51,7 +59,7 @@ fn takes(op: &str, k: &str) -> bool {
         "origin-owner" => k == "--forge",
         "open-prs-naming" => OPEN_FLAGS.contains(&k) || k == "--owner" || k == "--store-ok",
         "open-prs-listed" => OPEN_FLAGS.contains(&k),
-        _ => pr::takes(op, k),
+        _ => pr::takes(op, k) || queue::takes(op, k),
     }
 }
 
@@ -92,8 +100,11 @@ fn open_prs(c: &Call) -> Result<i32, String> {
 
 fn dispatch(c: &Call) -> Result<i32, String> {
     c.refuse_unless(|k| takes(&c.op, k))?;
-    if pr::owns(&c.op) {
+    if arity(&pr::OPS, &c.op).is_some() {
         return pr::dispatch(c);
+    }
+    if arity(&queue::OPS, &c.op).is_some() {
+        return queue::dispatch(c);
     }
     match c.op.as_str() {
         "open-prs-naming" | "open-prs-listed" => open_prs(c),
@@ -139,7 +150,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
 }
 
 /// The flags that take no value.
-const SWITCHES: &[&str] = &["--store-ok"];
+const SWITCHES: &[&str] = &["--store-ok", "--queue", "--cross", "--admin"];
 
 pub fn run(args: &[String]) -> i32 {
     front("agent-land", args, SWITCHES, dispatch)

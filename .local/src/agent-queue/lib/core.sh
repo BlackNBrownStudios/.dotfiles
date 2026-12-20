@@ -121,7 +121,7 @@ outcome_store() {
 }
 
 # stamp_outcome <file> -- write the done item's outcome: from its own header, with the lock held. A cancel's close
-# calls it (cancel_close; a native move done stamps it in process), and so does a set on a done item, since status,
+# calls it (close, fleet src/queue/cancelverbs.rs; a native move done stamps it in process), and so does a set on a done item, since status,
 # pr, type or from can change.
 stamp_outcome() {
   item_write_ok "$1"
@@ -300,24 +300,6 @@ header_del() {
 # (src/queue/additem.rs cwd_project).
 project_of_cwd() { aq_store cwd-project --map "$AQ_MAP" || store_rc $?; }
 
-# aq_project_board <project> -> "<board><TAB><profile><TAB><row code>" of the lab sheet the project's rows
-# go on: the project its `owner` names (dotfiles: its work counts on agent-runtime), else its `board`
-# (dotfiles-private -> agent-runtime), else its own, the order project_board in project-name.sh uses (named apart: the same name would let that file replace this one).
-# Profile and code are empty when that board has no sheet. The store op project-board is the one reader (fleet src/queue/story.rs).
-aq_project_board() { aq_store project-board --project "$1" --map "$AQ_MAP" || store_rc $?; }
-
-# return_files_row <item file> -> rc 0 when a return of the item files it a new row (return_chain), so its work
-# waits on the board and is not lost (ar-10197): it has none, no machine filer (from: auto:*) files it again when
-# due, and its project's rows go on a lab sheet (aq_project_board names a profile). Otherwise a return of it with
-# no row is the cancel guard's (human-work reads the same test).
-return_files_row() {
-  local b
-  [ -z "$(item_row "$1")" ] && [[ "$(fm_get "$1" from)" != auto:* ]] || return 1
-  b="$(aq_project_board "$(fm_get "$1" project)")" || return 1
-  b=${b#*$'\t'}
-  [ -n "${b%%$'\t'*}" ]
-}
-
 # notes runs with 8>&- wherever it is called, since much of it runs under a queue lock (item_event, mark_row,
 # the row edits): a board write spawns a detached lab-refresh (notes-cli lab_refresh::kick) that would hold .lock
 # through an inherited fd 8 after its holder let go (take_lock, ar-5532). Defined only with notes on PATH, so
@@ -330,14 +312,6 @@ if type -P notes >/dev/null; then notes() { command notes "$@" 8>&-; }; fi
 # mark_row <file> <run|start> -- the item's board row records its queue state: `run` adds run:MMDD (the sweep
 # puts the row in Now), `start` takes it off again (Next up); each row it `takes:` is marked first (takes.rs mark_takes).
 mark_row() { aq_story mark-row --file "$1" --verb "$2" || store_rc $?; }
-
-# unstart_takes <board>:<id>... -- each taken row un-started under its own profile and owner, unless a live item still
-# takes or works it (live_owner row); a row no longer open is left. rc 1 when notes failed, naming each row (src/queue/setrows.rs).
-unstart_takes() { aq_story unstart-takes --rows "$*" ${AQ_HELD:+--held} || store_rc $?; }
-
-# item_takes <file> -> the `<board>:<id>` of each row the item takes besides its own, one a line: the rows
-# its landing closes and that no other item may work (live_owner row). Its own `row:` is never listed twice.
-item_takes() { aq_store item-takes --file "$1" || store_rc $?; }
 
 # word_list <value> -> a comma or space list as one line of words split by single spaces, each once:
 # the form `tags:` and `after:` store.
@@ -356,41 +330,5 @@ word_list() {
 store_hook() {
   [[ "$AQ_DIR/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
     trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 8>&- 2>/dev/null' EXIT
-}
-
-# fresh_item <slug>: bring this clone's copy of item <slug> up to origin (store-sync fresh) before a caller
-# decides on it. Run outside the queue lock: fresh can run a full sync, whose merges call agent-queue.
-# Same guards as store_hook, and a slug that is not a word reads nothing. Fresh bounds its own wait on
-# the sync lock, so it is never killed mid-merge. Callers: each transition (the entry point), a show --sid whose copy does not name that session, and a show
-# that finds no item (src/queue/lists.rs fresh_item runs the same store-sync call).
-fresh_item() {
-  [[ "$AQ_DIR/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] || [[ "${1:-}" != [A-Za-z0-9]* ]] ||
-    AGENT_STORE_HOOK=1 store-sync fresh "$1" 8>&- </dev/null >/dev/null 2>&1 || true
-}
-
-# row_reopened <board>:<key> <finished> [<profile>] -> 0 when the notes log shows the row reopened at or
-# after <finished> (an item's ISO time): new work since that item. 1 when it shows none, 2 when the log
-# cannot be read, the op fails, or <finished> is empty. A `done` event is no proof of a close (ar-6517); a row flipped
-# open by hand in nvim writes no event, so it reads 1 (src/queue/addcheck.rs reopened).
-row_reopened() { aq_store row-reopened --row "$1" --since "$2" --profile "${3-}" || { local rc=$?; [ "$rc" -le 2 ] || rc=2; return "$rc"; }; }
-
-# live_owner <kind> <value> [<self slug>] -> the active items that own <value>, one `<slug><TAB><state><TAB><session>`
-# a line (none when it is free), <self slug> not counted. The one reader of the queue for "who has this
-# already", read once under whatever lock the caller holds; each caller decides what an owner means (warn,
-# refuse, keep). Kinds, by value:
-#   area  <project>:<area>      another item of the project on the same `area:`
-#   cause cause:<id>            a `cause:` tag; a later phase of AQ_ITEM_PLAN (add --plan) is the same work
-#   row   <board>:<row id>      the row it works (`row:`) or takes (`takes:`)
-#   pr    <owner>/<repo>#<N>    a PR in its `pr:` or `open_pr:`; a `validate` item reviews its author's PR and owns none
-#   plan  <file>[#<phase>]      an item of the plan (its `plan:` field, or a task naming the file, never a canary's replay:
-#                               PLAN_ITEMS_JQ); with a phase, the item
-#         holding that phase: `phases:` of its `plan:`, else its task's first line ("P4 of <plan>", "Plan: <plan> phase 4")
-#         or a task line opening with add_plan's brief ("Phase 4 of the plan <plan>", a phase promoted from its row)
-# The store op `owners` reads it (fleet src/queue/owners.rs), under the shared lock unless this process holds one.
-# The op never answers no with exit 1, so any failure (a locked queue, a build older than the op, a lock it cannot
-# open) stops the whole command through store_rc, with the op's why on stderr: a check that could not run never
-# reads as no owner, or an add would file a second item on owned work.
-live_owner() {
-  aq_store owners --kind "$1" --value "$2" --self "${3:-}" --own-plan "${AQ_ITEM_PLAN:-}" ${AQ_HELD:+--held} || store_rc $?
 }
 

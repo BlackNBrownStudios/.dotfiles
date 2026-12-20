@@ -626,10 +626,10 @@ epics_fixture() {
   assert_output '[{"project":"game","epics":3}]'
   run cat "$SANDBOX/roadmap.calls"
   assert_output 'game'
-  # negative control: with no --project every listed project's roadmap is read
+  # negative control: with no --project every listed project's roadmap is read, several at once (bench/epic_projects.rs)
   : > "$SANDBOX/roadmap.calls"
   BENCH_NOW=$((T0 + 600)) run "$SUBJECT" epics --json
-  run cat "$SANDBOX/roadmap.calls"
+  run sort "$SANDBOX/roadmap.calls"
   assert_output $'game\nother'
   # the stats read is asked for the one project too (ar-9942); a notes that filters (the stub) and one that ignores the name give its row alike
   printf '#!/usr/bin/env bash\necho "$*" >> "%s"\n[ -z "$1" ] && cat "%s" || jq -c --arg n "$1" "map(select(.name == \$n))" "%s"\n' \
@@ -745,16 +745,10 @@ epics_fixture() {
   ln -s "$SANDBOX/agent/_live" "$SANDBOX/agent/proj/live"
   run bash -c '. "$1"; PLAN_DIRS="$2/claude-plans:$2/agent" epic_plans | jq -r "[.file | sub(\".*/\"; \"\")] | .[]" | sort | tr "\n" " "' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output "a.md old.md p.md "
-  # two finds, not three: the linked dir is the store, and the dir that holds it prunes it by its path
-  run bash -c '. "$1"; log="$2/finds"; find() { echo "$*" >> "$log"; command find "$@"; }; PLAN_DIRS="$2/claude-plans:$2/agent/_live:$2/agent" epic_plans >/dev/null; wc -l < "$2/finds"; grep -c -- "-prune" "$2/finds"' _ "$SUBJECT_SRC" "$SANDBOX"
-  assert_output $'2\n1'
-  # the holding store first: the linked dir inside it is already read, so one find
-  rm -f "$SANDBOX/finds"
-  run bash -c '. "$1"; log="$2/finds"; find() { echo "$*" >> "$log"; command find "$@"; }; PLAN_DIRS="$2/agent:$2/claude-plans" epic_plans >/dev/null; wc -l < "$2/finds"' _ "$SUBJECT_SRC" "$SANDBOX"
-  assert_output 1
+  # the walk's own cases (a store read once, a nested one pruned by its path) are crate tests: queue/epicplans.rs
 }
 
-@test "epic_plans reads every plan in one pass of each parser, in file order: the first file of a name wins, a plan with no epic is skipped, a superseded plan lists its open phases as deferred (ar-7871)" {
+@test "epic_plans reads every plan, in file order: the first file of a name wins, a plan with no epic is skipped, a superseded plan lists its open phases as deferred (ar-7871)" {
   mkdir -p "$SANDBOX/p1" "$SANDBOX/p2"
   for i in 1 2 3 4 5 6 7; do printf '# plan %s\n\nepic: gm-%s\n\n## Phases\n\n- [x] P1 one\n- [ ] P2 two\n' "$i" "$i" > "$SANDBOX/p1/plan$i.md"; done
   printf '# loose\n\nepic:\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/p1/loose.md"

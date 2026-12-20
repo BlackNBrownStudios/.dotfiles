@@ -45,6 +45,17 @@ pub(crate) const OPS: [(&str, &[&str]); 3] = [
 ];
 
 pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
+    for line in said(c, n)? {
+        match line {
+            Ok(l) => emit(&l),
+            Err(l) => eprintln!("{l}"),
+        }
+    }
+    Ok(0)
+}
+
+/// What the op `c` names says, a line each, once its rows are closed: reclose reads it.
+pub(super) fn said(c: &Call, n: &dyn Notes) -> Result<Vec<Said>, String> {
     let (slug, file) = (c.need("--slug")?, c.need("--file")?);
     c.need("--dir")?;
     let head = header_last(file).unwrap_or_default();
@@ -60,17 +71,11 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     if c.op != "close-row" {
         said.extend(close_plan_rows(n, slug, &head, &home, &active));
     }
-    for line in said {
-        match line {
-            Ok(l) => emit(&l),
-            Err(l) => eprintln!("{l}"),
-        }
-    }
-    Ok(0)
+    Ok(said)
 }
 
 /// One line a closer says: `Ok` for stdout, `Err` for a warning on stderr.
-type Said = Result<String, String>;
+pub(super) type Said = Result<String, String>;
 
 /// The active items, read on first call; none when the queue could not be read.
 type Active<'a> = dyn Fn() -> Option<&'a [Item]> + 'a;

@@ -6,7 +6,7 @@
 use super::due::{self, Out};
 use super::sys::{Env, CONF};
 use super::{
-    answer, check, delay, deliver, judge, learn, post, relay, reopen, settle, trace, view,
+    answer, check, delay, deliver, judge, learn, post, relay, reopen, settle, state, trace, view,
     EX_BAD_CALL,
 };
 
@@ -79,7 +79,13 @@ fn answers(c: &crate::call::Call) -> Result<Out, String> {
         "answer" => Ok((String::new(), relay::cli(&env()?, &rest(c)))),
         "said" => Ok((String::new(), relay::said(&rest(c)))),
         "return" => Ok(settle::give_back(&env()?, &rest(c))),
-        "cancel" => Ok(told(settle::cancel(&env()?, &rest(c)))),
+        "drop" => Ok(told(settle::drop(&env()?, &rest(c)))),
+        "restore" => Ok(told(state::restore_ask(&env()?.root, w(0)))),
+        "edit" => Ok(told(state::edit_ask(
+            &env()?.root,
+            w(0),
+            c.words.get(1..).unwrap_or_default(),
+        ))),
         "released" if !w(1).is_empty() => Ok(told(Err((
             EX_BAD_CALL,
             "usage: agent-ask released <id>".into(),

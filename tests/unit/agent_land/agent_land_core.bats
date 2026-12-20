@@ -149,8 +149,7 @@ STUB
   run land "iso_epoch 2026-11-11"
   assert_failure
   assert_output ''
-  # forge.sh's pr_merge is the one exception: its date -d has a BSD -r fallback and fails loud on neither (ar-9118).
-  run grep -rnE --exclude=forge.sh '^[^#]*\bdate( +-[A-Za-z]+)* +(-d|--date)\b' "$REPO_ROOT/.local/src/agent-land"
+  run grep -rnE '^[^#]*\bdate( +-[A-Za-z]+)* +(-d|--date)\b' "$REPO_ROOT/.local/src/agent-land"
   assert_failure
 }
 

@@ -132,8 +132,9 @@ pub fn pick(c: &Ctx, name: &str) -> Result<String, i32> {
 }
 
 /// The telemetry label goes on per launch, as claude-telemetry.sh asks; that lib is bash, so the
-/// launch passes through one shell, which execs the scope verb with the same pid.
-const TELEMETRY_EXEC: &str = "set +u; . \"$HOME/.config/shared-hooks/claude-telemetry.sh\" 2>/dev/null; if declare -F claude_telemetry_launch >/dev/null; then OTEL_RESOURCE_ATTRIBUTES=\"$(claude_telemetry_launch)\"; export OTEL_RESOURCE_ATTRIBUTES; fi; exec \"$@\"";
+/// launch passes through one shell, which execs the scope verb with the same pid. A label call that
+/// fails (it says why on stderr) leaves the labels the launch had.
+const TELEMETRY_EXEC: &str = "set +u; . \"$HOME/.config/shared-hooks/claude-telemetry.sh\" 2>/dev/null; if declare -F claude_telemetry_launch >/dev/null && a=\"$(claude_telemetry_launch)\"; then export OTEL_RESOURCE_ATTRIBUTES=\"$a\"; fi; exec \"$@\"";
 
 /// `run [--acct <name>] [claude args]`: exec claude on the account pick chooses. Main is the unset
 /// dir, so an alt account inherited from a parent session is dropped, not passed on. Unattended

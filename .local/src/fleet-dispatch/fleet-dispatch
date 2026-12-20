@@ -460,6 +460,9 @@ KINDS_LOADED=0
 # bare or unknown row. ROW_KIND holds the rows a pass has loaded (row_kinds_load), so a lookup in a
 # lookup costs no parse; a row not in it is parsed on the spot, and kept. row_kind_set sets KIND.
 declare -gA ROW_KIND=()
+# What holds a row, as `store row-holds` answered it (row_holds_load, one call a board): T3_OF its human-merge tag and match
+# (t3_skip_into), CLEANUP_OF its cleanup verdict (cleanup_row_set), SCOPE_OFF the scope hold its work lands in (scope_off_set).
+declare -gA T3_OF=() CLEANUP_OF=() SCOPE_OFF=()
 # The board extras' names (load_extras): a walk takes them as loaded when one is declared (trainee_rows), so none comes in from the environment.
 unset DET PLN PAR RNK FLT GAT RLD
 
@@ -490,8 +493,13 @@ def row_key: (.raw // .text // "") | sub("^- \\[.\\] "; "") | sub('"$BOARD_TAGS_
 # triage_red: a red row fleet-triage triage filed for a watch (WATCH_KEY_ERE: `check(watch): `, or for one with a
 # `row:` key, `<row>: <name> flipped red <day>`) or an alert (`check(alert): `). Its route skill
 # defines its scope and the expect line of its watch its done state, so it is never unclear (policy.md
-# `clear`): an `unclear` skip of one takes no plan exit and picks reads past it (ar-5240).
-def triage_red: row_key | test("^check\\(alert\\): ") or test('"$WATCH_KEY_JQ"');
+# `clear`): an `unclear` skip of one takes no plan exit and picks reads past it (ar-5240). Only a keyed row
+# (bench_keyed) is one: a hand-filed `check(watch): no watch names ...` matched the loose watch key, so triage_queued
+# hid it from the fill while triage, which reads keyed rows only, never queued it (ar-10559, ar-10761).
+# bench_keyed: a row fleet-triage triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
+# the one writer of its lane, so no move here takes or drops it (row-state; ar-6265).
+def bench_keyed: row_key | test('"$BOARD_KEY_JQ"');
+def triage_red: bench_keyed and (row_key | test("^check\\(alert\\): ") or test('"$WATCH_KEY_JQ"'));
 # triage_queued: a red row on the board fleet-triage files on (KPI_BOARD, lib/board-keys.sh) whose one promoter is
 # triage_promote: a watch or alert row (triage_red), or a keyed row whose route queues it (the jq named arg
 # triage_queued, from triage_queued_json; a call without it reads none). triage_promote tags the item
@@ -503,9 +511,6 @@ def triage_red: row_key | test("^check\\(alert\\): ") or test('"$WATCH_KEY_JQ"')
 # unrouted runner red, a lesson guard) the fill may take.
 def triage_queued: .project == $ENV.KPI_BOARD and (triage_red
   or (row_key as $t | any(($ARGS.named.triage_queued[0] // [])[]; . == $t)));
-# bench_keyed: a row fleet-triage triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
-# the one writer of its lane, so no move here takes or drops it (row-state; ar-6265).
-def bench_keyed: row_key | test('"$BOARD_KEY_JQ"');
 # red_skip($c): this verdict is an `unclear` skip of triage red row $c that an agent may take, so picks
 # (on any board but KPI_BOARD, whose reds are triage_queued)
 # reads past it (row-state gives a keyed triage row no move at all). One that picks then passes over
@@ -557,13 +562,13 @@ POOL_IDLE_LOADED=''
 
 # scope_off_set <project> <key> <text> -> sets OFF to the hold whose --scope the row's work lands in
 # (SCOPE_HOLDS, load_gates), whatever project the row is on: a whole-repo entry covers each row of a
-# project whose repo it is (item_repo, SCOPE_REPO keeps one per project) and each row whose text names
+# project whose repo it is (item_repo) and each row whose text names
 # that repo; a path entry each row whose text names the path or its last segment. A hold that grants
 # the row by its id or an #of/ epic passes it, as agent-hold check --for does. Its text is all a row
 # says before the work, so agent-land's hold_gate, on the PR's changed files, refuses the rest. Why:
 # home-config #1333, a unity-core-playground row's work, changed apps/ci-runner-governor 40 minutes
-# after the human locked home-config by #hold/ tags on its own rows (2026-11-20, ar-4187).
-declare -gA SCOPE_REPO=()
+# after the human locked home-config by #hold/ tags on its own rows (2026-11-20, ar-4187). The match is
+# `store row-holds` (row_holds_load), read once a board into SCOPE_OFF.
 
 # host_lost <host> -- exit 0 when that fleet worker has gone unanswered (ssh 255) on every reap for
 # DISPATCH_HOST_DEAD seconds: a killed container or a dead box, whose sessions went with it, so its
@@ -782,7 +787,7 @@ declare -gA HOST_PROBE=() HOST_TAKEN=() HOST_ROOM=() HOST_HARN=() HOST_HARN_WHY=
 # not this way or not yet, so the row joins its board's decision sheet, recommended leave, the answer as its
 # why (plan naur P4: the human decides it with the rest, never an unfile). An answered decision sheet is settled line by
 # line (settle_sheet_line), and a #ask/<id>/left gate is the human's leave, never settled. A missing ask
-# stays for starved (stuck_rows) and a person. A cancelled ask (nobody decided: agent-ask cancel has no
+# stays for starved (stuck_rows) and a person. A cancelled ask (nobody decided: agent-ask drop has no
 # actor, ar-3863, 2026-11-19) cancelled because it joined an older ask, or as a duplicate of an answered
 # one, moves its rows' gate to that ask. Any other cancel
 # sets no hold, which only a person clears (ar-4646: ucp-463 sat held on work #2129 had merged): a

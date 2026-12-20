@@ -673,7 +673,7 @@ triage_promote() {
     n=$((n + 1)); [ -n "$kind" ] || capped=$((capped + 1))
     [ -z "$backs" ] || owners+="$(family_prefix "$key")"$'\n'
   done <<<"$1"
-  triage_spent_write "$spent"
+  triage_spent_write "$spent" "$1"
   echo "$n"
 }
 

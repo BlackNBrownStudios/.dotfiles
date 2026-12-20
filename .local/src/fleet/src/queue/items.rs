@@ -40,7 +40,7 @@
 //! no priority line reads high, add's default: a missing key there broke every read of the queue
 //! (ar-1399).
 //! `row` is the "<board>:<key>" of the sheet row the item closes on merge, the board being the
-//! item's project or the one its `board` key names (aq_project_board): its `row:` (file_story,
+//! item's project or the one its `board` key names (story.rs project_board): its `row:` (file_story,
 //! link_row), else the board row it was promoted from (`from: board:`), else no key: an item whose
 //! story row was never filed writes `row:` empty, and "" as a row broke judge-eval (ar-1551). The
 //! one definition agent-land, fleet-dispatch and judge-eval read, whatever the item's origin.
