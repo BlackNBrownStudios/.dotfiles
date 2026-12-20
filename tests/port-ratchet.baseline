@@ -68,8 +68,14 @@ storeop	.local/src/fleet-bench/lib/review.sh	11	P152
 storeop	.local/src/fleet-bench/lib/routes.sh	2	P152
 storeop	.local/src/fleet-bench/lib/sample.sh	14	P152
 storeop	.local/src/fleet-bench/lib/scorecard.sh	16	P152
+storeop	.local/src/fleet-dispatch/lib/adopt.sh	1	P143
 storeop	.local/src/fleet-dispatch/lib/core.sh	2	P143
+storeop	.local/src/fleet-dispatch/lib/fill.sh	1	P143
+storeop	.local/src/fleet-dispatch/lib/headroom.sh	2	P143
+storeop	.local/src/fleet-dispatch/lib/hosts.sh	3	P143
 storeop	.local/src/fleet-dispatch/lib/reconcile.sh	1	P143
+storeop	.local/src/fleet-dispatch/lib/row-facts.sh	1	P143
+storeop	.local/src/fleet-dispatch/lib/settle.sh	1	P143
 storeop	.local/src/fleet-sessions/lib/collect.sh	7	P115
 storeop	.local/src/fleet-sessions/lib/core.sh	47	P115
 storeop	.local/src/fleet-sessions/lib/state.sh	12	P115

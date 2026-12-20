@@ -222,7 +222,7 @@ reap_stuck() {
   [ "$filed" != 1 ] || [ -n "$(jq -r '.ask // ""' <<<"$2" 2>/dev/null)" ] || filed=0
   if [ "$was" != "$5" ] || [ -z "$first" ]; then first=$now filed=0; logline "$4"; fi
   if [ "$filed" != 1 ] && [ $(( now - first )) -ge $(( $3 * 3600 )) ]; then
-    if where=$(ask_stuck "$1" "$2" "$(item_cause "$2" "$1")" "Dispatch cannot settle queue item $1 on its own; retry it with your direction, or close it?" "$5"); then
+    if where=$(ask_stuck "$1" "$2" "$(dispatch_store item-cause --fallback "$1" <<<"$2")" "Dispatch cannot settle queue item $1 on its own; retry it with your direction, or close it?" "$5"); then
       filed=1; logline "queue item $1: $where: $5"
       if [ "${6:-}" != stay ] && park=$(park_on_ask "$1" "$5"); then where+=", $park"; else park=''; fi
     fi

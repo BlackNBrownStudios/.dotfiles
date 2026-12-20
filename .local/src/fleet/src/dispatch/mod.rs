@@ -2,4 +2,7 @@
 //! the port plan); each phase ports the functions of one call-depth band into this module and the
 //! bash reaches them through `fleet-dispatch store <op>` (cli), so the front exists before any op.
 
+pub mod board;
 pub mod cli;
+pub mod held;
+pub mod hosts;

@@ -833,16 +833,8 @@ host_alerts() {
 # shorter than the window its entry carries `since`, that epoch, which the bar's line names in place of the window.
 # {} when agent-queue does not answer, never a failure: the snapshot is then written without it.
 host_fails() {
-  local since
-  since=$(date -u -d "$HOST_FAIL_DAYS days ago" +%FT%TZ)
-  agent-queue list --json --state done --since "${HOST_FAIL_DAYS}d" 2>/dev/null | jq -cs --arg since "$since" --arg me "${1:-}" --arg ten "${2:-}" '
-    def rate: {failed: (map(select(.outcome == "failed")) | length), total: length};
-    map(select((.outcome // "") != "cancelled" and (.finished // "") >= $since))
-    | (map(select((.host // "") != "" and .host != $me)) | group_by(.host) | map({key: .[0].host, value: rate}) | from_entries)
-      + (($ten | tonumber? // null) as $t | if $me == "" or $t == null then {} else
-          {($me): (map(select((.host // "" | . == "" or . == $me)
-                     and ((.started // "" | sub("\\.[0-9]+"; "") | fromdateiso8601? // 0) >= $t))) | rate
-              + (if ($t | todate) > $since then {since: $t} else {} end))} end)' 2>/dev/null || echo '{}'
+  local q; q=$(agent-queue list --json --state done --since "${HOST_FAIL_DAYS}d" 2>/dev/null) || { echo '{}'; return 0; }
+  dispatch_store host-fails --days "$HOST_FAIL_DAYS" --me "${1:-}" --ten "${2:-}" <<<"$q" 2>/dev/null || echo '{}'
 }
 
 # lease_tenure -> the epoch this machine's tenure of the fleet lease began (fleet-lease tenure), when it
@@ -944,7 +936,7 @@ cmd_hosts() {
   for a in "$@"; do case $a in --json) json=1 ;; --live) live=1 ;; esac; done
   if [ -z "$live" ] && rows=$(kept_read "$HOSTS_SNAP" "$DISPATCH_KEPT_MIN" '.[] | select(.holder != true)'); then
     if [ -n "$json" ]; then [ -z "$rows" ] || printf '%s\n' "$rows"; return 0; fi
-    [ -n "$rows" ] && hosts_text <<<"$rows" || say "no fleet workers in the last snapshot"
+    [ -n "$rows" ] && dispatch_store hosts-text <<<"$rows" || say "no fleet workers in the last snapshot"
     kept_said "$HOSTS_SNAP" ', with the lease status, stuck starts and the queued items no worker can take'
     return 0
   fi
@@ -958,12 +950,7 @@ cmd_hosts() {
   rows=$(host_rows "$queue")
   [ -n "$rows" ] || { [ -n "$json" ] || say "no fleet workers in $(fleet_inventory || echo the inventory)"; return 0; }
   if [ -n "$json" ]; then printf '%s\n' "$rows"
-  else hosts_text <<<"$rows"; unplaced <<<"$queue"; fi
-}
-
-# hosts_text -> host_rows' JSON lines on stdin as one line a worker
-hosts_text() {
-  jq -r '"\(.name)\t\(.dest)\t\(if .place then "placed" else "not placed" end)\t\(.free // "-")/\(.max_live // "-") free\t\(if .why != "" then .why elif (.room_why // "") == "" then "open" else "open; \(.room_why)" end)\(if (.stuck // 0) > 0 then "; \(.stuck) stuck at start (no transcript past the reap grace)" else "" end)\(if .kit != [] then "; has \(.kit | join(", "))" else "" end)\(if .harness_ready != [] then "; runs \(.harness_ready | join(", "))" else "" end)\(if .harness_why != "" then "; cannot run \(.harness_why)" else "" end)\(if (.missing // []) != [] then "; no checkout of \(.missing | join(", "))" else "" end)\(if (.booked_why // "") != "" then "; \(.booked_why), so its room is the whole-machine check" elif (.booked.cpu // 0) > 0 or (.booked.mem_kb // 0) > 0 then "; its k3s pods book \(.booked.cpu) cores and \(.booked.mem_kb / 1048576 * 10 | round / 10) GiB" else "" end)"'
+  else dispatch_store hosts-text <<<"$rows"; unplaced <<<"$queue"; fi
 }
 
 # unplaced_lacking <roster json array> <dir> -> the workers listing <dir> that have no checkout of it, when every
