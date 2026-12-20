@@ -1,10 +1,14 @@
 //! agent-land's leaves: the reads over text and git that its old lib/core.sh did in bash (plumb):
 //! whether an API error is a network one worth reading again, the line that says why a push was
 //! refused, a timestamp's epoch, a checkout's origin owner and the worktree a branch is checked
-//! out in; and the cross-repo open-PR search its gates run before an item closes (open_prs), over
-//! gh and agent-core's Forgejo client. The bash reaches them through `agent-land store <op>` (cli),
-//! one-line wrappers in the entry and lib/forge.sh, until the steps that call them are ported.
+//! out in; the cross-repo open-PR search its gates run before an item closes (open_prs); and the
+//! forge adapter's PR reads and writes on GitHub and Forgejo (pr), over gh and agent-core's Forgejo
+//! client. The bash reaches them through `agent-land store <op>` (cli), one-line wrappers in the
+//! entry and lib/forge.sh, until the steps that call them are ported.
 
 pub mod cli;
+#[cfg(test)]
+mod fake;
 pub mod open_prs;
 pub mod plumb;
+pub mod pr;

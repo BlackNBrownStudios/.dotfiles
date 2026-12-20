@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-land lib/forge.sh: The forge adapter: every call that differs between GitHub (gh) and Forgejo (so_forgejo_* through its API). The gh and Forgejo wrappers (gh, gh_read, fj_detect, fj_send) with their network retry, the PR reads and writes (pr_view, pr_edit_body, pr_merge, pr_files), commit statuses, whether .github/workflows runs, branch protection, the cross-repo PR search (a wrapper over `agent-land store open-prs-*`), and the check reads and waits. A step outside this file asks it for the fact; what it keeps outside is landing policy that differs by forge (the Forgejo catch-up bound, the checkout's own repo), not a forge call.
+# agent-land lib/forge.sh: The forge adapter: every call that differs between GitHub (gh) and Forgejo. The gh wrappers (gh, gh_read) with their network retry, the PR reads and writes (fj_detect, fj_send, pr_view, pr_edit_body, pr_files, commit statuses, branch protection, the mirror sync: wrappers over `agent-land store` ops, fleet src/land/pr.rs), pr_merge, whether .github/workflows runs, the cross-repo PR search (`agent-land store open-prs-*`), and the check reads and waits. A step outside this file asks it for the fact; what it keeps outside is landing policy that differs by forge (the Forgejo catch-up bound, the checkout's own repo), not a forge call.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # gh_read <var> <gh args...>: gh's stdout in <var> and its stderr in gh_err, so a warning gh prints
@@ -43,48 +43,35 @@ off_reaped() {
   "$@"
 }
 
+# The PR reads and writes below are `agent-land store` ops (fleet src/land/pr.rs, which keeps each one's why); each
+# function is the bash name its callers use. forge_env OP ARGS...: the op with the forge settings it reads exported, as
+# fleet_forge does. forge_store: the same with the held token on stdin, a pipe, never an argument (bash before 5.1
+# writes a here-string to a temp file). pr_op OP ARGS...: forge_store with the landing's PR.
+forge_env() (
+  export SO_FORGEJO_HOSTS AGENTCTL_CONF_DIR FORGE_STATE_DIR SO_CURL SO_RBW SO_FORGEJO_ENTRY SO_FORGEJO_GATE_WAIT SO_FORGEJO_GATE_TRIES SCHEDULES_SYNC SO_PROJECT_MAP
+  land_store "$@"
+)
+forge_store() { forge_env "$@" < <(printf '%s\n' "${SO_FORGEJO_TOKEN-}"); }
+pr_op() { forge_store "$1" --pr "${pr-}" --repo "${R[1]-}" --fj "${fj-}" --pr-ref "${pr_ref-}" -- "${@:2}"; }
+
+# fj_detect: remote, fj, api and forge for a checkout that lands on Forgejo; nothing for GitHub; die with the line
+# saying why for a Forgejo-canonical checkout with no remote on a listed host.
 fj_detect() {
-  local r rc=0
-  r=$(so_forge_remote .) || rc=$?
-  case $rc in
-    0) ;;
-    1) return 0 ;;
-    2) die "$(git rev-parse --show-toplevel 2>/dev/null) is Forgejo-canonical, but none of its remotes is on a host SO_FORGEJO_HOSTS lists ($(so_forgejo_hosts)): add the Forgejo remote, or list its host in nightly-measure.conf" ;;
-    *) die "picking the forge failed (so_forge_remote rc $rc)" ;;
-  esac
-  remote=${r%% *} fj=${r#* } api=Forgejo forge=Forgejo
+  local r
+  r=$(forge_env fj-detect) || die "$r"
+  [ -z "$r" ] || { remote=${r%% *} fj=${r#* } api=Forgejo forge=Forgejo; }
 }
 
-# fj_send METHOD PATH JSON: one authed write to the PR's Forgejo repo. A refusal ends stderr with
-# Forgejo's reason (a protected branch, a 409 stale head), or so_forgejo_get's line naming the proxy
-# that refused it before Forgejo saw it, which fail prints as its last line.
-fj_send() {
-  local out
-  out=$(so_forgejo_get "$fj" "$2" -X "$1" -H 'Content-Type: application/json' --data-binary "$3") && return 0
-  out=$(jq -r '.message // empty' <<<"$out" 2>/dev/null || printf '%s' "$out")
-  [ -z "$out" ] || printf 'Forgejo: %s\n' "$out" >&2
-  return 1
-}
+# fj_send METHOD PATH JSON: one authed write to the PR's Forgejo repo; a refusal ends stderr with Forgejo's reason.
+fj_send() { pr_op fj-send "$@"; }
 
-# pr_view FIELDS JQ: `gh pr view --json FIELDS -q JQ`; on Forgejo the API's PR in gh's field names,
-# so one query reads both. Forgejo's mergeable reads false while it is still checking a pushed head,
-# so false is UNKNOWN: catch_up polls it out, and the merge step names a real conflict.
-pr_view() {
-  [ -n "$fj" ] || { gh pr view "$pr" "${R[@]}" --json "$1" -q "$2"; return; }
-  local raw
-  raw=$(so_forgejo_get "$fj" "pulls/$pr") || return 1
-  jq -r '{state: (if .merged then "MERGED" elif .state == "open" then "OPEN" else "CLOSED" end),
-          baseRefName: .base.ref, url: .html_url, headRefOid: .head.sha, headRefName: .head.ref,
-          isCrossRepository: (.head.repo.full_name != .base.repo.full_name), body: (.body // ""),
-          mergeable: (if .mergeable then "MERGEABLE" else "UNKNOWN" end),
-          createdAt: .created_at, mergedAt: .merged_at, labels: [.labels[]? | {name}],
-          mergeCommit: {oid: (.merge_commit_sha // "")}} | '"$2" <<<"$raw"
-}
+# pr_view FIELDS JQ: `gh pr view --json FIELDS -q JQ`; on Forgejo the API's PR in gh's field names.
+pr_view() { pr_op pr-view "$@"; }
 
-# pr_edit_body: stdin becomes the PR body.
+# pr_edit_body: stdin becomes the PR body (after the held token's line).
 pr_edit_body() {
-  [ -n "$fj" ] || { gh pr edit "$pr" "${R[@]}" --body-file -; return; }
-  fj_send PATCH "pulls/$pr" "$(jq -Rsc '{body: .}')"
+  { printf '%s\n' "${SO_FORGEJO_TOKEN-}"; cat; } |
+    forge_env pr-edit-body --pr "$pr" --repo "${R[1]-}" --fj "${fj-}" --pr-ref "${pr_ref-}"
 }
 
 # pr_merge HEAD: merge pinned to HEAD, the full sha (Forgejo answers 409 to a short one). A GitHub
@@ -292,91 +279,34 @@ pr_open_pending() {
     | "\(.number) \(.headRefOid)"' <<<"$out"
 }
 
-# pr_files: the PR's changed paths, one a line, a rename's old path too (moving a file out of a
-# Judge authority name is critical, validate_gate).
+# pr_files: the PR's changed paths, one a line, a rename's old path too. GitHub: so_gh_pr_files, which reads a diff
+# too big for GitHub from this checkout.
 pr_files() {
-  [ -n "$fj" ] || { gh_pr_files; return; }
-  local page=1 got
-  while got=$(so_forgejo_get "$fj" "pulls/$pr/files?limit=$SO_FORGEJO_PAGE&page=$page"); do
-    jq -r '.[] | .filename, (.previous_filename // empty)' <<<"$got"
-    [ "$(jq length <<<"$got")" -ge "$SO_FORGEJO_PAGE" ] || return 0
-    page=$((page + 1))
-  done
-  return 1
+  [ -n "$fj" ] || { so_gh_pr_files "${pr_ref%#*}" "$pr" . "$remote"; return; }
+  pr_op pr-files
 }
 
-# gh_pr_files: pr_files on GitHub (so_gh_pr_files, which reads a diff too big for GitHub from this checkout).
-gh_pr_files() { so_gh_pr_files "${pr_ref%#*}" "$pr" . "$remote"; }
-
-# pr_statuses SHA: the commit's statuses as one JSON array, every page (CI statuses posted after a
-# verdict would push it off the first one); Forgejo's own list, not so_forgejo_checks, which reads a
-# warning as a pass.
-pr_statuses() {
-  if [ -n "$fj" ]; then so_forgejo_statuses "$fj" "$1"
-  else gh api "repos/${pr_ref%#*}/commits/$1/statuses?per_page=100" --paginate | jq -cs 'add // []'; fi
-}
+# pr_statuses SHA: the commit's statuses as one JSON array, every page.
+pr_statuses() { pr_op pr-statuses "$@"; }
 
 # pr_post_status SHA STATE CONTEXT DESCRIPTION: one commit status on SHA; a refusal ends stderr with the forge's reason.
-pr_post_status() {
-  if [ -n "$fj" ]; then
-    fj_send POST "statuses/$1" "$(jq -nc --arg s "$2" --arg c "$3" --arg d "$4" '{state: $s, context: $c, description: $d}')"
-  else
-    gh api "repos/${pr_ref%#*}/statuses/$1" -X POST -f "state=$2" -f "context=$3" -f "description=$4" >/dev/null
-  fi
-}
+pr_post_status() { pr_op pr-post-status "$@"; }
 
-# mirror_of OWNER/REPO: HOST/OWNER/REPO of the Forgejo pull mirror the project map names for that GitHub
-# repo (its tracker's forgejo_mirror, on forges.forgejo); rc 1 when it names none. A new key, since a
-# tracker's forgejo slug marks the repo Forgejo-canonical (so_mapped_repos).
-mirror_of() {
-  jq -er --arg r "$1" '(.forges.forgejo // "") as $h | select($h != "")
-    | first((.trackers // {})[] | objects | select((.github // "" | ascii_downcase) == ($r | ascii_downcase)) | .forgejo_mirror // empty)
-    | "\($h)/\(.)"' "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" 2>/dev/null
-}
+# mirror_of OWNER/REPO: HOST/OWNER/REPO of the Forgejo pull mirror the project map names for that GitHub repo; rc 1
+# when it names none.
+mirror_of() { forge_env mirror-of -- "$1"; }
 
-# mirror_sync: after a GitHub merge, POST mirror-sync on the repo's Forgejo pull mirror (mirror_of), so a
-# job that reads the mirror sees the merge now, not at the mirror's next pull, up to 10 minutes on: the
-# private repo's queue-doc reads public main there (.dotfiles-private#358 after #5320, ar-8672). The POST
-# only queues the pull, so the mirror is read for the merge commit, MIRROR_TRIES times MIRROR_POLL apart.
-# The landing is done, so a refusal or a slow pull is a line, never a failure, and a proxy refusal is
-# tried once (SO_FORGEJO_GATE_TRIES). Forgejo asks write on the mirror for the POST.
+# mirror_sync: after a GitHub merge, ask the repo's Forgejo pull mirror to sync and read it for the merge commit,
+# MIRROR_TRIES times MIRROR_POLL apart; the line saying how it went, never a failure.
 mirror_sync() {
-  [ -z "$fj" ] || return 0
-  local m out err try=1 SO_FORGEJO_GATE_TRIES=1
-  m=$(mirror_of "${pr_ref%#*}") || return 0
-  if ! so_forgejo_auth "$m"; then
-    out=$SO_FORGEJO_ERR
-  else
-    err=$(scratch_mktemp) || return 0
-    if out=$(so_forgejo_get "$m" mirror-sync -X POST 2>"$err"); then
-      rm -f "$err"
-      until so_forgejo_get "$m" "git/commits/$merged" >/dev/null 2>&1; do
-        if [ "$try" -ge "$MIRROR_TRIES" ]; then
-          echo "mirror: asked $m to sync, and it still lacks ${merged:0:8} after $(((MIRROR_TRIES - 1) * MIRROR_POLL))s; a job that reads it may see the old $base"
-          return 0
-        fi
-        sleep "$MIRROR_POLL"
-        try=$((try + 1))
-      done
-      echo "mirror: $m has ${merged:0:8}"
-      return 0
-    fi
-    # Forgejo's reason is .message in the body; a refusal before Forgejo (no answer, the proxy) is curl's or so_forgejo_get's last stderr line.
-    out=$(jq -r '.message // empty' <<<"$out" 2>/dev/null) || out=''
-    [ -n "$out" ] || out=$(lastline "$(<"$err")")
-    rm -f "$err"
-  fi
-  echo "mirror: $m not synced (${out:-no answer}); it pulls on its own interval"
+  [ -n "$fj" ] || forge_store mirror-sync --tries "$MIRROR_TRIES" --poll "$MIRROR_POLL" -- "${pr_ref%#*}" "$merged" "$base"
 }
 
 # pr_open_store OP ARGS...: the open-PR search a full landing's gates run, as `agent-land store` ops (fleet
 # src/land/open_prs.rs, which keeps each step's why): GitHub's search of the PR's owner and a dotfiles landing's pair,
 # every open Forgejo PR of the owner through agent-core's client, each PR once in gh's JSON shape plus forge (gh or
-# fj); exit 1 with the line saying why not. The forge settings it reads are exported to it, as fleet_forge does.
-pr_open_store() (
-  export SO_FORGEJO_HOSTS AGENTCTL_CONF_DIR SO_CURL SO_RBW SO_FORGEJO_ENTRY SO_FORGEJO_GATE_WAIT SO_FORGEJO_GATE_TRIES SCHEDULES_SYNC
-  land_store "$1" --pr-ref "$pr_ref" --fj "${fj-}" --pub "$PUB" --priv "${OVERLAY_PRIVATE:-$PRIV}" "${@:2}"
-)
+# fj); exit 1 with the line saying why not.
+pr_open_store() { forge_env "$1" --pr-ref "$pr_ref" --fj "${fj-}" --pub "$PUB" --priv "${OVERLAY_PRIVATE:-$PRIV}" "${@:2}"; }
 
 # pr_open_naming ITEM [OWNER]: the open PRs whose body may name ITEM (op open-prs-naming; OWNER searches that Forgejo
 # owner alone, ar-8123). A failed read re-runs with --store-ok only while the forgejo hold stands for this item
@@ -438,9 +368,7 @@ pr_checks_watch() {
 }
 
 # pr_head_checks SHA: Forgejo's statuses on SHA in gh's check shape, for pr-ci.sh's ci.
-pr_head_checks() {
-  so_forgejo_checks "$fj" "$1" 2>&1
-}
+pr_head_checks() { pr_op pr-head-checks "$@" 2>&1; }
 
 # pr_reopen: close and reopen the PR, so GitHub sends a reopened event and starts its pull_request runs
 # (outage_retrigger). GitHub only. A reopen that fails leaves the PR closed, so it stops at checks naming
@@ -457,37 +385,13 @@ pr_wait_checks() {
   wait_checks
 }
 
-# pr_branch_policy REPO BASE: what BASE asks of a head's checks, into strict (a head behind it is
-# refused), required (a head with no passing status is refused) and required_names (the contexts
-# GitHub names), each as checks_policy leaves it; strict and required start at yes and no.
-# Forgejo: the protection rule named BASE. enable_status_check refuses a head without passing
-# statuses (required), block_on_outdated_branch a head that is behind (strict); none: neither.
-# Reading the rules takes repo admin, which a fleet token lacks (a 403 on home-config, ar-10593), so
-# an unread rule falls back to BASE's own branch read: its enable_status_check gives required, and
-# strict is no, since Forgejo's merge itself refuses a head block_on_outdated_branch finds behind.
+# pr_branch_policy REPO BASE: what BASE asks of a head's checks, into strict (a head behind it is refused),
+# required (a head with no passing status is refused), required_names (the contexts GitHub names) and queue, each
+# as checks_policy leaves it when the read sets none; strict and required start at yes and no. Op branch-policy,
+# whose source keeps each forge's read and why.
 pr_branch_policy() {
-  local repo=$1 base=$2 out
-  if [ -n "$fj" ]; then
-    if out=$(so_forgejo_get "$fj" branch_protections 2>/dev/null); then
-      ! jq -e --arg b "$base" 'any(.[]; .rule_name == $b and .enable_status_check)' <<<"$out" >/dev/null 2>&1 || required=yes
-      jq -e --arg b "$base" 'any(.[]; .rule_name == $b and .block_on_outdated_branch)' <<<"$out" >/dev/null 2>&1 || strict=no
-      return 0
-    fi
-    out=$(so_forgejo_get "$fj" "branches/$base" 2>/dev/null) || return 0
-    ! jq -e '.enable_status_check == true' <<<"$out" >/dev/null 2>&1 || required=yes
-    strict=no
-    return 0
-  fi
-  out=$(gh api "repos/$repo/rules/branches/$base" 2>/dev/null) || return 0
-  ! jq -e 'any(.[]; .type == "merge_queue")' <<<"$out" >/dev/null 2>&1 || queue=yes
-  ! jq -e 'any(.[]; .type == "required_status_checks" and (.parameters.required_status_checks // [] | length) > 0)' <<<"$out" >/dev/null 2>&1 || required=yes
-  required_names=$(jq -c '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context]' <<<"$out" 2>/dev/null) || required_names='[]'
-  jq -e 'all(.[]; .type != "required_status_checks" or .parameters.strict_required_status_checks_policy != true)' <<<"$out" >/dev/null 2>&1 || return 0
-  if out=$(gh api "repos/$repo/branches/$base/protection" 2>&1); then
-    ! jq -e '(.required_status_checks.contexts // []) + (.required_status_checks.checks // []) | length > 0' <<<"$out" >/dev/null 2>&1 || required=yes
-    required_names=$(jq -c --slurpfile r <(printf '%s\n' "$required_names") '$r[0] + (.required_status_checks.contexts // []) + [(.required_status_checks.checks // [])[]?.context] | unique' <<<"$out" 2>/dev/null) || required_names='[]'
-    jq -e '.required_status_checks.strict == true' <<<"$out" >/dev/null 2>&1 || strict=no
-  else
-    case "$out" in *'(HTTP 404)'*) strict=no ;; esac
-  fi
+  local k v
+  while read -r k v; do
+    case $k in strict | required | required_names | queue) printf -v "$k" '%s' "$v" ;; esac
+  done < <(pr_op branch-policy "$1" "$2")
 }

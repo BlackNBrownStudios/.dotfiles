@@ -13,15 +13,19 @@
 //!   read (`open_prs`), a JSON list on stdout or the line saying why not with exit 1. Both take the
 //!   landing as `--pr-ref --fj --pub --priv`; naming reads a held Forgejo token on stdin and takes
 //!   `--store-ok` (a failed Forgejo read may read the PR store), listed reads naming's list on stdin.
+//! - The PR reads and writes of the forge adapter (fj-detect, fj-send, pr-view, pr-edit-body,
+//!   pr-files, pr-statuses, pr-post-status, pr-head-checks, branch-policy, mirror-of, mirror-sync):
+//!   `pr`, whose doc lists each.
 
 use super::open_prs::{self, Ctx, Live};
 use super::plumb::{self, Forge};
+use super::pr;
 use crate::call::{emit, front, Call};
 
 /// The op's answer is "no": the bash function it replaced returned 1.
-const NO_ANSWER: i32 = 1; // mechanism: the exit code the replaced bash functions returned for "no"
+pub(super) const NO_ANSWER: i32 = 1; // mechanism: the exit code the replaced bash functions returned for "no"
 
-fn words(c: &Call, n: usize) -> Result<(), String> {
+pub(super) fn words(c: &Call, n: usize) -> Result<(), String> {
     if c.words.len() == n {
         Ok(())
     } else {
@@ -47,7 +51,7 @@ fn takes(op: &str, k: &str) -> bool {
         "origin-owner" => k == "--forge",
         "open-prs-naming" => OPEN_FLAGS.contains(&k) || k == "--owner" || k == "--store-ok",
         "open-prs-listed" => OPEN_FLAGS.contains(&k),
-        _ => false,
+        _ => pr::takes(op, k),
     }
 }
 
@@ -88,6 +92,9 @@ fn open_prs(c: &Call) -> Result<i32, String> {
 
 fn dispatch(c: &Call) -> Result<i32, String> {
     c.refuse_unless(|k| takes(&c.op, k))?;
+    if pr::owns(&c.op) {
+        return pr::dispatch(c);
+    }
     match c.op.as_str() {
         "open-prs-naming" | "open-prs-listed" => open_prs(c),
         "net-error" => {

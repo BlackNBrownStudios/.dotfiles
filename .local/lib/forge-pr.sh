@@ -16,13 +16,12 @@ declare -F so_forgejo_hosts >/dev/null || . "$_FORGE_PR_LIB/origin-repo.sh" || r
 declare -F fan_out >/dev/null || . "$_FORGE_PR_LIB/fan-out.sh" || return 1   # fan_out, for so_forgejo_pages
 
 # The Forgejo client is fleet-forge (fleet_forge, origin-repo.sh), agent-core's forge module; the
-# so_forgejo_* functions here are one-line calls of it (so_forgejo_statuses pages in fleet-forge too), but for
+# so_forgejo_* functions here are one-line calls of it, but for
 # so_forgejo_pages and so_branch_prs, which page in bash over so_forgejo_get (in parallel on fan_out, and
 # bounded by since) until P16 moves paging. SO_FORGEJO_ERR says why so_forgejo_auth failed:
 # rc 1 = no token or the read failed (worth a retry), rc 2 = the host is not listed (never called).
 # Seams: SO_CURL SO_RBW SO_FORGEJO_ENTRY SO_FORGEJO_GATE_WAIT SO_FORGEJO_GATE_TRIES.
-# agent-land's forge.sh still pages pulls/N/files and the issue search itself, so it keeps the page size
-# here, Forgejo's MAX_RESPONSE_ITEMS (fleet-forge's PAGE is the same 50) until P16 moves those reads.
+# The page size of those bash pages, Forgejo's MAX_RESPONSE_ITEMS (fleet-forge's PAGE is the same 50).
 SO_FORGEJO_PAGE=50
 # so_forgejo_pr HOST/OWNER/REPO NUMBER - one PR in the `gh pr view --json
 # state,headRefName,headRefOid,body,createdAt,mergedAt,additions,deletions,changedFiles,mergeCommit` shape (headRefName
@@ -35,9 +34,6 @@ so_forgejo_pr() { fleet_forge pr "$1" "$2"; }
 # and Actions run only the newest post is kept (agent-core forge/api.rs checks, ar-5884). A failed page
 # fails the read, which callers retry as a lost one.
 so_forgejo_checks() { fleet_forge checks "$1" "$2"; }
-# so_forgejo_statuses <repo> <sha> -> every commit status on <sha> as one JSON array, all pages; a failed
-# page fails the read.
-so_forgejo_statuses() { fleet_forge statuses "$1" "$2"; }
 
 # so_pr_view <owner/repo#N or N> <checkout> <fields> <jq> -> <jq> over the PR's <fields>, as `gh pr view -q`
 # prints it; fails when its forge cannot be read, 3 when gh says the PR does not exist (so_gh_pr_view).
@@ -209,7 +205,7 @@ so_repo_here() { so_repo_remote "$@" >/dev/null; }
 # with a one-line reason on stdout, so a caller that logs the last line never logs an empty one. Why: a train
 # carrying two rebuilt 1M-line scenes never landed (unity-core-playground #3231, 2026-11-24), a large workflows PR
 # went unstamped (ar-8572), and its log line read "()" (ar-9057).
-# Callers: agent-land (gh_pr_files), fleet-dispatch (stamp_workflow_scope).
+# Callers: agent-land (pr_files), fleet-dispatch (stamp_workflow_scope).
 so_gh_pr_files() {
   local out oids base head diff err why cause
   # stdout only: gh's stderr carries a hint even on success, and on a failure the API's error body is on stdout.
