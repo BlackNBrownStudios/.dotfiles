@@ -607,15 +607,9 @@ CAL_FLAGS=(--cal-min-n "$BENCH_CAL_MIN_N" --cal-lo "$BENCH_CAL_MIN" --cal-hi "$B
 JQ_LIB="$JQ_EPOCH"'
 def median: sort | length as $n | if $n == 0 then null
   elif $n % 2 == 1 then .[($n - 1) / 2] else (.[$n / 2 - 1] + .[$n / 2]) / 2 end;
-def p90: sort | if length == 0 then null else .[(length * 0.9 | ceil) - 1] end;   # nearest rank
 def iso: strflocaltime("%Y-%m-%dT%H:%M:%S%z");
 def hm: if . == null then "-" else strflocaltime("%a %H:%M") end;
 def round1: . * 10 | round / 10;
-def round2: . * 100 | round / 100;
-# A step reasons as {reason, n}, the 3 most common first (the why of fleet-bench pipeline); tally counts bare reason strings.
-def top: group_by(.reason) | map({reason: .[0].reason, n: (map(.n) | add)}) | sort_by(-.n, .reason) | .[:3];
-def tally: map({reason: ., n: 1}) | top;
-def ownerless: select(.mode != "job" and .state != "queued" and (.session // "") == "" and (.sessions // "") == "" and .validate_live != true);   # on items_owned items (lib/chain.sh): validate_live marks a review item with an active validate item (its validate: or one after: it)
 def ep: if . == null or . == "" then null else (sub("\\.[0-9]+"; "") | fromdateiso8601? // null) end;   # a queue or gh time
 def tagged($t): (" " + (.tags // "") + " ") | contains(" \($t) ");
 # A canary score on the claude baseline: claude as dispatch runs it. A claude lane pins an effort (canary queue), so it is never pooled in,
@@ -649,7 +643,7 @@ def wilson($k; $n): if ($n // 0) == 0 or $k == null or $k > $n then null else 3.
 def ci_cell($r; $ci; $n): if $r == null then "-" else "\($r)" + (if $ci then " (\($ci.lo)-\($ci.hi), n \($n))" else "" end) end;
 # vs_ci($a; $b): where interval $a sits against $b: above, below, or overlap (no rank between them); null without both.
 def vs_ci($a; $b): if $a == null or $b == null then null elif $a.lo > $b.hi then "above" elif $a.hi < $b.lo then "below" else "overlap" end;
-def hold_key: "fix(hold): \(.name) went red";
+def hold_key: "fix(hold): \(.name) went red";   # the hold rows of fleet-triage (lib/triage.sh); fleet-bench reads its own through the store op hold-keys
 def ratio($a; $b): if $b == 0 then null else ($a / $b * 1000 | round) / 1000 end;   # 3 places, null over none
 # landed, rated: the stamped outcome of a done item (agent-queue, fleet src/queue/outcome.rs); rated is what a landed rate is over
 # landed, rated, sids, prkeys, itemkey and ep have a copy in src/bench/items.rs, which skills and landed read until models is ported.
@@ -664,9 +658,6 @@ def move($b; $a; $dir; $flat): if $b == null or $a == null or $dir == 0 then "-"
   else (if $b == 0 then (if $a == 0 then 0 else ($a | if . > 0 then 1 else -1 end) end)
         else ($a - $b) / ($b | fabs) end) as $rel
   | if ($rel | fabs) <= $flat then "flat" elif $rel * $dir > 0 then "improved" else "regressed" end end;
-def dur: if . >= 3600 then "\(. / 3600 | round1)h" else "\(. / 60 | round)m" end;
-def run_rows: split("\n") | map(select(. != "") | split("\t")
-  | {s: ((.[0] | tonumber) - (.[1] | tonumber)), res: .[2], branch: .[5], repo: .[6]});
 def total(f): map(f // 0) | add // 0;
 def key: "\(.repo)#\(.number)";
 # the lowercase owner/repo#N an item names (prkeys); the repo of a Forgejo row also carries its host

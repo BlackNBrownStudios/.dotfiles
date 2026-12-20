@@ -19,53 +19,13 @@ cmd_throughput() {
   snap=$(prom_snapshot "$to") || snap='null'
   merges=$(merge_rows "$to" "$from")
   # The exporter's own quantiles over the jobs finished in 24h, GitHub's runners' as pool github-hosted (POOL_HOSTED); a fixture has none.
-  [ -n "${BENCH_PROM_TSV:-}" ] || queue=$(prom_q "label_replace(github_job_queue_seconds, $POOL_HOSTED)" "$to" | jq -r '.data.result[] | [.metric.pool, .metric.quantile, .value[1]] | @tsv')
-  # Merges and the snapshot grow with the window and the fleet, so they go by file, never --arg (128 KB each).
-  # bounded: a number, flag or timestamp
-  jq -rn --slurpfile a <(printf '%s\n' "$from") --slurpfile b <(printf '%s\n' "$to") --slurpfile sf <(printf '%s\n' "$snap") --rawfile m <(printf '%s\n' "$merges") \
-      --arg q "$queue" --arg at "$at" --argjson rdead "$([ -f "$BENCH_RUNS_TSV" ] && [ -r "$BENCH_RUNS_TSV" ] && echo false || echo true)" \
-      --rawfile r <(runs_between "$from" "$to") "$JQ_LIB"'
-    $sf[0] as $s | (($b[0] - $a[0]) / 3600) as $h | (if $at == "" then "at \($b[0] | hm)" else $at end) as $at
-    | ($q | split("\n") | map(select(. != "") | split("\t")) | reduce .[] as $x ({}; .[$x[0]][$x[1]] = ($x[2] | tonumber))) as $wait
-    # A pool line for every pool the cc:pool_* rules name: one with slots, one with jobs waiting or running
-    # now, or one that ran jobs in 24h. The hosted pool has no slot row, so reading slots alone left its live
-    # waiting count off the report beside a 24h p50 of 0m (ar-5963). "now" is live; "(24h)" is the exporter
-    # quantile over finished jobs, a different window, so a 0m p50 beside jobs waiting now is no contradiction.
-    # With --to, the snapshot is of that moment, so it reads "at <time>" instead of "now".
-    | ([($s // {}) | (.["cc:pool_slots"] // {} | to_entries[] | select(.value > 0) | .key),
-        ((.["cc:pool_waiting"], .["cc:pool_busy"]) // {} | to_entries[] | select(.value > 0) | .key),
-        (.["cc:pool_done_24h"] // {} | to_entries[] | select(.value > 0) | .key)] | unique) as $pools
-    | ($r | run_rows) as $runs
-    | ($runs | map(select(.res != "pass"))) as $bad
-    | "window: \($a[0] | hm) -> \($b[0] | hm) (\($h | round1)h)",
-      # a host with no run ledger (no playground runs there) is unread, never zero failed runs
-      (if $rdead then "local runs unread: the run ledger is missing on this host"
-       elif ($runs | length) == 0 then "local runs: none recorded"
-       else "local runs: \($runs | length / $h | round1)/h, \($bad | length * 100 / ($runs | length) | round)% not passed, editor \(($runs | map(.s) | add) / 3600 | round1)h, of which on runs not passed \((($bad | map(.s) | add) // 0) / 3600 | round1)h" end),
-      ($m | split("\n") | map(select(. != "") | split("\t"))
-       | (map(select(.[0] | startswith("!")) | .[0][1:]) | unique) as $unread
-       | (map(select((.[0] | startswith("!") | not) and (.[1] | tonumber) > $a[0] and (.[1] | tonumber) <= $b[0])) | group_by(.[0])
-          | if length > 0 then "merges/h: " + (map("\(.[0][0]) \(length / $h | round1)") | join(", "))
-            elif ($unread | length) > 0 then "merges: none in the repos read"
-            else "merges: none" end),
-         # a project with no repo in the map, or no clone here that fetches, is unread, never counted as no merges
-         (if $unread == ["project-map"] then "merges unread: the project map is unreadable"
-          elif ($unread | length) > 0 then "merges unread (no mapped repo, or no clone here that fetches): \($unread | join(", "))"
-          else empty end)),
-      (if $s == null then "pool and hosts: prometheus unreadable"
-       else ($pools[] | . as $p
-             | "pool \($p): \($at) \($s["cc:pool_waiting"][$p] // 0) waiting"
-               + (if (($s["cc:pool_slots"][$p] // 0) > 0) or ($s["cc:pool_busy"] // {} | has($p)) then ", \($s["cc:pool_busy"][$p] // 0) running" else "" end)
-               + (if $s["cc:pool_oldest_wait_seconds"][$p] then ", oldest \($s["cc:pool_oldest_wait_seconds"][$p] | dur)" else "" end)
-               + (if $wait[$p]["0.5"] != null and $wait[$p]["0.9"] != null then "; finished jobs waited p50 \($wait[$p]["0.5"] | dur), p90 \($wait[$p]["0.9"] | dur) (24h)" else "" end)),
-            "hosts, load per core: " + ($s["cc:host_load1"] // {} | to_entries | map(select(($s["cc:host_cores"][.key] // 0) > 0) | {k: .key, v: (.value / $s["cc:host_cores"][.key])})
-               | map(select(.v >= 0.5)) | sort_by(-.v) | if length == 0 then "all under 0.5x" else map("\(.k) \(.v | round1)x") | join(", ") end)
-       end),
-      # A wait the exporter reports with no pool line of its own: a subset by a shard label (unity-gate,
-      # unity-full), which no cc:pool_* rule names. It is its own query, so with the snapshot unreadable
-      # every pool prints here. unity-queue-wait reads the gate one (ar-3437).
-      ($wait | keys[] | . as $p | select(($pools | index($p) | not) and $wait[$p]["0.5"] != null and $wait[$p]["0.9"] != null)
-       | "wait \($p): finished jobs waited p50 \($wait[$p]["0.5"] | dur), p90 \($wait[$p]["0.9"] | dur) (24h)")'
+  [ -n "${BENCH_PROM_TSV:-}" ] || queue=$(prom_q "label_replace(github_job_queue_seconds, $POOL_HOSTED)" "$to")
+  # Merges and the snapshot grow with the window and the fleet, so they go by file, never an argument (128 KB each).
+  # A host with no run ledger (no playground runs there) has its runs unread, never zero failed runs.
+  local ledger=missing
+  [ -f "$BENCH_RUNS_TSV" ] && [ -r "$BENCH_RUNS_TSV" ] && ledger=read
+  bench_store throughput-text --from "$from" --to "$to" --at "$at" --snap <(printf '%s\n' "$snap") \
+    --merges <(printf '%s\n' "$merges") --queue <(printf '%s\n' "$queue") --runs <(runs_between "$from" "$to") --ledger "$ledger"
 }
 
 # throughput --check [--to T] -> one line on the queue items that closed ok (not jobs) in the 24h to T (now), rc 1
@@ -528,17 +488,12 @@ epics_json() {
 # epics_sample <now>: freeze the baselines and write the scores this sample owes, and say how
 # many. Each score goes to its project's outcomes/<p>/epics/scores.jsonl.
 epics_sample() {
-  local t="$1" ej fr sc p
+  local t="$1" ej fr sc
   ej=$(epics_json "$t") || return 1
   fr=$(bench_store epic-freeze --now "$t" <<<"$ej") || return 1
   sc=$(bench_store epic-score --now "$t" <<<"$ej") || return 1
   [ -n "$fr" ] && printf '%s\n' "$fr" >> "$EPIC_BASELINES"
-  if [ -n "$sc" ]; then
-    for p in $(jq -r .project <<<"$sc" | sort -u); do
-      mkdir -p "$BENCH_OUTCOMES_DIR/$p/epics"
-      jq -c --arg p "$p" 'select(.project == $p)' <<<"$sc" >> "$BENCH_OUTCOMES_DIR/$p/epics/scores.jsonl"
-    done
-  fi
+  [ -n "$sc" ] && bench_store epics-split --dir "$BENCH_OUTCOMES_DIR" <<<"$sc"
   say "epics: $(grep -c . <<<"$fr") baselines frozen, $(grep -c . <<<"$sc") scored"
 }
 

@@ -944,6 +944,21 @@ pub fn epic_score(doc: &Value, t: i64) -> Result<Vec<Value>, String> {
     Ok(out)
 }
 
+/// epics_sample's split of the scores: each project's lines (compact, newline-ended), by project
+/// name, for its `epics/scores.jsonl`. A score whose project is not text goes nowhere, as its
+/// `select(.project == $p)` matched none.
+pub fn score_files(scores: &[Value]) -> Vec<(String, String)> {
+    let mut by: std::collections::BTreeMap<String, String> = Default::default();
+    for s in scores {
+        if let Value::Str(p) = s.at("project") {
+            let file = by.entry(p.clone()).or_default();
+            file.push_str(&s.to_json());
+            file.push('\n');
+        }
+    }
+    by.into_iter().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1221,5 +1236,26 @@ mod tests {
     fn epics_without_projects_fail_as_jq_does() {
         assert!(epic_freeze(&v(r#"{"projects":null}"#), 1).is_err());
         assert!(epic_score(&v(r#"{"projects":[{"epics":3}]}"#), 1).is_err());
+    }
+
+    #[test]
+    fn score_files_split_by_project() {
+        let rows = [
+            v(r#"{"project":"b","n":1}"#),
+            v(r#"{"project":"a","n":2}"#),
+            v(r#"{"project":null}"#),
+            v(r#"{"project":"b","n":3}"#),
+        ];
+        let files = score_files(&rows);
+        assert_eq!(
+            files,
+            vec![
+                ("a".to_string(), "{\"project\":\"a\",\"n\":2}\n".to_string()),
+                (
+                    "b".to_string(),
+                    "{\"project\":\"b\",\"n\":1}\n{\"project\":\"b\",\"n\":3}\n".to_string()
+                ),
+            ]
+        );
     }
 }
