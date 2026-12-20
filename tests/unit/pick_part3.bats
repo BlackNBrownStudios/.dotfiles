@@ -20,7 +20,7 @@ load 'pick'
   local fix="$BATS_TEST_TMPDIR/repo" wf
   mkdir -p "$fix/tests/unit" "$fix/.local/lib" "$fix/.github/workflows"
   cp "$SUBJECT" "$fix/tests/pick.sh"
-  cp "$BATS_TEST_DIRNAME/../../.local/lib/test-pick.sh" "$BATS_TEST_DIRNAME/../../.local/lib/uncomment.sh" "$fix/.local/lib/"
+  picker_libs "$fix"
   : >"$fix/tests/broad.txt"
   printf '@test "a" {\n  run tests.yml\n}\n' >"$fix/tests/unit/a.bats"
   printf '@test "b" {\n  run nothing\n}\n' >"$fix/tests/unit/b.bats"

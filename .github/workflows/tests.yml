@@ -512,6 +512,33 @@ jobs:
               base=$QUEUE_BASE ;;
           esac
           echo "PICK_BASE=$base" >>"$GITHUB_ENV"
+      # The picker's agent-core (uncomment.sh runs its `pick uncomment`): the pick base's fleet fronts
+      # from the LAN registry, where queue-bin saved them under the base's own fleet-bin.sh key (as
+      # queue-bin-base reads them), so neither pick job waits on a build. It is the base's build, not
+      # this change's: tests/pick.sh runs the whole tier for a change to the picker's Rust half, and for
+      # an agent-core that is missing or does not run the verb (a hosted fork run, a registry miss).
+      - &pick-core-key
+        name: The pick base's fronts' key
+        id: core-key
+        if: env.PICK_BASE != '' && runner.environment == 'self-hosted'
+        run: |
+          if ! git show "$PICK_BASE:.github/actions/fleet-bin/fleet-bin.sh" >"$RUNNER_TEMP/fleet-bin-base.sh" ||
+            ! key=$(bash "$RUNNER_TEMP/fleet-bin-base.sh" key "$PICK_BASE"); then
+            echo "::warning::the pick base $PICK_BASE gave no fronts key, so the pick runs the whole tier"
+            exit 0
+          fi
+          echo "key=$key" >>"$GITHUB_OUTPUT"
+          { echo 'paths<<EOF'; .github/actions/fleet-bin/fleet-bin.sh fronts; echo EOF; } >>"$GITHUB_OUTPUT"
+      - &pick-core
+        name: Restore the pick base's agent-core
+        if: steps.core-key.outputs.key != ''
+        uses: ./.github/actions/cargo-cache
+        with:
+          name: fleet-bin
+          paths: ${{ steps.core-key.outputs.paths }}
+          key: ${{ steps.core-key.outputs.key }}
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # The pick line ("picked N of M" or "full: <why>") and each tier's shard count go on the
       # run's Summary page. The base is the pick base step's (PICK_BASE). A
       # file the picker misses stays untested on main until the three-hourly schedule runs every
@@ -624,6 +651,8 @@ jobs:
         timeout-minutes: 2
         with: *text-only
       - *pick-base
+      - *pick-core-key
+      - *pick-core
       # The rust, notes, ui and fail-before jobs take a pod only when they have work (ar-7070). At the
       # 2026-11-30 peak 74 of 143 rust runs and 92 of 143 fail-before runs picked nothing and ended
       # within 45 s, each a pod the shared quota arc-repo-room counted while shards waited for room.

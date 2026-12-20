@@ -13,7 +13,7 @@ fixture() {
   FIX="$BATS_TEST_TMPDIR/repo"
   mkdir -p "$FIX/tests/unit/tool" "$FIX/tests/helpers/stubs" "$FIX/.local/lib" "$FIX/.local/bin"
   cp "$SUBJECT" "$FIX/tests/pick.sh"
-  cp "$BATS_TEST_DIRNAME/../../.local/lib/"{test-pick,uncomment,crate-links}.sh "$FIX/.local/lib/"
+  picker_libs "$FIX" crate-links
   printf 'unit/broad.bats\n' >"$FIX/tests/broad.txt"
   printf 'sandbox_init() { :; }\n' >"$FIX/tests/helpers/sandbox.bash"
   printf '#!/usr/bin/env bash\necho stub\n' >"$FIX/tests/helpers/stubs/svcctl"
@@ -28,7 +28,7 @@ fixture() {
   printf 'with_svc() {\n  svcctl --user start x\n}\nsay_svc() {\n  echo "run svcctl --user stop x to end it"\n}\n' >"$FIX/.local/lib/svc.sh"
   printf '#!/usr/bin/env bash\n. "$HOME/.local/lib/svc.sh"\nwith_svc\n' >"$FIX/.local/bin/alpha-tool"
   printf '#!/usr/bin/env bash\n. "$HOME/.local/lib/svc.sh"\nsay_svc\n' >"$FIX/.local/bin/beta-tool"
-  chmod +x "$FIX/.local/bin/"* "$FIX/tests/helpers/stubs/svcctl"
+  chmod +x "$FIX/.local/bin/"{alpha,beta}-tool "$FIX/tests/helpers/stubs/svcctl"
   t() { printf '%s\n@test "t" {\n  %s\n}\n' "$2" "$3" >"$FIX/tests/unit/$1.bats"; }
   t direct "load '../helpers/sandbox'" 'run svcctl status'
   t stubs "load '../helpers/sandbox'" "stub svcctl 'exit 1'"
@@ -57,6 +57,17 @@ change() { echo "$2" >>"$FIX/$1" && git -C "$FIX" -c user.name=t -c user.email=t
   # beta-tool sources the lib too, but only prints the stub's name: it runs no stub.
   assert_output "$(printf 'unit/%s.bats\n' alias broad direct runs_alpha stubs)"
   [[ "$stderr" == *"unit: picked 5 of 10 files"* ]]
+}
+
+
+@test "a picker agent-core that does not run pick uncomment runs the whole tier, never an empty read (P199)" {
+  fixture
+  change tests/helpers/stubs/svcctl 'echo more'
+  ln -sfn /bin/false "$FIX/.local/bin/agent-core"
+  run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
+  assert_success
+  [ "${#lines[@]}" -eq 10 ]
+  [[ "$stderr" == *"full: the picker's agent-core ("*"/.local/lib/../bin/agent-core) does not run pick uncomment"* ]]
 }
 
 
