@@ -60,14 +60,14 @@ change() { echo "$2" >>"$FIX/$1" && git -C "$FIX" -c user.name=t -c user.email=t
 }
 
 
-@test "a picker agent-core that does not run pick uncomment runs the whole tier, never an empty read (P199)" {
+@test "a picker agent-core that cannot read the source graph runs the whole tier, never an empty read (P199, P212)" {
   fixture
   change tests/helpers/stubs/svcctl 'echo more'
   ln -sfn /bin/false "$FIX/.local/bin/agent-core"
   run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
   assert_success
   [ "${#lines[@]}" -eq 10 ]
-  [[ "$stderr" == *"full: the picker's agent-core ("*"/.local/lib/../bin/agent-core) does not run pick uncomment"* ]]
+  [[ "$stderr" == *"full: the picker's agent-core ("*"/.local/lib/../bin/agent-core) cannot read the source graph (pick joined)"* ]]
 }
 
 
