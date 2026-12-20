@@ -186,9 +186,10 @@ mod tests {
         f.display().to_string()
     }
 
-    #[test]
-    fn each_project_carries_its_roadmap_ideas_and_brief_epics() {
-        let s = Scratch::new("bench-epic-projects");
+    /// A lab dir `game` with ideas and briefs, a stats stub listing game, bare (no dir) and lost (a
+    /// roadmap that is no array), and a roadmap stub: (scratch, game's dir, stats cmd, roadmap cmd).
+    fn fixture(name: &str) -> (Scratch, std::path::PathBuf, String, String) {
+        let s = Scratch::new(name);
         let d = s.0.join("game");
         write(
             &d.join("ideas.md"),
@@ -206,25 +207,29 @@ mod tests {
             d.display()
         );
         write(&s.0.join("stats.json"), &stats);
-        let projects = stub(
-            &s,
-            "projects",
-            &format!("cat '{}'", s.0.join("stats.json").display()),
-        );
+        let cat = format!("cat '{}'", s.0.join("stats.json").display());
+        let projects = stub(&s, "projects", &cat);
         let roadmap = stub(
             &s,
             "roadmap",
             r#"case "$1 $2" in "game --json") echo '[{"version":"v1"}]';; "bare --json") echo '[]';; *) echo '{}';; esac"#,
         );
-        let r = |project| {
-            read(&Reads {
-                projects_cmd: &projects,
-                roadmap_cmd: &roadmap,
-                cache: None,
-                project,
-            })
-        };
-        let all = r(None).unwrap();
+        (s, d, projects, roadmap)
+    }
+
+    fn read_of(projects: &str, roadmap: &str, project: Option<&str>) -> Result<Vec<Value>, String> {
+        read(&Reads {
+            projects_cmd: projects,
+            roadmap_cmd: roadmap,
+            cache: None,
+            project,
+        })
+    }
+
+    #[test]
+    fn each_project_carries_its_roadmap_ideas_and_brief_epics() {
+        let (_s, d, projects, roadmap) = fixture("bench-epic-projects");
+        let all = read_of(&projects, &roadmap, None).unwrap();
         let b = d.join("docs/briefs");
         assert_eq!(
             all[0].to_json(),
@@ -241,32 +246,26 @@ mod tests {
         );
         // NEGATIVE CONTROL: a roadmap that is no array leaves its project out
         assert_eq!(all.len(), 2, "lost's roadmap is an object");
-        assert_eq!(r(Some("bare")).unwrap().len(), 1);
+        assert_eq!(read_of(&projects, &roadmap, Some("bare")).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_unread_stats_list_or_no_project_left_fails_saying_which() {
+        let (_s, _d, projects, roadmap) = fixture("bench-epic-projects-fail");
+        for p in ["lost", "nope"] {
+            assert_eq!(
+                read_of(&projects, &roadmap, Some(p)).unwrap_err(),
+                format!("epics: no project {p}: not listed, or its roadmap could not be read")
+            );
+        }
         assert_eq!(
-            r(Some("lost")).unwrap_err(),
-            "epics: no project lost: not listed, or its roadmap could not be read"
-        );
-        assert_eq!(
-            r(Some("nope")).unwrap_err(),
-            "epics: no project nope: not listed, or its roadmap could not be read"
-        );
-        let bad = read(&Reads {
-            projects_cmd: "false",
-            roadmap_cmd: &roadmap,
-            cache: None,
-            project: None,
-        });
-        assert_eq!(
-            bad.unwrap_err(),
+            read_of("false", &roadmap, None).unwrap_err(),
             "epics: the projects could not be read (false)"
         );
-        let none = read(&Reads {
-            projects_cmd: "echo []",
-            roadmap_cmd: &roadmap,
-            cache: None,
-            project: None,
-        });
-        assert_eq!(none.unwrap_err(), "epics: no project could be read");
+        assert_eq!(
+            read_of("echo []", &roadmap, None).unwrap_err(),
+            "epics: no project could be read"
+        );
     }
 
     #[test]
