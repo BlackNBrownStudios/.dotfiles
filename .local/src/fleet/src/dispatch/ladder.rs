@@ -2,7 +2,18 @@
 //! direct run's PR body, the provider holds, the opencode log lines of one run, and a rollup pass's
 //! outcome. The glue beside them (ladder_back, cmd_canary_close, the end classifiers) stays bash: it
 //! runs agent-queue, fleet-bench and the shared classifier libs, and reads no store itself.
+//!
+//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
+//! canary-idle --stamp F --min N          exit 0 while stamp F says the last canary top-up queued nothing, this ISO week, under N minutes ago, else 1 (ladder.sh)
+//! run-result --patch F                   a headless run's replay line: patch F's files and lines, else the item's PR, note or state (ladder.sh)
+//! direct-pr-body PAIR [KEY]              a direct run's PR body (ladder.sh)
+//! provider-hold --ends F SRC             why SRC takes no start under the provider-ends ledger F, exit 0, or nothing and exit 1 (ladder.sh, canary-return.sh)
+//! provider-holds --ends F < sources      the JSON object source -> why for each held source (ladder.sh)
+//! run-log --run-dir D H ID...            the lines of D's opencode log the runs claiming session IDs wrote; exit 2 refuses a bad harness or id (ladder.sh)
+//! rollup-done --dry D VERDICT WORDS      a rollup pass's outcome reported for $AGENTCTL_NAME unless D is a dry run; exit 1 for FAILED (ladder.sh)
 
+use super::op::{self, int, item, text_out, Ops};
+use crate::call::{emit, need, say, Call};
 use crate::clock;
 use crate::json::{self, Value};
 
@@ -210,6 +221,104 @@ pub fn run_log(log: &[u8], ids: &[String]) -> Vec<u8> {
         }
     }
     out
+}
+
+pub(crate) const OPS: &Ops = &[
+    ("canary-idle", &["--stamp", "--min"], 0, canary_idle_op),
+    ("run-result", &["--patch"], 0, run_result),
+    ("direct-pr-body", &[], 2, |c| {
+        let pair = c.word(0, "a pair")?;
+        let key = c.words.get(1).map_or("", String::as_str);
+        Ok(text_out(&direct_pr_body(&item(c)?, pair, key)))
+    }),
+    ("provider-hold", &["--ends"], 1, |c| {
+        let src = c.words.first().map_or("", String::as_str);
+        let why = ledger(c)?.and_then(|l| hold_why(&l, src, clock::now()));
+        Ok(why.map_or(1, |w| text_out(&w)))
+    }),
+    ("provider-holds", &["--ends"], 0, |c| {
+        let l = ledger(c)?.unwrap_or_default();
+        emit(holds(&l, &c.stdin_text()?, clock::now()));
+        Ok(0)
+    }),
+    ("run-log", &["--run-dir"], usize::MAX, run_log_op),
+    ("rollup-done", &["--dry"], 2, rollup_done),
+];
+
+/// A file the bash tested with `[ -r ]`: its text, or None when it cannot be read.
+fn readable(path: &str) -> Option<Vec<u8>> {
+    std::fs::read(path).ok()
+}
+
+fn ledger(c: &Call) -> Result<Option<String>, String> {
+    Ok(readable(need(c, "--ends")?).map(|b| String::from_utf8_lossy(&b).into_owned()))
+}
+
+fn canary_idle_op(c: &Call) -> Result<i32, String> {
+    let min = int(c, "--min")?;
+    // no stamp is no idle top-up, and says nothing (the runner log read the open error each pass, ar-10208)
+    let stamp = readable(need(c, "--stamp")?).unwrap_or_default();
+    let idle = canary_idle(&String::from_utf8_lossy(&stamp), clock::now(), min);
+    Ok(op::verdict(idle))
+}
+
+fn run_result(c: &Call) -> Result<i32, String> {
+    // `[ -s ]`: a patch with any bytes is the run's answer, and its item is not read
+    if let Some(p) = readable(need(c, "--patch")?).filter(|p| !p.is_empty()) {
+        return Ok(text_out(&patch_line(&p)));
+    }
+    Ok(text_out(&item_line(&item(c)?)))
+}
+
+fn run_log_op(c: &Call) -> Result<i32, String> {
+    let h = c.words.first().map_or("", String::as_str);
+    let ids = c.words.get(1..).unwrap_or(&[]);
+    // the bash's `^[a-z0-9-]+$` and `^[A-Za-z0-9_-]+$`: a word no awk or path can read as more
+    let word = |s: &str, ok: fn(u8) -> bool| !s.is_empty() && s.bytes().all(ok);
+    if !word(h, |b| {
+        b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'
+    }) {
+        say("fleet-dispatch", "run-log: no harness");
+        return Ok(2);
+    }
+    if let Some(id) = ids
+        .iter()
+        .find(|id| !word(id, |b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+    {
+        say(
+            "fleet-dispatch",
+            &format!("run-log: {id} is not a session id"),
+        );
+        return Ok(2);
+    }
+    let dir = c.flag("--run-dir").unwrap_or("");
+    if dir.is_empty() {
+        return Ok(0);
+    }
+    let Some(log) = readable(&format!("{dir}/data/opencode/log/opencode.log")) else {
+        return Ok(0);
+    };
+    let out = run_log(&log, ids);
+    if !out.is_empty() {
+        use std::io::Write;
+        std::io::stdout()
+            .write_all(&out)
+            .map_err(|e| format!("{}: {e}", c.op))?;
+    }
+    Ok(0)
+}
+
+fn rollup_done(c: &Call) -> Result<i32, String> {
+    let verdict = c.word(0, "a verdict")?;
+    let words = c.words.get(1).map_or("", String::as_str);
+    if need(c, "--dry")? == "0" {
+        let env = crate::proof::Env::from_env();
+        // outside agentctl there is no runner to report for
+        if !env.name.is_empty() {
+            crate::proof::outcome(&env, &env.name.clone(), verdict, words, &[]);
+        }
+    }
+    Ok(op::verdict(verdict != "FAILED"))
 }
 
 #[cfg(test)]

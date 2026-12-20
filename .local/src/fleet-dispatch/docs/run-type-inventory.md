@@ -52,7 +52,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_backfill_end` | branch | backfills end_reason on done items, leaving out the run types fleet-bench judges (judged_by) | end_reason | done |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_canary_close` | owner | closes a canary item by fleet-bench's verdict, or requeues an end its profile lists in outside_ends | judged_by | done |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_rollup` | branch | the trainee section of the rollup | judged_by | open |
-| `.local/src/fleet/src/dispatch/cli.rs` | `run_log` | branch | reads the opencode log of a gateway run (cmd_run_log's store op) | harnesses | keep |
+| `.local/src/fleet/src/dispatch/ladder.rs` | `run_log_op` | branch | reads the opencode log of a gateway run (cmd_run_log's store op) | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_run_result` | branch | a run's result is the trainee patch when one was left | judged_by | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `direct_why` | name | calls trainee_load for the ladder config of a direct run | item_match | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `harness_end_classifier` | branch | the map's end_classifier, else the profile's (claude, whose map entry states none) | end_classifier | done |

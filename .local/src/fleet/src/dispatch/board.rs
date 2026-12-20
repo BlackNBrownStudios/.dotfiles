@@ -1,7 +1,13 @@
 //! Reads of a board row and a queue item the pass makes once each: which rows a draft project's
 //! board dispatches, and the cause an ask about an item is keyed by.
+//!
+//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
+//! draft-scope                            a board's `<id>\t<row text>` lines -> the ids a draft dispatches (fill.sh, row-facts.sh)
+//! item-cause --fallback KEY              an item's JSON -> the cause an ask about it is keyed by (adopt.sh, settle.sh)
 
-use crate::json::Value;
+use super::op::Ops;
+use crate::call::{emit, need};
+use crate::json::{self, Value};
 
 /// `draft-scope`: the ids a draft project's board (`<id>\t<row text>` lines) dispatches, in board
 /// order: its stage rollup rows and every row under one by `#of/`, however deep. A rollup is an
@@ -114,6 +120,19 @@ pub fn item_cause(item: Option<&Value>, fallback: &str) -> String {
         })
         .unwrap_or_else(|| fallback.into())
 }
+
+pub(crate) const OPS: &Ops = &[
+    ("draft-scope", &[], 0, |c| {
+        draft_scope(&c.stdin_text()?).iter().for_each(emit);
+        Ok(0)
+    }),
+    ("item-cause", &["--fallback"], 0, |c| {
+        let fallback = need(c, "--fallback")?;
+        let item = json::parse(c.stdin_text()?.trim());
+        emit(item_cause(item.as_ref(), fallback));
+        Ok(0)
+    }),
+];
 
 #[cfg(test)]
 mod tests {

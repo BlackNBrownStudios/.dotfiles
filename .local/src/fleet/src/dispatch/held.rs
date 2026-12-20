@@ -4,7 +4,13 @@
 //! Why a pass started nothing: the one line `pick_items` leaves in PICK_WHY when every queue item
 //! waits (queue.sh's held_pass_why and held_waits, plan P127). A cause line is
 //! `<kind>\t<cause>\t<project>`, one a held item.
+//!
+//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
+//! pass-held --file PASS_HELD             the runnable items' JSON lines -> `[{kind, cause, n}]`, what the pass held each for (headroom.sh)
+//! could-start --slots N --runnable N     pass-held's answer -> the count pick_item would start (headroom.sh)
 
+use super::op::{int, Ops};
+use crate::call::{emit, need, Call};
 use crate::json::{self, Value};
 
 /// `pass-held`: the last record of each runnable item in PASS_HELD (`<slug>\t<gate id>[\t<cause>]`
@@ -195,6 +201,26 @@ pub fn waits(text: &str, causes: &str) -> String {
         1 => "1 other item waits on run units or machine pace".into(),
         n => format!("{n} other items wait on run units or machine pace"),
     }
+}
+
+pub(crate) const OPS: &Ops = &[
+    ("pass-held", &["--file"], 0, pass_held_op),
+    ("could-start", &["--slots", "--runnable"], 0, could_start_op),
+];
+
+fn pass_held_op(c: &Call) -> Result<i32, String> {
+    // an unreadable record is none, as the bash's `cat 2>/dev/null` read it
+    let rec = std::fs::read(need(c, "--file")?).unwrap_or_default();
+    let items = json::values(&c.stdin_text()?);
+    emit(pass_held(&String::from_utf8_lossy(&rec), &items).to_json());
+    Ok(0)
+}
+
+fn could_start_op(c: &Call) -> Result<i32, String> {
+    let (slots, runnable) = (int(c, "--slots")?, int(c, "--runnable")?);
+    let held = json::parse(c.stdin_text()?.trim());
+    emit(could_start(slots, runnable, held.as_ref()).to_string());
+    Ok(0)
 }
 
 #[cfg(test)]

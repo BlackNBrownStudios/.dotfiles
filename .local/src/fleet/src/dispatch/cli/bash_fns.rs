@@ -1,15 +1,46 @@
 //! Ops that each replace one fleet-dispatch bash function whole, its body now one call to the op
 //! (bash-callgraph's band 0 of settle, status, adopt, reconcile, fill, queue and pass, plan P127).
 //! The logic lives in its domain module; an arm here reads the flags and stdin and prints.
+//!
+//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
+//! held-why --full --chit --mhit --head --waits   a held pass's PICK_WHY from the cause lines on stdin (queue.sh)
+//! steps-cut --file F                     how many newest passes in a row started nothing; 0 with no log (pass.sh)
+//! slowest --times T --open S             the pass's longest step (pass.sh)
+//! row-tries --file F --tries N P O K [I] the fix tries a board row has left (settle.sh)
+//! queue-twins --dir D                    a line for each slug two active queue files hold (status.sh)
+//! starve-record --file F                 the starve record rewritten from the run's marks on stdin (status.sh)
+//! starve-fresh --file F --min M          the starve record without its ts while fresh, else nothing (status.sh)
+//! unowned-last --file F --stale M        the last pass's unowned-row count (status.sh)
+//! parked-by --dir D WHY                  `<parked>\t<ledger>` of each parked ledger of that cause, oldest first (queue.sh)
+//! shorts-keep --file F --keep PROJECTS   the floor shortfall stamps of every other project dropped (fill.sh)
 
 use super::Call;
 use crate::call::{need, whole};
 use crate::clock;
 use crate::dispatch::held::{self, Held};
+use crate::dispatch::op::Ops;
 use crate::dispatch::verdicts::{self, Row};
 use crate::dispatch::{ledgers, pass_log, starve};
 use std::io::Write;
 use std::path::Path;
+
+pub(super) const OPS: &Ops = &[
+    (
+        "held-why",
+        &["--full", "--chit", "--mhit", "--head", "--waits"],
+        0,
+        held_why,
+    ),
+    ("steps-cut", &["--file"], 0, steps_cut),
+    ("slowest", &["--times", "--open"], 0, slowest),
+    ("row-tries", &["--file", "--tries"], 4, row_tries),
+    ("queue-twins", &["--dir"], 0, queue_twins),
+    ("starve-record", &["--file"], 0, starve_record),
+    ("starve-fresh", &["--file", "--min"], 0, starve_fresh),
+    ("unowned-last", &["--file", "--stale"], 0, unowned_last),
+    ("parked-by", &["--dir"], 1, parked_by),
+    ("shorts-keep", &["--file", "--keep"], 0, shorts_keep),
+];
 
 /// A file's text; None when it is missing (each caller's answer for no log yet).
 fn file_text(c: &Call, flag: &str) -> Result<Option<String>, String> {
@@ -41,7 +72,7 @@ fn replace(path: &str, text: &str) -> std::io::Result<()> {
 
 /// held-why --full 0|1 --chit N --mhit N --head <list> --waits <line>, the cause lines on stdin:
 /// a held pass's PICK_WHY (queue.sh pick_items).
-pub(super) fn held_why(c: &Call) -> Result<i32, String> {
+fn held_why(c: &Call) -> Result<i32, String> {
     let h = Held {
         full: need(c, "--full")? == "1",
         chit: whole(c, "--chit")?,
@@ -54,20 +85,20 @@ pub(super) fn held_why(c: &Call) -> Result<i32, String> {
 
 /// steps-cut --file <PASS_STEPS_LOG>: how many newest passes in a row stopped having started
 /// nothing; 0 with no log.
-pub(super) fn steps_cut(c: &Call) -> Result<i32, String> {
+fn steps_cut(c: &Call) -> Result<i32, String> {
     let n = file_text(c, "--file")?.map_or(0, |t| pass_log::steps_cut(&t));
     print(&format!("{n}\n"))
 }
 
 /// slowest --times <PASS_TIMES> --open <secs>: the pass's longest step.
-pub(super) fn slowest(c: &Call) -> Result<i32, String> {
+fn slowest(c: &Call) -> Result<i32, String> {
     let s = pass_log::slowest(need(c, "--times")?, whole(c, "--open")?);
     print(&(s + "\n"))
 }
 
 /// row-tries --file <VERDICTS> --tries N <project> <owner> <key> [<item>]: the fix tries the row has
 /// left; all of them with no verdicts file.
-pub(super) fn row_tries(c: &Call) -> Result<i32, String> {
+fn row_tries(c: &Call) -> Result<i32, String> {
     let tries = whole(c, "--tries")?;
     let row = Row {
         project: c.word(0, "a project")?,
@@ -80,13 +111,13 @@ pub(super) fn row_tries(c: &Call) -> Result<i32, String> {
 }
 
 /// queue-twins --dir <queue>: a line for each slug two active queue files hold.
-pub(super) fn queue_twins(c: &Call) -> Result<i32, String> {
+fn queue_twins(c: &Call) -> Result<i32, String> {
     let lines = starve::queue_twins(Path::new(need(c, "--dir")?));
     print(&lines.iter().map(|l| format!("{l}\n")).collect::<String>())
 }
 
 /// starve-record --file <STARVED_REC>, the run's marks on stdin: the record rewritten whole.
-pub(super) fn starve_record(c: &Call) -> Result<i32, String> {
+fn starve_record(c: &Call) -> Result<i32, String> {
     record_marks(c, &c.stdin_text()?)
 }
 
@@ -108,7 +139,7 @@ fn record_marks(c: &Call, marks: &str) -> Result<i32, String> {
 
 /// starve-fresh --file <STARVED_REC> --min <DISPATCH_STARVED_MIN>: the record without its ts while
 /// it is fresh; nothing when it is missing, torn or old.
-pub(super) fn starve_fresh(c: &Call) -> Result<i32, String> {
+fn starve_fresh(c: &Call) -> Result<i32, String> {
     let min: f64 = need(c, "--min")?
         .parse()
         .map_err(|_| format!("{}: --min is a number", c.op))?;
@@ -118,7 +149,7 @@ pub(super) fn starve_fresh(c: &Call) -> Result<i32, String> {
 }
 
 /// unowned-last --file <UNOWNED_LOG> --stale <min>: the last pass's unowned-row count, one line.
-pub(super) fn unowned_last(c: &Call) -> Result<i32, String> {
+fn unowned_last(c: &Call) -> Result<i32, String> {
     let stale = whole(c, "--stale")?;
     let path = need(c, "--file")?;
     let log = file_text(c, "--file").ok().flatten().unwrap_or_default();
@@ -127,14 +158,14 @@ pub(super) fn unowned_last(c: &Call) -> Result<i32, String> {
 
 /// parked-by --dir <PARKED_DIR> <why>: `<parked>\t<ledger>` of each ledger of that cause, oldest
 /// park first.
-pub(super) fn parked_by(c: &Call) -> Result<i32, String> {
+fn parked_by(c: &Call) -> Result<i32, String> {
     let lines = ledgers::parked_by(Path::new(need(c, "--dir")?), c.word(0, "a why")?);
     print(&lines.iter().map(|l| format!("{l}\n")).collect::<String>())
 }
 
 /// shorts-keep --file <FLOOR_SHORTS> --keep <projects>: the floor shortfall stamps of every other
 /// project dropped; no file is nothing to drop.
-pub(super) fn shorts_keep(c: &Call) -> Result<i32, String> {
+fn shorts_keep(c: &Call) -> Result<i32, String> {
     let path = need(c, "--file")?;
     let Some(text) = file_text(c, "--file")?.filter(|t| !t.is_empty()) else {
         return Ok(0);

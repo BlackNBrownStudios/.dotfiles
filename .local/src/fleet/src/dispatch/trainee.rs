@@ -1,6 +1,13 @@
 //! trainee.sh's depth 0: an item's points, whether its kind takes a trainee, and the kind of
 //! no-diff a trainee run declared.
+//!
+//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
+//! item-points                            an item's points, from its row or its task's #pts/N, or nothing (trainee.sh)
+//! trainee-kind-ok --kinds F KIND         exit 0 when the kind registry F lets a trainee take KIND, else 1 (trainee.sh)
+//! no-diff-kind FILE                      the kind of no-diff FILE's first line declares, the file then removed; nothing with no file (trainee.sh)
 
+use super::op::{item, line, Ops};
+use crate::call::{emit, Call};
 use crate::ere::word_char;
 use crate::json::Value;
 
@@ -92,6 +99,38 @@ pub fn no_diff_kind(first: &[u8]) -> &'static str {
         b"blocked" => "blocked",
         _ => "other",
     }
+}
+
+pub(crate) const OPS: &Ops = &[
+    ("item-points", &[], 0, |c| Ok(line(points(&item(c)?)))),
+    ("trainee-kind-ok", &["--kinds"], 1, trainee_kind_ok),
+    ("no-diff-kind", &[], 1, no_diff_kind_op),
+];
+
+fn trainee_kind_ok(c: &Call) -> Result<i32, String> {
+    let kind = c.words.first().map_or("", String::as_str);
+    // a registry that cannot be opened passes, as `[ -r ]` let it; one that opens but does not read refuses
+    let text = match std::fs::File::open(c.flag("--kinds").unwrap_or("")) {
+        Ok(mut f) => {
+            let mut t = String::new();
+            Some(std::io::Read::read_to_string(&mut f, &mut t).map_or(String::new(), |_| t))
+        }
+        Err(_) => None,
+    };
+    Ok(if kind_ok(text.as_deref(), kind) { 0 } else { 1 })
+}
+
+fn no_diff_kind_op(c: &Call) -> Result<i32, String> {
+    let f = std::path::Path::new(c.word(0, "a file")?);
+    if !f.is_file() {
+        return Ok(0);
+    }
+    let text = std::fs::read(f).unwrap_or_default();
+    let first = text.split(|b| *b == b'\n').next().unwrap_or(&[]);
+    // removed before the diff is saved, so it never counts as the run's diff
+    let _ = std::fs::remove_file(f);
+    emit(no_diff_kind(first));
+    Ok(0)
 }
 
 #[cfg(test)]
