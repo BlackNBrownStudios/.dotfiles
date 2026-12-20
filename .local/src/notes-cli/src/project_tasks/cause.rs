@@ -13,14 +13,16 @@ pub(crate) const CAUSE: &str = "cause:";
 pub(crate) const ORIGIN: &str = "origin:";
 
 /// The origins whose rows another record owns, so they carry no cause: each passes the cause door
-/// only while its admission row is active. The ask's name is agent-ask's own `--origin`.
-const OWNED_ORIGINS: [(&str, &str); 6] = [
+/// only while its admission row is active. The ask's name is agent-ask's own `--origin`; a landed
+/// PR's record row is its item's, and agent-land closes it in the same landing.
+const OWNED_ORIGINS: [(&str, &str); 7] = [
     (ORIGIN_PLAN, admission::CAUSE_PLAN),
     (crate::ingest::ORIGIN_STORY, admission::CAUSE_STORY),
     ("agent-ask", admission::CAUSE_ASK),
     ("project-stage-check", admission::CAUSE_STAGE),
     ("credit-backfill", admission::CAUSE_CREDIT),
     ("comms", admission::CAUSE_MAIL),
+    (ORIGIN_LANDED, admission::ADMIT_LANDED),
 ];
 
 /// The longest cause id taken: a hash, a unit or a watch name fits well inside it.
@@ -133,11 +135,11 @@ impl Writer {
         if !self.automated || self.refused.is_some() || self.cause.is_some() {
             return Ok(self);
         }
-        if OWNED_ORIGINS
-            .iter()
-            .any(|(name, id)| *name == o && admission::exempt(id))
-        {
-            return Ok(self);
+        if let Some((_, id)) = OWNED_ORIGINS.iter().find(|(name, _)| *name == o) {
+            if admission::exempt(id) {
+                return Ok(self);
+            }
+            bail!("--origin {o} files a row another record owns only while admission row {id} is on, and it is off, so nothing was added");
         }
         bail!("--origin {o} files a machine row, and a machine row carries --cause <id> (QUEUE.md \"Admission\"): intake twins it, the queue's owner check refuses it and `ptask retire` closes it by that cause, so nothing was added");
     }

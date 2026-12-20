@@ -573,6 +573,40 @@ EOF
   grep -qE -- '^- \[ \] epic\(menu\): live menus' "$dir/README.md" || fail "the epic closed: $(cat "$dir/README.md")"
 }
 
+# ar-10649: a session or hand-queued item with no row landed unity-core-playground #3792, #3795 and #3804, and no
+# closed row named them, so the version roll and `hub releases check` could not.
+@test "end to end: an item with no row gets a done row from its title, recorded on it and closed with the PR; a canary or job item gets none" {
+  real_notes_board; export AGENT_CALLER_FAKE='{"kind":"human"}' # a person's own rows are filed, a runner's go to the outbox
+  rowless() { # rowless <slug> <from> <mode>: a running game item with a title and no row
+    mkdir -p "$AGENT_QUEUE_DIR/running"
+    printf 'slug: %s\nproject: game\nmode: %s\npriority: high\nfrom: %s\nagent: claude\ntitle: fix(menu): the save crash\nqueued: 2026-11-03T10:00:00Z\nstarted: 2026-11-03T10:00:00Z\n---\nfix the save crash\n' \
+      "$1" "$3" "$2" >"$AGENT_QUEUE_DIR/running/20261103-100000-$1.md"
+  }
+  cp "$NOTES_FIXTURE/body" "$BATS_TEST_TMPDIR/body.open"
+  rowless saved session oneshot
+  run "$LAND" 42 --item saved
+  assert_success
+  assert_line 'item-row: added game:gm-2 for #42, an item with no row'
+  assert_output --partial 'board: closed "gm-2" with pr:o/r#42 commit:'
+  grep -qE -- '^- \[x\] fix\(menu\): the save crash #high #size/s .*id:gm-2' "$dir/README.md" ||
+    fail "no done row: $(cat "$dir/README.md")"
+  grep -qxF '  item: saved' "$dir/README.md" || fail "the row does not name its item: $(cat "$dir/README.md")"
+  assert_equal "$(agent-queue show saved --json | jq -r '[.row, .owner, .profile, .state] | join(" ")')" 'game:gm-2 agent personal done'
+  # NEGATIVE CONTROLS: work with a record of its own gets no row, as agent-queue's add files it none.
+  for c in 'canaried canary oneshot' 'jobbed session job'; do
+    read -r slug from mode <<<"$c"
+    rowless "$slug" "$from" "$mode"
+    printf 'OPEN\n' >"$NOTES_FIXTURE/state" # each control lands its own open PR, not the one saved merged
+    cp "$BATS_TEST_TMPDIR/body.open" "$NOTES_FIXTURE/body"
+    run "$LAND" 42 --item "$slug"
+    assert_success
+    refute_output --partial 'item-row: added'
+    refute_output --partial 'gets no row'
+    assert_equal "$(agent-queue show "$slug" --json | jq -r '.row // ""')" ''
+  done
+  [ "$(grep -c 'the save crash' "$dir/README.md")" = 1 ] || fail "a second row was filed: $(cat "$dir/README.md")"
+}
+
 @test "submodule: a clean checkout on the old pin moves to the merged pin, fetching it (ucp-671 #2506)" {
   sub_fixture
   run follow

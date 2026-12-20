@@ -365,6 +365,52 @@ record_closed_row() {
   echo "item-row: recorded $proj:$1 from the body's Task: line, a row already closed"
 }
 
+# landed_row: an item with no row (none recorded, none linked from a Task: line, none taken) gets one for the PR
+# it landed, so the version roll and `hub releases check` name the PR: unity-core-playground #3792, #3795 and #3804
+# were named by no row (ar-10649). The row is added on its project's agent board from the item's title (else its
+# task's first line), typed by `ptask propose`, under the vouched --origin agent-land that admission row
+# notes-admit-landed lets past the outbox, evidence gate, pause and cause door; it is recorded as the item's row, and
+# the board step closes it with the PR as proof. Left out: an item whose row waits in the outbox (intake:, which
+# inbox-triage files and links), and the work with a record of its own that agent-queue's add_story files no row for
+# (fleet src/queue/addrun.rs story): a job, a board: or ask: item, a canary or a trainee. The PR is merged, so a step
+# that fails is a line with the command, never a failed landing.
+landed_row() {
+  local proj board prof w text tags out rc=0 id
+  [ -z "$row" ] || return 0
+  [ "$(jq -r '[(.mode // "") == "job", ((.from // "") | test("^(board|ask):") or . == "canary" or . == "trainee"),
+    (.takes // "") != "", (.intake // "") != ""] | any' <<<"$it")" = false ] || return 0
+  proj=$(jq -r '.project // ""' <<<"$it")
+  board=$(project_board "$proj")
+  [ -n "$board" ] || { echo "item-row: $item names no project with a board, so #$pr gets no row"; return 0; }
+  prof=$(project_field "$board" lab)
+  w=(); [ -z "$prof" ] || w=(--profile "$prof")
+  w+=(ptask "$board" --owner agent)
+  text=$(jq -r 'if (.title // "") != "" then .title else [(.task // "") | splits("\n") | select(test("\\S"))][0] // "" end' <<<"$it")
+  [ -n "$text" ] || { echo "item-row: $item has no title or task to name a row by, so #$pr gets no row"; return 0; }
+  text=$(notes "${w[@]}" propose -- "$text" 2>&1) || { echo "item-row: no row proposed for $item ($(lastline "$text")), so #$pr gets no row"; return 0; }
+  [ -n "$text" ] || { echo "item-row: notes proposed an empty title for $item, so #$pr gets no row"; return 0; }
+  tags=$(jq -r '"#" + (.priority // "" | select(test("^(urgent|high|normal|low)$")) // "normal")
+    + " " + ([(.tags // "") | scan("#size/[a-z]+")][0] // "#size/s")' <<<"$it")
+  out=$(notes "${w[@]}" add --origin agent-land --detail "item: $item" -- "$text $tags" 2>&1) || rc=$?
+  # The id token of the row's trailing marker, as credit-backfill reads it; a twin (3) prints the row it matched.
+  id=$(sed -nE '/.*<!--(.*[[:space:]])?id:([^[:space:]]+).*/{s//\2/p;q;}' <<<"$out")
+  if [ "$rc" = 4 ]; then
+    echo "item-row: the row for #$pr went to the outbox (--origin agent-land not vouched), so inbox-triage files it open: close it then with --proof pr:$pr_ref"
+    return 0
+  fi
+  { [ "$rc" = 0 ] || [ "$rc" = 3 ]; } && [ -n "$id" ] ||
+    { echo "item-row: no row added for #$pr ($(lastline "$out")); by hand: notes ${w[*]} add -- \"$text $tags\", then agent-queue set $item row=$board:<id>"; return 0; }
+  out=$(aq_retry set "$item" "row=$board:$id" owner=agent ${prof:+"profile=$prof"} 2>&1) ||
+    { echo "item-row: $board:$id added for #$pr, not recorded ($(lastline "$out")): agent-queue set $item row=$board:$id; notes ${w[*]} done $id --proof pr:$pr_ref"; return 0; }
+  it=$(land_item_json) || exit 1
+  set_row
+  if [ "$rc" = 3 ]; then
+    echo "item-row: recorded $board:$id for #$pr, the open row its add matched (the item had no row)"
+  else
+    echo "item-row: added $board:$id for #$pr, an item with no row"
+  fi
+}
+
 # DEPLOY_SSH_QUOTE: a step `ssh [opts] <host> <cmd> ... '<arg>'`, a quote in its remote command after the first word,
 # before any | & ; < or > (from there it is local). ssh joins its args into one string that the remote shell parses
 # again, so the quotes are lost and a ? * [ or {} globs: zsh exits 1 "no matches found" on a healthy host
