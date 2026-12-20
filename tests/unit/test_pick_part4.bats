@@ -10,7 +10,7 @@ setup() {
 
 # #6143 changed a hint in move.sh, which agent-queue loads with lazy_lib; the pick skipped the test of
 # that verb and main carried its stale assertion until #6153 (ar-10305). The base is HEAD with one line
-# added inside cmd_reopen (the move verbs it held are native since P162), written to a scratch object
+# added inside cmd_reopen (the move verbs it held are native since P162; the picker leaves integ tests to their own tier, so the target is a unit test that runs reopen), written to a scratch object
 # dir, so the base..HEAD diff touches only that function.
 @test "picker: a change inside move.sh's cmd_reopen picks a test that runs agent-queue reopen (ar-10305)" {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
@@ -28,7 +28,7 @@ setup() {
   run _test_pick_touched "$mv"
   assert_success
   assert_output cmd_reopen
-  run test_picked "$mv" tests/integ/agent_queue/agent_queue_move.bats <"$REPO_ROOT/tests/integ/agent_queue/agent_queue_move.bats"
+  run test_picked "$mv" tests/unit/fleet_dispatch/fleet_dispatch_reap_settle_part3.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch_reap_settle_part3.bats"
   assert_success
   # Negative control: a test that never runs agent-queue.
   run test_picked "$mv" tests/unit/theme_generated.bats <"$REPO_ROOT/tests/unit/theme_generated.bats"
