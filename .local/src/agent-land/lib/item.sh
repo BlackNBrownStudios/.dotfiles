@@ -545,14 +545,9 @@ after_merge_add() {
 # stowed confs lag a runner conf that just merged) goes in again as a session, which runs any step, and says why:
 # #6480 landed on hp-victus 13 minutes after deploy-step.conf merged, before its stow link, and its step was lost (ar-10744).
 merge_step_add() {
-  local out rc=0 title=${5:-"check(deploy): $4 (left by $pr_ref)"} job=() run=${7:-} why=''
-  [ -z "$run" ] || job=(--mode job --run "$run")
-  out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$2" --tags "$3" "${job[@]}" "$title"$'\n\n'"$6" 2>&1) || rc=$?
-  if [ -n "$run" ] && [ "$rc" -ne 0 ] && [[ "$(lastline "$out")" == "agent-queue: --run "* ]]; then
-    why=$(lastline "$out") run='' job=() rc=0
-    echo "$1: warning: $2 goes in as a session, not a job: $why" >&2
-    out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$2" --tags "$3" "$title"$'\n\n'"$6" 2>&1) || rc=$?
-  fi
+  local out rc title=${5:-"check(deploy): $4 (left by $pr_ref)"} run=${7:-} why=''
+  while rc=0; out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$2" --tags "$3" ${run:+--mode job --run "$run"} "$title"$'\n\n'"$6" 2>&1) || rc=$?; [ -n "$run" ] && [[ "$(lastline "$out")" == "agent-queue: --run "* ]]; do
+    why=$(lastline "$out") run=''; echo "$1: warning: $2 goes in as a session, not a job: $why" >&2; done
   case "$rc" in
     0) echo "$1: added $2${run:+ as a job ($run)}${why:+ as a session}: $4" ;;
     5) echo "$1: $2 filed on the $project board, the queue takes it from there: $4" ;;
