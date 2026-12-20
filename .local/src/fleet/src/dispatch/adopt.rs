@@ -73,8 +73,9 @@ pub fn verb(args: &[String]) -> i32 {
     0
 }
 
-/// The conf, the off list, the lease and the arguments, in the bash's order: a conf that lost a
-/// key exits 78 before anything runs, a lease held elsewhere with fleet-lease's rc.
+/// The conf, the off list, the lease, the forge client and the arguments, in the bash's order: a
+/// conf that lost a key exits 78 before anything runs, a lease held elsewhere with fleet-lease's rc,
+/// an unbuilt fleet-forge with 1.
 fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
     let conf = |e: String| (e, EX_CONFIG);
     let tries = Conf::load()
@@ -96,6 +97,24 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
         let said = said.trim_end_matches('\n');
         let said = said.strip_prefix("fleet-lease: ").unwrap_or(said);
         return Err((format!("adopt-prs: {said}"), lease.code));
+    }
+    // forge_ready: past the lease an unbuilt fleet-forge stops it, or ref-forge would read every
+    // Forgejo repo as GitHub. The bin is this one's sibling, as lib/origin-repo.sh finds it.
+    let forge = std::env::current_exe().map_or_else(
+        |_| "fleet-forge".into(),
+        |e| e.with_file_name("fleet-forge"),
+    );
+    let ready = run(
+        &[&forge.to_string_lossy(), "hosts"],
+        &Opt {
+            capture_err: true,
+            ..Opt::default()
+        },
+    );
+    if !ready.ok() {
+        let why = Some(last_line(&ready)).filter(|w| !w.is_empty());
+        let why = why.unwrap_or_else(|| format!("fleet-forge is not built at {}", forge.display()));
+        return Err((format!("adopt-prs: {why}"), 1));
     }
     let dry = match args {
         [] => false,
