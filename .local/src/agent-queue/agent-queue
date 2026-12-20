@@ -218,8 +218,7 @@ PROJECT_MAP_FILE="$AQ_MAP"
 # shellcheck source=../lib/scratch.sh
 . "$AQ_BIN/../lib/scratch.sh"   # scratch_open, scratch_mktemp: every verb opens its scratch dir, so this one is not lazy
 # Shared libs that set nothing read at load also load on first call (lazy_lib, core.sh).
-lazy_lib "${CHAIN_EVENT_LIB:-$AQ_BIN/../lib/chain-event.sh}" \
-  "${MACHINE_MODE_LIB:-$AQ_BIN/../lib/machine-mode.sh}" "$AQ_BIN"/../lib/{dispatch-wake,origin-repo,forge-pr,watch-item,fmt,frontmatter,caller,agent-merge-proof}.sh
+lazy_lib "${CHAIN_EVENT_LIB:-$AQ_BIN/../lib/chain-event.sh}" "$AQ_BIN"/../lib/{dispatch-wake,origin-repo,forge-pr,watch-item,fmt,frontmatter,caller,agent-merge-proof}.sh
 # The one reader of a plan's `## Phases` checklist and `epic:` line, shared with fleet-sessions.
 # shellcheck source=../lib/plan-phases.sh
 . "${PLAN_PHASES_LIB:-$AQ_BIN/../lib/plan-phases.sh}"
