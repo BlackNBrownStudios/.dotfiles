@@ -145,6 +145,10 @@ EOF2
   assert_output --partial "$TR/missing.jsonl: unreadable"
   run so_transcript_metrics "$TR/missing.jsonl"
   assert_failure
+  # no built agent-core: the read fails and says so, never a bare ENOENT
+  run env SO_LIB="$TR/nolib" bash -c '. "$1/.local/lib/session-outcomes.sh"; SO_LIB="$2"; so_transcript_metrics "$3"' _ "$REPO_ROOT" "$TR/nolib" "$TR/missing.jsonl"
+  assert_failure
+  assert_output --partial "agent-core is not built at $TR/nolib/../bin/agent-core"
   : > "$TR/empty.jsonl"
   run "$core" transcript prs "$TR/empty.jsonl"
   assert_success

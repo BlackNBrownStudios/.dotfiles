@@ -161,8 +161,9 @@ so_mapped_repos() {
 # plan_gate counts ExitPlanMode calls and how many of them plan-standard.sh denied;
 # the human rejecting a plan is `denied` under hard_errors, not a gate denial.
 so_transcript_metrics() {
-  local m prs
-  prs=$("$SO_LIB/../bin/agent-core" transcript prs "$1") || return 1
+  local m prs core="$SO_LIB/../bin/agent-core"
+  [ -x "$core" ] || { echo "so_transcript_metrics: agent-core is not built at $core (dotfiles-autopull builds it)" >&2; return 1; }
+  prs=$("$core" transcript prs "$1") || return 1
   m=$(jq -nR --slurpfile prs <(printf '%s\n' "$prs") --slurpfile sigs <(printf '%s\n' "${2:-[]}") "$CLAUDE_END_JQ$SO_PR_JQ"'
     def text_of: if type == "string" then .
                  elif type == "array" then ([.[]? | .text? // empty] | join("\n"))
