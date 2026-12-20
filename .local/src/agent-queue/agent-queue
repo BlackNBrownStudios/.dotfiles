@@ -90,7 +90,7 @@
 #       tries left (fleet-dispatch row-tries), every item has a row and none is the human's work; else one ask for the chain
 #       (return or retry, drop), its id stamped as dead_ask: so no second one is filed, acted on once answered (its resume runs this
 #       with the id); a chain of validate items closes cancelled with no ask. --all: each failed slug a queued item's dead hold names (fleet-dispatch reap runs it), then each queued item
-#       held on a closed ask (cancelled, missing, answered with another option: ask_dead), returned with the items after it to
+#       held on a closed ask (cancelled, missing, answered with another option: fleet src/queue/asks.rs dead), returned with the items after it to
 #       its row carrying that #ask/ gate, which the board settles; a chain item with no row asks once instead (release, drop)
 #   phases-resolve --all   each queued add --plan item follows its plan lines as they read now: phases: where its lines
 #       sit, phase_keys: their words, and a queued item's after: the wait its first line's marker gives (its plan's other phases only;
@@ -181,7 +181,7 @@
 # Holds: `after <slug>...` (until every slug named closed ok), and the tags at:HH:MM (that time of day), at:YYYY-MM-DDTHH:MM (that moment)
 # pr:<owner>/<repo>#<N> (until that PR merges; closed unmerged, it says it never releases) and nightly:<repo> (until that repo's night set, the night and wide workflows of its
 # config/ci/nightly.json, has finished its full runs on its at: date, else its newest ones; never a cron; see src/queue/hold.rs nightly_pending) and ask:<id>[=<option>[+<option>]] (until that agent-ask is answered, by the human, the judge or an agent,
-# with one of those options when named, or in free text; see ask_pending; a closed ask holds as dead, ask_dead, but a routed one waits on its sheet row) and hold:<resource> (while agent-hold holds it; see
+# with one of those options when named, or in free text; see fleet src/queue/asks.rs pending; a closed ask holds as dead, but a routed one waits on its sheet row) and hold:<resource> (while agent-hold holds it; see
 # hold_pending) and rbw:<folder>/<name> (until rbw lists that entry; see src/queue/hold.rs rbw_pending). A start on a later day is the dated form, never a held session.
 # The board form (at/..., rbw/..., the #gate on a row) is not an item's tag: add and set tags= refuse it naming the queue form, and one already there holds as dead (ar-6837).
 # A queued item whose body's last Blocked heading has no Unblocked one after it holds too (src/queue/items.rs).
@@ -193,7 +193,7 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/core.sh"
 # The verb libs load on first call (lazy_lib, core.sh): a start sourced all of them, about 40 ms (ar-9957).
-lazy_lib "$SPLIT_DIR"/lib/{holds,glue,plan,settle}.sh
+lazy_lib "$SPLIT_DIR"/lib/{holds,glue,plan}.sh
 # <<< tool libs
 
 set -uo pipefail
@@ -256,7 +256,7 @@ AQ_DESK_START_MIN=10
 # An `rbw:<folder>/<name>` item waits until rbw lists that Bitwarden entry, read on the tools lease holder (rbw_listing).
 AQ_RBW="${AGENT_QUEUE_RBW:-rbw}"
 AQ_RBW_TIMEOUT_S=5
-# The writer an item's chain events name (item_event's --by), when the caller is a runner step that names itself
+# The writer an item's chain events name (fleet src/queue/itemevent.rs's --by), when the caller is a runner step that names itself
 # (fleet-dispatch's reap: REAP_BY, which its stats key a reap move on). Read once and unset, so nothing this run
 # starts inherits it.
 AQ_BY="${AGENT_QUEUE_BY:-}"
@@ -345,19 +345,6 @@ AQ_ADMISSION_LOG="$AQ_DIR/admission.jsonl"
 # lower-cased every #ask/ gate named no ask (2026-11-18). A notes build from before tags_cased gives .tags.
 ROW_TAGS_JQ='def row_tags: .tags_cased // .tags // [];'
 
-# COMMENTS_AWK: an item body's comment block (`comment`), the awk twin of hold::split_comments (fleet src/queue/hold.rs), which the items engine reads.
-# The block is the body's last `## Comments` line followed to the end only by comment lines,
-# `<UTC time> <author>: <text>`, and blank ones, with one comment line at least; any other `## Comments` is task text.
-# cm_split(b) splits body text b (lines joined by "\n") there: CM_TASK the lines before it, trailing blank lines
-# cut, and CM its comment lines joined by "\n"; it returns 1. With no block, CM_TASK is b, CM empty, and it returns 0.
-COMMENTS_AWK='function cm_split(b,  L, n, i, j) { CM = ""; CM_TASK = b; if (!index(b, "## Comments")) return 0; n = split(b, L, "\n")
-  for (i = n; i > 0 && (L[i] == "" || L[i] ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z [^ ]+: /); i--) ;
-  if (i < 1 || L[i] != "## Comments") return 0
-  for (j = i + 1; j <= n; j++) if (L[j] != "") CM = CM (CM == "" ? "" : "\n") L[j]
-  if (CM == "") return 0
-  CM_TASK = ""; for (j = 1; j < i; j++) CM_TASK = CM_TASK (j > 1 ? "\n" : "") L[j]
-  sub(/\n+$/, "", CM_TASK); return 1 }'
-
 # Queue order: item-list --order (fleet src/queue/order.rs, whose module doc carries the rules and their
 # whys: red, place, urgent, sprint, the human's asks, priority with aging and chain successors, the
 # class mix, queued time). Every reader (next, list, place, fleet-dispatch next_items) takes it through
@@ -429,7 +416,7 @@ case "${1:-}" in
   # A work machine queues nothing, and a client's project is refused off its machine (src/queue/additem.rs add_guard).
   # add is the native verb (fleet src/queue/add.rs, add --plan: planadd.rs), never run through this entry.
   gate) shift; cmd_gate "$@" ;;
-  glue | outbox-filed | settle-after | phases-resolve) v="${1//-/_}"; shift; "cmd_$v" "$@" ;;
+  glue | outbox-filed | phases-resolve) v="${1//-/_}"; shift; "cmd_$v" "$@" ;;
   release-waiting | held-tasks) hold_run "$@" ;;
   backfill-briefs) shift; aq_store backfill-briefs --map "$AQ_MAP" --in-session "$(caller_in_session && echo 1)" -- "$@" ;;
   backfill-outcome) shift; outcome_store outcome-backfill -- "$@" ;;

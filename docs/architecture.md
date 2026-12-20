@@ -106,7 +106,6 @@ Every `.local/src/*/lib/*.sh` has one verdict here and an owner (ar-8548). The r
 | --- | --- | --- | --- | --- |
 | `agent-queue` | `holds.sh` | Rust, `src/queue/` | ar-8029 (P9) | dispatch |
 | `agent-queue` | `plan.sh` | Rust, `src/queue/`: add --plan is `planadd.rs`; what stays is the phases_resolve call that list, set and move make | plesa-wlak-me-through-expressive-p114 (P114) | dispatch |
-| `agent-queue` | `settle.sh` | Rust, `src/queue/`: cancel, drop, return and reclose are native (P167, P218); settle-after is what stays | plesa-wlak-me-through-expressive-p219 (P219) | dispatch |
 | `agent-queue` | `core.sh` | Rust, `src/queue/` | ar-8029 (P9) | dispatch |
 | `agent-queue` | `glue.sh` | Bash, run by the Rust hold evaluator as a program: the rbw listing. Its forge read moves onto agent-core's `forge` client | ar-8029 (P9) | dispatch |
 | `agent-land` | `forge.sh`, `gates.sh`, `outage.sh`, `redmain.sh` | Rust, `fleet` crate, `src/land/`; forge calls through agent-core `forge` | plesa-wlak-me-through-expressive-hamster P117, P118, P119, P179, P180, P181 | dispatch |
@@ -127,7 +126,7 @@ Every `.local/src/*/lib/*.sh` has one verdict here and an owner (ar-8548). The r
 | `fleet-sessions` | `collect.sh`, `state.sh` | Rust, `src/sessions/` | ar-8093 (P19) the ledger and labels, ar-10159 (P92) the facts leaves, ar-10160 (P93) the state views, ar-10276 (P97) the PR store files, PR proof and validate hold, P100 the landing reads of `prs.sh`, P104 its run ledger reads, P105 the rest of it (`prs.sh` deleted), P98 the item reads of `facts.sh`, P106 its git facts, P107 the rest of it (`facts.sh` deleted), P108 `collect.sh`'s plan reads, P109 its plan-item reads, P111 its NIGHTLY rows (`rows.rs`), P99 `state.sh` | sessions |
 | `fleet-sessions` | `core.sh` | Rust, `src/sessions/` | P99 `core.sh` and the entry (`bucket.sh` went in ar-8094 (P20) the classifier and ar-10275 (P96) the gatherers) | sessions |
 | `inbox-triage` | `ask.sh`, `backlog.sh`, `intake.sh`, `priority.sh` | Rust, notes-cli: the router parses and files board lines, which notes-cli owns, and repeats that parse in jq | outbox: inbox-triage asks and backlog passes in Rust | notes |
-| `inbox-triage` | `route.sh`, `rowref.sh`, `seen.sh`, `sizelink.sh`, `self-reload.sh` | Rust, notes-cli | outbox: inbox-triage routing in Rust | notes |
+| `inbox-triage` | `route.sh`, `rowref.sh`, `seen.sh`, `sizelink.sh`, `self-reload.sh`, `vague.sh` | Rust, notes-cli | outbox: inbox-triage routing in Rust | notes |
 | `agent-run` | `agent.sh`, `budget.sh`, `calls.sh`, `harness.sh`, `role.sh`, `route.sh`, `sandbox.sh`, `scrub.sh` | Bash: the launcher builds one environment and execs the harness; role, route and budget turn conf files into that environment and read no store, and sandbox and harness are glue | stays | dispatch |
 | `tmux` | `worktree-archive.sh`, `worktree-done.sh`, `worktree-new.sh`, `worktree-orphans.sh`, `worktree-reap.sh`, `worktree-repo.sh`, `worktree-rows.sh`, `worktree-state.sh` | Bash: git and tmux glue for `wt` (10 to 22 outside-program lines per 100, no store) | stays | dispatch |
 | `skill-drift` | `refs.sh`, `run.sh`, `static.sh`, `usage.sh` | Bash: text checks over skill docs | stays | notes |

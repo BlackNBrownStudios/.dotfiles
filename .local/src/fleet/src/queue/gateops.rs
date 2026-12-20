@@ -12,13 +12,12 @@ use crate::call::Call;
 use std::io::Write;
 
 /// The gate ops, each with the flags it reads beyond the hold world.
-const OPS: [(&str, &[&str]); 10] = [
+const OPS: [(&str, &[&str]); 9] = [
     ("gate", &["--json", "--all"]),
     ("add-gates", &["--rows-filed"]),
     ("start-gate", &[]),
     ("hold-reason", &[]),
     ("dispatch-held", &[]),
-    ("waits-on", &[]),
     ("waits-turn", &[]),
     ("outbox-filed", &[]),
     ("release-waiting", &["--dry-run"]),
@@ -100,13 +99,6 @@ fn op_dispatch_held(c: &Call) -> Result<i32, String> {
         }
         None => EX_NO,
     })
-}
-
-fn op_waits_on(c: &Call) -> Result<i32, String> {
-    Ok(i32::from(!writers::waits_on(
-        word(c, 0, "an item file")?,
-        word(c, 1, "a slug")?,
-    )))
 }
 
 fn op_waits_turn(c: &Call) -> Result<i32, String> {
@@ -195,7 +187,6 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
         "start-gate" => op_start_gate(c),
         "hold-reason" => op_hold_reason(c),
         "dispatch-held" => op_dispatch_held(c),
-        "waits-on" => op_waits_on(c),
         "waits-turn" => op_waits_turn(c),
         "outbox-filed" => op_outbox_filed(c),
         "release-waiting" => op_release_waiting(c),

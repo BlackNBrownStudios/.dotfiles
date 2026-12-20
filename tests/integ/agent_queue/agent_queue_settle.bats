@@ -401,7 +401,8 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
 }
 
 # ar-10204: settle-after --all held the exclusive lock past LOCK_WAIT while the taker search forked awk per active
-# item (~290 items, 187 lock misses on 2026-12-17). The awk calls made under the lock must not grow with the queue.
+# item (~290 items, 187 lock misses on 2026-12-17). The awk calls made under the lock must not grow with the queue
+# (the native settle-after, P219, reads the items in process and forks none).
 @test "a failed blocker's settle runs as many awk calls under the queue lock with 20 more live items as without (ar-10204)" {
   settle_fd 2
   local real; real="$(command -v awk)"
@@ -422,7 +423,6 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   for i in $(seq 1 20); do "$AQ" add --project game --running --slug "live$i" "live $i #of/x"; "$AQ" set "live$i" pr="o/game#$((100 + i))"; done
   many="$(settle ga gb)"
   [ "$(field "$(done_item gb)" end_reason)" = returned ]
-  [ "$few" -gt 0 ]
   [ "$many" = "$few" ] || { echo "awk calls under the lock: $few with 0 more live items, $many with 20 more"; false; }
 }
 

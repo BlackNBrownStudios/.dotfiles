@@ -4,30 +4,14 @@
 //! named by its whole line as the page read it (`--exact`), so a row changed since is no match
 //! and nothing is written. Free text always sits after `--`, so it is never read as an option.
 
-use super::{Args, Confirm, Ctx, Def, Kind, Param, Record};
+use super::{opt, req, Args, Confirm, Ctx, Def, Kind, Param, Record};
 use crate::session_actions::{self as sa, Step};
 
 /// The captured text, a new note's title, or the Focus row's whole line.
-const NOTE_LINE: Param = Param {
-    name: "target",
-    kind: Kind::Line,
-    required: true,
-};
-const TO: Param = Param {
-    name: "to",
-    kind: Kind::Word,
-    required: false,
-};
-const TAG: Param = Param {
-    name: "tag",
-    kind: Kind::Word,
-    required: false,
-};
-const UNTAG: Param = Param {
-    name: "untag",
-    kind: Kind::Flag,
-    required: false,
-};
+const NOTE_LINE: Param = req("target", Kind::Line);
+const TO: Param = opt("to", Kind::Word);
+const TAG: Param = opt("tag", Kind::Word);
+const UNTAG: Param = opt("untag", Kind::Flag);
 const ON_LINE: &[Param] = &[NOTE_LINE];
 const MOVE: &[Param] = &[NOTE_LINE, TO, TAG, UNTAG];
 

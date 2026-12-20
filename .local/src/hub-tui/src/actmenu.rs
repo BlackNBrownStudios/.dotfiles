@@ -29,7 +29,7 @@ pub enum Run {
     /// A board write (`hub_core::tasks::apply`, the web's `/api/board`). A typed `why` is a
     /// drop's reason and a typed `level` sets the row's priority.
     Board(Write),
-    /// A project switch (`hub_core::projects::set_switch`, the web's `/api/settings/project`).
+    /// A project switch (`hub_core::projects::set_switch`, the web's `project-switch` row).
     Switch {
         profile: String,
         project: String,

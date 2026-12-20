@@ -119,11 +119,15 @@ async fn run(
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     // An action can change a queue item, and the sidebar joins the Queue cache's items; a reload
     // re-arms a timer the Sessions header reads. A command that failed or ran out of time may
-    // have written part of its change, so only a refusal, which ran nothing, keeps them.
+    // have written part of its change, so only a refusal, which ran nothing, keeps them. A hold
+    // or mode row's refusal can come from switches that moved under the page (an undo whose mode
+    // moved since), so those are read afresh either way.
     if !matches!(&out, Err(f) if f.kind == Fail::Refused) {
         s.queue.clear();
         s.session_table.clear_capacity();
         written(&s, on);
+    } else if matches!(on, Record::Hold) {
+        crate::settings::live_written();
     }
     let (action, output) = out.map_err(failed)?;
     Ok(Json(answer(action, on, &params, output).await))
@@ -131,7 +135,8 @@ async fn run(
 
 /// What a `do` row answers, so the page can put the change into what it holds: the row's name,
 /// what it printed, the kind of record it wrote (`on`) and its `target` param. A row on one queue
-/// item adds the item as agent-queue holds it now (`queue::shown`); a row whose command printed
+/// item adds the item as agent-queue holds it now (`queue::shown`), a row on one setting the key's
+/// row as the registry holds it now (`settings::shown`); a row whose command printed
 /// JSON adds that as `record`. Nothing else is read or made up: a row that prints words gives
 /// those words.
 async fn answer(
@@ -146,6 +151,7 @@ async fn answer(
         .filter(|v| v.is_object() || v.is_array());
     let item = match (&on, &target) {
         (Record::Item, Some(slug)) => crate::queue::shown(slug.clone()).await,
+        (Record::Setting, Some(key)) => crate::settings::shown(key).await,
         _ => None,
     };
     serde_json::json!({
@@ -172,8 +178,14 @@ fn written(s: &Shared, on: Record) {
         Record::Watch | Record::Sentinel => s.alerts.written(),
         // A budget raise or a run writes agentctl's state, which Costs and Settings show.
         Record::Runner | Record::Runners => crate::settings::written(),
-        // A sprint lock, stage, target or version: the Settings page shows the project's stage.
-        Record::Project => crate::settings::written(),
+        // A registry key set or ended: the Settings page and Costs' allowance line.
+        Record::Setting => crate::settings::written(),
+        // A sprint lock, stage, target or version, or a project switch: the Settings page shows
+        // the project's stage and switches, and the project cards read intake.
+        Record::Project => {
+            crate::projects::GATHERED.clear();
+            crate::settings::written();
+        }
         // A spin-down or back up: the Sessions header's snapshot status.
         Record::Fleet => SNAPSHOT.clear(),
         // A Resend: the pages ntfy took leave the spool.

@@ -96,6 +96,7 @@ pub fn answer_names(ask_bin: &str, root: &Path, id: &str) -> Result<String, Unre
 /// directory (a host whose asks are not synced: never "no such ask", which reads dead). `notes`
 /// is the notes dir whose sheets a routed ask's row is on (`sheet_rows::notes_dir`).
 pub fn pending(root: Option<&Path>, notes: &Path, spec: &str, names: Names) -> String {
+    // gate: aq-ask-pending
     let (id, want) = match spec.split_once('=') {
         Some((i, w)) => (i, w),
         None => (spec, ""),

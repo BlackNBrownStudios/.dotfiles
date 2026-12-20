@@ -775,7 +775,7 @@ test("a cut queues a job item that runs game-build with the holds the queue know
   typed("version", "0.5.6"); typed("sha", "abc1234"); typed("at", "21:00");
   posted.length = 0;
   await queueBuild();
-  assert.deepEqual(posted, [{ url: "/api/queue", body: { project: "unity-core-playground", mode: "job", priority: "normal", tags: "at:21:00 hold:unity", run: "game-build cut 0.5.6 abc1234" } }]);
+  assert.deepEqual(posted, [{ url: "/api/action/item-add", body: { project: "unity-core-playground", mode: "job", priority: "normal", tags: "at:21:00 hold:unity", run: "game-build cut 0.5.6 abc1234" } }]);
   // Queued: the fields start over, so a second click cannot queue the same build twice.
   assert.match(run("relBuild.done"), /^Queued: /);
   assert.deepEqual(JSON.parse(run("JSON.stringify([relBuild.version, relBuild.sha, relBuild.msg])")), ["", "", ""]);

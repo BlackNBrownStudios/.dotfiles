@@ -309,18 +309,7 @@ pub fn set_prio(
     {
         return Err(format!("refusing prio {value} for {profile}/{name}"));
     }
-    let mut argv: Vec<String> = [
-        "notes",
-        "projects",
-        "--prio",
-        name,
-        "--profile",
-        profile,
-        "--set",
-        value,
-    ]
-    .map(String::from)
-    .to_vec();
+    let mut argv = set_argv("prio", profile, name, value);
     if let Some(h) = hours {
         argv.extend(["--hours".into(), h.to_string()]);
     }
@@ -339,22 +328,38 @@ pub fn set_switch(
     field: &str,
     value: &str,
 ) -> Result<String, String> {
+    runner.run(&switch_argv(profile, name, field, value)?)
+}
+
+/// The argv for [`set_switch`], or why the profile, name, field or value is refused.
+pub(crate) fn switch_argv(
+    profile: &str,
+    name: &str,
+    field: &str,
+    value: &str,
+) -> Result<Vec<String>, String> {
     if !safe_name(profile) || !safe_name(name) || !switch_value_ok(field, value) {
         return Err(format!("refusing {field} {value} for {profile}/{name}"));
     }
-    runner.run(
-        &[
-            "notes",
-            "projects",
-            &format!("--{field}"),
-            name,
-            "--profile",
-            profile,
-            "--set",
-            value,
-        ]
-        .map(String::from),
-    )
+    Ok(set_argv(field, profile, name, value))
+}
+
+/// `notes projects --<flag> <name> --profile <profile> --set <value>`, the shape of every project
+/// page write; its caller has checked each word.
+fn set_argv(flag: &str, profile: &str, name: &str, value: &str) -> Vec<String> {
+    let flag = format!("--{flag}");
+    [
+        "notes",
+        "projects",
+        &flag,
+        name,
+        "--profile",
+        profile,
+        "--set",
+        value,
+    ]
+    .map(String::from)
+    .to_vec()
 }
 
 pub fn stats(runner: &dyn Runner) -> Result<Vec<Stats>, String> {
