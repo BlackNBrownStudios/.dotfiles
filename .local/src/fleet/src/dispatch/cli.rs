@@ -27,6 +27,12 @@
 //! judge-schema --schema FILE --n N --rules JSON --caps JSON   the schema held to the call's rows (verdicts.sh)
 //! judge-missing --got FILE < rows        each row (JSON lines) no verdict line of FILE names (verdicts.sh)
 //! capability-names [CLASS...] < keys     the JSON array a verdict's `capability` is one of (verdicts.sh)
+//! item-tag TAG                           exit 0 when the item's `tags` name TAG (pace.sh: needs:lease, needs:workflow-scope)
+//! cluster-item --projects LIST           exit 0 when the item's project is one of the words of LIST (pace.sh)
+//! short-item                             exit 0 when the item is marked `short` (pace.sh)
+//! over-pace --max M LOAD CORES [PEND]    exit 0 when LOAD plus PEND, per core, is over M (pace.sh)
+//! other-room --harnesses F < rows        exit 0 when a source a harness of F spends has room in the `claude-acct room --json` rows (pace.sh)
+
 //! canary-idle --stamp F --min N          exit 0 while stamp F says the last canary top-up queued nothing, this ISO week, under N minutes ago, else 1 (ladder.sh)
 //! run-result --patch F                   a headless run's replay line: patch F's files and lines, else the item's PR, note or state (ladder.sh)
 //! direct-pr-body PAIR [KEY]              a direct run's PR body (ladder.sh)
@@ -35,7 +41,7 @@
 //! run-log --run-dir D H ID...            the lines of D's opencode log the runs claiming session IDs wrote; exit 2 refuses a bad harness or id (ladder.sh)
 //! rollup-done --dry D VERDICT WORDS      a rollup pass's outcome reported for $AGENTCTL_NAME unless D is a dry run; exit 1 for FAILED (ladder.sh)
 
-use super::{board, held, hosts, ladder, launch, restore, rollup, start, trainee, verdicts};
+use super::{board, held, hosts, ladder, launch, pace, restore, rollup, start, trainee, verdicts};
 use crate::call::{emit, front, need, say, Call};
 use crate::clock;
 use crate::json::{self, Value};
@@ -170,6 +176,19 @@ const OPS: &[(&str, &[&str], usize, Op)] = &[
         emit(verdicts::capability_names(&c.stdin_text()?, &c.words));
         Ok(0)
     }),
+    ("item-tag", &[], 1, |c| {
+        let tag = c.word(0, "a tag")?;
+        Ok(verdict(item_is(c, |it| pace::has_tag(it, tag))?))
+    }),
+    ("cluster-item", &["--projects"], 0, |c| {
+        let list = need(c, "--projects")?;
+        Ok(verdict(item_is(c, |it| pace::cluster_item(it, list))?))
+    }),
+    ("short-item", &[], 0, |c| {
+        Ok(verdict(item_is(c, pace::short_item)?))
+    }),
+    ("over-pace", &["--max"], 3, over_pace),
+    ("other-room", &["--harnesses"], 0, other_room),
     ("canary-idle", &["--stamp", "--min"], 0, canary_idle),
     ("run-result", &["--patch"], 0, run_result),
     ("direct-pr-body", &[], 2, |c| {
@@ -282,6 +301,38 @@ fn judge_schema(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
+/// A predicate's answer as its exit code: 0 for yes, 1 for no.
+fn verdict(yes: bool) -> i32 {
+    i32::from(!yes)
+}
+
+/// Whether the item on stdin passes `is`; a text that is no JSON is no item, as jq -e read it false.
+fn item_is(c: &Call, is: impl Fn(&Value) -> bool) -> Result<bool, String> {
+    Ok(json::parse(c.stdin_text()?.trim()).is_some_and(|it| is(&it)))
+}
+
+fn over_pace(c: &Call) -> Result<i32, String> {
+    let (load, cores) = (c.word(0, "a load")?, c.word(1, "cores")?);
+    let pending = c.words.get(2).map_or("0", String::as_str);
+    Ok(verdict(pace::over_pace(
+        load,
+        cores,
+        pending,
+        need(c, "--max")?,
+    )))
+}
+
+fn other_room(c: &Call) -> Result<i32, String> {
+    // a map that cannot be read, or an empty answer, is no room, as `[ -r ] && [ -n ]` and jq -e read it
+    let Ok(map) = std::fs::read_to_string(need(c, "--harnesses")?) else {
+        return Ok(1);
+    };
+    let (map, rows) = (json::parse(map.trim()), json::parse(c.stdin_text()?.trim()));
+    Ok(verdict(
+        matches!((&rows, &map), (Some(r), Some(m)) if pace::other_room(r, m)),
+    ))
+}
+
 fn claude_only(c: &Call) -> Result<i32, String> {
     // jq -e read a text that is no JSON, or none, as false
     let text = c.stdin_text()?;
@@ -357,13 +408,11 @@ fn ledger(c: &Call) -> Result<Option<String>, String> {
 }
 
 fn canary_idle(c: &Call) -> Result<i32, String> {
-    let min = need(c, "--min")?
-        .parse::<i64>()
-        .map_err(|_| format!("{}: --min is no whole number", c.op))?;
+    let min = int(c, "--min")?;
     // no stamp is no idle top-up, and says nothing (the runner log read the open error each pass, ar-10208)
     let stamp = readable(need(c, "--stamp")?).unwrap_or_default();
     let idle = ladder::canary_idle(&String::from_utf8_lossy(&stamp), crate::clock::now(), min);
-    Ok(if idle { 0 } else { 1 })
+    Ok(verdict(idle))
 }
 
 fn run_result(c: &Call) -> Result<i32, String> {
@@ -422,7 +471,7 @@ fn rollup_done(c: &Call) -> Result<i32, String> {
             crate::proof::outcome(&env, &env.name.clone(), verdict, words, &[]);
         }
     }
-    Ok(if verdict == "FAILED" { 1 } else { 0 })
+    Ok(self::verdict(verdict != "FAILED"))
 }
 
 fn dispatch(c: &Call) -> Result<i32, String> {
@@ -471,6 +520,23 @@ mod tests {
     }
 
     #[test]
+    fn over_pace_answers_by_exit_code_and_needs_its_max_and_load() {
+        assert_eq!(run(&args(&["over-pace", "--max", "0.8", "9", "10"])), 0);
+        assert_eq!(
+            run(&args(&["over-pace", "--max", "0.8", "6", "10", "3"])),
+            0
+        );
+        // NEGATIVE CONTROL: under the pace is 1; no --max, no cores and a fourth word are refused
+        assert_eq!(run(&args(&["over-pace", "--max", "0.8", "7", "10"])), 1);
+        assert_eq!(run(&args(&["over-pace", "9", "10"])), 64);
+        assert_eq!(run(&args(&["over-pace", "--max", "0.8", "9"])), 64);
+        assert_eq!(
+            run(&args(&["over-pace", "--max", "0.8", "9", "10", "0", "1"])),
+            64
+        );
+    }
+
+    #[test]
     fn an_op_refuses_a_value_it_needs_before_it_reads_stdin() {
         let call = |a: &[&str]| dispatch(&Call::parse(&args(a), &[]).unwrap());
         assert_eq!(
@@ -489,6 +555,21 @@ mod tests {
             call(&["host-fails", "--days", "7d"]),
             Err("host-fails: --days 7d is not a whole number".into())
         );
+    }
+
+    #[test]
+    fn the_item_ops_refuse_a_call_missing_what_they_name_before_reading_stdin() {
+        assert_eq!(run(&args(&["item-tag"])), 64);
+        assert_eq!(run(&args(&["item-tag", "a", "b"])), 64);
+        assert_eq!(run(&args(&["cluster-item"])), 64);
+        assert_eq!(run(&args(&["short-item", "extra"])), 64);
+    }
+
+    #[test]
+    fn other_room_with_no_readable_map_is_no_room_not_a_refusal() {
+        let none = "/nonexistent/harnesses.json";
+        assert_eq!(run(&args(&["other-room", "--harnesses", none])), 1);
+        assert_eq!(run(&args(&["other-room"])), 64);
     }
 
     #[test]

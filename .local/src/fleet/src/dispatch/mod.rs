@@ -8,6 +8,7 @@ pub mod held;
 pub mod hosts;
 pub mod ladder;
 pub mod launch;
+pub mod pace;
 pub mod restore;
 pub mod rollup;
 pub mod start;
