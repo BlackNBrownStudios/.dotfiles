@@ -10,6 +10,7 @@ use super::token::run_with_stdin;
 use crate::clock;
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use agent_core::files::with_suffix;
 use agent_core::names::basename;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -302,12 +303,6 @@ fn digits(s: &str) -> Option<i64> {
     (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
         .then(|| s.parse().ok())
         .flatten()
-}
-
-fn with_suffix(p: &Path, s: &str) -> PathBuf {
-    let mut o = p.as_os_str().to_owned();
-    o.push(s);
-    PathBuf::from(o)
 }
 
 /// Where the probes read and write: the verdict caches, their lifetime, harnesses.json (the

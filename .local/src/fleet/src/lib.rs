@@ -15,6 +15,7 @@ pub mod dispatch;
 pub mod ere;
 pub mod forge;
 pub mod hash;
+pub mod hosts;
 pub mod json;
 pub mod land;
 pub mod lane_runs;

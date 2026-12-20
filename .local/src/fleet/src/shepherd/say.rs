@@ -135,7 +135,7 @@ pub fn say_op(ctx: &Ctx, words: &[String]) -> i32 {
         return die(&format!("say: {target} has no tmux pane to type into"));
     }
     if host != "-" && !sys::hosts_ok(ctx) {
-        return die("say: cannot load the fleet hosts library");
+        return die("say: fleet-host-run, the ssh path to a worker, is not here");
     }
     let row = Row {
         sid: &sid,

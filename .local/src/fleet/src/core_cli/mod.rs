@@ -3,6 +3,7 @@
 //! so `--version` says `bash none`. A write to a closed pipe stops a listing quietly with exit 0, as
 //! `head` expects.
 
+mod hosts;
 mod proof;
 mod session;
 mod settings;
@@ -14,7 +15,7 @@ use std::io::Write;
 use crate::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
-    eprintln!("agent-core: {msg} (groups: proof, live, transcript, state, settings, wake)");
+    eprintln!("agent-core: {msg} (groups: hosts, proof, live, transcript, state, settings, wake)");
     EX_USAGE
 }
 
@@ -36,6 +37,7 @@ pub fn run(args: &[String]) -> i32 {
         return usage("no group");
     };
     let code = match group.as_str() {
+        "hosts" => hosts::run(rest),
         "proof" => proof::run(rest),
         "live" => session::live(rest),
         "transcript" => session::transcript(rest),
@@ -60,6 +62,8 @@ mod tests {
     fn a_bad_call_is_the_usage_error_before_any_read() {
         assert_eq!(code(&[]), EX_USAGE);
         assert_eq!(code(&["bogus"]), EX_USAGE);
+        assert_eq!(code(&["hosts"]), EX_USAGE);
+        assert_eq!(code(&["hosts", "ref"]), EX_USAGE);
         assert_eq!(code(&["live"]), EX_USAGE);
         assert_eq!(code(&["live", "ids", "extra"]), EX_USAGE);
         assert_eq!(code(&["state", "rows", "f"]), EX_USAGE);

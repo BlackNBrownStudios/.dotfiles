@@ -155,7 +155,6 @@ impl Ctx {
             pass_cwd: pass_cwd(),
             session,
             bin,
-            hosts: Default::default(),
         })
     }
 

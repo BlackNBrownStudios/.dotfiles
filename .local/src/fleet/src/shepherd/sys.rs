@@ -1,5 +1,5 @@
 //! The processes the shepherd runs: a command's exit code and output, a command on a pane's
-//! machine (a fleet worker's over fleet-hosts.sh's one ssh path), and the shared bash libs it
+//! machine (a fleet worker's over fleet-host-run, the one ssh path), and the shared bash libs it
 //! calls through `acct::park::sys`'s bridges.
 
 use super::Ctx;
@@ -130,33 +130,20 @@ pub fn pane_server(target: &str) -> &str {
     }
 }
 
-fn hosts_lib(ctx: &Ctx) -> PathBuf {
-    env_set("FLEET_HOSTS_LIB").map_or_else(|| ctx.lib("fleet-hosts.sh"), PathBuf::from)
-}
-
-/// fleet-hosts.sh loads and reads its roster (pane_lib): a worker's row is skipped when not.
+/// The one ssh path, fleet-host-run (fleet-hosts.sh's `fleet_host_run`), is here: a worker's row
+/// is skipped when not.
 pub fn hosts_ok(ctx: &Ctx) -> bool {
-    *ctx.hosts.get_or_init(|| {
-        let mut c = Command::new("bash");
-        c.args(["-c", r#". "$1" >/dev/null && fleet_hosts >/dev/null"#, "_"])
-            .arg(hosts_lib(ctx));
-        quiet(c) == 0
-    })
+    ctx.bin.join("fleet-host-run").is_file()
 }
 
-/// The command on the pane's machine: here for `-`, else on the worker by `fleet_host_run`, whose
+/// The command on the pane's machine: here for `-`, else on the worker by fleet-host-run, whose
 /// 255 is ssh's own failure.
 pub fn pane_run(ctx: &Ctx, host: &str, argv: &[&str]) -> Command {
     if host == "-" {
         return cmd(argv);
     }
-    let mut c = Command::new("bash");
-    c.args(["-c", r#". "$1" >/dev/null && shift && "$@""#, "_"])
-        .arg(hosts_lib(ctx))
-        .arg("fleet_host_run")
-        .arg(host)
-        .args(argv)
-        .stdin(Stdio::null());
+    let mut c = Command::new(ctx.bin.join("fleet-host-run"));
+    c.arg(host).args(argv).stdin(Stdio::null());
     c
 }
 
@@ -262,17 +249,7 @@ pub fn age_secs(p: &Path) -> Option<i64> {
     Some(now() - at)
 }
 
-/// `touch`: the file exists after it, created empty when missing, and its mtime is now.
-pub fn touch(p: &Path) -> bool {
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(p)
-        .and_then(|f| f.set_modified(std::time::SystemTime::now()))
-        .is_ok()
-}
-
-pub use agent_core::files::append;
+pub use agent_core::files::{append, touch};
 
 /// The file's text, empty when it cannot be read.
 pub fn slurp(p: &Path) -> String {
