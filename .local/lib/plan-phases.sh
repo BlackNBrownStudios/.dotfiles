@@ -105,7 +105,7 @@ plan_open() {
 # plesa-wlak-me-through-expressive-hamster port these readers: change both together. Whether an item holds a
 # plan's phases (fleet-sessions' read) lives only there (Item::holds_plan, holds_any_plan).
 # plan_names and names_base split names_plan in two, so a caller that tests many plans against many items makes
-# each item's keys once (epics_json's join, ar-8853).
+# each item's keys once (ar-8853); the epics join that did is Rust now, with its own copy (bench/epics.rs Names).
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
 PLAN_ITEMS_JQ='def replay: (.from // "") == "canary";
   def plan_names: {b: ((.plan // "") | split("/") | last), t: (if replay then "" else (.task // "") end)};

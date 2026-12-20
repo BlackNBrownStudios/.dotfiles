@@ -7,11 +7,20 @@
 //!   --flow F --default-min M --basis-min N --cal-min-n N --cal-lo X --cal-hi X --map F --live F
 //!   --pace F --scores F`: forecast_json's document, the schedule, band, drain and placed queue items
 //!   (forecast.rs); `forecast-text` prints that document, on stdin, as cmd_forecast's lines.
+//! - `epics --now EPOCH [--project P] --projects F --plans F --items F --fc F --map F --baselines F
+//!   --outcomes DIR --cal-min-n N --cal-lo X --cal-hi X`: epics_json's document (epics.rs) over what
+//!   it read: `--projects` epic_projects' array, `--plans` epic_plans' lines, `--items` the queue's
+//!   items as one array, `--fc` the forecast's `.items` or null, `--map` the project map (empty: none).
+//!   The baselines file (none when unreadable), each `DIR/<p>/epics/scores.jsonl` and the ETA
+//!   accuracy over those scores are read here; with `--project` the baselines and scores are that
+//!   project's lines.
 
 use super::{
     first_at, flags_only, forecast, need, number, print, print_lines, real, rows_at, sample,
     stdin_value, stdin_values, text_of, values_of, whole, Call, Fail,
 };
+use crate::bench::{board, epics};
+use std::path::Path;
 
 pub(super) fn cal_of(c: &Call) -> Result<sample::Cal, String> {
     Ok(sample::Cal {
@@ -60,6 +69,7 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
             }
         }
         "forecast" => forecast_cmd(c)?,
+        "epics" => epics_cmd(c)?,
         "forecast-text" => {
             flags_only(c, &[])?;
             print(&forecast::text(&stdin_value()?).map_err(Fail::Read)?)?
@@ -127,6 +137,49 @@ fn forecast_cmd(c: &Call) -> Result<(), Fail> {
     })
     .map_err(Fail::Read)?;
     print(&(fc.to_json() + "\n"))
+}
+
+/// epics: epics_json's document over the reads it gathered, with the baselines, scores and accuracy
+/// read here.
+fn epics_cmd(c: &Call) -> Result<(), Fail> {
+    let f = [
+        "--now",
+        "--project",
+        "--projects",
+        "--plans",
+        "--items",
+        "--fc",
+        "--map",
+        "--baselines",
+        "--outcomes",
+        "--cal-min-n",
+        "--cal-lo",
+        "--cal-hi",
+    ];
+    flags_only(c, &f)?;
+    let (t, cal, project) = (whole::<i64>(c, "--now")?, cal_of(c)?, c.flag("--project"));
+    let scores = epics::read_scores(Path::new(need(c, "--outcomes")?)).map_err(Fail::Read)?;
+    let all = board::values_in(&scores, "epic scores").map_err(Fail::Read)?;
+    let acc = sample::accuracy(&all, &cal).map_err(Fail::Read)?;
+    let mine = board::values_in(&epics::of_project(&scores, project), "epic scores")
+        .map_err(Fail::Read)?;
+    let base = epics::read_baselines(Path::new(need(c, "--baselines")?));
+    let base =
+        board::values_in(&epics::of_project(&base, project), "baselines").map_err(Fail::Read)?;
+    let (projects, items) = (first_at(c, "--projects")?, first_at(c, "--items")?);
+    let (fc, map) = (first_at(c, "--fc")?, first_at(c, "--map")?);
+    let doc = epics::epics(&epics::Input {
+        t,
+        projects: projects.items(),
+        plans: &values_of(c, "--plans")?,
+        items: items.items(),
+        fc: &fc,
+        map: &map,
+        base: &base,
+        scores: &mine,
+        acc: &acc,
+    });
+    print(&(doc.to_json() + "\n"))
 }
 
 #[cfg(test)]
