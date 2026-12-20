@@ -47,7 +47,7 @@ lines of Rust while fleet-dispatch's bash still grew by 3,728, since nothing sto
 And `<tool> port rust +N bash -M since its start, a->b, over R` when the change touches a tool's Rust dirs
 (a `port <tool> <bash> <rust> <dir>...` line: the tool's bash and Rust code lines at the port's start)
 and leaves its port ratio, Rust code lines added since the start over bash code lines removed since it,
-above `port-ratio` and higher than at <base>. Rust code is a line that is not blank or a `//` comment,
+above `port-ratio` and higher than at <base>, adding at least `port-floor` Rust code lines. Rust code is a line that is not blank or a `//` comment,
 above the `#[cfg(test)]` module, outside a split-out test file, so a port's tests are free. Deleting
 bash always lowers the ratio, so it is always clean. Why: the ratchet above stops bash growing but
 never asks a port to delete it, so a port can become a second copy with the bash still running.
@@ -784,10 +784,10 @@ SEP = ' \t\n;&|(){}'
 
 def parse_coupling_conf(text):
     """COUPLING_CONF -> {'layer': {tool: n}, 'allow': {(from, to)}, 'conf_load': {function}, 'port': {tool:
-    (bash at start, rust at start, [dir])}, 'port_ratio': float or None}. A line is `layer <n> <tool>...`,
-    `allow <from> <to>`, `conf-load <function>...`, `port <tool> <bash> <rust> <rust dir>...` or `port-ratio <r>`; `#` starts a comment. An
+    (bash at start, rust at start, [dir])}, 'port_ratio': float or None, 'port_floor': int}. A line is `layer <n> <tool>...`,
+    `allow <from> <to>`, `conf-load <function>...`, `port <tool> <bash> <rust> <rust dir>...`, `port-ratio <r>` or `port-floor <n>`; `#` starts a comment. An
     allow line names two layered tools, the caller in the higher layer: the table only points down."""
-    conf = {'layer': {}, 'allow': set(), 'conf_load': set(), 'port': {}, 'port_ratio': None}
+    conf = {'layer': {}, 'allow': set(), 'conf_load': set(), 'port': {}, 'port_ratio': None, 'port_floor': 0}
     for n, raw, line in conf_lines(text):
         if line[0] == 'layer' and len(line) >= 3 and line[1].isdigit():
             conf['layer'].update((t, int(line[1])) for t in line[2:])
@@ -799,9 +799,11 @@ def parse_coupling_conf(text):
             conf['port'][line[1]] = (int(line[2]), int(line[3]), [d.rstrip('/') for d in line[4:]])
         elif line[0] == 'port-ratio' and len(line) == 2 and re.fullmatch(r'[0-9]+(\.[0-9]+)?', line[1]):
             conf['port_ratio'] = float(line[1])
+        elif line[0] == 'port-floor' and len(line) == 2 and line[1].isdigit():
+            conf['port_floor'] = int(line[1])
         else:
             raise ValueError(f'{COUPLING_CONF}:{n}: not "layer <n> <tool>...", "allow <from> <to>", '
-                             f'"conf-load <function>...", "port <tool> <bash> <rust> <rust dir>..." or "port-ratio <r>": {raw.strip()}')
+                             f'"conf-load <function>...", "port <tool> <bash> <rust> <rust dir>...", "port-ratio <r>" or "port-floor <n>": {raw.strip()}')
     for src, dst in sorted(conf['allow']):
         lay = conf['layer']
         if src not in lay or dst not in lay or lay[src] <= lay[dst]:
@@ -1158,12 +1160,13 @@ def port_ratio(ref, cwd, tool, start):
 def port_hits(files, base, head, cwd, conf):
     """`<tool> port`: a change to a tool's Rust dirs that leaves the tool's port ratio (Rust code lines added since
     its `port` line's start over the tool's bash code lines removed since then) over port-ratio and higher than at
-    <base>. A change that lowers the ratio passes, so deleting bash is always free. Why: the fleet-bash ratchet
+    <base>; a change that adds fewer than port-floor Rust code lines there (a fix) is exempt. A change that lowers the
+    ratio passes, so deleting bash is always free. Why: the fleet-bash ratchet
     stops bash growing but never asks a port to delete it; fleet-dispatch took 4,515 lines of Rust against 541 of
     its bash removed (8.3x) and fleet-bench 9.0x, where the tools whose bash is gone ran 3.3x to 5.1x. Per PR the
     ratio cannot tell the two apart (median 5.3x either way, measured over 394 PR-tool pairs 2026-12-01..20), so
     the check is per tool (plan pasted-content-id-a2e3-bash-p-agent-pla-humming-hickey)."""
-    bar, hits = conf['port_ratio'], []
+    bar, floor, hits = conf['port_ratio'], conf['port_floor'], []
     if bar is None:
         return hits
     paths = {p for w, p in files} | {w for w, p in files}
@@ -1171,8 +1174,8 @@ def port_hits(files, base, head, cwd, conf):
         if not any(p.startswith(d + '/') for p in paths for d in start[2]):
             continue
         rust, gone, now = port_ratio(head, cwd, tool, start)
-        was = port_ratio(base, cwd, tool, start)[2]
-        if now > bar and now > was:
+        rust0, _, was = port_ratio(base, cwd, tool, start)
+        if rust - rust0 >= floor and now > bar and now > was:
             hits.append(('Bash', tool, f'{tool} port rust +{rust} bash -{max(gone, 0)} since its start, {was:.1f}x->{now:.1f}x, '
                          f'over {bar:g}x: delete the bash this Rust replaces (its callers too, not a wrapper), or port less here'))
     return hits
