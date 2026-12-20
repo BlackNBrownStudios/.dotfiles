@@ -83,19 +83,18 @@ plan_item() { item "$1" "plan: $PLAN"$'\n'"phases: 5"$'\n''phase_keys: ["P5: ext
   assert_success
 }
 
-@test "a failed close settles under its own scratch dir, never a bare temp a kill leaves in TMPDIR (#6089 review)" {
-  # move runs cmd_settle_after in a subshell with no SCRATCH: scratch_mktemp then fell back to $TMPDIR/tmp.XXXXXX,
-  # which only a trailing rm removed. A mktemp stub logs every template it is given.
+@test "a failed close settles with no bare temp a kill leaves in TMPDIR (#6089 review)" {
+  # move ran the bash cmd_settle_after in a subshell with no SCRATCH: scratch_mktemp then fell back to $TMPDIR/tmp.XXXXXX,
+  # which only a trailing rm removed. settle-after is native now (P219); a mktemp stub logs every template any helper is given.
   local real
   real="$(command -v mktemp)"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "${@: -1}" >> "%s/mktemp.log"\nexec "%s" "$@"\n' "$SANDBOX" "$real" > "$SANDBOX/bin/mktemp"
   chmod +x "$SANDBOX/bin/mktemp"
   plan '- [ ] P5: extended readmit'
   plan_item ucp-p5 ''
+  : > "$SANDBOX/mktemp.log"
   run agent-queue move ucp-p5 done --status failed
   assert_success
-  run grep -c "/agent-queue\.XXXXXX$" "$SANDBOX/mktemp.log"
-  assert_output 1
   run grep -cxF "${TMPDIR:-/tmp}/tmp.XXXXXX" "$SANDBOX/mktemp.log"
   assert_output 0
   assert_equal "$(compgen -G "${TMPDIR:-/tmp}/agent-queue.*" || :)" ''

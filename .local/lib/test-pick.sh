@@ -219,7 +219,7 @@ _test_pick_expand() {
   done <<<"$_TEST_PICK_LIBS" || true)"
   if [ -n "$touched" ]; then
     # The calls close over the files that can share a process with a touched function: the changed
-    # libs, the libs that source one, and every file those source (an entry sources pass.sh and
+    # libs, the libs that source one, and every file those source (fleet-dispatch sources pass.sh and
     # settle.sh, and pass.sh's function calls settle.sh's; fleet-dispatch sources epics.sh, whose
     # code calls reconcile.sh's epic_verify_task).
     deps="$(_test_pick_fanout "$funcs")"
@@ -350,9 +350,9 @@ _TEST_PICK_TAIL_AWK='
 # _test_pick_resolve: `<sourcer><TAB><tail>` lines on stdin to `<sourcer><TAB><file>`, each tracked
 # .sh file the tail can name: the ones whose path ends in the tail (every one of its basename when
 # none does), narrowed to the ones in the sourcer's own tree when any is there, its tool folder
-# (.local/src/<tool>/) or else its directory. agent-queue's `. "$SPLIT_DIR/lib/settle.sh"` is its
-# own lib/settle.sh, not fleet-dispatch's: read by basename, a one-function change to fleet-dispatch's
-# settle.sh pulled agent-queue and the 30 libs it sources into the call closure, and #4622 picked 173
+# (.local/src/<tool>/) or else its directory. agent-queue's `. "$SPLIT_DIR/lib/core.sh"` is its
+# own lib/core.sh, not fleet-dispatch's: read by basename, a one-function change to fleet-dispatch's
+# settle.sh pulled agent-queue (which sourced a settle.sh of its own then) and the 30 libs it sources into the call closure, and #4622 picked 173
 # of 338 unit files (ar-7619). A tail that names files outside the sourcer's tree keeps them all.
 _test_pick_resolve() {
   awk -F'\t' '

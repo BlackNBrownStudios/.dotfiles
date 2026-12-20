@@ -110,8 +110,7 @@ pub fn task_body(b: &str) -> &str {
     split_comments(b).0
 }
 
-/// split_comments: an item body split at its `## Comments` block (`agent-queue comment`), as agent-queue's
-/// COMMENTS_AWK cm_split splits it: the block is the last `## Comments` line followed to the end only by
+/// split_comments: an item body split at its `## Comments` block (`agent-queue comment`): the block is the last `## Comments` line followed to the end only by
 /// comment lines (comment_line) and blank ones, one comment line at least. The task is the lines before it,
 /// trailing newlines cut, and the comments its lines that are not blank. A body with no block is the task
 /// itself, with no comments.
