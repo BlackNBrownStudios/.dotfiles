@@ -217,10 +217,6 @@ fn keyed(text: &str, answer: impl Fn(&str) -> Option<String>) -> Vec<String> {
         .collect()
 }
 
-fn home() -> String {
-    std::env::var("HOME").unwrap_or_default()
-}
-
 /// plan-headings' answer: `<path>\t<heading>` for each NUL-separated path on stdin whose plan has a
 /// heading, in order; a path that is not a file is left out.
 fn headings(stdin: &[u8]) -> Vec<String> {
@@ -269,9 +265,16 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
         "plan-phases" => lines([plans::counts(w(0, "a plan file")?).join("\t")]),
         "plan-superseded" => i32::from(!plans::superseded(w(0, "a plan file")?)),
         "plan-pointer" => lines(
-            plans::pointer(w(0, "a plan file")?, &home()).map(|(plan, n)| format!("{plan}\t{n}")),
+            plans::pointer(
+                w(0, "a plan file")?,
+                &super::add::env("HOME").unwrap_or_default(),
+            )
+            .map(|(plan, n)| format!("{plan}\t{n}")),
         ),
-        "plan-canon" => lines([plans::canon(w(0, "a plan file")?, &home())]),
+        "plan-canon" => lines([plans::canon(
+            w(0, "a plan file")?,
+            &super::add::env("HOME").unwrap_or_default(),
+        )]),
         "plan-rows-due" => match plans::rows_due(w(0, "a plan file")?) {
             Ok(ids) => lines(ids),
             Err(rc) => rc,
