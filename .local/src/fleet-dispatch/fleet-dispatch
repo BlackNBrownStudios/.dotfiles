@@ -453,7 +453,7 @@ PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 # `cleanup`: true when a row of that kind in a
 # DISPATCH_CLEANUP_PROJECTS project is cleanup, or an ERE its body must match too (cleanup_row);
 # `trainee`: false when a trainee's worktree sandbox cannot do a row of it, true by default unless the
-# kind is `human_only` (trainee_kind_ok). A
+# kind is `human_only` (store trainee-kind-ok). A
 # kind that is off never dispatches a row (release is on: policy.md, ar-7792).
 # A row with no type, or one the registry lacks, ranks 1, is not cleanup, dispatches
 # and starts /one-shot; with no registry every kind does.

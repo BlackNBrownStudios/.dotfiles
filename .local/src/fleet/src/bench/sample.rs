@@ -876,12 +876,126 @@ pub fn live(p: &[Value], e: &[Value], phases: bool) -> Result<Vec<Value>, String
         .collect())
 }
 
+/// The session fields a state row names it by, as a progress line and the forecast copy them.
+pub(super) const SESSION_KEYS: [&str; 6] = [
+    "session_id",
+    "target",
+    "project",
+    "bucket",
+    "phases_done",
+    "phases_total",
+];
+
+/// The fields a live session row keeps in its progress line after epoch, at and SESSION_KEYS.
+const PROGRESS_KEYS: [&str; 10] = [
+    "next_phase",
+    "finished",
+    "idle_min",
+    "active_min",
+    "context_tokens",
+    "nudged",
+    "escalated",
+    "pr",
+    "plan_file",
+    "held",
+];
+
+/// lib/sample.sh sample_rows: the fleet-sessions rows at epoch `t` as progress lines. NIGHTLY,
+/// CHECKOUT and SHARED rows and rows with no session are dropped; a row the human keeps
+/// (shepherd `kept`) or parked on a hold in `holds` (session id -> resource) is held, and a row a
+/// failed source fed or one paged after a failed takeover says so.
+pub fn session_rows(t: i64, holds: &Value, doc: &[Value]) -> Result<Vec<Value>, String> {
+    let mut out = Vec::new();
+    for r in doc {
+        let sid = r.at("session_id");
+        let live = matches!(r, Value::Obj(_))
+            && sid.truthy()
+            && !matches!(sid, Value::Str(x) if x.is_empty())
+            && !matches!(
+                r.at("bucket").as_str(),
+                Some("NIGHTLY" | "CHECKOUT" | "SHARED")
+            );
+        if !live {
+            continue;
+        }
+        let Some(id) = sid.as_str() else {
+            return Err(format!("a session id {} is no string", sid.to_json()));
+        };
+        let hold = holds.at(id);
+        let mut row = Value::obj(vec![
+            ("epoch", Value::Num(t as f64)),
+            ("at", Value::Str(clock::local_iso(t))),
+        ]);
+        for &k in SESSION_KEYS.iter().chain(&PROGRESS_KEYS) {
+            let v = match k {
+                "finished" => r.or(k, &Value::Bool(false)).clone(),
+                "held" => Value::Bool(crate::shepherd::kept(r) || !matches!(hold, Value::Null)),
+                _ => r.at(k).clone(),
+            };
+            row.put(k, v);
+        }
+        if hold.truthy() {
+            row.put("hold", hold.clone());
+        }
+        for (k, out_k) in [("blind", "blind"), ("takeover_paged", "paged")] {
+            if matches!(r.at(k), Value::Bool(true)) {
+                row.put(out_k, Value::Bool(true));
+            }
+        }
+        out.push(row);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn vals(s: &str) -> Vec<Value> {
         json::stream(s).map(|r| r.unwrap().0).collect()
+    }
+
+    #[test]
+    fn session_rows_sample_as_the_jq_did() {
+        let doc = vals(concat!(
+            r#"{"session_id":"s1","target":"t:1","project":"p","bucket":"WORKING","idle_min":3,"labels":["stay"]}"#,
+            r#"{"session_id":"","bucket":"WORKING"}{"session_id":"s2","bucket":"NIGHTLY"}{"bucket":"STALLED"}"#,
+            r##"{"session_id":"s3","bucket":"STALLED","finished":true,"blind":true,"takeover_paged":true,"pr":"#5"}"##,
+            r#"{"session_id":"s4","bucket":"DONE","in_manual_mode":true,"blind":"yes"}[1,2]"#,
+            r#"{"session_id":"s5","bucket":"WAITING"}"#
+        ));
+        let holds = json::parse(r#"{"s3":"forgejo","s4":false}"#).unwrap();
+        let t = 1797720803;
+        let lead = format!(
+            r#"{{"epoch":{t},"at":"{}","session_id":"#,
+            clock::local_iso(t)
+        );
+        let nulls = r#""phases_done":null,"phases_total":null,"next_phase":null"#;
+        let quiet = r#""active_min":null,"context_tokens":null,"nudged":null,"escalated":null"#;
+        let got: Vec<String> = session_rows(t, &holds, &doc)
+            .unwrap()
+            .iter()
+            .map(Value::to_json)
+            .collect();
+        assert_eq!(
+            got,
+            [
+                format!(
+                    r#"{lead}"s1","target":"t:1","project":"p","bucket":"WORKING",{nulls},"finished":false,"idle_min":3,{quiet},"pr":null,"plan_file":null,"held":true}}"#
+                ),
+                format!(
+                    r##"{lead}"s3","target":null,"project":null,"bucket":"STALLED",{nulls},"finished":true,"idle_min":null,{quiet},"pr":"#5","plan_file":null,"held":true,"hold":"forgejo","blind":true,"paged":true}}"##
+                ),
+                format!(
+                    r#"{lead}"s4","target":null,"project":null,"bucket":"DONE",{nulls},"finished":false,"idle_min":null,{quiet},"pr":null,"plan_file":null,"held":true}}"#
+                ),
+                format!(
+                    r#"{lead}"s5","target":null,"project":null,"bucket":"WAITING",{nulls},"finished":false,"idle_min":null,{quiet},"pr":null,"plan_file":null,"held":false}}"#
+                ),
+            ]
+        );
+        let bad = vals(r#"{"session_id":7,"bucket":"WORKING"}"#);
+        assert!(session_rows(t, &holds, &bad).is_err());
     }
 
     #[test]

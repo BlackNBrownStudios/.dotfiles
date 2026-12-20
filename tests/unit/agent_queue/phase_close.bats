@@ -100,3 +100,46 @@ plan_item() { item "$1" "plan: $PLAN"$'\n'"phases: 5"$'\n''phase_keys: ["P5: ext
   assert_output 0
   assert_equal "$(compgen -G "${TMPDIR:-/tmp}/agent-queue.*" || :)" ''
 }
+
+# board_rows <json rows> [<closed rows>] -- what the `notes` stub prints for `notes board --json` (open rows) and `--id` (those, plus
+# the closed ones: a split parent is dropped, so only --id finds it).
+board_rows() { printf '{"today":"2026-12-18","rows":%s,"done":%s}\n' "$1" "${2:-[]}" > "$NOTES_FIXTURE/board.json"; }
+
+# split_parent <slug> <child ids> -- the closed row `notes ptask split` leaves: stamped dropped: split -> <ids>.
+split_parent() { printf '[{"id":"%s","state":"done","marker":"id:%s filed:2026-12-17 dropped: split -> %s","tags":[]}]' "$1" "$1" "$2"; }
+
+@test "a phase item whose row was split (an open child #from/<slug>) closes done ok with its box open (ar-10561)" {
+  plan '- [ ] P5: extended readmit'
+  plan_item ucp-p5 ''
+  board_rows '[{"id":"ar-1","state":"open","tags":["from/ucp-p5"]}]' "$(split_parent ucp-p5 ar-1)"
+  run agent-queue move ucp-p5 done --status ok
+  assert_success
+  [ -z "$(ls "$AGENT_QUEUE_DIR"/running/*-ucp-p5.md 2>/dev/null)" ] || fail "the split item stayed running"
+  # A started child counts too, and so does one of several.
+  plan_item ucp2-p5 ''
+  board_rows '[{"id":"ar-2","state":"doing","tags":["from/ucp2-p5"]}]' "$(split_parent ucp2-p5 'ar-0, ar-2')"
+  run agent-queue move ucp2-p5 done --status ok
+  assert_success
+}
+
+@test "NEGATIVE CONTROL: no split, a follow-up row only, a closed or other item's child, or an unreadable board still refuses" {
+  plan '- [ ] P5: extended readmit'
+  plan_item nochild-p5 ''
+  board_rows '[]'
+  run agent-queue move nochild-p5 done --status ok
+  assert_failure 9
+  # An outbox follow-up carries #from/<slug> too, but its parent row was never split.
+  board_rows '[{"id":"ar-3","state":"open","tags":["from/nochild-p5","why/blocks-work"]}]'
+  run agent-queue move nochild-p5 done --status ok
+  assert_failure 9
+  # Split, but the only child is closed, or the open row is no child of this item.
+  board_rows '[{"id":"ar-5","state":"open","tags":["from/other-item"]}]' "$(split_parent nochild-p5 ar-5)"
+  run agent-queue move nochild-p5 done --status ok
+  assert_failure 9
+  board_rows '[]' "$(split_parent nochild-p5 ar-4)"
+  run agent-queue move nochild-p5 done --status ok
+  assert_failure 9
+  rm -f "$NOTES_FIXTURE/board.json"
+  run agent-queue move nochild-p5 done --status ok
+  assert_failure 9
+}

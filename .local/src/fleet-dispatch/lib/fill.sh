@@ -745,7 +745,7 @@ promoted_log() {
 # is the add's caller (agent-panel caller): a machine or a session under fleet-dispatch adds as dispatch's own
 # pull does, as fleet-triage triage's reds do, and so does a one-shot the human started, on its item; the human
 # with no item is a hand start.
-# --model pins the item's model (claude_pin), as triage pins its escalation of a red to Opus.
+# --model pins the item's model (store claude-pin), as triage pins its escalation of a red to Opus.
 # --restart also takes a started row its own closed item left with no live one (row_restart): triage's
 # retry of a red whose last fix closed with no merge.
 cmd_promote() {

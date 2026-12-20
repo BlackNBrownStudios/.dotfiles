@@ -104,7 +104,8 @@ pub fn n(v: &Value) -> f64 {
     v.as_f64().unwrap_or(0.0)
 }
 
-/// kept.jq: a session the human keeps (manual mode, or a `manual` or `stay` label).
+/// `kept`: the one definition of a session the human keeps (manual mode, or a `manual` or `stay`
+/// label): the shepherd sends it no nudge and takes none over, fleet-bench samples it held.
 pub fn kept(r: &Value) -> bool {
     matches!(r.at("in_manual_mode"), Value::Bool(true))
         || r.at("labels")
