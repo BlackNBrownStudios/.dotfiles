@@ -111,7 +111,9 @@ impl Pr {
 
     /// `OWNER/REPO` of `--pr-ref` (bash's `${pr_ref%#*}`).
     fn owner_repo(&self) -> &str {
-        self.pr_ref.rsplit_once('#').map_or(&self.pr_ref, |(r, _)| r)
+        self.pr_ref
+            .rsplit_once('#')
+            .map_or(&self.pr_ref, |(r, _)| r)
     }
 
     /// gh's `-R OWNER/REPO` when the landing names one.
@@ -225,8 +227,21 @@ fn reason(body: &[u8]) -> String {
 }
 
 /// One authed write: the client's stderr, `Ok` when Forgejo took it, else with `Forgejo: REASON` last.
-fn send<N: Net>(cl: &mut Client<N>, fj: &str, method: &str, path: &str, data: &str) -> Result<String, String> {
-    let args = strs(&["-X", method, "-H", "Content-Type: application/json", "--data-binary", data]);
+fn send<N: Net>(
+    cl: &mut Client<N>,
+    fj: &str,
+    method: &str,
+    path: &str,
+    data: &str,
+) -> Result<String, String> {
+    let args = strs(&[
+        "-X",
+        method,
+        "-H",
+        "Content-Type: application/json",
+        "--data-binary",
+        data,
+    ]);
     let r = cl.get(fj, path, &args);
     let mut err = String::from_utf8_lossy(&r.err).into_owned();
     if r.rc == 0 {
@@ -280,11 +295,18 @@ fn shape(pr: &Value) -> Value {
         ("url", pr.at("html_url").clone()),
         ("headRefOid", pr.at("head").at("sha").clone()),
         ("headRefName", pr.at("head").at("ref").clone()),
-        ("isCrossRepository", Value::Bool(full("head") != full("base"))),
+        (
+            "isCrossRepository",
+            Value::Bool(full("head") != full("base")),
+        ),
         ("body", pr.or("body", &s("")).clone()),
         (
             "mergeable",
-            s(if pr.at("mergeable").truthy() { "MERGEABLE" } else { "UNKNOWN" }),
+            s(if pr.at("mergeable").truthy() {
+                "MERGEABLE"
+            } else {
+                "UNKNOWN"
+            }),
         ),
         ("createdAt", pr.at("created_at").clone()),
         ("mergedAt", pr.at("merged_at").clone()),
@@ -312,7 +334,9 @@ fn fj_view(pr: &Pr, query: &str) -> i32 {
         return NO_ANSWER;
     };
     let mut jq = Command::new("jq");
-    jq.args(["-r", query]).stdin(Stdio::piped()).stdout(Stdio::piped());
+    jq.args(["-r", query])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped());
     let out = crate::spawn(&mut jq).and_then(|mut child| {
         if let Some(mut w) = child.stdin.take() {
             w.write_all(shape(&raw).to_json().as_bytes())?;
@@ -437,7 +461,12 @@ fn gh_rules(out: &str) -> (Policy, bool) {
             false,
         );
     };
-    let checks = |r: &Value| r.at("parameters").at("required_status_checks").items().to_vec();
+    let checks = |r: &Value| {
+        r.at("parameters")
+            .at("required_status_checks")
+            .items()
+            .to_vec()
+    };
     let queue = rules
         .iter()
         .any(|r| r.at("type") == &Value::Str("merge_queue".into()));
@@ -445,10 +474,18 @@ fn gh_rules(out: &str) -> (Policy, bool) {
     let names: Vec<Value> = rules
         .iter()
         .filter(|r| rsc(r))
-        .flat_map(|r| checks(r).iter().map(|c| c.at("context").clone()).collect::<Vec<_>>())
+        .flat_map(|r| {
+            checks(r)
+                .iter()
+                .map(|c| c.at("context").clone())
+                .collect::<Vec<_>>()
+        })
         .collect();
     let strict = rules.iter().any(|r| {
-        rsc(r) && r.at("parameters").at("strict_required_status_checks_policy") == &Value::Bool(true)
+        rsc(r)
+            && r.at("parameters")
+                .at("strict_required_status_checks_policy")
+                == &Value::Bool(true)
     });
     let p = Policy {
         queue: queue.then_some("yes"),
@@ -557,7 +594,12 @@ fn mirror_of(repo: &str) -> Option<String> {
     let path = std::env::var("SO_PROJECT_MAP")
         .ok()
         .filter(|p| !p.is_empty())
-        .unwrap_or_else(|| format!("{}/.config/shared-hooks/project-map.json", std::env::var("HOME").unwrap_or_default()));
+        .unwrap_or_else(|| {
+            format!(
+                "{}/.config/shared-hooks/project-map.json",
+                std::env::var("HOME").unwrap_or_default()
+            )
+        });
     let map = json::parse(&std::fs::read_to_string(path).ok()?)?;
     mirror_in(&map, repo)
 }
@@ -601,160 +643,191 @@ fn sync<N: Net>(
     format!("mirror: {m} not synced ({why}); it pulls on its own interval")
 }
 
+/// Prints a one-line answer, or reports why there is none.
+fn answer(r: Result<String, Fail>) -> i32 {
+    match r {
+        Ok(line) => {
+            emit(line);
+            0
+        }
+        Err(f) => no(f),
+    }
+}
+
+/// fj-detect: the Forgejo remote of the checkout, nothing on GitHub.
+fn detect() -> i32 {
+    let state = remote::state_dir();
+    let hosts = Hosts::from_env();
+    match remote::forge_remote(".", &hosts, &state) {
+        Ok((name, repo)) => {
+            emit(format!("{name} {repo}"));
+            0
+        }
+        Err(NotForgejo::GitHub) => 0,
+        Err(NotForgejo::Unlisted) => {
+            let top = remote::git(".", &["rev-parse", "--show-toplevel"]).unwrap_or_default();
+            emit(format!("{top} is Forgejo-canonical, but none of its remotes is on a host SO_FORGEJO_HOSTS lists ({}): add the Forgejo remote, or list its host in nightly-measure.conf", hosts.0));
+            NO_ANSWER
+        }
+    }
+}
+
+/// pr-view FIELDS QUERY.
+fn view(pr: &Pr, fields: &str, query: &str) -> i32 {
+    if !pr.fj.is_empty() {
+        return fj_view(pr, query);
+    }
+    let mut a = strs(&["pr", "view", &pr.n]);
+    a.extend(pr.r());
+    a.extend(strs(&["--json", fields, "-q", query]));
+    gh_out(&a, None, pr, true)
+}
+
+/// pr-edit-body: the body is stdin after the token line.
+fn edit_body(c: &Call, pr: &Pr) -> Result<i32, String> {
+    // The token line first on either forge, so the body is the rest of stdin.
+    let token = crate::forge::held_token();
+    let body = c.stdin_bytes()?;
+    if pr.fj.is_empty() {
+        let mut a = strs(&["pr", "edit", &pr.n]);
+        a.extend(pr.r());
+        a.extend(strs(&["--body-file", "-"]));
+        return Ok(gh_out(&a, Some(&body), pr, true));
+    }
+    let mut cl = match crate::forge::client_for(&pr.fj, &token) {
+        Ok(cl) => cl,
+        Err(f) => return Ok(no(f)),
+    };
+    let data = Value::obj(vec![(
+        "body",
+        Value::Str(String::from_utf8_lossy(&body).into_owned()),
+    )]);
+    let sent = send(
+        &mut cl,
+        &pr.fj,
+        "PATCH",
+        &format!("pulls/{}", pr.n),
+        &data.to_json(),
+    );
+    let (Ok(err) | Err(err)) = &sent;
+    eprint!("{err}");
+    Ok(if sent.is_ok() { 0 } else { NO_ANSWER })
+}
+
+/// pr-files on Forgejo, one path a line.
+fn files(pr: &Pr) -> i32 {
+    match client(&pr.fj).and_then(|mut cl| cl.pages(&pr.fj, &format!("pulls/{}/files", pr.n), None))
+    {
+        Ok(files) => {
+            for p in file_paths(&ours(files)) {
+                emit(p);
+            }
+            0
+        }
+        Err(f) => no(f),
+    }
+}
+
+/// pr-statuses SHA: every commit status, one JSON array.
+fn statuses(pr: &Pr, sha: &str) -> i32 {
+    if !pr.fj.is_empty() {
+        return answer(
+            client(&pr.fj)
+                .and_then(|mut cl| cl.statuses(&pr.fj, sha))
+                .and_then(|all| api::json_line(&all)),
+        );
+    }
+    let path = format!(
+        "repos/{}/commits/{sha}/statuses?per_page=100",
+        pr.owner_repo()
+    );
+    match gh(&strs(&["api", &path, "--paginate"]), None, pr) {
+        Ok(out) => {
+            emit(joined(&String::from_utf8_lossy(&out)).to_json());
+            0
+        }
+        Err(f) => f.show(),
+    }
+}
+
+/// pr-post-status SHA STATE CONTEXT DESCRIPTION.
+fn post_status(pr: &Pr, sha: &str, fields: [(&str, &str); 3]) -> i32 {
+    if !pr.fj.is_empty() {
+        let data = Value::obj(
+            fields
+                .iter()
+                .map(|(k, v)| (*k, Value::Str((*v).into())))
+                .collect(),
+        );
+        return fj_send(&pr.fj, "POST", &format!("statuses/{sha}"), &data.to_json());
+    }
+    let path = format!("repos/{}/statuses/{sha}", pr.owner_repo());
+    let mut a = strs(&["api", &path, "-X", "POST"]);
+    for (k, v) in fields {
+        a.extend(["-f".to_string(), format!("{k}={v}")]);
+    }
+    gh_out(&a, None, pr, false)
+}
+
+/// pr-head-checks SHA: the head's checks, one JSON array.
+fn head_checks(pr: &Pr, sha: &str) -> i32 {
+    let all = client(&pr.fj).and_then(|mut cl| cl.statuses(&pr.fj, sha));
+    answer(all.and_then(|all| {
+        api::checks(&all)
+            .map_err(|e| Fail { rc: 1, err: e })
+            .and_then(|ch| api::json_line(&ch))
+    }))
+}
+
+/// mirror-sync REPO SHA BASE: wait for the tracker's mirror to hold the merge.
+fn mirror_sync(c: &Call, repo: &str, sha: &str, base: &str) -> Result<i32, String> {
+    let Some(m) = mirror_of(repo) else {
+        return Ok(0);
+    };
+    let tries: u32 = whole(c, "--tries")?;
+    let poll: u64 = whole(c, "--poll")?;
+    // Forgejo sends no event when a queued mirror pull ends, so the mirror is read again after
+    // a wait; the sleep binary, so the suite's fake sleep sees it.
+    let wait = |s: u64| {
+        let _ = crate::status(Command::new("sleep").arg(s.to_string()));
+    };
+    emit(sync(client(&m), &m, sha, base, (tries, poll), wait));
+    Ok(0)
+}
+
 /// One op of this module.
 pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     let n = OPS.iter().find(|(o, _)| *o == c.op).map_or(0, |(_, n)| *n);
     super::cli::words(c, n)?;
     let w = |i: usize| c.words[i].as_str();
     let pr = Pr::of(c);
-    let fj = !pr.fj.is_empty();
-    if !fj && FORGEJO_ONLY.contains(&c.op.as_str()) {
+    if pr.fj.is_empty() && FORGEJO_ONLY.contains(&c.op.as_str()) {
         return Err(format!("{} reads Forgejo: give --fj HOST/OWNER/REPO", c.op));
     }
     Ok(match c.op.as_str() {
-        "fj-detect" => {
-            let state = remote::state_dir();
-            let hosts = Hosts::from_env();
-            match remote::forge_remote(".", &hosts, &state) {
-                Ok((name, repo)) => {
-                    emit(format!("{name} {repo}"));
-                    0
-                }
-                Err(NotForgejo::GitHub) => 0,
-                Err(NotForgejo::Unlisted) => {
-                    let top = remote::git(".", &["rev-parse", "--show-toplevel"]).unwrap_or_default();
-                    emit(format!("{top} is Forgejo-canonical, but none of its remotes is on a host SO_FORGEJO_HOSTS lists ({}): add the Forgejo remote, or list its host in nightly-measure.conf", hosts.0));
-                    NO_ANSWER
-                }
-            }
-        }
+        "fj-detect" => detect(),
         "fj-send" => fj_send(&pr.fj, w(0), w(1), w(2)),
-        "pr-view" if fj => fj_view(&pr, w(1)),
-        "pr-view" => {
-            let mut a = strs(&["pr", "view", &pr.n]);
-            a.extend(pr.r());
-            a.extend(strs(&["--json", w(0), "-q", w(1)]));
-            gh_out(&a, None, &pr, true)
-        }
-        "pr-edit-body" => {
-            // The token line first on either forge, so the body is the rest of stdin.
-            let token = crate::forge::held_token();
-            let body = c.stdin_bytes()?;
-            let cl = fj.then(|| crate::forge::client_for(&pr.fj, &token));
-            match cl {
-                Some(Ok(mut cl)) => {
-                    let data = Value::obj(vec![(
-                        "body",
-                        Value::Str(String::from_utf8_lossy(&body).into_owned()),
-                    )]);
-                    let path = format!("pulls/{}", pr.n);
-                    match send(&mut cl, &pr.fj, "PATCH", &path, &data.to_json()) {
-                        Ok(err) => {
-                            eprint!("{err}");
-                            0
-                        }
-                        Err(err) => {
-                            eprint!("{err}");
-                            NO_ANSWER
-                        }
-                    }
-                }
-                Some(Err(f)) => no(f),
-                None => {
-                    let mut a = strs(&["pr", "edit", &pr.n]);
-                    a.extend(pr.r());
-                    a.extend(strs(&["--body-file", "-"]));
-                    gh_out(&a, Some(&body), &pr, true)
-                }
-            }
-        }
-        "pr-files" => match client(&pr.fj).and_then(|mut cl| cl.pages(&pr.fj, &format!("pulls/{}/files", pr.n), None)) {
-            Ok(files) => {
-                for p in file_paths(&ours(files)) {
-                    emit(p);
-                }
-                0
-            }
-            Err(f) => no(f),
-        },
-        "pr-statuses" if fj => match client(&pr.fj).and_then(|mut cl| cl.statuses(&pr.fj, w(0))) {
-            Ok(all) => match api::json_line(&all) {
-                Ok(line) => {
-                    emit(line);
-                    0
-                }
-                Err(f) => no(f),
-            },
-            Err(f) => no(f),
-        },
-        "pr-statuses" => {
-            let path = format!("repos/{}/commits/{}/statuses?per_page=100", pr.owner_repo(), w(0));
-            match gh(&strs(&["api", &path, "--paginate"]), None, &pr) {
-                Ok(out) => {
-                    emit(joined(&String::from_utf8_lossy(&out)).to_json());
-                    0
-                }
-                Err(f) => f.show(),
-            }
-        }
-        "pr-post-status" if fj => {
-            let data = Value::obj(vec![
-                ("state", Value::Str(w(1).into())),
-                ("context", Value::Str(w(2).into())),
-                ("description", Value::Str(w(3).into())),
-            ]);
-            fj_send(&pr.fj, "POST", &format!("statuses/{}", w(0)), &data.to_json())
-        }
-        "pr-post-status" => {
-            let path = format!("repos/{}/statuses/{}", pr.owner_repo(), w(0));
-            let mut a = strs(&["api", &path, "-X", "POST"]);
-            for (k, v) in [("state", w(1)), ("context", w(2)), ("description", w(3))] {
-                a.extend(["-f".to_string(), format!("{k}={v}")]);
-            }
-            gh_out(&a, None, &pr, false)
-        }
-        "pr-head-checks" => {
-            let all = client(&pr.fj).and_then(|mut cl| cl.statuses(&pr.fj, w(0)));
-            let line = all.and_then(|all| {
-                api::checks(&all)
-                    .map_err(|e| Fail { rc: 1, err: e })
-                    .and_then(|ch| api::json_line(&ch))
-            });
-            match line {
-                Ok(line) => {
-                    emit(line);
-                    0
-                }
-                Err(f) => no(f),
-            }
-        }
+        "pr-view" => view(&pr, w(0), w(1)),
+        "pr-edit-body" => edit_body(c, &pr)?,
+        "pr-files" => files(&pr),
+        "pr-statuses" => statuses(&pr, w(0)),
+        "pr-post-status" => post_status(
+            &pr,
+            w(0),
+            [("state", w(1)), ("context", w(2)), ("description", w(3))],
+        ),
+        "pr-head-checks" => head_checks(&pr, w(0)),
         "branch-policy" => {
             for l in branch_policy(&pr, w(0), w(1)).lines() {
                 emit(l);
             }
             0
         }
-        "mirror-of" => match mirror_of(w(0)) {
-            Some(m) => {
-                emit(m);
-                0
-            }
-            None => NO_ANSWER,
-        },
-        "mirror-sync" => {
-            let Some(m) = mirror_of(w(0)) else {
-                return Ok(0);
-            };
-            let tries: u32 = whole(c, "--tries")?;
-            let poll: u64 = whole(c, "--poll")?;
-            // Forgejo sends no event when a queued mirror pull ends, so the mirror is read again after
-            // a wait; the sleep binary, so the suite's fake sleep sees it.
-            let wait = |s: u64| {
-                let _ = crate::status(Command::new("sleep").arg(s.to_string()));
-            };
-            emit(sync(client(&m), &m, w(1), w(2), (tries, poll), wait));
+        "mirror-of" => mirror_of(w(0)).map_or(NO_ANSWER, |m| {
+            emit(m);
             0
-        }
+        }),
+        "mirror-sync" => mirror_sync(c, w(0), w(1), w(2))?,
         op => return Err(format!("no op {op}")),
     })
 }
@@ -770,49 +843,70 @@ mod tests {
 
     #[test]
     fn a_forgejo_pr_reads_in_ghs_field_names() {
-        let pr = v(r#"{"merged":false,"state":"open","base":{"ref":"main","repo":{"full_name":"o/r"}},
+        let pr = v(
+            r#"{"merged":false,"state":"open","base":{"ref":"main","repo":{"full_name":"o/r"}},
             "head":{"sha":"abc","ref":"b","repo":{"full_name":"f/r"}},"html_url":"u","body":null,
             "mergeable":false,"created_at":"t","merged_at":null,"labels":[{"name":"x","id":1}],
-            "merge_commit_sha":null}"#);
+            "merge_commit_sha":null}"#,
+        );
         assert_eq!(
             shape(&pr).to_json(),
             r#"{"state":"OPEN","baseRefName":"main","url":"u","headRefOid":"abc","headRefName":"b","isCrossRepository":true,"body":"","mergeable":"UNKNOWN","createdAt":"t","mergedAt":null,"labels":[{"name":"x"}],"mergeCommit":{"oid":""}}"#
         );
-        let merged = v(r#"{"merged":true,"state":"closed","mergeable":true,"merge_commit_sha":"m"}"#);
+        let merged =
+            v(r#"{"merged":true,"state":"closed","mergeable":true,"merge_commit_sha":"m"}"#);
         let s = shape(&merged);
         assert_eq!(s.at("state").text(), "MERGED");
         assert_eq!(s.at("mergeable").text(), "MERGEABLE");
         assert_eq!(s.at("mergeCommit").at("oid").text(), "m");
         assert_eq!(s.at("isCrossRepository"), &Value::Bool(false));
-        assert_eq!(shape(&v(r#"{"state":"closed"}"#)).at("state").text(), "CLOSED");
+        assert_eq!(
+            shape(&v(r#"{"state":"closed"}"#)).at("state").text(),
+            "CLOSED"
+        );
     }
 
     #[test]
     fn a_refusal_names_forgejos_reason_or_the_body() {
-        assert_eq!(reason(br#"{"message":"branch is protected"}"#), "branch is protected");
+        assert_eq!(
+            reason(br#"{"message":"branch is protected"}"#),
+            "branch is protected"
+        );
         assert_eq!(reason(br#"{"message":null}"#), "");
         assert_eq!(reason(b"null"), "");
         assert_eq!(reason(b"Forbidden\n"), "Forbidden");
         assert_eq!(reason(br#"["x"]"#), r#"["x"]"#);
-        let mut cl = fake(vec![reply(22, r#"{"message":"stale head"}"#, "curl: (22) 409\n")]);
+        let mut cl = fake(vec![reply(
+            22,
+            r#"{"message":"stale head"}"#,
+            "curl: (22) 409\n",
+        )]);
         let err = send(&mut cl, "h/o/r", "PATCH", "pulls/1", "{}").unwrap_err();
         assert_eq!(err, "curl: (22) 409\nForgejo: stale head\n");
         let args = &cl.net.1[0];
         assert!(args.windows(2).any(|a| a == ["-X", "PATCH"]));
         assert!(args.windows(2).any(|a| a == ["--data-binary", "{}"]));
         let mut cl = fake(vec![reply(0, "{}", "")]);
-        assert_eq!(send(&mut cl, "h/o/r", "POST", "statuses/s", "{}"), Ok(String::new()));
+        assert_eq!(
+            send(&mut cl, "h/o/r", "POST", "statuses/s", "{}"),
+            Ok(String::new())
+        );
     }
 
     #[test]
     fn a_rename_lists_both_paths() {
-        let files = v(r#"[{"filename":"a"},{"filename":"b","previous_filename":"c"},{"filename":"d","previous_filename":""}]"#);
+        let files = v(
+            r#"[{"filename":"a"},{"filename":"b","previous_filename":"c"},{"filename":"d","previous_filename":""}]"#,
+        );
         assert_eq!(file_paths(files.items()), ["a", "b", "c", "d", ""]);
     }
 
     #[test]
     fn ghs_status_pages_join_into_one_list() {
-        assert_eq!(joined("[{\"a\":1}]\n[{\"b\":2}]").to_json(), r#"[{"a":1},{"b":2}]"#);
+        assert_eq!(
+            joined("[{\"a\":1}]\n[{\"b\":2}]").to_json(),
+            r#"[{"a":1},{"b":2}]"#
+        );
         assert_eq!(joined("").to_json(), "[]");
         assert_eq!(joined("[][]").to_json(), "[]");
     }
@@ -832,11 +926,23 @@ mod tests {
             fj_branch(r#"{"enable_status_check":true}"#).lines(),
             ["strict no", "required yes"]
         );
-        assert_eq!(fj_branch(r#"{"enable_status_check":1}"#).lines(), ["strict no"]);
+        assert_eq!(
+            fj_branch(r#"{"enable_status_check":1}"#).lines(),
+            ["strict no"]
+        );
         // An admin-only rules read refused (ar-10593) falls back to the branch; both refused, nothing.
-        let mut cl = fake(vec![reply(22, "{}", ""), reply(0, r#"{"enable_status_check":true}"#, "")]);
-        assert_eq!(fj_policy(&mut cl, "h/o/r", "main").lines(), ["strict no", "required yes"]);
-        assert_eq!(cl.net.1[1].last().unwrap(), "https://h/api/v1/repos/o/r/branches/main");
+        let mut cl = fake(vec![
+            reply(22, "{}", ""),
+            reply(0, r#"{"enable_status_check":true}"#, ""),
+        ]);
+        assert_eq!(
+            fj_policy(&mut cl, "h/o/r", "main").lines(),
+            ["strict no", "required yes"]
+        );
+        assert_eq!(
+            cl.net.1[1].last().unwrap(),
+            "https://h/api/v1/repos/o/r/branches/main"
+        );
         let mut cl = fake(vec![reply(22, "", ""), reply(7, "", "")]);
         assert_eq!(fj_policy(&mut cl, "h/o/r", "main"), Policy::default());
     }
@@ -847,13 +953,27 @@ mod tests {
             {"required_status_checks":[{"context":"b"},{"integration_id":1}],"strict_required_status_checks_policy":false}}]"#;
         let (p, more) = gh_rules(rules);
         assert!(more);
-        assert_eq!(p.lines(), ["required yes", r#"required_names ["b",null]"#, "queue yes"]);
+        assert_eq!(
+            p.lines(),
+            ["required yes", r#"required_names ["b",null]"#, "queue yes"]
+        );
         let p = gh_protection(
             p,
-            Ok(r#"{"required_status_checks":{"strict":true,"contexts":["a","b"],"checks":[{"context":"c"}]}}"#),
+            Ok(
+                r#"{"required_status_checks":{"strict":true,"contexts":["a","b"],"checks":[{"context":"c"}]}}"#,
+            ),
         );
-        assert_eq!(p.lines(), ["required yes", r#"required_names [null,"a","b","c"]"#, "queue yes"]);
-        let (p, more) = gh_rules(r#"[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":true}}]"#);
+        assert_eq!(
+            p.lines(),
+            [
+                "required yes",
+                r#"required_names [null,"a","b","c"]"#,
+                "queue yes"
+            ]
+        );
+        let (p, more) = gh_rules(
+            r#"[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":true}}]"#,
+        );
         assert!(!more);
         assert_eq!(p.lines(), ["required_names []"]);
         assert_eq!(gh_rules("junk"), (gh_rules("{}").0, false));
@@ -878,26 +998,51 @@ mod tests {
 
     #[test]
     fn the_mirror_is_the_trackers_forgejo_mirror_on_the_forgejo_host() {
-        let map = v(r#"{"forges":{"forgejo":"fj.example"},"trackers":{"a":"str","b":{"github":"O/R"},
-            "c":{"github":"o/r","forgejo_mirror":"o/r-mirror"},"d":{"github":"o/r","forgejo_mirror":"later"}}}"#);
-        assert_eq!(mirror_in(&map, "o/r").as_deref(), Some("fj.example/o/r-mirror"));
-        assert_eq!(mirror_in(&map, "O/r").as_deref(), Some("fj.example/o/r-mirror"));
+        let map = v(
+            r#"{"forges":{"forgejo":"fj.example"},"trackers":{"a":"str","b":{"github":"O/R"},
+            "c":{"github":"o/r","forgejo_mirror":"o/r-mirror"},"d":{"github":"o/r","forgejo_mirror":"later"}}}"#,
+        );
+        assert_eq!(
+            mirror_in(&map, "o/r").as_deref(),
+            Some("fj.example/o/r-mirror")
+        );
+        assert_eq!(
+            mirror_in(&map, "O/r").as_deref(),
+            Some("fj.example/o/r-mirror")
+        );
         assert_eq!(mirror_in(&map, "x/y"), None);
-        assert_eq!(mirror_in(&v(r#"{"trackers":{"c":{"github":"o/r","forgejo_mirror":"m"}}}"#), "o/r"), None);
+        assert_eq!(
+            mirror_in(
+                &v(r#"{"trackers":{"c":{"github":"o/r","forgejo_mirror":"m"}}}"#),
+                "o/r"
+            ),
+            None
+        );
     }
 
     #[test]
     fn a_sync_reads_the_mirror_until_it_has_the_merge() {
         let sha = "fedcba9876543210";
         let mut waits = vec![];
-        let cl = fake(vec![reply(0, "", ""), reply(22, "", ""), reply(22, "", ""), reply(0, "{}", "")]);
+        let cl = fake(vec![
+            reply(0, "", ""),
+            reply(22, "", ""),
+            reply(22, "", ""),
+            reply(0, "{}", ""),
+        ]);
         let line = sync(Ok(cl), "h/o/r", sha, "main", (7, 5), |s| waits.push(s));
         assert_eq!(line, "mirror: h/o/r has fedcba98");
         assert_eq!(waits, [5, 5]);
-        let replies = std::iter::once(reply(0, "", "")).chain((0..3).map(|_| reply(22, "", ""))).collect();
+        let replies = std::iter::once(reply(0, "", ""))
+            .chain((0..3).map(|_| reply(22, "", "")))
+            .collect();
         let line = sync(Ok(fake(replies)), "h/o/r", sha, "main", (3, 5), |_| {});
         assert_eq!(line, "mirror: asked h/o/r to sync, and it still lacks fedcba98 after 10s; a job that reads it may see the old main");
-        let refused = fake(vec![reply(22, r#"{"message":"user should have a permission to write to a repo"}"#, "")]);
+        let refused = fake(vec![reply(
+            22,
+            r#"{"message":"user should have a permission to write to a repo"}"#,
+            "",
+        )]);
         assert_eq!(
             sync(Ok(refused), "h/o/r", sha, "main", (7, 5), |_| {}),
             "mirror: h/o/r not synced (user should have a permission to write to a repo); it pulls on its own interval"

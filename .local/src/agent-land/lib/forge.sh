@@ -46,13 +46,13 @@ off_reaped() {
 # The PR reads and writes below are `agent-land store` ops (fleet src/land/pr.rs, which keeps each one's why); each
 # function is the bash name its callers use. forge_env OP ARGS...: the op with the forge settings it reads exported, as
 # fleet_forge does. forge_store: the same with the held token on stdin, a pipe, never an argument (bash before 5.1
-# writes a here-string to a temp file). pr_store OP ARGS...: forge_store with the landing's PR.
+# writes a here-string to a temp file). pr_op OP ARGS...: forge_store with the landing's PR.
 forge_env() (
   export SO_FORGEJO_HOSTS AGENTCTL_CONF_DIR FORGE_STATE_DIR SO_CURL SO_RBW SO_FORGEJO_ENTRY SO_FORGEJO_GATE_WAIT SO_FORGEJO_GATE_TRIES SCHEDULES_SYNC SO_PROJECT_MAP
   land_store "$@"
 )
 forge_store() { forge_env "$@" < <(printf '%s\n' "${SO_FORGEJO_TOKEN-}"); }
-pr_store() { forge_store "$1" --pr "${pr-}" --repo "${R[1]-}" --fj "${fj-}" --pr-ref "${pr_ref-}" -- "${@:2}"; }
+pr_op() { forge_store "$1" --pr "${pr-}" --repo "${R[1]-}" --fj "${fj-}" --pr-ref "${pr_ref-}" -- "${@:2}"; }
 
 # fj_detect: remote, fj, api and forge for a checkout that lands on Forgejo; nothing for GitHub; die with the line
 # saying why for a Forgejo-canonical checkout with no remote on a listed host.
@@ -63,10 +63,10 @@ fj_detect() {
 }
 
 # fj_send METHOD PATH JSON: one authed write to the PR's Forgejo repo; a refusal ends stderr with Forgejo's reason.
-fj_send() { pr_store fj-send "$@"; }
+fj_send() { pr_op fj-send "$@"; }
 
 # pr_view FIELDS JQ: `gh pr view --json FIELDS -q JQ`; on Forgejo the API's PR in gh's field names.
-pr_view() { pr_store pr-view "$@"; }
+pr_view() { pr_op pr-view "$@"; }
 
 # pr_edit_body: stdin becomes the PR body (after the held token's line).
 pr_edit_body() {
@@ -283,14 +283,14 @@ pr_open_pending() {
 # too big for GitHub from this checkout.
 pr_files() {
   [ -n "$fj" ] || { so_gh_pr_files "${pr_ref%#*}" "$pr" . "$remote"; return; }
-  pr_store pr-files
+  pr_op pr-files
 }
 
 # pr_statuses SHA: the commit's statuses as one JSON array, every page.
-pr_statuses() { pr_store pr-statuses "$@"; }
+pr_statuses() { pr_op pr-statuses "$@"; }
 
 # pr_post_status SHA STATE CONTEXT DESCRIPTION: one commit status on SHA; a refusal ends stderr with the forge's reason.
-pr_post_status() { pr_store pr-post-status "$@"; }
+pr_post_status() { pr_op pr-post-status "$@"; }
 
 # mirror_of OWNER/REPO: HOST/OWNER/REPO of the Forgejo pull mirror the project map names for that GitHub repo; rc 1
 # when it names none.
@@ -368,7 +368,7 @@ pr_checks_watch() {
 }
 
 # pr_head_checks SHA: Forgejo's statuses on SHA in gh's check shape, for pr-ci.sh's ci.
-pr_head_checks() { pr_store pr-head-checks "$@" 2>&1; }
+pr_head_checks() { pr_op pr-head-checks "$@" 2>&1; }
 
 # pr_reopen: close and reopen the PR, so GitHub sends a reopened event and starts its pull_request runs
 # (outage_retrigger). GitHub only. A reopen that fails leaves the PR closed, so it stops at checks naming
@@ -393,5 +393,5 @@ pr_branch_policy() {
   local k v
   while read -r k v; do
     case $k in strict | required | required_names | queue) printf -v "$k" '%s' "$v" ;; esac
-  done < <(pr_store branch-policy "$1" "$2")
+  done < <(pr_op branch-policy "$1" "$2")
 }
