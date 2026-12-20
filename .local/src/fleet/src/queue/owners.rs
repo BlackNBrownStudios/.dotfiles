@@ -1,7 +1,7 @@
 //! Who already holds a piece of work: the one reader of the queue for "is this taken" (the bash
 //! `live_owner`, the native `overlaps` and `owner-check` (tallies) and `row_last_done`, and the plan phase a task names). An add, a set, a plan's
 //! queueing and notes' overlap report all ask it, so one red, one row, one PR and one plan phase
-//! each have one live item. It reads the active item files as `collect_rows` listed them (the
+//! each have one live item. It reads the active item files as item-list lists them (the
 //! header's last value of a key wins, `row` as items.rs derive_row derives it), under the shared lock the store op
 //! takes unless the caller passes `--held`.
 

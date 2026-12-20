@@ -32,7 +32,7 @@
 #       --mode job --run "<runner> [args]" queues no session: a dispatch pass runs `agentctl start <runner> -- <args>` (no model) once no hold stands
 #       (at:, night, after:, hold:), and reap closes the item on that run's own outcome word (fleet-dispatch reap_jobs, QUEUE.md "Job items"). --run is required with --mode job and refused without it.
 #       --takes names further open rows, of either owner, that the item's landing closes and no other item may work: the item's `takes:`, in a plan phase's `takes <row-id>` words
-#       (takes_resolve, mark_row starts each, return un-starts them, live_owner row sees them). set <slug> takes=<id>[,...] changes it.
+#       (takes.rs takes_resolve, mark_row starts each, return un-starts them, live_owner row sees them). set <slug> takes=<id>[,...] changes it.
 #       --row names the open agent board row this --running item works on: see src/queue/storyfile.rs link_row. Without --running it queues
 #       nothing and exits AQ_EX_HELD, naming `fleet-dispatch promote --row <id>`, the one door from board to queue (admit.rs row_door); the --running link
 #       writes the promote ledger's step `promoted` with why door=self (src/queue/addrun.rs write). With no --row,
@@ -193,7 +193,7 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/core.sh"
 # The verb libs load on first call (lazy_lib, core.sh): a start sourced all of them, about 40 ms (ar-9957).
-lazy_lib "$SPLIT_DIR"/lib/{holds,glue,plan,move,settle,set}.sh
+lazy_lib "$SPLIT_DIR"/lib/{holds,glue,plan,move,settle}.sh
 # <<< tool libs
 
 set -uo pipefail
@@ -399,12 +399,6 @@ AQ_CLASSES="${AGENT_QUEUE_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}"
 # (the playground's games, dotfiles' agent-runtime and notes-cockpit): project_credit (addsteps.rs) at add,
 # attribute (fleet src/queue/setverbs.rs) at land. Both only move an item between projects that share one checkout.
 
-# The fields only the dispatcher and the session record. Identity fields (slug, queued) are not
-# settable: they are what the item is. `from` is, so a project rename can move a board origin, and
-# `title` is, so an item whose plan changed stops showing its old title (one line, as add --title
-# writes it). The board row's own words are its sheet's: `notes ptask edit`.
-SETTABLE=" asked asker title project mode run priority tags type after agent started review finished session window account model effort context size lane_run end_reason salvage branch lost oom plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries headless_land partial_parked own_pr takeover_tries provider_tries rerun_tries regate_wait queue_stall queue_stall_given steps_read pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin owner profile from touches row takes host routed canary trainee direct review_fix proves_at validate review_pr verdict verdict_head compact_window outside_hold outside_cleared overlaps intake "
-
 # The red-close-check store op (fleet queue/redclose.rs): a red item for a Sentinel watch (`check(watch): <w>`) closes ok only while
 # its watch reads OK, the check agent-land's watch_gate runs (lib/watch-item.sh), so a close by hand
 # cannot say a red is gone while it still trips (ar-2550 did, ar-5414). Run before the queue lock: a
@@ -449,11 +443,10 @@ command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
   # A work machine queues nothing, and a client's project is refused off its machine (src/queue/additem.rs add_guard).
   # add is the native verb (fleet src/queue/add.rs, add --plan: planadd.rs), never run through this entry.
-  set) shift; client_set_guard "$@"; cmd_set "$@" ;;
-  cancel | drop | return | reclose | link | start | reopen | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  cancel | drop | return | reclose | start | reopen | gate) v="$1"; shift; "cmd_$v" "$@" ;;
   drop-evidence | glue | outbox-filed | settle-after | phases-resolve) v="${1//-/_}"; shift; "cmd_$v" "$@" ;;
   release-waiting | held-tasks) hold_run "$@" ;;
-  backfill-briefs) shift; aq_store backfill-briefs --entry "$0" --map "$AQ_MAP" --in-session "$(caller_in_session && echo 1)" -- "$@" ;;
+  backfill-briefs) shift; aq_store backfill-briefs --map "$AQ_MAP" --in-session "$(caller_in_session && echo 1)" -- "$@" ;;
   backfill-outcome) shift; outcome_store outcome-backfill -- "$@" ;;
   -h | --help | '') sed -n '2,/^# >>> tool libs/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;
   *) die "unknown verb: $1 (try --help)" ;;

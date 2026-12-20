@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # end-reasons.sh -- the end and cause lists (end-reasons.conf) and the checks over them, which every bash reader sources:
-# agent-queue (check_end; move's lane_outcome, fleet src/queue/moveverbs.rs), fleet-dispatch (settle_row), fleet-bench and judge-eval.
+# agent-queue (Ends::end_refusal for move --end and set end_reason=; move's lane_outcome, fleet src/queue/moveverbs.rs), fleet-dispatch (settle_row), fleet-bench and judge-eval.
 #
 # The lists are data, in end-reasons.conf beside this file (a stow link is followed to find it).
 _end_reasons_lib="${BASH_SOURCE[0]}"

@@ -545,7 +545,7 @@ END { emit() }'
 
 # settle_regate <slug> -- re-gate each queued item that waits directly on the failed <slug> onto its taker
 # (settle_taker): the <slug> in its after: becomes the taker, and the record gets an item-set line. Every item
-# in the chain loses its dead_ask:. A plan phase's after: is marked by hand (after_by_hand, as cmd_set does), so
+# in the chain loses its dead_ask:. A plan phase's after: is marked by hand (after_by_hand, as set does), so
 # the next phases-resolve does not write the failed phase back. Returns 0 when a taker was found and every write
 # took, 1 otherwise (the caller then goes on to the return or the ask). The caller holds the lock and has settled
 # the chain (settle_chain). A pending ask the dead hold filed earlier is left to its resume, which finds nothing

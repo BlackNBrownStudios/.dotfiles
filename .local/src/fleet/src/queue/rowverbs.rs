@@ -1,4 +1,4 @@
-//! The set.sh verbs that move an item in the order or re-point its row, native: `place`, `retask` and
+//! The set verbs that move an item in the order or re-point its row, native: `place`, `retask` and
 //! `rehome`. Each refusal says what the bash verb said (`agent-queue: <why>` on stderr, exit 1); a lock
 //! that stays busy exits 75. A write takes the exclusive queue lock and lets it go before notes writes a
 //! row (ar-3025), then the store is synced as the entry's store_hook did. place reads the queue order

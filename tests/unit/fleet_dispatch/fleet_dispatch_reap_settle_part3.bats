@@ -176,7 +176,7 @@ load 'common'
 @test "reap: a queued item held after an item with a row goes back to its row gated #after/, the ones after it too; no row, a PR, shaping or an outside follower keeps it (ar-10196)" {
   project game beta "$SANDBOX/repos/game"
   plan="$SANDBOX/chain-plan.md"
-  # One phase per item: a phase another live item holds is refused (plan_phase_owner).
+  # One phase per item: a phase another live item holds is refused (addcheck.rs, the plan phase check).
   printf '# p\n\n## Phases\n\n' > "$plan"; for n in 1 2 3 4 5 6 7; do printf -- '- [ ] P%s phase %s\n' "$n" "$n" >> "$plan"; done
   # q <slug> <row id or -> <after or -> [plan phase]
   q() {

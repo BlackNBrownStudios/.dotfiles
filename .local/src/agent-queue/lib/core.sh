@@ -63,7 +63,7 @@ lock() {
 # Reads share the lock, so a list never sees an item a writer is moving between active states. done/ is read after
 # the lock is let go (src/queue/items.rs): an item reopened in that gap is in neither list, and its `after:`
 # dependents read its older done status; dispatch re-checks a start under the exclusive lock. AQ_LOCK_PID is the
-# shell that took it, so only that shell hands it to an op to let go (items_own, below).
+# shell that took it, so only that shell hands it to an op to let go (items_call, below).
 lock_read() {
   [ -d "$AQ_DIR" ] || return 0
   take_lock --shared
@@ -80,8 +80,8 @@ take_lock() {
   }
 }
 
-# unlock -- let the lock go. A shared one is let go once the item files are read (the items ops, src/queue/items.rs,
-# and collect_rows after them): what a listing derives from them (holds, order, sizes) asks gh, rbw, asks and notes for
+# unlock -- let the lock go. A shared one is let go once the item files are read (the items ops, src/queue/items.rs):
+# what a listing derives from them (holds, order, sizes) asks gh, rbw, asks and notes for
 # seconds, and a writer gives up after LOCK_WAIT (ar-2427).
 unlock() {
   exec 8>&-
@@ -91,7 +91,7 @@ unlock() {
 unlock_read() { [ "${AQ_HELD-}" != shared ] || unlock; }
 
 # items_call <own> <op> <arg>... -- an items op of the store core (src/queue/items.rs) with the hold world (hold_call).
-# <own> is 1 when the calling shell holds the shared lock itself (items_own, read before any pipe or $(...) forks):
+# <own> is 1 when the calling shell holds the shared lock itself (AQ_HELD shared and AQ_LOCK_PID its BASHPID, read before any pipe or $(...) forks):
 # the op then gets fd 8 and lets the lock go once the active files are read (--unlock-fd), before done/ and the
 # hold probes, since the lock covers the active states alone and a writer gives up after LOCK_WAIT (ar-5532). Any
 # other caller's fd 8 is closed, as hold_run closes it. Exit 1 is the op's no; any other
@@ -99,25 +99,6 @@ unlock_read() { [ "${AQ_HELD-}" != shared ] || unlock; }
 items_call() {
   local own="$1"; shift
   if [ -n "$own" ]; then hold_call "$@" --unlock-fd 8 || store_rc $?; else hold_call "$@" 8>&- || store_rc $?; fi
-}
-
-# items_own -> sets the caller's own to 1 when this shell, not a subshell of it, holds the shared lock (lock_read
-# sets AQ_LOCK_PID), else empty. Let go from a subshell's copy of fd 8, the lock would be gone under a caller that
-# still reads by it. A variable, not stdout: a $(...) is a subshell, whose BASHPID is never the lock's.
-items_own() { own=""; [ "${AQ_HELD-}" != shared ] || [ "${AQ_LOCK_PID-}" != "$BASHPID" ] || own=1; }
-
-# collect_rows <states...> -> a JSON array of those states' items for a writer that reads only an item's slug, row
-# and plan under the exclusive lock (link_row, add_plan): the store's item-list --bare, which derives no hold,
-# weight, ready or order (those asked gh, rbw and asks for every queued item, about 2.5 s on 611 items, ar-2544).
-# With no lock held it takes the shared one for the read, which the op lets go.
-collect_rows() {
-  local own rc
-  [ -n "${AQ_HELD-}" ] || lock_read
-  items_own
-  items_call "$own" item-list --bare --states "$*" </dev/null
-  rc=$?
-  unlock_read
-  return "$rc"
 }
 
 # item_write_ok <file> -- an item write is made with the queue lock held exclusively by this process;
@@ -298,13 +279,6 @@ header_del() {
     { print }' "$f" > "$tmp" && mv -- "$tmp" "$f"
 }
 
-# project_resolve <name> -> the project an item is filed under, or nothing when dispatch could not
-# start it: another spelling becomes its project (project_lookup; an unknown name stays as given), a repo key with an `owner` in
-# the registry becomes that lab project (dotfiles has no sheet; its work counts on agent-runtime's),
-# and the project must reach a checkout through the registry. A game inside a repo is runnable; a notes-only
-# project is not. With no map there is nothing to ask (src/queue/addsteps.rs project_resolve).
-project_resolve() { aq_store project-resolve "$1" --map "$AQ_MAP" || store_rc $?; }
-
 # project_of_cwd -> the project the map registers the working directory's main checkout under, else nothing
 # (src/queue/additem.rs cwd_project).
 project_of_cwd() { aq_store cwd-project --map "$AQ_MAP" || store_rc $?; }
@@ -337,45 +311,21 @@ if type -P notes >/dev/null; then notes() { command notes "$@" 8>&-; }; fi
 # writes through notes, the rows' one writer. The item is the state and the row its view, so a row a write
 # cannot reach warns on stderr and the move stands.
 # mark_row <file> <run|start> -- the item's board row records its queue state: `run` adds run:MMDD (the sweep
-# puts the row in Now), `start` takes it off again (Next up); each row it `takes:` is marked first (mark_takes).
+# puts the row in Now), `start` takes it off again (Next up); each row it `takes:` is marked first (takes.rs mark_takes).
 mark_row() { aq_story mark-row --file "$1" --verb "$2" || store_rc $?; }
 
 # unstart_takes <board>:<id>... -- each taken row un-started under its own profile and owner, unless a live item still
 # takes or works it (live_owner row); a row no longer open is left. rc 1 when notes failed, naming each row (src/queue/setrows.rs).
 unstart_takes() { aq_story unstart-takes --rows "$*" ${AQ_HELD:+--held} || store_rc $?; }
 
-# mark_takes <file> <run|start> -- mark_row's verb on each row the item takes.
-mark_takes() { aq_story mark-takes --file "$1" --verb "$2" || store_rc $?; }
-
 # item_takes <file> -> the `<board>:<id>` of each row the item takes besides its own, one a line: the rows
 # its landing closes and that no other item may work (live_owner row). Its own `row:` is never listed twice.
 item_takes() { aq_store item-takes --file "$1" || store_rc $?; }
-
-# takes_do <verb> <board>:<id>... -- `notes ptask <verb> <id>` on each taken row still open or started, on its
-# own sheet and lane (the human sheet for a human row: no --owner agent), found in one `notes board --json` read.
-takes_do() {
-  local verb=$1
-  shift
-  [ $# -gt 0 ] || return 0
-  aq_story takes-do --verb "$verb" --rows "$*" || store_rc $?
-}
-
-# takes_resolve <ids> -> the ids as `<board>:<id>`, one a line, each the one open or started row of that id on a
-# board (`<board>:<id>`, or a bare `<code>-<n>` on whichever board holds it), as --row finds one. A word that
-# names no such row, or two, dies naming it.
-takes_resolve() { aq_story takes-resolve --takes "$1" || store_rc $?; }
 
 # word_list <value> -> a comma or space list as one line of words split by single spaces, each once:
 # the form `tags:` and `after:` store.
 word_list() {
   printf '%s' "$1" | tr ',' ' ' | awk '{ for (i = 1; i <= NF; i++) if (!seen[$i]++) o = o (o == "" ? "" : " ") $i } END { print o }'
-}
-
-# pr_list <value> -> word_list with each forge PR URL (https://<host>/<owner>/<repo>/pull/<n>, or Forgejo's
-# /pulls/<n>) written <owner>/<repo>#<n>, the one form `pr:` and `open_pr:` store: agent-land
-# and reap read only that (2026-12-02, ar-7472).
-pr_list() {
-  word_list "$(printf '%s' "$1" | tr ',' ' ' | sed -E 's|https?://[^/ ]+/([^/ ]+/[^/ ]+)/pulls?/([0-9]+)[^ ]*|\1#\2|g')"
 }
 
 # store_hook: a write here reaches the other machines at once: store-sync pushes the queue and asks as

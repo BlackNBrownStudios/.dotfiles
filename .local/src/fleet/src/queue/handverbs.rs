@@ -5,12 +5,12 @@
 //! (`hand-session`, as add --running records them); handoff's head check is the glue's `handoff-head`.
 
 use super::add::Setting;
-use super::addcheck::{self, Checks};
+use super::addcheck::Checks;
 use super::addops::die;
 use super::moveverbs::{
     event, fatal, flag_values, move_locked, report, world, write, Ends, Move, Moved,
 };
-use super::setverbs::{env, exclusive, find, item_set, transition};
+use super::setverbs::{env, exclusive, find, item_set, owner_check, transition};
 use super::{gate, hold, owners, ownstamps, store};
 use crate::ask::set::{pair, Pair};
 use std::path::Path;
@@ -204,14 +204,7 @@ fn area_held(s: &Setting, f: &Path, slug: &str) -> Result<(), i32> {
         area: &area,
         ..Checks::default()
     };
-    let said = addcheck::check(&owners::active_items(&s.dir), &q, &q.steps()).map_err(die)?;
-    if let Some(l) = &said.err {
-        eprintln!("{l}");
-    }
-    match said.rc {
-        0 => Ok(()),
-        rc => Err(rc),
-    }
+    owner_check(&owners::active_items(&s.dir), &q)
 }
 
 /// `agent-queue requeue <slug> --hold <resource> [--class <class>]`: put an active item back in the queue,

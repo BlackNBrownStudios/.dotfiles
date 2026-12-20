@@ -66,8 +66,9 @@ class_cfg() {
 # probes are. `pr-state <ref> [--now]` prints OPEN and the list file on a second line when the PR is in its repo's open list
 # (pr_listed_open; hold.rs dates its cache entry by that file, as old as the list), else the state so_pr_view reads (a
 # Forgejo-canonical repo from Forgejo's API, else gh), empty when it cannot say. --now skips the list, which is as old as its
-# TTL: a proof of a merge (hold.rs pr_state_now) reads the PR itself (ar-10270). `rbw-listing`: rbw_listing. `pr-known <refs>`:
-# check_pr_known, refused as it dies. `hand-session [<session>]`: the session, window and host a --running add records, tab
+# TTL: a proof of a merge (hold.rs pr_state_now) reads the PR itself (ar-10270). `rbw-listing`: rbw_listing. For the native set's PR
+# checks (src/queue/setlink.rs): `pr-dir <ref> [<project>]`, so_pr_dir, and `pr-view <ref> <checkout> <field>`, so_pr_view of one
+# field with its exit (3: no such PR). `hand-session [<session>]`: the session, window and host a --running add records, tab
 # separated: with no session, this process's own (hand_start, hand_host); the session qualified with its world (qualified).
 # `plan-phases <plan>`: plan_phase_list, the checklist's one reader, for the phases-resolve op (src/queue/phaseresolve.rs).
 # `class-cfg [--mix]`: class_cfg, the class mix config (empty when the mix is off or its settings cannot be read), for the
@@ -83,8 +84,10 @@ cmd_glue() {
       if [ -z "${3-}" ] && list="$(pr_listed_open "$2" "$dir")"; then printf 'OPEN\n%s\n' "$list"
       else so_pr_view "$2" "$dir" state .state; fi ;;
     rbw-listing) [ $# -eq 1 ] && rbw_listing ;;
-    pr-known) [ $# -eq 2 ] || die "usage: agent-queue glue pr-known <refs>"
-      check_pr_known "$2" ;;
+    pr-dir) [ $# -eq 2 ] || [ $# -eq 3 ] || die "usage: agent-queue glue pr-dir <ref> [<project>]"
+      so_pr_dir "$2" "${3-}" ;;
+    pr-view) [ $# -eq 4 ] || die "usage: agent-queue glue pr-view <ref> <checkout> <field>"
+      so_pr_view "$2" "$3" "$4" ".$4" 2>/dev/null ;;
     hand-session) [ $# -le 2 ] || die "usage: agent-queue glue hand-session [<session>]"
       if [ $# -eq 2 ]; then session="$2"
       else IFS=$'\t' read -r session window < <(hand_start); host="$(hand_host)"; fi
@@ -101,7 +104,7 @@ cmd_glue() {
       cancel_guard "$2" "${3-}" ;;
     handoff-head) [ $# -eq 2 ] || die "usage: agent-queue glue handoff-head <dir>"
       handoff_head "$2" ;;
-    *) die "usage: agent-queue glue pr-state <ref> [--now] | rbw-listing | pr-known <refs> | hand-session [<session>] | plan-phases <plan> | class-cfg [--mix] | cancel-guard <file> [<ask>] | handoff-head <dir>" ;;
+    *) die "usage: agent-queue glue pr-state <ref> [--now] | rbw-listing | pr-dir <ref> [<project>] | pr-view <ref> <checkout> <field> | hand-session [<session>] | plan-phases <plan> | class-cfg [--mix] | cancel-guard <file> [<ask>] | handoff-head <dir>" ;;
   esac
 }
 

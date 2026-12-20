@@ -13,7 +13,7 @@ use crate::clock;
 use std::path::{Path, PathBuf};
 
 /// The admission ops: each with whether it reads the hold world, and its own flags.
-const OPS: [(&str, bool, &[&str]); 5] = [
+const OPS: [(&str, bool, &[&str]); 4] = [
     (
         "admission-log",
         false,
@@ -27,7 +27,6 @@ const OPS: [(&str, bool, &[&str]); 5] = [
             "--why",
         ],
     ),
-    ("job-check", false, &["--run", "--running"]),
     ("story-refused", false, &["--story", "--slug"]),
     (
         "overflow-say",
@@ -164,7 +163,6 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
     }
     Some(match c.op.as_str() {
         "admission-log" => op_admission_log(c),
-        "job-check" => admit::job_check(v(c, "--run"), v(c, "--running"), &conf_dir()).map(|()| 0),
         "story-refused" => Ok(refuse(
             admit::story_refused(v(c, "--story"), v(c, "--slug")),
             admit::EX_GATED,
@@ -240,7 +238,7 @@ mod tests {
 
     #[test]
     fn an_unknown_flag_is_refused_with_64() {
-        assert_eq!(run(&["job-check", "--nope", "x"]), 64);
+        assert_eq!(run(&["story-refused", "--nope", "x"]), 64);
     }
 
     #[test]

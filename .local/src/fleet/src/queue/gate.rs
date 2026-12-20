@@ -136,6 +136,7 @@ pub fn check_tags(
     own_prs: &str,
     board_gate: bool,
 ) -> Result<(), String> {
+    // gate: aq-check-tags
     if tags.trim().is_empty() {
         return Ok(());
     }

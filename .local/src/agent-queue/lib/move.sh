@@ -40,7 +40,7 @@ cmd_reopen() {
   [ -z "$(find_item "$slug")" ] || die "$slug is still active: nothing to reopen"
   f="$(latest_done "$slug")"; [ -n "$f" ] || die "no finished item: $slug"
   [ -z "$returned" ] || returned_free "$slug" "$f"
-  set_owners "$slug" "$f" "tags=$(fm_get "$f" tags)" "plan=$(fm_get "$f" plan)" "phases=$(fm_get "$f" phases)"
+  owner_check --self "$slug" --tags "$(fm_get "$f" tags)" --plan "$(fm_get "$f" plan)" --phases "$(fm_get "$f" phases)"
   status="$(fm_get "$f" status)" note="$(fm_get "$f" note)"
   if [ -n "$unland" ]; then
     unland_pr "$slug" "$f" "$unland" "$status"

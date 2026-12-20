@@ -1,9 +1,9 @@
-//! The board-row writes of set.sh that follow an item off a row: un-start a row it left (unstart_row, with
+//! The board-row writes of set that follow an item off a row: un-start a row it left (unstart_row, with
 //! clear_shaping_row for the row a shaped-in-place return hands back), un-start the rows it no longer takes
 //! (unstart_takes, its feed reader takes_feed), and re-point an item to another row (repoint_row). Each writes
 //! through notes, the rows' one writer; the item is the state, so a row a write cannot reach warns and the
-//! item's write stands. The native verbs call them directly; the bash verbs still left (cmd_set, settle.sh's
-//! return) call the store ops below until they are ported (plan phases P166, P167); closerows reads the
+//! item's write stands. The native verbs call them directly; the bash verb still left (settle.sh's
+//! return) calls the store ops below until it is ported (plan phase P167); closerows reads the
 //! active items and the feed owner through items and takes_feed.
 //!
 //! Exit: 0 done (lines for the caller on stdout, warnings on stderr); 1 the write failed (unstart-row prints
@@ -331,7 +331,7 @@ pub fn repoint_row(
 }
 
 /// The active items, read under the shared queue lock unless the caller holds one (`--held`); none when the
-/// read failed or the lock stayed busy, as a `$(collect_rows ...)` that failed read.
+/// read failed or the lock stayed busy, as a failed item-list read.
 pub(super) fn items(c: &Call) -> Result<Option<Vec<Item>>, String> {
     let dir = Path::new(c.need("--dir")?);
     Ok(match read_shared(c, dir, || owners::active_items(dir)) {
