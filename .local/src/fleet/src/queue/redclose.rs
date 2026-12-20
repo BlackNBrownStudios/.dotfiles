@@ -207,40 +207,10 @@ fn watch_gate(
     p: &dyn Progs,
     causes: &Causes,
 ) -> (Option<String>, Vec<Said>) {
-    let mut said = Vec::new();
     let own = json_watch(item).unwrap_or_default();
     let pr = if pr.contains('/') { pr } else { "" };
-    let verb = if pr.is_empty() { "recheck" } else { "resolve" };
     let tags = text(item, "tags");
-    let hashes: Vec<&str> = tags
-        .split_whitespace()
-        .filter_map(|t| t.strip_prefix("cause:"))
-        .filter(|h| !h.is_empty())
-        .collect();
-    // The red causes are read only for a cause: that is not just the item's own watch's one.
-    if !hashes.is_empty() && (own.is_empty() || hashes.len() > 1) {
-        match red_causes(p, causes) {
-            None => said.push(Said::Err("agent-land: the causes this item took over were not resolved (fleet-triage triage --causes could not be read)".into())),
-            Some(list) => {
-                let ere = Ere::new(WATCH_KEY_ERE);
-                for h in hashes {
-                    let tag = format!("cause:{h}");
-                    let key = list.lines().find_map(|l| {
-                        let mut f = l.split('\t');
-                        let tags = f.next().unwrap_or("");
-                        tags.split(' ').any(|t| t == tag).then(|| f.next().unwrap_or(""))
-                    });
-                    let Some(w) = key.and_then(|k| key_watch(&ere, k)).filter(|w| !w.is_empty() && *w != own) else {
-                        continue;
-                    };
-                    said.push(match probe(p, verb, &w, pr) {
-                        (0, out) => Said::Out(format!("{out} (a red this item took over)")),
-                        (_, out) => Said::Err(format!("agent-land: {out} (a red this item took over, left to triage)")),
-                    });
-                }
-            }
-        }
-    }
+    let mut said = taken_watches(&tags, &own, pr, p, causes);
     if has_word(&tags, "adopt") {
         for w in adopt_watches().into_iter().filter(|w| *w != own) {
             said.push(match probe(p, "recheck", &w, "") {
@@ -269,13 +239,60 @@ fn watch_gate(
         )));
         return (None, said);
     }
-    match probe(p, verb, &own, pr) {
+    match probe(
+        p,
+        if pr.is_empty() { "recheck" } else { "resolve" },
+        &own,
+        pr,
+    ) {
         (0, out) => {
             said.push(Said::Out(out));
             (None, said)
         }
         (_, out) => (Some(out), said),
     }
+}
+
+/// watch_gate's taken causes: each cause: in `tags` whose red triage lists as another watch than `own` resolves that
+/// watch with `pr` (rechecks it with none). The red causes are read only for a cause: that is not just the item's own
+/// watch's one. Never refuses: each line is a note or a left-to-triage line.
+fn taken_watches(tags: &str, own: &str, pr: &str, p: &dyn Progs, causes: &Causes) -> Vec<Said> {
+    let hashes: Vec<&str> = tags
+        .split_whitespace()
+        .filter_map(|t| t.strip_prefix("cause:"))
+        .filter(|h| !h.is_empty())
+        .collect();
+    if hashes.is_empty() || (!own.is_empty() && hashes.len() == 1) {
+        return Vec::new();
+    }
+    let Some(list) = red_causes(p, causes) else {
+        return vec![Said::Err("agent-land: the causes this item took over were not resolved (fleet-triage triage --causes could not be read)".into())];
+    };
+    let ere = Ere::new(WATCH_KEY_ERE);
+    let verb = if pr.is_empty() { "recheck" } else { "resolve" };
+    hashes
+        .iter()
+        .filter_map(|h| cause_key(&list, h).and_then(|k| key_watch(&ere, k)))
+        .filter(|w| !w.is_empty() && w != own)
+        .map(|w| match probe(p, verb, &w, pr) {
+            (0, out) => Said::Out(format!("{out} (a red this item took over)")),
+            (_, out) => Said::Err(format!(
+                "agent-land: {out} (a red this item took over, left to triage)"
+            )),
+        })
+        .collect()
+}
+
+/// The key of the first line of triage's cause list whose tags hold `cause:<h>`.
+fn cause_key<'a>(list: &'a str, h: &str) -> Option<&'a str> {
+    let tag = format!("cause:{h}");
+    list.lines().find_map(|l| {
+        let mut f = l.split('\t');
+        let tags = f.next().unwrap_or("");
+        tags.split(' ')
+            .any(|t| t == tag)
+            .then(|| f.next().unwrap_or(""))
+    })
 }
 
 /// red-close-check: both checks of the item `--slug` names, their lines on stderr.
