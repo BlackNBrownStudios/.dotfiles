@@ -28,7 +28,7 @@ inputs() {
   printf '%s\n' tests/rust-toolchain tests/Dockerfile \
     .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-queue .local/src/agent-land \
     .local/src/fleet-bench .local/src/fleet-dispatch .local/src/fleet-sessions \
-    .config/agent-stores/stores.json .local/lib/board-keys.sh .local/lib/kept.jq .local/lib/plan-phases.sh .local/lib/human-ask.sh .local/lib/end-reasons.conf .local/lib/agent-proof.sh \
+    .config/agent-stores/stores.json .local/lib/board-keys.sh .local/lib/plan-phases.sh .local/lib/human-ask.sh .local/lib/end-reasons.conf .local/lib/agent-proof.sh \
     .config/agent-panel .config/machine-mode/modes .config/machine-mode/levels .local/src/docs/capabilities.md \
     .config/priority/priorities.json tests/fixtures/flow/flow.json \
     tests/fixtures/time-use-commands.tsv tests/fixtures/typed-prompts.tsv

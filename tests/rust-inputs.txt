@@ -55,7 +55,6 @@
 .local/src/fleet       .local/src/fleet-sessions/
 .local/src/fleet       .local/lib/end-reasons.conf
 .local/src/fleet       .local/lib/board-keys.sh
-.local/src/fleet       .local/lib/kept.jq
 .local/src/fleet       .local/lib/plan-phases.sh
 .local/src/fleet       .local/lib/human-ask.sh
 .local/src/project-map .config/shared-hooks/project-name.sh
