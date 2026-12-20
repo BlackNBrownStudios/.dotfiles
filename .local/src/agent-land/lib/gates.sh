@@ -324,7 +324,7 @@ review_verdict() {
   exit 1
 }
 
-# merge_failed <err>: the merge step failed (pr_merge, or the PR does not read MERGED after it). On a validate
+# merge_failed <err>: the merge step failed (`agent-land store pr-merge`, or the PR does not read MERGED after it). On a validate
 # pass (--verdict pass) whose author item waits on an unrelated ask (queued/ with an `ask:` hold), dispatch starts nothing on it until the answer, so nobody would re-land it (#5930 / ar-9054 idled 24h, ar-10109):
 # first queue a high-priority land-step item (land-<item>-<head8>, admitted by caller_land and land-step,
 # recognized by land-step.jq and fleet-bench prs) to re-land it, without touching the author's wait. A closed
@@ -334,7 +334,7 @@ merge_failed() {
   fail merge "$1"
 }
 
-# merge_conflicted MSG: the merge queue read the PR conflicting with <base> (pr_queue_wait status 3: mergeable
+# merge_conflicted MSG: the merge queue read the PR conflicting with <base> (`agent-land store pr-merge` status 3: mergeable
 # CONFLICTING with auto-merge set, which GitHub never enqueues, or a merge_conflict removal). It exits 3 as
 # queue_conflict does, so the session merges <base> in and re-runs, never a re-run of an exit 1 (#6095, ar-10224).
 merge_conflicted() {

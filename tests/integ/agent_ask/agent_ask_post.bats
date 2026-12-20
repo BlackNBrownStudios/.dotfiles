@@ -75,7 +75,7 @@ load 'common'
   run "$AGENT_ASK" show "$id"
   assert_line 'claude_session: sid-1'
   # agents pass their own tmux name as --session; the owner is still the poster
-  "$AGENT_ASK" cancel "$id" >/dev/null
+  "$AGENT_ASK" drop "$id" >/dev/null
   id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --session agent-1 'merge it?')"
   run "$AGENT_ASK" show "$id"
   assert_line 'claude_session: sid-1'
@@ -88,7 +88,7 @@ load 'common'
   assert_failure 2
   [[ "$stderr" == *"pending ask $first"* ]]
   [[ "$stderr" == *'merge it?'* ]]
-  [[ "$stderr" == *"agent-ask cancel $first superseded"* ]]
+  [[ "$stderr" == *"agent-ask drop $first superseded"* ]]
   assert_equal "$(find "$HOME/.agent/asks" -name '*.md' | wc -l)" '1'
 }
 
@@ -97,7 +97,7 @@ load 'common'
   "$AGENT_ASK" answer "$id" yes 2>/dev/null
   id="$(CLAUDE_CODE_SESSION_ID=sid-1 post demo 'ship it?')"
   [ -n "$id" ]
-  "$AGENT_ASK" cancel "$id" >/dev/null
+  "$AGENT_ASK" drop "$id" >/dev/null
   run env CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo 'tag it?'
   assert_success
 }
@@ -633,7 +633,7 @@ load 'common'
   assert_failure 2
   local f id; f="$(the_ask)"; id="$(basename "$f" .md)"
   sheet_row "$id" demo 'plug in the drive?'
-  run --separate-stderr "$AGENT_ASK" cancel "$id" "human 2026-12-08: a duplicate"
+  run --separate-stderr "$AGENT_ASK" drop "$id" "human 2026-12-08: a duplicate"
   assert_success
   [[ "$stderr" == *"the sheet row of ask $id stays for the human to close"* ]]
   run cat "$f"
@@ -650,7 +650,7 @@ load 'common'
   refute_output --partial "$id"
   grep -qx 'status: cancelled' "$f"
   # a second cancel is no new fact
-  run "$AGENT_ASK" cancel "$id" again
+  run "$AGENT_ASK" drop "$id" again
   assert_success
   rm -rf "$HOME/.agent/asks/demo" "$HOME/.notes/lab"
   # negative control: the human did the act first (the row is closed), so the cancel marks nothing
@@ -658,7 +658,7 @@ load 'common'
   assert_failure 2
   id="$(basename "$(the_ask)" .md)"
   sheet_row "$id" demo 'plug in the drive?' x
-  run "$AGENT_ASK" cancel "$id" dup
+  run "$AGENT_ASK" drop "$id" dup
   assert_success
   refute grep -q '^routed_cancelled: ' "$(the_ask)"
   # negative control: sheets that cannot be read keep the mark, so a failed read never answers an ask done
@@ -666,13 +666,13 @@ load 'common'
   run "$AGENT_ASK" post --project demo --context "$ctx" 'plug in the drive?'
   assert_failure 2
   id="$(basename "$(the_ask)" .md)"
-  run "$AGENT_ASK" cancel "$id" dup
+  run "$AGENT_ASK" drop "$id" dup
   assert_success
   grep -q '^routed_cancelled: ' "$(the_ask)"
   # negative control: a pending ask's cancel touches no row and no hold
   rm -rf "$HOME/.agent/asks/demo"
   id="$(SETTINGS_OVERRIDES="$(judge_off)" "$AGENT_ASK" post --project demo 'plug in the drive?')"
-  run "$AGENT_ASK" cancel "$id" moot
+  run "$AGENT_ASK" drop "$id" moot
   assert_success
   refute grep -q '^routed_cancelled: ' "$(ask_file "$id")"
 }

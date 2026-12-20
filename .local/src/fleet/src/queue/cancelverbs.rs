@@ -1,0 +1,941 @@
+//! agent-queue `cancel`, `drop` and `drop-evidence`, native. A cancel's close and the cause an item is already
+//! dead of are called in process here and by a return (returnchain.rs), as are the guards and stamps of P161
+//! (close.rs: cancel_refusal, cancel_why, close-stamp, the row refusal), and settle-after (settleafter.rs) reads
+//! the dead root of an item's hold here. Each refusal says what the bash verb said (`agent-queue: <why>` on
+//! stderr, exit 1); a lock that stays busy exits 75. A verb takes the exclusive queue lock for its writes
+//! (drop-evidence the shared one, for its item reads only). drop's --done-by check and `agent-ask said` run
+//! before the lock; the open-PR guard reads the forge under it, as the bash verb did.
+
+use super::add::Setting;
+use super::addops::die;
+use super::board::NOTES;
+use super::cancel::{cancel_answer, cancel_not, cancel_word, names, offers_cancel};
+use super::cli::options_of;
+use super::close::{cancel_refusal, cancel_why, row_refusal};
+use super::hold::{self, Eval, World};
+use super::itemevent::{self, chain_event, Event};
+use super::moveverbs::{fatal, op_call, owned, stamp_outcome, world, Ends};
+use super::owners::{self, Ask};
+use super::setverbs::{env, exclusive, find, set_header, transition, who};
+use super::{reads, store};
+use crate::ask::reply::oneline;
+use crate::clock;
+use crate::ere::{self, Ere};
+use crate::json::{self, Value};
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+/// How far back `agent-ask said` looks for the human's words a --quote cites: agent-hold's HUMAN_QUOTE_SECS.
+const QUOTE_SECS: i64 = 3600; // mechanism: the guard's window matches agent-hold's, the same hour, no operator choice.
+const CANCEL_USAGE: &str = "usage: agent-queue cancel <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>]";
+const DROP_USAGE: &str = "usage: agent-queue drop <slug> (--dup-of <live item slug> | --done-by <owner/repo#N>) --why <what is the same, or what the PR did>";
+/// A word of an ask's text that may be another item's slug: a dash or digit in it.
+const SLUG_WORD: &str = "[A-Za-z0-9][A-Za-z0-9_.+-]*[-0-9][A-Za-z0-9_.+-]*";
+const PR_REF: &str = "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+";
+const PR_URL: &str = "://[^/ ]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+";
+
+/// A flag's value, `${2:?<need>}`: refused when it is missing or empty.
+pub(super) fn value<'a>(args: &'a [String], i: usize, need: &str) -> Result<&'a str, i32> {
+    match args.get(i + 1) {
+        Some(v) if !v.is_empty() => Ok(v),
+        _ => Err(die(need)),
+    }
+}
+
+/// cancel <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>]: close an active item
+/// as cancelled. A session or script cancels work the human asked for only with an answered ask or the human's
+/// quoted words (guard); an item whose file is gone is closed in the chain record alone (record_only).
+pub fn cancel(args: &[String]) -> i32 {
+    transition(args, |s| cancel_in(s, args).err().unwrap_or(0))
+}
+
+/// cancel's flags: --why, --ask, --quote (one line) and --as, refused when unknown or when both --ask and
+/// --quote are given.
+#[derive(Default)]
+struct CancelArgs {
+    why: String,
+    ask: String,
+    quote: String,
+    as_: String,
+}
+
+fn cancel_args(args: &[String]) -> Result<CancelArgs, i32> {
+    let mut a = CancelArgs::default();
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--why" => a.why = value(args, i, "--why needs a reason")?.to_string(),
+            "--ask" => a.ask = value(args, i, "--ask needs an ask id")?.to_string(),
+            "--as" => {
+                a.as_ = value(args, i, "--as needs done, duplicate or moot")?.to_string();
+                if !matches!(a.as_.as_str(), "done" | "duplicate" | "moot") {
+                    return Err(die(format!(
+                        "--as is done, duplicate or moot, not {}",
+                        a.as_
+                    )));
+                }
+            }
+            "--quote" => a.quote = oneline(value(args, i, "--quote needs words the human typed")?),
+            _ => return Err(die(CANCEL_USAGE)),
+        }
+        i += 2;
+    }
+    if !a.ask.is_empty() && !a.quote.is_empty() {
+        return Err(die("cancel takes --ask or --quote, not both"));
+    }
+    Ok(a)
+}
+
+fn cancel_in(s: &Setting, args: &[String]) -> Result<(), i32> {
+    let slug = args
+        .first()
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| die(CANCEL_USAGE))?;
+    let CancelArgs {
+        why,
+        ask,
+        quote,
+        as_,
+    } = cancel_args(args)?;
+    let by = who();
+    if let Some(e) = cancel_refusal(&why, &as_, &by) {
+        return Err(die(e));
+    }
+    let w = world(s)?;
+    // Before the lock: said scans the session transcript, which must not hold every other writer.
+    if !quote.is_empty() {
+        quote_check(&w, slug, &quote)?;
+    }
+    let _lock = exclusive(s)?;
+    let Some(f) = find(s, slug, false)? else {
+        if !as_.is_empty() {
+            eprintln!("agent-queue: {slug} has no item file, so --as {as_} is recorded nowhere and reap drops no row: notes ptask <project> drop <row id> --why \"{why}\"");
+        }
+        return record_only(slug, &why, &by);
+    };
+    guard(&w, &f, &ask, &quote)?;
+    let fs = f.to_string_lossy();
+    if let Some(e) = row_refusal(&fs, &as_, &format!("{ask}{quote}"), &by) {
+        return Err(die(e));
+    }
+    let why = cancel_why(&why, &ask, &quote);
+    close_as(s, &w, &f, why.trim_end_matches('\n'), &by, &as_)
+}
+
+/// drop <slug> (--dup-of <twin> | --done-by <PR>) --why <text>: close an item whose evidence says it needs no
+/// run: <twin> is another live item (queued, running or in review) of the same project, or <PR> (owner/repo#N or
+/// a GitHub pull URL) is merged. The check is the proof, so work the human asked for closes with no ask and no
+/// --quote, which the cancel guard asks of any other cancel: 14 of 43 approvals in 7 days asked only whether to
+/// drop such an item (ar-8459). --why is required and names what is the same or what the PR did: the evidence
+/// proves the twin is live or the PR merged, never that it is this work, so the claim is the caller's and stays
+/// on the item as cancel_why:. It closes as cancelled with cancel_as: duplicate or done, so fleet-dispatch reap
+/// drops the board row with it (cancel_drop). agent-ask post refuses an approval for an item drop-evidence finds
+/// evidence for.
+pub fn drop(args: &[String]) -> i32 {
+    transition(args, |s| drop_in(s, args).err().unwrap_or(0))
+}
+
+/// drop's flags as (twin, PR, why): exactly one of --dup-of and --done-by, and a one-line --why.
+fn drop_args(args: &[String]) -> Result<(String, String, String), i32> {
+    let (mut why, mut twin, mut pr) = (String::new(), String::new(), String::new());
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--dup-of" => {
+                twin = value(args, i, "--dup-of needs the live item it duplicates")?.to_string()
+            }
+            "--done-by" => {
+                pr = drop_pr(value(args, i, "--done-by needs the merged PR")?).map_err(die)?
+            }
+            "--why" => why = value(args, i, "--why needs a reason")?.to_string(),
+            _ => return Err(die(DROP_USAGE)),
+        }
+        i += 2;
+    }
+    if twin.is_empty() && pr.is_empty() {
+        return Err(die(DROP_USAGE));
+    }
+    if !twin.is_empty() && !pr.is_empty() {
+        return Err(die("drop takes --dup-of or --done-by, not both"));
+    }
+    if why.is_empty() {
+        return Err(die("drop needs --why: the evidence shows the twin is live or the PR merged, so say what is the same work or what the PR did"));
+    }
+    if why.contains('\n') {
+        return Err(die("--why is one line"));
+    }
+    Ok((twin, pr, why))
+}
+
+/// A drop's cancel_as: and cancel_why:, refused before the lock when the twin is the item itself or the PR is
+/// not merged.
+fn drop_note(
+    w: &World,
+    slug: &str,
+    twin: &str,
+    pr: &str,
+    why: &str,
+) -> Result<(&'static str, String), i32> {
+    if !twin.is_empty() {
+        if twin == slug {
+            return Err(die(format!("{slug} cannot duplicate itself")));
+        }
+        return Ok(("duplicate", format!("duplicate of {twin}: {why}")));
+    }
+    let st = Eval::new(w).pr_state_now(pr);
+    if st != "MERGED" {
+        let st = if st.is_empty() { "not readable" } else { &st };
+        return Err(die(format!(
+            "{slug}: --done-by {pr}: that PR is {st} here, not MERGED: drop it once the PR merged"
+        )));
+    }
+    Ok(("done", format!("done by {pr}: {why}")))
+}
+
+/// Under the lock, so a twin that closed since the argument was read is not the proof: the twin is live and of
+/// the item's project.
+fn twin_check(s: &Setting, slug: &str, twin: &str, f: &Path) -> Result<(), i32> {
+    let tf = find(s, twin, false)?.ok_or_else(|| die(format!("{slug}: --dup-of {twin}: {twin} is not a live item (queued, running or in review), so it proves nothing: another item's PR that merged is --done-by")))?;
+    let (tp, fp) = (store::field(&tf, "project"), store::field(f, "project"));
+    if tp != fp {
+        return Err(die(format!("{slug}: --dup-of {twin}: {twin} is a {tp} item and {slug} a {fp} one, so it is no duplicate")));
+    }
+    Ok(())
+}
+
+fn drop_in(s: &Setting, args: &[String]) -> Result<(), i32> {
+    let slug = args
+        .first()
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| die(DROP_USAGE))?;
+    let (twin, pr, why) = drop_args(args)?;
+    let w = world(s)?;
+    let (as_, note) = drop_note(&w, slug, &twin, &pr, &why)?;
+    let _lock = exclusive(s)?;
+    let f = find(s, slug, false)?.ok_or_else(|| die(format!("nothing active with slug {slug}")))?;
+    if !twin.is_empty() {
+        twin_check(s, slug, &twin, &f)?;
+    }
+    // The evidence proves the item needs no run, never that its own open PR has an owner.
+    pr_guard(&w, &f)?;
+    close_as(s, &w, &f, &note, &who(), as_)
+}
+
+/// owner/repo#N for a PR named as owner/repo#N or a GitHub pull URL. A bare number names no repo, so it is
+/// refused.
+fn drop_pr(r: &str) -> Result<String, String> {
+    let mut out = r.to_string();
+    if let Some((_, rest)) = r.split_once("://") {
+        if let Some(m) = pull_ref(rest) {
+            out = m;
+        }
+    }
+    if Ere::new(&format!("^{PR_REF}$")).is_match(&out) {
+        Ok(out)
+    } else {
+        Err(format!(
+            "--done-by takes owner/repo#N or a GitHub pull URL, not {r}"
+        ))
+    }
+}
+
+/// `<host>/<owner>/<repo>/pull/<N>...` (what follows `://`) as owner/repo#N, the digits that open the pull
+/// segment; none when the text is no pull URL.
+fn pull_ref(rest: &str) -> Option<String> {
+    let mut seg = rest.splitn(5, '/');
+    let (host, owner, repo, pull, tail) = (
+        seg.next()?,
+        seg.next()?,
+        seg.next()?,
+        seg.next()?,
+        seg.next()?,
+    );
+    let n: String = tail.chars().take_while(char::is_ascii_digit).collect();
+    if host.is_empty() || owner.is_empty() || repo.is_empty() || pull != "pull" || n.is_empty() {
+        return None;
+    }
+    Some(format!("{owner}/{repo}#{n}"))
+}
+
+/// drop-evidence <slug> [--text <words>]: what the words give for the active item, one line each: `dup-of
+/// <slug>` (a word that is another live item's slug of the same project) and `done-by <owner/repo#N>` (a merged
+/// PR they name, as owner/repo#N or a GitHub pull URL). The words are the ask's, so this is a lead for drop, never
+/// the proof it is the same work. Exit 1 when there is none or the item is not active. agent-ask post reads it to
+/// refuse an approval that drop already settles.
+pub fn drop_evidence(args: &[String]) -> i32 {
+    let Some(slug) = args.first().filter(|a| !a.is_empty()) else {
+        return die("usage: agent-queue drop-evidence <slug> [--text <words>]");
+    };
+    let text = match args.get(1).map(String::as_str) {
+        Some("--text") => args.get(2).map_or("", String::as_str),
+        _ => "",
+    };
+    let s = match reads::setting() {
+        Ok(s) => s,
+        Err(rc) => return rc,
+    };
+    // The shared lock covers the item reads only: the PR states below ask gh, which the lock is never held
+    // across (lock_read).
+    let dups = reads::locked(&s, || {
+        let f = super::gate::find_item(&s.dir, slug).ok().flatten()?;
+        let proj = store::field(&f, "project");
+        Some(
+            slug_words(text)
+                .into_iter()
+                .filter(|t| t != slug)
+                .filter(|t| {
+                    super::gate::find_item(&s.dir, t)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|g| store::field(&g, "project") == proj)
+                })
+                .collect::<Vec<_>>(),
+        )
+    });
+    let dups = match dups {
+        Ok(Some(d)) => d,
+        Ok(None) => return 1,
+        Err(rc) => return rc,
+    };
+    let mut out = std::io::stdout().lock();
+    let mut found = false;
+    for t in dups {
+        let _ = writeln!(out, "dup-of {t}");
+        found = true;
+    }
+    let refs = pr_refs(text);
+    if !refs.is_empty() {
+        let w = match world(&s) {
+            Ok(w) => w,
+            Err(rc) => return rc,
+        };
+        let mut ev = Eval::new(&w);
+        for r in refs {
+            if ev.pr_state(&r) == "MERGED" {
+                let _ = writeln!(out, "done-by {r}");
+                found = true;
+            }
+        }
+    }
+    i32::from(!found)
+}
+
+/// sort -u by the locale's collation, the first `n`.
+fn sorted_first(mut v: Vec<String>, n: usize) -> Vec<String> {
+    v.sort_by(|a, b| ere::collate(a, b));
+    v.dedup();
+    v.truncate(n);
+    v
+}
+
+/// The words of `text` that may be slugs, as drop-evidence reads them: unique, the first 40, one sentence
+/// period off each.
+fn slug_words(text: &str) -> Vec<String> {
+    sorted_first(Ere::new(SLUG_WORD).each(text), 40)
+        .into_iter()
+        .map(|t| t.strip_suffix('.').map_or(t.clone(), str::to_string))
+        .collect()
+}
+
+/// The PRs `text` names, as owner/repo#N or a pull URL: unique, the first 10.
+fn pr_refs(text: &str) -> Vec<String> {
+    let mut v = Ere::new(PR_REF).each(text);
+    v.extend(
+        Ere::new(PR_URL)
+            .each(text)
+            .iter()
+            .filter_map(|u| u.strip_prefix("://").and_then(pull_ref)),
+    );
+    sorted_first(v, 10)
+}
+
+/// A cancel's close: its why (checked), who cancelled it, the cause it was already dead of, the end of a
+/// return, its cancel_as:, and the entry's AGENT_QUEUE_BY.
+pub(super) struct Close<'a> {
+    pub(super) why: &'a str,
+    pub(super) by: &'a str,
+    pub(super) cause: &'a str,
+    pub(super) end: &'a str,
+    pub(super) as_: &'a str,
+    pub(super) aq_by: &'a str,
+}
+
+/// The close of a verb's own cancel or drop: the cause it was already dead of, no end, the entry's
+/// AGENT_QUEUE_BY.
+fn close_as(s: &Setting, w: &World, f: &Path, why: &str, by: &str, as_: &str) -> Result<(), i32> {
+    let close_args = Close {
+        why,
+        by,
+        cause: &dead_cause(w, f),
+        end: "",
+        as_,
+        aq_by: &env("AGENT_QUEUE_BY"),
+    };
+    close(s, f, &close_args)
+}
+
+/// Close an active item as cancelled: its window or session when it owns one, then status, cancelled_by:,
+/// cancel_why:, cancel_as:, cancel_cause: and, for a return, end_reason:. The caller holds the lock and has
+/// checked the why.
+pub(super) fn close(s: &Setting, f: &Path, c: &Close) -> Result<(), i32> {
+    let fs = f.to_string_lossy().into_owned();
+    let slug = store::field(f, "slug");
+    let owned = Owned::read(s, f);
+    let more = owned_args(&fs, c);
+    match super::close::run(&op_call(s, "close-stamp", more)?) {
+        Ok(0) => {}
+        Ok(rc) => return Err(fatal(rc)),
+        Err(e) => return Err(die(e)),
+    }
+    let kv: Vec<(&str, &str)> = [("cancel_cause", c.cause), ("end_reason", c.end)]
+        .into_iter()
+        .filter(|(_, v)| !v.is_empty())
+        .collect();
+    if !kv.is_empty() {
+        set_header(f, &kv)?;
+    }
+    stamp_outcome(s, &fs, &Ends::read(s)?)?;
+    let day = clock::local_day(clock::now());
+    let dest = store::move_to(&s.dir, f, "done", &day)
+        .map_err(|e| die(format!("could not move {fs}: {e}")))?;
+    // A return says so in the chain record too, where the item file is no longer at hand.
+    let why = if c.end.is_empty() {
+        c.why.to_string()
+    } else {
+        format!("{}: {}", c.end, c.why)
+    };
+    itemevent::record(&Event {
+        action: "item-cancelled",
+        file: &dest.to_string_lossy(),
+        to: "done",
+        why: &why,
+        by: c.by,
+        aq_by: c.aq_by,
+        wake_lib: &s.wake_lib(),
+    });
+    // Close what the item owns, after its event is written, so a close that ends the caller cannot lose the
+    // record (ar-4902: four cancels that killed their caller left no item-cancelled line).
+    owned.close(s, &dest);
+    let said = if c.end.is_empty() { "cancelled" } else { c.end };
+    println!("{said} {slug} -> {}", dest.display());
+    Ok(())
+}
+
+/// close-stamp's arguments for a cancel's close.
+fn owned_args(fs: &str, c: &Close) -> Vec<String> {
+    owned(&[
+        fs,
+        "--status",
+        "cancelled",
+        "--why",
+        c.why,
+        "--as",
+        c.as_,
+        "--held",
+    ])
+}
+
+/// What an item owns, read before it moves: `session:` (<server>:<tmux session>; a value with no server names
+/// nothing to kill), `window:`, `host:` (a session on a fleet worker is closed there: here the same name is some
+/// other session), `origin:` and the state it was in.
+struct Owned {
+    server: String,
+    session: String,
+    window: String,
+    host: String,
+    origin: String,
+    was: String,
+}
+
+impl Owned {
+    fn read(s: &Setting, f: &Path) -> Owned {
+        let field = |k: &str| store::field(f, k);
+        let (server, session) = field("session")
+            .split_once(':')
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .unwrap_or_default();
+        Owned {
+            server,
+            session,
+            window: field("window"),
+            host: field("host"),
+            origin: field("origin"),
+            was: store::state_of(&s.dir, &f.to_string_lossy()),
+        }
+    }
+
+    /// Its window when it recorded one (a hand start), its session only when fleet-dispatch made it (`origin:`),
+    /// else nothing. tmux-close spares world sessions. Nothing of a trainee row in review: its run ended when it
+    /// left its diff, so the session: it recorded is a past run's name, and the batch review that lands or rejects
+    /// the row may be running in it (2026-12-15: dropping ar-9372 killed dotfiles-agent-69, the review, ar-9820).
+    /// trainee: outlives a reject, which sets agent=claude (ladder_back), so a claude run on such a row still owns
+    /// its session.
+    fn close(&self, s: &Setting, dest: &Path) {
+        let Owned {
+            server,
+            session,
+            window,
+            host,
+            origin,
+            was,
+        } = self;
+        let trainee_review = was == "review"
+            && !store::field(dest, "trainee").is_empty()
+            && store::field(dest, "agent") != "claude";
+        if session.is_empty() || was == "queued" || trainee_review {
+            return;
+        }
+        // Never the caller's own: a session returning or cancelling its own item died mid-command, before what it
+        // chained after (2026-11-24 22:45Z: dotfiles-agent-22 died in `return`, its `add --after` never ran, and
+        // ar-5199 sat with no item for 2h, ar-5293). It winds itself down.
+        let here = host.is_empty() || *host == this_host();
+        if here && reads::own_session().as_deref() == Some(&format!("{server}:{session}")) {
+            eprintln!("agent-queue: left {server}:{session} open: it is the caller's own session, which winds itself down");
+        } else if !window.is_empty() {
+            if close_on(s, host, &["-L", server, "window", window], true) {
+                println!("closed window {window} of {session}");
+            } else {
+                eprintln!("agent-queue: window {window} was not open on {server}");
+            }
+        } else if !origin.is_empty() {
+            if close_on(s, host, &["-L", server, "session", session], false) {
+                println!("killed session {session}");
+            } else {
+                eprintln!("agent-queue: session {session} was not closed on {server}");
+            }
+        } else {
+            eprintln!("agent-queue: left {server}:{session} open: a hand-started item that recorded no window owns no session");
+        }
+    }
+}
+
+/// tmux-close here, or on that fleet worker over ssh (fleet-host-run). The lock file is close-on-exec, so
+/// neither tmux nor an ssh ControlPersist master inherits it. `quiet` drops its stderr.
+fn close_on(s: &Setting, host: &str, args: &[&str], quiet: bool) -> bool {
+    let mut cmd = if host.is_empty() {
+        let tc = env("TMUX_CLOSE");
+        Command::new(if tc.is_empty() {
+            s.tool("tmux-close")
+        } else {
+            tc.into()
+        })
+    } else {
+        let mut c = Command::new(s.tool("fleet-host-run"));
+        c.args([host, "tmux-close"]);
+        c
+    };
+    cmd.args(args).stdin(Stdio::null());
+    if quiet {
+        cmd.stderr(Stdio::null());
+    }
+    crate::status(&mut cmd).is_ok_and(|st| st.success())
+}
+
+/// This machine's fleet name: FLEET_HOST, else `uname -n` up to its first dot (fleet-hosts.sh). uname, not
+/// /proc, so the mac-mini (no /proc) names itself too.
+fn this_host() -> String {
+    let h = env("FLEET_HOST");
+    if !h.is_empty() {
+        return h;
+    }
+    let out = crate::output(Command::new("uname").arg("-n").stderr(Stdio::null()))
+        .map(|o| o.stdout)
+        .unwrap_or_default();
+    String::from_utf8_lossy(&out)
+        .trim()
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// `<slug> <status>`: the first slug in the item's after: that closed other than ok, the one its dead hold
+/// names (hold_for). None when none did.
+pub(super) fn dead_root(w: &World, f: &Path) -> Option<(String, String)> {
+    let mut ev = Eval::new(w);
+    store::field(f, "after").split_whitespace().find_map(|s| {
+        let st = ev.after_status(s);
+        (!st.is_empty() && st != "ok").then(|| (s.to_string(), st))
+    })
+}
+
+/// Why an item about to be cancelled is already dead, from the file alone: the first slug in its after: that
+/// closed other than ok, and what that item recorded: its own cancel_cause: when it was itself a cascade, so the
+/// root cause is carried down a chain, else who closed it and why. Empty when no after: slug closed dead.
+pub(super) fn dead_cause(w: &World, f: &Path) -> String {
+    let Some((s, st)) = dead_root(w, f) else {
+        return String::new();
+    };
+    let pf = store::latest_done(&w.dir, &s);
+    let field = |k: &str| {
+        pf.as_deref()
+            .map(|p| store::field(p, k))
+            .unwrap_or_default()
+    };
+    let c = field("cancel_cause");
+    if !c.is_empty() {
+        return c;
+    }
+    let (by, why) = (field("cancelled_by"), field("cancel_why"));
+    let mut c = format!("after {s} closed {st}");
+    if !by.is_empty() {
+        c += &format!(" by {by}");
+    }
+    if !why.is_empty() {
+        c += &format!(": {why}");
+    }
+    c
+}
+
+/// Refuse when a session or script cancels an item that lists a PR still open which no other live item owns:
+/// nothing reads a closed item's PRs again, so the PR is stranded (ar-9849: private #302 and #453,
+/// bnb-game-servers#67 and tilecast#47 sat so). Not landed is each open_pr: ref, and each pr: ref while merged: is
+/// empty (agent-land empties it while any of them is open). A PR merged or closed passes, and so does one another
+/// live item lists, as the PR was handed to it; one its forge cannot read holds, since it may be open. A validate
+/// item lists the PR it reviews and owns none, so it is not held. Under the writer's lock, as every caller holds
+/// it; the state is read now (a MERGED one stays cached), as the retry after closing or landing the PR must see
+/// it, and only an item with such a PR asks. The human at a terminal or the Queue tab is not held, as in guard.
+fn pr_guard(w: &World, f: &Path) -> Result<(), i32> {
+    if who().is_empty() {
+        return Ok(());
+    }
+    let field = |k: &str| store::field(f, k);
+    if field("tags").split_whitespace().any(|t| t == "validate") {
+        return Ok(());
+    }
+    let slug = field("slug");
+    let mut refs = field("open_pr");
+    if field("merged").is_empty() {
+        refs = format!("{refs} {}", field("pr"));
+    }
+    let shape = Ere::new("^[^/[:space:]]+/[^#[:space:]]+#[0-9]+$");
+    let mut refs: Vec<&str> = refs
+        .split_whitespace()
+        .filter(|r| shape.is_match(r))
+        .collect();
+    // sort -uf: one of each ref, case folded.
+    refs.sort_by_key(|r| r.to_ascii_lowercase());
+    refs.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    if refs.is_empty() {
+        return Ok(());
+    }
+    let mut ev = Eval::new(w);
+    let items = owners::active_items(&w.dir);
+    for r in refs {
+        let st = ev.pr_state_now(r);
+        if st == "MERGED" || st == "CLOSED" {
+            continue;
+        }
+        let ask = Ask {
+            kind: "pr",
+            value: r,
+            me: &slug,
+            own_plan: "",
+        };
+        let own = owners::owners(&items, &ask).map_err(|_| {
+            die(format!(
+                "{slug}: could not check the queue for another item owning PR {r}"
+            ))
+        })?;
+        if !own.is_empty() {
+            continue;
+        }
+        let (repo, n) = r.split_once('#').unwrap_or((r, ""));
+        let st = if st.is_empty() { "unreadable" } else { &st };
+        // gate: aq-cancel-guard
+        return Err(die(format!("{slug} lists PR {r}, {st} here, and no other live item owns it, so closing {slug} strands it: land it (agent-land {n} --item {slug}), close it (gh pr close {n} -R {repo}) and cancel again, hand it to the live item that takes it over (agent-queue set <that item> open_pr={r}, its PR body naming that item), or move {slug} to review until it merges (fleet-dispatch reap closes it then)")));
+    }
+    Ok(())
+}
+
+/// The first `<key>: ` line's value in an ask file (sed's `/^key: /{s///p;q;}`).
+fn ask_head(text: &str, key: &str) -> String {
+    let lead = format!("{key}:");
+    text.lines()
+        .find_map(|l| l.strip_prefix(&lead))
+        .map(|v| v.trim_start_matches(' ').to_string())
+        .unwrap_or_default()
+}
+
+/// The answer's first word, one trailing sentence mark off, lower case.
+fn answer_word(answer: &str) -> String {
+    super::asks::bare(answer.split(' ').next().unwrap_or("")).to_lowercase()
+}
+
+/// The --ask check of guard: an ask id that exists, offers cancel or drop, is answered cancel or drop (or a
+/// worded answer agent-ask reads as exactly one cancelling option) by the judge or the human, and names the item.
+fn ask_guard(w: &World, slug: &str, ask: &str) -> Result<(), i32> {
+    if !super::asks::is_id(ask) {
+        return Err(die(format!("--ask takes an ask id, not {ask}")));
+    }
+    let af = agent_core::asks::find(&w.asks, ask)
+        .ok_or_else(|| die(format!("{slug}: ask {ask}: no such ask")))?;
+    // Only an answer of cancel or drop authorizes it, never one the caller names: when any answer did,
+    // "keep" cancelled the item (ar-2717). The ask offers one of them, so a free-text ask authorizes nothing.
+    if !offers_cancel(&options_of(&w.asks, ask)) {
+        return Err(die(format!("{slug}: ask {ask} offers no cancel or drop option: post one with them (agent-ask post --options 'drop|keep')")));
+    }
+    let pend = Eval::new(w).ask_pending(ask);
+    // gate: aq-cancel-guard
+    if !pend.is_empty() {
+        return Err(die(format!(
+            "{slug}: ask {ask} is {pend}: --ask names an ask answered cancel or drop"
+        )));
+    }
+    let text = std::fs::read(&af)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+    let ans = answer_word(&ask_head(&text, "answer"));
+    if !cancel_answer(&ans) {
+        // A worded answer counts when agent-ask reads exactly one option in it, and that one cancels.
+        let named = super::asks::answer_names(&w.ask_bin, &w.asks, ask)
+            .unwrap_or_default()
+            .to_lowercase();
+        if !(cancel_answer(&named) && named.lines().filter(|l| !l.is_empty()).count() == 1) {
+            let ans = if ans.is_empty() { "nothing" } else { &ans };
+            return Err(die(format!("{slug}: ask {ask} is answered {ans}, not cancel or drop: --ask names an ask answered cancel or drop")));
+        }
+    }
+    // An empty by is legacy (before answered_by), when every answer was the human's. Kept 2026-12-05
+    // (ar-7712): 171 answered asks from 2026-10-30 to 11-03 still lack the field; drop '' once agent-ask
+    // writes answered_by: human into them.
+    let by = ask_head(&text, "answered_by");
+    if !matches!(by.as_str(), "" | "human" | "judge") {
+        return Err(die(format!("{slug}: ask {ask} is answered by {by}: --ask names an ask the judge or the human answered")));
+    }
+    // gate: aq-cancel-guard
+    if !names(&text, slug) {
+        return Err(die(format!(
+            "{slug}: ask {ask} does not name {slug}: --ask names the answer about this item"
+        )));
+    }
+    Ok(())
+}
+
+/// Refuse when a session or script cancels work the human asked for (human_work) without an answered ask that
+/// names the item: an answer about other work is not one about this. Any --ask is checked so, since the item
+/// records it as the decision. The judge never gives such an ask a cancel or drop: agent-ask reads `human-work
+/// --answer` and holds that answer for the human (ar-5962). A judge answer stays accepted (ar-4765), since an ask
+/// answered before that is a ruling already given; a session's or shepherd's own answer is no ruling, so only the
+/// judge's or the human's counts. The human at a terminal or the Queue tab's button is not held. 2026-11-12: two
+/// cleanups cancelled 220 from: human items, one by looping a dead chain.
+pub(super) fn guard(w: &World, f: &Path, ask: &str, quote: &str) -> Result<(), i32> {
+    pr_guard(w, f)?;
+    let slug = store::field(f, "slug");
+    if !ask.is_empty() {
+        return ask_guard(w, &slug, ask);
+    }
+    // gate: aq-cancel-guard
+    if who().is_empty() || !hold::human_work(&store::field(f, "from"), &store::field(f, "tags")) {
+        return Ok(());
+    }
+    // --quote, checked by quote_check before the lock: the human's own words are the decision. One quote cancels
+    // one item (quote_claim), so a loop cannot spend one "cancel" on every item the human asked for.
+    if !quote.is_empty() {
+        return quote_claim(&w.dir, &slug, quote);
+    }
+    Err(die(format!("{slug} is work the human asked for: a session or script cancels it only with --ask <id>, an ask naming it that the human or the judge answered cancel or drop (agent-ask post --options 'drop|keep'), drop --dup-of <live twin> or --done-by <merged PR> --why <what is the same> when it is a duplicate or already done (no ask), cancel --quote '<the human's words>' that say cancel in this session, or the human cancels it from a terminal or the Queue tab")))
+}
+
+/// Refuse unless the quote is the human's words asking for a cancel: two words or more, a cancel word
+/// (cancel_word, misspellings included), no not, don't, never or keep, and agent-ask said finds them typed in
+/// this attended session in the last hour. Its proof is the words, not their meaning: which item they are about
+/// is the session's reading, as it is for agent-ask answer --quote. 2026-12-05: the human said "cancel it now"
+/// three times and each needed an ask posted first that named the full slug (ar-7651).
+fn quote_check(w: &World, slug: &str, quote: &str) -> Result<(), i32> {
+    if quote.split_whitespace().count() < 2 {
+        return Err(die(format!("{slug}: --quote '{quote}' is one word: quote the human's sentence that asks for the cancel")));
+    }
+    if !cancel_word(quote) {
+        return Err(die(format!("{slug}: --quote '{quote}' does not say cancel or drop: quote the human's words that ask for it")));
+    }
+    if cancel_not(quote) {
+        return Err(die(format!(
+            "{slug}: --quote '{quote}' says not, don't, never or keep: that is no ask to cancel"
+        )));
+    }
+    let since = format!("@{}", clock::now() - QUOTE_SECS);
+    let out = crate::output(
+        Command::new(&w.ask_bin)
+            .args(["said", "--since", &since, quote])
+            .stdin(Stdio::null()),
+    );
+    let (ok, said) = match out {
+        Ok(o) => {
+            let mut t = String::from_utf8_lossy(&o.stdout).into_owned();
+            t.push_str(&String::from_utf8_lossy(&o.stderr));
+            (o.status.success(), t.trim_end_matches('\n').to_string())
+        }
+        Err(_) => (false, String::new()),
+    };
+    if ok {
+        return Ok(());
+    }
+    let said = if said.is_empty() {
+        "agent-ask said failed"
+    } else {
+        &said
+    };
+    Err(die(format!(
+        "{slug}: --quote is not the human's words in this session in the last hour: {said}"
+    )))
+}
+
+/// Refuse when this session's quote already cancelled another item; else record it in
+/// <dir>/quote-cancels.tsv (session, quote, slug). The caller holds the lock.
+fn quote_claim(dir: &Path, slug: &str, quote: &str) -> Result<(), i32> {
+    let led = dir.join("quote-cancels.tsv");
+    let me = who();
+    let text = std::fs::read_to_string(&led).unwrap_or_default();
+    let used = text.lines().find_map(|l| {
+        let mut c = l.split('\t');
+        let (w, q, s) = (c.next()?, c.next()?, c.next()?);
+        (w == me && q == quote && s != slug).then_some(s)
+    });
+    if let Some(used) = used {
+        return Err(die(format!("{slug}: --quote '{quote}' already cancelled {used}: one quote cancels one item, so quote the words that name this one")));
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&led)
+        .and_then(|mut f| writeln!(f, "{me}\t{quote}\t{slug}"))
+        .map_err(|e| die(format!("{}: {e}", led.display())))
+}
+
+/// `notes <args>`'s stdout, None when it did not run or failed.
+fn notes(args: &[&str]) -> Option<String> {
+    let o = crate::output(
+        Command::new(NOTES)
+            .args(args)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .ok()?;
+    o.status
+        .success()
+        .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+/// The JSON values of a text that is one document or one per line (jq -s).
+fn values(text: &str) -> Vec<Value> {
+    match json::parse(text) {
+        Some(Value::Arr(v)) => v,
+        Some(v) => vec![v],
+        None => text.lines().filter_map(json::parse).collect(),
+    }
+}
+
+/// Whether the chain replay holds <slug> short of done. A replay that fails (no stage registry) is refused, so a
+/// cancel never reads "not active" from an empty read.
+fn record_active(slug: &str) -> Result<bool, i32> {
+    let steps = notes(&["log", "--steps", "--json"]).ok_or_else(|| {
+        die(format!(
+            "notes log --steps failed, so the record cannot say whether {slug} is active"
+        ))
+    })?;
+    let doc = json::parse(&steps).unwrap_or(Value::Null);
+    let steps = doc.get("steps").map_or(&[][..], Value::items);
+    Ok(steps.iter().any(|st| {
+        st.get("step").and_then(Value::as_str) != Some("done")
+            && st
+                .get("items")
+                .map_or(&[][..], Value::items)
+                .iter()
+                .any(|i| i.as_str() == Some(slug))
+    }))
+}
+
+/// An item whose file was deleted outside agent-queue still sits at its last step in the chain record (notes log
+/// --steps), which fleet-bench counts as chain_drift for good. Cancel closes it there, with the project and title
+/// of its add; no row is named.
+fn record_only(slug: &str, why: &str, by: &str) -> Result<(), i32> {
+    if !record_active(slug)? {
+        return Err(die(format!("nothing active with slug {slug}")));
+    }
+    let log = notes(&["log", "--days", "3650", "--item", slug, "--json"]).unwrap_or_default();
+    let added = values(&log)
+        .into_iter()
+        .rev()
+        .find(|v| v.get("action").and_then(Value::as_str) == Some("item-added"));
+    let pick = |k: &str| {
+        added
+            .as_ref()
+            .and_then(|v| v.get(k))
+            .filter(|v| !matches!(v, Value::Null))
+            .map(Value::text)
+            .unwrap_or_default()
+    };
+    let mut flags = vec![("--item", slug), ("--to", "done")];
+    if !by.is_empty() {
+        flags.push(("--by", by));
+    }
+    if !why.is_empty() {
+        flags.push(("--why", why));
+    }
+    chain_event(
+        "queue",
+        "item-cancelled",
+        &pick("from"),
+        &pick("text"),
+        &flags,
+    );
+    // chain_event reports a refused or failed write on stderr and returns, and here the write is the whole cancel.
+    if record_active(slug)? {
+        return Err(die(format!(
+            "{slug} is still active in the record: notes ingest record did not close it"
+        )));
+    }
+    println!("cancelled {slug} in the record: its file was already gone");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drop_pr_reads_a_ref_or_a_pull_url_and_refuses_a_bare_number() {
+        assert_eq!(drop_pr("o/r#12").unwrap(), "o/r#12");
+        assert_eq!(
+            drop_pr("https://github.com/o/r.x/pull/7/files").unwrap(),
+            "o/r.x#7"
+        );
+        assert!(drop_pr("#12").is_err());
+        assert!(drop_pr("12").is_err());
+        assert_eq!(
+            drop_pr("https://github.com/o/r/issues/7").unwrap_err(),
+            "--done-by takes owner/repo#N or a GitHub pull URL, not https://github.com/o/r/issues/7"
+        );
+    }
+
+    #[test]
+    fn slug_words_are_unique_capped_and_lose_a_sentence_period() {
+        let w = slug_words("drop ar-12. it dups ar-12 and fix-menu-2, not plain words");
+        assert_eq!(w, vec!["ar-12", "ar-12", "fix-menu-2"]);
+        let many: String = (0..60).map(|i| format!("ar-{i} ")).collect();
+        assert_eq!(slug_words(&many).len(), 40);
+    }
+
+    #[test]
+    fn pr_refs_read_both_forms_once() {
+        let r = pr_refs("landed in o/r#5, see https://github.com/o/r/pull/5 and x/y#9");
+        assert_eq!(r, vec!["o/r#5", "x/y#9"]);
+    }
+
+    #[test]
+    fn the_answer_word_and_the_ask_head_read_as_sed_did() {
+        let t = "id: a1\nanswer: Cancel. it now\nanswered_by:  judge\n";
+        assert_eq!(answer_word(&ask_head(t, "answer")), "cancel");
+        assert_eq!(ask_head(t, "answered_by"), "judge");
+        assert_eq!(ask_head(t, "missing"), "");
+    }
+
+    #[test]
+    fn values_read_one_document_or_one_per_line() {
+        assert_eq!(values("[{\"a\":1},{\"a\":2}]").len(), 2);
+        assert_eq!(values("{\"a\":1}\n{\"a\":2}\n").len(), 2);
+        assert!(values("").is_empty());
+    }
+}

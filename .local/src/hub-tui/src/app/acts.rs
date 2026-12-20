@@ -109,7 +109,7 @@ impl App {
                 field,
                 value,
             } => {
-                let e = entry("settings.project-set", &project)
+                let e = entry("project.switched", &project)
                     .to(serde_json::json!({ "profile": profile, "field": field, "value": value }));
                 self.queue_act(label, Some(e), move |r| {
                     hub_core::projects::set_switch(r, &profile, &project, field, value)

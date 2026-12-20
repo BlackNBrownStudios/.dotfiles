@@ -55,6 +55,8 @@ struct Post {
     /// The blocker came from human-actions.conf's wording match, not --blocker.
     blocker_derived: bool,
     previews: String,
+    /// --file-answer: the asker reads no answer, so one given at post goes out through delivery.
+    file_answer: bool,
     wait: bool,
     question: String,
     owner: String,
@@ -182,6 +184,10 @@ fn parse(words: &[String]) -> Res<Post> {
             }
             "--wait" => {
                 p.wait = true;
+                i += 1;
+            }
+            "--file-answer" => {
+                p.file_answer = true;
                 i += 1;
             }
             "--" => {
@@ -430,7 +436,7 @@ fn one_per_session(env: &Env, owner: &str, blocker: &str) -> Res<()> {
             "agent-ask post: this session already has pending ask {mine}: \"{}\"",
             a.get("question")
         );
-        return no(&format!("One open question per session. Fold this decision into that one: agent-ask cancel {mine} superseded, then post one question that covers both (several decisions -> options like 'take-all=<each recommendation>|one-by-one=go through them here', the per-decision detail in --context). If {mine} is moot, cancel it and post this one."), EX_BAD_CALL);
+        return no(&format!("One open question per session. Fold this decision into that one: agent-ask drop {mine} superseded, then post one question that covers both (several decisions -> options like 'take-all=<each recommendation>|one-by-one=go through them here', the per-decision detail in --context). If {mine} is moot, drop it and post this one."), EX_BAD_CALL);
     }
     Ok(())
 }
@@ -846,6 +852,9 @@ fn body(env: &Env, p: &Post, id: &str) -> String {
         if !v.is_empty() {
             rows.push((k, v));
         }
+    }
+    if p.file_answer {
+        rows.push(("file_answer", "yes".into()));
     }
     if !p.check.is_empty() {
         rows.push(("check", p.check.clone()));

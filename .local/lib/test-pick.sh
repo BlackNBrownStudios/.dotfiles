@@ -201,7 +201,7 @@ _test_pick_expand() {
   done <<<"$_TEST_PICK_LIBS" || true)"
   if [ -n "$touched" ]; then
     # The calls close over the files that can share a process with a touched function: the changed
-    # libs, the libs that source one, and every file those source (an entry sources pass.sh and
+    # libs, the libs that source one, and every file those source (fleet-dispatch sources pass.sh and
     # settle.sh, and pass.sh's function calls settle.sh's; fleet-dispatch sources epics.sh, whose
     # code calls reconcile.sh's epic_verify_task).
     deps="$(_test_pick_fanout "$funcs")"

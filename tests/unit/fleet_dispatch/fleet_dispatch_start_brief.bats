@@ -74,7 +74,7 @@ load 'common'
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "row not started"
-  # The record agent-queue's cancel-why writes for cancel --quote (an answered ask reads "(ask <id>)").
+  # The record agent-queue's cancel_why (fleet close.rs) writes for cancel --quote (an answered ask reads "(ask <id>)").
   agent-queue cancel gm-1 --why "no fable (the human: 'CANCLE IT NOW')"
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
@@ -246,7 +246,7 @@ load 'common'
   stub notes '[[ " $* " == *" tag "* ]] && exit 1; exec notes-real "$@"'
   run ask_failed_rows
   assert_success
-  grep -q '^agent-ask cancel sheet1' "$NOTES_FIXTURE/calls.log" || fail "sheet not cancelled"
+  grep -q '^agent-ask drop sheet1' "$NOTES_FIXTURE/calls.log" || fail "sheet not cancelled"
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }')" 'gm-1'
   run jq -r 'select(.verdict == "cleared") | .key' "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   assert_output ''

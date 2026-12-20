@@ -8,10 +8,10 @@ use crate::tree::{backend as b, Backend, Json};
 
 #[rustfmt::skip]
 pub const FLEET: &[Backend] = &[
-    // item: agent-queue. Its state changes (start, cancel, return, requeue, reopen) are rows.
+    // item: agent-queue. Its state changes (start, cancel, return, requeue, reopen), add and bump are rows.
     b("item", "list", "agent-queue", &["list"], "[--state s] [--project p] [--json]", "The queue items, by state.", Json::Pass),
     b("item", "show", "agent-queue", &["show"], "<slug> [--json]", "One item: its file, state, PR and board row.", Json::Pass),
-    b("item", "add", "agent-queue", &["add"], "[--project p] [--priority p] [--plan <plan.md>] \"<task>\"", "Queue a task, or every open phase of a plan.", Json::No),
+    b("item", "plan", "agent-queue", &["add", "--plan"], "<plan.md> [--dry-run] [--project p]", "Queue every open phase of a plan, each its own item.", Json::No),
     b("item", "set", "agent-queue", &["set"], "<slug> <key=value>...", "Set keys on an item's file.", Json::No),
     b("item", "drop", "agent-queue", &["drop"], "<slug> (--dup-of <slug> | --done-by <owner/repo#N>) --why <text>", "Close an item another item or a merged PR already covers.", Json::No),
     // ask: agent-ask, with agent-propose's proposals and agent-request's repo notes under the
@@ -20,7 +20,7 @@ pub const FLEET: &[Backend] = &[
     b("ask", "show", "agent-ask", &["card"], "<id>", "One ask as the human reads it: question, options, recommendation, context.", Json::Gap),
     b("ask", "add", "agent-ask", &["post"], "--options a=..|b=.. [--recommend a] [--why ..] [--context ..] \"<question?>\"", "Post an ask to the human; prints its id.", Json::No),
     b("ask", "answer", "agent-ask", &["answer"], "[--by who] <id> <answer...>", "Answer a pending ask.", Json::No),
-    b("ask", "drop", "agent-ask", &["cancel"], "<id> [reason...]", "Cancel an ask.", Json::No),
+    b("ask", "drop", "agent-ask", &["drop"], "<id> [reason...]", "Drop an ask.", Json::No),
     b("ask", "file", "agent-ask", &["show"], "<id>", "One ask's file as key: value lines, for a panel to read.", Json::Gap),
     b("ask", "release", "agent-ask", &["unpark"], "<id>", "Put a parked ask back on the boards now.", Json::No),
     b("ask", "seen", "agent-ask", &["delivery-seen"], "<id>", "A failed delivery was read: take it off the boards.", Json::No),
@@ -88,11 +88,9 @@ pub const FLEET: &[Backend] = &[
     b("release", "show", "release-state", &["show"], "<project> [--json]", "One project's release snapshot.", Json::Pass),
     b("release", "refresh", "release-state", &["refresh"], "[project...]", "Probe the release targets and write the snapshot.", Json::No),
     b("release", "changelog", "release-state", &["changelog"], "[--json|--list] <project> [tag]", "A project's changelog since its last tag, or at one.", Json::Pass),
-    // setting: settings and machine-mode. promote is a row.
+    // setting: settings and machine-mode. set, end, promote and mode-set are rows.
     b("setting", "list", "settings", &[], "[--group G] [--json]", "Every setting: value in force, source, default, bounds.", Json::Pass),
     b("setting", "show", "settings", &["get"], "<key>", "The value in force for one key.", Json::Gap),
-    b("setting", "set", "settings", &["set"], "<key> <value> [--for D | --until T] [--ask ID]", "A standing override, or a window of one.", Json::No),
-    b("setting", "drop", "settings", &["end"], "<key> [from]", "End the key's window.", Json::No),
     b("setting", "history", "settings", &["history"], "[key] [--json]", "Every set and end of a key, oldest first.", Json::Pass),
     b("setting", "mode", "machine-mode", &[], "[<mode> | next | auto | hours | undo] [--json]", "This machine's mode: how much of it background work may use.", Json::Pass),
     // lessons: lessons.

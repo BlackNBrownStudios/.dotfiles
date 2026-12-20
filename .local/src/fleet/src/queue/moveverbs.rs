@@ -6,8 +6,7 @@
 //! and lets it go before model-lane and notes run (the "from -> to" line, the run's outcome, the board mark):
 //! notes waits on its own ptask.lock with no bound, so a move that held the queue lock through them held every
 //! writer behind a board write (195 lock misses on 2026-11-25, ar-3025). Then the store is synced as the
-//! entry's store_hook did. The cancel guard is still glue (lib/glue.sh `cancel-guard`: the ask store and the
-//! forge).
+//! entry's store_hook did. The cancel guard runs in process (cancelverbs.rs `guard`).
 //!
 //! The exits a caller reads: 3 an `--if` state that no longer holds, 6 a red's watch that still trips
 //! (red-close-check), 7 a close ok whose validate item is still active, 9 a plan phase whose box is open
@@ -60,7 +59,7 @@ pub(super) fn fatal(rc: i32) -> i32 {
 }
 
 /// A store op called in process, over the world and the lock's flags, with `more` after them.
-fn op_call(s: &Setting, op: &str, more: Vec<String>) -> Result<Call, i32> {
+pub(super) fn op_call(s: &Setting, op: &str, more: Vec<String>) -> Result<Call, i32> {
     add::call(op, &add::world_args(s), more).map_err(die)
 }
 
@@ -130,7 +129,7 @@ impl Ends {
     }
 
     /// unrated_end: an end that says nothing about the model (no end is none).
-    fn unrated_end(&self, end: &str) -> bool {
+    pub(super) fn unrated_end(&self, end: &str) -> bool {
         !end.is_empty() && self.unrated.iter().any(|u| u == end)
     }
 
@@ -488,10 +487,7 @@ fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Resul
     }
     let mut why = m.why.clone();
     if m.status == "cancelled" {
-        let (rc, _) = s.glue(&["cancel-guard", &fs, &m.ask]);
-        if rc != 0 {
-            return Err(fatal(rc));
-        }
+        super::cancelverbs::guard(&world(s)?, std::path::Path::new(&fs), &m.ask, "")?;
         if let Some(e) = row_refusal(&fs, &m.as_, &m.ask, &who()) {
             return Err(die(e));
         }

@@ -514,6 +514,24 @@ else
   skipped+=("port-ratchet")
 fi
 
+# RULE 17: docs teach kblab. tests/lint-old-names.py counts each in-scope doc's old command uses (the routes in
+# tests/fixtures/kblab-routes.tsv, which kblab's own test writes from its tree) and fails a file whose count rose since
+# rule 5's base, naming each new use and its kblab form. Its --self-test is the negative control (.local/src/docs/cli.md rule 14).
+if command -v python3 >/dev/null 2>&1; then
+  if ! tests/lint-old-names.py --self-test; then
+    echo "house-rules: FAILED - the old-name ratchet's controls (tests/lint-old-names.py is broken)" >&2
+    rc=1
+  elif [ -z "$pd_base" ]; then
+    echo "old-names: no base to count against, the counts skipped (its controls ran)"
+  elif ! tests/lint-old-names.py --base "$pd_base"; then
+    rc=1
+  fi
+  [ -z "$pd_base" ] || ran+=("old-names")
+else
+  echo "old-names: python3 NOT INSTALLED (skipped)"
+  skipped+=("old-names")
+fi
+
 # lint_stopped <files done>: the shellcheck pass ran into LINT_DEADLINE. It says how far it got and what CPU this
 # container had: cpu.weight 37 is the job pod's 950m share, 1 a request of 0 (a resize that never applied), and
 # cpu.stat's usage_usec against the wall says whether the pass was starved or busy. The pass needs about 250 CPU-s.

@@ -47,11 +47,25 @@ pub(super) fn action(def: &Def) -> String {
 /// The params a row is aimed at, recorded as its target in this order.
 const TARGET: [&str; 4] = ["profile", "target", "line", "session_id"];
 
-/// The target (the `TARGET` params that are set, joined) and `to` (every other param `kept` names)
+/// The params `def`'s line names as its target: the `TARGET` ones, or for a row that declares
+/// none of them its first required param (`item-add`'s project, `machine-mode`'s mode).
+fn target_keys(def: &Def) -> Vec<&'static str> {
+    if def.params.iter().any(|p| TARGET.contains(&p.name)) {
+        return TARGET.to_vec();
+    }
+    def.params
+        .iter()
+        .filter(|p| p.required)
+        .map(|p| p.name)
+        .take(1)
+        .collect()
+}
+
+/// The target (the `keys` params that are set, joined) and `to` (every other param `kept` names)
 /// of a line. Free text typed into a session (`fleet-shepherd say`'s `text`) is kept as its
 /// length: a pane at a password prompt gets the password.
-fn fields(args: &Args, kept: impl Fn(&str) -> bool) -> (String, Value) {
-    let target = TARGET
+fn fields(args: &Args, keys: &[&str], kept: impl Fn(&str) -> bool) -> (String, Value) {
+    let target = keys
         .iter()
         .filter_map(|k| args.get(*k))
         .filter(|v| !v.is_empty())
@@ -60,7 +74,7 @@ fn fields(args: &Args, kept: impl Fn(&str) -> bool) -> (String, Value) {
         .join(" ");
     let mut to = Map::new();
     for (k, v) in args {
-        if v.is_empty() || TARGET.contains(&k.as_str()) || !kept(k) {
+        if v.is_empty() || keys.contains(&k.as_str()) || !kept(k) {
             continue;
         }
         match k.as_str() {
@@ -73,7 +87,9 @@ fn fields(args: &Args, kept: impl Fn(&str) -> bool) -> (String, Value) {
 
 /// The entry for `def` run on `args`: only the params the row declares are recorded.
 pub(super) fn entry(def: &Def, args: &Args, a: &Audit) -> Entry {
-    let (target, to) = fields(args, |k| def.params.iter().any(|p| p.name == k));
+    let (target, to) = fields(args, &target_keys(def), |k| {
+        def.params.iter().any(|p| p.name == k)
+    });
     Entry::new(a.actor, &action(def), &target, a.via).to(to)
 }
 
@@ -99,7 +115,7 @@ pub(super) fn record(
 pub fn refuse_unknown(name: &str, args: &Args, ctx: &Ctx) -> Failure {
     let f = Failure::new(Fail::Refused, format!("no action {name}"));
     if let Some(a) = &ctx.audit {
-        let (target, to) = fields(args, |k| !["name", "confirm"].contains(&k));
+        let (target, to) = fields(args, &TARGET, |k| !["name", "confirm"].contains(&k));
         let mut e = Entry::new(a.actor, "action.refused", &target, a.via).to(to);
         e.result = audit::failed(&f.to_string());
         (a.sink)(&e);

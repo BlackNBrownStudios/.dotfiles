@@ -5,6 +5,7 @@ use super::rows::{s, tostring};
 use super::{sys, Ctx};
 use crate::board_keys::{key_watch, WATCH_KEY_ERE};
 use crate::json::{values, Value};
+use agent_core::prom;
 use std::collections::HashSet;
 
 /// A line when the cluster itself is red or cannot be read: `nodes` at 1 or more (its rule reports
@@ -15,10 +16,12 @@ use std::collections::HashSet;
 /// trip is owned by its red item (fix-red); a high or urgent one reaches the shepherd as its own
 /// `watch:` line (infra_sample).
 fn infra_now() -> Option<String> {
-    let json = match sys::prom_q(r#"cc:component_status{domain="k3s"}"#) {
+    let json = match prom::q(r#"cc:component_status{domain="k3s"}"#, None) {
         Ok(j) => j,
-        Err("lib") => return Some("infra: no Prometheus reader".into()),
-        Err(_) => return Some("infra: Prometheus not answering".into()),
+        Err(prom::Unread::NoEndpoint) => {
+            return Some("infra: no Prometheus endpoint (CC_PROM_URL)".into())
+        }
+        Err(prom::Unread::Failed) => return Some("infra: Prometheus not answering".into()),
     };
     let unreadable = Some("infra: Prometheus answer unreadable".into());
     let Some(doc) = crate::json::parse(&json) else {

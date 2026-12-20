@@ -44,6 +44,8 @@ import re
 import subprocess
 import sys
 
+from ratchet_git import ratchet_git, read_at, scratch_commit, scratch_put, scratch_run
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".local", "lib"))
 from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
 
@@ -69,29 +71,10 @@ STORE_SCOPE = (".local/src/", ".local/lib/", ".local/bin/")
 FIX_TITLE = re.compile(r"^fix(?:\([^)]*\))?!?:")
 
 
-def ratchet_git(root, *args):
-    return subprocess.run(["git", "-C", root, *args], check=True, capture_output=True, text=True).stdout
-
-
 def files_at(root, rev=None):
     if rev:
         return ratchet_git(root, "ls-tree", "-r", "--name-only", rev).splitlines()
     return ratchet_git(root, "ls-files").splitlines()
-
-
-def read_at(root, path, rev=None):
-    """The file's text, None for a symlink (git keeps a link as its target path) or an unreadable file."""
-    try:
-        if rev:
-            if ratchet_git(root, "ls-tree", rev, "--", path).startswith("120000"):
-                return None
-            return ratchet_git(root, "show", f"{rev}:{path}")
-        if os.path.islink(os.path.join(root, path)):
-            return None
-        with open(os.path.join(root, path), encoding="utf-8", errors="replace") as f:
-            return f.read()
-    except (OSError, subprocess.CalledProcessError):
-        return None
 
 
 def is_shell(path, text):
@@ -174,21 +157,16 @@ def self_test():
     checks = []
     try:
         def put(path, text):
-            os.makedirs(os.path.dirname(os.path.join(d, path)), exist_ok=True)
-            with open(os.path.join(d, path), "w", encoding="utf-8") as f:
-                f.write(text)
+            scratch_put(d, path, text)
 
         def run(*args):
-            ratchet_git(d, "add", "-A")
-            p = subprocess.run([sys.executable, me, "--root", d, *args], capture_output=True, text=True)
-            return p.returncode, p.stdout + p.stderr
+            return scratch_run(d, me, *args)
 
         def against(*args):
             return run("--base", "HEAD", *args)[0]
 
         def commit(msg):
-            ratchet_git(d, "add", "-A")
-            ratchet_git(d, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", msg)
+            scratch_commit(d, msg)
 
         def rs(*libs):
             return 'fn f() {\n    c.args(["-c", r#". "$1" && g"#]);\n' + "".join(f'    c.arg(lib("{l}"));\n' for l in libs) + "}\n"

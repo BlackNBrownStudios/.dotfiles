@@ -75,6 +75,8 @@ LIB="$HERE/../lib"
 INBOX_SWEEP_QUIET="$(agent-core settings require runner.inbox-triage.INBOX_SWEEP_QUIET)" || exit 1
 # the most lines one model call carries (every pass); budget_batch sizes each call under it. A setting too.
 INBOX_TRIAGE_MAX="$(agent-core settings require runner.inbox-triage.INBOX_TRIAGE_MAX)" || exit 1
+# the days a batched vague-line ask waits before its lines are dropped (vague.sh). A setting too.
+INBOX_VAGUE_ASK_DAYS="$(agent-core settings require runner.inbox-triage.INBOX_VAGUE_ASK_DAYS)" || exit 1
 # shellcheck source=/dev/null
 . "$LIB/inbox-epics.sh"
 # shellcheck source=/dev/null
@@ -106,6 +108,8 @@ TRIAGE_LIB="$HERE/../src/inbox-triage/lib"
 . "$TRIAGE_LIB/sizelink.sh" || exit 2
 # shellcheck source=../src/inbox-triage/lib/intake.sh
 . "$TRIAGE_LIB/intake.sh" || exit 2
+# shellcheck source=../src/inbox-triage/lib/vague.sh
+. "$TRIAGE_LIB/vague.sh" || exit 2   # vague_*: the one ask for a sweep's lines nobody can read, its answer and its expiry
 
 # Each call's instructions: a template its agent's conf names as PROMPT (judges.md), found beside
 # this script in its repo (the conf's path resolves to the same file once stowed). The rubrics the
@@ -131,18 +135,21 @@ INBOX_STATE="$(proof_state_dir)"   # triage_cache and the intake records live un
 # No intake hold stops the sweep (the human, 2026-12-07: "there should be no intake hold"): stopping
 # intake everywhere is this runner's ENABLED, and one board's is its #intake/paused or #inbox/off.
 HOLD_WAKE=""   # epoch the runners hold's until ends it, which no save announces
+ASK_WAKE=""    # epoch the earliest open vague ask runs out, which no save announces either
+VAGUE_LINES=() # the sweep's vague lines, from US text US why each, put to the person in one ask after its passes
+INBOX_VAGUE_ASK_PROJECT=agent-runtime  # the project of a vague ask whose lines are all the outbox's: this runner's own
 SAY_PREFIX='inbox-triage'; . "$HERE/../lib/say.sh"   # say
 
 # One model answer line -> n, action, id, line, project, lane, plan (1 or empty), why, epic, own,
 # rows (joined by RS), projects (an ask's, joined by commas), by (model, or human for an answer
-# `--change` set), split by US.
+# `--change` set), goal, check, class (a skip's: vague or note), split by US.
 # shellcheck disable=SC2016 # jq source, not shell
 ANSWER_JQ='def s: (. // "") | tostring | gsub("[[:cntrl:]]"; " ");
   fromjson? | select(type == "object" and (.n | type) == "number")
   | [(.n | floor | tostring), (.action | s), (.id | s),
      (.line | if type == "number" then floor | tostring else "" end), (.project | s), (.lane | s),
      (if .plan == true then "1" else "" end), (.why | s), (.epic | s), (.own | s),
-     ([.rows[]? | strings | s] | join("\u001e")), ([.projects[]? | strings | s] | join(",")), (if .by == "human" then "human" else "model" end), (.goal | s), (.check | s)] | join("\u001f")'
+     ([.rows[]? | strings | s] | join("\u001e")), ([.projects[]? | strings | s] | join(",")), (if .by == "human" then "human" else "model" end), (.goal | s), (.check | s), (.class | s)] | join("\u001f")'
 
 # The exit file_line returns for the intake gate (see file_line in .local/src/inbox-triage/lib/ask.sh).
 GATE_RC=6
@@ -373,7 +380,7 @@ pass() {
 sweep() {
   local k before rc=0 verdict
   FILED=0; KEPT=0; FAILED=0; ROUTED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0; DEFERRED='[]'; LINES_DROPPED=0; IMPROVED=0
-  HOLD_WAKE=""
+  HOLD_WAKE=""; ASK_WAKE=""; VAGUE_LINES=()
   if [ "$WATCH" = 1 ]; then
     # Only check's exit 1 is a hold; a check that could not run is said, and the sweep goes on.
     local held=0 until
@@ -387,12 +394,16 @@ sweep() {
       say "the $res hold is set; the sweep waits for its release${HOLD_WAKE:+ or its until}"; return 0
     fi
   fi
+  # An ask nobody answered in time drops its lines before this sweep reads them again.
+  [ "$APPLY" = 1 ] || vague_expire
   for ((k = 1; k <= INBOX_TRIAGE_PASSES; k++)); do
     before="$(flag_state)"; OVER=0
     if [ "$APPLY" = 1 ]; then intake_apply_pass; else pass; fi || rc=1
     [ "$DRY$APPLY" != 00 ] || [ "$BUDGET_STOP" = 1 ] && break
     [ "$OVER" = 0 ] && [ "$(flag_state)" = "$before" ] && break
   done
+  vague_post || rc=1
+  ASK_WAKE="$(vague_wake)"
   [ "$CAPPED" = 0 ] || rc=1
   [ "$rc" = 0 ] && [ "$BUDGET_STOP" = 1 ] && rc="$EX_BUDGET"
   SUMMARY="moved $ROUTED from the outbox, filed $FILED, left $KEPT, refused $FAILED, answered $ANSWERED, asked you $ASKED, dropped $LINES_DROPPED, improvements $IMPROVED, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
@@ -426,6 +437,8 @@ sweep() {
 # runner); `drop` takes it out of the outbox. Any other answer leaves it, with why.
 answer_ask() {
   local id="$1" ans text raw p
+  # A batched vague-line ask answers per line (vague.sh).
+  if vague_ask_known "$id"; then vague_answer "$id"; return; fi
   ans="$(agent-ask show "$id" 2>/dev/null | sed -n 's/^answer: //p' | awk 'NR==1')"
   # The first word, as a slug: `Scratch.` and `scratch, the menu one` both answer scratch.
   ans="$(awk '{print tolower($1)}' <<<"$ans" | tr -cd 'a-z0-9_-')"
@@ -472,7 +485,10 @@ watch_sweep() {
   sweep; rc=$?
   if [ "$rc" = 0 ]; then
     WAIT=0
-    [ -z "$HOLD_WAKE" ] || { WAIT=$((HOLD_WAKE - $(date +%s))); [ "$WAIT" -ge 1 ] || WAIT=1; }
+    # The sooner of the two deadlines; neither is announced by a save.
+    local wake="$HOLD_WAKE"
+    if [ -n "$ASK_WAKE" ] && { [ -z "$wake" ] || [ "$ASK_WAKE" -lt "$wake" ]; }; then wake="$ASK_WAKE"; fi
+    [ -z "$wake" ] || { WAIT=$((wake - $(date +%s))); [ "$WAIT" -ge 1 ] || WAIT=1; }
     return 0
   fi
   if [ "$WAIT" = 0 ]; then WAIT=$INBOX_RETRY_S; else WAIT=$((WAIT * 2)); fi

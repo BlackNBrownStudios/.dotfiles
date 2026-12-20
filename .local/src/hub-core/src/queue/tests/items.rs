@@ -107,15 +107,6 @@ fn add_holds_after_items() {
     assert!(add_argv(&a).is_err(), "an option in after");
 }
 
-// A board row is queued by promote (the Start list), never by an add: agent-queue refuses a bare
-// --row (ar-7240), so the hub's Add has no row to send, and a client that sends one is refused.
-#[test]
-fn add_takes_no_board_row() {
-    let r: Result<Add, _> =
-        serde_json::from_str(r#"{"project":"dotfiles","task":"x","row":"ar-7155"}"#);
-    assert!(r.is_err(), "row is not a field of Add");
-}
-
 #[test]
 fn an_add_agent_queue_held_is_its_answer() {
     struct Held;

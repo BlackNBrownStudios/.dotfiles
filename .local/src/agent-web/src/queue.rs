@@ -9,7 +9,7 @@
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
-use axum::routing::{get, post};
+use axum::routing::get;
 use axum::{Json, Router};
 use hub_core::queue::{self as hub_queue, Candidates, Item, QueueRow, Stats};
 use hub_core::session_actions::{Runner, System, Watched};
@@ -241,8 +241,6 @@ const VERDICT_SECS: u64 = 30;
 /// The queue's routes, the Needs you read of an item an ask holds (`need`) among them.
 pub fn routes() -> Router<Shared> {
     Router::new()
-        .route("/api/queue", post(add))
-        .route("/api/queue/bump", post(bump))
         .route("/api/queue/projects", get(projects))
         .route("/api/queue/history", get(history))
         .route("/api/home/need", get(need))
@@ -405,42 +403,6 @@ pub async fn act_as<T: Send + 'static>(
     .map_err(failed)
 }
 
-/// Queue a task; an urgent or high plan item starts its session at once (agent-queue does that, not this).
-pub async fn add(
-    State(s): State<Shared>,
-    Json(b): Json<hub_queue::Add>,
-) -> ApiResult<Json<serde_json::Value>> {
-    // A refusal is the request's fault; agent-queue failing to run is the server's.
-    hub_queue::add_argv(&b).map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
-    let out = tokio::task::spawn_blocking(move || {
-        let watched = Watched::new(&System);
-        hub_queue::add(&watched, &b).map_err(|e| watched.failure(e))
-    })
-    .await
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-    .map_err(failed)?;
-    s.queue.clear();
-    let out = out.trim().to_string();
-    let slug = added_slug(&out);
-    let item = match slug {
-        Some(slug) => shown(slug.to_string()).await,
-        None => None,
-    };
-    Ok(Json(
-        serde_json::json!({ "out": out, "slug": slug, "item": item }),
-    ))
-}
-
-/// The slug an add printed: agent-queue's first line is `<state> <slug> -> <where>` (`held` for an
-/// add the board took). None for any other shape, so nothing is guessed.
-fn added_slug(out: &str) -> Option<&str> {
-    let words: Vec<&str> = out.lines().next()?.split_whitespace().collect();
-    match words[..] {
-        [_, slug, "->", ..] if hub_queue::is_slug(slug) => Some(slug),
-        _ => None,
-    }
-}
-
 /// The item as agent-queue holds it now (`agent-queue show --json`, about 0.1 s), what a write
 /// answers with so the page puts it in its list without a re-read; None when it cannot be shown.
 pub(crate) async fn shown(slug: String) -> Option<serde_json::Value> {
@@ -450,26 +412,6 @@ pub(crate) async fn shown(slug: String) -> Option<serde_json::Value> {
     let item = crate::cache::off(move || hub_queue::show(&System, &slug)).await;
     let item = item.ok()?.ok()?;
     Some(item_view(&item, chrono::Utc::now()))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SlugBody {
-    slug: String,
-    #[serde(default)]
-    priority: String,
-}
-
-/// A priority move, answered with the item as it is now (`shown`): `{slug, item}`.
-pub async fn bump(
-    State(s): State<Shared>,
-    Json(b): Json<SlugBody>,
-) -> ApiResult<Json<serde_json::Value>> {
-    let slug = b.slug.clone();
-    act(move |r| hub_queue::bump(r, &b.slug, &b.priority)).await?;
-    s.queue.clear();
-    let item = shown(slug.clone()).await;
-    Ok(Json(serde_json::json!({ "slug": slug, "item": item })))
 }
 
 /// The projects a task may be queued for: the names in project-map.json, which is also what
@@ -568,18 +510,6 @@ mod tests {
             ["session_table::feed("]
         );
         assert!(runs_agent_queue("session_table::feed_from(&r, items, ended)").is_empty());
-    }
-
-    #[test]
-    fn an_add_answers_the_slug_it_printed_and_guesses_none() {
-        assert_eq!(
-            added_slug("queued ar-12 -> /q/ar-12.md\nstarted"),
-            Some("ar-12")
-        );
-        assert_eq!(added_slug("held ar-9 -> agent:ar-3 (#4)"), Some("ar-9"));
-        assert_eq!(added_slug("queued"), None);
-        assert_eq!(added_slug("agent-queue: x waits its turn"), None);
-        assert_eq!(added_slug(""), None);
     }
 
     #[test]

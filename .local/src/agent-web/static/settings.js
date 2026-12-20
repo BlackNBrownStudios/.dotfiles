@@ -7,16 +7,16 @@
 // (hub_core::settings_page::SECTIONS, one per system: Capacity, Runners, Hooks, ...) is a column and a
 // facet, and each row is a setrow.js `setRow` (the input, how long it lasts, Set and End on the row; a
 // click on the label opens its detail). A runner's keys are rows of section Runners. Each
-// write posts /api/settings/set or /end, which audit it as agent-web; the server's own words come
-// back on a refusal. A standing override older than the page's stale days is flagged, and Promote
+// write is the action table's row setting-set or setting-end (/api/action), which audits it as
+// agent-web; the server's own words come back on a refusal. A standing override older than the page's stale days is flagged, and Promote
 // (the action table's `promote`) opens the PR that makes it the default. Recent changes at the foot
 // is every key's history on the shared table, read when asked.
 // Intake's gates (the intake and queue settings, each project's intake and inbox) are drawn on
 // Flow's intake link (flow-intake.js), and dispatch's settings with each project's dispatch
 // and focus on Flow's dispatch link (flow-dispatch.js), both from this page's read, with these
 // editors; each panel's projects are a shared table with its own view keys, which this read
-// carries. While Flow shows, settingsRender repaints them. A project switch posts
-// /api/settings/project, which `notes projects` writes. The app flags moved to Releases, Flags.
+// carries. While Flow shows, settingsRender repaints them. A project switch is the row
+// project-switch, which `notes projects` writes. The app flags moved to Releases, Flags.
 // Switches is settings-live.js; a watch's pause and quarantine are on Alerts' Watches.
 
 // The overrides file pushes (watcher.rs SETTINGS_EVENT), so the timed re-read (queryTab ms) is only the stale-days clock.
@@ -186,25 +186,26 @@ async function settingsRecentLoad() {
   settingsRender();
 }
 
-// One key's fresh item (the answer of a Set or End) put in its place in the read the page holds; a
-// table row keeps its section.
+// One key's fresh item (the answer's `item` of a Set or End) put in its place in the read the page
+// holds; a table row keeps its section.
 function settingsPatch(item) {
   const it = item?.key && settingsItemOf(item.key);
   if (it) Object.assign(it, item);
 }
 
-// A write: pending for its span, then the draft is dropped and the registry is read again (mutate's
+// A write, the action table's row `action` (setting-set or setting-end, confirmed by the click):
+// pending for its span, then the draft is dropped and the registry is read again (mutate's
 // invalidates: whichever tab shows it, here or Flow's panels), and Recent changes too once it was read.
-async function settingsAct(key, path, body, done, pending = `set:${key}:set`) {
+async function settingsAct(key, action, body, done, pending = `set:${key}:set`) {
   if (mutating(`set:${key}`)) return;
   sset.msg[key] = "";
   if (document.activeElement) document.activeElement.blur();
   settingsRender();
   let wrote = false;
   try {
-    // The answer is the key's item as the store now holds it: the row shows that at once, and the page is read again behind it.
-    const item = await mutate({ route: path, params: body, pending, invalidates: ["/api/settings"], throws: true });
-    settingsPatch(item);
+    // The answer's item is the key as the store now holds it: the row shows that at once, and the page is read again behind it.
+    const a = await mutate({ action, params: body, ask: true, pending, invalidates: ["/api/settings"], throws: true });
+    settingsPatch(a?.item);
     if (done) done();
     wrote = true;
   }
@@ -227,7 +228,7 @@ async function settingsProjectSet(key, field, value, pending) {
   settingsRender();
   try {
     if (field === "prio") await mutate({ route: "/api/projects/prio", params: { profile, name, ...settingsPrioBody(value) }, pending, invalidates: ["/api/settings/projects", "/api/projects"], throws: true });
-    else await mutate({ route: "/api/settings/project", params: { profile, name, field, value }, pending, invalidates: ["/api/settings/projects"], throws: true });
+    else await mutate({ action: "project-switch", params: { profile, target: name, field, value }, ask: true, pending, invalidates: ["/api/settings/projects"], throws: true });
   } catch (e) { sset.msg[sec] = `${key} ${field}: ${e.message}`; }
   settingsRender();
 }
@@ -246,7 +247,7 @@ function settingsSend(key) {
     const cap = (sset.data.tally.window_max_days || 0) * 86400 - 60;
     until = `@${Math.floor(Date.now() / 1000) + (cap > 0 ? Math.min(Number(f.lasts), cap) : Number(f.lasts))}`;
   }
-  settingsAct(key, "/api/settings/set", { key, value: String(f.value).trim(), from, until }, () => { delete sset.draft[key]; });
+  settingsAct(key, "setting-set", { target: key, value: String(f.value).trim(), from, until }, () => { delete sset.draft[key]; });
 }
 
 // A field of a key's draft; a pick that changes what the row shows (the span's own fields, a switch's word) repaints it.
@@ -273,7 +274,7 @@ function settingsOnClick(e) {
   else if (b.dataset.so) { sset.row[b.dataset.so] = !sset.row[b.dataset.so]; settingsRender(); }
   else if (b.dataset.sk && b.dataset.sv) settingsDraftSet(b.dataset.sk, "value", b.dataset.sv, true);
   else if (b.dataset.set) settingsSend(b.dataset.set);
-  else if (b.dataset.end) settingsAct(b.dataset.end, "/api/settings/end", b.dataset.from ? { key: b.dataset.end, from: Number(b.dataset.from) } : { key: b.dataset.end }, null, b.dataset.pending);
+  else if (b.dataset.end) settingsAct(b.dataset.end, "setting-end", { target: b.dataset.end, from: b.dataset.from || "" }, null, b.dataset.pending);
   else if (b.dataset.recent != null) settingsRecentLoad();
   else if (b.dataset.promote) settingsPromote(b.dataset.promote);
 }

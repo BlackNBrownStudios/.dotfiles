@@ -72,9 +72,8 @@ class_cfg() {
 # separated: with no session, this process's own (hand_start, hand_host); the session qualified with its world (qualified).
 # `plan-phases <plan>`: plan_phase_list, the checklist's one reader, for the phases-resolve op (src/queue/phaseresolve.rs).
 # `class-cfg [--mix]`: class_cfg, the class mix config (empty when the mix is off or its settings cannot be read), for the
-# native list, next and place (src/queue/lists.rs) and, with --mix, mix (src/queue/tallies.rs). For the native move,
-# requeue and handoff (src/queue/moveverbs.rs, handverbs.rs): `cancel-guard <file> [<ask>]`, cancel_guard on an item the caller holds the
-# queue lock for (refused as it dies), and `handoff-head <dir>`, handoff_head.
+# native list, next and place (src/queue/lists.rs) and, with --mix, mix (src/queue/tallies.rs). For the native
+# handoff (src/queue/handverbs.rs): `handoff-head <dir>`, handoff_head.
 cmd_glue() {
   # gate: none
   local dir list session='' window='' host=''
@@ -97,13 +96,9 @@ cmd_glue() {
       plan_phase_list "$2" ;;
     class-cfg) [ $# -eq 1 ] || [ "$#:${2-}" = 2:--mix ] || die "usage: agent-queue glue class-cfg [--mix]"
       class_cfg ${2:+"$2"} ;;
-    # The caller holds the exclusive lock, so the owner reads under it take none of their own.
-    cancel-guard) [ $# -eq 2 ] || [ $# -eq 3 ] || die "usage: agent-queue glue cancel-guard <file> [<ask>]"
-      local AQ_HELD=excl
-      cancel_guard "$2" "${3-}" ;;
     handoff-head) [ $# -eq 2 ] || die "usage: agent-queue glue handoff-head <dir>"
       handoff_head "$2" ;;
-    *) die "usage: agent-queue glue pr-state <ref> [--now] | rbw-listing | pr-dir <ref> [<project>] | pr-view <ref> <checkout> <field> | hand-session [<session>] | plan-phases <plan> | class-cfg [--mix] | cancel-guard <file> [<ask>] | handoff-head <dir>" ;;
+    *) die "usage: agent-queue glue pr-state <ref> [--now] | rbw-listing | pr-dir <ref> [<project>] | pr-view <ref> <checkout> <field> | hand-session [<session>] | plan-phases <plan> | class-cfg [--mix] | handoff-head <dir>" ;;
   esac
 }
 

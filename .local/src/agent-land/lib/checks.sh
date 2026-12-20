@@ -643,17 +643,20 @@ strict_checks() { checks_policy && [ "$strict" = yes ]; }
 
 required_checks() { checks_policy && [ "$required" = yes ]; }
 
-# queue_base: the merge goes through <base>'s merge queue (pr_merge): a GitHub base whose ruleset has a
-# merge_queue rule, landed without --admin. The queue's merge_group run tests the head merged with the
+# queue_on: a GitHub base whose ruleset has a merge_queue rule, landed with --admin or not, so a PR an earlier
+# run enqueued may sit in its queue (queue_op pr-dequeue).
+queue_on() { [ -z "$fj" ] && checks_policy && [ "$queue" = yes ]; }
+
+# queue_base: the merge goes through <base>'s merge queue (queue_op pr-merge): a queue_on base landed without --admin. The queue's merge_group run tests the head merged with the
 # base and the PRs ahead of it, so no merge-up is pushed before or after the checks (catch_up), and
 # landers take no turns (landing_turn): the queue orders them (~/.local/src/docs/ci.md, Gate correctness).
-queue_base() { [ -z "$fj" ] && [ "${#admin[@]}" -eq 0 ] && checks_policy && [ "$queue" = yes ]; }
+queue_base() { queue_on && [ "${#admin[@]}" -eq 0 ]; }
 
 # queue_conflict: on a queue base, a head whose merge with <base> conflicts exits 3, nothing merged or
 # pushed: GitHub builds no pull_request run for it and the queue cannot take it. Called before the checks
 # and again after them, since the base can move into a conflict while they run. The session resolves
 # that merge (one-shot step 5), the one merge of the base a queue base asks for, so a queued PR leaves the
-# queue first (pr_dequeue, GH006). Only merge-tree's status 1 is a conflict; any other failure (an old git,
+# queue first (queue_op pr-dequeue, GH006). Only merge-tree's status 1 is a conflict; any other failure (an old git,
 # a missing merge base) fails the fetch step.
 queue_conflict() {
   local out behind rc=0
@@ -667,7 +670,7 @@ queue_conflict() {
   1) ;;
   *) fail fetch "git merge-tree HEAD $remote/$base: $(lastline "$out")" ;;
   esac
-  pr_dequeue || true
+  ! queue_on || queue_op pr-dequeue || true
   printf 'agent-land: behind %s/%s by %s and merging it conflicts: resolve the merge and re-run\n' "$remote" "$base" "$behind" >&2
   land_failed conflict "behind $remote/$base by $behind and merging it conflicts"
   exit 3
@@ -843,17 +846,17 @@ head_run_replaces() {
 # overlap_exit <behind> <waits> <shared>: catch_up's bounded exit 3 for a base that still changes the
 # head's files after <waits> checks runs; the lander merges and pushes, so a queued PR leaves the queue first.
 overlap_exit() {
-  pr_dequeue || true
+  ! queue_on || queue_op pr-dequeue || true
   printf 'agent-land: %s/%s moved on by %s after %s checks runs, and %s: merge it, push and re-run once it settles\n' "$remote" "$base" "$1" "$2" "$3" >&2
   land_failed behind "behind $remote/$base by $1 after $2 checks runs, and $3"
   exit 3
 }
 
 # push_ready: the head can take catch_up's merge-up push, or the lander's after a conflict: it is
-# not a fork head (that is the fork's branch), and it is out of any merge queue (pr_dequeue, GH006).
+# not a fork head (that is the fork's branch), and it is out of any merge queue (queue_op pr-dequeue, GH006).
 push_ready() {
   [ "$cross" != true ] || fail push "the PR head is on a fork: git push HEAD to that fork's $head_ref, then re-run"
-  pr_dequeue || fail push "#$pr is in $base's merge queue and the dequeue failed, so no merge-up can be pushed"
+  ! queue_on || queue_op pr-dequeue || fail push "#$pr is in $base's merge queue and the dequeue failed, so no merge-up can be pushed"
 }
 
 # catch_up before|after [<waits>]|workflow: merge <remote>/<base> into a head behind it and push, status 1 once pushed,

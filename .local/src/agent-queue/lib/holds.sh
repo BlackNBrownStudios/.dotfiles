@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-queue lib/holds.sh: the one-line wrappers of the Rust hold, gate, gate-writer and admission ops (src/queue/hold.rs, gate.rs, writers.rs, admit.rs: start_gate, pending_gates, add_gates, cmd_gate, check_tags, pull_ok ...), and the ask and PR reads the verbs share.
+# agent-queue lib/holds.sh: the one-line wrappers of the Rust hold, gate, gate-writer and admission ops (src/queue/hold.rs, gate.rs, writers.rs, admit.rs: start_gate, pending_gates, add_gates, cmd_gate, check_tags, pull_ok ...), and the ask reads the verbs share.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # hold_call <op> <arg>... -- a hold, gate or items op of the store core with the world it reads: the programs and
@@ -16,8 +16,8 @@ hold_call() {
 # hold_store and gate_store read its exit; items_call (lib/core.sh) hands fd 8 over to an op that lets it go itself.
 hold_run() { hold_call "$@" 8>&-; }
 
-# hold_store <op> <arg>... -- a hold op of the store core (src/queue/hold.rs: hold-for, pr-state,
-# pr-state-now, hold-pending). No hold op answers no, so exit 1 is fatal too: a failed evaluation must never
+# hold_store <op> <arg>... -- a hold op of the store core (src/queue/hold.rs: hold-for,
+# hold-pending). No hold op answers no, so exit 1 is fatal too: a failed evaluation must never
 # read as no hold.
 hold_store() {
   hold_run "$@" || { local rc=$?; store_rc "$((rc == 1 ? 2 : rc))"; }
@@ -54,17 +54,6 @@ hold_reason() { gate_store hold-reason "$1"; }
 
 # The mapping is the fleet crate's (src/queue/tags.rs queue_tag, board_tag). A new kind also goes in notes-cli's
 # GATE_KINDS (project_tasks/filing.rs), or `ptask edit --text` drops it.
-# gate_board_tag <queue tag> [<day>] -> sets GB to that hold's board gate tag (no #), a nightly: one
-# dated <day> (the item's at: date) when given; returns 1 when it has none: no hold tag, or a value a
-# hashtag cannot carry (src/queue/tags.rs board_tag).
-gate_board_tag() {
-  local rc=0
-  GB="$(aq_store gate-board-tag "$1" ${2:+--day "$2"})" || rc=$?
-  [ "$rc" -eq 0 ] && return 0
-  GB=""
-  store_rc "$rc"
-}
-
 # gate [--json] (--all | <tag>...) -- each board gate tag clear, pending (why, in the evaluator's words) or
 # dead (it can never clear: take it off the row, or settle what it names), and any other tag none (src/queue/gate.rs).
 # after/<row-id> is clear once that row closed done, dead once it was dropped or when no row has that
@@ -92,70 +81,12 @@ hold_resource() { [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] && [ "$1" != . ] && [ "$1" != 
 # asked as no session (src/queue/hold.rs hold_pending).
 hold_pending() { hold_store hold-pending "$1"; }
 
-# ask_pending <id>[=<option>[+<option>]] -> why that agent-ask still holds an item, or nothing once
-# it is answered: with one of those options when named (the answer's first word, else the one
-# option the answer names, agent-ask answer-names), or in free text, an answer that names no option,
-# which reaches the work through the item's brief (fleet-dispatch ask_decisions). Pending, cancelled, no such ask,
-# an empty answer, an answer naming another option or several, any other answer to an ask that lists no options,
-# and free text to a want the ask does not offer all hold; a routed ask (cancelled with routed_row:) holds, not dead,
-# until its row's close answers it done, which releases any want. The rule and its history: src/queue/asks.rs pending.
-# gate: aq-ask-pending
-ask_pending() { aq_store ask-pending "$1" --asks "$AQ_ASKS" --ask-bin "$AQ_ASK" || store_rc $?; }
-
-# ask_dead <ask_pending's answer> -> 0 when that answer can never change (src/queue/asks.rs dead). hold_for reads
-# it as dead, and settle-after --all settles it (settle_dead_ask).
-ask_dead() { aq_store ask-dead "$1" || store_rc $?; }
-
-# dead_ask_tag <file> -> the item's first ask: tag whose ask can never release it (ask_dead), else nothing.
-dead_ask_tag() {
-  local t
-  for t in $(fm_get "$1" tags); do
-    [[ "$t" == ask:?* ]] && ask_dead "$(ask_pending "${t#ask:}")" && { printf '%s' "$t"; return 0; }
-  done
-  return 0
-}
-
-# pr_state <owner/repo#N> [now] -> the PR's state (MERGED, OPEN, CLOSED), or nothing when its forge cannot say,
-# cached as src/queue/hold.rs pr_state says (MERGED for good, any other answer AQ_PR_TTL seconds). With `now`, for a proof that
-# it merged (move's landed_ref in fleet src/queue/moveverbs.rs, drop --done-by), only a cached MERGED answers and any other state is read from its forge now
-# (pr_state_now). Why: a cached OPEN from just before the merge refused every close for its TTL (ar-10270).
-pr_state() { hold_store "pr-state${2:+-now}" "$1"; }
-
-# gate_row <row> <profile> <lane> <tag>... -- add those gate tags to the board row through notes
-# (`ptask tag --add`), as unstart_row writes it (fleet src/queue/setrows.rs). Fails when notes does, with the command in GATE_HINT.
-gate_row() {
-  local rc=0
-  GATE_HINT="$(gate_store gate-row "$@")" || rc=$?
-  return "$rc"
-}
-
-# return_gates <file> <chain> -> the board gate tags (no #, space-separated) for what a returned item still
-# waits on, so its row waits on the board for the same: each live after: slug as after/<its row's id>,
-# and each hold tag holding it now (src/queue/writers.rs pending_gates). An ask: tag goes back answered or not, so the
-# human's answer still reaches the work when the row is promoted again (fleet-dispatch ask_decisions).
-# An after: slug that closed ok is met, and one that closed otherwise is the dead cause the return
-# settles, so neither goes, but the failed item a settle-after return keeps (AQ_KEEP_AFTER) goes as
-# after/<its row's id>, since that row runs again. Nor does an after: item with no row that is in <chain> (the slugs this
-# return closes, space-padded): it closes here undelivered, so nothing is left to wait on. Dies naming
-# a hold with no board form: any other after: item with no row, or a tag value a hashtag cannot carry.
-return_gates() { pending_gates "$(fm_get "$1" slug)" "$(fm_get "$1" after)" "$(fm_get "$1" tags)" "$2" return; }
-
-# pending_gates <slug> <after> <tags> <chain> <verb> -> return_gates for these header values; <verb> is
-# the act a refusal names (`return`, or `hold` for an add, add.rs). An add passes no chain. AQ_KEEP_AFTER
-# and OWN_PR_SET ride along (writers.rs Pending).
-pending_gates() {
-  gate_store pending-gates "$1" "$2" "$3" "$4" "$5" --keep-after "${AQ_KEEP_AFTER-}" --own-pr-set "${OWN_PR_SET-}"
-}
-
 # add_gates <slug> <after> <tags> -- die on an after: or tag hold that never releases, as add's admit
 # does (writers.rs add_gates); add --plan checks its phases' after: with it. AQ_ROWS_FILED: the rows add
 # --plan just filed, open with no board read to say so.
 add_gates() {
   gate_store add-gates "$1" "$2" "$3" --rows-filed "${AQ_ROWS_FILED-}" >/dev/null || exit 1
 }
-
-# waits_on <file> <slug> -- the item's `after:` names that slug.
-waits_on() { gate_store waits-on "$1" "$2"; }
 
 # waits_turn <slug> <priority> -- exit 0, and say so, when agent-queue must not start the item itself:
 # a normal or low one waits for a dispatch pass, which starts the queue in priority order, so such work

@@ -1,7 +1,7 @@
 ---
 name: claude-recall
 description: >-
-  Find past work: `sessions plans` by topic, `claude-recall` over transcripts, `sessions` to list or resume one. Use for "did we finish X", "what did we decide about X", "find the session where we debugged Y", "resume that session". Curated: mem0-ops.
+  Find past work: `kblab recall plans` by topic, `claude-recall` over transcripts, `sessions` to list or resume one. Use for "did we finish X", "what did we decide about X", "find the session where we debugged Y", "resume that session". Curated: mem0-ops.
 metadata:
   category: memory
   tags: [memory, recall, session]
@@ -43,7 +43,7 @@ Do NOT use it for:
 | Layer | Shape | Reached by |
 |---|---|---|
 | lessons / dreams / mem0 / anchor | curated, distilled, **lossy** | pushed at SessionStart (or `mem0-ops` query) |
-| plans (`~/.agent/plans/*/`) | what a session set out to do, its Phases and Results | `sessions plans <topic>`; the top 3 for the first prompt are pushed |
+| plans (`~/.agent/plans/*/`) | what a session set out to do, its Phases and Results | `kblab recall plans <topic>`; the top 3 for the first prompt are pushed |
 | **claude-recall (this)** | verbatim, **lossless** | pulled on demand via Bash |
 
 Push-based distilled signal above; pull-based raw transcripts here. Prefer the
@@ -53,15 +53,15 @@ curated layer first; drop to raw recall when the distilled note doesn't have it.
 
 ```bash
 # Full-text / regex search across all transcripts (rg-prefiltered, newest files first)
-claude-recall search "privacy overlay" --project dotfiles --since 2026-07-01
-claude-recall search "TODO|FIXME"  --regex --role assistant --limit 20
-claude-recall search "cred expire" -i --context 160        # case-insensitive, wider snippet
+kblab recall search "privacy overlay" --project dotfiles --since 2026-07-01
+kblab recall search "TODO|FIXME"  --regex --role assistant --limit 20
+kblab recall search "cred expire" -i --context 160        # case-insensitive, wider snippet
 
 # Recent sessions with their auto-titles (most-recent first)
-claude-recall list --project brightsign --limit 20
+kblab recall list --project brightsign --limit 20
 
 # Print a full session by id or unique prefix (add --thinking to include reasoning)
-claude-recall show 15eeee34
+kblab recall show 15eeee34
 
 # Counts: typed /commands, Skill calls, subagent spawns, intents, repeated prompts
 claude-recall stats --days 30                                  # the default kinds, top 20 each
@@ -99,12 +99,12 @@ gitBranch), `--since YYYY-MM-DD`, `--role user|assistant`, `--regex`, `-i`,
 
 ## tool-output: where the tokens go
 
-`tool-output` is the transcript token counter: it sums `message.usage` per API response (deduplicated by message id) and every tool result's size, so do not write another transcript scanner for token questions. Cost, merged PRs and start context belong to `agent-usage burn`; `agent-usage tokens` joins the two into a nightly snapshot per day (`.claude/hooks/README.md` "Token usage tracking").
+`tool-output` is the transcript token counter: it sums `message.usage` per API response (deduplicated by message id) and every tool result's size, so do not write another transcript scanner for token questions. Cost, merged PRs and start context belong to `kblab usage burn`; `agent-usage tokens` joins the two into a nightly snapshot per day (`.claude/hooks/README.md` "Token usage tracking").
 
 - Totals: input, cache write, cache read and output tokens; context per response; tool result chars (about 4 chars a token).
 - `carried` weights each tool result by how many later responses re-read it before a compaction drops it. It is the cost a big result really has, since the whole context is re-read on every turn.
 - `--by tool|command` ranks what produces output (`command` is the Bash command head, past env, `cd` and wrappers, with git/gh subcommands, and a past `rtk` rewrite counts under the tool it ran). `--by filetype` ranks file reads (Read, and the file a `sed`/`cat`/`head`/`tail` call names) as `<class> .<ext>`, class one of code, prose, config, output, data, other; `--by kind` splits tool output between main sessions and subagents. `--by session` splits tool output by the session that pays for it (a subagent's parent). Two of tool, command, filetype, kind and session, comma-joined (`--by session,tool`), give a row per pair with a two-item key; `agent-usage tokens` allocates cost per tool from that. `--by day|week|project` splits usage over time.
-- `--since`/`--until` take a date (a local day, as `agent-usage burn` reads it) or an ISO time (an exact window, any offset); `stats` and `tool-calls` read them the same way (`search --since` still takes a UTC date, and `--by day|week` buckets by UTC day).
+- `--since`/`--until` take a date (a local day, as `kblab usage burn` reads it) or an ISO time (an exact window, any offset); `stats` and `tool-calls` read them the same way (`search --since` still takes a UTC date, and `--by day|week` buckets by UTC day).
 - `--kind hand|dispatched|runner|subagent` keeps one session kind before every cut, totals included (`tool-calls`' kinds, classed once per transcript); a subagent thread counts with its parent's kind, so `--kind hand --by command` is a hand session's whole bill, and `--kind subagent` keeps only those threads.
 - Repeat `--by` (`--by project --by command --by session,tool`) to fill several cuts from one scan; `--json` then lists them in `by` and maps each to its rows under `rows`. `--top` applies to every cut.
 - `long_runs` (JSON) and the text footer list the stretches between compactions that ran `--long-turns` (default 150) responses or more, top 10 by carried cost.
@@ -112,7 +112,7 @@ gitBranch), `--since YYYY-MM-DD`, `--role user|assistant`, `--regex`, `-i`,
 
 ## tool-calls: what each call costs
 
-`tool-calls` prices calls instead of output. Every response re-sends the context, so a call's `ctx` is the context of the response after it, and a pattern's `ctx` is the responses it caused. It answers how calls are used per session kind and project; a merged-PR count is `agent-usage burn`'s.
+`tool-calls` prices calls instead of output. Every response re-sends the context, so a call's `ctx` is the context of the response after it, and a pattern's `ctx` is the responses it caused. It answers how calls are used per session kind and project; a merged-PR count is `kblab usage burn`'s.
 
 - Session kinds: `subagent` (under `subagents/`), `runner` (`sdk-cli`, or a first command of fleet-lead), `dispatched` (a first command of one-shot, or a first prompt with a `task` line of `.config/agent-panel/typed-prefixes.conf` at column 0: a fleet-dispatch brief, a canary eval; an indented one in a pasted dump stays hand), `hand` (the rest).
 - `serial` is an upper bound: two adjacent read-only responses, no failure in the first, and the second asks for nothing the first's results showed.
@@ -139,7 +139,7 @@ sessions resume <id|--pick>         # exec claude-acct run -r <id>, on the accou
 sessions compact <id|--pick>        # headless claude -p writes ~/.agent/sessions/{project}/<id>-digest.md
 ```
 
-- `sessions resume` replaces the current process, so run it only when the user wants to switch into that session; for its content, read `.transcript` from the registry line (or `claude-recall show <id>`), selectively.
+- `sessions resume` replaces the current process, so run it only when the user wants to switch into that session; for its content, read `.transcript` from the registry line (or `kblab recall show <id>`), selectively.
 - `sessions compact` spends tokens; run it when asked.
 - An empty `sessions list` means no session that did work was captured in that project yet, or its transcripts were pruned.
 

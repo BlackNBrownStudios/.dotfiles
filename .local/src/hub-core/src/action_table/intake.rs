@@ -7,7 +7,7 @@
 //! never one of this table's. A line is named by its kept answer's hash or its raw words, so a line changed since the
 //! page read it is no match and nothing is written.
 
-use super::{one, Args, Build, Confirm, Ctx, Def, Kind, Param, Record};
+use super::{one, opt, req, Args, Build, Confirm, Ctx, Def, Kind, Param, Record};
 use crate::intake_review::{self, TRIAGE};
 use crate::session_actions::{self as sa, Step};
 // The owners a filed line goes to: the human's sheet (QUEUE.md's `to-sheet` exit) or the agent
@@ -19,21 +19,6 @@ use crate::tasks::OWNERS;
 const ANSWERS: [&str; 4] = ["file", "dup", "skip", "improvement"];
 /// Why a line moved, kept on its `moved` event.
 const MOVED_WHY: &str = "picked on the intake review";
-
-const fn opt(name: &'static str, kind: Kind) -> Param {
-    Param {
-        name,
-        kind,
-        required: false,
-    }
-}
-const fn req(name: &'static str, kind: Kind) -> Param {
-    Param {
-        name,
-        kind,
-        required: true,
-    }
-}
 
 const PROPOSE: &[Param] = &[opt("project", Kind::Word)];
 const CHANGE: &[Param] = &[

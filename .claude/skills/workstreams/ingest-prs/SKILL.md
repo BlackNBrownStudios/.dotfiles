@@ -108,7 +108,7 @@ Show the table plus a grouped plan (LAND these N, FIX-THEN-LAND these N, DRAFT t
 
 ```bash
 # land (match the repo's convention: check git log for "Merge pull request" vs a flat squashed history)
-agent-land <n> --item <slug> --partial       # from a worktree of its head branch; the last one drops --partial
+kblab land merge <n> --item <slug> --partial       # from a worktree of its head branch; the last one drops --partial
 
 # hold work that is not ready, without losing it
 gh pr ready <n> --undo
@@ -133,7 +133,7 @@ Pointed at your own dirty tree ("get my hanging changes in", "land the worktree"
 3. **Classify by concern.** Every changed file in exactly one bucket (a file in two PRs collides on merge), one conventional-commit subject per bucket in the repo's `git log` style. Two filters first:
    - Ephemeral or machine-local churn is HELD: anything a timer, daemon or generator writes (a commit like "applied by X.timer", a color-palette-only diff). `.termux/colors.properties` is the one tracked theme-switch render; `theme-switch <name> --only termux` owns it. Surface HELD items in the report.
    - Untracked files are read for secrets before they are committed; a real key, token or password blocks. A README that only mentions "key" is fine.
-4. **Land each concern**, merged as you go so no committed file vanishes from the live tree: `base=$(git branch --show-current)` once (usually `main`), then per concern `git switch -c pr/<concern> "$base"`, `git add <exact paths>`, commit, push, `gh pr create`, then `agent-land <N> --item <slug> --partial` (the last concern drops `--partial`; `agent-queue add --running` first when the session has no item), then `git switch "$base" && git pull --ff-only`. Never `gh pr merge`, which records nothing. If the user chose "leave PRs open", skip the merge and cut the next branch off `base`.
+4. **Land each concern**, merged as you go so no committed file vanishes from the live tree: `base=$(git branch --show-current)` once (usually `main`), then per concern `git switch -c pr/<concern> "$base"`, `git add <exact paths>`, commit, push, `gh pr create`, then `kblab land merge <N> --item <slug> --partial` (the last concern drops `--partial`; `kblab item add --running` first when the session has no item), then `git switch "$base" && git pull --ff-only`. Never `gh pr merge`, which records nothing. If the user chose "leave PRs open", skip the merge and cut the next branch off `base`.
 5. **Report** per concern the PR link and merge state, then the HELD items and why.
 
 Never `git add -A` or `git commit -am` a mixed tree; never commit churn or unscanned untracked files; never reapply a stale edit blind. It lands changes and authors no feature work.

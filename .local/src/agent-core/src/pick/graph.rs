@@ -5,10 +5,10 @@
 //! [`srclines`] joins and expands it. Many libs share a basename (settle.sh, core.sh and item.sh are
 //! each in two or more tool folders), so the name alone is not the file: [`tail`] is the literal
 //! path a line gives for it, and [`Repo::resolve`] maps that to the tracked files it can be, the
-//! ones in the sourcer's own tree first. agent-queue's `. "$SPLIT_DIR/lib/settle.sh"` is its own
-//! lib/settle.sh, not fleet-dispatch's: read by basename, a one-function change to fleet-dispatch's
-//! settle.sh pulled agent-queue and the 30 libs it sources into the call closure, and #4622 picked
-//! 173 of 338 unit files (ar-7619). Bytes, and sets in byte order.
+//! ones in the sourcer's own tree first. agent-queue's `. "$SPLIT_DIR/lib/core.sh"` is its own
+//! lib/core.sh, not fleet-dispatch's: read by basename, a one-function change to fleet-dispatch's
+//! settle.sh pulled agent-queue (which sourced a settle.sh of its own then) and the 30 libs it
+//! sources into the call closure, and #4622 picked 173 of 338 unit files (ar-7619). Bytes, and sets in byte order.
 
 use super::{blank, records, sep_before, uncomment};
 use std::cell::OnceCell;

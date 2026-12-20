@@ -2,7 +2,7 @@
 //! `--takes` value resolved to open rows, an add's takes checked against the items that already
 //! work them, `notes ptask run|start` on its row and each taken one (mark_row), and the shape
 //! signature of a row (shape_sig). Also slugify, the slug an add derives from a title. The ops that
-//! call them are in takesops.rs; lib/core.sh and settle.sh keep one-line wrappers.
+//! call them are in takesops.rs; lib/core.sh keeps one-line wrappers.
 
 use super::hold;
 use super::story::{self, Notes};
@@ -351,7 +351,7 @@ pub fn shape_text(row: &Value) -> Option<String> {
     Some(lines.join("\n").trim_end_matches('\n').to_string())
 }
 
-/// shape_row_sig: the first 12 hex digits of the SHA-1 of how the open row `project`:`key` reads for
+/// shape_sig: the first 12 hex digits of the SHA-1 of how the open row `project`:`key` reads for
 /// shaping. None when notes does not find it open.
 pub fn shape_sig(n: &dyn Notes, project: &str, key: &str) -> Option<String> {
     let feed = story::board_feed(n, key)?;

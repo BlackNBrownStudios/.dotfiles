@@ -10,9 +10,9 @@
 //! coupling): `name US dir` a line, and the name of DIR (the dir itself, `default` for none).
 
 use super::{
-    addops, addstepops, admission, admitops, asks, briefops, cancel, close, closerows, gateops,
-    hold, itemevent, items, lock, miss, outcome, owners, ownstamps, phaseresolve, planfile,
-    redclose, rowparent, setops, setrows, store, story, storyops, tags, takesops,
+    addops, addstepops, admission, admitops, asks, briefops, close, closerows, gateops, hold,
+    items, lock, miss, outcome, owners, ownstamps, phaseresolve, planfile, redclose, rowparent,
+    setops, setrows, store, story, storyops, tags, takesops,
 };
 use crate::call::Call;
 use crate::clock;
@@ -101,7 +101,7 @@ impl Call {
     }
 
     /// The taker a lock wait needs: the bash's dir, wait, logs and pids.
-    fn taker(&self) -> Result<lock::Taker, String> {
+    pub(super) fn taker(&self) -> Result<lock::Taker, String> {
         let raw = self.need("--wait")?;
         let wait = whole(raw).filter(|_| !raw.starts_with('0')).ok_or(format!(
             "AGENT_QUEUE_LOCK_WAIT is whole seconds, not '{raw}'"
@@ -341,33 +341,12 @@ fn asks_root(c: &Call) -> Result<PathBuf, String> {
     Ok(c.need("--asks")?.into())
 }
 
-/// The asks root and agent-ask a gate op reads: `--asks` and `--ask-bin`.
-fn ask_world(c: &Call) -> Result<(PathBuf, String), String> {
-    Ok((asks_root(c)?, c.need("--ask-bin")?.to_string()))
-}
-
 /// Print the lines of `v`, one each.
 fn lines(v: &[String]) {
     let mut out = std::io::stdout().lock();
     for l in v {
         let _ = writeln!(out, "{l}");
     }
-}
-
-/// `ask-pending <id>[=<option>[+<option>]]`: why the ask still holds an item, empty once released.
-fn op_ask_pending(c: &Call) -> Result<i32, String> {
-    let (root, bin) = ask_world(c)?;
-    let names = |id: &str| asks::answer_names(&bin, &root, id);
-    println!(
-        "{}",
-        asks::pending(
-            Some(&root),
-            &agent_core::sheet_rows::notes_dir(),
-            c.word(0, "an ask spec")?,
-            &names
-        )
-    );
-    Ok(0)
 }
 
 /// An ask's options for the tag ops: none for an id with no ask.
@@ -388,19 +367,6 @@ fn op_gate_queue_tag(c: &Call) -> Result<i32, String> {
         }
         None => EX_NO,
     })
-}
-
-/// `gate-board-tag <queue tag> [--day D]`: that hold's board gate tag; exit 1 when it has none.
-fn op_gate_board_tag(c: &Call) -> Result<i32, String> {
-    Ok(
-        match tags::board_tag(c.word(0, "a queue tag")?, c.flag("--day")) {
-            Some(b) => {
-                println!("{b}");
-                0
-            }
-            None => EX_NO,
-        },
-    )
 }
 
 /// `pull-ok --signals a,b`: exit 0 when one of those signals names an active exemption.
@@ -511,21 +477,6 @@ fn op_hold_for(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// `pr-state <ref>`: the PR's state (pr_state), empty when its forge cannot say. `pr-state-now
-/// <ref>`: the same for a proof of a merge, read past a cached OPEN (pr_state_now).
-fn op_pr_state(c: &Call, now: bool) -> Result<i32, String> {
-    let w = hold_world(c)?;
-    let r = c.word(0, "a PR ref")?;
-    let mut e = hold::Eval::new(&w);
-    let state = if now {
-        e.pr_state_now(r)
-    } else {
-        e.pr_state(r)
-    };
-    println!("{state}");
-    Ok(0)
-}
-
 /// `hold-pending <resource> [<names>]`: who holds that agent-hold resource and why, nothing once
 /// it is free or grants one of `<names>`.
 fn op_hold_pending(c: &Call) -> Result<i32, String> {
@@ -559,13 +510,10 @@ fn own_flags(op: &str) -> &'static [&'static str] {
     match op {
         "lock" => &["--fd", "--shared"],
         "find" => &["--held", "--sid"],
-        "ask-pending" => &["--asks", "--ask-bin"],
         "gate-queue-tag" => &["--asks"],
-        "gate-board-tag" => &["--day"],
         "pull-ok" => &["--signals"],
         "owners" => &["--kind", "--value", "--self", "--own-plan", "--held"],
-        "hold-for" | "pr-state" | "pr-state-now" | "hold-pending" => &HOLD_WORLD,
-        "row-last-done" => &["--row"],
+        "hold-for" | "hold-pending" => &HOLD_WORLD,
         _ => &[],
     }
 }
@@ -576,7 +524,6 @@ fn queue_op(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "lock" => op_lock(c),
         "find" => op_find(c),
-        "latest-done" => Ok(paths(store::latest_done(&dir()?, c.word(0, "a slug")?))),
         "done-status" => Ok(
             store::done_status(&dir()?, c.word(0, "a slug")?).map_or(EX_NO, |s| {
                 println!("{s}");
@@ -591,20 +538,9 @@ fn queue_op(c: &Call) -> Result<i32, String> {
                 .filter(|l| !l.is_empty())
                 .map(PathBuf::from),
         ))),
-        "state" => {
-            println!("{}", store::state_of(&dir()?, c.word(0, "a file")?));
-            Ok(0)
-        }
-        "items" => {
-            store::items_in(Path::new(c.word(0, "a state dir")?))
-                .into_iter()
-                .for_each(|p| println!("{}", p.display()));
-            Ok(0)
-        }
         "move" => op_move(c),
         "lock-miss" => op_lock_miss(c),
         "owners" => op_owners(c),
-        "row-last-done" => Ok(paths(owners::row_last_done(&dir()?, c.need("--row")?))),
         "accounts" if c.words.is_empty() => {
             print!(
                 "{}",
@@ -628,15 +564,10 @@ fn queue_op(c: &Call) -> Result<i32, String> {
 /// The ops that decide a gate: ask state, hold tags, intake admission.
 fn gate_op(c: &Call) -> Option<Result<i32, String>> {
     Some(match c.op.as_str() {
-        "ask-pending" => op_ask_pending(c),
         "hold-for" => op_hold_for(c),
-        "pr-state" => op_pr_state(c, false),
-        "pr-state-now" => op_pr_state(c, true),
         "hold-pending" => op_hold_pending(c),
         "grant-names" => op_grant_names(c),
-        "ask-dead" => c.word(0, "an answer").map(|w| i32::from(!asks::dead(w))),
         "gate-queue-tag" => op_gate_queue_tag(c),
-        "gate-board-tag" => op_gate_board_tag(c),
         "pull-ok" => op_pull_ok(c),
         "admission-exempt" => op_admission_exempt(c),
         _ => return None,
@@ -667,13 +598,11 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| admitops::op(&c))
             .or_else(|| addops::op(&c))
             .or_else(|| addstepops::op(&c))
-            .or_else(|| itemevent::op(&c))
             .or_else(|| items::op(&c))
             .or_else(|| noted(&c, &storyops::OPS, storyops::run))
             .or_else(|| noted(&c, &setrows::OPS, setrows::run))
             .or_else(|| noted(&c, &takesops::OPS, takesops::run))
             .or_else(|| briefops::op(&c))
-            .or_else(|| c.route(&cancel::OPS, cancel::run))
             .or_else(|| noted(&c, &planfile::OPS, planfile::run))
             .or_else(|| c.route(&phaseresolve::OPS, phaseresolve::run))
             .or_else(|| c.route(&outcome::OPS, outcome::run))
@@ -739,7 +668,6 @@ mod tests {
             EX_USAGE,
             "an unknown kind is fatal, never a quiet no"
         );
-        assert_eq!(exit(d, &["row-last-done", "--row", "ar:ar-1"]), EX_NO);
     }
 
     #[test]
