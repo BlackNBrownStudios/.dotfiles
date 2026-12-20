@@ -185,84 +185,89 @@ fn reset_of(cause: &str) -> Option<(&str, i64)> {
     Some((head, clock::iso_epoch(stamp).filter(|_| shape)?))
 }
 
-/// The pass's NIGHTLY rows: each RED or UNKNOWN main in slug order, each stuck PR-only workflow's
-/// repo, then the one run ledger row when a shared cause hid some repos' mains.
-pub fn main_rows(s: &Sources) -> Vec<Nightly> {
-    let mut owners = s.owners.clone();
-    owners.sort();
-    let row = |repo: &str, sid: String, reason: String, owners: String, until: String| Nightly {
+/// A row whose fact is its reason, NIGHTLY-prefixed.
+fn row(repo: &str, sid: String, reason: String, owners: String, until: String) -> Nightly {
+    Nightly {
         repo: repo.into(),
         sid,
         fact: format!("NIGHTLY {reason}"),
         reason,
         owners,
         until,
+    }
+}
+
+/// `-` for an empty cell.
+fn dash(s: String) -> String {
+    if s.is_empty() {
+        "-".into()
+    } else {
+        s
+    }
+}
+
+/// The row of repo `slug`'s `main_<slug>` line: a RED or an UNKNOWN; None for a green main, or
+/// for one hidden by a ledger down for every repo, whose repo name goes to `down`.
+fn main_row(slug: &str, line: &str, owners: &[String], down: &mut Vec<String>) -> Option<Nightly> {
+    let [st, wfs, _, repo, kind]: [String; 5] = fields(line, 5).try_into().ok()?;
+    let (reason, settle) = match st.as_str() {
+        "RED" => (format!("{repo} red: {wfs}"), kind),
+        "UNKNOWN" if kind == "ledger" => {
+            down.push(repo);
+            return None;
+        }
+        "UNKNOWN" => (
+            format!("{repo} main CI unreadable (the run ledger has no fresh sync of it)"),
+            String::new(),
+        ),
+        _ => return None,
     };
-    let mut out = Vec::new();
-    let mut down: Vec<String> = Vec::new();
-    for (slug, line) in &s.mains {
-        let [st, wfs, _, repo, kind]: [String; 5] = fields(line, 5).try_into().unwrap_or_default();
-        let (reason, settle) = match st.as_str() {
-            "RED" => (format!("{repo} red: {wfs}"), kind),
-            "UNKNOWN" if kind == "ledger" => {
-                down.push(repo);
-                continue;
-            }
-            "UNKNOWN" => (
-                format!("{repo} main CI unreadable (the run ledger has no fresh sync of it)"),
-                String::new(),
-            ),
-            _ => continue,
-        };
-        let settle = if settle.is_empty() {
-            "-".into()
-        } else {
-            settle
-        };
-        out.push(row(
-            &repo,
-            format!("main-{slug}"),
-            reason,
-            owners_of(&owners, slug),
-            settle,
-        ));
-    }
-    for (slug, text) in &s.stuck {
-        let repo = fields(text.lines().next().unwrap_or(""), 4)
-            .pop()
-            .unwrap_or_default();
-        let each: Vec<String> = text
-            .lines()
-            .map(|l| {
-                let f: Vec<&str> = l.split('\t').collect();
-                let at = |i: usize| f.get(i).copied().unwrap_or("");
-                format!("{} ({} branches, newest run {})", at(0), at(2), at(1))
-            })
-            .collect();
-        let reason = format!(
-            "{repo} PR-only workflow fails to start on PRs: {}",
-            each.join(", ")
-        );
-        out.push(row(
-            &repo,
-            format!("prstuck-{slug}"),
-            reason,
-            "-".into(),
-            "-".into(),
-        ));
-    }
-    if down.is_empty() {
-        return out;
-    }
-    let mut cause = s
-        .ledger_down
+    let sid = format!("main-{slug}");
+    Some(row(
+        &repo,
+        sid,
+        reason,
+        owners_of(owners, slug),
+        dash(settle),
+    ))
+}
+
+/// The row of repo `slug`'s `prstuck_<slug>` lines (`workflow \t newest run \t branches \t repo`).
+fn stuck_row(slug: &str, text: &str) -> Nightly {
+    let repo = fields(text.lines().next().unwrap_or(""), 4)
+        .pop()
+        .unwrap_or_default();
+    let each: Vec<String> = text
+        .lines()
+        .map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            let at = |i: usize| f.get(i).copied().unwrap_or("");
+            format!("{} ({} branches, newest run {})", at(0), at(2), at(1))
+        })
+        .collect();
+    let reason = format!(
+        "{repo} PR-only workflow fails to start on PRs: {}",
+        each.join(", ")
+    );
+    row(
+        &repo,
+        format!("prstuck-{slug}"),
+        reason,
+        "-".into(),
+        "-".into(),
+    )
+}
+
+/// The one row of a run ledger down for every repo, naming the repos in `down` it hides.
+fn ledger_row(down: &[String], ledger_down: &str, grace_min: i64) -> Nightly {
+    let mut cause = ledger_down
         .strip_prefix("ledger down: ")
         .unwrap_or("")
         .to_string();
     let mut until = "-".to_string();
     if let Some((head, reset)) = reset_of(&cause) {
         cause = format!("{head}, resets {}", clock::local_clock(reset));
-        until = (reset + s.grace_min * 60).to_string();
+        until = (reset + grace_min * 60).to_string();
     }
     let cause = if cause.is_empty() {
         "no cause given".into()
@@ -270,15 +275,34 @@ pub fn main_rows(s: &Sources) -> Vec<Nightly> {
         cause
     };
     let reason = format!("CI run ledger unreadable: {cause}");
-    let mut r = row(
-        "run ledger",
-        "main-run-ledger".into(),
-        format!("{reason} (main CI of {} waits on it)", down.join(", ")),
-        "-".into(),
-        until,
-    );
-    r.fact = format!("NIGHTLY {reason}");
-    out.push(r);
+    let hides = format!("{reason} (main CI of {} waits on it)", down.join(", "));
+    Nightly {
+        fact: format!("NIGHTLY {reason}"),
+        ..row(
+            "run ledger",
+            "main-run-ledger".into(),
+            hides,
+            "-".into(),
+            until,
+        )
+    }
+}
+
+/// The pass's NIGHTLY rows: each RED or UNKNOWN main in slug order, each stuck PR-only workflow's
+/// repo, then the one run ledger row when a shared cause hid some repos' mains.
+pub fn main_rows(s: &Sources) -> Vec<Nightly> {
+    let mut owners = s.owners.clone();
+    owners.sort();
+    let mut down = Vec::new();
+    let mut out: Vec<Nightly> = s
+        .mains
+        .iter()
+        .filter_map(|(slug, line)| main_row(slug, line, &owners, &mut down))
+        .collect();
+    out.extend(s.stuck.iter().map(|(slug, text)| stuck_row(slug, text)));
+    if !down.is_empty() {
+        out.push(ledger_row(&down, &s.ledger_down, s.grace_min));
+    }
     out
 }
 
