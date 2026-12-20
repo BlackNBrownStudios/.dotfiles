@@ -361,17 +361,55 @@ fi
 
 # shellcheck source=../.local/lib/test-pick.sh
 . "$DIR/../.local/lib/test-pick.sh"
+
+# _test_pick_helpers <changed paths>: what a change to a file under tests/helpers outside the shared
+# harness reaches, built once per list (agent_core::pick::state::helpers).
+#   _TEST_PICK_HELPER_RE: a test's code that names a changed helper as `helpers/<path>` (`load '../helpers/panel'`,
+#     `cp "$TESTS_DIR/helpers/stubs/gh"`), or names a helper whose code names one by its basename (hypr.bash runs
+#     hypr-lua-dump.lua).
+#   _TEST_PICK_STUB_RE: a changed stub's name (tests/helpers/stubs/<name>, which sandbox_stubs puts first on every
+#     sandbox's PATH) or a helper function whose body names it, to any depth (ss_answer, ss_stub, schedules-sync):
+#     a test whose code runs, stubs or names one.
+#   _TEST_PICK_STUBS: the changed stubs' names, one a line.
+#   _TEST_PICK_STUB_CALLERS: the tracked code outside tests/ that names a changed stub: a test that runs one runs
+#     the stub, so the judge counts each as changed, a lib or entry as a change to the functions that
+#     name it, and pick.sh hands the crate sources among them to fronts.
+#   _TEST_PICK_HELPER_FULL: 1 when the shared harness names a changed helper other than a stub in its code, or
+#     when agent-core does not run (not built, or older): every helper would read as empty and pick nothing.
+# They are `agent-core pick helpers`' shell assignments, evaluated here; nothing is set when it fails.
+_test_pick_helpers() {
+  local s
+  if s=$(pick_core helpers "$_TEST_PICK_REPO" "$TEST_PICK_HARNESS_RE" "$1"); then
+    eval "$s"
+  else
+    _TEST_PICK_HELPER_RE='' _TEST_PICK_STUB_RE='' _TEST_PICK_STUBS='' _TEST_PICK_STUB_CALLERS='' _TEST_PICK_HELPER_FULL=1
+  fi
+}
+
+# test_pick_files <changed>: the test files on stdin (repo paths, one a line) the change picks, one
+# a line, judged in one call. One that does not run (agent-core not built, or older) prints them all:
+# an over-read, never a pick of nothing.
+test_pick_files() {
+  local list out
+  list=$(cat)
+  [ -n "$list" ] || return 0
+  if out=$(_test_pick_files "$1" <<<"$list"); then
+    [ -z "$out" ] || printf '%s\n' "$out"
+  else
+    printf '%s\n' "$list"
+  fi
+}
+
 # What every test loads (TEST_PICK_HARNESS_RE) and the picker. Any other file under tests/helpers picks the
 # tests it reaches (_test_pick_helpers), and broad.txt is not here: its tier lines join every pick below.
 # The picker's Rust half (agent-core pick, which uncomment.sh runs) is here too: CI picks with the
 # pick base's build (the weights and picks jobs), so a change to it is not what picked its own run.
-harness='^(tests/(bootstrap\.sh|cpus\.sh|pick\.sh|pick-trace\.sh)$|\.local/lib/(test-pick|crate-links|uncomment)\.sh$|\.local/src/agent-core/src/pick(\.rs$|/)|\.local/src/fleet/src/core_cli/pick\.rs$)'
+harness='^(tests/(bootstrap\.sh|cpus\.sh|pick\.sh|pick-trace\.sh)$|\.local/lib/(test-pick|crate-links|uncomment)\.sh$|\.local/src/agent-core/src/pick(\.rs$|/)|\.local/src/fleet/src/(core_cli/pick|test_pick|test_pick_tests|ere)\.rs$)'
 grep -qE "$harness|$TEST_PICK_HARNESS_RE" <<<"$changed" && full "the change touches the test harness"
-# An agent-core that is not built, predates `pick joined` (P212, the source graph) or cannot read the
-# source lines would read no file and pick nothing that a name in its code reaches. pick_core's own
-# stderr says which, and how to build it. Filled here, once: the `since` and `picked` subshells below
-# would each fill their own copy.
-_test_pick_joined || full "the picker's agent-core ($_UNCOMMENT_CORE) cannot read the source graph (pick joined)"
+# An agent-core that is not built or predates `pick files` (P214) judges no test, so test_pick_files
+# would hand back every file unread: name that here, once. pick_core's own stderr says which, and how
+# to build it.
+pick_core files "$_TEST_PICK_REPO" "" 0 0 x x x </dev/null || full "the picker's agent-core ($_UNCOMMENT_CORE) cannot judge a test (pick files)"
 _test_pick_helpers "$changed"
 [ -z "$_TEST_PICK_HELPER_FULL" ] || full "the change touches a helper the test harness runs"
 
@@ -441,7 +479,7 @@ if [ -n "${PICK_FN_MAP:-}" ] && [ -n "$base" ] && { [ "$tier" = unit ] || [ "$ti
     # its change is read from the map's commit.
     if [ -n "$_TEST_PICK_TRACE_SINCE" ]; then
       echo "$tier: changed since the function trace map and naming what the change reaches: $(paste -sd' ' <<<"$_TEST_PICK_TRACE_SINCE"); the tests that run them are judged by the read" >&2
-      since=$(cd "$DIR" && for t in $all; do TEST_PICK_BASE=$_TEST_PICK_TRACE_SHA test_picked "$_TEST_PICK_TRACE_SINCE" "tests/$t" <"$t" && echo "$t"; done || true)
+      since=$(printf 'tests/%s\n' $all | TEST_PICK_BASE=$_TEST_PICK_TRACE_SHA test_pick_files "$_TEST_PICK_TRACE_SINCE" | sed 's#^tests/##')
     fi
   elif [ "$_TEST_PICK_TRACE_WHY" != "no traced file changed" ]; then
     echo "$tier: the function trace map cannot speak for this change ($_TEST_PICK_TRACE_WHY), so the read judges it" >&2
@@ -458,20 +496,22 @@ picked=$(
       # writer's SIGPIPE would fail the pipe and drop the test (code-review).
       ! compgen -G "$d/*.bash" >/dev/null || ! grep -qE "$_TEST_PICK_TRACE_NAMED" <<<"$(cat "$d"/*.bash | uncomment)" || named_dirs+=$d$'\n'
     done
+    rest= reread=
     for t in $all; do
-      grep -qxF "$t" <<<"$_TEST_PICK_TRACE_STALE" && continue
+      # A test that runs a file changed since the map keeps what the map says of it, and the read may add it.
+      if grep -qxF "$t" <<<"$_TEST_PICK_TRACE_STALE"; then reread+=$t$'\n' && continue; fi
+      grep -qxF "$t" <<<"$since" && reread+=$t$'\n'
       if grep -qxF "$t" <<<"$_TEST_PICK_TRACE_HIT" || grep -qxF "${t%/*}" <<<"$named_dirs" || grep -qE "$_TEST_PICK_TRACE_NAMED" <<<"$(uncomment <"$t")"; then
         echo "$t"
-      elif [ -n "$_TEST_PICK_TRACE_REST" ] && test_picked "$_TEST_PICK_TRACE_REST" "tests/$t" <"$t"; then
-        echo "$t"
+      else
+        rest+=$t$'\n'
       fi
     done
-    # A test that runs a file changed since the map keeps what the map says of it, and the read may add it.
-    for t in $all; do
-      { grep -qxF "$t" <<<"$_TEST_PICK_TRACE_STALE" || grep -qxF "$t" <<<"$since"; } && test_picked "$changed" "tests/$t" <"$t" && echo "$t"
-    done
+    # The rest of the change judges the tests the trace did not pick, and the whole change the ones it cannot speak for.
+    if [ -n "$_TEST_PICK_TRACE_REST" ] && [ -n "$rest" ]; then printf 'tests/%s\n' $rest | test_pick_files "$_TEST_PICK_TRACE_REST" | sed 's#^tests/##'; fi
+    if [ -n "$reread" ]; then printf 'tests/%s\n' $reread | test_pick_files "$changed" | sed 's#^tests/##'; fi
   else
-    for t in $all; do test_picked "$changed" "tests/$t" <"$t" && echo "$t"; done
+    printf 'tests/%s\n' $all | test_pick_files "$changed" | sed 's#^tests/##'
   fi
   sed -n "s#^\($tier/[^[:space:]#]*\.bats\).*#\1#p" broad.txt
 )
