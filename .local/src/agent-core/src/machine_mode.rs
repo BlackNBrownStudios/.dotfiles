@@ -1,5 +1,8 @@
-//! The machine mode in force and the level it sets, for the Rust readers that scale their start
-//! limits by it (claude-acct's room). The bash twin is `.local/lib/machine-mode.sh`; both read
+//! The machine mode in force and the level it sets, for the readers that scale their start limits
+//! by it: claude-acct's room in process, and fleet-dispatch through `agent-core machine-mode
+//! scale`, which `.local/lib/machine-mode.sh`'s level_scale calls. The lib keeps its own mode and
+//! level read for hosts with no fleet build, pinned to `mode` and `level` here by
+//! `tests/unit/machine_level.bats`. Both read
 //! `.config/machine-mode/{modes,levels}`, here built in (`MACHINE_MODE_MODES` and
 //! `MACHINE_MODE_LEVELS` name another file, as they do for the lib). The mode is the state file's
 //! `MACHINE_MODE` (`MACHINE_MODE_STATE`, else the store's `machine-mode.env`), or the modes
@@ -39,18 +42,41 @@ fn state_mode() -> String {
         .unwrap_or_default()
 }
 
+/// The modes table's row for `set`, else its last row when `set` is not listed; none when the
+/// table has no row.
+fn row_of<'a>(modes: &'a str, set: &str) -> Option<&'a str> {
+    let all: Vec<&str> = rows(modes).collect();
+    all.iter()
+        .find(|r| !set.is_empty() && r.split('|').next() == Some(set))
+        .or(all.last())
+        .copied()
+}
+
+/// The mode in force for `set`: its row's name; empty when the table has no row.
+fn mode_of(modes: &str, set: &str) -> String {
+    row_of(modes, set)
+        .and_then(|r| r.split('|').next())
+        .unwrap_or("")
+        .to_string()
+}
+
 /// The level of `set` in the modes table: its row's second column, the last row's when `set` is
 /// not listed, and mid when that row names none.
 fn level_of(modes: &str, set: &str) -> String {
-    let all: Vec<&str> = rows(modes).collect();
-    let row = all
-        .iter()
-        .find(|r| !set.is_empty() && r.split('|').next() == Some(set))
-        .or(all.last());
-    row.and_then(|r| r.split('|').nth(1))
+    row_of(modes, set)
+        .and_then(|r| r.split('|').nth(1))
         .filter(|l| !l.is_empty())
         .unwrap_or("mid")
         .to_string()
+}
+
+/// The mode in force: the state file's, or the modes table's last row when none is set or the
+/// one set is no longer listed.
+pub fn mode() -> String {
+    mode_of(
+        &table("MACHINE_MODE_MODES", MODES, "modes").0,
+        &state_mode(),
+    )
 }
 
 /// The current mode's level.
@@ -177,6 +203,16 @@ mod tests {
         assert_eq!(level_of(MODES, ""), "mid");
         assert_eq!(level_of("old\n", ""), "mid");
         assert_eq!(level_of("# c\na|low\n\nb|mid\n", "a"), "low");
+    }
+
+    #[test]
+    fn the_mode_is_the_set_row_else_the_last_row_else_empty() {
+        let modes = "# c\na|low\n\nb|mid\n";
+        assert_eq!(mode_of(modes, "a"), "a");
+        assert_eq!(mode_of(modes, "gone"), "b");
+        assert_eq!(mode_of(modes, ""), "b");
+        assert_eq!(mode_of("# only a comment\n", "a"), "");
+        assert_eq!(mode_of("old\n", ""), "old");
     }
 
     #[test]
