@@ -75,7 +75,7 @@ merge_ask() {
     logline "queue item $1: PR $pr green at ${3:0:12} waits on the human, and no merge ask took it ($id); the next pass asks again"; return 0
   fi
   agent-queue set "$1" "merge_ask=$id $3" "note=PR $pr green at ${3:0:12}; it merges once you approve ask $id" >/dev/null ||
-    { ask_read cancel "$id" "not recorded on queue item $1; the next pass asks again" >/dev/null
+    { ask_read drop "$id" "not recorded on queue item $1; the next pass asks again" >/dev/null
       logline "queue item $1: merge ask $id did not record, so it is cancelled; the next pass asks again"; return 0; }
   # the old head's ask asks about a head no lander can merge any more
   merge_ask_drop "$2" "PR $pr moved to ${3:0:12}: ask $id asks about that head"
@@ -90,7 +90,7 @@ merge_ask_drop() {
   local id
   read -r id _ <<<"$(jq -r '.merge_ask // ""' <<<"$1")"
   [ -n "$id" ] && [ "$(sed -n 's/^status: //p' <<<"$(ask_show "$id")")" = pending ] || return 0
-  ask_read cancel "$id" "$2" >/dev/null || logline "merge ask $id: not cancelled ($2)"
+  ask_read drop "$id" "$2" >/dev/null || logline "merge ask $id: not cancelled ($2)"
 }
 
 # park_on_ask <slug> <why> [states] -> what ask_home did, once the item, read live and in one of <states> (default:
