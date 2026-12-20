@@ -389,9 +389,11 @@ DEPLOY_SSH_QUOTE="^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*ssh([[:spa
 # A step that is a command (deploy_step_is_cmd) goes in as a job item, `--run "deploy-step <slug>"`: the
 # deploy-step runner runs it on the tools host with no Claude session, and reap_jobs files one session with
 # its output only when it fails (QUEUE.md "Job items"). A step in prose stays one session: run as shell it
-# would do something nobody wrote. Only the two stowed repos: there the checkout moving is the deploy, so the
-# runner can see it is live; a service's step waits on a rollout no checkout shows, so it stays a session.
-# Why: each step was a full session, about half of them one command (ar-10195).
+# would do something nobody wrote. Any repo's: the runner waits for the repo's checkout to hold the merge, and a
+# step that also needs a service's rollout waits on it in its own command (kubectl rollout status, helm --wait),
+# or it fails and opens the session it would have been anyway.
+# Why: each step was a full session, about half of them one command (ar-10195); home-config's and platform's
+# command steps stayed sessions after that, 4 of 11 cluster checks holding a slot at once (ar-10657).
 deploy_steps() {
   local text step slug project tags at run warn steps=() repo=${pr_ref%#*}
   text=$(pr_view body .body 2>&1) || { echo "deploy: no After deploy: step read ($api pr view: $(lastline "$text")); re-run agent-land $pr to add them" >&2; return 0; }
@@ -410,7 +412,7 @@ deploy_steps() {
       at=${BASH_REMATCH[1]} step=${BASH_REMATCH[6]} tags+=" $at"
     fi
     slug=$(deploy_item_slug "$pr" "$step" "$repo")
-    case "${repo##*/}" in .dotfiles | .dotfiles-private) ! deploy_step_is_cmd "$step" || run="deploy-step $slug" ;; esac
+    ! deploy_step_is_cmd "$step" || run="deploy-step $slug"
     [[ ! "$step" =~ $DEPLOY_SSH_QUOTE ]] || { warn="It passes a quoted arg after ssh <host>: ssh joins its args into one string the remote shell parses again, so the quotes are lost and a ? * [ or {} in it globs (no matches found on a healthy host, home-config#2514). Safe form: the whole remote command as one quoted word, ssh <host> \"<cmd with inner 'quotes'>\"."; echo "deploy: warning: $step: $warn" >&2; }
     merge_step_add deploy "$slug" "$tags" "$step" '' \
       "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed.${warn:+$'\n'$warn}" "$run"
@@ -520,15 +522,19 @@ after_merge_steps() {
 # a "Roles:" line when it names roles, and a "Command:" line when role_targets gave the role one.
 # An item with a command is a deploy-step job item, as a command After deploy: step is (deploy_steps): the runner
 # fast-forwards the checkout on the tools host to the base's tip, runs the command with --check --diff and, only
-# when that exits 0, without, and a failed run files one session with its output. One with no command (a role
-# role-targets gave none, or roles "all") stays a session, which works out what to apply. Why: the check-first
-# judgment ar-10195 left to a session is the check run's exit code (ar-10524).
+# when that exits 0, without, and a failed run files one session with its output. With no command, a step that is
+# itself one command line (deploy_step_is_cmd) is a job too, which runs the step once as written, so it carries
+# its own check (home-config's mon-hel1 apply: its --check --diff run && the apply). Any other (a role
+# role-targets gave none, roles "all", a step in prose) stays a session, which works out what to apply. Why: the
+# check-first judgment ar-10195 left to a session is the check run's exit code (ar-10524); home-config's helm and
+# mon-hel1 steps had no Command: and each merge to apps/monitoring/ held a session slot (ar-10657).
 after_merge_add() {
   local slug=$1 step=$2 task="$3 $2" run=''
   [ -z "$4" ] || task+=$'\n'"Roles: $4"
   [ -z "$5" ] || task+=$'\n'"Command: $5"$'\n'"($ROLE_TARGETS_FILE at ${merged:0:12} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)"
   # the job evals it on the tools host, so only one command line for one role word runs unread, as for After deploy:
-  [[ "$4" =~ ^[A-Za-z0-9_.-]+$ ]] && deploy_step_is_cmd "$5" && run="deploy-step $slug"
+  if [ -n "$5" ]; then [[ "$4" =~ ^[A-Za-z0-9_.-]+$ ]] && deploy_step_is_cmd "$5" && run="deploy-step $slug"
+  else deploy_step_is_cmd "$step" && run="deploy-step $slug"; fi
   merge_step_add after-merge "$slug" needs:cluster "$step" '' \
     "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."$'\n'"If it carries a cause: tag (a red handed to it), close it ok only after \`agent-queue set $1 proves_at=<UTC the red's probe next reads the hosts>\`, or triage queues a retry first (ar-8336)." "$run"
 }
@@ -540,8 +546,8 @@ after_merge_add() {
 # exit is report, so a clean run reads unrated, not no-pr (fleet src/queue/outcome.rs; a chore title counted 159 clean runs as
 # misses in a week, ar-8836). Its area is deploy, not after-merge: `notes ptask` links a row to its area system's
 # standing epic, and after-merge is no system (hc-1842). A <run> makes it a job item (`--mode job --run <run>`) that
-# dispatch runs with no Claude session, as a command After deploy: step or an after-merge step with a Command: is
-# (ar-10195, ar-10524).
+# dispatch runs with no Claude session, as a command After deploy: step or after-merge step, or an after-merge step
+# with a Command:, is (ar-10195, ar-10524, ar-10657).
 merge_step_add() {
   local out rc=0 title=${5:-"check(deploy): $4 (left by $pr_ref)"} job=()
   [ -z "${7:-}" ] || job=(--mode job --run "$7")
