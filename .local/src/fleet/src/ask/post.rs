@@ -55,6 +55,8 @@ struct Post {
     /// The blocker came from human-actions.conf's wording match, not --blocker.
     blocker_derived: bool,
     previews: String,
+    /// --file-answer: the asker reads no answer, so one given at post goes out through delivery.
+    file_answer: bool,
     wait: bool,
     question: String,
     owner: String,
@@ -182,6 +184,10 @@ fn parse(words: &[String]) -> Res<Post> {
             }
             "--wait" => {
                 p.wait = true;
+                i += 1;
+            }
+            "--file-answer" => {
+                p.file_answer = true;
                 i += 1;
             }
             "--" => {
@@ -846,6 +852,9 @@ fn body(env: &Env, p: &Post, id: &str) -> String {
         if !v.is_empty() {
             rows.push((k, v));
         }
+    }
+    if p.file_answer {
+        rows.push(("file_answer", "yes".into()));
     }
     if !p.check.is_empty() {
         rows.push(("check", p.check.clone()));
