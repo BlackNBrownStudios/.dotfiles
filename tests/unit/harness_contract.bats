@@ -30,15 +30,18 @@ setup() {
   MAP="${HARNESS_CONTRACT_MAP:-${ACCOUNT_HOME:-/nonexistent}/.dotfiles-private/.config/agentctl/harnesses.json}"
   SANDBOX="$BATS_TEST_TMPDIR"
   export SO_PROJECT_LIB="$SANDBOX/project-name.sh"
-  # The readers source fleet-dispatch, which reads pace.* settings; the registry is private, so the
-  # fixture copy (the sandbox helper this file does not load sets the same).
-  export SETTINGS_REGISTRY="$REPO_ROOT/tests/fixtures/settings/settings.json"
-  # The same readers load the dispatch conf, whose off list and shares are the project pages' tags (`notes projects --switches`): none here.
-  export DISPATCH_SWITCHES_CMD=true
   echo 'resolve_project_name() { basename "$1"; }' > "$SO_PROJECT_LIB"
 }
 
 KEYS="end_reason tokens cost hard_errors tests effort"
+
+# end_of <dir> <harness> <classifier> <session id> -> why fleet-dispatch's item-end says that run ended, read
+# from a one-harness map that names the classifier, so each reader is proved on its own fixture whatever the
+# map under test says; HOME is the sandbox, so no lane's own store is read.
+end_of() {
+  jq -n --arg h "$2" --arg c "$3" '{harnesses: {($h): {end_classifier: $c}}}' > "$1/end-map.json"
+  HOME="$1" DISPATCH_HARNESSES="$1/end-map.json" DISPATCH_RUN_TYPES=/nonexistent "$REPO_ROOT/.local/bin/fleet-dispatch" item-end "$2" "$4"
+}
 
 # reader <launcher> <map> -> the facts that launcher's reader gives on its fixture, as one JSON object
 # with a key per contract fact it proves (null when the reader gave none); {} for a launcher with no reader.
@@ -70,16 +73,13 @@ read_facts() {
       sqlite3 "$w/oc.db" < "$FIX/opencode.sql"
       local row end
       row=$(bash -c '. "$1/.local/lib/session-outcomes.sh" && so_opencode_rows "$2" "$3"' _ "$REPO_ROOT" "$w/oc.db" "$w")
-      # end_reason: fleet-dispatch's item_oc_end on an item that claimed the session the row names, its
-      # DB the fixture's, in a sandboxed HOME so no lane's own opencode.db is read. LAB_STAGES is the
-      # ladder sourcing fleet-dispatch would ask notes for, the one the fleet_dispatch tests give it. Its tuning is the fixture conf and its tier-3 regexes the repo's classes.json.
-      end=$(HOME="$w" DISPATCH_CONF="$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json" LAB_STAGES="draft dev alpha beta prod" DISPATCH_OPENCODE_DB="$w/oc.db" DISPATCH_HARNESSES="$2" \
-        DISPATCH_OPENCODE_SESSION_JQ="$REPO_ROOT/.local/lib/opencode-session.jq" \
-        bash -c '. "$1/.local/src/fleet-dispatch/fleet-dispatch" && item_oc_end "$(jq -cn --arg s "$2" "{sessions: \$s}")" 0' \
-        _ "$REPO_ROOT" "$(jq -r .session_id <<<"$row")")
+      # end_reason: fleet-dispatch's item-end on an item that claimed the session the row names, its DB the
+      # fixture's, in a sandboxed HOME so no lane's own opencode.db is read (end_of above).
+      end=$(DISPATCH_OPENCODE_DB="$w/oc.db" DISPATCH_OPENCODE_SESSION_JQ="$REPO_ROOT/.local/lib/opencode-session.jq" \
+        end_of "$w" opencode opencode "$(jq -r .session_id <<<"$row")")
       jq -c --arg end "$end" '{end_reason: (if $end == "" then null else $end end), tokens: .tokens.total, cost: .cost_usd}' <<<"$row" ;;
     agy)
-      # end_reason: fleet-dispatch's item_agy_end on an item that claimed the run, its log the fixture's.
+      # end_reason: fleet-dispatch's item-end on an item that claimed the run, its log the fixture's.
       mkdir -p "$w/r"
       cp "$FIX/agy-success.jsonl" "$w/r/agy_1.jsonl"
       cp "$FIX/agy-tests.jsonl" "$w/r/agy_2.jsonl"
@@ -87,18 +87,15 @@ read_facts() {
       # agy-success has the end, tokens and effort; agy-tests, the one stream that fails a test and a tool.
       row=$(bash -c '. "$1/.local/lib/session-outcomes.sh" && so_agy_rows "$2" "$3"' _ "$REPO_ROOT" "$w/r" "$w" |
         jq -sc '(map(select(.session_id == "agy_1"))[0]) + (map(select(.session_id == "agy_2"))[0] | {metrics})')
-      end=$(HOME="$w" DISPATCH_CONF="$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json" LAB_STAGES="draft dev alpha beta prod" DISPATCH_AGY_RUNS="$w/r" DISPATCH_HARNESSES="$2" \
-        DISPATCH_AGY_RESULT_JQ="$REPO_ROOT/.local/lib/agy-result.jq" \
-        bash -c '. "$1/.local/src/fleet-dispatch/fleet-dispatch" && item_agy_end "{\"sessions\": \"agy_1\"}" 0' _ "$REPO_ROOT")
+      end=$(DISPATCH_AGY_RUNS="$w/r" DISPATCH_AGY_RESULT_JQ="$REPO_ROOT/.local/lib/agy-result.jq" end_of "$w" agy agy agy_1)
       jq -c --arg end "$end" '{end_reason: (if $end == "" then null else $end end), tokens: .tokens.total, cost: .cost_usd,
         hard_errors: .metrics.hard_errors, tests: .metrics.activity.test_runs, effort}' <<<"$row" ;;
     claude-lazer)
-      # end_reason: fleet-dispatch's item_claude_end on an item that claimed the session, its transcript the fixture's.
+      # end_reason: fleet-dispatch's item-end on an item that claimed the session, its transcript the fixture's.
       mkdir -p "$w/p/-proj"
       cp "$FIX/claude-api-error.jsonl" "$w/p/-proj/cl-contract.jsonl"
       local end
-      end=$(HOME="$w" DISPATCH_CONF="$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json" LAB_STAGES="draft dev alpha beta prod" DISPATCH_CLAUDE_PROJECTS="$w/p" DISPATCH_HARNESSES="$2" \
-        bash -c '. "$1/.local/src/fleet-dispatch/fleet-dispatch" && item_claude_end "{\"sessions\": \"cl-contract\"}"' _ "$REPO_ROOT")
+      end=$(DISPATCH_CLAUDE_PROJECTS="$w/p" end_of "$w" claude-lazer claude cl-contract)
       bash -c '. "$1/.local/lib/session-outcomes.sh" && so_transcript_metrics "$2"' _ "$REPO_ROOT" "$FIX/claude-transcript.jsonl" |
         jq -c --arg end "$end" '{end_reason: (if $end == "" then null else $end end), tokens: .activity.tokens, hard_errors, tests: .activity.test_runs}' ;;
     *) echo '{}' ;;

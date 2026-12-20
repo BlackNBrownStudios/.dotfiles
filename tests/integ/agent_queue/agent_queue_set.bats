@@ -30,7 +30,7 @@ load 'common'
 }
 
 # ar-8502: a slug reaches only its active or newest finished item, so an older failed run of a reused slug
-# never took its end_reason (fleet-dispatch backfill-end skipped 15 on 2026-12-08). --file names that run.
+# never took its end_reason (a backfill of end_reason skipped 15 on 2026-12-08). --file names that run.
 @test "set --file writes an older failed run of a reused slug and leaves the later runs alone" {
   "$AQ" add --project game --running --slug re "re" >/dev/null
   "$AQ" move re done --status failed >/dev/null

@@ -130,10 +130,6 @@ run_type_by_judge() {
     { echo "run-types: no run type is judged by '$1'" >&2; return 1; }
 }
 
-# run_type_bench_scored <run type> -> rc 0 when fleet-bench judges that type's runs, so a backfill of end_reason leaves
-# them to its scorer (the item's end_reason is written when it is scored).
-run_type_bench_scored() { run_types_ok && [ "$(run_type_get "$1" judged_by)" = fleet-bench ]; }
-
 # run_type_outside_end <run type> <end reason> -> rc 0 when a run of that type that ended so is queued again
 # unscored: the end says nothing about the model for that type (its `outside_ends`).
 # rc 1: it does not. rc 2: it cannot tell (a bad profile file or an unknown run type), never read as "not outside".
@@ -174,14 +170,6 @@ run_type_ready_probe() {
   local t
   t=$(run_type_of_harness "$1" 2>/dev/null) && [ -n "$t" ] || return 0
   run_type_get "$t" ready_probe | jq -c 'select(. != null)'
-}
-
-# run_type_end_classifier <harness> -> which reader classifies why a run on that harness ended, for a harness whose
-# map entry states none (claude): the `end_classifier` of its run type. Unknown harness: nothing, rc 1.
-run_type_end_classifier() {
-  local t
-  t=$(run_type_of_harness "$1" 2>/dev/null) && [ -n "$t" ] || return 1
-  run_type_get "$t" end_classifier
 }
 
 # run_type_jq -> the profiles as jq defs, for a reader that keys records inside jq (fleet-bench): run_type_default, the

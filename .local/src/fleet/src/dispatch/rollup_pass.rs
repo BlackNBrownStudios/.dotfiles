@@ -1,0 +1,548 @@
+//! `fleet-dispatch rollup [--dry]`: one fix row for each recurring cause of a run that did not land,
+//! so the fleet stops paying for the same failure night after night (why-are-more-trainees-twinkling
+//! P4, widened by are-teher-nay-acount-effervescent-thompson P11). The causes (rollup.rs) over the
+//! last DISPATCH_ROLLUP_DAYS: a cause seen DISPATCH_ROLLUP_MIN times or more (a model-lane demote or
+//! retire, which already cleared its own bar, once) files one row on the DISPATCH_ROLLUP_BOARD agent
+//! board with its cause id, or joins the open row there with that cause, whichever pair it names. Each
+//! cause filed or joined is stamped in $DIR/rollup.tsv (cause TAB UTC time; a stamp older than the
+//! window is dropped), so the next night counts only newer events. Once every input reads, a cause
+//! with no event left in the window has its row retired. The row waits in the outbox (notes exit 4,
+//! said as filed) until inbox-triage files it. nightly-measure runs it, so each pass declares its
+//! outcome: WORKED when it filed or joined a row, NOOP when no cause cleared the bar or the board's
+//! daily cap held every row (notes exit 6: not stamped, so filed again next night), FAILED.
+
+use super::rollup;
+use super::sys::{self, TOOL};
+use crate::ask::sys::{run, Opt};
+use crate::call::{emit, say};
+use crate::clock;
+use crate::json::{self, Value};
+use std::io::ErrorKind;
+
+const KEYS: [&str; 4] = [
+    "DISPATCH_ROLLUP_DAYS",
+    "DISPATCH_ROLLUP_MIN",
+    "DISPATCH_ROLLUP_BOARD",
+    "DISPATCH_ROLLUP_TAGS",
+];
+const EX_CONFIG: i32 = 78; // mechanism: sysexits, a conf value that is no number
+const NOTES_OUTBOX: i32 = 4; // mechanism: notes ptask add: filed to the outbox
+const NOTES_TWIN: i32 = 3; // mechanism: notes ptask add: refused as a twin of an open row
+const NOTES_GATED: i32 = 6; // mechanism: notes ptask add: held by the board's daily cap
+
+struct Pass {
+    dry: bool,
+    days: i64,
+    min: i64,
+    board: String,
+    tags: String,
+    lane_runs: String,
+    lane_events: String,
+    now: String,
+    since: String,
+}
+
+impl Pass {
+    fn day(&self) -> &str {
+        json::head(&self.since, 10)
+    }
+}
+
+pub fn rollup_verb(args: &[String]) -> i32 {
+    let conf = match sys::conf(&KEYS) {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
+    let num = |i: usize| conf[i].trim().parse::<i64>().ok();
+    let (Some(days), Some(min)) = (num(0), num(1)) else {
+        say(
+            TOOL,
+            "rollup: DISPATCH_ROLLUP_DAYS and DISPATCH_ROLLUP_MIN are whole numbers",
+        );
+        return EX_CONFIG;
+    };
+    let t = clock::now();
+    let p = Pass {
+        dry: args.first().map(String::as_str) == Some("--dry"),
+        days,
+        min,
+        board: conf[2].clone(),
+        tags: conf[3].clone(),
+        lane_runs: sys::lane_log("DISPATCH_LANE_RUNS", "runs.jsonl"),
+        lane_events: sys::lane_log("DISPATCH_LANE_EVENTS", "demotions.jsonl"),
+        now: json::head(&clock::utc_iso(t), 19).to_string(),
+        since: json::head(&clock::utc_iso(t - days * 86400), 19).to_string(),
+    };
+    pass(&p)
+}
+
+/// The stamps file as an object, cause -> time: a line with no tab stamps null, a later line of a
+/// cause wins, and a file that cannot be read is none.
+fn stamps_of(text: &str) -> Value {
+    let mut o = Value::Obj(vec![]);
+    for l in text.split('\n').filter(|l| !l.is_empty()) {
+        let mut f = l.split('\t');
+        let k = f.next().unwrap_or("");
+        o.put(
+            k,
+            f.next().map_or(Value::Null, |v| Value::Str(v.to_string())),
+        );
+    }
+    o
+}
+
+/// One input's cause lines; Err when it cannot be read, said on stderr.
+fn part(p: &Pass, which: &str, since: &str, stamps: &Value) -> Result<Vec<String>, ()> {
+    let got = match which {
+        "causes" => std::fs::read(&p.lane_runs)
+            .map_err(|e| format!("lane runs: {e}"))
+            .and_then(|b| rollup::trainee(&String::from_utf8_lossy(&b), since, stamps)),
+        "ends" => {
+            let day = json::head(since, 10);
+            let r = sys::read(
+                &[
+                    "agent-queue",
+                    "list",
+                    "--json",
+                    "--state",
+                    "done",
+                    "--since",
+                    day,
+                ],
+                None,
+            );
+            if !r.ok() {
+                return Err(());
+            }
+            rollup::ends(&r.out, since, stamps)
+        }
+        _ => match std::fs::read(&p.lane_events) {
+            Ok(b) => rollup::events(&String::from_utf8_lossy(&b), since, stamps),
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) => {
+                Ok(vec![])
+            }
+            Err(e) => Err(format!("lane events: {e}")),
+        },
+    };
+    got.map_err(|e| say(TOOL, &format!("rollup: {which}: {e}")))
+}
+
+/// A rollup pass's outcome under agentctl, which reads a step that declares none as STALLED; a dry
+/// pass declares nothing. 1 for FAILED, else 0.
+fn done(dry: bool, verdict: &str, words: &str) -> i32 {
+    if !dry {
+        let env = crate::proof::Env::from_env();
+        // outside agentctl there is no runner to report for
+        if !env.name.is_empty() {
+            crate::proof::outcome(&env, &env.name.clone(), verdict, words, &[]);
+        }
+    }
+    i32::from(verdict == "FAILED")
+}
+
+/// bash's `IFS=$'\t' read -r` into `n` names: a tab is IFS whitespace, so a run of tabs is one
+/// break and an empty cell between two is lost, the ends are trimmed, and the last name takes the
+/// rest. The pass read its lines this way, so a cause with no harness list moves its example up.
+fn read_fields(line: &str, n: usize) -> Vec<String> {
+    let mut rest = line.trim_matches('\t');
+    let mut out = vec![];
+    while out.len() + 1 < n && !rest.is_empty() {
+        match rest.split_once('\t') {
+            Some((a, b)) => {
+                out.push(a.to_string());
+                rest = b.trim_start_matches('\t');
+            }
+            None => {
+                out.push(rest.to_string());
+                rest = "";
+            }
+        }
+    }
+    out.push(rest.to_string());
+    out.resize(n, String::new());
+    out
+}
+
+/// `${s% *}`: the text before its last blank, all of it with none.
+fn before_last_blank(s: &str) -> &str {
+    s.rfind(' ').map_or(s, |i| &s[..i])
+}
+
+/// The board row id an open row's text carries (its last `<!-- id:...` marker), else none.
+fn row_id(hit: &str) -> Option<&str> {
+    let i = hit.rfind("<!-- id:")?;
+    let id = hit[i + 8..].split(' ').next().unwrap_or("");
+    (!id.is_empty()).then_some(id)
+}
+
+/// What a filed row says of its kind: the events, the command that lists them, and where to fix it.
+fn kind_text(p: &Pass, kind: &str, title: &str, pairs: &str, hs: &str) -> (String, String, String) {
+    let many = format!("the harness or source ({hs}): more than one model hits it");
+    let pair = before_last_blank(pairs);
+    match kind {
+        "trainee" => (
+            "trainee rejects".into(),
+            format!("jq -c 'select(.lane == \"trainee\" and (.outcome == \"redo\" or .outcome == \"failed\"))' {}", p.lane_runs),
+            if title.starts_with("fix(trainee): trainee runs ") { many } else { format!("how {pair} runs, or drop the pair (model-lane): no other model hits it") },
+        ),
+        "runs" => (
+            "runs that did not land".into(),
+            format!("agent-queue list --json --state done --since {}d | jq -c 'select(.outcome == \"failed\" or .outcome == \"no-pr\")'", p.days),
+            if title.starts_with("fix(runs): fleet runs ") { many } else { format!("why {pair} ends this way, in its brief, its harness or its source") },
+        ),
+        _ => (
+            "model-lane demote or retire".into(),
+            "model-lane demoted".into(),
+            "why the pair failed its bar: read `model-lane report 7d`, then undo it only once that is fixed".into(),
+        ),
+    }
+}
+
+/// The reason the conf's priority tag names (priority-reasons.tsv); a priority with no fit files untagged.
+fn reason(tags: &str) -> Option<&'static str> {
+    let t = format!(" {tags} ");
+    [
+        (" #low ", "minor-fault"),
+        (" #normal ", "fault"),
+        (" #high ", "runtime-fault"),
+    ]
+    .iter()
+    .find(|(tag, _)| t.contains(tag))
+    .map(|(_, r)| *r)
+}
+
+/// Every input's causes, in order; false when one could not be read (the others still count).
+fn all_lines(p: &Pass, stamps: &Value) -> (Vec<String>, bool) {
+    let mut lines = vec![];
+    let mut ok = true;
+    for which in ["causes", "ends", "events"] {
+        match part(p, which, &p.since, stamps) {
+            Ok(l) => lines.extend(l),
+            Err(()) => {
+                say(TOOL, &format!("rollup: {which} could not read its input"));
+                ok = false;
+            }
+        }
+    }
+    (lines, ok)
+}
+
+/// Each open rollup row whose cause has no event in the window closes: every input read again with no
+/// stamps, so a cause filed earlier still counts its old events, and the lane events over all time,
+/// so a pair stays live while its demote stands. False, closing nothing, when an input cannot be read.
+fn retire(p: &Pass) -> bool {
+    let none = Value::Obj(vec![]);
+    let read = [
+        part(p, "causes", &p.since, &none),
+        part(p, "ends", &p.since, &none),
+        part(p, "events", "0000-01-01T00:00:00", &none),
+    ];
+    if read.iter().any(Result::is_err) {
+        say(
+            TOOL,
+            "rollup: an input could not be read, so no row retires",
+        );
+        return false;
+    }
+    let keep: Vec<String> = read
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|l| read_fields(&l, 3))
+        .filter(|f| !f[0].is_empty())
+        .map(|f| f[1].clone())
+        .collect();
+    let mut words = vec![
+        "notes",
+        "ptask",
+        &p.board,
+        "--owner",
+        "agent",
+        "retire",
+        "--origin",
+        "fleet-dispatch",
+        "--within",
+        "rollup:",
+        "--keep",
+    ];
+    words.extend(keep.iter().map(String::as_str));
+    if p.dry {
+        words.push("--dry-run");
+    }
+    if sys::shown(&words) != 0 {
+        say(
+            TOOL,
+            &format!(
+                "rollup: the {} board did not retire every cleared row",
+                p.board
+            ),
+        );
+    }
+    true
+}
+
+fn pass(p: &Pass) -> i32 {
+    let f = sys::dir().join("rollup.tsv");
+    let mut stamps = stamps_of(&String::from_utf8_lossy(
+        &std::fs::read(&f).unwrap_or_default(),
+    ));
+    let (lines, read_all) = all_lines(p, &stamps);
+    // the rows retire only once every input read
+    let mut failed = !read_all || !retire(p);
+    if lines.is_empty() {
+        emit(format!("rollup: no new cause since {}", p.day()));
+        return if failed {
+            done(p.dry, "FAILED", "an input could not be read")
+        } else {
+            done(p.dry, "NOOP", "no new cause")
+        };
+    }
+    let board = sys::read(
+        &["notes", "ptask", &p.board, "--owner", "agent", "list"],
+        None,
+    );
+    if !board.ok() {
+        say(
+            TOOL,
+            &format!(
+                "rollup: cannot read the {} board, so no row is filed",
+                p.board
+            ),
+        );
+        return done(
+            p.dry,
+            "FAILED",
+            &format!("cannot read the {} board", p.board),
+        );
+    }
+    let cids: Vec<String> = lines
+        .iter()
+        .map(|l| l.split('\t').nth(1).unwrap_or(l).to_string())
+        .collect();
+    let open: Vec<(String, String)> = rollup::open(&board.out, &cids)
+        .iter()
+        .map(|l| read_fields(l, 2))
+        .filter(|f| !f[0].is_empty())
+        .map(|f| (f[0].clone(), f[1].clone()))
+        .collect();
+    let (mut acted, mut held) = (0, 0);
+    for l in &lines {
+        let f = read_fields(l, 8);
+        let [kind, c, cause, title, n, pairs, hs, why] =
+            [0, 1, 2, 3, 4, 5, 6, 7].map(|i| f[i].as_str());
+        let min = if kind == "lane" { 1 } else { p.min };
+        if n.parse::<i64>().is_ok_and(|n| n < min) {
+            emit(format!("under the bar ({n} of {min}): {title} ({pairs})"));
+            continue;
+        }
+        let tally = format!("{n} since {}: {pairs}", p.day());
+        let hit = open
+            .iter()
+            .rev()
+            .find(|(k, _)| k == c)
+            .map(|(_, v)| v.as_str())
+            .filter(|v| !v.is_empty());
+        if let Some(hit) = hit {
+            emit(format!(
+                "joined {}: {title} ({tally})",
+                row_id(hit).unwrap_or("its open row")
+            ));
+        } else if p.dry {
+            emit(format!("would file: {title} ({tally})"));
+            continue;
+        } else {
+            match file(p, [kind, c, title, n, pairs, hs, why]) {
+                Filed::Yes => {}
+                Filed::Held => {
+                    held += 1;
+                    continue;
+                }
+                Filed::Refused => {
+                    failed = true;
+                    continue;
+                }
+            }
+        }
+        stamps.put(cause, Value::Str(p.now.clone()));
+        acted += 1;
+    }
+    if p.dry {
+        return i32::from(failed);
+    }
+    if write_stamps(&f, &stamps, &p.since).is_err() {
+        say(TOOL, &format!("rollup: could not write {}", f.display()));
+        failed = true;
+    }
+    if failed {
+        done(
+            false,
+            "FAILED",
+            &format!(
+                "the {} board refused a row, or {} was not written",
+                p.board,
+                f.display()
+            ),
+        )
+    } else if acted > 0 {
+        let cap = if held == 0 {
+            String::new()
+        } else {
+            format!(", {held} held by the board's daily cap")
+        };
+        done(
+            false,
+            "WORKED",
+            &format!("{acted} cause(s) filed or joined{cap}"),
+        )
+    } else if held > 0 {
+        done(
+            false,
+            "NOOP",
+            &format!("{held} cause(s) held by the board's daily cap, filed again next night"),
+        )
+    } else {
+        done(false, "NOOP", &format!("no cause reached {} events", p.min))
+    }
+}
+
+enum Filed {
+    Yes,
+    Held,
+    Refused,
+}
+
+/// One cause's row added to the board (notes ptask add), and what came of it said.
+fn file(p: &Pass, [kind, c, title, n, pairs, hs, why]: [&str; 7]) -> Filed {
+    let (what, evidence, at) = kind_text(p, kind, title, pairs, hs);
+    let head = format!("{title} {}", p.tags);
+    let d1 = format!("{n} {what} since {}: {pairs}. Fix it in {at}.", p.day());
+    let d2 = format!("e.g. {why}");
+    let d3 = format!("evidence: {evidence}; filed by fleet-dispatch rollup");
+    let mut words = vec!["notes", "ptask", &p.board, "--owner", "agent", "add"];
+    if let Some(r) = reason(&p.tags) {
+        words.extend(["--why", r]);
+    }
+    words.extend([
+        head.as_str(),
+        "--origin",
+        "fleet-dispatch",
+        "--cause",
+        c,
+        "--detail",
+        &d1,
+        "--detail",
+        &d2,
+        "--detail",
+        &d3,
+    ]);
+    let rc = run(&words, &Opt::silent()).code;
+    match rc {
+        0 | NOTES_OUTBOX => {
+            emit(format!("filed: {title} ({n} since {}: {pairs})", p.day()));
+            sys::logline(&format!("rollup: filed {title} ({n}: {pairs})"));
+            Filed::Yes
+        }
+        NOTES_TWIN => {
+            emit(format!("joined its twin, which notes refused it as (or the item that owns its cause holds it): {title}"));
+            Filed::Yes
+        }
+        NOTES_GATED => {
+            emit(format!(
+                "held by the {} board's daily cap, filed again next night: {title}",
+                p.board
+            ));
+            sys::logline(&format!(
+                "rollup: held by the daily cap {title} ({n}: {pairs})"
+            ));
+            Filed::Held
+        }
+        _ => {
+            say(
+                TOOL,
+                &format!(
+                    "rollup: the {} board refused {title} (notes exit {rc})",
+                    p.board
+                ),
+            );
+            Filed::Refused
+        }
+    }
+}
+
+/// The stamps still in the window, as `cause TAB time` lines (@tsv), renamed into place.
+fn write_stamps(f: &std::path::Path, stamps: &Value, since: &str) -> std::io::Result<()> {
+    let Value::Obj(kv) = stamps else {
+        return Ok(());
+    };
+    let mut out = String::new();
+    for (k, v) in kv {
+        if let Value::Str(t) = v {
+            if t.as_str() >= since {
+                out.push_str(&format!(
+                    "{}\t{}\n",
+                    json::tsv_escape(k),
+                    json::tsv_escape(t)
+                ));
+            }
+        }
+    }
+    if let Some(d) = f.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = f.with_extension("tsv.tmp");
+    std::fs::write(&tmp, out)?;
+    std::fs::rename(&tmp, f)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fields_split_as_bash_read_splits_them_on_tabs() {
+        assert_eq!(read_fields("a\tb\tc", 3), ["a", "b", "c"]);
+        // the last name takes the rest
+        assert_eq!(read_fields("a\tb\tc\td", 3), ["a", "b", "c\td"]);
+        // a run of tabs is one break, so an empty cell moves the next one up
+        assert_eq!(read_fields("a\t\tb\tc", 3), ["a", "b", "c"]);
+        assert_eq!(read_fields("\ta\tb\t", 3), ["a", "b", ""]);
+        // NEGATIVE CONTROL: too few cells leave the rest empty
+        assert_eq!(read_fields("a", 3), ["a", "", ""]);
+        assert_eq!(read_fields("", 2), ["", ""]);
+    }
+
+    #[test]
+    fn stamps_read_last_wins_and_write_only_the_window() {
+        let s = stamps_of(
+            "c1\t2026-12-01T00:00:00\nc2\t2026-11-01T00:00:00\nc1\t2026-12-02T00:00:00\nbare\n",
+        );
+        assert_eq!(s.at("c1").as_str(), Some("2026-12-02T00:00:00"));
+        assert_eq!(s.at("bare"), &Value::Null);
+        let d = crate::test_util::Scratch::new("rollup-stamps");
+        let f = d.0.join("sub/rollup.tsv");
+        write_stamps(&f, &s, "2026-11-15T00:00:00").unwrap();
+        // NEGATIVE CONTROL: the stamp older than the window and the null one are dropped
+        assert_eq!(
+            std::fs::read_to_string(&f).unwrap(),
+            "c1\t2026-12-02T00:00:00\n"
+        );
+    }
+
+    #[test]
+    fn a_rows_id_reason_and_pair_read_as_the_bash_did() {
+        assert_eq!(
+            row_id("- [ ] fix x <!-- id:ar-12 origin:fleet-dispatch -->"),
+            Some("ar-12")
+        );
+        assert_eq!(before_last_blank("claude sonnet"), "claude");
+        assert_eq!(before_last_blank("solo"), "solo");
+        assert_eq!(reason("#size/s #low"), Some("minor-fault"));
+        assert_eq!(reason("#high"), Some("runtime-fault"));
+        // NEGATIVE CONTROL
+        assert_eq!(row_id("- [ ] fix x <!-- origin:fleet-dispatch -->"), None);
+        assert_eq!(reason("#size/s #lowish"), None);
+        // a dry pass reports nothing, and only FAILED is a failed pass
+        assert_eq!(done(true, "NOOP", "x"), 0);
+        assert_eq!(done(true, "FAILED", "x"), 1);
+    }
+}
