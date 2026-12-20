@@ -26,6 +26,7 @@ pub mod start;
 pub mod startrows;
 pub mod starve;
 pub mod status;
+pub mod switches;
 pub mod trainee;
 #[cfg(feature = "front")]
 pub mod verbs;

@@ -16,8 +16,8 @@
 //! - `fj-pr-read -- FJ N`: the brief's command that reads Forgejo PR N of FJ (host/owner/repo),
 //!   its token on curl's stdin, never its argv, where ps shows it (fj_pr_checkout, start.sh).
 //!
-//! agent-land's `store validate-slug -- ITEM [HEAD]` prints `validate_slug` (pr-slug.sh's
-//! validate_item_slug), the name agent-land records as the item's validate: and tells it by.
+//! `validate_slug` is pr-slug.sh's validate_item_slug, which agent-land's bash still names the item
+//! by: tests/unit/pr_slug.bats and the tests here pin the same names, so the two cannot drift.
 
 use super::sys::{before_last, item_state, logline, show, TOOL};
 use crate::ask::sys::{run, Opt};

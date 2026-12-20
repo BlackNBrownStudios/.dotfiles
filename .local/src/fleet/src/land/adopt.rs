@@ -20,7 +20,7 @@ use super::sys::{
     state_dir, TOOL,
 };
 use super::validate::hash6;
-use crate::ask::sys::{bash, run, Opt};
+use crate::ask::sys::{run, Opt};
 use crate::call::say;
 use crate::dispatch::conf::{Conf, EX_CONFIG};
 use crate::dispatch::key_text;
@@ -81,13 +81,10 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
     let tries = Conf::load()
         .and_then(|c| c.need("DISPATCH_FIX_TRIES"))
         .map_err(conf)?;
-    let off = lib_value("dispatch-conf.sh", "dispatch_off_list").ok_or_else(|| {
-        conf("adopt-prs: the off projects could not be read (dispatch_switches)".into())
-    })?;
-    let watches =
-        lib_value("watch-item.sh", r#"printf '%s\n' "$ADOPT_WATCHES""#).ok_or_else(|| {
-            conf("adopt-prs: ADOPT_WATCHES could not be read (lib/watch-item.sh)".into())
-        })?;
+    let off = crate::dispatch::switches::off_list().map_err(|e| conf(format!("adopt-prs: {e}")))?;
+    // The pass sets it from lib/watch-item.sh, its one home; a hand run with none rechecks nothing,
+    // and the watch's next probe drops the PRs it owned.
+    let watches = std::env::var("ADOPT_WATCHES").unwrap_or_default();
     let lease = run(
         &["fleet-lease", "held"],
         &Opt {
@@ -112,12 +109,6 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
         watches,
         dry,
     })
-}
-
-/// One value a shared lib owns, printed by `script` with that lib sourced; None when it fails.
-fn lib_value(lib: &str, script: &str) -> Option<String> {
-    let r = bash(&[lib], script, &[], &Opt::quiet());
-    r.ok().then(|| r.out.trim_end_matches('\n').to_string())
 }
 
 /// Touch `$DIR/adopt-prs` before the read, so a read that fails waits for the next probe too, never

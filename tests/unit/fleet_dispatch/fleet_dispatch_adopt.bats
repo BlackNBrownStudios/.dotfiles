@@ -13,8 +13,8 @@ stranded() {
     '{ref: $r, url: $u, checks: $c, mergeable: $m, title: "fix(x): work", class: $k, owner: null}' >> "$SANDBOX/prs.jsonl"
 }
 
-# adopt_prs [--dry-run] -- the native verb, as the pass runs it
-adopt_prs() { "$REPO_ROOT/.local/bin/fleet-dispatch" adopt-prs "$@"; }
+# adopt_prs [--dry-run] -- the native verb, as the pass runs it (ADOPT_WATCHES from lib/watch-item.sh)
+adopt_prs() { ADOPT_WATCHES=$ADOPT_WATCHES "$REPO_ROOT/.local/bin/fleet-dispatch" adopt-prs "$@"; }
 
 # prs_stub -- fleet-bench prs --json answers with the PRs stranded() wrote
 prs_stub() {

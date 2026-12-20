@@ -18,8 +18,6 @@
 //!   `pr`, whose doc lists each.
 //! - The merge queue ops (pr-merge, pr-queue-wait, pr-dequeue, pr-queued-id, queue-stall-stamp):
 //!   `queue`, whose doc lists each.
-//! - `validate-slug -- ITEM [HEAD]`: the validate item of ITEM's PR at HEAD (validate::validate_slug,
-//!   pr-slug.sh's validate_item_slug), the prefix every head's shares with no HEAD.
 
 use super::open_prs::{self, Ctx, Live};
 use super::plumb::{self, Forge};
@@ -138,15 +136,6 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             if let Some(o) = plumb::origin_owner(&c.words[0], forge(c)?) {
                 emit(o);
             }
-            Ok(0)
-        }
-        "validate-slug" => {
-            let head = match c.words.as_slice() {
-                [_] => "",
-                [_, h] => h.as_str(),
-                _ => return Err("validate-slug: needs ITEM [HEAD]".into()),
-            };
-            emit(super::validate::validate_slug(&c.words[0], head));
             Ok(0)
         }
         "branch-worktree" => {
