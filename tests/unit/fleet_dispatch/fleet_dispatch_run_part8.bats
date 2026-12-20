@@ -56,6 +56,16 @@ load 'run'
   refute_output --partial 'unrelated chatter'
 }
 
+@test "triage: a failed row write is named with its key and notes error under fleet-bench's own prefix, as the real triage says it (ar-10755)" {
+  stub fleet-triage '[ "$1" = triage ] && { echo "Error: board refused the row"; echo "fleet-bench: add failed for fix(runner): tmp-gc is"; echo "fleet-bench: triage: check(watch): links has no open board row, so no red item yet"; echo "fleet-bench: 3 rows due: 0 added"; echo "fleet-bench: board write failed for fix(runner): tmp-gc is"; exit 1; }; exit 0'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'triage: Error: board refused the row'
+  assert_output --partial 'triage: add failed for fix(runner): tmp-gc is'
+  assert_output --partial 'triage: board write failed for fix(runner): tmp-gc is'
+  assert_output --partial 'triage: check(watch): links has no open board row, so no red item yet'
+  refute_output --partial 'triage: 3 rows due'
+}
+
 @test "suggest --write: a real pass stores what suggest --json prints; a dry pass writes none; a failed read, or an empty one with notes down, keeps the last" {
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"
