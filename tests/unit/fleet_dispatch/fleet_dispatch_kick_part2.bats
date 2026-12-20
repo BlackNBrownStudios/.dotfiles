@@ -70,6 +70,8 @@ load 'fleet_dispatch_kick'
   run cat "$SANDBOX/kick.out"
   assert_equal "$(grep -c 'started queue item' <<<"$output")" 5
   assert_output --regexp 'kick steps: pr waits [0-9]+s, gates '
+  # ar-10364: the room step names its reads, ";"-separated so the pass log still splits the line at "<digit>s, ".
+  assert_output --regexp 'room \(active_items [0-9]+\.[0-9]s; room_sessions [0-9]+\.[0-9]s; live_runs [0-9]+\.[0-9]s; probe_hosts [0-9]+\.[0-9]s; own_room [0-9]+\.[0-9]s; workers_free [0-9]+\.[0-9]s[;)]'
   refute_output --partial 'under-used'
   refute_output --partial 'could not start'
   assert_equal "$(running_n)" 5
