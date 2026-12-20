@@ -85,23 +85,93 @@ fn failed(id: &str, e: &io::Error) -> (i32, String) {
     (exit_of(e), format!("agent-ask: {id}: {e}"))
 }
 
-/// Close ask `id` with `status` (cancel, the questions panel's drop, the judge's refusals), the
-/// reason words joined on one line; `<status> <id>` to say.
-pub fn close_ask(root: &Path, status: &str, id: &str, reason: &[String], now: i64) -> Said {
+/// Close ask `id` with `status` (`drop`, the questions panel's drop, the judge's refusals), the
+/// reason words joined on one line and `by` (who closed it; none written when empty);
+/// `<status> <id>` to say.
+pub fn close_ask(
+    root: &Path,
+    status: &str,
+    (id, by): (&str, &str),
+    reason: &[String],
+    now: i64,
+) -> Said {
     if id.is_empty() {
-        return Err((
-            EX_BAD_CALL,
-            "usage: agent-ask cancel <id> [reason...]".into(),
-        ));
+        return Err((EX_BAD_CALL, "usage: agent-ask drop <id> [reason...]".into()));
     }
     let file = find(root, id).ok_or((EX_MISSING, format!("agent-ask: no ask '{id}'")))?;
     let mut pairs = vec![pair("status", status), pair("closed_at", &local_iso(now))];
     if !reason.is_empty() {
         pairs.push(pair("closed_reason", &oneline(&reason.join(" "))));
     }
+    if !by.is_empty() {
+        pairs.push(pair("closed_by", by));
+    }
     set::set_fields(&file, &pairs, false).map_err(|e| failed(id, &e))?;
     queue_changed(root);
     Ok(format!("{status} {id}"))
+}
+
+/// What a close wrote, which `restore` takes back out.
+const CLOSE_KEYS: &[&str] = &[
+    "closed_at",
+    "closed_reason",
+    "closed_by",
+    "routed_cancelled",
+];
+
+/// `restore <id>`: a dropped (cancelled) ask back to pending, its close stamps gone, in one locked
+/// rewrite. Any other status is refused, so an answered ask is never reopened here (`reopen` is
+/// the verb that re-runs an answer).
+pub fn restore_ask(root: &Path, id: &str) -> Said {
+    if id.is_empty() {
+        return Err((EX_BAD_CALL, "usage: agent-ask restore <id>".into()));
+    }
+    let file = find(root, id).ok_or((EX_MISSING, format!("agent-ask: no ask '{id}'")))?;
+    let drop: Vec<String> = CLOSE_KEYS.iter().map(|k| k.to_string()).collect();
+    let took = locked(&file, false, || {
+        let status = read(&file)?.get("status").to_string();
+        if status != "cancelled" {
+            return Ok(Some(status));
+        }
+        set::write_dropping(&file, &[pair("status", "pending")], &drop)?;
+        Ok(None)
+    })
+    .map_err(|e| failed(id, &e))?;
+    if let Some(status) = took {
+        return Err((
+            EX_BAD_CALL,
+            format!("agent-ask: {id} is {status}, not dropped; only a dropped ask is restored"),
+        ));
+    }
+    queue_changed(root);
+    Ok(format!("restored {id}"))
+}
+
+/// `edit <id> <text>`: a pending ask's question becomes `text`, on one line, in one locked
+/// rewrite. A closed ask is refused: its question is the record of what was asked.
+pub fn edit_ask(root: &Path, id: &str, text: &[String]) -> Said {
+    let to = oneline(&text.join(" "));
+    if id.is_empty() || to.is_empty() {
+        return Err((EX_BAD_CALL, "usage: agent-ask edit <id> <text...>".into()));
+    }
+    let file = find(root, id).ok_or((EX_MISSING, format!("agent-ask: no ask '{id}'")))?;
+    let took = locked(&file, false, || {
+        let status = read(&file)?.get("status").to_string();
+        if status != "pending" {
+            return Ok(Some(status));
+        }
+        set::write(&file, &[pair("question", &to)])?;
+        Ok(None)
+    })
+    .map_err(|e| failed(id, &e))?;
+    if let Some(status) = took {
+        return Err((
+            EX_BAD_CALL,
+            format!("agent-ask: {id} is {status}; only a pending ask's question is edited"),
+        ));
+    }
+    queue_changed(root);
+    Ok(format!("edited {id}"))
 }
 
 /// Stamp `resumed_at` on ask `id`, so it leaves the `resumable` queue. A producer marks before it
@@ -375,28 +445,61 @@ mod tests {
         let (root, f) = ask(&s, "id: A1\nstatus: pending\n");
         let why = ["refused at post:".to_string(), "a\tb\n  c ".to_string()];
         assert_eq!(
-            close_ask(&root, "cancelled", "A1", &why, NOW).unwrap(),
+            close_ask(&root, "cancelled", ("A1", "human"), &why, NOW).unwrap(),
             "cancelled A1"
         );
         let at = local_iso(NOW);
         assert_eq!(
             text(&f),
-            format!("id: A1\nstatus: cancelled\nclosed_at: {at}\nclosed_reason: refused at post: a b c\n")
+            format!("id: A1\nstatus: cancelled\nclosed_at: {at}\nclosed_reason: refused at post: a b c\nclosed_by: human\n")
         );
         assert!(marker(&root, ".changed"));
-        close_ask(&root, "cancelled", "A1", &[String::new()], NOW).unwrap();
+        close_ask(&root, "cancelled", ("A1", ""), &[String::new()], NOW).unwrap();
         assert!(
-            text(&f).ends_with("closed_reason: \n"),
+            text(&f).contains("closed_reason: \n"),
             "an empty reason is still written"
         );
         assert_eq!(
-            close_ask(&root, "cancelled", "", &[], NOW).unwrap_err().0,
+            close_ask(&root, "cancelled", ("", ""), &[], NOW)
+                .unwrap_err()
+                .0,
             2
         );
         assert_eq!(
-            close_ask(&root, "cancelled", "nope", &[], NOW).unwrap_err(),
+            close_ask(&root, "cancelled", ("nope", ""), &[], NOW).unwrap_err(),
             (1, "agent-ask: no ask 'nope'".into())
         );
+    }
+
+    #[test]
+    fn restore_takes_a_dropped_ask_back_to_pending_and_refuses_any_other() {
+        let s = Scratch::new("state-restore");
+        let (root, f) = ask(&s, "id: A1\nstatus: pending\nquestion: q\n");
+        close_ask(&root, "cancelled", ("A1", "human"), &["stale".into()], NOW).unwrap();
+        assert_eq!(restore_ask(&root, "A1").unwrap(), "restored A1");
+        assert_eq!(text(&f), "id: A1\nstatus: pending\nquestion: q\n");
+        // NEGATIVE CONTROL: a pending (or answered) ask is not restored, and is left as it is.
+        assert_eq!(restore_ask(&root, "A1").unwrap_err().0, 2);
+        assert_eq!(text(&f), "id: A1\nstatus: pending\nquestion: q\n");
+        assert_eq!(restore_ask(&root, "").unwrap_err().0, 2);
+        assert_eq!(restore_ask(&root, "nope").unwrap_err().0, 1);
+    }
+
+    #[test]
+    fn edit_rewrites_a_pending_question_on_one_line_only() {
+        let s = Scratch::new("state-edit");
+        let (root, f) = ask(&s, "id: A1\nstatus: pending\nquestion: old\n");
+        let to = ["new\nwords".to_string(), "here".to_string()];
+        assert_eq!(edit_ask(&root, "A1", &to).unwrap(), "edited A1");
+        assert_eq!(
+            text(&f),
+            "id: A1\nstatus: pending\nquestion: new words here\n"
+        );
+        assert_eq!(edit_ask(&root, "A1", &[]).unwrap_err().0, 2);
+        // NEGATIVE CONTROL: a closed ask keeps its question.
+        close_ask(&root, "cancelled", ("A1", ""), &[], NOW).unwrap();
+        assert_eq!(edit_ask(&root, "A1", &["x".into()]).unwrap_err().0, 2);
+        assert!(text(&f).contains("question: new words here\n"));
     }
 
     #[test]

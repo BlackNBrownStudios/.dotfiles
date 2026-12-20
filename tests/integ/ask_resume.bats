@@ -90,7 +90,7 @@ calls() { cat "$NOTES_FIXTURE/calls.log" 2>/dev/null; }
 
 @test "a cancelled ask is never resumable, however it was answered" {
   local id; id="$(gate alpha)"
-  "$AGENT_ASK" cancel "$id" >/dev/null 2>&1
+  "$AGENT_ASK" drop "$id" >/dev/null 2>&1
   run "$AGENT_ASK" resumable alpha
   assert_output ''
 }

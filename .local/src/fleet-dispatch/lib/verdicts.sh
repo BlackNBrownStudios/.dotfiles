@@ -279,7 +279,7 @@ sheet_put() {
       --context "$SHEET_CTX - $line" -- "$SHEET_Q start, move to your sheet, or leave each $p agent row below?" </dev/null 2>/dev/null | tail -n 1)
   [[ $aid =~ ^[A-Za-z0-9_-]+$ ]] || return 1
   if ! sheet_gate_all "$prof" "$p" "ask/$aid/$kind" "$gate" "$@"; then
-    agent-ask cancel "$aid" "fleet-dispatch could not gate row $* on it" </dev/null >/dev/null 2>&1
+    agent-ask drop "$aid" "fleet-dispatch could not gate row $* on it" </dev/null >/dev/null 2>&1
     return 1
   fi
   sheet_of[$prof/$p]=$aid

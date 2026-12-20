@@ -1,4 +1,4 @@
-//! `notes report add|list|read|archive|migrate`: the one writer and reader of the reports agents
+//! `notes report add|list|show|edit|drop|restore|dropped|read|archive|migrate`: the one writer and reader of the reports agents
 //! file for the human, which live in `~/.notes/inbox/` and nothing else does.
 //!
 //! The inbox holds one folder per day, `inbox/<date>/<slug>.md`, each file a **report**
@@ -10,6 +10,9 @@
 //! list, and `list --all` reads them too:
 //!   - a **digest**: frontmatter `generated: true` (the briefing, agents, shipped, infra-cleanup);
 //!   - a **capture**: anything else, the human's own pastes and notes.
+//!
+//! Dropped is a state too: `drop` stamps `dropped: <why> <day> by <who>` in the frontmatter, so
+//! `list` and the inbox page leave the report out, `dropped` lists it and `restore` clears it.
 //!
 //! Read and archived are states on a report, not file moves: `read:` is set by [`read`], and a
 //! report is in the stream while it is today's or unread and under [`STREAM_DAYS`] old. Every
@@ -82,6 +85,30 @@ pub enum Cmd {
         #[arg(long, conflicts_with = "unread")]
         all: bool,
     },
+    /// Print a report's file by its id (`<date>-<slug>`), dropped or not
+    Show { id: String },
+    /// Rewrite a report's summary, the lines the inbox page shows (`add --slug` revises the body)
+    Edit {
+        id: String,
+        /// The new summary, 1-5 lines
+        #[arg(long, value_name = "WORDS")]
+        to: String,
+    },
+    /// Take a report off the inbox page and the Reports tab, stamped with why, the day and who
+    Drop {
+        id: String,
+        /// Why it goes: `done`, `stale`, `dup <id>`, or any words
+        #[arg(long, value_name = "REASON")]
+        why: String,
+    },
+    /// Put a dropped report back
+    Restore { id: String },
+    /// The dropped reports, newest drop first: day, who, why, id, title
+    Dropped {
+        /// One JSON object per line
+        #[arg(long)]
+        json: bool,
+    },
     /// Mark a report read by its id (`<date>-<slug>`)
     Read { id: String },
     /// Move past days out of the live folders: inbox days before today into `inbox/archive/`,
@@ -147,6 +174,39 @@ pub fn run(p: &Profile, log: &Logger, cmd: Cmd) -> Result<i32> {
                     println!("{}", e.json(p, now.date_naive()));
                 } else {
                     println!("{}", e.line());
+                }
+            }
+            Ok(0)
+        }
+        Cmd::Show { id } => {
+            print!("{}", show(p, &id)?);
+            Ok(0)
+        }
+        Cmd::Edit { id, to } => {
+            let e = edit(p, log, &id, &to, now)?;
+            println!("{}", e.path.display());
+            refresh_inbox(p, log);
+            Ok(0)
+        }
+        Cmd::Drop { id, why } => {
+            let by = crate::line_store::who();
+            let e = drop(p, log, &id, &why, &by, now)?;
+            println!("dropped {id}: {}", e.dropped);
+            refresh_inbox(p, log);
+            Ok(0)
+        }
+        Cmd::Restore { id } => {
+            restore(p, log, &id)?;
+            println!("restored {id}");
+            refresh_inbox(p, log);
+            Ok(0)
+        }
+        Cmd::Dropped { json } => {
+            for e in dropped(p) {
+                if json {
+                    println!("{}", e.dropped_json());
+                } else {
+                    println!("{}", e.dropped_tsv());
                 }
             }
             Ok(0)
@@ -380,6 +440,8 @@ pub struct Entry {
     pub created: String,
     pub updated: String,
     pub read: String,
+    /// The drop's stamp, `<why> <day> by <who>`; empty for a report not dropped.
+    pub dropped: String,
 }
 
 impl Entry {
@@ -419,6 +481,7 @@ impl Entry {
             "created": self.created,
             "updated": self.updated,
             "read": (!self.read.is_empty()).then_some(&self.read),
+            "dropped": (!self.dropped.is_empty()).then_some(&self.dropped),
             "stream": self.stream(today),
             "target": self.target(p),
             "path": self.path.display().to_string(),
@@ -433,6 +496,36 @@ impl Entry {
             (k, _, _) => k.word(),
         };
         format!("{}  {:<9}  {}  {}", self.day, state, self.id(), self.title)
+    }
+
+    /// The why, day and who of the drop's stamp.
+    fn drop_parts(&self) -> (String, Option<NaiveDate>, String) {
+        let words: Vec<String> = self
+            .dropped
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        crate::line_store::stamp_parts(&words)
+    }
+
+    /// `dropped`'s row: `day TAB who TAB why TAB id TAB title`, the line stores' shape with the
+    /// id before the title, `-` for an undated stamp.
+    fn dropped_tsv(&self) -> String {
+        let (why, on, by) = self.drop_parts();
+        let on = on.map_or_else(|| "-".into(), |d| d.format("%Y-%m-%d").to_string());
+        format!("{on}\t{by}\t{why}\t{}\t{}", self.id(), self.title)
+    }
+
+    fn dropped_json(&self) -> Value {
+        let (why, on, by) = self.drop_parts();
+        json!({
+            "id": self.id(),
+            "title": self.title,
+            "why": why,
+            "day": on.map(|d| d.format("%Y-%m-%d").to_string()),
+            "by": by,
+            "path": self.path.display().to_string(),
+        })
     }
 
     /// The summary's first line, for the inbox page.
@@ -483,6 +576,7 @@ fn entry(day: NaiveDate, path: &Path) -> Option<Entry> {
             created: get("created"),
             updated: get("updated"),
             read: get("read"),
+            dropped: get("dropped"),
         }
     } else {
         let at = mtime(path);
@@ -498,6 +592,7 @@ fn entry(day: NaiveDate, path: &Path) -> Option<Entry> {
             created: at.clone(),
             updated: at,
             read: String::new(),
+            dropped: String::new(),
         }
     })
 }
@@ -686,6 +781,9 @@ fn render(e: &Entry, body: &str) -> String {
     s.push_str(&format!("created: {}\n", e.created));
     s.push_str(&format!("updated: {}\n", e.updated));
     s.push_str(&format!("read: {}\n", crate::md::yaml_quote(&e.read)));
+    if !e.dropped.is_empty() {
+        s.push_str(&format!("dropped: {}\n", crate::md::yaml_quote(&e.dropped)));
+    }
     s.push_str(&format!("---\n\n# {}\n\n", e.title));
     let body = body.trim();
     if !body.is_empty() {
@@ -744,7 +842,9 @@ pub fn add(
     {
         let _lock = p.lock(LOCK)?;
         let at = stamp(now);
-        let created = match fs::read_to_string(&path) {
+        // A revision keeps its first filing time and the human's drop: re-filing does not
+        // bring back a report they took off the page.
+        let (created, dropped) = match fs::read_to_string(&path) {
             Ok(old) => {
                 let fm = frontmatter(&old).unwrap_or_default();
                 if fm.get("kind").map(String::as_str) != Some("report") {
@@ -753,9 +853,13 @@ pub fn add(
                         path.display()
                     );
                 }
-                fm.get("created").cloned().unwrap_or_else(|| at.clone())
+                let keep = |k: &str| fm.get(k).cloned();
+                (
+                    keep("created").unwrap_or_else(|| at.clone()),
+                    keep("dropped").unwrap_or_default(),
+                )
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => at.clone(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (at.clone(), String::new()),
             Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
         };
         let e = Entry {
@@ -770,6 +874,7 @@ pub fn add(
             created,
             updated: at,
             read: String::new(),
+            dropped,
         };
         fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
         md::write_atomic(&path, &render(&e, &body))?;
@@ -790,7 +895,7 @@ pub fn list(p: &Profile, since: Option<NaiveDate>, unread: bool, all: bool) -> V
         .into_iter()
         .filter(|(d, _)| keep(d))
         .flat_map(|(d, dir)| dir_entries(d, &dir))
-        .filter(|e| e.kind == Kind::Report)
+        .filter(|e| e.kind == Kind::Report && e.dropped.is_empty())
         .filter(|e| !unread || e.unread())
         .collect();
     if all {
@@ -824,6 +929,101 @@ fn find(p: &Profile, id: &str) -> Result<Entry> {
         Some(e) => bail!("{} is not a report", e.path.display()),
         None => bail!("no report {id}"),
     }
+}
+
+/// The report `id`'s file as written.
+pub fn show(p: &Profile, id: &str) -> Result<String> {
+    let e = find(p, id)?;
+    fs::read_to_string(&e.path).with_context(|| format!("reading {}", e.path.display()))
+}
+
+/// Rewrite the report `id` under the lock with `change` applied to its fields, the body kept.
+fn rewrite(p: &Profile, id: &str, change: impl FnOnce(&mut Entry) -> Result<()>) -> Result<Entry> {
+    let _lock = p.lock(LOCK)?;
+    let mut e = find(p, id)?;
+    let content =
+        fs::read_to_string(&e.path).with_context(|| format!("reading {}", e.path.display()))?;
+    let body = clean_body(&content)?;
+    change(&mut e)?;
+    md::write_atomic(&e.path, &render(&e, &body))?;
+    Ok(e)
+}
+
+/// Replace the report `id`'s summary with `to` (1 to [`MAX_SUMMARY_LINES`] ASCII lines).
+pub fn edit(
+    p: &Profile,
+    log: &Logger,
+    id: &str,
+    to: &str,
+    now: DateTime<FixedOffset>,
+) -> Result<Entry> {
+    ascii("--to", to)?;
+    let summary = summary_lines(to)?.join("\n");
+    let e = rewrite(p, id, |e| {
+        e.summary = summary;
+        e.updated = stamp(now);
+        Ok(())
+    })?;
+    log.info("report", &format!("edited {id}"));
+    Ok(e)
+}
+
+/// Drop the report `id`: stamp `dropped: <why> <day> by <by>`, so `list` and the inbox page
+/// leave it out. A report already dropped is refused, its first stamp kept.
+pub fn drop(
+    p: &Profile,
+    log: &Logger,
+    id: &str,
+    why: &str,
+    by: &str,
+    now: DateTime<FixedOffset>,
+) -> Result<Entry> {
+    let why = crate::line_store::reason(why)?;
+    ascii("--why", &why)?;
+    let words = crate::line_store::Stamp {
+        why: &why,
+        on: now.date_naive(),
+        by,
+    }
+    .words();
+    let e = rewrite(p, id, |e| {
+        if !e.dropped.is_empty() {
+            bail!("{id} is already dropped: {}", e.dropped);
+        }
+        e.dropped = words;
+        Ok(())
+    })?;
+    log.info("report", &format!("dropped {id}: {}", e.dropped));
+    Ok(e)
+}
+
+/// Clear the report `id`'s drop, putting it back in `list` and on the inbox page.
+pub fn restore(p: &Profile, log: &Logger, id: &str) -> Result<Entry> {
+    let e = rewrite(p, id, |e| {
+        if e.dropped.is_empty() {
+            bail!("{id} is not dropped; only a dropped report is restored");
+        }
+        e.dropped.clear();
+        Ok(())
+    })?;
+    log.info("report", &format!("restored {id}"));
+    Ok(e)
+}
+
+/// Every dropped report across the inbox days, newest drop first, then newest day first.
+pub fn dropped(p: &Profile) -> Vec<Entry> {
+    let mut out: Vec<Entry> = days_in(&p.inbox(), 1)
+        .into_iter()
+        .flat_map(|(d, dir)| dir_entries(d, &dir))
+        .filter(|e| e.kind == Kind::Report && !e.dropped.is_empty())
+        .collect();
+    out.sort_by(|a, b| {
+        b.drop_parts()
+            .1
+            .cmp(&a.drop_parts().1)
+            .then_with(|| b.day.cmp(&a.day))
+    });
+    out
 }
 
 /// Mark the report `id` read (kept as first read when it already is). Returns its file.

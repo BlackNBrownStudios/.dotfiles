@@ -782,7 +782,7 @@ declare -gA HOST_PROBE=() HOST_TAKEN=() HOST_ROOM=() HOST_HARN=() HOST_HARN_WHY=
 # not this way or not yet, so the row joins its board's decision sheet, recommended leave, the answer as its
 # why (plan naur P4: the human decides it with the rest, never an unfile). An answered decision sheet is settled line by
 # line (settle_sheet_line), and a #ask/<id>/left gate is the human's leave, never settled. A missing ask
-# stays for starved (stuck_rows) and a person. A cancelled ask (nobody decided: agent-ask cancel has no
+# stays for starved (stuck_rows) and a person. A cancelled ask (nobody decided: agent-ask drop has no
 # actor, ar-3863, 2026-11-19) cancelled because it joined an older ask, or as a duplicate of an answered
 # one, moves its rows' gate to that ask. Any other cancel
 # sets no hold, which only a person clears (ar-4646: ucp-463 sat held on work #2129 had merged): a

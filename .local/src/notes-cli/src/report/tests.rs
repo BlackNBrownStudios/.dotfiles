@@ -502,3 +502,120 @@ fn frontmatter_reads_quoted_values_and_blocks() {
     assert_eq!(frontmatter("---\na: b\n---\nx\n---\n").unwrap().len(), 1);
     assert!(frontmatter("# T\n").is_none());
 }
+
+/// Drop takes a report off `list` and the inbox page with a stamp, `dropped` lists it newest
+/// drop first, a same-slug revision keeps the drop, and restore puts it back; edit rewrites the
+/// summary and keeps the body.
+#[test]
+fn drop_restore_dropped_edit_and_show() {
+    let (dir, p, log) = vault("drop");
+    let (path, id) = add(
+        &p,
+        &log,
+        &new("Disk report", "disk at 80%", "2026-12-19"),
+        at("2026-12-19T07:00:00-08:00"),
+    )
+    .unwrap();
+    let (_, other) = add(
+        &p,
+        &log,
+        &new("CI report", "all green", "2026-12-20"),
+        at("2026-12-20T07:00:00-08:00"),
+    )
+    .unwrap();
+
+    let e = edit(
+        &p,
+        &log,
+        &id,
+        "disk at 85%\nprune soon",
+        at("2026-12-19T08:00:00-08:00"),
+    )
+    .unwrap();
+    assert_eq!(e.summary, "disk at 85%\nprune soon");
+    let text = show(&p, &id).unwrap();
+    assert!(
+        text.contains("summary: |-\n  disk at 85%\n  prune soon\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("updated: 2026-12-19T08:00:00-08:00\n"),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("# Disk report\n\nDetail line.\n"),
+        "the body is kept: {text}"
+    );
+    assert!(edit(&p, &log, &id, "", at("2026-12-19T08:00:00-08:00")).is_err());
+
+    assert!(
+        drop(&p, &log, &id, " ", "human", at("2026-12-20T09:00:00-08:00")).is_err(),
+        "a drop needs a why"
+    );
+    drop(
+        &p,
+        &log,
+        &id,
+        "stale",
+        "human",
+        at("2026-12-20T09:00:00-08:00"),
+    )
+    .unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(
+        text.contains("\ndropped: \"stale 2026-12-20 by human\"\n"),
+        "{text}"
+    );
+    let ids: Vec<String> = list(&p, None, false, false).iter().map(Entry::id).collect();
+    assert_eq!(ids, std::slice::from_ref(&other), "a dropped report leaves the list");
+    assert!(inbox_lines(&p, d("2026-12-20"))
+        .iter()
+        .all(|l| !l.contains("Disk report")));
+    assert!(show(&p, &id).is_ok(), "show still finds a dropped report");
+    assert!(drop(
+        &p,
+        &log,
+        &id,
+        "again",
+        "human",
+        at("2026-12-20T09:00:00-08:00")
+    )
+    .is_err());
+
+    drop(
+        &p,
+        &log,
+        &other,
+        "done",
+        "ar-1",
+        at("2026-12-21T09:00:00-08:00"),
+    )
+    .unwrap();
+    let rows: Vec<String> = dropped(&p).iter().map(Entry::dropped_tsv).collect();
+    assert_eq!(
+        rows,
+        [
+            format!("2026-12-21\tar-1\tdone\t{other}\tCI report"),
+            format!("2026-12-20\thuman\tstale\t{id}\tDisk report"),
+        ]
+    );
+    assert_eq!(dropped(&p)[0].dropped_json()["by"], "ar-1");
+
+    // A same-slug revision is new content, but the human's drop stands.
+    add(
+        &p,
+        &log,
+        &new("Disk report", "disk at 90%", "2026-12-19"),
+        at("2026-12-20T10:00:00-08:00"),
+    )
+    .unwrap();
+    assert_eq!(dropped(&p).len(), 2);
+
+    restore(&p, &log, &id).unwrap();
+    assert!(!fs::read_to_string(&path).unwrap().contains("dropped:"));
+    let ids: Vec<String> = list(&p, None, false, false).iter().map(Entry::id).collect();
+    assert_eq!(ids, std::slice::from_ref(&id));
+    // NEGATIVE CONTROL: a report not dropped is not restored.
+    assert!(restore(&p, &log, &id).is_err());
+    let _ = fs::remove_dir_all(dir);
+}

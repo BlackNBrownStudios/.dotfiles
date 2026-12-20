@@ -101,7 +101,7 @@ TRIAGE_CANCEL_WHY='the red cleared or agents are trying it again (fleet-bench tr
 triage_spent_write() {
   mkdir -p "$(dirname "$TRIAGE_SPENT_FILE")" || return 0
   # The ask of a cause that left (it cleared, or its tries aged out so agents try again) needs the human
-  # no longer: cancel it while it is still pending, so Needs you never holds a red that needs nobody.
+  # no longer: drop it while it is still pending, so Needs you never holds a red that needs nobody.
   local id left kept done=' '
   # An ask a cause still spent carries (one family's reds share one) stays, and a shared one is cancelled once.
   left=$(awk -F'\t' 'NR == FNR { if (NF) { now[$1] = 1; if ($3 != "") kept[$3] = 1 }; next } $3 != "" && !($1 in now) { print $1 "\t" $3 (($3 in kept) ? "\tkept" : "") }' <(printf '%s\n' "$1") "$TRIAGE_SPENT_FILE" 2>/dev/null)
@@ -109,8 +109,8 @@ triage_spent_write() {
     [ -n "$id" ] && [ -z "$kept" ] && [[ "$done" != *" $id "* ]] || continue
     done+="$id "
     grep -q '^status: pending' <<<"$($TRIAGE_ASK_CMD show "$id" 2>/dev/null)" || continue
-    $TRIAGE_ASK_CMD cancel "$id" "$TRIAGE_CANCEL_WHY" >/dev/null 2>&1 ||
-      say "triage: could not cancel the ask $id of a red that left"
+    $TRIAGE_ASK_CMD drop "$id" "$TRIAGE_CANCEL_WHY" >/dev/null 2>&1 ||
+      say "triage: could not drop the ask $id of a red that left"
   done <<<"$left"
   triage_held_write "$1" "$left"
   # A failed write says so and leaves no temp file; the old file then ages into reds_spent=?.

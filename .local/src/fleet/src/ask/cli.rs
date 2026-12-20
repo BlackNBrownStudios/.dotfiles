@@ -1,5 +1,5 @@
 //! agent-ask, all of it: `main` is the tool. The read verbs (`list`, `count`, `show`, `decision`,
-//! `answer-names`, `resumable`) run here on agent-core's `Ask`, the one reader of an ask file; every
+//! `answer-names`, `resumable`, `dropped`) run here on agent-core's `Ask`, the one reader of an ask file; every
 //! other verb is a `store` op of the same name (`STORE_VERBS`), so a verb and its op are one code
 //! path. `--help` prints `usage.txt`; the design behind the verbs is `.config/agent-ask/README.md`.
 //! `store` is also callable by name (`agent-ask store <op> [-- words]`, what judge-eval and the
@@ -8,7 +8,7 @@
 //! - `named-options OPTIONS TEXT`: each option of `a|b|c` the text names, one a line.
 //! - `picks`: `id TAB options TAB answer` rows on stdin -> `id TAB option` for each answer that
 //!   names exactly one option (the judge's scoring reads them in one call, not one per ask).
-//! - `drop [--held] FILE KEY...`: remove those keys' lines in one locked rewrite; `--held`: the
+//! - `unset [--held] FILE KEY...`: remove those keys' lines in one locked rewrite; `--held`: the
 //!   caller holds the project's lock already.
 //! - `queue-changed`: touch the store's `.changed` marker.
 //! - `live-rules`: the live judge cells (ops.rs).
@@ -33,6 +33,7 @@ const VERBS: &[(&str, crate::front::Verb)] = &[
     ("decision", decision_verb),
     ("answer-names", answer_names_verb),
     ("resumable", resumable_verb),
+    ("dropped", dropped_verb),
     ("typed", typed_verb),
     ("harness-prefixes", harness_prefixes_verb),
     ("launch-ready", launch_ready_verb),
@@ -246,6 +247,44 @@ fn resumable_verb(args: &[String]) -> i32 {
     0
 }
 
+/// `closed_at TAB by TAB reason TAB id TAB project TAB question` for each dropped ask of the
+/// project `args[0]` names (`--all`: every project; none: the caller's), newest first: the store
+/// contract's `dropped` (a drop stores `status: cancelled`; `restore` takes one back). An ask
+/// dropped before `closed_by` existed reads `-`.
+fn dropped_in(root: &Path, args: &[String], here: impl Fn() -> String) -> String {
+    let key = args
+        .first()
+        .filter(|k| !k.is_empty())
+        .cloned()
+        .unwrap_or_else(here);
+    let mut rows: Vec<(String, String)> = asks::files(root, scope_of(&key))
+        .iter()
+        .filter_map(|p| Ask::read(p))
+        .filter(|a| a.get("status") == "cancelled")
+        .map(|a| {
+            let by = Some(a.get("closed_by"))
+                .filter(|b| !b.is_empty())
+                .unwrap_or("-");
+            let at = a.get("closed_at").to_string();
+            let row = format!(
+                "{at}\t{by}\t{}\t{}\t{}\t{}\n",
+                a.get("closed_reason"),
+                a.get("id"),
+                a.get("project"),
+                a.get("question")
+            );
+            (at, row)
+        })
+        .collect();
+    rows.sort_by(|a, b| b.cmp(a));
+    rows.into_iter().map(|(_, r)| r).collect()
+}
+
+fn dropped_verb(args: &[String]) -> i32 {
+    print(&dropped_in(&asks::root(), args, here));
+    0
+}
+
 /// `typed <text...>`: exit 0 when the tables say the text is not the human typing (a prompt the
 /// fleet types or a notice the harness submits: what `settle-session` checks), 1 when neither
 /// does, 2 with the reason on stderr when a table has no entries.
@@ -365,14 +404,14 @@ fn dispatch(c: &Call) -> Result<Out, String> {
                 .map_err(|e| format!("picks: stdin: {e}"))?;
             Ok((picks(&rows), 0))
         }
-        "drop" => {
+        "unset" => {
             let file = c.word(0, "a file")?;
             let keys = &c.words[1..];
             let held = c.flag("--held").is_some();
             Ok(match drop::drop_keys(Path::new(file), keys, held) {
                 Ok(()) => (String::new(), 0),
                 Err(e) => {
-                    eprintln!("agent-ask: store: drop {file}: {e}");
+                    eprintln!("agent-ask: store: unset {file}: {e}");
                     (String::new(), EX_MISSING)
                 }
             })
@@ -419,7 +458,9 @@ const STORE_VERBS: &[&str] = &[
     "answer",
     "return",
     "said",
-    "cancel",
+    "drop",
+    "restore",
+    "edit",
     "released",
     "settle-session",
     "unpark",
@@ -746,7 +787,7 @@ mod tests {
         assert_eq!(run(&["parked", "/no/such"]).unwrap().1, 1);
         let a2 = format!("{r}/demo/A2.md");
         assert_eq!(
-            run(&["drop", "--", &a2, "answer", "answered_by"])
+            run(&["unset", "--", &a2, "answer", "answered_by"])
                 .unwrap()
                 .1,
             0
@@ -759,7 +800,7 @@ mod tests {
             "{left}"
         );
         assert_eq!(
-            run(&["drop", "--held", "--", &format!("{r}/demo/none.md"), "x"])
+            run(&["unset", "--held", "--", &format!("{r}/demo/none.md"), "x"])
                 .unwrap()
                 .1,
             1
@@ -802,6 +843,39 @@ mod tests {
         let mut all: Vec<_> = ids(&go(&["--all"])).iter().map(|s| s.to_string()).collect();
         all.sort();
         assert_eq!(all, ["R1", "R5"]);
+        assert_eq!(go(&["nobody"]), "");
+    }
+
+    #[test]
+    fn dropped_lists_cancelled_asks_newest_first_with_who_and_why() {
+        let s = Scratch::new("ask-dropped");
+        let root = s.0.join("asks");
+        write(
+            &root.join("alpha/D1.md"),
+            "id: D1\nproject: alpha\nstatus: cancelled\nclosed_at: 2026-12-01T10:00:00+00:00\nclosed_reason: dup\nclosed_by: human\nquestion: old?\n",
+        );
+        write(
+            &root.join("alpha/D2.md"),
+            "id: D2\nproject: alpha\nstatus: cancelled\nclosed_at: 2026-12-02T10:00:00+00:00\nclosed_reason: stale\nquestion: new?\n",
+        );
+        write(
+            &root.join("alpha/P1.md"),
+            "id: P1\nproject: alpha\nstatus: pending\nquestion: open?\n",
+        );
+        write(
+            &root.join("beta/D3.md"),
+            "id: D3\nproject: beta\nstatus: cancelled\nclosed_at: 2026-12-03T10:00:00+00:00\nquestion: b?\n",
+        );
+        let go = |a: &[&str]| dropped_in(&root, &args(a), || "alpha".into());
+        assert_eq!(
+            go(&[]),
+            "2026-12-02T10:00:00+00:00\t-\tstale\tD2\talpha\tnew?\n\
+             2026-12-01T10:00:00+00:00\thuman\tdup\tD1\talpha\told?\n"
+        );
+        let all = go(&["--all"]);
+        let order: Vec<_> = all.lines().filter_map(|l| l.split('\t').nth(3)).collect();
+        assert_eq!(order, ["D3", "D2", "D1"]);
+        // NEGATIVE CONTROL: a project with no dropped ask lists nothing.
         assert_eq!(go(&["nobody"]), "");
     }
 
