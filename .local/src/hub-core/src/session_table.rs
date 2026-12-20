@@ -1332,7 +1332,7 @@ mod tests {
     }
 
     #[test]
-    fn the_feed_drops_an_ended_row_from_before_midnight() {
+    fn the_feed_keeps_the_week_and_drops_an_ended_row_from_before_it() {
         struct R;
         impl Runner for R {
             fn run(&self, argv: &[String]) -> Result<String, String> {
@@ -1342,6 +1342,7 @@ mod tests {
                     _ => [
                         json!({"session_id":"now","updated_epoch":now}),
                         json!({"session_id":"two days ago","updated_epoch":now - 2 * 86_400}),
+                        json!({"session_id":"eight days ago","updated_epoch":now - 8 * 86_400}),
                     ]
                     .map(|v| v.to_string())
                     .join("\n"),
@@ -1350,7 +1351,7 @@ mod tests {
         }
         let f = super::feed(&R, Path::new("/nonexistent"));
         let ids: Vec<&str> = f.ended.iter().map(|e| e.session_id.as_str()).collect();
-        assert_eq!(ids, ["now"]);
+        assert_eq!(ids, ["now", "two days ago"]);
     }
 
     #[test]
