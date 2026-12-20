@@ -164,7 +164,7 @@ fn canary_batch(r: &Value) -> String {
 }
 
 /// The entry's `canary_base`: claude as dispatch runs it, no pinned effort, the full context.
-fn canary_base(r: &Value) -> bool {
+pub(super) fn canary_base(r: &Value) -> bool {
     let claude = Value::Str("claude".into());
     let none = Value::Str(String::new());
     let full = Value::Str("full".into());

@@ -3,7 +3,7 @@
 //! stall and a full disk went unnamed), then the state's own lines and the pace, then the checks.
 //!
 //! The shepherd skill's nudge rules (steps 3 and 4), by each bucket's actor in the fleet-states.md
-//! bucket table and the row's close verdict: a kept row (kept.jq) is not nudged; a row whose close
+//! bucket table and the row's close verdict: a kept row (`rows::kept`) is not nudged; a row whose close
 //! verdict is now is close_sample's alone; a row holding an open ask it filed is left alone, its
 //! window being where the question waits; a STALLED row not yet closable gets its bucket nudge once
 //! (a blind one gets none and no takeover: ar-8381), and so does a DONE or LANDED row the close flow
