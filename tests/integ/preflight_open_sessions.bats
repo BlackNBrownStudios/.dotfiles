@@ -24,8 +24,8 @@ setup() {
 
   DEPLOY="$SANDBOX/shared-hooks"
   mkdir -p "$DEPLOY"
-  cp "$REPO_ROOT/.config/shared-hooks/session-preflight.sh" \
-     "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$DEPLOY/"
+  cp "$REPO_ROOT/.config/shared-hooks/session-preflight.sh" "$DEPLOY/"
+  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$DEPLOY/"
 
   export FLEET_STATE_FILE="$SANDBOX/state.json" PREFLIGHT_AGENT_CORE="$REPO_ROOT/.local/bin/agent-core"
 }

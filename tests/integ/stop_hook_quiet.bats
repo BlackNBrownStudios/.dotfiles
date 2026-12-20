@@ -28,7 +28,8 @@ setup() {
 
   # The subject sources this by absolute $HOME path, mirroring the stow layout.
   mkdir -p "$HOME/.config/shared-hooks"
-  cp "$REPO_ROOT/.config/shared-hooks/"{project-name.sh,stop-session-changes.py} "$HOME/.config/shared-hooks/"
+  cp "$REPO_ROOT/.config/shared-hooks/stop-session-changes.py" "$HOME/.config/shared-hooks/"
+  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
   mkdir -p "$HOME/.local/lib"
   ln -s "$REPO_ROOT/.local/lib/agent-store.sh" "$HOME/.local/lib/agent-store.sh"   # the hook reads the spin-down store through it
   export SETTINGS_OVERRIDES="$SANDBOX/overrides" SETTINGS_HOOK_REPORT="$SANDBOX/hook-report.jsonl"
