@@ -61,8 +61,9 @@ claude() {
 # Claude Code reads OTEL_RESOURCE_ATTRIBUTES once, at start, so the project of the directory
 # it starts in is added here, per launch (claude-telemetry.sh says why not at shell start).
 _claude_launch() {
-    if command -v claude_telemetry_launch >/dev/null 2>&1; then
-        OTEL_RESOURCE_ATTRIBUTES="$(claude_telemetry_launch)" command claude "$@"
+    local a
+    if command -v claude_telemetry_launch >/dev/null 2>&1 && a="$(claude_telemetry_launch)"; then
+        OTEL_RESOURCE_ATTRIBUTES="$a" command claude "$@"
     else
         command claude "$@"
     fi
@@ -83,15 +84,15 @@ cl() {
         claude --permission-mode plan "$@"
         return
     fi
-    local acct=()
+    local acct=() a
     case "${1:-}" in
         --acct) acct=(--acct "${2:?cl: --acct needs an account name}"); shift 2 ;;
         --acct=*) acct=(--acct "${1#--acct=}"); shift ;;
         --lazer)
             shift
             ( unset CLAUDE_CONFIG_DIR AGENT_HARNESS   # a hand start is claude-lazer, not a parent pane's harness
-              command -v claude_telemetry_launch >/dev/null 2>&1 \
-                  && export OTEL_RESOURCE_ATTRIBUTES="$(claude_telemetry_launch)"
+              command -v claude_telemetry_launch >/dev/null 2>&1 && a="$(claude_telemetry_launch)" \
+                  && export OTEL_RESOURCE_ATTRIBUTES="$a"
               claude-lazer --permission-mode plan --allow-dangerously-skip-permissions "$@" )
             return ;;
     esac
