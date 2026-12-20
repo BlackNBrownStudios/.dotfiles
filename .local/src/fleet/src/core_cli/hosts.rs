@@ -1,12 +1,14 @@
 //! `agent-core hosts <verb>`: the fleet roster reads fleet-hosts.sh's functions wrap, over
-//! [`crate::hosts`]. The lib passes its defaults in the environment (FLEET_HOSTS_GROUP,
-//! FLEET_CI_HOSTS_GROUP, FLEET_FETCH_SECS, FLEET_ROSTER_MAX_SECS, FLEET_ROSTER_RETRY_SECS).
+//! [`crate::hosts`]. Each setting (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP, FLEET_FETCH_SECS,
+//! FLEET_ROSTER_MAX_SECS, FLEET_ROSTER_RETRY_SECS) is read from the environment, else
+//! [`crate::hosts::DEFAULTS`].
 //!
 //! - `repo`, `ref CHECKOUT`, `stamp CHECKOUT`, `inventory`: the roster's home-config checkout, the ref
 //!   it is read at, its fetch stamp, and where it is read from; exit 1 when there is none
 //! - `fresh CHECKOUT`: fetch the roster when due (always exit 0); `fetch`: fetch it now, exit 1 on failure
 //! - `list`, `cap`, `ci-only`: the roster's workers, every host with agent_cpus, and the
 //!   CI-only host names, one a line (nothing when it does not read)
+//! - `default NAME`: the default of one of those settings; exit 1 for any other name
 //! - `ssh-why HOST STDERR`: why an ssh call failed; exit 0 when the cause is lasting, 1 when passing
 //! - `panel-file`, `panel-publish TTL [SILENT...]` (the rows on stdin), `panel-snapshot` (exit 1 when
 //!   there is none within its ttl)
@@ -76,20 +78,12 @@ pub fn run(args: &[String]) -> i32 {
                 0
             }
             ("fetch", []) => i32::from(!hosts::fetch(&cfg, need(&cfg.timing)?.fetch_secs)),
-            ("list", []) => print_lines(
-                hosts::list(&cfg, &need(&cfg.group)?)
-                    .iter()
-                    .map(|h| h.to_json()),
-            ),
+            ("list", []) => print_lines(hosts::list(&cfg, &cfg.group).iter().map(|h| h.to_json())),
             ("cap", []) => print_lines(hosts::cap(&cfg).iter().map(|h| h.to_json())),
-            ("ci-only", []) => print_lines(hosts::ci_only(
-                &cfg,
-                &need(&cfg.group)?,
-                &need(&cfg.ci_group)?,
-            )),
+            ("ci-only", []) => print_lines(hosts::ci_only(&cfg, &cfg.group, &cfg.ci_group)),
+            ("default", [name]) => line(hosts::default_of(name).map(String::from)),
             ("ssh-why", [host, err]) => {
-                let (why, lasting) =
-                    hosts::ssh_why(host, err, &need(&cfg.group)?, hosts::agent_state);
+                let (why, lasting) = hosts::ssh_why(host, err, &cfg.group, hosts::agent_state);
                 print_lines([why]);
                 i32::from(!lasting)
             }
