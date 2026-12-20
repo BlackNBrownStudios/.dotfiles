@@ -93,16 +93,28 @@ fn awk_num(s: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// awk's `print` of a number: whole as an integer, else six significant digits.
+/// awk's `print` of a number: whole as an integer, else `%.6g` (six significant digits, exponent
+/// form below 1e-4 or from 1e6, trailing zeros dropped).
 fn awk_print(n: f64) -> String {
     if n.fract() == 0.0 && n.abs() < 1e16 {
         return format!("{}", n as i64);
     }
-    let mag = n.abs().log10().floor() as i32;
-    let places = (5 - mag).max(0) as usize;
-    let s = format!("{n:.places$}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    s.to_string()
+    let sci = format!("{n:.5e}");
+    let (mant, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let exp: i32 = exp.parse().unwrap_or(0);
+    let trim = |s: &str| {
+        if s.contains('.') {
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        } else {
+            s.to_string()
+        }
+    };
+    if !(-4..6).contains(&exp) {
+        let sign = if exp < 0 { '-' } else { '+' };
+        return format!("{}e{sign}{:02}", trim(mant), exp.abs());
+    }
+    let places = (5 - exp).max(0) as usize;
+    trim(&format!("{n:.places$}"))
 }
 
 /// `(<day cap>, <hour cap>)`: BUDGET_DAY_USD and MAX_CALLS_HOUR (or the defaults) plus today's
@@ -295,6 +307,10 @@ mod tests {
         assert_eq!(awk_print(12.5), "12.5");
         assert_eq!(awk_print(1.0 / 3.0), "0.333333");
         assert_eq!(awk_print(1234.5678), "1234.57");
+        assert_eq!(awk_print(100000.5), "100000");
+        assert_eq!(awk_print(2000000.5), "2e+06");
+        assert_eq!(awk_print(999999.5), "1e+06");
+        assert_eq!(awk_print(0.00001234), "1.234e-05");
     }
 
     #[test]

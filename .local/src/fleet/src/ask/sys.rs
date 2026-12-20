@@ -269,18 +269,6 @@ pub struct Ctx {
     vars: HashMap<String, String>,
 }
 
-/// This machine's short name, as fleet-hosts.sh sets it: FLEET_HOST, else the kernel's hostname
-/// up to its first dot.
-fn host() -> String {
-    std::env::var("FLEET_HOST")
-        .ok()
-        .filter(|h| !h.is_empty())
-        .unwrap_or_else(|| {
-            let raw = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
-            raw.trim().split('.').next().unwrap_or_default().to_string()
-        })
-}
-
 impl Ctx {
     /// Each setting's default, from `defaults.conf` with its `{name}` paths filled in. `bin` is
     /// `.local/bin`.
@@ -334,7 +322,7 @@ impl Ctx {
             ("EX_BUDGET", crate::EX_TEMPFAIL.to_string()),
             ("JUDGE_HARD_STOPS", judge_words("HARD_STOPS")),
             ("JUDGE_LEVELS", judge_words("LEVELS")),
-            ("FLEET_HOST", host()),
+            ("FLEET_HOST", crate::hosts::this_host()),
             (
                 "AGENTCTL_CALLS",
                 crate::calls::path().to_string_lossy().into_owned(),
