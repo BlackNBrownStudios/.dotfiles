@@ -13,7 +13,7 @@
 //! Each prints one line and exits 0.
 
 use super::{print_lines, usage};
-use crate::acct::accounts::shell_quote;
+use agent_core::conf::shell_quote;
 
 /// Drops a parent Claude session's identity: a tmux server started from inside one holds its id,
 /// CHILD_SESSION and ATTENDED flags and messaging socket.
