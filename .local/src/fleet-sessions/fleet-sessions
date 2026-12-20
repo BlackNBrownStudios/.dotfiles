@@ -84,7 +84,7 @@ sess_store() { "$SESSIONS_BIN/fleet-sessions" store "$@"; }
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/prom-textfile.sh"
 STATE_FILE=$("$SESSIONS_BIN/agent-core" state file) || exit 1   # the state document, its one spelling (agent-core)
-# The board counts a session's PRs the way the nightly outcomes do (so_session_prs, so_session_metrics' .prs).
+# The board counts a session's PRs the way the nightly outcomes do (agent-core transcript prs, in the session-prs store op).
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/session-outcomes.sh"
 # session-outcomes.sh brings edit-tools.sh. activity_line's "editing": a busy pane in one of these tools.

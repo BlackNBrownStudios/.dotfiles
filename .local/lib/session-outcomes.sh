@@ -23,8 +23,9 @@ SO_LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=agent-store.sh
 . "$SO_LIB/agent-store.sh" || return 1
 
-# SO_PR_JQ - the jq defs every harness's scan shares: the PR scan, and time_use_class (below), which counts a
-# session's test runs and CI polls. pr_cmd: a command that opens or merges
+# SO_PR_JQ - the jq defs the Codex, opencode and agy scans share: the PR scan, and time_use_class (below), which counts a
+# session's test runs and CI polls. A Claude transcript's PRs are agent-core `transcript prs` (transcript/prs.rs),
+# the same rule in Rust; a change to one changes both. pr_cmd: a command that opens or merges
 # a PR, `gh pr create|merge` in command position (at a line start, after a shell separator, `sh -c`
 # or `ssh host`, past assignments and wrappers like env, sudo, timeout, xargs), so a search or
 # quoted pattern naming it, whose output is often test fixtures, is not one; or a curl POST to a Forgejo `.../pulls` or
@@ -50,13 +51,6 @@ SO_PR_JQ='
                  (scan("https?://([^/\\s\"]+)/([^/\\s\"]+)/([^/\\s\"]+)/pulls/([0-9]+)") | select(.[0] != "github.com")
                   | {repo: "\(.[0])/\(.[1])/\(.[2])", number: (.[3] | tonumber)}) ] | unique;
 '
-# SO_PR_LINES: an ERE (grep -E, LC_ALL=C) for the raw transcript lines a PR claim can come from, a superset of what
-# so_transcript_metrics' prs reads: a `gh ... pr` call (pr_cmd's gh form and looked_at; the space between may be
-# JSON-escaped or non-ASCII), `/pull` (pr_refs' URLs, pr_cmd's curl form), "merged pull request" (pr_refs) and a
-# pr-link record. A claim read from any other text must widen it, or so_transcript_prs drops that claim;
-# session_outcomes_prs.bats compares the two readers on every PR fixture.
-SO_PR_LINES='gh([[:space:]]|\\[a-z]|\\u[0-9a-fA-F]{4}|[^ -~])+pr|/pull|erged pull request|pr-link'
-
 # time_use_class: which command is a test run (`test`), a CI poll (`gate`: every gate line, so agent-land
 # and `gh pr view` count too) or a build, by the gate, test and build lines of time-use.conf
 # (TIME_USE_CONF to read another), read when this file is sourced; a conf that yields no line is said on
@@ -107,8 +101,8 @@ SO_PR_JQ="$SO_PR_JQ
 
 # so_canon_ready - rc 0 when so_canon_init's values are in the environment (one check for every reader)
 so_canon_ready() { [ -n "${SO_CANON_ALIASES:-}" ]; }
-# so_canon_init MAP - the store host and the alias list, read once per run (so_canon_claims reads them
-# from SO_CANON_STORE and SO_CANON_ALIASES, or from MAP when unset). An unreadable MAP is rc 1; no MAP file
+# so_canon_init MAP - the store host and the alias list, read once per run (queue_join and so_rework_repos
+# read them from SO_CANON_STORE and SO_CANON_ALIASES). An unreadable MAP is rc 1; no MAP file
 # is no store host, so nothing is rewritten.
 so_canon_init() {
   SO_CANON_STORE=""
@@ -118,25 +112,8 @@ so_canon_init() {
   SO_CANON_ALIASES="$(printf '%s\n' "$hosts" | jq -Rc 'ascii_downcase | [splits("\\s+")] | map(select(. != ""))')" || return 1
   export SO_CANON_STORE SO_CANON_ALIASES
 }
-# so_canon_claims MAP - stdin: JSON values with a `prs` list of {repo, number} (a transcript's metrics, a
-# registry row). stdout: the same with a Forgejo claim's host rewritten to the PR store's. A Forgejo repo
-# is keyed `host/owner/repo` and the store holds it under MAP's `forges.forgejo` host (schedules-sync
-# repos), but a transcript prints the host that serves html_url, the public ROOT_URL, so every host
-# so_forgejo_hosts lists is an alias of the store's. A host that list lacks is kept, and its claim is
-# dropped by the caller's store read. One alias source: SO_FORGEJO_HOSTS, the list that also gates where
-# the token goes. A GitHub claim under a moved repo's old slug is the caller's (agentctl-session-outcomes
-# cmd_run_moved, through repo_moved), read only for a repo the store does not list.
-so_canon_claims() {
-  so_canon_ready || so_canon_init "$1" || return 1
-  # bounded: the forge host aliases, a few words
-  jq -c --arg store "$SO_CANON_STORE" --argjson al "$SO_CANON_ALIASES" '
-    def canon: if $store != "" and type == "string" and test("^[^/]+/[^/]+/[^/]+$") and (split("/")[0] | ascii_downcase | IN($al[]))
-               then ([$store] + split("/")[1:]) | join("/") else . end;
-    if type == "object" and (.prs | type) == "array" then .prs |= map(.repo |= canon) else . end'
-}
-
 # so_store_key MAP KEY - one PR-store key (host/owner/repo, or owner/repo) with a Forgejo alias host
-# mapped to MAP's store host, so_canon_claims' alias rule (agent-core forge::remote store_key). A key it
+# mapped to MAP's store host (agent-core forge::remote store_key; `fleet-forge canon-claims` maps a claim list). A key it
 # cannot map is printed as given.
 so_store_key() { fleet_forge store-key "$1" "$2"; }
 
@@ -160,21 +137,11 @@ so_mapped_repos() {
 }
 
 # so_transcript_metrics FILE - one pass over a transcript, one JSON object out.
-# A PR counts when a PR call's own result printed it (SO_PR_JQ), so a PR merely
-# viewed or pasted is not claimed, or when Claude Code wrote a pr-link record for it: that
-# record is how a PR made in a subagent, or whose output was persisted to a file, reaches
-# this transcript, since neither prints its URL in a tool result here. A subagent's PR the parent
-# then viewed loses its pr-link to the looked-at filter below, so so_session_metrics also reads
-# the subagents' own transcripts (so_subagent_prs). Claude Code also writes
-# a pr-link for a PR URL it only saw printed (a test's fixture o/r#99, session 5642f5f8), so `run`
-# drops a claim in a repo gh cannot resolve.
-# Claude Code also rewrites the record every turn after a `gh pr view` or `gh pr comment` of a
-# PR that is another session's (ar-2957 on #3239, whose own merged PR had no record), so a pr-link
-# for a PR such a command named, with no pr_cmd result printing it, is not claimed. The
-# command must run (not sit in a heredoc or quoted text) and name the PR as its first argument.
-# A PR of the session's own that it also viewed is still claimed by its body's session link:
-# so_session_links. (`run` also claims a PR whose body names the
-# session's own claude.ai/code link: so_session_links.)
+# prs is agent-core `transcript prs` (transcript/prs.rs): the PRs the session's PR calls printed and its
+# pr-link records name, its subagents' transcripts included. Claude Code also writes a pr-link for a PR URL
+# it only saw printed (a test's fixture o/r#99, session 5642f5f8), so `run` drops a claim in a repo gh
+# cannot resolve, and also claims a PR whose body names the session's own claude.ai/code link
+# (so_session_links). A transcript that read cannot open fails the call.
 # lessons_written counts corrections (the rule is "after ANY correction, update lessons");
 # most land as `cat >>` through Bash, not Edit, so both are counted. Malformed lines are skipped, not fatal:
 # a transcript cut off by a crash is the session this feed most needs to see.
@@ -194,23 +161,14 @@ so_mapped_repos() {
 # plan_gate counts ExitPlanMode calls and how many of them plan-standard.sh denied;
 # the human rejecting a plan is `denied` under hard_errors, not a gate denial.
 so_transcript_metrics() {
-  local m
-  m=$(jq -nR --slurpfile sigs <(printf '%s\n' "${2:-[]}") "$CLAUDE_END_JQ$SO_PR_JQ"'
+  local m prs
+  prs=$("$SO_LIB/../bin/agent-core" transcript prs "$1") || return 1
+  m=$(jq -nR --slurpfile prs <(printf '%s\n' "$prs") --slurpfile sigs <(printf '%s\n' "${2:-[]}") "$CLAUDE_END_JQ$SO_PR_JQ"'
     def text_of: if type == "string" then .
                  elif type == "array" then ([.[]? | .text? // empty] | join("\n"))
                  else "" end;
-    # The PRs a `gh pr view|comment` command names as {repo, number}: its first argument after the
-    # flags, a number or a /pull/N URL, with the repo from -R or the URL ("" when neither names one).
-    def looked_at:
-      time_use_unquoted as $u
-      | [ $u | match("'"$SO_TU_START"'gh\\s+pr\\s+(?:view|comment)\\b(?<rest>[^\\n;&|]*)"; "g").captures[]
-          | select(.name == "rest") | .string
-          | ((capture("(?:-R|--repo)[=\\s]+(?<r>\\S+)") | .r) // "") as $repo
-          | gsub("(?:-R|--repo)[=\\s]+\\S+"; " ") | gsub("\\s-\\S+"; " ")
-          | capture("^\\s*(?:https?://[^/\\s]+/(?<ur>[^/\\s]+/[^/\\s]+)/pull/)?(?<n>[0-9]+)(?![\\w-])")
-          | {repo: ((.ur // $repo) | ascii_downcase), number: (.n | tonumber)} ];
     reduce (inputs | fromjson? | select(type == "object")) as $r (
-      { pr_ids: {}, lesson_ids: {}, done_ids: {}, prs: [], linked: [], looked: {}, entrypoint: null,
+      { lesson_ids: {}, done_ids: {}, entrypoint: null,
         interrupts: 0, lessons_written: 0, proof: 0, unverified: 0,
         api_error: 0, denied: 0, tool_errors: 0,
         tool_calls: 0, edit_calls: 0, test_runs: 0, ci_polls: 0, wrap: {}, messages: {}, since_edit: {},
@@ -249,8 +207,6 @@ so_transcript_metrics() {
                    | if ($w | length) > 0 then .wrap[$w | tojson] += 1 else . end
                  else . end)
               | (if ($c | test("\\bgit\\s+commit\\b")) then .since_edit = {} else . end)
-              | (if ($c | pr_cmd) then .pr_ids[$u.id] = true else . end)
-              | reduce ($c | looked_at)[] as $l (.; .looked["\($l.repo)#\($l.number)"] = true)
               | (if ($c | test("(>>|tee\\s+-a)\\s*\\S*\\.agent/lessons/")) then .lesson_ids[$u.id] = true else . end)
               | reduce ($sigs[0][] | select((($r.timestamp // "") | .[0:10]) > .since)
                         | select(.sig as $re | try ($c | test($re)) catch false)) as $s (.;
@@ -287,9 +243,6 @@ so_transcript_metrics() {
                        | (if $m == {tool: "ExitPlanMode", g: "plan-standard"} then .plan_denied += 1 else . end)
                      else . end
                  else . end)
-              | (if ($err | not) and .pr_ids[$c.tool_use_id] then
-                   .prs += ($t | pr_refs)
-                 else . end)
               | (if ($err | not) and .lesson_ids[$c.tool_use_id] then .lessons_written += 1 else . end)
               | (if ($err | not) and .done_ids[$c.tool_use_id] then
                    (if .done_ids[$c.tool_use_id] == "proof" then .proof += 1 else .unverified += 1 end)
@@ -298,13 +251,10 @@ so_transcript_metrics() {
               .interrupts += 1
             else . end)
         end
-      elif $r.type == "pr-link" and ($r.prNumber | type) == "number" and (($r.prRepository // "") | test("^[^/\\s]+/[^/\\s]+$")) then
-        .linked += [{repo: $r.prRepository, number: $r.prNumber}]
       elif $r.type == "system" and $r.subtype == "compact_boundary" then
         .compactions[if $r.compactMetadata.trigger == "manual" then "manual" else "auto" end] += 1
       else . end)
-    | .looked as $looked
-    | { prs: ((.prs + [.linked[] | select(($looked["\(.repo | ascii_downcase)#\(.number)"] or $looked["#\(.number)"]) | not)]) | unique),
+    | { prs: $prs[0].prs,
         entrypoint,
         corrections: { interrupts, lessons_written },
         board_done: { proof, unverified },
@@ -318,14 +268,6 @@ so_transcript_metrics() {
   ' < "$1") || return 1
   so_wrapper_adjust <<<"$m"
 }
-
-# so_transcript_prs FILE - so_transcript_metrics' {prs} alone, from only the lines SO_PR_LINES keeps. The whole
-# reduce costs about 50 ms per MB of transcript, and fleet-sessions read every row's on every tick (ar-8333).
-# A grep that matches nothing (exit 1) is no claim; one that cannot read the file (exit 2) fails the call. -a: a NUL byte in the file never swaps its lines for grep's "Binary file matches".
-so_transcript_prs() (
-  set -o pipefail
-  { LC_ALL=C grep -aE -- "$SO_PR_LINES" "$1" || [ $? -eq 1 ]; } | so_transcript_metrics /dev/stdin | jq -c '{prs}'
-)
 
 # so_wrapper_adjust - stdin: so_transcript_metrics' object with its `wrap` (script paths of the commands that
 # named no gate or test line, counted per command). stdout: the object without it, a command whose script's
@@ -697,39 +639,6 @@ so_session_links() {
   grep -rhoE --include='*.jsonl' '\{"type":"remote_session_change","url":"https://claude\.ai/code/session_[A-Za-z0-9]+' "${paths[@]}" 2>/dev/null |
     sed 's|.*/code/||' | sort -u
   [ "${PIPESTATUS[0]}" -le 1 ]
-}
-
-# so_session_metrics TRANSCRIPT [SIGS] - so_transcript_metrics of a session's transcript, with its prs joined by
-# the PRs its subagents made (so_subagent_prs over TRANSCRIPT's <sid>/subagents/): the nightly outcomes run.
-# so_session_prs TRANSCRIPT - the same .prs alone, the parent read by so_transcript_prs: the fleet-sessions board,
-# which reads every row on every tick (ar-8333). Both fail when either read fails.
-so_session_metrics() { so_with_subagent_prs "$1" so_transcript_metrics "$1" "${2:-}"; }
-so_session_prs() { so_with_subagent_prs "$1" so_transcript_prs "$1"; }
-# so_with_subagent_prs TRANSCRIPT CMD... - the object CMD prints, its prs joined by so_subagent_prs over TRANSCRIPT's subagents.
-so_with_subagent_prs() {
-  local tr="$1" m sub
-  shift
-  sub=$(so_subagent_prs "${tr%.jsonl}/subagents") || return 1
-  m=$("$@") || return 1
-  jq -c --slurpfile sub <(printf '%s\n' "$sub") '.prs = ((.prs + $sub[0]) | unique)' <<<"$m"
-}
-
-# so_subagent_prs DIR - the PRs the subagent transcripts under DIR made, as one JSON array of {repo, number},
-# by so_transcript_metrics' rule. A coordinator's subagent opens and merges the PR and the coordinator then
-# views it, which drops the parent's pr-link (2c053b1c, 2026-12-08). SO_PR_HINT is only a necessary
-# condition of a claim (a pr_cmd's words, or a pr-link record), so a read-only subagent's file skips the
-# full pass, which the board pays on every live session each pass (ce7a85bc's 50 files: 3.0 s -> 2.2 s).
-# A missing DIR is []; a file that cannot be read fails it, named on stderr.
-SO_PR_HINT='gh(\s|\\[nt])+pr(\s|\\[nt])+(create|merge)|/pulls|"type":"pr-link"'
-so_subagent_prs() {
-  local f hits out rc
-  [ -d "$1" ] || { echo '[]'; return 0; }
-  hits=$(grep -rlE --include='*.jsonl' "$SO_PR_HINT" "$1"); rc=$?
-  [ "$rc" -le 1 ] || { echo "so_subagent_prs: $1: unreadable" >&2; return 1; }
-  out=$(while IFS= read -r f; do
-          [ -z "$f" ] || so_transcript_metrics "$f" || { echo "so_subagent_prs: $f: unreadable" >&2; exit 1; }
-        done <<<"$hits") || return 1
-  jq -cs 'map(.prs // []) | add // [] | unique' <<<"$out"
 }
 
 # so_newest - stdin: outcome rows. stdout: the newest observation of each session, one JSON line

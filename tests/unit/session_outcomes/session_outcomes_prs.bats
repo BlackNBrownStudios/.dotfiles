@@ -115,7 +115,7 @@ EOF2
   assert_equal "$(field a '[.prs[].number] | join(",")')" 10
 }
 
-@test "so_transcript_prs: the same .prs as so_transcript_metrics on every PR fixture, from the lines SO_PR_LINES keeps (ar-8333)" {
+@test "agent-core transcript prs: the claims so_transcript_metrics reports, on every PR fixture (ar-8333)" {
   fj_setup
   # gh and pr apart by an escaped tab, a pr-link record with no gh call, a PR only viewed
   cat > "$TR/t.jsonl" <<'EOF2'
@@ -128,30 +128,34 @@ EOF2
   . "$REPO_ROOT/.local/lib/session-outcomes.sh"
   local f got claimed=0
   for f in "$TR"/*.jsonl; do
-    got="$(so_transcript_prs "$f")"
+    got="$("$REPO_ROOT/.local/bin/agent-core" transcript prs "$f")"
     assert_equal "$got" "$(so_transcript_metrics "$f" | jq -c '{prs}')"
     [ "$(jq '.prs | length' <<<"$got")" = 0 ] || claimed=$((claimed + 1))
   done
   assert_equal "$claimed" 4
-  assert_equal "$(so_transcript_prs "$TR/t.jsonl" | jq -r '[.prs[].number] | join(",")')" "31,32"
+  assert_equal "$("$REPO_ROOT/.local/bin/agent-core" transcript prs "$TR/t.jsonl" | jq -r '[.prs[].number] | join(",")')" "31,32"
 }
 
-@test "so_transcript_prs: a transcript grep cannot read fails the call, so session_prs names it unreadable (ar-8333)" {
+@test "agent-core transcript prs: a transcript it cannot read fails the call, and so does so_transcript_metrics (ar-8333)" {
   # shellcheck source=/dev/null
   . "$REPO_ROOT/.local/lib/session-outcomes.sh"
-  run so_transcript_prs "$TR/missing.jsonl"
-  [ "$status" -ne 0 ]
+  local core="$REPO_ROOT/.local/bin/agent-core"
+  run "$core" transcript prs "$TR/missing.jsonl"
+  assert_failure
+  assert_output --partial "$TR/missing.jsonl: unreadable"
+  run so_transcript_metrics "$TR/missing.jsonl"
+  assert_failure
   : > "$TR/empty.jsonl"
-  run so_transcript_prs "$TR/empty.jsonl"
-  [ "$status" -eq 0 ]
-  [ "$output" = '{"prs":[]}' ]
-  # a raw NUL in the file: grep without -a would print "Binary file matches" in place of the claim
+  run "$core" transcript prs "$TR/empty.jsonl"
+  assert_success
+  assert_output '{"prs":[]}'
+  # a raw NUL in the file is read as text, the claim after it kept
   { printf '{"type":"user","message":{"content":"x\0y"}}\n'
     printf '%s\n' '{"type":"pr-link","sessionId":"sess-n","prNumber":51,"prUrl":"https://github.com/o/r/pull/51","prRepository":"o/r"}'; } > "$TR/nul.jsonl"
-  assert_equal "$(so_transcript_prs "$TR/nul.jsonl" | jq -r '[.prs[].number] | join(",")')" 51
+  assert_equal "$("$core" transcript prs "$TR/nul.jsonl" | jq -r '[.prs[].number] | join(",")')" 51
 }
 
-@test "so_session_prs: the same .prs as so_session_metrics, a subagent's PR included (ar-8333 on P1 ar-5419)" {
+@test "so_transcript_metrics: a subagent's PR is in .prs, and an unreadable subagent file fails the call (ar-8333 on P1 ar-5419)" {
   # shellcheck source=/dev/null
   . "$REPO_ROOT/.local/lib/session-outcomes.sh"
   printf '%s\n' '{"type":"pr-link","sessionId":"sess-s","prNumber":41,"prUrl":"https://github.com/o/r/pull/41","prRepository":"o/r"}' > "$TR/s.jsonl"
@@ -160,12 +164,11 @@ EOF2
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"g1","name":"Bash","input":{"command":"gh pr create --title 'feat: s' --body x"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"g1","content":"https://github.com/o/r/pull/42\n"}]}}
 EOF2
-  assert_equal "$(so_session_prs "$TR/s.jsonl" | jq -r '[.prs[].number] | join(",")')" "41,42"
-  assert_equal "$(so_session_prs "$TR/s.jsonl")" "$(so_session_metrics "$TR/s.jsonl" | jq -c '{prs}')"
+  assert_equal "$(so_transcript_metrics "$TR/s.jsonl" | jq -r '[.prs[].number] | join(",")')" "41,42"
   chmod 000 "$TR/s/subagents/agent-1.jsonl"
-  run so_session_prs "$TR/s.jsonl"
+  run so_transcript_metrics "$TR/s.jsonl"
   chmod 644 "$TR/s/subagents/agent-1.jsonl"
-  [ "$status" -ne 0 ]
+  assert_failure
 }
 
 @test "a PR a subagent opened is the session's even when the parent then viewed it; a session with no subagents is unchanged (P1 ar-5419)" {
@@ -211,7 +214,7 @@ EOF2
   chmod 000 "$TR/a/subagents/agent-1.jsonl"
   run "$SUBJECT" run
   chmod 644 "$TR/a/subagents/agent-1.jsonl"
-  assert_output --partial "so_subagent_prs: $TR/a/subagents"
+  assert_output --partial "$TR/a/subagents/agent-1.jsonl: unreadable"
   assert_equal "$(field a .transcript)" false
   assert_equal "$(field b '[.prs[].number] | join(",")')" 11
 }
@@ -546,17 +549,22 @@ EOF2
   assert_equal "$(field m '.prs | length')" 0
 }
 
-@test "so_canon_claims: only a listed alias host is rewritten; GitHub claims, other hosts and a null metrics pass through" {
+@test "fleet-forge canon-claims: only a listed alias host is rewritten; GitHub claims, other hosts and a null metrics pass through" {
   # shellcheck source=/dev/null
-  . "$REPO_ROOT/.local/lib/session-outcomes.sh"
+  . "$REPO_ROOT/.local/lib/origin-repo.sh"
   export SO_FORGEJO_HOSTS="git.example.test GIT.public.test"
   printf '{"forges":{"forgejo":"git.example.test"}}' > "$BATS_TEST_TMPDIR/m.json"
-  run so_canon_claims "$BATS_TEST_TMPDIR/m.json" <<<'{"prs":[{"repo":"git.public.test/o/r","number":1},{"repo":"git.example.test/o/r","number":1},{"repo":"o/r","number":2},{"repo":"git.other.test/o/r","number":3}]}'
-  assert_output '{"prs":[{"repo":"git.example.test/o/r","number":1},{"repo":"git.example.test/o/r","number":1},{"repo":"o/r","number":2},{"repo":"git.other.test/o/r","number":3}]}'
-  run so_canon_claims "$BATS_TEST_TMPDIR/m.json" <<<'null'
-  assert_output null
-  run so_canon_claims "$BATS_TEST_TMPDIR/none.json" <<<'{"prs":[{"repo":"git.public.test/o/r","number":1}]}'
-  assert_output '{"prs":[{"repo":"git.public.test/o/r","number":1}]}'
+  printf '%s\n' '{"prs":[{"repo":"git.public.test/o/r","number":1},{"repo":"git.example.test/o/r","number":1},{"repo":"o/r","number":2},{"repo":"git.other.test/o/r","number":3}]}' null > "$BATS_TEST_TMPDIR/in.jsonl"
+  run fleet_forge canon-claims "$BATS_TEST_TMPDIR/m.json" "$BATS_TEST_TMPDIR/in.jsonl"
+  assert_success
+  assert_output "$(printf '%s\n' '{"prs":[{"repo":"git.example.test/o/r","number":1},{"repo":"git.example.test/o/r","number":1},{"repo":"o/r","number":2},{"repo":"git.other.test/o/r","number":3}]}' null)"
+  run fleet_forge canon-claims "$BATS_TEST_TMPDIR/none.json" "$BATS_TEST_TMPDIR/in.jsonl"
+  assert_success
+  assert_line --index 0 --partial '{"prs":[{"repo":"git.public.test/o/r","number":1}'
+  # a project map that does not parse fails the call, never a pass-through
+  printf '{' > "$BATS_TEST_TMPDIR/bad.json"
+  run fleet_forge canon-claims "$BATS_TEST_TMPDIR/bad.json" "$BATS_TEST_TMPDIR/in.jsonl"
+  assert_failure
 }
 
 @test "so_rework_repos: a Forgejo clone on any alias host is keyed by the store's host, so its PRs find their clone and project (ar-883)" {

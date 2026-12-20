@@ -505,7 +505,7 @@ shared_rows() { ledger_store shared-rows "$CACHE" "$FLEET_SHARED_RED_MIN" "$FLEE
 stopped_bucket() { sess_store stopped-bucket --conf "$FLEET_TIME_USE_CONF" -- "${1:--}" "$2" "${3:-}" "${4:-}"; }
 
 # --- bash facts ---------------------------------------------------------------------------
-# The fact reads that run outside programs (git, so_session_prs, the worker panels) or keep per-pass state in the shell.
+# The fact reads that run outside programs (git, the worker panels) or keep per-pass state in the shell.
 
 # store_tops: read the stores' roots (":<root>:<root>:") into STORE_TOPS once. collect calls it before its row
 # loop, since edited_work_blockers runs inside each row's subshells, where a value it set would be lost with the subshell.
@@ -568,12 +568,6 @@ remote_panel_lines() {
 }
 
 # session_prs <transcript> -> the PRs this session opened or merged, as a JSON array of {repo, number, state,
-# merged_at}; a PR its repo's list does not reach has a null state. A Forgejo alias host is read as the store's, and
-# the join is made, in own_prs.rs session_prs.
-session_prs() {
-  local f="$1" prs
-  [ -f "$f" ] || { echo '[]'; return; }
-  prs="$(so_session_prs "$f" | jq -c '.prs // []')" || { unreadable "PR claims"; blind_row; echo '[]'; return; }
-  [ -n "$prs" ] || { echo '[]'; return; }
-  pass_store session-prs <<<"$prs"   # a pipe, never argv: a PR list outgrows an argument's 128 KB
-}
+# merged_at}; a PR its repo's list does not reach has a null state. The claims are agent-core's transcript prs,
+# a Forgejo alias host is read as the store's, and the join is made, all in the session-prs store op.
+session_prs() { pass_store session-prs "$1"; }
