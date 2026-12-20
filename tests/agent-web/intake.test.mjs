@@ -49,7 +49,7 @@ const refused = {
 };
 const landed = {
   id: "de-1", line: note("fix the door"), project: "demo", state: "landed", reached: "pr", when: 1764501000,
-  steps: [step(), step({ phase: "row", word: note("row de-1 opened"), link: "#projects/all?q=id:=de-1" }), step({ phase: "pr", word: note("merged o/r#9"), tone: "ok", link: "#infra/runs?bq=pr:=o%2Fr%239" })],
+  steps: [step(), step({ phase: "row", word: note("row de-1 opened"), link: "#tasks?q=id:=de-1" }), step({ phase: "pr", word: note("merged o/r#9"), tone: "ok", link: "#infra/runs?bq=pr:=o%2Fr%239" })],
 };
 const data = { rows: [refused, landed], errors: [], days: 2, table };
 
@@ -75,7 +75,7 @@ test("a step names the record it links to, in the order the line took them", () 
   const h = box.innerHTML;
   const at = (s) => h.indexOf(s);
   assert.ok(at("inbox: captured from outbox") < at("row: row de-1 opened") && at("row: row de-1 opened") < at("pr: merged o/r#9"));
-  assert.match(h, /<a href="#projects\/all\?q=id:=de-1"><span class="chip sm"/);
+  assert.match(h, /<a href="#tasks\?q=id:=de-1"><span class="chip sm"/);
   assert.match(h, /--c:var\(--b-done\)" title="[^"]*">pr: merged o\/r#9/);
 });
 

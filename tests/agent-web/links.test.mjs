@@ -100,7 +100,6 @@ test("hrefTo draws the address hub_core::links does, one segment per id and a pa
   assert.equal(run('hrefTo("section", "infra/runs")'), "#infra/runs", "a section is a path");
   assert.equal(run('hrefTo("note", "kb/a b")'), "#daily/kb/a%20b");
   assert.equal(run('hrefTo("skill_cost", "one shot")'), "#costs?by=skill&q=one%20shot");
-  assert.equal(run('hrefTo("source_rules", "a:b")'), "#stack/rules?rs=mechanisms&rq=source%3A%3Da%3Ab");
   assert.throws(() => run('hrefTo("nope", "x")'), /no link kind nope/);
 });
 

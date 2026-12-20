@@ -85,7 +85,7 @@ run_queue() {
     [ "$frc" = "$FLOOR_SHUT" ] || return "$frc"
     [ "${STARTED:-0}" -eq "$before" ] || return 0
     settle BLOCKED "$why, queue item $(jq -r .slug <<<"$head") waits"
-    item_skip "$head" "$(gate_id "$why")"
+    item_skip "$head" "$(dispatch_store gate-id -- "$why")"
     [ "$DRY" = 1 ] || return 0
   fi
   start_items "$(pass_order "$items")" "$2"

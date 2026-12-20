@@ -28,6 +28,9 @@
 //!   among its runner's newest N; one naming its runner's failure why in DIR's activity.log carries
 //!   the runner's row as its fault) and log_recent's keys (`runner <name>` and each signature its
 //!   newest N runs logged).
+//! - `triage-verdict-at --state-dir DIR --key KEY`: runner_verdict_at, the epoch of the newest reading
+//!   runner or fix(logs) row KEY rests on: its runner's last-outcome in DIR, or the finish of the newest
+//!   run of log_lines' lines on stdin that logged its signature; nothing for any other row or unread.
 //! - `triage-unit-rows --gone FILE`: of failed_units' lines on stdin, triage_rows' unit rows, less
 //!   the units FILE lists, one a line; `triage-unit-gone`: `<unit> TAB <Result> TAB <why>` for each
 //!   unit with nothing left to fix but its failed state.
@@ -103,9 +106,9 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
         op if op.starts_with("hold-") => hold_op(c)?,
         op if op.starts_with("asks-") => asks_op(c)?,
         // by name: the other triage-* and watch-* ops (triage-route, watch-row, ...) are routes.rs's
-        "triage-log-rows" | "triage-log-recent" | "triage-unit-rows" | "triage-unit-gone"
-        | "triage-red-rows" | "triage-watch-since" | "triage-log-lines" | "triage-routed"
-        | "triage-settings" => triage_op(c)?,
+        "triage-log-rows" | "triage-log-recent" | "triage-verdict-at" | "triage-unit-rows"
+        | "triage-unit-gone" | "triage-red-rows" | "triage-watch-since" | "triage-log-lines"
+        | "triage-routed" | "triage-settings" => triage_op(c)?,
         "triage-watch-rows" | "triage-watch-keys" | "triage-watch-tripped" => watch_reds_op(c)?,
         "watch-level" | "watch-stale" | "watch-uncovered" | "watch-quarantined"
         | "watch-paused" => watch_op(c)?,
@@ -486,6 +489,15 @@ fn triage_op(c: &Call) -> Result<(), Fail> {
             } else {
                 logs.recent(recur)
             });
+        }
+        "triage-verdict-at" => {
+            flags_only(c, &["--state-dir", "--key"])?;
+            let (sd, key) = (need(c, "--state-dir")?, need(c, "--key")?);
+            return print(&triage::verdict_at(
+                Path::new(sd),
+                key.as_bytes(),
+                &stdin_bytes()?,
+            ));
         }
         "triage-unit-rows" => {
             flags_only(c, &["--gone"])?;

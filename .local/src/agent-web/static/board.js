@@ -1,10 +1,9 @@
 "use strict";
-// Projects' Board inner tab (every project's rows) and the rows under an opened project: the
+// The rows under an opened project (every project's rows are the Tasks tab, tasks.js): the
 // shared table (table.js) over the rows from `notes board --json` (/api/board, which filters and
 // sorts by the view in the showing tab's URL query): the human sheet and the agent board,
 // open ones under their sheet sections (each row's `label`) then the closed ones, each row's
-// `when` its queue state and forecast or its close day and PRs, the hub's words for both; each
-// profile's Focus is a count linking to the Daily tab. A row opens under itself with its actions.
+// `when` its queue state and forecast or its close day and PRs, the hub's words for both. A row opens under itself with its actions.
 // Add, start, done, drop, move (to a project or a version, an epic saying where its open children
 // go), a release sooner or later, edit (new text or words added to the end, and a detail line),
 // priority and tags go through `notes ptask --exact` with the row's raw line (POST /api/board), so
@@ -17,15 +16,14 @@
 
 const B_OWNERS = ["human", "agent"];
 const B_PRIORITIES = ["urgent", "high", "normal", "low"];
-// One view serves both places, both on Projects, so what it reads follows the one showing.
-const bOnBoard = () => st.tab === "projects" && !pst.open && pTab() === "all";
-const bScope = () => (bOnBoard() ? "all" : pst.open);
+// The view is an opened project's Rows; every project's rows are the Tasks tab (tasks.js).
+const bScope = () => pst.open;
 // The view's head carries its one action, New row, which opens the add dialog (bDialog): a form
 // never sits above the tiles (ui.md rule 7).
 const bst = tblTab({
   tab: "projects", scroller: "projects",
   id: "board", el: "b-tbl", on: "b-root", refresh: () => refreshBoard(), table: (t) => t.feed?.table,
-  shown: () => bOnBoard() || (st.tab === "projects" && !!pst.open), head: () => bHead(), lead: () => bHead(), hint: "search, or area:ui type:fix owner:agent priority:high -tag:ai",
+  shown: () => st.tab === "projects" && !!pst.open, head: () => bHead(), lead: () => bHead(), hint: "search, or area:ui type:fix owner:agent priority:high -tag:ai",
   state: {
     // `msg` is the last row action's outcome under the head, `bad` when it failed.
     feed: null, msg: "", bad: false,
@@ -55,14 +53,14 @@ function bPath() {
   const scope = bScope();
   if (!scope) return null;
   const p = tblParams(st.views.projects);
-  if (scope !== "all") p.set("scope", scope);
+  p.set("scope", scope);
   const q = p.toString();
   return "/api/board" + (q ? "?" + q : "");
 }
 function bTake(p) {
-  const scope = new URLSearchParams(p.path.split("?")[1] || "").get("scope") || "all";
+  const scope = new URLSearchParams(p.path.split("?")[1] || "").get("scope");
   if (scope !== bScope()) return;
-  if (p.data !== undefined) { bst.feed = p.data; bst.scope = scope; pCountSet("all", p.data?.totals?.agent); }
+  if (p.data !== undefined) { bst.feed = p.data; bst.scope = scope; }
   bst.err = p.err;
 }
 // The rows read again (after a write, Refresh, a view change).
@@ -84,11 +82,11 @@ const bOpt = (list, cur, label) => list.map((v) => {
 
 const B_DLG = "b-new";
 
-// The head: Board, over every project's rows or an opened project's, one name for one view. Its
+// The head: Board, over an opened project's rows. Its
 // count is the line under it (hub-core `tasks::count::words`), never a second one here. Refresh
 // sits beside New row: nothing watches the notes vault (dashboards.md rule 9), so a row another
 // session wrote shows only on a read.
-const bHead = () => pageHead(bOnBoard() ? "board" : "p-rows", "Board", null,
+const bHead = () => pageHead("p-rows", "Board", null,
   `<button type="button" class="btn" id="b-refresh">Refresh</button>` + dialogButton(B_DLG, "New row") + bWaveHead());
 
 // The projects a row can go to: none until the board is read, so New row opens before the read
@@ -219,15 +217,12 @@ function bEpicLine(r, i) {
 }
 
 function bBody() {
-  const t = bst.feed.table, rows = bst.feed.rows, one = bScope() !== "all";
+  const t = bst.feed.table, rows = bst.feed.rows;
   // Lines still in an inbox are rows the triager has not filed: the Filed today chip is the ones it has.
   const waiting = bst.feed.inbox || 0;
-  // Focus rows are the Daily tab's (hub_core::tasks counts them): All says how many and links there.
-  const focus = one ? [] : bst.feed.focus || [];
-  const daily = focus.length ? tblLink(hrefTo("tab", "daily"), `Daily ${focus.map((c) => `${c.profile} ${c.open}`).join(", ")}`) : "";
   // One line, one separator: the chip's count, the tiers (hub-core Tiers::words, `|` already), the
-  // inboxes, the Daily link.
-  const parts = [esc(bst.feed.count || ""), esc(bst.feed.tiers || ""), waiting ? `${waiting} waiting in inboxes` : "", daily].filter(Boolean);
+  // inboxes.
+  const parts = [esc(bst.feed.count || ""), esc(bst.feed.tiers || ""), waiting ? `${waiting} waiting in inboxes` : ""].filter(Boolean);
   const said = bst.msg ? (bst.bad ? errPanel(bst.msg, { id: "b-msg" }) : `<div class="cline muted" id="b-msg">${esc(bst.msg)}</div>`) : "";
   return said + `<div class="muted qstats">${parts.join(" | ")}</div>` +
     errPanels((bst.feed.errors || []).map((e) => `no forecast or queue state: ${errText(e)}`)) +

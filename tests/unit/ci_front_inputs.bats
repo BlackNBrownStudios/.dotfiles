@@ -52,7 +52,7 @@ PY
 
 # outside_inputs <fleet-bin.sh> <rust-inputs>: each path tests/rust-inputs.txt lists for the fronts'
 # crates that fleet-bin.sh inputs does not cover, one a line. An input covers itself and, as a folder,
-# everything under it. That file is the one list of a crate's outside inputs (unit/pick_part3.bats
+# everything under it. That file is the one list of a crate's outside inputs (integ/tree_scans.bats
 # holds it to the sources). A tests/ fixture reaches a test alone, never the build.
 outside_inputs() {
   python3 -I - "$2" <<<"$("$1" inputs)" 3<&0 <<'PY'

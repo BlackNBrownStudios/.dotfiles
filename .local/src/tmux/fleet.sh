@@ -13,7 +13,7 @@
 #
 # State is read with `systemctl --user show -p key=value` rather than by parsing the
 # `agentctl list` table: show's output is already key=value, survives column-width changes,
-# and stubs cleanly in the test suite. agentctl stays the MUTATION verb (start/stop/restart).
+# and stubs cleanly in the test suite. `kblab runner` is the MUTATION verb (start/stop/restart).
 #
 # Data (all under $HOME, so the test sandbox's HOME redirect relocates it for free):
 #   ~/.config/agentctl/agents/*.conf          the roster
@@ -23,7 +23,7 @@
 #   ~/.agent/watches/*.yaml                   sentinel watch definitions
 #   ~/.local/state/watch-companion/<n>.state  OK | TRIP | ERROR
 #   ~/.local/state/watch-companion/<n>.lastrun  epoch of last poll (staleness)
-# Writes: `agentctl start|stop|restart <n>` and `agent-ask answer` — nothing else mutates.
+# Writes: `kblab runner start|stop|restart <n>` and `kblab ask answer` — nothing else mutates.
 #
 # Deliberately NO enable/disable: those change durable schedule state, and a nightly job
 # switched off from a TUI is not noticed for a week. Edit the conf for that.
@@ -257,11 +257,11 @@ watches() {
 # ── asks: the human<->agent queue, the only rows that are literally blocking ─
 asks() {
   head_row 'asks · waiting on you'
-  command -v agent-ask >/dev/null 2>&1 || { hint_row 'agent-ask not on PATH'; return 0; }
+  command -v kblab >/dev/null 2>&1 || { hint_row 'kblab not on PATH'; return 0; }
   local out
-  out="$(agent-ask list --all --pending 2>/dev/null)"
+  out="$(kblab ask list --all --pending 2>/dev/null)"
   if [ -z "$out" ]; then hint_row 'nothing pending'; return 0; fi
-  # agent-ask list is TSV: id project profile status kind question options ...; the
+  # kblab ask list is TSV: id project profile status kind question options ...; the
   # trailing `_` keeps the later columns out of opts
   local id project kind question opts
   while IFS=$'\t' read -r id project _ _ kind question opts _; do
@@ -326,9 +326,9 @@ agents() {
 # fast as the rest. No sampling here.
 bench() {
   head_row 'bench · ETAs from measured phase times'
-  command -v fleet-bench >/dev/null 2>&1 || { hint_row 'fleet-bench not on PATH'; return 0; }
+  command -v kblab >/dev/null 2>&1 || { hint_row 'kblab not on PATH'; return 0; }
   local line any=0
-  line="$(fleet-bench headline 2>/dev/null)"
+  line="$(kblab bench headline 2>/dev/null)"
   [ -n "$line" ] && hint_row "$line"
   line="$(PROM_TIMEOUT=2 hub vitals 2>/dev/null | awk 'NR==1')"
   [ -n "$line" ] && hint_row "vitals: $line"
@@ -336,7 +336,7 @@ bench() {
     [ -n "$line" ] || continue
     any=1
     hint_row "$line"
-  done < <(fleet-bench eta 2>/dev/null)
+  done < <(kblab bench eta 2>/dev/null)
   [ "$any" -eq 0 ] && hint_row 'no sample yet'
   return 0
 }
@@ -357,8 +357,8 @@ list_all() {
 # The binds pass the row TYPE as well as the id. That is not decoration: before
 # the `run` section existed every row's {2} was a roster name, so passing {2}
 # alone was safe by accident. A run row's {2} is a run id, which made
-# `agentctl start <runid>` reachable from the keyboard -- it no-opped only
-# because agentctl's output is redirected to /dev/null. Refusing on type is the
+# `kblab runner start <runid>` reachable from the keyboard -- it no-opped only
+# because kblab's output is redirected to /dev/null. Refusing on type is the
 # difference between "does nothing" and "cannot be asked".
 runner_op() {
   local type="${1:-}" op="${2:-}" name="${3:-}"
@@ -368,8 +368,8 @@ runner_op() {
     start|stop|restart) ;;
     *) return 0 ;;
   esac
-  command -v agentctl >/dev/null 2>&1 || return 0
-  agentctl "$op" "$name" >/dev/null 2>&1
+  command -v kblab >/dev/null 2>&1 || return 0
+  kblab runner "$op" "$name" --yes >/dev/null 2>&1
 }
 
 journal() {
@@ -381,7 +381,7 @@ journal() {
 enter_action() { # $1=type $2=id $3=target — what Enter means for each row kind
   local type="${1:-}" id="${2:-}" target="${3:-}"
   case "$type" in
-    ask)    tmux new-window "agent-ask show '$id'; agent-ask answer '$id'" 2>/dev/null ;;
+    ask)    tmux new-window "kblab ask file '$id'; kblab ask answer '$id'" 2>/dev/null ;;
     watch)  [ -f "$target" ] && tmux new-window "nvim '$target'" 2>/dev/null ;;
     runner) journal "$id" ;;
     agent)  agent-panel jump "$target" ;;   # it owns the cross-server hop
@@ -406,7 +406,7 @@ fleet — headless agents, watches and asks
                    manifest · agent: jump
     r              refresh
 
-  runner  (agentctl units, roster = ~/.config/agentctl/agents/*.conf)
+  runner  (runner units, roster = ~/.config/agentctl/agents/*.conf)
     s              start
     x              stop
     R              restart

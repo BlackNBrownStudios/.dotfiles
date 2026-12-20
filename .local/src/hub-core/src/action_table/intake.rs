@@ -126,17 +126,24 @@ fn move_line(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     ])))
 }
 
+/// The reason a drop the human gave none for is stamped with: `outbox drop` and `inbox drop` take
+/// no drop without one.
+const NO_WHY: &str = "none given";
+
+/// An outbox line out through `notes outbox drop`, picked by its whole raw text: it moves to the
+/// outbox's `## Dropped`, stamped with the why.
 fn drop_line(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
-    let mut argv = sa::argv(&["notes", "outbox", "drop"]);
-    if let Some(w) = a.get("why") {
-        argv.push(format!("--why={w}"));
-    }
-    argv.extend(sa::argv(&["--", &a["target"]]));
-    Ok(one(argv))
+    let argv = sa::argv(&["notes", "outbox", "drop", "--exact"]);
+    Ok(one(with_why(argv, a)))
 }
 
-/// The reason a drop the human gave none for is stamped with: `inbox drop` takes no drop without one.
-const NO_WHY: &str = "none given";
+/// `argv`, then `--why=<the why, or NO_WHY>`, then `-- <target>`.
+fn with_why(mut argv: Vec<String>, a: &Args) -> Vec<String> {
+    let why = a.get("why").map(|w| w.trim()).filter(|w| !w.is_empty());
+    argv.push(format!("--why={}", why.unwrap_or(NO_WHY)));
+    argv.extend(sa::argv(&["--", &a["target"]]));
+    argv
+}
 
 /// A project inbox line out through the sheet's own drop, the triager's write path for a line that
 /// asks for no row: it moves to the sheet's `## Dropped`, recorded `dropped` with the why.
@@ -148,10 +155,7 @@ fn inbox_drop(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
         Some(o) => return Err(format!("owner is one of {}, not '{o}'", OWNERS.join(", "))),
     }
     argv.extend(sa::argv(&["--exact", "inbox", "drop"]));
-    let why = a.get("why").map(|w| w.trim()).filter(|w| !w.is_empty());
-    argv.push(format!("--why={}", why.unwrap_or(NO_WHY)));
-    argv.extend(sa::argv(&["--", &a["target"]]));
-    Ok(one(argv))
+    Ok(one(with_why(argv, a)))
 }
 
 /// A view row on the intake: no params, no write, asked nothing.
@@ -405,6 +409,7 @@ mod tests {
                 "notes",
                 "outbox",
                 "drop",
+                "--exact",
                 "--why=-done already",
                 "--",
                 "- a line"

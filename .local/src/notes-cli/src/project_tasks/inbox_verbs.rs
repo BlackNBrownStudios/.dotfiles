@@ -2,7 +2,7 @@
 //! kept by [`crate::line_store`].
 
 use super::*;
-use crate::line_store::{self, Stamp};
+use crate::line_store::{self, dropped_hits, who};
 
 /// `inbox add <words> [--detail <line>]...`: the words as a new line at the end of `## Inbox`.
 pub fn inbox_add(
@@ -30,31 +30,21 @@ pub fn inbox_show(p: &Profile, name: &str, pick: &Pick) -> Result<i32> {
         Some((_, content)) => sheet::inbox_lines(&content),
         None => Vec::new(),
     };
-    let Some(n) = picked_line(pick, &lines)? else {
+    let Some(line) = line_store::picked(pick, &lines)? else {
         return no_line(name, pick);
     };
-    let line = lines
-        .iter()
-        .find(|l| l.line == n)
-        .expect("picked_line names a line of lines");
-    println!("{}", line.text);
-    for d in &line.details {
-        println!("{d}");
-    }
+    line_store::print_line(line);
     Ok(0)
 }
 
 /// `inbox edit <query> --to <words>`: the line's words replaced; its bullet, marker and detail
 /// lines stay.
 pub fn inbox_edit(p: &Profile, log: &Logger, name: &str, pick: &Pick, to: &str) -> Result<i32> {
-    let to = agent_core::lines::one_line(to);
-    if to.trim().is_empty() {
-        bail!("--to needs words; `inbox drop` takes a line out");
-    }
+    let to = line_store::new_words(to, "inbox")?;
     let (path, content) = sheet_of(p, name)?;
     let n = picked_line(pick, &sheet::inbox_lines(&content))?;
     let Some((out, line)) =
-        n.and_then(|n| line_store::edit(&content, sheet::INBOX, |l| l.line == n, to.trim()))
+        n.and_then(|n| line_store::edit(&content, sheet::INBOX, |l| l.line == n, &to))
     else {
         return no_line(name, pick);
     };
@@ -62,25 +52,18 @@ pub fn inbox_edit(p: &Profile, log: &Logger, name: &str, pick: &Pick, to: &str) 
     // A refused line waits until its words change, so new words wake the triager.
     inbox_changed(p);
     log.info("ptask", &format!("edited a line of {name}'s inbox"));
-    println!("edited {} -> {}", line.text, to.trim());
+    println!("edited {} -> {to}", line.text);
     Ok(0)
 }
 
 /// `inbox drop <query> --why <reason>`: the line moved to `## Dropped`, stamped with the reason,
 /// the day and who dropped it, and recorded as a `dropped` event. `inbox restore` puts it back.
 pub fn inbox_drop(p: &Profile, log: &Logger, name: &str, pick: &Pick, why: &str) -> Result<i32> {
-    let why = agent_core::lines::one_line(why);
-    if why.trim().is_empty() {
-        bail!("--why needs a reason (vague, dup, done, stale, not-work, split, or your own words)");
-    }
+    let why = line_store::reason(why)?;
     let (path, content) = sheet_of(p, name)?;
     let n = picked_line(pick, &sheet::inbox_lines(&content))?;
     let by = who();
-    let stamp = Stamp {
-        why: why.trim(),
-        on: chrono::Local::now().date_naive(),
-        by: &by,
-    };
+    let stamp = line_store::stamp_today(&why, &by);
     let Some((out, line)) =
         n.and_then(|n| line_store::drop(&content, sheet::INBOX, |l| l.line == n, &stamp))
     else {
@@ -88,7 +71,7 @@ pub fn inbox_drop(p: &Profile, log: &Logger, name: &str, pick: &Pick, why: &str)
     };
     write_sheet(&path, &out)?;
     let mut ev = crate::ingest::Event::new("dropped", name, "", &line.text);
-    ev.why = crate::ingest::set(Some(why.trim()));
+    ev.why = crate::ingest::set(Some(&why));
     crate::ingest::record(p, &ev);
     log.info("ptask", &format!("dropped from {name}'s inbox"));
     println!("dropped {}", line.text);
@@ -123,24 +106,7 @@ pub fn inbox_dropped(p: &Profile, name: &str, json: bool) -> Result<i32> {
         Some((_, content)) => line_store::dropped(&content),
         None => Vec::new(),
     };
-    let day = |d: &line_store::Dropped| d.on.map(|on| on.format("%Y-%m-%d").to_string());
-    if json {
-        let rows: Vec<serde_json::Value> = gone
-            .iter()
-            .map(|d| {
-                serde_json::json!({
-                    "line": d.entry.line, "text": d.text, "why": d.why, "day": day(d),
-                    "by": d.by, "details": d.entry.details,
-                })
-            })
-            .collect();
-        println!("{}", serde_json::Value::Array(rows));
-        return Ok(0);
-    }
-    for d in &gone {
-        let on = day(d).unwrap_or_else(|| "-".into());
-        println!("{on}\t{}\t{}\t{}", d.by, d.why, d.text);
-    }
+    line_store::print_dropped(&gone, json);
     Ok(0)
 }
 
@@ -153,23 +119,4 @@ fn sheet_of(p: &Profile, name: &str) -> Result<(PathBuf, String)> {
 fn no_line(name: &str, pick: &Pick) -> Result<i32> {
     eprintln!("no inbox line matches '{pick}' in {name}");
     Ok(1)
-}
-
-/// Whether `pick` names this dropped entry: its words hold the query, or with `--exact` its
-/// whole line or its words as they read before the drop are the query.
-fn dropped_hits(pick: &Pick, d: &line_store::Dropped) -> bool {
-    match pick {
-        Pick::Words(q) | Pick::Id(q) => d.text.to_lowercase().contains(q.as_str()),
-        Pick::Exact(whole) => d.entry.raw == *whole || d.text == *whole,
-    }
-}
-
-/// Who a drop is stamped by: `human` at a terminal, else the vouched runner, else `agent`.
-fn who() -> String {
-    let w = Writer::from_env(None);
-    if w.person {
-        "human".into()
-    } else {
-        w.name.unwrap_or_else(|| "agent".into())
-    }
 }

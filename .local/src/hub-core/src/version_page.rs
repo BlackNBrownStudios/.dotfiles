@@ -865,7 +865,7 @@ mod tests {
         let shipped = &p.rows[2];
         assert_eq!(shipped.prs[0].state, "merged");
         assert_eq!(shipped.prs[0].url, "https://github.com/o/ucp/pull/12");
-        assert_eq!(shipped.href, "#projects/all?q=id:=ucp-1");
+        assert_eq!(shipped.href, "#tasks?q=id:=ucp-1");
         assert_eq!(
             (p.opened_text.text(), p.due_text.text()),
             ("2026-11-18", "2026-11-19")

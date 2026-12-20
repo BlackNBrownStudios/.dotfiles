@@ -385,7 +385,7 @@ test("an unreadable registry draws the error and no editor, and the tab refreshe
   assert.ok(asked.some(([u]) => u === "/api/settings"));
   asked = [];
   run("TABS.settings.onEvent({ kind: 'queue' })");
-  run("st.tab = 'stack'");
+  run("st.tab = 'flow'");
   run("TABS.settings.onEvent({ kind: 'settings' })");
   await tick(); await tick();
   assert.deepEqual(asked, []);
@@ -418,7 +418,7 @@ test("each inner tab draws and reads only its own source, and each read runs onl
   assert.equal(run("settingsShows(SETTINGS_LIVE)"), false);
   run(`innerGo("settings", "switches")`);
   assert.equal(run("settingsShows(SETTINGS_LIVE)"), true, "the live read runs on Switches");
-  run("st.tab = 'stack'");
+  run("st.tab = 'flow'");
   assert.equal(run("settingsShows(SETTINGS_LIVE)"), false, "and stops once the tab is left");
   run("st.tab = 'settings'; st.arg = ''");
 });

@@ -38,7 +38,7 @@
 // The tap check (ui.md rule 14, web-kit ui.css): at phone width every visible button, select and input (not a checkbox,
 // radio or range) in #main of each tab is at least TAP_PX tall; --control squashes them to 20px and fails unless every
 // tab with one reports it.
-// The dialog check: each page head's dialog (Board's New row, Queue's Add to queue, Releases' Queue build) at
+// The dialog check: each page head's dialog (an opened project's Rows' New row, Queue's Add to queue, Releases' Queue build) at
 // phone and desk width (dialogCheck); under --control their phone layout is undone, and it fails unless that is reported.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -46,7 +46,7 @@ import { createRequire } from "node:module";
 import { availableParallelism, homedir } from "node:os";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BIG_PROJECT, FIXTURES, NOW, RUNNER_PAGES, STACK_FLOW, STACK_RULE_ROWS, pageRows } from "./fixtures.mjs";
+import { BIG_PROJECT, FIXTURES, NOW, RUNNER_PAGES, pageRows } from "./fixtures.mjs";
 
 const VIEWPORT = { width: 390, height: 844 };
 const ORIGIN = "https://agent-web.invalid";
@@ -78,7 +78,6 @@ const TABS = [
   { tab: "flow", row: `#flow tr.qr` },
   { tab: "tasks", row: `#tasks tr.jr` },
   { tab: "projects", row: `#p-cards tr.jr` },
-  { tab: "projects", name: "projects-all", inner: "all", row: `#p-all tr.jr` },
   { tab: "projects", name: "projects-coverage", inner: "coverage", row: `#p-cov tr.jr` },
   { tab: "projects", name: "projects-ladder", inner: "ladder", row: `#p-lstages tr.jr` },
   { tab: "projects", name: "projects-requirements", inner: "ladder", row: `#p-lreqs ${DATA_ROW}` },
@@ -93,8 +92,6 @@ const TABS = [
   { tab: "log", row: `#log-work ${DATA_ROW}` },
   { tab: "schedules", row: `#schedules tr.jr` },
   { tab: "costs", inner: "spend", row: `#costs-body ${DATA_ROW}` },
-  { tab: "stack", inner: "skills", row: `#stack tr.jr` },
-  { tab: "stack", inner: "flows", name: "stack-flows", row: `#stack tr.jf` },
   { tab: "releases", row: `#releases tr.jr` },
   { tab: "settings", inner: "fleet", name: "settings-fleet", row: `#settings [data-in="fleet"] ${DATA_ROW}` },
   { tab: "settings", inner: "bars", name: "settings-bars", row: `#settings [data-in="bars"] ${DATA_ROW}` },
@@ -217,7 +214,7 @@ async function wire(context, page, { index, csp, roles }, seen) {
     if (path.startsWith("/static/")) return route.fulfill(staticFile(path.slice("/static/".length)));
     // The tab-open counter is a write the page fires on each tab open; it has no fixture to answer.
     if (path === "/api/tab-hit") return route.fulfill({ status: 204 });
-    // A fixture keyed with its query (`/api/stack?rpg=2`) answers that read only.
+    // A fixture keyed with its query (`/api/fleet/runner?name=<runner>`) answers that read only.
     const key = (path + url.search) in FIXTURES ? path + url.search : path;
     if (!(key in FIXTURES) && path.startsWith("/api/")) seen.unfixtured.add(path);
     const body = key in FIXTURES ? FIXTURES[key] : {};
@@ -451,7 +448,7 @@ async function rowsCheck(browser, page0, css) {
   return errors;
 }
 
-// The dialog check (ui.md rule 7, web-kit's dialog): Board's New row opens it. At phone width it is a
+// The dialog check (ui.md rule 7, web-kit's dialog): an opened project's Rows head opens New row. At phone width it is a
 // bottom sheet the width of the screen, nothing in it scrolls sideways, its submit button is on the
 // screen and every field's text is at least 16px (under that iOS zooms on focus). At a desktop width
 // it is a panel at most DLG_MAX_PX wide, centred. At both, Escape closes it and a reopen keeps the
@@ -459,7 +456,7 @@ async function rowsCheck(browser, page0, css) {
 const DLG_MAX_PX = 560;
 // Each dialog a page head opens: the page, its id, and the field that takes focus and the typed draft.
 const DLGS = [
-  { name: "new-row", hash: "projects/all", id: "b-new", field: "#b-text" },
+  { name: "new-row", hash: `projects/${BIG_PROJECT.profile}/${BIG_PROJECT.name}/rows`, id: "b-new", field: "#b-text" },
   { name: "flow", hash: "flow", id: "q-new", field: "#q-task" },
   { name: "build", hash: "releases", id: "rel-new", field: '[data-bf="version"]' },
 ];
@@ -725,106 +722,6 @@ const cardsCheck = (browser, page0, css = null) => homeCards(browser, page0, VIE
 ]);
 const gridCheck = (browser, page0, css = null) => homeCards(browser, page0, GRID, false, css, "home-cards-desk.png", (c) => (c.all ? [] : ["no cards drawn"]));
 
-// The shared pager (table.js tblPager over hub_core::table::page), on Stack Rules: the server's
-// first page only, every page reachable, next reads page 2 with the page in the URL, and a search
-// opens page 1 again. Under --control the summary loses its pager, which must be reported.
-async function pagerCheck(browser, page0, strip = false) {
-  const errors = [];
-  const { context, page, seen } = await openPage(browser, page0, VIEWPORT, true);
-  if (strip) await page.route("**/api/stack*", async (route) => {
-    const u = new URL(route.request().url()), key = (u.pathname + u.search) in FIXTURES ? u.pathname + u.search : u.pathname;
-    const body = structuredClone(FIXTURES[key] || {});
-    for (const t of [body.table, body.agents?.table, body.hooks?.table, body.rules?.table]) if (t) delete t.pager;
-    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
-  });
-  const per = pageRows("rules"), pages = Math.ceil(STACK_RULE_ROWS.length / per);
-  const block = `#stack [data-tbl="r"]`;
-  const look = () => page.evaluate((block) => {
-    const b = document.querySelector(block), nav = b?.querySelector(".tpager");
-    return { rows: [...(b?.querySelectorAll("table.tbl tr[title]") || [])].map((tr) => tr.cells[2]?.textContent), pager: nav ? nav.textContent : null,
-      nums: nav ? [...nav.querySelectorAll("button")].map((x) => x.textContent).filter((x) => /^\d+$/.test(x)) : [], hash: location.hash,
-      under: !!nav?.previousElementSibling?.querySelector("table.tbl") };
-  }, block);
-  try {
-    await page.goto(`${ORIGIN}/#stack/rules`, { waitUntil: "load" });
-    await page.waitForSelector(`${block} table.tbl tr[title]`, { state: "attached", timeout: WAIT_MS });
-    let v = await look();
-    if (v.pager == null) throw new Error(`no pager under Rules (${v.rows.length} rows drawn)`);
-    if (v.rows.length !== per) errors.push(`page 1 draws ${v.rows.length} rows, not ${per}`);
-    if (!v.under) errors.push("the pager is not directly under its table");
-    if (!v.nums.includes(String(pages))) errors.push(`the pager does not reach page ${pages}: ${v.pager}`);
-    if (!v.pager.includes(`rows 1-${per} of ${STACK_RULE_ROWS.length}`)) errors.push(`page 1 reads "${v.pager}"`);
-    await page.click(`${block} .tpager button:text-is("next")`);
-    await page.waitForFunction(({ block, from }) => document.querySelector(`${block} .tpager`)?.textContent.includes(`rows ${from}-`), { block, from: per + 1 }, { timeout: WAIT_MS });
-    v = await look();
-    if (v.rows[0] !== STACK_RULE_ROWS[per].number) errors.push(`page 2 starts on number ${v.rows[0]}, not ${STACK_RULE_ROWS[per].number}`);
-    if (!v.hash.includes("rpg=2")) errors.push(`page 2 is not in the URL: ${v.hash}`);
-    await page.locator(`${block} .tpager`).scrollIntoViewIfNeeded();
-    await page.screenshot({ path: join(out, "pager-stack-rules.png") });
-    await page.fill("#stk-r-q", "x");
-    // A search applies once the box is quiet (table.js TBL_SEARCH_MS): wait for the URL to take it.
-    await page.waitForFunction(() => location.hash.includes("rq=x"), null, { timeout: WAIT_MS }).catch(() => {});
-    v = await look();
-    if (v.hash.includes("rpg=")) errors.push(`a search keeps the page: ${v.hash}`);
-  } catch (e) {
-    errors.push(e.message.split("\n")[0]);
-  }
-  errors.push(...seen.errors, ...seen.drift);
-  await context.close();
-  return errors;
-}
-
-// A Stack flow opened (stack.js flowHead): the head is on screen with its name, question, state and
-// facts, the doc's own heading for the flow is not drawn again, and the page does not run sideways.
-async function flowCheck(browser, page0, viewport, phone, shot) {
-  const errors = [];
-  const { context, page, seen } = await openPage(browser, page0, viewport, phone);
-  const tag = `${viewport.width}px`;
-  try {
-    await page.goto(`${ORIGIN}/#stack/flows`, { waitUntil: "load" });
-    await page.waitForSelector("#stack tr.jf", { state: "attached", timeout: WAIT_MS });
-    await page.locator("#stack tr.jf").first().click();
-    await page.waitForSelector("#stack .sdet .md", { state: "attached", timeout: WAIT_MS });
-    await page.evaluate(async () => { await document.fonts.ready; });
-    const v = await page.evaluate(({ name, width }) => {
-      const head = document.querySelector("#stack .sdet .fhead");
-      const b = head && head.getBoundingClientRect();
-      const md = document.querySelector("#stack .sdet .md");
-      // 80ch as the doc's own font resolves it, so a cap widened past it is seen.
-      const probe = document.createElement("div");
-      probe.style.cssText = "position:absolute;visibility:hidden;width:80ch";
-      md.appendChild(probe);
-      const reading = Math.round(probe.getBoundingClientRect().width);
-      probe.remove();
-      return {
-        reading,
-        head: !!head, inView: !!b && b.width > 0 && b.height > 0 && b.left >= 0 && b.right <= width,
-        title: head?.querySelector("h3.sec")?.textContent.trim(), pill: !!head?.querySelector(".cchip.state"),
-        question: !!head?.querySelector(".fq")?.textContent.trim(), facts: head ? head.querySelectorAll("dt").length : 0,
-        mdHeads: [...md.querySelectorAll("h1, h2")].map((h) => h.textContent.trim()).filter((t) => t.includes(name)),
-        mdWidth: Math.round(md.getBoundingClientRect().width), pageOverflowX: document.documentElement.scrollWidth - width,
-      };
-    }, { name: STACK_FLOW.flow, width: viewport.width });
-    if (!v.head) errors.push(`${tag}: an opened flow draws no head`);
-    else {
-      if (!v.inView) errors.push(`${tag}: the flow head is not inside the screen`);
-      if (v.title !== STACK_FLOW.flow) errors.push(`${tag}: the head's title is "${v.title}", not "${STACK_FLOW.flow}"`);
-      if (!v.pill) errors.push(`${tag}: the head has no state pill`);
-      if (!v.question) errors.push(`${tag}: the head has no question line`);
-      if (v.facts < 2) errors.push(`${tag}: the head holds ${v.facts} fact(s), not Defined in and Checked by or more`);
-    }
-    if (v.mdHeads.length) errors.push(`${tag}: the doc draws the flow's name again: ${v.mdHeads.join(", ")}`);
-    if (v.pageOverflowX > 0) errors.push(`${tag}: an opened flow widens the page by ${v.pageOverflowX}px`);
-    if (v.mdWidth > v.reading) errors.push(`${tag}: the doc is ${v.mdWidth}px wide, past 80ch (${v.reading}px)`);
-  } catch (e) {
-    errors.push(e.message.split("\n")[0]);
-  }
-  await page.screenshot({ path: join(out, shot) }).catch((e) => errors.push(`screenshot: ${e.message}`));
-  errors.push(...seen.errors, ...seen.drift);
-  await context.close();
-  return errors;
-}
-
 function print(results) {
   const cols = ["tab", "pageOverflowX", "firstRowTop", "tableOverflowX", "leadVisible", "leadMethod"];
   const cells = [cols, ...results.map((r) => cols.map((c) => String(r[c])))];
@@ -862,16 +759,13 @@ async function main() {
   const browser = await pw.chromium.launch({ headless: true, executablePath: chromium(pw) });
   const slot = limiter(PAGES_AT_ONCE);
   // --control proves the overflow detector alone; the nav check has its own control, --no-kit.
-  const [cueErrors, menuErrors, navErrors, phoneCardErrors, deskCardErrors, pagerErrors, panelErrors, phoneFlowErrors, deskFlowErrors, railErrors, rowErrors, dialogErrors, results, heights] = await Promise.all([
+  const [cueErrors, menuErrors, navErrors, phoneCardErrors, deskCardErrors, panelErrors, railErrors, rowErrors, dialogErrors, results, heights] = await Promise.all([
     noKit ? [] : slot(() => cueCheck(browser, page, control ? CUE_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => oneMenuCheck(browser, page)),
     control || wide ? [] : slot(() => navCheck(browser, page)),
     wide || noKit ? [] : slot(() => cardsCheck(browser, page, control ? CARDS_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => gridCheck(browser, page, control ? GRID_CONTROL_CSS : null)),
-    wide || noKit ? [] : slot(() => pagerCheck(browser, page, control)),
     wide || noKit ? [] : slot(() => panelCheck(browser, page, control ? PANEL_CONTROL_CSS : null)),
-    wide || noKit ? [] : slot(() => flowCheck(browser, page, VIEWPORT, true, "stack-flow-open.png")),
-    wide || noKit ? [] : slot(() => flowCheck(browser, page, WIDE, false, "stack-flow-open-wide.png")),
     wide || noKit ? [] : slot(() => railCheck(browser, page, control ? RAIL_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => rowsCheck(browser, page, control ? ROWS_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => dialogCheck(browser, page, control ? DLG_CONTROL_CSS : null)),
@@ -884,13 +778,10 @@ async function main() {
   for (const e of menuErrors) console.log(`MENU ${e}`);
   for (const e of navErrors) console.log(`NAV ${e}`);
   for (const e of cardErrors) console.log(`CARDS ${e}`);
-  for (const e of pagerErrors) console.log(`PAGER ${e}`);
   for (const e of panelErrors) console.log(`PANEL ${e}`);
-  for (const e of [...phoneFlowErrors, ...deskFlowErrors]) console.log(`FLOW ${e}`);
   for (const e of railErrors) console.log(`RAIL ${e}`);
   for (const e of rowErrors) console.log(`ROWS ${e}`);
   for (const e of dialogErrors) console.log(`DIALOG ${e}`);
-  if (control && !pagerErrors.some((e) => e.includes("no pager"))) { console.log("FAIL: --control: the pager check did not report the missing pager"); process.exit(1); }
   if (control && !panelErrors.some((e) => e.includes("taller than"))) { console.log("FAIL: --control: the panel check did not report the uncapped table panel"); process.exit(1); }
   if (control && !railErrors.some((e) => e.includes("onto more than one line"))) { console.log("FAIL: --control: the rail check did not report a count or name cut onto several lines"); process.exit(1); }
   if (control && !rowErrors.some((e) => e.includes("taller than"))) { console.log("FAIL: --control: the row-height check did not report an unclamped long cell"); process.exit(1); }
@@ -916,13 +807,8 @@ async function main() {
   else if (!control && !wide) console.log(`one menu ok: a host's bar has one nav and one button; its first group is ${SITES.join(", ")}, Ops marked, at ${VIEWPORT.width}px and ${WIDE.width}px`);
   if (!control && cardErrors.length) fail.push(`Home cards check, ${cardErrors.length} error(s)`);
   else if (!control && !wide) console.log("cards ok: Home's cards show two across, no count cut mid-word, they and the Needs you head inside the first screen, each one gap under the card above it");
-  if (!control && pagerErrors.length) fail.push(`pager check, ${pagerErrors.length} error(s)`);
-  else if (!control && !wide) console.log(`pager ok: Stack Rules pages ${pageRows("rules")} rows at a time, next reads page 2 into the URL, a search opens page 1`);
   if (!control && panelErrors.length) fail.push(`table panel check, ${panelErrors.length} error(s)`);
   else if (!control && !wide) console.log(`panel ok: Flow's table pages ${pageRows("flow/state")} items and scrolls them inside its panel under one screen at ${DESK.width}x${DESK.height}, its head pinned, a repaint keeping its place`);
-  const flowErrors = [...phoneFlowErrors, ...deskFlowErrors];
-  if (!control && flowErrors.length) fail.push(`opened flow check, ${flowErrors.length} error(s)`);
-  else if (!control && !wide) console.log(`flow ok: an opened Stack flow draws its head (name, question, state, facts) inside the screen at ${VIEWPORT.width}px and ${WIDE.width}px, the doc's heading is not repeated, nothing runs sideways`);
   if (!control && railErrors.length) fail.push(`rail check, ${railErrors.length} error(s)`);
   else if (!control && !wide) console.log(`rail ok: Flow's rail shows each stage's count and name on one line, its sublines under them, at ${RAIL_WIDTHS.join("px and ")}px`);
   if (!control && rowErrors.length) fail.push(`row height check, ${rowErrors.length} error(s)`);

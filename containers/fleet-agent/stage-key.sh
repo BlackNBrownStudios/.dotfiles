@@ -9,7 +9,7 @@
 #   tools  the Rust tools: the Containerfile's `base-in`, `tools-build` and `tools` stages, the base key (the
 #          binaries are built on that base and run on it), every crate dir under .local/src (one with a
 #          Cargo.toml; crates path-depend on one another), every file outside a crate that a crate embeds or
-#          reads (tests/rust-inputs.txt, which unit/pick_part3.bats keeps whole; test fixtures are no input),
+#          reads (tests/rust-inputs.txt, which integ/tree_scans.bats keeps whole; test fixtures are no input),
 #          the installer's build functions, build-scope.sh, crate-links.sh and the crate_links in .local/bin,
 #          and collect-tools.sh.
 # The Containerfile enters a key as its stage text without comments or blank lines, so an edit to the final

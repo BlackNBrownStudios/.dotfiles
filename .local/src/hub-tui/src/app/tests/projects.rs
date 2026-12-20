@@ -8,8 +8,8 @@ fn the_projects_tab_lists_cards_then_opens_one_projects_rows_under_its_card() {
     a.runner = fake.clone();
     assert_eq!(
         Tab::parse("board"),
-        Some(Tab::Projects),
-        "`a` opens it there"
+        Some(Tab::Tasks),
+        "every project's rows are Tasks'"
     );
     // Projects is the fourth tab on the bar, so 4 opens it.
     a.handle(key('4'));
@@ -26,7 +26,7 @@ fn the_projects_tab_lists_cards_then_opens_one_projects_rows_under_its_card() {
     let s = screen(&mut a, 140, 30);
     let at = |t: &str| s.find(t).unwrap_or_else(|| panic!("{t} missing:\n{s}"));
     assert!(
-        at("[Projects] Board 1  Sprints 0  Deliverables") < at("PROJECT "),
+        at("[Projects] Sprints 0  Deliverables") < at("PROJECT "),
         "{s}"
     );
     assert!(
@@ -34,7 +34,7 @@ fn the_projects_tab_lists_cards_then_opens_one_projects_rows_under_its_card() {
         "by name when none is in flight"
     );
     assert!(s.contains("1/4"), "the window, delivered of committed: {s}");
-    assert!(s.lines().last().unwrap().contains("a board"), "{s}");
+    assert!(!s.lines().last().unwrap().contains("a board"), "{s}");
 
     // The card's numbers stay on top of its rows.
     let ran = |f: &Fake| f.0.lock().unwrap().join("\n");
@@ -134,23 +134,6 @@ fn the_projects_tab_lists_cards_then_opens_one_projects_rows_under_its_card() {
     a.handle(esc());
     assert!(!a.pv.open);
     assert_eq!(a.pv.table.sel, 0);
-
-    // All keeps the cross-project board, the last row scrolled into view.
-    a.handle(key('a'));
-    assert_eq!(a.tv.project, None);
-    for _ in 0..4 {
-        a.handle(key('j'));
-    }
-    let s = screen(&mut a, 140, 12);
-    assert!(
-        s.contains("water the beds"),
-        "the last row scrolled into view:\n{s}"
-    );
-    assert!(!s.contains("PROJECTS  2 projects"), "{s}");
-    assert!(
-        !s.contains("sheet  /v/"),
-        "a short window has no preview:\n{s}"
-    );
 
     // `hub tab projects garden` opens garden's rows.
     a.handle(Msg::Tab(Tab::Projects, Some("garden".into())));
@@ -401,16 +384,16 @@ fn the_tabs_are_the_layout_and_each_digit_its_place() {
             "the badges name this digit"
         );
     }
-    // The ops site's tabs come last and are past the tenth: Tab reaches them.
-    assert_eq!((Tab::Overview.digit(), Tab::Stack.digit()), ('1', '9'));
+    // Alerts leads the ops site's tabs and takes the tenth digit; the rest are past it: Tab reaches them.
+    assert_eq!((Tab::Overview.digit(), Tab::Settings.digit()), ('1', '9'));
     assert_eq!(
         (
-            Tab::Settings.digit(),
             Tab::Alerts.digit(),
+            Tab::Infra.digit(),
             Tab::Schedules.digit(),
             Tab::by_digit('0')
         ),
-        ('0', ' ', ' ', Some(Tab::Settings))
+        ('0', ' ', ' ', Some(Tab::Alerts))
     );
     assert_eq!(Tab::Daily.digit(), ' ');
     assert_eq!(Tab::by_digit('3'), Some(Tab::Reports));
@@ -1135,21 +1118,6 @@ fn the_moved_releases_sections_open_infra_runs_and_tests() {
         let opened = a.infra_open == Some(Opened::Runs);
         assert_eq!((a.infra_inner, opened), (inner, runs), "{req}");
     }
-}
-
-#[test]
-fn a_skill_link_opens_stack_skills_on_that_skill() {
-    let (t, q) = crate::tabreq::parse("stack skills skill:=shepherd").unwrap();
-    assert_eq!(t, Tab::Stack);
-    let mut a = ci_app();
-    a.tab = Tab::Stack;
-    a.open_query(q);
-    assert_eq!(a.stv.on(), "skills");
-    assert_eq!(a.stv.skills.view.q, "skill:=shepherd");
-    // An inner tab's bare name still just shows it.
-    let (_, q) = crate::tabreq::parse("stack hooks").unwrap();
-    a.open_query(q);
-    assert_eq!(a.stv.on(), "hooks");
 }
 
 #[test]

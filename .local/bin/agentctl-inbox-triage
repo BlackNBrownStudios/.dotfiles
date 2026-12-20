@@ -438,7 +438,7 @@ answer_ask() {
   [ -n "$raw" ] || { say "ask $id: the line is no longer in the outbox: $text"; return 0; }
   if [ "$ans" = drop ]; then
     [ "$DRY" = 1 ] && { printf 'would drop [outbox] %s\n' "$raw"; return 0; }
-    notes outbox drop -- "$raw" >/dev/null || { left outbox "$text" "the answer drop could not be applied (notes outbox drop failed)"; return 1; }
+    notes outbox drop --exact --why "not-work, ask $id" -- "$raw" >/dev/null || { left outbox "$text" "the answer drop could not be applied (notes outbox drop failed)"; return 1; }
     say "ask $id: dropped $text"; return 0
   fi
   p="$(notes board --json 2>/dev/null | managed_board | jq -r --arg p "$ans" 'first(.projects[] | select(.project == $p) | .project) // ""')"

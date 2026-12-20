@@ -68,7 +68,7 @@ test("every tab draws a pageHead", () => {
 export const drawsHead = (src, title) =>
   new RegExp(`\\bpageHead\\([^,]*, ${JSON.stringify(title).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[,)]`).test(src);
 
-const ONE_HEAD = { reports: "Reports", sessions: "Sessions", alerts: "Alerts", infra: "Infra", costs: "Costs", stack: "Stack", settings: "Settings" };
+const ONE_HEAD = { reports: "Reports", sessions: "Sessions", alerts: "Alerts", infra: "Infra", costs: "Costs", settings: "Settings" };
 
 test("every inner tab draws a pageHead", () => {
   const srcs = readdirSync(dir).filter((f) => f.endsWith(".js")).map((f) => readFileSync(new URL(f, dir), "utf8"));

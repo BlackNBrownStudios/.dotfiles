@@ -330,7 +330,7 @@ fn a_keyed_proposal_is_written_once_and_not_again_while_triage_dropped_it() {
     assert_eq!(open().len(), 1, "{:?}", open());
     // Triage drops the line; within DROPPED_DAYS that trip is not proposed again, tags aside.
     let raw = open()[0].raw.clone();
-    crate::outbox::drop_line(&v.p, &v.log, &raw, Some("noise")).unwrap();
+    crate::outbox::drop_line(&v.p, &v.log, &Pick::line(&raw, true).unwrap(), "noise").unwrap();
     assert_eq!(
         add(&format!("{key} 2026-11-29 #size/m"), Some(key)),
         EXIT_INBOXED
@@ -380,7 +380,7 @@ fn a_keys_next_trip_after_triage_dropped_its_last_is_proposed() {
     let open = || crate::outbox::lines(&v.p).unwrap();
     assert_eq!(add(&format!("{key} 2026-12-07 #size/s")), EXIT_INBOXED);
     let raw = open()[0].raw.clone();
-    crate::outbox::drop_line(&v.p, &v.log, &raw, Some("noise")).unwrap();
+    crate::outbox::drop_line(&v.p, &v.log, &Pick::line(&raw, true).unwrap(), "noise").unwrap();
     // NEGATIVE CONTROL: the dropped trip itself is still held, its detail reworded too.
     assert_eq!(add(&format!("{key} 2026-12-07 #high")), EXIT_INBOXED);
     assert_eq!(
@@ -427,7 +427,7 @@ fn a_red_or_alert_back_after_triage_dropped_it_is_proposed() {
         };
         assert_eq!(add(format!("{key} since 2026-12-07{rest}")), EXIT_INBOXED);
         let raw = open()[0].raw.clone();
-        crate::outbox::drop_line(&v.p, &v.log, &raw, Some("noise")).unwrap();
+        crate::outbox::drop_line(&v.p, &v.log, &Pick::line(&raw, true).unwrap(), "noise").unwrap();
         // NEGATIVE CONTROL: the dropped red itself is still held.
         assert_eq!(add(format!("{key} since 2026-12-07{rest}")), EXIT_INBOXED);
         assert!(open().is_empty(), "{key}: {:?}", open());
@@ -436,7 +436,7 @@ fn a_red_or_alert_back_after_triage_dropped_it_is_proposed() {
         assert_eq!(open().len(), 1, "{key}: {:?}", open());
         assert!(open()[0].text.contains("2026-12-09"), "{:?}", open());
         let raw = open()[0].raw.clone();
-        crate::outbox::drop_line(&v.p, &v.log, &raw, Some("clear")).unwrap();
+        crate::outbox::drop_line(&v.p, &v.log, &Pick::line(&raw, true).unwrap(), "clear").unwrap();
     }
 }
 

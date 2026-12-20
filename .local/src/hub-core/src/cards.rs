@@ -1142,7 +1142,7 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
 }
 
 /// Board: every open row on the boards, held ones left out, the feed's `totals` (`tasks::Totals`,
-/// the waybar hover's `all lanes` count too), the rows Projects' Board lists. Late rows (past their `#due`) and rows the human
+/// the waybar hover's `all lanes` count too), the rows the Tasks table lists. Late rows (past their `#due`) and rows the human
 /// asked for that nothing has started come first.
 pub fn board(f: &crate::tasks::Feed) -> Card {
     use crate::tasks::Row;

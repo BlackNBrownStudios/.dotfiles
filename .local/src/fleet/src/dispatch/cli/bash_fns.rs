@@ -13,6 +13,7 @@
 //! unowned-last --file F --stale M        the last pass's unowned-row count (status.sh)
 //! parked-by --dir D WHY                  `<parked>\t<ledger>` of each parked ledger of that cause, oldest first (queue.sh)
 //! shorts-keep --file F --keep PROJECTS   the floor shortfall stamps of every other project dropped (fill.sh)
+//! shorts-mark --file F PROJECT SHORT     stamp a floor shortfall; exit 1 when it is stamped within the day (fill.sh)
 
 use super::Call;
 use crate::call::{need, whole};
@@ -40,6 +41,7 @@ pub(super) const OPS: &Ops = &[
     ("unowned-last", &["--file", "--stale"], 0, unowned_last),
     ("parked-by", &["--dir"], 1, parked_by),
     ("shorts-keep", &["--file", "--keep"], 0, shorts_keep),
+    ("shorts-mark", &["--file"], 2, shorts_mark),
 ];
 
 /// A file's text; None when it is missing (each caller's answer for no log yet).
@@ -173,6 +175,27 @@ fn shorts_keep(c: &Call) -> Result<i32, String> {
     replace(path, &ledgers::shorts_keep(&text, need(c, "--keep")?))
         .map(|()| 0)
         .map_err(|e| format!("{}: {path}: {e}", c.op))
+}
+
+/// shorts-mark --file <FLOOR_SHORTS> <project> <short>: exit 1 when the project's shortfall of that
+/// count is stamped within the day, else stamp it and exit 0 (write the event). A stamp that cannot
+/// be written is said on stderr and still exits 0, as the event goes out with or without it.
+fn shorts_mark(c: &Call) -> Result<i32, String> {
+    let path = need(c, "--file")?;
+    let (project, short) = (c.word(0, "a project")?, c.word(1, "a short count")?);
+    let text = file_text(c, "--file").ok().flatten().unwrap_or_default();
+    let Some(next) = ledgers::shorts_mark(&text, project, short, clock::now()) else {
+        return Ok(1);
+    };
+    let wrote = match Path::new(path).parent() {
+        Some(d) if !d.as_os_str().is_empty() => std::fs::create_dir_all(d),
+        _ => Ok(()),
+    }
+    .and_then(|()| replace(path, &next));
+    if let Err(e) = wrote {
+        crate::call::say("fleet-dispatch", &format!("{}: {path}: {e}", c.op));
+    }
+    Ok(0)
 }
 
 #[cfg(test)]

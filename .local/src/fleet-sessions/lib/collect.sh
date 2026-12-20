@@ -485,83 +485,12 @@ collect() {
   prof shared_rows shared_rows
 }
 
-# nightly_item_owners -> "<repo slug>\t<session>" per running nightly-green-* or nightly-fix-* item
-# (the owner and fix items of fix-ci, "A red on main"), its repo its project's checkout
-# (project_repo_path), its session the Claude session it last ran in, else its tmux session. An item
-# with no session recorded owns nothing; one whose session is gone is moved off running by
-# `fleet-dispatch reap`, which each timed dispatch pass runs. Why: 2026-11-15 unity-core-playground read owners [] while two
-# nightly-fix items ran, so a covered red read as the human's (ar-2467).
-nightly_item_owners() {
-  local proj who dir slug
-  while IFS=$'\t' read -r proj who; do
-    dir="$(project_repo_path "$proj")"
-    [ -n "$dir" ] && [ -n "$who" ] && slug="$(repo_slug "$dir")" || continue
-    printf '%s\t%s\n' "$slug" "$who"
-  done < <(jq -r 'select(.state == "running" and (.slug // "" | test("^nightly-(green|fix)-")))
-      | [.project // "", (((.sessions // "") | split(" ") | map(select(. != "")) | last) // .session // "")]
-      | @tsv' "$CACHE/qlive" 2>/dev/null)
-}
-
-# A repo's PR-only workflow that fails to start on every PR (pr_stuck, health.rs) is a second NIGHTLY row, id prstuck-<repo slug>,
-# due at once and ownerless: it is no base red, so no session's row reads it as main_red (ar-9632).
-# One NIGHTLY row per red repo seen this pass. Its ledger id is main-<repo slug>, so the shepherd
-# escalates a nightly red once per fact, and a red that shrinks as some of its workflows go green is
-# the fact already paged (sessions::ledger narrowed_red, ar-10615); owners are the live sessions whose merge is a suspect, nudged
-# on their own STALLED rows, and the sessions running a nightly item for that repo (nightly_item_owners).
-# Its nudged and escalated cells read that ledger, as every row's do. A red a later run may already have
-# cleared waits for that run until main_health's settle epoch, its wait_until (ar-7198).
-# A repo whose run ledger is down for a cause every repo shares (main_health's `ledger`: a GitHub rate
-# limit, no sync pass) has no row of its own (its sessions' rows keep their last cells, branch_runs'
-# blind_row): the pass has one row instead, id main-run-ledger, naming the cause, a rate limit's
-# reset, and the repos it hides. Its fact leaves the repos out, so a repo joining is not a new fact. Its wait_until is the
-# reset plus FLEET_LEDGER_GRACE_MIN, before which the shepherd has nothing due for it (a limit clears
-# itself); past that, or with no reset known, it is due as an ownerless NIGHTLY row is (ar-230: on
-# 2026-10-26 13:32 one rate limit was a CI unreadable row per repo, each one a high page).
-main_rows() {
-  local f slug st wfs sha repo kind settle sid reason owners down="" cause reset until=- pw pi pn
-  nightly_item_owners >> "$CACHE/owners"
-  sort -o "$CACHE/owners" "$CACHE/owners"   # row shards append as each row finishes: sorted, a tick's owners keep their order
-  for f in "$CACHE"/main_*; do
-    [ -f "$f" ] || continue
-    kind="" settle=-
-    IFS=$'\t' read -r st wfs sha repo kind < "$f"
-    slug="${f##*/main_}"; sid="main-$slug"
-    case "$st" in
-      RED) reason="$repo red: $wfs" settle="${kind:--}" ;;
-      UNKNOWN) if [ "$kind" = ledger ]; then down="${down:+$down, }$repo"; continue; fi
-               reason="$repo main CI unreadable (the run ledger has no fresh sync of it)" ;;
-      *) continue ;;
-    esac
-    owners="$(awk -F'\t' -v s="$slug" '$1 == s && !seen[$2]++ { print $2 }' "$CACHE/owners" 2>/dev/null | paste -sd, -)"
-    nightly_row "$repo" "$sid" "$reason" "NIGHTLY $reason" "${owners:--}" "$settle"
-  done
-  for f in "$CACHE"/prstuck_*; do
-    [ -s "$f" ] || continue
-    slug="${f##*/prstuck_}"
-    IFS=$'\t' read -r pw pi pn repo < "$f"
-    reason="$repo PR-only workflow fails to start on PRs: $(awk -F'\t' '{ printf "%s%s (%s branches, newest run %s)", (NR > 1 ? ", " : ""), $1, $3, $2 }' "$f")"
-    nightly_row "$repo" "prstuck-$slug" "$reason" "NIGHTLY $reason" - -
-  done
-  [ -n "$down" ] || return 0
-  cause="$(sed -n '1s/^ledger down: //p' "$CACHE/ledger_down" 2>/dev/null)"
-  if [[ "$cause" =~ ^(.*),\ resets\ ([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z)$ ]] && reset="$(date -d "${BASH_REMATCH[2]}" +%s 2>/dev/null)"; then
-    cause="${BASH_REMATCH[1]}, resets $(date -d "@$reset" +%H:%M)"
-    until=$((reset + FLEET_LEDGER_GRACE_MIN * 60))
-  fi
-  reason="CI run ledger unreadable: ${cause:-no cause given}"
-  nightly_row "run ledger" main-run-ledger "$reason (main CI of $down waits on it)" "NIGHTLY $reason" - "$until"
-}
-
-# nightly_row <repo> <sid> <reason> <fact> <owners> <wait_until epoch or -> -> one NIGHTLY row, its nudged
-# and escalated cells read from the shepherd ledger for <fact>. A failed queue read lost the item owners:
-# the row keeps its last cells (keep_blind).
-nightly_row() {
-  local nu=0 e=0
-  [ -z "${qblind:-}" ] || echo "$2" >> "$CACHE/blind"
-  nudged "$2" "$4" && nu=1; escalated "$2" "$4" && e=1
-  # column 43, a session's main_red, is a NIGHTLY row's wait_until (json_rows)
-  printf 'NIGHTLY\t%s\t%s\t-\t-\t-\t0\t0\t-\t%s\t%s\t-\t%s\t%s\t-\t-\t-\t-\t0\t-\t-\t-\t-\t-\t-\t-\t-\t-\t0\t%s\t-\t[]\t-\t0\t0\t0\t0\t0\t-\t-\t-\t0\t0\t%s\n' "$1" "$2" "$nu" "$3" "$e" "$5" "$4" "$6"
-}
+# main_rows: the pass's NIGHTLY rows, one per repo whose main read RED or UNKNOWN, one per repo with a PR-only
+# workflow no PR can start, and one for a run ledger down for every repo; owners are the sessions whose merge
+# is a suspect and those running a nightly item for the repo. Each rule and its why: the fleet crate's
+# src/sessions/rows.rs (ar-151, ar-230, ar-2467, ar-7198, ar-9632, ar-10615). A failed queue read (qblind)
+# lost the item owners, so each row keeps its last cells.
+main_rows() { ledger_store main-rows "$CACHE" "$FLEET_LEDGER_GRACE_MIN" "${qblind:-0}"; }
 
 # checkout_rows <checkouts, one per line>: one CHECKOUT row each. The reflog says where to and when,
 # the post-checkout hook's record for this HEAD says who. The row is born escalated: Sentinel's

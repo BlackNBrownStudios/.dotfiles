@@ -232,6 +232,67 @@ impl Logs {
     }
 }
 
+/// triage-verdict-at (runner_verdict_at): the epoch of the newest reading a runner red rests on, with
+/// its newline. A `fix(runner): <name> ..` row: when `<sd>/<name>/last-outcome` was written. A
+/// fix(logs) row: when the newest run that logged its signature finished, of log_lines' lines in
+/// `text` (log_last) and that run's `<sd>/runs.jsonl` record. Nothing for any other row, or when
+/// nothing can be read. cause_tries holds a merged fix that closed after it until a later reading
+/// says it failed, at most TRIAGE_PROVES_MAX. 2026-12-20 (ar-10743): a fix(logs) row clears only once
+/// its runner's newest BENCH_GUARD_RECUR runs are clean, so #6444's tmp-gc fix, merged at 05:53Z, had
+/// one clean hourly run of two at 06:33Z and was escalated as a fix that did not hold.
+pub fn verdict_at(sd: &Path, key: &[u8], text: &[u8]) -> Vec<u8> {
+    let at = if let Some(rest) = key.strip_prefix(b"fix(runner): ") {
+        let name = rest.split(|&b| b == b' ').next().unwrap_or_default();
+        std::fs::metadata(
+            sd.join(String::from_utf8_lossy(name).as_ref())
+                .join("last-outcome"),
+        )
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as f64)
+    } else if key.to_ascii_lowercase().starts_with(b"fix(logs): ") {
+        log_last(text, key).and_then(|(name, start)| run_finished(sd, &name, start))
+    } else {
+        None
+    };
+    at.map_or_else(Vec::new, |t| format!("{}\n", t as i64).into_bytes())
+}
+
+/// Of log_lines' lines (oldest first), the runner and err start of the newest run that logged the
+/// signature of `key`, a fix(logs) row key in any case.
+fn log_last(text: &[u8], key: &[u8]) -> Option<(String, f64)> {
+    let key = key.to_ascii_lowercase();
+    let mut last = None;
+    for line in text.split(|&b| b == b'\n') {
+        let f: Vec<&[u8]> = line.split(|&b| b == b'\t').collect();
+        if f.len() >= 3 && row_key(f[0], f[2]).to_ascii_lowercase() == key {
+            last = Some((f[0], f[1]));
+        }
+    }
+    let (name, start) = last?;
+    let start = String::from_utf8_lossy(start).parse().ok()?;
+    Some((String::from_utf8_lossy(name).into_owned(), start))
+}
+
+/// The `finished` of the newest run of `name` in `<sd>/runs.jsonl` whose err range starts at `start`
+/// and is not empty: the run that logged a line there, since a run with no stderr just before it
+/// shares its start.
+fn run_finished(sd: &Path, name: &str, start: f64) -> Option<f64> {
+    use crate::json::{self, Value};
+    let ledger = std::fs::read_to_string(sd.join("runs.jsonl")).ok()?;
+    json::stream(&ledger)
+        .filter_map(|r| r.ok().map(|(v, _)| v))
+        .filter(|r| matches!(r, Value::Obj(_)) && r.at("name").as_str() == Some(name))
+        .filter(|r| {
+            let e = r.at("err").items();
+            let n = |i: usize| e.get(i).and_then(Value::as_f64);
+            n(0) == Some(start) && n(1).is_some_and(|b| b > start)
+        })
+        .filter_map(|r| r.at("finished").as_f64())
+        .last()
+}
+
 /// unit_reset_why: why a failed unit has nothing left to fix but its failed state, `None` when
 /// it has a cause to fix. A transient service is a systemd-run job of any name, auto (run-u<N>)
 /// or --unit (hd-proof-ucp-3449, ar-6975).
@@ -1033,6 +1094,51 @@ mod tests {
         assert_eq!(watch_since(&d.0, "none"), Ok(None));
         std::fs::create_dir(d.0.join("dir.since")).unwrap();
         assert!(watch_since(&d.0, "dir").is_err());
+    }
+
+    #[test]
+    fn verdict_at_reads_a_runner_rows_verdict_and_a_log_rows_newest_error_run() {
+        let s = Scratch::new("triage-verdict-at");
+        let key = String::from_utf8(row_key(b"a", b"error: lock held")).unwrap();
+        // run 80 logged the error; the empty run at 40 and the clean one at 120 did not
+        let text = "a\t0\na\t0\terror: lock held\terror: lock /x held\n\
+                    a\t40\na\t40\n\
+                    a\t80\na\t80\terror: lock held\terror: lock /y held\n\
+                    b\t5\nb\t5\terror: lock held\terror: lock /z held\n\
+                    a\t120\na\t120\tother\tother\n";
+        write(
+            &s.0.join("runs.jsonl"),
+            "{\"name\":\"a\",\"finished\":1000,\"err\":[0,40]}\n\
+             {\"name\":\"a\",\"finished\":1100,\"err\":[40,40]}\n\
+             {\"name\":\"a\",\"finished\":1200,\"err\":[80,80]}\n\
+             {\"name\":\"a\",\"finished\":1300,\"err\":[80,120]}\n\
+             {\"name\":\"b\",\"finished\":1250,\"err\":[5,9]}\n\
+             {\"name\":\"a\",\"finished\":1400,\"err\":[120,160]}\n",
+        );
+        let v =
+            |k: &str| String::from_utf8(verdict_at(&s.0, k.as_bytes(), text.as_bytes())).unwrap();
+        assert_eq!(
+            v(&key),
+            "1300\n",
+            "the non-empty run at 80, not the empty one before it"
+        );
+        assert_eq!(v(&key.to_ascii_uppercase()), "1300\n", "any case");
+        // NEGATIVE CONTROLS: another runner's line with the same text is its own; an unseen signature,
+        // another row kind and an unread runner verdict give nothing
+        let b = String::from_utf8(row_key(b"b", b"error: lock held")).unwrap();
+        assert_eq!(v(&b), "1250\n");
+        assert_eq!(v("fix(logs): a error 00000000:"), "");
+        assert_eq!(v("check(watch): a tripped"), "");
+        assert_eq!(v("fix(runner): a is STALLED"), "");
+        std::fs::create_dir(s.0.join("a")).unwrap();
+        write(&s.0.join("a").join("last-outcome"), "STALLED");
+        let f = std::fs::File::options()
+            .write(true)
+            .open(s.0.join("a").join("last-outcome"))
+            .unwrap();
+        f.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_797_000_000))
+            .unwrap();
+        assert_eq!(v("fix(runner): a is STALLED"), "1797000000\n");
     }
 
     #[test]

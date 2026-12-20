@@ -49,8 +49,8 @@ impl App {
             self.read_folds();
             self.read_rail();
         }
+        self.rows_for(t);
         if t == Tab::Projects {
-            self.read_projects();
             self.read_deliverables_due();
         }
         self.read_ladder_due();
@@ -72,10 +72,23 @@ impl App {
             && !self.pv.lfocus
     }
 
+    /// Every project's rows are Tasks', so entering Tasks opens them and entering Projects
+    /// goes back to the page or list it left; either reads the projects.
+    fn rows_for(&mut self, t: Tab) {
+        let every = self.pv.open && self.tv.project.is_none();
+        match t {
+            Tab::Projects if every => self.pv.back(&mut self.tv),
+            Tab::Tasks if !every => self.pv.every(&mut self.tv),
+            Tab::Projects | Tab::Tasks => {}
+            _ => return,
+        }
+        self.read_projects();
+    }
+
     /// The Projects tab's keys: the list's (projtab.rs), or with the rows open theirs
     /// (tasktab.rs), where Esc clears a filter first and then, like Backspace, goes back.
     pub(super) fn projects_key(&mut self, k: KeyEvent) -> bool {
-        // The tab's own inner tabs (the list, Board, Deliverables): Left/Right switch them.
+        // The tab's own inner tabs (the list, Sprints, Deliverables): Left/Right switch them.
         let typing = self.tv.typing()
             || self.pv.table.typing.is_some()
             || self.pv.dv.typing.is_some()

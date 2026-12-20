@@ -272,6 +272,65 @@ pub fn canonical(dir: &str, state: &Path) -> bool {
     marked(dir) && !failover_on(dir, state)
 }
 
+/// The PR store's key of a repo (`schedules-sync repos`): `owner/repo` on GitHub
+/// ([`host_is_github`]), `host/owner/repo` (host lower-cased) anywhere else. origin-repo.sh
+/// store_name is the bash twin its loops read.
+pub fn store_name(host: &str, repo: &str) -> String {
+    if host_is_github(host) {
+        repo.to_string()
+    } else {
+        format!("{}/{repo}", host.to_lowercase())
+    }
+}
+
+/// The host the PR store keys Forgejo repos under: the project map's `forges.forgejo`. Empty when
+/// the map is missing, unreadable or names none, so [`store_key`] maps nothing.
+pub fn store_host(map: &Path) -> String {
+    std::fs::read_to_string(map)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.pointer("/forges/forgejo")?.as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// One PR-store key with a Forgejo alias host mapped to the store's (session-outcomes.sh
+/// so_store_key): a transcript prints the host that serves html_url, so every host `hosts` lists is
+/// an alias of `store`, and a `host/owner/repo` key on one gets `store` for its host. Any other key,
+/// or no store host, comes back as given. so_canon_claims holds the same rule in jq for a
+/// transcript's claims until P190 ports it; the cases below are its bats cases.
+pub fn store_key(key: &str, store: &str, hosts: &Hosts) -> String {
+    let parts: Vec<&str> = key.split('/').collect();
+    let aliased = parts.len() == 3
+        && parts.iter().all(|p| !p.is_empty())
+        && hosts
+            .0
+            .split_whitespace()
+            .any(|h| h.eq_ignore_ascii_case(parts[0]));
+    if store.is_empty() || !aliased {
+        return key.to_string();
+    }
+    format!("{store}/{}/{}", parts[1], parts[2])
+}
+
+/// The PR-store key of the repo `dir` lands on (session-outcomes.sh so_checkout_store_key, now a
+/// wrapper over `fleet-forge checkout-key`): its Forgejo repo ([`forge_remote`]) under the store's
+/// host ([`store_key`] over `map`'s [`store_host`]), else origin's ([`store_name`]). None for no
+/// `dir`, no origin, or a Forgejo-canonical clone with no remote on a listed host (a mirror-only
+/// clone, whose PRs the store does not hold).
+pub fn checkout_store_key(dir: &str, hosts: &Hosts, state: &Path, map: &Path) -> Option<String> {
+    if dir.is_empty() {
+        return None;
+    }
+    match forge_remote(dir, hosts, state) {
+        Ok((_, repo)) => Some(store_key(&repo, &store_host(map), hosts)),
+        Err(NotForgejo::GitHub) => {
+            let url = git(dir, &["remote", "get-url", "origin"]).filter(|u| !u.is_empty())?;
+            Some(store_name(&url_host(&url), &url_repo(&url)))
+        }
+        Err(NotForgejo::Unlisted) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -399,6 +458,96 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join(".hidden"), "").unwrap();
         assert!(!failover_on("", &root), "a dotfile is not a repo's state");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_store_key_maps_an_alias_host_to_the_stores_and_keeps_any_other() {
+        let hosts = Hosts("store.example Alias.example".into());
+        let s = "store.example";
+        assert_eq!(
+            store_key("alias.example/o/r", s, &hosts),
+            "store.example/o/r"
+        );
+        assert_eq!(
+            store_key("ALIAS.example/o/r", s, &hosts),
+            "store.example/o/r"
+        );
+        assert_eq!(
+            store_key("store.example/o/r", s, &hosts),
+            "store.example/o/r"
+        );
+        // NEGATIVE CONTROL: an unlisted host, a GitHub key, a key of other shape, no store host
+        assert_eq!(
+            store_key("other.example/o/r", s, &hosts),
+            "other.example/o/r"
+        );
+        assert_eq!(store_key("o/r", s, &hosts), "o/r");
+        assert_eq!(
+            store_key("alias.example/o/r/x", s, &hosts),
+            "alias.example/o/r/x"
+        );
+        assert_eq!(store_key("alias.example//r", s, &hosts), "alias.example//r");
+        assert_eq!(
+            store_key("alias.example/o/r", "", &hosts),
+            "alias.example/o/r"
+        );
+    }
+
+    #[test]
+    fn a_store_name_is_owner_repo_on_github_and_host_keyed_elsewhere() {
+        assert_eq!(store_name("github.com", "o/r"), "o/r");
+        assert_eq!(store_name("", "o/r"), "o/r");
+        assert_eq!(store_name("Git.Example", "o/r"), "git.example/o/r");
+    }
+
+    // fleet_sessions_prs.bats "so_checkout_store_key" cases, which now run through this function.
+    #[test]
+    fn a_checkout_store_key_is_the_stores_host_for_an_alias_and_owner_repo_for_github() {
+        let root = std::env::temp_dir().join(format!("store-key-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let c = root.join("clone");
+        std::fs::create_dir_all(&c).unwrap();
+        let map = root.join("map.json");
+        std::fs::write(&map, "{\"forges\":{\"forgejo\":\"store.example\"}}\n").unwrap();
+        let (dir, state) = (c.to_str().unwrap(), root.join("state"));
+        let hosts = Hosts("store.example alias.example".into());
+        let git_ok = |args: &[&str]| assert!(git(dir, args).is_some(), "git {args:?}");
+        git_ok(&["init", "-q"]);
+        git_ok(&["remote", "add", "origin", "https://alias.example/o/r.git"]);
+        let key = || checkout_store_key(dir, &hosts, &state, &map);
+        assert_eq!(key().as_deref(), Some("store.example/o/r"));
+        git_ok(&[
+            "remote",
+            "set-url",
+            "origin",
+            "https://store.example/o/r.git",
+        ]);
+        assert_eq!(key().as_deref(), Some("store.example/o/r"));
+        git_ok(&["remote", "set-url", "origin", "https://github.com/o/r.git"]);
+        assert_eq!(key().as_deref(), Some("o/r"));
+        git_ok(&[
+            "remote",
+            "set-url",
+            "origin",
+            "https://git.other.example/o/r.git",
+        ]);
+        assert_eq!(key().as_deref(), Some("git.other.example/o/r"));
+        // no store host in the map: the Forgejo key is kept as the remote names it
+        git_ok(&[
+            "remote",
+            "set-url",
+            "origin",
+            "https://alias.example/o/r.git",
+        ]);
+        assert_eq!(
+            checkout_store_key(dir, &hosts, &state, &root.join("none.json")).as_deref(),
+            Some("alias.example/o/r")
+        );
+        // NEGATIVE CONTROL: no origin and no dir are no key, so no other repo's PRs are read
+        git_ok(&["remote", "remove", "origin"]);
+        assert_eq!(key(), None);
+        assert_eq!(checkout_store_key("", &hosts, &state, &map), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

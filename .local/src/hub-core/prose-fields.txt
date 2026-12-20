@@ -139,7 +139,6 @@ key firing
 key fixer
 key fixers # the agent sessions fixing a red cut, joined (version_page.rs)
 key flag
-key flow_id # a Flows table row's name, which the flow and picture routes find it by (stack.rs)
 key focus_until
 key fold_keys
 key forecast
