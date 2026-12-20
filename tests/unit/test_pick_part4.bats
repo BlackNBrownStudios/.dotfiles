@@ -8,17 +8,17 @@ setup() {
   REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
 }
 
-# #6143 changed phase_close_check's hint in move.sh, which agent-queue loads with lazy_lib; the pick
-# skipped phase_close.bats and main carried its stale assertion until #6153 (ar-10305). The base is
-# HEAD with one line added inside phase_close_check, written to a scratch object dir, so the
-# base..HEAD diff touches only that function.
-@test "picker: a change inside move.sh's phase_close_check picks phase_close.bats (ar-10305)" {
+# #6143 changed a hint in move.sh, which agent-queue loads with lazy_lib; the pick skipped the test of
+# that verb and main carried its stale assertion until #6153 (ar-10305). The base is HEAD with one line
+# added inside cmd_reopen (the move verbs it held are native since P162; the integ suite calls it through "$AQ", which the picker does not read as agent-queue, so the target is a test that runs `agent-queue reopen` by name), written to a scratch object
+# dir, so the base..HEAD diff touches only that function.
+@test "picker: a change inside move.sh's cmd_reopen picks a test that runs agent-queue reopen (ar-10305)" {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
   local mv=.local/src/agent-queue/lib/move.sh blob tree
   export GIT_ALTERNATE_OBJECT_DIRECTORIES="$(git -C "$REPO_ROOT" rev-parse --path-format=absolute --git-common-dir)/objects"
   export GIT_OBJECT_DIRECTORY="$BATS_TEST_TMPDIR/objects"
   mkdir -p "$GIT_OBJECT_DIRECTORY"
-  blob="$(git -C "$REPO_ROOT" show "HEAD:$mv" | sed '/^phase_close_check() {$/a\  :' | git -C "$REPO_ROOT" hash-object -w --stdin)"
+  blob="$(git -C "$REPO_ROOT" show "HEAD:$mv" | sed '/^cmd_reopen() {$/a\  :' | git -C "$REPO_ROOT" hash-object -w --stdin)"
   GIT_INDEX_FILE="$BATS_TEST_TMPDIR/index" git -C "$REPO_ROOT" read-tree HEAD
   GIT_INDEX_FILE="$BATS_TEST_TMPDIR/index" git -C "$REPO_ROOT" update-index --cacheinfo "100644,$blob,$mv"
   # --missing-ok: CI's partial clone leaves out the binary blobs (tests.yml's sparse-checkout), and write-tree
@@ -27,8 +27,8 @@ setup() {
   TEST_PICK_BASE="$(git -C "$REPO_ROOT" -c user.name=t -c user.email=t@t commit-tree -p HEAD -m base "$tree")"
   run _test_pick_touched "$mv"
   assert_success
-  assert_output phase_close_check
-  run test_picked "$mv" tests/unit/agent_queue/phase_close.bats <"$REPO_ROOT/tests/unit/agent_queue/phase_close.bats"
+  assert_output cmd_reopen
+  run test_picked "$mv" tests/unit/fleet_dispatch/fleet_dispatch_reap_settle_part3.bats <"$REPO_ROOT/tests/unit/fleet_dispatch/fleet_dispatch_reap_settle_part3.bats"
   assert_success
   # Negative control: a test that never runs agent-queue.
   run test_picked "$mv" tests/unit/theme_generated.bats <"$REPO_ROOT/tests/unit/theme_generated.bats"

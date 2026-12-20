@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/asks.sh: The asks dispatch posts headless, and the one ask that parks an item reap cannot settle on its own (ask_post, item_cause, ask_stuck, park_on_ask, ask_answered_requeue, queue_on_ask).
+# fleet-dispatch lib/asks.sh: The asks dispatch posts headless, and the one ask that parks an item reap cannot settle on its own (ask_post, ask_stuck, park_on_ask, ask_answered_requeue, queue_on_ask).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # ask_read <agent-ask args>... -- the one site dispatch reads agent-ask from (shape-grow's coupling ratchet counts sites).
@@ -24,13 +24,6 @@ ask_post() {
 
 # The one choice every ask_stuck ask offers: a join must post the shared ask's own options (agent-ask post).
 STUCK_OPTS='retry=a fresh session takes the item, your answer its direction|close=close the item (and its PR) as not worth more work'
-
-# item_cause <item json> <fallback> -> the cause an ask about the item is keyed by: its `cause:` tag (the
-# red items one fault raised share it), else <fallback>.
-item_cause() {
-  local c; c=$(jq -r '.tags // "" | [scan("(?:^| )cause:([^ ]+)")[0]] | first // empty' <<<"$1")
-  if [ -n "$c" ]; then echo "cause-$c"; else echo "$2"; fi
-}
 
 # ask_stuck <slug> <item json> <cause> <question> <context> [kind] -> "ask <id>" once the human is asked: one ask_post, in the project project_board names (dotfiles-private -> agent-runtime),
 # with blocker fleet-dispatch/<project>:<cause>, so a second item on that cause joins the open ask and adds its
