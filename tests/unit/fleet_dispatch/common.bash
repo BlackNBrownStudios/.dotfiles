@@ -192,7 +192,7 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   unset CLAUDE_AUTO_DROP_TOOLS
   # The prefix every launch line starts with (claude_launch_env, tested in claude_telemetry.bats).
   LAUNCH_ENV=$(bash -c '. "$HOME/.config/shared-hooks/claude-telemetry.sh" && claude_launch_env' 2>/dev/null)
-  source_untraced "$REPO_ROOT/.local/bin/fleet-dispatch"
+  source_untraced "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch"
 }
 
 # class_floors <requested min_live> <cleanup min_live> [game min_live] -> a classes.json mix with those

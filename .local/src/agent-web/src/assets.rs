@@ -190,8 +190,8 @@ fn page(nav: &str, brand: &str, meta: &str, title: &str) -> String {
 /// With `only` a site id (a host of the site list), the switcher above names the site, so its tabs
 /// sit under their category headings (`Tab.group`), and the
 /// tabs of the other sites stay in the page (app.js wires every tab) but hidden, with no heading.
-/// A tab whose id is the site's (kblab, agents, ops) is hidden too, to avoid repeating the site
-/// name. The switcher opens the site's first tab; Ops' cards stay reachable at `#ops`.
+/// A tab whose id is the site's (kblab, the Overview) is hidden too, to avoid repeating the site
+/// name. The switcher opens the site's first tab.
 /// With no site (a bare router, no switcher) every tab shows under its site's heading.
 fn nav_html(only: Option<&str>) -> String {
     let mut html = String::new();
@@ -833,8 +833,8 @@ mod tests {
     fn a_site_page_lists_its_tabs_under_their_category_headings() {
         // docs/dashboards.md Sidebar: on a site's host the switcher names the site, then its tabs
         // follow under their `Tab.group` headings in layout order, with no heading repeating the
-        // site's name, no button for its root (the switcher opens it) and no heading for another
-        // site's hidden tabs.
+        // site's name and no heading for another site's hidden tabs. Agents has no root tab (P4 of
+        // after-teh-kblab-refafotdc-cached-teacup.md): the switcher opens Flow.
         let list = crate::sites::SiteList::parse(crate::sites::TEST_LIST, "https").unwrap();
         let page = index_for(&list, "agents", None);
         let nav = &page[page
@@ -848,10 +848,14 @@ mod tests {
         let mut at = 0;
         let mut group = "";
         assert!(
-            nav.contains("<button id=\"tab-agents\" hidden>"),
-            "the root's button repeats the switcher's link"
+            !page.contains("id=\"tab-agents\"") && !page.contains("id=\"tab-ops\""),
+            "the retired roots have no button"
         );
-        for t in hub_core::layout::site_tabs("agents").filter(|t| t.id != "agents") {
+        assert_eq!(
+            hub_core::layout::site_tabs("agents").next().map(|t| t.id),
+            Some("flow")
+        );
+        for t in hub_core::layout::site_tabs("agents") {
             if t.group != group {
                 group = t.group;
                 let head = format!(

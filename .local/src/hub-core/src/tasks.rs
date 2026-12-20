@@ -1357,7 +1357,7 @@ mod join;
 mod one_type;
 pub use join::{
     all, finished, preset, stage_counts, stage_of, with_queue, Sources, ACTIVE, LABELS,
-    PRESET_STAGES, SNAPSHOT_COUNTED,
+    PRESET_STAGES, SOURCED,
 };
 mod sprints;
 pub use sprints::*;

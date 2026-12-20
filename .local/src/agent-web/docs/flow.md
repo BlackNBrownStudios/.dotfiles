@@ -11,7 +11,8 @@ The page mixes four reads of different age, and its "as of" covers only the seco
 | Clock | What it feeds | How old it can be | Where |
 |---|---|---|---|
 | Live queue | the up next, running, on a PR and done counts, the tables below the rail | 60 s (the queue cache, 15 s floor on a `queue` event) | `agent-web/src/queue.rs QUEUE_SECS` |
-| Snapshot `~/.local/state/agentctl/pipeline/pipeline.json` | inbox and backlog counts, every strip, facts grid, moves grid, problems fold, link counts | 10 min (`fleet-bench sample`), red past 30 min | `hub-core/src/flow.rs STALE_SECS`, read uncached per request at `hub-core/src/pipeline.rs read` |
+| The board feed (`notes board --json`: `inbox.total`, `totals.backlog`) | the inbox and backlog counts, the same figures the bar and the inbox page show | 30 s (the kept feed, cleared on a board write) | `agent-web/src/board.rs KEPT`, hub-core `flow.rs Board` |
+| Snapshot `~/.local/state/agentctl/pipeline/pipeline.json` | every strip, facts grid, moves grid, problems fold, link counts | 10 min (`fleet-bench sample`), red past 30 min | `hub-core/src/flow.rs STALE_SECS`, read uncached per request at `hub-core/src/pipeline.rs read` |
 | The lease holder's MQTT feed | the head line and the verdict lines | 30 s cache over Prometheus; a pass is late after 45 min | `agent-web/src/queue.rs VERDICT_SECS`, `hub-core/src/queue_verdict.rs PASS_LATE_SECS` |
 | The synced dispatch store's `pass-steps.jsonl` | the pass line on the dispatch node and the Dispatch now block's last pass | as old as the holder's last pass plus a store sync; the same on every machine | `hub-core/src/pass_health.rs read` |
 
@@ -36,8 +37,8 @@ A node is a `flow.json` state with a `chip`: inbox, backlog, up next (`queued`),
 
 | Element | Question (flow.json) | Field and writer | Refresh | Pain it shows |
 |---|---|---|---|---|
-| Inbox count | Where does a new line wait until intake routes it? | snapshot `wip`, one of `hub-core/src/tasks/join.rs SNAPSHOT_COUNTED` | 10 min | A pile intake does not route |
-| Backlog count | Which filed rows wait on the agent board for promote to move them to up next? | snapshot `wip` | 10 min | Rows promote does not take. The 98 with no judge verdict show only as strip text |
+| Inbox count | Where does a new line wait until intake routes it? | the board feed's `inbox.total` through `hub-core/src/flow.rs Board`, one of `hub-core/src/tasks/join.rs SOURCED` | 30 s (the kept feed) | A pile intake does not route |
+| Backlog count | Which filed rows wait on the agent board for promote to move them to up next? | the board feed's `totals.backlog` through `hub-core/src/flow.rs Board` | 30 s (the kept feed) | Rows promote does not take. The 98 with no judge verdict show only as strip text |
 | Up next count | Which items are picked and wait for dispatch to start them? | the table total, `hub-core/src/tasks/join.rs stage_counts` over the agent-queue items | 60 s | Which ones a cause holds: the node's sublines are the last pass's `held` by cause, top `CAUSE_SUBS` (ar-10156; before it, the 9 core-only and 3 memory holds of 2026-12-17 did not show here) |
 | Running count | Which sessions are working now, and how old is the oldest? | `stage_counts` | 60 s | Volume only. ar-10121, 9 h with no PR, showed nowhere: no per-size run budget exists yet to call one past it (P4 left it to a follow-up) |
 | On a PR count | Which items wait for their PR to merge, and why do they fail to land? | `stage_counts`; the sublines in its panel name the land failures by cause and link the oldest PR | 60 s | 20 waiting PRs with 19 fast-tier land failures now read as "failed checks: fast tier 19" |

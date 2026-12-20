@@ -3,10 +3,11 @@ use serde_json::json;
 
 const NOW: i64 = 1_794_000_000; // mechanism: the fixed test clock, no operator choice
 
-/// The chain's reads with no snapshot and the fixture registry, nothing held.
+/// The chain's reads with no snapshot, no board feed and the fixture registry, nothing held.
 fn reads() -> ChainReads {
     ChainReads {
         pipeline: Ok(None),
+        board: crate::flow::Board::default(),
         stages: crate::flow::tests::stages(),
         merged: None,
     }
@@ -599,7 +600,7 @@ fn the_document_carries_the_chain_from_the_one_rail() {
     );
     let json = serde_json::to_value(&bar).unwrap();
     assert_eq!(json["chain"]["nodes"][3]["count"], "1");
-    // No snapshot was read, so the inbox is unread: null and red, never 0.
+    // No board feed was read, so the inbox is unread: null and red, never 0.
     assert!(json["chain"]["nodes"][0]["count"].is_null());
     assert_eq!(json["chain"]["nodes"][0]["tone"], "bad");
 }
