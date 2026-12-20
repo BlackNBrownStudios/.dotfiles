@@ -135,11 +135,11 @@ ${a[i + 1]}"
 }
 
 # agent_otel_runner <name>: the call's telemetry names the agent, not the session or runner
-# that started it, so its cost, tokens and trace are its own. Same rewrite as
-# claude-telemetry.sh's claude_otel_attr; nothing is added when telemetry is off.
+# that started it, so its cost, tokens and trace are its own (`agent-core telemetry attr`, the edit
+# claude-telemetry.sh's claude_otel_attr makes); nothing is added when telemetry is off.
 agent_otel_runner() {
   [ -n "${OTEL_RESOURCE_ATTRIBUTES:-}" ] || return 0
-  OTEL_RESOURCE_ATTRIBUTES="$(printf '%s' "$OTEL_RESOURCE_ATTRIBUTES" | tr ',' '\n' \
-    | awk -F= 'NF && $1 != "agentctl.runner"' | { cat; printf 'agentctl.runner=%s\n' "$1"; } | paste -sd, -)"
-  export OTEL_RESOURCE_ATTRIBUTES
+  local a
+  a=$(agent-core telemetry attr "$OTEL_RESOURCE_ATTRIBUTES" "agentctl.runner=$1") || return 0
+  export OTEL_RESOURCE_ATTRIBUTES="$a"
 }

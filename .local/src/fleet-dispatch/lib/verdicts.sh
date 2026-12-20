@@ -279,7 +279,7 @@ sheet_put() {
       --context "$SHEET_CTX - $line" -- "$SHEET_Q start, move to your sheet, or leave each $p agent row below?" </dev/null 2>/dev/null | tail -n 1)
   [[ $aid =~ ^[A-Za-z0-9_-]+$ ]] || return 1
   if ! sheet_gate_all "$prof" "$p" "ask/$aid/$kind" "$gate" "$@"; then
-    agent-ask cancel "$aid" "fleet-dispatch could not gate row $* on it" </dev/null >/dev/null 2>&1
+    agent-ask drop "$aid" "fleet-dispatch could not gate row $* on it" </dev/null >/dev/null 2>&1
     return 1
   fi
   sheet_of[$prof/$p]=$aid
@@ -504,7 +504,8 @@ shape_brief() {
 # of each project from dev up with a repo, in each DISPATCH_PROFILES profile (the list `run` reads), in RANK_JQ order. Each
 # carries `why`; `auto`, whether a worker in workers.json takes it (widening one is a line there);
 # `verdict`, the latest under this policy for this text, or `unjudged`; and `blocked`, every counted reason it would not start (nobody_why,
-# a gate not yet clear (gate_wait), size, the judge's skip; a row whose gates cleared
+# a gate not yet clear (gate_wait), triage's (the ask that holds a cause it spent: TRIAGE_SPENT_FILE, a row of any key
+# of the cause, none once the file is older than TRIAGE_SPENT_STALE_MIN), size, the judge's skip; a row whose gates cleared
 # reads neither size nor skip, as picks does not), with `active` on a row no worker takes when its repo moved
 # in the last day. Display only: it never judges, claims or queues. `--write` stores it for the hub
 # Candidates fold (candidates_write); each real `run` does that.
@@ -514,7 +515,7 @@ cmd_suggest() {
   cands=$(SUGGEST=1 VERDICTS=/dev/null cmd_candidates)
   [ -n "$cands" ] || { [ "${1:-}" = --json ] || echo "suggest: no open agent row"; return 0; }
   # bounded: project area names, one per project; one line per dispatch policy rule
-  jq -sc --slurpfile triage_queued <(triage_queued_json "$cands") --arg sig "$(policy_sig)" --argjson games "$(dispatch_store game-areas <<<"$cands")" --argjson prules "$(policy_rules)" --slurpfile v <(latest_verdicts) "$RANK_JQ$ROW_JQ"'
+  jq -sc --slurpfile triage_queued <(triage_queued_json "$cands") --arg spent "$(find "$TRIAGE_SPENT_FILE" -mmin "-$TRIAGE_SPENT_STALE_MIN" -exec cat {} + 2>/dev/null)" --arg sig "$(policy_sig)" --argjson games "$(dispatch_store game-areas <<<"$cands")" --argjson prules "$(policy_rules)" --slurpfile v <(latest_verdicts) "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
     | map(. as $c | $by[[.project, .owner, .key] | tostring] as $d
       | . + {auto: (.worker != ""), area: row_area($d; $games), stale: ($d != null and $d.verdict != "failed" and $d.policy != $sig),
@@ -523,7 +524,8 @@ cmd_suggest() {
                        elif ($d | red_unclear($c)) then "dispatch" else $d.verdict end)}
       | . + {size: eff_size($d), reason: ($d.reason // "")})
     | map(. + {blocked: [(.off // empty), (.nobody // empty), (if .plan then "waits on a plan" else empty end), (.gate_wait // empty),
-        (if triage_queued then "fleet-bench triage queues it" else empty end),
+        (if triage_queued then row_key as $t | (first($spent | split("\n")[] | split("\t") | select(([.[1]] + ((.[3] // "") | split("\u001f"))) | any(.[]; . as $k | ($k // "") != "" and ($t | startswith($k))))) // null)
+          | if . == null then "fleet-bench triage queues it" else "fleet-bench triage spent its cause: \(if (.[2] // "") == "" then "no ask holds it yet" else "ask \(.[2]) decides it" end)" end else empty end),
         (if (.gated | not) and (.size | IN("L", "XL")) then "size/l: too big for a pick" else empty end),
         (if ((.gated | not) and .verdict == "skip") or .verdict == "failed" then "judge: \(.verdict)\(if .reason != "" then ", \(.reason)" else "" end)" else empty end)]})
     | rank | .[]' <<<"$cands" |

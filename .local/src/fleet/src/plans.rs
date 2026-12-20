@@ -296,13 +296,23 @@ pub fn epic_new(text: &str) -> Option<String> {
 /// `_EPIC_LINE_AWK` (key `epic`): the `<code>-<N>` that opens the first `epic:` line outside code
 /// fences that has one, so an example in a fence is no epic.
 pub fn epic_id(text: &str) -> Option<String> {
+    key_id(text, "epic")
+}
+
+/// `_EPIC_LINE_AWK` with key `k`: the `<code>-<N>` that opens the first `<k>:` line outside code
+/// fences that has one (a brief's `Epic:`, epic_projects).
+pub fn key_id(text: &str, k: &str) -> Option<String> {
     let mut f = false;
     for l in records(text) {
         if fence(l) {
             f = !f;
             continue;
         }
-        let Some(r) = l.strip_prefix("epic:").filter(|_| !f) else {
+        let Some(r) = l
+            .strip_prefix(k)
+            .and_then(|r| r.strip_prefix(':'))
+            .filter(|_| !f)
+        else {
             continue;
         };
         let r = r.trim_start_matches([' ', '\t']);
@@ -874,6 +884,11 @@ mod tests {
         assert_eq!(epic_new("epic: newepic(x)\nepic: new thing\n"), None);
         assert_eq!(epic_id("epic:\tar-1x\n").as_deref(), Some("ar-1"));
         assert_eq!(epic_id("epic: ar-\nEpic: ar-2\n"), None);
+        assert_eq!(
+            key_id("epic: ar-\nEpic: ar-2x\n", "Epic").as_deref(),
+            Some("ar-2")
+        );
+        assert_eq!(key_id("```\nEpic: ar-1\n```\nEpics: ar-3\n", "Epic"), None);
         assert_eq!(epic_tag("/p/_live/my-plan.md"), "#plan/my-plan");
         assert_eq!(epic_tag("notes"), "#plan/notes");
         let settled = settle_text(

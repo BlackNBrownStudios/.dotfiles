@@ -16,7 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Seconds a Prometheus read may take when PROM_TIMEOUT is unset (prom.sh's own default is 10):
+/// Seconds a Prometheus read may take when PROM_TIMEOUT is unset (agent_core::prom's own default is 10):
 /// a dead endpoint costs a start this much at most, and only the spend paths ask.
 const PROM_TIMEOUT: &str = "5"; // mechanism: a guard on a dead endpoint
 

@@ -1018,10 +1018,8 @@ row_state_facts() {
     | from_entries' "$1/cands.jsonl" > "$1/cands.json" ||
     { echo "unreadable: fleet-dispatch candidates did not parse"; return 2; }
   echo '{}' > "$1/judged.json"
-  # bounded: one line per policy rule; a numeric setting
-  [ ! -f "$VERDICTS" ] || jq -cRn --arg sig "$(policy_sig)" --argjson rules "$(policy_rules)" --argjson tries "$DISPATCH_FIX_TRIES" --arg cut "$(skip_cut)" "$ROW_JQ$IN_FORCE_JQ"'
-      [inputs | fromjson? | objects | select(.owner == "agent")] | group_by([.project, .key])
-      | [.[] | "\(.[0].project)\t\(.[0].key)" as $k | in_force($tries; $cut) | ((map(select(.verdict != "error")) | last) // empty)
+  # bounded: one line per policy rule. The verdict picks reads (latest_verdicts), so this card and picks agree (ar-10761).
+  latest_verdicts | jq -sc --arg sig "$(policy_sig)" --argjson rules "$(policy_rules)" "$ROW_JQ"'[.[] | select(.owner == "agent") | "\(.project)\t\(.key)" as $k
           | if .verdict == "failed" then {key: $k, value: {line: "*", dsig: "*", failed: true, why: "held by its failed runs (DISPATCH_FIX_TRIES, or one marked hold)"}}
             elif .verdict == "skip" and (.policy == $sig or usable($rules)) then
               {key: $k, value: {line: (.line // ""), dsig: (.dsig // "*"), skip: true, rule: (.rule // "skip"),
@@ -1030,7 +1028,7 @@ row_state_facts() {
                 fits: ((.size | IN("S", "M")) and .clear == true and .agent_only == true and ((.area // "") != "")),
                 reason: (.reason // ""), why: "judge: \(.rule // "skip"): \(.reason // "no reason")", judge_call: (.judge_call // "")}}
             else empty end]
-      | from_entries' "$VERDICTS" > "$1/judged.json" ||
+      | from_entries' > "$1/judged.json" ||
     { echo "unreadable: the verdict cache $VERDICTS did not parse"; return 2; }
   for t in "${!GATE_ST[@]}"; do
     [[ "$t" != rbw/* || "${GATE_ST[$t]}" != pending ]] || rbw=1

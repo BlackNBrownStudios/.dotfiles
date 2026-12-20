@@ -265,55 +265,6 @@ cmd_flow() {
   bench_store flow --rows <(progress_cat) "${opt[@]}"
 }
 
-# epic_projects [project] -> one JSON line per project with its roadmap: {name, profile, dir, rm,
-# ideas, briefs}, only the named one when given. A project whose roadmap cannot be read is left out
-# and named on stderr. The roadmap (2 MB for agent-runtime) goes in as text between a head and a
-# tail jq made, never parsed here: a parse to wrap it and another to slurp the lines were 0.18 s of
-# a page's read (ar-10008). notes writes it as one compact line, so its newline is all tr drops.
-epic_projects() {
-  local stats name profile dir ideas head tail rmf f rpid= rc=0 rrc=0 files
-  rmf=$(scratch_mktemp) || return 1
-  # a named project's roadmap is read beside the stats, not after them (ar-8853)
-  if [ -n "${1:-}" ]; then
-    $BENCH_ROADMAP_CMD "$1" --json >"$rmf" 2>/dev/null &
-    rpid=$!
-  fi
-  # the named project is asked for by name: notes reads only its sheets, not all twenty (ar-9942); the jq still
-  # filters, so a notes that ignores the name gives the same row
-  stats=$(bench_read $BENCH_PROJECTS_CMD ${1:+"$1"} 2>/dev/null | jq -ce --arg p "${1:-}" 'arrays | if $p == "" then . else map(select(.name == $p)) end') || rc=1
-  [ -z "$rpid" ] || wait "$rpid" || rrc=1
-  [ "$rc" -eq 0 ] || { rm -f -- "$rmf"; return 1; }
-  while IFS=$'\t' read -r name profile dir; do
-    ideas=$(grep -c '^- \[ \]' "$dir/ideas.md" 2>/dev/null) || ideas=0
-    files=()
-    for f in "$dir"/docs/briefs/*.md; do [ -f "$f" ] && files+=("$f"); done
-    # one awk over every brief for their Epic: lines, not one awk and one jq per brief
-    { IFS= read -r head; IFS= read -r tail; } < <(
-      # bounded: $ideas is a count
-      { [ ${#files[@]} -eq 0 ] || awk -v k=Epic -v multi=1 "$_EPIC_LINE_AWK" "${files[@]}"; } \
-        | jq -rRn --arg n "$name" --arg p "$profile" --arg d "$dir" --argjson i "$ideas" \
-            '([inputs | split("\t") | {key: .[0], value: .[1]}] | from_entries) as $e
-             | "{\"name\":\($n | tojson),\"profile\":\($p | tojson),\"dir\":\($d | tojson),\"rm\":",
-               ",\"ideas\":\($i),\"briefs\":\($ARGS.positional | map({file: ., epic: ($e[.] // "")}) | tojson)}"' \
-            --args "${files[@]}")
-    if [ -z "$rpid" ]; then rrc=0; $BENCH_ROADMAP_CMD "$name" --json >"$rmf" 2>/dev/null || rrc=1; fi
-    # a roadmap is a JSON array, checked whole (50 ms on 2 MB): a cut-off one spliced in would fail every project's read
-    if [ "$rrc" -eq 0 ] && [ -n "$tail" ] && jq -e 'type == "array"' <"$rmf" >/dev/null 2>&1; then
-      printf '%s' "$head"; tr -d '\n' <"$rmf"; printf '%s\n' "$tail"
-    else
-      say "epics: no roadmap for $name"
-    fi
-  done < <(jq -r '.[] | [.name, .profile // "", .dir // ""] | @tsv' <<<"$stats")
-}
-
-# epics_read_projects [project] -> epic_projects as one JSON array, nothing when the stats could not be read
-# epic_projects' lines are compact JSON, so commas join them; a jq slurp re-parsed 2 MB (ar-10008)
-epics_read_projects() {
-  local out
-  out=$(epic_projects "${1:-}" | awk 'BEGIN { printf "[" } { printf "%s%s", (NR > 1 ? "," : ""), $0 } END { print "]" }') \
-    && printf '%s\n' "$out"
-}
-
 # epics_read_items -> every queue item, done included, as one JSON array; nothing when the queue could not be read
 epics_read_items() { local out; out=$(bench_read $BENCH_ALL_ITEMS_CMD 2>/dev/null | jq -cs .) && printf '%s\n' "$out"; }
 
@@ -344,31 +295,24 @@ epics_read_forecast() {
 # with no scheduled item, or the plan phases no active item carries, whichever is more) run one
 # after another, after the agent queue drains, at the repo's calibrated phase pace.
 # The reads are side by side (par_go), one bench_read each, so the forecast's live rows and slots
-# start with the roadmaps and the plans, not after them: one project's epics took 16s in a row,
+# start with the items, not after them: one project's epics took 16s in a row,
 # every Prefix+p preview move (ar-1140). The sections go to `store epics-json` (bench/epics.rs) as the files they are:
-# a bash read of the 3 MB of them was 0.14 s (ar-10008).
+# a bash read of the 3 MB of them was 0.14 s (ar-10008). The op reads each project's roadmap, ideas and briefs itself
+# (bench/epic_projects.rs), the stats through this read cache, and fails, saying why, when no project could be read.
 epics_json() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads epics_json "$@"; return; }
-  local t="$1" PAR PAR_PIDS head= map=/dev/null
+  local t="$1" PAR PAR_PIDS map=/dev/null
   par_open || return 1
-  par_go pj epics_read_projects "${2:-}"
   par_go items epics_read_items
   epics_warm_forecast
   par_go fc epics_read_forecast "$t"
   par_wait
-  [ -s "$PAR/pj" ] || return 1
-  IFS= read -r -n 2 head <"$PAR/pj"
-  if [ "$head" = "[]" ]; then
-    if [ -n "${2:-}" ]; then say "epics: no project $2: not listed, or its roadmap could not be read"
-    else say "epics: no project could be read"; fi
-    return 1
-  fi
   [ -s "$PAR/items" ] || { say "epics: the agent queue could not be read"; echo '[]' >"$PAR/items"; }
   [ -s "$PAR/fc" ] || echo null >"$PAR/fc"
   [ -r "$BENCH_PROJECT_MAP" ] && map=$BENCH_PROJECT_MAP
   # the plans (queue/epicplans.rs), the join, the baselines, the scores and their accuracy: bench/epics.rs
-  bench_store epics-json --now "$t" ${2:+--project "$2"} --projects "$PAR/pj" --plan-dirs "$PLAN_DIRS" --items "$PAR/items" \
-    --fc "$PAR/fc" --map "$map" --baselines "$EPIC_BASELINES" --outcomes "$BENCH_OUTCOMES_DIR" "${CAL_FLAGS[@]}"
+  bench_store epics-json --now "$t" ${2:+--project "$2"} --projects-cmd "$BENCH_PROJECTS_CMD" --roadmap-cmd "$BENCH_ROADMAP_CMD" \
+    --read-cache "$BENCH_READ_CACHE" --plan-dirs "$PLAN_DIRS" --items "$PAR/items" --fc "$PAR/fc" --map "$map" --baselines "$EPIC_BASELINES" --outcomes "$BENCH_OUTCOMES_DIR" "${CAL_FLAGS[@]}"
 }
 
 # epics_sample <now>: freeze the baselines and write the scores this sample owes, and say how

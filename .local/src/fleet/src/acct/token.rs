@@ -2,7 +2,8 @@
 //! only with its `claude-oauth-<name>` token in rbw, or, on a machine whose rbw is locked, the 0600
 //! copy `token push` left in the token dir.
 
-use super::accounts::{shell_quote, stdout_of, which, Ctx};
+use super::accounts::{stdout_of, which, Ctx};
+use agent_core::conf::shell_quote;
 use std::io::Write;
 use std::process::{Command, Stdio};
 

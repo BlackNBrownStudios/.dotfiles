@@ -256,6 +256,10 @@ WALK='3546209\t7\t38m\tbfs\tclaude\tunity-core-playground-agent-28\tunity-core-p
   STUB_PROM_FAIL=1 run "$SH" infra
   assert_success
   assert_output 'infra: Prometheus not answering'
+  # no endpoint is said as that, before any call
+  CC_PROM_URL= run "$SH" infra
+  assert_success
+  assert_output 'infra: no Prometheus endpoint (CC_PROM_URL)'
   STUB_K3S='[]' run "$SH" infra
   assert_success
   assert_output 'infra: no k3s component series'

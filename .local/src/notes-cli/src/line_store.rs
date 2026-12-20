@@ -39,6 +39,15 @@ pub(crate) struct Stamp<'a> {
     pub by: &'a str,
 }
 
+impl Stamp<'_> {
+    /// The stamp's words, `<why> <day> by <who>`, `who` one word: what follows `dropped:` in a
+    /// line store's marker and in a report's frontmatter.
+    pub(crate) fn words(&self) -> String {
+        let by: String = self.by.split_whitespace().collect::<Vec<_>>().join("-");
+        format!("{} {} by {by}", self.why.trim(), self.on.format("%Y-%m-%d"))
+    }
+}
+
 /// One entry of `## Dropped`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Dropped {
@@ -168,7 +177,6 @@ where
     let at = live.iter().position(&hits)?;
     let line = live[at].clone();
     let lines: Vec<&str> = content.lines().collect();
-    let by: String = stamp.by.split_whitespace().collect::<Vec<_>>().join("-");
     let raw = line.raw.trim_start();
     let boxed = BOXES
         .iter()
@@ -176,11 +184,7 @@ where
         .map_or(String::new(), |(_, c)| format!("{BOX}{c} "));
     let mut block = vec![md::add_marker(
         &format!("- {}", line.text),
-        &format!(
-            "{boxed}{AT}{at} {STAMP} {} {} by {by}",
-            stamp.why.trim(),
-            stamp.on.format("%Y-%m-%d")
-        ),
+        &format!("{boxed}{AT}{at} {STAMP} {}", stamp.words()),
     )];
     block.extend(details_of(&lines, &line));
     let mut out: Vec<&str> = lines[..line.line - 1].to_vec();
@@ -342,7 +346,12 @@ fn stamp_of(line: &str) -> (String, Option<NaiveDate>, String) {
     let (toks, Some(k)) = marker_tokens(line) else {
         return (String::new(), None, String::new());
     };
-    let rest = &toks[k + 1..];
+    stamp_parts(&toks[k + 1..])
+}
+
+/// The why, day and who of a stamp's words ([`Stamp::words`]); words with no `<day> by <who>`
+/// tail read as all why, undated.
+pub(crate) fn stamp_parts(rest: &[String]) -> (String, Option<NaiveDate>, String) {
     let n = rest.len();
     if n >= 3 && rest[n - 2] == "by" {
         if let Ok(on) = NaiveDate::parse_from_str(&rest[n - 3], "%Y-%m-%d") {

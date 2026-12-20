@@ -626,10 +626,10 @@ epics_fixture() {
   assert_output '[{"project":"game","epics":3}]'
   run cat "$SANDBOX/roadmap.calls"
   assert_output 'game'
-  # negative control: with no --project every listed project's roadmap is read
+  # negative control: with no --project every listed project's roadmap is read, several at once (bench/epic_projects.rs)
   : > "$SANDBOX/roadmap.calls"
   BENCH_NOW=$((T0 + 600)) run "$SUBJECT" epics --json
-  run cat "$SANDBOX/roadmap.calls"
+  run sort "$SANDBOX/roadmap.calls"
   assert_output $'game\nother'
   # the stats read is asked for the one project too (ar-9942); a notes that filters (the stub) and one that ignores the name give its row alike
   printf '#!/usr/bin/env bash\necho "$*" >> "%s"\n[ -z "$1" ] && cat "%s" || jq -c --arg n "$1" "map(select(.name == \$n))" "%s"\n' \
