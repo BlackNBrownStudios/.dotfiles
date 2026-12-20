@@ -204,7 +204,13 @@ fn area_held(s: &Setting, f: &Path, slug: &str) -> Result<(), i32> {
         area: &area,
         ..Checks::default()
     };
-    let said = addcheck::check(&owners::active_items(&s.dir), &q, &q.steps()).map_err(die)?;
+    owners_held(s, &q)
+}
+
+/// owner_check over the active items, read under the lock this process holds: its line on stderr, and its
+/// exit unless 0.
+pub(super) fn owners_held(s: &Setting, q: &Checks) -> Result<(), i32> {
+    let said = addcheck::check(&owners::active_items(&s.dir), q, &q.steps()).map_err(die)?;
     if let Some(l) = &said.err {
         eprintln!("{l}");
     }

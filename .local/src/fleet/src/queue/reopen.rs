@@ -21,9 +21,10 @@
 //! human's.
 
 use super::add::Setting;
-use super::addcheck::{self, Checks};
+use super::addcheck::Checks;
 use super::addops::die;
 use super::board::{self, Board, NOTES};
+use super::handverbs::owners_held;
 use super::moveverbs::{event, mark, world, write, REQUEUE_DROPS};
 use super::owners::{self, Ask};
 use super::reads::locked;
@@ -314,32 +315,17 @@ fn owners_free(s: &Setting, slug: &str, f: &Path) -> Result<(), i32> {
         phases: &phases,
         ..Checks::default()
     };
-    let said = addcheck::check(&owners::active_items(&s.dir), &q, &q.steps()).map_err(die)?;
-    if let Some(l) = &said.err {
-        eprintln!("{l}");
-    }
-    match said.rc {
-        0 => Ok(()),
-        rc => Err(rc),
-    }
+    owners_held(s, &q)
 }
 
-/// A reopen under the exclusive lock: the checks, one header write and the move. Ok is the item's new path.
-fn reopen_locked(s: &Setting, r: &Reopen, returned: bool) -> Result<PathBuf, i32> {
-    let _lock = exclusive(s)?;
-    if find(s, &r.slug, false)?.is_some() {
-        return Err(die(format!(
-            "{} is still active: nothing to reopen",
-            r.slug
-        )));
-    }
-    let f = store::latest_done(&s.dir, &r.slug)
-        .ok_or_else(|| die(format!("no finished item: {}", r.slug)))?;
-    if returned {
-        returned_free(s, &r.slug, &f)?;
-    }
-    owners_free(s, &r.slug, &f)?;
-    let field = |k: &str| store::field(&f, k);
+/// What a reopen writes on the done item's header: the status it reads as, the pairs it sets and the keys it
+/// drops. A reopen without --unland, of a row not returned, must find a failed close.
+fn reopen_fields(
+    r: &Reopen,
+    f: &Path,
+    returned: bool,
+) -> Result<(String, Vec<Pair>, Vec<&'static str>), i32> {
+    let field = |k: &str| store::field(f, k);
     let (mut status, note) = (field("status"), field("note"));
     let mut pairs = Vec::new();
     let mut drops: Vec<&str> = CLOSE_DROPS.to_vec();
@@ -381,6 +367,25 @@ fn reopen_locked(s: &Setting, r: &Reopen, returned: bool) -> Result<PathBuf, i32
         "note",
         &reopen_note(&status, &r.unland, &note, &r.why),
     ));
+    Ok((status, pairs, drops))
+}
+
+/// A reopen under the exclusive lock: the checks, one header write and the move. Ok is the item's new path.
+fn reopen_locked(s: &Setting, r: &Reopen, returned: bool) -> Result<PathBuf, i32> {
+    let _lock = exclusive(s)?;
+    if find(s, &r.slug, false)?.is_some() {
+        return Err(die(format!(
+            "{} is still active: nothing to reopen",
+            r.slug
+        )));
+    }
+    let f = store::latest_done(&s.dir, &r.slug)
+        .ok_or_else(|| die(format!("no finished item: {}", r.slug)))?;
+    if returned {
+        returned_free(s, &r.slug, &f)?;
+    }
+    owners_free(s, &r.slug, &f)?;
+    let (status, pairs, drops) = reopen_fields(r, &f, returned)?;
     write(&f, &pairs, &drops)?;
     let to = r.to();
     let dest = store::move_to(&s.dir, &f, to, "")
