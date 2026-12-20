@@ -30,6 +30,7 @@
 //!   `mark-close SID`, `mark-release SID`, `escalate --bench B SID FACT`, `release-left [CACHE]` (rows on
 //!   stdin; with the pass cache, also each green repo's NIGHTLY entry), `labels-of SID`, `resolve-sid --panel P WHO`, `label --panel P WHO OP...`,
 //!   `prune-labels --grace-h H CELLS`. A refusal exits with the bash function's own code and line.
+//!   `main-rows -- CACHE GRACE_MIN QBLIND`: the pass's NIGHTLY rows (rows, `cli/rows_cmd.rs`).
 //! - The fact reads (facts): `pending-asks --root R` (exit 1 when the store cannot be read);
 //!   `heavy-panes --assess A`,
 //!   `restored-panes` and `parked-lines --dir D` (panel rows on stdin), `quiet-before HOST PANE
@@ -117,6 +118,7 @@ pub use crate::call::EX_USAGE;
 mod health_cmd;
 mod plan_cmd;
 mod row_cmd;
+mod rows_cmd;
 mod tick_cmd;
 
 /// The op found nothing to say: the bash function it replaced returned 1.
@@ -199,6 +201,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "chain-hold" | "dispatch-tag" | "row-plan" | "plan-facts" => items_op(c),
         "plan-pointer" | "plan-items" => plan_cmd::op(c),
         "row-waits" | "row-asks" | "row-item" => row_cmd::op(c),
+        "main-rows" => rows_cmd::op(c),
         "runs-all" | "branch-runs" | "gate-ci" | "open-pr-ci" => runs_op(c),
         "repo-prs" | "prs-prefetch" | "prs-fill" | "landing-of" | "board-feed" => fills_op(c),
         "pr-states" | "session-prs" | "sibling-pr" | "inflight-done" | "item-open-prs" => {
@@ -711,7 +714,7 @@ fn runs_op(c: &Call) -> Result<i32, String> {
 }
 
 /// The flags every ledger op takes, whichever it reads: `ledger_store` passes them all.
-const LEDGER_FLAGS: &[&str] = &[
+pub(super) const LEDGER_FLAGS: &[&str] = &[
     "--ledger",
     "--closed",
     "--nudges",
@@ -726,15 +729,20 @@ fn path<'a>(c: &'a Call, name: &str) -> Result<&'a Path, String> {
     need(c, name).map(Path::new)
 }
 
-fn ledger_op(c: &Call) -> Result<i32, String> {
-    only(c, LEDGER_FLAGS)?;
-    let l = Ledger {
+/// The shepherd ledger and labels the `LEDGER_FLAGS` paths name.
+fn ledger_of(c: &Call) -> Result<Ledger<'_>, String> {
+    Ok(Ledger {
         dir: path(c, "--ledger")?,
         closed: path(c, "--closed")?,
         nudges: path(c, "--nudges")?,
         labels: path(c, "--labels")?,
         state: path(c, "--state")?,
-    };
+    })
+}
+
+fn ledger_op(c: &Call) -> Result<i32, String> {
+    only(c, LEDGER_FLAGS)?;
+    let l = ledger_of(c)?;
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
     let t = now();
     let done = match c.op.as_str() {
