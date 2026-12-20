@@ -127,7 +127,7 @@ regate_wait() {
 }
 
 # queue_stall_held <slug> <item var> <head> -- whether own_parked_pr leaves a green PR parked for its merge queue:
-# true while the item's last land try timed out in a stalled queue (agent-land queue_stall_stamp:
+# true while the item's last land try timed out in a stalled queue (agent-land store queue-stall-stamp:
 # `queue_stall: <head> <base> <tip> <epoch>`), the base tip has not moved and the stamp is younger than
 # DISPATCH_REGATE_HOURS (a PR that left the queue with nothing else merging is not held for good). Once the tip
 # moves, the stamp clears and the try it spent is given back, once per head (`queue_stall_given: <head>`), so a
