@@ -3,7 +3,7 @@
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # sample_rows -> the live session rows as progress lines (NIGHTLY, CHECKOUT and SHARED rows have no session)
-# A row held open on the human's word (kept.jq, the shepherd's definition) is sampled held: true, so
+# A row held open on the human's word (shepherd::kept, src/fleet/src/shepherd/rows.rs) is sampled held: true, so
 # window_stats counts its STALLED minutes as HELD, not as the fleet's stall (ar-5151: the 11-23 Stalled
 # row named dotfiles-agent-14, labelled manual by the human, at 23.7h). A row a failed source fed
 # (fleet-sessions `blind`) is sampled blind: true and counted BLIND, not STALLED (ar-5878). A row the shepherd
@@ -13,22 +13,13 @@
 # on itself (ar-9602).
 # Status 2 when the reader says the state document is stale or missing (its status 1, fleet_state_rows'
 # contract: fleet-state's red to fix), 1 for any other failure: a reader that crashed or could not parse a
-# fresh document, or a step of this sampler. jq's own statuses (2 parse, 5 runtime) are folded into 1.
+# fresh document, or a step of this sampler, the sample-rows op included (src/fleet/src/bench/sample.rs session_rows).
 sample_rows() {
-  local t="$1" kept doc holds rc=0
-  kept="$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/kept.jq")" || return 1
+  local t="$1" doc holds rc=0
   doc=$($BENCH_SESSIONS_CMD "$STATE_FILE" "$t") || rc=$?
   case $rc in 0) ;; 1) return 2 ;; *) return 1 ;; esac
   holds=$(session_holds "$doc") && [ -n "$holds" ] || holds={}
-  # bounded: t is an epoch, the argjson lint asks; the rows come on stdin
-  jq -c --argjson t "$t" --argjson holds "$holds" "$JQ_LIB$kept"'
-    select(type == "object" and (.session_id // "") != "" and (.bucket | IN("NIGHTLY", "CHECKOUT", "SHARED") | not))
-    | $holds[.session_id] as $hold
-    | {epoch: $t, at: ($t | iso), session_id, target, project, bucket,
-       phases_done, phases_total, next_phase, finished: (.finished // false), idle_min, active_min,
-       context_tokens, nudged, escalated, pr, plan_file, held: (kept or $hold != null)}
-       + (if $hold then {hold: $hold} else {} end) + (if .blind == true then {blind: true} else {} end)
-       + (if .takeover_paged == true then {paged: true} else {} end)' <<<"$doc" || return 1
+  bench_store sample-rows --t "$t" --holds "$holds" <<<"$doc" || return 1
 }
 
 # carry_runs <now> <rows> -> the rows, each stamped by `store run-carry` with the seconds its stall or wait

@@ -104,6 +104,29 @@ pub fn vital_rows(spec: &str, k: &Value) -> Result<Value, String> {
     Ok(Value::Arr(rows.collect::<Result<_, _>>()?))
 }
 
+/// The front page (lib/kpi.sh vitals_table): the vital rows as the scorecard's first table.
+pub fn vitals_table(rows: &Value) -> String {
+    let mut out = String::from(
+        "| Question | KPI | 7d | 28d | threshold | status |\n|---|---|---|---|---|---|\n",
+    );
+    for r in rows.items() {
+        let now = if r.at("now").truthy() { " (now)" } else { "" };
+        let bound = match r.at("bound") {
+            b if b.truthy() => format!("{} {}", b.text(), r.at("threshold").text()),
+            _ => "-".into(),
+        };
+        out += &format!(
+            "| {} | {}{now} | {} | {} | {bound} | {} |\n",
+            r.at("question").text(),
+            r.at("kpi").text(),
+            json::or_dash(r.at("7d")),
+            json::or_dash(r.at("28d")),
+            r.at("status").text()
+        );
+    }
+    out
+}
+
 /// The fleet_bench.prom inputs: the pipeline rollup, `kpi_now`, the window, the oldest requested
 /// row and the prio-default origins, each as fleet-bench wrote it.
 pub struct Bench<'a> {
@@ -560,6 +583,25 @@ pub fn tsv_window(text: &str, t: f64, old: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vitals_table_reads_as_the_jq_did() {
+        let rows = json::parse(concat!(
+            r#"[{"question":"you","kpi":"a","7d":1.5,"28d":null,"threshold":2,"bound":"max","status":"ok","now":false},"#,
+            r#"{"question":"fleet","kpi":"b","7d":false,"28d":"12m","threshold":null,"bound":null,"status":"-","now":true},"#,
+            r#"{"question":"q","kpi":"c","7d":0,"28d":3,"threshold":0.25,"bound":"min","status":"past","now":null}]"#
+        ))
+        .unwrap();
+        let head =
+            "| Question | KPI | 7d | 28d | threshold | status |\n|---|---|---|---|---|---|\n";
+        assert_eq!(
+            vitals_table(&rows),
+            format!(
+                "{head}| you | a | 1.5 | - | max 2 | ok |\n| fleet | b (now) | - | 12m | - | - |\n| q | c | 0 | 3 | min 0.25 | past |\n"
+            )
+        );
+        assert_eq!(vitals_table(&Value::Arr(vec![])), head);
+    }
 
     #[test]
     fn vitals_keep_each_question_kpi_word_in_order() {
