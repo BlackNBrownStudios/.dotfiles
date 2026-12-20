@@ -553,7 +553,7 @@ head_has_workflows() {
 
 # fj_wait_checks: Forgejo has no watch, and no event a script can await, so the head's statuses are
 # read once per CHECKS_PENDING_POLL while a status is pending, and CHECKS_POLL apart while none is
-# reported yet, through so_forgejo_checks and pr-ci.sh's ci (warning passes, each context by its newest run).
+# reported yet, through pr_head_checks and pr-ci.sh's ci (warning passes, each context by its newest run).
 fj_wait_checks() {
   local try st head deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT))
   head=$(git rev-parse HEAD)
