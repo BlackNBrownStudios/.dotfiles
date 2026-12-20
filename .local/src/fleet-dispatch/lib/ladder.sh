@@ -577,15 +577,8 @@ item_agy_end() {
 }
 
 # item_rollout <item json> -> "<thread id> <rollout file>" of the newest thread its last run, on a Codex
-# launcher, claimed in `sessions:` whose rollout is on disk; nothing for another launcher or no rollout.
-item_rollout() {
-  local id f
-  [ "$(harness_launcher "$(jq -r '.agent // "claude"' <<<"$1")")" = codex ] || return 0
-  for id in $(jq -r '(.sessions // "") | split(" ") | reverse | .[]' <<<"$1"); do
-    f=$(find "$CODEX_SESSIONS" -name "rollout-*-$id.jsonl" -type f -print -quit 2>/dev/null)
-    [ -z "$f" ] || { echo "$id $f"; return 0; }
-  done
-}
+# launcher, claimed in `sessions:` whose rollout is on disk; nothing for another launcher or no rollout (ladder.rs).
+item_rollout() { dispatch_store item-rollout --harnesses "$HARNESSES" --dir "$CODEX_SESSIONS" <<<"$1" 2>/dev/null; }
 
 # canary_top_up -- hold DISPATCH_CANARY_KEEP canary items queued or running: the ones missing are
 # queued by `fleet-triage canary queue --max N` as dispatch's own pull (kind dispatch: it runs under fleet-dispatch, so
