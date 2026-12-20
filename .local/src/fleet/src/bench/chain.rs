@@ -265,12 +265,16 @@ fn open_reads<'a>(items: &Value, feed: &'a Value) -> Result<Option<Open<'a>>, St
 
 /// Whether the landed item that finished at `f` left its row `key` open by a lost close. An epic
 /// row never is: notes refuses a PR as an epic's proof (settle.rs check_epic_proof), so its close is
-/// the outcome check landed_unverified counts (ar-9890: #6297 and #6407 named epic ar-10441).
+/// the outcome check landed_unverified counts (ar-9890: #6297 and #6407 named epic ar-10441). The
+/// test is notes' own epics::is_epic: type epic and an `epic(` in the text, so a bare `epic:` row,
+/// which a PR does close, still counts.
 fn lost_close(o: &Open, l: &Links, key: &str, f: Option<i64>) -> bool {
     let Some(row) = o.open.get(key) else {
         return false;
     };
-    if row.at("type").as_str() == Some("epic") {
+    if row.at("type").as_str() == Some("epic")
+        && row.at("text").as_str().is_some_and(|t| t.contains("epic("))
+    {
         return false;
     }
     let id = key.rsplit(':').next().unwrap_or("").to_ascii_lowercase();
@@ -603,9 +607,14 @@ mod tests {
             r#"[{{"outcome":"landed","row":"p:e1","finished":"{f}"}},{{"outcome":"landed","row":"p:r1","finished":"{f}"}}]"#
         )));
         l.feed = Some(v(
-            r#"{"rows":[{"project":"p","id":"e1","owner":"agent","state":"open","type":"epic"},{"project":"p","id":"r1","owner":"agent","state":"open","type":"fix"}],"open_of":{},"done":[]}"#,
+            r#"{"rows":[{"project":"p","id":"e1","owner":"agent","state":"open","type":"epic","text":"epic(ci): one goal"},{"project":"p","id":"r1","owner":"agent","state":"open","type":"fix","text":"fix(ci): a bug"}],"open_of":{},"done":[]}"#,
         ));
         assert_eq!(at(&l, "merged_open_rows"), "1");
+        // a bare `epic:` row is no epic to notes, so a PR closes it and a lost close counts
+        l.feed = Some(v(
+            r#"{"rows":[{"project":"p","id":"e1","owner":"agent","state":"open","type":"epic","text":"epic: one goal"},{"project":"p","id":"r1","owner":"agent","state":"open","type":"fix","text":"fix(ci): a bug"}],"open_of":{},"done":[]}"#,
+        ));
+        assert_eq!(at(&l, "merged_open_rows"), "2");
     }
 
     #[test]
