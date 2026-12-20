@@ -74,10 +74,12 @@ _TEST_PICK_CODE_RE='\.(sh|bash|zsh|py|pl|lua|rb|js|mjs|ts|rs)$'
 #   _TEST_PICK_STUB_CALLERS: the tracked code outside tests/ that names a changed stub: a test that runs one runs
 #     the stub, so _test_pick_expand counts each as changed, a lib or entry as a change to the functions that
 #     name it (_test_pick_naming), and pick.sh hands the crate sources among them to fronts.
-#   _TEST_PICK_HELPER_FULL: 1 when the shared harness names a changed helper other than a stub in its code.
+#   _TEST_PICK_HELPER_FULL: 1 when the shared harness names a changed helper other than a stub in its code, or
+#     when uncomment does not run (agent-core not built, or older): every helper would read as empty and pick nothing.
 _test_pick_helpers() {
   [ "${_TEST_PICK_HELPERS_FOR-}" = "$1" ] && return 0
   _TEST_PICK_HELPERS_FOR=$1 _TEST_PICK_HELPER_RE= _TEST_PICK_STUB_RE= _TEST_PICK_STUB_CALLERS= _TEST_PICK_HELPER_FULL=
+  uncomment </dev/null >/dev/null || { _TEST_PICK_HELPER_FULL=1; return 0; }
   local helpers stubs h f re rels
   helpers="$(grep -E '^tests/helpers/' <<<"$1" | grep -vE "$TEST_PICK_HARNESS_RE|^tests/helpers/stubs/" || true)"
   stubs="$(sed -n 's#^tests/helpers/stubs/\([^/]*\)$#\1#p' <<<"$1")"

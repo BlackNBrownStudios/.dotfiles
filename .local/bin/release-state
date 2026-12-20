@@ -898,8 +898,14 @@ stage_facts() {
 # workflow_code <dir> <ref> <file>: the file at the fetched branch ref without its comments (uncomment),
 # a trailing one included: gungan's `runs-on: [...]  # ... home-config ...` names no deploy marker.
 # Match it as a here-string, never piped into `grep -q`: under a launcher that ignores SIGPIPE a
-# matcher that exits on the first hit leaves the writer a write error on stderr.
-workflow_code() { git -C "$1" show "$2:$3" 2>/dev/null | uncomment; }
+# matcher that exits on the first hit leaves the writer a write error on stderr. An uncomment that
+# does not run (agent-core not built, or older than `pick uncomment`) keeps the whole file, so its
+# markers over-read, never miss: a stale build reports a deploy too many, not one too few.
+workflow_code() {
+  local raw code
+  raw="$(git -C "$1" show "$2:$3" 2>/dev/null)" || return 0
+  if code="$(uncomment <<<"$raw")"; then printf '%s\n' "$code"; else printf '%s\n' "$raw"; fi
+}
 
 # link_facts <labs-file> -> {links: {...}}: the raw facts `hub releases check` holds the registry to, each
 # with the error that stopped its read. Per app repo (a repo an app or game ships from): the
