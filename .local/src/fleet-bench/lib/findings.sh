@@ -55,25 +55,7 @@ cmd_health() {
     [ -z "$rows" ] || { echo "$rows"; return 1; }
     return 0
   fi
-  verdict=$(awk -F'\t' '
-    $1 == "!" { stale++; next }
-    { n++; c[$2]++; if ($2 == "TRIP" || $2 == "ERROR") bad = bad (bad == "" ? "" : ", ") $1
-      if ($2 == "TRIP/Q") q = q (q == "" ? "" : ", ") $1 }
-    END {
-      v = (c["TRIP"] + c["ERROR"] > 0) ? "RED" : (c["UNCOVERED"] + c["TRIP/Q"] + c["PENDING"] + stale > 0) ? "GAPS" : "GREEN"
-      printf "fleet health %s: %d parts, %d OK, %d TRIP, %d ERROR, %d UNCOVERED", v, n, c["OK"], c["TRIP"], c["ERROR"], c["UNCOVERED"]
-      if (c["TRIP/Q"] > 0) printf ", %d TRIP/Q", c["TRIP/Q"]; if (c["PENDING"] > 0) printf ", %d PENDING", c["PENDING"]
-      if (bad != "") printf " (down: %s)", bad
-      if (q != "") printf " (quarantined: %s)", q
-      if (stale > 0) printf ", %d stale flows names", stale
-      printf "\n" }' <<<"$rows")
-  awk -F'\t' '{ a[NR] = $1; b[NR] = $2; c[NR] = $3; if ($1 != "!" && length($1) > w) w = length($1) }
-    END { for (i = 1; i <= NR; i++)
-      if (a[i] == "!") printf "%-*s  %-9s  %s\n", w, "?", "STALE", b[i] " names " c[i]
-      else printf "%-*s  %-9s  %s\n", w, a[i], b[i], c[i] }' <<<"$rows"
-  echo "$verdict"
-  grep -qE $'\t(TRIP|ERROR)\t' <<<"$rows" && return 1
-  return 0
+  bench_store health-text <<<"$rows"
 }
 
 # finding_limits -> FINDING_DEFAULTS with each kpi-thresholds finding_<name>=<number> over it, as one object
@@ -175,16 +157,9 @@ cmd_loop() {
   if [ "${1:-}" = --json ]; then [ -z "$rows" ] || printf '%s\n' "$rows"; return 0; fi
   # The daily briefing's Needs you line: one sentence per dark episode still firing, nothing when none.
   if [ "${1:-}" = --firing ]; then
-    # bounded: a number, flag or timestamp
-    [ -z "$rows" ] || jq -rs --argjson t "$t" 'sort_by(.episode)[] | select(.dark and .open)
-      | "Finding \(.fact) has been yours for \((($t - .human_at) / 60) | floor)m and still fires, with nothing done but a page. Run fleet-bench loop."' <<<"$rows"
+    bench_store loop-text --now "$t" --firing <<<"$rows"
     return 0
   fi
   [ -n "$rows" ] || { echo "loop: no finding episodes in 7d"; return 0; }
-  jq -rs "$JQ_LIB"'
-    "loop, 7d: \(length) episodes, \(map(select(.dark)) | length) dark (\(map(select(.dark and .open)) | length) still firing), \(map(.first_response_min | numbers) | median | if . == null then "no act recorded" else "first response after \(.)m median" end)",
-    (sort_by(.episode)[] | [(if .dark then "DARK" elif .first_response_min != null then "\(.first_response_min)m" else "-" end),
-       (if .open then "firing" else "cleared" end), .fact,
-       (.responses | if length == 0 then "no response" else join(",") end)] | @tsv)' <<<"$rows" |
-    awk -F'\t' 'NR == 1 { print; next } { printf "%-6s %-8s %-40s %s\n", $1, $2, $3, $4 }'
+  bench_store loop-text --now "$t" <<<"$rows"
 }

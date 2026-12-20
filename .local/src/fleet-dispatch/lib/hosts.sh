@@ -70,7 +70,7 @@ harness_ready_why() {
   if [ -n "$probe" ]; then ready_probe_why "$probe" "$h"; return; fi
   cfg=$(jq -r --arg h "$h" '.harnesses[$h].config // "" | sub("^~"; env.HOME)' "$HARNESSES")
   [ -n "$cfg" ] && [ -r "$cfg" ] || { echo "its config ${cfg:-(none in the map)} is not readable"; return 1; }
-  key=$(harness_key_file "$h"); [ -r "$key" ] || { echo "its key file $key is not readable"; return 1; }
+  key=$(dispatch_store harness-key-file --harnesses "$HARNESSES" -- "$h"); [ -r "$key" ] || { echo "its key file $key is not readable"; return 1; }
 }
 
 # cmd_harness_ready <harness>... -- one line each: the name when this machine runs it (harness_ready_why),
@@ -218,7 +218,7 @@ harness_prep() {
   fi
   cdir=$(jq -r --arg h "$h" '.harnesses[$h].config_dir | sub("^~"; env.HOME)' "$HARNESSES")
   cfg=$(jq -r --arg h "$h" '.harnesses[$h].config | sub("^~"; env.HOME)' "$HARNESSES")
-  file=$(harness_key_file "$h")
+  file=$(dispatch_store harness-key-file --harnesses "$HARNESSES" -- "$h")
   mkdir -p "$cdir" || { say "start: no config_dir $cdir for $h"; return 1; }
   run=$(harness_run_dir "$HARNESSES" "$h")
   cfg=$(realpath -e -- "$cfg") || { say "start: no config $cfg for $h"; return 1; }
