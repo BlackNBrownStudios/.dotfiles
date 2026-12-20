@@ -121,7 +121,7 @@ outcome_store() {
 }
 
 # stamp_outcome <file> -- write the done item's outcome: from its own header, with the lock held. A cancel's close
-# calls it (cancel_close; a native move done stamps it in process), and so does a set on a done item, since status,
+# calls it (cancel-close, fleet src/queue/cancelverbs.rs; a native move done stamps it in process), and so does a set on a done item, since status,
 # pr, type or from can change.
 stamp_outcome() {
   item_write_ok "$1"
@@ -332,11 +332,11 @@ if type -P notes >/dev/null; then notes() { command notes "$@" 8>&-; }; fi
 mark_row() { aq_story mark-row --file "$1" --verb "$2" || store_rc $?; }
 
 # unstart_takes <board>:<id>... -- each taken row un-started under its own profile and owner, unless a live item still
-# takes or works it (live_owner row); a row no longer open is left. rc 1 when notes failed, naming each row (src/queue/setrows.rs).
+# takes or works it (the owners op, kind row); a row no longer open is left. rc 1 when notes failed, naming each row (src/queue/setrows.rs).
 unstart_takes() { aq_story unstart-takes --rows "$*" ${AQ_HELD:+--held} || store_rc $?; }
 
 # item_takes <file> -> the `<board>:<id>` of each row the item takes besides its own, one a line: the rows
-# its landing closes and that no other item may work (live_owner row). Its own `row:` is never listed twice.
+# its landing closes and that no other item may work (the owners op, kind row). Its own `row:` is never listed twice.
 item_takes() { aq_store item-takes --file "$1" || store_rc $?; }
 
 # word_list <value> -> a comma or space list as one line of words split by single spaces, each once:
@@ -373,24 +373,4 @@ fresh_item() {
 # cannot be read, the op fails, or <finished> is empty. A `done` event is no proof of a close (ar-6517); a row flipped
 # open by hand in nvim writes no event, so it reads 1 (src/queue/addcheck.rs reopened).
 row_reopened() { aq_store row-reopened --row "$1" --since "$2" --profile "${3-}" || { local rc=$?; [ "$rc" -le 2 ] || rc=2; return "$rc"; }; }
-
-# live_owner <kind> <value> [<self slug>] -> the active items that own <value>, one `<slug><TAB><state><TAB><session>`
-# a line (none when it is free), <self slug> not counted. The one reader of the queue for "who has this
-# already", read once under whatever lock the caller holds; each caller decides what an owner means (warn,
-# refuse, keep). Kinds, by value:
-#   area  <project>:<area>      another item of the project on the same `area:`
-#   cause cause:<id>            a `cause:` tag; a later phase of AQ_ITEM_PLAN (add --plan) is the same work
-#   row   <board>:<row id>      the row it works (`row:`) or takes (`takes:`)
-#   pr    <owner>/<repo>#<N>    a PR in its `pr:` or `open_pr:`; a `validate` item reviews its author's PR and owns none
-#   plan  <file>[#<phase>]      an item of the plan (its `plan:` field, or a task naming the file, never a canary's replay:
-#                               PLAN_ITEMS_JQ); with a phase, the item
-#         holding that phase: `phases:` of its `plan:`, else its task's first line ("P4 of <plan>", "Plan: <plan> phase 4")
-#         or a task line opening with add_plan's brief ("Phase 4 of the plan <plan>", a phase promoted from its row)
-# The store op `owners` reads it (fleet src/queue/owners.rs), under the shared lock unless this process holds one.
-# The op never answers no with exit 1, so any failure (a locked queue, a build older than the op, a lock it cannot
-# open) stops the whole command through store_rc, with the op's why on stderr: a check that could not run never
-# reads as no owner, or an add would file a second item on owned work.
-live_owner() {
-  aq_store owners --kind "$1" --value "$2" --self "${3:-}" --own-plan "${AQ_ITEM_PLAN:-}" ${AQ_HELD:+--held} || store_rc $?
-}
 
