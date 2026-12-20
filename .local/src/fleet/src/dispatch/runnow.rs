@@ -14,14 +14,9 @@ use crate::clock;
 use crate::json::{self, Value};
 use crate::queue::order::{chain_high, human_ask, str_or_empty};
 
-/// Every JSON value of the text, as `jq -s` reads them: a text that stops being a value is an error.
+/// The queue items on stdin, as `jq -s` reads them.
 pub(crate) fn slurp(text: &str) -> Result<Vec<Value>, String> {
-    json::stream(text)
-        .map(|r| {
-            r.map(|(v, _)| v)
-                .map_err(|at| format!("stdin is no JSON value at byte {at}"))
-        })
-        .collect()
+    json::slurp(text, "stdin")
 }
 
 /// ASK_JQ's `fresh_ask($now; $h)`: a human ask whose `asked` day ends inside the last `h` hours.

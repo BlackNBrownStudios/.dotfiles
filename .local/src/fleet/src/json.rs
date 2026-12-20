@@ -574,6 +574,17 @@ pub fn values(text: &str) -> Vec<Value> {
     stream(text).map_while(Result::ok).map(|(v, _)| v).collect()
 }
 
+/// Every JSON value of `text`, as `jq -s` or `--slurpfile` reads them; text that stops being a value
+/// is an error naming `what` and the byte.
+pub fn slurp(text: &str, what: &str) -> Result<Vec<Value>, String> {
+    stream(text)
+        .map(|v| {
+            v.map(|(v, _)| v)
+                .map_err(|at| format!("{what}: not JSON at byte {at}"))
+        })
+        .collect()
+}
+
 pub struct Stream<'a> {
     p: Parser<'a>,
     done: bool,
