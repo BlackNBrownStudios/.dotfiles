@@ -15,7 +15,7 @@ use crate::json::{self, Value};
 use crate::plans;
 use std::path::Path;
 
-pub(crate) const OPS: [(&str, &[&str]); 8] = [
+pub(crate) const OPS: [(&str, &[&str]); 9] = [
     ("plan-epic", &[]),
     ("plan-epic-new", &[]),
     ("plan-epic-verdicts", &["--board", "--log"]),
@@ -24,6 +24,7 @@ pub(crate) const OPS: [(&str, &[&str]); 8] = [
     ("plan-rows", &[]),
     ("plan-phase-title", &["--plan"]),
     ("phase-takes", &[]),
+    ("epic-plans", &["--dirs"]),
 ];
 
 /// A file's text as `cat` gives it: nothing for one that cannot be read. Not plans::read, which takes
@@ -238,6 +239,11 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
             lines(keyed(&stdin_text(&c.op)?, |l| title(h.as_deref(), l)))
         }
         "phase-takes" => lines(keyed(&stdin_text(&c.op)?, takes)),
+        "epic-plans" => lines(
+            super::epicplans::read(n, c.need("--dirs")?)
+                .iter()
+                .map(Value::to_json),
+        ),
         _ => unreachable!("OPS lists only the ops above"),
     })
 }

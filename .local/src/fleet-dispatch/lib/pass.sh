@@ -698,7 +698,7 @@ cmd_run() {
 
   [ "$DRY" = 1 ] || { cmd_reap; provider_hold_scan; pass_mark scan; }   # the scan reads the runs the reap just closed
   # Once a pass, so each subshell of the pass reads the same gates; after the reap, whose returns
-  # write gates onto the rows they un-start (agent-queue return_gates).
+  # write gates onto the rows they un-start (agent-queue return, writers.rs pending_gates).
   GATES_LOADED=''; load_gates; pass_mark gates
   [ "$DRY" = 1 ] || { pull_closed_after; [ -n "$GATES_FAILED" ] || agent-queue release-waiting </dev/null || say "agent-queue release-waiting exited $?, so a Waiting row whose gates cleared waits a pass"; take_approved_rows; pass_mark pulled; }   # release-waiting: a Waiting row whose gates all clear goes to the top of Tasks, so this pass ranks it
   start_jobs; pass_mark jobs

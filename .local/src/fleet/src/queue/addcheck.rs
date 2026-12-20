@@ -1,5 +1,5 @@
 //! The checks an add runs against the queue before it writes (once the bash cause owner,
-//! board_row_owner, pr_twin, plan phase owner, story_owner, area_held, finished_ok, row_reopened and
+//! board_row_owner, pr_twin, plan phase owner, story_owner, area_held, finished_ok, reopened and
 //! named_row): one live item per red, PR, plan phase and board row, and no second item for work that
 //! already finished ok. set and move ask some of them too. Each answer is the line the bash said,
 //! word for word, and the exit it left with; addops.rs runs them as store ops.
@@ -287,7 +287,7 @@ fn log_times(out: &str) -> impl Iterator<Item = String> + '_ {
         .filter_map(|l| Some(json::parse(l)?.get("ts")?.as_str()?.to_string()))
 }
 
-/// row_reopened: 0 when the notes log shows `<board>:<key>` reopened at or after `finished`, 1 when it
+/// reopened: 0 when the notes log shows `<board>:<key>` reopened at or after `finished`, 1 when it
 /// shows none, 2 when `finished` is empty or unread or the log cannot be read. `log` runs `notes`
 /// with its args and answers its exit and stdout. A `done` event is no proof of a close (ar-6517);
 /// a row flipped open by hand in nvim writes no event, so it reads 1.

@@ -40,7 +40,7 @@ manifest CRUD; the running service does the watching.
 | Diagnose a trip / judge a fuzzy watch | the service's bounded agent tier (observe-only) |
 | Act on a notification (fix, roll back, restart) | the **human** - Sentinel only recommends |
 
-- Registry: `~/.agent/watches/*.yaml` (one manifest = one watch; in the agent store, which store-sync carries to every peer, not in a dotfiles repo). The loop runs only on the fleet-lease holder (`fleet-lease status`).
+- Registry: `~/.agent/watches/*.yaml` (one manifest = one watch; in the agent store, which store-sync carries to every peer, not in a dotfiles repo). The loop runs only on the fleet-lease holder (`kblab lease show`).
   Paused watches are renamed `*.yaml.paused` (excluded by the loop's glob).
 - Runtime log: `~/.local/state/agentctl/sentinel/activity.log`; per-watch state in
   `~/.local/state/watch-companion/<name>.state`.
@@ -67,7 +67,7 @@ manifest CRUD; the running service does the watching.
 ## Verb: `watch` / `add`
 
 "Keep an eye on X" -> translate the natural-language ask into a manifest and write it to
-`~/.agent/watches/<name>.yaml`, then ensure the service is up on the lease holder (`agentctl status sentinel` there; if not
+`~/.agent/watches/<name>.yaml`, then ensure the service is up on the lease holder (`kblab runner status sentinel` there; if not
 running, `agentctl reload`). Confirm the manifest back to the user. A command probe new in a merge must be linked on the holder first (`ls ~/.local/bin/<probe>` there; its autopull may lag), or the first pass pages ERROR on exit 127.
 
 Picking the probe (deterministic-first):
@@ -83,7 +83,7 @@ Picking the probe (deterministic-first):
 Always stamp `created:` (current ISO-8601) and `source: user`. Set `severity` (low/normal/high/urgent, meanings in `~/.local/src/docs/priority.md`) and
 `expiry`: a duration like `60m` from `created` or an ISO timestamp for a temporary ask, `null` for a standing watch (`--strict` refuses a missing, bare or `~` expiry).
 
-A standing watch's owner is its line in `~/.config/agentctl/triage-routes` (route, skill, fix), not a manifest field: add that line in the same change, before the manifest (`validate --strict` refuses a standing watch whose line is missing, by asking `fleet-triage triage --coverage`, ar-5748), and `fleet-triage triage --coverage` prints `watch <name>` for each standing watch that has none, and `watch <name> owned:<row> ...` when an `owned:<row>` route names a row that is not open.
+A standing watch's owner is its line in `~/.config/agentctl/triage-routes` (route, skill, fix), not a manifest field: add that line in the same change, before the manifest (`validate --strict` refuses a standing watch whose line is missing, by asking `fleet-triage triage --coverage`, ar-5748), and `kblab triage run --coverage` prints `watch <name>` for each standing watch that has none, and `watch <name> owned:<row> ...` when an `owned:<row>` route names a row that is not open.
 
 A watch whose trip has one known fix sets `row: <type>(<area>)`, such as `row: fix(tests)`: triage then files each trip as `<type>(<area>): <name> flipped red <day>, expected: ...` in place of `check(watch): <name> tripped since`, one row a trip (a pass on the same trip refreshes it, a new trip files a new one), and its triage-routes line matches that shape (`^fix\(tests\): <name> flipped red`). `--strict` checks the shape; a value of another shape files the plain `check(watch)` row.
 
@@ -129,7 +129,7 @@ Then **verify before telling the user it is registered**:
 
 ```bash
 sentinel-manifest validate --strict ~/.agent/watches/<name>.yaml
-fleet-triage triage --coverage    # standing watch: no `watch <name>` line once its route is in
+kblab triage run --coverage    # standing watch: no `watch <name>` line once its route is in
 ```
 
 `--strict` is the write-time lint that requires the four fields, a `system:` (the system the watch is about, ids of `systems.md`; its red loads that system's skills), an explicit `expiry`, `--paginate` on a `gh api` read of a list endpoint in `expect_cmd` (one page is 30 items: ar-2393), a repo for a `schedules-sync` ledger read taken from the project map (`jq -er .trackers.<project>.github`), never a literal slug (a repo move blinds it: ar-9839), and an aggregation (`max(...)`, `sum(...)`) on a Prometheus query it reads by `.result[0]` (one series per exporter pod after a rollout: ar-3437); plain `validate` (what the daemon
@@ -141,7 +141,7 @@ because a runtime failure notifies, and a documentation gap must never page. Use
 
 **Run the command. Do not enumerate the YAML yourself.**
 
-Run `watch-companion-loop list` (`--long` for every field, `<name>` for one watch); its forms and columns are in `~/.config/agentctl/SENTINEL.md` "Reading the registry".
+Run `kblab watch list` (`--long` for every field, `<name>` for one watch); its forms and columns are in `~/.config/agentctl/SENTINEL.md` "Reading the registry".
 
 This verb used to say "enumerate the manifests", and the result was a differently-shaped answer
 every time, none of it reproducible, with the one fact a reader wants - *where does this point* -
@@ -155,7 +155,7 @@ Read-only: no probes, no notifications, no state writes. Safe at any cadence.
 watch-companion-loop status
 ```
 
-The `list` table plus daemon health (`agentctl status sentinel`) and the tail of `activity.log`.
+The `list` table plus daemon health (`kblab runner status sentinel`) and the tail of `activity.log`.
 Answers "what are you watching / is Sentinel running". Read-only.
 
 ## Verb: `recheck <name>` / `recheck --tripped`
@@ -182,7 +182,7 @@ watch is gone on the next pass. (Removing a manifest does **not** notify.)
 
 ## Verb: `pause` / `resume <name>`
 
-`watch-companion-loop pause NAME` renames `<name>.yaml` -> `<name>.yaml.paused` (the loop's `*.yaml`
+`kblab watch hold NAME` renames `<name>.yaml` -> `<name>.yaml.paused` (the loop's `*.yaml`
 glob skips it; state is preserved); `resume NAME` renames it back. Use it for muting a noisy watch
 without losing its definition. It is the one writer: each row of the Alerts tab's Watches calls it, so
 never rename by hand. A watch already in the asked state exits 0, an unknown name 2.
@@ -203,7 +203,7 @@ registered it. Sentinel remains the single notification voice for whatever it's 
 ## Operational model
 
 - The service is `agentctl@sentinel.service` (systemd `--user`, `AUTOSTART=yes`, survives logout
-  via `loginctl enable-linger`). `agentctl logs sentinel -f` tails it; `agentctl restart sentinel`
+  via `loginctl enable-linger`). `kblab runner logs sentinel -f` tails it; `agentctl restart sentinel`
   after editing the loop.
 - Cost: deterministic probes are free every pass. The model (`agentctl-run --agent sentinel-diagnose`, bounded
   `--max-turns`) is invoked only on (1) a deterministic TRIP for an `agent_evaluate: true` watch, or

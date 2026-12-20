@@ -24,24 +24,21 @@ _pp_store() { "$_PP_AQ" store "$@"; }
 # mode=count prints "done \t total \t first unchecked"; mode=list prints "state \t name" per
 # phase in file order, state one of done, deferred, open. With sup=1 (a superseded plan, plan_superseded)
 # an unchecked phase is another plan's now: it counts as done, and lists as deferred.
-# With multi=1, list reads many files and leads each line with "file \t"; supf names a file listing the
-# superseded ones (sup per file), so one pass reads every plan (epic_plans).
 # Twin: .local/src/fleet/src/plans.rs reads the same checklist for fleet-sessions; change both together.
 _PLAN_PHASES_AWK='
-  BEGIN { if (supf != "") while ((getline l < supf) > 0) S[l] = 1 }
-  FNR == 1 { inp = 0; pre = (multi ? FILENAME "\t" : ""); if (supf != "") sup = (FILENAME in S) }
+  FNR == 1 { inp = 0 }
   /^## / { inp = ($0 ~ /^## Phases([[:space:]]|$)/); next }
   !inp { next }
   /^[-*] \[[xX-]\] / {
     d++; t++
     if (mode == "list") { n = $0; st = (n ~ /^[-*] \[-\] / ? "deferred" : "done")
-      sub(/^[-*] \[[xX-]\] /, "", n); gsub(/\t/, " ", n); printf "%s%s\t%s\n", pre, st, n }
+      sub(/^[-*] \[[xX-]\] /, "", n); gsub(/\t/, " ", n); printf "%s\t%s\n", st, n }
     next
   }
   /^[-*] \[ \] / {
     t++; n = $0; sub(/^[-*] \[ \] /, "", n); gsub(/\t/, " ", n)
-    if (sup) { d++; if (mode == "list") printf "%sdeferred\t%s\n", pre, n; next }
-    if (mode == "list") printf "%sopen\t%s\n", pre, n
+    if (sup) { d++; if (mode == "list") printf "deferred\t%s\n", n; next }
+    if (mode == "list") printf "open\t%s\n", n
     if (nx == "") nx = n
   }
   END { if (mode == "count" && t) printf "%d\t%d\t%s\n", d, t, (nx == "" ? "-" : nx) }'
@@ -63,7 +60,6 @@ plan_has_open_phase() {
 
 # plan_superseded <plan file> -> succeeds when the first line under its `# ` title says `Superseded by`
 # (`~/.local/src/docs/planning.md`, Phases), in any case: its open phases are another plan's now.
-# _PLAN_SUP_AWK prints each superseded file of those it reads, so one pass judges many (epic_plans).
 # Twin: .local/src/fleet/src/plans.rs reads the same superseded line for fleet-sessions; change both together.
 _PLAN_SUP_AWK='FNR == 1 { t = 0; seen = 0 } seen { next } !t { t = /^# /; next } /^[[:space:]]*$/ { next }
   { seen = 1; if (tolower($0) ~ /^[>*_ ]*superseded by/) print FILENAME }'
@@ -217,7 +213,7 @@ plan_session_phases() {
 
 # plan_epic <plan file> -> the `<code>-<N>` of the plan's lowercase `epic:` line, or nothing. An
 # `epic: new` proposal reads as the epic inbox-triage filed or joined it to (plan_epic_verdict), and
-# as nothing while it waits or once it was dropped. epic_plans applies the same rule to many plans at once.
+# as nothing while it waits or once it was dropped. epic-plans (queue/epicplans.rs) applies the same rule to many plans at once.
 plan_epic() { _pp_store plan-epic -- "$1"; }
 
 # plan_epic_new [<plan file>] -> the epic a plan proposes on its `epic: new epic(<system>): <outcome>`
@@ -335,69 +331,9 @@ plan_epic_propose() { _pp_store plan-epic-propose --board "$(project_board "$2")
 : "${PLAN_DIRS:=$HOME/.claude/plans:$HOME/.claude-personal/plans${PLAN_STORE:+:$PLAN_STORE}}"
 
 # epic_plans -> one JSON line per plan whose `epic:` line names an epic: {file, epic, phases}, from
-# the colon-separated PLAN_DIRS, each store read once (a link inside a store is skipped by `-type f`; the linked dirs are PLAN_DIRS entries of their own).
-# fleet-bench epics and fleet-dispatch take_epic both read an epic's plans here. Each parser makes one
-# pass over every plan (_PLAN_SUP_AWK, _EPIC_LINE_AWK, _PLAN_PHASES_AWK) and one jq numbers every phase
-# list (PHASE_LIST_JQ); an `epic: new` plan takes its verdict from one record read (plan_epic_verdicts).
-# Five forks a plan, chunked side by side, was 4.7 s over 655 plans (ar-1737, ar-7871).
-epic_plans() {
-  # seen is a map, not a string matched by glob: the glob grew with every name, 1.1 s over 3551 plans (ar-8371)
-  local d f r e dirs files=() noid=() board=() tmp bpid= lpid= rc=0 excl=() real=()
-  local -A seen=() scanned=()
-  IFS=: read -ra dirs <<<"$PLAN_DIRS"
-  for d in "${dirs[@]}"; do
-    [ -d "$d" ] || continue
-    # ~/.claude/plans and ~/.claude-personal/plans are links to ~/.agent/plans/_live, which ~/.agent/plans holds too:
-    # a store read once is not read again by the dir that links or holds it, 2 of the 3 greps over 9300 files (ar-9942)
-    r=$(readlink -f -- "$d") || continue
-    [ -z "${scanned["$r"]+x}" ] || continue
-    scanned["$r"]=1
-    # a store inside one already read is read in full by that read
-    for e in "${real[@]}"; do
-      case $r in "$e"/*) continue 2 ;; esac
-    done
-    # a store held inside this one is pruned by its path, not its name: _archive/_live is another store
-    excl=()
-    for e in "${real[@]}"; do
-      case $e in "$r"/*) excl+=(-path "$(printf '%s' "${d%/}/${e#"$r"/}" | sed 's/[][*?\\]/\\&/g')" -prune -o) ;; esac
-    done
-    real+=("$r")
-    while IFS= read -r f; do
-      [ -z "${seen["${f##*/}"]+x}" ] || continue
-      seen["${f##*/}"]=1
-      files+=("$f")
-    done < <(find -H "$d" "${excl[@]}" -type f -name '*.md' -print0 2>/dev/null | xargs -0 -r grep -l '^epic:' 2>/dev/null | sort)
-  done
-  [ "${#files[@]}" -gt 0 ] || return 0
-  tmp=$(mktemp -d) || return 1
-  # an `epic: new` plan's verdict reads the board's epics (plan_epic_verdicts --board): start it now, beside the parsers below,
-  # and not after them (ar-8853). A plan inside a code fence makes this a read no verdict uses, never a missed one.
-  if grep -qE '^epic:[[:space:]]*new[[:space:]]+epic\(' "${files[@]}" 2>/dev/null; then
-    notes board --json --epics >"$tmp/board" 2>/dev/null &
-    bpid=$!
-    # and the record read their verdicts fall back to, 0.36 s of the section when it ran after the board (ar-9942):
-    # a read no verdict uses costs a fork's CPU, never a wrong answer
-    ( notes log --trace '#plan/' --json >"$tmp/log" 2>/dev/null || rm -f -- "$tmp/log" ) &
-    lpid=$!
-  fi
-  awk "$_PLAN_SUP_AWK" "${files[@]}" >"$tmp/sup"
-  awk -v k=epic -v multi=1 "$_EPIC_LINE_AWK" "${files[@]}" >"$tmp/epic"
-  # a plan with no epic id may name one through its `epic: new` verdict (plan_epic)
-  # the ids are read in BEGIN, not by NR == FNR: with no id at all that test would hold for the list too
-  mapfile -t noid < <(printf '%s\n' "${files[@]}" | awk -v ef="$tmp/epic" \
-    'BEGIN { while ((getline l < ef) > 0) { split(l, a, "\t"); id[a[1]] = 1 } } !($0 in id)')
-  awk -v mode=list -v multi=1 -v supf="$tmp/sup" "$_PLAN_PHASES_AWK" "${files[@]}" >"$tmp/phases"
-  if [ -n "$bpid" ]; then wait "$bpid" "$lpid"; board=(--board "$tmp/board" --log "$tmp/log"); fi
-  plan_epic_verdicts "${board[@]}" "${noid[@]}" \
-    | awk -F'\t' '$2 ~ /^epic / { sub(/^epic /, "", $2); print $1 "\t" $2 }' >>"$tmp/epic"
-  printf '%s\n' "${files[@]}" | jq -cRn --rawfile ep "$tmp/epic" --rawfile ph "$tmp/phases" "$PHASE_LIST_JQ"'
-    def tsv2: index("\t") as $i | [.[:$i], .[$i + 1:]];
-    ($ep | split("\n") | map(select(. != "") | tsv2 | {key: .[0], value: .[1]}) | from_entries) as $E
-    | (reduce ($ph | split("\n")[] | select(. != "") | tsv2) as $l ({}; .[$l[0]] += [$l[1]])) as $P
-    | inputs | select($E[.] != null) | {file: ., epic: $E[.], phases: ($P[.] // [] | phase_list)}' || rc=$?
-  rm -rf -- "$tmp"
-  return "$rc"
-}
+# the colon-separated PLAN_DIRS, each store read once. fleet-bench epics (in process, `store epics-json`) and
+# fleet-dispatch take_epic both read an epic's plans here. Rust: queue/epicplans.rs (ar-1737, ar-7871, ar-9942).
+epic_plans() { _pp_store epic-plans --dirs "$PLAN_DIRS"; }
 
 # plan_rows <plan file> -> each `<code>-<N>` on the plan's lowercase `rows:` line, one a line: the
 # open rows the plan answers (a request row like ucp-134), which close once the plan's last phase
@@ -679,7 +615,7 @@ plan_row_plan() {
 
 # _epic_line <key> [<file>]: the one parse of an epic id after `<key>:`, outside code fences, so an
 # example in a fence is no epic. Reads stdin with no file: plan-standard.sh holds the plan as text.
-# With multi=1 it reads every file given and prints "file \t id" for each that has one (epic_plans).
+# With multi=1 it reads every file given and prints "file \t id" for each that has one (forecast.sh epic_projects).
 _EPIC_LINE_AWK='FNR == 1 { f = 0; got = 0 } got { next } /^```/ { f = !f; next } f { next }
   $0 ~ "^" k ":[ \t]*[a-z0-9]+-[0-9]+([^0-9]|$)" {
     sub("^" k ":[ \t]*", ""); match($0, /^[a-z0-9]+-[0-9]+/); id = substr($0, 1, RLENGTH)
@@ -700,7 +636,7 @@ _epic_line() {
 # The phases below it keep their numbers, so adding a 1b to a plan whose phases are
 # queued shifts no item (lesson 2026-11-09, `phases: 6` read as the ticked "5").
 # Twin: .local/src/fleet/src/plans.rs reads the same phase list for fleet-sessions; change both together.
-# shellcheck disable=SC2016  # literal jq; epic_plans applies it to many plans in one jq
+# shellcheck disable=SC2016  # literal jq
 PHASE_LIST_JQ='def phase_list: map(split("\t") | {state: .[0], name: (.[1:] | join(" "))})
       | reduce .[] as $p ({pos: 0, out: []};
           (($p.name | capture("^(?<l>[0-9]+[a-z])[.:)]") | .l) // ($p.name | capture("^[Pp](?<l>[0-9]+[a-z])([^0-9A-Za-z]|$)") | .l) // null) as $sub

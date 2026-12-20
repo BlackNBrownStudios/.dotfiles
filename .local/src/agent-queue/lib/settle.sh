@@ -1,261 +1,17 @@
 # shellcheck shell=bash
-# agent-queue lib/settle.sh: return, reclose and settle-after: returning an item and settling the after: chain behind it, with the ask and answer settle steps. cancel, drop and drop-evidence are native (fleet src/queue/cancelverbs.rs), and these verbs call its store ops.
+# agent-queue lib/settle.sh: settle-after: settling the after: chain behind an item that closed failed, with the ask and answer settle steps. cancel, drop and drop-evidence (fleet src/queue/cancelverbs.rs) and return and reclose (returnverbs.rs) are native, and settle-after calls their store ops.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# cancel_guard <file> [<ask>] -> die when a session or script cancels work the human asked for, or an
-# item whose open PR no other live item owns, without the ask or quote that allows it.
-cancel_guard() { hold_run cancel-guard "$1" --ask "${2-}" || store_rc $? || exit 1; }
-# cancel_close <file> <why> <by> <cause> <end> -- close an active item as cancelled: its window or session
-# when it owns one, then its stamps and its record. The caller holds the lock and has checked <why>.
-cancel_close() {
-  hold_run cancel-close "$1" --why "$2" --by "$3" --cause "$4" --end "$5" --aq-by "${AQ_BY:-}" --held \
-    || store_rc $? || exit 1
-}
-# dead_cause <file> -> why an item about to be cancelled is already dead: the cause its first dead after: slug
-# recorded, carried down a chain. Empty when no after: slug closed dead.
-dead_cause() { hold_call dead-cause "$1" || store_rc $? || exit 1; }
 # dead_root <file> -> "<slug> <status>": the first slug in the item's after: that closed other than ok, the
 # one its dead hold names (hold_for). Fails when none did.
 dead_root() { hold_call dead-root "$1" || store_rc $?; }
 
-# chain_of <slug> <file> -> "<slug><TAB><file>" for the item and every queued item after: it,
-# transitively, the item first: what a return takes with it. Only queued items wait on an item still
-# open, so only they follow.
-chain_of() { aq_store chain-of --slug "$1" --file "$2"; }
-
-# reclose <board>:<key> -- the close a done item's move lost, made from its record: fleet-dispatch's orphan pass
-# runs it on a started row no active item names, before the timer. A no-PR close is written on the host of the move,
-# so a worker whose ~/.notes does not sync lost it (ar-6517: razer-laptop's notes sat in a merge conflict from
-# 2026-11-25; about 30 rows were un-started at 72h, started by the fill, refused as finished, and orphaned again).
-# A plan row, which no item's row: names, goes by the newest done item on its plan (plan_row_last_done): its close.
-cmd_reclose() {
-  local row="${1:?usage: agent-queue reclose <board>:<key>}" f rc=0 out close=close-row
-  [ "${row#*:}" != "$row" ] || die "reclose: $row is not <board>:<key>"
-  f="$(row_last_done "$row")"
-  if [ -z "$f" ] || [ "$(fm_get "$f" status)" != ok ] || [ -n "$(fm_get "$f" pr)" ]; then
-    f="$(plan_row_last_done "${row#*:}")" close=close-plan-rows
-    [ -n "$f" ] && [ "$(fm_get "$f" status)" = ok ] || return 1
-  fi
-  row_reopened "$row" "$(fm_get "$f" finished)" "$(fm_get "$f" profile)" || rc=$?
-  [ "$rc" != 0 ] || return 1
-  [ "$rc" = 1 ] || return 2
-  out="$(aq_story "$close" --slug "$(fm_get "$f" slug)" --file "$f" ${AQ_HELD:+--held})" || store_rc $?
-  [ -z "$out" ] || printf '%s\n' "$out"
-  grep -qE -- ": board row ${row#*:} (closed\$|un-started, )" <<<"$out"
-}
-
-# plan_row_last_done <key> -> the newest done item on a plan whose `rows:` line names row <key>: a plan row is
-# named by its plan, never by an item's row:, so its close lost (the item closed before ar-6517) is found here.
-plan_row_last_done() {
-  local l f p
-  local -A has=()
-  grep -H '^plan: ' "$AQ_DIR"/done/*/*.md 2>/dev/null | while IFS= read -r l; do
-    f=${l%%:plan: *} p=$(plan_canon "${l#*:plan: }")
-    [ -n "${has[$p]+x}" ] || { has[$p]=0; grep -qxF -- "$1" <<<"$(plan_rows "$p")" && has[$p]=1; }
-    [ "${has[$p]}" = 0 ] || printf '%s\n' "$f"
-  done | newest_done
-}
-
-# return <slug> --why <text> -- send an item back to its board: it closes as cancelled with end_reason:
-# returned, its board row is un-started (the row holds the brief, so nothing goes with the item),
-# and every queued item after: it goes back too, transitively, each with cancel_cause: naming the
-# item returned. A plain cancel leaves those items dead (their
-# after: closed cancelled), and a cleanup that cancelled the dead ones one by one lost about 40 chains on
-# 2026-11-12 (ar-2299); a return takes the chain with it, so no item is left waiting on a closed one.
-# --drop closes each row undelivered instead (`notes ptask drop`), the human's drop of a chain.
-# shape_row_sig <project> <row id> -> a short hash of how an open row reads for shaping: its text, its tags dropped but
-# the shaping ones (SHAPE_TAGS in takes.rs), and its detail lines but item: links; rc 1 when notes does not find it open (add_shape_sig, cmd_return).
-# Rust: fleet src/queue/takes.rs.
-shape_row_sig() { aq_story shape-sig --project "$1" --key "$2" || store_rc $?; }
-
-# --gate <tag> (a board gate tag, as `agent-queue gate` reads one) goes onto the item's row with the gates
-# the item still waits on; each must be pending now, since a clear one holds nothing. A return of the
-# caller's own item ($AGENT_QUEUE_ITEM) that keeps its row needs one: a session hands its row back
-# because it waits on something, and a row with no gate is promoted again on the next pass (ar-7205:
-# bk-266 started 45 times overnight, each run returning "blocked" with an answered ask and no gate). A
-# shaping item (tag `shaping`) is the exception once its row reads otherwise than when it was added (shape_sig:,
-# add_shape_sig): it hands back a row it rewrote, to be picked; one left as it was would be shaped again (ar-8042).
-# An item with no row is filed a new one on its project's board with the same gates (return_chain, ar-10197).
-cmd_return() {
-  local usage="usage: agent-queue return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop]"
-  local slug="${1:?$usage}" why="" ask="" drop="" f g s t st gw
-  local -a gtags=()
-  shift
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --why) why="${2:?--why needs a reason}"; shift 2 ;;
-      --ask) ask="${2:?--ask needs an ask id}"; shift 2 ;;
-      --gate) gtags+=("${2:?--gate needs a board gate tag}"); shift 2 ;;
-      --drop) drop=1; shift ;;
-      *) die "$usage" ;;
-    esac
-  done
-  [ -n "$why" ] || die "a return says why: $usage"
-  aq_store cancel-check --why "$why" || store_rc $? || exit 1
-  [ -z "$drop" ] || [ "${#gtags[@]}" -eq 0 ] || die "--drop closes the rows, so --gate has nothing to gate"
-  local AQ_RETURN_GATES="" own="" AQ_SHAPED_ROW=""
-  [ "${#gtags[@]}" -eq 0 ] || { own="$(find_item "$slug")"; [ -z "$own" ] || own="$(item_row "$own")"; }
-  for t in "${gtags[@]}"; do
-    # A queue hold tag (ask:<id>=<option>+<option>) names the same gate: its board form (gate_board_tag).
-    t="${t#\#}"; ! gate_board_tag "$t" || t=$GB
-    # A row gated after itself waits on its own close, which never comes; its open row reads pending.
-    [ -z "$own" ] || [ "$t" != "after/${own#*:}" ] || die "cannot return $slug behind $t: that is its own row, which would wait on itself for good"
-    gw="$( (cmd_gate --json "$t") 2>/dev/null)"
-    IFS=$'\x1f' read -r st gw < <(jq -r '[.state, .why] | join("\u001f")' <<<"$gw" 2>/dev/null)
-    case "$st" in
-      pending) [[ " $AQ_RETURN_GATES " == *" $t "* ]] || AQ_RETURN_GATES+="${AQ_RETURN_GATES:+ }$t" ;;
-      clear) die "cannot return $slug behind $t: that gate is already clear${gw:+ ($gw)}, so its row would start again on the next pass; name a gate that still waits" ;;
-      dead) die "cannot return $slug behind $t: that gate can never clear${gw:+ ($gw)}" ;;
-      '') die "cannot return $slug behind $t: agent-queue gate could not read it; try again once notes answers" ;;
-      *) die "cannot return $slug behind $t: not a board gate tag (after/<row id>, ask/<id>, at/<YYYY-MM-DD>/<HHMM>, hold/<resource>, rbw/<folder>/<name>, pr/<owner>/<repo>/<N>, nightly/<repo>, outbox/<slug>)" ;;
-    esac
-  done
-  lock
-  f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
-  local row; row="$(item_row "$f")"
-  local boarded=$row; ! return_files_row "$f" || boarded=new
-  [ -z "$AQ_RETURN_GATES" ] || [ -n "$boarded" ] ||
-    die "cannot return $slug behind $AQ_RETURN_GATES: it has no board row to carry a gate, and none is filed for it (its project has no lab sheet, or its filer $(fm_get "$f" from) files it again)"
-  # A shaping item (fleet-dispatch route_rows tags it `shaping`) that rewrote its row in place waits on nothing: its
-  # return hands dispatch a new row to judge, so it needs no gate (ar-8042: sessions gated it at/ a few minutes out).
-  # Its row must read otherwise than when it was added, or the next pass shapes it again, as ar-7205 refuses.
-  if [ -z "$drop$AQ_RETURN_GATES" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$slug" ] && [ -n "$row" ] &&
-    [[ " $(fm_get "$f" tags) " == *" shaping "* ]]; then
-    local was now_sig; AQ_SHAPED_ROW=$row; was="$(fm_get "$f" shape_sig)"
-    now_sig="$(shape_row_sig "${row%%:*}" "${row#*:}")" ||
-      die "cannot return shaping item $slug with no --gate: its row ${row#*:} on ${row%%:*} was not read; try again once notes answers"
-    [ -n "$was" ] || die "cannot return shaping item $slug with no --gate: how its row read when it was added was not recorded (no shape_sig:), so name what it waits on with --gate"
-    [ "$was" != "$now_sig" ] ||
-      die "cannot return shaping item $slug with no --gate: its row ${row#*:} reads as it did when shaping began, so the next pass would shape it again. Rewrite it in place (S or M with a brief), split it (agent-queue move $slug done --status ok), or name what it waits on with --gate"
-  elif [ -z "$drop$AQ_RETURN_GATES" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$slug" ] && [ -n "$boarded" ]; then
-    die "cannot return $slug from its own session with no --gate: its row would start again on the next pass. Name what it waits on: --gate after/<row id> (a row that must close first), outbox/<slug> (a blocker you filed to the outbox with notes ptask --owner agent add, which carries #from/<slug>, marked #why/blocks-work so no other line from this item takes its place: the row waits until triage files it, then on its row), ask/<id> (an open ask, for a decision only the human makes), hold/<resource> or at/<YYYY-MM-DD>/<HHMM>"
-  fi
-  [ -z "${AQ_RETURN_QUEUED:-}" ] || [ "$(state_of "$f")" = queued ] || die "$slug is $(state_of "$f") now, not queued: not returned"
-  # Name the whole chain before closing any of it: a closed item no longer reads as a dependency.
-  local -a chain=() files=()
-  while IFS=$'\t' read -r s g; do chain+=("$s") files+=("$g"); done < <(chain_of "$slug" "$f")
-  return_chain "$slug" "$why" "$ask" "$drop"
-}
-
-# return_chain <slug> <why> <ask> <drop> [<failed slug> <cause>] -- cmd_return's work on the items the caller
-# named in its chain and files arrays, under the lock it holds; lets the lock go. With no failed slug the chain
-# is <slug> and the items after it, the first keeping the cause it was already dead by. With one (settle-after)
-# the chain is only the items after that failed item, each recording <cause>, and a row's wait on the failed
-# item's row is kept (AQ_KEEP_AFTER, pending_gates): its row runs again, and they start once it lands.
+# return_chain <slug> <why> <ask> <drop> [<failed slug> <cause>] -- the return of the items the caller named in its
+# files array, the item first, under the lock it holds (fd 8), which the op lets go (fleet src/queue/returnchain.rs).
+# With a failed slug (settle-after) the chain is only the items after that failed item, each recording <cause>.
 return_chain() {
-  local slug=$1 why=$2 ask=$3 drop=$4 failed=${5-} fcause=${6-} by i cause g
-  # The failed item stays an after: of the items it returns only when it has a row to run again; without one it is settled.
-  local AQ_KEEP_AFTER=""
-  [ -z "$failed" ] || [ -z "$(item_row "$(latest_done "$failed")")" ] || AQ_KEEP_AFTER=$failed
-  by="$(cancel_who)"
-  local -a rows=() profs=() lanes=() taken=() fresh=() afters=()
-  for i in "${!chain[@]}"; do
-    rows+=("$(item_row "${files[i]}")") profs+=("$(fm_get "${files[i]}" profile)") lanes+=("$(fm_get "${files[i]}" owner)")
-    taken+=("$(item_takes "${files[i]}" | paste -sd' ')") afters+=("$(fm_get "${files[i]}" after)")
-    fresh+=("$([ -n "$drop" ] || ! return_files_row "${files[i]}" || echo 1)")
-  done
-  # An item with a board row, old or new, goes back to it with its brief, so a plain return of it is not held.
-  # The cancel guard holds the rest, every item before the first closes: --drop closes the rows undelivered,
-  # and an item with no row that none is filed for (return_files_row) would leave the human's work nowhere.
-  for i in "${!chain[@]}"; do
-    [ -z "$drop" ] && [ -n "${rows[i]}${fresh[i]}" ] || cancel_guard "${files[i]}" "$ask"
-  done
-  why="$(aq_store cancel-why --why "$why" --ask "$ask")" || store_rc $? || exit 1
-  # What each item still waits on goes back onto its row, worked out before any item closes: a
-  # follower's after: names an item still live here. One that has no board form refuses the return.
-  local -a gates=()
-  local gt
-  for i in "${!chain[@]}"; do
-    gt=""
-    if [ -z "$drop" ] && [ -n "${rows[i]}${fresh[i]}" ]; then gt="$(return_gates "${files[i]}" " ${chain[*]} ")" || exit 1; fi
-    # The root also takes the gates its return named (cmd_return --gate), each once.
-    if [ "$i" -eq 0 ] && [ -z "$failed" ]; then
-      for g in ${AQ_RETURN_GATES-}; do [[ " $gt " == *" $g "* ]] || gt+="${gt:+ }$g"; done
-    fi
-    gates+=("$gt")
-  done
-  for i in "${!chain[@]}"; do
-    # The root keeps the cause it was already dead by, if any; each follower names the item returned, or
-    # the failed item it waited on.
-    if [ -n "$failed" ]; then cause=$fcause
-    elif [ "$i" -eq 0 ]; then cause="$(dead_cause "${files[i]}")"; else cause="returned with $slug"; fi
-    cancel_close "${files[i]}" "$why" "$by" "$cause" returned
-  done
-  # notes writes the rows and may call agent-queue: the lock goes first, as in move (fleet src/queue/moveverbs.rs, ar-3025).
-  unlock
-  # A row that stays started reads as an orphan with no item: say so and exit 1, as reopen does.
-  local rc=0 did=un-started; local -A filed=()
-  [ -z "$drop" ] || did=dropped
-  for i in "${!chain[@]}"; do
-    # A row the item took goes back to its sheet un-started, never dropped (a human's row is not the item's to
-    # drop), unless another live item took it since (unstart_takes).
-    [ -z "${taken[i]}" ] || unstart_takes ${taken[i]} || { echo "agent-queue: ${chain[i]} is returned, but a row it took stayed started: ${taken[i]}" >&2; rc=1; }
-    if ! gates[i]="$(filed_afters "${afters[i]}" "${gates[i]}")" && [ -n "${fresh[i]}" ]; then
-      filed[${chain[i]}]=- rc=1
-      echo "agent-queue: ${chain[i]} is returned, but no board row was filed for it: an item it waits on got none, so file both by hand from $(latest_done "${chain[i]}")" >&2
-    elif [ -n "${fresh[i]}" ]; then return_file_row "$(latest_done "${chain[i]}")" "${gates[i]}" || rc=1
-    elif [ -n "${rows[i]}" ]; then return_row_back "$i" || rc=1; fi
-  done
-  return "$rc"
-}
-
-# return_row_back <i> -- return_chain's item <i> back on its board row: the gates go on while the row is still
-# started, so no pass can pick it open without them, then the row is un-started (or dropped). rc 1, said, when
-# the row did not take its gates (it stays started rather than open with nothing to wait on) or was not moved.
-# Reads return_chain's chain, rows, profs, lanes, gates, drop, why and did.
-return_row_back() {
-  local i=$1
-  # shellcheck disable=SC2086 # gates[i] is a space-separated list of hashtags
-  if [ -n "${gates[i]}" ] && ! gate_row "${rows[i]}" "${profs[i]}" "${lanes[i]}" ${gates[i]}; then
-    echo "agent-queue: ${chain[i]} is returned, but its board row ${rows[i]#*:} on ${rows[i]%%:*} did not take its gates, so it stays started: $GATE_HINT, then un-start it" >&2
-    return 1
-  fi
-  # Un-started (dropped with --drop) through notes; the row a shaped-in-place return hands back (AQ_SHAPED_ROW) is cleaned
-  # of its shaping first, and one that cannot be stays started (setrows.rs unstart_row, ar-8899). rc 1 prints the command by hand.
-  local hint rc=0
-  hint="$(aq_story unstart-row --row "${rows[i]}" --profile "${profs[i]}" --owner "${lanes[i]}" ${drop:+--why "$why"} --shaped "${AQ_SHAPED_ROW:-}" --gates "${gates[i]}")" || rc=$?
-  [ "$rc" -le 1 ] || store_rc "$rc"
-  [ "$rc" -eq 0 ] || { echo "agent-queue: ${chain[i]} is returned, but its board row ${rows[i]#*:} on ${rows[i]%%:*} was not $did: $hint" >&2; return 1; }
-}
-
-# filed_afters <after> <gates> -> <gates> plus after/<id> for each slug of <after> return_chain's filed[] holds:
-# return_gates leaves out an after: item of the chain with no row, and one that got its new row here is waited on
-# by that row's id (chain_of names an item before the items after it). rc 1 when one of them was to get a row and
-# did not (filed[<slug>] is -), so nothing can carry that wait.
-filed_afters() {
-  local g out=$2 rc=0
-  for g in ${1//,/ }; do
-    case "${filed[$g]-}" in
-      "") ;;
-      -) rc=1 ;;
-      *) [[ " $out " == *" after/${filed[$g]} "* ]] || out+="${out:+ }after/${filed[$g]}" ;;
-    esac
-  done
-  printf '%s' "$out"
-  return "$rc"
-}
-
-# return_file_row <done file> <gates> -- a returned item with no row, closed to <done file>, filed as a new row on
-# its project's board, kept un-started and gated by <gates> (board gate tags, space-separated), as an add held on
-# the board is (add's overflow_row): dispatch promotes it once they clear. Says where it went; rc 1, with the
-# command to file it by hand, when nothing was filed. return_chain's filed[<slug>] gets the new row's id, or -
-# when none was filed. The human's work (human_work) is filed as their want, as add's keep files it.
-return_file_row() {
-  local f=$1 slug proj task out board id want=""
-  slug="$(fm_get "$f" slug)" proj="$(fm_get "$f" project)" task="$(fm_body "$f")" filed[$slug]=-
-  ! human_work "$(fm_get "$f" from)" "$(fm_get "$f" tags)" || want=human
-  out="$(aq_story file-story --map "$AQ_MAP" --project "$proj" --title "$(awk 'NF { print; exit }' <<<"$task")" \
-    --priority "$(fm_get "$f" priority)" --body "$task" --tags "$(fm_get "$f" tags)" --plan "$(fm_get "$f" plan)" \
-    --want "$want" --keep keep --gates "$2")" || out=""
-  case "$out" in
-    *$'\t'*$'\t'*)
-      IFS=$'\t' read -r board _ id <<<"${out%%$'\n'*}"
-      filed[$slug]=$id
-      echo "agent-queue: $slug is returned to its new board row $id on $board${2:+, waiting on $2}" >&2 ;;
-    inbox*) echo "agent-queue: $slug is returned to the outbox: notes sent its row there for triage" >&2 ;;
-    *) echo "agent-queue: $slug is returned, but no board row was filed for it on ${proj:-its project}: file it by hand from $f (notes ptask $proj --owner agent add \"<its task>\"${2:+ #${2// / #}})" >&2
-      return 1 ;;
-  esac
+  hold_call return-chain --slug "$1" --why "$2" --ask "$3" --drop "$4" --failed "${5-}" --cause "${6-}" \
+    --files "$(printf '%s\n' "${files[@]}")" --aq-by "${AQ_BY:-}" --unlock-fd 8 || store_rc $?
 }
 
 # settle-after <slug> [<ask id>] | --all -- the queued items after: an item that closed failed (chain_of, the
@@ -450,7 +206,7 @@ settle_chain() {
   [ -z "$(find_item "$1")" ] || return 1
   SF="$(latest_done "$1")"
   [ -n "$SF" ] && [ "$(fm_get "$SF" status)" = failed ] || return 1
-  while IFS=$'\t' read -r s g; do [ "$s" = "$1" ] || { chain+=("$s"); files+=("$g"); }; done < <(chain_of "$1" "$SF")
+  while IFS=$'\t' read -r s g; do [ "$s" = "$1" ] || { chain+=("$s"); files+=("$g"); }; done < <(aq_store chain-of --slug "$1" --file "$SF")
   [ "${#chain[@]}" -gt 0 ]
 }
 
@@ -595,7 +351,7 @@ settle_after_all() {
 
 # settle_dead_ask <slug> [<ask id>] -- a queued item whose ask: hold can never release (ask_dead: cancelled, gone,
 # or answered with another option) goes back to its board row with the queued items after it, as a return sends
-# them: its row carries that #ask/ gate (return_gates), so the board settles it as any dead ask gate (fleet-dispatch
+# them: its row carries that #ask/ gate (writers.rs pending_gates), so the board settles it as any dead ask gate (fleet-dispatch
 # settle_answered_gates: posed again, followed to a joined ask, dropped or held). The board row owns a wait on the
 # human, not the queue. An item in that chain with no row cannot carry it, so one ask is filed instead (release
 # the item off the closed ask, or drop the chain), its id stamped as hold_ask: on the item (not dead_ask:, which
@@ -646,7 +402,7 @@ dead_ask_chain() {
   [ -n "$f" ] && [ "$(state_of "$f")" = queued ] || return 1
   da="$(dead_ask_tag "$f")"
   [ -n "$da" ] || return 1
-  while IFS=$'\t' read -r s g; do chain+=("$s") files+=("$g"); done < <(chain_of "$1" "$f")
+  while IFS=$'\t' read -r s g; do chain+=("$s") files+=("$g"); done < <(aq_store chain-of --slug "$1" --file "$f")
 }
 
 # dead_ask_post <slug> <why> -- file the one ask for a queued item whose ask: hold is dead and that could not go
@@ -702,11 +458,3 @@ dead_ask_answer() {
     *) [ -z "${SETTLE_RESUME-}" ] || echo "agent-queue: ask $aid on $slug, held on dead $da, is answered '${ans:-nothing}', which picks neither release nor drop, so it stays queued: settle it by hand (agent-queue return $slug --why <why>)" >&2 ;;
   esac
 }
-
-# cancel_who -> who a cancel is attributed to: the Claude session, else the item the caller works,
-# else nothing (a terminal). A caller with an identity owes a reason; the human at a terminal does not.
-cancel_who() { printf '%s' "${CLAUDE_CODE_SESSION_ID:-${AGENT_QUEUE_ITEM:-}}"; }
-
-# row_last_done <board>:<key> -> the newest done item naming the row (`row:`, or `from: board:`, as
-# item_row reads it), as latest_done orders a slug's.
-row_last_done() { aq_store row-last-done --row "$1" || store_rc $? || return 0; }

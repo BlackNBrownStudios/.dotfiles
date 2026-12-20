@@ -96,7 +96,7 @@ fn words_or_stdin(words: &[String]) -> String {
     }
 }
 
-/// cancel_who: the calling session's id, else the item it works; nothing at a terminal.
+/// who: the calling session's id, else the item it works; nothing at a terminal.
 pub(crate) fn who() -> String {
     match env("CLAUDE_CODE_SESSION_ID") {
         s if !s.is_empty() => s,

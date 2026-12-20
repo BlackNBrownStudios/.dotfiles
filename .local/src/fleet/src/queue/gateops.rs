@@ -12,16 +12,14 @@ use crate::call::Call;
 use std::io::Write;
 
 /// The gate ops, each with the flags it reads beyond the hold world.
-const OPS: [(&str, &[&str]); 12] = [
+const OPS: [(&str, &[&str]); 10] = [
     ("gate", &["--json", "--all"]),
-    ("pending-gates", &["--keep-after", "--own-pr-set"]),
     ("add-gates", &["--rows-filed"]),
     ("start-gate", &[]),
     ("hold-reason", &[]),
     ("dispatch-held", &[]),
     ("waits-on", &[]),
     ("waits-turn", &[]),
-    ("gate-row", &[]),
     ("outbox-filed", &[]),
     ("release-waiting", &["--dry-run"]),
     ("held-tasks", &[]),
@@ -52,41 +50,6 @@ fn op_gate(c: &Call) -> Result<i32, String> {
     }
     out(&o);
     Ok(rc)
-}
-
-fn pending<'a>(
-    c: &'a Call,
-    slug: &'a str,
-    after: &'a str,
-    tags: &'a str,
-    chain: &'a str,
-    verb: &'a str,
-) -> writers::Pending<'a> {
-    writers::Pending {
-        slug,
-        after,
-        tags,
-        chain,
-        verb,
-        keep_after: c.flag("--keep-after").unwrap_or(""),
-        own_pr_set: c.flag("--own-pr-set").unwrap_or(""),
-    }
-}
-
-/// `pending-gates <slug> <after> <tags> <chain> <verb>`: the board gate tags, with no newline.
-fn op_pending_gates(c: &Call) -> Result<i32, String> {
-    let w = hold_world(c)?;
-    let g = |i, n| word(c, i, n);
-    let p = pending(
-        c,
-        g(0, "a slug")?,
-        g(1, "after")?,
-        g(2, "tags")?,
-        g(3, "a chain")?,
-        g(4, "a verb")?,
-    );
-    out(&writers::pending_gates(&w, &p)?);
-    Ok(0)
 }
 
 /// `add-gates <slug> <after> <tags>`: `items\x1frows\x1fhold\x1e`.
@@ -156,19 +119,6 @@ fn op_waits_turn(c: &Call) -> Result<i32, String> {
             None => EX_NO,
         },
     )
-}
-
-/// `gate-row <row> <profile> <lane> <tag>...`: the command to run by hand on stdout; exit 1 when notes
-/// did not take the tags.
-fn op_gate_row(c: &Call) -> Result<i32, String> {
-    let (row, prof, lane) = (
-        word(c, 0, "a row")?,
-        word(c, 1, "a profile")?,
-        word(c, 2, "a lane")?,
-    );
-    let (hint, ok) = writers::gate_row(row, prof, lane, &c.words[3..]);
-    println!("{hint}");
-    Ok(if ok { 0 } else { EX_NO })
 }
 
 fn op_outbox_filed(c: &Call) -> Result<i32, String> {
@@ -241,14 +191,12 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
     }
     Some(match c.op.as_str() {
         "gate" => op_gate(c),
-        "pending-gates" => op_pending_gates(c),
         "add-gates" => op_add_gates(c),
         "start-gate" => op_start_gate(c),
         "hold-reason" => op_hold_reason(c),
         "dispatch-held" => op_dispatch_held(c),
         "waits-on" => op_waits_on(c),
         "waits-turn" => op_waits_turn(c),
-        "gate-row" => op_gate_row(c),
         "outbox-filed" => op_outbox_filed(c),
         "release-waiting" => op_release_waiting(c),
         "held-tasks" => op_held_tasks(c),

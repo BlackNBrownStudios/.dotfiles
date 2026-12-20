@@ -54,17 +54,6 @@ hold_reason() { gate_store hold-reason "$1"; }
 
 # The mapping is the fleet crate's (src/queue/tags.rs queue_tag, board_tag). A new kind also goes in notes-cli's
 # GATE_KINDS (project_tasks/filing.rs), or `ptask edit --text` drops it.
-# gate_board_tag <queue tag> [<day>] -> sets GB to that hold's board gate tag (no #), a nightly: one
-# dated <day> (the item's at: date) when given; returns 1 when it has none: no hold tag, or a value a
-# hashtag cannot carry (src/queue/tags.rs board_tag).
-gate_board_tag() {
-  local rc=0
-  GB="$(aq_store gate-board-tag "$1" ${2:+--day "$2"})" || rc=$?
-  [ "$rc" -eq 0 ] && return 0
-  GB=""
-  store_rc "$rc"
-}
-
 # gate [--json] (--all | <tag>...) -- each board gate tag clear, pending (why, in the evaluator's words) or
 # dead (it can never clear: take it off the row, or settle what it names), and any other tag none (src/queue/gate.rs).
 # after/<row-id> is clear once that row closed done, dead once it was dropped or when no row has that
@@ -113,32 +102,6 @@ dead_ask_tag() {
     [[ "$t" == ask:?* ]] && ask_dead "$(ask_pending "${t#ask:}")" && { printf '%s' "$t"; return 0; }
   done
   return 0
-}
-
-# gate_row <row> <profile> <lane> <tag>... -- add those gate tags to the board row through notes
-# (`ptask tag --add`), as unstart_row writes it (fleet src/queue/setrows.rs). Fails when notes does, with the command in GATE_HINT.
-gate_row() {
-  local rc=0
-  GATE_HINT="$(gate_store gate-row "$@")" || rc=$?
-  return "$rc"
-}
-
-# return_gates <file> <chain> -> the board gate tags (no #, space-separated) for what a returned item still
-# waits on, so its row waits on the board for the same: each live after: slug as after/<its row's id>,
-# and each hold tag holding it now (src/queue/writers.rs pending_gates). An ask: tag goes back answered or not, so the
-# human's answer still reaches the work when the row is promoted again (fleet-dispatch ask_decisions).
-# An after: slug that closed ok is met, and one that closed otherwise is the dead cause the return
-# settles, so neither goes, but the failed item a settle-after return keeps (AQ_KEEP_AFTER) goes as
-# after/<its row's id>, since that row runs again. Nor does an after: item with no row that is in <chain> (the slugs this
-# return closes, space-padded): it closes here undelivered, so nothing is left to wait on. Dies naming
-# a hold with no board form: any other after: item with no row, or a tag value a hashtag cannot carry.
-return_gates() { pending_gates "$(fm_get "$1" slug)" "$(fm_get "$1" after)" "$(fm_get "$1" tags)" "$2" return; }
-
-# pending_gates <slug> <after> <tags> <chain> <verb> -> return_gates for these header values; <verb> is
-# the act a refusal names (`return`, or `hold` for an add, add.rs). An add passes no chain. AQ_KEEP_AFTER
-# and OWN_PR_SET ride along (writers.rs Pending).
-pending_gates() {
-  gate_store pending-gates "$1" "$2" "$3" "$4" "$5" --keep-after "${AQ_KEEP_AFTER-}" --own-pr-set "${OWN_PR_SET-}"
 }
 
 # add_gates <slug> <after> <tags> -- die on an after: or tag hold that never releases, as add's admit

@@ -351,7 +351,7 @@ pub fn shape_text(row: &Value) -> Option<String> {
     Some(lines.join("\n").trim_end_matches('\n').to_string())
 }
 
-/// shape_row_sig: the first 12 hex digits of the SHA-1 of how the open row `project`:`key` reads for
+/// shape_sig: the first 12 hex digits of the SHA-1 of how the open row `project`:`key` reads for
 /// shaping. None when notes does not find it open.
 pub fn shape_sig(n: &dyn Notes, project: &str, key: &str) -> Option<String> {
     let feed = story::board_feed(n, key)?;

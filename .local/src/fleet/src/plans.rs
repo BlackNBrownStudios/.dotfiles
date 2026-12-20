@@ -187,6 +187,12 @@ pub fn phase_list(file: &str) -> Vec<Value> {
     numbered(&phases(file, true))
 }
 
+/// plan_phase_list over a plan's text already read: its phases numbered, a superseded plan's open
+/// ones deferred.
+pub fn phase_list_text(text: &str) -> Vec<Value> {
+    numbered(&phases_text(text, superseded_text(text)))
+}
+
 /// `name` without the PR references a landed tick appends: the trailing run of `(...#N...)` groups
 /// with no parens inside, each with the space before it, and the space after the last; the whole
 /// name for none.
