@@ -24,17 +24,19 @@ pub const OPS: &Ops = &[("workflow-scope-held", &[], 0, |_| {
     Ok(verdict(workflow_scope_held()))
 })];
 
-fn env(k: &str) -> Option<String> {
-    std::env::var(k).ok().filter(|v| !v.is_empty())
-}
-
-fn home() -> String {
-    std::env::var("HOME").unwrap_or_default()
+/// The environment setting `k`, or what `fallback` builds when it is unset or empty.
+fn setting(k: &str, fallback: impl FnOnce() -> String) -> String {
+    match std::env::var(k) {
+        Ok(v) if !v.is_empty() => v,
+        _ => fallback(),
+    }
 }
 
 fn state_dir() -> String {
-    env("FLEET_DISPATCH_STATE")
-        .unwrap_or_else(|| format!("{}/.local/state/agentctl/dispatch", home()))
+    setting("FLEET_DISPATCH_STATE", || {
+        let home = std::env::var("HOME").unwrap_or_default();
+        format!("{home}/.local/state/agentctl/dispatch")
+    })
 }
 
 /// `command -v`: an executable file, by its path when it has a slash, else on PATH.
@@ -59,12 +61,13 @@ fn on_path(cmd: &str) -> bool {
 /// a spent budget) keeps the last one, or none, and is tried again after
 /// DISPATCH_WORKFLOW_SCOPE_RETRY_S. Deleting the file re-reads it on the next call.
 pub fn workflow_scope_held() -> bool {
-    let num = |k: &str, d: i64| env(k).and_then(|v| v.parse().ok()).unwrap_or(d);
+    let num = |k: &str, d: i64| setting(k, String::new).parse().unwrap_or(d);
     let ttl = num("DISPATCH_WORKFLOW_SCOPE_TTL_S", 21600); // mechanism: how long a host's read of its gh token's workflow scope holds: one gh call each, on the human's REST budget
     let retry = num("DISPATCH_WORKFLOW_SCOPE_RETRY_S", 600); // mechanism: how soon after a failed gh call it asks again
     let gh_s = num("DISPATCH_WORKFLOW_SCOPE_GH_S", 20); // mechanism: how long it waits on its gh call before it counts as failed (a kit probe and a pass wait on it)
-    let file =
-        env("WORKFLOW_SCOPE_FILE").unwrap_or_else(|| format!("{}/gh-workflow-scope", state_dir()));
+    let file = setting("WORKFLOW_SCOPE_FILE", || {
+        format!("{}/gh-workflow-scope", state_dir())
+    });
     let kept = std::fs::read_to_string(&file).unwrap_or_default();
     let mut f = kept.split_whitespace();
     let (mut at, mut held) = (
@@ -163,7 +166,7 @@ pub fn kit(_: &[String]) -> i32 {
 /// Linux, `srt` elsewhere; a unit test pins the two to each other) until sandbox.sh's port makes
 /// this the one copy.
 fn srt_refusal() -> Option<String> {
-    let needs = env("SANDBOX_SRT_NEEDS").unwrap_or_else(|| {
+    let needs = setting("SANDBOX_SRT_NEEDS", || {
         if cfg!(target_os = "linux") {
             "srt bwrap socat".to_string()
         } else {
