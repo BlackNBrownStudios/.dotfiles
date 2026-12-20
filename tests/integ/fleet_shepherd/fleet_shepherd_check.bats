@@ -174,7 +174,7 @@ load 'common'
   run "$SH" due
   assert_failure
   assert_output ''
-  # A row in manual permission mode is the human's as the label is (kept.jq).
+  # A row in manual permission mode is the human's as the label is (shepherd::kept).
   doc "[$(row d STALLED false false | jq -c '. + {in_manual_mode: true}')]"
   run "$SH" due
   assert_failure
