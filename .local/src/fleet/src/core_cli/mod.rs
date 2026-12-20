@@ -3,7 +3,10 @@
 //! so `--version` says `bash none`. A write to a closed pipe stops a listing quietly with exit 0, as
 //! `head` expects.
 
+mod budget;
+mod calls;
 mod hosts;
+mod judge;
 mod pick;
 mod project;
 mod proof;
@@ -18,7 +21,7 @@ use crate::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: hosts, pick, project, proof, live, transcript, state, settings, wake)"
+        "agent-core: {msg} (groups: budget, calls, hosts, judge, pick, project, proof, live, transcript, state, settings, wake)"
     );
     EX_USAGE
 }
@@ -41,7 +44,10 @@ pub fn run(args: &[String]) -> i32 {
         return usage("no group");
     };
     let code = match group.as_str() {
+        "budget" => budget::run(rest),
+        "calls" => calls::run(rest),
         "hosts" => hosts::run(rest),
+        "judge" => judge::run(rest),
         "pick" => pick::run(rest),
         "project" => project::run(rest),
         "proof" => proof::run(rest),
@@ -79,5 +85,12 @@ mod tests {
         assert_eq!(code(&["state", "rows", "f", "x"]), EX_USAGE);
         assert_eq!(code(&["state", "refresh", "f", "x"]), EX_USAGE);
         assert_eq!(code(&["transcript"]), EX_USAGE);
+        assert_eq!(code(&["budget"]), EX_USAGE);
+        assert_eq!(code(&["budget", "batch", "n", "many"]), EX_USAGE);
+        assert_eq!(code(&["budget", "batch-note", "n", "maybe", "1"]), EX_USAGE);
+        assert_eq!(code(&["calls", "record", "claude", "", "x", "0"]), EX_USAGE);
+        assert_eq!(code(&["calls", "session", "n"]), EX_USAGE);
+        assert_eq!(code(&["judge", "work-level", "p"]), EX_USAGE);
+        assert_eq!(code(&["judge", "langfuse-events", "c", "now", "0"]), EX_USAGE);
     }
 }

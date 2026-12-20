@@ -112,7 +112,7 @@ done
 joined="$(printf '%s; ' "${summary[@]}")"
 if [ -n "$RUNNER" ]; then
   # A bad runner word carries the reasons of the steps that set it, word for word, so a hold's
-  # held_why is the step's own reason and proof_unhold can match it.
+  # held_why is the step's own reason and the budget gate's unhold (fleet src/proof.rs) can match it.
   case "$worst" in
     WORKED | NOOP) ;;
     *) for i in "${!names[@]}"; do [ "${words_of[$i]}" != "$worst" ] || proof_why "${why_of[$i]}"; done ;;

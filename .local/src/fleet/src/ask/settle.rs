@@ -322,9 +322,7 @@ fn return_one(env: &Env, f: &Path, all: bool, dry: bool) -> Result<Option<String
             "agent-ask: {id} is not an agent's answer ({st}, by {by})"
         ));
     }
-    let refused = agent_refused(env, &a, f, a.get("answer"))
-        .map_err(|e| format!("agent-ask: {id} stays answered: {e}"))?;
-    let Some(why) = refused else {
+    let Some(why) = agent_refused(env, &a, f, a.get("answer")) else {
         return quiet(format!(
             "agent-ask: {id} takes an agent's answer, so it stays answered"
         ));

@@ -160,8 +160,7 @@ pub fn plain(words: &[&str]) -> Ran {
     run(words, &Opt::default())
 }
 
-/// The shared bash lib `name`: `.local/lib/<name>`, the one that lives elsewhere by its own path,
-/// and the override a test gives fleet-hosts.sh.
+/// The shared bash lib `name`: `.local/lib/<name>`, and the override a test gives fleet-hosts.sh.
 fn lib_path(name: &str) -> Result<PathBuf, String> {
     let over = match name {
         "fleet-hosts.sh" => "FLEET_HOSTS_LIB",
@@ -170,11 +169,7 @@ fn lib_path(name: &str) -> Result<PathBuf, String> {
     if let Some(p) = std::env::var_os(over).filter(|p| !over.is_empty() && !p.is_empty()) {
         return Ok(PathBuf::from(p));
     }
-    let l = crate::front::local()?;
-    Ok(match name {
-        "panel-palette.sh" => l.join("src/tmux/panel-palette.sh"),
-        _ => l.join("lib").join(name),
-    })
+    Ok(crate::front::local()?.join("lib").join(name))
 }
 
 /// Run `script` in a bash that has sourced the shared libs `libs` (`.local/lib` names) and nothing
@@ -200,33 +195,6 @@ pub fn bash(libs: &[&str], script: &str, args: &[&str], o: &Opt) -> Ran {
     words.extend(paths.iter().map(String::as_str));
     words.extend_from_slice(args);
     run(&words, o)
-}
-
-/// What a bridged function printed, trimmed of its trailing newline, when it succeeded.
-pub fn ok(libs: &[&str], script: &str, args: &[&str]) -> Option<String> {
-    let r = bash(libs, script, args, &Opt::default());
-    r.ok().then(|| r.out.trim_end_matches('\n').to_string())
-}
-
-/// What a bridged check said: it printed (`Yes`), it answered no (`No`), or the bridge failed
-/// (`Failed`), which says nothing about the check. A caller that guards the human's work holds on
-/// `Failed`, so a dead bridge never reads as "no floor" or "no live session".
-pub enum Probe {
-    Yes(String),
-    No,
-    Failed,
-}
-
-/// `ok`, with the three outcomes kept apart.
-pub fn probe(libs: &[&str], script: &str, args: &[&str]) -> Probe {
-    let r = bash(libs, script, args, &Opt::default());
-    if r.ok() {
-        Probe::Yes(r.out.trim_end_matches('\n').to_string())
-    } else if r.failed() {
-        Probe::Failed
-    } else {
-        Probe::No
-    }
 }
 
 /// The sessions waiting on `ask`, the asker first.
@@ -268,7 +236,7 @@ pub fn utc_of(spec: &str) -> Option<String> {
     r.ok().then(|| r.out.trim().to_string())
 }
 
-/// The conf keys the verbs read: ask-judge.conf's, by `judge_conf`.
+/// The conf keys the verbs read: ask-judge.conf's ([`crate::judge::conf`]).
 pub const CONF: &[&str] = &["DELAY_RULES", "PROMPT", "STANDING_BAR", "STANDING_DAYS"];
 
 /// A command line a conf holds (`AGENT_ASK_QUEUE_CMD=agent-queue`, a word list) as its words.
@@ -296,20 +264,24 @@ pub fn epoch_of(s: &str) -> Option<i64> {
 /// agent-ask's settings: each `AGENT_ASK_*` from the environment when set and not empty, else its
 /// default in `defaults.conf`, the constants the verbs share, and what the shared libs own (the
 /// judge's levels and hard stops, the call ledger, this host, the panel palette, ask-judge.conf's
-/// keys), read from those libs in one bash.
+/// keys), each read where it lives.
 pub struct Ctx {
     vars: HashMap<String, String>,
 }
 
-impl Ctx {
-    /// The shared libs' values, and the conf keys asked for (`judge_conf`, which reads
-    /// AGENT_ASK_<key> in the environment first).
-    const DUMP: &'static str = r#"
-for v in EX_BUDGET JUDGE_HARD_STOPS JUDGE_LEVELS FLEET_HOST AGENTCTL_CALLS C_BOLD C_DIM C_INP C_SEL C_ERR C_OFF; do
-  printf '%s\0%s\0' "$v" "${!v-}"
-done
-for k in "$@"; do printf '%s\0%s\0' "conf:$k" "$(judge_conf "$k" "")"; done"#;
+/// This machine's short name, as fleet-hosts.sh sets it: FLEET_HOST, else the kernel's hostname
+/// up to its first dot.
+fn host() -> String {
+    std::env::var("FLEET_HOST")
+        .ok()
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| {
+            let raw = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+            raw.trim().split('.').next().unwrap_or_default().to_string()
+        })
+}
 
+impl Ctx {
     /// Each setting's default, from `defaults.conf` with its `{name}` paths filled in. `bin` is
     /// `.local/bin`.
     fn defaults(bin: &Path) -> Vec<(String, String)> {
@@ -351,27 +323,29 @@ for k in "$@"; do printf '%s\0%s\0' "conf:$k" "$(judge_conf "$k" "")"; done"#;
     /// The settings, and ask-judge.conf's `conf` keys.
     pub fn load(conf: &[&str]) -> Result<Ctx, String> {
         let bin = crate::front::local()?.join("bin");
-        let r = bash(
-            &["judge.sh", "panel-palette.sh", "fleet-hosts.sh"],
-            Self::DUMP,
-            conf,
-            &Opt::quiet(),
-        );
-        if !r.ok() {
-            return Err(format!(
-                "could not read the shared libs' settings (exit {})",
-                r.code
-            ));
-        }
         let mut vars: HashMap<String, String> = Self::defaults(&bin).into_iter().collect();
         for (k, v) in std::env::vars() {
             if k.starts_with("AGENT_ASK_") && (!v.is_empty() || !vars.contains_key(&k)) {
                 vars.insert(k, v);
             }
         }
-        let mut it = r.out.split('\0');
-        while let (Some(k), Some(v)) = (it.next(), it.next()) {
-            vars.insert(k.to_string(), v.to_string());
+        use agent_core::shlib::{colour, judge_words};
+        let shared = [
+            ("EX_BUDGET", crate::call::EX_TEMPFAIL.to_string()),
+            ("JUDGE_HARD_STOPS", judge_words("HARD_STOPS")),
+            ("JUDGE_LEVELS", judge_words("LEVELS")),
+            ("FLEET_HOST", host()),
+            (
+                "AGENTCTL_CALLS",
+                crate::calls::path().to_string_lossy().into_owned(),
+            ),
+        ];
+        let palette = ["C_BOLD", "C_DIM", "C_INP", "C_SEL", "C_ERR", "C_OFF"].map(|c| (c, colour(c)));
+        for (k, v) in shared.into_iter().chain(palette) {
+            vars.insert(k.to_string(), v);
+        }
+        for k in conf {
+            vars.insert(format!("conf:{k}"), crate::judge::conf(k, ""));
         }
         Ok(Ctx { vars })
     }

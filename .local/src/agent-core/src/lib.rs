@@ -44,6 +44,7 @@ pub mod procmap;
 pub mod send;
 pub mod session;
 pub mod settings;
+pub mod shlib;
 pub mod sheet_rows;
 pub mod stages;
 pub mod store;

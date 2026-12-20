@@ -520,8 +520,8 @@ pub fn standing_order_for(env: &Env, ask: &Ask, file: &Path) -> Option<(String, 
     {
         return None;
     }
-    // A floor that is named, or that could not be read, leaves the ask with the human.
-    if floor::human_floor(env, &ask_text(ask), None, None) != Ok(None)
+    // A floor that is named leaves the ask with the human.
+    if floor::human_floor(env, &ask_text(ask), None, None).is_some()
         || floor::sets_words(ask).is_some()
     {
         return None;
