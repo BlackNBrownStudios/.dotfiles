@@ -19,13 +19,16 @@
 use crate::ere::{collate, Ere, Grep, Subject};
 use agent_core::pick::graph::Repo;
 use agent_core::pick::state::{self, Change, Var};
-use agent_core::pick::{reads, uncomment};
+use agent_core::pick::{reads, records, uncomment};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use text::*;
+
+mod text;
 
 /// A line that sources a file: `. <path>`, `source <path>` or `lazy_lib <paths>` (agent-queue's
 /// core.sh sources each on first call), after a command separator. Why: #5967 made agent-queue load
@@ -96,207 +99,6 @@ impl Vars {
         let v = self.get(k);
         (!v.is_empty()).then(|| Grep::new(v))
     }
-}
-
-/// The lines of `x` as a here-string hands them on (`<<<"$x"`).
-fn lines(x: &[u8]) -> impl Iterator<Item = &[u8]> {
-    x.split(|c| *c == b'\n')
-}
-
-/// The records awk reads from a stream: its lines, less the empty piece after a final newline.
-fn records(x: &[u8]) -> Vec<&[u8]> {
-    let mut v: Vec<&[u8]> = lines(x).collect();
-    if x.is_empty() || x.ends_with(b"\n") {
-        v.pop();
-    }
-    v
-}
-
-/// `$(...)`'s reading of output: trailing newlines cut.
-fn trim_nl(mut v: Vec<u8>) -> Vec<u8> {
-    while v.last() == Some(&b'\n') {
-        v.pop();
-    }
-    v
-}
-
-/// `$(cat)`: NUL bytes dropped and trailing newlines cut.
-fn cat(text: &[u8]) -> Vec<u8> {
-    trim_nl(text.iter().copied().filter(|c| *c != 0).collect())
-}
-
-/// `uncomment <<<"$x"` read by `$(...)`.
-fn uncommented(x: &[u8]) -> Vec<u8> {
-    trim_nl(uncomment(&[x, b"\n"].concat()))
-}
-
-fn join(ls: &[Vec<u8>]) -> Vec<u8> {
-    ls.join(&b'\n')
-}
-
-fn find(s: &[u8], n: &[u8]) -> Option<usize> {
-    if n.is_empty() || n.len() > s.len() {
-        return None;
-    }
-    s.windows(n.len()).position(|w| w == n)
-}
-
-/// `[[:space:]]`.
-fn space(c: u8) -> bool {
-    matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
-}
-
-/// `[A-Za-z0-9_./-]`: a byte a path or a longer name goes on with.
-fn path_byte(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'/' | b'-')
-}
-
-/// `[A-Za-z0-9._-]`.
-fn file_byte(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-')
-}
-
-/// `[A-Za-z0-9_-]`.
-fn name_byte(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')
-}
-
-fn ident_start(c: u8) -> bool {
-    c.is_ascii_alphabetic() || c == b'_'
-}
-
-fn ident_byte(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || c == b'_'
-}
-
-/// `^[A-Za-z_][A-Za-z0-9_]*$`.
-fn ident(w: &[u8]) -> bool {
-    w.first().is_some_and(|c| ident_start(*c)) && w.iter().all(|c| ident_byte(*c))
-}
-
-fn skip_space(s: &[u8], mut i: usize) -> usize {
-    while s.get(i).is_some_and(|c| space(*c)) {
-        i += 1;
-    }
-    i
-}
-
-/// awk's `split(s, a, /[[:space:]]+/)`: a leading run gives an empty first field, a trailing one an
-/// empty last, and an empty `s` no field.
-fn split_space(s: &[u8]) -> Vec<&[u8]> {
-    if s.is_empty() {
-        return vec![];
-    }
-    let mut out = vec![];
-    let mut i = 0;
-    let mut start = 0;
-    while i < s.len() {
-        if space(s[i]) {
-            out.push(&s[start..i]);
-            i = skip_space(s, i);
-            start = i;
-        } else {
-            i += 1;
-        }
-    }
-    out.push(&s[start..]);
-    out
-}
-
-/// `read -r x`: leading and trailing blanks cut.
-fn trim_read(s: &[u8]) -> &[u8] {
-    let blank = |c: &u8| matches!(c, b' ' | b'\t');
-    let a = s.iter().position(|c| !blank(c)).unwrap_or(s.len());
-    let b = s.iter().rposition(|c| !blank(c)).map_or(a, |b| b + 1);
-    &s[a..b.max(a)]
-}
-
-/// `s/^@test[[:space:]]+("[^"]*"|'[^']*')/<with>/`: a test's title replaced.
-fn untitle(s: &[u8], with: &[u8]) -> Option<Vec<u8>> {
-    let r = s.strip_prefix(b"@test")?;
-    let i = skip_space(r, 0);
-    let q = *r.get(i).filter(|q| i > 0 && matches!(q, b'"' | b'\''))?;
-    let close = r[i + 1..].iter().position(|c| *c == q)?;
-    Some([with, &r[i + close + 2..]].concat())
-}
-
-/// The uses of `name` in `s` dropped, but for one that goes on a longer path or name
-/// (`$REPO_ROOT/.local/bin/<name>`): a stub's or fake's naming of itself.
-fn unname(s: &[u8], name: &[u8]) -> Vec<u8> {
-    let mut out = vec![];
-    let mut b = s;
-    while let Some(n) = find(b, name) {
-        let e = n + name.len();
-        let keep = (n > 0 && path_byte(b[n - 1])) || b.get(e).is_some_and(|c| path_byte(*c));
-        out.extend_from_slice(&b[..if keep { e } else { n }]);
-        b = &b[e..];
-    }
-    out.extend_from_slice(b);
-    out
-}
-
-/// `(^|[[:space:];&|(])stub[[:space:]]+[^[:space:]]+[[:space:]]+["']`: its end and the stub's name.
-fn stub_head(l: &[u8]) -> Option<(usize, &[u8])> {
-    let mut from = 0;
-    while let Some(k) = find(&l[from..], b"stub") {
-        let p = from + k;
-        from = p + 1;
-        if p > 0 && !matches!(l[p - 1], b';' | b'&' | b'|' | b'(') && !space(l[p - 1]) {
-            continue;
-        }
-        let a = p + 4;
-        let n0 = skip_space(l, a);
-        let mut n1 = n0;
-        while l.get(n1).is_some_and(|c| !space(*c)) {
-            n1 += 1;
-        }
-        let q = skip_space(l, n1);
-        if n0 > a && n1 > n0 && q > n1 && matches!(l.get(q), Some(b'"' | b'\'')) {
-            return Some((q + 1, &l[n0..n1]));
-        }
-    }
-    None
-}
-
-/// A `stub <name> '<body>'` line without the uses of <name> inside its quoted
-/// body, which are the fake naming itself. A use that is part of a path (a passthrough's `exec
-/// "$REPO_ROOT/.local/bin/<name>"`) or anything after the body stays.
-fn unstub(l: &[u8]) -> Vec<u8> {
-    let Some((end, name)) = stub_head(l) else {
-        return l.to_vec();
-    };
-    let (head, rest) = l.split_at(end);
-    let q = head[end - 1];
-    let mut i = 0;
-    while i < rest.len() {
-        if q == b'"' && rest[i] == b'\\' {
-            i += 1;
-        } else if rest[i] == q {
-            break;
-        }
-        i += 1;
-    }
-    let (body, tail) = rest.split_at(i.min(rest.len()));
-    [head, &unname(body, name), tail].concat()
-}
-
-/// `^[[:space:]]*(assert_(output|line|equal|called|not_called)|refute_(output|line))([[:space:]]|$)`.
-fn assertion(l: &[u8]) -> bool {
-    let r = &l[skip_space(l, 0)..];
-    [
-        &b"assert_output"[..],
-        b"assert_line",
-        b"assert_equal",
-        b"assert_called",
-        b"assert_not_called",
-        b"refute_output",
-        b"refute_line",
-    ]
-    .iter()
-    .any(|w| {
-        r.strip_prefix(*w)
-            .is_some_and(|t| t.first().is_none_or(|c| space(*c)))
-    })
 }
 
 /// The patterns the judge's readings compile once.
@@ -474,6 +276,70 @@ fn ancestors(changed: &[u8]) -> Vec<u8> {
     o
 }
 
+/// The changed bare names and verb names, one set.
+fn bare_names(v: &Vars) -> HashSet<Vec<u8>> {
+    let bare = [v.get("_TEST_PICK_BARE"), v.get("_TEST_PICK_VERB_NAMES")];
+    if bare.concat().is_empty() {
+        return HashSet::new();
+    }
+    lines(&bare.join(&b'\n'))
+        .filter(|l| !l.is_empty())
+        .map(<[u8]>::to_vec)
+        .collect()
+}
+
+/// Each changed name a path in another directory ends in, with the directories it may sit in as
+/// ` <dir> ` runs, in first-seen order.
+fn parents(v: &Vars) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let par = [
+        v.get("_TEST_PICK_PARENTS"),
+        v.get("_TEST_PICK_VERB_PARENTS"),
+    ];
+    let mut parents: Vec<(Vec<u8>, Vec<u8>)> = vec![];
+    if par.concat().is_empty() {
+        return parents;
+    }
+    for l in lines(&par.join(&b'\n')) {
+        let mut f = l.split(|c| *c == b'\t');
+        let (n, d) = (f.next().unwrap_or_default(), f.next().unwrap_or_default());
+        let i = match parents.iter().position(|(x, _)| x == n) {
+            Some(i) => i,
+            None => {
+                parents.push((n.to_vec(), vec![]));
+                parents.len() - 1
+            }
+        };
+        parents[i].1.extend_from_slice(&[b" ", d, b" "].concat());
+    }
+    parents
+}
+
+/// The verb and name pairs a verb's word does not count for.
+fn verb_no(v: &Vars) -> HashSet<(Vec<u8>, Vec<u8>)> {
+    lines(v.get("_TEST_PICK_VERB_NO"))
+        .map(|l| {
+            let mut f = l.split(|c| space(*c)).filter(|w| !w.is_empty());
+            let a = f.next().unwrap_or_default().to_vec();
+            (a, f.next().unwrap_or_default().to_vec())
+        })
+        .collect()
+}
+
+/// The grep for a reference to a directory a changed path sits under, `None` for no directory.
+fn dirs_grep(changed: &[u8]) -> Option<Grep> {
+    let dirs = ancestors(changed);
+    (!dirs.is_empty()).then(|| {
+        Grep::new(
+            &[
+                &br#"(^|[^A-Za-z0-9._/-]|(\$\{?[A-Za-z_][A-Za-z0-9_]*\}?"?|~|\.\.?|\))/)("#[..],
+                &dirs,
+                br#")/($|[*"'[:space:]);])"#,
+            ]
+            .concat(),
+        )
+    })
+}
+
 /// Each `.local/bin/<name>` symlink of `root` and the repo path it resolves to, as `realpath -m
 /// --relative-to=<repo>` reads it: a dangling link resolves by its text.
 pub fn bin_links(root: &Path) -> Vec<(Vec<u8>, Vec<u8>)> {
@@ -530,6 +396,57 @@ pub fn helper_texts(root: &Path) -> Vec<Vec<u8>> {
 impl Judge {
     /// The judge of `changed` (repo paths, one a line) in the repo at `root`, which `repo` reads.
     pub fn new(repo: &Repo, root: &Path, cfg: &Config, changed: &[u8]) -> Judge {
+        let (full, lists) = Self::state(repo, root, cfg, changed);
+        let v = Vars::of(lists);
+        let set = |k: &str| -> HashSet<Vec<u8>> {
+            lines(v.get(k))
+                .filter(|l| !l.is_empty())
+                .map(<[u8]>::to_vec)
+                .collect()
+        };
+        let ent = v.get("_TEST_PICK_VERB_ENT");
+        let own = lines(v.get("_TEST_PICK_OWN")).map(<[u8]>::to_vec).collect();
+        let calls = lines(v.get("_TEST_PICK_CALLS"))
+            .map(<[u8]>::to_vec)
+            .collect();
+        Judge {
+            root: root.to_path_buf(),
+            full,
+            dirs: dirs_grep(changed),
+            ext: set("_TEST_PICK_EXT"),
+            own,
+            libs: set("_TEST_PICK_LIBS"),
+            calls,
+            bare: bare_names(&v),
+            parents: parents(&v),
+            no: verb_no(&v),
+            ent: (!ent.is_empty()).then(|| Ere::bytes(&[b"(", ent, b")"].concat())),
+            words: v.grep("_TEST_PICK_WORDS"),
+            cond: v.grep("_TEST_PICK_COND_WORDS"),
+            paths: v
+                .grep("_TEST_PICK_PATHS")
+                .and(v.grep("_TEST_PICK_PATHS_RE"))
+                .map(|_| {
+                    Grep::new(&[b"[A-Za-z0-9._/-]*(", v.get("_TEST_PICK_PATHS_RE"), b")"].concat())
+                }),
+            fixtures: v.grep("_TEST_PICK_FIXTURES"),
+            helper: v.grep("_TEST_PICK_HELPER_RE"),
+            stub: v.grep("_TEST_PICK_STUB_RE"),
+            hop: v.grep("_TEST_PICK_HOP"),
+            hop_lib: v.grep("_TEST_PICK_HOP_LIB"),
+            alias: v.grep("_TEST_PICK_ALIAS_RE"),
+            hop_max: cfg.hop_max,
+            v,
+            res: Res::new(),
+            files: RefCell::new(HashMap::new()),
+            hops: RefCell::new(HashMap::new()),
+            defaults: RefCell::new(HashMap::new()),
+        }
+    }
+
+    /// Whether the change runs every test, and the per-change state lists the judge reads: the
+    /// helpers' always, the expansion, names and aliases unless every test runs.
+    fn state(repo: &Repo, root: &Path, cfg: &Config, changed: &[u8]) -> (bool, Vec<Vec<Var>>) {
         let harness = Grep::new(cfg.harness);
         let helpers = state::helpers(repo, changed, &|p: &[u8]| harness.matches(p));
         let full = harness.any(changed)
@@ -571,97 +488,7 @@ impl Judge {
             lists.push(state::aliases(&helper_texts(root)));
             lists.push(ext);
         }
-        let v = Vars::of(lists);
-        let set = |k: &str| -> HashSet<Vec<u8>> {
-            lines(v.get(k))
-                .filter(|l| !l.is_empty())
-                .map(<[u8]>::to_vec)
-                .collect()
-        };
-        let bare = [v.get("_TEST_PICK_BARE"), v.get("_TEST_PICK_VERB_NAMES")];
-        let bare = if bare.concat().is_empty() {
-            HashSet::new()
-        } else {
-            lines(&bare.join(&b'\n'))
-                .filter(|l| !l.is_empty())
-                .map(<[u8]>::to_vec)
-                .collect()
-        };
-        let par = [
-            v.get("_TEST_PICK_PARENTS"),
-            v.get("_TEST_PICK_VERB_PARENTS"),
-        ];
-        let mut parents: Vec<(Vec<u8>, Vec<u8>)> = vec![];
-        if !par.concat().is_empty() {
-            for l in lines(&par.join(&b'\n')) {
-                let mut f = l.split(|c| *c == b'\t');
-                let (n, d) = (f.next().unwrap_or_default(), f.next().unwrap_or_default());
-                let i = match parents.iter().position(|(x, _)| x == n) {
-                    Some(i) => i,
-                    None => {
-                        parents.push((n.to_vec(), vec![]));
-                        parents.len() - 1
-                    }
-                };
-                parents[i].1.extend_from_slice(&[b" ", d, b" "].concat());
-            }
-        }
-        let no = lines(v.get("_TEST_PICK_VERB_NO"))
-            .map(|l| {
-                let mut f = l.split(|c| space(*c)).filter(|w| !w.is_empty());
-                let a = f.next().unwrap_or_default().to_vec();
-                (a, f.next().unwrap_or_default().to_vec())
-            })
-            .collect();
-        let ent = v.get("_TEST_PICK_VERB_ENT");
-        let dirs = ancestors(changed);
-        let dirs = (!dirs.is_empty()).then(|| {
-            Grep::new(
-                &[
-                    &br#"(^|[^A-Za-z0-9._/-]|(\$\{?[A-Za-z_][A-Za-z0-9_]*\}?"?|~|\.\.?|\))/)("#[..],
-                    &dirs,
-                    br#")/($|[*"'[:space:]);])"#,
-                ]
-                .concat(),
-            )
-        });
-        let own = lines(v.get("_TEST_PICK_OWN")).map(<[u8]>::to_vec).collect();
-        let calls = lines(v.get("_TEST_PICK_CALLS"))
-            .map(<[u8]>::to_vec)
-            .collect();
-        Judge {
-            root: root.to_path_buf(),
-            full,
-            dirs,
-            ext: set("_TEST_PICK_EXT"),
-            own,
-            libs: set("_TEST_PICK_LIBS"),
-            calls,
-            bare,
-            parents,
-            no,
-            ent: (!ent.is_empty()).then(|| Ere::bytes(&[b"(", ent, b")"].concat())),
-            words: v.grep("_TEST_PICK_WORDS"),
-            cond: v.grep("_TEST_PICK_COND_WORDS"),
-            paths: v
-                .grep("_TEST_PICK_PATHS")
-                .and(v.grep("_TEST_PICK_PATHS_RE"))
-                .map(|_| {
-                    Grep::new(&[b"[A-Za-z0-9._/-]*(", v.get("_TEST_PICK_PATHS_RE"), b")"].concat())
-                }),
-            fixtures: v.grep("_TEST_PICK_FIXTURES"),
-            helper: v.grep("_TEST_PICK_HELPER_RE"),
-            stub: v.grep("_TEST_PICK_STUB_RE"),
-            hop: v.grep("_TEST_PICK_HOP"),
-            hop_lib: v.grep("_TEST_PICK_HOP_LIB"),
-            alias: v.grep("_TEST_PICK_ALIAS_RE"),
-            hop_max: cfg.hop_max,
-            v,
-            res: Res::new(),
-            files: RefCell::new(HashMap::new()),
-            hops: RefCell::new(HashMap::new()),
-            defaults: RefCell::new(HashMap::new()),
-        }
+        (full, lists)
     }
 
     fn path(&self, rel: &[u8]) -> PathBuf {
@@ -709,141 +536,27 @@ impl Judge {
 
     /// Whether `test` (a repo path) with `text` is picked for the change.
     pub fn picked(&self, test: &[u8], text: &[u8]) -> bool {
-        if self.full {
-            return true;
-        }
-        if self.in_ext(test) || self.own(test) {
+        if self.full || self.in_ext(test) || self.own(test) {
             return true;
         }
         let orig = cat(text);
-        let mut text = orig.clone();
         let dir = match test.iter().rposition(|c| *c == b'/') {
             Some(i) => &test[..i],
             None => test,
         };
         let mut seen: Vec<Vec<u8>> = vec![];
-        // A file the test loads from beside it (`load 'fleet_dispatch/common'`) is part of its
-        // text, and a change to it picks the test; so is a file that one loads, to any depth. bats
-        // resolves `load x` against the test's own directory, as x.bash and then x. A helper
-        // (../helpers) is matched by _TEST_PICK_HELPER_RE below.
-        let mut new = text.clone();
-        while !new.is_empty() {
-            let mut more = vec![];
-            for l in lines(&new) {
-                let Some(rel) = load_arg(l) else { continue };
-                if rel.starts_with(b"../") || rel.starts_with(b"/") {
-                    continue;
-                }
-                let base = [dir, b"/", rel].concat();
-                let bash = [&base[..], b".bash"].concat();
-                if self.in_ext(&bash) || self.in_ext(&base) {
-                    return true;
-                }
-                let (inc, t) = match self.file(&bash) {
-                    Some(t) => (bash, t),
-                    None => match self.file(&base) {
-                        Some(t) => (base, t),
-                        None => continue,
-                    },
-                };
-                if seen.contains(&inc) {
-                    continue;
-                }
-                seen.push(inc);
-                more.push(b'\n');
-                more.extend_from_slice(&cat(&t));
-            }
-            text.extend_from_slice(&more);
-            new = more;
-        }
-        // A shared helper that reads a repo file for the tests that load it names that file as the
-        // default of an expansion (panel.bash: TMUX_CONF="${TMUX_CONF:-$REPO_ROOT/.tmux.conf}"), so
-        // a test that loads it names the file: watch_bind.bats asserts binds only through bind_for,
-        // and #2276's .tmux.conf change was not picked and passed CI against the old bind (ar-2652).
-        // Only a default counts: sandbox.bash names every subject as a plain path.
-        let mut add = vec![];
-        for l in lines(&text) {
-            let Some(rel) = load_arg(l).and_then(|r| r.strip_prefix(b"../helpers/")) else {
-                continue;
-            };
-            for inc in self.defaults(trim_read(rel)).iter() {
-                add.extend_from_slice(b"\n$REPO_ROOT/");
-                add.extend_from_slice(inc);
-            }
-        }
-        text.extend_from_slice(&add);
-        // A test-side file the test runs from a sibling directory of tests/ (`node --test
-        // "$BATS_TEST_DIRNAME/../agent-web/readers.test.mjs"`) picks the test when it changes, and
-        // the directories it names count as the test's (the last check below): readers.test.mjs
-        // reads .local/src/agent-web/src/, so #3200's change there was not picked (ar-4674). Its
-        // words do not count. helpers and vendor are the harness; a fixture is data, matched below.
-        // A file directly in tests/ is one the test names by basename already.
-        let up: &[u8] = match dir.iter().rposition(|c| *c == b'/') {
-            Some(i) => &dir[..i],
-            None => b".",
+        let Some(mut text) = self.loads(dir, &orig, &mut seen) else {
+            return true;
         };
-        let mut side = vec![];
-        if find(&text, b"BATS_TEST_DIRNAME").is_some() {
-            let mut refs: Vec<Vec<u8>> = self
-                .res
-                .side
-                .each(&text)
-                .into_iter()
-                .filter_map(|m| find(&m, b"/../").map(|i| m[i + 4..].to_vec()))
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect();
-            refs.sort_by(|a, b| collate(&String::from_utf8_lossy(a), &String::from_utf8_lossy(b)));
-            for rel in refs {
-                if [&b"helpers/"[..], b"vendor/", b"fixtures/"]
-                    .iter()
-                    .any(|p| rel.starts_with(p))
-                    || rel.ends_with(b"/")
-                    || !rel.contains(&b'/')
-                {
-                    continue;
-                }
-                let inc = [up, b"/", &rel].concat();
-                if self.in_ext(&inc) {
-                    return true;
-                }
-                let Some(t) = self.file(&inc) else { continue };
-                if seen.contains(&inc) {
-                    continue;
-                }
-                seen.push(inc);
-                side.push(b'\n');
-                side.extend_from_slice(&cat(&t));
-            }
-        }
-        // A script the shared helpers name for every test (sandbox.bash: AGENT_ASK="$REPO_ROOT/
-        // .local/bin/agent-ask") is named where the test's code uses its variable:
-        // questions_panel.bats runs agent-ask only as "$AGENT_ASK", so #2385's agent-ask change was
-        // not picked and went red on main (ar-4309).
+        let add = self.helper_defaults(&text);
+        text.extend_from_slice(&add);
+        let Some(side) = self.side(dir, &text, &mut seen) else {
+            return true;
+        };
         let mut code = uncommented(&text);
-        if let Some(alias) = &self.alias {
-            let used: HashSet<Vec<u8>> = alias
-                .each(&code)
-                .iter()
-                .map(|m| alias_var(m).to_vec())
-                .collect();
-            let mut add = vec![];
-            if !used.is_empty() {
-                for l in lines(self.v.get("_TEST_PICK_ALIASES")) {
-                    let mut f = l.split(|c| space(*c)).filter(|w| !w.is_empty());
-                    let var = f.next().unwrap_or_default();
-                    if !used.contains(var) {
-                        continue;
-                    }
-                    let r = trim_read(l);
-                    let r = trim_read(&r[r.iter().position(|c| space(*c)).unwrap_or(r.len())..]);
-                    add.extend_from_slice(b"\n$REPO_ROOT/");
-                    add.extend_from_slice(r);
-                }
-            }
-            code.extend_from_slice(&add);
-            text.extend_from_slice(&add);
-        }
+        let add = self.aliased(&code);
+        code.extend_from_slice(&add);
+        text.extend_from_slice(&add);
         if self.helper_hit(&code) || self.hop_hit(&code) {
             return true;
         }
@@ -871,6 +584,151 @@ impl Judge {
         let Some(dirs) = &self.dirs else { return false };
         let all = [code, side].concat();
         dirs.any(&all) && dirs.any(&self.res.undest(&all))
+    }
+
+    /// The test's text with each file it loads from beside it, `None` when one of those changed.
+    ///
+    /// A file the test loads from beside it (`load 'fleet_dispatch/common'`) is part of its text,
+    /// and a change to it picks the test; so is a file that one loads, to any depth. bats resolves
+    /// `load x` against the test's own directory, as x.bash and then x. A helper (../helpers) is
+    /// matched by _TEST_PICK_HELPER_RE.
+    fn loads(&self, dir: &[u8], orig: &[u8], seen: &mut Vec<Vec<u8>>) -> Option<Vec<u8>> {
+        let mut text = orig.to_vec();
+        let mut new = text.clone();
+        while !new.is_empty() {
+            let mut more = vec![];
+            for l in lines(&new) {
+                let Some(rel) = load_arg(l) else { continue };
+                if rel.starts_with(b"../") || rel.starts_with(b"/") {
+                    continue;
+                }
+                let base = [dir, b"/", rel].concat();
+                let bash = [&base[..], b".bash"].concat();
+                if self.in_ext(&bash) || self.in_ext(&base) {
+                    return None;
+                }
+                let (inc, t) = match self.file(&bash) {
+                    Some(t) => (bash, t),
+                    None => match self.file(&base) {
+                        Some(t) => (base, t),
+                        None => continue,
+                    },
+                };
+                if seen.contains(&inc) {
+                    continue;
+                }
+                seen.push(inc);
+                more.push(b'\n');
+                more.extend_from_slice(&cat(&t));
+            }
+            text.extend_from_slice(&more);
+            new = more;
+        }
+        Some(text)
+    }
+
+    /// `$REPO_ROOT/<file>` lines for each repo file a shared helper the text loads reads.
+    ///
+    /// A shared helper that reads a repo file for the tests that load it names that file as the
+    /// default of an expansion (panel.bash: TMUX_CONF="${TMUX_CONF:-$REPO_ROOT/.tmux.conf}"), so a
+    /// test that loads it names the file: watch_bind.bats asserts binds only through bind_for, and
+    /// #2276's .tmux.conf change was not picked and passed CI against the old bind (ar-2652). Only
+    /// a default counts: sandbox.bash names every subject as a plain path.
+    fn helper_defaults(&self, text: &[u8]) -> Vec<u8> {
+        let mut add = vec![];
+        for l in lines(text) {
+            let Some(rel) = load_arg(l).and_then(|r| r.strip_prefix(b"../helpers/")) else {
+                continue;
+            };
+            for inc in self.defaults(trim_read(rel)).iter() {
+                add.extend_from_slice(b"\n$REPO_ROOT/");
+                add.extend_from_slice(inc);
+            }
+        }
+        add
+    }
+
+    /// The text of each test-side file the test runs from a sibling directory of tests/, `None`
+    /// when one of them changed.
+    ///
+    /// A test-side file the test runs from a sibling directory of tests/ (`node --test
+    /// "$BATS_TEST_DIRNAME/../agent-web/readers.test.mjs"`) picks the test when it changes, and the
+    /// directories it names count as the test's (picked's last check): readers.test.mjs reads
+    /// .local/src/agent-web/src/, so #3200's change there was not picked (ar-4674). Its words do
+    /// not count. helpers and vendor are the harness; a fixture is data, matched in picked. A file
+    /// directly in tests/ is one the test names by basename already.
+    fn side(&self, dir: &[u8], text: &[u8], seen: &mut Vec<Vec<u8>>) -> Option<Vec<u8>> {
+        let up: &[u8] = match dir.iter().rposition(|c| *c == b'/') {
+            Some(i) => &dir[..i],
+            None => b".",
+        };
+        let mut side = vec![];
+        if find(text, b"BATS_TEST_DIRNAME").is_none() {
+            return Some(side);
+        }
+        let mut refs: Vec<Vec<u8>> = self
+            .res
+            .side
+            .each(text)
+            .into_iter()
+            .filter_map(|m| find(&m, b"/../").map(|i| m[i + 4..].to_vec()))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        refs.sort_by(|a, b| collate(&String::from_utf8_lossy(a), &String::from_utf8_lossy(b)));
+        for rel in refs {
+            if [&b"helpers/"[..], b"vendor/", b"fixtures/"]
+                .iter()
+                .any(|p| rel.starts_with(p))
+                || rel.ends_with(b"/")
+                || !rel.contains(&b'/')
+            {
+                continue;
+            }
+            let inc = [up, b"/", &rel].concat();
+            if self.in_ext(&inc) {
+                return None;
+            }
+            let Some(t) = self.file(&inc) else { continue };
+            if seen.contains(&inc) {
+                continue;
+            }
+            seen.push(inc);
+            side.push(b'\n');
+            side.extend_from_slice(&cat(&t));
+        }
+        Some(side)
+    }
+
+    /// `$REPO_ROOT/<path>` lines for each script a shared helper names by a variable the code uses.
+    ///
+    /// A script the shared helpers name for every test (sandbox.bash: AGENT_ASK="$REPO_ROOT/
+    /// .local/bin/agent-ask") is named where the test's code uses its variable:
+    /// questions_panel.bats runs agent-ask only as "$AGENT_ASK", so #2385's agent-ask change was
+    /// not picked and went red on main (ar-4309).
+    fn aliased(&self, code: &[u8]) -> Vec<u8> {
+        let mut add = vec![];
+        let Some(alias) = &self.alias else { return add };
+        let used: HashSet<Vec<u8>> = alias
+            .each(code)
+            .iter()
+            .map(|m| alias_var(m).to_vec())
+            .collect();
+        if used.is_empty() {
+            return add;
+        }
+        for l in lines(self.v.get("_TEST_PICK_ALIASES")) {
+            let mut f = l.split(|c| space(*c)).filter(|w| !w.is_empty());
+            let var = f.next().unwrap_or_default();
+            if !used.contains(var) {
+                continue;
+            }
+            let r = trim_read(l);
+            let r = trim_read(&r[r.iter().position(|c| space(*c)).unwrap_or(r.len())..]);
+            add.extend_from_slice(b"\n$REPO_ROOT/");
+            add.extend_from_slice(r);
+        }
+        add
     }
 
     /// The repo files a shared helper names as an expansion's default, a directory with a slash.
@@ -1279,352 +1137,5 @@ impl Judge {
     }
 }
 
-/// `sed -E 's/^[[:space:]]*load[[:space:]]+['"]?([^'" ]+).*/\1/p'`: what a `load` line loads.
-fn load_arg(l: &[u8]) -> Option<&[u8]> {
-    let i = skip_space(l, 0);
-    let r = l[i..].strip_prefix(b"load")?;
-    let j = skip_space(r, 0);
-    if j == 0 {
-        return None;
-    }
-    let j = if matches!(r.get(j), Some(b'"' | b'\'')) {
-        j + 1
-    } else {
-        j
-    };
-    let k = r[j..]
-        .iter()
-        .position(|c| matches!(c, b'"' | b'\'' | b' '))
-        .map_or(r.len(), |k| j + k);
-    (k > j).then(|| trim_read(&r[j..k]))
-}
-
-/// The variable of an alias use (`sed -E 's/^\$\{?([A-Za-z0-9_]+).*/\1/'`).
-fn alias_var(m: &[u8]) -> &[u8] {
-    let Some(r) = m.strip_prefix(b"$") else {
-        return m;
-    };
-    let r = r.strip_prefix(b"{").unwrap_or(r);
-    let e = r.iter().position(|c| !ident_byte(*c)).unwrap_or(r.len());
-    if e == 0 {
-        m
-    } else {
-        &r[..e]
-    }
-}
-
-/// The repo paths `$REPO_ROOT/<path>` names in `code` (`grep -oE '\$\{?REPO_ROOT\}?/[A-Za-z0-9._/-]+'`),
-/// each once.
-fn repo_refs(code: &[u8]) -> BTreeSet<Vec<u8>> {
-    let mut out = BTreeSet::new();
-    let mut i = 0;
-    while let Some(k) = code[i..].iter().position(|c| *c == b'$') {
-        let p = i + k;
-        i = p + 1;
-        let mut j = p + 1;
-        if code.get(j) == Some(&b'{') {
-            j += 1;
-        }
-        let Some(r) = code[j..].strip_prefix(b"REPO_ROOT") else {
-            continue;
-        };
-        j += 9;
-        if r.first() == Some(&b'}') {
-            j += 1;
-        }
-        if code.get(j) != Some(&b'/') {
-            continue;
-        }
-        let s = j + 1;
-        let mut e = s;
-        while code.get(e).is_some_and(|c| path_byte(*c)) {
-            e += 1;
-        }
-        if e > s {
-            out.insert(code[s..e].to_vec());
-            i = e;
-        }
-    }
-    out
-}
-
-/// `s#[A-Za-z0-9._-]+[/@]#/#g`: each path reduced to its last part, a systemd unit to its suffix.
-fn to_last(l: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(l.len());
-    let mut i = 0;
-    while i < l.len() {
-        if !file_byte(l[i]) {
-            out.push(l[i]);
-            i += 1;
-            continue;
-        }
-        let mut e = i;
-        while l.get(e).is_some_and(|c| file_byte(*c)) {
-            e += 1;
-        }
-        if matches!(l.get(e), Some(b'/' | b'@')) {
-            out.push(b'/');
-            i = e + 1;
-        } else {
-            out.extend_from_slice(&l[i..e]);
-            i = e;
-        }
-    }
-    out
-}
-
-/// Whether a bare name after `pre` starts a command: first on its line or after `|`, `;`, `&`,
-/// `(`, `{`, a backtick or `!`, after a wrapper word (and its own arguments: `timeout 10 X`,
-/// `nice -n 5 X`, `sudo -u u X`), after a `VAR=value` prefix, as the value of an assignment, or as
-/// the first word of a quoted body (`stub x 'fleet-dispatch kick'`, `bash -c '...'`).
-fn runs(pre: &[u8]) -> bool {
-    let mut q = pre;
-    let mut adj = false;
-    if matches!(q.last(), Some(b'"' | b'\'')) {
-        adj = true;
-        q = &q[..q.len() - 1];
-    }
-    let e = q.iter().rposition(|c| !space(*c)).map_or(0, |i| i + 1);
-    let q = &q[..e];
-    if q.is_empty() || b"|&;({`!=)".contains(q.last().unwrap()) {
-        return true;
-    }
-    let t = split_space(q);
-    let strip = |w: &[u8]| -> Vec<u8> {
-        let i = w
-            .iter()
-            .position(|c| !matches!(c, b'"' | b'\'' | b'('))
-            .unwrap_or(w.len());
-        w[i..].to_vec()
-    };
-    let last = strip(t[t.len() - 1]);
-    let num_opt = last.len() > 1 && last[0] == b'-' && last[1..].iter().all(u8::is_ascii_digit);
-    if WRAPPERS.contains(&last.as_slice())
-        || num_opt
-        || last == b"--separate-stderr"
-        || last == b"--keep-empty-lines"
-    {
-        return true;
-    }
-    for j in (0..t.len()).rev() {
-        let w1 = strip(t[j]);
-        if WRAPPERS.contains(&w1.as_slice()) {
-            return true;
-        }
-        let numeric = w1.first().is_some_and(u8::is_ascii_digit)
-            && w1
-                .iter()
-                .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase() || *c == b'.');
-        let flag_arg = j > 0
-            && t[j - 1].len() == 2
-            && t[j - 1][0] == b'-'
-            && t[j - 1][1].is_ascii_alphabetic();
-        if w1.first() == Some(&b'-') || numeric || flag_arg {
-            continue;
-        }
-        break;
-    }
-    if adj && (last == b"-c" || stub_named(q)) {
-        return true;
-    }
-    if !adj {
-        if let Some(eq) = last.iter().position(|c| *c == b'=') {
-            if ident(&last[..eq]) {
-                let k = &last[eq + 1..];
-                let open = |qc: u8| k.first() == Some(&qc) && !(k.len() >= 3 && k.ends_with(&[qc]));
-                return !open(b'"') && !open(b'\'');
-            }
-        }
-    }
-    false
-}
-
-/// `^[[:space:]]*stub[[:space:]]+[^[:space:]]+$`.
-fn stub_named(q: &[u8]) -> bool {
-    let i = skip_space(q, 0);
-    let Some(r) = q[i..].strip_prefix(b"stub") else {
-        return false;
-    };
-    let j = skip_space(r, 0);
-    j > 0 && j < r.len() && r[j..].iter().all(|c| !space(*c))
-}
-
-/// Whether a name after `pre` is an argument of a command that only reads it: sed, grep, cat, a test.
-fn reads(pre: &[u8]) -> bool {
-    let seg = match pre.iter().rposition(|c| b";&|(`".contains(c)) {
-        Some(i) => &pre[i + 1..],
-        None => pre,
-    };
-    let w = split_space(seg);
-    let assign = |x: &[u8]| {
-        x.iter()
-            .position(|c| *c == b'=')
-            .is_some_and(|e| ident(&x[..e]))
-    };
-    let Some(k) = w
-        .iter()
-        .position(|x| !(x.is_empty() || *x == b"run" || x.starts_with(b"-") || assign(x)))
-    else {
-        return false;
-    };
-    let c = match w[k].first() {
-        Some(b'"' | b'\'') => &w[k][1..],
-        _ => w[k],
-    };
-    READERS.contains(&c) || (matches!(c, b"sh" | b"bash") && w.get(k + 1) == Some(&&b"-n"[..]))
-}
-
-/// The plain words of a line (a comment, a @test title and a word with a - . / or $ in it are no call).
-fn tokens(s: &[u8], used: &mut HashSet<Vec<u8>>) {
-    let i = skip_space(s, 0);
-    if s.get(i) == Some(&b'#') {
-        return;
-    }
-    let s = untitle(s, b"@test").unwrap_or_else(|| s.to_vec());
-    let cut = s
-        .windows(2)
-        .position(|w| space(w[0]) && w[1] == b'#')
-        .unwrap_or(s.len());
-    let delim = |c: &u8| space(*c) || b";&|()<>\"`{}'".contains(c);
-    for w in s[..cut].split(delim) {
-        if ident(w) {
-            used.insert(w.to_vec());
-        }
-    }
-}
-
-/// A column-0 function header: `name() {` or `function name {`, and its name.
-fn header(l: &[u8]) -> Option<&[u8]> {
-    let (r, kw) = match l.strip_prefix(b"function") {
-        Some(r) if r.first().is_some_and(|c| space(*c)) => (&r[skip_space(r, 0)..], true),
-        _ => (l, false),
-    };
-    if !r.first().is_some_and(|c| ident_start(*c)) {
-        return None;
-    }
-    let e = r.iter().position(|c| !ident_byte(*c)).unwrap_or(r.len());
-    let mut j = skip_space(r, e);
-    let paren = r[j..].starts_with(b"()");
-    if paren {
-        j = skip_space(r, j + 2);
-    }
-    if r.get(j) != Some(&b'{') {
-        return None;
-    }
-    if !kw && !paren {
-        return None;
-    }
-    // `function` alone matched as the name when no space follows it: `function{` is no header.
-    Some(&r[..e])
-}
-
-/// A header that closes its body on its own line: as many `{` as `}`, and a `}` that ends it (a
-/// comment after it aside).
-fn one_liner(l: &[u8]) -> bool {
-    let o = l.iter().filter(|c| **c == b'{').count();
-    let c = l.iter().filter(|c| **c == b'}').count();
-    o == c
-        && l.iter().enumerate().any(|(i, c)| {
-            *c == b'}' && {
-                let j = skip_space(l, i + 1);
-                j == l.len() || l[j] == b'#'
-            }
-        })
-}
-
-/// The test's text with each helper file cut to its top-level lines and the
-/// functions the text calls, to any depth. A helper that many tests load holds every test's setup,
-/// so its text names the entry for tests that never call that function:
-/// fleet_dispatch/common.bash has a `stub fleet-dispatch` passthrough and a `refuses` runner that
-/// 99 files carried (ar-8506). A function is a column-0 `name() {` that ends at a column-0 `}` or on
-/// its own line; a file with a function it cannot read to the end stays whole. setup and teardown
-/// run without a call. The bodies come in the order they were defined; every reader takes lines.
-fn scope(orig: &[u8], files: &[Rc<Vec<u8>>]) -> Vec<u8> {
-    let mut used: HashSet<Vec<u8>> = [
-        "setup",
-        "teardown",
-        "setup_file",
-        "teardown_file",
-        "setup_suite",
-        "teardown_suite",
-    ]
-    .iter()
-    .map(|s| s.as_bytes().to_vec())
-    .collect();
-    let mut out: Vec<Vec<u8>> = vec![];
-    for l in lines(orig) {
-        out.push(l.to_vec());
-        tokens(l, &mut used);
-    }
-    let mut names: Vec<Vec<u8>> = vec![];
-    let mut body: HashMap<Vec<u8>, Vec<u8>> = HashMap::new();
-    let mut bfile: HashMap<Vec<u8>, usize> = HashMap::new();
-    let mut force: HashSet<usize> = HashSet::new();
-    for (fi, text) in files.iter().enumerate() {
-        let mut open: Option<Vec<u8>> = None;
-        let mut cur: Vec<&[u8]> = vec![];
-        for l in records(text) {
-            cur.push(l);
-            match &open {
-                None => {
-                    if let Some(name) = header(l) {
-                        let name = name.to_vec();
-                        let b = body.entry(name.clone()).or_insert_with(|| {
-                            names.push(name.clone());
-                            vec![]
-                        });
-                        b.push(b'\n');
-                        b.extend_from_slice(l);
-                        bfile.insert(name.clone(), fi);
-                        if one_liner(l) {
-                            cur.clear();
-                        } else {
-                            open = Some(name);
-                        }
-                        continue;
-                    }
-                    out.push(l.to_vec());
-                    tokens(l, &mut used);
-                    cur.clear();
-                }
-                Some(f) => {
-                    let b = body.get_mut(f).expect("an open function has a body");
-                    b.push(b'\n');
-                    b.extend_from_slice(l);
-                    if l.first() == Some(&b'}') {
-                        open = None;
-                        cur.clear();
-                    }
-                }
-            }
-        }
-        if open.is_some() {
-            force.insert(fi);
-            for c in cur {
-                out.push(c.to_vec());
-                tokens(c, &mut used);
-            }
-        }
-    }
-    let mut inc: HashSet<Vec<u8>> = HashSet::new();
-    loop {
-        let mut ch = false;
-        for n in &names {
-            if inc.contains(n) || !(used.contains(n) || force.contains(&bfile[n])) {
-                continue;
-            }
-            inc.insert(n.clone());
-            out.push(body[n].clone());
-            tokens(&body[n], &mut used);
-            ch = true;
-        }
-        if !ch {
-            break;
-        }
-    }
-    join(&out)
-}
-
 #[cfg(test)]
-#[path = "test_pick_tests.rs"]
 mod tests;

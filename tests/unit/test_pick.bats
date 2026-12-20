@@ -244,7 +244,7 @@ setup() {
 }
 
 # The real chain #2127 broke: worktree_create_hook.bats -> worktree-remove.sh -> worktree.sh. The fixture
-# cases of the one-level hop are Rust tests in fleet (test_pick_tests.rs).
+# cases of the one-level hop are Rust tests in fleet (test_pick/tests.rs).
 @test "picker: a test that runs worktree-remove.sh picks on worktree.sh through the one-level hop (ar-4309)" {
   . "$REPO_ROOT/.local/lib/test-pick.sh"
   run test_picked .local/src/tmux/worktree.sh tests/integ/worktree_create_hook.bats <"$REPO_ROOT/tests/integ/worktree_create_hook.bats"

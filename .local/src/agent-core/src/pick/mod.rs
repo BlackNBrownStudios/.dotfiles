@@ -72,7 +72,7 @@ pub(crate) fn sep_before(s: &[u8], p: usize, set: &[u8]) -> bool {
 }
 
 /// The records awk reads from `text`: its lines split at `\n`, a final newline ending the last one.
-pub(crate) fn records(text: &[u8]) -> Vec<&[u8]> {
+pub fn records(text: &[u8]) -> Vec<&[u8]> {
     let mut v: Vec<&[u8]> = text.split(|b| *b == b'\n').collect();
     if text.is_empty() || text.ends_with(b"\n") {
         v.pop();

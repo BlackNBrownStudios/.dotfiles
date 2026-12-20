@@ -162,23 +162,7 @@ impl Ere {
     /// [`Ere::replace`] with `\1` to `\9` in `with` standing for the groups, as sed reads them.
     pub fn substitute(&self, text: &str, with: &str, all: bool) -> String {
         self.sed(text, all, |out, t, g| {
-            let w = with.as_bytes();
-            let mut i = 0;
-            while i < w.len() {
-                let d = w.get(i + 1).filter(|d| w[i] == b'\\' && d.is_ascii_digit());
-                match d {
-                    Some(d) => {
-                        if let Some(Some((x, y))) = g.get((d - b'0') as usize) {
-                            out.extend_from_slice(&t[*x..*y]);
-                        }
-                        i += 2;
-                    }
-                    None => {
-                        out.push(w[i]);
-                        i += 1;
-                    }
-                }
-            }
+            groups_into(out, t, g, with.as_bytes())
         })
     }
 
@@ -202,30 +186,10 @@ impl Ere {
         all: bool,
         emit: impl Fn(&mut Vec<u8>, &[u8], &[Option<(usize, usize)>]),
     ) -> String {
-        let Ok(c) = CString::new(text) else {
+        if text.contains('\0') {
             return text.to_string();
-        };
-        let t = c.as_bytes();
-        let mut out = Vec::with_capacity(t.len());
-        let mut at = 0;
-        while at <= t.len() {
-            let Some(g) = self.find_at(&c, at) else {
-                break;
-            };
-            let Some((a, b)) = g[0] else { break };
-            out.extend_from_slice(&t[at..a]);
-            emit(&mut out, t, &g);
-            at = b;
-            if a == b {
-                out.extend_from_slice(t.get(b..=b).unwrap_or_default());
-                at += 1;
-            }
-            if !all {
-                break;
-            }
         }
-        out.extend_from_slice(t.get(at..).unwrap_or_default());
-        String::from_utf8(out)
+        String::from_utf8(self.sed_bytes(text.as_bytes(), all, emit))
             .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
     }
 
@@ -266,28 +230,11 @@ impl Ere {
 
     /// [`Ere::substitute`] over bytes, NULs dropped ([`Subject`]).
     pub fn substitute_bytes(&self, text: &[u8], with: &[u8], all: bool) -> Vec<u8> {
-        self.sed_bytes(text, all, |out, t, g| {
-            let mut i = 0;
-            while i < with.len() {
-                let d = with
-                    .get(i + 1)
-                    .filter(|d| with[i] == b'\\' && d.is_ascii_digit());
-                match d {
-                    Some(d) => {
-                        if let Some(Some((x, y))) = g.get((d - b'0') as usize) {
-                            out.extend_from_slice(&t[*x..*y]);
-                        }
-                        i += 2;
-                    }
-                    None => {
-                        out.push(with[i]);
-                        i += 1;
-                    }
-                }
-            }
-        })
+        self.sed_bytes(text, all, |out, t, g| groups_into(out, t, g, with))
     }
 
+    /// The match loop of [`Ere::replace_bytes`], `emit` writing each match's replacement from the
+    /// text's bytes and the match's groups.
     fn sed_bytes(
         &self,
         text: &[u8],
@@ -339,6 +286,28 @@ impl Ere {
             .and_then(|(a, b)| text.get(a..b))
             .unwrap_or_default()
             .to_string()
+    }
+}
+
+/// `with` for one match, `\1` to `\9` standing for its groups (`g`, spans in `t`), as sed reads them.
+fn groups_into(out: &mut Vec<u8>, t: &[u8], g: &[Option<(usize, usize)>], with: &[u8]) {
+    let mut i = 0;
+    while i < with.len() {
+        match with
+            .get(i + 1)
+            .filter(|d| with[i] == b'\\' && d.is_ascii_digit())
+        {
+            Some(d) => {
+                if let Some(Some((x, y))) = g.get((d - b'0') as usize) {
+                    out.extend_from_slice(&t[*x..*y]);
+                }
+                i += 2;
+            }
+            None => {
+                out.push(with[i]);
+                i += 1;
+            }
+        }
     }
 }
 

@@ -569,8 +569,9 @@ fn a_source_line_names_the_lib_by_its_path_so_a_shared_basename_picks_only_its_o
 
 /// #4622 moved one comment in .config/shared-hooks/project-name.sh, a lib outside .local/lib that
 /// scripts source by path or through PROJECT_NAME_LIB, and picked 140 unit files (ar-7619).
-#[test]
-fn a_lib_outside_the_lib_folders_is_narrowed_too_through_a_variable_and_a_tests_pointer_at_it() {
+/// A lib repo with a hook lib outside the lib folders, pn.sh, and the tools that load it: iota by
+/// path, kappa through a variable, mu through a second one, lambda not at all.
+fn pn_repo() -> Fx {
     let mut fx = Fx::lib_repo();
     fx.lib_add(
         ".config/hooks/pn.sh",
@@ -606,6 +607,12 @@ fn a_lib_outside_the_lib_folders_is_narrowed_too_through_a_variable_and_a_tests_
         ],
     );
     fx.lib_add(".local/bin/lambda-tool", &["pn_two"]);
+    fx
+}
+
+#[test]
+fn a_lib_outside_the_lib_folders_is_narrowed_too_through_a_variable_and_a_tests_pointer_at_it() {
+    let fx = pn_repo();
     let pn = ".config/hooks/pn.sh";
     let hop = r#"run "$REPO_ROOT/.local/bin/kappa-tool""#;
     let ptr = "export PN_LIB=\"$REPO_ROOT/.config/hooks/pn.sh\"\nrun kappa-tool";

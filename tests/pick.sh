@@ -404,7 +404,7 @@ test_pick_files() {
 # tests it reaches (_test_pick_helpers), and broad.txt is not here: its tier lines join every pick below.
 # The picker's Rust half (agent-core pick, which uncomment.sh runs) is here too: CI picks with the
 # pick base's build (the weights and picks jobs), so a change to it is not what picked its own run.
-harness='^(tests/(bootstrap\.sh|cpus\.sh|pick\.sh|pick-trace\.sh)$|\.local/lib/(test-pick|crate-links|uncomment)\.sh$|\.local/src/agent-core/src/pick(\.rs$|/)|\.local/src/fleet/src/(core_cli/pick|test_pick|test_pick_tests|ere)\.rs$)'
+harness='^(tests/(bootstrap\.sh|cpus\.sh|pick\.sh|pick-trace\.sh)$|\.local/lib/(test-pick|crate-links|uncomment)\.sh$|\.local/src/agent-core/src/pick(\.rs$|/)|\.local/src/fleet/src/(core_cli/pick|ere)\.rs$|\.local/src/fleet/src/test_pick/)'
 grep -qE "$harness|$TEST_PICK_HARNESS_RE" <<<"$changed" && full "the change touches the test harness"
 # An agent-core that is not built or predates `pick files` (P214) judges no test, so test_pick_files
 # would hand back every file unread: name that here, once. pick_core's own stderr says which, and how
