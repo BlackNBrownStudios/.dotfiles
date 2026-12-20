@@ -3,7 +3,7 @@
 //! a phase on stdin, `<key>\t...` a line in and `<key>\t<answer>` a line out, so `add --plan` calls
 //! it once a pass: phase-takes (`<key>\t<phase name>` in, the rows it takes space-separated out, a
 //! line only for a phase that takes one) and plan-phase-title (`<key>\t<phases>\t<name>` in, its title out).
-//! The checklist reads plan-phases.sh wraps: plan-phases, plan-superseded, plan-pointer, plan-canon, plan-rows-due,
+//! The checklist reads plan-phases.sh wraps: plan-phases, plan-superseded, plan-pointer, plan-canon, plan-open, plan-rows-due,
 //! plan-phase-list and plan-headings (NUL-separated paths in, `<path>\t<heading>` out).
 //!
 //! Exit: 0 done (the answer on stdout); 1 a refusal (plan-epic-settle's file or id, a plan-epic-propose that
@@ -17,7 +17,7 @@ use crate::json::{self, Value};
 use crate::plans;
 use std::path::Path;
 
-pub(crate) const OPS: [(&str, &[&str]); 16] = [
+pub(crate) const OPS: [(&str, &[&str]); 17] = [
     ("plan-epic", &[]),
     ("plan-epic-new", &[]),
     ("plan-epic-verdicts", &["--board", "--log"]),
@@ -31,6 +31,7 @@ pub(crate) const OPS: [(&str, &[&str]); 16] = [
     ("plan-superseded", &[]),
     ("plan-pointer", &[]),
     ("plan-canon", &[]),
+    ("plan-open", &[]),
     ("plan-rows-due", &[]),
     ("plan-phase-list", &[]),
     ("plan-headings", &[]),
@@ -275,6 +276,10 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
             w(0, "a plan file")?,
             &super::add::env("HOME").unwrap_or_default(),
         )]),
+        "plan-open" => i32::from(!plans::open(
+            w(0, "a plan file")?,
+            &super::add::env("HOME").unwrap_or_default(),
+        )),
         "plan-rows-due" => match plans::rows_due(w(0, "a plan file")?) {
             Ok(ids) => lines(ids),
             Err(rc) => rc,

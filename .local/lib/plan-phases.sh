@@ -47,16 +47,7 @@ plan_left() {
 # plan_open <plan file> -> succeeds while the plan is live work: a file, not superseded, and a phase still
 # unchecked, or no checklist and no `## Results` yet (a single-change plan gets one when it lands). A
 # pointer stub is judged as the plan it names (plan_pointer).
-plan_open() {
-  local f p
-  f=$(plan_canon "$1")
-  [ -f "$f" ] && ! plan_superseded "$f" || return 1
-  p=$(plan_phases "$f")
-  case "$p" in
-    -*) ! grep -qi '^## results' "$f" ;;
-    *) awk -F'\t' '{ exit !($1 < $2) }' <<<"$p" ;;
-  esac
-}
+plan_open() { _pp_store plan-open -- "$1"; }
 
 # A jq def: does this queue item (agent-queue list --json) carry phases of plan $p? By file name,
 # since a plan is read from ~/.claude*/plans/ and its cache in ~/.agent/plans/<project>/: its

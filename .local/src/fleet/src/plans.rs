@@ -675,6 +675,27 @@ pub fn canon(file: &str, home: &str) -> String {
     pointer(file, home).map_or_else(|| file.to_string(), |(c, _)| c)
 }
 
+/// plan_open: the plan is live work: a file (a pointer stub is judged as the plan it names), not
+/// superseded, and a phase still unchecked, or no checklist and no `## Results` heading yet (a
+/// single-change plan gets one when it lands).
+pub fn open(file: &str, home: &str) -> bool {
+    let f = canon(file, home);
+    let Some(text) = read(&f) else {
+        return false;
+    };
+    if superseded_text(&text) {
+        return false;
+    }
+    let [done, total, _] = counts(&f);
+    if total == "-" {
+        return !text.lines().any(|l| {
+            l.get(..10)
+                .is_some_and(|h| h.eq_ignore_ascii_case("## results"))
+        });
+    }
+    matches!((done.parse::<usize>(), total.parse::<usize>()), (Ok(d), Ok(t)) if d < t)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1027,5 +1048,20 @@ mod tests {
         assert_eq!(rows_due(&def), Err(3));
         assert_eq!(rows_due(&format!("{done}.gone")), Err(1));
         assert_eq!(canon(&done, "/nowhere"), done);
+    }
+
+    #[test]
+    fn open_is_a_file_not_superseded_with_a_phase_left_or_no_results() {
+        let s = Scratch::new("plans-open");
+        let o = |name: &str, body: &str| open(&plan(&s, name, body), "/nohome");
+        assert!(o("a.md", "# A\n## Phases\n- [x] one\n- [ ] two\n"));
+        assert!(!o("b.md", "# B\n## Phases\n- [x] one\n"));
+        assert!(!o(
+            "c.md",
+            "# C\n\nSuperseded by ar-1.\n## Phases\n- [ ] one\n"
+        ));
+        assert!(o("d.md", "# D\n\nno checklist yet\n"));
+        assert!(!o("e.md", "# E\n\n## Results\nlanded\n"));
+        assert!(!open(&s.0.join("none.md").to_string_lossy(), "/nohome"));
     }
 }
