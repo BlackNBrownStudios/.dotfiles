@@ -159,14 +159,21 @@ pub fn origins(log: &str, gap: f64) -> Result<Origins, String> {
             _ => {}
         }
     }
+    Ok(Origins {
+        ids,
+        pass: last_pass(tags, gap),
+    })
+}
+
+/// The start of the last triage pass: the newest tag, walked back while each older one is less
+/// than `gap` seconds before the one after it. None with no tag.
+fn last_pass(mut tags: Vec<i64>, gap: f64) -> Option<i64> {
     tags.sort_unstable_by(|a, b| b.cmp(a));
-    let pass = tags
-        .into_iter()
+    tags.into_iter()
         .fold(None, |acc: Option<i64>, t| match acc {
             Some(a) if (a - t) as f64 >= gap => Some(a),
             _ => Some(t),
-        });
-    Ok(Origins { ids, pass })
+        })
 }
 
 /// The rows of one board feed still at a default priority: `{total, origins: [{origin, n,
@@ -176,38 +183,7 @@ pub fn defaults(feed: &Value, o: &Origins, sample: usize, tz: &str) -> Option<Va
     let Value::Arr(rows) = feed.at("rows") else {
         return None;
     };
-    let mut kept: Vec<(Value, Value)> = Vec::new();
-    for r in rows {
-        let open = matches!(r.at("state").as_str(), Some("open" | "doing"));
-        let untriaged = *r.at("untriaged") == Value::Bool(true) || *r.at("prio_why") == Value::Null;
-        if *r.at("owner") == Value::Null
-            || !open
-            || *r.at("automation") == Value::Bool(false)
-            || r.at("type").as_str() == Some("epic")
-            || !untriaged
-        {
-            continue;
-        }
-        let key = match r.at("id") {
-            Value::Str(s) => s.as_str(),
-            _ => "",
-        };
-        let seen = o.ids.get(key);
-        if let Some(pass) = o.pass {
-            let dated = seen.and_then(|s| s.t.max(s.r)).or_else(|| {
-                let since = r.at("since").as_str().unwrap_or("");
-                clock::epoch(&format!("{since}T23:59:59{tz}"))
-            });
-            if dated.is_some_and(|d| d >= pass) {
-                continue;
-            }
-        }
-        let origin = seen
-            .and_then(|s| s.o.clone())
-            .filter(Value::truthy)
-            .unwrap_or_else(|| Value::Str("unrecorded".into()));
-        kept.push((r.at("id").clone(), origin));
-    }
+    let kept: Vec<(Value, Value)> = rows.iter().filter_map(|r| missed(r, o, tz)).collect();
     let total = kept.len();
     let groups = json::group_by(kept, |(_, origin)| origin.clone());
     let mut origins: Vec<Value> = groups
@@ -236,6 +212,40 @@ pub fn defaults(feed: &Value, o: &Origins, sample: usize, tz: &str) -> Option<Va
         ("total", Value::Num(total as f64)),
         ("origins", Value::Arr(origins)),
     ]))
+}
+
+/// One row's `(id, origin)` when it is still at a default priority: an open or doing, owned,
+/// automatable, non-epic row with no triage, not dated at or after the last pass.
+fn missed(r: &Value, o: &Origins, tz: &str) -> Option<(Value, Value)> {
+    let open = matches!(r.at("state").as_str(), Some("open" | "doing"));
+    let untriaged = *r.at("untriaged") == Value::Bool(true) || *r.at("prio_why") == Value::Null;
+    if *r.at("owner") == Value::Null
+        || !open
+        || *r.at("automation") == Value::Bool(false)
+        || r.at("type").as_str() == Some("epic")
+        || !untriaged
+    {
+        return None;
+    }
+    let key = match r.at("id") {
+        Value::Str(s) => s.as_str(),
+        _ => "",
+    };
+    let seen = o.ids.get(key);
+    if let Some(pass) = o.pass {
+        let dated = seen.and_then(|s| s.t.max(s.r)).or_else(|| {
+            let since = r.at("since").as_str().unwrap_or("");
+            clock::epoch(&format!("{since}T23:59:59{tz}"))
+        });
+        if dated.is_some_and(|d| d >= pass) {
+            return None;
+        }
+    }
+    let origin = seen
+        .and_then(|s| s.o.clone())
+        .filter(Value::truthy)
+        .unwrap_or_else(|| Value::Str("unrecorded".into()));
+    Some((r.at("id").clone(), origin))
 }
 
 #[cfg(test)]
