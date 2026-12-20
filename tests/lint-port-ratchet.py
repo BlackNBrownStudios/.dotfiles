@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """The Rust port's ratchet (plan plesa-wlak-me-through-expressive-hamster P122): the port may not add bridges, and the bash it replaces may not grow.
 
-    lint-port-ratchet.py [--baseline FILE] [--base REV] [--title TEXT] [--write-baseline] [--root DIR]
+    lint-port-ratchet.py --base REV [--title TEXT] [--root DIR]
+    lint-port-ratchet.py --self-test
 
-Three counts, read from the tracked tree:
+Three counts, read from the tracked tree at head and at REV (tests/lint.sh passes its rule-5 base: a PR's
+merge commit's first parent in CI, else the merge base with origin/main):
 
 - bridge: in the fleet crate (.local/src/fleet/src, not a test file or module by .local/lib/rust_tests.py),
   a shell script that sources its `$0`/`$1` (`. "$1" && fn`), or a bash file named in a string literal
@@ -11,36 +13,29 @@ Three counts, read from the tracked tree:
   basename), and per crate file for a sourcing script whose lib comes from elsewhere.
 - storeop: a call in bash under .local/src, .local/lib or .local/bin to a Rust store op, an internal
   verb that exists so bash can call into Rust (`<tool> store <op>` or its wrapper, STORE_WRAPPERS).
-  Counted per call, per file, so a second call on a line already counted is one more. A store op is the bottom-up step of a port; it is retired when the
-  bash that calls it is ported, and the op with it.
+  Counted per call, per file, so a second call on a line already counted is one more. A store op is the
+  bottom-up step of a port; it is retired when the bash that calls it is ported, and the op with it.
 - lines: the shell-side lines (every tracked file but .md, tests/ and .bats) of each tool the port
   targets (TOOLS), under .local/src/<tool>.
 
 The rules:
 
-1. bridge and storeop: each file's count equals its row in the baseline (tests/port-ratchet.baseline),
-   and each row names what retires it: `P<n>` (a phase of the port's plan) or `keep: <why>`. A count
-   over its row, or a file with no row, fails: a new bridge or store-op call is the inside-out port the
-   plan rejected. A count under its row passes and prints the 'lower its row to N' hint: every port
-   merge lowers counts, so failing a shrink raced each port PR in the merge queue against every other
-   (ar-10458). The PR that retires a site lowers its row when it can, else a later sweep does. With
-   --base, a row above its count at REV, or a row REV did not have, fails: the baseline is not raised
-   to pass. And with --base, a count over its count at REV fails even under a stale row, so the slack
-   a shrink leaves is no room to add sites (only the files changed since REV are counted again).
-   A tool's storeop rows that a phase retires (not `keep:`) may rise, or be new, over REV when that
-   tool's lines (rule 2) fall against REV in the same PR by at least as many as its store-op calls
-   rise, never a bridge: the re-cut port (the plan's
-   P144 on) replaces a bash function body with one store-op call, so those rows rise as the bash
-   shrinks, until the tool's last phase deletes them. The count must still equal its row, so the PR
-   writes each raised row.
-2. lines: with --base and a PR title (--title), a tool's lines may not rise over REV's, unless the title
-   is a `fix` (a fix to live bash is not blocked; a feature is written in Rust). No title (a merge
-   queue run, a local run with none given) skips this rule and says so.
+1. bridge and storeop: a count over its count at REV fails, naming both: a new bridge or store-op call
+   is the inside-out port the plan rejected. A count under it passes with nothing to edit, so port PRs
+   share no file to race on in the merge queue (ar-10458, ar-10691); only the files changed since REV
+   are counted again, since an unchanged file counts the same at REV. The storeop counts of a tool's
+   files under .local/src/<tool>/ may rise when that tool's lines (rule 2) fall against REV in the same
+   PR by at least as many as its store-op calls rise, never a bridge or a call outside the tool's
+   tree: the re-cut port (the plan's P144 on) replaces a bash function body with one store-op call, so
+   those counts rise as the bash shrinks, until the tool's last phase deletes them.
+2. lines: with a PR title (--title), a tool's lines may not rise over REV's, unless the title is a
+   `fix` (a fix to live bash is not blocked; a feature is written in Rust). No title (a merge queue
+   run, a local run with none given) skips this rule and says so.
 
---write-baseline prints the baseline the tree needs now, keeping each row's retires, for the PR that
-lowers it. --self-test runs the negative controls (self_test). Exit 0 clean, 1 on a finding, 2 on a usage or read error. Why: the plan's rules (no front
-calling Rust helpers, no bridges) were prose, and the port drifted past them; the counts here are the
-check that fails when it happens again.
+What retires each site left is the port plan's business (its phases), not this file's. --self-test runs
+the negative controls (self_test). Exit 0 clean, 1 on a finding, 2 on a usage or read error, a missing
+--base included. Why: the plan's rules (no front calling Rust helpers, no bridges) were prose, and the
+port drifted past them; the counts here are the check that fails when it happens again.
 """
 import argparse
 import collections
@@ -71,7 +66,6 @@ STORE_CALL = re.compile(
 )
 STORE_SCOPE = (".local/src/", ".local/lib/", ".local/bin/")
 # A symlink (.local/bin/<tool> -> ../src/<tool>/<tool>) is counted at its target, not twice.
-RETIRES = re.compile(r"^(?:P[0-9]+(?:,P[0-9]+)*|keep: \S.*)$")
 FIX_TITLE = re.compile(r"^fix(?:\([^)]*\))?!?:")
 
 
@@ -166,25 +160,13 @@ def tool_lines(root, files, rev=None):
     return counts
 
 
-def parse_rows(text, where):
-    rows, bad = {}, []
-    for n, line in enumerate((text or "").splitlines(), 1):
-        if not line.strip() or line.startswith("#"):
-            continue
-        f = line.split("\t")
-        if len(f) != 4 or f[0] not in ("bridge", "storeop") or not f[2].isdigit() or not RETIRES.match(f[3]):
-            bad.append(f"{where}:{n}: want '<bridge|storeop>\\t<lib or file>\\t<count>\\t<P<n> | keep: <why>>': {line}")
-            continue
-        rows[(f[0], f[1])] = (int(f[2]), f[3])
-    return rows, bad
-
-
 def self_test():
-    """The negative controls, in a scratch repo: a planted bridge, store-op call, raised row, count over
-    its row, site added under a stale row and second store-op call on a counted line fail, the same tree with its rows
-    passes, a count under its row and a renamed crate file pass, a
-    feat that grows a tool's bash fails where a fix passes, and a tool whose bash shrinks may raise its
-    phase-retired storeop rows over the base by no more than the lines it cut, and nothing else."""
+    """The negative controls, in a scratch repo, each against its last commit: a planted bridge and
+    store-op call, a count over its base, a site re-added after a shrink and a second store-op call on a
+    counted line fail, naming the base count; the same sites once committed, a shrink and a renamed
+    crate file pass with nothing to edit; no --base refuses; a feat that grows a tool's bash fails where
+    a fix passes; and a tool whose bash shrinks may raise its own store-op calls by no more than the
+    lines it cut, never a bridge or a call outside its tree."""
     import shutil
     import tempfile
     me = os.path.abspath(__file__)
@@ -197,77 +179,64 @@ def self_test():
                 f.write(text)
 
         def run(*args):
-            return subprocess.run([sys.executable, me, "--root", d, *args], capture_output=True, text=True).returncode
+            ratchet_git(d, "add", "-A")
+            p = subprocess.run([sys.executable, me, "--root", d, *args], capture_output=True, text=True)
+            return p.returncode, p.stdout + p.stderr
+
+        def against(*args):
+            return run("--base", "HEAD", *args)[0]
 
         def commit(msg):
             ratchet_git(d, "add", "-A")
             ratchet_git(d, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", msg)
 
+        def rs(*libs):
+            return 'fn f() {\n    c.args(["-c", r#". "$1" && g"#]);\n' + "".join(f'    c.arg(lib("{l}"));\n' for l in libs) + "}\n"
+
         ratchet_git(d, "init", "-q")
-        head = "# controls\n"
-        put("tests/port-ratchet.baseline", head)
         put(".local/src/agent-queue/lib/a.sh", "#!/usr/bin/env bash\nf() { :; }\n")
         commit("base")
-        checks.append(("a clean tree passes", run() == 0))
-        put(".local/src/fleet/src/x.rs", 'fn f() {\n    c.args(["-c", r#". "$1" && g"#]);\n    c.arg(lib("y.sh"));\n}\n')
+        checks.append(("a clean tree passes", against() == 0))
+        checks.append(("no --base refuses", run()[0] == 2))
+        put(".local/src/fleet/src/x.rs", rs("y.sh"))
         put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; }\n')
-        ratchet_git(d, "add", "-A")
-        checks.append(("a planted bridge and store-op call fail", run() == 1))
-        rows = ("bridge\t.local/src/fleet/src/x.rs\t1\tP1\nbridge\ty.sh\t1\tP1\n"
-                "storeop\t.local/src/agent-queue/lib/a.sh\t1\tkeep: control\n")
-        put("tests/port-ratchet.baseline", head + rows)
-        checks.append(("the same sites with their rows pass", run() == 0))
-        checks.append(("rows added over a base without them fail", run("--base", "HEAD") == 1))
-        commit("rows")
-        put("tests/port-ratchet.baseline", head + rows.replace("y.sh\t1", "y.sh\t2"))
-        checks.append(("a row raised over the base fails", run("--base", "HEAD") == 1))
-        put("tests/port-ratchet.baseline", head + rows)
-        put(".local/src/fleet/src/x.rs", 'fn f() {\n    c.args(["-c", r#". "$1" && g"#]);\n}\n')
-        shrink = subprocess.run([sys.executable, me, "--root", d], capture_output=True, text=True)
-        checks.append(("a count under its row passes with the hint",
-                       shrink.returncode == 0 and "y.sh: 0 site(s), the baseline says 1: lower its row to 0" in shrink.stdout))
-        put(".local/src/fleet/src/x.rs", 'fn f() {\n    c.args(["-c", r#". "$1" && g"#]);\n    c.arg(lib("y.sh"));\n    c.arg(lib("y.sh"));\n}\n')
-        checks.append(("a count over its row fails", run() == 1))
-        put(".local/src/fleet/src/x.rs", 'fn f() {\n    c.args(["-c", r#". "$1" && g"#]);\n}\n')
+        rc, out = run("--base", "HEAD")
+        checks.append(("a planted bridge and store-op call fail, naming the base count",
+                       rc == 1 and "bridge y.sh: 0 at HEAD -> 1 here" in out and "storeop .local/src/agent-queue/lib/a.sh: 0 at HEAD -> 1 here" in out))
+        commit("sites")
+        checks.append(("the same sites once committed pass", against() == 0))
+        put(".local/src/fleet/src/x.rs", rs("y.sh", "y.sh"))
+        checks.append(("a count over its base fails", against() == 1))
+        put(".local/src/fleet/src/x.rs", rs())
+        checks.append(("a shrink passes with nothing to edit", against() == 0))
         commit("shrink")
-        put(".local/src/fleet/src/x.rs", 'fn f() {\n    c.args(["-c", r#". "$1" && g"#]);\n    c.arg(lib("y.sh"));\n}\n')
-        checks.append(("a site added under a stale row fails against the base", run("--base", "HEAD") == 1))
-        commit("regrow")
-        put(".local/src/fleet/src/x.rs", 'fn f() {\n    c.args(["-c", r#". "$1" && g"#]);\n}\n')
+        put(".local/src/fleet/src/x.rs", rs("y.sh"))
+        checks.append(("a site re-added after a shrink fails", against() == 1))
+        put(".local/src/fleet/src/x.rs", rs())
         put(".local/src/fleet/src/v.rs", 'fn h() {\n    c.arg(lib("y.sh"));\n}\n')
         commit("split")
         ratchet_git(d, "mv", ".local/src/fleet/src/v.rs", ".local/src/fleet/src/w.rs")
-        checks.append(("a crate file renamed with its bridge passes against the base", run("--base", "HEAD") == 0))
+        checks.append(("a crate file renamed with its bridge passes", against() == 0))
         commit("rename")
         put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; aq_store x; }\n')
-        checks.append(("a second store-op call on a counted line fails", run() == 1))
-        put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; }\n')
+        checks.append(("a second store-op call on a counted line fails", against() == 1))
         put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; }\ng() { :; }\n')
-        checks.append(("a feat that grows a tool's bash fails", run("--base", "HEAD", "--title", "feat(q): more") == 1))
-        checks.append(("a fix that grows it passes", run("--base", "HEAD", "--title", "fix(q): more") == 0))
+        checks.append(("a feat that grows a tool's bash fails", against("--title", "feat(q): more") == 1))
+        checks.append(("a fix that grows it passes", against("--title", "fix(q): more") == 0))
         put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; aq_store x; }\nh() { :; }\nk() { :; }\nm() { :; }\n')
         commit("long")
         put(".local/src/agent-queue/lib/b.sh", '#!/usr/bin/env bash\ng() { aq_store y; }\n')
-        grow = rows.replace("a.sh\t1\tkeep: control", "a.sh\t2\tP9") + "storeop\t.local/src/agent-queue/lib/b.sh\t1\tP9\n"
-        put("tests/port-ratchet.baseline", head + grow)
-        ratchet_git(d, "add", "-A")
-        checks.append(("store-op rows raised and new while the tool's bash grows fail", run("--base", "HEAD") == 1))
+        checks.append(("store-op calls rising while the tool's bash grows fail", against() == 1))
         put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; aq_store x; }\n')
-        ratchet_git(d, "add", "-A")
-        checks.append(("store-op rows raised and new as the tool's bash shrinks pass", run("--base", "HEAD") == 0))
+        checks.append(("store-op calls rising as the tool's bash shrinks pass", against() == 0))
         put(".local/src/agent-queue/lib/b.sh", '#!/usr/bin/env bash\ng() { aq_store y; aq_store z; }\n')
-        put("tests/port-ratchet.baseline", head + grow.replace("b.sh\t1", "b.sh\t2"))
-        ratchet_git(d, "add", "-A")
-        checks.append(("store-op calls rising past the lines deleted fail", run("--base", "HEAD") == 1))
+        checks.append(("store-op calls rising past the lines deleted fail", against() == 1))
         put(".local/src/agent-queue/lib/b.sh", '#!/usr/bin/env bash\ng() { aq_store y; }\n')
-        put("tests/port-ratchet.baseline", head + grow)
-        ratchet_git(d, "add", "-A")
-        put("tests/port-ratchet.baseline", head + grow.replace("\tP9\n", "\tkeep: control\n"))
-        checks.append(("a keep: row is never raised", run("--base", "HEAD") == 1))
-        put("tests/port-ratchet.baseline", head + grow.replace("x.rs\t1", "x.rs\t2"))
-        checks.append(("a shrink never lifts a bridge row", run("--base", "HEAD") == 1))
-        put("tests/port-ratchet.baseline", head + grow.replace("b.sh\t1", "b.sh\t0"))
-        checks.append(("a count over its row still fails as the bash shrinks", run("--base", "HEAD") == 1))
+        put(".local/src/fleet/src/x.rs", rs("y.sh"))
+        checks.append(("a shrink never lifts a bridge", against() == 1))
+        put(".local/src/fleet/src/x.rs", rs())
+        put(".local/lib/c.sh", '#!/usr/bin/env bash\nc() { aq_store w; }\n')
+        checks.append(("a shrink never lifts a store-op call outside the tool's tree", against() == 1))
     finally:
         shutil.rmtree(d, ignore_errors=True)
     bad = [name for name, ok in checks if not ok]
@@ -276,95 +245,65 @@ def self_test():
     return 1 if bad else 0
 
 
+def storeop_tool(key):
+    """The tool of a storeop count under .local/src/<tool>/, else None: only those may be lifted (rule 1)."""
+    parts = key[1].split("/")
+    if key[0] == "storeop" and parts[:2] == [".local", "src"] and len(parts) > 3 and parts[2] in TOOLS:
+        return parts[2]
+    return None
+
+
+def site_counts(root, files, rev=None):
+    out = {("bridge", p): n for p, n in bridges(root, files, rev).items()}
+    out.update({("storeop", p): n for p, n in storeops(root, files, rev).items()})
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--root", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-    ap.add_argument("--baseline", default=None)
     ap.add_argument("--base", default=None)
     ap.add_argument("--title", default=None)
-    ap.add_argument("--write-baseline", action="store_true")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
     if a.self_test:
         return self_test()
+    if not a.base:
+        print("port-ratchet: refusing to pass - it counts against --base REV (tests/lint.sh passes the merge base with origin/main; git fetch origin)", file=sys.stderr)
+        return 2
     root = os.path.abspath(a.root)
-    bl_path = a.baseline or os.path.join(root, "tests/port-ratchet.baseline")
     try:
-        files = files_at(root)
-        with open(bl_path, encoding="utf-8") as f:
-            bl_text = f.read()
-    except (OSError, subprocess.CalledProcessError) as e:
+        files, base_files = files_at(root), files_at(root, a.base)
+        changed = set(ratchet_git(root, "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", a.base).splitlines())
+    except subprocess.CalledProcessError as e:
         print(f"port-ratchet: {e}", file=sys.stderr)
         return 2
-    rows, bad = parse_rows(bl_text, bl_path)
-    bc = bridges(root, files)
-    have = {("bridge", p): n for p, n in bc.items()}
-    have.update({("storeop", p): n for p, n in storeops(root, files).items()})
+    have = site_counts(root, files)
+    now_c, then_c = sorted(changed & set(files)), sorted(changed & set(base_files))
+    # Unchanged files count the same at REV, so the delta over the changed ones is the whole delta.
+    grew, was = site_counts(root, now_c), site_counts(root, then_c, a.base)
+    now = tool_lines(root, files)
+    cut_now, cut_then = tool_lines(root, now_c), tool_lines(root, then_c, a.base)
+    then = {t: now[t] - cut_now[t] + cut_then[t] for t in TOOLS}
 
-    if a.write_baseline:
-        head = [l for l in bl_text.splitlines() if l.startswith("#")]
-        print("\n".join(head))
-        for key in sorted(have):
-            print("\t".join([key[0], key[1], str(have[key]), rows.get(key, (0, "keep: UNSET"))[1]]))
-        return 0
+    up = {key: grew.get(key, 0) - was.get(key, 0) for key in set(grew) | set(was)}
+    rise = collections.Counter()
+    for key, n in up.items():
+        if storeop_tool(key) and n > 0:
+            rise[storeop_tool(key)] += n
+    # A tool whose bash shrinks by at least as many lines as its store-op calls rise: each call
+    # stands for a body deleted, so a one-line cut buys one call, not a free hand.
+    lifted = {t for t in TOOLS if 0 < rise[t] <= then[t] - now[t]}
 
-    out = list(bad)
-    for key in sorted(set(have) | set(rows)):
-        n, (want, _) = have.get(key, 0), rows.get(key, (None, None))
+    out = []
+    for key in sorted(k for k, n in up.items() if n > 0):
         kind, path = key
-        if want is None:
-            out.append(f"{kind} {path}: {n} new site(s) with no baseline row. A Rust port runs its bash lib in process, and bash calls a native verb, not a store op; port the callee instead")
-        elif n > want:
-            out.append(f"{kind} {path}: {n} site(s), the baseline allows {want}. The port adds no {kind}; port the callee instead")
-        elif n < want:
-            print(f"port-ratchet: {kind} {path}: {n} site(s), the baseline says {want}: lower its row to {n} (tests/lint-port-ratchet.py --write-baseline)")
-    if a.base:
-        try:
-            changed = set(ratchet_git(root, "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", a.base).splitlines())
-        except subprocess.CalledProcessError as e:
-            print(f"port-ratchet: {e}", file=sys.stderr)
-            return 2
-        now, then = tool_lines(root, files), tool_lines(root, files_at(root, a.base), a.base)
-        now_c, then_c = sorted(changed & set(files)), sorted(changed & set(files_at(root, a.base)))
-        # Unchanged files count the same at REV, so the delta over the changed ones is the whole delta.
-        grew = {("bridge", p): n for p, n in bridges(root, now_c).items()}
-        grew.update({("storeop", p): n for p, n in storeops(root, now_c).items()})
-        was = {("bridge", p): n for p, n in bridges(root, then_c, a.base).items()}
-        was.update({("storeop", p): n for p, n in storeops(root, then_c, a.base).items()})
-
-        def tool_of(key):
-            """The tool of a phase-retired storeop row under .local/src/<tool>/, else None."""
-            parts, retires = key[1].split("/"), rows.get(key, (0, "keep:"))[1]
-            if key[0] == "storeop" and not retires.startswith("keep:") and parts[:2] == [".local", "src"] and len(parts) > 3:
-                return parts[2] if parts[2] in TOOLS else None
-            return None
-        rise = collections.Counter()
-        for key in grew:
-            if tool_of(key):
-                rise[tool_of(key)] += max(0, grew[key] - was.get(key, 0))
-        # A tool whose bash shrinks by at least as many lines as its store-op calls rise: each call
-        # stands for a body deleted, so a one-line cut buys one call, not a free hand.
-        lifted = {t for t in TOOLS if 0 < rise[t] <= then[t] - now[t]}
-
-        def grown(key):
-            """A phase-retired storeop row of a lifted tool: rule 1 lets it rise against REV."""
-            return tool_of(key) in lifted
-        for key in sorted(grew):
-            n, want = have.get(key, 0), rows.get(key, (None,))[0]
-            up = grew[key] - was.get(key, 0)
-            if up > 0 and want is not None and n <= want and not grown(key):
-                out.append(f"{key[0]} {key[1]}: {n - up} -> {n} site(s) against {a.base}, under a stale row of {want}. The port adds no {key[0]}; port the callee instead")
-        base_text = read_at(root, os.path.relpath(bl_path, root), a.base)
-        base_rows, _ = parse_rows(base_text, f"{a.base}:baseline")
-        if base_text is not None:  # None: the PR that lands the baseline
-            for key, (want, _) in sorted(rows.items()):
-                if grown(key):
-                    continue
-                if key not in base_rows:
-                    out.append(f"{key[0]} {key[1]}: a row {a.base} did not have; the baseline only shrinks")
-                elif want > base_rows[key][0]:
-                    out.append(f"{key[0]} {key[1]}: row raised from {base_rows[key][0]} to {want}; the baseline only shrinks")
-    if a.base and a.title is not None:
+        n, t = have.get(key, 0), storeop_tool(key)
+        if t in lifted:
+            print(f"port-ratchet: {kind} {path}: {n - up[key]} at {a.base} -> {n} here, allowed: {t} cuts {then[t] - now[t]} lines of bash for {rise[t]} store-op call(s)")
+            continue
+        out.append(f"{kind} {path}: {n - up[key]} at {a.base} -> {n} here. The port adds no {kind}; port the callee instead")
+    if a.title is not None:
         fix = FIX_TITLE.match(a.title) is not None
         for t in TOOLS:
             if now[t] > then[t]:
@@ -372,18 +311,15 @@ def main():
                     print(f"port-ratchet: {t} grows {then[t]} -> {now[t]} lines of bash, allowed for a fix")
                 else:
                     out.append(f"lines {t}: {then[t]} -> {now[t]}. A non-fix change to a tool the port targets adds no net bash: write it in Rust, or delete as much as it adds")
-    elif a.base or a.title is not None:
-        print("port-ratchet: the lines rule needs both --base and --title (skipped)")
     else:
-        print("port-ratchet: no base or PR title, the lines rule skipped")
+        print("port-ratchet: no PR title, the lines rule skipped")
     for line in out:
         print(f"port-ratchet: {line}", file=sys.stderr)
     if out:
         print("port-ratchet: rules: tests/lint-port-ratchet.py header", file=sys.stderr)
         return 1
-    print(f"port-ratchet: {sum(bc.values())} bridges, {sum(n for k, n in have.items() if k[0] == 'storeop')} store-op calls, none new")
+    print(f"port-ratchet: {sum(n for k, n in have.items() if k[0] == 'bridge')} bridges, {sum(n for k, n in have.items() if k[0] == 'storeop')} store-op calls, none new against {a.base}")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

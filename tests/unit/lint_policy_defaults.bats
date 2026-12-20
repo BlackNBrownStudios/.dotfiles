@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # tests/lint-policy-defaults.py: the hard-coded policy lint behind tests/lint.sh house rule 5. A shell
 # ${NAME:-<number>} or a Rust const NAME: <int> under .local/{bin,lib,src} is a settings row, carries a
-# mechanism: marker, or is in tests/policy-defaults.baseline, which only shrinks (plan
-# deep-bubbling-barto P16).
+# mechanism: marker, or was uncovered in its file at the base already: the uncovered ones only shrink (plan
+# deep-bubbling-barto P16), counted against the base and not a shared baseline file (ar-10691).
 
 bats_require_minimum_version 1.5.0
 
@@ -15,12 +15,12 @@ setup() {
   : >"$D/empty"
 }
 
-# lint FILE TEXT [args...] -> the lint over one file holding TEXT, with an empty baseline unless args name one
+# lint FILE TEXT [args...] -> the lint over one file holding TEXT (named files have no base: every uncovered one fails)
 lint() {
   local f="$D/$1" text=$2
   shift 2
   printf '%s\n' "$text" >"$f"
-  python3 "$LINT" --registry "$REG" --baseline "$D/empty" "$@" "$f"
+  python3 "$LINT" --registry "$REG" "$@" "$f"
 }
 
 @test "negative control: a planted default with no row and no marker fails, naming its line" {
@@ -96,50 +96,78 @@ lint() {
   assert_failure 1
 }
 
-@test "a baseline line covers its default, and a line no default needs fails: the baseline only shrinks" {
-  printf '%s NEW_CAP\n' "$D/base1" >"$D/bl"
-  run lint base1 'cap="${NEW_CAP:-10}"' --baseline "$D/bl"
+@test "a named file that cannot be read, or the whole tree with neither --base nor --no-base, refuses" {
+  run python3 "$LINT" --registry "$REG" "$D/no-such-file"
+  assert_failure 2
+  run python3 "$LINT" --registry "$REG"
+  assert_failure 2
+  assert_output --partial "counted against --base REV"
+  # --no-base skips the count, says so, and still runs the start-path rule
+  run python3 "$LINT" --no-base
   assert_success
-  assert_output --partial "1 in the baseline"
-  run lint base1 'cap="${NEW_CAP:-10}" # mechanism: retry count' --baseline "$D/bl"
-  assert_failure 1
-  assert_output --partial "only shrinks, delete it"
-  # A line per default: a second one of the same name in the file is not covered by the first's line.
-  run lint base1 $'cap="${NEW_CAP:-10}"\nother="${NEW_CAP:-14}"' --baseline "$D/bl"
-  assert_failure 1
-  assert_output --partial "1 more than the baseline"
-  printf 'just-one-word\n' >"$D/bad"
-  run lint base1 'x=1' --baseline "$D/bad"
-  assert_failure 2
-  run python3 "$LINT" --registry "$REG" --baseline "$D/empty" "$D/no-such-file"
-  assert_failure 2
+  assert_output --partial "no base, so the count against it skipped"
 }
 
-@test "with --base, a baseline line the base did not have fails" {
-  local r="$D/repo"
-  mkdir -p "$r/tests" "$r/.local/bin"
-  cp "$LINT" "$r/tests/"
-  cp "$REG" "$r/reg.json"
-  echo 'a="${OLD_CAP:-1}"' >"$r/.local/bin/f1"
-  echo '.local/bin/f1 OLD_CAP' >"$r/tests/policy-defaults.baseline"
-  git -C "$r" init -q
-  git -C "$r" add -A
-  git -C "$r" -c user.name=t -c user.email=t@t commit -qm base
-  run python3 "$r/tests/lint-policy-defaults.py" --registry "$r/reg.json" --base HEAD
-  assert_success
-  echo 'b="${NEW_CAP:-2}"' >"$r/.local/bin/f2"
-  echo '.local/bin/f2 NEW_CAP' >>"$r/tests/policy-defaults.baseline"
-  git -C "$r" add -A
-  run python3 "$r/tests/lint-policy-defaults.py" --registry "$r/reg.json" --base HEAD
-  assert_failure 1
-  assert_output --partial "the baseline grew against HEAD"
-  assert_output --partial ".local/bin/f2 NEW_CAP"
+# baserepo: a scratch repo with the lint and its registry where the tree has them, one uncovered default committed.
+baserepo() {
+  R="$D/repo"
+  mkdir -p "$R/tests/fixtures/settings" "$R/.local/bin"
+  cp "$LINT" "$R/tests/"
+  cp "$REG" "$R/tests/fixtures/settings/settings.json"
+  echo 'a="${OLD_CAP:-1}"' >"$R/.local/bin/f1"
+  # a file with no default, so deleting f1 leaves a listing (an empty one is a broken gate, exit 2)
+  echo 'true' >"$R/.local/bin/f0"
+  git -C "$R" init -q
+  git -C "$R" add -A
+  git -C "$R" -c user.name=t -c user.email=t@t commit -qm base
 }
 
-@test "the tree is clean against its baseline" {
-  run python3 "$LINT"
+@test "with --base, an uncovered default the base had passes, and a shrink passes with nothing to edit" {
+  baserepo
+  run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
   assert_success
-  assert_output --partial "in the baseline"
+  assert_output --partial "1 uncovered, none new against HEAD"
+  echo 'a="${OLD_CAP:-1}" # mechanism: retry count' >"$R/.local/bin/f1"
+  run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
+  assert_success
+  assert_output --partial "0 uncovered"
+  git -C "$R" rm -q -f .local/bin/f1
+  run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
+  assert_success
+}
+
+@test "with --base, a new uncovered default fails naming the base count, a second of a NAME too" {
+  baserepo
+  echo 'b="${NEW_CAP:-2}"' >"$R/.local/bin/f2"
+  git -C "$R" add -A
+  run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
+  assert_failure 1
+  assert_output --partial ".local/bin/f2:1: NEW_CAP: 1 uncovered here, 0 at HEAD"
+  git -C "$R" rm -q -f .local/bin/f2
+  printf 'a="${OLD_CAP:-1}"\nb="${OLD_CAP:-3}"\n' >"$R/.local/bin/f1"
+  run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
+  assert_failure 1
+  assert_output --partial ".local/bin/f1:1: OLD_CAP: 2 uncovered here, 1 at HEAD"
+}
+
+@test "with --base, the base's registry speaks for the base: dropping the row that covered a default fails" {
+  baserepo
+  echo 'c="${ROW_CAP:-4}"' >"$R/.local/bin/f3"
+  jq '.settings += [{key: "x.ROW_CAP", type: "int", file: ".local/bin/f3"}]' "$REG" >"$R/tests/fixtures/settings/settings.json"
+  git -C "$R" add -A
+  git -C "$R" -c user.name=t -c user.email=t@t commit -qm row
+  run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
+  assert_success
+  cp "$REG" "$R/tests/fixtures/settings/settings.json"
+  run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
+  assert_failure 1
+  assert_output --partial ".local/bin/f3:1: ROW_CAP: 1 uncovered here, 0 at HEAD"
+}
+
+@test "the tree is clean against its own head" {
+  run python3 "$LINT" --base HEAD
+  assert_success
+  assert_output --partial "none new against HEAD"
 }
 
 # start FILE TEXT -> the lint over one file holding TEXT on the start path (fleet-dispatch), empty baselines
@@ -147,7 +175,7 @@ start() {
   mkdir -p "$D/.local/src/fleet-dispatch"
   local f="$D/.local/src/fleet-dispatch/$1"
   printf '%s\n' "$2" >"$f"
-  python3 "$LINT" --registry "$REG" --baseline "$D/empty" --start-baseline "$D/empty" "$f"
+  python3 "$LINT" --registry "$REG" --start-baseline "$D/empty" "$f"
 }
 
 @test "start path: #5454's guessed deadline under a mechanism: marker fails, naming its line" {
