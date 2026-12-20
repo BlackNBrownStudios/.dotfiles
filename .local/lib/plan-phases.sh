@@ -100,9 +100,6 @@ plan_gated_rows() {
 # sessions with a stub read LANDED, next phase, while their phases were queue items.
 plan_pointer() { _pp_store plan-pointer -- "$1"; }
 
-# plan_canon <plan file> -> the plan a pointer stub names (plan_pointer), else the file itself.
-plan_canon() { _pp_store plan-canon -- "$1"; }
-
 # _md_path <text> <ERE> -> the shortest start of <text> that ends in ".md" with <ERE> matching right after it; rc 1
 # with none. Shortest, so a directory with a space in it still reads and a later ".md" in the line is never taken.
 _md_path() {

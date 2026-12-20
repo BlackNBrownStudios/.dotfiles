@@ -3,7 +3,7 @@
 //! a phase on stdin, `<key>\t...` a line in and `<key>\t<answer>` a line out, so `add --plan` calls
 //! it once a pass: phase-takes (`<key>\t<phase name>` in, the rows it takes space-separated out, a
 //! line only for a phase that takes one) and plan-phase-title (`<key>\t<phases>\t<name>` in, its title out).
-//! The checklist reads plan-phases.sh wraps: plan-phases, plan-superseded, plan-pointer, plan-canon, plan-open, plan-rows-due,
+//! The checklist reads plan-phases.sh wraps: plan-phases, plan-superseded, plan-pointer, plan-open, plan-rows-due,
 //! plan-phase-list and plan-headings (NUL-separated paths in, `<path>\t<heading>` out).
 //!
 //! Exit: 0 done (the answer on stdout); 1 a refusal (plan-epic-settle's file or id, a plan-epic-propose that
@@ -17,7 +17,7 @@ use crate::json::{self, Value};
 use crate::plans;
 use std::path::Path;
 
-pub(crate) const OPS: [(&str, &[&str]); 17] = [
+pub(crate) const OPS: [(&str, &[&str]); 16] = [
     ("plan-epic", &[]),
     ("plan-epic-new", &[]),
     ("plan-epic-verdicts", &["--board", "--log"]),
@@ -30,7 +30,6 @@ pub(crate) const OPS: [(&str, &[&str]); 17] = [
     ("plan-phases", &[]),
     ("plan-superseded", &[]),
     ("plan-pointer", &[]),
-    ("plan-canon", &[]),
     ("plan-open", &[]),
     ("plan-rows-due", &[]),
     ("plan-phase-list", &[]),
@@ -232,6 +231,27 @@ fn headings(stdin: &[u8]) -> Vec<String> {
         .collect()
 }
 
+/// The checklist reads plan-phases.sh wraps (module header), each the answer its bash function gave.
+fn checklist(c: &Call) -> Result<i32, String> {
+    let w = |i: usize, what: &str| c.word(i, what);
+    let home = || super::add::env("HOME").unwrap_or_default();
+    Ok(match c.op.as_str() {
+        "plan-phases" => lines([plans::counts(w(0, "a plan file")?).join("\t")]),
+        "plan-superseded" => i32::from(!plans::superseded(w(0, "a plan file")?)),
+        "plan-pointer" => lines(
+            plans::pointer(w(0, "a plan file")?, &home()).map(|(plan, n)| format!("{plan}\t{n}")),
+        ),
+        "plan-open" => i32::from(!plans::open(w(0, "a plan file")?, &home())),
+        "plan-rows-due" => match plans::rows_due(w(0, "a plan file")?) {
+            Ok(ids) => lines(ids),
+            Err(rc) => rc,
+        },
+        "plan-phase-list" => lines([Value::Arr(plans::phase_list(w(0, "a plan file")?)).to_json()]),
+        "plan-headings" => lines(headings(&c.stdin_bytes()?)),
+        _ => unreachable!("run routes only the checklist ops here"),
+    })
+}
+
 pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     let w = |i: usize, what: &str| c.word(i, what);
     Ok(match c.op.as_str() {
@@ -263,29 +283,8 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
             lines(keyed(&stdin_text(&c.op)?, |l| title(h.as_deref(), l)))
         }
         "phase-takes" => lines(keyed(&stdin_text(&c.op)?, takes)),
-        "plan-phases" => lines([plans::counts(w(0, "a plan file")?).join("\t")]),
-        "plan-superseded" => i32::from(!plans::superseded(w(0, "a plan file")?)),
-        "plan-pointer" => lines(
-            plans::pointer(
-                w(0, "a plan file")?,
-                &super::add::env("HOME").unwrap_or_default(),
-            )
-            .map(|(plan, n)| format!("{plan}\t{n}")),
-        ),
-        "plan-canon" => lines([plans::canon(
-            w(0, "a plan file")?,
-            &super::add::env("HOME").unwrap_or_default(),
-        )]),
-        "plan-open" => i32::from(!plans::open(
-            w(0, "a plan file")?,
-            &super::add::env("HOME").unwrap_or_default(),
-        )),
-        "plan-rows-due" => match plans::rows_due(w(0, "a plan file")?) {
-            Ok(ids) => lines(ids),
-            Err(rc) => rc,
-        },
-        "plan-phase-list" => lines([Value::Arr(plans::phase_list(w(0, "a plan file")?)).to_json()]),
-        "plan-headings" => lines(headings(&c.stdin_bytes()?)),
+        "plan-phases" | "plan-superseded" | "plan-pointer" | "plan-open" | "plan-rows-due"
+        | "plan-phase-list" | "plan-headings" => checklist(c)?,
         "epic-plans" => lines(
             super::epicplans::read(n, c.need("--dirs")?)
                 .iter()

@@ -723,7 +723,7 @@ MD
   [ -z "$(plan_pointer "$SANDBOX/long.md")" ]
 }
 
-@test "plan_rows_due, plan_canon and plan_headings read through the store ops with the old exit codes and lines" {
+@test "plan_rows_due, plan_open and plan_headings read through the store ops with the old exit codes and lines" {
   . "$REPO_ROOT/.local/lib/plan-phases.sh"
   local d="$SANDBOX/rd"; mkdir -p "$d"
   printf '# done\nrows: ab-2, AB-1\n## Phases\n- [x] one\n' > "$d/done.md"
@@ -738,8 +738,13 @@ MD
   run plan_rows_due "$d/sup.md"; assert_failure 2
   run plan_rows_due "$d/def.md"; assert_failure 3
   printf 'Phase 2 of %s.\n' "$d/done.md" > "$d/stub.md"
-  run plan_canon "$d/stub.md"; assert_output "$(realpath "$d/done.md")"
-  run plan_canon "$d/open.md"; assert_output "$d/open.md"
+  # a pointer stub is judged as the plan it names; a missing file and a superseded plan are not open
+  run plan_open "$d/stub.md"; assert_failure 1
+  printf 'Phase 2 of %s.\n' "$d/open.md" > "$d/stub2.md"
+  run plan_open "$d/stub2.md"; assert_success
+  run plan_open "$d/open.md"; assert_success
+  run plan_open "$d/missing.md"; assert_failure 1
+  run plan_open "$d/sup.md"; assert_failure 1
   printf '%s\0%s\0%s\0' "$d/open.md" "$d/missing.md" "$d/stub.md" > "$d/paths"
   run bash -c ". '$REPO_ROOT/.local/lib/plan-phases.sh'; plan_headings < '$d/paths'"
   assert_output "$d/open.md	open"
