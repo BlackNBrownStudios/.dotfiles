@@ -532,6 +532,10 @@ jobs:
           base=$PICK_BASE
           [ ! -s "$RUNNER_TEMP/weights.tsv" ] || export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
           [ ! -s "$RUNNER_TEMP/fn-trace/fn-trace.tsv" ] || export PICK_FN_MAP=$RUNNER_TEMP/fn-trace/fn-trace.tsv
+          # Each pick stops by what the guard leaves less 90 s (the hosted count's 60 and the matrix's 30) and
+          # then runs the whole tier (tests/pick.sh PICK_DEADLINE_S): a 227 s pick on a loaded pod was cut by
+          # the guard and turned the gate red, where the same diff picked in 78 s on another run (ar-10627).
+          export PICK_DEADLINE_S=$((${WEIGHTS_START_S:?the clock step did not run} + ${WEIGHTS_TIMEOUT_MIN:?} * 60 - 90 - $(date +%s)))
           # unit and integ pick side by side, each into its own files: a pick walks its tier's files with forks, so the two in series took the sum of their times (unit about 4 times integ's) and used one core (ar-9359). Either one failing fails the step.
           tests/pick.sh unit $base >"$RUNNER_TEMP/picked.unit" 2>"$RUNNER_TEMP/why.unit" & unit_pid=$!
           tests/pick.sh integ $base >"$RUNNER_TEMP/picked.integ" 2>"$RUNNER_TEMP/why.integ" & integ_pid=$!
