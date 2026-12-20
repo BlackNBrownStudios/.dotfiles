@@ -135,7 +135,10 @@ impl Setting {
 
     /// This setting for a page read: the PR holds it evaluates take the open-PR list as it is (ar-9980).
     pub(super) fn with_stale_pr(self) -> Setting {
-        Setting { stale_pr: true, ..self }
+        Setting {
+            stale_pr: true,
+            ..self
+        }
     }
 
     /// The lib an item event sources for its dispatch wake (item_event's --wake-lib).
