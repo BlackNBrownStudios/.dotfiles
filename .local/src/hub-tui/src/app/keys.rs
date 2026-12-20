@@ -264,8 +264,7 @@ impl App {
                     true
                 }
                 queuetab::Ask::Bump(slug, prio) => {
-                    let e =
-                        entry("item.bumped", &slug).to(serde_json::json!({ "priority": prio }));
+                    let e = entry("item.bumped", &slug).to(serde_json::json!({ "priority": prio }));
                     self.queue_act(format!("bump {slug} to {prio}"), Some(e), move |r| {
                         hub_core::queue::bump(r, &slug, prio)
                     });
