@@ -783,16 +783,13 @@ partial_owned() {
 # pr_owner_drop <slug> <item json> [<field>= ...] -- drop what own_parked_pr stamped on an item whose PR merged, and any
 # field given: item_brief reads pr_owner with its tries first, so its next run would be briefed to fix or land a
 # merged PR (land_brief: "in conflict at <head>") instead of its rest. pr_owner: human (a `legal-pr` or `auth-pr`
-# item's) stays. Returns agent-queue set's status, for the caller to log or ignore.
+# item's) stays. Returns agent-queue set's status, for the caller to log or ignore. settle_partial, before it requeues
+# a parked partial for its final landing, also drops its park (partial_parked= own_pr=).
 pr_owner_drop() {
   local clear=("${@:3}" fix_tries= land_tries= fix_human= queue_stall= queue_stall_given=)
   [[ "$(jq -r '.pr_owner // ""' <<<"$2")" =~ ^(fix|land)$ ]] && clear+=(pr_owner=)
   agent-queue set "$1" "${clear[@]}" >/dev/null
 }
-
-# partial_unpark <slug> <item json> -- before settle_partial requeues a parked partial for its final landing,
-# drop own_parked_pr's stamps and its park (pr_owner_drop), so that run makes the final landing.
-partial_unpark() { pr_owner_drop "$1" "$2" partial_parked= own_pr= || :; }
 
 # partial_waits_on <item json> -> the PRs a parked partial's final landing waits on, space-joined: those its
 # pr: and open_pr: name that landed_by does not (agent-land records each landing there). partial_rest_merged
