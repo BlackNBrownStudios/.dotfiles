@@ -5,14 +5,14 @@
 //!
 //! The run-type profiles (run-types.json) are read here as `run_type_jq` writes them as jq defs.
 //! A mode's `item_match` is a jq filter, so bash (models_items) tags each item with `canary` first.
-//! `lane_runs` is the fold lib/lane-runs.jq holds for fleet-dispatch's trainee-rollup, which
-//! still reads the log through that file until it is ported.
+//! `lane_runs` (crate::lane_runs) is the fold lib/lane-runs.jq holds, shared with fleet-dispatch's rollup.
 
 use super::board;
 use super::items::sids;
 use super::kpi::{put, round_to, Obj};
 use crate::clock::epoch;
 use crate::json::{self, count, Value};
+use crate::lane_runs::lane_runs;
 use agent_core::transcript::model_alias as alias;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -114,53 +114,6 @@ impl RunTypes {
             _ => Value::Arr(vec![]),
         }
     }
-}
-
-/// lib/lane-runs.jq's `lane_runs` over a run log's text: one row per run id, the newest `rated`
-/// stamp winning, then a rated row over an unrated one, then the later line; a run keeps the place
-/// of its first line. A line that is no JSON object with an id and a ts (a torn append) is skipped.
-pub fn lane_runs(log: &str) -> Vec<Value> {
-    let rows: Vec<Value> = log
-        .lines()
-        .filter_map(json::parse)
-        .filter(|v| matches!(v, Value::Obj(_)) && v.at("id").truthy() && v.at("ts").truthy())
-        .collect();
-    let mut at: HashMap<String, usize> = HashMap::new();
-    let mut groups: Vec<Vec<usize>> = Vec::new();
-    for (i, r) in rows.iter().enumerate() {
-        let id = r.at("id");
-        let key = match id.as_f64() {
-            Some(n) => format!("n{}", json::num(n)),
-            None => id.to_json(),
-        };
-        let g = *at.entry(key).or_insert_with(|| {
-            groups.push(Vec::new());
-            groups.len() - 1
-        });
-        groups[g].push(i);
-    }
-    let empty = text("");
-    let rank = |i: usize| {
-        let r = &rows[i];
-        Value::Arr(vec![
-            r.or("rated", &empty).clone(),
-            Value::Bool(!matches!(r.at("outcome"), Value::Null)),
-            Value::Num(i as f64),
-        ])
-    };
-    let mut best: Vec<(usize, usize)> = groups
-        .iter()
-        .map(|g| {
-            let top = g
-                .iter()
-                .copied()
-                .max_by(|&a, &b| json::cmp(&rank(a), &rank(b)))
-                .unwrap_or(g[0]);
-            (g[0], top)
-        })
-        .collect();
-    best.sort();
-    best.into_iter().map(|(_, i)| rows[i].clone()).collect()
 }
 
 /// The entry's `itemkey`: the lowercase owner/repo#N a row names (a Forgejo repo also carries its host).

@@ -11,8 +11,7 @@
 //! - `judge-missing --got FILE < rows`: each row (JSON lines) no verdict line of FILE names.
 //! - `capability-names [-- CLASS...] < keys`: the JSON array a verdict's `capability` is one of.
 
-use crate::bench::cli::need;
-use crate::call::{emit, front, Call};
+use crate::call::{emit, front, need, Call};
 use crate::dispatch::{rollup, verdicts};
 use crate::json::{self, Value};
 use std::io::ErrorKind;

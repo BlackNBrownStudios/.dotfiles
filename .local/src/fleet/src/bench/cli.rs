@@ -114,7 +114,7 @@ use super::{
     board, churn, findings, flow, forecast, kpi, live, outcomes, pipeline, prom, prs, queue,
     requests, review, routes, sample, startup,
 };
-use crate::call::Call;
+use crate::call::{need, Call};
 use crate::json;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -158,10 +158,6 @@ pub(super) fn known_flags(c: &Call, known: &[&str]) -> Result<(), String> {
         Some((k, _)) => Err(format!("{}: no flag {k}", c.op)),
         None => Ok(()),
     }
-}
-
-pub(crate) fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
-    c.flag(flag).ok_or_else(|| format!("{} needs {flag}", c.op))
 }
 
 pub(super) fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {

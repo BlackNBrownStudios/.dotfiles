@@ -3,8 +3,8 @@
 //! of ladder.sh's `rollup_causes`, `rollup_ends`, `rollup_events`, `rollup_cause` and `rollup_open`,
 //! with the cause id (`cid`) a column of the line, so the caller spawns nothing per row.
 
-use crate::bench::models::lane_runs;
 use crate::json::{self, Value};
+use crate::lane_runs::lane_runs_each;
 use crate::sha1;
 
 /// One run that did not land.
@@ -179,7 +179,7 @@ fn group(kind: &str, who: &str, runs: Vec<Run>, stamps: &Value) -> Result<Vec<St
 /// The trainee rejects in the lane-runs log `log` since `since`.
 pub fn trainee(log: &str, since: &str, stamps: &Value) -> Result<Vec<String>, String> {
     let mut runs = Vec::new();
-    for r in lane_runs(log) {
+    for r in lane_runs_each(log) {
         let outcome = r.at("outcome").as_str().unwrap_or("");
         if r.at("lane").as_str() != Some("trainee")
             || !(outcome == "redo" || outcome == "failed")
