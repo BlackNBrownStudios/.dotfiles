@@ -14,10 +14,23 @@
 //! - `trace-sums <repo> <dir>`: the function trace's sums of the files on stdin (one a line) at
 //!   HEAD on stdout, each text summed written to `<dir>/<id>` ([`agent_core::pick::trace::sums`]);
 //!   exit 1 when a file does not read at HEAD or `<dir>` takes no write.
+//! - `trace-read <map> <dir>`: the map read against `<dir>/sums`, `<dir>/tests` and the changed
+//!   functions in `PICK_S0` ([`agent_core::pick::trace_read::read`]); exit 2 when one does not read.
+//! - `sourced <repo> <files>`: the files the source lines of `<files>` (one a line) name, to any
+//!   depth ([`graph::Repo::sourced`]).
+//! - `joined <repo>`: the source lines a grep of a basename cannot find ([`graph::Repo::joined`]),
+//!   which `sourcers`, `fanout` and `depth` read on stdin, as it is too long for an argument.
+//! - `sourcers <repo> <libs>`, `fanout <repo> <libs>`: the files that source one of `<libs>`, one
+//!   level or to any depth; `depth <repo> <hot> <libs>`: 1 when each lib has more than `<hot>`.
+//! - `close <repo> <touched> <files> <changed> <depth>`: the touched names closed over calls through
+//!   `<files>` ([`agent_core::pick::close::close`]).
 
 use super::usage;
-use agent_core::pick::{reads, trace};
+use agent_core::pick::graph::{self, Repo};
+use agent_core::pick::{close, reads, trace, trace_read};
+use std::ffi::OsStr;
 use std::io::{Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::process::{Command, Stdio};
 
 /// stdin, or None after saying why.
@@ -50,6 +63,10 @@ fn lines<'a>(names: impl IntoIterator<Item = &'a String>) -> Vec<u8> {
 /// `git -C <repo> <args>`'s stdout, None when it fails. The environment passes through, so a
 /// caller's GIT_OBJECT_DIRECTORY reaches it.
 fn git(repo: &str, args: &[&str]) -> Option<Vec<u8>> {
+    git_os(repo, args.iter().map(OsStr::new))
+}
+
+fn git_os<'a>(repo: &str, args: impl IntoIterator<Item = &'a OsStr>) -> Option<Vec<u8>> {
     let o = crate::output(
         Command::new("git")
             .arg("-C")
@@ -59,6 +76,86 @@ fn git(repo: &str, args: &[&str]) -> Option<Vec<u8>> {
     )
     .ok()?;
     o.status.success().then_some(o.stdout)
+}
+
+/// Runs `f` on the graph of `repo`: git as `git -C <repo>`, a file read as `<"$repo/$f"` when
+/// `[ -f "$repo/$f" ]`.
+fn with_repo<T>(repo: &str, f: impl FnOnce(&Repo) -> T) -> T {
+    let g = |args: &[&[u8]]| git_os(repo, args.iter().map(|a| OsStr::from_bytes(a)));
+    let r = |p: &[u8]| {
+        let path =
+            std::path::PathBuf::from(OsStr::from_bytes(&[repo.as_bytes(), b"/", p].concat()));
+        if path.is_file() {
+            std::fs::read(path).ok()
+        } else {
+            None
+        }
+    };
+    f(&Repo::new(&g, &r))
+}
+
+/// Runs a graph verb that reads stdin: its output on stdout, status 2 when stdin does not read.
+fn graph_stdin(verb: &str, f: impl FnOnce(&[u8]) -> Vec<u8>) -> i32 {
+    let Some(text) = stdin(verb) else { return 2 };
+    emit(&f(&text));
+    0
+}
+
+fn trace_read(map: &str, dir: &str) -> i32 {
+    let read = |p: &std::path::Path| match std::fs::read(p) {
+        Ok(t) => Some(t),
+        Err(e) => {
+            eprintln!("agent-core: pick trace-read: {}: {e}", p.display());
+            None
+        }
+    };
+    let dir = std::path::Path::new(dir);
+    let (Some(m), Some(s), Some(t)) = (
+        read(map.as_ref()),
+        read(&dir.join("sums")),
+        read(&dir.join("tests")),
+    ) else {
+        return 2;
+    };
+    let s0 = std::env::var_os("PICK_S0").unwrap_or_default();
+    let text = |id: &[u8]| std::fs::read(dir.join(OsStr::from_bytes(id))).ok();
+    emit(&trace_read::read(&m, &s, &t, s0.as_bytes(), text));
+    0
+}
+
+fn graph_verb(args: &[String]) -> Option<i32> {
+    let b = |s: &String| s.as_bytes().to_vec();
+    Some(match args {
+        [v, repo, files] if v == "sourced" => {
+            emit(&with_repo(repo, |r| {
+                graph::set_lines(&r.sourced(&b(files)))
+            }));
+            0
+        }
+        [v, repo] if v == "joined" => {
+            emit(&with_repo(repo, |r| r.joined()));
+            0
+        }
+        [v, repo, libs] if v == "sourcers" => graph_stdin("sourcers", |j| {
+            with_repo(repo, |r| graph::set_lines(&r.sourcers(&b(libs), j)))
+        }),
+        [v, repo, libs] if v == "fanout" => graph_stdin("fanout", |j| {
+            with_repo(repo, |r| graph::set_lines(&r.fanout(&b(libs), j)))
+        }),
+        [v, repo, hot, libs] if v == "depth" => graph_stdin("depth", |j| {
+            let d = with_repo(repo, |r| r.depth(&b(libs), hot.trim().parse().ok(), j));
+            format!("{d}\n").into_bytes()
+        }),
+        [v, repo, touched, files, changed, depth] if v == "close" => {
+            let out = with_repo(repo, |r| {
+                close::close(r, &b(touched), &b(files), &b(changed), &b(depth))
+            });
+            emit(&out);
+            0
+        }
+        [v, map, dir] if v == "trace-read" => trace_read(map, dir),
+        _ => return None,
+    })
 }
 
 /// `$(git ...)` with `[ -n ]`: stdout less its trailing newlines, None when it fails or is empty.
@@ -156,10 +253,14 @@ fn trace_sums(repo: &str, dir: &str) -> i32 {
     0
 }
 
+const USAGE: &str = "pick: uncomment | touched <repo> <base> <file> | naming <words> <path> | calls <names> | trace-sums <repo> <dir> | trace-read <map> <dir> | sourced <repo> <files> | joined <repo> | sourcers <repo> <libs> | fanout <repo> <libs> | depth <repo> <hot> <libs> | close <repo> <touched> <files> <changed> <depth>";
+
 pub fn run(args: &[String]) -> i32 {
     match args {
         [v] if v == "uncomment" => {
-            let Some(text) = stdin("uncomment") else { return 1 };
+            let Some(text) = stdin("uncomment") else {
+                return 1;
+            };
             emit(&agent_core::pick::uncomment(&text));
             0
         }
@@ -168,7 +269,7 @@ pub fn run(args: &[String]) -> i32 {
         [v, names] if v == "calls" => calls(names),
         [v, repo, dir] if v == "trace-sums" => trace_sums(repo, dir),
         [] => usage("pick: no verb"),
-        _ => usage("pick: uncomment | touched <repo> <base> <file> | naming <words> <path> | calls <names> | trace-sums <repo> <dir>"),
+        _ => graph_verb(args).unwrap_or_else(|| usage(USAGE)),
     }
 }
 
@@ -186,11 +287,15 @@ mod tests {
         assert_eq!(code(&["touched", "r", "b"]), crate::EX_USAGE);
         assert_eq!(code(&["calls"]), crate::EX_USAGE);
         assert_eq!(code(&["trace-sums", "r"]), crate::EX_USAGE);
+        assert_eq!(code(&["sourced", "r"]), crate::EX_USAGE);
+        assert_eq!(code(&["close", "r", "t", "f", "c"]), crate::EX_USAGE);
+        assert_eq!(code(&["depth", "r", "40"]), crate::EX_USAGE);
     }
 
     #[test]
     fn no_base_or_no_file_is_the_whole_file() {
         assert_eq!(code(&["touched", ".", "", "x.sh"]), 1);
         assert_eq!(code(&["naming", "w", "/nonexistent/pick-naming.sh"]), 2);
+        assert_eq!(code(&["trace-read", "/nonexistent/map", "/nonexistent"]), 2);
     }
 }

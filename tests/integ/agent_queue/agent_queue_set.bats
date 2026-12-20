@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-queue set: the fields it records and refuses, retask, a project rename, the end reason and the plan phases, review_fix and attribute.
+# agent-queue set: the fields it records and refuses, edit, a project rename, the end reason and the plan phases, review_fix and attribute.
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
 # shard-seconds: 9 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
@@ -131,32 +131,32 @@ load 'common'
   [ "$(sed -n '/^---$/,$p' "$f" | sed 1d)" = s ]
 }
 
-@test "retask replaces a queued item's task from args or stdin and keeps its header; refuses an empty task or a started or done item" {
+@test "edit replaces a queued item's task from args or stdin and keeps its header; refuses an empty task or a started or done item" {
   legacy r "tags: at:2030-01-01T09:00" --project game "expect 16.7"
   f="$(item queued r)"
   head="$(sed '/^---$/q' "$f")"
-  run "$AQ" retask r "expect 85.0" "(17 of 20)"
+  run "$AQ" edit r "expect 85.0" "(17 of 20)"
   assert_success
   [ "$(sed -n '/^---$/,$p' "$f" | sed 1d)" = "expect 85.0 (17 of 20)" ]
   [ "$(sed '/^---$/q' "$f")" = "$head" ]
-  printf 'line one\n---\nline three\n' | "$AQ" retask r
+  printf 'line one\n---\nline three\n' | "$AQ" edit r
   [ "$(sed -n '/^---$/,$p' "$f" | sed 1d)" = $'line one\n---\nline three' ]
   [ "$(sed '/^---$/q' "$f")" = "$head" ]
   run "$AQ" show r
   assert_output --partial "line three"
-  run "$AQ" retask r " "
+  run "$AQ" edit r " "
   assert_failure; assert_output --partial "no task"
   AGENT_QUEUE_NOW=2030-01-01T09:00 "$AQ" move r running
-  run "$AQ" retask r "too late"
+  run "$AQ" edit r "too late"
   assert_failure; assert_output --partial "r is running: its session already has the brief"
   "$AQ" move r done --status ok
-  run "$AQ" retask r "too late"
+  run "$AQ" edit r "too late"
   assert_failure; assert_output --partial "nothing active with slug r"
-  run "$AQ" retask nowhere "x"
+  run "$AQ" edit nowhere "x"
   assert_failure
   # The row is the task's record: an item whose row is not on the board is refused, item untouched.
   "$AQ" add --project game --from "board:game:ar-9" --slug gone "old words"
-  run "$AQ" retask gone "new words"
+  run "$AQ" edit gone "new words"
   assert_failure; assert_output --partial "its board row ar-9 is not open on game, so nothing was rewritten"
   [ "$(sed -n '/^---$/,$p' "$(item queued gone)" | sed 1d)" = "old words" ]
 }

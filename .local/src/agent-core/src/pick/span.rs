@@ -37,6 +37,18 @@ pub struct File {
     pub lines: Vec<Line>,
 }
 
+impl File {
+    /// The quote stack after the last line read.
+    pub fn quotes(&self) -> &[u8] {
+        &self.qs
+    }
+
+    /// Whether the last line read leaves a heredoc open (one with an empty word reads as none, as awk's `hw` did).
+    pub fn in_heredoc(&self) -> bool {
+        self.hw.as_ref().is_some_and(|w| !w.is_empty())
+    }
+}
+
 /// The reader over one or more files, with function ids shared across them in the order read.
 #[derive(Default)]
 pub struct Spans {

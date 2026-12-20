@@ -533,38 +533,15 @@ in_checkout() {
   return 1
 }
 
+# The walk is the store's (cli/remote_cmd.rs): every worker is read at once through fleet-host-panel, each
+# read timed as remote@<host> and its rows printed in roster order as its read ends, so a slow or hung worker
+# costs its own read, never the sum (two at the 45 s guard were 90 s of a 120 s tick, ar-8456). It reads the
+# roster this shell holds (fleet_hosts), and the settings are shell variables, so the call carries them.
 remote_panel_lines() {
-  local name out rc why all='' quiet=() d="$CACHE/remote.d" i
-  local -a names=() pids=()
   fleet_hosts >/dev/null
-  mkdir -p "$d"
-  # Every worker is read at once, each read timed as remote@<host>, and its rows printed in roster order as
-  # its read ends: a slow or hung worker costs its own read, never the sum (two at the 45 s guard were 90 s
-  # of a 120 s tick, ar-8456).
-  while IFS= read -r name; do
-    names+=("$name")
-    prof "remote@$name" fleet_host_panel "$name" > "$d/${#names[@]}" &
-    pids+=("$!")
-  done < <(fleet_peers)
-  for i in "${!names[@]}"; do
-    name="${names[i]}"
-    # Exit 3 is a read with a gap (agent-panel README): keep its rows, and name it so tick does
-    # not log the sessions it missed as gone.
-    rc=0; wait "${pids[i]}" || rc=$?
-    out="$(< "$d/$((i + 1))")"
-    [ "$rc" -eq 3 ] && { unreadable "agent-panel@$name"; echo + >> "$CACHE/blind"; }
-    [ "$rc" -eq 0 ] || quiet+=("$name")
-    if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
-      # ssh exits 255 when the host does not answer; 124 is fleet_host_panel's timeout; any other code is agent-panel's own failure.
-      why="did not answer"; [ "$rc" -eq 255 ] || why="ran agent-panel, which exited $rc"; [ "$rc" -ne 124 ] || why="ran past ${_FH_PANEL_SECS}s"
-      jq -cn --arg h "$name" --arg w "$why" '{host: $h, why: $w}' >> "$CACHE/silent"
-      continue
-    fi
-    [ -z "$out" ] || { printf '%s\n' "$out"; all+="$out"$'\n'; }
-  done
-  printf '%s' "$all" | fleet_panel_publish "$FLEET_PANEL_TTL" "${quiet[@]}" ||
-    echo "fleet-sessions: could not publish $(fleet_panel_file); readers ask the workers instead" >&2
-  return 0
+  FLEET_HOSTS_JSON="${FLEET_HOSTS_JSON-}" FLEET_HOST="$FLEET_HOST" FLEET_HOSTS_GROUP="$FLEET_HOSTS_GROUP" \
+    FLEET_FETCH_SECS="$FLEET_FETCH_SECS" FLEET_SSH_TIMEOUT="$FLEET_SSH_TIMEOUT" FLEET_GATE_LOGS="${FLEET_GATE_LOGS-}" \
+    sess_store remote-panel -- "$CACHE" "$FLEET_PANEL_TTL" "$_FH_PANEL_SECS"
 }
 
 # session_prs <transcript> -> the PRs this session opened or merged, as a JSON array of {repo, number, state,

@@ -77,6 +77,9 @@ pub use split::*;
 mod sweep;
 pub use sweep::*;
 
+mod show;
+pub use show::*;
+
 /// The version a directory's rows are read against: its own sheet's `Version:` line, else, for
 /// a game the playground versions, the playground's ([`projects::version_parent_dir`]).
 pub(crate) fn open_version_for(dir: &Path) -> Option<V> {
