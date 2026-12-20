@@ -1,14 +1,15 @@
-//! The rest of settings.sh's readers, and its two writers of a record (the history and the hook
-//! report): the body of each `agent-core settings <verb>` that the settings.sh function of the same
-//! name wraps. tests/fixtures/settings-answers.jsonl holds every answer to the bash one it replaced.
+//! The rest of the settings layer's readers, and its two writers of a record (the history and the
+//! hook report): the body of each `agent-core settings <verb>`, whose every answer
+//! tests/fixtures/settings-answers.jsonl holds.
 
+use super::ordered::Doc;
 use super::{conf_line, num, path_of, Conf, Form, Paths, Settings};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 /// The env a session's harness sets in its shell, one place for every CLI: Claude Code, Codex,
 /// Gemini, opencode, and a dispatched queue item. Any one of them set makes the run an agent
-/// session's (settings.sh's SETTINGS_AGENT_ENV is this list).
+/// session's (`agent-core settings shell` prints it as SETTINGS_AGENT_ENV).
 pub const AGENT_ENV: &[&str] = &[
     "CLAUDE_CODE_SESSION_ID",
     "CLAUDECODE",
@@ -29,7 +30,7 @@ pub fn agent_session() -> Option<String> {
 }
 
 impl Paths {
-    /// The overrides file's dir as settings.sh spells it: `${SETTINGS_OVERRIDES%/*}`, `.` with no slash.
+    /// The overrides file's dir as bash spells it: `${SETTINGS_OVERRIDES%/*}`, `.` with no slash.
     fn dir(&self) -> String {
         let o = self.overrides.display().to_string();
         o.rfind('/')
@@ -64,7 +65,7 @@ fn fields(line: &str) -> Vec<&str> {
 }
 
 /// The input's lines less blank ones and windows ended by `now`: what `settings` lists and what
-/// settings_write keeps. A malformed row is kept, so it still stops its readers.
+/// the `settings` CLI keeps when it writes. A malformed row is kept, so it still stops its readers.
 pub fn live_rows(text: &str, now: f64) -> String {
     let mut out = String::new();
     for l in records(text) {
@@ -212,8 +213,8 @@ fn set_path(doc: &mut Value, q: &[Value], v: Value) {
     }
 }
 
-/// Days since 1970-01-01 of a civil date (the civil-from-days inverse), as settings.sh's awk counted
-/// them, truncating as awk's int() does.
+/// Days since 1970-01-01 of a civil date (the civil-from-days inverse), truncating toward zero as
+/// awk's int() does.
 fn days(y: i64, m: i64, d: i64) -> i64 {
     let y = y - i64::from(m <= 2);
     (y / 400) * 146097 + (y % 400) * 365 + (y % 400) / 4 - (y % 400) / 100
@@ -334,7 +335,7 @@ impl Settings {
         format!("{}{name}", c.map_or("", |c| c.prefix.as_str()))
     }
 
-    /// The default as settings_default printed it: a plain conf line's value ends in a newline.
+    /// The default as the old bash reader printed it: a plain conf line's value ends in a newline.
     pub fn default_text(&self, key: &str) -> String {
         let plain = self.row(key).filter(|r| r.default.is_none()).and_then(|r| {
             let form = self.confs.get(&r.conf).and_then(|c| c.form);
@@ -387,15 +388,15 @@ impl Settings {
         None
     }
 
-    /// The live overrides of GROUP.* keys for FILE, a json conf: line one a JSON array of
-    /// `[path, value]`, each value as its type (a bool or a number as JSON, the rest a string), then
-    /// FILE's text as read. settings.sh's settings_json_overlay lays them on with jq's setpath, which
-    /// keeps the file's key order: serde_json sorts keys, and fleet-dispatch's `workers` ranks by that
-    /// order. Err on a malformed row of one or when FILE is not JSON.
+    /// FILE, a json conf, with the live overrides of its GROUP.* keys laid on, compact on one line
+    /// in FILE's key order (fleet-dispatch's `workers` ranks by that order): each value as its type
+    /// (a bool or a number as JSON, the rest a string), a later row's path found in the document the
+    /// earlier ones made. Err on a malformed row of one or when FILE is not JSON.
     pub fn json_overlay(&self, group: &str, file: &Path) -> Result<String, String> {
         let rows = self.overrides(group)?;
         let (text, mut doc) = read_json(file)?;
-        let mut sets = Vec::new();
+        let mut out: Doc = serde_json::from_str(&text)
+            .map_err(|e| format!("{} is not JSON: {e}", file.display()))?;
         for (k, v) in rows {
             let Some(q) = path_of(&doc, &self.conf_name(&k)) else {
                 continue;
@@ -409,11 +410,12 @@ impl Settings {
             } else {
                 Value::from(v)
             };
-            // a later row's path is found in the document the earlier ones made, as a jq reduce does
-            set_path(&mut doc, &q, val.clone());
-            sets.push(Value::from(vec![Value::from(q), val]));
+            out.set(&q, &val);
+            set_path(&mut doc, &q, val);
         }
-        Ok(format!("{}\n{text}", Value::from(sets)))
+        serde_json::to_string(&out)
+            .map(|t| t + "\n")
+            .map_err(|e| e.to_string())
     }
 
     /// FILE's bare `name=value` lines (the KPI bars), each value replaced by the live override of
@@ -470,7 +472,7 @@ impl Settings {
         }
     }
 
-    /// One field of KEY's row as settings.sh's tables held it (`type`, `min`, `max`, `values`,
+    /// One field of KEY's row as the registry holds it (`type`, `min`, `max`, `values`,
     /// `conf`, `who`, `rule`, `file`, `reason`, `path`); None for a key or field it lacks.
     pub fn meta(&self, key: &str, field: &str) -> Option<String> {
         let r = self.row(key)?;

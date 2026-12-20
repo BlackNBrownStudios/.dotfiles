@@ -60,12 +60,8 @@ VERBOSE="${CLAUDE_STOP_VERBOSE:-0}"
 REPLAY_LINES="${CLAUDE_STOP_REPLAY_LINES:-40}"
 # Guard per check (seconds). A hung check would otherwise run until Claude Code kills the
 # whole hook, and the post phase (session register, wind-down) would never run.
-# The number is hook.stop.TIMEOUT (settings_get); with the registry unreadable there is no guard (0).
-# The settings lib is sourced by its stowed path, as project-name.sh is: it holds each script's switch,
-# hook.<name>.MODE, and an unreadable one runs every script (script_mode).
-# shellcheck source=/dev/null
-. "$HOME/.local/lib/settings.sh" 2>/dev/null || { hook_mode() { echo deny; }; settings_get() { :; }; hook_report() { :; }; }
-CHECK_TIMEOUT="${CLAUDE_STOP_CHECK_TIMEOUT:-$(settings_get hook.stop.TIMEOUT 2>/dev/null)}"
+# The number is hook.stop.TIMEOUT (`agent-core settings get`); with the registry unreadable there is no guard (0).
+CHECK_TIMEOUT="${CLAUDE_STOP_CHECK_TIMEOUT:-$(agent-core settings get hook.stop.TIMEOUT 2>/dev/null)}"
 TIMEOUT_UNREAD=""
 [[ "$CHECK_TIMEOUT" =~ ^[0-9]+$ ]] || { CHECK_TIMEOUT=0; TIMEOUT_UNREAD=1; }
 
@@ -78,12 +74,12 @@ note() {
 
 # script_mode FILE -> deny, report or off for the stop script FILE: its name less the NN- prefix and
 # .sh, as hook.<name>.MODE (10-git-workflow.sh is hook.git-workflow.MODE). Off skips it; report runs it
-# and logs the block it would have made (hook_report) instead of making it. The old off switch, chmod -x,
+# and logs the block it would have made (agent-core settings hook-report) instead of making it. The old off switch, chmod -x,
 # is gone: bash runs a file whatever its mode.
 script_mode() {
   local n
   n=$(basename "$1" .sh)
-  hook_mode "${n#[0-9][0-9]-}"
+  agent-core settings hook-mode "${n#[0-9][0-9]-}" 2>/dev/null || echo deny
 }
 
 emit() {
@@ -150,7 +146,7 @@ run_post() {
       bash "$s" < <(printf '%s' "$PAYLOAD") >"$out"
       rc=$?
       if [ "$mode" = report ] && { [ "$rc" -ge 2 ] || grep -q '"decision": *"block"' "$out"; }; then
-        hook_report "$(basename "$s" .sh | sed 's/^[0-9][0-9]-//')" "exit $rc: $(head -c 300 "$out")"
+        agent-core settings hook-report "$(basename "$s" .sh | sed 's/^[0-9][0-9]-//')" "exit $rc: $(head -c 300 "$out")" 2>/dev/null
         : >"$out"; rc=0
       fi
       # One decision per Stop: Claude Code parses stdout as one JSON document, so a second block
@@ -166,7 +162,7 @@ run_post() {
       bash "$s" < <(printf '%s' "$PAYLOAD")
       rc=$?
       if [ "$mode" = report ] && [ "$rc" -ge 2 ]; then
-        hook_report "$(basename "$s" .sh | sed 's/^[0-9][0-9]-//')" "exit $rc"
+        agent-core settings hook-report "$(basename "$s" .sh | sed 's/^[0-9][0-9]-//')" "exit $rc" 2>/dev/null
         rc=0
       fi
     fi
@@ -299,7 +295,7 @@ else
     name="${names[$i]}"
     # only an exit that would have blocked is logged and let through: a warn (1) and a timeout (124) keep their own paths
     if [ "${modes[$i]}" = report ] && [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ] && [ "$rc" -ne 124 ]; then
-      hook_report "${name#[0-9][0-9]-}" "exit $rc: $(head -c 300 "$OUT_DIR/$name.err" "$OUT_DIR/$name.out" 2>/dev/null)"
+      agent-core settings hook-report "${name#[0-9][0-9]-}" "exit $rc: $(head -c 300 "$OUT_DIR/$name.err" "$OUT_DIR/$name.out" 2>/dev/null)" 2>/dev/null
       rc=0
     fi
     case $rc in

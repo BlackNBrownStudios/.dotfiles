@@ -9,6 +9,7 @@ use super::git::{self, age_secs, land, nonempty, pass_fill};
 use super::handoffs;
 use super::pass::Pass;
 use crate::json::{self, Value};
+use agent_core::forge::remote::{self, Hosts};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -56,13 +57,23 @@ fn open_refs<'a>(p: &Pass, refs: impl Iterator<Item = &'a str>) -> BTreeSet<Stri
     open
 }
 
-/// A session's claimed PRs (`[{repo, number, ...}]`, so_session_prs canonised) with each one's
+/// A session's claimed PRs (`[{repo, number, ...}]`, so_session_prs' `.prs`) with each one's
 /// `state` and `merged_at` from its repo's store; null for a PR the store's list does not reach.
-/// One compact JSON array.
-pub fn session_prs(p: &Pass, claims: &str) -> String {
-    let Some(Value::Arr(claims)) = json::parse(claims) else {
-        return "[]".into();
+/// One compact JSON array. A Forgejo claim's repo is keyed `host/owner/repo` by the host that
+/// serves html_url, the public ROOT_URL, while the store holds it under the project map's
+/// `forges.forgejo` host, so a claim on any host `hosts` lists is read under the store's
+/// (remote::store_key). None, the row blind, when the map exists and cannot be read (ar-2786).
+pub fn session_prs(p: &Pass, claims: &str, hosts: &Hosts) -> Option<String> {
+    let store = remote::store_host_read(Path::new(p.map))?;
+    let Some(Value::Arr(mut claims)) = json::parse(claims) else {
+        return Some("[]".into());
     };
+    for c in &mut claims {
+        if let Some(r) = c.at("repo").as_str() {
+            let key = remote::store_key(r, &store, hosts);
+            c.put("repo", Value::Str(key));
+        }
+    }
     let mut states: HashMap<String, HashMap<String, Value>> = HashMap::new();
     for c in &claims {
         let Some(repo) = c.at("repo").as_str() else {
@@ -90,7 +101,7 @@ pub fn session_prs(p: &Pass, claims: &str) -> String {
         c.put("merged_at", s.at("mergedAt").clone());
         c
     });
-    Value::Arr(joined.collect()).to_json()
+    Some(Value::Arr(joined.collect()).to_json())
 }
 
 /// `repo \t number \t ci \t head_oid` of the last OPEN PR of `prs` (session_prs JSON) in a repo
@@ -381,15 +392,58 @@ mod tests {
         );
         let c = s.0.to_string_lossy().into_owned();
         let p = pass(&c, &ss);
+        let none = Hosts::default();
         let out = session_prs(
             &p,
             r#"[{"repo":"o/r","number":5},{"repo":"o/r","number":6},{"repo":"o/x","number":1}]"#,
+            &none,
         );
         assert_eq!(
-            out,
-            r#"[{"repo":"o/r","number":5,"state":"MERGED","merged_at":"t"},{"repo":"o/r","number":6,"state":null,"merged_at":null},{"repo":"o/x","number":1,"state":null,"merged_at":null}]"#
+            out.as_deref(),
+            Some(
+                r#"[{"repo":"o/r","number":5,"state":"MERGED","merged_at":"t"},{"repo":"o/r","number":6,"state":null,"merged_at":null},{"repo":"o/x","number":1,"state":null,"merged_at":null}]"#
+            )
         );
-        assert_eq!(session_prs(&p, ""), "[]");
+        assert_eq!(session_prs(&p, "", &none).as_deref(), Some("[]"));
+    }
+
+    // The session_outcomes_prs.bats "so_canon_claims" cases, the rule fleet-sessions now reads here.
+    #[test]
+    fn a_claim_on_a_listed_alias_host_is_read_under_the_stores_host_and_a_broken_map_is_none() {
+        let s = Scratch::new("own-session-canon");
+        let ss = sync(&s.0, "exit 1");
+        let c = s.0.to_string_lossy().into_owned();
+        let map = s.0.join("map.json");
+        std::fs::write(&map, r#"{"forges":{"forgejo":"git.example.test"}}"#).unwrap();
+        let map_s = map.to_string_lossy().into_owned();
+        let p = Pass {
+            map: &map_s,
+            ..pass(&c, &ss)
+        };
+        let hosts = Hosts("git.example.test GIT.public.test".into());
+        let claims = r#"[{"repo":"git.public.test/o/r","number":1},{"repo":"o/r","number":2},{"repo":"git.other.test/o/r","number":3},{"number":4}]"#;
+        let repos = |out: Option<String>| -> Vec<String> {
+            match json::parse(&out.unwrap()) {
+                Some(Value::Arr(v)) => v.iter().map(|c| c.at("repo").text()).collect(),
+                _ => Vec::new(),
+            }
+        };
+        assert_eq!(
+            repos(session_prs(&p, claims, &hosts)),
+            ["git.example.test/o/r", "o/r", "git.other.test/o/r", "null"]
+        );
+        // NEGATIVE CONTROL: no alias list, or no map, rewrites nothing; a broken map is no answer
+        assert_eq!(
+            repos(session_prs(&p, claims, &Hosts::default()))[0],
+            "git.public.test/o/r"
+        );
+        std::fs::remove_file(&map).unwrap();
+        assert_eq!(
+            repos(session_prs(&p, claims, &hosts))[0],
+            "git.public.test/o/r"
+        );
+        std::fs::write(&map, "{not json").unwrap();
+        assert_eq!(session_prs(&p, claims, &hosts), None);
     }
 
     #[test]

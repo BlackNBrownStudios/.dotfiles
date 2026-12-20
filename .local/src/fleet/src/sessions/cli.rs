@@ -30,7 +30,9 @@
 //!   `mark-close SID`, `mark-release SID`, `escalate --bench B SID FACT`, `release-left [CACHE]` (rows on
 //!   stdin; with the pass cache, also each green repo's NIGHTLY entry), `labels-of SID`, `resolve-sid --panel P WHO`, `label --panel P WHO OP...`,
 //!   `prune-labels --grace-h H CELLS`. A refusal exits with the bash function's own code and line.
-//!   `main-rows -- CACHE GRACE_MIN QBLIND`: the pass's NIGHTLY rows (rows, `cli/rows_cmd.rs`).
+//!   `main-rows -- CACHE GRACE_MIN QBLIND`, `checkout-rows -- CACHE MAIN_CACHE TTL` and
+//!   `shared-rows -- CACHE MIN BRANCHES OWN TEST_FAILURES POOL_FAILURES`: the pass's NIGHTLY,
+//!   CHECKOUT and SHARED rows (rows, `cli/rows_cmd.rs`).
 //! - The fact reads (facts): `pending-asks --root R` (exit 1 when the store cannot be read);
 //!   `heavy-panes --assess A`,
 //!   `restored-panes` and `parked-lines --dir D` (panel rows on stdin), `quiet-before HOST PANE
@@ -201,7 +203,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "chain-hold" | "dispatch-tag" | "row-plan" | "plan-facts" => items_op(c),
         "plan-pointer" | "plan-items" => plan_cmd::op(c),
         "row-waits" | "row-asks" | "row-item" => row_cmd::op(c),
-        "main-rows" => rows_cmd::op(c),
+        "main-rows" | "checkout-rows" | "shared-rows" => rows_cmd::op(c),
         "runs-all" | "branch-runs" | "gate-ci" | "open-pr-ci" => runs_op(c),
         "repo-prs" | "prs-prefetch" | "prs-fill" | "landing-of" | "board-feed" => fills_op(c),
         "pr-states" | "session-prs" | "sibling-pr" | "inflight-done" | "item-open-prs" => {
@@ -1237,7 +1239,15 @@ fn own_prs_op(c: &Call) -> Result<i32, String> {
         }
         "session-prs" => {
             exactly(c, 0)?;
-            emit(own_prs::session_prs(&p, &c.stdin_text()?));
+            let hosts = agent_core::forge::remote::Hosts::from_env();
+            match own_prs::session_prs(&p, &c.stdin_text()?, &hosts) {
+                Some(prs) => emit(prs),
+                None => {
+                    p.unreadable("PR claims (project map)");
+                    p.blind_row();
+                    emit("[]");
+                }
+            }
         }
         "sibling-pr" => {
             let [dir, prs] = words(c)?;

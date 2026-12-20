@@ -229,9 +229,9 @@ load 'main'
   export MAX_LOAD=0.7
   run room_share 100 2 16 4
   assert_output 46
-  run cpuset_count 0-5,8-13
+  run dispatch_store cpuset-count 0-5,8-13
   assert_output 12
-  run cpuset_count 'x'
+  run dispatch_store cpuset-count 'x'
   assert_output ''
 }
 

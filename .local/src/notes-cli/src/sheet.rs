@@ -34,6 +34,9 @@ pub(crate) type V = (u32, u32, u32);
 pub(crate) const TASKS: &str = "Tasks";
 /// The heading TEXT of the section above it.
 pub(crate) const INBOX: &str = "Inbox";
+/// The lead section: the lines above a file's first `## ` heading, under its `# ` title and any
+/// frontmatter. A capture file (`captures/<date>.md`) keeps its lines there.
+pub(crate) const LEAD: &str = "";
 /// The heading TEXT of the section held rows wait in, off the board (module doc).
 pub(crate) const WAITING: &str = "Waiting";
 /// The sections a live row sits in, Tasks first: what a row's identity is read from.
@@ -216,7 +219,7 @@ pub(crate) fn inbox_lines(content: &str) -> Vec<InboxLine> {
 /// so a paragraph break in its details stays in it.
 pub(crate) fn lines_in(content: &str, heading: &str) -> Vec<InboxLine> {
     let lines: Vec<&str> = content.lines().collect();
-    let Some(span) = md::section_span(&lines, heading) else {
+    let Some(span) = span_of(&lines, heading) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -253,6 +256,28 @@ pub(crate) fn lines_in(content: &str, heading: &str) -> Vec<InboxLine> {
     out
 }
 
+/// The body of `## <heading>`, or with [`LEAD`] the lines above the first `## `, after a leading
+/// `---` frontmatter block and a `# ` title.
+fn span_of(lines: &[&str], heading: &str) -> Option<std::ops::Range<usize>> {
+    if heading != LEAD {
+        return md::section_span(lines, heading);
+    }
+    let mut start = 0;
+    if lines.first().map(|l| l.trim_end()) == Some("---") {
+        start = lines[1..]
+            .iter()
+            .position(|l| l.trim_end() == "---")
+            .map_or(lines.len(), |k| k + 2);
+    }
+    while lines.get(start).is_some_and(|l| l.trim().is_empty()) {
+        start += 1;
+    }
+    if lines.get(start).is_some_and(|l| l.starts_with("# ")) {
+        start += 1;
+    }
+    Some(start..md::section_end(lines, start))
+}
+
 /// `content` with `block` at the end of `## Inbox`, the section added above `## Tasks` (or at
 /// the foot of a sheet with neither) when the sheet has none. Oldest first, so the triager
 /// files in the order the human wrote.
@@ -263,10 +288,7 @@ pub(crate) fn put_in_inbox(content: &str, block: &[String]) -> String {
 /// `content` with `block` at the end of `## <heading>`, placed as [`put_in_inbox`] places it.
 pub(crate) fn put_in(content: &str, heading: &str, block: &[String]) -> String {
     let refs: Vec<&str> = content.lines().collect();
-    let (inbox, tasks) = (
-        md::section_span(&refs, heading),
-        md::section_span(&refs, TASKS),
-    );
+    let (inbox, tasks) = (span_of(&refs, heading), md::section_span(&refs, TASKS));
     let mut lines: Vec<String> = refs.iter().map(|l| (*l).to_string()).collect();
     let at = match inbox {
         Some(span) => {

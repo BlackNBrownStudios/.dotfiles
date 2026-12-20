@@ -21,13 +21,11 @@ case $(jq -r '.tool_name // empty' <<<"$INPUT" 2>/dev/null) in
     case "$edit_path" in */.agent/plans/*.md | */.claude*/plans/*.md) ;; *) exit 0 ;; esac ;;
 esac
 # hook.plan-standard.MODE: off does nothing, report logs the gaps it would have denied on and allows
-# shellcheck source=/dev/null
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.local/lib/settings.sh" 2>/dev/null || hook_mode() { echo deny; }
-MODE=$(hook_mode plan-standard)
+MODE=$(agent-core settings hook-mode plan-standard 2>/dev/null || echo deny)
 [ "$MODE" != off ] || exit 0
 # deny <reason>: the PreToolUse deny, or in report mode the logged line and an allow.
 deny() {
-  [ "$MODE" != report ] || { hook_report plan-standard "$1"; exit 0; }
+  [ "$MODE" != report ] || { agent-core settings hook-report plan-standard "$1" 2>/dev/null; exit 0; }
   # gate: hook-plan-standard
   jq -nc --arg r "$1" \
     '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $r}}'

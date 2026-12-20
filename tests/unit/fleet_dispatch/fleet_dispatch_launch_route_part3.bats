@@ -145,9 +145,9 @@ load 'main'
   assert_equal "$(pass_order "$items" | jq -r .slug | tr '\n' ' ')" 'r1 h1 u1 p1 c1 '
   # Negative control: behind an after: the same phase is a chain item and goes ahead of the short one.
   assert_equal "$(pass_order "$(jq -c 'if .slug == "p1" then .after = "x" else . end' <<<"$items")" | jq -r .slug | tr '\n' ' ')" 'r1 h1 p1 u1 c1 '
-  # Input jq cannot read is named and passed on in queue order, never dropped.
+  # Input the store op cannot read is named and passed on in queue order, never dropped.
   run pass_order 'not json'
-  assert_output --partial 'pass_order: jq could not read'
+  assert_output --partial 'pass_order: the queue items could not be read'
   assert_output --partial 'not json'
 }
 

@@ -94,6 +94,7 @@ Sync is event-driven by a Forgejo push webhook -> in-cluster `notes-sync-bridge`
 | `notes inbox` | Triage view of the dated captures (`captures/<date>.md`, `<date>-analysis.md`): pending captures oldest-first with age + title, stale (>=14d) flagged. No subcommand = `list`. |
 | `notes inbox add "<text>"` | Quick-capture from the terminal - append a timestamped bullet to today's `captures/<date>.md` (creates it with a header if new). |
 | `notes inbox archive <file> \| --stale \| --before D` | Drain triaged captures into `captures/_archive/` so the active view only shows what still needs processing. Pick exactly one selector. |
+| `notes inbox show\|edit\|drop\|restore\|dropped` | Work one capture line, oldest file first (`drop` needs `--why`; it moves to that file's `## Dropped`). The outbox answers the same verbs (`notes outbox drop --why ...`). Contract: `~/.local/src/docs/stores.md`. |
 | `notes backlog [--add]` | Tidy the backlog (sweep `- [x]` -> `## Done`, restamp day counts), print its path; `--add` files stdin task lines there (nvim `<leader>tb`). Shell alias `backlog` opens it in nvim. |
 | `notes zettel new "<title>"` | Create `permanent/<YYYYMMDDThhmm>-<slug>.md` with frontmatter. Alias: `zk`. Human only: nothing else writes `permanent/` (README "One home per fact"). |
 | `notes index [--rebuild]` | Scan `[[wikilinks]]`; report or regenerate `index/backlinks.md` + `index/moc.md`. |

@@ -19,8 +19,6 @@
 #   stage_hold <stage>   the stage's hold resource on stdout; rc 1 and why on stderr when the registry cannot say.
 #   stage_ids            each stage id with a hold, one a line, in registry order (intake names none: no switch).
 
-_STAGE_HOLD_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
-
 stage_file() { printf '%s\n' "${AGENT_FLOW_FILE:-$HOME/.config/agentctl/flow.json}"; }
 
 stage_hold() {
@@ -29,16 +27,16 @@ stage_hold() {
     { echo "stage_held: the stage registry $f names no hold for stage $1" >&2; return 1; }
 }
 
-# stage_in_loop: rc 0 while human.in_loop is on, the value in force: settings_get when the caller sourced settings.sh
-# (fleet-dispatch: a pass asked about 10 times, 40 ms a `settings` run), else `settings get` ($STAGE_SETTINGS_BIN,
-# else the settings beside this file's bin dir). Anything it cannot read is off, with the fault on stderr.
+# stage_in_loop: rc 0 while human.in_loop is on, the value in force: `agent-core settings get` (fleet-dispatch: a pass
+# asked about 10 times, 40 ms a `settings` run), else `settings get` at $STAGE_SETTINGS_BIN when a test names one.
+# Anything it cannot read is off, with the fault on stderr.
 stage_in_loop() {
   local v
-  if [ -z "${STAGE_SETTINGS_BIN-}" ] && declare -F settings_get >/dev/null; then
-    # settings_get prints the value, or nothing and why on stderr
-    v=$(settings_get human.in_loop 2>&1)
+  if [ -z "${STAGE_SETTINGS_BIN-}" ]; then
+    # get prints the value, or nothing and why on stderr
+    v=$(agent-core settings get human.in_loop 2>&1)
     case $v in on) return 0 ;; off) return 1 ;; esac
-  elif v=$("${STAGE_SETTINGS_BIN:-$_STAGE_HOLD_DIR/../bin/settings}" get human.in_loop 2>&1); then
+  elif v=$("$STAGE_SETTINGS_BIN" get human.in_loop 2>&1); then
     [ "$v" = on ]
     return
   fi

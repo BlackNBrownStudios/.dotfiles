@@ -13,14 +13,14 @@
 //!   `watch-row W`, `watch-fault W`, `watch-title W SINCE`,
 //!   `triage-route` (rows on stdin), `triage-lookup KEY...`, `triage-coverage --agents DIR
 //!   --skill-cmd CMD [--count]`; and with none of them, `watch-key TITLE`.
-//! - `finding-limits --defaults JSON --overrides JSON`: the defaults with each override that is a number over them.
+//! - `finding-limits --kpi FILE`: findings::DEFAULTS with each kpi-thresholds `finding_<name>=<number>` of FILE over them.
 //! - `finding-facts --now EPOCH --every S --prom FILE --merges FILE --progress FILE`: the facts the
 //!   rules read, from the three snapshots, merge_rows' text and the progress samples.
 //! - `finding-rows --limits JSON --required JSON`: the rows firing over the facts on stdin.
 //! - `finding-stamp --now EPOCH --limits JSON --prior FILE`: the rows on stdin with their episodes.
 //! - `finding-blind --scope S --source S --conclusion S`: one unstamped blind row.
 //! - `findings-open --now EPOCH --limits JSON --store FILE --pass FILE`: the open findings.
-//! - `loop-episodes --now EPOCH --since EPOCH --limits JSON --findings FILE --responses FILE`.
+//! - `loop-episodes --now EPOCH --since EPOCH --kpi FILE --findings FILE --responses FILE`.
 //! - `health-rows` and `health-coverage`: fleet-bench health's join, reds_ops.rs.
 //! - sample.sh's readers over the progress, estimates and scores files (missing estimates or scores
 //!   read as empty, missing progress fails), one JSON line a value: `new-estimates --now EPOCH
@@ -112,8 +112,8 @@ mod band4;
 mod bash_fns;
 mod eta;
 use super::{
-    board, churn, findings, flow, forecast, kpi, live, outcomes, pipeline, prom, prs, queue,
-    requests, review, routes, sample, startup,
+    board, churn, flow, forecast, kpi, live, outcomes, pipeline, prom, prs, queue, requests,
+    review, routes, sample, startup,
 };
 use crate::call::Call;
 use crate::json;
@@ -122,6 +122,7 @@ use std::path::Path;
 
 mod chain;
 mod events_cmd;
+mod findings_cmd;
 mod finished_cmd;
 mod leadops;
 mod models_cmd;
@@ -332,13 +333,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
             let (feed, items) = (first_at(c, "--feed")?, first_at(c, "--items")?);
             print(&board::tree(&feed, &items, t))?;
         }
-        "finding-limits" => op_limits(c)?,
-        "finding-facts" => op_facts(c)?,
-        "finding-rows" => op_rows(c)?,
-        "finding-stamp" => op_stamp(c)?,
-        "finding-blind" => op_blind(c)?,
-        "findings-open" => op_open(c)?,
-        "loop-episodes" => op_loop(c)?,
+        _ if findings_cmd::op(c)? => {}
         _ if sample_op(c)? || eta::op(c)? || prom_op(c)? || bash_fns::op(c)? || band4::ops(c)? => {}
         _ if super::reds_ops::op(c)? || report::op(c)? || super::rules_ops::op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
@@ -416,84 +411,9 @@ pub(super) fn values_of(c: &Call, flag: &str) -> Result<Vec<json::Value>, Fail> 
     board::values(Path::new(need(c, flag)?)).map_err(Fail::Read)
 }
 
-fn limits_of(c: &Call) -> Result<findings::Limits, Fail> {
-    findings::Limits::parse(need(c, "--limits")?).map_err(Fail::Read)
-}
-
 /// One compact value a line.
-fn print_lines(vs: &[json::Value]) -> Result<(), Fail> {
+pub(super) fn print_lines(vs: &[json::Value]) -> Result<(), Fail> {
     print(&vs.iter().map(|v| v.to_json() + "\n").collect::<String>())
-}
-
-/// finding-limits: the defaults with each override that is a number over them.
-fn op_limits(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--defaults", "--overrides"])?;
-    let json_of = |flag: &str| -> Result<json::Value, Fail> {
-        let text = need(c, flag)?;
-        json::parse(text).ok_or_else(|| Fail::Read(format!("finding-limits: {flag} is not JSON")))
-    };
-    let (d, o) = (json_of("--defaults")?, json_of("--overrides")?);
-    print_lines(&[findings::limits(&d, &o).map_err(Fail::Read)?])
-}
-
-fn op_facts(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--now", "--every", "--prom", "--merges", "--progress"])?;
-    let (t, every) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--every")?);
-    let merges = text_of(Some(need(c, "--merges")?))?;
-    let (prom, progress) = (
-        values_of(c, "--prom")?,
-        text_of(Some(need(c, "--progress")?))?,
-    );
-    // parsed row by row and dropped unless live: a day of samples is tens of thousands of rows
-    let rows = json::stream(&progress).map(|r| {
-        r.map(|(v, _)| v)
-            .map_err(|_| "--progress: not JSON".to_string())
-    });
-    let f = findings::facts(t, every as f64, prom, &merges, rows).map_err(Fail::Read)?;
-    print_lines(&[f])
-}
-
-fn op_rows(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--limits", "--required"])?;
-    let req = json::parse(need(c, "--required")?)
-        .ok_or("finding-rows: --required is not JSON".to_string())?;
-    let l = limits_of(c)?;
-    print_lines(&findings::rows(&stdin_value()?, &l, &req))
-}
-
-fn op_stamp(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--now", "--limits", "--prior"])?;
-    let (t, l) = (whole::<i64>(c, "--now")?, limits_of(c)?);
-    let prior = values_of(c, "--prior")?;
-    let rows = stdin_values()?;
-    print_lines(&findings::stamp(rows, &prior, t, &l))
-}
-
-fn op_blind(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--scope", "--source", "--conclusion"])?;
-    let (scope, source) = (need(c, "--scope")?, need(c, "--source")?);
-    print_lines(&[findings::blind(scope, source, need(c, "--conclusion")?)])
-}
-
-fn op_open(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--now", "--limits", "--store", "--pass"])?;
-    let t = whole::<i64>(c, "--now")?;
-    // findings.last as `$((t - ${last:-0}))` read it: missing or no number is never
-    let last = std::fs::read_to_string(need(c, "--pass")?).ok();
-    let last = last.and_then(|s| s.trim().parse().ok()).unwrap_or(0);
-    let store = values_of(c, "--store")?;
-    print_lines(&findings::open(&store, t, last, &limits_of(c)?))
-}
-
-fn op_loop(c: &Call) -> Result<(), Fail> {
-    flags_only(
-        c,
-        &["--now", "--since", "--limits", "--findings", "--responses"],
-    )?;
-    let (t, since) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--since")?);
-    let (f, r) = (values_of(c, "--findings")?, values_of(c, "--responses")?);
-    let eps = findings::loop_episodes(&f, &r, t, since, &limits_of(c)?).map_err(Fail::Read)?;
-    print_lines(&eps)
 }
 
 /// sample.sh's readers; false for an op that is not one.
@@ -1439,51 +1359,13 @@ mod tests {
     }
 
     #[test]
-    fn a_finding_op_without_its_flags_is_a_usage_error_and_a_bad_file_exits_1() {
-        assert_eq!(run_args(&["finding-blind", "--scope", "s"]), EX_USAGE);
-        assert_eq!(run_args(&["finding-rows", "--required", "[]"]), EX_USAGE);
-        assert_eq!(run_args(&["finding-stamp", "--now", "x"]), EX_USAGE);
-        assert_eq!(
-            run_args(&["findings-open", "--now", "1", "--extra", "1"]),
-            EX_USAGE
-        );
-        assert_eq!(run_args(&["loop-episodes", "--now", "1"]), EX_USAGE);
+    fn a_health_op_without_its_flags_is_a_usage_error_and_an_unreadable_file_exits_1() {
         assert_eq!(run_args(&["health-rows", "--parts", "/p"]), EX_USAGE);
-        let s = Scratch::new("bench-cli-findings");
-        write(&s.0.join("bad.jsonl"), "{\"epoch\":\n");
-        let bad = s.0.join("bad.jsonl").display().to_string();
-        let lim = r#"{"finding_clear_min":60}"#;
-        assert_eq!(
-            run_args(&[
-                "findings-open",
-                "--now",
-                "1",
-                "--limits",
-                lim,
-                "--store",
-                &bad,
-                "--pass",
-                &bad
-            ]),
-            1,
-            "a limits object short of a bar"
-        );
+        let s = Scratch::new("bench-cli-health");
         let missing = s.0.join("none").display().to_string();
         assert_eq!(
             run_args(&["health-rows", "--parts", &missing, "--tags", &missing]),
             1
-        );
-        assert_eq!(
-            run_args(&[
-                "finding-blind",
-                "--scope",
-                "s",
-                "--source",
-                "x",
-                "--conclusion",
-                "c"
-            ]),
-            0
         );
     }
 }

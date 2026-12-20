@@ -47,7 +47,7 @@
     "research": {"writers": [".local/bin/research-pick", "skill:deep-research", "skill:deep-research-code"], "holds": "research reports and the nightly picks"},
     "reviews": {"writer": ".local/bin/review-findings", "holds": "the code-review findings log"},
     "sessions": {"writers": [".claude/hooks/stop-post.d/80-session-register.sh", ".local/src/tmux/wind-down.sh", ".local/bin/sessions", "skill:wind-down"], "holds": "the session registry and wind-down notes"},
-    "settings": {"writers": [".local/lib/settings.sh", ".claude/hooks/hooklib.py"], "holds": "setting overrides, their history and the report-mode hook lines"},
+    "settings": {"writers": [".local/src/agent-core/src/settings/ops.rs", ".claude/hooks/hooklib.py"], "holds": "setting overrides, their history and the report-mode hook lines"},
     "shepherd": {"writers": [".local/src/fleet-sessions/lib/state.sh", ".local/src/fleet/src/shepherd/ledger.rs", ".githooks/post-checkout"], "holds": "the shepherd ledger, logs, labels and rundowns"},
     "spin-down": {"writers": [".local/src/tmux/wind-down.sh", ".claude/hooks/stop-post.d/95-wind-down.sh"], "holds": "this machine's spin-down requests, fired markers and fire.log"},
     "telemetry": {"writers": [".config/shared-hooks/startup-telemetry.sh", "private:.local/bin/agentctl-worktree-gc", "private:.local/bin/agentctl-log-rotate"], "holds": "Claude startup rows and worktree-gc logs"},
