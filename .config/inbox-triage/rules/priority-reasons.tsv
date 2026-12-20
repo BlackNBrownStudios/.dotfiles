@@ -9,8 +9,8 @@ access-hole	high	it closes a hole that lets the wrong person in or out: a missin
 runtime-fault	high	an agent-runtime fault that happens now or recurs and gives a wrong state, a false page or nudge, or lost or stuck work (dispatch, sessions, views, notes rows, its own telemetry and CI gates)
 firing-alert	high	a fleet alert fires now; only fleet-triage triage gives it, to the one check(alert) row it files per alert, which closes when the alert clears; the board's daily cap holds it like any row
 feature	normal	a feature or improvement with a named benefit (what gets better, for whom) that nothing waits on
-fault	normal	a fault that is not blocking anyone, with a named benefit in the fix
-epic-turn	normal	epic work in its turn: real work with a named benefit that is next in its epic
+fault	normal	a fault that is not blocking anyone, with a named benefit in the fix; a pass a plan phase's own session splits that phase into is epic-turn, not fault
+epic-turn	normal	epic work in its turn: real work with a named benefit that is next in its epic, or a pass a plan phase's own session splits that phase into (a focus pass over its rows)
 sot	normal	source-of-truth or efficiency work: it removes a second copy of a fact, a second reader of one, or a gate with no number behind it
 upkeep	low	a tidy-up, a cleanup with a stated cost it removes, a re-measure, or a chore such as a config setting on one more machine
 minor-fault	low	a fault the priority table lists as low: a flake in a non-required job, deploy drift, stale wording, a missing dashboard

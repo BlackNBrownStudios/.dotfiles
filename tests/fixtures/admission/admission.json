@@ -116,7 +116,7 @@
       "id": "notes-gate-split",
       "layer": "notes-cli",
       "who": "a session's follow-up",
-      "trigger": "#from/<id> names a row a plan filed and the reason is fault or epic-turn",
+      "trigger": "#from/<id> names a row a plan filed and the reason is epic-turn (a normal fault from it is a phase or an improvement, ar-10721)",
       "skips": "gate",
       "reason": "a plan phase's own pass, not polish (ar-5824)",
       "owner": "human",
