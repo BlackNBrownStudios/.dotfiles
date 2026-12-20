@@ -157,6 +157,26 @@ fn idle_h(t: i64, at: &Value) -> Result<Value, String> {
     Ok(n(((t - epoch(at)?) as f64 / 3600.0).floor()))
 }
 
+/// The hours a running owner has held a PR without landing it: from the later of the PR's last commit
+/// and the item's start. The hours before the item ran are pr-stranded's, and a lander started minutes
+/// ago is no stall (ar-10910: adopted bnb-game-servers#67, idle 350h, read blocked 6 minutes into its
+/// lander's run). A start that does not parse (empty, an offset epoch rejects) keeps the commit clock
+/// rather than failing every PR's class.
+fn ran_h(p: &Value, t: i64) -> Value {
+    let idle = p.at("idle_h").clone();
+    match p.at("owner").at("started") {
+        s @ Value::Str(_) if p.at("owner").at("state").as_str() == Some("running") => idle_h(t, s)
+            .map_or(idle, |r| {
+                if json::cmp(&r, &idle) == Ordering::Less {
+                    r
+                } else {
+                    idle
+                }
+            }),
+        _ => idle,
+    }
+}
+
 /// One open PR with its idle hours, owner and class: mirror, off, aged, stranded, blocked or none.
 /// A mirror PR is a GitHub PR of a repo whose canonical forge is Forgejo: no item can name it (a
 /// bare ref names the Forgejo PR), and the fleet never lands one, so it is never stranded or
@@ -184,21 +204,10 @@ fn class_pr(
     // A green PR whose running item has not landed it past blocked_h is stuck too: a live item is no
     // proof of progress. On 2026-12-15, 30 such PRs sat 1 to 6 days after a forge outage while every
     // watch read their running item as the owner at work. One the human merges waits on them.
-    // Its clock runs from the later of the PR's last commit and the item's start: the hours before the
-    // item ran are pr-stranded's, and a lander started minutes ago is no stall (ar-10910: adopted
-    // bnb-game-servers#67, idle 350h, read blocked 6 minutes into its lander's run).
-    // A start that does not parse (empty, an offset epoch rejects) keeps the commit clock rather than
-    // failing every PR's class.
-    let ran_h = match p.at("owner").at("started") {
-        s @ Value::Str(_) if state == "running" => {
-            idle_h(t, s).unwrap_or_else(|_| p.at("idle_h").clone())
-        }
-        _ => p.at("idle_h").clone(),
-    };
     let unlanded = checks == Some("SUCCESS")
         && state == "running"
         && *p.at("owner").at("human_merges") != Value::Bool(true)
-        && json::cmp(&ran_h, b.at("blocked_h")) != Ordering::Less;
+        && json::cmp(&ran_h(&p, t), b.at("blocked_h")) != Ordering::Less;
     // A PR in GitHub's merge queue is landing with no session, whatever its item or head's rollup
     // reads: #6074 sat at queue position 1 with its running item's session ended and was classed
     // blocked (ar-10350).
@@ -334,6 +343,37 @@ mod tests {
 {"repo":"o/a","branch":"new","sha":"t","commit":"2026-12-07T23:00:00Z","kind":"salvage"}"#;
 
     #[test]
+    fn a_running_items_unlanded_clock_starts_at_the_later_of_commit_and_start() {
+        // the PR's last commit is 5h old at 1_796_688_000
+        let class = |started: &str| {
+            let r = PrsIn {
+                prs: vals(
+                    r#"{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}"#,
+                ),
+                items: vals(&format!(
+                    r#"{{"slug":"i","state":"running","pr":"o/a#1","started":"{started}"}}"#
+                )),
+                branches: Vec::new(),
+                lim: one("{}"),
+                off: Vec::new(),
+                forgejo: Vec::new(),
+                mergeable: Vec::new(),
+            };
+            prs(1_796_688_000, &r).unwrap().at("prs").items()[0]
+                .at("class")
+                .clone()
+        };
+        // its item started 4.5h ago: past the bound
+        assert_eq!(class("2026-12-07T19:30:00Z"), Value::Str("blocked".into()));
+        // started before the commit: the commit clock
+        assert_eq!(class("2026-12-01T00:00:00Z"), Value::Str("blocked".into()));
+        // a start that does not parse keeps the commit clock, never failing the read
+        assert_eq!(class(""), Value::Str("blocked".into()));
+        // NEGATIVE CONTROL (ar-10910): idle 5h, but its item started 1h ago, so the lander has not stalled
+        assert_eq!(class("2026-12-07T23:00:00Z"), Value::Str("none".into()));
+    }
+
+    #[test]
     fn a_green_pr_its_running_item_never_lands_is_blocked_unless_the_human_merges_it() {
         let pr = r#"{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}"#;
         let class = |items: &str, at: i64| {
@@ -353,30 +393,6 @@ mod tests {
         let running = r#"{"slug":"i","state":"running","pr":"o/a#1"}"#;
         // idle 5h, past blocked_h: a live item is no proof anyone lands it
         assert_eq!(class(running, 1_796_688_000), Value::Str("blocked".into()));
-        // its item started 4.5h ago: past the bound from the later of commit and start
-        assert_eq!(
-            class(
-                r#"{"slug":"i","state":"running","pr":"o/a#1","started":"2026-12-07T19:30:00Z"}"#,
-                1_796_688_000
-            ),
-            Value::Str("blocked".into())
-        );
-        // NEGATIVE CONTROL (ar-10910): idle 5h, but its item started 1h ago, so the lander has not stalled
-        assert_eq!(
-            class(
-                r#"{"slug":"i","state":"running","pr":"o/a#1","started":"2026-12-07T23:00:00Z"}"#,
-                1_796_688_000
-            ),
-            Value::Str("none".into())
-        );
-        // a start that does not parse keeps the commit clock, never failing the read
-        assert_eq!(
-            class(
-                r#"{"slug":"i","state":"running","pr":"o/a#1","started":""}"#,
-                1_796_688_000
-            ),
-            Value::Str("blocked".into())
-        );
         // NEGATIVE CONTROLS: idle 3h is under the bound, a queued item waits its turn, and the human merges a pr_owner: human or legal-pr PR
         assert_eq!(
             class(running, 1_796_688_000 - 7_200),
