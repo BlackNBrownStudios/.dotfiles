@@ -77,7 +77,7 @@
 //!   - the PR store fills (fills): `repo-prs -- KEY` (the list, exit the store's code),
 //!     `prs-prefetch`, `prs-fill -- DIR KEY`, `landing-of -- DIR REPO`, `board-feed`;
 //!   - the PRs a session or its items hold (own_prs): `pr-states -- REPO` (exit 1 for a repo the
-//!     store cannot answer for), `session-prs` (claims on stdin), `sibling-pr -- DIR PRS`,
+//!     store cannot answer for), `session-prs -- TRANSCRIPT` (its claims, `[]` with no file), `sibling-pr -- DIR PRS`,
 //!     `inflight-done`, and over the queue lines on stdin `item-open-prs -- OWN`;
 //!   - the handed-on reads (handed): `gated-row-owner -- ROW REPO PR`, and over the queue lines
 //!     on stdin `handed-item -- ANSWER REL STATE CLONE XR PR DIRTY IN_PR JOB SID ME [ROW]`,
@@ -1242,12 +1242,26 @@ fn own_prs_op(c: &Call) -> Result<i32, String> {
             emit(crate::json::Value::Arr(states).to_json());
         }
         "session-prs" => {
-            exactly(c, 0)?;
-            let hosts = agent_core::forge::remote::Hosts::from_env();
-            match own_prs::session_prs(&p, &c.stdin_text()?, &hosts) {
-                Some(prs) => emit(prs),
-                None => {
-                    p.unreadable("PR claims (project map)");
+            let [path] = words(c)?;
+            let path = std::path::Path::new(path);
+            if !path.is_file() {
+                emit("[]");
+                return Ok(0);
+            }
+            let joined = match agent_core::transcript::prs::session_prs(path) {
+                Err(e) => {
+                    eprintln!("fleet-sessions: session-prs: {e}");
+                    Err("PR claims")
+                }
+                Ok(claims) => {
+                    let hosts = agent_core::forge::remote::Hosts::from_env();
+                    own_prs::session_prs(&p, &claims, &hosts).ok_or("PR claims (project map)")
+                }
+            };
+            match joined {
+                Ok(prs) => emit(prs),
+                Err(what) => {
+                    p.unreadable(what);
                     p.blind_row();
                     emit("[]");
                 }

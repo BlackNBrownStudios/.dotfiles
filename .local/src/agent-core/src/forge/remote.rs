@@ -308,9 +308,8 @@ pub fn store_host_read(map: &Path) -> Option<String> {
 /// One PR-store key with a Forgejo alias host mapped to the store's (session-outcomes.sh
 /// so_store_key): a transcript prints the host that serves html_url, so every host `hosts` lists is
 /// an alias of `store`, and a `host/owner/repo` key on one gets `store` for its host. Any other key,
-/// or no store host, comes back as given. fleet-sessions' session_prs maps a transcript's claims
-/// by it; so_canon_claims still holds the same rule in jq for agentctl-session-outcomes until P201
-/// ports it, and the cases below are its bats cases.
+/// or no store host, comes back as given. fleet-sessions' session_prs and fleet-forge canon-claims
+/// (agentctl-session-outcomes) map a transcript's claims by it.
 pub fn store_key(key: &str, store: &str, hosts: &Hosts) -> String {
     let parts: Vec<&str> = key.split('/').collect();
     let aliased = parts.len() == 3

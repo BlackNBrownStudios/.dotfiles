@@ -3,8 +3,8 @@
 #
 # machine-mode.sh - the machine mode in force, the level it sets and the clock hours, for every
 # script that reads them: machine-mode (the one writer of the mode) and fleet-dispatch, which scales
-# its start limit by the level where it reads it. claude-acct reads the mode and level through the
-# Rust twin, agent_core::machine_mode, which has the modes and levels files built in.
+# its start limit by the level where it reads it. The scaling is agent_core::machine_mode, through
+# `agent-core machine-mode scale` (level_scale below); claude-acct calls the same module in process.
 #
 # The clock: the hours file names the day's parts, each a window and the mode it runs in.
 #
@@ -12,6 +12,12 @@
 # one set is no longer listed. Its level is that row's level column. What a level multiplies is
 # the levels file; the confs keep their own numbers as the mid baseline. Usage and
 # troubleshooting: .local/src/docs/machine-mode.md
+#
+# The rest stays bash (keep: the writer CLI's own reads of the modes, hours and state files, of
+# fleet-presence, and current_mode and machine_level). The CLI and machine-clock.timer run on every
+# host, one with no fleet binary included, so the mode and level read there needs no build;
+# machine_level.bats pins both to `agent-core machine-mode mode` and `level`. Only fleet-dispatch,
+# a fleet host, scales by the level, so level_scale fails with 127 and the build hint without one.
 
 # shellcheck source=agent-store.sh
 declare -F store_dir >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
@@ -56,6 +62,18 @@ clock_part() {
 # human_here -> rc 0 unless fleet-presence says away. Unreadable counts as here: the slower rate.
 human_here() { case "$(fleet-presence 2>/dev/null)" in away*) return 1 ;; esac; return 0; }
 
+# _mm_core VERB ARGS... - one `agent-core machine-mode` call on this shell's files, passed by name
+# so an unexported one in the caller's shell still reaches it.
+_mm_core() {
+  command -v agent-core >/dev/null || {
+    echo "machine-mode: agent-core is not on PATH; build it: cargo build --release --features front --manifest-path ~/.dotfiles/.local/src/fleet/Cargo.toml" >&2
+    return 127
+  }
+  MACHINE_MODE_MODES="$MACHINE_MODE_MODES" MACHINE_MODE_LEVELS="$MACHINE_MODE_LEVELS" \
+    MACHINE_MODE_STATE="${MACHINE_MODE_STATE-}" agent-core machine-mode "$@"
+}
+
+# current_mode -> the mode in force
 current_mode() {
   local m
   m="$(state_value MACHINE_MODE)"
@@ -70,30 +88,8 @@ machine_level() {
 }
 
 # level_scale KEY VALUE [KEY VALUE ...] -> each VALUE scaled by the current level's factor for
-# its KEY, space-separated, in one awk. A factor of 1 or a key with no column returns the value as
-# given; an integer comes back a rounded integer and a decimal at most 2 places; a nonzero value
-# never comes back 0. A level the levels file does not list scales nothing and says so on stderr:
-# a bad hand edit must not stop dispatch (machine_level.bats checks the real files agree).
-level_scale() {
-  awk -F'|' -v level="$(machine_level)" -v kv="$*" -v file="$MACHINE_MODE_LEVELS" '
-    BEGIN {
-      while ((getline line < file) > 0) {
-        if (line ~ /^[[:space:]]*(#|$)/) continue
-        n = split(line, f, "|")
-        if (!hdr) { for (i = 2; i <= n; i++) col[f[i]] = i; hdr = 1; continue }
-        if (f[1] == level) { found = 1; for (i = 2; i <= n; i++) fac[i] = f[i] }
-      }
-      if (!found) printf "machine-mode: level %s is not in %s, so nothing is scaled\n", level, file > "/dev/stderr"
-      n = split(kv, a, " ")
-      for (i = 1; i < n; i += 2) {
-        k = a[i]; v = a[i + 1]; r = v
-        x = (found && (k in col)) ? fac[col[k]] : ""
-        if (x != "" && x + 0 != 1) {
-          if (v ~ /^-?[0-9]+$/) { r = int(v * x + (v < 0 ? -0.5 : 0.5)); if (r == 0 && v != 0) r = (v < 0 ? -1 : 1) }
-          else { r = sprintf("%.2f", v * x) + 0; if (r == 0 && v + 0 != 0) r = 0.01 }
-        }
-        out = out (i > 1 ? " " : "") r
-      }
-      print out
-    }'
-}
+# its KEY, space-separated. A factor of 1 or a key with no column returns the value as given; an
+# integer comes back a rounded integer and a decimal at most 2 places; a nonzero value never comes
+# back 0. A level the levels file does not list scales nothing and says so on stderr: a bad hand
+# edit must not stop dispatch (machine_level.bats checks the real files agree).
+level_scale() { _mm_core scale "$@"; }

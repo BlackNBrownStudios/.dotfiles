@@ -79,7 +79,7 @@ struct Job {
 }
 
 /// Where a command starts: the string's start, or after one of these (`$(` ends in `(`).
-const COMMAND_STARTS: [char; 6] = [';', '&', '|', '(', '\n', '`'];
+pub(super) const COMMAND_STARTS: [char; 6] = [';', '&', '|', '(', '\n', '`'];
 
 /// Wrappers that run the command after them, past their `-` options (`-n N` takes its value when N is a number).
 const WRAPPERS: [&str; 14] = [
@@ -191,7 +191,7 @@ fn runs(command: &str, text: &str) -> bool {
 /// `command` without its heredoc bodies, with the text of each `sh -c '...'` on lines of its own,
 /// so its commands start there, and every other quoted string emptied to `''`, so nothing inside
 /// quotes starts one.
-fn unquoted(command: &str) -> String {
+pub(super) fn unquoted(command: &str) -> String {
     let unwrapped = shell_texts_as_lines(&heredocs_dropped(command));
     let s = unwrapped.as_str();
     let mut out = String::with_capacity(s.len());
@@ -361,7 +361,7 @@ fn next_word(s: &str) -> (&str, &str) {
 }
 
 /// `rest` past its first word when that word runs the command after it, else None.
-fn past_wrapper(rest: &str) -> Option<&str> {
+pub(super) fn past_wrapper(rest: &str) -> Option<&str> {
     let (word, mut after) = next_word(rest);
     let assignment = word
         .find('=')

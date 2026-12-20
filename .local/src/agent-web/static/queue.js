@@ -54,9 +54,9 @@ const qst = tblTab({
   body: qBody,
   draw: (html) => {
     // Focus in the Candidates' bar: their table repaints around it. Otherwise a redraw keeps a
-    // reply half typed into an answer card.
+    // reply half typed into an answer card, and paint keeps each table panel's scroll.
     if (qcd.repaint()) return;
-    abKeep(() => keepTyping("#flow .kb-card", () => { $("q-list").innerHTML = html; }));
+    abKeep(() => keepTyping("#flow .kb-card", () => paint($("q-list"), html, qst.open)));
   },
 });
 
@@ -798,7 +798,7 @@ function qRailPick(key) {
   if (!chip) { qst.render(); flowQ.read(); return; }
   setQuery(tblSet(st.views.flow, { s: chip, only: "" }));
   qst.render();
-  refreshQueue();
+  refreshQueue().then(qst.top);
 }
 $("flow").addEventListener("click", (e) => {
   const t = e.target;
@@ -807,7 +807,7 @@ $("flow").addEventListener("click", (e) => {
   const point = t.closest("[data-rail]");
   if (point) { qRailPick(point.dataset.rail); return; }
   const only = t.closest("[data-qonly]");
-  if (only) { setQuery(tblSet(st.views.flow, { s: qst.state, only: only.dataset.qonly })); refreshQueue(); return; }
+  if (only) { setQuery(tblSet(st.views.flow, { s: qst.state, only: only.dataset.qonly })); refreshQueue().then(qst.top); return; }
   // An opened ask-held row's answer card (an ask's or a session's) answers as on Home, then reads
   // the row again: the answer or the park moves it.
   const card = t.closest(".kb-card[data-t], .kb-card[data-id]");

@@ -42,7 +42,7 @@
 # A PR's state, merge and body facts come from the PR store (`schedules-sync prs`, one read per repo
 # per run), a Forgejo PR (repo `host/owner/repo`, session-outcomes.sh SO_PR_JQ) as a GitHub one. A
 # transcript prints the public ROOT_URL host and the store keys the repo under the project map's
-# `forges.forgejo` host, so a claim's host is first mapped to the store's (so_canon_claims, aliases
+# `forges.forgejo` host, so a claim's host is first mapped to the store's (fleet-forge canon-claims, aliases
 # SO_FORGEJO_HOSTS). A GitHub repo the store does not list that GitHub says moved has its claims and
 # clones put under the slug GitHub answers now (repo_moved, origin-repo.sh) before that slug is read.
 # A failed Forgejo read holds back the sessions naming that repo until a later run
@@ -381,32 +381,32 @@ cmd_run_join() {
   mapped=$(forgejo_mapped "$PROJECT_MAP") || die_stalled "could not read the repos $PROJECT_MAP lists"
   queue_join "$work/queue.json" "$work/roadmap.json" "$mapped" < "$work/due.jsonl" > "$work/due.next" && mv "$work/due.next" "$work/due.jsonl" ||
     die_stalled "could not join the due sessions to the queue"
-  so_canon_claims "$PROJECT_MAP" < "$work/due.jsonl" > "$work/due.next" && mv "$work/due.next" "$work/due.jsonl" ||
+  fleet_forge canon-claims "$PROJECT_MAP" "$work/due.jsonl" > "$work/due.next" && mv "$work/due.next" "$work/due.jsonl" ||
     die_stalled "could not key the due sessions' Forgejo claims to the PR store's host"
 }
 
 # transcript_read WORK SID TRANSCRIPT SIGS - one transcript on this machine into WORK: its raw metrics
-# (so_session_metrics, null when the read fails) in raw.SID.json, time use in t.SID.json, session links in l.SID.json.
+# (so_transcript_metrics, null when the read fails) in raw.SID.json, time use in t.SID.json, session links in l.SID.json.
 transcript_read() {
   local work="$1" sid="$2" tr="$3"
-  so_session_metrics "$tr" "$4" > "$work/raw.$sid.json" && [ -s "$work/raw.$sid.json" ] || printf 'null\n' > "$work/raw.$sid.json"
+  so_transcript_metrics "$tr" "$4" > "$work/raw.$sid.json" && [ -s "$work/raw.$sid.json" ] || printf 'null\n' > "$work/raw.$sid.json"
   "${AGENT_PANEL:-agent-panel}" time-use "$tr" > "$work/t.$sid.json" 2>/dev/null < /dev/null || printf 'null\n' > "$work/t.$sid.json"
   so_session_links "$tr" "${tr%.jsonl}/subagents" | jq -Rcn --arg s "$sid" '{($s): [inputs]}' > "$work/l.$sid.json"
 }
 
-# canon_metrics WORK SID - raw.SID.json, its claims put in the PR store's names (so_canon_claims), as m.SID.json and
+# canon_metrics WORK SID - raw.SID.json, its claims put in the PR store's names (fleet-forge canon-claims), as m.SID.json and
 # its links added to links.jsonl. Canonised here, on the run's own machine, so a claim read on another host
 # is named by this host's project map like every other.
 canon_metrics() {
   local work="$1" sid="$2"
   if jq -e . "$work/raw.$sid.json" > /dev/null 2>&1; then
-    so_canon_claims "$PROJECT_MAP" < "$work/raw.$sid.json" > "$work/m.$sid.json" || printf 'null\n' > "$work/m.$sid.json"
+    fleet_forge canon-claims "$PROJECT_MAP" "$work/raw.$sid.json" > "$work/m.$sid.json" || printf 'null\n' > "$work/m.$sid.json"
   else printf 'null\n' > "$work/m.$sid.json"; fi
   [ ! -s "$work/l.$sid.json" ] || cat "$work/l.$sid.json" >> "$work/links.jsonl"
 }
 
 # cmd_run_metrics WORK - the transcript metrics and time use of each due session into WORK/m.SID.json and t.SID.json. Prints the count of due rows read.
-# A session's PRs include the ones its subagents made (so_session_metrics); nothing else of theirs is folded in.
+# A session's PRs include the ones its subagents made (agent-core transcript prs); nothing else of theirs is folded in.
 # Transcript metrics, one file per due session. A pruned transcript yields null
 # metrics rather than a skipped session: the registry row (cost, edits) still counts.
 # A transcript another fleet host wrote (the row's `host`) is read there (remote_reads), since the run's
@@ -426,7 +426,8 @@ cmd_run_metrics() {
       transcript_read "$work" "$sid" "$tr" "$sigs"
       canon_metrics "$work" "$sid"
     elif jq -e '(.harness == "codex" or .harness == "agy") and .metrics' <<<"$row" >/dev/null 2>&1; then
-      jq -c '.metrics' <<<"$row" | so_canon_claims "$PROJECT_MAP" > "$work/m.$sid.json" || printf 'null\n' > "$work/m.$sid.json"
+      jq -c '.metrics' <<<"$row" > "$work/raw.$sid.json"
+      canon_metrics "$work" "$sid"
       jq -c '.metrics.time_use' <<<"$row" > "$work/t.$sid.json"
     elif [ -n "$tr" ] && [[ "$host" =~ ^[A-Za-z0-9._-]+$ ]] && [ "$host" != "$FLEET_HOST" ]; then
       null_metrics "$work" "$sid"
@@ -1252,15 +1253,17 @@ lesson_window() {
 }
 
 # lessons_refresh DAYS - scan every whole window not yet in the cache. Prints how many it added.
-lessons_refresh() {
+# A subshell, so its EXIT trap owns the rows file without replacing the caller's work-dir trap.
+lessons_refresh() (
   local days="$1" cache="$OUT/lesson-effect.jsonl" sigs added=0 l sig since proj day0 w from to r rows
   sigs=$(so_lesson_sigs | jq -c '.[] | {sig, since, p: (.file | sub("\\.md$"; ""))}') || return 1
   [ -n "$sigs" ] || { echo 0; return 0; }
   mkdir -p "$OUT" && touch "$cache" || return 1
   rows=$(mktemp) || return 1
+  trap 'rm -f "$rows"' EXIT
   if compgen -G "$SESSIONS/*/sessions.jsonl" >/dev/null; then cat "$SESSIONS"/*/sessions.jsonl; fi |
     jq -cn '[inputs | select(type == "object" and .session_id and (.updated | numbers))]
-            | group_by(.session_id)[] | max_by(.updated)' > "$rows" || { rm -f "$rows"; return 1; }
+            | group_by(.session_id)[] | max_by(.updated)' > "$rows" || return 1
   while IFS= read -r l; do
     sig=$(jq -r .sig <<<"$l"); since=$(jq -r .since <<<"$l"); proj=$(jq -r .p <<<"$l")
     day0=$(date -d "$since" +%s) || continue
@@ -1275,13 +1278,12 @@ lessons_refresh() {
         # bounded: a number, flag or timestamp; a numeric setting
         jq -c --arg s "$sig" --arg d "$since" --argjson n "$days" --arg w "$w" --arg p "$proj" --argjson at "$NOW" \
           '{sig: $s, since: $d, project: $p, days: $n, window: $w} + . + {at: $at}' <<<"$r" >> "$cache" ||
-        { rm -f "$rows"; return 1; }
+        return 1
       added=$((added + 1))
     done
   done <<<"$sigs"
-  rm -f "$rows"
   echo "$added"
-}
+)
 
 # lessons_note - the nightly refresh, as a clause for run's report. A failed scan is said, not fatal:
 # the rows are written, and the next run scans the windows again.

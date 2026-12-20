@@ -13,8 +13,8 @@
 //!
 //! `action` is `<noun>.<verb in the past tense>`; `actor` is the signed-in login (web), the local
 //! user (hub) or the session (cli); `outcome` is `ok` or `failed: <why>`; `from` is what the
-//! target held before, when the writer knew it, and `to` what was asked. `.local/lib/audit.sh`
-//! writes the same shape from shell until its bash users call agent-core. `hub_core::audit` adds
+//! target held before, when the writer knew it, and `to` what was asked. A shell tool's line
+//! (`.local/lib/audit.sh`) is `agent-core audit record`, so this file is the log's one writer. `hub_core::audit` adds
 //! the past tense of the surfaces' verbs.
 
 use std::io::Write as _;
@@ -24,13 +24,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Set to this process's pid on every command `hub_core::session_actions::System` runs: a tool that
-/// writes its own line (`caller_records`, `.local/lib/audit.sh`) sees its parent's pid there and leaves the line to
+/// writes its own line (`caller_records`, `.local/lib/audit.sh`'s guard) sees its parent's pid there and leaves the line to
 /// the caller, which records it under the person who asked. A grandchild never matches.
 pub const AUDITED_ENV: &str = "AGENT_AUDITED";
 
 /// A target, or a string in `from` or `to`, longer than this is cut: the log names a change, it
 /// does not keep a copy of a note or a row.
-pub const TEXT_MAX: usize = 200; // mechanism: audit.sh cuts at the same 200, so both writers keep one row shape
+pub const TEXT_MAX: usize = 200; // mechanism: a log row names a change; it is not a copy of the text
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -168,10 +168,15 @@ pub fn append_to(path: &std::path::Path, e: &Entry) -> Result<(), String> {
         .map_err(|err| format!("{}: {err}", path.display()))
 }
 
+/// Append `e` to the log; why not when the line could not be written.
+pub fn try_record(e: &Entry) -> Result<(), String> {
+    write_path().and_then(|p| append_to(&p, e))
+}
+
 /// Append `e` to the log. A line that cannot be written says so on stderr (the journal for
 /// agent-web), never silently: the change itself already happened.
 pub fn record(e: &Entry) {
-    if let Err(err) = write_path().and_then(|p| append_to(&p, e)) {
+    if let Err(err) = try_record(e) {
         eprintln!("audit: {} {} not recorded: {err}", e.verb, e.target);
     }
 }

@@ -78,6 +78,20 @@ mode() { echo "MACHINE_MODE=$1" > "$HOME/.agent/machine-mode.env"; }
   assert_output mid
 }
 
+@test "the bash mode and level read (keep: hosts with no fleet build) agree with agent-core machine-mode in every state" {
+  local s pair='. "$1"; echo "$(current_mode) $(machine_level)|$(_mm_core mode) $(_mm_core level)"'
+  for s in '' open shared full reserved gone; do
+    if [ -n "$s" ]; then mode "$s"; else rm -f "$HOME/.agent/machine-mode.env"; fi
+    run bash -c "$pair" _ "$LIB"
+    assert_success
+    [ "${output%|*}" = "${output#*|}" ] || fail "state '$s': bash ${output%|*}, agent-core ${output#*|}"
+  done
+  printf 'old\n' > "$BATS_TEST_TMPDIR/modes"
+  export MACHINE_MODE_MODES="$BATS_TEST_TMPDIR/modes"
+  run bash -c "$pair" _ "$LIB"
+  assert_output 'old mid|old mid'
+}
+
 @test "every mode in the real modes file names a level the real levels file lists, mid is all 1, and only reserved runs another" {
   local levels
   levels="$(grep -Ev '^[[:space:]]*(#|$)' "$REPO_ROOT/.config/machine-mode/levels" | tail -n +2 | cut -d'|' -f1)"
