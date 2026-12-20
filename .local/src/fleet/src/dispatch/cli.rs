@@ -21,11 +21,17 @@
 //! judge-schema --schema FILE --n N --rules JSON --caps JSON   the schema held to the call's rows (verdicts.sh)
 //! judge-missing --got FILE < rows        each row (JSON lines) no verdict line of FILE names (verdicts.sh)
 //! capability-names [CLASS...] < keys     the JSON array a verdict's `capability` is one of (verdicts.sh)
+//! judge-acts --doc FILE                  the prompt's block of the human-only acts capabilities doc FILE lists, or nothing (verdicts.sh)
+//! judge-rows --rows FILE --call ID --rules JSON --caps JSON --policy SIG < reply
+//!                                        the verdict lines the judge's reply yields for the rows of FILE (verdicts.sh)
+//! verdict-errors --reason R --call ID --policy SIG < rows   an error verdict line for each row (verdicts.sh)
 
 use super::{launch, restore, rollup, start, trainee, verdicts};
 use crate::call::{emit, front, need, say, Call};
+use crate::clock;
 use crate::json::{self, Value};
 use std::io::ErrorKind;
+use std::path::Path;
 
 /// The item's JSON on stdin: empty stdin is null; a text that does not parse refuses the call.
 fn item(c: &Call) -> Result<Value, String> {
@@ -139,7 +145,48 @@ const OPS: &[(&str, &[&str], usize, Op)] = &[
         emit(verdicts::capability_names(&c.stdin_text()?, &c.words));
         Ok(0)
     }),
+    ("judge-acts", &["--doc"], 0, |c| {
+        let acts = agent_core::capabilities::acts(Path::new(need(c, "--doc")?));
+        Ok(text_out(&verdicts::acts_block(&acts)))
+    }),
+    (
+        "judge-rows",
+        &["--rows", "--call", "--rules", "--caps", "--policy"],
+        0,
+        judge_rows,
+    ),
+    (
+        "verdict-errors",
+        &["--reason", "--call", "--policy"],
+        0,
+        |c| {
+            let at = clock::local_is(clock::now());
+            let s = stamp(c, &at)?;
+            lines(verdicts::errors(&c.stdin_text()?, need(c, "--reason")?, &s))
+        },
+    ),
 ];
+
+/// The stamp of a judge call's lines: now, and the call's `--policy` and `--call`.
+fn stamp<'a>(c: &'a Call, at: &'a str) -> Result<verdicts::Stamp<'a>, String> {
+    Ok(verdicts::Stamp {
+        at,
+        policy: need(c, "--policy")?,
+        call: need(c, "--call")?,
+    })
+}
+
+fn judge_rows(c: &Call) -> Result<i32, String> {
+    let rows = c.read_file("rows", need(c, "--rows")?)?;
+    let at = clock::local_is(clock::now());
+    lines(verdicts::judged(
+        &c.stdin_text()?,
+        &rows,
+        &json_of(c, "--rules")?,
+        &json_of(c, "--caps")?,
+        &stamp(c, &at)?,
+    ))
+}
 
 fn json_of(c: &Call, flag: &str) -> Result<Value, String> {
     json::parse(need(c, flag)?).ok_or(format!("{} {flag} is not JSON", c.op))

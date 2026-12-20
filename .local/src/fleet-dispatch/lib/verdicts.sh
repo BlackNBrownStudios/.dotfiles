@@ -33,7 +33,7 @@ judge() {
   if [ "$rc" = "$EX_BUDGET" ]; then touch "$VERDICTS"; say "judge $JUDGE_WHY"; return "$rc"; fi
   # A pass that could not judge must not read as "no row qualifies".
   if [ "$rc" != 0 ] || [ -z "$JUDGE_VERDICTS" ]; then
-    verdict_errors "$cands" "$JUDGE_WHY" "$cid" >> "$VERDICTS"
+    dispatch_store verdict-errors --reason "$JUDGE_WHY" --call "$cid" --policy "$(policy_sig)" <<<"$cands" >> "$VERDICTS"
     say "judge $JUDGE_WHY for $(wc -l <<<"$cands") row(s)${JUDGE_REPLY:+: $JUDGE_REPLY}"; return 1
   fi
   verdicts=$JUDGE_VERDICTS
@@ -47,19 +47,14 @@ judge() {
   # A retry stopped at its budget leaves no error line either; the pass names the stop (settle).
   if [ "$rc" = "$EX_BUDGET" ]; then JUDGE_WHY="the retry for $(wc -l <<<"$missing") left-out row(s) $JUDGE_WHY"; say "judge: $JUDGE_WHY"; return "$rc"; fi
   if [ "$rc" != 0 ]; then
-    verdict_errors "$missing" "the reply had no verdict for this row, and the retry $JUDGE_WHY" "$cid" >> "$VERDICTS"
+    dispatch_store verdict-errors --reason "the reply had no verdict for this row, and the retry $JUDGE_WHY" --call "$cid" \
+      --policy "$(policy_sig)" <<<"$missing" >> "$VERDICTS"
     return 0
   fi
   [ -z "$JUDGE_VERDICTS" ] || { printf '%s\n' "$JUDGE_VERDICTS" >> "$VERDICTS"; size_back "$missing" "$JUDGE_VERDICTS"; }
   left=$(dispatch_store judge-missing --got <(printf '%s\n' "$JUDGE_VERDICTS") <<<"$missing") || left=$missing
-  verdict_errors "$left" "neither the reply nor its retry had a verdict for this row" "$cid" >> "$VERDICTS"
-}
-
-# judge_acts -> the prompt block that lists each human-only key with its act (capability_acts), so a verdict's
-# `capability` is the act a row's step is, never a key whose name sounds near it (ar-7495); nothing without the doc.
-judge_acts() {
-  local a; a=$(capability_acts "$DISPATCH_CAPABILITIES_DOC")
-  [ -z "$a" ] || printf '\n\n## Human-only acts (capabilities.md)\n\n%s' "$(sed 's/^/- /' <<<"$a")"
+  [ -z "$left" ] || dispatch_store verdict-errors --reason "neither the reply nor its retry had a verdict for this row" \
+    --call "$cid" --policy "$(policy_sig)" <<<"$left" >> "$VERDICTS"
 }
 
 # judge_work <rows> -> the prompt block that lists, under each numbered row, the DISPATCH_TWIN_TOP queue items of its
@@ -116,7 +111,7 @@ judge_ask() {
   n=$(grep -c . <<<"$rows")
   prompt="## Rows to judge
 
-$rows$(judge_acts)$(judge_work "$1")
+$rows$(dispatch_store judge-acts --doc "$DISPATCH_CAPABILITIES_DOC")$(judge_work "$1")
 
 ## Answer
 
@@ -140,20 +135,8 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
   if [ "$rc" = "$EX_BUDGET" ]; then JUDGE_WHY="stopped at its budget"; return "$rc"; fi
   if [ "$rc" != 0 ]; then JUDGE_WHY="call failed (exit $rc)${err:+: $err}"; return "$rc"; fi
   # The reply is the schema's one object (SCHEMA in the agent's conf); prose yields no verdicts.
-  JUDGE_VERDICTS=$(jq -c '.verdicts[]?' <<<"$out" 2>/dev/null |
-    # bounded: one line per policy rule; one cap per rule
-    jq -c --arg at "$(date -Iseconds)" --arg sig "$(policy_sig)" --arg call "$2" --argjson rules "$3" --argjson caps "$4" \
-      --slurpfile c <(printf '%s\n' "$(jq -sc 'map({k: ([.project, .owner, .key] | tostring), line, dsig})' <<<"$1")") '
-      select(type == "object"
-        and (.project | type) == "string" and (.owner | type) == "string"
-        and (.key | type) == "string" and (.verdict == "dispatch" or .verdict == "skip"))
-      | ([.project, .owner, .key] | tostring) as $k | select(any($c[0][]; .k == $k))
-      | {project, owner, key, tier, size, area, clear, agent_only, capability: ((.capability // "") as $cap | if any($caps[]; . == $cap) then $cap else "" end), verdict, rule, reason, at: $at,
-         policy: $sig, line: ([$c[0][] | select(.k == $k) | .line] | first),
-         dsig: ([$c[0][] | select(.k == $k) | .dsig] | first), judge_call: $call}
-      | . as $v | if any($rules[]; . == $v.rule) then $v
-        else {project, owner, key, verdict: "error", reason: "rule \(.rule // "" | tojson) is not in the policy",
-              at, policy, line, judge_call} end')
+  JUDGE_VERDICTS=$(dispatch_store judge-rows --rows <(printf '%s\n' "$1") --call "$2" --rules "$3" --caps "$4" \
+    --policy "$(policy_sig)" <<<"$out")
   [ -n "$JUDGE_VERDICTS" ] || { JUDGE_WHY="the reply had no verdicts"; JUDGE_REPLY=${out:0:200}; }
 }
 
@@ -175,14 +158,6 @@ size_back() {
     | select($r != null and ($r.row_size // "") == "" and .verdict != "error"
         and ((.size // "") | IN("S", "M", "L")) and (.key | test("^[a-z]{2,4}-[0-9]+$")))
     | [$r.profile, .project, .owner, .key, (.size | ascii_downcase)] | @tsv' <<<"$2")
-}
-
-# verdict_errors <rows> <reason> <call id> -- an `error` verdict line for each row. judged_keys
-# skips errors, so the next pass judges those rows again.
-verdict_errors() {
-  [ -n "$1" ] || return 0
-  jq -c --arg r "$2" --arg call "$3" --arg at "$(date -Iseconds)" --arg sig "$(policy_sig)" \
-    '{project, owner, key, verdict: "error", reason: $r, at: $at, policy: $sig, line, judge_call: $call}' <<<"$1"
 }
 
 # exits_eligible -> JSON array of the projects the judge covers (cmd_candidates: a stage from dev on; a draft is left out on purpose, so its plain rows keep their rows and its rollup row, sized m, takes no size exit; not on
