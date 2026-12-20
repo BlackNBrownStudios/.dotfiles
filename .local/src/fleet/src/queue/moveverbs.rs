@@ -17,10 +17,9 @@ use super::add::{self, Setting};
 use super::addops::die;
 use super::close::{cancel_refusal, cancel_why, lane_note, row_refusal};
 use super::itemevent::{self, Event};
-use super::setverbs::{env, exclusive, find, synced, who};
+use super::setverbs::{env, exclusive, find, transition, who};
 use super::{
-    cli, closerows, gate, hold, lists, outcome, phaseresolve, redclose, store, story, takes,
-    writers,
+    cli, closerows, gate, hold, outcome, phaseresolve, redclose, store, story, takes, writers,
 };
 use crate::ask::set::{pair, write_header, Pair};
 use crate::call::{Call, EX_TEMPFAIL};
@@ -732,7 +731,7 @@ fn mark(f: &Path, verb: &str) {
 /// lock already gone, as it may post an ask: one that does not finish never fails the move, as dispatch's reap
 /// runs settle-after --all again. A close ok closes its board rows and pulls the rows after its own.
 pub fn move_(args: &[String]) -> i32 {
-    synced(|s| {
+    transition(args, |s| {
         let ends = match Ends::read(s) {
             Ok(e) => e,
             Err(rc) => return rc,
@@ -741,7 +740,6 @@ pub fn move_(args: &[String]) -> i32 {
             Ok(m) => m,
             Err(e) => return die(e),
         };
-        lists::fresh_item(&s.dir, &m.slug);
         if let Err(e) = close_flags(&m, &who()) {
             return die(e);
         }

@@ -10,8 +10,8 @@ use super::addops::die;
 use super::moveverbs::{
     event, fatal, flag_values, move_locked, report, world, write, Ends, Move, Moved,
 };
-use super::setverbs::{env, exclusive, find, item_set, synced};
-use super::{gate, hold, lists, owners, ownstamps, store};
+use super::setverbs::{env, exclusive, find, item_set, transition};
+use super::{gate, hold, owners, ownstamps, store};
 use crate::ask::set::{pair, Pair};
 use std::path::Path;
 
@@ -73,28 +73,27 @@ fn host_write(f: &Path, host: &str, mut pairs: Vec<Pair>) -> Result<(), i32> {
 /// the first machine would settle the item once that machine's Claude ended (ar-4935 P3 review). A running
 /// item with a tmux session keeps its host:, which names where that session lives.
 pub fn claim(args: &[String]) -> i32 {
-    let Some(slug) = args.first().filter(|s| !s.is_empty()) else {
-        return die(CLAIM_USAGE);
-    };
-    let (sid, own) = match args.get(1).map(String::as_str) {
-        Some("--sid") => match args.get(2).filter(|v| !v.is_empty()) {
-            Some(v) => (v.clone(), false),
-            None => return die("--sid needs a value"),
-        },
-        None | Some("") => match env("CLAUDE_CODE_SESSION_ID") {
-            v if !v.is_empty() => (v, true),
-            _ => return die("no Claude session: pass --sid"),
-        },
-        Some(_) => return die(CLAIM_USAGE),
-    };
-    if !sid
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    {
-        return die(format!("not a session id: {sid}"));
-    }
-    synced(|s| {
-        lists::fresh_item(&s.dir, slug);
+    transition(args, |s| {
+        let Some(slug) = args.first().filter(|s| !s.is_empty()) else {
+            return die(CLAIM_USAGE);
+        };
+        let (sid, own) = match args.get(1).map(String::as_str) {
+            Some("--sid") => match args.get(2).filter(|v| !v.is_empty()) {
+                Some(v) => (v.clone(), false),
+                None => return die("--sid needs a value"),
+            },
+            None | Some("") => match env("CLAUDE_CODE_SESSION_ID") {
+                v if !v.is_empty() => (v, true),
+                _ => return die("no Claude session: pass --sid"),
+            },
+            Some(_) => return die(CLAIM_USAGE),
+        };
+        if !sid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
+            return die(format!("not a session id: {sid}"));
+        }
         let ends = match Ends::read(s) {
             Ok(e) => e,
             Err(rc) => return rc,
@@ -224,13 +223,12 @@ fn area_held(s: &Setting, f: &Path, slug: &str) -> Result<(), i32> {
 /// wrong, so its lane run is dropped, not reported to model-lane, as a cancel is. The session that asked is
 /// not closed: it is the caller, and stops.
 pub fn requeue(args: &[String]) -> i32 {
-    let (slug, res, cls) = match requeue_args(args) {
-        Ok(v) => v,
-        Err(e) => return die(e),
-    };
-    let slug = &slug;
-    synced(|s| {
-        lists::fresh_item(&s.dir, slug);
+    transition(args, |s| {
+        let (slug, res, cls) = match requeue_args(args) {
+            Ok(v) => v,
+            Err(e) => return die(e),
+        };
+        let slug = &slug;
         let w = match world(s) {
             Ok(w) => w,
             Err(rc) => return rc,
@@ -434,19 +432,18 @@ fn await_prs(cur: &str, wait: &str) -> String {
 /// each merge from the forge instead. A partial item (one PR merged with --partial) hands off the same way:
 /// reap's settle_partial parks it on that PR (awaits_checks) instead of requeueing it.
 pub fn handoff(args: &[String]) -> i32 {
-    let cwd = std::env::current_dir()
-        .map(|d| d.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let mut h = match handoff_args(args, &cwd) {
-        Ok(h) => h,
-        Err(e) => return die(e),
-    };
-    h.note = match handoff_note(&h.note, &env("HOME")) {
-        Ok(n) => n,
-        Err(e) => return die(e),
-    };
-    synced(|s| {
-        lists::fresh_item(&s.dir, &h.slug);
+    transition(args, |s| {
+        let cwd = std::env::current_dir()
+            .map(|d| d.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut h = match handoff_args(args, &cwd) {
+            Ok(h) => h,
+            Err(e) => return die(e),
+        };
+        h.note = match handoff_note(&h.note, &env("HOME")) {
+            Ok(n) => n,
+            Err(e) => return die(e),
+        };
         let (rc, head) = s.glue(&["handoff-head", &h.dir]);
         if rc != 0 {
             return fatal(rc);
