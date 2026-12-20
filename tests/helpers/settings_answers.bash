@@ -57,6 +57,7 @@ settings_answer_of() {
   err=$(cat "$dir/err")
   files=""
   for f in "$SETTINGS_HISTORY" "$SETTINGS_HOOK_REPORT"; do [[ ! -e "$f" ]] || files+="${f##*/}: $(cat "$f")"$'\n'; done
+  # bounded: rc is one exit code
   jq -c --argjson rc "$rc" --arg out "$out" --arg err "$err" --arg files "$files" \
     --arg home "$HOME" --arg sb "$SANDBOX" --arg repo "$REPO_ROOT" '
     def settings_answer_json($f; $rc):

@@ -13,9 +13,76 @@ use agent_core::settings::{self, Paths, Settings};
 use std::io::{Read, Write};
 use std::path::Path;
 
-/// Write to stdout, a closed pipe ignored (`settings_keys | head -1`).
-fn out(s: &str) {
-    let _ = std::io::stdout().write_all(s.as_bytes());
+/// What a verb answers: the bytes it prints, the error line it says on stderr, its exit.
+struct Answer {
+    text: String,
+    err: Option<String>,
+    rc: i32,
+}
+
+impl Answer {
+    fn text(text: impl Into<String>) -> Self {
+        Answer {
+            text: text.into(),
+            err: None,
+            rc: 0,
+        }
+    }
+    /// Exit 0 when `ok`, 1 when not, nothing printed (a bash test function).
+    fn code(ok: bool) -> Self {
+        Answer {
+            text: String::new(),
+            err: None,
+            rc: i32::from(!ok),
+        }
+    }
+    fn fail(e: impl Into<String>) -> Self {
+        Answer {
+            text: String::new(),
+            err: Some(e.into()),
+            rc: 1,
+        }
+    }
+    /// The text, or the error said and exit 1.
+    fn printed(r: Result<String, String>) -> Self {
+        r.map_or_else(Answer::fail, Answer::text)
+    }
+    /// The text, or exit 1 with nothing printed.
+    fn some(v: Option<String>) -> Self {
+        v.map_or_else(|| Answer::code(false), Answer::text)
+    }
+    /// A refusal: exit 1 printing why, exit 0 printing nothing when there is none.
+    fn refused(why: Option<String>) -> Self {
+        why.map_or_else(
+            || Answer::code(true),
+            |w| Answer {
+                text: format!("{w}\n"),
+                err: None,
+                rc: 1,
+            },
+        )
+    }
+    fn usage(msg: &str) -> Self {
+        Answer {
+            text: String::new(),
+            err: None,
+            rc: usage(msg),
+        }
+    }
+}
+
+/// Print an answer, a closed stdout pipe ignored (`settings_keys | head -1`); its exit.
+fn emit(a: Answer, tool: &str) -> i32 {
+    let _ = std::io::stdout().lock().write_all(a.text.as_bytes());
+    if let Some(e) = a.err {
+        settings::say(tool, &e);
+    }
+    a.rc
+}
+
+/// Argument `i`, empty when missing, as a bash function reads one.
+fn arg(rest: &[String], i: usize) -> &str {
+    rest.get(i).map_or("", String::as_str)
 }
 
 fn stdin() -> String {
@@ -53,267 +120,168 @@ pub fn run(args: &[String]) -> i32 {
     let Some((verb, rest)) = args.split_first() else {
         return usage("settings: no verb");
     };
-    let arg = |i: usize| rest.get(i).map_or("", String::as_str);
     let repo = crate::front::local()
         .map(|l| settings::checkout(&l))
         .unwrap_or_default();
     let paths = Paths::from_env(&repo);
-    let say = |e: &str| settings::say(tool, e);
     // the registry read, or the line naming it: a verb that needs it says so and fails as its bash
     // function did; the rest answer from an empty one as a failed load left settings.sh's tables
     let load = || Settings::load(paths.clone());
-    let quiet = || load().unwrap_or_else(|_| Settings::empty(paths.clone()));
-    let rc = |ok: bool| i32::from(!ok);
-    match verb.as_str() {
-        "now" => {
-            out(&paths.now.to_string());
-            0
-        }
-        "paths" => {
-            out(&format!(
-                "{}\n{}\n{}\n",
-                paths.overrides.display(),
-                paths.history().display(),
-                paths.hook_report().display()
-            ));
-            0
-        }
+    let a = match verb.as_str() {
+        "keys" | "has-row" | "covers" | "window-max-days" | "overrides" | "orphans"
+        | "json-overlay" | "kpi-lines" | "lines" => match load() {
+            Ok(s) => ready(&s, verb, rest, &paths, tool),
+            Err(e) => Answer::fail(e),
+        },
+        "ready" | "get" | "require" => loaded(load(), verb, rest),
+        v => quiet(v, rest, &paths).unwrap_or_else(|| plain(v, rest, &paths)),
+    };
+    emit(a, tool)
+}
+
+/// `ready`, `get` and `require`: the registry read or the error it gives.
+fn loaded(s: Result<Settings, String>, verb: &str, rest: &[String]) -> Answer {
+    let key = arg(rest, 0);
+    match verb {
+        "ready" => s.map_or_else(Answer::fail, |_| Answer::code(true)),
+        // get says its error and still exits 0, as settings_get did
+        "get" => match s.and_then(|s| s.get(key)) {
+            Ok(v) => Answer::text(v),
+            Err(e) => Answer {
+                rc: 0,
+                ..Answer::fail(e)
+            },
+        },
+        _ => s.and_then(|s| s.require(key)).map_or_else(
+            |e| {
+                if e.ends_with(&format!("no readable value for {key}")) {
+                    Answer::fail(e)
+                } else {
+                    Answer::fail(format!("{e}\nno readable value for {key}"))
+                }
+            },
+            Answer::text,
+        ),
+    }
+}
+
+/// A verb that reads the registry and answers from an empty one when it cannot be read; None for a
+/// verb that is not one.
+fn quiet(verb: &str, rest: &[String], paths: &Paths) -> Option<Answer> {
+    let a = |i| arg(rest, i);
+    let s = || Settings::load(paths.clone()).unwrap_or_else(|_| Settings::empty(paths.clone()));
+    Some(match verb {
         "shell" => {
-            let s = quiet();
+            let s = s();
             let envs: Vec<&str> = s.conf_envs().into_iter().filter(|e| env_name(e)).collect();
-            out(&format!(
+            Answer::text(format!(
                 "SETTINGS_OVERRIDES={}\nSETTINGS_HISTORY={}\nSETTINGS_HOOK_REPORT={}\n_SETTINGS_ENVS={}\nSETTINGS_AGENT_ENV={}\n",
                 quoted(&paths.overrides.display().to_string()),
                 quoted(&paths.history().display().to_string()),
                 quoted(&paths.hook_report().display().to_string()),
                 quoted(&envs.join(" ")),
                 quoted(&settings::AGENT_ENV.join(" "))
-            ));
-            0
+            ))
         }
-        "ready" => match load() {
-            Ok(_) => 0,
-            Err(e) => {
-                say(&e);
-                1
+        "has" => Answer::code(s().has(a(0))),
+        "locked" => Answer::code(s().locked(a(0))),
+        "refusal" => Answer::refused(s().refusal(a(0), a(1))),
+        "check" => Answer::refused(s().check(a(0), a(1)).err()),
+        "row-ok" => Answer::code(s().row_ok(a(0), a(1), a(2), a(3))),
+        "conf-file" => Answer::text(s().conf_file(a(0)).unwrap_or_default()),
+        "conf-path" => Answer::text(s().conf_path(a(0), a(1))),
+        "conf-name" => Answer::text(s().conf_name(a(0))),
+        "conf-key" => Answer::text(s().conf_key(a(0), a(1))),
+        "default" => Answer::text(s().default_text(a(0))),
+        "source" => Answer::text(
+            s().source(a(0))
+                .map_or_else(String::new, |v| format!("{v}\n")),
+        ),
+        "override" => Answer::printed(s().override_of(a(0)).map(Option::unwrap_or_default)),
+        "why" => Answer::some(s().why(a(0))),
+        "runner-enabled" => {
+            let conf = if a(1).is_empty() { "/dev/null" } else { a(1) };
+            Answer::text(s().runner_enabled(a(0), Path::new(conf)))
+        }
+        "hook-mode" => Answer::text(format!("{}\n", s().hook_mode(a(0)))),
+        "meta" => Answer::some(s().meta(a(0), a(1))),
+        "conf-meta" => match s().conf_meta(a(0), a(1)) {
+            Some(v) => Answer::text(v),
+            None => {
+                Answer::usage("settings conf-meta: FIELD is form, dir, env, path, file or prefix")
             }
         },
-        "keys" | "has-row" | "covers" | "window-max-days" | "overrides" | "orphans"
-        | "json-overlay" | "kpi-lines" | "lines" => match load() {
-            Ok(s) => ready(&s, verb, rest, &paths, tool),
-            Err(e) => {
-                say(&e);
-                1
-            }
-        },
-        "get" => {
-            match load().and_then(|s| s.get(arg(0))) {
-                Ok(v) => out(&v),
-                Err(e) => say(&e),
-            }
-            0
-        }
-        "require" => match load().and_then(|s| s.require(arg(0))) {
-            Ok(v) => {
-                out(&v);
-                0
-            }
-            Err(e) => {
-                let e = if e.ends_with(&format!("no readable value for {}", arg(0))) {
-                    e
-                } else {
-                    format!("{e}\nno readable value for {}", arg(0))
-                };
-                say(&e);
-                1
-            }
-        },
-        "has" => rc(quiet().has(arg(0))),
-        "locked" => rc(quiet().locked(arg(0))),
-        "agent-session" => match settings::agent_session() {
-            Some(v) => {
-                out(&v);
-                0
-            }
-            None => 1,
-        },
-        "refusal" => match quiet().refusal(arg(0), arg(1)) {
-            Some(why) => {
-                out(&format!("{why}\n"));
-                1
-            }
-            None => 0,
-        },
-        "conf-file" => {
-            out(&quiet().conf_file(arg(0)).unwrap_or_default());
-            0
-        }
-        "conf-path" => {
-            out(&quiet().conf_path(arg(0), arg(1)));
-            0
-        }
-        "conf-name" => {
-            out(&quiet().conf_name(arg(0)));
-            0
-        }
-        "conf-key" => {
-            out(&quiet().conf_key(arg(0), arg(1)));
-            0
-        }
-        "default" => {
-            out(&quiet().default_text(arg(0)));
-            0
-        }
-        "check" => match quiet().check(arg(0), arg(1)) {
-            Ok(()) => 0,
-            Err(why) => {
-                out(&format!("{why}\n"));
-                1
-            }
-        },
-        "row-ok" => rc(quiet().row_ok(arg(0), arg(1), arg(2), arg(3))),
-        "source" => {
-            if let Some(src) = quiet().source(arg(0)) {
-                out(&format!("{src}\n"));
-            }
-            0
-        }
-        "override" => match quiet().override_of(arg(0)) {
-            Ok(v) => {
-                out(&v.unwrap_or_default());
-                0
-            }
-            Err(e) => {
-                say(&e);
-                1
-            }
-        },
+        _ => return None,
+    })
+}
+
+/// A verb that does not read the registry.
+fn plain(verb: &str, rest: &[String], paths: &Paths) -> Answer {
+    let a = |i| arg(rest, i);
+    let line = |v: String| format!("{v}\n");
+    match verb {
+        "now" => Answer::text(paths.now.to_string()),
+        "paths" => Answer::text(format!(
+            "{}\n{}\n{}\n",
+            paths.overrides.display(),
+            paths.history().display(),
+            paths.hook_report().display()
+        )),
+        "agent-session" => Answer::some(settings::agent_session()),
         "stale" => {
             let Ok(text) = std::fs::read_to_string(&paths.overrides) else {
-                return 0;
+                return Answer::text("");
             };
             // SETTINGS_STALE_DAYS has its one home in settings.sh, which exports it to this verb
-            let Some(max) = std::env::var("SETTINGS_STALE_DAYS")
+            match std::env::var("SETTINGS_STALE_DAYS")
                 .ok()
                 .and_then(|v| v.parse().ok())
-            else {
-                say("SETTINGS_STALE_DAYS is not set to a number (settings.sh sets it)");
-                return 1;
-            };
-            out(&settings::stale(&text, clock(arg(0), &paths), max));
-            0
-        }
-        "why" => match quiet().why(arg(0)) {
-            Some(b) => {
-                out(&b);
-                0
+            {
+                Some(max) => Answer::text(settings::stale(&text, clock(a(0), paths), max)),
+                None => {
+                    Answer::fail("SETTINGS_STALE_DAYS is not set to a number (settings.sh sets it)")
+                }
             }
-            None => 1,
-        },
-        "conf-enabled" => {
-            if let Some(v) = settings::conf_enabled_line(Path::new(arg(0))) {
-                out(&format!("{v}\n"));
-            }
-            0
         }
-        "runner-enabled" => {
-            let conf = if arg(1).is_empty() {
-                "/dev/null"
-            } else {
-                arg(1)
-            };
-            out(&quiet().runner_enabled(arg(0), Path::new(conf)));
-            0
-        }
-        "live-rows" => {
-            out(&settings::live_rows(&stdin(), clock(arg(0), &paths)));
-            0
-        }
-        "log" => match settings::log(&paths, arg(0), arg(1), arg(2), arg(3), arg(4), arg(5)) {
-            Ok(()) => 0,
-            Err(e) => {
-                say(&e);
-                1
-            }
-        },
-        "hook-mode" => {
-            out(&format!("{}\n", quiet().hook_mode(arg(0))));
-            0
-        }
+        "conf-enabled" => Answer::text(
+            settings::conf_enabled_line(Path::new(a(0))).map_or_else(String::new, line),
+        ),
+        "live-rows" => Answer::text(settings::live_rows(&stdin(), clock(a(0), paths))),
+        "log" => Answer::printed(
+            settings::log(paths, a(0), a(1), a(2), a(3), a(4), a(5)).map(|()| String::new()),
+        ),
         "hook-report" => {
-            settings::hook_report(&paths, arg(0), arg(1));
-            0
+            settings::hook_report(paths, a(0), a(1));
+            Answer::text("")
         }
-        "meta" => match quiet().meta(arg(0), arg(1)) {
-            Some(v) => {
-                out(&v);
-                0
-            }
-            None => 1,
-        },
-        "conf-meta" => match quiet().conf_meta(arg(0), arg(1)) {
-            Some(v) => {
-                out(&v);
-                0
-            }
-            None => usage("settings conf-meta: FIELD is form, dir, env, path, file or prefix"),
-        },
-        "path-of" => match settings::path_of_file(Path::new(arg(0)), arg(1)) {
-            Ok(q) => {
-                out(&format!("{q}\n"));
-                0
-            }
-            Err(e) => {
-                say(&e);
-                1
-            }
-        },
-        v => usage(&format!("settings: unknown verb '{v}'")),
+        "path-of" => Answer::printed(settings::path_of_file(Path::new(a(0)), a(1)).map(line)),
+        v => Answer::usage(&format!("settings: unknown verb '{v}'")),
     }
 }
 
 /// A verb that needs the registry read, as settings.sh's `_settings_ready` guarded it.
-fn ready(s: &Settings, verb: &str, rest: &[String], paths: &Paths, tool: &str) -> i32 {
-    let arg = |i: usize| rest.get(i).map_or("", String::as_str);
-    let say = |e: &str| settings::say(tool, e);
-    let done = |r: Result<String, String>| match r {
-        Ok(t) => {
-            out(&t);
-            0
-        }
-        Err(e) => {
-            say(&e);
-            1
-        }
-    };
+fn ready(s: &Settings, verb: &str, rest: &[String], paths: &Paths, tool: &str) -> Answer {
+    let a = |i| arg(rest, i);
     match verb {
-        "keys" => {
-            out(&s
-                .keys(arg(0))
+        "keys" => Answer::text(
+            s.keys(a(0))
                 .iter()
                 .map(|k| format!("{k}\n"))
-                .collect::<String>());
-            0
-        }
-        "has-row" => i32::from(!s.has_row(arg(0))),
-        "covers" => i32::from(!s.covers(arg(0))),
-        "window-max-days" => {
-            out(s.window_max_days());
-            0
-        }
-        "overrides" => done(
-            s.overrides(arg(0))
+                .collect::<String>(),
+        ),
+        "has-row" => Answer::code(s.has_row(a(0))),
+        "covers" => Answer::code(s.covers(a(0))),
+        "window-max-days" => Answer::text(s.window_max_days()),
+        "overrides" => Answer::printed(
+            s.overrides(a(0))
                 .map(|rows| rows.iter().map(|(k, v)| format!("{k}\t{v}\n")).collect()),
         ),
-        "orphans" => match std::fs::read_to_string(&paths.overrides) {
-            Ok(text) => {
-                out(&s.orphans(&text, clock(arg(0), paths)));
-                0
-            }
-            Err(_) => 0,
-        },
-        "json-overlay" => done(s.json_overlay(arg(0), Path::new(arg(1)))),
-        "kpi-lines" => done(s.kpi_lines(Path::new(arg(0)))),
+        "orphans" => Answer::text(std::fs::read_to_string(&paths.overrides).map_or_else(
+            |_| String::new(),
+            |text| s.orphans(&text, clock(a(0), paths)),
+        )),
+        "json-overlay" => Answer::printed(s.json_overlay(a(0), Path::new(a(1)))),
+        "kpi-lines" => Answer::printed(s.kpi_lines(Path::new(a(0)))),
         // lines [GROUP] [--why]: every list line of GROUP, exit 1 when a value is unreadable
         _ => {
             let why = rest.iter().any(|a| a == "--why");
@@ -329,8 +297,10 @@ fn ready(s: &Settings, verb: &str, rest: &[String], paths: &Paths, tool: &str) -
                 text.push_str(&line);
                 text.push('\n');
             }
-            out(&text);
-            i32::from(!all)
+            Answer {
+                rc: i32::from(!all),
+                ..Answer::text(text)
+            }
         }
     }
 }

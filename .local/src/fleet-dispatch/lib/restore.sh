@@ -484,7 +484,7 @@ restore_pace() {
   local owed=${#RESTORE_OWED[@]} hold roster
   hold=$(agent-hold show restore 2>/dev/null)
   if [ "$owed" -gt 0 ]; then
-    roster=$(IFS=,; printf '%s' "${RESTORE_OWED[*]}")
+    roster=$(printf '%s\n' "${RESTORE_OWED[@]}" | paste -sd, -)
     if [ -z "$hold" ] || { [ "$(sed -n 's/^by: //p' <<<"$hold")" = "$RESTORE_BY" ] &&
                            [ "$(sed -n 's/^roster: //p' <<<"$hold")" != "$roster" ]; }; then
       agent-hold set restore --kind load --by "$RESTORE_BY" --roster "$roster" \
