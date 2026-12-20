@@ -131,6 +131,9 @@ fn owners(items: &[Value], forgejo: &[String]) -> Result<HashMap<String, (u8, Va
             ("slug", i.at("slug").clone()),
             ("state", i.at("state").clone()),
         ]);
+        if let Value::Str(_) = i.at("started") {
+            who.put("started", i.at("started").clone());
+        }
         // the human merges it: stamped pr_owner human, or a legal-pr or auth-pr item whatever its pr_owner, as
         // fleet-dispatch's human_merges_pr (adopt.sh) reads it, so no watch asks an agent to land it
         if str_or_empty(i, "pr_owner") == "human"
@@ -181,9 +184,17 @@ fn class_pr(
     // A green PR whose running item has not landed it past blocked_h is stuck too: a live item is no
     // proof of progress. On 2026-12-15, 30 such PRs sat 1 to 6 days after a forge outage while every
     // watch read their running item as the owner at work. One the human merges waits on them.
+    // Its clock runs from the later of the PR's last commit and the item's start: the hours before the
+    // item ran are pr-stranded's, and a lander started minutes ago is no stall (ar-10910: adopted
+    // bnb-game-servers#67, idle 350h, read blocked 6 minutes into its lander's run).
+    let ran_h = match p.at("owner").at("started") {
+        s @ Value::Str(_) => idle_h(t, s)?,
+        _ => p.at("idle_h").clone(),
+    };
     let unlanded = checks == Some("SUCCESS")
         && state == "running"
-        && *p.at("owner").at("human_merges") != Value::Bool(true);
+        && *p.at("owner").at("human_merges") != Value::Bool(true)
+        && json::cmp(&ran_h, b.at("blocked_h")) != Ordering::Less;
     // A PR in GitHub's merge queue is landing with no session, whatever its item or head's rollup
     // reads: #6074 sat at queue position 1 with its running item's session ended and was classed
     // blocked (ar-10350).
@@ -338,6 +349,22 @@ mod tests {
         let running = r#"{"slug":"i","state":"running","pr":"o/a#1"}"#;
         // idle 5h, past blocked_h: a live item is no proof anyone lands it
         assert_eq!(class(running, 1_796_688_000), Value::Str("blocked".into()));
+        // its item started 4.5h ago: past the bound from the later of commit and start
+        assert_eq!(
+            class(
+                r#"{"slug":"i","state":"running","pr":"o/a#1","started":"2026-12-07T19:30:00Z"}"#,
+                1_796_688_000
+            ),
+            Value::Str("blocked".into())
+        );
+        // NEGATIVE CONTROL (ar-10910): idle 5h, but its item started 1h ago, so the lander has not stalled
+        assert_eq!(
+            class(
+                r#"{"slug":"i","state":"running","pr":"o/a#1","started":"2026-12-07T23:00:00Z"}"#,
+                1_796_688_000
+            ),
+            Value::Str("none".into())
+        );
         // NEGATIVE CONTROLS: idle 3h is under the bound, a queued item waits its turn, and the human merges a pr_owner: human or legal-pr PR
         assert_eq!(
             class(running, 1_796_688_000 - 7_200),
