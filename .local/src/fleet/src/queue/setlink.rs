@@ -34,16 +34,86 @@ const EX_NO_PR: i32 = 3; // mechanism: lib/forge-pr.sh so_pr_view's exit contrac
 /// stops showing its old title (one line, as add --title writes it). The board row's own words are its
 /// sheet's: `notes ptask edit`.
 const SETTABLE: &[&str] = &[
-    "asked", "asker", "title", "project", "mode", "run", "priority", "tags", "type", "after", "agent",
-    "started", "review", "finished", "session", "window", "account", "model", "effort", "context",
-    "size", "lane_run", "end_reason", "salvage", "branch", "lost", "oom", "plan", "phases", "pr",
-    "open_pr", "merged", "landed_by", "partial", "closing_pr", "fix_tries", "land_tries",
-    "headless_land", "partial_parked", "own_pr", "takeover_tries", "provider_tries", "rerun_tries",
-    "regate_wait", "queue_stall", "queue_stall_given", "steps_read", "pr_owner", "fix_human",
-    "cost_usd", "gateway_cost_usd", "work_min", "report", "ask", "note", "status", "area", "origin",
-    "owner", "profile", "from", "touches", "row", "takes", "host", "routed", "canary", "trainee",
-    "direct", "review_fix", "proves_at", "validate", "review_pr", "verdict", "verdict_head",
-    "compact_window", "outside_hold", "outside_cleared", "overlaps", "intake",
+    "asked",
+    "asker",
+    "title",
+    "project",
+    "mode",
+    "run",
+    "priority",
+    "tags",
+    "type",
+    "after",
+    "agent",
+    "started",
+    "review",
+    "finished",
+    "session",
+    "window",
+    "account",
+    "model",
+    "effort",
+    "context",
+    "size",
+    "lane_run",
+    "end_reason",
+    "salvage",
+    "branch",
+    "lost",
+    "oom",
+    "plan",
+    "phases",
+    "pr",
+    "open_pr",
+    "merged",
+    "landed_by",
+    "partial",
+    "closing_pr",
+    "fix_tries",
+    "land_tries",
+    "headless_land",
+    "partial_parked",
+    "own_pr",
+    "takeover_tries",
+    "provider_tries",
+    "rerun_tries",
+    "regate_wait",
+    "queue_stall",
+    "queue_stall_given",
+    "steps_read",
+    "pr_owner",
+    "fix_human",
+    "cost_usd",
+    "gateway_cost_usd",
+    "work_min",
+    "report",
+    "ask",
+    "note",
+    "status",
+    "area",
+    "origin",
+    "owner",
+    "profile",
+    "from",
+    "touches",
+    "row",
+    "takes",
+    "host",
+    "routed",
+    "canary",
+    "trainee",
+    "direct",
+    "review_fix",
+    "proves_at",
+    "validate",
+    "review_pr",
+    "verdict",
+    "verdict_head",
+    "compact_window",
+    "outside_hold",
+    "outside_cleared",
+    "overlaps",
+    "intake",
 ];
 
 /// The keys --file refuses: each one's check or row write reads the slug's own item (the PR claim, the
@@ -67,9 +137,11 @@ fn set_call(args: &[String]) -> Result<SetCall, String> {
     };
     let mut file = String::new();
     if rest.first().is_some_and(|a| a == "--file") {
-        file = rest.get(1).filter(|f| !f.is_empty()).cloned().ok_or(
-            "usage: agent-queue set <slug> --file <done item file> <key=value>...",
-        )?;
+        file = rest
+            .get(1)
+            .filter(|f| !f.is_empty())
+            .cloned()
+            .ok_or("usage: agent-queue set <slug> --file <done item file> <key=value>...")?;
         rest = &rest[2..];
         file_keys(rest)?;
     }
@@ -259,7 +331,9 @@ impl Forge<'_> {
         if !env("AQ_PR_PROVEN").is_empty() {
             return Ok(());
         }
-        pr_known(refs, old, &|r| self.dir(r, ""), &|r| self.view(r, "", "number").0)
+        pr_known(refs, old, &|r| self.dir(r, ""), &|r| {
+            self.view(r, "", "number").0
+        })
     }
 }
 
@@ -279,7 +353,10 @@ fn takes_owned(items: &[Item], rows: &[String], slug: &str) -> Result<(), String
         };
         if let Some(own) = owners::owners(items, &ask)?.first() {
             let id = t.split_once(':').map_or(t.as_str(), |(_, id)| id);
-            return Err(format!("takes {id}: {} already works that row; to take it over: agent-queue claim {}", own.slug, own.slug));
+            return Err(format!(
+                "takes {id}: {} already works that row; to take it over: agent-queue claim {}",
+                own.slug, own.slug
+            ));
         }
     }
     Ok(())
@@ -405,7 +482,11 @@ fn pre(s: &Setting, c: &SetCall, ends: &Ends) -> Result<Pre, i32> {
 /// refuses it (ar-10087). Its tags are a tags= in the same set, else the active item's.
 fn after_check(s: &Setting, c: &SetCall, v: &str) -> Result<(), i32> {
     let after = takes::word_list(v).join(" ");
-    let own = if c.file.is_empty() { c.slug.as_str() } else { "" };
+    let own = if c.file.is_empty() {
+        c.slug.as_str()
+    } else {
+        ""
+    };
     writers::check_after(&s.dir, &after, own).map_err(die)?;
     if !c.file.is_empty() || !after.is_empty() {
         return Ok(());
@@ -551,12 +632,7 @@ struct Before {
 
 /// Under the lock: the item found, its owners checked and every field written in one rename; a done item's
 /// outcome stamped again (status, pr, type or from can change). The item's file and what it was before.
-fn set_locked(
-    s: &Setting,
-    c: &SetCall,
-    p: &Pre,
-    ends: &Ends,
-) -> Result<(PathBuf, Before), i32> {
+fn set_locked(s: &Setting, c: &SetCall, p: &Pre, ends: &Ends) -> Result<(PathBuf, Before), i32> {
     let _lock = exclusive(s)?;
     let f = target_item(s, &c.slug, &c.file)?;
     let fs = f.to_string_lossy().into_owned();
@@ -566,7 +642,11 @@ fn set_locked(
     }
     let moves_row = c.kvs.iter().any(|kv| matches!(key(kv), "row" | "from"));
     let before = Before {
-        row: if moves_row { hold::item_row(&fs) } else { String::new() },
+        row: if moves_row {
+            hold::item_row(&fs)
+        } else {
+            String::new()
+        },
         profile: hold::head(&fs, "profile"),
         owner: hold::head(&fs, "owner"),
         takes: takes::item_takes(&fs),
@@ -638,7 +718,9 @@ fn set_run(s: &Setting, c: &SetCall) -> Result<(), i32> {
             ("--profile", &before.profile),
             ("--owner", &before.owner),
         ];
-        let more = more.iter().flat_map(|(k, v)| [k.to_string(), v.to_string()]);
+        let more = more
+            .iter()
+            .flat_map(|(k, v)| [k.to_string(), v.to_string()]);
         match row_op(s, "repoint-row", more.collect())? {
             0 => {}
             rc => return Err(fatal(rc)),
@@ -841,13 +923,21 @@ mod tests {
     #[test]
     fn a_set_call_needs_a_slug_and_a_key_value_and_file_refuses_the_keys_that_read_its_own_item() {
         let c = set_call(&words("ar-1 --file /q/done/d/x.md status=ok")).unwrap();
-        assert_eq!((c.slug.as_str(), c.file.as_str()), ("ar-1", "/q/done/d/x.md"));
+        assert_eq!(
+            (c.slug.as_str(), c.file.as_str()),
+            ("ar-1", "/q/done/d/x.md")
+        );
         assert_eq!(c.kvs, words("status=ok"));
         assert_eq!(set_call(&words("ar-1")).unwrap_err(), SET_USAGE);
-        assert!(set_call(&words("ar-1 --file")).unwrap_err().contains("--file <done item file>"));
+        assert!(set_call(&words("ar-1 --file"))
+            .unwrap_err()
+            .contains("--file <done item file>"));
         for k in FILE_REFUSED {
             let e = set_call(&words(&format!("ar-1 --file f.md {k}=x"))).unwrap_err();
-            assert!(e.starts_with(&format!("--file writes a run's record fields; {k}=")), "{e}");
+            assert!(
+                e.starts_with(&format!("--file writes a run's record fields; {k}=")),
+                "{e}"
+            );
         }
         // Negative control: the same keys pass with no --file.
         assert!(set_call(&words("ar-1 pr=o/r#1 tags=x")).is_ok());
@@ -856,7 +946,10 @@ mod tests {
     #[test]
     fn a_word_with_no_equals_or_an_unknown_key_is_refused() {
         assert_eq!(settable(&words("note")).unwrap_err(), "not key=value: note");
-        assert_eq!(settable(&words("slug=x")).unwrap_err(), "not a settable field: slug");
+        assert_eq!(
+            settable(&words("slug=x")).unwrap_err(),
+            "not a settable field: slug"
+        );
         assert!(settable(&words("note= title=a pr=o/r#1 overlaps=b")).is_ok());
     }
 
@@ -870,7 +963,10 @@ mod tests {
         let no = |_: &str, _: &[&str]| -> (i32, String) { panic!("no notes call") };
         let mut m = Machine::new(Some("personal".into()), &no);
         let e = client_guard(Some(&r), &words("ar-1 project=gm"), &mut m).unwrap_err();
-        assert!(e.starts_with("game is a client's work project, hidden on this machine (personal)"), "{e}");
+        assert!(
+            e.starts_with("game is a client's work project, hidden on this machine (personal)"),
+            "{e}"
+        );
         // Negative controls: another project, an empty project=, and the client's own machine.
         assert!(client_guard(Some(&r), &words("ar-1 project=app project="), &mut m).is_ok());
         let mut m = Machine::new(Some("acmework".into()), &no);
@@ -904,13 +1000,22 @@ mod tests {
         let refs = |s: &str| words(s);
         assert!(pr_claim("ar-1", "ar-1", Some(&it), &refs("O/R#1 o/r#2 o/r#3"), &read).is_ok());
         let e = pr_claim("ar-1", "ar-1", Some(&it), &refs("o/r#4"), &read).unwrap_err();
-        assert!(e.contains("no \"Item: ar-1\" or \"Task: ar-9\" line") && e.contains("Your own PR"), "{e}");
+        assert!(
+            e.contains("no \"Item: ar-1\" or \"Task: ar-9\" line") && e.contains("Your own PR"),
+            "{e}"
+        );
         let e = pr_claim("ar-2", "ar-1", Some(&it), &refs("o/r#4"), &read).unwrap_err();
-        assert!(e.ends_with("queue its landing with agent-queue add --after ar-1"), "{e}");
+        assert!(
+            e.ends_with("queue its landing with agent-queue add --after ar-1"),
+            "{e}"
+        );
         let e = pr_claim("ar-1", "ar-1", Some(&it), &refs("7"), &read).unwrap_err();
         assert!(e.contains("without its <owner>/<repo>"), "{e}");
         let e = pr_claim("ar-1", "ar-1", Some(&it), &refs("o/r#5"), &read).unwrap_err();
-        assert!(e.contains("could not be read") && e.contains("agent-queue drop ar-1"), "{e}");
+        assert!(
+            e.contains("could not be read") && e.contains("agent-queue drop ar-1"),
+            "{e}"
+        );
         // Negative controls: no session, or no item, checks nothing.
         assert!(pr_claim("", "ar-1", Some(&it), &refs("o/r#4"), &read).is_ok());
         assert!(pr_claim("ar-1", "ar-1", None, &refs("o/r#4"), &read).is_ok());
@@ -918,14 +1023,23 @@ mod tests {
 
     #[test]
     fn pr_known_refuses_only_a_ref_its_forge_says_does_not_exist() {
-        let dir = |r: &str| if r == "me/here#1" { "/c".to_string() } else { String::new() };
+        let dir = |r: &str| {
+            if r == "me/here#1" {
+                "/c".to_string()
+            } else {
+                String::new()
+            }
+        };
         let view = |r: &str| match r {
             "x/gone#1" | "me/here#1" | "o/r#1" => EX_NO_PR,
             "x/down#1" => 1,
             _ => 0,
         };
         let e = pr_known(&words("x/ok#1 x/gone#1"), "", &dir, &view).unwrap_err();
-        assert!(e.starts_with("pr=x/gone#1: gh says there is no such PR"), "{e}");
+        assert!(
+            e.starts_with("pr=x/gone#1: gh says there is no such PR"),
+            "{e}"
+        );
         // A failed read, a checkout here, a listed ref and a bare number pass.
         assert!(pr_known(&words("x/down#1 me/here#1 O/R#1 12"), "o/r#1", &dir, &view).is_ok());
     }
@@ -934,8 +1048,13 @@ mod tests {
     fn takes_is_refused_for_a_row_another_live_item_works_or_takes() {
         let items = [item("ar-2", "ar:ar-5", ""), item("ar-3", "", "ar:ar-6")];
         let e = takes_owned(&items, &words("ar:ar-5"), "ar-1").unwrap_err();
-        assert_eq!(e, "takes ar-5: ar-2 already works that row; to take it over: agent-queue claim ar-2");
-        assert!(takes_owned(&items, &words("ar:ar-6"), "ar-1").unwrap_err().contains("ar-3"));
+        assert_eq!(
+            e,
+            "takes ar-5: ar-2 already works that row; to take it over: agent-queue claim ar-2"
+        );
+        assert!(takes_owned(&items, &words("ar:ar-6"), "ar-1")
+            .unwrap_err()
+            .contains("ar-3"));
         // Negative controls: its own row, and a free one.
         assert!(takes_owned(&items, &words("ar:ar-5"), "ar-2").is_ok());
         assert!(takes_owned(&items, &words("ar:ar-7"), "ar-1").is_ok());
@@ -999,7 +1118,10 @@ mod tests {
         assert!(drop.is_empty());
         let (pairs, drop) = writes(&words("phases=3,4 after=a takes=x"), "ar:ar-1", &[], true);
         assert_eq!(drop, ["phase_keys"]);
-        assert!(!pairs.iter().any(|(k, _)| k == "after_by_hand"), "phases= first: no keys left");
+        assert!(
+            !pairs.iter().any(|(k, _)| k == "after_by_hand"),
+            "phases= first: no keys left"
+        );
         assert!(pairs.contains(&pair("takes", "ar:ar-1")));
         assert!(pairs.contains(&pair("phases", "3 4")));
     }
@@ -1007,11 +1129,21 @@ mod tests {
     #[test]
     fn link_takes_a_board_row_and_only_profile_owner_and_free() {
         let l = link_call(&words("ar-1 agent-runtime:ar-9 profile=lab --free")).unwrap();
-        assert_eq!(l.kvs, words("row=agent-runtime:ar-9 owner=agent profile=lab"));
+        assert_eq!(
+            l.kvs,
+            words("row=agent-runtime:ar-9 owner=agent profile=lab")
+        );
         assert!(l.free);
         let l = link_call(&words("ar-1 ar:ar-9 owner=human")).unwrap();
         assert_eq!(l.kvs, words("row=ar:ar-9 owner=human"));
-        for bad in ["ar-1 ar-9", "ar-1 Ar:ar-9", "ar-1 ar:9", "ar-1 ar:ar-9 profile=", "ar-1 ar:ar-9 x=y", "ar-1"] {
+        for bad in [
+            "ar-1 ar-9",
+            "ar-1 Ar:ar-9",
+            "ar-1 ar:9",
+            "ar-1 ar:ar-9 profile=",
+            "ar-1 ar:ar-9 x=y",
+            "ar-1",
+        ] {
             assert_eq!(link_call(&words(bad)).unwrap_err(), LINK_USAGE, "{bad}");
         }
         let items = [item("ar-2", "ar:ar-9", "")];

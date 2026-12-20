@@ -669,16 +669,10 @@ mod tests {
     #[test]
     fn a_word_but_a_mode_is_a_usage_error_that_exits_1() {
         let args = |w: &str| -> Vec<String> {
-            [
-                "backfill-briefs",
-                "--dir",
-                "/nonexistent",
-                "--",
-                w,
-            ]
-            .iter()
-            .map(|a| a.to_string())
-            .collect()
+            ["backfill-briefs", "--dir", "/nonexistent", "--", w]
+                .iter()
+                .map(|a| a.to_string())
+                .collect()
         };
         assert_eq!(super::super::cli::run(&args("--bogus")), 1);
     }

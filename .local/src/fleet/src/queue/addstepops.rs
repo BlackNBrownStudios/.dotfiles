@@ -9,13 +9,11 @@ use super::admitops::v;
 use crate::call::Call;
 
 /// The ops, each with whether it reads the hold world, and its own flags.
-const OPS: [(&str, bool, &[&str]); 1] = [
-    (
-        "add-weight",
-        false,
-        &["--map", "--project", "--mode", "--phases"],
-    ),
-];
+const OPS: [(&str, bool, &[&str]); 1] = [(
+    "add-weight",
+    false,
+    &["--map", "--project", "--mode", "--phases"],
+)];
 
 /// The op `c` names, none when it is not one of these.
 pub fn op(c: &Call) -> Option<Result<i32, String>> {

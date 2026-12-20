@@ -122,7 +122,10 @@ impl Ends {
     /// end_refusal: an end_reason not in END_REASONS, refused with the list (move --end, set end_reason=).
     pub(super) fn end_refusal(&self, end: &str) -> Option<String> {
         (!self.reasons.iter().any(|r| r == end)).then(|| {
-            format!("end_reason is one of: {}, not {end}", self.reasons.join(" "))
+            format!(
+                "end_reason is one of: {}, not {end}",
+                self.reasons.join(" ")
+            )
         })
     }
 
