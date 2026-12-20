@@ -39,7 +39,8 @@
 //! red again tomorrow is. Owners are the live sessions in the failing worktrees. A ledger line's
 //! fifth column is the failure's fingerprint (a baseline-count test's count delta, say), `-` or
 //! none when unknown: a branch counts by its latest one, and a test is shared only when one
-//! fingerprint, with the unknown ones, reaches the bar. A different delta on each branch is each
+//! fingerprint, with the unknown ones, reaches the bar; of two on as many branches, the one
+//! that got there first in first-failure order. A different delta on each branch is each
 //! branch's own diff, not a shared cause (ar-2448). A test the `own` ERE names fails by design on
 //! each branch's own change, so it makes no row (ar-7454).
 
@@ -493,8 +494,7 @@ struct Episode {
 /// The SHARED rows (the module doc says why each rule) from the failure ledgers' texts (`at \t
 /// worktree \t branch \t test [\t fingerprint]` lines, the unity test and pool runs) and `cwds`
 /// (`worktree \t sid` lines the row shards appended, read sorted so a tick's owners keep their
-/// order). Of two fingerprints on as many branches, the one first to reach that count in
-/// first-failure order is the test's.
+/// order).
 pub fn shared_rows(ledgers: &[String], cwds: &str, cfg: &SharedCfg) -> Vec<Shared> {
     let sids = cwd_sids(cwds);
     let win = match cfg.min % 60 {
@@ -919,6 +919,9 @@ mod tests {
         assert_eq!(r[0].keys, "b2, b3, b4");
         assert_eq!(r[0].owners, "-");
         // a branch counts by its latest fingerprint, and both ledgers count a branch once
+        // a tie goes to the fingerprint that reached the count first
+        let tie = "9000\t/w/a\tb1\tT\t+1\n9050\t/w/b\tb2\tT\t+2\n9100\t/w/c\tb3\tT\t+2\n9150\t/w/d\tb4\tT\t+1\n".to_string();
+        assert_eq!(shared_rows(&[tie], "", &c)[0].keys, "b2, b3");
         let a = "9000\t/w/a\tb1\tT\t+9\n".to_string();
         let b = "9100\t/w/a\tb1\tT\t+1\n9200\t/w/b\tb2\tT\t+1\n".to_string();
         assert_eq!(shared_rows(&[a, b], "", &c)[0].keys, "b1, b2");

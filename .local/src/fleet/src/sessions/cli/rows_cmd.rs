@@ -81,7 +81,8 @@ fn shared_rows(c: &Call) -> Result<i32, String> {
             .map_err(|_| format!("shared-rows: {name} {v:?} is not a whole number"))
     };
     let (min, branches) = (num("MIN", min)? as i64, num("BRANCHES", branches)?);
-    let fresh = |p: &Path| git::age_secs(p).is_some_and(|a| (a as i64) < min * 60);
+    // `find -mmin -MIN`: find rounds an age up to whole minutes, so fresh is at most MIN-1 of them.
+    let fresh = |p: &Path| git::age_secs(p).is_some_and(|a| (a as i64) <= (min - 1) * 60);
     let files: Vec<&Path> = [test, pool]
         .into_iter()
         .map(Path::new)
