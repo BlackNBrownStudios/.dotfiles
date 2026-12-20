@@ -123,6 +123,8 @@ gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | sel
   printf '%s\n' '# caps' '## The human'"'"'s' '| Key | What |' '|---|---|' '| `physical` | hands |' '| `pay` | money |' \
     '## Agents' '| `ssh` | not the human'"'"'s |' > "$SANDBOX/caps.md"
   DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
+  # shellcheck disable=SC2086 # the classes are a word list
+  capability_names() { dispatch_store capability-names -- $DISPATCH_HUMAN_CLASSES <<<"$(capability_keys "$DISPATCH_CAPABILITIES_DOC")"; }
   assert_equal "$(capability_names)" '["","external","knowledge","pay","physical","taste"]'
   v() { printf '{"project":"game","owner":"agent","key":"%s","verdict":"skip","rule":"unclear","area":"a","agent_only":false,"capability":"%s"}' "$1" "$2"; }
   printf '{"verdicts":[%s,%s,%s]}\n' "$(v a physical)" "$(v b wizard)" "$(v c ssh)" > "$NOTES_FIXTURE/reply"

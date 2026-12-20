@@ -3,3 +3,5 @@
 //! bash reaches them through `fleet-dispatch store <op>` (cli), so the front exists before any op.
 
 pub mod cli;
+pub mod rollup;
+pub mod verdicts;

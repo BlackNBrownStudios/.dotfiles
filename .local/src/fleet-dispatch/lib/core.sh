@@ -42,6 +42,8 @@ dispatch_conf_load() {
   fi
 }
 
+# The Rust front's store door: one op per call, rows on stdin (docs/architecture.md "Fleet code").
+dispatch_store() { "$SPLIT_BIN/fleet-dispatch" store "$@"; }
 SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 # shellcheck source=../../../lib/dispatch-conf.sh
 . "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, dispatch_switches, dispatch_off_project (dispatch_conf_load, off_project)

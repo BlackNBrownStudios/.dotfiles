@@ -1,12 +1,70 @@
 //! `fleet-dispatch store <op> ...`: the door the bash entry and its libs call for a function that
 //! moved to Rust. Not a user verb. Exit 64 (EX_USAGE) is a call the op table does not know, which
 //! is also what a build older than the bash that calls an op answers, so the caller stops loud.
-//! The table is empty: the ports of P124 and after add one arm each, with its doc line here.
+//! Each port adds one arm with its doc line here:
+//! - `rollup-trainee --since S --stamps JSON --lane-runs FILE`, `rollup-ends --since S --stamps JSON`
+//!   (done items as JSON lines on stdin) and `rollup-events --since S --stamps JSON --lane-events FILE`:
+//!   the causes of runs that did not land as `kind cid cause title n pairs hs why` lines. A log that
+//!   cannot be read is exit 1 for `rollup-trainee`, nothing for `rollup-events` (no log, no demote).
+//! - `rollup-open CID... < board`: `cid TAB text` for each cid an open fleet-dispatch row holds.
+//! - `judge-schema --schema FILE --n N --rules JSON --caps JSON`: the schema held to the call's rows.
+//! - `judge-missing --got FILE < rows`: each row (JSON lines) no verdict line of FILE names.
+//! - `capability-names [-- CLASS...] < keys`: the JSON array a verdict's `capability` is one of.
 
-use crate::call::{front, Call};
+use crate::call::{emit, front, Call};
+use crate::dispatch::{rollup, verdicts};
+use crate::json::{self, Value};
+use std::io::ErrorKind;
+
+fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
+    c.flag(flag).ok_or(format!("{} needs {flag}", c.op))
+}
+
+fn json_flag(c: &Call, flag: &str) -> Result<Value, String> {
+    json::parse(need(c, flag)?).ok_or(format!("{} {flag} is not JSON", c.op))
+}
+
+fn lines(out: Vec<String>) -> Result<i32, String> {
+    if !out.is_empty() {
+        emit(out.join("\n"));
+    }
+    Ok(0)
+}
 
 fn dispatch(c: &Call) -> Result<i32, String> {
-    Err(format!("no op {}", c.op))
+    match c.op.as_str() {
+        "rollup-trainee" => {
+            let log = c.read_file("lane runs", need(c, "--lane-runs")?)?;
+            lines(rollup::trainee(&log, need(c, "--since")?, &json_flag(c, "--stamps")?)?)
+        }
+        "rollup-ends" => {
+            let items = c.stdin_text()?;
+            lines(rollup::ends(&items, need(c, "--since")?, &json_flag(c, "--stamps")?)?)
+        }
+        "rollup-events" => {
+            let log = match std::fs::read(need(c, "--lane-events")?) {
+                Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) => return Ok(0),
+                Err(e) => return Err(format!("{}: lane events: {e}", c.op)),
+            };
+            lines(rollup::events(&log, need(c, "--since")?, &json_flag(c, "--stamps")?)?)
+        }
+        "rollup-open" => lines(rollup::open(&c.stdin_text()?, &c.words)),
+        "judge-schema" => {
+            let schema = c.read_file("schema", need(c, "--schema")?)?;
+            emit(verdicts::schema(&schema, json_flag(c, "--n")?, &json_flag(c, "--rules")?, json_flag(c, "--caps")?)?);
+            Ok(0)
+        }
+        "judge-missing" => {
+            let got = c.read_file("verdicts", need(c, "--got")?)?;
+            lines(verdicts::missing(&c.stdin_text()?, &got))
+        }
+        "capability-names" => {
+            emit(verdicts::capability_names(&c.stdin_text()?, &c.words));
+            Ok(0)
+        }
+        _ => Err(format!("no op {}", c.op)),
+    }
 }
 
 pub fn run(args: &[String]) -> i32 {
