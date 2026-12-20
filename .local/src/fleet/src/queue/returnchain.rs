@@ -139,10 +139,12 @@ fn closed(
     chain: &[(String, String)],
 ) -> Result<(Vec<Link>, String), i32> {
     // The failed item stays an after: of the items it returns only when it has a row to run again.
-    let keep_after = match store::latest_done(&w.dir, r.failed) {
-        Some(f) if !r.failed.is_empty() && !hold::item_row(&f.to_string_lossy()).is_empty() => {
-            r.failed
-        }
+    // No failed item, no lookup: an empty slug would match every done file, read under the lock.
+    let keep_after = match (!r.failed.is_empty())
+        .then(|| store::latest_done(&w.dir, r.failed))
+        .flatten()
+    {
+        Some(f) if !hold::item_row(&f.to_string_lossy()).is_empty() => r.failed,
         _ => "",
     };
     let by = who();
