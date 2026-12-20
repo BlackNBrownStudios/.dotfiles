@@ -34,9 +34,10 @@ The rules:
 3. ratio: for each tool a `port` line of RATIO_CONF (read at REV, so a PR cannot loosen its own bar)
    names, its port ratio is the Rust code lines added under its crate dir since the line's start (not a
    test file or module) over its bash code lines (`lines`, comments and blank lines left out) removed
-   since then. A change that adds `floor` Rust code lines or more there and leaves the ratio over
-   `ratio` and higher than at REV fails. Deleting bash always lowers it, so a shrink is always clean,
-   and a small fix is under the floor. Why: rules 1 and 2 stop the bash growing but never ask a port to
+   since then. A change that adds `floor` Rust code lines or more there, leaves the ratio over `ratio`,
+   and itself adds more than `ratio` Rust lines per bash line it deletes fails, so a tool over the bar
+   comes down to it. A small fix is under the floor. The conf at head is parsed too: a bad line fails
+   the change that writes it, and a bad conf at REV skips the rule rather than block every PR. Why: rules 1 and 2 stop the bash growing but never ask a port to
    delete it, so a port can become a second copy with the bash still running; Rust takes 5 to 7 times
    the lines of the bash it replaces, so the bar is on the tool over its whole port, never on one PR
    (the measurement is in RATIO_CONF).
@@ -182,26 +183,40 @@ def port_counts(root, files, rev, ports):
 
 
 def ratio_findings(root, base, files, now_c, then_c):
-    """Rule 3's findings, and a line to print when it is skipped."""
+    """Rule 3's findings, and a line to print when it is skipped. The bar is the conf at REV; the conf
+    at head is only parsed, so a broken one fails the change that writes it, never the ones after."""
+    out = []
+    mine = read_at(root, RATIO_CONF)
+    if RATIO_CONF in now_c and mine is not None:
+        try:
+            ratio_conf(mine)
+        except ValueError as e:
+            out.append(f"{e}. Fix the line")
     text = read_at(root, RATIO_CONF, base)
     if text is None:
-        return [], f"no {RATIO_CONF} at {base}, the ratio rule skipped"
-    ratio, floor, ports = ratio_conf(text)
+        return out, f"no {RATIO_CONF} at {base}, the ratio rule skipped"
+    try:
+        ratio, floor, ports = ratio_conf(text)
+    except ValueError as e:
+        return out, f"{e} (at {base}), the ratio rule skipped"
     if ratio is None:
-        return [], f"no ratio line in {RATIO_CONF} at {base}, the ratio rule skipped"
+        return out, f"no ratio line in {RATIO_CONF} at {base}, the ratio rule skipped"
     ports = {t: v for t, v in ports.items() if any(p.startswith(v[2]) for p in now_c + then_c)}
     head, cut_now, cut_then = (port_counts(root, files, None, ports), port_counts(root, now_c, None, ports),
                                port_counts(root, then_c, base, ports))
-    out = []
     for t, (bash0, rust0, _) in sorted(ports.items()):
         # REV's totals: head's, less the changed files at head, plus the same files at REV.
         rust, bash = head[t]
         was_rust, was_bash = (rust - cut_now[t][0] + cut_then[t][0], bash - cut_now[t][1] + cut_then[t][1])
         added, gone = rust - rust0, bash0 - bash
         now_x, was_x = added / max(gone, 1), (was_rust - rust0) / max(bash0 - was_bash, 1)
-        if rust - was_rust >= floor and now_x > ratio and now_x > was_x:
+        # Over the bar, the change's own Rust per bash line deleted must be at or under it, so the
+        # ratio falls toward the bar; a lower ratio alone would let a tool at 15x port at 14x.
+        step_x = (rust - was_rust) / max(was_bash - bash, 1)
+        if rust - was_rust >= floor and now_x > ratio and step_x > ratio:
             out.append(f"ratio {t}: Rust +{added} against bash -{max(gone, 0)} since its start, {was_x:.1f}x at {base} -> "
-                       f"{now_x:.1f}x here, over {ratio:g}x. Delete the bash this Rust replaces (its callers too, not a wrapper), or port less here")
+                       f"{now_x:.1f}x here, over {ratio:g}x, and this change ports at {step_x:.1f}x. Delete the bash this Rust replaces "
+                       f"(its callers too, not a wrapper), or port less here")
     return out, None
 
 
@@ -213,7 +228,8 @@ def self_test():
     a fix passes; and a tool whose bash shrinks may raise its own store-op calls by no more than the
     lines it cut, never a bridge or a call outside its tree. Rule 3: Rust over the floor with no bash
     deleted fails where the same Rust with bash deleted, Rust under the floor, test code and a lowered
-    ratio pass; no ratio conf at the base skips, and a bad conf line refuses."""
+    ratio pass; over the bar, a change porting over it fails though the ratio falls; a change writing a
+    bad conf line fails, and a bad or missing conf at the base skips."""
     import shutil
     import tempfile
     me = os.path.abspath(__file__)
@@ -310,10 +326,18 @@ def self_test():
         commit("over")
         put(drs, code(16) + code(12, "g"))
         put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(7)))
-        checks.append(("a ratio still over the bar but lowered passes", against() == 0))
+        checks.append(("over the bar, a change porting at or under the bar passes", against() == 0))
+        put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(8)))
+        rc, out = run("--base", "HEAD")
+        checks.append(("over the bar, a change porting over it fails though the ratio falls",
+                       rc == 1 and "this change ports at 12.0x" in out))
+        put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(9)))
+        put(drs, code(16))
         put(RATIO_CONF, "ratio 7.5\nfloor ten\n")
+        checks.append(("a change writing a bad ratio conf line fails", against() == 1))
         commit("bad conf")
-        checks.append(("a bad ratio conf line at the base refuses", against() == 2))
+        rc, out = run("--base", "HEAD")
+        checks.append(("a bad ratio conf at the base skips rule 3, saying so", rc == 0 and "the ratio rule skipped" in out))
     finally:
         shutil.rmtree(d, ignore_errors=True)
     bad = [name for name, ok in checks if not ok]
@@ -390,11 +414,7 @@ def main():
                     out.append(f"lines {t}: {then[t]} -> {now[t]}. A non-fix change to a tool the port targets adds no net bash: write it in Rust, or delete as much as it adds")
     else:
         print("port-ratchet: no PR title, the lines rule skipped")
-    try:
-        found, skipped = ratio_findings(root, a.base, files, now_c, then_c)
-    except ValueError as e:
-        print(f"port-ratchet: {e}", file=sys.stderr)
-        return 2
+    found, skipped = ratio_findings(root, a.base, files, now_c, then_c)
     out += found
     if skipped:
         print(f"port-ratchet: {skipped}")
