@@ -453,13 +453,12 @@ watch_trip() {
   watch_since "$n"
 }
 
-# runner_verdict_at <key> -> the epoch a runner row's runner wrote its last-outcome at; nothing for any
-# other row, or when the state dir cannot be read.
+# runner_verdict_at <key> -> the epoch of the newest reading a runner or fix(logs) row rests on (the
+# binary's triage-verdict-at, which says why); nothing for any other row, or when it cannot be read.
 runner_verdict_at() {
-  [[ "$1" == 'fix(runner): '* ]] || return 0
-  local n=${1#'fix(runner): '} sd
-  proof_lib && sd=$(proof_state_dir) && [ -n "$sd" ] || return 0
-  stat -c %Y "$sd/${n%% *}/last-outcome" 2>/dev/null || true
+  local sd
+  [[ "$1" == 'fix(runner): '* || "$1" == 'fix(logs): '* ]] && proof_lib && sd=$(proof_state_dir) && [ -n "$sd" ] || return 0
+  log_lines | bench_store triage-verdict-at --state-dir "$sd" --key "$1" || true
 }
 
 # cause_slugs <items> <cause> [trip] -> the slugs of the tries cause_tries counts, oldest first, comma-joined
