@@ -147,24 +147,21 @@ nobody_why_set() {
 
 nobody_why() { nobody_why_set "$@"; echo "$NOBODY"; }
 
-sig() { sha256sum | cut -c1-12; }
-
-# sigs_load <string>... -- their sigs into SIG_OF with one hasher process; a string with a newline is
+# sigs_load <string>... -- their sigs into SIG_OF with one `store sigs` call; a string with a newline is
 # left to sig_set. A hasher that fails or answers short loads nothing, and sig_set then hashes string by string.
 sigs_load() {
   local -a ss=() hs=()
   local s i
   for s in "$@"; do [ -n "$s" ] && [[ "$s" != *$'\n'* ]] && [ -z "${SIG_OF[$s]+x}" ] && ss+=("$s"); done
   [ ${#ss[@]} -gt 0 ] || return 0
-  mapfile -t hs < <(printf '%s\n' "${ss[@]}" | python3 -c 'import hashlib, sys
-for s in sys.stdin.buffer.read().split(b"\n")[:-1]: print(hashlib.sha256(s).hexdigest()[:12])' 2>/dev/null)
+  mapfile -t hs < <(printf '%s\n' "${ss[@]}" | dispatch_store sigs)
   [ ${#hs[@]} -eq ${#ss[@]} ] || return 0
   for i in "${!ss[@]}"; do SIG_OF[${ss[$i]}]=${hs[$i]}; done
 }
 
 # sig_set <string> -> sets SIG, the sig of the string: SIG_OF's, else hashed now.
 sig_set() {
-  if [ -n "$1" ] && [ -n "${SIG_OF[$1]+x}" ]; then SIG=${SIG_OF[$1]}; else SIG=$(printf '%s' "$1" | sig); fi
+  if [ -n "$1" ] && [ -n "${SIG_OF[$1]+x}" ]; then SIG=${SIG_OF[$1]}; else SIG=$(printf '%s' "$1" | dispatch_store sig); fi
 }
 
 # row_sig <row text> -> a verdict's cache key: the sig of the text the judge rules on, whitespace
@@ -202,7 +199,7 @@ row_sigs_load() {
 # that, voiding verdicts left 0 of 1,414 to pick from for 9 hours (#1222). The worker registry is not
 # in it: picks re-reads workers.json and the tier ceiling on every pass. The capabilities.md acts are,
 # since the judge prompt lists them (judge_acts, ar-7495).
-policy_sig() { { cat "$DISPATCH_POLICY"; capability_acts "$DISPATCH_CAPABILITIES_DOC"; } 2>/dev/null | sig; }
+policy_sig() { { cat "$DISPATCH_POLICY"; capability_acts "$DISPATCH_CAPABILITIES_DOC"; } 2>/dev/null | dispatch_store sig; }
 # skip_cut -> the epoch seconds a cached `skip` verdict's `at` must be at or after to stay in force
 # (IN_FORCE_JQ reads `at` with its offset), or nothing when DISPATCH_SKIP_TTL_HOURS is 0 and a skip
 # holds until its row, the policy or a failure changes.
@@ -240,18 +237,14 @@ load_gates() {
   gates_record "$out"
 }
 
-# gates_record <agent-queue gate --json lines> -- GATE_ST, GATE_WHY and GATE_Q from each line; a
-# tag that is no gate (state none) is left out.
+# gates_record <agent-queue gate --json lines> -- GATE_ST, GATE_WHY and GATE_Q from each line (`store gate-lines`);
+# a tag that is no gate (state none) is left out. A line naming a row (a held #hold/ the hold grants that row by its
+# row, epic or plan id) is keyed <tag>@<row id>, which gate_wait reads for that row before the tag's own state.
 gates_record() {
-  local t s w q r
-  # A unit separator, not a tab: a tab is IFS whitespace, and read folds an empty why into the next field.
-  # A line naming a row (a held #hold/ the hold grants that row by its row, epic or plan id) is keyed
-  # <tag>@<row id>, which gate_wait reads for that row before the tag's own state.
-  while IFS=$'\x1f' read -r t s w q r; do
-    [ -n "$t" ] && [ "$s" != none ] || continue
-    [ -z "$r" ] || t="$t@$r"
+  local t s w q
+  while IFS=$'\x1f' read -r t s w q; do
     GATE_ST[$t]=$s GATE_WHY[$t]=$w GATE_Q[$t]=$q
-  done < <(jq -r '"\(.tag)\u001f\(.state)\u001f\(.why)\u001f\(.queue)\u001f\(.row // "")"' <<<"$1")
+  done < <(dispatch_store gate-lines <<<"$1")
 }
 
 # gate_wait <gate tags> [<row id>] -> why the row may not start yet, one clause a gate that is not clear;
@@ -330,19 +323,15 @@ load_extras() {
   done < <(jq -r '.rows[]? | select(.id != null) | (.tags_cased // .tags // []) as $t | select($t | length > 0) | "\(.project)\t\(.owner)\t\(.id)\t\($t | join(" "))"' <<<"$board")
 }
 
+# load_sprints <board json> -- SPRINT_ROW (1, or 2 for a row only its window's uncommitted list names) and
+# SPRINT_PROJECT (a project with an open or uncommitted sprint row) from one `store sprint-rows`.
 load_sprints() {
-  local p i st
+  local k p i v
   [ -n "$1" ] || return 0   # an empty read (exit 0, no output) is a failed one: sync_sprint_tags must not strip on it
   SPRINT_ROW=() SPRINT_PROJECT=() SPRINT_LOADED=1
-  while IFS=$'\t' read -r p i st; do
-    [ -n "$p" ] || continue
-    if [ "$st" != uncommitted ]; then SPRINT_ROW["$p"$'\t'"$i"]=1
-    elif [ -z "${SPRINT_ROW["$p"$'\t'"$i"]:-}" ]; then SPRINT_ROW["$p"$'\t'"$i"]=2
-    fi
-    [ "$st" = doing ] || SPRINT_PROJECT["$p"]=1
-  done < <(jq -r '.sprints[]? | select(.queued != true) | .project as $p
-    | ((.tasks[]? | select((.state == "open" or .state == "doing") and .id != null) | "\($p)\t\(.id)\t\(.state)"),
-       (.uncommitted[]? | "\($p)\t\(.)\tuncommitted"))' <<<"$1" 2>/dev/null)
+  while IFS=$'\t' read -r k p i v; do
+    if [ "$k" = row ]; then SPRINT_ROW["$p"$'\t'"$i"]=$v; else SPRINT_PROJECT["$p"]=1; fi
+  done < <(dispatch_store sprint-rows <<<"$1")
 }
 
 # promote_feed -> `notes board --json`, the copy a promote reads kept DISPATCH_FEED_TTL seconds. One promote
@@ -384,39 +373,21 @@ row_sprint_set() {
   if [ "$v" = 2 ]; then UNCOMMITTED=1; else UNCOMMITTED=0; fi
 }
 
-# game_areas < candidate lines -> {"<project>": ["<game>", ...]}: the game directories under the
-# Assets/Games of each candidate's repo, lowercased. ROW_JQ's row_area locks the game a row names, so a
-# fix in one game does not hold every row of the system word its prefix names: on 2026-11-23 one
-# fix(gameplay) item in one game held all 97 playground gameplay rows. No Assets/Games, no entry.
-game_areas() {
-  local name repo g gs
-  jq -r 'select((.repo // "") != "") | "\(.project)\t\(.repo)"' 2>/dev/null | awk '!seen[$0]++' |
-    while IFS=$'\t' read -r name repo; do
-      [ -d "$repo/Assets/Games" ] || continue
-      gs=()
-      for g in "$repo"/Assets/Games/*/; do g=${g%/}; g=${g##*/}; [[ $g =~ ^[A-Za-z0-9]+$ ]] && gs+=("${g,,}"); done
-      if [ "${#gs[@]}" -gt 0 ]; then jq -cn --arg p "$name" '{($p): $ARGS.positional}' --args "${gs[@]}"; fi
-    done | jq -sc 'add // {}'
-}
-
 load_pool_idle() {
   local cfg re below idle wf r p
   [ -z "$POOL_IDLE_LOADED" ] || return 0
   POOL_IDLE_LOADED=1
-  cfg=$(jq -ce '.idle_pool | select((.pools | type) == "array" and (.pools | length) > 0 and (.busy_below | type) == "number")' "$DISPATCH_CLASSES" 2>/dev/null) || return 0
+  cfg=$(dispatch_store idle-pool-cfg "$DISPATCH_CLASSES") || return 0
   # shellcheck source=../lib/prom.sh
   . "$HERE/../lib/prom.sh"
-  re=$(prom_label_re "$(jq -c .pools <<<"$cfg")"); below=$(jq -r .busy_below <<<"$cfg")
+  re=$(prom_label_re "${cfg%%$'\n'*}"); below=${cfg#*$'\n'}
   [ -n "$re" ] || return 0
   # The comparison keeps only the idle pools; one with no slots divides to NaN or +Inf, which it drops.
   idle=$(PROM_TIMEOUT=5 prom_q "cc:pool_busy{pool=~\"$re\"} / cc:pool_slots{pool=~\"$re\"} < $below") &&
     wf=$(PROM_TIMEOUT=5 prom_q "count by (pool, repo) (github_pool_workflow{pool=~\"$re\"})") ||
     { say "idle pool: prometheus did not answer, so no row ranks for an idle pool"; return 0; }
   # bounded: a number, flag or timestamp
-  while IFS=$'\t' read -r r p; do [ -z "$r" ] || POOL_IDLE[$r]=$p; done < <(jq -rn --argjson i "$idle" --slurpfile w <(printf '%s\n' "$wf") '
-    ($i.data.result | map(.metric.pool)) as $idle
-    | [$w[0].data.result[] | .metric | select(.repo and .pool and (.pool as $p | $idle | index($p)))]
-    | unique_by(.repo) | .[] | "\(.repo)\t\(.pool)"' 2>/dev/null)
+  while IFS=$'\t' read -r r p; do [ -z "$r" ] || POOL_IDLE[$r]=$p; done < <(dispatch_store pool-idle --idle "$idle" <<<"$wf")
 }
 
 # pool_idle_of <project> -> the idle pool its repo gates on (POOL_IDLE), nothing when none is idle;
@@ -433,7 +404,7 @@ pool_idle_of() {
 # release windows into sprints (window::runs_sprints), it ranks nothing, and nothing is held or skipped for it.
 load_focus() {
   [ -n "${FOCUS_PROJECTS+x}" ] && return 0
-  FOCUS_PROJECTS=$(notes projects --prios 2>/dev/null | awk -F '\t' '$2 == "focus" { printf "%s%s", (n++ ? " " : ""), $1 }')
+  FOCUS_PROJECTS=$(notes projects --prios 2>/dev/null | dispatch_store focus-projects)
 }
 
 # core_row_ids <board json> -> one `<id> <verdict>` line for each row of the feed: `kind` when its kind is not core in

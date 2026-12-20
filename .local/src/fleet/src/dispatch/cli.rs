@@ -21,8 +21,15 @@
 //! judge-schema --schema FILE --n N --rules JSON --caps JSON   the schema held to the call's rows (verdicts.sh)
 //! judge-missing --got FILE < rows        each row (JSON lines) no verdict line of FILE names (verdicts.sh)
 //! capability-names [CLASS...] < keys     the JSON array a verdict's `capability` is one of (verdicts.sh)
+//! sig | sigs                             the 12-hex sha256 of all of stdin, or of each newline-ended line of it (row-facts.sh)
+//! game-areas < candidates                `{project: [game...]}` for each candidate repo with an Assets/Games (row-facts.sh)
+//! sprint-rows < board                    `row TAB p TAB id TAB 1|2` per sprint row, then `project TAB p` per sprint project (row-facts.sh)
+//! gate-lines < gate --json lines         `key US state US why US queue` per gate tag, a row hold keyed tag@row (row-facts.sh)
+//! idle-pool-cfg CLASSES                  the idle_pool pools (JSON) and busy_below, a line each; exit 1 for no knob (row-facts.sh)
+//! pool-idle --idle JSON < workflows      `repo TAB pool` per repo whose CI runs on an idle pool (row-facts.sh)
+//! focus-projects < prios                 the projects on #prio/focus, space-separated (row-facts.sh)
 
-use super::{launch, restore, rollup, start, trainee, verdicts};
+use super::{launch, restore, rollup, rowfacts, start, trainee, verdicts};
 use crate::call::{emit, front, need, say, Call};
 use crate::json::{self, Value};
 use std::io::ErrorKind;
@@ -139,7 +146,56 @@ const OPS: &[(&str, &[&str], usize, Op)] = &[
         emit(verdicts::capability_names(&c.stdin_text()?, &c.words));
         Ok(0)
     }),
+    ("sig", &[], 0, |c| {
+        emit(rowfacts::sig(&stdin_bytes(c)?));
+        Ok(0)
+    }),
+    ("sigs", &[], 0, |c| lines(rowfacts::sigs(&stdin_bytes(c)?))),
+    ("game-areas", &[], 0, |c| {
+        emit(rowfacts::game_areas(&c.stdin_text()?).to_json());
+        Ok(0)
+    }),
+    ("sprint-rows", &[], 0, |c| {
+        lines(rowfacts::sprint_rows(&c.stdin_text()?))
+    }),
+    ("gate-lines", &[], 0, |c| {
+        lines(rowfacts::gate_lines(&c.stdin_text()?))
+    }),
+    ("idle-pool-cfg", &[], 1, idle_pool_cfg),
+    ("pool-idle", &["--idle"], 0, |c| {
+        let wf = json::values(&c.stdin_text()?).into_iter().next();
+        lines(rowfacts::pool_idle(
+            &json_of(c, "--idle")?,
+            &wf.unwrap_or(Value::Null),
+        ))
+    }),
+    ("focus-projects", &[], 0, |c| {
+        Ok(text_out(&rowfacts::focus_projects(&c.stdin_text()?)))
+    }),
 ];
+
+/// All of stdin as bytes: a sig hashes them as the shell's hasher did, never a lossy text.
+fn stdin_bytes(c: &Call) -> Result<Vec<u8>, String> {
+    let mut b = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::stdin(), &mut b)
+        .map_err(|e| format!("{}: stdin: {e}", c.op))?;
+    Ok(b)
+}
+
+/// The knob's two lines, or exit 1 when the classes file is missing or sets no knob, as `jq -e` failed.
+fn idle_pool_cfg(c: &Call) -> Result<i32, String> {
+    let f = c.word(0, "a classes file")?;
+    let text = std::fs::read(f).map(|b| String::from_utf8_lossy(&b).into_owned());
+    Ok(
+        match text.ok().as_deref().and_then(rowfacts::idle_pool_cfg) {
+            Some((pools, below)) => {
+                emit(format!("{pools}\n{below}"));
+                0
+            }
+            None => 1,
+        },
+    )
+}
 
 fn json_of(c: &Call, flag: &str) -> Result<Value, String> {
     json::parse(need(c, flag)?).ok_or(format!("{} {flag} is not JSON", c.op))

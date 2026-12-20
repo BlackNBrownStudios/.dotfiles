@@ -34,7 +34,7 @@ picks() {
 # its one-row-an-area cut, so the first of an area is the one picks takes; day_ranked adds the tier-3 rows to it.
 picks_ranked() {
   # bounded: each project's game names, the policy's rule names and one integer
-  jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson games "$(game_areas <<<"$1")" --argjson prules "$(policy_rules)" --argjson max "$UNATTENDED_TIER_CEILING" \
+  jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson games "$(dispatch_store game-areas <<<"$1")" --argjson prules "$(policy_rules)" --argjson max "$UNATTENDED_TIER_CEILING" \
     --slurpfile v <(latest_verdicts) "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
     | map(select(triage_queued | not) | . as $c | $by[[.project, .owner, .key] | tostring] as $d
@@ -1065,7 +1065,7 @@ t3_rows() {
 t3_ready() {
   [ -n "$1" ] || return 0
   # bounded: one line per dispatch policy rule; project area names, one per project
-  jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson prules "$(policy_rules)" --argjson games "$(game_areas <<<"$1")" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
+  jq -sc --slurpfile triage_queued <(triage_queued_json "$1") --argjson prules "$(policy_rules)" --argjson games "$(dispatch_store game-areas <<<"$1")" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
     ($v | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
     | .[] | select(triage_queued | not) | . as $c | $by[[.project, .owner, .key] | tostring] as $d
     | if $c.gated == true then select(($d == null or $d.verdict != "failed") and ($d | compliance_held($c) | not)) | . + {area: row_area($d; $games)}

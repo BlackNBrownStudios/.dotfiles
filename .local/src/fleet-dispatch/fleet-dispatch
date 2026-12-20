@@ -528,7 +528,7 @@ def compliance_held($c): . != null and .verdict == "skip" and .rule == "complian
 # usable($rs): a judged verdict (not error or failed) naming a rule the policy still defines, whatever policy it was made under
 def usable($rs): (.verdict == "dispatch" or .verdict == "skip") and (.rule as $r | $rs | index($r) != null);
 def eff_size($d): if (.row_size // "") != "" then .row_size else ($d.size // "") end;
-# row_area($d; $games): the area a row holds: the first game of its project ($games, game_areas) its text
+# row_area($d; $games): the area a row holds: the first game of its project ($games, `store game-areas`) its text
 # names before the trailing comment, else the area verdict $d named, lowercased; "" with neither.
 def row_area($d; $games): ((.text // "") | split("<!--") | .[0] // "" | ascii_downcase) as $t
   | (first(($games[.project] // [])[] | select(. as $g | $t | test("\\b\($g)\\b"))) // (if ($d.area | type) == "string" then $d.area | ascii_downcase else "" end));'

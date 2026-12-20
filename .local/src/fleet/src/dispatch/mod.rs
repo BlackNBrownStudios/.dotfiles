@@ -6,6 +6,7 @@ pub mod cli;
 pub mod launch;
 pub mod restore;
 pub mod rollup;
+pub mod rowfacts;
 pub mod start;
 pub mod trainee;
 pub mod verdicts;
