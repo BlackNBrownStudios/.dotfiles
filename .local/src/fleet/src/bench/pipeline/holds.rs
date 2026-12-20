@@ -1,7 +1,7 @@
-//! The two hold checks of `fleet-bench pipeline --check` over the active queue items (chain.sh's
-//! `pipeline_check`): `held`, a queued item with a pending gate past a desk turn, and `ask-hold`, a
-//! queued item a pending ask names as its task with no `ask:<id>` tag holding it. Each gives the
-//! one line the check prints, or None when it passes.
+//! The `ask-hold` check of `fleet-bench pipeline --check` over the active queue items (chain.sh's
+//! `pipeline_check`): a queued item a pending ask names as its task with no `ask:<id>` tag holding
+//! it, as the one line the check prints, or None when it passes. Its `held` check is fleet-dispatch
+//! held-rows.sh `held_items`, the selection the reap itself reads (ar-10535).
 
 use crate::ask::list::COLUMNS;
 use crate::bench::R;
@@ -21,56 +21,6 @@ fn text<'a>(it: &'a Value, key: &str) -> R<&'a str> {
         Value::Str(s) => Ok(s),
         v => Err(format!("{key} {} is not a string", v.to_json())),
     }
-}
-
-/// `^hold:[^ ]+ \((behind |desk:auth waits)`: a desk turn or a hold behind another item, which the
-/// queue clears itself.
-fn desk_turn(hold: &str) -> bool {
-    let Some((gate, rest)) = hold.strip_prefix("hold:").and_then(|h| h.split_once(' ')) else {
-        return false;
-    };
-    !gate.is_empty() && (rest.starts_with("(behind ") || rest.starts_with("(desk:auth waits"))
-}
-
-/// `^at:YYYY-MM-DDTHH:MM$` at or before `near` (local times both, so string order is time order): work
-/// about to start, which stays queued (fleet-dispatch held-rows.sh HELD_AT_NEAR_H); one further out
-/// waits on its row.
-fn near_at(hold: &str, near: &str) -> bool {
-    let Some(t) = hold.strip_prefix("at:") else {
-        return false;
-    };
-    let b = t.as_bytes();
-    let shape = b.len() == 16
-        && b.iter().enumerate().all(|(i, c)| match i {
-            4 | 7 => *c == b'-',
-            10 => *c == b'T',
-            13 => *c == b':',
-            _ => c.is_ascii_digit(),
-        });
-    shape && t <= near
-}
-
-/// `held`: each queued item whose `hold` names a pending gate, which belongs on its board row. A job
-/// item is not one: its command is its record, which no row can carry, so it waits queued on its
-/// gate (agent-queue add admits it held; agent-land's timed After deploy: steps are jobs). Nor is an
-/// `at:` hold up to `near` (a local `YYYY-MM-DDTHH:MM`, HELD_AT_NEAR_H out): the reap returns only a farther one.
-pub fn gate_held(items: &[Value], near: &str) -> R<Option<String>> {
-    let mut hits = Vec::new();
-    for it in items {
-        let hold = text(it, "hold")?;
-        if text(it, "state")? == "queued"
-            && !hold.is_empty()
-            && !desk_turn(hold)
-            && !near_at(hold, near)
-            && text(it, "mode")? != "job"
-        {
-            hits.push(format!("{} ({hold})", text(it, "slug")?));
-        }
-    }
-    Ok(line(
-        hits,
-        "queued with a pending gate, which belongs on its board row",
-    ))
 }
 
 /// `ask-hold`: each queued item a pending ask (a row of `agent-ask list --all`, by
@@ -127,39 +77,6 @@ mod tests {
         f[3] = status;
         f[7] = task;
         f.join("\t") + "\n"
-    }
-
-    #[test]
-    fn held_names_a_pending_gate_and_passes_a_desk_turn_a_job_and_a_near_at() {
-        let it = items(&[
-            r#"{"slug":"f","state":"queued","hold":"after up"}"#,
-            r#"{"slug":"d","state":"queued","hold":"hold:pr (behind x)"}"#,
-            r#"{"slug":"a","state":"queued","hold":"hold:pr (desk:auth waits on y)"}"#,
-            r#"{"slug":"r","state":"running","hold":"after up"}"#,
-            r#"{"slug":"c","state":"queued"}"#,
-            r#"{"slug":"j","state":"queued","mode":"job","hold":"at:2099-01-01T00:00"}"#,
-            r#"{"slug":"n","state":"queued","hold":"at:2026-12-20T09:30"}"#,
-            r#"{"slug":"e","state":"queued","hold":"at:2026-12-20T10:00"}"#,
-        ]);
-        let near = "2026-12-20T10:00";
-        assert_eq!(
-            gate_held(&it, near).unwrap().as_deref(),
-            Some("1 queued with a pending gate, which belongs on its board row: f (after up)")
-        );
-        assert_eq!(gate_held(&it[1..], near).unwrap(), None);
-        assert!(gate_held(&items(&[r#"{"slug":"x","state":"queued","hold":3}"#]), near).is_err());
-    }
-
-    #[test]
-    fn an_at_hold_past_the_near_bound_or_not_a_time_is_held() {
-        let it = items(&[
-            r#"{"slug":"far","state":"queued","hold":"at:2026-12-20T10:01"}"#,
-            r#"{"slug":"odd","state":"queued","hold":"at:tomorrow"}"#,
-            r#"{"slug":"short","state":"queued","hold":"at:2026-12-20"}"#,
-        ]);
-        let got = gate_held(&it, "2026-12-20T10:00").unwrap().unwrap();
-        assert!(got.starts_with("3 queued with a pending gate"), "{got}");
-        assert!(got.contains("far (at:2026-12-20T10:01)"), "{got}");
     }
 
     #[test]

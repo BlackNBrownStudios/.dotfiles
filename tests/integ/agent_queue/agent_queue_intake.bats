@@ -368,7 +368,7 @@ STUB
 
 # ar-10197, the human 2026-12-18: nothing enters the queue unless it can start now. Each writer that could queue
 # a held item is run here, and fleet-bench pipeline --check held must read zero after it.
-@test "nothing held enters the queue: the human's held add files its gated row, a return files a row for an item with none, and --check held reads zero after each (ar-10197)" {
+@test "nothing held enters the queue: the human's held add files its gated row, a return files a row for an item with none, and --check held reads zero after each (ar-10197, ar-10535)" {
   story_notes
   # fleet-bench reads the queue through `agent-queue` on PATH: this checkout's, on the sandbox's store.
   mkdir -p "$SANDBOX/fb-bin"; ln -s "$AQ" "$SANDBOX/fb-bin/agent-queue"
@@ -386,12 +386,16 @@ STUB
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-after-up.md "$AGENT_QUEUE_DIR"/queued/*-later.md 2>/dev/null)" ] || fail "a held add wrote an item"
   run fb pipeline --check held
   assert_success
-  # A dispatch add may queue a held item (its own machinery releases it); the check names it.
+  # A dispatch add may queue a held item (its own machinery releases it); with a row, the reap returns it, so the check names it.
   AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AQ" add --project level --after up --slug held-d "feat(menu): held by dispatch" >/dev/null
-  "$AQ" set held-d row= >/dev/null
+  "$AQ" set held-d row=level:lv-10 >/dev/null
   run fb pipeline --check held
   assert_failure 1
   assert_output --partial "held-d (after up)"
+  # With no row, no reap step moves it, so the check passes it as the reap does (ar-10535).
+  "$AQ" set held-d row= >/dev/null
+  run fb pipeline --check held
+  assert_success
   # The writer: a return of an item with no row files its row, gated on what it waits on.
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" return held-d --why "back to the board"

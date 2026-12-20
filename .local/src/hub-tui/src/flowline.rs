@@ -203,10 +203,10 @@ fn header(r: &Rail, graph: bool, p: Palette) -> Vec<Line<'static>> {
         out.push(Line::styled(h.text.full().to_string(), p.hue(h.tone)));
     }
     if let Some(e) = &r.error {
-        out.push(Line::styled(format!("inbox: {}", e.full()), p.bad()));
+        out.push(Line::styled(format!("snapshot: {}", e.full()), p.bad()));
     }
     if r.absent {
-        out.push(Line::styled("inbox: no snapshot", p.bad()));
+        out.push(Line::styled("snapshot: none written", p.bad()));
     }
     // The stage registry or its holds: every link reads held, and this says why.
     if let Some(e) = &r.stages_error {
@@ -1059,13 +1059,13 @@ mod tests {
         assert!(text(&r, &LineView::default(), 80)[0].contains("as of 11-04 12:40 (stale)"));
         (r.stale, r.as_of) = (true, None);
         assert!(text(&r, &LineView::default(), 80)[0].contains("age unknown"));
-        r.error = Some(Shown::note("snapshot cannot be read"));
+        r.error = Some(Shown::note("permission denied"));
         r.absent = true;
         r.nodes[0].count = None;
         r.nodes[1].count = None;
         let t = text(&r, &LineView::default(), 80);
-        assert_eq!(t[1], "inbox: snapshot cannot be read");
-        assert_eq!(t[2], "inbox: no snapshot");
+        assert_eq!(t[1], "snapshot: permission denied");
+        assert_eq!(t[2], "snapshot: none written");
         assert!(t[4].starts_with("-        -  "), "{t:?}");
         r.stages_error = Some(Shown::note("holds: denied"));
         assert_eq!(

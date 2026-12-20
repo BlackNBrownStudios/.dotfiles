@@ -16,9 +16,15 @@ excludes() {
   sed -nE 's/^ +(!\*\.[A-Za-z0-9]+)$/\1/p' "$1"
 }
 
+# anchor_lines FILE ANCHOR -> the lines of the step whose `with:` defines &ANCHOR, from that line to the
+# next step, so tests.yml's two lists (&text-only, &rust-checkout) are read apart.
+anchor_lines() {
+  sed -n "/^ \{8\}with: &$2\$/,/^      - /p" "$1"
+}
+
 @test "every workflow's text-only exclusions equal tests.yml's &text-only list" {
   local home f n=0
-  home=$(excludes "$WF/tests.yml")
+  home=$(excludes <(anchor_lines "$WF/tests.yml" text-only))
   [ -n "$home" ] || fail "tests.yml has no !*.ext lines: its &text-only list moved or changed form"
   for f in "$WF"/*.yml; do
     [ "$f" != "$WF/tests.yml" ] || continue
@@ -53,7 +59,7 @@ checkouts() {
     /^ {8}timeout-minutes: [0-9]+$/ { to = 1 }
     /^ {8}continue-on-error: true$/ { coe = 1 }
     /^ {8}if: steps\.checkout\.outcome != .success.$/ { cond = 1 }
-    /^ {8}with: [&*]text-only$/ {
+    /^ {8}with: [&*](text-only|rust-checkout)$/ {
       if (!co) print "bare"
       else if (id && to && coe) { if (open) print "unpaired"; print "first"; open = 1 }
       else if (cond && to) { if (open) { print "retry"; open = 0 } else print "orphan" }
@@ -72,7 +78,29 @@ checkouts() {
   refute_output --partial orphan
   refute_output --partial unpaired
   assert_equal "$(grep -c '^first$' <<<"$output")" "$(grep -c '^retry$' <<<"$output")"
-  ((${#lines[@]} >= 6)) || fail "found ${#lines[@]} text-only checkouts, expected the weights, picks and fast-shard pairs"
+  ((${#lines[@]} >= 8)) || fail "found ${#lines[@]} text-only checkouts, expected the weights, picks, fast-shard and rust pairs"
+}
+
+@test "the rust job's checkout is a capped, retried pair whose list is &text-only's plus .local/src (ar-10597)" {
+  # Three full rust checkouts took 325 to 817 s at once on 2026-12-19, and one ran into the job's 20 min cap.
+  local rust list
+  rust=$(sed -n '/^  rust:$/,/^  [a-z][a-z-]*:$/p' "$WF/tests.yml")
+  [ -n "$rust" ] || fail "tests.yml has no rust job"
+  run checkouts <(printf '%s\n' "$rust")
+  assert_output $'first\nretry'
+  [ "$(grep -c 'uses: actions/checkout@' <<<"$rust")" -eq 2 ] || fail "the rust job has a checkout outside its capped pair"
+  list=$(anchor_lines "$WF/tests.yml" rust-checkout)
+  grep -qE '^ +filter: blob:none$' <<<"$list" || fail "&rust-checkout has no filter: blob:none, so it fetches every binary"
+  grep -qE '^ +sparse-checkout-cone-mode: false$' <<<"$list" || fail "&rust-checkout is in cone mode, where the ! lines are not exclusions"
+  assert_equal "$(excludes <(printf '%s\n' "$list") | tr '\n' ' ')" "$(excludes <(anchor_lines "$WF/tests.yml" text-only) | tr '\n' ' ')"
+  # Last, so it wins over the exclusions: agent-web's include_bytes! reads web-kit's woff2 fonts.
+  assert_equal "$(grep -E '^ +[/!]' <<<"$list" | tail -1 | sed 's/^ *//')" '/.local/src/**'
+}
+
+@test "anchor_lines reads one anchored step and not the next" {
+  printf '      - id: a\n        with: &one\n          x: |\n            !*.png\n      - id: b\n        with: &two\n            !*.wav\n' > "$BATS_TEST_TMPDIR/wf.yml"
+  run excludes <(anchor_lines "$BATS_TEST_TMPDIR/wf.yml" one)
+  assert_output '!*.png'
 }
 
 # workflow_env FILE NAME -> the value of NAME in FILE's top-level env: block (2-space keys under a

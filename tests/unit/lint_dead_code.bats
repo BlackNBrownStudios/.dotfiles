@@ -157,3 +157,20 @@ rs() { printf '%s\n' "$@" >>"$R/.local/src/k/src/lib.rs"; }
   assert_failure
   assert_output --partial "want '<kind> <name>  # why'"
 }
+
+@test "--callers: another checkout's files call this one's items but define none of their own" {
+  C="$BATS_TEST_TMPDIR/other"
+  mkdir -p "$C/.local/bin" "$C/.local/lib"
+  printf '%s\n' 'dead_fn() { :; }' >>"$R/.local/lib/a.sh"
+  printf '%s\n' x >"$R/.local/bin/their-tool"
+  printf '%s\n' 'dead_fn; their-tool' >"$C/.local/bin/runner"
+  printf '%s\n' 'only_theirs() { :; }' >"$C/.local/lib/b.sh"
+  git -C "$C" init -q && git -C "$C" add -A
+  lint
+  assert_failure
+  assert_line --partial 'sh-fn dead_fn:'
+  assert_line --partial 'bin their-tool:'
+  run python3 -I "$LINT" --root "$R" --callers "$C" --baseline "$B"
+  assert_success
+  assert_output ''
+}
