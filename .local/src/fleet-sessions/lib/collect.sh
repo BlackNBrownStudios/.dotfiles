@@ -324,23 +324,13 @@ item_failed_text() {
 }
 
 # watch_wait_text <item_of answer> <reason text> -> the text with each own item held open with every phase done or
-# queued that is a red item for a Sentinel watch (json_watch) whose close the watch holds (watch_close_held) named as
-# waiting on that watch: agent-land and agent-queue move done both refuse to close it ok while the watch trips
-# (watch-item.sh), so the close verdict (CLOSE_JQ only-item) and the shepherd's nudge say to park it in review, where
-# reap closes it once the watch reads OK (ar-7901: ar-4554 was told twice to move done). collect_bucket runs it once
-# on the blockers and the bucket joined by a unit separator, so each item's watch is looked up once. Only an item that records its PR: reap settles a review item by its PR (reap_close_ok),
-# and leaves one without in review.
+# queued that is a red item for a Sentinel watch whose close the watch holds named as waiting on that watch, so the
+# close verdict (CLOSE_JQ only-item) and the shepherd's nudge say to park it in review (ar-7901). The rule lives in
+# Rust (fleet sessions/stops.rs watch_wait_text); this feeds it each own item's queue rows (q_items).
 watch_wait_text() {
-  local s w held own="${1#own:}" text="$2"
+  local s own="${1#own:}"
   [[ "$1" == own:* ]] || own=
-  for s in ${own//,/ }; do
-    held="its item $s is still open with every phase done or queued"
-    [[ "$text" == *"$held"* ]] || continue
-    w="$(json_watch "$(q_items "$s" | jq -nc 'first(inputs | select(.state == "running" and (.pr // "") != ""))' 2>/dev/null)")"
-    [ -n "$w" ] && watch_close_held "$w" || continue
-    text="${text//"$held"/"its item $s waits until watch $w reads OK, every phase done or queued"}"
-  done
-  printf '%s' "$text"
+  for s in ${own//,/ }; do q_items "$s"; done | sess_store watch-wait -- "$1" "$2"
 }
 
 # collect_fact: the fact a nudge is keyed on, and whether this one was nudged or escalated.
@@ -654,94 +644,29 @@ shared_rows() {
   done
 }
 
-# api_error_stop <transcript> [<end line>]: "<code>\t<timestamp to the minute>" when the transcript's last message
-# is Claude Code's own `API Error: <code>` line (claude_end: a provider end; a limit notice
-# with no code is the limit watch's), else nothing. The
-# CLI retries first, so that line means the turn is over and only a message restarts it. 2026-11-13
-# 01:46-01:51 PST a transient Cloudflare 403 stopped 10 sessions at an idle prompt; each read WORKING
-# until it tripped overdue, and three never moved without a nudge. Only the tail is read (a first
-# line cut by tail is skipped): a later message, a nudge or the human's, makes the error not last. A worker's row
-# gives claude_end's line as <end line>, read where its transcript is; that line is then the only source.
-api_error_stop() {
-  local why code at
-  if [ -n "${2:-}" ]; then IFS=$'\t' read -r why code at <<<"$2" || true
-  else IFS=$'\t' read -r why code at < <(claude_end "${1:-}") || true; fi
-  [ "${why:-}" != provider ] || printf '%s\t%s\n' "$code" "$at"
-}
-
-# stopped_bucket <transcript|-> <bucket> <main red|-> [<worker end line>] -> "<bucket>\t<stop minute>" when an idle session's transcript ends on
-# its own stop line, else nothing: nothing in such a session wakes without a message. An API Error (api_error_stop) replaces
-# a WORKING row (idle under FLEET_IDLE_MIN, a pending CI run) and a STALLED, LANDED or UNCLEAR one that reads "clean, nothing
-# on the branch": a stop with no work to show is the stop's own fact (ar-8599). A resume that killed a background gate or test
-# (resume_killed_gate) replaces a WORKING or STALLED one, since rerunning it is the next step whatever the tree reads, but
-# not a nightly-red suspect, a PR conflict or a red CI run, whose own nudge comes first (ar-1902 review).
-stopped_bucket() {
-  local s k at
-  case "$2" in
-    WORKING* | STALLED*"clean, nothing on the branch"* | LANDED*"clean, nothing on the branch"* | UNCLEAR*"clean, nothing on the branch"*)
-      s="$(api_error_stop "$1" "${4:-}")"
-      [ -z "$s" ] || { printf 'STALLED turn ended on API Error %s\n' "$s"; return 0; } ;;
-  esac
-  case "$2" in
-    WORKING*) ;;
-    "STALLED PR #"*" conflicts with the default branch" | "STALLED PR #"*" CI red") return 0 ;;
-    STALLED*) [ "$3" = - ] || return 0 ;;
-    *) return 0 ;;
-  esac
-  [ "$1" != - ] || return 0 # a worker's row carries only the API Error stop; its transcript is not here
-  IFS=$'\t' read -r k at < <(resume_killed_gate "$1")
-  [ -z "${k:-}" ] || printf 'STALLED resume killed its background %s (%s) before it finished\t%s\n' "${k%% *}" "${k#* }" "$at"
-}
+# stopped_bucket <transcript|-> <bucket> <main red|-> [<worker end line>] -> "<bucket>\t<stop minute>" when an idle
+# session's transcript ends on its own stop line (an API Error, or a resume that killed a background gate or test),
+# else nothing: nothing in such a session wakes without a message. The rule lives in Rust (fleet sessions/stops.rs
+# stopped_bucket and api_error_stop, ar-8599, ar-1902).
+stopped_bucket() { sess_store stopped-bucket --conf "$FLEET_TIME_USE_CONF" -- "${1:--}" "$2" "${3:-}" "${4:-}"; }
 
 # --- bash facts ---------------------------------------------------------------------------
 # The fact reads that run outside programs (git, so_session_prs, the worker panels) or keep per-pass state in the shell.
 
-# store_landed <toplevel> -> exit 0 when <toplevel> is the root of the agent store or the notes vault, which
-# store-sync lands on its own (#2719, ar-3883).
-store_landed() {
-  [ -n "$1" ] || return 1
-  store_tops
-  [[ "$STORE_TOPS" == *":$1:"* ]]
-}
-
 # store_tops: read the stores' roots (":<root>:<root>:") into STORE_TOPS once. collect calls it before its row
-# loop, since store_landed runs inside each row's subshells, where a value it set would be lost with the subshell.
+# loop, since edited_work_blockers runs inside each row's subshells, where a value it set would be lost with the subshell.
 store_tops() { [ -z "$STORE_TOPS" ] || return 0; STORE_TOPS="$(sess_store store-tops -- "$AGENT_STORE" "$NOTES_STORE")"; }
 
-# edited_work_blockers <cwd> <edited paths>: unlanded work in other repositories this
-# session edited. Never scan unrelated sibling worktrees or count their work as ours, nor a
-# store store-sync lands (store_landed), nor a submodule pointer there it did not move (foreign_pin).
+# edited_work_blockers <cwd> <edited paths> [<sid>]: unlanded work in other repositories this session edited. Never
+# scan unrelated sibling worktrees or count their work as ours, nor a store store-sync lands (STORE_TOPS, #2719,
+# ar-3883), nor a submodule pointer there it did not move (foreign_pin). The rule lives in Rust (fleet
+# sessions/stops.rs edited_work_blockers).
 edited_work_blockers() {
-  local cwd="$1" edited="$2" top path dir g dirty ahead pr state ci inpr branch behind conflicts fork oid names why bucket red health workflows kind=WORKING out=""
-  [ -n "$edited" ] || return 0
-  top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)"
-  while IFS= read -r dir; do
-    [ -n "$dir" ] && [ "$dir" != "$top" ] && ! store_landed "$dir" || continue
-    read -r g dirty ahead pr state ci inpr branch behind conflicts fork oid names < <(git_facts "$dir" "$edited" - "" 1)
-    red=-
-    if [ "$state" = MERGED ]; then
-      IFS=$'\t' read -r health _ < <(main_health "$dir")
-      if [ "$health" = RED ] && workflows="$(main_blame "$dir" "$pr")"; then
-        red="$workflows"
-        [ -z "${3:-}" ] || printf '%s\t%s\n' "$(repo_slug "$dir")" "$3" >> "$CACHE/owners"
-      fi
-    fi
-    # A completed checklist suppresses plan blockers: only this tree's git facts matter.
-    why="$(work_blockers '' idle 0 0 0 30 "$g" "$dirty" "$ahead" "$pr" "$state" "$ci" "$inpr" "$red" 1/1 - "$conflicts" - "$names")"
-    if [ -n "$why" ]; then
-      bucket="$(session_bucket idle 0 0 0 "$FLEET_IDLE_MIN" "$g" "$dirty" "$ahead" "$pr" "$state" "$ci" "$inpr" "$red" 1/1 - "$conflicts" - "$names")"
-      [ "${bucket%% *}" != STALLED ] || kind=STALLED
-      out="${out:+$out; }$dir: $why"
-    fi
-  done < <(
-    while IFS= read -r path; do
-      [[ "$path" = /* ]] || continue
-      dir="$(dirname -- "$path")"
-      while [ ! -d "$dir" ] && [ "$dir" != / ]; do dir="$(dirname -- "$dir")"; done
-      git -C "$dir" rev-parse --show-toplevel 2>/dev/null
-    done <<<"$edited" | sort -u
-  )
-  [ -z "$out" ] || printf '%s unlanded work in %s' "$kind" "$out"
+  [ -n "$2" ] || return 0
+  store_tops
+  health_store edited-blockers --bucket-idle-min "$FLEET_IDLE_MIN" --stale-min "$FLEET_SHELL_STALE_MIN" \
+    --hung "$HUNG_REASON" --ended "$ENDED_REASON" --canary "${CANARY_SLUG_RE:-}" \
+    "$1" "$2" "${3:-}" "$STORE_TOPS" "$FLEET_DIRTY_NAMES"
 }
 
 # in_checkout <dir> <checkouts, one per line>: <dir> is one of them or inside one.

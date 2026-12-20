@@ -38,6 +38,8 @@ item_watch() {
 }
 
 # json_watch <item json> -> item_watch of a queue item's JSON: its tags, and its title or else its task's first line.
+# Its Rust twin, and watch_close_held's, is the fleet crate's queue/redclose.rs (fleet-sessions' watch_wait_text reads
+# those): change both together.
 json_watch() {
   item_watch "$(jq -r '.tags // ""' <<<"$1")" "$(jq -r '.title // ((.task // "") | split("\n")[0])' <<<"$1")"
 }

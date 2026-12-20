@@ -77,7 +77,7 @@ SESSIONS_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # sess_store <op> [flag value | word]... -> `fleet-sessions store <op>`, the Rust core (the fleet crate's src/sessions/):
 # the git and forge helpers (repo_slug, forge_of, default_base, fetch_once), the PR-queue reads (train_of, queued_in,
 # landing_of, queue_place, merge_queued, pr_item, refused_wait), the PR store and its fills, the PRs a session or its items hold and the handed-on reads (lib/core.sh pass_store: repo_prs, prs_fill, session_prs, sibling_pr, handed_item, handed_on and the rest), PR proof (landed_named, phases_name), the plan phases the queue's items hold (collect.sh collect_plan_items), the landing reads of an open PR (lib/core.sh train_lapse, critical_of, pr_owner, pr_wait, pr_not_here), the run ledger reads (lib/core.sh pass_store: runs_all, branch_runs, gate_ci, open_pr_ci), the agent browsers' reap, the shepherd ledger and labels (lib/state.sh ledger_store), the fact reads that call nothing back (lib/core.sh: the asks, heavy,
-# restored and parked panes, main health, activity_line, phases_word; collect.sh store_tops), the bucket classifier (lib/core.sh session_bucket), the gate, wait, wake and handoff reads (lib/core.sh live_wait and the wrappers below it) and the views over the state document (lib/state.sh explain, close_view, list_view, worker_view, close_self_held). The front serves it natively and never checks
+# restored and parked panes, main health, activity_line, phases_word; collect.sh store_tops), the stop and edit probes (collect.sh stopped_bucket, edited_work_blockers, watch_wait_text), the bucket classifier (lib/core.sh session_bucket), the gate, wait, wake and handoff reads (lib/core.sh live_wait and the wrappers below it) and the views over the state document (lib/state.sh explain, close_view, list_view, worker_view, close_self_held). The front serves it natively and never checks
 # skew; its failure is the caller's (the unbuilt front: cargo build --release --locked --manifest-path
 # .local/src/fleet/Cargo.toml). The pass cache dirs and the settings are shell variables, so each call carries them as flags.
 sess_store() { "$SESSIONS_BIN/fleet-sessions" store "$@"; }
@@ -98,8 +98,6 @@ EDIT_TOOLS_RE="$(edit_tools_re)"
 CANARY_SLUG_RE='^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$'
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/plan-phases.sh"
-# shellcheck source=/dev/null
-. "$SESSIONS_BIN/../lib/watch-item.sh"   # json_watch, watch_close_held: watch_wait_text's red item whose watch trips
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/fleet-live.sh"   # fleet_live_count: write_state wakes a kick when it drops
 # shellcheck source=/dev/null
@@ -308,8 +306,8 @@ NUDGES="$LEDGER/nudges.jsonl"
 # and @fleet_labels, so the window-status format (.tmux.conf) and agent-panel show them. It is a
 # projection, never read back as a fact. Targets are <server>/<session>:<window>.
 
-# STORE_TOPS: the stores' roots, read once per process by store_tops (lib/core.sh), as store_landed runs per
-# session and per edited repo.
+# STORE_TOPS: the stores' roots, read once per process by store_tops (lib/collect.sh), as edited_work_blockers runs per
+# session.
 STORE_TOPS=""
 
 # remote_panel_lines -> each fleet worker's agent-panel lines (fleet-hosts.sh, the home-config
