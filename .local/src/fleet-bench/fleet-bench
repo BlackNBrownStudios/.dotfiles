@@ -927,6 +927,9 @@ def gap: (.threshold | fabs | if . == 0 then 1 else . end) as $d
 #   runner's next run, at most TRIAGE_PROVES_MAX after it closed (its finished, which agent-land stamps
 #   seconds after the merge). 2026-11-28 (ar-1945): #1443 merged at
 #   10:41Z, triage re-filed lab-sync's 10:20Z STALLED at 11:18Z, and its After-deploy run read WORKED at 11:20Z;
+#   a fix(logs) red's verdict is the finish of the newest run that logged its error, since the row clears
+#   only once the runner's newest BENCH_GUARD_RECUR runs are clean. 2026-12-20 (ar-10743): #6444 fixed tmp-gc
+#   at 05:53Z, and triage escalated it at 06:33Z with one clean run of the two the row needs;
 # - merged and before its proves_at, the time its fixer said the probe can first read it (a CronJob
 #   alert clears only on its next run), at most TRIAGE_PROVES_MAX after it closed (ar-4215);
 # - closed ok with no merge but a proves_at (a fix with no PR, such as an after-merge ansible apply), held
