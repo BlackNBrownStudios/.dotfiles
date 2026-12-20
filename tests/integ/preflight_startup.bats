@@ -19,8 +19,9 @@ setup() {
 
   DEPLOY="$SANDBOX/shared-hooks"
   mkdir -p "$DEPLOY"
-  cp "$REPO_ROOT/.config/shared-hooks/session-preflight.sh" "$REPO_ROOT/.config/shared-hooks/project-name.sh" \
+  cp "$REPO_ROOT/.config/shared-hooks/session-preflight.sh" \
      "$REPO_ROOT/.config/shared-hooks/startup-telemetry.sh" "$REPO_ROOT/.config/shared-hooks/stop-session-changes.py" "$DEPLOY/"
+  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$DEPLOY/"
   export CLAUDE_STARTUP_LOG="$HOME/.agent/telemetry/claude-startup.jsonl"
   # The copied deploy has no ../../.local/bin/agent-core: a stub that names no state document, so
   # the preflight's stderr stays the telemetry's alone.

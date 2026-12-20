@@ -590,12 +590,7 @@ mod tests {
 
     #[test]
     fn a_routes_triage_op_is_left_to_routes() {
-        for op in [
-            "triage-route",
-            "triage-lookup",
-            "triage-coverage",
-            "triage-owned-closed",
-        ] {
+        for op in ["triage-route", "triage-lookup", "triage-coverage"] {
             let c = Call::parse(&[op.to_string()], &[]).unwrap();
             assert!(matches!(super::op(&c), Ok(false)), "{op} is routes.rs's");
         }

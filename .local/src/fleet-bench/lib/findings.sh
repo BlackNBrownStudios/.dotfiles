@@ -58,12 +58,8 @@ cmd_health() {
   bench_store health-text <<<"$rows"
 }
 
-# finding_limits -> FINDING_DEFAULTS with each kpi-thresholds finding_<name>=<number> over it, as one object
-finding_limits() {
-  local file='{}'
-  [ -r "$KPI_THRESHOLDS" ] && file=$(kpi_lines | grep -E '^finding_[a-z_]+=' | bench_store kv-json)
-  bench_store finding-limits --defaults "$FINDING_DEFAULTS" --overrides "$file"
-}
+# finding_limits -> the finding_* bars (Rust findings::DEFAULTS) with each kpi-thresholds finding_<name>=<number> over them, as one object
+finding_limits() { bench_store finding-limits --kpi "$KPI_THRESHOLDS"; }
 
 # finding_facts <now> -> everything the rules read, as one object; a source that could not be read is
 # null. The bash reads Prometheus, the merges and the progress tail; bench_store finding-facts joins them
@@ -146,7 +142,7 @@ loop_episodes() {
   local f=/dev/null r=/dev/null
   [ -s "$FINDINGS" ] && f=$FINDINGS
   [ -s "$RESPONSES" ] && r=$RESPONSES
-  bench_store loop-episodes --now "$1" --since "$2" --limits "$(finding_limits)" --findings "$f" --responses "$r"
+  bench_store loop-episodes --now "$1" --since "$2" --kpi "$KPI_THRESHOLDS" --findings "$f" --responses "$r"
 }
 
 cmd_loop() {

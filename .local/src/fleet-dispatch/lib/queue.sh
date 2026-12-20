@@ -22,27 +22,11 @@ runs_now() {
 # tail it waited while its red stayed (ar-9961: after-merge-928dc4d-2441, the home-config apply ar-9903 handed
 # ConvergenceDrift to, sat queued from 2026-12-15 while three more merges drifted the hosts). It goes behind
 # the human's own work, since its tag stays after its red clears. Order only: every gate holds it.
-# Input jq cannot read is named and passed on in queue order, so the pass says why it is unsorted.
+# Input the store op cannot read is named and passed on in queue order, so the pass says why it is unsorted.
 pass_order() {
   [ -n "$1" ] || return 0
-  # bounded: now and h are one number each
-  jq -sc --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ$CHAIN_JQ"'
-    def has($t): (" " + (.tags // "") + " ") | contains(" \($t) ");
-    def first_of(f): [.[] | select(f)];
-    def placed: ((.pos // "") | tostring | test("^[0-9]+$"));
-    def owns_red: (.tags // "") | tostring | test("(^|\\s)cause:\\S");
-    ([.[] | select(has("red"))] | sort_by(has("watch") | not)) as $reds
-    | [.[] | select(has("red") | not)] as $unred
-    | ([$unred[] | select(placed)] | sort_by(.pos | tonumber)) as $placed
-    | [$unred[] | select(placed | not)] as $rest
-    | ($rest | first_of(runs_now($now; $h))) as $human
-    | [$rest[] | select(runs_now($now; $h) | not)] as $rest
-    | ($rest | first_of(owns_red)) as $owners
-    | [$rest[] | select(owns_red | not)] as $rest
-    | ($rest | first_of(chain_high)) as $chain
-    | [$rest[] | select(chain_high | not)] as $rest
-    | ($reds + $placed + $human + $owners + $chain + [$rest[] | select(.short == true)] + [$rest[] | select(.short != true)])[]' <<<"$1" \
-    || { say "pass_order: jq could not read the queue items, so they start in queue order"; printf '%s\n' "$1"; }
+  dispatch_store pass-order --now "$(date +%s)" --fresh-h "$DISPATCH_ASK_FRESH_H" <<<"$1" \
+    || { say "pass_order: the queue items could not be read, so they start in queue order"; printf '%s\n' "$1"; }
 }
 
 # runs_now_label <item json> -> "urgent" or "ask", the word the run log names it by.
@@ -729,15 +713,7 @@ pick_item() {
 # never one, nor another fleet worker's (park is local; one here under its own name is local), nor another harness's (park exits a Claude), nor
 # one preempted in the last DISPATCH_PREEMPT_REST minutes (preempted_lately, in preempt_for).
 preempt_victims() {
-  # bounded: an epoch second or a count; a numeric setting
-  active_items | jq -sr --slurpfile u <(printf '%s\n' "$1") --arg me "${FLEET_HOST:-}" \
-    --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
-    map(select(.state != "queued" and .by == "dispatch" and ((.host // "") | . == "" or . == $me)
-        and (.agent // "claude") == "claude" and (runs_now($now; $h) | not)
-        and ((.session // "") | index(":")) != null))
-    | sort_by([(if (.weight // "light") == "heavy" then 2 else 1 end) >= $u[0],
-               ({"high": 1, "normal": 2, "low": 3}[.priority // "high"] // 1), (.started // "")]) | reverse
-    | .[] | (.session | index(":")) as $i | "\(.slug) \(.session[:$i]) \(.session[$i + 1:]) \(.sessions // "")"' 2>/dev/null
+  active_items | dispatch_store preempt-victims --units "$1" --me "${FLEET_HOST:-}" --now "$(date +%s)" --fresh-h "$DISPATCH_ASK_FRESH_H" 2>/dev/null
   return 0
 }
 

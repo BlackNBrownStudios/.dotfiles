@@ -13,6 +13,7 @@
 //! rollup-done --dry D VERDICT WORDS      a rollup pass's outcome reported for $AGENTCTL_NAME unless D is a dry run; exit 1 for FAILED (ladder.sh)
 
 use super::op::{self, int, item, text_out, Ops};
+use super::runnow::slurp;
 use crate::call::{emit, need, say, Call};
 use crate::clock;
 use crate::json::{self, Value};
@@ -223,6 +224,36 @@ pub fn run_log(log: &[u8], ids: &[String]) -> Vec<u8> {
     out
 }
 
+/// ladder.sh `ladder_counts`: the active items of agent `harness` that a ladder run took (their
+/// `trainee` or `direct` starts `<harness>:`) and whose run is under way: past queued, not running.
+/// A `trainee` or `direct` that is no string is the jq's `startswith` error.
+pub fn ladder_counts(items: &[Value], harness: &str) -> Result<usize, String> {
+    let prefix = format!("{harness}:");
+    let empty = Value::Str(String::new());
+    let mut n = 0;
+    for it in items {
+        let state = it.at("state").as_str();
+        if state == Some("queued")
+            || state == Some("running")
+            || it.at("agent").as_str() != Some(harness)
+        {
+            continue;
+        }
+        let run = it.or("trainee", it.or("direct", &empty));
+        match run {
+            Value::Str(s) if s.starts_with(&prefix) => n += 1,
+            Value::Str(_) => {}
+            other => {
+                return Err(format!(
+                    "startswith() requires string inputs, not {}",
+                    other.to_json()
+                ))
+            }
+        }
+    }
+    Ok(n)
+}
+
 pub(crate) const OPS: &Ops = &[
     ("canary-idle", &["--stamp", "--min"], 0, canary_idle_op),
     ("run-result", &["--patch"], 0, run_result),
@@ -243,6 +274,11 @@ pub(crate) const OPS: &Ops = &[
     }),
     ("run-log", &["--run-dir"], usize::MAX, run_log_op),
     ("rollup-done", &["--dry"], 2, rollup_done),
+    ("ladder-counts", &["--harness"], 0, |c| {
+        let n = ladder_counts(&slurp(&c.stdin_text()?)?, need(c, "--harness")?)?;
+        emit(n.to_string());
+        Ok(0)
+    }),
 ];
 
 /// A file the bash tested with `[ -r ]`: its text, or None when it cannot be read.
@@ -323,6 +359,27 @@ fn rollup_done(c: &Call) -> Result<i32, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ladder_counts_are_the_started_runs_a_harness_took() {
+        let q: Vec<Value> = [
+            r#"{"state":"review","agent":"codex","trainee":"codex:a"}"#,
+            r#"{"state":"review","agent":"codex","direct":"codex:b"}"#,
+            r#"{"state":"running","agent":"codex","trainee":"codex:c"}"#,
+            r#"{"state":"queued","agent":"codex","trainee":"codex:d"}"#,
+            r#"{"state":"review","agent":"claude","trainee":"codex:e"}"#,
+            r#"{"state":"review","agent":"codex","trainee":"opencode:f"}"#,
+            r#"{"state":"review","agent":"codex"}"#,
+        ]
+        .iter()
+        .map(|l| json::parse(l).unwrap())
+        .collect();
+        assert_eq!(ladder_counts(&q, "codex").unwrap(), 2);
+        // NEGATIVE CONTROL: another harness, and a run that is no string
+        assert_eq!(ladder_counts(&q, "opencode").unwrap(), 0);
+        let bad = [json::parse(r#"{"state":"review","agent":"codex","trainee":5}"#).unwrap()];
+        assert!(ladder_counts(&bad, "codex").is_err());
+    }
+
     use super::*;
 
     #[test]

@@ -34,7 +34,8 @@ with_reads() {
 # tries it again; with --once the failure is kept too, for a read whose caller has an answer for
 # "unread" and would only pay the failure again (the slots read, 0.9 s to fail on a host that
 # cannot reach the workstation, ar-9142). The queue's done read alone is about 3 s and 10 MB, and
-# the KPIs took it four times (ar-4590).
+# the KPIs took it four times (ar-4590). A Rust reader keeps the same files (src/bench/sources_read.rs read_cached),
+# so the two share one answer.
 bench_read() {
   local once=0
   [ "${1:-}" != --once ] || { once=1; shift; }
@@ -62,7 +63,8 @@ bench_read() {
 # state, a done one by the day directory it finished in, today's with no --since. A --brief view keeps the whole task, a
 # superset no done reader reads (ar-9435). A cut view keeps the listing's order, not agent-queue's order for those states (done
 # items share its class-mix interleave): no chain counter reads an item's place, only sets and counts. A --keys read (a month of headers), --date or an older day lists on its own:
-# one 28-day full listing is 14.6 CPU-s, more than the seven listings it would replace, 17 CPU-s (ar-9440).
+# one 28-day full listing is 14.6 CPU-s, more than the seven listings it would replace, 17 CPU-s (ar-9440). A Rust reader
+# runs the listing alone (src/bench/items.rs queue_view_argv).
 queue_view() {
   local share=${BENCH_QUEUE_SINCE:-} state=active since="" states out args=("$@")
   [ -n "$share" ] && [ -n "${BENCH_READ_CACHE:-}" ] || { agent-queue list --json --cached "$@"; return; }

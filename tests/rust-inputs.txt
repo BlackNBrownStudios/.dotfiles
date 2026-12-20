@@ -57,7 +57,8 @@
 .local/src/fleet       .local/lib/board-keys.sh
 .local/src/fleet       .local/lib/plan-phases.sh
 .local/src/fleet       .local/lib/human-ask.sh
-.local/src/project-map .config/shared-hooks/project-name.sh
+.local/src/fleet       tests/fixtures/project-relations.json
+.local/src/fleet       tests/fixtures/project-relations.tsv
 .local/src/project-map tests/fixtures/project-names.json
 .local/src/project-map tests/fixtures/project-names.tsv
 .local/src/project-map tests/fixtures/project-relations.json
