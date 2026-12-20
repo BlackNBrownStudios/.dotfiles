@@ -244,12 +244,15 @@ pub fn add_gates(
             rows.push(s);
             continue;
         }
+        // A row this add just filed is that row's gate even when an older item, returned to it, shares its id.
+        if row_shaped(s) && has_word(rows_filed, s) {
+            rows.push(s);
+            continue;
+        }
         let known = find_item(&w.dir, s)?.is_some()
             || store::done_status(&w.dir, s).is_some_and(|d| !d.is_empty());
         if !row_shaped(s) || known {
             items.push(s);
-        } else if has_word(rows_filed, s) {
-            rows.push(s);
         } else {
             let tag = format!("after/{s}");
             let mut g = Engine::new(w);
@@ -787,6 +790,13 @@ mod tests {
             (g.items.as_str(), g.rows.as_str()),
             ("a", "ar-9"),
             "a row just filed is open"
+        );
+        done(&w, "ar-9", "cancelled", "");
+        let g = add_gates(&w, "x", "ar-9", "", "ar-9").unwrap();
+        assert_eq!(
+            (g.items.as_str(), g.rows.as_str()),
+            ("", "ar-9"),
+            "a row just filed is its gate though a cancelled item returned to it has its id"
         );
     }
 
