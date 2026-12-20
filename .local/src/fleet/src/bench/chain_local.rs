@@ -221,12 +221,83 @@ pub fn local_figures(l: &Local) -> String {
     )
 }
 
+/// jq's `length`, which a boolean has none of.
+fn jq_len(v: &Value) -> Result<Value, String> {
+    match v {
+        Value::Bool(b) => Err(format!("boolean ({b}) has no length")),
+        v => Ok(Value::Num(v.len())),
+    }
+}
+
+/// `x // 0`.
+fn or_zero(v: &Value) -> Value {
+    match v {
+        v if v.truthy() => v.clone(),
+        _ => Value::Num(0.0),
+    }
+}
+
+/// `x | if . == null then "?" else f end` as interpolated text.
+fn or_q(v: &Value, f: impl Fn(&Value) -> Result<Value, String>) -> Result<String, String> {
+    Ok(match v {
+        Value::Null => "?".into(),
+        v => f(v)?.text(),
+    })
+}
+
+/// chain_board (plan P148): the board_links report's rows no step will move, as key=value lines.
+pub fn board_kv(bl: &Value) -> Result<String, String> {
+    let ub = idx(bl, "urgent_boards")?;
+    let stale = match ub {
+        Value::Null => "?".into(),
+        _ => or_zero(idx(idx(bl, "urgent")?, "days")?).text(),
+    };
+    let per_board = or_q(ub, |v| {
+        let ns = each(v)?
+            .into_iter()
+            .map(|b| idx(b, "n"))
+            .collect::<Result<Vec<_>, _>>()?;
+        let max = ns.into_iter().fold(None, |m: Option<&Value>, n| match m {
+            Some(m) if json::cmp(n, m) == std::cmp::Ordering::Less => Some(m),
+            _ => Some(n),
+        });
+        Ok(max.map_or(Value::Num(0.0), or_zero))
+    })?;
+    let done = match idx(bl, "done_old")? {
+        v if v.truthy() => v.text(),
+        _ => "?".into(),
+    };
+    Ok(format!(
+        "orphan_request_rows={}\nnext_up_blocked={}\nstale_urgent_d={stale}\nurgent_per_board={per_board}\ndone_inline_old={done}\n",
+        or_q(idx(bl, "orphans")?, jq_len)?,
+        or_q(idx(bl, "blocked")?, jq_len)?,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn vals(t: &str) -> Vec<Value> {
         json::values(t)
+    }
+
+    #[test]
+    fn board_kv_counts_each_report_field_and_marks_an_unread_one() {
+        let bl = json::parse(r#"{"orphans":[1,2],"blocked":null,"urgent_boards":[{"n":2},{"n":5},{"n":3}],"urgent":{"days":4},"done_old":7}"#).unwrap();
+        assert_eq!(
+            board_kv(&bl).unwrap(),
+            "orphan_request_rows=2\nnext_up_blocked=?\nstale_urgent_d=4\nurgent_per_board=5\ndone_inline_old=7\n"
+        );
+        let empty = json::parse(
+            r#"{"orphans":{},"blocked":"ab","urgent_boards":[],"urgent":null,"done_old":0}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            board_kv(&empty).unwrap(),
+            "orphan_request_rows=0\nnext_up_blocked=2\nstale_urgent_d=0\nurgent_per_board=0\ndone_inline_old=0\n"
+        );
+        assert!(board_kv(&json::parse(r#"{"orphans":true}"#).unwrap()).is_err());
     }
 
     #[test]

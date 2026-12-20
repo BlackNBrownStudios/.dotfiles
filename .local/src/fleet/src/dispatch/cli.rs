@@ -1,78 +1,241 @@
 //! `fleet-dispatch store <op> ...`: the door the bash entry and its libs call for a function that
 //! moved to Rust. Not a user verb. Exit 64 (EX_USAGE) is a call the op table does not know, which
 //! is also what a build older than the bash that calls an op answers, so the caller stops loud.
-//! Each port from P124 on adds one arm, with its doc line here. Every op reads its rows on stdin.
+//! An item op reads the item's JSON on stdin; empty stdin is null, as the bash's `${1:-null}` was.
 //!
-//! - `pass-held --file <PASS_HELD>`: the runnable items' JSON lines -> `[{kind, cause, n}]` (held).
-//! - `could-start --slots N --runnable N`: pass-held's answer -> the count pick_item would start.
-//! - `hosts-text`: host_rows' JSON lines -> one line a worker (hosts).
-//! - `host-fails --days N [--me <holder> --ten <tenure epoch>]`: `agent-queue list --json --state
-//!   done` -> each worker's failure rate; `{}` for a list that does not read.
-//! - `draft-scope`: a board's `<id>\t<row text>` lines -> the ids a draft dispatches (board).
-//! - `item-cause --fallback <key>`: an item's JSON -> the cause an ask about it is keyed by.
+//! claude-effort                          ` --effort <level>` of an item, or nothing; exit 2 refuses an unknown level (launch.sh)
+//! claude-context [--sandbox P]           the launch flags of an item's `context:`; exit 2 refuses an unknown one, or any under lane sandbox P (launch.sh)
+//! claude-pin                             the model a claude item no start ran names, or nothing (launch.sh, ladder.sh)
+//! claude-only                            exit 0 when every start candidate on stdin is claude, else 1 (launch.sh)
+//! harness-key-file --harnesses F H       the key file harness H spends, from the harness map F; exit 1 for none (launch.sh, hosts.sh)
+//! newest-owner ID                        the item back when Claude ID is its newest session, else nothing (restore.sh)
+//! item-comments                          the comments left on an item since its run began, under their header (start.sh)
+//! handoff-line | salvage-line | lost-line   the brief line of an item's handoff, salvaged branch or lost run, or nothing (start.sh)
+//! start-routed HARNESS                   the `routed:` a start on HARNESS records (start.sh)
+//! item-points                            an item's points, from its row or its task's #pts/N, or nothing (trainee.sh)
+//! trainee-kind-ok --kinds F KIND         exit 0 when the kind registry F lets a trainee take KIND, else 1 (trainee.sh)
+//! no-diff-kind FILE                      the kind of no-diff FILE's first line declares, the file then removed; nothing with no file (trainee.sh)
+//! pass-held --file PASS_HELD             the runnable items' JSON lines -> `[{kind, cause, n}]`, what the pass held each for (headroom.sh)
+//! could-start --slots N --runnable N     pass-held's answer -> the count pick_item would start (headroom.sh)
+//! hosts-text                             host_rows' JSON lines -> one line a worker (hosts.sh)
+//! host-fails --days N [--me H --ten E]   `agent-queue list --json --state done` -> each worker's failure rate; `{}` for a list that does not read (hosts.sh)
+//! draft-scope                            a board's `<id>\t<row text>` lines -> the ids a draft dispatches (fill.sh, row-facts.sh)
+//! item-cause --fallback KEY              an item's JSON -> the cause an ask about it is keyed by (adopt.sh, settle.sh)
 
-use super::{board, held, hosts};
-use crate::call::{emit, front, Call};
+use super::{board, held, hosts, launch, restore, start, trainee};
+use crate::call::{emit, front, say, Call};
 use crate::clock;
 use crate::json::{self, Value};
 
-/// Every flag is checked before stdin is read, so a refused call never waits on its rows.
-fn dispatch(c: &Call) -> Result<i32, String> {
-    match c.op.as_str() {
-        "pass-held" => {
-            only(c, &["--file"])?;
-            let rec = std::fs::read(c.need("--file")?).unwrap_or_default();
-            let items = json::values(&c.stdin_text()?);
-            emit(held::pass_held(&String::from_utf8_lossy(&rec), &items).to_json());
-        }
-        "could-start" => {
-            only(c, &["--slots", "--runnable"])?;
-            let (slots, runnable) = (int(c, "--slots")?, int(c, "--runnable")?);
-            let held = json::parse(c.stdin_text()?.trim());
-            emit(held::could_start(slots, runnable, held.as_ref()).to_string());
-        }
-        "hosts-text" => {
-            only(c, &[])?;
-            print!("{}", hosts::hosts_text(&json::values(&c.stdin_text()?)));
-        }
-        "host-fails" => {
-            only(c, &["--days", "--me", "--ten"])?;
-            let since = clock::utc_z(clock::now_f64() as i64 - int(c, "--days")? * 86_400);
-            let ten = c.flag("--ten").and_then(json::tonumber);
-            let items: Result<Vec<Value>, usize> = json::stream(&c.stdin_text()?)
-                .map(|v| v.map(|v| v.0))
-                .collect();
-            let out = match items {
-                Ok(items) => {
-                    hosts::host_fails(&items, &since, c.flag("--me").unwrap_or(""), ten.as_ref())
-                }
-                Err(_) => Value::Obj(Vec::new()),
-            };
-            emit(out.to_json());
-        }
-        "draft-scope" => {
-            only(c, &[])?;
-            board::draft_scope(&c.stdin_text()?).iter().for_each(emit);
-        }
-        "item-cause" => {
-            only(c, &["--fallback"])?;
-            let fallback = c.need("--fallback")?;
-            let item = json::parse(c.stdin_text()?.trim());
-            emit(board::item_cause(item.as_ref(), fallback));
-        }
-        op => return Err(format!("no op {op}")),
+/// The item's JSON on stdin: empty stdin is null; a text that does not parse refuses the call.
+fn item(c: &Call) -> Result<Value, String> {
+    let text = c.stdin_text()?;
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(Value::Null);
     }
-    Ok(0)
+    json::parse(text).ok_or_else(|| format!("{}: stdin is no JSON value", c.op))
 }
 
-fn only(c: &Call, flags: &[&str]) -> Result<(), String> {
-    c.refuse_unless(|k| flags.contains(&k))
+/// Refuse a flag outside `known` and more words than `words`.
+fn takes(c: &Call, known: &[&str], words: usize) -> Result<(), String> {
+    c.refuse_unless(|k| known.contains(&k))?;
+    match c.words.get(words) {
+        Some(w) => Err(format!("{}: no word {w}", c.op)),
+        None => Ok(()),
+    }
 }
 
+/// Print a text unless it is empty, exit 0: an empty answer is nothing on stdout, as the bash's was.
+fn text_out(s: &str) -> i32 {
+    if !s.is_empty() {
+        emit(s);
+    }
+    0
+}
+
+/// A launch flag's answer: the flags on stdout, or the refusal said and exit 2 (the start stops).
+fn flags(r: Result<String, String>) -> i32 {
+    match r {
+        Ok(s) => text_out(&s),
+        Err(why) => {
+            say("fleet-dispatch", &why);
+            2
+        }
+    }
+}
+
+fn line(l: Option<String>) -> i32 {
+    text_out(&l.unwrap_or_default())
+}
+
+type Op = fn(&Call) -> Result<i32, String>;
+
+/// Each op: its name, the flags it takes, how many words, and its body.
+const OPS: &[(&str, &[&str], usize, Op)] = &[
+    ("claude-effort", &[], 0, |c| {
+        Ok(flags(launch::effort(&item(c)?)))
+    }),
+    ("claude-context", &["--sandbox"], 0, |c| {
+        Ok(flags(launch::context(
+            &item(c)?,
+            c.flag("--sandbox").unwrap_or(""),
+        )))
+    }),
+    ("claude-pin", &[], 0, |c| {
+        Ok(text_out(&launch::pin(&item(c)?)))
+    }),
+    ("claude-only", &[], 0, claude_only),
+    ("harness-key-file", &["--harnesses"], 1, harness_key_file),
+    ("newest-owner", &[], 1, newest_owner),
+    ("item-comments", &[], 0, |c| {
+        Ok(text_out(&start::comments(&item(c)?).join("\n")))
+    }),
+    ("handoff-line", &[], 0, |c| {
+        Ok(line(start::handoff_line(&item(c)?)))
+    }),
+    ("salvage-line", &[], 0, |c| {
+        Ok(line(start::salvage_line(&item(c)?)))
+    }),
+    ("lost-line", &[], 0, |c| {
+        Ok(line(start::lost_line(&item(c)?)))
+    }),
+    ("start-routed", &[], 1, |c| {
+        let h = c.word(0, "a harness")?;
+        Ok(text_out(&start::routed(&item(c)?, h)))
+    }),
+    ("item-points", &[], 0, |c| {
+        Ok(line(trainee::points(&item(c)?)))
+    }),
+    ("trainee-kind-ok", &["--kinds"], 1, trainee_kind_ok),
+    ("no-diff-kind", &[], 1, no_diff_kind),
+    ("pass-held", &["--file"], 0, pass_held),
+    ("could-start", &["--slots", "--runnable"], 0, could_start),
+    ("hosts-text", &[], 0, |c| {
+        print!("{}", hosts::hosts_text(&json::values(&c.stdin_text()?)));
+        Ok(0)
+    }),
+    ("host-fails", &["--days", "--me", "--ten"], 0, host_fails),
+    ("draft-scope", &[], 0, |c| {
+        board::draft_scope(&c.stdin_text()?).iter().for_each(emit);
+        Ok(0)
+    }),
+    ("item-cause", &["--fallback"], 0, |c| {
+        let fallback = c.need("--fallback")?;
+        let item = json::parse(c.stdin_text()?.trim());
+        emit(board::item_cause(item.as_ref(), fallback));
+        Ok(0)
+    }),
+];
+
+/// A flag's value as a whole number; its absence or any other text refuses the call.
 fn int(c: &Call, flag: &str) -> Result<i64, String> {
     let v = c.need(flag)?;
     v.parse()
         .map_err(|_| format!("{}: {flag} {v} is not a whole number", c.op))
+}
+
+fn pass_held(c: &Call) -> Result<i32, String> {
+    // an unreadable record is none, as the bash's `cat 2>/dev/null` read it
+    let rec = std::fs::read(c.need("--file")?).unwrap_or_default();
+    let items = json::values(&c.stdin_text()?);
+    emit(held::pass_held(&String::from_utf8_lossy(&rec), &items).to_json());
+    Ok(0)
+}
+
+fn could_start(c: &Call) -> Result<i32, String> {
+    let (slots, runnable) = (int(c, "--slots")?, int(c, "--runnable")?);
+    let held = json::parse(c.stdin_text()?.trim());
+    emit(held::could_start(slots, runnable, held.as_ref()).to_string());
+    Ok(0)
+}
+
+fn host_fails(c: &Call) -> Result<i32, String> {
+    let since = clock::utc_z(clock::now_f64() as i64 - int(c, "--days")? * 86_400);
+    let ten = c.flag("--ten").and_then(json::tonumber);
+    let items: Result<Vec<Value>, usize> = json::stream(&c.stdin_text()?)
+        .map(|v| v.map(|v| v.0))
+        .collect();
+    let out = match items {
+        Ok(items) => hosts::host_fails(&items, &since, c.flag("--me").unwrap_or(""), ten.as_ref()),
+        Err(_) => Value::Obj(Vec::new()),
+    };
+    emit(out.to_json());
+    Ok(0)
+}
+
+fn claude_only(c: &Call) -> Result<i32, String> {
+    // jq -e read a text that is no JSON, or none, as false
+    let text = c.stdin_text()?;
+    let only = json::parse(text.trim()).is_some_and(|v| launch::claude_only(&v));
+    Ok(if only { 0 } else { 1 })
+}
+
+fn harness_key_file(c: &Call) -> Result<i32, String> {
+    let h = c.word(0, "a harness")?;
+    let f = c.need("--harnesses")?;
+    let map = match std::fs::read_to_string(f).map(|t| json::parse(t.trim())) {
+        Ok(Some(m)) => m,
+        Ok(None) => return Err(format!("harness-key-file: {f} is no JSON value")),
+        Err(e) => return Err(format!("harness-key-file: {f}: {e}")),
+    };
+    let home = std::env::var("HOME").unwrap_or_default();
+    Ok(match launch::key_file(&map, h, &home) {
+        Some(p) => {
+            emit(p);
+            0
+        }
+        None => 1,
+    })
+}
+
+fn newest_owner(c: &Call) -> Result<i32, String> {
+    let id = c.word(0, "a claude id")?;
+    // jq's errors went to /dev/null: a text that is no JSON owns nothing
+    let text = c.stdin_text()?;
+    if let Some(it) = json::parse(text.trim()).filter(|it| restore::newest_owner(it, id)) {
+        emit(it.to_json());
+    }
+    Ok(0)
+}
+
+fn trainee_kind_ok(c: &Call) -> Result<i32, String> {
+    let kind = c.words.first().map_or("", String::as_str);
+    // a registry that cannot be opened passes, as `[ -r ]` let it; one that opens but does not read refuses
+    let text = match std::fs::File::open(c.flag("--kinds").unwrap_or("")) {
+        Ok(mut f) => {
+            let mut t = String::new();
+            Some(std::io::Read::read_to_string(&mut f, &mut t).map_or(String::new(), |_| t))
+        }
+        Err(_) => None,
+    };
+    Ok(if trainee::kind_ok(text.as_deref(), kind) {
+        0
+    } else {
+        1
+    })
+}
+
+fn no_diff_kind(c: &Call) -> Result<i32, String> {
+    let f = std::path::Path::new(c.word(0, "a file")?);
+    if !f.is_file() {
+        return Ok(0);
+    }
+    let text = std::fs::read(f).unwrap_or_default();
+    let first = text.split(|b| *b == b'\n').next().unwrap_or(&[]);
+    // removed before the diff is saved, so it never counts as the run's diff
+    let _ = std::fs::remove_file(f);
+    emit(trainee::no_diff_kind(first));
+    Ok(0)
+}
+
+fn dispatch(c: &Call) -> Result<i32, String> {
+    let (_, known, words, op) = OPS
+        .iter()
+        .find(|(name, ..)| *name == c.op)
+        .ok_or_else(|| format!("no op {}", c.op))?;
+    takes(c, known, *words)?;
+    op(c)
 }
 
 pub fn run(args: &[String]) -> i32 {
@@ -82,6 +245,7 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::{write, Scratch};
 
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
@@ -100,7 +264,18 @@ mod tests {
     }
 
     #[test]
-    fn an_op_refuses_a_flag_it_does_not_take_or_a_value_it_needs() {
+    fn an_op_refuses_a_flag_or_word_it_does_not_take() {
+        assert_eq!(run(&args(&["claude-pin", "--x", "1"])), 64);
+        assert_eq!(run(&args(&["item-points", "extra"])), 64);
+        assert_eq!(
+            run(&args(&["harness-key-file", "--harnesses", "/nonexistent"])),
+            64
+        );
+        assert_eq!(run(&args(&["start-routed"])), 64);
+    }
+
+    #[test]
+    fn an_op_refuses_a_value_it_needs_before_it_reads_stdin() {
         let call = |a: &[&str]| dispatch(&Call::parse(&args(a), &[]).unwrap());
         assert_eq!(
             call(&["hosts-text", "--json", "1"]),
@@ -118,5 +293,59 @@ mod tests {
             call(&["host-fails", "--days", "7d"]),
             Err("host-fails: --days 7d is not a whole number".into())
         );
+    }
+
+    #[test]
+    fn harness_key_file_reads_the_map_and_answers_1_for_none() {
+        let s = Scratch::new("dispatch-keyfile");
+        let map = s.0.join("h.json");
+        write(&map, r#"{"harnesses":{"a":{"key_file":"/k/a"}}}"#);
+        let m = map.to_str().unwrap();
+        assert_eq!(run(&args(&["harness-key-file", "--harnesses", m, "a"])), 0);
+        // NEGATIVE CONTROL: a harness with no key and no gateway, a missing map
+        assert_eq!(run(&args(&["harness-key-file", "--harnesses", m, "b"])), 1);
+        assert_eq!(
+            run(&args(&[
+                "harness-key-file",
+                "--harnesses",
+                &s.0.join("no.json").to_string_lossy(),
+                "a"
+            ])),
+            64
+        );
+    }
+
+    #[test]
+    fn trainee_kind_ok_passes_with_no_registry_and_refuses_a_broken_one() {
+        let s = Scratch::new("dispatch-kinds");
+        let k = s.0.join("kinds.json");
+        write(&k, r#"{"ops":{"human_only":true},"fix":{}}"#);
+        let kp = k.to_str().unwrap();
+        assert_eq!(run(&args(&["trainee-kind-ok", "--kinds", kp, "fix"])), 0);
+        assert_eq!(run(&args(&["trainee-kind-ok", "--kinds", kp, ""])), 0);
+        assert_eq!(
+            run(&args(&[
+                "trainee-kind-ok",
+                "--kinds",
+                "/nonexistent",
+                "ops"
+            ])),
+            0
+        );
+        // NEGATIVE CONTROL: human_only, and a registry that does not parse, refuse
+        assert_eq!(run(&args(&["trainee-kind-ok", "--kinds", kp, "ops"])), 1);
+        write(&k, "{broken");
+        assert_eq!(run(&args(&["trainee-kind-ok", "--kinds", kp, "fix"])), 1);
+    }
+
+    #[test]
+    fn no_diff_kind_removes_the_file_and_says_nothing_with_none() {
+        let s = Scratch::new("dispatch-nodiff");
+        let f = s.0.join(".no-diff");
+        write(&f, "blocked: the gate\nmore\n");
+        assert_eq!(run(&args(&["no-diff-kind", f.to_str().unwrap()])), 0);
+        assert!(!f.exists());
+        // NEGATIVE CONTROL: no file is no answer, and no error
+        assert_eq!(run(&args(&["no-diff-kind", f.to_str().unwrap()])), 0);
     }
 }

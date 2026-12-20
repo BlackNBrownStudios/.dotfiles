@@ -456,8 +456,8 @@ load 'common'
   f=$(qitem running fix-menu)
   assert_equal "$(qfield "$f" model) $(qfield "$f" lane_run)" 'haiku '
   # A model a start recorded (the item has sessions) is no pin, so a requeued item is picked afresh.
-  assert_equal "$(claude_pin '{"model": "haiku", "sessions": "s1"}')" ''
-  assert_equal "$(claude_pin '{"agent": "codex", "model": "sol"}')" ''
+  assert_equal "$(dispatch_store claude-pin <<<'{"model": "haiku", "sessions": "s1"}')" ''
+  assert_equal "$(dispatch_store claude-pin <<<'{"agent": "codex", "model": "sol"}')" ''
 }
 
 
@@ -481,8 +481,8 @@ load 'common'
   assert_success
   assert_called 'claude --model haiku --effort low --setting-sources local --disable-slash-commands --settings \{\"disableAllHooks\":true\} --disallowedTools'
   # full is the normal launch: no flag at all.
-  assert_equal "$(claude_context '{"context": "full"}')$(claude_context '{}')" ''
-  assert_equal "$(claude_context '{"context": "domain"}')" ' --setting-sources project,local --disable-slash-commands --settings \{\"disableAllHooks\":true\}'
+  assert_equal "$(dispatch_store claude-context <<<'{"context": "full"}')$(dispatch_store claude-context <<<'{}')" ''
+  assert_equal "$(dispatch_store claude-context <<<'{"context": "domain"}')" ' --setting-sources project,local --disable-slash-commands --settings \{\"disableAllHooks\":true\}'
 }
 
 

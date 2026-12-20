@@ -87,6 +87,17 @@ pub(super) fn tagged(item: &Value, t: &str) -> R<bool> {
     Ok(format!(" {} ", text_or_empty(item, "tags")?).contains(&format!(" {t} ")))
 }
 
+/// red_cleanup_items' cut (plan P148): the items tagged red or cleanup, in their order.
+pub fn red_cleanup(items: Vec<Value>) -> R<Vec<Value>> {
+    let mut out = Vec::new();
+    for i in items {
+        if tagged(&i, "red")? || tagged(&i, "cleanup")? {
+            out.push(i);
+        }
+    }
+    Ok(out)
+}
+
 /// `.title // .task // ""`, which must be text.
 fn title(item: &Value) -> R<&str> {
     let t = [item.at("title"), item.at("task")]
