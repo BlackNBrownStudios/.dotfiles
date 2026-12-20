@@ -9,12 +9,8 @@
 /// not characters: every delimiter is ASCII, so UTF-8 text reads as it does in a C locale.
 pub fn uncomment(text: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len());
-    if text.is_empty() {
-        return out;
-    }
-    let body = text.strip_suffix(b"\n").unwrap_or(text);
-    for line in body.split(|b| *b == b'\n') {
-        if let Some(code) = code_of(line) {
+    for line in text.split_inclusive(|b| *b == b'\n') {
+        if let Some(code) = code_of(line.strip_suffix(b"\n").unwrap_or(line)) {
             out.extend_from_slice(code);
             out.push(b'\n');
         }

@@ -368,8 +368,8 @@ fi
 harness='^(tests/(bootstrap\.sh|cpus\.sh|pick\.sh|pick-trace\.sh)$|\.local/lib/(test-pick|crate-links|uncomment)\.sh$|\.local/src/agent-core/src/pick(\.rs$|/)|\.local/src/fleet/src/core_cli/pick\.rs$)'
 grep -qE "$harness|$TEST_PICK_HARNESS_RE" <<<"$changed" && full "the change touches the test harness"
 # An agent-core that is not built, or predates `pick uncomment`, would read every file as empty and
-# pick nothing that a name in its code reaches.
-"$_UNCOMMENT_CORE" pick uncomment </dev/null >/dev/null 2>&1 || full "the picker's agent-core ($_UNCOMMENT_CORE) does not run pick uncomment; build it: cargo build --release --manifest-path .local/src/fleet/Cargo.toml --bin agent-core"
+# pick nothing that a name in its code reaches. uncomment's own stderr says which, and how to build it.
+uncomment </dev/null >/dev/null || full "the picker's agent-core ($_UNCOMMENT_CORE) does not run pick uncomment"
 _test_pick_helpers "$changed"
 [ -z "$_TEST_PICK_HELPER_FULL" ] || full "the change touches a helper the test harness runs"
 
