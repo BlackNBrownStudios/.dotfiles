@@ -233,7 +233,7 @@ trainee_end() { item_end "$(jq -c 'del(.host)' <<<"$1")"; }
 # trainee_empty_why <item json> <trainee> [already-fixed|blocked|other] [end] -> the reject reason for a run that left no diff: what ended its
 # session (item_end) when that was not the model finishing its turn, else that it stopped with no diff and no .no-diff it could read, with the end it
 # had (stopped, or "not found": no record here). The review runs where the run ran, so the item's host is dropped. ar-4265's counts are in PR #3989;
-# rollup_causes counts "stopped with no diff and" as one cause. A turn ended on a test still running is the model's miss, rated as one.
+# the rollup trainee op counts "stopped with no diff and" as one cause. A turn ended on a test still running is the model's miss, rated as one.
 trainee_empty_why() {
   local end
   case "${3:-}" in
