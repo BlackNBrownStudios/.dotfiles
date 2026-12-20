@@ -33,7 +33,7 @@ use crate::json::{self, Value};
 const CONFLICT: i32 = 3; // mechanism: agent-land's exit for a conflict with the base
 
 /// The ops this module answers, each with the words it takes.
-const OPS: [(&str, usize); 5] = [
+pub(super) const OPS: [(&str, usize); 5] = [
     ("pr-merge", 1),
     ("pr-queue-wait", 2),
     ("pr-dequeue", 0),
@@ -43,11 +43,6 @@ const OPS: [(&str, usize); 5] = [
 
 /// The flags of the queue stall stamp, which the wait passes on.
 const STAMP_FLAGS: [&str; 4] = ["--item", "--base", "--busy", "--tries"];
-
-/// Whether OP is one of this module's.
-pub(super) fn owns(op: &str) -> bool {
-    OPS.iter().any(|(o, _)| *o == op)
-}
 
 /// The flags OP takes.
 pub(super) fn takes(op: &str, k: &str) -> bool {
@@ -417,66 +412,12 @@ fn wait(w: &mut impl World, q: &Q, head: &str, since: &str) -> (i32, String) {
             "REMOVED" => {
                 gone += 1;
                 rated.clear();
-                if gone < 2 {
-                    w.sleep(q.poll);
-                    continue;
-                }
-                let ans = json::parse(&out).unwrap_or(Value::Null);
-                let (why, who) = removal(&ans, since);
-                let conflicting =
-                    matches!(pull(&ans).at("mergeable"), Value::Str(m) if m == "CONFLICTING");
-                if why.is_empty() && conflicting {
-                    return (CONFLICT, format!("#{n} never entered {base}'s merge queue: its head conflicts with {base} (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR, though its auto-merge stays set; merge origin/{base} in, resolve, push, then re-run agent-land"));
-                }
-                let mut jobs = "its merge_group run is not found".to_string();
-                let (mut run, mut rstatus, mut rconc) = (String::new(), String::new(), String::new());
-                let (mut hand, mut readerr) = (String::new(), String::new());
-                if why != "merge_conflict" {
-                    match w.runs() {
-                        Err(e) if net_error(&e) => {
-                            w.sleep(q.poll);
-                            continue;
-                        }
-                        Err(e) => readerr = lastline(&e).to_string(),
-                        Ok(runs) => match queue_run(&runs, base, n, since) {
-                            Err(e) => readerr = format!("unreadable answer: {e}"),
-                            Ok(Some([id, s, c])) => (run, rstatus, rconc) = (id, s, c),
-                            Ok(None) if why == "manual" => {
-                                hand = "no merge_group run since the enqueue".into()
-                            }
-                            Ok(None) => {}
-                        },
+                // One REMOVED read can be the lag of isInMergeQueue behind the enqueue: it takes two.
+                if gone >= 2 {
+                    if let Some(v) = removal_verdict(w, q, &out, since) {
+                        return v;
                     }
                 }
-                if !run.is_empty() {
-                    if why == "manual" {
-                        match by_hand(w, &run, &rstatus, &rconc) {
-                            Hand::NoRed(line) => hand = line,
-                            Hand::Red => {}
-                            Hand::Again => {
-                                w.sleep(q.poll);
-                                continue;
-                            }
-                            Hand::Unread(line) => readerr = line,
-                        }
-                    }
-                    if hand.is_empty() && readerr.is_empty() {
-                        let failed = w.jobs(&run, FAILED_JOBS).unwrap_or_default();
-                        let failed = if failed.is_empty() {
-                            "none listed"
-                        } else {
-                            &failed
-                        };
-                        jobs = format!("run {run}, failed: {failed}");
-                    }
-                }
-                let line = removed(q, &why, &who, &run, &hand, &readerr, &jobs);
-                let rc = if why == "merge_conflict" {
-                    CONFLICT
-                } else {
-                    NO_ANSWER
-                };
-                return (rc, line);
             }
             _ => {
                 let last = lastline(&out);
@@ -499,6 +440,60 @@ fn wait(w: &mut impl World, q: &Q, head: &str, since: &str) -> (i32, String) {
         NO_ANSWER,
         format!("{rated}: re-run agent-land to wait again, or read its merge_group run"),
     )
+}
+
+/// The verdict on a PR the queue reads as removed twice running (`wait` says why each way), or None
+/// to read again after a QUEUE_POLL: the run list lost to the network, or a run removed by hand not
+/// yet settled.
+fn removal_verdict(w: &mut impl World, q: &Q, out: &str, since: &str) -> Option<(i32, String)> {
+    let (n, base) = (q.n, q.base);
+    let ans = json::parse(out).unwrap_or(Value::Null);
+    let (why, who) = removal(&ans, since);
+    let conflicting = matches!(pull(&ans).at("mergeable"), Value::Str(m) if m == "CONFLICTING");
+    if why.is_empty() && conflicting {
+        return Some((CONFLICT, format!("#{n} never entered {base}'s merge queue: its head conflicts with {base} (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR, though its auto-merge stays set; merge origin/{base} in, resolve, push, then re-run agent-land")));
+    }
+    let mut jobs = "its merge_group run is not found".to_string();
+    let (mut run, mut rstatus, mut rconc) = (String::new(), String::new(), String::new());
+    let (mut hand, mut readerr) = (String::new(), String::new());
+    if why != "merge_conflict" {
+        match w.runs() {
+            Err(e) if net_error(&e) => return None,
+            Err(e) => readerr = lastline(&e).to_string(),
+            Ok(runs) => match queue_run(&runs, base, n, since) {
+                Err(e) => readerr = format!("unreadable answer: {e}"),
+                Ok(Some([id, s, c])) => (run, rstatus, rconc) = (id, s, c),
+                Ok(None) if why == "manual" => hand = "no merge_group run since the enqueue".into(),
+                Ok(None) => {}
+            },
+        }
+    }
+    if !run.is_empty() {
+        if why == "manual" {
+            match by_hand(w, &run, &rstatus, &rconc) {
+                Hand::NoRed(line) => hand = line,
+                Hand::Red => {}
+                Hand::Again => return None,
+                Hand::Unread(line) => readerr = line,
+            }
+        }
+        if hand.is_empty() && readerr.is_empty() {
+            let failed = w.jobs(&run, FAILED_JOBS).unwrap_or_default();
+            let failed = if failed.is_empty() {
+                "none listed"
+            } else {
+                &failed
+            };
+            jobs = format!("run {run}, failed: {failed}");
+        }
+    }
+    let line = removed(q, &why, &who, &run, &hand, &readerr, &jobs);
+    let rc = if why == "merge_conflict" {
+        CONFLICT
+    } else {
+        NO_ANSWER
+    };
+    Some((rc, line))
 }
 
 /// The item's stamp settings.
@@ -702,7 +697,7 @@ fn merge(c: &Call, pr: &Pr, head: &str) -> Result<i32, String> {
 
 /// One op of this module.
 pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
-    let n = OPS.iter().find(|(o, _)| *o == c.op).map_or(0, |(_, n)| *n);
+    let n = super::cli::arity(&OPS, &c.op).unwrap_or(0);
     words(c, n)?;
     let w = |i: usize| c.words[i].as_str();
     let pr = Pr::of(c);

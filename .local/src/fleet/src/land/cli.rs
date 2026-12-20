@@ -28,6 +28,11 @@ use crate::call::{emit, front, Call};
 /// The op's answer is "no": the bash function it replaced returned 1.
 pub(super) const NO_ANSWER: i32 = 1; // mechanism: the exit code the replaced bash functions returned for "no"
 
+/// The words OP takes when OPS, one module's ops with their words, holds it.
+pub(super) fn arity(ops: &[(&str, usize)], op: &str) -> Option<usize> {
+    ops.iter().find(|(o, _)| *o == op).map(|(_, n)| *n)
+}
+
 pub(super) fn words(c: &Call, n: usize) -> Result<(), String> {
     if c.words.len() == n {
         Ok(())
@@ -95,10 +100,10 @@ fn open_prs(c: &Call) -> Result<i32, String> {
 
 fn dispatch(c: &Call) -> Result<i32, String> {
     c.refuse_unless(|k| takes(&c.op, k))?;
-    if pr::owns(&c.op) {
+    if arity(&pr::OPS, &c.op).is_some() {
         return pr::dispatch(c);
     }
-    if queue::owns(&c.op) {
+    if arity(&queue::OPS, &c.op).is_some() {
         return queue::dispatch(c);
     }
     match c.op.as_str() {

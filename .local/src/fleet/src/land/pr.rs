@@ -62,7 +62,7 @@ use crate::json::{self, Value};
 pub(super) const PR_FLAGS: [&str; 4] = ["--pr", "--repo", "--fj", "--pr-ref"];
 
 /// The ops this module answers, each with the words it takes.
-const OPS: [(&str, usize); 11] = [
+pub(super) const OPS: [(&str, usize); 11] = [
     ("fj-detect", 0),
     ("fj-send", 3),
     ("pr-view", 2),
@@ -76,17 +76,12 @@ const OPS: [(&str, usize); 11] = [
     ("mirror-sync", 3),
 ];
 
-/// Whether OP is one of this module's.
-pub(super) fn owns(op: &str) -> bool {
-    OPS.iter().any(|(o, _)| *o == op)
-}
-
 /// The flags OP takes.
 pub(super) fn takes(op: &str, k: &str) -> bool {
     match op {
         "fj-detect" | "mirror-of" => false,
         "mirror-sync" => k == "--tries" || k == "--poll",
-        _ => owns(op) && PR_FLAGS.contains(&k),
+        _ => super::cli::arity(&OPS, op).is_some() && PR_FLAGS.contains(&k),
     }
 }
 
@@ -797,7 +792,7 @@ fn mirror_sync(c: &Call, repo: &str, sha: &str, base: &str) -> Result<i32, Strin
 
 /// One op of this module.
 pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
-    let n = OPS.iter().find(|(o, _)| *o == c.op).map_or(0, |(_, n)| *n);
+    let n = super::cli::arity(&OPS, &c.op).unwrap_or(0);
     super::cli::words(c, n)?;
     let w = |i: usize| c.words[i].as_str();
     let pr = Pr::of(c);
