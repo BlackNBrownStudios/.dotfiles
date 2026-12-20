@@ -392,6 +392,54 @@ test("Flow search keeps focus, text and selection across queue, candidates and f
   }
 });
 
+// On a desk the rows scroll in their own panel (app.css .tbl-body > .panel.kb-scroll), and each
+// html write makes a new one at the top, as the browser does. `panel()` is the one drawn now.
+function scrollPanel(f) {
+  const list = parts["q-list"], qsa = list.querySelectorAll, desc = Object.getOwnPropertyDescriptor(list, "innerHTML");
+  const fresh = () => ({ id: "qt-body", firstElementChild: { scrollTop: 0, classList: { contains: (c) => c === "kb-scroll" } } });
+  let body = fresh();
+  Object.defineProperty(list, "innerHTML", { configurable: true, get: () => desc.value, set: (h) => { desc.value = h; body = fresh(); } });
+  list.querySelectorAll = (sel) => (sel === ".tbl-body" ? [body] : []);
+  // `$("qt-body")` is the body drawn now, as in the page.
+  const was = parts["qt-body"];
+  Object.defineProperty(parts, "qt-body", { configurable: true, enumerable: true, get: () => body });
+  const restore = () => {
+    Object.defineProperty(list, "innerHTML", desc); list.querySelectorAll = qsa;
+    Object.defineProperty(parts, "qt-body", { configurable: true, enumerable: true, writable: true, value: was });
+  };
+  return Promise.resolve().then(() => f(() => body.firstElementChild)).finally(restore);
+}
+
+test("a whole Flow redraw keeps the table panel's scroll, so the 60 s poll never sends the reader to row 1", () => {
+  load();
+  draw();
+  return scrollPanel((panel) => {
+    panel().scrollTop = 900;
+    load(answer([...items, item("q3")]));
+    assert.match(draw(), /title q3/, "the redraw drew the new rows");
+    assert.equal(panel().scrollTop, 900, "the new panel is where the reader left the old one");
+  });
+});
+
+test("another state or the stuck filter is a new list, so its panel starts at row 1", async () => {
+  load();
+  draw();
+  reply = (url) => (url.startsWith("/api/tasks/running") ? answer(running, "running") : data);
+  try {
+    await scrollPanel(async (panel) => {
+      panel().scrollTop = 900;
+      pick("running");
+      await settle();
+      assert.equal(run("qst.state"), "running");
+      assert.equal(panel().scrollTop, 0, "a chip pick opens the new list at its top");
+      panel().scrollTop = 900;
+      fire("click", { target: { dataset: {}, closest: (sel) => (sel === "[data-qonly]" ? { dataset: { qonly: "stuck" } } : null) } });
+      await settle();
+      assert.equal(panel().scrollTop, 0, "the stuck filter opens its list at the top");
+    });
+  } finally { reply = {}; }
+});
+
 test("the page is one table, the picked state's, under its panel: no section per state, no head count, no done line", () => {
   load();
   const h = draw();
