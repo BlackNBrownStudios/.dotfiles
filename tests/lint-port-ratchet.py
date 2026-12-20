@@ -65,7 +65,7 @@ LIB_LITERAL = re.compile(r'([\w./-]+\.sh)"')
 # A bash call into a Rust store op: the tool run with `store`, or a wrapper that does.
 STORE_WRAPPERS = ("aq_store", "bench_store", "acct_store", "sess_store", "reds_watch", "_watch_store")
 STORE_CALL = re.compile(
-    r"(?:\b(?:agent-queue|fleet-bench|fleet-sessions|claude-acct|agent-ask|fleet-shepherd|agent-land)"
+    r"(?:\b(?:agent-queue|fleet-bench|fleet-sessions|claude-acct|agent-ask|fleet-shepherd|agent-land|fleet-dispatch)"
     r'|"\$[A-Za-z_]+(?:/[a-z-]+)?")"?\s+store\s'
     r"|(?<![\w-])(?:" + "|".join(STORE_WRAPPERS) + r")(?![\w-])"
 )

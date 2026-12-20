@@ -3,7 +3,8 @@
 # Chain, Owners), read at the two moments a plan forms, and its phase markers at every later edit:
 #   UserPromptSubmit in plan mode: inject those rules.
 #   PreToolUse on ExitPlanMode: deny, naming each gap, before the human sees the plan.
-#   PreToolUse on Edit, Write or MultiEdit of a plan file: deny an edit that breaks its Phases checklist.
+#   PreToolUse on Edit, Write or MultiEdit of a plan file: deny an edit that breaks its Phases checklist,
+#   or that leaves open a phase a done item landed there (a new plan on a used path gets a fresh name).
 # The doc's Sections table is the written standard and is not checked here (the human released
 # that gate, 2026-11-22). A rule that must be recalled at a trigger does not hold, which is why
 # these four are a check. Fails open: a missing doc or an empty plan passes. "plan-standard:"
@@ -52,10 +53,16 @@ marker_error() {
 # not apply (the tool refuses it anyway) or a jq error allows.
 if [ -n "$edit_path" ]; then
   [ "$(jq -r '.hook_event_name // "PreToolUse"' <<<"$INPUT" 2>/dev/null)" = PreToolUse ] || exit 0
-  [ -f "$edit_path" ] && [ -r "$edit_path" ] || exit 0
+  # A Write may make a file: one whose path a done item still names (an archived plan) is checked
+  # below as an empty one. An edit of a missing file the tool refuses anyway.
+  cur=$edit_path
+  if [ ! -e "$edit_path" ] && [ "$(jq -r '.tool_name' <<<"$INPUT")" = Write ]; then
+    cur=/dev/null
+  fi
+  [ -r "$cur" ] || exit 0
   # The text after the edit: Write's content, or Edit's and MultiEdit's replacements applied in order,
   # matched as literal strings (split/join) as the tools match them.
-  after=$(jq -r --rawfile cur "$edit_path" '
+  after=$(jq -r --rawfile cur "$cur" '
     def rep($s; $o; $n; $all):
       if ($o // "") == "" then error("no old_string")
       elif $all then $s | split($o) | join($n)
@@ -67,10 +74,25 @@ if [ -n "$edit_path" ]; then
       elif .tool_name == "Edit" then rep($cur; $i.old_string; $i.new_string // ""; $i.replace_all // false)
       else reduce ($i.edits // [])[] as $e ($cur; rep(.; $e.old_string; $e.new_string // ""; $e.replace_all // false))
       end' <<<"$INPUT" 2>/dev/null) || exit 0
-  awk '/^```/ {f = !f} !f && /^## Phases[ \t]*$/ {found = 1} END {exit !found}' <<<"$after" || exit 0
   tmpd=$(mktemp -d) || exit 0
   trap 'rm -rf "$tmpd"' EXIT
   printf '%s\n' "$after" > "$tmpd/after.md"
+  # A phase a done item landed on this path, ticked here now and open after the write, would point
+  # that item at the new text's open box and trip queue-plan-drift: what happened when a session wrote
+  # a second plan to its one plan file (Claude Code keeps one per session, ar-10607). A revision that
+  # keeps each landed box ticked passes, and a box already open is plan-drift's to report, not this edit's.
+  # Its stdout is the drift lines only (exit 1 with any); a failure prints none, so the check fails open.
+  reopened=''
+  [ ! -x "$aq" ] || reopened=$("$aq" plan-drift --plan "$edit_path" --after "$tmpd/after.md" 2>/dev/null) || true
+  if [ -n "$reopened" ]; then
+    fresh=${edit_path%.md} n=2
+    while [ -e "$fresh-$n.md" ]; do n=$((n + 1)); done
+    fresh="$fresh-$n.md"
+    phases=$(awk -F'\t' '{printf "%s%s (%s)", sep, $2, $3; sep = ", "}' <<<"$reopened")
+    deny "plan-standard: done items landed $phases of the plan at $edit_path, and this write leaves those boxes open, so the items would point at a different plan and trip queue-plan-drift (ar-10607). If this is a new plan, write it to $fresh. In plan mode, ExitPlanMode shows only this file, so either add the new work as new phases after the landed ones and keep their boxes ticked, or ask the human to start a fresh session (it gets a new plan file). If this is the same plan, keep each landed phase's box ticked and its number."
+  fi
+  [ "$cur" = "$edit_path" ] || exit 0
+  awk '/^```/ {f = !f} !f && /^## Phases[ \t]*$/ {found = 1} END {exit !found}' <<<"$after" || exit 0
   broke=$(marker_error "$tmpd/after.md")
   [ -n "$broke" ] || exit 0
   [ -z "$(marker_error "$edit_path")" ] || exit 0

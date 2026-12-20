@@ -3,13 +3,11 @@
 // headline cards from /api/overview (hub_core::cards::overview), each section under a heading that
 // opens its site. A card links to its tab (`#flow`, `#infra`); route() hands a tab another site owns
 // to that site's host (app.js leaveFor), so a card opens its own subdomain. The vitals
-// (/api/vitals, hub_core::vitals, fleet-bench's agent KPIs) are the Agents root's; under the
-// Agents heading here they are one line linking there.
+// (/api/vitals, hub_core::vitals, fleet-bench's agent KPIs) head the Agents section, its off rows
+// open. The agents and ops sites have no root tab: `#agents` and `#ops` open their section here.
 // Last, the Directory (/api/directory, hub_core::sites::List::directory): every system the site
 // list names as one shared table (table.js, the plain view keys), its section a facet, each name
 // opening it in a new tab.
-// The Agents and Ops roots (tabs `agents` and `ops`, ids equal to their sites, hub_core::cards::site)
-// draw their own section of the same read: its cards, red first, and on Agents the vitals.
 
 // Prometheus is read on a minute's cache server-side, and the cards' reads are the ones Home keeps,
 // so a faster re-read would only repeat them.
@@ -86,16 +84,6 @@ function vitalsLine() {
   return fold("cfold", sum, rows, { k: "vitals", id: "sec-vitals", open: secOpen(ovst.open, "vitals") }) + (graph ? `<div class="cline">${graph}</div>` : "");
 }
 
-// The vitals as one line linking to the Agents root, where they are drawn whole.
-function vitalsLink() {
-  const d = ovst.data, v = d && d.vitals;
-  const said = !d ? (ovst.err ? esc(ovst.err) : "reading...") : v ? esc(shownFull(v.head)) : NOT_READ;
-  const warn = !v || !v.all_ok;
-  const to = SITE && SITE.origins && SITE.origins.agents;
-  const href = (to && to !== location.origin ? to + "/" : "") + hrefTo("section", "agents/vitals");
-  return `<div class="cline${warn ? " warn" : ""}"><a href="${esc(href)}">vitals: ${said} -&gt;</a></div>`;
-}
-
 // The cards of one section, or why there are none.
 const cardsOf = (s) => s.cards.length ? `<div class="kgrid">${s.cards.map(cardHtml).join("")}</div>` : `<div class="empty">${esc(NO_DATA)}</div>`;
 
@@ -106,45 +94,20 @@ function worst(cs) {
   return cs.some((c) => c.tone === "warn" || !c.tone || c.error) ? "warn" : null;
 }
 
-// A site root's cards under its category headings (s.groups, hub_core::cards::groups: Ops reads
-// Infra, then Alerts, then Delivery), each heading's cards red first. A site with no groups draws
-// its cards as one run, like the Overview's sections.
-function groupedCards(s) {
-  if (!s.groups || !s.groups.length) return cardsOf(s);
-  return s.groups.map((g) => {
-    const cs = g.cards.map((id) => s.cards.find((c) => c.tab === id)).filter(Boolean);
-    if (!cs.length) return "";
-    return secHead(`${s.site}-${g.title.toLowerCase()}`, g.title, null, worst(cs)) + cardsOf({ cards: cs });
-  }).join("");
-}
-
 // A section: its heading opens its site, then its cards (red first, from the server). A card not
 // read (no tone, or an error) marks its section amber, never as healthy as a green one.
 function sectionHtml(s) {
   const host = siteHost(s.site);
   const head = `<a class="seclink" href="${esc(siteHref(s.site))}">` +
     secHead(s.site, s.title, host ? `${host} ->` : null, worst(s.cards)) + "</a>";
-  const extra = s.site === "agents" ? vitalsLink() : "";
-  return head + extra + cardsOf(s);
-}
-
-// A site root: its title, the vitals on Agents, then its section's cards, the last good read kept
-// under a failed one.
-function drawSite(id) {
-  const el = $(id);
-  if (!el) return;
-  const s = ovst.secs && ovst.secs.find((x) => x.site === id);
-  const err = ovst.secsErr ? errPanel(ovst.secsErr + (ovst.secs ? ", showing the last read" : "")) : "";
-  const body = s ? groupedCards(s) : ovst.secsErr ? "" : '<div class="empty">Reading...</div>';
-  const title = (s && s.title) || id;
-  paint(el, pageHead("", title) + (id === "agents" ? vitalsLine() : "") + err + body, ovst.open);
+  return head + (s.site === "agents" ? vitalsLine() : "") + cardsOf(s);
 }
 
 function drawOverview() {
   const err = ovst.secsErr ? errPanel(ovst.secsErr + (ovst.secs ? ", showing the last read" : "")) : "";
   const body = ovst.secs ? ovst.secs.map(sectionHtml).join("") : ovst.secsErr ? "" : '<div class="empty">Reading...</div>';
-  // With no Agents section to sit under (sections unread), the vitals link still shows, under the title.
-  const vitals = ovst.secs && ovst.secs.some((s) => s.site === "agents") ? "" : vitalsLink();
+  // With no Agents section to sit under (sections unread), the vitals still show, under the title.
+  const vitals = ovst.secs && ovst.secs.some((s) => s.site === "agents") ? "" : vitalsLine();
   const el = $("kblab");
   paint(el, pageHead("", "Overview") + vitals + err + body + directoryHtml(), ovst.open);
 }
@@ -159,15 +122,3 @@ const ovQ = queryTab("kblab", {
   ms: OVERVIEW_REFRESH_MS,
 });
 TABS.kblab = { show: ovQ.show, onEvent: ovQ.onEvent };
-// A root reads only what it draws: the sections, and on Agents the vitals.
-function siteTab(id) {
-  const q = queryTab(id, {
-    reads: () => ["/api/overview", id === "agents" && "/api/vitals"],
-    got: ovTake,
-    draw: () => drawSite(id),
-    ms: OVERVIEW_REFRESH_MS,
-  });
-  return { show: q.show, onEvent: q.onEvent };
-}
-TABS.agents = siteTab("agents");
-TABS.ops = siteTab("ops");

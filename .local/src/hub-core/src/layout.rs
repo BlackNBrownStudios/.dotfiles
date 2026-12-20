@@ -77,10 +77,12 @@ pub fn site_tabs(id: &str) -> impl Iterator<Item = &'static Tab> + '_ {
     TABS.iter().filter(move |t| t.site == id)
 }
 
-pub const TABS: [Tab; 18] = [
+pub const TABS: [Tab; 16] = [
     // The Overview, the front page: is everything OK? Work's, the agents' and ops' headline cards
     // (`cards::overview`), each opening its tab on its own site's host, each section under a
-    // heading that opens its site's root. Then the Directory, every system the site list names
+    // heading that opens its site, the vitals (fleet-bench's KPIs against their targets) leading
+    // the Agents section. The agents and ops sites have no root of their own: `#agents` and `#ops`
+    // land on their section here (`RETIRED`). Then the Directory, every system the site list names
     // in one table, its section a facet (`sites::List::directory`).
     Tab {
         id: "kblab",
@@ -203,18 +205,6 @@ pub const TABS: [Tab; 18] = [
         title: "Tasks",
         question: "Which tasks are there, and where is each?",
         sections: &["table"],
-        inner: &[],
-    },
-    // The agents site's root, titled as its site, so the site switcher's link is its one entry
-    // in the sidebar (as the Overview's is): the agents' headline cards (`cards::site`), red
-    // first, and the vitals, fleet-bench's KPIs against their targets.
-    Tab {
-        id: "agents",
-        site: "agents",
-        group: "",
-        title: "Agents",
-        question: "Are the agents keeping pace?",
-        sections: &["vitals"],
         inner: &[],
     },
     Tab {
@@ -425,6 +415,39 @@ pub const TABS: [Tab; 18] = [
             },
         ],
     },
+    // Alerts leads the ops site, so its host opens on what is firing (a site opens on its first tab).
+    Tab {
+        id: "alerts",
+        site: "ops",
+        group: "Health",
+        title: "Alerts",
+        question: "What is firing, who owns it, and what fired lately?",
+        // hub_core::alerts: one inner tab a question: the health chips and what fires with its
+        // fix's owner, the fixes, every watch, the week's pages.
+        sections: &["health", "firing", "fixes", "watches", "history"],
+        inner: &[
+            Inner {
+                id: "firing",
+                title: "Firing",
+                sections: &["health", "firing"],
+            },
+            Inner {
+                id: "fixes",
+                title: "Fixes",
+                sections: &["fixes"],
+            },
+            Inner {
+                id: "watches",
+                title: "Watches",
+                sections: &["watches"],
+            },
+            Inner {
+                id: "history",
+                title: "History",
+                sections: &["history"],
+            },
+        ],
+    },
     Tab {
         id: "infra",
         site: "ops",
@@ -487,48 +510,6 @@ pub const TABS: [Tab; 18] = [
                 sections: &["providers"],
             },
         ],
-    },
-    Tab {
-        id: "alerts",
-        site: "ops",
-        group: "Health",
-        title: "Alerts",
-        question: "What is firing, who owns it, and what fired lately?",
-        // hub_core::alerts: one inner tab a question: the health chips and what fires with its
-        // fix's owner, the fixes, every watch, the week's pages.
-        sections: &["health", "firing", "fixes", "watches", "history"],
-        inner: &[
-            Inner {
-                id: "firing",
-                title: "Firing",
-                sections: &["health", "firing"],
-            },
-            Inner {
-                id: "fixes",
-                title: "Fixes",
-                sections: &["fixes"],
-            },
-            Inner {
-                id: "watches",
-                title: "Watches",
-                sections: &["watches"],
-            },
-            Inner {
-                id: "history",
-                title: "History",
-                sections: &["history"],
-            },
-        ],
-    },
-    // The ops site's root, titled as its site: ops' headline cards (`cards::site`), red first.
-    Tab {
-        id: "ops",
-        site: "ops",
-        group: "Health",
-        title: "Ops",
-        question: "Is everything up?",
-        sections: &[],
-        inner: &[],
     },
     // The channels (`hub_core::releases`) and each opened row, then Timeline: one project's CI and
     // release runs as swimlanes over a window (`hub_core::lanes`). Every CI run, the ones tied to a
@@ -650,6 +631,11 @@ pub const RETIRED: &[(&str, &str)] = &[
     ("focus", "daily"),
     // agent-web's Board tab: Projects' Board inner tab, its board section (2026-11-12).
     ("board", "projects"),
+    // The Agents and Ops roots: their cards were the Overview's Agents and Ops sections, so an old
+    // `#agents` or `#ops` opens that section (`section`), the vitals leading Agents (2026-12-18,
+    // P4 of after-teh-kblab-refafotdc-cached-teacup.md). Each site's host opens on its first tab.
+    ("agents", "kblab"),
+    ("ops", "kblab"),
 ];
 
 /// Sections that moved to another tab: (old tab, old section, new tab, new section), so
@@ -733,10 +719,15 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     ("flow", "running", "flow", "state"),
     ("flow", "pr", "flow", "state"),
     ("flow", "next", "flow", "state"),
-    // The vitals are the agents site's root's, beside the agents' cards (2026-12-07, P3 of
-    // now-that-we-hav-groovy-horizon.md); they were Home's, then the Overview's.
-    ("home", "vitals", "agents", "vitals"),
-    ("kblab", "vitals", "agents", "vitals"),
+    // The vitals head the Overview's Agents section, beside the agents' cards (2026-12-18, P4 of
+    // after-teh-kblab-refafotdc-cached-teacup.md); they were Home's, then the Agents root's.
+    ("home", "vitals", "kblab", "agents"),
+    ("kblab", "vitals", "kblab", "agents"),
+    ("agents", "vitals", "kblab", "agents"),
+    // The Agents and Ops roots themselves (`RETIRED`): each opens its Overview section, as the
+    // TUI's Today opens Log's Day, so agent-web's MOVED scrolls there on a hash change too.
+    ("agents", "", "kblab", "agents"),
+    ("ops", "", "kblab", "ops"),
     // Settings' Apps inner tab (its `set-apps` section) is Releases' Flags, beside the apps whose
     // flags they are (the same plan).
     ("settings", "apps", "releases", "flags"),
@@ -813,8 +804,9 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("#settings/settings-watches", "#alerts/watches"),
     ("#settings/set-apps", "#releases/flags"),
     ("#settings/apps", "#releases/flags"),
-    ("#home/vitals", "#agents/vitals"),
-    ("#kblab/vitals", "#agents/vitals"),
+    ("#home/vitals", "#kblab/agents"),
+    ("#kblab/vitals", "#kblab/agents"),
+    ("#agents/vitals", "#kblab/agents"),
     ("#daily/outbox-intake", "#flow/inbox"),
     ("#log/rundowns", "#reports/rundowns"),
     ("#log/intake", "#flow/intake"),
@@ -1058,11 +1050,9 @@ pub fn project_target(word: &str) -> Option<(&'static Inner, Option<&'static str
         })
 }
 
-/// The layout's tabs the TUI's number row leaves off: Daily, which only agent-web lists, the
-/// Agents and Ops roots, whose cards and vitals the TUI's Overview already draws on one screen
-/// (`hub --tab agents` opens one), and Tasks, whose list the TUI shows as Projects' Board, so no
-/// digit moves.
-pub const OFF_BAR: [&str; 4] = ["daily", "agents", "ops", "tasks"];
+/// The layout's tabs the TUI's number row leaves off: Daily, which only agent-web lists, and
+/// Tasks, whose list the TUI shows as Projects' Board, so no digit moves.
+pub const OFF_BAR: [&str; 2] = ["daily", "tasks"];
 
 /// A tab's key on the TUI's number row: 1 for the first, 0 for the tenth; a tab past the tenth
 /// has none. Tab and Shift-Tab step through every tab, so one off the bar is still reached.
