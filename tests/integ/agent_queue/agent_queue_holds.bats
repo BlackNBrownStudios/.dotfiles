@@ -1020,7 +1020,7 @@ p6 "
   echo CLOSED > "$SANDBOX/pr-11"
   legacy dead "tags: pr:Org/game#11" --project game "a"
   run bash -c "'$AQ' list --json | jq -r '.hold'"
-  assert_output "pr:Org/game#11 closed unmerged, never releases: cancel the item or set its tags without it"
+  assert_output "pr:Org/game#11 closed unmerged, never releases: drop the item or set its tags without it"
   [ -z "$("$AQ" next --json)" ] || fail "a closed PR released its hold"
 }
 

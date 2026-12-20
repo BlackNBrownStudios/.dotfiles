@@ -763,7 +763,7 @@ partial_validate_held() {
       logline "reaped $2: cancelled validate item $v: $5 merged without its verdict"; return 1
     fi
     reap_stuck "$1" "$3" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left: its validate item $v, moot since $5 merged, did not cancel" \
-      "chore(land): validate item $v of a partial whose rest merged ($5) will not cancel, so the partial stays parked; cancel it or close the partial"
+      "chore(land): validate item $v of a partial whose rest merged ($5) will not drop, so the partial stays parked; drop it or close the partial"
     return 0
   fi
   [ "$4" != review ] || return 0

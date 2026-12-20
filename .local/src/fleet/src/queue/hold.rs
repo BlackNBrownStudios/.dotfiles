@@ -837,7 +837,7 @@ impl<'a> Eval<'a> {
             return match self.memo(tag, |e| e.pr_state(r)).as_str() {
                 "MERGED" => None,
                 // Closed unmerged, it can never release: say so.
-                "CLOSED" => Some((format!("{tag} closed unmerged, never releases: cancel the item or set its tags without it"), true)),
+                "CLOSED" => Some((format!("{tag} closed unmerged, never releases: drop the item or set its tags without it"), true)),
                 _ => held(format!("{tag} not merged")),
             };
         }
