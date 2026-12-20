@@ -71,8 +71,6 @@ set -uo pipefail
 SESSIONS_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/dotfiles-repos.sh"
-# shellcheck source=/dev/null
-. "$SESSIONS_BIN/../lib/settings.sh"   # settings_get: the session.* thresholds below
 
 # sess_store <op> [flag value | word]... -> `fleet-sessions store <op>`, the Rust core (the fleet crate's src/sessions/):
 # the git and forge helpers (repo_slug, forge_of, default_base, fetch_once), the PR-queue reads (train_of, queued_in,
@@ -133,13 +131,13 @@ CANARY_SLUG_RE='^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$'
 . "$SESSIONS_BIN/../lib/fleet-worker-panel.sh"
 
 # --- thresholds (env overrides) --------------------------------------------------------
-: "${FLEET_IDLE_MIN:=$(settings_get session.FLEET_IDLE_MIN)}"   # idle fewer minutes than this -> still WORKING (just ended a turn); the setting is the default, the env wins
+: "${FLEET_IDLE_MIN:=$(agent-core settings get session.FLEET_IDLE_MIN)}"   # idle fewer minutes than this -> still WORKING (just ended a turn); the setting is the default, the env wins
 # The close verdict (CLOSE_JQ): a session with nothing left to land or answer in its pane closes
 # once quiet this long, quiet being the smaller of idle and age (provisional, 2026-11-17: the human
 # asked for one static timer in place of the human and coordinator keeps; revisit if a window closes
 # while the human is mid-way through it). A session in manual permission mode is not on it: #2377
 # dropped that keep unasked, and it closed the human's chat three times on 2026-11-30.
-: "${FLEET_IDLE_CLOSE_MIN:=$(settings_get session.FLEET_IDLE_CLOSE_MIN)}"   # session.FLEET_IDLE_CLOSE_MIN in the settings registry; the env wins
+: "${FLEET_IDLE_CLOSE_MIN:=$(agent-core settings get session.FLEET_IDLE_CLOSE_MIN)}"   # session.FLEET_IDLE_CLOSE_MIN in the settings registry; the env wins
 # A session the human labelled `chat` (fleet-sessions label <who> +chat) is their conversation and
 # stays until quiet this many hours, then closes like any other (provisional, 2026-11-18: the human
 # asked for 24h on a chat and 60m on everything else, hand-opened sessions included; revisit if a
@@ -149,16 +147,16 @@ CANARY_SLUG_RE='^canary-[a-z0-9-]+-20[0-9]{2}w[0-9]{2}(-[a-z0-9-]+)?$'
 # (every plan phase ticked or queued, or its work landed) with no open ask, so the quiet timer closes it.
 # A `coordinator` row is never released: its ledger outlives its own item (2026-12-18, the human).
 # Any failed read stops the tool, as for the thresholds.
-: "${FLEET_KEEP_HAND_OPEN:=$(settings_get session.KEEP_HAND_OPEN 2>&1)}"
+: "${FLEET_KEEP_HAND_OPEN:=$(agent-core settings get session.KEEP_HAND_OPEN 2>&1)}"
 case "$FLEET_KEEP_HAND_OPEN" in
   true|false) ;;
   *) echo "fleet-sessions: FLEET_KEEP_HAND_OPEN is not true or false (the session.KEEP_HAND_OPEN setting, else the env): $FLEET_KEEP_HAND_OPEN" >&2; exit 1 ;;
 esac
 # The Playwright browsers the tick closes (browsers-reap): idle for AGENT_BROWSER_IDLE_MIN, then the least recently
 # used beyond AGENT_BROWSER_CAP. Idle is the newest write to the profile's history, cookies or session store.
-: "${AGENT_BROWSER_IDLE_MIN:=$(settings_get session.AGENT_BROWSER_IDLE_MIN)}"   # session.AGENT_BROWSER_IDLE_MIN in the settings registry (the human's ask, 2026-11-30: 1h idle; revisit if a window closes mid-task); the env wins
-: "${AGENT_BROWSER_CAP:=$(settings_get session.AGENT_BROWSER_CAP)}"   # session.AGENT_BROWSER_CAP in the settings registry (the human's ask, 2026-11-30: at most 4 windows); the env wins
-: "${AGENT_BROWSER_CAP_GRACE_MIN:=$(settings_get session.AGENT_BROWSER_CAP_GRACE_MIN)}"   # session.AGENT_BROWSER_CAP_GRACE_MIN in the settings registry: the cap spares a browser used this recently, so a busy fleet loses no live one; the env wins
+: "${AGENT_BROWSER_IDLE_MIN:=$(agent-core settings get session.AGENT_BROWSER_IDLE_MIN)}"   # session.AGENT_BROWSER_IDLE_MIN in the settings registry (the human's ask, 2026-11-30: 1h idle; revisit if a window closes mid-task); the env wins
+: "${AGENT_BROWSER_CAP:=$(agent-core settings get session.AGENT_BROWSER_CAP)}"   # session.AGENT_BROWSER_CAP in the settings registry (the human's ask, 2026-11-30: at most 4 windows); the env wins
+: "${AGENT_BROWSER_CAP_GRACE_MIN:=$(agent-core settings get session.AGENT_BROWSER_CAP_GRACE_MIN)}"   # session.AGENT_BROWSER_CAP_GRACE_MIN in the settings registry: the cap spares a browser used this recently, so a busy fleet loses no live one; the env wins
 : "${AGENT_BROWSER_ROOT:=${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}}"
 : "${AGENT_BROWSER_PROC:=/proc}"
 for _t in FLEET_IDLE_MIN FLEET_IDLE_CLOSE_MIN AGENT_BROWSER_CAP AGENT_BROWSER_IDLE_MIN AGENT_BROWSER_CAP_GRACE_MIN; do

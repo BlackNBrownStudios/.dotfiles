@@ -46,13 +46,11 @@ done
 
 command -v agent-ask >/dev/null 2>&1 || { echo "ask-resume: agent-ask not on PATH" >&2; exit 1; }
 
-# shellcheck source=../lib/settings.sh
-. "$(dirname "$(readlink -f "$0")")/../lib/settings.sh"
 # A switched-off runner starts no MODEL resume and marks none resumed: `agentctl-run` would refuse the call
 # after the mark, and the answer would go nowhere with its "resumed_at is empty" signal gone. A `run:`
 # resume makes no model call, never reaches agentctl-run, and runs with the runner off.
 model_resume_off() { # $1=id
-  [ "$(settings_runner_enabled ask-resume "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/ask-resume.conf")" = yes ] && return 1
+  [ "$(agent-core settings runner-enabled ask-resume "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/ask-resume.conf")" = yes ] && return 1
   echo "ask-resume: $1: runner.ask-resume.ENABLED is not yes; nothing resumed (agentctl enable ask-resume)" >&2
 }
 

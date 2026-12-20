@@ -62,7 +62,7 @@ fn settings_of(lib: &Path) -> Option<Settings> {
         .ok()
 }
 
-/// Each key's value as settings_get reads it: empty when unset or not of its type, said on stderr.
+/// Each key's value as `agent-core settings get` reads it: empty when unset or not of its type, said on stderr.
 fn values(s: &Settings, keys: &[&str]) -> Vec<String> {
     keys.iter()
         .map(|k| {

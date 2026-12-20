@@ -438,7 +438,7 @@ sandbox_deployed() {
 }
 
 # agent_conf_seed -> the conf lines (added only where a conf lacks the key) the real runner confs ship for the switches a script reads through
-# settings_get (settings.md). Opt in from a suite that runs one of those scripts: a conf in the sandbox's
+# agent-core settings get (settings.md). Opt in from a suite that runs one of those scripts: a conf in the sandbox's
 # conf dir is a runner to agentctl, so sandbox_init writes none.
 agent_conf_seed() {
   local a k v

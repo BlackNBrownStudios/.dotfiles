@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# settings.sh is wrappers over `agent-core settings` (P170): every call in tests/fixtures/settings-answers.jsonl
+# The settings layer is `agent-core settings` (P170, P187): every call in tests/fixtures/settings-answers.jsonl
 # answers as the bash body did when the fixture was recorded, its exit, stdout, stderr and the files it wrote
 # (tests/helpers/settings_answers.bash). SETTINGS_ANSWERS_RECORD=1 rewrites the answers instead.
 
@@ -20,7 +20,7 @@ setup() {
   FIXTURE="$REPO_ROOT/tests/fixtures/settings-answers.jsonl"
 }
 
-@test "each settings.sh call answers as the fixture recorded it" {
+@test "each settings call answers as the fixture recorded it" {
   local line got n=0 bad=""
   if [[ -n "${SETTINGS_ANSWERS_RECORD-}" ]]; then
     while IFS= read -r line; do settings_answer_of "$line"; done < "$FIXTURE" > "$BATS_TEST_TMPDIR/new"

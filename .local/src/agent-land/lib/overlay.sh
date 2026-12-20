@@ -145,8 +145,8 @@ overlay_reds() {
 }
 
 # overlay_core REV: the public clone, checked out at REV, gets REV's agent-core where its .local/bin/agent-core link
-# points, built in the dev profile as queue-doc.yml builds it. Why: settings.sh runs that link (P170), the clone has no
-# build, and every settings.sh call there exited 127, so settings_registry.bats read red on both sides (ar-10754).
+# points, built in the dev profile as queue-doc.yml builds it. Why: the tests' sandbox runs that link (P170, P187), the clone
+# has no build, and every `agent-core settings` call there exited 127, so settings_registry.bats read red on both sides (ar-10754).
 # The build runs in the host's one build slot and scope (build-scope.sh) into OVERLAY_TARGET, and the binary is copied
 # out, never linked, while the slot is still held, so two concurrent landings never test each other's build. Each REV
 # builds once per gate ($ov_dir/core.REV). A tree with no fleet crate builds nothing, and the copy an earlier REV left (the

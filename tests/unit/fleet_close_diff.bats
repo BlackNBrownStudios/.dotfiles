@@ -73,7 +73,7 @@ version() {
 }
 
 @test "fleet-close-diff: a version whose default is the session.FLEET_IDLE_CLOSE_MIN setting is read with the setting in force" {
-  version "$BATS_TEST_TMPDIR/a" "$KEEP" '$(settings_get session.FLEET_IDLE_CLOSE_MIN)'
+  version "$BATS_TEST_TMPDIR/a" "$KEEP" '$(agent-core settings get session.FLEET_IDLE_CLOSE_MIN)'
   version "$BATS_TEST_TMPDIR/b" "$KEEP" 3
   # the registry's 60 against b's 3: s2 (quiet 90m) is closed by both, s1 (5m) by b only
   run --separate-stderr "$DIFF" "$BATS_TEST_TMPDIR/a" "$BATS_TEST_TMPDIR/b"

@@ -833,7 +833,7 @@ tsv_object() { jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {key: 
 # rc 2 and an `unreadable:` line when it is missing, malformed or not a whole number.
 unowned_bar() {
   local bar
-  bar=$(settings_kpi_lines "$KPI_THRESHOLDS") || { echo "unreadable: a kpi override in the settings store is malformed"; return 2; }
+  bar=$(agent-core settings kpi-lines "$KPI_THRESHOLDS") || { echo "unreadable: a kpi override in the settings store is malformed"; return 2; }
   bar=$(sed -n 's/^board_unowned_rows_max=//p' <<<"$bar")
   [ -n "$bar" ] || { echo "unreadable: no board_unowned_rows_max in $KPI_THRESHOLDS or the settings store"; return 2; }
   [[ "$bar" =~ ^[0-9]+$ ]] || { echo "unreadable: board_unowned_rows_max in $KPI_THRESHOLDS is not a whole number ($bar)"; return 2; }

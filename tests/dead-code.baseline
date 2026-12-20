@@ -4,7 +4,6 @@
 sh-fn caller_pull  # ar-8003: the admission parity gate (agent_queue_admission.bats) compares it with the Rust port
 sh-fn plan_open_loose_rows  # ar-8003 P30: fleet_dispatch_reap.bats probes the reconcile with it
 sh-fn plan_row_task  # a bats fixture helper the plan-phases tests build rows with
-sh-fn settings_covers  # the settings coverage gates (settings_registry.bats, settings_coverage.bats) read it
 sh-fn dispatch_rewake  # private: .config/systemd/user/agentctl@fleet-dispatch-kick.service.d/rewake.conf
 sh-fn git_shipping_next  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh
 sh-fn git_tag_date  # private: .claude/skills/memory/lab-status/regen-lab-feed.sh

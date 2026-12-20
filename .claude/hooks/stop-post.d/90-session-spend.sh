@@ -31,9 +31,7 @@ hook_context "$INPUT"
 [[ "$SID" =~ ^[A-Za-z0-9-]+$ ]] || exit 0
 CWD=$(jq -r '.cwd // empty' <<<"$INPUT") || CWD=
 
-# shellcheck source=/dev/null
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/settings.sh" || exit 0
-AT=${CLAUDE_SESSION_ALERT_USD:-$(settings_get hook.session-spend.ALERT_USD)}
+AT=${CLAUDE_SESSION_ALERT_USD:-$(agent-core settings get hook.session-spend.ALERT_USD 2>/dev/null)}
 [[ "$AT" =~ ^[0-9]+$ ]] || exit 0
 EVERY=${CLAUDE_SESSION_ALERT_EVERY:-300}
 DIR=${XDG_CACHE_HOME:-$HOME/.cache}/agent-budget/session-spend
