@@ -97,27 +97,26 @@ const GATES: [&str; 8] = [
     "hold/", "ask/", "after/", "at/", "pr/", "rbw/", "nightly/", "outbox/",
 ];
 
-/// `.k // ""` of an object as a string.
 /// Each board row's bare id to its `<project>:<id>` key, for an id one project alone holds: an id
 /// carries its project's code, so two projects sharing one is a feed fault, and that id then
 /// resolves to no row rather than to whichever row came last.
 fn unique_ids(rows: &[Value]) -> HashMap<String, String> {
-    let mut ids: HashMap<String, Option<String>> = HashMap::new();
+    let mut ids = HashMap::new();
     for r in rows {
         let k = format!("{}:{}", r.at("project").text(), r.at("id").text());
         ids.entry(r.at("id").text())
-            .and_modify(|v| {
-                if v.as_deref() != Some(k.as_str()) {
-                    *v = None;
+            .and_modify(|v: &mut String| {
+                if *v != k {
+                    v.clear()
                 }
             })
-            .or_insert(Some(k));
+            .or_insert(k);
     }
-    ids.into_iter()
-        .filter_map(|(id, k)| Some((id, k?)))
-        .collect()
+    ids.retain(|_, k| !k.is_empty());
+    ids
 }
 
+/// `.k // ""` of an object as a string.
 fn field<'v>(v: &'v Value, k: &str) -> &'v str {
     v.at(k).as_str().unwrap_or("")
 }
@@ -147,13 +146,12 @@ fn item_asks(i: &Value) -> Vec<String> {
     let mut v: Vec<String> = tags
         .map(|t| t.split('=').next().unwrap_or("").into())
         .collect();
-    if let Some(m) = field(i, "merge_ask")
-        .split(' ')
-        .next()
-        .filter(|m| !m.is_empty())
-    {
-        v.insert(0, m.into());
-    }
+    v.extend(
+        field(i, "merge_ask")
+            .split_whitespace()
+            .next()
+            .map(String::from),
+    );
     if i.at("ask").truthy() {
         v.insert(0, i.at("ask").text());
     }
@@ -266,11 +264,9 @@ impl<'a> Ctx<'a> {
     /// id (a marketing row after a dodginballs release, mkt-57 after db-722).
     fn after_key(&self, p: &str, id: &str) -> Option<String> {
         let k = format!("{p}:{id}");
-        if self.rows.contains_key(&k) {
-            Some(k)
-        } else {
-            self.ids.get(id).cloned()
-        }
+        Some(k)
+            .filter(|k| self.rows.contains_key(k))
+            .or_else(|| self.ids.get(id).cloned())
     }
 
     /// `ask <id>`, with `, parked to MM-DD HH:MM` while it is parked, for a pending or stale ask.
@@ -380,18 +376,18 @@ impl<'a> Ctx<'a> {
     /// place, since its own hold only points back at the review.
     fn validate_step(&self, review: &Value) -> Option<String> {
         let slug = field(review, "slug");
-        let linked = |v: &&&Value| {
+        let linked = |v: &&Value| {
             field(v, "after") == slug && field(v, "tags").split(' ').any(|t| t == "validate")
+        };
+        let by_after = || {
+            let vs = self.active.values().copied().filter(linked);
+            vs.min_by(|a, b| field(a, "slug").cmp(field(b, "slug")))
         };
         let v = self
             .active
             .get(field(review, "validate"))
             .copied()
-            .or_else(|| {
-                let mut vs: Vec<&Value> = self.active.values().filter(linked).copied().collect();
-                vs.sort_by_key(|v| field(v, "slug"));
-                vs.first().copied()
-            })?;
+            .or_else(by_after)?;
         let vs = field(v, "slug");
         Some(match field(v, "state") {
             "queued" => self.queue_pos(vs),
