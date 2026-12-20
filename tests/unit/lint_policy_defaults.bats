@@ -115,6 +115,8 @@ baserepo() {
   cp "$LINT" "$R/tests/"
   cp "$REG" "$R/tests/fixtures/settings/settings.json"
   echo 'a="${OLD_CAP:-1}"' >"$R/.local/bin/f1"
+  # a file with no default, so deleting f1 leaves a listing (an empty one is a broken gate, exit 2)
+  echo 'true' >"$R/.local/bin/f0"
   git -C "$R" init -q
   git -C "$R" add -A
   git -C "$R" -c user.name=t -c user.email=t@t commit -qm base
