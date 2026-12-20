@@ -432,8 +432,7 @@ own_parked_pr() {
   esac
   # A green PR whose workflow change is a secret, permission or gate-guard edit is the human's to merge (agent-land workflow_gate stamps
   # pr_owner: human); a red one still gets fix-ci and a conflicting one a lander, whose landing merges the base in and parks it here again, except a
-  # legal-pr or auth-pr one, whose conflict fix-ci owns above: it lands nothing, and the human cannot merge a conflict either (ar-9893: platform#1896 sat with no owner).
-  # Such a one green gets a merge ask, and the human's approve at that head gives it a lander (merge_ask, ar-10621).
+  # legal-pr or auth-pr one, whose conflict fix-ci owns above: it lands nothing, and the human cannot merge a conflict either (ar-9893: platform#1896 sat with no owner); green, it gets a merge ask (merge_ask, ar-10621).
   ! human_merges_pr "$it" "$owner" "$color" "$head" || { merge_ask "$slug" "$it" "$head" "$color" "$2"; return 0; }
   # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
   [ "$color" != green ] || [ -z "$(live_validate "$slug" "$it")" ] || return 0

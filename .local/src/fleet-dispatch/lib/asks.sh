@@ -56,13 +56,12 @@ MERGE_OPTS='approve=a lander merges the PR as it stands at this head|hold=it sta
 # approve gives the PR its lander (own_parked_pr). A push needs a new approval, so a new head asks again and cancels the
 # old head's ask while it is pending. Filed with no --task: item_ask would park the review item on it (settle_item),
 # off its PR, and an answer would restart it as a PR-only draft. No --check either: agent-ask refuses one on an
-# approval, so settle_item cancels it when the PR merges or closes without it (merge_ask_drop). Nothing for another color, an unrecorded session, a head it already asked about, or a PR
+# approval, so reap cancels it when the PR merges or closes without it (merge_ask_drop). Nothing for another color, an unrecorded session, a head it already asked about, or a PR
 # pr_open_at_filing's live read no longer finds open at <head>; a post no ask took is logged and asked again next pass.
 merge_ask() {
-  local pr project prof title old at b p id
+  local pr project prof title at b p id
   [ "$4" = green ] && [ -n "$3" ] && [ "$5" != unrecorded ] && human_approves_pr "$2" || return 0
-  IFS=$'\x1f' read -r pr project prof title old < <(jq -r '[.pr // "", .project // "", .profile // "", .title // "", .merge_ask // ""] | join("\u001f")' <<<"$2")
-  read -r old at <<<"$old"
+  IFS=$'\x1f' read -r pr project prof title at < <(jq -r '[.pr // "", .project // "", .profile // "", .title // "", (.merge_ask // "" | split(" ")[1] // "")] | join("\u001f")' <<<"$2")
   [ "$at" != "$3" ] && pr_open_at_filing "$1" "$2" "$3" || return 0
   b=$(project_board "$project"); p=${b:-$project}
   if ! id=$(ask_post --kind approval --project "${p:-agent-runtime}" ${prof:+--profile "$prof"} --options "$MERGE_OPTS" \
@@ -74,16 +73,19 @@ merge_ask() {
   agent-queue set "$1" "merge_ask=$id $3" "note=PR $pr green at ${3:0:12}; it merges once you approve ask $id" >/dev/null ||
     { logline "queue item $1: merge ask $id did not record; the next pass asks again"; return 0; }
   # the old head's ask asks about a head no lander can merge any more
-  merge_ask_drop "$old" "PR $pr moved to ${3:0:12}: ask $id asks about that head"
+  merge_ask_drop "$2" "PR $pr moved to ${3:0:12}: ask $id asks about that head"
   logline "queue item $1: PR $pr green at ${3:0:12}, merge ask $id"
   echo "merge ask $id (queue item $1, PR $pr green at ${3:0:12})"
 }
 
-# merge_ask_drop <ask id> <why> -- cancels a merge ask (merge_ask) while it is still pending: its PR moved on to
-# another head, or merged or closed without it (settle_item). Nothing for no id or an ask already settled.
+# merge_ask_drop <item json> <why> -- cancels the item's merge ask (`merge_ask: <id> <head>`) while it is still pending:
+# its PR moved on to another head (merge_ask), or merged or closed without it (reap_close_ok, settle_closed). Nothing
+# for an item with none or an ask already settled.
 merge_ask_drop() {
-  [ -n "$1" ] && [ "$(sed -n 's/^status: //p' <<<"$(ask_show "$1")")" = pending ] || return 0
-  ask_read cancel "$1" "$2" >/dev/null || logline "merge ask $1: not cancelled ($2)"
+  local id
+  read -r id _ <<<"$(jq -r '.merge_ask // ""' <<<"$1")"
+  [ -n "$id" ] && [ "$(sed -n 's/^status: //p' <<<"$(ask_show "$id")")" = pending ] || return 0
+  ask_read cancel "$id" "$2" >/dev/null || logline "merge ask $id: not cancelled ($2)"
 }
 
 # park_on_ask <slug> <why> [states] -> what ask_home did, once the item, read live and in one of <states> (default:
