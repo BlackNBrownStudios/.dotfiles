@@ -20,6 +20,9 @@ declare -F store_dir >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]
 # a conf path in the registry is relative to this repo's root, which also holds the registry's fixture (settings promote changes both)
 _as_real "${BASH_SOURCE[0]}"
 SETTINGS_REPO="${SETTINGS_REPO:-${_AS_REAL%/*/*/*}}"
+# the agent-core beside this lib (its checkout's .local/bin link to the release build), never PATH's:
+# a caller whose PATH lacks ~/.local/bin, a unit or a bats file, still reads, and a worktree reads its own build
+_SETTINGS_CORE="${_AS_REAL%/*/*}/bin/agent-core"
 # a standing override older than this many days is stale: it has outlived the reason it was set, and
 # is a second default beside the conf line until `settings promote` folds it in or `settings end` drops
 # it. The one home of the number: `settings --json` carries it, so the hub reads it, never restates it.
@@ -27,12 +30,12 @@ SETTINGS_STALE_DAYS=14
 
 # _settings_core VERB ARG... -> `agent-core settings VERB`, with the settings env and the conf env names
 # the registry gives exported, its stderr lines behind this script's name; 127, naming the build, when
-# agent-core is not on PATH (a checkout's build: cargo build --release --bin agent-core, or the CI's).
+# the checkout has no agent-core build (cargo build --release --bin agent-core, or the CI's).
 _settings_core() {
-    command -v agent-core > /dev/null || { echo "${0##*/}: agent-core is not on PATH; build it: cargo build --release --manifest-path ~/.dotfiles/.local/src/fleet/Cargo.toml --bin agent-core" >&2; return 127; }
+    [ -x "$_SETTINGS_CORE" ] || { echo "${0##*/}: $_SETTINGS_CORE is not built; build it: cargo build --release --manifest-path ${_SETTINGS_CORE%/*/*}/src/fleet/Cargo.toml --bin agent-core" >&2; return 127; }
     # shellcheck disable=SC2086 # the names are words: the registry's env names and SETTINGS_AGENT_ENV
     ( export SETTINGS_REGISTRY SETTINGS_OVERRIDES SETTINGS_HISTORY SETTINGS_HOOK_REPORT SETTINGS_REPO SETTINGS_NOW SETTINGS_STALE_DAYS AGENTCTL_CONF_DIR $SETTINGS_AGENT_ENV $_SETTINGS_ENVS
-      exec agent-core settings --as "${0##*/}" "$@" )
+      exec "$_SETTINGS_CORE" settings --as "${0##*/}" "$@" )
 }
 
 # Once at load: SETTINGS_OVERRIDES, SETTINGS_HISTORY and SETTINGS_HOOK_REPORT (each kept when set), the
@@ -71,7 +74,9 @@ settings_stale() { _settings_core stale "$@"; }                     # [NOW] -> k
 settings_orphans() { _settings_core orphans "$@"; }                 # [NOW] -> key|value|from|until of each row with no key
 settings_why() { _settings_core why "$@"; }                         # KEY -> the comment block above KEY's conf line, else 1
 settings_override() { _settings_core override "$@"; }               # KEY -> the live override of KEY, nothing on its default
-settings_json_overlay() { _settings_core json-overlay "$@"; }       # GROUP FILE -> FILE with GROUP's live overrides laid in
+# GROUP FILE -> FILE with GROUP's live overrides laid in, in FILE's key order: agent-core gives the sets, jq lays them
+# bounded: one [path, value] per live override of one group
+settings_json_overlay() { _settings_core json-overlay "$@" | { read -r sets && jq --argjson s "$sets" 'reduce $s[] as [$q, $v] (.; setpath($q; $v))'; }; }
 settings_kpi_lines() { _settings_core kpi-lines "$@"; }             # FILE -> the KPI bars with their overrides laid in
 settings_conf_enabled() { _settings_core conf-enabled "$@"; }       # CONF -> CONF's ENABLED value
 settings_runner_enabled() { _settings_core runner-enabled "$@"; }   # ID [CONF] -> yes, no or invalid

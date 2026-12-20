@@ -170,14 +170,16 @@ pub fn hook_report(paths: &Paths, name: &str, text: &str) {
 /// The path array of dot path `p` in the JSON file, compact (`null` when a step before the last is
 /// not in it): what `settings promote` edits. Err when the file is not JSON.
 pub fn path_of_file(file: &Path, p: &str) -> Result<String, String> {
-    let doc = read_json(file)?;
+    let (_, doc) = read_json(file)?;
     Ok(path_of(&doc, p).map_or_else(|| "null".into(), |q| Value::from(q).to_string()))
 }
 
-fn read_json(file: &Path) -> Result<Value, String> {
+/// The file's text, read once (a FILE may be a pipe), and its JSON.
+fn read_json(file: &Path) -> Result<(String, Value), String> {
     let t = std::fs::read_to_string(file)
         .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-    serde_json::from_str(&t).map_err(|e| format!("{} is not JSON: {e}", file.display()))
+    let doc = serde_json::from_str(&t).map_err(|e| format!("{} is not JSON: {e}", file.display()))?;
+    Ok((t, doc))
 }
 
 /// Set `v` at path `q` of `doc`, as jq's setpath does for a path `path_of` found.
@@ -384,12 +386,15 @@ impl Settings {
         None
     }
 
-    /// FILE, a json conf, with each live override of a GROUP.* key laid at its path as its type (a
-    /// bool or a number as JSON, the rest a string), pretty-printed; Err on a malformed row of one or
-    /// when FILE is not JSON.
+    /// The live overrides of GROUP.* keys for FILE, a json conf: line one a JSON array of
+    /// `[path, value]`, each value as its type (a bool or a number as JSON, the rest a string), then
+    /// FILE's text as read. settings.sh's settings_json_overlay lays them on with jq's setpath, which
+    /// keeps the file's key order: serde_json sorts keys, and fleet-dispatch's `workers` ranks by that
+    /// order. Err on a malformed row of one or when FILE is not JSON.
     pub fn json_overlay(&self, group: &str, file: &Path) -> Result<String, String> {
         let rows = self.overrides(group)?;
-        let mut doc = read_json(file)?;
+        let (text, mut doc) = read_json(file)?;
+        let mut sets = Vec::new();
         for (k, v) in rows {
             let Some(q) = path_of(&doc, &self.conf_name(&k)) else {
                 continue;
@@ -403,11 +408,11 @@ impl Settings {
             } else {
                 Value::from(v)
             };
-            set_path(&mut doc, &q, val);
+            // a later row's path is found in the document the earlier ones made, as a jq reduce does
+            set_path(&mut doc, &q, val.clone());
+            sets.push(Value::from(vec![Value::from(q), val]));
         }
-        serde_json::to_string_pretty(&doc)
-            .map(|t| t + "\n")
-            .map_err(|e| e.to_string())
+        Ok(format!("{}\n{text}", Value::from(sets)))
     }
 
     /// FILE's bare `name=value` lines (the KPI bars), each value replaced by the live override of

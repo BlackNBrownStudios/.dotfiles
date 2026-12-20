@@ -698,7 +698,7 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *dotfiles-autopull*) echo "pulled o
   stub agent-core 'echo "agent-core: wake: pace.WAKE_BUDGET is not set" >&2; exit 2'
   run restore_tick
   assert_success
-  assert_output --partial 'restore: 2 still wait: the wake budget is unreadable (agent-core wake room exit 2)'
+  assert_output --partial 'restore: the wake budget is unreadable (agent-core wake room exit 2), so 2 still wait'
   refute_output --partial 'integer expression'
   assert_not_called 'fleet-restore'
 }

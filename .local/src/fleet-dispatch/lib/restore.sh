@@ -318,18 +318,17 @@ tree_note() {
   elif is_linked_checkout "$1"; then echo ' (a linked worktree: wt revive checks its branch first)'; fi
 }
 
-# restore_world <lost record> <dry run 0|1> -- reopen each conversation as a window of the session
-# it was in, through start, with the running queue item that lists its Claude session
-# (`agent-queue mine --sid --newest`: when several do, a running one, then the one updated last),
-# so the item records where it runs again. A claude conversation whose item is running gets
-# RESTORE_PROMPT as its first message and carries on; any other comes back at an empty prompt (the
-# human's own conversation, or an item waiting on someone). The manifest brings back the declared
-# sessions and windows first; a plain shell is listed, not reopened. A prompted reopen is a wake and
-# is paced (agent-core wake take): one past the batch is left for a later pass, listed in RESTORE_OWED
-# (restore_pace reads it). Consumed only when every reopen worked and none is owed, so a rerun
-# finishes, and only as read at the start, under record's lock: a death world_lost adds to it
-# meanwhile stays owed. Each reopened pane is tagged @fleet_restored with the record's time, when its
-# server was last seen alive, so fleet-sessions runs its close timer on from the quiet it had then.
+# restore_world <lost record> <dry run 0|1> -- reopen each conversation as a window of the session it was in, through
+# start, with the running queue item that lists its Claude session (`agent-queue mine --sid --newest`: when several do,
+# a running one, then the one updated last), so the item records where it runs again. A claude conversation whose item
+# is running gets RESTORE_PROMPT as its first message and carries on; any other comes back at an empty prompt (the
+# human's own conversation, or an item waiting on someone). The manifest brings back the declared sessions and windows
+# first; a plain shell is listed, not reopened. A prompted reopen is a wake (it reruns the session's gate, suite or
+# Unity run) and is paced (agent-core wake take): one past the batch is left for a later pass, listed in RESTORE_OWED
+# (restore_pace reads it). Consumed only when every reopen worked and none is owed, so a rerun finishes, and only as
+# read at the start, under record's lock: a death world_lost adds to it meanwhile stays owed. Each reopened pane is
+# tagged @fleet_restored with the record's time, when its server was last seen alive, so fleet-sessions runs its close
+# timer on from the quiet it had then.
 restore_world() {
   local f=$1 dry=$2 srv sess win cwd id mode project item it prompt said gone failed=0 opened=0 owed=0 walked alive spin
   spin=$(store_dir spin-down) || return 2   # wound_down's, once a pass
@@ -350,10 +349,8 @@ restore_world() {
       prompt=${RESTORE_PROMPT//\%s/$item}; said=', prompted to carry on'
     fi
     if [ "$dry" = 1 ]; then echo "$srv:$sess:$win: would reopen $id in $cwd$(tree_note "$cwd" "$gone") ($mode)${item:+ for queue item $item}$said${prompt:+, in a wake batch}"; continue; fi
-    # A prompted reopen is a wake (it reruns the session's gate, suite or Unity run): it waits on the lost record for a batch
-    # and comes back with its prompt then. Once one is refused, the rest of the process's wakes wait too (wake_take).
     if [ -n "$prompt" ] && ! wake_take restore "$id"; then
-      echo "$srv:$sess:$win: $(wake_words)${item:+ (queue item $item)}"; RESTORE_OWED+=("$id"); owed=$((owed + 1)); continue
+      echo "$srv:$sess:$win: $WAKE_REFUSED${item:+ (queue item $item)}"; RESTORE_OWED+=("$id"); owed=$((owed + 1)); continue
     fi
     # Its tree first, once its wake batch is due, so an owed pane's tree is not cut early.
     restore_tree "$srv:$sess:$win" "$cwd" "$id" "$gone" || continue
@@ -516,16 +513,14 @@ unwalked_lost() {
   return 1
 }
 
-# restore_tick -- the minute record's half of a paced restore: while a walk left wakes owed and the
-# budget has room (agent-core wake room), the next batch, `restore --here`, in fleet-restore.service, started
-# without waiting: the record's own unit times out in 2 minutes and kills its cgroup, a server
-# restore starts included. Nothing owed starts nothing, so a lost server nobody restored stays the
-# human's page.
+# restore_tick -- the minute record's half of a paced restore: while a walk left wakes owed and the budget has room
+# (agent-core wake room), the next batch, `restore --here`, in fleet-restore.service, started without waiting: the record's
+# own unit times out in 2 minutes and kills its cgroup, a server restore starts included. Nothing owed starts nothing, so
+# a lost server nobody restored stays the human's page.
 restore_tick() {
-  local room rc
+  local room
   [ -e "$RESTORE_OWED_FILE" ] || return 0
-  # an unreadable budget (exit 2) or no agent-core (127) is said each tick, never read as no room
-  room=$(agent-core wake room) || { rc=$?; say "restore: $(cat "$RESTORE_OWED_FILE") still wait: the wake budget is unreadable (agent-core wake room exit $rc)"; return 0; }
+  room=$(agent-core wake room) || { say "restore: the wake budget is unreadable (agent-core wake room exit $?), so $(cat "$RESTORE_OWED_FILE") still wait"; return 0; }
   [ "$room" -gt 0 ] || return 0
   systemctl --user start --no-block fleet-restore.service ||
     say "restore: could not start fleet-restore.service; $(cat "$RESTORE_OWED_FILE") still wait (fleet-dispatch restore)"

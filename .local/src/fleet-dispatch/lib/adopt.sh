@@ -688,7 +688,7 @@ unpark_pr_waits() {
     tried="$key $(sed -n '/^parked=/{s///p;q;}' "$f") $ev"
     grep -qxF "$tried" "$PR_WAIT_FAILED" 2>/dev/null && continue
     if [ "$DRY" = 1 ]; then say "would unpark $key: PR $pr $ev"; continue; fi
-    wake_take pr "$key" || { say "unpark $key (PR $pr $ev) $(wake_words)"; break; }
+    wake_take pr "$key" || { say "unpark $key (PR $pr $ev) $WAKE_REFUSED"; break; }
     if out=$(claude-acct unpark "$key" --event "$ev" 2>&1); then
       say "unparked $key: PR $pr $ev"
     else

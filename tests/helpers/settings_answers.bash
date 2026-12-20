@@ -40,8 +40,8 @@ EOF
 # settings_answer_of LINE -> LINE with its answer: its call run in a fresh bash that sources settings.sh (as $0
 # settings-answers, the prefix of each stderr line), its env set and its stdin fed, with the history and hook
 # report files it wrote; <repo> and <sandbox> in its args are those paths, and paths under HOME, the sandbox and the repo written as <home>, <sandbox> and <repo>.
-# A json overlay's document is held as compact JSON with its keys sorted: jq kept the file's key order and
-# serde_json sorts them, and no caller reads the order (they all read it with jq).
+# A json overlay's document is held as compact JSON in its key order, which callers read (fleet-dispatch's
+# `workers` ranks by it), so a reader that sorts the keys fails here.
 settings_answer_of() {
   local line=$1 dir=$BATS_TEST_TMPDIR/answer rc=0 out err files f
   mkdir -p "$dir"
@@ -62,7 +62,7 @@ settings_answer_of() {
     --arg home "$HOME" --arg sb "$SANDBOX" --arg repo "$REPO_ROOT" '
     def settings_answer_json($f; $rc):
       if $f == "settings_json_overlay" and $rc == 0
-      then fromjson | walk(if type == "object" then to_entries | sort_by(.key) | from_entries else . end) | tojson
+      then fromjson | tojson
       else . end;
     def norm: split($home) | join("<home>") | split($sb) | join("<sandbox>") | split($repo) | join("<repo>");
     .call[0] as $f | {call, env, stdin} | with_entries(select(.value != null))

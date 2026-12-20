@@ -868,8 +868,7 @@ unpark_preempted() {
     units=$(weight_units "${w:-light}")
     [ "$units" -le "$free" ] || break
     if [ "$DRY" = 1 ]; then say "would unpark $key"; free=$(( free - units )); continue; fi
-    # A bulk wake: each takes one from the shared budget (wake_take), the rest wait for a later pass.
-    wake_take preempt "$key" || { say "unpark $key $(wake_words)"; break; }
+    wake_take preempt "$key" || { say "unpark $key $WAKE_REFUSED"; break; }   # a bulk wake; the rest wait for a later pass
     if out=$(claude-acct unpark "$key" 2>&1); then
       say "unparked $key"
     else

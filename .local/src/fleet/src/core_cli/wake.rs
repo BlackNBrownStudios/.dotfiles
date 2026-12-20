@@ -2,7 +2,8 @@
 //! (fleet-dispatch's restore, preempt unpark and PR waits).
 //!
 //! - `take WHO WHAT`: take one wake; exit 0 and one ledger line when the batch has room, 1 when it
-//!   has none (HOLD or spent), 2 and the fault on stderr when the budget cannot be read or recorded
+//!   has none (HOLD or spent), 2 and the fault on stderr when the budget cannot be read or recorded;
+//!   a refusal prints the words its caller says it with (fleet-dispatch's wake_take keeps them)
 //! - `room`: print how many may wake now (0 while fleet-assess reads HOLD); exit 2 on a fault
 
 use super::usage;
@@ -20,8 +21,15 @@ pub fn run(args: &[String]) -> i32 {
     };
     match a.as_slice() {
         ["take", who, what] => match wake().and_then(|w| w.take(who, what)) {
-            Ok(taken) => i32::from(!taken),
-            Err(e) => fault(e),
+            Ok(true) => 0,
+            Ok(false) => {
+                println!("waits for the wake budget");
+                1
+            }
+            Err(e) => {
+                println!("waits: the wake budget is unreadable (agent-core wake take exit {FAULT})");
+                fault(e)
+            }
         },
         ["room"] => match wake().and_then(|w| w.room()) {
             Ok(n) => {
