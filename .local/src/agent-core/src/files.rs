@@ -3,7 +3,7 @@
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// `text` added to the end of `path`, which is created when it is not there.
 pub fn append(path: &Path, text: &str) -> std::io::Result<()> {
@@ -22,6 +22,13 @@ pub fn touch(p: &Path) -> bool {
         .open(p)
         .and_then(|f| f.set_modified(std::time::SystemTime::now()))
         .is_ok()
+}
+
+/// `p` with `s` appended to its last component (`a/b` and `.lock` -> `a/b.lock`).
+pub fn with_suffix(p: &Path, s: &str) -> PathBuf {
+    let mut o = p.as_os_str().to_owned();
+    o.push(s);
+    PathBuf::from(o)
 }
 
 /// `bytes` written whole to `tmp` (mode 0600), then renamed over `file`, so a reader never sees

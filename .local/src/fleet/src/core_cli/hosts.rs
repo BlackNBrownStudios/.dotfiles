@@ -29,6 +29,33 @@ fn line(v: Option<String>) -> i32 {
     }
 }
 
+/// `panel-publish`: the rows on stdin published as this machine's panel doc.
+fn publish(ttl: &str, silent: &[&str]) -> i32 {
+    let mut rows = String::new();
+    if let Err(e) = std::io::stdin().read_to_string(&mut rows) {
+        eprintln!("fleet-hosts: panel rows: {e}");
+        return 1;
+    }
+    let silent: Vec<String> = silent.iter().map(|s| s.to_string()).collect();
+    match hosts::panel_publish(ttl, &rows, &silent) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("fleet-hosts: {e}");
+            1
+        }
+    }
+}
+
+/// `panel-snapshot`: the fresh panel docs one per line, 1 when there are none.
+fn snapshot() -> i32 {
+    let docs = hosts::panel_snapshot();
+    if docs.is_empty() {
+        1
+    } else {
+        print_lines(docs)
+    }
+}
+
 pub fn run(args: &[String]) -> i32 {
     let Some((verb, rest)) = args.split_first() else {
         return usage("hosts: no verb");
@@ -67,29 +94,8 @@ pub fn run(args: &[String]) -> i32 {
                 i32::from(!lasting)
             }
             ("panel-file", []) => print_lines([hosts::panel_file().to_string_lossy().into_owned()]),
-            ("panel-publish", [ttl, silent @ ..]) => {
-                let mut rows = String::new();
-                if let Err(e) = std::io::stdin().read_to_string(&mut rows) {
-                    eprintln!("fleet-hosts: panel rows: {e}");
-                    return Ok(1);
-                }
-                let silent: Vec<String> = silent.iter().map(|s| s.to_string()).collect();
-                match hosts::panel_publish(ttl, &rows, &silent) {
-                    Ok(()) => 0,
-                    Err(e) => {
-                        eprintln!("fleet-hosts: {e}");
-                        1
-                    }
-                }
-            }
-            ("panel-snapshot", []) => {
-                let docs = hosts::panel_snapshot();
-                if docs.is_empty() {
-                    1
-                } else {
-                    print_lines(docs)
-                }
-            }
+            ("panel-publish", [ttl, silent @ ..]) => publish(ttl, silent),
+            ("panel-snapshot", []) => snapshot(),
             (v, _) => usage(&format!("hosts: unknown verb or wrong arguments '{v}'")),
         })
     })();

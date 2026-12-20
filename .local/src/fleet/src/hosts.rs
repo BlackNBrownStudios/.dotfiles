@@ -8,7 +8,7 @@
 
 use crate::json::Value;
 use crate::queue::lock::{flock_within, Mode};
-use agent_core::files::touch;
+use agent_core::files::{touch, with_suffix};
 use agent_core::forge::remote::{forge_remote, git, state_dir, Hosts};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -113,12 +113,6 @@ pub fn stamp(hc: &str) -> Option<PathBuf> {
     )
     .filter(|s| !s.is_empty())
     .map(PathBuf::from)
-}
-
-fn with_suffix(p: &Path, s: &str) -> PathBuf {
-    let mut o = p.as_os_str().to_owned();
-    o.push(s);
-    PathBuf::from(o)
 }
 
 /// `p` was touched `secs` or more ago at `now`, or never.
@@ -507,6 +501,21 @@ pub fn ci_only(cfg: &Cfg, group: &str, ci_group: &str) -> Vec<String> {
         .collect()
 }
 
+/// The refused-login line for `host`, given `ssh-add -l`'s status `agent`.
+fn refused(host: &str, agent: i32) -> String {
+    // A refused login with no usable key in this shell is said as that: authorizing the key
+    // there would not help a shell that cannot sign with it.
+    let why = match agent {
+        2 => Some("this shell reaches no ssh-agent (SSH_AUTH_SOCK)"),
+        1 => Some("this shell's ssh-agent holds no key (ssh-add)"),
+        _ => None,
+    };
+    match why {
+        Some(a) => format!("{host} refuses this machine's ssh login, and {a}, so a passphrase-protected key cannot sign; an unprotected key needs authorizing there: home-config authorized_keys_extra"),
+        None => format!("{host} refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra)"),
+    }
+}
+
 /// Why a call to `host` failed, from its ssh stderr `err`, and whether the cause is lasting (true: a
 /// login, host key or address problem a retry will not fix) or passing. `agent` is `ssh-add -l`'s
 /// exit status (2: no agent, 1: an agent with no key), asked only for a refused login.
@@ -516,18 +525,7 @@ pub fn ssh_why(host: &str, err: &str, group: &str, agent: impl FnOnce() -> i32) 
             .any(|(i, _)| tails.iter().any(|t| err[i + a.len()..].contains(t)))
     };
     if err.contains("Permission denied (") {
-        // A refused login with no usable key in this shell is said as that: authorizing the key
-        // there would not help a shell that cannot sign with it.
-        let why = match agent() {
-            2 => Some("this shell reaches no ssh-agent (SSH_AUTH_SOCK)"),
-            1 => Some("this shell's ssh-agent holds no key (ssh-add)"),
-            _ => None,
-        };
-        let s = match why {
-            Some(a) => format!("{host} refuses this machine's ssh login, and {a}, so a passphrase-protected key cannot sign; an unprotected key needs authorizing there: home-config authorized_keys_extra"),
-            None => format!("{host} refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra)"),
-        };
-        return (s, true);
+        return (refused(host, agent()), true);
     }
     if err.contains("Host key verification failed") {
         return (format!("{host}'s ssh host key is not the one this machine knows (home-config docs/host-access.md)"), true);
