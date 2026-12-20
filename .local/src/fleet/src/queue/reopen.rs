@@ -299,7 +299,7 @@ fn returned_free(items: &[Item], slug: &str, f: &Path) -> Result<(), i32> {
     }
 }
 
-/// The owner checks of a reopen (set_owners over its tags, plan and phases): a cause another live item owns,
+/// The owner checks of a reopen (the owner checks set makes, over its tags, plan and phases): a cause another live item owns,
 /// or a plan phase another holds, refuses it, as a set of them would.
 fn owners_free(items: &[Item], slug: &str, f: &Path) -> Result<(), i32> {
     let (tags, plan) = (store::field(f, "tags"), store::field(f, "plan"));
