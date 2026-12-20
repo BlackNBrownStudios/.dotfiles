@@ -10,7 +10,10 @@ use crate::json::{num, Value};
 /// A task's size and the `FLEET_SHEPHERD_BUDGET_<key>` its dollars come from: by row_size_set's
 /// one size, and an xl or unsized item gets the unsized budget, having none of its own.
 pub fn size_of(task: &str) -> (&'static str, &'static str) {
-    match crate::row_tags::tag_of(task, "size").to_ascii_lowercase().as_str() {
+    match crate::row_tags::tag_of(task, "size")
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "s" => ("s", "S"),
         "m" => ("m", "M"),
         "l" => ("l", "L"),
