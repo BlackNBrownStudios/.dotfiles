@@ -11,11 +11,9 @@
 //! item still waits on; each must be pending now, since a clear one holds nothing. A return of the caller's own
 //! item ($AGENT_QUEUE_ITEM) that keeps its row needs one: a session hands its row back because it waits on
 //! something, and a row with no gate is promoted again on the next pass (ar-7205: bk-266 started 45 times
-//! overnight). A shaping item (tag `shaping`, or a `shape_sig:`, which only a shaping add writes) is the exception
-//! once its row reads otherwise than when it was added (shape_sig:): it hands back a row it rewrote, to be picked;
-//! one left as it was would be shaped again (ar-8042). The sig counts with no tag, since a session that takes the
-//! tag off leaves the shaping brief as the item's task, and the next session it starts is told to return it so
-//! (hc-2277, ar-10651). An item with no row is filed a new one on its project's board with the same gates (ar-10197).
+//! overnight). A shaping item (tag `shaping`) is the exception once its row reads otherwise than when it was
+//! added (shape_sig:): it hands back a row it rewrote, to be picked; one left as it was would be shaped again
+//! (ar-8042). An item with no row is filed a new one on its project's board with the same gates (ar-10197).
 //!
 //! `reclose <board>:<key>` is the row close a done item's move lost: when the row's newest done item closed ok
 //! with no PR and the row was not reopened since, the close-row store op closes it, the item as proof, or
@@ -192,8 +190,8 @@ fn gate_state(w: &World, t: &str) -> (Option<State>, String) {
     }
 }
 
-/// The checks on the item `f` under the lock: named gates need a row to carry them, a shaping item's (its tag or
-/// its shape_sig:) own return with none needs its row rewritten, and any other own return of an item with a row needs a gate. The row a
+/// The checks on the item `f` under the lock: named gates need a row to carry them, a shaping item's own return
+/// with none needs its row rewritten, and any other own return of an item with a row needs a gate. The row a
 /// shaped-in-place return hands back, or "".
 fn held_check(s: &Setting, a: &ReturnArgs, f: &Path, gates: &str) -> Result<String, i32> {
     let (slug, fs) = (a.slug.as_str(), f.to_string_lossy());
@@ -206,8 +204,7 @@ fn held_check(s: &Setting, a: &ReturnArgs, f: &Path, gates: &str) -> Result<Stri
     if a.drop || !gates.is_empty() || env("AGENT_QUEUE_ITEM") != slug {
         return Ok(String::new());
     }
-    let shaping = format!(" {} ", store::field(f, "tags")).contains(" shaping ")
-        || !store::field(f, "shape_sig").is_empty();
+    let shaping = format!(" {} ", store::field(f, "tags")).contains(" shaping ");
     if !row.is_empty() && shaping {
         shaped_check(slug, f, &row)?;
         return Ok(row);
