@@ -141,9 +141,10 @@ impl Sources {
     }
 }
 
-/// A line's tab-separated fields as bash's `IFS=$'\t' read -r` splits them: a tab is IFS white
+/// The first line's tab-separated fields as bash's `IFS=$'\t' read -r` splits them: a tab is IFS white
 /// space, so empty fields collapse, and the last of `n` takes the rest.
 fn fields(line: &str, n: usize) -> Vec<String> {
+    let line = line.split('\n').next().unwrap_or("");
     let f: Vec<&str> = line.split('\t').filter(|s| !s.is_empty()).collect();
     (0..n)
         .map(|i| match i + 1 == n {
