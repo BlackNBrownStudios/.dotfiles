@@ -204,20 +204,7 @@ fn area_held(s: &Setting, f: &Path, slug: &str) -> Result<(), i32> {
         area: &area,
         ..Checks::default()
     };
-    owners_held(s, &q)
-}
-
-/// owner_check over the active items, read under the lock this process holds: its line on stderr, and its
-/// exit unless 0.
-pub(super) fn owners_held(s: &Setting, q: &Checks) -> Result<(), i32> {
-    let said = addcheck::check(&owners::active_items(&s.dir), q, &q.steps()).map_err(die)?;
-    if let Some(l) = &said.err {
-        eprintln!("{l}");
-    }
-    match said.rc {
-        0 => Ok(()),
-        rc => Err(rc),
-    }
+    addcheck::held(&owners::active_items(&s.dir), &q)
 }
 
 /// `agent-queue requeue <slug> --hold <resource> [--class <class>]`: put an active item back in the queue,

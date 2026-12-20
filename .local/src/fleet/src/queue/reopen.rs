@@ -21,13 +21,13 @@
 //! human's.
 
 use super::add::Setting;
-use super::addcheck::Checks;
+use super::addcheck::{self, Checks};
 use super::addops::die;
 use super::board::{self, Board, NOTES};
-use super::handverbs::owners_held;
-use super::moveverbs::{event, mark, world, write, REQUEUE_DROPS};
-use super::owners::{self, Ask};
+use super::moveverbs::{event, mark, owned, queued_stamps, world, write, REQUEUE_DROPS};
+use super::owners::{self, Ask, Item};
 use super::reads::locked;
+use super::setrows::{agent_lane, split};
 use super::setverbs::{env, exclusive, find, transition};
 use super::{gate, hold, store, takes, writers};
 use crate::ask::set::{pair, Pair};
@@ -215,11 +215,11 @@ fn is_returned(f: &Path) -> bool {
 /// The tags of the open row `id` on `board` in the feed notes printed, each with a space before it; Err is
 /// the refusal when no such row is open (closed or dropped) or it waits behind no ask.
 fn returned_tags(feed: &Board, slug: &str, board: &str, id: &str) -> Result<String, String> {
-    let Some(row) = feed.rows.iter().find(|r| {
-        r.project == board
-            && r.id.as_deref() == Some(id)
-            && matches!(r.state.as_str(), "open" | "doing")
-    }) else {
+    let Some(row) = feed
+        .rows
+        .iter()
+        .find(|r| r.project == board && r.id.as_deref() == Some(id) && r.open())
+    else {
         return Err(format!(
             "{slug} was returned to its row {id} on {board}, which is no longer open (closed or dropped): nothing to reopen"
         ));
@@ -249,7 +249,7 @@ fn returned_open(s: &Setting, f: &Path) -> Result<(), i32> {
             "{slug} was returned with no board row, so no ask holds it: nothing to reopen"
         )));
     }
-    let (board, id) = row.split_once(':').unwrap_or((&row, &row));
+    let (board, id) = split(&row);
     let feed = board::read(NOTES, &prof, &[id.to_string()]).ok_or_else(|| {
         die(format!(
             "could not read board row {id} on {board}: try again once notes answers"
@@ -270,7 +270,7 @@ fn returned_open(s: &Setting, f: &Path) -> Result<(), i32> {
 
 /// returned_free, under the lock: refused unless the item is still closed returned and no other live item
 /// works its row, the caller's own `AGENT_QUEUE_ITEM` aside (an ask-resume run's item shares it).
-fn returned_free(s: &Setting, slug: &str, f: &Path) -> Result<(), i32> {
+fn returned_free(items: &[Item], slug: &str, f: &Path) -> Result<(), i32> {
     if !is_returned(f) {
         return Err(die(format!(
             "{slug} closed again while its row was read: run the reopen again"
@@ -280,16 +280,15 @@ fn returned_free(s: &Setting, slug: &str, f: &Path) -> Result<(), i32> {
     if row.is_empty() {
         return Ok(());
     }
-    let id = row.split_once(':').map_or(row.as_str(), |(_, id)| id);
+    let (_, id) = split(&row);
     let me = env("AGENT_QUEUE_ITEM");
-    let items = owners::active_items(&s.dir);
     let ask = Ask {
         kind: "row",
         value: &row,
         me: &me,
         own_plan: "",
     };
-    let own = owners::owners(&items, &ask)
+    let own = owners::owners(items, &ask)
         .map_err(|_| die(format!("could not check the queue for an item on row {id}")))?;
     match own.first() {
         None => Ok(()),
@@ -302,7 +301,7 @@ fn returned_free(s: &Setting, slug: &str, f: &Path) -> Result<(), i32> {
 
 /// The owner checks of a reopen (set_owners over its tags, plan and phases): a cause another live item owns,
 /// or a plan phase another holds, refuses it, as a set of them would.
-fn owners_free(s: &Setting, slug: &str, f: &Path) -> Result<(), i32> {
+fn owners_free(items: &[Item], slug: &str, f: &Path) -> Result<(), i32> {
     let (tags, plan) = (store::field(f, "tags"), store::field(f, "plan"));
     let phases = takes::word_list(&store::field(f, "phases")).join(" ");
     let (me, own_plan) = (env("AGENT_QUEUE_ITEM"), env("AQ_ITEM_PLAN"));
@@ -315,7 +314,7 @@ fn owners_free(s: &Setting, slug: &str, f: &Path) -> Result<(), i32> {
         phases: &phases,
         ..Checks::default()
     };
-    owners_held(s, &q)
+    addcheck::held(items, &q)
 }
 
 /// What a reopen writes on the done item's header: the status it reads as, the pairs it sets and the keys it
@@ -350,16 +349,9 @@ fn reopen_fields(
         drops.extend(RETURN_DROPS);
         status = "returned".into();
     }
-    // As a move to queued: `requeued` is when it went back, `first_started` keeps the first start (moveverbs.rs
-    // state_write).
+    // As a move to queued (moveverbs.rs queued_stamps).
     if r.queue {
-        let st = field("started");
-        if !st.is_empty() {
-            pairs.push(pair("requeued", &clock::utc_z(clock::now())));
-            if field("first_started").is_empty() {
-                pairs.push(pair("first_started", &st));
-            }
-        }
+        pairs.extend(queued_stamps(f, &clock::utc_z(clock::now())));
         drops.push("end_reason");
         drops.extend(REQUEUE_DROPS);
     }
@@ -381,10 +373,11 @@ fn reopen_locked(s: &Setting, r: &Reopen, returned: bool) -> Result<PathBuf, i32
     }
     let f = store::latest_done(&s.dir, &r.slug)
         .ok_or_else(|| die(format!("no finished item: {}", r.slug)))?;
+    let items = owners::active_items(&s.dir);
     if returned {
-        returned_free(s, &r.slug, &f)?;
+        returned_free(&items, &r.slug, &f)?;
     }
-    owners_free(s, &r.slug, &f)?;
+    owners_free(&items, &r.slug, &f)?;
     let (status, pairs, drops) = reopen_fields(r, &f, returned)?;
     write(&f, &pairs, &drops)?;
     let to = r.to();
@@ -407,17 +400,16 @@ fn reopen_row(r: &Reopen, dest: &Path) -> Result<(), i32> {
         return Ok(());
     }
     let prof = store::field(dest, "profile");
-    let agent = matches!(store::field(dest, "owner").as_str(), "" | "agent");
-    let (board, id) = row.split_once(':').unwrap_or((&row, &row));
-    let words = |w: &[&str]| -> Vec<String> { w.iter().map(|x| x.to_string()).collect() };
+    let agent = agent_lane(&store::field(dest, "owner"));
+    let (board, id) = split(&row);
     if !r.unland.is_empty() {
         let why = format!("closed on {}, not its work{}", r.unland, colon(&r.why));
-        if !writers::ptask(&prof, board, agent, &words(&["reopen", id, "--why", &why])) {
+        if !writers::ptask(&prof, board, agent, &owned(&["reopen", id, "--why", &why])) {
             let hint = writers::ptask_hint(
                 &prof,
                 board,
                 agent,
-                &words(&["reopen", id, "--why", "<why>"]),
+                &owned(&["reopen", id, "--why", "<why>"]),
             );
             eprintln!(
                 "agent-queue: {}: board row {id} on {board} was not reopened; if it is closed: {hint}",
@@ -425,7 +417,7 @@ fn reopen_row(r: &Reopen, dest: &Path) -> Result<(), i32> {
             );
         }
     }
-    let start = words(&["start", id]);
+    let start = owned(&["start", id]);
     if !writers::ptask(&prof, board, agent, &start) {
         return Err(die(format!(
             "{} is {}, but its board row {id} on {board} could not be started again: {}",
