@@ -539,9 +539,15 @@ impl Env {
         let conf = std::path::Path::new(&conf);
         let on = match crate::front::settings() {
             Ok(s) => s.runner_enabled(id, conf),
-            Err(_) => Some(agent_core::settings::conf_enabled(conf))
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| "yes".into()),
+            Err(e) => {
+                eprintln!(
+                    "agent-ask: the settings registry is unreadable ({e}), so {}'s ENABLED line decides runner.{id}.ENABLED",
+                    conf.display()
+                );
+                Some(agent_core::settings::conf_enabled(conf))
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or_else(|| "yes".into())
+            }
         };
         on != "yes"
     }

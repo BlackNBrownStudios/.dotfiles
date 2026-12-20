@@ -485,9 +485,11 @@ promote_split() {
   promote_repo
   run "$ST" set $K 777
   assert_success
-  run "$ST" promote $K --dry-run
+  run --separate-stderr "$ST" promote $K --dry-run
   assert_success
   assert_output --partial "BURN_OVER_PCT=$DEFAULT -> BURN_OVER_PCT=777"
+  # the scratch copy is gone with no exit trap left behind (one fired under set -u: "tmp: unbound variable")
+  assert_equal "$stderr" ""
   [ ! -e "$SANDBOX/wts" ]
   run "$ST" promote $K
   assert_success
