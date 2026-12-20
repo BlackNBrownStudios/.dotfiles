@@ -39,7 +39,7 @@ fn ratio(a: f64, b: f64) -> Value {
 }
 
 /// The entry's `wilson($k; $n)`: the Wilson 95% interval of `k` in `n`, {lo, hi} to 2 places.
-fn wilson(k: f64, n: f64) -> Value {
+pub(super) fn wilson(k: f64, n: f64) -> Value {
     if n == 0.0 || k > n {
         return Value::Null;
     }
@@ -925,7 +925,7 @@ fn shape_fields(o: &mut Obj, ctx: &Ctx, p: &Pair) {
 }
 
 /// `ci_cell`: a rate, its interval and its n for a table cell, as `0.4 (0.12-0.77, n 5)`.
-fn ci_cell(r: &Value, ci: &Value, n: &Value) -> String {
+pub(super) fn ci_cell(r: &Value, ci: &Value, n: &Value) -> String {
     if matches!(r, Value::Null) {
         return "-".into();
     }

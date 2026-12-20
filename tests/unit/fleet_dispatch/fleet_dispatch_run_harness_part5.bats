@@ -103,9 +103,9 @@ load 'fleet_dispatch_run_harness'
     assert_failure; assert_output "its kind $k is one no trainee takes (kinds.json trainee, or human_only)"
   done
   # A ci row here is tier 3, refused before its kind is read, so its kind is asked on its own.
-  run trainee_kind_ok ci; assert_failure
-  run trainee_kind_ok fix; assert_success
-  run trainee_kind_ok nosuch; assert_success
+  run dispatch_store trainee-kind-ok --kinds "$DISPATCH_KINDS" ci; assert_failure
+  run dispatch_store trainee-kind-ok --kinds "$DISPATCH_KINDS" fix; assert_success
+  run dispatch_store trainee-kind-ok --kinds "$DISPATCH_KINDS" nosuch; assert_success
   # Negative control: with no trainee field, perf is taken again, and check stays refused as human_only.
   jq 'del(.perf.trainee)' "$DISPATCH_KINDS" > "$SANDBOX/kinds.json"
   DISPATCH_KINDS="$SANDBOX/kinds.json"

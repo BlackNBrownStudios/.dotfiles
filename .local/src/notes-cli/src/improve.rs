@@ -86,7 +86,7 @@ fn health(text: &str) -> Option<&'static str> {
         "s", "ms", "sec", "secs", "second", "seconds", "min", "mins", "minute", "minutes", "h",
         "hr", "hours", "x", "%", "times", "mb", "gb",
     ];
-    let low = text.to_ascii_lowercase();
+    let low = own_words(text);
     let words: Vec<&str> = low
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -122,6 +122,16 @@ fn health(text: &str) -> Option<&'static str> {
         return Some("fixes a CI, perf or alerting fault with a number");
     }
     fault_now(&words)
+}
+
+/// `text` lower-cased without its slug tags: a slug tag is bookkeeping, so `#plan/agent-stuck-fix`
+/// names no fault and no stage (ar-10733). A bare topic tag (`#ci`, `#perf`) is the row's own word.
+fn own_words(text: &str) -> String {
+    text.to_ascii_lowercase()
+        .split_whitespace()
+        .filter(|w| !(w.starts_with('#') && w.contains('/')))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// `phrase` as whole words in `words`, a plural counting as the word (`test` is `tests`).
@@ -764,6 +774,26 @@ mod tests {
         }
         let n = fs::read_to_string(&f).unwrap().matches("\n- ").count();
         assert_eq!(n, kept.len());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// ar-10733: a slug tag's words are bookkeeping, not the row's own, so a plan slug with `stuck` in
+    /// it names no broken behaviour; the same words in the prose still do.
+    #[test]
+    fn a_fault_word_in_a_tag_slug_is_kept_and_in_the_prose_is_refused() {
+        let (root, p, log) = project("tag-slug");
+        let tagged = "tidy the panel wording #plan/agent-stuck-fix #size/s";
+        assert_eq!(health_of(tagged), None, "{tagged}");
+        assert_eq!(save(&p, &log, "demo", None, tagged, None).unwrap(), 0);
+        let prose = "tidy the panel wording, the agent is stuck";
+        assert_eq!(health_of(prose), Some("fixes broken behaviour"), "{prose}");
+        assert_eq!(
+            save(&p, &log, "demo", None, prose, None).unwrap(),
+            HEALTH_EXIT
+        );
+        // A bare topic tag is the row's own word: `#ci` with a measured number is still health work.
+        let topic = "the nightly build takes 14 min #ci";
+        assert!(health_of(topic).is_some(), "{topic}");
         let _ = fs::remove_dir_all(&root);
     }
 

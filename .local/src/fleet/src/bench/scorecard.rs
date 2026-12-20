@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 mod sess;
+pub mod stats;
 
 /// A number for arithmetic; one a row lacks reads 0.
 fn f(v: &Value) -> f64 {

@@ -104,6 +104,13 @@ pub fn emit(out: impl AsRef<[u8]>) {
     let _ = o.write_all(b"\n");
 }
 
+/// A bash tool's `say`: `<tool>: <msg>` on stderr; SAY_QUIET=1 drops it, as it does there.
+pub fn say(tool: &str, msg: &str) {
+    if std::env::var("SAY_QUIET").as_deref() != Ok("1") {
+        eprintln!("{tool}: {msg}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

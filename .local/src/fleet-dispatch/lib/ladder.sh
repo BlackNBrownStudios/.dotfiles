@@ -34,7 +34,7 @@ ladder_row_why() {
   [ -z "$prev" ] || { echo "a ladder run took it once already ($prev)"; return 1; }
   trainee_load
   [ -z "$TRAINEE_TRIED" ] || ! grep -qxF -- "$(jq -r '.slug // "-"' <<<"$it")" <<<"$TRAINEE_TRIED" || { echo "a ladder run took it once already (model-lane's run log)"; return 1; }
-  [ -z "$(claude_pin "$it")" ] || { echo "it names its own model"; return 1; }
+  [ -z "$(dispatch_store claude-pin <<<"$it")" ] || { echo "it names its own model"; return 1; }
   [ "$(jq -r .mode <<<"$it")" != plan ] || { echo "it is a plan item"; return 1; }
   tier=$(item_tier "$it")
   if [[ " $tiers " != *" $tier "* ]] && ! { [ "$tier" = 3 ] && tier3_pick "$it" "$share"; }; then

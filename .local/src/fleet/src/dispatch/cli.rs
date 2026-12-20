@@ -1,20 +1,145 @@
 //! `fleet-dispatch store <op> ...`: the door the bash entry and its libs call for a function that
 //! moved to Rust. Not a user verb. Exit 64 (EX_USAGE) is a call the op table does not know, which
 //! is also what a build older than the bash that calls an op answers, so the caller stops loud.
-//! Each port adds one arm with its doc line here:
-//! - `rollup-trainee --since S --stamps JSON --lane-runs FILE`, `rollup-ends --since S --stamps JSON`
-//!   (done items as JSON lines on stdin) and `rollup-events --since S --stamps JSON --lane-events FILE`:
-//!   the causes of runs that did not land as `kind cid cause title n pairs hs why` lines. A log that
-//!   cannot be read is exit 1 for `rollup-trainee`, nothing for `rollup-events` (no log, no demote).
-//! - `rollup-open CID... < board`: `cid TAB text` for each cid an open fleet-dispatch row holds.
-//! - `judge-schema --schema FILE --n N --rules JSON --caps JSON`: the schema held to the call's rows.
-//! - `judge-missing --got FILE < rows`: each row (JSON lines) no verdict line of FILE names.
-//! - `capability-names [-- CLASS...] < keys`: the JSON array a verdict's `capability` is one of.
+//! An item op reads the item's JSON on stdin; empty stdin is null, as the bash's `${1:-null}` was.
+//!
+//! claude-effort                          ` --effort <level>` of an item, or nothing; exit 2 refuses an unknown level (launch.sh)
+//! claude-context [--sandbox P]           the launch flags of an item's `context:`; exit 2 refuses an unknown one, or any under lane sandbox P (launch.sh)
+//! claude-pin                             the model a claude item no start ran names, or nothing (launch.sh, ladder.sh)
+//! claude-only                            exit 0 when every start candidate on stdin is claude, else 1 (launch.sh)
+//! harness-key-file --harnesses F H       the key file harness H spends, from the harness map F; exit 1 for none (launch.sh, hosts.sh)
+//! newest-owner ID                        the item back when Claude ID is its newest session, else nothing (restore.sh)
+//! item-comments                          the comments left on an item since its run began, under their header (start.sh)
+//! handoff-line | salvage-line | lost-line   the brief line of an item's handoff, salvaged branch or lost run, or nothing (start.sh)
+//! start-routed HARNESS                   the `routed:` a start on HARNESS records (start.sh)
+//! item-points                            an item's points, from its row or its task's #pts/N, or nothing (trainee.sh)
+//! trainee-kind-ok --kinds F KIND         exit 0 when the kind registry F lets a trainee take KIND, else 1 (trainee.sh)
+//! no-diff-kind FILE                      the kind of no-diff FILE's first line declares, the file then removed; nothing with no file (trainee.sh)
+//! rollup-trainee --since S --stamps JSON --lane-runs FILE | rollup-ends --since S --stamps JSON (done items as JSON lines on stdin) | rollup-events --since S --stamps JSON --lane-events FILE
+//!                                        the causes of runs that did not land as `kind cid cause title n pairs hs why` lines; an unreadable log is exit 1 for rollup-trainee, nothing for rollup-events (ladder.sh)
+//! rollup-open CID... < board             `cid TAB text` for each cid an open fleet-dispatch row holds (ladder.sh)
+//! judge-schema --schema FILE --n N --rules JSON --caps JSON   the schema held to the call's rows (verdicts.sh)
+//! judge-missing --got FILE < rows        each row (JSON lines) no verdict line of FILE names (verdicts.sh)
+//! capability-names [CLASS...] < keys     the JSON array a verdict's `capability` is one of (verdicts.sh)
 
-use crate::call::{emit, front, need, Call};
-use crate::dispatch::{rollup, verdicts};
+use super::{launch, restore, rollup, start, trainee, verdicts};
+use crate::call::{emit, front, need, say, Call};
 use crate::json::{self, Value};
 use std::io::ErrorKind;
+
+/// The item's JSON on stdin: empty stdin is null; a text that does not parse refuses the call.
+fn item(c: &Call) -> Result<Value, String> {
+    let text = c.stdin_text()?;
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(Value::Null);
+    }
+    json::parse(text).ok_or_else(|| format!("{}: stdin is no JSON value", c.op))
+}
+
+/// Refuse a flag outside `known` and more words than `words`.
+fn takes(c: &Call, known: &[&str], words: usize) -> Result<(), String> {
+    c.refuse_unless(|k| known.contains(&k))?;
+    match c.words.get(words) {
+        Some(w) => Err(format!("{}: no word {w}", c.op)),
+        None => Ok(()),
+    }
+}
+
+/// Print a text unless it is empty, exit 0: an empty answer is nothing on stdout, as the bash's was.
+fn text_out(s: &str) -> i32 {
+    if !s.is_empty() {
+        emit(s);
+    }
+    0
+}
+
+/// A launch flag's answer: the flags on stdout, or the refusal said and exit 2 (the start stops).
+fn flags(r: Result<String, String>) -> i32 {
+    match r {
+        Ok(s) => text_out(&s),
+        Err(why) => {
+            say("fleet-dispatch", &why);
+            2
+        }
+    }
+}
+
+fn line(l: Option<String>) -> i32 {
+    text_out(&l.unwrap_or_default())
+}
+
+type Op = fn(&Call) -> Result<i32, String>;
+
+/// Each op: its name, the flags it takes, how many words, and its body.
+const OPS: &[(&str, &[&str], usize, Op)] = &[
+    ("claude-effort", &[], 0, |c| {
+        Ok(flags(launch::effort(&item(c)?)))
+    }),
+    ("claude-context", &["--sandbox"], 0, |c| {
+        Ok(flags(launch::context(
+            &item(c)?,
+            c.flag("--sandbox").unwrap_or(""),
+        )))
+    }),
+    ("claude-pin", &[], 0, |c| {
+        Ok(text_out(&launch::pin(&item(c)?)))
+    }),
+    ("claude-only", &[], 0, claude_only),
+    ("harness-key-file", &["--harnesses"], 1, harness_key_file),
+    ("newest-owner", &[], 1, newest_owner),
+    ("item-comments", &[], 0, |c| {
+        Ok(text_out(&start::comments(&item(c)?).join("\n")))
+    }),
+    ("handoff-line", &[], 0, |c| {
+        Ok(line(start::handoff_line(&item(c)?)))
+    }),
+    ("salvage-line", &[], 0, |c| {
+        Ok(line(start::salvage_line(&item(c)?)))
+    }),
+    ("lost-line", &[], 0, |c| {
+        Ok(line(start::lost_line(&item(c)?)))
+    }),
+    ("start-routed", &[], 1, |c| {
+        let h = c.word(0, "a harness")?;
+        Ok(text_out(&start::routed(&item(c)?, h)))
+    }),
+    ("item-points", &[], 0, |c| {
+        Ok(line(trainee::points(&item(c)?)))
+    }),
+    ("trainee-kind-ok", &["--kinds"], 1, trainee_kind_ok),
+    ("no-diff-kind", &[], 1, no_diff_kind),
+    (
+        "rollup-trainee",
+        &["--since", "--stamps", "--lane-runs"],
+        0,
+        rollup_trainee,
+    ),
+    ("rollup-ends", &["--since", "--stamps"], 0, rollup_ends),
+    (
+        "rollup-events",
+        &["--since", "--stamps", "--lane-events"],
+        0,
+        rollup_events,
+    ),
+    ("rollup-open", &[], usize::MAX, |c| {
+        lines(rollup::open(&c.stdin_text()?, &c.words))
+    }),
+    (
+        "judge-schema",
+        &["--schema", "--n", "--rules", "--caps"],
+        0,
+        judge_schema,
+    ),
+    ("judge-missing", &["--got"], 0, |c| {
+        let got = c.read_file("verdicts", need(c, "--got")?)?;
+        lines(verdicts::missing(&c.stdin_text()?, &got))
+    }),
+    ("capability-names", &[], usize::MAX, |c| {
+        emit(verdicts::capability_names(&c.stdin_text()?, &c.words));
+        Ok(0)
+    }),
+];
 
 fn json_of(c: &Call, flag: &str) -> Result<Value, String> {
     json::parse(need(c, flag)?).ok_or(format!("{} {flag} is not JSON", c.op))
@@ -27,59 +152,124 @@ fn lines(out: Vec<String>) -> Result<i32, String> {
     Ok(0)
 }
 
-fn dispatch(c: &Call) -> Result<i32, String> {
-    match c.op.as_str() {
-        "rollup-trainee" => {
-            let log = c.read_file("lane runs", need(c, "--lane-runs")?)?;
-            lines(rollup::trainee(
-                &log,
-                need(c, "--since")?,
-                &json_of(c, "--stamps")?,
-            )?)
+fn rollup_trainee(c: &Call) -> Result<i32, String> {
+    let log = c.read_file("lane runs", need(c, "--lane-runs")?)?;
+    lines(rollup::trainee(
+        &log,
+        need(c, "--since")?,
+        &json_of(c, "--stamps")?,
+    )?)
+}
+
+fn rollup_ends(c: &Call) -> Result<i32, String> {
+    let items = c.stdin_text()?;
+    lines(rollup::ends(
+        &items,
+        need(c, "--since")?,
+        &json_of(c, "--stamps")?,
+    )?)
+}
+
+fn rollup_events(c: &Call) -> Result<i32, String> {
+    let log = match std::fs::read(need(c, "--lane-events")?) {
+        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) => {
+            return Ok(0)
         }
-        "rollup-ends" => {
-            let items = c.stdin_text()?;
-            lines(rollup::ends(
-                &items,
-                need(c, "--since")?,
-                &json_of(c, "--stamps")?,
-            )?)
+        Err(e) => return Err(format!("{}: lane events: {e}", c.op)),
+    };
+    lines(rollup::events(
+        &log,
+        need(c, "--since")?,
+        &json_of(c, "--stamps")?,
+    )?)
+}
+
+fn judge_schema(c: &Call) -> Result<i32, String> {
+    let schema = c.read_file("schema", need(c, "--schema")?)?;
+    emit(verdicts::schema(
+        &schema,
+        json_of(c, "--n")?,
+        &json_of(c, "--rules")?,
+        json_of(c, "--caps")?,
+    )?);
+    Ok(0)
+}
+
+fn claude_only(c: &Call) -> Result<i32, String> {
+    // jq -e read a text that is no JSON, or none, as false
+    let text = c.stdin_text()?;
+    let only = json::parse(text.trim()).is_some_and(|v| launch::claude_only(&v));
+    Ok(if only { 0 } else { 1 })
+}
+
+fn harness_key_file(c: &Call) -> Result<i32, String> {
+    let h = c.word(0, "a harness")?;
+    let f = c
+        .flag("--harnesses")
+        .ok_or("harness-key-file needs --harnesses")?;
+    let map = match std::fs::read_to_string(f).map(|t| json::parse(t.trim())) {
+        Ok(Some(m)) => m,
+        Ok(None) => return Err(format!("harness-key-file: {f} is no JSON value")),
+        Err(e) => return Err(format!("harness-key-file: {f}: {e}")),
+    };
+    let home = std::env::var("HOME").unwrap_or_default();
+    Ok(match launch::key_file(&map, h, &home) {
+        Some(p) => {
+            emit(p);
+            0
         }
-        "rollup-events" => {
-            let log = match std::fs::read(need(c, "--lane-events")?) {
-                Ok(b) => String::from_utf8_lossy(&b).into_owned(),
-                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) => {
-                    return Ok(0)
-                }
-                Err(e) => return Err(format!("{}: lane events: {e}", c.op)),
-            };
-            lines(rollup::events(
-                &log,
-                need(c, "--since")?,
-                &json_of(c, "--stamps")?,
-            )?)
-        }
-        "rollup-open" => lines(rollup::open(&c.stdin_text()?, &c.words)),
-        "judge-schema" => {
-            let schema = c.read_file("schema", need(c, "--schema")?)?;
-            emit(verdicts::schema(
-                &schema,
-                json_of(c, "--n")?,
-                &json_of(c, "--rules")?,
-                json_of(c, "--caps")?,
-            )?);
-            Ok(0)
-        }
-        "judge-missing" => {
-            let got = c.read_file("verdicts", need(c, "--got")?)?;
-            lines(verdicts::missing(&c.stdin_text()?, &got))
-        }
-        "capability-names" => {
-            emit(verdicts::capability_names(&c.stdin_text()?, &c.words));
-            Ok(0)
-        }
-        _ => Err(format!("no op {}", c.op)),
+        None => 1,
+    })
+}
+
+fn newest_owner(c: &Call) -> Result<i32, String> {
+    let id = c.word(0, "a claude id")?;
+    // jq's errors went to /dev/null: a text that is no JSON owns nothing
+    let text = c.stdin_text()?;
+    if let Some(it) = json::parse(text.trim()).filter(|it| restore::newest_owner(it, id)) {
+        emit(it.to_json());
     }
+    Ok(0)
+}
+
+fn trainee_kind_ok(c: &Call) -> Result<i32, String> {
+    let kind = c.words.first().map_or("", String::as_str);
+    // a registry that cannot be opened passes, as `[ -r ]` let it; one that opens but does not read refuses
+    let text = match std::fs::File::open(c.flag("--kinds").unwrap_or("")) {
+        Ok(mut f) => {
+            let mut t = String::new();
+            Some(std::io::Read::read_to_string(&mut f, &mut t).map_or(String::new(), |_| t))
+        }
+        Err(_) => None,
+    };
+    Ok(if trainee::kind_ok(text.as_deref(), kind) {
+        0
+    } else {
+        1
+    })
+}
+
+fn no_diff_kind(c: &Call) -> Result<i32, String> {
+    let f = std::path::Path::new(c.word(0, "a file")?);
+    if !f.is_file() {
+        return Ok(0);
+    }
+    let text = std::fs::read(f).unwrap_or_default();
+    let first = text.split(|b| *b == b'\n').next().unwrap_or(&[]);
+    // removed before the diff is saved, so it never counts as the run's diff
+    let _ = std::fs::remove_file(f);
+    emit(trainee::no_diff_kind(first));
+    Ok(0)
+}
+
+fn dispatch(c: &Call) -> Result<i32, String> {
+    let (_, known, words, op) = OPS
+        .iter()
+        .find(|(name, ..)| *name == c.op)
+        .ok_or_else(|| format!("no op {}", c.op))?;
+    takes(c, known, *words)?;
+    op(c)
 }
 
 pub fn run(args: &[String]) -> i32 {
@@ -89,6 +279,7 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::{write, Scratch};
 
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
@@ -104,5 +295,70 @@ mod tests {
             dispatch(&Call::parse(&args(&["pick"]), &[]).unwrap()),
             Err("no op pick".to_string())
         );
+    }
+
+    #[test]
+    fn an_op_refuses_a_flag_or_word_it_does_not_take() {
+        assert_eq!(run(&args(&["claude-pin", "--x", "1"])), 64);
+        assert_eq!(run(&args(&["item-points", "extra"])), 64);
+        assert_eq!(
+            run(&args(&["harness-key-file", "--harnesses", "/nonexistent"])),
+            64
+        );
+        assert_eq!(run(&args(&["start-routed"])), 64);
+    }
+
+    #[test]
+    fn harness_key_file_reads_the_map_and_answers_1_for_none() {
+        let s = Scratch::new("dispatch-keyfile");
+        let map = s.0.join("h.json");
+        write(&map, r#"{"harnesses":{"a":{"key_file":"/k/a"}}}"#);
+        let m = map.to_str().unwrap();
+        assert_eq!(run(&args(&["harness-key-file", "--harnesses", m, "a"])), 0);
+        // NEGATIVE CONTROL: a harness with no key and no gateway, a missing map
+        assert_eq!(run(&args(&["harness-key-file", "--harnesses", m, "b"])), 1);
+        assert_eq!(
+            run(&args(&[
+                "harness-key-file",
+                "--harnesses",
+                &s.0.join("no.json").to_string_lossy(),
+                "a"
+            ])),
+            64
+        );
+    }
+
+    #[test]
+    fn trainee_kind_ok_passes_with_no_registry_and_refuses_a_broken_one() {
+        let s = Scratch::new("dispatch-kinds");
+        let k = s.0.join("kinds.json");
+        write(&k, r#"{"ops":{"human_only":true},"fix":{}}"#);
+        let kp = k.to_str().unwrap();
+        assert_eq!(run(&args(&["trainee-kind-ok", "--kinds", kp, "fix"])), 0);
+        assert_eq!(run(&args(&["trainee-kind-ok", "--kinds", kp, ""])), 0);
+        assert_eq!(
+            run(&args(&[
+                "trainee-kind-ok",
+                "--kinds",
+                "/nonexistent",
+                "ops"
+            ])),
+            0
+        );
+        // NEGATIVE CONTROL: human_only, and a registry that does not parse, refuse
+        assert_eq!(run(&args(&["trainee-kind-ok", "--kinds", kp, "ops"])), 1);
+        write(&k, "{broken");
+        assert_eq!(run(&args(&["trainee-kind-ok", "--kinds", kp, "fix"])), 1);
+    }
+
+    #[test]
+    fn no_diff_kind_removes_the_file_and_says_nothing_with_none() {
+        let s = Scratch::new("dispatch-nodiff");
+        let f = s.0.join(".no-diff");
+        write(&f, "blocked: the gate\nmore\n");
+        assert_eq!(run(&args(&["no-diff-kind", f.to_str().unwrap()])), 0);
+        assert!(!f.exists());
+        // NEGATIVE CONTROL: no file is no answer, and no error
+        assert_eq!(run(&args(&["no-diff-kind", f.to_str().unwrap()])), 0);
     }
 }

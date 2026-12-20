@@ -171,10 +171,7 @@ kpi_table() { bench_store kpi-table --days "$BENCH_QUEUE_DAYS" <<<"$1"; }
 vitals_json() { bench_store vitals --spec "$BENCH_VITALS" <<<"$1"; }
 
 # vitals_table <kpi json> -> the front page: the scorecard's first table and `kpi --vitals`
-vitals_table() {
-  vitals_json "$1" | jq -r '"| Question | KPI | 7d | 28d | threshold | status |", "|---|---|---|---|---|---|",
-    (.[] | "| \(.question) | \(.kpi)\(if .now then " (now)" else "" end) | \(.["7d"] // "-") | \(.["28d"] // "-") | \(if .bound then "\(.bound) \(.threshold)" else "-" end) | \(.status) |")'
-}
+vitals_table() { bench_store vitals --spec "$BENCH_VITALS" --form table <<<"$1"; }
 
 # wakes_lines -> the calls-per-wake lines under the KPI table, from `agent-usage wakes` over the
 # scorecard window. Each API call re-reads the session's whole context, so calls per wake is the cost.
