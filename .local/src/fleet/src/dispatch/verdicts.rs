@@ -1,6 +1,7 @@
-//! The judge's inputs: the conf's schema held to the rows asked about, the names a verdict's
-//! `capability` may take, and the rows a reply left out. The twins of verdicts.sh's `judge_schema`,
-//! `capability_names` and `judge_missing`.
+//! The judge's inputs and outputs: the conf's schema held to the rows asked about, the names a
+//! verdict's `capability` may take, the prompt's block of human-only acts, the verdict lines a reply
+//! yields, the rows it left out, and the error line of a row it gave no verdict. Called from
+//! verdicts.sh's `judge` and `judge_ask`.
 
 use crate::json::{self, Value};
 
@@ -118,6 +119,137 @@ pub fn missing(rows: &str, got: &str) -> Vec<String> {
         .collect()
 }
 
+/// What each line a judge call writes carries besides its row: when, under which policy, by which call.
+pub struct Stamp<'a> {
+    pub at: String,
+    pub policy: &'a str,
+    pub call: &'a str,
+}
+
+/// jq's `.[]` where an error is nothing: an array's items, an object's values.
+fn elems(v: &Value) -> Vec<&Value> {
+    match v {
+        Value::Arr(a) => a.iter().collect(),
+        Value::Obj(kv) => kv.iter().map(|(_, x)| x).collect(),
+        _ => vec![],
+    }
+}
+
+/// The error line of `row`: `{project, owner, key, verdict: "error", reason, at, policy, line, judge_call}`.
+fn error(row: &Value, reason: &str, line: Value, s: &Stamp) -> String {
+    let f = |k: &'static str| (k, row.at(k).clone());
+    Value::obj(vec![
+        f("project"),
+        f("owner"),
+        f("key"),
+        ("verdict", Value::Str("error".into())),
+        ("reason", Value::Str(reason.into())),
+        ("at", Value::Str(s.at.clone())),
+        ("policy", Value::Str(s.policy.into())),
+        ("line", line),
+        ("judge_call", Value::Str(s.call.into())),
+    ])
+    .to_json()
+}
+
+/// The error line of each of `rows` (a JSON stream) for `reason`. A row that is no object ends the
+/// lines, as jq stopped on it.
+pub fn errors(rows: &str, reason: &str, s: &Stamp) -> Vec<String> {
+    json::values(rows)
+        .iter()
+        .map_while(|r| {
+            matches!(r, Value::Obj(_)).then(|| error(r, reason, r.at("line").clone(), s))
+        })
+        .collect()
+}
+
+/// The verdict lines of a judge `reply` (a JSON stream of `{verdicts: [...]}`) for the candidate
+/// `rows` (a JSON stream). A verdict is kept when its project, owner and key are strings naming a
+/// candidate and its verdict is dispatch or skip; it takes the candidate's line and dsig, and keeps
+/// a capability only when `caps` names it. One whose rule `rules` does not name is an error line.
+/// A reply value that is no object, or rows that are not all objects, end the lines as jq did.
+pub fn judged(reply: &str, rows: &str, rules: &Value, caps: &Value, s: &Stamp) -> Vec<String> {
+    let mut cands = Vec::new();
+    for r in json::stream(rows) {
+        match r {
+            Ok((r @ (Value::Obj(_) | Value::Null), _)) => cands.push(r),
+            _ => return vec![],
+        }
+    }
+    let cand = |k: &str| cands.iter().find(|c| key(c) == k);
+    let (rules, caps) = (elems(rules), elems(caps));
+    let mut out = Vec::new();
+    for v in json::values(reply) {
+        match v {
+            Value::Null => continue,
+            Value::Obj(_) => {}
+            _ => break,
+        }
+        for x in elems(v.at("verdicts")) {
+            let named = ["project", "owner", "key"]
+                .iter()
+                .all(|k| matches!(x.at(k), Value::Str(_)));
+            let ruled = matches!(x.at("verdict").as_str(), Some("dispatch" | "skip"));
+            if !(named && ruled) {
+                continue;
+            }
+            if let Some(c) = cand(&key(x)) {
+                out.push(verdict_line(x, c, &rules, &caps, s));
+            }
+        }
+    }
+    out
+}
+
+/// One kept verdict `x` on candidate `c`: its fields with the candidate's line and dsig, a
+/// capability `caps` does not name recorded empty, or an error line when `rules` lacks its rule.
+fn verdict_line(x: &Value, c: &Value, rules: &[&Value], caps: &[&Value], s: &Stamp) -> String {
+    let empty = Value::Str(String::new());
+    if !rules.contains(&x.at("rule")) {
+        let why = format!(
+            "rule {} is not in the policy",
+            x.or("rule", &empty).to_json()
+        );
+        return error(x, &why, c.at("line").clone(), s);
+    }
+    let cap = Some(x.or("capability", &empty))
+        .filter(|v| caps.contains(v))
+        .unwrap_or(&empty);
+    let f = |k: &'static str| (k, x.at(k).clone());
+    Value::obj(vec![
+        f("project"),
+        f("owner"),
+        f("key"),
+        f("tier"),
+        f("size"),
+        f("area"),
+        f("clear"),
+        f("agent_only"),
+        ("capability", cap.clone()),
+        f("verdict"),
+        f("rule"),
+        f("reason"),
+        ("at", Value::Str(s.at.clone())),
+        ("policy", Value::Str(s.policy.into())),
+        ("line", c.at("line").clone()),
+        ("dsig", c.at("dsig").clone()),
+        ("judge_call", Value::Str(s.call.into())),
+    ])
+    .to_json()
+}
+
+/// The prompt's block of human-only acts, `- key: act` each, or nothing when there are none.
+pub fn acts_block(acts: &[(String, String)]) -> String {
+    if acts.is_empty() {
+        return String::new();
+    }
+    let list: Vec<String> = acts.iter().map(|(k, a)| format!("- {k}: {a}")).collect();
+    format!(
+        "\n\n## Human-only acts (capabilities.md)\n\n{}",
+        list.join("\n")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,5 +329,129 @@ mod tests {
         .is_empty());
         // NEGATIVE CONTROL: with no verdicts every row is missing
         assert_eq!(missing(rows, "\n").len(), 2);
+    }
+
+    fn s() -> Stamp<'static> {
+        Stamp {
+            at: "2026-12-19T10:00:00-08:00".into(),
+            policy: "sig",
+            call: "c1",
+        }
+    }
+
+    #[test]
+    fn errors_name_each_row_with_its_line_and_the_stamp() {
+        let rows = "{\"project\":\"p\",\"owner\":\"o\",\"key\":\"a\",\"line\":\"L\",\"tier\":1}\n";
+        assert_eq!(
+            errors(rows, "the reply had no verdicts", &s()),
+            vec![
+                r#"{"project":"p","owner":"o","key":"a","verdict":"error","reason":"the reply had no verdicts","at":"2026-12-19T10:00:00-08:00","policy":"sig","line":"L","judge_call":"c1"}"#
+            ]
+        );
+        // NEGATIVE CONTROL: no rows is no lines, and a row that is no object ends them
+        assert!(errors("\n", "x", &s()).is_empty());
+        assert_eq!(
+            errors("{\"key\":\"a\"} 3 {\"key\":\"b\"}", "x", &s()).len(),
+            1
+        );
+    }
+
+    fn cand(k: &str) -> String {
+        format!("{{\"project\":\"g\",\"owner\":\"h\",\"key\":\"{k}\",\"line\":\"L{k}\",\"dsig\":\"d{k}\"}}\n")
+    }
+
+    fn verdict(k: &str, extra: &str) -> String {
+        format!("{{\"project\":\"g\",\"owner\":\"h\",\"key\":\"{k}\",\"verdict\":\"dispatch\",\"rule\":\"fits\"{extra}}}")
+    }
+
+    #[test]
+    fn a_reply_yields_one_line_per_kept_verdict_with_its_rows_line_and_dsig() {
+        let rows = format!("{}{}", cand("a"), cand("b"));
+        let reply = format!(
+            "{{\"verdicts\":[{},{}]}}",
+            verdict("a", r#","tier":1,"capability":"pay","reason":"small""#),
+            verdict("b", r#","capability":"nope""#)
+        );
+        let got = judged(&reply, &rows, &j(r#"["fits"]"#), &j(r#"["","pay"]"#), &s());
+        assert_eq!(
+            got,
+            vec![
+                r#"{"project":"g","owner":"h","key":"a","tier":1,"size":null,"area":null,"clear":null,"agent_only":null,"capability":"pay","verdict":"dispatch","rule":"fits","reason":"small","at":"2026-12-19T10:00:00-08:00","policy":"sig","line":"La","dsig":"da","judge_call":"c1"}"#,
+                r#"{"project":"g","owner":"h","key":"b","tier":null,"size":null,"area":null,"clear":null,"agent_only":null,"capability":"","verdict":"dispatch","rule":"fits","reason":null,"at":"2026-12-19T10:00:00-08:00","policy":"sig","line":"Lb","dsig":"db","judge_call":"c1"}"#,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_verdict_off_the_rows_or_malformed_is_dropped_and_an_unknown_rule_is_an_error() {
+        let rows = cand("a");
+        let rules = j(r#"["fits"]"#);
+        let caps = j(r#"[""]"#);
+        let one = |v: &str| {
+            judged(
+                &format!("{{\"verdicts\":[{v}]}}"),
+                &rows,
+                &rules,
+                &caps,
+                &s(),
+            )
+        };
+        assert!(one(&verdict("zz", "")).is_empty());
+        assert!(
+            one(r#"{"project":"g","owner":"h","key":"a","verdict":"maybe","rule":"fits"}"#)
+                .is_empty()
+        );
+        assert!(
+            one(r#"{"project":"g","owner":1,"key":"a","verdict":"skip","rule":"fits"}"#).is_empty()
+        );
+        assert!(one("3").is_empty());
+        let vibes = one(r#"{"project":"g","owner":"h","key":"a","verdict":"skip","rule":"vibes"}"#);
+        assert_eq!(
+            vibes,
+            vec![
+                r#"{"project":"g","owner":"h","key":"a","verdict":"error","reason":"rule \"vibes\" is not in the policy","at":"2026-12-19T10:00:00-08:00","policy":"sig","line":"La","judge_call":"c1"}"#
+            ]
+        );
+        let none = one(r#"{"project":"g","owner":"h","key":"a","verdict":"skip"}"#);
+        assert!(none[0].contains(r#""reason":"rule \"\" is not in the policy""#));
+        // NEGATIVE CONTROL: the same verdict with a known rule is kept
+        assert!(one(&verdict("a", "")).len() == 1);
+    }
+
+    #[test]
+    fn the_reply_stream_ends_where_jq_stopped() {
+        let rows = cand("a");
+        let (rules, caps) = (j(r#"["fits"]"#), j(r#"[""]"#));
+        let v = verdict("a", "");
+        // verdicts as an object's values, a null value passed by, text after a value ends the stream
+        let reply = format!("null {{\"verdicts\":{{\"x\":{v}}}}} junk {{\"verdicts\":[{v}]}}");
+        assert_eq!(judged(&reply, &rows, &rules, &caps, &s()).len(), 1);
+        // a value that is no object ends it, as jq's `.verdicts` errors there
+        let reply = format!("[1] {{\"verdicts\":[{v}]}}");
+        assert!(judged(&reply, &rows, &rules, &caps, &s()).is_empty());
+        // the marker-wrapped reply of old yields nothing
+        assert!(judged(
+            &format!("DISPATCH-VERDICTS-START\n{v}\n"),
+            &rows,
+            &rules,
+            &caps,
+            &s()
+        )
+        .is_empty());
+        // NEGATIVE CONTROL: rows that are not all JSON objects keep nothing, as jq -s failed on them
+        let reply = format!("{{\"verdicts\":[{v}]}}");
+        assert!(judged(&reply, &format!("{rows}oops\n"), &rules, &caps, &s()).is_empty());
+        assert_eq!(judged(&reply, &rows, &rules, &caps, &s()).len(), 1);
+    }
+
+    #[test]
+    fn the_acts_block_lists_each_act_or_is_nothing() {
+        let acts = vec![("store-credential".to_string(), "make a key".to_string())];
+        assert_eq!(
+            acts_block(&acts),
+            "\n\n## Human-only acts (capabilities.md)\n\n- store-credential: make a key"
+        );
+        // NEGATIVE CONTROL: no acts, no block
+        assert_eq!(acts_block(&[]), "");
     }
 }
