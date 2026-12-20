@@ -101,9 +101,9 @@ pub fn state_dir() -> Result<PathBuf, String> {
     }
 }
 
-/// `${s%<c>*}`: the text before the last `c`, all of it for none.
-pub fn before_last(s: &str, c: char) -> &str {
-    s.rsplit_once(c).map_or(s, |(a, _)| a)
+/// A PR ref's repo and number, `${pr%#*}` and `${pr##*#}`: each all of it with no `#`.
+pub fn split_ref(pr: &str) -> (&str, &str) {
+    pr.rsplit_once('#').unwrap_or((pr, pr))
 }
 
 /// Whether `s` has the shape `*/*#*`: a `/`, then a `#` after it.
@@ -118,8 +118,8 @@ mod tests {
 
     #[test]
     fn the_cuts_read_as_their_parameter_expansions() {
-        assert_eq!(before_last("o/r#12", '#'), "o/r");
-        assert_eq!(before_last("12", '#'), "12");
+        assert_eq!(split_ref("o/r#12"), ("o/r", "12"));
+        assert_eq!(split_ref("12"), ("12", "12"));
         assert!(is_repo_ref("o/r#1"));
         assert!(!is_repo_ref("o#1/r"));
         assert!(!is_repo_ref("12"));

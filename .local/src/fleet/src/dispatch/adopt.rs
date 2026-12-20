@@ -16,7 +16,7 @@
 
 use super::scope::workflow_scope;
 use super::sys::{
-    before_last, forge_pr, item_state, last_line, logline, map_path, pr_dir, ref_forge, show,
+    forge_pr, item_state, last_line, logline, map_path, pr_dir, ref_forge, show, split_ref,
     state_dir, TOOL,
 };
 use super::validate::hash6;
@@ -25,7 +25,6 @@ use crate::call::say;
 use crate::dispatch::conf::{Conf, EX_CONFIG};
 use crate::dispatch::key_text;
 use crate::json::{self, Value};
-use crate::sessions::bucket::after_last;
 
 /// What the verb reads before it adopts anything: the try cap its note names, the off projects
 /// and the watches it rechecks.
@@ -214,11 +213,11 @@ fn adopt(cx: &Ctx, pr: &Pr) -> bool {
     };
     let label = if owner == "fix" { "fix-ci" } else { owner };
     let class = &pr.class;
-    let repo = before_last(&rf, '#');
+    let (repo, n) = split_ref(&rf);
     let Some(project) = covered(cx, &rf, class) else {
         return false;
     };
-    let slug = pr_item_slug(repo, after_last(&rf, "#"));
+    let slug = pr_item_slug(repo, n);
     if !item_state(&slug).is_empty() {
         return false;
     }
@@ -268,7 +267,7 @@ fn adopt(cx: &Ctx, pr: &Pr) -> bool {
 /// either: its PR waits for the human or the project's return. A backfill project's PR is adopted:
 /// its work already started.
 fn covered(cx: &Ctx, rf: &str, class: &str) -> Option<String> {
-    let Some(project) = project_of(before_last(rf, '#')) else {
+    let Some(project) = project_of(split_ref(rf).0) else {
         logline(&format!(
             "adopt-prs: PR {rf} is {class}, but no project here maps its repo"
         ));
@@ -287,11 +286,11 @@ fn covered(cx: &Ctx, rf: &str, class: &str) -> Option<String> {
 /// so it waits for the remote or the map to name it.
 fn head_of(full: &str, rf: &str, project: &str) -> Result<String, String> {
     let dir = pr_dir(rf, project);
-    if full != rf && ref_forge(rf, &dir).1 != before_last(full, '#') {
+    if full != rf && ref_forge(rf, &dir).1 != split_ref(full).0 {
         let at = if dir.is_empty() { "no checkout" } else { &dir };
         return Err(format!(
             "neither a remote of {at} nor the project map names {}, so its bare ref would read another forge",
-            before_last(full, '#')
+            split_ref(full).0
         ));
     }
     let r = forge_pr(&["view", rf, &dir, "headRefOid", ".headRefOid"], false);

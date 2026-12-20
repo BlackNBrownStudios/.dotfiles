@@ -8,7 +8,7 @@
 //! call a requeue, never a pass; a list it cannot read, or an item it could not read, stamps nothing
 //! and says why in the log (so_gh_pr_files names its reason).
 
-use super::sys::{before_last, forge_pr, is_repo_ref, last_line, logline, pr_dir, ref_forge};
+use super::sys::{forge_pr, is_repo_ref, last_line, logline, pr_dir, ref_forge, split_ref};
 use crate::ask::scope::{with_tag, TAG};
 use crate::ask::sys::{run, Opt};
 use crate::call::need;
@@ -16,7 +16,6 @@ use crate::dispatch::key_text;
 use crate::dispatch::op::{item, line, Ops};
 use crate::dispatch::pace::has_tag;
 use crate::json::Value;
-use crate::sessions::bucket::after_last;
 
 /// The item's tags with `needs:workflow-scope` added when its PR changes a workflow and the tag is
 /// not there yet; None otherwise, a Forgejo PR included (the scope is a gh token's).
@@ -38,14 +37,14 @@ pub fn workflow_scope(it: &Value, pr: &str) -> Option<String> {
         return unstamped(format!("no item read for PR {pr}"));
     }
     let repo = if is_repo_ref(pr) {
-        before_last(pr, '#').to_string()
+        split_ref(pr).0.to_string()
     } else {
         origin_repo(&dir)
     };
     if !repo.contains('/') {
         return unstamped(format!("PR {pr} names no repo here"));
     }
-    let n = after_last(pr, "#");
+    let n = split_ref(pr).1;
     let remote = forge_pr(&["repo-remote", &dir, &repo], false);
     let remote = remote.out.trim_end_matches('\n');
     let files = forge_pr(&["files", &repo, n, &dir, remote], true);

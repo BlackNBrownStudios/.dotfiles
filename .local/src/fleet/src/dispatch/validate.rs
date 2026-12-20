@@ -19,14 +19,13 @@
 //! `validate_slug` is pr-slug.sh's validate_item_slug, which agent-land's bash still names the item
 //! by: tests/unit/pr_slug.bats and the tests here pin the same names, so the two cannot drift.
 
-use super::sys::{before_last, item_state, logline, show, TOOL};
+use super::sys::{item_state, logline, show, split_ref, TOOL};
 use crate::ask::sys::{run, Opt};
 use crate::call::say;
 use crate::dispatch::op::{item, text_out, Ops};
 use crate::dispatch::{key_text, shell_text};
 use crate::json::Value;
 use crate::queue::hold::whole_ref;
-use crate::sessions::bucket::after_last;
 
 /// The bash verb's refusal of a call it cannot read: a shell's usage exit.
 const EX_ARGS: i32 = 2; // mechanism: cmd_validate's `return 2`, which agent-land's validate_gate reads
@@ -100,13 +99,17 @@ fn file(a: &Ask) -> i32 {
         return 1;
     };
     let vslug = validate_slug(&a.slug, &a.head);
-    if matches!(item_state(&vslug).as_str(), "queued" | "running" | "review") {
+    if crate::queue::store::ACTIVE.contains(&item_state(&vslug).as_str()) {
         say(TOOL, &format!("validate: {vslug} is filed already"));
         return 0;
     }
     let task = brief(a, &vslug, &plan_land_args(&it));
     let project = shell_text(it.at("project"));
-    let title = format!("check(validate): {}, {}", a.slug, after_last(&a.pr, "/"));
+    let title = format!(
+        "check(validate): {}, {}",
+        a.slug,
+        a.pr.rsplit_once('/').map_or(a.pr.as_str(), |(_, r)| r)
+    );
     let words = [
         "agent-queue",
         "add",
@@ -202,12 +205,7 @@ pub fn fj_pr_read(fj: &str, n: &str) -> String {
 /// git and its API, since gh reads the GitHub mirror, whose same number is another PR
 /// (validate-ar-6542-8475223e failed .dotfiles-private#5 so).
 fn read_steps(a: &Ask) -> String {
-    let (n, repo, head, slug) = (
-        after_last(&a.pr, "#"),
-        before_last(&a.pr, '#'),
-        &a.head,
-        &a.slug,
-    );
+    let ((repo, n), head, slug) = (split_ref(&a.pr), &a.head, &a.slug);
     if a.fj.is_empty() {
         return format!(
             "1. Work at the PR's head {head}. Your worktree is cut from it; if `git rev-parse HEAD` differs, run `gh pr checkout {n} -R {repo} --detach`.\n\
@@ -226,7 +224,7 @@ fn read_steps(a: &Ask) -> String {
 /// plan_land_args, dropped for a partial landing.
 pub fn brief(a: &Ask, vslug: &str, land: &str) -> String {
     let (pr, slug, why) = (&a.pr, &a.slug, &a.why);
-    let (n, repo) = (after_last(pr, "#"), before_last(pr, '#'));
+    let (repo, n) = split_ref(pr);
     let (land, part) = if a.partial {
         ("", " --partial")
     } else {
