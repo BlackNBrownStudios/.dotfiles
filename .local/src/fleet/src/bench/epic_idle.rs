@@ -334,18 +334,8 @@ impl<'a> Ctx<'a> {
             vec![format!("running {slug}")]
         } else if !holds.is_empty() {
             holds
-        } else if st == "review" {
-            let pr = i
-                .map(|i| i.at("pr"))
-                .filter(|v| v.truthy())
-                .map_or(String::new(), |v| format!(" ({})", v.text()));
-            let check = i.and_then(|i| self.validate_step(i));
-            [
-                vec![format!("review {slug}{pr}")],
-                wait,
-                check.into_iter().collect(),
-            ]
-            .concat()
+        } else if let Some(i) = i.filter(|_| st == "review") {
+            self.review_steps(i, wait)
         } else if !wait.is_empty() {
             wait
         } else if let Some(q) = qafter {
@@ -358,6 +348,21 @@ impl<'a> Ctx<'a> {
         } else {
             vec![self.rest(r, i, &g)]
         }
+    }
+
+    /// An item in review: `review <slug> (<pr>)`, then the open asks it waits on (a merge ask among
+    /// them), then its second agent's check.
+    fn review_steps(&self, i: &Value, wait: Vec<String>) -> Vec<String> {
+        let pr = Some(i.at("pr"))
+            .filter(|v| v.truthy())
+            .map_or(String::new(), |v| format!(" ({})", v.text()));
+        let head = format!("review {}{pr}", field(i, "slug"));
+        [
+            vec![head],
+            wait,
+            self.validate_step(i).into_iter().collect(),
+        ]
+        .concat()
     }
 
     /// `queued <slug>, #<place> of <all queued>`.
@@ -384,7 +389,7 @@ impl<'a> Ctx<'a> {
             .copied()
             .or_else(|| {
                 let mut vs: Vec<&Value> = self.active.values().filter(linked).copied().collect();
-                vs.sort_by_key(|v| field(*v, "slug"));
+                vs.sort_by_key(|v| field(v, "slug"));
                 vs.first().copied()
             })?;
         let vs = field(v, "slug");
