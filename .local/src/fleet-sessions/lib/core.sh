@@ -349,8 +349,7 @@ pass_store() {
     --close-self "${CLOSE_SELF:-}" --gate-workflows "$FLEET_GATE_WORKFLOWS" --gate-steps "$FLEET_GATE_LINE_STEPS" \
     --train-branch "$FLEET_TRAIN_BRANCH" --slot-label "$FLEET_SLOT_LABEL" --queue-label "$FLEET_QUEUE_LABEL" \
     --urgent-label "$FLEET_URGENT_LABEL" --ci-lib "$SESSIONS_BIN/../lib/pr-ci.sh" \
-    --so-lib "$SESSIONS_BIN/../lib/session-outcomes.sh" --map "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" \
-    --panel-lib "$SESSIONS_BIN/../lib/fleet-worker-panel.sh" \
+    --map "${SO_PROJECT_MAP:-$HOME/.config/shared-hooks/project-map.json}" --panel-lib "$SESSIONS_BIN/../lib/fleet-worker-panel.sh" \
     --ttl "$FLEET_MAIN_TTL" --base-ttl "$FLEET_BASE_TTL" --idle-min "$FLEET_GREEN_IDLE_MIN" \
     --gated-re "${BOARD_GATED_RE:?plan-phases.sh is not sourced}" -- "$@"
 }

@@ -24,9 +24,7 @@ pub struct Pass<'a> {
     pub urgent_label: &'a str,
     /// pr-ci.sh, the one home of the CI verdict (CI_JQ) and the unstarted-job rule.
     pub ci_lib: &'a str,
-    /// session-outcomes.sh, the one home of a checkout's PR-store key (so_checkout_store_key).
-    pub so_lib: &'a str,
-    /// The project map so_checkout_store_key reads (SO_PROJECT_MAP).
+    /// The project map remote::checkout_store_key reads for the store's Forgejo host (SO_PROJECT_MAP).
     pub map: &'a str,
     /// fleet-worker-panel.sh, the one home of a branch's ahead paths (ahead_paths).
     pub panel_lib: &'a str,

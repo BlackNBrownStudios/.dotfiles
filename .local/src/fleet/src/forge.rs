@@ -6,6 +6,9 @@
 //! - `forge-remote CHECKOUT`: `<remote> HOST/OWNER/REPO`;
 //!   forge-remote fails 1 for GitHub, 2 for Forgejo-canonical with no remote on a listed host.
 //! - `marked`, `canonical`, `failover-on CHECKOUT`: exit 0 or 1. `repo-name`, `failover-file CHECKOUT`.
+//! - `store-key MAP KEY`: so_store_key, the key the PR store lists a repo under. `checkout-key MAP
+//!   CHECKOUT`: so_checkout_store_key, that key for a checkout, rc 1 when it has none. MAP is the
+//!   project map whose `forges.forgejo` names the store's Forgejo host.
 //! - `auth REPO`: the token on stdout; rc 1 no token, rc 2 a host not listed, why on stderr.
 //! - `get REPO PATH [CURL ARG...]`: one call, curl's stderr and exit code, the body on stdout.
 //! - `pages REPO PATH [MAX]`, `statuses REPO SHA`: every item, one JSON array.
@@ -24,7 +27,7 @@ use agent_core::forge::api::{self, Client, Curl, Fail};
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
 
 fn usage(msg: &str) -> i32 {
-    eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, marked, canonical, repo-name, failover-file, failover-on, auth, get, pages, statuses, pr, checks)");
+    eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, marked, canonical, repo-name, failover-file, failover-on, store-key, checkout-key, auth, get, pages, statuses, pr, checks)");
     EX_USAGE
 }
 
@@ -160,6 +163,28 @@ fn local_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
             one()?;
             println!("{}", remote::failover_file(&rest[0], &state()).display());
             Ok(0)
+        }
+        "store-key" => {
+            need(verb, rest, 2)?;
+            let map = std::path::Path::new(&rest[0]);
+            println!(
+                "{}",
+                remote::store_key(&rest[1], &remote::store_host(map), &Hosts::from_env())
+            );
+            Ok(0)
+        }
+        "checkout-key" => {
+            need(verb, rest, 2)?;
+            let map = std::path::Path::new(&rest[0]);
+            Ok(
+                match remote::checkout_store_key(&rest[1], &Hosts::from_env(), &state(), map) {
+                    Some(k) => {
+                        println!("{k}");
+                        0
+                    }
+                    None => 1,
+                },
+            )
         }
         _ => api_verb(verb, rest),
     }
