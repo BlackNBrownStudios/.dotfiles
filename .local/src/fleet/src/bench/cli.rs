@@ -1096,9 +1096,12 @@ const SWITCHES: [&str; 15] = [
 ];
 
 pub fn run(args: &[String]) -> i32 {
-    match Call::parse(args, &[&SWITCHES[..], &sources_cmd::NO_READS].concat())
-        .map_err(Fail::Usage)
-        .and_then(|c| models_cmd::op(&c).unwrap_or_else(|| dispatch(&c)))
+    match Call::parse(
+        args,
+        &[&SWITCHES[..], &sources_cmd::SOURCE_SWITCHES].concat(),
+    )
+    .map_err(Fail::Usage)
+    .and_then(|c| models_cmd::op(&c).unwrap_or_else(|| dispatch(&c)))
     {
         Ok(code) => code,
         Err(Fail::Usage(e)) => {

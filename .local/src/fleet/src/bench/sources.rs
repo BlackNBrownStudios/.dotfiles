@@ -1,4 +1,4 @@
-//! fleet-bench sources (lib/kpi.sh gathers the reads): every claude-acct source over the last
+//! fleet-bench sources (sources_read.rs takes the reads): every claude-acct source over the last
 //! queue window, and which source each session and each landed item spent from. `report` is
 //! source_attr's object, `brief` is sources_json (that object without its per-session map) and
 //! `table` is the table `sources` prints and the scorecard carries. Each prints what the jq it
@@ -30,7 +30,7 @@ use std::path::Path;
 
 type R<T> = Result<T, String>;
 
-/// What the bash gathered. `None` is a read that failed (a `--no-` switch, or text that is no JSON
+/// What sources_read.rs read. `None` is a read that failed (its command did not exit 0, or text that is no JSON
 /// of the kind it reads), which the object's `read` says and the numbers it feeds read as null.
 pub struct Inputs {
     pub now: i64,
@@ -436,7 +436,7 @@ fn who<'a>(rows: &[Value], harnesses: &'a HashMap<String, Value>) -> R<Who<'a>> 
     Ok(Who { acct, harnesses })
 }
 
-/// source_attr's object over what the bash read; `Err` where its jq failed.
+/// source_attr's object over what sources_read.rs read; `Err` where its jq failed.
 pub fn report(i: &Inputs) -> R<Value> {
     let none: Vec<Value> = Vec::new();
     let rows = i.rows.as_ref().unwrap_or(&none);
