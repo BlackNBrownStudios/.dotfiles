@@ -1,8 +1,7 @@
 //! Plan P148's ops: the jq and awk of one depth-2 or depth-3 fleet-bench function each (chain,
 //! core, findings, reds, review, scorecard), whose reads stay bash. The logic lives in its domain
 //! module; an arm reads the flags and stdin and prints. A jq that ran once per input value runs
-//! once per value on stdin here, so empty stdin prints nothing, as jq did. An op it does not know
-//! goes on to band4 (P150), as the dispatch line has no room for one more.
+//! once per value on stdin here, so empty stdin prints nothing, as jq did.
 
 use super::{
     first_at, flags_only, json_flag, need, print, print_lines, stdin_values, text_of, values_of,
@@ -66,7 +65,7 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
             let (w, ci) = (values_of(c, "--stats")?, values_of(c, "--ci")?);
             print_lines(&stats::bench_stats(&w, ci).map_err(Fail::Read)?)?;
         }
-        _ => return super::band4::op(c),
+        _ => return Ok(false),
     }
     Ok(true)
 }

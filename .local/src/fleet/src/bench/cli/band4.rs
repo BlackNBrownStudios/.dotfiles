@@ -150,20 +150,16 @@ fn lenient(text: &str) -> Option<Value> {
 /// keep: the stdin values of one type, compact, as `jq -ce 'arrays'` or `'objects'`.
 fn keep(c: &Call) -> Result<(), Fail> {
     flags_only(c, &["--type"])?;
-    let want = need(c, "--type")?;
-    let kept: Vec<Value> = stdin_values()?
-        .into_iter()
-        .filter(|v| match want {
-            "array" => matches!(v, Value::Arr(_)),
-            "object" => matches!(v, Value::Obj(_)),
-            _ => false,
-        })
-        .collect();
-    if !matches!(want, "array" | "object") {
-        return Err(Fail::Usage(format!(
-            "keep: --type is array or object, not {want}"
-        )));
-    }
+    let want: fn(&Value) -> bool = match need(c, "--type")? {
+        "array" => |v| matches!(v, Value::Arr(_)),
+        "object" => |v| matches!(v, Value::Obj(_)),
+        t => {
+            return Err(Fail::Usage(format!(
+                "keep: --type is array or object, not {t}"
+            )))
+        }
+    };
+    let kept: Vec<Value> = stdin_values()?.into_iter().filter(want).collect();
     if kept.is_empty() {
         return Err(Fail::No);
     }

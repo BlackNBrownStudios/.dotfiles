@@ -8,6 +8,7 @@ use super::prom::nest;
 use super::scorecard::run_rows;
 use super::vals::round1;
 use crate::json::{self, cmp, num, Value};
+use agent_core::fmt::tenth_hours;
 use std::cmp::Ordering;
 
 /// What the report reads: the window's ends (epoch seconds), whether `--to` set its end, the
@@ -21,16 +22,6 @@ pub struct Reads<'a> {
     pub merges: &'a str,
     pub runs: Option<&'a str>,
     pub queue: &'a Value,
-}
-
-/// JQ_LIB's `dur`: seconds as hours past an hour, else minutes.
-fn dur(v: &Value) -> String {
-    let x = v.f();
-    if x >= 3600.0 {
-        format!("{}h", num(round1(x / 3600.0)))
-    } else {
-        format!("{}m", num((x / 60.0).round()))
-    }
 }
 
 fn gt0(v: &Value) -> bool {
@@ -126,7 +117,7 @@ fn merge_lines(text: &str, a: f64, b: f64, h: f64, out: &mut Vec<String>) -> Res
             }
         }
     }
-    seen.sort_by(|x, y| x.0.as_bytes().cmp(y.0.as_bytes()));
+    seen.sort_by(|x, y| x.0.cmp(y.0));
     out.push(if !seen.is_empty() {
         let each = seen
             .iter()
@@ -152,8 +143,13 @@ fn merge_lines(text: &str, a: f64, b: f64, h: f64, out: &mut Vec<String>) -> Res
 fn quantiles(wait: &Value, p: &str) -> Option<String> {
     let w = wait.at(p);
     let (a, b) = (w.at("0.5"), w.at("0.9"));
-    (!matches!(a, Value::Null) && !matches!(b, Value::Null))
-        .then(|| format!("finished jobs waited p50 {}, p90 {} (24h)", dur(a), dur(b)))
+    (!matches!(a, Value::Null) && !matches!(b, Value::Null)).then(|| {
+        format!(
+            "finished jobs waited p50 {}, p90 {} (24h)",
+            tenth_hours(a.f()),
+            tenth_hours(b.f())
+        )
+    })
 }
 
 fn pool_lines(s: &Value, at: &str, wait: &Value, pools: &[String], out: &mut Vec<String>) {
@@ -170,7 +166,7 @@ fn pool_lines(s: &Value, at: &str, wait: &Value, pools: &[String], out: &mut Vec
         }
         let old = m("cc:pool_oldest_wait_seconds").at(p);
         if old.truthy() {
-            l += &format!(", oldest {}", dur(old));
+            l += &format!(", oldest {}", tenth_hours(old.f()));
         }
         if let Some(q) = quantiles(wait, p) {
             l += &format!("; {q}");
@@ -220,7 +216,7 @@ pub fn text(r: &Reads) -> Result<String, String> {
     .iter()
     .flat_map(|k| live_keys(s.at(k)))
     .collect();
-    pools.sort_by(|x, y| x.as_bytes().cmp(y.as_bytes()));
+    pools.sort();
     pools.dedup();
     let mut out = vec![
         format!(
@@ -239,7 +235,7 @@ pub fn text(r: &Reads) -> Result<String, String> {
     }
     if let Value::Obj(kv) = &wait {
         let mut keys: Vec<&String> = kv.iter().map(|(k, _)| k).collect();
-        keys.sort_by(|x, y| x.as_bytes().cmp(y.as_bytes()));
+        keys.sort();
         keys.dedup();
         for p in keys.into_iter().filter(|p| !pools.contains(p)) {
             if let Some(q) = quantiles(&wait, p) {

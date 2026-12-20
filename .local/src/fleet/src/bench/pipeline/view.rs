@@ -2,6 +2,7 @@
 //! (chain.sh's `cmd_pipeline` and `pipeline_check`). Each keeps the jq it replaced: a field jq
 //! interpolates is shown as jq shows it, a padded column never cuts its value.
 
+use crate::bench::kpi::dash;
 use crate::json::{cmp, head, join_cell, num, Value};
 use std::cmp::Ordering;
 
@@ -12,14 +13,6 @@ fn m(v: &Value) -> String {
         Some(x) if x >= 1440.0 => format!("{}d", num((x / 144.0).round() / 10.0)),
         Some(x) if x >= 60.0 => format!("{}h", num((x / 6.0).round() / 10.0)),
         _ => format!("{}m", v.text()),
-    }
-}
-
-/// cmd_pipeline's `c`: a count, "-" for none.
-fn c(v: &Value) -> String {
-    match v {
-        Value::Null => "-".into(),
-        v => v.text(),
     }
 }
 
@@ -55,28 +48,20 @@ fn gt(a: &Value, b: &Value) -> bool {
 
 /// One step or stage row of the table.
 fn row(r: &Value) -> String {
-    let name = format!("{}         ", c_raw(id(r)));
+    let name = format!("{}         ", join_cell(id(r)));
     format!(
         "{} {:>5} {:>9} {:>5} {:>7} {:>11} {:>11} {:>10} {:>5} {:>7}",
         head(&name, 8),
-        c(r.at("wip")),
+        dash(r.at("wip")),
         m(r.at("age_p50_min")),
         m(r.at("age_p90_min")),
         m(r.at("oldest_min")),
-        format!("{}/{}", c(r.at("in_1h")), c(r.at("out_1h"))),
-        format!("{}/{}", c(r.at("in_24h")), c(r.at("out_24h"))),
+        format!("{}/{}", dash(r.at("in_1h")), dash(r.at("out_1h"))),
+        format!("{}/{}", dash(r.at("in_24h")), dash(r.at("out_24h"))),
         m(r.at("dwell_p50_min")),
         m(r.at("dwell_p90_min")),
         m(r.at("bound")),
     )
-}
-
-/// `null + "   "` is the spaces alone.
-fn c_raw(v: &Value) -> String {
-    match v {
-        Value::Null => String::new(),
-        v => v.text(),
-    }
 }
 
 fn gates(g: &Value) -> Option<String> {
@@ -126,8 +111,8 @@ fn promote(p: &Value) -> String {
     }
     s += &format!(
         "; queued {} against a low water of {}",
-        c(p.at("queued")),
-        c(p.at("low_water"))
+        dash(p.at("queued")),
+        dash(p.at("low_water"))
     );
     if p.at("why_top").len() > 0.0 {
         let most = p.at("why_top").items().iter().map(|w| {
@@ -266,11 +251,11 @@ fn growth(all: &[&Value], out: &mut Vec<String>) {
 /// Drift, doors, the day's outcomes, loops, exits, the dispatch gates and promotions.
 fn counts_24h(pl: &Value, out: &mut Vec<String>) {
     let zero = Value::Num(0.0);
-    let dash = Value::Str("-".into());
+    let none = Value::Str("-".into());
     out.push(format!(
         "drift: {} queue items the record and the queue folders place apart (it sees queue items from {})",
-        c(pl.at("drift")),
-        pl.or("items_since", &dash).text()
+        dash(pl.at("drift")),
+        pl.or("items_since", &none).text()
     ));
     let doors = pl.at("doors_24h");
     out.push(if matches!(doors, Value::Null) {

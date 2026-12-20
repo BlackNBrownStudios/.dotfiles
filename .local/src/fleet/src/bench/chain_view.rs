@@ -45,7 +45,7 @@ pub fn queue_kv(wants: &Value) -> String {
     let share = if total.as_f64() == Some(0.0) {
         "0".to_string()
     } else {
-        num((wants.at("unstamped").f() / total.f() * 1000.0).round() / 1000.0)
+        super::kpi::round_to(wants.at("unstamped").f() / total.f(), 3).text()
     };
     format!("wants_unstamped={share}")
 }
@@ -103,7 +103,7 @@ pub fn held(chain: Option<&Value>, bars: &str, trust: &str) -> String {
 
 /// chain_json's cut: the KPI table's entries whose key is one of `keys` (space-separated).
 pub fn pick_keys(table: &Value, keys: &str) -> Value {
-    let ks: Vec<&str> = keys.split(' ').collect();
+    let ks: Vec<&str> = super::kpi::split(keys).collect();
     match table {
         Value::Obj(kv) => Value::Obj(
             kv.iter()
