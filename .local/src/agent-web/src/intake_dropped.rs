@@ -26,7 +26,7 @@ impl Cache {
         self.0.clear();
     }
 
-    async fn gathered(&self) -> Arc<Gathered> {
+    async fn gathered(&self) -> Result<Arc<Gathered>, String> {
         self.0
             .get_if(
                 (),
@@ -34,17 +34,18 @@ impl Cache {
                 |g| g.errors.is_empty(),
             )
             .await
-            .unwrap_or_else(|e| {
-                Arc::new(Gathered {
-                    errors: vec![hub_core::display::Shown::note(&e)],
-                    ..Gathered::default()
-                })
-            })
     }
 }
 
-pub async fn get(State(s): State<Shared>, Query(q): Query<HashMap<String, String>>) -> Json<Value> {
-    let g = s.dropped.gathered().await;
+pub async fn get(
+    State(s): State<Shared>,
+    Query(q): Query<HashMap<String, String>>,
+) -> crate::ApiResult<Json<Value>> {
+    let g = s
+        .dropped
+        .gathered()
+        .await
+        .map_err(|e| crate::bad(axum::http::StatusCode::BAD_GATEWAY, e))?;
     let keys = Keys::of(&q, "d");
     let (mut rows, mut table) = keys.view::<Line>().summary(&g.rows);
     table::page(
@@ -53,5 +54,7 @@ pub async fn get(State(s): State<Shared>, Query(q): Query<HashMap<String, String
         keys.page(),
         hub_core::layout::page_rows("flow/inbox"),
     );
-    Json(json!({"rows": rows, "errors": g.errors, "table": table}))
+    Ok(Json(
+        json!({"rows": rows, "errors": g.errors, "table": table}),
+    ))
 }

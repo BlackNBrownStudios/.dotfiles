@@ -167,7 +167,7 @@ fn inbox_line(d: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     Ok(one(line_args(argv, verb, a)))
 }
 
-fn line_rows() -> Vec<Def> {
+fn outbox_rows() -> Vec<Def> {
     let on = Record::Intake;
     vec![
         super::row(
@@ -203,6 +203,12 @@ fn line_rows() -> Vec<Def> {
             &["notes outbox restore"],
             outbox_line,
         ),
+    ]
+}
+
+fn inbox_rows() -> Vec<Def> {
+    let on = Record::Intake;
+    vec![
         super::row(
             (
                 "inbox-edit",
@@ -293,7 +299,8 @@ pub(super) fn rows() -> Vec<Def> {
             on, MOVE, &["notes outbox move"], move_line,
         ),
     ];
-    rows.extend(line_rows());
+    rows.extend(outbox_rows());
+    rows.extend(inbox_rows());
     rows
 }
 
