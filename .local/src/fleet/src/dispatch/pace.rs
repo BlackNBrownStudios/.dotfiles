@@ -4,9 +4,14 @@
 use super::key_text;
 use crate::json::Value;
 
-/// A number as awk's `-v` hands it to arithmetic: its value, 0 for a text that is none.
+/// A number as awk's `-v` hands it to arithmetic: its value, 0 for a text that is none (`inf` and
+/// `nan` are text to awk, so 0). Not awk's numeric-prefix read: the callers pass whole numbers.
 fn num(s: &str) -> f64 {
-    s.trim().parse().unwrap_or(0.0)
+    s.trim()
+        .parse()
+        .ok()
+        .filter(|n: &f64| n.is_finite())
+        .unwrap_or(0.0)
 }
 
 /// Whether `load` plus `pending`, over `cores`, is above `max` per core (`over_pace`). No cores is
@@ -23,10 +28,11 @@ pub fn has_tag(it: &Value, tag: &str) -> bool {
 }
 
 /// Whether the item's project is one of `projects` (a space-separated list; DISPATCH_CLUSTER_PROJECTS),
-/// the work the cluster's state gates. An item with no project is none of them.
+/// the work the cluster's state gates. Words split on any whitespace. An item with no project is none of
+/// them (the bash matched an empty project against a list with a double space: a quirk, dropped).
 pub fn cluster_item(it: &Value, projects: &str) -> bool {
     let p = key_text(it, "project");
-    !p.is_empty() && projects.split(' ').any(|w| w == p)
+    !p.is_empty() && projects.split_whitespace().any(|w| w == p)
 }
 
 /// Whether agent-queue marked the item `short`: in a class under its classes.json min_live.
@@ -77,6 +83,8 @@ mod tests {
         // a text that is no number reads 0, as awk's -v did; no cores is never over
         assert!(!over_pace("-", "10", "0", "0.8"));
         assert!(!over_pace("9", "0", "0", "0.8"));
+        assert!(!over_pace("inf", "10", "0", "0.8"));
+        assert!(!over_pace("nan", "10", "0", "0.8"));
     }
 
     #[test]
@@ -100,6 +108,7 @@ mod tests {
         let it = v(r#"{"project":"home-k3s"}"#);
         assert!(cluster_item(&it, "home-k3s other"));
         assert!(cluster_item(&it, "other home-k3s"));
+        assert!(cluster_item(&it, "other\thome-k3s\nx"));
         // NEGATIVE CONTROL: a part of a name, an empty list and an item with no project are none
         assert!(!cluster_item(&it, "home-k3s-lab"));
         assert!(!cluster_item(&it, "k3s"));

@@ -376,6 +376,14 @@ mod tests {
     }
 
     #[test]
+    fn the_item_ops_refuse_a_call_missing_what_they_name_before_reading_stdin() {
+        assert_eq!(run(&args(&["item-tag"])), 64);
+        assert_eq!(run(&args(&["item-tag", "a", "b"])), 64);
+        assert_eq!(run(&args(&["cluster-item"])), 64);
+        assert_eq!(run(&args(&["short-item", "extra"])), 64);
+    }
+
+    #[test]
     fn other_room_with_no_readable_map_is_no_room_not_a_refusal() {
         let none = "/nonexistent/harnesses.json";
         assert_eq!(run(&args(&["other-room", "--harnesses", none])), 1);
