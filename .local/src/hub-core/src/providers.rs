@@ -9,8 +9,6 @@
 //! never kept, and is never shown as all clear: no rows reads as an error, and a feed that could
 //! not be read is an `unreachable` row (dashboards.md rule 6).
 
-use std::path::{Path, PathBuf};
-
 use serde::{Deserialize, Serialize};
 
 use crate::display::Shown;
@@ -218,40 +216,23 @@ pub fn parse(code: i32, out: &str, now: i64) -> Providers {
     }
 }
 
-/// Where this machine keeps the last answer: hub's cache dir.
-pub fn cache_path() -> PathBuf {
-    crate::jobs::Paths::from_env().cache.join("providers.json")
-}
-
-/// Kept for `KEEP_SECS` only when provider-status answered.
+/// Kept for `KEEP_SECS` only when provider-status answered; `kept::read::<Providers>()` reads it.
 impl crate::kept::Kept for Providers {
+    const FILE: &'static str = "providers.json";
+    const KEEP_SECS: i64 = KEEP_SECS;
+    fn fresh(runner: &dyn Runner, now: i64) -> Self {
+        let argv = ["provider-status".to_string(), "--json".to_string()];
+        match runner.output(&argv) {
+            Ok((code, out)) => parse(code, &out, now),
+            Err(e) => Providers::failed(e),
+        }
+    }
     fn at(&self) -> i64 {
         self.at
     }
     fn whole(&self) -> bool {
         self.error.is_none()
     }
-}
-
-/// The answer kept at `path` while it is younger than `KEEP_SECS`, else a fresh run of
-/// provider-status, kept there when it answered (`kept::read_or`).
-pub fn read_with(runner: &dyn Runner, path: &Path, now: i64) -> Providers {
-    crate::kept::read_or(path, now, KEEP_SECS, || {
-        let argv = ["provider-status".to_string(), "--json".to_string()];
-        match runner.output(&argv) {
-            Ok((code, out)) => parse(code, &out, now),
-            Err(e) => Providers::failed(e),
-        }
-    })
-}
-
-/// This machine's answer: the kept one, or provider-status run now.
-pub fn read() -> Providers {
-    read_with(
-        &crate::session_actions::System,
-        &cache_path(),
-        crate::jobs::now(),
-    )
 }
 
 #[cfg(test)]
@@ -339,14 +320,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
 
         let failing = fake(Err("provider-status: not found"));
-        assert!(read_with(&failing, &path, 1000).error.is_some());
+        assert!(crate::kept::read_with::<Providers>(&failing, &path, 1000)
+            .error
+            .is_some());
         assert!(!path.exists(), "a failure is not kept");
 
         let ok = fake(Ok((1, OUT)));
-        assert_eq!(read_with(&ok, &path, 1000).rows.len(), 3);
-        assert_eq!(read_with(&ok, &path, 1000 + KEEP_SECS - 1).at, 1000);
+        assert_eq!(
+            crate::kept::read_with::<Providers>(&ok, &path, 1000)
+                .rows
+                .len(),
+            3
+        );
+        assert_eq!(
+            crate::kept::read_with::<Providers>(&ok, &path, 1000 + KEEP_SECS - 1).at,
+            1000
+        );
         assert_eq!(*ok.calls.borrow(), 1, "a kept answer is not asked again");
-        assert_eq!(read_with(&ok, &path, 1000 + KEEP_SECS).at, 1000 + KEEP_SECS);
+        assert_eq!(
+            crate::kept::read_with::<Providers>(&ok, &path, 1000 + KEEP_SECS).at,
+            1000 + KEEP_SECS
+        );
         assert_eq!(*ok.calls.borrow(), 2, "a stale answer is asked again");
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -17,8 +17,6 @@
 //! Both commands take seconds, so the machine that renders a surface runs them at most once per
 //! `KEEP_SECS` for every surface on it (a file under `~/.cache/hub`); a failed read is never kept.
 
-use std::path::{Path, PathBuf};
-
 use serde::{Deserialize, Serialize};
 
 use crate::costs::{self, Eval};
@@ -83,7 +81,7 @@ pub struct Lane {
 }
 
 fn pct(v: Option<f64>) -> String {
-    v.map_or_else(|| "-".into(), |v| format!("{:.0}%", v * 100.0))
+    v.map_or_else(|| "-".into(), crate::jobpods::percent)
 }
 
 fn dash(s: &str) -> String {
@@ -305,36 +303,19 @@ pub fn gather(runner: &dyn Runner, now: i64) -> Lanes {
     }
 }
 
-/// Where this machine keeps the last read: hub's cache dir.
-pub fn cache_path() -> PathBuf {
-    crate::jobs::Paths::from_env()
-        .cache
-        .join("agent-lanes.json")
-}
-
-/// Kept for `KEEP_SECS` only when both sources answered.
+/// Kept for `KEEP_SECS` only when both sources answered; `kept::read::<Lanes>()` reads it.
 impl crate::kept::Kept for Lanes {
+    const FILE: &'static str = "agent-lanes.json";
+    const KEEP_SECS: i64 = KEEP_SECS;
+    fn fresh(runner: &dyn Runner, now: i64) -> Self {
+        gather(runner, now)
+    }
     fn at(&self) -> i64 {
         self.at
     }
     fn whole(&self) -> bool {
         self.errors.is_empty()
     }
-}
-
-/// The read kept at `path` while it is younger than `KEEP_SECS`, else a fresh one, kept there
-/// when both sources answered (`kept::read_or`).
-pub fn read_with(runner: &dyn Runner, path: &Path, now: i64) -> Lanes {
-    crate::kept::read_or(path, now, KEEP_SECS, || gather(runner, now))
-}
-
-/// This machine's lanes: the kept read, or both commands run now.
-pub fn read() -> Lanes {
-    read_with(
-        &crate::session_actions::System,
-        &cache_path(),
-        crate::jobs::now(),
-    )
 }
 
 #[cfg(test)]

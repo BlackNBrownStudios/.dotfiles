@@ -88,7 +88,7 @@ const PROVIDERS_WAIT: std::time::Duration = std::time::Duration::from_secs(2); /
 
 pub(crate) async fn providers() -> Arc<Providers> {
     let fill = async {
-        let read = off(hub_core::providers::read);
+        let read = off(hub_core::kept::read::<hub_core::providers::Providers>);
         match PROVIDERS.get_if((), read, |p| p.error.is_none()).await {
             Ok(p) => p,
             Err(e) => Arc::new(Providers::failed(e)),

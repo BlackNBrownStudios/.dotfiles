@@ -850,7 +850,9 @@ impl App {
             "runners" => self.fleet = Some(hub_core::fleet::files(&paths)),
             "shepherd" => self.shepherd_once(),
             "lanes" => {
-                self.polls.lanes.got(hub_core::agent_lanes::read());
+                self.polls
+                    .lanes
+                    .got(hub_core::kept::read::<hub_core::agent_lanes::Lanes>());
             }
             _ => {}
         }
@@ -1433,7 +1435,9 @@ impl App {
         if self.polls.providers.read.want() {
             let tx = self.tx.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(Msg::Providers(Box::new(hub_core::providers::read())));
+                let _ = tx.send(Msg::Providers(Box::new(hub_core::kept::read::<
+                    hub_core::providers::Providers,
+                >())));
             });
         }
     }
@@ -1443,7 +1447,9 @@ impl App {
         if self.polls.lanes.read.want() {
             let tx = self.tx.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(Msg::Lanes(Box::new(hub_core::agent_lanes::read())));
+                let _ = tx.send(Msg::Lanes(Box::new(hub_core::kept::read::<
+                    hub_core::agent_lanes::Lanes,
+                >())));
             });
         }
     }

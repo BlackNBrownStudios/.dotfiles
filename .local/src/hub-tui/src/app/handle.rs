@@ -128,6 +128,15 @@ impl App {
                     self.read_trader();
                 }
             }
+            // Read beside each Infra read, and while Sessions > Lanes is shown: no re-read here.
+            Msg::Providers(p) => {
+                self.polls.providers.got(*p);
+                self.polls.providers.read.done();
+            }
+            Msg::Lanes(l) => {
+                self.polls.lanes.got(*l);
+                self.polls.lanes.read.done();
+            }
             _ => {}
         }
     }
@@ -156,7 +165,9 @@ impl App {
                     self.read_costs();
                 }
             }
-            m @ (Msg::Settings(_) | Msg::Trader(_)) => self.handle_polled(m),
+            m @ (Msg::Settings(_) | Msg::Trader(_) | Msg::Providers(_) | Msg::Lanes(_)) => {
+                self.handle_polled(m)
+            }
             Msg::Schedules(s) => {
                 let id = self.selected_schedule().map(schedules::row_id);
                 self.schedules = Some(*s);
@@ -212,14 +223,6 @@ impl App {
                 if self.infra_page_read.done() {
                     self.read_infra_page();
                 }
-            }
-            Msg::Providers(p) => {
-                self.polls.providers.got(*p);
-                self.polls.providers.read.done();
-            }
-            Msg::Lanes(l) => {
-                self.polls.lanes.got(*l);
-                self.polls.lanes.read.done();
             }
             Msg::Infra(i) => {
                 self.infra = Some(*i);

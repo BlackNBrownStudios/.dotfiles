@@ -471,8 +471,22 @@ impl App {
             // other inner tabs draw while it is read or failed.
             (Tab::Projects | Tab::Tasks, ..) => self.project_open_page(w),
             (Tab::Flow, ..) => self.queue_page(now, w, win),
+            (Tab::Sessions, b, _) => self.sessions_inner_page(b.as_ref(), now, w),
+            _ => self.reads_body(now, w),
+        };
+        (lines, sections)
+    }
+
+    /// The Sessions inner tab shown, under its strip: Runners, Shepherd, Lanes, else Sessions.
+    fn sessions_inner_page(
+        &self,
+        b: Option<&Boards>,
+        now: i64,
+        w: usize,
+    ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
+        match self.sessions_inner {
             // Runners: the runners' table, or one runner's page, under the strip.
-            (Tab::Sessions, ..) if self.sessions_inner == "runners" => {
+            "runners" => {
                 let (mut l, at) = match (&self.fleet_page, &self.fleet) {
                     (Some(name), _) => (
                         fleettab::runner_page(name, self.fleet_runner.as_ref(), self.p, now, w),
@@ -490,7 +504,7 @@ impl App {
                 (l, at.into_iter().map(|(s, i)| (s, i + 1)).collect())
             }
             // Shepherd: what the shepherd's pass owes and who holds its lease, under the strip.
-            (Tab::Sessions, ..) if self.sessions_inner == "shepherd" => {
+            "shepherd" => {
                 let (mut l, at) = match &self.shepherd {
                     None => self.reading("the shepherd's ledger"),
                     Some(d) => (
@@ -508,17 +522,15 @@ impl App {
                 (l, at)
             }
             // Lanes: each harness and model's canary grade beside its real work, under the strip.
-            (Tab::Sessions, ..) if self.sessions_inner == "lanes" => {
+            "lanes" => {
                 let mut l = crate::lanestab::page(self.polls.lanes.data.as_ref(), self.p, w);
                 l.insert(0, self.sessions_strip(w));
                 (l, vec![("lanes", 1)])
             }
             // One row per session (its controls, stage and ETA), the selected one's detail and
             // the asks, under the strip; the changes are Log's.
-            (Tab::Sessions, b, _) => self.sessions_page(b.as_ref(), now, w),
-            _ => self.reads_body(now, w),
-        };
-        (lines, sections)
+            _ => self.sessions_page(b, now, w),
+        }
     }
 
     /// "Reading <what>..." as a page with no sections, while the read it waits for is out.
