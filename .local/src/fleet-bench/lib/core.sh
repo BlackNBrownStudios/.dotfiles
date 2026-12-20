@@ -335,11 +335,8 @@ main() {
     respond) shift; cmd_respond "$@" ;;
     loop) shift; cmd_loop "$@" ;;
     throughput) shift; if [ "${1:-}" = --check ]; then shift; throughput_check "$@"; else cmd_throughput "$@"; fi ;;
-    waits) shift; cmd_waits "$@" ;;
-    flow) shift; cmd_flow "$@" ;;
     forecast) shift; cmd_forecast "$@" ;;
     epics) shift; cmd_epics "$@" ;;
-    vs) shift; cmd_vs "$@" ;;
     queue) shift; cmd_queue "$@" ;;
     requests) shift; cmd_requests "$@" ;;
     models) shift; cmd_models "$@" ;;

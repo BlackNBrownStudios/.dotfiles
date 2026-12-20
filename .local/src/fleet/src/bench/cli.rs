@@ -128,6 +128,7 @@ mod leadops;
 mod models_cmd;
 mod report;
 mod sources_cmd;
+mod verbs_cmd;
 mod worktrees_cmd;
 
 pub use crate::call::EX_USAGE;
@@ -333,7 +334,7 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
             let (feed, items) = (first_at(c, "--feed")?, first_at(c, "--items")?);
             print(&board::tree(&feed, &items, t))?;
         }
-        _ if findings_cmd::op(c)? => {}
+        _ if findings_cmd::op(c)? || verbs_cmd::op(c)? => {}
         _ if sample_op(c)? || eta::op(c)? || prom_op(c)? || bash_fns::op(c)? || band4::ops(c)? => {}
         _ if super::reds_ops::op(c)? || report::op(c)? || super::rules_ops::op(c)? => {}
         op if op.starts_with("review-") => review_op(c)?,
