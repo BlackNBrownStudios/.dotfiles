@@ -5,9 +5,11 @@
 
 load common
 
-# real_git: the sandbox's bin stubs git; these cases need the real one (sub_fixture does the same).
+# real_git: the sandbox's bin stubs git; these cases need the real one (sub_fixture does the same). The sandbox's
+# agent-queue stays on PATH, so the gate's row_worker reads the sandbox store, never the PATH one (ar-10893).
 real_git() {
-  export PATH="${PATH#"$SANDBOX/bin:"}"
+  mkdir -p "$SANDBOX/queue-bin" && ln -sf "$SANDBOX/bin/agent-queue" "$SANDBOX/queue-bin/agent-queue"
+  export PATH="$SANDBOX/queue-bin:${PATH#"$SANDBOX/bin:"}"
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 }
 
