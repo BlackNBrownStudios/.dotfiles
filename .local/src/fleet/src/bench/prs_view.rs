@@ -53,21 +53,25 @@ fn why(p: &Value) -> String {
     let checks = p.at("checks").as_str().unwrap_or("");
     let conflict = p.at("mergeable").as_str() == Some("CONFLICTING");
     let owner = p.at("owner");
-    let mut w = Vec::new();
+    let mut w: Vec<String> = Vec::new();
     match checks {
-        "FAILURE" | "ERROR" => w.push("checks red"),
-        "PENDING" | "EXPECTED" => w.push("checks pending"),
+        "FAILURE" | "ERROR" => w.push("checks red".into()),
+        "LANE" => w.push(format!(
+            "waiting on the Landing lane (#{})",
+            p.at("lane_holder").text()
+        )),
+        "PENDING" | "EXPECTED" => w.push("checks pending".into()),
         _ => {}
     }
     if conflict {
-        w.push("conflicts");
+        w.push("conflicts".into());
     }
     if checks == "SUCCESS"
         && !conflict
         && owner.at("state").as_str() == Some("running")
         && *owner.at("human_merges") != Value::Bool(true)
     {
-        w.push("green, not landed");
+        w.push("green, not landed".into());
     }
     w.join(", ")
 }
@@ -219,6 +223,12 @@ mod tests {
             "2 unowned branches\nRED o/r b2 (agent) idle 9h\nRED o/r b1 (agent) idle 3h\n"
         );
         assert_eq!(check_text(&doc(), "aged").unwrap(), "");
+    }
+
+    #[test]
+    fn why_names_the_landing_lane_holder() {
+        let p = json::parse(r#"{"checks":"LANE","lane_holder":4012}"#).unwrap();
+        assert_eq!(why(&p), "waiting on the Landing lane (#4012)");
     }
 
     #[test]

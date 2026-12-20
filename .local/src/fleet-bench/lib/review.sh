@@ -202,12 +202,13 @@ cmd_sections() {
 
 # prs_search -> one {ref, branch, title, draft, created, updated, commit, mergeable, checks, url} per
 # open PR; commit is the last commit's date, which idle is measured from (updated moves on a comment, a
-# label or CI churn); checks is the rollup state (SUCCESS, FAILURE, ERROR, PENDING, EXPECTED) or NONE
+# label or CI churn); checks is the rollup state (SUCCESS, FAILURE, ERROR, PENDING, EXPECTED) or NONE, and
+# contexts its first 100 checks and statuses (prs.rs reads the Landing lane from them)
 prs_search() {
   timeout 60 gh api graphql --paginate -F q="$BENCH_PRS_QUERY" -f query="$PRS_GRAPHQL" \
     --jq '.data.search.nodes[] | select(.number) | {ref: "\(.repository.nameWithOwner)#\(.number)", branch: .headRefName, title, draft: .isDraft,
       created: .createdAt, updated: .updatedAt, commit: .commits.nodes[0].commit.committedDate, mergeable, merge_queue: .isInMergeQueue, url,
-      checks: (.commits.nodes[0].commit.statusCheckRollup.state // "NONE")}'
+      checks: (.commits.nodes[0].commit.statusCheckRollup.state // "NONE"), contexts: .commits.nodes[0].commit.statusCheckRollup.contexts}'
 }
 
 # prs_mergeable <owner/repo#N> -> true, false or null: one REST read of the PR's mergeable, which makes
@@ -284,7 +285,8 @@ prs_branches() {
 # landed it (a live item is no proof of progress: 30 such PRs sat 1 to 6 days after the 2026-12-13 forge
 # outage, every watch reading their item as at work; one the human merges, pr_owner human or a legal-pr or auth-pr item, waits on the human), or red checks
 # or a conflict with no running or queued item on it (a queued one is the fix waiting its turn), and never
-# one in GitHub's merge queue, which lands it with no session (ar-10350); else
+# one in GitHub's merge queue, which lands it with no session (ar-10350), and never one pending only on the
+# Landing lane while the open PR holding it is classed on its own row (checks LANE, bench/lane.rs, ar-10620); else
 # aged: a draft, or a PR opened before the last pr_window_d days, that no running or
 # queued item works (a backlog the human decides on, not a fresh stall, but never unlisted); else none.
 # A PR whose repo is a project the human turned off is class off whatever its state, so pr-stranded and

@@ -31,7 +31,9 @@ load 'run'
   agent-queue set canary-codex model=sol >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item canary-codex on codex (sol), the harness it is pinned to'
-  assert_called 'model-lane log --item canary-codex --task canary: fix the menu --lane eval --by human --harness codex --picked sol --ran sol'
+  assert_called 'model-lane log --item canary-codex --task canary: fix the menu --lane eval --by human --picked sol --ran sol --harness codex'
+  # NEGATIVE CONTROL (ar-10710): a headline with no type(area): prefix logs no role, never a guessed one
+  assert_not_called '--role'
   f=$(qitem running canary-codex)
   assert_equal "$(qfield "$f" agent) $(qfield "$f" routed)" 'codex '
   # A pinned item with no model is skipped with the reason, never a failed start on every pass.
