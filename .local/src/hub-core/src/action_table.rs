@@ -160,6 +160,11 @@ pub(crate) const fn req(name: &'static str, kind: Kind) -> Param {
     }
 }
 
+/// A param as the request sent it, or empty: the writer words what an empty one means.
+pub(crate) fn arg(a: &Args, name: &str) -> String {
+    a.get(name).cloned().unwrap_or_default()
+}
+
 /// What a row's build reads: the runner, its sessions read, a runner's conf KIND, the clock, the
 /// holds, the fleet state's sessions and a session's cwd (a test, or the hub's fake, swaps each).
 pub struct Ctx<'a> {
@@ -238,37 +243,18 @@ impl Def {
     }
 }
 
-const TARGET: Param = Param {
-    name: "target",
-    kind: Kind::Target,
-    required: true,
-};
-const ACCOUNT: Param = Param {
-    name: "account",
-    kind: Kind::Word,
-    required: true,
-};
+const TARGET: Param = req("target", Kind::Target);
+const ACCOUNT: Param = req("account", Kind::Word);
 const ON_SESSION: &[Param] = &[TARGET];
 const ON_SESSION_TO_ACCOUNT: &[Param] = &[TARGET, ACCOUNT];
 /// A watch by its file name, which `watch-companion-loop` checks against its registry.
-const WATCH: Param = Param {
-    name: "target",
-    kind: Kind::Word,
-    required: true,
-};
+const WATCH: Param = req("target", Kind::Word);
 /// The watch to recheck, or none for every tripped one.
 const WATCH_OR_TRIPPED: &[Param] = &[Param {
     required: false,
     ..WATCH
 }];
-const WATCH_BY_PR: &[Param] = &[
-    WATCH,
-    Param {
-        name: "pr",
-        kind: Kind::Pr,
-        required: true,
-    },
-];
+const WATCH_BY_PR: &[Param] = &[WATCH, req("pr", Kind::Pr)];
 
 fn session_def(a: Action) -> Def {
     Def {
@@ -325,32 +311,12 @@ fn cmd(argv: &[&str]) -> Step {
     }
 }
 
-const NAME: Param = Param {
-    name: "target",
-    kind: Kind::Word,
-    required: true,
-};
+const NAME: Param = req("target", Kind::Word);
 const ON_NAME: &[Param] = &[NAME];
-const SERVER: Param = Param {
-    name: "server",
-    kind: Kind::Word,
-    required: false,
-};
-const LINE: Param = Param {
-    name: "line",
-    kind: Kind::Text,
-    required: true,
-};
-const WHY: Param = Param {
-    name: "why",
-    kind: Kind::Text,
-    required: true,
-};
-const TEXT: Param = Param {
-    name: "text",
-    kind: Kind::Text,
-    required: true,
-};
+const SERVER: Param = opt("server", Kind::Word);
+const LINE: Param = req("line", Kind::Text);
+const WHY: Param = req("why", Kind::Text);
+const TEXT: Param = req("text", Kind::Text);
 
 /// Run now: a oneshot runner's pass starts without waiting for it to end (the page answers at
 /// once and the runner page shows the run); a persistent one is restarted, which is how its next
@@ -634,64 +600,17 @@ fn sentinel_rows() -> [Def; 4] {
 }
 
 /// The project's name and its notes profile, which every `notes projects` row takes.
-const ON_PROJECT: [Param; 2] = [
-    Param {
-        name: "target",
-        kind: Kind::Word,
-        required: true,
-    },
-    Param {
-        name: "profile",
-        kind: Kind::Word,
-        required: true,
-    },
-];
+const ON_PROJECT: [Param; 2] = [req("target", Kind::Word), req("profile", Kind::Word)];
 const SPRINT_LOCK: &[Param] = &[
     ON_PROJECT[0],
     ON_PROJECT[1],
-    Param {
-        name: "hours",
-        kind: Kind::Hours,
-        required: true,
-    },
-    Param {
-        name: "queue",
-        kind: Kind::Word,
-        required: false,
-    },
+    req("hours", Kind::Hours),
+    opt("queue", Kind::Word),
 ];
-const STAGE: &[Param] = &[
-    ON_PROJECT[0],
-    ON_PROJECT[1],
-    Param {
-        name: "stage",
-        kind: Kind::Word,
-        required: true,
-    },
-];
-const TARGET_PROMISE: &[Param] = &[
-    ON_PROJECT[0],
-    ON_PROJECT[1],
-    Param {
-        name: "promise",
-        kind: Kind::Target,
-        required: true,
-    },
-];
-const RELEASE: &[Param] = &[
-    ON_PROJECT[0],
-    ON_PROJECT[1],
-    Param {
-        name: "level",
-        kind: Kind::Word,
-        required: false,
-    },
-];
-const ON_SETTING: &[Param] = &[Param {
-    name: "target",
-    kind: Kind::Word,
-    required: true,
-}];
+const STAGE: &[Param] = &[ON_PROJECT[0], ON_PROJECT[1], req("stage", Kind::Word)];
+const TARGET_PROMISE: &[Param] = &[ON_PROJECT[0], ON_PROJECT[1], req("promise", Kind::Target)];
+const RELEASE: &[Param] = &[ON_PROJECT[0], ON_PROJECT[1], opt("level", Kind::Word)];
+const ON_SETTING: &[Param] = &[req("target", Kind::Word)];
 
 /// The `queue` of a sprint lock that queues the patch after the last sprint queued, rather than
 /// naming a version (`--queue` with no value).

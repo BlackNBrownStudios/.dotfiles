@@ -50,11 +50,6 @@ const SWITCH: &[Param] = &[
 /// `at` is the hand switch an `undo` takes back (`Mode::undo_at`).
 const MODE: &[Param] = &[req("mode", Kind::Word), opt("at", Kind::Word)];
 
-/// A param as the request sent it, or empty: the writer words what an empty one means.
-fn arg(a: &Args, name: &str) -> String {
-    a.get(name).cloned().unwrap_or_default()
-}
-
 /// A task from the human. `queue::add_argv` owns the checks and the defaults (an empty mode or
 /// priority is a high oneshot). agent-queue's exit `HELD` is an answer, not a refusal: the board
 /// took the add as a row gated on another, and what it printed says where. Adding is the human's
