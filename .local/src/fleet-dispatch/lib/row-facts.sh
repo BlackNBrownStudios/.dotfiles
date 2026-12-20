@@ -794,7 +794,7 @@ cmd_candidates() {
         while IFS=$'\t' read -r key text; do
           [ -n "$key" ] || continue
           case "$text" in '- [ ]'*) ;; *) continue ;; esac
-          [ -z "$draft" ] || in_draft-scope "$scope" "$key" || continue
+          [ -z "$draft" ] || in_draft_scope "$scope" "$key" || continue
           plan=${PLN["$name"$'\t'"$lane"$'\t'"$key"]:-0}
           [ "$plan" = 0 ] || [ "${SUGGEST:-0}" = 1 ] || continue
           row_off_set "$name" "$key" "$text"; off=$OFF kind=$KIND

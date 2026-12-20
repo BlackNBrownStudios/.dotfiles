@@ -1012,7 +1012,7 @@ t3_rows() {
         [ -n "$key" ] || continue
         n=$(( n + 1 ))
         case "$text" in '- [ ]'*) ;; *) continue ;; esac
-        [ -z "$draft" ] || in_draft-scope "$scope" "$key" || continue
+        [ -z "$draft" ] || in_draft_scope "$scope" "$key" || continue
         row_tier_set "$text"; t=$TIER
         [ -z "$t" ] || [ "$t" = 3 ] || continue
         body=${text#- \[ \] }
