@@ -3,9 +3,11 @@
 //! a phase on stdin, `<key>\t...` a line in and `<key>\t<answer>` a line out, so `add --plan` calls
 //! it once a pass: phase-takes (`<key>\t<phase name>` in, the rows it takes space-separated out, a
 //! line only for a phase that takes one) and plan-phase-title (`<key>\t<phases>\t<name>` in, its title out).
+//! The checklist reads plan-phases.sh wraps: plan-phases, plan-superseded, plan-pointer, plan-canon, plan-rows-due,
+//! plan-phase-list and plan-headings (NUL-separated paths in, `<path>\t<heading>` out).
 //!
 //! Exit: 0 done (the answer on stdout); 1 a refusal (plan-epic-settle's file or id, a plan-epic-propose that
-//! filed nothing: its sentence on stdout either way); 3 a plan-epic-settle with an old id whose plan has no `epic: <old>` line; 64 a bad call.
+//! filed nothing: its sentence on stdout either way; plan-superseded's no; plan-rows-due's 1 a phase open or no rows:, 2 superseded, 3 a deferred phase); 3 a plan-epic-settle with an old id whose plan has no `epic: <old>` line; 64 a bad call.
 
 use super::addops::stdin_text;
 use super::cli::EX_NO;
@@ -15,7 +17,7 @@ use crate::json::{self, Value};
 use crate::plans;
 use std::path::Path;
 
-pub(crate) const OPS: [(&str, &[&str]); 9] = [
+pub(crate) const OPS: [(&str, &[&str]); 16] = [
     ("plan-epic", &[]),
     ("plan-epic-new", &[]),
     ("plan-epic-verdicts", &["--board", "--log"]),
@@ -25,6 +27,13 @@ pub(crate) const OPS: [(&str, &[&str]); 9] = [
     ("plan-phase-title", &["--plan"]),
     ("phase-takes", &[]),
     ("epic-plans", &["--dirs"]),
+    ("plan-phases", &[]),
+    ("plan-superseded", &[]),
+    ("plan-pointer", &[]),
+    ("plan-canon", &[]),
+    ("plan-rows-due", &[]),
+    ("plan-phase-list", &[]),
+    ("plan-headings", &[]),
 ];
 
 /// A file's text as `cat` gives it: nothing for one that cannot be read. Not plans::read, which takes
@@ -208,6 +217,24 @@ fn keyed(text: &str, answer: impl Fn(&str) -> Option<String>) -> Vec<String> {
         .collect()
 }
 
+fn home() -> String {
+    std::env::var("HOME").unwrap_or_default()
+}
+
+/// plan-headings' answer: `<path>\t<heading>` for each NUL-separated path on stdin whose plan has a
+/// heading, in order; a path that is not a file is left out.
+fn headings(stdin: &[u8]) -> Vec<String> {
+    stdin
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .filter_map(|p| {
+            let path = String::from_utf8_lossy(p);
+            let h = plans::heading(&plans::read(&path)?)?;
+            Some(format!("{path}\t{h}"))
+        })
+        .collect()
+}
+
 pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     let w = |i: usize, what: &str| c.word(i, what);
     Ok(match c.op.as_str() {
@@ -239,6 +266,18 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
             lines(keyed(&stdin_text(&c.op)?, |l| title(h.as_deref(), l)))
         }
         "phase-takes" => lines(keyed(&stdin_text(&c.op)?, takes)),
+        "plan-phases" => lines([plans::counts(w(0, "a plan file")?).join("\t")]),
+        "plan-superseded" => i32::from(!plans::superseded(w(0, "a plan file")?)),
+        "plan-pointer" => lines(
+            plans::pointer(w(0, "a plan file")?, &home()).map(|(plan, n)| format!("{plan}\t{n}")),
+        ),
+        "plan-canon" => lines([plans::canon(w(0, "a plan file")?, &home())]),
+        "plan-rows-due" => match plans::rows_due(w(0, "a plan file")?) {
+            Ok(ids) => lines(ids),
+            Err(rc) => rc,
+        },
+        "plan-phase-list" => lines([Value::Arr(plans::phase_list(w(0, "a plan file")?)).to_json()]),
+        "plan-headings" => lines(headings(&c.stdin_bytes()?)),
         "epic-plans" => lines(
             super::epicplans::read(n, c.need("--dirs")?)
                 .iter()
@@ -436,6 +475,25 @@ mod tests {
         assert_eq!(
             std::fs::read(&bad).unwrap(),
             b"# p\nepic: new epic(x): caf\xe9\n"
+        );
+    }
+
+    #[test]
+    fn the_plan_reads_answer_as_the_bash_readers_did() {
+        let s = Scratch::new("planfile-reads");
+        let p = s.0.join("p.md");
+        write(&p, "# Plan one\n## Phases\n- [x] a\n- [ ] b\n");
+        let f = p.to_string_lossy();
+        let canon = s.0.join("canon.md");
+        write(&canon, "# C\n## Phases\n- [ ] x\n");
+        let stub = s.0.join("stub.md");
+        write(&stub, &format!("Phase 02 of {}.\n", canon.display()));
+        let input = format!("{f}\0{}\0/no/such.md\0", stub.display());
+        assert_eq!(headings(input.as_bytes()), [format!("{f}\tPlan one")]);
+        assert_eq!(plans::counts(&f).join("\t"), "1\t2\tb");
+        assert_eq!(
+            plans::pointer(&stub.to_string_lossy(), "/h").map(|(_, n)| n),
+            Some(2)
         );
     }
 

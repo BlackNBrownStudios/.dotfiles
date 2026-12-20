@@ -240,7 +240,7 @@ MD
   assert_output '[]'
 }
 
-@test "the store's plan-facts reads a plan as plan_phases and plan_phase_list do (items.rs plan_facts twins plan-phases.sh)" {
+@test "the store's plan-facts reads a plan as plan_phases and plan_phase_list do (one parse, crate::plans)" {
   mkdir -p "$SANDBOX/c"
   local f="$SANDBOX/plan.md" p done total next _word plist plj
   for body in \
@@ -401,9 +401,8 @@ MD
   local items='[{plan:"/a/p.md"},{task:"Phase 2 of /a/p.md"},{task:"Phases 2 and 3 of the plan ~/x/p.md: go"},{from:"canary",task:"Phase 1 of /a/p.md"},
     {task:"Execute /a/p.md"},{task:"phase 2: see /a/p.md"},{plan:""},{task:"Phase 2 of /a/q.md"}]'
   # which of these hold a plan's phases (holds_plan, holds_any_plan) is owners.rs's, tested there
-  # names_plan, and the split epics_json's join reads it by (plan_names once per item, names_base per plan; ar-8853)
+  # names_plan; the epics join reads it in Rust (Item::names_base, ar-8853)
   assert_equal "$(jq -nc "$PLAN_ITEMS_JQ $items"' | map(names_plan("/b/p.md"))')" '[true,true,true,false,true,true,false,false]'
-  assert_equal "$(jq -nc "$PLAN_ITEMS_JQ $items"' | map(plan_names | names_base("p.md"))')" '[true,true,true,false,true,true,false,false]'
 }
 
 @test "end to end: phase_runner names the session running the item that holds the open phase, and nothing else (ar-1497)" {
@@ -722,6 +721,28 @@ MD
   # a plan with a body of its own that opens the same way is not a stub
   { cat "$SANDBOX/s.md"; seq 1 60; } > "$SANDBOX/long.md"
   [ -z "$(plan_pointer "$SANDBOX/long.md")" ]
+}
+
+@test "plan_rows_due, plan_canon and plan_headings read through the store ops with the old exit codes and lines" {
+  . "$REPO_ROOT/.local/lib/plan-phases.sh"
+  local d="$SANDBOX/rd"; mkdir -p "$d"
+  printf '# done\nrows: ab-2, AB-1\n## Phases\n- [x] one\n' > "$d/done.md"
+  printf '# open\nrows: ab-1\n## Phases\n- [x] one\n- [ ] two\n' > "$d/open.md"
+  printf '# norows\n## Phases\n- [x] one\n' > "$d/norows.md"
+  printf '# sup\n\nSuperseded by other.md\nrows: ab-1\n## Phases\n- [ ] one\n' > "$d/sup.md"
+  printf '# def\nrows: ab-1\n## Phases\n- [x] one\n- [-] two\n' > "$d/def.md"
+  run plan_rows_due "$d/done.md"; assert_success; assert_output "$(printf 'ab-1\nab-2')"
+  run plan_rows_due "$d/open.md"; assert_failure 1
+  run plan_rows_due "$d/norows.md"; assert_failure 1
+  run plan_rows_due "$d/missing.md"; assert_failure 1
+  run plan_rows_due "$d/sup.md"; assert_failure 2
+  run plan_rows_due "$d/def.md"; assert_failure 3
+  printf 'Phase 2 of %s.\n' "$d/done.md" > "$d/stub.md"
+  run plan_canon "$d/stub.md"; assert_output "$(realpath "$d/done.md")"
+  run plan_canon "$d/open.md"; assert_output "$d/open.md"
+  printf '%s\0%s\0%s\0' "$d/open.md" "$d/missing.md" "$d/stub.md" > "$d/paths"
+  run bash -c ". '$REPO_ROOT/.local/lib/plan-phases.sh'; plan_headings < '$d/paths'"
+  assert_output "$d/open.md	open"
 }
 
 @test "phases_word: no plan, a missing recorded plan, plan mode before the plan is written, no checklist, a count (ar-2368, ar-3918)" {

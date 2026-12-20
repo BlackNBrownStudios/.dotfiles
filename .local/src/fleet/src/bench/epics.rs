@@ -13,6 +13,7 @@
 use super::{kpi, sample};
 use crate::clock;
 use crate::json::{self, Value};
+use crate::queue::owners::Item;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -91,37 +92,6 @@ fn or_empty(v: &Value, k: &str) -> String {
     }
 }
 
-/// PLAN_ITEMS_JQ `plan_names`: an item's plan file name (none with no `plan:`) and its task (none
-/// for a canary, which replays a landed phase's task and owns no phase).
-struct Names {
-    b: Option<String>,
-    t: String,
-}
-
-impl Names {
-    fn of(i: &Value) -> Names {
-        let canary = or_empty(i, "from") == "canary";
-        Names {
-            b: last_seg(&or_empty(i, "plan")).map(str::to_string),
-            t: if canary {
-                String::new()
-            } else {
-                or_empty(i, "task")
-            },
-        }
-    }
-
-    /// `names_base($b)`: its plan is that file, or its task names `/<b>`.
-    fn names_base(&self, b: &str) -> bool {
-        self.b.as_deref() == Some(b) || self.t.contains(&format!("/{b}"))
-    }
-
-    /// `names_plan($p)`: names_base of the plan's file name.
-    fn names_plan(&self, file: &str) -> bool {
-        self.names_base(last_seg(file).unwrap_or(""))
-    }
-}
-
 /// `match("/([^/]*?\\.md)"; "g") | .captures[0].string`: each `/<name>.md` in `t`, to the first
 /// `.md` after the slash, left to right.
 fn md_names(t: &str) -> Vec<&str> {
@@ -144,11 +114,11 @@ fn md_names(t: &str) -> Vec<&str> {
 
 /// epics_json's jq `plan_counts`: {<name>: how many items name it}, each item counted once under its
 /// plan: name and each `/<name>.md` in its task.
-fn plan_counts<'n>(keyed: impl IntoIterator<Item = &'n Names>) -> HashMap<String, usize> {
+fn plan_counts<'n>(keyed: impl IntoIterator<Item = &'n Item>) -> HashMap<String, usize> {
     let mut pc = HashMap::new();
     for n in keyed {
-        let mut names: Vec<&str> = n.b.as_deref().into_iter().collect();
-        names.extend(md_names(&n.t));
+        let mut names: Vec<&str> = last_seg(&n.plan).into_iter().collect();
+        names.extend(md_names(task_of(n)));
         names.sort_unstable();
         names.dedup();
         for x in names {
@@ -247,7 +217,7 @@ struct Shared<'a> {
     /// The items of each `<project>:<row>` they came from.
     byrow: HashMap<String, Vec<&'a Value>>,
     /// The items not done (`$act`), with their plan names.
-    act: Vec<(&'a Value, Names)>,
+    act: Vec<(&'a Value, Item)>,
     /// How many plan_keyed active items name each plan file (`$PC`).
     pc: HashMap<String, usize>,
     /// The plans of each epic (`$PE`).
@@ -269,11 +239,11 @@ impl<'a> Shared<'a> {
             let r = or_empty(it, "row");
             r.contains(':').then_some(r)
         });
-        let act: Vec<(&Value, Names)> = i
+        let act: Vec<(&Value, Item)> = i
             .items
             .iter()
             .filter(|it| *it.at("state") != sv("done"))
-            .map(|it| (it, Names::of(it)))
+            .map(|it| (it, Item::from_json(it)))
             .collect();
         let pc = plan_counts(act.iter().map(|(_, n)| n).filter(|n| keyed(n)));
         let pe = keyed_by(i.plans, |p| {
@@ -356,8 +326,17 @@ impl<'a> Shared<'a> {
 }
 
 /// epics_json's jq `plan_keyed`: an item that names a plan by its `plan:` or a `.md` in its task.
-fn keyed(n: &Names) -> bool {
-    n.b.is_some() || n.t.contains(".md")
+fn keyed(n: &Item) -> bool {
+    last_seg(&n.plan).is_some() || task_of(n).contains(".md")
+}
+
+/// PLAN_ITEMS_JQ `plan_names`' task: none for a canary, which replays a landed phase's task and owns no phase.
+fn task_of(n: &Item) -> &str {
+    if n.replay() {
+        ""
+    } else {
+        &n.task
+    }
 }
 
 /// Each open leaf's end on the forecast, from its first open item the forecast ends; none for a
@@ -785,13 +764,14 @@ mod tests {
     #[test]
     fn plan_counts_counts_an_item_once_per_name() {
         let n = [
-            Names {
-                b: Some("a.md".into()),
-                t: "phase of /p/a.md and /p/b.md".into(),
+            Item {
+                plan: "a.md".into(),
+                task: "phase of /p/a.md and /p/b.md".into(),
+                ..Item::default()
             },
-            Names {
-                b: None,
-                t: "/q/b.md".into(),
+            Item {
+                task: "/q/b.md".into(),
+                ..Item::default()
             },
         ];
         let pc = plan_counts(&n);

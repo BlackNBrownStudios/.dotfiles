@@ -19,38 +19,12 @@ plan_store_ready 2>/dev/null || true
 _PP_AQ="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/agent-queue"
 _pp_store() { "$_PP_AQ" store "$@"; }
 
-# The one parse of the checklist: `- [x]` landed and `- [-]` deferred count as done, `- [ ]`
-# does not. Only unindented items are phases; an indented item is a step inside one.
-# mode=count prints "done \t total \t first unchecked"; mode=list prints "state \t name" per
-# phase in file order, state one of done, deferred, open. With sup=1 (a superseded plan, plan_superseded)
-# an unchecked phase is another plan's now: it counts as done, and lists as deferred.
-# Twin: .local/src/fleet/src/plans.rs reads the same checklist for fleet-sessions; change both together.
-_PLAN_PHASES_AWK='
-  FNR == 1 { inp = 0 }
-  /^## / { inp = ($0 ~ /^## Phases([[:space:]]|$)/); next }
-  !inp { next }
-  /^[-*] \[[xX-]\] / {
-    d++; t++
-    if (mode == "list") { n = $0; st = (n ~ /^[-*] \[-\] / ? "deferred" : "done")
-      sub(/^[-*] \[[xX-]\] /, "", n); gsub(/\t/, " ", n); printf "%s\t%s\n", st, n }
-    next
-  }
-  /^[-*] \[ \] / {
-    t++; n = $0; sub(/^[-*] \[ \] /, "", n); gsub(/\t/, " ", n)
-    if (sup) { d++; if (mode == "list") printf "deferred\t%s\n", n; next }
-    if (mode == "list") printf "open\t%s\n", n
-    if (nx == "") nx = n
-  }
-  END { if (mode == "count" && t) printf "%d\t%d\t%s\n", d, t, (nx == "" ? "-" : nx) }'
-
-# plan_phases <plan file> -> "done \t total \t first unchecked". A missing file, no such
-# section, or a section with no checklist lines prints "- \t - \t -". A superseded plan reports every
-# phase done (_plan_sup): every reader of the checklist inherits that, none checks for it itself.
-plan_phases() {
-  local out=""
-  [ -f "$1" ] && out="$(awk -v mode=count -v sup="$(_plan_sup "$1")" "$_PLAN_PHASES_AWK" "$1")"
-  if [ -n "$out" ]; then printf '%s\n' "$out"; else printf -- '-\t-\t-\n'; fi
-}
+# plan_phases <plan file> -> "done \t total \t first unchecked", the one parse of the `## Phases` checklist
+# (crate::plans counts, the store op plan-phases): `- [x]` landed and `- [-]` deferred count as done, `- [ ]` does not,
+# and only unindented items are phases. A missing file, no such section, or a section with no checklist lines prints
+# "- \t - \t -". A superseded plan reports every phase done: every reader of the checklist inherits that, none
+# checks for it itself.
+plan_phases() { _pp_store plan-phases -- "$1"; }
 
 # plan_has_open_phase <plan file> -> succeeds when a phase of the plan is unchecked; a plan with no `## Phases`
 # checklist (or no file) has none. plans_orphaned asks it; whether a plan is live work at all is plan_open.
@@ -60,12 +34,7 @@ plan_has_open_phase() {
 
 # plan_superseded <plan file> -> succeeds when the first line under its `# ` title says `Superseded by`
 # (`~/.local/src/docs/planning.md`, Phases), in any case: its open phases are another plan's now.
-# Twin: .local/src/fleet/src/plans.rs reads the same superseded line for fleet-sessions; change both together.
-_PLAN_SUP_AWK='FNR == 1 { t = 0; seen = 0 } seen { next } !t { t = /^# /; next } /^[[:space:]]*$/ { next }
-  { seen = 1; if (tolower($0) ~ /^[>*_ ]*superseded by/) print FILENAME }'
-plan_superseded() {
-  [ -f "$1" ] && [ -n "$(awk "$_PLAN_SUP_AWK" "$1")" ]
-}
+plan_superseded() { _pp_store plan-superseded -- "$1"; }
 
 # plan_left <plan file> -> how many phases are not done yet (0 once all are, and for a superseded plan), or
 # "-" with no checklist: the one "all phases done" test, `[ "$(plan_left "$f")" = 0 ]`.
@@ -74,9 +43,6 @@ plan_left() {
   IFS=$'\t' read -r d t _ < <(plan_phases "$1")
   if [ "$t" = - ]; then echo -; else echo $((t - d)); fi
 }
-
-# _plan_sup <plan file> -> 1 for a superseded plan, else 0: the awk's sup flag.
-_plan_sup() { if plan_superseded "$1"; then echo 1; else echo 0; fi; }
 
 # plan_open <plan file> -> succeeds while the plan is live work: a file, not superseded, and a phase still
 # unchecked, or no checklist and no `## Results` yet (a single-change plan gets one when it lands). A
@@ -97,16 +63,13 @@ plan_open() {
 # `plan:` field (agent-queue add --plan), or a task that names the plan's file (queued by hand). A canary
 # replays a landed phase's task word for word and owns no phase, so its task never names the plan
 # (a canary is filed with no `plan:` field, so that branch needs no guard).
-# names_plan has a Rust copy in .local/src/fleet/src/queue/owners.rs (Item::names_plan) until P7 and P47 of
-# plesa-wlak-me-through-expressive-hamster port these readers: change both together. Whether an item holds a
-# plan's phases (fleet-sessions' read) lives only there (Item::holds_plan, holds_any_plan).
-# plan_names and names_base split names_plan in two, so a caller that tests many plans against many items makes
-# each item's keys once (ar-8853); the epics join that did is Rust now, with its own copy (bench/epics.rs Names).
+# names_plan has a Rust copy in .local/src/fleet/src/queue/owners.rs (Item::names_plan, which fleet-bench's epics
+# join and fleet-sessions read) until row_owned below, fill.sh and plans_orphaned move to a store op: change both
+# together. Whether an item holds a plan's phases (fleet-sessions' read) lives only there (Item::holds_plan, holds_any_plan).
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
 PLAN_ITEMS_JQ='def replay: (.from // "") == "canary";
-  def plan_names: {b: ((.plan // "") | split("/") | last), t: (if replay then "" else (.task // "") end)};
-  def names_base($b): .b == $b or (.t | contains("/" + $b));
-  def names_plan($p): plan_names | names_base($p | split("/") | last);'
+  def names_plan($p): ($p | split("/") | last) as $b | ((.plan // "") | split("/") | last) == $b
+    or (if replay then "" else (.task // "") end | contains("/" + $b));'
 # A jq def, the one rule for who owns a started board row, read by fleet-dispatch's orphan pass and fleet-bench's
 # board_orphan_started so the two agree (ar-6517): an item of $items (active items plus plan_gated_rows) of its owner
 # names it as its `row` or the board:<project>:<id> it came from, or in its `takes` (either owner); or it is a plan
@@ -141,28 +104,13 @@ plan_gated_rows() {
 
 # plan_pointer <plan file> -> "<canonical plan path> TAB <N>" when the file is a pointer stub, whose
 # opening lines say `Phase N of <path>.md` (a phase plan agent-queue wrote into ~/.claude*/plans/),
-# and that plan exists; else nothing. The queue items name the canonical plan, not the stub, and
+# and that plan exists; else nothing (crate::plans pointer). The queue items name the canonical plan, not the stub, and
 # hold its phase numbers, so a stub's open phase is the canonical's phase N. 2026-11-14: three
 # sessions with a stub read LANDED, next phase, while their phases were queue items.
-# fleet-sessions reads stubs in Rust (pointer in .local/src/fleet/src/plans.rs): change both together.
-plan_pointer() {
-  [ -f "$1" ] || return 0
-  local path n
-  # A stub is short (agent-queue writes about ten lines); a longer plan that opens the same way is its own.
-  [ "$(wc -l <"$1")" -le 40 ] || return 0
-  IFS=$'\t' read -r n path < <(awk 'NR <= 8' "$1" | sed -nE '/^Phase ([0-9]+) of ((~|\/)[^(:]*\.md).*$/{s//\1\t\2/p;q;}')
-  [ -n "${path:-}" ] || return 0
-  path="${path/#\~/$HOME}"
-  [ -f "$path" ] || return 0
-  printf '%s\t%s\n' "$(realpath -q -- "$path" || printf '%s' "$path")" "$((10#$n))"
-}
+plan_pointer() { _pp_store plan-pointer -- "$1"; }
 
 # plan_canon <plan file> -> the plan a pointer stub names (plan_pointer), else the file itself.
-plan_canon() {
-  local canon
-  IFS=$'\t' read -r canon _ < <(plan_pointer "$1") || true
-  printf '%s\n' "${canon:-$1}"
-}
+plan_canon() { _pp_store plan-canon -- "$1"; }
 
 # _md_path <text> <ERE> -> the shortest start of <text> that ends in ".md" with <ERE> matching right after it; rc 1
 # with none. Shortest, so a directory with a space in it still reads and a later ".md" in the line is never taken.
@@ -344,13 +292,7 @@ plan_rows() { _pp_store plan-rows -- "$1"; }
 # when a plan's rows close: agent-land once it ticks the last phase, and agent-queue when an item closes ok on a
 # plan already finished (a last phase other work landed, closed by its session or settle_landed; ar-6517).
 # rc 0 with the ids; 1 with a phase open or no rows: line; 2 superseded; 3 a deferred phase (its rows wait).
-plan_rows_due() {
-  local ids
-  ids=$(plan_rows "$1") && [ -n "$ids" ] && [ "$(plan_left "$1")" = 0 ] || return 1
-  ! plan_superseded "$1" || return 2
-  ! plan_phase_list "$1" | jq -e 'any(.[]; .state == "deferred")' >/dev/null || return 3
-  printf '%s\n' "$ids"
-}
+plan_rows_due() { _pp_store plan-rows-due -- "$1"; }
 
 # plan_taken_rows <plan file> -> each board row the plan owns, one a line: what every phase line takes, ticked
 # or not (`takes ucp-2701`, `takes board row ucp-2701`, `takes row ucp-2701`; the store op phase-takes, one
@@ -358,7 +300,7 @@ plan_rows_due() {
 # closes. The one taken-row query: agent-land's loose_gate and the loose-row detector read it.
 plan_taken_rows() {
   [ -f "$1" ] || return 0
-  { awk -v mode=list -v sup=0 "$_PLAN_PHASES_AWK" "$1" | _pp_store phase-takes | cut -f2 | tr ' ' '\n'; plan_rows "$1"; } | sort -u
+  { plan_phase_list "$1" | jq -r '.[] | "\(.state)\t\(.name)"' | _pp_store phase-takes | cut -f2 | tr ' ' '\n'; plan_rows "$1"; } | sort -u
 }
 
 # item_filed_rows <item> -> each agent-lane board row queue item <item> filed in the record's week (KEEP_DAYS in notes-cli ingest.rs), one id
@@ -589,22 +531,10 @@ plan_row_task() {
   printf "Run the open phases of the approved plan %s in order, one PR each, marking each done in the plan's ## Phases." "$1"
 }
 
-# The one heading parse for thousands of plans in one awk (plan_headings, sessions): the first `# ` line outside
-# a leading `---` front matter block and code fences, `#`, `<`, `>` and non-ASCII dropped, spaces squeezed.
-# A phase row's title reads the same heading in Rust (heading and phase_title in .local/src/fleet/src/plans.rs,
-# the store op plan-phase-title): change both together.
-_PLAN_HEADING_AWK='
-  FNR == 1 { fm = 0; fence = 0; if (/^---[[:space:]]*$/) { fm = 1; next } }
-  fm { if (/^---[[:space:]]*$/) fm = 0; next }
-  /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
-  !fence && /^# +[^[:space:]]/ {
-    sub(/^# +/, "")
-    gsub(/[#<>]/, ""); gsub(/[^ -~]/, ""); gsub(/  +/, " "); sub(/^ /, ""); sub(/ $/, "")
-    print FILENAME "\t" $0; nextfile
-  }'
-
-# plan_headings < NUL-separated plan paths -> "path \t heading" per plan that has a heading.
-plan_headings() { LC_ALL=C xargs -0 -r awk "$_PLAN_HEADING_AWK" 2>/dev/null; }
+# plan_headings < NUL-separated plan paths -> "path \t heading" per plan that has a heading (crate::plans heading, the
+# store op plan-headings): the first `# ` line outside a leading `---` front matter block and code fences, `#`, `<`, `>`
+# and non-ASCII dropped, spaces squeezed. One call reads thousands of plans (sessions).
+plan_headings() { _pp_store plan-headings; }
 
 # plan_row_plan <text> -> the plan a plan row's brief names (plan_row_task), whether or not that file
 # still exists (a caller that queues it checks); nothing for any other text.
@@ -626,8 +556,8 @@ _epic_line() {
 }
 
 # plan_phase_list <plan file> -> one compact JSON array [{state, name, n}] in file order, [] when
-# the file or its checklist is missing. `n` is the phase's number, the one numbering every reader
-# of a phase shares (agent-queue's `phases:` and item slugs, fleet-sessions): the line's own
+# the file or its checklist is missing (crate::plans phase_list, the store op plan-phase-list). `n` is the phase's number,
+# the one numbering every reader of a phase shares (agent-queue's `phases:` and item slugs, fleet-sessions): the line's own
 # `P<N>` label when it opens with one (`- [ ] P8 freellmapi ...`), else its place in the
 # checklist. A plan that files P9 above P8 is numbered by its labels, never by position.
 # A sub-phase line (`1b. ...`: a digit, a lowercase letter, a punctuation mark; or `P3b ...`) is numbered by that
@@ -635,19 +565,7 @@ _epic_line() {
 # Lowercase only: `P2P sync` is a phase with a place.
 # The phases below it keep their numbers, so adding a 1b to a plan whose phases are
 # queued shifts no item (lesson 2026-11-09, `phases: 6` read as the ticked "5").
-# Twin: .local/src/fleet/src/plans.rs reads the same phase list for fleet-sessions; change both together.
-# shellcheck disable=SC2016  # literal jq
-PHASE_LIST_JQ='def phase_list: map(split("\t") | {state: .[0], name: (.[1:] | join(" "))})
-      | reduce .[] as $p ({pos: 0, out: []};
-          (($p.name | capture("^(?<l>[0-9]+[a-z])[.:)]") | .l) // ($p.name | capture("^[Pp](?<l>[0-9]+[a-z])([^0-9A-Za-z]|$)") | .l) // null) as $sub
-          | (($p.name | capture("^[Pp](?<l>[0-9]+)([^0-9A-Za-z]|$)") | .l | tonumber) // null) as $lab
-          | if $sub != null then .out += [$p + {n: $sub}]
-            else .pos += 1 | .out += [$p + {n: ($lab // .pos)}] end)
-      | .out;'
-plan_phase_list() {
-  { [ -f "$1" ] && awk -v mode=list -v sup="$(_plan_sup "$1")" "$_PLAN_PHASES_AWK" "$1"; } \
-    | jq -cRn "$PHASE_LIST_JQ"'[inputs] | phase_list'
-}
+plan_phase_list() { _pp_store plan-phase-list -- "$1"; }
 
 # The approved-plan ledger: one JSON line per approval, written only by the ExitPlanMode hook
 # (plan-approved.sh). A session that lasts past PLAN_LEDGER_DAYS is not looked at again.

@@ -83,7 +83,7 @@
 //!     on stdin `handed-item -- ANSWER REL STATE CLONE XR PR DIRTY IN_PR JOB SID ME [ROW]`,
 //!     `superseded-here -- SLUG CLONE PATHS HEAD_AT` and `handed-on -- HOST SLUG CWD CLONE ROW`
 //!     (each exit 1 for no);
-//!   - the plan's held phases, `plan-items`, and the plain op `plan-pointer`: cli/plan_cmd.rs;
+//!   - the plan's held phases, `plan-items`: cli/plan_cmd.rs;
 //!   - the git facts of a row (gitfacts): `git-facts -- DIR EDITED SHELL CHAIN FOREIGN TOPS NAMES`
 //!     and, with the worker's row on stdin, `worker-git-facts -- CLONE SHELL CHAIN NAMES` (each the
 //!     line git_facts printed), `pr-of-head -- DIR BRANCH [HEAD UP]`, `pr-for-head -- DIR BRANCH
@@ -204,7 +204,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "pending-wakes" | "wake-phrase" | "wake-facts" => wakes_op(c),
         "carried-by" => handoffs_op(c),
         "chain-hold" | "dispatch-tag" | "row-plan" | "plan-facts" => items_op(c),
-        "plan-pointer" | "plan-items" => plan_cmd::op(c),
+        "plan-items" => plan_cmd::op(c),
         "row-waits" | "row-asks" | "row-item" => row_cmd::op(c),
         "main-rows" | "checkout-rows" | "shared-rows" => rows_cmd::op(c),
         "remote-panel" => remote_cmd::op(c),
