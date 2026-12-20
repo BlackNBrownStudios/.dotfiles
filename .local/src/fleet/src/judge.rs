@@ -204,12 +204,6 @@ fn first_said(vs: impl Iterator<Item = Value>) -> Value {
         .unwrap_or(empty)
 }
 
-/// An ask-judge reply (verdict.schema.json) as its verdict: `rule`, what decides it (the human
-/// criterion met, or the needed one missing; else the ask's type), `answerable`, `type`, the
-/// criteria that held (`met`), `evidence`, `level` and `level_evidence` (the widest impact),
-/// `human_only` and its evidence, and `reason`, `answer` and `settled_by`. A bundle counts its
-/// worst item. None for any reply the schema does not allow, so a criterion left out can never
-/// read as answerable. The first JSON value of `reply` that is one is taken.
 /// The decision of the widest impact level in `levels` order, the last of them on a tie (jq's
 /// max_by); null with no decision.
 fn widest<'a>(ds: &'a [Value], levels: &[String]) -> &'a Value {
@@ -237,16 +231,30 @@ fn human_only_said(ds: &[Value]) -> Value {
     }))
 }
 
+/// The evidence for the rule `by` over the decisions: each one that decides it (a human criterion
+/// met, a needed one missing); with no rule, every decision's `grounded` evidence.
+fn rule_said(ds: &[Value], by: Option<&String>, is_human: impl Fn(&str) -> bool) -> Value {
+    first_said(
+        ds.iter()
+            .filter(|d| match by {
+                None => true,
+                Some(b) => met(d, b) == &Value::Bool(is_human(b)),
+            })
+            .map(|d| d.at(by.map_or("grounded", String::as_str)).at("evidence").clone()),
+    )
+}
+
+/// An ask-judge reply (verdict.schema.json) as its verdict: `rule`, what decides it (the human
+/// criterion met, or the needed one missing; else the ask's type), `answerable`, `type`, the
+/// criteria that held (`met`), `evidence`, `level` and `level_evidence` (the widest impact),
+/// `human_only` and its evidence, and `reason`, `answer` and `settled_by`. A bundle counts its
+/// worst item. None for any reply the schema does not allow, so a criterion left out can never
+/// read as answerable. The first JSON value of `reply` that is one is taken.
 pub fn derive(reply: &str) -> Option<Value> {
     let human = words("HUMAN_CRITERIA");
     let needed = words("NEEDED_CRITERIA");
     let levels = words("LEVELS");
-    let all: Vec<String> = human
-        .iter()
-        .chain(&needed)
-        .cloned()
-        .chain(["grounded".to_string()])
-        .collect();
+    let all: Vec<String> = [&human[..], &needed[..], &["grounded".to_string()]].concat();
     let v = json::values(reply)
         .into_iter()
         .find(|v| well_formed(v, &all, &levels))?;
@@ -265,14 +273,7 @@ pub fn derive(reply: &str) -> Option<Value> {
         .or_else(|| needed.iter().find(|c| !holds(c)));
     let top = widest(ds, &levels);
     let human_only = holds("external") || !holds("reversible");
-    let evidence = first_said(
-        ds.iter()
-            .filter(|d| match by {
-                None => true,
-                Some(b) => met(d, b) == &Value::Bool(is_human(b)),
-            })
-            .map(|d| d.at(by.map_or("grounded", String::as_str)).at("evidence").clone()),
-    );
+    let evidence = rule_said(ds, by, is_human);
     let human_only_evidence = if human_only {
         human_only_said(ds)
     } else {
