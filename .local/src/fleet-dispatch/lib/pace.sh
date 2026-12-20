@@ -233,13 +233,18 @@ active_items() {
 # with 79 worker sessions (2026-12-07, ar-8066). A name that is not one word of [A-Za-z0-9._-] is left out, so
 # session_live asks about it on its own ssh.
 room_sessions() {
-  local host t i r
+  local host s t i r
   local -a row=() rc=()
   local -A targets=()
   fleet_hosts >/dev/null
   mapfile -t row < <(jq -rs --arg me "${FLEET_HOST:-}" '[.[] | select(.state != "queued" and (.mode // "") != "job" and (.host // "") != "" and .host != $me)
     | .host as $h | (.session // "") | select(test("^[A-Za-z0-9._-]+:[A-Za-z0-9._-]+$")) | "\($h)|\(.)"] | unique[]' <<<"$1" 2>/dev/null)
-  for t in "${row[@]}"; do targets[${t%%|*}]+=" ${t#*|}"; done
+  for t in "${row[@]}"; do
+    s=${t#*|}; host=${t%%|*}
+    # A kick keeps the sessions it found live (KICK_LIVE): its later rounds and serves ask only the ones that started since.
+    if [ "${KICK:-}" = 1 ] && [ -n "${KICK_LIVE["$host|${s%%:*}|${s#*:}"]+x}" ]; then echo "$host|${s%%:*}|${s#*:} 0"
+    else targets[$host]+=" $s"; fi
+  done
   for host in "${!targets[@]}"; do
     mapfile -t rc < <(host_sessions "$host" "${targets[$host]}")
     i=0
