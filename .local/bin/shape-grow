@@ -776,10 +776,11 @@ SEP = ' \t\n;&|(){}'
 
 
 def parse_coupling_conf(text):
-    """COUPLING_CONF -> {'layer': {tool: n}, 'allow': {(from, to)}, 'conf_load': {function}}. A line is
-    `layer <n> <tool>...`, `allow <from> <to>` or `conf-load <function>...`; `#` starts a comment. An
+    """COUPLING_CONF -> {'layer': {tool: n}, 'allow': {(from, to)}, 'conf_load': {function}, 'port': {tool:
+    (bash at start, rust at start, [dir])}, 'port_ratio': float or None}. A line is `layer <n> <tool>...`,
+    `allow <from> <to>`, `conf-load <function>...`, `port <tool> <bash> <rust> <rust dir>...` or `port-ratio <r>`; `#` starts a comment. An
     allow line names two layered tools, the caller in the higher layer: the table only points down."""
-    conf = {'layer': {}, 'allow': set(), 'conf_load': set()}
+    conf = {'layer': {}, 'allow': set(), 'conf_load': set(), 'port': {}, 'port_ratio': None}
     for n, raw, line in conf_lines(text):
         if line[0] == 'layer' and len(line) >= 3 and line[1].isdigit():
             conf['layer'].update((t, int(line[1])) for t in line[2:])
@@ -787,13 +788,20 @@ def parse_coupling_conf(text):
             conf['allow'].add((line[1], line[2]))
         elif line[0] == 'conf-load' and len(line) >= 2:
             conf['conf_load'].update(line[1:])
+        elif line[0] == 'port' and len(line) >= 5 and line[2].isdigit() and line[3].isdigit():
+            conf['port'][line[1]] = (int(line[2]), int(line[3]), [d.rstrip('/') for d in line[4:]])
+        elif line[0] == 'port-ratio' and len(line) == 2 and re.fullmatch(r'[0-9]+(\.[0-9]+)?', line[1]):
+            conf['port_ratio'] = float(line[1])
         else:
-            raise ValueError(f'{COUPLING_CONF}:{n}: not "layer <n> <tool>...", "allow <from> <to>" or '
-                             f'"conf-load <function>...": {raw.strip()}')
+            raise ValueError(f'{COUPLING_CONF}:{n}: not "layer <n> <tool>...", "allow <from> <to>", '
+                             f'"conf-load <function>...", "port <tool> <bash> <rust> <rust dir>..." or "port-ratio <r>": {raw.strip()}')
     for src, dst in sorted(conf['allow']):
         lay = conf['layer']
         if src not in lay or dst not in lay or lay[src] <= lay[dst]:
             raise ValueError(f'{COUPLING_CONF}: allow {src} {dst}: both must have a layer, the caller\'s above the callee\'s')
+    for tool in sorted(conf['port']):
+        if tool not in conf['layer']:
+            raise ValueError(f'{COUPLING_CONF}: port {tool}: the tool has no layer line')
     return conf
 
 
@@ -1083,7 +1091,7 @@ def coupling_hits(files, base, head, cwd):
     if not text:
         return []
     conf = parse_coupling_conf(text)
-    hits = placement_hits(base, head, cwd)
+    hits = placement_hits(base, head, cwd) + port_hits(files, base, head, cwd, conf)
     now = fleet_files(head, cwd, conf['layer'])
     touched = {p for w, p in files} | {w for w, p in files}
     tools = {t: paths for t, paths in now.items() if touched & set(paths)}
@@ -1106,6 +1114,60 @@ def coupling_hits(files, base, head, cwd):
         if n > b_old.get(tool, 0):
             hits.append(('Bash', tool, f'{tool} fleet_bash_lines grew {b_old.get(tool, 0)}->{n} code lines: '
                          'put the new logic in the fleet crate, or delete as many lines of this tool\'s bash'))
+    return hits
+
+
+def rust_code_lines(path, text):
+    """A Rust file's lines of code: not blank, not a `//` comment, above its `#[cfg(test)]` module; a test
+    file split out of its source (rust_tests.is_rust_test_file) has none. Tests are left out so a port
+    that brings its tests is measured on the code it ports."""
+    if is_rust_test_file(path):
+        return 0
+    lines, n = text.split('\n'), 0
+    for i, raw in enumerate(lines):
+        if heads_test_module(lines, i):
+            break
+        s = raw.strip()
+        n += bool(s) and not s.startswith('//')
+    return n
+
+
+def rust_tree_lines(ref, cwd, dirs):
+    """The Rust code lines under <dirs> at <ref>."""
+    r = git(['ls-tree', '-r', '--name-only', '--full-tree', ref, '--'] + dirs, cwd)
+    paths = [p for p in r.stdout.split('\n') if p.endswith('.rs')]
+    texts = blobs(cwd, [f'{ref}:{p}' for p in paths])
+    return sum(rust_code_lines(p, texts[f'{ref}:{p}']) for p in paths)
+
+
+def port_ratio(ref, cwd, tool, start):
+    """(Rust code lines added since the port's start, bash code lines removed since it, their ratio) at <ref>."""
+    bash0, rust0, dirs = start
+    rust = rust_tree_lines(ref, cwd, dirs) - rust0
+    gone = bash0 - bash_lines(tool_texts(ref, cwd, fleet_files(ref, cwd, [tool]))).get(tool, 0)
+    return rust, gone, rust / max(gone, 1)
+
+
+def port_hits(files, base, head, cwd, conf):
+    """`<tool> port`: a change to a tool's Rust dirs that leaves the tool's port ratio (Rust code lines added since
+    its `port` line's start over the tool's bash code lines removed since then) over port-ratio and higher than at
+    <base>. A change that lowers the ratio passes, so deleting bash is always free. Why: the fleet-bash ratchet
+    stops bash growing but never asks a port to delete it; fleet-dispatch took 4,515 lines of Rust against 541 of
+    its bash removed (8.3x) and fleet-bench 9.0x, where the tools whose bash is gone ran 3.3x to 5.1x. Per PR the
+    ratio cannot tell the two apart (median 5.3x either way, measured over 394 PR-tool pairs 2026-12-01..20), so
+    the check is per tool (plan pasted-content-id-a2e3-bash-p-agent-pla-humming-hickey)."""
+    bar, hits = conf['port_ratio'], []
+    if bar is None:
+        return hits
+    paths = {p for w, p in files} | {w for w, p in files}
+    for tool, start in sorted(conf['port'].items()):
+        if not any(p.startswith(d + '/') for p in paths for d in start[2]):
+            continue
+        rust, gone, now = port_ratio(head, cwd, tool, start)
+        was = port_ratio(base, cwd, tool, start)[2]
+        if now > bar and now > was:
+            hits.append(('Bash', tool, f'{tool} port rust +{rust} bash -{max(gone, 0)} since its start, {was:.1f}x->{now:.1f}x, '
+                         f'over {bar:g}x: delete the bash this Rust replaces (its callers too, not a wrapper), or port less here'))
     return hits
 
 
