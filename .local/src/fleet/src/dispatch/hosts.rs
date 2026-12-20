@@ -248,16 +248,7 @@ const KEPT_MIN: i64 = 45; // mechanism: three passes of the dispatch timer, so o
 pub fn verb(args: &[String]) -> i32 {
     let json = args.iter().any(|a| a == "--json");
     let live = args.iter().any(|a| a == "--live");
-    let snap = format!(
-        "{}/hosts.json",
-        std::env::var("FLEET_DISPATCH_STATE")
-            .ok()
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| format!(
-                "{}/.local/state/agentctl/dispatch",
-                std::env::var("HOME").unwrap_or_default()
-            ))
-    );
+    let snap = format!("{}/hosts.json", super::worker::state_dir());
     let min = std::env::var("DISPATCH_KEPT_MIN")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -309,10 +300,7 @@ fn reads_here() -> bool {
     if std::env::var("FLEET_DISPATCH_HOP").is_ok_and(|v| !v.is_empty()) {
         return true;
     }
-    let lease = std::env::var("FLEET_LEASE")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "fleet-lease".to_string());
+    let lease = super::worker::setting("FLEET_LEASE", || "fleet-lease".into());
     crate::ask::sys::run(&[&lease, "held"], &crate::ask::sys::Opt::silent()).code != 1
 }
 

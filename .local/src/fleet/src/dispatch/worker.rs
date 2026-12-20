@@ -25,14 +25,14 @@ pub const OPS: &Ops = &[("workflow-scope-held", &[], 0, |_| {
 })];
 
 /// The environment setting `k`, or what `fallback` builds when it is unset or empty.
-fn setting(k: &str, fallback: impl FnOnce() -> String) -> String {
+pub(super) fn setting(k: &str, fallback: impl FnOnce() -> String) -> String {
     match std::env::var(k) {
         Ok(v) if !v.is_empty() => v,
         _ => fallback(),
     }
 }
 
-fn state_dir() -> String {
+pub(super) fn state_dir() -> String {
     setting("FLEET_DISPATCH_STATE", || {
         let home = std::env::var("HOME").unwrap_or_default();
         format!("{home}/.local/state/agentctl/dispatch")
