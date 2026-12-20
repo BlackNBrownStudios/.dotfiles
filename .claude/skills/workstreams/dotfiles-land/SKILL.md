@@ -93,14 +93,14 @@ The overlay's PRs are on Forgejo, which `gh` cannot reach: open one with the for
 ## Step 3 - merge both, then clean up
 
 The user saying "land it" / "merge these" is durable authorization for the whole task - merge both
-without re-confirming. Both land with `agent-land`, each from its own checkout, on the session's one
+without re-confirming. Both land with `kblab land merge`, each from its own checkout, on the session's one
 queue item: the first with `--partial`, the last without, which closes the item and its row. Never
 `gh pr merge` (forge-guard denies it): agent-land is what records each PR on the item, adds its
 `Item:` line, and fast-forwards the stowed checkout once merged (its `live:` line).
 
 ```bash
-( cd "$WT" && agent-land <private#> --item <slug> --partial )   # --item: the PR is outside the item's repo
-agent-land <public#> --item <slug>              # from the public worktree; add --plan/--phase when a plan has one
+( cd "$WT" && kblab land merge <private#> --item <slug> --partial )   # --item: the PR is outside the item's repo
+kblab land merge <public#> --item <slug>              # from the public worktree; add --plan/--phase when a plan has one
 ```
 
 Order: the PR that provides what the other reads lands first, and the second lands only after the first prints `live:` (or after the manual fast-forward below). A conf key, file or flag lands before the code that reads it; a removal or rename lands the code first and the conf last. Why: a runner whose live code reads a key its live conf lacks exits 78 on its next pass (ar-7311). The example above is the usual private-first case; when the public PR must go first, it takes `--partial` and the private one the closing flags. A private row the public code is checked against and that only the private tree holds (an `admission.json` id, a QUEUE.md-checked fact) is the private-first case, and agent-land's overlay gate holds the public PR until it lands: the queue doc suites run with its head against private main, and a new red refuses, naming the private PR (hc-1859). A row the public tree mirrors (a settings row, which `tests/fixtures/settings/settings.json` must equal byte for byte) is checked both ways, so the private PR is red until public main has the row: open both, land the public one first with `--partial` (the overlay gate passes it when the open private PR makes the pair green, and says the private one lands next), then land the private one as soon as its checks re-run on the new public main (next paragraph), without waiting for `live:`. When that public PR also makes a conf key required, its runner exits 78 until the private conf is live, so the private landing follows at once.

@@ -6,13 +6,13 @@ Work enters at any step. A small fix is a row and never needs a brief. The table
 
 | Step | It exists when | Template | Check |
 | --- | --- | --- | --- |
-| idea | a row in `<lab>/ideas.md`, or an open `decide(` row | the task row, `~/.local/src/notes-cli/README.md` | `notes ptask <p> file` |
+| idea | a row in `<lab>/ideas.md`, or an open `decide(` row | the task row, `~/.local/src/notes-cli/README.md` | `kblab inbox file <p>` |
 | brief | a file in `<lab>/docs/briefs/`, with an `Epic:` line once its epic is filed | `~/.claude/skills/one-pager/SKILL.md` | its head lines are present |
 | plan | a plan whose `epic:` line names the epic | `~/.local/src/docs/planning.md` | `~/.claude/hooks/plan-standard.sh` |
 | epic | an `epic(<system>):` row on the project sheet | the task row, `~/.local/src/notes-cli/README.md` | `notes doctor --projects` |
 | rows | its `#of/` children, and their queue items | the task row, `~/.local/src/notes-cli/README.md` | `notes ptask` |
-| landed | every leaf closed with merge proof | `~/.local/bin/agent-land` | `~/.local/lib/agent-merge-proof.sh` |
-| verified | the epic closed on proof of its outcome | `notes ptask <p> done --proof` | `ptask done` refuses a PR alone |
+| landed | every leaf closed with merge proof | `kblab land merge` | `~/.local/lib/agent-merge-proof.sh` |
+| verified | the epic closed on proof of its outcome | `kblab board done <p> --proof` | `ptask done` refuses a PR alone |
 
 These steps map onto the arrows of the work flow (`ARCHITECTURE.md` "Words", the list in `flow.json`): idea, brief, plan and epic come before it or enter it as wants through the inbox and the `intake` arrow; `rows` is the board (`QUEUE.md` "Board"), which the `promote` arrow turns into queue items that `dispatch` starts; `landed` is the `land` arrow; and `verified` follows done, when the epic closes on proof.
 
@@ -27,7 +27,7 @@ These steps map onto the arrows of the work flow (`ARCHITECTURE.md` "Words", the
 
 - A story is one PR in one area: `#size/s` or `#size/m`, filed as an agent row (`--owner agent`) as `type(area): title #of/<epic>`, clear enough for dispatch to pick (the `fleet-dispatch` skill names what it skips). A leaf that would be `#size/l` needs a plan; that plan carries the epic's `epic:` line, and each of its phases is filed as one more story of the epic.
 - Its title is a checkable outcome, smaller than the epic's, and one detail line says what done looks like: the test, the run or the surface to look at.
-- Stories on the board are independent of each other: the board ranks rows by priority but has no dependency order. When one needs another first, the order goes in a plan's `## Phases` markers (`(after N; needs <result>)`, fleet-queue skill), never in prose on a row. A phase waits only for a result it consumes, never because both edit one file: that is a merge the second lander resolves, and `agent-queue add --plan` refuses it.
+- Stories on the board are independent of each other: the board ranks rows by priority but has no dependency order. When one needs another first, the order goes in a plan's `## Phases` markers (`(after N; needs <result>)`, fleet-queue skill), never in prose on a row. A phase waits only for a result it consumes, never because both edit one file: that is a merge the second lander resolves, and `kblab item add --plan` refuses it.
 - A feature epic usually has 3 to 15 stories; far past 15 it is usually two outcomes, so split it. A standing epic has no such bound. No "verify" story where automation is on for the profile: `reconcile_epics` queues that (below, "Merged is not done").
 
 ## Taking an epic on
@@ -35,7 +35,7 @@ These steps map onto the arrows of the work flow (`ARCHITECTURE.md` "Words", the
 The first path that fits wins:
 
 1. The human first: the outcome is not stated, or an open `decide(` row or ask blocks it. It waits on that answer; a `design(` row is filed only after the human says yes (notes-system skill, "Project board").
-2. A plan chain, `agent-queue add --plan` with a fresh session per phase: the stories must land in order, share a design decision that has to stay consistent, or one leaf is `#size/l`. It needs a plan with an `epic:` line that the human approved or an answered ask settled, and each phase is one PR; an `epic: new` proposal still waiting on the triager holds the chain, and a dropped one stops it until the plan names an epic. `--plan` writes the phase items from any caller, past the cap, each held in the queue by item `after:` only on a phase its line names (`(after N; needs <result>)`), until that lands (agentctl `QUEUE.md`, "Admission"). A phase session re-running it on its own plan queues only the phase lines it added. A phase waits (`(after N)`) only when phase N's output is its input; phases that only share files run in parallel and the one that lands second resolves the conflict, since a merge-order gate holds the later phase for as long as the earlier one sits in the landing queue.
+2. A plan chain, `kblab item add --plan` with a fresh session per phase: the stories must land in order, share a design decision that has to stay consistent, or one leaf is `#size/l`. It needs a plan with an `epic:` line that the human approved or an answered ask settled, and each phase is one PR; an `epic: new` proposal still waiting on the triager holds the chain, and a dropped one stops it until the plan names an epic. `--plan` writes the phase items from any caller, past the cap, each held in the queue by item `after:` only on a phase its line names (`(after N; needs <result>)`), until that lands (agentctl `QUEUE.md`, "Admission"). A phase session re-running it on its own plan queues only the phase lines it added. A phase waits (`(after N)`) only when phase N's output is its input; phases that only share files run in parallel and the one that lands second resolves the conflict, since a merge-order gate holds the later phase for as long as the earlier one sits in the landing queue.
 3. The board, the default: the stories are independent and each is s or m. Dispatch takes them leaf by leaf in priority order; a story it cannot take (human-only, two areas) is rewritten or split, never left to wait.
 
 Dispatch applies these paths when an epic row is started (the hub's Start, `fleet-dispatch start`, a pull after its gate clears; `take_epic`): a gate on the epic row itself, an open `decide(` leaf, or a plan of it not yet approved holds it for the human; a plan the human approved whose session is gone is queued as its chain; otherwise its stories stay on the board, and the human's Start tags the s and m ones `#requested`. It never queues the epic row as an item.
@@ -46,7 +46,7 @@ Never one long-lived session holding the whole epic: its context grows until it 
 
 Every artifact points at its epic: a plan's lowercase `epic: <id>` line, a brief's `Epic: <id>` head line, a row's `#of/<id>`, a queue item through its row. The reverse links are derived, never written down. `fleet-bench epics --json` is the one reader that derives them, with each epic's step, its ETA and how that ETA ran. `hub_core::epics` types it, and `hub_core::page` joins it with the stage check and the shipped versions into the opened card, read for one project only when its card is opened: `hub projects --page NAME`, agent-web `/api/projects/{name}/page`.
 
-A plan also names the board rows it answers on a lowercase `rows: <id>, <id>` line, a request row such as the human's `ucp-134`. When the plan's last phase lands, `agent-land --plan` closes each of them that is still open with the PR as proof, as it closes the item's own row; a row it cannot close is a line with the command, never a failed landing.
+A plan also names the board rows it answers on a lowercase `rows: <id>, <id>` line, a request row such as the human's `ucp-134`. When the plan's last phase lands, `kblab land merge --plan` closes each of them that is still open with the PR as proof, as it closes the item's own row; a row it cannot close is a line with the command, never a failed landing.
 
 ## Merged is not done
 

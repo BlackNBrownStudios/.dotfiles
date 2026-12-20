@@ -196,7 +196,7 @@ gh pr checks <N>              # it MUST go red, and the run's Summary must name 
 git revert --no-edit HEAD && git push   # the PR's next run is green again
 ```
 
-Do it before `agent-land`, never during it: a PR head that is red while you work on it is normal, and `agent-land` waits only on the head it lands, the revert's green run. A break that needs the test and the subject changed together goes in the same commit and the same revert. The PR body names the red run as the proof. A guard's own close-but-wrong inputs (a quoted phrase, a near-miss path) go in the test as allow cases beside the deny ones, so that half of the control runs in every CI run.
+Do it before `kblab land merge`, never during it: a PR head that is red while you work on it is normal, and `kblab land merge` waits only on the head it lands, the revert's green run. A break that needs the test and the subject changed together goes in the same commit and the same revert. The PR body names the red run as the proof. A guard's own close-but-wrong inputs (a quoted phrase, a near-miss path) go in the test as allow cases beside the deny ones, so that half of the control runs in every CI run.
 
 This is not ceremony. Real results from doing it:
 
@@ -217,7 +217,7 @@ Every failure mode in this repo's tooling has been *silent success*. Watch for i
 
 ## 5. Run the gates
 
-The gate is the PR's CI: push, and `agent-land` waits for the `gate` check, which is red unless every job ran and passed. Nothing runs on the host first.
+The gate is the PR's CI: push, and `kblab land merge` waits for the `gate` check, which is red unless every job ran and passed. Nothing runs on the host first.
 
 The lint ratchet lives in `tests/lint.sh` (`SEVERITY`, currently `error`), shared by make and CI so a local green cannot mean a CI red. Move it one notch per PR - `error -> warning -> info -> style` - and re-measure before each step; do not jump to `style`, that is a permanently red check nobody reads.
 

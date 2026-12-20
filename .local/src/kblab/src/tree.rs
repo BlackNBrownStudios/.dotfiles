@@ -313,6 +313,33 @@ impl Tree {
             .collect()
     }
 
+    /// The old command each leaf stands for and its kblab form, `<old> TAB kblab <noun> <verb>` a
+    /// line, sorted: a backend's bin and argv (a target slot as `{target}`) and each command a row's
+    /// `cli` names. A `<repo>:<path>` script has no old name a doc teaches. The docs lint
+    /// (`tests/lint-old-names.py`) reads it as `tests/fixtures/kblab-routes.tsv`.
+    #[cfg(test)]
+    pub fn routes(&self) -> String {
+        let mut lines: Vec<String> = Vec::new();
+        for n in &self.nouns {
+            for v in &n.verbs {
+                let olds: Vec<String> = match &v.leaf {
+                    Leaf::Backend(b) if b.bin.contains(':') => Vec::new(),
+                    Leaf::Backend(b) => vec![std::iter::once(b.bin)
+                        .chain(b.argv.iter().copied())
+                        .collect::<Vec<_>>()
+                        .join(" ")],
+                    Leaf::Row(d) => d.cli.iter().map(|c| c.to_string()).collect(),
+                };
+                for old in olds {
+                    lines.push(format!("{old}\tkblab {} {}\n", n.word, v.word));
+                }
+            }
+        }
+        lines.sort();
+        lines.dedup();
+        lines.concat()
+    }
+
     /// Every noun and verb placed twice, as `noun verb`; the tree test names each.
     #[cfg(test)]
     pub fn duplicates(&self) -> Vec<String> {
@@ -786,6 +813,26 @@ mod tests {
         let j: serde_json::Value = serde_json::from_str(&gaps(&t, true)).unwrap();
         assert_eq!(j.as_array().unwrap().len(), t.gaps().len());
         assert!(t.gaps().iter().all(|(_, _, b)| b.json == Json::Gap));
+    }
+
+    /// The docs lint's route list is the tree's: a leaf added, moved or dropped without it fails
+    /// here. `KBLAB_ROUTES_WRITE=1 cargo test routes` writes it.
+    #[test]
+    fn the_routes_fixture_is_the_trees() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tests/fixtures/kblab-routes.tsv");
+        let want = Tree::build().routes();
+        assert!(want.contains("agent-queue list\tkblab item list\n"), "{want}");
+        assert!(want.contains("notes ptask {target} list\tkblab board list\n"), "{want}");
+        assert!(want.contains("agentctl stop\tkblab runner stop\n"), "{want}");
+        if std::env::var_os("KBLAB_ROUTES_WRITE").is_some() {
+            std::fs::write(&path, &want).unwrap();
+        }
+        let got = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            got == want,
+            "tests/fixtures/kblab-routes.tsv is not the tree's routes; run KBLAB_ROUTES_WRITE=1 cargo test routes in .local/src/kblab"
+        );
     }
 
     #[test]
