@@ -869,7 +869,7 @@ unpark_preempted() {
     [ "$units" -le "$free" ] || break
     if [ "$DRY" = 1 ]; then say "would unpark $key"; free=$(( free - units )); continue; fi
     # A bulk wake: each takes one from the shared budget (agent-core wake), the rest wait for a later pass.
-    agent-core wake take preempt "$key" || { say "unpark $key waits for the wake budget"; break; }
+    agent-core wake take preempt "$key" || { [ $? = 1 ] && say "unpark $key waits for the wake budget" || say "unpark $key waits: the wake budget is unreadable (agent-core wake take)"; break; }
     if out=$(claude-acct unpark "$key" 2>&1); then
       say "unparked $key"
     else

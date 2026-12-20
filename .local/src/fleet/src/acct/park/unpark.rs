@@ -454,13 +454,21 @@ fn unpark_all(c: &Ctx, env: &Env) -> i32 {
             n -= 1;
             continue;
         }
-        if wake.take("unpark", &k, "claude-acct") {
-            if unpark_ledger(c, env, "unpark", &f, &mut lock, None, "") != 0 {
-                rc = 1;
+        match wake.take("unpark", &k) {
+            Ok(true) => {
+                if unpark_ledger(c, env, "unpark", &f, &mut lock, None, "") != 0 {
+                    rc = 1;
+                }
             }
-        } else {
-            refused = true;
-            left += 1;
+            Ok(false) => {
+                refused = true;
+                left += 1;
+            }
+            Err(e) => {
+                eprintln!("claude-acct: unpark: {e}");
+                (refused, rc) = (true, 1);
+                left += 1;
+            }
         }
         lock.release();
     }
@@ -471,8 +479,10 @@ fn unpark_all(c: &Ctx, env: &Env) -> i32 {
         println!("claude-acct: unpark: left to its owner: {o}");
     }
     if left > 0 {
-        let budget = wake.words();
-        println!("claude-acct: unpark: {left} stay parked: {budget}, none while fleet-assess reads HOLD; run unpark --all again then");
+        match wake.words() {
+            Ok(budget) => println!("claude-acct: unpark: {left} stay parked: {budget}, none while fleet-assess reads HOLD; run unpark --all again then"),
+            Err(e) => println!("claude-acct: unpark: {left} stay parked: {e}"),
+        }
     }
     rc
 }

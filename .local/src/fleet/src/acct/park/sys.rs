@@ -224,7 +224,7 @@ pub fn audit_append(actor: &str, action: &str, target: &str, to: &str) {
 
 /// The bulk-wake budget (agent_core::wake) this checkout's settings set.
 pub fn wake(env: &Env) -> agent_core::wake::Wake {
-    agent_core::wake::Wake::from_env(&agent_core::settings::checkout(&env.local), "claude-acct")
+    agent_core::wake::Wake::from_env(&agent_core::settings::checkout(&env.local))
 }
 
 /// The launch-line prefix for a claude that is its pane's own process, which runs no rc file: its

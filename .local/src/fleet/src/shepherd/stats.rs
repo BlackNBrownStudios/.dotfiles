@@ -100,14 +100,16 @@ impl Reader {
         self.local.join("lib").join(name)
     }
 
-    /// The setting runner.shepherd.FLEET_SHEPHERD_<key>, read when a verb needs it.
+    /// The setting runner.shepherd.FLEET_SHEPHERD_<key>, read when a verb needs it. Its error is one
+    /// line: it lands in a one-line field of the hub's shepherd card.
     fn setting(&self, key: &str) -> Result<String, String> {
         let full = format!("runner.shepherd.FLEET_SHEPHERD_{key}");
         self.settings
             .get_or_init(|| Settings::load(self.settings_at.clone()))
             .as_ref()
             .map_err(Clone::clone)
-            .and_then(|s| s.require(&full))
+            .and_then(|s| s.get(&full))
+            .map_err(|e| format!("no readable value for {full}: {}", e.replace('\n', "; ")))
     }
 
     fn minutes(&self, key: &str) -> Result<i64, String> {

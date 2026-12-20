@@ -8,7 +8,7 @@
 //! together, wake more than a fleet-pace GO batch inside the settle window. A hand unpark or start
 //! of one session is the human's and never draws on it (the repo CLAUDE.md "Hard limits on budgets").
 
-use crate::settings::{say, Settings};
+use crate::settings::Settings;
 use crate::whole;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -20,10 +20,9 @@ pub const SETTLE_KEY: &str = "pace.WAKE_SETTLE_MIN";
 
 /// The batch and window in force, and the ledger of wakes taken inside the window.
 pub struct Wake {
-    /// The two numbers as read: None when either is missing or not whole, which wakes nobody.
-    limits: Option<(u64, u64)>,
-    /// The conf they were read from, for the refusal.
-    conf: String,
+    /// The two numbers as read, or why they could not be (a setting fault, or a number that is
+    /// not whole), which wakes nobody. Kept, not said: a caller that takes no wake prints nothing.
+    limits: Result<(u64, u64), String>,
     ledger: PathBuf,
 }
 
@@ -44,51 +43,34 @@ pub fn assess_ok() -> bool {
 }
 
 impl Wake {
-    /// The budget from `s` (each unreadable number said on stderr behind `tool`) and the ledger:
-    /// `WAKE_PACE_LEDGER`, else `wake-pace/wakes` under the state home.
-    pub fn new(s: Result<&Settings, &str>, tool: &str) -> Wake {
+    /// The budget from `s` and the ledger: `WAKE_PACE_LEDGER`, else `wake-pace/wakes` under the
+    /// state home.
+    pub fn new(s: Result<&Settings, &str>) -> Wake {
         let ledger = crate::paths::state_dir("WAKE_PACE_LEDGER", "wake-pace/wakes");
-        let s = match s {
-            Ok(s) => s,
-            Err(e) => {
-                say(tool, e);
-                return Wake {
-                    limits: None,
-                    conf: String::new(),
-                    ledger,
-                };
+        let limits = s.map_err(str::to_string).and_then(|s| {
+            let read = |k: &str| s.get(k).map(|v| whole(&v));
+            match (read(BUDGET_KEY)?, read(SETTLE_KEY)?) {
+                (Some(b), Some(m)) => Ok((b, m)),
+                _ => Err(format!(
+                    "no wake: WAKE_BUDGET or WAKE_SETTLE_MIN is not a whole number in {} or its override (settings get {BUDGET_KEY})",
+                    s.conf_file(BUDGET_KEY).unwrap_or_default()
+                )),
             }
-        };
-        let read = |k: &str| {
-            s.get(k)
-                .map_err(|e| say(tool, &e))
-                .ok()
-                .and_then(|v| whole(&v))
-        };
-        let (b, m) = (read(BUDGET_KEY), read(SETTLE_KEY));
-        Wake {
-            limits: b.zip(m),
-            conf: s.conf_file(BUDGET_KEY).unwrap_or_default(),
-            ledger,
-        }
+        });
+        Wake { limits, ledger }
     }
 
     /// `new` over the settings the environment names, `repo` the caller's checkout.
-    pub fn from_env(repo: &Path, tool: &str) -> Wake {
+    pub fn from_env(repo: &Path) -> Wake {
         let s = Settings::from_env(repo);
-        Wake::new(s.as_ref().map_err(String::as_str), tool)
-    }
-
-    /// Why no wake runs when the numbers cannot be read.
-    pub fn refusal(&self) -> String {
-        format!("no wake: WAKE_BUDGET or WAKE_SETTLE_MIN is not a whole number in {} or its override (settings get {BUDGET_KEY})", self.conf)
+        Wake::new(s.as_ref().map_err(String::as_str))
     }
 
     /// The budget in words, or why there is none.
-    pub fn words(&self) -> String {
-        match self.limits {
-            Some((n, min)) => format!("the wake budget is {n} per {min} min"),
-            None => self.refusal(),
+    pub fn words(&self) -> Result<String, &str> {
+        match &self.limits {
+            Ok((n, min)) => Ok(format!("the wake budget is {n} per {min} min")),
+            Err(e) => Err(e),
         }
     }
 
@@ -109,53 +91,44 @@ impl Wake {
             .collect()
     }
 
-    /// How many may wake at `now`: none while `room_ok` says HOLD or the numbers are unreadable
-    /// (said behind `tool`), else what the batch has left in the settle window.
-    pub fn room_at(&self, now: i64, room_ok: &dyn Fn() -> bool, tool: &str) -> u64 {
-        let Some((budget, settle)) = self.limits else {
-            say(tool, &self.refusal());
-            return 0;
-        };
+    /// How many may wake at `now`: none while `room_ok` says HOLD, else what the batch has left in
+    /// the settle window; Err when the numbers cannot be read.
+    pub fn room_at(&self, now: i64, room_ok: &dyn Fn() -> bool) -> Result<u64, String> {
+        let (budget, settle) = self.limits.clone()?;
         if !room_ok() {
-            return 0;
+            return Ok(0);
         }
-        budget.saturating_sub(self.window(now, settle).len() as u64)
+        Ok(budget.saturating_sub(self.window(now, settle).len() as u64))
     }
 
     /// `room_at` now, by fleet-assess.
-    pub fn room(&self, tool: &str) -> u64 {
-        self.room_at(crate::now(), &assess_ok, tool)
+    pub fn room(&self) -> Result<u64, String> {
+        self.room_at(crate::now(), &assess_ok)
     }
 
-    /// Take one wake for `who` waking `what` at `now`: true and one line recorded when the batch has
-    /// room, false when not. Under the ledger's lock, and the ledger keeps only the settle window,
-    /// so it never grows; replaced whole (tmp + rename), so a reader never sees half a write.
+    /// Take one wake for `who` waking `what` at `now`: Ok(true) and one line recorded when the
+    /// batch has room, Ok(false) when it has none (HOLD or spent), Err on a fault (unreadable
+    /// numbers, the ledger's dir, lock or write), so a caller tells a wait from a break. Under the
+    /// ledger's lock, and the ledger keeps only the settle window, so it never grows; replaced
+    /// whole (tmp + rename), so a reader never sees half a write.
     pub fn take_at(
         &self,
         who: &str,
         what: &str,
         now: i64,
         room_ok: &dyn Fn() -> bool,
-        tool: &str,
-    ) -> bool {
-        let Some(dir) = self.ledger.parent() else {
-            return false;
-        };
-        if std::fs::create_dir_all(dir).is_err() {
-            return false;
-        }
+    ) -> Result<bool, String> {
+        let (_, settle) = self.limits.clone()?;
+        let at = |e: std::io::Error| format!("wake ledger {}: {e}", self.ledger.display());
+        let dir = self.ledger.parent().unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir).map_err(at)?;
         let mut lock_path = self.ledger.clone().into_os_string();
         lock_path.push(".lock");
-        let Ok(lock) = std::fs::File::create(&lock_path) else {
-            return false;
-        };
-        if lock.lock().is_err() {
-            return false;
+        let lock = std::fs::File::create(&lock_path).map_err(at)?;
+        lock.lock().map_err(at)?;
+        if self.room_at(now, room_ok)? == 0 {
+            return Ok(false);
         }
-        if self.room_at(now, room_ok, tool) == 0 {
-            return false;
-        }
-        let settle = self.limits.map_or(0, |(_, m)| m);
         let mut tmp = self.ledger.clone().into_os_string();
         tmp.push(".tmp");
         let mut text = self.window(now, settle).join("\n");
@@ -166,12 +139,13 @@ impl Wake {
         std::fs::File::create(&tmp)
             .and_then(|mut f| f.write_all(text.as_bytes()))
             .and_then(|()| std::fs::rename(&tmp, &self.ledger))
-            .is_ok()
+            .map_err(at)?;
+        Ok(true)
     }
 
     /// `take_at` now, by fleet-assess.
-    pub fn take(&self, who: &str, what: &str, tool: &str) -> bool {
-        self.take_at(who, what, crate::now(), &assess_ok, tool)
+    pub fn take(&self, who: &str, what: &str) -> Result<bool, String> {
+        self.take_at(who, what, crate::now(), &assess_ok)
     }
 }
 
@@ -183,8 +157,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("wake-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let w = Wake {
-            limits,
-            conf: "/x/pace.conf".into(),
+            limits: limits.ok_or_else(|| "no wake: not a whole number in /x/pace.conf".to_string()),
             ledger: dir.join("wake-pace/wakes"),
         };
         (dir, w)
@@ -197,11 +170,11 @@ mod tests {
     fn a_batch_of_3_inside_the_settle_window_and_the_4th_refused() {
         // 2026-11-17: 22 at once
         let (dir, w) = wake("batch", Some((3, 5)));
-        assert!(w.take_at("restore", "a", NOW, OK, "t"));
-        assert!(w.take_at("restore", "b", NOW, OK, "t"));
-        assert!(w.take_at("unpark", "c", NOW, OK, "t"));
-        assert_eq!(w.room_at(NOW, OK, "t"), 0);
-        assert!(!w.take_at("restore", "d", NOW, OK, "t"));
+        assert!(w.take_at("restore", "a", NOW, OK).unwrap());
+        assert!(w.take_at("restore", "b", NOW, OK).unwrap());
+        assert!(w.take_at("unpark", "c", NOW, OK).unwrap());
+        assert_eq!(w.room_at(NOW, OK).unwrap(), 0);
+        assert!(!w.take_at("restore", "d", NOW, OK).unwrap());
         let text = std::fs::read_to_string(&w.ledger).unwrap();
         assert_eq!(
             text,
@@ -215,8 +188,8 @@ mod tests {
         let (dir, w) = wake("age", Some((3, 5)));
         std::fs::create_dir_all(w.ledger.parent().unwrap()).unwrap();
         std::fs::write(&w.ledger, format!("{}\trestore\told\n", NOW - 5 * 60 - 5)).unwrap();
-        assert_eq!(w.room_at(NOW, OK, "t"), 3);
-        assert!(w.take_at("restore", "new", NOW, OK, "t"));
+        assert_eq!(w.room_at(NOW, OK).unwrap(), 3);
+        assert!(w.take_at("restore", "new", NOW, OK).unwrap());
         let text = std::fs::read_to_string(&w.ledger).unwrap();
         assert!(!text.contains("old") && text.contains("new"), "{text}");
         let _ = std::fs::remove_dir_all(dir);
@@ -226,21 +199,25 @@ mod tests {
     fn hold_leaves_no_room_whatever_the_batch_has_left() {
         let (dir, w) = wake("hold", Some((3, 5)));
         let hold: &dyn Fn() -> bool = &|| false;
-        assert_eq!(w.room_at(NOW, hold, "t"), 0);
-        assert!(!w.take_at("restore", "a", NOW, hold, "t"));
+        assert_eq!(w.room_at(NOW, hold).unwrap(), 0);
+        assert!(!w.take_at("restore", "a", NOW, hold).unwrap());
         assert!(std::fs::read_to_string(&w.ledger)
             .unwrap_or_default()
             .is_empty());
-        assert!(w.take_at("restore", "a", NOW, OK, "t"));
+        assert!(w.take_at("restore", "a", NOW, OK).unwrap());
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn an_unreadable_number_wakes_nobody_and_names_the_conf() {
         let (dir, w) = wake("none", None);
-        assert_eq!(w.room_at(NOW, OK, "t"), 0);
-        assert!(!w.take_at("restore", "a", NOW, OK, "t"));
-        assert!(w.refusal().contains("not a whole number in /x/pace.conf"));
+        assert!(w.room_at(NOW, OK).unwrap_err().contains("/x/pace.conf"));
+        assert!(
+            w.take_at("restore", "a", NOW, OK).is_err(),
+            "a fault, not a wait"
+        );
+        assert!(w.words().unwrap_err().contains("not a whole number"));
+        assert!(!w.ledger.exists(), "a fault records nothing");
         assert_eq!((whole("1.5"), whole(""), whole("6")), (None, None, Some(6)));
         let _ = std::fs::remove_dir_all(dir);
     }

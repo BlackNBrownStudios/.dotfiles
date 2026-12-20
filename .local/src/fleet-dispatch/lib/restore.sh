@@ -331,7 +331,7 @@ tree_note() {
 # meanwhile stays owed. Each reopened pane is tagged @fleet_restored with the record's time, when its
 # server was last seen alive, so fleet-sessions runs its close timer on from the quiet it had then.
 restore_world() {
-  local f=$1 dry=$2 srv sess win cwd id mode project item it prompt said gone failed=0 opened=0 owed=0 walked alive spin wake_no=""
+  local f=$1 dry=$2 srv sess win cwd id mode project item it prompt said gone failed=0 opened=0 owed=0 walked alive spin
   spin=$(store_dir spin-down) || return 2   # wound_down's, once a pass
   walked=$(sha256sum < "$f")
   srv=$(jq -r .server "$f")
@@ -350,11 +350,11 @@ restore_world() {
       prompt=${RESTORE_PROMPT//\%s/$item}; said=', prompted to carry on'
     fi
     if [ "$dry" = 1 ]; then echo "$srv:$sess:$win: would reopen $id in $cwd$(tree_note "$cwd" "$gone") ($mode)${item:+ for queue item $item}$said${prompt:+, in a wake batch}"; continue; fi
-    # A prompted reopen is a wake: it reruns the session's gate, suite or Unity run. It waits on the
-    # lost record for a batch (agent-core wake take) and comes back with its prompt then, never at an empty one
-    # nobody nudges. Once one is refused the rest are too: they would read the same HOLD or spent batch.
-    if [ -n "$prompt" ] && { [ -n "$wake_no" ] || ! agent-core wake take restore "$id"; } && wake_no=1; then
-      echo "$srv:$sess:$win: waits for a wake batch${item:+ (queue item $item)}"; RESTORE_OWED+=("$id"); owed=$((owed + 1)); continue
+    # A prompted reopen is a wake (it reruns the session's gate, suite or Unity run): it waits on the lost record for a batch
+    # and comes back with its prompt then. Once one is refused (1) or the budget faults (2), the rest of the walk wait too.
+    [ -z "$prompt" ] || [ -n "${RESTORE_WAKE_NO-}" ] || agent-core wake take restore "$id" || RESTORE_WAKE_NO=$?
+    if [ -n "$prompt" ] && [ -n "${RESTORE_WAKE_NO-}" ]; then
+      echo "$srv:$sess:$win: waits for a wake batch${item:+ (queue item $item)}$([ "$RESTORE_WAKE_NO" = 1 ] || echo ", the budget unreadable (agent-core wake take exit $RESTORE_WAKE_NO)")"; RESTORE_OWED+=("$id"); owed=$((owed + 1)); continue
     fi
     # Its tree first, once its wake batch is due, so an owed pane's tree is not cut early.
     restore_tree "$srv:$sess:$win" "$cwd" "$id" "$gone" || continue
@@ -463,7 +463,7 @@ restore_walking() {
 # named), then pace what they still owe (restore_pace). The caller holds the restore lock.
 restore_here() {
   local dry=$1 server=${2:-} f rc=0 found=0 left
-  RESTORE_OWED=() RESTORE_WALKED=()
+  RESTORE_OWED=() RESTORE_WALKED=() RESTORE_WAKE_NO=""
   for f in "$PANES"/${server:-*}.lost.json; do
     [ -r "$f" ] || continue
     found=1; RESTORE_WALKED+=("$f")
