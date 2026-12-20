@@ -305,11 +305,7 @@ chain_release() {
 chain_board() {
   local t=$1 bl
   if bl=$(board_links "$t"); then
-    jq -r '"orphan_request_rows=\(.orphans | if . == null then "?" else length end)",
-      "next_up_blocked=\(.blocked | if . == null then "?" else length end)",
-      "stale_urgent_d=\(if .urgent_boards == null then "?" else .urgent.days // 0 end)",
-      "urgent_per_board=\(.urgent_boards | if . == null then "?" else map(.n) | max // 0 end)",
-      "done_inline_old=\(.done_old // "?")"' <<<"$bl"
+    bench_store chain-board <<<"$bl"
   else printf '%s=?\n' orphan_request_rows next_up_blocked stale_urgent_d urgent_per_board done_inline_old; fi
 }
 

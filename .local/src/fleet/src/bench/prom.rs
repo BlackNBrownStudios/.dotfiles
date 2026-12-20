@@ -503,6 +503,83 @@ pub fn after_merge(items: &[Value], since: i64) -> Result<String, String> {
     Ok(out)
 }
 
+/// `.value[1] | tonumber`: a sample's value as jq reads it.
+fn sample_value(r: &Value) -> Result<Value, String> {
+    let v = match field(r, "value")? {
+        Value::Arr(a) => a.get(1).cloned().unwrap_or(Value::Null),
+        Value::Null => Value::Null,
+        v => return Err(format!("cannot index {} with number", v.to_json())),
+    };
+    match &v {
+        Value::Num(_) | Value::Lit(..) => Ok(v),
+        Value::Str(s) => json::tonumber(s).ok_or_else(|| format!("cannot parse {s:?} as a number")),
+        v => Err(format!("{} cannot be parsed as a number", v.to_json())),
+    }
+}
+
+/// prom_rows' read of a query answer (plan P148), one tab-separated row per series: `<name> <host,
+/// else pool, else -> <value>`, or with `waiting` `cc:pool_waiting_repo <pool>/<repo> <value>` for
+/// each series that names both.
+pub fn result_rows(ans: &Value, waiting: bool) -> Result<String, String> {
+    let mut out = String::new();
+    for r in each_of(&field(&field(ans, "data")?, "result")?, "result")? {
+        let m = field(r, "metric")?;
+        let (pool, repo) = (field(&m, "pool")?, field(&m, "repo")?);
+        let cells = if waiting {
+            if !(pool.truthy() && repo.truthy()) {
+                continue;
+            }
+            [
+                Value::Str("cc:pool_waiting_repo".into()),
+                Value::Str(format!("{}/{}", pool.text(), repo.text())),
+                sample_value(r)?,
+            ]
+        } else {
+            let host = field(&m, "host")?;
+            let at = [host, pool].into_iter().find(Value::truthy);
+            [
+                field(&m, "__name__")?,
+                at.unwrap_or_else(|| Value::Str("-".into())),
+                sample_value(r)?,
+            ]
+        };
+        let row = cells
+            .iter()
+            .map(json::tsv_cell)
+            .collect::<Result<Vec<_>, _>>()?;
+        out += &(row.join("\t") + "\n");
+    }
+    Ok(out)
+}
+
+/// A field as awk compares a strnum: its number when the whole field reads as one (blanks around
+/// it allowed); none otherwise, a row this read leaves out.
+fn awk_num(s: &str) -> Option<f64> {
+    s.trim().parse::<f64>().ok().filter(|n| n.is_finite())
+}
+
+/// prom_rows' read of BENCH_PROM_TSV (`<name> <label> <epoch> <value>`): each name and label's last
+/// value sampled in the `old` seconds up to `t`, in the order each was first seen.
+pub fn tsv_window(text: &str, t: f64, old: f64) -> String {
+    let mut seen: Vec<(String, String)> = Vec::new();
+    for line in text.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let at = f.get(2).and_then(|s| awk_num(s));
+        if !at.is_some_and(|e| e <= t && e > t - old) {
+            continue;
+        }
+        let k = format!("{}\t{}", f[0], f.get(1).copied().unwrap_or(""));
+        let v = f.get(3).copied().unwrap_or("").to_string();
+        match seen.iter_mut().find(|(sk, _)| *sk == k) {
+            Some(slot) => slot.1 = v,
+            None => seen.push((k, v)),
+        }
+    }
+    seen.into_iter()
+        .map(|(k, v)| format!("{k}\t{v}\n"))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -567,5 +644,25 @@ mod tests {
         assert_eq!(applies(&it("x\nRoles: r")), Ok(true));
         assert_eq!(applies(&it("x Roles: r")), Ok(false));
         assert!(applies(&Value::obj(vec![("task", Value::Num(1.0))])).is_err());
+    }
+    #[test]
+    fn result_rows_follow_prom_rows_jq() {
+        let ans = json::parse(r#"{"data":{"result":[{"metric":{"__name__":"up","host":"h1"},"value":[1,"1"]},{"metric":{"__name__":"cc:w","pool":"p"},"value":[1,"2.50"]},{"metric":{"__name__":"x"},"value":[1,"0"]},{"metric":{"pool":"p","repo":"o/r"},"value":[1,"3"]}]}}"#).unwrap();
+        assert_eq!(
+            result_rows(&ans, false).unwrap(),
+            "up\th1\t1\ncc:w\tp\t2.50\nx\t-\t0\n\tp\t3\n"
+        );
+        assert_eq!(
+            result_rows(&ans, true).unwrap(),
+            "cc:pool_waiting_repo\tp/o/r\t3\n"
+        );
+        let bad = json::parse(r#"{"data":{"result":[{"metric":{},"value":[1,"x"]}]}}"#).unwrap();
+        assert!(result_rows(&bad, false).is_err());
+    }
+
+    #[test]
+    fn tsv_window_keeps_each_series_last_value_in_the_window() {
+        let tsv = "a\th\t90\t1\na\th\t100\t2\nb\t-\t50\t9\nc\t-\t101\t7\nb\t-\t95\t3\n";
+        assert_eq!(tsv_window(tsv, 100.0, 20.0), "a\th\t2\nb\t-\t3\n");
     }
 }
