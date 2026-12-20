@@ -495,7 +495,7 @@ else
   skipped+=("dead-code")
 fi
 
-# RULE 16: the Rust port adds no bridge and no store-op call, and a non-fix change grows no ported tool's bash.
+# RULE 16: the Rust port adds no bridge and no store-op call, a non-fix change grows no ported tool's bash, and a tool's port ratio (Rust added per bash deleted, .config/port-ratchet/ratio.conf read at the base) does not rise over its bar.
 # tests/lint-port-ratchet.py holds the counts and rules: each count is held to its count at rule 5's base, so no
 # PR edits a shared baseline, but a tool's own store-op calls may rise in a PR that cuts at least as many lines of its bash (the re-cut port, P144 on). Its --self-test is the negative control. The lines rule reads the PR
 # title (LINT_PR_TITLE, which CI sets); with no title it is skipped and says so, and with no base (rule 5) the counts are too.
