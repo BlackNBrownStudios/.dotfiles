@@ -881,8 +881,10 @@ fn doctor_needs(doctor: Option<Result<Vec<String>, String>>, needs: &mut Vec<Nee
                 level: Level::Warn,
                 says: Shown::note(&format!("mkt doctor: {l}")),
             }));
-            let s = if n == 1 { "" } else { "s" };
-            Shown::note(&format!("mkt doctor: {n} problem{s}"))
+            Shown::note(&format!(
+                "mkt doctor: {}",
+                agent_core::fmt::counted(n, "problem")
+            ))
         }
         Some(Err(e)) => Shown::note(&State::NotRead(e).sentence("mkt doctor")),
     }
