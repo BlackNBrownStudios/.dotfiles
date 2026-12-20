@@ -780,13 +780,15 @@ partial_owned() {
   jq -e --arg r "$refs" '(.partial_parked // "") != "" and (.partial_parked == $r or .partial_parked == (.pr // ""))' <<<"$1" >/dev/null
 }
 
-# partial_unpark <slug> <item json> -- before settle_partial requeues a parked partial for its final landing,
-# drop what own_parked_pr stamped: item_brief reads pr_owner with its tries first, so that run would be briefed
-# to fix or land a PR that merged, not to make the final landing. pr_owner: human (a `legal-pr` or `auth-pr` item's) stays.
-partial_unpark() {
-  local clear=(partial_parked= own_pr= fix_tries= land_tries= fix_human= queue_stall= queue_stall_given=)
+# pr_owner_drop <slug> <item json> [<field>= ...] -- drop what own_parked_pr stamped on an item whose PR merged, and any
+# field given: item_brief reads pr_owner with its tries first, so its next run would be briefed to fix or land a
+# merged PR (land_brief: "in conflict at <head>") instead of its rest. pr_owner: human (a `legal-pr` or `auth-pr`
+# item's) stays. Returns agent-queue set's status, for the caller to log or ignore. settle_partial, before it requeues
+# a parked partial for its final landing, also drops its park (partial_parked= own_pr=).
+pr_owner_drop() {
+  local clear=("${@:3}" fix_tries= land_tries= fix_human= queue_stall= queue_stall_given=)
   [[ "$(jq -r '.pr_owner // ""' <<<"$2")" =~ ^(fix|land)$ ]] && clear+=(pr_owner=)
-  agent-queue set "$1" "${clear[@]}" >/dev/null || :
+  agent-queue set "$1" "${clear[@]}" >/dev/null
 }
 
 # partial_waits_on <item json> -> the PRs a parked partial's final landing waits on, space-joined: those its
