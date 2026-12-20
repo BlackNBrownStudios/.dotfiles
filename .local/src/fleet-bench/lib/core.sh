@@ -34,7 +34,8 @@ with_reads() {
 # tries it again; with --once the failure is kept too, for a read whose caller has an answer for
 # "unread" and would only pay the failure again (the slots read, 0.9 s to fail on a host that
 # cannot reach the workstation, ar-9142). The queue's done read alone is about 3 s and 10 MB, and
-# the KPIs took it four times (ar-4590).
+# the KPIs took it four times (ar-4590). A Rust reader keeps the same files (src/bench/sources_read.rs read_cached),
+# so the two share one answer.
 bench_read() {
   local once=0
   [ "${1:-}" != --once ] || { once=1; shift; }
@@ -62,7 +63,8 @@ bench_read() {
 # state, a done one by the day directory it finished in, today's with no --since. A --brief view keeps the whole task, a
 # superset no done reader reads (ar-9435). A cut view keeps the listing's order, not agent-queue's order for those states (done
 # items share its class-mix interleave): no chain counter reads an item's place, only sets and counts. A --keys read (a month of headers), --date or an older day lists on its own:
-# one 28-day full listing is 14.6 CPU-s, more than the seven listings it would replace, 17 CPU-s (ar-9440).
+# one 28-day full listing is 14.6 CPU-s, more than the seven listings it would replace, 17 CPU-s (ar-9440). A Rust reader
+# runs the listing alone (src/bench/items.rs queue_view_argv).
 queue_view() {
   local share=${BENCH_QUEUE_SINCE:-} state=active since="" states out args=("$@")
   [ -n "$share" ] && [ -n "${BENCH_READ_CACHE:-}" ] || { agent-queue list --json --cached "$@"; return; }
@@ -162,9 +164,7 @@ commit_paths() {
 # runner_off <conf> -> succeeds when the runner is switched off: its conf's ENABLED=no, or a live
 # override of runner.<name>.ENABLED (the settings registry), as `agentctl enabled` reads it.
 runner_off() {
-  # shellcheck source=../../../lib/settings.sh
-  declare -F settings_runner_enabled >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/../../../lib/settings.sh"
-  [ "$(settings_runner_enabled "$(basename "$1" .conf)" "$1")" = no ]
+  [ "$(agent-core settings runner-enabled "$(basename "$1" .conf)" "$1")" = no ]
 }
 
 # scheduled_runner <conf> -> the runner's name, failing for one fired by hand. fleet-liveness's
@@ -194,9 +194,9 @@ kpi_now() {
   kpi_json "$1" "$(cat "$PAR/counts")" "$(cat "$PAR/live")"
 }
 
-# kpi_lines -> the bars of KPI_THRESHOLDS as name=value lines, each under its live kpi.<name> setting (settings_kpi_lines): the one
+# kpi_lines -> the bars of KPI_THRESHOLDS as name=value lines, each under its live kpi.<name> setting (agent-core settings kpi-lines): the one
 # reading of them; nothing for an unreadable file, so a caller keeps its no-bars path
-kpi_lines() { settings_kpi_lines "$KPI_THRESHOLDS"; }
+kpi_lines() { agent-core settings kpi-lines "$KPI_THRESHOLDS"; }
 
 # kpi_limits -> the bars as one object (kpi_lines | store kv-json), {} when KPI_THRESHOLDS is unreadable: what each store op's --limits reads
 kpi_limits() { if [ -r "$KPI_THRESHOLDS" ]; then kpi_lines | bench_store kv-json; else echo '{}'; fi; }

@@ -14,7 +14,7 @@ setup() {
 }
 
 @test "no user unit orders on a system network target" {
-  run grep -rnE "$DEAD" "$ROOT/.config/systemd/user"
+  run grep -rnE "$DEAD" "$ROOT/.config/systemd/user/"
   assert_output ""
 }
 

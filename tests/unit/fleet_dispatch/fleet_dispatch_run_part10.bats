@@ -38,9 +38,8 @@ load 'run'
   err_re=$(sed -nE 's/^: "\$\{TRIAGE_ERR_RE:=([^}]*)\}".*/\1/p' "$REPO_ROOT/.local/src/fleet-bench/fleet-bench")
   [[ -n "$err_re" ]] || fail "could not read TRIAGE_ERR_RE's default from fleet-bench"
   ! grep -qiE -- "$err_re" <<<"$line" || fail "a step name matches fleet-bench's TRIAGE_ERR_RE: $line"
-  # A step's whole seconds only: the room step's label lists its own reads in fractions ("probe_hosts 0.1s;"), whose
-  # last digit read as a step of its own made the sum 1s over the total (run 50617062308).
-  sum=$(grep -oE '(^|[^0-9.])[0-9]+s(,|;)' <<<"$line" | tr -dc '0-9\n' | awk '{ n += $1 } END { print n + 0 }')
+  # a step's whole seconds follow a space; the room step's own breakdown (probe_hosts 0.1s;) is tenths inside it, not a step
+  sum=$(grep -oE ' [0-9]+s(,|;)' <<<"$line" | tr -dc '0-9\n' | awk '{ n += $1 } END { print n + 0 }')
   total=$(sed -E 's/.*; ([0-9]+)s in all$/\1/' <<<"$line")
   # The marks telescope, so total - sum is only the process start before the pass: bounding it would time the runner.
   [ "$sum" -le "$total" ] || fail "the steps add to ${sum}s of ${total}s: $line"

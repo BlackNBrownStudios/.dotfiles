@@ -5,7 +5,7 @@
 # d then enter drops it, p then enter puts a parked one back (parking is agent-web's Park button),
 # g goes to the asking session (reopening it when it has ended), P shows or hides the parked
 # asks (hidden when the panel opens: the human does not want them in view). Data and delivery are
-# agent-ask's (list, card, answer, cancel, unpark, target). An answer is recorded at once and goes
+# kblab ask's (list, show, answer, drop, release, target), which run agent-ask. An answer is recorded at once and goes
 # out in the background (agent-ask deliver): its row stays, tagged sending, until it went, and a
 # delivery that failed stays tagged failed with why until d then enter clears it. Nothing locks:
 # the next question is answered while the last one sends, and closing the panel stops no send.
@@ -45,7 +45,7 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 # now_utc: the clock a parked card's date is read against.
 . "${SELF%/*}/../../lib/fmt.sh" || exit 1
 
-QUESTIONS_ASK="${QUESTIONS_ASK:-$HOME/.local/bin/agent-ask}"
+QUESTIONS_KBLAB="${QUESTIONS_KBLAB:-$HOME/.local/bin/kblab}"
 # The Needs you count the bar shows: Home's, read once and cached (.local/bin/hub-figure).
 QUESTIONS_NEEDS="${QUESTIONS_NEEDS:-hub-figure}"
 # fleet-sessions' state document: a worker host's sessions, which no local read can see.
@@ -106,12 +106,12 @@ prompt_list() {
 
 cmd_rows() {
   local list prompts here live epochs names name slugs="" titles
-  list="$("$QUESTIONS_ASK" list --all --open --undelivered)"
+  list="$("$QUESTIONS_KBLAB" ask list --all --open --undelivered)"
   prompts="$(prompt_list)"
   [ -n "$list$prompts" ] || return 0
   here="$(panel_in_tmux && tmux display-message -p '#{session_name}' 2>/dev/null)"
-  live="$("$QUESTIONS_ASK" live-sessions 2>/dev/null | tr '\n' ' ')"
-  titles="$(cut -f16 <<<"$list" | sort -u | "$QUESTIONS_ASK" titles 2>/dev/null)"
+  live="$("$QUESTIONS_KBLAB" ask live 2>/dev/null | tr '\n' ' ')"
+  titles="$(cut -f16 <<<"$list" | sort -u | "$QUESTIONS_KBLAB" ask titles 2>/dev/null)"
   # Every created stamp to epoch seconds in one date call; on a line date cannot read, the
   # ages go blank rather than shift onto the wrong rows.
   epochs="$(cut -f12 <<<"$list" | date -f - +%s 2>/dev/null)" || epochs=""
@@ -298,7 +298,7 @@ ask_load() {
     project) project="${line#*: }" ;;
     session) session="${line#*: }" ;;
     esac
-  done < <("$QUESTIONS_ASK" show "$1" 2>/dev/null)
+  done < <("$QUESTIONS_KBLAB" ask file "$1" 2>/dev/null)
   # Who asked, as the rows name it: the project's slug and the session's agent number.
   A_WHO="$(project_slug "${project:-$(session_project "$session")}")"
   [[ "$session" =~ agent-([0-9]+)$ ]] && A_WHO+=":${BASH_REMATCH[1]}"
@@ -371,7 +371,7 @@ prompt_card() {
 cmd_card() {
   case "${1:-}" in
   @*) agent-panel dialog "${1#@}" 2>/dev/null || prompt_card "${1#@}" ;;
-  *) "$QUESTIONS_ASK" card "$@" ;;
+  *) "$QUESTIONS_KBLAB" ask show "$@" ;;
   esac
 }
 
@@ -456,7 +456,7 @@ cmd_key() {
     # agent-ask resolves the session (its live_row) and reopens an ended one through
     # fleet-dispatch; agent-panel owns the cross-server hop.
     local to
-    if to="$("$QUESTIONS_ASK" target --reopen "$id" 2>&1)"; then
+    if to="$("$QUESTIONS_KBLAB" ask target --reopen "$id" 2>&1)"; then
       printf 'execute-silent(agent-panel jump %s)+abort' "$(printf '%q' "$to")"
     else footer "${to:-no session to go to}"; fi
     ;;
@@ -562,7 +562,7 @@ cmd_key() {
   delivered)
     # In the background after an answer: once agent-ask deliver has sent it (or failed), the rows
     # again, and what came of it when nothing else is armed.
-    local d; d="$("$QUESTIONS_ASK" wait-delivered "$id" 2>/dev/null)"
+    local d; d="$("$QUESTIONS_KBLAB" ask wait "$id" 2>/dev/null)"
     ask_load "$id"
     case "$d" in
     done) QUESTIONS_BG=1 after "delivered to $A_WHO: ${A_NOTE:-sent}" ;;
@@ -592,27 +592,27 @@ key_enter() {
   armed)
     if [[ "$sid" == @* ]]; then dialog_send "$opt" "$sid" "$seen"; return 0; fi
     ask_load "$sid"
-    if err="$("$QUESTIONS_ASK" answer "$sid" "${A_OPTS[opt - 1]}" 2>&1 >/dev/null)"; then
+    if err="$("$QUESTIONS_KBLAB" ask answer "$sid" "${A_OPTS[opt - 1]}" 2>&1 >/dev/null)"; then
       after "answered \"${A_OPTS[opt - 1]}\" . sending it to $A_WHO" "$sid"
-    else st_write ""; footer "not sent: ${err:-agent-ask answer failed}"; fi
+    else st_write ""; footer "not sent: ${err:-kblab ask answer failed}"; fi
     ;;
   typing)
     [ -n "$q" ] || { footer "type an answer first . esc cancels"; return 0; }
     if [[ "$sid" == @* ]]; then dialog_send "$opt" "$sid" "$seen" "$q"; return 0; fi
-    if err="$("$QUESTIONS_ASK" answer "$sid" "$q" 2>&1 >/dev/null)"; then after "answered . sending it" "$sid"
-    else footer "not sent: ${err:-agent-ask answer failed}"; fi
+    if err="$("$QUESTIONS_KBLAB" ask answer "$sid" "$q" 2>&1 >/dev/null)"; then after "answered . sending it" "$sid"
+    else footer "not sent: ${err:-kblab ask answer failed}"; fi
     ;;
   seen)
-    if err="$("$QUESTIONS_ASK" delivery-seen "$sid" 2>&1 >/dev/null)"; then after "cleared $sid"
-    else st_write ""; footer "not cleared: ${err:-agent-ask delivery-seen failed}"; fi
+    if err="$("$QUESTIONS_KBLAB" ask seen "$sid" 2>&1 >/dev/null)"; then after "cleared $sid"
+    else st_write ""; footer "not cleared: ${err:-kblab ask seen failed}"; fi
     ;;
   drop)
-    if err="$("$QUESTIONS_ASK" cancel "$sid" dropped by the human 2>&1 >/dev/null)"; then after "dropped $sid"
-    else st_write ""; footer "not dropped: ${err:-agent-ask cancel failed}"; fi
+    if err="$("$QUESTIONS_KBLAB" ask drop "$sid" dropped by the human 2>&1 >/dev/null)"; then after "dropped $sid"
+    else st_write ""; footer "not dropped: ${err:-kblab ask drop failed}"; fi
     ;;
   unpark)
-    if err="$("$QUESTIONS_ASK" unpark "$sid" 2>&1)"; then after "${err:-unparked $sid}"
-    else st_write ""; footer "not unparked: ${err:-agent-ask unpark failed}"; fi
+    if err="$("$QUESTIONS_KBLAB" ask release "$sid" 2>&1)"; then after "${err:-unparked $sid}"
+    else st_write ""; footer "not unparked: ${err:-kblab ask release failed}"; fi
     ;;
   *) footer "press a number, t, d or p first . $QUESTIONS_KEYS" ;;
   esac

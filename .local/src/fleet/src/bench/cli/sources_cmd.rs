@@ -1,10 +1,9 @@
-//! The sources and sizes ops (sources.rs, sizes.rs):
+//! The sources and sizes ops (sources.rs, sources_read.rs, sizes.rs):
 //!
-//! - `source-attr --now EPOCH --days N --step MIN --sources FILE --pts FILE --first FILE --usd FILE
-//!   --holds FILE --harnesses FILE --outcomes-dir DIR --items FILE`: source_attr's object, compact.
-//!   Each of the five reads takes a `--no-` switch (`--no-sources`, `--no-pts`, `--no-first`,
-//!   `--no-usd`, `--no-holds`) for one that failed; a source list that did not read leaves the rest
-//!   null.
+//! - `source-attr --now EPOCH --days N --step MIN --sources-cmd CMD --holds-cmd CMD --items-cmd CMD
+//!   --harnesses FILE --outcomes-dir DIR [--vm-url URL] [--read-cache DIR] [--replay]`: source_attr's
+//!   object, compact, over the reads sources_read.rs takes. No `--vm-url` (or an empty one) or
+//!   `--replay` reads no points; a source list that did not read leaves the rest null.
 //! - `sources-brief`: that object, read on stdin, without its per-session map; exit 1 when the
 //!   sources were unreadable. `sources-table`: the same, as the table.
 //! - `sizes --now EPOCH --days N --bands-days N --min N --items FILE --roadmap-cmd CMD
@@ -12,22 +11,13 @@
 //!   inverted, 2 when it is unreadable. The roadmaps are asked of CMD, once for each project the
 //!   items' `row:` names.
 
-use super::{flags_only, need, print, stdin_value, text_flag, whole, Fail};
-use crate::bench::{board, outcomes, sizes, sources};
+use super::{flags_only, need, print, stdin_value, whole, Fail};
+use crate::bench::{board, sizes, sources, sources_read};
 use crate::call::Call;
 use std::path::Path;
 
-/// The five reads source-attr takes, each with a `--no-` switch for one that failed.
-const READS: [&str; 5] = ["--sources", "--pts", "--first", "--usd", "--holds"];
-
-/// The `--no-` switches, which cli.rs's `run` adds to its SWITCHES.
-pub(super) const NO_READS: [&str; 5] = [
-    "--no-sources",
-    "--no-pts",
-    "--no-first",
-    "--no-usd",
-    "--no-holds",
-];
+/// The switches source-attr takes, which cli.rs's `run` adds to its SWITCHES.
+pub(super) const SOURCE_SWITCHES: [&str; 1] = ["--replay"];
 
 /// The sources or sizes op: its exit code.
 pub(super) fn op(c: &Call) -> Result<i32, Fail> {
@@ -42,41 +32,40 @@ pub(super) fn op(c: &Call) -> Result<i32, Fail> {
     }
 }
 
-/// source-attr: the sources, what each spent and which landed on it, over what bash gathered.
+/// source-attr: the sources, what each spent and which landed on it, each read taken here.
 fn source_attr_op(c: &Call) -> Result<(), Fail> {
-    let mut known = vec![
-        "--now",
-        "--days",
-        "--step",
-        "--harnesses",
-        "--outcomes-dir",
-        "--items",
-    ];
-    known.extend(READS);
-    known.extend(NO_READS);
-    flags_only(c, &known)?;
-    let [rows, pts, first, usd, holds] = READS.map(|f| text_flag(c, f));
-    let rows = rows?.and_then(|t| sources::arrays(&t));
-    let [pts, first, usd, holds] =
-        [pts, first, usd, holds].map(|t| t.map(|t| t.and_then(|t| sources::object(&t))));
-    // the outcome store the jq read through outcomes_newest: a store it could not read left none
-    let outcomes = outcomes::files(Path::new(need(c, "--outcomes-dir")?))
-        .and_then(|f| outcomes::newest(&f, None))
-        .unwrap_or_default();
-    let i = sources::Inputs {
+    flags_only(
+        c,
+        &[
+            "--now",
+            "--days",
+            "--step",
+            "--sources-cmd",
+            "--holds-cmd",
+            "--items-cmd",
+            "--harnesses",
+            "--outcomes-dir",
+            "--vm-url",
+            "--read-cache",
+            "--replay",
+        ],
+    )?;
+    let r = sources_read::Reads {
         now: whole(c, "--now")?,
         days: whole(c, "--days")?,
         step: whole(c, "--step")?,
-        holds: if rows.is_some() { holds? } else { None },
-        rows,
-        pts: pts?,
-        first: first?,
-        usd: usd?,
-        harnesses: sources::harnesses(Path::new(need(c, "--harnesses")?)),
-        outcomes,
-        items: board::values(Path::new(need(c, "--items")?)).map_err(Fail::Read)?,
+        sources_cmd: need(c, "--sources-cmd")?,
+        holds_cmd: need(c, "--holds-cmd")?,
+        items_cmd: need(c, "--items-cmd")?,
+        vm: c.flag("--vm-url").filter(|_| c.flag("--replay").is_none()),
+        harnesses: Path::new(need(c, "--harnesses")?),
+        outcomes_dir: Path::new(need(c, "--outcomes-dir")?),
+        cache: c
+            .flag("--read-cache")
+            .filter(|d| !d.is_empty())
+            .map(Path::new),
     };
-    print(&(sources::report(&i).map_err(Fail::Read)?.to_json() + "\n"))
+    print(&(sources_read::attr(&r).map_err(Fail::Read)?.to_json() + "\n"))
 }
 
 /// sources-brief: source_attr without its sessions; exit 1, printing nothing, when the sources were
@@ -152,42 +141,37 @@ mod tests {
     #[test]
     fn the_source_attr_op_refuses_what_it_does_not_know_and_fails_with_nothing_printed() {
         let s = Scratch::new("bench-cli-sources");
-        let (items, out) = (
-            s.0.join("items").display().to_string(),
-            s.0.join("o").display().to_string(),
-        );
-        write(&s.0.join("items"), "");
-        let base = [
-            "source-attr",
-            "--now",
-            "1800000000",
-            "--days",
-            "28",
-            "--step",
-            "15",
-            "--harnesses",
-            "/no/such",
-            "--outcomes-dir",
-            &out,
-            "--items",
-            &items,
-        ];
-        let reads = super::NO_READS;
+        let out = s.0.join("o").display().to_string();
+        let attr = |items: &str, more: &[&str]| {
+            let a = [
+                "source-attr",
+                "--now",
+                "1800000000",
+                "--days",
+                "28",
+                "--step",
+                "15",
+                "--sources-cmd",
+                "false",
+                "--holds-cmd",
+                "false",
+                "--items-cmd",
+                items,
+                "--harnesses",
+                "/no/such",
+                "--outcomes-dir",
+                &out,
+            ];
+            run_args(&[&a[..], more].concat())
+        };
+        assert_eq!(attr("true", &[]), 0, "nothing read is still an object");
+        assert_eq!(attr("true", &["--replay", "--vm-url", "http://vm.test"]), 0);
+        assert_eq!(attr("true", &["--bogus", "x"]), EX_USAGE);
+        assert_eq!(attr("echo {", &[]), 1, "items that are not JSON");
         assert_eq!(
-            run_args(&[&base[..], &reads].concat()),
-            0,
-            "nothing read is still an object"
-        );
-        assert_eq!(run_args(&base), EX_USAGE, "no --sources file");
-        assert_eq!(
-            run_args(&[&base[..], &reads, &["--bogus", "x"]].concat()),
-            EX_USAGE
-        );
-        write(&s.0.join("items"), "{");
-        assert_eq!(
-            run_args(&[&base[..], &reads].concat()),
-            1,
-            "items that are not JSON"
+            run_args(&["source-attr", "--now", "1"]),
+            EX_USAGE,
+            "no --days"
         );
         assert_eq!(run_args(&["sources-brief", "x"]), EX_USAGE);
     }

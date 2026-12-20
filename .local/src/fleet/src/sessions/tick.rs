@@ -164,16 +164,6 @@ pub fn eta_cells(raw: &str, today: &str) -> Vec<String> {
     out
 }
 
-/// Every JSON value of a file, as `--slurpfile` reads it; text that is not JSON fails.
-fn slurp(text: &str, what: &str) -> Result<Vec<Value>, String> {
-    json::stream(text)
-        .map(|v| {
-            v.map(|(v, _)| v)
-                .map_err(|at| format!("{what}: not JSON at byte {at}"))
-        })
-        .collect()
-}
-
 /// A row's tmux session, the part of its target before the first `:`.
 fn session_of(row: &Value) -> Value {
     match row.at("target") {
@@ -285,11 +275,11 @@ fn verdict_doc(e: &Value, o: &Value, at: &Value, age: f64, limit: Value, floor: 
 /// The overdue verdicts of fleet-bench's estimates (`eta`) over the rows (`rows`), one a session,
 /// the longest open, keyed by session id: what overdue_of's jq printed.
 pub fn overdue(now: f64, floor: &Value, rows: &str, eta: &str) -> Result<Value, String> {
-    let all = slurp(rows, "rows")?;
+    let all = json::slurp(rows, "rows")?;
     let by: HashMap<String, &Value> = all.iter().map(|r| (r.at("session_id").text(), r)).collect();
     let live: Vec<Value> = all.iter().map(session_of).collect();
     let mut found = Vec::new();
-    for e in slurp(eta, "eta")?
+    for e in json::slurp(eta, "eta")?
         .iter()
         .filter(|e| matches!(e, Value::Obj(_)))
     {
@@ -506,7 +496,7 @@ fn vocab(d: &Doc) -> Value {
 /// overdue file that is not JSON fails it.
 pub fn state_doc(d: &Doc) -> Result<Value, String> {
     let rows = lines_json(&nonempty(d.rows).collect::<Vec<_>>(), "rows")?;
-    let od = slurp(d.overdue, "overdue")?
+    let od = json::slurp(d.overdue, "overdue")?
         .into_iter()
         .next()
         .unwrap_or(Value::Null);

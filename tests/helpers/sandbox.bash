@@ -379,7 +379,7 @@ sandbox_stubs() {
   done
   # agent-ask is the built Rust front alone (no bash folder since ar-10168), as the repo has it.
   sandbox_split_tool agent-ask shared
-  # agent-core is the shared verbs the bash libs call (proof, live sessions, transcripts, the state doc), found on PATH like agent-ask.
+  # agent-core is the shared verbs the bash libs call (proof, live sessions, transcripts, the state doc, the roster), found on PATH like agent-ask; project-name.sh calls the build beside it, so a test that deploys it links it from the repo rather than copying it.
   sandbox_split_tool agent-core shared
 
   # The copies source ../lib/*.sh and the registry resolver relative to themselves, which
@@ -438,7 +438,7 @@ sandbox_deployed() {
 }
 
 # agent_conf_seed -> the conf lines (added only where a conf lacks the key) the real runner confs ship for the switches a script reads through
-# settings_get (settings.md). Opt in from a suite that runs one of those scripts: a conf in the sandbox's
+# agent-core settings get (settings.md). Opt in from a suite that runs one of those scripts: a conf in the sandbox's
 # conf dir is a runner to agentctl, so sandbox_init writes none.
 agent_conf_seed() {
   local a k v

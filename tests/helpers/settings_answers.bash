@@ -1,9 +1,11 @@
 # shellcheck shell=bash
-# The settings answers fixture, tests/fixtures/settings-answers.jsonl: one JSON line per call of a settings.sh
-# function, {call, env, stdin, rc, out, err, files}, against the fixture registry, the runner confs
-# seed_runner_confs stubs and the overrides settings_answers_seed writes. The answers were recorded from the
-# bash body of settings.sh before it became wrappers over `agent-core settings` (P170, ar-10660), so the Rust
-# reader is held to the bash one call by call: tests/unit/settings_answers.bats replays each line.
+# The settings answers fixture, tests/fixtures/settings-answers.jsonl: one JSON line per call, {call, env,
+# stdin, rc, out, err, files}, against the fixture registry, the runner confs seed_runner_confs stubs and the
+# overrides settings_answers_seed writes. A call is an `agent-core settings` verb and its args, or `eval` and a
+# line of bash as a caller writes it (a hook's fail-closed hook-mode, a script's `eval` of the shell verb). The
+# answers were recorded from the bash body of the old lib/settings.sh before it moved to Rust (P170, ar-10660;
+# its wrappers deleted by P187), so the Rust reader is held to the bash one call by call:
+# tests/unit/settings_answers.bats replays each line.
 # SETTINGS_ANSWERS_RECORD=1 on that file rewrites the answers from the calls; a change of an answer is then a
 # reviewed diff of the fixture, never a silent one.
 
@@ -37,8 +39,8 @@ EOF
   printf '# the runner\n# is off\nENABLED="no"\nNAME=x\n' > "$SANDBOX/off.conf"
 }
 
-# settings_answer_of LINE -> LINE with its answer: its call run in a fresh bash that sources settings.sh (as $0
-# settings-answers, the prefix of each stderr line), its env set and its stdin fed, with the history and hook
+# settings_answer_of LINE -> LINE with its answer: its call run as `agent-core settings --as settings-answers`
+# (the prefix of each stderr line), an eval call in a fresh bash, its env set and its stdin fed, with the history and hook
 # report files it wrote; <repo> and <sandbox> in its args are those paths, and paths under HOME, the sandbox and the repo written as <home>, <sandbox> and <repo>.
 # A json overlay's document is held as compact JSON in its key order, which callers read (fleet-dispatch's
 # `workers` ranks by it), so a reader that sorts the keys fails here.
@@ -51,8 +53,8 @@ settings_answer_of() {
   mapfile -t envs < <(jq -r '.env // {} | to_entries[] | "\(.key)=\(.value)"' <<< "$line")
   call=("${call[@]//<repo>/$REPO_ROOT}"); call=("${call[@]//<sandbox>/$SANDBOX}")
   jq -j '.stdin // ""' <<< "$line" > "$dir/in"
-  env "${envs[@]}" bash -c '. "$1"; shift; "$@"; rc=$?; printf x; exit $rc' settings-answers "$REPO_ROOT/.local/lib/settings.sh" \
-    "${call[@]}" < "$dir/in" > "$dir/out" 2> "$dir/err" || rc=$?
+  if [[ "${call[0]}" == eval ]]; then call=(bash -c "${call[1]}"); else call=(agent-core settings --as settings-answers "${call[@]}"); fi
+  env "${envs[@]}" bash -c '"$@"; rc=$?; printf x; exit $rc' settings-answers "${call[@]}" < "$dir/in" > "$dir/out" 2> "$dir/err" || rc=$?
   out=$(cat "$dir/out"); out=${out%x}
   err=$(cat "$dir/err")
   files=""
@@ -61,7 +63,7 @@ settings_answer_of() {
   jq -c --argjson rc "$rc" --arg out "$out" --arg err "$err" --arg files "$files" \
     --arg home "$HOME" --arg sb "$SANDBOX" --arg repo "$REPO_ROOT" '
     def settings_answer_json($f; $rc):
-      if $f == "settings_json_overlay" and $rc == 0
+      if $f == "json-overlay" and $rc == 0
       then fromjson | tojson
       else . end;
     # a whole path only: CI mounts the repo at /work, which workers.json starts with

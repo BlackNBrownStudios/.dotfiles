@@ -969,13 +969,17 @@ fn tally_intake(day: &mut InboxDay) {
     (day.left, day.refused) = (left_lines.len(), refused_lines.len());
 }
 
-/// Today's quick-captures: the bullet lines in `captures/<today>.md`, each with a short
-/// `(sess <id>)` suffix when it carried a session marker.
+/// Today's quick-captures: the bullet lines in `captures/<today>.md` outside its `## Dropped`,
+/// each with a short `(sess <id>)` suffix when it carried a session marker.
 fn inbox_captures(p: &Profile, today: &str) -> Vec<String> {
-    fs::read_to_string(p.captures.join(format!("{today}.md")))
-        .unwrap_or_default()
-        .lines()
-        .filter(|l| l.trim_start().starts_with("- "))
+    let content = fs::read_to_string(p.captures.join(format!("{today}.md"))).unwrap_or_default();
+    let lines: Vec<&str> = content.lines().collect();
+    let gone = md::section_span(&lines, crate::line_store::DROPPED).unwrap_or(0..0);
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(i, l)| !gone.contains(i) && l.trim_start().starts_with("- "))
+        .map(|(_, l)| *l)
         .filter_map(|line| {
             let core = inbox_core(line)?;
             let suffix = md::comment_marker(line, "session")

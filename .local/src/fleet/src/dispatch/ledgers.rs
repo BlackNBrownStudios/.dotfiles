@@ -1,5 +1,5 @@
-//! Dispatch's small state files (queue.sh's parked_by and fill.sh's floor_shorts_keep, plan P127):
-//! the park ledgers of one cause, and the floor shortfalls still owed.
+//! Dispatch's small state files (queue.sh's parked_by and fill.sh's floor_shorts_keep, plan P127;
+//! fill.sh's floor_short_event, P128): the park ledgers of one cause, and the floor shortfalls owed.
 
 use std::path::Path;
 
@@ -53,6 +53,37 @@ pub fn shorts_keep(shorts: &str, keep: &str) -> String {
         .collect()
 }
 
+/// awk's `a == b` and `a >= b` on two fields: numbers when both read as one, else strings.
+fn awk_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
+        (Ok(x), Ok(y)) => x.total_cmp(&y),
+        _ => a.cmp(b),
+    }
+}
+
+/// floor_short_event's stamp: None when `project` already has a stamp of `short` within the day
+/// before `now` (the event is written once a day while a shortfall lasts), else the stamps with
+/// the project's own replaced by `<project>\t<short>\t<now>`.
+pub fn shorts_mark(shorts: &str, project: &str, short: &str, now: i64) -> Option<String> {
+    // mechanism: 86400, the day a day-window reader of the record (record_day, notes log --days 1) looks back
+    let cut = (now - 86400).to_string();
+    let field = |l: &str, i: usize| l.split('\t').nth(i).unwrap_or("").to_string();
+    let marked = shorts.lines().any(|l| {
+        field(l, 0) == project
+            && awk_cmp(&field(l, 1), short).is_eq()
+            && awk_cmp(&field(l, 2), &cut).is_ge()
+    });
+    (!marked).then(|| {
+        let mut out: String = shorts
+            .lines()
+            .filter(|l| field(l, 0) != project)
+            .map(|l| format!("{l}\n"))
+            .collect();
+        out.push_str(&format!("{project}\t{short}\t{now}\n"));
+        out
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,5 +118,25 @@ mod tests {
         assert_eq!(shorts_keep(s, " alpha gamma"), "alpha\t2\t100\n");
         // NEGATIVE CONTROL: no project named keeps none
         assert_eq!(shorts_keep(s, ""), "");
+    }
+
+    #[test]
+    fn shorts_mark_stamps_a_shortfall_once_a_day() {
+        let s = "alpha\t2\t100000\nbeta\t1\t100\n";
+        assert_eq!(shorts_mark(s, "alpha", "2", 150_000), None);
+        assert_eq!(shorts_mark(s, "alpha", "2.0", 150_000), None);
+        // NEGATIVE CONTROL: another count, a day-old stamp or no stamp each write one
+        assert_eq!(
+            shorts_mark(s, "alpha", "3", 150_000).as_deref(),
+            Some("beta\t1\t100\nalpha\t3\t150000\n")
+        );
+        assert_eq!(
+            shorts_mark(s, "alpha", "2", 186_401).as_deref(),
+            Some("beta\t1\t100\nalpha\t2\t186401\n")
+        );
+        assert_eq!(
+            shorts_mark("", "gamma", "1", 5).as_deref(),
+            Some("gamma\t1\t5\n")
+        );
     }
 }

@@ -26,6 +26,10 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         .or_else(|| route(c, super::rowfacts::OPS))
         .or_else(|| route(c, super::pace::OPS))
         .or_else(|| route(c, super::ladder::OPS))
+        .or_else(|| route(c, super::runnow::OPS))
+        .or_else(|| route(c, super::records::OPS))
+        .or_else(|| route(c, super::active::OPS))
+        .or_else(|| route(c, super::lost::OPS))
         .unwrap_or_else(|| Err(format!("no op {}", c.op)))
 }
 

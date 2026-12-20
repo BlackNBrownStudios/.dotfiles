@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Stub for `kblab`, the front door the shell views (waybar, Hyprland, tmux fleet and questions) call.
+#
+# The real one is a Rust binary the fast tier does not build, and its tree is tested in the kblab crate
+# (every leaf resolves). What a view's test pins is the call the view makes, and what it does with the answer,
+# so this runs the backend each leaf below routes to, as .local/src/kblab/src/{fleet,lab}.rs map it: a verb a
+# view calls that is not here exits 2, so a view that starts calling a leaf with no stub row fails its test
+# instead of reading an empty answer. Each call is logged to calls.log first, as `kblab <args>`.
+# The leaves below must match the tree: tests/unit/kblab_front.bats checks each against fleet.rs.
+set -uo pipefail
+
+FIX="${NOTES_FIXTURE:?NOTES_FIXTURE unset - stub used outside the sandbox}"
+printf 'kblab %s\n' "$*" >> "$FIX/calls.log"
+
+noun="${1:-}" verb="${2:-}"
+shift 2 2>/dev/null || shift $#
+case "$noun $verb" in
+  "runner start" | "runner stop" | "runner restart")
+    args=()
+    for a in "$@"; do [ "$a" = --yes ] || args+=("$a"); done
+    exec agentctl "$verb" "${args[@]}" ;;
+  "ask list") exec agent-ask list "$@" ;;
+  "ask show") exec agent-ask card "$@" ;;
+  "ask file") exec agent-ask show "$@" ;;
+  "ask answer") exec agent-ask answer "$@" ;;
+  "ask drop") exec agent-ask cancel "$@" ;;
+  "ask release") exec agent-ask unpark "$@" ;;
+  "ask seen") exec agent-ask delivery-seen "$@" ;;
+  "ask wait") exec agent-ask wait-delivered "$@" ;;
+  "ask target") exec agent-ask target "$@" ;;
+  "ask live") exec agent-ask live-sessions "$@" ;;
+  "ask titles") exec agent-ask titles "$@" ;;
+  "bench headline") exec fleet-bench headline "$@" ;;
+  "bench eta") exec fleet-bench eta "$@" ;;
+  "setting mode") exec "${REPO_ROOT:?}/.local/bin/machine-mode" "$@" ;;
+  "notify send" | "notify open" | "notify pick" | "notify triage")
+    [ "$verb" = send ] && exec agent-notify "$@"
+    exec agent-notify "$verb" "$@" ;;
+  *) echo "kblab stub: no route for '$noun $verb'" >&2; exit 2 ;;
+esac

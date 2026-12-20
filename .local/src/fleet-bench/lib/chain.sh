@@ -176,33 +176,8 @@ orphan_held() {
   bench_store orphan-held --dir "$DIR" --now "$t" --gap "$CHAIN_ORPHAN_GAP_S" --grace "$(reap_grace)" "$@"
 }
 
-# stores_behind -> nothing while every store sync is current, else the probe's first red line (BENCH_SYNC_CMD, store-sync-fresh's
-# own probe), said on stderr too; one verdict per read cache, so chain_links and chain_notes agree. board_orphan_started joins
-# the queue (~/.agent) and the board (~/.notes), each synced across hosts on its own, so while one is behind, a row closed on
-# another host reads as a started row no item owns: store-sync-fresh's red, not an orphan, so the KPI reads ? (ar-6517:
-# razer-laptop's notes sync stopped 2026-12-02 11:08 to 16:54, and rows closed on cachyos, ucp-4174 among them, tripped it
-# twice). Only exit 1 with a stuck, stale or lost line is behind; a probe that cannot say (a timeout, unreadable) keeps the count.
-stores_behind() {
-  local f=${BENCH_READ_CACHE:+$BENCH_READ_CACHE/stores-behind} out rc=0
-  [ -n "$f" ] && [ -e "$f" ] && { cat "$f"; return; }
-  out=$($BENCH_SYNC_CMD 2>&1) || rc=$?
-  if [ "$rc" -eq 1 ] && out=$(grep -m1 -E 'store sync (stuck|stale|lost)' <<<"$out"); then
-    say "board_orphan_started: not counted while a store sync is behind (store-sync-fresh): $out"
-  else
-    [ "$rc" -eq 0 ] || say "board_orphan_started: counted, the store sync probe could not say ($BENCH_SYNC_CMD exit $rc)"; out=
-  fi
-  [ -z "$f" ] || printf '%s' "$out" >"$f"
-  printf '%s' "$out"
-}
-
-# orphans_unless_behind: chain_links' lines through, but board_orphan_started as ? when it counts rows while a store sync is
-# behind (stores_behind); the probe runs only then, so a count of 0 costs no ssh to the workers
-orphans_unless_behind() {
-  local links behind; links=$(cat)
-  grep -qE '^board_orphan_started=[1-9]' <<<"$links" && behind=$(stores_behind) && [ -n "$behind" ] \
-    && links=$(sed 's/^board_orphan_started=.*/board_orphan_started=?/' <<<"$links")
-  printf '%s\n' "$links"
-}
+# stores_behind -> nothing while every store sync is current, else the probe's first red line, one verdict per read cache (orphans.rs stores_behind)
+stores_behind() { bench_store stores-behind --sync-probe "$BENCH_SYNC_CMD" ${BENCH_READ_CACHE:+--read-cache "$BENCH_READ_CACHE"}; }
 
 # orphan_started_json <items json array> <board feed json> -> the rows board_orphan_started counts before its grace, as a JSON array of "<project>:<id>": the started agent rows no active item or gated row owns. The rule is row_owned (its one home, plan-phases.sh), so jq asks it; the binary gets the answer (chain-links --orphans).
 orphan_started_json() {
@@ -289,8 +264,8 @@ chain_links() {
   # that stops being one drops out. The KPI joins the queue and the board, each written and synced on its own, so one read can
   # catch a row between two writes (a close after its item's move to done, a start before its add, a gated owner missing from
   # one read of a board a sync is rewriting); each such window got its own grace (ar-6517, 8 fixes) and the next one tripped
-  # the watch again, while an orphan the reap would act on stays one.
-  [ -n "$links" ] && orphan_held "$t" --wait "$CHAIN_LOCK_WAIT_S" <<<"$links" | orphans_unless_behind
+  # the watch again, while an orphan the reap would act on stays one. While a store sync is behind, a count reads ? (stores_behind).
+  [ -n "$links" ] && orphan_held "$t" --wait "$CHAIN_LOCK_WAIT_S" --sync-probe "$BENCH_SYNC_CMD" ${BENCH_READ_CACHE:+--read-cache "$BENCH_READ_CACHE"} <<<"$links"
 }
 
 # chain_release <now> -> release_overdue and version_tag_drift

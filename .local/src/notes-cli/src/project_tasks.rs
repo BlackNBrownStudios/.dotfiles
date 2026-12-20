@@ -253,6 +253,19 @@ impl Pick {
         }
     }
 
+    /// The pick for a line of a store (an inbox, the outbox, the captures), never resolved against
+    /// the board's rows: its words, or with `exact` its whole line or whole words.
+    pub(crate) fn line(query: &str, exact: bool) -> Result<Pick> {
+        if !exact {
+            return Pick::new(query, false);
+        }
+        let whole = query.trim();
+        if whole.is_empty() {
+            bail!("which line? (--exact takes the whole line or its whole words)");
+        }
+        Ok(Pick::Exact(whole.to_string()))
+    }
+
     /// The query as words from the task, lowercased, refusing an empty one; a row id stays words.
     pub(crate) fn words(query: &str) -> Result<Pick> {
         let q = query.trim().to_lowercase();

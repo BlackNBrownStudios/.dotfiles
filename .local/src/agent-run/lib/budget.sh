@@ -27,8 +27,8 @@ BUDGET_DEFAULT_CALLS_HOUR=120
 . "$(dirname "${BASH_SOURCE[0]}")/../../../lib/agent-proof.sh"
 # shellcheck source=calls.sh
 . "$(dirname "${BASH_SOURCE[0]}")/calls.sh"
-# shellcheck source=../../../lib/settings.sh
-. "$(dirname "${BASH_SOURCE[0]}")/../../../lib/settings.sh"
+# The runner confs, one <name>.conf each; AGENTCTL_CONF_DIR for a test or a second roster.
+: "${AGENTCTL_CONF_DIR:=$HOME/.config/agentctl/agents}"
 budget_state() { printf '%s/%s' "$(proof_state_dir)" "$1"; }
 # The reason a budget stop holds its name with (agent-proof's held_why); a call let through ends it.
 BUDGET_HELD_WHY="at its budget cap"
@@ -101,7 +101,7 @@ budget_conf() {
   i=0
   for k in BUDGET_CALL_USD BUDGET_DAY_USD MAX_CALLS_HOUR; do
     # a malformed override row closes the budget (0) rather than reverting to the conf's looser value
-    o=$(settings_override "runner.$1.$k") || o=0
+    o=$(agent-core settings override "runner.$1.$k") || o=0
     printf '%s\n' "${o:-${v[i]:-}}"
     i=$((i + 1))
   done

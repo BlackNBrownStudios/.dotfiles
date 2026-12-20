@@ -62,8 +62,7 @@ tier3_pick() {
 # A waiting diff spends nothing on its source, so it holds no live slot (trainee-steady-queue P1); the live
 # ones are the source's (claude-acct room --source).
 ladder_counts() {
-  shared_read active-queue active_items | jq -sre --arg h "$1" '[.[] | select(.state != "queued" and .state != "running" and .agent == $h
-    and ((.trainee // .direct // "") | startswith($h + ":")))] | length'
+  shared_read active-queue active_items | dispatch_store ladder-counts --harness "$1"
 }
 
 # provider_hold_why <source> -> why the source takes no start, rc 0, or nothing, rc 1: a run on it ended

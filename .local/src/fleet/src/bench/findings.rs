@@ -4,7 +4,7 @@
 //! runs the other tools; these compute over them and print what the jq and awk they replaced
 //! printed, byte for byte.
 
-use super::vals::{opt, round1};
+use super::vals::{kv_json, opt, round1};
 use super::watch;
 use crate::clock;
 use crate::json::{self, Value};
@@ -46,7 +46,12 @@ fn vs_num(v: &Value, x: f64) -> Ordering {
     json::cmp(v, &Value::Num(x))
 }
 
-/// The finding_* bars: FINDING_DEFAULTS under kpi-thresholds, as `finding_limits` prints them.
+/// The finding_* bars before kpi-thresholds: finding_live_floor is one session for the 2h, less one
+/// missed sampler tick (11 of 12 samples). Starting points set from the 10-29 replay; a
+/// kpi-thresholds `finding_<name>=<number>` line overrides any of them.
+pub const DEFAULTS: &str = r#"{"finding_pool_wait_s":3600,"finding_pool_idle_share":0.75,"finding_pool_admitted_share":0.5,"finding_merge_ratio":0.5,"finding_demand_ratio":0.7,"finding_merge_floor_h":2,"finding_live_floor":0.9,"finding_host_load_per_core":2,"finding_clear_min":60,"finding_human_after_min":60}"#;
+
+/// The finding_* bars: DEFAULTS under kpi-thresholds, as `finding_limits` prints them.
 pub struct Limits {
     pool_wait_s: f64,
     pool_idle_share: f64,
@@ -62,7 +67,11 @@ pub struct Limits {
 
 impl Limits {
     pub fn parse(s: &str) -> Result<Limits, String> {
-        let v = json::parse(s).ok_or("--limits is not JSON")?;
+        Limits::of(&json::parse(s).ok_or("--limits is not JSON")?)
+    }
+
+    /// The bars of a `limits` object; Err names the first that is no number.
+    pub fn of(v: &Value) -> Result<Limits, String> {
         let f = |k: &str| {
             num_of(v.at(&format!("finding_{k}")))
                 .ok_or(format!("--limits has no number finding_{k}"))
@@ -87,19 +96,29 @@ impl Limits {
     }
 }
 
-/// finding_limits: `defaults` with each of `overrides` (kv_json of the kpi-thresholds finding_*
-/// lines, null where a value is no number) that is not null over it.
-pub fn limits(defaults: &Value, overrides: &Value) -> Result<Value, String> {
-    if !matches!(defaults, Value::Obj(_)) || !matches!(overrides, Value::Obj(_)) {
-        return Err("--defaults and --overrides are objects".into());
-    }
-    let mut out = defaults.clone();
-    for (k, v) in entries(overrides) {
+/// finding_limits: DEFAULTS with each `finding_<a-z_>=<number>` line of `kpi` (kpi_lines' text of
+/// kpi-thresholds) over it, in the default's place or after them; a value that is no number (null in
+/// kv_json) keeps the default.
+pub fn kpi_limits(kpi: &str) -> Value {
+    let bar = |l: &&str| {
+        let key = l.split('=').next().unwrap_or_default();
+        l.contains('=')
+            && key.strip_prefix("finding_").is_some_and(|n| {
+                !n.is_empty() && n.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+            })
+    };
+    let lines: String = kpi
+        .split('\n')
+        .filter(bar)
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let mut out = json::parse(DEFAULTS).expect("DEFAULTS is JSON");
+    for (k, v) in entries(&kv_json(&lines)) {
         if *v != Value::Null {
             out.put(k, v.clone());
         }
     }
-    Ok(out)
+    out
 }
 
 /// finding_facts: everything the rules read, as one object. `prom` is the three snapshots, now
@@ -1026,7 +1045,6 @@ pub fn health_coverage(rows: &str) -> String {
 mod tests {
     use super::*;
 
-    const DEFAULTS: &str = r#"{"finding_pool_wait_s":3600,"finding_pool_idle_share":0.75,"finding_pool_admitted_share":0.5,"finding_merge_ratio":0.5,"finding_demand_ratio":0.7,"finding_merge_floor_h":2,"finding_live_floor":0.9,"finding_host_load_per_core":2,"finding_clear_min":60,"finding_human_after_min":60}"#;
     const T: i64 = 1_800_000_000;
 
     fn v(s: &str) -> Value {
@@ -1066,23 +1084,36 @@ mod tests {
     }
 
     #[test]
-    fn limits_lay_each_override_that_is_a_number_over_the_defaults() {
-        let o = v(r#"{"finding_clear_min":30,"finding_demand_ratio":null,"finding_new":1}"#);
-        let l = limits(&v(DEFAULTS), &o).expect("limits");
+    fn kpi_limits_lay_each_finding_line_that_is_a_number_over_the_defaults() {
+        let kpi = "finding_clear_min=30\nfinding_demand_ratio=x\nfinding_a1=3\nfinding_=1\n\
+                   finding_new=1\nother_bar=5\nfinding_human_after_min\nfinding_merge_ratio=0.25=9\n";
+        let l = kpi_limits(kpi);
         assert_eq!(l.at("finding_clear_min"), &Value::Num(30.0));
+        assert_eq!(l.at("finding_demand_ratio"), &Value::Num(0.7), "no number");
         assert_eq!(
-            l.at("finding_demand_ratio"),
-            &Value::Num(0.7),
-            "null keeps the default"
+            l.at("finding_merge_ratio"),
+            &Value::Num(0.25),
+            "a second = dropped"
         );
         assert_eq!(l.at("finding_new"), &Value::Num(1.0));
+        assert_eq!(l.at("finding_human_after_min"), &Value::Num(60.0), "no =");
+        for k in ["finding_a1", "finding_", "other_bar"] {
+            assert_eq!(l.at(k), &Value::Null, "{k} is no finding bar");
+        }
         let keys: Vec<&str> = entries(&l).iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(
             keys[8], "finding_clear_min",
             "an override keeps the default's place"
         );
-        assert!(limits(&v("[]"), &v("{}")).is_err());
-        assert!(limits(&v(DEFAULTS), &v("null")).is_err());
+        assert_eq!(
+            keys[10], "finding_new",
+            "a new bar comes after the defaults"
+        );
+        assert_eq!(kpi_limits("").to_json(), v(DEFAULTS).to_json());
+        assert!(
+            Limits::of(&kpi_limits("")).is_ok(),
+            "the defaults hold every bar"
+        );
         assert!(Limits::parse("{}").is_err(), "a missing bar fails");
     }
 

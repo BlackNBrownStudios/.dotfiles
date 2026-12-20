@@ -24,7 +24,7 @@ _skip_kvs() {
         1) { mkdir -p "$STATE_DIR/$1" && printf '%s\n' "${lease#fleet-lease: }" > "$STATE_DIR/$1/lease_skip"; } 2>/dev/null || : ;;
         2) printf '%s\n' state=error "detail=${lease#fleet-lease: }" ;;
     esac
-    if [ "$lrc" != 0 ] || [ "$(settings_runner_enabled "$1" "$CONFIG_DIR/$1.conf")" != yes ]; then
+    if [ "$lrc" != 0 ] || [ "$(agent-core settings runner-enabled "$1" "$CONFIG_DIR/$1.conf")" != yes ]; then
         rm -f "$sf"
         [ "$lrc" = 1 ] || [ "$lrc" = 2 ] || printf '%s\n' state=idle 'detail=a start condition skipped it'
         return 0

@@ -99,8 +99,7 @@ FLEET_DISPATCH_DIR="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}" || exit 2
 : "${JUDGE_EVAL_QUEUE_CMD:=agent-queue list --json --state all}"
 # The notes ingest record: what became of each row a runner wrote (its 7 days are all it keeps, KEEP_DAYS in notes-cli ingest.rs).
 : "${JUDGE_EVAL_INGEST_CMD:=notes log --json --days 7}"
-# shellcheck source=../lib/settings.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/settings.sh"   # AGENTCTL_CONF_DIR
+: "${AGENTCTL_CONF_DIR:=$HOME/.config/agentctl/agents}"   # the runner confs; the env names a test's
 # The findings record's one reader: its reviewers are the review-fixed lanes, and label scores them.
 # One executable path, quoted where it runs: an override with arguments goes in a wrapper script.
 : "${JUDGE_EVAL_REVIEW_CMD:=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/review-findings}"
@@ -788,8 +787,8 @@ cells() {
 promote_json() {
   local bars='{}' l v
   for l in $JUDGE_LEVELS; do
-    settings_has "runner.ask-judge.PROMOTE_BAR_${l^^}" || continue
-    v="$(settings_require "runner.ask-judge.PROMOTE_BAR_${l^^}")" || return 1
+    agent-core settings has "runner.ask-judge.PROMOTE_BAR_${l^^}" || continue
+    v="$(agent-core settings require "runner.ask-judge.PROMOTE_BAR_${l^^}")" || return 1
     bars="$(jq -c --arg l "$l" --slurpfile v <(printf '%s\n' "$v") '. + {($l): $v[0]}' <<<"$bars")"
   done
   # Demoted: in the demote list and still opened by a row, so deleting the line is all approval takes.
@@ -878,7 +877,7 @@ promote() {
 conf_var() { ( . "$AGENTCTL_CONF_DIR/$1.conf" 2>/dev/null; printf '%s' "${!2:-}" ); }
 # lane_var <id> <NAME>: the setting runner.<id>.<NAME> when it has a registry row (an override or window
 # over its conf line; exit 1 naming it when it cannot be read), else the conf line as the conf sets it.
-lane_var() { if settings_has "runner.$1.$2"; then settings_require "runner.$1.$2"; else conf_var "$1" "$2"; fi; }
+lane_var() { if agent-core settings has "runner.$1.$2"; then agent-core settings require "runner.$1.$2"; else conf_var "$1" "$2"; fi; }
 
 # The settings of a conf that are not gates: what makes it a runner (what it is, when it runs, what
 # it costs). Every other setting of a calling runner's conf is a gate its calls obey.

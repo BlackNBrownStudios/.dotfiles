@@ -5,6 +5,7 @@
 //! the file's text and returns new text, so the caller owns the lock, the write and the event.
 
 use crate::md;
+use crate::project_tasks::{Pick, Writer};
 use crate::sheet::{self, InboxLine};
 use chrono::NaiveDate;
 
@@ -51,6 +52,102 @@ pub(crate) struct Dropped {
     pub by: String,
     /// Its place among the lines of its section when it was dropped.
     pub at: usize,
+}
+
+/// Who a drop is stamped by, from the environment ([`Writer::stamp_name`]).
+pub(crate) fn who() -> String {
+    Writer::from_env(None).stamp_name()
+}
+
+/// `edit --to`'s words as one trimmed line; none is refused, since `<store> drop` takes a line out.
+pub(crate) fn new_words(to: &str, store: &str) -> anyhow::Result<String> {
+    let to = agent_core::lines::one_line(to);
+    if to.trim().is_empty() {
+        anyhow::bail!("--to needs words; `{store} drop` takes a line out");
+    }
+    Ok(to.trim().to_string())
+}
+
+/// `drop --why`'s reason as one trimmed line; a drop with none is refused.
+pub(crate) fn reason(why: &str) -> anyhow::Result<String> {
+    let why = agent_core::lines::one_line(why);
+    if why.trim().is_empty() {
+        anyhow::bail!(
+            "--why needs a reason (vague, dup, done, stale, not-work, split, or your own words)"
+        );
+    }
+    Ok(why.trim().to_string())
+}
+
+/// The stamp of a drop made today by `by` for `why`.
+pub(crate) fn stamp_today<'a>(why: &'a str, by: &'a str) -> Stamp<'a> {
+    Stamp {
+        why,
+        on: chrono::Local::now().date_naive(),
+        by,
+    }
+}
+
+/// The line of `lines` that `pick` names ([`crate::project_tasks::picked_line`]), if any.
+pub(crate) fn picked<'a>(
+    pick: &Pick,
+    lines: &'a [InboxLine],
+) -> anyhow::Result<Option<&'a InboxLine>> {
+    let n = crate::project_tasks::picked_line(pick, lines)?;
+    Ok(n.and_then(|n| lines.iter().find(|l| l.line == n)))
+}
+
+/// What a `show` verb prints: the line's words, then its detail lines.
+pub(crate) fn print_line(line: &InboxLine) {
+    println!("{}", line.text);
+    for d in &line.details {
+        println!("{d}");
+    }
+}
+
+/// What a line verb prints and exits with when its query names no `what` (`outbox line`).
+pub(crate) fn no_match(what: &str, pick: &Pick) -> anyhow::Result<i32> {
+    eprintln!("no {what} matches '{pick}'");
+    Ok(1)
+}
+
+/// One dropped entry as `<store> dropped --json` prints it.
+pub(crate) fn dropped_json(d: &Dropped) -> serde_json::Value {
+    serde_json::json!({
+        "line": d.entry.line, "text": d.text, "why": d.why, "day": dropped_day(d),
+        "by": d.by, "details": d.entry.details,
+    })
+}
+
+/// One dropped entry as `<store> dropped` prints it: `day<TAB>by<TAB>why<TAB>text`, `-` undated.
+pub(crate) fn dropped_tsv(d: &Dropped) -> String {
+    let on = dropped_day(d).unwrap_or_else(|| "-".into());
+    format!("{on}\t{}\t{}\t{}", d.by, d.why, d.text)
+}
+
+/// A store's `## Dropped` printed by its `dropped` verb: a JSON array or one TSV row each.
+pub(crate) fn print_dropped(gone: &[Dropped], json: bool) {
+    if json {
+        let rows: Vec<serde_json::Value> = gone.iter().map(dropped_json).collect();
+        println!("{}", serde_json::Value::Array(rows));
+    } else {
+        for d in gone {
+            println!("{}", dropped_tsv(d));
+        }
+    }
+}
+
+fn dropped_day(d: &Dropped) -> Option<String> {
+    d.on.map(|on| on.format("%Y-%m-%d").to_string())
+}
+
+/// Whether `pick` names this dropped entry: its words hold the query, or with `--exact` its
+/// whole line or its words as they read before the drop are the query.
+pub(crate) fn dropped_hits(pick: &Pick, d: &Dropped) -> bool {
+    match pick {
+        Pick::Words(q) | Pick::Id(q) => d.text.to_lowercase().contains(q.as_str()),
+        Pick::Exact(whole) => d.entry.raw == *whole || d.text == *whole,
+    }
 }
 
 /// `content` with the first line of `## <heading>` that `hits` accepts moved to the end of

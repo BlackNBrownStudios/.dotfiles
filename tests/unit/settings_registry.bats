@@ -13,8 +13,6 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
   REG="$TESTS_DIR/fixtures/settings/settings.json"
-  # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/lib/settings.sh"
 }
 
 @test "every row has a namespaced key, a known type, its fields, and bounds a value can sit between" {
@@ -42,7 +40,7 @@ setup() {
   assert_output ''
   run jq -r '[.settings[].key] | group_by(.)[] | select(length > 1) | "\(.[0]) has \(length) rows"' "$REG"
   assert_output ''
-  # a pending entry is a key with * globs and nothing else: settings_covers joins them into one @(a|b) pattern
+  # a pending entry is a key with * globs and nothing else: agent-core settings covers joins them into one @(a|b) pattern
   run jq -r '(.pending // [])[] | select(test("^[a-z][a-z0-9_-]*\\.[A-Za-z0-9_.*-]+$") | not) | "pending \(.): not <group>.<NAME> with * globs"' "$REG"
   assert_success
   assert_output ''
@@ -185,15 +183,15 @@ classes_keys() {
     # the kpi conf (the KPI thresholds file) and the model conf (model-lane's lanes.yaml) are private too
     [[ "$runner_confs" == 1 || ( "$k" != runner.* && ! "$(jq -r --arg k "$k" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" =~ ^(kpi|model)$ ) ]] || continue
     # a locked row has no default: it is never set
-    ! _settings_core locked "$k" || continue
-    why=$(settings_check "$k" "$(settings_default "$k")") || bad+="$k: $why"$'\n'
-  done < <(settings_keys)
+    ! agent-core settings locked "$k" || continue
+    why=$(agent-core settings check "$k" "$(agent-core settings default "$k")") || bad+="$k: $why"$'\n'
+  done < <(agent-core settings keys)
   [[ -z "$bad" ]] || fail "$bad"
-  [ "$(settings_keys | wc -l)" -eq "$(jq '.settings | length' "$REG")" ]
+  [ "$(agent-core settings keys | wc -l)" -eq "$(jq '.settings | length' "$REG")" ]
 }
 
 @test "session.KEEP_HAND_OPEN defaults to false: a stay or chat session closes once its work is queued (ar-8545)" {
-  [ "$(settings_default session.KEEP_HAND_OPEN)" = false ]
+  [ "$(agent-core settings default session.KEEP_HAND_OPEN)" = false ]
 }
 
 @test "the fixture is the private registry, byte for byte" {
@@ -231,13 +229,13 @@ private_surfaces() {
   # is the kpi bar buzzes_per_day_max); a runner ENABLED row with a registry default covers by its key.
   # A set, looked up once per surface: under bats each shell command is costly.
   while IFS= read -r k; do
-    n=$(settings_conf_name "$k")
-    if [[ -n "$n" ]]; then rows["$(settings_conf_file "$k"):$n"]=1; fi
-  done < <(settings_keys)
+    n=$(agent-core settings conf-name "$k")
+    if [[ -n "$n" ]]; then rows["$(agent-core settings conf-file "$k"):$n"]=1; fi
+  done < <(agent-core settings keys)
   while read -r s at; do
-    if settings_has "$s" || [[ -n "${rows[$at]-}" ]]; then continue; fi
+    if agent-core settings has "$s" || [[ -n "${rows[$at]-}" ]]; then continue; fi
     uncovered+="$s"$'\n'
-    settings_covers "$s" || bad+="$s has no registry row and no pending entry"$'\n'
+    agent-core settings covers "$s" || bad+="$s has no registry row and no pending entry"$'\n'
   done < <(private_surfaces | sort -u)
   [[ -z "$bad" ]] || fail "$bad(add the row, or while its phase is open a pending entry, in the registry)"
   while IFS= read -r p; do

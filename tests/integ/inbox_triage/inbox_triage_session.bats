@@ -53,7 +53,8 @@ propose() {
   agent-ask answer "$menu" drop
   run "$TRIAGE" --answer "$menu"
   assert_success
-  grep -q 'menu flickers' "$HOME/.notes/outbox.md" && fail "a dropped line stayed"
+  notes outbox list | grep -q 'menu flickers' && fail "a dropped line stayed"
+  notes outbox dropped | grep -q 'not-work, ask .*menu flickers' || fail "not under ## Dropped with its why"
   jq -e 'select(.action == "dropped" and .text == "the menu flickers after a match")' "$HOME/.local/state/notes/ingest.jsonl" >/dev/null || fail "no dropped record"
   agent-ask answer "$lunch" nowhere
   run "$TRIAGE" --answer "$lunch"
@@ -214,9 +215,11 @@ propose() {
   answer '{"n": 1, "action": "skip", "why": "no work"}' '{"n": 2, "action": "skip"}'
   run "$TRIAGE"
   assert_success
-  run cat "$HOME/.notes/outbox.md"
+  run notes outbox list
   refute_output --partial 'note to self'
   assert_output --partial 'a human thought'
+  run notes outbox dropped
+  assert_output --partial 'note to self'
   run jq -r 'select(.action == "dropped") | .from + " | " + .why' "$HOME/.local/state/notes/ingest.jsonl"
   assert_line 'outbox | model: no work'
 }
