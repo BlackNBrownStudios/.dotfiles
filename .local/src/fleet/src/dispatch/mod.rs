@@ -6,6 +6,7 @@ pub mod board;
 pub mod cli;
 pub mod held;
 pub mod hosts;
+pub mod ladder;
 pub mod launch;
 pub mod pace;
 pub mod restore;

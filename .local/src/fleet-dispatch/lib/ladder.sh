@@ -69,13 +69,14 @@ ladder_counts() {
 # provider_hold_why <source> -> why the source takes no start, rc 0, or nothing, rc 1: a run on it ended
 # on a provider refusal (end_reason provider) and its window has not reset (provider_hold_scan). It holds
 # route and the ladder floors only; a hand `start --harness` ignores it, like every room check. The
-# 11-19 canary lane sent 8 runs into one spent 5h budget, each dying at its first message.
+# 11-19 canary lane sent 8 runs into one spent 5h budget, each dying at its first message. The ledger
+# read is the store op's (fleet/src/dispatch/ladder.rs); only its rc 1 is "no hold", so an op that
+# fails (a build without it answers 64) holds the source instead of sending runs into a refusal.
 provider_hold_why() {
-  local until
-  [ -n "$1" ] && [ -r "$PROVIDER_ENDS" ] || return 1
-  until=$(awk -F'\t' -v s="$1" '$2 == s && $3 > m { m = $3 } END { print m + 0 }' "$PROVIDER_ENDS")
-  [ "$until" -gt "$(date +%s)" ] || return 1
-  echo "a run on $1 ended on a provider refusal, so it takes no start until $(date -d "@$until" "+%F %H:%M")"
+  local rc=0
+  dispatch_store provider-hold --ends "$PROVIDER_ENDS" -- "${1:-}" || rc=$?
+  [ "$rc" != 1 ] || return 1
+  [ "$rc" = 0 ] || echo "the provider-hold check of ${1:-} failed (exit $rc), so it takes no start"
 }
 
 # cmd_provider_holds -> a JSON object, source name -> provider_hold_why, for each source a harness names
@@ -83,10 +84,7 @@ provider_hold_why() {
 # the next pass): the one reader of the ledger for fleet-bench sources, so a held source
 # does not read as free beside its room.
 cmd_provider_holds() {
-  local src why
-  while IFS= read -r src; do
-    if why=$(provider_hold_why "$src"); then jq -nc --arg s "$src" --arg w "$why" '{($s): $w}'; fi
-  done < <(jq -r '[.harnesses[].source // empty] | unique[]' "$HARNESSES" 2>/dev/null) | jq -sc 'add // {}'
+  jq -r '[.harnesses[].source // empty] | unique[]' "$HARNESSES" 2>/dev/null | dispatch_store provider-holds --ends "$PROVIDER_ENDS"
 }
 
 # provider_hold_scan -- once a pass: the runs of the last hold window that ended (done, in review, or requeued on a
@@ -183,18 +181,12 @@ ladder_route_why() {
 # cmd_run_result <slug> -- one line on what a headless run left, for its replay's agent-panel row
 # (gateway_launch, AGENT_RUN_RESULT): the patch its review hand-off wrote, by files and lines, else
 # its item's PR, else its note, else its state. Run in the pane, after the tail, on the run's machine.
+# The line is the store op's; with a patch the item is not read.
 cmd_run_result() {
   [[ "${1:-}" =~ ^[A-Za-z0-9._-]+$ ]] || { say "run-result: no slug"; return 2; }
-  local it
-  if [ -s "$TRAINEE_DIR/$1.patch" ]; then
-    awk '/^diff --git /{f++; h=1; next} /^@@/{h=0; next} h{next} /^\+/{a++} /^-/{d++}
-      END{printf "patch written, %d file%s, +%d -%d\n", f, (f == 1 ? "" : "s"), a, d}' "$TRAINEE_DIR/$1.patch"
-    return
-  fi
-  it=$(agent-queue show "$1" --json 2>/dev/null) && [ -n "$it" ] || { echo "no queue item"; return; }
-  jq -r 'if (.pr // "") != "" then "PR \(.pr), \(.state)"
-    elif (.note // "") != "" then (.note | gsub("\\s+"; " ") | if length > 120 then .[:117] + "..." else . end)
-    else .state + (if (.status // "") != "" then " (\(.status))" else "" end) end' <<<"$it"
+  local it=
+  [ -s "$TRAINEE_DIR/$1.patch" ] || it=$(agent-queue show "$1" --json 2>/dev/null) || it=
+  dispatch_store run-result --patch "$TRAINEE_DIR/$1.patch" <<<"$it"
 }
 
 # cmd_item_end <harness> <session id>... -- why the run of that harness that claimed those ids ended,
@@ -258,19 +250,11 @@ cmd_canary_close() {
 # every run appends to and opencode rotates) that the run claiming those ids wrote: the runs whose "cli
 # starting" line names one as --session, every line of which carries run=<id>. A rotated log, or a harness
 # with no run dir, prints nothing. The canary tail's score keeps them beside its log (BENCH_CANARY_RUN_LOG).
+# The store op checks the harness and ids and filters the log.
 cmd_run_log() {
-  local h=${1:-} run log id
-  [[ "$h" =~ ^[a-z0-9-]+$ ]] || { say "run-log: no harness"; return 2; }
-  shift
-  for id in "$@"; do [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || { say "run-log: $id is not a session id"; return 2; }; done
-  run=$(harness_run_dir "$HARNESSES" "$h") && [ -n "$run" ] || return 0
-  log="$run/data/opencode/log/opencode.log"
-  [ -r "$log" ] || return 0
-  awk -v ids="$*" '
-    BEGIN { split(ids, want, " ") }
-    function rid() { return match($0, / run=[^ ]+ /) ? substr($0, RSTART + 5, RLENGTH - 6) : "" }
-    NR == FNR { if (index($0, "message=\"cli starting\"")) for (i in want) if (index($0, "\\\"--session\\\",\\\"" want[i] "\\\"") && rid() != "") keep[rid()] = 1; next }
-    rid() in keep' "$log" "$log"
+  local run
+  run=$(harness_run_dir "$HARNESSES" "${1:-}" 2>/dev/null) || run=
+  dispatch_store run-log --run-dir "$run" -- "$@"
 }
 
 # cmd_backfill_end [days] -- the items that closed failed in the last <days> (30) with no end_reason, or the `stopped`
@@ -427,13 +411,7 @@ rollup_retire() {
 
 # rollup_done <dry> <verdict> <words> -- a rollup pass's outcome under agentctl, which reads a step
 # that declares none as STALLED (agentctl-steps), and its status: 1 for FAILED, else 0. --dry declares nothing.
-rollup_done() {
-  if [ "$1" = 0 ]; then
-    # shellcheck source=/dev/null
-    . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null && proof_runner_outcome "$2" "$3" 2>/dev/null
-  fi
-  [ "$2" != FAILED ]
-}
+rollup_done() { dispatch_store rollup-done --dry "$1" -- "$2" "$3"; }
 
 # ladder_back <slug> <note> [cause] -- a ladder run's row back to the normal queue on claude, the note saying
 # why; agent-queue move reads the running -> queued step as a redo on the run, which model-lane counts, with
@@ -472,7 +450,7 @@ cmd_direct_land() {
   # The commit runs the repo's own hooks (the token scan), which the sandboxed run could not reach.
   git commit -q -m "$title" -m "Direct: $drc" || { direct_back "the commit failed (the repo's hooks)"; return; }
   git push -q -u origin "$branch" || { direct_back "the push of $branch failed"; return; }
-  url=$(gh pr create --head "$branch" --title "$title" --body "$(direct_pr_body "$it" "$drc" "$key")") ||
+  url=$(gh pr create --head "$branch" --title "$title" --body "$(dispatch_store direct-pr-body -- "$drc" "$key" <<<"$it")") ||
     { git push -q origin --delete "$branch"; direct_back "gh pr create failed"; return; }
   pr=${url##*/}
   local lrc=0
@@ -489,16 +467,6 @@ cmd_direct_land() {
   gh pr close "$pr" --delete-branch --comment "agent-land refused or failed this direct run of $drc; the row goes back to the queue, on claude." >/dev/null ||
     say "direct-land: could not close #$pr"
   direct_back "agent-land #$pr failed"
-}
-
-# direct_pr_body <item json> <pair> <task key> -> a direct run's PR body: the row it ran and the Task:
-# line the board reads (agent-land stamps the Item: line).
-direct_pr_body() {
-  jq -r .task <<<"$1"
-  echo
-  echo "Direct run: $2, which model-lane score promoted for this class. It ran in its lane sandbox, and this PR lands on its checks with no review."
-  echo
-  [ -z "$3" ] || echo "Task: $3"
 }
 
 # direct_back <why> -- a direct run that did not land, read from cmd_direct_land's slug, drc and base: the
@@ -627,7 +595,7 @@ item_rollout() {
 # in queue order like any item, the class mix (classes.json `cleanup`, tag `canary`) keeping their class
 # from falling behind. Skipped in a dry run, at 0, and
 # while floor_gate is shut (a red cluster with the gateway down), dispatch's hold included; a failure is said once, never the end of the pass. A top-up that queued nothing is not asked again in
-# its ISO week for DISPATCH_CANARY_IDLE_MIN (canary_idle).
+# its ISO week for DISPATCH_CANARY_IDLE_MIN (the canary-idle store op).
 canary_top_up() {
   local live have want out rc=0 note='' FLOOR_WHY
   [ "$DRY" = 0 ] && [ "${DISPATCH_CANARY_KEEP:-0}" -gt 0 ] 2>/dev/null || return 0
@@ -636,27 +604,14 @@ canary_top_up() {
   live=$(live_canaries | grep -c . || true)
   want=$(( DISPATCH_CANARY_KEEP - have - live ))
   [ "$want" -gt 0 ] || return 0
-  canary_idle && return 0
+  dispatch_store canary-idle --stamp "$DIR/canary-idle" --min "$DISPATCH_CANARY_IDLE_MIN" && return 0
   floor_gate; [ -z "$FLOOR_WHY" ] || return 0   # only when canaries are missing: it reads gate and the gateway
   out=$(fleet-triage canary queue --max "$want" 2>&1) || rc=$?
   [ "$rc" = 0 ] || note="$note, not every lane queued"
   [ -n "$out" ] || [ "$rc" = 0 ] || out="fleet-triage exited $rc"
   [ -z "$out" ] || say "canary top-up (keep $DISPATCH_CANARY_KEEP, $have queued, $want wanted$note): ${out//$'\n'/; }"
   # A top-up that failed (rc not 0: an unreadable queue or scores, a lane that could not queue) is not
-  # stamped, so the next pass asks again; one that ran and queued nothing waits (canary_idle).
+  # stamped, so the next pass asks again; one that ran and queued nothing waits (canary-idle).
   if grep -qE ': [1-9][0-9]* queued for ' <<<"$out"; then rm -f "$DIR/canary-idle"; unset NEXT_QUEUED
   elif [ "$rc" = 0 ]; then printf '%s %s\n' "$(date +%Gw%V)" "$(date +%s)" >"$DIR/canary-idle"; fi
-}
-
-# canary_idle -> rc 0 while the last canary top-up queued nothing, in this ISO week, under
-# DISPATCH_CANARY_IDLE_MIN ago ($DIR/canary-idle: "<week> <epoch>"). Every lane it skipped waits on a
-# source's room, a provider hold, a spent monthly quota or a lane with no source, and its week's set
-# queued already, none of which sends a signal dispatch could wait on, so the top-up asks again on this
-# cadence instead of every pass: each ask reads the whole 10-day queue and each lane's room, about 20s
-# (ar-7459). A new week asks at once, since its set is not queued yet, and so does the pass after
-# canary_return sends a canary back to its lane.
-canary_idle() {
-  local week at
-  read -r week at 2>/dev/null <"$DIR/canary-idle" || return 1   # stderr first: redirects apply left to right, so a missing stamp stays out of the runner log (ar-10208)
-  [ "$week" = "$(date +%Gw%V)" ] && [[ "$at" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - at )) -lt $(( DISPATCH_CANARY_IDLE_MIN * 60 )) ]
 }
