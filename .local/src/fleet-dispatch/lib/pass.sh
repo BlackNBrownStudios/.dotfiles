@@ -202,8 +202,9 @@ pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s
 # decimal, as the kick steps line says them in its room step (room_said): the room step was 14 s at p50 and nothing
 # said which of its reads (queue, session asks, host probe, run units, the room record) took them (ar-10364).
 room_part() {
-  local t=${EPOCHREALTIME/./}
-  ROOM_PARTS+="${ROOM_PARTS:+; }$1 $(( (t - ROOM_T) / 1000000 )).$(( (t - ROOM_T) / 100000 % 10 ))s"; ROOM_T=$t
+  local t=${EPOCHREALTIME//[^0-9]/} d   # the digits only: a locale's decimal comma reads as the point
+  d=$(( t > ROOM_T ? t - ROOM_T : 0 ))   # a clock step back reads as no time
+  ROOM_PARTS+="${ROOM_PARTS:+; }$1 $(( d / 1000000 )).$(( d / 100000 % 10 ))s"; ROOM_T=$t
 }
 room_said() { [ -z "${ROOM_PARTS:-}" ] || printf ' (%s)' "$ROOM_PARTS"; }
 room_reads_said() { awk 'NF { n++; s += $1 } END { if (n) printf ", %d room input read%s %.2fs", n, (n > 1 ? "s" : ""), s }' <<<"${room_reads:-}"; }
@@ -281,12 +282,12 @@ pass_reset() {
 # (ar-7539). Both are its locals, so no start reads them; a failed queue read leaves each count to read its own.
 pass_room() {
   local ACTIVE_SNAP runs key rc remote took fits; local -A SESSION_SNAP=()
-  ROOM_PARTS='' ROOM_T=${EPOCHREALTIME/./}
+  ROOM_PARTS='' ROOM_T=${EPOCHREALTIME//[^0-9]/}
   if ACTIVE_SNAP=$(active_items); then
     room_part active_items
-    while read -r key rc; do
+    while read -r key rc said; do
       SESSION_SNAP[$key]=$rc
-      [ "${KICK:-}" != 1 ] || [ "$rc" != 0 ] || KICK_LIVE[$key]=1   # room_sessions runs in a subshell, so the kick's keep is made here
+      [ "$said" != live ] || KICK_LIVE[$key]=1   # room_sessions runs in a subshell, so the kick's keep is made here: only an answer the worker gave
     done < <(room_sessions "$ACTIVE_SNAP")
     room_part room_sessions
   else unset ACTIVE_SNAP; room_part active_items; fi

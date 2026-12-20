@@ -23,7 +23,7 @@ asked() { grep -c . "$NOTES_FIXTURE/asked.log" 2>/dev/null || true; }
   KICK=1 KICK_LIVE=()
   run room_sessions "$(two_sessions)"
   assert_success
-  assert_line 'w1|srv|s1 0'
+  assert_line 'w1|srv|s1 0 live'   # the third word is what pass_room keeps in KICK_LIVE
   assert_line 'w1|srv|s2 1'
   assert_equal "$(asked)" 1
   assert_equal "$(cat "$NOTES_FIXTURE/asked.log")" 'w1  srv:s1 srv:s2'
@@ -31,13 +31,13 @@ asked() { grep -c . "$NOTES_FIXTURE/asked.log" 2>/dev/null || true; }
   KICK_LIVE[w1|srv|s1]=1
   : > "$NOTES_FIXTURE/asked.log"
   run room_sessions "$(two_sessions)"
-  assert_line 'w1|srv|s1 0'
+  assert_line 'w1|srv|s1 0 live'
   assert_line 'w1|srv|s2 1'
   assert_equal "$(cat "$NOTES_FIXTURE/asked.log")" 'w1  srv:s2'
   # With nothing left to ask, no ssh at all.
   : > "$NOTES_FIXTURE/asked.log"
   run room_sessions '{"slug":"a","state":"running","host":"w1","session":"srv:s1"}'
-  assert_output 'w1|srv|s1 0'
+  assert_output 'w1|srv|s1 0 live'
   assert_equal "$(asked)" 0
 }
 
@@ -47,4 +47,22 @@ asked() { grep -c . "$NOTES_FIXTURE/asked.log" 2>/dev/null || true; }
   run room_sessions "$(two_sessions)"
   assert_success
   assert_equal "$(cat "$NOTES_FIXTURE/asked.log")" 'w1  srv:s1 srv:s2'
+}
+
+@test "room_sessions: a worker that did not answer is live to this read but not kept for the kick (cannot-tell)" {
+  fleet_hosts() { :; }
+  host_sessions() { echo "$1 $2" >> "$NOTES_FIXTURE/asked.log"; }   # the ssh failed: no answer at all
+  KICK=1 KICK_LIVE=()
+  run room_sessions "$(two_sessions)"
+  assert_success
+  assert_line 'w1|srv|s1 0'
+  assert_line 'w1|srv|s2 0'
+  refute_output --partial live
+}
+
+@test "room_sessions: outside a kick no answer carries the third word (negative control)" {
+  worker_stub
+  KICK=''
+  run room_sessions "$(two_sessions)"
+  refute_output --partial live
 }

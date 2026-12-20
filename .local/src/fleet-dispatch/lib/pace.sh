@@ -242,7 +242,7 @@ room_sessions() {
   for t in "${row[@]}"; do
     s=${t#*|}; host=${t%%|*}
     # A kick keeps the sessions it found live (KICK_LIVE): its later rounds and serves ask only the ones that started since.
-    if [ "${KICK:-}" = 1 ] && [ -n "${KICK_LIVE["$host|${s%%:*}|${s#*:}"]+x}" ]; then echo "$host|${s%%:*}|${s#*:} 0"
+    if [ "${KICK:-}" = 1 ] && [ -n "${KICK_LIVE["$host|${s%%:*}|${s#*:}"]+x}" ]; then echo "$host|${s%%:*}|${s#*:} 0 live"
     else targets[$host]+=" $s"; fi
   done
   for host in "${!targets[@]}"; do
@@ -250,7 +250,8 @@ room_sessions() {
     i=0
     for t in ${targets[$host]}; do
       r=0; [ "${rc[i]:-}" != 1 ] || r=1
-      echo "$host|${t%%:*}|${t#*:} $r"; i=$((i + 1))
+      # In a kick (pass_room alone reads the third word) a session the worker answered live says so: a cannot-tell answer is live too, but not kept.
+      echo "$host|${t%%:*}|${t#*:} $r$([ "${KICK:-}" != 1 ] || [ "${rc[i]:-}" != 0 ] || echo ' live')"; i=$((i + 1))
     done
   done
 }
