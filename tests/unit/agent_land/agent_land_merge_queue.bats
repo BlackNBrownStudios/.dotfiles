@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # agent-land: a GitHub base with a merge queue (a ruleset's merge_queue rule): the merge enqueues the PR
-# and waits for the queue to merge it or remove it (pr_merge, pr_queue_wait; plan toasty-spindle P4).
+# and waits for the queue to merge it or remove it (`agent-land store pr-merge` and pr-queue-wait, fleet src/land/queue.rs; plan toasty-spindle P4).
 # The setup and fixtures are in common.bash beside it.
 # shard-seconds: 6 (an estimate, never measured)
 
@@ -8,7 +8,7 @@ load 'common'
 
 # queue_base: the base's ruleset has a merge_queue rule, the head lists its required gate, and the
 # queue's reads go on top of common.bash's gh stub, which this wraps: queue.seq, the merge queue reads,
-# one JSON pullRequest answer per read (pr_dequeue's read too), popped as read, then {"state":"MERGED"}; a dequeue
+# one JSON pullRequest answer per read (pr-dequeue's read too), popped as read, then {"state":"MERGED"}; a dequeue
 # mutation answers ok, or fails with queue.dequeue.err as gh's error; queue.runs, the
 # merge_group runs ([] when absent), or queue.runs.err, gh's error for a failed run list read; queue.jobs, a run's failed job names as gh run view -q prints them; queue.jobs.err, gh's errors for failed gh run view reads, one a line, popped as read.
 queue_base() {
@@ -291,24 +291,15 @@ MANUAL='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timeline
   refute_output --partial 'by hand'
 }
 
-@test "BSD date (no -d, -r works): a non-empty, well-formed SINCE reaches the queue wait, so an old removal event is not this entry's" {
+@test "a date with neither -d nor -r (BSD or worse) still enqueues: the store computes SINCE, so an old removal event is not this entry's (ar-9118)" {
   queue_base
-  # A BSD date lookalike: rejects -d, implements -r <epoch>, passes everything else through.
+  # A date that understands neither -d nor -r: the enqueue time no longer comes from date.
   cat >"$SANDBOX/bin/date" <<'EOF'
 #!/bin/sh
-# BSD date lookalike: no -d; -r <epoch> formats it UTC; anything else passes to the real date.
-printf 'date %s\n' "$*" >>"$NOTES_FIXTURE/date.calls"
+# Rejects -d and -r; anything else passes to the real date.
 case "$*" in
-  *-d*) printf 'date: illegal option -- d\n' >&2; exit 1 ;;
+  *-d*|*-r*) printf 'date: illegal option\n' >&2; exit 1 ;;
 esac
-if [ "$2" = -r ]; then
-  n=$3
-  case "$n" in *[!0-9]*|'') /bin/date "$@"; exit 0 ;; esac
-  out=$(/bin/date -u -d "@$n" +%Y-%m-%dT%H:%M:%SZ) || exit
-  printf '%s\n' "$out" >>"$NOTES_FIXTURE/date.out"
-  printf '%s\n' "$out"
-  exit 0
-fi
 /bin/date "$@"
 EOF
   chmod +x "$SANDBOX/bin/date"
@@ -322,31 +313,6 @@ EOF
   refute_output --partial 'failed status checks'
   run grep '^gh pr merge' "$LOG"
   assert_output 'gh pr merge 42 --squash --auto --match-head-commit 0123456789abcdef'
-  run cat "$NOTES_FIXTURE/date.calls"
-  assert_output --partial 'date -u -d @'
-  assert_output --partial 'date -u -r '
-  run cat "$NOTES_FIXTURE/date.out"
-  assert_output --regexp '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
-}
-
-@test "date (neither -d nor -r): pr_merge fails loud before gh pr merge and never enqueues" {
-  queue_base
-  # A date that understands neither -d nor -r.
-  cat >"$SANDBOX/bin/date" <<'EOF'
-#!/bin/sh
-# Rejects -d and -r; anything else passes to the real date.
-printf 'date %s\n' "$*" >>"$NOTES_FIXTURE/date.calls"
-case "$*" in
-  *-d*|*-r*) printf 'date: illegal option\n' >&2; exit 1 ;;
-esac
-/bin/date "$@"
-EOF
-  chmod +x "$SANDBOX/bin/date"
-  run "$LAND" 42 --item ship
-  assert_failure 1
-  assert_output --partial 'pr_merge: no enqueue time for #42'
-  run grep '^gh pr merge' "$LOG"
-  assert_output ''
 }
 
 @test "a failed merge_group run list read with no removal event never says 'never entered': it names the failed read, reading no run" {
@@ -510,15 +476,14 @@ QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
 # item carries the head and base tip it saw, so fleet-dispatch own_parked_pr counts no land try for it.
 @test "a queue wait that times out stamps the item queue_stall with its head, base, base tip and time; no tip read stamps nothing" {
   source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
-  QUEUE_BUSY=75 QUEUE_TRIES=1 item=ship base=main
   printf 'abcabcabcabcabca\n' >"$NOTES_FIXTURE/remote.tip"
-  queue_stall_stamp 0123456789abcdef
+  land_store queue-stall-stamp --item ship --base main --busy 75 --tries 1 -- 0123456789abcdef
   run jq -r .queue_stall < <(agent-queue show ship --json)
   assert_output --regexp '^0123456789abcdef main abcabcabcabcabca [0-9]{10}$'
   # NEGATIVE CONTROL: a tip read that fails stamps nothing, so the try counts as before
   agent-queue set ship queue_stall= >/dev/null
   touch "$NOTES_FIXTURE/remote.fail"
-  queue_stall_stamp 0123456789abcdef
+  land_store queue-stall-stamp --item ship --base main --busy 75 --tries 1 -- 0123456789abcdef
   assert_equal "$(agent-queue show ship --json | jq -r '.queue_stall // ""')" ''
 }
 
@@ -526,7 +491,7 @@ QUEUED_READ='{"id":"PR_kw42","isInMergeQueue":true}'
 # getcwd" warning. The gh stub is bash, as the fleet's gh wrapper is, and its `bash -c :` after the error is the
 # wrapper's helpers, whose warnings came after gh's own error, so lastline named the warning (#5627's landing);
 # the rm on PATH is a script, as Claude's rm-guard is, whose warning after a good read reached jq.
-# reaped_run CMD...: CMD (a forge.sh function) run from a cwd deleted under it, with no -R (a landing with no
+# reaped_run CMD...: CMD (a forge.sh function, or queue_wait) run from a cwd deleted under it, with no -R (a landing with no
 # --repo and no pr: on its item), in a subshell: the libs stay out of the test shell, whose bats-support fail
 # the entry's would replace.
 reaped_run() (
@@ -539,6 +504,9 @@ reaped_run() (
   "$@" 3>/dev/null
 )
 
+# queue_wait HEAD SINCE: the store's queue wait with the landing's PR, as the merge runs it; its progress (stdout) dropped.
+queue_wait() { land_store pr-queue-wait --pr "$pr" --pr-ref "$pr_ref" --repo '' --base "$base" --wait "$CHECKS_WAIT_TIMEOUT" --poll "$QUEUE_POLL" --busy 75 --tries 1 -- "$@" >/dev/null; }
+
 @test "a queue read from a reaped worktree reads gh's own error: a network error is read again, a good read and the checks wait parse, any other error names gh's own, never the getcwd warning" {
   gh_script <<'STUB'
 n=$(cat "$NOTES_FIXTURE/reads" 2>/dev/null || echo 0); echo $((n + 1)) >"$NOTES_FIXTURE/reads"
@@ -550,7 +518,7 @@ STUB
   echo 'Post "https://api.github.com/graphql": read tcp 10.0.0.2:4242->140.82.112.6:443: read: connection reset by peer' >"$NOTES_FIXTURE/read.err"
   # The read count goes first, before any run prints the output: the bug's own message ends in ": No such file
   # or directory", which tests/fail-before.sh reads as a missing file, so the check on base must fail on the count.
-  reaped_run pr_queue_wait 0123456789abcdef 2026-12-15T00:00:00Z >"$BATS_TEST_TMPDIR/out" 2>&1 || echo "exit $?" >>"$BATS_TEST_TMPDIR/out"
+  reaped_run queue_wait 0123456789abcdef 2026-12-15T00:00:00Z >"$BATS_TEST_TMPDIR/out" 2>&1 || echo "exit $?" >>"$BATS_TEST_TMPDIR/out"
   assert_equal "$(cat "$NOTES_FIXTURE/reads")" 2
   run cat "$BATS_TEST_TMPDIR/out"
   refute_output --partial 'exit '
@@ -566,7 +534,7 @@ STUB
   # NEGATIVE CONTROL: an error that is not the network's still fails the wait, and names gh's own error.
   rm "$NOTES_FIXTURE/reads"
   echo 'HTTP 401: Bad credentials (https://api.github.com/graphql)' >"$NOTES_FIXTURE/read.err"
-  run reaped_run pr_queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
+  run reaped_run queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
   assert_failure 1
   assert_output "reading #42's merge queue entry: HTTP 401: Bad credentials (https://api.github.com/graphql)"
 }
@@ -582,7 +550,7 @@ if [ "$n" = 0 ]; then
 fi
 echo '{"data":{"repository":{"pullRequest":{"state":"MERGED"}}}}'
 STUB
-  run reaped_run pr_queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
+  run reaped_run queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
   assert_success
   assert_equal "$(cat "$NOTES_FIXTURE/reads")" 2
   # A wait whose last read is still rate limited at the deadline says so, never "still in the merge queue", and stamps no
@@ -590,7 +558,7 @@ STUB
   gh_script <<'STUB'
 echo 'GraphQL: API rate limit already exceeded for user ID 4242.' >&2; exit 1
 STUB
-  WAIT_S=1 run reaped_run pr_queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
+  WAIT_S=1 run reaped_run queue_wait 0123456789abcdef 2026-12-15T00:00:00Z
   assert_failure 1
   assert_output "GitHub rate limited #42's last merge queue read, 1s into the wait, so its state is unread: re-run agent-land to wait again, or read its merge_group run"
 }
@@ -624,7 +592,7 @@ STUB
   assert_success
   assert_equal "$(jq -r '[.state, .priority, .from] | join("|")' <<<"$output")" 'queued|high|auto:validate'
   assert_equal "$(jq -r "$(cat "$REPO_ROOT/.local/lib/land-step.jq")"' lands_pr("o/r#42")' <<<"$output")" true
-  # A queue run that reads merged while the PR still reads OPEN fails after pr_merge and goes through the same
+  # A queue run that reads merged while the PR still reads OPEN fails after the store's pr-merge and goes through the same
   # handoff; land-crit-01234567 already exists, so it is not duplicated.
   echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled"
   printf '%s\n' "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
