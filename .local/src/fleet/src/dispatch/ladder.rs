@@ -35,7 +35,7 @@ pub fn canary_idle(stamp: &str, now: i64, min: i64) -> bool {
 /// The run-result line of a review hand-off's patch: its files and its added and removed lines,
 /// counting no header line of a file's diff (`---`/`+++`) until its first hunk.
 pub fn patch_line(patch: &[u8]) -> String {
-    let (mut files, mut added, mut removed, mut head) = (0, 0, 0, false);
+    let (mut files, mut added, mut removed, mut head) = (0usize, 0, 0, false);
     for l in patch.split(|b| *b == b'\n') {
         if l.starts_with(b"diff --git ") {
             files += 1;
@@ -50,8 +50,10 @@ pub fn patch_line(patch: &[u8]) -> String {
             removed += 1;
         }
     }
-    let s = if files == 1 { "" } else { "s" };
-    format!("patch written, {files} file{s}, +{added} -{removed}")
+    format!(
+        "patch written, {}, +{added} -{removed}",
+        agent_core::fmt::counted(files, "file")
+    )
 }
 
 /// The run-result line of a run that left no patch: its item's PR and state, else its note on one
