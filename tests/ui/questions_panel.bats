@@ -15,7 +15,6 @@ setup() {
   tmux_shim
   # The panel under test needs the real fzf, not the fast tier's stub.
   ln -sf "${REAL_FZF:?no real fzf}" "$SANDBOX/bin/fzf"
-  export QUESTIONS_ASK="$AGENT_ASK"
 
   OLD="$("$AGENT_ASK" post --project alpha --session agent-1 --options 'stacked=list on top, card below|side=list left, card right' 'Make stacked the default?')"
   MID="$("$AGENT_ASK" post --project beta --session agent-2 --options 'keep=keep it|drop=drop it' 'Keep the merge queue?')"

@@ -11,7 +11,6 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
   Q="$REPO_ROOT/.local/src/tmux/questions.sh"
-  export QUESTIONS_ASK="$AGENT_ASK"
   export QUESTIONS_STATE="$BATS_TEST_TMPDIR/state"
   : >"$QUESTIONS_STATE"
   # The bar's count is Home's, read through hub-figure: a stub prints $NOTES_FIXTURE/hub-figure,
@@ -474,7 +473,7 @@ plan_dialog() {
   "$Q" key t "$id" >/dev/null
   run "$Q" key submit "$id" ''
   assert_output --partial 'type an answer first'
-  QUESTIONS_ASK=false run "$Q" key submit "$id" 'after lunch'
+  QUESTIONS_KBLAB=false run "$Q" key submit "$id" 'after lunch'
   assert_output --partial 'not sent'
   refute_output --partial 'bg-transform'
   assert_equal "$(status_of "$id")" pending
