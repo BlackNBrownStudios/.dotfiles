@@ -17,7 +17,7 @@ use super::{
 };
 use crate::front::Verb;
 
-const USAGE: &str = include_str!("usage.txt");
+const QUEUE_USAGE: &str = include_str!("usage.txt");
 
 /// Every verb, by name.
 const VERBS: &[(&str, Verb)] = &[
@@ -75,13 +75,13 @@ const READ_VERBS: [&str; 4] = ["gate", "glue", "release-waiting", "held-tasks"];
 /// `agent-queue <verb> <args>`.
 pub fn main(args: &[String]) -> i32 {
     let Some((verb, rest)) = args.split_first() else {
-        print!("{USAGE}");
+        print!("{QUEUE_USAGE}");
         return 0;
     };
     match verb.as_str() {
         "store" => cli::run(rest),
         "-h" | "--help" => {
-            print!("{USAGE}");
+            print!("{QUEUE_USAGE}");
             0
         }
         v => match VERBS.iter().find(|(name, _)| *name == v) {
@@ -242,7 +242,7 @@ mod tests {
     #[test]
     fn usage_names_the_verbs() {
         for v in ["add", "move", "gate", "phases-resolve", "backfill-outcome"] {
-            assert!(USAGE.contains(v), "usage.txt does not name {v}");
+            assert!(QUEUE_USAGE.contains(v), "usage.txt does not name {v}");
         }
     }
 }

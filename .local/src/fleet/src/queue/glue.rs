@@ -23,6 +23,7 @@
 
 use super::add::{self, env, Setting};
 use super::addops::die;
+use super::cancelverbs::this_host;
 use super::reads::own_session;
 use crate::front;
 use crate::json::{self, Value};
@@ -149,18 +150,6 @@ fn on_roster(name: &str) -> bool {
         .any(|h| h.get("name").and_then(Value::as_str) == Some(name))
 }
 
-/// This machine's fleet name: FLEET_HOST, else its short host name, as fleet-hosts.sh defaults it.
-fn fleet_me() -> String {
-    env("FLEET_HOST").unwrap_or_else(|| {
-        ran(Command::new("uname").arg("-n"))
-            .out
-            .split('.')
-            .next()
-            .unwrap_or("")
-            .to_string()
-    })
-}
-
 /// fleet_tools_host: Some("") when this machine holds the tools lease, Some(host) for another holder,
 /// None when no holder is known (a holder named for this machine is its own lapsed record).
 fn tools_host() -> Option<String> {
@@ -174,7 +163,7 @@ fn tools_host() -> Option<String> {
         return Some(String::new());
     }
     let h = lease("holder");
-    (h.code == 0 && !h.out.is_empty() && h.out != fleet_me()).then_some(h.out)
+    (h.code == 0 && !h.out.is_empty() && h.out != this_host()).then_some(h.out)
 }
 
 fn print_line(text: &str) {
@@ -416,7 +405,7 @@ fn worktree_session(name: &str) -> bool {
 /// moves (ar-4935 P3). A host the reap cannot reach (not in the roster) stays off the item, since
 /// reap reads an unlisted host as a gone session.
 fn hand_host() -> String {
-    let me = fleet_me();
+    let me = this_host();
     if on_roster(&me) {
         me
     } else {
