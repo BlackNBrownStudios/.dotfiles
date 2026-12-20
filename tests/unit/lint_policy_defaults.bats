@@ -129,7 +129,7 @@ baserepo() {
   run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
   assert_success
   assert_output --partial "0 uncovered"
-  git -C "$R" rm -q .local/bin/f1
+  git -C "$R" rm -q -f .local/bin/f1
   run python3 "$R/tests/lint-policy-defaults.py" --base HEAD
   assert_success
 }
