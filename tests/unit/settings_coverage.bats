@@ -41,7 +41,7 @@ source_caps() {
 source_rows() { settings_keys source | grep -E '^source\.[^.]+\.[^.]+$' | sort -u; }
 
 # has_row KEY -> exit 0 when a registry row is KEY or under it; a guard's row may drop the -guard
-has_row() { settings_has_row "$1" || settings_has_row "${1%-guard}"; }
+has_row() { _settings_core has-row "$1" || _settings_core has-row "${1%-guard}"; }
 
 # uncovered ROOT -> each surface under ROOT with no row and no pending entry
 uncovered() {

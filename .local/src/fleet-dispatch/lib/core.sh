@@ -57,6 +57,25 @@ name_of() { agent-queue store account-name "$1"; }
 # reader is a chain event (dispatch_event, skip_event), never a logline.
 logline() { logger -t fleet-dispatch -- "$*" 2>/dev/null || :; }
 
+# wake_take WHO WHAT -> one wake from the shared budget (agent-core wake take): 0 taken, 1 no room, 2 the
+# budget unreadable, 127 no agent-core. Once one take refuses, every later take of this process refuses
+# with the same code without asking: a pass's later wakes (restore, preempt, PR unparks) read the same
+# HOLD or spent batch. WAKE_REFUSED holds the code; wake_words says it.
+WAKE_REFUSED=0
+wake_take() {
+  [ "$WAKE_REFUSED" = 0 ] || return "$WAKE_REFUSED"
+  agent-core wake take "$@" && return 0
+  WAKE_REFUSED=$?
+  return "$WAKE_REFUSED"
+}
+wake_words() {
+  case $WAKE_REFUSED in
+    1) echo "waits for the wake budget" ;;
+    127) echo "waits: agent-core is not on PATH, so the wake budget cannot be read" ;;
+    *) echo "waits: the wake budget is unreadable (agent-core wake take exit $WAKE_REFUSED)" ;;
+  esac
+}
+
 # stores_fresh board|queue [<line>] -- the stores a caller reads hold origin as of now, once a process (FRESH_BOARD, FRESH_QUEUE).
 # `board` is fill's: the board in ~/.notes and the queue in ~/.agent, since a clone behind origin promotes a row another host just
 # gated (#at/) or started (ar-5954). `queue` is reap's, the agent store alone: an item a peer host's session closed ok reads

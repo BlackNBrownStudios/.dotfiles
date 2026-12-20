@@ -633,7 +633,7 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *dotfiles-autopull*) echo "pulled o
   run "$REPO_ROOT/.local/bin/fleet-dispatch" restore
   assert_success
   assert_equal "$(grep -c 'restore\\ reopened' "$NOTES_FIXTURE/calls.log")" 3
-  assert_output --partial 'hub:dotfiles:w4: waits for a wake batch (queue item item-4)'
+  assert_output --partial 'hub:dotfiles:w4: waits for the wake budget (queue item item-4)'
   assert_output --partial 'hub: 2 wait for a wake batch'
   assert_output --partial 'restore: 2 wait for a wake batch of at most 3'
   assert_not_called 'holds the restore lock'

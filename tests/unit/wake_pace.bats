@@ -63,7 +63,7 @@ setup() {
   sed 's/^WAKE_BUDGET=.*/WAKE_BUDGET=1.5/' "$REPO_ROOT/.config/claude-acct/pace.conf" > "$BATS_TEST_TMPDIR/pace.conf"
   export CLAUDE_ACCT_PACE_CONF="$BATS_TEST_TMPDIR/pace.conf"
   run --separate-stderr agent-core wake room; assert_failure 2
-  [[ "$stderr" == *"WAKE_BUDGET or WAKE_SETTLE_MIN is not a whole number in $BATS_TEST_TMPDIR/pace.conf"* ]] || fail "$stderr"
+  [[ "$stderr" == *"pace.WAKE_BUDGET is not set to a whole number in $BATS_TEST_TMPDIR/pace.conf"* ]] || fail "$stderr"
   run -2 agent-core wake take restore a
 }
 
@@ -74,4 +74,18 @@ setup() {
   [[ "$stderr" == *"wake ledger $BATS_TEST_TMPDIR/file/wakes"* ]] || fail "$stderr"
   touch "$BATS_TEST_TMPDIR/hot"
   run -1 agent-core wake take restore a
+}
+
+@test "fleet-dispatch's wake_take: once one take refuses, every later take of the process refuses with its code, unasked" {
+  local core="$REPO_ROOT/.local/src/fleet-dispatch/lib/core.sh"
+  touch "$BATS_TEST_TMPDIR/hot"
+  run bash -c 'SPLIT_BIN="$1/.local/bin" . "$2"; wake_take restore a; echo "rc=$? $(wake_words)"; WAKE_PACE_LEDGER=/dev/null/x; rm "$3"; wake_take restore b; echo "rc=$?"' _ "$REPO_ROOT" "$core" "$BATS_TEST_TMPDIR/hot"
+  assert_success
+  assert_line 'rc=1 waits for the wake budget'
+  assert_line 'rc=1'
+  touch "$BATS_TEST_TMPDIR/file"
+  run bash -c 'SPLIT_BIN="$1/.local/bin" . "$2"; WAKE_PACE_LEDGER="$3/file/wakes" wake_take restore a; echo "rc=$? $(wake_words)"' _ "$REPO_ROOT" "$core" "$BATS_TEST_TMPDIR"
+  assert_output --partial 'waits: the wake budget is unreadable (agent-core wake take exit 2)'
+  run bash -c 'SPLIT_BIN="$1/.local/bin" . "$2"; PATH=/usr/bin:/bin; wake_take restore a; echo "rc=$? $(wake_words)"' _ "$REPO_ROOT" "$core"
+  assert_output --partial 'rc=127 waits: agent-core is not on PATH'
 }

@@ -91,7 +91,6 @@ cmd_glue() {
     plan-phases) [ $# -eq 2 ] || die "usage: agent-queue glue plan-phases <plan>"
       plan_phase_list "$2" ;;
     class-cfg) [ $# -eq 1 ] || [ "$#:${2-}" = 2:--mix ] || die "usage: agent-queue glue class-cfg [--mix]"
-      _settings_ready 2>/dev/null || true
       class_cfg ${2:+"$2"} ;;
     *) die "usage: agent-queue glue pr-state <ref> [--now] | rbw-listing | pr-known <refs> | hand-session [<session>] | plan-phases <plan> | class-cfg [--mix]" ;;
   esac

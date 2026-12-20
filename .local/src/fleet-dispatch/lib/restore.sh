@@ -351,10 +351,9 @@ restore_world() {
     fi
     if [ "$dry" = 1 ]; then echo "$srv:$sess:$win: would reopen $id in $cwd$(tree_note "$cwd" "$gone") ($mode)${item:+ for queue item $item}$said${prompt:+, in a wake batch}"; continue; fi
     # A prompted reopen is a wake (it reruns the session's gate, suite or Unity run): it waits on the lost record for a batch
-    # and comes back with its prompt then. Once one is refused (1) or the budget faults (2), the rest of the walk wait too:
-    # wake_no is restore_here's local, so it spans every record of the walk. `! wake_no=$?` keeps the take's refusal true.
-    if [ -n "$prompt" ] && { [ -n "${wake_no-}" ] || ! { agent-core wake take restore "$id" || ! wake_no=$?; }; }; then
-      echo "$srv:$sess:$win: waits for a wake batch${item:+ (queue item $item)}$([ "$wake_no" = 1 ] || echo ", the budget unreadable (agent-core wake take exit $wake_no)")"; RESTORE_OWED+=("$id"); owed=$((owed + 1)); continue
+    # and comes back with its prompt then. Once one is refused, the rest of the process's wakes wait too (wake_take).
+    if [ -n "$prompt" ] && ! wake_take restore "$id"; then
+      echo "$srv:$sess:$win: $(wake_words)${item:+ (queue item $item)}"; RESTORE_OWED+=("$id"); owed=$((owed + 1)); continue
     fi
     # Its tree first, once its wake batch is due, so an owed pane's tree is not cut early.
     restore_tree "$srv:$sess:$win" "$cwd" "$id" "$gone" || continue
@@ -454,7 +453,7 @@ restore_walking() {
 # restore_here <dry run 0|1> [<server>] -- walk this machine's lost records (that server's alone when
 # named), then pace what they still owe (restore_pace). The caller holds the restore lock.
 restore_here() {
-  local dry=$1 server=${2:-} f rc=0 found=0 left wake_no=""
+  local dry=$1 server=${2:-} f rc=0 found=0 left
   RESTORE_OWED=() RESTORE_WALKED=()
   for f in "$PANES"/${server:-*}.lost.json; do
     [ -r "$f" ] || continue

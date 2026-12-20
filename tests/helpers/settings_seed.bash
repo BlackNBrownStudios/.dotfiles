@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # seed_runner_confs: the private confs the settings registry's rows default from, stubbed in the sandbox
-# HOME, for settings.bats and settings_parity.bats.
+# HOME, for settings.bats and settings_answers.bats.
 
 # A runner row's default is its own runner's conf line, and those confs are private, so a fleet-wide read
 # (settings --json) needs one stub per conf-backed row: the key set to a value of its type.

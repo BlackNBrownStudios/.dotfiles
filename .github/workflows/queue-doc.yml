@@ -29,7 +29,8 @@ jobs:
   queue-doc:
     name: queue doc
     runs-on: ${{ fromJSON((startsWith(inputs.runs-on, '[') || startsWith(inputs.runs-on, '"')) && inputs.runs-on || toJSON(inputs.runs-on)) }}
-    timeout-minutes: 5
+    # 10, not 5: the agent-core dev build below now runs before the tests, on a pod with no cargo cache.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,6 +73,13 @@ jobs:
       - name: Bats at the pinned refs
         working-directory: public
         run: tests/bootstrap.sh
+      # settings.sh is wrappers over `agent-core settings` (P170), which settings_registry.bats calls.
+      - uses: ./private/.forgejo/actions/public-cargo-bin
+        with:
+          public: public
+          bin: agent-core
+          profile: dev
+          path: agent-core
       - name: QUEUE.md against both checkouts
         run: |
           rc=0; QUEUE_DOC_PRIVATE_REPO="$PWD/private" public/tests/vendor/bats-core/bin/bats --tap public/tests/unit/agent_queue/queue_doc.bats > "$RUNNER_TEMP/tap" || rc=$?

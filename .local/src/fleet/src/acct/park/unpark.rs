@@ -432,7 +432,7 @@ fn say_left(env: &Env, left: usize) {
     }
     match sys::wake(env).words() {
         Ok(b) => println!("claude-acct: unpark: {left} stay parked: {b}, none while fleet-assess reads HOLD; run unpark --all again then"),
-        Err(e) => println!("claude-acct: unpark: {left} stay parked: {e}"),
+        Err(e) => println!("claude-acct: unpark: {left} stay parked: the wake budget is unreadable: {e}"),
     }
 }
 

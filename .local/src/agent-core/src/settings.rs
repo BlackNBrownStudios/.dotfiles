@@ -3,12 +3,18 @@
 //! metadata is a row of the registry (`SETTINGS_REGISTRY`), its default the conf line, json or yaml
 //! path, opts token or row `default` the registry names, and an override from `SETTINGS_OVERRIDES`
 //! (`key|value|from|until|by`, a set `until` a window) lays over it: a window in force now, else the
-//! standing override, else the default. The writer stays settings.sh (the `settings` CLI); the
-//! format, the messages and the order of reads are its, so a Rust and a bash reader agree on every
-//! value and every refusal (`.local/src/docs/settings.md`).
+//! standing override, else the default. The writer of the overrides file stays settings.sh's
+//! `settings_write` (its filter is a caller's shell function); the format, the messages and the order
+//! of reads are the ones settings.sh had, held by tests/fixtures/settings-answers.jsonl
+//! (`.local/src/docs/settings.md`).
 //!
 //! An error comes back as the words settings.sh prints after its `${0##*/}: ` prefix; the caller
-//! adds its own name ([`say`]).
+//! adds its own name ([`say`]). The rest of settings.sh's readers, and its writers of the history
+//! and the hook report, are in `ops`: `agent-core settings <verb>` runs each, and each settings.sh
+//! function is a one-line wrapper over its verb.
+
+mod ops;
+pub use ops::{agent_session, hook_report, live_rows, log, path_of_file, stale, AGENT_ENV};
 
 use crate::{digits, truthy};
 use serde_json::Value;
@@ -106,6 +112,10 @@ pub struct Settings {
     keys: Vec<String>,
     rows: HashMap<String, Row>,
     confs: HashMap<String, Conf>,
+    /// The registry's `pending` globs: surfaces with no row yet, a list that only shrinks.
+    pending: Vec<String>,
+    /// The longest window `settings set` takes, as the registry writes it.
+    window_max_days: String,
 }
 
 /// The registry's `s` def: null empty, an array joined by commas, a string as it is, the rest as JSON.
@@ -198,16 +208,25 @@ fn yaml_json(file: &Path) -> Option<Value> {
         .flatten()
 }
 
-/// CONF's ENABLED value, quotes and spaces dropped; empty when it has no such line or cannot be read.
+/// The value of FILE's first `NAME=` line, the characters of `drop` taken out (settings.sh's sed and
+/// tr); None when it has no such line or cannot be read.
+fn conf_line(file: &Path, name: &str, drop: &[char]) -> Option<String> {
+    let lead = format!("{name}=");
+    std::fs::read_to_string(file).ok().and_then(|t| {
+        t.lines()
+            .find_map(|l| l.strip_prefix(&lead))
+            .map(|v| v.replace(drop, ""))
+    })
+}
+
+/// CONF's ENABLED line's value, quotes and spaces dropped; None when it has no such line.
+pub fn conf_enabled_line(conf: &Path) -> Option<String> {
+    conf_line(conf, "ENABLED", &['"', '\'', ' '])
+}
+
+/// CONF's ENABLED value; empty when it has no such line or cannot be read.
 pub fn conf_enabled(conf: &Path) -> String {
-    std::fs::read_to_string(conf)
-        .ok()
-        .and_then(|t| {
-            t.lines()
-                .find_map(|l| l.strip_prefix("ENABLED="))
-                .map(|v| v.replace(['"', '\'', ' '], ""))
-        })
-        .unwrap_or_default()
+    conf_enabled_line(conf).unwrap_or_default()
 }
 
 /// A well-formed override row: a namespaced key, a non-empty value, an epoch from, an empty or epoch until.
@@ -301,7 +320,26 @@ impl Settings {
             keys,
             rows,
             confs,
+            pending: doc
+                .get("pending")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().map(|p| s(Some(p))).collect())
+                .unwrap_or_default(),
+            window_max_days: s(doc.get("window_max_days")),
         })
+    }
+
+    /// No registry: every key unknown, for a reader that answers quietly when it cannot be read
+    /// (settings.sh's `settings_has` after a failed load).
+    pub fn empty(paths: Paths) -> Settings {
+        Settings {
+            paths,
+            keys: Vec::new(),
+            rows: HashMap::new(),
+            confs: HashMap::new(),
+            pending: Vec::new(),
+            window_max_days: String::new(),
+        }
     }
 
     /// `load` at the paths the environment names, `repo` the caller's checkout.
@@ -343,7 +381,7 @@ impl Settings {
         )
     }
 
-    fn type_ok(&self, key: &str, v: &str) -> bool {
+    pub fn type_ok(&self, key: &str, v: &str) -> bool {
         let Some(r) = self.row(key) else {
             return false;
         };
@@ -373,7 +411,7 @@ impl Settings {
         }
     }
 
-    fn type_words(&self, key: &str) -> String {
+    pub fn type_words(&self, key: &str) -> String {
         let (ty, values) = self
             .row(key)
             .map_or(("", ""), |r| (r.ty.as_str(), r.values.as_str()));
@@ -435,7 +473,7 @@ impl Settings {
         Ok(())
     }
 
-    fn row_ok(&self, k: &str, v: &str, f: &str, u: &str) -> bool {
+    pub fn row_ok(&self, k: &str, v: &str, f: &str, u: &str) -> bool {
         row_shape(k, v, f, u) && (!self.rows.contains_key(k) || self.type_ok(k, v))
     }
 
@@ -537,7 +575,7 @@ impl Settings {
         Some(self.conf_path(&r.conf, key))
     }
 
-    fn conf_path(&self, conf: &str, key: &str) -> String {
+    pub fn conf_path(&self, conf: &str, key: &str) -> String {
         let empty = Conf::default();
         let c = self.confs.get(conf).unwrap_or(&empty);
         let env = (!c.env.is_empty())
@@ -562,24 +600,18 @@ impl Settings {
         }
     }
 
-    fn conf_name(&self, key: &str) -> String {
+    pub fn conf_name(&self, key: &str) -> String {
         let Some(r) = self.row(key).filter(|r| !r.conf.is_empty()) else {
             return String::new();
         };
         if !r.path.is_empty() {
             return r.path.clone();
         }
-        let c = self.confs.get(&r.conf);
-        let name = if c.is_some_and(|c| !c.dir.is_empty()) {
-            key.rsplit_once('.').map_or(key, |(_, n)| n)
-        } else {
-            key.split_once('.').map_or(key, |(_, n)| n)
-        };
-        format!("{}{name}", c.map_or("", |c| c.prefix.as_str()))
+        self.conf_key(&r.conf, key)
     }
 
     /// The default as written, unchecked; empty when there is none.
-    fn default(&self, key: &str) -> String {
+    pub fn default(&self, key: &str) -> String {
         let Some(r) = self.row(key) else {
             return String::new();
         };
@@ -619,17 +651,7 @@ impl Settings {
                     })
                     .unwrap_or_default()
             }
-            None => {
-                let lead = format!("{name}=");
-                std::fs::read_to_string(file)
-                    .ok()
-                    .and_then(|t| {
-                        t.lines()
-                            .find_map(|l| l.strip_prefix(&lead))
-                            .map(|v| v.replace(['"', '\''], ""))
-                    })
-                    .unwrap_or_default()
-            }
+            None => conf_line(file, &name, &['"', '\'']).unwrap_or_default(),
         }
     }
 
