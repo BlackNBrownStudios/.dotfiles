@@ -9,10 +9,12 @@ mod hosts;
 mod judge;
 mod pick;
 mod project;
+mod prom;
 mod proof;
 mod session;
 mod settings;
 pub mod state;
+mod telemetry;
 mod wake;
 
 use std::io::Write;
@@ -21,7 +23,7 @@ use crate::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: budget, calls, hosts, judge, pick, project, proof, live, transcript, state, settings, wake)"
+        "agent-core: {msg} (groups: budget, calls, hosts, judge, pick, project, prom, proof, live, transcript, state, settings, telemetry, wake)"
     );
     EX_USAGE
 }
@@ -58,11 +60,13 @@ pub fn run(args: &[String]) -> i32 {
         "judge" => judge::run(rest),
         "pick" => pick::run(rest),
         "project" => project::run(rest),
+        "prom" => prom::run(rest),
         "proof" => proof::run(rest),
         "live" => session::live(rest),
         "transcript" => session::transcript(rest),
         "state" => state::run(rest),
         "settings" => settings::run(rest),
+        "telemetry" => telemetry::run(rest),
         "wake" => wake::run(rest),
         g => usage(&format!("unknown group '{g}'")),
     };
@@ -85,6 +89,12 @@ mod tests {
         assert_eq!(code(&["hosts"]), EX_USAGE);
         assert_eq!(code(&["hosts", "ref"]), EX_USAGE);
         assert_eq!(code(&["pick"]), EX_USAGE);
+        assert_eq!(code(&["prom"]), EX_USAGE);
+        assert_eq!(code(&["prom", "q"]), EX_USAGE);
+        assert_eq!(code(&["prom", "range", "up", "1", "2"]), EX_USAGE);
+        assert_eq!(code(&["telemetry"]), EX_USAGE);
+        assert_eq!(code(&["telemetry", "attr"]), EX_USAGE);
+        assert_eq!(code(&["telemetry", "launch-env", "maybe"]), EX_USAGE);
         assert_eq!(code(&["project"]), EX_USAGE);
         assert_eq!(code(&["project", "slug"]), EX_USAGE);
         assert_eq!(code(&["live"]), EX_USAGE);

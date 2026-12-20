@@ -8,8 +8,9 @@ use super::text::{
     split_target, Args, Dest, Resume, Shell, GATEWAY_FROM,
 };
 use super::{refuse, unpark};
-use crate::acct::accounts::{shell_quote, Ctx};
+use crate::acct::accounts::Ctx;
 use crate::acct::{core, token};
+use agent_core::conf::shell_quote;
 use agent_core::parked::{self, Parked};
 use std::fs;
 use std::path::{Path, PathBuf};

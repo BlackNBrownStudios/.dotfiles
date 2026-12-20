@@ -41,6 +41,7 @@ pub mod pick;
 pub mod prefixes;
 pub mod priority;
 pub mod procmap;
+pub mod prom;
 pub mod send;
 pub mod session;
 pub mod settings;

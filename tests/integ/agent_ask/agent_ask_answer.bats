@@ -163,7 +163,7 @@ load 'common'
   assert_line --regexp "^dead +ask/$a/later: .*answered go, not later"
   # 2026-11-13: a cancel decides nothing, so the row keeps its tag and reads dead until someone re-gates it.
   b="$("$AGENT_ASK" post --project demo --options "$opts" 'and the next?')"
-  "$AGENT_ASK" cancel "$b" 2>/dev/null
+  "$AGENT_ASK" drop "$b" 2>/dev/null
   run "$AGENT_ASK_QUEUE_CMD" gate "ask/$b/go"
   assert_line --regexp "^dead +ask/$b/go: .*\(cancelled\)"
   # 2026-11-12: a free-text answer from the human releases.

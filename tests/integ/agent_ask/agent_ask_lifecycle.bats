@@ -121,9 +121,9 @@ load 'common'
   assert_output --partial 'the original question?'
 }
 
-@test "cancel flips status to cancelled" {
+@test "drop flips status to cancelled" {
   local id; id="$(post demo 'ship it?')"
-  "$AGENT_ASK" cancel "$id" 2>/dev/null
+  "$AGENT_ASK" drop "$id" 2>/dev/null
   run "$AGENT_ASK" show "$id"
   assert_output --partial 'status: cancelled'
 }
@@ -179,7 +179,7 @@ load 'common'
 # 10 minutes to reach the fleet state document and the phone.
 
 
-@test "post, answer and cancel each rewrite the queue's change signal" {
+@test "post, answer and drop each rewrite the queue's change signal" {
   local id id2
   [ ! -e "$HOME/.agent/asks/.changed" ]
   id="$(post demo 'ship it?')"
@@ -189,7 +189,7 @@ load 'common'
   assert [ -f "$HOME/.agent/asks/.changed" ]
   id2="$(post demo 'and this?')"
   rm "$HOME/.agent/asks/.changed"
-  "$AGENT_ASK" cancel "$id2" 2>/dev/null
+  "$AGENT_ASK" drop "$id2" 2>/dev/null
   assert [ -f "$HOME/.agent/asks/.changed" ]
 }
 
@@ -249,14 +249,14 @@ load 'common'
   assert_output --partial 'the answer goes to the asking session; `/captain resume` starts only if it has ended'
   refute_output --partial 'session gone'
   # Negative control: a `run:` resume is the asking script's own step, so it starts beside the session.
-  "$AGENT_ASK" cancel "$id" moot 2>/dev/null
+  "$AGENT_ASK" drop "$id" moot 2>/dev/null
   id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --resume 'run: own-step' 'both again?')"
   run "$AGENT_ASK" card "$id"
   assert_output --partial 'the answer goes to the asking session and starts `run: own-step`'
 }
 
-@test "cancel records its reason" {
+@test "drop records its reason" {
   local id; id="$(post demo 'ship it?')"
-  "$AGENT_ASK" cancel "$id" superseded by the v1.19 gate 2>/dev/null
+  "$AGENT_ASK" drop "$id" superseded by the v1.19 gate 2>/dev/null
   grep -q '^closed_reason: superseded by the v1.19 gate$' "$(ask_file "$id")"
 }

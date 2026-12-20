@@ -62,7 +62,7 @@ SECONDARY convenience for an attended agent only; producers never use it.
 
 ## One open question per session
 
-`post` refuses a second pending ask from the same Claude session (`claude_session`), names the one already open, and exits 2. Several decisions become one question: options such as `take-all=<each recommendation>|one-by-one=go through them here`, with the per-decision detail in `--context`. To replace the open one, `agent-ask cancel <id> superseded` first. So every board reads one row per asking session. A post with no session id (a bare shell) is not checked. Why: by 2026-11-05, 22 sessions had posted bursts of 2 to 6 asks minutes apart, 54 extra rows, one trader session 6 in the same second. Test: `tests/integ/agent_ask/agent_ask_post.bats`.
+`post` refuses a second pending ask from the same Claude session (`claude_session`), names the one already open, and exits 2. Several decisions become one question: options such as `take-all=<each recommendation>|one-by-one=go through them here`, with the per-decision detail in `--context`. To replace the open one, `agent-ask drop <id> superseded` first. So every board reads one row per asking session. A post with no session id (a bare shell) is not checked. Why: by 2026-11-05, 22 sessions had posted bursts of 2 to 6 asks minutes apart, 54 extra rows, one trader session 6 in the same second. Test: `tests/integ/agent_ask/agent_ask_post.bats`.
 
 ## One ask per blocker
 
@@ -127,7 +127,10 @@ agent-ask expire [--dry-run]                 cancel same-row duplicates of a hum
 agent-ask standing [--propose]               the ask shapes the human answered the same way `STANDING_BAR` (3) times running within `STANDING_DAYS` (60), none already in `standing-orders.conf`: `project kind shape answer n ids` a line; `--propose` files each as one `agent-propose` (stream `standing-orders`, verb `queue`). `assume-due` runs it at most hourly ("Standing orders")
 agent-ask batch [--take]                     the daily Decisions batch ("The daily Decisions batch"): list today's (an ask stays in each day's batch until answered); `--take` answers each pending ask of it with its recommendation
 agent-ask check <id> '<command>'             give a pending ask its check (the proof that what it asks for is done), run here; answered at once when it passes (An ask with a check)
-agent-ask cancel <id>                        status->cancelled
+agent-ask drop <id> [reason...]              status->cancelled, stamped closed_reason, closed_at and closed_by (human, the caller's queue item, else agent)
+agent-ask restore <id>                       a dropped ask back to pending, its close stamps removed; any other status is refused (an answered ask reopens with `reopen`)
+agent-ask edit <id> <text...>                rewrite a pending ask's question, on one line
+agent-ask dropped [project|--all]            dropped asks, newest first: `closed_at by why id project question`
 agent-ask released <id>                       a routed action ask's sheet row is closed (`assume-due` runs it): answer it `done`, once, and deliver it, so its resume runs; refused while the row is open ("Knowledge asks")
 agent-ask unpark <id>                        put a parked ask back on the boards now
 agent-ask recommend <id> <option> [why...]   set the recommendation; its why is replaced, or cleared when none is given

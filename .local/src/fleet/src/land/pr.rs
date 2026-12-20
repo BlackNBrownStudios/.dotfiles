@@ -59,10 +59,10 @@ use crate::call::{emit, whole, Call};
 use crate::json::{self, Value};
 
 /// The landing flags every PR op takes.
-const PR_FLAGS: [&str; 4] = ["--pr", "--repo", "--fj", "--pr-ref"];
+pub(super) const PR_FLAGS: [&str; 4] = ["--pr", "--repo", "--fj", "--pr-ref"];
 
 /// The ops this module answers, each with the words it takes.
-const OPS: [(&str, usize); 11] = [
+pub(super) const OPS: [(&str, usize); 11] = [
     ("fj-detect", 0),
     ("fj-send", 3),
     ("pr-view", 2),
@@ -76,30 +76,25 @@ const OPS: [(&str, usize); 11] = [
     ("mirror-sync", 3),
 ];
 
-/// Whether OP is one of this module's.
-pub(super) fn owns(op: &str) -> bool {
-    OPS.iter().any(|(o, _)| *o == op)
-}
-
 /// The flags OP takes.
 pub(super) fn takes(op: &str, k: &str) -> bool {
     match op {
         "fj-detect" | "mirror-of" => false,
         "mirror-sync" => k == "--tries" || k == "--poll",
-        _ => owns(op) && PR_FLAGS.contains(&k),
+        _ => super::cli::arity(&OPS, op).is_some() && PR_FLAGS.contains(&k),
     }
 }
 
 /// The landing's PR, as the bash entry holds it.
-struct Pr {
-    n: String,
-    repo: String,
-    fj: String,
-    pr_ref: String,
+pub(super) struct Pr {
+    pub(super) n: String,
+    pub(super) repo: String,
+    pub(super) fj: String,
+    pub(super) pr_ref: String,
 }
 
 impl Pr {
-    fn of(c: &Call) -> Pr {
+    pub(super) fn of(c: &Call) -> Pr {
         let flag = |k: &str| c.flag(k).unwrap_or("").to_string();
         Pr {
             n: flag("--pr"),
@@ -117,7 +112,7 @@ impl Pr {
     }
 
     /// gh's `-R OWNER/REPO` when the landing names one.
-    fn r(&self) -> Vec<String> {
+    pub(super) fn r(&self) -> Vec<String> {
         if self.repo.is_empty() {
             vec![]
         } else {
@@ -126,7 +121,7 @@ impl Pr {
     }
 }
 
-fn strs(a: &[&str]) -> Vec<String> {
+pub(super) fn strs(a: &[&str]) -> Vec<String> {
     a.iter().map(|s| s.to_string()).collect()
 }
 
@@ -137,14 +132,14 @@ fn no(f: Fail) -> i32 {
 }
 
 /// A failed gh: its stdout and its stderr, each for its own stream.
-struct GhFail {
+pub(super) struct GhFail {
     out: Vec<u8>,
     err: String,
 }
 
 impl GhFail {
     /// Both, stdout first, as one text to match on.
-    fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         format!("{}{}", String::from_utf8_lossy(&self.out), self.err)
     }
 
@@ -158,7 +153,7 @@ impl GhFail {
 
 /// gh, its stdout on success (a warning on stderr is dropped, as bash's gh wrapper did), else what
 /// it printed. From a reaped cwd it runs from /, with the PR's repo in GH_REPO unless one is set.
-fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u8>, GhFail> {
+pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u8>, GhFail> {
     let mut cmd = Command::new("gh");
     cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     if std::env::current_dir().is_err() {
@@ -255,7 +250,7 @@ fn send<N: Net>(
 }
 
 /// fj-send's exit: the write, its stderr printed.
-fn fj_send(fj: &str, method: &str, path: &str, data: &str) -> i32 {
+pub(super) fn fj_send(fj: &str, method: &str, path: &str, data: &str) -> i32 {
     let mut cl = match client(fj) {
         Ok(cl) => cl,
         Err(f) => return no(f),
@@ -797,7 +792,7 @@ fn mirror_sync(c: &Call, repo: &str, sha: &str, base: &str) -> Result<i32, Strin
 
 /// One op of this module.
 pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
-    let n = OPS.iter().find(|(o, _)| *o == c.op).map_or(0, |(_, n)| *n);
+    let n = super::cli::arity(&OPS, &c.op).unwrap_or(0);
     super::cli::words(c, n)?;
     let w = |i: usize| c.words[i].as_str();
     let pr = Pr::of(c);

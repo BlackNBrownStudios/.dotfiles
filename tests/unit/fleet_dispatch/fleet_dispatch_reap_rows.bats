@@ -1035,8 +1035,8 @@ ended_on_row() {
   # both rows keep their gate; each new sheet no row took is cancelled, never left open with no line gated on it
   grep -q $'\t- \\[ \\] .*#ask/hold1/b <!-- id:gm-1 -->' "$NOTES_FIXTURE/rows.game.agent"
   grep -q $'\t- \\[ \\] .*#ask/mint1/a <!-- id:gm-2 -->' "$NOTES_FIXTURE/rows.game.agent"
-  grep -q '^agent-ask cancel sheet1 ' "$NOTES_FIXTURE/calls.log"
-  grep -q '^agent-ask cancel sheet2 ' "$NOTES_FIXTURE/calls.log"
+  grep -q '^agent-ask drop sheet1 ' "$NOTES_FIXTURE/calls.log"
+  grep -q '^agent-ask drop sheet2 ' "$NOTES_FIXTURE/calls.log"
   mv "$SANDBOX/bin/notes-real" "$SANDBOX/bin/notes"
   run settle_answered_gates
   assert_success
@@ -1053,7 +1053,7 @@ ended_on_row() {
   run settle_answered_gates
   assert_success
   assert_output --partial 'could not retag game row gm-4 from #ask/gone1/a to #ask/rep1'
-  run grep -E '^agent-ask cancel ' "$NOTES_FIXTURE/calls.log"
+  run grep -E '^agent-ask drop ' "$NOTES_FIXTURE/calls.log"
   assert_failure
   mv "$SANDBOX/bin/notes.real" "$SANDBOX/bin/notes"
   run settle_answered_gates

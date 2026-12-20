@@ -201,8 +201,13 @@ pub fn told_at_post(env: &Env, file: &Path, line: &str) {
     eprintln!("{line}");
     let ask = env.ask(file);
     // A session that joined the blocker ask during the judge's call reads the answer from no
-    // stderr: it goes out through delivery, past the asker, who has it here.
-    if env.sessions(&ask).len() > 1 {
+    // stderr: it goes out through delivery, past the asker, who has it here. So does the answer
+    // to an asker that posted with --file-answer: it reads nothing, and delivery files the row a
+    // human's answer would. fleet-triage's spent-cause ask zSyZIq was answered here and filed
+    // nothing, so its red stayed on the board with no work (ar-10761). Only the asker's own flag
+    // says so: dispatch's headless asks also name no session, and their answer reaches the item
+    // or row that waits on them (ask_answered_requeue, a gate), so a row here would be a copy.
+    if env.sessions(&ask).len() > 1 || files_answer(&ask) {
         fm_set(
             file,
             &[
@@ -221,6 +226,12 @@ pub fn told_at_post(env: &Env, file: &Path, line: &str) {
         "the asking session"
     };
     super::deliver::start_resume(env, ask.get("id"), who);
+}
+
+/// Whether the asker posted with --file-answer: delivery files the answer even when the judge gave
+/// it at post.
+fn files_answer(ask: &Ask) -> bool {
+    ask.get("file_answer") == "yes"
 }
 
 #[cfg(test)]
@@ -323,5 +334,23 @@ mod tests {
             said(&a, "a"),
             "Answered by the judge (t): a - it is so. Proceed; the human can override in this session."
         );
+    }
+
+    #[test]
+    fn only_an_ask_posted_with_file_answer_files_its_answer_at_post() {
+        let ask = |s: &str| {
+            Ask::parse(&format!(
+                "id: A1
+project: demo
+{s}"
+            ))
+        };
+        // fleet-triage's spent-cause ask (zSyZIq) posts with --file-answer
+        assert!(files_answer(&ask("file_answer: yes
+")));
+        // a dispatch ask names no session either, and files nothing (ar-10761 validation)
+        assert!(!files_answer(&ask("task: ar-1
+")));
+        assert!(!files_answer(&ask("")));
     }
 }
