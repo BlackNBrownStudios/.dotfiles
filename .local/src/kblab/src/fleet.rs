@@ -21,6 +21,13 @@ pub const FLEET: &[Backend] = &[
     b("ask", "add", "agent-ask", &["post"], "--options a=..|b=.. [--recommend a] [--why ..] [--context ..] \"<question?>\"", "Post an ask to the human; prints its id.", Json::No),
     b("ask", "answer", "agent-ask", &["answer"], "[--by who] <id> <answer...>", "Answer a pending ask.", Json::No),
     b("ask", "drop", "agent-ask", &["cancel"], "<id> [reason...]", "Cancel an ask.", Json::No),
+    b("ask", "file", "agent-ask", &["show"], "<id>", "One ask's file as key: value lines, for a panel to read.", Json::Gap),
+    b("ask", "release", "agent-ask", &["unpark"], "<id>", "Put a parked ask back on the boards now.", Json::No),
+    b("ask", "seen", "agent-ask", &["delivery-seen"], "<id>", "A failed delivery was read: take it off the boards.", Json::No),
+    b("ask", "wait", "agent-ask", &["wait-delivered"], "<id>", "Wait for an answer to go out, then print done, failed or its state.", Json::Gap),
+    b("ask", "target", "agent-ask", &["target"], "[--reopen] <id>", "Where the asking session runs now, as an agent-panel jump target; --reopen starts an ended one.", Json::Gap),
+    b("ask", "live", "agent-ask", &["live-sessions"], "", "The Claude session ids running now, one per line.", Json::Gap),
+    b("ask", "titles", "agent-ask", &["titles"], "", "Session ids on stdin to \"<id> TAB <title>\" for each one with a title.", Json::Gap),
     b("ask", "proposals", "agent-propose", &["list"], "[--status s] [--stream s] [--json]", "What the analysis streams propose to the human.", Json::Pass),
     b("ask", "accept", "agent-propose", &["accept"], "[--by who] <id>", "Accept a proposal: run its verb, then record the decision.", Json::No),
     b("ask", "reject", "agent-propose", &["reject"], "[--by who] <id>", "Reject a proposal; its verb never runs.", Json::No),
@@ -73,6 +80,9 @@ pub const FLEET: &[Backend] = &[
     b("watch", "release", "watch-companion-loop", &["resume"], "<name>", "Resume a paused watch.", Json::No),
     // notify: agent-notify.
     b("notify", "send", "agent-notify", &[], "[options] \"<message>\"", "Page the human now, for what cannot wait.", Json::No),
+    b("notify", "open", "agent-notify", &["open"], "", "Open the newest page.", Json::No),
+    b("notify", "pick", "agent-notify", &["pick"], "", "Pick a page from a list and open it.", Json::No),
+    b("notify", "triage", "agent-notify", &["triage"], "", "Triage the newest page.", Json::No),
     // release: release-state.
     b("release", "list", "release-state", &["show"], "[--json]", "Every project's release snapshot, exceptions first.", Json::Pass),
     b("release", "show", "release-state", &["show"], "<project> [--json]", "One project's release snapshot.", Json::Pass),
@@ -84,7 +94,7 @@ pub const FLEET: &[Backend] = &[
     b("setting", "set", "settings", &["set"], "<key> <value> [--for D | --until T] [--ask ID]", "A standing override, or a window of one.", Json::No),
     b("setting", "drop", "settings", &["end"], "<key> [from]", "End the key's window.", Json::No),
     b("setting", "history", "settings", &["history"], "[key] [--json]", "Every set and end of a key, oldest first.", Json::Pass),
-    b("setting", "mode", "machine-mode", &[], "[<mode> | next | auto | hours | undo]", "This machine's mode: how much of it background work may use.", Json::No),
+    b("setting", "mode", "machine-mode", &[], "[<mode> | next | auto | hours | undo] [--json]", "This machine's mode: how much of it background work may use.", Json::Pass),
     // lessons: lessons.
     b("lessons", "list", "lessons", &["pick"], "[-n N] <file> [text...]", "The lessons in a file that fit the text.", Json::Gap),
     b("lessons", "archive", "lessons", &["archive"], "[--days N] [--dry-run] [dir]", "Move stale lessons no session used to the archive.", Json::No),
