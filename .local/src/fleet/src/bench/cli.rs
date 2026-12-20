@@ -161,15 +161,7 @@ pub(super) fn known_flags(c: &Call, known: &[&str]) -> Result<(), String> {
     }
 }
 
-pub(super) fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
-    c.flag(flag).ok_or_else(|| format!("{} needs {flag}", c.op))
-}
-
-pub(super) fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
-    need(c, flag)?
-        .parse()
-        .map_err(|_| format!("{}: {flag} is a whole number", c.op))
-}
+pub(super) use crate::call::{need, whole};
 
 /// The one JSON value on stdin (a board report).
 pub(super) fn stdin_value() -> Result<json::Value, Fail> {

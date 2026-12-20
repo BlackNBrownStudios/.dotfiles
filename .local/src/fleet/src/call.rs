@@ -92,6 +92,18 @@ pub fn front(
     }
 }
 
+/// A flag's value, or a refusal naming the op and the flag.
+pub fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
+    c.flag(flag).ok_or_else(|| format!("{} needs {flag}", c.op))
+}
+
+/// A flag's value parsed as a number, or a refusal naming the op and the flag.
+pub fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
+    need(c, flag)?
+        .parse()
+        .map_err(|_| format!("{}: {flag} is a whole number", c.op))
+}
+
 /// One answer line on stdout: the bytes, then a newline. A closed pipe is no error.
 pub fn emit(out: impl AsRef<[u8]>) {
     let mut o = std::io::stdout().lock();

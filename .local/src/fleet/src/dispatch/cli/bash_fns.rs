@@ -3,22 +3,13 @@
 //! The logic lives in its domain module; an arm here reads the flags and stdin and prints.
 
 use super::Call;
+use crate::call::{need, whole};
 use crate::clock;
 use crate::dispatch::held::{self, Held};
 use crate::dispatch::verdicts::{self, Row};
 use crate::dispatch::{ledgers, pass_log, starve};
 use std::io::Write;
 use std::path::Path;
-
-fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
-    c.flag(flag).ok_or_else(|| format!("{} needs {flag}", c.op))
-}
-
-fn whole(c: &Call, flag: &str) -> Result<i64, String> {
-    need(c, flag)?
-        .parse()
-        .map_err(|_| format!("{}: {flag} is a whole number", c.op))
-}
 
 /// A file's text; None when it is missing (each caller's answer for no log yet).
 fn file_text(c: &Call, flag: &str) -> Result<Option<String>, String> {
