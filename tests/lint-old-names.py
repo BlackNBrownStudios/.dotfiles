@@ -36,7 +36,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".local", "lib"))
-from ratchet_git import ratchet_git, read_at  # noqa: E402
+from ratchet_git import ratchet_git, read_at, scratch_commit, scratch_put, scratch_run  # noqa: E402
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 ROUTES = os.path.join(HERE, "fixtures", "kblab-routes.tsv")
@@ -355,18 +355,13 @@ def controls():
     me = os.path.abspath(__file__)
     try:
         def put(path, text):
-            os.makedirs(os.path.dirname(os.path.join(d, path)) or d, exist_ok=True)
-            with open(os.path.join(d, path), "w", encoding="utf-8") as f:
-                f.write(text)
+            scratch_put(d, path, text)
 
         def run(*args):
-            ratchet_git(d, "add", "-A")
-            p = subprocess.run([sys.executable, me, "--root", d, *args], capture_output=True, text=True)
-            return p.returncode, p.stdout + p.stderr
+            return scratch_run(d, me, *args)
 
         def commit():
-            ratchet_git(d, "add", "-A")
-            ratchet_git(d, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c")
+            scratch_commit(d)
 
         ratchet_git(d, "init", "-q")
         put("docs/a.md", "`agent-queue list`\n")

@@ -45,7 +45,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".local", "lib"))
-from ratchet_git import ratchet_git, read_at  # noqa: E402
+from ratchet_git import ratchet_git, read_at, scratch_commit, scratch_put, scratch_run  # noqa: E402
 from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
 
 CRATE = ".local/src/fleet/src/"
@@ -156,21 +156,16 @@ def self_test():
     checks = []
     try:
         def put(path, text):
-            os.makedirs(os.path.dirname(os.path.join(d, path)), exist_ok=True)
-            with open(os.path.join(d, path), "w", encoding="utf-8") as f:
-                f.write(text)
+            scratch_put(d, path, text)
 
         def run(*args):
-            ratchet_git(d, "add", "-A")
-            p = subprocess.run([sys.executable, me, "--root", d, *args], capture_output=True, text=True)
-            return p.returncode, p.stdout + p.stderr
+            return scratch_run(d, me, *args)
 
         def against(*args):
             return run("--base", "HEAD", *args)[0]
 
         def commit(msg):
-            ratchet_git(d, "add", "-A")
-            ratchet_git(d, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", msg)
+            scratch_commit(d, msg)
 
         def rs(*libs):
             return 'fn f() {\n    c.args(["-c", r#". "$1" && g"#]);\n' + "".join(f'    c.arg(lib("{l}"));\n' for l in libs) + "}\n"
