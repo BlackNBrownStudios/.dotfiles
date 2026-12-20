@@ -211,6 +211,32 @@ fn pick(v: &Value, keys: &[&str]) -> Value {
     Value::obj(keys.iter().map(|k| (*k, v.at(k).clone())).collect())
 }
 
+/// A baseline's or a score's `<project>/<epic>`.
+fn epic_key(v: &Value) -> String {
+    format!("{}/{}", v.at("project").text(), v.at("epic").text())
+}
+
+/// The newest frozen baseline of each `<project>/<epic>` with how many there are, `n`:
+/// `group_by([.project, .epic]) | map(sort_by(.made_epoch) | last + {n: length})`.
+fn newest_baselines(base: &[Value]) -> HashMap<String, Value> {
+    let mut newest: HashMap<String, (&Value, usize)> = HashMap::new();
+    for b in base {
+        let e = newest.entry(epic_key(b)).or_insert((b, 0));
+        e.1 += 1;
+        if json::cmp(b.at("made_epoch"), e.0.at("made_epoch")).is_ge() {
+            e.0 = b;
+        }
+    }
+    newest
+        .into_iter()
+        .map(|(k, (b, n))| {
+            let mut b = b.clone();
+            b.put("n", num(n as f64));
+            (k, b)
+        })
+        .collect()
+}
+
 /// The joins every project reads, made once (the old jq's keyed lookups: a scan per epic of every
 /// row and plan was most of the jq's 1.3 s over 335 epics, ar-7871).
 struct Shared<'a> {
@@ -259,34 +285,8 @@ impl<'a> Shared<'a> {
             .iter()
             .filter_map(|p| last_seg(&p.at("file").text()).map(str::to_string))
             .collect();
-        // group_by([.project, .epic]) | map(sort_by(.made_epoch) | last + {n: length})
-        let mut newest: HashMap<String, (&Value, usize)> = HashMap::new();
-        for b in i.base {
-            let k = format!("{}/{}", b.at("project").text(), b.at("epic").text());
-            let e = newest.entry(k).or_insert((b, 0));
-            e.1 += 1;
-            if json::cmp(b.at("made_epoch"), e.0.at("made_epoch")).is_ge() {
-                e.0 = b;
-            }
-        }
-        let base = newest
-            .into_iter()
-            .map(|(k, (b, n))| {
-                let mut b = b.clone();
-                b.put("n", num(n as f64));
-                (k, b)
-            })
-            .collect();
-        let score = i
-            .scores
-            .iter()
-            .map(|s| {
-                (
-                    format!("{}/{}", s.at("project").text(), s.at("epic").text()),
-                    s,
-                )
-            })
-            .collect();
+        let base = newest_baselines(i.base);
+        let score = i.scores.iter().map(|s| (epic_key(s), s)).collect();
         Shared {
             t: i.t,
             fc: i.fc,
@@ -360,13 +360,11 @@ fn keyed(n: &Names) -> bool {
     n.b.is_some() || n.t.contains(".md")
 }
 
-/// `{eta, why}` of an open epic: its open leaves' scheduled ends, then the tail of unscheduled
-/// leaves or open plan phases at the repo's pace after the queue drains.
-fn eta(s: &Shared, pname: &str, er: &[&Value], ep: &[Value], pace: &Value) -> (Value, Value) {
-    let t = s.t as f64;
-    let ends = s.fc.or("ends", &Value::Null);
-    let ends: Vec<Option<&Value>> = er
-        .iter()
+/// Each open leaf's end on the forecast, from its first open item the forecast ends; none for a
+/// leaf with no such item.
+fn leaf_ends<'v>(s: &Shared<'v>, pname: &str, er: &[&Value]) -> Vec<Option<&'v Value>> {
+    let ends = s.fc.at("ends");
+    er.iter()
         .filter(|r| *r.at("state") != sv("done"))
         .map(|r| {
             s.row_items(pname, r)
@@ -378,7 +376,14 @@ fn eta(s: &Shared, pname: &str, er: &[&Value], ep: &[Value], pace: &Value) -> (V
                 })
                 .next()
         })
-        .collect();
+        .collect()
+}
+
+/// `{eta, why}` of an open epic: its open leaves' scheduled ends, then the tail of unscheduled
+/// leaves or open plan phases at the repo's pace after the queue drains.
+fn eta(s: &Shared, pname: &str, er: &[&Value], ep: &[Value], pace: &Value) -> (Value, Value) {
+    let t = s.t as f64;
+    let ends = leaf_ends(s, pname, er);
     let sch: Vec<&Value> = ends.iter().flatten().copied().collect();
     let phases: f64 = ep
         .iter()
@@ -433,19 +438,12 @@ fn eta(s: &Shared, pname: &str, er: &[&Value], ep: &[Value], pace: &Value) -> (V
     (eta, Value::Null)
 }
 
-/// One project's epics and its flow, unlinked and accuracy figures.
-fn project(s: &Shared, p: &Value) -> Value {
-    let pname = p.at("name").text();
-    let rm = p.at("rm").items();
-    let list = |k: &str| unique_by_id(rm.iter().flat_map(|r| r.at(k).items()));
-    let (open, closed, rows) = (list("epics"), list("closed_epics"), list("rows"));
-    let epic_ids: HashSet<String> = open
-        .iter()
-        .chain(&closed)
-        .map(|e| e.at("id").text())
-        .collect();
+/// Each row with the epic it climbs to by its `#of/` links, three levels at most (story, subtask).
+fn leaf_epics<'v>(
+    rows: &[&'v Value],
+    epic_ids: &HashSet<String>,
+) -> Vec<(&'v Value, Option<String>)> {
     let by_id: HashMap<String, &Value> = rows.iter().map(|r| (r.at("id").text(), *r)).collect();
-    // a leaf climbs its #of/ links to the epic above it, three levels at most (story, subtask)
     let up = |id: &Value| -> Option<String> {
         let mut id = id.text();
         for _ in 0..3 {
@@ -463,7 +461,60 @@ fn project(s: &Shared, p: &Value) -> Value {
         }
         None
     };
-    let lv: Vec<(&Value, Option<String>)> = rows.iter().map(|r| (*r, up(r.at("id")))).collect();
+    rows.iter().map(|r| (*r, up(r.at("id")))).collect()
+}
+
+/// A project's flow counts: ideas (with its open decide rows), briefs, plans, epics, linked rows,
+/// and its landed and verified epics.
+fn flow(p: &Value, rows: &[&Value], lv: &[(&Value, Option<String>)], eps: &[Value]) -> Value {
+    let count = |f: &dyn Fn(&Value) -> bool| num(eps.iter().filter(|e| f(e)).count() as f64);
+    let open_decide = rows
+        .iter()
+        .filter(|r| *r.at("kind") == sv("decide") && *r.at("state") != sv("done"))
+        .count();
+    let linked = lv.iter().filter(|(_, e)| e.is_some()).count();
+    Value::obj(vec![
+        ("ideas", num(p.at("ideas").f() + open_decide as f64)),
+        ("briefs", num(p.at("briefs").len())),
+        ("plans", num(eps.iter().map(|e| e.at("plans").len()).sum())),
+        ("epics", num(eps.len() as f64)),
+        ("rows", num(linked as f64)),
+        ("landed", count(&|e| *e.at("step") == sv("landed"))),
+        ("verified", count(&|e| *e.at("step") == sv("verified"))),
+    ])
+}
+
+/// A project's ETA accuracy over its epic scores that have a ratio.
+fn accuracy(s: &Shared, name: &Value) -> Value {
+    let ps: Vec<&Value> = s
+        .scores
+        .iter()
+        .filter(|x| x.at("project") == name && *x.at("ratio") != Value::Null)
+        .collect();
+    let n_of = |f: &dyn Fn(&Value) -> bool| num(ps.iter().filter(|x| f(x)).count() as f64);
+    Value::obj(vec![
+        ("scored", num(ps.len() as f64)),
+        (
+            "median_ratio",
+            kpi::median(ps.iter().map(|x| x.at("ratio")).collect()),
+        ),
+        ("on_time", n_of(&|x| *x.at("verdict") == sv("ahead"))),
+        ("within_slow", n_of(&|x| x.at("within_slow").truthy())),
+    ])
+}
+
+/// One project's epics and its flow, unlinked and accuracy figures.
+fn project(s: &Shared, p: &Value) -> Value {
+    let pname = p.at("name").text();
+    let rm = p.at("rm").items();
+    let list = |k: &str| unique_by_id(rm.iter().flat_map(|r| r.at(k).items()));
+    let (open, closed, rows) = (list("epics"), list("closed_epics"), list("rows"));
+    let epic_ids: HashSet<String> = open
+        .iter()
+        .chain(&closed)
+        .map(|e| e.at("id").text())
+        .collect();
+    let lv = leaf_epics(&rows, &epic_ids);
     let mut by_epic: HashMap<&str, Vec<&Value>> = HashMap::new();
     for (r, e) in &lv {
         if let Some(e) = e {
@@ -491,28 +542,6 @@ fn project(s: &Shared, p: &Value) -> Value {
             epic(s, p, &pname, e, state, er, &pace)
         })
         .collect();
-    let ps: Vec<&Value> = s
-        .scores
-        .iter()
-        .filter(|x| x.at("project") == name && *x.at("ratio") != Value::Null)
-        .collect();
-    let count = |f: &dyn Fn(&Value) -> bool| num(eps.iter().filter(|e| f(e)).count() as f64);
-    let open_decide = rows
-        .iter()
-        .filter(|r| *r.at("kind") == sv("decide") && *r.at("state") != sv("done"))
-        .count();
-    let flow = Value::obj(vec![
-        ("ideas", num(p.at("ideas").f() + open_decide as f64)),
-        ("briefs", num(p.at("briefs").len())),
-        ("plans", num(eps.iter().map(|e| e.at("plans").len()).sum())),
-        ("epics", num(eps.len() as f64)),
-        (
-            "rows",
-            num(lv.iter().filter(|(_, e)| e.is_some()).count() as f64),
-        ),
-        ("landed", count(&|e| *e.at("step") == sv("landed"))),
-        ("verified", count(&|e| *e.at("step") == sv("verified"))),
-    ]);
     let loose = lv
         .iter()
         .filter(|(r, e)| e.is_none() && *r.at("state") != sv("done"))
@@ -521,26 +550,135 @@ fn project(s: &Shared, p: &Value) -> Value {
         ("rows", Value::Arr(loose.collect())),
         ("plans", s.unlinked_plans(name)),
     ]);
-    let n_of = |f: &dyn Fn(&Value) -> bool| num(ps.iter().filter(|x| f(x)).count() as f64);
-    let accuracy = Value::obj(vec![
-        ("scored", num(ps.len() as f64)),
-        (
-            "median_ratio",
-            kpi::median(ps.iter().map(|x| x.at("ratio")).collect()),
-        ),
-        ("on_time", n_of(&|x| *x.at("verdict") == sv("ahead"))),
-        ("within_slow", n_of(&|x| x.at("within_slow").truthy())),
-    ]);
     Value::obj(vec![
         ("project", name.clone()),
         ("profile", p.at("profile").clone()),
         ("repo", repo),
         ("pace", pace),
-        ("flow", flow),
+        ("flow", flow(p, &rows, &lv, &eps)),
         ("unlinked", unlinked),
-        ("accuracy", accuracy),
+        ("accuracy", accuracy(s, name)),
         ("epics", Value::Arr(eps)),
     ])
+}
+
+/// The items of an epic's leaves, each with the row it came from.
+fn epic_items(s: &Shared, pname: &str, er: &[&Value]) -> Vec<Value> {
+    er.iter()
+        .flat_map(|r| {
+            s.row_items(pname, r).iter().map(|it| {
+                Value::obj(vec![
+                    ("slug", it.at("slug").clone()),
+                    ("state", it.at("state").clone()),
+                    ("pr", it.or("pr", &Value::Null).clone()),
+                    ("row", r.at("id").clone()),
+                ])
+            })
+        })
+        .collect()
+}
+
+/// An epic's plans: each one's phase counts, its open phases, and how many active items hold them.
+fn epic_plans(s: &Shared, e: &Value) -> Vec<Value> {
+    let pls = s.pe.get(&e.at("id").text()).map_or(&[][..], Vec::as_slice);
+    pls.iter()
+        .map(|pl| {
+            let b = last_seg(&pl.at("file").text()).unwrap_or("").to_string();
+            let ph = pl.at("phases").items();
+            let open: Vec<Value> = ph
+                .iter()
+                .filter(|x| *x.at("state") == sv("open"))
+                .map(|x| x.at("name").clone())
+                .collect();
+            Value::obj(vec![
+                ("file", pl.at("file").clone()),
+                ("done", num((ph.len() - open.len()) as f64)),
+                ("total", num(ph.len() as f64)),
+                ("open", Value::Arr(open)),
+                ("queued", num(s.queued(&b) as f64)),
+            ])
+        })
+        .collect()
+}
+
+/// An open epic whose leaves all landed: none open, some done, and not a standing epic.
+fn leaves_landed(e: &Value) -> bool {
+    *e.at("open") == num(0.0)
+        && json::cmp(e.at("done"), &num(0.0)) == Ordering::Greater
+        && *e.at("standing") != Value::Bool(true)
+}
+
+/// The step an epic stands at, from verified down to a bare epic.
+fn step(e: &Value, state: &str, er: &[&Value], ep: &[Value], brief: &Value) -> Value {
+    sv(if state == "closed" && e.at("verified").truthy() {
+        "verified"
+    } else if state == "closed" || leaves_landed(e) {
+        "landed"
+    } else if !er.is_empty() {
+        "rows"
+    } else if !ep.is_empty() {
+        "plan"
+    } else if *brief != Value::Null {
+        "brief"
+    } else {
+        "epic"
+    })
+}
+
+/// On track or behind its newest baseline: behind once now is past the baseline's p50 or the
+/// ETA's p50 is past its slow end; null with no baseline or no ETA.
+fn track(t: i64, b: Option<&Value>, eta: &Value) -> Value {
+    match b {
+        Some(b) if *eta != Value::Null => {
+            let late = json::cmp(&num(t as f64), b.at("p50")).is_gt()
+                || json::cmp(eta.at("p50"), b.at("slow")).is_gt();
+            sv(if late { "behind" } else { "on track" })
+        }
+        _ => Value::Null,
+    }
+}
+
+/// The fields of a baseline an epic shows.
+const BASELINE_KEYS: [&str; 8] = [
+    "made_epoch",
+    "reason",
+    "total",
+    "total_weight",
+    "p50",
+    "slow",
+    "basis",
+    "n",
+];
+
+/// An epic's PRs: its leaves' `prs` and each item's space-separated `pr`, sorted and unique.
+fn epic_prs(er: &[&Value], ei: &[Value]) -> Value {
+    let mut prs: Vec<Value> = Vec::new();
+    for r in er {
+        match r.at("prs") {
+            Value::Arr(a) => prs.extend(a.iter().cloned()),
+            Value::Obj(kv) => prs.extend(kv.iter().map(|(_, v)| v.clone())),
+            _ => {}
+        }
+    }
+    for i in ei {
+        let t = match i.at("pr") {
+            Value::Null => continue,
+            v => v.text(),
+        };
+        if !t.is_empty() {
+            prs.extend(t.split(' ').map(sv));
+        }
+    }
+    Value::Arr(unique(prs))
+}
+
+/// The file of the brief a project has for an epic; null with none.
+fn brief_of(p: &Value, e: &Value) -> Value {
+    p.at("briefs")
+        .items()
+        .iter()
+        .find(|b| b.at("epic") == e.at("id"))
+        .map_or(Value::Null, |b| b.or("file", &Value::Null).clone())
 }
 
 /// One epic's object: its step, plans, rows, items, PRs, ETA, baseline, track and score.
@@ -554,109 +692,21 @@ fn epic(
     pace: &Value,
 ) -> Value {
     let k = format!("{pname}/{}", e.at("id").text());
-    let ei: Vec<Value> = er
-        .iter()
-        .flat_map(|r| {
-            s.row_items(pname, r).iter().map(|it| {
-                Value::obj(vec![
-                    ("slug", it.at("slug").clone()),
-                    ("state", it.at("state").clone()),
-                    ("pr", it.or("pr", &Value::Null).clone()),
-                    ("row", r.at("id").clone()),
-                ])
-            })
-        })
-        .collect();
-    let ep: Vec<Value> =
-        s.pe.get(&e.at("id").text())
-            .map_or(&[][..], Vec::as_slice)
-            .iter()
-            .map(|pl| {
-                let b = last_seg(&pl.at("file").text()).unwrap_or("").to_string();
-                let ph = pl.at("phases").items();
-                let open = ph.iter().filter(|x| *x.at("state") == sv("open"));
-                Value::obj(vec![
-                    ("file", pl.at("file").clone()),
-                    (
-                        "done",
-                        num(ph.iter().filter(|x| *x.at("state") != sv("open")).count() as f64),
-                    ),
-                    ("total", num(ph.len() as f64)),
-                    (
-                        "open",
-                        Value::Arr(open.map(|x| x.at("name").clone()).collect()),
-                    ),
-                    ("queued", num(s.queued(&b) as f64)),
-                ])
-            })
-            .collect();
-    let brief = p
-        .at("briefs")
-        .items()
-        .iter()
-        .find(|b| b.at("epic") == e.at("id"))
-        .map_or(Value::Null, |b| b.or("file", &Value::Null).clone());
-    let leaves_landed = *e.at("open") == num(0.0)
-        && json::cmp(e.at("done"), &num(0.0)) == Ordering::Greater
-        && *e.at("standing") != Value::Bool(true);
-    let over = state == "closed" || leaves_landed;
-    let step = if state == "closed" && e.at("verified").truthy() {
-        "verified"
-    } else if over {
-        "landed"
-    } else if !er.is_empty() {
-        "rows"
-    } else if !ep.is_empty() {
-        "plan"
-    } else if brief != Value::Null {
-        "brief"
-    } else {
-        "epic"
-    };
+    let ei = epic_items(s, pname, er);
+    let prs = epic_prs(er, &ei);
+    let ep = epic_plans(s, e);
+    let brief = brief_of(p, e);
+    let over = state == "closed" || leaves_landed(e);
+    let step = step(e, state, er, &ep, &brief);
     let (eta, why) = if over {
         (Value::Null, Value::Null)
     } else {
         eta(s, pname, er, &ep, pace)
     };
     let b = s.base.get(&k);
-    let track = match b {
-        Some(b) if eta != Value::Null => {
-            let late = json::cmp(&num(s.t as f64), b.at("p50")).is_gt()
-                || json::cmp(eta.at("p50"), b.at("slow")).is_gt();
-            sv(if late { "behind" } else { "on track" })
-        }
-        _ => Value::Null,
-    };
-    let baseline = b.map_or(Value::Null, |b| {
-        let keys = [
-            "made_epoch",
-            "reason",
-            "total",
-            "total_weight",
-            "p50",
-            "slow",
-            "basis",
-            "n",
-        ];
-        pick(b, &keys)
-    });
-    let mut prs: Vec<Value> = Vec::new();
-    for r in er {
-        match r.at("prs") {
-            Value::Arr(a) => prs.extend(a.iter().cloned()),
-            Value::Obj(kv) => prs.extend(kv.iter().map(|(_, v)| v.clone())),
-            _ => {}
-        }
-    }
-    for i in &ei {
-        let t = match i.at("pr") {
-            Value::Null => continue,
-            v => v.text(),
-        };
-        if !t.is_empty() {
-            prs.extend(t.split(' ').map(sv));
-        }
-    }
+    let track = track(s.t, b, &eta);
+    let baseline = b.map_or(Value::Null, |b| pick(b, &BASELINE_KEYS));
+    let score = s.score.get(&k).map_or(Value::Null, |x| (*x).clone());
     let (ow, dw) = (e.at("open_weight").f(), e.at("done_weight").f());
     let rows = er
         .iter()
@@ -674,20 +724,17 @@ fn epic(
         ("open_weight", e.at("open_weight").clone()),
         ("done_weight", e.at("done_weight").clone()),
         ("progress", kpi::ratio(dw, ow + dw)),
-        ("step", sv(step)),
+        ("step", step),
         ("brief", brief),
         ("plans", Value::Arr(ep)),
         ("rows", Value::Arr(rows.collect())),
         ("items", Value::Arr(ei)),
-        ("prs", Value::Arr(unique(prs))),
+        ("prs", prs),
         ("eta", eta),
         ("no_eta", why),
         ("baseline", baseline),
         ("track", track),
-        (
-            "score",
-            s.score.get(&k).map_or(Value::Null, |x| (*x).clone()),
-        ),
+        ("score", score),
     ])
 }
 
