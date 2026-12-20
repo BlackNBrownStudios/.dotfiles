@@ -1,4 +1,4 @@
-//! The store ops of intake admission (admit.rs): what the bash wrappers in lib/holds.sh call. Each
+//! The store ops of intake admission (admit.rs), as `agent-queue store <op>` runs them. Each
 //! takes its values as flags (a title or a command may start with `-`). An add's land step and job
 //! gates are decided in its admit step (addsteps.rs, its op addstepops).
 //!

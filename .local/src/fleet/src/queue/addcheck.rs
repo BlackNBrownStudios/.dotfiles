@@ -12,7 +12,7 @@ use std::path::Path;
 /// An add refused for a board row another live item works (AQ_EX_OWNED).
 pub const EX_OWNED: i32 = 8; // mechanism: the exit contract agent-queue add's callers read
 /// die's exit: a refusal the caller reads as a failed command.
-const EX_DIE: i32 = 1; // mechanism: lib/core.sh die
+const EX_DIE: i32 = 1; // mechanism: the exit of a refusal (die), every verb's
 
 /// One call's owner checks; an empty value skips its check.
 #[derive(Debug, Default)]
@@ -345,6 +345,7 @@ fn pr_part(f: &Path) -> String {
 /// slug's newest item closed ok (and, when `text` is given, its task opens with the same line), or a
 /// promote's board row (`from` is `board:<board>:<key>`) has a newest item that closed ok; a row
 /// reopened on the notes log since that close (`reopened`) is new work.
+// gate: aq-finished-ok
 pub fn finished(
     dir: &Path,
     slug: &str,

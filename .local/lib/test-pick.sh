@@ -89,9 +89,9 @@ _test_pick_aliases() {
 _TEST_PICK_ENTRY_RE='^\.local/src/([^/]+)/\1$'
 # More files than this source a lib, and a change to it is followed one file out (agent_core::pick::close).
 _TEST_PICK_HOT=${_TEST_PICK_HOT:-40} # mechanism: the fan-out past which a full call closure picks most of the tier, set by measuring it
-# A line that sources a file: `. <path>`, `source <path>` or `lazy_lib <paths>` (agent-queue's core.sh: it
-# sources each on first call), after a command separator. Why: #5967 made agent-queue load its verb libs through
-# lazy_lib, and #6143's change to it picked no phase_close.bats (ar-10305). The source graph's own reading of it is agent_core::pick::graph::sources.
+# A line that sources a file: `. <path>`, `source <path>` or `lazy_lib <paths>` (a stub that sources each on first
+# call), after a command separator. Why: #5967 made bash agent-queue load its verb libs through lazy_lib, and
+# #6143's change to it picked no phase_close.bats (ar-10305). That bash is gone (P94); a cleanup item retires the form. The source graph's own reading of it is agent_core::pick::graph::sources.
 _TEST_PICK_SOURCE_RE='(^|[[:space:];&|({])(\.|source|lazy_lib)[[:space:]]'
 _test_pick_expand() {
   [ "${_TEST_PICK_EXT_FOR-}" = "${TEST_PICK_BASE-}:$1" ] && return "$_TEST_PICK_EXT_RC"

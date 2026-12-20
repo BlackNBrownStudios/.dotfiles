@@ -65,7 +65,7 @@
     {
       "id": "aq-pull-human",
       "layer": "agent-queue",
-      "who": "the human at a terminal or in a session they opened (caller_hand)",
+      "who": "the human at a terminal or in a session they opened (agent-queue Caller::hand)",
       "trigger": "an add with no --from but human",
       "skips": "board-only",
       "reason": "the human's words start work at add (the human, 2026-11-19)",

@@ -7,7 +7,7 @@
 //!   started items are read without the lock (order.rs class_of and started_counts over items::heads_of): an item
 //!   moves by a rename and a write rewrites it by one, so a race miscounts one item at worst, and a second lock wait
 //!   per listing doubled every list's wait under load (2026-11-18). The class config comes through the entry's
-//!   `glue class-cfg --mix` (lib/glue.sh), which lays the settings overlay over the file; a config the mix cannot
+//!   `glue class-cfg --mix` (glue.rs), which lays the settings overlay over the file; a config the mix cannot
 //!   read is refused, naming the file.
 //! - `admission [--json | --exemptions]`: the queued items that can start now (no hold), the adds sent to the board
 //!   in the last queue.AQ_HELD_DAYS days, each counted once however often its filer retried, and the land steps let

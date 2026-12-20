@@ -1,5 +1,5 @@
-//! The store ops of the gate verb and the gate writers (gate.rs, writers.rs): what the bash wrappers in
-//! lib/holds.sh call. Each reads the hold world the wrapper passes (`cli::HOLD_WORLD`).
+//! The store ops of the gate verb and the gate writers (gate.rs, writers.rs). Each reads the hold
+//! world its caller passes (`cli::HOLD_WORLD`; front.rs `held_op`).
 //!
 //! Exit: 0 done (the answer on stdout); 1 the op's own no; 2 release-waiting or held-tasks could not read
 //! the board; 3 `gate` found a gate not clear; 64 a call or

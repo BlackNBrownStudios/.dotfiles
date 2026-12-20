@@ -1,11 +1,12 @@
 #!/usr/bin/env bats
-# Only the board fills the queue: agent-queue's pull_ok (each of its terms a row of admission.json) and lib/caller.sh's caller_pull, caller_start, caller_land and caller_hand decide
+# Only the board fills the queue: agent-queue's pull signals (fleet src/queue/add.rs `pulls`, plus the land step in addrun.rs;
+# each a row of admission.json), its Caller::hand and lib/caller.sh's caller_pull, caller_start and caller_land decide
 # which adds may go in (the caller's kind is derived by agent-panel caller, never claimed in an env var), and every other
 # add files a board row and exits 5. Three things depend on that rule and drift from it silently, so this file pins each:
 #   (a) every script that calls `agent-queue add` is one the rule admits (--running, a tool that runs under
 #       fleet-dispatch or agent-land so its kind is the board's own pull, the human) or one that handles exit 5. A new
 #       caller that does neither reads its add as failed, or as an item that never exists.
-#   (b) the conditions in those functions are the COND table below, and QUEUE.md's
+#   (b) the conditions in those places are the COND table below, and QUEUE.md's
 #       "Admission" "May add" bullet names each of them (QUEUE.md is private: skipped without it).
 #   (c) skill-drift's ADMIT check names the conditions it can decide statically.
 # Each check takes its files or roots as arguments, so the negative controls run it on a planted copy.
@@ -15,7 +16,8 @@ setup() {
   load '../../vendor/bats-assert/load'
   load '../../helpers/private'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../../.." && pwd)"
-  AQ="$REPO_ROOT/.local/src/agent-queue/lib/holds.sh"
+  AQ="$REPO_ROOT/.local/src/fleet/src/queue/add.rs"
+  AQ_RUN="$REPO_ROOT/.local/src/fleet/src/queue/addrun.rs"
   CLIB="$REPO_ROOT/.local/lib/caller.sh"
   DRIFT="$REPO_ROOT/.local/src/skill-drift/lib/static.sh"  # check_admit lives in this lib
   PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"
@@ -131,16 +133,16 @@ check_callers() { # <root>...
 
 # --- (b) and (c): pull_ok and the caller predicates against QUEUE.md and ADMIT ------------------
 
-# <function>;<condition as the code writes it>;<phrase QUEUE.md's "May add" names it by, - none>;<string skill-drift's check_admit decides it by, - when ADMIT cannot>
+# <function>;<condition as the code writes it (pull_ok: a `pulls` signal's test; land_step: addrun.rs's signal list)>;<phrase QUEUE.md's "May add" names it by, - none>;<string skill-drift's check_admit decides it by, - when ADMIT cannot>
 # `;` separates because a case arm (`in hand | resume)`) holds a `|`.
 COND=(
-  'pull_ok;[ -n "$1" ];`--running`;--running'
-  'pull_ok;caller_is dispatch;-;-'
-  'pull_ok;caller_land;-;-'
-  'pull_ok;caller_start;the board'"'"'s own pull;-'
-  'pull_ok;caller_hand;and the human;-'
-  'pull_ok;[ -n "${AQ_ITEM_PLAN:-}" ];a plan'"'"'s phases;--plan'
-  'pull_ok;[ -n "${under_way:-}" ];`land_step`;-'
+  'pull_ok;a.running;`--running`;--running'
+  'pull_ok;caller.kind == "dispatch";-;-'
+  'pull_ok;caller.land();-;-'
+  'pull_ok;caller.start();the board'"'"'s own pull;-'
+  'pull_ok;caller.hand(&a.from, a.from_given);and the human;-'
+  'pull_ok;!phase.plan.is_empty();a plan'"'"'s phases;--plan'
+  'land_step;&["land-step"];`land_step`;-'
   'caller_pull;[ "$CALLER_KIND" = dispatch ];kind `dispatch`;-'
   'caller_pull;caller_land;-;-'
   'caller_pull;caller_start;-;-'
@@ -149,9 +151,9 @@ COND=(
   'caller_land;[ "$CALLER_KIND" = land ];kind `land`;-'
   'caller_land;[ "$CALLER_KIND" = human ];-;-'
   'caller_land;[ "$CALLER_TOOL" = agent-land ];tool `agent-land`;-'
-  'caller_hand;[ "$CALLER_KIND" = human ];-;-'
-  'caller_hand;[ -z "$2" ];no `--from`;--from'
-  'caller_hand;[ "$1" = human ];other than `human`;"human"'
+  'hand;self.human();-;-'
+  'hand;!from_given;no `--from`;--from'
+  'hand;from == "human";other than `human`;"human"'
 )
 
 # fn_body <file> <function> -> its lines, from `name() {` to the first unindented `}`, or the one line
@@ -159,19 +161,28 @@ fn_body() {
   awk -v f="$2" 'index($0, f "() {") == 1 {on = 1} on {print} on && (/^}/ || /; }$/) {exit}' "$1"
 }
 
-# conds <agent-queue's holds.sh> -> "<function>;<condition>" for each test (a `[ ... ]` or a call of another caller
-# predicate) in pull_ok (holds.sh) and caller_pull, caller_start, caller_land and caller_hand (lib/caller.sh, $CLIB)
+# conds <add.rs> -> "<function>;<condition>" for each test: the `(<test>, "<signal>")` rows of `pulls` in add.rs, the
+# signal list addrun.rs asks for the land step ($AQ_RUN), each `&&` or `||` term of add.rs's Caller::hand, and each
+# `[ ... ]` or call of another caller predicate in caller_pull, caller_start and caller_land (lib/caller.sh, $CLIB)
 conds() {
   local fn
-  for fn in pull_ok caller_pull caller_start caller_land caller_hand; do
-    fn_body "$([ "$fn" = pull_ok ] && echo "$1" || echo "$CLIB")" "$fn" | grep -vE '^[[:space:]]*#' | sed -E 's/^[a-z_]+\(\) \{//' |
-      grep -oE '\[ [^]]+ \]|caller_is [a-z]+|caller_(pull|start|land|hand)' | sed -E "s/^/$fn;/"
-  done | sort -u
+  {
+  awk '/^pub\(super\) fn pulls\(/ {on = 1} on {print} on && /^}/ {exit}' "$1" |
+    sed -nE 's/^[[:space:]]*\((.+), "[a-z-]+"\),$/pull_ok;\1/p'
+  grep -oE '&\["land-step"\]' "$AQ_RUN" | sed 's/^/land_step;/'
+  # one term a line, then the parens a split left unmatched trimmed: `(!a || b)` reads `!a` and `b`
+  awk '/^    fn hand\(/ {on = 1; next} on && /^    }/ {exit} on' "$1" | sed -E 's/^ +//; s/ (&&|\|\|) /\n/g' |
+    awk '{o = gsub(/\(/, "("); c = gsub(/\)/, ")"); while (o > c && sub(/^\(/, "")) o--; while (c > o && sub(/\)$/, "")) c--; print "hand;" $0}'
+  for fn in caller_pull caller_start caller_land; do
+    fn_body "$CLIB" "$fn" | grep -vE '^[[:space:]]*#' | sed -E 's/^[a-z_]+\(\) \{//' |
+      grep -oE '\[ [^]]+ \]|caller_is [a-z]+|caller_(pull|start|land)' | sed -E "s/^/$fn;/"
+  done
+  } | sort -u
 }
 
-check_conds() { # <agent-queue>
+check_conds() { # <add.rs>
   diff <(printf '%s\n' "${COND[@]}" | cut -d';' -f1-2 | sort -u) <(conds "$1") ||
-    { echo "COND (<) and pull_ok/caller_* (>) differ: update QUEUE.md \"Admission\" and skill-drift's check_admit, then COND"; return 1; }
+    { echo "COND (<) and pulls/caller_* (>) differ: update QUEUE.md \"Admission\" and skill-drift's check_admit, then COND"; return 1; }
 }
 
 # may_add <QUEUE.md> -> the "May add" bullet of its ## Admission section
@@ -215,11 +226,11 @@ check_admit_names() { # <skill-drift>
   assert_success
 }
 
-@test "negative control: a new condition in pull_ok fails the pin" {
-  sed 's/^\(  \[ -n "\$1" \] && sig+=,running\)$/\1\n  [ "$2" = canary ] \&\& sig+=,canary/' "$AQ" > "$BATS_TEST_TMPDIR/aq"
+@test "negative control: a new pull signal fails the pin" {
+  sed 's/^\( *\)(a\.running, "running"),$/&\n\1(a.canary, "canary"),/' "$AQ" > "$BATS_TEST_TMPDIR/aq"
   run check_conds "$BATS_TEST_TMPDIR/aq"
   assert_failure
-  assert_output --partial '> pull_ok;[ "$2" = canary ]'
+  assert_output --partial '> pull_ok;a.canary'
 }
 
 @test "negative control: a May add bullet that drops a condition fails" {

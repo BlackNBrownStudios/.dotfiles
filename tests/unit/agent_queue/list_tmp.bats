@@ -2,7 +2,8 @@
 # agent-queue makes every temp under one scratch dir its EXIT trap removes (scratch_open, .local/lib/scratch.sh), so a
 # listing a timeout or a SIGPIPE kills leaves nothing behind. Before, list's records dump and row feed were plain mktemp
 # files freed by a trailing rm, and killed listings left 4,600 of them, 8.3 GiB, in tmpfs /tmp (ar-10121). list is native
-# now (src/queue/lists.rs): its one temp, the order's board feed, is unlinked as it is made; the bash verbs keep the scratch dir.
+# now (src/queue/lists.rs): its one temp, the order's board feed, is unlinked as it is made. The bash verbs and their
+# scratch dir are gone (P94), so a verb that makes no temp never reads TMPDIR.
 
 bats_require_minimum_version 1.5.0
 
@@ -88,10 +89,9 @@ release_jq() {
   release_jq
 }
 
-# A TMPDIR that is gone stops only a verb that makes a temp: the rest warn and run.
-@test "with no usable TMPDIR a verb that makes no temp still runs, and says why on stderr" {
+# A TMPDIR that is gone stops only a verb that makes a temp: the rest run.
+@test "with no usable TMPDIR a verb that makes no temp still runs" {
   TMPDIR="$SANDBOX/gone" run --separate-stderr agent-queue --help
   assert_success
   assert_output --partial 'agent-queue'
-  [[ "$stderr" == *"no scratch dir under $SANDBOX/gone"* ]]
 }
