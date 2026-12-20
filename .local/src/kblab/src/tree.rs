@@ -822,9 +822,18 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../tests/fixtures/kblab-routes.tsv");
         let want = Tree::build().routes();
-        assert!(want.contains("agent-queue list\tkblab item list\n"), "{want}");
-        assert!(want.contains("notes ptask {target} list\tkblab board list\n"), "{want}");
-        assert!(want.contains("agentctl stop\tkblab runner stop\n"), "{want}");
+        assert!(
+            want.contains("agent-queue list\tkblab item list\n"),
+            "{want}"
+        );
+        assert!(
+            want.contains("notes ptask {target} list\tkblab board list\n"),
+            "{want}"
+        );
+        assert!(
+            want.contains("agentctl stop\tkblab runner stop\n"),
+            "{want}"
+        );
         if std::env::var_os("KBLAB_ROUTES_WRITE").is_some() {
             std::fs::write(&path, &want).unwrap();
         }
