@@ -470,7 +470,7 @@ const DLGS = [
 const DLG_CONTROL_CSS = "dialog.kb-dlg { width: 560px !important; max-width: none !important; margin: auto !important; } dialog.kb-dlg input, dialog.kb-dlg select { font-size: 13px !important; }";
 async function controlsCheck(browser, page0, css) {
   const errors = await dialogCheck(browser, page0, css);
-  if (!css && !api) errors.push(...await intakeCheck((viewport, phone) => openPage(browser, page0, viewport, phone), ORIGIN, out));
+  if (!css && !api) errors.push(...await intakeCheck((viewport, phone) => openPage(browser, page0, viewport, phone), ORIGIN, out, (body, drift) => withRoles(body, page0.roles, drift)));
   return errors;
 }
 

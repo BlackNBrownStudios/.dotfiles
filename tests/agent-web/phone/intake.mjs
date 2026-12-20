@@ -8,7 +8,7 @@ const summary = (columns, n) => ({ q: "", state: "", sort: "", dir: "", total: n
 const INBOX_COLS = ["title", "project", "owner", "since", "source", "hold", "answer"];
 const DROPPED_COLS = ["text", "from", "profile", "owner", "day", "why", "by"];
 
-async function intakeRoutes(page) {
+async function intakeRoutes(page, shapeDropped) {
   let text = "Intake browser round trip", dropped = false;
   const posts = [];
   const raw = () => `- ${text}`;
@@ -20,7 +20,7 @@ async function intakeRoutes(page) {
   });
   await page.route("**/api/intake/dropped*", (route) => {
     const rows = dropped ? [{ from: "outbox", owner: null, profile: "", raw: stamped(), text: note(text), why: note("stale"), day: "2026-12-20", by: "human" }] : [];
-    return route.fulfill({ json: { rows, errors: [], table: summary(DROPPED_COLS, rows.length) } });
+    return route.fulfill({ json: shapeDropped({ rows, errors: [], table: summary(DROPPED_COLS, rows.length) }) });
   });
   await page.route("**/api/action/outbox-*", (route) => {
     const action = new URL(route.request().url()).pathname.split("/").pop();
@@ -59,16 +59,19 @@ async function roundTrip(page, origin, out, width) {
   await page.screenshot({ path: join(out, `intake-restored-${width}.png`) });
 }
 
-export async function intakeCheck(open, origin, out) {
+export async function intakeCheck(open, origin, out, shapeDropped) {
   const errors = [];
   for (const width of [390, 1280]) {
     const { context, page, seen } = await open({ width, height: 900 }, width === 390);
     page.setDefaultTimeout(15000); // A failed-control guard, matching the phone harness.
     try {
-      const posts = await intakeRoutes(page);
+      const posts = await intakeRoutes(page, (body) => shapeDropped(body, seen.drift));
       await roundTrip(page, origin, out, width);
       assert.deepEqual(posts, ["outbox-edit", "outbox-drop", "outbox-restore"]);
-    } catch (e) { errors.push(`intake ${width}: ${e.message.split("\n")[0]}`); }
+    } catch (e) {
+      await page.screenshot({ path: join(out, `intake-failed-${width}.png`) });
+      errors.push(`intake ${width}: ${e.message}`);
+    }
     finally { await context.close(); }
     errors.push(...seen.errors);
   }
