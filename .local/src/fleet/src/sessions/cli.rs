@@ -33,6 +33,8 @@
 //!   `main-rows -- CACHE GRACE_MIN QBLIND`, `checkout-rows -- CACHE MAIN_CACHE TTL` and
 //!   `shared-rows -- CACHE MIN BRANCHES OWN TEST_FAILURES POOL_FAILURES`: the pass's NIGHTLY,
 //!   CHECKOUT and SHARED rows (rows, `cli/rows_cmd.rs`).
+//! - `remote-panel -- CACHE TTL PANEL_SECS`: every fleet worker's panel rows, read and published
+//!   (`cli/remote_cmd.rs`).
 //! - The fact reads (facts): `pending-asks --root R` (exit 1 when the store cannot be read);
 //!   `heavy-panes --assess A`,
 //!   `restored-panes` and `parked-lines --dir D` (panel rows on stdin), `quiet-before HOST PANE
@@ -119,6 +121,7 @@ pub use crate::call::EX_USAGE;
 
 mod health_cmd;
 mod plan_cmd;
+mod remote_cmd;
 mod row_cmd;
 mod rows_cmd;
 mod tick_cmd;
@@ -204,6 +207,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "plan-pointer" | "plan-items" => plan_cmd::op(c),
         "row-waits" | "row-asks" | "row-item" => row_cmd::op(c),
         "main-rows" | "checkout-rows" | "shared-rows" => rows_cmd::op(c),
+        "remote-panel" => remote_cmd::op(c),
         "runs-all" | "branch-runs" | "gate-ci" | "open-pr-ci" => runs_op(c),
         "repo-prs" | "prs-prefetch" | "prs-fill" | "landing-of" | "board-feed" => fills_op(c),
         "pr-states" | "session-prs" | "sibling-pr" | "inflight-done" | "item-open-prs" => {

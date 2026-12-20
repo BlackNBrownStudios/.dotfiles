@@ -640,14 +640,19 @@ case "$*" in *192.0.2.30*) [ -f "$NOTES_FIXTURE/hp.down" ] && exit 255; echo "{\
   assert_output ''
 }
 
+# publish <ttl> [<silent worker>...] -- stdin: rows. The panel document the minute record writes
+# (fleet-sessions' remote-panel store op, hosts.rs panel_doc), where fleet_panel_row reads it.
+publish() {
+  local f="$XDG_STATE_HOME/fleet/worker-panel.json"
+  mkdir -p "${f%/*}"
+  jq -cs --arg at "$(date +%s)" --arg ttl "$1" '{at: ($at | tonumber), ttl: ($ttl | tonumber), rows: ., silent: $ARGS.positional}' --args "${@:2}" > "$f"
+}
+
 @test "a published snapshot answers fleet_panel_row with no ssh; this machine's rows are skipped" {
   export FLEET_HOST=razer-laptop
   printf '%s\n' '{"target":"razer-laptop@lab/r:1","pane":"lab/%1","session_id":"s1","host":"razer-laptop"}' \
     '{"target":"hp-victus@lab/d:1","pane":"lab/%9","session_id":"s1","host":"hp-victus"}' \
-    '{"target":"hp-victus@lab/d:2","pane":"lab/%8","session_id":"s2","host":"hp-victus","wait":{"procs":[]}}' | fleet_panel_publish 180
-  assert_equal "$(jq -c '[.ttl, (.rows | length)]' "$(fleet_panel_file)")" '[180,3]'
-  # A row's wait is the pass's own read, never published (ar-7461).
-  assert_equal "$(jq -c '[.rows[] | has("wait")] | any' "$(fleet_panel_file)")" false
+    '{"target":"hp-victus@lab/d:2","pane":"lab/%8","session_id":"s2","host":"hp-victus"}' | publish 180
   run fleet_panel_row s1
   assert_success
   assert_output '{"target":"hp-victus@lab/d:1","pane":"lab/%9","session_id":"s1","host":"hp-victus"}'
@@ -660,8 +665,7 @@ case "$*" in *192.0.2.30*) [ -f "$NOTES_FIXTURE/hp.down" ] && exit 255; echo "{\
 @test "a worker the snapshot names silent is asked live, so its session is not read as gone" {
   export FLEET_HOST=razer-laptop
   printf '%s\n' '{"target":"razer-laptop@lab/r:1","pane":"lab/%1","session_id":"s1","host":"razer-laptop"}' |
-    fleet_panel_publish 180 hp-victus
-  assert_equal "$(jq -c .silent "$(fleet_panel_file)")" '["hp-victus"]'
+    publish 180 hp-victus
   stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"
 echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s2\"}"'
   run fleet_panel_row s2
@@ -677,7 +681,7 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s2\"}"'
 }
 
 @test "an empty snapshot is a fresh answer: no worker has the session, and none is asked" {
-  : | fleet_panel_publish 180
+  : | publish 180
   run fleet_panel_row s1
   assert_success
   assert_output ''
@@ -693,8 +697,8 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}"'
   assert_output '{"target":"hp-victus@lab/d:1","pane":"lab/%9","session_id":"s1","host":"hp-victus"}'
   assert_called '192.0.2.30'
   # The snapshot is old by its own ttl: the same walk, not its rows.
-  mkdir -p "$(dirname "$(fleet_panel_file)")"
-  printf '{"at":%s,"ttl":60,"rows":[]}\n' "$(($(date +%s) - 61))" > "$(fleet_panel_file)"
+  : | publish 60
+  jq -c '.at -= 61' "$XDG_STATE_HOME/fleet/worker-panel.json" > "$BATS_TEST_TMPDIR/old" && mv "$BATS_TEST_TMPDIR/old" "$XDG_STATE_HOME/fleet/worker-panel.json"
   : > "$NOTES_FIXTURE/calls.log"
   run fleet_panel_row s1
   assert_output --partial '"host":"hp-victus"'
