@@ -14,9 +14,6 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_SIZES_MIN", "10"),
     ("BENCH_BANDS_DAYS", "7"),
     ("KPI_THRESHOLDS", "$HOME/.config/agentctl/kpi-thresholds"),
-    ("BENCH_EFFECT_DAYS", "14"),
-    ("BENCH_EFFECT_FLAT", "0.1"),
-    ("BENCH_SO_LIB", "$HOME/.local/lib/session-outcomes.sh"),
     (
         "BENCH_HARNESSES",
         "$HOME/.config/agentctl/harnesses.json",

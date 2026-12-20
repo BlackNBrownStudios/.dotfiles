@@ -199,7 +199,7 @@ kpi_now() {
 kpi_lines() { agent-core settings kpi-lines "$KPI_THRESHOLDS"; }
 
 # kpi_limits -> the bars as one object (kpi_lines | store kv-json), {} when KPI_THRESHOLDS is unreadable: what each store op's --limits reads
-kpi_limits() { if [ -r "$KPI_THRESHOLDS" ]; then kpi_lines | bench_store kv-json; else echo '{}'; fi; }
+kpi_limits() { bench_store kpi-limits; }
 
 effect_lines() { cat "$EFFECT" 2>/dev/null || true; }
 

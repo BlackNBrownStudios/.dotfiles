@@ -251,3 +251,13 @@ pub fn ingest_path(cache: &Cache) -> PathBuf {
     }
     f
 }
+
+/// core.sh `kpi_limits`: the kpi-thresholds as one JSON object, `{}` with no readable file.
+pub fn kpi_limits() -> String {
+    let file = conf::get("KPI_THRESHOLDS");
+    if !io::readable(Path::new(&file)) {
+        return "{}".into();
+    }
+    let lines = io::command_any(&["agent-core", "settings", "kpi-lines", &file]);
+    io::store(&["kv-json".into()], lines.as_bytes()).1
+}

@@ -197,7 +197,10 @@ fn sources_verb(args: &[String]) -> i32 {
     }
 }
 
-/// `fleet-bench sizes [--json|--check]`: the size calibration and per-kind cycle time.
+/// `fleet-bench sizes [--json|--check]`: the size calibration and per-kind cycle time. `--check` prints
+/// the band row and exits 1 when it is inverted, 2 when the closes are unreadable; a thin window (a band
+/// under BENCH_SIZES_MIN items) exits 0, unlike startup's blind recorder: a quiet week leaves the rubric
+/// unmeasured, not wrong.
 fn sizes(args: &[String]) -> i32 {
     let first = args.first().map_or("", String::as_str);
     if !matches!(first, "" | "--json" | "--check") {
@@ -222,16 +225,6 @@ fn sizes(args: &[String]) -> i32 {
     }
 }
 
-/// kpi.sh `kpi_limits`: the kpi-thresholds as one JSON object, `{}` with no file.
-fn kpi_limits() -> String {
-    let file = conf::get("KPI_THRESHOLDS");
-    if !io::readable(std::path::Path::new(&file)) {
-        return "{}".into();
-    }
-    let lines = io::command_any(&["agent-core", "settings", "kpi-lines", &file]);
-    io::store(&["kv-json".into()], lines.as_bytes()).1
-}
-
 /// `fleet-bench startup [--json|--check]`: Claude Code start times over the last starts.
 fn startup(args: &[String]) -> i32 {
     let first = args.first().map_or("", String::as_str);
@@ -239,8 +232,12 @@ fn startup(args: &[String]) -> i32 {
         io::say("usage: fleet-bench startup [--json|--check]");
         return 2;
     }
-    let (Ok(log), Ok(limits)) = (conf::startup_log(), Temp::new(kpi_limits().as_bytes())) else {
-        return 2;
+    let (log, limits) = match (conf::startup_log(), Temp::new(reads::kpi_limits().as_bytes())) {
+        (Ok(l), Ok(t)) => (l, t),
+        (Err(e), _) | (_, Err(e)) => {
+            io::say(&e);
+            return 2;
+        }
     };
     let mut call: Vec<String> = ["startup", "--now"].map(String::from).into();
     call.extend([
@@ -416,4 +413,33 @@ fn inflow(args: &[String]) -> i32 {
     let (rc, text) = io::store(&call, b"");
     io::out(&text);
     rc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn a(words: &[&str]) -> Vec<String> {
+        words.iter().map(|w| w.to_string()).collect()
+    }
+
+    #[test]
+    fn a_verb_with_an_argument_it_does_not_take_is_a_usage_error() {
+        for verb in [queue, sources_verb, sizes, startup] {
+            assert_eq!(verb(&a(&["--nope"])), 2);
+        }
+        assert_eq!(requests(&a(&["--nope"])), 2);
+        assert_eq!(churn(&a(&["--nope"])), 2);
+        assert_eq!(inflow(&a(&["--nope"])), 2);
+    }
+
+    #[test]
+    fn days_are_whole_and_not_zero() {
+        assert_eq!(whole_days("14"), Some(14));
+        for bad in ["", "0", "-3", "1.5", "x"] {
+            assert_eq!(whole_days(bad), None, "{bad}");
+        }
+        assert_eq!(churn(&a(&["--days", "0"])), 2);
+        assert_eq!(inflow(&a(&["--days", "x"])), 2);
+    }
 }

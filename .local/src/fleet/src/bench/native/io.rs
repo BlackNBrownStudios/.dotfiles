@@ -34,10 +34,15 @@ pub fn throughput_epoch(s: &str) -> Option<i64> {
         return s.parse().ok();
     }
     let out = crate::output(Command::new("date").args(["-d", s, "+%s"])).ok()?;
-    if !out.status.success() {
-        return None;
+    let epoch = out
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().parse().ok())
+        .flatten();
+    if epoch.is_none() {
+        say(&format!("cannot read the time {s}"));
     }
-    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+    epoch
 }
 
 fn unique(tag: &str) -> PathBuf {
@@ -68,7 +73,13 @@ impl Cache {
             });
         }
         let dir = unique("reads");
-        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&dir)
+                .map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
         Ok(Cache { dir, own: true })
     }
 
@@ -100,7 +111,16 @@ pub struct Temp(pub PathBuf);
 impl Temp {
     pub fn new(bytes: &[u8]) -> Result<Temp, String> {
         let p = unique("in");
-        fs::write(&p, bytes).map_err(|e| format!("{}: {e}", p.display()))?;
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        // exclusive and private: a path another user planted is refused, never followed
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&p)
+            .and_then(|mut f| f.write_all(bytes))
+            .map_err(|e| format!("{}: {e}", p.display()))?;
         Ok(Temp(p))
     }
 

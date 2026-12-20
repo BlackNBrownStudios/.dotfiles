@@ -178,7 +178,7 @@ vitals_table() { bench_store vitals --spec "$BENCH_VITALS" --form table <<<"$1";
 # A background-task wake whose run passed has nothing left to decide: its target is WAKE_CALLS_TARGET.
 # queue_stats <now>: agent-queue's own stats over the last BENCH_QUEUE_DAYS days, or a failure
 # when it cannot be read. agent-queue owns the store and the formulas; this only reads them.
-queue_stats() { bench_store queue-read --now "$1"; }
+queue_stats() { BENCH_QUEUE_DAYS=$BENCH_QUEUE_DAYS bench_store queue-read --now "$1"; }
 
 # queue_section <now>: the queue line, what is active now, and the outcomes by project and by
 # source (human, shepherd, board, ...), in the scorecard
@@ -464,7 +464,7 @@ cmd_landed() {
 # scores them (src/bench/sources.rs). SOURCE_ATTR_JSON is the scorecard's one read of it.
 source_attr() {
   [ -z "${SOURCE_ATTR_JSON:-}" ] || { printf '%s\n' "$SOURCE_ATTR_JSON"; return 0; }
-  bench_store source-read --now "$1" --read-cache "${BENCH_READ_CACHE:-}"
+  BENCH_QUEUE_DAYS=$BENCH_QUEUE_DAYS bench_store source-read --now "$1" --read-cache "${BENCH_READ_CACHE:-}"
 }
 
 # sources_json <now> -> source_attr without the per-session map; rc 1 when the sources are unreadable
@@ -485,9 +485,9 @@ sources_section() {
 
 # sizes_run <now> [--json|--check] -> the size calibration and per-kind cycle time over BENCH_SIZES_DAYS as
 # tables, or with a flag as store sizes' JSON or its band row (src/bench/sizes.rs says how each is
-# computed). The done queue items are read here, the earlier of the two windows back; the roadmaps are
-# asked by the store, one a project the items name. Fails, printing nothing, when the items cannot be read
-# (70 when this read failed).
+# computed). The store op sizes-run (src/bench/native/reads.rs) reads the done queue items, the earlier of
+# the two windows back; the roadmaps are asked by the store, one a project the items name. Fails, printing
+# nothing, when the items cannot be read (70 when this read failed).
 sizes_run() { bench_store sizes-run --now "$1" --read-cache "${BENCH_READ_CACHE:-}" "${@:2}"; }
 
 # sizes_section <now>: the size calibration, the band row and the per-kind cycle time, in the scorecard
