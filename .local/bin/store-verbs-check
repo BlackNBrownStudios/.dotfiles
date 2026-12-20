@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""store-verbs-check - every list store answers the verb contract of ~/.local/src/docs/stores.md.
+
+  store-verbs-check [check] [--registry] [--probe [--all-repos]] [--file F] [--today YYYY-MM-DD]
+  store-verbs-check list [--file F]   each store and verb: the word it answers to, or its quarantine row
+
+The registry .config/notes/stores.json lists each store, the command that prints its verbs and the
+store's word for each contract verb. `check` runs both parts unless one is named:
+  --registry  each store maps every contract verb or has it as a gap in `quarantine`, never both;
+              a quarantine group names an owner, a board row, a why and an expiry no later than
+              `quarantine_max_days` from today and not past; the gaps number exactly
+              `quarantine_pinned`, so a new gap and a lifted one both change the pin in the diff
+  --probe     each store's `help` command prints a line matching `line` for each verb it maps;
+              a store whose CLI is not on PATH fails; one that lives in another repo (`repo`)
+              is not probed unless --all-repos, as this repo's CI lacks its CLI
+--today pins the date the expiry is read against (tests); else the local date. Exit 0 ok, 1 a
+failed check, 2 usage or a registry that does not parse.
+Data is the registry; this file is the mechanism. How to add a store: stores.md, "Registry".
+"""
+import datetime
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+from dotfiles_tree import REPO  # noqa: E402
+
+REGISTRY_REL = ".config/notes/stores.json"
+ROW_RE = re.compile(r"^ar-[0-9]+$")
+# A help command answers at once; the bound is a hang guard, not a pace.
+HELP_TIMEOUT_S = 20
+
+
+class Usage(Exception):
+    pass
+
+
+def read_registry(path):
+    try:
+        with open(path) as f:
+            reg = json.load(f)
+    except (OSError, ValueError) as e:
+        raise Usage(f"cannot read the registry {path}: {e}")
+    if not isinstance(reg, dict) or not isinstance(reg.get("stores"), dict) or not isinstance(reg.get("quarantine", []), list):
+        raise Usage(f"{path}: not a registry (an object with `stores` and a `quarantine` list)")
+    return reg
+
+
+def gaps(reg):
+    """Each quarantined (store, verb) with its group; a group that is not an object is skipped (--registry fails it)."""
+    for g in reg.get("quarantine") or []:
+        if not isinstance(g, dict) or not isinstance(g.get("gaps"), dict):
+            continue
+        for store, verbs in g["gaps"].items():
+            for v in verbs if isinstance(verbs, list) else []:
+                yield store, v, g
+
+
+def group_errors(i, g, today, max_days):
+    """What one quarantine group lacks: its gaps, owner, row, why, or an expiry in the window."""
+    if not isinstance(g, dict) or not isinstance(g.get("gaps"), dict) or not g["gaps"]:
+        return [f"quarantine[{i}]: not a group with `gaps` ({{store: [verb, ...]}})"]
+    errs, where = [], f"quarantine[{i}] {g.get('row')}"
+    if not g.get("owner"):
+        errs.append(f"{where}: no owner")
+    if not ROW_RE.match(str(g.get("row", ""))):
+        errs.append(f"{where}: no board row (ar-N)")
+    if not g.get("why"):
+        errs.append(f"{where}: no why")
+    try:
+        exp = datetime.date.fromisoformat(str(g.get("expires", "")))
+    except ValueError:
+        errs.append(f"{where}: no expiry (YYYY-MM-DD)")
+    else:
+        if exp < today:
+            errs.append(f"{where}: expired {exp}: give the verbs, or renew it with the row's reason")
+        elif (exp - today).days > max_days:
+            errs.append(f"{where}: expires {exp}, more than {max_days} days out")
+    for store, vs in g["gaps"].items():
+        if not isinstance(vs, list):
+            errs.append(f"{where} {store}: gaps is not a list")
+    return errs
+
+
+def registry_errors(reg, today):
+    errs = []
+    verbs = reg.get("verbs") or []
+    if not verbs:
+        errs.append("registry: no contract `verbs`")
+    max_days = reg.get("quarantine_max_days")
+    if not isinstance(max_days, int):
+        errs.append("registry: `quarantine_max_days` is not a number")
+        max_days = 0
+    stores = reg["stores"]
+    for i, g in enumerate(reg.get("quarantine") or []):
+        errs += group_errors(i, g, today, max_days)
+    held = {}
+    for store, v, g in gaps(reg):
+        where = f"quarantine {g.get('row')} {store}.{v}"
+        if store not in stores:
+            errs.append(f"{where}: no such store")
+        if v not in verbs:
+            errs.append(f"{where}: not a contract verb")
+        if (store, v) in held:
+            errs.append(f"{where}: quarantined twice")
+        held[(store, v)] = g
+    for name, s in sorted(stores.items()):
+        if not isinstance(s, dict):
+            errs.append(f"{name}: not an object")
+            continue
+        for field in ("holds", "help", "line"):
+            if not s.get(field):
+                errs.append(f"{name}: no `{field}`")
+        if "{verb}" not in str(s.get("line", "")):
+            errs.append(f"{name}: `line` has no {{verb}}")
+        mapped = s.get("verbs") or {}
+        for v in mapped:
+            if v not in verbs:
+                errs.append(f"{name}.{v}: not a contract verb")
+        for v in verbs:
+            if v in mapped and (name, v) in held:
+                errs.append(f"{name}.{v}: mapped to `{mapped[v]}` and quarantined: lift the gap and lower the pin")
+            elif v not in mapped and (name, v) not in held:
+                errs.append(f"{name}.{v}: missing: give the store the verb, or quarantine it under its row")
+    pin = reg.get("quarantine_pinned")
+    if pin != len(held):
+        errs.append(f"quarantine_pinned is {pin} but {len(held)} gaps are quarantined: set the pin to {len(held)}")
+    return errs
+
+
+def check_probe(reg, all_repos=False):
+    errs, notes = [], []
+    for name, s in sorted(reg["stores"].items()):
+        if not isinstance(s, dict):
+            continue
+        argv = s.get("help") or []
+        mapped = s.get("verbs") or {}
+        if not argv or not s.get("line"):
+            continue
+        if s.get("repo") and not all_repos:
+            notes.append(f"{name}: not probed, `{argv[0]}` lives in {s['repo']} (--all-repos probes it)")
+            continue
+        if shutil.which(argv[0]) is None:
+            errs.append(f"{name}: `{argv[0]}` is not on PATH")
+            continue
+        try:
+            # The exit is not read: a CLI may print its usage and exit 2 or 64 on --help.
+            out = subprocess.run(argv, capture_output=True, text=True, timeout=HELP_TIMEOUT_S, stdin=subprocess.DEVNULL)
+            text = out.stdout + out.stderr
+        except subprocess.TimeoutExpired:
+            errs.append(f"{name}: `{' '.join(argv)}` ran past {HELP_TIMEOUT_S}s")
+            continue
+        for v, word in sorted(mapped.items()):
+            if not re.search(s["line"].replace("{verb}", re.escape(word)), text, re.M):
+                errs.append(f"{name}.{v}: `{' '.join(argv)}` lists no `{word}`")
+    return errs, notes
+
+
+def cmd_list(reg):
+    held = {(store, v): g for store, v, g in gaps(reg)}
+    for name, s in sorted(reg["stores"].items()):
+        mapped = (s.get("verbs") if isinstance(s, dict) else None) or {}
+        for v in reg.get("verbs") or []:
+            g = held.get((name, v))
+            gap = f"{g.get('row', '?')} until {g.get('expires', '?')}" if g else ""
+            print(f"{name}\t{v}\t{mapped.get(v) or '-'}\t{gap}")
+
+
+def dispatch(argv):
+    verb = "check"
+    if argv and not argv[0].startswith("-"):
+        verb, argv = argv[0], argv[1:]
+    path, today, parts, all_repos = os.path.join(REPO, REGISTRY_REL), datetime.date.today(), set(), False
+    while argv:
+        a = argv.pop(0)
+        if a in ("--registry", "--probe"):
+            parts.add(a[2:])
+        elif a == "--all-repos":
+            all_repos = True
+        elif a == "--file" and argv:
+            path = argv.pop(0)
+        elif a == "--today" and argv:
+            try:
+                today = datetime.date.fromisoformat(argv.pop(0))
+            except ValueError as e:
+                raise Usage(f"--today: {e}")
+        elif a in ("-h", "--help"):
+            print(__doc__.strip())
+            return 0
+        else:
+            raise Usage(f"unknown argument {a}")
+    if verb not in ("check", "list"):
+        raise Usage(f"unknown verb {verb}")
+    reg = read_registry(path)
+    if verb == "list":
+        cmd_list(reg)
+        return 0
+    parts = parts or {"registry", "probe"}
+    errs, notes = [], []
+    if "registry" in parts:
+        errs += registry_errors(reg, today)
+    if "probe" in parts:
+        e, notes = check_probe(reg, all_repos)
+        errs += e
+    for n in notes:
+        print(n)
+    for e in errs:
+        print(f"FAIL {e}", file=sys.stderr)
+    if errs:
+        return 1
+    n = sum(1 for _ in gaps(reg))
+    print(f"ok: {len(reg['stores'])} stores, {n} verbs quarantined ({', '.join(sorted(parts))})")
+    return 0
+
+
+def main(argv):
+    try:
+        return dispatch(argv)
+    except Usage as e:
+        print(f"store-verbs-check: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

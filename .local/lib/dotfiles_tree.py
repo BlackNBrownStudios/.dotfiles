@@ -1,10 +1,12 @@
-"""What the tree checks (fact-owners, agent-store-check) read in common: the code trees of this
-repo, the private overlay's checkout, and a file's lines without its comment lines."""
+"""What the tree checks (fact-owners, agent-store-check, store-verbs-check) read in common: this
+repo's root, the code trees of this repo, the private overlay's checkout, and a file's lines without its comment lines."""
 import os
 import re
 import subprocess
 
 HOME = os.path.expanduser("~")
+# The checkout this file is in: .local/lib/../..
+REPO = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".."))
 # The code trees: every tracked file there but docs is code (hooks, skill scripts, settings).
 TREES = [".local/bin/", ".local/lib/", ".local/src/", ".config/shared-hooks/", ".claude/"]
 _COMMENT = re.compile(r"^\s*(#|//)")
