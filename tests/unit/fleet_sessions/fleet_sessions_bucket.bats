@@ -1428,7 +1428,10 @@ exec %q "$@"
 
 @test "watch_wait_text: a held own red item whose watch reads TRIP or ERROR waits on its watch; OK, exempt, no PR or not red keeps the close reason (ar-7901)" {
   export SENTINEL_STATE="$SANDBOX/watch-state"; mkdir -p "$SENTINEL_STATE"; echo TRIP > "$SENTINEL_STATE/queue-age.state"
-  watch_route_owned() { return 1; }; watch_quarantine() { return 1; }
+  # The Rust watch-wait op asks fleet-triage for the watch's route and watch-companion-loop for a quarantine.
+  printf '#!/usr/bin/env bash\n[ -e %q ] && printf "watch queue-age\\talert\\n"\n' "$SANDBOX/routed" > "$SANDBOX/bin/fleet-triage"
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/watch-companion-loop"
+  chmod +x "$SANDBOX/bin/fleet-triage" "$SANDBOX/bin/watch-companion-loop"
   q_items() { jq -nc --arg s "$1" '{state: "running", slug: $s, pr: (if $s == "nopr" then "" else "o/r#1" end),
     tags: (if $s == "plain" then "fix" else "red watch" end), title: "check(watch): queue-age tripped since 2026-12-06"}'; }
   held() { printf 'its item %s is still open with every phase done or queued' "$1"; }
@@ -1444,10 +1447,10 @@ exec %q "$@"
   run watch_wait_text own:ar-1 "$(held ar-1)"
   assert_output "its item ar-1 waits until watch queue-age reads OK, every phase done or queued"
   # A watch routed to alert or owned: closes ok while it trips, so it keeps the close reason.
-  watch_route_owned() { echo alert; }
+  touch "$SANDBOX/routed"
   run watch_wait_text own:ar-1 "$(held ar-1)"
   assert_output "$(held ar-1)"
-  watch_route_owned() { return 1; }
+  rm "$SANDBOX/routed"
   # Negative control: the watch reads OK, so the item closes as any other.
   echo OK > "$SENTINEL_STATE/queue-age.state"
   run watch_wait_text own:ar-1 "$(held ar-1)"
