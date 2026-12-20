@@ -141,7 +141,7 @@ _test_pick_aliases() {
 # _test_pick_depth <changed libs>: 1 when every one of them is sourced by more than _TEST_PICK_HOT
 # files, so a change to it is followed to its direct callers only; else 99, no limit. One small lib
 # in the change keeps the whole closure (ar-8039).
-_test_pick_depth() { _test_pick_joined; pick_core depth "$_TEST_PICK_REPO" "$_TEST_PICK_HOT" "$1" <<<"$_TEST_PICK_JOINED"; }
+_test_pick_depth() { _test_pick_joined || return; pick_core depth "$_TEST_PICK_REPO" "$_TEST_PICK_HOT" "$1" <<<"$_TEST_PICK_JOINED"; }
 
 # _test_pick_expand <changed paths>: the list with the scripts that source a changed .sh file (a
 # lib, wherever it sits) added, to any depth (a lib that sources a lib), plus each .local/bin link
@@ -194,7 +194,7 @@ _test_pick_expand() {
   # tests/ sources runs as a command, and a script that runs it by path runs all of it
   # (worktree-remove.sh runs .local/src/tmux/worktree.sh, ar-4309). Limit: a lib that one script
   # sources and another runs by path is judged as sourced.
-  _test_pick_joined
+  _test_pick_joined || :
   _TEST_PICK_LIBS="$(while read -r l; do
     # Not grep -q: it would stop reading, and under pipefail the writer's SIGPIPE fails the pipe.
     [ -n "$l" ] && _test_pick_sourcers "$l" | grep -v '^tests/' >/dev/null && echo "$l"
@@ -300,7 +300,7 @@ _test_pick_verbs() {
 }
 
 # _test_pick_fanout <libs>: every tracked file that sources one of <libs>, to any depth, one a line.
-_test_pick_fanout() { _test_pick_joined; pick_core fanout "$_TEST_PICK_REPO" "$1" <<<"$_TEST_PICK_JOINED"; }
+_test_pick_fanout() { _test_pick_joined || return; pick_core fanout "$_TEST_PICK_REPO" "$1" <<<"$_TEST_PICK_JOINED"; }
 
 # _test_pick_sourced <files>: the tracked .sh files an uncommented source line of one of <files>
 # names (agent_core::pick::graph::Repo::resolve), and the ones those name, to any depth (a function of a file two
@@ -314,12 +314,19 @@ _test_pick_sourced() { pick_core sourced "$_TEST_PICK_REPO" "$1"; }
 # and a source line of a variable, `. "$VAR"`: mkt and project-timeline source project-name.sh
 # that way, event-catalogue through a second variable, and a test hands them the lib through VAR
 # (_test_pick_unpoint).
-_test_pick_sourcers() { _test_pick_joined; pick_core sourcers "$_TEST_PICK_REPO" "$1" <<<"$_TEST_PICK_JOINED"; }
+_test_pick_sourcers() { _test_pick_joined || return; pick_core sourcers "$_TEST_PICK_REPO" "$1" <<<"$_TEST_PICK_JOINED"; }
 
 # _test_pick_joined: sets _TEST_PICK_JOINED, once, to `<file>:0:<line>` for each source line (agent_core::pick::graph::srclines)
 # of the tracked files that continue one with `\` or name a `{a,b}.sh` group, which a grep of a lib's basename cannot
 # find. A caller that runs _test_pick_sourcers in a loop of subshells calls it first, so the read runs once.
-_test_pick_joined() { [ -z "${_TEST_PICK_JOINED+x}" ] || return 0; _TEST_PICK_JOINED="$(pick_core joined "$_TEST_PICK_REPO")" || true; }
+# Status non-zero, and nothing set, when agent-core cannot read it: tests/pick.sh then runs the whole tier, as an
+# empty list would read every lib as sourced by no file and pick none of its sourcers' tests.
+_test_pick_joined() {
+  [ -z "${_TEST_PICK_JOINED+x}" ] || return 0
+  local j
+  j="$(pick_core joined "$_TEST_PICK_REPO")" || return
+  _TEST_PICK_JOINED=$j
+}
 
 # _test_pick_touched <lib>: the functions the change from $TEST_PICK_BASE to HEAD touches in <lib>,
 # one a line, none when every changed line is a comment or blank, or one whose lines differ only in

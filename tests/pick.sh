@@ -367,10 +367,11 @@ fi
 # pick base's build (the weights and picks jobs), so a change to it is not what picked its own run.
 harness='^(tests/(bootstrap\.sh|cpus\.sh|pick\.sh|pick-trace\.sh)$|\.local/lib/(test-pick|crate-links|uncomment)\.sh$|\.local/src/agent-core/src/pick(\.rs$|/)|\.local/src/fleet/src/core_cli/pick\.rs$)'
 grep -qE "$harness|$TEST_PICK_HARNESS_RE" <<<"$changed" && full "the change touches the test harness"
-# An agent-core that is not built, or predates `pick sourced` (P212, the source graph), would read
-# no file and pick nothing that a name in its code reaches. pick_core's own stderr says which, and how
-# to build it.
-pick_core sourced "$_TEST_PICK_REPO" "" >/dev/null || full "the picker's agent-core ($_UNCOMMENT_CORE) does not run pick sourced"
+# An agent-core that is not built, predates `pick joined` (P212, the source graph) or cannot read the
+# source lines would read no file and pick nothing that a name in its code reaches. pick_core's own
+# stderr says which, and how to build it. Filled here, once: the `since` and `picked` subshells below
+# would each fill their own copy.
+_test_pick_joined || full "the picker's agent-core ($_UNCOMMENT_CORE) cannot read the source graph (pick joined)"
 _test_pick_helpers "$changed"
 [ -z "$_TEST_PICK_HELPER_FULL" ] || full "the change touches a helper the test harness runs"
 
@@ -430,8 +431,6 @@ TEST_PICK_BASE=$base
 # fleet tool's bash picks the tests whose run called a function it reaches, and the read above judges
 # the rest of the change; a test the map cannot speak for is judged against the whole change. A
 # map that cannot speak for the change leaves all of it to the read (test_pick_trace says why).
-# Filled here, once: the `since` and `picked` subshells below would each fill their own copy.
-_test_pick_joined
 trace= since=
 if [ -n "${PICK_FN_MAP:-}" ] && [ -n "$base" ] && { [ "$tier" = unit ] || [ "$tier" = integ ]; }; then
   test_pick_trace "$changed" "$PICK_FN_MAP"
