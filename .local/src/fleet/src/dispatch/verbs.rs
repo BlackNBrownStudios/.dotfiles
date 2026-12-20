@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 
 pub const VERBS: &[(&str, Verb)] = &[
     ("verdicts", |_| {
-        lines(latest().map(|r| reads::verdict_lines(&r, &plan_rules())))
+        lines(latest().and_then(|r| Ok(reads::verdict_lines(&r, &plan_rules()?))))
     }),
     ("report", |_| {
         lines(latest().and_then(|r| Ok(reads::report_lines(&r, &sig()?))))
@@ -42,12 +42,11 @@ fn conf() -> Result<Conf, i32> {
     })
 }
 
-fn plan_rules() -> String {
-    Conf::load()
-        .ok()
-        .and_then(|c| c.get("DISPATCH_PLAN_RULES"))
+fn plan_rules() -> Result<String, i32> {
+    Ok(conf()?
+        .get("DISPATCH_PLAN_RULES")
         .filter(|r| !r.is_empty())
-        .unwrap_or_else(|| reads::PLAN_RULES_DEFAULT.to_string())
+        .unwrap_or_else(|| reads::PLAN_RULES_DEFAULT.to_string()))
 }
 
 /// `latest_verdicts`: each row's latest verdict as a JSON line; nothing for no verdicts file.
@@ -66,10 +65,21 @@ fn latest() -> Result<Vec<String>, i32> {
     };
     let tries = c.whole("DISPATCH_FIX_TRIES").map_err(refuse)? as f64;
     let ttl = c.need("DISPATCH_SKIP_TTL_HOURS").map_err(refuse)?;
-    let cut = (ttl != "0").then(|| {
-        let h: i64 = ttl.trim().parse().unwrap_or(0);
-        (crate::clock::now() - h * 3600) as f64
-    });
+    let hours = match ttl.as_str() {
+        "0" => 0,
+        t if t.starts_with(|d: char| ('1'..='9').contains(&d))
+            && t.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            t.parse::<i64>().unwrap_or(0)
+        }
+        t => {
+            return Err(refuse(format!(
+                "DISPATCH_SKIP_TTL_HOURS is {t:?}, a whole number of hours (0 for none) in {}",
+                c.file().display()
+            )))
+        }
+    };
+    let cut = (hours > 0).then(|| (crate::clock::now() - hours * 3600) as f64);
     super::records::latest_verdicts(&String::from_utf8_lossy(&text), tries, cut).map_err(|e| {
         say("fleet-dispatch", &e);
         1
@@ -169,11 +179,12 @@ fn item_tier(args: &[String]) -> i32 {
         Ok(c) => c,
         Err(rc) => return rc,
     };
-    let shown = Command::new("agent-queue")
-        .args(["show", slug, "--json"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output();
+    let shown = crate::output(
+        Command::new("agent-queue")
+            .args(["show", slug, "--json"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null()),
+    );
     let item = shown
         .ok()
         .filter(|o| o.status.success())
@@ -262,11 +273,12 @@ fn stage_held(stage: &str, res: Option<&str>) -> Option<String> {
     let bin = std::env::var("STAGE_HOLD_BIN")
         .ok()
         .filter(|b| !b.is_empty());
-    let out = Command::new(bin.as_deref().unwrap_or("agent-hold"))
-        .args(["check", res])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output();
+    let out = crate::output(
+        Command::new(bin.as_deref().unwrap_or("agent-hold"))
+            .args(["check", res])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null()),
+    );
     match out {
         Ok(o) if o.status.success() => {
             in_loop().then(|| format!("held: {res} since - by human.in_loop: human in loop"))
@@ -292,22 +304,22 @@ fn in_loop() -> bool {
         .ok()
         .filter(|b| !b.is_empty())
     {
-        Some(bin) => Command::new(bin)
-            .args(["get", "human.in_loop"])
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| e.to_string())
-            .and_then(|o| {
-                let t =
-                    String::from_utf8_lossy(&[o.stdout.as_slice(), o.stderr.as_slice()].concat())
-                        .trim()
-                        .to_string();
-                if o.status.success() {
-                    Ok(t)
-                } else {
-                    Err(t)
-                }
-            }),
+        Some(bin) => crate::output(
+            Command::new(bin)
+                .args(["get", "human.in_loop"])
+                .stdin(Stdio::null()),
+        )
+        .map_err(|e| e.to_string())
+        .and_then(|o| {
+            let t = String::from_utf8_lossy(&[o.stdout.as_slice(), o.stderr.as_slice()].concat())
+                .trim()
+                .to_string();
+            if o.status.success() {
+                Ok(t)
+            } else {
+                Err(t)
+            }
+        }),
         None => crate::front::settings().and_then(|s| s.get("human.in_loop")),
     };
     match read.as_ref().map(String::as_str).map_err(String::as_str) {

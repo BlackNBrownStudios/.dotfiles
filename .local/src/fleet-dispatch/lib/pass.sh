@@ -6,15 +6,7 @@
 # notes ahead of its gate (tier-3 and plan counts, a judge that could not judge), the item that
 # waits, the run-out forecast and the parentheses. pass_gate is its one other caller: the pass record
 # (passes.jsonl) holds the result, so fleet-bench never strips these notes itself (ar-5022).
-held_short() {
-  # A judge's reason can hold its own parentheses ("left-out row(s)") but never "; ". A "budget:"
-  # lead is the stop itself (a pass with nothing else to do) and stays, the notes after it go.
-  sed -E 's/^(budget: could not judge the new rows[^;]*; )?((tagged [0-9]+ for a plan|could not judge the new rows[^;]*); )+/\1/
-    s/,? (queue item [^ ]+|every queue item) waits$//
-    s/, (no item waits on run units or machine pace|[0-9]+ other items? waits? on run units or machine pace)$//
-    s/, runs out [^,]* at this rate//
-    s/ \([^)]*\)//g' <<<"$1"
-}
+held_short() { dispatch_store held-short "$1"; }
 
 # pass_gate <why> -> the pass's gate in a few words, the form fleet-bench tallies: held_short, then the
 # first clause with its numbers as N. The record's gate (pass_record); the three named gates match on the whole reason, as held_short would cut their parentheses.

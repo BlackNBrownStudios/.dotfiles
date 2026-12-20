@@ -6,7 +6,6 @@
 //! held-why --full --chit --mhit --head --waits   a held pass's PICK_WHY from the cause lines on stdin (queue.sh)
 //! steps-cut --file F                     how many newest passes in a row started nothing; 0 with no log (pass.sh)
 //! slowest --times T --open S             the pass's longest step (pass.sh)
-//! row-tries --file F --tries N P O K [I] the fix tries a board row has left (settle.sh)
 //! queue-twins --dir D                    a line for each slug two active queue files hold (status.sh)
 //! starve-record --file F                 the starve record rewritten from the run's marks on stdin (status.sh)
 //! starve-fresh --file F --min M          the starve record without its ts while fresh, else nothing (status.sh)
@@ -20,7 +19,6 @@ use crate::call::{need, whole};
 use crate::clock;
 use crate::dispatch::held::{self, Held};
 use crate::dispatch::op::Ops;
-use crate::dispatch::verdicts::{self, Row};
 use crate::dispatch::{ledgers, pass_log, starve};
 use std::io::Write;
 use std::path::Path;
@@ -34,7 +32,6 @@ pub(super) const OPS: &Ops = &[
     ),
     ("steps-cut", &["--file"], 0, steps_cut),
     ("slowest", &["--times", "--open"], 0, slowest),
-    ("row-tries", &["--file", "--tries"], 4, row_tries),
     ("queue-twins", &["--dir"], 0, queue_twins),
     ("starve-record", &["--file"], 0, starve_record),
     ("starve-fresh", &["--file", "--min"], 0, starve_fresh),
@@ -96,20 +93,6 @@ fn steps_cut(c: &Call) -> Result<i32, String> {
 fn slowest(c: &Call) -> Result<i32, String> {
     let s = pass_log::slowest(need(c, "--times")?, whole(c, "--open")?);
     print(&(s + "\n"))
-}
-
-/// row-tries --file <VERDICTS> --tries N <project> <owner> <key> [<item>]: the fix tries the row has
-/// left; all of them with no verdicts file.
-fn row_tries(c: &Call) -> Result<i32, String> {
-    let tries = whole(c, "--tries")?;
-    let row = Row {
-        project: c.word(0, "a project")?,
-        owner: c.word(1, "an owner")?,
-        key: c.word(2, "a key")?,
-        item: c.words.get(3).map_or("", String::as_str),
-    };
-    let n = file_text(c, "--file")?.map_or(tries, |t| verdicts::row_tries(&t, &row, tries));
-    print(&format!("{n}\n"))
 }
 
 /// queue-twins --dir <queue>: a line for each slug two active queue files hold.
@@ -219,19 +202,6 @@ mod tests {
             "extra",
         ]));
         assert_eq!(e, Err("parked-by: no word extra".to_string()));
-        assert_eq!(
-            op(&call(&[
-                "row-tries",
-                "--file",
-                "/nonexistent",
-                "--tries",
-                "x",
-                "p",
-                "o",
-                "k"
-            ])),
-            Err("row-tries: --tries is a whole number".to_string())
-        );
         // NEGATIVE CONTROL: the same op with only its own flags runs
         assert_eq!(
             op(&call(&[

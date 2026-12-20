@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-/// The bash entry's `EX_CONFIG`.
+/// The bash entry's `EX_CONFIG`. // mechanism: sysexits.h's code for a conf fault, no operator choice
 pub const EX_CONFIG: i32 = 78;
 
 pub struct Conf {
@@ -71,6 +71,10 @@ impl Conf {
     }
 
     /// The key's value: the environment's when it is set (even empty), else the first pair.
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
     pub fn get(&self, key: &str) -> Option<String> {
         std::env::var(key).ok().or_else(|| {
             self.pairs

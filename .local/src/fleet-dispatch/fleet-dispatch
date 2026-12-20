@@ -355,9 +355,8 @@ NO_ROUTE=()   # this pass's "<slug> (<why>)" for items no source with room could
 # the tags live on the front page (`lab_front_page`, notes' `front_page`), so read that.
 # shellcheck source=../lib/lab-feed.sh
 . "${LAB_FEED_LIB:-$HERE/../lib/lab-feed.sh}"
-# Read once at load, since stage_of runs in subshells; `item-tier`, one queue item's read for
-# agent-land, needs no ladder, so it skips the notes call.
-[ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = item-tier ] || LAB_STAGES="${LAB_STAGES:-$(notes projects --stages 2>/dev/null || true)}"
+# Read once at load, since stage_of runs in subshells.
+LAB_STAGES="${LAB_STAGES:-$(notes projects --stages 2>/dev/null || true)}"
 
 # Each row helper a board walk (cmd_candidates, t3_rows) calls once a row has a `_set` form that sets a
 # global, as tag_of sets TAG, and the plain form prints it. A walk calls the `_set` form, so a row costs

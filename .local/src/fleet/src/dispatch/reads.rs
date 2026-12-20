@@ -18,7 +18,7 @@ use std::path::Path;
 
 pub(super) const OPS: &Ops = &[
     ("held-short", &[], 1, |c| {
-        emit_line(&held_short(c.word(0, "a reason")?));
+        emit_line(held_short(c.word(0, "a reason")?));
         Ok(0)
     }),
     ("stopped-line", &["--min"], 1, |c| {
@@ -30,7 +30,7 @@ pub(super) const OPS: &Ops = &[
         Ok(
             match stopped(held.as_deref(), crate::clock::now(), min, json) {
                 Some(line) => {
-                    emit_line(&line);
+                    emit_line(line);
                     1
                 }
                 None => 0,
@@ -38,11 +38,11 @@ pub(super) const OPS: &Ops = &[
         )
     }),
     ("item-tier", &["--cleanup"], 0, |c| {
-        emit_line(&item_tier(&item(c)?, need(c, "--cleanup")?).to_string());
+        emit_line(item_tier(&item(c)?, need(c, "--cleanup")?).to_string());
         Ok(0)
     }),
     ("policy-sig", &["--policy", "--doc"], 0, |c| {
-        emit_line(&policy_sig(
+        emit_line(policy_sig(
             Path::new(need(c, "--policy")?),
             Path::new(need(c, "--doc")?),
         ));
@@ -281,15 +281,16 @@ pub fn item_tier(it: &Value, cleanup: &str) -> u8 {
     }
     let tags = format!(
         " {} ",
-        it.at("tags")
-            .truthy()
-            .then(|| it.at("tags").text())
-            .unwrap_or_default()
+        if it.at("tags").truthy() {
+            it.at("tags").text()
+        } else {
+            String::new()
+        }
     );
     let tagged = tags.match_indices(" tier").find_map(|(i, _)| {
         let rest = &tags[i + 5..];
         let d = rest.chars().next().filter(|d| ('1'..='9').contains(d))?;
-        rest[1..].starts_with(' ').then(|| d as u8 - b'0')
+        rest[1..].starts_with(' ').then_some(d as u8 - b'0')
     });
     if let Some(t) = tagged {
         return t;
