@@ -522,8 +522,7 @@ jobs:
         id: core-key
         if: env.PICK_BASE != '' && runner.environment == 'self-hosted'
         run: |
-          if ! git show "$PICK_BASE:.github/actions/fleet-bin/fleet-bin.sh" >"$RUNNER_TEMP/fleet-bin-base.sh" ||
-            ! key=$(bash "$RUNNER_TEMP/fleet-bin-base.sh" key "$PICK_BASE"); then
+          if ! key=$(.github/actions/fleet-bin/fleet-bin.sh base-key "$PICK_BASE"); then
             echo "::warning::the pick base $PICK_BASE gave no fronts key, so the pick runs the whole tier"
             exit 0
           fi
@@ -1560,8 +1559,7 @@ jobs:
       - name: The base's fronts' key
         id: key
         run: |
-          git show HEAD^1:.github/actions/fleet-bin/fleet-bin.sh >"$RUNNER_TEMP/fleet-bin-base.sh"
-          key=$(bash "$RUNNER_TEMP/fleet-bin-base.sh" key HEAD^1)
+          key=$(.github/actions/fleet-bin/fleet-bin.sh base-key HEAD^1)
           echo "key=$key" >>"$GITHUB_OUTPUT"
           { echo 'paths<<EOF'; .github/actions/fleet-bin/fleet-bin.sh fronts; echo EOF; } >>"$GITHUB_OUTPUT"
       - name: Restore the base's front binaries

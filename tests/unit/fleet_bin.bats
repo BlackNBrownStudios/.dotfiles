@@ -22,6 +22,7 @@ setup() {
 
 commit() { git -C "$REPO" add -A && git -C "$REPO" commit -q -m "$1"; }
 key() { (cd "$REPO" && "$SUBJECT" key "$@"); }
+base_key() { (cd "$REPO" && "$SUBJECT" base-key "$@"); }
 
 @test "inputs and fronts list paths under the repo, the ten fronts by name" {
   run "$SUBJECT" inputs
@@ -87,5 +88,19 @@ key() { (cd "$REPO" && "$SUBJECT" key "$@"); }
   run "$SUBJECT" fetch
   assert_failure 2
   run "$SUBJECT" nope
+  assert_failure 2
+}
+
+@test "base-key runs the rev's own fleet-bin.sh on the rev, and fails on a rev that has none (P199)" {
+  run base_key HEAD
+  assert_failure 1
+  assert_output --partial 'has no fleet-bin.sh'
+  mkdir -p "$REPO/.github/actions/fleet-bin"
+  printf '#!/usr/bin/env bash\necho "own-$1-$(git rev-parse --short "$2")"\n' >"$REPO/.github/actions/fleet-bin/fleet-bin.sh"
+  commit script
+  run base_key HEAD
+  assert_success
+  assert_output "own-key-$(git -C "$REPO" rev-parse --short HEAD)"
+  run base_key
   assert_failure 2
 }
