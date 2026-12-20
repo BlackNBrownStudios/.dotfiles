@@ -767,7 +767,7 @@ cluster_login_item() { dispatch_store cluster-login --projects "$DISPATCH_CLUSTE
 # "grep the mac-mini accelerator log", started on hp-victus and got Permission denied (publickey) from the mac-mini
 # and the workstation (ar-10773).
 fleet_ssh_item() {
-  dispatch_store item-tag needs:fleet-ssh <<<"$1" && return 0
+  [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:fleet-ssh "* ]] && return 0
   local words   # a here-string, not a pipe into grep -q: pipefail reads its SIGPIPE as no match
   [ -n "${DISPATCH_FLEET_SSH_WORDS:-}" ] || return 1   # an empty ERE matches every title
   words=$(jq -r '[.title, .task] | map(. // "") | join(" ")' <<<"$1")
