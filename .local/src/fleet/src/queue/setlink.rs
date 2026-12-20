@@ -391,11 +391,37 @@ fn drops_landed(new_pr: &str, landed_by: &str) -> Vec<String> {
         .split_whitespace()
         .map(|w| w.split_once('=').map_or(w, |(_, r)| r))
     {
-        if !r.is_empty() && !kept.contains(&id(r)) && !gone.iter().any(|g| id(g.as_str()) == id(r)) {
+        if !r.is_empty() && !kept.contains(&id(r)) && !gone.iter().any(|g| id(g.as_str()) == id(r))
+        {
             gone.push(r.to_string());
         }
     }
     gone
+}
+
+/// Why a set's pr= on an open item is refused, when it drops a PR landed_by records (drops_landed): the
+/// landed_by this set writes, else the item's, so a set that also rewrites landed_by says what landed.
+fn landed_refusal(c: &SetCall, item_landed_by: &str, new_pr: &str) -> Option<String> {
+    let landed_by = c
+        .kvs
+        .iter()
+        .rev()
+        .find(|kv| key(kv) == "landed_by")
+        .map_or(item_landed_by, |kv| val(kv));
+    let gone = drops_landed(new_pr, landed_by);
+    let them = match gone.len() {
+        0 => return None,
+        1 => "it",
+        _ => "them",
+    };
+    let keep = format!("{} {new_pr}", gone.join(" "));
+    Some(format!(
+        "pr={new_pr}: {} landed on {} (landed_by), and this pr: drops {them}; list every PR, the landed ones too: agent-queue set {} pr=\"{}\"",
+        gone.join(" "),
+        c.slug,
+        c.slug,
+        keep.trim()
+    ))
 }
 
 /// The written form of each key=value: takes the resolved rows, session its qualified name, after a word
@@ -688,24 +714,11 @@ fn set_locked(s: &Setting, c: &SetCall, p: &Pre, ends: &Ends) -> Result<(PathBuf
         let new_pr = admit::pr_list(val(kv)).join(" ");
         let done_ok = done(&fs) && hold::head(&fs, "status") == "ok";
         let (old_pr, old_merged) = (hold::head(&fs, "pr"), hold::head(&fs, "merged"));
-        // The landed_by this set writes, else the item's: a set that also rewrites landed_by says what landed.
-        let landed_by = c
-            .kvs
-            .iter()
-            .rev()
-            .find(|kv| key(kv) == "landed_by")
-            .map_or_else(|| hold::head(&fs, "landed_by"), |kv| val(kv).to_string());
-        let gone = drops_landed(&new_pr, &landed_by);
-        if !done(&fs) && !gone.is_empty() {
-            let keep = format!("{} {new_pr}", gone.join(" "));
-            return Err(die(format!(
-                "pr={new_pr}: {} landed on {} (landed_by), and this pr: drops {}; list every PR, the landed ones too: agent-queue set {} pr=\"{}\"",
-                gone.join(" "),
-                c.slug,
-                if gone.len() == 1 { "it" } else { "them" },
-                c.slug,
-                keep.trim()
-            )));
+        if let Some(m) = (!done(&fs))
+            .then(|| landed_refusal(c, &hold::head(&fs, "landed_by"), &new_pr))
+            .flatten()
+        {
+            return Err(die(m));
         }
         if !set_merged && drops_merged(&new_pr, &old_pr, &old_merged, done_ok) {
             drop.push("merged");
