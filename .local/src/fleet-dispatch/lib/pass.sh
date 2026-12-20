@@ -149,12 +149,13 @@ room_fits() {
   local rows slug w p key it need place n=0 left; local -A places=() budget=()
   local ACCT_ROWS='' ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0 ACCT_RC=0 HOST_AGENT_IT='' HOST_AGENT_IS=''
   # A kick reads claude-acct's room once for its room_fits, kept in a file (this runs in a subshell): a later round's fits are telemetry (room.jsonl), not a start.
-  [ -z "${KICK_ACCT_FILE:-}" ] || [ ! -s "$KICK_ACCT_FILE" ] || ACCT_ROWS=$(<"$KICK_ACCT_FILE")
+  local kept; kept=$(kick_cache acct-room)
+  [ -z "$kept" ] || [ ! -s "$kept" ] || ACCT_ROWS=$(<"$kept")
   [ "$2" -gt 0 ] || { echo 0; return 0; }
   rows=$(jq -r "$RUNNABLE_JQ"'select(.state == "queued" and runnable) | "\(.slug) \(.weight // "light") \(.project)"' <<<"$1" 2>/dev/null) ||
     { echo "$2"; return 0; }
   [ -z "$rows" ] || acct_room || ACCT_RC=$?   # once for every item's route (host_agent), as unplaced reads it: unread, each item read it, 1 s each
-  [ -z "${KICK_ACCT_FILE:-}" ] || [ -z "$ACCT_ROWS" ] || [ -s "$KICK_ACCT_FILE" ] || printf '%s' "$ACCT_ROWS" >"$KICK_ACCT_FILE"
+  [ -z "$kept" ] || [ -z "$ACCT_ROWS" ] || [ -s "$kept" ] || printf '%s' "$ACCT_ROWS" >"$kept"
   budget[.]=$(( UNITS_FREE > 0 ? UNITS_FREE : 0 )); left=${budget[.]}
   for place in "${!HOST_ROOM[@]}"; do budget[$place]=$(host_free "$place"); left=$(( left + ${budget[$place]} )); done
   while read -r slug w p; do
@@ -198,15 +199,15 @@ triage_pass() {
 # pass_mark <step> -- add "<step> <s>s", the seconds since the last mark, to PASS_TIMES; main says the
 # whole line when the pass ends, so a slow pass names its slow step (ar-4911: 6 to 16 min a pass). room_reads_said: a starts step's label names the room input reads of claude-acct its rounds made (room_reads, start_round_pick; its caller clears it), so it says whether a round's picks shared one (ar-10060).
 pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s"; PASS_MARK=$SECONDS; }
-# room_part <part> -- add "<part> <s>s", the seconds since the last room mark to the ROOM_PARTS pass_room fills, to one
-# decimal, as the kick steps line says them in its room step (room_said): the room step was 14 s at p50 and nothing
-# said which of its reads (queue, session asks, host probe, run units, the room record) took them (ar-10364).
+# room_part <part> -- add "<part> <s>s", the seconds since the last room mark, to the parts of pass_room's read (its locals
+# parts and t0, which this reads by dynamic scope), to one decimal: the kick steps line says them in its room step
+# (room_said), since the step was 14 s at p50 and nothing said which of its reads took them (ar-10364).
 room_part() {
   local t=${EPOCHREALTIME//[^0-9]/} d   # the digits only: a locale's decimal comma reads as the point
-  d=$(( t > ROOM_T ? t - ROOM_T : 0 ))   # a clock step back reads as no time
-  ROOM_PARTS+="${ROOM_PARTS:+; }$1 $(( d / 1000000 )).$(( d / 100000 % 10 ))s"; ROOM_T=$t
+  d=$(( t > t0 ? t - t0 : 0 ))   # a clock step back reads as no time
+  parts+="${parts:+; }$1 $(( d / 1000000 )).$(( d / 100000 % 10 ))s"; t0=$t
 }
-room_said() { [ -z "${ROOM_PARTS:-}" ] || printf ' (%s)' "$ROOM_PARTS"; }
+room_said() { [ -z "${room_parts:-}" ] || printf ' (%s)' "$room_parts"; }
 room_reads_said() { awk 'NF { n++; s += $1 } END { if (n) printf ", %d room input read%s %.2fs", n, (n > 1 ? "s" : ""), s }' <<<"${room_reads:-}"; }
 
 # pass_steps_record <stopped 0|1> [held] -- one {ts, host, secs, stopped, steps, open, outcome, gate, started, held} line for a real
@@ -281,14 +282,10 @@ pass_reset() {
 # own, 6 or 7 queue reads of about 0.85 s and an ssh per worker session per count, 10 to 19 s of every kick round
 # (ar-7539). Both are its locals, so no start reads them; a failed queue read leaves each count to read its own.
 pass_room() {
-  local ACTIVE_SNAP runs key rc remote took fits; local -A SESSION_SNAP=()
-  ROOM_PARTS='' ROOM_T=${EPOCHREALTIME//[^0-9]/}
+  local ACTIVE_SNAP runs key rc remote took fits parts='' t0=${EPOCHREALTIME//[^0-9]/}; local -A SESSION_SNAP=()
   if ACTIVE_SNAP=$(active_items); then
     room_part active_items
-    while read -r key rc said; do
-      SESSION_SNAP[$key]=$rc
-      [ "$said" != live ] || KICK_LIVE[$key]=1   # room_sessions runs in a subshell, so the kick's keep is made here: only an answer the worker gave
-    done < <(room_sessions "$ACTIVE_SNAP")
+    while read -r key rc; do SESSION_SNAP[$key]=$rc; done < <(room_sessions "$ACTIVE_SNAP")
     room_part room_sessions
   else unset ACTIVE_SNAP; room_part active_items; fi
   runs=$(live_runs); room_part live_runs
@@ -311,6 +308,7 @@ pass_room() {
     fits=$(room_fits "$ACTIVE_SNAP" "$room"); room_part room_fits
     room_record "$ACTIVE_SNAP" "$fits" "$(( ${LAUNCHING_N:-0} > 0 ? took : 0 ))"; room_part room_record   # mechanism: the null check runs only beside launches
   fi
+  room_parts=$parts
   return 0
 }
 
@@ -348,8 +346,7 @@ cmd_kick() {
   # the unit's ExecStopPost's: dispatch_rewake starts the next kick once this one stops (ar-7894).
   local rc=0 round rounds=$(( KICK_ROUNDS > 0 ? KICK_ROUNDS : 1 )) kick_yielded=''
   PASS_TIMES='' PASS_MARK=$SECONDS GATES_LOADED=''
-  KICK_ACCT_FILE=${SCRATCH:+$SCRATCH/kick-acct-room}; [ -z "$KICK_ACCT_FILE" ] || rm -f "$KICK_ACCT_FILE"
-  KICK_LIVE=()   # the worker sessions a round of this kick found live (room_sessions), the later reads' ssh saved
+  rm -f "$(kick_cache live)" "$(kick_cache acct-room)"   # what this kick's reads keep for its later rounds (kick_cache)
   for ((round = 0; round < rounds; round++)); do
     KICK_ROUND=""; [ "$round" = 0 ] || { KICK_ROUND="round $((round + 1)): "; kick_wake; }
     dispatch_wake_note "$DIR" "$KICK_SEEN"   # this round's queue read serves it; the unit's stop rewakes for a later one

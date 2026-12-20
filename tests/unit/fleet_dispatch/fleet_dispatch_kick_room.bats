@@ -20,49 +20,53 @@ asked() { grep -c . "$NOTES_FIXTURE/asked.log" 2>/dev/null || true; }
 
 @test "room_sessions: a kick does not ask a session it found live again, and asks a dead one again" {
   worker_stub
-  KICK=1 KICK_LIVE=()
+  KICK=1 SCRATCH=$BATS_TEST_TMPDIR
   run room_sessions "$(two_sessions)"
   assert_success
-  assert_line 'w1|srv|s1 0 live'   # the third word is what pass_room keeps in KICK_LIVE
+  assert_line 'w1|srv|s1 0'
   assert_line 'w1|srv|s2 1'
   assert_equal "$(asked)" 1
   assert_equal "$(cat "$NOTES_FIXTURE/asked.log")" 'w1  srv:s1 srv:s2'
-  # pass_room keeps the live answers (rc 0) in KICK_LIVE: the next read of the kick asks only the one it did not find live.
-  KICK_LIVE[w1|srv|s1]=1
+  # The live answer (rc 0) is kept in the kick's file: the next read of the kick asks only the one it did not find live.
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/kick-live")" 'w1|srv|s1'
   : > "$NOTES_FIXTURE/asked.log"
   run room_sessions "$(two_sessions)"
-  assert_line 'w1|srv|s1 0 live'
+  assert_line 'w1|srv|s1 0'
   assert_line 'w1|srv|s2 1'
   assert_equal "$(cat "$NOTES_FIXTURE/asked.log")" 'w1  srv:s2'
   # With nothing left to ask, no ssh at all.
   : > "$NOTES_FIXTURE/asked.log"
   run room_sessions '{"slug":"a","state":"running","host":"w1","session":"srv:s1"}'
-  assert_output 'w1|srv|s1 0 live'
+  assert_output 'w1|srv|s1 0'
   assert_equal "$(asked)" 0
 }
 
-@test "room_sessions: outside a kick every session is asked, whatever KICK_LIVE holds (negative control)" {
+@test "room_sessions: outside a kick every session is asked, whatever the kick's file holds (negative control)" {
   worker_stub
-  KICK='' KICK_LIVE=([w1|srv|s1]=1)
+  KICK='' SCRATCH=$BATS_TEST_TMPDIR
+  echo 'w1|srv|s1' > "$BATS_TEST_TMPDIR/kick-live"
   run room_sessions "$(two_sessions)"
   assert_success
   assert_equal "$(cat "$NOTES_FIXTURE/asked.log")" 'w1  srv:s1 srv:s2'
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/kick-live")" 'w1|srv|s1'   # nor is anything added to it
 }
 
 @test "room_sessions: a worker that did not answer is live to this read but not kept for the kick (cannot-tell)" {
   fleet_hosts() { :; }
   host_sessions() { echo "$1 $2" >> "$NOTES_FIXTURE/asked.log"; }   # the ssh failed: no answer at all
-  KICK=1 KICK_LIVE=()
+  KICK=1 SCRATCH=$BATS_TEST_TMPDIR
   run room_sessions "$(two_sessions)"
   assert_success
   assert_line 'w1|srv|s1 0'
   assert_line 'w1|srv|s2 0'
-  refute_output --partial live
+  [ ! -s "$BATS_TEST_TMPDIR/kick-live" ]
 }
 
-@test "room_sessions: outside a kick no answer carries the third word (negative control)" {
-  worker_stub
-  KICK=''
-  run room_sessions "$(two_sessions)"
-  refute_output --partial live
+@test "kick_cache: a path in the kick's scratch, none outside a kick or with no scratch" {
+  KICK=1 SCRATCH=/s run kick_cache live
+  assert_output /s/kick-live
+  KICK='' SCRATCH=/s run kick_cache live
+  assert_output ''
+  KICK=1 SCRATCH='' run kick_cache live
+  assert_output ''
 }

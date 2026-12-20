@@ -332,9 +332,6 @@ np() {
 # live: every reader counts its units and reap leaves it be. A worker session pass_room already asked is
 # answered from its SESSION_SNAP, so the counts of one room ask it once. A host naming this machine is asked here.
 declare -gA SESSION_SNAP=()
-# The worker sessions a kick's earlier read of the room found live (pass_room, cmd_kick resets it): room_sessions does not ask
-# them again within the kick, and asks only the sessions that started since.
-declare -gA KICK_LIVE=()
 # PR_SNAP: the PR state lines a reap read at its start (reap_prs); settle_item alone reads them (pr_snap_line), every other reader reads live.
 declare -gA PR_SNAP=()
 session_live() {
