@@ -246,7 +246,7 @@ load 'common'
   stub notes '[[ " $* " == *" tag "* ]] && exit 1; exec notes-real "$@"'
   run ask_failed_rows
   assert_success
-  grep -q '^agent-ask cancel sheet1' "$NOTES_FIXTURE/calls.log" || fail "sheet not cancelled"
+  grep -q '^agent-ask drop sheet1' "$NOTES_FIXTURE/calls.log" || fail "sheet not cancelled"
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }')" 'gm-1'
   run jq -r 'select(.verdict == "cleared") | .key' "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   assert_output ''

@@ -1,8 +1,8 @@
 agent-ask answer	kblab ask answer
 agent-ask batch	kblab batch take
-agent-ask cancel	kblab ask drop
 agent-ask card	kblab ask show
 agent-ask delivery-seen	kblab ask seen
+agent-ask drop	kblab ask drop
 agent-ask list	kblab ask list
 agent-ask live-sessions	kblab ask live
 agent-ask post	kblab ask add

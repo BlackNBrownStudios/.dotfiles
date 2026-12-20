@@ -9,6 +9,7 @@ pub mod chain_view;
 pub mod churn;
 pub mod cli;
 pub mod epic_idle;
+pub mod epic_projects;
 pub mod epics;
 pub mod epics_view;
 pub mod events;

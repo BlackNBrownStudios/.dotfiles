@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// Strip one trailing sentence mark, as `${s%[.,;:!]}` does.
-fn bare(s: &str) -> &str {
+pub(crate) fn bare(s: &str) -> &str {
     s.strip_suffix(['.', ',', ';', ':', '!']).unwrap_or(s)
 }
 

@@ -501,9 +501,11 @@ impl Env {
         state::queue_changed(&self.root);
     }
 
-    /// Close ask `id` as `status` with a reason; whether it closed.
+    /// Close ask `id` as `status` with a reason, stamped as agent-ask's own close; whether it
+    /// closed.
     pub fn closed(&self, status: &str, id: &str, reason: &str) -> bool {
-        state::close_ask(&self.root, status, id, &[reason.to_string()], self.now()).is_ok()
+        let reason = [reason.to_string()];
+        state::close_ask(&self.root, status, (id, "agent-ask"), &reason, self.now()).is_ok()
     }
 
     /// The queue read, once per run.

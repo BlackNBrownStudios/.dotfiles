@@ -1,25 +1,10 @@
-//! What cancel_guard and quote_check read in words, as store ops: whether an ask offers a cancel or
-//! drop option (`ask-offers-cancel`), whether an ask file names an item's whole slug (`ask-names`),
-//! whether text says cancel (`cancel-word`, misspellings included), says not (`cancel-not`) or is a
-//! cancel answer (`cancel-answer`). The patterns are the ones the bash entry held as AQ_CANCEL_WORD,
-//! AQ_CANCEL_NOT and AQ_CANCEL_ANSWERS, run through the same POSIX ERE engine `grep -E` is, so a
+//! What the cancel guard and quote check (cancelverbs.rs) read in words: whether an ask offers a cancel
+//! or drop option, whether an ask file names an item's whole slug, whether text says cancel
+//! (misspellings included), says not, or is a cancel answer. The patterns are the ones the bash entry
+//! held as AQ_CANCEL_WORD, AQ_CANCEL_NOT and AQ_CANCEL_ANSWERS, run through the same POSIX ERE engine `grep -E` is, so a
 //! phrase reads as it did. human-work (humanwork.rs) reads the same matchers.
-//!
-//! Exit: 0 yes; 1 no; 64 a bad call. The text ops read stdin, so a quote that opens with `-` is no flag.
 
-use super::cli::{options_of, EX_NO};
-use super::setops::stdin;
-use crate::call::Call;
 use crate::ere::Ere;
-use std::path::PathBuf;
-
-pub(crate) const OPS: [(&str, &[&str]); 5] = [
-    ("ask-offers-cancel", &["--asks"]),
-    ("ask-names", &["--file"]),
-    ("cancel-word", &[]),
-    ("cancel-not", &[]),
-    ("cancel-answer", &[]),
-];
 
 /// A word of the human's that asks for a cancel, case-blind: cancel or drop, and the misspellings
 /// typed in a hurry (cancle, ccancle, cnacle). 2026-12-05: 'yes ccancle it' and 'CANCLE IT NOW' both
@@ -76,33 +61,6 @@ pub(crate) fn names(text: &str, slug: &str) -> bool {
         "(^|[^A-Za-z0-9_.-]){sl}([^A-Za-z0-9_.-]|$|\\.([^A-Za-z0-9_-]|$))"
     ));
     text.split('\n').any(|l| re.is_match(l))
-}
-
-fn exit(yes: bool) -> Result<i32, String> {
-    Ok(if yes { 0 } else { EX_NO })
-}
-
-pub(crate) fn run(c: &Call) -> Result<i32, String> {
-    match c.op.as_str() {
-        "ask-offers-cancel" => {
-            let root = PathBuf::from(c.need("--asks")?);
-            let id = c.word(0, "an ask id")?;
-            // An id with `=option` on it is the ask's own id, as `options_of` reads it.
-            let id = id.split('=').next().unwrap_or(id);
-            exit(offers_cancel(&options_of(&root, id)))
-        }
-        "ask-names" => {
-            let slug = c.word(0, "a slug")?;
-            let text = std::fs::read(c.need("--file")?)
-                .map(|b| String::from_utf8_lossy(&b).into_owned())
-                .unwrap_or_default();
-            exit(names(&text, slug))
-        }
-        "cancel-word" => exit(cancel_word(&stdin())),
-        "cancel-not" => exit(cancel_not(&stdin())),
-        "cancel-answer" => exit(cancel_answer(&stdin())),
-        _ => unreachable!("OPS lists only the ops above"),
-    }
 }
 
 #[cfg(test)]

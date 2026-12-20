@@ -690,20 +690,19 @@ row_priority_set() {
 
 row_priority() { row_priority_set "$@"; echo "$PRIORITY"; }
 
-# judged_keys -> "<project>\t<lane>\t<key>\t<line sig>\t<details sig>" for each verdict in force
-# (in_force): made under the current policy, or a dispatch or skip whose rule the policy still has
-# (policy_sig), checked against the row by held. A row its failures hold is held whatever changed
-# ("*"). A verdict with no dsig holds whatever the details (ROW_JQ holds). An `error` holds nothing.
-# A malformed line is skipped, never the end of the read.
+# judged_keys -> "<project>\t<lane>\t<key>\t<line sig>\t<details sig>" for the verdict in force on each row
+# (latest_verdicts, the one picks reads): made under the current policy, or a dispatch or skip whose rule the policy
+# still has (policy_sig), checked against the row by held. A row its failures hold is held whatever changed ("*"). A
+# verdict with no dsig holds whatever the details (ROW_JQ holds). An `error` holds nothing. Every in-force verdict
+# held before: a row edited A -> B -> A read judged on A's old verdict while picks read B's, so it was neither
+# judged again nor picked (ucp-4659, ar-10761).
 judged_keys() {
-  [ -f "$VERDICTS" ] || return 0
-  # bounded: one line per policy rule; a numeric setting
-  jq -rRn --arg sig "$(policy_sig)" --argjson rules "$(policy_rules)" --argjson tries "$DISPATCH_FIX_TRIES" --arg cut "$(skip_cut)" "$ROW_JQ$IN_FORCE_JQ"'
-    [inputs | fromjson? | objects] | group_by([.project, .owner, .key])[] | in_force($tries; $cut)[]
-    | if .verdict == "failed" then [.project, .owner, .key, "*", "*"]
+  # bounded: one line per policy rule
+  latest_verdicts | jq -r --arg sig "$(policy_sig)" --argjson rules "$(policy_rules)" "$ROW_JQ"'
+    if .verdict == "failed" then [.project, .owner, .key, "*", "*"]
     elif .verdict == "error" then empty
     elif .policy == $sig or usable($rules) then [.project, .owner, .key, (.line // ""), (.dsig // "*")]
-    else empty end | @tsv' "$VERDICTS" 2>/dev/null
+    else empty end | @tsv'
 }
 
 # signed_ok <gates> -> 0 when a cleared gate is the human's sign-off (policy.md compliance): an answered
