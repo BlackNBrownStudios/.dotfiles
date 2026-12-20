@@ -186,8 +186,10 @@ triage_pass() {
   local out line
   out=$(AGENTCTL_NAME=fleet-bench fleet-triage triage 2>&1) || TRIAGE_FAILED=$(tail -n 1 <<<"$out" | cut -c1-100)
   # The lines that name a row's key (a hold, an outbox send, a failed add, a row-less watch or alert) go to this log, so a
-  # red that got no row or item shows by its key here (ar-8684: playground-nightly named in no log).
-  while IFS= read -r line; do say "triage: ${line#triage: }"; done < <(grep -E '^(check\(|triage: |add failed for )' <<<"$out" | cut -c1-200 | awk 'NR<=40')
+  # red that got no row or item shows by its key here (ar-8684: playground-nightly named in no log). fleet-bench says every
+  # line of its own under its SAY_PREFIX, which comes off first, and a failed write is kept with the notes error above it
+  # (ar-10755: 17 "board write failed" passes named their keys but never why, since no line ever matched the anchor).
+  while IFS= read -r line; do say "triage: ${line#triage: }"; done < <(sed -E 's/^fleet-bench: //' <<<"$out" | grep -E '^(check\(|triage: |add failed for |edit failed for |could not (drop|reopen)|Error: )' | cut -c1-200 | awk 'NR<=40')
 }
 
 # pass_mark <step> -- add "<step> <s>s", the seconds since the last mark, to PASS_TIMES; main says the
