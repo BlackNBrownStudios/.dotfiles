@@ -808,20 +808,8 @@ pub fn dropped(args: &[String]) -> i32 {
         Ok(e) => e,
         Err(rc) => return rc,
     };
-    let (mut json_out, mut since) = (false, "7d".to_string());
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--json" => json_out = true,
-            "--since" => match it.next().filter(|v| !v.is_empty()) {
-                Some(v) => since = v.clone(),
-                None => return die("--since needs a value"),
-            },
-            _ => return die("usage: agent-queue dropped [--since YYYY-MM-DD|Nd|N] [--json]"),
-        }
-    }
-    let since = match since_day(&since) {
-        Ok(d) => d,
+    let (json_out, since) = match dropped_args(args) {
+        Ok(a) => a,
         Err(rc) => return rc,
     };
     let s = match setting() {
@@ -844,27 +832,55 @@ pub fn dropped(args: &[String]) -> i32 {
         super::reads::print(&items.iter().map(Value::to_json).collect::<Vec<_>>());
         return 0;
     }
-    let mut lines = Vec::new();
-    for i in &items {
-        let mut row = Vec::new();
-        for k in [
-            "finished",
-            "slug",
-            "cancelled_by",
-            "cancel_as",
-            "cancel_why",
-            "title",
-        ] {
-            match json::tsv_cell(i.at(k)) {
-                Ok(c) if c.is_empty() => row.push("-".to_string()),
-                Ok(c) => row.push(c),
-                Err(e) => return die(e),
+    match items
+        .iter()
+        .map(dropped_line)
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(lines) => {
+            super::reads::print(&lines);
+            0
+        }
+        Err(e) => die(e),
+    }
+}
+
+/// `dropped`'s flags: `--json`, and `--since` read as the first done day (7d when absent).
+fn dropped_args(args: &[String]) -> Result<(bool, String), i32> {
+    let (mut json_out, mut since) = (false, "7d".to_string());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--json" => json_out = true,
+            "--since" => match it.next().filter(|v| !v.is_empty()) {
+                Some(v) => since = v.clone(),
+                None => return Err(die("--since needs a value")),
+            },
+            _ => {
+                return Err(die(
+                    "usage: agent-queue dropped [--since YYYY-MM-DD|Nd|N] [--json]",
+                ))
             }
         }
-        lines.push(row.join("\t"));
     }
-    super::reads::print(&lines);
-    0
+    Ok((json_out, since_day(&since)?))
+}
+
+/// One dropped item as its TSV line, "-" for an empty cell.
+fn dropped_line(i: &Value) -> Result<String, String> {
+    let keys = [
+        "finished",
+        "slug",
+        "cancelled_by",
+        "cancel_as",
+        "cancel_why",
+        "title",
+    ];
+    let cells = keys
+        .iter()
+        .map(|k| json::tsv_cell(i.at(k)).map(|c| if c.is_empty() { "-".into() } else { c }))
+        .collect::<Result<Vec<String>, _>>()?;
+    Ok(cells.join("\t"))
 }
 
 #[cfg(test)]

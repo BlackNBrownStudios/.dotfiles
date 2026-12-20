@@ -134,7 +134,7 @@ fn archived_rows(
 ) -> Result<Option<Vec<Found>>> {
     let dir = projects::project_dir(p, name)?;
     let mut found = projects::version_notes(&projects::agent_versions_dir(&dir));
-    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.sort_by_key(|a| std::cmp::Reverse(a.0));
     found.truncate(notes.unwrap_or(usize::MAX));
     let mut out = Vec::new();
     for (_, note) in found {
