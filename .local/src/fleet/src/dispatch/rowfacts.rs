@@ -3,7 +3,18 @@
 //! that reads rows takes a whole pass's on stdin, so the bash caller makes one store call per pass,
 //! never one per row. The setters a walk calls per row (row_tier_set, kind_off_set, prio_word_set and the
 //! rest) stay bash until their walk is Rust (P130): a store call there would be a spawn per row.
+//!
+//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
+//! sig | sigs                             the 12-hex sha256 of all of stdin, or of each newline-ended line of it (row-facts.sh)
+//! game-areas < candidates                `{project: [game...]}` for each candidate repo with an Assets/Games (row-facts.sh)
+//! sprint-rows < board                    `row TAB p TAB id TAB 1|2` per sprint row, then `project TAB p` per sprint project (row-facts.sh)
+//! gate-lines < gate --json lines         `key US state US why US queue` per gate tag, a row hold keyed tag@row (row-facts.sh)
+//! idle-pool-cfg CLASSES                  the idle_pool pools (JSON) and busy_below, a line each; exit 1 for no knob (row-facts.sh)
+//! pool-idle --idle JSON < workflows      `repo TAB pool` per repo whose CI runs on an idle pool (row-facts.sh)
+//! focus-projects < prios                 the projects on #prio/focus, space-separated (row-facts.sh)
 
+use super::op::{json_of, lines, text_out, Ops};
+use crate::call::{emit, Call};
 use crate::json::{self, Value};
 use crate::sha256;
 use std::path::Path;
@@ -202,6 +213,55 @@ pub fn focus_projects(prios: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+pub(crate) const OPS: &Ops = &[
+    ("sig", &[], 0, |c| {
+        emit(sig(&c.stdin_bytes()?));
+        Ok(0)
+    }),
+    ("sigs", &[], 0, |c| lines(sigs(&c.stdin_bytes()?))),
+    ("game-areas", &[], 0, |c| {
+        emit(game_areas(&c.stdin_text()?).to_json());
+        Ok(0)
+    }),
+    ("sprint-rows", &[], 0, |c| {
+        lines(sprint_rows(&c.stdin_text()?))
+    }),
+    ("gate-lines", &[], 0, |c| {
+        lines(gate_lines(&c.stdin_text()?))
+    }),
+    ("idle-pool-cfg", &[], 1, idle_pool_cfg_op),
+    ("pool-idle", &["--idle"], 0, |c| {
+        // lenient, as `jq 2>/dev/null` read it: a bad workflows answer joins as no runs, not an error
+        let wf = json::values(&c.stdin_text()?).into_iter().next();
+        lines(pool_idle(
+            &json_of(c, "--idle")?,
+            &wf.unwrap_or(Value::Null),
+        ))
+    }),
+    ("focus-projects", &[], 0, |c| {
+        Ok(text_out(&focus_projects(&c.stdin_text()?)))
+    }),
+];
+
+/// The knob's two lines, or exit 1 when the classes file is missing or sets no knob, as `jq -e` failed.
+fn idle_pool_cfg_op(c: &Call) -> Result<i32, String> {
+    let f = c.word(0, "a classes file")?;
+    Ok(
+        match c
+            .read_file("classes", f)
+            .ok()
+            .as_deref()
+            .and_then(idle_pool_cfg)
+        {
+            Some((pools, below)) => {
+                emit(format!("{pools}\n{below}"));
+                0
+            }
+            None => 1,
+        },
+    )
 }
 
 #[cfg(test)]

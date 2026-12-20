@@ -1,8 +1,17 @@
 //! pace.sh's depth 0 that reads a row or a number: the item classes that decide where a run may
 //! start (cluster, lease, workflow scope, short), the load pace, and whether another source has room.
+//!
+//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
+//! item-tag TAG                           exit 0 when the item's `tags` name TAG (pace.sh: needs:lease, needs:workflow-scope)
+//! cluster-item --projects LIST           exit 0 when the item's project is one of the words of LIST (pace.sh)
+//! short-item                             exit 0 when the item is marked `short` (pace.sh)
+//! over-pace --max M LOAD CORES [PEND]    exit 0 when LOAD plus PEND, per core, is over M (pace.sh)
+//! other-room --harnesses F < rows        exit 0 when a source a harness of F spends has room in the `claude-acct room --json` rows (pace.sh)
 
 use super::key_text;
-use crate::json::Value;
+use super::op::{item_is, verdict, Ops};
+use crate::call::{need, Call};
+use crate::json::{self, Value};
 
 /// A number as awk's `-v` hands it to arithmetic: its value, 0 for a text that is none (`inf` and
 /// `nan` are text to awk, so 0). Not awk's numeric-prefix read: the callers pass whole numbers.
@@ -61,6 +70,39 @@ pub fn other_room(rows: &Value, map: &Value) -> bool {
     each(rows.at("sources")).into_iter().any(|s| {
         s.at("room").at("ok") == &Value::Bool(true) && spent.iter().any(|n| *n == s.at("name"))
     })
+}
+
+pub(crate) const OPS: &Ops = &[
+    ("item-tag", &[], 1, |c| {
+        let tag = c.word(0, "a tag")?;
+        Ok(verdict(item_is(c, |it| has_tag(it, tag))?))
+    }),
+    ("cluster-item", &["--projects"], 0, |c| {
+        let list = need(c, "--projects")?;
+        Ok(verdict(item_is(c, |it| cluster_item(it, list))?))
+    }),
+    ("short-item", &[], 0, |c| {
+        Ok(verdict(item_is(c, short_item)?))
+    }),
+    ("over-pace", &["--max"], 3, over_pace_op),
+    ("other-room", &["--harnesses"], 0, other_room_op),
+];
+
+fn over_pace_op(c: &Call) -> Result<i32, String> {
+    let (load, cores) = (c.word(0, "a load")?, c.word(1, "cores")?);
+    let pending = c.words.get(2).map_or("0", String::as_str);
+    Ok(verdict(over_pace(load, cores, pending, need(c, "--max")?)))
+}
+
+fn other_room_op(c: &Call) -> Result<i32, String> {
+    // a map that cannot be read, or an empty answer, is no room, as `[ -r ] && [ -n ]` and jq -e read it
+    let Ok(map) = std::fs::read_to_string(need(c, "--harnesses")?) else {
+        return Ok(1);
+    };
+    let (map, rows) = (json::parse(map.trim()), json::parse(c.stdin_text()?.trim()));
+    Ok(verdict(
+        matches!((&rows, &map), (Some(r), Some(m)) if other_room(r, m)),
+    ))
 }
 
 #[cfg(test)]

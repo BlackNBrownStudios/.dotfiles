@@ -1,6 +1,12 @@
 //! The fleet's workers as `fleet-dispatch hosts` shows them and the hosts snapshot carries them:
 //! each `host_rows` line as the line a human reads, and each worker's session failure rate.
+//!
+//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
+//! hosts-text                             host_rows' JSON lines -> one line a worker (hosts.sh)
+//! host-fails --days N [--me H --ten E]   `agent-queue list --json --state done` -> each worker's failure rate; `{}` for a list that does not read (hosts.sh)
 
+use super::op::{int, Ops};
+use crate::call::{emit, Call};
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
@@ -146,6 +152,28 @@ pub fn host_fails(items: &[Value], since: &str, me: &str, ten: Option<&Value>) -
         out.push((me.into(), r));
     }
     Value::Obj(out)
+}
+
+pub(crate) const OPS: &Ops = &[
+    ("hosts-text", &[], 0, |c| {
+        print!("{}", hosts_text(&json::values(&c.stdin_text()?)));
+        Ok(0)
+    }),
+    ("host-fails", &["--days", "--me", "--ten"], 0, host_fails_op),
+];
+
+fn host_fails_op(c: &Call) -> Result<i32, String> {
+    let since = clock::utc_z(clock::now_f64() as i64 - int(c, "--days")? * 86_400);
+    let ten = c.flag("--ten").and_then(json::tonumber);
+    let items: Result<Vec<Value>, usize> = json::stream(&c.stdin_text()?)
+        .map(|v| v.map(|v| v.0))
+        .collect();
+    let out = match items {
+        Ok(items) => host_fails(&items, &since, c.flag("--me").unwrap_or(""), ten.as_ref()),
+        Err(_) => Value::Obj(Vec::new()),
+    };
+    emit(out.to_json());
+    Ok(0)
 }
 
 #[cfg(test)]

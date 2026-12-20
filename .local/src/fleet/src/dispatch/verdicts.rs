@@ -4,8 +4,21 @@
 //! verdicts.sh's `judge` and `judge_ask`.
 //!
 //! The fix tries a row has left (settle.sh's cmd_row_tries, the `row-tries` verb, plan P127).
+//!
+//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
+//! judge-schema --schema FILE --n N --rules JSON --caps JSON   the schema held to the call's rows (verdicts.sh)
+//! judge-missing --got FILE < rows        each row (JSON lines) no verdict line of FILE names (verdicts.sh)
+//! capability-names [CLASS...] < keys     the JSON array a verdict's `capability` is one of (verdicts.sh)
+//! judge-acts --doc FILE                  the prompt's block of the human-only acts capabilities doc FILE lists, or nothing (verdicts.sh)
+//! judge-rows --rows FILE --call ID --rules JSON --caps JSON --policy SIG < reply
+//!                                        the verdict lines the judge's reply yields for the rows of FILE (verdicts.sh)
+//! verdict-errors --reason R --call ID --policy SIG < rows   an error verdict line for each row (verdicts.sh)
 
+use super::op::{json_of, lines, text_out, Ops};
+use crate::call::{emit, need, Call};
+use crate::clock;
 use crate::json::{self, Value};
+use std::path::Path;
 
 /// jq's `a + b` where `b` is an object: null is `b`, an object takes each key of `b`.
 fn plus(a: Value, b: Value) -> Result<Value, String> {
@@ -293,6 +306,70 @@ pub fn acts_block(acts: &[(String, String)]) -> String {
         "\n\n## Human-only acts (capabilities.md)\n\n{}",
         list.join("\n")
     )
+}
+
+pub(crate) const OPS: &Ops = &[
+    (
+        "judge-schema",
+        &["--schema", "--n", "--rules", "--caps"],
+        0,
+        judge_schema,
+    ),
+    ("judge-missing", &["--got"], 0, |c| {
+        let got = c.read_file("verdicts", need(c, "--got")?)?;
+        lines(missing(&c.stdin_text()?, &got))
+    }),
+    ("capability-names", &[], usize::MAX, |c| {
+        emit(capability_names(&c.stdin_text()?, &c.words));
+        Ok(0)
+    }),
+    ("judge-acts", &["--doc"], 0, |c| {
+        let acts = agent_core::capabilities::acts(Path::new(need(c, "--doc")?));
+        Ok(text_out(&acts_block(&acts)))
+    }),
+    (
+        "judge-rows",
+        &["--rows", "--call", "--rules", "--caps", "--policy"],
+        0,
+        judge_rows,
+    ),
+    (
+        "verdict-errors",
+        &["--reason", "--call", "--policy"],
+        0,
+        |c| lines(errors(&c.stdin_text()?, need(c, "--reason")?, &stamp(c)?)),
+    ),
+];
+
+/// The stamp of a judge call's lines: now, and the call's `--policy` and `--call`.
+fn stamp(c: &Call) -> Result<Stamp<'_>, String> {
+    Ok(Stamp {
+        at: clock::local_is(clock::now()),
+        policy: need(c, "--policy")?,
+        call: need(c, "--call")?,
+    })
+}
+
+fn judge_rows(c: &Call) -> Result<i32, String> {
+    let rows = c.read_file("rows", need(c, "--rows")?)?;
+    lines(judged(
+        &c.stdin_text()?,
+        &rows,
+        &json_of(c, "--rules")?,
+        &json_of(c, "--caps")?,
+        &stamp(c)?,
+    ))
+}
+
+fn judge_schema(c: &Call) -> Result<i32, String> {
+    let schema_text = c.read_file("schema", need(c, "--schema")?)?;
+    emit(schema(
+        &schema_text,
+        json_of(c, "--n")?,
+        &json_of(c, "--rules")?,
+        json_of(c, "--caps")?,
+    )?);
+    Ok(0)
 }
 
 #[cfg(test)]

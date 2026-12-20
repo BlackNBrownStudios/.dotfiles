@@ -1,6 +1,11 @@
 //! restore.sh's depth 0: which item a restored Claude conversation still owns.
+//!
+//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
+//! newest-owner ID                        the item back when Claude ID is its newest session, else nothing (restore.sh)
 
-use crate::json::Value;
+use super::op::Ops;
+use crate::call::{emit, Call};
+use crate::json::{self, Value};
 
 /// True when `id` is the item's newest Claude (the last word of `sessions`). An item dispatch
 /// restarted after a server death has a later Claude, so its earlier conversation on the lost record
@@ -15,6 +20,18 @@ pub fn newest_owner(it: &Value, id: &str) -> bool {
     };
     matches!(it, Value::Obj(_) | Value::Null)
         && words.split(' ').rfind(|w| !w.is_empty()) == Some(id)
+}
+
+pub(crate) const OPS: &Ops = &[("newest-owner", &[], 1, newest_owner_op)];
+
+fn newest_owner_op(c: &Call) -> Result<i32, String> {
+    let id = c.word(0, "a claude id")?;
+    // jq's errors went to /dev/null: a text that is no JSON owns nothing
+    let text = c.stdin_text()?;
+    if let Some(it) = json::parse(text.trim()).filter(|it| newest_owner(it, id)) {
+        emit(it.to_json());
+    }
+    Ok(0)
 }
 
 #[cfg(test)]

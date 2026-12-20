@@ -9,6 +9,7 @@ pub mod hosts;
 pub mod ladder;
 pub mod launch;
 pub mod ledgers;
+pub(crate) mod op;
 pub mod pace;
 pub mod pass_log;
 pub mod restore;
