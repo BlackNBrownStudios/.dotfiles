@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-queue lib/holds.sh: the one-line wrappers of the Rust hold, gate, gate-writer and admission ops (src/queue/hold.rs, gate.rs, writers.rs, admit.rs: start_gate, pending_gates, add_gates, cmd_gate, check_tags, pull_ok ...), and the ask and PR reads the verbs share.
+# agent-queue lib/holds.sh: the one-line wrappers of the Rust hold, gate, gate-writer and admission ops (src/queue/hold.rs, gate.rs, writers.rs, admit.rs: start_gate, pending_gates, add_gates, cmd_gate, check_tags, pull_ok ...), and the ask reads the verbs share.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # hold_call <op> <arg>... -- a hold, gate or items op of the store core with the world it reads: the programs and
@@ -16,8 +16,8 @@ hold_call() {
 # hold_store and gate_store read its exit; items_call (lib/core.sh) hands fd 8 over to an op that lets it go itself.
 hold_run() { hold_call "$@" 8>&-; }
 
-# hold_store <op> <arg>... -- a hold op of the store core (src/queue/hold.rs: hold-for, pr-state,
-# pr-state-now, hold-pending). No hold op answers no, so exit 1 is fatal too: a failed evaluation must never
+# hold_store <op> <arg>... -- a hold op of the store core (src/queue/hold.rs: hold-for,
+# hold-pending). No hold op answers no, so exit 1 is fatal too: a failed evaluation must never
 # read as no hold.
 hold_store() {
   hold_run "$@" || { local rc=$?; store_rc "$((rc == 1 ? 2 : rc))"; }
@@ -114,12 +114,6 @@ dead_ask_tag() {
   done
   return 0
 }
-
-# pr_state <owner/repo#N> [now] -> the PR's state (MERGED, OPEN, CLOSED), or nothing when its forge cannot say,
-# cached as src/queue/hold.rs pr_state says (MERGED for good, any other answer AQ_PR_TTL seconds). With `now`, for a proof that
-# it merged (move's landed_ref in fleet src/queue/moveverbs.rs, drop --done-by), only a cached MERGED answers and any other state is read from its forge now
-# (pr_state_now). Why: a cached OPEN from just before the merge refused every close for its TTL (ar-10270).
-pr_state() { hold_store "pr-state${2:+-now}" "$1"; }
 
 # gate_row <row> <profile> <lane> <tag>... -- add those gate tags to the board row through notes
 # (`ptask tag --add`), as unstart_row writes it (fleet src/queue/setrows.rs). Fails when notes does, with the command in GATE_HINT.

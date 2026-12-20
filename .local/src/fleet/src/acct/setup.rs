@@ -4,9 +4,10 @@
 //! The probe: claude -p "Reply with the word ok" --model haiku, on the new token, so a token that
 //! cannot run a call is never stored (PIPELINES.md lists it under this file).
 
-use super::accounts::{shell_quote, which, write_new, Ctx};
+use super::accounts::{which, write_new, Ctx};
 use super::token::{acct_token, rbw_get, rbw_unlocked, TOKEN_ENTRY, TOKEN_HEAD};
 use crate::clock;
+use agent_core::conf::shell_quote;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};

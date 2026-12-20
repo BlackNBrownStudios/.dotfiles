@@ -251,7 +251,7 @@ load 'common'
     run "$AGENT_ASK" show "$id"
     assert_line 'status: pending'
     assert_line 'answer: '
-    "$AGENT_ASK" cancel "$id" 2>/dev/null
+    "$AGENT_ASK" drop "$id" 2>/dev/null
   done
   # Negative controls: the option alone, its card number, or the option leading a clause answers.
   for msg in "rows" "2" "Rows." "option 2" "i'd pick rows" "rows, but skip hc-507" "thanks for the sheet. rows" \

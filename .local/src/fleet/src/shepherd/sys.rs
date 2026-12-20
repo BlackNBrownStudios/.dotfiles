@@ -1,10 +1,8 @@
-//! The processes the shepherd runs: a command's exit code and output, a command on a pane's
-//! machine (a fleet worker's over fleet-host-run, the one ssh path), and the shared bash libs it
-//! calls through `acct::park::sys`'s bridges.
+//! The processes the shepherd runs: a command's exit code and output, and a command on a pane's
+//! machine (a fleet worker's over fleet-host-run, the one ssh path).
 
 use super::Ctx;
 use crate::acct::accounts::env_set;
-use crate::acct::park::sys::bridge_out;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -61,19 +59,6 @@ pub fn run_err(mut c: Command) -> Out {
             out: String::new(),
         },
     }
-}
-
-/// prom.sh's `prom_q <query>`: Err("lib") when the reader cannot be read (PROM_LIB, else the
-/// stowed lib), Err("query") when the query fails.
-pub fn prom_q(query: &str) -> Result<String, &'static str> {
-    let lib = match std::env::var("PROM_LIB") {
-        Ok(l) if !l.is_empty() => PathBuf::from(l),
-        _ => PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/lib/prom.sh"),
-    };
-    if std::fs::File::open(&lib).is_err() {
-        return Err("lib");
-    }
-    bridge_out(&lib, "prom_q", &[query], &[]).ok_or("query")
 }
 
 /// Its stdout and stderr as one text, in the order written: `$(cmd 2>&1)`.

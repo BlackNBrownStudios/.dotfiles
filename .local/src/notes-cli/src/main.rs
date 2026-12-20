@@ -139,7 +139,7 @@ enum Cmd {
     /// Rebuild today's refs index and point today's note's `## Refs` at it
     LinkRefs,
     /// Agent reports for the human, one per file in `inbox/<date>/`: add (or revise), list
-    /// across days, mark read, archive past days
+    /// across days, show, edit, drop and restore one, mark read, archive past days
     Report {
         #[command(subcommand)]
         sub: report::Cmd,

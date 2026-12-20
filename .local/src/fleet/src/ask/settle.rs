@@ -362,10 +362,27 @@ fn return_one(env: &Env, f: &Path, all: bool, dry: bool) -> Result<Option<String
     }
 }
 
-/// `cancel <id> [reason...]`: close the ask as cancelled, ending the hold of a routed one.
-pub fn cancel(env: &Env, args: &[String]) -> state::Said {
+/// `drop <id> [reason...]`: close the ask as cancelled, stamped with who dropped it, ending the
+/// hold of a routed one. The stored status stays `cancelled`, which every reader and board keys on.
+pub fn drop(env: &Env, args: &[String]) -> state::Said {
     let id = args.first().map_or("", String::as_str);
-    unroute::close(env, "cancelled", id, args.get(1..).unwrap_or_default())
+    let by = who(&agent_core::caller::current());
+    unroute::close(
+        env,
+        "cancelled",
+        (id, &by),
+        args.get(1..).unwrap_or_default(),
+    )
+}
+
+/// Who a drop is stamped by: `human` at a terminal, else the queue item the caller works, else
+/// `agent` (the notes line stores stamp theirs the same way).
+fn who(c: &agent_core::caller::Caller) -> String {
+    match c.kind {
+        agent_core::caller::Kind::Human => "human".into(),
+        _ if !c.item.is_empty() => c.item.clone(),
+        _ => "agent".into(),
+    }
 }
 
 #[cfg(test)]

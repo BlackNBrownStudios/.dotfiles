@@ -417,7 +417,7 @@ outcomes_cli() {
 
 @test "count drops when an ask is cancelled" {
   local id; id="$(post demo 'a?')"
-  "$AGENT_ASK" cancel "$id" 2>/dev/null
+  "$AGENT_ASK" drop "$id" 2>/dev/null
   run "$AGENT_ASK" count demo
   assert_output '0'
 }

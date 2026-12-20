@@ -489,7 +489,7 @@ sweep_setup() {
   local r i=0
   r="$(for x in "$@"; do read -r e b id k <<<"$x"; runner "slot-$((i += 1))" "$e" "$b" "$id" "${k:-unity}"; done | jq -sc .)"
   export STUB_RUNNERS="$r"
-  cat > "$PROM_LIB" <<'STUB'
+  prom_stub <<'STUB'
 prom_q() {
   [ -z "${STUB_PROM_FAIL:-}" ] || return 1
   echo "$1" >> "$HOME/prom.calls"
@@ -574,7 +574,7 @@ STUB
 # fault), STUB_AFTER_FORCE=job gives run 1 a job and =down fails its read once force-cancel was
 # called on it, and STUB_GH_DOWN fails every run read.
 ghost_setup() {
-  cat > "$PROM_LIB" <<'STUB'
+  prom_stub <<'STUB'
 prom_q() {
   [ -z "${STUB_PROM_FAIL:-}" ] || return 1
   echo "$1" >> "$HOME/prom.calls"

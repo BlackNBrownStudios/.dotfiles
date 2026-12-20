@@ -361,6 +361,8 @@ final_item() {
   [ ! -s "$NOTIFY" ]
   run cut -f1,3 "$XDG_STATE_HOME/agentctl/triage-spent"
   assert_output "$(cause_of)"$'\t'
+  # a cause of one key lists that key as its only member
+  assert_equal "$(cut -f4 "$XDG_STATE_HOME/agentctl/triage-spent")" "$(cut -f2 "$XDG_STATE_HOME/agentctl/triage-spent")"
   run "$SUBJECT" ledger
   assert_line 'reds_spent=1'
   # it named a step only the human can take: one ask, for its family, with options and that key
@@ -373,7 +375,7 @@ final_item() {
   run grep -c '^post ' "$ASKLOG"
   assert_output 1
   run cat "$ASKLOG"
-  assert_output --regexp "^post --project agent-runtime --blocker fleet-bench/triage:$(cause_of) --context Red .*outlasted ar-1,ar-2,ar-3,ar-4, the last, ar-4, a root-cause pass on opus"
+  assert_output --regexp "^post --file-answer --project agent-runtime --blocker fleet-bench/triage:$(cause_of) --context Red .*outlasted ar-1,ar-2,ar-3,ar-4, the last, ar-4, a root-cause pass on opus"
   assert_line 'capability: sudo-workstation'
   assert_line 'What ar-4 found: capability: sudo-workstation run the lock-cleanup play as root'
   assert_line --regexp '^What the watch says now: \(no watch output\) --options do=.*\|wait=.*7-day window.*\|drop=.* --recommend do --why .* Red "alpha error [^"]*" needs a step only you can take \(sudo-workstation\): do it, wait or drop\?$'
@@ -421,10 +423,10 @@ final_item() {
   run cat "$PLOG"
   assert_output --regexp ' escalate retry:ar-1,ar-2,ar-3,ar-4 --raw '
   run cat "$ASKLOG"
-  assert_line --index 1 --regexp '^cancel Ask123 the red cleared or agents are trying it again'
+  assert_line --index 1 --regexp '^drop Ask123 the red cleared or agents are trying it again'
   run "$SUBJECT" ledger
   assert_line 'reds_spent=0'
-  # the next pass has no ask left to cancel
+  # the next pass has no ask left to drop
   : > "$ASKLOG"
   TRIAGE_FIX_TRIES=4 run "$SUBJECT_TRIAGE" triage
   [ ! -s "$ASKLOG" ]
@@ -532,11 +534,11 @@ final_item() {
   # host 5 cleared: the ask hosts 1-4 still share is not cancelled
   : > "$ASKLOG"
   run triage_spent_write "$(head -n 4 <<<"$spent")"$'\n'
-  run grep -c '^cancel ' "$ASKLOG"
+  run grep -c '^drop ' "$ASKLOG"
   assert_output 0
   # NEGATIVE CONTROL: the last of them cleared, so the ask needs the human no longer
   run triage_spent_write ''
-  run grep -c '^cancel Ask123 ' "$ASKLOG"
+  run grep -c '^drop Ask123 ' "$ASKLOG"
   assert_output 1
   # a post agent-ask routes to a sheet row (a physical step) keeps the routed ask's id (ar-8573)
   printf '#!/usr/bin/env bash\n[ "$1" != capability-keys ] || exec ask-stub "$@"\necho "agent-ask post: no ask filed: an action is the human'"'"'s to do. Filed sheet row hc-1. Ask Phy123 stands for it while the row is open; work that needs it waits on that ask." >&2\nexit 2\n' > "$SANDBOX/bin/ask-route"
@@ -1322,4 +1324,16 @@ final_item() {
   assert_success
   run grep -c 'What the watch says now: (no watch output)' "$ASKLOG"
   assert_output 1
+}
+
+# 2026-12-20 (ar-10761): the spent line named one key of its cause, so fleet-dispatch suggest told the cause's other rows "triage queues it".
+@test "triage: the spent file lists every key of a spent cause in a 4th column; a key of no cause is its own" {
+  log_triage_setup
+  source "$SUBJECT_TRIAGE"
+  local routed spent
+  routed=$'k1\t_\t_\tagent\tc1\t-\nk2\t_\t_\tagent\tc1\t-\nk1\t_\t_\tagent\tc1\t-\nk3\t_\t_\tagent\t-\t-'
+  spent=$'c1\tk1\tA1\nk3\tk3\t'
+  run triage_spent_write "$spent" "$routed"   # run: its first read of a missing spent file returns 2 under bats' set -e
+  run cat "$TRIAGE_SPENT_FILE"
+  assert_output $'c1\tk1\tA1\tk1\037k2\nk3\tk3\t\tk3'
 }

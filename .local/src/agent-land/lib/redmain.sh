@@ -30,7 +30,7 @@ red_main_gate() {
       ;;
     1)
       # A re-run of a PR already queued holds nothing: the entry is in, and "not enqueued" would be false.
-      if [ "$said" -eq 0 ] && id=$(pr_queued_id) && [ -n "$id" ]; then
+      if [ "$said" -eq 0 ] && id=$(queue_op pr-queued-id) && [ -n "$id" ]; then
         echo "red-main: $base reads red, but #$pr is already in its merge queue, so nothing is held"
         return 0
       fi
