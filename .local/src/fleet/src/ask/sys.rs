@@ -331,7 +331,7 @@ impl Ctx {
         }
         use agent_core::shlib::{colour, judge_words};
         let shared = [
-            ("EX_BUDGET", crate::call::EX_TEMPFAIL.to_string()),
+            ("EX_BUDGET", crate::EX_TEMPFAIL.to_string()),
             ("JUDGE_HARD_STOPS", judge_words("HARD_STOPS")),
             ("JUDGE_LEVELS", judge_words("LEVELS")),
             ("FLEET_HOST", host()),
@@ -340,7 +340,8 @@ impl Ctx {
                 crate::calls::path().to_string_lossy().into_owned(),
             ),
         ];
-        let palette = ["C_BOLD", "C_DIM", "C_INP", "C_SEL", "C_ERR", "C_OFF"].map(|c| (c, colour(c)));
+        let palette =
+            ["C_BOLD", "C_DIM", "C_INP", "C_SEL", "C_ERR", "C_OFF"].map(|c| (c, colour(c)));
         for (k, v) in shared.into_iter().chain(palette) {
             vars.insert(k.to_string(), v);
         }

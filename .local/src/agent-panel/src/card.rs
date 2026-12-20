@@ -72,7 +72,13 @@ pub fn card(d: &Dialog, who: &str, plan: Plan, color: bool, width: usize) -> Str
     use std::fmt::Write;
     // The panels' palette (panel-palette.sh): ANSI indices, so a theme swap recolours the card.
     // The heading is the needs-you yellow, as the same ask's card in agent-ask.
-    let code = |name: &str| if color { agent_core::shlib::palette_code(name) } else { String::new() };
+    let code = |name: &str| {
+        if color {
+            agent_core::shlib::palette_code(name)
+        } else {
+            String::new()
+        }
+    };
     let (bold, head, dim, off) = (code("C_BOLD"), code("C_INP"), code("C_DIM"), code("C_OFF"));
     let mut s = String::new();
     let _ = match d.kind {

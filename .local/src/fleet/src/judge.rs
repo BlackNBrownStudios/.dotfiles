@@ -225,8 +225,8 @@ fn human_only_said(ds: &[Value]) -> Value {
         let ext = met(d, "external")
             .truthy()
             .then(|| d.at("external").at("evidence").clone());
-        let rev = (!met(d, "reversible").truthy())
-            .then(|| d.at("reversible").at("evidence").clone());
+        let rev =
+            (!met(d, "reversible").truthy()).then(|| d.at("reversible").at("evidence").clone());
         ext.into_iter().chain(rev)
     }))
 }
@@ -240,7 +240,11 @@ fn rule_said(ds: &[Value], by: Option<&String>, is_human: impl Fn(&str) -> bool)
                 None => true,
                 Some(b) => met(d, b) == &Value::Bool(is_human(b)),
             })
-            .map(|d| d.at(by.map_or("grounded", String::as_str)).at("evidence").clone()),
+            .map(|d| {
+                d.at(by.map_or("grounded", String::as_str))
+                    .at("evidence")
+                    .clone()
+            }),
     )
 }
 
@@ -287,10 +291,7 @@ pub fn derive(reply: &str) -> Option<Value> {
         .map(String::as_str)
         .collect();
     Some(Value::obj(vec![
-        (
-            "rule",
-            by.map_or_else(|| v.at("type").clone(), |b| s(b)),
-        ),
+        ("rule", by.map_or_else(|| v.at("type").clone(), |b| s(b))),
         ("answerable", Value::Bool(by.is_none())),
         ("type", v.at("type").clone()),
         ("met", s(&met_all.join(" "))),
@@ -461,7 +462,11 @@ pub fn langfuse_events(calls: &str, since: i64, mark: i64, verdicts: &str) -> Ve
                             ("dataType", s("CATEGORICAL".into())),
                             (
                                 "comment",
-                                s(format!("{}: {}", v.at("rule").text(), v.at("reason").text())),
+                                s(format!(
+                                    "{}: {}",
+                                    v.at("rule").text(),
+                                    v.at("reason").text()
+                                )),
                             ),
                             ("metadata", meta),
                         ]),
@@ -493,12 +498,20 @@ mod tests {
         std::fs::write(&p, POLICY).unwrap();
         let ps = p.to_str().unwrap();
         assert_eq!(rules(&p), ["gate", "fleet-scope"]);
-        assert_eq!(floor(ps, "Judge authority"), ["capabilities.sh", "Policy.md"]);
+        assert_eq!(
+            floor(ps, "Judge authority"),
+            ["capabilities.sh", "Policy.md"]
+        );
         assert_eq!(floor(ps, "Fleet floor"), ["fleet-dispatch"]);
         assert!(floor("", "Fleet floor").is_empty());
         assert!(floor(d.join("gone").to_str().unwrap(), "Fleet floor").is_empty());
         assert_eq!(
-            floor_hit(ps, "edit POLICY.MD now", &["Fleet floor", "Judge authority"]).as_deref(),
+            floor_hit(
+                ps,
+                "edit POLICY.MD now",
+                &["Fleet floor", "Judge authority"]
+            )
+            .as_deref(),
             Some("Policy.md")
         );
         assert_eq!(floor_hit(ps, "nothing", &["Judge authority"]), None);
@@ -523,20 +536,41 @@ mod tests {
         assert_eq!(l, "critical");
         assert!(e.contains("touches .local/lib/capabilities.sh, a Judge authority name in"));
         let (l, e) = lv(r#"{"tags":"x ask:abc=b"}"#, "a.sh").unwrap();
-        assert_eq!((l.as_str(), e.as_str()), ("critical", "it carries out ask abc, which the judge flagged human-only: it ships"));
+        assert_eq!(
+            (l.as_str(), e.as_str()),
+            (
+                "critical",
+                "it carries out ask abc, which the judge flagged human-only: it ships"
+            )
+        );
         let (l, _) = lv(r#"{"from":"ask:zzz"}"#, "src/fleet-dispatch/x").unwrap();
         assert_eq!(l, "fleet");
         let (l, e) = lv("not json", "a.sh").unwrap();
-        assert_eq!((l.as_str(), e.as_str()), ("repo", "no floor name in the diff"));
+        assert_eq!(
+            (l.as_str(), e.as_str()),
+            ("repo", "no floor name in the diff")
+        );
         assert!(work_level(d.join("gone").to_str().unwrap(), &asks, "{}", "a").is_none());
         let _ = std::fs::remove_dir_all(d);
     }
 
     fn decision(level: &str, external: bool, reversible: bool) -> String {
-        let crit: Vec<String> = ["knowledge", "taste", "unclear-ask", "against-precedent", "fleet-scope", "grounded"]
-            .iter()
-            .map(|c| format!("\"{c}\":{{\"met\":{},\"evidence\":\"{c} ev\"}}", *c == "grounded"))
-            .collect();
+        let crit: Vec<String> = [
+            "knowledge",
+            "taste",
+            "unclear-ask",
+            "against-precedent",
+            "fleet-scope",
+            "grounded",
+        ]
+        .iter()
+        .map(|c| {
+            format!(
+                "\"{c}\":{{\"met\":{},\"evidence\":\"{c} ev\"}}",
+                *c == "grounded"
+            )
+        })
+        .collect();
         format!(
             "{{{},\"external\":{{\"met\":{external},\"evidence\":\"ext ev\"}},\"reversible\":{{\"met\":{reversible},\"evidence\":\"rev ev\"}},\"impact\":{{\"level\":\"{level}\",\"evidence\":\"{level} ev\"}}}}",
             crit.join(",")
@@ -591,7 +625,9 @@ mod tests {
             vs[0],
             r#"{"agent":"ask-judge","subject":"b","project":"p","value":"answer","rule":"","reason":"","level":"","judge_call":"c1","at":"2026-12-07T13:00:05-0800"}"#
         );
-        assert!(vs[1].contains(r#""subject":"q/agent/k""#) && vs[1].contains(r#""level":"tier 2""#));
+        assert!(
+            vs[1].contains(r#""subject":"q/agent/k""#) && vs[1].contains(r#""level":"tier 2""#)
+        );
         let calls = "{\"id\":\"c1\",\"session_id\":\"s1\"}\n{\"id\":\"c3\"}\n";
         let ev = langfuse_events(calls, 0, 0, &vs.join("\n"));
         assert_eq!(ev.len(), 1, "{ev:?}");

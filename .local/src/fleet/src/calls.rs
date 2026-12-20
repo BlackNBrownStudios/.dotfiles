@@ -6,8 +6,8 @@
 //! capped at calls.sh's CALLS_RAW_MAX.
 
 use crate::json::{self, Value};
-use std::io::Write;
 use crate::var;
+use std::io::Write;
 use std::path::PathBuf;
 
 /// `AGENTCTL_CALLS`, else `${XDG_STATE_HOME:-~/.local/state}/agentctl/calls.jsonl`.
@@ -159,18 +159,20 @@ pub fn print_line(harness: &str, id: &str, ms: i64, rc: i32, r: &Value, text: &s
         ),
         (
             "gen_ai.usage.output_tokens",
-            usage.or("output_tokens", usage.at("completion_tokens")).clone(),
+            usage
+                .or("output_tokens", usage.at("completion_tokens"))
+                .clone(),
         ),
-        ("cache_read_tokens", usage.at("cache_read_input_tokens").clone()),
+        (
+            "cache_read_tokens",
+            usage.at("cache_read_input_tokens").clone(),
+        ),
         (
             "cache_write_tokens",
             usage.at("cache_creation_input_tokens").clone(),
         ),
         ("cost_usd", r.at("total_cost_usd").clone()),
-        (
-            "raw",
-            s(chars(text, agent_core::shlib::calls_raw_max())),
-        ),
+        ("raw", s(chars(text, agent_core::shlib::calls_raw_max()))),
     ])
     .to_json()
 }
@@ -178,7 +180,11 @@ pub fn print_line(harness: &str, id: &str, ms: i64, rc: i32, r: &Value, text: &s
 /// The model the reply names: the first of its `modelUsage` keys, else its `model`.
 fn response_model(r: &Value) -> Value {
     match r.at("modelUsage") {
-        Value::Obj(kv) => kv.iter().map(|(k, _)| k.as_str()).min().map(|k| s(k.into())),
+        Value::Obj(kv) => kv
+            .iter()
+            .map(|(k, _)| k.as_str())
+            .min()
+            .map(|k| s(k.into())),
         _ => None,
     }
     .unwrap_or_else(|| r.at("model").clone())
@@ -198,7 +204,11 @@ fn is_error(r: &Value) -> Value {
 /// `agent-core calls record`: the reply printed, its line appended, and the exit the call ends
 /// with: calls.sh's CALLS_RC_CAPPED for one that stopped at its per-call cap, else `rc`.
 pub fn record(harness: &str, id: &str, ms: i64, rc: i32, out: &str) -> (String, i32) {
-    let id = if id.is_empty() { new_id() } else { id.to_string() };
+    let id = if id.is_empty() {
+        new_id()
+    } else {
+        id.to_string()
+    };
     let (text, r) = reply(out);
     append(&print_line(harness, &id, ms, rc, &r, &text));
     let capped = r.at("subtype") == &Value::Str("error_max_budget_usd".into());

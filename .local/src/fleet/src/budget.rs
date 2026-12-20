@@ -7,8 +7,8 @@
 
 use crate::json;
 use crate::proof::{self, Env};
-use agent_core::shlib;
 use crate::var;
+use agent_core::shlib;
 use std::path::PathBuf;
 
 /// `$X`, else budget.sh's BUDGET_DEFAULT_<key>.
@@ -161,13 +161,13 @@ pub fn conf(name: &str) -> [String; 3] {
     let paths = agent_core::settings::Paths::from_env(&repo);
     let settings = agent_core::settings::Settings::load(paths.clone())
         .unwrap_or_else(|_| agent_core::settings::Settings::empty(paths));
-    KEYS.map(|k| {
-        match settings.override_of(&format!("runner.{name}.{k}")) {
+    KEYS.map(
+        |k| match settings.override_of(&format!("runner.{name}.{k}")) {
             Err(_) => "0".into(),
             Ok(Some(v)) if !v.is_empty() => v,
             Ok(_) => kv.get(k).cloned().unwrap_or_default(),
-        }
-    })
+        },
+    )
 }
 
 /// Why `name` is over its day or hour cap ([`caps`]), None when it may call.
