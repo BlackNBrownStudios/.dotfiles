@@ -17,7 +17,7 @@ pub(crate) enum InboxCmd {
     Archive {
         /// A specific capture filename (or path) to archive
         target: Option<String>,
-        /// Archive everything stale (age ≥ 14d)
+        /// Archive everything stale (age >= 14d)
         #[arg(long)]
         stale: bool,
         /// Archive every dated capture before YYYY-MM-DD
