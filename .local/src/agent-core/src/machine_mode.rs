@@ -1,6 +1,8 @@
 //! The machine mode in force and the level it sets, for the readers that scale their start limits
-//! by it: claude-acct's room in process, and fleet-dispatch and the machine-mode CLI through
-//! `agent-core machine-mode`, which `.local/lib/machine-mode.sh`'s wrappers call. Both read
+//! by it: claude-acct's room in process, and fleet-dispatch through `agent-core machine-mode
+//! scale`, which `.local/lib/machine-mode.sh`'s level_scale calls. The lib keeps its own mode and
+//! level read for hosts with no fleet build, pinned to `mode` and `level` here by
+//! `tests/unit/machine_level.bats`. Both read
 //! `.config/machine-mode/{modes,levels}`, here built in (`MACHINE_MODE_MODES` and
 //! `MACHINE_MODE_LEVELS` name another file, as they do for the lib). The mode is the state file's
 //! `MACHINE_MODE` (`MACHINE_MODE_STATE`, else the store's `machine-mode.env`), or the modes

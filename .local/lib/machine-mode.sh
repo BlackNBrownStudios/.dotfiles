@@ -3,9 +3,8 @@
 #
 # machine-mode.sh - the machine mode in force, the level it sets and the clock hours, for every
 # script that reads them: machine-mode (the one writer of the mode) and fleet-dispatch, which scales
-# its start limit by the level where it reads it. The mode, its level and the scaling are
-# agent_core::machine_mode, through `agent-core machine-mode` (current_mode, machine_level,
-# level_scale below); claude-acct calls the same module in process.
+# its start limit by the level where it reads it. The scaling is agent_core::machine_mode, through
+# `agent-core machine-mode scale` (level_scale below); claude-acct calls the same module in process.
 #
 # The clock: the hours file names the day's parts, each a window and the mode it runs in.
 #
@@ -14,10 +13,11 @@
 # the levels file; the confs keep their own numbers as the mid baseline. Usage and
 # troubleshooting: .local/src/docs/machine-mode.md
 #
-# The rest stays bash (keep: the writer CLI's own reads of the modes, hours and state files, and
-# of fleet-presence, which no Rust reader shares). A host with no fleet binary runs no reader of
-# the level (fleet-dispatch and claude-acct are the fleet binary), so there the three wrappers
-# fail with 127 and the build hint, never a second copy of the mode rules in bash.
+# The rest stays bash (keep: the writer CLI's own reads of the modes, hours and state files, of
+# fleet-presence, and current_mode and machine_level). The CLI and machine-clock.timer run on every
+# host, one with no fleet binary included, so the mode and level read there needs no build;
+# machine_level.bats pins both to `agent-core machine-mode mode` and `level`. Only fleet-dispatch,
+# a fleet host, scales by the level, so level_scale fails with 127 and the build hint without one.
 
 # shellcheck source=agent-store.sh
 declare -F store_dir >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
@@ -74,10 +74,18 @@ _mm_core() {
 }
 
 # current_mode -> the mode in force
-current_mode() { _mm_core mode; }
+current_mode() {
+  local m
+  m="$(state_value MACHINE_MODE)"
+  if [ -n "$m" ] && mode_row "$m" >/dev/null; then printf '%s' "$m"; else mode_names | tail -1; fi
+}
 
 # machine_level -> the current mode's level, mid when its row names none
-machine_level() { _mm_core level; }
+machine_level() {
+  local l
+  l="$(mode_row "$(current_mode)" | cut -sd'|' -f2)"
+  printf '%s' "${l:-mid}"
+}
 
 # level_scale KEY VALUE [KEY VALUE ...] -> each VALUE scaled by the current level's factor for
 # its KEY, space-separated. A factor of 1 or a key with no column returns the value as given; an

@@ -6,7 +6,7 @@
 # once; a hand mode holds inside its part, and past a boundary while the human is here; a quiet
 # tick exits 0, a held hand mode 75, a state file it cannot write 1 and an unreadable hours file 2
 # (the unit's result, and which it retries); machine-clock.timer fires at the start of each part of
-# the shipped hours file and is enabled.
+# the shipped hours file and is enabled. All of it runs on a host with no agent-core build.
 # agent-hold is the real one against a sandbox hold dir, so its list format is pinned too.
 
 setup() {
@@ -191,6 +191,28 @@ hours_fixture() {
       [ "$n" = 1 ] || { echo "$t is in $n parts"; exit 1; }
     done; done' _ "$REPO_ROOT/.local/lib/machine-mode.sh"
   assert_success
+}
+
+@test "on a host with no agent-core build the status, a switch and the clock still read and write the mode" {
+  local d keep=
+  rm -f "$SANDBOX/bin/agent-core"
+  IFS=: read -ra dirs <<< "$PATH"
+  for d in "${dirs[@]}"; do [ -x "$d/agent-core" ] || keep="${keep:+$keep:}$d"; done
+  export PATH="$keep"
+  ! command -v agent-core >/dev/null || fail "agent-core still on PATH"
+  run "$MM"
+  assert_success
+  assert_line "mode: open"
+  assert_line "level: mid"
+  run "$MM" reserved
+  assert_success
+  assert_equal "$(state MACHINE_MODE)" reserved
+  rm -f "$STATE"
+  hours_fixture
+  MACHINE_MODE_NOW=12:00 run "$MM" clock
+  assert_success
+  assert_line "mode: shared"
+  assert_equal "$(state CLOCK_PART)" day
 }
 
 @test "hours lists each part and marks the one now" {

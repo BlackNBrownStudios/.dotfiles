@@ -124,10 +124,10 @@ clock_target() {
 
 # clock: the tick of machine-clock.timer, at each part's start. Its exit code is the unit's result:
 # 0 done or nothing to do; 75 a hand mode held while the human is here; 1 a state file that could
-# not be written, or no mode in force read (agent-core said why); 2 an hours file that cannot be read. The unit retries 75 and 1 every 15 minutes
+# not be written; 2 an hours file that cannot be read. The unit retries 75 and 1 every 15 minutes
 # and never 2, so a held part still applies once the human is away, as the old runner's tick did.
 clock() {
-  local part want by cur
+  local part want by
   read -r part want <<< "$(clock_target)"
   [ -n "$part" ] || exit 2   # clock_target said why
   by="$(state_value MODE_BY)"
@@ -135,10 +135,8 @@ clock() {
   [ -z "$by" ] && [ -n "$(state_value MACHINE_MODE)" ] && by=hand
   if [ "$(state_value CLOCK_PART)" = "$part" ]; then
     return 0   # applied this part already
-  fi
-  cur="$(current_mode)" || exit 1
-  if [ "$by" = hand ] && [ "$cur" != "$want" ] && human_here; then
-    echo "machine-mode: $part began; $cur was set by hand and you are here, so it holds until you are away (machine-mode auto hands it back)"
+  elif [ "$by" = hand ] && [ "$(current_mode)" != "$want" ] && human_here; then
+    echo "machine-mode: $part began; $(current_mode) was set by hand and you are here, so it holds until you are away (machine-mode auto hands it back)"
     return 75
   fi
   switch "$want" clock "$part"

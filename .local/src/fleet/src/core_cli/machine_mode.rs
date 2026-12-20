@@ -1,6 +1,6 @@
 //! `agent-core machine-mode <verb>`: the machine mode in force and what its level scales
-//! ([`agent_core::machine_mode`]), for `.local/lib/machine-mode.sh`'s wrappers (fleet-dispatch's
-//! start limit, the machine-mode CLI's status). MACHINE_MODE_MODES, MACHINE_MODE_LEVELS and
+//! ([`agent_core::machine_mode`]), for `.local/lib/machine-mode.sh`'s level_scale (fleet-dispatch's
+//! start limit); `mode` and `level` pin the lib's own bash read in `tests/unit/machine_level.bats`. MACHINE_MODE_MODES, MACHINE_MODE_LEVELS and
 //! MACHINE_MODE_STATE name the files, as the lib passes them.
 //!
 //! - `mode`: the mode in force (the state file's, else the modes file's last row)
