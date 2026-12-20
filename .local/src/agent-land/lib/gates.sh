@@ -562,15 +562,18 @@ dups_gate() {
 # the item and its board row. The move to done that follows rechecks it once more (fleet src/queue/moveverbs.rs). It
 # also resolves the watch of each cause the item took over (ar-9891) and rechecks ADOPT_WATCHES for an item adopt-prs
 # filed (ar-9842), never refusing on those. The rules, routes and quarantines: `agent-queue store watch-gate`
-# (fleet src/queue/redclose.rs watch_gate), whose last line is the refusal when it exits non-zero.
+# (fleet src/queue/redclose.rs watch_gate), whose last line is the refusal when it exits 1. Any other exit (a bad call,
+# an op this build lacks) is no verdict, so it fails naming the op rather than a blank refusal.
 # gate: al-watch-gate
 watch_gate() {
-  local out
-  if out=$(agent-queue store watch-gate --pr "$pr_ref" <<<"$1"); then
-    [ -z "$out" ] || printf '%s\n' "$out"; return 0
-  fi
-  [[ "$out" != *$'\n'* ]] || printf '%s\n' "${out%$'\n'*}"
-  fail item "${out##*$'\n'}"
+  local out rc=0
+  out=$(agent-queue store watch-gate --pr "$pr_ref" <<<"$1") || rc=$?
+  case "$rc" in
+    0) [ -z "$out" ] || printf '%s\n' "$out"; return 0 ;;
+    1) [[ "$out" != *$'\n'* ]] || printf '%s\n' "${out%$'\n'*}"
+       fail item "${out##*$'\n'}" ;;
+    *) fail item "agent-queue store watch-gate could not run (exit $rc), so the watch was not checked; re-run once agent-queue is current" ;;
+  esac
 }
 
 # ledger_cause <store key> -> the fix(ledger) row's cause, ledger:<key>:unlisted, each byte notes' cause
