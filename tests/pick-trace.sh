@@ -16,14 +16,17 @@ _TEST_PICK_TRACE_RE='^\.local/src/(fleet-dispatch|agent-queue)/'
 # files changed since the map (_test_pick_trace_since) grow toward the whole tree anyway (validation).
 _TEST_PICK_TRACE_DAYS=${PICK_FN_MAP_DAYS:-3} # mechanism: a safety bound tied to the daily sweep, not an operator choice
 
-# _test_pick_trace_files: the scope's files span() reads, at HEAD: its .sh files and bash entries.
+# _test_pick_trace_files: the scope's files span() reads, at HEAD: its .sh files and bash entries. An
+# entry `agent-core pick bash-entry` cannot judge (exit 64 or 127: older or not built) is kept: an over-read.
 _test_pick_trace_files() {
   local f
   git -C "$_TEST_PICK_REPO" ls-tree -r --name-only HEAD 2>/dev/null | { grep -E "$_TEST_PICK_TRACE_RE" || true; } |
     while read -r f; do
       case $f in
         *.sh) echo "$f" ;;
-        *) if [[ $f =~ $_TEST_PICK_ENTRY_RE ]] && pick_core bash-entry "$_TEST_PICK_REPO" "$f"; then echo "$f"; fi ;;
+        *) [[ $f =~ $_TEST_PICK_ENTRY_RE ]] || continue
+          pick_core bash-entry "$_TEST_PICK_REPO" "$f"
+          [ $? = 1 ] || echo "$f" ;;
       esac
     done
 }
@@ -125,7 +128,13 @@ test_pick_trace() {
     [ -n "$l" ] || continue
     case $l in
       *.sh) ;;
-      *) if ! [[ $l =~ $_TEST_PICK_ENTRY_RE ]] || ! pick_core bash-entry "$_TEST_PICK_REPO" "$l"; then continue; fi ;;
+      *) [[ $l =~ $_TEST_PICK_ENTRY_RE ]] || continue
+        pick_core bash-entry "$_TEST_PICK_REPO" "$l"
+        case $? in
+          0) ;;
+          1) continue ;;
+          *) _TEST_PICK_TRACE_WHY="agent-core cannot tell whether $l is a bash entry"; return 0 ;;
+        esac ;;
     esac
     names=$(pick_core touched "$_TEST_PICK_REPO" "${TEST_PICK_BASE-}" "$l") || { _TEST_PICK_TRACE_WHY="$l changed outside its functions"; return 0; }
     covered+=$l$'\n'
