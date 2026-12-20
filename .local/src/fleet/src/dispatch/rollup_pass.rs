@@ -288,7 +288,7 @@ fn pass(p: &Pass) -> i32 {
     ));
     let (lines, read_all) = all_lines(p, &stamps);
     // the rows retire only once every input read
-    let mut failed = !read_all || !retire(p);
+    let failed = !read_all || !retire(p);
     if lines.is_empty() {
         emit(format!("rollup: no new cause since {}", p.day()));
         return if failed {
@@ -297,36 +297,95 @@ fn pass(p: &Pass) -> i32 {
             done(p.dry, "NOOP", "no new cause")
         };
     }
+    let open = match open_rows(p, &lines) {
+        Ok(open) => open,
+        Err(code) => return code,
+    };
+    let t = act(p, &lines, &open, &mut stamps);
+    let mut failed = failed || t.failed;
+    if p.dry {
+        return i32::from(failed);
+    }
+    if write_stamps(&f, &stamps, &p.since).is_err() {
+        say(TOOL, &format!("rollup: could not write {}", f.display()));
+        failed = true;
+    }
+    if failed {
+        let why = format!(
+            "the {} board refused a row, or {} was not written",
+            p.board,
+            f.display()
+        );
+        return done(false, "FAILED", &why);
+    }
+    let (verdict, why) = t.said(p.min);
+    done(false, verdict, &why)
+}
+
+/// The open rows of the board that carry one of the lines' causes, `(cause, row text)`; Err the
+/// pass's exit when the board cannot be read.
+fn open_rows(p: &Pass, lines: &[String]) -> Result<Vec<(String, String)>, i32> {
     let board = sys::read(
         &["notes", "ptask", &p.board, "--owner", "agent", "list"],
         None,
     );
     if !board.ok() {
+        let b = &p.board;
         say(
             TOOL,
-            &format!(
-                "rollup: cannot read the {} board, so no row is filed",
-                p.board
-            ),
+            &format!("rollup: cannot read the {b} board, so no row is filed"),
         );
-        return done(
-            p.dry,
-            "FAILED",
-            &format!("cannot read the {} board", p.board),
-        );
+        return Err(done(p.dry, "FAILED", &format!("cannot read the {b} board")));
     }
     let cids: Vec<String> = lines
         .iter()
         .map(|l| l.split('\t').nth(1).unwrap_or(l).to_string())
         .collect();
-    let open: Vec<(String, String)> = rollup::open(&board.out, &cids)
+    Ok(rollup::open(&board.out, &cids)
         .iter()
         .map(|l| read_fields(l, 2))
         .filter(|f| !f[0].is_empty())
         .map(|f| (f[0].clone(), f[1].clone()))
-        .collect();
-    let (mut acted, mut held) = (0, 0);
-    for l in &lines {
+        .collect())
+}
+
+/// What the pass did with its causes: filed or joined, held by the daily cap, and a refusal.
+struct Tally {
+    acted: usize,
+    held: usize,
+    failed: bool,
+}
+
+impl Tally {
+    /// The verdict of a pass no refusal failed, and its words.
+    fn said(&self, min: i64) -> (&'static str, String) {
+        let (acted, held) = (self.acted, self.held);
+        if acted > 0 {
+            let cap = if held == 0 {
+                String::new()
+            } else {
+                format!(", {held} held by the board's daily cap")
+            };
+            ("WORKED", format!("{acted} cause(s) filed or joined{cap}"))
+        } else if held > 0 {
+            (
+                "NOOP",
+                format!("{held} cause(s) held by the board's daily cap, filed again next night"),
+            )
+        } else {
+            ("NOOP", format!("no cause reached {min} events"))
+        }
+    }
+}
+
+/// Each cause over its bar joins its open row or files one; a cause filed or joined is stamped now.
+fn act(p: &Pass, lines: &[String], open: &[(String, String)], stamps: &mut Value) -> Tally {
+    let mut t = Tally {
+        acted: 0,
+        held: 0,
+        failed: false,
+    };
+    for l in lines {
         let f = read_fields(l, 8);
         let [kind, c, cause, title, n, pairs, hs, why] =
             [0, 1, 2, 3, 4, 5, 6, 7].map(|i| f[i].as_str());
@@ -343,10 +402,8 @@ fn pass(p: &Pass) -> i32 {
             .map(|(_, v)| v.as_str())
             .filter(|v| !v.is_empty());
         if let Some(hit) = hit {
-            emit(format!(
-                "joined {}: {title} ({tally})",
-                row_id(hit).unwrap_or("its open row")
-            ));
+            let id = row_id(hit).unwrap_or("its open row");
+            emit(format!("joined {id}: {title} ({tally})"));
         } else if p.dry {
             emit(format!("would file: {title} ({tally})"));
             continue;
@@ -354,55 +411,19 @@ fn pass(p: &Pass) -> i32 {
             match file(p, [kind, c, title, n, pairs, hs, why]) {
                 Filed::Yes => {}
                 Filed::Held => {
-                    held += 1;
+                    t.held += 1;
                     continue;
                 }
                 Filed::Refused => {
-                    failed = true;
+                    t.failed = true;
                     continue;
                 }
             }
         }
         stamps.put(cause, Value::Str(p.now.clone()));
-        acted += 1;
+        t.acted += 1;
     }
-    if p.dry {
-        return i32::from(failed);
-    }
-    if write_stamps(&f, &stamps, &p.since).is_err() {
-        say(TOOL, &format!("rollup: could not write {}", f.display()));
-        failed = true;
-    }
-    if failed {
-        done(
-            false,
-            "FAILED",
-            &format!(
-                "the {} board refused a row, or {} was not written",
-                p.board,
-                f.display()
-            ),
-        )
-    } else if acted > 0 {
-        let cap = if held == 0 {
-            String::new()
-        } else {
-            format!(", {held} held by the board's daily cap")
-        };
-        done(
-            false,
-            "WORKED",
-            &format!("{acted} cause(s) filed or joined{cap}"),
-        )
-    } else if held > 0 {
-        done(
-            false,
-            "NOOP",
-            &format!("{held} cause(s) held by the board's daily cap, filed again next night"),
-        )
-    } else {
-        done(false, "NOOP", &format!("no cause reached {} events", p.min))
-    }
+    t
 }
 
 enum Filed {

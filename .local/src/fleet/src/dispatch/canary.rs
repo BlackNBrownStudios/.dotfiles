@@ -43,31 +43,7 @@ pub fn canary_close_verb(args: &[String]) -> i32 {
         return 1;
     };
     if args.get(1).map(String::as_str) == Some("--no-start") {
-        let why = one_line(args.get(2).map_or("", String::as_str));
-        let why = if why.is_empty() {
-            "it printed nothing".to_string()
-        } else {
-            why
-        };
-        let note = format!("canary start failed: {why}");
-        let rc = sys::quiet(&[
-            "agent-queue",
-            "move",
-            slug,
-            "done",
-            "--status",
-            "cancelled",
-            "--why",
-            &note,
-        ]);
-        if rc != 0 {
-            return rc;
-        }
-        say(
-            TOOL,
-            &format!("canary-close: {slug}'s canary start failed, so it closes cancelled: {why}"),
-        );
-        return 0;
+        return no_start(slug, args.get(2).map_or("", String::as_str));
     }
     let or_dash = |k: &str| match it.at(k) {
         v if v.truthy() => super::shell_text(v),
@@ -82,24 +58,62 @@ pub fn canary_close_verb(args: &[String]) -> i32 {
         }
     };
     if first == "-" && rt.item_outside_end(&raw.out, &end) {
-        let Some(ends) = ends() else { return 1 };
-        let mut words = vec!["agent-queue", "move", slug, "queued", "--end", &end];
-        // an UNRATED_ENDS end files itself unrated; a timeout names its cause
-        if !ends.unrated_end(&end) {
-            words.extend(["--cause", &end]);
-        }
-        let rc = sys::quiet(&words);
-        if rc != 0 {
-            return rc;
-        }
+        return queue_again(slug, &end);
+    }
+    by_verdict(slug)
+}
+
+/// --no-start: the item closes cancelled, the start's output its why.
+fn no_start(slug: &str, out: &str) -> i32 {
+    let why = one_line(out);
+    let why = if why.is_empty() {
+        "it printed nothing".to_string()
+    } else {
+        why
+    };
+    let note = format!("canary start failed: {why}");
+    let words = [
+        "agent-queue",
+        "move",
+        slug,
+        "done",
+        "--status",
+        "cancelled",
+        "--why",
+        &note,
+    ];
+    let rc = sys::quiet(&words);
+    if rc == 0 {
+        say(
+            TOOL,
+            &format!("canary-close: {slug}'s canary start failed, so it closes cancelled: {why}"),
+        );
+    }
+    rc
+}
+
+/// A first run that ended outside the model: queued again with its end.
+fn queue_again(slug: &str, end: &str) -> i32 {
+    let Some(ends) = ends() else { return 1 };
+    let mut words = vec!["agent-queue", "move", slug, "queued", "--end", end];
+    // an UNRATED_ENDS end files itself unrated; a timeout names its cause
+    if !ends.unrated_end(end) {
+        words.extend(["--cause", end]);
+    }
+    let rc = sys::quiet(&words);
+    if rc == 0 {
         say(
             TOOL,
             &format!(
                 "canary-close: {slug}'s run ended outside the model ({end}), so it is queued again"
             ),
         );
-        return 0;
     }
+    rc
+}
+
+/// fleet-bench's verdict closes the item: fail as failed, any other as ok; no score leaves it open.
+fn by_verdict(slug: &str) -> i32 {
     let v = run(&["fleet-bench", "canary", "verdict", slug], &Opt::default());
     if !v.ok() {
         say(

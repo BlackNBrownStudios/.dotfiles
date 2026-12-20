@@ -319,23 +319,21 @@ fn item_end_op(c: &Call) -> Result<i32, String> {
     Ok(print(item_end(&item(c)?, &p, c.flag("--me").unwrap_or(""))))
 }
 
-pub(crate) const OPS: &Ops = &[(
-    "item-end",
-    &[
-        "--harnesses",
-        "--run-types",
-        "--claude-projects",
-        "--codex-sessions",
-        "--codex-jq",
-        "--oc-db",
-        "--oc-jq",
-        "--agy-runs",
-        "--agy-jq",
-        "--me",
-    ],
-    0,
-    item_end_op,
-)];
+/// item-end's flags: the record paths item_end reads, as the bash passes them (core.sh item_end).
+const ITEM_END_FLAGS: &[&str] = &[
+    "--harnesses",
+    "--run-types",
+    "--claude-projects",
+    "--codex-sessions",
+    "--codex-jq",
+    "--oc-db",
+    "--oc-jq",
+    "--agy-runs",
+    "--agy-jq",
+    "--me",
+];
+
+pub(crate) const OPS: &Ops = &[("item-end", ITEM_END_FLAGS, 0, item_end_op)];
 
 #[cfg(test)]
 mod tests {

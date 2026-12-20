@@ -15,12 +15,8 @@ pub fn var(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
-fn home() -> String {
-    std::env::var("HOME").unwrap_or_default()
-}
-
 fn under_home(rel: &str) -> String {
-    format!("{}/{rel}", home())
+    agent_core::session::home().join(rel).display().to_string()
 }
 
 fn or_home(name: &str, rel: &str) -> String {

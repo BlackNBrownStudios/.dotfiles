@@ -185,104 +185,109 @@ pub fn direct_land_verb(args: &[String]) -> i32 {
             "the run exited {rc} (a timeout, crash or provider error)"
         ));
     }
-    let Some(branch) = git_out(&["symbolic-ref", "--short", "-q", "HEAD"]) else {
-        return r.back("its worktree is on no branch");
-    };
-    if git(&["add", "-A"]) != 0 {
-        return r.back("its diff could not be staged");
+    match r.open_pr(&it) {
+        Ok(pr) => r.land(&pr, &here),
+        Err(code) => code,
     }
-    if git(&["diff", "--cached", "--quiet"]) == 0 {
-        return r.back("it left no diff");
-    }
-    let names = git_out(&["diff", "--cached", "--name-only"]).unwrap_or_default();
-    let hooks = git_out(&["config", "--local", "core.hooksPath"]);
-    let bad = guarded(&names, hooks.as_deref()).join(",");
-    if !bad.is_empty() {
-        return r.back(&format!(
-            "its diff touches hook or CI paths ({bad}), which a direct run may not"
-        ));
-    }
-    let title = title_of(&crate::queue::store::headline(&it));
-    let key = row_key(&it);
-    // The commit runs the repo's own hooks (the token scan), which the sandboxed run could not reach.
-    if git(&[
-        "commit",
-        "-q",
-        "-m",
-        &title,
-        "-m",
-        &format!("Direct: {}", r.drc),
-    ]) != 0
-    {
-        return r.back("the commit failed (the repo's hooks)");
-    }
-    if git(&["push", "-q", "-u", "origin", &branch]) != 0 {
-        return r.back(&format!("the push of {branch} failed"));
-    }
-    let body = super::ladder::direct_pr_body(&it, &r.drc, &key);
-    let made = sys::read(
-        &[
+}
+
+impl Run<'_> {
+    /// The run's diff committed, pushed and opened as a PR: its number, or the exit of sending it back.
+    fn open_pr(&self, it: &Value) -> Result<String, i32> {
+        let Some(branch) = git_out(&["symbolic-ref", "--short", "-q", "HEAD"]) else {
+            return Err(self.back("its worktree is on no branch"));
+        };
+        if git(&["add", "-A"]) != 0 {
+            return Err(self.back("its diff could not be staged"));
+        }
+        if git(&["diff", "--cached", "--quiet"]) == 0 {
+            return Err(self.back("it left no diff"));
+        }
+        let names = git_out(&["diff", "--cached", "--name-only"]).unwrap_or_default();
+        let hooks = git_out(&["config", "--local", "core.hooksPath"]);
+        let bad = guarded(&names, hooks.as_deref()).join(",");
+        if !bad.is_empty() {
+            return Err(self.back(&format!(
+                "its diff touches hook or CI paths ({bad}), which a direct run may not"
+            )));
+        }
+        let title = title_of(&crate::queue::store::headline(it));
+        // The commit runs the repo's own hooks (the token scan), which the sandboxed run could not reach.
+        let trailer = format!("Direct: {}", self.drc);
+        if git(&["commit", "-q", "-m", &title, "-m", &trailer]) != 0 {
+            return Err(self.back("the commit failed (the repo's hooks)"));
+        }
+        if git(&["push", "-q", "-u", "origin", &branch]) != 0 {
+            return Err(self.back(&format!("the push of {branch} failed")));
+        }
+        let body = super::ladder::direct_pr_body(it, &self.drc, &row_key(it));
+        let words = [
             "gh", "pr", "create", "--head", &branch, "--title", &title, "--body", &body,
-        ],
-        None,
-    );
-    if !made.ok() {
-        git(&["push", "-q", "origin", "--delete", &branch]);
-        return r.back("gh pr create failed");
+        ];
+        let made = sys::read(&words, None);
+        if !made.ok() {
+            git(&["push", "-q", "origin", "--delete", &branch]);
+            return Err(self.back("gh pr create failed"));
+        }
+        Ok(made.out.rsplit('/').next().unwrap_or("").to_string())
     }
-    let pr = made.out.rsplit('/').next().unwrap_or("").to_string();
-    // dispatch's one call into agent-land, run here (dispatch_land -), a ratcheted edge between two actors
-    let lrc = run(
-        &["agent-land", &pr, "--item", slug, "--ran-checks"],
-        &Opt::default(),
-    )
-    .code;
-    if lrc == 0 {
-        say(
-            TOOL,
-            &format!(
-                "direct-land: {slug} landed as #{pr}, by {} with no review",
-                r.drc
-            ),
-        );
-        return 0;
-    }
-    // The PR waits on its validate item (critical, gate-change or a sampled tier-3 item), whose session lands it.
-    if lrc == LAND_WAITS {
-        if sys::quiet(&["agent-queue", "move", slug, "review"]) != 0 {
+
+    /// agent-land on the PR: landed, parked in review, merged with a failed record, or closed and sent back.
+    fn land(&self, pr: &str, here: &str) -> i32 {
+        let slug = self.slug;
+        // dispatch's one call into agent-land, run here (dispatch_land -), a ratcheted edge between two actors
+        let lrc = run(
+            &["agent-land", pr, "--item", slug, "--ran-checks"],
+            &Opt::default(),
+        )
+        .code;
+        if lrc == 0 {
+            let drc = &self.drc;
             say(
                 TOOL,
-                &format!("direct-land: could not park {slug} in review; it stays running"),
+                &format!("direct-land: {slug} landed as #{pr}, by {drc} with no review"),
             );
+            return 0;
         }
-        say(
-            TOOL,
-            &format!("direct-land: #{pr} waits on a second agent's review; {slug} is in review"),
+        // The PR waits on its validate item (critical, gate-change or a sampled tier-3 item), whose session lands it.
+        if lrc == LAND_WAITS {
+            if sys::quiet(&["agent-queue", "move", slug, "review"]) != 0 {
+                say(
+                    TOOL,
+                    &format!("direct-land: could not park {slug} in review; it stays running"),
+                );
+            }
+            say(
+                TOOL,
+                &format!(
+                    "direct-land: #{pr} waits on a second agent's review; {slug} is in review"
+                ),
+            );
+            return 0;
+        }
+        // agent-land can fail after its merge (the record, the row); the work is in, so nothing is redone.
+        if merged(pr, here) {
+            say(TOOL, &format!("direct-land: #{pr} merged, but agent-land failed after it; {slug} stays running: agent-land {pr} --item {slug} records it"));
+            return 1;
+        }
+        let why = format!(
+            "agent-land refused or failed this direct run of {}; the row goes back to the queue, on claude.",
+            self.drc
         );
-        return 0;
+        if sys::quiet(&[
+            "gh",
+            "pr",
+            "close",
+            pr,
+            "--delete-branch",
+            "--comment",
+            &why,
+        ]) != 0
+        {
+            say(TOOL, &format!("direct-land: could not close #{pr}"));
+        }
+        self.back(&format!("agent-land #{pr} failed"))
     }
-    // agent-land can fail after its merge (the record, the row); the work is in, so nothing is redone.
-    if merged(&pr, &here) {
-        say(TOOL, &format!("direct-land: #{pr} merged, but agent-land failed after it; {slug} stays running: agent-land {pr} --item {slug} records it"));
-        return 1;
-    }
-    let why = format!(
-        "agent-land refused or failed this direct run of {}; the row goes back to the queue, on claude.",
-        r.drc
-    );
-    if sys::quiet(&[
-        "gh",
-        "pr",
-        "close",
-        &pr,
-        "--delete-branch",
-        "--comment",
-        &why,
-    ]) != 0
-    {
-        say(TOOL, &format!("direct-land: could not close #{pr}"));
-    }
-    r.back(&format!("agent-land #{pr} failed"))
 }
 
 /// so_pr_view's state of the PR, read by the shared forge program (forge-pr), MERGED or not.
