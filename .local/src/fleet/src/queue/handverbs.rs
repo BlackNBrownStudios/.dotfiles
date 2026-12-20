@@ -366,7 +366,7 @@ fn handoff_args(args: &[String], cwd: &str) -> Result<Handoff, String> {
             _ => h.wait = v,
         }
     }
-    if !h.wait.is_empty() && (h.wait.contains(char::is_whitespace) || !hold::whole_ref(&h.wait)) {
+    if !h.wait.is_empty() && !agent_core::forge::pr_ref(&h.wait) {
         return Err(format!("--await takes <owner>/<repo>#<N>, not {}", h.wait));
     }
     if h.note.is_empty() {

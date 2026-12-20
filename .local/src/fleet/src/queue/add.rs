@@ -14,11 +14,12 @@ use super::addops::die;
 use super::addrun::{self, End, Record, EX_FINISHED};
 use super::cli::{self, EX_NO, SWITCHES};
 use super::{addcheck, additem, addops, admission, admit, admitops, gate, store, story};
-use super::{hold, takes, writers};
+use super::{takes, writers};
 use crate::ask::relay::Caller;
 use crate::call::{Call, EX_TEMPFAIL};
 use crate::front;
 use agent_core::admission::Table;
+use agent_core::forge::pr_ref;
 use project_map::Registry;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -263,7 +264,7 @@ fn set(
 /// refuses). Err is the exit, its why said.
 fn pr_arg(given: &str, entry: &Path) -> Result<String, i32> {
     let pr = admit::pr_list(given).join(" ");
-    if !pr_shaped(&pr) {
+    if !pr_ref(&pr) {
         return Err(die(format!(
             "--pr is <owner>/<repo>#<N> or its PR URL, not {given}"
         )));
@@ -271,11 +272,6 @@ fn pr_arg(given: &str, entry: &Path) -> Result<String, i32> {
     let refs: Vec<String> = pr.split_whitespace().map(String::from).collect();
     super::setlink::pr_known_add(entry, &refs).map_err(die)?;
     Ok(pr)
-}
-
-/// One PR ref, `<owner>/<repo>#<N>`, as `^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$` reads one.
-fn pr_shaped(pr: &str) -> bool {
-    !pr.contains(char::is_whitespace) && hold::whole_ref(pr)
 }
 
 /// A `from` the queue knows (add_check_args).
@@ -955,10 +951,10 @@ mod tests {
 
     #[test]
     fn a_pr_ref_and_a_from_are_read_as_the_bash_patterns_read_them() {
-        assert!(pr_shaped("o/r#12"));
-        assert!(!pr_shaped("o/r#12 o/r#13"));
-        assert!(!pr_shaped("o/r/x#1"));
-        assert!(!pr_shaped("o/r#"));
+        assert!(pr_ref("o/r#12"));
+        assert!(!pr_ref("o/r#12 o/r#13"));
+        assert!(!pr_ref("o/r/x#1"));
+        assert!(!pr_ref("o/r#"));
         assert!(from_known("board:agent-runtime:ar-1"));
         assert!(from_known("auto:land"));
         assert!(!from_known("board:x"));

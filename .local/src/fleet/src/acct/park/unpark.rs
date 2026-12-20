@@ -57,7 +57,7 @@ fn gone(l: &Ledger, lock: &mut Lock) -> Option<i32> {
     if !Path::new(&l.p.cwd).is_dir() {
         return Some(drop_gone(l, lock));
     }
-    (!sys::has_session(&l.p.server, &l.p.tmux_session)).then(|| session_gone(l, lock))
+    (!agent_core::tmux::has_session(&l.p.server, &l.p.tmux_session)).then(|| session_gone(l, lock))
 }
 
 /// The ledger of a worktree that is gone is dropped: claude finds a session by its folder, so
@@ -68,7 +68,7 @@ fn drop_gone(l: &Ledger, lock: &mut Lock) -> i32 {
     let p = l.p;
     let (srv, pane) = (p.server.as_str(), p.pane.as_str());
     if p.direct
-        && sys::has_session(srv, &p.tmux_session)
+        && agent_core::tmux::has_session(srv, &p.tmux_session)
         && sys::tmux_read(srv, &["display-message", "-p", "-t", pane, "#{pane_dead}"]).as_deref()
             == Some("1")
     {

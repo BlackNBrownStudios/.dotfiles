@@ -296,18 +296,6 @@ struct OwnerAsks {
     asks: Vec<(&'static str, String)>,
 }
 
-/// `^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$`.
-fn pr_ref(v: &str) -> bool {
-    let Some((owner, rest)) = v.split_once('/') else {
-        return false;
-    };
-    let Some((repo, n)) = rest.split_once('#') else {
-        return false;
-    };
-    let word = |s: &str| !s.is_empty() && !s.chars().any(|c| c == '/' || c.is_whitespace());
-    word(owner) && word(repo) && crate::ere::digits(n)
-}
-
 /// owner-check's arguments, else the refusal to print.
 fn owner_asks(args: &[String]) -> Result<OwnerAsks, String> {
     let mut out = OwnerAsks {
@@ -327,7 +315,7 @@ fn owner_asks(args: &[String]) -> Result<OwnerAsks, String> {
                 "cause",
                 format!("cause:{}", v.strip_prefix("cause:").unwrap_or(v)),
             )),
-            "--pr" if pr_ref(v) => out.asks.push(("pr", v.clone())),
+            "--pr" if agent_core::forge::pr_ref(v) => out.asks.push(("pr", v.clone())),
             "--pr" => return Err(format!("--pr takes <owner>/<repo>#<N>, not {v}")),
             "--row"
                 if v.char_indices()

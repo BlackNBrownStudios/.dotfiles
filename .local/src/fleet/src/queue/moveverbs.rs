@@ -326,10 +326,7 @@ fn landed_ref(slug: &str, why: &str) -> Result<String, String> {
 /// reap_once) settles too. A validate item owns no PR. Why: agent-land's exit 5 parked p2, ar-10175 and
 /// ar-8095 in review with open_pr: alone, and each needed pr= set by hand (2026-12-17, ar-10218).
 fn review_pr(pr: &str, review_pr: &str, open_pr: &str) -> Option<String> {
-    let refs = !open_pr.is_empty()
-        && open_pr
-            .split(' ')
-            .all(|r| !r.contains(char::is_whitespace) && hold::whole_ref(r));
+    let refs = !open_pr.is_empty() && open_pr.split(' ').all(agent_core::forge::pr_ref);
     (pr.is_empty() && review_pr.is_empty() && refs).then(|| open_pr.to_string())
 }
 

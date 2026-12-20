@@ -7,7 +7,7 @@
 
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 /// One tmux pane, parsed from a tab-separated `list-panes -F` row.
 #[derive(Default)]
@@ -97,6 +97,19 @@ fn answers(server: &str) -> Result<bool, String> {
         .output()
         .map(|o| o.status.success())
         .map_err(|e| format!("tmux -L {server} has-session: {e}"))
+}
+
+/// Does `server` (`$TMUX`'s own, or the default socket, when empty) have a session named exactly
+/// `session` (`has-session -t =<session>`, so `d` does not match `dev`)? False too when tmux could not
+/// be run. The one copy: claude-acct's park and the shepherd's pass session call it.
+pub fn has_session(server: &str, session: &str) -> bool {
+    tmux((!server.is_empty()).then_some(server))
+        .args(["has-session", "-t", &format!("={session}")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 /// Servers with a live process behind their socket, sorted, and one line per thing that
