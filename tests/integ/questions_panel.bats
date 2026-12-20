@@ -11,6 +11,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
   Q="$REPO_ROOT/.local/src/tmux/questions.sh"
+  export QUESTIONS_KBLAB="$SANDBOX/bin/kblab"
   export QUESTIONS_STATE="$BATS_TEST_TMPDIR/state"
   : >"$QUESTIONS_STATE"
   # The bar's count is Home's, read through hub-figure: a stub prints $NOTES_FIXTURE/hub-figure,

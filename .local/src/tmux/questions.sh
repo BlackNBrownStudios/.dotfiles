@@ -45,7 +45,7 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 # now_utc: the clock a parked card's date is read against.
 . "${SELF%/*}/../../lib/fmt.sh" || exit 1
 
-QUESTIONS_KBLAB="${QUESTIONS_KBLAB:-kblab}"
+QUESTIONS_KBLAB="${QUESTIONS_KBLAB:-$HOME/.local/bin/kblab}"
 # The Needs you count the bar shows: Home's, read once and cached (.local/bin/hub-figure).
 QUESTIONS_NEEDS="${QUESTIONS_NEEDS:-hub-figure}"
 # fleet-sessions' state document: a worker host's sessions, which no local read can see.
@@ -594,25 +594,25 @@ key_enter() {
     ask_load "$sid"
     if err="$("$QUESTIONS_KBLAB" ask answer "$sid" "${A_OPTS[opt - 1]}" 2>&1 >/dev/null)"; then
       after "answered \"${A_OPTS[opt - 1]}\" . sending it to $A_WHO" "$sid"
-    else st_write ""; footer "not sent: ${err:-agent-ask answer failed}"; fi
+    else st_write ""; footer "not sent: ${err:-kblab ask answer failed}"; fi
     ;;
   typing)
     [ -n "$q" ] || { footer "type an answer first . esc cancels"; return 0; }
     if [[ "$sid" == @* ]]; then dialog_send "$opt" "$sid" "$seen" "$q"; return 0; fi
     if err="$("$QUESTIONS_KBLAB" ask answer "$sid" "$q" 2>&1 >/dev/null)"; then after "answered . sending it" "$sid"
-    else footer "not sent: ${err:-agent-ask answer failed}"; fi
+    else footer "not sent: ${err:-kblab ask answer failed}"; fi
     ;;
   seen)
     if err="$("$QUESTIONS_KBLAB" ask seen "$sid" 2>&1 >/dev/null)"; then after "cleared $sid"
-    else st_write ""; footer "not cleared: ${err:-agent-ask delivery-seen failed}"; fi
+    else st_write ""; footer "not cleared: ${err:-kblab ask seen failed}"; fi
     ;;
   drop)
     if err="$("$QUESTIONS_KBLAB" ask drop "$sid" dropped by the human 2>&1 >/dev/null)"; then after "dropped $sid"
-    else st_write ""; footer "not dropped: ${err:-agent-ask cancel failed}"; fi
+    else st_write ""; footer "not dropped: ${err:-kblab ask drop failed}"; fi
     ;;
   unpark)
     if err="$("$QUESTIONS_KBLAB" ask release "$sid" 2>&1)"; then after "${err:-unparked $sid}"
-    else st_write ""; footer "not unparked: ${err:-agent-ask unpark failed}"; fi
+    else st_write ""; footer "not unparked: ${err:-kblab ask release failed}"; fi
     ;;
   *) footer "press a number, t, d or p first . $QUESTIONS_KEYS" ;;
   esac

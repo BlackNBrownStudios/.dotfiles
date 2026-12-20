@@ -381,7 +381,7 @@ journal() {
 enter_action() { # $1=type $2=id $3=target — what Enter means for each row kind
   local type="${1:-}" id="${2:-}" target="${3:-}"
   case "$type" in
-    ask)    tmux new-window "kblab ask show '$id'; kblab ask answer '$id'" 2>/dev/null ;;
+    ask)    tmux new-window "kblab ask file '$id'; kblab ask answer '$id'" 2>/dev/null ;;
     watch)  [ -f "$target" ] && tmux new-window "nvim '$target'" 2>/dev/null ;;
     runner) journal "$id" ;;
     agent)  agent-panel jump "$target" ;;   # it owns the cross-server hop
