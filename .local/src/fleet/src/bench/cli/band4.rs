@@ -46,72 +46,96 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
         "chain-queue" => each_text(c, &[], |v| Ok(chain_view::queue_kv(v) + "\n"))?,
         "chain-pipeline" => each_text(c, &[], |v| Ok(chain_view::pipeline_kv(v)))?,
         "harvest-view" => each_text(c, &[], |v| Ok(harvest::dry(v)? + "\n"))?,
-        "ownerless" => {
-            flags_only(c, &["--check"])?;
-            let items = stdin_values()?;
-            if c.flag("--check").is_some() {
-                print(&(chain_view::ownerless_check(&items) + "\n"))?;
-            } else if let Some(note) = chain_view::ownerless_note(&items) {
-                print(&(note + "\n"))?;
-            }
-        }
-        "chain-held" => {
-            flags_only(c, &["--chain", "--bars", "--trust"])?;
-            let chain = lenient(&text_of(Some(need(c, "--chain")?))?);
-            let held = chain_view::held(
-                chain.as_ref(),
-                &text_of(Some(need(c, "--bars")?))?,
-                need(c, "--trust")?,
-            );
-            print(&(held + "\n"))?;
-        }
-        "chain-json" => {
-            flags_only(c, &["--keys"])?;
-            let keys = need(c, "--keys")?;
-            let cut: Vec<Value> = stdin_values()?
-                .iter()
-                .map(|t| chain_view::pick_keys(t, keys))
-                .collect();
-            print_lines(&cut)?;
-        }
+        "ownerless" => ownerless(c)?,
+        "chain-held" => chain_held(c)?,
+        "chain-json" => chain_json(c)?,
         "keep" => keep(c)?,
         "pipeline-check" => pipeline_check(c)?,
-        "pipeline-text" => {
-            flags_only(c, &["--mix", "--json"])?;
-            let mix = first_at(c, "--mix")?;
-            for mut pl in stdin_values()? {
-                pl.put("mix", mix.clone());
-                print(&if c.flag("--json").is_some() {
-                    pl.to_json() + "\n"
-                } else {
-                    view::text(&pl)
-                })?;
-            }
-        }
+        "pipeline-text" => pipeline_text(c)?,
         "throughput-text" => throughput(c)?,
-        "harvest-plan" => {
-            flags_only(c, &["--log", "--week"])?;
-            let log = std::fs::read(need(c, "--log")?).unwrap_or_default();
-            let cfg = super::stdin_value()?;
-            print(&harvest::plan(
-                &cfg,
-                &String::from_utf8_lossy(&log),
-                need(c, "--week")?,
-            ))?;
-        }
-        "harvest-task" => {
-            flags_only(c, &["--id", "--project", "--week", "--pr", "--cfg"])?;
-            let (pr, cfg) = (first_at(c, "--pr")?, first_at(c, "--cfg")?);
-            let (id, project, week) = (need(c, "--id")?, need(c, "--project")?, need(c, "--week")?);
-            for git in stdin_values()? {
-                let task = harvest::task(&git, &pr, id, project, week, &cfg).map_err(Fail::Read)?;
-                print(&(task.to_json() + "\n"))?;
-            }
-        }
+        "harvest-plan" => harvest_plan(c)?,
+        "harvest-task" => harvest_task(c)?,
         "epics-split" => epics_split(c)?,
         _ => return Ok(false),
     }
     Ok(true)
+}
+
+/// `ownerless [--check]`: chain_notes' note, or pipeline's check.
+fn ownerless(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--check"])?;
+    let items = stdin_values()?;
+    if c.flag("--check").is_some() {
+        print(&(chain_view::ownerless_check(&items) + "\n"))?;
+    } else if let Some(note) = chain_view::ownerless_note(&items) {
+        print(&(note + "\n"))?;
+    }
+    Ok(())
+}
+
+/// `chain-held`: the lead-trust KPIs under their bars.
+fn chain_held(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--chain", "--bars", "--trust"])?;
+    let chain = lenient(&text_of(Some(need(c, "--chain")?))?);
+    let held = chain_view::held(
+        chain.as_ref(),
+        &text_of(Some(need(c, "--bars")?))?,
+        need(c, "--trust")?,
+    );
+    print(&(held + "\n"))?;
+    Ok(())
+}
+
+/// `chain-json`: each KPI table cut to its keys.
+fn chain_json(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--keys"])?;
+    let keys = need(c, "--keys")?;
+    let cut: Vec<Value> = stdin_values()?
+        .iter()
+        .map(|t| chain_view::pick_keys(t, keys))
+        .collect();
+    print_lines(&cut)?;
+    Ok(())
+}
+
+/// `pipeline-text`: each answer with its mix, as the table or as JSON.
+fn pipeline_text(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--mix", "--json"])?;
+    let mix = first_at(c, "--mix")?;
+    for mut pl in stdin_values()? {
+        pl.put("mix", mix.clone());
+        print(&if c.flag("--json").is_some() {
+            pl.to_json() + "\n"
+        } else {
+            view::text(&pl)
+        })?;
+    }
+    Ok(())
+}
+
+/// `harvest-plan`: canary_harvest's numbers and lists.
+fn harvest_plan(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--log", "--week"])?;
+    let log = std::fs::read(need(c, "--log")?).unwrap_or_default();
+    let cfg = super::stdin_value()?;
+    print(&harvest::plan(
+        &cfg,
+        &String::from_utf8_lossy(&log),
+        need(c, "--week")?,
+    ))?;
+    Ok(())
+}
+
+/// `harvest-task`: harvest_one's task per git half.
+fn harvest_task(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--id", "--project", "--week", "--pr", "--cfg"])?;
+    let (pr, cfg) = (first_at(c, "--pr")?, first_at(c, "--cfg")?);
+    let (id, project, week) = (need(c, "--id")?, need(c, "--project")?, need(c, "--week")?);
+    for git in stdin_values()? {
+        let task = harvest::task(&git, &pr, id, project, week, &cfg).map_err(Fail::Read)?;
+        print(&(task.to_json() + "\n"))?;
+    }
+    Ok(())
 }
 
 /// The first JSON value of a text; none when it holds none that parses, as a jq that failed on it

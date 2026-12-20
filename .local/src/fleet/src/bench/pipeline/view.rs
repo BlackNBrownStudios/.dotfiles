@@ -183,6 +183,15 @@ pub fn text(pl: &Value) -> String {
     ];
     out.extend(all.iter().map(|r| row(r)));
     out.push(String::new());
+    verdicts(pl, steps, &all, &mut out);
+    growth(&all, &mut out);
+    counts_24h(pl, &mut out);
+    mix(pl.at("mix"), &mut out);
+    out.join("\n") + "\n"
+}
+
+/// The bottleneck, headline, score and blocked lines.
+fn verdicts(pl: &Value, steps: &[Value], all: &[&Value], out: &mut Vec<String>) {
     let b = pl.at("bottleneck");
     out.push(if b.truthy() {
         format!(
@@ -220,6 +229,10 @@ pub fn text(pl: &Value) -> String {
             s.at("blocked").text()
         ));
     }
+}
+
+/// The steps whose input outran their output over 24h, and those with problems.
+fn growth(all: &[&Value], out: &mut Vec<String>) {
     let done = Value::Str("done".into());
     let growing: Vec<String> = all
         .iter()
@@ -248,6 +261,11 @@ pub fn text(pl: &Value) -> String {
     if !problems.is_empty() {
         out.push(format!("problems over 24h: {}", problems.join(", ")));
     }
+}
+
+/// Drift, doors, the day's outcomes, loops, exits, the dispatch gates and promotions.
+fn counts_24h(pl: &Value, out: &mut Vec<String>) {
+    let zero = Value::Num(0.0);
     let dash = Value::Str("-".into());
     out.push(format!(
         "drift: {} queue items the record and the queue folders place apart (it sees queue items from {})",
@@ -298,8 +316,6 @@ pub fn text(pl: &Value) -> String {
     };
     out.extend(named("dispatch").filter_map(|s| gates(s.at("gates"))));
     out.extend(named("promote").map(|s| promote(s.at("promote_24h"))));
-    mix(pl.at("mix"), &mut out);
-    out.join("\n") + "\n"
 }
 
 /// `--check age`: the queued step's line, "" when inside its bound; none without a queued step.
