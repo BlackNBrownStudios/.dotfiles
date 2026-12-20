@@ -224,18 +224,9 @@ fn adopt(cx: &Ctx, pr: &Pr) -> bool {
     let label = if owner == "fix" { "fix-ci" } else { owner };
     let class = &pr.class;
     let repo = before_last(&rf, '#');
-    let Some(project) = project_of(repo) else {
-        logline(&format!(
-            "adopt-prs: PR {rf} is {class}, but no project here maps its repo"
-        ));
+    let Some(project) = covered(cx, &rf, class) else {
         return false;
     };
-    // An off project gets no session from a probe either: its PR waits for the human or the
-    // project's return. A backfill project's PR is adopted: its work already started.
-    if format!(" {} ", cx.off).contains(&format!(" {project} ")) {
-        logline(&format!("adopt-prs: PR {rf} is {class}, but no worker covers {project}: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"));
-        return false;
-    }
     let slug = pr_item_slug(repo, after_last(&rf, "#"));
     if !item_state(&slug).is_empty() {
         return false;
@@ -279,6 +270,24 @@ fn adopt(cx: &Ctx, pr: &Pr) -> bool {
     );
     println!("adopted {rf} as {slug} ({label})");
     true
+}
+
+/// The project a worker covers that holds PR `rf`'s repo; None, with the log line saying why, for a
+/// repo no project maps or a project on the off list. An off project gets no session from a probe
+/// either: its PR waits for the human or the project's return. A backfill project's PR is adopted:
+/// its work already started.
+fn covered(cx: &Ctx, rf: &str, class: &str) -> Option<String> {
+    let Some(project) = project_of(before_last(rf, '#')) else {
+        logline(&format!(
+            "adopt-prs: PR {rf} is {class}, but no project here maps its repo"
+        ));
+        return None;
+    };
+    if format!(" {} ", cx.off).contains(&format!(" {project} ")) {
+        logline(&format!("adopt-prs: PR {rf} is {class}, but no worker covers {project}: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"));
+        return None;
+    }
+    Some(project)
 }
 
 /// The PR's head sha, read by forge-pr's view where ref-forge says, as the briefs and agent-land
