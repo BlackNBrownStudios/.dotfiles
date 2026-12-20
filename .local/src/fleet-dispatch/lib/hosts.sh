@@ -467,7 +467,7 @@ host_why() {
   fi
   acores=$(agent_cores "$1"); agent=${acores:+agent }; acores=${acores:-${cores:-1}}
   pend=$(awk -v b="$bcpu" -v y="$young" -v s="$DISPATCH_START_LOAD" 'BEGIN { print b + y * s }')
-  if over_pace "$load" "$acores" "$pend"; then
+  if dispatch_store over-pace --max "$MAX_LOAD" "$load" "$acores" "$pend"; then
     if awk -v b="$bcpu" 'BEGIN { exit !(b + 0 > 0) }'; then
       echo "$1: load $load plus the $bcpu cores its k3s pods book (hub booked), on $acores ${agent}cores, is over the $MAX_LOAD pace"
     elif [ "$young" -gt 0 ]; then
@@ -652,7 +652,7 @@ host_takers() {
   while IFS= read -r name; do
     host_runs "$name" "$agent" || continue
     ! host_lacks_clone "$name" "$dir" || continue
-    ! workflow_scope_item "$1" || host_has "${HOST_KIT[$name]:-}" ghwf || continue
+    ! dispatch_store item-tag needs:workflow-scope <<<"$1" || host_has "${HOST_KIT[$name]:-}" ghwf || continue
     echo "$name"
   # bounded: classes is at most ["canary","trainee"]
   done < <(fleet_peer_rows | jq -sr --arg d "$dir" --argjson c "$classes" --arg o "$only" 'map(select(.repos | index($d)) | select($o == "" or .name == $o)
@@ -989,7 +989,7 @@ unplaced() {
       why="no worker clones $dir"
     elif lacks=$(unplaced_lacking "$roster" "$dir") && [ -n "$lacks" ]; then
       why="${lacks}lists $dir but has no checkout there (its probe); run the fleet-worker play"
-    elif workflow_scope_item "$it" && ! unplaced_ghwf "$roster" "$dir"; then
+    elif dispatch_store item-tag needs:workflow-scope <<<"$it" && ! unplaced_ghwf "$roster" "$dir"; then
       why="held for the workflow scope (needs:workflow-scope): no worker lists ghwf in its kit; run gh auth refresh -s workflow on a worker that takes $(jq -r .project <<<"$it")"
     else
       why="no worker runs $agent ready"

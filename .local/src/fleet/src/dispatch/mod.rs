@@ -7,6 +7,7 @@ pub mod cli;
 pub mod held;
 pub mod hosts;
 pub mod launch;
+pub mod pace;
 pub mod restore;
 pub mod rollup;
 pub mod start;
