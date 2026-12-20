@@ -26,13 +26,13 @@
 #       A queue item's session adding a task that says land, from an item with a PR recorded, with no --after is gated on that item's own live `after:` blockers (src/queue/addsteps.rs landing_after).
 #       An --after holds until that slug closed ok, open PR or not, a plan phase's too: it waits for its dependency to merge and never builds on its unmerged PR (src/queue/hold.rs after_hold; ar-4537, ar-10426). A dependency closed unmerged is a dead hold.
 #       A validate item's --pr is the PR it reviews (review_pr:): it stacks on that PR alone (the evaluator's HOLD_STACK, `stacked_on` in list --json), while it is open, its author live or closed ok, and dispatch cuts it in that PR's repo, since it lands that PR; never on its author's other PRs, so with that PR unread or closed it waits on its author.
-#       One owner per piece of work (live_owner): an add is refused, naming the live item, when it names a cause: tag, a --row, a --pr
+#       One owner per piece of work (the owners op, fleet src/queue/owners.rs): an add is refused, naming the live item, when it names a cause: tag, a --row, a --pr
 #       (the PR the item works, recorded as its pr:) or a plan phase (a first line "P4 of <plan>") another active item already has; set refuses
 #       a cause: tag, plan= and phases= the same way, and never a pr= (agent-land records the PR it merged). A `validate` item reviews its author's PR and owns none.
 #       --mode job --run "<runner> [args]" queues no session: a dispatch pass runs `agentctl start <runner> -- <args>` (no model) once no hold stands
 #       (at:, night, after:, hold:), and reap closes the item on that run's own outcome word (fleet-dispatch reap_jobs, QUEUE.md "Job items"). --run is required with --mode job and refused without it.
 #       --takes names further open rows, of either owner, that the item's landing closes and no other item may work: the item's `takes:`, in a plan phase's `takes <row-id>` words
-#       (takes.rs takes_resolve, mark_row starts each, return un-starts them, live_owner row sees them). set <slug> takes=<id>[,...] changes it.
+#       (takes.rs takes_resolve, mark_row starts each, return un-starts them, the owners op sees them). set <slug> takes=<id>[,...] changes it.
 #       --row names the open agent board row this --running item works on: see src/queue/storyfile.rs link_row. Without --running it queues
 #       nothing and exits AQ_EX_HELD, naming `fleet-dispatch promote --row <id>`, the one door from board to queue (admit.rs row_door); the --running link
 #       writes the promote ledger's step `promoted` with why door=self (src/queue/addrun.rs write). With no --row,
@@ -68,7 +68,7 @@
 #   drop <slug> (--dup-of <live item slug> | --done-by <owner/repo#N | pull URL>) --why <text>    close an item its evidence says needs no run, with no ask:
 #       --dup-of needs the twin live (queued, running or in review) and of the same project, --done-by a PR gh says merged; --why says what is the same or what the PR did.
 #       It closes as cancelled with cancel_as: duplicate or done and cancel_why: "duplicate of <twin>: <why>" or "done by <PR>: <why>", so reap drops its board row (cancel_drop).
-#       The check is the proof, so work the human asked for needs no --ask or --quote (cancel_guard), and agent-ask post refuses an approval whose item has this evidence (ar-8459)
+#       The check is the proof, so work the human asked for needs no --ask or --quote (the cancel guard, fleet src/queue/cancelverbs.rs), and agent-ask post refuses an approval whose item has this evidence (ar-8459)
 #   drop-evidence <slug> [--text <words>]    what the words give for an active item, one line each (`dup-of <slug>`: a live item of the same project the words name;
 #       `done-by <owner/repo#N>`: a merged PR they name); a lead for drop, not proof it is the same work; exit 1 when there is none
 #   reclose <board>:<key>   the row close a done item's move lost: when the row's newest done item closed ok with no PR and the row was not reopened since (row_reopened), the close-row store op closes it, the item as proof, or un-starts a parent with open children; a row on a plan's rows: line that no item names goes by the newest done ok item on that plan (plan_row_last_done) once nothing of the plan is left to run. Exit 0 when it closed or un-started the row, 1 when it had nothing to close, 2 when the notes log could not be read.
@@ -262,16 +262,10 @@ AQ_RBW_TIMEOUT_S=5
 AQ_BY="${AGENT_QUEUE_BY:-}"
 unset AGENT_QUEUE_BY
 AQ_ASK="${AGENT_ASK:-$AQ_BIN/agent-ask}"
-# How far back cancel --quote takes the human's words: agent-hold's HUMAN_QUOTE_SECS, the same hour.
-AQ_HUMAN_QUOTE_SECS=3600
-# The cancel words (cancel_guard, quote_check) are the matchers in fleet src/queue/cancel.rs.
 # review: its session ended or stopped at an open PR, which reap closes on the merge. A wait on the human
 # is no state: a live session in a dialog is a session status (fleet-sessions NEEDS), and an item whose run
 # stopped on an ask waits in queued/ held on its ask:<id> tag (holds.sh), so Needs you reads the asks.
 ACTIVE="queued running review"
-
-# The one closer, beside this script (TMUX_CLOSE when the script runs from a copy, as in tests).
-TMUX_CLOSE="${TMUX_CLOSE:-$AQ_BIN/tmux-close}"
 
 # The queue lock (take_lock, lib/core.sh; taken by the store core, queue/lock.rs): every taker passes through .gate and lets it go once in. A waiting writer holds the
 # gate, so a new read queues behind it and the writer waits only for the reads already in. Why: flock
@@ -420,7 +414,7 @@ AQ_EX_WATCH_OPEN=6
 # writer is never left unpushed.
 # `store` is the binary's own verb (the store core); reaching the bash means the binary predates it.
 [ "${1:-}" != store ] || { echo "agent-queue: store: the fleet build is older than this bash; rebuild it: cargo build --release --locked --manifest-path ${SPLIT_DIR}/../fleet/Cargo.toml" >&2; exit "$EX_CONFIG"; }
-AQ_READ_VERBS="gate drop-evidence glue release-waiting held-tasks"
+AQ_READ_VERBS="gate glue release-waiting held-tasks"
 aq_read=''
 for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; break; }; done
 [ -n "$aq_read" ] || store_hook
@@ -435,14 +429,14 @@ trap 'exit 1' "$AQ_TWIN_SIG"
 # store-sync-fresh (ar-3439: a worker's claim started an item 12 seconds after origin held the
 # dispatcher's start, 2026-12-03).
 case "${1:-}" in
-  cancel | drop | return) fresh_item "${2:-}" ;;
+  return) fresh_item "${2:-}" ;;
 esac
 command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
   # A work machine queues nothing, and a client's project is refused off its machine (src/queue/additem.rs add_guard).
   # add is the native verb (fleet src/queue/add.rs, add --plan: planadd.rs), never run through this entry.
-  cancel | drop | return | reclose | gate) v="$1"; shift; "cmd_$v" "$@" ;;
-  drop-evidence | glue | outbox-filed | settle-after | phases-resolve) v="${1//-/_}"; shift; "cmd_$v" "$@" ;;
+  return | reclose | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  glue | outbox-filed | settle-after | phases-resolve) v="${1//-/_}"; shift; "cmd_$v" "$@" ;;
   release-waiting | held-tasks) hold_run "$@" ;;
   backfill-briefs) shift; aq_store backfill-briefs --map "$AQ_MAP" --in-session "$(caller_in_session && echo 1)" -- "$@" ;;
   backfill-outcome) shift; outcome_store outcome-backfill -- "$@" ;;

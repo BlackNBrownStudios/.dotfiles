@@ -1,4 +1,4 @@
-//! The close side of `move` and `cancel` (src/queue/moveverbs.rs, lib/settle.sh): the checks a close ok
+//! The close side of `move` and `cancel` (src/queue/moveverbs.rs, src/queue/cancelverbs.rs): the checks a close ok
 //! passes and what a close writes past the move. The verb keeps the flow (the lock, the forge read of a
 //! landed_by_other --why, the watch and red checks, the move itself) and calls these:
 //!
