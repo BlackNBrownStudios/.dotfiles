@@ -178,7 +178,8 @@ pub fn path_of_file(file: &Path, p: &str) -> Result<String, String> {
 fn read_json(file: &Path) -> Result<(String, Value), String> {
     let t = std::fs::read_to_string(file)
         .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-    let doc = serde_json::from_str(&t).map_err(|e| format!("{} is not JSON: {e}", file.display()))?;
+    let doc =
+        serde_json::from_str(&t).map_err(|e| format!("{} is not JSON: {e}", file.display()))?;
     Ok((t, doc))
 }
 

@@ -27,7 +27,9 @@ pub fn run(args: &[String]) -> i32 {
                 1
             }
             Err(e) => {
-                println!("waits: the wake budget is unreadable (agent-core wake take exit {FAULT})");
+                println!(
+                    "waits: the wake budget is unreadable (agent-core wake take exit {FAULT})"
+                );
                 fault(e)
             }
         },
