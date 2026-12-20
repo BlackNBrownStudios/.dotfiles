@@ -11,7 +11,7 @@
 // (`intake-change` with lane human, QUEUE.md's `to-sheet` exit), Apply files the approved ones
 // (`intake-apply`), Move routes an outbox line (`outbox-move`, `notes outbox move`), and Drop takes
 // any line out filing nothing: an outbox line by `outbox-drop` (`notes outbox drop`), a project's
-// line by `inbox-drop` (`notes ptask <p> --exact file --skip`, from its sheet's owner). Each project with lines or switched off carries its `#inbox/off`
+// line by `inbox-drop` (`notes ptask <p> --exact inbox drop`, from its sheet's owner; no why stamps `none given`). Each project with lines or switched off carries its `#inbox/off`
 // switch, posted to /api/settings/project, the writer Settings uses. A line with no kept answer
 // changes only after Propose keeps one; a line no dry run or apply reads (its project switched off,
 // or on an agent sheet) shows with Drop alone and says why.

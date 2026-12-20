@@ -71,7 +71,7 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
 }
 
 /// A text view run on each JSON value on stdin, as `jq -r` runs its filter on each input.
-fn each_text(
+pub(super) fn each_text(
     c: &Call,
     flags: &[&str],
     f: impl Fn(&Value) -> Result<String, String>,

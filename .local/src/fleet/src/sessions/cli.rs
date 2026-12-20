@@ -35,7 +35,7 @@
 //!   `restored-panes` and `parked-lines --dir D` (panel rows on stdin), `quiet-before HOST PANE
 //!   SINCE` (restored panes on stdin), `store-tops STORE...`.
 //! - The state-document views (views), each reading `--state S` (the entry's STATE_FILE) and
-//!   `--stale SECS` (state_stale_secs, -1 when unset): `explain -- WHO`, `close-view [--json]`,
+//!   `--stale SECS` (`agent-core state stale-secs`, -1 when unset): `explain -- WHO`, `close-view [--json]`,
 //!   `list-view --order BUCKETS [--worker]`, `holder-row -- SID`, and `worker-view --me HOST --
 //!   WORKER FILE` (no --state: FILE is the document pushed). Each exits with its view's code.
 //! - The bucket (bucket), each taking `--idle-min N --stale-min N --hung TEXT --ended TEXT
@@ -872,7 +872,7 @@ fn panes_op(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// A number of seconds that may be negative: state_stale_secs prints -1 for an unset threshold.
+/// A number of seconds that may be negative: `agent-core state stale-secs` prints -1 for an unset threshold.
 fn signed(c: &Call, name: &str) -> Result<i64, String> {
     let v = need(c, name)?;
     v.parse()

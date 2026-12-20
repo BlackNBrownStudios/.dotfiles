@@ -19,7 +19,7 @@
 # shape: no function or file over its cap grows and no copy is added and no fleet tool's bash grows (shape-grow, run by CI where a workflow names it, else here); each "Dup:" or "Bash:" escape line names an open or started row covering it (shape_gate).
 # dups: a .dotfiles or .dotfiles-private PR adds no line restating another home's instruction (skill-drift --dups over its changed docs, dups_gate).
 # checks: the PR's checks pass (pr-ci.sh). A cancelled check is no pass; a failed or cancelled one waits while a newer run of its workflow goes on. A green watch waits while a required check is unlisted (required_unlisted) or an open run has no check yet (rerun_pending), and holds after a timed-out watch (green_held). A re-run GitHub took but never started stops at checks after RERUN_START_BUDGET (rerun_stuck). A first run with a job queued past RERUN_START_BUDGET, whose workflow (or one it calls) the base changed after the run was created, is cancelled and the base merged up, so a new run reads the fix (stale_workflow_run). A tier-3 item, or --ran-checks, needs checks that ran. A red names each job whose runner GitHub lost (ci-lost-runner). No checks during a GitHub Actions or Webhooks incident: wait OUTAGE_WAIT, then re-trigger CI (outage_wait).
-# overlay: a public dotfiles PR red against private main in no queue doc suite it is green in at <base> waits for the private PR it needs (overlay_gate, lib/overlay.sh); private main is fetched, or read from the cached origin/main when the private forge is down.
+# overlay: a public dotfiles PR red against private main in no queue doc suite it is green in at <base> waits for the private PR it needs (overlay_gate, lib/overlay.sh); private main is fetched, or read from the cached origin/main when the private forge is down; each public tree the suites run in gets its own agent-core, built in dev under the host's build slot and copied in (overlay_core), and a failed build fails.
 # validate: critical work (judge.sh judge_work_level), a PR with gate-guard's label, and one tier-3 item in REVIEW_SHARE merge only on a second agent's success `review` status on this head (validate_gate); that agent posts it with --verdict from its validate item's session (review_verdict). When that pass fails to merge while the author item is held on an ask, it queues land-<item>-<head8> to re-land the PR (merge_failed).
 # red-main: on a queue base, a test red on the merge_group runs of two PRs built on one base sha, with no later pass, holds the enqueue unless the PR changes that test's file or subject, its own run passed the test since, or it is already queued: a ledger read per QUEUE_POLL up to RED_MAIN_WAIT, then exit 75 naming the test (red_main_gate, lib/redmain.sh).
 # merge: --squash, or --merge-commit for a train or a head that merges foreign history (foreign_merge); --match-head-commit HEAD, then gh pr view must say MERGED. --admin skips a required approving review on a repo whose owner allows it, from a session the human opened only (refused from a dispatched or headless one), never the checks, save a required check no recent PR reported (dead_required).
@@ -44,6 +44,9 @@
 # defaults read it (lib/overlay.sh).
 # shellcheck source=../../lib/dotfiles-repos.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../lib/dotfiles-repos.sh"
+# How a cargo build runs on a shared host (build_slot, build_argv): the overlay gate builds agent-core (lib/overlay.sh).
+# shellcheck source=../../lib/build-scope.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../lib/build-scope.sh"
 
 # >>> tool libs: sources this tool's libs (docs/architecture.md "Fleet code")
 SPLIT_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
@@ -159,7 +162,7 @@ aq_retry() {
   local n=1 rc err
   while :; do
     rc=0
-    # AQ_PR_PROVEN: own_item proved the PR is the item's before any pr= this writes (agent-queue check_pr_claim).
+    # AQ_PR_PROVEN: own_item proved the PR is the item's before any pr= this writes (agent-queue set's PR claim, fleet src/queue/setlink.rs pr_claim).
     { err=$(AQ_PR_PROVEN=1 agent-queue "$@" 2>&1 1>&3 3>&-) || rc=$?; } 3>&1
     [ "$rc" -eq "$QUEUE_BUSY" ] && [ "$n" -lt "$QUEUE_TRIES" ] || break
     n=$((n + 1))

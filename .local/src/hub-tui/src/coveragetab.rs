@@ -217,7 +217,8 @@ fn needs(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
     out.push(Line::raw(""));
 }
 
-/// Marketing's OUTBOUND: the ledger's open items and what went out in 30 days, newest first.
+/// Marketing's OUTBOUND: the ledger's open items and what went out in 30 days, newest first, then
+/// the `mkt doctor` count (its problems are needs).
 fn outbound(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
     let sent = d.outbound.iter().filter(|i| i.state == "sent").count();
     let says = match (d.outbound.is_empty(), d.outbound_says.is_empty()) {
@@ -270,6 +271,9 @@ fn outbound(out: &mut Vec<Line<'static>>, d: &Dept, p: Palette, w: usize) {
             }
             .fit(w, p.head()),
         );
+    }
+    if !d.doctor_says.is_empty() {
+        out.extend(wrapped("  ", d.doctor_says.text(), p.dim(), p, w));
     }
     out.push(Line::raw(""));
 }
@@ -710,7 +714,11 @@ pub(crate) mod tests {
     #[test]
     fn marketing_lists_its_outbound_items_under_needs_and_the_others_do_not() {
         let p = Palette::default();
-        let c = coverage();
+        let mut c = coverage();
+        let marketing = c.products.iter_mut().flat_map(|p| p.depts.iter_mut());
+        for d in marketing.filter(|d| d.id == "marketing") {
+            d.doctor_says = Shown::note("mkt doctor: 0 problems");
+        }
         let l = dept(Some(&c), "personal/garden", "marketing", p, 80);
         let t = text(&l);
         assert!(t.iter().all(|s| crate::fit::len(s) <= 80), "{t:#?}");
@@ -729,6 +737,11 @@ pub(crate) mod tests {
         assert!(
             l[review].spans.iter().any(|s| s.style == p.warn()),
             "a review waits: amber"
+        );
+        let doc = at_of(&t, "  mkt doctor");
+        assert!(
+            at < doc && doc < at_of(&t, "NUMBERS"),
+            "the doctor count closes OUTBOUND: {t:#?}"
         );
 
         // An empty ledger says so, and only Marketing has the section.

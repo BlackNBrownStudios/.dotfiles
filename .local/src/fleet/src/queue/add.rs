@@ -7,8 +7,8 @@
 //! this process with its plan context handed in (`Phase`), so no environment claims a plan and no
 //! other caller can.
 //!
-//! The tmux and host probes of a --running add and the PR check of --pr are still bash, run as
-//! `agent-queue glue hand-session` and `glue pr-known` (lib/glue.sh).
+//! The tmux and host probes of a --running add and the forge reads of the PR check of --pr are still
+//! bash, run as `agent-queue glue hand-session`, `glue pr-dir` and `glue pr-view` (lib/glue.sh).
 
 use super::addops::die;
 use super::addrun::{self, End, Record, EX_FINISHED};
@@ -127,10 +127,12 @@ impl Setting {
 
     /// The lib an item event sources for its dispatch wake (item_event's --wake-lib).
     pub(super) fn wake_lib(&self) -> String {
-        self.bin
-            .join("../lib/dispatch-wake.sh")
-            .to_string_lossy()
-            .into_owned()
+        self.lib("dispatch-wake.sh").to_string_lossy().into_owned()
+    }
+
+    /// A shared lib beside the tools (`.local/lib/<name>`), as the bash entry sources it.
+    pub(super) fn lib(&self, name: &str) -> PathBuf {
+        self.bin.join("../lib").join(name)
     }
 
     /// The bash entry's `glue <args>` (lib/glue.sh): a bash helper a native verb still reads, its stdout
@@ -150,7 +152,7 @@ fn flag(b: bool) -> String {
 
 /// A bash probe's stdout, its trailing newlines cut as `$(...)` cuts them; its stderr is the
 /// caller's, so a refusal it prints reaches the human.
-fn probe(prog: &Path, args: &[&str]) -> (i32, String) {
+pub(super) fn probe(prog: &Path, args: &[&str]) -> (i32, String) {
     match crate::output(
         Command::new(prog)
             .args(args)
@@ -251,7 +253,7 @@ fn set(
     Ok(())
 }
 
-/// A --pr value as its refs, each shaped and known to the PR store (`glue pr-known` says why it
+/// A --pr value as its refs, each shaped and known to its forge (setlink::pr_known_add says why it
 /// refuses). Err is the exit, its why said.
 fn pr_arg(given: &str, entry: &Path) -> Result<String, i32> {
     let pr = admit::pr_list(given).join(" ");
@@ -260,9 +262,8 @@ fn pr_arg(given: &str, entry: &Path) -> Result<String, i32> {
             "--pr is <owner>/<repo>#<N> or its PR URL, not {given}"
         )));
     }
-    if probe(entry, &["glue", "pr-known", &pr]).0 != 0 {
-        return Err(EX_NO);
-    }
+    let refs: Vec<String> = pr.split_whitespace().map(String::from).collect();
+    super::setlink::pr_known_add(entry, &refs).map_err(die)?;
     Ok(pr)
 }
 
@@ -613,7 +614,7 @@ fn check(
         return Err(admit::EX_HELD);
     }
     if a.tags.chars().any(|c| !c.is_whitespace()) {
-        let w = call("check-tags", world, Vec::new()).and_then(|c| cli::hold_world(&c));
+        let w = call("hold", world, Vec::new()).and_then(|c| cli::hold_world(&c));
         match w.and_then(|w| gate::check_tags(&w, &a.tags, None, "", false)) {
             Ok(()) => {}
             Err(e) => return no(e),
@@ -815,13 +816,17 @@ fn overlap_settle(rec: &Record, a: &Args, s: &Setting) {
         if store::header(&f, "overlaps").is_some_and(|v| !v.is_empty()) {
             return;
         }
-        let set = crate::status(
-            Command::new(&s.entry)
-                .args(["set", o, &format!("overlaps={slug}")])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null()),
-        )
-        .is_ok_and(|st| st.success());
+        // set is native in the front this add runs inside.
+        let set = front::own_exe()
+            .and_then(|exe| {
+                crate::status(
+                    Command::new(exe)
+                        .args(["set", o, &format!("overlaps={slug}")])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null()),
+                )
+            })
+            .is_ok_and(|st| st.success());
         if !set {
             eprintln!("agent-queue: {o} did not take overlaps: {slug}; mark it with agent-queue set {o} overlaps={slug}");
         }

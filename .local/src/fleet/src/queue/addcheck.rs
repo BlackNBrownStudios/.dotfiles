@@ -1,5 +1,5 @@
-//! The checks an add runs against the queue before it writes (the bash cause_owner,
-//! board_row_owner, pr_twin, plan_phase_owner, story_owner, area_held, finished_ok, row_reopened and
+//! The checks an add runs against the queue before it writes (once the bash cause owner,
+//! board_row_owner, pr_twin, plan phase owner, story_owner, area_held, finished_ok, row_reopened and
 //! named_row): one live item per red, PR, plan phase and board row, and no second item for work that
 //! already finished ok. set and move ask some of them too. Each answer is the line the bash said,
 //! word for word, and the exit it left with; addops.rs runs them as store ops.
@@ -73,6 +73,7 @@ impl<'a> Checks<'a> {
     /// --plan, else from --line when no plan is being queued as a whole (add_plan checked that one). A
     /// validate item reviews its author's PR and owns none.
     pub fn steps(&self) -> Vec<Step<'a>> {
+        // gate: aq-cause-owner
         let mut out: Vec<Step> = self
             .tags
             .split_whitespace()
@@ -224,6 +225,19 @@ fn area_warning(q: &Checks, held: &[&Item]) -> Said {
             names.join(", ")
         ),
     )
+}
+
+/// check over `items` with all of `q`'s steps, for a verb run under the lock it holds: the line on stderr,
+/// and Err its exit unless 0.
+pub fn held(items: &[Item], q: &Checks) -> Result<(), i32> {
+    let said = check(items, q, &q.steps()).map_err(super::addops::die)?;
+    if let Some(l) = &said.err {
+        eprintln!("{l}");
+    }
+    match said.rc {
+        0 => Ok(()),
+        rc => Err(rc),
+    }
 }
 
 /// The owner checks of one call (`steps`, from `q.steps()`) over the active items: the first refusal,

@@ -11,9 +11,9 @@
 //! - `ledger-check --baseline FILE --keys LIST`: the counts on stdin over the baseline, a line a
 //!   count that grew or has no number, tagged `o ` (stdout) or `s ` (said).
 
-use super::cli::{flags_only, need, print, stdin_value, text_of, values_of, Fail};
+use super::cli::{flags_only, print, stdin_value, text_of, values_of, Fail};
 use super::rules;
-use crate::call::Call;
+use crate::call::{need, Call};
 use crate::json;
 
 /// Runs a rules-* or ledger-* op; false when c names none of them.

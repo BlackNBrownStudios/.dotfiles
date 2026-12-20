@@ -361,7 +361,7 @@ return_chain() {
     elif [ "$i" -eq 0 ]; then cause="$(dead_cause "${files[i]}")"; else cause="returned with $slug"; fi
     cancel_close "${files[i]}" "$why" "$by" "$cause" returned
   done
-  # notes writes the rows and may call agent-queue: the lock goes first, as in cmd_move (ar-3025).
+  # notes writes the rows and may call agent-queue: the lock goes first, as in move (fleet src/queue/moveverbs.rs, ar-3025).
   unlock
   # A row that stays started reads as an orphan with no item: say so and exit 1, as reopen does.
   local rc=0 did=un-started; local -A filed=()
@@ -545,7 +545,7 @@ END { emit() }'
 
 # settle_regate <slug> -- re-gate each queued item that waits directly on the failed <slug> onto its taker
 # (settle_taker): the <slug> in its after: becomes the taker, and the record gets an item-set line. Every item
-# in the chain loses its dead_ask:. A plan phase's after: is marked by hand (after_by_hand, as cmd_set does), so
+# in the chain loses its dead_ask:. A plan phase's after: is marked by hand (after_by_hand, as set does), so
 # the next phases-resolve does not write the failed phase back. Returns 0 when a taker was found and every write
 # took, 1 otherwise (the caller then goes on to the return or the ask). The caller holds the lock and has settled
 # the chain (settle_chain). A pending ask the dead hold filed earlier is left to its resume, which finds nothing
@@ -734,7 +734,7 @@ settle_answer() {
       ( lock; settle_chain "$slug" || { unlock; exit 0; }
         settle_unstamp || { unlock; exit 1; }
         unlock
-        ( cmd_reopen "$slug" --queue --why "retry: ask $aid on the ${#chain[@]} items after it" ); rc=$?
+        "$AQ_BIN/agent-queue" reopen "$slug" --queue --why "retry: ask $aid on the ${#chain[@]} items after it"; rc=$?
         lock; f="$(find_item "$slug")"; [ -z "$f" ] || fm_set "$f" settle_retry "$aid" || rc=1; unlock; exit "$rc" ) ;;
     return | drop)
       ( lock; settle_chain "$slug" || { unlock; exit 0; }
@@ -1019,7 +1019,7 @@ quote_claim() {
   printf '%s\t%s\t%s\n' "$who" "$2" "$1" >> "$led"
 }
 
-# cancel_opt <flag> <value> -- one of cancel's options into the caller's why, ask or as (cmd_cancel, cmd_move).
+# cancel_opt <flag> <value> -- one of cancel's options into the caller's why, ask or as (cmd_cancel).
 # --as says the work needs no run: done (other work did it), duplicate (another item or row is the same
 # work) or moot (nothing needs doing any more: obsolete, superseded, overtaken by a change). fleet-dispatch reap drops the row of such a cancel with its cancel_why instead of handing it back
 # (cancel_drop), so a session's duplicate never sits open on the board (ar-7884).

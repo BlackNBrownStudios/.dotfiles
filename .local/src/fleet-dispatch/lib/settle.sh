@@ -222,7 +222,7 @@ reap_stuck() {
   [ "$filed" != 1 ] || [ -n "$(jq -r '.ask // ""' <<<"$2" 2>/dev/null)" ] || filed=0
   if [ "$was" != "$5" ] || [ -z "$first" ]; then first=$now filed=0; logline "$4"; fi
   if [ "$filed" != 1 ] && [ $(( now - first )) -ge $(( $3 * 3600 )) ]; then
-    if where=$(ask_stuck "$1" "$2" "$(item_cause "$2" "$1")" "Dispatch cannot settle queue item $1 on its own; retry it with your direction, or close it?" "$5"); then
+    if where=$(ask_stuck "$1" "$2" "$(dispatch_store item-cause --fallback "$1" <<<"$2")" "Dispatch cannot settle queue item $1 on its own; retry it with your direction, or close it?" "$5"); then
       filed=1; logline "queue item $1: $where: $5"
       if [ "${6:-}" != stay ] && park=$(park_on_ask "$1" "$5"); then where+=", $park"; else park=''; fi
     fi
@@ -249,7 +249,7 @@ watch_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == 'fix(red): '* ]]
 # in review, each pass trying the close again, and after DISPATCH_ORPHAN_HOURS one row says <what> did
 # not clear it (reap_stuck), so a fix that did not hold is not left there. Each pass's close is the
 # recheck, so the item closes on the first pass after its watch reads OK. 1 on any refusal; the watch
-# refusal is agent-queue's exit 6 (AQ_EX_WATCH_OPEN); exit 7 (AQ_EX_VALIDATE_OPEN: its open PR waits on its validate
+# refusal is agent-queue's exit 6 (AQ_EX_WATCH_OPEN); exit 7 (fleet src/queue/close.rs EX_VALIDATE_OPEN: its open PR waits on its validate
 # item's verdict, ar-8576) parks it in review for that verdict's agent-land to close; any other leaves the item as it was.
 # An item reap already holds for its watch (watch_wait) is not probed again while the loop's own reading since that
 # hold began still trips (watch_close_held): each pass's recheck of one such item cost 85 s of a 165 s reap
@@ -303,13 +303,13 @@ reap_red_causes() {
 
 # host_claude_live <host> <session ids> -- exit 0 when a Claude process for one of those ids runs on that fleet
 # worker, 1 when the worker answers and none does, any other rc when it cannot tell: 255 ssh, 124 past the
-# worker panel read's bound (_FH_PANEL_SECS), 3 a worker with no /proc (macOS), where live-sessions.sh would read
-# every Claude as gone. live-sessions.sh goes as text, as fleet_host_panel sends its library, so the worker runs
-# this machine's reader.
+# worker panel read's bound (_FH_PANEL_SECS), 2 a registry agent-core cannot list, 3 a worker with no /proc (macOS), where `agent-core live alive` would
+# read every Claude as gone, 127 a worker whose fleet build lacks agent-core, 64 one whose agent-core predates the
+# live verbs. Each of those is "cannot tell", which keeps the item (host_item_gone's reap_seen).
 host_claude_live() {
   local -a ids
   read -ra ids <<<"$2"
-  fleet_host_run "$1" timeout "$_FH_PANEL_SECS" bash -c '[ -r /proc/self/stat ] || exit 3'$'\n'"$(<"$HERE/../lib/live-sessions.sh")"$'\nlive_session_alive "$@"' host-claude-live "${ids[@]}" 2>/dev/null
+  fleet_host_run "$1" timeout "$_FH_PANEL_SECS" bash -c '[ -r /proc/self/stat ] || exit 3; exec agent-core live alive "$@"' host-claude-live "${ids[@]}" 2>/dev/null
 }
 
 # host_item_gone <slug> <host> <tmux session> <session ids> <started> <agent> -- exit 0 when reap settles an item
@@ -393,15 +393,7 @@ restoring() {
 # agent-queue settle-after reads it to tell a failed phase that runs again from one that asks (ar-6144).
 cmd_row_tries() {
   [ $# -ge 3 ] || { say "usage: fleet-dispatch row-tries <project> <owner> <key> [<item>]"; return 2; }
-  [ -f "$VERDICTS" ] || { echo "$DISPATCH_FIX_TRIES"; return 0; }
-  # bounded: a numeric setting
-  jq -rRn --arg p "$1" --arg l "$2" --arg k "$3" --arg it "${4:-}" --argjson tries "$DISPATCH_FIX_TRIES" '
-    [inputs | fromjson? | objects | select(.project == $p and .owner == $l and .key == $k)
-      | select(.verdict == "failed" or .verdict == "cleared")]
-    | ([to_entries[] | select(.value.verdict == "cleared") | .key] | max // -1) as $c
-    | [to_entries[] | select(.key > $c and .value.verdict == "failed") | .value
-      | select($it == "" or ((.reason // "") | startswith("queue item \($it) ended") | not))] as $n
-    | if any($n[]; .hold == true) then 0 else ([$tries - ($n | length), 0] | max) end' "$VERDICTS"
+  dispatch_store row-tries --file "$VERDICTS" --tries "$DISPATCH_FIX_TRIES" -- "$@"
 }
 
 # item_ask <slug> <item json> [open asks] -> the ask tag (`<id>[=<option>[+<option>]]`, ask_home) of the pending ask the item

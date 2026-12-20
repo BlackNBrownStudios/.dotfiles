@@ -31,6 +31,7 @@ key() { (cd "$REPO" && "$SUBJECT" key "$@"); }
   run "$SUBJECT" fronts
   assert_success
   assert_equal "${#lines[@]}" 10
+  assert_line .local/src/fleet/target/release/agent-core
   assert_line .local/src/fleet/target/release/agent-land
   assert_line .local/src/fleet/target/release/fleet-bench
   assert_line .local/src/fleet/target/release/fleet-dispatch

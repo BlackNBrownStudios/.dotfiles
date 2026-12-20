@@ -1,9 +1,9 @@
-//! The set.sh verbs that run native: `comment`, `bump`, `attribute`, `credit-of` and `grant-names`.
+//! The set verbs that run native: `comment`, `bump`, `attribute`, `credit-of` and `grant-names`.
 //! Each refusal says what the bash verb said (`agent-queue: <why>` on stderr, exit 1); a lock that
 //! stays busy exits 75. A verb that writes an item takes the exclusive queue lock, writes under it
 //! and lets it go before notes writes a row, as the bash did (ar-3025), then syncs the store as the
-//! entry's store_hook did. `place`, `retask` and `rehome` are rowverbs.rs, on these helpers; `set`, `link`
-//! and settle.sh's verbs are still the bash entry's (plan phases P166 and P167).
+//! entry's store_hook did. `place`, `retask` and `rehome` are rowverbs.rs and `set` and `link` setlink.rs,
+//! on these helpers; settle.sh's verbs are still the bash entry's (plan phase P167).
 
 use super::add::{self, Setting};
 use super::addops::die;
@@ -18,7 +18,7 @@ use std::fs::File;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-fn env(k: &str) -> String {
+pub(super) fn env(k: &str) -> String {
     std::env::var(k).unwrap_or_default()
 }
 
@@ -73,6 +73,16 @@ pub(super) fn synced(run: impl FnOnce(&Setting) -> i32) -> i32 {
     let rc = run(&s);
     crate::ask::cli::sync_after(&s.dir);
     rc
+}
+
+/// A transition of the item its first word names, run as `synced` after this clone's copy of that item is
+/// brought up to origin: ahead of the verb's parse, as the bash entry's fresh_item was, so even a transition
+/// its words refuse reads origin first (ar-3439; store_sync_clone.bats).
+pub(super) fn transition(args: &[String], run: impl FnOnce(&Setting) -> i32) -> i32 {
+    synced(|s| {
+        super::lists::fresh_item(&s.dir, args.first().map_or("", String::as_str));
+        run(s)
+    })
 }
 
 /// The text a verb takes from its words, else from stdin when stdin is no terminal.

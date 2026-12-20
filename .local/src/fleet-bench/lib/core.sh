@@ -241,7 +241,7 @@ prom_rows() {
 prom_snapshot() {
   local rows
   rows=$(prom_rows "$@") || return 1
-  jq -Rn 'reduce (inputs | split("\t")) as $r ({}; .[$r[0]][$r[1]] = ($r[2] | tonumber))' <<<"$rows"
+  bench_store prom-snapshot <<<"$rows"
 }
 
 # merge_rows <until> [since] -> project, merge epoch (tab-separated) for each project sampled in that

@@ -174,12 +174,12 @@ _test_pick_bash_entry() { [ -f "$_TEST_PICK_REPO/$1" ] && grep -qE '^#!.*(bash|[
 # More files than this source a lib, and a change to it is followed one file out (see _test_pick_close).
 _TEST_PICK_HOT=${_TEST_PICK_HOT:-40} # mechanism: the fan-out past which a full call closure picks most of the tier, set by measuring it
 # A line that sources a file: `. <path>`, `source <path>` or `lazy_lib <paths>` (agent-queue's core.sh: it
-# sources each on first call), after a command separator. Why: #5967 made agent-queue load move.sh through
+# sources each on first call), after a command separator. Why: #5967 made agent-queue load its verb libs through
 # lazy_lib, and #6143's change to it picked no phase_close.bats (ar-10305).
 _TEST_PICK_SOURCE_RE='(^|[[:space:];&|({])(\.|source|lazy_lib)[[:space:]]'
 # _test_pick_srclines: stdin's lines as a source line is read, with each line ending in `\` joined to the next
-# and each `{a,b}` group expanded with the path and quoted-variable characters around it: `lazy_lib "$D"/lib/{add,move}.sh \`
-# names lib/add.sh and lib/move.sh, on one line with lazy_lib. With `-v only=1` it prints only the lines it changed.
+# and each `{a,b}` group expanded with the path and quoted-variable characters around it: `lazy_lib "$D"/lib/{add,set}.sh \`
+# names lib/add.sh and lib/set.sh, on one line with lazy_lib. With `-v only=1` it prints only the lines it changed.
 _test_pick_srclines() {
   awk "$@" '{ if (sub(/\\$/, "")) { acc = acc $0 " "; next }; ch = acc != ""; $0 = acc $0; acc = ""
     while (match($0, /[A-Za-z0-9_.\/"$-]*\{[A-Za-z0-9_.\/-]*(,[A-Za-z0-9_.\/-]*)+\}[A-Za-z0-9_.\/"$-]*/)) {

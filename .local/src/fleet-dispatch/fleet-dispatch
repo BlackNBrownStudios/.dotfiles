@@ -19,7 +19,7 @@
 #                                    an urgent one from the human even under a dispatch hold or load,
 #                                    or board rows no pass has judged in that time (the human here or away; not at a full fleet),
 #                                    or a queue under the low water (DISPATCH_LOW_WATER) with rows to pick and no start in twice that,
-#                                    or any slug in two active queue files (queue_twins), which nothing else clears,
+#                                    or any slug in two active queue files (store op queue-twins), which nothing else clears,
 #                                    or a fill held on a board behind origin on every pass for that long with rows to pick, starts or not,
 #                                    or a queue item with a board row held that long on what the row could carry (held_queued), starts or not,
 #                                    (a trainee pool dry that long is printed, and trips nothing); a trip leads with a
@@ -192,7 +192,7 @@ esac
 : "${RESTORE_PROMPT:=fleet-dispatch restore reopened this session after its tmux server was lost (a crash or reboot). Carry on with queue item %s from where you stopped; first check what changed while you were down (git status, your PR, agent-queue show %s).}"
 : "${DISPATCH_JUDGE_CMD:=agentctl-run --agent dispatch-judge}"
 # Projects whose work runs on the home cluster: only their items wait while the cluster is red or
-# unreadable (`fleet-shepherd infra`: its nodes and components, not its watches; cluster_item, pick_item). On 2026-11-23 a failing cluster-janitor watch turned the k3s domain red
+# unreadable (`fleet-shepherd infra`: its nodes and components, not its watches; `store cluster-item`, pick_item). On 2026-11-23 a failing cluster-janitor watch turned the k3s domain red
 # twice for 15 minutes and the machine-wide gate held every start, Unity included.
 : "${DISPATCH_CLUSTER_PROJECTS:=home-config}"
 : "${DISPATCH_WORKFLOW_SCOPE_TTL_S:=21600}"   # mechanism: how long a host's read of its gh token's workflow scope holds (workflow_scope_held): one gh call each, on the human's REST budget
@@ -206,7 +206,7 @@ esac
 : "${DISPATCH_CLOSE_DECISION:=superseded by #[0-9]+|on its base at [0-9a-f]{7,40\}}"   # ERE, case-blind (the \} keeps the brace in the default; bare, it closed the expansion and the sha alternative never matched): the land brief's close reasons that cite a decision; an adopt item's close comment that matches one closes the item cancelled as done and drops its row (adopt_close_decision)
 : "${DISPATCH_CLOSE_ANSWERS:=close|drop|cancel}"   # ERE, case-blind: the answers of a cited ask that decide a close (adopt_close_decision)
 : "${DISPATCH_CLOSE_COMMENT_S:=300}"   # mechanism: how long before closedAt a PR comment may be made to be the close's own (gh pr close -c posts it a second before) (adopt_close_decision)
-: "${DISPATCH_HUMAN_CLASSES:=knowledge external taste}"   # the decision classes of the ask policy (.config/agent-ask/policy.md "The human's") a human-rule skip may name in place of a capabilities.md key (capability_names): a choice, so such a skip takes a shaping item that posts it as one ask, never a sheet line (row-state skip_move)
+: "${DISPATCH_HUMAN_CLASSES:=knowledge external taste}"   # the decision classes of the ask policy (.config/agent-ask/policy.md "The human's") a human-rule skip may name in place of a capabilities.md key (the capability-names store op): a choice, so such a skip takes a shaping item that posts it as one ask, never a sheet line (row-state skip_move)
 # The judge's policy is its agent conf's PROMPT (agentctl-run puts it ahead of the rows); read
 # here so a policy edit re-judges rows (policy_sig), and for the rule ids a verdict may name.
 : "${DISPATCH_POLICY:=$(. "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/dispatch-judge.conf" 2>/dev/null; printf '%s' "${PROMPT:-}")}"
@@ -223,12 +223,10 @@ LAND_STEP_JQ="$(grep -v '^#' "$HERE/../lib/land-step.jq")" || exit 1
 # shellcheck source=../lib/judge.sh
 . "$HERE/../lib/judge.sh"
 # shellcheck source=../lib/capabilities.sh
-. "$HERE/../lib/capabilities.sh"   # capability_keys: the person a human-rule skip names (capability_names)
+. "$HERE/../lib/capabilities.sh"   # capability_keys: the person a human-rule skip names (the capability-names store op)
 : "${DISPATCH_CAPABILITIES_DOC:=$HERE/../src/docs/capabilities.md}"
 # shellcheck source=../lib/human-ask.sh
 . "$HERE/../lib/human-ask.sh"   # HUMAN_ASK_JQ: human_ask, fresh_ask, human_urgent_item, human_plan_item
-# shellcheck source=../lib/fleet-state-doc.sh
-. "$HERE/../lib/fleet-state-doc.sh"   # state_stale_secs: how old the fleet state document may be
 # shellcheck source=../lib/board-keys.sh
 . "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-triage triage files by key, whose lane route leaves to it
 # shellcheck source=../lib/watch-item.sh
@@ -267,8 +265,6 @@ PARKED_DIR="${PARKED_DIR:-${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}" || ex
 . "$HERE/../lib/end-reasons.sh"
 # shellcheck source=../lib/claude-end.sh
 . "$HERE/../lib/claude-end.sh"
-# shellcheck source=../lib/claude-transcript.sh
-. "$HERE/../lib/claude-transcript.sh"   # session_transcript: last_mode reads a resumed run's transcript on any account
 # The priority table reads with jq and stops the caller when it cannot; a worker verb ranks no row, and the
 # fleet-agent image's ssh session has no jq on PATH (the smoke's `kit` read empty), so only a dispatching pass loads it.
 # shellcheck source=../lib/priority.sh
@@ -326,7 +322,7 @@ CANDIDATES="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/candid
 ROW_STATE="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/row-state.json"   # the last real pass's `row-state --dry-run --json` (row_state_write), which starved reads and route moves rows from
 ROW_STATE_PREV="${ROW_STATE%.json}.prev.json"   # the pass before's, so starved names a row unowned on two passes in a row
 ROW_STATE_FAIL="${ROW_STATE%.json}.fail.json"   # {since, n, why}: the passes in a row whose row_state_write failed (row_state_failed), which starved pages on (row_state_failing); a written record removes it
-STARVED_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/starved.json"   # the last `starved` run's branches, {ts, starve_hold, starve_item, starve_twin, starve_rowstate, starve_rows, starve_unjudged, starve_low, starve_fill, starve_failing, starve_stalled, starve_held}, each 0 unless that run tripped on it (starve_rows: how many rows) (starve_record), which stats publishes for the hub's starve line
+STARVED_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/starved.json"   # the last `starved` run's branches, {ts, starve_hold, starve_item, starve_twin, starve_rowstate, starve_rows, starve_unjudged, starve_low, starve_fill, starve_failing, starve_stalled, starve_held}, each 0 unless that run tripped on it (starve_rows: how many rows) (store op starve-record), which stats publishes for the hub's starve line
 FILL_HELD_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/fill-held"   # `<passes> <first epoch> <last epoch>`: how many real passes in a row held their fill on a board behind origin, since when, and when the last pass wrote it (fill_held_record), which starved reads (fill_held_streak); this machine's, as the passes are the lease holder's
 ITEM_SKIPS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/item-skips.tsv"   # <slug> TAB <gate id> TAB <epoch>: the gate each held queue item last had a skipped event for (item_skip); derived, so out of the autocommitted agent store
 PASS_HELD="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/pass-held.tsv"   # <slug> TAB <gate id> TAB <cause>: each item the last real pass (and the kicks since) held, every pass (item_skip, pass_held); headroom counts it as held_by, and the pass steps line carries that; derived
@@ -426,8 +422,6 @@ def rank: any(.[]; (.pool_idle // "") != "") as $pi
 # Every registry lookup in this run reads dispatch's map, so_pr_view's forge lookup (so_map_forgejo) too:
 # one assignment, not a PROJECT_MAP_FILE= prefix per call, which so_pr_view's callers lacked (au-33).
 PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
-# shellcheck source=../lib/live-sessions.sh
-. "$HERE/../lib/live-sessions.sh"   # live_session_alive: claude_pid_live
 # shellcheck source=../lib/plan-phases.sh
 . "$HERE/../lib/plan-phases.sh"
 # shellcheck source=../lib/session-outcomes.sh
@@ -473,7 +467,7 @@ unset DET PLN PAR RNK FLT GAT RLD
 ROW_US=$'\x1f' ROW_RS=$'\x1e'
 ROW_RECS_JQ='def rows_recs(f): split("\u001e")[:-1][] | split("\u001f") | . as $r | try f catch ("fleet-dispatch: board row \($r[0]) left out: \(.)\n" | stderr | empty);'
 
-# SIG_OF[<string>]: its sig, as sig prints it, for the strings a board read hashed in one batch
+# SIG_OF[<string>]: its sig, as `store sig` prints it, for the strings a board read hashed in one batch
 # (sigs_load), so a walk's row_sig and detail_sig_set cost no fork; a string not in it is hashed on the spot.
 declare -gA SIG_OF=()
 
@@ -526,7 +520,7 @@ def compliance_held($c): . != null and .verdict == "skip" and .rule == "complian
 # usable($rs): a judged verdict (not error or failed) naming a rule the policy still defines, whatever policy it was made under
 def usable($rs): (.verdict == "dispatch" or .verdict == "skip") and (.rule as $r | $rs | index($r) != null);
 def eff_size($d): if (.row_size // "") != "" then .row_size else ($d.size // "") end;
-# row_area($d; $games): the area a row holds: the first game of its project ($games, game_areas) its text
+# row_area($d; $games): the area a row holds: the first game of its project ($games, `store game-areas`) its text
 # names before the trailing comment, else the area verdict $d named, lowercased; "" with neither.
 def row_area($d; $games): ((.text // "") | split("<!--") | .[0] // "" | ascii_downcase) as $t
   | (first(($games[.project] // [])[] | select(. as $g | $t | test("\\b\($g)\\b"))) // (if ($d.area | type) == "string" then $d.area | ascii_downcase else "" end));'

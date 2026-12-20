@@ -4,10 +4,10 @@
 //! failed; a median the headline cannot take still fails, as it did.
 
 use super::board::values;
-use super::cli::{first_at, flags_only, need, print, whole, Fail};
+use super::cli::{first_at, flags_only, print, whole, Fail};
 use super::kpi::{median, tot};
 use super::vals::{add, round1, round2, s};
-use crate::call::Call;
+use crate::call::{need, Call};
 use crate::clock;
 use crate::json::{self, or_dash, Value};
 use std::cmp::Ordering;
@@ -457,14 +457,14 @@ fn wakes(w: &Value, target: &Value, win: &str) -> Result<String, String> {
 }
 
 /// `run_rows`: a run ledger line as {s, res, branch, repo}, `res` kept as whether it passed.
-struct Run {
-    s: f64,
-    passed: bool,
+pub(crate) struct Run {
+    pub(crate) s: f64,
+    pub(crate) passed: bool,
     branch: Value,
     repo: Value,
 }
 
-fn run_rows(text: &str) -> Vec<Run> {
+pub(crate) fn run_rows(text: &str) -> Vec<Run> {
     let row = |l: &str| {
         let cut: Vec<&str> = l.split('\t').collect();
         let field = |i: usize| cut.get(i).map_or(Value::Null, |x| s(x));

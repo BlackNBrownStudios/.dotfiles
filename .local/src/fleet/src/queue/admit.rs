@@ -104,7 +104,7 @@ pub fn admission_line(
     }
 }
 
-/// `pr_list` (lib/core.sh): the words of `v` (commas are spaces), each forge PR URL written
+/// `pr_list`: the words of `v` (commas are spaces), each forge PR URL written
 /// `<owner>/<repo>#<n>`, each word once in its first place.
 pub fn pr_list(v: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();

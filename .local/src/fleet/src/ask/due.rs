@@ -833,11 +833,12 @@ pub fn expire(env: &Env, dry: bool) -> Out {
     (out, 0)
 }
 
+/// Whether any session the ask names runs; a registry that cannot be listed cannot say none is
+/// alive, so it reads as one that is.
 fn any_session(env: &Env, a: &Ask) -> bool {
-    env.sessions(a).iter().any(|s| {
-        // A dead bridge cannot say no session is alive: read it as one that is.
-        session::alive(s).unwrap_or(true)
-    })
+    env.sessions(a)
+        .iter()
+        .any(|s| session::alive(s).unwrap_or(true))
 }
 
 /// What makes a pending ask moot: a board row the human answered since (`row`, ask id, said), an

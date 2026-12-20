@@ -1,8 +1,17 @@
 //! The launch flags of a claude start (launch.sh, depth 0): effort, context, pin, the claude-only
 //! candidate test and a harness's key file.
+//!
+//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
+//! claude-effort                          ` --effort <level>` of an item, or nothing; exit 2 refuses an unknown level (launch.sh)
+//! claude-context [--sandbox P]           the launch flags of an item's `context:`; exit 2 refuses an unknown one, or any under lane sandbox P (launch.sh)
+//! claude-pin                             the model a claude item no start ran names, or nothing (launch.sh, ladder.sh)
+//! claude-only                            exit 0 when every start candidate on stdin is claude, else 1 (launch.sh)
+//! harness-key-file --harnesses F H       the key file harness H spends, from the harness map F; exit 1 for none (launch.sh, hosts.sh)
 
 use super::key_text;
-use crate::json::Value;
+use super::op::{self, item, text_out, Ops};
+use crate::call::{emit, need, Call};
+use crate::json::{self, Value};
 
 /// ` --effort <level>` for an item that carries an effort (a canary lane's), or nothing. A level
 /// claude does not take is the refusal's text, so a typo never runs, and scores, at the default
@@ -86,6 +95,46 @@ pub fn key_file(map: &Value, harness: &str, home: &str) -> Option<String> {
         None => path.to_string(),
     };
     Some(path.trim_end_matches('\n').to_string())
+}
+
+pub(crate) const OPS: &Ops = &[
+    ("claude-effort", &[], 0, |c| {
+        Ok(op::flags(effort(&item(c)?)))
+    }),
+    ("claude-context", &["--sandbox"], 0, |c| {
+        Ok(op::flags(context(
+            &item(c)?,
+            c.flag("--sandbox").unwrap_or(""),
+        )))
+    }),
+    ("claude-pin", &[], 0, |c| Ok(text_out(&pin(&item(c)?)))),
+    ("claude-only", &[], 0, claude_only_op),
+    ("harness-key-file", &["--harnesses"], 1, harness_key_file),
+];
+
+fn claude_only_op(c: &Call) -> Result<i32, String> {
+    // jq -e read a text that is no JSON, or none, as false
+    let text = c.stdin_text()?;
+    let only = json::parse(text.trim()).is_some_and(|v| claude_only(&v));
+    Ok(if only { 0 } else { 1 })
+}
+
+fn harness_key_file(c: &Call) -> Result<i32, String> {
+    let h = c.word(0, "a harness")?;
+    let f = need(c, "--harnesses")?;
+    let map = match std::fs::read_to_string(f).map(|t| json::parse(t.trim())) {
+        Ok(Some(m)) => m,
+        Ok(None) => return Err(format!("harness-key-file: {f} is no JSON value")),
+        Err(e) => return Err(format!("harness-key-file: {f}: {e}")),
+    };
+    let home = std::env::var("HOME").unwrap_or_default();
+    Ok(match key_file(&map, h, &home) {
+        Some(p) => {
+            emit(p);
+            0
+        }
+        None => 1,
+    })
 }
 
 #[cfg(test)]

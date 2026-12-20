@@ -17,6 +17,7 @@ pub mod forge;
 pub mod hash;
 pub mod json;
 pub mod land;
+pub mod lane_runs;
 pub mod plans;
 pub mod proof;
 pub mod queue;

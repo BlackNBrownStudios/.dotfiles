@@ -532,6 +532,10 @@ jobs:
           base=$PICK_BASE
           [ ! -s "$RUNNER_TEMP/weights.tsv" ] || export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
           [ ! -s "$RUNNER_TEMP/fn-trace/fn-trace.tsv" ] || export PICK_FN_MAP=$RUNNER_TEMP/fn-trace/fn-trace.tsv
+          # Each pick stops by what the guard leaves less 90 s (the hosted count's 60 and the matrix's 30) and
+          # then runs the whole tier (tests/pick.sh PICK_DEADLINE_S): a 227 s pick on a loaded pod was cut by
+          # the guard and turned the gate red, where the same diff picked in 78 s on another run (ar-10627).
+          export PICK_DEADLINE_S=$((${WEIGHTS_START_S:?the clock step did not run} + ${WEIGHTS_TIMEOUT_MIN:?} * 60 - 90 - $(date +%s)))
           # unit and integ pick side by side, each into its own files: a pick walks its tier's files with forks, so the two in series took the sum of their times (unit about 4 times integ's) and used one core (ar-9359). Either one failing fails the step.
           tests/pick.sh unit $base >"$RUNNER_TEMP/picked.unit" 2>"$RUNNER_TEMP/why.unit" & unit_pid=$!
           tests/pick.sh integ $base >"$RUNNER_TEMP/picked.integ" 2>"$RUNNER_TEMP/why.integ" & integ_pid=$!
@@ -1274,8 +1278,8 @@ jobs:
     timeout-minutes: 20
     env:
       TEST_IMAGE_KIND: full  # the toolchain plus the phone harness's chromium
-      CARGO_INCREMENTAL: 0   # incremental state only helps a rebuild in place, and it bloats the cache
-      # RUST_JOBS (crates rust.sh gates at once) and CARGO_BUILD_JOBS come from the pod's booking (tests/cpus.sh) in tests/docker.sh, as for every cargo run here
+      # RUST_JOBS (crates rust.sh gates at once) and CARGO_BUILD_JOBS come from the pod's booking (tests/cpus.sh) in tests/docker.sh, as for every cargo run here,
+      # and the cargo profile settings (no debuginfo, no incremental) from tests/cargo-ci.env, which the cargo cache key hashes
       DOCKER_NETWORK: bridge # every step here fetches: crates, the Tilecast checker (tests/docker.sh)
     steps:
       - *group-alive
@@ -1340,8 +1344,8 @@ jobs:
         id: cargo
         uses: ./.github/actions/cargo-cache
         with:
-          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
-          restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh') }}-
+          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-${{ hashFiles('.local/src/*/Cargo.lock') }}
+          restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # Clippy runs on every run, pull requests included: a lint that only main checked reached main
@@ -1412,7 +1416,6 @@ jobs:
     timeout-minutes: 10
     env:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
-      CARGO_INCREMENTAL: 0
     steps:
       # A stalled checkout fails at this step in 2 minutes instead of holding the pod until the job's
       # 10-minute cap cancels it with no output (run 49605918967, job 152763339601, ar-10235). No retry:
@@ -1511,7 +1514,6 @@ jobs:
     timeout-minutes: 10
     env:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
-      CARGO_INCREMENTAL: 0
     steps:
       # A stalled checkout fails here, as in queue-bin. measured: p99 17 s, max 32 s (queue-bin's note).
       - uses: actions/checkout@v4

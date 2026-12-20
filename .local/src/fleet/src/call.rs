@@ -14,6 +14,11 @@ pub struct Call {
     pub(crate) flags: Vec<(String, String)>,
 }
 
+/// The value of `flag`, or the refusal that names the op and the flag.
+pub fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
+    c.flag(flag).ok_or_else(|| format!("{} needs {flag}", c.op))
+}
+
 impl Call {
     /// `switches` are the flags that take no value. A bare `--` ends the flags: every argument after
     /// it is a word, so a text that opens with `--` is not read as one.
@@ -59,12 +64,17 @@ impl Call {
             .ok_or(format!("{} needs {what}", self.op))
     }
 
-    /// All of stdin as text, lossy on bad UTF-8; a read error names the op.
-    pub fn stdin_text(&self) -> Result<String, String> {
+    /// All of stdin as bytes; a read error names the op.
+    pub fn stdin_bytes(&self) -> Result<Vec<u8>, String> {
         let mut b = Vec::new();
         std::io::Read::read_to_end(&mut std::io::stdin(), &mut b)
             .map_err(|e| format!("{}: stdin: {e}", self.op))?;
-        Ok(String::from_utf8_lossy(&b).into_owned())
+        Ok(b)
+    }
+
+    /// All of stdin as text, lossy on bad UTF-8; a read error names the op.
+    pub fn stdin_text(&self) -> Result<String, String> {
+        Ok(String::from_utf8_lossy(&self.stdin_bytes()?).into_owned())
     }
 
     /// A file's text, lossy UTF-8, its error naming the op and `label`.
@@ -90,6 +100,13 @@ pub fn front(
             EX_USAGE
         }
     }
+}
+
+/// A flag's value parsed as a number, or a refusal naming the op and the flag.
+pub fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
+    need(c, flag)?
+        .parse()
+        .map_err(|_| format!("{}: {flag} is a whole number", c.op))
 }
 
 /// One answer line on stdout: the bytes, then a newline. A closed pipe is no error.

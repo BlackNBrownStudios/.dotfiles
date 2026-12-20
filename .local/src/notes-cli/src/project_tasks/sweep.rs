@@ -1,6 +1,7 @@
 //! starting a row's session and the sheet sweep and archive
 
 use super::*;
+use crate::line_store;
 
 /// `notes ptask <name> start <query>` - mark the first matching open task in progress (`[/]`).
 /// A row already started is left as it is (exit 0, "already started"): start sets, it never
@@ -288,6 +289,10 @@ pub(crate) fn note_done_rows(note: &str) -> Vec<String> {
 /// [`archive_section`] of the human sheet.
 pub(crate) const SHEET_DONE_ROWS: &str = "Sheet done rows";
 
+/// The version note's section for the `## Dropped` lines the Done window no longer keeps
+/// ([`line_store::old_dropped`]).
+pub(crate) const DROPPED_LINES: &str = "Dropped lines";
+
 /// Lay out the sheet at `sheet` whose text is `content`: date the boxes ticked by hand when
 /// `editor` (the save hook's buffer), roll the old closed rows into the version note, and
 /// sweep the rest into sections. `None` when nothing would change. Writes the note only, and
@@ -404,6 +409,24 @@ pub(crate) fn tidy(
             archive_rows(dir, name, ctx.open, &stamped, &old, SHEET_DONE_ROWS)?
         };
         (kept, old.len())
+    };
+    let gone = line_store::old_dropped(&rest, ctx.today, ctx.shape.done_days);
+    let rest = if gone.is_empty() {
+        rest
+    } else {
+        let ver = projects::version_or_default(ctx.open);
+        report.push(format!(
+            "{} dropped line(s) -> {} ## {}",
+            gone.len(),
+            projects::agent_note_path(dir, &ver).display(),
+            DROPPED_LINES
+        ));
+        let kept = if dry_run {
+            cut_rows(&rest, &gone)
+        } else {
+            archive_rows(dir, name, ctx.open, &rest, &gone, DROPPED_LINES)?
+        };
+        line_store::without_empty_dropped(&kept)
     };
     let (content, more) = project_sweep::sweep_sheet(&rest, ctx).unwrap_or((rest, Vec::new()));
     report.extend(more);

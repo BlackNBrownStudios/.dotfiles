@@ -2,14 +2,13 @@
 //! publishes and the hub reads in process through [`Reader`]), `stuck` (the Sentinel watch
 //! shepherd-stuck's check), `passes [n]` and `budget <task text>`. Each reads the ledger as it is
 //! and writes nothing. The settings, the live sessions and tmux are read through their own homes:
-//! agent_core::settings, live-sessions.sh and the tmux server.
+//! agent_core::settings, agent-core's `live` and the tmux server.
 
 use super::budget::size_of;
 use super::conf;
 use super::ledger::die;
 use super::sys::{self, cmd};
 use crate::acct::accounts::env_set;
-use crate::acct::park::sys::bridge_out;
 use crate::json::{count as num, Value};
 use agent_core::settings::{Paths, Settings};
 use std::path::{Path, PathBuf};
@@ -30,10 +29,9 @@ pub fn urgent_re() -> String {
     env_set("FLEET_SHEPHERD_URGENT_RE").unwrap_or_else(|| URGENT_RE.to_string())
 }
 
-/// The ledger, the checkout's `.local` (its `lib/` holds live-sessions.sh) and where the settings
-/// layer lives, its registry read once, on the first setting a verb needs.
+/// The ledger and where the settings layer lives, its registry read once, on the first setting a
+/// verb needs.
 pub struct Reader {
-    local: PathBuf,
     ledger: PathBuf,
     settings_at: Paths,
     settings: OnceLock<Result<Settings, String>>,
@@ -64,7 +62,6 @@ impl Reader {
     pub fn new(local: PathBuf, ledger: PathBuf) -> Reader {
         let settings_at = Paths::from_env(&agent_core::settings::checkout(&local));
         Reader {
-            local,
             ledger,
             settings_at,
             settings: OnceLock::new(),
@@ -96,10 +93,6 @@ impl Reader {
         self.ledger.join(name)
     }
 
-    fn lib(&self, name: &str) -> PathBuf {
-        self.local.join("lib").join(name)
-    }
-
     /// The setting runner.shepherd.FLEET_SHEPHERD_<key>, read when a verb needs it. Its error is one
     /// line: it lands in a one-line field of the hub's shepherd card.
     fn setting(&self, key: &str) -> Result<String, String> {
@@ -125,13 +118,12 @@ impl Reader {
 
     /// The registry file of the live claude holding session `id`, in any account.
     fn entry(&self, id: &str) -> Option<Value> {
-        let rows = bridge_out(&self.lib("live-sessions.sh"), "live_session_rows", &[], &[])?;
-        let f = rows.lines().find_map(|l| {
-            let mut c = l.split('\t');
-            let f = c.next()?;
-            (c.nth(1)? == id).then(|| f.to_string())
-        })?;
-        Some(crate::json::parse(&sys::slurp(Path::new(&f))).unwrap_or(Value::Null))
+        let f = agent_core::live::rows()
+            .ok()?
+            .into_iter()
+            .find(|r| r.sid == id)?
+            .file;
+        Some(crate::json::parse(&sys::slurp(&f)).unwrap_or(Value::Null))
     }
 
     /// The pass session's claude status (idle, busy, shell, waiting), `gone` when no live claude

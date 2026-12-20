@@ -253,7 +253,10 @@ pub(super) fn refusal(ctx: &Ctx) -> Option<String> {
     if id.is_empty() || id == "-" || id == me {
         return None;
     }
-    if !sys::live_sids(ctx).iter().any(|s| s == id) {
+    // A registry that cannot be listed cannot say the holder is gone: its lease stands.
+    let holder_alive =
+        agent_core::live::rows().map_or(true, |r| agent_core::live::alive(&r, &[id]));
+    if !holder_alive {
         let pass = sys::slurp(&ctx.ledger.join(".pass"));
         let cur = pass
             .lines()

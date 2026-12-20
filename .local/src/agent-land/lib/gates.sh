@@ -561,7 +561,7 @@ dups_gate() {
 # which records the merge as the fix watermark (a windowed probe counts only events after it, fix-red
 # step 5) and rechecks; a bare #N with no repo rechecks only. Still red means the fix did not clear
 # it, or waits on a deploy: re-running agent-land once it clears closes the item and its board row.
-# The move to done that follows rechecks it once more (agent-queue cmd_move): no flag skips that. A
+# The move to done that follows rechecks it once more (agent-queue move, fleet src/queue/moveverbs.rs): no flag skips that. A
 # watch routed to alert or owned: is the ask's or owner's job, so neither check refuses on it; its PR
 # still resolves the watch. So is one quarantined under an owner (watch_quarantine): it still trips, the
 # line says under whom and until when, and the close goes through (ar-5973).

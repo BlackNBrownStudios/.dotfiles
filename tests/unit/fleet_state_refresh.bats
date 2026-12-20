@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# state_refresh (.local/lib/fleet-state-doc.sh): a reader has the one writer refresh the state document
+# agent-core state refresh (.local/src/agent-core/src/fleet_state.rs:refresh): a reader has the one writer refresh the state document
 # (a start of fleet-state.service, which joins a running tick) and then checks it: fresh, and with a
 # since epoch, generated at or after it, starting the unit at most twice (ar-7540).
 
@@ -7,8 +7,7 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
-  # shellcheck source=../../.local/lib/fleet-state-doc.sh
-  . "$REPO_ROOT/.local/lib/fleet-state-doc.sh"
+  CORE="$REPO_ROOT/.local/bin/agent-core"
   F="$BATS_TEST_TMPDIR/state.json"
   # The start: it logs itself, then stamps the document with the next epoch in $BATS_TEST_TMPDIR/epochs
   # (one a line, consumed in order); none left is a tick that wrote nothing.
@@ -21,6 +20,7 @@ setup() {
 }
 
 starts() { wc -l < "$BATS_TEST_TMPDIR/starts"; }
+state_refresh() { "$CORE" state refresh "$@"; }
 
 @test "state_refresh: one start that leaves a fresh document succeeds" {
   date +%s > "$BATS_TEST_TMPDIR/epochs"
@@ -49,7 +49,7 @@ starts() { wc -l < "$BATS_TEST_TMPDIR/starts"; }
   assert_failure
   assert_output --partial 'no state document'
   assert_output --partial 'fleet-state.service'
-  echo $(( $(date +%s) - $(state_stale_secs) - 60 )) > "$BATS_TEST_TMPDIR/epochs"
+  echo $(( $(date +%s) - $("$CORE" state stale-secs) - 60 )) > "$BATS_TEST_TMPDIR/epochs"
   run state_refresh "$F"
   assert_failure
   assert_output --partial 'm old: check fleet-state.service'

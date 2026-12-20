@@ -348,7 +348,7 @@ red_cleanup_items() {
 # triage would file it.
 reds_live() {
   { triage_rows; triage_log_rows; triage_red_rows; } | cut -f1
-  jq -r "$JQ_LIB"'hold_key' <<<"$1"
+  bench_store hold-keys <<<"$1"
   watch_keys TRIP
 }
 

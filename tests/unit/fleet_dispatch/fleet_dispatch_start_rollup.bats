@@ -38,7 +38,7 @@ rollup_setup() {
   : > "$NOTES_FIXTURE/rows.agent-runtime.agent"
 }
 
-# rcause <kind> <cause> -- the cause a rollup row of that kind and cause carries, as rollup_cause gives it
+# rcause <kind> <cause> -- the cause a rollup row of that kind and cause carries, as the rollup-trainee, rollup-ends and rollup-events ops give it
 rcause() { printf 'cause:rollup:%s:%s origin:fleet-dispatch' "$1" "$(printf '%s' "$2" | sha1sum | cut -c1-12)"; }
 
 # lane_event <lane> <event> <class> <candidate> [days ago] -- one line of model-lane's demotions.jsonl

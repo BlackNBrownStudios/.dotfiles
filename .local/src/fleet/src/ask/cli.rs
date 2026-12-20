@@ -531,14 +531,18 @@ fn capability_keys() -> i32 {
 
 /// The Claude session ids running now, one a line: the questions panel marks the rest dead.
 fn live_sessions() -> i32 {
-    let r = super::sys::bash(
-        &["live-sessions.sh"],
-        "live_session_ids",
-        &[],
-        &super::sys::Opt::default(),
-    );
-    print(&r.out);
-    r.code
+    let rows = match agent_core::live::rows() {
+        Ok(rows) => rows,
+        Err(e) => {
+            eprintln!("agent-ask: the session registry cannot be listed: {e}");
+            return 2;
+        }
+    };
+    let ids = agent_core::live::ids(&rows);
+    if !ids.is_empty() {
+        print(&(ids.join("\n") + "\n"));
+    }
+    0
 }
 
 /// Claude session ids on stdin -> `id TAB title` for each the session registry has a title for.

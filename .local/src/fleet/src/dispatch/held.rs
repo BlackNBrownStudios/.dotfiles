@@ -1,0 +1,326 @@
+//! What the last pass held (headroom.sh's `headroom_now` reads both): the runnable items its
+//! PASS_HELD record counts by gate id and cause, and the count `pick_item` would start.
+//!
+//! Why a pass started nothing: the one line `pick_items` leaves in PICK_WHY when every queue item
+//! waits (queue.sh's held_pass_why and held_waits, plan P127). A cause line is
+//! `<kind>\t<cause>\t<project>`, one a held item.
+//!
+//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
+//! pass-held --file PASS_HELD             the runnable items' JSON lines -> `[{kind, cause, n}]`, what the pass held each for (headroom.sh)
+//! could-start --slots N --runnable N     pass-held's answer -> the count pick_item would start (headroom.sh)
+
+use super::op::{int, Ops};
+use crate::call::{emit, need, Call};
+use crate::json::{self, Value};
+
+/// `pass-held`: the last record of each runnable item in PASS_HELD (`<slug>\t<gate id>[\t<cause>]`
+/// lines, `rec`), counted by gate id and cause as `[{kind, cause, n}]` in jq's order of
+/// `[kind, cause]`. An item since started or gone is not in `items`, so its record is not
+/// counted; a record with no cause, or an empty one, is counted under its gate id.
+pub fn pass_held(rec: &str, items: &[Value]) -> Value {
+    let runnable: Vec<&str> = items.iter().filter_map(|i| i.at("slug").as_str()).collect();
+    let mut last: Vec<(&str, &str, &str)> = Vec::new();
+    for line in rec.split('\n') {
+        let f: Vec<&str> = line.split('\t').collect();
+        if f.len() < 2 || !runnable.contains(&f[0]) {
+            continue;
+        }
+        let cause = f.get(2).copied().filter(|c| !c.is_empty()).unwrap_or(f[1]);
+        match last.iter_mut().find(|r| r.0 == f[0]) {
+            Some(r) => *r = (f[0], f[1], cause),
+            None => last.push((f[0], f[1], cause)),
+        }
+    }
+    let key =
+        |r: &(&str, &str, &str)| Value::Arr(vec![Value::Str(r.1.into()), Value::Str(r.2.into())]);
+    Value::Arr(
+        json::group_by(last, key)
+            .into_iter()
+            .map(|g| {
+                Value::obj(vec![
+                    ("kind", Value::Str(g[0].1.into())),
+                    ("cause", Value::Str(g[0].2.into())),
+                    ("n", json::count(g.len())),
+                ])
+            })
+            .collect(),
+    )
+}
+
+/// `could-start`: the room (`slots`) over the runnable items the last pass did not hold (`held`,
+/// pass_held's answer; one that does not read holds none), never under 0.
+pub fn could_start(slots: i64, runnable: i64, held: Option<&Value>) -> i64 {
+    let held: f64 = held.map_or(0.0, |h| h.items().iter().map(|r| r.at("n").f()).sum());
+    slots.min(runnable - held as i64).max(0)
+}
+
+/// The kinds whose wait names a cluster or this machine, not units or pace.
+const PLACE_KINDS: [&str; 5] = ["cluster", "checkout", "harness", "slot", "oom"];
+
+/// What a pass knows of its held items.
+pub struct Held<'a> {
+    /// Run units alone held every item.
+    pub full: bool,
+    /// Items a cluster or a machine held, each count.
+    pub chit: i64,
+    pub mhit: i64,
+    /// The first held items, `<slug> (<why>), ` each, and `N more, ` past three.
+    pub head: &'a str,
+    /// The waits line the pass had so far.
+    pub waits: &'a str,
+}
+
+fn rows(causes: &str) -> impl Iterator<Item = (&str, &str, &str)> {
+    causes.lines().filter(|l| !l.is_empty()).map(|l| {
+        let mut f = l.split('\t');
+        let kind = f.next().unwrap_or("");
+        (kind, f.next().unwrap_or(""), f.next().unwrap_or(""))
+    })
+}
+
+/// held_pass_why: `<lead>: <tally>; <head><waits>`. The lead names what held the pass, and the
+/// projects of its own kind, so no reader takes a cluster for a full stop (ar-7280); the tally
+/// counts each cause, most first, once there are two.
+pub fn why(h: &Held, causes: &str) -> String {
+    let mut lead = "machine pace".to_string();
+    let mut lk = "";
+    let has = |k: &str| rows(causes).any(|(kind, _, _)| kind == k);
+    if h.full {
+        lead = "run units".into();
+    } else if h.chit + h.mhit == 0 {
+        for (k, said, keyed) in [
+            ("checkout", "no checkout here", true),
+            ("harness", "harness login elsewhere", true),
+            ("slot", "no free worktree slot", true),
+            ("login", "tools lease elsewhere", false),
+            ("scope", "workflow scope", false),
+            ("oom", "oom-killed here", false),
+        ] {
+            if has(k) {
+                lead = said.into();
+                if keyed {
+                    lk = k;
+                }
+            }
+        }
+    } else if h.chit >= h.mhit {
+        lead = "cluster".into();
+        lk = "cluster";
+    }
+    if !lk.is_empty() {
+        let projs = first_three(
+            rows(causes)
+                .filter(|(k, _, p)| *k == lk && !p.is_empty())
+                .map(|(_, _, p)| p),
+            ", ",
+            |n| format!(", {n} more"),
+        );
+        if !projs.is_empty() {
+            lead = format!("{lead} for {projs}");
+        }
+    }
+    let tally = tally(causes);
+    let tail = format!("{}{}", h.head, waits(h.waits, causes));
+    if tally.is_empty() {
+        format!("{lead}: {tail}")
+    } else {
+        format!("{lead}: {tally}; {tail}")
+    }
+}
+
+/// The distinct values of `it` in first-seen order: three joined by `sep`, then `more(n)` for the
+/// n left.
+fn first_three<'a>(
+    it: impl Iterator<Item = &'a str>,
+    sep: &str,
+    more: impl Fn(usize) -> String,
+) -> String {
+    let mut seen: Vec<&str> = Vec::new();
+    for p in it {
+        if !seen.contains(&p) {
+            seen.push(p);
+        }
+    }
+    let mut s = seen.iter().take(3).copied().collect::<Vec<_>>().join(sep);
+    if seen.len() > 3 {
+        s += &more(seen.len() - 3);
+    }
+    s
+}
+
+/// `N on <cause>[ in <p>/<p>/<p>[/N more]]`, most first (ties in first-seen order), when the
+/// causes are two or more; a project of a units or machine wait is not one of its cause's.
+fn tally(causes: &str) -> String {
+    let mut order: Vec<(&str, usize, Vec<&str>)> = Vec::new();
+    for (kind, cause, project) in rows(causes) {
+        let i = match order.iter().position(|(c, _, _)| *c == cause) {
+            Some(i) => i,
+            None => {
+                order.push((cause, 0, Vec::new()));
+                order.len() - 1
+            }
+        };
+        let e = &mut order[i];
+        e.1 += 1;
+        if !project.is_empty() && kind != "units" && kind != "machine" && !e.2.contains(&project) {
+            e.2.push(project);
+        }
+    }
+    if order.len() < 2 {
+        return String::new();
+    }
+    order.sort_by_key(|o| std::cmp::Reverse(o.1));
+    order
+        .iter()
+        .map(|(cause, n, ps)| {
+            let at = if ps.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " in {}",
+                    first_three(ps.iter().copied(), "/", |n| format!("/{n} more"))
+                )
+            };
+            format!("{n} on {cause}{at}")
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// held_waits: `text` as it is, but when every item waits and some on a cluster or this machine,
+/// the count of the others, those on run units or machine pace.
+pub fn waits(text: &str, causes: &str) -> String {
+    if text != "every queue item waits" || !rows(causes).any(|(k, _, _)| PLACE_KINDS.contains(&k)) {
+        return text.to_string();
+    }
+    match rows(causes)
+        .filter(|(k, _, _)| *k == "units" || *k == "machine")
+        .count()
+    {
+        0 => "no item waits on run units or machine pace".into(),
+        1 => "1 other item waits on run units or machine pace".into(),
+        n => format!("{n} other items wait on run units or machine pace"),
+    }
+}
+
+pub(crate) const OPS: &Ops = &[
+    ("pass-held", &["--file"], 0, pass_held_op),
+    ("could-start", &["--slots", "--runnable"], 0, could_start_op),
+];
+
+fn pass_held_op(c: &Call) -> Result<i32, String> {
+    // an unreadable record is none, as the bash's `cat 2>/dev/null` read it
+    let rec = std::fs::read(need(c, "--file")?).unwrap_or_default();
+    let items = json::values(&c.stdin_text()?);
+    emit(pass_held(&String::from_utf8_lossy(&rec), &items).to_json());
+    Ok(0)
+}
+
+fn could_start_op(c: &Call) -> Result<i32, String> {
+    let (slots, runnable) = (int(c, "--slots")?, int(c, "--runnable")?);
+    let held = json::parse(c.stdin_text()?.trim());
+    emit(could_start(slots, runnable, held.as_ref()).to_string());
+    Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn items(slugs: &[&str]) -> Vec<Value> {
+        slugs
+            .iter()
+            .map(|s| json::parse(&format!("{{\"slug\":\"{s}\"}}")).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn the_last_record_of_each_runnable_item_counts_by_gate_id_and_cause() {
+        let rec = "a\tpace\tpace\nb\tcluster\tinfra\na\tcluster\tinfra\nc\tmachine\ngone\tpace\tx\n\nd\tunits\t\n";
+        let got = pass_held(rec, &items(&["a", "b", "c", "d"]));
+        assert_eq!(
+            got.to_json(),
+            r#"[{"kind":"cluster","cause":"infra","n":2},{"kind":"machine","cause":"machine","n":1},{"kind":"units","cause":"units","n":1}]"#
+        );
+        // NEGATIVE CONTROL: an item no longer runnable is not counted, nor is a line with one field.
+        assert_eq!(
+            pass_held("gone\tpace\nlone\n", &items(&["a"])).to_json(),
+            "[]"
+        );
+        assert_eq!(pass_held("", &[]).to_json(), "[]");
+    }
+
+    #[test]
+    fn could_start_is_the_room_over_the_items_not_held_and_never_negative() {
+        let held =
+            json::parse(r#"[{"kind":"pace","cause":"pace","n":3},{"kind":"x","cause":"x","n":2}]"#)
+                .unwrap();
+        assert_eq!(could_start(4, 10, Some(&held)), 4);
+        assert_eq!(could_start(9, 10, Some(&held)), 5);
+        assert_eq!(could_start(9, 4, Some(&held)), 0);
+        assert_eq!(could_start(-2, 10, None), 0);
+        // NEGATIVE CONTROL: a record that does not read holds none.
+        assert_eq!(could_start(9, 6, None), 6);
+    }
+
+    fn held<'a>(full: bool, chit: i64, mhit: i64, waits: &'a str) -> Held<'a> {
+        Held {
+            full,
+            chit,
+            mhit,
+            head: "a (x), ",
+            waits,
+        }
+    }
+
+    #[test]
+    fn a_cluster_lead_names_its_projects_and_the_tally_counts_most_first() {
+        let c = "cluster\tcluster busy\tp1\nunits\trun units\tp9\ncluster\tcluster busy\tp2\n\
+                 cluster\tcluster busy\tp1\nunits\trun units\t\nunits\trun units\tp8\n";
+        assert_eq!(
+            why(&held(false, 3, 1, "w"), c),
+            "cluster for p1, p2: 3 on cluster busy in p1/p2, 3 on run units; a (x), w"
+        );
+        // NEGATIVE CONTROL: one cause has no tally, and units alone lead with run units
+        let one = "units\trun units\tp1\n";
+        assert_eq!(why(&held(true, 0, 0, "w"), one), "run units: a (x), w");
+    }
+
+    #[test]
+    fn with_no_cluster_or_machine_hit_the_last_present_kind_leads_and_only_three_key_projects() {
+        let c = "slot\tno slot\tp1\nlogin\tlease\tp2\nslot\tno slot\tp3\nslot\tno slot\tp4\nslot\tno slot\tp5\n";
+        let w = why(&held(false, 0, 0, ""), c);
+        assert!(
+            w.starts_with("tools lease elsewhere for p1, p3, p4, 1 more: "),
+            "{w}"
+        );
+        assert!(
+            w.contains("4 on no slot in p1/p3/p4/1 more, 1 on lease in p2"),
+            "{w}"
+        );
+        // NEGATIVE CONTROL: no kind present keeps machine pace with no projects
+        assert_eq!(why(&held(false, 0, 0, "w"), ""), "machine pace: a (x), w");
+        // a machine hit past the cluster's is machine pace
+        assert_eq!(why(&held(false, 1, 2, "w"), ""), "machine pace: a (x), w");
+    }
+
+    #[test]
+    fn waits_counts_the_others_only_when_every_item_waits_on_a_place() {
+        let every = "every queue item waits";
+        assert_eq!(
+            waits(every, "cluster\tc\tp\nunits\tu\t\nmachine\tm\t\n"),
+            "2 other items wait on run units or machine pace"
+        );
+        assert_eq!(
+            waits(every, "oom\to\t\nunits\tu\t\n"),
+            "1 other item waits on run units or machine pace"
+        );
+        assert_eq!(
+            waits(every, "slot\ts\t\n"),
+            "no item waits on run units or machine pace"
+        );
+        // NEGATIVE CONTROL: no place kind, or another text, is kept as it is
+        assert_eq!(waits(every, "units\tu\t\n"), every);
+        assert_eq!(waits("2 items wait", "cluster\tc\t\n"), "2 items wait");
+    }
+}

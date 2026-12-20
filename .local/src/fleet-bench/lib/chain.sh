@@ -52,8 +52,7 @@ oldest_requested() { bench_read $BENCH_BOARD_CMD 2>/dev/null | bench_store oldes
 chain_notes() {
   local t=$1 d held orphans behind projects rc args=()
   d=$(mktemp -d "${BENCH_READ_CACHE:-${TMPDIR:-/tmp}}/notes.XXXXXX") || return 1
-  items_owned 2>/dev/null | jq -rs "$JQ_LIB"'
-    map(ownerless | .slug) | select(. != []) | "ownerless_running: \(join(", "))"' 2>/dev/null
+  items_owned 2>/dev/null | bench_store ownerless 2>/dev/null
   if orphans=$(orphan_started_rows "$t"); then
     printf '%s\n' "$orphans" >"$d/orphans"; args+=(--orphans "$d/orphans")
     # the probe runs only when rows are named, as it reaches every worker
@@ -64,10 +63,10 @@ chain_notes() {
   plans_old_note >"$d/plans-old"; args+=(--plans-old "$d/plans-old")
   plans_loose >"$d/loose" 2>/dev/null; args+=(--loose "$d/loose")
   prio_defaults >"$d/prio" 2>/dev/null; args+=(--prio "$d/prio")
-  if projects=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | jq -ce 'arrays'); then
+  if projects=$(bench_read $BENCH_PROJECTS_CMD 2>/dev/null | bench_store keep --type array); then
     release_kpis "$t" "$projects" >"$d/release" 2>/dev/null; args+=(--release "$d/release")
   fi
-  held=$(lead_untrusted "$(jq -r 'to_entries[] | "\(.key)=\(.value["7d"] // "?")"' <<<"$2")" | paste -sd, - | sed 's/,/, /g')
+  held=$(bench_store chain-held --chain <(printf '%s\n' "$2") --bars <(kpi_lines) --trust "$BENCH_LEAD_TRUST") || held="lead-trust unread"
   lead_time_json "$t" >"$d/lead" 2>/dev/null && args+=(--lead "$d/lead")
   wants_stats "$t" >"$d/stats" 2>/dev/null && [ -s "$d/stats" ] && args+=(--stats "$d/stats")
   bench_store chain-notes --days "$CHAIN_DAYS" --lead-days "$BENCH_LEAD_DAYS" --ingest-path "$BENCH_INGEST" --held "$held" "${args[@]}"
@@ -341,7 +340,7 @@ chain_routes() { echo "routes_unresolved=$(triage_coverage | grep -c .)"; }
 # chain_queue <now> -> wants_unstamped
 chain_queue() {
   local t=$1 wants
-  if wants=$(wants_stats "$t"); then jq -r '"wants_unstamped=\(if .total == 0 then 0 else (.unstamped / .total * 1000 | round) / 1000 end)"' <<<"$wants"; else echo "wants_unstamped=?"; fi
+  if wants=$(wants_stats "$t"); then bench_store chain-queue <<<"$wants"; else echo "wants_unstamped=?"; fi
 }
 
 # chain_pipeline <now> -> chain_drift, chain_inbox_drift, each step's step_age_p90 and queue_net_24h (pipeline_json).
@@ -350,11 +349,7 @@ chain_queue() {
 chain_pipeline() {
   local pl
   pl=$(pipeline_json "$1") || pl='{}'
-  jq -r 'def n: if . == null then "?" else . end; def step($s): [.steps[]? | select(.step == $s)] | first;
-    "chain_drift=\(.drift | n)",
-    "chain_inbox_drift=\(.inbox_drift | n)",
-    (. as $p | ("backlog", "queued", "running", "review") as $s | "step_age_p90_\($s)=\($p | step($s).measure | n)"),
-    (step("queued") | "queue_net_24h=\(if .in_24h == null or .out_24h == null then "?" else .in_24h - .out_24h end)")' <<<"$pl"
+  bench_store chain-pipeline <<<"$pl"
 }
 
 # pipeline_record -> the step record ($BENCH_STEPS_CMD) as the fleet lease holder replays it. Only the holder takes
@@ -510,26 +505,18 @@ pipeline_src() {
 pipeline_check() {
   local out
   case "$1" in
-    age) out=$(pipeline_json "$(now)" | jq -er '.steps[] | select(.step == "queued")
-           | if (.age_p90_min | type) == "number" and (.bound | type) == "number" and .age_p90_min > .bound
-             then "queued age p90 \(.age_p90_min)m is past its bound of \(.bound)m" else "" end') ;;
-    mix) out=$($BENCH_MIX_CMD 2>/dev/null | jq -er 'select(.starved | arrays) | .starve_days as $d | .on as $on
-           | .starved | if length > 0 and $on then "starved: \(join(", ")) (runnable, none started in \($d)d)" else "" end') ;;
+    age) out=$(pipeline_json "$(now)" | bench_store pipeline-check --kind age) ;;
+    mix) out=$($BENCH_MIX_CMD 2>/dev/null | bench_store pipeline-check --kind mix) ;;
     held) . "$SPLIT_DIR/../fleet-dispatch/lib/held-rows.sh" # the reap's own selection, HELD_JQ held_items
       # bounded: an hour count; an epoch second
       out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(jq -rs --argjson h "$HELD_AT_NEAR_H" --argjson now "$(now)" "$HELD_JQ"'[held_items[] | "\(.slug) (\(held_why))"]
         | if length == 0 then "" else "\(length) queued on a gate its board row can carry: \(.[:5] | join(", "))" end' <<<"$out") ;;
     ask-hold) local asks; asks=$(bench_read $BENCH_ASKS_ALL_CMD 2>/dev/null) || { echo "unreadable: agent-ask list --all"; return 2; }
       out=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null) && out=$(bench_store ask-hold --asks <(printf '%s\n' "$asks") <<<"$out") || { echo "unreadable: the active queue items"; return 2; } ;;
-    owner) out=$(items_owned 2>/dev/null) && out=$(jq -sr "$JQ_LIB"'[.[] | ownerless | "\(.slug) (\(.state))"]
-           | if length == 0 then "" else "\(length) running or review with no session: \(.[:5] | join(", "))" end' <<<"$out") ;;
+    owner) out=$(items_owned 2>/dev/null) && out=$(bench_store ownerless --check <<<"$out") ;;
     chain-lag) local lim; lim=$(kpi_limits)
-      # bounded: one threshold per KPI
-      out=$($BENCH_QUEUE_STATS_CMD --since "$(date -d "@$(($(now) - 86400))" +%F)" --fix-since "$FIX_SINCE" 2>/dev/null | jq -er --argjson lim "$lim" '
-        select(.chain.h24 | objects) | (($lim.chain_handoff_p90_max | numbers) // 60) as $b
-        | [.chain.h24 | to_entries[] | select(.key == "urgent" or .key == "high") | select(.value.p90 > $b)
-           | "\(.key) p90 \(.value.p90)m over \(.value.n) handoffs"]
-        | if length == 0 then "" else "chain handoff over 24h is past its bound of \($b)m: \(join(", "))" end') ;;
+      out=$($BENCH_QUEUE_STATS_CMD --since "$(date -d "@$(($(now) - 86400))" +%F)" --fix-since "$FIX_SINCE" 2>/dev/null |
+        bench_store pipeline-check --kind chain-lag --limits "$lim") ;;
     *) say "usage: fleet-bench pipeline --check age|mix|held|owner|ask-hold|chain-lag"; return 2 ;;
   esac || { say "pipeline --check $1: its source cannot be read"; return 2; }
   [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
@@ -547,44 +534,14 @@ cmd_pipeline() {
     *) say "usage: fleet-bench pipeline [--json | --check age|mix|held|owner|ask-hold|chain-lag]"; return 2 ;;
   esac
   json=$(pipeline_json "$(now)") || return 1
-  mix=$($BENCH_MIX_CMD 2>/dev/null | jq -ce 'objects') || mix=null
-  json=$(jq -c --slurpfile m <(printf '%s\n' "$mix") '. + {mix: $m[0]}' <<<"$json")
-  [ "${1:-}" = --json ] && { printf '%s\n' "$json"; return 0; }
-  jq -r 'def m: if . == null then "-" elif . >= 1440 then "\(. / 144 | round / 10)d" elif . >= 60 then "\(. / 6 | round / 10)h" else "\(.)m" end;
-    def c: if . == null then "-" else tostring end;
-    "step       wip   age p50   p90  oldest   in/out 1h  in/out 24h  dwell p50   p90   bound",
-    (.steps[], .stages[]? | "\(.step // .stage | . + "         " | .[0:8]) \(.wip | c | " " * (5 - length) + .) \(.age_p50_min | m | " " * (9 - length) + .) \(.age_p90_min | m | " " * (5 - length) + .) \(.oldest_min | m | " " * (7 - length) + .) \("\(.in_1h | c)/\(.out_1h | c)" | " " * (11 - length) + .) \("\(.in_24h | c)/\(.out_24h | c)" | " " * (11 - length) + .) \(.dwell_p50_min | m | " " * (10 - length) + .) \(.dwell_p90_min | m | " " * (5 - length) + .) \(.bound | m | " " * (7 - length) + .)"),
-    "",
-    (.bottleneck | if . then "bottleneck: \(.step), age p90 \(.age_p90_min | m) against a bound of \(.bound | m) (\(.ratio)x)"
-                   else "bottleneck: none, every step with a bound is inside it" end),
-    (.headline | if . then "headline: \(.text)" else "headline: none, no step is stopped or past its bound" end),
-    "score: \([.steps[], .stages[]? | (.step // .stage) as $id | if .verdict == "-" then "\($id) -" else "\($id) \(if .score == null then "" else "\(.score * 100 | round)% " end)\(.verdict)" end] | join(", "))",
-    (.steps[] | select(.blocked) | "blocked at \(.step): \(.blocked)"),
-    ([.steps[], .stages[]? | select(.in_24h != null and .step != "done" and .in_24h > .out_24h) | "\(.step // .stage) +\(.in_24h - .out_24h)"]
-      | if length > 0 then "growing over 24h: \(join(", "))" else empty end),
-    ([.steps[], .stages[]? | select((.problems_n // 0) > 0) | "\(.step // .stage) \(.problems_n)"]
-      | if length > 0 then "problems over 24h: \(join(", "))" else empty end),
-    "drift: \(.drift | c) queue items the record and the queue folders place apart (it sees queue items from \(.items_since // "-"))",
-    (.doors_24h | if . == null then "doors 24h: the chain event log is unreadable"
-      elif length == 0 then "doors 24h: nothing filed"
-      else "doors 24h (rows filed, + inbox lines): \(map("\(.door) \(.rows)\(if .lines > 0 then " +\(.lines)" else "" end)") | join(", "))" end),
-    (.out_24h | if . == null then empty
-      else "out 24h: merged \(.merged), done \(.done), dup \(.dup), moved \(.moved), dropped \(.dropped)" end),
-    (.loops | if . == null or . == {} then empty else "loops 24h: \(to_entries | map("\(.key) \(.value)") | join(", "))" end),
-    (.exits | if . == null or . == {} then empty else "exits 24h: \(to_entries | map("\(.key) \(.value)") | join(", "))" end),
-    (.stages[]? | select(.stage == "dispatch") | .gates | if . == null then "dispatch gates: the chain event log is unreadable" elif length == 0 then empty
-      else "dispatch gates: \(map("\(.gate) \(.held) held\(if .held > 0 then " oldest \(.oldest_min | m)" else "" end)\(if .ended_24h > 0 then ", \(.ended_24h) waits ended 24h p50 \(.wait_p50_min | m) p90 \(.wait_p90_min | m)" else "" end)") | join("; "))" end),
-    (.stages[]? | select(.stage == "promote") | .promote_24h | if . == null then "promote 24h: the chain event log is unreadable"
-      else "promote 24h: \(.promoted) promoted, \(.held) held, \(.refused) refused\(if .last_min != null then ", last \(.last_min | m) ago" else "" end)\(if .holder then ", lease holder \(.holder)" else "" end); queued \(.queued | c) against a low water of \(.low_water | c)\(if (.why_top | length) > 0 then "; most: \(.why_top | map("\(.action) \(.n): \(.why)") | join("; "))" else "" end)" end),
-    (.mix | if . == null then "mix: unreadable"
-      else "mix (\(if .on then "on" else "off" end)), started in \(.window_days)d against share: \([.classes[] | "\(.name) \(.started) (\(.pct // 0)% of \(.share)%)"] | join(", "))",
-        "starved: \(if (.starved | length) > 0 then "\(.starved | join(", ")), runnable and none started in \(.starve_days)d" else "none" end)" end)' <<<"$json"
+  mix=$($BENCH_MIX_CMD 2>/dev/null | bench_store keep --type object) || mix=null
+  bench_store pipeline-text --mix <(printf '%s\n' "$mix") ${1:+--json} <<<"$json"
 }
 
 # chain_json <now> <counts> [<key>] -> the KPI_CHAIN rows of the KPI table graded from chain_counts
 # output, or only <key>'s
 chain_json() {
-  kpi_json "$1" "$2" '{}' | jq -c --arg k "${3:-$KPI_CHAIN}" '($k | split(" ")) as $ks | with_entries(select(.key | IN($ks[])))'
+  kpi_json "$1" "$2" '{}' | bench_store chain-json --keys "${3:-$KPI_CHAIN}"
 }
 
 # chain_fix_counts <now> -> the chain_counts lines that read FIX_SINCE: the links (chain_links), wants_unstamped and

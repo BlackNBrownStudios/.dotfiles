@@ -28,7 +28,7 @@ pub const EX_DATAERR: i32 = 65; // mechanism: sysexits
 pub const EX_IOERR: i32 = 74; // mechanism: sysexits
 pub use crate::call::EX_TEMPFAIL; // LOCK_BUSY in the bash entry
 
-pub(crate) const SWITCHES: [&str; 10] = [
+pub(crate) const SWITCHES: [&str; 9] = [
     "--shared",
     "--dry-run",
     "--held",
@@ -37,11 +37,10 @@ pub(crate) const SWITCHES: [&str; 10] = [
     "--all",
     "--quiet",
     "--brief",
-    "--bare",
     "--linked",
 ];
 /// The flags every wrapper passes, whatever the op reads of them.
-const COMMON: [&str; 6] = [
+pub(crate) const COMMON: [&str; 6] = [
     "--dir",
     "--wait",
     "--miss-log",
@@ -758,7 +757,7 @@ mod tests {
 
     #[test]
     fn the_board_gate_is_a_switch_and_never_swallows_the_next_flag() {
-        let c = call("check-tags hold:x --board-gate --asks /a --ask-bin b");
+        let c = call("gate hold:x --board-gate --asks /a --ask-bin b");
         assert_eq!(c.words, ["hold:x"]);
         assert_eq!(
             (c.flag("--board-gate"), c.flag("--asks")),
