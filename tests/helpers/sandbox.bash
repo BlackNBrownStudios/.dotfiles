@@ -232,7 +232,8 @@ sandbox_split_tool() {
       rm -f "$SANDBOX/bin/$1"
       printf '#!/bin/sh\necho "%s: the Rust front is not built (cargo build --release -p fleet, in .local/src/fleet)" >&2\nexit 127\n' "$1" > "$SANDBOX/bin/$1"
       chmod +x "$SANDBOX/bin/$1"
-    elif [ "${2:-}" = shared ]; then
+    elif [ "${2:-}" = shared ] || [ ! -d "$REPO_ROOT/.local/src/$1" ]; then
+      # A tool that is Rust whole (agent-queue, P94) has no copied entry for its front to find, so it takes this path too.
       # Every sandboxed test runs this (sandbox_stubs) and a binary is about 1 MB, in a /tmp that is memory and
       # keeps each test's directory until the run ends (integ 3/6 ran it out at test 542): one copy a run, hard
       # linked into each sandbox. A hard link shares its inode, so $SANDBOX/bin/<tool> is a launcher of it, not a
