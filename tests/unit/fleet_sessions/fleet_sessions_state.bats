@@ -1131,13 +1131,13 @@ J
   assert_success
   [ "$(jq -r '.stopped[0].line' "$doc")" = "Dispatch stopped 2h: load 40. Clears when the machine's load falls." ]
   [ "$(jq -r '.stopped[0].since' "$doc")" = 1000 ]
-  jq -e '(.unreadable // []) | index("fleet-dispatch") | not' "$doc" >/dev/null
-  # A stale build's skew refusal (exit 3) is no answer: no Stopped line from it, and dispatch is named unreadable
+  jq -e '(.unreadable // []) | index("dispatch stopped") | not' "$doc" >/dev/null
+  # A stale build's skew refusal (exit 3) is no answer: no Stopped line from it, and "dispatch stopped" is named unreadable
   printf '#!/usr/bin/env bash\n[ "$*" = "stopped --json" ] && cat "$HOME/stopped.json" && exit 3; exit 0\n' > "$SANDBOX/bin/fleet-dispatch"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --write
   assert_success
   [ "$(jq -c .stopped "$doc")" = '[]' ]
-  jq -e '.unreadable | index("fleet-dispatch")' "$doc" >/dev/null
+  jq -e '.unreadable | index("dispatch stopped")' "$doc" >/dev/null
 }
 
 @test "--write: publishes the document to node_exporter as fleet_sessions.prom" {

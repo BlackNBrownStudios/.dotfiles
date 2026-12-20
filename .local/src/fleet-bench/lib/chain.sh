@@ -421,12 +421,10 @@ ingest_path() {
 # goes in as a file only when its command answered, so one that did not leaves its numbers null.
 pipeline_json() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads pipeline_json "$@"; return; }
-  local t=$1 d prof='' lw holder ingest args=()
+  local t=$1 d prof='' lw holder ingest src args=()
   d=$(mktemp -d "$BENCH_READ_CACHE/pipeline.XXXXXX") || return 1
   # rc 1 is "stopped" and 0 "running"; any other rc (a stale build's skew refusal is 3) is no answer, so no --stopped
-  local src
-  $BENCH_STOPPED_CMD > "$d/stopped" 2>/dev/null; src=$?
-  if [ "$src" -le 1 ]; then args+=(--stopped "$d/stopped"); else echo "fleet-bench: $BENCH_STOPPED_CMD exited $src, no stopped read" >&2; fi
+  $BENCH_STOPPED_CMD > "$d/stopped" 2>/dev/null; src=$?; [ "$src" -le 1 ] && args+=(--stopped "$d/stopped") || echo "fleet-bench: $BENCH_STOPPED_CMD exited $src, no stopped read" >&2
   pipeline_src --items bench_read $BENCH_ITEMS_CMD
   pipeline_src --done bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$((t - 86400))" +%F)"
   pipeline_src --feed bench_read $BENCH_BOARD_CMD
