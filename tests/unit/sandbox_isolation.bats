@@ -124,3 +124,11 @@ setup() {
   assert_success
   assert_called 'agent-notify -p high -t probe fixture page'
 }
+
+# A Rust-whole tool can keep a folder with no bash entry (agent-queue's docs/ and migrate/). Laid out as a split
+# tool it copied its 6 MB front into every test's sandbox, and unit 28/48 ran out of its 1 GB /tmp (#6569).
+@test "a Rust-whole tool whose folder has no entry links the run's one front, never a copy per test" {
+  [ -d "$REPO_ROOT/.local/src/agent-queue" ] && [ ! -e "$REPO_ROOT/.local/src/agent-queue/agent-queue" ]
+  sandbox_split_tool agent-queue
+  [ "$SANDBOX/src/fleet/target/release/agent-queue" -ef "$BATS_RUN_TMPDIR/front-agent-queue" ]
+}
