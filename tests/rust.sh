@@ -104,8 +104,8 @@ fi
 RUST_JOBS="${RUST_JOBS:-1}"
 [[ "$RUST_JOBS" =~ ^[1-9][0-9]*$ ]] || { echo "rust: RUST_JOBS must be a positive integer, got '$RUST_JOBS'" >&2; exit 1; }
 
-# Incremental state only helps a rebuild in place, and a gate checks each tree once: the shared
-# pre-push target (~/.cache/dotfiles-prepush/target) grew 204G of it in 13 days and took the
+# Incremental state only helps a rebuild in place, and a gate checks each tree once: the pre-push
+# target then shared by all worktrees (~/.cache/dotfiles-prepush/target) grew 204G of it in 13 days and took the
 # workstation under 20% free (NodeDiskLow, 2026-12-02). CI already sets 0 (tests.yml, rust job).
 export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
 

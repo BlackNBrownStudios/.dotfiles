@@ -1761,11 +1761,11 @@ jobs:
       - name: List store verbs, on the real notes and fleet fronts
         if: matrix.part == 'plan'
         run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/store_verbs_live.bats" BATS_FLAGS="--print-output-on-failure"
-      # The pre-push hook's negative control needs the pinned toolchain, which the fast tier's lean
-      # image lacks (it skips there), so it runs here, in the rust image.
-      - name: Pre-push hook, rust fmt and clippy refusals
+      # The pre-push hook's tests that build a crate need the pinned toolchain, which the fast tier's
+      # lean image lacks (they skip there), so they run here, in the rust image.
+      - name: Pre-push hook, rust fmt and clippy refusals, each worktree's own build script
         if: matrix.part == 'triage'
-        run: tests/docker.sh test-files FILES="unit/prepush_hook.bats" BATS_FLAGS="--print-output-on-failure --filter 'clippy sort_by'"
+        run: tests/docker.sh test-files FILES="unit/prepush_hook.bats" BATS_FLAGS="--print-output-on-failure --filter 'clippy sort_by|own build script'"
       - name: Brief backfill, on the real notes
         if: matrix.part == 'triage'
         run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/agent_queue/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"

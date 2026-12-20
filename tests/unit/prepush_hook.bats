@@ -16,7 +16,8 @@ setup() {
   : >"$CALLS"
   export DOTFILES_MACHINE_ENV="$BATS_TEST_TMPDIR/machine.env" # no role file: a personal machine
   unset PREPUSH_CHANGED GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR
-  export CARGO_TARGET_DIR="$BATS_TEST_TMPDIR/target"
+  # The hook builds in each crate's own target/, as a push does; an inherited target dir would be shared by the fixture worktrees.
+  unset CARGO_TARGET_DIR
   # The suite HOME is a throwaway one: the toolchains are the account's (RUSTUP_HOME, CARGO_HOME; rustup proxies need both).
   export RUSTUP_HOME="${RUSTUP_HOME:-${ACCOUNT_HOME:-$HOME}/.rustup}" CARGO_HOME="${CARGO_HOME:-${ACCOUNT_HOME:-$HOME}/.cargo}"
 }
@@ -221,6 +222,7 @@ realrepo() {
   printf '#!/usr/bin/env bash\n[[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0\n' >"$W/.local/src/tmux/fleet.sh"
   printf '[package]\nname = "neg"\nversion = "0.1.0"\nedition = "2021"\n' >"$W/.local/src/neg/Cargo.toml"
   printf 'fn main() {\n    println!("hi");\n}\n' >"$W/.local/src/neg/src/main.rs"
+  printf '/target\n' >"$W/.local/src/neg/.gitignore"
   # the lockfile only the rust control needs; rust.sh passes --locked
   if have_toolchain; then (cd "$W/.local/src/neg" && RUSTUP_AUTO_INSTALL=0 RUSTUP_TOOLCHAIN=$(<"$REPO/tests/rust-toolchain") cargo generate-lockfile --offline -q); fi
   git -C "$W" add -A
@@ -390,6 +392,28 @@ PY
   [[ "$stderr" == *"cargo fmt: neg FAILED"* ]]
   printf 'fn main() {\n    println!("hi");\n}\n' >"$W/.local/src/neg/src/main.rs"
   PREPUSH_CHANGED=.local/src/neg/src/main.rs run --separate-stderr hook
+  assert_success
+  [[ "$stderr" == *"rust fmt+clippy ok"* ]]
+}
+
+@test "two worktrees whose build.rs differ each run their own build script, never the other's (ar-10674)" {
+  have_toolchain || skip "the pinned rust toolchain is not installed here; the rust job runs this test"
+  realrepo
+  local crate=.local/src/neg two="$BATS_TEST_TMPDIR/two"
+  git -C "$W" worktree add -q -b two "$two"
+  printf 'fn main() {}\n' >"$two/$crate/build.rs"
+  git -C "$two" add "$crate/build.rs" && git -C "$two" commit -qm "build script two"
+  # one's build script panics outside its own tree, as agent-5's did on a dir agent-13 had deleted
+  printf 'fn main() {\n    assert!(std::path::Path::new("only-in-one").exists(), "ran the build script of another worktree");\n}\n' >"$W/$crate/build.rs"
+  : >"$W/$crate/only-in-one"
+  git -C "$W" add "$crate" && git -C "$W" commit -qm "build script one"
+  PREPUSH_CHANGED=$crate/src/main.rs run --separate-stderr hook
+  assert_success
+  # two's build script predates one's build and its source changed after it: a target shared with one
+  # calls one's compiled build script fresh and reruns it in two, where it panics
+  touch -d 2000-01-01 "$two/$crate/build.rs" "$two/$crate/Cargo.toml" "$two/$crate/Cargo.lock"
+  touch "$two/$crate/src/main.rs"
+  PREPUSH_CHANGED=$crate/src/main.rs run --separate-stderr bash -c 'cd "$1" && .githooks/pre-push </dev/null' _ "$two"
   assert_success
   [[ "$stderr" == *"rust fmt+clippy ok"* ]]
 }
