@@ -32,18 +32,24 @@ canary_harvest() {
   cfg=$(jq -ce 'select(.projects and .stacks and (.per_week | numbers) and (.per_run | numbers)
     and all(.stacks[]; . as $s | "" | [test($s.tests), test($s.lay), test($s.name)] | length == 3))' "$BENCH_CANARY_HARVEST" 2>/dev/null) ||
     { say "harvest: $BENCH_CANARY_HARVEST is unreadable or not a harvest config"; report_outcome FAILED "$BENCH_CANARY_HARVEST unreadable"; return 1; }
-  [ -n "$days" ] || days=$(jq -r '.days // 7' <<<"$cfg")
   week=$(canary_week)
-  kept=0; [ ! -s "$HARVEST_LOG" ] || kept=$(jq -s --arg w "$week" 'map(select(.kept and .week == $w)) | length' "$HARVEST_LOG" 2>/dev/null) || kept=0
-  # bounded: a number, flag or timestamp
-  left=$(jq -r --argjson k "$kept" '[.per_week - $k, .per_run] | min' <<<"$cfg")
-  [ -n "$dry" ] || [ "$left" -gt 0 ] || { report_outcome NOOP "nothing to verify: week $week has $kept of per_week $(jq .per_week <<<"$cfg") kept, per_run $(jq .per_run <<<"$cfg")"; return 0; }
+  # The pass's numbers, the ids HARVEST_LOG has decided on (a verify that may have failed for the host's sake, retry,
+  # is tried `retries` times) and the projects; a log that does not read counts as none.
+  local -A plan=()
+  local projects=() k a b rows
+  rows=$(bench_store harvest-plan --log "$HARVEST_LOG" --week "$week" <<<"$cfg") || { report_outcome FAILED "harvest: its plan could not be read"; return 1; }
+  while IFS=$'\t' read -r k a b; do
+    case "$k" in
+      seen) seen[$a]=1 ;;
+      project) projects+=("$a"$'\t'"$b") ;;
+      *) plan[$k]=$a ;;
+    esac
+  done <<<"$rows"
+  [ -n "$days" ] || days=${plan[days]}
+  kept=${plan[kept]} left=${plan[left]}
+  [ -n "$dry" ] || [ "$left" -gt 0 ] || { report_outcome NOOP "nothing to verify: week $week has $kept of per_week ${plan[per_week]} kept, per_run ${plan[per_run]}"; return 0; }
   [ -n "$dry" ] || [ "$BENCH_CANARY_HARVEST_DIR" != "$BENCH_CANARY_DIR" ] || { report_outcome FAILED "the harvest dir is the hand-made set's"; return 1; }
   declare -F so_pr_view >/dev/null || . "$BENCH_SO_LIB" || { report_outcome FAILED "$BENCH_SO_LIB unreadable"; return 1; }
-  # A PR is decided once, except a verify that may have failed for the host's sake (retry), tried `retries` times.
-  # bounded: a number, flag or timestamp
-  if [ -s "$HARVEST_LOG" ]; then while read -r i; do seen[$i]=1; done < <(jq -rs --argjson n "$(jq '.retries // 2' <<<"$cfg")" \
-    'group_by(.id)[] | select(any(.retry != true) or length >= $n) | .[0].id' "$HARVEST_LOG" 2>/dev/null); fi
   while IFS=$'\t' read -r proj stack; do
     repo=$(canary_repo_mapped "$proj") || { say "harvest: no checkout of $proj in $BENCH_PROJECT_MAP"; continue; }
     while read -r sha num; do
@@ -52,9 +58,9 @@ canary_harvest() {
       harvest_seen "$id" && continue
       harvest_one "$cfg" "$proj" "$stack" "$repo" "$sha" "$num" "$id" "$week" "$dry" </dev/null
     done < <(harvest_candidates "$repo" "$days")
-  done < <(jq -r '.projects | to_entries[] | [.key, .value] | @tsv' <<<"$cfg")
+  done < <([ "${#projects[@]}" -eq 0 ] || printf '%s\n' "${projects[@]}")
   [ -z "$dry" ] || return 0
-  line="kept $h_kept of $h_ran verified, $h_skip skipped (week $week: $((kept + h_kept)) of $(jq .per_week <<<"$cfg"))"
+  line="kept $h_kept of $h_ran verified, $h_skip skipped (week $week: $((kept + h_kept)) of ${plan[per_week]})"
   say "harvest: $line"
   if [ "$h_kept" -gt 0 ]; then report_outcome WORKED "$line"; else report_outcome NOOP "$line"; fi
 }
@@ -81,13 +87,9 @@ harvest_one() {
     return 0; }
   text=$(so_pr_view "$num" "$repo" title,body,url '[.title, .body, .url] | @json' 2>/dev/null) && [ -n "$text" ] ||
     { say "harvest: $id: its PR could not be read, left for the next pass"; return 0; }
-  task=$(jq -c --arg id "$id" --arg p "$proj" --arg w "$week" --slurpfile t <(printf '%s\n' "$text") --slurpfile c <(printf '%s\n' "$cfg") '
-    ($t[0][1] // "" | split("\n") | map(select(test("^(Item|Task|Review|After deploy|Dup|Split|assumed|Co-Authored-By):|Generated with"; "i") | not))
-       | join(" ") | gsub("\\s+"; " ") | ltrimstr(" ")) as $body
-    | {id: $id, project: $p, pr: ($t[0][2] // "" | sub("^https?://(github\\.com/)?"; "") | sub("/pulls?/(?<n>[0-9]+)$"; "#\(.n)")),
-       task: ("\($t[0][0])\(if $body == "" then "" else ". \($body)" end)" | .[:$c[0].max_chars // 1500]), harvested: $w} + .' <<<"$task") ||
+  task=$(bench_store harvest-task --id "$id" --project "$proj" --week "$week" --pr <(printf '%s\n' "$text") --cfg <(printf '%s\n' "$cfg") <<<"$task") ||
     { say "harvest: $id: its PR text is not usable, left for the next pass"; return 0; }
-  if [ -n "$dry" ]; then echo "would verify $id: $(jq -r '"\(.pts) pts, \(.accept | length) new tests, lays \(.oracle.paths | length) files, runs \(.oracle.cmd | map(@sh) | join(" "))"' <<<"$task")"; return 0; fi
+  if [ -n "$dry" ]; then echo "would verify $id: $(bench_store harvest-view <<<"$task")"; return 0; fi
   h_ran=$((h_ran + 1))
   why=$(harvest_keep "$id" "$task") && { k=true; h_kept=$((h_kept + 1)); }
   # Only a test that passes at base is a final BAD; any other (a timeout, no worktree, the vendor link) is tried again.
