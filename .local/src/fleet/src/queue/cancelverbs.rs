@@ -33,8 +33,8 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// How far back `agent-ask said` looks for the human's words a --quote cites.
-const QUOTE_SECS: i64 = 3600;
+/// How far back `agent-ask said` looks for the human's words a --quote cites: agent-hold's HUMAN_QUOTE_SECS.
+const QUOTE_SECS: i64 = 3600; // mechanism: the guard's window matches agent-hold's, the same hour, no operator choice.
 const CANCEL_USAGE: &str = "usage: agent-queue cancel <slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words>]";
 const DROP_USAGE: &str = "usage: agent-queue drop <slug> (--dup-of <live item slug> | --done-by <owner/repo#N>) --why <what is the same, or what the PR did>";
 /// A word of an ask's text that may be another item's slug: a dash or digit in it.
@@ -597,14 +597,22 @@ fn close_on(s: &Setting, host: &str, args: &[&str], quiet: bool) -> bool {
     crate::status(&mut cmd).is_ok_and(|st| st.success())
 }
 
-/// This machine's fleet name: FLEET_HOST, else the kernel's hostname up to its first dot (fleet-hosts.sh).
+/// This machine's fleet name: FLEET_HOST, else `uname -n` up to its first dot (fleet-hosts.sh). uname, not
+/// /proc, so the mac-mini (no /proc) names itself too.
 fn this_host() -> String {
     let h = env("FLEET_HOST");
     if !h.is_empty() {
         return h;
     }
-    let raw = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
-    raw.trim().split('.').next().unwrap_or_default().to_string()
+    let out = crate::output(Command::new("uname").arg("-n").stderr(Stdio::null()))
+        .map(|o| o.stdout)
+        .unwrap_or_default();
+    String::from_utf8_lossy(&out)
+        .trim()
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// `<slug> <status>`: the first slug in the item's after: that closed other than ok, the one its dead hold
