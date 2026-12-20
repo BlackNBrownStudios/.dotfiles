@@ -13,14 +13,14 @@
 //!   `watch-row W`, `watch-fault W`, `watch-title W SINCE`,
 //!   `triage-route` (rows on stdin), `triage-lookup KEY...`, `triage-coverage --agents DIR`; and
 //!   with none of them, `watch-key TITLE` and `triage-owned-closed --pairs LINES` (the feed on stdin).
-//! - `finding-limits --defaults JSON --overrides JSON`: the defaults with each override that is a number over them.
+//! - `finding-limits --kpi FILE`: findings::DEFAULTS with each kpi-thresholds `finding_<name>=<number>` of FILE over them.
 //! - `finding-facts --now EPOCH --every S --prom FILE --merges FILE --progress FILE`: the facts the
 //!   rules read, from the three snapshots, merge_rows' text and the progress samples.
 //! - `finding-rows --limits JSON --required JSON`: the rows firing over the facts on stdin.
 //! - `finding-stamp --now EPOCH --limits JSON --prior FILE`: the rows on stdin with their episodes.
 //! - `finding-blind --scope S --source S --conclusion S`: one unstamped blind row.
 //! - `findings-open --now EPOCH --limits JSON --store FILE --pass FILE`: the open findings.
-//! - `loop-episodes --now EPOCH --since EPOCH --limits JSON --findings FILE --responses FILE`.
+//! - `loop-episodes --now EPOCH --since EPOCH --kpi FILE --findings FILE --responses FILE`.
 //! - `health-rows` and `health-coverage`: fleet-bench health's join, reds_ops.rs.
 //! - sample.sh's readers over the progress, estimates and scores files (missing estimates or scores
 //!   read as empty, missing progress fails), one JSON line a value: `new-estimates --now EPOCH
@@ -423,15 +423,29 @@ fn print_lines(vs: &[json::Value]) -> Result<(), Fail> {
     print(&vs.iter().map(|v| v.to_json() + "\n").collect::<String>())
 }
 
-/// finding-limits: the defaults with each override that is a number over them.
-fn op_limits(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--defaults", "--overrides"])?;
-    let json_of = |flag: &str| -> Result<json::Value, Fail> {
-        let text = need(c, flag)?;
-        json::parse(text).ok_or_else(|| Fail::Read(format!("finding-limits: {flag} is not JSON")))
+/// The finding_* bars over the kpi-thresholds file `--kpi` names: its bars with their live kpi.<name>
+/// overrides laid in (settings' kpi_lines), over findings::DEFAULTS. An unreadable file is no
+/// override; a settings layer that cannot be read is said and is none, as the bash pipe it replaced
+/// went on with `{}`.
+fn kpi_limits_of(c: &Call) -> Result<json::Value, Fail> {
+    let file = Path::new(need(c, "--kpi")?);
+    let kpi = if std::fs::File::open(file).is_err() {
+        String::new()
+    } else {
+        crate::front::settings()
+            .and_then(|s| s.kpi_lines(file))
+            .unwrap_or_else(|e| {
+                agent_core::settings::say("fleet-bench", &e);
+                String::new()
+            })
     };
-    let (d, o) = (json_of("--defaults")?, json_of("--overrides")?);
-    print_lines(&[findings::limits(&d, &o).map_err(Fail::Read)?])
+    Ok(findings::kpi_limits(&kpi))
+}
+
+/// finding-limits: the finding_* bars, one object.
+fn op_limits(c: &Call) -> Result<(), Fail> {
+    flags_only(c, &["--kpi"])?;
+    print_lines(&[kpi_limits_of(c)?])
 }
 
 fn op_facts(c: &Call) -> Result<(), Fail> {
@@ -486,11 +500,12 @@ fn op_open(c: &Call) -> Result<(), Fail> {
 fn op_loop(c: &Call) -> Result<(), Fail> {
     flags_only(
         c,
-        &["--now", "--since", "--limits", "--findings", "--responses"],
+        &["--now", "--since", "--kpi", "--findings", "--responses"],
     )?;
     let (t, since) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--since")?);
     let (f, r) = (values_of(c, "--findings")?, values_of(c, "--responses")?);
-    let eps = findings::loop_episodes(&f, &r, t, since, &limits_of(c)?).map_err(Fail::Read)?;
+    let l = findings::Limits::of(&kpi_limits_of(c)?).map_err(Fail::Read)?;
+    let eps = findings::loop_episodes(&f, &r, t, since, &l).map_err(Fail::Read)?;
     print_lines(&eps)
 }
 
@@ -1476,6 +1491,27 @@ mod tests {
             run_args(&["health-rows", "--parts", &missing, "--tags", &missing]),
             1
         );
+        assert_eq!(
+            run_args(&["finding-limits", "--kpi", &missing]),
+            0,
+            "no file is no override"
+        );
+        assert_eq!(run_args(&["finding-limits", "--defaults", "{}"]), EX_USAGE);
+        let none = ["--findings", &missing, "--responses", &missing];
+        let loop_args = [
+            &[
+                "loop-episodes",
+                "--now",
+                "1",
+                "--since",
+                "0",
+                "--kpi",
+                &missing,
+            ][..],
+            &none,
+        ]
+        .concat();
+        assert_eq!(run_args(&loop_args), 1, "an unreadable store fails");
         assert_eq!(
             run_args(&[
                 "finding-blind",
