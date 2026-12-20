@@ -192,6 +192,49 @@ fn top(
     }
 }
 
+/// The index lines: each bad file as `-\tfile`, then one line per
+/// (file, func) in first-seen order, its sums and ids comma-joined.
+fn join(index: Vec<Entry>, texts: &Texts, hash: impl Fn(&[u8]) -> String) -> Vec<u8> {
+    let mut out = vec![];
+    let mut order: Vec<(String, String)> = vec![];
+    let mut joined: HashMap<(String, String), (String, String)> = HashMap::new();
+    let mut sum: HashMap<String, String> = HashMap::new();
+    for e in index {
+        match e {
+            Entry::Bad(file) => out.extend_from_slice(format!("-\t{file}\n").as_bytes()),
+            Entry::Id {
+                id,
+                file,
+                func,
+                stop,
+            } => {
+                let h = sum
+                    .entry(id.clone())
+                    .or_insert_with(|| texts.text.get(&id).map(|t| hash(t)).unwrap_or_default());
+                let sm = format!("{h}{}", if stop { "!" } else { "" });
+                let k = (file, func);
+                match joined.get_mut(&k) {
+                    Some((s, i)) => {
+                        s.push(',');
+                        s.push_str(&sm);
+                        i.push(',');
+                        i.push_str(&id);
+                    }
+                    None => {
+                        order.push(k.clone());
+                        joined.insert(k, (sm, id));
+                    }
+                }
+            }
+        }
+    }
+    for k in order {
+        let (s, i) = &joined[&k];
+        out.extend_from_slice(format!("{}\t{}\t{s}\t{i}\n", k.0, k.1).as_bytes());
+    }
+    out
+}
+
 /// The sums of `files` (path, text at HEAD): `<file>\t<function>\t<sums>\t<ids>` for each function,
 /// and `<file>\t(top)\t<sums>\t<ids>` for each file's top-level code, one sum a statement, a stop
 /// statement's ending in `!`; a name defined twice in a file has one sum and id each, comma-joined,
@@ -234,43 +277,7 @@ pub fn sums(
             }
         }
     }
-    let mut out = vec![];
-    let mut order: Vec<(String, String)> = vec![];
-    let mut joined: HashMap<(String, String), (String, String)> = HashMap::new();
-    let mut sum: HashMap<String, String> = HashMap::new();
-    for e in index {
-        match e {
-            Entry::Bad(file) => out.extend_from_slice(format!("-\t{file}\n").as_bytes()),
-            Entry::Id {
-                id,
-                file,
-                func,
-                stop,
-            } => {
-                let h = sum
-                    .entry(id.clone())
-                    .or_insert_with(|| texts.text.get(&id).map(|t| hash(t)).unwrap_or_default());
-                let sm = format!("{h}{}", if stop { "!" } else { "" });
-                let k = (file, func);
-                match joined.get_mut(&k) {
-                    Some((s, i)) => {
-                        s.push(',');
-                        s.push_str(&sm);
-                        i.push(',');
-                        i.push_str(&id);
-                    }
-                    None => {
-                        order.push(k.clone());
-                        joined.insert(k, (sm, id));
-                    }
-                }
-            }
-        }
-    }
-    for k in order {
-        let (s, i) = &joined[&k];
-        out.extend_from_slice(format!("{}\t{}\t{s}\t{i}\n", k.0, k.1).as_bytes());
-    }
+    let out = join(index, &texts, hash);
     let texts = texts.order.into_iter().map(|id| {
         let t = texts.text.remove(&id).unwrap_or_default();
         (id, t)

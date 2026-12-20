@@ -15,20 +15,20 @@ fn sep(c: u8) -> bool {
     blank(c) || b";&|(".contains(&c)
 }
 
-fn word(c: u8) -> bool {
+fn ident(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
 }
 
 /// A function or command name character: `[A-Za-z0-9_:.-]`.
 fn tok(c: u8) -> bool {
-    word(c) || b":.-".contains(&c)
+    ident(c) || b":.-".contains(&c)
 }
 
 /// `^[A-Za-z_][A-Za-z0-9_]*$`: a variable name.
 fn is_name(w: &[u8]) -> bool {
     w.first()
         .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
-        && w.iter().all(|c| word(*c))
+        && w.iter().all(|c| ident(*c))
 }
 
 /// The line without a trailing comment: a `#` after a blank or separator outside quotes. A word
@@ -134,7 +134,7 @@ fn var_len(r: &[u8]) -> Option<usize> {
     }
     let k = r
         .iter()
-        .take_while(|c| word(**c) || b"@*#?!-".contains(c))
+        .take_while(|c| ident(**c) || b"@*#?!-".contains(c))
         .count();
     (k > 0).then_some(k)
 }
@@ -158,153 +158,204 @@ pub fn code(s: &[u8]) -> Vec<u8> {
     if s.contains(&b'`') || execs(s) {
         return s.to_vec();
     }
-    let n = s.len();
-    let mut o = Vec::with_capacity(n);
-    let (mut q, mut qd, mut cp, mut md, mut iv, mut pd, mut js) =
-        (0u8, false, true, 0u8, false, 0usize, false);
-    // What each open `$(` hides: the quote, its data mark, the mode, the paren depth and the js mark.
-    let mut stack: Vec<(u8, bool, u8, usize, bool)> = Vec::new();
+    let mut r = Reader {
+        s,
+        o: Vec::with_capacity(s.len()),
+        q: 0,
+        qd: false,
+        cp: true,
+        md: 0,
+        iv: false,
+        pd: 0,
+        js: false,
+        stack: Vec::new(),
+    };
     let mut i = 0;
-    while i < n {
-        let c = s[i];
-        if q == b'\'' {
-            if c == q {
-                q = 0;
+    while i < s.len() {
+        i = r.step(i);
+    }
+    r.o
+}
+
+/// The state [`code`] carries along a line.
+struct Reader<'a> {
+    s: &'a [u8],
+    o: Vec<u8>,
+    /// The open quote (0 for none) and whether its text is data (it holds a blank or a `"`).
+    q: u8,
+    qd: bool,
+    /// At a command's position, before its name.
+    cp: bool,
+    /// The command's mode: 0 plain, 1 a declaration or read (its names are data), 2 another process.
+    md: u8,
+    /// In an assignment's value.
+    iv: bool,
+    /// The depth of plain `(` in the current command substitution.
+    pd: usize,
+    /// In a JSON line.
+    js: bool,
+    /// What each open `$(` hides: the quote, its data mark, the mode, the paren depth and the js mark.
+    stack: Vec<(u8, bool, u8, usize, bool)>,
+}
+
+impl Reader<'_> {
+    /// Reads the byte or run at `i`; returns where the next read starts.
+    fn step(&mut self, i: usize) -> usize {
+        let (s, c) = (self.s, self.s[i]);
+        if self.q == b'\'' {
+            if c == self.q {
+                self.q = 0;
             }
-            o.push(if (qd || md == 2) && word(c) { b' ' } else { c });
-            i += 1;
-            continue;
+            let blanked = (self.qd || self.md == 2) && ident(c);
+            self.o.push(if blanked { b' ' } else { c });
+            return i + 1;
         }
         if c == b'\\' {
-            o.extend_from_slice(&s[i..(i + 2).min(n)]);
-            i += 2;
-            continue;
+            self.o.extend_from_slice(&s[i..(i + 2).min(s.len())]);
+            return i + 2;
         }
-        if q != 0 && c == q {
-            q = 0;
-            o.push(c);
-            i += 1;
-            continue;
+        if self.q != 0 && c == self.q {
+            self.q = 0;
+            self.o.push(c);
+            return i + 1;
         }
-        if q == 0 && (c == b'"' || c == b'\'') {
-            let r = &s[i + 1..];
-            let mut j = 0;
-            while j < r.len() {
-                if r[j] == b'\\' && c == b'"' {
-                    j += 1;
-                } else if r[j] == c || (c == b'"' && r[j..].starts_with(b"$(")) {
-                    break;
-                }
-                j += 1;
-            }
-            q = c;
-            qd = r[..j.min(r.len())].iter().any(|b| blank(*b) || *b == b'"');
-            if cp && !iv {
-                cp = false;
-                md = 0;
-            }
-            o.push(c);
-            i += 1;
-            continue;
+        if self.q == 0 && (c == b'"' || c == b'\'') {
+            self.open_quote(i, c);
+            return i + 1;
         }
-        if (c == b'$' || (q == 0 && (c == b'<' || c == b'>')))
+        if (c == b'$' || (self.q == 0 && (c == b'<' || c == b'>')))
             && at(s, i + 1) == b'('
             && at(s, i + 2) != b'('
         {
-            stack.push((q, qd, md, pd, js));
-            (q, md, cp, iv, pd, js) = (0, 0, true, false, 0, false);
-            o.extend_from_slice(&[c, b'(']);
-            i += 2;
-            continue;
+            self.stack
+                .push((self.q, self.qd, self.md, self.pd, self.js));
+            (self.q, self.md, self.cp, self.iv, self.pd, self.js) = (0, 0, true, false, 0, false);
+            self.o.extend_from_slice(&[c, b'(']);
+            return i + 2;
         }
         if c == b'$' {
             if let Some(len) = var_len(&s[i + 1..]) {
-                if !(md == 2 || (q != 0 && qd)) {
-                    o.extend_from_slice(&s[i..i + 1 + len]);
+                if !(self.md == 2 || (self.q != 0 && self.qd)) {
+                    self.o.extend_from_slice(&s[i..i + 1 + len]);
                 }
-                i += len + 1;
-                if cp && q == 0 && !iv {
-                    cp = false;
-                    md = 0;
+                if self.cp && self.q == 0 && !self.iv {
+                    self.cp = false;
+                    self.md = 0;
                 }
-                continue;
+                return i + len + 1;
             }
         }
         let len = s[i..].iter().take_while(|c| tok(**c)).count();
         if len > 0 {
-            let w = &s[i..i + len];
-            let a = at(s, i + len);
-            let after = at(s, i + len + 1);
-            i += len;
-            if q != 0 {
-                if !(qd || md == 2) {
-                    o.extend_from_slice(w);
-                }
-            } else if iv {
-                o.extend_from_slice(w);
-            } else if cp && (a == b'=' || (a == b'+' && after == b'=')) && is_name(w) {
-                o.extend_from_slice(w);
-                iv = true;
-            } else if cp {
-                o.extend_from_slice(w);
-                if !matches!(
-                    w,
-                    b"if" | b"then" | b"do" | b"else" | b"elif" | b"while" | b"until" | b"time"
-                ) {
-                    cp = false;
-                    md = if matches!(
-                        w,
-                        b"local"
-                            | b"declare"
-                            | b"typeset"
-                            | b"readonly"
-                            | b"export"
-                            | b"unset"
-                            | b"read"
-                    ) {
-                        1
-                    } else if hyphenated(w) {
-                        2
-                    } else {
-                        0
-                    };
-                }
-            } else if !(md == 2 || (md == 1 && a != b'=' && is_name(w))) {
-                o.extend_from_slice(w);
-            }
-            continue;
+            self.word(i, len);
+            return i + len;
         }
-        if q == 0 {
-            if blank(c) {
-                iv = false;
-            } else if js && (c == b'{' || c == b'}') {
-            } else if cp
-                && !iv
-                && (s[i..].starts_with(b"{\"")
-                    || s[i..].starts_with(b"[{")
-                    || s[i..].starts_with(b"[\""))
-            {
-                (js, cp, md) = (true, false, 2);
-            } else if b";&|{}".contains(&c) {
-                (cp, md, iv, js) = (true, 0, false, false);
-            } else if c == b'(' {
-                pd += 1;
-                (cp, md, iv) = (true, 0, false);
-            } else if c == b')' {
-                if pd > 0 {
-                    pd -= 1;
-                    md = 0;
-                } else if let Some(top) = stack.pop() {
-                    (q, qd, md, pd, js) = top;
-                    iv = false;
-                }
-                cp = false;
-            }
+        if self.q == 0 {
+            self.punct(i, c);
         }
-        o.push(c);
-        i += 1;
+        self.o.push(c);
+        i + 1
     }
-    o
+
+    /// A quote opens at `i`: its text is data when it holds a blank or a `"` before it closes (or a
+    /// `$(` in a double quote starts a command).
+    fn open_quote(&mut self, i: usize, c: u8) {
+        let r = &self.s[i + 1..];
+        let mut j = 0;
+        while j < r.len() {
+            if r[j] == b'\\' && c == b'"' {
+                j += 1;
+            } else if r[j] == c || (c == b'"' && r[j..].starts_with(b"$(")) {
+                break;
+            }
+            j += 1;
+        }
+        self.q = c;
+        self.qd = r[..j.min(r.len())].iter().any(|b| blank(*b) || *b == b'"');
+        if self.cp && !self.iv {
+            self.cp = false;
+            self.md = 0;
+        }
+        self.o.push(c);
+    }
+
+    /// The run of name characters at `i`, `len` long.
+    fn word(&mut self, i: usize, len: usize) {
+        let s = self.s;
+        let w = &s[i..i + len];
+        let a = at(s, i + len);
+        if self.q != 0 {
+            if !(self.qd || self.md == 2) {
+                self.o.extend_from_slice(w);
+            }
+        } else if self.iv {
+            self.o.extend_from_slice(w);
+        } else if self.cp && (a == b'=' || (a == b'+' && at(s, i + len + 1) == b'=')) && is_name(w)
+        {
+            self.o.extend_from_slice(w);
+            self.iv = true;
+        } else if self.cp {
+            self.o.extend_from_slice(w);
+            self.command(w);
+        } else if !(self.md == 2 || (self.md == 1 && a != b'=' && is_name(w))) {
+            self.o.extend_from_slice(w);
+        }
+    }
+
+    /// The word `w` at a command's position: a keyword keeps the position, a name sets the mode.
+    fn command(&mut self, w: &[u8]) {
+        const KEYWORDS: [&[u8]; 8] = [
+            b"if", b"then", b"do", b"else", b"elif", b"while", b"until", b"time",
+        ];
+        const DECLARE: [&[u8]; 7] = [
+            b"local",
+            b"declare",
+            b"typeset",
+            b"readonly",
+            b"export",
+            b"unset",
+            b"read",
+        ];
+        if KEYWORDS.contains(&w) {
+            return;
+        }
+        self.cp = false;
+        self.md = if DECLARE.contains(&w) {
+            1
+        } else if hyphenated(w) {
+            2
+        } else {
+            0
+        };
+    }
+
+    /// A byte outside quotes that is no name character: a blank, a separator, a paren or JSON.
+    fn punct(&mut self, i: usize, c: u8) {
+        let r = &self.s[i..];
+        if blank(c) {
+            self.iv = false;
+        } else if self.js && (c == b'{' || c == b'}') {
+        } else if self.cp
+            && !self.iv
+            && (r.starts_with(b"{\"") || r.starts_with(b"[{") || r.starts_with(b"[\""))
+        {
+            (self.js, self.cp, self.md) = (true, false, 2);
+        } else if b";&|{}".contains(&c) {
+            (self.cp, self.md, self.iv, self.js) = (true, 0, false, false);
+        } else if c == b'(' {
+            self.pd += 1;
+            (self.cp, self.md, self.iv) = (true, 0, false);
+        } else if c == b')' {
+            if self.pd > 0 {
+                self.pd -= 1;
+                self.md = 0;
+            } else if let Some(top) = self.stack.pop() {
+                (self.q, self.qd, self.md, self.pd, self.js) = top;
+                self.iv = false;
+            }
+            self.cp = false;
+        }
+    }
 }
 
 /// Adds each word of `s` that can call a function to `calls`: a run of name characters not after a
@@ -351,7 +402,7 @@ pub fn scan(s: &[u8], calls: &mut HashSet<Vec<u8>>, built: &mut HashSet<Vec<u8>>
 
 /// The length of `^[A-Za-z0-9_]+:?[-=+?]` at the start of `t`.
 fn op_len(t: &[u8]) -> Option<usize> {
-    let mut k = t.iter().take_while(|c| word(**c)).count();
+    let mut k = t.iter().take_while(|c| ident(**c)).count();
     if k == 0 {
         return None;
     }
