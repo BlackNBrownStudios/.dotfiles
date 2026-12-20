@@ -506,6 +506,7 @@ trainee_floor_record() {
 # Off with lanes.yaml trainee `candidates: []`.
 trainee_floor_start() {
   local before=${STARTED:-0} why h hs=() shut=() dry=() queued board='' bread=0 bfail=0 it c key rc
+  local cwhy='' cwait="this machine's pace" slots="the trainee slots still fill"
   trainee_load
   mapfile -t hs < <(trainee_harnesses)
   trainee_floor_why; why=$FLOOR_WHY
@@ -513,15 +514,8 @@ trainee_floor_start() {
   # restore walk, github budget, this machine's pace, readable account usage), never the trainee floor's
   # gateway or cluster gate (FLOOR_WHY): only the trainee-harness starts below honour FLOOR_WHY (ar-10580).
   # With no account room the owner waits in route and the batch review goes to reviewer_fallback (trainee_reviewer_pin).
-  local cwhy cwait="this machine's pace" slots="the trainee slots still fill"
-  [ -z "$why" ] || slots="the trainee floor is shut"
-  # floor_gate read gate first, so a floor that is not shut has its answer already: empty.
-  cwhy=''; [ -z "$why" ] || cwhy=$(TRAINEE_GATE=1 gate)
-  if [ -n "$cwhy" ]; then cwait=$cwhy
-  else
-    cwhy=$(machine_here_why)
-    [ -n "$cwhy" ] || { cwhy=$(acct_room; [ $? = 2 ] && printf 'account usage unreadable (%s)' "$ACCT_WHY"); cwait="unreadable account usage"; }
-  fi
+  [ -z "$why" ] || { slots="the trainee floor is shut"; cwhy=$(TRAINEE_GATE=1 gate); [ -z "$cwhy" ] || cwait=$cwhy; }; cwhy=${cwhy:-$(machine_here_why)}
+  [ -n "$cwhy" ] || { cwhy=$(acct_room; [ $? = 2 ] && printf 'account usage unreadable (%s)' "$ACCT_WHY"); cwait="unreadable account usage"; }
   if [ -n "$cwhy" ]; then rc=$FLOOR_SHUT
     [ -z "$(trainee_waiting)$(trainee_land_items)" ] || trainee_floor_log "the batch review and a trainee PR's owner (claude) wait: $cwhy; $slots" "the batch review and a trainee PR's owner (claude) wait on $cwait"
   else
@@ -532,7 +526,7 @@ trainee_floor_start() {
   # A batch that could not be filed or started is logged, never the end of the pass (the queue may be locked).
   case "$rc" in 0 | "$FLOOR_SHUT") ;; *) trainee_floor_log "the batch review did not file or start (rc $rc); $slots" ;; esac
   # A shut floor is no dry pool: its hold or gate is what starved and the Stopped line name.
-  [ -z "$why" ] || { rm -f "$TRAINEE_DRY"; trainee_floor_log "shut, $why"; [ "${STARTED:-0}" -gt "$before" ] || return "$FLOOR_SHUT"; return 0; }
+  [ -z "$why" ] || { rm -f "$TRAINEE_DRY"; trainee_floor_log "shut, $why"; [ "${STARTED:-0}" -gt "$before" ] || return "$FLOOR_SHUT"; return 0; }   # mechanism: an unset STARTED is no start yet
   pass_queue && queued=$NEXT_QUEUED || { trainee_floor_log "the queue's runnable items could not be read"; settle FAILED "trainee floor: the queue's runnable items could not be read"; return 1; }
   local nb refused; refused=$(scratch_mktemp) || return 1
   for h in "${hs[@]}"; do
