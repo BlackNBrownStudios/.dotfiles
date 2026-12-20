@@ -81,7 +81,9 @@ pub fn session_prs(p: &Pass, claims: &[Claim], hosts: &Hosts) -> Option<String> 
         });
     }
     let joined = keyed.iter().map(|(repo, n)| {
-        let s = states.get(repo.as_str()).and_then(|m| m.get(&n.to_string()));
+        let s = states
+            .get(repo.as_str())
+            .and_then(|m| m.get(&n.to_string()));
         let field = |k: &str| s.map_or(Value::Null, |s| s.at(k).clone());
         Value::obj(vec![
             ("repo", Value::Str(repo.clone())),
@@ -393,7 +395,12 @@ mod tests {
     }
 
     fn claims(v: &[(&str, u64)]) -> Vec<Claim> {
-        v.iter().map(|(r, n)| Claim { repo: r.to_string(), number: *n }).collect()
+        v.iter()
+            .map(|(r, n)| Claim {
+                repo: r.to_string(),
+                number: *n,
+            })
+            .collect()
     }
 
     // The store-key cases canon-claims also reads (fleet-forge's canon_claims test).
@@ -410,7 +417,11 @@ mod tests {
             ..pass(&c, &ss)
         };
         let hosts = Hosts("git.example.test GIT.public.test".into());
-        let claims = &claims(&[("git.public.test/o/r", 1), ("o/r", 2), ("git.other.test/o/r", 3)]);
+        let claims = &claims(&[
+            ("git.public.test/o/r", 1),
+            ("o/r", 2),
+            ("git.other.test/o/r", 3),
+        ]);
         let repos = |out: Option<String>| -> Vec<String> {
             match json::parse(&out.unwrap()) {
                 Some(Value::Arr(v)) => v.iter().map(|c| c.at("repo").text()).collect(),

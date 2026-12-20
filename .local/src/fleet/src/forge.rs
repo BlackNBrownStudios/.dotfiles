@@ -215,7 +215,8 @@ fn store_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
 /// `canon-claims MAP FILE`'s output: FILE's values, each claim's repo on the PR store's key.
 fn canon_claims(map: &Path, file: &Path, hosts: &Hosts) -> Result<String, String> {
     use crate::json::{self, Value};
-    let store = remote::store_host_read(map).ok_or_else(|| format!("{}: unreadable project map", map.display()))?;
+    let store = remote::store_host_read(map)
+        .ok_or_else(|| format!("{}: unreadable project map", map.display()))?;
     let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let mut out = String::new();
     for v in json::stream(&text) {
