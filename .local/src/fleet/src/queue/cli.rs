@@ -41,7 +41,7 @@ pub(crate) const SWITCHES: [&str; 10] = [
     "--linked",
 ];
 /// The flags every wrapper passes, whatever the op reads of them.
-const COMMON: [&str; 6] = [
+pub(crate) const COMMON: [&str; 6] = [
     "--dir",
     "--wait",
     "--miss-log",

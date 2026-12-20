@@ -127,10 +127,12 @@ impl Setting {
 
     /// The lib an item event sources for its dispatch wake (item_event's --wake-lib).
     pub(super) fn wake_lib(&self) -> String {
-        self.bin
-            .join("../lib/dispatch-wake.sh")
-            .to_string_lossy()
-            .into_owned()
+        self.lib("dispatch-wake.sh").to_string_lossy().into_owned()
+    }
+
+    /// A shared lib beside the tools (`.local/lib/<name>`), as the bash entry sources it.
+    pub(super) fn lib(&self, name: &str) -> PathBuf {
+        self.bin.join("../lib").join(name)
     }
 
     /// The bash entry's `glue <args>` (lib/glue.sh): a bash helper a native verb still reads, its stdout

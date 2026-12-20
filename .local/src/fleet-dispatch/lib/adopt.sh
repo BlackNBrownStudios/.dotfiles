@@ -449,7 +449,7 @@ own_parked_pr() {
   # twice; a post no ask took puts the stamp back to what it was, so the next pass asks again.
   pr_open_at_filing "$slug" "$it" "$head" && agent-queue set "$slug" "fix_human=$head${howners:+ $howners} $owner" >/dev/null || return 0
   local repo=${pr%%#*} park said="PR $pr is $color at ${head:0:12} after $tries $verb tries"
-  if ! where=$(ask_stuck "$slug" "$it" "$(item_cause "$it" "pr-${repo##*/}-${pr##*#}")" "PR $pr is $color after $tries $verb tries; retry it with your direction, or close it?" "$said" "$kind"); then
+  if ! where=$(ask_stuck "$slug" "$it" "$(dispatch_store item-cause --fallback "pr-${repo##*/}-${pr##*#}" <<<"$it")" "PR $pr is $color after $tries $verb tries; retry it with your direction, or close it?" "$said" "$kind"); then
     agent-queue set "$slug" "fix_human=$human" >/dev/null; logline "queue item $slug: $said, and no ask took it ($where); the next pass asks again"; return 0
   fi
   # Held on it at once (park_on_ask: queued/ with the ask's hold tag, its PR kept); one the move refused stays in review for settle_item.

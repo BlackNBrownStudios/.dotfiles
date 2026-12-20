@@ -755,7 +755,7 @@ cmd_candidates() {
       active=false
       [ "${SUGGEST:-0}" = 1 ] && [ -n "$(git -C "$repo" log -1 --since=24.hours --format=%h 2>/dev/null)" ] && active=true
       for lane in human agent; do
-        board=$(rows "$prof" "$name" "$lane"); scope=${draft:+$(draft_scope "$board")}
+        board=$(rows "$prof" "$name" "$lane"); scope=${draft:+$(dispatch_store draft-scope <<<"$board")}
         row_kinds_load <<<"$board"
         row_sigs_load <<<"$board"
         # Each value below comes from a _set helper, never $(...): a row costs no subshell (ar-4512).
@@ -856,7 +856,7 @@ all_open() { VERDICTS=/dev/null cmd_candidates; }
 
 # unlisted_projects <project>... -> `<project>\t<why>` for each named project whose agent rows cmd_candidates leaves
 # out by the project's own gates, in its order: no lab project of DISPATCH_PROFILES, no lab stage, no repo mapped, no
-# checkout here, or a draft, which lists only its stage rollup rows and the rows under them (draft_scope). A project
+# checkout here, or a draft, which lists only its stage rollup rows and the rows under them (draft-scope). A project
 # listed in full prints nothing, so a row it still leaves out (a hold, a plan) is no project's question. row_state
 # reads it: each such row goes on its project's one decision-sheet line (route_rows, plan mighty-dawn P14).
 unlisted_projects() {

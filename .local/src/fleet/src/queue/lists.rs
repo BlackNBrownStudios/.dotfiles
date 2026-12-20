@@ -771,7 +771,7 @@ fn resolve_phases(
 
 /// Bring this clone's copy of `slug` up to origin (`store-sync fresh`) before a caller decides on it: run
 /// outside the queue lock, for a queue under the agent store only, and never from the store's own hook.
-fn fresh_item(dir: &Path, slug: &str) {
+pub(super) fn fresh_item(dir: &Path, slug: &str) {
     let under = |d: &Path| format!("{}/", d.display());
     if !under(dir).starts_with(&under(&agent_core::store::root()))
         || std::env::var("AGENT_STORE_HOOK").is_ok_and(|v| !v.is_empty())

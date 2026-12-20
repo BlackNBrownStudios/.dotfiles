@@ -59,7 +59,7 @@ cmd_set() {
     left_row="$(item_row "$f")" left_prof="$(fm_get "$f" profile)" left_owner="$(fm_get "$f" owner)" ;;
   esac
   # merged: is the merge of each PR in pr:, so a new pr: drops an old merged: unless this set names
-  # one too (agent-land sets both), or done ok would pass on the last PR's merge (cmd_move). A done ok
+  # one too (agent-land sets both), or done ok would pass on the last PR's merge (move, fleet src/queue/moveverbs.rs). A done ok
   # item has passed that check, so its merged: is the proof it shipped: a pr: fixed or cleared after
   # the PR record is gone keeps it, unless the new pr: lists a different number of PRs, which would
   # put the lists out of step for reopen --unland (ar-3899, seen 2026-11-19 on the audio items).
@@ -94,7 +94,7 @@ cmd_set() {
   done
   [ "$(state_of "$f")" != done ] || stamp_outcome "$f"
   item_event item-set "$f" --why "${set_kv[*]}"
-  # The item is written: the row writes below are notes', which waits on its ptask.lock with no bound (cmd_move, ar-3025). Unlocked, the item may move on, so they read it where it is now.
+  # The item is written: the row writes below are notes', which waits on its ptask.lock with no bound (move, fleet src/queue/moveverbs.rs, ar-3025). Unlocked, the item may move on, so they read it where it is now.
   local cur
   if [ -z "${AQ_LOCKED-}" ]; then unlock; [ -n "$file" ] || { cur="$(find_item "$slug" any)" && f="$cur"; }; fi
   echo "$slug: $*"
@@ -204,7 +204,7 @@ set_owners() {
 # it or named for it (inbox-triage, when a line from the outbox lands, ar-7103; agent-land, the row its PR body's
 # Task: line names), and mark that row by the item's state as a move to it would: started for a queued item,
 # running for an active one (mark_row), closed for one done ok (the close-row store op with --linked, a PR's item too: done ok with
-# a PR means merged, cmd_move, and its landing found no row to close). Marked, the row reads taken: one an item
+# a PR means merged, move in fleet src/queue/moveverbs.rs, and its landing found no row to close). Marked, the row reads taken: one an item
 # works but left open read free, and a promote queued a second item on it (ucp-3386 beside #3553, ar-6521). A
 # failed or dropped item's row stands. An item that already has a row is refused: that row is the item's, and
 # `set row=` is how it moves. `set row=` itself stays a record and marks nothing, since its other callers
