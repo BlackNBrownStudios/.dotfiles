@@ -65,7 +65,7 @@ HELD_JQ='
   def held_why: if hold != "" then hold else .outside_hold | split(",")[0] end;'
 
 # reap_held_rows -- a queued item held on something its board row can carry goes back to that row with the gate
-# (agent-queue return, AQ_RETURN_QUEUED=1; return_gates writes them), so the queue holds only work that can start now:
+# (agent-queue return, AQ_RETURN_QUEUED=1; writers.rs pending_gates writes them), so the queue holds only work that can start now:
 #   - held only on after: items that are each live with a row and no PR: gated #after/<their rows>. Its row comes back
 #     when that item closes ok (agent-queue pull_after), or on the next pass once a plan phase it waits after records
 #     an open PR: the gate then reads clear stacked (gate.rs open_row), pull_closed_after pulls the row and promote

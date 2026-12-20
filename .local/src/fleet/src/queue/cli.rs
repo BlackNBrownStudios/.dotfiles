@@ -12,7 +12,8 @@
 use super::{
     addops, addstepops, admission, admitops, asks, briefops, cancelverbs, close, closerows,
     gateops, hold, itemevent, items, lock, miss, outcome, owners, ownstamps, phaseresolve,
-    planfile, redclose, rowparent, setops, setrows, store, story, storyops, tags, takesops,
+    planfile, redclose, returnchain, rowparent, setops, setrows, store, story, storyops, tags,
+    takesops,
 };
 use crate::call::Call;
 use crate::clock;
@@ -390,19 +391,6 @@ fn op_gate_queue_tag(c: &Call) -> Result<i32, String> {
     })
 }
 
-/// `gate-board-tag <queue tag> [--day D]`: that hold's board gate tag; exit 1 when it has none.
-fn op_gate_board_tag(c: &Call) -> Result<i32, String> {
-    Ok(
-        match tags::board_tag(c.word(0, "a queue tag")?, c.flag("--day")) {
-            Some(b) => {
-                println!("{b}");
-                0
-            }
-            None => EX_NO,
-        },
-    )
-}
-
 /// `pull-ok --signals a,b`: exit 0 when one of those signals names an active exemption.
 fn op_pull_ok(c: &Call) -> Result<i32, String> {
     let sig: Vec<&str> = c
@@ -546,11 +534,9 @@ fn own_flags(op: &str) -> &'static [&'static str] {
         "find" => &["--held", "--sid"],
         "ask-pending" => &["--asks", "--ask-bin"],
         "gate-queue-tag" => &["--asks"],
-        "gate-board-tag" => &["--day"],
         "pull-ok" => &["--signals"],
         "owners" => &["--kind", "--value", "--self", "--own-plan", "--held"],
         "hold-for" | "hold-pending" => &HOLD_WORLD,
-        "row-last-done" => &["--row"],
         _ => &[],
     }
 }
@@ -589,7 +575,6 @@ fn queue_op(c: &Call) -> Result<i32, String> {
         "move" => op_move(c),
         "lock-miss" => op_lock_miss(c),
         "owners" => op_owners(c),
-        "row-last-done" => Ok(paths(owners::row_last_done(&dir()?, c.need("--row")?))),
         "accounts" if c.words.is_empty() => {
             print!(
                 "{}",
@@ -619,7 +604,6 @@ fn gate_op(c: &Call) -> Option<Result<i32, String>> {
         "grant-names" => op_grant_names(c),
         "ask-dead" => c.word(0, "an answer").map(|w| i32::from(!asks::dead(w))),
         "gate-queue-tag" => op_gate_queue_tag(c),
-        "gate-board-tag" => op_gate_board_tag(c),
         "pull-ok" => op_pull_ok(c),
         "admission-exempt" => op_admission_exempt(c),
         _ => return None,
@@ -657,6 +641,7 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| noted(&c, &takesops::OPS, takesops::run))
             .or_else(|| briefops::op(&c))
             .or_else(|| cancelverbs::op(&c))
+            .or_else(|| returnchain::op(&c))
             .or_else(|| noted(&c, &planfile::OPS, planfile::run))
             .or_else(|| c.route(&phaseresolve::OPS, phaseresolve::run))
             .or_else(|| c.route(&outcome::OPS, outcome::run))
@@ -722,7 +707,6 @@ mod tests {
             EX_USAGE,
             "an unknown kind is fatal, never a quiet no"
         );
-        assert_eq!(exit(d, &["row-last-done", "--row", "ar:ar-1"]), EX_NO);
     }
 
     #[test]

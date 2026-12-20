@@ -236,10 +236,10 @@ fn resume_slugs(s: &super::add::Setting, line: &str) -> BTreeSet<String> {
     out
 }
 
-/// core.sh `return_files_row`: a return of the item files it a new row, so its work waits on the board
+/// return_files_row: a return of the item files it a new row, so its work waits on the board
 /// and is not lost (ar-10197): it has none, no machine filer (`from: auto:*`) files it again when due, and
 /// its project's rows go on a lab sheet. Otherwise a return of it with no row is the cancel guard's.
-fn return_files_row(s: &super::add::Setting, f: &str) -> bool {
+pub(super) fn return_files_row(s: &super::add::Setting, f: &str) -> bool {
     project_map::Registry::from_path(&s.map).is_some_and(|reg| files_row(&reg, f))
 }
 

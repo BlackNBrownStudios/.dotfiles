@@ -1,0 +1,473 @@
+//! A return's chain (was settle.sh return_chain, return_row_back, filed_afters and return_file_row): the item and
+//! the queued items after it close cancelled with end_reason: returned, each with what it still waits on, and then,
+//! the lock let go, each goes back to its board row, or to a new row when it has none, gated the same. The native
+//! `return` verb (returnverbs.rs) runs it under its own lock; settle-after's bash still calls it as the store op
+//! `return-chain`, under the lock the bash holds on the descriptor `--unlock-fd` names, which the op lets go.
+//!
+//! Exit: 0 every item went back; 1 a refusal (said as `agent-queue: <why>`) or an item whose row stayed started
+//! (said); 75 a lock that stayed busy; 64 a bad call.
+
+use super::add::Setting;
+use super::addops::die;
+use super::cancelverbs::{close, dead_cause, guard, Close};
+use super::cli::hold_world;
+use super::close::cancel_why;
+use super::hold::{self, World};
+use super::humanwork::return_files_row;
+use super::moveverbs::{fatal, op_call};
+use super::setrows::{self, unstart_row};
+use super::setverbs::who;
+use super::story::Real;
+use super::storyfile::Filing;
+use super::storyops::file_with;
+use super::writers::{self, Pending};
+use super::{reads, store, takes};
+use crate::call::Call;
+use project_map::Registry;
+use std::collections::HashMap;
+use std::fs::File;
+use std::os::fd::FromRawFd;
+use std::path::{Path, PathBuf};
+
+/// The op, with whether it reads the hold world, and its own flags.
+const OPS: [(&str, bool, &[&str]); 1] = [(
+    "return-chain",
+    true,
+    &[
+        "--slug",
+        "--why",
+        "--ask",
+        "--drop",
+        "--failed",
+        "--cause",
+        "--files",
+        "--aq-by",
+        "--unlock-fd",
+    ],
+)];
+
+/// What a return does to its chain.
+#[derive(Default)]
+pub(super) struct Ret<'a> {
+    pub slug: &'a str,
+    pub why: &'a str,
+    pub ask: &'a str,
+    /// --drop: each row closes undelivered (`notes ptask drop`).
+    pub drop: bool,
+    /// settle-after's failed item, the chain being only the items after it, and the cause each records.
+    pub failed: &'a str,
+    pub cause: &'a str,
+    /// The gates the root's return named (--gate), space-separated, each pending.
+    pub gates: &'a str,
+    /// The row a shaped-in-place return hands back, cleaned of its shaping first.
+    pub shaped: &'a str,
+    /// The entry's AGENT_QUEUE_BY.
+    pub aq_by: &'a str,
+}
+
+/// One item of the chain, read before any of it closes: a closed item no longer reads as a dependency.
+struct Link {
+    slug: String,
+    file: PathBuf,
+    row: String,
+    prof: String,
+    lane: String,
+    taken: Vec<String>,
+    after: String,
+    /// A row is filed for it (return_files_row): it has none, and none is dropped.
+    fresh: bool,
+    /// The board gate tags its row takes, space-separated.
+    gates: String,
+}
+
+/// The op `c` names, none when it is not this one.
+pub fn op(c: &Call) -> Option<Result<i32, String>> {
+    if let Err(e) = c.owned_world(&OPS)? {
+        return Some(Err(e));
+    }
+    Some(run_op(c))
+}
+
+/// `return-chain --slug <s> --why <w> --ask <id> --drop <1 or empty> --failed <slug> --cause <c> --files <file
+/// per line> --unlock-fd <n>`: settle-after's return of the chain its bash named, under the lock on fd n.
+fn run_op(c: &Call) -> Result<i32, String> {
+    let w = hold_world(c)?;
+    let mut s = match reads::setting() {
+        Ok(s) => s,
+        Err(rc) => return Ok(rc),
+    };
+    s.dir = w.dir.clone();
+    let lock = held(c)?;
+    let v = |k: &str| c.flag(k).unwrap_or("");
+    let chain: Vec<(String, String)> = v("--files")
+        .lines()
+        .filter(|f| !f.is_empty())
+        .map(|f| (store::field(Path::new(f), "slug"), f.to_string()))
+        .collect();
+    let r = Ret {
+        slug: v("--slug"),
+        why: v("--why"),
+        ask: v("--ask"),
+        drop: !v("--drop").is_empty(),
+        failed: v("--failed"),
+        cause: v("--cause"),
+        aq_by: v("--aq-by"),
+        ..Ret::default()
+    };
+    Ok(return_chain(&s, &w, &r, &chain, lock))
+}
+
+/// The bash's lock on the descriptor `--unlock-fd` names, as a copy that no program this op runs inherits
+/// (tmux, notes): the lock is the open file's, so letting the copy go lets the bash's go too.
+fn held(c: &Call) -> Result<File, String> {
+    let fd: i32 = c
+        .need("--unlock-fd")?
+        .parse()
+        .map_err(|_| "--unlock-fd is a descriptor number")?;
+    // SAFETY: the bash wrapper opened fd N on <dir>/.lock for this call and holds the exclusive lock on it;
+    // the copy is close-on-exec, and closing this process's fd N leaves the bash's open.
+    let inherited = unsafe { File::from_raw_fd(fd) };
+    inherited
+        .try_clone()
+        .map_err(|e| format!("{}: --unlock-fd {fd}: {e}", c.op))
+}
+
+/// return_chain: close each item of `chain` (`<slug>`, `<file>`; the root first) under `lock`, let the lock go,
+/// then send each back to its row. With no failed slug the chain is the returned item and the items after it,
+/// the first keeping the cause it was already dead by. With one (settle-after) the chain is only the items
+/// after that failed item, each recording its cause, and a row's wait on the failed item's row is kept: its
+/// row runs again, and they start once it lands. The exit.
+pub(super) fn return_chain(
+    s: &Setting,
+    w: &World,
+    r: &Ret,
+    chain: &[(String, String)],
+    lock: File,
+) -> i32 {
+    let (links, why) = match closed(s, w, r, chain) {
+        Ok(v) => v,
+        Err(rc) => return rc,
+    };
+    // notes writes the rows and may call agent-queue: the lock goes first, as in move (moveverbs.rs, ar-3025).
+    let _ = lock.unlock();
+    drop(lock);
+    back(s, r, &links, &why).unwrap_or_else(|rc| rc)
+}
+
+/// The chain read, each item checked, its gates worked out and then closed: the links and the why they closed
+/// with.
+fn closed(
+    s: &Setting,
+    w: &World,
+    r: &Ret,
+    chain: &[(String, String)],
+) -> Result<(Vec<Link>, String), i32> {
+    // The failed item stays an after: of the items it returns only when it has a row to run again.
+    let keep_after = match store::latest_done(&w.dir, r.failed) {
+        Some(f) if !r.failed.is_empty() && !hold::item_row(&f.to_string_lossy()).is_empty() => {
+            r.failed
+        }
+        _ => "",
+    };
+    let by = who();
+    let mut links: Vec<Link> = chain.iter().map(|(sl, f)| link(s, r, sl, f)).collect();
+    // An item with a board row, old or new, goes back to it with its brief, so a plain return of it is not held.
+    // The cancel guard holds the rest, every item before the first closes: --drop closes the rows undelivered,
+    // and an item with no row that none is filed for would leave the human's work nowhere.
+    for l in &links {
+        if r.drop || (l.row.is_empty() && !l.fresh) {
+            guard(w, &l.file, r.ask, "")?;
+        }
+    }
+    let why = cancel_why(r.why, r.ask, "")
+        .trim_end_matches('\n')
+        .to_string();
+    let names: Vec<&str> = chain.iter().map(|(sl, _)| sl.as_str()).collect();
+    let padded = format!(" {} ", names.join(" "));
+    for (i, l) in links.iter_mut().enumerate() {
+        l.gates = gates(w, r, l, i == 0, &padded, keep_after)?;
+    }
+    for (i, l) in links.iter().enumerate() {
+        // The root keeps the cause it was already dead by, if any; each follower names the item returned, or
+        // the failed item it waited on.
+        let cause = if !r.failed.is_empty() {
+            r.cause.to_string()
+        } else if i == 0 {
+            dead_cause(w, &l.file)
+        } else {
+            format!("returned with {}", r.slug)
+        };
+        let shut = Close {
+            why: &why,
+            by: &by,
+            cause: &cause,
+            end: "returned",
+            as_: "",
+            aq_by: r.aq_by,
+        };
+        close(s, &l.file, &shut)?;
+    }
+    Ok((links, why))
+}
+
+/// One item of the chain as it reads now.
+fn link(s: &Setting, r: &Ret, slug: &str, f: &str) -> Link {
+    let file = PathBuf::from(f);
+    let field = |k: &str| store::field(&file, k);
+    Link {
+        slug: slug.to_string(),
+        row: hold::item_row(f),
+        prof: field("profile"),
+        lane: field("owner"),
+        taken: takes::item_takes(f),
+        after: field("after"),
+        fresh: !r.drop && return_files_row(s, f),
+        gates: String::new(),
+        file,
+    }
+}
+
+/// What an item still waits on, as the board gate tags its row takes (pending_gates), worked out before any
+/// item closes: a follower's after: names an item still live here. One with no board form refuses the return.
+/// The root also takes the gates its return named, each once.
+fn gates(
+    w: &World,
+    r: &Ret,
+    l: &Link,
+    root: bool,
+    chain: &str,
+    keep_after: &str,
+) -> Result<String, i32> {
+    let mut gt = String::new();
+    if !r.drop && (!l.row.is_empty() || l.fresh) {
+        let tags = store::field(&l.file, "tags");
+        let p = Pending {
+            slug: &l.slug,
+            after: &l.after,
+            tags: &tags,
+            chain,
+            verb: "return",
+            keep_after,
+            own_pr_set: "",
+        };
+        gt = writers::pending_gates(w, &p).map_err(die)?;
+    }
+    if root && r.failed.is_empty() {
+        for g in r.gates.split_whitespace() {
+            add_word(&mut gt, g);
+        }
+    }
+    Ok(gt)
+}
+
+/// `g` onto the space-separated list `out`, once.
+fn add_word(out: &mut String, g: &str) {
+    if !format!(" {out} ").contains(&format!(" {g} ")) {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(g);
+    }
+}
+
+/// Each closed item back on the board, the lock gone: the rows it took un-started, then its own row back
+/// (return_row_back), or a new row filed for it (return_file_row). A row that stays started reads as an orphan
+/// with no item: said, and the exit is 1, as reopen's is.
+fn back(s: &Setting, r: &Ret, links: &[Link], why: &str) -> Result<i32, i32> {
+    let did = if r.drop { "dropped" } else { "un-started" };
+    let mut rc = 0;
+    // The id of the row each fresh item got, `-` when it got none.
+    let mut filed: HashMap<String, String> = HashMap::new();
+    for l in links {
+        // A row the item took goes back to its sheet un-started, never dropped (a human's row is not the item's to
+        // drop), unless another live item took it since.
+        if !l.taken.is_empty() && !takes_back(s, &l.taken)? {
+            eprintln!(
+                "agent-queue: {} is returned, but a row it took stayed started: {}",
+                l.slug,
+                l.taken.join(" ")
+            );
+            rc = 1;
+        }
+        let (gates, ok) = filed_afters(&filed, &l.after, &l.gates);
+        let done = store::latest_done(&s.dir, &l.slug).unwrap_or_default();
+        if !ok && l.fresh {
+            filed.insert(l.slug.clone(), "-".into());
+            rc = 1;
+            eprintln!("agent-queue: {} is returned, but no board row was filed for it: an item it waits on got none, so file both by hand from {}", l.slug, done.display());
+        } else if l.fresh {
+            let (id, ok) = file_row(s, &done, &gates)?;
+            filed.insert(l.slug.clone(), id);
+            rc = if ok { rc } else { 1 };
+        } else if !l.row.is_empty() && !row_back(r, l, &gates, why, did) {
+            rc = 1;
+        }
+    }
+    Ok(rc)
+}
+
+/// unstart_takes over the rows an item took, each owner read from the queue: whether every write took.
+fn takes_back(s: &Setting, rows: &[String]) -> Result<bool, i32> {
+    let c = op_call(s, "unstart-takes", vec!["--rows".into(), rows.join(" ")])?;
+    match setrows::run(&c, &Real) {
+        Ok(0) => Ok(true),
+        Ok(1) => Ok(false),
+        Ok(rc) => Err(fatal(rc)),
+        Err(e) => Err(die(e)),
+    }
+}
+
+/// filed_afters: `gates` plus after/<id> for each slug of `after` that got its new row here (`filed`):
+/// pending_gates leaves out an after: item of the chain with no row, and one that got its row is waited on by
+/// that row's id (chain_of names an item before the items after it). False when one of them was to get a row
+/// and did not (`-`), so nothing can carry that wait.
+fn filed_afters(filed: &HashMap<String, String>, after: &str, gates: &str) -> (String, bool) {
+    let (mut out, mut ok) = (gates.to_string(), true);
+    for g in after.split([',', ' ', '\t']).filter(|g| !g.is_empty()) {
+        match filed.get(g).map(String::as_str) {
+            None | Some("") => {}
+            Some("-") => ok = false,
+            Some(id) => add_word(&mut out, &format!("after/{id}")),
+        }
+    }
+    (out, ok)
+}
+
+/// return_row_back: an item back on its board row: the gates go on while the row is still started, so no pass
+/// can pick it open without them, then the row is un-started (or dropped); the row a shaped-in-place return
+/// hands back is cleaned of its shaping first, and one that cannot be stays started (setrows.rs unstart_row,
+/// ar-8899). False, said, when the row did not take its gates (it stays started rather than open with nothing
+/// to wait on) or was not moved.
+fn row_back(r: &Ret, l: &Link, gates: &str, why: &str, did: &str) -> bool {
+    let (board, id) = l.row.split_once(':').unwrap_or((&l.row, &l.row));
+    if !gates.is_empty() {
+        let tags: Vec<String> = gates.split_whitespace().map(String::from).collect();
+        let (hint, ok) = writers::gate_row(&l.row, &l.prof, &l.lane, &tags);
+        if !ok {
+            eprintln!("agent-queue: {} is returned, but its board row {id} on {board} did not take its gates, so it stays started: {hint}, then un-start it", l.slug);
+            return false;
+        }
+    }
+    let why = if r.drop { why } else { "" };
+    let shaped = r.shaped == l.row;
+    let u = unstart_row(&Real, &l.row, &l.prof, &l.lane, why, shaped, gates);
+    u.warn.iter().for_each(|w| eprintln!("{w}"));
+    if !u.ok {
+        eprintln!(
+            "agent-queue: {} is returned, but its board row {id} on {board} was not {did}: {}",
+            l.slug, u.hint
+        );
+    }
+    u.ok
+}
+
+/// return_file_row: a returned item with no row, closed to `f`, filed as a new row on its project's board, kept
+/// un-started and gated by `gates`, as an add held on the board is (add's overflow_row): dispatch promotes it
+/// once they clear. Says where it went. The new row's id, `-` when none was filed, and whether one was (when
+/// not, the command to file it by hand is said). The human's work is filed as their want, as add's keep files it.
+fn file_row(s: &Setting, f: &Path, gates: &str) -> Result<(String, bool), i32> {
+    let field = |k: &str| store::field(f, k);
+    let (slug, proj, tags) = (field("slug"), field("project"), field("tags"));
+    let task = hold::body(f);
+    let filing = Filing {
+        project: &proj,
+        title: task
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or_default(),
+        priority: &field("priority"),
+        want: if hold::human_work(&field("from"), &tags) {
+            "human"
+        } else {
+            ""
+        },
+        body: &task,
+        keep: "keep",
+        gates,
+        tags: &tags,
+        plan: &field("plan"),
+        ..Filing::default()
+    };
+    let out = filed_out(s, &filing)?;
+    let first = out.lines().next().unwrap_or_default();
+    let mut parts = first.splitn(3, '\t');
+    if let (Some(board), Some(_), Some(id)) = (parts.next(), parts.next(), parts.next()) {
+        let wait = if gates.is_empty() {
+            String::new()
+        } else {
+            format!(", waiting on {gates}")
+        };
+        eprintln!("agent-queue: {slug} is returned to its new board row {id} on {board}{wait}");
+        return Ok((id.to_string(), true));
+    }
+    if out.starts_with("inbox") {
+        eprintln!(
+            "agent-queue: {slug} is returned to the outbox: notes sent its row there for triage"
+        );
+        return Ok(("-".into(), true));
+    }
+    let on = if proj.is_empty() {
+        "its project"
+    } else {
+        &proj
+    };
+    let hashed: String = gates.split(' ').map(|g| format!(" #{g}")).collect();
+    let hashed = if gates.is_empty() { "" } else { &hashed };
+    eprintln!("agent-queue: {slug} is returned, but no board row was filed for it on {on}: file it by hand from {} (notes ptask {proj} --owner agent add \"<its task>\"{hashed})", f.display());
+    Ok(("-".into(), false))
+}
+
+/// file-story's answer for `f` (its first line `<board>\t<profile>\t<id>`, or `inbox...`), its warnings said;
+/// empty when nothing was filed, as a failed file-story read.
+fn filed_out(s: &Setting, f: &Filing) -> Result<String, i32> {
+    let Some(reg) = Registry::from_path(&s.map) else {
+        return Ok(String::new());
+    };
+    let c = op_call(s, "file-story", vec![])?;
+    Ok(match file_with(&c, &s.dir, &reg, &Real, f) {
+        Ok(said) => {
+            said.err.iter().for_each(|l| eprintln!("{l}"));
+            said.out.join("\n")
+        }
+        Err(e) => {
+            eprintln!("agent-queue: {e}");
+            String::new()
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn filed(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn filed_afters_waits_on_a_new_row_and_fails_on_one_never_filed() {
+        let f = filed(&[("a", "ar-9"), ("b", "-")]);
+        assert_eq!(
+            filed_afters(&f, "a", "ask/x"),
+            ("ask/x after/ar-9".into(), true)
+        );
+        assert_eq!(filed_afters(&f, "a,a c", ""), ("after/ar-9".into(), true));
+        assert_eq!(
+            filed_afters(&f, "a b", "after/ar-9"),
+            ("after/ar-9".into(), false)
+        );
+        assert_eq!(filed_afters(&f, "", "g"), ("g".into(), true));
+    }
+
+    #[test]
+    fn add_word_adds_each_gate_once() {
+        let mut out = String::new();
+        add_word(&mut out, "ask/x");
+        add_word(&mut out, "ask/x");
+        add_word(&mut out, "at/1");
+        assert_eq!(out, "ask/x at/1");
+    }
+}

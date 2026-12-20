@@ -1,11 +1,11 @@
 //! The store ops of an item's taken rows and its board row's state (takes.rs), and slugify: what the
-//! wrappers in lib/core.sh and settle.sh call. Each takes its values as flags.
+//! wrappers in lib/core.sh call. Each takes its values as flags.
 //!
 //! slugify reads its text on stdin: add passes a whole task text, which can pass the 128 KiB a single
 //! argument may hold (add-item reads it on stdin for the same reason).
 //!
 //! Exit: 0 done (lines for the caller on stdout, warnings on stderr); 1 a refusal as `die` said it
-//! (add-takes), or no answer (shape-sig); 64 a bad call, and a queue that could not be
+//! (add-takes); 64 a bad call, and a queue that could not be
 //! read (the wrapper's store_rc stops the command on it).
 
 use super::admitops::v;
@@ -16,15 +16,13 @@ use super::takes::{self, Refusal};
 use crate::call::Call;
 use std::path::Path;
 
-pub(crate) const OPS: [(&str, &[&str]); 5] = [
+pub(crate) const OPS: [(&str, &[&str]); 3] = [
     ("slugify", &["--max"]),
     (
         "add-takes",
         &["--takes", "--item-takes", "--own-plan", "--held"],
     ),
-    ("item-takes", &["--file"]),
     ("mark-row", &["--file", "--verb"]),
-    ("shape-sig", &["--project", "--key"]),
 ];
 
 fn warn(lines: Vec<String>) -> i32 {
@@ -40,20 +38,7 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
     Ok(match c.op.as_str() {
         "slugify" => return slugify(c),
         "add-takes" => return add_takes(c, n),
-        "item-takes" => {
-            for t in takes::item_takes(file) {
-                println!("{t}");
-            }
-            0
-        }
         "mark-row" => warn(takes::mark_row(n, file, verb)),
-        "shape-sig" => match takes::shape_sig(n, v(c, "--project"), v(c, "--key")) {
-            Some(s) => {
-                println!("{s}");
-                0
-            }
-            None => EX_NO,
-        },
         _ => unreachable!("an op outside OPS"),
     })
 }

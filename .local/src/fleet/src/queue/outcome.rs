@@ -18,7 +18,7 @@
 //! Ops (the bash's wrappers in lib/core.sh and the entry):
 //! - `outcome-stamp <file> --held --kinds <kinds.json> --unrated <ends>`: write or drop the done item's
 //!   `outcome:` (ask/set.rs write_header), the caller holding the exclusive lock; an unchanged item is not
-//!   rewritten. Every close calls it (move done, the cancel-close op in cancelverbs.rs), and so does a set on a done item.
+//!   rewritten. Every close calls it (move done, close in cancelverbs.rs), and so does a set on a done item.
 //! - `outcome-of <file> [--status S] [--end E] --kinds .. --unrated ..`: print the outcome the header gives
 //!   with those fields put in first (close.rs close-check asks the same of a close ok).
 //! - `outcome-backfill --kinds .. --unrated .. -- [--days N] [--dry-run]`: the verb backfill-outcome. The
