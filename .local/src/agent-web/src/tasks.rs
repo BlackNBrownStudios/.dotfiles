@@ -190,24 +190,30 @@ pub async fn get(State(s): State<Shared>, Query(q): Query<TasksQuery>) -> ApiRes
 }
 
 /// The flow rail (hub_core::flow::Rail) over the live queue, fleet-bench's snapshot, the stage
-/// registry with its holds, and the queue states' list totals (the inbox, backlog and done nodes
-/// read the snapshot and the shipped count instead).
+/// registry with its holds, and the queue states' list totals (the inbox and backlog nodes read
+/// the kept board feed's two counts, done the shipped count).
 pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
     // The flow verdict's lines are drawn under the node each names, so the line reads it with the queue.
     // A queue node's count is its stage list's total (`tasks::counts`), the rows its table
-    // lists; done's, the inbox's and the backlog's are the bar's figures (shipped today, the snapshot's).
-    let (mut queue, verdict, counts) =
-        tokio::join!(s.queue.queue(), crate::queue::verdict(), counts(&s));
+    // lists; done's, the inbox's and the backlog's are the bar's figures (shipped today, the feed's).
+    let (mut queue, verdict, counts, feed) = tokio::join!(
+        s.queue.queue(),
+        crate::queue::verdict(),
+        counts(&s),
+        crate::board::kept()
+    );
     queue.verdict = Some(verdict);
     tokio::task::spawn_blocking(move || {
         let read = hub_core::pipeline::read();
         let stages = hub_core::stage_switch::Stages::read();
         let now = chrono::Utc::now().timestamp();
-        // A queue stage with no count reads `-`, never another source's; done, the inbox and
-        // the backlog always count from the queue and the snapshot.
+        // A queue stage with no count reads `-`, never another source's; done counts from the
+        // queue, the inbox and the backlog from the board feed (`-` when it failed).
+        let board = hub_core::flow::Board::of(feed.as_deref().ok().and_then(|f| f.as_ref().ok()));
         let line = hub_core::flow::Rail::build_counted(
             Some(&queue),
             Some(&read),
+            board,
             &stages,
             now,
             Some(&counts),
@@ -220,7 +226,7 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
 }
 
 /// Each queue stage's count off the list (`tasks::stage_counts`), what the Flow rail draws. Done,
-/// the inbox and the backlog are not here: their nodes read the shipped count and the snapshot's
+/// the inbox and the backlog are not here: their nodes read the shipped count and the board feed's
 /// two, the figures the bar, hub and tmux read.
 pub(crate) async fn counts(s: &Shared) -> BTreeMap<String, u64> {
     let got = Got::read(s, false).await;

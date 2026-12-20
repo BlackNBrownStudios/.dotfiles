@@ -1,6 +1,6 @@
 use super::*;
 use crate::display::Shown;
-use crate::flow::tests::{pipe, queue, shipped, stages};
+use crate::flow::tests::{fed, pipe, queue, shipped, stages};
 use crate::pipeline::Pipeline;
 use crate::queue::LIST_FAILED;
 use crate::settings_live::{HoldRow, Holds};
@@ -8,13 +8,23 @@ use crate::settings_live::{HoldRow, Holds};
 const NOW: i64 = 1_794_000_000; // mechanism: a fixed clock for the tests
 
 fn rail(q: &Queue, read: &Result<Option<Pipeline>, String>, st: &Stages) -> Rail {
-    Rail::build(Some(q), Some(read), st, NOW)
+    Rail::build(Some(q), Some(read), fed(), st, NOW)
 }
 
 fn chain_of(q: &Queue, read: &Result<Option<Pipeline>, String>, st: &Stages) -> Chain {
+    chain_with(q, read, fed(), st)
+}
+
+/// The chain over an explicit board feed read; `Board::default()` is a feed not read.
+fn chain_with(
+    q: &Queue,
+    read: &Result<Option<Pipeline>, String>,
+    board: Board,
+    st: &Stages,
+) -> Chain {
     let ready = Ready::default();
     Chain::build(
-        &Rail::build(Some(q), Some(read), st, NOW),
+        &Rail::build(Some(q), Some(read), board, st, NOW),
         st,
         &Feeds {
             queue: q,
@@ -76,13 +86,13 @@ fn each_count_is_the_rails_and_done_is_the_items_shipped_today() {
 
 #[test]
 fn an_unread_source_reads_dash_and_red_never_zero() {
-    // No snapshot: the inbox and the backlog have no count. A failed queue list: none of
+    // No board feed: the inbox and the backlog have no count. A failed queue list: none of
     // the queue's states do.
     let mut q = queue();
     q.errors.push(crate::display::Shown::note(&format!(
         "{LIST_FAILED}: exit 1"
     )));
-    let c = chain_of(&q, &Ok(None), &stages());
+    let c = chain_with(&q, &Ok(None), Board::default(), &stages());
     assert_eq!(c.nodes.len(), 6);
     for n in &c.nodes {
         assert_eq!(n.count, None, "{} must not read 0", n.key);
@@ -484,7 +494,7 @@ fn the_line_names_each_node_and_reads_dash_for_an_unread_count() {
     q.errors.push(crate::display::Shown::note(&format!(
         "{LIST_FAILED}: exit 1"
     )));
-    let unread = chain_of(&q, &Ok(None), &stages());
+    let unread = chain_with(&q, &Ok(None), Board::default(), &stages());
     assert!(
         unread.line.full().contains("\u{f01ee} -"),
         "{}",
@@ -508,7 +518,7 @@ fn the_notice_names_the_worst_node_and_why_and_a_calm_chain_has_none() {
     q.errors.push(crate::display::Shown::note(&format!(
         "{LIST_FAILED}: exit 1"
     )));
-    let c = chain_of(&q, &Ok(None), &stages());
+    let c = chain_with(&q, &Ok(None), Board::default(), &stages());
     let said = c.notice().expect("an unread chain says why");
     assert!(said.contains("not read"), "{said}");
     assert!(said.starts_with(c.nodes[0].label.full()), "{said}");

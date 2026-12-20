@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Dead code no compiler reports: tests/lint.sh rule 15, this repo's knip.
 
-    lint-dead-code.py [--root DIR] [--baseline FILE] [--write-baseline]
+    lint-dead-code.py [--root DIR] [--callers DIR]... [--baseline FILE] [--write-baseline]
 
 rustc already fails a Rust crate on what it can see (dead_code, and the unused_crate_dependencies and
 dead_code_pub_in_binary each crate root turns on, through tests/rust.sh's clippy -D warnings). This lint
@@ -20,7 +20,9 @@ feature), a file such an item declares (`#[cfg(test)] mod tests;`) and any path 
 comments, string literals and use lines are no caller either. A bin or a src dir only a doc names is live:
 a skill or a runbook that tells someone to run it is its caller.
 
-Only this repo's tracked files are read, so a local run and CI agree. What a reader here cannot see, a
+Only tracked files are read, so a local run and CI agree. Each --callers DIR is another checkout whose tracked
+files count as callers and define nothing: the private repo's CI passes a public main checkout, because the
+public tree runs much of what the private one defines. What a reader here cannot see, a
 caller in the private repo, a dynamic name (fn_$verb), a test gate that compares a port, a tool the human
 runs by hand, is a baseline line (tests/dead-code.baseline, '<kind> <name>  # <why>'). The baseline only
 shrinks: a line whose item is gone or now has a caller fails too (delete it). --write-baseline prints the
@@ -175,13 +177,14 @@ def test_module_paths(rel, mods):
     return [os.path.join(d, name) for name in mods]
 
 
-def rust_scan(root, files):
+def rust_scan(sources):
     """Library pub fn names with no caller outside test code, with where each is defined."""
-    rs = [f for f in files if f.endswith(".rs") and f.startswith(".local/src/") and not in_tests(f)]
-    libs = {f[:-len("src/lib.rs")] for f in rs if f.endswith("/src/lib.rs")}
+    rs = [(b, f, home) for b, f, home in sources
+          if f.endswith(".rs") and f.startswith(".local/src/") and not in_tests(f)]
+    libs = {f[:-len("src/lib.rs")] for _, f, home in rs if home and f.endswith("/src/lib.rs")}
     code, skip = {}, []
-    for rel in rs:
-        text = read_text(root, rel)
+    for base, rel, home in rs:
+        text = read_text(base, rel)
         if text is None:
             continue
         if FILE_TEST.search(text):
@@ -189,13 +192,15 @@ def rust_scan(root, files):
         c, w, mods = strip_test_items(*rust_code(text))
         for m in USE.finditer(c):
             w = blank(w, m.start(), m.end())
-        code[rel] = (c, w)
-        skip += test_module_paths(rel, mods)
-    for rel in list(code):
-        if any(rel == p + ".rs" or rel.startswith(p + "/") for p in skip):
-            del code[rel]
+        code[(base, rel, home)] = (c, w)
+        skip += [(base, p) for p in test_module_paths(rel, mods)]
+    for key in list(code):
+        if any(key[0] == b and (key[1] == p + ".rs" or key[1].startswith(p + "/")) for b, p in skip):
+            del code[key]
     defs, where = Counter(), {}
-    for rel, (c, _) in code.items():
+    for (_, rel, home), (c, _) in code.items():
+        if not home:
+            continue
         crate = next((lib for lib in libs if rel.startswith(lib + "src/")), None)
         if crate is None or rel == crate + "src/main.rs" or rel.startswith(crate + "src/bin/"):
             continue
@@ -210,20 +215,20 @@ def rust_scan(root, files):
     return {n: where[n] for n in defs if uses[n] <= defs[n]}
 
 
-def word_scan(root, files):
+def word_scan(sources):
     """sh-fn and py-fn: names defined in a lib or a module that no line outside tests/, a comment or a .md names."""
     sh, py, defs = {}, {}, Counter()
     lines_of = {}
-    for rel in files:
+    for base, rel, home in sources:
         if in_tests(rel) or rel.endswith(".md"):
             continue
-        text = read_text(root, rel)
+        text = read_text(base, rel)
         if text is None:
             continue
-        lines_of[rel] = text.splitlines()
-        is_lib = rel.startswith(".local/lib/") and rel.endswith(".sh")
-        is_py = rel.endswith(".py") and not os.path.basename(rel).startswith("test_")
-        for line in lines_of[rel]:
+        lines_of[(base, rel)] = text.splitlines()
+        is_lib = home and rel.startswith(".local/lib/") and rel.endswith(".sh")
+        is_py = home and rel.endswith(".py") and not os.path.basename(rel).startswith("test_")
+        for line in lines_of[(base, rel)]:
             if is_lib and (m := SH_DEF.match(line)):
                 sh.setdefault(m.group(1), rel)
             if is_py and (m := PY_DEF.match(line)):
@@ -244,19 +249,22 @@ def word_scan(root, files):
     return dead_sh, dead_py
 
 
-def name_scan(root, files):
+def name_scan(sources):
     """bin and src-dir: names under .local/bin and .local/src that no other tracked file names."""
+    files = [f for _, f, home in sources if home]
     bins = {f[len(".local/bin/"):]: f for f in files if f.startswith(".local/bin/") and f.count("/") == 2}
     dirs = {f.split("/")[2] for f in files if f.startswith(".local/src/") and f.count("/") >= 3}
     want = set(bins) | dirs
     named_bin, named_dir = set(), set()
-    for rel in files:
+    for base, rel, home in sources:
         if in_tests(rel):
             continue
-        text = read_text(root, rel)
+        text = read_text(base, rel)
         if text is None:
             continue
-        own_dir = rel.split("/")[2] if rel.startswith(".local/src/") and rel.count("/") >= 3 else None
+        own_dir = rel.split("/")[2] if home and rel.startswith(".local/src/") and rel.count("/") >= 3 else None
+        if not home:
+            rel = None
         names = set(NAME.findall(text))
         names |= {w.split(".", 1)[0] for w in names if "." in w}
         for w in names & want:
@@ -268,12 +276,14 @@ def name_scan(root, files):
             {n: ".local/src/" + n for n in dirs if n not in named_dir})
 
 
-def dead(root):
-    """{kind: {name: path}} for every kind."""
-    files = tracked(root)
-    sh, py = word_scan(root, files)
-    bins, dirs = name_scan(root, files)
-    return {"sh-fn": sh, "rs-pub": rust_scan(root, files), "py-fn": py, "bin": bins, "src-dir": dirs}
+def dead(root, callers=()):
+    """{kind: {name: path}} for every kind. Items come from root's files; root's and each callers
+    checkout's files can call them."""
+    sources = [(root, f, True) for f in tracked(root)]
+    sources += [(c, f, False) for c in callers for f in tracked(c)]
+    sh, py = word_scan(sources)
+    bins, dirs = name_scan(sources)
+    return {"sh-fn": sh, "rs-pub": rust_scan(sources), "py-fn": py, "bin": bins, "src-dir": dirs}
 
 
 def load_baseline(path):
@@ -293,22 +303,26 @@ def main(argv):
     root = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     baseline = None
     write = False
+    callers = []
     args = list(argv)
     while args:
         a = args.pop(0)
-        if a in ("--root", "--baseline") and args:
+        if a in ("--root", "--baseline", "--callers") and args:
             v = args.pop(0)
             if a == "--root":
                 root = os.path.realpath(v)
+            elif a == "--callers":
+                callers.append(os.path.realpath(v))
             else:
                 baseline = v
         elif a == "--write-baseline":
             write = True
         else:
-            print(f"usage: lint-dead-code.py [--root DIR] [--baseline FILE] [--write-baseline] (got {a})", file=sys.stderr)
+            print(f"usage: lint-dead-code.py [--root DIR] [--callers DIR]... [--baseline FILE] [--write-baseline] (got {a})",
+                  file=sys.stderr)
             return 2
     baseline = baseline or os.path.join(root, "tests", "dead-code.baseline")
-    found = dead(root)
+    found = dead(root, callers)
     if write:
         for kind in KINDS:
             for name in sorted(found[kind]):

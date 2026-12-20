@@ -239,17 +239,12 @@ ledger_local() {
   # that held (session-outcomes lessons); ? when none has a verdict yet or the cache cannot be read
   echo "lesson_held_share=$($BENCH_LESSONS_CMD 2>/dev/null | jq -er '(.held + .recurring) as $n
     | if $n > 0 then .held / $n * 100 | round / 100 else "?" end' 2>/dev/null || echo '?')"
-  # worktrees_held, worktrees_held_over_7d: trees held with nobody in them, and those idle past 7 days, from
-  # each host's newest worktree-gc row, the worst host read against the bar (set from one host's count); every
-  # host appends to the synced log, so its last line was whichever host wrote last (ar-10526). A row with no host
-  # is one unnamed host. ? with no row newer than WORKTREE_GC_STALE_H and not dated in the future
-  # bounded: a number, flag or timestamp; a numeric setting
-  jq -nrR --argjson t "$t" --argjson h "$WORKTREE_GC_STALE_H" '
-    [inputs | try fromjson catch null | objects | select((.epoch | type) == "number" and .epoch > $t - $h * 3600 and .epoch <= $t + 3600)]
-    | group_by(.host // "") | map(max_by(.epoch)) as $r | ("held", "held_over_7d") as $k
-    | "worktrees_\($k)=\(if $r != [] and all($r[]; (.[$k] | type) == "number") then $r | map(.[$k]) | max else "?" end)"
-  ' < <(cat "$WORKTREE_GC_LOG" 2>/dev/null)
+  # worktrees_held, worktrees_held_over_7d: the worst roster host against the bar; ? when a host is dark or lacks the count, never a number for a host unseen (worktrees_gc_dark names it)
+  worktrees_store "$t"
 }
+
+# worktrees_store <now> [--check] -> worktrees_held's ledger lines (--check: its unreadable: line, rc 2) from each roster host's newest worktree-gc row (bench/worktrees.rs, ar-10555)
+worktrees_store() { declare -F fleet_hosts >/dev/null || . "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/fleet-hosts.sh" || return 1; bench_store worktrees --log "$WORKTREE_GC_LOG" --hosts "$(fleet_hosts | jq -sc 'map(.name)')" --now "$1" --stale-h "$WORKTREE_GC_STALE_H" "${@:2}"; }
 
 # ledger_systems -> systems_no_skill: registry systems no skill's metadata.system names (skill-drift
 # --systems); report-only, so it is outside the chain (no watch reads it) and improve never picks it
@@ -547,11 +542,11 @@ rc_diff() {
 # rules_gates [<base>] -> one line per problem the code has against the register, 1 when any: a marker
 # naming a row that does not exist, a hook that denies or blocks and names no row, and, against the merge
 # base with <base> (default origin/main; no base, no diff check), an added refusal in a gate tool with no
-# marker within GATE_NEAR lines above it. A gate cannot merge without a row, and a row says who asked.
+# marker within GATE_NEAR lines above it, and a GATE_TOOLS entry that is no script file (gone, or a link to a built binary), whose refusals the scan would drop unseen. A gate cannot merge without a row, and a row says who asked.
 rules_gates() {
   local base="${1:-origin/main}" root="$GATE_ROOT" ids f n id mb out="" line files=() legacy=()
   ids=$(jq -r 'select(.id != null) | .id' "$RULES_REGISTER" 2>/dev/null)
-  for f in $GATE_TOOLS; do [ -f "$root/$f" ] && files+=("$f"); done
+  for f in $GATE_TOOLS; do [ -f "$root/$f" ] && [ ! -L "$root/$f" ] && files+=("$f") || out+="missing gate tool: $f: GATE_TOOLS names no script file at this path; list the bash file that holds the refusals"$'\n'; done
   # a split tool's old single file, .local/bin/<tool>, is where its libs' refusals came from
   for f in "${files[@]}"; do [[ $f =~ ^\.local/src/([^/]+)/ ]] && legacy+=(".local/bin/${BASH_REMATCH[1]}"); done
   while IFS= read -r f; do files+=("$f"); done < <(cd "$root" 2>/dev/null && find "$GATE_HOOKS_DIR" -type f \( -name '*.py' -o -name '*.sh' \) 2>/dev/null | sort)

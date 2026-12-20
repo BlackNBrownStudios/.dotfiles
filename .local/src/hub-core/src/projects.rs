@@ -23,6 +23,10 @@ use crate::session_actions::Runner;
 use crate::table::Val;
 use crate::tasks::Feed;
 use crate::vocab::Level;
+/// The row-throughput arithmetic (net rate, days at a rate, pace, the row forecast) is
+/// fleet-bench's; every reader here and in hub-tui calls it through this path.
+pub use fleet_tools::bench::throughput;
+use throughput::{days_at, net_rate};
 
 mod switches;
 use switches::switch_value_ok;
@@ -568,13 +572,6 @@ impl Card {
     pub fn growing(&self) -> bool {
         self.board_7d.is_some_and(|b| b.growing())
     }
-
-    /// Rows closed per week: the open version's rows closed in the last 28 days, over 4. Rounded
-    /// here to the one decimal a surface prints: quarters are ties, and Rust and JS break them
-    /// apart, so a surface formatting the raw value would read differently from the next.
-    pub fn pace(&self) -> f64 {
-        (f64::from(self.progress.closed_28d) * 2.5).round() / 10.0
-    }
 }
 
 /// The list of projects, one row a card. Its own order is in flight first, so no column is
@@ -622,7 +619,7 @@ impl crate::table::Row for Card {
                 .as_ref()
                 .and_then(|w| w.days_left)
                 .map_or(Val::None, |d| Val::Num(d as f64)),
-            "pace" => Val::Num(self.pace()),
+            "pace" => Val::Num(throughput::pace(self.progress.closed_28d)),
             "run" => Val::Num(self.running.len() as f64),
             "wait" => Val::Num(self.waiting as f64),
             "queued" => Val::Num(self.queued as f64),
@@ -697,9 +694,10 @@ pub struct Projects {
     /// The agent board's rows, `notes board --json` `totals.agent`, so the Projects strip shows
     /// the Board its tiers line names without reading the rows. `None` when the feed failed.
     pub board_open: Option<usize>,
-    /// The Board count every surface draws: the chain's Board node (`flow::backlog_count`), the agent
-    /// rows no item has picked up. The bar's Projects chip reads this, never `board_open`, which
-    /// also holds the rows a session runs and the ones queued. None when the snapshot is unread.
+    /// The Board count every surface draws: the chain's Board node (`flow::Board`'s `backlog`, the
+    /// feed's `totals.backlog`), the agent rows no item has picked up. The bar's Projects chip
+    /// reads this, never `board_open`, which also holds the rows a session runs and the ones
+    /// queued. None when the feed failed.
     pub board_backlog: Option<usize>,
     /// `board_open` split into what a session runs now (`board_running`, `run:` in the row's
     /// marker), what holds a queue item no session has started (`board_queued`) and the open
@@ -720,16 +718,11 @@ pub struct Projects {
 }
 
 impl Projects {
-    /// The Board count from fleet-bench's snapshot, the one `flow::backlog_count` the chain's Board
-    /// node draws. None when the snapshot is unread.
-    pub fn set_backlog(&mut self, p: Option<&crate::pipeline::Pipeline>) {
-        self.board_backlog = crate::flow::backlog_count(p).and_then(|n| usize::try_from(n).ok());
-    }
-
     /// The agent board's figures from the feed's `totals`: `board_open` is `agent`, split into
     /// the rows a session runs, the doing rows no session has started and the open rows still
     /// waiting, which add up to it; `board_epics` is every project's open feature epics, which
-    /// the board never counts. All `None` when the feed failed.
+    /// the board never counts; `board_backlog` is `backlog`, the chain's Board node. All `None`
+    /// when the feed failed.
     pub fn set_board(&mut self, totals: Option<crate::tasks::Totals>) {
         self.board_human = totals.as_ref().map(|t| t.human);
         self.board_profiles = totals
@@ -738,6 +731,7 @@ impl Projects {
             .unwrap_or_default();
         let totals = totals.as_ref();
         self.board_open = totals.map(|t| t.agent);
+        self.board_backlog = totals.map(|t| t.backlog);
         self.board_running = totals.map(|t| t.agent_running);
         self.board_queued = totals.map(|t| t.agent_queued);
         self.board_waiting =
@@ -795,7 +789,7 @@ pub fn state_says(c: &Card) -> String {
 
 /// Where `c`'s current release is on `today`, by the rule table in `docs/stages.md`, "Project
 /// state": the first of [`STATES`] whose rule matches. Every input is counted: the window and
-/// its due day, the net weight rate ([`net_rate`]), the target's on-time check, the newest close,
+/// its due day, the net weight rate ([`throughput::net_rate`]), the target's on-time check, the newest close,
 /// and the queue's running and waiting items.
 pub fn state(c: &Card, today: chrono::NaiveDate) -> &'static str {
     let day = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok();
@@ -1026,63 +1020,11 @@ fn net_eta(open: u32, closed_28d: u32, filed_28d: u32) -> Option<u32> {
     Some(days_at(open, net_rate(closed_28d, filed_28d)?))
 }
 
-/// The net weight rate, weight closed minus weight filed per 28 days; None at or below zero. The
-/// one arithmetic the version ETA ([`net_eta`]) and its room ([`net_room`]) apply to the target's
-/// work, and the row forecast ([`forecast`]) and the project state ([`state`]) to the project's
-/// [`Progress`], so a project filing as fast as it closes reads never on each of them.
-fn net_rate(closed_28d: u32, filed_28d: u32) -> Option<u32> {
-    closed_28d.checked_sub(filed_28d).filter(|n| *n > 0)
-}
-
 /// The weight the net rate closes in `days_left` days (none when past), less what `w` already
 /// has open, rounded down; None when the net rate is at or below zero, as [`net_eta`] reads it.
 fn net_room(w: &TargetWork, days_left: i64) -> Option<i64> {
     let net = net_rate(w.closed_weight_28d, w.filed_weight_28d)?;
     Some(i64::from(net) * days_left.max(0) / 28 - i64::from(w.open_weight))
-}
-
-/// Days to close `weight` at `rate` weight per 28 days, rounded up. `rate` is above 0.
-fn days_at(weight: u32, rate: u32) -> u32 {
-    (weight * 28).div_ceil(rate)
-}
-
-/// Put a forecast day on each open leaf row of the projects `stats` covers: the day it should
-/// close at the project's net weight rate ([`net_rate`] over its [`Progress`]), after every row
-/// ranked ahead of it, in the sheet's order (section, then rank): the weight ahead and its own,
-/// times 28, over the net rate, rounded up, in days from `today`. An epic or a row another row
-/// names in `#of/` weighs what its children weigh, so it adds nothing and gets no day. A
-/// project whose net rate is at or below zero gets no day, never a guess.
-pub fn forecast(feed: &mut Feed, stats: &[Stats], today: chrono::NaiveDate) {
-    let parents: std::collections::HashSet<String> =
-        feed.rows.iter().filter_map(|r| r.parent.clone()).collect();
-    let mut order: Vec<usize> = (0..feed.rows.len()).collect();
-    order.sort_by_key(|&i| {
-        let r = &feed.rows[i];
-        (crate::tasks::section_order(r.section_id.as_deref()), r.rank)
-    });
-    let mut ahead: HashMap<(String, String), u32> = HashMap::new();
-    for i in order {
-        let r = &mut feed.rows[i];
-        r.forecast = None;
-        let leaf = matches!(
-            r.section_id.as_deref(),
-            Some("now" | "next" | "board" | "backlog")
-        ) && r.id.as_ref().is_none_or(|id| !parents.contains(id));
-        let Some(project) = r.project.clone().filter(|_| leaf) else {
-            continue;
-        };
-        let Some(rate) = stats
-            .iter()
-            .find(|s| s.project == project && s.profile == r.profile)
-            .and_then(|s| net_rate(s.progress.closed_weight_28d, s.progress.filed_weight_28d))
-        else {
-            continue;
-        };
-        let sum = ahead.entry((r.profile.clone(), project)).or_default();
-        *sum += r.weight.max(1);
-        let days = days_at(*sum, rate);
-        r.forecast = Some((today + chrono::Days::new(u64::from(days))).to_string());
-    }
 }
 
 /// The lab project an item belongs to, by the rules in the module doc.
@@ -1354,16 +1296,14 @@ fn gather_read<R: Runner + Sync>(
     move |feed| match stats {
         Ok(stats) => {
             let flows = board_flow(&crate::boards::daylog_dir());
-            let mut p = build_with_flow(
+            build_with_flow(
                 &stats,
                 feed,
                 &state,
                 Some(&queue),
                 &flows,
                 chrono::Utc::now(),
-            );
-            p.set_backlog(crate::pipeline::read().ok().flatten().as_ref());
-            p
+            )
         }
         Err(e) => Projects {
             errors: vec![crate::display::Shown::note(&e)],
@@ -1475,7 +1415,7 @@ pub fn to_json(p: &Projects) -> Value {
             j["in_flight"] = c.in_flight().into();
             j["net7d_cell"] = net_cell(c).into();
             j["growing"] = c.growing().into();
-            j["pace"] = c.pace().into();
+            j["pace"] = throughput::pace(c.progress.closed_28d).into();
             j["oldest"] = wait_word(c.oldest_ready_min).into();
             j["flight"] = serde_json::to_value(flight_line(c)).unwrap_or_default();
             j["running_areas"] = running_areas(c)

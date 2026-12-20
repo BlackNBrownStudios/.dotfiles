@@ -9,14 +9,15 @@ load 'fleet_dispatch_run_floors'
 # from the row's own created date (the feed's `since`), which promote stamps as `asked:`, never `queued`.
 @test "human floor: a #requested row promote moves carries its row's date as asked:, which fresh_ask reads" {
   export DISPATCH_LOW_WATER=1
+  local want; want=$(date -d '-7 days' +%F)
   class_floors 5 0
   project game beta "$SANDBOX/repos/game"
-  row game human 'the ask' "- [ ] fix(game): the bench is throwable #requested $T <!-- since:$(date -d '-7 days' +%F) -->"
+  row game human 'the ask' "- [ ] fix(game): the bench is throwable #requested $T <!-- since:$want -->"
   verdict game human 'the ask' dispatch S 1 bench
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   local f; f=$(qitem queued gm-1 || qitem running gm-1 || true)
   [ -n "$f" ] || fail "the requested row was not promoted: $output"
-  grep -q "^asked: $(date -d '-7 days' +%F)$" "$f" || fail "the item has no asked: from its row: $(cat "$f")"
+  grep -q "^asked: $want$" "$f" || fail "the item has no asked: from its row: $(cat "$f")"
 }
 
 

@@ -131,12 +131,24 @@ test("the browser title is the open tab's name, then the site's from the server'
   assert.equal(doc.title, "Needs you - Agents", "a data-title wins, as on the bar");
 });
 
-test("Ops opens Infra first, then Alerts, and keeps moved health links", () => {
+test("Ops opens Alerts first, then Infra, and keeps moved health links", () => {
   const ops = JSON.parse(vm.runInContext('JSON.stringify(TAB_NAMES.filter((n) => TAB_SITE[n] === "ops"))', ctx));
-  assert.deepEqual(ops, ["infra", "alerts", "ops", "releases", "schedules"]);
+  assert.deepEqual(ops, ["alerts", "infra", "releases", "schedules"]);
+  const agents = JSON.parse(vm.runInContext('JSON.stringify(TAB_NAMES.filter((n) => TAB_SITE[n] === "agents"))', ctx));
+  assert.equal(agents[0], "flow", "the agents host opens on Flow");
   for (const [hash, section] of [["#infra/health", "health"], ["#infra/red", "firing"]]) {
     const moved = JSON.parse(vm.runInContext(`JSON.stringify(route(${JSON.stringify(hash)}))`, ctx));
     assert.equal(moved.tab, "alerts");
     assert.equal(moved.section, section);
   }
+});
+
+test("the retired Agents and Ops roots land on their section of the Overview", () => {
+  for (const [hash, section] of [["#agents", "agents"], ["#ops", "ops"], ["#agents/vitals", "agents"], ["#kblab/vitals", "agents"]]) {
+    const to = JSON.parse(vm.runInContext(`JSON.stringify(route(${JSON.stringify(hash)}))`, ctx));
+    assert.equal(to.tab, "kblab", hash);
+    assert.equal(to.section, section, hash);
+  }
+  // NEGATIVE CONTROL: neither name is a tab any more.
+  assert.ok(!vm.runInContext('TAB_NAMES.includes("agents") || TAB_NAMES.includes("ops")', ctx));
 });
