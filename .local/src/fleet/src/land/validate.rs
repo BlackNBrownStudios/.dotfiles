@@ -19,12 +19,14 @@
 //! agent-land's `store validate-slug -- ITEM [HEAD]` prints `validate_slug` (pr-slug.sh's
 //! validate_item_slug), the name agent-land records as the item's validate: and tells it by.
 
-use super::sys::{after_last, before_last, item_state, logline, show, TOOL};
+use super::sys::{before_last, item_state, logline, show, TOOL};
 use crate::ask::sys::{run, Opt};
 use crate::call::say;
 use crate::dispatch::op::{item, text_out, Ops};
 use crate::dispatch::{key_text, shell_text};
 use crate::json::Value;
+use crate::queue::hold::whole_ref;
+use crate::sessions::bucket::after_last;
 
 /// The bash verb's refusal of a call it cannot read: a shell's usage exit.
 const EX_ARGS: i32 = 2; // mechanism: cmd_validate's `return 2`, which agent-land's validate_gate reads
@@ -78,25 +80,12 @@ pub fn parse(args: &[String]) -> Result<Ask, String> {
         slot.clone_from(v);
         rest = r;
     }
-    if !(is_pr_ref(&a.pr) && is_head(&a.head) && !a.why.is_empty()) {
-        return Err("validate: needs --pr <owner>/<repo>#<N>, --head <sha> and --why <text>".into());
+    if !(whole_ref(&a.pr) && is_head(&a.head) && !a.why.is_empty()) {
+        return Err(
+            "validate: needs --pr <owner>/<repo>#<N>, --head <sha> and --why <text>".into(),
+        );
     }
     Ok(a)
-}
-
-/// `^[^/]+/[^/#]+#[0-9]+$`
-fn is_pr_ref(r: &str) -> bool {
-    let Some((owner, rest)) = r.split_once('/') else {
-        return false;
-    };
-    let Some((repo, n)) = rest.split_once('#') else {
-        return false;
-    };
-    !owner.is_empty()
-        && !repo.is_empty()
-        && !repo.contains('/')
-        && !n.is_empty()
-        && n.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// `^[0-9a-f]{8,40}$`
@@ -117,11 +106,26 @@ fn file(a: &Ask) -> i32 {
     }
     let task = brief(a, &vslug, &plan_land_args(&it));
     let project = shell_text(it.at("project"));
-    let title = format!("check(validate): {}, {}", a.slug, after_last(&a.pr, '/'));
+    let title = format!("check(validate): {}, {}", a.slug, after_last(&a.pr, "/"));
     let words = [
-        "agent-queue", "add", "--project", &project, "--slug", &vslug, "--after", &a.slug,
-        "--pr", &a.pr, "--priority", "high", "--tags", "validate", "--from", "auto:validate",
-        "--title", &title,
+        "agent-queue",
+        "add",
+        "--project",
+        &project,
+        "--slug",
+        &vslug,
+        "--after",
+        &a.slug,
+        "--pr",
+        &a.pr,
+        "--priority",
+        "high",
+        "--tags",
+        "validate",
+        "--from",
+        "auto:validate",
+        "--title",
+        &title,
     ];
     let r = run(
         &words,
@@ -198,7 +202,12 @@ pub fn fj_pr_read(fj: &str, n: &str) -> String {
 /// git and its API, since gh reads the GitHub mirror, whose same number is another PR
 /// (validate-ar-6542-8475223e failed .dotfiles-private#5 so).
 fn read_steps(a: &Ask) -> String {
-    let (n, repo, head, slug) = (after_last(&a.pr, '#'), before_last(&a.pr, '#'), &a.head, &a.slug);
+    let (n, repo, head, slug) = (
+        after_last(&a.pr, "#"),
+        before_last(&a.pr, '#'),
+        &a.head,
+        &a.slug,
+    );
     if a.fj.is_empty() {
         return format!(
             "1. Work at the PR's head {head}. Your worktree is cut from it; if `git rev-parse HEAD` differs, run `gh pr checkout {n} -R {repo} --detach`.\n\
@@ -217,8 +226,12 @@ fn read_steps(a: &Ask) -> String {
 /// plan_land_args, dropped for a partial landing.
 pub fn brief(a: &Ask, vslug: &str, land: &str) -> String {
     let (pr, slug, why) = (&a.pr, &a.slug, &a.why);
-    let (n, repo) = (after_last(pr, '#'), before_last(pr, '#'));
-    let (land, part) = if a.partial { ("", " --partial") } else { (land, "") };
+    let (n, repo) = (after_last(pr, "#"), before_last(pr, '#'));
+    let (land, part) = if a.partial {
+        ("", " --partial")
+    } else {
+        (land, "")
+    };
     format!(
         "This is agent-queue item {vslug}: a review by a second agent of PR {pr}, the work of queue item {slug}, before it lands. It needs one ({why}), so agent-land merges it only on your pass, posted as the `review` commit status on its head. You did not write it: review it as a stranger, and do not fix it yourself; the author makes any fix.\n\n\
          {}\n\
@@ -285,11 +298,29 @@ mod tests {
         assert_eq!(p(&["s", "--nope"]), "validate: unknown argument: --nope");
         assert_eq!(p(&["s", "--pr"]), "validate: --pr needs a value");
         let need = "validate: needs --pr <owner>/<repo>#<N>, --head <sha> and --why <text>";
-        assert_eq!(p(&["s", "--pr", "o/r#1", "--head", "XYZ12345", "--why", "w"]), need);
-        assert_eq!(p(&["s", "--pr", "o/r/x#1", "--head", HEAD, "--why", "w"]), need);
-        assert_eq!(p(&["s", "--pr", "o/r#1", "--head", HEAD, "--why", ""]), need);
+        assert_eq!(
+            p(&["s", "--pr", "o/r#1", "--head", "XYZ12345", "--why", "w"]),
+            need
+        );
+        assert_eq!(
+            p(&["s", "--pr", "o/r/x#1", "--head", HEAD, "--why", "w"]),
+            need
+        );
+        assert_eq!(
+            p(&["s", "--pr", "o/r#1", "--head", HEAD, "--why", ""]),
+            need
+        );
         let a = parse(&args(&[
-            "s", "--pr", "o/r#1", "--partial", "--head", HEAD, "--why", "w", "--forgejo", "h/o/r",
+            "s",
+            "--pr",
+            "o/r#1",
+            "--partial",
+            "--head",
+            HEAD,
+            "--why",
+            "w",
+            "--forgejo",
+            "h/o/r",
         ]))
         .unwrap();
         assert!(a.partial);
@@ -300,13 +331,13 @@ mod tests {
     fn plan_land_args_names_one_open_phase_and_quotes_its_name() {
         let d = Scratch::new("plan-land-args");
         let plan = d.0.join("p.md");
-        write(&plan, "# P\n\n## Phases\n- [x] one done\n- [ ] it's two\n- [ ] three\n");
+        write(
+            &plan,
+            "# P\n\n## Phases\n- [x] one done\n- [ ] it's two\n- [ ] three\n",
+        );
         let it = |ph: &str| {
-            crate::json::parse(&format!(
-                r#"{{"plan":"{}","phases":{ph}}}"#,
-                plan.display()
-            ))
-            .unwrap()
+            crate::json::parse(&format!(r#"{{"plan":"{}","phases":{ph}}}"#, plan.display()))
+                .unwrap()
         };
         assert_eq!(
             plan_land_args(&it("\"2\"")),
@@ -329,13 +360,26 @@ mod tests {
         };
         let b = brief(&a, "validate-ar-1-01234567", " --plan p --phase 'x'");
         assert!(b.contains("This PR is on Forgejo (git.example/o/r)"), "{b}");
-        assert!(b.contains("https://git.example/api/v1/repos/o/r/pulls/5"), "{b}");
+        assert!(
+            b.contains("https://git.example/api/v1/repos/o/r/pulls/5"),
+            "{b}"
+        );
         assert!(!b.contains("gh pr"), "{b}");
-        assert!(b.contains("`agent-land 5 --repo o/r --item ar-1 --partial --verdict"), "{b}");
+        assert!(
+            b.contains("`agent-land 5 --repo o/r --item ar-1 --partial --verdict"),
+            "{b}"
+        );
         assert!(b.ends_with("then wind down.\n"));
-        let a = Ask { fj: String::new(), partial: false, ..a };
+        let a = Ask {
+            fj: String::new(),
+            partial: false,
+            ..a
+        };
         let b = brief(&a, "validate-ar-1-01234567", " --plan p --phase 'x'");
         assert!(b.contains("`gh pr checkout 5 -R o/r --detach`"), "{b}");
-        assert!(b.contains("--item ar-1 --plan p --phase 'x' --verdict"), "{b}");
+        assert!(
+            b.contains("--item ar-1 --plan p --phase 'x' --verdict"),
+            "{b}"
+        );
     }
 }

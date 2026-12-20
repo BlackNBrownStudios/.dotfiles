@@ -33,7 +33,11 @@ pub fn item_state(slug: &str) -> String {
 /// The last line a failed child printed, as `${out##*$'\n'}` reads its `2>&1`: stderr's when it
 /// said anything there, else stdout's.
 pub fn last_line(r: &Ran) -> String {
-    let text = if r.err.trim().is_empty() { &r.out } else { &r.err };
+    let text = if r.err.trim().is_empty() {
+        &r.out
+    } else {
+        &r.err
+    };
     let text = text.trim_end_matches('\n');
     text.rsplit('\n').next().unwrap_or("").to_string()
 }
@@ -102,14 +106,10 @@ pub fn before_last(s: &str, c: char) -> &str {
     s.rsplit_once(c).map_or(s, |(a, _)| a)
 }
 
-/// `${s##*<c>}`: the text after the last `c`, all of it for none.
-pub fn after_last(s: &str, c: char) -> &str {
-    s.rsplit_once(c).map_or(s, |(_, b)| b)
-}
-
 /// Whether `s` has the shape `*/*#*`: a `/`, then a `#` after it.
 pub fn is_repo_ref(s: &str) -> bool {
-    s.split_once('/').is_some_and(|(_, rest)| rest.contains('#'))
+    s.split_once('/')
+        .is_some_and(|(_, rest)| rest.contains('#'))
 }
 
 #[cfg(test)]

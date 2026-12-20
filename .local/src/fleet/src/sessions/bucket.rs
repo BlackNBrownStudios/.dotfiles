@@ -54,7 +54,7 @@ fn after_first<'a>(s: &'a str, sep: &str) -> &'a str {
 }
 
 /// `${s##*<sep>}`: after the last `sep`, or `s` with none.
-fn after_last<'a>(s: &'a str, sep: &str) -> &'a str {
+pub(crate) fn after_last<'a>(s: &'a str, sep: &str) -> &'a str {
     s.rsplit_once(sep).map_or(s, |(_, b)| b)
 }
 

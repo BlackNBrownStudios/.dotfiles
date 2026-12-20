@@ -16,8 +16,8 @@
 
 use super::scope::workflow_scope;
 use super::sys::{
-    after_last, before_last, forge_pr, item_state, last_line, logline, map_path, pr_dir, ref_forge,
-    show, state_dir, TOOL,
+    before_last, forge_pr, item_state, last_line, logline, map_path, pr_dir, ref_forge, show,
+    state_dir, TOOL,
 };
 use super::validate::hash6;
 use crate::ask::sys::{bash, run, Opt};
@@ -25,6 +25,7 @@ use crate::call::say;
 use crate::dispatch::conf::{Conf, EX_CONFIG};
 use crate::dispatch::key_text;
 use crate::json::{self, Value};
+use crate::sessions::bucket::after_last;
 
 /// What the verb reads before it adopts anything: the try cap its note names, the off projects
 /// and the watches it rechecks.
@@ -57,7 +58,10 @@ pub fn verb(args: &[String]) -> i32 {
         stamp_probe();
     }
     let Some(prs) = rows() else {
-        say(TOOL, "adopt-prs: fleet-bench prs could not be read, so no PR was adopted");
+        say(
+            TOOL,
+            "adopt-prs: fleet-bench prs could not be read, so no PR was adopted",
+        );
         return 1;
     };
     let mut adopted = false;
@@ -74,12 +78,23 @@ pub fn verb(args: &[String]) -> i32 {
 /// key exits 78 before anything runs, a lease held elsewhere with fleet-lease's rc.
 fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
     let conf = |e: String| (e, EX_CONFIG);
-    let tries = Conf::load().and_then(|c| c.need("DISPATCH_FIX_TRIES")).map_err(conf)?;
-    let off = lib_value("dispatch-conf.sh", "dispatch_off_list")
-        .ok_or_else(|| conf("adopt-prs: the off projects could not be read (dispatch_switches)".into()))?;
-    let watches = lib_value("watch-item.sh", r#"printf '%s\n' "$ADOPT_WATCHES""#)
-        .ok_or_else(|| conf("adopt-prs: ADOPT_WATCHES could not be read (lib/watch-item.sh)".into()))?;
-    let lease = run(&["fleet-lease", "held"], &Opt { capture_err: true, ..Opt::default() });
+    let tries = Conf::load()
+        .and_then(|c| c.need("DISPATCH_FIX_TRIES"))
+        .map_err(conf)?;
+    let off = lib_value("dispatch-conf.sh", "dispatch_off_list").ok_or_else(|| {
+        conf("adopt-prs: the off projects could not be read (dispatch_switches)".into())
+    })?;
+    let watches =
+        lib_value("watch-item.sh", r#"printf '%s\n' "$ADOPT_WATCHES""#).ok_or_else(|| {
+            conf("adopt-prs: ADOPT_WATCHES could not be read (lib/watch-item.sh)".into())
+        })?;
+    let lease = run(
+        &["fleet-lease", "held"],
+        &Opt {
+            capture_err: true,
+            ..Opt::default()
+        },
+    );
     if !lease.ok() {
         let said = format!("{}{}", lease.out, lease.err);
         let said = said.trim_end_matches('\n');
@@ -91,7 +106,12 @@ fn context(args: &[String]) -> Result<Ctx, (String, i32)> {
         [a] if a == "--dry-run" => true,
         _ => return Err(("usage: fleet-dispatch adopt-prs [--dry-run]".into(), 2)),
     };
-    Ok(Ctx { tries, off, watches, dry })
+    Ok(Ctx {
+        tries,
+        off,
+        watches,
+        dry,
+    })
 }
 
 /// One value a shared lib owns, printed by `script` with that lib sourced; None when it fails.
@@ -106,7 +126,10 @@ fn lib_value(lib: &str, script: &str) -> Option<String> {
 fn stamp_probe() {
     let Ok(dir) = state_dir() else { return };
     let _ = std::fs::create_dir_all(&dir);
-    let f = std::fs::File::options().create(true).append(true).open(dir.join("adopt-prs"));
+    let f = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(dir.join("adopt-prs"));
     if let Ok(f) = f {
         let _ = f.set_modified(std::time::SystemTime::now());
     }
@@ -122,7 +145,9 @@ fn rows() -> Option<Vec<Pr>> {
         return Some(Vec::new());
     }
     let v = json::parse(r.out.trim())?;
-    let Value::Arr(prs) = v.at("prs") else { return None };
+    let Value::Arr(prs) = v.at("prs") else {
+        return None;
+    };
     // gsub("[\r\n\u001f]+"; " "): each run of line breaks and unit separators one space.
     let one_line = |s: String| {
         let (mut out, mut sep) = (String::with_capacity(s.len()), false);
@@ -162,7 +187,8 @@ pub fn adopt_ref(full: &str, url: &str) -> Option<String> {
     if rest.is_some_and(|r| r.contains('#')) {
         return full.split_once('/').map(|(_, bare)| bare.to_string());
     }
-    url.starts_with("https://github.com/").then(|| full.to_string())
+    url.starts_with("https://github.com/")
+        .then(|| full.to_string())
 }
 
 /// The owner own_parked_pr would give it and the try's suffix: a conflict needs its base merged in
@@ -189,13 +215,19 @@ fn project_of(repo: &str) -> Option<String> {
 
 /// Adopt one PR: true once its owner item is queued and stamped.
 fn adopt(cx: &Ctx, pr: &Pr) -> bool {
-    let Some(rf) = adopt_ref(&pr.full, &pr.url) else { return false };
-    let Some((owner, why)) = owner_of(&pr.mergeable, &pr.checks) else { return false };
+    let Some(rf) = adopt_ref(&pr.full, &pr.url) else {
+        return false;
+    };
+    let Some((owner, why)) = owner_of(&pr.mergeable, &pr.checks) else {
+        return false;
+    };
     let label = if owner == "fix" { "fix-ci" } else { owner };
     let class = &pr.class;
     let repo = before_last(&rf, '#');
     let Some(project) = project_of(repo) else {
-        logline(&format!("adopt-prs: PR {rf} is {class}, but no project here maps its repo"));
+        logline(&format!(
+            "adopt-prs: PR {rf} is {class}, but no project here maps its repo"
+        ));
         return false;
     };
     // An off project gets no session from a probe either: its PR waits for the human or the
@@ -204,7 +236,7 @@ fn adopt(cx: &Ctx, pr: &Pr) -> bool {
         logline(&format!("adopt-prs: PR {rf} is {class}, but no worker covers {project}: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"));
         return false;
     }
-    let slug = pr_item_slug(repo, after_last(&rf, '#'));
+    let slug = pr_item_slug(repo, after_last(&rf, "#"));
     if !item_state(&slug).is_empty() {
         return false;
     }
@@ -215,22 +247,35 @@ fn adopt(cx: &Ctx, pr: &Pr) -> bool {
     let head = match head_of(&pr.full, &rf, &project) {
         Ok(h) => h,
         Err(e) => {
-            logline(&format!("adopt-prs: PR {} is {class}, but {e}; the next probe tries again", pr.full));
+            logline(&format!(
+                "adopt-prs: PR {} is {class}, but {e}; the next probe tries again",
+                pr.full
+            ));
             return false;
         }
     };
-    let Some(it) = queue(&rf, &pr.title, &project, &slug) else { return false };
+    let Some(it) = queue(&rf, &pr.title, &project, &slug) else {
+        return false;
+    };
     if !stamp(cx, &it, &slug, &rf, owner, &format!("{head}{why}"), class) {
         return false;
     }
-    logline(&format!("adopt-prs: queued {slug} to {label} {class} PR {rf}"));
+    logline(&format!(
+        "adopt-prs: queued {slug} to {label} {class} PR {rf}"
+    ));
     let key = row_key(&it);
     crate::queue::itemevent::chain_event(
         "dispatch",
         "requeued",
         &project,
         &format!("{class} PR with no item: {label} try 1"),
-        &[("--item", &slug), ("--id", &key), ("--pr", &rf), ("--sha", &head), ("--by", TOOL)],
+        &[
+            ("--item", &slug),
+            ("--id", &key),
+            ("--pr", &rf),
+            ("--sha", &head),
+            ("--by", TOOL),
+        ],
     );
     println!("adopted {rf} as {slug} ({label})");
     true
@@ -265,13 +310,32 @@ fn queue(rf: &str, title: &str, project: &str, slug: &str) -> Option<Value> {
         "chore(review): land or close stranded PR {rf}\n\nPR {rf} ({title}) sat idle with no queue item, and its session has ended. Land it (fix-ci on a red or a conflict, then agent-land), or close it with a one-line comment naming what superseded it. Never close one whose branch holds work not on its base.\n"
     );
     let words = [
-        "agent-queue", "add", "--project", project, "--slug", slug, "--tags", "adopt", "--from",
+        "agent-queue",
+        "add",
+        "--project",
+        project,
+        "--slug",
+        slug,
+        "--tags",
+        "adopt",
+        "--from",
         "auto:adopt",
     ];
-    let o = Opt { stdin: Some(&task), capture_err: true, env: &[("AGENT_QUEUE_START", "0")], ..Opt::default() };
+    let o = Opt {
+        stdin: Some(&task),
+        capture_err: true,
+        env: &[("AGENT_QUEUE_START", "0")],
+        ..Opt::default()
+    };
     let r = run(&words, &o);
     if !r.ok() {
-        say(TOOL, &format!("adopt-prs: could not queue {slug} for {rf}: {}", last_line(&r)));
+        say(
+            TOOL,
+            &format!(
+                "adopt-prs: could not queue {slug} for {rf}: {}",
+                last_line(&r)
+            ),
+        );
         return None;
     }
     Some(show(slug).unwrap_or_else(|| Value::obj(vec![])))
@@ -280,7 +344,10 @@ fn queue(rf: &str, title: &str, project: &str, slug: &str) -> Option<Value> {
 /// Stamp the owner on the filed item; one the queue will not stamp is cancelled, false.
 fn stamp(cx: &Ctx, it: &Value, slug: &str, rf: &str, owner: &str, try1: &str, class: &str) -> bool {
     let label = if owner == "fix" { "fix-ci" } else { owner };
-    let mut words: Vec<String> = ["agent-queue", "set", slug].iter().map(|s| s.to_string()).collect();
+    let mut words: Vec<String> = ["agent-queue", "set", slug]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
     words.push(format!("pr={rf}"));
     words.push(format!("pr_owner={owner}"));
     words.push(format!("{owner}_tries=1 {try1}"));
@@ -292,25 +359,55 @@ fn stamp(cx: &Ctx, it: &Value, slug: &str, rf: &str, owner: &str, try1: &str, cl
     if let Some(tags) = workflow_scope(it, rf) {
         words.push(format!("tags={tags}"));
     }
-    words.push(format!("note=PR {rf} {class} with no item; {label} try 1 of {}", cx.tries));
+    words.push(format!(
+        "note=PR {rf} {class} with no item; {label} try 1 of {}",
+        cx.tries
+    ));
     let w: Vec<&str> = words.iter().map(String::as_str).collect();
-    let o = Opt { mute: true, env: &[("AQ_PR_PROVEN", "1")], ..Opt::default() };
+    let o = Opt {
+        mute: true,
+        env: &[("AQ_PR_PROVEN", "1")],
+        ..Opt::default()
+    };
     if run(&w, &o).ok() {
         return true;
     }
-    say(TOOL, &format!("adopt-prs: queued {slug} but could not stamp its PR {rf}, so it is cancelled"));
+    say(
+        TOOL,
+        &format!("adopt-prs: queued {slug} but could not stamp its PR {rf}, so it is cancelled"),
+    );
     let why = format!("adopt-prs could not stamp its PR {rf}");
-    let cancel = ["agent-queue", "move", slug, "done", "--status", "cancelled", "--why", &why];
-    run(&cancel, &Opt { mute: true, ..Opt::default() });
+    let cancel = [
+        "agent-queue",
+        "move",
+        slug,
+        "done",
+        "--status",
+        "cancelled",
+        "--why",
+        &why,
+    ];
+    run(
+        &cancel,
+        &Opt {
+            mute: true,
+            ..Opt::default()
+        },
+    );
     false
 }
 
 /// The item's tier as `fleet-dispatch item-tier` prints it, the gate agent-land checks at land;
 /// empty when it cannot be read.
 fn tier(slug: &str) -> String {
-    let Ok(exe) = crate::front::own_exe() else { return String::new() };
+    let Ok(exe) = crate::front::own_exe() else {
+        return String::new();
+    };
     let exe = exe.to_string_lossy();
-    run(&[exe.as_ref(), "item-tier", slug], &Opt::quiet()).out.trim().to_string()
+    run(&[exe.as_ref(), "item-tier", slug], &Opt::quiet())
+        .out
+        .trim()
+        .to_string()
 }
 
 /// chain_row_key: the key of the board row the item works, its row: else a from: board:, past
@@ -318,11 +415,15 @@ fn tier(slug: &str) -> String {
 pub fn row_key(it: &Value) -> String {
     let row = key_text(it, "row");
     let row = if row.is_empty() {
-        key_text(it, "from").strip_prefix("board:").unwrap_or("").to_string()
+        key_text(it, "from")
+            .strip_prefix("board:")
+            .unwrap_or("")
+            .to_string()
     } else {
         row
     };
-    row.split_once(':').map_or(row.clone(), |(_, k)| k.to_string())
+    row.split_once(':')
+        .map_or(row.clone(), |(_, k)| k.to_string())
 }
 
 /// Recheck each of ADOPT_WATCHES now that owners are queued, so the TRIP of the probe that made it
@@ -334,13 +435,28 @@ pub fn row_key(it: &Value) -> String {
 /// after the rechecks, so they are no new probe for adopt_due. A unit still running from an
 /// earlier pass makes the start fail: that recheck covers this one.
 fn recheck(watches: &str) {
-    let stamp = state_dir().map(|d| d.join("adopt-prs").to_string_lossy().into_owned()).unwrap_or_default();
-    let path = format!("--setenv=PATH={}", std::env::var("PATH").unwrap_or_default());
+    let stamp = state_dir()
+        .map(|d| d.join("adopt-prs").to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let path = format!(
+        "--setenv=PATH={}",
+        std::env::var("PATH").unwrap_or_default()
+    );
     let words = [
-        "systemd-run", "--user", "--unit=fleet-dispatch-adopt-recheck", "--collect", "--quiet",
-        "--property=WorkingDirectory=/", &path, "--", "bash", "-c",
+        "systemd-run",
+        "--user",
+        "--unit=fleet-dispatch-adopt-recheck",
+        "--collect",
+        "--quiet",
+        "--property=WorkingDirectory=/",
+        &path,
+        "--",
+        "bash",
+        "-c",
         r#"for w in $1; do watch-companion-loop recheck "$w" >/dev/null 2>&1; done; touch "$2""#,
-        "_", watches, &stamp,
+        "_",
+        watches,
+        &stamp,
     ];
     if !run(&words, &Opt::silent()).ok() {
         logline(&format!("adopt-prs: the recheck of {watches} did not start (its unit still running, or no user systemd), so the next probe reads them"));
@@ -353,8 +469,15 @@ fn recheck(watches: &str) {
 pub fn pr_item_slug(repo: &str, n: &str) -> String {
     let (owner, name) = repo.split_once('/').unwrap_or((repo, repo));
     let mut s = String::new();
-    for ch in format!("pr-{owner}-{name}-{n}").to_ascii_lowercase().chars() {
-        let ch = if ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-' { ch } else { '-' };
+    for ch in format!("pr-{owner}-{name}-{n}")
+        .to_ascii_lowercase()
+        .chars()
+    {
+        let ch = if ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-' {
+            ch
+        } else {
+            '-'
+        };
         if !(ch == '-' && s.ends_with('-')) {
             s.push(ch);
         }
@@ -374,15 +497,24 @@ mod tests {
 
     #[test]
     fn a_forgejo_ref_records_its_bare_ref_and_a_github_one_itself() {
-        assert_eq!(adopt_ref("git.example/o/r#5", "https://git.example/o/r/pulls/5").as_deref(), Some("o/r#5"));
-        assert_eq!(adopt_ref("o/r#5", "https://github.com/o/r/pull/5").as_deref(), Some("o/r#5"));
+        assert_eq!(
+            adopt_ref("git.example/o/r#5", "https://git.example/o/r/pulls/5").as_deref(),
+            Some("o/r#5")
+        );
+        assert_eq!(
+            adopt_ref("o/r#5", "https://github.com/o/r/pull/5").as_deref(),
+            Some("o/r#5")
+        );
         assert_eq!(adopt_ref("o/r#5", "https://elsewhere/o/r/5"), None);
         assert_eq!(adopt_ref("", ""), None);
     }
 
     #[test]
     fn a_conflict_is_a_landing_whatever_its_checks_and_pending_checks_wait() {
-        assert_eq!(owner_of("CONFLICTING", "FAILURE"), Some(("land", " conflict")));
+        assert_eq!(
+            owner_of("CONFLICTING", "FAILURE"),
+            Some(("land", " conflict"))
+        );
         assert_eq!(owner_of("MERGEABLE", "ERROR"), Some(("fix", "")));
         assert_eq!(owner_of("UNKNOWN", "SUCCESS"), Some(("land", "")));
         assert_eq!(owner_of("MERGEABLE", "PENDING"), None);
@@ -393,7 +525,10 @@ mod tests {
     fn the_row_key_is_the_row_else_the_board_source_past_its_profile() {
         let it = |s: &str| json::parse(s).unwrap();
         assert_eq!(row_key(&it(r#"{"row":"agent-runtime:ar-1"}"#)), "ar-1");
-        assert_eq!(row_key(&it(r#"{"from":"board:agent-runtime:ar-2"}"#)), "ar-2");
+        assert_eq!(
+            row_key(&it(r#"{"from":"board:agent-runtime:ar-2"}"#)),
+            "ar-2"
+        );
         assert_eq!(row_key(&it(r#"{"from":"auto:adopt"}"#)), "");
         assert_eq!(row_key(&Value::obj(vec![])), "");
     }
@@ -401,8 +536,14 @@ mod tests {
     #[test]
     fn a_pr_slug_is_the_bash_pr_item_slugs() {
         // Each value is what pr-slug.sh's pr_item_slug printed before it was deleted.
-        assert_eq!(pr_item_slug("Kblack0610/.dotfiles", "3231"), "pr-kblack0610-dotfiles-3231");
-        assert_eq!(pr_item_slug("Studio/platform", "3231"), "pr-studio-platform-3231");
+        assert_eq!(
+            pr_item_slug("Kblack0610/.dotfiles", "3231"),
+            "pr-kblack0610-dotfiles-3231"
+        );
+        assert_eq!(
+            pr_item_slug("Studio/platform", "3231"),
+            "pr-studio-platform-3231"
+        );
         assert_eq!(pr_item_slug("nodash", "3231"), "pr-nodash-nodash-3231");
         let cut = pr_item_slug("someorganization/a-long-game-repository", "3231");
         assert_eq!(cut, "pr-someorganization-a-long-g-4d6c27-3231");

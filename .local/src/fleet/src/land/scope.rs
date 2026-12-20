@@ -8,15 +8,14 @@
 //! call a requeue, never a pass; a list it cannot read, or an item it could not read, stamps nothing
 //! and says why in the log (so_gh_pr_files names its reason).
 
-use super::sys::{after_last, before_last, forge_pr, is_repo_ref, last_line, logline, pr_dir, ref_forge};
+use super::sys::{before_last, forge_pr, is_repo_ref, last_line, logline, pr_dir, ref_forge};
+use crate::ask::scope::{with_tag, TAG};
 use crate::ask::sys::{run, Opt};
 use crate::call::need;
 use crate::dispatch::key_text;
 use crate::dispatch::op::{item, line, Ops};
 use crate::dispatch::pace::has_tag;
 use crate::json::Value;
-
-const TAG: &str = "needs:workflow-scope";
 
 /// The item's tags with `needs:workflow-scope` added when its PR changes a workflow and the tag is
 /// not there yet; None otherwise, a Forgejo PR included (the scope is a gh token's).
@@ -29,7 +28,9 @@ pub fn workflow_scope(it: &Value, pr: &str) -> Option<String> {
         return None;
     }
     let unstamped = |why: String| {
-        logline(&format!("stamp_workflow_scope: {why}, so {TAG} is not stamped"));
+        logline(&format!(
+            "stamp_workflow_scope: {why}, so {TAG} is not stamped"
+        ));
         None
     };
     if !it.at("slug").truthy() {
@@ -43,7 +44,7 @@ pub fn workflow_scope(it: &Value, pr: &str) -> Option<String> {
     if !repo.contains('/') {
         return unstamped(format!("PR {pr} names no repo here"));
     }
-    let n = after_last(pr, '#');
+    let n = after_last(pr, "#");
     let remote = forge_pr(&["repo-remote", &dir, &repo], false);
     let remote = remote.out.trim_end_matches('\n');
     let files = forge_pr(&["files", &repo, n, &dir, remote], true);
@@ -51,21 +52,23 @@ pub fn workflow_scope(it: &Value, pr: &str) -> Option<String> {
         let why = last_line(&files);
         return unstamped(format!("the files of PR {pr} could not be read ({why})"));
     }
-    if !files.out.lines().any(|f| f.starts_with(".github/workflows/")) {
+    if !files
+        .out
+        .lines()
+        .any(|f| f.starts_with(".github/workflows/"))
+    {
         return None;
     }
-    let tags = key_text(it, "tags");
-    Some(if tags.is_empty() {
-        TAG.to_string()
-    } else {
-        format!("{tags} {TAG}")
-    })
+    with_tag(&key_text(it, "tags"))
 }
 
 /// The owner/repo of `dir`'s origin, empty when it has none (or `dir` is no checkout).
 fn origin_repo(dir: &str) -> String {
     let dir = if dir.is_empty() { "/nonexistent" } else { dir };
-    let r = run(&["git", "-C", dir, "remote", "get-url", "origin"], &Opt::quiet());
+    let r = run(
+        &["git", "-C", dir, "remote", "get-url", "origin"],
+        &Opt::quiet(),
+    );
     if !r.ok() {
         return String::new();
     }
